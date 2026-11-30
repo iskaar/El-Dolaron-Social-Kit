@@ -1030,6 +1030,20 @@ export const ESCENARIOS = [
     textos: ['Gasto / retiro', 'Entra: pago de la terminal', 'Importe ($)', 'Registrar y abrir cajón', 'Cuéntalo frente a él; se imprime un comprobante para que lo firme.'],
   },
   {
+    id: 'entra-recarga-de-celular', categoria: 'dinero', titulo: 'Registrar una recarga de celular',
+    palabras: ['recarga', 'recargas', 'tiempo aire', 'telcel', 'at&t', 'movistar', 'bait', 'saldo del celular'],
+    pasos: [
+      'Haz la recarga en la terminal; el cliente se lleva el comprobante de la terminal.',
+      'Toca «Gasto / retiro», arriba.',
+      'Marca «Entra: recarga de celular».',
+      'Escribe el «Importe ($)» que pagó el cliente en efectivo y elige la «Compañía».',
+      'Toca «Registrar y abrir cajón» y guarda el efectivo en el cajón.',
+    ],
+    ojo: 'La recarga no es una venta: no se cobra en el ticket, no da Dolarones ni descuento. Esta ventana solo registra el efectivo que entró al cajón para que el corte lo sume, en su propio renglón de recargas. No imprime comprobante. Si pagó con tarjeta, no la registres aquí: el efectivo no entró al cajón.',
+    pantalla: 'caja',
+    textos: ['Gasto / retiro', 'Entra: recarga de celular', 'Importe ($)', 'Compañía', 'Registrar y abrir cajón'],
+  },
+  {
     id: 'cambio-mal-dado', categoria: 'dinero', titulo: 'Di mal el cambio',
     palabras: ['cambio equivocado', 'di de más', 'di de menos', 'error de cambio', 'faltó cambio al cliente'],
     pasos: [

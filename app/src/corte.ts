@@ -90,11 +90,11 @@ async function retiroNecesitaAprobacion(env: Env, importe: number): Promise<bool
 export async function registrarRetiro(request: Request, env: Env, correo: string, tienda: string): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
-  const tipo = cuerpo.tipo === 'gasto' || cuerpo.tipo === 'terminal' ? cuerpo.tipo
+  const tipo = cuerpo.tipo === 'gasto' || cuerpo.tipo === 'terminal' || cuerpo.tipo === 'recarga' ? cuerpo.tipo
     : cuerpo.tipo === undefined || cuerpo.tipo === 'retiro' ? 'retiro' : '';
   const caja = await cajaDe(env, correo, cuerpo.caja, tienda);
   const importe = Number(cuerpo.importe);
-  const motivo = texto(cuerpo.motivo, 200) || (tipo === 'terminal' ? 'Pago de la terminal' : '');
+  const motivo = texto(cuerpo.motivo, 200) || (tipo === 'terminal' ? 'Pago de la terminal' : tipo === 'recarga' ? 'Recarga' : '');
   const categoria = tipo === 'gasto' ? String(cuerpo.categoria ?? '') : '';
   if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
   if (!tipo) return json({ error: 'Tipo invalido.' }, 400);
@@ -156,14 +156,17 @@ export interface Corte {
   fondo_siguiente: number; entregado: number; conteo: string; notas: string; creado_en: string;
   fep_por_pagar: number;   // lo cobrado de piezas de FEP en esta caja, a pagarle a FEP (Issue #298)
   entrada_terminal: number;   // efectivo que entrego el titular de la terminal a este cajon (Issue #515)
+  recargas: number; recargas_n: number;   // efectivo de recargas de celular que entro a este cajon y cuantas fueron (Issue #976)
   formas_corregidas: number;   // tickets de este corte cuya forma de pago se corrigio (Issue #831)
 }
 
-// Sin columna en `cortes` (sin migracion): sale de los retiros 'terminal' que marco el corte, y de las correcciones de forma
+// Sin columna en `cortes` (sin migracion): sale de los retiros 'terminal' y 'recarga' (#976) que marco el corte, y de las correcciones de forma
 // de pago (#831): tickets de este corte que terminaron con otra forma que la primera (A a B a A no cuenta) y que no se cancelaron antes
 // del corte. Una correccion solo cabe antes del corte y una cancelacion posterior no cuenta (cancelada_en > hasta): el numero no cambia al reimprimir.
 const CON_TERMINAL = `select c.*, (select coalesce(sum(importe), 0) from retiros
   where corte_id = c.id and tipo = 'terminal') as entrada_terminal,
+  (select coalesce(sum(importe), 0) from retiros where corte_id = c.id and tipo = 'recarga') as recargas,
+  (select count(*) from retiros where corte_id = c.id and tipo = 'recarga') as recargas_n,
   (select count(*) from ventas v where v.corte_id = c.id and (v.cancelada = 0 or v.cancelada_en > c.hasta)
      and exists (select 1 from correcciones_pago p where p.venta_id = v.id)
      and v.forma_pago != (select p.forma_anterior from correcciones_pago p where p.venta_id = v.id order by p.creado_en, p.rowid limit 1)) as formas_corregidas from cortes c`;
@@ -247,7 +250,7 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            efectivo_devoluciones, retiros, gastos, nomina, efectivo_esperado, efectivo_contado, diferencia, tarjeta_sistema,
            tarjeta_terminal, transferencias, dolarones, fondo_siguiente, entregado, conteo, notas, creado_en, fep_por_pagar)
          select ?1, ?2, ?3, desde, ?4, tickets, fondo, ev, ed, re, ga, no,
-                fondo + ev - ed - re - ga - no + te, ?5, ?5 - (fondo + ev - ed - re - ga - no + te), tv - td,
+                fondo + ev - ed - re - ga - no + te + rc, ?5, ?5 - (fondo + ev - ed - re - ga - no + te + rc), tv - td,
                 ?6, xv - xd, dv - dd, min(?5, ?7), ?5 - min(?5, ?7), ?9, ?8, ?4, fp
          from (select
            (select max(hasta) from cortes where caja = ?2) as desde,
@@ -260,6 +263,8 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'nomina') as no,
            -- Entra: el titular de la terminal paga en efectivo lo cobrado con tarjeta (Issue #515).
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'terminal') as te,
+           -- Entra: el cliente paga en efectivo una recarga de celular que sale del saldo de la terminal, no de la tienda (Issue #976). No es venta.
+           (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'recarga') as rc,
            (select ${dinero('tarjeta', COBRADO)} + ${dinero('mixto', MIXTO_TARJETA)} from ventas where ${VIGENTES}) + ${anticipos('tarjeta')} + ${enEfectivo('tarjeta')} as tv,
            (select ${dinero('tarjeta', NETO)} + ${dinero('mixto', MIXTO_TARJETA)} from ventas where ${CANCELADAS}) + ${devuelto('tarjeta')} as td,
            (select ${dinero('transferencia', COBRADO)} from ventas where ${VIGENTES}) + ${anticipos('transferencia')}

@@ -399,6 +399,7 @@ export function imprimirCorte(corte) {
     renglonMonto('Fondo inicial', importe(corte.fondo_inicial)),
     renglonMonto('+ Ventas en efectivo', importe(corte.efectivo_ventas)),
     ...(corte.entrada_terminal ? [renglonMonto('+ Pago de terminal', importe(corte.entrada_terminal))] : []),
+    ...(corte.recargas ? [renglonMonto(`+ Recargas (${corte.recargas_n})`, importe(corte.recargas))] : []),
     renglonMonto('- Devoluciones', importe(corte.efectivo_devoluciones)),
     renglonMonto('- Retiros', importe(corte.retiros)),
     renglonMonto('- Gastos', importe(corte.gastos ?? 0)),
