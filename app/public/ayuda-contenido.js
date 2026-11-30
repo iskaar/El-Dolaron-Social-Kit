@@ -369,8 +369,9 @@ export const ESCENARIOS = [
       'Toca «Más», arriba, y luego «Bultos».',
       'En la pestaña «Recibir», escribe o escanea el folio (BU-XXXXX) y toca «Recibir».',
     ],
+    ojo: 'Si en el bulto sobra o falta una pieza, no la cobres: apártala y avisa a gerencia con el folio del bulto. Solo gerencia lo corrige, en «Sobrantes y faltantes».',
     pantalla: 'caja',
-    textos: ['Más', 'es un bulto, no una pieza', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'BU-XXXXX']],
+    textos: [['bultos', 'Sobrantes y faltantes'], 'Más', 'es un bulto, no una pieza', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'BU-XXXXX']],
   },
   {
     id: 'cliente-se-arrepiente', categoria: 'cobrar', titulo: 'El cliente se arrepiente antes de pagar',

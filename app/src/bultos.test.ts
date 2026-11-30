@@ -482,3 +482,104 @@ test('la pantalla de bultos: abre para dueño, capturista y caja; la API de arma
   assert.equal((await m.pedir('/api/bultos', { id: crypto.randomUUID(), destino: 'salk' })).status, 403, 'armar no es del cajero');
   assert.equal((await m.pedir('/api/bultos', undefined, 'GET')).status, 403);
 });
+
+/** Un bulto de Soledad a Romero con `n` piezas ED-000001, cerrado y recibido; `diferencia` es la llamada de gerencia (#978). */
+async function recibido(n = 2) {
+  const m = montar();
+  const cap = m.yo(CAPTURISTA), dueno = m.yo(DUENO);
+  const folio = await m.nuevoBulto(cap, 'romero');
+  for (let i = 0; i < n; i += 1) await m.escanear(cap, folio, 'ED-000001');
+  await cap(`/api/bultos/${folio}/cerrar`, {});
+  await (await m.terminal(PC_ROMERO))('/api/bultos/recibir', { folio });
+  const diferencia = (tipo: string, codigo: string, id = crypto.randomUUID(), quien = dueno) => quien(`/api/bultos/${folio}/diferencia`, { id, tipo, codigo });
+  return { ...m, cap, dueno, folio, diferencia };
+}
+
+test('sobrante (#978): pasa del origen a la sucursal sin duplicar, queda ligado al bulto y el reintento no mueve dos veces', async () => {
+  const m = await recibido();
+  const antes = m.total(PIEZA2), id = crypto.randomUUID();
+  const r = await m.diferencia('sobro', '2', id);
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  assert.deepEqual([m.stock(PIEZA2), m.enSucursal('romero', PIEZA2), m.enCamino(PIEZA2), m.total(PIEZA2)], [2, 1, 0, antes]);
+  assert.deepEqual(r.cuerpo.diferencias.map((d: { tipo: string; codigo: string }) => [d.tipo, d.codigo]), [['sobro', 'ED-000002']]);
+  const otra = await m.diferencia('sobro', 'ED-000002', id);
+  assert.equal(otra.status, 200);
+  assert.equal(otra.cuerpo.repetido, true);
+  assert.equal(m.enSucursal('romero', PIEZA2), 1);
+  assert.equal((await m.diferencia('sobro', 'ED-000001', id)).status, 409, 'el mismo UUID no sirve para otra pieza');
+  // Una más de un producto que sí venía en el bulto también baja Soledad.
+  assert.equal((await m.diferencia('sobro', 'ED-000001')).status, 201);
+  assert.deepEqual([m.stock(), m.enSucursal('romero')], [47, 3]);
+  // El movimiento no sale como un bulto más en las listas y el historial de la pieza lo cuenta en las dos tiendas.
+  assert.deepEqual((await m.dueno('/api/bultos?estado=recibido', undefined, 'GET')).cuerpo.map((b: { folio: string }) => b.folio), [m.folio]);
+  const ficha = (await m.dueno(`/api/piezas/${PIEZA2}`, undefined, 'GET')).cuerpo;
+  assert.deepEqual(ficha.movimientos_bulto.map((x: { tipo: string; tienda: string }) => [x.tipo, x.tienda]).sort(), [['bulto_entrada', 'romero'], ['bulto_salida', 'soledad']]);
+  // Deshacer es el movimiento contrario.
+  assert.equal((await m.diferencia('falto', 'ED-000002')).status, 201);
+  assert.deepEqual([m.stock(PIEZA2), m.enSucursal('romero', PIEZA2)], [3, 0]);
+});
+
+test('faltante (#978): lo que se quedó en Soledad regresa; sin existencia en la sucursal no hay movimiento', async () => {
+  const m = await recibido(1);
+  assert.equal((await m.diferencia('falto', 'ED-000001')).status, 201);
+  assert.deepEqual([m.stock(), m.enSucursal('romero')], [50, 0]);
+  const antes = conteos(m.db);
+  const r = await m.diferencia('falto', 'ED-000001');
+  assert.equal(r.status, 409);
+  assert.match(r.cuerpo.error, /ya no tiene existencia en Coronel Romero/);
+  assert.equal(r.cuerpo.agregable, undefined);
+  assert.deepEqual(conteos(m.db), antes);
+  assert.deepEqual([m.stock(), m.enSucursal('romero')], [50, 0]);
+});
+
+test('sobrante con el origen en 0 (#978): no entra solo; se ofrece agregarlo salvo que esté apartado o en otro bulto', async () => {
+  const m = await recibido();
+  m.db.prepare('update productos set stock = 0 where id = ?').run(PIEZA2);
+  const antes = conteos(m.db);
+  const r = await m.diferencia('sobro', 'ED-000002');
+  assert.equal(r.status, 409);
+  assert.deepEqual(r.cuerpo.agregable, { producto_id: PIEZA2, codigo: 'ED-000002', nombre: 'Lámpara', tienda: 'romero', esperado: 0 });
+  assert.deepEqual(conteos(m.db), antes);
+  // Lo que manda la pantalla con «Agregarla de todos modos».
+  const agregada = await m.dueno(`/api/piezas/${PIEZA2}/existencia`, { id: crypto.randomUUID(), tienda: 'romero', fijar_a: 1, esperado: 0, motivo: 'correccion' });
+  assert.equal(agregada.status, 200, JSON.stringify(agregada.cuerpo));
+  assert.equal(m.enSucursal('romero', PIEZA2), 1);
+  // En otro bulto: se nombra y no se ofrece.
+  m.db.prepare('update productos set stock = 1 where id = ?').run(PIEZA2);
+  const otro = await m.nuevoBulto(m.cap, 'salk');
+  await m.escanear(m.cap, otro, 'ED-000002');
+  const enOtro = await m.diferencia('sobro', 'ED-000002');
+  assert.equal(enOtro.status, 409);
+  assert.match(enOtro.cuerpo.error, new RegExp(otro));
+  assert.equal(enOtro.cuerpo.agregable, undefined);
+  await m.cap(`/api/bultos/${otro}/cancelar`, {});
+  // Apartada: tampoco.
+  m.db.prepare('update productos set stock = 0 where id = ?').run(PIEZA2);
+  m.db.exec(`insert into pedidos (id, folio, cliente, telefono, entrega, vendedora, estado, vence_en, anticipo, saldo, forma_pago, saldo_vence_en, creado_en, actualizado_en)
+    values ('pa', 17, 'X', '4441234567', 'tienda', 'portal', 'apartado', 'z', 0, 0, 'transferencia', 'z', '', '')`);
+  m.db.prepare("insert into pedido_lineas (pedido_id, producto_id, cantidad, precio) values ('pa', ?, 1, 100)").run(PIEZA2);
+  const apartada = await m.diferencia('sobro', 'ED-000002');
+  assert.equal(apartada.status, 409);
+  assert.match(apartada.cuerpo.error, /apartado/);
+  assert.equal(apartada.cuerpo.agregable, undefined);
+});
+
+test('diferencias (#978): solo gerencia, solo en un bulto recibido y con las mismas piezas que pueden viajar', async () => {
+  const m = await recibido();
+  const antes = conteos(m.db);
+  assert.equal((await m.diferencia('sobro', 'ED-000002', crypto.randomUUID(), m.cap)).status, 403);
+  assert.equal((await m.diferencia('sobro', 'ED-000002', crypto.randomUUID(), await m.terminal(PC_ROMERO) as never)).status, 403, 'la cajera con PIN no');
+  assert.equal((await m.diferencia('otra', 'ED-000002')).status, 400);
+  assert.equal((await m.diferencia('sobro', 'ED-000002', 'x' as never)).status, 400);
+  assert.equal((await m.diferencia('sobro', m.folio)).status, 400);
+  assert.equal((await m.diferencia('sobro', 'ED-999999')).status, 404);
+  m.db.prepare("update productos set propietario = 'fep' where id = ?").run(PIEZA2);
+  assert.equal((await m.diferencia('sobro', 'ED-000002')).status, 409);
+  m.db.prepare("update productos set propietario = 'dolaron', sin_inventario = 1 where id = ?").run(PIEZA2);
+  assert.equal((await m.diferencia('sobro', 'ED-000002')).status, 409);
+  const abierto = await m.nuevoBulto(m.cap, 'romero');
+  assert.equal((await m.dueno(`/api/bultos/${abierto}/diferencia`, { id: crypto.randomUUID(), tipo: 'sobro', codigo: 'ED-000001' })).status, 409);
+  assert.equal(conteos(m.db).bultos, antes.bultos + 1, 'solo el bulto abierto de esta prueba');
+  assert.equal(conteos(m.db).bulto_lineas, antes.bulto_lineas);
+  assert.deepEqual([m.stock(), m.enSucursal('romero')], [48, 2]);
+});
