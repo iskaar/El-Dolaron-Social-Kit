@@ -519,12 +519,18 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
     <label><input type="radio" name="tipo-salida" value="gasto" checked> Gasto (hasta $100)</label>
     <label><input type="radio" name="tipo-salida" value="retiro"> Retiro (caja fuerte, banco)</label>
     <label><input type="radio" name="tipo-salida" value="terminal"> Entra: pago de la terminal</label>
+    <label><input type="radio" name="tipo-salida" value="recarga"> Entra: recarga de celular</label>
   </div>
   <p class="nota" id="retiro-nota"></p>
   <label for="retiro-importe">Importe ($)</label>
   <input id="retiro-importe" type="number" min="0.5" step="0.5" inputmode="decimal">
   <label for="retiro-categoria" id="retiro-etiqueta-categoria">Categoría</label>
   <select id="retiro-categoria"></select>
+  <label for="retiro-compania" id="retiro-etiqueta-compania" hidden>Compañía</label>
+  <select id="retiro-compania" hidden>
+    <option value="">Elige compañía</option>
+    <option>Telcel</option><option>AT&amp;T</option><option>Movistar</option><option>Bait</option><option>Otra</option>
+  </select>
   <label for="retiro-motivo" id="retiro-etiqueta-motivo">Concepto</label>
   <input id="retiro-motivo" type="text" maxlength="200">
   <!-- #846: solo aparece cuando el servidor dice que este retiro necesita aprobacion (nunca dice el tope). Sin <form>: el Enter del lector no envia nada. -->
@@ -3491,12 +3497,17 @@ function ocultarAprobacionRetiro() { $('retiro-aprobacion').hidden = true; $('re
 function pintarTipoSalida() {
   const tipo = tipoSalida();
   const gasto = tipo === 'gasto';
-  $('retiro-titulo').textContent = tipo === 'terminal' ? 'Entra efectivo al cajón' : 'Sale efectivo del cajón';
+  const recarga = tipo === 'recarga';
+  $('retiro-titulo').textContent = tipo === 'terminal' || recarga ? 'Entra efectivo al cajón' : 'Sale efectivo del cajón';
+  for (const id of ['retiro-etiqueta-compania', 'retiro-compania']) $(id).hidden = !recarga;
+  for (const id of ['retiro-etiqueta-motivo', 'retiro-motivo']) $(id).hidden = recarga;   // #976: la compañía es el motivo
   ocultarAprobacionRetiro();   // cambió el tipo: si hace falta aprobación el servidor la vuelve a pedir
   $('retiro-etiqueta-categoria').hidden = !gasto;
   $('retiro-categoria').hidden = !gasto;
   $('retiro-nota').textContent = gasto
     ? 'Algo que se pagó con dinero del cajón (agua, limpieza, papelería). Hasta $100 no necesita aprobación; guarda el ticket de la compra.'
+    : recarga
+      ? 'El cliente paga la recarga en efectivo y la recarga se hace en la terminal: su comprobante es el de la terminal. Aquí solo se registra el efectivo que entró, para que el corte cuadre.'
     : tipo === 'terminal'
       ? 'Efectivo que entrega el titular de la terminal por las ventas con tarjeta. Cuéntalo frente a él; se imprime un comprobante para que lo firme.'
       : 'Dinero que se saca del cajón para guardarlo (caja fuerte, banco). Se imprime un comprobante para firmar.';
@@ -3533,6 +3544,7 @@ $('abrir-retiro').addEventListener('click', () => {
   $('retiro-categoria').value = '';
   $('retiro-importe').value = '';
   $('retiro-motivo').value = '';
+  $('retiro-compania').value = '';
   $('retiro-aviso').textContent = '';
   ocultarAprobacionRetiro();
   $('retiro-registrar').disabled = false;
@@ -3549,11 +3561,12 @@ $('retiro-importe').addEventListener('input', () => { ocultarAprobacionRetiro();
 $('dialogo-retiro').addEventListener('change', (e) => { if (e.target.name === 'tipo-salida') avisarGastoGrande(); });
 $('retiro-registrar').addEventListener('click', async () => {
   const importe = Math.round(Number($('retiro-importe').value || 0) * 100);
-  const motivo = $('retiro-motivo').value.trim();
   const tipo = tipoSalida();
-  if (importe <= 0) { $('retiro-aviso').textContent = tipo === 'terminal' ? 'Escribe cuánto entra al cajón.' : 'Escribe cuánto sale del cajón.'; return; }
+  const motivo = (tipo === 'recarga' ? $('retiro-compania') : $('retiro-motivo')).value.trim();
+  if (importe <= 0) { $('retiro-aviso').textContent = tipo === 'terminal' || tipo === 'recarga' ? 'Escribe cuánto entra al cajón.' : 'Escribe cuánto sale del cajón.'; return; }
   const categoria = $('retiro-categoria').value;
   if (tipo === 'gasto' && !categoria) { $('retiro-aviso').textContent = 'Elige una categoría.'; return; }
+  if (!motivo && tipo === 'recarga') { $('retiro-aviso').textContent = 'Elige la compañía.'; return; }
   if (!motivo && tipo !== 'terminal') { $('retiro-aviso').textContent = tipo === 'gasto' ? 'Escribe en qué se gastó.' : 'Escribe el motivo.'; return; }
   if (intentoRetiro && (intentoRetiro.importe !== importe || intentoRetiro.tipo !== tipo)) idRetiro = crypto.randomUUID();
   intentoRetiro = { importe, tipo };
@@ -3578,12 +3591,13 @@ $('retiro-registrar').addEventListener('click', async () => {
     if (!r.ok) { $('retiro-aviso').textContent = retiro.error ?? 'No se pudo registrar.'; if (pidiendoPin) { $('retiro-pin').value = ''; $('retiro-pin').focus(); } return; }
     $('dialogo-retiro').close();
     const abrio = await abrirCajon();
-    imprimirRetiro(retiro).then(pintarImpresora);
+    if (retiro.tipo !== 'recarga') imprimirRetiro(retiro).then(pintarImpresora);   // #976: la recarga no lleva comprobante, el cliente tiene el de la terminal
     // Lo que se muestra y se imprime es lo que el servidor registró, no lo que hay ahora en el campo.
     // El retiro ya quedó registrado: si el cajón no abrió, el aviso lo dice (#949, mismo texto que el cobro en efectivo, #817).
     const falla = abrio ? null : textoFalla('cajon');
     $('aviso').textContent = (retiro.tipo === 'gasto'
       ? `Gasto de ${pesos(retiro.importe)} registrado.`
+      : retiro.tipo === 'recarga' ? `Recarga de ${pesos(retiro.importe)} registrada.`
       : retiro.tipo === 'terminal' ? `Pago de la terminal de ${pesos(retiro.importe)} registrado. Que firme el comprobante.`
       : `Retiro de ${pesos(retiro.importe)} registrado. Firmen el comprobante.`) + (falla ? ` ${falla.texto}` : '');
     $('aviso').style.color = falla && !falla.calmo ? '#D72B32' : '#1f7a4d';
@@ -3745,6 +3759,7 @@ function pintarResultado(c) {
     ${renglon('Fondo inicial', pesos(c.fondo_inicial))}
     ${renglon('+ Ventas en efectivo', pesos(c.efectivo_ventas))}
     ${c.entrada_terminal ? renglon('+ Pago de la terminal', pesos(c.entrada_terminal)) : ''}
+    ${c.recargas ? renglon(`+ Recargas (${c.recargas_n})`, pesos(c.recargas)) : ''}
     ${renglon('− Devoluciones', pesos(c.efectivo_devoluciones))}
     ${renglon('− Retiros', pesos(c.retiros))}
     ${renglon('− Gastos', pesos(c.gastos))}

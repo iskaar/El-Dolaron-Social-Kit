@@ -1396,11 +1396,13 @@ function pintarCaja(r) {
            <td class="num">${pesos(c.efectivo_contado)}</td><td>${diferencia(c.diferencia)}</td>
            <td>${diferencia(c.tarjeta_terminal - c.tarjeta_sistema)}</td><td class="num">${pesos(c.entregado)}</td></tr>
          ${c.notas ? `<tr class="nota-fila"><td colspan="9">Notas: ${escapar(c.notas)}</td></tr>` : ''}`).join('')}</tbody></table>`;
+  const recargas = r.retiros.filter((x) => x.tipo === 'recarga');   // #976: ya viene filtrado por tienda
   $('retiros').innerHTML = r.retiros.length === 0 ? '<div class="vacio">Sin gastos ni retiros en este periodo.</div>'
     : `<table class="tabla"><thead><tr><th>Fecha</th><th>Tipo</th><th>Caja</th><th>Quién</th><th>Concepto / motivo</th><th class="num">Importe</th></tr></thead>
        <tbody>${r.retiros.map((x) => `
-         <tr><td>${fechaHora(x.creado_en)}</td><td>${({ gasto: 'Gasto', terminal: 'Entra: terminal', nomina: 'Nómina' })[x.tipo] ?? 'Retiro'}</td><td>${escapar(x.caja || 'A gerencia')}</td>
-           <td>${escapar(x.cajero)}</td><td>${escapar(x.motivo)}</td><td class="num">${pesos(x.importe)}</td></tr>`).join('')}</tbody></table>`;
+         <tr><td>${fechaHora(x.creado_en)}</td><td>${({ gasto: 'Gasto', terminal: 'Entra: terminal', recarga: 'Entra: recarga', nomina: 'Nómina' })[x.tipo] ?? 'Retiro'}</td><td>${escapar(x.caja || 'A gerencia')}</td>
+           <td>${escapar(x.cajero)}</td><td>${escapar(x.motivo)}</td><td class="num">${pesos(x.importe)}</td></tr>`).join('')}</tbody></table>
+       ${recargas.length ? `<p class="nota">Recargas de celular (efectivo que entró, no son ventas): ${recargas.length} por ${pesos(recargas.reduce((t, x) => t + x.importe, 0))}.</p>` : ''}`;
 }
 
 function pintarAperturas(r) {
