@@ -263,7 +263,7 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'nomina') as no,
            -- Entra: el titular de la terminal paga en efectivo lo cobrado con tarjeta (Issue #515).
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'terminal') as te,
-           -- Entra: el cliente paga en efectivo una recarga de celular que sale del saldo de la terminal, no de la tienda (Issue #976). No es venta.
+           -- Entra: el cliente paga en efectivo una recarga de celular que se hace en la terminal con saldo de la cuenta de la tienda (Issue #976). No es venta.
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'recarga') as rc,
            (select ${dinero('tarjeta', COBRADO)} + ${dinero('mixto', MIXTO_TARJETA)} from ventas where ${VIGENTES}) + ${anticipos('tarjeta')} + ${enEfectivo('tarjeta')} as tv,
            (select ${dinero('tarjeta', NETO)} + ${dinero('mixto', MIXTO_TARJETA)} from ventas where ${CANCELADAS}) + ${devuelto('tarjeta')} as td,
