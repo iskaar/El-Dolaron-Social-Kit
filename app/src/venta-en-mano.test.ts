@@ -555,3 +555,31 @@ test('un reintento del mismo folio no vuelve a avisar a gerencia', async () => {
   assert.equal(t.correos.length, 1, 'ningún aviso más por el reintento');
   assert.equal(t.ajustes().length, 1);
 });
+
+for (const [donde, codigo] of [['soledad', 'SK80'], ['salk', 'SK80'], ['salk', 'CR80']] as const) {
+  for (const hay of [0, 2]) {
+    test(`#980: genérico ${codigo} en ${donde} con existencia ${hay}: se venden 5, se ajusta solo el faltante y un reintento no repite`, async () => {
+      const t = montar(donde);
+      const token = await t.entrar();
+      t.db.prepare('update productos set codigo = ?, stock = ? where id = ?').run(codigo, donde === 'soledad' ? hay : 0, CERO);
+      if (donde !== 'soledad') t.db.prepare(`insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) values (?, ?, ?, '')`).run(CERO, donde, hay);
+      const c = t.cuerpo([mano(CERO, { cantidad: 5, en_mano: { motivo: 'no_se', esperado: hay } })]);
+      const r = await t.vender(token, c);
+      assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+      assert.equal(donde === 'soledad' ? t.stock() : t.enSucursal(), 0);
+      assert.deepEqual(t.ajustes().map((a) => [a.cantidad, a.antes, a.despues]), [[5 - hay, hay, 5]]);
+      assert.equal((await t.vender(token, c)).cuerpo.duplicada, true);
+      assert.equal(t.ajustes().length, 1);
+    });
+  }
+}
+
+test('#980: un genérico sin faltante no lleva marca, y con la existencia cambiada no se ajusta de más', async () => {
+  const t = montar();
+  const token = await t.entrar();
+  t.db.prepare(`update productos set codigo = 'SK80', stock = 3 where id = ?`).run(CERO);
+  assert.equal((await t.vender(token, t.cuerpo([mano(CERO, { cantidad: 3, en_mano: { motivo: 'no_se', esperado: 3 } })]))).status, 400);
+  assert.equal((await t.vender(token, t.cuerpo([mano(CERO, { cantidad: 5, en_mano: { motivo: 'no_se', esperado: 2 } })]))).status, 409);
+  assert.equal(t.stock(), 3);
+  assert.equal(t.ajustes().length, 0);
+});
