@@ -16,6 +16,7 @@
   nav button { background: #eef1f6; color: #1a1f2b; }
   nav button[aria-selected="true"] { background: var(--azul); color: #fff; }
   .panel { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 16px; margin-bottom: 20px; }
+  .panel h3 { font-size: 14px; margin: 16px 0 4px; }
   .panel h2 { font-size: 15px; margin: 0 0 12px; }
   .fila { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--linea); flex-wrap: wrap; }
   .fila:first-of-type { border-top: 0; }
@@ -45,7 +46,7 @@
     <button type="button" role="tab" id="t-armar" data-vista="armar" hidden>Armar</button>
     <button type="button" role="tab" id="t-camino" data-vista="camino" hidden>En camino</button>
     <button type="button" role="tab" id="t-recibir" data-vista="recibir">Recibir</button>
-    <button type="button" role="tab" id="t-ajustar" data-vista="ajustar" hidden>Ajustar faltantes</button>
+    <button type="button" role="tab" id="t-ajustar" data-vista="ajustar" hidden>Sobrantes y faltantes</button>
   </nav>
 
   <section id="v-armar" hidden>
@@ -105,13 +106,24 @@
   <section id="v-ajustar" hidden>
     <div class="panel">
       <h2>Faltantes y sobrantes de un bulto recibido</h2>
-      <p class="vacio" style="margin-top:0">Al recibir se confía en el folio: aquí se corrige después lo que no llegó o sobró. Cada corrección deja renglón con la tienda, el motivo y quién la hizo, y solo mueve la existencia de la sucursal. Hazlo con tu cuenta de Soledad.</p>
+      <p class="vacio" style="margin-top:0">Solo gerencia, con tu cuenta de Soledad. Si sobró una pieza, pasa de la tienda de origen a la sucursal. Si faltó porque se quedó en el origen, regresa. Si se perdió, baja como robo, merma o error de captura. Todo deja rastro.</p>
       <div id="recibidos"></div>
     </div>
     <div class="panel" id="ajuste" hidden>
       <h2>Bulto <span class="folio" id="folio-ajuste"></span> en <span id="tienda-ajuste"></span></h2>
-      <div id="lineas-ajuste"></div>
       <p class="aviso" id="aviso-ajuste" role="status"></p>
+      <div class="fila" id="fila-agregable" hidden>
+        <span class="grande" id="texto-agregable"></span>
+        <button type="button" id="agregable">Agregarla de todos modos</button>
+      </div>
+      <h3>Sobró una pieza que no se escaneó</h3>
+      <div class="fila">
+        <input type="text" id="codigo-sobro" placeholder="Escanea su etiqueta o escribe el código" autocomplete="off" inputmode="text">
+        <button type="button" id="sobro">Agregar sobrante</button>
+      </div>
+      <h3>Faltó una pieza</h3>
+      <div id="lineas-ajuste"></div>
+      <div id="diferencias"></div>
     </div>
   </section>
 </main>
@@ -205,7 +217,7 @@ async function agregar(codigo) {
 $('agregar').addEventListener('click', () => { const c = $('codigo').value; $('codigo').value = ''; agregar(c); $('codigo').focus(); });
 $('codigo').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('agregar').click(); } });
 // El lector manda ráfagas de teclas fuera de los campos: se toman como un código escaneado.
-escucharLector(({ codigo }) => { if (!$('v-armar').hidden && abierto) agregar(codigo); else if (!$('v-recibir').hidden) { $('folio').value = codigo; $('recibir').click(); } }, { caja: null });
+escucharLector(({ codigo }) => { if (!$('v-armar').hidden && abierto) agregar(codigo); else if (!$('v-recibir').hidden) { $('folio').value = codigo; $('recibir').click(); } else if (!$('v-ajustar').hidden && ajustando) mover('sobro', codigo); }, { caja: null });
 $('lineas').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-quitar]');
   if (!b || !abierto) return;
@@ -297,27 +309,84 @@ function pintarAjuste() {
   $('ajuste').hidden = !b;
   if (!b) return;
   $('folio-ajuste').textContent = b.folio; $('tienda-ajuste').textContent = b.destino_nombre;
-  $('lineas-ajuste').innerHTML = (b.lineas ?? []).map((l) => `
+  // Una fila por pieza: el bulto trae un renglón por escaneo.
+  const porPieza = new Map();
+  for (const l of b.lineas ?? []) porPieza.set(l.producto_id, { ...l, cantidad: l.cantidad + (porPieza.get(l.producto_id)?.cantidad ?? 0) });
+  $('lineas-ajuste').innerHTML = [...porPieza.values()].map((l) => `
     <div class="fila" data-producto="${l.producto_id}" data-esperado="${l.existencia_destino}">
-      <span class="grande"><b>${escapar(l.codigo)}</b> ${escapar(l.nombre)} <small>llegaron ${l.cantidad} · ahora hay ${l.existencia_destino}</small></span>
-      <input type="text" inputmode="numeric" size="4" maxlength="3" aria-label="Unidades que hay de verdad" placeholder="Hay">
-      <select aria-label="Motivo"><option value="correccion">Corrección (faltante o sobrante)</option><option value="robo">Robo</option><option value="merma">Merma</option><option value="error de captura">Error de captura</option></select>
-      <button type="button" class="claro" data-corregir>Corregir</button></div>`).join('');
+      <span class="grande"><b>${escapar(l.codigo)}</b> ${escapar(l.nombre)} <small>×${l.cantidad} en el bulto · ahora hay ${l.existencia_destino} en ${escapar(b.destino_nombre)}</small></span>
+      <button type="button" class="claro" data-mover="falto" data-codigo="${escapar(l.codigo)}" ${l.existencia_destino > 0 ? '' : 'disabled'}>Se quedó en ${escapar(b.origen_nombre)}: regresar 1</button>
+      <details><summary>Se perdió</summary><div class="fila">
+        <input type="text" inputmode="numeric" size="4" maxlength="3" aria-label="Unidades que hay de verdad" placeholder="Hay">
+        <select aria-label="Motivo"><option value="robo">Robo</option><option value="merma">Merma</option><option value="error de captura">Error de captura</option><option value="correccion">Corrección</option></select>
+        <button type="button" class="claro" data-corregir>Corregir</button></div></details></div>`).join('');
+  // Lo neto por pieza: deshacer es el movimiento contrario, así que lo deshecho deja de salir (los dos quedan en el historial de la pieza).
+  const neto = new Map();
+  for (const d of b.diferencias ?? []) neto.set(d.codigo, { ...d, n: (neto.get(d.codigo)?.n ?? 0) + (d.tipo === 'sobro' ? 1 : -1) });
+  const dif = [...neto.values()].filter((d) => d.n !== 0);
+  $('diferencias').innerHTML = dif.length === 0 ? '' : '<h3>Ya registrado</h3>' + dif.map((d) => `
+    <div class="fila"><span class="grande"><b>${escapar(d.codigo)}</b> ${escapar(d.nombre)}
+      <small>${d.n > 0 ? `sobró ×${d.n}: pasó a ${escapar(b.destino_nombre)}` : `faltó ×${-d.n}: regresó a ${escapar(b.origen_nombre)}`} · ${escapar(new Date(d.en).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' }))} · ${escapar(d.por)}</small></span>
+      <button type="button" class="claro" data-mover="${d.n > 0 ? 'falto' : 'sobro'}" data-codigo="${escapar(d.codigo)}">Deshacer 1</button></div>`).join('');
 }
 $('recibidos').addEventListener('click', async (e) => {
   const boton = e.target.closest('[data-ajustar]');
   if (!boton) return;
   const r = await pedir(`/api/bultos/${boton.dataset.ajustar}`);
   if (!r.ok) return aviso('aviso-ajuste', r.cuerpo.error ?? 'No se pudo abrir el bulto.');
-  ajustando = r.cuerpo; aviso('aviso-ajuste', ''); pintarAjuste();
+  ajustando = r.cuerpo; aviso('aviso-ajuste', ''); ofrecer(null); pintarAjuste(); $('codigo-sobro').focus();
 });
+// El mismo UUID mientras el servidor no conteste: si la red falla y se repite, la pieza no se mueve dos veces.
+const movimientos = new Map();   // bulto|tipo|código → UUID sin respuesta
+let moviendo = false;
+async function mover(tipo, codigo) {
+  if (!ajustando || !codigo.trim()) return;
+  // Un escaneo que llega mientras otro se guarda se dice, no se pierde en silencio.
+  if (moviendo) return aviso('aviso-ajuste', `Todavía se guarda el anterior: vuelve a escanear ${codigo.trim()}.`);
+  moviendo = true;
+  ofrecer(null);
+  const bulto = ajustando, clave = `${bulto.folio}|${tipo}|${codigo.trim()}`;
+  if (!movimientos.has(clave)) movimientos.set(clave, crypto.randomUUID());
+  const r = await pedir(`/api/bultos/${bulto.folio}/diferencia`, { id: movimientos.get(clave), tipo, codigo }).catch(() => null);
+  moviendo = false;
+  if (!r || r.status >= 500) return aviso('aviso-ajuste', 'No se supo si quedó. Repite lo mismo: no se mueve dos veces.');
+  movimientos.delete(clave);
+  if (ajustando !== bulto) return;   // se abrió otro bulto mientras tanto
+  if (!r.ok) { aviso('aviso-ajuste', r.cuerpo.error ?? 'No se pudo registrar.'); return ofrecer(r.cuerpo.agregable ?? null); }
+  ajustando = r.cuerpo; pintarAjuste();
+  const hacia = tipo === 'sobro' ? ajustando.destino_nombre : ajustando.origen_nombre;
+  aviso('aviso-ajuste', r.cuerpo.movida ? `${r.cuerpo.movida.codigo} · ${r.cuerpo.movida.nombre}: pasó a ${hacia}.` : 'Ya estaba registrado: no se movió otra vez.', true);
+}
+// El origen está en 0: no hay de dónde pasarla. Gerencia decide si entra como corrección de la tienda de destino.
+let porAgregar = null;
+function ofrecer(a) {
+  porAgregar = a && { ...a, id: crypto.randomUUID() };
+  $('fila-agregable').hidden = !a;
+  if (a) $('texto-agregable').textContent = `Si tienes ${a.codigo} en la mano, agrégala a ${TIENDAS[a.tienda]} como corrección de existencia (de ${a.esperado} a ${a.esperado + 1}).`;
+}
+$('agregable').addEventListener('click', async () => {
+  const a = porAgregar, bulto = ajustando;
+  if (!a) return;
+  $('agregable').disabled = true;
+  const r = await pedir(`/api/piezas/${a.producto_id}/existencia`, { id: a.id, tienda: a.tienda, fijar_a: a.esperado + 1, esperado: a.esperado, motivo: 'correccion' }).catch(() => null);
+  $('agregable').disabled = false;
+  if (!r || r.status >= 500) return aviso('aviso-ajuste', 'No se supo si quedó. Toca otra vez «Agregarla de todos modos»: no se suma dos veces.');
+  ofrecer(null);
+  aviso('aviso-ajuste', r.ok ? `${a.codigo} entró a ${TIENDAS[a.tienda]} como corrección: quedó con ${r.cuerpo.despues}.` : r.cuerpo.error ?? 'No se pudo agregar.', r.ok);
+  const otra = await pedir(`/api/bultos/${bulto.folio}`);
+  if (otra.ok && ajustando === bulto) { ajustando = otra.cuerpo; pintarAjuste(); }
+});
+const sobro = () => { const c = $('codigo-sobro').value; $('codigo-sobro').value = ''; mover('sobro', c); $('codigo-sobro').focus(); };
+$('sobro').addEventListener('click', sobro);
+$('codigo-sobro').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sobro(); } });
+$('ajuste').addEventListener('click', (e) => { const b = e.target.closest('[data-mover]'); if (b) mover(b.dataset.mover, b.dataset.codigo); });
 $('lineas-ajuste').addEventListener('click', async (e) => {
   const boton = e.target.closest('[data-corregir]');
   if (!boton || !ajustando) return;
-  const fila = boton.closest('.fila'), esperado = Number(fila.dataset.esperado);
+  const fila = boton.closest('[data-producto]'), esperado = Number(fila.dataset.esperado);
   const hay = fila.querySelector('input').value.trim(), motivo = fila.querySelector('select').value;
   if (!/^\d{1,3}$/.test(hay) || Number(hay) === esperado) return aviso('aviso-ajuste', 'Escribe cuántas unidades hay de verdad (distinto de lo que dice el sistema).');
-  if (Number(hay) > esperado && motivo !== 'correccion') return aviso('aviso-ajuste', 'Un sobrante se corrige con «Corrección»: robo y merma solo bajan la existencia.');
+  if (Number(hay) > esperado) return aviso('aviso-ajuste', 'Aquí solo se baja lo que se perdió. Si hay de más, escanéala en «Sobró una pieza que no se escaneó».');
   boton.disabled = true;
   // Un UUID por intento: si se corta la red y se repite el botón, el servidor responde lo mismo sin descontar dos veces.
   if (fila.dataset.clave !== `${hay}|${motivo}`) { fila.dataset.clave = `${hay}|${motivo}`; fila.dataset.intento = crypto.randomUUID(); }
