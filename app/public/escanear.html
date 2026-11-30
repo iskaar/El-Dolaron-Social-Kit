@@ -734,7 +734,7 @@ $('sin-codigo').addEventListener('click', () => {
 
 /* ---------- entradas: lector Bluetooth/USB, teclado y camara ---------- */
 
-escucharLector(({ codigo }) => { if (!piezaParaManual) recibir(codigo); });
+escucharLector(({ codigo }) => { if (!piezaParaManual) recibir(codigo); }, { alCortar: () => { mensaje('Lectura incompleta: escanea otra vez.'); avisar('no'); } });
 
 $('abrir-teclado').addEventListener('click', () => {
   $('teclado').hidden = !$('teclado').hidden;

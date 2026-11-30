@@ -583,3 +583,79 @@ test('diferencias (#978): solo gerencia, solo en un bulto recibido y con las mis
   assert.equal(conteos(m.db).bulto_lineas, antes.bulto_lineas);
   assert.deepEqual([m.stock(), m.enSucursal('romero')], [48, 2]);
 });
+
+async function enCaminoASalk(destino = 'salk') {
+  const m = montar();
+  const cap = m.yo(CAPTURISTA);
+  const folio = await m.nuevoBulto(cap, destino);
+  for (const codigo of ['ED-000001', 'ED-000001', 'ED-000002']) await m.escanear(cap, folio, codigo);
+  assert.equal((await cap(`/api/bultos/${folio}/cerrar`, {})).status, 200);
+  const salk = await m.terminal(PC_SALK);
+  const recibir = (codigo: string, id: string = crypto.randomUUID(), extra = {}) => salk('/api/bultos/recibir-pieza', { id, codigo, ...extra });
+  const estado = () => (m.db.prepare('select estado from bultos where folio = ?').get(folio) as { estado: string }).estado;
+  return { ...m, cap, folio, salk, recibir, estado };
+}
+
+test('#982 recibir por pieza: cada una entra sola, un reintento no suma, la última recibe el bulto y la suma se conserva', async () => {
+  const m = await enCaminoASalk();
+  const antes = m.total(), id = crypto.randomUUID();
+  const r = await m.recibir('1', id);
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  assert.deepEqual([r.cuerpo.folio, r.cuerpo.recibidas, r.cuerpo.piezas, r.cuerpo.entro.codigo], [m.folio, 1, 3, 'ED-000001']);
+  assert.equal((await m.recibir('ED-000001', id)).cuerpo.repetido, true);
+  assert.deepEqual([m.enSucursal('salk'), m.enCamino(), m.total(), m.estado()], [1, 1, antes, 'cerrado']);
+  assert.equal((await m.recibir('ED-000002', id)).status, 409, 'el mismo UUID con otra pieza');
+  await m.recibir('ED-000002');
+  const ultima = await m.recibir('ED-000001');
+  assert.deepEqual([ultima.cuerpo.estado, ultima.cuerpo.recibidas, ultima.cuerpo.lineas.length], ['recibido', 3, 3]);
+  assert.deepEqual([m.enSucursal('salk'), m.enSucursal('salk', PIEZA2), m.enCamino(), m.total()], [2, 1, 0, antes]);
+  const mov = m.db.prepare("select tienda, sum(cantidad) n from movimientos_existencia where producto_id = ? and tipo like 'bulto%' group by tienda order by tienda").all(PRODUCTO);
+  assert.deepEqual(mov.map((x: any) => [x.tienda, x.n]), [['salk', 2], ['soledad', -2]]);
+  const lista = (await m.yo(DUENO)('/api/bultos?estado=recibido', undefined, 'GET')).cuerpo;
+  assert.deepEqual(lista.map((b: any) => [b.folio, b.piezas]), [[m.folio, 3]], 'las partes no salen en la lista');
+});
+
+test('#982 una pieza de más, de otro bulto u otra tienda se rechaza sin mover nada', async () => {
+  const m = await enCaminoASalk();
+  await m.recibir('ED-000002');
+  const antes = conteos(m.db), stock = m.stock(PIEZA2);
+  const demas = await m.recibir('ED-000002');
+  assert.equal(demas.status, 409);
+  assert.equal(demas.cuerpo.sobra.codigo, 'ED-000002');
+  assert.equal((await m.recibir('ED-000002', crypto.randomUUID(), { avisar: true })).cuerpo.avisado, true);
+  assert.equal((await m.recibir('ED-000001', crypto.randomUUID(), { avisar: true })).status, 409, 'avisar nunca recibe');
+  assert.equal((await m.recibir('234')).status, 404);
+  assert.equal((await m.recibir('ED-000001', 'no-uuid')).status, 400);
+  const sigue = conteos(m.db);
+  const romero = await m.terminal(PC_ROMERO);
+  assert.equal((await romero('/api/bultos/recibir-pieza', { id: crypto.randomUUID(), codigo: 'ED-000001' })).status, 409);
+  assert.deepEqual([sigue, m.stock(PIEZA2), m.enSucursal('salk', PIEZA2), m.enSucursal('salk'), m.enSucursal('romero')], [antes, stock, 1, 0, 0]);
+});
+
+test('#982 bulto empezado: por folio solo lo completa gerencia y solo suma lo que faltaba', async () => {
+  const m = await enCaminoASalk();
+  const antes = m.total();
+  await m.recibir('ED-000001');
+  assert.equal((await m.salk('/api/bultos/recibir', { folio: m.folio })).status, 409);
+  const parte = (m.db.prepare("select folio from bultos where folio like '%/%'").get() as { folio: string }).folio;
+  assert.equal((await m.yo(DUENO)(`/api/bultos/${encodeURIComponent(parte)}/cancelar`, {})).status, 400, 'una parte no se toca por su folio');
+  const r = await m.yo(DUENO)('/api/bultos/recibir', { folio: m.folio });
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.deepEqual([r.cuerpo.piezas, m.enSucursal('salk'), m.enSucursal('salk', PIEZA2), m.total()], [3, 2, 1, antes]);
+  assert.equal((await m.recibir('ED-000001')).status, 409, 'ya no queda nada por recibir');
+  assert.equal((await m.salk('/api/bultos/recibir', { folio: m.folio })).cuerpo.ya_estaba, true);
+});
+
+test('#982 si el folio se recibe entre la lectura y el batch, todo se deshace', async () => {
+  const m = await enCaminoASalk();
+  const DB = m.env.DB as any, original = DB.batch;
+  DB.batch = async (s: unknown[]) => {
+    DB.batch = original;
+    m.db.prepare("update bultos set estado = 'recibido' where folio = ?").run(m.folio);
+    return original.call(DB, s);
+  };
+  const r = await m.recibir('ED-000001');
+  assert.equal(r.status, 409, JSON.stringify(r.cuerpo));
+  assert.equal(m.enSucursal('salk'), 0);
+  assert.equal((m.db.prepare("select count(*) n from bultos where folio like '%/%'").get() as any).n, 0);
+});

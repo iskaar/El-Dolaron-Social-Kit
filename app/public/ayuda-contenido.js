@@ -367,11 +367,13 @@ export const ESCENARIOS = [
     pasos: [
       'No lo cobres: un código que empieza con BU- es un bulto de mercancía que viaja entre tiendas.',
       'Toca «Más», arriba, y luego «Bultos».',
-      'En la pestaña «Recibir», escribe o escanea el folio (BU-XXXXX) y toca «Recibir».',
+      'En la pestaña «Recibir», escanea la etiqueta de cada pieza: entra a tu tienda y la pantalla dice cuántas faltan. Compara el nombre con la pieza que tienes en la mano.',
+      'Si sale «Sin respuesta en», no la escanees otra vez: toca «Reintentar». Si una pieza no viene en el bulto, toca «Avisar a gerencia».',
+      'Si no puedes escanear, escribe el folio (BU-XXXXX) y toca «Recibir»: el bulto entra completo.',
     ],
     ojo: 'Si en el bulto sobra o falta una pieza, no la cobres: apártala y avisa a gerencia con el folio del bulto. Solo gerencia lo corrige, en «Sobrantes y faltantes».',
     pantalla: 'caja',
-    textos: [['bultos', 'Sobrantes y faltantes'], 'Más', 'es un bulto, no una pieza', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'BU-XXXXX']],
+    textos: [['bultos', 'Sobrantes y faltantes'], 'Más', 'es un bulto, no una pieza', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'BU-XXXXX'], ['bultos', 'Sin respuesta en'], ['bultos', 'Reintentar'], ['bultos', 'Avisar a gerencia']],
   },
   {
     id: 'cliente-se-arrepiente', categoria: 'cobrar', titulo: 'El cliente se arrepiente antes de pagar',
