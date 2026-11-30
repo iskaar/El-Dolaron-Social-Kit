@@ -9,6 +9,7 @@
  */
 import { TIENDAS, TIENDA_CENTRAL, esTienda, leerUsuario, type Usuario } from './cuentas.ts';
 import { folioEnCaminoSql, sentenciasMover, unidadesEn } from './existencias.ts';
+import { avisarDueno } from './avisos.ts';
 import { conciliarSeguro } from './mercadolibre.ts';
 import { LIBRE_SQL } from './venta-en-mano.ts';
 
@@ -54,9 +55,22 @@ const diferenciasDe = async (env: Env, b: Bulto) => (await env.DB.prepare(
    from bultos d join bulto_lineas l on l.bulto_id = d.id join productos p on p.id = l.producto_id
    where d.transicion = ? and d.estado = 'recibido' order by d.recibido_en, d.id`).bind(b.destino, DIFERENCIA + b.folio).all<Diferencia>()).results;
 
+/**
+ * Recibir pieza por pieza (#982): cada escaneo pasa UN renglón del bulto a una «parte», un bulto de una pieza ya recibido con folio
+ * `<folio>/<8 letras>` (leerFolio no lo acepta: no se abre, recibe ni cancela). Al moverse el renglón, «en camino», existencias e historial
+ * salen de las mismas sumas de siempre, y recibir el resto por folio solo suma lo que quedó. El rango por folio usa su índice único.
+ */
+const partesDe = async (env: Env, b: Bulto) => (await env.DB.prepare(
+  `select l.id, l.producto_id, p.codigo, p.nombre, p.precio, l.cantidad, l.creado_en
+   from bultos d join bulto_lineas l on l.bulto_id = d.id join productos p on p.id = l.producto_id
+   where d.folio > ? and d.folio < ? and d.estado = 'recibido' order by d.recibido_en desc, d.id`)
+  .bind(`${b.folio}/`, `${b.folio}0`).all<Linea>()).results;   // '0' es el carácter que sigue a '/'
+
 /** El bulto como lo ve la pantalla: sin tokens, con nombres de tienda, piezas y valor (centavos, a precio de hoy). */
 async function vista(env: Env, b: Bulto, conLineas: boolean) {
-  const lineas = await lineasDe(env, b.id);
+  const pendientes = await lineasDe(env, b.id);
+  const partes = await partesDe(env, b);
+  const lineas = [...pendientes.map((l) => ({ ...l, recibida: b.estado === 'recibido' })), ...partes.map((l) => ({ ...l, recibida: true }))];
   // #798: en un bulto recibido, lo que hay AHORA de cada pieza en la tienda destino: es la `esperado` del ajuste de faltante o sobrante.
   const ajustable = conLineas && b.estado === 'recibido'
     ? await Promise.all(lineas.map(async (l) => ({ ...l, existencia_destino: await unidadesEn(env, b.destino, l.producto_id) }))) : lineas;
@@ -65,6 +79,7 @@ async function vista(env: Env, b: Bulto, conLineas: boolean) {
   const { transicion: _t, ...publico } = b;
   return {
     ...publico, origen_nombre: nombreTienda(b.origen), destino_nombre: nombreTienda(b.destino), piezas, valor,
+    recibidas: lineas.reduce((n, l) => n + (l.recibida ? l.cantidad : 0), 0),
     ...(conLineas ? { lineas: ajustable } : {}),
     ...(conLineas && b.estado === 'recibido' ? { diferencias: await diferenciasDe(env, b) } : {}),
     etiqueta: { folio: b.folio, destino: nombreTienda(b.destino), origen: nombreTienda(b.origen), piezas,
@@ -189,6 +204,65 @@ async function sinExistencia(env: Env, b: Bulto, tipo: 'sobro' | 'falto', pieza:
     agregable: { producto_id: pieza.id, codigo: pieza.codigo, nombre, tienda: b.destino, esperado: await unidadesEn(env, b.destino, pieza.id) } }, 409);
 }
 
+/** Escanear una pieza al recibir (#982): entra a `tienda` si viene en un bulto en camino hacia ella. El UUID del escaneo es el id de su parte. */
+async function recibirPieza(
+  request: Request, env: Env, ctx: ExecutionContext, c: Record<string, unknown>, correo: string, tienda: string,
+): Promise<Response> {
+  const id = String(c.id ?? '');
+  if (!UUID.test(id)) return json({ error: 'Escaneo inválido.' }, 400);
+  const pieza = await piezaQueViaja(env, c.codigo);
+  if (pieza instanceof Response) return pieza;
+  const preferido = leerFolio(c.folio) ?? '';   // el bulto de la pieza anterior: si la pieza viene en varios, se sigue con ese
+  const respuesta = async (folio: string, repetido: boolean) => json({
+    ...(await vista(env, (await porFolio(env, folio))!, true)), repetido, entro: { codigo: pieza.codigo, nombre: pieza.nombre } }, repetido ? 200 : 201);
+
+  for (let intento = 0; intento < 6; intento += 1) {
+    const previa = await env.DB.prepare('select b.folio, b.destino, l.producto_id from bultos b left join bulto_lineas l on l.bulto_id = b.id where b.id = ?')
+      .bind(id).first<{ folio: string; destino: string; producto_id: string | null }>();
+    if (previa) return previa.folio.includes('/') && previa.destino === tienda && previa.producto_id === pieza.id
+      ? respuesta(previa.folio.split('/')[0], true) : json({ error: 'Ese identificador ya es de otro movimiento.' }, 409);
+
+    // La pantalla arma de una en una; un renglón de varias unidades (API) no se parte: se recibe por folio.
+    const linea = await env.DB.prepare(`select l.id, b.id as bulto_id, b.folio, b.origen from bulto_lineas l join bultos b on b.id = l.bulto_id
+      where l.producto_id = ? and l.quitada_en is null and l.cantidad = 1 and b.estado = 'cerrado' and b.destino = ?
+      order by b.folio = ? desc, b.cerrado_en, l.creado_en, l.id limit 1`)
+      .bind(pieza.id, tienda, preferido).first<{ id: string; bulto_id: string; folio: string; origen: string }>();
+    if (!linea) {
+      const nombre = pieza.nombre || pieza.codigo;
+      const error = `${nombre} (${pieza.codigo}) no viene en lo que falta por recibir en esta tienda. Compara la etiqueta y apártala para gerencia.`;
+      if (c.avisar === true) {
+        avisarDueno(env, ctx, request, `Pieza que no viene en bulto: ${nombreTienda(tienda)}`,
+          `${pieza.codigo} · ${nombre}: se escaneó al recibir y no viene en ningún bulto en camino. No se movió existencia.`, { frase: 'Revísalo en', ruta: '/bultos' });
+        return json({ error, avisado: true }, 409);
+      }
+      return json({ error, sobra: { codigo: pieza.codigo, nombre } }, 409);
+    }
+    if (c.avisar === true) return json({ error: 'Esa pieza ya viene en un bulto en camino: escanéala otra vez.' }, 409);
+    const ahora = new Date().toISOString(), parte = `${linea.folio}/${id.slice(0, 8)}`;
+    try {
+      await env.DB.batch([
+        env.DB.prepare('insert into bultos (id, folio, origen, destino, creado_por, creado_en) values (?, ?, ?, ?, ?, ?)')
+          .bind(id, parte, linea.origen, tienda, correo, ahora),
+        // Si otro la ganó (otra computadora o el folio completo) no se mueve nada, y cerrar la parte vacía aborta todo (trigger bulto_no_vacio).
+        env.DB.prepare(`update bulto_lineas set bulto_id = ? where id = ? and bulto_id = ? and quitada_en is null
+          and exists (select 1 from bultos where id = ? and estado = 'cerrado')`).bind(id, linea.id, linea.bulto_id, linea.bulto_id),
+        env.DB.prepare(`update bultos set estado = 'cerrado', cerrado_por = ?, cerrado_en = ? where id = ?`).bind(correo, ahora, id),
+        env.DB.prepare(`update bultos set estado = 'recibido', recibido_por = ?, recibido_en = ?, transicion = 'parte' where id = ?`).bind(correo, ahora, id),
+        ...sentenciasMover(env, tienda, pieza.id, 1, ahora),
+        // La última pieza recibe el bulto.
+        env.DB.prepare(`update bultos set estado = 'recibido', recibido_por = ?, recibido_en = ?, transicion = ? where id = ? and estado = 'cerrado'
+          and not exists (select 1 from bulto_lineas where bulto_id = ? and quitada_en is null)`).bind(correo, ahora, id, linea.bulto_id, linea.bulto_id),
+      ]);
+    } catch (error) {
+      if (!/bulto vacio|UNIQUE|PRIMARY/i.test(String(error))) throw error;
+      continue;
+    }
+    conciliar(env, ctx, [pieza.id], [tienda]);
+    return respuesta(linea.folio, false);
+  }
+  return json({ error: 'Otra computadora está recibiendo lo mismo. Escanéala otra vez.' }, 409);
+}
+
 export async function rutaBultos(
   request: Request, env: Env, ctx: ExecutionContext, url: URL, usuario: Usuario | null, correo: string, tienda: string,
 ): Promise<Response> {
@@ -203,6 +277,7 @@ export async function rutaBultos(
     const { results } = await env.DB.prepare(`select ${COLUMNAS} from bultos where estado = 'cerrado' and destino = ? order by cerrado_en`).bind(tienda).all<Bulto>();
     return json(await Promise.all(results.map((b) => vista(env, b, false))));
   }
+  if (ruta === '/api/bultos/recibir-pieza' && metodo === 'POST') return recibirPieza(request, env, ctx, await cuerpo(), correo, tienda);
   if (ruta === '/api/bultos/recibir' && metodo === 'POST') {
     const folio = leerFolio((await cuerpo()).folio);
     if (!folio) return json({ error: 'Escribe el folio del bulto (BU- y cinco caracteres).' }, 400);
@@ -213,6 +288,9 @@ export async function rutaBultos(
     if (b.estado === 'abierto') return json({ error: 'Ese bulto todavía no está cerrado: en Soledad aún lo están armando.' }, 409);
     if (b.estado === 'cancelado') return json({ error: 'Ese bulto se canceló: sus piezas volvieron a la tienda de origen.' }, 409);
     if (b.estado === 'cerrado') {
+      // #982: empezado pieza por pieza, lo que no apareció es un faltante y lo resuelve gerencia (#978): el folio ya no lo da por llegado.
+      const recibidas = esDueno ? 0 : (await partesDe(env, b)).length;
+      if (recibidas) return json({ error: `${folio} ya se está recibiendo pieza por pieza: escanea las que faltan. Si una no aparece, avisa a gerencia.` }, 409);
       const token = crypto.randomUUID(), ahora = new Date().toISOString();
       await env.DB.batch([
         env.DB.prepare(`update bultos set estado = 'recibido', recibido_por = ?, recibido_en = ?, transicion = ? where id = ? and estado = 'cerrado'`)
@@ -231,7 +309,7 @@ export async function rutaBultos(
 
   if (ruta === '/api/bultos' && metodo === 'GET') {
     const estados = url.searchParams.get('estado') === 'recibido' ? ['recibido'] : url.searchParams.get('estado') === 'abierto' ? ['abierto'] : ['abierto', 'cerrado'];
-    const { results } = await env.DB.prepare(`select ${COLUMNAS} from bultos where estado in (${estados.map(() => '?').join(',')}) and transicion not like '${DIFERENCIA}%' order by creado_en desc limit 100`)
+    const { results } = await env.DB.prepare(`select ${COLUMNAS} from bultos where estado in (${estados.map(() => '?').join(',')}) and transicion not like '${DIFERENCIA}%' and folio not like '%/%' order by creado_en desc limit 100`)
       .bind(...estados).all<Bulto>();
     return json(await Promise.all(results.map((b) => vista(env, b, false))));
   }

@@ -174,7 +174,7 @@ async function recibir({ codigo, origen }) {
   if (modo === 'buscar') { await buscar(false, true); await confirmarEnPiso(codigo, origen); }
   else if ($(`modo-${modo}`).dataset.activo) await (await cargar(modo)).leer?.(codigo);
 }
-const lector=escucharLector((lectura) => recibir(lectura).catch(e=>mensaje(e.message,'error')), { caja:$('consulta') });
+const lector=escucharLector((lectura) => recibir(lectura).catch(e=>mensaje(e.message,'error')), { caja:$('consulta'), alCortar:() => mensaje('Lectura incompleta: escanea otra vez.','error') });
 contexto.recibir=(codigo,origen)=>lector.recibir(codigo,origen);
 $('busqueda').onsubmit = (e) => { e.preventDefault(); void lector.recibir($('consulta').value,'caja'); };
 $('tienda')?.addEventListener('change', () => void buscar());   // #798: filtrar por dónde está la pieza

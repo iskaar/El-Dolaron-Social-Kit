@@ -67,7 +67,7 @@ $('consulta').addEventListener('input', () => {
 });
 const foco = () => { $('consulta').focus({ preventScroll:true }); $('consulta').select(); };
 $('volver').addEventListener('click', () => { ficha.invalidar(); document.body.classList.remove('con-ficha'); foco(); });
-escucharLector(({ codigo }) => { $('consulta').value = codigo; void buscar(); });
+escucharLector(({ codigo }) => { $('consulta').value = codigo; void buscar(); }, { alCortar: () => mensaje('Lectura incompleta: escanea otra vez.') });
 $('camara').addEventListener('click', async () => {
   if ($('camara').disabled) return;
   $('camara').disabled = true;

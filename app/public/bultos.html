@@ -29,6 +29,7 @@
   button.peligro { background: #fff; color: var(--rojo); border: 1px solid var(--rojo); }
   button:disabled { opacity: .5; cursor: default; }
   .aviso { font-size: 14px; min-height: 1.2em; margin: 8px 0 0; color: var(--rojo); }
+  #aviso-recibir, #aviso-armar { font-size: 20px; font-weight: 700; }
   .aviso.ok { color: var(--verde); }
   .vacio, small { color: #5b6478; font-size: 13px; }
   .total { font-weight: 700; }
@@ -66,6 +67,7 @@
         <button type="button" id="agregar">Agregar</button>
       </div>
       <p class="aviso" id="aviso-armar" role="status"></p>
+      <p class="fila" id="reintento-armar" hidden><button type="button" data-reintentar>Reintentar</button></p>
       <div id="lineas"></div>
       <p class="total" id="resumen-abierto"></p>
       <div class="fila">
@@ -90,12 +92,14 @@
   <section id="v-recibir">
     <div class="panel">
       <h2>Recibir un bulto</h2>
-      <p class="vacio" style="margin-top:0">Escanea el folio de la etiqueta del bulto o escríbelo (BU- y cinco caracteres). Las piezas entran a la existencia de esta tienda; no se vuelven a escanear una por una.</p>
+      <p class="vacio" style="margin-top:0">Escanea la etiqueta de cada pieza: entra a esta tienda y el sistema encuentra su bulto. Revisa que el nombre sea el de la pieza que tienes en la mano. Las bandas y los botes no se escanean. Si no puedes escanear, escribe el folio del bulto (BU- y cinco caracteres): entra completo.</p>
       <div class="fila">
-        <input type="text" id="folio" placeholder="BU-XXXXX" autocomplete="off" autocapitalize="characters" maxlength="12">
+        <input type="text" id="folio" placeholder="Escanea una pieza (o escribe BU-XXXXX)" autocomplete="off" autocapitalize="characters" maxlength="40">
         <button type="button" id="recibir">Recibir</button>
       </div>
       <p class="aviso" id="aviso-recibir" role="status"></p>
+      <p class="fila" id="reintento-recibir" hidden><button type="button" data-reintentar>Reintentar</button></p>
+      <div id="rechazadas"></div>
       <div id="recibido"></div>
     </div>
     <div class="panel">
@@ -201,23 +205,47 @@ $('crear').addEventListener('click', async () => {
   pintarAbierto(r.cuerpo);
   $('codigo').focus();
 });
-// Cada escaneo lleva su UUID: si la red falla y se reintenta, el servidor no mete dos veces. El UUID se renueva solo cuando el servidor contestó.
-let escaneoPendiente = null;
-async function agregar(codigo) {
-  if (!abierto || !codigo.trim()) return;
-  escaneoPendiente = escaneoPendiente?.codigo === codigo ? escaneoPendiente : { codigo, id: crypto.randomUUID() };
-  const r = await pedir(`/api/bultos/${abierto.folio}/piezas`, { id: escaneoPendiente.id, codigo }).catch(() => null);
-  if (!r) return aviso('aviso-armar', 'Sin red: no se agregó. Vuelve a escanear la misma etiqueta cuando haya conexión.');
-  escaneoPendiente = null;
-  if (!r.ok) return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo agregar.');
-  pintarAbierto(r.cuerpo);
+// Cada escaneo lleva su UUID y espera su turno (#982): dos piezas iguales seguidas son dos escaneos, y si la red falla la fila se detiene
+// y «Reintentar» manda el MISMO escaneo, así que el servidor no lo cuenta dos veces.
+function filaDeEscaneos(clave, enviar, alResponder) {
+  const fila = []; let ocupada = false, detenida = false;
+  const avanzar = async () => {
+    if (ocupada || !fila.length) return;
+    ocupada = true; detenida = false; $(`reintento-${clave}`).hidden = true;
+    while (fila.length) {
+      const e = fila[0], r = await enviar(e).catch(() => null);
+      if (!r || r.status >= 500 || r.status === 401) { detenida = true; break; }
+      fila.shift();
+      alResponder(r, e);
+    }
+    ocupada = false;
+    if (detenida) {
+      $(`reintento-${clave}`).hidden = false;
+      aviso(`aviso-${clave}`, `Sin respuesta en ${fila[0].codigo}. No la escanees otra vez: toca «Reintentar».${fila.length > 1 ? ` Esperan ${fila.length} escaneos.` : ''}`);
+    }
+  };
+  $(`reintento-${clave}`).addEventListener('click', (e) => { if (e.target.closest('[data-reintentar]')) avanzar(); });
+  return {
+    meter(e) {
+      if (detenida) return aviso(`aviso-${clave}`, `Primero toca «Reintentar». ${e.codigo} no se guardó: escanéala después.`);
+      fila.push({ ...e, id: crypto.randomUUID() }); avanzar();
+    },
+    pendientes: () => fila.length,
+  };
+}
+const filaArmar = filaDeEscaneos('armar', (e) => pedir(`/api/bultos/${e.folio}/piezas`, { id: e.id, codigo: e.codigo }), (r, e) => {
+  if (!r.ok) return aviso('aviso-armar', `${e.codigo}: ${r.cuerpo.error ?? 'No se pudo agregar.'}`);
+  if (abierto?.folio === e.folio) pintarAbierto(r.cuerpo);
   const a = r.cuerpo.agregada;
   aviso('aviso-armar', a ? `${a.codigo} · ${a.nombre}` : 'Ya estaba agregada.', true);
-}
+});
+function agregar(codigo) { if (abierto && codigo.trim()) filaArmar.meter({ folio: abierto.folio, codigo: codigo.trim() }); }
+// El bulto no se cierra, se cancela ni se suelta con escaneos por guardar.
+const faltaGuardar = () => filaArmar.pendientes() > 0 && (aviso('aviso-armar', 'Todavía se guardan escaneos: espera o toca «Reintentar».'), true);
 $('agregar').addEventListener('click', () => { const c = $('codigo').value; $('codigo').value = ''; agregar(c); $('codigo').focus(); });
 $('codigo').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('agregar').click(); } });
 // El lector manda ráfagas de teclas fuera de los campos: se toman como un código escaneado.
-escucharLector(({ codigo }) => { if (!$('v-armar').hidden && abierto) agregar(codigo); else if (!$('v-recibir').hidden) { $('folio').value = codigo; $('recibir').click(); } else if (!$('v-ajustar').hidden && ajustando) mover('sobro', codigo); }, { caja: null });
+escucharLector(({ codigo }) => { if (!$('v-armar').hidden && abierto) agregar(codigo); else if (!$('v-recibir').hidden) { entrada(codigo); } else if (!$('v-ajustar').hidden && ajustando) mover('sobro', codigo); }, { alCortar: () => { for (const v of ['armar', 'recibir', 'ajuste']) aviso(`aviso-${v}`, 'Lectura incompleta: escanea otra vez.'); } });
 $('lineas').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-quitar]');
   if (!b || !abierto) return;
@@ -226,9 +254,9 @@ $('lineas').addEventListener('click', async (e) => {
   pintarAbierto(r.cuerpo);
   aviso('aviso-armar', 'Pieza quitada: volvió a la existencia de origen.', true);
 });
-$('soltar').addEventListener('click', () => { pintarAbierto({ estado: '' }); cargarAbiertos(); });
+$('soltar').addEventListener('click', () => { if (faltaGuardar()) return; pintarAbierto({ estado: '' }); cargarAbiertos(); });
 $('cancelar').addEventListener('click', async () => {
-  if (!abierto || !confirm(`¿Cancelar el bulto ${abierto.folio}? Todas sus piezas vuelven a la existencia de origen.`)) return;
+  if (!abierto || faltaGuardar() || !confirm(`¿Cancelar el bulto ${abierto.folio}? Todas sus piezas vuelven a la existencia de origen.`)) return;
   const r = await pedir(`/api/bultos/${abierto.folio}/cancelar`, {});
   if (!r.ok) return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo cancelar.');
   pintarAbierto({ estado: '' });
@@ -247,7 +275,7 @@ async function imprimirEtiqueta(b, aviso_) {
   return ok;
 }
 $('cerrar').addEventListener('click', async () => {
-  if (!abierto) return;
+  if (!abierto || faltaGuardar()) return;
   const r = await pedir(`/api/bultos/${abierto.folio}/cerrar`, {});
   if (!r.ok) return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo cerrar.');
   const cerrado = r.cuerpo;
@@ -262,7 +290,7 @@ async function cargarCamino() {
   const cerrados = (r.cuerpo ?? []).filter?.((b) => b.estado === 'cerrado') ?? [];
   $('camino').innerHTML = !r.ok || cerrados.length === 0 ? '<p class="vacio">No hay bultos en camino.</p>' : cerrados.map((b) => `
     <div class="fila"><span class="folio">${b.folio}</span>
-      <span class="grande">${escapar(b.origen_nombre)} → ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'} · ${pesos(b.valor)}</small></span>
+      <span class="grande">${escapar(b.origen_nombre)} → ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}${b.recibidas ? ` · ${b.recibidas} ya recibidas` : ''} · ${pesos(b.valor)}</small></span>
       <button type="button" class="claro" data-imprimir="${b.folio}">Reimprimir etiqueta</button></div>`).join('') + '<p class="aviso" id="aviso-camino" role="status"></p>';
 }
 $('camino').addEventListener('click', async (e) => {
@@ -280,8 +308,40 @@ async function cargarEntrantes() {
   const r = await pedir('/api/bultos/entrantes');
   $('entrantes').innerHTML = !r.ok ? `<p class="vacio">${escapar(r.cuerpo.error ?? 'Sin conexión.')}</p>` : r.cuerpo.length === 0
     ? '<p class="vacio">No hay bultos en camino hacia esta tienda.</p>' : r.cuerpo.map((b) => `
-    <div class="fila"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}</small></span>
-      <button type="button" class="claro" data-recibir="${b.folio}">Recibir</button></div>`).join('');
+    <div class="fila"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.recibidas} de ${b.piezas} recibidas</small></span>
+      ${b.recibidas && !dueno ? '' : `<button type="button" class="claro" data-recibir="${b.folio}">${b.recibidas ? 'Dar por llegado lo que falta' : 'Recibir completo'}</button>`}</div>`).join('');
+}
+let ultimoFolio = '';   // el bulto de la última pieza: si la siguiente viene en varios, se sigue con este
+const filaRecibir = filaDeEscaneos('recibir', (e) => pedir('/api/bultos/recibir-pieza', { id: e.id, codigo: e.codigo, folio: ultimoFolio }), (r, e) => {
+  if (!r.ok) {
+    aviso('aviso-recibir', r.cuerpo.error ?? 'No se pudo recibir.');
+    // Lo que no entró se queda a la vista aunque se siga escaneando.
+    $('rechazadas').insertAdjacentHTML('afterbegin', `<div class="fila"><span class="grande aviso">No entró ${escapar(e.codigo)}: ${escapar(r.cuerpo.error ?? 'No se pudo recibir.')}</span>
+      ${r.cuerpo.sobra ? `<button type="button" class="claro" data-avisar="${escapar(r.cuerpo.sobra.codigo)}">Avisar a gerencia</button>` : ''}</div>`);
+    return;
+  }
+  const b = r.cuerpo, faltan = b.piezas - b.recibidas;
+  ultimoFolio = b.folio;
+  aviso('aviso-recibir', `✓ ${b.entro.codigo} · ${b.entro.nombre} · ${b.folio}: ${b.recibidas} de ${b.piezas}. ${faltan ? `Faltan ${faltan}.` : 'Bulto completo.'}`, true);
+  $('recibido').innerHTML = `<details${faltan ? '' : ' open'}><summary>${faltan ? `Ver las ${faltan} que faltan de ${b.folio}` : `${b.folio} completo`}</summary>${
+    b.lineas.filter((l) => !faltan || !l.recibida).map((l) => `<div class="fila"><span class="grande"><b>${escapar(l.codigo)}</b> ${escapar(l.nombre)} <small>×${l.cantidad} · ${pesos(l.precio)}</small></span></div>`).join('')}</details>`;
+  if (filaRecibir.pendientes() === 0) cargarEntrantes();
+});
+// Solo avisa: no vuelve a intentar recibirla (tocar el botón no es escanear).
+$('rechazadas').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-avisar]');
+  if (!b) return;
+  b.disabled = true;
+  const r = await pedir('/api/bultos/recibir-pieza', { id: crypto.randomUUID(), codigo: b.dataset.avisar, avisar: true }).catch(() => null);
+  b.disabled = !!r?.cuerpo.avisado;
+  b.textContent = r?.cuerpo.avisado ? 'Gerencia avisada' : 'No salió: avisar otra vez';
+});
+/** Lo escaneado o escrito en Recibir: un folio recibe el bulto; lo demás es una pieza. */
+function entrada(texto) {
+  const t = texto.trim();
+  $('folio').value = '';
+  if (!t) return;
+  if (/^BU-?[A-HJ-NP-Z2-9]{5}$/i.test(t)) recibir(t); else filaRecibir.meter({ codigo: t });
 }
 async function recibir(folio) {
   const r = await pedir('/api/bultos/recibir', { folio });
@@ -291,9 +351,9 @@ async function recibir(folio) {
   $('folio').value = '';
   cargarEntrantes();
 }
-$('recibir').addEventListener('click', () => recibir($('folio').value));
+$('recibir').addEventListener('click', () => { entrada($('folio').value); $('folio').focus(); });
 $('folio').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('recibir').click(); } });
-$('entrantes').addEventListener('click', (e) => { const b = e.target.closest('[data-recibir]'); if (b) recibir(b.dataset.recibir); });
+$('entrantes').addEventListener('click', (e) => { const b = e.target.closest('[data-recibir]'); if (b && confirm(`¿Recibir ${b.dataset.recibir} completo, sin escanear sus piezas?`)) recibir(b.dataset.recibir); });
 
 /* ---------- ajustar faltantes y sobrantes (#798, solo el dueño) ---------- */
 let ajustando = null;   // el bulto recibido que se está corrigiendo
