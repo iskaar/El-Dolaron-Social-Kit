@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { PUERTA } from './prueba-caja.ts';
-import { agregarYMarcar, leerMultiplicador, avisoExistencia, avisoDondeHay, puedeVenderEnMano, MOTIVOS_EN_MANO, SIN_RED_EN_MANO } from '../public/venta.js';
+import { agregarYMarcar, leerMultiplicador, avisoExistencia, avisoDondeHay, puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO } from '../public/venta.js';
 import { codigoDeDigitos } from '../public/code128.js';
 
 const fuente = readFileSync('public/caja.html', 'utf8').replace(/\r\n/g, '\n');
@@ -34,7 +34,7 @@ function montar(piezas: any[], { existencia = null as any } = {}) {
   let liberar!: () => void;
   const descarga = new Promise<void>((r) => { liberar = r; });
   const contexto: Record<string, unknown> = {
-    $, cerrarPaneles() {}, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, avisoDondeHay, puedeVenderEnMano, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, ...PUERTA,
+    $, cerrarPaneles() {}, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, avisoDondeHay, puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, ...PUERTA,
     fetch: () => Promise.resolve({ ok: true, json: async () => existencia }),
     precioHoy: (p: any) => p.precio, navigator: { onLine: true }, cargarPedido() {}, buscarSocio() {}, cargarCatalogo: () => descarga, pintar() {},
     sonar: (t: string) => sonidos.push(t), TONO_RECHAZO: 'rechazo', TONO_PIEZA: 'pieza', ofrecerEnMano() {}, ocultarEnMano() {},

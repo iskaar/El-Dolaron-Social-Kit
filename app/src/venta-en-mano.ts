@@ -9,7 +9,7 @@
 import { enviarAviso } from './avisos.ts';
 import { TIENDA_CENTRAL, TIENDAS, esTienda } from './cuentas.ts';
 import { unidadesEn, enCaminoSql, folioEnCaminoSql } from './existencias.ts';
-import { MOTIVOS_EN_MANO } from '../public/venta.js';
+import { MOTIVOS_EN_MANO, esGenerico } from '../public/venta.js';
 
 export const MOTIVO_AJUSTE = 'hallada_en_caja';
 const DIAS_LISTA = 7;
@@ -46,7 +46,7 @@ interface PiezaMarcada {
  * mensaje claro. `lineas` son las del cliente y `preparadas` las que armó el servidor, en el mismo orden.
  */
 export async function validarEnMano(
-  env: Env, tienda: string, lineas: { producto_id?: unknown; en_mano?: unknown }[], preparadas: { producto_id: string; cantidad: number; sinInventario: boolean }[],
+  env: Env, tienda: string, lineas: { producto_id?: unknown; en_mano?: unknown }[], preparadas: { producto_id: string; codigo: string; cantidad: number; sinInventario: boolean }[],
 ): Promise<{ ok: true; marcas: MarcaEnMano[] } | { ok: false; error: string; status: number }> {
   const marcas: MarcaEnMano[] = [];
   for (const [i, l] of lineas.entries()) {
@@ -58,8 +58,9 @@ export async function validarEnMano(
       || typeof esperado !== 'number' || !Number.isInteger(esperado) || esperado < 0 || esperado > 999)
       return { ok: false, status: 400, error: 'La marca «La tengo en la mano» es inválida: escoge uno de los tres motivos.' };
     const p = preparadas[i];
-    // Una pieza a la vez y con la existencia en 0 que vio la caja: es lo único que ofrece la pantalla.
-    if (esperado !== 0 || p.cantidad !== 1)
+    // Una pieza a la vez y con la existencia en 0 que vio la caja: es lo único que ofrece la pantalla. Un genérico (#980) acepta varias y
+    // existencia parcial, pero debe faltar al menos una.
+    if (esGenerico(p.codigo) ? p.cantidad <= esperado : esperado !== 0 || p.cantidad !== 1)
       return { ok: false, status: 400, error: 'La pieza «en la mano» se vende de una en una y solo cuando la caja la ve con existencia 0.' };
     if (preparadas.filter((x) => x.producto_id === p.producto_id).length > 1)
       return { ok: false, status: 400, error: 'Una pieza marcada «La tengo en la mano» solo puede ir en un renglón.' };
@@ -153,13 +154,13 @@ const dondeDe = (tienda: string, caja: string) => [caja, esTienda(tienda) ? TIEN
 
 /** Después de responder: si algún ajuste sí se aplicó, aviso al dueño (celular o correo). Una venta sin ajuste (la existencia ya había cambiado) no avisa. */
 export async function avisarEnMano(env: Env, request: Request, ventaId: string): Promise<void> {
-  const { results } = await env.DB.prepare(`select codigo, nombre, antes, razon, caja, tienda, otras from conteo_ajustes
-    where venta_id = ? and motivo = '${MOTIVO_AJUSTE}' order by id`).bind(ventaId).all<{ codigo: string; nombre: string; antes: number; razon: string; caja: string; tienda: string; otras: string }>();
+  const { results } = await env.DB.prepare(`select codigo, nombre, cantidad, antes, razon, caja, tienda, otras from conteo_ajustes
+    where venta_id = ? and motivo = '${MOTIVO_AJUSTE}' order by id`).bind(ventaId).all<{ codigo: string; nombre: string; cantidad: number; antes: number; razon: string; caja: string; tienda: string; otras: string }>();
   if (!results.length) return;
-  const piezas = results.map((r) => `${r.codigo} ${r.nombre} (motivo: ${MOTIVOS_EN_MANO[r.razon as keyof typeof MOTIVOS_EN_MANO] ?? r.razon})${r.otras ? ` ${r.otras}` : ''}`).join('; ');
+  const piezas = results.map((r) => `${r.cantidad > 1 ? `${r.cantidad} × ` : ''}${r.codigo} ${r.nombre} (motivo: ${MOTIVOS_EN_MANO[r.razon as keyof typeof MOTIVOS_EN_MANO] ?? r.razon})${r.otras ? ` ${r.otras}` : ''}`).join('; ');
   const donde = dondeDe(results[0].tienda, results[0].caja);
   await enviarAviso(env, request, 'Pieza vendida sin existencia',
-    `Se vendió${results.length > 1 ? 'eron' : ''} con la existencia en 0 porque el cliente la traía en la mano${donde ? ` (${donde})` : ''}: ${piezas}. Revisa de dónde salió.`,
+    `Se vendió${results.length > 1 ? 'eron' : ''} sin existencia suficiente porque el cliente la traía en la mano${donde ? ` (${donde})` : ''}: ${piezas}. Revisa de dónde salió.`,
     { frase: 'Revísala en', ruta: '/avisos' });
 }
 

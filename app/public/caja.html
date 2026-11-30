@@ -687,7 +687,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
 import { CATEGORIAS_GASTO } from '/categorias.js';
 import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAlcanza, mixtoValido, montosRapidos, montoTransferidoRazonable, dolaronesGanados, saldoCanjeable, maximoCanje, MINIMO_REGALO, descuentoDe, TOPE_DESCUENTO, TOPE_DESCUENTO_CAJERO, TICKET_VIGENTE_MS, huellaTicket, DENOMINACIONES, contadoDe, promoInauguracion, letreroPromo, desfaseReloj, anticipoDePedido, transferenciaDe, CLAVE_DESDE, BANCOS, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin,
   esBusquedaPorTexto, avisoExistencia, avisoDondeHay, moverSugerencia, cancelarPideConfirmar, nVentas, avisoCorteSinEnviar, gastoRequiereDueno, pesosExactos, centavosDeTexto, alertaConteo,
-  MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada } from '/venta.js';
+  MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada } from '/venta.js';
 import { abrirCamara } from '/camara.js';
 import {
   reconectarImpresora, conectarImpresora, impresoraLista, imprimirTicket, abrirCajon, explicarErrorUsb, errorImpresora,
@@ -1418,16 +1418,17 @@ function agregarCodigo(leido, reintento = false) {
 
   // Las piezas son unicas: si ya se vendio, escanear su etiqueta otra vez seria
   // cobrar algo que no esta en el anaquel y dejar el inventario en negativo.
-  if (!pieza.sin_inventario) {
+  // #980: un genérico (SK, CR) que ya se marcó «en la mano» en este ticket suma las demás sin volver a preguntar.
+  if (!pieza.sin_inventario && !(esGenerico(pieza.codigo) && lineas.some((l) => l.codigo === pieza.codigo && l.en_mano))) {
     const enTicket = lineas
       .filter((l) => l.codigo === pieza.codigo)
       .reduce((suma, l) => suma + l.cantidad, 0);
-    const sinExistencia = avisoExistencia(pieza.nombre, pieza.stock, enTicket, cantidad);
+    const sinExistencia = avisoExistencia(pieza.nombre, pieza.stock, enTicket, cantidad, esGenerico(pieza.codigo));
     if (sinExistencia) {
       const rechazo = { aviso: sinExistencia };
       $('aviso').textContent = sinExistencia;
       $('aviso').style.color = '#D72B32';
-      if (puedeVenderEnMano(pieza, enTicket)) ofrecerEnMano(pieza);
+      if (puedeVenderEnMano(pieza, enTicket, cantidad)) ofrecerEnMano(pieza, cantidad);
       // #884: el último mensaje de avisoExistencia (0 aquí y fuera del ticket) no dice cuál de las tres cosas pasó: se le pregunta al servidor.
       if (pieza.stock <= 0 && enTicket === 0 && navigator.onLine) dondeHay(pieza, sinExistencia, rechazo);
       // La existencia local puede estar vieja (otra caja, una devolución): se baja el catálogo una vez, como con «no encontrado», y si
@@ -1508,27 +1509,27 @@ function botonEnMano(texto, alClic) {
   b.addEventListener('click', () => { alClic(); $('codigo').focus(); });
   return b;
 }
-function ofrecerEnMano(pieza) {
+function ofrecerEnMano(pieza, cantidad) {
   const caja = $('en-mano');
   caja.hidden = false;
   // Sin red no se ofrece: el ajuste de existencia lo hace el servidor junto con la venta y esa venta no se encola.
   if (!navigator.onLine) return caja.replaceChildren(SIN_RED_EN_MANO);
   caja.replaceChildren(botonEnMano('La tengo en la mano: venderla', () => {
-    caja.replaceChildren('¿Por qué no estaba?', ...Object.entries(MOTIVOS_EN_MANO).map(([clave, texto]) => botonEnMano(texto, () => agregarEnMano(pieza.codigo, clave))));
+    caja.replaceChildren('¿Por qué no estaba?', ...Object.entries(MOTIVOS_EN_MANO).map(([clave, texto]) => botonEnMano(texto, () => agregarEnMano(pieza.codigo, clave, cantidad))));
   }));
 }
-function agregarEnMano(codigo, motivo) {
+function agregarEnMano(codigo, motivo, cantidad) {
   ocultarEnMano();
   if (cobrando || ticketEnDuda()) return;
   const pieza = catalogo.get(codigo);   // el catálogo pudo refrescarse mientras tanto
   const enTicket = lineas.filter((l) => l.codigo === codigo).reduce((suma, l) => suma + l.cantidad, 0);
   const aviso = (texto, color) => { $('aviso').textContent = texto; $('aviso').style.color = color; };
   if (!navigator.onLine) return aviso(SIN_RED_EN_MANO, '#D72B32');
-  if (!pieza || !puedeVenderEnMano(pieza, enTicket)) return aviso('La existencia cambió: escanea la pieza otra vez.', '#D72B32');
+  if (!pieza || !puedeVenderEnMano(pieza, enTicket, cantidad)) return aviso('La existencia cambió: escanea la pieza otra vez.', '#D72B32');
   // `esperado` es la existencia que vio la caja: el servidor solo ajusta si sigue siendo esa.
   if (!cambiarTicket(() => {
     lineas = agregarYMarcar(lineas, { codigo: pieza.codigo, nombre: pieza.nombre, precio: precioHoy(pieza), precio_lista: pieza.precio, producto_id: pieza.id,
-      en_mano: { motivo, esperado: Math.max(0, pieza.stock) } }, 1);
+      en_mano: { motivo, esperado: Math.max(0, pieza.stock) } }, cantidad);
     aviso(`${pieza.nombre}: se vende sin existencia en el sistema; gerencia lo revisa después.`, '#5b6478');
   })) return;
   sonar(TONO_PIEZA);
@@ -3433,7 +3434,10 @@ $('ticket').addEventListener('click', (e) => {
   if (i === undefined) return;
   cambiarTicket(() => {
     const linea = lineas[Number(i)];
-    if (linea.cantidad > 1 && !e.shiftKey) linea.cantidad -= 1;   // Mayús + clic: el renglón entero (#817)
+    if (linea.cantidad > 1 && !e.shiftKey) {   // Mayús + clic: el renglón entero (#817)
+      linea.cantidad -= 1;
+      if (linea.en_mano && linea.cantidad <= linea.en_mano.esperado) delete linea.en_mano;   // #980: ya alcanza la existencia
+    }
     else lineas.splice(Number(i), 1);
   });
 });

@@ -290,7 +290,7 @@ export function agregar(lineas, pieza, cantidad = 1) {
   // «Sin etiqueta» (#880): cada una es su propio renglon aunque coincidan codigo y precio (la descripcion distingue la pieza).
   const existente = pieza.libre ? undefined : lineas.find((l) => l.codigo === pieza.codigo && l.precio === pieza.precio);
   if (existente) {
-    return lineas.map((l) => (l === existente ? { ...l, cantidad: l.cantidad + cantidad } : l));
+    return lineas.map((l) => (l === existente ? { ...l, ...(pieza.en_mano ? { en_mano: pieza.en_mano } : {}), cantidad: l.cantidad + cantidad } : l));
   }
   return [...lineas, { ...pieza, cantidad }];
 }
@@ -414,12 +414,18 @@ export function esBusquedaPorTexto(texto) {
 }
 
 /**
+ * Genérico por precio de una sucursal (#980): SK<N> o CR<N>. Muchas piezas llevan la misma etiqueta y su existencia viene de un conteo a
+ * mano, así que escanearlo dos veces son dos piezas, no la misma: «La tengo en la mano» acepta varias y también con existencia parcial.
+ */
+export const esGenerico = (codigo) => /^(SK|CR)\d+$/.test(codigo ?? '');
+
+/**
  * Por qué no entra la pieza al ticket; '' si sí entra. `stock` es la existencia de esta tienda, `enTicket` lo que ya
  * hay de ella en el ticket y `cantidad` lo que se quiere agregar.
  */
-export function avisoExistencia(nombre, stock, enTicket, cantidad) {
+export function avisoExistencia(nombre, stock, enTicket, cantidad, generico = false) {
   if (stock - enTicket >= cantidad) return '';
-  if (enTicket > 0 && stock <= 1) return `${nombre} ya está en este ticket.`;
+  if (enTicket > 0 && stock <= 1 && !generico) return `${nombre} ya está en este ticket.`;
   if (enTicket > 0 || (cantidad > 1 && stock > 0)) return `${nombre}: solo hay ${stock} en existencia.`;
   return `${nombre} ya se vendió, está apartada o no está en esta tienda. Si es de un pedido, escanea su folio (P-…).`;
 }
@@ -443,6 +449,7 @@ export function avisoDondeHay(nombre, { tiendas = [], bulto = null, apartada = n
  * «La tengo en la mano» (#832): la pieza que el cliente trae y la caja da por vendida. Los tres motivos de un toque (el servidor los
  * guarda tal cual en el rastro) y la regla de cuándo se ofrece: pieza con etiqueta y precio, de inventario, no caducada, sin existencia
  * en esta tienda y que aún no está en el ticket. Es la misma situación del último mensaje de `avisoExistencia`.
+ * Un genérico (#980) se ofrece siempre que falte existencia para lo que se quiere agregar.
  */
 export const MOTIVOS_EN_MANO = {
   otra_etiqueta: 'Tiene otra etiqueta igual',
@@ -450,8 +457,9 @@ export const MOTIVOS_EN_MANO = {
   no_se: 'No sé',
 };
 export const SIN_RED_EN_MANO = 'Sin red: no se puede vender una pieza sin existencia.';
-export const puedeVenderEnMano = (pieza, enTicket) =>
-  !pieza.sin_inventario && pieza.estado_fisico !== 'caducado' && !!pieza.codigo && pieza.precio > 0 && pieza.stock <= 0 && enTicket === 0;
+export const puedeVenderEnMano = (pieza, enTicket, cantidad = 1) =>
+  !pieza.sin_inventario && pieza.estado_fisico !== 'caducado' && !!pieza.codigo && pieza.precio > 0
+  && (esGenerico(pieza.codigo) ? pieza.stock < enTicket + cantidad : pieza.stock <= 0 && enTicket === 0);
 
 /** Sugerencia resaltada tras una flecha (-1 = ninguna). Arriba desde la primera vuelve a «ninguna»: Enter entonces es el del lector. */
 export const moverSugerencia = (actual, total, tecla) =>

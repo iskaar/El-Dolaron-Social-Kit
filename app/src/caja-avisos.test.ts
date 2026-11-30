@@ -13,7 +13,7 @@ import {
 import { LIMITE_GASTO_CAJERO } from './corte.ts';
 import { codigoDeDigitos, codigoEnDigitos } from '../public/code128.js';
 import { agregarYMarcar, guiaVale, descuentoDe, TOPE_DESCUENTO } from '../public/venta.js';
-import { puedeVenderEnMano } from '../public/venta.js';
+import { puedeVenderEnMano, esGenerico } from '../public/venta.js';
 import { PUERTA } from './prueba-caja.ts';
 import { tienda, codigoPrueba, PRODUCTO } from './prueba-d1.ts';
 
@@ -803,7 +803,7 @@ function montarAgregar(piezas: any[], { enLinea = true, recarga = [] as any[], r
   const recargas: number[] = [];
   const catalogo = new Map(piezas.map((p) => [p.codigo, p]));
   const contexto: Record<string, unknown> = {
-    $, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, avisoDondeHay, fetch: (url: string) => { consultas.push(url); return respuesta; }, precioHoy: (p: any) => p.precio, Map, Date, puedeVenderEnMano, ocultarEnMano() {}, ofrecerEnMano() {}, ticketEnDuda: () => false,
+    $, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, esGenerico, avisoDondeHay, fetch: (url: string) => { consultas.push(url); return respuesta; }, precioHoy: (p: any) => p.precio, Map, Date, puedeVenderEnMano, ocultarEnMano() {}, ofrecerEnMano() {}, ticketEnDuda: () => false,
     navigator: { onLine: enLinea }, pintar() {}, cargarPedido() {}, buscarSocio() {},
     // El catálogo que baja la recarga: reemplaza lo que había (como cargarCatalogo).
     cargarCatalogo: async () => { recargas.push(1); for (const p of recarga) catalogo.set(p.codigo, p); },
