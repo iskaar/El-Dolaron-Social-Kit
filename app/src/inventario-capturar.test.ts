@@ -495,6 +495,10 @@ test('#969: cerrar la tarjeta no guarda nada, deja libre al lector y no descarta
   assert.equal(flujo.cerrar(),true,'terminado el guardado, la tarjeta ya se puede cerrar');
 });
 
+test('#974: la tarjeta UPC deja el precio editable a gerencia antes de imprimir y en solo lectura al resto',()=>{
+  // La tarjeta no tiene DOM de prueba: se comprueba el candado en la fuente. El 403 del servidor a quien no es gerencia está en la primera prueba de este archivo.
+  assert.match(readFileSync(new URL('../public/inventario-capturar.js',import.meta.url),'utf8'),/campoPrecio\.readOnly=!dueno;/);
+});
 test('#969: la foto de una pieza nueva solo se aparta para gerencia cuando no hay fuente',()=>{
   const capturista={fotoSinCodigo:false,esRopa:false};
   assert.equal(puedeFotoNueva({...capturista,actual:{tipo:'nueva'}}),true,'tarjeta con ficha (manifiesto o consulta): la foto es de esa pieza, para todos');

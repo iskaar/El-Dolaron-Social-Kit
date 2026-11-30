@@ -316,7 +316,7 @@ export async function iniciar(ctx) {
       const nombre=nodo('label','Nombre / descripción'),campoNombre=nodo('input'),precio=nodo('label','Precio ($)'),campoPrecio=nodo('input');
       campoNombre.value=actual.nombre??p.nombre;campoNombre.maxLength=120;campoNombre.readOnly=!(dueno||ctx.identidad.usuario?.editar_inventario===true);
       campoNombre.oninput=()=>{actual.nombre=campoNombre.value;};campoNombre.onchange=()=>espejo?.cambio();nombre.append(campoNombre);
-      campoPrecio.value=actual.precio??String((p.precios?.[actual.estado]??p.precio)/100);campoPrecio.inputMode='decimal';campoPrecio.readOnly=true;   // #969: el precio de una pieza con fuente es el del sistema; nadie lo escribe aquí, tampoco gerencia
+      campoPrecio.value=actual.precio??String((p.precios?.[actual.estado]??p.precio)/100);campoPrecio.inputMode='decimal';campoPrecio.readOnly=!dueno;   // #974: gerencia lo corrige aquí, antes de imprimir (cambiarlo después desperdicia una etiqueta); el resto lo ve en solo lectura
       campoPrecio.oninput=()=>{actual.precio=campoPrecio.value;};campoPrecio.onchange=()=>espejo?.cambio();precio.append(campoPrecio);tarjeta.append(nombre,precio);
       for(const campo of [campoNombre,campoPrecio])vigilarLectorEnCampo(campo,{salir:()=>{campo.blur();foco();},alLeer:codigo=>ctx.recibir(codigo,'usb').catch(e=>mensaje(e.message,'error'))});
       if(actual.otraTalla)tarjeta.append(nodo('p','Otra talla de este código: se guarda como pieza aparte','ayuda'));
