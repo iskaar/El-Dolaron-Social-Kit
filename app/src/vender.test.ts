@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { runInNewContext } from 'node:vm';
 import { tienda, DUENO, datosTransferencia } from './prueba-d1.ts';
-import { olvidarVentasRecomendadas, olvidarLlamativas } from './vender.ts';
+import { olvidarVentasRecomendadas, olvidarLlamativas, limpiarFrase } from './vender.ts';
 import { permiso, puede, esDeCaja, type Rol } from './cuentas.ts';
 import * as venta from '../public/venta.js';
 import { textoWhatsApp, telefonoInteresado, codigoDeRespuesta, enlaceApartar, textoSeguimiento, compartirTarjetas, crearTarjeta, partirNombre,
@@ -1110,4 +1110,177 @@ test('#924: tres botones de orden con aria-pressed y la casilla «también en ot
   assert.match(html, /Todavía no hay llamativos para \$\{tienda\}/);
   // Nada de esto va a localStorage.
   for (const memoria of html.matchAll(/localStorage\.\w+\([^)]*\)/g)) assert.ok(!/vista-compartida|llamativo/.test(memoria[0]), memoria[0]);
+});
+
+/* ---------- Frase de venta (#987) ---------- */
+
+/** El modelo simulado (API de mensajes de Anthropic): `salida` es lo que devuelve en `descripcion`, o 'falla'. Cuenta y guarda las llamadas. */
+function conModeloDeFrases(t: Tiendas, salida: string | 'falla', alResponder?: () => void) {
+  (t.env as unknown as Record<string, string>).ANTHROPIC_API_KEY = 'prueba';
+  const visto = { llamadas: 0, cuerpos: [] as any[] };
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    visto.llamadas++; visto.cuerpos.push(JSON.parse(String(init.body)));
+    alResponder?.();
+    if (salida === 'falla') return new Response('{"error":{"type":"api_error","message":"x"}}', { status: 500 });
+    return new Response(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'x', stop_reason: 'end_turn',
+      content: [{ type: 'text', text: JSON.stringify({ descripcion: salida }) }], usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  return { visto, restaurar: () => { globalThis.fetch = original; } };
+}
+const frase = (db: DatabaseSync, id: unknown) => (db.prepare('select descripcion_venta as d from productos where id = ?').get(id as string) as { d: string }).d;
+const pedirFrase = (t: Tiendas, id: unknown) => t.pedir('/api/vender/descripcion', { id });
+
+test('#987 la columna existe en una base vacía con todas las migraciones y /api/vender la entrega', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db);
+  assert.ok((m.db.prepare('pragma table_info(productos)').all() as { name: string }[]).some((c) => c.name === 'descripcion_venta'));
+  assert.equal(frase(m.db, p.id), '');
+  assert.equal((await m.pedir(`/api/vender?q=${p.codigo}`)).cuerpo.piezas[0].descripcion_venta, '');
+  m.db.prepare('update productos set descripcion_venta = ? where id = ?').run('Blusa fresca para el calor', p.id);
+  assert.equal((await m.pedir(`/api/vender?q=${p.codigo}`)).cuerpo.piezas[0].descripcion_venta, 'Blusa fresca para el calor');
+  assert.equal((await m.pedir('/api/vender')).cuerpo.piezas.find((x: any) => x.id === p.id).descripcion_venta, 'Blusa fresca para el calor');
+});
+
+test('#987 la primera petición llama al modelo una vez y guarda; la segunda devuelve lo mismo sin llamarlo', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db, { nombre: 'Peluche oso', categoria: 'juguetes' });
+  const modelo = conModeloDeFrases(m, 'Lindo peluche para abrazar'); t.after(modelo.restaurar);
+  await m.env.FOTOS.put(p.foto_key as string, new Uint8Array([1, 2, 3]));
+  const antes = m.db.prepare('select actualizado_en, modificado_por from productos where id = ?').get(p.id as string);
+  const r1 = await pedirFrase(m, p.id);
+  assert.equal(r1.status, 200);
+  assert.deepEqual(r1.cuerpo, { descripcion: 'Lindo peluche para abrazar' });
+  assert.equal(modelo.visto.llamadas, 1);
+  // La foto viaja como imagen y el texto lleva nombre y categoría; la instrucción prohíbe marca, emojis y promesas.
+  const cuerpo = modelo.visto.cuerpos[0];
+  assert.equal(cuerpo.messages[0].content[0].type, 'image');
+  assert.match(cuerpo.messages[0].content[1].text, /Peluche oso/);
+  assert.match(cuerpo.system, /UNA frase de 4 a 10 palabras/);
+  assert.match(cuerpo.system, /Sin la marca del fabricante/);
+  assert.equal(frase(m.db, p.id), 'Lindo peluche para abrazar');
+  // No es una edición de inventario: ni actualizado_en, ni modificado_por, ni bitácora de productos.
+  assert.deepEqual(m.db.prepare('select actualizado_en, modificado_por from productos where id = ?').get(p.id as string), antes);
+  assert.equal((m.db.prepare('select count(*) as n from productos_cambios where producto_id = ?').get(p.id as string) as { n: number }).n, 0);
+  assert.deepEqual((await pedirFrase(m, p.id)).cuerpo, { descripcion: 'Lindo peluche para abrazar' });
+  assert.equal(modelo.visto.llamadas, 1, 'la segunda vez no llama al modelo');
+});
+
+test('#987 sin foto en R2 el modelo recibe solo texto', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db);   // foto_key escrita, pero el objeto no está en R2
+  const modelo = conModeloDeFrases(m, 'Blusa ligera para el diario'); t.after(modelo.restaurar);
+  assert.equal((await pedirFrase(m, p.id)).cuerpo.descripcion, 'Blusa ligera para el diario');
+  assert.deepEqual(modelo.visto.cuerpos[0].messages[0].content.map((c: any) => c.type), ['text']);
+});
+
+test('#987 modelo caído o sin llave: 200 con descripción vacía, la fila sigue vacía y el aviso no lleva la llave', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db);
+  const errores: string[] = [];
+  const consola = console.error; console.error = (...a: unknown[]) => { errores.push(a.join(' ')); }; t.after(() => { console.error = consola; });
+  const modelo = conModeloDeFrases(m, 'falla'); t.after(modelo.restaurar);
+  const caido = await pedirFrase(m, p.id);
+  assert.equal(caido.status, 200);
+  assert.deepEqual(caido.cuerpo, { descripcion: '' });
+  assert.equal(frase(m.db, p.id), '');
+  assert.ok(errores.some((e) => e.includes('frase de venta fallida')), errores.join('\n'));
+  // Sin llave: el SDK igual intenta y la API contesta 401; da lo mismo que un modelo caído.
+  delete (m.env as unknown as Record<string, string>).ANTHROPIC_API_KEY;
+  assert.deepEqual((await pedirFrase(m, p.id)).cuerpo, { descripcion: '' });
+  assert.equal(frase(m.db, p.id), '');
+  assert.ok(!errores.join('\n').includes('x-api-key'));
+});
+
+test('#987 la respuesta se limpia: una línea, sin comillas, sin punto final y sin emojis; vacía o de más de 80 no se guarda', async () => {
+  assert.equal(limpiarFrase('"Lindo peluche para abrazar."'), 'Lindo peluche para abrazar');
+  assert.equal(limpiarFrase('Adorno de piedra 🪨 para tu mesa ✨'), 'Adorno de piedra para tu mesa');
+  assert.equal(limpiarFrase('Lindo peluche\npara abrazar.\n'), 'Lindo peluche para abrazar');
+  assert.equal(limpiarFrase('  “Taza 3D”  '), 'Taza 3D');
+  assert.equal(limpiarFrase('Juego de mesa… '), 'Juego de mesa');
+  for (const vacia of ['', '   ', null, undefined, '🔥🔥', '""']) assert.equal(limpiarFrase(vacia), '', String(vacia));
+  assert.equal(limpiarFrase('a'.repeat(81)), '');
+  assert.equal(limpiarFrase('a'.repeat(80)), 'a'.repeat(80));
+  // De punta a punta: lo sucio se limpia al guardar; lo inservible responde '' y no guarda nada.
+  const casos: Array<[string, string]> = [['"Lindo peluche para abrazar."', 'Lindo peluche para abrazar'], ['Adorno 🪨 de piedra\npara tu mesa.', 'Adorno de piedra para tu mesa'],
+    ['', ''], ['   ', ''], ['🔥', ''], ['x'.repeat(81), '']];
+  const consola = console.error; console.error = () => {};
+  for (const [bruta, esperada] of casos) {
+    const m = tienda();
+    const p = pieza(m.db);
+    const modelo = conModeloDeFrases(m, bruta);
+    try {
+      const r = await pedirFrase(m, p.id);
+      assert.equal(r.status, 200);
+      assert.equal(r.cuerpo.descripcion, esperada, JSON.stringify(bruta));
+      assert.equal(frase(m.db, p.id), esperada, JSON.stringify(bruta));
+    } finally { console.error = consola; modelo.restaurar(); m.db.close(); }
+    console.error = () => {};
+  }
+  console.error = consola;
+});
+
+test('#987 pieza no vendible, de otro propietario, inexistente o id inválido: sin llamada al modelo', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const modelo = conModeloDeFrases(m, 'Lindo peluche para abrazar'); t.after(modelo.restaurar);
+  const noVendibles = [{ propietario: 'fep' }, { stock: 0 }, { precio: 0 }, { foto_key: '' }, { estado_analisis: 'pendiente' }, { destino: 'banda_r19' }, { sin_inventario: 1 }]
+    .map((cambios) => pieza(m.db, cambios));
+  for (const p of noVendibles) {
+    assert.equal((await pedirFrase(m, p.id)).status, 404, JSON.stringify(p));
+    assert.equal(frase(m.db, p.id), '');
+  }
+  assert.equal((await pedirFrase(m, crypto.randomUUID())).status, 404);
+  for (const id of ['no-es-uuid', 123, null, undefined, '']) assert.equal((await pedirFrase(m, id)).status, 400, String(id));
+  assert.equal((await m.pedir('/api/vender/descripcion', 'no es un objeto')).status, 400);
+  assert.equal(modelo.visto.llamadas, 0);
+});
+
+test('#987 el personal y la revendedora pueden pedirla; GET es 405; una cuenta sin permiso de caja, 403', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db);
+  const modelo = conModeloDeFrases(m, 'Blusa ligera para el diario'); t.after(modelo.restaurar);
+  assert.equal((await m.pedir('/api/vender/descripcion')).status, 405);   // GET
+  assert.equal((await m.pedir('/api/vender/descripcion', {}, 'PUT')).status, 405);
+  assert.equal(modelo.visto.llamadas, 0);
+  comoRevendedora(m);
+  assert.deepEqual((await pedirFrase(m, p.id)).cuerpo, { descripcion: 'Blusa ligera para el diario' });
+  const q = pieza(m.db);
+  (m.env as unknown as Record<string, string>).DEV_USUARIO = DUENO;
+  assert.deepEqual((await pedirFrase(m, q.id)).cuerpo, { descripcion: 'Blusa ligera para el diario' });
+  usuario(m.db, 'foto@prueba.mx', 'capturista');
+  (m.env as unknown as Record<string, string>).DEV_USUARIO = 'foto@prueba.mx';
+  const r = pieza(m.db);
+  assert.equal((await pedirFrase(m, r.id)).status, 403);
+  assert.equal(frase(m.db, r.id), '');
+  assert.equal(modelo.visto.llamadas, 2);
+});
+
+test('#987 carrera: si otra petición guardó mientras el modelo contestaba, se devuelve la frase ya guardada', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db);
+  const modelo = conModeloDeFrases(m, 'Frase de la segunda petición', () =>
+    m.db.prepare("update productos set descripcion_venta = 'Frase de la primera petición' where id = ?").run(p.id as string));
+  t.after(modelo.restaurar);
+  assert.deepEqual((await pedirFrase(m, p.id)).cuerpo, { descripcion: 'Frase de la primera petición' });
+  assert.equal(frase(m.db, p.id), 'Frase de la primera petición');
+});
+
+test('#987 textoWhatsApp: con descripcion_venta usa la frase (una y varias piezas); sin ella, el nombre', () => {
+  const base = { codigo: 'ED-001234', nombre: 'Peluche oso 30 cm', marca: 'Marca', talla: null, precio: 12000, precio_lista: 30000 };
+  assert.equal(textoWhatsApp([{ ...base, descripcion_venta: ' Lindo peluche\n para abrazar ' }]), 'Lindo peluche para abrazar 🔥🔥🔥\n$120 (antes $300)\nED-001234');
+  assert.equal(textoWhatsApp([{ ...base, descripcion_venta: '' }]), 'Peluche oso 30 cm 🔥🔥🔥\n$120 (antes $300)\nED-001234');
+  assert.equal(textoWhatsApp([{ ...base }]), textoWhatsApp([{ ...base, descripcion_venta: '   ' }]));
+  assert.equal(textoWhatsApp([{ ...base, descripcion_venta: 'Lindo peluche para abrazar' }, { ...base, codigo: 'ED-001235', talla: 'M', descripcion_venta: '' }]),
+    'ED-001234 · Lindo peluche para abrazar · $120\nED-001235 · Peluche oso 30 cm · Talla M · $120');
+});
+
+test('#987 vender.html pide la frase en paralelo con la tarjeta, con plazo de 10 s y sin mostrar error', () => {
+  const html = readFileSync('public/vender.html', 'utf8').replace(/\r\n/g, '\n');
+  assert.match(html, /await Promise\.all\(\[crearTarjeta\(p\), ponerFrase\(p\)\]\)/);
+  const funcion = html.match(/async function ponerFrase\(p\) \{[\s\S]*?\n\}\n/)![0];
+  assert.match(funcion, /if \(p\.descripcion_venta\) return;/);
+  assert.match(funcion, /api\('\/api\/vender\/descripcion', \{ method: 'POST'/);
+  assert.match(funcion, /AbortSignal\.timeout\?\.\(10_000\)/);
+  assert.match(funcion, /catch \{ \/\* el nombre basta \*\/ \}/);
+  assert.ok(!/resultado\(|decir\(/.test(funcion), 'un fallo no muestra aviso');
 });

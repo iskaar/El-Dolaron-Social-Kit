@@ -4,6 +4,7 @@ import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
 import { TIENDA_CENTRAL, esTienda, type Tienda } from './cuentas.ts';
 import { telefonoInteresado, pesos } from '../public/vender.js';
 import { apartarRevendedora, pedidosDeRevendedora, cancelarDeRevendedora } from './pedidos.ts';
+import { modeloPorDefecto, conClaude, conGemini, base64, sinLlave } from './analisis.ts';
 import { reportarPagoDeRevendedora, subirFotoDeRevendedora } from './pagos-reportados.ts';
 
 const PAGINA = 24;
@@ -23,7 +24,7 @@ function leerCursor(valor: string | null): Cursor | null {
 const cursorDe = (p: { creado_en: string; fila: number }) => `${p.creado_en}~${p.fila}`;
 
 interface Pieza {
-  fila: number; id: string; codigo: string; nombre: string; marca: string; talla: string | null;
+  fila: number; id: string; codigo: string; nombre: string; descripcion_venta: string; marca: string; talla: string | null;
   categoria: string; precio: number; precio_lista: number; estado_fisico: string; creado_en: string;
   recorte_estado: string | null; recorte_revision: string | null; elegible: number; llegada?: string;
   en_soledad: number; sucursales: string | null; a_la_venta: number;
@@ -69,7 +70,7 @@ async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguie
   // Un nombre inexistente tampoco recorre toda productos: máximo 240 candidatas por petición.
   // El cursor avanza aun en un tramo sin coincidencias; la pantalla permite seguir buscando.
   for (let tramo = 0; tramo < 10 && piezas.length < PAGINA; tramo++) {
-    const { results } = await env.DB.prepare(`select p.rowid as fila, p.id, p.codigo, p.nombre, p.marca,
+    const { results } = await env.DB.prepare(`select p.rowid as fila, p.id, p.codigo, p.nombre, p.descripcion_venta, p.marca,
         p.talla, p.categoria, p.precio, p.precio_lista, p.estado_fisico, p.creado_en,
         p.recorte_estado, p.recorte_revision, ${COLUMNAS_UBICACION}, ${sucursal ? 'e.actualizado_en as llegada,' : ''}
         ${enSoledadCompartida ? '1' : `(${filtroElegible})`} as elegible
@@ -118,6 +119,65 @@ async function aTarjetas(env: Env, piezas: Pieza[], correo: string, revendedora:
   });
 }
 
+/* ---------- Frase de venta (#987) ---------- */
+
+const INSTRUCCION_FRASE = [
+  'Eres quien escribe los mensajes de WhatsApp de una tienda de mercancía americana en San Luis Potosí, México.',
+  'Escribe UNA frase de 4 a 10 palabras, en español de México, cálida y antojable (cariñosa, como la escribiría una vendedora a sus clientas),',
+  'que diga para qué sirve la pieza o de qué está hecha.',
+  'El material solo si se ve en la foto o lo dice el empaque; no inventes medidas, piezas incluidas ni funciones.',
+  'Sin la marca del fabricante (un personaje o franquicia visible, como el de una caricatura o videojuego, sí puede ir).',
+  'Sin precio, talla, emojis, signos de exclamación ni comillas. Sin promesas ni condición: nada de «original», «nuevo», «oferta», «último», «garantía».',
+  'Ejemplos de tono: «Lindo peluche para abrazar», «Juego divertido para los niños», «Adorno de piedra para tu mesa», «Kit para pintar figuras de Minecraft».',
+  'Si no reconoces la pieza, responde con la descripción vacía.',
+].join(' ');
+const ESQUEMA_FRASE = { type: 'object', properties: { descripcion: { type: 'string' } }, required: ['descripcion'], additionalProperties: false } as const;
+const { additionalProperties: _noEnGemini, ...ESQUEMA_FRASE_GEMINI } = ESQUEMA_FRASE;
+const MAX_FRASE = 80;
+
+/** Una sola línea, sin comillas envolventes, sin punto final y sin emojis; '' si queda vacía o pasa de MAX_FRASE. */
+export function limpiarFrase(bruta: unknown): string {
+  const frase = String(bruta ?? '').replace(/[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{Regional_Indicator}\u{200d}\u{fe0f}]/gu, '')
+    .replace(/\s+/g, ' ').trim().replace(/^["'“”‘’«»\s]+|["'“”‘’«»\s]+$/g, '').replace(/[.。…\s]+$/, '').trim();
+  return frase.length > MAX_FRASE ? '' : frase;
+}
+
+/** Una llamada al modelo de la instancia, con la foto si la hay. Lanza si falla o la frase no sirve: quien llama la trata como «sin frase». */
+async function escribirFrase(env: Env, p: { nombre: string; categoria: string; foto_key: string }): Promise<string> {
+  const objeto = p.foto_key ? await env.FOTOS.get(p.foto_key) : null;
+  const foto = objeto ? base64(await objeto.arrayBuffer()) : null;
+  const texto = `Pieza: ${p.nombre}. Categoría: ${nombreCategoria(p.categoria)}.`;
+  const bruto = modeloPorDefecto(env) === 'gemini'
+    ? await conGemini(foto, env, INSTRUCCION_FRASE, false, ESQUEMA_FRASE_GEMINI, texto)
+    : await conClaude(foto ?? [], env, INSTRUCCION_FRASE, ESQUEMA_FRASE, texto);
+  const frase = limpiarFrase((bruto as { descripcion?: unknown } | null)?.descripcion);
+  if (!frase) throw new Error('frase vacía o de más de 80 caracteres');
+  return frase;
+}
+
+/**
+ * La frase que abre el texto de WhatsApp: la guardada, o la primera vez una llamada al modelo. Sin transacción ni batch alrededor de la
+ * llamada HTTP. Dos peticiones a la vez terminan con la misma frase (gana el primer update; las dos releen). Un fallo responde '' y no guarda.
+ * No toca actualizado_en ni modificado_por: no es una edición de inventario (el trigger de bitácora no escucha esta columna).
+ */
+async function frasePieza(request: Request, env: Env): Promise<Response> {
+  const c = await request.json().catch(() => null) as { id?: unknown } | null;
+  if (!c || typeof c !== 'object' || typeof c.id !== 'string' || !UUID.test(c.id)) return json({ error: 'Identificador inválido.' }, 400);
+  const p = await env.DB.prepare(`select p.id, p.nombre, p.categoria, p.foto_key, p.descripcion_venta from productos p where p.id = ? and ${VENDIBLE}`)
+    .bind(c.id).first<{ id: string; nombre: string; categoria: string; foto_key: string; descripcion_venta: string }>();
+  if (!p) return json({ error: 'Pieza no encontrada.' }, 404);
+  if (p.descripcion_venta) return json({ descripcion: p.descripcion_venta });
+  try {
+    const frase = await escribirFrase(env, p);
+    await env.DB.prepare("update productos set descripcion_venta = ? where id = ? and descripcion_venta = ''").bind(frase, p.id).run();
+    const guardada = await env.DB.prepare('select descripcion_venta from productos where id = ?').bind(p.id).first<{ descripcion_venta: string }>();
+    return json({ descripcion: guardada?.descripcion_venta ?? '' });
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'frase de venta fallida', id: p.id, modelo: modeloPorDefecto(env), error: sinLlave(String(error)).slice(0, 200) }));
+    return json({ descripcion: '' });
+  }
+}
+
 /* ---------- Recomendados (#882) ---------- */
 
 const DIAS_RECOMENDADOS = 30;
@@ -154,7 +214,7 @@ async function disponibles(env: Env, codigos: string[], tienda: Tienda, comparti
   const hay = tienda === TIENDA_CENTRAL ? 'p.stock > 0'
     : 'exists (select 1 from existencia_tienda e where e.producto_id = p.id and e.tienda = ? and e.unidades > 0)';
   const otra = compartida ? compartidaEn(tienda) : null;
-  return (await env.DB.prepare(`select p.rowid as fila, p.id, p.codigo, p.nombre, p.marca, p.talla, p.categoria, p.precio, p.precio_lista,
+  return (await env.DB.prepare(`select p.rowid as fila, p.id, p.codigo, p.nombre, p.descripcion_venta, p.marca, p.talla, p.categoria, p.precio, p.precio_lista,
       p.estado_fisico, p.creado_en, p.recorte_estado, p.recorte_revision, ${COLUMNAS_UBICACION}, 1 as elegible
     from productos p where p.codigo in (${codigos.map(() => '?').join(',')}) and ${VENDIBLE} and ${hay}${otra ? ` and ${otra.sql}` : ''}`)
     .bind(...codigos, ...(tienda === TIENDA_CENTRAL ? [] : [tienda]), ...(otra?.args ?? [])).all<Pieza>()).results;
@@ -365,6 +425,7 @@ export async function rutaVender(request: Request, env: Env, url: URL, correo: s
   // #609: el pago de su cliente: la foto del comprobante (se lee) y el reporte con la clave.
   const pago = /^\/api\/vender\/apartados\/(\d{1,9})\/(pago|comprobante)$/.exec(pathname);
   if (pathname === '/api/vender' && request.method === 'GET') return listarPiezas(env, url, correo, revendedora);
+  if (pathname === '/api/vender/descripcion') return request.method === 'POST' ? frasePieza(request, env) : json({ error: 'Método no permitido.' }, 405);
   if (pathname === '/api/interesados') {
     if (request.method === 'GET') return listarInteresados(env, url, correo, revendedora);
     if (request.method === 'POST') return crearInteresado(request, env, correo);

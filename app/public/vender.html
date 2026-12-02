@@ -885,6 +885,16 @@ $('anteriores-interesados').addEventListener('click', () => { cursoresInteresado
 $('mas-interesados').addEventListener('click', () => { cursoresInteresados.push(siguienteInteresados); cargarInteresados(); });
 
 $('preparar').addEventListener('click', () => prepararEnvio([...seleccion.values()]));
+// #987: la frase que abre el texto (la escribe el modelo la primera vez y queda guardada). Compartir nunca depende de ella:
+// sin respuesta, error o más de 10 s, el texto sigue con el nombre y no se muestra nada.
+async function ponerFrase(p) {
+  if (p.descripcion_venta) return;
+  try {
+    const { descripcion } = await api('/api/vender/descripcion', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: p.id }), signal: AbortSignal.timeout?.(10_000) });
+    if (typeof descripcion === 'string') p.descripcion_venta = descripcion;
+  } catch { /* el nombre basta */ }
+}
 async function prepararEnvio(lista) {
   const version = ++preparacion;
   envio = [...lista];
@@ -907,7 +917,7 @@ async function prepararEnvio(lista) {
       if (!p) throw new Error(`La pieza ${seleccionada.codigo} ya no está disponible. Quítala y vuelve a intentar.`);
       envio[n] = p;
       if (seleccion.has(p.id)) seleccion.set(p.id, p);
-      const archivo = await crearTarjeta(p);
+      const [archivo] = await Promise.all([crearTarjeta(p), ponerFrase(p)]);   // #987: la frase se pide mientras se dibuja la foto
       if (version !== preparacion || !$('dlg-compartir').open) return;
       archivos.push(archivo);
       const url = URL.createObjectURL(archivo);
