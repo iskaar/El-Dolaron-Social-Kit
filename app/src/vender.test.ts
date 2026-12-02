@@ -29,21 +29,32 @@ function usuario(db: DatabaseSync, correo: string, rol: Rol, nombre = 'Marta') {
     .run(correo, nombre, rol, rol === 'computadora' ? 'soledad' : '');   // R2 de #793: la computadora cobra solo con tienda
 }
 
-test('#985 texto de una pieza: nombre, marca y talla, precio con «antes», código; sin emojis, enlace ni cierre', () => {
+test('#985 texto de una pieza: nombre, marca y talla, remate de emojis, precio con «antes», código; sin enlace ni cierre', () => {
   assert.equal(textoWhatsApp([{ nombre: 'Blusa de algodón', marca: 'Ejemplo', talla: 'M', precio: 20050, precio_lista: 30000, codigo: 'ED-001234' }]),
-    'Blusa de algodón\nMarca Ejemplo · Talla M\n$200.50 (antes $300)\nED-001234');
+    'Blusa de algodón 🔥🔥🔥\nMarca Ejemplo · Talla M\n$200.50 (antes $300)\nED-001234');   // 1234 % 4 = 2
   // Solo lo que exista: marca sin talla, talla sin marca, ninguna (el renglón no sale) y precio de lista igual o menor.
   const base = { nombre: 'Jarrón\n azul', precio: 10000, precio_lista: 10000, codigo: 'ED-1' };
-  assert.equal(textoWhatsApp([{ ...base, marca: ' Target ', talla: null }]), 'Jarrón azul\nMarca Target\n$100\nED-1');
-  assert.equal(textoWhatsApp([{ ...base, marca: '', talla: ' 28 ' }]), 'Jarrón azul\nTalla 28\n$100\nED-1');
-  assert.equal(textoWhatsApp([{ ...base, marca: '', talla: null }]), 'Jarrón azul\n$100\nED-1');
-  assert.equal(textoWhatsApp([{ ...base }]), 'Jarrón azul\n$100\nED-1');
-  assert.equal(textoWhatsApp([{ ...base, precio_lista: 5000 }]), 'Jarrón azul\n$100\nED-1');
-  // Lo retirado a propósito: ni emojis, ni enlace, ni apartado, envíos o dirección (también para la revendedora).
+  assert.equal(textoWhatsApp([{ ...base, marca: ' Target ', talla: null }]), 'Jarrón azul 😍😍😍\nMarca Target\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, marca: '', talla: ' 28 ' }]), 'Jarrón azul 😍😍😍\nTalla 28\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, marca: '', talla: null }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, precio_lista: 5000 }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
+  // Lo retirado a propósito: ni enlace, ni apartado, envíos o dirección (también para la revendedora). Los emojis son solo el remate del nombre.
   const texto = textoWhatsApp([{ ...base, marca: 'Target', talla: 'M', precio_lista: 30000, tiendas: ['Avenida Salk'] }]);
-  assert.ok(!/[\u{1F300}-\u{1FAFF}☀-➿]|https?:|Apártala|Envíos|Hidalgo|7 días|\$100 por/u.test(texto), texto);
+  assert.ok(!/https?:|Apártala|Envíos|Hidalgo|7 días|\$100 por/u.test(texto), texto);
   assert.throws(() => textoWhatsApp([]), /de 1 a 10 piezas/);
   assert.throws(() => textoWhatsApp(Array(11).fill({})), /de 1 a 10 piezas/);
+});
+
+test('#985 el remate del nombre rota con los dígitos del código (módulo 4) y sin dígitos es el primero', () => {
+  const con = (codigo: string) => textoWhatsApp([{ codigo, nombre: 'Blusa de algodón', precio: 20000, precio_lista: 20000 }]).split('\n')[0];
+  assert.equal(con('ED-001236'), 'Blusa de algodón 🤩🤩🤩');   // 1236 % 4 = 0
+  assert.equal(con('ED-001237'), 'Blusa de algodón 😍😍😍');   // 1
+  assert.equal(con('ED-001234'), 'Blusa de algodón 🔥🔥🔥');   // 2
+  assert.equal(con('ED-001235'), 'Blusa de algodón ✨✨✨');   // 3
+  assert.equal(con('ED-4'), 'Blusa de algodón 🤩🤩🤩');
+  assert.equal(con('SK'), 'Blusa de algodón 🤩🤩🤩');   // sin dígitos
+  assert.equal(con('ED-001234'), con('ED-001234'), 'la misma pieza siempre lleva el mismo remate');
 });
 
 test('#985 varias piezas: un renglón por pieza con marca y talla si existen, sin cierre, hasta diez', () => {
@@ -55,7 +66,7 @@ test('#985 varias piezas: un renglón por pieza con marca y talla si existen, si
   const diez = textoWhatsApp(Array.from({ length: 10 }, (_, n) => ({ codigo: `ED-${n}`, nombre: 'Blusa', precio: 10001, precio_lista: 20000 })));
   assert.equal(diez.split('\n').length, 10);
   assert.ok(diez.startsWith('ED-0 · Blusa · $100.01\nED-1'));
-  assert.ok(!/antes|https?:|Apártala/.test(diez));
+  assert.ok(!/antes|https?:|Apártala|[\u{1F300}-\u{1FAFF}✨]/u.test(diez), 'varias: renglones sin emojis');
 });
 
 test('el seguimiento a un interesado de la revendedora no promete el anticipo (#575)', () => {

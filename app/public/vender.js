@@ -37,8 +37,12 @@ export function tituloLista({ orden = 'nuevo', tienda = '', categoria = '', q = 
 const NL = '\n';
 const unaLinea = (texto) => String(texto ?? '').replace(/\s+/g, ' ').trim();
 
+const REMATES = ['🤩🤩🤩', '😍😍😍', '🔥🔥🔥', '✨✨✨'];
+// Rota por pieza: dígitos del código módulo 4 (sin dígitos, el primero). Así un grupo no ve siempre el mismo y es comprobable.
+const remate = (codigo) => REMATES[Number(/\d+/.exec(String(codigo))?.[0] ?? 0) % REMATES.length];
+
 /**
- * #985: el texto que acompaña a la foto. Una pieza: nombre, marca y talla (solo lo que exista), precio y código;
+ * #985: el texto que acompaña a la foto. Una pieza: nombre con un remate de emojis, marca y talla (solo lo que exista), precio y código;
  * quien vende lo usa para contestar por las características. Varias (1 a 10): un renglón por pieza, sin cierre.
  */
 export function textoWhatsApp(piezas) {
@@ -46,7 +50,7 @@ export function textoWhatsApp(piezas) {
   const datos = (p) => [unaLinea(p.marca) && `Marca ${unaLinea(p.marca)}`, unaLinea(p.talla) && `Talla ${unaLinea(p.talla)}`].filter(Boolean);
   if (piezas.length > 1) return piezas.map((p) => [p.codigo, unaLinea(p.nombre), ...datos(p), pesos(p.precio)].join(' · ')).join(NL);
   const p = piezas[0];
-  return [unaLinea(p.nombre), datos(p).join(' · '),
+  return [`${unaLinea(p.nombre)} ${remate(p.codigo)}`, datos(p).join(' · '),
     `${pesos(p.precio)}${p.precio_lista > p.precio ? ` (antes ${pesos(p.precio_lista)})` : ''}`, p.codigo].filter(Boolean).join(NL);
 }
 
