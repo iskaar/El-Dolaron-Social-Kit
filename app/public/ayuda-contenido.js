@@ -1389,7 +1389,7 @@ export const ESCENARIOS = [
       'Toca «Enviar por WhatsApp» y elige tu grupo. Tú eliges a dónde va y tú envías.',
       'Para mandar varias a la vez, marca «Seleccionar» en cada una (hasta 10) y toca «Compartir 1 en WhatsApp», abajo: el número cambia según cuántas elegiste.',
     ],
-    ojo: 'La foto y el texto ya traen precio, código y enlace. Si WhatsApp no se abre, abre «¿No se abrió WhatsApp?» y pega el texto. Si la pieza está en otra tienda, el texto dice cuál; la dirección y el horario solo salen para las piezas de Soledad.',
+    ojo: 'La foto lleva el precio y el código; el texto trae el nombre, la marca, la talla, el precio y el código para que puedas contestar cuando te pregunten. Si WhatsApp no se abre, abre «¿No se abrió WhatsApp?» y pega el texto.',
     si_no: 'Si la pieza ya no sale en la lista, ya no está disponible: busca otra.',
     ver: ['la-quiere-ya-pago', 'ver-lo-que-llego-a-mi-tienda'],
     pantalla: 'vender',

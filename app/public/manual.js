@@ -81,13 +81,13 @@ const DEFS = {
         <button type="button" data-acc="chat">💬 Grupo de ejemplo</button><button type="button" data-acc="chat">💬 Cliente Ejemplo</button></dialog>`);
       if (est.dlg !== 'compartir') return cuerpo(base);
       return cuerpo(base, `<dialog open aria-labelledby="t-comp"><h2 id="t-comp" tabindex="-1" data-etiqueta="Compartir en WhatsApp">Compartir en WhatsApp</h2>
-        <div class="vista-previa"><div class="tarj">${foto(p)}<div class="banda">${esc(p.nombre)}<b>${V.pesos(p.precio)}</b>${p.codigo}</div></div></div>
+        <div class="vista-previa"><div class="tarj">${foto(p)}<b class="precio-foto">${V.pesos(p.precio)}</b><span class="codigo-foto">${p.codigo}</span></div></div>
         <p class="aviso" role="status">${est.compartida ? '<span data-etiqueta="✓ Listo. Compartiste">✓ Listo. Compartiste</span> 1 pieza.'
           : est.lista ? '<span data-etiqueta="Fotos listas.">Fotos listas.</span> Revisa precio y código antes de enviar.' : '<span data-etiqueta="Preparando foto">Preparando foto</span> 1 de 1…'}</p>
         <div class="acciones columna"><button type="button" class="principal" data-acc="enviar" data-etiqueta="Enviar por WhatsApp"${est.lista && !est.compartida ? '' : ' disabled'}>Enviar por WhatsApp</button>
         <button type="button" class="texto" data-acc="volver" data-etiqueta="Volver">Volver</button></div>
         <details><summary data-etiqueta="¿No se abrió WhatsApp?">¿No se abrió WhatsApp?</summary>
-          <label for="txt-wa" data-etiqueta="Texto para WhatsApp">Texto para WhatsApp</label><textarea id="txt-wa" rows="6" readonly>${esc(V.textoWhatsApp([p], true))}</textarea>
+          <label for="txt-wa" data-etiqueta="Texto para WhatsApp">Texto para WhatsApp</label><textarea id="txt-wa" rows="6" readonly>${esc(V.textoWhatsApp([p]))}</textarea>
           <p class="nota" data-etiqueta="El texto se copia antes de compartir. Si WhatsApp no lo incluye, pégalo. Tú eliges el grupo y envías.">El texto se copia antes de compartir. Si WhatsApp no lo incluye, pégalo. Tú eliges el grupo y envías.</p>
           <div class="acciones columna"><button type="button" data-etiqueta="Guardar las fotos y abrir WhatsApp">Guardar las fotos y abrir WhatsApp</button><button type="button" data-etiqueta="Abrir WhatsApp">Abrir WhatsApp</button></div>
         </details></dialog>`);
