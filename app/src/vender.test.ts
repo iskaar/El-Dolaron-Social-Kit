@@ -396,21 +396,22 @@ test('sin Web Share descarga cada imagen y abre WhatsApp con el texto; copiar pu
 });
 
 // #985: la foto completa con su proporción; solo el precio, el código y el logo se dibujan encima.
-async function tarjetaConDobles(t: { after: (fn: () => void) => void }, foto: [number, number], pieza: Record<string, unknown>) {
+async function tarjetaConDobles(t: { after: (fn: () => void) => void }, foto: [number, number], pieza: Record<string, unknown>, medida: (px: number) => number = () => 120) {
   const globals = ['document', 'Image'] as const;
   const previos = globals.map((clave) => [clave, Object.getOwnPropertyDescriptor(globalThis, clave)] as const);
   t.after(() => { for (const [clave, previo] of previos) {
     if (previo) Object.defineProperty(globalThis, clave, previo); else Reflect.deleteProperty(globalThis, clave);
   } });
-  const dibujos: number[][] = [], textos: { texto: string; x: number; y: number }[] = [], pastillas: { forma: string; args: number[]; relleno: string }[] = [];
-  const rects: number[][] = [], sombras: string[] = [];
+  const dibujos: number[][] = [], textos: { texto: string; x: number; y: number; font: string; args: number }[] = [], pastillas: { forma: string; args: number[]; relleno: string }[] = [];
+  const rects: number[][] = [], sombras: string[] = [], trazos: string[] = [];
   let relleno = '', sombra = 'ninguna';
   const ctx = { font: '', imageSmoothingQuality: '', textBaseline: '', shadowBlur: 0, shadowOffsetY: 0,
     set fillStyle(v: string) { relleno = v; }, get fillStyle() { return relleno; },
     set shadowColor(v: string) { sombra = v; }, get shadowColor() { return sombra; },
     fillRect: (...args: number[]) => rects.push(args), drawImage: (...args: unknown[]) => dibujos.push(args.slice(1) as number[]),
-    fillText: (texto: string, x: number, y: number) => { textos.push({ texto, x, y }); sombras.push(`${sombra}|${ctx.shadowBlur}`); },
-    measureText: () => ({ width: 120 }), beginPath() {}, fill() {},
+    fillText: (...args: [string, number, number, number?]) => { textos.push({ texto: args[0], x: args[1], y: args[2], font: ctx.font, args: args.length }); sombras.push(`${sombra}|${ctx.shadowBlur}`); },
+    strokeStyle: '', lineWidth: 0, stroke() { trazos.push(`${ctx.strokeStyle}|${ctx.lineWidth}|${sombra}|${ctx.shadowBlur}`); },
+    measureText: () => ({ width: medida(Number(/(\d+(?:\.\d+)?)px/.exec(ctx.font)?.[1])) }), beginPath() {}, fill() {},
     roundRect(...args: number[]) { pastillas.push({ forma: 'redonda', args, relleno }); }, rect(...args: number[]) { pastillas.push({ forma: 'recta', args, relleno }); } };
   const canvas = { width: 0, height: 0, getContext: () => ctx,
     toBlob: (fn: (b: Blob) => void, tipo: string, calidad: number) => {
@@ -425,12 +426,12 @@ async function tarjetaConDobles(t: { after: (fn: () => void) => void }, foto: [n
     }
   } });
   const archivo = await crearTarjeta(pieza as never);
-  return { archivo, canvas, dibujos, textos, pastillas, rects, sombras };
+  return { archivo, canvas, dibujos, textos, pastillas, rects, sombras, trazos };
 }
 
 test('#985 tarjeta JPEG con la proporción de la foto: foto a lienzo completo, precio en pastilla arriba, código y logo abajo', async (t) => {
   const pieza = { foto: '/api/foto/x', nombre: 'Blusa de algodón', codigo: 'ED-123', precio: 20000, precio_lista: 30000, talla: 'M', marca: 'Target' };
-  const { archivo, canvas, dibujos, textos, pastillas, rects, sombras } = await tarjetaConDobles(t, [400, 800], pieza);
+  const { archivo, canvas, dibujos, textos, pastillas, rects, sombras, trazos } = await tarjetaConDobles(t, [400, 800], pieza);
   // 400 × 800: el alto manda (1920 / 800 = 2.4) → 960 × 1920, sin recortar ni dejar barras.
   assert.equal(canvas.width, 960); assert.equal(canvas.height, 1920);
   assert.equal(archivo.type, 'image/jpeg'); assert.equal(archivo.name, 'ED-123.jpg');
@@ -447,11 +448,31 @@ test('#985 tarjeta JPEG con la proporción de la foto: foto a lienzo completo, p
   assert.deepEqual(textos.map((x) => x.texto), ['$200', 'ED-123']);
   assert.ok(textos[0].x < 960 / 2 && textos[0].y < 200, 'el precio va arriba a la izquierda');
   assert.ok(textos[1].x < 960 / 2 && textos[1].y > 1920 - 200, 'el código va abajo a la izquierda');
-  // Pastilla del precio blanca, redonda y con sombra suave; la sombra se apaga antes de escribir.
+  // #989: precio 900 de 136 px (sobre 1080), pastilla amarilla de la marca redonda, borde blanco y sombra marcada solo en el relleno.
+  assert.equal(textos[0].font, `900 ${136 * u}px system-ui, sans-serif`);
   assert.equal(pastillas.length, 2);
-  assert.equal(pastillas[0].forma, 'redonda'); assert.equal(pastillas[0].relleno, '#fff');
+  assert.equal(pastillas[0].forma, 'redonda'); assert.equal(pastillas[0].relleno, '#FFD447');
+  const [px, py, pw, ph, pr] = pastillas[0].args;
+  assert.ok(Math.abs(px - 36 * u) < 1e-9 && Math.abs(py - 36 * u) < 1e-9 && Math.abs(pw - (120 + 72 * u)) < 1e-9);
+  assert.ok(Math.abs(ph - 1.45 * 136 * u) < 1e-9 && Math.abs(pr - 0.3 * ph) < 1e-9);
+  assert.ok(Math.abs(textos[0].y - (py + ph / 2)) < 1e-9, 'precio centrado verticalmente en la pastilla');
+  assert.equal(textos[0].args, 3, 'sin maxWidth: no se deforma la letra');
+  assert.deepEqual(trazos, [`#fff|${8 * u}|transparent|0`], 'borde blanco sin sombra');
   assert.equal(pastillas[1].relleno, 'rgba(255,255,255,.85)');
-  assert.ok(sombras.every((s) => s === 'transparent|0'), sombras.join());
+  assert.ok(sombras.every((s) => s === 'transparent|0'), sombras.join());   // la sombra se apaga antes de escribir
+});
+
+test('#989 tarjeta: un precio largo reduce la letra para caber en vez de comprimirla con maxWidth', async (t) => {
+  // Con 10 px de ancho por px de letra, $1,250.50 mediría 1360 a 136 px: no cabe en 1080 - 2 × 72.
+  const { textos, pastillas, canvas } = await tarjetaConDobles(t, [1000, 1000], { foto: '/x', nombre: 'Abrigo', codigo: 'ED-3', precio: 125050 }, (px) => px * 10);
+  assert.equal(canvas.width, 1080);
+  assert.equal(textos[0].texto, '$1,250.50');
+  const letra = Number(/(\d+(?:\.\d+)?)px/.exec(textos[0].font)![1]);
+  assert.ok(letra < 136, `la letra bajó: ${letra}`);
+  assert.ok(Math.abs(letra * 10 - (1080 - 144)) < 1e-6, 'ocupa justo el espacio disponible');
+  assert.equal(textos[0].args, 3);
+  const [px, , pw] = pastillas[0].args;
+  assert.ok(px + pw <= 1080 - 36 + 1e-9, 'la pastilla respeta el margen derecho');
 });
 
 test('#985 tarjeta: el lienzo se ajusta a la foto, horizontal o cuadrada, y nunca pasa de 1080 × 1920', async (t) => {

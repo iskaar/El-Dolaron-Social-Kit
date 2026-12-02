@@ -180,7 +180,7 @@ function cargarImagen(src) {
 
 /**
  * Se prepara antes del toque final: iPhone necesita el gesto para navigator.share.
- * #985: la foto completa con su propia proporción (hasta 1080 × 1920), el precio en una pastilla blanca arriba a la izquierda,
+ * #985: la foto completa con su propia proporción (hasta 1080 × 1920), el precio (#989: grande, en pastilla amarilla) arriba a la izquierda,
  * el código chico abajo a la izquierda y el logo chico abajo a la derecha. El nombre, la talla y el precio anterior van en el texto.
  */
 export async function crearTarjeta(pieza) {
@@ -196,26 +196,31 @@ export async function crearTarjeta(pieza) {
   ctx.fillRect(0, 0, W, H);
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(foto, 0, 0, W, H);
-  const pastilla = (x, y, ancho, alto, radio, relleno) => {
+  const pastilla = (x, y, ancho, alto, radio, relleno, borde = 0) => {
     ctx.fillStyle = relleno;
     ctx.beginPath();
     if (ctx.roundRect) ctx.roundRect(x, y, ancho, alto, radio); else ctx.rect(x, y, ancho, alto);
     ctx.fill();
+    ctx.shadowColor = 'transparent';   // la sombra es solo del relleno: ni borde ni texto la heredan
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    if (borde) { ctx.strokeStyle = '#fff'; ctx.lineWidth = borde; ctx.stroke(); }
   };
   ctx.textBaseline = 'middle';
-  // Precio: pastilla con sombra para que no se pierda sobre los recortes de fondo blanco.
-  ctx.font = `800 ${84 * u}px system-ui, sans-serif`;
+  // #989: precio grande en pastilla amarilla de la marca con borde blanco y sombra marcada, legible de lejos sobre fotos claras y oscuras.
   const precio = pesos(pieza.precio);
-  const anchoPrecio = Math.min(ctx.measureText(precio).width, W - 2 * (36 + 28) * u);
-  ctx.shadowColor = 'rgba(0,0,0,.28)';
-  ctx.shadowBlur = 18 * u;
-  ctx.shadowOffsetY = 4 * u;
-  pastilla(36 * u, 36 * u, anchoPrecio + 56 * u, 120 * u, 28 * u, '#fff');
-  ctx.shadowColor = 'transparent';
-  ctx.shadowBlur = 0;
-  ctx.shadowOffsetY = 0;
-  ctx.fillStyle = '#000';
-  ctx.fillText(precio, 64 * u, 96 * u, anchoPrecio);
+  const margen = 36 * u, relleno = 36 * u;
+  const medir = (letra) => { ctx.font = `900 ${letra}px system-ui, sans-serif`; return ctx.measureText(precio).width; };
+  let letra = 136 * u, anchoPrecio = medir(letra);
+  const disponible = W - 2 * (margen + relleno);
+  if (anchoPrecio > disponible) { letra *= disponible / anchoPrecio; anchoPrecio = medir(letra); }   // se achica la letra, no se comprime
+  const alto = 1.45 * letra;
+  ctx.shadowColor = 'rgba(0,0,0,.35)';
+  ctx.shadowBlur = 24 * u;
+  ctx.shadowOffsetY = 6 * u;
+  pastilla(margen, margen, anchoPrecio + 2 * relleno, alto, 0.3 * alto, '#FFD447', 8 * u);
+  ctx.fillStyle = '#16366B';
+  ctx.fillText(precio, margen + relleno, margen + alto / 2);
   // Código: lo que el cliente contesta.
   ctx.font = `700 ${30 * u}px system-ui, sans-serif`;
   const anchoCodigo = Math.min(ctx.measureText(pieza.codigo).width, 330 * u);
