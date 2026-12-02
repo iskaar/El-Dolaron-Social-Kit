@@ -29,79 +29,39 @@ function usuario(db: DatabaseSync, correo: string, rol: Rol, nombre = 'Marta') {
     .run(correo, nombre, rol, rol === 'computadora' ? 'soledad' : '');   // R2 de #793: la computadora cobra solo con tienda
 }
 
-test('texto de una pieza: centavos, antes, talla, acentos y cierre exactos', () => {
-  assert.equal(textoWhatsApp([{ nombre: 'Blusa de algodón', talla: 'M', precio: 20050, precio_lista: 30000, codigo: 'ED-1234' }]),
-    '🛍️ Blusa de algodón · Talla M\n💵 $200.50 (antes $300)\n🔖 ED-1234\n🔗 https://eldolaron.com/?pieza=ED-1234#catalogo\n'
-    + 'Apártala con $100 por 7 días: responde con el código.\n🚚 Envíos todos los viernes.\n📍 Jardín Hidalgo 129, Soledad · todos los días de 11 a 8');
-  const simple = textoWhatsApp([{ nombre: 'Jarrón\n azul', talla: null, precio: 10000, precio_lista: 10000, codigo: 'ED-1' }]);
-  assert.match(simple, /^🛍️ Jarrón azul\n💵 \$100\n/);
-  assert.ok(!simple.includes('antes') && !simple.includes('Talla'));
-  assert.throws(() => textoWhatsApp([]));
-  assert.throws(() => textoWhatsApp(Array(11).fill({})));
+test('#985 texto de una pieza: nombre, marca y talla, precio con «antes», código; sin emojis, enlace ni cierre', () => {
+  assert.equal(textoWhatsApp([{ nombre: 'Blusa de algodón', marca: 'Ejemplo', talla: 'M', precio: 20050, precio_lista: 30000, codigo: 'ED-001234' }]),
+    'Blusa de algodón\nMarca Ejemplo · Talla M\n$200.50 (antes $300)\nED-001234');
+  // Solo lo que exista: marca sin talla, talla sin marca, ninguna (el renglón no sale) y precio de lista igual o menor.
+  const base = { nombre: 'Jarrón\n azul', precio: 10000, precio_lista: 10000, codigo: 'ED-1' };
+  assert.equal(textoWhatsApp([{ ...base, marca: ' Target ', talla: null }]), 'Jarrón azul\nMarca Target\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, marca: '', talla: ' 28 ' }]), 'Jarrón azul\nTalla 28\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, marca: '', talla: null }]), 'Jarrón azul\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base }]), 'Jarrón azul\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, precio_lista: 5000 }]), 'Jarrón azul\n$100\nED-1');
+  // Lo retirado a propósito: ni emojis, ni enlace, ni apartado, envíos o dirección (también para la revendedora).
+  const texto = textoWhatsApp([{ ...base, marca: 'Target', talla: 'M', precio_lista: 30000, tiendas: ['Avenida Salk'] }]);
+  assert.ok(!/[\u{1F300}-\u{1FAFF}☀-➿]|https?:|Apártala|Envíos|Hidalgo|7 días|\$100 por/u.test(texto), texto);
+  assert.throws(() => textoWhatsApp([]), /de 1 a 10 piezas/);
+  assert.throws(() => textoWhatsApp(Array(11).fill({})), /de 1 a 10 piezas/);
 });
 
-test('texto para revendedora: sin el apartado con $100 por 7 días y sin prometer anticipo (#575)', () => {
-  const pieza = { nombre: 'Blusa', talla: 'M', precio: 20000, precio_lista: 30000, codigo: 'ED-1234' };
-  const texto = textoWhatsApp([pieza], true);
-  assert.ok(texto.includes('Apártala: responde con el código.'));
-  assert.ok(!/15 %|7 días|\$100/.test(texto));
-  assert.ok(texto.includes('Envíos todos los viernes') && texto.includes('Jardín Hidalgo 129'));
-  assert.ok(!/\$100|7 días/.test(textoWhatsApp([pieza, pieza], true)));
-  assert.match(textoWhatsApp([pieza]), /\$100 por 7 días/);   // la caja no cambia
+test('#985 varias piezas: un renglón por pieza con marca y talla si existen, sin cierre, hasta diez', () => {
+  assert.equal(textoWhatsApp([
+    { codigo: 'ED-001234', nombre: 'Blusa de algodón', marca: 'Ejemplo', talla: 'M', precio: 20000, precio_lista: 30000 },
+    { codigo: 'ED-001235', nombre: 'Bolsa  tejida', marca: '', talla: null, precio: 15050, precio_lista: 15050 },
+    { codigo: 'ED-001236', nombre: 'Playera', marca: '', talla: 'L', precio: 12000, precio_lista: 12000 },
+  ]), 'ED-001234 · Blusa de algodón · Marca Ejemplo · Talla M · $200\nED-001235 · Bolsa tejida · $150.50\nED-001236 · Playera · Talla L · $120');
+  const diez = textoWhatsApp(Array.from({ length: 10 }, (_, n) => ({ codigo: `ED-${n}`, nombre: 'Blusa', precio: 10001, precio_lista: 20000 })));
+  assert.equal(diez.split('\n').length, 10);
+  assert.ok(diez.startsWith('ED-0 · Blusa · $100.01\nED-1'));
+  assert.ok(!/antes|https?:|Apártala/.test(diez));
+});
+
+test('el seguimiento a un interesado de la revendedora no promete el anticipo (#575)', () => {
   const i = { cliente: 'Ana', nombre: 'Blusa', codigo: 'ED-1', disponibilidad: 'Disponible' };
   assert.ok(!/\$100|7 días/.test(textoSeguimiento(i, true)));
   assert.match(textoSeguimiento(i), /\$100 por 7 días/);
-});
-
-test('varias piezas: una línea por pieza y un solo cierre, hasta diez', () => {
-  const piezas = Array.from({ length: 10 }, (_, n) => ({ codigo: `ED-${n}`, nombre: 'Blusa', precio: 10001, precio_lista: 20000 }));
-  const texto = textoWhatsApp(piezas);
-  assert.equal(texto.split('\n').length, 13);   // 10 piezas (con su enlace, #590) + apartado + envíos + dirección
-  assert.equal(texto.match(/Apártala/g)?.length, 1);
-  assert.ok(texto.startsWith('ED-0 · Blusa · $100.01 · https://eldolaron.com/?pieza=ED-0#catalogo\nED-1'));
-});
-
-test('#875: la dirección y el horario solo salen para piezas de Soledad; las otras tiendas dicen su nombre y nada más', () => {
-  const base = { nombre: 'Blusa', talla: 'M', precio: 20000, precio_lista: 20000 };
-  const soledad = { ...base, codigo: 'ED-1', tiendas: ['Soledad'] };
-  const salk = { ...base, codigo: 'ED-2', tiendas: ['Avenida Salk'] };
-  const romero = { ...base, codigo: 'ED-3', tiendas: ['Coronel Romero'] };
-  const ambas = { ...base, codigo: 'ED-4', tiendas: ['Soledad', 'Avenida Salk'] };
-  const viejo = { ...base, codigo: 'ED-5' };   // caché o servidor anterior: sin `tiendas`
-  const DIRECCION = /Jardín Hidalgo 129|11 a 8/;
-  const cierre = (t: string) => t.split('\n').at(-1);
-  // Una pieza.
-  assert.equal(cierre(textoWhatsApp([soledad])), '📍 Jardín Hidalgo 129, Soledad · todos los días de 11 a 8');
-  assert.equal(cierre(textoWhatsApp([viejo])), '📍 Jardín Hidalgo 129, Soledad · todos los días de 11 a 8');
-  assert.equal(textoWhatsApp([viejo]), textoWhatsApp([{ ...viejo, tiendas: [] }]));
-  assert.equal(cierre(textoWhatsApp([ambas])), '📍 Jardín Hidalgo 129, Soledad · todos los días de 11 a 8');
-  for (const [pieza, nombre] of [[salk, 'Avenida Salk'], [romero, 'Coronel Romero']] as const) {
-    const texto = textoWhatsApp([pieza]);
-    assert.equal(cierre(texto), `📍 Está en El Dolarón ${nombre}`);
-    assert.ok(!DIRECCION.test(texto), 'no inventa dirección ni horario');
-    assert.match(texto, /Envíos todos los viernes/);
-  }
-  assert.ok(!DIRECCION.test(textoWhatsApp([salk], true)));
-  // Varias de la misma tienda: igual que hoy, sin renglones extra.
-  const dos = textoWhatsApp([soledad, viejo]);
-  assert.equal(dos.split('\n').length, 5);
-  assert.ok(!dos.includes('📍 Soledad'));
-  // Varias solo de otras tiendas: cada renglón dice la suya y no hay dirección.
-  const fuera = textoWhatsApp([salk, romero]);
-  assert.ok(!DIRECCION.test(fuera));
-  assert.match(fuera, /ED-2 · Blusa · \$200 · \S+ · 📍 Avenida Salk\n/);
-  assert.match(fuera, /ED-3 · Blusa · \$200 · \S+ · 📍 Coronel Romero\n/);
-  assert.ok(!cierre(fuera)!.startsWith('📍'));
-  // Mezcla: cada renglón dice dónde está y la dirección se rotula como la de Soledad.
-  const mezcla = textoWhatsApp([soledad, salk, ambas], true);
-  assert.match(mezcla, /ED-1 · Blusa · \$200 · \S+ · 📍 Soledad\n/);
-  assert.match(mezcla, /ED-2 · Blusa · \$200 · \S+ · 📍 Avenida Salk\n/);
-  assert.match(mezcla, /ED-4 · Blusa · \$200 · \S+ · 📍 Soledad\n/);
-  assert.equal(cierre(mezcla), '📍 Soledad: Jardín Hidalgo 129 · todos los días de 11 a 8');
-  assert.equal(mezcla.match(/Jardín Hidalgo 129/g)?.length, 1);
-  assert.equal(mezcla.match(/Apártala/g)?.length, 1);
-  // Sin `tiendas` junto a una pieza de otra tienda: la vieja se cuenta como Soledad.
-  assert.match(textoWhatsApp([viejo, salk]), /ED-5 .* · 📍 Soledad\n/);
 });
 
 test('#875: /vender da Compartir en un toque al personal y «La quiere» termina en «Ya pagó: apartar» o «Solo anotar»', () => {
@@ -422,44 +382,72 @@ test('sin Web Share descarga cada imagen y abre WhatsApp con el texto; copiar pu
   assert.equal(new URL(abiertos[0]).searchParams.get('text'), 'Texto & acentos: algodón');
 });
 
-test('tarjeta JPEG 1080 × 1350, foto contain y precio/código/talla/logo sin deformar', async (t) => {
+// #985: la foto completa con su proporción; solo el precio, el código y el logo se dibujan encima.
+async function tarjetaConDobles(t: { after: (fn: () => void) => void }, foto: [number, number], pieza: Record<string, unknown>) {
   const globals = ['document', 'Image'] as const;
   const previos = globals.map((clave) => [clave, Object.getOwnPropertyDescriptor(globalThis, clave)] as const);
   t.after(() => { for (const [clave, previo] of previos) {
     if (previo) Object.defineProperty(globalThis, clave, previo); else Reflect.deleteProperty(globalThis, clave);
   } });
-  const dibujos: unknown[][] = [], textos: string[] = [];
-  let tachados = 0;
-  const rects: number[][] = [];
-  const ctx = { fillStyle: '', font: '', strokeStyle: '', lineWidth: 0, imageSmoothingQuality: '',
-    fillRect: (...args: number[]) => rects.push(args), drawImage: (...args: unknown[]) => dibujos.push(args), fillText: (texto: string) => textos.push(texto),
-    measureText: () => ({ width: 120 }), beginPath() {}, moveTo() {}, lineTo() {}, stroke() { tachados++; } };
+  const dibujos: number[][] = [], textos: { texto: string; x: number; y: number }[] = [], pastillas: { forma: string; args: number[]; relleno: string }[] = [];
+  const rects: number[][] = [], sombras: string[] = [];
+  let relleno = '', sombra = 'ninguna';
+  const ctx = { font: '', imageSmoothingQuality: '', textBaseline: '', shadowBlur: 0, shadowOffsetY: 0,
+    set fillStyle(v: string) { relleno = v; }, get fillStyle() { return relleno; },
+    set shadowColor(v: string) { sombra = v; }, get shadowColor() { return sombra; },
+    fillRect: (...args: number[]) => rects.push(args), drawImage: (...args: unknown[]) => dibujos.push(args.slice(1) as number[]),
+    fillText: (texto: string, x: number, y: number) => { textos.push({ texto, x, y }); sombras.push(`${sombra}|${ctx.shadowBlur}`); },
+    measureText: () => ({ width: 120 }), beginPath() {}, fill() {},
+    roundRect(...args: number[]) { pastillas.push({ forma: 'redonda', args, relleno }); }, rect(...args: number[]) { pastillas.push({ forma: 'recta', args, relleno }); } };
   const canvas = { width: 0, height: 0, getContext: () => ctx,
     toBlob: (fn: (b: Blob) => void, tipo: string, calidad: number) => {
       assert.equal(tipo, 'image/jpeg'); assert.equal(calidad, 0.85); fn(new Blob(['foto'], { type: tipo }));
     } };
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => canvas } });
   Object.defineProperty(globalThis, 'Image', { configurable: true, value: class {
-    naturalWidth = 400; naturalHeight = 800; onload = () => {};
+    naturalWidth = foto[0]; naturalHeight = foto[1]; onload = () => {};
     set src(valor: string) {
       if (valor.includes('logo')) { this.naturalWidth = 600; this.naturalHeight = 156; }
       queueMicrotask(() => this.onload());
     }
   } });
-  const r = await crearTarjeta({ foto: '/api/foto/x', nombre: 'Blusa de algodón', codigo: 'ED-123', precio: 20000, precio_lista: 30000, talla: 'M' });
-  assert.equal(canvas.width, 1080); assert.equal(canvas.height, 1350);
-  assert.equal(r.type, 'image/jpeg'); assert.equal(r.name, 'ED-123.jpg');
-  assert.ok(Math.abs(Number(dibujos[0][3]) - 469) < 1e-9);
-  assert.ok(Math.abs(Number(dibujos[0][4]) - 938) < 1e-9);
+  const archivo = await crearTarjeta(pieza as never);
+  return { archivo, canvas, dibujos, textos, pastillas, rects, sombras };
+}
+
+test('#985 tarjeta JPEG con la proporción de la foto: foto a lienzo completo, precio en pastilla arriba, código y logo abajo', async (t) => {
+  const pieza = { foto: '/api/foto/x', nombre: 'Blusa de algodón', codigo: 'ED-123', precio: 20000, precio_lista: 30000, talla: 'M', marca: 'Target' };
+  const { archivo, canvas, dibujos, textos, pastillas, rects, sombras } = await tarjetaConDobles(t, [400, 800], pieza);
+  // 400 × 800: el alto manda (1920 / 800 = 2.4) → 960 × 1920, sin recortar ni dejar barras.
+  assert.equal(canvas.width, 960); assert.equal(canvas.height, 1920);
+  assert.equal(archivo.type, 'image/jpeg'); assert.equal(archivo.name, 'ED-123.jpg');
+  assert.deepEqual(rects, [[0, 0, 960, 1920]]);   // fondo blanco antes de la foto: los recortes traen transparencia
+  const u = 960 / 1080;
+  // Un solo dibujo de foto, a lienzo completo; el segundo es el logo.
   assert.equal(dibujos.length, 2);
-  assert.ok(Math.abs(Number(dibujos[1][3]) / Number(dibujos[1][4]) - 600 / 156) < 0.001);
-  // El logo va directo sobre el azul: ningún rectángulo (solo fondo, franja azul) se pinta tras él.
-  assert.equal(rects.length, 2);
-  assert.deepEqual(rects.map((r) => r[1]), [0, 1000]);
-  assert.equal(Number(dibujos[1][1]) + Number(dibujos[1][3]), 1040);
-  assert.ok(Number(dibujos[1][2]) + Number(dibujos[1][4]) <= 1350);
-  assert.deepEqual(textos, ['Blusa de algodón', '$200', '$300', 'ED-123', 'Talla M']);
-  assert.equal(tachados, 1);
+  assert.deepEqual(dibujos[0], [0, 0, 960, 1920]);
+  const [lx, ly, lw, lh] = dibujos[1];
+  assert.ok(Math.abs(lw / lh - 600 / 156) < 1e-9, 'el logo conserva su proporción');
+  assert.ok(Math.abs(lw - 200 * u) < 1e-9);
+  assert.ok(Math.abs(lx + lw - (960 - 28 * u)) < 1e-9 && Math.abs(ly + lh - (1920 - 28 * u)) < 1e-9, 'pegado abajo a la derecha');
+  // Solo se escriben el precio y el código: ni nombre, ni talla, ni precio anterior tachado.
+  assert.deepEqual(textos.map((x) => x.texto), ['$200', 'ED-123']);
+  assert.ok(textos[0].x < 960 / 2 && textos[0].y < 200, 'el precio va arriba a la izquierda');
+  assert.ok(textos[1].x < 960 / 2 && textos[1].y > 1920 - 200, 'el código va abajo a la izquierda');
+  // Pastilla del precio blanca, redonda y con sombra suave; la sombra se apaga antes de escribir.
+  assert.equal(pastillas.length, 2);
+  assert.equal(pastillas[0].forma, 'redonda'); assert.equal(pastillas[0].relleno, '#fff');
+  assert.equal(pastillas[1].relleno, 'rgba(255,255,255,.85)');
+  assert.ok(sombras.every((s) => s === 'transparent|0'), sombras.join());
+});
+
+test('#985 tarjeta: el lienzo se ajusta a la foto, horizontal o cuadrada, y nunca pasa de 1080 × 1920', async (t) => {
+  const horizontal = await tarjetaConDobles(t, [1600, 900], { foto: '/x', nombre: 'Lámpara', codigo: 'ED-1', precio: 9900 });
+  assert.equal(horizontal.canvas.width, 1080); assert.equal(horizontal.canvas.height, 608);   // 900 × 1080 / 1600 = 607.5
+  assert.deepEqual(horizontal.dibujos[0], [0, 0, 1080, 608]);
+  assert.deepEqual(horizontal.textos.map((x) => x.texto), ['$99', 'ED-1']);
+  const cuadrada = await tarjetaConDobles(t, [500, 500], { foto: '/x', nombre: 'Taza', codigo: 'ED-2', precio: 5000 });
+  assert.equal(cuadrada.canvas.width, 1080); assert.equal(cuadrada.canvas.height, 1080);
 });
 
 test('partirNombre: cabe en una línea, parte por palabras, recorta con «…» y limpia espacios', () => {
