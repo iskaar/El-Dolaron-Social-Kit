@@ -497,7 +497,7 @@ export async function pedirAcceso(request: Request, env: Env, correo: string, ct
 /** Para /cuentas: todos los usuarios y lo que esta esperando respuesta. */
 export async function listarCuentas(env: Env): Promise<Response> {
   const { results: filas } = await env.DB.prepare(
-    `select correo, nombre, roles, activo, caja, tienda, editar_inventario, pin_hash != '' as tiene_pin, creado_en from usuarios
+    `select correo, nombre, roles, activo, caja, tienda, editar_inventario, telefono, pin_hash != '' as tiene_pin, creado_en from usuarios
      order by activo desc, nombre`,
   ).all<FilaUsuario & { creado_en: string; tiene_pin: number }>();
   const { results: solicitudes } = await env.DB.prepare(
@@ -518,7 +518,15 @@ export async function listarCuentas(env: Env): Promise<Response> {
  */
 function sinDueno(error: unknown): Response {
   if (String(error).includes('sin_dueno')) return json({ error: 'Tiene que quedar al menos una cuenta de gerencia activa.' }, 400);
+  // Indice unico de la migracion 095 (#991): un teléfono no entra a dos cuentas.
+  if (String(error).includes('usuarios.telefono')) return json({ error: 'Ese teléfono ya es de otra cuenta.' }, 409);
   throw error;
+}
+
+/** Los 10 dígitos del teléfono de una cuenta (#991), con o sin espacios, guiones o +52; '' = quitarlo; null = no es un teléfono. */
+export function telefonoDeCuenta(crudo: unknown): string | null {
+  const digitos = String(crudo ?? '').replace(/[\s().-]/g, '').replace(/^\+?52(?=\d{10}$)/, '');
+  return digitos === '' || /^\d{10}$/.test(digitos) ? digitos : null;
 }
 
 function validarRoles(crudo: unknown): Rol[] | null {
@@ -541,6 +549,9 @@ export async function guardarCuenta(request: Request, env: Env): Promise<Respons
   const tienda = cuerpo.tienda === undefined ? null : String(cuerpo.tienda);
   if (cuerpo.editar_inventario !== undefined && typeof cuerpo.editar_inventario !== 'boolean')
     return json({ error: 'Permiso de inventario inválido.' }, 400);
+  // #991: el teléfono con el que una revendedora entra por SMS. Sin `telefono` en el cuerpo no se toca el que tenga.
+  const telefono = cuerpo.telefono === undefined ? null : telefonoDeCuenta(cuerpo.telefono);
+  if (cuerpo.telefono !== undefined && telefono === null) return json({ error: 'El teléfono debe tener 10 dígitos.' }, 400);
   const editar = cuerpo.editar_inventario === undefined ? null : cuerpo.editar_inventario ? 1 : 0;
   if (caja !== null && caja !== '' && !CAJAS.includes(caja)) return json({ error: 'Caja invalida.' }, 400);
   if (tienda !== null && tienda !== '' && !esTienda(tienda)) return json({ error: 'Tienda invalida.' }, 400);
@@ -559,17 +570,19 @@ export async function guardarCuenta(request: Request, env: Env): Promise<Respons
   const cambioTienda = !!previa && tiendaDe(previa) !== tiendaDe(queda);
   const fallo = await env.DB.batch([
     env.DB.prepare(
-      `insert into usuarios (correo, nombre, roles, activo, caja, tienda, editar_inventario, creado_en, actualizado_en)
-       values (?, ?, ?, ?, coalesce(?, ''), coalesce(?, ''), coalesce(?, 0), ?, ?)
+      `insert into usuarios (correo, nombre, roles, activo, caja, tienda, editar_inventario, telefono, creado_en, actualizado_en)
+       values (?, ?, ?, ?, coalesce(?, ''), coalesce(?, ''), coalesce(?, 0), coalesce(?, ''), ?, ?)
        on conflict (correo) do update set nombre = excluded.nombre, roles = excluded.roles,
          activo = excluded.activo, caja = coalesce(?, usuarios.caja), tienda = coalesce(?, usuarios.tienda),
-         editar_inventario = coalesce(?, usuarios.editar_inventario), actualizado_en = excluded.actualizado_en`,
-    ).bind(correo, nombre, roles.join(','), activo ? 1 : 0, caja, tienda, editar, ahora, ahora, caja, tienda, editar),
+         editar_inventario = coalesce(?, usuarios.editar_inventario), telefono = coalesce(?, usuarios.telefono),
+         actualizado_en = excluded.actualizado_en`,
+    ).bind(correo, nombre, roles.join(','), activo ? 1 : 0, caja, tienda, editar, telefono, ahora, ahora, caja, tienda, editar, telefono),
     ...(cobra && !cambioTienda ? [] : [env.DB.prepare('delete from sesiones_cajero where correo = ?').bind(correo)]),
   ]).then(() => null, sinDueno);
   if (fallo) return fallo;
   const guardado = await leerUsuario(env, correo);
-  return json({ correo, nombre, roles, activo, caja: guardado?.caja ?? '', tienda: guardado?.tienda ?? '', editar_inventario: guardado?.editar_inventario ?? false });
+  const { telefono: guardadoTel } = (await env.DB.prepare('select telefono from usuarios where correo = ?').bind(correo).first<{ telefono: string }>()) ?? { telefono: '' };
+  return json({ correo, nombre, roles, activo, caja: guardado?.caja ?? '', tienda: guardado?.tienda ?? '', editar_inventario: guardado?.editar_inventario ?? false, telefono: guardadoTel });
 }
 
 /** Aprobar o rechazar una solicitud: de acceso (Issue #75), de cancelacion (Issue #200), de devolucion de dinero (#837) o de descuento (Issue #119). */

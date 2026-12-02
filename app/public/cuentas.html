@@ -212,6 +212,9 @@ async function cargar() {
         <input type="password" data-campo="pin" inputmode="numeric" maxlength="6" autocomplete="new-password"
           title="PIN de 6 dígitos para entrar en la computadora de caja (Issue #112)"
           placeholder="${u.tiene_pin ? 'PIN ✓ cambiar' : 'PIN 6 dígitos'}">
+        <input type="tel" data-campo="telefono" inputmode="numeric" maxlength="14" autocomplete="off" value="${escapar(u.telefono ?? '')}"
+          title="Celular de 10 dígitos con el que la revendedora entra a vender.eldolaron.com (código por SMS). Vacío: no entra por SMS (#991)"
+          placeholder="Celular (revendedora)">
         <label style="font-size:14px"><input type="checkbox" data-campo="activo" ${u.activo ? 'checked' : ''}> Activo</label>
         <button type="button" class="claro" data-accion="guardar">Guardar</button>
         <span class="aviso"></span>
@@ -280,6 +283,7 @@ document.body.addEventListener('click', async (evento) => {
       editar_inventario: nodo.querySelector('[data-campo="editar_inventario"]').checked,
       tienda: nodo.querySelector('[data-campo="tienda"]').value,
       caja: nodo.querySelector('[data-campo="caja"]').value,
+      telefono: nodo.querySelector('[data-campo="telefono"]').value,
     }, nodo.querySelector('.aviso'));
     if (ok) nodo.classList.toggle('inactiva', !nodo.querySelector('[data-campo="activo"]').checked);
     const pin = nodo.querySelector('[data-campo="pin"]');

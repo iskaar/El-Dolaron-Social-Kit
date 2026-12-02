@@ -32,6 +32,9 @@
     // Ensayo de Dolarones: portal propio, mismo proyecto Firebase (usar los
     // numeros de prueba de Firebase, no gastan SMS) y promocion ya iniciada.
     "HOST_PORTAL": "sandbox.eldolaron.com",
+    // Revendedoras por SMS (#991). Solo la variable: sin ruta hasta que Isaac cree el dominio (custom domain del Worker sandbox,
+    // sin Access, autorizado en Firebase Auth) o cambie este nombre por el que escoja.
+    "HOST_REVENDEDORA": "vender-sandbox.eldolaron.com",
     "FIREBASE_PROJECT_ID": "el-dolaron",
     "FIREBASE_WEB_API_KEY": "AIzaSyBNauTOpaIaRagXrz0mn3yV1n4MrA4cab4",
     "BASES_APROBADAS_VERSION": "2026-11-v7",

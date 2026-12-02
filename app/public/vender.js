@@ -184,7 +184,8 @@ function cargarImagen(src) {
  * el código chico abajo a la izquierda y el logo chico abajo a la derecha. El nombre, la talla y el precio anterior van en el texto.
  */
 export async function crearTarjeta(pieza) {
-  const [foto, logo] = await Promise.all([cargarImagen(pieza.foto), cargarImagen('/el-dolaron-logo.png')]);
+  // #991: con el acceso por SMS (vender-sms.js) la foto pide token y se baja como blob local; con Access, la ruta tal cual.
+  const [foto, logo] = await Promise.all([cargarImagen(globalThis.fotoSms ? await globalThis.fotoSms(pieza.foto) : pieza.foto), cargarImagen('/el-dolaron-logo.png')]);
   const escala = Math.min(1080 / foto.naturalWidth, 1920 / foto.naturalHeight);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(foto.naturalWidth * escala);

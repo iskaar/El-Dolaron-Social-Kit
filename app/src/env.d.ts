@@ -44,6 +44,8 @@ declare global {
     EVENTOS?: AnalyticsEngineDataset;
     /** Host público exacto. Ausente = portal inaccesible. */
     HOST_PORTAL?: string;
+    /** Host de las revendedoras (#991), fuera de Access, con acceso por SMS de Firebase. Ausente = no existe esa puerta. */
+    HOST_REVENDEDORA?: string;
     FIREBASE_PROJECT_ID?: string;
     FIREBASE_WEB_API_KEY?: string;
     FIREBASE_AUTH_DOMAIN?: string;

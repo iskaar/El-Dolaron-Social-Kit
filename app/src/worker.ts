@@ -65,7 +65,7 @@ import { esClaveFondoCaja } from '../public/fondos.js';
 
 // Las pruebas importan estos dos desde aqui.
 export { hoyTienda, rangoDias };
-import { portal, llegada } from './portal.ts';
+import { portal, llegada, identidad } from './portal.ts';
 import { mensajesApi, responderApi } from './mensajes.ts';
 import { rutaAsistente } from './asistente.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
@@ -2669,6 +2669,109 @@ async function servirFoto(id: string, env: Env): Promise<Response> {
   });
 }
 
+/**
+ * CSP de los hosts sin Access (portal y revendedoras): Firebase Auth con reCAPTCHA y nada más. `scripts` suma el hash de un
+ * script en línea; `imagenes` suma fuentes de imagen (blob: para las fotos que se bajan con token).
+ */
+function cspFirebase(env: Env, scripts = '', imagenes = ''): string {
+  const authDomain = env.FIREBASE_AUTH_DOMAIN || `${env.FIREBASE_PROJECT_ID}.firebaseapp.com`;
+  const frameAuth = /^[a-z0-9.-]+$/.test(authDomain) ? `https://${authDomain}` : '';
+  return "default-src 'self'; script-src 'self' https://www.gstatic.com https://www.google.com https://www.recaptcha.net https://apis.google.com" + scripts + "; style-src 'self' 'unsafe-inline'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.google.com https://www.recaptcha.net; frame-src https://www.google.com https://www.recaptcha.net " + frameAuth + "; img-src 'self' data: https://www.gstatic.com" + imagenes + "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+}
+
+/** Lo único que /vender carga (#991). `/vender` y `/vender.html` son la misma pantalla; Assets no redirige hacia el index del personal. */
+const ASSETS_REVENDEDORA: Record<string, string> = {
+  '/vender': '/vender', '/vender.html': '/vender', '/vender.js': '/vender.js', '/vender-sms.js': '/vender-sms.js',
+  '/categorias.js': '/categorias.js', '/comprobante.js': '/comprobante.js', '/el-dolaron-logo.png': '/el-dolaron-logo.png',
+};
+// La API que /vender llama (inventario en el PR). Cualquier otra ruta del Worker responde 404 en este host.
+const API_REVENDEDORA = /^\/api\/(?:yo|vender|vender\/descripcion|vender\/apartar|vender\/mios|vender\/apartados\/\d{1,9}\/(?:cancelar|pago|comprobante)|interesados|interesados\/[^/]+|foto\/[^/]+|recortes\/[^/]+\/imagen)$/;
+const FOTO_REVENDEDORA = /^\/api\/(?:foto\/([^/]+)|recortes\/([^/]+)\/imagen)$/;
+
+// Identidades de Firebase ya verificadas, 30 s: una página de piezas pide dos docenas de fotos con el mismo token y cada
+// verificación es una llamada a Google. Solo guarda la identidad; la cuenta (activa, revendedora) se lee de D1 en cada petición.
+// ponytail: por isleta y sin invalidar; una sesión revocada en Firebase vale hasta 30 s más. Bajar el tiempo si estorba.
+const IDENTIDADES_REVENDEDORA = new Map<string, { id: NonNullable<Awaited<ReturnType<typeof identidad>>>; vence: number }>();
+const VIGENCIA_IDENTIDAD = 30_000;
+const tokenDe = (request: Request) => request.headers.get('authorization') ?? '';
+const identidadVigente = (request: Request) => {
+  const guardada = IDENTIDADES_REVENDEDORA.get(tokenDe(request));
+  return guardada && guardada.vence > Date.now() ? guardada.id : null;
+};
+
+/**
+ * Todo lo que responde el host de las revendedoras (vender.eldolaron.com, #991): fuera de Access, entran con su celular
+ * (SMS de Firebase, el mismo `identidad()` del portal). Lista cerrada de assets y API; lo demás es 404. La cuenta sale de
+ * `usuarios.telefono`, nunca del navegador, y debe ser una revendedora activa.
+ */
+async function rutaRevendedora(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
+  const { pathname } = url;
+  const lectura = request.method === 'GET' || request.method === 'HEAD';
+  if (pathname === '/' && lectura) return Response.redirect(`${url.origin}/vender`, 302);
+  const archivo = ASSETS_REVENDEDORA[pathname];
+  if (archivo && lectura) {
+    const pantalla = await env.ASSETS.fetch(new Request(new URL(archivo, url.origin), { method: request.method }));
+    if (pantalla.status >= 300 && pantalla.status < 400) return json({ error: 'Página no disponible.' }, 503);
+    let respuesta: Response;
+    let scripts = '';
+    if (archivo !== '/vender') respuesta = new Response(pantalla.body, pantalla);
+    else {
+      // Aquí no hay Access ni PIN de cajero: en lugar de cajero.js entra el acceso por SMS. El script en línea de la pantalla
+      // se permite por su hash (la CSP no lleva 'unsafe-inline' para scripts).
+      const html = (await pantalla.text()).replace('<script src="/cajero.js"></script>', '<script src="/vender-sms.js"></script>');
+      for (const [, codigo] of html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)) {
+        // El navegador normaliza los saltos de línea antes de comparar el hash.
+        const huella = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codigo.replace(/\r\n?/g, '\n')));
+        scripts += ` 'sha256-${btoa(String.fromCharCode(...new Uint8Array(huella)))}'`;
+      }
+      const cabeceras = new Headers(pantalla.headers);
+      cabeceras.delete('content-length'); cabeceras.delete('etag');
+      respuesta = new Response(html, { status: pantalla.status, headers: cabeceras });
+    }
+    respuesta.headers.set('content-security-policy', cspFirebase(env, scripts, ' blob:'));
+    return respuesta;
+  }
+  if (!pathname.startsWith('/api/')) return json({ error: 'Ruta no encontrada.' }, 404);
+  // Sin sesión nadie paga el abuso: tope por IP (cada token cuesta una verificación en Firebase). Las fotos de quien ya
+  // verificó su token no cuentan: una página de piezas pide dos docenas de golpe.
+  if (env.LIMITE_PORTAL && !(FOTO_REVENDEDORA.test(pathname) && identidadVigente(request))) {
+    const { success } = await env.LIMITE_PORTAL.limit({ key: request.headers.get('cf-connecting-ip') ?? 'sin-ip' });
+    if (!success) {
+      const r = json({ error: 'Demasiadas peticiones. Espera un minuto.' }, 429);
+      r.headers.set('retry-after', '60');
+      return r;
+    }
+  }
+  if (pathname === '/api/revendedora/config' && request.method === 'GET') {
+    return json({ firebase: env.FIREBASE_PROJECT_ID && env.FIREBASE_WEB_API_KEY ? {
+      projectId: env.FIREBASE_PROJECT_ID, apiKey: env.FIREBASE_WEB_API_KEY,
+      authDomain: env.FIREBASE_AUTH_DOMAIN || `${env.FIREBASE_PROJECT_ID}.firebaseapp.com`,
+    } : null });
+  }
+  if (!API_REVENDEDORA.test(pathname)) return json({ error: 'Ruta no encontrada.' }, 404);
+  let sesion = identidadVigente(request);
+  if (!sesion) {
+    sesion = await identidad(request, env);
+    if (!sesion) return json({ error: 'Sin sesion. Vuelve a entrar.' }, 401);
+    if (IDENTIDADES_REVENDEDORA.size >= 500) IDENTIDADES_REVENDEDORA.clear();
+    IDENTIDADES_REVENDEDORA.set(tokenDe(request), { id: sesion, vence: Date.now() + VIGENCIA_IDENTIDAD });
+  }
+  const cuenta = await env.DB.prepare('select correo from usuarios where telefono = ? and activo = 1').bind(sesion.telefono).first<{ correo: string }>();
+  const usuario = cuenta ? await leerUsuario(env, cuenta.correo) : null;
+  if (!cuenta || !esRevendedora(usuario))
+    return json({ error: 'Este teléfono no tiene cuenta de revendedora. Pídela a la tienda.', sin_cuenta: true }, 403);
+  const correo = cuenta.correo;
+  if (pathname === '/api/yo') return request.method === 'GET' ? yo(env, correo) : json({ error: 'Método no permitido.' }, 405);
+  const foto = FOTO_REVENDEDORA.exec(pathname);
+  if (foto) {
+    const id = foto[1] ?? foto[2];
+    if (!lectura) return json({ error: 'Método no permitido.' }, 405);
+    if (!await env.DB.prepare("select id from productos where id = ? and propietario = 'dolaron'").bind(id).first()) return json({ error: 'Foto no encontrada.' }, 404);
+    return foto[1] ? await servirFoto(id, env) : (await rutaRecortesAdmin(request, env, pathname)) ?? json({ error: 'Ruta no encontrada.' }, 404);
+  }
+  return (await rutaVender(request, env, url, correo, ctx, true)) ?? json({ error: 'Ruta no encontrada.' }, 404);
+}
+
 /** Todo lo que responde el host del portal (dolarones.eldolaron.com): assets fijos, catálogo público y /api/portal/*. */
 async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const { pathname } = url;
@@ -2686,9 +2789,7 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
     if (pantalla.status >= 300 && pantalla.status < 400)
       return json({ error: 'Página no disponible.' }, 503);
     const respuesta = new Response(pantalla.body, pantalla);
-    const authDomain = env.FIREBASE_AUTH_DOMAIN || `${env.FIREBASE_PROJECT_ID}.firebaseapp.com`;
-    const frameAuth = /^[a-z0-9.-]+$/.test(authDomain) ? `https://${authDomain}` : '';
-    respuesta.headers.set('content-security-policy', "default-src 'self'; script-src 'self' https://www.gstatic.com https://www.google.com https://www.recaptcha.net https://apis.google.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.google.com https://www.recaptcha.net; frame-src https://www.google.com https://www.recaptcha.net " + frameAuth + "; img-src 'self' data: https://www.gstatic.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    respuesta.headers.set('content-security-policy', cspFirebase(env));
     respuesta.headers.set('cache-control', 'no-store');
     respuesta.headers.set('referrer-policy', 'no-referrer');
     respuesta.headers.set('x-content-type-options', 'nosniff');
@@ -2725,6 +2826,16 @@ export default {
     env.PORTAL_AVISO_TEXTO ||= AVISO;
 
     try {
+      // Revendedoras (#991): segundo host sin Access, con acceso por SMS. Va antes que todo: lista cerrada, lo demás es 404.
+      if (env.HOST_REVENDEDORA && url.hostname === env.HOST_REVENDEDORA) {
+        const privada = await rutaRevendedora(request, env, url, ctx);
+        const respuesta = new Response(privada.body, privada);
+        respuesta.headers.set('cache-control', 'no-store');
+        respuesta.headers.set('referrer-policy', 'no-referrer');
+        respuesta.headers.set('x-content-type-options', 'nosniff');
+        respuesta.headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
+        return respuesta;
+      }
       // Mercado Libre avisa aquí, sin Access: la ruta secreta es la puerta. También
       // llega por el host público del portal (único fuera de Access), por eso va antes.
       const aviso = pathname.match(/^\/api\/ml\/notificaciones\/([^/]+)$/);
@@ -2732,7 +2843,7 @@ export default {
       // Puerta pública cerrada por defecto. Nunca comparte rutas ni assets del personal.
       if (env.HOST_PORTAL && url.hostname === env.HOST_PORTAL) {
         const publica = await rutaPortalPublico(request, env, url, ctx);
-        // Único host sin Access: el navegador no vuelve a entrar por http.
+        // Sin Access (como el de revendedoras): el navegador no vuelve a entrar por http.
         const respuesta = new Response(publica.body, publica);
         respuesta.headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
         return respuesta;
