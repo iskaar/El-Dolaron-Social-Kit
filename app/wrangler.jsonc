@@ -31,6 +31,9 @@
     // su telefono (Firebase). Sin bases aprobadas el portal responde cerrado.
     // El apiKey web no es secreto: solo identifica el proyecto Firebase.
     "HOST_PORTAL": "dolarones.eldolaron.com",
+    // Revendedoras (#991): /vender sin Access, con su celular (SMS de Firebase, mismo proyecto que el portal).
+    // Lista cerrada de rutas (worker.ts, rutaRevendedora). Antes de usarlo, el dominio debe estar autorizado en Firebase Auth.
+    "HOST_REVENDEDORA": "vender.eldolaron.com",
     "FIREBASE_PROJECT_ID": "el-dolaron",
     "FIREBASE_WEB_API_KEY": "AIzaSyBNauTOpaIaRagXrz0mn3yV1n4MrA4cab4",
     // Encendido de Dolarones (Isaac, 01/10). Altas, vales y premios esperan a
@@ -98,6 +101,11 @@
     {
       // Portal de clientes: NUNCA detras de Access, lo abre el publico.
       "pattern": "dolarones.eldolaron.com",
+      "custom_domain": true
+    },
+    {
+      // Revendedoras: NUNCA detras de Access, entran con su celular (#991).
+      "pattern": "vender.eldolaron.com",
       "custom_domain": true
     }
   ],

@@ -293,6 +293,12 @@ async function api(ruta, opciones) {
   if (!r.ok) throw Object.assign(new Error(datos.error || 'No cargó. Revisa tu señal y toca «Actualizar».'), { status: r.status });
   return datos;
 }
+// #991: en vender.eldolaron.com (acceso por SMS) un <img> no puede mandar el token: vender-sms.js baja la foto con fetch y la entrega como
+// blob local (window.fotoSms; crearTarjeta, en vender.js, la usa igual). Con Access (escaner) no existe y la ruta de la foto se usa tal cual.
+function ponerFoto(img, src) {
+  if (!window.fotoSms) { img.src = src; return; }
+  window.fotoSms(src).then((blob) => { img.src = blob; }, () => img.dispatchEvent(new Event('error')));
+}
 // ponytail: #resultado solo lo escribe una acción de la usuaria (guardar, anotar, cancelar, error de una acción)
 // y solo se quita con «Entendido». Las recargas (cargar*) hablan por #aviso y #aviso-sr, nunca por aquí:
 // antes la confirmación de apartar se pisaba con «N piezas disponibles» y ella nunca sabía si funcionó (U6).
@@ -370,7 +376,7 @@ function pintarPiezas() {
     const tarjeta = fragmento.querySelector('article');
     tarjeta.dataset.id = p.id;
     const img = tarjeta.querySelector('img');
-    img.src = p.foto;
+    ponerFoto(img, p.foto);
     img.alt = p.nombre;
     const marca = tarjeta.querySelector('.marca');
     img.addEventListener('error', () => { marca.replaceChildren(); marcar(marca, 'alerta', 'No cargó la foto. Toca “Actualizar”.'); });

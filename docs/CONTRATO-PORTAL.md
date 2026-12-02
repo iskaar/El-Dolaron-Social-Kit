@@ -175,3 +175,13 @@ El QR del vale es `https://dolarones.eldolaron.com/v#<30 dígitos>`: la cámara 
 | `POST /api/ventas/:id/vale` | folio de venta | Vale vigente para reimpresión, sólo personal con sesión de caja; no recupera vale vencido/agotado/cancelado |
 
 Aplicar `migracion-019-vales.sql` después de las anteriores, con respaldo y despliegue coordinado. No activa emisión por sí sola: configurar `VALES_ABIERTOS=si` únicamente después de revisar estos términos en los textos legales finales. Cerrar emisión no cancela vales existentes. La Epson usa [Code 128 nativo ESC/POS GS k](https://download4.epson.biz/sec_pubs/pos/reference_en/escpos/gs_lk.html), sin imágenes raster; pendiente ensayo físico de impresión/corte y lector. El módulo de barra está en `MODULO_VALE`, inicialmente 2 puntos para papel de 80 mm. No requiere Firebase ni SMS para el cliente del vale.
+
+## Host de las revendedoras (#991)
+
+`vender.eldolaron.com` (`HOST_REVENDEDORA`) es el segundo host fuera de Access: la revendedora abre `/vender` con su celular y un código por SMS (Firebase, el mismo `identidad()` del portal). Se atiende antes que cualquier otra ruta, con lista cerrada:
+
+- Pantallas y assets (GET/HEAD): `/` (redirige a `/vender`), `/vender`, `/vender.html`, `/vender.js`, `/vender-sms.js` (el acceso por SMS; el Worker lo pone en lugar de `cajero.js`), `/categorias.js`, `/comprobante.js`, `/el-dolaron-logo.png`.
+- API (con `Authorization: Bearer`): `/api/yo`, `/api/vender`, `/api/vender/descripcion`, `/api/vender/apartar`, `/api/vender/mios`, `/api/vender/apartados/:folio/{cancelar,pago,comprobante}`, `/api/interesados`, `/api/interesados/:id`, y las fotos `/api/foto/:id` y `/api/recortes/:id/imagen` (solo piezas de El Dolarón). `GET /api/revendedora/config` entrega la configuración pública de Firebase.
+- Todo lo demás, 404. Sin token o inválido, 401; teléfono sin una cuenta activa de revendedora (`usuarios.telefono`, migración 095, capturado por gerencia en Cuentas), 403 «Este teléfono no tiene cuenta de revendedora». La cuenta y su rol salen siempre del servidor; la quien además es cajero o gerencia entra por Access.
+- Tope por IP (`LIMITE_PORTAL`) a `/api/`; las fotos de un token ya verificado (30 s) no cuentan. CSP con Firebase y solo el hash del script en línea de `/vender`, HSTS, `no-store`, `frame-ancestors 'none'`.
+- Requisitos para abrirlo: migración 095 en sandbox y producción antes del deploy, dominio como custom domain del Worker **sin** aplicación de Access y autorizado en Firebase Auth.
