@@ -34,45 +34,24 @@ export function tituloLista({ orden = 'nuevo', tienda = '', categoria = '', q = 
   return `${categoria || 'Lo nuevo'} en ${donde}${resto}`;
 }
 
-// Reglas de Isaac (22/10, #434): apartado = 7 días y envíos los viernes; anticipo de $100 fijos desde el 1/11 (#662).
-const APARTAR = 'Apártala con $100 por 7 días: responde con el código.';
-// Revendedora (#575): aparta ella misma y sin anticipo; la tienda cobra después.
-const APARTAR_REVENDEDORA = 'Apártala: responde con el código.';
 const NL = '\n';
-const SOLEDAD = '📍 Jardín Hidalgo 129, Soledad · todos los días de 11 a 8';
-const SOLEDAD_ROTULADA = '📍 Soledad: Jardín Hidalgo 129 · todos los días de 11 a 8';
-// #875: la dirección y el horario son solo de Soledad. Para las otras tiendas no hay datos confirmados: se dice el nombre y nada más.
-// `tiendas` (nombres, de /api/vender) ausente o vacío = respuesta anterior: se comporta como siempre (Soledad).
-const tiendasDe = (p) => (Array.isArray(p.tiendas) ? p.tiendas.filter((t) => typeof t === 'string' && t) : []);
-const enSoledad = (p) => !tiendasDe(p).length || tiendasDe(p).includes('Soledad');
-const lugar = (p) => (enSoledad(p) ? 'Soledad' : tiendasDe(p).join(' y '));
-const cierre = (revendedora, ubicacion) => [revendedora ? APARTAR_REVENDEDORA : APARTAR, '🚚 Envíos todos los viernes.', ubicacion].filter(Boolean).join(NL);
-// Issue #590: enlace del sitio que abre el visor del catálogo sobre esta pieza (todas las de /vender son VENDIBLE).
-export const enlacePieza = (codigo) => `https://eldolaron.com/?pieza=${encodeURIComponent(codigo)}#catalogo`;
 const unaLinea = (texto) => String(texto ?? '').replace(/\s+/g, ' ').trim();
 
+const REMATES = ['🤩🤩🤩', '😍😍😍', '🔥🔥🔥', '✨✨✨'];
+// Rota por pieza: dígitos del código módulo 4 (sin dígitos, el primero). Así un grupo no ve siempre el mismo y es comprobable.
+const remate = (codigo) => REMATES[Number(/\d+/.exec(String(codigo))?.[0] ?? 0) % REMATES.length];
+
 /**
- * Función pura: el cierre va una sola vez, también al compartir varias piezas.
- * Dónde está cada pieza sale de `p.tiendas`: la dirección solo se escribe para lo que está en Soledad.
- * Varias piezas de tiendas distintas: cada renglón dice la suya y el cierre rotula la dirección «Soledad:».
+ * #985: el texto que acompaña a la foto. Una pieza: nombre con un remate de emojis, talla (si existe), precio y código;
+ * quien vende lo usa para contestar por las características. Varias (1 a 10): un renglón por pieza, sin cierre.
  */
-export function textoWhatsApp(piezas, revendedora = false) {
+export function textoWhatsApp(piezas) {
   if (!piezas.length || piezas.length > 10) throw new Error('Selecciona de 1 a 10 piezas.');
-  const lugares = new Set(piezas.map(lugar));
-  const mezcla = lugares.size > 1;
-  const algunaEnSoledad = piezas.some(enSoledad);
-  const ubicacion = !algunaEnSoledad ? (piezas.length === 1 ? `📍 Está en El Dolarón ${lugar(piezas[0])}` : '')
-    : mezcla ? SOLEDAD_ROTULADA : SOLEDAD;
-  const CIERRE = cierre(revendedora, ubicacion);
-  if (piezas.length > 1) {
-    // Con mezcla de tiendas, o si ninguna es Soledad, cada renglón dice dónde está su pieza.
-    const dice = mezcla || !algunaEnSoledad;
-    return piezas.map((p) => `${p.codigo} · ${unaLinea(p.nombre)} · ${pesos(p.precio)} · ${enlacePieza(p.codigo)}${dice ? ` · 📍 ${lugar(p)}` : ''}`).join(NL) + NL + CIERRE;
-  }
+  const talla = (p) => unaLinea(p.talla) && `Talla ${unaLinea(p.talla)}`;   // la marca no va: Isaac, 2/12
+  if (piezas.length > 1) return piezas.map((p) => [p.codigo, unaLinea(p.nombre), talla(p), pesos(p.precio)].filter(Boolean).join(' · ')).join(NL);
   const p = piezas[0];
-  return [`🛍️ ${unaLinea(p.nombre)}${p.talla ? ` · Talla ${unaLinea(p.talla)}` : ''}`,
-    `💵 ${pesos(p.precio)}${p.precio_lista > p.precio ? ` (antes ${pesos(p.precio_lista)})` : ''}`,
-    `🔖 ${p.codigo}`, `🔗 ${enlacePieza(p.codigo)}`, CIERRE].join(NL);
+  return [`${unaLinea(p.nombre)} ${remate(p.codigo)}`, talla(p),
+    `${pesos(p.precio)}${p.precio_lista > p.precio ? ` (antes ${pesos(p.precio_lista)})` : ''}`, p.codigo].filter(Boolean).join(NL);
 }
 
 export const enlaceApartar = (i) => '/pedidos?' + new URLSearchParams({
@@ -198,52 +177,53 @@ function cargarImagen(src) {
   });
 }
 
-/** Se prepara antes del toque final: iPhone necesita el gesto para navigator.share. */
+/**
+ * Se prepara antes del toque final: iPhone necesita el gesto para navigator.share.
+ * #985: la foto completa con su propia proporción (hasta 1080 × 1920), el precio en una pastilla blanca arriba a la izquierda,
+ * el código chico abajo a la izquierda y el logo chico abajo a la derecha. El nombre, la talla y el precio anterior van en el texto.
+ */
 export async function crearTarjeta(pieza) {
   const [foto, logo] = await Promise.all([cargarImagen(pieza.foto), cargarImagen('/el-dolaron-logo.png')]);
+  const escala = Math.min(1080 / foto.naturalWidth, 1920 / foto.naturalHeight);
   const canvas = document.createElement('canvas');
-  canvas.width = 1080;
-  canvas.height = 1350;
+  canvas.width = Math.round(foto.naturalWidth * escala);
+  canvas.height = Math.round(foto.naturalHeight * escala);
+  const { width: W, height: H } = canvas;
+  const u = W / 1080;   // las medidas de abajo son para 1080 de ancho
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, 1080, 1350);
-  const escala = Math.min(1000 / foto.naturalWidth, 938 / foto.naturalHeight);
-  const ancho = foto.naturalWidth * escala, alto = foto.naturalHeight * escala;
-  ctx.drawImage(foto, (1080 - ancho) / 2, 28 + (938 - alto) / 2, ancho, alto);
-  ctx.fillStyle = '#16366B';
-  ctx.fillRect(0, 1000, 1080, 350);
-  // Franja azul (y 1000–1350): nombre arriba (1–2 líneas), precio, código + talla abajo y logo a la derecha.
-  ctx.fillStyle = '#fff';
-  ctx.font = '800 52px system-ui, sans-serif';
-  const lineas = partirNombre(ctx, pieza.nombre, 1000, 2);
-  lineas.forEach((linea, i) => ctx.fillText(linea, 40, 1060 + i * 56, 1000));
-  ctx.fillStyle = '#FFD447';
-  ctx.font = '800 100px system-ui, sans-serif';
-  ctx.fillText(pesos(pieza.precio), 40, 1222, 560);
-  if (pieza.precio_lista > pieza.precio) {
-    ctx.fillStyle = '#fff';
-    ctx.font = '36px system-ui, sans-serif';
-    const antes = pesos(pieza.precio_lista);
-    ctx.fillText(antes, 640, 1197, 400);
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(640, 1185);
-    ctx.lineTo(640 + Math.min(ctx.measureText(antes).width, 400), 1185);
-    ctx.stroke();
-  }
-  ctx.fillStyle = '#fff';
-  ctx.font = '700 44px system-ui, sans-serif';
-  ctx.fillText(pieza.codigo, 40, 1300, 330);
-  if (pieza.talla) {
-    const xTalla = 40 + Math.min(ctx.measureText(pieza.codigo).width, 330) + 28;
-    ctx.font = '40px system-ui, sans-serif';
-    ctx.fillText(`Talla ${pieza.talla}`, xTalla, 1300, 640 - xTalla - 16);
-  }
-  // El logo ya trae su contorno blanco: va directo sobre el azul, sin cuadro, alineado a la derecha.
-  const escalaLogo = 380 / logo.naturalWidth;
+  ctx.fillStyle = '#fff';   // los recortes traen transparencia y el JPEG no
+  ctx.fillRect(0, 0, W, H);
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(logo, 660, 1228, logo.naturalWidth * escalaLogo, logo.naturalHeight * escalaLogo);
+  ctx.drawImage(foto, 0, 0, W, H);
+  const pastilla = (x, y, ancho, alto, radio, relleno) => {
+    ctx.fillStyle = relleno;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, ancho, alto, radio); else ctx.rect(x, y, ancho, alto);
+    ctx.fill();
+  };
+  ctx.textBaseline = 'middle';
+  // Precio: pastilla con sombra para que no se pierda sobre los recortes de fondo blanco.
+  ctx.font = `800 ${84 * u}px system-ui, sans-serif`;
+  const precio = pesos(pieza.precio);
+  const anchoPrecio = Math.min(ctx.measureText(precio).width, W - 2 * (36 + 28) * u);
+  ctx.shadowColor = 'rgba(0,0,0,.28)';
+  ctx.shadowBlur = 18 * u;
+  ctx.shadowOffsetY = 4 * u;
+  pastilla(36 * u, 36 * u, anchoPrecio + 56 * u, 120 * u, 28 * u, '#fff');
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.fillStyle = '#000';
+  ctx.fillText(precio, 64 * u, 96 * u, anchoPrecio);
+  // Código: lo que el cliente contesta.
+  ctx.font = `700 ${30 * u}px system-ui, sans-serif`;
+  const anchoCodigo = Math.min(ctx.measureText(pieza.codigo).width, 330 * u);
+  pastilla(36 * u, H - 36 * u - 50 * u, anchoCodigo + 28 * u, 50 * u, 14 * u, 'rgba(255,255,255,.85)');
+  ctx.fillStyle = '#000';
+  ctx.fillText(pieza.codigo, 50 * u, H - 36 * u - 25 * u, anchoCodigo);
+  // El logo ya trae su contorno blanco: va directo sobre la foto, sin cuadro.
+  const anchoLogo = 200 * u, altoLogo = anchoLogo * logo.naturalHeight / logo.naturalWidth;
+  ctx.drawImage(logo, W - 28 * u - anchoLogo, H - 28 * u - altoLogo, anchoLogo, altoLogo);
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
   if (!blob) throw new Error('No se pudo preparar la tarjeta. Intenta otra vez.');
   return new File([blob], `${pieza.codigo}.jpg`, { type: 'image/jpeg' });

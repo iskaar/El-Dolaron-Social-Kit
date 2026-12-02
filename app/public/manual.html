@@ -123,10 +123,10 @@
   .pantalla .listo-icono { width: 56px; height: 56px; margin-bottom: 8px; border-radius: 50%; background: var(--verde); color: #fff; font-size: 34px; font-weight: 800; line-height: 56px; text-align: center; }
   .pantalla #titulo-listo { font-size: 24px; font-weight: 800; }
   .pantalla .vista-previa { display: flex; gap: 8px; }
-  .tarj { width: 135px; flex: none; border: 1px solid var(--linea); border-radius: 6px; overflow: hidden; background: #fff; }
-  .tarj .foto { aspect-ratio: auto; height: 90px; font-size: 44px; }
-  .tarj .banda { padding: 6px 8px; background: var(--azul); color: #fff; font-size: 12px; line-height: 1.3; }
-  .tarj .banda b { display: block; font-size: 22px; color: var(--amarillo); }
+  .tarj { position: relative; width: 135px; flex: none; border: 1px solid var(--linea); border-radius: 6px; overflow: hidden; background: #fff; }
+  .tarj .foto { aspect-ratio: 3 / 4; font-size: 54px; }
+  .tarj .precio-foto { position: absolute; top: 6px; left: 6px; padding: 2px 8px; background: #fff; color: #000; border-radius: 8px; font-size: 20px; box-shadow: 0 1px 5px rgba(0,0,0,.28); }
+  .tarj .codigo-foto { position: absolute; bottom: 6px; left: 6px; padding: 1px 5px; background: rgba(255,255,255,.85); color: #000; border-radius: 4px; font-size: 9px; font-weight: 700; }
   .pantalla details .nota { margin: 6px 0; }
 
   /* Solo del manual (no son de la app): se ven distintos a propósito */

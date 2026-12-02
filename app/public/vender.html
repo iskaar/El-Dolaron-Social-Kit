@@ -890,7 +890,7 @@ async function prepararEnvio(lista) {
   envio = [...lista];
   archivos = [];
   $('vista-previa').replaceChildren();
-  $('texto-compartir').value = textoWhatsApp(envio, revendedora);
+  $('texto-compartir').value = textoWhatsApp(envio);
   $('abrir-wa').href = `https://wa.me/?text=${encodeURIComponent($('texto-compartir').value)}`;
   $('abrir-wa').hidden = true;
   $('mas-compartir').open = false;
@@ -916,7 +916,7 @@ async function prepararEnvio(lista) {
       img.src = url; img.alt = `Tarjeta ${p.codigo} · ${pesos(p.precio)}`;
       $('vista-previa').append(img);
     }
-    $('texto-compartir').value = textoWhatsApp(envio, revendedora);
+    $('texto-compartir').value = textoWhatsApp(envio);
     $('abrir-wa').href = `https://wa.me/?text=${encodeURIComponent($('texto-compartir').value)}`;
     $('abrir-wa').hidden = false;
     decir('aviso-compartir', 'Fotos listas. Revisa precio y código antes de enviar.');
