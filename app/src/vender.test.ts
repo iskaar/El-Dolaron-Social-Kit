@@ -29,13 +29,15 @@ function usuario(db: DatabaseSync, correo: string, rol: Rol, nombre = 'Marta') {
     .run(correo, nombre, rol, rol === 'computadora' ? 'soledad' : '');   // R2 de #793: la computadora cobra solo con tienda
 }
 
-test('#985 texto de una pieza: nombre, marca y talla, remate de emojis, precio con «antes», código; sin enlace ni cierre', () => {
+test('#985 texto de una pieza: nombre, talla (sin marca), remate de emojis, precio con «antes», código; sin enlace ni cierre', () => {
   assert.equal(textoWhatsApp([{ nombre: 'Blusa de algodón', marca: 'Ejemplo', talla: 'M', precio: 20050, precio_lista: 30000, codigo: 'ED-001234' }]),
-    'Blusa de algodón 🔥🔥🔥\nMarca Ejemplo · Talla M\n$200.50 (antes $300)\nED-001234');   // 1234 % 4 = 2
-  // Solo lo que exista: marca sin talla, talla sin marca, ninguna (el renglón no sale) y precio de lista igual o menor.
+    'Blusa de algodón 🔥🔥🔥\nTalla M\n$200.50 (antes $300)\nED-001234');   // 1234 % 4 = 2
+  // La marca no se comparte (aunque la pieza la tenga). El renglón de la talla solo sale si hay talla; precio de lista igual o menor no lleva «antes».
   const base = { nombre: 'Jarrón\n azul', precio: 10000, precio_lista: 10000, codigo: 'ED-1' };
-  assert.equal(textoWhatsApp([{ ...base, marca: ' Target ', talla: null }]), 'Jarrón azul 😍😍😍\nMarca Target\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, marca: ' Target ', talla: null }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
   assert.equal(textoWhatsApp([{ ...base, marca: '', talla: ' 28 ' }]), 'Jarrón azul 😍😍😍\nTalla 28\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, marca: 'Target', talla: '28' }]), textoWhatsApp([{ ...base, marca: '', talla: '28' }]), 'con o sin marca, el mismo texto');
+  assert.ok(!textoWhatsApp([{ ...base, marca: 'Target', talla: 'M' }]).includes('Target'));
   assert.equal(textoWhatsApp([{ ...base, marca: '', talla: null }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
   assert.equal(textoWhatsApp([{ ...base }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
   assert.equal(textoWhatsApp([{ ...base, precio_lista: 5000 }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
@@ -57,12 +59,12 @@ test('#985 el remate del nombre rota con los dígitos del código (módulo 4) y 
   assert.equal(con('ED-001234'), con('ED-001234'), 'la misma pieza siempre lleva el mismo remate');
 });
 
-test('#985 varias piezas: un renglón por pieza con marca y talla si existen, sin cierre, hasta diez', () => {
+test('#985 varias piezas: un renglón por pieza con la talla si existe y sin marca, sin cierre, hasta diez', () => {
   assert.equal(textoWhatsApp([
     { codigo: 'ED-001234', nombre: 'Blusa de algodón', marca: 'Ejemplo', talla: 'M', precio: 20000, precio_lista: 30000 },
     { codigo: 'ED-001235', nombre: 'Bolsa  tejida', marca: '', talla: null, precio: 15050, precio_lista: 15050 },
     { codigo: 'ED-001236', nombre: 'Playera', marca: '', talla: 'L', precio: 12000, precio_lista: 12000 },
-  ]), 'ED-001234 · Blusa de algodón · Marca Ejemplo · Talla M · $200\nED-001235 · Bolsa tejida · $150.50\nED-001236 · Playera · Talla L · $120');
+  ]), 'ED-001234 · Blusa de algodón · Talla M · $200\nED-001235 · Bolsa tejida · $150.50\nED-001236 · Playera · Talla L · $120');
   const diez = textoWhatsApp(Array.from({ length: 10 }, (_, n) => ({ codigo: `ED-${n}`, nombre: 'Blusa', precio: 10001, precio_lista: 20000 })));
   assert.equal(diez.split('\n').length, 10);
   assert.ok(diez.startsWith('ED-0 · Blusa · $100.01\nED-1'));
