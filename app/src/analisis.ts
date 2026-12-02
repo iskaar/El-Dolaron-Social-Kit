@@ -297,7 +297,7 @@ export async function consultarInteraccion(env: Env, cuerpo: Record<string, unkn
   return await respuesta.json() as RespuestaInteraccion;
 }
 
-async function conGemini(foto: string | null, env: Env, instruccion: string, buscar = false, esquema: any = ESQUEMA_GEMINI,
+export async function conGemini(foto: string | null, env: Env, instruccion: string, buscar = false, esquema: any = ESQUEMA_GEMINI,
   textoUsuario = 'Identifica este articulo.', limiteMs = LIMITES_MS.gemini, pideJson = PIDE_JSON): Promise<unknown> {
   const cuerpo = await consultarGemini(env, {
     systemInstruction: { parts: [{ text: buscar ? instruccion + pideJson : instruccion }] },

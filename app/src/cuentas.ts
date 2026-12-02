@@ -198,7 +198,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   // Bultos (#795): recibir y ver lo que viene en camino lo hace la caja de la sucursal (la computadora con PIN); armar, cerrar y cancelar, dueño y capturista.
   if ((ruta === '/api/bultos/entrantes' && metodo === 'GET') || ((ruta === '/api/bultos/recibir' || ruta === '/api/bultos/recibir-pieza') && metodo === 'POST')) return CAJA;
   if (ruta === '/api/bultos' || ruta.startsWith('/api/bultos/')) return CAPTURA;
-  if (ruta === '/api/vender' || ruta === '/api/interesados' || ruta.startsWith('/api/interesados/')) return VENDER;
+  if (ruta === '/api/vender' || ruta === '/api/vender/descripcion' || ruta === '/api/interesados' || ruta.startsWith('/api/interesados/')) return VENDER;
   // Revendedora (#575): apartar 48 h sin anticipo, ver y cancelar lo suyo. vender.ts exige ademas que no sea personal de caja.
   // #609: ademas, mandar el pago (foto del comprobante y clave) de uno suyo; ver la foto despues es solo del dueño (/api/pagos-reportados/:id/comprobante, por omisión).
   if (ruta === '/api/vender/apartar' || ruta === '/api/vender/mios' || /^\/api\/vender\/apartados\/\d+\/(cancelar|pago|comprobante)$/.test(ruta)) return VENDER;
