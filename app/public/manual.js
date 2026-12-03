@@ -53,7 +53,7 @@ const cuerpo = (base, dialogo = '') => `<div class="base${dialogo ? ' atenuada' 
 const bandaEstado = (hora = AHORA) => `<div class="fila barra"><p class="aviso estado"><span data-etiqueta="Actualizado a las">Actualizado a las</span> ${V.horaLegible(hora)}</p><button type="button" data-acc="actualizar" data-etiqueta="Actualizar">Actualizar</button></div>`;
 const mensajeEn = (texto) => `<p class="chat-etq">Así lo recibe tu cliente en WhatsApp:</p><div class="chat">${esc(texto)}</div>`;
 
-function tarjetaMia(p, { chip = false, abrir = '', acciones = '' } = {}) {
+function tarjetaMia(p, { chip = false, abrir = '', acciones = '', gana = null } = {}) {
   const e = V.estadoMia(p, Date.now());
   const marca = chip ? `<button type="button" class="chip ${e.clase}" data-acc="chip" data-clase="${e.clase}">${esc(e.texto)}</button>` : `<span class="chip ${e.clase}">${esc(e.texto)}</span>`;
   // Como en la app: con tres tiendas dice en cuál recoge y, si sigue apartada, que la pieza ya está ahí.
@@ -62,7 +62,7 @@ function tarjetaMia(p, { chip = false, abrir = '', acciones = '' } = {}) {
       : '<span data-etiqueta="Recoge en la tienda">Recoge en la tienda</span>';
   return `<article class="mia"><h3>${esc(p.cliente)}</h3><p>${esc(p.lineas.map((l) => l.nombre).join(', '))} · ${V.pesos(p.subtotal + p.envio)}</p>
     <div>${marca}</div>${abrir === e.clase ? `<p class="significa">${SIGNIFICA[e.clase]}</p>` : ''}
-    ${p.estado === 'vendido' ? `<p class="nota"><span data-etiqueta="Tu ganancia:">Tu ganancia:</span> ${V.pesos(V.gananciaDe(p))}</p>` : ''}
+    ${gana == null ? '' : `<p class="nota"><span data-etiqueta="Tu ganancia:">Tu ganancia:</span> ${V.pesos(gana)}</p>`}
     <p class="nota">${donde}</p>
     <p class="nota">Folio P-${p.folio} · ${p.lineas.map((l) => l.codigo).join(', ')}</p>${acciones}</article>`;
 }
@@ -71,8 +71,9 @@ const SIGNIFICA = {
   alerta: 'Se vence pronto: quedan pocas horas. Avísale hoy. Si no paga, la pieza vuelve a la venta.',
   ok: 'Cobrada: la tienda ya recibió el pago de tu cliente.',
   cerrada: 'Cerrada: ya no se cobra. La pieza volvió a la venta.',
-  cobro: 'Eso es lo que pagaron tus clientes. No es lo que ganas.',
-  gana: 'Esto es lo tuyo: el 10 % de lo que la tienda ya cobró. Te pagamos el lunes.',
+  cobro: 'Eso es lo que pagaron tus clientes este mes. No es lo que ganas.',
+  escalon: 'Mientras más vendes en el mes, más ganas. Cada mes empiezas otra vez.',
+  gana: 'Esto es lo tuyo por lo que la tienda cobró esta semana. Te pagamos el lunes.',
 };
 
 /* ---------- las tarjetas con práctica ---------- */
@@ -291,21 +292,24 @@ const DEFS = {
       { acc: 'chip', sel: '[data-clase="ok"]', texto: '¿Cuál ya pagó? Toca la verde que dice «Cobrada».' },
       { acc: 'gana', texto: '¿Cuánto ganas tú esta semana? Sube y toca ese renglón.' },
     ],
-    fin: '¡Muy bien! Roja: avísale hoy. Verde: la tienda ya cobró. Tu ganancia es el 10 % de lo cobrado.',
+    fin: '¡Muy bien! Roja: avísale hoy. Verde: la tienda ya cobró. Mientras más vendes en el mes, más ganas.',
     inicio: () => ({ vista: 'piezas', abierto: '', hora: AHORA }),
     final: () => ({ vista: 'mias', abierto: 'gana', hora: AHORA }),
     vista(est) {
       if (est.vista !== 'mias') return cuerpo(nav() + pieza(PIEZAS.a));
       const pedidos = VENTAS.map(pedido), g = V.agruparMias(pedidos);
+      // Como el servidor de la app: la ganancia sale de lo cobrado en el mes, con los escalones de vender.js.
+      const gana = V.gananciasDe(pedidos.filter((p) => p.estado === 'vendido').map((p) => ({ folio: p.folio, cobrado_en: p.liquidado_en, subtotal: p.subtotal })), Date.now());
       const dice = (clave) => (est.abierto === clave ? `<p class="significa">${SIGNIFICA[clave]}</p>` : '');
       let html = nav('mias') + bandaEstado(est.hora)
         + '<p class="nota" data-etiqueta="Tus ventas de los últimos 60 días. El cliente paga a la tienda: transferencia o en caja al recoger.">Tus ventas de los últimos 60 días. El cliente paga a la tienda: transferencia o en caja al recoger.</p>'
-        + `<div class="resumen"><p class="fuerte tocable" role="button" tabindex="0" data-acc="cobro"><span data-etiqueta="Ventas que la tienda ya cobró:">Ventas que la tienda ya cobró:</span> ${V.pesos(V.cobradoMias(pedidos))}</p>${dice('cobro')}
-          <p class="fuerte tocable" role="button" tabindex="0" data-acc="gana"><span data-etiqueta="Tu ganancia esta semana:">Tu ganancia esta semana:</span> ${V.pesos(V.gananciaSemana(pedidos, Date.now()))}<span data-etiqueta="· te pagamos el lunes"> · te pagamos el lunes</span></p>${dice('gana')}
+        + `<div class="resumen"><p class="fuerte tocable" role="button" tabindex="0" data-acc="cobro"><span data-etiqueta="Ventas que la tienda ya cobró este mes:">Ventas que la tienda ya cobró este mes:</span> ${V.pesos(gana.mes)}</p>${dice('cobro')}
+          <p class="tocable" role="button" tabindex="0" data-acc="escalon">${esc(V.textoEscalon(gana.mes))}</p>${dice('escalon')}
+          <p class="fuerte tocable" role="button" tabindex="0" data-acc="gana"><span data-etiqueta="Tu ganancia esta semana:">Tu ganancia esta semana:</span> ${V.pesos(gana.semana)}<span data-etiqueta="· te pagamos el lunes"> · te pagamos el lunes</span></p>${dice('gana')}
           <p>${g.esperando.length} <span data-etiqueta="esperando pago">esperando pago</span></p></div>`;
       for (const [titulo, lote] of [['Esperando pago', g.esperando], ['Ya pagadas', g.pagadas], ['Anteriores', g.anteriores]]) {
         if (!lote.length) continue;
-        html += `<h2 class="grupo" data-etiqueta="${titulo}">${titulo}</h2>` + lote.map((p) => tarjetaMia(p, { chip: true, abrir: est.abierto })).join('');
+        html += `<h2 class="grupo" data-etiqueta="${titulo}">${titulo}</h2>` + lote.map((p) => tarjetaMia(p, { chip: true, abrir: est.abierto, gana: gana.porFolio.get(p.folio) })).join('');
       }
       return cuerpo(html);
     },
@@ -313,6 +317,7 @@ const DEFS = {
       mias(est) { est.vista = 'mias'; },
       chip(est, el) { est.abierto = el.dataset.clase; },
       cobro(est) { est.abierto = 'cobro'; },
+      escalon(est) { est.abierto = 'escalon'; },
       gana(est) { est.abierto = 'gana'; },
       actualizar(est) { est.hora = Date.now(); },
     },
@@ -523,18 +528,19 @@ if (V) {
   addEventListener('beforeprint', () => motores.forEach((m) => m.finalizar()));
   addEventListener('afterprint', () => motores.forEach((m) => m.reiniciar()));
 
-  /* Cuánto ganas: se toca un precio y sale la ganancia, con la misma cuenta de la app (COMISION de vender.js). */
-  const calc = document.getElementById('calc'), envio = document.getElementById('calc-envio');
-  let precio = 20000;
+  /* Cuánto ganas (#997): se toca lo vendido en el mes y salen la ganancia y su desglose, con los escalones de la app (vender.js). */
+  const calc = document.getElementById('calc'), gradas = [...document.querySelectorAll('#escalera div')];
+  let mes = 10_000_000;
   const cuenta = () => {
-    const costoEnvio = envio.checked ? (precio >= 100000 ? 0 : 9900) : 0;
-    for (const b of calc.querySelectorAll('[data-precio]')) b.setAttribute('aria-pressed', String(Number(b.dataset.precio) === precio));
-    document.getElementById('calc-paga').textContent = V.pesos(precio + costoEnvio);
-    document.getElementById('calc-gana').textContent = V.pesos(Math.round(precio * V.COMISION));
-    document.getElementById('calc-nota').textContent = !envio.checked ? '' : costoEnvio ? 'El envío de $99 no cuenta para tu ganancia.' : 'Envío gratis: compró $1,000 o más en piezas.';
+    const tramos = V.tramosMes(mes);
+    for (const b of calc.querySelectorAll('[data-mes]')) b.setAttribute('aria-pressed', String(Number(b.dataset.mes) === mes));
+    gradas.forEach((grada, i) => grada.classList.toggle('ya', i < tramos.length));
+    document.getElementById('calc-gana').textContent = V.pesos(V.comisionMes(mes));
+    document.getElementById('calc-tramos').innerHTML = tramos.map((t, i) =>
+      `<li><b>${t.pct} %</b> de los ${i ? 'siguientes' : 'primeros'} ${V.pesos(t.base)} = ${V.pesos(Math.round(t.base * t.pct / 100))}</li>`).join('');
+    document.getElementById('calc-pieza').textContent = `Tu siguiente pieza de $200 te deja ${V.pesos(V.comisionMes(mes + 20000) - V.comisionMes(mes))}.`;
   };
-  calc.addEventListener('click', (e) => { const b = e.target.closest('[data-precio]'); if (b) { precio = Number(b.dataset.precio); cuenta(); } });
-  envio.addEventListener('change', cuenta);
+  calc.addEventListener('click', (e) => { const b = e.target.closest('[data-mes]'); if (b) { mes = Number(b.dataset.mes); cuenta(); } });
   calc.hidden = false;
   cuenta();
 } else {

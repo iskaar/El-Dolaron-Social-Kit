@@ -18,6 +18,7 @@ import { sentenciasVale } from './vales.ts';
 import { envioDe, anticipoMinimoDe, ANTICIPO, viernesDeEnvio, claveRastreoDe } from '../public/venta.js';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { hayReportePendiente, reportesDe, reportesPendientes, rechazarPago } from './pagos-reportados.ts';
+import { gananciasDe, inicioMesTienda } from '../public/vender.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FORMAS_PAGO = new Set(['efectivo', 'tarjeta', 'transferencia']);
@@ -542,9 +543,27 @@ async function pedidosDe(env: Env, dueno: 'vendedora' | 'telefono', valor: strin
   return { pedidos: [...porFolio.values()].sort((a, b) => b.folio - a.folio), reportes };
 }
 
-/** Los apartados de una revendedora (#575). */
+/**
+ * Lo que la tienda ya le cobro a una revendedora desde `desde` (#997): un renglon por pedido vendido, con la fecha de su ticket
+ * (`liquidado_en` solo existe en los envios; lo que se recoge se cobra en caja) y el subtotal sin envio, como en `leerPedidos`.
+ * Un ticket cancelado no cuenta. No pasa por la lista de «Mis ventas», que se corta a 100 pedidos.
+ * ponytail: sin indice por vendedora recorre los pedidos vendidos. Mejora: el mismo indice (vendedora, creado_en) de `pedidosDe`.
+ */
+const cobrosDeRevendedora = async (env: Env, correo: string, desde: string) => (await env.DB.prepare(
+  `select p.folio, v.creado_en as cobrado_en,
+     coalesce((select sum(case when p.entrega = 'envio' then l.precio else pr.precio end * l.cantidad)
+       from pedido_lineas l join productos pr on pr.id = l.producto_id where l.pedido_id = p.id), 0) as subtotal
+   from pedidos p join ventas v on v.id = p.venta_id
+   where p.vendedora = ? and p.estado = 'vendido' and v.cancelada = 0 and v.creado_en >= ?`,
+).bind(correo, desde).all<{ folio: number; cobrado_en: string; subtotal: number }>()).results;
+
+/** Los apartados de una revendedora (#575) y su ganancia por escalones del mes (#997). */
 export async function pedidosDeRevendedora(env: Env, correo: string): Promise<Response> {
-  const { pedidos: todos, reportes } = await pedidosDe(env, 'vendedora', correo);
+  const ahora = Date.now();
+  // Desde el dia 1 del mes mas viejo que puede salir en la lista (60 dias): cada venta necesita el acumulado de su mes completo.
+  const [{ pedidos: todos, reportes }, cobros] = await Promise.all([
+    pedidosDe(env, 'vendedora', correo), cobrosDeRevendedora(env, correo, inicioMesTienda(ahora - 60 * 86_400_000))]);
+  const { mes, semana, porFolio } = gananciasDe(cobros, ahora);
   const pedidos = todos.map((p) => ({
     folio: p.folio, estado: p.estado, vence_en: p.vence_en, cliente: p.cliente, telefono: p.telefono, entrega: p.entrega,
     envio: p.envio, saldo: p.saldo, creado_en: p.creado_en, subtotal: p.subtotal, liquidado_en: p.liquidado_en,
@@ -554,8 +573,11 @@ export async function pedidosDeRevendedora(env: Env, correo: string): Promise<Re
     cancelable: p.estado === 'apartado' && Number(p.saldo) === 0 && reportes.get(p.folio)?.estado !== 'pendiente',
     // Lo ultimo que paso con el pago que ella reporto: { estado: pendiente | aceptado | rechazado, motivo, reportado_en } o null.
     pago_reportado: reportes.get(p.folio) ?? null,
+    // Lo que ella gana por esta venta (centavos); null mientras la tienda no la cobra.
+    ganancia: porFolio.get(p.folio) ?? null,
   }));
-  return json({ pedidos });
+  // `mes`: lo cobrado en el mes en curso (sin envio). `semana`: lo que se le paga el lunes.
+  return json({ pedidos, ganancia: { mes, semana } });
 }
 
 /**

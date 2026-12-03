@@ -397,6 +397,80 @@ test('/api/vender/mios: solo los suyos de los ultimos 60 dias, con estado, plazo
   t.db.close();
 });
 
+/* ---------- ganancia por escalones del mes (#997) ---------- */
+
+test('#997 /api/vender/mios: la ganancia sale de lo que la tienda ya cobró en el mes, también lo que se recoge en tienda (sin liquidado_en)', async () => {
+  const t = mundo();
+  const [a, b, c, d] = [pieza(t.db), pieza(t.db, { precio: 30000 }), pieza(t.db), pieza(t.db, { precio: 50000 })];
+  comoUsuario(t.env, ANA);
+  const recoge = (await apartar(t, [a.id as string])).cuerpo.pedido;                       // $200, la recoge en tienda
+  const envio = (await apartar(t, [b.id as string], { entrega: 'envio' })).cuerpo.pedido;  // $300 + $99 de envío
+  const abierto = (await apartar(t, [c.id as string])).cuerpo.pedido;                      // sigue apartado: no gana todavía
+  comoUsuario(t.env, BETY);
+  const deBety = (await apartar(t, [d.id as string])).cuerpo.pedido;                       // $500 de otra revendedora
+
+  comoUsuario(t.env, DUENO);
+  assert.equal((await cobrar(t, recoge, a.id as string, 0, 20000)).status, 201);
+  assert.equal((await abonar(t, envio.folio, 39900, { forma_pago: 'transferencia' })).status, 200);
+  assert.equal((await cobrar(t, deBety, d.id as string, 0, 50000)).status, 201);
+  // Lo que se recoge se cobra en caja y no lleva liquidado_en: la fecha de cobro es la de su ticket.
+  assert.equal(fila(t.db, 'select liquidado_en from pedidos where id = ?', recoge.id).liquidado_en, null);
+
+  comoUsuario(t.env, ANA);
+  const r = await t.pedir('/api/vender/mios', undefined, 'GET');
+  assert.equal(r.status, 200);
+  const de = (folio: number) => r.cuerpo.pedidos.find((p: any) => p.folio === folio);
+  // $200 + $300 de piezas; el envío de $99 no cuenta y lo de Bety tampoco. Todo al 7 %: $14 + $21.
+  assert.deepEqual(r.cuerpo.ganancia, { mes: 50000, semana: 3500 });
+  assert.equal(de(recoge.folio).estado, 'vendido');
+  assert.equal(de(recoge.folio).ganancia, 1400);
+  assert.equal(de(envio.folio).ganancia, 2100);
+  assert.equal(de(abierto.folio).ganancia, null);
+  assert.ok(r.cuerpo.pedidos.every((p: any) => p.folio !== deBety.folio));
+
+  // Un ticket cancelado deja de contar: ni en el mes ni en esa venta.
+  t.db.prepare('update ventas set cancelada = 1 where pedido_id = ?').run(recoge.id);
+  const sin = (await t.pedir('/api/vender/mios', undefined, 'GET')).cuerpo;
+  assert.deepEqual(sin.ganancia, { mes: 30000, semana: 2100 });
+  assert.equal(sin.pedidos.find((p: any) => p.folio === recoge.folio).ganancia, null);
+
+  comoUsuario(t.env, BETY);
+  assert.deepEqual((await t.pedir('/api/vender/mios', undefined, 'GET')).cuerpo.ganancia, { mes: 50000, semana: 3500 });
+  t.db.close();
+});
+
+test('#997 /api/vender/mios: cada venta gana la diferencia del acumulado de su mes; cuenta todo lo cobrado aunque no quepa en la lista, y el mes pasado no suma', async () => {
+  const t = mundo();
+  const grande = pieza(t.db, { precio: 4_990_000 });   // $49,900: deja el mes a $100 del segundo escalón
+  const [chica, vieja, pasada] = [pieza(t.db), pieza(t.db, { precio: 1_000_000 }), pieza(t.db, { precio: 2_000_000 })];
+  comoUsuario(t.env, ANA);
+  const pedidos = [];
+  for (const p of [grande, chica, vieja, pasada]) pedidos.push((await apartar(t, [p.id as string])).cuerpo.pedido);
+  const [pGrande, pChica, pVieja, pPasada] = pedidos;
+  comoUsuario(t.env, DUENO);
+  for (const [ped, p] of [[pGrande, grande], [pChica, chica], [pVieja, vieja], [pPasada, pasada]] as const)
+    assert.equal((await cobrar(t, ped, p.id as string, 0, p.precio as number)).status, 201);
+  const ahora = Date.now();
+  const mover = (ped: { id: string }, ms: number) => t.db.prepare('update ventas set creado_en = ? where pedido_id = ?').run(new Date(ms).toISOString(), ped.id);
+  // Las tres de este mes se cobraron en ese orden (en el mismo instante desempata el folio): grande, chica y vieja.
+  // Se apartó hace 70 días (ya no sale en la lista de 60) pero la tienda la cobró ahora: sí cuenta en el mes. $10,000 ya en 9 %.
+  t.db.prepare('update pedidos set creado_en = ? where id = ?').run(new Date(ahora - 70 * 86_400_000).toISOString(), pVieja.id);
+  // Cobrada hace 40 días: es de otro mes y no es de esta semana. No mueve el acumulado de este mes.
+  mover(pPasada, ahora - 40 * 86_400_000);
+
+  comoUsuario(t.env, ANA);
+  const r = (await t.pedir('/api/vender/mios', undefined, 'GET')).cuerpo;
+  const de = (folio: number) => r.pedidos.find((p: any) => p.folio === folio);
+  assert.equal(de(pVieja.folio), undefined);
+  assert.equal(r.ganancia.mes, 4_990_000 + 20_000 + 1_000_000);
+  assert.equal(de(pGrande.folio).ganancia, 349_300);   // 7 % de $49,900
+  assert.equal(de(pChica.folio).ganancia, 1_600);      // $100 al 7 % + $100 al 9 %: con 10 % parejo eran $20
+  assert.equal(de(pPasada.folio).ganancia, 140_000);   // 7 % de $20,000, en su propio mes
+  // Lo que se paga el lunes: comisión del acumulado del mes ($60,100) = $3,500 + 9 % de $10,100.
+  assert.equal(r.ganancia.semana, 350_000 + 90_900);
+  t.db.close();
+});
+
 /* ---------- pago del personal ---------- */
 
 test('abono del personal a un apartado de revendedora: entra al corte de su caja, es idempotente y extiende el plazo', async () => {

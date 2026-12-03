@@ -279,7 +279,7 @@
 <script type="module">
 import { CATEGORIAS } from '/categorias.js';
 import { pesos, telefonoInteresado, codigoDeRespuesta, textoWhatsApp, crearTarjeta, compartirTarjetas, descargarTarjetas, enlaceApartar, textoSeguimiento,
-  textoAvisoCliente, enlaceCliente, estadoMia, agruparMias, cobradoMias, gananciaDe, gananciaSemana, fechaLegible, horaLegible, tituloLista } from '/vender.js';
+  textoAvisoCliente, enlaceCliente, estadoMia, agruparMias, textoEscalon, fechaLegible, horaLegible, tituloLista } from '/vender.js';
 
 const $ = (id) => document.getElementById(id);
 const decir = (id, texto, error = false) => { $(id).textContent = texto; $(id).className = `aviso${error ? ' error' : ''}`; };
@@ -757,7 +757,8 @@ function tarjetaMia(p, ahora) {
   textoEn(fila, 'p', estado.texto, `chip ${estado.clase}`);
   if (p.estado === 'apartado' && p.pago_reportado?.estado === 'rechazado')
     textoEn(fila, 'p', `Si no llega el pago, la pieza vuelve a la venta el ${fechaLegible(p.vence_en)}.`, 'nota');
-  if (p.estado === 'vendido') textoEn(fila, 'p', `Tu ganancia: ${pesos(gananciaDe(p))}`, 'nota');
+  // #997: la ganancia de cada venta la calcula el servidor con el acumulado del mes (escalones); null si su ticket se canceló.
+  if (p.estado === 'vendido' && p.ganancia != null) textoEn(fila, 'p', `Tu ganancia: ${pesos(p.ganancia)}`, 'nota');
   textoEn(fila, 'p', p.entrega === 'envio' ? 'Envío a su casa'
     : p.recoge_en_nombre ? `Recoge en ${p.recoge_en_nombre}${p.estado === 'apartado' ? (p.lista_para_entregar ? ' · ya está ahí' : ' · la pieza viene de otra tienda; avisan cuando llegue') : ''}` : 'Recoge en la tienda', 'nota');
   textoEn(fila, 'p', `Folio P-${p.folio} · ${p.lineas.map((l) => l.codigo).join(', ')}`, 'nota');
@@ -787,14 +788,16 @@ function tarjetaMia(p, ahora) {
   }
   return fila;
 }
-function pintarMias(pedidos) {
+function pintarMias({ pedidos, ganancia }) {
   const lista = $('lista-mias');
   lista.replaceChildren();
   if (!pedidos.length) return void textoEn(lista, 'p', 'Aquí verás tus ventas. Cuando marques una pieza como vendida, aparece aquí.');
   const grupos = agruparMias(pedidos), ahora = Date.now();
   const resumen = textoEn(lista, 'div', '', 'resumen');
-  textoEn(resumen, 'p', `Ventas que la tienda ya cobró: ${pesos(cobradoMias(pedidos))}`, 'fuerte');
-  textoEn(resumen, 'p', `Tu ganancia esta semana: ${pesos(gananciaSemana(pedidos, ahora))} · te pagamos el lunes`, 'fuerte');
+  // #997: escalones del mes. `ganancia.mes` es todo lo cobrado en el mes (sin envío), no solo lo que cabe en esta lista.
+  textoEn(resumen, 'p', `Ventas que la tienda ya cobró este mes: ${pesos(ganancia.mes)}`, 'fuerte');
+  textoEn(resumen, 'p', textoEscalon(ganancia.mes));
+  textoEn(resumen, 'p', `Tu ganancia esta semana: ${pesos(ganancia.semana)} · te pagamos el lunes`, 'fuerte');
   textoEn(resumen, 'p', `${grupos.esperando.length} esperando pago`);
   for (const [titulo, lote] of [['Esperando pago', grupos.esperando], ['Ya pagadas', grupos.pagadas], ['Anteriores', grupos.anteriores]]) {
     if (!lote.length) continue;
@@ -806,7 +809,7 @@ async function cargarMias() {
   if (cargandoMias) return;
   cargandoMias = true;
   try {
-    pintarMias((await api('/api/vender/mios')).pedidos);
+    pintarMias(await api('/api/vender/mios'));
     listaAlDia();
   } catch (e) { decir('aviso', mensaje(e), true); }
   finally { cargandoMias = false; }

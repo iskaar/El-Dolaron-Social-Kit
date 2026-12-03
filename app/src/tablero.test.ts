@@ -50,7 +50,7 @@ test('/api/tablero suma al centavo ventas, canales, gastos y publicidad, y no su
   assert.equal((await t.pedir(`/api/ventas/${v4}/lineas/${linea}/cancelar`, { id: crypto.randomUUID(), cantidad: 1, motivo: 'talla', caja: 'Caja 1' })).status, 201);
   const v5 = await venta(t);                                   // WhatsApp $250
   pedido(t, 'caja@prueba.mx', v5, 1);
-  const v6 = await venta(t);                                   // revendedora $250 -> comision $25
+  const v6 = await venta(t);                                   // revendedora $250 -> comision $17.50 (7 %, #997)
   pedido(t, REVENDEDORA, v6, 2);
 
   // Mercado Libre: estimado con el precio publicado; la orden cancelada no cuenta.
@@ -150,7 +150,7 @@ test('grupos de menos de 5 personas no se cuentan y sin meta no hay barra', asyn
   }
   const e = (await t.pedir('/api/tablero', undefined, 'GET')).cuerpo;
   assert.ok(e.canales.revendedoras.personas >= 5);
-  assert.equal(e.canales.revendedoras.comision, e.canales.revendedoras.personas * 2500);
+  assert.equal(e.canales.revendedoras.comision, e.canales.revendedoras.personas * 1750);   // #997: cada una vendio $250, primer escalon (7 %)
   assert.equal(e.canales.whatsapp.incluye_revendedoras, false);
   assert.equal(e.canales.tienda.total + e.canales.whatsapp.total + e.canales.revendedoras.total, e.ventas.total);
   t.db.close();
