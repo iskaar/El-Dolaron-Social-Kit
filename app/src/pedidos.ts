@@ -18,7 +18,7 @@ import { sentenciasVale } from './vales.ts';
 import { envioDe, anticipoMinimoDe, ANTICIPO, viernesDeEnvio, claveRastreoDe } from '../public/venta.js';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { hayReportePendiente, reportesDe, reportesPendientes, rechazarPago } from './pagos-reportados.ts';
-import { gananciasDe, inicioMesTienda } from '../public/vender.js';
+import { gananciasDe, mesesDe, inicioMesTienda, codigoDeRespuesta } from '../public/vender.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FORMAS_PAGO = new Set(['efectivo', 'tarjeta', 'transferencia']);
@@ -61,16 +61,19 @@ interface FilaPedido {
   id: string; folio: number; estado: string; entrega: string; envio: number; saldo: number;
   vendedora: string; cliente: string; telefono: string; creado_en: string;
   anticipo: number; vence_en: string; saldo_vence_en: string; revision: number; liquidado_en: string | null; caja: string; forma_pago: string; guia: string;
-  recoge_en: string;
+  recoge_en: string; actualizado_en: string;
   [campo: string]: unknown;
 }
 interface LineaPedido {
   pedido_id: string; producto_id: string; codigo: string; nombre: string; precio: number; cantidad: number;
-  tienda: string; separada_en: string | null; enviada_en: string | null; enviada_desde: string | null; llego_en: string | null;
+  tienda: string; separada_en: string | null; enviada_en: string | null; enviada_desde: string | null; llego_en: string | null; recorte: number | null;
 }
 
-/** El paquete conserva el precio pactado; recoger mantiene el precio de catálogo de #269. */
-async function leerPedidos(env: Env, donde: string, args: unknown[], orden = 'folio desc', limite = LIMITE_LISTA) {
+/**
+ * El paquete conserva el precio pactado; recoger mantiene el precio de catálogo de #269.
+ * `conFoto` (#1001, «Mis ventas»): cada línea trae además la ruta de su foto, la misma que arma /api/vender (recorte aprobado o foto original).
+ */
+async function leerPedidos(env: Env, donde: string, args: unknown[], orden = 'folio desc', limite = LIMITE_LISTA, conFoto = false) {
   const { results } = await env.DB.prepare(
     `select ${COLUMNAS} from pedidos where ${donde} order by ${orden} limit ${limite}`,
   ).bind(...args).all<FilaPedido>();
@@ -78,14 +81,16 @@ async function leerPedidos(env: Env, donde: string, args: unknown[], orden = 'fo
   const { results: piezas } = await env.DB.prepare(
     `select l.pedido_id, p.id as producto_id, p.codigo, p.nombre,
        case when pe.entrega = 'envio' then l.precio else p.precio end as precio, l.cantidad,
-       l.tienda, l.separada_en, l.enviada_en, l.enviada_desde, l.llego_en
+       l.tienda, l.separada_en, l.enviada_en, l.enviada_desde, l.llego_en,
+       (p.recorte_estado = 'listo' and p.recorte_revision = 'ok') as recorte
      from pedido_lineas l join productos p on p.id = l.producto_id join pedidos pe on pe.id = l.pedido_id
      where l.pedido_id in (select id from pedidos where ${donde}) order by p.nombre`,
   ).bind(...args).all<LineaPedido>();
   return results.map((fila) => {
     // #800: dónde está cada pieza. `lista` = ya está en la tienda donde se recoge (o sale el envío) y no va en camino.
-    const lineas = piezas.filter((l) => l.pedido_id === fila.id).map(({ pedido_id, separada_en, enviada_en, enviada_desde, llego_en, ...resto }) => ({
-      ...resto, tienda_nombre: nombreTienda(resto.tienda), separada: !!separada_en,
+    const lineas = piezas.filter((l) => l.pedido_id === fila.id).map(({ pedido_id, separada_en, enviada_en, enviada_desde, llego_en, recorte, ...resto }) => ({
+      ...resto, ...(conFoto ? { foto: recorte ? `/api/recortes/${resto.producto_id}/imagen` : `/api/foto/${resto.producto_id}` } : {}),
+      tienda_nombre: nombreTienda(resto.tienda), separada: !!separada_en,
       en_camino: !!enviada_en && !llego_en, desde_nombre: enviada_desde ? nombreTienda(enviada_desde) : null,
       lista: resto.tienda === fila.recoge_en && (!enviada_en || !!llego_en),
     }));
@@ -526,8 +531,8 @@ export async function apartarPortal(request: Request, env: Env, ctx: ExecutionCo
 }
 
 /**
- * Los apartados de un dueno (la revendedora por `vendedora`, el socio del portal por `telefono`): los abiertos (indice por estado)
- * y lo de los ultimos 60 dias, con el ultimo reporte de pago de cada uno.
+ * Los apartados de un dueno (el socio del portal por `telefono`; «Mis ventas» de la revendedora tiene su propia lectura por mes desde
+ * #1001, `pedidosDeRevendedora`): los abiertos (indice por estado) y lo de los ultimos 60 dias, con el ultimo reporte de pago de cada uno.
  * ponytail: pedidos no tiene indice por vendedora ni telefono; el historial se acota a los ultimos 400 folios.
  * Mejora: indice (vendedora, creado_en) / (telefono, creado_en) en una migracion cuando el volumen lo pida.
  */
@@ -544,40 +549,168 @@ async function pedidosDe(env: Env, dueno: 'vendedora' | 'telefono', valor: strin
 }
 
 /**
- * Lo que la tienda ya le cobro a una revendedora desde `desde` (#997): un renglon por pedido vendido, con la fecha de su ticket
- * (`liquidado_en` solo existe en los envios; lo que se recoge se cobra en caja) y el subtotal sin envio, como en `leerPedidos`.
- * Un ticket cancelado no cuenta. No pasa por la lista de «Mis ventas», que se corta a 100 pedidos.
- * ponytail: sin indice por vendedora recorre los pedidos vendidos. Mejora: el mismo indice (vendedora, creado_en) de `pedidosDe`.
+ * La base de la comisión de una revendedora, una sola definición para «Mis ventas» y el tablero de gerencia (`comisionDelMes`,
+ * tablero-comun.ts) (#1001): lo que el ticket sigue valiendo en piezas. Se une con LINEAS_COMISION (sin la línea ENVIO) y resta lo
+ * devuelto pieza por pieza (`cancelada_cantidad`). Un ticket cancelado completo se excluye aparte (`v.cancelada = 0`).
+ * ponytail: «Mis ventas» cuenta el ticket que cerró el pedido (`pedidos.venta_id`, por llave); gerencia cuenta todo ticket ligado al pedido
+ * (`ventas.pedido_id`, por fecha). Solo difieren si un ticket gasta saldo a favor de un pedido de revendedora sin cerrarlo (apartado con
+ * abono que venció, o saldo que sobró): gerencia lo suma y ella no lo ve. Decidir cuál vale (Issue #1001) y dejar una sola unión.
  */
-const cobrosDeRevendedora = async (env: Env, correo: string, desde: string) => (await env.DB.prepare(
-  `select p.folio, v.creado_en as cobrado_en,
-     coalesce((select sum(case when p.entrega = 'envio' then l.precio else pr.precio end * l.cantidad)
-       from pedido_lineas l join productos pr on pr.id = l.producto_id where l.pedido_id = p.id), 0) as subtotal
-   from pedidos p join ventas v on v.id = p.venta_id
-   where p.vendedora = ? and p.estado = 'vendido' and v.cancelada = 0 and v.creado_en >= ?`,
-).bind(correo, desde).all<{ folio: number; cobrado_en: string; subtotal: number }>()).results;
+export const LINEAS_COMISION = `left join venta_lineas l on l.venta_id = v.id and l.codigo != 'ENVIO'`;
+export const BASE_COMISION = 'coalesce(sum(l.precio * (l.cantidad - l.cancelada_cantidad)), 0)';
 
-/** Los apartados de una revendedora (#575) y su ganancia por escalones del mes (#997). */
-export async function pedidosDeRevendedora(env: Env, correo: string): Promise<Response> {
+interface TicketDePedido {
+  folio: number; cobrado_en: string; cancelada: number; cancelada_en: string; subtotal: number;
+  devuelto: number; piezas_devueltas: number; piezas: number; devuelto_en: string | null;
+}
+
+/**
+ * El ticket que cerró cada pedido de una revendedora, cobrado desde `desde` (#997, #1001): su fecha es la del cobro (`liquidado_en` solo
+ * existe en los envíos; lo que se recoge se cobra en caja), `subtotal` es BASE_COMISION y lo demás dice qué se devolvió y cuándo.
+ * Trae también los tickets cancelados (`cancelada`), que no cuentan para la ganancia. Nunca caja, corte ni quién cobró o devolvió.
+ * ponytail: sin índice por vendedora recorre `pedidos` (el ticket y sus líneas van por llave). Mejora: índice (vendedora, creado_en)
+ * en la próxima migración de pedidos.
+ */
+const ticketsDeRevendedora = async (env: Env, correo: string, desde: string) => (await env.DB.prepare(
+  `select p.folio, v.creado_en as cobrado_en, v.cancelada, v.cancelada_en, ${BASE_COMISION} as subtotal,
+     coalesce(sum(l.precio * l.cancelada_cantidad), 0) as devuelto, coalesce(sum(l.cancelada_cantidad), 0) as piezas_devueltas,
+     coalesce(sum(l.cantidad), 0) as piezas, (select max(d.creado_en) from devoluciones d where d.venta_id = v.id) as devuelto_en
+   from pedidos p join ventas v on v.id = p.venta_id ${LINEAS_COMISION}
+   where p.vendedora = ? and v.creado_en >= ? group by p.id`,
+).bind(correo, desde).all<TicketDePedido>()).results;
+
+/**
+ * Los abonos que la tienda registró en los pedidos de una revendedora desde `desde`, por id de pedido: importe, forma de pago y fecha.
+ * Sin caja, corte ni autor. El índice parcial por fecha (pedido_movimientos_creado) acota la lectura; no hay índice por pedido.
+ */
+async function abonosDeRevendedora(env: Env, correo: string, desde: string) {
+  const { results } = await env.DB.prepare(
+    `select m.pedido_id, m.importe, m.forma_pago, m.creado_en from pedido_movimientos m
+     where m.tipo = 'abono' and m.creado_en >= ? and m.pedido_id in (select id from pedidos where vendedora = ?) order by m.creado_en, m.id`,
+  ).bind(desde, correo).all<{ pedido_id: string; importe: number; forma_pago: string; creado_en: string }>();
+  const porPedido = new Map<string, { importe: number; forma_pago: string; creado_en: string }[]>();
+  for (const { pedido_id, ...abono } of results) porPedido.set(pedido_id, [...(porPedido.get(pedido_id) ?? []), abono]);
+  return porPedido;
+}
+
+const MES_VALIDO = /^20\d{2}-(?:0[1-9]|1[0-2])$/;
+/** [inicio, fin) de un mes 'AAAA-MM' de la tienda (UTC-6), en ISO como se guardan las fechas. */
+const rangoMes = (mes: string): [string, string] => {
+  const [anio, num] = mes.split('-').map(Number);
+  return [new Date(Date.UTC(anio, num - 1, 1, 6)).toISOString(), new Date(Date.UTC(anio, num, 1, 6)).toISOString()];
+};
+// Buscar sin acentos ni mayúsculas: lower() de SQLite solo conoce ASCII, así que «María» y «maria» se igualan a mano en los dos lados.
+const SIN_ACENTO: [string, string][] = [['á', 'a'], ['Á', 'a'], ['é', 'e'], ['É', 'e'], ['í', 'i'], ['Í', 'i'], ['ó', 'o'], ['Ó', 'o'],
+  ['ú', 'u'], ['Ú', 'u'], ['ü', 'u'], ['Ü', 'u'], ['ñ', 'n'], ['Ñ', 'n']];
+const planoSql = (columna: string) => SIN_ACENTO.reduce((sql, [de, a]) => `replace(${sql}, '${de}', '${a}')`, `lower(${columna})`);
+const plano = (valor: string) => SIN_ACENTO.reduce((t, [de, a]) => t.replaceAll(de, a), valor.toLowerCase());
+const MAX_BUSQUEDA = 80;
+// Lo que cabe en una respuesta: un mes (o lo de hoy) y una búsqueda. Si hay más, `vista.hay_mas` lo dice y la pantalla pide afinar.
+const LIMITE_MES = 300;
+const LIMITE_BUSQUEDA = 100;
+const MESES_ATRAS = 12;
+
+/**
+ * «Mis ventas» de una revendedora (#575, #997, #1001): `GET /api/vender/mios[?mes=AAAA-MM][&q=texto]`. Solo lectura y solo lo suyo:
+ * `correo` lo pone el servidor (la cuenta de la sesión), nunca la petición.
+ * - Sin parámetros: lo de hoy (todo lo que sigue apartado y los envíos pagados sin guía) más el mes en curso completo.
+ * - `mes`: ese mes de la tienda. Una venta es del mes en que se cobró (fecha del ticket); si se venció o se canceló, del mes en que se
+ *   cerró; y si sigue apartada, del mes en que se apartó.
+ * - `q`: cliente, nombre de pieza, código o folio, sin distinguir acentos ni mayúsculas; sin `mes` busca en todo el historial.
+ * La ganancia sale de BASE_COMISION (el ticket, sin envío y sin lo devuelto), con los escalones de vender.js.
+ */
+export async function pedidosDeRevendedora(env: Env, correo: string, params: URLSearchParams = new URLSearchParams()): Promise<Response> {
   const ahora = Date.now();
-  // Desde el dia 1 del mes mas viejo que puede salir en la lista (60 dias): cada venta necesita el acumulado de su mes completo.
-  const [{ pedidos: todos, reportes }, cobros] = await Promise.all([
-    pedidosDe(env, 'vendedora', correo), cobrosDeRevendedora(env, correo, inicioMesTienda(ahora - 60 * 86_400_000))]);
-  const { mes, semana, porFolio } = gananciasDe(cobros, ahora);
-  const pedidos = todos.map((p) => ({
-    folio: p.folio, estado: p.estado, vence_en: p.vence_en, cliente: p.cliente, telefono: p.telefono, entrega: p.entrega,
-    envio: p.envio, saldo: p.saldo, creado_en: p.creado_en, subtotal: p.subtotal, liquidado_en: p.liquidado_en,
-    recoge_en_nombre: p.recoge_en_nombre, lista_para_entregar: p.lista_para_entregar,
-    lineas: p.lineas.map(({ codigo, nombre, precio, cantidad, tienda_nombre, lista }) => ({ codigo, nombre, precio, cantidad, tienda_nombre, lista })),
-    // Con dinero registrado, o con un pago por revisar (#609), ya solo lo cancela la tienda.
-    cancelable: p.estado === 'apartado' && Number(p.saldo) === 0 && reportes.get(p.folio)?.estado !== 'pendiente',
-    // Lo ultimo que paso con el pago que ella reporto: { estado: pendiente | aceptado | rechazado, motivo, reportado_en } o null.
-    pago_reportado: reportes.get(p.folio) ?? null,
-    // Lo que ella gana por esta venta (centavos); null mientras la tienda no la cobra.
-    ganancia: porFolio.get(p.folio) ?? null,
-  }));
-  // `mes`: lo cobrado en el mes en curso (sin envio). `semana`: lo que se le paga el lunes.
-  return json({ pedidos, ganancia: { mes, semana } });
+  const mesPedido = params.get('mes');
+  if (mesPedido !== null && !MES_VALIDO.test(mesPedido)) return json({ error: 'Ese mes no existe. Elige otro mes.' }, 400);
+  const escrito = (params.get('q') ?? '').replace(/\s+/g, ' ').trim();
+  if (escrito.length > MAX_BUSQUEDA) return json({ error: `Busca con menos letras (máximo ${MAX_BUSQUEDA}).` }, 400);
+  if (escrito.length === 1 && !/\d/.test(escrito)) return json({ error: 'Escribe al menos 2 letras para buscar.' }, 400);   // un folio sí puede ser de un dígito
+  const q = plano(escrito);
+  const mesActual = inicioMesTienda(ahora).slice(0, 7);
+  // Qué mes se está viendo: el pedido, o el mes en curso si no se busca; una búsqueda sin mes recorre todo el historial.
+  const mes = mesPedido ?? (q ? null : mesActual);
+
+  // Todo va en parámetros enlazados (?1, ?2…): el texto de la búsqueda nunca se pega en el SQL.
+  const args: unknown[] = [correo];
+  const condiciones = ['vendedora = ?1'];
+  if (mes) {
+    args.push(...rangoMes(mes));
+    // Cada venta cae en UN mes: el del cobro si ya se cobró (así la lista de un mes cuadra con lo cobrado y lo ganado de ese mes),
+    // el del cierre si se venció o se canceló, y el del apartado mientras siga abierta.
+    const delMes = `(estado = 'apartado' and creado_en >= ?2 and creado_en < ?3)
+      or (estado in ('vencido', 'cancelado') and actualizado_en >= ?2 and actualizado_en < ?3)
+      or (estado = 'vendido' and (exists (select 1 from ventas vm where vm.id = pedidos.venta_id and vm.creado_en >= ?2 and vm.creado_en < ?3)
+        or (venta_id is null and creado_en >= ?2 and creado_en < ?3)))`;
+    // «Lo de hoy» solo acompaña a la vista por omisión: lo que sigue apartado y los envíos pagados que aún no llevan guía.
+    condiciones.push(mesPedido === null ? `(estado = 'apartado' or (estado = 'vendido' and entrega = 'envio' and guia = '') or ${delMes})` : `(${delMes})`);
+  }
+  if (q) {
+    const n = args.length + 1;
+    const folio = /^(?:p-?\s*)?(\d{1,9})$/.exec(q)?.[1];
+    args.push(q, codigoDeRespuesta(q) ?? '', folio ? Number(folio) : -1);
+    condiciones.push(`(instr(${planoSql('cliente')}, ?${n}) > 0 or folio = ?${n + 2}
+      or exists (select 1 from pedido_lineas bl join productos bp on bp.id = bl.producto_id where bl.pedido_id = pedidos.id
+        and (instr(${planoSql('bp.nombre')}, ?${n}) > 0 or instr(lower(coalesce(bp.codigo, '')), ?${n}) > 0 or bp.codigo = ?${n + 1})))`);
+  }
+  const limite = q ? LIMITE_BUSQUEDA : LIMITE_MES;
+  const hallados = await leerPedidos(env, condiciones.join(' and '), args, 'folio desc', limite + 1, true);
+  const todos = hallados.slice(0, limite);
+
+  // Cada venta necesita el acumulado de su mes completo: los tickets se leen desde el día 1 del mes más viejo que sale en la lista,
+  // y siempre desde hace un año para «Mi mes» y los meses anteriores.
+  const masViejo = todos.reduce((min, p) => { const t = Date.parse(p.creado_en); return Number.isFinite(t) && t < min ? t : min; }, ahora);
+  const [anioHoy, mesHoy] = mesActual.split('-').map(Number);
+  const haceUnAnio = new Date(Date.UTC(anioHoy, mesHoy - 1 - MESES_ATRAS, 1, 6)).toISOString();
+  const desdeLista = inicioMesTienda(masViejo);
+  const [tickets, reportes, abonos] = await Promise.all([
+    ticketsDeRevendedora(env, correo, desdeLista < haceUnAnio ? desdeLista : haceUnAnio),
+    reportesDe(env, 'vendedora', correo, new Date(masViejo).toISOString()),
+    todos.length ? abonosDeRevendedora(env, correo, new Date(masViejo).toISOString()) : new Map<string, never[]>(),
+  ]);
+  const ticketDe = new Map(tickets.map((t) => [t.folio, t]));
+  const cobros = tickets.filter((t) => !t.cancelada);
+  const { mes: cobradoMes, semana, porFolio } = gananciasDe(cobros, ahora);
+  const { actual, anteriores } = mesesDe(cobros, ahora);
+
+  const pedidos = todos.map((p) => {
+    const ticket = p.estado === 'vendido' ? ticketDe.get(p.folio) : undefined;
+    // Lo devuelto de esa venta: el ticket cancelado completo, o las piezas que se devolvieron sueltas (importe en piezas, sin envío).
+    const devuelto = !ticket ? null
+      : ticket.cancelada ? { importe: ticket.subtotal + ticket.devuelto, piezas: ticket.piezas, fecha: ticket.cancelada_en || null, completa: true }
+      : ticket.piezas_devueltas > 0 ? { importe: ticket.devuelto, piezas: ticket.piezas_devueltas, fecha: ticket.devuelto_en, completa: ticket.piezas_devueltas >= ticket.piezas }
+      : null;
+    return {
+      folio: p.folio, estado: p.estado, vence_en: p.vence_en, cliente: p.cliente, telefono: p.telefono, entrega: p.entrega,
+      envio: p.envio, saldo: p.saldo, creado_en: p.creado_en, subtotal: p.subtotal, liquidado_en: p.liquidado_en,
+      recoge_en_nombre: p.recoge_en_nombre, lista_para_entregar: p.lista_para_entregar,
+      lineas: p.lineas.map(({ codigo, nombre, precio, cantidad, tienda_nombre, lista, foto }) => ({ codigo, nombre, precio, cantidad, tienda_nombre, lista, foto })),
+      // Con dinero registrado, o con un pago por revisar (#609), ya solo lo cancela la tienda.
+      cancelable: p.estado === 'apartado' && Number(p.saldo) === 0 && reportes.get(p.folio)?.estado !== 'pendiente',
+      // Lo ultimo que paso con el pago que ella reporto: { estado: pendiente | aceptado | rechazado, motivo, reportado_en } o null.
+      pago_reportado: reportes.get(p.folio) ?? null,
+      // Lo que ella gana por esta venta (centavos); null mientras la tienda no la cobra o si su ticket se canceló.
+      ganancia: porFolio.get(p.folio) ?? null,
+      // #1001, para dar seguimiento: la guía y su viernes, lo que falta, cada abono, cuándo se cobró, cuándo se cerró y lo devuelto.
+      guia: p.guia, viernes_envio: p.entrega === 'envio' ? p.viernes_envio : null, faltante: p.faltante,
+      abonos: abonos.get(p.id) ?? [],
+      // Cuándo se venció o se canceló (en un apartado o una venta cobrada es solo su último cambio).
+      actualizado_en: p.actualizado_en,
+      // La fecha del ticket y lo que la tienda cobró en piezas (sin envío y sin lo devuelto): la base de `ganancia`. null sin ticket vigente.
+      cobrado_en: ticket?.cobrado_en ?? null, cobrado: ticket && !ticket.cancelada ? ticket.subtotal : null,
+      devuelto,
+    };
+  });
+  const delMesVisto = mes === null ? null : mes === actual.mes ? actual : anteriores.find((m) => m.mes === mes) ?? { mes, cobrado: 0, ganado: 0, ventas: 0 };
+  return json({
+    pedidos,
+    // `mes`: lo cobrado en el mes en curso (sin envio). `semana`: lo que se le paga el lunes.
+    ganancia: { mes: cobradoMes, semana },
+    // El mes en curso con sus semanas (lo cobrado y lo ganado en cada una) y los meses anteriores con algo cobrado, el más reciente primero.
+    mi_mes: actual, meses: anteriores.slice(0, MESES_ATRAS),
+    // Lo que responde esta lista: el mes (null = todo el historial), la búsqueda, los totales de ese mes y si quedaron ventas fuera.
+    vista: { mes, q: escrito, cobrado: delMesVisto?.cobrado ?? null, ganado: delMesVisto?.ganado ?? null, hay_mas: hallados.length > limite },
+  });
 }
 
 /**

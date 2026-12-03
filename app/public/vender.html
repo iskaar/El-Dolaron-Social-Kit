@@ -86,7 +86,7 @@
   .reglas li::before { content: "✓ "; color: var(--verde); font-weight: 800; }
   .mia { border-top: 1px solid var(--linea); padding: 14px 0; overflow-wrap: anywhere; }
   .mia:first-child { border-top: 0; }
-  .mia h3 { margin: 0 0 4px; font-size: 18px; color: var(--azul); }
+  .mia h3, .mia h4 { margin: 0 0 4px; font-size: 18px; color: var(--azul); }
   .mia p { margin: 4px 0; }
   .acciones-mia { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
   .acciones-mia > * { width: 100%; }
@@ -118,6 +118,54 @@
   .guia li { margin: 8px 0; }
   .guia .cab { flex-wrap: nowrap; justify-content: space-between; }
   .guia h2 { margin: 0; }
+  /* #1001 «Mis ventas» como tablero. Solo la revendedora llega a #mias y a sus dos diálogos (el botón y la API son de su rol): nada de esto cambia lo que ve el personal. */
+  .mes { display: block; width: 100%; padding: 14px; text-align: left; font-weight: 400; color: #1a1f2b; border-radius: 12px; }
+  .mes > span { display: block; }
+  .mes .etq { font-size: 16px; font-weight: 800; color: var(--azul); }
+  .mes .cifra { font-size: 34px; font-weight: 800; line-height: 1.15; color: var(--azul); }
+  .riel { height: 16px; margin: 8px 0; border: 1px solid var(--gris); border-radius: 99px; background: var(--deshab-fondo); overflow: hidden; }
+  .riel i { display: block; height: 100%; min-width: 8px; background: var(--verde); }
+  .mes .lunes { margin-top: 10px; padding: 8px 10px; border: 2px solid var(--verde); border-radius: 10px; background: var(--fondo-ok); font-weight: 800; color: var(--azul); }
+  .mes .abre, .ver-todo { margin-top: 8px; font-size: 16px; font-weight: 700; color: var(--azul); text-decoration: underline; }
+  .mes .abre { text-align: right; }
+  #viendo-mias { margin: 14px 0 0; padding: 12px; border: 2px solid var(--azul); border-radius: 12px; background: var(--fondo-aviso); }
+  #viendo-mias h2 { margin: 0 0 4px; font-size: 20px; }
+  #viendo-mias p { margin: 4px 0; }
+  #viendo-mias button { width: 100%; margin-top: 8px; }
+  #mias .grupo { display: flex; align-items: center; gap: 10px; color: #1a1f2b; }
+  .cuenta { min-width: 32px; padding: 0 9px; border-radius: 99px; background: var(--azul); color: #fff; font-size: 16px; font-weight: 800; line-height: 30px; text-align: center; }
+  .subgrupo { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; padding: 8px 10px; border: 2px solid; border-left-width: 8px; border-radius: 10px; font-size: 18px; font-weight: 800; line-height: 1.25; }
+  .subgrupo.alerta { color: var(--rojo-texto); background: var(--fondo-error); border-color: var(--rojo-texto); }
+  .subgrupo.aviso { color: var(--aviso-texto); background: var(--fondo-aviso); border-color: var(--aviso-texto); }
+  .subgrupo.ok { color: var(--azul); background: var(--fondo-ok); border-color: var(--verde); }
+  .subgrupo .cuenta { margin-left: auto; border: 2px solid; background: #fff; color: inherit; line-height: 26px; }
+  .mia .cabeza { position: relative; display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .mini { width: 76px; height: 76px; border: 1px solid var(--linea); border-radius: 8px; background: #fff; object-fit: contain; }
+  span.mini { display: flex; align-items: center; justify-content: center; background: var(--deshab-fondo); font-size: 34px; }
+  .ver-venta { display: inline; min-height: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; }
+  .ver-venta::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+  .ver-venta:focus-visible { outline: none; }
+  .ver-venta:focus-visible::after { outline: 3px solid #d08b00; outline-offset: 3px; }
+  .mia .ver-todo { margin-bottom: 0; }
+  .mas-mias, #buscar-mias button, .mes-anterior { width: 100%; margin-top: 10px; }
+  #q-mias { min-height: 56px; }
+  #buscar-mias h3, #dlg-venta h3, #dlg-mes h3 { margin: 18px 0 4px; font-size: 20px; color: var(--azul); }
+  #dlg-venta h2, #dlg-mes h2 { margin: 0 0 6px; overflow-wrap: anywhere; }
+  .foto-venta { display: block; width: 100%; height: auto; max-height: 240px; border: 1px solid var(--linea); border-radius: 10px; background: #fff; object-fit: contain; }
+  span.foto-venta { height: 120px; display: flex; align-items: center; justify-content: center; background: var(--deshab-fondo); font-size: 48px; }
+  .pieza-venta { margin: 10px 0; overflow-wrap: anywhere; }
+  .pieza-venta p, #venta-cuerpo > p, #mes-cuerpo p { margin: 4px 0; }
+  .historia, .escalones { margin: 6px 0; padding: 0; list-style: none; }
+  .historia li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 8px; padding: 10px 0; border-top: 1px solid var(--linea); overflow-wrap: anywhere; }
+  .historia b, .historia .nota, .mes-anterior span { display: block; }
+  .escalones li { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; padding: 6px 10px; border: 2px solid transparent; border-radius: 10px; }
+  .escalones b { min-width: 58px; font-size: 20px; color: var(--azul); }
+  .escalones .voy { border-color: var(--verde); background: var(--fondo-ok); }
+  .gana-mes { font-size: 24px; font-weight: 800; color: var(--verde); }
+  .mes-anterior span:first-child::first-letter { text-transform: uppercase; }
+  .semana-mes { padding: 10px 0; border-top: 1px solid var(--linea); }
+  .mes-anterior { flex-direction: column; align-items: flex-start; text-align: left; }
+  .mes-anterior .nota { font-weight: 400; }
   @media (min-width: 700px) { #piezas { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   /* Una columna y tarjeta horizontal en el teléfono, para todos (#579 para revendedoras, #875 para el personal). */
   @media (max-width: 599px) {
@@ -190,8 +238,29 @@
     <div class="fila"><button id="abrir-bienvenida" class="texto" type="button" hidden>¿Cómo funciona?</button></div>
   </section>
   <section id="mias" class="panel" hidden>
-    <p class="nota">Tus ventas de los últimos 60 días. El cliente paga a la tienda: transferencia o en caja al recoger.</p>
+    <button id="mi-mes" class="mes" type="button" hidden>
+      <span id="mes-etq" class="etq"></span>
+      <span>La tienda ya cobró este mes</span>
+      <span id="mes-cobrado" class="cifra"></span>
+      <span class="riel" aria-hidden="true"><i id="mes-barra"></i></span>
+      <span id="mes-escalon"></span>
+      <span id="mes-lunes" class="lunes"></span>
+      <span class="abre">Ver mi mes ›</span>
+    </button>
+    <div id="viendo-mias" hidden><h2 id="viendo-titulo"></h2><p id="viendo-texto"></p><button id="viendo-salir" type="button"></button></div>
     <div id="lista-mias"></div>
+    <section id="buscar-mias" aria-labelledby="titulo-buscar-mias" hidden>
+      <h2 id="titulo-buscar-mias" class="grupo">Buscar y ver todo</h2>
+      <form id="form-buscar-mias" role="search">
+        <label for="q-mias">Busca por cliente, pieza o código</label>
+        <input id="q-mias" type="search" maxlength="80" autocomplete="off" enterkeyhint="search" aria-describedby="aviso-buscar-mias">
+        <p id="aviso-buscar-mias" class="aviso" role="status" aria-live="polite"></p>
+        <button class="principal" type="submit">Buscar venta</button>
+      </form>
+      <h3>Ver otro mes</h3>
+      <button id="mes-antes" type="button"></button><button id="mes-despues" type="button" hidden></button>
+    </section>
+    <p class="nota">El cliente paga a la tienda: transferencia o en caja al recoger.</p>
   </section>
   <section id="interesados" class="panel" hidden>
     <div class="fila"><label class="check"><input id="mios" type="checkbox">Solo los míos</label></div>
@@ -243,6 +312,16 @@
   <h2 id="titulo-cancelar-mia">¿Cancelar la venta?</h2><p id="texto-cancelar-mia">La pieza vuelve a estar en venta.</p>
   <div class="acciones"><button id="cancelar-mia-si" class="peligro" type="button">Sí, cancelar</button><button id="cancelar-mia-no" type="button" autofocus>No, dejarla</button></div>
 </dialog>
+<dialog id="dlg-venta" aria-labelledby="titulo-venta">
+  <h2 id="titulo-venta" tabindex="-1"></h2>
+  <div id="venta-cuerpo"></div>
+  <div class="acciones columna"><button id="cerrar-venta" type="button">Volver</button></div>
+</dialog>
+<dialog id="dlg-mes" aria-labelledby="titulo-mes">
+  <h2 id="titulo-mes" tabindex="-1"></h2>
+  <div id="mes-cuerpo"></div>
+  <div class="acciones columna"><button id="cerrar-mes" type="button">Volver</button></div>
+</dialog>
 <dialog id="dlg-pago" aria-labelledby="titulo-pago">
   <h2 id="titulo-pago" tabindex="-1">Mandar el comprobante</h2><p id="resumen-pago" class="grande"></p>
   <form id="form-pago" novalidate>
@@ -279,7 +358,8 @@
 <script type="module">
 import { CATEGORIAS } from '/categorias.js';
 import { pesos, telefonoInteresado, codigoDeRespuesta, textoWhatsApp, crearTarjeta, compartirTarjetas, descargarTarjetas, enlaceApartar, textoSeguimiento,
-  textoAvisoCliente, enlaceCliente, estadoMia, agruparMias, textoEscalon, fechaLegible, horaLegible, tituloLista } from '/vender.js';
+  textoAvisoCliente, enlaceCliente, estadoMia, tableroMias, dondeMia, historiaMia, GRUPOS_MIAS, ESCALONES, comisionMes, escalonDe, avanceEscalon, textoEscalon,
+  fechaLegible, diaLegible, semanaLegible, nombreMes, horaLegible, tituloLista } from '/vender.js';
 
 const $ = (id) => document.getElementById(id);
 const decir = (id, texto, error = false) => { $(id).textContent = texto; $(id).className = `aviso${error ? ' error' : ''}`; };
@@ -687,7 +767,7 @@ function mostrar(nueva) {
 }
 $('ver-piezas').addEventListener('click', () => mostrar('piezas'));
 $('ver-interesados').addEventListener('click', () => mostrar('interesados'));
-$('ver-mias').addEventListener('click', () => mostrar('mias'));
+$('ver-mias').addEventListener('click', () => { vistaMias = { mes: '', q: '' }; $('q-mias').value = ''; mostrar('mias'); });   // la pestaña siempre abre lo de hoy
 
 /* ---------- Ya la vendí (solo revendedoras, #575): aparta 48 h sin anticipo ---------- */
 
@@ -745,40 +825,46 @@ $('form-vendida').addEventListener('submit', async (e) => {
   }
 });
 
-/* ---------- Mis ventas ---------- */
+/* ---------- Mis ventas (#1001): mi mes, pendientes por urgencia, concretadas, anteriores, buscar y la venta completa ---------- */
 
-let cargandoMias = false, folioCancelar = null, clienteCancelar = '';
-function tarjetaMia(p, ahora) {
-  const fila = document.createElement('article');
-  fila.className = 'mia';
-  textoEn(fila, 'h3', p.cliente);
-  textoEn(fila, 'p', `${p.lineas.map((l) => l.nombre).join(', ')} · ${pesos(p.subtotal + p.envio)}`);
-  const estado = estadoMia(p, ahora);
-  textoEn(fila, 'p', estado.texto, `chip ${estado.clase}`);
-  if (p.estado === 'apartado' && p.pago_reportado?.estado === 'rechazado')
-    textoEn(fila, 'p', `Si no llega el pago, la pieza vuelve a la venta el ${fechaLegible(p.vence_en)}.`, 'nota');
-  // #997: la ganancia de cada venta la calcula el servidor con el acumulado del mes (escalones); null si su ticket se canceló.
-  if (p.estado === 'vendido' && p.ganancia != null) textoEn(fila, 'p', `Tu ganancia: ${pesos(p.ganancia)}`, 'nota');
-  textoEn(fila, 'p', p.entrega === 'envio' ? 'Envío a su casa'
-    : p.recoge_en_nombre ? `Recoge en ${p.recoge_en_nombre}${p.estado === 'apartado' ? (p.lista_para_entregar ? ' · ya está ahí' : ' · la pieza viene de otra tienda; avisan cuando llegue') : ''}` : 'Recoge en la tienda', 'nota');
-  textoEn(fila, 'p', `Folio P-${p.folio} · ${p.lineas.map((l) => l.codigo).join(', ')}`, 'nota');
-  const acciones = textoEn(fila, 'div', '', 'acciones-mia');
+let cargandoMias = false, otraCargaMias = false, folioCancelar = null, clienteCancelar = '';
+// Lo último que respondió /api/vender/mios, qué se pidió (mes 'AAAA-MM' o búsqueda; vacío = lo de hoy y el mes en curso) y qué listas largas abrió ella.
+let datosMias = null, vistaMias = { mes: '', q: '' }, abiertasMias = new Set();
+const CUANTAS_MIAS = 5;
+// Las fotos de la lista se piden al acercarse a la pantalla: con el acceso por SMS cada una es una descarga aparte.
+const vigiaFotos = 'IntersectionObserver' in window ? new IntersectionObserver((vistas) => {
+  for (const v of vistas) if (v.isIntersecting) { vigiaFotos.unobserve(v.target); ponerFoto(v.target, v.target.dataset.src); }
+}, { rootMargin: '300px' }) : null;
+function fotoDeVenta(padre, linea, clase, alVer = false) {
+  const sinFoto = () => { const hueco = document.createElement('span'); hueco.className = clase; hueco.setAttribute('aria-hidden', 'true'); hueco.textContent = '🛍️'; return hueco; };
+  if (!linea?.foto) return void padre.append(sinFoto());
+  const img = document.createElement('img');
+  img.className = clase; img.alt = linea.nombre; img.width = 76; img.height = 76; img.decoding = 'async';
+  img.addEventListener('error', () => img.replaceWith(sinFoto()));
+  padre.append(img);
+  if (alVer && vigiaFotos) { img.dataset.src = linea.foto; vigiaFotos.observe(img); } else ponerFoto(img, linea.foto);
+}
+const piezasDe = (p) => p.lineas.map((l) => l.nombre).join(', ');
+// Los botones de una venta abierta, iguales en la tarjeta y en «la venta completa». `antes` cierra lo que esté abierto encima.
+function accionesMia(padre, p, ahora, antes = () => {}) {
+  const acciones = textoEn(padre, 'div', '', 'acciones-mia');
   // Con el plazo ya vencido el mensaje «te la tengo apartada hasta…» sería falso.
   if (p.estado === 'apartado' && p.telefono && Date.parse(p.vence_en) > ahora) {
     const aviso = textoEn(acciones, 'a', `Avisarle a ${p.cliente}`, 'boton principal');
-    aviso.href = enlaceCliente(p.telefono, textoAvisoCliente({ nombre: p.lineas.map((l) => l.nombre).join(', '),
+    aviso.href = enlaceCliente(p.telefono, textoAvisoCliente({ nombre: piezasDe(p),
       codigo: p.lineas.map((l) => l.codigo).join(', '), precio: p.subtotal }, p.cliente, p.vence_en));
     aviso.target = '_blank'; aviso.rel = 'noopener';
   }
   if (p.estado === 'apartado' && Number(p.saldo) === 0 && p.pago_reportado?.estado !== 'pendiente') {
     const pago = textoEn(acciones, 'button', p.pago_reportado?.estado === 'rechazado' ? 'Mandar otra vez el comprobante' : 'Ya me pagó: mandar comprobante', 'principal');
     pago.type = 'button';
-    pago.addEventListener('click', () => abrirPago(p));
+    pago.addEventListener('click', () => { antes(); abrirPago(p); });
   }
   if (p.cancelable) {
     const cancelar = textoEn(acciones, 'button', 'Cancelar venta', 'peligro');
     cancelar.type = 'button';
     cancelar.addEventListener('click', () => {
+      antes();
       folioCancelar = p.folio;
       clienteCancelar = p.cliente;
       $('titulo-cancelar-mia').textContent = `¿Cancelar la venta a ${p.cliente}?`;
@@ -786,34 +872,208 @@ function tarjetaMia(p, ahora) {
       $('dlg-cancelar-mia').showModal();
     });
   }
+  if (!acciones.childElementCount) acciones.remove();
+  return acciones;
+}
+// `titulo`: h4 bajo un grupo de pendientes (que ya es h3), h3 en las demás listas.
+function tarjetaMia(p, ahora, titulo = 'h3') {
+  const fila = document.createElement('article');
+  fila.className = 'mia';
+  const cabeza = textoEn(fila, 'div', '', 'cabeza');
+  fotoDeVenta(cabeza, p.lineas[0], 'mini', true);
+  const datos = textoEn(cabeza, 'div', '');
+  // Un toque en cualquier parte de la cabeza abre la venta completa: el botón es el nombre y su ::after cubre la cabeza.
+  const ver = textoEn(textoEn(datos, titulo, ''), 'button', p.cliente, 'ver-venta');
+  ver.type = 'button';
+  ver.setAttribute('aria-label', `${p.cliente}: ver la venta completa`);
+  ver.addEventListener('click', () => abrirVenta(p));
+  textoEn(datos, 'p', `${piezasDe(p)} · ${pesos(p.subtotal + p.envio)}`);
+  const estado = estadoMia(p, ahora);
+  textoEn(datos, 'p', estado.texto, `chip ${estado.clase}`);
+  if (p.estado === 'apartado' && p.pago_reportado?.estado === 'rechazado')
+    textoEn(datos, 'p', `Si no llega el pago, la pieza vuelve a la venta el ${fechaLegible(p.vence_en)}`, 'nota');   // la fecha ya termina en «p. m.»
+  if (p.estado === 'apartado' && p.saldo > 0 && p.faltante > 0) textoEn(datos, 'p', `Falta pagar ${pesos(p.faltante)}`, 'fuerte');
+  // La ganancia de cada venta la calcula el servidor con el acumulado del mes (escalones, #997) sobre lo que el ticket cobró, sin lo devuelto (#1001).
+  if (p.ganancia != null && !p.devuelto?.completa) textoEn(datos, 'p', `Tu ganancia: ${pesos(p.ganancia)}`, 'fuerte');
+  if (p.devuelto && !p.devuelto.completa) textoEn(datos, 'p', `Devolvieron ${p.devuelto.piezas === 1 ? '1 pieza' : `${p.devuelto.piezas} piezas`}`, 'nota');
+  if (dondeMia(p, ahora)) textoEn(datos, 'p', dondeMia(p, ahora), 'nota');
+  textoEn(datos, 'p', 'Ver todo ›', 'ver-todo').setAttribute('aria-hidden', 'true');
+  accionesMia(fila, p, ahora);
   return fila;
 }
-function pintarMias({ pedidos, ganancia }) {
-  const lista = $('lista-mias');
+// «La venta completa»: la pieza con su foto, el cliente con su WhatsApp y lo que ha pasado, en orden y con fechas.
+function abrirVenta(p) {
+  const ahora = Date.now(), cuerpo = $('venta-cuerpo');
+  $('titulo-venta').textContent = p.cliente;
+  cuerpo.replaceChildren();
+  const estado = estadoMia(p, ahora);
+  textoEn(cuerpo, 'p', estado.texto, `chip ${estado.clase}`);
+  for (const l of p.lineas) {
+    const pieza = textoEn(cuerpo, 'div', '', 'pieza-venta');
+    fotoDeVenta(pieza, l, 'foto-venta');
+    textoEn(pieza, 'p', l.cantidad > 1 ? `${l.cantidad} × ${l.nombre}` : l.nombre, 'fuerte');
+    textoEn(pieza, 'p', `${l.codigo} · ${pesos(l.precio)}`, 'codigo');
+  }
+  textoEn(cuerpo, 'p', `Total: ${pesos(p.subtotal + p.envio)}`, 'fuerte');
+  if (p.envio > 0) textoEn(cuerpo, 'p', `Piezas ${pesos(p.subtotal)} + envío ${pesos(p.envio)}`, 'nota');
+  const cerrar = () => $('dlg-venta').close();
+  const acciones = accionesMia(cuerpo, p, ahora, cerrar);
+  // Ya sin apartado vigente, el WhatsApp de su cliente sigue a un toque para darle seguimiento.
+  if (p.telefono && !(p.estado === 'apartado' && Date.parse(p.vence_en) > ahora)) {
+    const wa = textoEn(acciones.isConnected ? acciones : textoEn(cuerpo, 'div', '', 'acciones-mia'), 'a', `Escribirle a ${p.cliente}`, 'boton principal');
+    wa.href = enlaceCliente(p.telefono, `Hola ${p.cliente}`);
+    wa.target = '_blank'; wa.rel = 'noopener';
+  }
+  textoEn(cuerpo, 'h3', 'Lo que ha pasado');
+  const historia = textoEn(cuerpo, 'ol', '', 'historia');
+  for (const paso of historiaMia(p, ahora)) {
+    const li = textoEn(historia, 'li', '');
+    textoEn(li, 'span', paso.icono, 'ico').setAttribute('aria-hidden', 'true');
+    const texto = textoEn(li, 'div', '');
+    textoEn(texto, 'b', paso.texto);
+    if (paso.cuando) textoEn(texto, 'span', paso.cuando, 'nota');
+  }
+  textoEn(cuerpo, 'p', `Folio P-${p.folio}`, 'nota');
+  $('dlg-venta').showModal();
+  $('dlg-venta').scrollTop = 0;
+  $('titulo-venta').focus();
+}
+$('cerrar-venta').addEventListener('click', () => $('dlg-venta').close());
+// «Mi mes»: la franja usa las funciones de escalones de vender.js; no repite la cuenta.
+function pintarMes({ ganancia, mi_mes }) {
+  $('mi-mes').hidden = false;
+  $('mes-etq').textContent = `Mi mes: ${nombreMes(mi_mes.mes)}`;
+  $('mes-cobrado').textContent = pesos(ganancia.mes);
+  $('mes-barra').style.width = `${avanceEscalon(ganancia.mes).avance}%`;
+  $('mes-escalon').textContent = textoEscalon(ganancia.mes);
+  $('mes-lunes').textContent = `Te pagamos el lunes: ${pesos(ganancia.semana)}`;
+}
+// Después de cambiar de mes o de buscar, la respuesta queda a la vista: el aviso de qué se está viendo o, en lo de hoy, el inicio.
+const subirMias = () => ($('viendo-mias').hidden ? $('mias') : $('viendo-mias')).scrollIntoView({ block: 'start' });
+function verMes(mes) {
+  vistaMias = { mes, q: '' };
+  abiertasMias = new Set();
+  $('q-mias').value = '';
+  cargarMias().then(subirMias);
+}
+function abrirMes() {
+  if (!datosMias) return;
+  const { ganancia, mi_mes, meses } = datosMias, cuerpo = $('mes-cuerpo'), ahora = Date.now();
+  $('titulo-mes').textContent = `Mi mes: ${nombreMes(mi_mes.mes)}`;
+  cuerpo.replaceChildren();
+  textoEn(cuerpo, 'p', `La tienda ya cobró: ${pesos(ganancia.mes)}`, 'grande');
+  textoEn(cuerpo, 'p', `Tú ganas: ${pesos(comisionMes(ganancia.mes))}`, 'gana-mes');
+  // La escalera del mes, con los mismos escalones que usa la cuenta.
+  const escalones = textoEn(cuerpo, 'ul', '', 'escalones'), voy = escalonDe(ganancia.mes).pct;
+  ESCALONES.forEach((e, i) => {
+    const li = textoEn(escalones, 'li', '');
+    textoEn(li, 'b', `${e.pct} %`);
+    textoEn(li, 'span', Number.isFinite(e.hasta) ? `hasta ${pesos(e.hasta)}` : `más de ${pesos(ESCALONES[i - 1].hasta)}`);
+    if (e.pct === voy) { li.className = 'voy'; textoEn(li, 'span', '👈 Aquí vas', 'fuerte'); }
+  });
+  textoEn(cuerpo, 'p', textoEscalon(ganancia.mes));
+  textoEn(cuerpo, 'h3', 'Semanas');
+  for (const sem of [...mi_mes.semanas].reverse()) {
+    const fila = textoEn(cuerpo, 'div', '', 'semana-mes');
+    textoEn(fila, 'p', `${semanaLegible(sem.desde, sem.hasta)}${sem.actual ? ' · esta semana' : ''}`, 'fuerte');
+    if (sem.cobrado > 0) {
+      textoEn(fila, 'p', `La tienda cobró: ${pesos(sem.cobrado)}`);
+      textoEn(fila, 'p', `Tu ganancia: ${pesos(sem.ganado)}`);
+      textoEn(fila, 'p', `Se paga el ${diaLegible(sem.pago, ahora)}`, 'nota');
+    } else textoEn(fila, 'p', 'Sin cobros', 'nota');
+  }
+  textoEn(cuerpo, 'h3', 'Meses anteriores');
+  if (!meses.length) textoEn(cuerpo, 'p', 'Todavía no hay meses anteriores.', 'nota');
+  for (const m of meses) {
+    const boton = textoEn(cuerpo, 'button', '', 'mes-anterior');
+    boton.type = 'button';
+    textoEn(boton, 'span', `${nombreMes(m.mes)} ›`);
+    textoEn(boton, 'span', `La tienda cobró ${pesos(m.cobrado)} · ganaste ${pesos(m.ganado)}`, 'nota');
+    boton.addEventListener('click', () => { $('dlg-mes').close(); verMes(m.mes); });
+  }
+  $('dlg-mes').showModal();
+  $('dlg-mes').scrollTop = 0;
+  $('titulo-mes').focus();
+}
+$('mi-mes').addEventListener('click', abrirMes);
+$('cerrar-mes').addEventListener('click', () => $('dlg-mes').close());
+const mesMas = (mes, n) => { const [anio, num] = mes.split('-').map(Number); return new Date(Date.UTC(anio, num - 1 + n, 15)).toISOString().slice(0, 7); };
+function pintarMias(datos) {
+  const { pedidos, mi_mes, vista } = datos;
+  const lista = $('lista-mias'), ahora = Date.now();
+  vigiaFotos?.disconnect();
   lista.replaceChildren();
-  if (!pedidos.length) return void textoEn(lista, 'p', 'Aquí verás tus ventas. Cuando marques una pieza como vendida, aparece aquí.');
-  const grupos = agruparMias(pedidos), ahora = Date.now();
-  const resumen = textoEn(lista, 'div', '', 'resumen');
-  // #997: escalones del mes. `ganancia.mes` es todo lo cobrado en el mes (sin envío), no solo lo que cabe en esta lista.
-  textoEn(resumen, 'p', `Ventas que la tienda ya cobró este mes: ${pesos(ganancia.mes)}`, 'fuerte');
-  textoEn(resumen, 'p', textoEscalon(ganancia.mes));
-  textoEn(resumen, 'p', `Tu ganancia esta semana: ${pesos(ganancia.semana)} · te pagamos el lunes`, 'fuerte');
-  textoEn(resumen, 'p', `${grupos.esperando.length} esperando pago`);
-  for (const [titulo, lote] of [['Esperando pago', grupos.esperando], ['Ya pagadas', grupos.pagadas], ['Anteriores', grupos.anteriores]]) {
+  pintarMes(datos);
+  // Qué se está viendo cuando no es lo de hoy: otro mes o una búsqueda, con su salida.
+  const otroMes = !vista.q && vista.mes !== mi_mes.mes;
+  $('viendo-mias').hidden = !vista.q && !otroMes;
+  $('viendo-titulo').textContent = vista.q ? `Buscaste «${vista.q}»` : `Ventas de ${nombreMes(vista.mes)}`;
+  $('viendo-texto').textContent = (vista.q ? `${pedidos.length === 1 ? '1 venta' : `${pedidos.length} ventas`}${vista.mes ? ` en ${nombreMes(vista.mes)}` : ''}.`
+    : `La tienda cobró ${pesos(vista.cobrado)} · ganaste ${pesos(vista.ganado)}`)
+    + (vista.hay_mas ? ' Hay más: busca por cliente o código.' : '');
+  $('viendo-salir').textContent = vista.q ? 'Quitar la búsqueda' : 'Volver a este mes';
+  $('buscar-mias').hidden = false;
+  const base = vista.mes ?? mi_mes.mes;
+  $('mes-antes').textContent = `‹ Ver ${nombreMes(mesMas(base, -1))}`;
+  $('mes-antes').dataset.mes = mesMas(base, -1);
+  $('mes-despues').hidden = base >= mi_mes.mes;
+  $('mes-despues').textContent = `Ver ${nombreMes(mesMas(base, 1))} ›`;
+  $('mes-despues').dataset.mes = mesMas(base, 1);
+  if (!pedidos.length) {
+    return void textoEn(lista, 'p', vista.q ? 'No encontré esa venta. Prueba con otro nombre o código.'
+      : otroMes ? 'No tuviste ventas ese mes.' : 'Aquí verás tus ventas. Cuando marques una pieza como vendida, aparece aquí.');
+  }
+  const tablero = tableroMias(pedidos, ahora);
+  const titulo = (texto, cuantas) => { const h = textoEn(lista, 'h2', texto, 'grupo'); textoEn(h, 'span', String(cuantas), 'cuenta'); };
+  // 1. Pendientes: de lo más urgente a lo menos, cada grupo con su color, su ícono, su palabra y su cuenta.
+  // En otro mes o en una búsqueda sin pendientes, el título sobra; en lo de hoy, «No tienes pendientes» es la buena noticia.
+  if (tablero.pendientes.length || (!vista.q && !otroMes)) titulo('Pendientes', tablero.cuantosPendientes);
+  if (!tablero.pendientes.length && !vista.q && !otroMes) textoEn(lista, 'p', 'No tienes pendientes.', 'nota');
+  for (const g of tablero.pendientes) {
+    const h = textoEn(lista, 'h3', '', `subgrupo ${g.clase}`);
+    textoEn(h, 'span', g.icono).setAttribute('aria-hidden', 'true');
+    textoEn(h, 'span', g.titulo);
+    textoEn(h, 'span', String(g.pedidos.length), 'cuenta');
+    for (const p of g.pedidos) lista.append(tarjetaMia(p, ahora, 'h4'));
+  }
+  // 2 y 3. Concretadas y Anteriores: las primeras a la vista y el resto detrás de un toque (en una búsqueda se ven todas).
+  const [concretadas, anteriores] = GRUPOS_MIAS.slice(5);
+  for (const [grupo, lote, primeras] of [[concretadas, tablero.concretadas, CUANTAS_MIAS], [anteriores, tablero.anteriores, 0]]) {
     if (!lote.length) continue;
-    textoEn(lista, 'h2', titulo, 'grupo');
-    for (const p of lote) lista.append(tarjetaMia(p, ahora));
+    titulo(grupo.titulo, lote.length);
+    const todas = !!vista.q || abiertasMias.has(grupo.clave) || lote.length <= primeras;
+    for (const p of todas ? lote : lote.slice(0, primeras)) lista.append(tarjetaMia(p, ahora));
+    if (todas) continue;
+    const mas = textoEn(lista, 'button', primeras ? `Ver las ${lote.length} concretadas` : `Ver las anteriores (${lote.length})`, 'mas-mias');
+    mas.type = 'button';
+    mas.addEventListener('click', () => { abiertasMias.add(grupo.clave); pintarMias(datosMias); });
   }
 }
 async function cargarMias() {
-  if (cargandoMias) return;
+  if (cargandoMias) { otraCargaMias = true; return; }   // cambió lo que se pide mientras cargaba: se vuelve a pedir al terminar
   cargandoMias = true;
   try {
-    pintarMias(await api('/api/vender/mios'));
+    const consulta = new URLSearchParams(Object.entries(vistaMias).filter(([, valor]) => valor)).toString();
+    datosMias = await api('/api/vender/mios' + (consulta ? `?${consulta}` : ''));
+    pintarMias(datosMias);
     listaAlDia();
   } catch (e) { decir('aviso', mensaje(e), true); }
-  finally { cargandoMias = false; }
+  finally {
+    cargandoMias = false;
+    if (otraCargaMias) { otraCargaMias = false; cargarMias(); }
+  }
 }
+$('form-buscar-mias').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = $('q-mias').value.replace(/\s+/g, ' ').trim();
+  if (q.length < 2 && !/\d/.test(q)) return decir('aviso-buscar-mias', 'Escribe el nombre de tu cliente, la pieza o el código.', true);
+  decir('aviso-buscar-mias', '');
+  vistaMias = { mes: '', q };
+  abiertasMias = new Set();
+  cargarMias().then(subirMias);
+});
+$('viendo-salir').addEventListener('click', () => verMes(''));
+for (const id of ['mes-antes', 'mes-despues']) $(id).addEventListener('click', () => verMes($(id).dataset.mes === datosMias?.mi_mes.mes ? '' : $(id).dataset.mes));
 /* ---------- Mandar el pago de un cliente (#609) ---------- */
 
 let pagoFolio = null, pagoCliente = '', intentoPago = null, enviandoPago = false;

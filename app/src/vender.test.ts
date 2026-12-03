@@ -9,7 +9,8 @@ import { olvidarVentasRecomendadas, olvidarLlamativas, limpiarFrase } from './ve
 import { permiso, puede, esDeCaja, type Rol } from './cuentas.ts';
 import * as venta from '../public/venta.js';
 import { textoWhatsApp, telefonoInteresado, codigoDeRespuesta, enlaceApartar, textoSeguimiento, compartirTarjetas, crearTarjeta, partirNombre,
-  fechaLegible, horaLegible, tituloLista, textoAvisoCliente, textoBienvenidaSocio, enlaceCliente, estadoMia, agruparMias } from '../public/vender.js';
+  fechaLegible, horaLegible, tituloLista, textoAvisoCliente, textoBienvenidaSocio, enlaceCliente, estadoMia, agruparMias,
+  GRUPOS_MIAS, grupoMia, tableroMias, dondeMia, historiaMia, avanceEscalon, escalonDe, comisionMes, gananciasDe, mesesDe, diaLegible, semanaLegible, nombreMes } from '../public/vender.js';
 
 function pieza(db: DatabaseSync, cambios: Record<string, unknown> = {}) {
   const id = crypto.randomUUID();
@@ -578,6 +579,190 @@ test('Mis ventas: grupos por urgencia y cerradas por folio descendente', () => {
   assert.deepEqual(g.anteriores.map((p) => p.folio), [8, 4]);
   assert.equal(pedidos[0].folio, 5);   // no reordena la lista original
   // #997: lo cobrado ya no se suma de esta lista (60 días, 100 pedidos); llega del servidor por mes: ver revendedoras.test.ts y manual.test.ts.
+});
+
+/* ---------- #1001 «Mis ventas» como tablero: grupos por urgencia, historia de la venta y «Mi mes» ---------- */
+
+const AHORA_1001 = Date.parse('2026-12-03T18:00:00.000Z');   // jueves 3 dic 2026, 12:00 en la tienda
+const en1001 = (h: number) => new Date(AHORA_1001 + h * 3_600_000).toISOString();
+/** Una venta de cada estado que distingue la pantalla, con lo que manda /api/vender/mios. */
+const VENTAS_1001: Record<string, any>[] = [
+  { folio: 1, estado: 'vendido', entrega: 'tienda', guia: '', saldo: 0, vence_en: en1001(-90), cobrado_en: en1001(-30), ganancia: 1400, recoge_en_nombre: 'Soledad' },
+  { folio: 2, estado: 'apartado', saldo: 0, vence_en: en1001(30), recoge_en_nombre: 'Soledad', lista_para_entregar: true },
+  { folio: 3, estado: 'apartado', saldo: 0, vence_en: en1001(40), pago_reportado: { estado: 'pendiente', motivo: '', reportado_en: en1001(-1) } },
+  { folio: 4, estado: 'cancelado', saldo: 0, vence_en: en1001(-5), actualizado_en: en1001(-6) },
+  { folio: 5, estado: 'apartado', saldo: 20000, faltante: 0, vence_en: en1001(100), recoge_en_nombre: 'Avenida Salk', lista_para_entregar: false },
+  { folio: 6, estado: 'apartado', saldo: 0, vence_en: en1001(3) },
+  { folio: 7, estado: 'apartado', saldo: 0, vence_en: en1001(2), pago_reportado: { estado: 'rechazado', motivo: 'La clave no existe', reportado_en: en1001(-2) } },
+  { folio: 8, estado: 'vendido', entrega: 'envio', guia: '', saldo: 0, vence_en: en1001(-20), cobrado_en: en1001(-20), viernes_envio: '2026-12-04', ganancia: 2100 },
+  { folio: 9, estado: 'vendido', entrega: 'envio', guia: 'DHL 123', saldo: 0, vence_en: en1001(-200), cobrado_en: en1001(-50), ganancia: 700 },
+  { folio: 10, estado: 'vendido', entrega: 'tienda', guia: '', saldo: 0, vence_en: en1001(-60), cobrado_en: en1001(-40), ganancia: null, devuelto: { importe: 20000, piezas: 1, fecha: en1001(-10), completa: true } },
+  { folio: 11, estado: 'vencido', saldo: 0, vence_en: en1001(-48), actualizado_en: en1001(-48) },
+  { folio: 12, estado: 'apartado', saldo: 0, vence_en: en1001(6) },      // 6 h exactas: ya es urgente
+  { folio: 13, estado: 'apartado', saldo: 0, vence_en: en1001(-1) },     // ya pasó el plazo y el cron aún no corre: lo más urgente
+];
+
+test('#1001 Mis ventas: los pendientes salen de lo más urgente a lo menos, luego las concretadas y las anteriores', () => {
+  const t = tableroMias(VENTAS_1001, AHORA_1001);
+  // Se vence pronto → la tienda no encontró el pago → esperando pago → pago enviado → pagada, falta recoger o enviar.
+  assert.deepEqual(t.pendientes.map((g: any) => [g.clave, g.pedidos.map((p: any) => p.folio)]),
+    [['urgente', [13, 6, 12]], ['rechazado', [7]], ['esperando', [2]], ['revision', [3]], ['pagada', [5, 8]]]);
+  assert.equal(t.cuantosPendientes, 8);
+  assert.deepEqual(t.concretadas.map((p: any) => p.folio), [1, 9]);        // la cobrada más reciente arriba
+  assert.deepEqual(t.anteriores.map((p: any) => p.folio), [11, 10, 4]);    // vencida, devuelta y cancelada, por folio
+  assert.equal(VENTAS_1001[0].folio, 1);                                   // no reordena la lista original
+  // Un grupo sin ventas no se pinta.
+  assert.deepEqual(tableroMias([VENTAS_1001[1]], AHORA_1001).pendientes.map((g: any) => g.clave), ['esperando']);
+  assert.deepEqual(tableroMias([], AHORA_1001), { pendientes: [], cuantosPendientes: 0, concretadas: [], anteriores: [] });
+});
+
+test('#1001 Mis ventas: cada grupo se distingue por color, ícono y palabra, y dice lo mismo que el chip de su venta', () => {
+  assert.deepEqual(GRUPOS_MIAS.map((g) => g.clave), ['urgente', 'rechazado', 'esperando', 'revision', 'pagada', 'cobrada', 'anterior']);
+  for (const g of GRUPOS_MIAS) {
+    assert.ok(['alerta', 'aviso', 'ok', 'cerrada'].includes(g.clase), g.clave);
+    assert.ok(g.icono.trim() && g.titulo.trim().split(' ').length <= 8, `${g.clave}: ícono y hasta 8 palabras`);
+  }
+  assert.equal(new Set(GRUPOS_MIAS.map((g) => g.titulo)).size, GRUPOS_MIAS.length);
+  // El color del grupo es el del chip de cada una de sus ventas: nunca un grupo rojo con un chip verde.
+  for (const p of VENTAS_1001) {
+    const grupo = GRUPOS_MIAS.find((g) => g.clave === grupoMia(p, AHORA_1001))!;
+    assert.equal(estadoMia(p, AHORA_1001).clase, grupo.clase, `folio ${p.folio} en ${grupo.clave}`);
+  }
+  // El ticket cancelado o con todo devuelto ya no dice «Cobrada»; una devolución parcial sigue cobrada.
+  assert.deepEqual(estadoMia(VENTAS_1001[9], AHORA_1001), { clase: 'cerrada', texto: '✕ Devuelta' });
+  assert.equal(estadoMia({ estado: 'vendido', devuelto: { importe: 100, piezas: 1, fecha: null, completa: false } }, AHORA_1001).texto, '✓ Cobrada: la tienda ya cobró');
+  assert.equal(grupoMia({ estado: 'vendido', entrega: 'tienda', devuelto: { completa: false } }, AHORA_1001), 'cobrada');
+});
+
+test('#1001 dondeMia y las fechas: por dónde va la pieza en un renglón corto', () => {
+  const de = (folio: number) => dondeMia(VENTAS_1001.find((p) => p.folio === folio)!, AHORA_1001);
+  assert.equal(de(2), 'Recoge en Soledad · ya está ahí');
+  assert.equal(de(5), 'Recoge en Avenida Salk · la pieza viene de otra tienda; avisan cuando llegue');
+  assert.equal(de(6), 'Recoge en la tienda');
+  assert.equal(de(1), 'Entregada en Soledad');
+  assert.equal(de(8), 'Envío a su casa · sale el viernes 4 dic');
+  assert.equal(de(9), 'Enviada · guía DHL 123');
+  assert.equal(dondeMia({ estado: 'apartado', entrega: 'envio' }), 'Envío a su casa');
+  for (const folio of [4, 10, 11]) assert.equal(de(folio), '', `folio ${folio}: ya no sigue`);
+  // Días y meses como se dicen; el año solo cuando no es el de hoy.
+  assert.equal(diaLegible('2026-12-04'), 'viernes 4 dic');
+  assert.equal(diaLegible('2026-12-04T05:59:59Z'), 'jueves 3 dic');   // todavía es jueves en la tienda
+  assert.equal(diaLegible('2025-12-04', AHORA_1001), 'jueves 4 dic 2025');
+  assert.equal(diaLegible('2026-01-05', AHORA_1001), 'lunes 5 ene');
+  assert.equal(fechaLegible('2025-10-30T20:00:00Z', AHORA_1001), 'jueves 30 oct 2025, 2:00 p. m.');
+  assert.equal(fechaLegible('2026-10-30T20:00:00Z'), 'viernes 30 oct, 2:00 p. m.');
+  assert.equal(semanaLegible('2026-11-30', '2026-12-06'), '30 nov al 6 dic');
+  assert.equal(semanaLegible('2026-12-07', '2026-12-13'), '7 al 13 dic');
+  assert.deepEqual([nombreMes('2026-12'), nombreMes('2027-01')], ['diciembre 2026', 'enero 2027']);
+});
+
+test('#1001 la venta completa: lo que ha pasado, en orden y con fechas, sin datos de caja', () => {
+  const textos = (p: Record<string, unknown>) => historiaMia(p, AHORA_1001).map((x: any) => (x.cuando ? `${x.texto} | ${x.cuando}` : x.texto));
+  // Apartado para recoger, con comprobante rechazado, otro abono registrado y saldo pendiente.
+  assert.deepEqual(textos({ estado: 'apartado', entrega: 'tienda', creado_en: en1001(-20), vence_en: en1001(100), saldo: 15000, faltante: 25000,
+    recoge_en_nombre: 'Soledad', lista_para_entregar: true,
+    pago_reportado: { estado: 'rechazado', motivo: 'La clave no existe', reportado_en: en1001(-10) },
+    abonos: [{ importe: 15000, forma_pago: 'transferencia', creado_en: en1001(-4) }] }), [
+    'La apartaste | miércoles 2 dic, 4:00 p. m.',
+    'Mandaste el comprobante | jueves 3 dic, 2:00 a. m.',
+    'La tienda no encontró el pago: La clave no existe',
+    'La tienda registró $150 por transferencia | jueves 3 dic, 8:00 a. m.',
+    'Falta pagar $250',
+    'Lista para recoger en Soledad | Recoger antes del lunes 7 dic, 4:00 p. m.',
+  ]);
+  // Sin pago todavía: cuánto falta y hasta cuándo; la pieza viene de otra tienda.
+  assert.deepEqual(textos({ estado: 'apartado', entrega: 'tienda', creado_en: en1001(-18), vence_en: en1001(30), saldo: 0, faltante: 20000,
+    recoge_en_nombre: 'Avenida Salk', lista_para_entregar: false, pago_reportado: { estado: 'pendiente', motivo: '', reportado_en: en1001(-1) }, abonos: [] }), [
+    'La apartaste | miércoles 2 dic, 6:00 p. m.',
+    'Mandaste el comprobante | jueves 3 dic, 11:00 a. m.',
+    'La tienda lo está revisando',
+    'Falta pagar $200 | Tiene hasta el viernes 4 dic, 6:00 p. m.',
+    'La pieza viene de otra tienda | Avisan cuando llegue a Avenida Salk',
+  ]);
+  // Envío pagado con dos abonos: cobrada, sale el viernes y aún sin guía; luego con guía.
+  const envio = { estado: 'vendido', entrega: 'envio', creado_en: en1001(-60), vence_en: en1001(100), saldo: 0, faltante: 0, guia: '', viernes_envio: '2026-12-04',
+    cobrado_en: en1001(-20), ganancia: 2100, abonos: [{ importe: 10000, forma_pago: 'efectivo', creado_en: en1001(-40) }, { importe: 29900, forma_pago: 'tarjeta', creado_en: en1001(-20) }] };
+  assert.deepEqual(textos(envio), [
+    'La apartaste | martes 1 dic, 12:00 a. m.',
+    'La tienda registró $100 en efectivo | martes 1 dic, 8:00 p. m.',
+    'La tienda registró $299 con tarjeta | miércoles 2 dic, 4:00 p. m.',
+    'La tienda ya cobró | miércoles 2 dic, 4:00 p. m.',
+    'Sale el viernes 4 dic | Aquí verás su guía',
+    'Tu ganancia: $21 | Se paga el lunes siguiente al cobro',
+  ]);
+  assert.ok(textos({ ...envio, guia: 'DHL 123' }).includes('Enviada. Guía: DHL 123'));
+  // Devolución parcial: se dice cuánto y cuándo, y la ganancia ya viene sin eso. Devuelta completa: ya no hay ganancia.
+  const cobrada = { estado: 'vendido', entrega: 'tienda', creado_en: en1001(-60), cobrado_en: en1001(-30), ganancia: 1400, abonos: [] };
+  assert.deepEqual(textos({ ...cobrada, devuelto: { importe: 30000, piezas: 1, fecha: en1001(-5), completa: false } }).slice(1), [
+    'La tienda ya cobró | miércoles 2 dic, 6:00 a. m.', 'Devolvieron 1 pieza: $300 | jueves 3 dic, 7:00 a. m.', 'Tu ganancia: $14 | Se paga el lunes siguiente al cobro']);
+  assert.deepEqual(textos({ ...cobrada, ganancia: null, devuelto: { importe: 50000, piezas: 2, fecha: en1001(-5), completa: true } }).slice(1), [
+    'La tienda ya cobró | miércoles 2 dic, 6:00 a. m.', 'Se devolvió la venta | jueves 3 dic, 7:00 a. m. · Ya no cuenta para tu ganancia']);
+  // Vencida y cancelada: cuándo. Una fecha de otro año lleva el año.
+  assert.deepEqual(textos({ estado: 'vencido', creado_en: '2025-11-28T18:00:00Z', actualizado_en: '2025-11-30T18:00:00Z' }),
+    ['La apartaste | viernes 28 nov 2025, 12:00 p. m.', 'Se venció. La pieza volvió a la venta | domingo 30 nov 2025, 12:00 p. m.']);
+  assert.deepEqual(textos({ estado: 'cancelado', creado_en: en1001(-30), actualizado_en: en1001(-29) }).at(-1), 'Se canceló. La pieza volvió a la venta | miércoles 2 dic, 7:00 a. m.');
+  // Cada paso lleva ícono y palabra, en frases cortas; y la historia no nombra caja, corte ni personal aunque el pedido los trajera.
+  const todo = historiaMia({ ...envio, caja: 'Caja 1', corte_id: 'c-1', autor: 'marta@prueba.mx', abonos: [{ importe: 100, forma_pago: 'efectivo', creado_en: en1001(-40), caja: 'Caja 1', autor: 'marta@prueba.mx' }] }, AHORA_1001);
+  assert.ok(todo.every((x: any) => x.icono && x.texto && x.texto.split(' ').length <= 8));
+  assert.ok(!/Caja 1|c-1|marta/.test(JSON.stringify(todo)));
+});
+
+test('#1001 «Mi mes»: la barra al siguiente escalón y las semanas salen de las mismas funciones de escalones', () => {
+  // La barra: cuánto del escalón en que va ya recorrió; lo demás es escalonDe tal cual.
+  assert.deepEqual(avanceEscalon(0), { ...escalonDe(0), avance: 0 });
+  assert.deepEqual(avanceEscalon(1_250_000), { pct: 7, siguiente: 9, falta: 3_750_000, avance: 25 });
+  assert.deepEqual(avanceEscalon(5_000_000), { pct: 9, siguiente: 11, falta: 10_000_000, avance: 0 });   // recién cruzó: la barra empieza otra vez
+  assert.deepEqual(avanceEscalon(10_000_000), { pct: 9, siguiente: 11, falta: 5_000_000, avance: 50 });
+  assert.deepEqual(avanceEscalon(22_500_000), { pct: 11, siguiente: 13, falta: 7_500_000, avance: 50 });
+  assert.deepEqual(avanceEscalon(99_000_000), { pct: 13, siguiente: null, falta: 0, avance: 100 });       // el más alto: llena
+  for (const acumulado of [-5, 1, 4_999_999, 123_456_789]) assert.ok(avanceEscalon(acumulado).avance >= 0 && avanceEscalon(acumulado).avance <= 100);
+
+  // Jueves 3 dic 2026 en la tienda. Noviembre: $149,000 y, el lunes 30, $2,000 que cruzan a 11 %. Diciembre: $1,000 el martes 1.
+  const cobro = (folio: number, cobrado_en: string, pesosVendidos: number) => ({ folio, cobrado_en, subtotal: pesosVendidos * 100 });
+  const cobros = [cobro(20, '2026-11-10T18:00:00Z', 149_000), cobro(21, '2026-11-30T20:00:00Z', 2_000), cobro(23, '2026-12-01T18:00:00Z', 1_000),
+    cobro(19, '2026-10-05T18:00:00Z', 500), cobro(24, '2026-10-06T18:00:00Z', 0)];
+  const m = mesesDe(cobros, AHORA_1001), g = gananciasDe(cobros, AHORA_1001);
+  // Lo cobrado y lo ganado del mes en curso son los mismos números que usa la franja.
+  assert.deepEqual([m.actual.mes, m.actual.cobrado, m.actual.ganado, m.actual.ventas], ['2026-12', g.mes, comisionMes(g.mes), 1]);
+  // La semana va de lunes a domingo aunque empiece en el mes pasado: es lo que se paga el lunes, igual que `semana`.
+  assert.deepEqual(m.actual.semanas, [{ desde: '2026-11-30', hasta: '2026-12-06', pago: '2026-12-07', cobrado: 300_000, ganado: 20_000 + 7_000, actual: true }]);
+  assert.equal(m.actual.semanas[0].ganado, g.semana);
+  // Meses anteriores: el más reciente primero, cada uno con la comisión de su propio acumulado. Uno sin cobros no sale.
+  assert.deepEqual(m.anteriores, [{ mes: '2026-11', cobrado: 15_100_000, ganado: comisionMes(15_100_000), ventas: 2 }, { mes: '2026-10', cobrado: 50_000, ganado: 3_500, ventas: 1 }]);
+  // A media semana siguiente hay dos semanas, sin semanas futuras; la pasada conserva lo suyo.
+  const despues = mesesDe(cobros, Date.parse('2026-12-09T18:00:00Z')).actual.semanas;
+  assert.deepEqual(despues.map((s: any) => [s.desde, s.hasta, s.pago, s.ganado, s.actual]), [['2026-11-30', '2026-12-06', '2026-12-07', 27_000, false], ['2026-12-07', '2026-12-13', '2026-12-14', 0, true]]);
+  // Sin ventas: el mes en ceros con su semana, y ningún mes anterior.
+  assert.deepEqual(mesesDe([], AHORA_1001), { actual: { mes: '2026-12', cobrado: 0, ganado: 0, ventas: 0,
+    semanas: [{ desde: '2026-11-30', hasta: '2026-12-06', pago: '2026-12-07', cobrado: 0, ganado: 0, actual: true }] }, anteriores: [] });
+  // Un mes que empieza en lunes no arrastra semana del mes anterior (junio de 2026 empieza en lunes).
+  assert.deepEqual(mesesDe([], Date.parse('2026-06-10T18:00:00Z')).actual.semanas.map((s: any) => s.desde), ['2026-06-01', '2026-06-08']);
+});
+
+test('#1001 vender.html: «Mis ventas» va en orden (mi mes, lista, buscar), con diálogos nativos, etiquetas enlazadas y sin reglas nuevas en body.rev', () => {
+  const html = readFileSync('public/vender.html', 'utf8').replace(/\r\n/g, '\n');
+  const mias = html.split('<section id="mias"')[1].split('<section id="interesados"')[0];
+  const orden = ['id="mi-mes"', 'id="viendo-mias"', 'id="lista-mias"', 'id="buscar-mias"'].map((x) => mias.indexOf(x));
+  assert.ok(orden.every((n, i) => n >= 0 && (i === 0 || n > orden[i - 1])), String(orden));
+  assert.match(mias, /<label for="q-mias">Busca por cliente, pieza o código<\/label>\s*<input id="q-mias" type="search" maxlength="80"/);
+  assert.match(mias, /<h3>Ver otro mes<\/h3>/);
+  for (const [id, titulo] of [['dlg-venta', 'titulo-venta'], ['dlg-mes', 'titulo-mes']])
+    assert.match(html, new RegExp(`<dialog id="${id}" aria-labelledby="${titulo}">\\s*<h2 id="${titulo}" tabindex="-1">`));
+  // La lista pinta en este orden: pendientes (con su cuenta), concretadas y anteriores; y pide el mes o la búsqueda al servidor.
+  const pintar = html.match(/function pintarMias\(datos\) \{[\s\S]*?\n\}\n/)![0];
+  assert.ok(pintar.indexOf("titulo('Pendientes', tablero.cuantosPendientes)") < pintar.indexOf('GRUPOS_MIAS.slice(5)'));
+  assert.match(pintar, /tableroMias\(pedidos, ahora\)/);
+  assert.match(html, /api\('\/api\/vender\/mios' \+ \(consulta \? `\?\$\{consulta\}` : ''\)\)/);
+  // La venta completa usa la historia del módulo y las fotos pasan por ponerFoto (el acceso por SMS no puede usar <img src>).
+  const venta = html.match(/function abrirVenta\(p\) \{[\s\S]*?\n\}\n/)![0];
+  assert.match(venta, /historiaMia\(p, ahora\)/);
+  assert.match(venta, /enlaceCliente\(p\.telefono/);
+  const foto = html.match(/function fotoDeVenta\([\s\S]*?\n\}\n/)![0];
+  assert.match(foto, /ponerFoto\(/);
+  // Nada de <img src> directo ni de innerHTML con datos de las ventas: todo se arma con textContent.
+  const bloque = html.split('/* ---------- Mis ventas (#1001)')[1].split('/* ---------- Mandar el pago de un cliente')[0];
+  assert.ok(!/\bimg\.src\s*=/.test(bloque));
+  assert.ok(!/innerHTML|insertAdjacentHTML/.test(bloque));
 });
 
 test('regresión U6: ninguna recarga escribe en la franja #resultado, que solo cambia por una acción de la usuaria', () => {

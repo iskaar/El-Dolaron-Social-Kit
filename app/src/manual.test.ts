@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { permiso, puede, esDeCaja, type Rol } from './cuentas.ts';
-import { pesos, estadoMia, agruparMias, ESCALONES, tramosMes, comisionMes, escalonDe, textoEscalon, gananciasDe, inicioMesTienda } from '../public/vender.js';
+import { pesos, estadoMia, tableroMias, ESCALONES, tramosMes, comisionMes, escalonDe, textoEscalon, gananciasDe, inicioMesTienda } from '../public/vender.js';
 
 const leer = (ruta: string) => readFileSync(ruta, 'utf8').replace(/\r\n/g, '\n');
 const html = leer('public/manual.html');
@@ -85,16 +85,23 @@ test('los chips de «Mis ventas» salen de estadoMia() con las ventas de ejemplo
     { clase: 'ok', texto: '✓ Cobrada: la tienda ya cobró' },
     { clase: 'cerrada', texto: '✕ Cancelada' },
   ]);
-  const grupos = agruparMias(pedidos);
-  assert.deepEqual([grupos.esperando.length, grupos.pagadas.length, grupos.anteriores.length], [2, 1, 1]);
-  // El manual los pinta con las funciones de la app y no los copia a mano. La ganancia y el escalón también (#997).
+  // #1001: el tablero las ordena por urgencia (la que se vence pronto arriba), luego la concretada y la anterior.
+  const tablero = tableroMias(pedidos, ahora);
+  assert.deepEqual(tablero.pendientes.map((g) => [g.clave, g.pedidos.map((p) => p.folio)]), [['urgente', [9002]], ['esperando', [9001]]]);
+  assert.deepEqual([tablero.cuantosPendientes, tablero.concretadas.map((p) => p.folio), tablero.anteriores.map((p) => p.folio)], [2, [9003], [9004]]);
+  // El manual los pinta con las funciones de la app y no los copia a mano. La ganancia y el escalón también (#997),
+  // y los grupos, la franja «Mi mes», por dónde va la pieza y la historia de la venta (#1001).
   assert.match(manual, /V\.estadoMia\(/);
-  assert.match(manual, /V\.agruparMias\(/);
+  assert.match(manual, /V\.tableroMias\(/);
   assert.match(manual, /V\.gananciasDe\(/);
   assert.match(manual, /V\.textoEscalon\(gana\.mes\)/);
   assert.match(manual, /V\.pesos\(gana\.mes\)/);
   assert.match(manual, /V\.pesos\(gana\.semana\)/);
   assert.match(manual, /gana\.porFolio\.get\(p\.folio\)/);
+  for (const uso of ['V.GRUPOS_MIAS', 'V.grupoMia(', 'V.avanceEscalon(gana.mes).avance', 'V.mesesDe(cobros, ahora)', 'V.comisionMes(gana.mes)', 'V.historiaMia(p, Date.now())', 'V.dondeMia(p, Date.now())',
+    'V.semanaLegible(sem.desde, sem.hasta)']) assert.ok(script.includes(uso), uso);
+  // La práctica «Mis ventas» recorre la pantalla nueva: lo urgente, la venta completa y el mes.
+  assert.deepEqual([...script.split("'mis-ventas': {")[1].split('fin:')[0].matchAll(/acc: '([\w-]+)'/g)].map((m) => m[1]), ['mias', 'chip', 'ver', 'cerrar', 'mes', 'cerrar']);
   for (const chip of ['⏳', '⚠ Se vence', '✓ Cobrada', '✕ Cancelada', '✕ Se venció']) assert.ok(!manual.includes(chip), `el chip «${chip}» no se escribe a mano`);
 });
 
@@ -237,13 +244,20 @@ test('#997 la suma de las ganancias de cada venta del mes es exactamente la comi
   assert.ok([...g.porFolio.values()].every((gana) => Number.isInteger(gana) && gana >= 0));
 });
 
-test('#997 «Mis ventas» muestra lo cobrado en el mes, el escalón, el pago del lunes y la ganancia de cada venta, sin 10 % fijo', () => {
+test('#997 y #1001 «Mis ventas» muestra lo cobrado en el mes, la barra al siguiente escalón, el pago del lunes y la ganancia de cada venta con las funciones de vender.js', () => {
   const vender = leer('public/vender.html');
-  assert.match(vender, /Ventas que la tienda ya cobró este mes: \$\{pesos\(ganancia\.mes\)\}/);
-  assert.match(vender, /textoEn\(resumen, 'p', textoEscalon\(ganancia\.mes\)\)/);
-  assert.match(vender, /Tu ganancia esta semana: \$\{pesos\(ganancia\.semana\)\} · te pagamos el lunes/);
-  assert.match(vender, /p\.estado === 'vendido' && p\.ganancia != null\) textoEn\(fila, 'p', `Tu ganancia: \$\{pesos\(p\.ganancia\)\}`/);
-  // Ni la pantalla ni el módulo conservan la comisión pareja.
+  assert.match(vender, /<span>La tienda ya cobró este mes<\/span>/);
+  assert.match(vender, /\$\('mes-cobrado'\)\.textContent = pesos\(ganancia\.mes\)/);
+  assert.match(vender, /\$\('mes-barra'\)\.style\.width = `\$\{avanceEscalon\(ganancia\.mes\)\.avance\}%`/);
+  assert.match(vender, /\$\('mes-escalon'\)\.textContent = textoEscalon\(ganancia\.mes\)/);
+  assert.match(vender, /\$\('mes-lunes'\)\.textContent = `Te pagamos el lunes: \$\{pesos\(ganancia\.semana\)\}`/);
+  assert.match(vender, /p\.ganancia != null && !p\.devuelto\?\.completa\) textoEn\(datos, 'p', `Tu ganancia: \$\{pesos\(p\.ganancia\)\}`/);
+  // El detalle del mes tampoco hace cuentas propias: lo ganado, la escalera y el escalón en que va salen del módulo.
+  assert.match(vender, /`Tú ganas: \$\{pesos\(comisionMes\(ganancia\.mes\)\)\}`/);
+  assert.match(vender, /ESCALONES\.forEach\(/);
+  assert.match(vender, /escalonDe\(ganancia\.mes\)\.pct/);
+  // Ni la pantalla ni el módulo conservan la comisión pareja, y la pantalla no escribe porcentajes ni topes de escalón.
   assert.ok(!/COMISION|gananciaDe|gananciaSemana|0\.10?\b|10 %/.test(leer('public/vender.js')));
   assert.ok(!/gananciaDe|gananciaSemana|cobradoMias/.test(vender));
+  assert.ok(!/\d %|0\.0[79]\b|0\.1[13]\b|[51]5?_?000_?000|30_?000_?000/.test(vender), 'vender.html no repite los escalones');
 });
