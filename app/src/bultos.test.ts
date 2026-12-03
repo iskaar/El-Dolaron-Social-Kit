@@ -376,6 +376,21 @@ test('#884 /api/existencia: en qué tienda sí hay la pieza (sin la propia, sin 
   assert.equal((await cap('/api/existencia?codigo=ED-000001', undefined, 'GET')).status, 403);
 });
 
+test('#993 /api/existencia: el apartado de un genérico SK/CR no se ofrece (es de otra pieza con la misma etiqueta); el de una pieza única sí', async () => {
+  const m = montar();
+  const salk = await m.terminal(PC_SALK);
+  m.db.exec(`insert into pedidos (id, folio, cliente, telefono, entrega, vendedora, estado, vence_en, anticipo, saldo, forma_pago, saldo_vence_en, creado_en, actualizado_en)
+    values ('pa', 17, 'X', '4441234567', 'tienda', 'portal', 'apartado', 'z', 0, 0, 'transferencia', 'z', '', '')`);
+  m.db.prepare("insert into pedido_lineas (pedido_id, producto_id, cantidad, precio) values ('pa', ?, 1, 100)").run(PRODUCTO);
+  assert.equal((await salk('/api/existencia?codigo=ED-000001', undefined, 'GET')).cuerpo.apartada, 'P-17');
+  for (const codigo of ['SK80', 'CR80']) {
+    m.db.prepare('update productos set codigo = ? where id = ?').run(codigo, PRODUCTO);
+    const r = await salk(`/api/existencia?codigo=${codigo}`, undefined, 'GET');
+    assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+    assert.equal(r.cuerpo.apartada, null, codigo);
+  }
+});
+
 test('una cuenta de sucursal no captura ni ajusta Soledad; sus pedidos y ventas con pedido llegan a la validación (#800: ya no son solo de Soledad)', async () => {
   const m = montar();
   const salk = await m.terminal(PC_SALK);

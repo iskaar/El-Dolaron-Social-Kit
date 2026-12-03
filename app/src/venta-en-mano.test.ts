@@ -583,3 +583,59 @@ test('#980: un genérico sin faltante no lleva marca, y con la existencia cambia
   assert.equal(t.stock(), 3);
   assert.equal(t.ajustes().length, 0);
 });
+
+// #993: un genérico son muchas piezas con la misma etiqueta; un apartado, una orden de ML, un bulto o una cancelación de UNA de ellas no impide vender las demás.
+const candadosDePiezaUnica: [string, (t: ReturnType<typeof montar>) => void][] = [
+  ['apartado', (t) => apartar(t)],
+  ['orden de ML', (t) => t.db.exec(`insert into ml_ventas (order_id, ml_item_id, producto_id, cantidad, estado, descontado, recibido_en) values ('o', 'i', '${CERO}', 1, 'descontada', 1, '')`)],
+  ['bulto', (t) => enBulto(t)],
+  ['cancelación pendiente', (t) => { t.db.prepare('insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en) values (?, 1, ?, 1, 0, ?, ?)').run('v-vieja', 'efectivo', '', '');
+    t.db.prepare('insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad) values (?, ?, ?, ?, 1, 1)').run('v-vieja', CERO, 'SK80', 'Lámpara');
+    cancelacionPendiente(t, 'v-vieja'); }],
+];
+const genericoEn = (t: ReturnType<typeof montar>, donde: string, codigo: string) => {
+  t.db.prepare('update productos set codigo = ?, stock = 0 where id = ?').run(codigo, CERO);
+  if (donde !== 'soledad') t.db.prepare(`insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) values (?, ?, 0, '')`).run(CERO, donde);
+};
+
+for (const [donde, codigo] of [['soledad', 'SK80'], ['salk', 'CR80']] as const) {
+  test(`#993: genérico ${codigo} en ${donde} con apartado, orden de ML, bulto y cancelación pendiente: se vende «en la mano» igual, con un solo ajuste`, async () => {
+    const t = montar(donde);
+    const token = await t.entrar();
+    genericoEn(t, donde, codigo);
+    for (const [, impedimento] of candadosDePiezaUnica) impedimento(t);
+    const r = await t.vender(token, t.cuerpo([mano(CERO, { cantidad: 2, en_mano: { motivo: 'no_se', esperado: 0 } })]));
+    assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+    assert.equal(donde === 'soledad' ? t.stock() : t.enSucursal(), 0);
+    assert.deepEqual(t.ajustes().map((a) => [a.cantidad, a.antes, a.despues]), [[2, 0, 2]]);
+  });
+
+  test(`#993: genérico ${codigo} en ${donde}: el impedimento aparecido tras la lectura previa tampoco lo bloquea, uno por uno`, async () => {
+    for (const [que, impedimento] of candadosDePiezaUnica) {
+      const t = montar(donde);
+      const token = await t.entrar();
+      genericoEn(t, donde, codigo);
+      antesDelBatch(t, () => impedimento(t));
+      const r = await t.vender(token, t.cuerpo([mano(CERO, { en_mano: { motivo: 'no_se', esperado: 0 } })]));
+      assert.equal(r.status, 201, `${que}: ${JSON.stringify(r.cuerpo)}`);
+      assert.equal(t.ajustes().length, 1, que);
+    }
+  });
+}
+
+test('#993: un genérico conserva la idempotencia del folio y la existencia esperada aunque haya un apartado', async () => {
+  const t = montar();
+  const token = await t.entrar();
+  genericoEn(t, 'soledad', 'SK80');
+  apartar(t);
+  const c = t.cuerpo([mano(CERO, { cantidad: 2, en_mano: { motivo: 'no_se', esperado: 0 } })]);
+  assert.equal((await t.vender(token, c)).status, 201);
+  assert.equal((await t.vender(token, c)).cuerpo.duplicada, true);
+  assert.equal(t.ajustes().length, 1);
+  // Con la existencia distinta a la que vio la caja no se ajusta de más (la baja normal decide).
+  t.db.prepare('update productos set stock = 1 where id = ?').run(CERO);
+  const r = await t.vender(token, t.cuerpo([mano(CERO, { cantidad: 3, en_mano: { motivo: 'no_se', esperado: 0 } })]));
+  assert.equal(r.status, 409);
+  assert.equal(t.stock(), 1);
+  assert.equal(t.ajustes().length, 1);
+});

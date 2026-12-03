@@ -14,7 +14,7 @@ import { guardarImagenComoFoto, imagenGuardada, procesarRellenoImagenes, procesa
 import { PRENDAS_ROPA, PRECIOS_ROPA, nombreRopa, partesDeNombre, paqueteValido } from '../public/ropa.js';
 import { procesarColaRopa, rutaRopaAdmin } from './ropa-ia.ts';
 import { calcularPrecio, ajustarManual, esDestinoBanda, prefijoParaFamilia, MONTOS_BANDA, montosBandaActivos, parsearMontosExtra, type Destino } from './precio.ts';
-import { efectivoAlcanza, mixtoValido, promoInauguracion, CLAVE_DESDE, claveRastreoDe, precioBuenFin, ENVIO_ID, huellaTicket, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre } from '../public/venta.js';
+import { efectivoAlcanza, mixtoValido, promoInauguracion, CLAVE_DESDE, claveRastreoDe, precioBuenFin, ENVIO_ID, huellaTicket, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, esGenerico } from '../public/venta.js';
 import { semanaIngreso } from '../public/semana.js';
 import { detalleVenta, cancelarPieza, devolverEnCupon, reimprimirCupon, retirarSolicitud, listarSolicitudes } from './devoluciones.ts';
 import { cancelarVenta, listarCancelaciones, estadoSolicitud } from './cancelaciones.ts';
@@ -1803,7 +1803,7 @@ async function existenciaEnOtras(env: Env, url: URL, tienda: string): Promise<Re
   const codigo = (url.searchParams.get('codigo') ?? '').trim();
   if (!codigo) return json({ error: 'Falta el codigo.' }, 400);
   const p = await env.DB.prepare(
-    `select p.id, p.sin_inventario, ${COLUMNAS_UBICACION}, ${folioEnCaminoSql('p.id')} as bulto,
+    `select p.id, p.codigo, p.sin_inventario, ${COLUMNAS_UBICACION}, ${folioEnCaminoSql('p.id')} as bulto,
        (select b.destino from bultos b where b.folio = ${folioEnCaminoSql('p.id')}) as destino,
        (select pe.folio from pedido_lineas pl join pedidos pe on pe.id = pl.pedido_id
          where pl.producto_id = p.id and pe.estado = 'apartado' order by pe.folio limit 1) as apartada
@@ -1815,7 +1815,8 @@ async function existenciaEnOtras(env: Env, url: URL, tienda: string): Promise<Re
   return json({
     tiendas: tiendasDe(p).filter((n) => n !== propia),
     bulto: p.bulto ? { folio: p.bulto, destino: esTienda(p.destino) ? TIENDAS[p.destino].nombre : String(p.destino), aqui: p.destino === tienda } : null,
-    apartada: p.apartada ? `P-${p.apartada}` : null,
+    // #993: un apartado de un genérico es de OTRA pieza con la misma etiqueta; no se manda a cobrar su folio.
+    apartada: p.apartada && !esGenerico(p.codigo) ? `P-${p.apartada}` : null,
   });
 }
 
