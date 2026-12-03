@@ -582,11 +582,12 @@ const ticketsDeRevendedora = async (env: Env, correo: string, desde: string) => 
 /**
  * Los abonos que la tienda registró en los pedidos de una revendedora desde `desde`, por id de pedido: importe, forma de pago y fecha.
  * Sin caja, corte ni autor. El índice parcial por fecha (pedido_movimientos_creado) acota la lectura; no hay índice por pedido.
+ * Dos abonos del mismo milisegundo salen en el orden en que se registraron (rowid; el id es un UUID al azar).
  */
 async function abonosDeRevendedora(env: Env, correo: string, desde: string) {
   const { results } = await env.DB.prepare(
     `select m.pedido_id, m.importe, m.forma_pago, m.creado_en from pedido_movimientos m
-     where m.tipo = 'abono' and m.creado_en >= ? and m.pedido_id in (select id from pedidos where vendedora = ?) order by m.creado_en, m.id`,
+     where m.tipo = 'abono' and m.creado_en >= ? and m.pedido_id in (select id from pedidos where vendedora = ?) order by m.creado_en, m.rowid`,
   ).bind(desde, correo).all<{ pedido_id: string; importe: number; forma_pago: string; creado_en: string }>();
   const porPedido = new Map<string, { importe: number; forma_pago: string; creado_en: string }[]>();
   for (const { pedido_id, ...abono } of results) porPedido.set(pedido_id, [...(porPedido.get(pedido_id) ?? []), abono]);
@@ -928,7 +929,7 @@ const quienDe = (nombre: unknown, correo: unknown) => String(nombre || String(co
 async function pagosDe(env: Env, p: FilaPedido) {
   const { results } = await env.DB.prepare(
     `select m.importe, m.forma_pago, m.caja, m.creado_en, m.autor, (select u.nombre from usuarios u where u.correo = m.autor) as nombre
-     from pedido_movimientos m where m.pedido_id = ? and m.tipo = 'abono' order by m.creado_en, m.id`,
+     from pedido_movimientos m where m.pedido_id = ? and m.tipo = 'abono' order by m.creado_en, m.rowid`,
   ).bind(p.id).all<{ importe: number; forma_pago: string; caja: string; creado_en: string; autor: string; nombre: string | null }>();
   const pagos: { tipo: 'anticipo' | 'abono'; importe: number; forma_pago: string; caja: string; quien: string; creado_en: string }[] = results.map((m) => ({ tipo: 'abono', importe: m.importe, forma_pago: m.forma_pago, caja: m.caja, quien: quienDe(m.nombre, m.autor), creado_en: m.creado_en }));
   if (p.anticipo > 0) pagos.push({ tipo: 'anticipo', importe: p.anticipo, forma_pago: p.forma_pago, caja: p.caja,
