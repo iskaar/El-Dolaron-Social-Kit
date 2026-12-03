@@ -14,14 +14,24 @@
   main { padding: 20px; max-width: 900px; margin: 0 auto; }
   .panel { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 16px; margin-bottom: 20px; }
   .panel h2 { font-size: 15px; margin: 0 0 12px; }
-  .fila { display: grid; grid-template-columns: 1.4fr 1fr auto auto 120px auto auto auto; gap: 10px; align-items: center;
-    padding: 10px 0; border-top: 1px solid var(--linea); }
+  /* #995: dos columnas (quién es | qué roles tiene) y debajo un renglón de controles que se acomoda solo.
+     Antes era una cuadrícula fija de 8 columnas con 9 hijos: el nombre se quedaba sin ancho y el correo salía letra por letra. */
+  .fila { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr); gap: 10px 16px; align-items: start;
+    padding: 14px 0; border-top: 1px solid var(--linea); }
   .fila:first-of-type { border-top: 0; }
   .fila.inactiva { opacity: .55; }
-  .correo { font-size: 13px; color: #5b6478; word-break: break-all; }
-  .roles { display: flex; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+  .quien { display: grid; gap: 6px; min-width: 0; }
+  .permisos { display: grid; gap: 6px; min-width: 0; font-size: 14px; }
+  .permisos small { color: #5b6478; font-size: 12px; }
+  .controles { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+  .controles input[data-campo="pin"] { width: 130px; }
+  .controles input[data-campo="telefono"] { width: 180px; }
+  .correo { font-size: 13px; color: #5b6478; overflow-wrap: anywhere; }
+  .roles { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 14px; }
   .roles label { display: flex; gap: 4px; align-items: center; }
-  input[type=text], input[type=email], input[type=password] { width: 100%; padding: 8px 10px; border: 1px solid var(--linea); border-radius: 8px; font-size: 14px; }
+  .marca { display: flex; gap: 4px; align-items: center; font-size: 14px; }
+  input[type=text], input[type=email], input[type=password], input[type=tel] { width: 100%; padding: 8px 10px; border: 1px solid var(--linea); border-radius: 8px; font-size: 14px; }
+  select { padding: 8px 10px; border: 1px solid var(--linea); border-radius: 8px; font-size: 14px; background: #fff; max-width: 100%; }
   button { border: 0; border-radius: 8px; padding: 9px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
     background: var(--azul); color: #fff; }
   button.claro { background: #eef1f6; color: #1a1f2b; }
@@ -32,7 +42,10 @@
   .acciones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .aviso { font-size: 13px; color: var(--rojo); min-height: 1em; }
   .vacio { color: #5b6478; font-size: 14px; }
-  @media (max-width: 700px) { .fila { grid-template-columns: 1fr; } }
+  @media (max-width: 700px) {
+    .fila { grid-template-columns: 1fr; }
+    .controles select, .controles input[data-campo] { flex: 1 1 100%; width: 100%; }
+  }
 </style>
 </head>
 <body>
@@ -65,11 +78,18 @@
     <h2>Dar de alta a alguien</h2>
     <p class="vacio" style="margin-top:0">Con su correo de Google. Entra la próxima vez que abra la página, sin pedir acceso.</p>
     <div class="fila" id="alta">
-      <input type="email" data-campo="correo" placeholder="correo@gmail.com">
-      <input type="text" data-campo="nombre" placeholder="Nombre">
-      <div class="roles"></div>
-      <select data-campo="tienda" title="Tienda de la cuenta (obligatoria para la computadora de caja)"></select>
-      <button type="button" data-accion="alta">Dar de alta</button>
+      <div class="quien">
+        <input type="email" data-campo="correo" placeholder="correo@gmail.com" aria-label="Correo de Google">
+        <input type="text" data-campo="nombre" placeholder="Nombre" aria-label="Nombre">
+      </div>
+      <div class="permisos"><div class="roles"></div></div>
+      <div class="controles">
+        <select data-campo="tienda" title="Tienda de la cuenta (obligatoria para la computadora de caja)" aria-label="Tienda"></select>
+        <input type="tel" data-campo="telefono" inputmode="numeric" maxlength="14" autocomplete="off" aria-label="Celular de la revendedora"
+          title="Solo revendedora: celular de 10 dígitos con el que entra a vender.eldolaron.com (código por SMS). Se puede dejar vacío (#991)"
+          placeholder="Celular (revendedora)">
+        <button type="button" data-accion="alta">Dar de alta</button>
+      </div>
     </div>
     <p class="aviso" id="aviso-alta"></p>
   </section>
@@ -77,7 +97,8 @@
 
 <script type="module">
 const escapar = (texto) => String(texto ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
-const NOMBRES = { dueno: 'Gerencia', cajero: 'Cajero', capturista: 'Capturista', computadora: 'Computadora de caja (pide PIN)', supervisor: 'Supervisor (aprueba devoluciones de dinero)' };
+const NOMBRES = { dueno: 'Gerencia', cajero: 'Cajero', capturista: 'Capturista', computadora: 'Computadora de caja (pide PIN)', supervisor: 'Supervisor (aprueba devoluciones de dinero)',
+  finanzas: 'Finanzas', auxiliar: 'Auxiliar', revendedora: 'Revendedora', inversionista: 'Inversionista' };
 let ROLES = [];
 let CAJAS = [];
 let TIENDAS = [];   // [{ clave, nombre, cajas }] (#793)
@@ -202,22 +223,24 @@ async function cargar() {
     ? '<p class="vacio">Nadie todavía.</p>'
     : datos.usuarios.map((u) => `
       <div class="fila${u.activo ? '' : ' inactiva'}" data-correo="${escapar(u.correo)}">
-        <div><input type="text" data-campo="nombre" value="${escapar(u.nombre)}" placeholder="Nombre">
+        <div class="quien"><input type="text" data-campo="nombre" value="${escapar(u.nombre)}" placeholder="Nombre" aria-label="Nombre">
           <div class="correo">${escapar(u.correo)}</div></div>
-        <div><div class="roles">${casillas(u.roles)}</div>
-          <label><input type="checkbox" data-campo="editar_inventario" ${u.editar_inventario ? 'checked' : ''}> Editar inventario</label>
+        <div class="permisos"><div class="roles">${casillas(u.roles)}</div>
+          <label class="marca"><input type="checkbox" data-campo="editar_inventario" ${u.editar_inventario ? 'checked' : ''}> Editar inventario</label>
           <small>Capturista o FEP; gerencia siempre puede.</small></div>
-        ${selectorTienda(u.tienda)}
-        ${selectorCaja(u.caja, u.tienda)}
-        <input type="password" data-campo="pin" inputmode="numeric" maxlength="6" autocomplete="new-password"
-          title="PIN de 6 dígitos para entrar en la computadora de caja (Issue #112)"
-          placeholder="${u.tiene_pin ? 'PIN ✓ cambiar' : 'PIN 6 dígitos'}">
-        <input type="tel" data-campo="telefono" inputmode="numeric" maxlength="14" autocomplete="off" value="${escapar(u.telefono ?? '')}"
-          title="Celular de 10 dígitos con el que la revendedora entra a vender.eldolaron.com (código por SMS). Vacío: no entra por SMS (#991)"
-          placeholder="Celular (revendedora)">
-        <label style="font-size:14px"><input type="checkbox" data-campo="activo" ${u.activo ? 'checked' : ''}> Activo</label>
-        <button type="button" class="claro" data-accion="guardar">Guardar</button>
-        <span class="aviso"></span>
+        <div class="controles">
+          ${selectorTienda(u.tienda)}
+          ${selectorCaja(u.caja, u.tienda)}
+          <input type="password" data-campo="pin" inputmode="numeric" maxlength="6" autocomplete="new-password" aria-label="PIN de caja"
+            title="PIN de 6 dígitos para entrar en la computadora de caja (Issue #112)"
+            placeholder="${u.tiene_pin ? 'PIN ✓ cambiar' : 'PIN 6 dígitos'}">
+          <input type="tel" data-campo="telefono" inputmode="numeric" maxlength="14" autocomplete="off" value="${escapar(u.telefono ?? '')}" aria-label="Celular de la revendedora"
+            title="Celular de 10 dígitos con el que la revendedora entra a vender.eldolaron.com (código por SMS). Vacío: no entra por SMS (#991)"
+            placeholder="Celular (revendedora)">
+          <label class="marca"><input type="checkbox" data-campo="activo" ${u.activo ? 'checked' : ''}> Activo</label>
+          <button type="button" class="claro" data-accion="guardar">Guardar</button>
+          <span class="aviso"></span>
+        </div>
       </div>`).join('');
 
   document.querySelector('#alta .roles').innerHTML = casillas(['cajero']);
@@ -299,14 +322,18 @@ document.body.addEventListener('click', async (evento) => {
     }
   } else if (accion === 'alta') {
     const nodo = document.getElementById('alta');
+    // #995: el celular de la revendedora ya desde el alta (mismas reglas de #991 en el servidor). Vacío no se manda:
+    // el alta de un correo que ya existe es un upsert, y '' le borraría el teléfono que tenga.
+    const telefono = nodo.querySelector('[data-campo="telefono"]').value.trim();
     const ok = await guardar({
       correo: nodo.querySelector('[data-campo="correo"]').value,
       nombre: nodo.querySelector('[data-campo="nombre"]').value,
       roles: rolesDe(nodo),
       tienda: nodo.querySelector('[data-campo="tienda"]').value,
+      ...(telefono ? { telefono } : {}),
     }, document.getElementById('aviso-alta'));
     if (ok) {
-      nodo.querySelectorAll('input[type=email], input[type=text]').forEach((i) => { i.value = ''; });
+      nodo.querySelectorAll('input[type=email], input[type=text], input[type=tel]').forEach((i) => { i.value = ''; });
       await cargar();
     }
   }

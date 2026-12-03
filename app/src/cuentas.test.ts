@@ -167,6 +167,27 @@ test('Editar inventario: solo gerencia lo guarda; se lee en cuentas y yo; client
   assert.match(html, /editar_inventario: nodo.querySelector\('\[data-campo="editar_inventario"\]'\).checked/);
 });
 
+test('#995 /cuentas: la fila no usa la cuadrícula fija que aplastaba nombre y correo; el alta captura el celular sin borrar uno existente', () => {
+  const html = readFileSync('public/cuentas.html', 'utf8');
+  const estilo = html.slice(html.indexOf('<style>'), html.indexOf('</style>'));
+  // La regla vieja tenía 8 columnas para 9 hijos y las «auto» se comían el ancho del nombre.
+  assert.doesNotMatch(estilo, /\.fila\s*\{[^}]*grid-template-columns:[^;]*auto/);
+  assert.match(estilo, /\.controles\s*\{[^}]*grid-column:\s*1\s*\/\s*-1[^}]*flex-wrap:\s*wrap/);
+  assert.match(estilo, /input\[type=tel\]/, 'la casilla de celular lleva el mismo estilo que las demás');
+  // Cada fila (usuario y alta) son exactamente: quién, permisos y el renglón de controles.
+  const fila = html.slice(html.indexOf('datos.usuarios.map((u) => `'), html.indexOf("`).join('');", html.indexOf('datos.usuarios.map((u) => `')));
+  for (const parte of ['class="quien"', 'class="permisos"', 'class="controles"']) {
+    assert.ok(fila.includes(parte), `fila de usuario: ${parte}`);
+    assert.ok(html.slice(html.indexOf('id="alta"'), html.indexOf('id="aviso-alta"')).includes(parte), `alta: ${parte}`);
+  }
+  const controles = fila.slice(fila.indexOf('class="controles"'));
+  for (const parte of ['${selectorTienda(', '${selectorCaja(', 'data-campo="pin"', 'data-campo="telefono"', 'data-campo="activo"', 'data-accion="guardar"'])
+    assert.ok(controles.includes(parte), `${parte} va en los controles`);
+  assert.match(html.slice(html.indexOf('id="alta"')), /data-campo="telefono"/);
+  assert.match(html, /\.\.\.\(telefono \? \{ telefono \} : \{\}\)/, 'el alta solo manda el teléfono si se escribió');
+  for (const rol of ['Finanzas', 'Auxiliar', 'Revendedora', 'Inversionista']) assert.match(html, new RegExp(`: '${rol}'`));
+});
+
 test('schema + todas las migraciones en prueba-d1 deja el permiso completo y cerrado por omisión', (t) => {
   const { db } = tienda(); t.after(() => db.close());
   const columna = db.prepare('pragma table_info(usuarios)').all().find((c) => c.name === 'editar_inventario')!;
