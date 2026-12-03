@@ -77,10 +77,29 @@ export function horaLegible(valor) {
   return `${h % 12 || 12}:${minute} ${h < 12 ? 'a. m.' : 'p. m.'}`;
 }
 
-/** «jueves 30 oct, 2:00 p. m.» */
-export function fechaLegible(valor) {
-  const { weekday, day, month } = partes(valor, { weekday: 'long', day: 'numeric', month: 'short' });
-  return `${weekday} ${day} ${month.replace('.', '')}, ${horaLegible(valor)}`;
+/** «jueves 30 oct»; con `ahoraMs`, el año solo si no es el de hoy («jueves 30 oct 2025»). Acepta un instante o un día de la tienda 'AAAA-MM-DD'. */
+export function diaLegible(valor, ahoraMs = null) {
+  const cuando = /^\d{4}-\d{2}-\d{2}$/.test(valor) ? `${valor}T12:00:00-06:00` : valor;
+  const { weekday, day, month, year } = partes(cuando, { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
+  const otroAnio = ahoraMs !== null && year !== partes(ahoraMs, { year: 'numeric' }).year;
+  return `${weekday} ${day} ${month.replace('.', '')}${otroAnio ? ` ${year}` : ''}`;
+}
+
+/** «jueves 30 oct, 2:00 p. m.»; con `ahoraMs`, el año solo si no es el de hoy. */
+export const fechaLegible = (valor, ahoraMs = null) => `${diaLegible(valor, ahoraMs)}, ${horaLegible(valor)}`;
+
+/** «30 nov al 6 dic» (o «7 al 13 dic» si no cambia el mes), de dos días de la tienda 'AAAA-MM-DD'. */
+export function semanaLegible(desde, hasta) {
+  const de = (dia) => partes(`${dia}T12:00:00-06:00`, { day: 'numeric', month: 'short' });
+  const a = de(desde), b = de(hasta), corto = (p) => p.month.replace('.', '');
+  return `${a.day}${a.month === b.month ? '' : ` ${corto(a)}`} al ${b.day} ${corto(b)}`;
+}
+
+/** «diciembre 2026» a partir de 'AAAA-MM'. */
+export function nombreMes(mes) {
+  const { month, year } = Object.fromEntries(new Intl.DateTimeFormat('es-MX', { timeZone: 'UTC', month: 'long', year: 'numeric' })
+    .formatToParts(new Date(`${mes}-15T12:00:00Z`)).map((p) => [p.type, p.value]));
+  return `${month} ${year}`;
 }
 
 export const enlaceCliente = (telefono, texto) => `https://wa.me/52${telefono}?text=${encodeURIComponent(texto)}`;
@@ -98,6 +117,8 @@ export const textoBienvenidaSocio = (socio) => `Hola ${unaLinea(socio.nombre)}, 
 const HORA = 3_600_000;
 /** Chip de «Mis ventas»: { clase, texto }. Umbrales: más de 6 h ámbar, 6 h o menos rojo, menos de 1 h «menos de 1 h». */
 export function estadoMia(pedido, ahoraMs) {
+  // #1001: el ticket se canceló o se devolvieron todas sus piezas: ya no es una venta cobrada.
+  if (pedido.estado === 'vendido' && pedido.devuelto?.completa) return { clase: 'cerrada', texto: '✕ Devuelta' };
   if (pedido.estado === 'vendido') return { clase: 'ok', texto: '✓ Cobrada: la tienda ya cobró' };
   if (pedido.estado === 'vencido') return { clase: 'cerrada', texto: '✕ Se venció · la pieza volvió a la venta' };
   if (pedido.estado === 'cancelado') return { clase: 'cerrada', texto: '✕ Cancelada' };
@@ -125,6 +146,105 @@ export function agruparMias(pedidos) {
     pagadas: [...apartados.filter((p) => p.saldo > 0).sort(porVence), ...pedidos.filter((p) => p.estado === 'vendido').sort(porFolio)],
     anteriores: pedidos.filter((p) => p.estado !== 'apartado' && p.estado !== 'vendido').sort(porFolio),
   };
+}
+
+/* ---------- «Mis ventas» como tablero (#1001): grupos por urgencia, dónde va la pieza y la historia de cada venta ---------- */
+
+/**
+ * Los grupos de «Mis ventas», en el orden en que se ven. Los cinco primeros son los pendientes, del más urgente al menos.
+ * `clase` es la del chip (color); `icono` y `titulo` son la palabra: un estado nunca se distingue solo por color.
+ */
+export const GRUPOS_MIAS = [
+  { clave: 'urgente', clase: 'alerta', icono: '⚠', titulo: 'Se vencen pronto' },
+  { clave: 'rechazado', clase: 'alerta', icono: '⚠', titulo: 'La tienda no encontró el pago' },
+  { clave: 'esperando', clase: 'aviso', icono: '⏳', titulo: 'Esperando pago' },
+  { clave: 'revision', clase: 'aviso', icono: '🔎', titulo: 'Pago enviado: la tienda lo revisa' },
+  { clave: 'pagada', clase: 'ok', icono: '✓', titulo: 'Pagadas: falta recoger o enviar' },
+  { clave: 'cobrada', clase: 'ok', icono: '✓', titulo: 'Concretadas' },
+  { clave: 'anterior', clase: 'cerrada', icono: '✕', titulo: 'Anteriores' },
+];
+
+/** En qué grupo va una venta (clave de GRUPOS_MIAS). Sigue el mismo orden de preguntas que estadoMia: el chip y el grupo dicen lo mismo. */
+export function grupoMia(pedido, ahoraMs) {
+  if (pedido.estado === 'vendido') {
+    if (pedido.devuelto?.completa) return 'anterior';
+    // Un envío ya pagado sigue pendiente hasta que la tienda registra su guía.
+    return pedido.entrega === 'envio' && !pedido.guia ? 'pagada' : 'cobrada';
+  }
+  if (pedido.estado !== 'apartado') return 'anterior';
+  if (pedido.saldo > 0) return 'pagada';
+  if (pedido.pago_reportado?.estado === 'pendiente') return 'revision';
+  if (pedido.pago_reportado?.estado === 'rechazado') return 'rechazado';
+  return Date.parse(pedido.vence_en) - ahoraMs <= 6 * HORA ? 'urgente' : 'esperando';
+}
+
+/**
+ * «Mis ventas» en tres partes: `pendientes` (solo los grupos con ventas, del más urgente al menos; dentro, la que vence antes arriba),
+ * `concretadas` (la cobrada más reciente arriba) y `anteriores` (vencidas, canceladas y devueltas, por folio descendente).
+ */
+export function tableroMias(pedidos, ahoraMs) {
+  const porGrupo = new Map(GRUPOS_MIAS.map((g) => [g.clave, []]));
+  for (const p of pedidos) porGrupo.get(grupoMia(p, ahoraMs)).push(p);
+  const porVence = (a, b) => (a.estado === 'apartado' ? 0 : 1) - (b.estado === 'apartado' ? 0 : 1) || Date.parse(a.vence_en) - Date.parse(b.vence_en) || b.folio - a.folio;
+  const porFolio = (a, b) => b.folio - a.folio;
+  const porCobro = (a, b) => (Date.parse(b.cobrado_en) || 0) - (Date.parse(a.cobrado_en) || 0) || porFolio(a, b);
+  const pendientes = GRUPOS_MIAS.slice(0, 5).map((g) => ({ ...g, pedidos: porGrupo.get(g.clave).sort(porVence) })).filter((g) => g.pedidos.length);
+  return { pendientes, cuantosPendientes: pendientes.reduce((n, g) => n + g.pedidos.length, 0),
+    concretadas: porGrupo.get('cobrada').sort(porCobro), anteriores: porGrupo.get('anterior').sort(porFolio) };
+}
+
+/** Renglón corto de la tarjeta: cómo recibe la pieza el cliente y por dónde va. Vacío en una venta que ya no sigue (vencida, cancelada o devuelta). */
+export function dondeMia(pedido, ahoraMs = null) {
+  const vendida = pedido.estado === 'vendido';
+  if ((pedido.estado !== 'apartado' && !vendida) || pedido.devuelto?.completa) return '';
+  if (pedido.entrega === 'envio') {
+    if (pedido.guia) return `Enviada · guía ${pedido.guia}`;
+    return vendida && pedido.viernes_envio ? `Envío a su casa · sale el ${diaLegible(pedido.viernes_envio, ahoraMs)}` : 'Envío a su casa';
+  }
+  if (vendida) return pedido.recoge_en_nombre ? `Entregada en ${pedido.recoge_en_nombre}` : 'Entregada en la tienda';
+  if (!pedido.recoge_en_nombre) return 'Recoge en la tienda';
+  return `Recoge en ${pedido.recoge_en_nombre}${pedido.lista_para_entregar ? ' · ya está ahí' : ' · la pieza viene de otra tienda; avisan cuando llegue'}`;
+}
+
+const FORMAS = { efectivo: 'en efectivo', tarjeta: 'con tarjeta', transferencia: 'por transferencia' };
+
+/**
+ * «La venta completa»: lo que ha pasado con una venta, en orden. Cada paso es { icono, texto, cuando? } (`cuando` ya viene escrito).
+ * Solo usa lo que manda /api/vender/mios: nada de caja, corte ni quién del personal lo registró.
+ */
+export function historiaMia(pedido, ahoraMs) {
+  const fecha = (valor) => (Number.isFinite(Date.parse(valor)) ? fechaLegible(valor, ahoraMs) : '');
+  const pasos = [{ t: Date.parse(pedido.creado_en) || 0, icono: '🛍️', texto: 'La apartaste', cuando: fecha(pedido.creado_en) }];
+  const reporte = pedido.pago_reportado;
+  if (reporte) {
+    pasos.push({ t: Date.parse(reporte.reportado_en) || 0, icono: '📸', texto: 'Mandaste el comprobante', cuando: fecha(reporte.reportado_en) });
+    if (reporte.estado === 'pendiente') pasos.push({ t: Date.parse(reporte.reportado_en) || 0, icono: '🔎', texto: 'La tienda lo está revisando' });
+    if (reporte.estado === 'rechazado') pasos.push({ t: Date.parse(reporte.reportado_en) || 0, icono: '⚠', texto: `La tienda no encontró el pago${reporte.motivo ? `: ${reporte.motivo}` : ''}` });
+  }
+  for (const a of pedido.abonos ?? [])
+    pasos.push({ t: Date.parse(a.creado_en) || 0, icono: '💵', texto: `La tienda registró ${pesos(a.importe)} ${FORMAS[a.forma_pago] ?? ''}`.trim(), cuando: fecha(a.creado_en) });
+  pasos.sort((a, b) => a.t - b.t);   // estable: el aviso de la tienda queda junto a su comprobante
+  const sigue = (icono, texto, cuando = '') => pasos.push({ icono, texto, cuando });
+  if (pedido.estado === 'apartado') {
+    if (pedido.faltante > 0) sigue('💰', `Falta pagar ${pesos(pedido.faltante)}`, pedido.saldo > 0 ? '' : `Tiene hasta el ${fecha(pedido.vence_en)}`);
+    else sigue('✓', 'Ya está pagada');
+    if (pedido.entrega === 'envio') sigue('📦', 'Envío a su casa', 'Sale un viernes, cuando esté pagada');
+    else if (pedido.lista_para_entregar) sigue('📍', `Lista para recoger en ${pedido.recoge_en_nombre || 'la tienda'}`, pedido.saldo > 0 ? `Recoger antes del ${fecha(pedido.vence_en)}` : '');
+    else sigue('🚚', 'La pieza viene de otra tienda', `Avisan cuando llegue a ${pedido.recoge_en_nombre || 'la tienda'}`);
+  }
+  if (pedido.estado === 'vendido') {
+    sigue('✓', 'La tienda ya cobró', fecha(pedido.cobrado_en));
+    if (pedido.entrega === 'envio') {
+      if (pedido.guia) sigue('📦', `Enviada. Guía: ${pedido.guia}`);
+      else sigue('📦', pedido.viernes_envio ? `Sale el ${diaLegible(pedido.viernes_envio, ahoraMs)}` : 'Sale el viernes', 'Aquí verás su guía');
+    }
+    if (pedido.devuelto?.completa) sigue('✕', 'Se devolvió la venta', [fecha(pedido.devuelto.fecha), 'Ya no cuenta para tu ganancia'].filter(Boolean).join(' · '));
+    else if (pedido.devuelto) sigue('↩', `Devolvieron ${pedido.devuelto.piezas === 1 ? '1 pieza' : `${pedido.devuelto.piezas} piezas`}: ${pesos(pedido.devuelto.importe)}`, fecha(pedido.devuelto.fecha));
+    if (pedido.ganancia != null && !pedido.devuelto?.completa) sigue('💚', `Tu ganancia: ${pesos(pedido.ganancia)}`, 'Se paga el lunes siguiente al cobro');
+  }
+  if (pedido.estado === 'vencido') sigue('✕', 'Se venció. La pieza volvió a la venta', fecha(pedido.actualizado_en));
+  if (pedido.estado === 'cancelado') sigue('✕', 'Se canceló. La pieza volvió a la venta', fecha(pedido.actualizado_en));
+  return pasos.map(({ icono, texto, cuando }) => ({ icono, texto, cuando: cuando || '' }));
 }
 
 /**
@@ -162,11 +282,35 @@ export function textoEscalon(cobradoMes) {
     : `Ahora ganas ${e.pct} % de cada venta: el escalón más alto.`;
 }
 
+/** La barra de «Mi mes» (#1001): lo de escalonDe más `avance`, el porcentaje (0 a 100) recorrido dentro del escalón en que va. */
+export function avanceEscalon(acumulado) {
+  const e = escalonDe(acumulado), i = ESCALONES.findIndex((x) => x.pct === e.pct);
+  const desde = i > 0 ? ESCALONES[i - 1].hasta : 0, hasta = ESCALONES[i].hasta;
+  return { ...e, avance: Number.isFinite(hasta) ? Math.max(0, Math.min(100, Math.round(100 * (acumulado - desde) / (hasta - desde)))) : 100 };
+}
+
 // La hora de la tienda es UTC-6 fijo, como en el servidor (tablero-comun.ts).
 const MX = -6 * 3_600_000, DIA = 86_400_000;
 const mesTienda = (ms) => new Date(ms + MX).toISOString().slice(0, 7);
+const diaTienda = (ms) => new Date(ms + MX).toISOString().slice(0, 10);
 /** Las 00:00 del día 1 (hora de la tienda) del mes de `ms`, en ISO. */
 export const inicioMesTienda = (ms) => new Date(Date.parse(`${mesTienda(ms)}-01T00:00:00Z`) - MX).toISOString();
+/** El lunes 00:00 (hora de la tienda) de la semana de `ms`, en milisegundos. */
+const lunesTienda = (ms) => { const local = ms + MX; return local - (local % DIA) - ((new Date(local).getUTCDay() + 6) % 7) * DIA - MX; };
+
+/**
+ * La única cuenta de la ganancia: cada cobro, en orden, con el mes en que cuenta y lo que gana =
+ * comisionMes(acumulado del mes con él) − comisionMes(acumulado antes). gananciasDe y mesesDe solo suman estas filas.
+ */
+function conGanancia(cobros) {
+  const acumulado = new Map();
+  return cobros.map((c) => ({ ...c, t: Date.parse(c.cobrado_en) })).filter((c) => Number.isFinite(c.t)).sort((a, b) => a.t - b.t || a.folio - b.folio)
+    .map((c) => {
+      const mes = mesTienda(c.t), antes = acumulado.get(mes) ?? 0;
+      acumulado.set(mes, antes + c.subtotal);
+      return { ...c, mes, gana: comisionMes(antes + c.subtotal) - comisionMes(antes) };
+    });
+}
 
 /**
  * `cobros`: lo que la tienda ya le cobró, [{ folio, cobrado_en (ISO), subtotal (centavos, sin envío) }]. Deben venir todos los de cada mes que toque.
@@ -175,19 +319,37 @@ export const inicioMesTienda = (ms) => new Date(Date.parse(`${mesTienda(ms)}-01T
  * el lunes siguiente; si cruza de mes suma los dos tramos) y la ganancia de cada venta por folio.
  */
 export function gananciasDe(cobros, ahoraMs) {
-  const local = ahoraMs + MX;
-  const lunes = local - (local % DIA) - ((new Date(local).getUTCDay() + 6) % 7) * DIA - MX;
-  const acumulado = new Map(), porFolio = new Map();
-  let semana = 0;
-  const enOrden = cobros.map((c) => ({ ...c, t: Date.parse(c.cobrado_en) })).filter((c) => Number.isFinite(c.t)).sort((a, b) => a.t - b.t || a.folio - b.folio);
-  for (const c of enOrden) {
-    const mes = mesTienda(c.t), antes = acumulado.get(mes) ?? 0;
-    acumulado.set(mes, antes + c.subtotal);
-    const gana = comisionMes(antes + c.subtotal) - comisionMes(antes);
-    porFolio.set(c.folio, gana);
-    if (c.t >= lunes && c.t < lunes + 7 * DIA) semana += gana;
+  const lunes = lunesTienda(ahoraMs), actual = mesTienda(ahoraMs), porFolio = new Map();
+  let mes = 0, semana = 0;
+  for (const c of conGanancia(cobros)) {
+    porFolio.set(c.folio, c.gana);
+    if (c.mes === actual) mes += c.subtotal;
+    if (c.t >= lunes && c.t < lunes + 7 * DIA) semana += c.gana;
   }
-  return { mes: acumulado.get(mesTienda(ahoraMs)) ?? 0, semana, porFolio };
+  return { mes, semana, porFolio };
+}
+
+/**
+ * «Mi mes» (#1001), con los mismos cobros y la misma cuenta que gananciasDe. Devuelve:
+ * - `actual`: { mes 'AAAA-MM', cobrado, ganado, ventas, semanas }. Cada semana va de lunes a domingo (días de la tienda 'AAAA-MM-DD'),
+ *   toca el mes en curso y trae lo cobrado y lo ganado en la semana ENTERA, que es lo que se paga el lunes `pago` (si cruza de mes suma
+ *   los dos tramos, igual que `semana` en gananciasDe). Sin semanas futuras; `actual: true` en la de hoy.
+ * - `anteriores`: los meses pasados con algo cobrado, el más reciente primero: { mes, cobrado, ganado, ventas }.
+ */
+export function mesesDe(cobros, ahoraMs) {
+  const filas = conGanancia(cobros), hoy = mesTienda(ahoraMs), porMes = new Map();
+  for (const c of filas) {
+    const m = porMes.get(c.mes) ?? { mes: c.mes, cobrado: 0, ganado: 0, ventas: 0 };
+    porMes.set(c.mes, { mes: c.mes, cobrado: m.cobrado + c.subtotal, ganado: m.ganado + c.gana, ventas: m.ventas + (c.subtotal > 0 ? 1 : 0) });
+  }
+  const semanas = [];
+  for (let lunes = lunesTienda(Date.parse(inicioMesTienda(ahoraMs))); lunes <= ahoraMs; lunes += 7 * DIA) {
+    const suyas = filas.filter((c) => c.t >= lunes && c.t < lunes + 7 * DIA);
+    semanas.push({ desde: diaTienda(lunes), hasta: diaTienda(lunes + 6 * DIA), pago: diaTienda(lunes + 7 * DIA),
+      cobrado: suyas.reduce((s, c) => s + c.subtotal, 0), ganado: suyas.reduce((s, c) => s + c.gana, 0), actual: ahoraMs < lunes + 7 * DIA });
+  }
+  return { actual: { ...(porMes.get(hoy) ?? { mes: hoy, cobrado: 0, ganado: 0, ventas: 0 }), semanas },
+    anteriores: [...porMes.values()].filter((m) => m.mes < hoy && m.cobrado > 0).sort((a, b) => (a.mes < b.mes ? 1 : -1)) };
 }
 
 /** Parte el nombre en hasta `lineasMax` líneas que caben en `anchoMax`; recorta con «…». `ctx`: cualquier objeto con measureText. */

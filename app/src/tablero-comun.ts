@@ -5,6 +5,7 @@ import { GASTOS_DEL_MES } from './gastos.ts';
 import { hoyTienda } from './reportes.ts';
 import { sumarDias } from '../public/graficas.js';
 import { comisionMes } from '../public/vender.js';
+import { BASE_COMISION, LINEAS_COMISION } from './pedidos.ts';
 
 export const MIN_PERSONAS = 5;
 export const MIN_VENTAS_COMPARACION = 10;   // con menos tickets en la semana anterior no se muestra porcentaje
@@ -169,13 +170,14 @@ export async function gastosDelMes(env: Env, cal: Calendario) {
 /**
  * Comision de las revendedoras en el mes (#997): los escalones de vender.js son por persona, asi que se suma lo vendido sin envio
  * de cada una, se le aplica `comisionMes` y luego se suman. Nunca sobre el total de todas. Un solo numero, sin nombres.
+ * La base (piezas del ticket, sin envio y sin lo devuelto) es la misma de «Mis ventas»: BASE_COMISION en pedidos.ts (#1001).
  */
 export async function comisionDelMes(env: Env, cal: Calendario) {
   const { results } = await env.DB.prepare(
-    `select coalesce(sum(l.precio * (l.cantidad - l.cancelada_cantidad)), 0) as subtotal
+    `select ${BASE_COMISION} as subtotal
      from ventas v join pedidos p on p.id = v.pedido_id
        join usuarios u on u.correo = p.vendedora and (',' || u.roles || ',') like '%,revendedora,%'
-       left join venta_lineas l on l.venta_id = v.id and l.codigo != 'ENVIO'
+       ${LINEAS_COMISION}
      where v.cancelada = 0 and v.creado_en >= ? and v.creado_en < ? group by p.vendedora`,
   ).bind(apertura(cal.primero), apertura(cal.siguiente)).all<{ subtotal: number }>();
   return results.reduce((s, f) => s + comisionMes(f.subtotal), 0);

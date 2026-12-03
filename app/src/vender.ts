@@ -437,7 +437,7 @@ export async function rutaVender(request: Request, env: Env, url: URL, correo: s
     if (!revendedora) return json({ error: 'Solo las revendedoras apartan sin anticipo. En la tienda, aparta desde Pedidos.' }, 403);
     if (cancelar) return cancelarDeRevendedora(Number(cancelar[1]), env, ctx, correo);
     if (pago) return pago[2] === 'pago' ? reportarPagoDeRevendedora(Number(pago[1]), request, env, ctx, correo) : subirFotoDeRevendedora(Number(pago[1]), request, env, correo);
-    return metodo === 'GET' ? pedidosDeRevendedora(env, correo) : apartarRevendedora(request, env, ctx, correo);
+    return metodo === 'GET' ? pedidosDeRevendedora(env, correo, url.searchParams) : apartarRevendedora(request, env, ctx, correo);
   }
   return pathname === '/api/vender' || pathname === '/api/interesados' || detalle
     ? json({ error: 'Método no permitido.' }, 405) : null;
