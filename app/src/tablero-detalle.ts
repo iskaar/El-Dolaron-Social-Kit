@@ -7,7 +7,7 @@ import { diasEnVentaPorCategoria, inventarioEnPiso } from './reportes.ts';
 import { D_ALTA, D_PREMIO, MINIMO_COMPRA, MAXIMO_REFERIDOS } from './referidos.ts';
 import { DIAS_APARTADO, HORAS_REVENDEDORA } from './pedidos.ts';
 import { ANTICIPO } from '../public/venta.js';
-import { COMISION } from '../public/vender.js';
+import { ESCALONES } from '../public/vender.js';
 import {
   apertura, canalML, canalesDelMes, comisionDelMes, desdeComparacion, gastosDelMes, mercadoLibre, personasVisibles, quedaML, SQL_ML, resumenDeVentas,
   ventasPorDia, type Calendario, type FilaCanal,
@@ -319,7 +319,8 @@ async function revendedoras(env: Env, cal: Calendario) {
     total: rev!.total,
     ticket_promedio: rev!.tickets ? Math.round(rev!.total / rev!.tickets) : 0,
     comision,
-    comision_pct: Math.round(COMISION * 100),
+    // #997: los escalones del mes (por persona), de la unica definicion; `hasta` en centavos, null en el ultimo.
+    comision_escalones: ESCALONES.map(({ hasta, pct }) => ({ pct, hasta: Number.isFinite(hasta) ? hasta : null })),
     categorias: categorias.results,
     apartados_abiertos: { n: apartados?.n ?? 0, valor: apartados?.total ?? 0 },
   };

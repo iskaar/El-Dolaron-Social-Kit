@@ -229,7 +229,7 @@ function seccionCanales(d) {
       ${fila('Tienda (caja)', c.tienda, '', 'tienda')}
       ${rev
         ? `${fila('Pedidos por WhatsApp', c.whatsapp, '', 'whatsapp')}
-      ${fila('Revendedoras', rev, nota(`Comisión que ganaron: ${pesos(rev.comision)} (10 %, sin envío) · ${rev.personas} revendedoras`), 'revendedoras')}`
+      ${fila('Revendedoras', rev, nota(`Comisión que ganaron: ${pesos(rev.comision)} (por escalones del mes, sin envío) · ${rev.personas} revendedoras`), 'revendedoras')}`
         : fila('Pedidos por WhatsApp y revendedoras', c.whatsapp, nota('Las revendedoras se muestran aparte cuando sean 5 o más.'), 'whatsapp')}
       ${abre('mercadolibre', `<div class="fila"><span>Mercado Libre${VISTAS.has('mercadolibre') ? ' ›' : ''}</span><span>${montoML(c.mercado_libre)}</span></div>
         ${marcaML(c.mercado_libre)}
@@ -573,7 +573,7 @@ DETALLE.revendedoras = {
       tarjeta('Revendedoras activas', entero(d.personas), '<p class="frase chica">Con al menos un pedido cobrado.</p>'),
       tarjeta('Pedidos cobrados', entero(d.pedidos)),
       tarjeta('Ticket promedio', pesos(d.ticket_promedio)),
-      tarjeta('Comisión ganada', pesos(d.comision), `<p class="frase chica">${d.comision_pct} % del precio, sin envío.</p>`),
+      tarjeta('Comisión ganada', pesos(d.comision), '<p class="frase chica">Por escalones del mes, sin envío.</p>'),
       d.categorias.length ? `<article class="tarjeta" style="gap:14px"><p class="etiqueta">Qué venden</p>
         ${d.categorias.map((c) => filaBarra(escapar(categoria(c.categoria)), `${pct(c.total, maxCat)} %`, c.total, maxCat, 'var(--acento)')).join('')}</article>` : '',
       `<article class="tarjeta" style="gap:10px"><p class="etiqueta">Pedidos por cobrar</p>
@@ -581,7 +581,7 @@ DETALLE.revendedoras = {
         <p class="frase chica">Todavía no cuentan como venta: se suman cuando la clienta paga.</p></article>`,
       detalleDe([
         `<strong>Revendedoras activas:</strong> las que tuvieron al menos un pedido cobrado en el mes. Esta vista solo existe cuando son 5 o más.`,
-        `<strong>Comisión:</strong> ${d.comision_pct} % del precio de las piezas de cada pedido cobrado, sin el envío, redondeada por pedido.`,
+        `<strong>Comisión:</strong> por escalones sobre lo que cada revendedora vendió en el mes (precio de las piezas de sus pedidos cobrados, sin el envío): ${d.comision_escalones.map((e, i, todos) => (e.hasta === null ? `${e.pct} % arriba de ${pesos(todos[i - 1].hasta)}` : `${e.pct} % hasta ${pesos(e.hasta)}`)).join(', ')}. Cada porcentaje aplica solo a la parte que cae en su escalón. Se calcula por persona y luego se suma.`,
         '<strong>Qué venden:</strong> porcentaje del importe de las piezas de sus pedidos cobrados, por categoría.',
         'Aquí nunca aparece el nombre de una revendedora ni de sus clientas.',
       ]),

@@ -182,19 +182,23 @@
   .pantalla .comprobante mark { background: var(--amarillo); font-weight: 800; padding: 0 3px; }
   .pantalla .tocable { cursor: pointer; border-radius: 8px; padding: 4px 6px; margin: 2px -6px; }
 
-  /* Cuánto ganas: se toca un precio y se ve la ganancia */
+  /* Cuánto ganas (#997): la escalera del mes; se toca cuánto vendes y se ven la ganancia y su desglose */
+  .escalera { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; align-items: end; margin: 14px 0 0; text-align: center; overflow-wrap: normal; }
+  .escalera div { display: flex; flex-direction: column; justify-content: flex-end; min-height: 68px; padding: 6px 2px; border-radius: 8px 8px 0 0; background: #c9d4e6; color: var(--azul); font-size: 14px; font-weight: 700; line-height: 1.25; }
+  .escalera div:nth-child(2) { min-height: 98px; } .escalera div:nth-child(3) { min-height: 128px; } .escalera div:nth-child(4) { min-height: 158px; }
+  .escalera b { font-size: 22px; }
+  .escalera .ya { background: var(--verde); color: #fff; }
   .calc { margin-top: 12px; }
   .calc-t { margin: 0 0 6px; font-weight: 800; }
-  .calc-precios { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  .calc-precios .ctl { padding: 8px 2px; font-size: 18px; overflow-wrap: normal; }
+  .calc-precios { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+  .calc-precios .ctl { padding: 8px 2px; font-size: 17px; overflow-wrap: normal; }
   .ctl[aria-pressed="true"] { background: var(--azul); color: #fff; }
-  .calc-envio { display: flex; align-items: center; gap: 12px; min-height: 56px; font-weight: 700; }
-  .calc-envio input { width: 28px; height: 28px; flex: none; }
   .calc-res { padding: 12px; border: 3px solid var(--verde); border-radius: 12px; background: var(--fondo-ok); }
   .calc-res p { margin: 4px 0; }
-  .calc-barra { display: flex; height: 26px; border-radius: 8px; overflow: hidden; background: #c9d4e6; }
-  .calc-barra i { display: block; width: 10%; background: var(--verde); }
   .calc-gana { font-size: 30px; font-weight: 800; color: var(--verde); line-height: 1.1; }
+  .tarjeta-texto .calc-tramos, .tarjeta-texto .claves { padding-left: 0; }
+  .calc-tramos { margin: 8px 0; list-style: none; }
+  .calc-tramos li { margin: 4px 0; padding-left: 10px; border-left: 6px solid var(--verde); }
   .semana { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 14px 0 4px; text-align: center; font-weight: 800; }
   .semana span { padding: 8px 0; border-radius: 8px; background: #e9edf4; color: var(--gris); }
   .semana .pago { background: var(--verde); color: #fff; }
@@ -237,6 +241,7 @@
     .pantalla dialog { box-shadow: none; }
     .aqui { outline: none; } .aqui::after { content: none; }
     .tarjeta-texto, .inicio-dos > div, .claves li, .reglas-tienda li, .tabla-errores > div { border-color: #000; }
+    .escalera div { border: 1px solid #000; }
   }
 </style>
 </head>
@@ -345,32 +350,43 @@
   <section class="tarea" id="ganancia">
     <h2><b>11</b>Cuánto ganas y cuándo te pagan</h2>
     <div class="tarjeta-texto">
-      <p class="objetivo" style="margin:0">Tu ganancia: 10 % del precio de cada pieza que la tienda cobra (sin contar el envío). Te pagamos cada lunes por transferencia.</p>
+      <p class="objetivo" style="margin:0">Mientras más vendes en el mes, más ganas. Te pagamos cada lunes por transferencia.</p>
+      <div class="escalera" id="escalera" role="img" aria-label="Cuatro escalones según lo que vendes en el mes: 7 % hasta $50,000, 9 % hasta $150,000, 11 % hasta $300,000 y 13 % con más de $300,000">
+        <div><b>7 %</b><span>hasta $50,000</span></div>
+        <div><b>9 %</b><span>hasta $150,000</span></div>
+        <div><b>11 %</b><span>hasta $300,000</span></div>
+        <div><b>13 %</b><span>más de $300,000</span></div>
+      </div>
       <div class="calc" id="calc" hidden>
-        <p class="calc-t">Toca un precio y mira cuánto ganas</p>
+        <p class="calc-t">Toca cuánto vendes en el mes</p>
         <div class="calc-precios">
-          <button type="button" class="ctl" data-precio="10000" aria-pressed="false">$100</button>
-          <button type="button" class="ctl" data-precio="20000" aria-pressed="true">$200</button>
-          <button type="button" class="ctl" data-precio="50000" aria-pressed="false">$500</button>
-          <button type="button" class="ctl" data-precio="100000" aria-pressed="false">$1,000</button>
+          <button type="button" class="ctl" data-mes="1000000" aria-pressed="false">$10,000</button>
+          <button type="button" class="ctl" data-mes="5000000" aria-pressed="false">$50,000</button>
+          <button type="button" class="ctl" data-mes="10000000" aria-pressed="true">$100,000</button>
+          <button type="button" class="ctl" data-mes="20000000" aria-pressed="false">$200,000</button>
+          <button type="button" class="ctl" data-mes="30000000" aria-pressed="false">$300,000</button>
+          <button type="button" class="ctl" data-mes="50000000" aria-pressed="false">$500,000</button>
         </div>
-        <label class="calc-envio"><input type="checkbox" id="calc-envio"><span>Se la mandan a su casa (envío)</span></label>
         <div class="calc-res" role="status" aria-live="polite">
-          <p>Tu cliente paga a la tienda <b id="calc-paga"></b></p>
-          <div class="calc-barra" aria-hidden="true"><i></i></div>
           <p class="calc-gana">Tú ganas <span id="calc-gana"></span></p>
-          <p id="calc-nota" style="font-weight:700"></p>
+          <ul class="calc-tramos" id="calc-tramos"></ul>
+          <p id="calc-pieza" style="font-weight:700"></p>
         </div>
       </div>
       <ul class="solo-imprimir" style="padding-left:22px">
-        <li>Ejemplo: una pieza de $200 con envío de $99. Tu ganancia es $20 (el 10 % de $200). El envío no cuenta.</li>
+        <li>Ejemplo: vendes $100,000 en el mes. Ganas $8,000: 7 % de los primeros $50,000 ($3,500) más 9 % de los siguientes $50,000 ($4,500).</li>
         <li>Tu cliente nunca te paga a ti. Paga a la tienda.</li>
+      </ul>
+      <ul class="claves">
+        <li><span class="ic" aria-hidden="true">🪜</span>Cada porcentaje es solo para lo que vendes dentro de su escalón.</li>
+        <li><span class="ic" aria-hidden="true">📦</span>El envío no cuenta para tu ganancia.</li>
+        <li><span class="ic" aria-hidden="true">🗓️</span>Cada mes empiezas otra vez en el primer escalón.</li>
       </ul>
       <div class="semana" role="img" aria-label="Te pagamos cada lunes"><span class="pago">L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
       <p class="semana-nota">⬆ Cada lunes te pagamos.</p>
       <p style="margin:12px 0 0;font-weight:700">En «Mis ventas» la app te muestra dos números. No los confundas:</p>
       <div class="dos-lineas">
-        <div><strong data-etiqueta="Ventas que la tienda ya cobró">Ventas que la tienda ya cobró</strong>Lo que pagaron tus clientes. No es lo que ganas.</div>
+        <div><strong data-etiqueta="Ventas que la tienda ya cobró este mes">Ventas que la tienda ya cobró este mes</strong>Lo que pagaron tus clientes. No es lo que ganas.</div>
         <div class="tuyo"><strong data-etiqueta="Tu ganancia esta semana">Tu ganancia esta semana</strong>Esto es lo tuyo.</div>
       </div>
     </div>

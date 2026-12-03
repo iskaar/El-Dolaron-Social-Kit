@@ -9,7 +9,7 @@ import { olvidarVentasRecomendadas, olvidarLlamativas, limpiarFrase } from './ve
 import { permiso, puede, esDeCaja, type Rol } from './cuentas.ts';
 import * as venta from '../public/venta.js';
 import { textoWhatsApp, telefonoInteresado, codigoDeRespuesta, enlaceApartar, textoSeguimiento, compartirTarjetas, crearTarjeta, partirNombre,
-  fechaLegible, horaLegible, tituloLista, textoAvisoCliente, textoBienvenidaSocio, enlaceCliente, estadoMia, agruparMias, cobradoMias } from '../public/vender.js';
+  fechaLegible, horaLegible, tituloLista, textoAvisoCliente, textoBienvenidaSocio, enlaceCliente, estadoMia, agruparMias } from '../public/vender.js';
 
 function pieza(db: DatabaseSync, cambios: Record<string, unknown> = {}) {
   const id = crypto.randomUUID();
@@ -560,7 +560,7 @@ test('chip de Mis ventas: umbrales de 6 h y 1 h, vencido por reloj, pago registr
   assert.deepEqual(estadoMia({ estado: 'cancelado' }, ahora), { clase: 'cerrada', texto: '✕ Cancelada' });
 });
 
-test('Mis ventas: grupos por urgencia, cerradas por folio descendente y total cobrado solo de lo vendido', () => {
+test('Mis ventas: grupos por urgencia y cerradas por folio descendente', () => {
   const ahora = Date.parse('2026-10-29T12:00:00.000Z');
   const en = (h: number) => new Date(ahora + h * 3_600_000).toISOString();
   const pedidos = [
@@ -577,8 +577,7 @@ test('Mis ventas: grupos por urgencia, cerradas por folio descendente y total co
   assert.deepEqual(g.pagadas.map((p) => p.folio), [7, 6, 3]);
   assert.deepEqual(g.anteriores.map((p) => p.folio), [8, 4]);
   assert.equal(pedidos[0].folio, 5);   // no reordena la lista original
-  assert.equal(cobradoMias(pedidos), 55050);
-  assert.equal(cobradoMias([]), 0);
+  // #997: lo cobrado ya no se suma de esta lista (60 días, 100 pedidos); llega del servidor por mes: ver revendedoras.test.ts y manual.test.ts.
 });
 
 test('regresión U6: ninguna recarga escribe en la franja #resultado, que solo cambia por una acción de la usuaria', () => {
