@@ -11,7 +11,7 @@ import { TIENDAS, TIENDA_CENTRAL, esTienda, leerUsuario, type Usuario } from './
 import { folioEnCaminoSql, sentenciasMover, unidadesEn } from './existencias.ts';
 import { avisarDueno } from './avisos.ts';
 import { conciliarSeguro } from './mercadolibre.ts';
-import { LIBRE_SQL } from './venta-en-mano.ts';
+import { libreSql } from './venta-en-mano.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -196,7 +196,7 @@ async function sinExistencia(env: Env, b: Bulto, tipo: 'sobro' | 'falto', pieza:
   const nombre = pieza.nombre || pieza.codigo;
   if (tipo === 'falto') return json({ error: `${nombre} ya no tiene existencia en ${nombreTienda(de)}: se vendió o ya se corrigió.` }, 409);
   // La misma regla de «La tengo en la mano»; aquí no hay folio de venta, así que su primer bind (un id de ajuste) nunca coincide.
-  const estado = await env.DB.prepare(`select ${folioEnCaminoSql('?1')} as folio, case when ${LIBRE_SQL.replaceAll('?', '?1')} then 1 else 0 end as libre`)
+  const estado = await env.DB.prepare(`select ${folioEnCaminoSql('?1')} as folio, case when ${libreSql(pieza.codigo).replaceAll('?', '?1')} then 1 else 0 end as libre`)
     .bind(pieza.id).first<{ folio: string | null; libre: number }>();
   if (estado?.folio) return json({ error: `${nombre} va en el bulto ${estado.folio}: recíbelo o corrígelo ahí; no es un sobrante de este.` }, 409);
   if (!estado?.libre) return json({ error: `${nombre} está en un apartado, en una venta de Mercado Libre por atender o en una cancelación pendiente: resuélvelo primero.` }, 409);
