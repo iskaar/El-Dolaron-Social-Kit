@@ -97,7 +97,7 @@ test('los chips de «Mis ventas» salen de estadoMia() con las ventas de ejemplo
 
 test('las reglas confirmadas por Isaac están en el manual y el tamaño cabe en el presupuesto', () => {
   for (const frase of ['10 % del precio de cada pieza que la tienda cobra (sin contar el envío)', 'cada lunes por transferencia',
-    'Jardín Hidalgo 129, Soledad', 'de 11 a. m. a 8 p. m.', '48 horas', '$99', '$1,000', 'los viernes', 'Máximo 10 piezas apartadas sin pago a la vez',
+    'Jardín Hidalgo 129, Soledad', 'de 11 a. m. a 8 p. m.', 'sábado y domingo de 12 a 7 p. m.', 'Avenida Salk 1010', 'de 10 a. m. a 8 p. m.', 'Prolongación Coronel Romero 515A', 'de 9 a. m. a 7 p. m.', '48 horas', '$99', '$1,000', 'los viernes', 'Máximo 10 piezas apartadas sin pago a la vez',
     'PRÁCTICA: no se manda nada de verdad', 'En «Mis ventas» la app te muestra']) {
     assert.ok(manual.includes(frase), frase);
   }
