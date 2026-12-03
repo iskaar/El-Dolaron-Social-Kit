@@ -127,23 +127,67 @@ export function agruparMias(pedidos) {
   };
 }
 
-/** Lo vendido que la tienda ya cobró (centavos). No es comisión. */
-export const cobradoMias = (pedidos) => pedidos.filter((p) => p.estado === 'vendido').reduce((suma, p) => suma + p.subtotal, 0);
+/**
+ * Ganancia de la revendedora (#997, Isaac 3/12/2026): escalones sobre lo que la tienda le cobró en el mes calendario, sin envío.
+ * Cada porcentaje aplica solo a la parte que cae en su tramo. `hasta` en centavos. Única definición: /vender, el manual y el tablero.
+ */
+export const ESCALONES = [{ hasta: 5_000_000, pct: 7 }, { hasta: 15_000_000, pct: 9 }, { hasta: 30_000_000, pct: 11 }, { hasta: Infinity, pct: 13 }];
 
-/** Ganancia de la revendedora: 10 % del precio de la pieza, sin envío (Isaac, 29/10/2026, #599). */
-export const COMISION = 0.10;
-/** Centavos; `subtotal` ya excluye el envío. Solo lo que la tienda cobró. */
-export const gananciaDe = (pedido) => pedido.estado === 'vendido' ? Math.round(pedido.subtotal * COMISION) : 0;
+/** Los tramos que alcanza un acumulado mensual (centavos): [{ pct, base }], `base` = lo vendido dentro de ese escalón. */
+export function tramosMes(acumulado) {
+  const tramos = [];
+  let desde = 0;
+  for (const { hasta, pct } of ESCALONES) {
+    if (!(acumulado > desde)) break;
+    tramos.push({ pct, base: Math.min(acumulado, hasta) - desde });
+    desde = hasta;
+  }
+  return tramos;
+}
 
-/** Ganancia de lo cobrado en la semana de la tienda (lunes 00:00 a domingo 23:59, UTC-6 fijo). Se paga el lunes siguiente. */
-export function gananciaSemana(pedidos, ahoraMs) {
-  const MX = -6 * 3_600_000, DIA = 86_400_000;
+/** Ganancia (centavos) de un acumulado mensual. Se redondea una sola vez: la ganancia de cada venta es la diferencia entre dos acumulados y todas suman el total. */
+export const comisionMes = (acumulado) => Math.round(tramosMes(acumulado).reduce((suma, t) => suma + t.base * t.pct, 0) / 100);
+
+/** En qué escalón va: `pct` es lo que gana la siguiente venta; `falta` (centavos) para el escalón `siguiente` (null en el más alto). */
+export function escalonDe(acumulado) {
+  const i = ESCALONES.findIndex((e) => acumulado < e.hasta);
+  const siguiente = ESCALONES[i + 1];
+  return { pct: ESCALONES[i].pct, siguiente: siguiente?.pct ?? null, falta: siguiente ? ESCALONES[i].hasta - acumulado : 0 };
+}
+
+/** Renglón de «Mis ventas»: en qué escalón va y cuánto le falta para el siguiente. */
+export function textoEscalon(cobradoMes) {
+  const e = escalonDe(cobradoMes);
+  return e.siguiente ? `Ahora ganas ${e.pct} % de cada venta. Te faltan ${pesos(e.falta)} para ganar ${e.siguiente} %.`
+    : `Ahora ganas ${e.pct} % de cada venta: el escalón más alto.`;
+}
+
+// La hora de la tienda es UTC-6 fijo, como en el servidor (tablero-comun.ts).
+const MX = -6 * 3_600_000, DIA = 86_400_000;
+const mesTienda = (ms) => new Date(ms + MX).toISOString().slice(0, 7);
+/** Las 00:00 del día 1 (hora de la tienda) del mes de `ms`, en ISO. */
+export const inicioMesTienda = (ms) => new Date(Date.parse(`${mesTienda(ms)}-01T00:00:00Z`) - MX).toISOString();
+
+/**
+ * `cobros`: lo que la tienda ya le cobró, [{ folio, cobrado_en (ISO), subtotal (centavos, sin envío) }]. Deben venir todos los de cada mes que toque.
+ * Cada venta cuenta en el mes de su cobro y gana comisionMes(acumulado con ella) − comisionMes(acumulado antes).
+ * Devuelve { mes, semana, porFolio }: lo cobrado en el mes en curso, la ganancia de la semana (lunes 00:00 a domingo 23:59; se paga
+ * el lunes siguiente; si cruza de mes suma los dos tramos) y la ganancia de cada venta por folio.
+ */
+export function gananciasDe(cobros, ahoraMs) {
   const local = ahoraMs + MX;
   const lunes = local - (local % DIA) - ((new Date(local).getUTCDay() + 6) % 7) * DIA - MX;
-  return pedidos.reduce((suma, p) => {
-    const t = p.liquidado_en ? Date.parse(p.liquidado_en) : NaN;
-    return t >= lunes && t < lunes + 7 * DIA ? suma + gananciaDe(p) : suma;
-  }, 0);
+  const acumulado = new Map(), porFolio = new Map();
+  let semana = 0;
+  const enOrden = cobros.map((c) => ({ ...c, t: Date.parse(c.cobrado_en) })).filter((c) => Number.isFinite(c.t)).sort((a, b) => a.t - b.t || a.folio - b.folio);
+  for (const c of enOrden) {
+    const mes = mesTienda(c.t), antes = acumulado.get(mes) ?? 0;
+    acumulado.set(mes, antes + c.subtotal);
+    const gana = comisionMes(antes + c.subtotal) - comisionMes(antes);
+    porFolio.set(c.folio, gana);
+    if (c.t >= lunes && c.t < lunes + 7 * DIA) semana += gana;
+  }
+  return { mes: acumulado.get(mesTienda(ahoraMs)) ?? 0, semana, porFolio };
 }
 
 /** Parte el nombre en hasta `lineasMax` líneas que caben en `anchoMax`; recorta con «…». `ctx`: cualquier objeto con measureText. */

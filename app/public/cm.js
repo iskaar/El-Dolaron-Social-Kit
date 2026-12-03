@@ -597,7 +597,7 @@ function pintarTodo() {
       <a class="btn-enlace" href="/plano">Plano y letreros →</a>
       <a class="btn-enlace" href="/bandas">Familias de bandas →</a>
     </div>
-    <p class="desc" style="margin:12px 0 0">Reglas fijas en código y bases legales (no editables en caliente): tasas de Dolarones (10 D / 5 D por $100), referidos (50 D / 25 D, topes 10/50), promo meta ($3,000 → 300 D), envío ($99 / gratis $1,000), comisión revendedoras (10 %) y secreto/hosts.</p>
+    <p class="desc" style="margin:12px 0 0">Reglas fijas en código y bases legales (no editables en caliente): tasas de Dolarones (10 D / 5 D por $100), referidos (50 D / 25 D, topes 10/50), promo meta ($3,000 → 300 D), envío ($99 / gratis $1,000), comisión revendedoras (escalones del mes: 7, 9, 11 y 13 %) y secreto/hosts.</p>
   `;
 
   // 11. Historial

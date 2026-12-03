@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { permiso, puede, esDeCaja, type Rol } from './cuentas.ts';
-import { estadoMia, agruparMias, cobradoMias, gananciaDe, gananciaSemana } from '../public/vender.js';
+import { pesos, estadoMia, agruparMias, ESCALONES, tramosMes, comisionMes, escalonDe, textoEscalon, gananciasDe, inicioMesTienda } from '../public/vender.js';
 
 const leer = (ruta: string) => readFileSync(ruta, 'utf8').replace(/\r\n/g, '\n');
 const html = leer('public/manual.html');
@@ -87,17 +87,21 @@ test('los chips de «Mis ventas» salen de estadoMia() con las ventas de ejemplo
   ]);
   const grupos = agruparMias(pedidos);
   assert.deepEqual([grupos.esperando.length, grupos.pagadas.length, grupos.anteriores.length], [2, 1, 1]);
-  assert.equal(cobradoMias(pedidos), 10000);
-  // El manual los pinta con las funciones de la app y no los copia a mano.
+  // El manual los pinta con las funciones de la app y no los copia a mano. La ganancia y el escalón también (#997).
   assert.match(manual, /V\.estadoMia\(/);
   assert.match(manual, /V\.agruparMias\(/);
-  assert.match(manual, /V\.cobradoMias\(/);
+  assert.match(manual, /V\.gananciasDe\(/);
+  assert.match(manual, /V\.textoEscalon\(gana\.mes\)/);
+  assert.match(manual, /V\.pesos\(gana\.mes\)/);
+  assert.match(manual, /V\.pesos\(gana\.semana\)/);
+  assert.match(manual, /gana\.porFolio\.get\(p\.folio\)/);
   for (const chip of ['⏳', '⚠ Se vence', '✓ Cobrada', '✕ Cancelada', '✕ Se venció']) assert.ok(!manual.includes(chip), `el chip «${chip}» no se escribe a mano`);
 });
 
 test('las reglas confirmadas por Isaac están en el manual y el tamaño cabe en el presupuesto', () => {
-  for (const frase of ['10 % del precio de cada pieza que la tienda cobra (sin contar el envío)', 'cada lunes por transferencia',
-    'Jardín Hidalgo 129, Soledad', 'de 11 a. m. a 8 p. m.', '48 horas', '$99', '$1,000', 'los viernes', 'Máximo 10 piezas apartadas sin pago a la vez',
+  for (const frase of ['Mientras más vendes en el mes, más ganas', 'cada lunes por transferencia', 'Cada porcentaje es solo para lo que vendes dentro de su escalón',
+    'El envío no cuenta para tu ganancia', 'Cada mes empiezas otra vez en el primer escalón',
+    'Jardín Hidalgo 129, Soledad', 'de 11 a. m. a 8 p. m.', 'sábado y domingo de 12 a 7 p. m.', 'Avenida Salk 1010', 'de 10 a. m. a 8 p. m.', 'Prolongación Coronel Romero 515A', 'de 9 a. m. a 7 p. m.', '48 horas', '$99', '$1,000', 'los viernes', 'Máximo 10 piezas apartadas sin pago a la vez',
     'PRÁCTICA: no se manda nada de verdad', 'En «Mis ventas» la app te muestra']) {
     assert.ok(manual.includes(frase), frase);
   }
@@ -107,36 +111,139 @@ test('las reglas confirmadas por Isaac están en el manual y el tamaño cabe en 
   assert.match(manual, /font: 18px\/1\.5/);
   assert.match(manual, /min-height: 56px/);
   assert.match(manual, /@media print/);
+  // #997: la comisión ya no es un porcentaje parejo.
+  assert.ok(!/10 %/.test(manual), 'el manual todavía habla de 10 %');
 });
 
-test('gananciaDe: 10 % del precio de lo vendido, sin envío y redondeado a centavos', () => {
-  assert.equal(gananciaDe({ estado: 'vendido', subtotal: 25000, envio: 9900 }), 2500);
-  assert.equal(gananciaDe({ estado: 'vendido', subtotal: 12345, envio: 0 }), 1235);
-  assert.equal(gananciaDe({ estado: 'apartado', subtotal: 25000, envio: 0 }), 0);
-  assert.equal(gananciaDe({ estado: 'cancelado', subtotal: 25000, envio: 0 }), 0);
+test('#997 la escalera del manual dice los mismos escalones que vender.js y la calculadora usa sus funciones', () => {
+  assert.deepEqual(ESCALONES.map((e) => [e.hasta, e.pct]), [[5_000_000, 7], [15_000_000, 9], [30_000_000, 11], [Infinity, 13]]);
+  // Lo que se ve sin JavaScript (y al imprimir) sale de la única definición: un peldaño por escalón, en orden.
+  const escalera = html.split('id="escalera"')[1].split('</div>\n      <div class="calc"')[0];
+  const gradas = ESCALONES.map((e, i) => `<div><b>${e.pct} %</b><span>${Number.isFinite(e.hasta) ? `hasta ${pesos(e.hasta)}` : `más de ${pesos(ESCALONES[i - 1].hasta)}`}</span></div>`);
+  assert.deepEqual([...escalera.matchAll(/<div><b>.*?<\/div>/g)].map((m) => m[0]), gradas);
+  assert.match(escalera, /aria-label="Cuatro escalones según lo que vendes en el mes: 7 % hasta \$50,000, 9 % hasta \$150,000, 11 % hasta \$300,000 y 13 % con más de \$300,000"/);
+  // La calculadora no repite porcentajes: los toma de la app.
+  for (const uso of ['V.tramosMes(mes)', 'V.comisionMes(mes)', 'V.comisionMes(mes + 20000) - V.comisionMes(mes)']) assert.ok(script.includes(uso), uso);
+  // Cada botón de la calculadora es un monto del mes; el ejemplo impreso cuadra con la función.
+  const montos = [...html.matchAll(/data-mes="(\d+)"[^>]*>([^<]+)</g)].map((m) => [Number(m[1]), m[2]]);
+  assert.equal(montos.length, 6);
+  for (const [centavos, texto] of montos) assert.equal(pesos(centavos as number), texto);
+  assert.ok(html.includes('vendes $100,000 en el mes. Ganas $8,000: 7 % de los primeros $50,000 ($3,500) más 9 % de los siguientes $50,000 ($4,500)'));
+  assert.equal(comisionMes(10_000_000), 800_000);
 });
 
-test('gananciaSemana: lunes 00:00 a domingo 23:59 de la tienda (UTC-6), solo lo que tiene liquidado_en', () => {
+test('#997 comisionMes: los seis ejemplos de Isaac salen exactos y cada porcentaje aplica solo a su tramo', () => {
+  for (const [vendido, comision] of [[50_000, 3_500], [100_000, 8_000], [200_000, 18_000], [300_000, 29_000], [500_000, 55_000], [1_000_000, 120_000]])
+    assert.equal(comisionMes(vendido * 100), comision * 100, `$${vendido}`);
+  assert.equal(comisionMes(0), 0);
+  assert.equal(comisionMes(-500), 0);
+  assert.deepEqual(tramosMes(0), []);
+  assert.deepEqual(tramosMes(20_000_000), [{ pct: 7, base: 5_000_000 }, { pct: 9, base: 10_000_000 }, { pct: 11, base: 5_000_000 }]);
+  assert.deepEqual(tramosMes(5_000_000), [{ pct: 7, base: 5_000_000 }]);   // $50,000 exactos: todo al 7 %
+  // Justo al cruzar: el primer centavo arriba de $50,000 ya gana 9 %.
+  assert.equal(comisionMes(5_000_100) - comisionMes(5_000_000), 9);
+  assert.equal(comisionMes(15_000_100) - comisionMes(15_000_000), 11);
+  assert.equal(comisionMes(30_000_100) - comisionMes(30_000_000), 13);
+  // Centavos enteros, un solo redondeo (medio centavo hacia arriba).
+  assert.equal(comisionMes(12_345), 864);    // 864.15
+  assert.equal(comisionMes(50), 4);          // 3.5
+  assert.equal(comisionMes(5_000_050), 350_005);   // 350,000 + 4.5
+  for (const acumulado of [1, 99, 12_345, 4_999_999, 5_000_001, 29_999_999, 123_456_789]) assert.ok(Number.isInteger(comisionMes(acumulado)), String(acumulado));
+});
+
+test('#997 escalonDe y el renglón de «Mis ventas»: en cuál va y cuánto falta para el siguiente', () => {
+  assert.deepEqual(escalonDe(0), { pct: 7, siguiente: 9, falta: 5_000_000 });
+  assert.deepEqual(escalonDe(4_999_999), { pct: 7, siguiente: 9, falta: 1 });
+  assert.deepEqual(escalonDe(5_000_000), { pct: 9, siguiente: 11, falta: 10_000_000 });   // la siguiente venta ya gana 9 %
+  assert.deepEqual(escalonDe(20_000_000), { pct: 11, siguiente: 13, falta: 10_000_000 });
+  assert.deepEqual(escalonDe(30_000_000), { pct: 13, siguiente: null, falta: 0 });
+  assert.deepEqual(escalonDe(99_000_000), { pct: 13, siguiente: null, falta: 0 });
+  assert.equal(textoEscalon(1_240_000), 'Ahora ganas 7 % de cada venta. Te faltan $37,600 para ganar 9 %.');
+  assert.equal(textoEscalon(8_800_050), 'Ahora ganas 9 % de cada venta. Te faltan $61,999.50 para ganar 11 %.');
+  assert.equal(textoEscalon(30_000_000), 'Ahora ganas 13 % de cada venta: el escalón más alto.');
+});
+
+const cobro = (folio: number, cobrado_en: string | null, pesosVendidos: number) => ({ folio, cobrado_en: cobrado_en as string, subtotal: Math.round(pesosVendidos * 100) });
+
+test('#997 gananciasDe: la semana va de lunes 00:00 a domingo 23:59 de la tienda (UTC-6) y solo cuenta lo que tiene fecha de cobro', () => {
   // Miércoles 28/10/2026 12:00 en la tienda; su semana va del lunes 26/10 06:00Z al lunes 02/11 06:00Z.
   const ahora = Date.parse('2026-10-28T18:00:00Z');
-  const v = (liquidado_en: string | null) => ({ estado: 'vendido', subtotal: 10000, liquidado_en });
-  const pedidos = [
-    v('2026-10-26T05:59:59Z'), // domingo 23:59:59 de la semana anterior: fuera
-    v('2026-10-26T06:00:00Z'), // lunes 00:00: dentro
-    v('2026-11-02T05:59:59Z'), // domingo 23:59:59: dentro
-    v('2026-11-02T06:00:00Z'), // lunes siguiente: fuera
-    v(null),                   // sin liquidar: no cuenta
-    { estado: 'apartado', subtotal: 10000, liquidado_en: '2026-10-28T00:00:00Z' },
+  const cobros = [
+    cobro(1, '2026-10-26T05:59:59Z', 100), // domingo 23:59:59 de la semana anterior: fuera
+    cobro(2, '2026-10-26T06:00:00Z', 100), // lunes 00:00: dentro
+    cobro(3, '2026-11-02T05:59:59Z', 100), // domingo 23:59:59: dentro
+    cobro(4, '2026-11-02T06:00:00Z', 100), // lunes siguiente: fuera
+    cobro(5, null, 100),                   // sin fecha de cobro: no cuenta
   ];
-  assert.equal(gananciaSemana(pedidos, ahora), 2000);
+  assert.equal(gananciasDe(cobros, ahora).semana, 1400);
+  assert.equal(gananciasDe(cobros, ahora).mes, 20000);   // octubre: folios 1 y 2
+  assert.equal(gananciasDe(cobros, ahora).porFolio.has(5), false);
   // El domingo 23:59 de la tienda todavía es la misma semana; el lunes 00:00 ya empieza otra.
-  assert.equal(gananciaSemana(pedidos, Date.parse('2026-11-02T05:59:59Z')), 2000);
-  assert.equal(gananciaSemana(pedidos, Date.parse('2026-11-02T06:00:00Z')), 1000); // solo el liquidado el lunes 00:00
-  assert.equal(gananciaSemana([], ahora), 0);
+  assert.equal(gananciasDe(cobros, Date.parse('2026-11-02T05:59:59Z')).semana, 1400);
+  assert.equal(gananciasDe(cobros, Date.parse('2026-11-02T06:00:00Z')).semana, 700); // solo el cobrado el lunes 00:00
+  assert.deepEqual(gananciasDe([], ahora), { mes: 0, semana: 0, porFolio: new Map() });
 });
 
-test('Mis ventas muestra la ganancia con los ayudantes de vender.js', () => {
-  const html = readFileSync(new URL('../public/vender.html', import.meta.url), 'utf8');
-  assert.match(html, /Tu ganancia esta semana: \$\{pesos\(gananciaSemana\(pedidos, ahora\)\)\} · te pagamos el lunes/);
-  assert.match(html, /Tu ganancia: \$\{pesos\(gananciaDe\(p\)\)\}/);
+test('#997 gananciasDe: una semana que cruza de escalón paga la diferencia del acumulado del mes', () => {
+  // Miércoles 14/10/2026 en la tienda; la semana empieza el lunes 12/10 06:00Z. Antes de la semana ya llevaba $49,000.
+  const ahora = Date.parse('2026-10-14T18:00:00Z');
+  const cobros = [
+    cobro(12, '2026-10-15T17:00:00Z', 1_000),   // jueves, ya en 9 %: $90 (va desordenado a propósito)
+    cobro(10, '2026-10-05T17:00:00Z', 49_000),  // semana anterior: $3,430
+    cobro(11, '2026-10-13T17:00:00Z', 2_000),   // martes: cruza los $50,000. $1,000 al 7 % + $1,000 al 9 % = $160
+  ];
+  const g = gananciasDe(cobros, ahora);
+  assert.equal(g.mes, 5_200_000);
+  assert.deepEqual([...g.porFolio].sort((a, b) => a[0] - b[0]), [[10, 343_000], [11, 16_000], [12, 9_000]]);
+  assert.equal(g.semana, 25_000);
+  // Lo mismo que la orden de Isaac: comisión(acumulado al cierre de la semana) − comisión(acumulado al inicio).
+  assert.equal(g.semana, comisionMes(5_200_000) - comisionMes(4_900_000));
+  // Con 10 % parejo esa semana pagaba $300.
+  assert.notEqual(g.semana, 30_000);
+});
+
+test('#997 gananciasDe: una semana que cruza de mes cuenta cada venta en el mes de su cobro y suma los dos tramos', () => {
+  // Jueves 3/12/2026 en la tienda; su semana va del lunes 30/11 06:00Z al lunes 7/12 06:00Z.
+  const ahora = Date.parse('2026-12-03T18:00:00Z');
+  const cobros = [
+    cobro(20, '2026-11-10T18:00:00Z', 149_000),  // noviembre, antes de la semana
+    cobro(21, '2026-11-30T20:00:00Z', 2_000),    // lunes 30/11: cruza los $150,000 de noviembre. $1,000 al 9 % + $1,000 al 11 % = $200
+    cobro(22, '2026-12-01T05:30:00Z', 1_000),    // 30/11 23:30 en la tienda (ya es 1/12 en UTC): sigue siendo noviembre, 11 % = $110
+    cobro(23, '2026-12-01T18:00:00Z', 1_000),    // 1/12: diciembre empieza otra vez en 7 % = $70
+  ];
+  const g = gananciasDe(cobros, ahora);
+  assert.equal(g.mes, 100_000);   // diciembre: solo el folio 23
+  assert.deepEqual([...g.porFolio].sort((a, b) => a[0] - b[0]).map(([, gana]) => gana), [comisionMes(14_900_000), 20_000, 11_000, 7_000]);
+  assert.equal(g.semana, 38_000);
+  assert.equal(g.semana, (comisionMes(15_200_000) - comisionMes(14_900_000)) + comisionMes(100_000));
+  // El mes de la tienda empieza a las 06:00Z del día 1.
+  assert.equal(inicioMesTienda(ahora), '2026-12-01T06:00:00.000Z');
+  assert.equal(inicioMesTienda(Date.parse('2026-12-01T05:59:59Z')), '2026-11-01T06:00:00.000Z');
+});
+
+test('#997 la suma de las ganancias de cada venta del mes es exactamente la comisión del total, con centavos sueltos y cruzando los cuatro escalones', () => {
+  let semilla = 997, total = 0;
+  const azar = () => (semilla = (semilla * 48271) % 2147483647) / 2147483647;
+  const cobros = [];
+  for (let n = 0; n < 400; n++) {
+    const subtotal = 1 + Math.floor(azar() * 250_000);   // de 1 centavo a $2,500, con centavos
+    total += subtotal;
+    cobros.push({ folio: n + 1, cobrado_en: new Date(Date.parse('2026-10-01T06:00:00Z') + n * 6_000_000).toISOString(), subtotal });
+  }
+  assert.ok(total > 30_000_000, 'la muestra debe pasar de $300,000');
+  const g = gananciasDe(cobros, Date.parse('2026-10-31T18:00:00Z'));
+  assert.equal(g.mes, total);
+  assert.equal([...g.porFolio.values()].reduce((suma, gana) => suma + gana, 0), comisionMes(total));
+  assert.ok([...g.porFolio.values()].every((gana) => Number.isInteger(gana) && gana >= 0));
+});
+
+test('#997 «Mis ventas» muestra lo cobrado en el mes, el escalón, el pago del lunes y la ganancia de cada venta, sin 10 % fijo', () => {
+  const vender = leer('public/vender.html');
+  assert.match(vender, /Ventas que la tienda ya cobró este mes: \$\{pesos\(ganancia\.mes\)\}/);
+  assert.match(vender, /textoEn\(resumen, 'p', textoEscalon\(ganancia\.mes\)\)/);
+  assert.match(vender, /Tu ganancia esta semana: \$\{pesos\(ganancia\.semana\)\} · te pagamos el lunes/);
+  assert.match(vender, /p\.estado === 'vendido' && p\.ganancia != null\) textoEn\(fila, 'p', `Tu ganancia: \$\{pesos\(p\.ganancia\)\}`/);
+  // Ni la pantalla ni el módulo conservan la comisión pareja.
+  assert.ok(!/COMISION|gananciaDe|gananciaSemana|0\.10?\b|10 %/.test(leer('public/vender.js')));
+  assert.ok(!/gananciaDe|gananciaSemana|cobradoMias/.test(vender));
 });
