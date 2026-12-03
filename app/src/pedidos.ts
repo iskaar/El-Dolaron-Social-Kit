@@ -929,7 +929,7 @@ const quienDe = (nombre: unknown, correo: unknown) => String(nombre || String(co
 async function pagosDe(env: Env, p: FilaPedido) {
   const { results } = await env.DB.prepare(
     `select m.importe, m.forma_pago, m.caja, m.creado_en, m.autor, (select u.nombre from usuarios u where u.correo = m.autor) as nombre
-     from pedido_movimientos m where m.pedido_id = ? and m.tipo = 'abono' order by m.creado_en, m.rowid`,
+     from pedido_movimientos m where m.pedido_id = ? and m.tipo = 'abono' order by m.creado_en, m.id`,
   ).bind(p.id).all<{ importe: number; forma_pago: string; caja: string; creado_en: string; autor: string; nombre: string | null }>();
   const pagos: { tipo: 'anticipo' | 'abono'; importe: number; forma_pago: string; caja: string; quien: string; creado_en: string }[] = results.map((m) => ({ tipo: 'abono', importe: m.importe, forma_pago: m.forma_pago, caja: m.caja, quien: quienDe(m.nombre, m.autor), creado_en: m.creado_en }));
   if (p.anticipo > 0) pagos.push({ tipo: 'anticipo', importe: p.anticipo, forma_pago: p.forma_pago, caja: p.caja,
