@@ -312,10 +312,13 @@ function pintar(m) {
       return li;
     }));
     $('metas-btn').onclick = () => { const abre = $('metas-lista').hidden; $('metas-lista').hidden = !abre; $('metas-btn').setAttribute('aria-expanded', String(abre)); };
+    // Qué cuenta para la meta (#998): se dice siempre que hay metas, haya o no bono en efectivo.
+    const sinRevendedoras = 'Las ventas de revendedoras no cuentan para la meta.';
+    $('tienda-nota').textContent = sinRevendedoras;
     if (m.bono_pct > 0) {
       const b = m.bono_pct.toLocaleString('es-MX', { maximumFractionDigits: 2 });
       $('tienda-bono').textContent = `Bono ${b} %`; $('tienda-bono').hidden = false;
-      $('tienda-nota').textContent = `Con la Meta 1 hay bono en efectivo del ${b} % de lo vendido arriba de la línea, repartido por días trabajados.`;
+      $('tienda-nota').textContent = `Con la Meta 1 hay bono en efectivo del ${b} % de lo vendido arriba de la línea, repartido por días trabajados. ${sinRevendedoras}`;
     }
     $('tienda').hidden = false;
     // Meta lograda desde la última visita: aviso breve (la barra ya pasó a la siguiente).

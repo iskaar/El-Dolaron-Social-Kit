@@ -244,6 +244,105 @@ test('semana record: premio fijo solo si fue la mejor de la tienda y no llego a 
   } finally { t.db.close(); }
 });
 
+/** #998: deja la venta como el cobro en caja de un apartado que levanto `vendedora` (ventas.pedido_id -> pedidos.vendedora). */
+function ligarPedido(t: ReturnType<typeof tienda>, vendedora: string, venta: string) {
+  const id = crypto.randomUUID();
+  const folio = (t.db.prepare('select coalesce(max(folio), 0) + 1 as n from pedidos').get() as { n: number }).n;
+  t.db.prepare(`insert into pedidos (id, folio, cliente, telefono, entrega, envio, vendedora, estado, vence_en, anticipo, forma_pago,
+      saldo, saldo_vence_en, venta_id, creado_en, actualizado_en)
+    values (?, ?, 'c', '4440000000', 'tienda', 0, ?, 'vendido', '', 0, 'efectivo', 0, '', ?, '', '')`).run(id, folio, vendedora, venta);
+  t.db.prepare('update ventas set pedido_id = ? where id = ?').run(id, venta);
+}
+const idsDeVentas = (t: ReturnType<typeof tienda>) => (t.db.prepare('select id from ventas').all() as { id: string }[]).map((v) => v.id);
+/** Las ventas que se hagan dentro de `hacer` quedan ligadas a pedidos de `vendedora`. Devuelve lo vendido. */
+async function conPedido(t: ReturnType<typeof tienda>, vendedora: string, hacer: () => Promise<number>) {
+  const antes = new Set(idsDeVentas(t));
+  const total = await hacer();
+  for (const venta of idsDeVentas(t).filter((id) => !antes.has(id))) ligarPedido(t, vendedora, venta);
+  return total;
+}
+
+test('#998 las ventas de revendedoras no cuentan para la linea ni la bolsa; una venta normal y el pedido de una cajera si, y el Resumen no cambia', async () => {
+  const { t, empleado, dias, vender, config, semana, deTienda } = escenario();
+  try {
+    const ana = await empleado('Ana', 'ana@prueba.mx');
+    dias(ana.id, LUNES, 2);
+    const normales = await vender(undefined, 'soledad', 3);
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: normales - 10000 });
+    const antes = deTienda(await semana(), 'soledad');
+    assert.deepEqual([antes.ventas, antes.alcanzada, antes.bolsa], [normales, true, 1000]);
+
+    // Dos apartados de una revendedora cobrados en la caja de Soledad: ni el total, ni la bolsa, ni el reparto se mueven.
+    const deRevendedora = await conPedido(t, 'rev@prueba.mx', () => vender(undefined, 'soledad', 2));
+    assert.ok(deRevendedora > 0);
+    const conRevendedora = deTienda(await semana(), 'soledad');
+    assert.deepEqual([conRevendedora.ventas, conRevendedora.alcanzada, conRevendedora.bolsa], [normales, true, 1000]);
+    assert.deepEqual(conRevendedora.partes.map((p) => [p.nombre, p.importe]), [['Ana', 1000]]);
+
+    // Con la linea arriba de lo normal y abajo de lo normal + revendedoras: no llego (antes de #998 si llegaba).
+    await config({ bono_tienda_linea_soledad: normales + 10000 });
+    const corta = deTienda(await semana(), 'soledad');
+    assert.deepEqual([corta.ventas, corta.alcanzada, corta.bolsa], [normales, false, 0]);
+    await config({ bono_tienda_linea_soledad: normales - 10000 });
+
+    // El pedido por WhatsApp que levanto una cajera es venta de la tienda: cuenta, igual que una venta normal.
+    const deCajera = await conPedido(t, 'ana@prueba.mx', () => vender(undefined, 'soledad', 1));
+    const otra = await vender(undefined, 'soledad', 1);
+    const conTienda = deTienda(await semana(), 'soledad');
+    assert.deepEqual([conTienda.ventas, conTienda.bolsa], [normales + deCajera + otra, Math.floor((10000 + deCajera + otra) * 1000 / 10_000)]);
+
+    // Los reportes de ventas no cambian: el Resumen y la tabla Equipo siguen contando la venta de la revendedora.
+    const todo = normales + deRevendedora + deCajera + otra;
+    assert.equal((await t.pedir('/api/reportes?dias=30')).cuerpo.resumen.total, todo);
+    const fila = (await t.pedir('/api/reportes/equipo?dias=30')).cuerpo.personas.find((p: { correo: string }) => p.correo === 'ana@prueba.mx');
+    assert.equal(fila.ventas, todo);
+  } finally { t.db.close(); }
+});
+
+test('#998 el record de la tienda tampoco cuenta ventas de revendedoras, ni en la semana ni en las anteriores', async () => {
+  const { t, empleado, dias, vender, config, semana, deTienda } = escenario();
+  try {
+    const beto = await empleado('Beto', 'beto@prueba.mx');   // Salk
+    dias(beto.id, LUNES, 2);
+    const anterior = `${sumar(LUNES, -5)}T18:00:00.000Z`;
+    await vender(anterior, 'salk', 1);                                           // la semana anterior: 1 ticket de la tienda...
+    await conPedido(t, 'rev@prueba.mx', () => vender(anterior, 'salk', 3));     // ...y 3 de una revendedora, que no hacen marca
+    const ahora = await vender(undefined, 'salk', 2);                            // esta semana: 2 tickets de la tienda
+    await config({ bono_tienda_linea_salk: ahora + 100000, bono_d_record: 7 });
+    let sal = deTienda(await semana(), 'salk');
+    assert.deepEqual([sal.ventas, sal.alcanzada, sal.record], [ahora, false, true]);   // 2 contra 1: record (contando revendedoras seria 2 contra 4)
+    assert.deepEqual(sal.partes.map((p) => [p.importe, p.d]), [[0, 7]]);
+
+    // Al reves: una semana anterior mejor (3 de la tienda) no se supera con ventas de revendedoras de esta semana.
+    await vender(`${sumar(LUNES, -12)}T18:00:00.000Z`, 'salk', 3);
+    await conPedido(t, 'rev@prueba.mx', () => vender(undefined, 'salk', 4));
+    sal = deTienda(await semana(), 'salk');
+    assert.deepEqual([sal.ventas, sal.record], [ahora, false]);
+  } finally { t.db.close(); }
+});
+
+test('#998 lo ya asentado manda: un bono pagado no se recalcula aunque el total de la semana cambie despues', async () => {
+  const { t, empleado, dias, vender, config, bono, semana, deTienda, movimientos } = escenario();
+  try {
+    const ana = await empleado('Ana', 'ana@prueba.mx');
+    dias(ana.id, LUNES, 2);
+    const total = await vender(undefined, 'soledad', 3);
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000 });
+    assert.equal((await bono(LUNES)).status, 201);
+    assert.deepEqual((movimientos() as { importe: number }[]).map((m) => m.importe), [1000]);
+
+    // Despues de pagar, esas ventas quedan como de una revendedora: el total recalculado ya no llega a la linea, pero lo pagado se queda.
+    for (const venta of idsDeVentas(t)) ligarPedido(t, 'rev@prueba.mx', venta);
+    const sol = deTienda(await semana(), 'soledad');
+    assert.deepEqual([sol.ventas, sol.alcanzada, sol.bolsa], [0, false, 0]);
+    assert.deepEqual(sol.partes.map((p) => [p.nombre, p.importe, p.registrado]), [['Ana', 1000, true]]);
+    const otra = await bono(LUNES);
+    assert.equal(otra.status, 200);
+    assert.deepEqual([otra.cuerpo.creados.length, otra.cuerpo.ya_estaban.map((y: { importe: number }) => y.importe)], [0, [1000]]);
+    assert.deepEqual((movimientos() as { importe: number }[]).map((m) => m.importe), [1000]);
+  } finally { t.db.close(); }
+});
+
 test('cambiar la config despues de asentar no cambia lo pagado, ni se paga otra vez ni se muestra otro importe', async () => {
   const { t, empleado, dias, vender, config, bono, semana, deTienda, movimientos, lotes } = escenario();
   try {

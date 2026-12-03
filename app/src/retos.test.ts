@@ -364,6 +364,40 @@ test('/api/caja/meta: porcentajes de la tienda de la CUENTA, mismas metas que /a
   } finally { t.db.close(); }
 });
 
+test('#998 /api/caja/meta y /api/retos/mios: una venta de revendedora no mueve el porcentaje; una venta normal si', async () => {
+  const { t, config, empleado, vender, mios } = escenario();
+  try {
+    config({ bono_tienda_desde: Number(sumarDias(lunesDe(hoyTienda()), -7).replaceAll('-', '')), bono_tienda_linea_soledad: LINEA, bono_tienda_meta_tope: TOPE, bono_tienda_pb: 150 });
+    t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values ('rev@prueba.mx', 'rev', 'revendedora', 1, '', '')`).run();
+    await empleado('Ana', 'ana@prueba.mx');
+    const pcts = async () => {
+      t.env.DEV_USUARIO = 'ana@prueba.mx'; const caja = (await t.pedir('/api/caja/meta')).cuerpo; t.env.DEV_USUARIO = DUENO;
+      const m = (await mios('ana@prueba.mx')).cuerpo;
+      assert.deepEqual(caja.metas, m.metas);   // la barra y Mis retos salen del mismo total
+      return [m.tienda_pct, ...caja.metas.map((x: { pct: number }) => x.pct)];
+    };
+    await vender('beto@prueba.mx', hoyTienda());   // una venta normal: 25,000 de una linea de 50,000
+    assert.deepEqual(await pcts(), [50, 50, 33, 25, 20, 16]);
+
+    // El apartado de una revendedora cobrado en la caja de la tienda: la venta existe, pero la barra no se mueve.
+    const deRevendedora = await vender('ana@prueba.mx', hoyTienda());
+    t.db.prepare(`insert into pedidos (id, folio, cliente, telefono, entrega, envio, vendedora, estado, vence_en, anticipo, forma_pago,
+        saldo, saldo_vence_en, venta_id, creado_en, actualizado_en)
+      values ('p-rev', 1, 'c', '4440000000', 'tienda', 0, 'rev@prueba.mx', 'vendido', '', 0, 'efectivo', 0, '', ?, '', '')`).run(deRevendedora);
+    t.db.prepare(`update ventas set pedido_id = 'p-rev' where id = ?`).run(deRevendedora);
+    assert.deepEqual(await pcts(), [50, 50, 33, 25, 20, 16]);
+    assert.equal((await mios('ana@prueba.mx')).cuerpo.semana.ventas, VENTA);   // lo propio de quien atendio no cambia: sigue siendo su venta
+
+    // Si la cuenta que levanto el pedido no es revendedora (una cajera por WhatsApp), es venta de la tienda y cuenta.
+    t.db.prepare(`update pedidos set vendedora = 'ana@prueba.mx' where id = 'p-rev'`).run();
+    assert.deepEqual(await pcts(), [100, 100, 66, 50, 40, 33]);
+    t.db.prepare(`update pedidos set vendedora = 'rev@prueba.mx' where id = 'p-rev'`).run();
+
+    await vender('beto@prueba.mx', hoyTienda());   // otra venta normal si la mueve
+    assert.deepEqual(await pcts(), [100, 100, 66, 50, 40, 33]);
+  } finally { t.db.close(); }
+});
+
 test('/api/caja/meta: sin linea o sin fecha de inicio del bono, metas vacio; con todas logradas, por delante del ritmo', async () => {
   const { t, config, vender } = escenario();
   try {
