@@ -182,32 +182,56 @@
   .pantalla .comprobante mark { background: var(--amarillo); font-weight: 800; padding: 0 3px; }
 
   /* «Mis ventas» como tablero (#1001): las mismas piezas de vender.html */
-  .pantalla .mes { display: block; width: 100%; padding: 14px; text-align: left; font-weight: 400; color: #1a1f2b; border-radius: 12px; }
+  .pantalla .mes { display: block; width: 100%; padding: 10px 12px; text-align: left; font-weight: 400; color: #1a1f2b; border-radius: 12px; }
   .pantalla .mes > span { display: block; }
-  .pantalla .mes .etq { font-size: 16px; font-weight: 800; color: var(--azul); }
-  .pantalla .mes .cifra { font-size: 34px; font-weight: 800; line-height: 1.15; color: var(--azul); }
-  .pantalla .riel { height: 16px; margin: 8px 0; border: 1px solid var(--gris); border-radius: 99px; background: var(--deshab-fondo); overflow: hidden; }
+  .pantalla .mes .mes-cab, .pantalla .mes .mes-cobro { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
+  .pantalla .mes .etq { flex: 1; font-size: 16px; font-weight: 800; color: var(--azul); }
+  .pantalla .mes .abre { font-size: 16px; font-weight: 700; color: var(--azul); text-decoration: underline; }
+  .pantalla .mes .mes-cobro, .pantalla .mes .mes-falta { font-size: 16px; }
+  .pantalla .mes .cifra { font-size: 28px; font-weight: 800; line-height: 1.15; color: var(--azul); }
+  .pantalla .riel { height: 12px; margin: 6px 0 4px; border: 1px solid var(--gris); border-radius: 99px; background: var(--deshab-fondo); overflow: hidden; }
   .pantalla .riel i { display: block; height: 100%; min-width: 8px; background: var(--verde); }
-  .pantalla .mes .lunes { margin-top: 10px; padding: 8px 10px; border: 2px solid var(--verde); border-radius: 10px; background: var(--fondo-ok); font-weight: 800; color: var(--azul); }
-  .pantalla .mes .abre, .pantalla .ver-todo { margin: 8px 0 0; font-size: 16px; font-weight: 700; color: var(--azul); text-decoration: underline; }
-  .pantalla .mes .abre { text-align: right; }
-  .pantalla .viendo { margin: 14px 0 0; padding: 12px; border: 2px solid var(--azul); border-radius: 12px; background: var(--fondo-aviso); }
-  .pantalla .viendo h2 { margin: 0 0 4px; font-size: 20px; color: var(--azul); }
-  .pantalla .viendo button, .pantalla .ancho { width: 100%; margin-top: 10px; }
+  .pantalla .mes .lunes { font-weight: 800; color: var(--verde); }
+  .pantalla .buscar-mias { margin-top: 10px; }
+  .pantalla .buscar-mias label { margin-top: 0; }
+  .pantalla .buscar-mias .fila { flex-wrap: nowrap; }
   .pantalla #q-mias { min-height: 56px; }
-  .pantalla .grupo { display: flex; align-items: center; gap: 10px; }
-  .pantalla .cuenta { min-width: 32px; padding: 0 9px; border-radius: 99px; background: var(--azul); color: #fff; font-size: 16px; font-weight: 800; line-height: 30px; text-align: center; }
-  .pantalla .subgrupo { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; padding: 8px 10px; border: 2px solid; border-left-width: 8px; border-radius: 10px; font-size: 18px; font-weight: 800; line-height: 1.25; }
-  .pantalla .subgrupo.alerta { color: var(--rojo-texto); background: var(--fondo-error); border-color: var(--rojo-texto); }
-  .pantalla .subgrupo.aviso { color: var(--aviso-texto); background: var(--fondo-aviso); border-color: var(--aviso-texto); }
-  .pantalla .subgrupo.ok { color: var(--azul); background: var(--fondo-ok); border-color: var(--verde); }
-  .pantalla .subgrupo .cuenta { margin-left: auto; border: 2px solid; background: #fff; color: inherit; line-height: 26px; }
-  .pantalla .cabeza { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 12px; align-items: start; cursor: pointer; }
-  .pantalla .cabeza .foto { width: 76px; border: 1px solid var(--linea); border-radius: 8px; font-size: 34px; }
+  .pantalla .ancho { width: 100%; margin-top: 8px; }
+  .pantalla .viendo { margin: 10px 0 0; padding: 10px 12px; border: 2px solid var(--azul); border-radius: 12px; background: var(--fondo-aviso); }
+  .pantalla .viendo h2 { margin: 0 0 4px; font-size: 20px; color: var(--azul); }
+  .pantalla .viendo button { width: 100%; margin-top: 8px; }
+  .pantalla .grupo-mias { margin-top: 8px; }
+  .pantalla .grupo-mias > h3 { margin: 0; }
+  .pantalla .cab-grupo { width: 100%; justify-content: flex-start; gap: 8px; padding: 6px 10px; border-left-width: 8px; text-align: left; line-height: 1.2; }
+  .pantalla .cab-grupo .tit { flex: 1; min-width: 0; }
+  .pantalla .cab-grupo .flecha { font-size: 20px; }
+  .pantalla .cuenta { flex: none; min-width: 32px; padding: 0 8px; border: 2px solid; border-radius: 99px; background: #fff; font-size: 16px; font-weight: 800; line-height: 26px; text-align: center; }
+  .pantalla .tono-alerta { color: var(--rojo-texto); border-color: var(--rojo-texto); }
+  .pantalla .tono-aviso { color: var(--aviso-texto); border-color: var(--aviso-texto); }
+  .pantalla .tono-ok { color: var(--azul); border-color: var(--verde); }
+  .pantalla .tono-cerrada { color: var(--gris); border-color: var(--gris); }
+  .pantalla .cab-grupo.tono-alerta { background: var(--fondo-error); }
+  .pantalla .cab-grupo.tono-aviso { background: var(--fondo-aviso); }
+  .pantalla .cab-grupo.tono-ok { background: var(--fondo-ok); }
+  .pantalla .cab-grupo.tono-cerrada { background: var(--deshab-fondo); }
+  .pantalla .mia { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
+  .pantalla .grupo-mias .mia:first-of-type { border-top: 0; }
+  .pantalla .cabeza { flex: 1; min-width: 0; display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; align-items: center; min-height: 64px; cursor: pointer; }
+  .pantalla .cabeza .foto { width: 56px; border: 1px solid var(--linea); border-radius: 8px; font-size: 28px; }
+  .pantalla .cabeza.aqui::after { top: auto; bottom: -16px; }
+  .pantalla .mia h4 { margin: 0; font-size: 18px; color: var(--azul); }
+  .pantalla .mia h4, .pantalla .mia .que span, .pantalla .mia .urge { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pantalla .mia .que { display: flex; margin: 0; font-size: 16px; }
+  .pantalla .mia .que span:first-child { min-width: 0; }
+  .pantalla .mia .que span:last-child { flex: none; white-space: pre; }
+  .pantalla .mia .urge { margin: 0; font-size: 16px; font-weight: 800; }
+  .pantalla .mia .urge.tono-ok { color: var(--verde); }
   .pantalla .ver-venta { display: inline; min-height: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; }
+  .pantalla .mia .paso { flex: none; width: 96px; padding: 6px; line-height: 1.2; }
   .pantalla .sub { margin: 18px 0 4px; font-size: 20px; color: var(--azul); }
-  .pantalla .pieza-venta { margin: 10px 0; }
-  .pantalla .pieza-venta .foto { height: 120px; aspect-ratio: auto; border: 1px solid var(--linea); border-radius: 10px; }
+  .pantalla .pieza-venta { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: center; margin: 12px 0 0; }
+  .pantalla .pieza-venta .foto { width: 72px; border: 1px solid var(--linea); border-radius: 8px; font-size: 34px; }
+  .pantalla .pieza-venta p { margin: 2px 0; }
   .pantalla .historia, .pantalla .escalones { margin: 6px 0; padding: 0; list-style: none; }
   .pantalla .historia li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 8px; padding: 10px 0; border-top: 1px solid var(--linea); }
   .pantalla .historia b, .pantalla .historia .nota { display: block; }
@@ -359,21 +383,23 @@
     <ul class="claves al-final">
       <li><span class="ic" aria-hidden="true">🔴</span>Roja: avísale hoy a tu cliente.</li>
       <li><span class="ic" aria-hidden="true">🟢</span>Verde: la tienda ya cobró.</li>
-      <li><span class="ic" aria-hidden="true">👆</span>Toca una venta para ver todo lo que ha pasado.</li>
-      <li><span class="ic" aria-hidden="true">🔎</span>Abajo buscas por cliente, pieza o código. También ves otros meses.</li>
+      <li><span class="ic" aria-hidden="true">👆</span>Cada renglón de color se abre y se cierra con un toque.</li>
+      <li><span class="ic" aria-hidden="true">🧾</span>Toca una venta: ahí están sus botones y todo lo que ha pasado.</li>
+      <li><span class="ic" aria-hidden="true">🔎</span>Arriba buscas por cliente, pieza o código. También ves otros meses.</li>
     </ul>
   </section>
   <section class="tarea" id="pago" data-tarjeta="pago">
     <h2><b>8</b>Ya me pagó</h2>
-    <p class="objetivo">Tu cliente pagó por transferencia. En «Mis ventas» toca «<span data-etiqueta="Ya me pagó: mandar comprobante">Ya me pagó: mandar comprobante</span>».</p>
+    <p class="objetivo">Tu cliente pagó por transferencia. En «Mis ventas» toca «<span data-etiqueta="Ya me pagó">Ya me pagó</span>».</p>
     <ul class="claves al-final">
+      <li><span class="ic" aria-hidden="true">🧾</span>Dentro de la venta también está: «<span data-etiqueta="Ya me pagó: mandar comprobante">Ya me pagó: mandar comprobante</span>».</li>
       <li><span class="ic" aria-hidden="true">🔎</span>La clave de rastreo viene en el comprobante. No es el «número de referencia».</li>
       <li><span class="ic" aria-hidden="true">🕒</span>Mientras la tienda revisa el pago, la pieza no se vence.</li>
     </ul>
   </section>
   <section class="tarea" id="cancelar" data-tarjeta="cancelar">
     <h2><b>9</b>Cancelar una venta</h2>
-    <p class="objetivo">Si tu cliente ya no la quiere, la pieza vuelve a la venta.</p>
+    <p class="objetivo">Si tu cliente ya no la quiere, abre la venta y toca «<span data-etiqueta="Cancelar venta">Cancelar venta</span>».</p>
   </section>
   <section class="tarea" id="anotar" data-tarjeta="anotar">
     <h2><b>10</b>Solo preguntó</h2>
@@ -423,7 +449,7 @@
       <p class="semana-nota">⬆ Cada lunes te pagamos.</p>
       <p style="margin:12px 0 0;font-weight:700">En «Mis ventas» la app te muestra dos números. No los confundas:</p>
       <div class="dos-lineas">
-        <div><strong data-etiqueta="La tienda ya cobró este mes">La tienda ya cobró este mes</strong>Lo que pagaron tus clientes. No es lo que ganas.</div>
+        <div><strong data-etiqueta="La tienda ya cobró">La tienda ya cobró</strong>Lo que pagaron tus clientes este mes. No es lo que ganas.</div>
         <div class="tuyo"><strong data-etiqueta="Te pagamos el lunes">Te pagamos el lunes</strong>Esto es lo tuyo por la semana.</div>
       </div>
     </div>

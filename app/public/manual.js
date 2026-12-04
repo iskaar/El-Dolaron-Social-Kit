@@ -56,34 +56,38 @@ const cuerpo = (base, dialogo = '') => `<div class="base${dialogo ? ' atenuada' 
 const bandaEstado = (hora = AHORA) => `<div class="fila barra"><p class="aviso estado"><span data-etiqueta="Actualizado a las">Actualizado a las</span> ${V.horaLegible(hora)}</p><button type="button" data-acc="actualizar" data-etiqueta="Actualizar">Actualizar</button></div>`;
 const mensajeEn = (texto) => `<p class="chat-etq">Así lo recibe tu cliente en WhatsApp:</p><div class="chat">${esc(texto)}</div>`;
 
-// La tarjeta de «Mis ventas» como en la app: foto, cliente, pieza, chip, ganancia, por dónde va y «Ver todo». Tocar la cabeza abre la venta completa.
-function tarjetaMia(p, { chip = false, abrir = '', acciones = '', gana = null } = {}) {
-  const e = V.estadoMia(p, Date.now()), donde = V.dondeMia(p, Date.now());
-  const marca = chip ? `<button type="button" class="chip ${e.clase}" data-acc="chip" data-clase="${e.clase}">${esc(e.texto)}</button>` : `<span class="chip ${e.clase}">${esc(e.texto)}</span>`;
+// Un renglón de «Mis ventas» como en la app: foto chica, cliente, pieza y total, lo que urge y, si toca, su único botón. Tocar la cabeza abre la venta.
+function renglonMia(p) {
+  const u = V.urgeMia(p, Date.now()), paso = V.pasoMia(p, Date.now());
   return `<article class="mia"><div class="cabeza resaltable" data-acc="ver" data-folio="${p.folio}">${foto(p.pieza)}<div>
-    <h3><button type="button" class="ver-venta">${esc(p.cliente)}</button></h3><p>${esc(p.lineas.map((l) => l.nombre).join(', '))} · ${V.pesos(p.subtotal + p.envio)}</p>
-    <div>${marca}</div>${abrir === e.clase ? `<p class="significa">${SIGNIFICA[e.clase]}</p>` : ''}
-    ${gana == null ? '' : `<p class="fuerte"><span data-etiqueta="Tu ganancia:">Tu ganancia:</span> ${V.pesos(gana)}</p>`}
-    ${donde ? `<p class="nota">${esc(donde)}</p>` : ''}<p class="ver-todo" data-etiqueta="Ver todo ›">Ver todo ›</p></div></div>${acciones}</article>`;
+    <h4><button type="button" class="ver-venta">${esc(p.cliente)}</button></h4>
+    <p class="que"><span>${esc(p.lineas.map((l) => l.nombre).join(', '))}</span><span> · ${V.pesos(p.subtotal + p.envio)}</span></p>
+    <p class="urge tono-${u.clase}">${u.icono} ${esc(u.texto)}</p></div></div>
+    ${paso ? `<button type="button" class="principal paso" data-acc="${paso.clave}">${paso.texto}</button>` : ''}</article>`;
 }
-const SIGNIFICA = {
-  aviso: 'Esperando pago: tu cliente aún no paga en la tienda. Tiene esas horas. Avísale.',
-  alerta: 'Se vence pronto: quedan pocas horas. Avísale hoy. Si no paga, la pieza vuelve a la venta.',
-  ok: 'Cobrada: la tienda ya recibió el pago de tu cliente.',
-  cerrada: 'Cerrada: ya no se cobra. La pieza volvió a la venta.',
-};
-// Los títulos de los grupos (con su ícono y su color) son los de la app: GRUPOS_MIAS.
-const cuenta = (n) => `<span class="cuenta">${n}</span>`;
-const seccion = (titulo, n) => `<h2 class="grupo"><span data-etiqueta="${titulo}">${titulo}</span>${cuenta(n)}</h2>`;
-const subgrupo = (g, n) => `<h3 class="subgrupo ${g.clase}"><span aria-hidden="true">${g.icono}</span><span>${g.titulo}</span>${cuenta(n)}</h3>`;
-const grupoDe = (p) => V.GRUPOS_MIAS.find((g) => g.clave === V.grupoMia(p, Date.now()));
-// Una sola venta con su encabezado, para las prácticas «Ya me pagó» y «Cancelar».
-const unaVenta = (p, acciones) => {
-  const g = grupoDe(p);
-  return (V.GRUPOS_MIAS.indexOf(g) < 5 ? seccion('Pendientes', 1) + subgrupo(g, 1) : `<h2 class="grupo"><span>${g.titulo}</span>${cuenta(1)}</h2>`) + tarjetaMia(p, { acciones });
-};
-const botonesMia = (p, extra = '') => `<div class="acciones-mia"><button type="button" class="principal"><span><span data-etiqueta="Avisarle a">Avisarle a</span> ${esc(p.cliente)}</span></button>${extra}</div>`;
-const pasosDe = (p) => V.historiaMia(p, Date.now()).map((x) => `<li><span class="ico" aria-hidden="true">${x.icono}</span><div><b>${esc(x.texto)}</b>${x.cuando ? `<span class="nota">${esc(x.cuando)}</span>` : ''}</div></li>`).join('');
+// Los grupos plegados (título, ícono y color de GRUPOS_MIAS, vía tableroMias): uno abierto a la vez. `abierto`: su clave, '' = todos cerrados, null = el más urgente.
+const abiertoDe = (grupos, abierto) => (abierto === '' ? '' : grupos.some((g) => g.clave === abierto) ? abierto : grupos[0]?.clave ?? '');
+function gruposMias(pedidos, abierto = null) {
+  const { grupos } = V.tableroMias(pedidos, Date.now()), cual = abiertoDe(grupos, abierto);
+  return grupos.map((g) => `<section class="grupo-mias"><h3><button type="button" class="cab-grupo tono-${g.clase}" aria-expanded="${g.clave === cual}" data-acc="grupo" data-clave="${g.clave}">
+    <span aria-hidden="true">${g.icono}</span><span class="tit">${g.titulo}</span><span class="cuenta tono-${g.clase}">${g.pedidos.length}</span><span class="flecha" aria-hidden="true">${g.clave === cual ? '▴' : '▾'}</span></button></h3>
+    ${g.clave === cual ? g.pedidos.map(renglonMia).join('') : ''}</section>`).join('');
+}
+// «La venta completa» como en la app: cliente, estado y sus botones primero; después la pieza y lo que ha pasado. `cancelar`: ese botón sí hace algo en la práctica.
+function ventaCompleta(p, { cancelar = false } = {}) {
+  const e = V.estadoMia(p, Date.now()), abierta = p.estado === 'apartado';
+  return `<dialog open aria-labelledby="t-venta"><h2 id="t-venta" tabindex="-1">${esc(p.cliente)}</h2><div><span class="chip ${e.clase}">${esc(e.texto)}</span></div>
+    <div class="acciones-mia"><button type="button" class="principal"><span><span data-etiqueta="${abierta ? 'Avisarle a' : 'Escribirle a'}">${abierta ? 'Avisarle a' : 'Escribirle a'}</span> ${esc(p.cliente)}</span></button>
+      ${abierta && !p.pago_reportado ? `<button type="button" class="principal" data-etiqueta="Ya me pagó: mandar comprobante">Ya me pagó: mandar comprobante</button>
+      <button type="button" class="peligro"${cancelar ? ' data-acc="cancelar"' : ''} data-etiqueta="Cancelar venta">Cancelar venta</button>` : ''}</div>
+    <div class="pieza-venta">${foto(p.pieza)}<div><p class="fuerte">${esc(p.pieza.nombre)}</p><p class="codigo">${p.pieza.codigo} · ${V.pesos(p.pieza.precio)}</p></div></div>
+    <p class="fuerte"><span data-etiqueta="Total:">Total:</span> ${V.pesos(p.subtotal + p.envio)}</p>
+    ${p.envio ? `<p class="nota"><span data-etiqueta="Piezas">Piezas</span> ${V.pesos(p.subtotal)} + envío ${V.pesos(p.envio)}</p>` : ''}
+    <h3 class="sub" data-etiqueta="Lo que ha pasado">Lo que ha pasado</h3>
+    <ol class="historia">${V.historiaMia(p, Date.now()).map((x) => `<li><span class="ico" aria-hidden="true">${x.icono}</span><div><b>${esc(x.texto)}</b>${x.cuando ? `<span class="nota">${esc(x.cuando)}</span>` : ''}</div></li>`).join('')}</ol>
+    <p class="nota"><span data-etiqueta="Folio P-">Folio P-</span>${p.folio}</p>
+    <div class="acciones columna"><button type="button" data-acc="cerrar" data-etiqueta="Volver">Volver</button></div></dialog>`;
+}
 
 /* ---------- las tarjetas con práctica ---------- */
 const DEFS = {
@@ -297,64 +301,47 @@ const DEFS = {
   'mis-ventas': {
     pasos: [
       { acc: 'mias', texto: 'Toca «Mis ventas».' },
-      { acc: 'chip', sel: '[data-clase="alerta"]', texto: 'Lo urgente va arriba. Toca la roja que dice «Se vence pronto».' },
-      { acc: 'ver', sel: '[data-folio="9002"]', texto: 'Toca «Ver todo» en esa venta.' },
-      { acc: 'cerrar', texto: 'Ahí está todo lo que ha pasado con esa venta. Toca «Volver».' },
-      { acc: 'mes', texto: '¿Cuánto llevas este mes? Sube y toca «Ver mi mes».' },
+      { acc: 'ver', sel: '[data-folio="9002"]', texto: 'Lo urgente va arriba y abierto: «Se vencen pronto». Toca esa venta.' },
+      { acc: 'cerrar', texto: 'Arriba están sus botones; abajo, lo que ha pasado. Toca «Volver».' },
+      { acc: 'grupo', sel: '[data-clave="cobrada"]', texto: 'Cada renglón de color se abre con un toque. Toca «Concretadas».' },
+      { acc: 'mes', texto: '¿Cuánto llevas este mes? Sube y toca «Mi mes».' },
       { acc: 'cerrar', texto: 'Ahí ves cada semana y lo que te pagamos el lunes. Toca «Volver».' },
     ],
-    fin: '¡Muy bien! Arriba va lo urgente. Verde: la tienda ya cobró. Abajo puedes buscar cualquier venta.',
-    inicio: () => ({ vista: 'piezas', abierto: '', hora: AHORA, venta: 0, mes: false, q: '', buscado: '', otro: false }),
-    final: () => ({ vista: 'mias', abierto: '', hora: AHORA, venta: 0, mes: false, q: '', buscado: '', otro: false }),
-    vista(est) {
-      if (est.vista !== 'mias') return cuerpo(nav() + pieza(PIEZAS.a));
-      const todos = VENTAS.map(pedido), ahora = Date.now(), mesHoy = V.inicioMesTienda(ahora).slice(0, 7);
-      // Como el servidor de la app: la ganancia sale de lo cobrado en el mes, con los escalones de vender.js.
+    fin: '¡Muy bien! Rojo: avísale hoy. Verde: la tienda ya cobró. Arriba buscas cualquier venta.',
+    inicio: () => ({ vista: 'piezas', hora: AHORA, abierto: null, venta: 0, mes: false, q: '', buscado: '', otro: false }),
+    final: () => ({ vista: 'mias', hora: AHORA, abierto: null, venta: 0, mes: false, q: '', buscado: '', otro: false }),
+    // Como el servidor de la app: la ganancia sale de lo cobrado en el mes, con los escalones de vender.js.
+    datos(est) {
+      const todos = VENTAS.map(pedido), ahora = Date.now();
       const cobros = todos.filter((p) => p.estado === 'vendido').map((p) => ({ folio: p.folio, cobrado_en: p.cobrado_en, subtotal: p.subtotal }));
       const gana = V.gananciasDe(cobros, ahora);
       for (const p of todos) p.ganancia = gana.porFolio.get(p.folio) ?? null;
       const plano = (t) => t.toLowerCase(), q = plano(est.buscado);
       const pedidos = est.otro ? [] : todos.filter((p) => !q || [p.cliente, p.pieza.nombre, p.pieza.codigo].some((t) => plano(t).includes(q)));
-      const t = V.tableroMias(pedidos, ahora);
-      const tarjetas = (lote) => lote.map((p) => tarjetaMia(p, { chip: true, abrir: est.abierto, gana: p.estado === 'vendido' ? gana.porFolio.get(p.folio) : null,
-        acciones: p.estado === 'apartado' ? botonesMia(p) : '' })).join('');
-      const [concretadas, anteriores] = V.GRUPOS_MIAS.slice(5);
+      return { todos, pedidos, cobros, gana, ahora };
+    },
+    vista(est) {
+      if (est.vista !== 'mias') return cuerpo(nav() + pieza(PIEZAS.a));
+      const { todos, pedidos, cobros, gana, ahora } = this.datos(est), mesHoy = V.inicioMesTienda(ahora).slice(0, 7);
       const [anio, num] = mesHoy.split('-').map(Number), mesAntes = new Date(Date.UTC(anio, num - 2, 15)).toISOString().slice(0, 7);
       let html = nav('mias') + bandaEstado(est.hora)
-        + `<button type="button" class="mes" data-acc="mes"><span class="etq"><span data-etiqueta="Mi mes:">Mi mes:</span> ${V.nombreMes(mesHoy)}</span>
-          <span data-etiqueta="La tienda ya cobró este mes">La tienda ya cobró este mes</span><span class="cifra">${V.pesos(gana.mes)}</span>
-          <span class="riel" aria-hidden="true"><i style="width:${V.avanceEscalon(gana.mes).avance}%"></i></span><span>${esc(V.textoEscalon(gana.mes))}</span>
-          <span class="lunes"><span data-etiqueta="Te pagamos el lunes:">Te pagamos el lunes:</span> ${V.pesos(gana.semana)}</span>
-          <span class="abre" data-etiqueta="Ver mi mes ›">Ver mi mes ›</span></button>`;
+        + `<button type="button" class="mes" data-acc="mes"><span class="mes-cab"><span class="etq"><span data-etiqueta="Mi mes:">Mi mes:</span> ${V.nombreMes(mesHoy)}</span><span class="abre" data-etiqueta="Ver ›">Ver ›</span></span>
+          <span class="mes-cobro"><span data-etiqueta="La tienda ya cobró">La tienda ya cobró</span><span class="cifra">${V.pesos(gana.mes)}</span></span>
+          <span class="riel" aria-hidden="true"><i style="width:${V.avanceEscalon(gana.mes).avance}%"></i></span><span class="mes-falta">${esc(V.textoFaltaEscalon(gana.mes))}</span>
+          <span class="lunes"><span data-etiqueta="Te pagamos el lunes:">Te pagamos el lunes:</span> ${V.pesos(gana.semana)}</span></button>
+        <form class="buscar-mias" data-acc="buscar-venta"><label for="q-mias" data-etiqueta="Busca por cliente, pieza o código">Busca por cliente, pieza o código</label>
+          <div class="fila"><input id="q-mias" name="q" type="search" maxlength="80" autocomplete="off" value="${esc(est.q)}"><button class="principal" type="submit" data-etiqueta="Buscar">Buscar</button></div></form>
+        <button type="button" class="ancho" data-acc="otro-mes"><span><span data-etiqueta="‹ Ver">‹ Ver</span> ${V.nombreMes(mesAntes).split(' ')[0]}</span></button>`;
       if (est.buscado) html += `<div class="viendo"><h2><span data-etiqueta="Buscaste «">Buscaste «</span>${esc(est.buscado)}»</h2><p>${pedidos.length === 1 ? '1 venta' : `${pedidos.length} ventas`}.</p>
         <button type="button" data-acc="salir" data-etiqueta="Quitar la búsqueda">Quitar la búsqueda</button></div>`;
       if (est.otro) html += `<div class="viendo"><h2><span data-etiqueta="Ventas de">Ventas de</span> ${V.nombreMes(mesAntes)}</h2>
         <button type="button" data-acc="salir" data-etiqueta="Volver a este mes">Volver a este mes</button></div>`;
       if (!pedidos.length) html += est.otro ? '<p data-etiqueta="No tuviste ventas ese mes.">No tuviste ventas ese mes.</p>'
         : '<p data-etiqueta="No encontré esa venta. Prueba con otro nombre o código.">No encontré esa venta. Prueba con otro nombre o código.</p>';
-      else {
-        html += seccion('Pendientes', t.cuantosPendientes) + t.pendientes.map((g) => subgrupo(g, g.pedidos.length) + tarjetas(g.pedidos)).join('');
-        for (const [g, lote] of [[concretadas, t.concretadas], [anteriores, t.anteriores]])
-          if (lote.length) html += `<h2 class="grupo"><span>${g.titulo}</span>${cuenta(lote.length)}</h2>` + tarjetas(lote);
-      }
-      html += `<h2 class="grupo" data-etiqueta="Buscar y ver todo">Buscar y ver todo</h2>
-        <form data-acc="buscar-venta"><label for="q-mias" data-etiqueta="Busca por cliente, pieza o código">Busca por cliente, pieza o código</label>
-          <input id="q-mias" name="q" type="search" maxlength="80" autocomplete="off" value="${esc(est.q)}">
-          <button class="principal ancho" type="submit" data-etiqueta="Buscar venta">Buscar venta</button></form>
-        <h3 class="sub" data-etiqueta="Ver otro mes">Ver otro mes</h3>
-        <button type="button" class="ancho" data-acc="otro-mes"><span><span data-etiqueta="‹ Ver">‹ Ver</span> ${V.nombreMes(mesAntes)}</span></button>
-        <p class="nota" data-etiqueta="El cliente paga a la tienda: transferencia o en caja al recoger.">El cliente paga a la tienda: transferencia o en caja al recoger.</p>`;
-      const volver = '<div class="acciones columna"><button type="button" data-acc="cerrar" data-etiqueta="Volver">Volver</button></div>';
+      else html += gruposMias(pedidos, est.abierto);
+      html += '<p class="nota" data-etiqueta="El cliente paga a la tienda: transferencia o en caja al recoger.">El cliente paga a la tienda: transferencia o en caja al recoger.</p>';
       const v = todos.find((p) => p.folio === est.venta);
-      if (v) {
-        const e = V.estadoMia(v, ahora);
-        return cuerpo(html, `<dialog open aria-labelledby="t-venta"><h2 id="t-venta" tabindex="-1">${esc(v.cliente)}</h2><div><span class="chip ${e.clase}">${esc(e.texto)}</span></div>
-          <div class="pieza-venta">${foto(v.pieza)}<p class="fuerte">${esc(v.pieza.nombre)}</p><p class="codigo">${v.pieza.codigo} · ${V.pesos(v.pieza.precio)}</p></div>
-          <p class="fuerte"><span data-etiqueta="Total:">Total:</span> ${V.pesos(v.subtotal + v.envio)}</p>
-          ${v.envio ? `<p class="nota"><span data-etiqueta="Piezas">Piezas</span> ${V.pesos(v.subtotal)} + envío ${V.pesos(v.envio)}</p>` : ''}
-          <h3 class="sub" data-etiqueta="Lo que ha pasado">Lo que ha pasado</h3><ol class="historia">${pasosDe(v)}</ol>
-          <p class="nota"><span data-etiqueta="Folio P-">Folio P-</span>${v.folio}</p>${volver}</dialog>`);
-      }
+      if (v) return cuerpo(html, ventaCompleta(v));
       if (est.mes) {
         const { actual } = V.mesesDe(cobros, ahora), voy = V.escalonDe(gana.mes).pct;
         return cuerpo(html, `<dialog open aria-labelledby="t-mes"><h2 id="t-mes" tabindex="-1"><span data-etiqueta="Mi mes:">Mi mes:</span> ${V.nombreMes(mesHoy)}</h2>
@@ -366,40 +353,43 @@ const DEFS = {
           ${[...actual.semanas].reverse().map((sem) => `<div class="semana-mes"><p class="fuerte">${V.semanaLegible(sem.desde, sem.hasta)}${sem.actual ? '<span data-etiqueta="· esta semana"> · esta semana</span>' : ''}</p>
             ${sem.cobrado > 0 ? `<p><span data-etiqueta="La tienda cobró:">La tienda cobró:</span> ${V.pesos(sem.cobrado)}</p><p><span data-etiqueta="Tu ganancia:">Tu ganancia:</span> ${V.pesos(sem.ganado)}</p>
             <p class="nota"><span data-etiqueta="Se paga el">Se paga el</span> ${V.diaLegible(sem.pago, ahora)}</p>` : '<p class="nota" data-etiqueta="Sin cobros">Sin cobros</p>'}</div>`).join('')}
-          <h3 class="sub" data-etiqueta="Meses anteriores">Meses anteriores</h3><p class="nota" data-etiqueta="Todavía no hay meses anteriores.">Todavía no hay meses anteriores.</p>${volver}</dialog>`);
+          <h3 class="sub" data-etiqueta="Meses anteriores">Meses anteriores</h3><p class="nota" data-etiqueta="Todavía no hay meses anteriores.">Todavía no hay meses anteriores.</p>
+          <div class="acciones columna"><button type="button" data-acc="cerrar" data-etiqueta="Volver">Volver</button></div></dialog>`);
       }
       return cuerpo(html);
     },
     al: {
       mias(est) { est.vista = 'mias'; },
-      chip(est, el) { est.abierto = el.dataset.clase; },
+      // Uno abierto a la vez: tocar el abierto lo cierra.
+      grupo(est, el) {
+        const { grupos } = V.tableroMias(DEFS['mis-ventas'].datos(est).pedidos, Date.now());
+        est.abierto = abiertoDe(grupos, est.abierto) === el.dataset.clave ? '' : el.dataset.clave;
+      },
       ver(est, el) { est.venta = Number(el.dataset.folio); },
       mes(est) { est.mes = true; },
       cerrar(est) { est.venta = 0; est.mes = false; },
-      'buscar-venta'(est) { est.buscado = est.q.replace(/\s+/g, ' ').trim(); est.otro = false; },
+      'buscar-venta'(est) { est.buscado = est.q.replace(/\s+/g, ' ').trim(); est.otro = false; est.abierto = null; },
       'otro-mes'(est) { est.otro = true; est.buscado = est.q = ''; },
-      salir(est) { est.otro = false; est.buscado = est.q = ''; },
+      salir(est) { est.otro = false; est.buscado = est.q = ''; est.abierto = null; },
       actualizar(est) { est.hora = Date.now(); },
     },
   },
 
   pago: {
     pasos: [
-      { acc: 'pago', texto: 'Tu cliente ya transfirió. Toca «Ya me pagó: mandar comprobante».' },
+      { acc: 'pago', texto: 'Tu cliente ya transfirió. Toca «Ya me pagó» en su venta.' },
       { acc: 'foto', texto: 'Sube la foto que te mandó tu cliente. Aquí toca «Usar foto de ejemplo».' },
       { acc: 'mandar', texto: 'La clave se llenó sola. Toca «Mandar a la tienda».' },
       { acc: 'entendido', texto: 'Lee el aviso verde y toca «Entendido».' },
     ],
-    fin: 'Listo. La venta ahora dice «Pago enviado». La tienda lo revisa y, mientras tanto, la pieza no se vence.',
+    fin: 'Listo. La venta pasó a «Pago enviado». La tienda lo revisa y, mientras tanto, la pieza no se vence.',
     inicio: () => ({ dlg: false, foto: false, clave: '', err: '', enviado: false, listo: false }),
     final: () => ({ dlg: false, foto: true, clave: CLAVE_EJEMPLO, err: '', enviado: true, listo: false }),
     vista(est) {
       const v = VENTAS[0], p = pedido(est.enviado ? { ...v, pago: 'pendiente' } : v);
-      // Con el pago por revisar ya no se cancela aquí: como en la app, quedan solo «Avisarle».
-      const botones = botonesMia(p, est.enviado ? '' : `<button type="button" class="principal" data-acc="pago" data-etiqueta="Ya me pagó: mandar comprobante">Ya me pagó: mandar comprobante</button>
-        <button type="button" class="peligro" data-etiqueta="Cancelar venta">Cancelar venta</button>`);
+      // Su grupo abierto con su renglón: «Esperando pago» trae el botón; ya enviado pasa a «Pago enviado» y no lleva ninguno.
       const base = (est.listo ? resultado(`${etiqueta('✓ Listo. La tienda revisa el pago de')} ${esc(p.cliente)}.`, false, entendido) : '')
-        + nav('mias') + unaVenta(p, botones);
+        + nav('mias') + gruposMias([p]);
       if (!est.dlg) return cuerpo(base);
       return cuerpo(base, `<dialog open aria-labelledby="t-pago"><h2 id="t-pago" tabindex="-1" data-etiqueta="Mandar el comprobante">Mandar el comprobante</h2>
         <p class="grande">${esc(p.cliente)} · ${esc(p.lineas[0].nombre)} · ${V.pesos(p.subtotal + p.envio)}</p>
@@ -429,25 +419,28 @@ const DEFS = {
 
   cancelar: {
     pasos: [
+      { acc: 'ver', texto: 'Cancelar está dentro de la venta. Toca la venta para abrirla.' },
       { acc: 'cancelar', texto: 'Toca «Cancelar venta».' },
       { acc: 'si', texto: 'Toca «Sí, cancelar».' },
       { acc: 'entendido', texto: 'Lee el aviso verde y toca «Entendido».' },
     ],
     fin: '¡Listo! La venta pasó a «Anteriores» y la pieza volvió a la venta.',
-    inicio: () => ({ dlg: false, cancelada: false, aviso: false }),
-    final: () => ({ dlg: false, cancelada: true, aviso: false }),
+    inicio: () => ({ venta: false, dlg: false, cancelada: false, aviso: false }),
+    final: () => ({ venta: false, dlg: false, cancelada: true, aviso: false }),
     vista(est) {
       const v = VENTAS[0], p = pedido(est.cancelada ? { ...v, estado: 'cancelado' } : v);
-      const botones = est.cancelada ? '' : botonesMia(p, '<button type="button" class="peligro" data-acc="cancelar" data-etiqueta="Cancelar venta">Cancelar venta</button>');
       const base = (est.aviso ? resultado(`✓ Venta a ${esc(p.cliente)} ${etiqueta('cancelada. La pieza volvió a la venta.')}`, false, entendido) : '')
-        + nav('mias') + unaVenta(p, botones);
+        + nav('mias') + gruposMias([p]);
+      if (est.venta) return cuerpo(base, ventaCompleta(p, { cancelar: true }));
       if (!est.dlg) return cuerpo(base);
       return cuerpo(base, `<dialog open aria-labelledby="t-canc"><h2 id="t-canc" tabindex="-1"><span data-etiqueta="¿Cancelar la venta a">¿Cancelar la venta a</span> ${esc(p.cliente)}?</h2>
         <p data-etiqueta="La pieza vuelve a estar en venta.">La pieza vuelve a estar en venta.</p>
         <div class="acciones"><button type="button" class="peligro" data-acc="si" data-etiqueta="Sí, cancelar">Sí, cancelar</button><button type="button" data-acc="no" data-etiqueta="No, dejarla">No, dejarla</button></div></dialog>`);
     },
     al: {
-      cancelar(est) { est.dlg = true; },
+      ver(est) { est.venta = true; },
+      cerrar(est) { est.venta = false; },
+      cancelar(est) { est.venta = false; est.dlg = true; },
       si(est) { Object.assign(est, { dlg: false, cancelada: true, aviso: true }); },
       no(est) { est.dlg = false; },
       entendido(est) { est.aviso = false; },
