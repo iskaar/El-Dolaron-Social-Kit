@@ -128,12 +128,16 @@ export function estadoMia(pedido, ahoraMs) {
   const reporte = pedido.pago_reportado;
   if (reporte?.estado === 'pendiente') return { clase: 'aviso', texto: 'Pago enviado · la tienda lo revisa' };
   if (reporte?.estado === 'rechazado') return { clase: 'alerta', texto: `⚠ La tienda no encontró el pago${reporte.motivo ? `: ${reporte.motivo}` : ''}` };
+  const plazo = plazoMia(pedido, ahoraMs);
+  if (!plazo) return { clase: 'alerta', texto: '⚠ Ya venció. En unos minutos la pieza vuelve a la venta.' };
+  return plazo.pronto ? { clase: 'alerta', texto: `⚠ Se vence pronto · ${plazo.texto}` } : { clase: 'aviso', texto: `⏳ Esperando pago · ${plazo.texto}` };
+}
+/** Lo que le queda a un apartado, en horas: { texto: «te quedan 3 h», pronto: 6 h o menos }; null si el plazo ya pasó. */
+function plazoMia(pedido, ahoraMs) {
   const resta = Date.parse(pedido.vence_en) - ahoraMs;
-  if (!(resta > 0)) return { clase: 'alerta', texto: '⚠ Ya venció. En unos minutos la pieza vuelve a la venta.' };
+  if (!(resta > 0)) return null;
   const horas = Math.floor(resta / HORA);
-  if (horas < 1) return { clase: 'alerta', texto: '⚠ Se vence pronto · te queda menos de 1 h' };
-  return resta <= 6 * HORA ? { clase: 'alerta', texto: `⚠ Se vence pronto · te quedan ${horas} h` }
-    : { clase: 'aviso', texto: `⏳ Esperando pago · te quedan ${horas} h` };
+  return { texto: horas < 1 ? 'te queda menos de 1 h' : `te quedan ${horas} h`, pronto: resta <= 6 * HORA };
 }
 
 /** Esperando pago (lo más urgente arriba), Ya pagadas y Anteriores (folio descendente). */
@@ -159,7 +163,7 @@ export const GRUPOS_MIAS = [
   { clave: 'rechazado', clase: 'alerta', icono: '⚠', titulo: 'La tienda no encontró el pago' },
   { clave: 'esperando', clase: 'aviso', icono: '⏳', titulo: 'Esperando pago' },
   { clave: 'revision', clase: 'aviso', icono: '🔎', titulo: 'Pago enviado: la tienda lo revisa' },
-  { clave: 'pagada', clase: 'ok', icono: '✓', titulo: 'Pagadas: falta recoger o enviar' },
+  { clave: 'pagada', clase: 'ok', icono: '📦', titulo: 'Pagadas: falta recoger o enviar' },
   { clave: 'cobrada', clase: 'ok', icono: '✓', titulo: 'Concretadas' },
   { clave: 'anterior', clase: 'cerrada', icono: '✕', titulo: 'Anteriores' },
 ];
@@ -179,31 +183,53 @@ export function grupoMia(pedido, ahoraMs) {
 }
 
 /**
- * «Mis ventas» en tres partes: `pendientes` (solo los grupos con ventas, del más urgente al menos; dentro, la que vence antes arriba),
- * `concretadas` (la cobrada más reciente arriba) y `anteriores` (vencidas, canceladas y devueltas, por folio descendente).
+ * «Mis ventas» por grupos: solo los que tienen ventas, en el orden de GRUPOS_MIAS (del más urgente al menos, luego concretadas y anteriores),
+ * cada uno con sus `pedidos`: en los pendientes la que vence antes arriba, en concretadas la cobrada más reciente y en anteriores por folio
+ * descendente. El primero es el que se abre de entrada. `cuantosPendientes`: las ventas de los cinco grupos de pendientes.
  */
 export function tableroMias(pedidos, ahoraMs) {
   const porGrupo = new Map(GRUPOS_MIAS.map((g) => [g.clave, []]));
   for (const p of pedidos) porGrupo.get(grupoMia(p, ahoraMs)).push(p);
-  const porVence = (a, b) => (a.estado === 'apartado' ? 0 : 1) - (b.estado === 'apartado' ? 0 : 1) || Date.parse(a.vence_en) - Date.parse(b.vence_en) || b.folio - a.folio;
   const porFolio = (a, b) => b.folio - a.folio;
+  const porVence = (a, b) => (a.estado === 'apartado' ? 0 : 1) - (b.estado === 'apartado' ? 0 : 1) || Date.parse(a.vence_en) - Date.parse(b.vence_en) || porFolio(a, b);
   const porCobro = (a, b) => (Date.parse(b.cobrado_en) || 0) - (Date.parse(a.cobrado_en) || 0) || porFolio(a, b);
-  const pendientes = GRUPOS_MIAS.slice(0, 5).map((g) => ({ ...g, pedidos: porGrupo.get(g.clave).sort(porVence) })).filter((g) => g.pedidos.length);
-  return { pendientes, cuantosPendientes: pendientes.reduce((n, g) => n + g.pedidos.length, 0),
-    concretadas: porGrupo.get('cobrada').sort(porCobro), anteriores: porGrupo.get('anterior').sort(porFolio) };
+  const grupos = GRUPOS_MIAS.map((g, i) => ({ ...g, pedidos: porGrupo.get(g.clave).sort(i < 5 ? porVence : g.clave === 'cobrada' ? porCobro : porFolio) }))
+    .filter((g) => g.pedidos.length);
+  return { grupos, cuantosPendientes: grupos.filter((g) => g.clave !== 'cobrada' && g.clave !== 'anterior').reduce((n, g) => n + g.pedidos.length, 0) };
 }
 
-/** Renglón corto de la tarjeta: cómo recibe la pieza el cliente y por dónde va. Vacío en una venta que ya no sigue (vencida, cancelada o devuelta). */
-export function dondeMia(pedido, ahoraMs = null) {
-  const vendida = pedido.estado === 'vendido';
-  if ((pedido.estado !== 'apartado' && !vendida) || pedido.devuelto?.completa) return '';
-  if (pedido.entrega === 'envio') {
-    if (pedido.guia) return `Enviada · guía ${pedido.guia}`;
-    return vendida && pedido.viernes_envio ? `Envío a su casa · sale el ${diaLegible(pedido.viernes_envio, ahoraMs)}` : 'Envío a su casa';
+/**
+ * Lo que urge de una venta, para su renglón: { clase, icono, texto } en pocas palabras. El grupo ya dice el estado; esto dice el dato:
+ * cuánto le queda, cuánto falta, cuándo sale o cuánto ganó.
+ */
+export function urgeMia(pedido, ahoraMs) {
+  const grupo = grupoMia(pedido, ahoraMs), plazo = plazoMia(pedido, ahoraMs);
+  const quedan = plazo ? plazo.texto.replace(/^t/, 'T') : 'Ya venció';
+  if (grupo === 'urgente') return { clase: 'alerta', icono: '⚠', texto: quedan };
+  if (grupo === 'rechazado') return { clase: 'alerta', icono: '⚠', texto: quedan };
+  if (grupo === 'esperando') return { clase: 'aviso', icono: '⏳', texto: quedan };
+  if (grupo === 'revision') return { clase: 'aviso', icono: '🔎', texto: 'La tienda lo revisa' };
+  if (grupo === 'pagada') {
+    if (pedido.estado === 'vendido') return { clase: 'ok', icono: '📦', texto: pedido.viernes_envio ? `Sale el ${diaLegible(pedido.viernes_envio, ahoraMs)}` : 'Falta enviarla' };
+    if (pedido.faltante > 0) return { clase: 'ok', icono: '💰', texto: `Falta pagar ${pesos(pedido.faltante)}` };
+    return pedido.entrega === 'envio' ? { clase: 'ok', icono: '📦', texto: 'Falta enviarla' }
+      : pedido.lista_para_entregar === false ? { clase: 'ok', icono: '🚚', texto: 'Viene de otra tienda' } : { clase: 'ok', icono: '📍', texto: 'Falta recogerla' };
   }
-  if (vendida) return pedido.recoge_en_nombre ? `Entregada en ${pedido.recoge_en_nombre}` : 'Entregada en la tienda';
-  if (!pedido.recoge_en_nombre) return 'Recoge en la tienda';
-  return `Recoge en ${pedido.recoge_en_nombre}${pedido.lista_para_entregar ? ' · ya está ahí' : ' · la pieza viene de otra tienda; avisan cuando llegue'}`;
+  if (grupo === 'cobrada') return { clase: 'ok', icono: '💚', texto: pedido.ganancia != null ? `Tu ganancia: ${pesos(pedido.ganancia)}` : 'Cobrada' };
+  return { clase: 'cerrada', icono: '✕', texto: pedido.estado === 'vencido' ? 'Se venció' : pedido.estado === 'cancelado' ? 'Cancelada' : 'Devuelta' };
+}
+
+/**
+ * El único botón del renglón de una venta, solo cuando hay un siguiente paso obvio: { clave: 'avisar' | 'pago', texto } o null.
+ * Lo demás (cancelar, escribirle, mandar el comprobante desde otro estado) vive en «la venta completa».
+ */
+export function pasoMia(pedido, ahoraMs) {
+  const grupo = grupoMia(pedido, ahoraMs);
+  // Con el plazo ya vencido el mensaje «te la tengo apartada hasta…» sería falso: sin botón.
+  if (grupo === 'urgente') return pedido.telefono && Date.parse(pedido.vence_en) > ahoraMs ? { clave: 'avisar', texto: 'Avisarle' } : null;
+  if (grupo === 'rechazado') return { clave: 'pago', texto: 'Mandar otro' };
+  if (grupo === 'esperando') return { clave: 'pago', texto: 'Ya me pagó' };
+  return null;
 }
 
 const FORMAS = { efectivo: 'en efectivo', tarjeta: 'con tarjeta', transferencia: 'por transferencia' };
@@ -280,6 +306,12 @@ export function textoEscalon(cobradoMes) {
   const e = escalonDe(cobradoMes);
   return e.siguiente ? `Ahora ganas ${e.pct} % de cada venta. Te faltan ${pesos(e.falta)} para ganar ${e.siguiente} %.`
     : `Ahora ganas ${e.pct} % de cada venta: el escalón más alto.`;
+}
+
+/** El renglón corto de la tarjeta «Mi mes»: solo cuánto falta para el siguiente escalón. */
+export function textoFaltaEscalon(cobradoMes) {
+  const e = escalonDe(cobradoMes);
+  return e.siguiente ? `Te faltan ${pesos(e.falta)} para ganar ${e.siguiente} %` : `Ya ganas ${e.pct} %: el escalón más alto`;
 }
 
 /** La barra de «Mi mes» (#1001): lo de escalonDe más `avance`, el porcentaje (0 a 100) recorrido dentro del escalón en que va. */

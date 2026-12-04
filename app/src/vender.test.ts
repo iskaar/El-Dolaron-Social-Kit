@@ -10,7 +10,8 @@ import { permiso, puede, esDeCaja, type Rol } from './cuentas.ts';
 import * as venta from '../public/venta.js';
 import { textoWhatsApp, telefonoInteresado, codigoDeRespuesta, enlaceApartar, textoSeguimiento, compartirTarjetas, crearTarjeta, partirNombre,
   fechaLegible, horaLegible, tituloLista, textoAvisoCliente, textoBienvenidaSocio, enlaceCliente, estadoMia, agruparMias,
-  GRUPOS_MIAS, grupoMia, tableroMias, dondeMia, historiaMia, avanceEscalon, escalonDe, comisionMes, gananciasDe, mesesDe, diaLegible, semanaLegible, nombreMes } from '../public/vender.js';
+  GRUPOS_MIAS, grupoMia, tableroMias, urgeMia, pasoMia, historiaMia, avanceEscalon, textoFaltaEscalon, escalonDe, comisionMes, gananciasDe, mesesDe,
+  diaLegible, semanaLegible, nombreMes } from '../public/vender.js';
 
 function pieza(db: DatabaseSync, cambios: Record<string, unknown> = {}) {
   const id = crypto.randomUUID();
@@ -602,18 +603,59 @@ const VENTAS_1001: Record<string, any>[] = [
   { folio: 13, estado: 'apartado', saldo: 0, vence_en: en1001(-1) },     // ya pasó el plazo y el cron aún no corre: lo más urgente
 ];
 
-test('#1001 Mis ventas: los pendientes salen de lo más urgente a lo menos, luego las concretadas y las anteriores', () => {
+test('#1001 Mis ventas: los grupos salen de lo más urgente a lo menos, luego las concretadas y las anteriores; solo los que tienen ventas', () => {
   const t = tableroMias(VENTAS_1001, AHORA_1001);
-  // Se vence pronto → la tienda no encontró el pago → esperando pago → pago enviado → pagada, falta recoger o enviar.
-  assert.deepEqual(t.pendientes.map((g: any) => [g.clave, g.pedidos.map((p: any) => p.folio)]),
-    [['urgente', [13, 6, 12]], ['rechazado', [7]], ['esperando', [2]], ['revision', [3]], ['pagada', [5, 8]]]);
+  // Se vence pronto → la tienda no encontró el pago → esperando pago → pago enviado → pagada, falta recoger o enviar → concretadas → anteriores.
+  assert.deepEqual(t.grupos.map((g: any) => [g.clave, g.pedidos.map((p: any) => p.folio)]), [['urgente', [13, 6, 12]], ['rechazado', [7]], ['esperando', [2]],
+    ['revision', [3]], ['pagada', [5, 8]], ['cobrada', [1, 9]], ['anterior', [11, 10, 4]]]);   // concretadas: la cobrada más reciente arriba; anteriores: por folio
   assert.equal(t.cuantosPendientes, 8);
-  assert.deepEqual(t.concretadas.map((p: any) => p.folio), [1, 9]);        // la cobrada más reciente arriba
-  assert.deepEqual(t.anteriores.map((p: any) => p.folio), [11, 10, 4]);    // vencida, devuelta y cancelada, por folio
+  // Cada grupo trae su color, su ícono y su palabra para el encabezado plegable.
+  assert.ok(t.grupos.every((g: any) => g.clase && g.icono && g.titulo));
   assert.equal(VENTAS_1001[0].folio, 1);                                   // no reordena la lista original
-  // Un grupo sin ventas no se pinta.
-  assert.deepEqual(tableroMias([VENTAS_1001[1]], AHORA_1001).pendientes.map((g: any) => g.clave), ['esperando']);
-  assert.deepEqual(tableroMias([], AHORA_1001), { pendientes: [], cuantosPendientes: 0, concretadas: [], anteriores: [] });
+  // Un grupo sin ventas no sale; el primero de la lista es el más urgente que tiene ventas (el que nace abierto).
+  assert.deepEqual(tableroMias([VENTAS_1001[1], VENTAS_1001[0]], AHORA_1001).grupos.map((g: any) => g.clave), ['esperando', 'cobrada']);
+  assert.deepEqual(tableroMias([VENTAS_1001[0]], AHORA_1001), { grupos: [{ ...GRUPOS_MIAS[5], pedidos: [VENTAS_1001[0]] }], cuantosPendientes: 0 });
+  assert.deepEqual(tableroMias([], AHORA_1001), { grupos: [], cuantosPendientes: 0 });
+});
+
+test('#1001 un renglón por venta: lo que urge en pocas palabras, con color e ícono, y a lo más un botón', () => {
+  const de = (folio: number) => VENTAS_1001.find((p) => p.folio === folio)!;
+  const urge = (p: Record<string, unknown>) => { const u = urgeMia(p, AHORA_1001); return `${u.clase} ${u.icono} ${u.texto}`; };
+  assert.equal(urge(de(6)), 'alerta ⚠ Te quedan 3 h');
+  assert.equal(urge(de(13)), 'alerta ⚠ Ya venció');
+  assert.equal(urge({ estado: 'apartado', saldo: 0, vence_en: en1001(0.5) }), 'alerta ⚠ Te queda menos de 1 h');
+  assert.equal(urge(de(7)), 'alerta ⚠ Te quedan 2 h');                  // rechazado: lo que le queda para mandar otro
+  assert.equal(urge(de(2)), 'aviso ⏳ Te quedan 30 h');
+  assert.equal(urge(de(3)), 'aviso 🔎 La tienda lo revisa');
+  assert.equal(urge(de(5)), 'ok 🚚 Viene de otra tienda');
+  assert.equal(urge({ ...de(5), faltante: 40000 }), 'ok 💰 Falta pagar $400');
+  assert.equal(urge({ ...de(5), lista_para_entregar: true }), 'ok 📍 Falta recogerla');
+  assert.equal(urge(de(8)), 'ok 📦 Sale el viernes 4 dic');
+  assert.equal(urge({ ...de(8), viernes_envio: null }), 'ok 📦 Falta enviarla');
+  assert.equal(urge(de(1)), 'ok 💚 Tu ganancia: $14');
+  assert.equal(urge({ ...de(1), ganancia: null }), 'ok 💚 Cobrada');
+  assert.deepEqual([urge(de(11)), urge(de(4)), urge(de(10))], ['cerrada ✕ Se venció', 'cerrada ✕ Cancelada', 'cerrada ✕ Devuelta']);
+  // Las horas son las mismas que dice el chip de la venta completa: una sola cuenta del plazo.
+  assert.equal(estadoMia(de(6), AHORA_1001).texto, '⚠ Se vence pronto · te quedan 3 h');
+  assert.equal(estadoMia(de(2), AHORA_1001).texto, '⏳ Esperando pago · te quedan 30 h');
+  for (const p of VENTAS_1001) {
+    const u = urgeMia(p, AHORA_1001), grupo = GRUPOS_MIAS.find((g) => g.clave === grupoMia(p, AHORA_1001))!;
+    assert.equal(u.clase, grupo.clase, `folio ${p.folio}: el renglón lleva el color de su grupo`);
+    assert.ok(u.icono && u.texto.split(' ').length <= 6, `folio ${p.folio}: ${u.texto}`);
+  }
+  // Un solo botón, y solo con un siguiente paso obvio: avisarle, mandar otro comprobante o «ya me pagó». En los demás grupos, ninguno.
+  const paso = (p: Record<string, unknown>) => pasoMia(p, AHORA_1001);
+  assert.deepEqual(paso({ ...de(6), telefono: '4441234567' }), { clave: 'avisar', texto: 'Avisarle' });
+  assert.equal(paso(de(6)), null);                                         // sin WhatsApp no hay a quién avisarle
+  assert.equal(paso({ ...de(13), telefono: '4441234567' }), null);         // ya venció: «te la tengo apartada hasta…» sería falso
+  assert.deepEqual(paso(de(7)), { clave: 'pago', texto: 'Mandar otro' });
+  assert.deepEqual(paso(de(2)), { clave: 'pago', texto: 'Ya me pagó' });
+  for (const folio of [3, 5, 8, 1, 9, 10, 11, 4]) assert.equal(paso({ ...de(folio), telefono: '4441234567' }), null, `folio ${folio}`);
+  // La tarjeta «Mi mes»: solo cuánto falta, con los escalones del módulo.
+  assert.equal(textoFaltaEscalon(388_000), 'Te faltan $46,120 para ganar 9 %');
+  assert.equal(textoFaltaEscalon(8_800_050), 'Te faltan $61,999.50 para ganar 11 %');
+  assert.equal(textoFaltaEscalon(30_000_000), 'Ya ganas 13 %: el escalón más alto');
+  assert.equal(textoFaltaEscalon(0), `Te faltan $50,000 para ganar ${escalonDe(0).siguiente} %`);
 });
 
 test('#1001 Mis ventas: cada grupo se distingue por color, ícono y palabra, y dice lo mismo que el chip de su venta', () => {
@@ -634,16 +676,7 @@ test('#1001 Mis ventas: cada grupo se distingue por color, ícono y palabra, y d
   assert.equal(grupoMia({ estado: 'vendido', entrega: 'tienda', devuelto: { completa: false } }, AHORA_1001), 'cobrada');
 });
 
-test('#1001 dondeMia y las fechas: por dónde va la pieza en un renglón corto', () => {
-  const de = (folio: number) => dondeMia(VENTAS_1001.find((p) => p.folio === folio)!, AHORA_1001);
-  assert.equal(de(2), 'Recoge en Soledad · ya está ahí');
-  assert.equal(de(5), 'Recoge en Avenida Salk · la pieza viene de otra tienda; avisan cuando llegue');
-  assert.equal(de(6), 'Recoge en la tienda');
-  assert.equal(de(1), 'Entregada en Soledad');
-  assert.equal(de(8), 'Envío a su casa · sale el viernes 4 dic');
-  assert.equal(de(9), 'Enviada · guía DHL 123');
-  assert.equal(dondeMia({ estado: 'apartado', entrega: 'envio' }), 'Envío a su casa');
-  for (const folio of [4, 10, 11]) assert.equal(de(folio), '', `folio ${folio}: ya no sigue`);
+test('#1001 las fechas de «Mis ventas»: días, semanas y meses como se dicen', () => {
   // Días y meses como se dicen; el año solo cuando no es el de hoy.
   assert.equal(diaLegible('2026-12-04'), 'viernes 4 dic');
   assert.equal(diaLegible('2026-12-04T05:59:59Z'), 'jueves 3 dic');   // todavía es jueves en la tienda
@@ -739,24 +772,37 @@ test('#1001 «Mi mes»: la barra al siguiente escalón y las semanas salen de la
   assert.deepEqual(mesesDe([], Date.parse('2026-06-10T18:00:00Z')).actual.semanas.map((s: any) => s.desde), ['2026-06-01', '2026-06-08']);
 });
 
-test('#1001 vender.html: «Mis ventas» va en orden (mi mes, lista, buscar), con diálogos nativos, etiquetas enlazadas y sin reglas nuevas en body.rev', () => {
+test('#1001 vender.html: «Mis ventas» va en orden (mi mes, buscar, lista plegada), con encabezados que dicen si están abiertos, diálogos nativos y sin reglas nuevas en body.rev', () => {
   const html = readFileSync('public/vender.html', 'utf8').replace(/\r\n/g, '\n');
   const mias = html.split('<section id="mias"')[1].split('<section id="interesados"')[0];
-  const orden = ['id="mi-mes"', 'id="viendo-mias"', 'id="lista-mias"', 'id="buscar-mias"'].map((x) => mias.indexOf(x));
+  // «Mi mes», luego buscar y el cambio de mes, luego qué se está viendo y la lista: el buscador queda en la primera pantalla.
+  const orden = ['id="mi-mes"', 'id="buscar-mias"', 'id="mes-antes"', 'id="viendo-mias"', 'id="lista-mias"'].map((x) => mias.indexOf(x));
   assert.ok(orden.every((n, i) => n >= 0 && (i === 0 || n > orden[i - 1])), String(orden));
-  assert.match(mias, /<label for="q-mias">Busca por cliente, pieza o código<\/label>\s*<input id="q-mias" type="search" maxlength="80"/);
-  assert.match(mias, /<h3>Ver otro mes<\/h3>/);
+  assert.match(mias, /<label for="q-mias">Busca por cliente, pieza o código<\/label>\s*<div class="fila"><input id="q-mias" type="search" maxlength="80"/);
+  assert.match(mias, /<button id="mi-mes" class="mes" type="button" hidden>/);   // la tarjeta «Mi mes» se toca completa
   for (const [id, titulo] of [['dlg-venta', 'titulo-venta'], ['dlg-mes', 'titulo-mes']])
     assert.match(html, new RegExp(`<dialog id="${id}" aria-labelledby="${titulo}">\\s*<h2 id="${titulo}" tabindex="-1">`));
-  // La lista pinta en este orden: pendientes (con su cuenta), concretadas y anteriores; y pide el mes o la búsqueda al servidor.
-  const pintar = html.match(/function pintarMias\(datos\) \{[\s\S]*?\n\}\n/)![0];
-  assert.ok(pintar.indexOf("titulo('Pendientes', tablero.cuantosPendientes)") < pintar.indexOf('GRUPOS_MIAS.slice(5)'));
-  assert.match(pintar, /tableroMias\(pedidos, ahora\)/);
+  // Cada grupo es un botón dentro de un encabezado, con aria-expanded y la región que controla; uno abierto a la vez y se recuerda.
+  const pintar = html.match(/function pintarMias\(datos, enfocar = ''\) \{[\s\S]*?\n\}\n/)![0];
+  assert.match(pintar, /tableroMias\(pedidos, ahora\), abierto = grupoAbierto\(tablero\.grupos\)/);
+  assert.match(pintar, /textoEn\(textoEn\(seccion, 'h3', ''\), 'button', '', `cab-grupo tono-\$\{g\.clase\}`\)/);
+  assert.match(pintar, /cab\.setAttribute\('aria-expanded', String\(esta\)\)/);
+  assert.match(pintar, /cab\.setAttribute\('aria-controls', `grupo-\$\{g\.clave\}`\)/);
+  assert.match(pintar, /cuerpo\.hidden = !esta/);
+  assert.match(pintar, /recordarAbierto\(esta \? '' : g\.clave\)/);
+  assert.match(html, /sessionStorage\.setItem\(llaveAbierto\(\), clave\)/);
   assert.match(html, /api\('\/api\/vender\/mios' \+ \(consulta \? `\?\$\{consulta\}` : ''\)\)/);
-  // La venta completa usa la historia del módulo y las fotos pasan por ponerFoto (el acceso por SMS no puede usar <img src>).
+  // Un renglón por venta con a lo más un botón (pasoMia); cancelar y lo demás viven en la venta completa.
+  const renglon = html.match(/function renglonMia\(p, ahora\) \{[\s\S]*?\n\}\n/)![0];
+  assert.match(renglon, /const paso = pasoMia\(p, ahora\);/);
+  assert.equal(renglon.match(/class(?:Name)? ?=|'boton principal paso'|'principal paso'/g)!.filter((x) => x.includes('paso')).length, 2);   // el enlace de avisar o el botón de pago
+  assert.ok(!/Cancelar venta|pedirCancelar/.test(renglon));
+  // La venta completa: estado y botones antes que la pieza y la historia; las fotos pasan por ponerFoto (el acceso por SMS no puede usar <img src>).
   const venta = html.match(/function abrirVenta\(p\) \{[\s\S]*?\n\}\n/)![0];
-  assert.match(venta, /historiaMia\(p, ahora\)/);
-  assert.match(venta, /enlaceCliente\(p\.telefono/);
+  const partes = ['estadoMia(p, ahora)', 'accionesMia(cuerpo, p, ahora', "'pieza-venta'", 'historiaMia(p, ahora)'].map((x) => venta.indexOf(x));
+  assert.ok(partes.every((n, i) => n >= 0 && (i === 0 || n > partes[i - 1])), String(partes));
+  const acciones = html.match(/function accionesMia\([\s\S]*?\n\}\n/)![0];
+  for (const texto of ['Avisarle a ${p.cliente}', 'Escribirle a ${p.cliente}', 'Ya me pagó: mandar comprobante', 'Mandar otra vez el comprobante', 'Cancelar venta']) assert.ok(acciones.includes(texto), texto);
   const foto = html.match(/function fotoDeVenta\([\s\S]*?\n\}\n/)![0];
   assert.match(foto, /ponerFoto\(/);
   // Nada de <img src> directo ni de innerHTML con datos de las ventas: todo se arma con textContent.
