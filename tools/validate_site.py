@@ -99,12 +99,45 @@ def check_saldo_page(errors):
         errors.append("sitemap.xml is missing que-es-un-saldo")
 
 
+def check_enlaces_page(errors):
+    html = (PUBLIC / "enlaces.html").read_text(encoding="utf-8")
+    page = Page()
+    page.feed(html)
+    if page.language not in {"es", "es-MX"} or page.h1_count != 1:
+        errors.append("enlaces: expected Spanish lang and exactly one h1")
+    if 'href="https://eldolaron.com/enlaces"' not in html:
+        errors.append("enlaces: wrong canonical")
+    if re.search(r"\[[^\]]+\]", "".join(page.text)):
+        errors.append("enlaces: unfilled bracket placeholder in page text")
+    for reference in page.references:
+        url = urlsplit(reference)
+        if not url.scheme and url.path.lstrip("/") and not (PUBLIC / unquote(url.path.lstrip("/"))).is_file():
+            errors.append(f"enlaces: missing local reference {reference}")
+    css = (PUBLIC / "enlaces.css").read_text(encoding="utf-8")
+    for reference in re.findall(r"url\(['\"]?([^)'\"]+)", css):
+        if not urlsplit(reference).scheme and not reference.startswith("#") and not (PUBLIC / reference).is_file():
+            errors.append(f"enlaces.css: missing reference {reference}")
+    for asset in (
+        "assets/mapa-soledad.webp",
+        "assets/mapa-romero.webp",
+        "assets/mapa-salk.webp",
+        "assets/fachada-soledad.webp",
+        "assets/fachada-romero.webp",
+        "assets/fachada-salk.webp",
+    ):
+        if not (PUBLIC / asset).is_file():
+            errors.append(f"enlaces: missing store visual {asset}")
+    if "https://eldolaron.com/enlaces" not in (PUBLIC / "sitemap.xml").read_text(encoding="utf-8"):
+        errors.append("sitemap.xml is missing enlaces")
+
+
 def main():
     page = Page()
     page.feed((PUBLIC / "index.html").read_text(encoding="utf-8"))
     errors = []
     check_json_ld((PUBLIC / "index.html").read_text(encoding="utf-8"), "".join(page.text), errors)
     check_saldo_page(errors)
+    check_enlaces_page(errors)
     if page.language not in {"es", "es-MX"} or page.h1_count != 1:
         errors.append("Expected Spanish lang and exactly one h1")
     if re.search(r"\[[^\]]+\]", "".join(page.text)):
