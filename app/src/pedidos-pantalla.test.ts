@@ -14,6 +14,7 @@ test('el módulo de pedidos completo tiene sintaxis válida', () => {
 
 function pantalla(memoria: Map<string, string>, enviar: (ruta: string, cuerpo: any) => Promise<any>, permiteGuardar = true, lista: any[] = [{ folio: 17, cliente: 'Ana', faltante: 24900 }]) {
   const elementos = new Map<string, any>();
+  const impresiones: { c: any; opciones: any }[] = [];
   const $ = (id: string) => {
     if (!elementos.has(id)) elementos.set(id, {
       value: '', hidden: false, disabled: false, textContent: '', className: '',
@@ -37,6 +38,7 @@ function pantalla(memoria: Map<string, string>, enviar: (ruta: string, cuerpo: a
     buscarPieza: () => ({ id: 'pieza-1' }), pesos: (n: number) => `$${n / 100}`, fecha: (s: string) => String(s).slice(0, 10),
     decir: (id: string, texto: string) => { $(id).textContent = texto; },
     cargarLista: async () => {}, cargarCatalogo: async () => {},
+    imprimirComprobante: (c: any, opciones: any) => { impresiones.push({ c, opciones }); },
     fetch: (ruta: string, opciones: any) => enviar(ruta, JSON.parse(opciones.body)),
   };
   const bloque = fuente.slice(fuente.indexOf('const CLAVE_MOVIMIENTO ='), fuente.indexOf('\npintar();\nawait cargarCatalogo();'));
@@ -45,7 +47,7 @@ function pantalla(memoria: Map<string, string>, enviar: (ruta: string, cuerpo: a
   // Los mensajes de WhatsApp (nombreDe, totalDe, mensajeAbono, textoRecibo...) viven antes del bloque (#878).
   const mensajes = fuente.slice(fuente.indexOf('const enlaceWhatsApp ='), fuente.indexOf('/* ---------- crear'));
   const abrir = runInNewContext(`${ayudas}\n${mensajes}\n${bloque}\nabrirMovimiento`, contexto);
-  return { $, abrir, lista, guardar: () => $('form-mover').submit({ preventDefault() {} }) };
+  return { $, abrir, lista, impresiones, guardar: () => $('form-mover').submit({ preventDefault() {} }) };
 }
 
 test('abono con respuesta perdida conserva ID, importe y caja, incluso al recargar la página', async () => {
@@ -338,6 +340,7 @@ test('nuevo apartado por transferencia (#875): el anticipo sale del comprobante;
   const campos = new Map<string, any>();
   const $ = (id: string) => { if (!campos.has(id)) campos.set(id, { value: '' }); return campos.get(id); };
   let tipoEntrega = 'tienda';
+  let respuestaAqui: string | undefined = 'no';
   const bloque = fuente.slice(fuente.indexOf('function calcular() {'), fuente.indexOf('function pintar() {'))
     + fuente.slice(fuente.indexOf('/** Renglón de solo lectura con lo que se va a registrar con transferencia'), fuente.indexOf('function validar() {'));
   const desde = fuente.indexOf('const centavos =');
@@ -346,12 +349,18 @@ test('nuevo apartado por transferencia (#875): el anticipo sale del comprobante;
   const piezas = [{ precio: 25000, cantidad: 1 }];
   const { calcular, textoCobro } = runInNewContext(`${ayudas}\n${avisoSrc}\n${bloque}\n({ calcular, textoCobro })`, {
     $, piezas, Number, Math, envioDe, anticipoMinimoDe, importeDeComprobante, pesos: (n: number) => `$${n / 100}`,
-    entrega: () => tipoEntrega, telefonoLimpio: () => '4441234567',
+    entrega: () => tipoEntrega, telefonoLimpio: () => '4441234567', aqui: () => respuestaAqui,
   });
   $('cliente').value = 'Ana'; $('caja-nombre').value = 'Caja 1'; $('forma').value = 'transferencia';
   $('monto-transf').value = '150';
   assert.equal(calcular().anticipo, 15000);
   assert.equal(calcular().motivo, '');
+  // #1009: sin contestar «¿El cliente está aquí en la tienda?» no se aparta, y dice por qué; con cualquier respuesta sí.
+  respuestaAqui = undefined;
+  assert.equal(calcular().motivo, 'Elige si el cliente está aquí en la tienda.');
+  respuestaAqui = 'si';
+  assert.equal(calcular().motivo, '');
+  respuestaAqui = 'no';
   assert.equal(textoCobro(calcular()), 'Se registra anticipo de $150. Faltan $100.');
   $('monto-transf').value = '400';
   assert.equal(calcular().anticipo, 25000);                                  // topado al total del apartado
@@ -663,4 +672,155 @@ test('#1011: con existencia aquí no se consulta a otras tiendas; la cuenta cont
   assert.equal(p.piezas[0].cantidad, 1);
   assert.equal(p.aviso(), 'Lámpara: solo hay 1 en existencia.');
   assert.deepEqual(p.peticiones, []);
+});
+
+/* ---------- #1009: «¿El cliente está aquí?» y el comprobante impreso ---------- */
+
+test('#1009 la pregunta «¿El cliente está aquí en la tienda?» existe, sin respuesta por omisión, y no viaja al servidor', () => {
+  const radios = [...fuente.matchAll(/<input type="radio" name="aqui"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(radios.length, 2);
+  assert.ok(radios.every((r) => !/checked/.test(r) && /required/.test(r)), 'ninguna viene marcada y las dos son obligatorias');
+  assert.match(fuente, /<legend>¿El cliente está aquí en la tienda\?<\/legend>/);
+  assert.match(fuente, /Sí, está aquí/);
+  assert.match(fuente, /No, es por WhatsApp/);
+  const cuerpo = fuente.slice(fuente.indexOf('const cuerpo = {'), fuente.indexOf("decir('clave-error', '');"));
+  assert.doesNotMatch(cuerpo, /aqui|estaAqui/, 'la respuesta no se manda a /api/pedidos');
+  // «Apartar» pide contestarla antes de revisar el anticipo, así que sin responder no registra.
+  assert.ok(fuente.indexOf("motivo = 'Elige si el cliente está aquí en la tienda.'") > fuente.indexOf("motivo = 'El WhatsApp debe tener 10 dígitos.'"));
+});
+
+test('#1009 tras un abono en efectivo se intenta abrir el cajón (sin imprimir); en tarjeta no, y el botón del recibo sigue al pedido', async () => {
+  const pedido = { folio: 17, cliente: 'Ana López', telefono: '4441234567', entrega: 'tienda', estado: 'apartado', subtotal: 25000, envio: 0, anticipo: 10000, saldo: 10000,
+    faltante: 15000, vence_en: '2026-11-25T10:00:00.000Z', liquidado_en: null, viernes_envio: null, lineas: [] };
+  const ok = async () => ({ ok: true, status: 200, json: async () => ({ faltante: 0 }) });
+  const efectivo = pantalla(new Map(), ok, true, [pedido]);
+  efectivo.abrir(17, 'abono');
+  efectivo.$('mover-forma').value = 'efectivo';
+  efectivo.$('mover-importe').value = '50';
+  await efectivo.guardar();
+  assert.equal(efectivo.$('recibo-imprimir').hidden, false);
+  assert.equal(efectivo.impresiones.length, 1);
+  assert.equal(efectivo.impresiones[0].opciones.imprimir, false);
+  assert.equal(efectivo.impresiones[0].c.pedido.folio, 17);
+  assert.equal(efectivo.impresiones[0].c.efectivo, true);
+  const tarjeta = pantalla(new Map(), ok, true, [{ ...pedido }]);
+  tarjeta.abrir(17, 'abono');
+  tarjeta.$('mover-forma').value = 'tarjeta';
+  tarjeta.$('mover-importe').value = '50';
+  await tarjeta.guardar();
+  assert.equal(tarjeta.impresiones.length, 0);
+  // Sin el pedido en la lista no hay de dónde imprimir: el botón se oculta.
+  const sin = pantalla(new Map(), ok);
+  sin.abrir(17, 'abono');
+  sin.$('mover-forma').value = 'tarjeta';
+  sin.$('mover-importe').value = '50';
+  sin.lista.length = 0;
+  await sin.guardar();
+  assert.equal(sin.$('recibo-imprimir').hidden, true);
+});
+
+function comprobante(op: { usb?: boolean; permiso?: boolean; imprime?: boolean; cajon?: boolean } = {}) {
+  const elementos = new Map<string, any>();
+  const $ = (id: string) => {
+    if (!elementos.has(id)) elementos.set(id, { value: '', textContent: '', className: '', hidden: false, checked: true, dataset: {},
+      addEventListener(tipo: string, fn: any) { this[tipo] = fn; }, focus() {}, scrollIntoView() {} });
+    return elementos.get(id);
+  };
+  const llamadas: string[] = [];
+  let lista = false;
+  const contexto = {
+    $, navigator: op.usb === false ? {} : { usb: {} }, pedidos: [], piezas: [], idIntento: 'x', anticipoTocado: true,
+    document: { querySelectorAll: () => [$('radio-aqui')], querySelector: () => $('radio-entrega') },
+    decir: (id: string, texto: string, clase = '') => { $(id).textContent = texto; $(id).clase = clase; },
+    pintar() {}, cargarLista() {}, cargarCatalogo() {}, mostrarTransferencia() {}, limpiarAdjunto() {},
+    piezasDe: () => 'Pieza', totalDe: () => 25000, pesos: (n: number) => `$${n / 100}`, fecha: (s: string) => s.slice(0, 10), enlaceWhatsApp: () => '#',
+    mensajeConfirmar: () => '', avisoExcedente: () => '', Promise, String,
+    impresoraLista: () => lista,
+    reconectarImpresora: async () => { llamadas.push('reconectar'); lista = op.permiso ?? true; return lista; },
+    conectarImpresora: async () => { llamadas.push('conectar'); lista = true; },
+    abrirCajon: async () => { llamadas.push('cajon'); return op.cajon ?? true; },
+    imprimirApartado: async () => { llamadas.push('imprimir'); const bien = op.imprime ?? true; if (!bien) lista = false; return bien; },
+    soltarImpresora: async () => { llamadas.push('soltar'); lista = false; },
+    explicarErrorUsb: (e: any) => String(e?.message ?? e), errorImpresora: () => 'NetworkError: a los 64 de 900 bytes',
+  };
+  const bloque = fuente.slice(fuente.indexOf('function mostrarListo('), fuente.indexOf("$('otro-apartado')"));
+  const { mostrarListo } = runInNewContext(`${bloque}\n({ mostrarListo })`, contexto);
+  const esperar = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); };
+  return { $, llamadas, mostrarListo, esperar };
+}
+const apartado = { folio: 17, cliente: 'Ana', telefono: '4441234567', entrega: 'tienda', anticipo: 10000, faltante: 15000, vence_en: '2026-11-25T10:00:00.000Z' };
+
+test('#1009 con «No, es por WhatsApp» no se toca la impresora; con «Sí» se imprime solo, el cajón primero, y se suelta al terminar', async () => {
+  const no = comprobante();
+  no.mostrarListo(apartado, 'efectivo', 0, false);
+  await no.esperar();
+  assert.deepEqual(no.llamadas, []);
+  assert.match(no.$('listo-aviso').textContent, /cajón/, 'queda la nota de siempre');
+  assert.equal(no.$('listo').hidden, false);
+  const si = comprobante();
+  si.mostrarListo(apartado, 'efectivo', 0, true);
+  await si.esperar();
+  assert.deepEqual(si.llamadas, ['reconectar', 'cajon', 'imprimir', 'soltar']);
+  assert.equal(si.$('listo-impresion').textContent, 'Comprobante impreso.');
+  assert.equal(si.$('listo-aviso').textContent, '', 'el cajón abrió: ya no hace falta la nota');
+  assert.equal(si.$('listo-folio').textContent, 'P-17');
+  // Con tarjeta no se abre el cajón.
+  const tarjeta = comprobante();
+  tarjeta.mostrarListo(apartado, 'tarjeta', 0, true);
+  await tarjeta.esperar();
+  assert.deepEqual(tarjeta.llamadas, ['reconectar', 'imprimir', 'soltar']);
+});
+
+test('#1009 si la impresión falla el apartado ya está registrado: avisa en claro, suelta el USB y «Imprimir comprobante» reintenta sin reabrir el cajón', async () => {
+  const c = comprobante({ imprime: false });
+  c.mostrarListo(apartado, 'efectivo', 0, true);
+  await c.esperar();
+  assert.deepEqual(c.llamadas, ['reconectar', 'cajon', 'imprimir', 'soltar']);
+  const aviso = c.$('listo-impresion');
+  assert.equal(aviso.clase, 'error');
+  assert.match(aviso.textContent, /^El apartado P-17 ya quedó registrado, pero el comprobante no salió: NetworkError.*Imprimir comprobante.*WhatsApp/);
+  assert.equal(c.$('listo').hidden, false, 'el panel con su folio y el WhatsApp siguen ahí');
+  await c.$('listo-imprimir').click();   // un clic real: la pantalla vuelve a intentar
+  await c.esperar();
+  assert.equal(c.llamadas.filter((l) => l === 'cajon').length, 1, 'el cajón no se vuelve a abrir');
+  assert.equal(c.llamadas.filter((l) => l === 'imprimir').length, 2);
+  assert.equal(c.llamadas.filter((l) => l === 'soltar').length, 2);
+});
+
+test('#1009 sin permiso previo no se pide solo (no hay clic); el botón sí lo pide, y sin WebUSB solo avisa', async () => {
+  const c = comprobante({ permiso: false });
+  c.mostrarListo(apartado, 'transferencia', 0, true);
+  await c.esperar();
+  assert.deepEqual(c.llamadas, ['reconectar', 'soltar']);
+  assert.match(c.$('listo-impresion').textContent, /ya quedó registrado.*no salió.*no está lista/);
+  await c.$('listo-imprimir').click();
+  await c.esperar();
+  assert.deepEqual(c.llamadas.slice(2), ['reconectar', 'conectar', 'imprimir', 'soltar']);
+  assert.equal(c.$('listo-impresion').textContent, 'Comprobante impreso.');
+  const celular = comprobante({ usb: false });
+  celular.mostrarListo(apartado, 'transferencia', 0, true);
+  await celular.esperar();
+  assert.ok(!celular.llamadas.includes('imprimir'));
+  assert.match(celular.$('listo-impresion').textContent, /este navegador no puede usar la impresora/);
+});
+
+test('#1009 las reglas del comprobante son las del mensaje de WhatsApp: la misma redacción está en mensajeConfirmar', async () => {
+  const { bytesApartado } = await import('../public/impresora.js');
+  const mensaje = fuente.slice(fuente.indexOf('const mensajeConfirmar ='), fuente.indexOf('// #800: la pieza vino de otra tienda'));
+  const papel = (p: object) => new TextDecoder().decode(bytesApartado({ cliente: 'Ana', folio: 17, lineas: [], subtotal: 0, envio: 0, saldo: 0, faltante: 0, estado: 'apartado',
+    recoge_en_nombre: 'Soledad', vence_en: '2026-11-25T18:00:00.000Z', ...p } as never)).replace(/\n/g, ' ');
+  const sinTildes = (t: string) => t.replace(/[áéíóú]/g, (c) => ({ á: 'a', é: 'e', í: 'i', ó: 'o', ú: 'u' }[c] as string));
+  for (const frase of ['Si no lo recoges a tiempo, tu anticipo queda como saldo a favor por 1 mes.', 'Al recogerlo pagas lo que falta:', 'Ya está pagado completo.']) {
+    assert.ok(mensaje.includes(frase), `mensajeConfirmar ya no dice: ${frase}`);
+  }
+  const tienda = papel({ entrega: 'tienda', faltante: 15000 });
+  assert.ok(tienda.includes('Si no lo recoges a tiempo, tu anticipo queda como saldo a favor por 1 mes.'));
+  assert.ok(tienda.includes('Al recogerlo pagas lo que falta: $150.00.'));
+  assert.ok(papel({ entrega: 'tienda', faltante: 0 }).includes('Ya esta pagado completo.'));
+  const envio = papel({ entrega: 'envio', liquidado_en: null });
+  for (const frase of ['Liquida piezas + envío antes del jueves a las 20:00 para salir ese viernes; desde esa hora sale el viernes siguiente. Envío $99, gratis desde $1,000 en piezas.',
+    'cada pieza o abono renueva 7 días. Al vencer, lo pagado queda como saldo a favor por 1 mes.']) {
+    assert.ok(mensaje.includes(frase), `mensajeConfirmar ya no dice: ${frase}`);
+    assert.ok(envio.includes(sinTildes(frase)), `el comprobante no dice: ${frase}`);
+  }
 });
