@@ -123,3 +123,49 @@ test('#1034: el toque de un botón de respuesta se ve como el título del botón
   const [c] = (await conversaciones({ WHATSAPP_EVENTOS: kv } as Env, AHORA))!;
   assert.deepEqual(c.mensajes.map((m) => m.texto), ['Av. Salk', '[interactive]']);
 });
+
+// Issue #1047: usuarios de WhatsApp con nombre de usuario llegan sin teléfono, solo con BSUID (cargas inventadas).
+const ANA = 'MX.1000000000000000001', LUIS = 'MX.1000000000000000002';
+const sinTelefono = (id: string, bsuid: string, cuando: string, texto = 'hola', nombre = 'Ana') => evento(
+  [{ id, from_user_id: bsuid, type: 'text', text: { body: texto }, timestamp: String(Date.parse(cuando) / 1000) }],
+  [{ user_id: bsuid, profile: { name: nombre, username: 'ana.prueba' } }]);
+
+test('#1047: sin teléfono la conversación se agrupa por BSUID, se marca sin_telefono y no se mezcla con otra persona', async () => {
+  const { kv } = almacen({
+    'event:1': sinTelefono('a', ANA, '2026-10-12T19:00:00Z', 'Horario?'),
+    'event:2': sinTelefono('b', ANA, '2026-10-12T19:05:00Z', 'Gracias'),
+    'event:3': sinTelefono('c', LUIS, '2026-10-12T18:00:00Z', 'Hola', 'Luis'),
+    'event:4': entrante('d', '5214421234567', '2026-10-12T17:00:00Z'),
+  });
+  const lista = (await conversaciones({ WHATSAPP_EVENTOS: kv } as Env, AHORA))!;
+  assert.deepEqual(lista.map((c) => [c.de, c.sin_telefono, c.mensajes.length]), [[ANA, true, 2], [LUIS, true, 1], ['5214421234567', false, 1]]);
+  assert.equal(lista[0].nombre, 'Ana');
+  assert.equal(lista[0].puede_responder, true);
+});
+
+test('#1047: la misma persona con teléfono en un mensaje y sin él en otro es una sola conversación, también con lo que le respondió el personal', async () => {
+  const { kv } = almacen({
+    'event:1': evento([{ id: 'a', from: '5214421234567', from_user_id: ANA, type: 'text', text: { body: 'Hola' }, timestamp: String(Date.parse('2026-10-12T18:00:00Z') / 1000) }]),
+    'event:2': sinTelefono('b', ANA, '2026-10-12T19:00:00Z', 'Sigo aquí'),
+    'saliente:s1': JSON.stringify({ id: 's1', para: ANA, texto: 'Claro', enviado_por: 'asistente automático', creado: '2026-10-12T19:01:00Z' }),
+  });
+  const lista = (await conversaciones({ WHATSAPP_EVENTOS: kv } as Env, AHORA))!;
+  assert.equal(lista.length, 1);
+  assert.equal(lista[0].de, '5214421234567');
+  assert.equal(lista[0].sin_telefono, false);
+  assert.deepEqual(lista[0].mensajes.map((m) => m.texto), ['Hola', 'Sigo aquí', 'Claro']);
+});
+
+test('#1047: a quien no tiene teléfono visible se le responde con `recipient`, no con `to`', async () => {
+  const { kv, guardados } = almacen({ 'event:1': sinTelefono('a', ANA, new Date(Date.now() - 60_000).toISOString()) });
+  const envios = enviosReales(200, 'wamid.bsuid');
+  try {
+    const env = { WHATSAPP_EVENTOS: kv, WHATSAPP_ACCESS_TOKEN: 'token-prueba', WHATSAPP_PHONE_NUMBER_ID: '1433484303171531' } as unknown as Env;
+    const r = await responderApi(pedir({ de: ANA, texto: 'Sí, abrimos a las 11' }), env, 'dueno@x.com');
+    assert.equal(r.status, 201);
+    assert.equal(envios.llamadas[0].cuerpo.recipient, ANA);
+    assert.equal(envios.llamadas[0].cuerpo.to, undefined);
+    assert.equal(JSON.parse(guardados.get('saliente:wamid.bsuid')!).para, ANA);
+    assert.equal((await responderApi(pedir({ de: 'no es un id', texto: 'x' }), env, 'dueno@x.com')).status, 400);
+  } finally { envios.restaurar(); }
+});

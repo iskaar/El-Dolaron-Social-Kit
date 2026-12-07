@@ -642,3 +642,133 @@ test('#1041: con tienda elegida sigue avisando una sola vez por pausa', async ()
     assert.equal(tienda.avisos.length, 1);
   } finally { reloj.mock.restore(); r.restaurar(); }
 });
+
+// Issue #1047: quien usa nombre de usuario de WhatsApp puede llegar sin `from` (teléfono), solo con `from_user_id` (BSUID). Cargas inventadas.
+const ANA = 'MX.1000000000000000001', LUIS = 'MX.1000000000000000002';
+const sinTel = (m, bsuid) => { const { from, ...resto } = m; return { ...resto, from_user_id: bsuid }; };
+
+test('#1047: con teléfono todo sigue igual (clave y envío por `to`) y se guarda el alias del BSUID', async () => {
+  const r = red('Abrimos de 11:00 a 20:00.\nSCORE: 2');
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    await correr(env, [{ ...texto('b1', '5214421234567', '¿Qué me recomiendan para un regalo de cumpleaños de mi mamá?'), from_user_id: ANA }]);
+    assert.equal(r.llamadas.meta[0].to, '5214421234567');
+    assert.equal(r.llamadas.meta[0].recipient, undefined);
+    assert.equal(env.EVENTS.guardados.has('historial:5214421234567'), true);
+    assert.equal(env.EVENTS.guardados.get(`alias:${ANA}`), '5214421234567');
+  } finally { r.restaurar(); }
+});
+
+test('#1047: sin teléfono, texto de quien trae solo BSUID: contesta con `recipient`, guarda, escala, pausa y avisa sin ningún identificador', async () => {
+  const r = red('Eso lo confirmo con el equipo. ESCALAR');
+  const tienda = tiendaAvisos();
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    await correr(env, [sinTel(texto('b2', '', PREGUNTA), ANA)]);
+    assert.equal(r.llamadas.meta.length, 1);
+    assert.equal(r.llamadas.meta[0].recipient, ANA);
+    assert.equal(r.llamadas.meta[0].to, undefined);
+    assert.equal(env.EVENTS.guardados.has(`historial:${ANA}`), true);
+    assert.equal(env.EVENTS.guardados.has(`pausado:${ANA}`), true);
+    assert.equal(env.EVENTS.guardados.has(`avisado:${ANA}`), true);
+    assert.equal(env.EVENTS.guardados.has(`cuota:${new Date().toISOString().slice(0, 10)}:${ANA}`), true);
+    const salida = [...env.EVENTS.guardados.entries()].find(([k]) => k.startsWith('saliente:'));
+    assert.equal(JSON.parse(salida[1]).para, ANA);
+    assert.deepEqual(avisosDe(tienda), [{ motivo: 'escalada' }]);
+    assert.doesNotMatch(JSON.stringify(tienda.avisos), /MX\.|factura/);
+    // Pausado: no vuelve a contestar.
+    await correr(env, [sinTel(texto('b3', '', '¿Hay?'), ANA)]);
+    assert.equal(r.llamadas.meta.length, 1);
+  } finally { r.restaurar(); }
+});
+
+test('#1047: toque de botón de tienda e imagen de quien trae solo BSUID se contestan con `recipient`; la imagen avisa', async () => {
+  const r = red('no debe usarse');
+  const tienda = tiendaAvisos();
+  const reloj = mock.method(Date, 'now', () => LUNES_3PM);
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    await correr(env, [sinTel(toqueTienda('b4', '', 'salk'), ANA)]);
+    assert.ok(r.llamadas.meta.length >= 1 && r.llamadas.meta.every((m) => m.recipient === ANA && m.to === undefined));
+    assert.equal(env.EVENTS.guardados.get(`tienda:${ANA}`), 'salk');
+    const antes = r.llamadas.meta.length;
+    await correr(env, [sinTel({ id: 'b5', type: 'image', image: {} }, ANA)]);
+    assert.match(r.llamadas.meta[antes].text.body, /Recibimos tu imagen/);
+    assert.equal(r.llamadas.meta[antes].recipient, ANA);
+    assert.deepEqual(avisosDe(tienda), [{ motivo: 'imagen', tienda: 'salk' }]);
+  } finally { reloj.mock.restore(); r.restaurar(); }
+});
+
+test('#1047: la misma persona no se parte: con teléfono en un mensaje y sin él en otro comparte historial y pausa', async () => {
+  const r = red('Eso lo confirmo con el equipo. ESCALAR');
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    await correr(env, [{ ...texto('b6', '5214421234567', PREGUNTA), from_user_id: ANA }]);
+    assert.equal(env.EVENTS.guardados.has('pausado:5214421234567'), true);
+    await correr(env, [sinTel(texto('b7', '', '¿Hay?'), ANA)]);
+    assert.equal(r.llamadas.meta.length, 1, 'pausada por el mensaje anterior');
+    assert.equal(env.EVENTS.guardados.has(`pausado:${ANA}`), false);
+    env.EVENTS.guardados.delete('pausado:5214421234567');
+    await correr(env, [sinTel(texto('b8', '', '¿Y hacen envíos a toda la república?'), ANA)]);
+    assert.equal(r.llamadas.meta[1].to, '5214421234567');
+    assert.equal(r.llamadas.meta[1].recipient, undefined);
+  } finally { r.restaurar(); }
+});
+
+test('#1047: dos personas distintas sin teléfono no se mezclan; el eco de coexistencia pausa solo a la suya', async () => {
+  const r = red('Claro, te ayudo.\nSCORE: 2');
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    const eco = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'smb_message_echoes', value: {
+      messaging_product: 'whatsapp', metadata: { phone_number_id: 'p' },
+      message_echoes: [{ from: '524445437754', to_user_id: ANA, id: 'eco-b', type: 'text', text: { body: 'Hola' } }],
+    } }] }] });
+    await worker.fetch(firmado(eco), env, ctx);
+    await Promise.all(pendientes.splice(0));
+    assert.equal(env.EVENTS.guardados.has(`pausado:${ANA}`), true);
+    await correr(env, [sinTel(texto('b9', '', '¿Qué me recomiendan para un regalo de cumpleaños de mi mamá?'), ANA)]);
+    assert.equal(r.llamadas.meta.length, 0);
+    await correr(env, [sinTel(texto('b10', '', '¿Qué me recomiendan para un regalo de cumpleaños de mi papá?'), LUIS)]);
+    assert.equal(r.llamadas.meta.length, 1);
+    assert.equal(r.llamadas.meta[0].recipient, LUIS);
+    assert.equal(env.EVENTS.guardados.has(`historial:${LUIS}`), true);
+    assert.equal(env.EVENTS.guardados.has(`historial:${ANA}`), false);
+    // Sin teléfono ni BSUID válido no hay a quién contestar.
+    await correr(env, [{ id: 'b11', type: 'text', text: { body: 'hola' } }, sinTel(texto('b12', '', 'hola'), 'no es un id')]);
+    assert.equal(r.llamadas.meta.length, 1);
+  } finally { r.restaurar(); }
+});
+
+test('#1047: el alias se escribe una sola vez mientras no cambie, y un KV que falla al leerlo o escribirlo no impide contestar', async () => {
+  const r = red('Abrimos de 11:00 a 20:00.\nSCORE: 2');
+  const errores = mock.method(console, 'error', () => {});
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    const alias = [];
+    const poner = env.EVENTS.put;
+    env.EVENTS.put = async (k, v, o) => { if (k.startsWith('alias:')) alias.push(k); return poner(k, v, o); };
+    const hola = (id) => ({ ...texto(id, '5214421234567', '¿Qué me recomiendan para un regalo de cumpleaños de mi mamá?'), from_user_id: ANA });
+    await correr(env, [hola('c1')]);
+    await correr(env, [hola('c2')]);
+    assert.equal(r.llamadas.meta.length, 2);
+    assert.deepEqual(alias, [`alias:${ANA}`]);
+
+    // Escribir falla: con teléfono se contesta igual.
+    const roto = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    const poner2 = roto.EVENTS.put;
+    roto.EVENTS.put = async (k, v, o) => { if (k.startsWith('alias:')) throw new Error('KV caído'); return poner2(k, v, o); };
+    await correr(roto, [hola('c3')]);
+    assert.equal(r.llamadas.meta.length, 3);
+    assert.equal(r.llamadas.meta[2].to, '5214421234567');
+
+    // Leer falla: con teléfono se contesta con él; sin teléfono, con el BSUID.
+    const ciego = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    const leer = ciego.EVENTS.get;
+    ciego.EVENTS.get = async (k, t) => { if (k.startsWith('alias:')) throw new Error('KV caído'); return leer(k, t); };
+    await correr(ciego, [hola('c4')]);
+    await correr(ciego, [sinTel(texto('c5', '', '¿Y hacen envíos a toda la república?'), LUIS)]);
+    assert.equal(r.llamadas.meta[3].to, '5214421234567');
+    assert.equal(r.llamadas.meta[4].recipient, LUIS);
+    assert.doesNotMatch(JSON.stringify(errores.mock.calls), /MX\.|5214421234567/);
+  } finally { errores.mock.restore(); r.restaurar(); }
+});
