@@ -175,6 +175,58 @@ export async function listarContactos(db: D1Database, f: FiltrosContactos, limit
   return { totales: totales!, total: coinciden!.n, contactos };
 }
 
+// ---- «Quién sí entró al grupo» (PR E): carga manual de la lista de integrantes ----
+/** Con menos teléfonos reconocibles que esto la lista se toma como parcial o pegada por error: se marca quién está, pero no quién salió. */
+export const MIN_PARA_SALIDAS = 5;
+export const TEXTO_GRUPO_MAX = 200_000;   // caracteres; un grupo de 1000 personas con nombre ronda los 40 000
+
+/**
+ * Teléfonos de un texto libre: cualquier secuencia con forma de teléfono (con +, espacios, guiones, puntos, paréntesis) por línea o
+ * separada por comas, normalizada con `telefonoWa` y sin repetidos. Lo demás (nombres, «~», fechas, avisos) se ignora.
+ * Si una línea trae varios números separados por espacios, se prueba cada trozo.
+ */
+export function telefonosDeTexto(texto: string): string[] {
+  const vistos = new Set<string>();
+  for (const trozo of texto.split(/[\r\n,;|\t]+/)) {
+    for (const m of trozo.match(/\+?\(?\d[\d\s().  ‐-―-]{6,}\d/g) ?? []) {
+      const entero = telefonoWa(m);
+      for (const t of entero ? [entero] : m.split(/\s+/).map((x) => telefonoWa(x))) if (t) vistos.add(t);
+    }
+  }
+  return [...vistos];
+}
+
+export type ResumenGrupo = { tienda: string; leidos: number; contactos: number; no_coinciden: number; nuevos: number; ya_estaban: number;
+  salieron: number; salidas_aplicadas: boolean; minimo: number };
+
+/**
+ * Cruza `telefonos` con `contactos_wa` y actualiza `contactos_wa_grupo` de esa tienda en una `batch` (atómica, idempotente):
+ * los contactos presentes quedan con `verificado_en = ahora` y sin `salio_en`; los marcados antes y ausentes ahora reciben `salio_en`
+ * (solo si se leyeron al menos MIN_PARA_SALIDAS teléfonos). Los teléfonos que no son contactos se descartan: no se guardan en ninguna parte.
+ * Ambas sentencias leen los contactos por teléfono dentro del propio SQL, así un contacto borrado entre la lectura y la escritura no rompe la `batch`.
+ */
+export async function cargarGrupo(db: D1Database, tienda: string, telefonos: string[], ahora = Date.now()): Promise<ResumenGrupo> {
+  const lista = JSON.stringify(telefonos), en = new Date(ahora).toISOString();
+  const [{ results: presentes }, { results: marcas }] = await Promise.all([
+    db.prepare(`select id from contactos_wa where no_registrar = 0 and telefono in (select value from json_each(?))`).bind(lista).all<{ id: number }>(),
+    db.prepare(`select contacto_id, salio_en from contactos_wa_grupo where tienda = ?`).bind(tienda).all<{ contacto_id: number; salio_en: string }>(),
+  ]);
+  const aqui = new Set(presentes.map((p) => p.id));
+  const activos = marcas.filter((m) => m.salio_en === '').map((m) => m.contacto_id);
+  const ya = new Set(activos);
+  const aplicar = telefonos.length >= MIN_PARA_SALIDAS;
+  const salieron = aplicar ? activos.filter((id) => !aqui.has(id)).length : 0;
+  const quienes = `select id from contactos_wa where no_registrar = 0 and telefono in (select value from json_each(?3))`;
+  const sentencias = [db.prepare(`insert into contactos_wa_grupo (contacto_id, tienda, verificado_en, salio_en)
+      select id, ?1, ?2, '' from contactos_wa where no_registrar = 0 and telefono in (select value from json_each(?3)) and true
+      on conflict (contacto_id, tienda) do update set verificado_en = excluded.verificado_en, salio_en = ''`).bind(tienda, en, lista)];
+  if (aplicar) sentencias.push(db.prepare(`update contactos_wa_grupo set salio_en = ?2 where tienda = ?1 and salio_en = '' and contacto_id not in (${quienes})`).bind(tienda, en, lista));
+  await db.batch(sentencias);
+  return { tienda, leidos: telefonos.length, contactos: aqui.size, no_coinciden: telefonos.length - aqui.size,
+    nuevos: [...aqui].filter((id) => !ya.has(id)).length, ya_estaban: [...aqui].filter((id) => ya.has(id)).length,
+    salieron, salidas_aplicadas: aplicar, minimo: MIN_PARA_SALIDAS };
+}
+
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
@@ -192,6 +244,17 @@ export async function rutaContactos(request: Request, env: Env, url: URL): Promi
       if (!f) return json({ error: 'Filtro no válido.' }, 400);
       const r = await listarContactos(env.DB, f, POR_PAGINA, (f.pagina - 1) * POR_PAGINA);
       return json({ ...r, pagina: f.pagina, por_pagina: POR_PAGINA });
+    }
+    if (request.method === 'POST' && accion === '/api/contactos/grupo') {
+      if (Number(request.headers.get('content-length') ?? 0) > TEXTO_GRUPO_MAX * 4) return json({ error: 'El texto es demasiado grande.' }, 413);
+      const texto = await request.text();
+      let cuerpo: { tienda?: unknown; texto?: unknown } | null = null;
+      try { cuerpo = texto.length <= TEXTO_GRUPO_MAX * 4 ? JSON.parse(texto) : null; } catch { /* cuerpo = null */ }
+      if (!cuerpo || typeof cuerpo !== 'object' || !esTienda(cuerpo.tienda) || typeof cuerpo.texto !== 'string') return json({ error: 'Elige la tienda y pega la lista.' }, 400);
+      if (cuerpo.texto.length > TEXTO_GRUPO_MAX) return json({ error: 'El texto es demasiado grande.' }, 413);
+      const telefonos = telefonosDeTexto(cuerpo.texto);
+      if (!telefonos.length) return json({ error: 'No encontré ningún teléfono en el texto pegado.' }, 400);
+      return json(await cargarGrupo(env.DB, cuerpo.tienda, telefonos));
     }
     if (request.method === 'POST' && (accion === '/api/contactos/borrar' || accion === '/api/contactos/no-registrar')) {
       const texto = await request.text();
