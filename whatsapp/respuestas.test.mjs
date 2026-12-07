@@ -47,15 +47,16 @@ test('#1025: con una sucursal nombrada llega su ficha (dirección, cómo llegar,
 
 test('#1025: llegada desde anuncio: bienvenida con las 3 tiendas y la pregunta, sin afirmar nada que caduque', () => {
   const bienvenida = respuestaPara('¡Hola! ¿Me pueden dar más información?');
-  const deAnuncio = respuestaFija('quiero informes', { llegaDeAnuncio: true });
-  assert.equal(deAnuncio, bienvenida);
-  assert.equal(respuestaFija('quiero informes'), null); // sin anuncio ni saludo sigue el modelo
+  // El prellenado del anuncio empieza con «Hola»: la bienvenida sale por el saludo. Lo demás va al modelo.
+  assert.equal(respuestaFija('Hola, quiero más información'), bienvenida);
+  assert.equal(respuestaFija('¿tienen juguetes?'), null);
+  assert.equal(respuestaFija('quiero informes'), null);
   assert.match(bienvenida, /Mercancía y ropa americana\. Calidad americana, precio mexicano\./);
   assert.match(bienvenida, /3 tiendas.*Jardín Hidalgo 129.*Prol\. Coronel Romero 515-A.*Av\. Salk 1010.*cuál te queda más cerca.*cómo llegar.*grupo de WhatsApp de esa tienda/s);
   assert.doesNotMatch(bienvenida, /promoci|descuento|navidad|reyes|inauguraci/i);
   // Una pregunta concreta del anuncio gana a la bienvenida.
-  assert.match(respuestaFija('cuales son sus horarios', { llegaDeAnuncio: true }), /Cada tienda tiene su horario/);
-  assert.match(respuestaFija('Salk', { llegaDeAnuncio: true }), /Av\. Salk 1010/);
+  assert.match(respuestaFija('cuales son sus horarios'), /Cada tienda tiene su horario/);
+  assert.match(respuestaFija('Salk'), /Av\. Salk 1010/);
 });
 
 test('sin promocion vigente: las preguntas de promo invitan a los grupos y a las tiendas; apartado y envio siguen (#583, #1025)', () => {
@@ -160,12 +161,12 @@ test('un fallo de envio no cambia el acuse a Meta', async () => {
   } finally { envio.restaurar(); }
 });
 
-test('#1025: quien llega de un anuncio recibe la bienvenida y, al decir su tienda, la ficha, sin gastar el modelo', async () => {
+test('#1025: quien llega de un anuncio con «Hola» recibe la bienvenida y, al decir su tienda, la ficha; una pregunta concreta no recibe la bienvenida', async () => {
   const envio = conEnvio();
   try {
     const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p', EVENTS: kv() };
-    // Clic a WhatsApp: Meta trae `referral` en el primer mensaje; el texto no es un saludo ni del FAQ.
-    const anuncio = { id: 'wamid.a1', from: '5214420000001', type: 'text', text: { body: 'Quiero más información' }, referral: { source_type: 'ad', source_id: '1' } };
+    // Clic a WhatsApp: Meta trae `referral` en el primer mensaje; el texto prellenado empieza con «Hola».
+    const anuncio = { id: 'wamid.a1', from: '5214420000001', type: 'text', text: { body: 'Hola, quiero más información' }, referral: { source_type: 'ad', source_id: '1' } };
     await worker.fetch(firmado(evento([anuncio])), env, ctx);
     await Promise.all(pendientes.splice(0));
     assert.match(envio.llamadas[0].cuerpo.text.body, /3 tiendas.*cuál te queda más cerca/s);
@@ -174,8 +175,9 @@ test('#1025: quien llega de un anuncio recibe la bienvenida y, al decir su tiend
     await Promise.all(pendientes.splice(0));
     assert.equal(envio.llamadas.length, 2);
     assert.match(envio.llamadas[1].cuerpo.text.body, /Av\. Salk 1010.*Domingos · 10:00 a\. m\. a 3:00 p\. m\..*JhnVd8oEChs99rUptOUdLJ/s);
-    // Sin `referral` y sin FAQ, el primer mensaje sigue sin bienvenida (va al modelo o al respaldo).
-    await worker.fetch(firmado(evento([{ id: 'wamid.b1', from: '5214420000002', type: 'text', text: { body: 'Quiero más información' } }])), env, ctx);
+    // Con `referral` pero una pregunta concreta que no es del FAQ: nada de bienvenida; va al modelo (aquí sin clave, al respaldo).
+    const juguetes = { id: 'wamid.b1', from: '5214420000002', type: 'text', text: { body: '¿tienen juguetes?' }, referral: { source_type: 'ad', source_id: '1' } };
+    await worker.fetch(firmado(evento([juguetes])), env, ctx);
     await Promise.all(pendientes.splice(0));
     assert.match(envio.llamadas[2].cuerpo.text.body, /lo confirma el equipo/);
   } finally { envio.restaurar(); }

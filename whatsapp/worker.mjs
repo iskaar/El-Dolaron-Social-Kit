@@ -147,13 +147,12 @@ async function responderMensajes(event, env) {
         const historial = await leerHistorial(env.EVENTS, de);
         if (esFinDeConversacion(texto, historial.length > 0)) continue;
         // Issue #1025: Meta manda `referral` en el primer mensaje de quien llega de un anuncio de Clic a WhatsApp.
-        // Sin datos del anuncio en el log: solo que llegó uno, para poder contarlos.
-        const llegaDeAnuncio = !!mensaje.referral && historial.length === 0;
-        if (llegaDeAnuncio) console.log(JSON.stringify({ event: 'whatsapp_anuncio' }));
+        // Solo se cuenta (sin datos del anuncio en el log); la respuesta no cambia por eso.
+        if (mensaje.referral && historial.length === 0) console.log(JSON.stringify({ event: 'whatsapp_anuncio' }));
 
         let respuesta;
         let tarjetas = [];
-        const fija = esSimple(texto) ? respuestaFija(texto, { llegaDeAnuncio }) : null;
+        const fija = esSimple(texto) ? respuestaFija(texto) : null;
         if (fija) {
           respuesta = { texto: fija, puntaje: 0, escalar: false };
         } else {

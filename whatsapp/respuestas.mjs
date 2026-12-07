@@ -4,7 +4,7 @@
 // vigente (la inauguración terminó, #583). Precios y existencias no están aquí: caen en el respaldo o en el modelo.
 import { BIENVENIDA, ENLACES, LISTA_GRUPOS, LISTA_HORARIOS, LISTA_TIENDAS, PREGUNTA_TIENDA, fichaDe, sucursalesEn } from './sucursales.mjs';
 
-const normalizar = (texto) => texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[^\p{L}\p{N}\s]/gu, ' ');
 
 const APARTADO = 'Sí apartamos: dejas $100 (o el total si cuesta menos) y te la guardamos 7 días; la recoges en cualquiera de las 3 tiendas. Escríbenos qué te interesa y el equipo te confirma.';
@@ -43,10 +43,10 @@ const contiene = (palabras, texto) => palabras.some((p) => new RegExp(`\\b${p}\\
 
 /**
  * Respuesta fija si el mensaje cae en el FAQ o es un saludo; null si hace falta el modelo (Issue #499).
- * Con `llegaDeAnuncio` (primer mensaje de alguien que viene de un anuncio de Clic a WhatsApp) lo que no
- * cae en el FAQ recibe la bienvenida con las 3 tiendas (Issue #1025).
+ * El texto prellenado de los anuncios de Clic a WhatsApp empieza con «Hola», así que su bienvenida sale por
+ * el saludo; cualquier otra pregunta, aunque venga de un anuncio, va al modelo (Issue #1025).
  */
-export function respuestaFija(texto, { llegaDeAnuncio = false } = {}) {
+export function respuestaFija(texto) {
   const limpio = normalizar(String(texto ?? ''));
   for (const r of RESPUESTAS) {
     if (r.sucursal) {
@@ -57,7 +57,7 @@ ${LISTA_TIENDAS}
 ${PREGUNTA_TIENDA}`;
     } else if (contiene(r.palabras, limpio)) return r.texto;
   }
-  if (contiene(SALUDO.palabras, limpio) || llegaDeAnuncio) return SALUDO.texto;
+  if (contiene(SALUDO.palabras, limpio)) return SALUDO.texto;
   return null;
 }
 

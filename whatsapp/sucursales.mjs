@@ -59,5 +59,5 @@ export const PREGUNTA_TIENDA = 'Dime cuál te queda más cerca y te mando cómo 
 /** Un grupo de WhatsApp por tienda, más el de ropa americana de Soledad. */
 export const LISTA_GRUPOS = `• Soledad: ${SUCURSALES.soledad.grupo}\n• Ropa americana (Soledad): ${GRUPO_ROPA}\n• Coronel Romero: ${SUCURSALES.romero.grupo}\n• Av. Salk: ${SUCURSALES.salk.grupo}`;
 
-/** Primer mensaje (saludo o llegada desde un anuncio): las 3 tiendas y a cuál le queda cerca. */
+/** Saludo (también el prellenado de los anuncios): las 3 tiendas y a cuál le queda cerca. */
 export const BIENVENIDA = `¡Hola! Gracias por escribir a El Dolarón. Mercancía y ropa americana. Calidad americana, precio mexicano.\nTenemos 3 tiendas en San Luis Potosí:\n${LISTA_TIENDAS}\n${PREGUNTA_TIENDA}`;
