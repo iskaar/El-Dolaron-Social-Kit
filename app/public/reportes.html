@@ -798,6 +798,10 @@
     </div>
     <div class="liga-cuerpo">
       <div class="liga-controles">
+        <div class="seg" id="liga-vista" role="group" aria-label="Tipo de tarjeta">
+          <button type="button" data-vista="sucursales" aria-pressed="true">Sucursales</button>
+          <button type="button" data-vista="revendedoras" aria-pressed="false">Revendedoras</button>
+        </div>
         <label class="campo" style="flex:1">Semana
           <select id="liga-semana"><option value="actual">Esta semana (en vivo)</option></select>
         </label>
@@ -1912,13 +1916,21 @@ $('bono-semanas').addEventListener('click', async (ev) => {
   cargarEquipo();
 });
 
-/* ---------- Tarjeta compartible de competencia entre sucursales y revendedoras (#1038) ---------- */
+/* ---------- Tarjeta compartible de competencia entre sucursales y revendedoras (#1038, #1040) ---------- */
 let datosLiga = null;
+let vistaLiga = 'sucursales';
 let turnoLiga = 0;
 function avisoLiga(texto, tono = '') {
   const el = $('liga-estado');
   el.textContent = texto;
   el.style.color = tono === 'ok' ? 'var(--bien)' : tono === 'error' ? 'var(--mal)' : 'var(--tinta-2)';
+}
+async function pintarTarjetaLigaActual() {
+  if (!datosLiga) return;
+  await renderizarTarjetaLiga($('liga-canvas'), datosLiga, vistaLiga);
+  $('liga-mensaje').textContent = mensajeWhatsApp(datosLiga, vistaLiga);
+  const que = vistaLiga === 'revendedoras' ? 'Revendedoras' : 'Sucursales';
+  avisoLiga(`Tarjeta de ${que} lista para compartir. Sin montos en pesos, solo porcentajes.`, 'ok');
 }
 async function cargarTarjetaLiga(semana = 'actual') {
   const turno = ++turnoLiga;
@@ -1934,10 +1946,8 @@ async function cargarTarjetaLiga(semana = 'actual') {
     sel.innerHTML = (datos.semanas_disponibles ?? []).map((s) =>
       `<option value="${escapar(s.clave)}">${s.en_vivo ? `Esta semana (en vivo) · ${rangoCorto(s.lunes, s.domingo)}` : `Cierre · ${rangoCorto(s.lunes, s.domingo)}`}</option>`).join('');
     sel.value = semana === 'actual' || semana === datos.semanas_disponibles?.[0]?.lunes ? 'actual' : semana;
-    await renderizarTarjetaLiga($('liga-canvas'), datos);
+    await pintarTarjetaLigaActual();
     if (turno !== turnoLiga) return;
-    $('liga-mensaje').textContent = mensajeWhatsApp(datos);
-    avisoLiga('Lista para compartir. No incluye montos en pesos, solo metas y porcentajes.', 'ok');
     // Mostrar botón nativo de compartir solo si el navegador soporta compartir archivos (celulares)
     try {
       const prueba = new File([new Uint8Array([0])], 'tarjeta.png', { type: 'image/png' });
@@ -1947,6 +1957,15 @@ async function cargarTarjetaLiga(semana = 'actual') {
     if (turno === turnoLiga) avisoLiga(e.message || 'No se pudo generar la tarjeta.', 'error');
   }
 }
+$('liga-vista').addEventListener('click', (ev) => {
+  const btn = ev.target.closest?.('button[data-vista]');
+  if (!btn || btn.dataset.vista === vistaLiga) return;
+  vistaLiga = btn.dataset.vista;
+  for (const b of $('liga-vista').querySelectorAll('button[data-vista]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.vista === vistaLiga));
+  }
+  pintarTarjetaLigaActual();
+});
 $('abrir-liga').addEventListener('click', () => {
   $('dlg-liga').showModal();
   cargarTarjetaLiga($('liga-semana').value || 'actual');
@@ -1961,7 +1980,7 @@ $('liga-descargar').addEventListener('click', async () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `el-dolaron-liga-${datosLiga.lunes}.png`;
+    a.download = `el-dolaron-${vistaLiga}-${datosLiga.lunes}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
     avisoLiga('Imagen descargada.', 'ok');
@@ -1980,7 +1999,7 @@ $('liga-copiar-img').addEventListener('click', async () => {
 $('liga-copiar-txt').addEventListener('click', async () => {
   if (!datosLiga) return;
   try {
-    await navigator.clipboard.writeText(mensajeWhatsApp(datosLiga));
+    await navigator.clipboard.writeText(mensajeWhatsApp(datosLiga, vistaLiga));
     avisoLiga('Mensaje copiado al portapapeles.', 'ok');
   } catch {
     avisoLiga('No se pudo copiar el mensaje.', 'error');
@@ -1990,8 +2009,9 @@ $('liga-compartir').addEventListener('click', async () => {
   if (!datosLiga) return;
   try {
     const blob = await canvasAPng($('liga-canvas'));
-    const archivo = new File([blob], `el-dolaron-liga-${datosLiga.lunes}.png`, { type: 'image/png' });
-    await navigator.share({ title: 'Liga de sucursales — El Dolarón', text: mensajeWhatsApp(datosLiga), files: [archivo] });
+    const archivo = new File([blob], `el-dolaron-${vistaLiga}-${datosLiga.lunes}.png`, { type: 'image/png' });
+    const titulo = vistaLiga === 'revendedoras' ? 'Liga de revendedoras — El Dolarón' : 'Liga de sucursales — El Dolarón';
+    await navigator.share({ title: titulo, text: mensajeWhatsApp(datosLiga, vistaLiga), files: [archivo] });
   } catch (e) {
     if (e?.name !== 'AbortError') avisoLiga('No se pudo abrir compartir; usa «Descargar PNG».', 'error');
   }

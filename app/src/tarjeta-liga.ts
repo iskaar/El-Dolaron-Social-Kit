@@ -1,6 +1,8 @@
 /**
- * Tarjeta compartible de competencia entre sucursales y revendedoras (#1038).
- * GET /api/reportes/equipo/tarjeta[?semana=actual|AAAA-MM-DD]: SOLO porcentajes, metas logradas y posicion.
+ * Tarjetas compartibles de competencia (#1038, #1040):
+ *  - Sucursales (Soledad, Avenida Salk, Coronel Romero): metas semanales y porcentajes.
+ *  - Revendedoras (aparte): podio semanal con escalon mensual y avance porcentual.
+ * GET /api/reportes/equipo/tarjeta[?semana=actual|AAAA-MM-DD]: SOLO porcentajes, metas y posiciones.
  * Nunca salen pesos, centavos, lineas, bolsas, correos ni cifras fijas de ventas.
  */
 import { TIENDAS, type Tienda } from './cuentas.ts';
@@ -18,6 +20,7 @@ const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuer
 const diaSemana = (dia: string) => (new Date(`${dia}T12:00:00Z`).getUTCDay() + 6) % 7 + 1;
 const ORDEN_TIENDAS = Object.keys(TIENDAS) as Tienda[];
 const ES_FECHA = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_REVENDEDORAS_PODIO = 3;
 
 export interface SucursalTarjeta {
   tienda: Tienda;
@@ -37,6 +40,7 @@ export interface SucursalTarjeta {
 }
 
 export interface RevendedoraTarjeta {
+  posicion: number;
   nombre: string;
   escalon_pct: number;
   siguiente_pct: number | null;
@@ -68,8 +72,15 @@ export function ordenarSucursales(lista: Omit<SucursalTarjeta, 'posicion'>[]): S
   }).map((item, i, arr) => ({ ...item, posicion: item.posicion || arr[i - 1].posicion }));
 }
 
-/** Mejor revendedora de la semana [lunes, lunes + 7): solo nombre, escalon mensual y porcentajes (cero pesos). */
-async function revendedoraDestacada(env: Env, lunes: string, diaReferencia: string): Promise<RevendedoraTarjeta | null> {
+/**
+ * Podio semanal de revendedoras [lunes, lunes + 7): top 3 con posicion, escalon mensual y porcentajes (cero pesos).
+ * Empates exactos comparten posicion.
+ */
+async function podioRevendedoras(env: Env, lunes: string, diaReferencia: string): Promise<{
+  lista: RevendedoraTarjeta[];
+  lideres: string[];
+  total_activas: number;
+}> {
   const [desdeSemana] = delDia(lunes);
   const [hastaSemana] = delDia(sumarDias(lunes, 7));
   const { results } = await env.DB.prepare(
@@ -84,32 +95,46 @@ async function revendedoraDestacada(env: Env, lunes: string, diaReferencia: stri
      order by subtotal desc, nombre asc`,
   ).bind(desdeSemana, hastaSemana).all<{ correo: string; nombre: string; subtotal: number }>();
 
-  if (!results.length) return null;
-  const mayor = results[0].subtotal;
-  const totalSemana = results.reduce((s, r) => s + r.subtotal, 0);
-  const ganadoras = results.filter((r) => r.subtotal === mayor);
+  if (!results.length) return { lista: [], lideres: [], total_activas: 0 };
 
-  // Escalón mensual de la ganadora (en el mes de la fecha de cierre/corte de esa semana, sin ver ventas posteriores a esa semana).
+  const totalSemana = results.reduce((s, r) => s + r.subtotal, 0);
   const inicioMes = `${diaReferencia.slice(0, 7)}-01`;
   const [desdeMes] = delDia(inicioMes);
-  const acum = await env.DB.prepare(
-    `select ${BASE_COMISION} as subtotal
+  const top = results.slice(0, MAX_REVENDEDORAS_PODIO);
+
+  // Acumulado mensual de las del podio (una sola consulta para las <= 3 elegidas, acotada al fin de esa semana).
+  const placeholders = top.map(() => '?').join(', ');
+  const { results: meses } = await env.DB.prepare(
+    `select p.vendedora as correo, ${BASE_COMISION} as subtotal
      from ventas v
        join pedidos p on p.id = v.pedido_id
        ${LINEAS_COMISION}
-     where p.vendedora = ? and v.cancelada = 0 and v.creado_en >= ? and v.creado_en < ?`,
-  ).bind(ganadoras[0].correo, desdeMes, hastaSemana).first<{ subtotal: number }>();
+     where p.vendedora in (${placeholders}) and v.cancelada = 0 and v.creado_en >= ? and v.creado_en < ?
+     group by p.vendedora`,
+  ).bind(...top.map((r) => r.correo), desdeMes, hastaSemana).all<{ correo: string; subtotal: number }>();
+  const acumMes = new Map(meses.map((m) => [m.correo, m.subtotal]));
 
-  const escalon = avanceEscalon(acum?.subtotal ?? 0);
-  return {
-    nombre: ganadoras.map((g) => g.nombre).join(' y '),
-    escalon_pct: escalon.pct,
-    siguiente_pct: escalon.siguiente,
-    avance_pct: escalon.avance,
-    participacion_pct: results.length >= 2 && totalSemana > 0 ? Math.round((mayor * 100) / totalSemana) : null,
-    empatadas: ganadoras.length,
-    total_activas: results.length,
-  };
+  const lista: RevendedoraTarjeta[] = [];
+  for (let i = 0; i < top.length; i++) {
+    const r = top[i];
+    const posicion = i === 0 ? 1 : r.subtotal === top[i - 1].subtotal ? lista[i - 1].posicion : i + 1;
+    const empatadas = results.filter((x) => x.subtotal === r.subtotal).length;
+    const escalon = avanceEscalon(acumMes.get(r.correo) ?? 0);
+    lista.push({
+      posicion,
+      nombre: r.nombre,
+      escalon_pct: escalon.pct,
+      siguiente_pct: escalon.siguiente,
+      avance_pct: escalon.avance,
+      participacion_pct: results.length >= 2 && totalSemana > 0 ? Math.round((r.subtotal * 100) / totalSemana) : null,
+      empatadas,
+      total_activas: results.length,
+    });
+  }
+
+  const mayor = results[0].subtotal;
+  const lideres = results.filter((r) => r.subtotal === mayor).map((r) => r.nombre);
+  return { lista, lideres, total_activas: results.length };
 }
 
 export async function tarjetaEquipo(url: URL, env: Env, ahora = Date.now()): Promise<Response> {
@@ -129,9 +154,9 @@ export async function tarjetaEquipo(url: URL, env: Env, ahora = Date.now()): Pro
   const domingo = sumarDias(lunes, 6);
   const dia = enVivo ? diaSemana(hoy) : 7;
   const bono = await configBono(env);
-  const [[plan], revendedora] = await Promise.all([
+  const [[plan], rev] = await Promise.all([
     semanasBono(env, [lunes], bono, enVivo),
-    revendedoraDestacada(env, lunes, enVivo ? hoy : domingo),
+    podioRevendedoras(env, lunes, enVivo ? hoy : domingo),
   ]);
 
   const sucursales = ordenarSucursales(plan.tiendas.map((t) => {
@@ -171,7 +196,10 @@ export async function tarjetaEquipo(url: URL, env: Env, ahora = Date.now()): Pro
     ritmo_pct: ritmoPct(dia),
     lideres,
     sucursales,
-    revendedora,
+    revendedora: rev.lista[0] ?? null,
+    revendedoras: rev.lista,
+    lideres_revendedoras: rev.lideres,
+    total_revendedoras_activas: rev.total_activas,
     semanas_disponibles: semanas,
   });
 }

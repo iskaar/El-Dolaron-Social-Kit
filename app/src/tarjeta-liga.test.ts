@@ -140,19 +140,32 @@ test('cierre semanal: ordena por metas y porcentajes sin exponer pesos, y destac
     const solResp = r.cuerpo.sucursales[1];
     assert.equal(solResp.pct_meta1, 80, 'las ventas de revendedoras no inflan a Soledad');
 
-    // Revendedora destacada: Lupita con 75 % de participación entre revendedoras y escalón mensual 7 %
+    // Podio de revendedoras aparte: Lupita 1° (75 %) y Karla 2° (25 %), sin pesos
     assert.equal(r.cuerpo.revendedora.nombre, 'Lupita');
     assert.equal(r.cuerpo.revendedora.participacion_pct, 75);
     assert.equal(r.cuerpo.revendedora.escalon_pct, 7);
     assert.equal(r.cuerpo.revendedora.siguiente_pct, 9);
     assert.equal(r.cuerpo.revendedora.total_activas, 2);
+    assert.deepEqual(r.cuerpo.lideres_revendedoras, ['Lupita']);
+    assert.deepEqual(
+      r.cuerpo.revendedoras.map((x: { nombre: string; posicion: number; participacion_pct: number }) => [x.nombre, x.posicion, x.participacion_pct]),
+      [['Lupita', 1, 75], ['Karla', 2, 25]],
+    );
 
-    // El mensaje de WhatsApp tampoco incluye signo de pesos
-    const msg = mensajeWhatsApp(r.cuerpo);
-    assert.equal(msg.includes('$'), false);
-    assert.match(msg, /Avenida Salk/);
-    assert.match(msg, /Lupita/);
-    assert.match(msg, /%/);
+    // Mensaje de Sucursales: cero pesos y SIN mencionar revendedoras (#1040)
+    const msgSuc = mensajeWhatsApp(r.cuerpo);
+    assert.equal(msgSuc.includes('$'), false);
+    assert.match(msgSuc, /Avenida Salk/);
+    assert.equal(msgSuc.includes('Lupita'), false, 'la tarjeta/mensaje de sucursales no debe mezclar revendedoras');
+    assert.equal(/revendedora/i.test(msgSuc), false, 'la tarjeta/mensaje de sucursales no debe mencionar revendedoras');
+
+    // Mensaje de Revendedoras (aparte): cero pesos, incluye podio de revendedoras y no mezcla sucursales
+    const msgRev = mensajeWhatsApp(r.cuerpo, 'revendedoras');
+    assert.equal(msgRev.includes('$'), false);
+    assert.match(msgRev, /Lupita/);
+    assert.match(msgRev, /Karla/);
+    assert.match(msgRev, /%/);
+    assert.equal(msgRev.includes('Avenida Salk'), false, 'el mensaje de revendedoras va aparte de las sucursales');
   } finally { t.db.close(); }
 });
 
@@ -169,6 +182,8 @@ test('semana en vivo sin ventas no corona líder falso y omite revendedora cuand
     assert.equal(r.cuerpo.modo, 'en_vivo');
     assert.deepEqual(r.cuerpo.lideres, []);
     assert.equal(r.cuerpo.revendedora, null);
+    assert.deepEqual(r.cuerpo.revendedoras, []);
+    assert.deepEqual(r.cuerpo.lideres_revendedoras, []);
     assert.ok(r.cuerpo.semanas_disponibles.length >= 2);
     assert.equal(r.cuerpo.semanas_disponibles[0].clave, 'actual');
   } finally { t.db.close(); }
