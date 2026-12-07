@@ -150,6 +150,9 @@ export async function guardarTurno(kv, de, pregunta, respuesta) {
   const historial = [...await leerHistorial(kv, de), { role: 'user', content: pregunta }, { role: 'assistant', content: respuesta }];
   await kv.put(`historial:${de}`, JSON.stringify(historial.slice(-HISTORIAL_MAX)), { expirationTtl: RETENCION });
 }
+// Issue #1041: la tienda que la persona eligió (botón de tienda o ficha de UNA sucursal), con la misma retención que el historial. La última gana.
+export const recordarTienda = (kv, de, clave) => kv.put(`tienda:${de}`, clave, { expirationTtl: RETENCION });
+export const leerTienda = (kv, de) => kv.get(`tienda:${de}`);
 export const estaPausado = async (kv, de) => (await kv.get(`pausado:${de}`)) !== null;
 export const pausar = (kv, de) => kv.put(`pausado:${de}`, '1', { expirationTtl: PAUSA_SEGUNDOS });
 export const RETENCION_SEGUNDOS = RETENCION;

@@ -1,9 +1,9 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
 import { RESPALDO } from './respuestas.mjs';
-import { HERRAMIENTAS, PAUSA_SEGUNDOS, PROMPT, UBICACION, esFinDeConversacion, generarRespuesta, interpretar } from './asistente.mjs';
+import { HERRAMIENTAS, PAUSA_SEGUNDOS, PROMPT, RETENCION_SEGUNDOS, UBICACION, esFinDeConversacion, generarRespuesta, interpretar } from './asistente.mjs';
 import { MAX_TARJETAS } from './limites.mjs';
 
 const endpoint = 'https://whatsapp.eldolaron.com/webhook';
@@ -551,4 +551,94 @@ test('#1029: sin enlace a la tienda configurado no hay aviso ni error', async ()
     assert.equal(r.llamadas.meta.length, 1);
     assert.equal(env.EVENTS.guardados.has('avisado:5214421234567'), false);
   } finally { r.restaurar(); }
+});
+
+// Issue #1041: el aviso lleva la tienda que la persona eligió (solo su clave) y solo si está abierta; si no, va sin tienda (a gerencia).
+const toqueTienda = (id, de, clave) => ({ id, from: de, type: 'interactive', interactive: { type: 'button_reply', button_reply: { id: `tienda:${clave}`, title: 'x' } } });
+const LUNES_3PM = Date.parse('2026-12-07T21:00:00Z');       // lunes 15:00 en México: las tres abiertas
+const LUNES_730PM = Date.parse('2026-12-08T01:30:00Z');     // lunes 19:30: Coronel Romero ya cerró; Soledad y Salk siguen abiertas
+const NAVIDAD = Date.parse('2026-12-25T18:00:00Z');         // sin horario confirmado
+const PREGUNTA = '¿Hacen factura para una compra grande?';
+const avisosDe = (tienda) => tienda.avisos.map((a) => JSON.parse(a.cuerpo));
+
+test('#1041: el toque de un botón de tienda se recuerda con la retención del historial y el aviso al escalar lleva solo su clave; la última gana', async () => {
+  const r = red('Eso lo confirmo con el equipo. ESCALAR');
+  const tienda = tiendaAvisos();
+  const reloj = mock.method(Date, 'now', () => LUNES_3PM);
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    const puestas = [];
+    const poner = env.EVENTS.put;
+    env.EVENTS.put = async (k, v, o) => { puestas.push([k, o]); return poner(k, v, o); };
+    const de = '5214421234567';
+    await correr(env, [toqueTienda('t1', de, 'romero')]);
+    assert.equal(env.EVENTS.guardados.get(`tienda:${de}`), 'romero');
+    assert.deepEqual(puestas.find(([k]) => k === `tienda:${de}`)[1], { expirationTtl: RETENCION_SEGUNDOS });
+    assert.equal(tienda.avisos.length, 0, 'elegir tienda no avisa');
+    await correr(env, [toqueTienda('t2', de, 'salk')]);
+    assert.equal(env.EVENTS.guardados.get(`tienda:${de}`), 'salk');
+    await correr(env, [texto('t3', de, PREGUNTA)]);
+    assert.deepEqual(avisosDe(tienda), [{ motivo: 'escalada', tienda: 'salk' }]);
+    assert.doesNotMatch(JSON.stringify(tienda.avisos), /5214421234567|factura/);
+  } finally { reloj.mock.restore(); r.restaurar(); }
+});
+
+test('#1041: nombrar UNA sucursal también la recuerda; dos o ninguna no cambian la elegida', async () => {
+  const r = red('Eso lo confirmo con el equipo. ESCALAR');
+  const tienda = tiendaAvisos();
+  const reloj = mock.method(Date, 'now', () => LUNES_3PM);
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    const de = '5214421234567';
+    await correr(env, [texto('n1', de, 'dirección de Soledad')]);
+    assert.equal(env.EVENTS.guardados.get(`tienda:${de}`), 'soledad');
+    await correr(env, [texto('n2', de, 'soledad o salk?'), texto('n3', de, 'horario')]);
+    assert.equal(env.EVENTS.guardados.get(`tienda:${de}`), 'soledad');
+    await correr(env, [texto('n4', de, PREGUNTA)]);
+    assert.deepEqual(avisosDe(tienda), [{ motivo: 'escalada', tienda: 'soledad' }]);
+  } finally { reloj.mock.restore(); r.restaurar(); }
+});
+
+test('#1041: sin tienda elegida el aviso sale sin tienda; la imagen lleva la tienda elegida', async () => {
+  const r = red('Eso lo confirmo con el equipo. ESCALAR');
+  const tienda = tiendaAvisos();
+  const reloj = mock.method(Date, 'now', () => LUNES_3PM);
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    await correr(env, [texto('s1', '5214420000001', PREGUNTA)]);
+    assert.deepEqual(avisosDe(tienda), [{ motivo: 'escalada' }]);
+    await correr(env, [toqueTienda('s2', '5214420000002', 'romero'), { id: 's3', from: '5214420000002', type: 'image', image: {} }]);
+    assert.deepEqual(avisosDe(tienda).at(-1), { motivo: 'imagen', tienda: 'romero' });
+  } finally { reloj.mock.restore(); r.restaurar(); }
+});
+
+test('#1041: la tienda elegida está cerrada ahora o es un día sin horario confirmado: el aviso sale sin tienda (a gerencia)', async () => {
+  const r = red('Eso lo confirmo con el equipo. ESCALAR');
+  const tienda = tiendaAvisos();
+  let ahora = LUNES_730PM;
+  const reloj = mock.method(Date, 'now', () => ahora);
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    // Romero cerró a las 7 p. m.; Salk sigue abierta.
+    await correr(env, [toqueTienda('c1', '5214420000001', 'romero'), texto('c2', '5214420000001', PREGUNTA)]);
+    await correr(env, [toqueTienda('c3', '5214420000002', 'salk'), texto('c4', '5214420000002', PREGUNTA)]);
+    ahora = NAVIDAD;
+    await correr(env, [toqueTienda('c5', '5214420000003', 'soledad'), texto('c6', '5214420000003', PREGUNTA)]);
+    assert.deepEqual(avisosDe(tienda), [{ motivo: 'escalada' }, { motivo: 'escalada', tienda: 'salk' }, { motivo: 'escalada' }]);
+  } finally { reloj.mock.restore(); r.restaurar(); }
+});
+
+test('#1041: con tienda elegida sigue avisando una sola vez por pausa', async () => {
+  const r = red('Eso lo confirmo con el equipo. ESCALAR');
+  const tienda = tiendaAvisos();
+  const reloj = mock.method(Date, 'now', () => LUNES_3PM);
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    const de = '5214421234567';
+    await correr(env, [toqueTienda('u1', de, 'salk'), texto('u2', de, PREGUNTA)]);
+    await correr(env, [texto('u3', de, '¿Hay?')]);                          // pausado: calla
+    env.EVENTS.guardados.delete(`pausado:${de}`);
+    await correr(env, [texto('u4', de, '¿Entonces me ayudan con mi pedido de hoy?')]);   // reanuda y escala de nuevo dentro de la ventana
+    assert.equal(tienda.avisos.length, 1);
+  } finally { reloj.mock.restore(); r.restaurar(); }
 });

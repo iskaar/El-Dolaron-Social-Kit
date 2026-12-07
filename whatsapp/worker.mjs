@@ -1,10 +1,10 @@
 import { esSimple, respuestaFijaConClave, RESPALDO } from './respuestas.mjs';
 import { cargaDe, comoMensaje, esInteractivo, legibleDe, respaldoDe } from './interactivos.mjs';
-import { SUCURSALES } from './sucursales.mjs';
+import { SUCURSALES, tiendasAbiertas } from './sucursales.mjs';
 import { enRafaga, MAX_TARJETAS, recortar, reservarModelo, SIN_CUOTA } from './limites.mjs';
 import { atenderAlta } from './alta.mjs';
 import { herramientaUsada, registrarResumen } from './resumen.mjs';
-import { esFinDeConversacion, estaPausado, generarRespuesta, guardarTurno, interpretar, leerHistorial, PAUSA_SEGUNDOS, pausar, RETENCION_SEGUNDOS } from './asistente.mjs';
+import { esFinDeConversacion, estaPausado, generarRespuesta, guardarTurno, interpretar, leerHistorial, leerTienda, PAUSA_SEGUNDOS, pausar, recordarTienda, RETENCION_SEGUNDOS } from './asistente.mjs';
 
 const encoder = new TextEncoder();
 // Issue #673: si el texto ya trae el enlace ?pieza=<codigo> de una pieza, no se repite su tarjeta.
@@ -171,6 +171,9 @@ async function responderMensajes(event, env, ctx) {
         let resolucion = 'modelo';
         const herramientas = [];
         const fija = esSimple(texto) ? respuestaFijaConClave(texto) : null;
+        // Issue #1041: la tienda elegida (botón o ficha de UNA sucursal) se recuerda para avisar a esa caja si hay que escalar. La última gana.
+        const elegida = (mensaje.type === 'interactive' ? claveDeToque(mensaje.interactive) : null) ?? /^sucursal:(\w+)$/.exec(fija?.clave ?? '')?.[1];
+        if (elegida) await recordarTienda(env.EVENTS, de, elegida).catch(() => {});
         if (fija) {
           respuesta = { mensajes: fija.mensajes, texto: fija.texto, puntaje: 0, escalar: false };
           resolucion = `fija:${fija.clave}`;
@@ -224,7 +227,7 @@ async function responderMensajes(event, env, ctx) {
 }
 
 /**
- * Issue #1029: avisa al equipo y a gerencia (push de la app, #600) que una persona espera respuesta. Va con waitUntil: ni la
+ * Issue #1029, #1041: avisa a la tienda que la persona eligió (si está abierta) o, si no, a gerencia (push de la app, #600) que una persona espera respuesta. Va con waitUntil: ni la
  * respuesta al cliente ni los mensajes siguientes esperan a la app. Sin ctx (pruebas) se espera aquí.
  */
 async function avisarSinEsperar(env, ctx, de, motivo) {
@@ -245,10 +248,13 @@ async function avisarEquipo(env, de, motivo) {
     if (await env.EVENTS.get(marca)) return;
     await env.EVENTS.put(marca, '1', { expirationTtl: PAUSA_SEGUNDOS });
     try {
+      // Issue #1041: solo la clave de la tienda elegida, y solo si está abierta ahora; cerrada, sin elegir o festivo sin horario, va a gerencia.
+      const guardada = await leerTienda(env.EVENTS, de).catch(() => null);
+      const tienda = Object.hasOwn(SUCURSALES, guardada ?? '') && tiendasAbiertas()?.includes(SUCURSALES[guardada].nombre) ? guardada : null;
       const r = await env.TIENDA.fetch(new Request('https://tienda.interno/api/asistente/aviso', {
         method: 'POST',
         headers: { 'x-asistente-token': env.ASISTENTE_TOKEN, 'content-type': 'application/json' },
-        body: JSON.stringify({ motivo }),
+        body: JSON.stringify(tienda ? { motivo, tienda } : { motivo }),
         signal: AbortSignal.timeout(5000),
       }));
       if (!r.ok) throw new Error(`aviso ${r.status}`);
@@ -261,11 +267,15 @@ async function avisarEquipo(env, de, motivo) {
   }
 }
 
-/** Texto de un toque de botón de tienda (id `tienda:<clave>`), o el título de cualquier otro botón de respuesta. */
+/** Clave de la tienda de un toque de botón de tienda (id `tienda:<clave>`), o null. */
+const claveDeToque = (interactivo) => {
+  const clave = /^tienda:(\w+)$/.exec(String(interactivo?.button_reply?.id ?? ''))?.[1];
+  return Object.hasOwn(SUCURSALES, clave) ? clave : null;
+};
+/** Texto de un toque de botón de tienda, o el título de cualquier otro botón de respuesta. */
 function textoDeToque(interactivo) {
-  const boton = interactivo?.button_reply;
-  const clave = /^tienda:(\w+)$/.exec(String(boton?.id ?? ''))?.[1];
-  return (Object.hasOwn(SUCURSALES, clave) ? SUCURSALES[clave].nombre : String(boton?.title ?? '')) || null;
+  const clave = claveDeToque(interactivo);
+  return (clave ? SUCURSALES[clave].nombre : String(interactivo?.button_reply?.title ?? '')) || null;
 }
 
 const IMAGEN = 'Recibimos tu imagen. Escríbenos tu pregunta por texto y te ayudamos.';

@@ -68,7 +68,7 @@ import { esClaveFondoCaja } from '../public/fondos.js';
 export { hoyTienda, rangoDias };
 import { portal, llegada, identidad } from './portal.ts';
 import { mensajesApi, responderApi } from './mensajes.ts';
-import { rutaAsistente } from './asistente.ts';
+import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
@@ -3017,7 +3017,8 @@ export default {
         const tiendas = gerencia ? Object.keys(TIENDAS) : [tienda];
         const ml = gerencia || tienda === TIENDA_CENTRAL ? await (await avisosPendientes(env)).json() as object : { ventas_ml: [] };
         return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas),
-          recolecciones: await recoleccionesSinFirma(env, tiendas, correo) });   // #1018: entregas de hoy que la caja aún no firma
+          recolecciones: await recoleccionesSinFirma(env, tiendas, correo),   // #1018: entregas de hoy que la caja aún no firma
+          whatsapp: await esperandoWhatsApp(env, [tienda]) });   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
       }
       // #1018: la caja firma la entrega que gerencia recogió. Firma el cajero en turno (`correo` ya es el del PIN; la cuenta compartida
       // de la computadora sin PIN no llega: 401 arriba) o gerencia; el resto de reglas van en el update.

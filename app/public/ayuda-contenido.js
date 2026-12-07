@@ -943,6 +943,20 @@ export const ESCENARIOS = [
     textos: ['Ver', 'por separar', 'por mandar a otra tienda', 'por llegar', 'por regresar al piso', ['avisos', 'Ya la aparté'], ['avisos', 'Ya la mandé'], ['avisos', 'Ya llegó'], ['avisos', 'Ya la regresé'], ['avisos', 'Avisos']],
   },
   {
+    id: 'whatsapp-espera', categoria: 'apartados', titulo: 'En «Avisos» dice «WhatsApp: una persona espera respuesta»',
+    palabras: ['whatsapp', 'una persona espera respuesta', 'chat', 'mensaje de whatsapp', 'cliente espera', 'asistente de whatsapp', 'avisos'],
+    pasos: [
+      'Toca «Avisos», arriba: el renglón dice «contéstale desde el WhatsApp de la tienda».',
+      'Abre el WhatsApp de la tienda y busca el chat más nuevo que nadie ha contestado.',
+      'Contéstale como a cualquier cliente: pregunta qué necesita y ayúdale.',
+    ],
+    ojo: 'Esa persona eligió tu tienda en el WhatsApp y el asistente automático la pasó al equipo. El aviso no trae su nombre ni su teléfono. Si hay varias, dice «personas esperan respuesta». No hay botón para quitarlo: se quita solo a los 30 minutos.',
+    si_no: 'Si no encuentras el chat o no puedes contestar, avisa a gerencia.',
+    ver: ['avisos-de-apartados'],
+    pantalla: 'caja',
+    textos: ['Avisos', 'WhatsApp: una persona espera respuesta', 'contéstale desde el WhatsApp de la tienda', 'personas esperan respuesta'],
+  },
+  {
     id: 'venta-mercado-libre', categoria: 'apartados', titulo: 'Hay una venta de Mercado Libre por atender',
     palabras: ['mercado libre', 'ml', 'orden', 'envío', 'empacar', 'venta en línea'],
     pasos: [

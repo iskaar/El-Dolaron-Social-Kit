@@ -884,7 +884,7 @@ async function contarAvisos() {
   try {
     const r = await fetch('/api/avisos');
     if (!r.ok) return;
-    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], recolecciones = [] } = await r.json();
+    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], recolecciones = [], whatsapp = 0 } = await r.json();
     const partes = [];
     // #800: apartados de esta tienda por atender (la página vieja en caché no trae estas listas: quedan vacías).
     const pieza = (n) => `${n} pieza${n === 1 ? '' : 's'}`;
@@ -899,7 +899,10 @@ async function contarAvisos() {
       const dif = x.diferencia ? ` · diferencia ${x.diferencia > 0 ? '+' : '−'}${pesos(Math.abs(x.diferencia))}` : '';
       return { id: x.id, texto: `Gerencia recogió ${x.cortes} corte${x.cortes === 1 ? '' : 's'} · ${pesos(x.contado)}${dif}` };
     });
-    pintarAvisos({ servidor: partes, recolecciones: entregas });
+    // #1041: personas de WhatsApp que eligieron esta tienda y esperan respuesta (la página vieja en caché no trae el número: queda en 0).
+    const espera = whatsapp === 1 ? '💬 WhatsApp: una persona espera respuesta. Eligió esta tienda: contéstale desde el WhatsApp de la tienda.'
+      : whatsapp > 1 ? `💬 WhatsApp: ${whatsapp} personas esperan respuesta. Eligieron esta tienda: contéstales desde el WhatsApp de la tienda.` : '';
+    pintarAvisos({ servidor: partes, recolecciones: entregas, whatsapp: espera });
   } catch { /* sin red */ }
 }
 
@@ -957,7 +960,7 @@ document.addEventListener('lectura', () => cerrarPaneles({ enfocar: false }));
 
 // Estado de lo que pide atención. `servidor` son los avisos de /api/avisos; las demás señales las pintan sus funciones con pintarAvisos({ … }).
 // impresora / subir / catalogo: 'ok' (verde), 'aviso' (ámbar) o 'rojo' (rojo: también sube a «Avisos»); null = aún sin dato.
-const senales = { servidor: [], recolecciones: [], impresora: null, subir: null, catalogo: null, reloj: false, rechazadas: 0 };
+const senales = { servidor: [], recolecciones: [], whatsapp: '', impresora: null, subir: null, catalogo: null, reloj: false, rechazadas: 0 };
 let firmaAvisos = '';
 function pintarAvisos(nuevas = {}) {
   Object.assign(senales, nuevas);

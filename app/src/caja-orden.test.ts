@@ -296,3 +296,16 @@ test('#1018 «Avisos»: cada entrega por firmar suma al número y trae su botón
   assert.match(confirmar, /Sin conexión: la entrega sigue pendiente/);
   assert.match(fuente, /b\.textContent = 'Confirmar entrega';/);
 });
+
+test('#1041 «Avisos»: quien espera respuesta de WhatsApp suma al número, sin enlace ni botón, y la caja redacta el renglón con su tienda', () => {
+  const t = { impresora: '', subir: '', reloj: '', promo: '', buenfin: '', fallaImpresion: false };
+  const s = { servidor: [], impresora: 'ok', subir: 'ok', catalogo: 'ok', reloj: false, rechazadas: 0, whatsapp: '💬 WhatsApp: una persona espera respuesta.' };
+  const r = resumenAvisos(s, t);
+  assert.equal(r.total, 1);
+  assert.deepEqual(r.rojos, [{ texto: '💬 WhatsApp: una persona espera respuesta.' }]);
+  assert.equal(resumenAvisos({ ...s, whatsapp: '' }, t).total, 0, 'sin nadie esperando no cuenta; la página vieja sin el campo tampoco');
+  const contar = entre('async function contarAvisos(', '\n}\n');
+  assert.match(contar, /whatsapp = 0 \} = await r\.json\(\)/, 'una respuesta sin el número (servidor viejo) queda en 0');
+  assert.match(contar, /💬 WhatsApp: una persona espera respuesta\. Eligió esta tienda: contéstale desde el WhatsApp de la tienda\./);
+  assert.match(contar, /\$\{whatsapp\} personas esperan respuesta\. Eligieron esta tienda: contéstales desde el WhatsApp de la tienda\./);
+});

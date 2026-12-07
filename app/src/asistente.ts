@@ -9,7 +9,8 @@ import { blobsDeResumen } from '../public/resumen-whatsapp.js';
 import { VENDIBLE, A_LA_VENTA } from './catalogo.ts';
 import { promoDe, promoRestantes } from './descuentos.ts';
 import { correoADuenos } from './avisos.ts';
-import { pushATodos } from './push.ts';
+import { pushADuenos, pushATienda } from './push.ts';
+import { esTienda } from './cuentas.ts';
 
 const encoder = new TextEncoder();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -90,23 +91,54 @@ function centavos(texto: string | null) {
 }
 
 /**
- * Aviso de que el asistente de WhatsApp dejó a una persona esperando (#1029). Solo trae el motivo: ni teléfono ni texto
- * del cliente. Push a todo dispositivo con avisos (gerencia abre /mensajes); sin ninguno, correo a gerencia.
+ * Aviso de que el asistente de WhatsApp dejó a una persona esperando (#1029, #1041). Solo trae el motivo y, si la persona eligió
+ * una tienda que está abierta, su clave: ni teléfono ni texto del cliente.
+ *  - Con tienda: el renglón de «Avisos» en /caja de esa tienda (una marca en el KV de WhatsApp, `esperandoWhatsApp`, que vence con la
+ *    pausa del bot) y push a los dispositivos de esa tienda, sin gerencia. Si no llegó a ninguno de los dos, se trata como sin tienda.
+ *  - Sin tienda: push solo a gerencia (abre /mensajes); sin dispositivo, correo.
  */
 export const AVISOS_WHATSAPP = {
   escalada: 'El asistente pasó una conversación al equipo y dejó de contestar 30 minutos. Contéstala desde WhatsApp Business o en Mensajes.',
   imagen: 'Llegó una imagen que el asistente no puede leer. Contéstala desde WhatsApp Business o en Mensajes.',
 } as const;
+const AVISOS_TIENDA = {
+  escalada: 'Eligió esta tienda. Contéstale desde el WhatsApp de la tienda.',
+  imagen: 'Eligió esta tienda y mandó una imagen que el asistente no puede leer. Contéstale desde el WhatsApp de la tienda.',
+} as const;
 const TITULO_AVISO = 'WhatsApp: una persona espera respuesta';
+const PREFIJO_AVISO = 'aviso-caja:';
+const PAUSA_BOT_SEGUNDOS = 30 * 60;   // la misma pausa del bot (whatsapp/asistente.mjs): vencida, el bot vuelve a contestar
 
-async function avisarWhatsApp(env: Env, motivo: keyof typeof AVISOS_WHATSAPP) {
+async function avisarGerencia(env: Env, motivo: keyof typeof AVISOS_WHATSAPP) {
   const cuerpo = AVISOS_WHATSAPP[motivo];
-  const push = await pushATodos(env, TITULO_AVISO, cuerpo, '/mensajes');
+  const push = await pushADuenos(env, TITULO_AVISO, cuerpo, '/mensajes');
   // ponytail: sin dispositivo que lo reciba, el correo de siempre; el enlace absoluto no se conoce desde el binding interno.
   const correos = push ? 0 : await correoADuenos(env, TITULO_AVISO, `${cuerpo}
 
 Abre /mensajes en la caja.`);
-  return { ok: push + correos > 0, push, correos };
+  return { ok: push + correos > 0, push, correos, caja: false };
+}
+
+async function avisarTienda(env: Env, motivo: keyof typeof AVISOS_WHATSAPP, tienda: string) {
+  let caja = false;
+  try {
+    if (env.WHATSAPP_EVENTOS) {
+      await env.WHATSAPP_EVENTOS.put(`${PREFIJO_AVISO}${tienda}:${crypto.randomUUID()}`, motivo, { expirationTtl: PAUSA_BOT_SEGUNDOS });
+      caja = true;
+    }
+  } catch (error) { console.error(JSON.stringify({ mensaje: 'aviso de WhatsApp a la caja fallido', error: String(error) })); }
+  const push = await pushATienda(env, tienda, TITULO_AVISO, AVISOS_TIENDA[motivo], { ruta: '/caja', gerencia: false });
+  return caja || push ? { ok: true, push, correos: 0, caja } : avisarGerencia(env, motivo);
+}
+
+/** Cuántas personas esperan respuesta de WhatsApp en estas tiendas (renglón de «Avisos» de /caja). Sin KV o con error, 0: nunca rompe /api/avisos. */
+export async function esperandoWhatsApp(env: Env, tiendas: readonly string[]): Promise<number> {
+  const kv = env.WHATSAPP_EVENTOS;
+  if (!kv) return 0;
+  try {
+    const conteos = await Promise.all(tiendas.filter(esTienda).map(async (t) => (await kv.list({ prefix: `${PREFIJO_AVISO}${t}:` })).keys.length));
+    return conteos.reduce((a, b) => a + b, 0);
+  } catch { return 0; }
 }
 
 export async function rutaAsistente(request: Request, env: Env, url: URL): Promise<Response> {
@@ -114,9 +146,14 @@ export async function rutaAsistente(request: Request, env: Env, url: URL): Promi
   if (!await tokenValido(request.headers.get('x-asistente-token'), env.ASISTENTE_TOKEN))
     return json({ error: 'No autorizado.' }, 401);
   if (request.method === 'POST' && url.pathname === '/api/asistente/aviso') {
-    const motivo = ((await request.json().catch(() => null)) as { motivo?: unknown } | null)?.motivo;
-    if (typeof motivo !== 'string' || !Object.hasOwn(AVISOS_WHATSAPP, motivo)) return json({ error: 'Motivo no válido.' }, 400);
-    const r = await avisarWhatsApp(env, motivo as keyof typeof AVISOS_WHATSAPP);
+    // Lista cerrada: solo `motivo` y, opcional, `tienda`. Cualquier otro campo, motivo o tienda desconocida se rechaza entera.
+    const cuerpo = await request.json().catch(() => null) as Record<string, unknown> | null;
+    const { motivo, tienda } = cuerpo ?? {};
+    if (!cuerpo || typeof cuerpo !== 'object' || Array.isArray(cuerpo) || Object.keys(cuerpo).some((k) => k !== 'motivo' && k !== 'tienda')
+      || typeof motivo !== 'string' || !Object.hasOwn(AVISOS_WHATSAPP, motivo) || (tienda !== undefined && !esTienda(tienda)))
+      return json({ error: 'Aviso no válido.' }, 400);
+    const razon = motivo as keyof typeof AVISOS_WHATSAPP;
+    const r = tienda === undefined ? await avisarGerencia(env, razon) : await avisarTienda(env, razon, tienda as string);
     return json(r, r.ok ? 200 : 503);
   }
   // #1030: resumen anónimo de un mensaje atendido. Solo la lista cerrada de resumen-whatsapp.js; cualquier otra cosa se rechaza entera.
