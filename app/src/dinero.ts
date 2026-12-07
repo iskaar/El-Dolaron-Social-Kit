@@ -11,7 +11,7 @@
  */
 import { TIENDAS, tiendaDeCaja, apruebaDinero, leerRoles, leerUsuario, esTienda, type Rol } from './cuentas.ts';
 import { atiende, verificarPinAprobacion } from './cajeros.ts';
-import { hoyTienda } from './reportes.ts';
+import { hoyTienda, delDia } from './reportes.ts';
 import { fechaValida } from './gastos.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -268,6 +268,51 @@ async function recoger(request: Request, env: Env, correo: string): Promise<Resp
   if (!recoleccion) return json({ error: 'Esos cortes ya los recogió otro dispositivo: abre /dinero otra vez.' }, 409);
   const tomados = recoleccion.cortes.length;
   return json({ ...recoleccion, pedidos: pedidos.length, tomados, parcial: tomados < pedidos.length }, 201);
+}
+
+/**
+ * Las recolecciones de hoy que esperan la firma de la caja (#1018): sin firma (`entrego = ''`), de las tiendas dadas y que `quien` no recibió.
+ * Va en /api/avisos: sin las tablas de la migración 089 (base vieja) responde [] y los demás avisos siguen.
+ */
+export async function recoleccionesSinFirma(env: Env, tiendas: readonly string[], quien: string) {
+  const [desde, hasta] = delDia(hoyTienda());
+  try {
+    const { results } = await env.DB.prepare(
+      `select r.id, r.tienda, r.creado_en, r.esperado, r.contado, r.diferencia, r.nota,
+              (select count(*) from recolecciones_cortes x where x.recoleccion_id = r.id) as cortes
+         from recolecciones r
+        where r.entrego = '' and r.creado_en >= ? and r.creado_en < ? and r.recibio != ? and r.tienda in (select value from json_each(?))
+        order by r.creado_en, r.id`,
+    ).bind(desde, hasta, quien, JSON.stringify(tiendas)).all<{ tienda: string }>();
+    return results.map((r) => ({ ...r, tienda_nombre: esTienda(r.tienda) ? TIENDAS[r.tienda].nombre : r.tienda }));
+  } catch (error) {
+    if (String(error).includes('no such table')) return [];
+    throw error;
+  }
+}
+
+/**
+ * La caja firma la entrega de una recolección (#1018). `firmante` = el correo de quien está en turno (su PIN) o de gerencia; la cuenta
+ * compartida de la computadora nunca llega aquí (worker.ts la sustituye por el cajero del PIN). `tienda` = la de la terminal; '' = gerencia, de cualquiera.
+ * Un solo update con todas las precondiciones: sin firma, de la tienda, de hoy y que no la recibió quien firma. Cero filas: se lee por qué.
+ */
+export async function firmarRecoleccion(env: Env, id: string, firmante: string, tienda: string): Promise<Response> {
+  const [desde, hasta] = delDia(hoyTienda());
+  const resultado = await env.DB.prepare(
+    `update recolecciones set entrego = ?1
+      where id = ?2 and entrego = '' and (?3 = '' or tienda = ?3) and creado_en >= ?4 and creado_en < ?5 and recibio != ?1`,
+  ).bind(firmante, id, tienda, desde, hasta).run();
+  if (resultado.meta.changes) return json({ ok: true, id });
+  const fila = await env.DB.prepare('select tienda, recibio, entrego, creado_en from recolecciones where id = ?')
+    .bind(id).first<{ tienda: string; recibio: string; entrego: string; creado_en: string }>();
+  // Repetir el toque (red lenta, dos toques) no es un error si ya la firmó esta misma persona.
+  if (fila?.entrego === firmante) return json({ ok: true, id, ya: true });
+  const aqui = !!fila && (tienda === '' || fila.tienda === tienda);
+  const motivo = !aqui ? 'Esa entrega no está pendiente en esta caja.'
+    : fila.entrego ? 'Ya la firmó otra persona.'
+    : fila.recibio === firmante ? 'Quien recibió el dinero no puede firmar la entrega.'
+    : 'Solo se firma el mismo día de la recolección; quedó sin firma.';
+  return json({ error: motivo }, 409);
 }
 
 async function cambiarDesde(request: Request, env: Env): Promise<Response> {

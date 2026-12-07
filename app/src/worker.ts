@@ -37,7 +37,7 @@ import { verFotoReportada } from './pagos-reportados.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo } from './dolarones.ts';
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
-import { rutaDinero } from './dinero.ts';
+import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
 import { aplicarOverridesEnv, rutaCm } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
 import { rutaBultos } from './bultos.ts';
@@ -3011,7 +3011,17 @@ export default {
         const gerencia = !!usuario?.roles.includes('dueno');
         const tiendas = gerencia ? Object.keys(TIENDAS) : [tienda];
         const ml = gerencia || tienda === TIENDA_CENTRAL ? await (await avisosPendientes(env)).json() as object : { ventas_ml: [] };
-        return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas) });
+        return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas),
+          recolecciones: await recoleccionesSinFirma(env, tiendas, correo) });   // #1018: entregas de hoy que la caja aún no firma
+      }
+      // #1018: la caja firma la entrega que gerencia recogió. Firma el cajero en turno (`correo` ya es el del PIN; la cuenta compartida
+      // de la computadora sin PIN no llega: 401 arriba) o gerencia; el resto de reglas van en el update.
+      const firmar = pathname.match(/^\/api\/avisos\/recolecciones\/([0-9a-f-]{36})\/firmar$/i);
+      if (firmar && request.method === 'POST') {
+        if (correo === acceso && soloComputadora(usuario)) return json({ error: 'Escribe tu PIN de cajero.', pin: true }, 401);
+        const gerenciaFirma = !!usuario?.roles.includes('dueno');
+        if (!gerenciaFirma && !tienda) return json({ error: 'Esta cuenta no tiene tienda asignada.' }, 403);
+        return await firmarRecoleccion(env, firmar[1].toLowerCase(), correo, gerenciaFirma ? '' : tienda);
       }
       // #800: un toque cierra un aviso de apartado, a nombre de quien lo hace. Quien no es dueño solo marca lo de su tienda.
       const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso)$/i);

@@ -971,6 +971,21 @@ export const ESCENARIOS = [
     pantalla: 'caja',
     textos: ['por validar con gerencia', ['avisos', 'Avisos'], ['avisos', 'El cobro ya se hizo'], ['avisos', 'Lo valida gerencia.']],
   },
+  {
+    id: 'confirmar-entrega-de-efectivo', categoria: 'dinero', titulo: 'Gerencia recogió el efectivo de los cortes y hay que confirmar la entrega',
+    palabras: ['recolección', 'recoger efectivo', 'gerencia recogió', 'firmar entrega', 'confirmar entrega', 'avisos', 'efectivo del corte', 'entrega a gerencia'],
+    pasos: [
+      'Entra a la caja con tu PIN, igual que para cobrar.',
+      'Toca «Avisos», arriba: aparece un renglón «Gerencia recogió» con el número de cortes y el total que contó.',
+      'Revisa que ese total sea lo que de verdad le entregaste a gerencia.',
+      'Toca «Confirmar entrega»: el renglón desaparece y queda firmado a tu nombre.',
+    ],
+    ojo: 'Si dice «diferencia», gerencia contó distinto de lo que decía el corte: pregúntale antes de firmar. Solo se firma el mismo día; no firmes si no estuviste en la entrega. Sin internet el renglón se queda y avisa «Sin conexión»: vuelve a tocar «Confirmar entrega» cuando haya red.',
+    si_no: 'Si no aparece el renglón, toca «Avisos» otra vez; si sigue sin aparecer, avisa a gerencia: puede que ya la haya firmado alguien de tu tienda.',
+    ver: ['hacer-el-corte'],
+    pantalla: 'caja',
+    textos: ['Avisos', 'Gerencia recogió', 'Confirmar entrega', 'diferencia', 'Sin conexión'],
+  },
 
   /* ---------------------------------------------------------------- Cajón y dinero */
   {

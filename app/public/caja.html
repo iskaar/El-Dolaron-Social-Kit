@@ -45,7 +45,8 @@
   .aviso-item.rojo i { background: var(--rojo); }
   .aviso-item.rojo b { color: var(--rojo); }
   .aviso-item.dorado i { background: #FFD447; }
-  .aviso-item a { border: 1px solid var(--azul); color: var(--azul); border-radius: 8px; padding: 6px 10px; font-size: 13px; text-decoration: none; }
+  .aviso-item a, .aviso-item button { border: 1px solid var(--azul); color: var(--azul); border-radius: 8px; padding: 6px 10px; font-size: 13px; text-decoration: none; }
+  .aviso-item button { background: #fff; cursor: pointer; min-height: 40px; }
   .aviso-vacio { margin: 8px 10px; color: #5b6478; font-size: 14px; }
   #impresiones-aviso { margin: 4px 10px; font-size: 14px; color: var(--rojo); }
   #impresiones-aviso:empty { display: none; }
@@ -317,6 +318,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
   <div class="flota" id="panel-avisos" hidden>
     <h3>Avisos</h3>
     <div id="lista-avisos"></div>
+    <p id="avisos-msg" class="aviso-vacio" role="status" hidden></p>
     <div id="impresiones-aviso" role="alert"></div>
     <button id="abrir-impresion-fallida" type="button" hidden>Abrir venta para reimprimir</button>
     <div id="rechazadas"></div>
@@ -882,7 +884,7 @@ async function contarAvisos() {
   try {
     const r = await fetch('/api/avisos');
     if (!r.ok) return;
-    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [] } = await r.json();
+    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], recolecciones = [] } = await r.json();
     const partes = [];
     // #800: apartados de esta tienda por atender (la página vieja en caché no trae estas listas: quedan vacías).
     const pieza = (n) => `${n} pieza${n === 1 ? '' : 's'}`;
@@ -892,8 +894,29 @@ async function contarAvisos() {
     if (por_regresar.length) partes.push(`↩ ${pieza(por_regresar.length)} por regresar al piso`);
     if (ml.length) partes.push(`📦 ${ml.length} venta${ml.length === 1 ? '' : 's'} de Mercado Libre por atender`);
     if (transferencias.length) partes.push(`⚠ ${transferencias.length} transferencia${transferencias.length === 1 ? '' : 's'} por validar con gerencia`);
-    pintarAvisos({ servidor: partes });
+    // #1018: un renglón por entrega que gerencia recogió hoy y la caja aún no firma (la página vieja en caché no trae la lista: queda vacía).
+    const entregas = recolecciones.map((x) => {
+      const dif = x.diferencia ? ` · diferencia ${x.diferencia > 0 ? '+' : '−'}${pesos(Math.abs(x.diferencia))}` : '';
+      return { id: x.id, texto: `Gerencia recogió ${x.cortes} corte${x.cortes === 1 ? '' : 's'} · ${pesos(x.contado)}${dif}` };
+    });
+    pintarAvisos({ servidor: partes, recolecciones: entregas });
   } catch { /* sin red */ }
+}
+
+/** #1018: el cajero en turno firma la entrega del efectivo que gerencia recogió. Sin red o con error el renglón se queda y el panel dice por qué. */
+async function confirmarEntrega(id, boton) {
+  $('codigo').focus();   // el Enter del lector sigue cayendo en #codigo (#260, #817), no en el botón que se tocó
+  boton.disabled = true;
+  $('avisos-msg').hidden = true;
+  try {
+    const r = await fetch(`/api/avisos/recolecciones/${encodeURIComponent(id)}/firmar`, { method: 'POST' });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo confirmar la entrega.');
+  } catch (error) {
+    boton.disabled = false;
+    $('avisos-msg').textContent = error instanceof TypeError ? 'Sin conexión: la entrega sigue pendiente. Toca «Confirmar entrega» cuando haya red.' : error.message;
+    $('avisos-msg').hidden = false;
+  }
+  contarAvisos();
 }
 
 /* ---------- «Avisos», «Más» y las señales del pie (#931) ---------- */
@@ -921,6 +944,7 @@ for (const [boton, panel] of PANELES) {
     $(panel).hidden = !abrir;
     $(boton).setAttribute('aria-expanded', String(abrir));
     if (!abrir) $('codigo').focus();
+    else if (panel === 'panel-avisos') contarAvisos();   // #1018: al abrir se consulta, sin esperar el minuto del sondeo
   });
 }
 document.addEventListener('click', (e) => {
@@ -933,7 +957,7 @@ document.addEventListener('lectura', () => cerrarPaneles({ enfocar: false }));
 
 // Estado de lo que pide atención. `servidor` son los avisos de /api/avisos; las demás señales las pintan sus funciones con pintarAvisos({ … }).
 // impresora / subir / catalogo: 'ok' (verde), 'aviso' (ámbar) o 'rojo' (rojo: también sube a «Avisos»); null = aún sin dato.
-const senales = { servidor: [], impresora: null, subir: null, catalogo: null, reloj: false, rechazadas: 0 };
+const senales = { servidor: [], recolecciones: [], impresora: null, subir: null, catalogo: null, reloj: false, rechazadas: 0 };
 let firmaAvisos = '';
 function pintarAvisos(nuevas = {}) {
   Object.assign(senales, nuevas);
@@ -958,14 +982,19 @@ function pintarAvisos(nuevas = {}) {
   const firma = JSON.stringify([rojos, informativos, total === 0]);
   if (firma === firmaAvisos) return;   // sin cambios no se toca el panel (puede estar abierto)
   firmaAvisos = firma;
-  const fila = (nivel, texto, enlace) => {
+  const fila = (nivel, texto, enlace, entrega) => {
     const f = document.createElement('div');
     f.className = `aviso-item ${nivel}`;
     const punto = document.createElement('i');
     const t = document.createElement('span');
     t.textContent = texto;
     f.append(punto, t);
-    if (enlace) {
+    if (entrega) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = 'Confirmar entrega';
+      b.addEventListener('click', () => confirmarEntrega(entrega, b));
+      f.append(b);
+    } else if (enlace) {
       const a = document.createElement('a');
       a.href = enlace; a.target = '_blank'; a.rel = 'noopener'; a.textContent = 'Ver';
       f.append(a);
@@ -975,7 +1004,7 @@ function pintarAvisos(nuevas = {}) {
   const vacio = document.createElement('p');
   vacio.className = 'aviso-vacio';
   vacio.textContent = 'Nada pide atención.';
-  $('lista-avisos').replaceChildren(...(total === 0 ? [vacio] : []), ...rojos.map((a) => fila('rojo', a.texto, a.enlace)),
+  $('lista-avisos').replaceChildren(...(total === 0 ? [vacio] : []), ...rojos.map((a) => fila('rojo', a.texto, a.enlace, a.entrega)),
     ...informativos.map((a) => fila(a.dorado ? 'dorado' : '', a.texto)));
 }
 // Lo que una acción revela (datos de la transferencia, formulario de descuento, Dolarones) se acerca a la vista dentro de la parte que se desplaza.

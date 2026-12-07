@@ -183,9 +183,15 @@ function pintar() {
       ${t.cortes.length && datos.puede_escribir ? `<button type="button" data-recoger="${t.clave}">${abiertas.has(t.clave) ? 'Cerrar' : 'Recoger'}</button>` : ''}
       ${abiertas.has(t.clave) ? panel(t) : ''}</div>`;
   }).join('');
+  pintarRecolecciones();
+}
+
+// #1018: sin firma, las de hoy esperan a la caja de la tienda; las anteriores quedaron «Sin firma».
+const sinFirmaHoy = (r) => !r.entrego && dia(r.creado_en) === hoyDia();
+function pintarRecolecciones() {
   $('historial').innerHTML = datos.recolecciones.map((r) => `<tr>
     <td data-label="Fecha">${escapar(fechaHora(r.creado_en))}</td><td data-label="Tienda">${escapar(r.tienda_nombre)}</td>
-    <td data-label="Recibió">${escapar(r.recibio_nombre || r.recibio)}</td><td data-label="Entregó">${r.entrego ? escapar(r.entrego_nombre || r.entrego) : 'Sin firma'}</td>
+    <td data-label="Recibió">${escapar(r.recibio_nombre || r.recibio)}</td><td data-label="Entregó">${r.entrego ? escapar(r.entrego_nombre || r.entrego) : sinFirmaHoy(r) ? 'Falta la firma de la caja' : 'Sin firma'}</td>
     <td class="importe" data-label="Esperado">${pesos(r.esperado)}</td><td class="importe" data-label="Contado">${pesos(r.contado)}</td>
     <td class="importe ${clase(r.diferencia)}" data-label="Diferencia">${signo(r.diferencia)}</td><td data-label="Nota">${escapar(r.nota || '—')}</td></tr>`).join('')
     || '<tr><td>Todavía no hay recolecciones.</td></tr>';
@@ -198,10 +204,10 @@ function panel(t) {
       <b>${pesos(c.entregado)}</b></label>`).join('')}</div>
     <div class="resumen"><span>Esperado</span><b class="total" data-esperado>${pesos(t.total)}</b></div>
     <div class="campos">
-      <label>Contado ($)<input name="contado" type="number" min="0" step="0.01" inputmode="decimal" required></label>
+      <label>Contado ($)<input name="contado" type="number" min="0" step="0.01" inputmode="decimal" value="${(t.total / 100).toFixed(2)}" required></label>
       <label>Diferencia<b data-diferencia style="font-size:20px;min-height:44px;display:flex;align-items:center">—</b></label>
       <label class="ancho">Nota (obligatoria si hay diferencia)<textarea name="nota" maxlength="300" rows="2"></textarea></label>
-      <label>Quien entrega<select name="entrego"><option value="">Sin firma</option>${t.personal.map((p) => `<option value="${escapar(p.correo)}">${escapar(p.nombre)}</option>`).join('')}</select></label>
+      <label>Quien entrega<select name="entrego"><option value="">Firma en la caja</option>${t.personal.map((p) => `<option value="${escapar(p.correo)}">${escapar(p.nombre)}</option>`).join('')}</select></label>
       <label data-pin hidden>PIN de quien entrega<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off"></label>
       <button class="ancho" type="submit">Confirmar recolección</button>
     </div></form>`;
@@ -210,6 +216,8 @@ function panel(t) {
 function recalcular(form) {
   const esperado = [...form.querySelectorAll('input[type=checkbox]:checked')].reduce((s, c) => s + Number(c.dataset.monto), 0);
   form.querySelector('[data-esperado]').textContent = pesos(esperado);
+  // «Contado» sigue a lo esperado mientras nadie lo haya escrito a mano.
+  if (!form.dataset.editado) form.elements.contado.value = (esperado / 100).toFixed(2);
   const contado = form.elements.contado.value === '' ? null : Math.round(Number(form.elements.contado.value) * 100);
   const salida = form.querySelector('[data-diferencia]');
   salida.textContent = contado === null ? '—' : signo(contado - esperado);
@@ -235,6 +243,7 @@ $('tiendas').addEventListener('input', (e) => {
   const form = e.target.closest('form');
   if (!form) return;
   if (e.target.name === 'entrego') form.querySelector('[data-pin]').hidden = !e.target.value;
+  if (e.target.name === 'contado') form.dataset.editado = '1';
   recalcular(form);
 });
 $('tiendas').addEventListener('submit', async (e) => {
@@ -256,9 +265,28 @@ $('tiendas').addEventListener('submit', async (e) => {
     await cargar();
     aviso(cuerpo.parcial
       ? `Recolección registrada con ${cuerpo.tomados} de ${cuerpo.pedidos} cortes: otro dispositivo ya había recogido el resto. Esperado ${pesos(cuerpo.esperado)}.`
-      : 'Recolección registrada.');
+      : entrego ? 'Recolección registrada.' : 'Recolección registrada. Falta la firma de la caja: se verá aquí en cuanto la confirmen.');
+    if (!entrego) vigilar();
   } catch (error) { aviso(error.message, true); boton.disabled = false; }
 });
+// Tras registrar sin firma se mira /api/dinero cada 5 s para ver llegar la firma de la caja. Solo se repinta el historial: no borra un formulario abierto.
+// ponytail: tope de 2 minutos (TOPE_VIGILAR) y solo con la pestaña visible; una firma posterior se ve al recargar. Mejora: push de la firma.
+const TOPE_VIGILAR = 120_000;
+let vigilando = 0;
+function vigilar() {
+  const turno = ++vigilando, limite = Date.now() + TOPE_VIGILAR;
+  const paso = async () => {
+    if (turno !== vigilando || Date.now() > limite) return;
+    if (!document.hidden) {
+      try {
+        const r = await fetch('/api/dinero', { cache:'no-store' });
+        if (r.ok) { datos.recolecciones = (await r.json()).recolecciones; pintarRecolecciones(); }
+      } catch { /* sin red: se vuelve a intentar en el siguiente paso */ }
+    }
+    if (datos.recolecciones.some(sinFirmaHoy)) setTimeout(paso, 5000);
+  };
+  setTimeout(paso, 5000);
+}
 // Depósito, otro movimiento y arqueo: un solo formulario. Un identificador por tipo hasta que se guarde (reintentar no duplica).
 let abierta = '';
 const hoyDia = () => dia(new Date().toISOString());
