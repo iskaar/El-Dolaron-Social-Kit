@@ -313,7 +313,7 @@ h2 { font-family: var(--display); font-variation-settings: var(--display-axes); 
 .aisles-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .aisles-head h2 { font-size: clamp(22px, 2.4vw, 30px); }
 .aisles-all { min-height: 40px; padding: 6px 14px; font-size: 13px; }
-.aisles-scroll { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(112px, 128px); gap: 12px; overflow-x: auto; max-width: 100%; min-width: 0; padding: 2px 2px 10px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.aisles-scroll { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(112px, 128px); gap: 12px; position: relative; overflow-x: auto; max-width: 100%; min-width: 0; padding: 2px 2px 10px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 .aisle-card {
   scroll-snap-align: start; display: flex; flex-direction: column; align-items: center; text-align: center;
   gap: 8px; padding: 12px 8px; background: var(--white); border: 2px solid var(--navy);
@@ -625,7 +625,7 @@ dd { margin: 0; line-height: 1.45; font-size: 14.5px; }
   .trust-desktop { display: none; }
   .hero-title { font-size: clamp(30px, 8.6vw, 40px); }
   .intro { font-size: 15px; margin-top: 8px; }
-  .budget-pills { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding: 2px 2px 6px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .budget-pills { flex-wrap: nowrap; position: relative; overflow-x: auto; max-width: 100%; padding: 2px 2px 6px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .budget-pill { flex: none; font-size: 15px; padding: 6px 11px; }
   .sticky-bar {
     position: fixed; inset: auto 0 0; z-index: 35;
@@ -643,7 +643,8 @@ dd { margin: 0; line-height: 1.45; font-size: 14.5px; }
   .hdr-cart-label { display: none; }
   .portal-link { padding: 8px 10px; font-size: 12px; }
   .wanted-hint { display: block; margin-top: 14px; font-size: 14px; font-weight: 800; }
-  .wanted-grid { flex-wrap: nowrap; justify-content: flex-start; gap: 14px; margin: 6px 0 0; padding: 8px 2px 12px; max-width: 100%; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+  /* Issue #1022: el carrusel es bloque contenedor; un .sr-only (absolute) sin esto escapa del recorte y ensancha la página. */
+  .wanted-grid { position: relative; flex-wrap: nowrap; justify-content: flex-start; gap: 14px; margin: 6px 0 0; padding: 8px 2px 12px; max-width: 100%; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
   .wanted-grid li { flex: 0 0 min(78vw, 300px); scroll-snap-align: start; }
   .catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
   .piece-body { padding: 10px 10px 12px; }
@@ -652,7 +653,7 @@ dd { margin: 0; line-height: 1.45; font-size: 14.5px; }
   .piece-price s { display: block; margin-left: 0; font-size: 12px; }
   .button.piece-quiero { font-size: 14px; }
   .chips-wrap { max-width: 100%; overflow: hidden; }
-  .chips { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding: 2px 4px 6px; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+  .chips { flex-wrap: nowrap; position: relative; overflow-x: auto; max-width: 100%; padding: 2px 4px 6px; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
   .chip { flex-shrink: 0; font-size: 14px; padding-inline: 10px; }
   .visit-details { padding: 26px 22px; }
   .footer { flex-direction: column; align-items: flex-start; }
