@@ -101,9 +101,9 @@ async function llamarModelo(mensajes, apiKey, herramientas) {
 /**
  * Respuesta del modelo. `consultar(nombre, entrada)` atiende las herramientas de la tienda; sin él,
  * el modelo no ve herramientas. horario_y_ubicacion se contesta aquí con datos fijos.
- * Lanza error si falla; el Worker vuelve al FAQ fijo.
+ * Lanza error si falla; el Worker vuelve al FAQ fijo. `usadas` recibe el nombre de cada herramienta que pidió el modelo.
  */
-export async function generarRespuesta(historial, texto, apiKey, consultar = null) {
+export async function generarRespuesta(historial, texto, apiKey, consultar = null, usadas = []) {
   const mensajes = [...historial, { role: 'user', content: texto }];
   for (let paso = 0; paso < PASOS_MAXIMOS; paso++) {
     const cuerpo = await llamarModelo(mensajes, apiKey, consultar !== null);
@@ -115,6 +115,7 @@ export async function generarRespuesta(historial, texto, apiKey, consultar = nul
     mensajes.push({ role: 'assistant', content: cuerpo.content });
     const resultados = [];
     for (const bloque of (cuerpo.content ?? []).filter((b) => b.type === 'tool_use')) {
+      usadas.push(bloque.name);   // Issue #1030: solo el nombre, para el resumen anónimo
       const contenido = bloque.name === 'horario_y_ubicacion' ? UBICACION
         : consultar ? await consultar(bloque.name, bloque.input ?? {}).catch(() => ({ error: 'La tienda no respondió.' }))
         : { error: 'Herramienta no disponible.' };

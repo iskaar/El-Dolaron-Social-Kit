@@ -1,6 +1,7 @@
-import { esSimple, respuestaFija, respuestaPara } from './respuestas.mjs';
+import { esSimple, respuestaFijaConClave, respuestaPara } from './respuestas.mjs';
 import { enRafaga, MAX_TARJETAS, recortar, reservarModelo, SIN_CUOTA } from './limites.mjs';
 import { atenderAlta } from './alta.mjs';
+import { herramientaUsada, registrarResumen } from './resumen.mjs';
 import { esFinDeConversacion, estaPausado, generarRespuesta, guardarTurno, interpretar, leerHistorial, PAUSA_SEGUNDOS, pausar, RETENCION_SEGUNDOS } from './asistente.mjs';
 
 const encoder = new TextEncoder();
@@ -134,28 +135,37 @@ async function responderMensajes(event, env, ctx) {
         // Issue #503: un número que manda demasiado por minuto no recibe nada (ni FAQ): corta bucles y floods.
         if (await enRafaga(env.EVENTS, de)) { console.log(JSON.stringify({ event: 'whatsapp_limite', motivo: 'rafaga' })); continue; }
 
+        // Issue #1030: resumen anónimo (solo categorías; nunca teléfono, texto ni ids). No retrasa ni rompe la respuesta.
+        const historial = await leerHistorial(env.EVENTS, de);
+        const resumir = (resolucion, extra = {}) => registrarResumen(env, ctx, { tipo: mensaje.type, resolucion, primero: historial.length === 0,
+          anuncio: Boolean(mensaje.referral), escalo: false, herramienta: '', ...extra });
+
         if (mensaje.type === 'image') {
           await enviarYGuardar(env, desde, de, IMAGEN);
           await avisarSinEsperar(env, ctx, de, 'imagen');
+          await resumir('imagen');
           continue;
         }
         // Issue #1025: un audio, una ubicación o un video antes se quedaban sin respuesta.
         if (mensaje.type !== 'text') {
           await enviarYGuardar(env, desde, de, SOLO_TEXTO);
+          await resumir('solo_texto');
           continue;
         }
         const texto = String(mensaje.text?.body ?? '');
-        const historial = await leerHistorial(env.EVENTS, de);
-        if (esFinDeConversacion(texto, historial.length > 0)) continue;
+        if (esFinDeConversacion(texto, historial.length > 0)) { await resumir('fin_conversacion'); continue; }
         // Issue #1025: Meta manda `referral` en el primer mensaje de quien llega de un anuncio de Clic a WhatsApp.
         // Solo se cuenta (sin datos del anuncio en el log); la respuesta no cambia por eso.
         if (mensaje.referral && historial.length === 0) console.log(JSON.stringify({ event: 'whatsapp_anuncio' }));
 
         let respuesta;
         let tarjetas = [];
-        const fija = esSimple(texto) ? respuestaFija(texto) : null;
+        let resolucion = 'modelo';
+        const herramientas = [];
+        const fija = esSimple(texto) ? respuestaFijaConClave(texto) : null;
         if (fija) {
-          respuesta = { texto: fija, puntaje: 0, escalar: false };
+          respuesta = { texto: fija.texto, puntaje: 0, escalar: false };
+          resolucion = `fija:${fija.clave}`;
         } else {
           // Issue #503: cuota del modelo por número y por día para toda la tienda; el FAQ fijo no la gasta.
           const limite = env.ANTHROPIC_API_KEY ? await reservarModelo(env.EVENTS, de) : null;
@@ -163,7 +173,7 @@ async function responderMensajes(event, env, ctx) {
           try {
             if (!env.ANTHROPIC_API_KEY) throw new Error('sin clave');
             if (limite === 'global') throw new Error('cuota global');
-            if (limite === 'numero') respuesta = { texto: SIN_CUOTA, puntaje: 0, escalar: false };
+            if (limite === 'numero') { respuesta = { texto: SIN_CUOTA, puntaje: 0, escalar: false }; resolucion = 'sin_cuota'; }
             else {
               // Issue #499 (B.4): las piezas con foto pública de la última búsqueda van como tarjetas.
               const consultar = env.TIENDA && env.ASISTENTE_TOKEN ? async (nombre, entrada) => {
@@ -171,24 +181,29 @@ async function responderMensajes(event, env, ctx) {
                 if (nombre === 'buscar_productos') tarjetas = (resultado.productos ?? []).filter((p) => p.foto && p.codigo);
                 return resultado;
               } : null;
-              respuesta = interpretar(await generarRespuesta(historial, recortar(texto), env.ANTHROPIC_API_KEY, consultar));
+              respuesta = interpretar(await generarRespuesta(historial, recortar(texto), env.ANTHROPIC_API_KEY, consultar, herramientas));
             }
           } catch (error) {
             // Issue #499: sin esto el fallo del modelo era invisible y el cliente solo veía el respaldo.
             // Solo el motivo corto (p. ej. «modelo 401»), nunca la clave ni el texto del cliente.
             console.error(JSON.stringify({ event: 'whatsapp_modelo_fallo', motivo: String(error?.message ?? error).slice(0, 120) }));
-            respuesta = { texto: respuestaPara(texto), puntaje: 0, escalar: false };
+            const respaldo = respuestaFijaConClave(texto);
+            respuesta = { texto: respaldo?.texto ?? respuestaPara(texto), puntaje: 0, escalar: false };
             tarjetas = [];
+            // Cuota global agotada → sin_cuota; si no, la respuesta fija que haya o el respaldo.
+            resolucion = limite ? 'sin_cuota' : respaldo ? `fija:${respaldo.clave}` : 'respaldo';
           }
         }
-        if (!respuesta.texto) continue;
-        if (!await enviarYGuardar(env, desde, de, respuesta.texto)) continue;
+        const herramienta = herramientaUsada(herramientas);
+        if (!respuesta.texto) { await resumir(resolucion, { herramienta }); continue; }
+        if (!await enviarYGuardar(env, desde, de, respuesta.texto)) { await resumir(resolucion, { herramienta }); continue; }
         await guardarTurno(env.EVENTS, de, texto, respuesta.texto);
         for (const p of tarjetas.filter((t) => !enlaceDePieza(respuesta.texto, t.codigo)).slice(0, MAX_TARJETAS)) await enviarYGuardar(env, desde, de, `${p.nombre} · ${p.precio} · ${p.codigo}\n${p.url}`, p.foto);
         if (respuesta.escalar) {
           await pausar(env.EVENTS, de);
           await avisarSinEsperar(env, ctx, de, 'escalada');
         }
+        await resumir(resolucion, { escalo: Boolean(respuesta.escalar), herramienta });
       }
     }
   }

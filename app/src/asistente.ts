@@ -5,6 +5,7 @@
 // (VENDIBLE, #204). Nunca datos de clientes, costos, existencias exactas ni codigos internos.
 import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { PROMO_DESCUENTO, PROMO_MINIMO } from '../public/venta.js';
+import { blobsDeResumen } from '../public/resumen-whatsapp.js';
 import { VENDIBLE, A_LA_VENTA } from './catalogo.ts';
 import { promoDe, promoRestantes } from './descuentos.ts';
 import { correoADuenos } from './avisos.ts';
@@ -117,6 +118,16 @@ export async function rutaAsistente(request: Request, env: Env, url: URL): Promi
     if (typeof motivo !== 'string' || !Object.hasOwn(AVISOS_WHATSAPP, motivo)) return json({ error: 'Motivo no válido.' }, 400);
     const r = await avisarWhatsApp(env, motivo as keyof typeof AVISOS_WHATSAPP);
     return json(r, r.ok ? 200 : 503);
+  }
+  // #1030: resumen anónimo de un mensaje atendido. Solo la lista cerrada de resumen-whatsapp.js; cualquier otra cosa se rechaza entera.
+  if (request.method === 'POST' && url.pathname === '/api/asistente/resumen') {
+    const texto = await request.text();
+    let resumen: unknown = null;
+    try { if (texto.length <= 400) resumen = JSON.parse(texto); } catch { /* resumen = null */ }
+    const blobs = blobsDeResumen(resumen);
+    if (!blobs) return json({ error: 'Resumen no válido.' }, 400);
+    try { env.EVENTOS?.writeDataPoint({ blobs, doubles: [1], indexes: ['whatsapp_resumen'] }); } catch { /* medir nunca rompe la respuesta */ }
+    return new Response(null, { status: 204 });
   }
   if (request.method !== 'GET') return json({ error: 'Ruta no encontrada.' }, 404);
   if (url.pathname === '/api/asistente/productos') {
