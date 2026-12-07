@@ -151,6 +151,20 @@ test('aviso de WhatsApp (#1029, #1041): sin tienda, push solo a gerencia con rut
   assert.equal((await avisar({ motivo: 'escalada' })).status, 503);
 });
 
+test('aviso de WhatsApp «baja» (#1045): siempre a gerencia, aunque traiga tienda, con texto fijo y sin datos de la persona', async () => {
+  const t = await conPush();
+  t.env.ASISTENTE_TOKEN = 'token-de-prueba-largo-0123456789';
+  const cab = { 'x-asistente-token': t.env.ASISTENTE_TOKEN };
+  assert.equal((await t.pedir('/api/push/suscripcion', { endpoint: 'https://web.push.apple.com/gerencia', keys: t.keys })).status, 200);
+  const antes = t.llegadas.length;
+  for (const cuerpo of [{ motivo: 'baja' }, { motivo: 'baja', tienda: 'salk' }]) {
+    assert.deepEqual((await t.pedir('/api/asistente/aviso', cuerpo, 'POST', cab)).cuerpo, { ok: true, push: 1, correos: 0, caja: false });
+  }
+  assert.deepEqual(t.llegadas.slice(antes).map((l) => l.url), ['https://web.push.apple.com/gerencia', 'https://web.push.apple.com/gerencia']);
+  assert.doesNotMatch(AVISOS_WHATSAPP.baja, /\d{10}/);
+  assert.equal((await t.pedir('/api/asistente/aviso', { motivo: 'baja', telefono: '5215550000001' }, 'POST', cab)).status, 400);
+});
+
 /* ---------- #1041: el aviso de WhatsApp sale en /caja y por push de la tienda que la persona eligió ---------- */
 
 /** KV de WhatsApp en memoria: solo lo que usa el aviso (get y put con vencimiento). Sin `list`: el sondeo de la caja no debe listar. */
