@@ -226,6 +226,12 @@ const EVENTOS = ['ficha_abierta', 'lo_quiero', 'apartar_recoger', 'apartar_envio
   'carrito_agregar', 'comprar_ya', 'carrito_apartar'];
 const ORIGENES = ['sitio', 'portal'];
 
+// Clics de /enlaces del sitio (Issue #1024): id de boton fijo + utm de llegada saneados. Sin pieza, IP, agente ni identificadores.
+const TIENDAS_ENLACES = ['soledad', 'romero', 'salk'];
+const BOTONES_ENLACES = ['vitrina_pieza', 'vitrina_catalogo', 'dolarones', 'whatsapp', 'instagram', 'facebook', 'saldo', 'compartir', 'qr',
+  ...TIENDAS_ENLACES.flatMap(t => [`grupo_${t}`, `llegar_${t}`, `calle_${t}`, `tienda_grupo_${t}`])];
+const utm = (v: unknown) => (typeof v === 'string' ? v.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40) : '');
+
 async function evento(request: Request, env: Env): Promise<Response> {
   const malo = () => json({ error: 'Evento no válido.' }, 400);
   let c: Record<string, unknown> | null = null;
@@ -234,6 +240,12 @@ async function evento(request: Request, env: Env): Promise<Response> {
     if (texto.length <= 300) c = JSON.parse(texto); // sendBeacon manda text/plain: se lee el cuerpo, no el content-type
   } catch { return malo(); }
   if (!c || typeof c !== 'object') return malo();
+  if (c.evento === 'enlace_clic') {
+    const { boton } = c;
+    if (typeof boton !== 'string' || !BOTONES_ENLACES.includes(boton)) return malo();
+    try { env.EVENTOS?.writeDataPoint({ blobs: ['enlace_clic', boton, utm(c.utm_source), utm(c.utm_campaign), utm(c.utm_content)], indexes: ['enlace_clic'] }); } catch { /* medir nunca rompe la pagina */ }
+    return new Response(null, { status: 204, headers: CORS });
+  }
   const { evento: e, codigo, origen } = c;
   if (typeof e !== 'string' || typeof codigo !== 'string' || typeof origen !== 'string'
     || !EVENTOS.includes(e) || !CODIGO.test(codigo) || !ORIGENES.includes(origen)) return malo();

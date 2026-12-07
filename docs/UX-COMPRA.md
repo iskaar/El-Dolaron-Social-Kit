@@ -303,6 +303,17 @@ GROUP BY codigo ORDER BY n DESC LIMIT 20
 
 Las cifras son conteos de eventos, no de personas (no hay identificador). Un panel dentro de la app queda para después.
 
+**Clics de `/enlaces` (Issue #1024).** Mismo endpoint y dataset. El sitio manda `{"evento":"enlace_clic","boton":"<id>","utm_source":"…","utm_campaign":"…","utm_content":"…"}` y el servidor guarda `blob1` = `enlace_clic`, `blob2` = id del botón, `blob3` = `utm_source`, `blob4` = `utm_campaign`, `blob5` = `utm_content` (vacío si la URL no los trae). El id sale de una lista blanca (`BOTONES_ENLACES` en `catalogo.ts`; un id desconocido responde 400) y cada utm se pasa a minúsculas, solo `[a-z0-9_-]`, máximo 40 caracteres. Ids: `vitrina_pieza`, `vitrina_catalogo`, `dolarones`, `whatsapp`, `instagram`, `facebook`, `saldo`, `compartir`, `qr` y, por tienda (`soledad`, `romero`, `salk`), `grupo_<tienda>` (lista de grupos), `llegar_<tienda>`, `calle_<tienda>` y `tienda_grupo_<tienda>` (tarjeta de la tienda). Solo cuenta clics con botón principal, no personas.
+
+```sql
+-- Clics por botón y por anuncio (utm_content), últimos 7 días
+SELECT blob2 AS boton, blob5 AS utm_content, count() AS clics
+FROM el_dolaron_eventos
+WHERE blob1 = 'enlace_clic' AND timestamp > NOW() - INTERVAL '7' DAY
+GROUP BY boton, utm_content
+ORDER BY clics DESC
+```
+
 ---
 
 ## 7. Prueba con personas reales (antes y después de «Ahora»)
