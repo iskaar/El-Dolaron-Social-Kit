@@ -41,6 +41,14 @@
   button.btn:disabled { opacity:.5; cursor:not-allowed; }
   .vacio { text-align:center; color:var(--suave); padding:28px 12px; }
   .paginas { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:6px; font-size:14px; }
+  .carga { background:var(--panel); border:1px solid var(--linea); border-radius:12px; padding:10px 14px; margin-bottom:14px; }
+  .carga summary { cursor:pointer; font-weight:600; color:var(--azul); padding:4px 0; }
+  .carga form { display:flex; flex-direction:column; gap:10px; margin-top:8px; align-items:flex-start; }
+  .carga label { display:flex; flex-direction:column; font-size:12px; color:var(--suave); gap:3px; width:100%; }
+  .carga select, .carga textarea { padding:9px 10px; border:1px solid var(--linea); border-radius:10px; font:inherit; font-size:15px; width:100%; }
+  .resumen { background:var(--azul-claro); border-radius:10px; padding:10px 12px; font-size:14px; width:100%; }
+  .resumen ul { margin:6px 0; padding-left:18px; }
+  .resumen p { margin:6px 0 0; font-size:13px; color:var(--suave); }
   dialog { border:0; border-radius:14px; padding:18px; max-width:min(92vw, 420px); box-shadow:0 10px 40px rgba(0,0,0,.3); }
   dialog::backdrop { background:rgba(0,0,0,.45); }
   dialog p { margin:0 0 14px; font-size:15px; line-height:1.4; }
@@ -58,6 +66,20 @@
   <p class="aviso">Los teléfonos son datos personales: solo gerencia los ve, no los compartas. No se guarda el texto de los mensajes ni el nombre del perfil.</p>
   <div id="error" class="error" role="alert" hidden></div>
   <div class="totales" id="totales" aria-label="Totales"></div>
+  <details class="carga" id="carga">
+    <summary>Cargar integrantes de un grupo</summary>
+    <form id="form-grupo">
+      <p class="aviso">Copia la lista de integrantes desde el WhatsApp de un administrador del grupo y pégala aquí tal cual. Se buscan los teléfonos; lo demás se ignora. Los teléfonos que no son contactos se descartan sin guardarse.</p>
+      <label>Tienda del grupo
+        <select id="grupo-tienda" required><option value="">Elige la tienda</option><option value="soledad">Soledad</option><option value="salk">Avenida Salk</option><option value="romero">Coronel Romero</option></select>
+      </label>
+      <label>Lista de integrantes
+        <textarea id="grupo-texto" rows="6" required placeholder="Pega aquí la lista"></textarea>
+      </label>
+      <button class="btn primario" type="submit" id="grupo-enviar">Cargar lista</button>
+      <div id="grupo-resumen" aria-live="polite"></div>
+    </form>
+  </details>
   <form class="filtros" id="filtros" role="search" aria-label="Filtros">
     <label class="ancho">Teléfono<input id="q" type="search" inputmode="numeric" placeholder="Buscar por teléfono" autocomplete="off"></label>
     <label>Tienda
@@ -206,6 +228,31 @@ $('confirmar-si').addEventListener('click', async () => {
     mostrarError(r.ok ? '' : cuerpo.error ?? 'No se pudo completar la acción.');
   } catch { mostrarError('Sin conexión: no se hizo el cambio. Intenta de nuevo.'); }
   cargar();
+});
+
+$('form-grupo').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const salida = $('grupo-resumen'); salida.innerHTML = '';
+  $('grupo-enviar').disabled = true;
+  try {
+    const r = await fetch('/api/contactos/grupo', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tienda: $('grupo-tienda').value, texto: $('grupo-texto').value }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { mostrarError(d.error ?? 'No se pudo cargar la lista.'); return; }
+    mostrarError('');
+    $('grupo-texto').value = '';   // no dejar la lista de teléfonos en la pantalla
+    const caja = elemento('div', 'resumen');
+    caja.append(elemento('strong', '', `Lista de ${tienda(d.tienda)} cargada`));
+    const ul = elemento('ul');
+    for (const t of [`Teléfonos leídos: ${d.leidos}`, `Contactos encontrados: ${d.contactos}`, `Nuevos en el grupo: ${d.nuevos}`,
+      `Ya estaban marcados: ${d.ya_estaban}`, `Marcados como que salieron: ${d.salieron}`, `No son contactos (descartados): ${d.no_coinciden}`]) ul.append(elemento('li', '', t));
+    caja.append(ul);
+    if (!d.salidas_aplicadas) caja.append(elemento('p', '', `Se leyeron menos de ${d.minimo} teléfonos: por precaución no se marcó a nadie como que salió. Revisa que pegaste la lista completa.`));
+    caja.append(elemento('p', '', 'Ojo: los integrantes que el administrador tiene guardados en su agenda pueden aparecer con nombre y sin número. Esos no se pueden cruzar, así que «En el grupo» puede quedarse corto.'));
+    salida.append(caja);
+    estado.pagina = 1; cargar();
+  } catch { mostrarError('Sin conexión: la lista no se cargó. Intenta de nuevo.'); }
+  finally { $('grupo-enviar').disabled = false; }
 });
 
 let espera;
