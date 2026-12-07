@@ -3,9 +3,9 @@
 // coincidir con su fuente; así un cambio en el sitio obliga a actualizar el asistente en el mismo PR.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { PROMPT, UBICACION } from './asistente.mjs';
-import { BIENVENIDA, ENLACES, SUCURSALES } from './sucursales.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { PROMPT, UBICACION, contextoHora } from './asistente.mjs';
+import { BOTONES_TIENDA, ENLACES, SUCURSALES, SITIO, fichaDe, tiendasAbiertas } from './sucursales.mjs';
 import { respuestaPara } from './respuestas.mjs';
 
 const leer = (ruta) => readFileSync(new URL(`../site/public/${ruta}`, import.meta.url), 'utf8');
@@ -60,10 +60,64 @@ test('el sitio de inicio (index.html) tiene las mismas tiendas, grupos y datos d
 test('el guion y la herramienta del asistente traen los datos de cada tienda y nunca un solo horario', () => {
   for (const bot of Object.values(SUCURSALES)) {
     for (const dato of [bot.direccion, bot.referencia, bot.horario, bot.mapa, bot.grupo]) assert.ok(PROMPT.includes(dato), `PROMPT sin «${dato}»`);
-    assert.ok(BIENVENIDA.includes(bot.direccion) && BIENVENIDA.includes(bot.horario), `la bienvenida no lista ${bot.nombre}`);
   }
   assert.equal(UBICACION.tiendas.length, 3);
   assert.match(PROMPT, /NUNCA des un solo horario/);
   assert.doesNotMatch(PROMPT, /Horario: todos los días de 11:00 a 20:00/);
   assert.match(PROMPT, /«Himno Nacional»/);
+});
+
+test('#1034: la foto de fachada de cada ficha existe en el sitio publicado y los botones de tienda salen de las sucursales', () => {
+  assert.equal(SITIO, 'https://eldolaron.com');
+  for (const clave of Object.keys(SUCURSALES)) {
+    const [ficha] = fichaDe(clave);
+    assert.equal(ficha.imagen, `${SITIO}/assets/fachada-${clave}.jpg`);
+    assert.ok(existsSync(new URL(`../site/public/assets/fachada-${clave}.jpg`, import.meta.url)), `falta fachada-${clave}.jpg`);
+    assert.equal(ficha.enlace.url, SUCURSALES[clave].mapa);
+  }
+  assert.deepEqual(BOTONES_TIENDA.map((b) => b.id), Object.keys(SUCURSALES).map((c) => `tienda:${c}`));
+  assert.deepEqual(BOTONES_TIENDA.map((b) => b.title), Object.values(SUCURSALES).map((s) => s.nombre));
+});
+
+// El horario con el que el bot sabe qué tiendas abren (`abre`) es el mismo que dice el texto que viene del sitio.
+test('#1034: las horas de apertura estructuradas coinciden con el horario publicado', () => {
+  const hora = (h) => `${h % 12 || 12}:00 ${h < 12 ? 'a. m.' : 'p. m.'}`;
+  for (const [clave, s] of Object.entries(SUCURSALES)) {
+    assert.ok(s.horario.includes(`${hora(s.abre.semana[0])} a ${hora(s.abre.semana[1])}`), `${clave}: semana`);
+    if (s.abre.domingo) assert.ok(`${s.horario}; ${s.horarioExtra}`.includes(`${hora(s.abre.domingo[0])} a ${hora(s.abre.domingo[1])}`), `${clave}: domingo`);
+    else assert.match(s.horarioExtra, /cerrado/);
+  }
+});
+
+test('#1034: «¿está abierto?» usa la hora de tienda; sin horario confirmado de 24, 25 y 31 de diciembre ni 1 de enero no se afirma nada', () => {
+  const a = (iso) => tiendasAbiertas(Date.parse(iso));
+  // UTC-6: 18:00Z = 12:00 en San Luis Potosí. 7/12/2026 es lunes; 13/12 domingo.
+  assert.deepEqual(a('2026-12-07T18:00:00Z'), ['Soledad', 'Coronel Romero', 'Av. Salk']);
+  assert.deepEqual(a('2026-12-08T01:30:00Z'), ['Soledad', 'Av. Salk']);   // lunes 19:30: Romero cerró a las 19:00
+  assert.deepEqual(a('2026-12-08T02:00:00Z'), []);                        // lunes 20:00: todas cerradas
+  assert.deepEqual(a('2026-12-07T16:59:00Z'), ['Coronel Romero', 'Av. Salk']); // 10:59: Soledad abre a las 11:00
+  assert.deepEqual(a('2026-12-13T18:00:00Z'), ['Soledad', 'Av. Salk']);   // domingo 12:00: Romero cerrada
+  assert.deepEqual(a('2026-12-13T22:00:00Z'), ['Soledad']);               // domingo 16:00: Salk cerró a las 15:00
+  for (const fecha of ['2026-12-24T18:00:00Z', '2026-12-25T18:00:00Z', '2026-12-31T18:00:00Z', '2027-01-01T18:00:00Z']) {
+    assert.equal(a(fecha), null, fecha);
+    assert.match(contextoHora(Date.parse(fecha)), /día festivo sin horario confirmado.*ESCALAR/);
+  }
+  assert.notEqual(a('2026-12-26T18:00:00Z'), null);
+  assert.match(contextoHora(Date.parse('2026-12-07T18:00:00Z')), /lunes.*7 de diciembre de 2026.*12:00 p.s?m..*Abiertas ahora: Soledad, Coronel Romero, Av. Salk/s);
+  assert.match(contextoHora(Date.parse('2026-12-08T02:00:00Z')), /Todas las tiendas están cerradas/);
+});
+
+test('#1034: el guion pide mensajes cortos, no inventa festivos y escala lo que gerencia no ha dicho', () => {
+  assert.match(PROMPT, /dos o tres líneas como máximo, uno o dos emojis, una sola pregunta por mensaje y sin listas largas/);
+  assert.match(PROMPT, /24, 25 y 31 de diciembre ni el 1 de enero.*NUNCA afirmes que abren en horario normal.*ESCALAR/s);
+  assert.match(PROMPT, /Mayoreo, factura, crédito y cada cuánto llega mercancía nueva.*ESCALAR/);
+  assert.match(PROMPT, /Si saluda y pregunta.*contesta la pregunta sin bienvenida/);
+  assert.match(PROMPT, /busca primero con buscar_productos/);
+  assert.match(PROMPT, /Si responden con una sola palabra.*no repitas la pregunta/);
+  assert.match(PROMPT, /Promete fotos solo si buscar_productos devolvió piezas con foto/);
+  assert.match(PROMPT, /«Número» de zapato o de talla no es el teléfono/);
+});
+
+test('el guion no confirma pagos hechos: los avisos y comprobantes los revisa el equipo', () => {
+  assert.match(PROMPT, /Pagos: solo contestas la PREGUNTA por formas de pago.*NUNCA lo confirmes.*lo revisa el equipo.*ESCALAR/s);
 });

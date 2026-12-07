@@ -44,7 +44,8 @@ export async function conversaciones(env: Env, ahora = Date.now()): Promise<Conv
       const nombres = new Map<string, string>((cambio.value?.contacts ?? []).map((c: any) => [c.wa_id, c.profile?.name ?? '']));
       for (const m of cambio.value?.messages ?? []) {
         mensajes.push({ id: String(m.id ?? ''), sentido: 'entrante', de: String(m.from ?? ''), tipo: String(m.type ?? ''),
-          texto: m.type === 'text' ? String(m.text?.body ?? '').slice(0, 1000) : `[${m.type}]`,
+          texto: m.type === 'text' ? String(m.text?.body ?? '').slice(0, 1000)
+            : m.type === 'interactive' ? String(m.interactive?.button_reply?.title ?? '').slice(0, 1000) || '[interactive]' : `[${m.type}]`,
           hora: new Date(Number(m.timestamp) * 1000).toISOString(), nombre: nombres.get(m.from) ?? '', enviado_por: '' });
       }
     }

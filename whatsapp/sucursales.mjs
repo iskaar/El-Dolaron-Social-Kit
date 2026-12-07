@@ -11,6 +11,7 @@ export const SUCURSALES = {
     direccion: 'Jardín Hidalgo 129',
     referencia: 'Frente al jardín, entre Farmacia Salumax y Coppel.',
     horario: 'Todos los días · 11:00 a. m. a 8:00 p. m.', horarioExtra: '',
+    abre: { semana: [11, 20], domingo: [11, 20] },
     // Enlace corto aprobado en #583; apunta a la misma dirección que el `maps` del sitio.
     mapa: 'https://maps.app.goo.gl/RgWXq1AUvyXsV9ts6',
     grupo: 'https://eldolaron.com/general',
@@ -21,6 +22,7 @@ export const SUCURSALES = {
     direccion: 'Prol. Coronel Romero 515-A',
     referencia: 'Frente a Ciudad Judicial, a una cuadra del Mercado San Luis 400.',
     horario: 'Lunes a sábado · 9:00 a. m. a 7:00 p. m.', horarioExtra: 'Domingos cerrado',
+    abre: { semana: [9, 19], domingo: null },
     mapa: 'https://www.google.com/maps/dir/?api=1&destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P.',
     grupo: 'https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ',
     // «Himno Nacional»: así ubica mucha gente esta tienda (dicho por Isaac, Issue #1025).
@@ -31,6 +33,7 @@ export const SUCURSALES = {
     direccion: 'Av. Salk 1010',
     referencia: 'Esquina con La Place, junto a la Primaria Carlos A. Carrillo y frente a la Parroquia Ntra. Sra. de la Paz.',
     horario: 'Lunes a sábado · 10:00 a. m. a 8:00 p. m.', horarioExtra: 'Domingos · 10:00 a. m. a 3:00 p. m.',
+    abre: { semana: [10, 20], domingo: [10, 15] },
     mapa: 'https://www.google.com/maps/dir/?api=1&destination=Av.+Salk+1010%2C+Col.+Progreso%2C+San+Luis+Potos%C3%AD%2C+S.L.P.',
     grupo: 'https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ',
     palabras: ['salk', 'progreso', 'place'],
@@ -44,19 +47,36 @@ export const horarioDe = (s) => [s.horario, s.horarioExtra].filter(Boolean).join
 export const sucursalesEn = (limpio) => Object.entries(SUCURSALES)
   .filter(([, s]) => s.palabras.some((p) => new RegExp(`\\b${p}\\b`).test(limpio))).map(([clave]) => clave);
 
-/** Dirección, cómo llegar, horario y grupo de UNA sucursal. */
-export function fichaDe(clave) {
+// Issue #1034: la gente no lee. Un botón de respuesta por tienda (WhatsApp: máx. 3 botones, título de hasta 20 caracteres, id de hasta
+// 256). El toque llega como mensaje `interactive` con este id y se atiende como si hubiera escrito el nombre de la tienda.
+export const BOTONES_TIENDA = Object.entries(SUCURSALES).map(([clave, s]) => ({ id: `tienda:${clave}`, title: s.nombre }));
+
+// Foto de la fachada: la misma que publica el sitio (site/public/assets/fachada-<clave>.jpg, copia en JPEG de la .webp del sitio: Meta acepta JPEG y PNG sin dudas como encabezado).
+export const SITIO = 'https://eldolaron.com';
+
+/**
+ * Ficha corta de UNA sucursal: dos mensajes con un botón de enlace cada uno (WhatsApp admite un solo botón por mensaje),
+ * sin pegar URLs. El primero lleva la foto de la fachada, 📍 dirección y referencia, 🕒 horario y «Cómo llegar».
+ */
+export const fichaDe = (clave) => {
   const s = SUCURSALES[clave];
-  return `*${s.nombre}*: ${s.direccion}, ${s.zona}. ${s.referencia}\nHorario: ${horarioDe(s)}\nCómo llegar: ${s.mapa}\nGrupo de WhatsApp de esta tienda: ${s.grupo}`;
+  return [
+    { cuerpo: `📍 ${s.direccion}. ${s.referencia}\n🕒 ${horarioDe(s)}`, enlace: { titulo: 'Cómo llegar', url: s.mapa }, imagen: `${SITIO}/assets/fachada-${clave}.jpg` },
+    { cuerpo: 'Entérate primero de lo que llega 👇', enlace: { titulo: 'Unirme al grupo', url: s.grupo } },
+  ];
+};
+
+// Hora de tienda (México) para contestar «¿está abierto?». Gerencia no ha dado horario de 24 y 25 de diciembre, 31 de diciembre ni
+// 1 de enero (Issue #1034): ese día no se afirma si abren (null).
+const FESTIVOS_SIN_HORARIO = ['12-24', '12-25', '12-31', '01-01'];
+export function horaDeTienda(ahora = Date.now()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', weekday: 'short', hourCycle: 'h23' }).formatToParts(ahora).map((x) => [x.type, x.value]));
+  return { fecha: `${p.year}-${p.month}-${p.day}`, domingo: p.weekday === 'Sun', minutos: Number(p.hour) * 60 + Number(p.minute) };
 }
-
-/** Las 3 tiendas, una línea cada una, con dirección y horario propios. */
-export const LISTA_TIENDAS = TODAS.map((s) => `• ${s.nombre} (${s.direccion}): ${horarioDe(s)}`).join('\n');
-export const LISTA_HORARIOS = TODAS.map((s) => `• ${s.nombre}: ${horarioDe(s)}`).join('\n');
-export const PREGUNTA_TIENDA = 'Dime cuál te queda más cerca y te mando cómo llegar y el grupo de WhatsApp de esa tienda.';
-
-/** Un grupo de WhatsApp por tienda. */
-export const LISTA_GRUPOS = `• Soledad: ${SUCURSALES.soledad.grupo}\n• Coronel Romero: ${SUCURSALES.romero.grupo}\n• Av. Salk: ${SUCURSALES.salk.grupo}`;
-
-/** Saludo (también el prellenado de los anuncios): las 3 tiendas y a cuál le queda cerca. */
-export const BIENVENIDA = `¡Hola! Gracias por escribir a El Dolarón. Mercancía y ropa americana. Calidad americana, precio mexicano.\nTenemos 3 tiendas en San Luis Potosí:\n${LISTA_TIENDAS}\n${PREGUNTA_TIENDA}`;
+/** Nombres de las tiendas abiertas ahora ([] = todas cerradas), o null si hoy no hay horario confirmado. */
+export function tiendasAbiertas(ahora = Date.now()) {
+  const { fecha, domingo, minutos } = horaDeTienda(ahora);
+  if (FESTIVOS_SIN_HORARIO.includes(fecha.slice(5))) return null;
+  return TODAS.filter((s) => { const h = domingo ? s.abre.domingo : s.abre.semana; return h && minutos >= h[0] * 60 && minutos < h[1] * 60; }).map((s) => s.nombre);
+}

@@ -114,3 +114,12 @@ test('la lectura y la respuesta son solo de gerencia', () => {
   assert.deepEqual(permiso('/api/mensajes', 'GET'), []);
   assert.deepEqual(permiso('/api/mensajes/responder', 'POST'), []);
 });
+
+test('#1034: el toque de un botón de respuesta se ve como el título del botón', async () => {
+  const toque = evento([{ id: 'b', from: '5214421234567', type: 'interactive', timestamp: String(Date.parse('2026-10-12T19:00:00Z') / 1000),
+    interactive: { type: 'button_reply', button_reply: { id: 'tienda:salk', title: 'Av. Salk' } } },
+  { id: 'c', from: '5214421234567', type: 'interactive', timestamp: String(Date.parse('2026-10-12T19:01:00Z') / 1000), interactive: { type: 'list_reply' } }]);
+  const { kv } = almacen({ 'event:1': toque });
+  const [c] = (await conversaciones({ WHATSAPP_EVENTOS: kv } as Env, AHORA))!;
+  assert.deepEqual(c.mensajes.map((m) => m.texto), ['Av. Salk', '[interactive]']);
+});

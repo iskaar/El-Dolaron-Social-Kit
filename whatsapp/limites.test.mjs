@@ -99,7 +99,7 @@ test('al agotar la cuota diaria el número recibe la respuesta fija y el modelo 
     assert.equal(r.llamadas.modelo.length, 0);
     assert.equal(r.llamadas.meta[0].text.body, SIN_CUOTA);
     await correr(env, [texto('c2', '5214422222222', 'horario')]);
-    assert.match(r.llamadas.meta[1].text.body, /Cada tienda tiene su horario.*11:00 a\. m\./s);
+    assert.match(r.llamadas.meta[1].interactive.body.text, /Cada tienda tiene su propio horario/);
   } finally { r.restaurar(); }
 });
 

@@ -2,77 +2,175 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
-import { esSimple, respuestaFija, respuestaPara } from './respuestas.mjs';
+import { esSimple, respuestaFija, respuestaFijaConClave, respuestaPara, temporada, RESPALDO } from './respuestas.mjs';
+import { SUCURSALES } from './sucursales.mjs';
+import { comoMensaje } from './interactivos.mjs';
 
-const GRUPOS = [/eldolaron\.com\/general/, /chat\.whatsapp\.com\/JL3BmCeiTG605owdTL2IHQ/, /chat\.whatsapp\.com\/JhnVd8oEChs99rUptOUdLJ/];
 const DATOS_CADUCOS = /inauguraci|Mercancía General|11 a\. m\. a 8 p\. m\. para todas|abrimos todos los días/i;
+const TIENDAS = ['Soledad', 'Coronel Romero', 'Av. Salk'];
+const botones = (fija) => fija.mensajes.flatMap((m) => m.botones ?? []);
 
 test('preguntas del FAQ reciben la respuesta aprobada, con o sin acentos', () => {
   assert.match(respuestaPara('cual es su telefono'), /444 543 7754/);
   assert.match(respuestaPara('Hacen envíos a domicilio?'), /viernes.*\$99.*gratis desde \$1,000/s);
   const saludo = respuestaPara('hola buenas tardes');
-  assert.match(saludo, /Gracias por escribir/);
-  assert.match(saludo, /Calidad americana, precio mexicano\./);
-  assert.doesNotMatch(saludo, /inauguraci/i);
+  assert.match(saludo, /Somos El Dolarón: mercancía y ropa americana/);
+  assert.doesNotMatch(saludo, /inauguraci|promoci/i);
 });
 
-test('#1025: el horario nunca es uno solo para las tres tiendas', () => {
+test('#1034: pagos y «qué es» son respuestas fijas con datos que ya publica el sitio', () => {
+  for (const pregunta of ['¿Qué formas de pago tienen?', 'aceptan tarjeta', 'puedo pagar con transferencia', 'solo efectivo?']) {
+    const r = respuestaFijaConClave(pregunta);
+    assert.equal(r?.clave, 'pagos', pregunta);
+    assert.match(r.texto, /efectivo, transferencia y tarjeta/);
+  }
+  for (const pregunta of ['¿Qué es un saldo?', 'es ropa usada?', 'qué es la paca', 'es ropa americana?']) {
+    const r = respuestaFijaConClave(pregunta);
+    assert.equal(r?.clave, 'que_es', pregunta);
+    assert.match(r.texto, /Un saldo es mercancía que se vende por debajo de su precio original/);
+    assert.deepEqual(botones(r).map((b) => b.title), TIENDAS);
+  }
+  assert.equal(respuestaFija('¿tienen ropa americana de niño?'), null); // «americana» sola no es la pregunta
+});
+
+test('#1034: la palabra «número» solo da el teléfono junto a teléfono, WhatsApp o celular', () => {
+  assert.equal(respuestaFija('¿qué número de zapato manejan?'), null);
+  assert.equal(respuestaFija('que numero calzan los tenis'), null);
+  assert.equal(respuestaFija('¿cuál es su número?'), null);
+  for (const pregunta of ['numero de telefono', 'su número de whatsapp', 'me das un número de celular']) {
+    assert.equal(respuestaFijaConClave(pregunta)?.clave, 'telefono', pregunta);
+  }
+});
+
+test('#1034: el horario y la ubicación preguntan la tienda con botones; el toque trae el horario de ESA tienda, nunca uno solo', () => {
   for (const pregunta of ['¿A qué hora abren?', 'horario', 'hasta que hora cierran']) {
-    const r = respuestaPara(pregunta);
-    assert.match(r, /Soledad: Todos los días · 11:00 a\. m\. a 8:00 p\. m\./);
-    assert.match(r, /Coronel Romero: Lunes a sábado · 9:00 a\. m\. a 7:00 p\. m\.; Domingos cerrado/);
-    assert.match(r, /Av\. Salk: Lunes a sábado · 10:00 a\. m\. a 8:00 p\. m\.; Domingos · 10:00 a\. m\. a 3:00 p\. m\./);
-    assert.doesNotMatch(r, DATOS_CADUCOS);
+    const r = respuestaFijaConClave(pregunta);
+    assert.equal(r.clave, 'horario');
+    assert.deepEqual(botones(r).map((b) => b.title), TIENDAS);
+    assert.doesNotMatch(r.texto, /\d:\d\d/); // sin horario único
+  }
+  const horarios = { soledad: /Todos los días · 11:00 a\. m\. a 8:00 p\. m\./, romero: /Lunes a sábado · 9:00 a\. m\. a 7:00 p\. m\.; Domingos cerrado/,
+    salk: /Lunes a sábado · 10:00 a\. m\. a 8:00 p\. m\.; Domingos · 10:00 a\. m\. a 3:00 p\. m\./ };
+  for (const [clave, esperado] of Object.entries(horarios)) {
+    const texto = respuestaFija(SUCURSALES[clave].nombre);
+    assert.match(texto, esperado, clave);
+    assert.doesNotMatch(texto, DATOS_CADUCOS);
   }
   assert.doesNotMatch(respuestaPara('hola'), /11 a\. m\. a 8 p\. m\./);
-  assert.doesNotMatch(respuestaPara('cuanto cuesta el sofa'), /11 a\. m\./); // el respaldo ya no fija un horario
+  assert.doesNotMatch(respuestaPara('cuanto cuesta el sofa'), /11 a\. m\./); // el respaldo no fija un horario
+  assert.doesNotMatch(RESPALDO, /\d/);
 });
 
-test('#1025: con una sucursal nombrada llega su ficha (dirección, cómo llegar, horario y grupo) y no la de otra', () => {
+test('#1034: con una sucursal nombrada llega su ficha corta: foto, dirección, horario, «Cómo llegar» y «Unirme al grupo», y no la de otra', () => {
   const casos = [
-    ['Salk', /Av\. Salk 1010.*Lunes a sábado · 10:00.*Domingos · 10:00 a\. m\. a 3:00 p\. m\..*maps\/dir.*Av\.\+Salk.*chat\.whatsapp\.com\/JhnVd8oEChs99rUptOUdLJ/s, /Romero|Hidalgo/],
-    ['¿qué horario tiene la de Coronel Romero?', /Prol\. Coronel Romero 515-A.*9:00 a\. m\. a 7:00 p\. m\..*cerrado.*JL3BmCeiTG605owdTL2IHQ/s, /Salk 1010|Hidalgo/],
-    ['la del himno nacional', /Prol\. Coronel Romero 515-A/, /Salk 1010|Hidalgo/],
-    ['donde esta la de soledad', /Jardín Hidalgo 129.*maps\.app\.goo\.gl\/RgWXq1AUvyXsV9ts6.*eldolaron\.com\/general/s, /Romero|Salk|eldolaron\.com\/ropa/],
-    ['me queda cerca la de progreso', /Av\. Salk 1010/, /Romero|Hidalgo/],
+    ['Salk', 'salk', /Av\. Salk 1010/, /Romero|Hidalgo/],
+    ['¿qué horario tiene la de Coronel Romero?', 'romero', /Prol\. Coronel Romero 515-A.*9:00 a\. m\. a 7:00 p\. m\./s, /Salk 1010|Hidalgo/],
+    ['la del himno nacional', 'romero', /Prol\. Coronel Romero 515-A/, /Salk 1010|Hidalgo/],
+    ['donde esta la de soledad', 'soledad', /Jardín Hidalgo 129.*eldolaron\.com\/general/s, /Romero|Salk|eldolaron\.com\/ropa/],
+    ['me queda cerca la de progreso', 'salk', /Av\. Salk 1010/, /Romero|Hidalgo/],
+    ['Hola, quiero información de la tienda de Salk', 'salk', /Av\. Salk 1010/, /Romero|Hidalgo/],
   ];
-  for (const [pregunta, esperado, ajeno] of casos) {
-    const r = respuestaPara(pregunta);
-    assert.match(r, esperado, pregunta);
-    assert.doesNotMatch(r, ajeno, pregunta);
+  for (const [pregunta, clave, esperado, ajeno] of casos) {
+    const r = respuestaFijaConClave(pregunta);
+    assert.equal(r.clave, `sucursal:${clave}`, pregunta);
+    assert.match(r.texto, esperado, pregunta);
+    assert.doesNotMatch(r.texto, ajeno, pregunta);
+    const [ficha, grupo] = r.mensajes;
+    assert.equal(r.mensajes.length, 2);
+    assert.equal(ficha.enlace.titulo, 'Cómo llegar');
+    assert.equal(ficha.enlace.url, SUCURSALES[clave].mapa);
+    assert.equal(ficha.imagen, `https://eldolaron.com/assets/fachada-${clave}.jpg`);
+    assert.match(ficha.cuerpo, new RegExp(`^📍 ${SUCURSALES[clave].direccion.replace('.', '\\.')}\\. .*\\n🕒 `, 's'));
+    assert.equal(grupo.enlace.titulo, 'Unirme al grupo');
+    assert.equal(grupo.enlace.url, SUCURSALES[clave].grupo);
+    assert.equal(grupo.imagen, undefined);
   }
-  // Dos sucursales a la vez: las 3 en una línea cada una, sin elegir por la persona.
-  assert.match(respuestaPara('cual esta mas cerca, soledad o salk'), /Coronel Romero.*Av\. Salk.*cuál te queda más cerca/s);
+  // Dos sucursales a la vez: botones de tienda, sin elegir por la persona.
+  const dos = respuestaFijaConClave('cual esta mas cerca, soledad o salk');
+  assert.equal(dos.clave, 'ubicacion');
+  assert.deepEqual(botones(dos).map((b) => b.title), TIENDAS);
 });
 
-test('#1025: llegada desde anuncio: bienvenida con las 3 tiendas y la pregunta, sin afirmar nada que caduque', () => {
-  const bienvenida = respuestaPara('¡Hola! ¿Me pueden dar más información?');
-  // El prellenado del anuncio empieza con «Hola»: la bienvenida sale por el saludo. Lo demás va al modelo.
-  assert.equal(respuestaFija('Hola, quiero más información'), bienvenida);
-  assert.equal(respuestaFija('¿tienen juguetes?'), null);
-  assert.equal(respuestaFija('quiero informes'), null);
-  assert.match(bienvenida, /Mercancía y ropa americana\. Calidad americana, precio mexicano\./);
-  assert.match(bienvenida, /3 tiendas.*Jardín Hidalgo 129.*Prol\. Coronel Romero 515-A.*Av\. Salk 1010.*cuál te queda más cerca.*cómo llegar.*grupo de WhatsApp de esa tienda/s);
-  assert.doesNotMatch(bienvenida, /promoci|descuento|navidad|reyes|inauguraci/i);
-  // Una pregunta concreta del anuncio gana a la bienvenida.
-  assert.match(respuestaFija('cuales son sus horarios'), /Cada tienda tiene su horario/);
-  assert.match(respuestaFija('Salk'), /Av\. Salk 1010/);
+test('#1034: saludo o tienda con pregunta va al modelo; solo el saludo o la tienda sola recibe bienvenida o ficha', () => {
+  for (const pregunta of ['Hola, ¿tienen tenis talla 8?', '¿Tienen chamarras en Salk?', 'buenas, quiero una playera', 'hola, ¿cuánto cuesta la de Romero?',
+    '¿tienen juguetes?', 'quiero informes', 'la de salk tiene tenis?']) {
+    assert.equal(respuestaFija(pregunta), null, pregunta);
+  }
+  const bienvenida = respuestaFija('¡Hola! ¿Me pueden dar más información?');
+  for (const saludo of ['Hola, quiero más información', 'hola', 'Buenas tardes', 'hola buenos dias', 'hola qué tal']) assert.equal(respuestaFija(saludo), bienvenida, saludo);
+  assert.equal(respuestaFijaConClave('hola').clave, 'saludo');
+  assert.match(bienvenida, /Somos El Dolarón: mercancía y ropa americana.*cuál tienda te queda más cerca/is);
+  assert.doesNotMatch(bienvenida, /promoci|descuento|inauguraci|\d:\d\d|Jardín|Salk 1010/i); // sin horarios ni direcciones
+  // Una pregunta concreta gana a la bienvenida.
+  assert.equal(respuestaFijaConClave('cuales son sus horarios').clave, 'horario');
+  assert.equal(respuestaFijaConClave('hola, ¿a qué hora abren?').clave, 'horario');
 });
 
-test('sin promocion vigente: las preguntas de promo invitan a los grupos y a las tiendas; apartado y envio siguen (#583, #1025)', () => {
+test('#1034: la bienvenida son botones de tienda y una frase de temporada que vence sola (hora de tienda, America/Mexico_City)', () => {
+  const b = respuestaFijaConClave('hola');
+  assert.deepEqual(b.mensajes[0].botones, [
+    { id: 'tienda:soledad', title: 'Soledad' }, { id: 'tienda:romero', title: 'Coronel Romero' }, { id: 'tienda:salk', title: 'Av. Salk' }]);
+  const t = (iso) => temporada(Date.parse(iso));
+  // 24/12 (hora de tienda, UTC-6) sigue siendo Navidad hasta las 23:59; el 25 no hay texto; el 26 empieza Reyes; el 6/1 termina Reyes.
+  assert.equal(t('2026-12-07T18:00:00Z'), '¡Feliz Navidad!');
+  assert.equal(t('2026-12-24T12:00:00Z'), '¡Feliz Navidad!');
+  assert.equal(t('2026-12-25T05:59:00Z'), '¡Feliz Navidad!');   // 24/12 23:59 en San Luis Potosí
+  assert.equal(t('2026-12-25T06:00:00Z'), '');                   // 25/12 00:00
+  assert.equal(t('2026-12-25T18:00:00Z'), '');
+  assert.equal(t('2026-12-26T05:59:00Z'), '');                   // 25/12 23:59
+  assert.equal(t('2026-12-26T06:00:00Z'), '¡Feliz Día de Reyes!'); // 26/12 00:00
+  assert.equal(t('2027-01-06T18:00:00Z'), '¡Feliz Día de Reyes!');
+  assert.equal(t('2027-01-07T05:59:00Z'), '¡Feliz Día de Reyes!'); // 6/1 23:59
+  assert.equal(t('2027-01-07T06:00:00Z'), '');                   // 7/1 00:00
+  assert.equal(t('2027-02-01T18:00:00Z'), '');
+  // La frase va dentro de la bienvenida y fuera de vigencia desaparece; nunca afirma promociones, precios ni existencias.
+  const en = (iso) => respuestaFijaConClave('hola', Date.parse(iso)).mensajes[0].cuerpo;
+  assert.match(en('2026-12-20T18:00:00Z'), /^¡Hola! 👋 Somos El Dolarón: mercancía y ropa americana 🇺🇸 ¡Feliz Navidad!\n¿Cuál tienda te queda más cerca\?$/);
+  assert.match(en('2026-12-30T18:00:00Z'), /¡Feliz Día de Reyes!/);
+  assert.equal(en('2027-01-10T18:00:00Z'), '¡Hola! 👋 Somos El Dolarón: mercancía y ropa americana 🇺🇸\n¿Cuál tienda te queda más cerca?');
+  assert.doesNotMatch(`${en('2026-12-20T18:00:00Z')}${en('2026-12-30T18:00:00Z')}`, /promoci|descuento|\$|existencia/i);
+});
+
+test('#1034: ningún texto fijo pasa de dos líneas ni ~200 caracteres (salvo la ficha); uno o dos emojis; botones dentro de los límites de Meta', () => {
+  const preguntas = ['hola', 'grupos', 'quiero unirme al grupo', 'hay descuento?', 'ubicacion', 'horario', 'apartar', 'envios', 'telefono', 'formas de pago',
+    'que es un saldo', 'salk', 'romero', 'soledad', 'salk o romero'];
+  const emojis = (t) => [...new Intl.Segmenter('es', { granularity: 'grapheme' }).segment(t)].filter((g) => /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g.segment)).length;
+  for (const pregunta of preguntas) {
+    const r = respuestaFijaConClave(pregunta);
+    assert.ok(r, pregunta);
+    const esFicha = r.clave.startsWith('sucursal:');
+    for (const m of r.mensajes.map(comoMensaje)) {
+      assert.ok(m.cuerpo.split('\n').length <= 2, `${pregunta}: más de dos líneas`);
+      assert.ok(m.cuerpo.length <= (esFicha ? 300 : 200), `${pregunta}: ${m.cuerpo.length} caracteres`);
+      assert.ok(m.cuerpo.length <= 1024);
+      assert.ok(emojis(m.cuerpo) >= 1 && emojis(m.cuerpo) <= 2, `${pregunta}: ${emojis(m.cuerpo)} emojis`);
+      assert.ok((m.cuerpo.match(/\?/g) ?? []).length <= 1, `${pregunta}: más de una pregunta`);
+      assert.ok((m.botones ?? []).length <= 3);
+      for (const b of m.botones ?? []) assert.ok(b.title.length <= 20 && b.id.length <= 256 && /^tienda:\w+$/.test(b.id), b.title);
+      if (m.enlace) assert.ok(m.enlace.titulo.length <= 20 && /^https:\/\//.test(m.enlace.url), m.enlace.titulo);
+      assert.equal(Boolean(m.botones) && Boolean(m.enlace), false); // Meta: un tipo de botón por mensaje
+    }
+  }
+  // Solo la ficha lleva enlaces, y solo como botón (sin URLs pegadas en el texto).
+  for (const pregunta of preguntas) for (const m of respuestaFijaConClave(pregunta).mensajes.map(comoMensaje)) assert.doesNotMatch(m.cuerpo, /https?:\/\//, pregunta);
+  assert.ok(RESPALDO.length <= 200);
+});
+
+test('sin promocion vigente: las preguntas de promo invitan a los grupos; apartado y envio siguen (#583, #1025, #1034)', () => {
   for (const pregunta of ['¿A qué hora es la inauguración?', 'tienen promocion', 'cómo funciona el cupón de 100 pesos', 'hay descuento?']) {
-    const r = respuestaPara(pregunta);
-    assert.match(r, /no tenemos ninguna promoción vigente/);
-    for (const enlace of GRUPOS) assert.match(r, enlace);
-    assert.doesNotMatch(r, /inauguraci|primeras 100/i);
+    const r = respuestaFijaConClave(pregunta);
+    assert.equal(r.clave, 'promo', pregunta);
+    assert.match(r.texto, /no tenemos ninguna promoción vigente.*grupos de WhatsApp/s);
+    assert.doesNotMatch(r.texto, /inauguraci|primeras 100/i);
+    assert.deepEqual(botones(r).map((b) => b.title), TIENDAS);
   }
-  for (const pregunta of ['quiero unirme al grupo', 'tienen grupos de whatsapp', 'pasame los links']) {
-    const r = respuestaPara(pregunta);
-    for (const enlace of GRUPOS) assert.match(r, enlace);
-    assert.match(r, /eldolaron\.com\/enlaces/);
-  }
-  const ubicacion = respuestaPara('¿Dónde están?');
-  assert.match(ubicacion, /Jardín Hidalgo 129.*Prol\. Coronel Romero 515-A.*Av\. Salk 1010/s);
+  // El grupo de cada tienda sale con el botón «Unirme al grupo» de su ficha.
+  const grupos = respuestaFijaConClave('quiero unirme al grupo');
+  assert.equal(grupos.clave, 'grupos');
+  assert.deepEqual(botones(grupos).map((b) => b.title), TIENDAS);
+  const urls = ['soledad', 'romero', 'salk'].map((k) => respuestaFijaConClave(k).mensajes[1].enlace.url);
+  [/eldolaron\.com\/general/, /chat\.whatsapp\.com\/JL3BmCeiTG605owdTL2IHQ/, /chat\.whatsapp\.com\/JhnVd8oEChs99rUptOUdLJ/].forEach((re, i) => assert.match(urls[i], re));
+  assert.equal(respuestaFijaConClave('¿Dónde están?').clave, 'ubicacion');
   assert.match(respuestaPara('me lo pueden apartar'), /\$100.*7 días.*cualquiera de las 3 tiendas/);
   assert.match(respuestaPara('apartar en salk'), /\$100.*7 días/); // la pregunta de apartado gana a la ficha
 });
@@ -80,7 +178,7 @@ test('sin promocion vigente: las preguntas de promo invitan a los grupos y a las
 test('respuestaFija devuelve null cuando hace falta el modelo y esSimple separa lo corto de lo largo (#499)', () => {
   assert.equal(respuestaFija('cuanto cuesta el sofa'), null);
   assert.equal(respuestaFija('¿me recomiendas algo para regalar a mi mamá?'), null);
-  assert.match(respuestaFija('horario'), /11:00 a\. m\./);
+  assert.match(respuestaFija('horario'), /Cada tienda tiene su propio horario/);
   assert.equal(esSimple('¿a qué hora abren?'), true);
   assert.equal(esSimple('hola, ¿dónde consigo una blusa talla M para un regalo de cumpleaños?'), false);
   assert.equal(esSimple(''), true);
@@ -127,7 +225,8 @@ test('un mensaje de texto recibe una respuesta del FAQ una sola vez', async () =
     assert.match(envio.llamadas[0].url, /\/1433484303171531\/messages$/);
     assert.equal(envio.llamadas[0].opciones.headers.authorization, 'Bearer token');
     assert.equal(envio.llamadas[0].cuerpo.to, '5214421234567');
-    assert.match(envio.llamadas[0].cuerpo.text.body, /Cada tienda tiene su horario.*11:00 a\. m\. a 8:00 p\. m\./s);
+    assert.equal(envio.llamadas[0].cuerpo.type, 'interactive');
+    assert.match(envio.llamadas[0].cuerpo.interactive.body.text, /Cada tienda tiene su propio horario/);
   } finally { envio.restaurar(); }
 });
 
@@ -149,7 +248,7 @@ test('sin token de envio no se contesta; sin texto, un audio recibe una sola inv
   } finally { envio.restaurar(); }
 });
 
-test('un fallo de envio no cambia el acuse a Meta', async () => {
+test('un fallo de envio no cambia el acuse a Meta (el interactivo rechazado se reenvía como texto, #1034)', async () => {
   const envio = conEnvio(500);
   try {
     const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p', EVENTS: kv() };
@@ -157,11 +256,11 @@ test('un fallo de envio no cambia el acuse a Meta', async () => {
     assert.equal(respuesta.status, 200);
     assert.equal(await respuesta.text(), 'EVENT_RECEIVED');
     await Promise.all(pendientes.splice(0));
-    assert.equal(envio.llamadas.length, 1);
+    assert.deepEqual(envio.llamadas.map((l) => l.cuerpo.type), ['interactive', 'text']);
   } finally { envio.restaurar(); }
 });
 
-test('#1025: quien llega de un anuncio con «Hola» recibe la bienvenida y, al decir su tienda, la ficha; una pregunta concreta no recibe la bienvenida', async () => {
+test('#1034: quien llega de un anuncio con «Hola» recibe la bienvenida con botones; al tocar su tienda, la ficha; una pregunta concreta no recibe la bienvenida', async () => {
   const envio = conEnvio();
   try {
     const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p', EVENTS: kv() };
@@ -169,27 +268,47 @@ test('#1025: quien llega de un anuncio con «Hola» recibe la bienvenida y, al d
     const anuncio = { id: 'wamid.a1', from: '5214420000001', type: 'text', text: { body: 'Hola, quiero más información' }, referral: { source_type: 'ad', source_id: '1' } };
     await worker.fetch(firmado(evento([anuncio])), env, ctx);
     await Promise.all(pendientes.splice(0));
-    assert.match(envio.llamadas[0].cuerpo.text.body, /3 tiendas.*cuál te queda más cerca/s);
-    // Responde «Sí» o el nombre de la tienda: antes «Sí» se tragaba en silencio; ahora cada respuesta se atiende.
+    const bienvenida = envio.llamadas[0].cuerpo;
+    assert.equal(bienvenida.type, 'interactive');
+    assert.equal(bienvenida.interactive.type, 'button');
+    assert.match(bienvenida.interactive.body.text, /Somos El Dolarón.*cuál tienda te queda más cerca/is);
+    assert.deepEqual(bienvenida.interactive.action.buttons.map((b) => b.reply.title), TIENDAS);
+    // Escribir el nombre también funciona.
     await worker.fetch(firmado(evento([{ id: 'wamid.a2', from: '5214420000001', type: 'text', text: { body: 'La de Salk' } }])), env, ctx);
     await Promise.all(pendientes.splice(0));
-    assert.equal(envio.llamadas.length, 2);
-    assert.match(envio.llamadas[1].cuerpo.text.body, /Av\. Salk 1010.*Domingos · 10:00 a\. m\. a 3:00 p\. m\..*JhnVd8oEChs99rUptOUdLJ/s);
+    assert.equal(envio.llamadas.length, 3); // ficha (foto + «Cómo llegar») y «Unirme al grupo»
+    assert.equal(envio.llamadas[1].cuerpo.interactive.type, 'cta_url');
+    assert.match(envio.llamadas[1].cuerpo.interactive.body.text, /Av\. Salk 1010.*Domingos · 10:00 a\. m\. a 3:00 p\. m\./s);
+    assert.equal(envio.llamadas[2].cuerpo.interactive.action.parameters.url, SUCURSALES.salk.grupo);
     // Con `referral` pero una pregunta concreta que no es del FAQ: nada de bienvenida; va al modelo (aquí sin clave, al respaldo).
     const juguetes = { id: 'wamid.b1', from: '5214420000002', type: 'text', text: { body: '¿tienen juguetes?' }, referral: { source_type: 'ad', source_id: '1' } };
     await worker.fetch(firmado(evento([juguetes])), env, ctx);
     await Promise.all(pendientes.splice(0));
-    assert.match(envio.llamadas[2].cuerpo.text.body, /lo confirma el equipo/);
+    assert.match(envio.llamadas[3].cuerpo.text.body, /lo confirma el equipo/);
   } finally { envio.restaurar(); }
 });
 
 test('#1028: ninguna respuesta fija ofrece el grupo de ropa; Soledad tiene un solo grupo', () => {
   const preguntas = ['hola', 'grupos', 'quiero unirme al grupo', 'hay descuento?', 'donde esta la de soledad', 'Salk', 'romero', 'ubicacion', 'horario',
-    'apartar', 'envios', 'telefono', 'cuanto cuesta el sofa', 'grupo de ropa'];
+    'apartar', 'envios', 'telefono', 'cuanto cuesta el sofa', 'grupo de ropa', 'formas de pago', 'que es un saldo'];
   for (const pregunta of preguntas) {
     const r = respuestaPara(pregunta);
     assert.doesNotMatch(r, /eldolaron\.com\/ropa/, pregunta);
     assert.doesNotMatch(r, /grupo de ropa|Ropa americana \(Soledad\)/i, pregunta);
   }
-  assert.equal(respuestaPara('grupos').match(/eldolaron\.com\/general/g).length, 1);
+  assert.equal(respuestaPara('soledad').match(/eldolaron\.com\/general/g).length, 1);
+});
+
+test('pagos: la PREGUNTA por formas de pago es fija; quien avisa de un pago o pregunta por uno hecho va al modelo', () => {
+  for (const pregunta of ['¿aceptan tarjeta?', 'formas de pago', '¿puedo pagar con transferencia?', '¿solo efectivo?']) assert.equal(respuestaFijaConClave(pregunta)?.clave, 'pagos', pregunta);
+  for (const aviso of ['ya hice la transferencia', 'ya pagué', 'te mando el comprobante de la transferencia', 'ya deposité', '¿ya les cayó mi pago?', 'pagué con tarjeta ayer']) {
+    assert.equal(respuestaFija(aviso), null, aviso);
+  }
+});
+
+test('anuncios: los textos por defecto de Meta reciben la bienvenida; con una pregunta o un producto van al modelo', () => {
+  const bienvenida = respuestaFija('hola');
+  for (const prellenado of ['Hola, ¿puedo obtener más información sobre esto?', '¡Hola! Quiero más información.', 'Hola, vi su anuncio en Facebook',
+    'Hola, me interesa', 'Hola, quisiera más información por favor']) assert.equal(respuestaFija(prellenado), bienvenida, prellenado);
+  for (const pregunta of ['Hola, me interesa una chamarra', 'Hola, ¿tienen tenis talla 8?', 'vi su anuncio, ¿tienen tenis?']) assert.equal(respuestaFija(pregunta), null, pregunta);
 });

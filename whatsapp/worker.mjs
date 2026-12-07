@@ -1,4 +1,6 @@
-import { esSimple, respuestaFijaConClave, respuestaPara } from './respuestas.mjs';
+import { esSimple, respuestaFijaConClave, RESPALDO } from './respuestas.mjs';
+import { cargaDe, comoMensaje, esInteractivo, legibleDe, respaldoDe } from './interactivos.mjs';
+import { SUCURSALES } from './sucursales.mjs';
 import { enRafaga, MAX_TARJETAS, recortar, reservarModelo, SIN_CUOTA } from './limites.mjs';
 import { atenderAlta } from './alta.mjs';
 import { herramientaUsada, registrarResumen } from './resumen.mjs';
@@ -122,6 +124,10 @@ async function responderMensajes(event, env, ctx) {
         continue;
       }
       if (cambio.field !== 'messages') continue;
+      // Aviso de estado `failed` de Meta (una ficha o respuesta que no se entregó): solo el código del error, sin teléfono ni texto.
+      for (const estado of cambio.value?.statuses ?? []) {
+        if (estado?.status === 'failed') console.error(JSON.stringify({ event: 'whatsapp_entrega_fallida', codigo: Number(estado.errors?.[0]?.code) || null }));
+      }
       const desde = cambio.value?.metadata?.phone_number_id ?? numeros[0];
       if (!numeros.includes(desde)) continue;
       for (const mensaje of cambio.value?.messages ?? []) {
@@ -146,13 +152,15 @@ async function responderMensajes(event, env, ctx) {
           await resumir('imagen');
           continue;
         }
+        // Issue #1034: el toque de un botón de tienda se atiende como si hubiera escrito su nombre.
+        const toque = mensaje.type === 'interactive' ? textoDeToque(mensaje.interactive) : null;
         // Issue #1025: un audio, una ubicación o un video antes se quedaban sin respuesta.
-        if (mensaje.type !== 'text') {
+        if (mensaje.type !== 'text' && !toque) {
           await enviarYGuardar(env, desde, de, SOLO_TEXTO);
           await resumir('solo_texto');
           continue;
         }
-        const texto = String(mensaje.text?.body ?? '');
+        const texto = toque ?? String(mensaje.text?.body ?? '');
         if (esFinDeConversacion(texto, historial.length > 0)) { await resumir('fin_conversacion'); continue; }
         // Issue #1025: Meta manda `referral` en el primer mensaje de quien llega de un anuncio de Clic a WhatsApp.
         // Solo se cuenta (sin datos del anuncio en el log); la respuesta no cambia por eso.
@@ -164,7 +172,7 @@ async function responderMensajes(event, env, ctx) {
         const herramientas = [];
         const fija = esSimple(texto) ? respuestaFijaConClave(texto) : null;
         if (fija) {
-          respuesta = { texto: fija.texto, puntaje: 0, escalar: false };
+          respuesta = { mensajes: fija.mensajes, texto: fija.texto, puntaje: 0, escalar: false };
           resolucion = `fija:${fija.clave}`;
         } else {
           // Issue #503: cuota del modelo por número y por día para toda la tienda; el FAQ fijo no la gasta.
@@ -173,7 +181,7 @@ async function responderMensajes(event, env, ctx) {
           try {
             if (!env.ANTHROPIC_API_KEY) throw new Error('sin clave');
             if (limite === 'global') throw new Error('cuota global');
-            if (limite === 'numero') { respuesta = { texto: SIN_CUOTA, puntaje: 0, escalar: false }; resolucion = 'sin_cuota'; }
+            if (limite === 'numero') { respuesta = { mensajes: [SIN_CUOTA], texto: SIN_CUOTA, puntaje: 0, escalar: false }; resolucion = 'sin_cuota'; }
             else {
               // Issue #499 (B.4): las piezas con foto pública de la última búsqueda van como tarjetas.
               const consultar = env.TIENDA && env.ASISTENTE_TOKEN ? async (nombre, entrada) => {
@@ -181,23 +189,29 @@ async function responderMensajes(event, env, ctx) {
                 if (nombre === 'buscar_productos') tarjetas = (resultado.productos ?? []).filter((p) => p.foto && p.codigo);
                 return resultado;
               } : null;
-              respuesta = interpretar(await generarRespuesta(historial, recortar(texto), env.ANTHROPIC_API_KEY, consultar, herramientas));
+              const pedir = () => generarRespuesta(historial, recortar(texto), env.ANTHROPIC_API_KEY, consultar, herramientas);
+              // Issue #1034: un reintento antes de rendirse; las tarjetas de un intento fallido no se mandan.
+              const crudo = await pedir().catch(() => { tarjetas = []; return pedir(); });
+              respuesta = interpretar(crudo);
+              respuesta.mensajes = [respuesta.texto];
             }
           } catch (error) {
             // Issue #499: sin esto el fallo del modelo era invisible y el cliente solo veía el respaldo.
             // Solo el motivo corto (p. ej. «modelo 401»), nunca la clave ni el texto del cliente.
             console.error(JSON.stringify({ event: 'whatsapp_modelo_fallo', motivo: String(error?.message ?? error).slice(0, 120) }));
-            const respaldo = respuestaFijaConClave(texto);
-            respuesta = { texto: respaldo?.texto ?? respuestaPara(texto), puntaje: 0, escalar: false };
+            // Issue #1034: sin respuesta del modelo (tras el reintento) sale el respaldo, que no cita ningún horario, y se escala a una
+            // persona con su aviso (#1029). Con la cuota agotada no se escala: es un freno de costo, no una falla.
+            respuesta = { mensajes: [RESPALDO], texto: RESPALDO, puntaje: 0, escalar: !limite };
             tarjetas = [];
-            // Cuota global agotada → sin_cuota; si no, la respuesta fija que haya o el respaldo.
-            resolucion = limite ? 'sin_cuota' : respaldo ? `fija:${respaldo.clave}` : 'respaldo';
+            resolucion = limite ? 'sin_cuota' : 'respaldo';
           }
         }
         const herramienta = herramientaUsada(herramientas);
         if (!respuesta.texto) { await resumir(resolucion, { herramienta }); continue; }
-        if (!await enviarYGuardar(env, desde, de, respuesta.texto)) { await resumir(resolucion, { herramienta }); continue; }
+        const [primero, ...siguientes] = respuesta.mensajes;
+        if (!await enviarYGuardar(env, desde, de, primero)) { await resumir(resolucion, { herramienta }); continue; }
         await guardarTurno(env.EVENTS, de, texto, respuesta.texto);
+        for (const m of siguientes) await enviarYGuardar(env, desde, de, m);
         for (const p of tarjetas.filter((t) => !enlaceDePieza(respuesta.texto, t.codigo)).slice(0, MAX_TARJETAS)) await enviarYGuardar(env, desde, de, `${p.nombre} · ${p.precio} · ${p.codigo}\n${p.url}`, p.foto);
         if (respuesta.escalar) {
           await pausar(env.EVENTS, de);
@@ -247,11 +261,18 @@ async function avisarEquipo(env, de, motivo) {
   }
 }
 
+/** Texto de un toque de botón de tienda (id `tienda:<clave>`), o el título de cualquier otro botón de respuesta. */
+function textoDeToque(interactivo) {
+  const boton = interactivo?.button_reply;
+  const clave = /^tienda:(\w+)$/.exec(String(boton?.id ?? ''))?.[1];
+  return (Object.hasOwn(SUCURSALES, clave) ? SUCURSALES[clave].nombre : String(boton?.title ?? '')) || null;
+}
+
 const IMAGEN = 'Recibimos tu imagen. Escríbenos tu pregunta por texto y te ayudamos.';
 const SOLO_TEXTO = 'Por aquí solo puedo leer mensajes de texto. Escríbenos tu pregunta o dinos cuál de nuestras 3 tiendas (Soledad, Coronel Romero o Av. Salk) te queda más cerca y te ayudamos.';
 // Texto e imagen ya se contestaban; el resto de lo que una persona puede mandar recibe SOLO_TEXTO. Reacciones, stickers,
 // mensajes de sistema y tipos sin contenido no se contestan.
-const SE_CONTESTA = new Set(['text', 'image', 'audio', 'video', 'document', 'location', 'contacts']);
+const SE_CONTESTA = new Set(['text', 'interactive', 'image', 'audio', 'video', 'document', 'location', 'contacts']);
 
 // Herramientas que atiende la tienda (Issue #296, #499): nombre → ruta de solo lectura y sus parámetros.
 const RUTAS = {
@@ -276,16 +297,32 @@ async function consultarTienda(env, nombre, entrada) {
 }
 
 /**
- * Envia el texto por Meta y lo registra para la vista de mensajes. Nunca registra el texto en logs.
+ * Envia un mensaje por Meta y lo registra para la vista de mensajes. Nunca registra el texto en logs.
+ * `mensaje` es un texto o un mensaje con botones (interactivos.mjs, #1034): si Meta lo rechaza se reenvía el texto corto
+ * equivalente con los enlaces en claro, y lo que queda en /mensajes es lo que de verdad salió.
  * Con `foto` manda una imagen por enlace y el texto como pie (tarjeta de producto, #499).
  */
-async function enviarYGuardar(env, desde, para, texto, foto = null) {
-  const envio = await fetch(`https://graph.facebook.com/v26.0/${desde}/messages`, {
+async function enviarYGuardar(env, desde, para, mensaje, foto = null) {
+  const m = comoMensaje(mensaje);
+  const mandar = (carga) => fetch(`https://graph.facebook.com/v26.0/${desde}/messages`, {
     method: 'POST',
     headers: { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to: para,
-      ...(foto ? { type: 'image', image: { link: foto, caption: texto } } : { type: 'text', text: { body: texto } }) }),
+    body: JSON.stringify({ messaging_product: 'whatsapp', to: para, ...carga }),
   });
+  let texto = esInteractivo(m) ? legibleDe(m) : m.cuerpo;
+  let envio = await mandar(foto ? { type: 'image', image: { link: foto, caption: m.cuerpo } } : cargaDe(m));
+  // Si la foto es lo que Meta rechaza, el mismo botón sale sin foto antes de caer a texto (la foto no quita el botón).
+  if (!envio.ok && m.imagen && !foto) {
+    console.error(JSON.stringify({ event: 'whatsapp_imagen_fallo', status: envio.status }));
+    const sinFoto = { ...m, imagen: undefined };
+    texto = legibleDe(sinFoto);
+    envio = await mandar(cargaDe(sinFoto));
+  }
+  if (!envio.ok && esInteractivo(m)) {
+    console.error(JSON.stringify({ event: 'whatsapp_interactivo_fallo', status: envio.status }));
+    texto = respaldoDe(m);
+    envio = await mandar({ type: 'text', text: { body: texto } });
+  }
   if (!envio.ok) {
     console.error(JSON.stringify({ event: 'whatsapp_reply_failed', status: envio.status }));
     return false;

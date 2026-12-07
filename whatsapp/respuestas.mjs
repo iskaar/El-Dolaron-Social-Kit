@@ -1,68 +1,97 @@
-// Respuestas fijas del FAQ aprobado por Isaac (Issues #285, #497, #583 y #1025). Datos de las 3
-// sucursales (dirección, horario, mapa y grupo) de sucursales.mjs, que una prueba compara con el sitio.
-// Apartado y envío salen de site/public/index.html (#visitanos y «Cómo comprar»). No hay promoción
+// Respuestas fijas del FAQ aprobado por Isaac (Issues #285, #497, #583, #1025 y #1034). Datos de las 3 sucursales
+// (dirección, horario, mapa y grupo) de sucursales.mjs, que una prueba compara con el sitio. Apartado, envío y pagos salen de
+// site/public/index.html (#visitanos y «Cómo comprar»); «qué es un saldo» de site/public/que-es-un-saldo.html. No hay promoción
 // vigente (la inauguración terminó, #583). Precios y existencias no están aquí: caen en el respaldo o en el modelo.
-import { BIENVENIDA, ENLACES, LISTA_GRUPOS, LISTA_HORARIOS, LISTA_TIENDAS, PREGUNTA_TIENDA, fichaDe, sucursalesEn } from './sucursales.mjs';
+// #1034: la gente no lee. Cada respuesta son dos líneas como máximo (~200 caracteres), uno o dos emojis y una sola pregunta;
+// donde antes se listaban las 3 tiendas ahora van los botones de tienda y el toque trae la ficha corta.
+import { BOTONES_TIENDA, fichaDe, sucursalesEn, SUCURSALES } from './sucursales.mjs';
+import { legibleDe } from './interactivos.mjs';
 
 const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[^\p{L}\p{N}\s]/gu, ' ');
 
-const APARTADO = 'Sí apartamos: dejas $100 (o el total si cuesta menos) y te la guardamos 7 días; la recoges en cualquiera de las 3 tiendas. Escríbenos qué te interesa y el equipo te confirma.';
-const ENVIO = 'Sí enviamos a todo el país. Los envíos salen los viernes (pedidos hasta el jueves a las 8 p. m.): cuestan $99 y son gratis desde $1,000. Para apartar tu pieza se dejan $100 (o el total si cuesta menos). Escríbenos qué te interesa y el equipo te confirma el pedido.';
+const TIENDAS = (cuerpo) => [{ cuerpo, botones: BOTONES_TIENDA }];
+const APARTADO = ['Sí apartamos 🙌 Dejas $100 (o el total si cuesta menos), te la guardamos 7 días y la recoges en cualquiera de las 3 tiendas.\n¿Qué pieza te interesa? El equipo te confirma.'];
+const ENVIO = ['Sí enviamos a todo el país 📦 Salen los viernes (pedidos hasta el jueves a las 8 p. m.): $99, gratis desde $1,000.\n¿Qué pieza te interesa? El equipo te confirma el pedido.'];
+const PAGOS = ['Aceptamos efectivo, transferencia y tarjeta 💳\n¿Qué estás buscando?'];
+// Texto aprobado de que-es-un-saldo.html: «Un saldo es mercancía que se vende por debajo de su precio original» y «Casi todas son únicas».
+const QUE_ES = TIENDAS('Un saldo es mercancía que se vende por debajo de su precio original: ropa y artículos de Estados Unidos 🇺🇸 Casi todas las piezas son únicas.\n¿Cuál tienda te queda más cerca?');
+const UBICACION = TIENDAS('Tenemos 3 tiendas en San Luis Potosí 📍\n¿Cuál te queda más cerca?');
 
 const RESPUESTAS = [
   // Issue #583: sin promo vigente. Sigue primero para que «¿a qué hora es la inauguración?» no caiga en horario.
   { clave: 'promo', palabras: ['inauguracion', 'inaguracion', 'promocion', 'promociones', 'promo', 'promos', 'descuento', 'descuentos', 'ofertas', 'cupon', 'cien pesos', '100 pesos', 'oferta', 'primeras'],
-    texto: `Por ahora no tenemos ninguna promoción vigente.
-En los grupos de WhatsApp te enteras primero de lo que llega:
-${LISTA_GRUPOS}
-Y te esperamos en cualquiera de nuestras 3 tiendas. ${PREGUNTA_TIENDA}` },
-  { clave: 'apartado', palabras: ['apartar', 'aparto', 'apartado', 'apartan', 'separar', 'separan', 'reservar'], texto: APARTADO },
-  { clave: 'envio', palabras: ['envio', 'envios', 'enviar', 'envian', 'domicilio', 'entregan', 'mandan'], texto: ENVIO },
+    mensajes: TIENDAS('Por ahora no tenemos ninguna promoción vigente 🙌 En los grupos de WhatsApp te enteras primero de lo que llega.\n¿Cuál tienda te queda más cerca?') },
+  { clave: 'apartado', palabras: ['apartar', 'aparto', 'apartado', 'apartan', 'separar', 'separan', 'reservar'], mensajes: APARTADO },
+  { clave: 'envio', palabras: ['envio', 'envios', 'enviar', 'envian', 'domicilio', 'entregan', 'mandan'], mensajes: ENVIO },
+  // Issue #1034: formas de pago (index.html: «Efectivo, transferencia y tarjeta»).
+  // Solo la PREGUNTA por formas de pago. Quien AVISA de un pago o pregunta por uno hecho («ya hice la transferencia», «¿ya les cayó mi pago?»)
+  // va al modelo, que lo pasa al equipo (no se confirma ningún pago).
+  { clave: 'pagos', palabras: ['pago', 'pagos', 'pagar', 'efectivo', 'tarjeta', 'tarjetas', 'transferencia', 'transferencias'], mensajes: PAGOS,
+    excepto: ['ya', 'hice', 'hicimos', 'pague', 'pagamos', 'pagado', 'transferi', 'deposite', 'comprobante', 'cayo', 'cayeron', 'abone'] },
+  { clave: 'que_es', palabras: ['paca', 'pacas', 'saldo', 'saldos', 'usada', 'usadas', 'usado', 'usados', 'segunda mano', 'es ropa americana', 'es americana', 'es de paca'], mensajes: QUE_ES },
   // Con una sucursal nombrada (o dos), la ficha va antes que las respuestas generales de grupo, ubicación y horario.
   { sucursal: true },
   { clave: 'grupos', palabras: ['grupo', 'grupos', 'unirme', 'unirse', 'unirnos', 'enlaces', 'link', 'links'],
-    texto: `Tenemos un grupo de WhatsApp por tienda:
-${LISTA_GRUPOS}
-Todos nuestros enlaces: ${ENLACES}` },
-  { clave: 'ubicacion', palabras: ['ubicacion', 'ubicaciones', 'direccion', 'direcciones', 'donde', 'llegar', 'ubicados', 'calle', 'mapa', 'sucursal', 'sucursales', 'tiendas'],
-    texto: `Tenemos 3 tiendas en San Luis Potosí:
-${LISTA_TIENDAS}
-${PREGUNTA_TIENDA}` },
+    mensajes: TIENDAS('Cada tienda tiene su grupo de WhatsApp: ahí te enteras primero de lo que llega 📲\n¿De cuál tienda quieres unirte?') },
+  { clave: 'ubicacion', palabras: ['ubicacion', 'ubicaciones', 'direccion', 'direcciones', 'donde', 'llegar', 'ubicados', 'calle', 'mapa', 'sucursal', 'sucursales', 'tiendas'], mensajes: UBICACION },
   { clave: 'horario', palabras: ['horario', 'horarios', 'abren', 'abre', 'abierto', 'cierran', 'cierra', 'hora'],
-    texto: `Cada tienda tiene su horario:
-${LISTA_HORARIOS}
-${PREGUNTA_TIENDA}` },
-  { clave: 'telefono', palabras: ['telefono', 'numero', 'llamar', 'marcar', 'whatsapp'],
-    texto: 'Puedes escribirnos por este WhatsApp o llamar al 444 543 7754. El teléfono fijo es 444 854 5980 (no es WhatsApp).' },
+    mensajes: TIENDAS('Cada tienda tiene su propio horario 🕒\n¿De cuál tienda quieres saberlo?') },
+  // «número» solo no es el teléfono («¿qué número de zapato manejan?», #1034): hace falta teléfono, WhatsApp o celular.
+  { clave: 'telefono', palabras: ['telefono', 'celular', 'llamar', 'marcar', 'whatsapp'],
+    mensajes: ['Puedes escribirnos por aquí o llamar al 444 543 7754 📞\nEl teléfono fijo, 444 854 5980, no es WhatsApp.'] },
 ];
-const SALUDO = { clave: 'saludo', palabras: ['hola', 'buenas', 'buenos', 'buen'], texto: BIENVENIDA };
-const RESPALDO = 'Gracias por escribirnos. Eso lo confirma el equipo y te responde por este mismo chat durante el horario de las tiendas.';
+const SALUDO = ['hola', 'buenas', 'buenos', 'buen'];
+export const RESPALDO = 'Gracias por escribirnos. Eso lo confirma el equipo y te responde por este mismo chat durante el horario de las tiendas.';
 
-const contiene = (palabras, texto) => palabras.some((p) => new RegExp(`\\b${p}\\b`).test(texto));
+// Issue #1034: la bienvenida y la ficha solo salen si, quitando saludo, nombre de tienda y relleno, no queda nada. Si queda
+// algo («Hola, ¿tienen tenis talla 8?», «¿Tienen chamarras en Salk?») la pregunta va al modelo o a su respuesta fija.
+const palabras = (t) => new Set(t.split(' '));
+const RELLENO = palabras('a al algo ayuda buen buena buenas buenos dar de del dia dias el en es esta favor gracias hola info informacion informes la las los me mas mi noches o para pueden por que queda cerca quiero quisiera saber tal tarde tardes te un una y');
+// Textos por defecto de los anuncios de Clic a WhatsApp (no se pueden fijar por API): «¿puedo obtener más información sobre esto?», «vi su anuncio en Facebook», «me interesa».
+const RELLENO_ANUNCIO = palabras('anuncio facebook instagram interesa obtener puedo sobre su esto vi');
+const TEMAS_TIENDA = palabras('abre abren av avenida cierra cierran col colonia como cual cuales direccion donde grupo hora horario horarios llegar mapa nacional prol prolongacion sucursal sucursales tiene tienda tiendas ubicacion');
+const NOMBRES_TIENDA = new Set(Object.values(SUCURSALES).flatMap((s) => s.palabras));
+const sobra = (limpio, ...ignorar) => limpio.split(/\s+/).filter((p) => p && !ignorar.some((c) => c.has(p)));
+
+// Texto de temporada (gerencia, 7/12/2026): Navidad hasta el 24/12/2026 y Reyes del 26/12/2026 al 6/1/2027, por fecha de tienda
+// (America/Mexico_City). Fuera de esas fechas desaparece solo. Sin promociones, precios ni existencias.
+// ponytail: sin fecha de inicio para Navidad (no se pidió); el Worker se despliega en diciembre.
+const TEMPORADAS = [
+  { hasta: '2026-12-24', texto: '¡Feliz Navidad!' },
+  { desde: '2026-12-26', hasta: '2027-01-06', texto: '¡Feliz Día de Reyes!' },
+];
+export const temporada = (ahora = Date.now()) => {
+  const fecha = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(ahora);
+  return TEMPORADAS.find((t) => fecha <= t.hasta && fecha >= (t.desde ?? ''))?.texto ?? '';
+};
+/** Saludo (también el prellenado de los anuncios): una línea, la temporada si hay y un botón por tienda. */
+export const bienvenida = (ahora = Date.now()) => TIENDAS(
+  `${`¡Hola! 👋 Somos El Dolarón: mercancía y ropa americana 🇺🇸 ${temporada(ahora)}`.trim()}\n¿Cuál tienda te queda más cerca?`);
+
+const contiene = (lista, texto) => lista.some((p) => new RegExp(`\\b${p}\\b`).test(texto));
+const fija = (clave, mensajes) => ({ clave, mensajes, texto: mensajes.map(legibleDe).join('\n') });
 
 /**
  * Respuesta fija si el mensaje cae en el FAQ o es un saludo; null si hace falta el modelo (Issue #499).
- * El texto prellenado de los anuncios de Clic a WhatsApp empieza con «Hola», así que su bienvenida sale por
- * el saludo; cualquier otra pregunta, aunque venga de un anuncio, va al modelo (Issue #1025).
- * `clave` identifica la respuesta para el resumen anónimo (#1030): promo, apartado, envio, sucursal:<clave>, grupos,
- * ubicacion (también con dos o más tiendas nombradas), horario, telefono o saludo.
+ * `mensajes` son los mensajes a mandar (texto o con botones, #1034) y `texto` su versión legible para el historial.
+ * `clave` identifica la respuesta para el resumen anónimo (#1030): promo, apartado, envio, pagos, que_es, sucursal:<clave>,
+ * grupos, ubicacion (también con dos o más tiendas nombradas), horario, telefono o saludo.
  */
-export function respuestaFijaConClave(texto) {
+export function respuestaFijaConClave(texto, ahora = Date.now()) {
   const limpio = normalizar(String(texto ?? ''));
   for (const r of RESPUESTAS) {
     if (r.sucursal) {
       const claves = sucursalesEn(limpio);
-      if (claves.length === 1) return { clave: `sucursal:${claves[0]}`, texto: fichaDe(claves[0]) };
-      if (claves.length > 1) return { clave: 'ubicacion', texto: `Tenemos 3 tiendas en San Luis Potosí:
-${LISTA_TIENDAS}
-${PREGUNTA_TIENDA}` };
-    } else if (contiene(r.palabras, limpio)) return { clave: r.clave, texto: r.texto };
+      if (claves.length && !sobra(limpio, RELLENO, TEMAS_TIENDA, NOMBRES_TIENDA).length) {
+        return claves.length === 1 ? fija(`sucursal:${claves[0]}`, fichaDe(claves[0])) : fija('ubicacion', UBICACION);
+      }
+    } else if (contiene(r.palabras, limpio) && !(r.excepto && contiene(r.excepto, limpio))) return fija(r.clave, r.mensajes);
   }
-  if (contiene(SALUDO.palabras, limpio)) return { clave: SALUDO.clave, texto: SALUDO.texto };
+  if (contiene(SALUDO, limpio) && !sobra(limpio, RELLENO, RELLENO_ANUNCIO).length) return fija('saludo', bienvenida(ahora));
   return null;
 }
-export const respuestaFija = (texto) => respuestaFijaConClave(texto)?.texto ?? null;
+export const respuestaFija = (texto, ahora) => respuestaFijaConClave(texto, ahora)?.texto ?? null;
 
 /**
  * Issue #499: un mensaje corto que cae en el FAQ se contesta fijo, sin modelo (gratis, al instante
