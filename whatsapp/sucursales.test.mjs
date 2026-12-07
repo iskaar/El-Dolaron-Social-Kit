@@ -71,8 +71,8 @@ test('#1034: la foto de fachada de cada ficha existe en el sitio publicado y los
   assert.equal(SITIO, 'https://eldolaron.com');
   for (const clave of Object.keys(SUCURSALES)) {
     const [ficha] = fichaDe(clave);
-    assert.equal(ficha.imagen, `${SITIO}/assets/fachada-${clave}.webp`);
-    assert.ok(existsSync(new URL(`../site/public/assets/fachada-${clave}.webp`, import.meta.url)), `falta fachada-${clave}.webp`);
+    assert.equal(ficha.imagen, `${SITIO}/assets/fachada-${clave}.jpg`);
+    assert.ok(existsSync(new URL(`../site/public/assets/fachada-${clave}.jpg`, import.meta.url)), `falta fachada-${clave}.jpg`);
     assert.equal(ficha.enlace.url, SUCURSALES[clave].mapa);
   }
   assert.deepEqual(BOTONES_TIENDA.map((b) => b.id), Object.keys(SUCURSALES).map((c) => `tienda:${c}`));
@@ -116,4 +116,8 @@ test('#1034: el guion pide mensajes cortos, no inventa festivos y escala lo que 
   assert.match(PROMPT, /Si responden con una sola palabra.*no repitas la pregunta/);
   assert.match(PROMPT, /Promete fotos solo si buscar_productos devolvió piezas con foto/);
   assert.match(PROMPT, /«Número» de zapato o de talla no es el teléfono/);
+});
+
+test('el guion no confirma pagos hechos: los avisos y comprobantes los revisa el equipo', () => {
+  assert.match(PROMPT, /Pagos: solo contestas la PREGUNTA por formas de pago.*NUNCA lo confirmes.*lo revisa el equipo.*ESCALAR/s);
 });

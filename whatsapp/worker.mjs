@@ -124,6 +124,10 @@ async function responderMensajes(event, env, ctx) {
         continue;
       }
       if (cambio.field !== 'messages') continue;
+      // Aviso de estado `failed` de Meta (una ficha o respuesta que no se entregó): solo el código del error, sin teléfono ni texto.
+      for (const estado of cambio.value?.statuses ?? []) {
+        if (estado?.status === 'failed') console.error(JSON.stringify({ event: 'whatsapp_entrega_fallida', codigo: Number(estado.errors?.[0]?.code) || null }));
+      }
       const desde = cambio.value?.metadata?.phone_number_id ?? numeros[0];
       if (!numeros.includes(desde)) continue;
       for (const mensaje of cambio.value?.messages ?? []) {
@@ -307,6 +311,13 @@ async function enviarYGuardar(env, desde, para, mensaje, foto = null) {
   });
   let texto = esInteractivo(m) ? legibleDe(m) : m.cuerpo;
   let envio = await mandar(foto ? { type: 'image', image: { link: foto, caption: m.cuerpo } } : cargaDe(m));
+  // Si la foto es lo que Meta rechaza, el mismo botón sale sin foto antes de caer a texto (la foto no quita el botón).
+  if (!envio.ok && m.imagen && !foto) {
+    console.error(JSON.stringify({ event: 'whatsapp_imagen_fallo', status: envio.status }));
+    const sinFoto = { ...m, imagen: undefined };
+    texto = legibleDe(sinFoto);
+    envio = await mandar(cargaDe(sinFoto));
+  }
   if (!envio.ok && esInteractivo(m)) {
     console.error(JSON.stringify({ event: 'whatsapp_interactivo_fallo', status: envio.status }));
     texto = respaldoDe(m);

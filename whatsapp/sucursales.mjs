@@ -51,7 +51,7 @@ export const sucursalesEn = (limpio) => Object.entries(SUCURSALES)
 // 256). El toque llega como mensaje `interactive` con este id y se atiende como si hubiera escrito el nombre de la tienda.
 export const BOTONES_TIENDA = Object.entries(SUCURSALES).map(([clave, s]) => ({ id: `tienda:${clave}`, title: s.nombre }));
 
-// Foto de la fachada: la misma que publica el sitio (site/public/assets/fachada-<clave>.webp; Meta transcodifica el WebP estático).
+// Foto de la fachada: la misma que publica el sitio (site/public/assets/fachada-<clave>.jpg, copia en JPEG de la .webp del sitio: Meta acepta JPEG y PNG sin dudas como encabezado).
 export const SITIO = 'https://eldolaron.com';
 
 /**
@@ -61,8 +61,7 @@ export const SITIO = 'https://eldolaron.com';
 export const fichaDe = (clave) => {
   const s = SUCURSALES[clave];
   return [
-    { cuerpo: `📍 ${s.direccion}. ${s.referencia}
-🕒 ${horarioDe(s)}`, enlace: { titulo: 'Cómo llegar', url: s.mapa }, imagen: `${SITIO}/assets/fachada-${clave}.webp` },
+    { cuerpo: `📍 ${s.direccion}. ${s.referencia}\n🕒 ${horarioDe(s)}`, enlace: { titulo: 'Cómo llegar', url: s.mapa }, imagen: `${SITIO}/assets/fachada-${clave}.jpg` },
     { cuerpo: 'Entérate primero de lo que llega 👇', enlace: { titulo: 'Unirme al grupo', url: s.grupo } },
   ];
 };

@@ -128,6 +128,9 @@ def check_enlaces_page(errors):
         "assets/fachada-soledad.webp",
         "assets/fachada-romero.webp",
         "assets/fachada-salk.webp",
+        "assets/fachada-soledad.jpg",
+        "assets/fachada-romero.jpg",
+        "assets/fachada-salk.jpg",
     ):
         if not (PUBLIC / asset).is_file():
             errors.append(f"enlaces: missing store visual {asset}")

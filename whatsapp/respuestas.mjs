@@ -7,7 +7,7 @@
 import { BOTONES_TIENDA, fichaDe, sucursalesEn, SUCURSALES } from './sucursales.mjs';
 import { legibleDe } from './interactivos.mjs';
 
-const normalizar = (texto) => texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[^\p{L}\p{N}\s]/gu, ' ');
 
 const TIENDAS = (cuerpo) => [{ cuerpo, botones: BOTONES_TIENDA }];
@@ -25,7 +25,10 @@ const RESPUESTAS = [
   { clave: 'apartado', palabras: ['apartar', 'aparto', 'apartado', 'apartan', 'separar', 'separan', 'reservar'], mensajes: APARTADO },
   { clave: 'envio', palabras: ['envio', 'envios', 'enviar', 'envian', 'domicilio', 'entregan', 'mandan'], mensajes: ENVIO },
   // Issue #1034: formas de pago (index.html: «Efectivo, transferencia y tarjeta»).
-  { clave: 'pagos', palabras: ['pago', 'pagos', 'pagar', 'efectivo', 'tarjeta', 'tarjetas', 'transferencia', 'transferencias'], mensajes: PAGOS },
+  // Solo la PREGUNTA por formas de pago. Quien AVISA de un pago o pregunta por uno hecho («ya hice la transferencia», «¿ya les cayó mi pago?»)
+  // va al modelo, que lo pasa al equipo (no se confirma ningún pago).
+  { clave: 'pagos', palabras: ['pago', 'pagos', 'pagar', 'efectivo', 'tarjeta', 'tarjetas', 'transferencia', 'transferencias'], mensajes: PAGOS,
+    excepto: ['ya', 'hice', 'hicimos', 'pague', 'pagamos', 'pagado', 'transferi', 'deposite', 'comprobante', 'cayo', 'cayeron', 'abone'] },
   { clave: 'que_es', palabras: ['paca', 'pacas', 'saldo', 'saldos', 'usada', 'usadas', 'usado', 'usados', 'segunda mano', 'es ropa americana', 'es americana', 'es de paca'], mensajes: QUE_ES },
   // Con una sucursal nombrada (o dos), la ficha va antes que las respuestas generales de grupo, ubicación y horario.
   { sucursal: true },
@@ -45,6 +48,8 @@ export const RESPALDO = 'Gracias por escribirnos. Eso lo confirma el equipo y te
 // algo («Hola, ¿tienen tenis talla 8?», «¿Tienen chamarras en Salk?») la pregunta va al modelo o a su respuesta fija.
 const palabras = (t) => new Set(t.split(' '));
 const RELLENO = palabras('a al algo ayuda buen buena buenas buenos dar de del dia dias el en es esta favor gracias hola info informacion informes la las los me mas mi noches o para pueden por que queda cerca quiero quisiera saber tal tarde tardes te un una y');
+// Textos por defecto de los anuncios de Clic a WhatsApp (no se pueden fijar por API): «¿puedo obtener más información sobre esto?», «vi su anuncio en Facebook», «me interesa».
+const RELLENO_ANUNCIO = palabras('anuncio facebook instagram interesa obtener puedo sobre su esto vi');
 const TEMAS_TIENDA = palabras('abre abren av avenida cierra cierran col colonia como cual cuales direccion donde grupo hora horario horarios llegar mapa nacional prol prolongacion sucursal sucursales tiene tienda tiendas ubicacion');
 const NOMBRES_TIENDA = new Set(Object.values(SUCURSALES).flatMap((s) => s.palabras));
 const sobra = (limpio, ...ignorar) => limpio.split(/\s+/).filter((p) => p && !ignorar.some((c) => c.has(p)));
@@ -81,9 +86,9 @@ export function respuestaFijaConClave(texto, ahora = Date.now()) {
       if (claves.length && !sobra(limpio, RELLENO, TEMAS_TIENDA, NOMBRES_TIENDA).length) {
         return claves.length === 1 ? fija(`sucursal:${claves[0]}`, fichaDe(claves[0])) : fija('ubicacion', UBICACION);
       }
-    } else if (contiene(r.palabras, limpio)) return fija(r.clave, r.mensajes);
+    } else if (contiene(r.palabras, limpio) && !(r.excepto && contiene(r.excepto, limpio))) return fija(r.clave, r.mensajes);
   }
-  if (contiene(SALUDO, limpio) && !sobra(limpio, RELLENO).length) return fija('saludo', bienvenida(ahora));
+  if (contiene(SALUDO, limpio) && !sobra(limpio, RELLENO, RELLENO_ANUNCIO).length) return fija('saludo', bienvenida(ahora));
   return null;
 }
 export const respuestaFija = (texto, ahora) => respuestaFijaConClave(texto, ahora)?.texto ?? null;

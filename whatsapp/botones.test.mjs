@@ -56,7 +56,7 @@ test('el toque de cada botón de tienda devuelve la ficha de ESA tienda: foto, �
       const [ficha, grupo] = r.meta.slice(-2);
       assert.equal(ficha.type, 'interactive');
       assert.equal(ficha.interactive.type, 'cta_url');
-      assert.equal(ficha.interactive.header.image.link, `https://eldolaron.com/assets/fachada-${clave}.webp`);
+      assert.equal(ficha.interactive.header.image.link, `https://eldolaron.com/assets/fachada-${clave}.jpg`);
       assert.match(ficha.interactive.body.text, new RegExp(`^📍 ${tienda.direccion.replace('.', '\\.')}\\. .*\\n🕒 `, 's'));
       assert.deepEqual(ficha.interactive.action, { name: 'cta_url', parameters: { display_text: 'Cómo llegar', url: tienda.mapa } });
       assert.deepEqual(grupo.interactive.action, { name: 'cta_url', parameters: { display_text: 'Unirme al grupo', url: tienda.grupo } });
@@ -131,4 +131,30 @@ test('la carga a Meta y sus textos de respaldo y de bitácora', () => {
   assert.equal(respaldoDe('solo texto'), 'solo texto');
   assert.equal(legibleDe('solo texto'), 'solo texto');
   assert.equal(respaldoDe({ cuerpo: 'z', botones: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }] }), 'z\nEscribe: A o B.');
+});
+
+test('si Meta rechaza la foto de la ficha, el mismo botón sale sin foto antes de caer a texto', async () => {
+  const r = red({ rechaza: (c) => c.interactive?.header });
+  try {
+    const env = entorno();
+    await correr(env, [toque('i1', '5214421234567', 'soledad', 'Soledad')]);
+    assert.deepEqual(r.meta.map((m) => [m.type, m.interactive?.type, m.interactive?.header]), [['interactive', 'cta_url', undefined], ['interactive', 'cta_url', undefined]]);
+    assert.deepEqual(r.meta[0].interactive.action, { name: 'cta_url', parameters: { display_text: 'Cómo llegar', url: SUCURSALES.soledad.mapa } });
+    assert.match(salientes(env)[0], /\[Botón: Cómo llegar\]/); // quedó el botón, no el texto
+  } finally { r.restaurar(); }
+});
+
+test('un aviso de estado failed de Meta deja en el log solo el código del error, sin teléfono ni texto', async () => {
+  const r = red();
+  const logs = [];
+  const original = console.error;
+  console.error = (m) => logs.push(String(m));
+  try {
+    const estado = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: {
+      metadata: { phone_number_id: 'p' }, statuses: [{ id: 'wamid.X', status: 'failed', recipient_id: '5214421234567', errors: [{ code: 131053, title: 'Media upload error' }] },
+        { id: 'wamid.Y', status: 'delivered', recipient_id: '5214421234567' }] } }] }] });
+    await worker.fetch(firmado(estado), entorno(), ctx);
+    while (pendientes.length) await Promise.all(pendientes.splice(0));
+    assert.deepEqual(logs, ['{"event":"whatsapp_entrega_fallida","codigo":131053}']);
+  } finally { console.error = original; r.restaurar(); }
 });

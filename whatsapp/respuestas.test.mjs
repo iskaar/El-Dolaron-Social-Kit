@@ -79,7 +79,7 @@ test('#1034: con una sucursal nombrada llega su ficha corta: foto, dirección, h
     assert.equal(r.mensajes.length, 2);
     assert.equal(ficha.enlace.titulo, 'Cómo llegar');
     assert.equal(ficha.enlace.url, SUCURSALES[clave].mapa);
-    assert.equal(ficha.imagen, `https://eldolaron.com/assets/fachada-${clave}.webp`);
+    assert.equal(ficha.imagen, `https://eldolaron.com/assets/fachada-${clave}.jpg`);
     assert.match(ficha.cuerpo, new RegExp(`^📍 ${SUCURSALES[clave].direccion.replace('.', '\\.')}\\. .*\\n🕒 `, 's'));
     assert.equal(grupo.enlace.titulo, 'Unirme al grupo');
     assert.equal(grupo.enlace.url, SUCURSALES[clave].grupo);
@@ -297,4 +297,18 @@ test('#1028: ninguna respuesta fija ofrece el grupo de ropa; Soledad tiene un so
     assert.doesNotMatch(r, /grupo de ropa|Ropa americana \(Soledad\)/i, pregunta);
   }
   assert.equal(respuestaPara('soledad').match(/eldolaron\.com\/general/g).length, 1);
+});
+
+test('pagos: la PREGUNTA por formas de pago es fija; quien avisa de un pago o pregunta por uno hecho va al modelo', () => {
+  for (const pregunta of ['¿aceptan tarjeta?', 'formas de pago', '¿puedo pagar con transferencia?', '¿solo efectivo?']) assert.equal(respuestaFijaConClave(pregunta)?.clave, 'pagos', pregunta);
+  for (const aviso of ['ya hice la transferencia', 'ya pagué', 'te mando el comprobante de la transferencia', 'ya deposité', '¿ya les cayó mi pago?', 'pagué con tarjeta ayer']) {
+    assert.equal(respuestaFija(aviso), null, aviso);
+  }
+});
+
+test('anuncios: los textos por defecto de Meta reciben la bienvenida; con una pregunta o un producto van al modelo', () => {
+  const bienvenida = respuestaFija('hola');
+  for (const prellenado of ['Hola, ¿puedo obtener más información sobre esto?', '¡Hola! Quiero más información.', 'Hola, vi su anuncio en Facebook',
+    'Hola, me interesa', 'Hola, quisiera más información por favor']) assert.equal(respuestaFija(prellenado), bienvenida, prellenado);
+  for (const pregunta of ['Hola, me interesa una chamarra', 'Hola, ¿tienen tenis talla 8?', 'vi su anuncio, ¿tienen tenis?']) assert.equal(respuestaFija(pregunta), null, pregunta);
 });
