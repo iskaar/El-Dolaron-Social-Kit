@@ -227,6 +227,61 @@ export async function cargarGrupo(db: D1Database, tienda: string, telefonos: str
     salieron, salidas_aplicadas: aplicar, minimo: MIN_PARA_SALIDAS };
 }
 
+// ---- Recuperación de los últimos 7 días (PR F): eventos del webhook que siguen en el KV de WhatsApp ----
+// ponytail: tanda de 15 claves por petición = 1 `list` + 15 `get` + hasta 2 consultas D1 por mensaje (≈ 46 con un mensaje por evento),
+// porque el techo de subpeticiones de un Worker en el plan gratuito es 50 (en el de pago es 1000). Si la cuenta es de pago, subir TANDA_IMPORTAR
+// (hasta ~200) acorta las peticiones: ~2,000 eventos pasan de 134 a 10. Un solo `list` por petición (límite = tanda) y el cursor de KV viaja tal cual.
+export const TANDA_IMPORTAR = 15;
+const CURSOR_KV = /^[A-Za-z0-9+/=_-]{1,512}$/;
+const BSUID_VALIDO = /^[A-Za-z0-9._-]{1,64}$/;
+
+/**
+ * De un evento crudo del webhook (el JSON que guarda `whatsapp/worker.mjs` en `event:*`) saca SOLO lo que acepta `registrarContacto`, uno por mensaje
+ * entrante de una persona: teléfono y/o BSUID, hora, tienda si fue un toque `tienda:<clave>` y anuncio si trae `referral`. Nunca texto, nombre ni `ctwa_clid`.
+ * Ecos (`smb_message_echoes`), estados, mensajes `system` y cualquier forma inesperada se saltan sin error.
+ * ponytail: si una persona llegó primero solo con BSUID y luego con teléfono, quedan dos renglones (igual que en el registro en vivo).
+ */
+export function contactosDeEvento(evento: unknown): Contacto[] {
+  const salida: Contacto[] = [];
+  const lista = (x: unknown): unknown[] => Array.isArray(x) ? x : [];
+  const o = (x: unknown): Record<string, any> => x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, any> : {};
+  for (const entrada of lista(o(evento).entry)) for (const cambio of lista(o(entrada).changes)) {
+    if (o(cambio).field !== 'messages') continue;
+    for (const mensaje of lista(o(o(cambio).value).messages)) {
+      const m = o(mensaje);
+      if (typeof m.type !== 'string' || m.type === 'system') continue;
+      const hora = Number(m.timestamp);
+      const tel = typeof m.from === 'string' ? telefonoWa(m.from) : null;
+      const bsuid = typeof m.from_user_id === 'string' && BSUID_VALIDO.test(m.from_user_id) ? m.from_user_id : '';
+      if (!Number.isSafeInteger(hora) || hora < 1 || (!tel && !bsuid)) continue;
+      const cuerpo: Record<string, unknown> = { hora };
+      if (tel) cuerpo.tel = tel;
+      if (bsuid) cuerpo.bsuid = bsuid;
+      const toque = m.type === 'interactive' && o(m.interactive).type === 'button_reply' ? /^tienda:(\w+)$/.exec(String(o(o(m.interactive).button_reply).id ?? '')) : null;
+      if (toque && esTienda(toque[1])) cuerpo.tienda = toque[1];
+      const ref = o(m.referral);
+      if (typeof ref.source_id === 'string' && /^\d{1,32}$/.test(ref.source_id) && TIPOS_ANUNCIO.includes(ref.source_type)) cuerpo.anuncio = { id: ref.source_id, tipo: ref.source_type };
+      const c = contactoDe(cuerpo);
+      if (c) salida.push(c);
+    }
+  }
+  return salida;
+}
+
+export type ResultadoImportar = { cursor: string; terminado: boolean; leidos: number; contactos: number };
+
+/** UNA tanda: lista hasta TANDA_IMPORTAR claves `event:` desde `cursor`, las lee y registra cada mensaje (idempotente, respeta `no_registrar`). */
+export async function importarTanda(env: Env, kv: KVNamespace, cursor?: string): Promise<ResultadoImportar> {
+  const pagina = await kv.list({ prefix: 'event:', limit: TANDA_IMPORTAR, cursor: cursor || undefined });
+  let contactos = 0;
+  for (const { name } of pagina.keys) {
+    let evento: unknown = null;
+    try { const crudo = await kv.get(name); evento = crudo ? JSON.parse(crudo) : null; } catch { /* ilegible: se salta */ }
+    for (const c of contactosDeEvento(evento)) { await registrarContacto(env.DB, c); contactos++; }
+  }
+  return { cursor: pagina.list_complete ? '' : pagina.cursor, terminado: pagina.list_complete, leidos: pagina.keys.length, contactos };
+}
+
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
@@ -255,6 +310,14 @@ export async function rutaContactos(request: Request, env: Env, url: URL): Promi
       const telefonos = telefonosDeTexto(cuerpo.texto);
       if (!telefonos.length) return json({ error: 'No encontré ningún teléfono en el texto pegado.' }, 400);
       return json(await cargarGrupo(env.DB, cuerpo.tienda, telefonos));
+    }
+    if (request.method === 'POST' && accion === '/api/contactos/importar') {
+      const texto = await request.text();
+      let cursor: unknown = null;
+      try { if (texto.length <= 1000) cursor = texto ? (JSON.parse(texto) as { cursor?: unknown })?.cursor ?? '' : ''; } catch { /* cursor = null */ }
+      if (typeof cursor !== 'string' || (cursor && !CURSOR_KV.test(cursor))) return json({ error: 'Cursor no válido.' }, 400);
+      if (!env.WHATSAPP_EVENTOS) return json({ error: 'Los mensajes de WhatsApp no están conectados en esta instancia.' }, 503);
+      return json(await importarTanda(env, env.WHATSAPP_EVENTOS, cursor));
     }
     if (request.method === 'POST' && (accion === '/api/contactos/borrar' || accion === '/api/contactos/no-registrar')) {
       const texto = await request.text();
