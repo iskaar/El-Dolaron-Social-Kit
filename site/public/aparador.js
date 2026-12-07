@@ -147,13 +147,81 @@
     poblar(track2, carril2);
 
     const pauseBtn = document.getElementById("toggle-motion");
+    const prevBtn = document.getElementById("showcase-prev");
+    const nextBtn = document.getElementById("showcase-next");
+    const laneUp = document.getElementById("lane-up");
+    const laneDown = document.getElementById("lane-down");
+    let pausadoManual = false;
+    let tocando = false;
+    let resumeTimer = 0;
+
+    const esMovil = () => typeof matchMedia === "function" && matchMedia("(max-width: 960px)").matches;
+    const marcarPausa = (pausado) => {
+      pausadoManual = pausado;
+      if (pauseBtn) {
+        pauseBtn.setAttribute("aria-pressed", String(pausado));
+        pauseBtn.textContent = pausado ? "▶ Reanudar" : "❚❚ Pausar";
+      }
+    };
+
     if (pauseBtn) {
       pauseBtn.hidden = sinMovimiento;
       pauseBtn.addEventListener("click", () => {
         const pausado = stage.classList.toggle("paused");
-        pauseBtn.setAttribute("aria-pressed", String(pausado));
-        pauseBtn.textContent = pausado ? "▶ Reanudar aparador" : "❚❚ Pausar aparador";
+        if (!pausado) stage.classList.remove("manual");
+        marcarPausa(pausado);
       });
+    }
+
+    const pausarTemporal = (ms = 4000) => {
+      tocando = true;
+      clearTimeout(resumeTimer);
+      resumeTimer = setTimeout(() => { tocando = false; }, ms);
+    };
+
+    const mover = (dir) => {
+      pausarTemporal(5000);
+      if (esMovil() && laneUp && typeof laneUp.scrollBy === "function") {
+        laneUp.scrollBy({ left: dir * 190, behavior: sinMovimiento ? "auto" : "smooth" });
+      } else if (laneUp && typeof laneUp.scrollBy === "function") {
+        stage.classList.add("manual");
+        laneUp.scrollBy({ top: dir * 210, behavior: sinMovimiento ? "auto" : "smooth" });
+        if (laneDown && typeof laneDown.scrollBy === "function") {
+          laneDown.scrollBy({ top: dir * 210, behavior: sinMovimiento ? "auto" : "smooth" });
+        }
+      }
+    };
+    if (prevBtn) prevBtn.addEventListener("click", () => mover(-1));
+    if (nextBtn) nextBtn.addEventListener("click", () => mover(1));
+
+    // En celular el carrusel es 100 % manipulable con el dedo: el auto-scroll suave cede de inmediato al toque o arrastre.
+    if (laneUp && typeof laneUp.addEventListener === "function") {
+      laneUp.addEventListener("touchstart", () => { tocando = true; clearTimeout(resumeTimer); }, { passive: true });
+      laneUp.addEventListener("touchend", () => pausarTemporal(4000), { passive: true });
+      laneUp.addEventListener("pointerdown", () => { tocando = true; clearTimeout(resumeTimer); }, { passive: true });
+      laneUp.addEventListener("pointerup", () => pausarTemporal(4000), { passive: true });
+      laneUp.addEventListener("wheel", () => {
+        if (!esMovil()) stage.classList.add("manual");
+        pausarTemporal(4500);
+      }, { passive: true });
+
+      if (!sinMovimiento && typeof requestAnimationFrame === "function") {
+        let fraccion = 0;
+        const avanzar = () => {
+          if (esMovil() && !pausadoManual && !tocando && laneUp.scrollWidth > laneUp.clientWidth) {
+            fraccion += 0.45;
+            if (fraccion >= 1) {
+              const paso = Math.floor(fraccion);
+              fraccion -= paso;
+              laneUp.scrollLeft += paso;
+              const mitad = laneUp.scrollWidth / 2;
+              if (mitad > 0 && laneUp.scrollLeft >= mitad) laneUp.scrollLeft -= mitad;
+            }
+          }
+          requestAnimationFrame(avanzar);
+        };
+        requestAnimationFrame(avanzar);
+      }
     }
 
     stage.classList.add("listo");

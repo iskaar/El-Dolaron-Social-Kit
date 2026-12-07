@@ -28,23 +28,34 @@ const pieza = (n, extra = {}) => ({
   foto: `https://x.test/foto/${n}.jpg`, recorte: `https://x.test/recorte/${n}.webp`, ...extra,
 });
 
-function correr({ paginas, reduced = false }) {
+function correr({ paginas, reduced = false, mobile = false }) {
   const urls = [];
   const eventos = [];
+  const scrolls = [];
   const stage = new Nodo("div");
   stage.fallback = new Nodo("img");
   const track1 = new Nodo("div");
   const track2 = new Nodo("div");
+  const laneUp = new Nodo("div");
+  laneUp.scrollBy = (opts) => scrolls.push(opts);
+  const laneDown = new Nodo("div");
+  laneDown.scrollBy = (opts) => scrolls.push(opts);
   const pauseBtn = new Nodo("button");
+  const prevBtn = new Nodo("button");
+  const nextBtn = new Nodo("button");
   const modulo = { exports: {} };
   runInNewContext(script, {
     module: modulo, location: { search: "" }, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
     Intl, Promise, JSON, Math, Number, Array, Set,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
     Image: class extends Nodo { constructor() { super("img"); } },
-    matchMedia: () => ({ matches: reduced }),
+    matchMedia: (q) => ({ matches: q.includes("reduced-motion") ? reduced : mobile }),
     document: {
-      getElementById: (id) => ({ "showcase-stage": stage, "lane-track-1": track1, "lane-track-2": track2, "toggle-motion": pauseBtn })[id] || null,
+      getElementById: (id) => ({
+        "showcase-stage": stage, "lane-track-1": track1, "lane-track-2": track2,
+        "lane-up": laneUp, "lane-down": laneDown,
+        "toggle-motion": pauseBtn, "showcase-prev": prevBtn, "showcase-next": nextBtn,
+      })[id] || null,
       createElement: (t) => new Nodo(t),
       dispatchEvent: (ev) => eventos.push(ev),
     },
@@ -54,7 +65,7 @@ function correr({ paginas, reduced = false }) {
       return { ok: true, json: async () => data };
     },
   });
-  return modulo.exports.hecho.then((res) => ({ res, urls, eventos, stage, track1, track2, pauseBtn, exports: modulo.exports }));
+  return modulo.exports.hecho.then((res) => ({ res, urls, eventos, scrolls, stage, track1, track2, laneUp, pauseBtn, prevBtn, nextBtn, exports: modulo.exports }));
 }
 
 (async () => {
@@ -98,5 +109,14 @@ function correr({ paginas, reduced = false }) {
   assert.equal(pocas.stage.fallback.hidden, false);
   assert.ok(!pocas.stage.classes.has("listo"));
 
-  console.log("Validated aparador: recorte=1 pagination, 2 lanes with aria-hidden clones, pause control, reduced-motion and fallback");
+  // Controles interactivos (#1020): en celular desplaza horizontalmente con Anterior/Siguiente y escucha gestos táctiles
+  const mov = await correr({ paginas: [{ piezas: p1, hay_mas: false, siguiente: null }], mobile: true });
+  mov.nextBtn.listeners.click();
+  mov.prevBtn.listeners.click();
+  assert.equal(mov.scrolls.length, 2);
+  assert.ok(mov.scrolls[0].left > 0 && mov.scrolls[1].left < 0);
+  assert.equal(typeof mov.laneUp.listeners.touchstart, "function");
+  assert.equal(typeof mov.laneUp.listeners.touchend, "function");
+
+  console.log("Validated aparador: recorte=1 pagination, 2 lanes with aria-hidden clones, pause & arrow controls, touch swipe, reduced-motion and fallback");
 })().catch((err) => { console.error(err); process.exitCode = 1; });
