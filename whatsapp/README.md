@@ -48,6 +48,10 @@ Las tres sucursales (dirección, horario, mapa, grupo) viven en `sucursales.mjs`
 
 Límite de cuerpo: 1 MiB, comprobado también durante lectura de streams. Solo sirve el host indicado y `/webhook` con GET/POST. No desactivar Cloudflare Access en los hosts de empleados.
 
+## Personas sin teléfono visible (#1047)
+
+Si alguien usa nombre de usuario de WhatsApp, Meta puede mandar el mensaje sin `from` ni `contacts[].wa_id` y solo con `from_user_id` (BSUID, p. ej. `MX.…`; en `smb_message_echoes` es `to_user_id`). Fuente: [Business-scoped user IDs](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids) y [messages webhook](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages). La clave de la conversación (historial, pausa, aviso, tienda, límites, `/mensajes`) es el teléfono si llega y, si no, el BSUID; cada mensaje que trae ambos guarda `alias:<BSUID>` → teléfono (7 días) para que la misma persona no se parta en dos. Se le contesta con `recipient` (BSUID) en lugar de `to` (teléfono); si van los dos, Meta usa el teléfono. `/mensajes` los muestra como «Sin teléfono visible». El resumen anónimo y el aviso nunca llevan el identificador. Despliegue: primero la app (acepta responder a un BSUID y marca `sin_telefono`) y luego este Worker.
+
 ## Resumen anónimo (#1030)
 
 Las conversaciones se borran a los 7 días; para saber qué pregunta la gente sin guardar a nadie, cada mensaje atendido deja un conteo anónimo. El Worker lo manda por el mismo `TIENDA` y `ASISTENTE_TOKEN` a `POST /api/asistente/resumen` y la app lo escribe en el dataset de Analytics Engine que ya existe (`el_dolaron_eventos`, binding `EVENTOS` de la app; el sandbox usa `el_dolaron_eventos_sandbox`). Este Worker no gana bindings, secretos ni servicios.

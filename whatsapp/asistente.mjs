@@ -153,6 +153,20 @@ export async function guardarTurno(kv, de, pregunta, respuesta) {
 // Issue #1041: la tienda que la persona eligió (botón de tienda o ficha de UNA sucursal), con la misma retención que el historial. La última gana.
 export const recordarTienda = (kv, de, clave) => kv.put(`tienda:${de}`, clave, { expirationTtl: RETENCION });
 export const leerTienda = (kv, de) => kv.get(`tienda:${de}`);
+// Issue #1047: quien usa nombre de usuario puede llegar sin teléfono (`from`), solo con su BSUID (`from_user_id`). La clave de toda la
+// conversación (historial, pausa, aviso, tienda, límites, /mensajes) es el teléfono si llega y, si no, el BSUID. Para que la misma persona no
+// se parta en dos cuando un mensaje trae teléfono y otro no, cada mensaje con ambos guarda `alias:<BSUID>` → teléfono (misma retención), y uno
+// sin teléfono usa el que tenga guardado. Si no hay ninguno, la clave es el BSUID y se le contesta con `recipient` en vez de `to`.
+export const esBsuid = (clave) => /^[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128}$/.test(String(clave));
+export const destino = (clave) => (esBsuid(clave) ? { recipient: clave } : { to: clave });
+export async function resolverRemitente(kv, telefono, bsuid) {
+  const id = esBsuid(bsuid) ? bsuid : null;
+  if (telefono) {
+    if (id) await kv.put(`alias:${id}`, String(telefono), { expirationTtl: RETENCION });
+    return String(telefono);
+  }
+  return id ? (await kv.get(`alias:${id}`)) ?? id : null;
+}
 export const estaPausado = async (kv, de) => (await kv.get(`pausado:${de}`)) !== null;
 export const pausar = (kv, de) => kv.put(`pausado:${de}`, '1', { expirationTtl: PAUSA_SEGUNDOS });
 export const RETENCION_SEGUNDOS = RETENCION;

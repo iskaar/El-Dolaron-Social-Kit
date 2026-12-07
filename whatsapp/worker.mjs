@@ -4,7 +4,7 @@ import { SUCURSALES, tiendasAbiertas } from './sucursales.mjs';
 import { enRafaga, MAX_TARJETAS, recortar, reservarModelo, SIN_CUOTA } from './limites.mjs';
 import { atenderAlta } from './alta.mjs';
 import { herramientaUsada, registrarResumen } from './resumen.mjs';
-import { esFinDeConversacion, estaPausado, generarRespuesta, guardarTurno, interpretar, leerHistorial, leerTienda, PAUSA_SEGUNDOS, pausar, recordarTienda, RETENCION_SEGUNDOS } from './asistente.mjs';
+import { destino, esFinDeConversacion, estaPausado, generarRespuesta, guardarTurno, interpretar, leerHistorial, leerTienda, PAUSA_SEGUNDOS, pausar, recordarTienda, resolverRemitente, RETENCION_SEGUNDOS } from './asistente.mjs';
 
 const encoder = new TextEncoder();
 // Issue #673: si el texto ya trae el enlace ?pieza=<codigo> de una pieza, no se repite su tarjeta.
@@ -120,7 +120,11 @@ async function responderMensajes(event, env, ctx) {
       // Issue #507 (coexistencia): el equipo contestó desde la app WhatsApp Business; el bot se calla
       // en ese chat la misma pausa que al escalar, para no contestar encima de una persona.
       if (cambio.field === 'smb_message_echoes') {
-        for (const eco of cambio.value?.message_echoes ?? []) if (eco?.to) await pausar(env.EVENTS, eco.to);
+        for (const eco of cambio.value?.message_echoes ?? []) {
+          // Issue #1047: sin teléfono visible el eco trae solo `to_user_id`.
+          const quien = await resolverRemitente(env.EVENTS, eco?.to, eco?.to_user_id);
+          if (quien) await pausar(env.EVENTS, quien);
+        }
         continue;
       }
       if (cambio.field !== 'messages') continue;
@@ -131,12 +135,14 @@ async function responderMensajes(event, env, ctx) {
       const desde = cambio.value?.metadata?.phone_number_id ?? numeros[0];
       if (!numeros.includes(desde)) continue;
       for (const mensaje of cambio.value?.messages ?? []) {
-        if (!SE_CONTESTA.has(mensaje.type) || !mensaje.id || !mensaje.from) continue;
+        if (!SE_CONTESTA.has(mensaje.type) || !mensaje.id) continue;
+        // Issue #1047: a quién se contesta y con qué clave se guarda (teléfono o, si no llega, el BSUID).
+        const de = await resolverRemitente(env.EVENTS, mensaje.from, mensaje.from_user_id);
+        if (!de) continue;
         // Meta reintenta los eventos; la marca evita contestar dos veces el mismo mensaje.
         const marca = `respondido:${mensaje.id}`;
         if (await env.EVENTS.get(marca)) continue;
         await env.EVENTS.put(marca, '1', { expirationTtl: 7 * 86400 });
-        const de = mensaje.from;
         if (await estaPausado(env.EVENTS, de)) continue;
         // Issue #503: un número que manda demasiado por minuto no recibe nada (ni FAQ): corta bucles y floods.
         if (await enRafaga(env.EVENTS, de)) { console.log(JSON.stringify({ event: 'whatsapp_limite', motivo: 'rafaga' })); continue; }
@@ -317,7 +323,7 @@ async function enviarYGuardar(env, desde, para, mensaje, foto = null) {
   const mandar = (carga) => fetch(`https://graph.facebook.com/v26.0/${desde}/messages`, {
     method: 'POST',
     headers: { authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ messaging_product: 'whatsapp', to: para, ...carga }),
+    body: JSON.stringify({ messaging_product: 'whatsapp', ...destino(para), ...carga }),
   });
   let texto = esInteractivo(m) ? legibleDe(m) : m.cuerpo;
   let envio = await mandar(foto ? { type: 'image', image: { link: foto, caption: m.cuerpo } } : cargaDe(m));

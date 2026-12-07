@@ -89,7 +89,9 @@ const etiquetaHora = (iso) => {
     ? f.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })
     : f.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
 };
-const nombreVisible = (c) => c.nombre || '+' + c.de;
+// Issue #1047: sin teléfono visible (usuario de WhatsApp con nombre de usuario) nunca se muestra el identificador interno.
+const telefono = (c) => c.sin_telefono ? 'Sin teléfono visible' : '+' + c.de;
+const nombreVisible = (c) => c.nombre || telefono(c);
 const ultimoTexto = (c) => {
   const m = c.mensajes[c.mensajes.length - 1];
   const prefijo = m.sentido === 'saliente' ? 'Tú: ' : '';
@@ -107,7 +109,7 @@ function dibujarLista() {
   const lista = $('lista');
   lista.innerHTML = '';
   const q = estado.filtro.trim().toLowerCase();
-  const visibles = estado.conversaciones.filter((c) => !q || nombreVisible(c).toLowerCase().includes(q) || c.de.includes(q));
+  const visibles = estado.conversaciones.filter((c) => !q || nombreVisible(c).toLowerCase().includes(q) || (!c.sin_telefono && c.de.includes(q)));
   if (!visibles.length) { lista.append(elemento('p', 'vacio', q ? 'Sin resultados.' : 'No hay conversaciones recientes.')); return; }
   for (const c of visibles) {
     const b = elemento('button', 'conv' + (c.de === estado.activa ? ' activa' : ''));
@@ -134,7 +136,7 @@ function dibujarHilo() {
     $('aviso').className = 'aviso';
     return;
   }
-  cab.append(elemento('div', 'nombre', nombreVisible(c)), elemento('div', 'numero', '+' + c.de));
+  cab.append(elemento('div', 'nombre', nombreVisible(c)), elemento('div', 'numero', telefono(c)));
   for (const m of c.mensajes) {
     const b = elemento('div', 'burbuja ' + m.sentido + (m.tipo !== 'text' ? ' tipo' : ''));
     b.append(document.createTextNode(m.texto));
