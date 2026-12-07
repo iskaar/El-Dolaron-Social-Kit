@@ -98,7 +98,7 @@ p { line-height: 1.6; }
 .global-search { position: relative; max-width: 620px; width: 100%; }
 .global-search-row { display: flex; border: 2px solid var(--navy); border-radius: 2px; background: var(--mist); box-shadow: 3px 3px 0 var(--navy); }
 .global-search-row:focus-within { background: var(--white); }
-.global-search-input { flex: 1; min-width: 0; min-height: 44px; padding: 8px 14px; border: 0; background: transparent; color: var(--navy); font: 600 15px/1.3 "Archivo", sans-serif; }
+.global-search-input { flex: 1; min-width: 0; min-height: 44px; padding: 8px 14px; border: 0; background: transparent; color: var(--navy); font: 600 16px/1.3 "Archivo", sans-serif; }
 .global-search-input::placeholder { color: var(--ink-muted); font-weight: 500; }
 .global-search-input:focus { outline: none; }
 .global-search-btn {
@@ -364,7 +364,7 @@ h2 { font-family: var(--display); font-variation-settings: var(--display-axes); 
 .catalog-search { margin-top: 22px; max-width: 680px; }
 .search-label { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .search-row { display: flex; flex-wrap: wrap; gap: 10px; }
-.search-input { flex: 1 1 240px; min-height: 48px; padding: 10px 14px; border: 2px solid var(--navy); border-radius: 2px; background: var(--white); color: var(--navy); box-shadow: 3px 3px 0 var(--navy); font: 600 15px/1.3 "Archivo", sans-serif; }
+.search-input { flex: 1 1 240px; min-height: 48px; padding: 10px 14px; border: 2px solid var(--navy); border-radius: 2px; background: var(--white); color: var(--navy); box-shadow: 3px 3px 0 var(--navy); font: 600 16px/1.3 "Archivo", sans-serif; }
 .search-input::placeholder { color: rgb(22 54 107 / .72); font-weight: 500; }
 .search-submit, .catalog-clear { min-height: 48px; padding: 10px 18px; box-shadow: 3px 3px 0 var(--navy); }
 .chips-wrap { position: relative; margin-top: 16px; }
@@ -379,7 +379,7 @@ h2 { font-family: var(--display); font-variation-settings: var(--display-axes); 
 .chip[aria-pressed="true"] { background: var(--red); color: var(--white); view-transition-name: chip-activo; }
 .chip[aria-pressed="true"]::before { content: "\2713 "; }
 .filter-size { margin-top: 16px; max-width: 300px; }
-.filter-size-select { width: 100%; min-height: 44px; padding: 8px 12px; border: 2px solid var(--navy); border-radius: 2px; background: var(--white); color: var(--navy); box-shadow: 2px 2px 0 var(--navy); font: 700 15px/1.3 "Archivo", sans-serif; }
+.filter-size-select { width: 100%; min-height: 44px; padding: 8px 12px; border: 2px solid var(--navy); border-radius: 2px; background: var(--white); color: var(--navy); box-shadow: 2px 2px 0 var(--navy); font: 700 16px/1.3 "Archivo", sans-serif; }
 .chips-filters .chip[aria-pressed="true"] { view-transition-name: none; }
 .catalog-status { margin-top: 20px; min-height: 24px; font-size: 14px; font-weight: 700; color: var(--ink-muted); }
 .catalog-grid { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(214px, 1fr)); gap: 28px 22px; }
