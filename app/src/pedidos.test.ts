@@ -8,7 +8,7 @@ import { tienda, PRODUCTO, codigoPrueba, datosTransferencia } from './prueba-d1.
 import { permiso } from './cuentas.ts';
 import { PUBLICABLE } from './mercadolibre.ts';
 import { vencerPedidos, telefonoDe, apartarPortal, cancelarDeSocio, HORAS_PORTAL, APARTADOS_PORTAL } from './pedidos.ts';
-import { viernesDeEnvio } from '../public/venta.js';
+import { viernesDeEnvio, dolaronesGanados } from '../public/venta.js';
 import worker from './worker.ts';
 
 // PRODUCTO vale $250 y hay 50. Los demas se crean aqui.
@@ -1468,4 +1468,22 @@ test('#1010 el primer pago de un apartado sin pagar da los 7 días al fin del d�
   const p = filaPedido(db, 1);
   assert.equal(p.vence_en, '2026-12-15T05:59:59.999Z');
   assert.equal(p.saldo_vence_en, '2027-01-14T20:00:00.000Z');   // un mes desde ahora + 7 días, como antes
+});
+
+test('#1009 una venta con pedido_id, anticipo y cliente_id gana Dolarones sobre el total completo, no solo sobre lo cobrado en la caja', async () => {
+  const { db, pedir, esperar } = tienda();
+  const socio = (await pedir('/api/socios', { id: crypto.randomUUID(), nombre: 'Cliente', telefono: '4449990002',
+    acepta_bases: true, declara_mayor_edad: true })).cuerpo;
+  // Pedido de $250 con $100 de anticipo en efectivo: en la caja solo se cobran $150.
+  const ped = await apartar(pedir, { forma_pago: 'efectivo', anticipo: 10000 });
+  assert.equal(ped.status, 201);
+  const v = await vender(pedir, { cliente_id: socio.id, pedido_id: ped.id, anticipo: 10000, efectivo: 15000 });
+  await esperar();
+  assert.equal(v.status, 201, JSON.stringify(v.cuerpo));
+  assert.equal(v.cuerpo.total, 25000);
+  const lote = db.prepare("select importe from dolarones_lotes where cliente_id = ? and venta_id = ? and origen = 'compra'").get(socio.id, v.id) as { importe: number };
+  assert.equal(lote.importe, dolaronesGanados(25000));   // $20 sobre los $250 del ticket
+  assert.equal(lote.importe, 2000);
+  assert.notEqual(lote.importe, dolaronesGanados(15000), 'no es sobre los $150 cobrados');
+  assert.equal(v.cuerpo.socio?.ganados ?? v.cuerpo.ganados, 2000);
 });
