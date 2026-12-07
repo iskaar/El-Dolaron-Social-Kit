@@ -580,3 +580,87 @@ test('«Ver pagos» (#878): un renglón por pago con hora de tienda, importe, fo
   assert.match(renglones[1], /^10 nov\.?,? 8:30 p\.? ?m\.? · <b>\$50<\/b> · tarjeta · Caja &lt;1> · &lt;b>Marta · abono<\/li>/i);   // 02:30 UTC es 20:30 del día anterior en la tienda
   assert.match(pagosHtml([]), /Sin pagos registrados/);
 });
+
+/* ---------- #1011: pagado completo, mensaje de confirmación y pieza de otra tienda ---------- */
+
+test('#1011: un apartado en tienda sin faltante dice «Pagado completo: entrégalo en la caja con P-N»; con faltante o vencido no', () => {
+  const [pagado, debe, vencido, reventa] = apartadosEn('2026-11-22T08:00:00-06:00', [
+    { vence_en: '2026-11-25T10:00:00-06:00', saldo: 25000, faltante: 0 },
+    { vence_en: '2026-11-25T10:00:00-06:00' },
+    { vence_en: '2026-11-22T07:00:00-06:00', saldo: 25000, faltante: 0 },
+    { vence_en: '2026-11-25T10:00:00-06:00', anticipo: 0, saldo: 25000, faltante: 0, vendedora: 'ana@revende.mx' },
+  ]);
+  assert.match(pagado, /Pagado completo: entrégalo en la caja con P-1</);
+  assert.doesNotMatch(pagado, /data-tipo="abono"/);
+  assert.doesNotMatch(debe, /Pagado completo/);
+  assert.doesNotMatch(vencido, /Pagado completo/);
+  assert.match(reventa, /Pagado completo: entrégalo en la caja con P-4</);
+  assert.match(reventa, /data-tipo="abono"/, 'el caso de revendedora conserva su botón');
+});
+
+test('#1011: la confirmación de «tienda» dice lo que falta al recoger y que guarde su folio; la de envío no cambia', () => {
+  const { mensajeConfirmar } = mensajes();
+  const tienda = { ...base, entrega: 'tienda', saldo: 10000 };
+  assert.match(mensajeConfirmar(tienda), /anticipo queda como saldo a favor por 1 mes\. Al recogerlo pagas lo que falta: \$100\. Guarda tu folio P-17\.$/);
+  assert.match(mensajeConfirmar({ ...tienda, saldo: 25000, faltante: 0 }), /Ya está pagado completo\. Guarda tu folio P-17\.$/);
+  assert.doesNotMatch(mensajeConfirmar({ ...tienda, saldo: 25000, faltante: 0 }), /Al recogerlo/);
+  const envio = mensajeConfirmar({ ...base, entrega: 'envio', envio: 9900, saldo: 10000, faltante: 24900 });
+  assert.doesNotMatch(envio, /Guarda tu folio/);
+});
+
+function apartando(catalogo: Record<string, any>, existencia: (ruta: string) => Promise<any>) {
+  const html = new Map<string, any>();
+  const $ = (id: string) => { if (!html.has(id)) html.set(id, { value: '', textContent: '', className: '' }); return html.get(id); };
+  const piezas: any[] = [];
+  const peticiones: string[] = [];
+  const bloque = fuente.slice(fuente.indexOf('/** Sin existencia en esta tienda'), fuente.indexOf("$('codigo').addEventListener('keydown'"));
+  const agregar = runInNewContext(`${bloque}\nagregarPieza`, {
+    piezas, encodeURIComponent, navigator: { onLine: false }, cargarCatalogo: async () => {}, pintar: () => {},
+    decir: (id: string, texto: string, clase = '') => { $(id).textContent = texto; $(id).className = clase; },
+    buscarPieza: (t: string) => catalogo[t],
+    fetch: async (ruta: string) => { peticiones.push(ruta); return existencia(ruta); },
+  });
+  return { agregar, piezas, peticiones, aviso: () => $('aviso-pieza').textContent as string, clase: () => $('aviso-pieza').className as string };
+}
+const enSalk = { ok: true, json: async () => ({ tiendas: ['Avenida Salk'], bulto: null, apartada: null }) };
+const enNinguna = { ok: true, json: async () => ({ tiendas: [], bulto: null, apartada: null }) };
+const lampara = { id: 'p1', codigo: 'ED-000001', nombre: 'Lámpara', precio: 25000, stock: 0 };
+
+test('#1011: una pieza sin existencia aquí pero con existencia en otra tienda se agrega y dice dónde está', async () => {
+  const p = apartando({ 'ED-000001': lampara }, async () => enSalk);
+  await p.agregar('ED-000001');
+  assert.equal(p.piezas.length, 1);
+  assert.equal(p.piezas[0].donde, 'Avenida Salk');
+  assert.equal(p.aviso(), '✓ Lámpara · Está en Avenida Salk: esa tienda la manda');
+  assert.equal(p.clase(), 'ok');
+  assert.deepEqual(p.peticiones, ['/api/existencia?codigo=ED-000001']);
+  await p.agregar('ED-000001');   // sin cantidades de otra tienda: no se suma otra
+  assert.equal(p.piezas.length, 1);
+  assert.equal(p.piezas[0].cantidad, 1);
+  assert.equal(p.aviso(), 'Lámpara ya está en este apartado.');
+  assert.equal(p.peticiones.length, 1);
+});
+
+test('#1011: sin existencia en ninguna tienda se rechaza con el texto de siempre; sin red, con un texto que no afirma que se vendió', async () => {
+  const ninguna = apartando({ 'ED-000001': lampara }, async () => enNinguna);
+  await ninguna.agregar('ED-000001');
+  assert.equal(ninguna.piezas.length, 0);
+  assert.equal(ninguna.aviso(), 'Lámpara ya se vendió o está apartada.');
+  assert.equal(ninguna.clase(), 'error');
+  for (const falla of [async () => { throw new Error('sin red'); }, async () => ({ ok: false, json: async () => ({}) })]) {
+    const sinRed = apartando({ 'ED-000001': lampara }, falla);
+    await sinRed.agregar('ED-000001');
+    assert.equal(sinRed.piezas.length, 0);
+    assert.match(sinRed.aviso(), /no está en esta tienda y sin red no se sabe si hay en otra/);
+    assert.doesNotMatch(sinRed.aviso(), /se vendió/);
+  }
+});
+
+test('#1011: con existencia aquí no se consulta a otras tiendas; la cuenta contra lo que hay sigue igual', async () => {
+  const p = apartando({ 'ED-000002': { ...lampara, id: 'p2', codigo: 'ED-000002', stock: 1 } }, async () => enSalk);
+  await p.agregar('ED-000002');
+  await p.agregar('ED-000002');
+  assert.equal(p.piezas[0].cantidad, 1);
+  assert.equal(p.aviso(), 'Lámpara: solo hay 1 en existencia.');
+  assert.deepEqual(p.peticiones, []);
+});

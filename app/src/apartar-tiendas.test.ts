@@ -262,6 +262,22 @@ test('una terminal de Salk levanta un pedido con anticipo: entra a una caja de S
   assert.equal(m.unidades(a.id, 'salk'), 0);
 });
 
+test('#1011: una terminal de Soledad aparta una pieza que solo está en Salk (y /api/existencia dice dónde); sin existencia en ninguna tienda, no', async () => {
+  const m = montar();
+  const a = m.pieza(25000, 0, 1), vendida = m.pieza(25000, 0);
+  const soledad = await m.terminal(PC_SOLEDAD);
+  assert.deepEqual((await soledad(`/api/existencia?codigo=${a.codigo}`, undefined, 'GET')).cuerpo.tiendas, ['Avenida Salk']);
+  assert.deepEqual((await soledad(`/api/existencia?codigo=${vendida.codigo}`, undefined, 'GET')).cuerpo.tiendas, []);
+  const cuerpo = (id: string) => ({ id: crypto.randomUUID(), lineas: [{ producto_id: id, cantidad: 1 }], cliente: 'Cliente Prueba', telefono: '4441234567',
+    entrega: 'tienda', anticipo: 10000, forma_pago: 'efectivo', caja: 'Caja 1', recoge_en: 'soledad' });
+  const r = await soledad('/api/pedidos', cuerpo(a.id));
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  assert.equal(m.linea(1, a.id).tienda, 'salk', 'sale de Salk');
+  assert.equal(m.linea(1, a.id).separada_en, null, 'Salk la separa y la manda');
+  assert.deepEqual([m.unidades(a.id, 'soledad'), m.unidades(a.id, 'salk')], [0, 0]);
+  assert.equal((await soledad('/api/pedidos', cuerpo(vendida.id))).status, 409);
+});
+
 test('reportes: el anticipo recibido en una caja de Salk cuenta en tienda=salk y no en tienda=soledad; el total no cambia', async () => {
   const m = montar();
   const a = m.pieza(25000, 0, 1), b = m.pieza(25000, 2);

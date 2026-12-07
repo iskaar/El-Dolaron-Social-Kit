@@ -366,7 +366,20 @@ function buscarPieza(leido) {
   return catalogo.get(codigo) ?? (/^\d+$/.test(codigo) ? catalogo.get(`ED-${codigo.padStart(6, '0')}`) : undefined);
 }
 
-function agregarPieza(leido, reintento = false) {
+/** Sin existencia en esta tienda (#1011): el servidor sí aparta de otra tienda (elegirOrigen); GET /api/existencia dice en cuál. Solo nombres de tienda. */
+async function dondeHay(pieza) {
+  let datos = null;
+  try { const r = await fetch(`/api/existencia?codigo=${encodeURIComponent(pieza.codigo)}`); datos = r.ok ? await r.json() : null; } catch { /* sin red */ }
+  if (!datos) return decir('aviso-pieza', `${pieza.nombre}: no está en esta tienda y sin red no se sabe si hay en otra. Intenta otra vez con red.`, 'error');
+  if (!datos.tiendas?.length) return decir('aviso-pieza', `${pieza.nombre} ya se vendió o está apartada.`, 'error');
+  if (piezas.some((p) => p.id === pieza.id)) return decir('aviso-pieza', `${pieza.nombre} ya está en este apartado.`, 'error');   // otro escaneo ganó mientras se esperaba
+  const donde = datos.tiendas.join(' y ');
+  piezas.push({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, precio: pieza.precio, stock: pieza.stock, cantidad: 1, donde });
+  decir('aviso-pieza', `✓ ${pieza.nombre} · Está en ${donde}: esa tienda la manda`, 'ok');
+  pintar();
+}
+
+async function agregarPieza(leido, reintento = false) {
   const texto = leido.trim();
   if (!texto) return;
   const pieza = buscarPieza(texto);
@@ -378,8 +391,11 @@ function agregarPieza(leido, reintento = false) {
   }
   if (pieza.sin_inventario) return decir('aviso-pieza', 'Solo piezas con etiqueta.', 'error');
   const enApartado = piezas.find((p) => p.id === pieza.id);
+  // ponytail: la existencia de otra tienda no trae cantidades (solo nombres), así que una pieza de otra tienda se agrega de una; el servidor decide si alcanzan más.
+  if (enApartado?.donde) return decir('aviso-pieza', `${pieza.nombre} ya está en este apartado.`, 'error');
   if (pieza.stock - (enApartado?.cantidad ?? 0) <= 0) {
-    return decir('aviso-pieza', enApartado ? `${pieza.nombre}: solo hay ${pieza.stock} en existencia.` : `${pieza.nombre} ya se vendió o está apartada.`, 'error');
+    if (!enApartado) return dondeHay(pieza);
+    return decir('aviso-pieza', `${pieza.nombre}: solo hay ${pieza.stock} en existencia.`, 'error');
   }
   if (enApartado) enApartado.cantidad++;
   else piezas.push({ id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, precio: pieza.precio, stock: pieza.stock, cantidad: 1 });
@@ -433,7 +449,7 @@ function pintar() {
   mostrarTransferencia();
   $('piezas').innerHTML = piezas.map((p, i) => `
     <div class="pieza">
-      <div><div>${escapar(p.nombre)}${p.cantidad > 1 ? ` ×${p.cantidad}` : ''}</div><div class="codigo">${escapar(p.codigo)}</div></div>
+      <div><div>${escapar(p.nombre)}${p.cantidad > 1 ? ` ×${p.cantidad}` : ''}</div><div class="codigo">${escapar(p.codigo)}${p.donde ? ` · en ${escapar(p.donde)}` : ''}</div></div>
       <div>${pesos(p.precio * p.cantidad)}</div>
       <button type="button" data-quitar="${i}" aria-label="Quitar ${escapar(p.nombre)}">✕</button>
     </div>`).join('');
@@ -498,7 +514,8 @@ const mensajeConfirmar = (p) => `¡Hola ${nombreDe(p)}! Tu apartado P-${p.folio}
     ? (p.liquidado_en ? `Liquidado. Sale el viernes ${viernesDe(p)}. ` : `Faltan ${pesos(p.faltante)}. Abres con ${pesos(p.anticipo)} y puedes agregar piezas sin otro anticipo. `)
       + 'Liquida piezas + envío antes del jueves a las 20:00 para salir ese viernes; desde esa hora sale el viernes siguiente. Envío $99, gratis desde $1,000 en piezas. '
       + (p.liquidado_en ? '' : `Tu paquete vence el ${fecha(p.vence_en)}; cada pieza o abono renueva 7 días. Al vencer, lo pagado queda como saldo a favor por 1 mes.`)
-    : `Anticipo de al menos $100 (o el total si la pieza cuesta menos). Recógelo en ${p.recoge_en === 'soledad' ? 'Jardín Hidalgo #129' : `la tienda ${p.recoge_en_nombre}`} a más tardar el ${fecha(p.vence_en)}. Si no lo recoges a tiempo, tu anticipo queda como saldo a favor por 1 mes.`);
+    : `Anticipo de al menos $100 (o el total si la pieza cuesta menos). Recógelo en ${p.recoge_en === 'soledad' ? 'Jardín Hidalgo #129' : `la tienda ${p.recoge_en_nombre}`} a más tardar el ${fecha(p.vence_en)}. Si no lo recoges a tiempo, tu anticipo queda como saldo a favor por 1 mes. `
+    + `${p.faltante > 0 ? `Al recogerlo pagas lo que falta: ${pesos(p.faltante)}.` : 'Ya está pagado completo.'} Guarda tu folio P-${p.folio}.`);
 // #800: la pieza vino de otra tienda; se le avisa al cliente cuando ya está donde la recoge. Sin direcciones ni horarios: no se inventan.
 const mensajeLista = (p) => `Hola ${nombreDe(p)}, tu pedido P-${p.folio} ya está en ${p.recoge_en === 'soledad' ? 'Soledad (Jardín Hidalgo #129)' : p.recoge_en_nombre}. Recógelo a más tardar el ${fecha(p.vence_en)}; menciona P-${p.folio} en caja.`;
 const mensajeRecordar = (p) => `Hola ${nombreDe(p)}, te recordamos que tu apartado P-${p.folio} vence el ${fecha(p.vence_en)}.`
@@ -689,7 +706,8 @@ function pintarLista() {
     const urgente = vencido || dia(Date.parse(p.vence_en)) === hoy;
     const reventa = sinAnticipo(p);
     return filaPedido(p, {
-      vence: `<div class="vence ${urgente ? 'urgente' : ''}">${reventa ? 'Sin anticipo · ' : ''}${vencido ? 'Venció el' : dia(Date.parse(p.vence_en)) === hoy ? 'Vence hoy,' : 'Vence el'} ${fecha(p.vence_en)}${notaPlazo(p, ahora, vencido)}${reventa ? ` · ${revendedoraNombre(p)}` : ''}</div>`,
+      vence: `<div class="vence ${urgente ? 'urgente' : ''}">${reventa ? 'Sin anticipo · ' : ''}${vencido ? 'Venció el' : dia(Date.parse(p.vence_en)) === hoy ? 'Vence hoy,' : 'Vence el'} ${fecha(p.vence_en)}${notaPlazo(p, ahora, vencido)}${reventa ? ` · ${revendedoraNombre(p)}` : ''}</div>`
+        + (p.faltante <= 0 && !vencido ? `<div><b>Pagado completo: entrégalo en la caja con P-${p.folio}</b></div>` : ''),
       botones: botonWa(p, mensajeRecordar(p), 'WhatsApp: recordar')
         + (p.lista_para_entregar && p.lineas.some((l) => l.desde_nombre) ? botonWa(p, mensajeLista(p), 'WhatsApp: ya llegó a la tienda') : '')
         + (!reventa && (vencido || p.faltante <= 0) ? '' : `<button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>`)
