@@ -49,6 +49,8 @@
   .resumen { background:var(--azul-claro); border-radius:10px; padding:10px 12px; font-size:14px; width:100%; }
   .resumen ul { margin:6px 0; padding-left:18px; }
   .resumen p { margin:6px 0 0; font-size:13px; color:var(--suave); }
+  .recuperar { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; margin:0 0 12px; }
+  .recuperar .aviso { margin:0; }
   dialog { border:0; border-radius:14px; padding:18px; max-width:min(92vw, 420px); box-shadow:0 10px 40px rgba(0,0,0,.3); }
   dialog::backdrop { background:rgba(0,0,0,.45); }
   dialog p { margin:0 0 14px; font-size:15px; line-height:1.4; }
@@ -80,6 +82,11 @@
       <div id="grupo-resumen" aria-live="polite"></div>
     </form>
   </details>
+  <div class="recuperar" aria-live="polite">
+    <button class="btn" type="button" id="recuperar">Recuperar los últimos 7 días</button>
+    <progress id="recuperar-barra" hidden aria-label="Avance de la recuperación"></progress>
+    <span id="recuperar-estado" class="aviso"></span>
+  </div>
   <form class="filtros" id="filtros" role="search" aria-label="Filtros">
     <label class="ancho">Teléfono<input id="q" type="search" inputmode="numeric" placeholder="Buscar por teléfono" autocomplete="off"></label>
     <label>Tienda
@@ -222,6 +229,7 @@ $('confirmar-si').addEventListener('click', async () => {
   const p = pendiente; pendiente = null;
   $('confirmar').close();
   if (!p) return;
+  if (p.accion === 'importar') return recuperar();
   try {
     const r = await fetch('/api/contactos/' + p.accion, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: p.id }) });
     const cuerpo = await r.json().catch(() => ({}));
@@ -254,6 +262,33 @@ $('form-grupo').addEventListener('submit', async (e) => {
   } catch { mostrarError('Sin conexión: la lista no se cargó. Intenta de nuevo.'); }
   finally { $('grupo-enviar').disabled = false; }
 });
+
+$('recuperar').addEventListener('click', () => pedirConfirmacion(
+  'Esto copia al registro los teléfonos de quienes escribieron al asistente de WhatsApp en los últimos 7 días (sin el texto de sus mensajes). Se puede repetir sin duplicar a nadie.', 'importar'));
+
+/** Repite tandas con el cursor hasta `terminado`. Si falla a medias no se pierde nada: se vuelve a presionar y se completa sin duplicar. */
+async function recuperar() {
+  const boton = $('recuperar'), barra = $('recuperar-barra'), estadoTexto = $('recuperar-estado');
+  boton.disabled = true; barra.hidden = false; mostrarError('');
+  let cursor = '', leidos = 0, contactos = 0, tandas = 0;
+  try {
+    for (;;) {
+      estadoTexto.textContent = `Revisando… ${leidos} eventos leídos, ${contactos} mensajes registrados.`;
+      const r = await fetch('/api/contactos/importar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cursor }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error ?? 'No se pudo completar la recuperación.');
+      leidos += d.leidos; contactos += d.contactos; tandas++;
+      if (d.terminado) break;
+      if (!d.cursor || d.cursor === cursor || tandas > 1000) throw new Error('La recuperación no avanzó.');
+      cursor = d.cursor;
+    }
+    estadoTexto.textContent = `Listo: ${leidos} eventos revisados y ${contactos} mensajes de personas pasados al registro. Puedes repetirlo sin duplicar.`;
+  } catch (e) {
+    const sinRed = e instanceof TypeError;
+    estadoTexto.textContent = `${sinRed ? 'Sin conexión: la recuperación se detuvo.' : e.message} Se alcanzó a leer ${leidos} eventos y a registrar ${contactos} mensajes; `
+      + 'lo registrado se conserva. Vuelve a presionar el botón para continuar.';
+  } finally { boton.disabled = false; barra.hidden = true; estado.pagina = 1; cargar(); }
+}
 
 let espera;
 $('filtros').addEventListener('input', () => { estado.pagina = 1; clearTimeout(espera); espera = setTimeout(cargar, 300); });
