@@ -48,6 +48,10 @@ const abonar = (pedir: ReturnType<typeof tienda>['pedir'], folio: number, import
 const agregarAPaquete = (pedir: ReturnType<typeof tienda>['pedir'], folio: number, producto_id: string, extra: Record<string, unknown> = {}) =>
   pedir(`/api/pedidos/${folio}/piezas`, { id: crypto.randomUUID(), producto_id, cantidad: 1, ...extra });
 
+/** #1010: el plazo de 7 días termina al último ms del día de tienda (UTC-6): 05:59:59.999Z, de 7 a menos de 8 días después. */
+const esFinDelDiaSiete = (iso: string, desdeMs = Date.now()) =>
+  iso.endsWith('T05:59:59.999Z') && Date.parse(iso) >= desdeMs + 7 * 86_400_000 && Date.parse(iso) < desdeMs + 8 * 86_400_000;
+
 /** Ambas solicitudes llegan al batch con lecturas previas: la segunda debe perder dentro del SQL. */
 function juntarDosBatches(env: Env) {
   const batch = env.DB.batch.bind(env.DB);
@@ -74,7 +78,7 @@ test('crear un pedido aparta la pieza: baja la existencia, la saca de lo publica
   assert.equal(p.subtotal, 30000);
   assert.equal(p.vendedora, 'dueno@prueba.mx');
   assert.equal(p.lineas[0].codigo.startsWith('ED-'), true);
-  assert.equal(Math.round((Date.parse(p.vence_en) - Date.parse(p.creado_en)) / 86_400_000), 7);
+  assert.ok(esFinDelDiaSiete(p.vence_en, Date.parse(p.creado_en)), p.vence_en);
   assert.equal(stockDe(db, a), 0);
   assert.equal(publicables(db, a), 0);
 
@@ -987,7 +991,7 @@ test('apartar desde el portal: tope de 3 sin pago por socio; el pago que registr
   assert.equal(abono.status, 200, JSON.stringify(abono.cuerpo));
   const p1 = filaPedido(db, 1);
   assert.equal(p1.saldo, 10000);
-  assert.ok(Math.abs(Date.parse(p1.vence_en) - Date.now() - 7 * 86_400_000) < 60_000, p1.vence_en);
+  assert.ok(esFinDelDiaSiete(p1.vence_en), p1.vence_en);
   assert.equal((await apartarEnPortal(t, vendible(db, 25000, 1).codigo)).status, 201);
   assert.equal((await apartarEnPortal(t, vendible(db, 25000, 1).codigo)).status, 409);
 });
@@ -1033,7 +1037,7 @@ test('apartar desde el portal con envío: el servidor calcula el envío, abre co
   // Envío + anticipo 0 acepta abonos (primero $100, luego lo que falta: $249); al completar se emite el ticket y no vence más.
   assert.equal((await abonar(pedir, 1, 10000, { forma_pago: 'efectivo' })).status, 200);
   const p1 = filaPedido(db, 1);
-  assert.ok(Math.abs(Date.parse(p1.vence_en) - Date.now() - 7 * 86_400_000) < 60_000);
+  assert.ok(esFinDelDiaSiete(p1.vence_en), p1.vence_en);
   const ultimo = await abonar(pedir, 1, 24900, { forma_pago: 'efectivo' });
   assert.equal(ultimo.status, 200, JSON.stringify(ultimo.cuerpo));
   assert.equal(filaPedido(db, 1).estado, 'vendido');
@@ -1300,7 +1304,7 @@ test('#838 sin cambio: el abono a un paquete de envío sigue renovando 7 días y
   db.prepare('update pedidos set vence_en = ? where id = ?').run(new Date(Date.now() + 3_600_000).toISOString(), envio.id);
   assert.equal((await abonar(pedir, envio.cuerpo.pedido.folio, 100)).status, 200);
   const dias = (Date.parse((await pedidoDe(pedir, envio.cuerpo.pedido.folio)).vence_en) - Date.now()) / 86_400_000;
-  assert.ok(dias > 6.9 && dias <= 7, String(dias));
+  assert.ok(dias > 6.9 && dias < 8, String(dias));   // renueva al fin del día 7 (#1010)
   const local = await apartar(pedir);
   assert.equal((await agregarAPaquete(pedir, local.cuerpo.pedido.folio, PRODUCTO)).status, 409);
 });
@@ -1312,7 +1316,7 @@ test('#838 el primer pago de un apartado del portal da sus 7 días; los abonos s
   assert.equal((await apartarEnPortal(t, a.codigo)).status, 201);
   assert.equal((await abonar(pedir, 1, 5000)).status, 200);
   const primero = filaPedido(db, 1);
-  assert.ok(Math.abs(Date.parse(primero.vence_en) - Date.now() - 7 * 86_400_000) < 60_000, primero.vence_en);
+  assert.ok(esFinDelDiaSiete(primero.vence_en), primero.vence_en);
   const corto = new Date(Date.now() + 2 * 3_600_000).toISOString();
   db.prepare('update pedidos set vence_en = ? where folio = 1').run(corto);
   const saldoVence = filaPedido(db, 1).saldo_vence_en;
@@ -1427,4 +1431,41 @@ test('#878 pagos de un apartado del portal sin anticipo: solo los abonos, sin re
   const pagos = (await pedidoDe(t.pedir, folio)).pagos;
   assert.deepEqual(pagos.map((g: any) => [g.tipo, g.importe, g.forma_pago]), [['abono', 10000, 'efectivo']]);
   assert.equal((await t.pedir('/api/pedidos/999', undefined, 'GET')).status, 404);
+});
+
+test('#1010 un apartado de tienda hecho a media mañana no vence la tarde del día 7 y sí al empezar el día 8 (hora de tienda)', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-07T16:00:00.000Z') });   // lunes 10:00 en la tienda
+  const { db, pedir, env } = tienda();
+  const p = await apartar(pedir);
+  assert.equal(p.status, 201, JSON.stringify(p.cuerpo));
+  assert.equal(filaPedido(db, 1).vence_en, '2026-12-15T05:59:59.999Z');   // 23:59:59.999 del lunes 14
+  assert.equal(await vencerPedidos(env, new Date('2026-12-14T23:00:00.000Z')), 0);   // lunes 14, 17:00: aún dentro de la fecha que se le dijo
+  assert.equal(filaPedido(db, 1).estado, 'apartado');
+  assert.equal(await vencerPedidos(env, new Date('2026-12-15T05:59:59.998Z')), 0);
+  assert.equal(await vencerPedidos(env, new Date('2026-12-15T06:00:00.000Z')), 1);   // martes 15, 00:00
+  assert.equal(filaPedido(db, 1).estado, 'vencido');
+});
+
+test('#1010 el día de tienda se cuenta en UTC-6: apartar a las 23:30 de la tienda (ya es el día siguiente en UTC) vence al fin del día 7 de la tienda', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-08T05:30:00.000Z') });   // lunes 7, 23:30 en la tienda
+  const { db, pedir } = tienda();
+  assert.equal((await apartar(pedir)).status, 201);
+  assert.equal(filaPedido(db, 1).vence_en, '2026-12-15T05:59:59.999Z');   // el lunes 14 de la tienda, no el martes 15
+  t.mock.timers.setTime(Date.parse('2026-12-08T06:30:00.000Z'));   // martes 8, 00:30: otro día de tienda
+  assert.equal((await apartar(pedir, { id: crypto.randomUUID() })).status, 201);
+  assert.equal(filaPedido(db, 2).vence_en, '2026-12-16T05:59:59.999Z');
+});
+
+test('#1010 el primer pago de un apartado sin pagar da los 7 días al fin del día; saldo_vence_en y los plazos en horas no cambian', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-07T16:00:00.000Z') });
+  const tt = tienda();
+  const { db, pedir } = tt;
+  const a = vendible(db, 25000, 1);
+  assert.equal((await apartarEnPortal(tt, a.codigo)).status, 201);
+  assert.equal(filaPedido(db, 1).vence_en, '2026-12-08T16:00:00.000Z');   // 24 h exactas (HORAS_PORTAL)
+  t.mock.timers.setTime(Date.parse('2026-12-07T20:00:00.000Z'));   // lunes 14:00
+  assert.equal((await abonar(pedir, 1, 5000)).status, 200);
+  const p = filaPedido(db, 1);
+  assert.equal(p.vence_en, '2026-12-15T05:59:59.999Z');
+  assert.equal(p.saldo_vence_en, '2027-01-14T20:00:00.000Z');   // un mes desde ahora + 7 días, como antes
 });
