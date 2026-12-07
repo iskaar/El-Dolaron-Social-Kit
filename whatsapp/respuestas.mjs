@@ -22,7 +22,7 @@ Y te esperamos en cualquiera de nuestras 3 tiendas. ${PREGUNTA_TIENDA}` },
   // Con una sucursal nombrada (o dos), la ficha va antes que las respuestas generales de grupo, ubicación y horario.
   { sucursal: true },
   { palabras: ['grupo', 'grupos', 'unirme', 'unirse', 'unirnos', 'enlaces', 'link', 'links'],
-    texto: `Tenemos un grupo de WhatsApp por tienda, más el de ropa americana de Soledad:
+    texto: `Tenemos un grupo de WhatsApp por tienda:
 ${LISTA_GRUPOS}
 Todos nuestros enlaces: ${ENLACES}` },
   { palabras: ['ubicacion', 'ubicaciones', 'direccion', 'direcciones', 'donde', 'llegar', 'ubicados', 'calle', 'mapa', 'sucursal', 'sucursales', 'tiendas'],

@@ -1,8 +1,8 @@
 // Las 3 sucursales para el asistente (Issue #1025). Un solo lugar dentro del Worker: respuestas fijas,
 // PROMPT y herramienta horario_y_ubicacion salen de aquí. La fuente es el sitio público:
 // site/public/enlaces.js (STORES: dirección, referencia, horario, mapa y grupo) e index.html.
+// Un solo grupo por tienda (Soledad: el general, #1028); el bot no ofrece el de ropa.
 // `whatsapp/sucursales.test.mjs` falla si algún dato deja de coincidir con esa fuente.
-export const GRUPO_ROPA = 'https://eldolaron.com/ropa'; // site/public/index.html, #grupos
 export const ENLACES = 'https://eldolaron.com/enlaces'; // site/public/enlaces.js (SHARE_URL)
 
 export const SUCURSALES = {
@@ -47,8 +47,7 @@ export const sucursalesEn = (limpio) => Object.entries(SUCURSALES)
 /** Dirección, cómo llegar, horario y grupo de UNA sucursal. */
 export function fichaDe(clave) {
   const s = SUCURSALES[clave];
-  return `*${s.nombre}*: ${s.direccion}, ${s.zona}. ${s.referencia}\nHorario: ${horarioDe(s)}\nCómo llegar: ${s.mapa}\nGrupo de WhatsApp de esta tienda: ${s.grupo}`
-    + (clave === 'soledad' ? `\nGrupo de ropa americana: ${GRUPO_ROPA}` : '');
+  return `*${s.nombre}*: ${s.direccion}, ${s.zona}. ${s.referencia}\nHorario: ${horarioDe(s)}\nCómo llegar: ${s.mapa}\nGrupo de WhatsApp de esta tienda: ${s.grupo}`;
 }
 
 /** Las 3 tiendas, una línea cada una, con dirección y horario propios. */
@@ -56,8 +55,8 @@ export const LISTA_TIENDAS = TODAS.map((s) => `• ${s.nombre} (${s.direccion}):
 export const LISTA_HORARIOS = TODAS.map((s) => `• ${s.nombre}: ${horarioDe(s)}`).join('\n');
 export const PREGUNTA_TIENDA = 'Dime cuál te queda más cerca y te mando cómo llegar y el grupo de WhatsApp de esa tienda.';
 
-/** Un grupo de WhatsApp por tienda, más el de ropa americana de Soledad. */
-export const LISTA_GRUPOS = `• Soledad: ${SUCURSALES.soledad.grupo}\n• Ropa americana (Soledad): ${GRUPO_ROPA}\n• Coronel Romero: ${SUCURSALES.romero.grupo}\n• Av. Salk: ${SUCURSALES.salk.grupo}`;
+/** Un grupo de WhatsApp por tienda. */
+export const LISTA_GRUPOS = `• Soledad: ${SUCURSALES.soledad.grupo}\n• Coronel Romero: ${SUCURSALES.romero.grupo}\n• Av. Salk: ${SUCURSALES.salk.grupo}`;
 
 /** Saludo (también el prellenado de los anuncios): las 3 tiendas y a cuál le queda cerca. */
 export const BIENVENIDA = `¡Hola! Gracias por escribir a El Dolarón. Mercancía y ropa americana. Calidad americana, precio mexicano.\nTenemos 3 tiendas en San Luis Potosí:\n${LISTA_TIENDAS}\n${PREGUNTA_TIENDA}`;

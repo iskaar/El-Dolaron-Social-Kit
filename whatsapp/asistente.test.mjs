@@ -88,7 +88,7 @@ test('el prompt solo afirma los datos aprobados', () => {
   // Issue #583: la inauguración terminó; sin promoción vigente, se invita a los grupos y al mapa.
   assert.doesNotMatch(PROMPT, /inauguraci|primeras 100/i);
   assert.match(PROMPT, /NO hay ninguna promoción vigente/);
-  assert.match(PROMPT, /eldolaron\.com\/ropa/);
+  assert.doesNotMatch(PROMPT, /eldolaron\.com\/ropa/); // #1028: Soledad tiene un solo grupo
   assert.match(PROMPT, /eldolaron\.com\/general/);
   assert.match(PROMPT, /otras promociones o descuentos/);
   // Issue #497: la ubicación y el apartado son datos aprobados; los envíos se escalan.
@@ -296,7 +296,7 @@ test('#499: horario_y_ubicacion responde con datos confirmados sin tocar la tien
     assert.match(UBICACION.tiendas[0].direccion, /Jardín Hidalgo 129/);
     assert.match(UBICACION.tiendas[1].horario, /9:00 a\. m\. a 7:00 p\. m\.; Domingos cerrado/);
     assert.equal(UBICACION.tiendas[2].grupo_whatsapp, 'https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ');
-    assert.equal(UBICACION.grupo_ropa_americana_soledad, 'https://eldolaron.com/ropa');
+    assert.doesNotMatch(JSON.stringify(UBICACION), /eldolaron\.com\/ropa/);
     assert.equal(UBICACION.horario, undefined); // un solo horario para todas ya no es cierto
   } finally { r.restaurar(); }
 });

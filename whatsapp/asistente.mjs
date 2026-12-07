@@ -2,7 +2,7 @@
 // historial corto por cliente con vencimiento, puntaje de interés y pausa cuando hay que
 // escalar al personal. Solo usa los datos aprobados del PROMPT (Issues #292, #497); lo demás se escala.
 import { CLAVES_CATEGORIA } from '../app/public/categorias.js';
-import { ENLACES, GRUPO_ROPA, SUCURSALES, horarioDe } from './sucursales.mjs';
+import { ENLACES, SUCURSALES, horarioDe } from './sucursales.mjs';
 const MODELO = 'claude-haiku-5-5';
 export const HANDOFF_SCORE = 7;
 export const HISTORIAL_MAX = 10;
@@ -21,7 +21,7 @@ Datos de la tienda que SÍ puedes afirmar (ningún otro):
 - Son 3 tiendas y cada una tiene su dirección, su horario y su grupo de WhatsApp. NUNCA des un solo horario ni una sola dirección como si valieran para todas:
 ${TIENDAS_PROMPT}
 - Mucha gente ubica la tienda de Coronel Romero como «Himno Nacional»; es la misma.
-- Grupo de ropa americana de Soledad: ${GRUPO_ROPA}. Todos los enlaces de la tienda: ${ENLACES}. En los grupos te enteras primero de lo que llega.
+- Todos los enlaces de la tienda: ${ENLACES}. En los grupos te enteras primero de lo que llega.
 - WhatsApp: 444 543 7754. Teléfono fijo: 444 854 5980 (no es WhatsApp).
 - Formas de pago: efectivo, transferencia y tarjeta.
 - Por ahora NO hay ninguna promoción vigente. Si preguntan por promociones o descuentos, di que por ahora no hay y que los invitas a los grupos y a visitar la tienda. No prometas promociones futuras.
@@ -59,7 +59,6 @@ export function interpretar(crudo) {
 export const UBICACION = {
   tiendas: Object.values(SUCURSALES).map((t) => ({ nombre: t.nombre, direccion: t.direccion, zona: t.zona, referencia: t.referencia,
     horario: horarioDe(t), como_llegar: t.mapa, grupo_whatsapp: t.grupo })),
-  grupo_ropa_americana_soledad: GRUPO_ROPA,
   todos_los_enlaces: ENLACES,
   whatsapp: '444 543 7754',
   telefono_fijo: '444 854 5980 (no es WhatsApp)',

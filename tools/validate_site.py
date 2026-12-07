@@ -17,7 +17,6 @@ VALID_MAP_DESTINATIONS = {
 }
 EXPECTED_LINKS = {
     "https://wa.me/524445437754",
-    "https://eldolaron.com/ropa",
     "https://eldolaron.com/general",
     "https://dolarones.eldolaron.com/",
     "https://www.facebook.com/eldolaronmx/about",

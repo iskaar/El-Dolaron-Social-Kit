@@ -28,7 +28,7 @@ Guarda cada evento firmado en el namespace KV privado `el-dolaron-whatsapp-event
 
 Desde #285/#499 **sí contesta**: FAQ fijo (`respuestas.mjs`), modelo con herramientas (`asistente.mjs`), límites (`limites.mjs`) y pausa de 30 minutos cuando escala a una persona. Qué hace con cada mensaje: texto → FAQ o modelo; imagen, audio, video, documento, ubicación o contacto → una invitación a escribir; reacciones y stickers → nada. El texto prellenado de los anuncios de Clic a WhatsApp debe empezar con «Hola»: así el saludo da la bienvenida con las 3 tiendas (#1025). Una pregunta concreta, venga o no de un anuncio, se contesta sin bienvenida (FAQ o modelo). Si el primer mensaje trae `referral`, el log solo anota `whatsapp_anuncio` para contarlos, sin datos del anuncio.
 
-Las tres sucursales (dirección, horario, mapa, grupo) viven en `sucursales.mjs`, copiadas de `site/public/enlaces.js`. `sucursales.test.mjs` falla si el sitio cambia y el bot no. Si cambia una sucursal, un horario o un grupo: edita el sitio, `sucursales.mjs` y despliega este Worker.
+Las tres sucursales (dirección, horario, mapa, grupo) viven en `sucursales.mjs`, copiadas de `site/public/enlaces.js`. `sucursales.test.mjs` falla si el sitio cambia y el bot no. Si cambia una sucursal, un horario o un grupo: edita el sitio, `sucursales.mjs` y despliega este Worker. Cada tienda tiene un solo grupo (Soledad: `eldolaron.com/general`); el asistente no ofrece el de ropa (#1028).
 
 Límite de cuerpo: 1 MiB, comprobado también durante lectura de streams. Solo sirve el host indicado y `/webhook` con GET/POST. No desactivar Cloudflare Access en los hosts de empleados.
 
