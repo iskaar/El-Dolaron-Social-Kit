@@ -67,11 +67,11 @@
         <p class="profile-sub">Mercancía y ropa americana revisada pieza por pieza. Lo nuevo cambia todos los días.</p>
         <div class="brand-ribbon">3 Tiendas <span>San Luis Potosí</span></div>
         <div class="profile-tools">
-          <button type="button" class="tool-btn" id="btn-share">
+          <button type="button" class="tool-btn" id="btn-share" data-ev="compartir">
             <svg width="14" height="14" aria-hidden="true"><use href="#ico-share"/></svg>
             Compartir
           </button>
-          <button type="button" class="tool-btn" id="btn-qr">
+          <button type="button" class="tool-btn" id="btn-qr" data-ev="qr">
             <svg width="14" height="14" aria-hidden="true"><use href="#ico-qr"/></svg>
             Ver QR
           </button>
@@ -101,7 +101,7 @@
               <button type="button" class="deck-arrow deck-next" id="deck-next" aria-label="Producto siguiente">›</button>
             </div>
 
-            <a class="active-meta" id="active-meta" href="/#catalogo">
+            <a class="active-meta" id="active-meta" href="/#catalogo" data-ev="vitrina_pieza">
               <div class="active-copy">
                 <div class="active-kicker" id="active-kicker">Catálogo en vivo · Cambia todos los días</div>
                 <div class="active-title" id="active-title">Explora lo nuevo en tienda hoy</div>
@@ -112,7 +112,7 @@
             <div class="deck-dots" id="deck-dots" aria-label="Elegir novedad"></div>
           </div>
 
-          <a class="showcase-foot" href="/#catalogo">
+          <a class="showcase-foot" href="/#catalogo" data-ev="vitrina_catalogo">
             <div>
               Ver catálogo completo
               <small>Apartado con $100 · Envío nacional los viernes</small>
@@ -200,7 +200,7 @@
             <p>Un solo grupo por tienda con todo lo nuevo que llega (ropa y mercancía).</p>
           </div>
           <div class="wa-tri">
-            <a class="wa-branch wa-branch-1 tactile" href="https://eldolaron.com/general" target="_blank" rel="noopener">
+            <a class="wa-branch wa-branch-1 tactile" href="https://eldolaron.com/general" target="_blank" rel="noopener" data-ev="grupo_soledad">
               <div class="wa-branch-left">
                 <span class="branch-num" aria-hidden="true">1</span>
                 <div class="wa-branch-info">
@@ -210,7 +210,7 @@
               </div>
               <span class="wa-join-pill">Unirme ↗</span>
             </a>
-            <a class="wa-branch wa-branch-2 tactile" href="https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ" target="_blank" rel="noopener">
+            <a class="wa-branch wa-branch-2 tactile" href="https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ" target="_blank" rel="noopener" data-ev="grupo_romero">
               <div class="wa-branch-left">
                 <span class="branch-num" aria-hidden="true">2</span>
                 <div class="wa-branch-info">
@@ -220,7 +220,7 @@
               </div>
               <span class="wa-join-pill">Unirme ↗</span>
             </a>
-            <a class="wa-branch wa-branch-3 tactile" href="https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ" target="_blank" rel="noopener">
+            <a class="wa-branch wa-branch-3 tactile" href="https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ" target="_blank" rel="noopener" data-ev="grupo_salk">
               <div class="wa-branch-left">
                 <span class="branch-num" aria-hidden="true">3</span>
                 <div class="wa-branch-info">
@@ -234,7 +234,7 @@
         </section>
 
         <!-- 4. MIS DOLARONES -->
-        <a class="card card-dolarones span-2 tactile" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">
+        <a class="card card-dolarones span-2 tactile" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener" data-ev="dolarones">
           <div class="card-top">
             <span class="chip-tag">Monedero gratis</span>
             <span class="ext-ico" aria-hidden="true">↗</span>
@@ -249,7 +249,7 @@
         </a>
 
         <!-- 5. WHATSAPP DIRECTO -->
-        <a class="card card-wa-direct span-2 tactile" href="https://wa.me/524445437754" target="_blank" rel="noopener">
+        <a class="card card-wa-direct span-2 tactile" href="https://wa.me/524445437754" target="_blank" rel="noopener" data-ev="whatsapp">
           <span class="wa-circle" aria-hidden="true"><svg><use href="#ico-wa"/></svg></span>
           <div style="flex:1; min-width:0;">
             <h2>WhatsApp directo</h2>
@@ -259,7 +259,7 @@
         </a>
 
         <!-- 6. INSTAGRAM -->
-        <a class="card card-ig tactile" href="https://www.instagram.com/el_dolaron/" target="_blank" rel="noopener">
+        <a class="card card-ig tactile" href="https://www.instagram.com/el_dolaron/" target="_blank" rel="noopener" data-ev="instagram">
           <div class="card-top">
             <svg width="24" height="24" style="color:var(--red);" aria-hidden="true"><use href="#ico-ig"/></svg>
             <span class="ext-ico" aria-hidden="true">↗</span>
@@ -268,7 +268,7 @@
         </a>
 
         <!-- 7. FACEBOOK -->
-        <a class="card card-fb tactile" href="https://www.facebook.com/eldolaronmx/about" target="_blank" rel="noopener">
+        <a class="card card-fb tactile" href="https://www.facebook.com/eldolaronmx/about" target="_blank" rel="noopener" data-ev="facebook">
           <div class="card-top">
             <svg width="24" height="24" aria-hidden="true"><use href="#ico-fb"/></svg>
             <span class="ext-ico" aria-hidden="true">↗</span>
@@ -277,7 +277,7 @@
         </a>
 
         <!-- 8. ¿QUÉ ES UN SALDO? -->
-        <a class="card card-saldo span-2 tactile" href="que-es-un-saldo.html">
+        <a class="card card-saldo span-2 tactile" href="que-es-un-saldo.html" data-ev="saldo">
           <div>
             <strong>¿Primera vez? <em>Qué es un saldo</em></strong>
             <span>Por qué traemos marcas americanas a precio de saldo.</span>

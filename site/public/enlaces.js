@@ -12,6 +12,22 @@
     return API_DEFAULT;
   }
 
+  // Medición de clics (Issue #1024): id fijo del botón (data-ev) + utm de llegada saneados. Sin cookies ni almacenamiento ni identificadores;
+  // text/plain evita la consulta previa de CORS y sendBeacon no frena la navegación. Si falla o no hay red, el botón funciona igual.
+  const utm = Object.fromEntries(["utm_source", "utm_campaign", "utm_content"].map((k) => [k,
+    (new URLSearchParams(location.search).get(k) || "").toLowerCase().replace(/[^a-z0-9_-]/g, "").slice(0, 40)]));
+  function medir(boton) {
+    try {
+      const url = `${apiBase(location.search)}/api/catalogo/evento`;
+      const cuerpo = JSON.stringify({ evento: "enlace_clic", boton, ...utm });
+      if (!(navigator.sendBeacon && navigator.sendBeacon(url, cuerpo))) fetch(url, { method: "POST", body: cuerpo, keepalive: true }).catch(() => {});
+    } catch {}
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target instanceof Element && e.target.closest("[data-ev]");
+    if (b) medir(b.dataset.ev);
+  });
+
   const fmtPrecio = (centavos) => new Intl.NumberFormat("es-MX", {
     style: "currency", currency: "MXN",
     minimumFractionDigits: centavos % 100 === 0 ? 0 : 2, maximumFractionDigits: 2,
@@ -104,6 +120,7 @@
       slide.append(wrap);
       slide.addEventListener("click", () => {
         if (idx === current) {
+          medir("vitrina_pieza");
           window.location.href = `/?pieza=${encodeURIComponent(p.codigo)}`;
         } else {
           goTo(idx);
@@ -404,6 +421,9 @@
     panel.style.animation = "";
 
     elStreetView.href = s.streetView;
+    elStreetView.dataset.ev = `calle_${key}`;
+    elMaps.dataset.ev = `llegar_${key}`;
+    elGroup.dataset.ev = `tienda_grupo_${key}`;
     elZone.textContent = s.zone;
     elAddr.textContent = s.address;
     elRef.textContent = s.ref;

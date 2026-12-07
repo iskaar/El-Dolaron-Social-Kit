@@ -487,6 +487,44 @@ test('catalogo (Issue #651): POST /evento escribe solo evento, codigo y origen y
   } finally { t.db.close(); }
 });
 
+test('catalogo (Issue #1024): /evento enlace_clic valida el boton y sanea los utm', async () => {
+  const t = publica();
+  try {
+    const puntos: any[] = [];
+    (t.env as any).EVENTOS = { writeDataPoint: (p: unknown) => puntos.push(p) };
+    const enviar = (c: unknown) => worker.fetch!(new Request(`https://${HOST}/api/catalogo/evento`, { method: 'POST', body: typeof c === 'string' ? c : JSON.stringify(c),
+      headers: { 'content-type': 'text/plain;charset=UTF-8', 'cf-connecting-ip': '203.0.113.9', 'user-agent': 'x', cookie: 'a=b' } }) as never, t.env, t.ctx as never);
+
+    const r = await enviar({ evento: 'enlace_clic', boton: 'grupo_salk', utm_source: 'facebook', utm_campaign: 'dic-26', utm_content: 'video_1' });
+    assert.equal(r.status, 204);
+    assert.equal(r.headers.get('access-control-allow-origin'), 'https://eldolaron.com');
+    assert.deepEqual(puntos, [{ blobs: ['enlace_clic', 'grupo_salk', 'facebook', 'dic-26', 'video_1'], indexes: ['enlace_clic'] }]);
+
+    // Sin utm: llegan vacios. Con basura: minusculas, solo [a-z0-9_-] y 40 caracteres como maximo; lo que no es texto se descarta.
+    await enviar({ evento: 'enlace_clic', boton: 'whatsapp' });
+    await enviar({ evento: 'enlace_clic', boton: 'qr', utm_source: 'FaceBook<script>', utm_campaign: ['a'], utm_content: `A B/c?d=é${'x'.repeat(60)}` });
+    assert.deepEqual(puntos[1].blobs, ['enlace_clic', 'whatsapp', '', '', '']);
+    assert.deepEqual(puntos[2].blobs, ['enlace_clic', 'qr', 'facebookscript', '', `abcd${'x'.repeat(36)}`]);
+
+    // Todo boton de la pagina entra; lo desconocido no escribe.
+    const ids = ['vitrina_pieza', 'vitrina_catalogo', 'dolarones', 'whatsapp', 'instagram', 'facebook', 'saldo', 'compartir', 'qr',
+      ...['soledad', 'romero', 'salk'].flatMap(s => [`grupo_${s}`, `llegar_${s}`, `calle_${s}`, `tienda_grupo_${s}`])];
+    for (const boton of ids) assert.equal((await enviar({ evento: 'enlace_clic', boton })).status, 204, boton);
+    assert.equal(puntos.length, 3 + ids.length);
+    const n = puntos.length;
+    for (const m of [{ evento: 'enlace_clic', boton: 'otro' }, { evento: 'enlace_clic' }, { evento: 'enlace_clic', boton: ['qr'] },
+      { evento: 'enlace_clic', boton: 'QR' }, { evento: 'enlace_clic', boton: 'lo_quiero', utm_source: 'x' },
+      { evento: 'enlace_clic', boton: 'qr', relleno: 'x'.repeat(400) }])
+      assert.equal((await enviar(m)).status, 400, JSON.stringify(m).slice(0, 80));
+    assert.equal(puntos.length, n, 'lo invalido no escribe');
+
+    // Los eventos de la ficha siguen igual: enlace_clic no se acepta con la forma de pieza, ni al reves.
+    assert.equal((await enviar({ evento: 'enlace_clic', codigo: 'ED-1', origen: 'sitio' })).status, 400);
+    assert.equal((await enviar({ evento: 'lo_quiero', boton: 'qr' })).status, 400);
+    assert.equal(puntos.length, n);
+  } finally { t.db.close(); }
+});
+
 test('catalogo (Issue #651): sin el binding EVENTOS responde 204 igual', async () => {
   const t = publica();
   try {
