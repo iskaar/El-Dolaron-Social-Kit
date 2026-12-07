@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>El Dolarón — Contactos de WhatsApp</title>
+<style>
+  :root { --azul:#16366B; --azul-claro:#e8eef8; --rojo:#D72B32; --amarillo:#FFD447;
+    --fondo:#f4f6f9; --panel:#ffffff; --linea:#dfe3ea; --texto:#1a1f2b; --suave:#5b6478; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--fondo); color:var(--texto); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { background:var(--azul); color:#fff; padding:12px 16px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
+  header h1 { font-size:17px; margin:0; font-weight:600; flex:1; min-width:180px; }
+  header a, header button.ghost { color:var(--amarillo); font-size:14px; text-decoration:none; background:none; border:0; cursor:pointer; padding:8px 4px; font-family:inherit; }
+  main { max-width:960px; margin:0 auto; padding:14px 12px 40px; }
+  .aviso { font-size:13px; color:var(--suave); margin:0 0 12px; }
+  .error { background:#fdecec; color:#8a1a1f; border:1px solid #f3b9bb; border-radius:10px; padding:10px 12px; margin:0 0 12px; font-size:14px; }
+  .totales { display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:8px; margin-bottom:14px; }
+  .total { background:var(--panel); border:1px solid var(--linea); border-radius:10px; padding:10px 12px; }
+  .total b { display:block; font-size:22px; color:var(--azul); }
+  .total span { font-size:12px; color:var(--suave); }
+  .filtros { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:12px; }
+  .filtros label { display:flex; flex-direction:column; font-size:12px; color:var(--suave); gap:3px; }
+  .filtros label.ancho { grid-column:1 / -1; }
+  .filtros input, .filtros select { padding:9px 10px; border:1px solid var(--linea); border-radius:10px; font:inherit; font-size:15px; background:#fff; color:var(--texto); }
+  .barra { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:0 0 10px; font-size:13px; color:var(--suave); }
+  .barra a { color:var(--azul); font-weight:600; }
+  .contacto { background:var(--panel); border:1px solid var(--linea); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
+  .contacto h2 { font-size:17px; margin:0 0 6px; display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; }
+  .chip { display:inline-block; font-size:11px; font-weight:600; padding:2px 8px; border-radius:10px; background:#f1f2f5; color:var(--suave); }
+  .chip.socio { background:#e5f6ec; color:#17653a; }
+  .chip.escalo { background:#fff4d1; color:#7a5b00; }
+  .chip.no { background:#fdecec; color:#8a1a1f; }
+  dl { margin:0; display:grid; grid-template-columns:max-content 1fr; gap:3px 12px; font-size:14px; }
+  dt { color:var(--suave); }
+  dd { margin:0; overflow-wrap:anywhere; }
+  .acciones { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  button.btn { border:1px solid var(--linea); background:#fff; color:var(--texto); border-radius:10px; padding:9px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  button.btn.peligro { color:#8a1a1f; border-color:#f3b9bb; }
+  button.btn.primario { background:var(--azul); color:#fff; border-color:var(--azul); font-weight:600; }
+  button.btn:disabled { opacity:.5; cursor:not-allowed; }
+  .vacio { text-align:center; color:var(--suave); padding:28px 12px; }
+  .paginas { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:6px; font-size:14px; }
+  dialog { border:0; border-radius:14px; padding:18px; max-width:min(92vw, 420px); box-shadow:0 10px 40px rgba(0,0,0,.3); }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
+  dialog p { margin:0 0 14px; font-size:15px; line-height:1.4; }
+  dialog .acciones { justify-content:flex-end; }
+  @media (min-width: 700px) { .filtros { grid-template-columns:2fr 1fr 1fr 1fr 1fr; } .filtros label.ancho { grid-column:auto; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Contactos de WhatsApp</h1>
+  <a href="/mensajes">Mensajes</a>
+  <a href="/">Inicio</a>
+</header>
+<main>
+  <p class="aviso">Los teléfonos son datos personales: solo gerencia los ve, no los compartas. No se guarda el texto de los mensajes ni el nombre del perfil.</p>
+  <div id="error" class="error" role="alert" hidden></div>
+  <div class="totales" id="totales" aria-label="Totales"></div>
+  <form class="filtros" id="filtros" role="search" aria-label="Filtros">
+    <label class="ancho">Teléfono<input id="q" type="search" inputmode="numeric" placeholder="Buscar por teléfono" autocomplete="off"></label>
+    <label>Tienda
+      <select id="tienda"><option value="">Todas</option><option value="soledad">Soledad</option><option value="salk">Avenida Salk</option><option value="romero">Coronel Romero</option></select>
+    </label>
+    <label>Vino de anuncio
+      <select id="anuncio"><option value="">Todos</option><option value="si">Sí</option><option value="no">No</option></select>
+    </label>
+    <label>Tocó «Unirme al grupo»
+      <select id="clic_grupo"><option value="">Todos</option><option value="si">Sí</option><option value="no">No</option></select>
+    </label>
+    <label>En el grupo
+      <select id="en_grupo"><option value="">Todos</option><option value="si">Sí</option><option value="no">No</option></select>
+    </label>
+  </form>
+  <p class="barra"><span id="cuenta" aria-live="polite"></span><a id="csv" href="/api/contactos.csv" download>Descargar CSV</a></p>
+  <div id="lista"></div>
+  <div class="paginas" id="paginas"></div>
+</main>
+<dialog id="confirmar" aria-labelledby="confirmar-texto">
+  <p id="confirmar-texto"></p>
+  <div class="acciones">
+    <button class="btn" type="button" id="confirmar-no">Cancelar</button>
+    <button class="btn primario" type="button" id="confirmar-si">Confirmar</button>
+  </div>
+</dialog>
+<script>
+const $ = (id) => document.getElementById(id);
+const TIENDAS = { soledad: 'Soledad', salk: 'Avenida Salk', romero: 'Coronel Romero' };
+const estado = { pagina: 1, cargando: 0 };
+
+function elemento(tag, clase, texto) {
+  const e = document.createElement(tag);
+  if (clase) e.className = clase;
+  if (texto !== undefined) e.textContent = texto;
+  return e;
+}
+/** Todo dato entra con textContent: nunca como HTML. */
+const telefono = (t) => (t.length === 10 ? `${t.slice(0, 3)} ${t.slice(3, 6)} ${t.slice(6)}` : t || 'Sin teléfono');
+const tienda = (t) => TIENDAS[t] || '';
+const fecha = (f) => f || '—';
+
+function consulta(conPagina) {
+  const p = new URLSearchParams();
+  for (const k of ['q', 'tienda', 'anuncio', 'clic_grupo', 'en_grupo']) if ($(k).value.trim()) p.set(k, $(k).value.trim());
+  if (conPagina && estado.pagina > 1) p.set('pagina', estado.pagina);
+  const s = p.toString();
+  return s ? '?' + s : '';
+}
+
+function fila(dl, nombre, valor) { dl.append(elemento('dt', '', nombre), elemento('dd', '', valor)); }
+
+function tarjeta(c) {
+  const a = elemento('article', 'contacto');
+  const h = elemento('h2', '', telefono(c.telefono));
+  if (c.socio) h.append(elemento('span', 'chip socio', 'Socio'));
+  if (c.escalo) h.append(elemento('span', 'chip escalo', 'Pidió hablar con una persona'));
+  if (c.no_registrar) h.append(elemento('span', 'chip no', 'No registrar'));
+  a.append(h);
+  if (c.no_registrar) {
+    a.append(elemento('p', 'aviso', 'Pidió no ser registrada: solo se conserva el teléfono y ya no se guarda nada más.'));
+  } else {
+    const dl = elemento('dl');
+    fila(dl, 'Primer mensaje', fecha(c.primer_mensaje));
+    fila(dl, 'Último mensaje', fecha(c.ultimo_mensaje));
+    fila(dl, 'Tienda', tienda(c.tienda) || '—');
+    fila(dl, 'Anuncio', c.anuncio_id ? `${c.anuncio_tipo === 'post' ? 'Publicación' : 'Anuncio'} ${c.anuncio_id}` : 'No (orgánico)');
+    fila(dl, 'Tocó «Unirme al grupo»', c.clic_grupo ? `${c.clic_grupo}${c.clic_grupo_tienda ? ' · ' + tienda(c.clic_grupo_tienda) : ''}` : 'No');
+    fila(dl, 'En el grupo', c.grupos.length
+      ? c.grupos.map((g) => `${tienda(g.tienda)}: ${g.salio ? 'salió el ' + g.salio : 'sí, verificado el ' + g.desde}`).join(' · ')
+      : 'Sin verificar');
+    a.append(dl);
+  }
+  const acc = elemento('div', 'acciones');
+  if (!c.no_registrar) acc.append(boton('No registrar', 'btn', () => pedirConfirmacion(
+    `¿Dejar de registrar a ${telefono(c.telefono)}? Se borra todo lo guardado menos el teléfono, y no se volverá a registrar.`, 'no-registrar', c.id)));
+  acc.append(boton('Borrar', 'btn peligro', () => pedirConfirmacion(
+    `¿Borrar a ${telefono(c.telefono)}? Se elimina todo lo guardado. Si vuelve a escribir, se registrará de nuevo.`, 'borrar', c.id)));
+  a.append(acc);
+  return a;
+}
+
+function boton(texto, clase, alHacerClic) {
+  const b = elemento('button', clase, texto);
+  b.type = 'button';
+  b.addEventListener('click', alHacerClic);
+  return b;
+}
+
+function mostrarError(texto) { $('error').hidden = !texto; $('error').textContent = texto || ''; }
+
+async function cargar() {
+  const mia = ++estado.cargando;
+  $('csv').href = '/api/contactos.csv' + consulta(false);
+  try {
+    const r = await fetch('/api/contactos' + consulta(true), { cache: 'no-store' });
+    const cuerpo = await r.json().catch(() => ({}));
+    if (mia !== estado.cargando) return;
+    if (!r.ok) {
+      mostrarError(cuerpo.error ?? 'No se pudieron cargar los contactos.');
+      $('totales').innerHTML = ''; $('lista').innerHTML = ''; $('paginas').innerHTML = ''; $('cuenta').textContent = '';
+      return;
+    }
+    mostrarError('');
+    dibujar(cuerpo);
+  } catch {
+    if (mia === estado.cargando) mostrarError('Sin conexión: no se pudieron cargar los contactos.');
+  }
+}
+
+function dibujar(d) {
+  const t = d.totales;
+  $('totales').innerHTML = '';
+  for (const [n, etiqueta] of [[t.contactos, 'Contactos'], [t.con_tienda, 'Con tienda'], [t.clic_grupo, 'Tocaron «Unirme al grupo»'], [t.en_grupo, 'En el grupo'], [t.socios, 'Socios']]) {
+    const e = elemento('div', 'total'); e.append(elemento('b', '', String(n)), elemento('span', '', etiqueta)); $('totales').append(e);
+  }
+  const filtrado = consulta(false) !== '';
+  $('cuenta').textContent = d.total ? `${d.total} ${d.total === 1 ? 'contacto' : 'contactos'}${filtrado ? ' con estos filtros' : ''}` : '';
+  const lista = $('lista'); lista.innerHTML = '';
+  if (!d.contactos.length) {
+    lista.append(elemento('p', 'vacio', filtrado ? 'Ningún contacto coincide con estos filtros.' : 'Todavía no hay contactos registrados.'));
+  } else for (const c of d.contactos) lista.append(tarjeta(c));
+  const paginas = Math.max(1, Math.ceil(d.total / d.por_pagina));
+  const nav = $('paginas'); nav.innerHTML = '';
+  if (paginas > 1) {
+    const ant = boton('Anterior', 'btn', () => { estado.pagina--; cargar(); }); ant.disabled = d.pagina <= 1;
+    const sig = boton('Siguiente', 'btn', () => { estado.pagina++; cargar(); }); sig.disabled = d.pagina >= paginas;
+    nav.append(ant, elemento('span', '', `Página ${d.pagina} de ${paginas}`), sig);
+  }
+}
+
+let pendiente = null;
+function pedirConfirmacion(texto, accion, id) {
+  pendiente = { accion, id };
+  $('confirmar-texto').textContent = texto;
+  $('confirmar').showModal();
+}
+$('confirmar-no').addEventListener('click', () => { pendiente = null; $('confirmar').close(); });
+$('confirmar-si').addEventListener('click', async () => {
+  const p = pendiente; pendiente = null;
+  $('confirmar').close();
+  if (!p) return;
+  try {
+    const r = await fetch('/api/contactos/' + p.accion, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: p.id }) });
+    const cuerpo = await r.json().catch(() => ({}));
+    mostrarError(r.ok ? '' : cuerpo.error ?? 'No se pudo completar la acción.');
+  } catch { mostrarError('Sin conexión: no se hizo el cambio. Intenta de nuevo.'); }
+  cargar();
+});
+
+let espera;
+$('filtros').addEventListener('input', () => { estado.pagina = 1; clearTimeout(espera); espera = setTimeout(cargar, 300); });
+$('filtros').addEventListener('submit', (e) => { e.preventDefault(); estado.pagina = 1; cargar(); });
+cargar();
+</script>
+</body>
+</html>

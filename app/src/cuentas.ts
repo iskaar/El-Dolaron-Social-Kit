@@ -131,6 +131,7 @@ const PANTALLAS: Record<string, Rol[]> = {
   '/conteo': TODOS,
   // Issue #287: mensajes de clientes por WhatsApp; datos personales, solo el dueño.
   '/mensajes': DUENO,
+  '/contactos': DUENO,   // #1045: registro de contactos de WhatsApp (teléfonos): solo gerencia
   '/gastos': AUXILIAR,
   '/dinero': ['finanzas'],   // #909: recoger el efectivo de los cortes por tienda (gerencia); #910: `finanzas` la ve sin botones
   '/nomina': AUXILIAR,
@@ -161,6 +162,7 @@ export function permiso(pathname: string, metodo: string): Regla {
 
   if (ruta === '/api/tablero') return metodo === 'GET' ? INVERSIONISTA : DUENO;
   if (ruta === '/api/mensajes' || ruta === '/api/mensajes/responder') return DUENO;
+  if (ruta === '/api/contactos' || ruta === '/api/contactos.csv' || ruta.startsWith('/api/contactos/')) return DUENO;   // #1045: lectura, CSV y toda escritura, solo gerencia
   // #909: solo gerencia, explícito aunque sea el valor por omisión. #910: `finanzas` solo lee el saldo (GET /api/dinero); toda escritura es de gerencia.
   if (ruta === '/api/dinero' || ruta.startsWith('/api/dinero/')) return ruta === '/api/dinero' && metodo === 'GET' ? ['finanzas'] : DUENO;
   if (ruta === '/api/cm' || ruta.startsWith('/api/cm/')) return DUENO;

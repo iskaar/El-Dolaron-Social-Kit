@@ -69,7 +69,7 @@ export { hoyTienda, rangoDias };
 import { portal, llegada, identidad } from './portal.ts';
 import { mensajesApi, responderApi } from './mensajes.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
-import { limpiarContactos } from './contactos.ts';
+import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
@@ -2571,6 +2571,24 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
   );
 }
 
+/** #1045: contactos de WhatsApp con los mismos filtros de la pantalla. Lleva teléfonos: datos personales, solo gerencia. Tope CSV_MAX renglones. */
+async function exportarContactosCsv(url: URL, env: Env): Promise<Response> {
+  const f = filtrosContactos(url);
+  if (!f) return json({ error: 'Filtro no válido.' }, 400);
+  try {
+    const { contactos } = await listarContactos(env.DB, f, CONTACTOS_CSV_MAX);
+    const sn = (b: boolean) => b ? 'sí' : 'no';
+    return respuestaCsv('contactos.csv',
+      ['telefono', 'primer_mensaje', 'ultimo_mensaje', 'tienda', 'anuncio_tipo', 'anuncio_id', 'clic_grupo', 'clic_grupo_tienda', 'escalo',
+        'en_grupo', 'grupo', 'socio', 'no_registrar'],
+      contactos.map((c) => {
+        const activos = c.grupos.filter((g) => !g.salio);
+        return [c.telefono, c.primer_mensaje, c.ultimo_mensaje, c.tienda, c.anuncio_tipo, c.anuncio_id, c.clic_grupo, c.clic_grupo_tienda, c.escalo,
+          sn(activos.length > 0), activos.map((g) => `${g.tienda} ${g.desde}`).join('; '), sn(c.socio), sn(c.no_registrar)];
+      }));
+  } catch (error) { return falloContactos(error); }
+}
+
 /** Un renglon por linea de venta: es el ledger completo, para lo que ningun dashboard cubre. */
 async function exportarVentasCsv(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
@@ -3174,6 +3192,8 @@ export default {
       const impresion = /^\/api\/impresiones\/([^/]+)\/tomar$/.exec(pathname);
       if (impresion && request.method === 'POST') return await tomarImpresion(impresion[1], request, env, correo, tienda);
 
+      if (pathname === '/api/contactos.csv' && request.method === 'GET') return await exportarContactosCsv(url, env);
+      if (pathname === '/api/contactos' || pathname.startsWith('/api/contactos/')) return await rutaContactos(request, env, url);   // #1045: solo gerencia (cuentas.ts)
       if (pathname === '/api/mensajes' && request.method === 'GET') return await mensajesApi(env);
       if (pathname === '/api/mensajes/responder' && request.method === 'POST') return await responderApi(request, env, correo);
       if (pathname === '/api/socios') {
