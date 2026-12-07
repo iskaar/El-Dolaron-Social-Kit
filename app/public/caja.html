@@ -687,7 +687,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
 import { CATEGORIAS_GASTO } from '/categorias.js';
 import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAlcanza, mixtoValido, montosRapidos, montoTransferidoRazonable, dolaronesGanados, saldoCanjeable, maximoCanje, MINIMO_REGALO, descuentoDe, TOPE_DESCUENTO, TOPE_DESCUENTO_CAJERO, TICKET_VIGENTE_MS, huellaTicket, DENOMINACIONES, contadoDe, promoInauguracion, letreroPromo, desfaseReloj, anticipoDePedido, transferenciaDe, CLAVE_DESDE, BANCOS, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin,
   esBusquedaPorTexto, avisoExistencia, avisoDondeHay, moverSugerencia, cancelarPideConfirmar, nVentas, avisoCorteSinEnviar, gastoRequiereDueno, pesosExactos, centavosDeTexto, alertaConteo,
-  MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada } from '/venta.js';
+  MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada, pedidoPideSocio } from '/venta.js';
 import { abrirCamara } from '/camara.js';
 import {
   reconectarImpresora, conectarImpresora, impresoraLista, imprimirTicket, abrirCajon, explicarErrorUsb, errorImpresora,
@@ -1845,7 +1845,7 @@ function confirmarReemplazo(texto, boton) {
   return new Promise((listo) => d.addEventListener('close', () => listo(d.returnValue === 'quitar'), { once: true }));
 }
 
-async function buscarSocio() {
+async function buscarSocio({ silencioso = false } = {}) {   // silencioso (#1009): una búsqueda que no pidió la cajera no deja avisos rojos
   if (cobrando || ticketEnDuda()) return;
   // El lector manda vales y codigos de socio solo en digitos (code128.js).
   const q = codigoDeDigitos($('socio').value) ?? $('socio').value.trim();
@@ -1894,6 +1894,7 @@ async function buscarSocio() {
     if (!r.ok) {
       socio = null;
       pintarSocio();
+      if (silencioso) { $('socio').value = ''; return; }
       $('socio-info').textContent = cuerpo.error ?? 'No se encontró el socio.';
       $('socio-info').style.color = '#D72B32';
       return;
@@ -1917,6 +1918,7 @@ async function buscarSocio() {
     if (busqueda !== busquedaSocio) return;
     if (sumar) { $('socio').value = ''; avisoRojo('Sin red: no se pudo sumar el vale.'); return; }
     // Sin red no hay saldo que consultar: la venta se cobra sin socio y no gana.
+    if (silencioso) { $('socio').value = ''; return; }
     $('socio-info').textContent = 'Sin red: no se pueden buscar socios. Cobra sin socio.';
     $('socio-info').style.color = '#D72B32';
   }
@@ -2125,7 +2127,7 @@ async function cargarPedido(folio) {
   if (apartado && p.entrega === 'envio' && p.envio > 0 && !envio) {
     return avisoRojo('Falta el producto ENVIO en el catálogo de la caja. Recarga la página con red.');
   }
-  cambiarTicket(() => {
+  const cargado = cambiarTicket(() => {
     if (apartado) {
       for (const l of p.lineas) {
         for (let i = 0; i < l.cantidad; i++) {
@@ -2139,6 +2141,12 @@ async function cargarPedido(folio) {
       : `Pedido P-${p.folio} de ${p.cliente}: piezas cargadas, sin pago registrado: se cobra completo.`;
     $('aviso').style.color = '#1f7a4d';
   });
+  // #1009: el pedido trae el teléfono del cliente; se busca al socio como si la cajera lo hubiera tecleado (el servidor ya da los Dolarones
+  // sobre el total completo). Si no es socio no se avisa nada: la caja sigue como siempre y «Esta venta no tiene socio» ofrece el alta.
+  if (cargado && pedidoPideSocio({ pedido: p, socio, valesCargados, escrito: $('socio').value })) {
+    $('socio').value = p.telefono;
+    await buscarSocio({ silencioso: true });
+  }
 }
 
 /** Quita el pedido y, si era un apartado, también sus piezas del ticket. */

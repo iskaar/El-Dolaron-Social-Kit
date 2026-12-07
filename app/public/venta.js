@@ -465,6 +465,14 @@ export const puedeVenderEnMano = (pieza, enTicket, cantidad = 1) =>
 export const moverSugerencia = (actual, total, tecla) =>
   total <= 0 ? -1 : tecla === 'ArrowDown' ? Math.min(actual + 1, total - 1) : Math.max(actual - 1, -1);
 
+/**
+ * #1009: al cargar un pedido, ¿se busca solo al socio por el teléfono del pedido? Solo si el ticket no tiene socio, vales ni nada escrito en el
+ * campo de socio, y el pedido trae su teléfono. Un apartado de revendedora (sin dinero de por medio: no lo levantó una caja ni el portal) queda
+ * fuera hasta que gerencia decida: ahí el teléfono es del cliente de la revendedora. Sin `caja` en el pedido no hay dato confiable: no se busca.
+ */
+export const pedidoPideSocio = ({ pedido, socio, valesCargados, escrito = '' }) =>
+  !socio && !valesCargados.length && !escrito.trim() && /^\d{10}$/.test(pedido.telefono ?? '') && (!!pedido.caja || pedido.vendedora === 'portal');
+
 /* ---------- cobro en duda (#933) ---------- */
 
 /** Con la respuesta de un cobro sin saber, el ticket es ESE cobro: solo se puede repetir (mismo folio, misma forma, mismo importe). */

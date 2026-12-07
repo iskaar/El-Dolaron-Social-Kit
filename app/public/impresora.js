@@ -136,6 +136,19 @@ export function impresoraLista() {
   return dispositivo !== null;
 }
 
+/**
+ * Suelta el puerto USB (despues de lo que ya esta en fila) para que otra pestana o la caja lo vuelvan a tomar.
+ * /pedidos solo la usa mientras sale el papel (#1009); /caja la conserva abierta.
+ */
+export function soltarImpresora() {
+  const suelta = cola.then(async () => {
+    try { await dispositivo?.close(); } catch { /* ya estaba cerrada */ }
+    dispositivo = null;
+  });
+  cola = suelta;
+  return suelta;
+}
+
 // Issue #97: el ticket entero (~6 KB con el logo) en un solo transferOut
 // imprimio medio logo y fallo; la TM-T20 II recibe en un bufer de 4 KB. Se
 // manda en pedazos, uno a la vez. Bajado de 512 a 64 (un paquete USB) porque
@@ -492,3 +505,57 @@ export function imprimirDevolucion(d) {
   ];
   return enviar(concatenar(partes));
 }
+
+/* ---------- Comprobante de apartado (#1009) ---------- */
+
+// Como `parrafo`, pero corta entre palabras: un comprobante para el cliente no parte «2026» en dos renglones.
+const parrafoEnPalabras = (texto) => (sinAcentos(texto).match(new RegExp(`\\S.{0,${COLUMNAS - 1}}(?!\\S)`, 'g')) ?? []).map((l) => linea(l));
+const fechaDia = (iso) => new Date(iso).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'long', year: 'numeric' });
+
+/**
+ * Los renglones del COMPROBANTE DE APARTADO, sin enviarlos (se prueban sin USB). `p` es el pedido tal como lo responde el servidor
+ * (`/api/pedidos`), en centavos: nada se recalcula salvo lo que ya suma /pedidos (total y pagado). Sin telefono ni codigo de barras.
+ * Las reglas son las que ya dice mensajeConfirmar de /pedidos, con la misma redaccion: aqui no se inventa ninguna politica.
+ */
+export function bytesApartado(p, ahora = new Date()) {
+  const total = p.subtotal + p.envio;
+  const pagado = p.liquidado_en || p.estado !== 'apartado' ? total : p.saldo;   // la misma regla que `pagadoDe` de /pedidos
+  const envio = p.entrega === 'envio';
+  return concatenar([
+    ...encabezado('COMPROBANTE DE APARTADO'),
+    new Uint8Array([ESC, 0x61, 1, ESC, 0x21, 0x30]),
+    linea(`P-${p.folio}`),
+    new Uint8Array([ESC, 0x21, 0x00, ESC, 0x61, 0]),
+    linea(`Fecha: ${fechaHora(ahora)}`),
+    linea(`Cliente: ${sinAcentos(p.cliente)}`.slice(0, COLUMNAS)),
+    separador(),
+    ...p.lineas.flatMap((l) => [
+      linea(sinAcentos(l.nombre).slice(0, COLUMNAS)),
+      renglonMonto(`  ${l.cantidad} x ${importe(l.precio)}`, importe(l.precio * l.cantidad)),
+    ]),
+    ...(p.envio > 0 ? [renglonMonto('Envio', importe(p.envio))] : []),
+    separador(),
+    renglonMonto('TOTAL', importe(total)),
+    renglonMonto('Pagado', importe(pagado)),
+    negritas(true),
+    renglonMonto('FALTA', importe(p.faltante)),
+    negritas(false),
+    separador(),
+    ...(envio
+      ? [
+        ...parrafoEnPalabras(p.liquidado_en ? `Liquidado. Sale el viernes ${fechaDia(`${p.viernes_envio}T12:00:00-06:00`)}.` : `Tu paquete vence el ${fechaDia(p.vence_en)}; cada pieza o abono renueva 7 días. Al vencer, lo pagado queda como saldo a favor por 1 mes.`),
+        ...parrafoEnPalabras('Liquida piezas + envío antes del jueves a las 20:00 para salir ese viernes; desde esa hora sale el viernes siguiente. Envío $99, gratis desde $1,000 en piezas.'),
+      ]
+      : [
+        linea(`Recoge en: ${sinAcentos(p.recoge_en_nombre)}`.slice(0, COLUMNAS)),
+        ...parrafoEnPalabras(`A más tardar el ${fechaDia(p.vence_en)}. Si no lo recoges a tiempo, tu anticipo queda como saldo a favor por 1 mes.`),
+        ...parrafoEnPalabras(p.faltante > 0 ? `Al recogerlo pagas lo que falta: ${importe(p.faltante)}.` : 'Ya está pagado completo.'),
+      ]),
+    separador(),
+    centrado(envio ? 'Presenta este folio en caja' : 'Presenta este folio en caja para recoger'),
+    new Uint8Array([0x0a, 0x0a, 0x0a, GS, 0x56, 0x42, 0x00]),
+  ]);
+}
+
+/** Imprime el comprobante de un apartado o de su abono (mismo papel, con lo pagado y lo que falta al momento). */
+export const imprimirApartado = (pedido) => enviar(bytesApartado(pedido));

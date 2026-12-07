@@ -382,3 +382,73 @@ test('#956 el comprobante de cancelar un mixto lleva las dos salidas: efectivo d
   assert.match(pieza, /DEVUELTO EN EFECTIVO +\$100\.00/);
   assert.doesNotMatch(pieza, /CANCELAR EN TERMINAL/);
 });
+
+/* ---------- #1009: comprobante de apartado ---------- */
+
+const pedidoApartado = {
+  folio: 17, cliente: 'Ana López', telefono: '4441234567', entrega: 'tienda', estado: 'apartado', liquidado_en: null, viernes_envio: null,
+  subtotal: 25000, envio: 0, anticipo: 10000, saldo: 10000, faltante: 15000, recoge_en_nombre: 'Soledad', vence_en: '2026-12-13T05:59:59.999Z',
+  lineas: [{ nombre: 'Chamarra de mezclilla', cantidad: 1, precio: 15000 }, { nombre: 'Playera', cantidad: 2, precio: 5000 }],
+};
+
+test('#1009 el comprobante de apartado trae folio grande, cliente, piezas, total, pagado, falta, dónde y hasta cuándo, y nunca el teléfono', async () => {
+  const { bytesApartado } = await import('../public/impresora.js');
+  const bytes: Uint8Array = bytesApartado(pedidoApartado, new Date('2026-12-06T18:00:00Z'));
+  const texto = new TextDecoder().decode(bytes);
+  assert.match(texto, /COMPROBANTE DE APARTADO/);
+  assert.ok(texto.includes('\x1b!0P-17\n'), 'folio en doble tamaño (ESC ! 0x30), igual que el nombre de la tienda');
+  assert.match(texto, /Fecha: 06\/12\/2026/);
+  assert.match(texto, /Cliente: Ana Lopez/);
+  assert.match(texto, /Chamarra de mezclilla\n +1 x \$150\.00 +\$150\.00\n/);
+  assert.match(texto, /Playera\n +2 x \$50\.00 +\$100\.00\n/);
+  assert.match(texto, /TOTAL +\$250\.00\n/);
+  assert.match(texto, /Pagado +\$100\.00\n/);
+  assert.match(texto, /\x1bE\x01FALTA +\$150\.00\n\x1bE\x00/);
+  assert.match(texto, /Recoge en: Soledad/);
+  assert.match(texto, /A mas tardar el 12 de diciembre de 2026\./);
+  assert.match(texto, /Presenta este folio en caja para recoger/);
+  assert.ok(!texto.includes('4441234567'), 'sin teléfono');
+  assert.ok(!bytes.some((b, i) => b === 0x1d && (bytes[i + 1] === 0x6b || bytes[i + 1] === 0x28)), 'sin código de barras ni QR');
+  assert.deepEqual([...bytes.slice(-7)], [0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x42, 0x00], 'termina con corte');
+  // Todo renglón cabe en el papel.
+  assert.ok(texto.split('\n').every((l) => l.replace(/\x1b[^\n]/g, '').length <= COLUMNAS + 8), 'ningún renglón pasa del ancho');
+});
+
+test('#1009 el comprobante de un abono dice lo pagado y lo que falta al momento; liquidado dice «Ya esta pagado completo»; un envío trae su fecha y sus reglas', async () => {
+  const { bytesApartado } = await import('../public/impresora.js');
+  const de = (p: object) => new TextDecoder().decode(bytesApartado({ ...pedidoApartado, ...p }));
+  const abonado = de({ saldo: 20000, faltante: 5000 });
+  assert.match(abonado, /Pagado +\$200\.00\n/);
+  assert.match(abonado, /FALTA +\$50\.00/);
+  assert.match(abonado, /Al recogerlo pagas lo que falta: \$50\.00\./);
+  const pagado = de({ saldo: 25000, faltante: 0 });
+  assert.match(pagado, /Pagado +\$250\.00\n/);
+  assert.match(pagado, /FALTA +\$0\.00/);
+  assert.match(pagado, /Ya esta pagado completo\./);
+  const envio = de({ entrega: 'envio', envio: 9900, saldo: 10000, faltante: 24900 });
+  assert.match(envio, /Envio +\$99\.00\n/);
+  assert.match(envio, /TOTAL +\$349\.00\n/);
+  assert.match(envio, /Tu paquete vence el 12 de diciembre de 2026;/);
+  assert.match(envio, /antes del jueves a las/);
+  assert.doesNotMatch(envio, /Recoge en/);
+  const liquidado = de({ entrega: 'envio', envio: 9900, saldo: 0, faltante: 0, estado: 'vendido', liquidado_en: '2026-12-07T15:00:00Z', viernes_envio: '2026-12-11' });
+  assert.match(liquidado, /Pagado +\$349\.00\n/);
+  assert.match(liquidado, /Liquidado\. Sale el viernes 11 de diciembre de\s2026\./);
+});
+
+test('#1009 imprimirApartado sale por el USB en pedazos y soltarImpresora cierra el puerto para que la caja lo vuelva a tomar', async () => {
+  const { dev, pedazos } = impresoraFalsa();
+  const { reconectarImpresora, imprimirApartado, soltarImpresora, impresoraLista, PEDAZO } = await import('../public/impresora.js');
+  assert.equal(await reconectarImpresora(), true);
+  assert.equal(dev.opened, true);
+  assert.equal(await imprimirApartado(pedidoApartado), true);
+  assert.ok(pedazos.length > 1 && pedazos.every((p) => p.length <= PEDAZO));
+  assert.match(textoDe(pedazos), /COMPROBANTE DE APARTADO[\s\S]*P-17[\s\S]*FALTA +\$150\.00/);
+  await soltarImpresora();
+  assert.equal(dev.opened, false);
+  assert.equal(impresoraLista(), false);
+  // Sin puerto abierto, el siguiente envío vuelve a abrirlo solo (permiso ya dado).
+  assert.equal(await imprimirApartado(pedidoApartado), true);
+  assert.equal(dev.opened, true);
+  await soltarImpresora();
+});
