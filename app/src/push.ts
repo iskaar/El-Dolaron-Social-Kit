@@ -86,8 +86,8 @@ async function enviar(env: Env, jwk: JsonWebKey, s: Suscripcion, titulo: string,
   }
 }
 
-/** Push a cada dispositivo de los dueños activos. Devuelve cuántos lo aceptaron. */
-export async function pushADuenos(env: Env, titulo: string, cuerpo: string): Promise<number> {
+/** Push a cada dispositivo de los dueños activos; al tocarlo abren `ruta` (si hay). Devuelve cuántos lo aceptaron. */
+export async function pushADuenos(env: Env, titulo: string, cuerpo: string, ruta?: string): Promise<number> {
   if (!env.VAPID_JWK) return 0;
   const jwk = JSON.parse(env.VAPID_JWK) as JsonWebKey;
   const { results } = await env.DB.prepare(
@@ -95,15 +95,16 @@ export async function pushADuenos(env: Env, titulo: string, cuerpo: string): Pro
      join usuarios u on u.correo = s.correo where u.activo = 1`,
   ).all<Suscripcion & { roles: string }>();
   const enviados = await Promise.all(results.filter((s) => leerRoles(s.roles).includes('dueno'))
-    .map((s) => enviar(env, jwk, s, titulo, cuerpo)));
+    .map((s) => enviar(env, jwk, s, titulo, cuerpo, ruta)));
   return enviados.filter(Boolean).length;
 }
 
 /**
  * Push a los dispositivos de una tienda (#800): las cuentas de Access de esa tienda que activaron notificaciones y los dueños.
- * La tienda de una cuenta es la de `tiendaDe` (sin tienda = Soledad). Devuelve cuántos lo aceptaron.
+ * La tienda de una cuenta es la de `tiendaDe` (sin tienda = Soledad). Con `gerencia: false` (#1041) solo van las de la tienda, ningún dueño.
+ * `ruta` es lo que abre el toque (sin ella, /avisos). Devuelve cuántos lo aceptaron.
  */
-export async function pushATienda(env: Env, tienda: string, titulo: string, cuerpo: string): Promise<number> {
+export async function pushATienda(env: Env, tienda: string, titulo: string, cuerpo: string, { ruta, gerencia = true }: { ruta?: string; gerencia?: boolean } = {}): Promise<number> {
   if (!env.VAPID_JWK) return 0;
   const jwk = JSON.parse(env.VAPID_JWK) as JsonWebKey;
   const { results } = await env.DB.prepare(
@@ -112,24 +113,9 @@ export async function pushATienda(env: Env, tienda: string, titulo: string, cuer
   ).all<Suscripcion & { roles: string; tienda: string }>();
   const destino = results.filter((s) => {
     const roles = leerRoles(s.roles) as Rol[];
-    return roles.includes('dueno') || tiendaDe({ roles, tienda: s.tienda } as Usuario) === tienda;
+    return roles.includes('dueno') ? gerencia : tiendaDe({ roles, tienda: s.tienda } as Usuario) === tienda;
   });
-  return (await Promise.all(destino.map((s) => enviar(env, jwk, s, titulo, cuerpo)))).filter(Boolean).length;
-}
-
-/**
- * Push a todo dispositivo con notificaciones activas, equipo y gerencia (#1029). Al tocarlo, gerencia abre `rutaGerencia`
- * (solo ella puede ver /mensajes); el resto abre /avisos, como siempre. Devuelve cuántos lo aceptaron.
- */
-export async function pushATodos(env: Env, titulo: string, cuerpo: string, rutaGerencia?: string): Promise<number> {
-  if (!env.VAPID_JWK) return 0;
-  const jwk = JSON.parse(env.VAPID_JWK) as JsonWebKey;
-  const { results } = await env.DB.prepare(
-    `select s.endpoint, s.p256dh, s.auth, u.roles from push_suscripciones s
-     join usuarios u on u.correo = s.correo where u.activo = 1`,
-  ).all<Suscripcion & { roles: string }>();
-  return (await Promise.all(results.map((s) =>
-    enviar(env, jwk, s, titulo, cuerpo, leerRoles(s.roles).includes('dueno') ? rutaGerencia : undefined)))).filter(Boolean).length;
+  return (await Promise.all(destino.map((s) => enviar(env, jwk, s, titulo, cuerpo, ruta)))).filter(Boolean).length;
 }
 
 /** Push a los dispositivos de una persona (por correo); no mira roles. Devuelve cuántos lo aceptaron. */

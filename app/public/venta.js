@@ -315,6 +315,7 @@ export function resumenAvisos(s, t) {
   const rojos = [
     ...(s.servidor ?? []).map((texto) => ({ texto, enlace: '/avisos' })),
     ...(s.recolecciones ?? []).map(({ id, texto }) => ({ texto, entrega: id })),   // #1018: su botón «Confirmar entrega» firma esa recolección
+    ...(s.whatsapp ? [{ texto: s.whatsapp }] : []),   // #1041: sin enlace ni botón; vence solo cuando el bot vuelve a contestar
     ...(s.impresora === 'rojo' ? [{ texto: t.impresora }] : []),
     ...(s.subir === 'rojo' ? [{ texto: t.subir }] : []),
     ...(s.reloj ? [{ texto: t.reloj }] : []),
