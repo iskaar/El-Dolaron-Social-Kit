@@ -179,14 +179,22 @@ const diaSemana = (dia: string) => (new Date(`${dia}T12:00:00Z`).getUTCDay() + 6
  * Cinco metas a pasos iguales entre la linea y la meta tope (sin tope valido, solo la linea); cada una con numero, porcentaje y si ya se logro.
  * `metas` vacio = la tienda no tiene linea o el bono no tiene fecha de inicio.
  */
+/**
+ * Cinco metas a pasos iguales entre la linea y la meta tope (sin tope valido, solo la linea): SOLO porcentajes y si ya se logro.
+ * Fuente unica compartida por /api/retos/mios, /api/caja/meta y /api/reportes/equipo/tarjeta (#1038).
+ */
+export function metasDe(ventas: number, linea: number, tope: number) {
+  const pct = (meta: number) => (meta > 0 ? Math.floor(ventas * 100 / meta) : 0);
+  const valores = linea <= 0 ? [] : tope > linea ? [0, 1, 2, 3, 4].map((k) => linea + Math.floor((tope - linea) * k / 4)) : [linea];
+  return valores.map((meta, i) => ({ n: i + 1, pct: pct(meta), lograda: ventas > meta }));
+}
+
 export async function avanceTienda(env: Env, tienda: string, lunes: string, bono?: Awaited<ReturnType<typeof configBono>>) {
   bono ??= await configBono(env);
   const [{ tiendas }] = await semanasBono(env, [lunes], bono, true);
   const plan = tiendas.find((t) => t.tienda === (esTienda(tienda) ? tienda : TIENDA_CENTRAL))!;
-  const pct = (meta: number) => meta > 0 ? Math.floor(plan.ventas * 100 / meta) : 0;
-  const valores = plan.linea <= 0 ? [] : bono.tope > plan.linea ? [0, 1, 2, 3, 4].map((k) => plan.linea + Math.floor((bono.tope - plan.linea) * k / 4)) : [plan.linea];
-  const metas = valores.map((meta, i) => ({ n: i + 1, pct: pct(meta), lograda: plan.ventas > meta }));
-  return { nombre: plan.nombre, pct: pct(plan.linea), alcanzada: plan.alcanzada, metas };
+  const metas = metasDe(plan.ventas, plan.linea, bono.tope);
+  return { nombre: plan.nombre, pct: metas[0]?.pct ?? 0, alcanzada: plan.alcanzada, metas };
 }
 
 /**

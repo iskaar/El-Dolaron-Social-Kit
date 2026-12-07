@@ -241,6 +241,38 @@
   .bono-parte { display: inline-block; margin: 0 12px 2px 0; white-space: nowrap; }
   #bono-semanas td, #bono-semanas th { white-space: nowrap; }   /* una semana, una fila: el reparto ocupa el resto */
   #bono-semanas td:nth-child(6) { white-space: normal; min-width: 240px; }
+  /* Tarjeta compartible de competencia entre sucursales y revendedoras (#1038) */
+  .equipo-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin: 14px 0 -10px; }
+  .equipo-cab h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
+  .btn-liga { display: inline-flex; align-items: center; gap: 7px; border: 2px solid var(--marca); background: var(--marca-claro); color: var(--marca);
+    border-radius: 8px; padding: 7px 14px; font-size: 13.5px; font-weight: 800; cursor: pointer; box-shadow: 2px 2px 0 var(--marca); }
+  .btn-liga:hover { filter: brightness(0.97); }
+  dialog#dlg-liga { border: 2px solid var(--marca); border-radius: 14px; padding: 0; width: min(94vw, 560px); max-height: 92vh;
+    background: var(--superficie); color: var(--tinta); box-shadow: 0 20px 50px rgba(0,0,0,.35); }
+  dialog#dlg-liga::backdrop { background: rgba(11, 20, 38, .62); backdrop-filter: blur(2px); }
+  .liga-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px;
+    background: var(--marca); color: #fff; border-bottom: 4px solid #D72B32; }
+  .liga-cab h3 { margin: 0; font-size: 16px; font-weight: 800; }
+  .liga-cerrar { border: 0; background: rgba(255,255,255,.15); color: #fff; border-radius: 6px; width: 32px; height: 32px;
+    cursor: pointer; font-size: 18px; line-height: 1; }
+  .liga-cerrar:hover { background: rgba(255,255,255,.28); }
+  .liga-cuerpo { padding: 14px 16px 16px; display: grid; gap: 12px; overflow-y: auto; max-height: calc(92vh - 58px); }
+  .liga-controles { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .liga-controles select { flex: 1 1 220px; border: 1px solid var(--borde); background: var(--pagina); color: var(--tinta);
+    border-radius: 6px; padding: 7px 10px; font-size: 13.5px; }
+  .liga-marco { display: flex; justify-content: center; background: var(--pagina); border: 1px solid var(--borde); border-radius: 10px; padding: 10px; }
+  #liga-canvas { width: min(100%, 400px); height: auto; aspect-ratio: 4 / 5; border-radius: 8px; box-shadow: 0 6px 20px rgba(16, 41, 82, .18); display: block; }
+  .liga-acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+  .liga-acciones button { flex: 1 1 140px; min-height: 38px; border-radius: 7px; border: 1px solid var(--borde); background: var(--pagina);
+    color: var(--tinta); font-weight: 700; font-size: 13px; cursor: pointer; padding: 7px 12px; }
+  .liga-acciones button:hover { background: var(--lavado); }
+  .liga-acciones button.primario { background: var(--marca); color: var(--marca-claro); border-color: var(--marca); }
+  .liga-acciones button.primario:hover { filter: brightness(1.1); }
+  .liga-acciones button[hidden] { display: none; }
+  #liga-estado { font-size: 12.5px; color: var(--tinta-2); min-height: 18px; }
+  .liga-texto { border: 1px solid var(--borde); border-radius: 8px; padding: 8px 10px; background: var(--pagina); font-size: 12.5px; }
+  .liga-texto summary { cursor: pointer; font-weight: 700; color: var(--tinta-2); }
+  .liga-texto pre { margin: 8px 0 0; white-space: pre-wrap; font-family: inherit; font-size: 12.5px; color: var(--tinta); }
   .calor-paso { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; white-space: nowrap; }
   .calor-paso .celda { display: inline-block; }
   .globo { position: fixed; z-index: 50; pointer-events: none; background: var(--superficie); color: var(--tinta);
@@ -329,7 +361,7 @@
   @media print {
     @page { margin: 12mm; }
     /* Lo que es para operar y no para leer no se imprime: formularios (bono, fondo, cupon, pago y comision de la terminal), botones y filtros. */
-    header.barra a, .riel, .filtros, .alterna, .ver-mas, .exportar, .fondo-caja, .filtros-tickets, #equipo-config, .cols-todas, .csv-panel, .chip-dia, #aviso-bono { display: none !important; }
+    header.barra a, .riel, .filtros, .alterna, .ver-mas, .exportar, .fondo-caja, .filtros-tickets, #equipo-config, .cols-todas, .csv-panel, .chip-dia, #aviso-bono, .btn-liga, #dlg-liga { display: none !important; }
     .solo-impresion { display: inline !important; }
     .app { display: block; }
     .trabajo { border: 0; padding: 0; }
@@ -728,7 +760,10 @@
   </section>
 
   <section class="vista" id="v-equipo" data-vista="equipo" aria-labelledby="h-equipo" hidden>
-    <h2 id="h-equipo" tabindex="-1">Equipo</h2>
+    <div class="equipo-cab">
+      <h2 id="h-equipo" tabindex="-1">Equipo</h2>
+      <button type="button" class="btn-liga" id="abrir-liga">🏆 Tarjeta para WhatsApp</button>
+    </div>
     <p class="bajada">Cómo le va a cada persona en el tiempo: ventas que atendió, tickets, socios y capturas, con cifras que se pueden comparar.</p>
     <div id="equipo-contenido" style="display:grid;gap:16px;min-width:0"><p class="vacio" role="status">Cargando el equipo…</p></div>
     <div>
@@ -755,6 +790,34 @@
     </article>
     </div>
   </section>
+
+  <dialog id="dlg-liga" aria-labelledby="liga-titulo">
+    <div class="liga-cab">
+      <h3 id="liga-titulo">🏆 Tarjeta de competencia (solo porcentajes)</h3>
+      <button type="button" class="liga-cerrar" id="liga-cerrar" aria-label="Cerrar">×</button>
+    </div>
+    <div class="liga-cuerpo">
+      <div class="liga-controles">
+        <label class="campo" style="flex:1">Semana
+          <select id="liga-semana"><option value="actual">Esta semana (en vivo)</option></select>
+        </label>
+      </div>
+      <div class="liga-marco">
+        <canvas id="liga-canvas" width="1080" height="1350" aria-label="Vista previa de la tarjeta de competencia entre sucursales"></canvas>
+      </div>
+      <div id="liga-estado" role="status" aria-live="polite"></div>
+      <div class="liga-acciones">
+        <button type="button" class="primario" id="liga-compartir" hidden>Compartir en WhatsApp</button>
+        <button type="button" class="primario" id="liga-descargar">Descargar PNG</button>
+        <button type="button" id="liga-copiar-img">Copiar imagen</button>
+        <button type="button" id="liga-copiar-txt">Copiar mensaje</button>
+      </div>
+      <details class="liga-texto">
+        <summary>Ver mensaje sugerido para el grupo</summary>
+        <pre id="liga-mensaje"></pre>
+      </details>
+    </div>
+  </dialog>
 
   <section class="vista" id="v-control" data-vista="control" aria-labelledby="h-control" hidden>
     <h2 id="h-control" tabindex="-1">Control</h2>
@@ -841,6 +904,7 @@ import * as Ventas from '/reportes-ventas.js';
 import * as Clientes from '/reportes-clientes.js';
 import { montarControl } from '/reportes-control.js';
 import { montarEquipo } from '/reportes-equipo.js';
+import { renderizarTarjetaLiga, canvasAPng, mensajeWhatsApp, rangoCorto } from '/tarjeta-liga.js';
 import * as Finanzas from '/reportes-finanzas.js';
 import { claveFondo } from '/fondos.js';
 import { CLAVES_DE_PARTE, PARTES_FOTO, PARTES_SIN_TIENDA } from '/reportes-partes.js';
@@ -1846,6 +1910,91 @@ $('bono-semanas').addEventListener('click', async (ev) => {
   const cuerpo = await r.json().catch(() => ({}));
   avisoBono(r.ok ? `Registrado: ${cuerpo.creados.length} nuevos, ${cuerpo.ya_estaban.length} ya estaban.` : (cuerpo.error ?? 'No se pudo registrar.'), r.ok);
   cargarEquipo();
+});
+
+/* ---------- Tarjeta compartible de competencia entre sucursales y revendedoras (#1038) ---------- */
+let datosLiga = null;
+let turnoLiga = 0;
+function avisoLiga(texto, tono = '') {
+  const el = $('liga-estado');
+  el.textContent = texto;
+  el.style.color = tono === 'ok' ? 'var(--bien)' : tono === 'error' ? 'var(--mal)' : 'var(--tinta-2)';
+}
+async function cargarTarjetaLiga(semana = 'actual') {
+  const turno = ++turnoLiga;
+  avisoLiga('Generando tarjeta con datos reales (solo porcentajes)…');
+  try {
+    const r = await fetch(`/api/reportes/equipo/tarjeta?semana=${encodeURIComponent(semana)}`);
+    const datos = await r.json().catch(() => ({}));
+    if (turno !== turnoLiga) return;
+    if (!r.ok) throw new Error(datos.error || 'No se pudo cargar la tarjeta.');
+    datosLiga = datos;
+    // Poblar selector de semanas una vez o mantener selección vigente
+    const sel = $('liga-semana');
+    sel.innerHTML = (datos.semanas_disponibles ?? []).map((s) =>
+      `<option value="${escapar(s.clave)}">${s.en_vivo ? `Esta semana (en vivo) · ${rangoCorto(s.lunes, s.domingo)}` : `Cierre · ${rangoCorto(s.lunes, s.domingo)}`}</option>`).join('');
+    sel.value = semana === 'actual' || semana === datos.semanas_disponibles?.[0]?.lunes ? 'actual' : semana;
+    await renderizarTarjetaLiga($('liga-canvas'), datos);
+    if (turno !== turnoLiga) return;
+    $('liga-mensaje').textContent = mensajeWhatsApp(datos);
+    avisoLiga('Lista para compartir. No incluye montos en pesos, solo metas y porcentajes.', 'ok');
+    // Mostrar botón nativo de compartir solo si el navegador soporta compartir archivos (celulares)
+    try {
+      const prueba = new File([new Uint8Array([0])], 'tarjeta.png', { type: 'image/png' });
+      $('liga-compartir').hidden = !(navigator.canShare && navigator.canShare({ files: [prueba] }));
+    } catch { $('liga-compartir').hidden = true; }
+  } catch (e) {
+    if (turno === turnoLiga) avisoLiga(e.message || 'No se pudo generar la tarjeta.', 'error');
+  }
+}
+$('abrir-liga').addEventListener('click', () => {
+  $('dlg-liga').showModal();
+  cargarTarjetaLiga($('liga-semana').value || 'actual');
+});
+$('liga-cerrar').addEventListener('click', () => $('dlg-liga').close());
+$('dlg-liga').addEventListener('click', (ev) => { if (ev.target === $('dlg-liga')) $('dlg-liga').close(); });
+$('liga-semana').addEventListener('change', (ev) => cargarTarjetaLiga(ev.target.value));
+$('liga-descargar').addEventListener('click', async () => {
+  if (!datosLiga) return;
+  try {
+    const blob = await canvasAPng($('liga-canvas'));
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `el-dolaron-liga-${datosLiga.lunes}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    avisoLiga('Imagen descargada.', 'ok');
+  } catch { avisoLiga('No se pudo descargar la imagen.', 'error'); }
+});
+$('liga-copiar-img').addEventListener('click', async () => {
+  if (!datosLiga) return;
+  try {
+    const blob = await canvasAPng($('liga-canvas'));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    avisoLiga('Imagen copiada al portapapeles: ya puedes pegarla en WhatsApp.', 'ok');
+  } catch {
+    avisoLiga('Tu navegador no dejó copiar la imagen; usa «Descargar PNG».', 'error');
+  }
+});
+$('liga-copiar-txt').addEventListener('click', async () => {
+  if (!datosLiga) return;
+  try {
+    await navigator.clipboard.writeText(mensajeWhatsApp(datosLiga));
+    avisoLiga('Mensaje copiado al portapapeles.', 'ok');
+  } catch {
+    avisoLiga('No se pudo copiar el mensaje.', 'error');
+  }
+});
+$('liga-compartir').addEventListener('click', async () => {
+  if (!datosLiga) return;
+  try {
+    const blob = await canvasAPng($('liga-canvas'));
+    const archivo = new File([blob], `el-dolaron-liga-${datosLiga.lunes}.png`, { type: 'image/png' });
+    await navigator.share({ title: 'Liga de sucursales — El Dolarón', text: mensajeWhatsApp(datosLiga), files: [archivo] });
+  } catch (e) {
+    if (e?.name !== 'AbortError') avisoLiga('No se pudo abrir compartir; usa «Descargar PNG».', 'error');
+  }
 });
 
 /* ---------- capturas (Issue #802): una peticion al ver la vista, y otra solo si cambia el periodo o la pausa ---------- */
