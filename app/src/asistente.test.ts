@@ -175,3 +175,32 @@ test('otras rutas del asistente responden 404 aun con token', async () => {
     assert.equal((await t.pedir('/api/asistente/apartar', {}, 'POST', cabecera(TOKEN))).status, 404);
   } finally { t.db.close(); }
 });
+
+test('resumen anónimo (#1030): guarda solo la lista cerrada en Analytics Engine y rechaza todo lo demás', async () => {
+  const t = abrir();
+  try {
+    const puntos: { blobs: string[]; doubles: number[]; indexes: string[] }[] = [];
+    t.env.EVENTOS = { writeDataPoint: (p: never) => { puntos.push(p); } } as never;
+    const bueno = { tipo: 'text', resolucion: 'fija:sucursal:salk', primero: true, anuncio: true, escalo: false, herramienta: 'buscar_productos' };
+    const enviar = (cuerpo: unknown, token: string | null = TOKEN) => t.pedir('/api/asistente/resumen', cuerpo, 'POST', cabecera(token));
+
+    assert.equal((await enviar(bueno)).status, 204);
+    assert.deepEqual(puntos, [{ blobs: ['whatsapp_resumen', 'text', 'fija:sucursal:salk', '1', '1', '0', 'buscar_productos'], doubles: [1], indexes: ['whatsapp_resumen'] }]);
+
+    // Sin token, o con cualquier dato fuera de la lista (teléfono, texto, ids, campos extra), no se guarda nada.
+    assert.equal((await enviar(bueno, null)).status, 401);
+    for (const malo of [{ ...bueno, telefono: '5214421234567' }, { ...bueno, tipo: '5214421234567' }, { ...bueno, resolucion: 'fija:quiero una camisa' },
+      { ...bueno, herramienta: 'camisa roja' }, { ...bueno, escalo: 'no' }, { ...bueno, texto: 'hola' }, { tipo: 'text' }, 'hola', [bueno]]) {
+      assert.equal((await enviar(malo)).status, 400, JSON.stringify(malo));
+    }
+    assert.equal(puntos.length, 1);
+
+    // Sin dataset (local, pruebas) responde igual y no falla; si escribir lanza, tampoco rompe.
+    t.env.EVENTOS = undefined;
+    assert.equal((await enviar(bueno)).status, 204);
+    t.env.EVENTOS = { writeDataPoint: () => { throw new Error('sin cuota'); } } as never;
+    assert.equal((await enviar(bueno)).status, 204);
+    // Solo por POST: no se puede leer nada de vuelta.
+    assert.equal((await t.pedir('/api/asistente/resumen', undefined, 'GET', cabecera(TOKEN))).status, 404);
+  } finally { t.db.close(); }
+});

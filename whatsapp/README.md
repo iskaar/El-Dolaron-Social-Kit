@@ -34,6 +34,30 @@ Las tres sucursales (dirección, horario, mapa, grupo) viven en `sucursales.mjs`
 
 Límite de cuerpo: 1 MiB, comprobado también durante lectura de streams. Solo sirve el host indicado y `/webhook` con GET/POST. No desactivar Cloudflare Access en los hosts de empleados.
 
+## Resumen anónimo (#1030)
+
+Las conversaciones se borran a los 7 días; para saber qué pregunta la gente sin guardar a nadie, cada mensaje atendido deja un conteo anónimo. El Worker lo manda por el mismo `TIENDA` y `ASISTENTE_TOKEN` a `POST /api/asistente/resumen` y la app lo escribe en el dataset de Analytics Engine que ya existe (`el_dolaron_eventos`, binding `EVENTOS` de la app; el sandbox usa `el_dolaron_eventos_sandbox`). Este Worker no gana bindings, secretos ni servicios.
+
+Cada punto: `blob1` = `whatsapp_resumen`; `blob2` tipo (`text`, `image`, `audio`, `video`, `document`, `location`, `contacts`); `blob3` cómo se resolvió (`fija:<clave>` con `promo`, `apartado`, `envio`, `sucursal:<soledad|romero|salk>`, `grupos`, `ubicacion` (también cuando nombran dos tiendas), `horario`, `telefono`, `saludo`; o `modelo`, `respaldo`, `sin_cuota`, `fin_conversacion`, `imagen`, `solo_texto`); `blob4` primer mensaje del historial (`1`/`0`); `blob5` llegó de un anuncio, es decir, traía `referral` (`1`/`0`); `blob6` se escaló (`1`/`0`); `blob7` herramienta (`buscar_productos`, `horario_y_ubicacion`, `ambas` o vacío); `double1` = 1; la hora la pone Analytics Engine. **Nunca** teléfono, nombre, texto, ni id de mensaje o de conversación, ni hash de ninguno: la app rechaza (400) cualquier campo o valor fuera de las listas de `app/public/resumen-whatsapp.js`. «Primer mensaje» y «anuncio» se cuentan por mensaje, no por persona. Si el registro falla, el cliente recibe su respuesta igual. Una respuesta fija se reconoce por su texto (`resumen.mjs`, `claveDeFija`); `resumen.test.mjs` falla si un texto del FAQ cambia y deja de reconocerse.
+
+Consulta (SQL API de Analytics Engine, como en `docs/UX-COMPRA.md` §6; token con permiso Account Analytics: Read, que crea Isaac; la hora de `timestamp` es UTC):
+
+```sql
+-- Mensajes por día, cómo se resolvieron, origen (anuncio) y escalación, últimos 30 días
+SELECT toDate(timestamp) AS dia, blob3 AS resolucion, blob5 AS anuncio, blob6 AS escalo, count() AS mensajes
+FROM el_dolaron_eventos
+WHERE blob1 = 'whatsapp_resumen' AND timestamp > NOW() - INTERVAL '30' DAY
+GROUP BY dia, resolucion, anuncio, escalo
+ORDER BY dia DESC, mensajes DESC
+
+-- Qué mandan (tipo) y cuántos de cada origen son el primer mensaje
+SELECT blob2 AS tipo, blob5 AS anuncio, blob4 AS primero, count() AS mensajes
+FROM el_dolaron_eventos
+WHERE blob1 = 'whatsapp_resumen' AND timestamp > NOW() - INTERVAL '7' DAY
+GROUP BY tipo, anuncio, primero
+ORDER BY mensajes DESC
+```
+
 ## Validar y desplegar
 
 Desde la raíz, con Node 24 y el Wrangler existente de `app/` (sin nuevas dependencias):

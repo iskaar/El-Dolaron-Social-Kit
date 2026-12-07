@@ -48,9 +48,11 @@ function red(respuestaModelo) {
 }
 const pendientes = [];
 const ctx = { waitUntil: (p) => pendientes.push(p) };
+// El resumen anónimo (#1030) se prueba en resumen.test.mjs: aquí la tienda simulada lo acepta sin contarlo.
+const sinResumen = (t) => t && { ...t, fetch: (p) => (new URL(p.url).pathname === '/api/asistente/resumen' ? Promise.resolve(new Response(null, { status: 204 })) : t.fetch(p)) };
 const entorno = (datos = {}, extra = {}) => ({
   WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p',
-  EVENTS: kv(datos), ...extra,
+  EVENTS: kv(datos), ...extra, ...(extra.TIENDA ? { TIENDA: sinResumen(extra.TIENDA) } : {}),
 });
 const correr = async (env, mensajes) => {
   await worker.fetch(firmado(evento(mensajes)), env, ctx);
