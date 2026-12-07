@@ -1,146 +1,320 @@
 <!doctype html>
-<html lang="es">
+<html lang="es-MX">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#16366B">
   <title>Mis Dolarones · El Dolarón</title>
+  <link rel="preload" href="/fuentes/fraunces-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fuentes/archivo-variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/portal.css">
   <script type="module" src="/portal.js"></script>
 </head>
 <body>
-<header>
-  <a class="marca" href="https://eldolaron.com/" aria-label="El Dolarón, ir a la tienda en línea"><img src="/el-dolaron-logo.png" width="600" height="156" alt="El Dolarón"></a>
-  <button id="salir" class="discreto" type="button" hidden>Cerrar sesión</button>
+<div class="trust-bar">
+  <ul class="trust-list">
+    <li><strong>10 D por cada $100</strong> de compra</li>
+    <li><strong>1 Dolarón = $1 MXN</strong> en tienda</li>
+    <li>Aparta aquí con <strong>$100</strong></li>
+    <li>Envío nacional <strong>los viernes</strong> (gratis desde $1,000)</li>
+  </ul>
+</div>
+<header class="masthead">
+  <div class="wrap header-inner">
+    <a class="marca" href="https://eldolaron.com/" aria-label="El Dolarón, ir a la tienda en línea">
+      <img src="/el-dolaron-logo.png" width="600" height="156" alt="El Dolarón">
+      <span class="marca-sello">Dolarones</span>
+    </a>
+    <nav id="nav-socio" class="header-nav" hidden aria-label="Secciones de tu monedero">
+      <a class="nav-link" href="#monedero">Mi monedero</a>
+      <a class="nav-link" href="#apartados">Apartados</a>
+      <a class="nav-link" href="#catalogo">Catálogo</a>
+      <a class="nav-link" href="#compras-bloque">Compras</a>
+    </nav>
+    <div class="header-actions">
+      <a id="hdr-saldo" class="hdr-saldo" href="#monedero" hidden aria-label="Saldo disponible. Ir a mi monedero">
+        <span class="hdr-saldo-coin" aria-hidden="true">D</span>
+        <span class="hdr-saldo-label">Saldo</span>
+        <strong id="hdr-saldo-valor" class="hdr-saldo-val">0 D</strong>
+      </a>
+      <button id="hdr-carrito" class="hdr-cart" type="button" aria-haspopup="dialog" aria-label="Abrir carrito">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>
+          <path d="M2 3h3l2.4 11.2a2 2 0 0 0 2 1.6h8.8a2 2 0 0 0 2-1.5L22 7H6"/>
+        </svg>
+        <span class="hdr-cart-label">Carrito</span>
+        <span id="hdr-carrito-n" class="hdr-cart-badge">0</span>
+      </button>
+      <button id="salir" class="discreto" type="button" hidden>Cerrar sesión</button>
+    </div>
+  </div>
 </header>
 <main>
-  <p id="estado" role="status" aria-live="polite">Cargando tu monedero…</p>
-  <p id="vale-aviso" class="vale-aviso" hidden>Tienes un vale de papel por pasar a tu cuenta. Entra o regístrate y lo abonamos solo, con la tarifa de socio: el doble.</p>
-  <section id="acceso" hidden aria-labelledby="titulo-acceso">
-    <h1 id="titulo-acceso">Entra con tu celular.</h1>
-    <p>Acumulas 10 Dolarones por cada $100 de compra (1 Dolarón = $1 en tienda), ves tus compras y, pronto, tus apartados.</p>
-    <form id="telefono-form">
-      <label for="telefono">Tu número de celular</label>
-      <div class="telefono"><span>+52</span><input id="telefono" type="tel" inputmode="numeric"
-        autocomplete="tel-national" pattern="[0-9]{10}" maxlength="10" placeholder="10 dígitos" required></div>
-      <label class="opcion" title="En un dispositivo compartido, desmarca esta opción y cierra sesión al terminar."><input id="recordar" type="checkbox" checked>Mantener mi sesión (desmárcalo en un equipo compartido)</label>
-      <button id="enviar" type="submit">Recibir código por SMS</button>
-      <p class="nota">Al continuar aceptas recibir un SMS de verificación y el tratamiento de tu número según el <button id="ver-aviso" class="enlace" type="button">aviso de privacidad</button>.</p>
-    </form>
-    <form id="sms-form" hidden>
-      <label for="sms">Código de 6 dígitos</label>
-      <p id="destino-sms" class="nota"></p>
-      <input id="sms" type="text" inputmode="numeric" autocomplete="one-time-code"
-        pattern="[0-9]{6}" maxlength="6" required>
-      <button id="verificar" type="submit">Entrar a mi cuenta</button>
-      <button id="cambiar-telefono" class="secundario" type="button">Corregir número / reenviar</button>
-    </form>
-  </section>
-  <section id="registro" hidden aria-labelledby="titulo-registro">
-    <h1 id="titulo-registro">Bienvenido a<br>El Dolarón.</h1>
-    <p>Completa tu membresía. El registro es gratuito y voluntario.</p>
-    <form id="registro-form">
-      <label for="nombre">Tu nombre</label><input id="nombre" autocomplete="name" minlength="2" maxlength="80" required>
-      <div id="referido-campo" hidden>
-        <label for="referido">Código de quien te invitó (opcional)</label>
-        <input id="referido" autocomplete="off" autocapitalize="characters" maxlength="20" placeholder="Ej. DOL42K">
-        <p class="nota">Con su código recibes 50 D al unirte.</p>
+  <div class="wrap status-strip">
+    <p id="estado" role="status" aria-live="polite">Cargando tu monedero…</p>
+    <p id="vale-aviso" class="vale-aviso" hidden>Tienes un vale de papel por pasar a tu cuenta. Entra o regístrate y lo abonamos solo, con la tarifa de socio: el doble.</p>
+  </div>
+
+  <section id="acceso" class="acceso-hero" hidden aria-labelledby="titulo-acceso">
+    <div class="wrap acceso-grid">
+      <div class="acceso-copy">
+        <span class="eyebrow"><span class="live-dot" aria-hidden="true"></span> Monedero oficial · Sin costo</span>
+        <h1 id="titulo-acceso" class="display-title">Entra con <em>tu celular.</em></h1>
+        <p class="acceso-lead">Acumulas 10 Dolarones por cada $100 de compra (1 Dolarón = $1 en tienda), ves tus compras y manejas tus apartados desde aquí.</p>
+        <ul class="perks-grid">
+          <li class="perk-tile">
+            <span class="perk-num">10 D</span>
+            <strong>Por cada $100</strong>
+            <span>Vigentes 12 meses en tienda.</span>
+          </li>
+          <li class="perk-tile">
+            <span class="perk-num">1 D = $1</span>
+            <strong>Valor real en caja</strong>
+            <span>Úsalos en tu próxima compra.</span>
+          </li>
+          <li class="perk-tile">
+            <span class="perk-num">$100</span>
+            <strong>Aparta en 1 toque</strong>
+            <span>Recoge en tienda o pide envío.</span>
+          </li>
+        </ul>
       </div>
-      <label class="opcion"><input id="acepta" type="checkbox" required>
-        Tengo 18 años o más y acepto las bases de Dolarones y el aviso de privacidad que aparecen abajo.</label>
-      <button id="registrar" type="submit">Crear mi membresía</button>
-    </form>
+      <div class="auth-card">
+        <div class="auth-card-head">
+          <h2>Accede sin contraseña</h2>
+          <span class="auth-pill">SMS</span>
+        </div>
+        <div class="auth-card-body">
+          <form id="telefono-form">
+            <label for="telefono">Tu número de celular</label>
+            <div class="telefono"><span>+52</span><input id="telefono" type="tel" inputmode="numeric"
+              autocomplete="tel-national" pattern="[0-9]{10}" maxlength="10" placeholder="10 dígitos" required></div>
+            <label class="opcion" title="En un dispositivo compartido, desmarca esta opción y cierra sesión al terminar."><input id="recordar" type="checkbox" checked>Mantener mi sesión (desmárcalo en un equipo compartido)</label>
+            <button id="enviar" class="button-sweep" type="submit">Recibir código por SMS</button>
+            <p class="nota nota-legal">Al continuar aceptas recibir un SMS de verificación y el tratamiento de tu número según el <button id="ver-aviso" class="enlace" type="button">aviso de privacidad</button>.</p>
+          </form>
+          <form id="sms-form" hidden>
+            <label for="sms">Código de 6 dígitos</label>
+            <p id="destino-sms" class="nota"></p>
+            <input id="sms" class="otp-input" type="text" inputmode="numeric" autocomplete="one-time-code"
+              pattern="[0-9]{6}" maxlength="6" placeholder="••••••" required>
+            <button id="verificar" class="button-rojo button-sweep" type="submit">Entrar a mi cuenta</button>
+            <button id="cambiar-telefono" class="secundario" type="button">Corregir número / reenviar</button>
+          </form>
+        </div>
+      </div>
+    </div>
   </section>
+
+  <section id="registro" class="registro-wrap" hidden aria-labelledby="titulo-registro">
+    <div class="wrap">
+      <div class="auth-card registro-card">
+        <div class="auth-card-head">
+          <h1 id="titulo-registro" class="display-title">Bienvenido a <em>El Dolarón.</em></h1>
+          <span class="auth-pill">1 min</span>
+        </div>
+        <div class="auth-card-body">
+          <p class="nota">Completa tu membresía. El registro es gratuito y voluntario.</p>
+          <form id="registro-form">
+            <label for="nombre">Tu nombre</label><input id="nombre" autocomplete="name" minlength="2" maxlength="80" required>
+            <div id="referido-campo" hidden>
+              <label for="referido">Código de quien te invitó (opcional)</label>
+              <input id="referido" autocomplete="off" autocapitalize="characters" maxlength="20" placeholder="Ej. DOL42K">
+              <p class="nota">Con su código recibes 50 D al unirte.</p>
+            </div>
+            <label class="opcion"><input id="acepta" type="checkbox" required>
+              Tengo 18 años o más y acepto las bases de Dolarones y el aviso de privacidad que aparecen abajo.</label>
+            <button id="registrar" class="button-rojo button-sweep" type="submit">Crear mi membresía</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="catalogo" class="catalogo" aria-labelledby="titulo-catalogo">
-    <div class="catalogo-cabeza">
-      <h2 id="titulo-catalogo">Lo nuevo en tienda</h2>
-      <button class="carrito-boton" type="button" aria-haspopup="dialog">Carrito (<span class="carrito-n">0</span>)</button>
-    </div>
-    <p class="nota">Toca una pieza para verla completa y comprarla. Las piezas cambian todos los días.</p>
-    <form class="catalogo-buscar" role="search" hidden>
-      <label for="catalogo-q">Buscar en el catálogo</label>
-      <input id="catalogo-q" type="search" maxlength="80" enterkeyhint="search" placeholder="Nombre, marca, talla o código" autocomplete="off">
-      <button type="submit">Buscar</button>
-      <button class="catalogo-limpiar secundario" type="button" hidden>Limpiar</button>
-    </form>
-    <div class="chips" role="group" aria-label="Filtrar por categoría" hidden></div>
-    <div class="catalogo-filtros" hidden>
-      <div class="catalogo-talla" hidden>
-        <label for="catalogo-talla">Talla</label>
-        <select id="catalogo-talla" class="catalogo-talla-select"><option value="">Todas las tallas</option></select>
+    <div class="wrap">
+      <div class="catalogo-cabeza">
+        <div>
+          <span class="eyebrow"><span class="live-dot" aria-hidden="true"></span> Inventario real · Cambia todos los días</span>
+          <h2 id="titulo-catalogo">Lo nuevo en tienda</h2>
+        </div>
+        <button class="carrito-boton" type="button" aria-haspopup="dialog">Carrito (<span class="carrito-n">0</span>)</button>
       </div>
-      <div class="chips chips-filtros" role="group" aria-label="Filtrar por precio y novedad"></div>
-    </div>
-    <p class="catalogo-estado nota" role="status" aria-live="polite"></p>
-    <ul class="catalogo-grid"></ul>
-    <button class="catalogo-mas secundario" type="button" hidden>Ver más</button>
-    <div class="catalogo-falla" hidden>
-      <p>El catálogo no está disponible por ahora.</p>
-      <button class="catalogo-reintentar secundario" type="button">Reintentar</button>
-      <a class="boton-enlace" href="https://wa.me/524445437754">Preguntar por WhatsApp</a>
+      <p class="nota catalogo-sub">Toca una pieza para verla completa y comprarla. Las piezas cambian todos los días.</p>
+      <form class="catalogo-buscar" role="search" hidden>
+        <label for="catalogo-q">Buscar en el catálogo</label>
+        <input id="catalogo-q" type="search" maxlength="80" enterkeyhint="search" placeholder="Nombre, marca, talla o código" autocomplete="off">
+        <button type="submit">Buscar</button>
+        <button class="catalogo-limpiar secundario" type="button" hidden>Limpiar</button>
+      </form>
+      <div class="chips" role="group" aria-label="Filtrar por categoría" hidden></div>
+      <div class="catalogo-filtros" hidden>
+        <div class="catalogo-talla" hidden>
+          <label for="catalogo-talla">Talla</label>
+          <select id="catalogo-talla" class="catalogo-talla-select"><option value="">Todas las tallas</option></select>
+        </div>
+        <div class="chips chips-filtros" role="group" aria-label="Filtrar por precio y novedad"></div>
+      </div>
+      <p class="catalogo-estado nota" role="status" aria-live="polite"></p>
+      <ul class="catalogo-grid"></ul>
+      <button class="catalogo-mas secundario" type="button" hidden>Ver más</button>
+      <div class="catalogo-falla" hidden>
+        <p>El catálogo no está disponible por ahora.</p>
+        <button class="catalogo-reintentar secundario" type="button">Reintentar</button>
+        <a class="boton-enlace" href="https://wa.me/524445437754">Preguntar por WhatsApp</a>
+      </div>
     </div>
   </section>
-  <section id="monedero" hidden aria-labelledby="titulo-monedero">
-    <div class="bienvenida"><h1 id="titulo-monedero">Mis Dolarones</h1><p id="titular"></p></div>
-    <section class="membresia" aria-label="Tu membresía">
-      <div class="tarjeta-cabecera"><span>El Dolarón</span><strong id="numero"></strong></div>
-      <div class="saldo"><span>Saldo disponible</span><strong id="saldo"></strong><span>1 Dolarón = $1 MXN en tienda</span></div>
-      <dl><div><dt>Ganados por compras</dt><dd id="saldo-compras"></dd></div>
-        <div><dt>Regalo de apertura</dt><dd id="saldo-regalo"></dd></div>
-        <div><dt>Por liberar</dt><dd id="saldo-pendiente"></dd></div></dl>
-    </section>
-    <section id="promo-meta" class="promo-meta" hidden aria-labelledby="titulo-promo-meta">
-      <h2 id="titulo-promo-meta">Promo de noviembre</h2>
-      <p id="promo-texto"></p>
-      <progress id="promo-barra" max="1" value="0" aria-labelledby="promo-texto"></progress>
-      <p id="promo-bonos" class="nota"></p>
-    </section>
-    <p id="minimo" class="nota" hidden>El regalo de apertura se usa en tickets de $1,000 MXN o más antes de descontar Dolarones. Lo ganado por compras no tiene ese mínimo.</p>
-    <section id="apartados" class="apartados" aria-labelledby="titulo-apartados" hidden>
-      <h2 id="titulo-apartados">Mis apartados</h2>
-      <p class="apartados-aviso nota" role="status" aria-live="polite"></p>
-      <ul class="apartados-lista"></ul>
-      <details class="apartados-previos" hidden><summary class="apartados-resumen-previos">Anteriores</summary><ul class="apartados-previos-lista"></ul></details>
-    </section>
-    <form id="codigo-form">
-      <p class="nota">Al pagar, muestra tu código en caja. Ahí te preguntan si quieres usar tus Dolarones.</p>
-      <button id="mostrar-codigo" type="submit">Mostrar mi código para caja</button>
-    </form>
-    <section id="codigo-panel" hidden aria-label="Código para escanear">
-      <div id="qr" role="img" aria-label="Código QR de tu membresía"></div>
-      <div id="barcode" role="img" aria-label="Código de barras de tu membresía"></div>
-      <p id="codigo-legible"></p><p id="codigo-importe"></p>
-      <p id="codigo-tiempo" role="status"></p>
-      <p class="nota">Un solo uso para gastar. No compartas este código. Si vence, genera otro.</p>
-    </section>
-    <section id="referidos" class="referidos" hidden aria-labelledby="titulo-referidos">
-      <h2 id="titulo-referidos">Invita a un conocido</h2>
-      <p id="ref-mio" hidden></p>
-      <div id="ref-invita" hidden>
-        <p>Quien se une con tu código recibe 50 D. Cuando haga su primera compra de $150 o más en la tienda, los dos ganan 25 D.</p>
-        <strong id="ref-codigo" class="codigo-referido"></strong>
-        <p id="ref-cuenta" class="nota"></p>
-        <a id="ref-whatsapp" class="boton-enlace" target="_blank" rel="noopener">Enviar por WhatsApp</a>
-        <button id="ref-copiar" class="secundario" type="button">Copiar mi enlace</button>
+
+  <section id="monedero" class="monedero-wrap" hidden aria-labelledby="titulo-monedero">
+    <div class="wrap">
+      <div class="bienvenida">
+        <div>
+          <span class="eyebrow"><span class="live-dot" aria-hidden="true"></span> Membresía activa</span>
+          <h1 id="titulo-monedero" class="display-title">Mis Dolarones</h1>
+          <p id="titular" class="bienvenida-titular"></p>
+        </div>
+        <div class="bienvenida-acciones">
+          <button id="actualizar" class="secundario" type="button">↻ Actualizar saldo y compras</button>
+          <a class="boton-enlace boton-ir-catalogo" href="#catalogo">Ver catálogo ↓</a>
+        </div>
       </div>
-    </section>
-    <button id="actualizar" class="secundario" type="button">Actualizar saldo y compras</button>
-    <details><summary>Vencimientos de mi saldo</summary><ul id="vencimientos"></ul></details>
-    <section class="compras" aria-labelledby="titulo-compras">
-      <h2 id="titulo-compras">Mis compras</h2><div id="recibos"></div>
-      <button id="mas-recibos" class="secundario" type="button" hidden>Ver compras anteriores</button>
-    </section>
+
+      <div class="dashboard-grid">
+        <div class="col-stack">
+          <section class="membresia" aria-label="Tu membresía">
+            <div class="tarjeta-cabecera">
+              <div class="tarjeta-marca">
+                <small>Monedero oficial</small>
+                <span>El Dolarón</span>
+              </div>
+              <strong id="numero" class="socio-num"></strong>
+            </div>
+            <div class="saldo">
+              <span class="saldo-etiqueta">Saldo disponible</span>
+              <strong id="saldo"></strong>
+              <span class="saldo-equiv">1 Dolarón = $1 MXN en tienda</span>
+            </div>
+            <dl class="saldo-desglose">
+              <div><dt>Ganados por compras</dt><dd id="saldo-compras"></dd></div>
+              <div><dt>Regalo de apertura</dt><dd id="saldo-regalo"></dd></div>
+              <div><dt>Por liberar</dt><dd id="saldo-pendiente"></dd></div>
+            </dl>
+            <div class="tarjeta-accion">
+              <form id="codigo-form">
+                <p class="nota">Al pagar, muestra tu código en caja. Ahí te preguntan si quieres usar tus Dolarones.</p>
+                <button id="mostrar-codigo" class="button-sweep" type="submit">Mostrar mi código para caja</button>
+              </form>
+              <p id="minimo" class="minimo-aviso nota" hidden>El regalo de apertura se usa en tickets de $1,000 MXN o más antes de descontar Dolarones. Lo ganado por compras no tiene ese mínimo.</p>
+            </div>
+          </section>
+
+          <section id="promo-meta" class="promo-meta" hidden aria-labelledby="titulo-promo-meta">
+            <div class="card-box-head">
+              <h2 id="titulo-promo-meta">Promo de noviembre</h2>
+              <span class="pill-tag">Bono</span>
+            </div>
+            <p id="promo-texto"></p>
+            <progress id="promo-barra" max="1" value="0" aria-labelledby="promo-texto"></progress>
+            <p id="promo-bonos" class="nota"></p>
+          </section>
+        </div>
+
+        <div class="col-stack">
+          <section id="apartados" class="apartados" aria-labelledby="titulo-apartados" hidden>
+            <div class="card-box-head apartados-head">
+              <h2 id="titulo-apartados">Mis apartados</h2>
+            </div>
+            <p class="apartados-aviso nota" role="status" aria-live="polite"></p>
+            <ul class="apartados-lista"></ul>
+            <details class="apartados-previos" hidden><summary class="apartados-resumen-previos">Anteriores</summary><ul class="apartados-previos-lista"></ul></details>
+          </section>
+
+          <section id="referidos" class="referidos" hidden aria-labelledby="titulo-referidos">
+            <h2 id="titulo-referidos">Invita a un conocido</h2>
+            <p id="ref-mio" hidden></p>
+            <div id="ref-invita" class="ref-invita" hidden>
+              <p>Quien se une con tu código recibe 50 D. Cuando haga su primera compra de $150 o más en la tienda, los dos ganan 25 D.</p>
+              <strong id="ref-codigo" class="codigo-referido"></strong>
+              <p id="ref-cuenta" class="ref-cuenta nota"></p>
+              <div class="ref-acciones">
+                <a id="ref-whatsapp" class="boton-enlace boton-wa" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+                <button id="ref-copiar" class="secundario" type="button">Copiar mi enlace</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <div id="compras-bloque" class="activity-grid">
+        <section class="compras card-box" aria-labelledby="titulo-compras">
+          <div class="card-box-head">
+            <h2 id="titulo-compras">Mis compras</h2>
+            <span class="nota">Toca una para ver recibo</span>
+          </div>
+          <div id="recibos"></div>
+          <button id="mas-recibos" class="secundario" type="button" hidden>Ver compras anteriores</button>
+        </section>
+
+        <section class="vencimientos-card card-box" aria-label="Vencimientos de mi saldo">
+          <details open>
+            <summary>Vencimientos de mi saldo</summary>
+            <ul id="vencimientos"></ul>
+          </details>
+        </section>
+      </div>
+    </div>
   </section>
-  <section id="legal" hidden>
-    <details><summary>Bases del programa Dolarones</summary><p id="texto-bases" class="texto-legal"></p></details>
-    <details id="aviso"><summary>Aviso de privacidad</summary><p id="texto-aviso" class="texto-legal"></p></details>
+
+  <section id="legal" class="legal-section" hidden>
+    <div class="wrap">
+      <details><summary>Bases del programa Dolarones</summary><p id="texto-bases" class="texto-legal"></p></details>
+      <details id="aviso"><summary>Aviso de privacidad</summary><p id="texto-aviso" class="texto-legal"></p></details>
+    </div>
   </section>
 </main>
+
+<nav id="mobile-dock" class="mobile-dock" hidden aria-label="Navegación rápida móvil">
+  <a class="dock-btn" href="#monedero">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+    <span>Saldo</span>
+  </a>
+  <button id="dock-codigo" class="dock-btn destacado" type="button">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg>
+    <span>Código</span>
+  </button>
+  <a class="dock-btn" href="#apartados">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 2h12l2 6v14H4V8l2-6z"/><path d="M4 8h16"/></svg>
+    <span>Apartados</span>
+  </a>
+  <a class="dock-btn" href="#catalogo">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <span>Catálogo</span>
+  </a>
+</nav>
+
+<dialog id="codigo-dialogo" aria-labelledby="titulo-codigo-dlg">
+  <div class="dlg-head">
+    <h2 id="titulo-codigo-dlg">Tu pase para caja</h2>
+    <button id="codigo-cerrar" class="secundario" type="button">Cerrar</button>
+  </div>
+  <section id="codigo-panel" hidden aria-label="Código para escanear">
+    <div id="qr" role="img" aria-label="Código QR de tu membresía"></div>
+    <div id="barcode" role="img" aria-label="Código de barras de tu membresía"></div>
+    <p id="codigo-legible"></p>
+    <p id="codigo-importe"></p>
+    <div class="codigo-barra-pista" aria-hidden="true"><div id="codigo-barra-fill" class="codigo-barra-fill"></div></div>
+    <p id="codigo-tiempo" role="status"></p>
+    <p class="nota">Un solo uso para gastar. No compartas este código. Si vence, genera otro.</p>
+  </section>
+</dialog>
+
 <dialog id="recibo-dialogo" aria-labelledby="titulo-recibo">
   <h2 id="titulo-recibo">Recibo de compra</h2><div id="detalle-recibo"></div>
   <p class="nota">Comprobante de compra. No es factura fiscal.</p>
   <form method="dialog"><button>Cerrar recibo</button></form>
 </dialog>
+
 <dialog id="pago-dialogo" aria-labelledby="pago-titulo">
   <h2 id="pago-titulo" class="pago-titulo" tabindex="-1">Ya pagué</h2>
   <p class="pago-resumen"></p>
@@ -167,8 +341,9 @@
     <button class="pago-enviar" type="submit">Mandar mi pago</button>
     <button class="pago-cerrar secundario" type="button">Volver</button>
   </form>
-  <a class="pago-whatsapp boton-enlace" href="https://wa.me/524445437754" target="_blank" rel="noopener">Prefiero mandarlo por WhatsApp</a>
+  <a class="pago-whatsapp boton-enlace boton-wa" href="https://wa.me/524445437754" target="_blank" rel="noopener">Prefiero mandarlo por WhatsApp</a>
 </dialog>
+
 <dialog id="apartado-cancelar" aria-labelledby="cancelar-titulo">
   <h2 id="cancelar-titulo">Cancelar apartado</h2>
   <p class="cancelar-pregunta"></p>
@@ -176,6 +351,7 @@
   <button class="cancelar-si" type="button">Sí, cancelar</button>
   <button class="cancelar-no secundario" type="button">No, regresar</button>
 </dialog>
+
 <dialog id="ficha-dialogo" aria-labelledby="ficha-titulo">
   <div class="ficha-caja">
     <div class="ficha-cabeza">
@@ -210,8 +386,13 @@
     </div>
   </div>
 </dialog>
+
 <dialog id="carrito-dialogo" aria-labelledby="carrito-titulo">
   <h2 id="carrito-titulo" class="carrito-titulo" tabindex="-1">Tu carrito</h2>
+  <div class="carrito-envio" hidden>
+    <p class="carrito-envio-texto"></p>
+    <div class="carrito-envio-pista"><div class="carrito-envio-barra"></div></div>
+  </div>
   <p class="carrito-aviso nota" role="status" aria-live="polite"></p>
   <p class="carrito-vacio" hidden>Tu carrito está vacío. Abre una pieza y toca «Agregar al carrito».</p>
   <ul class="carrito-lista"></ul>
@@ -222,6 +403,7 @@
   </div>
   <button class="carrito-cerrar secundario" type="button">Seguir viendo piezas</button>
 </dialog>
+
 <dialog id="apartar-dialogo" aria-labelledby="apartar-titulo">
   <h2 id="apartar-titulo" class="apartar-titulo" tabindex="-1"></h2>
   <ul class="apartar-piezas"></ul>
@@ -229,7 +411,7 @@
     <p>Regístrate en un minuto para apartar aquí, o escríbenos por WhatsApp.</p>
     <p class="nota">Entra con tu celular. Acumulas Dolarones en cada compra (1 D = $1 en tienda), ves tus compras y tus apartados.</p>
     <button class="apartar-registrar" type="button">Registrarme (1 min)</button>
-    <a class="apartar-whatsapp boton-enlace" href="https://wa.me/524445437754" target="_blank" rel="noopener">Seguir por WhatsApp</a>
+    <a class="apartar-whatsapp boton-enlace boton-wa" href="https://wa.me/524445437754" target="_blank" rel="noopener">Seguir por WhatsApp</a>
   </div>
   <form class="apartar-form" hidden>
     <p class="apartar-total"></p>
@@ -273,7 +455,7 @@
     </div>
     <div class="apartar-sin-datos" hidden>
       <p>Te mandamos los datos para transferir por WhatsApp.</p>
-      <a class="apartar-pedir-datos boton-enlace" href="https://wa.me/524445437754" target="_blank" rel="noopener">Pedir datos de pago</a>
+      <a class="apartar-pedir-datos boton-enlace boton-wa" href="https://wa.me/524445437754" target="_blank" rel="noopener">Pedir datos de pago</a>
     </div>
     <p class="apartar-entrega-info nota"></p>
     <p class="apartar-vence"></p>
@@ -283,6 +465,15 @@
   </div>
   <button class="apartar-cerrar secundario" type="button">Cerrar</button>
 </dialog>
-<footer>El Dolarón · Dolarones para tus próximas compras</footer>
+
+<footer>
+  <div class="wrap footer-inner">
+    <span>El Dolarón · Dolarones para tus próximas compras</span>
+    <nav class="footer-links" aria-label="Enlaces del pie">
+      <a href="https://eldolaron.com/">Ir a eldolaron.com</a>
+      <a href="https://wa.me/524445437754" target="_blank" rel="noopener">WhatsApp</a>
+    </nav>
+  </div>
+</footer>
 </body>
 </html>

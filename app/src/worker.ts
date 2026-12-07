@@ -2780,6 +2780,10 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
     '/': '/portal', '/portal': '/portal', '/portal.html': '/portal', '/v': '/portal',
     '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
     '/el-dolaron-logo.png': '/el-dolaron-logo.png',
+    '/fuentes/anton-400.woff2': '/fuentes/anton-400.woff2',
+    '/fuentes/archivo-variable.woff2': '/fuentes/archivo-variable.woff2',
+    '/fuentes/fraunces-normal.woff2': '/fuentes/fraunces-normal.woff2',
+    '/fuentes/fraunces-italic.woff2': '/fuentes/fraunces-italic.woff2',
     // Manual de la revendedora (#623): práctica con datos de ejemplo, sin API. Importa vender.js (solo funciones puras de texto y fechas).
     '/manual': '/manual', '/manual.js': '/manual.js', '/vender.js': '/vender.js',
   };
@@ -2791,7 +2795,7 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
       return json({ error: 'Página no disponible.' }, 503);
     const respuesta = new Response(pantalla.body, pantalla);
     respuesta.headers.set('content-security-policy', cspFirebase(env));
-    respuesta.headers.set('cache-control', 'no-store');
+    respuesta.headers.set('cache-control', pathname.startsWith('/fuentes/') ? 'public, max-age=31536000, immutable' : 'no-store');
     respuesta.headers.set('referrer-policy', 'no-referrer');
     respuesta.headers.set('x-content-type-options', 'nosniff');
     return respuesta;
