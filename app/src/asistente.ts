@@ -7,6 +7,8 @@ import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { PROMO_DESCUENTO, PROMO_MINIMO } from '../public/venta.js';
 import { VENDIBLE, A_LA_VENTA } from './catalogo.ts';
 import { promoDe, promoRestantes } from './descuentos.ts';
+import { correoADuenos } from './avisos.ts';
+import { pushATodos } from './push.ts';
 
 const encoder = new TextEncoder();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -86,10 +88,36 @@ function centavos(texto: string | null) {
   return Number.isSafeInteger(c) && c >= 0 ? c : null;
 }
 
+/**
+ * Aviso de que el asistente de WhatsApp dejó a una persona esperando (#1029). Solo trae el motivo: ni teléfono ni texto
+ * del cliente. Push a todo dispositivo con avisos (gerencia abre /mensajes); sin ninguno, correo a gerencia.
+ */
+export const AVISOS_WHATSAPP = {
+  escalada: 'El asistente pasó una conversación al equipo y dejó de contestar 30 minutos. Contéstala desde WhatsApp Business o en Mensajes.',
+  imagen: 'Llegó una imagen que el asistente no puede leer. Contéstala desde WhatsApp Business o en Mensajes.',
+} as const;
+const TITULO_AVISO = 'WhatsApp: una persona espera respuesta';
+
+async function avisarWhatsApp(env: Env, motivo: keyof typeof AVISOS_WHATSAPP) {
+  const cuerpo = AVISOS_WHATSAPP[motivo];
+  const push = await pushATodos(env, TITULO_AVISO, cuerpo, '/mensajes');
+  // ponytail: sin dispositivo que lo reciba, el correo de siempre; el enlace absoluto no se conoce desde el binding interno.
+  const correos = push ? 0 : await correoADuenos(env, TITULO_AVISO, `${cuerpo}
+
+Abre /mensajes en la caja.`);
+  return { ok: push + correos > 0, push, correos };
+}
+
 export async function rutaAsistente(request: Request, env: Env, url: URL): Promise<Response> {
   if (!env.ASISTENTE_TOKEN) return json({ error: 'Asistente no configurado.' }, 503);
   if (!await tokenValido(request.headers.get('x-asistente-token'), env.ASISTENTE_TOKEN))
     return json({ error: 'No autorizado.' }, 401);
+  if (request.method === 'POST' && url.pathname === '/api/asistente/aviso') {
+    const motivo = ((await request.json().catch(() => null)) as { motivo?: unknown } | null)?.motivo;
+    if (typeof motivo !== 'string' || !Object.hasOwn(AVISOS_WHATSAPP, motivo)) return json({ error: 'Motivo no válido.' }, 400);
+    const r = await avisarWhatsApp(env, motivo as keyof typeof AVISOS_WHATSAPP);
+    return json(r, r.ok ? 200 : 503);
+  }
   if (request.method !== 'GET') return json({ error: 'Ruta no encontrada.' }, 404);
   if (url.pathname === '/api/asistente/productos') {
     const texto = (nombre: string, max: number) => (url.searchParams.get(nombre) ?? '').trim().slice(0, max);

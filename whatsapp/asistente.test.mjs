@@ -24,6 +24,7 @@ function kv(datos = {}) {
       return tipo === 'json' ? JSON.parse(v) : v;
     },
     put: async (k, v) => { guardados.set(k, typeof v === 'string' ? v : JSON.stringify(v)); },
+    delete: async (k) => { guardados.delete(k); },
     list: async () => ({ list_complete: true, keys: [] }),
   };
 }
@@ -53,7 +54,8 @@ const entorno = (datos = {}, extra = {}) => ({
 });
 const correr = async (env, mensajes) => {
   await worker.fetch(firmado(evento(mensajes)), env, ctx);
-  await Promise.all(pendientes.splice(0));
+  // El aviso (#1029) se encola con waitUntil desde dentro de la respuesta: se espera hasta que no quede nada.
+  while (pendientes.length) await Promise.all(pendientes.splice(0));
 };
 
 test('interpreta SCORE y ESCALAR sin mostrarlos al cliente', () => {
@@ -307,7 +309,7 @@ test('#499: una herramienta que no existe no llega a la tienda', async () => {
   try {
     const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
     await correr(env, [texto('p2', '5214421234567', 'necesito que me ayudes con algo de la tienda por favor')]);
-    assert.equal(tienda.llamadas.length, 0);
+    assert.equal(tienda.llamadas.filter((l) => l.ruta !== '/api/asistente/aviso').length, 0);
     assert.match(r.modelo[1].messages.at(-1).content[0].content, /error/);
   } finally { r.restaurar(); }
 });
@@ -399,5 +401,109 @@ test('#507: contesta desde el número que recibió el mensaje, y nunca desde uno
       await Promise.all(pendientes.splice(0));
     }
     assert.deepEqual(r.llamadas.urls, ['https://graph.facebook.com/v26.0/p444/messages', 'https://graph.facebook.com/v26.0/p442/messages']);
+  } finally { r.restaurar(); }
+});
+
+// Issue #1029: aviso al equipo y a gerencia cuando el asistente escala o llega una imagen que no puede leer.
+/** TIENDA simulada que solo cuenta los avisos (POST /api/asistente/aviso). `respuesta` decide qué contesta. */
+function tiendaAvisos(respuesta = () => new Response('{"ok":true}', { status: 200 })) {
+  const avisos = [];
+  return { avisos, fetch: async (peticion) => {
+    avisos.push({ url: peticion.url, metodo: peticion.method, token: peticion.headers.get('x-asistente-token'), cuerpo: await peticion.text() });
+    return respuesta();
+  } };
+}
+
+test('#1029: al escalar sale un solo aviso con el token y solo el motivo; no se repite durante la pausa ni al reanudar', async () => {
+  const r = red('Eso lo confirmo con el equipo. ESCALAR');
+  const tienda = tiendaAvisos();
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    const de = '5214421234567', pregunta = '¿Aceptan tarjeta para una compra grande?';
+    await correr(env, [texto('a1', de, pregunta)]);
+    assert.equal(tienda.avisos.length, 1);
+    assert.deepEqual(
+      { ...tienda.avisos[0], cuerpo: JSON.parse(tienda.avisos[0].cuerpo) },
+      { url: 'https://tienda.interno/api/asistente/aviso', metodo: 'POST', token: 'token-enlace', cuerpo: { motivo: 'escalada' } });
+    // Ni el teléfono ni el texto del cliente salen en ninguna parte de la petición.
+    assert.doesNotMatch(JSON.stringify(tienda.avisos), /5214421234567|tarjeta|compra grande/);
+    // Pausado: el bot calla y no avisa de nuevo.
+    await correr(env, [texto('a2', de, '¿Hay?')]);
+    assert.equal(tienda.avisos.length, 1);
+    // Pasada la pausa (el vencimiento de KV), si vuelve a escalar dentro de la misma ventana de aviso, tampoco se repite.
+    env.EVENTS.guardados.delete(`pausado:${de}`);
+    await correr(env, [texto('a3', de, '¿Entonces me ayudan con mi pedido de hoy?')]);
+    assert.equal(r.llamadas.meta.length, 2);
+    assert.equal(tienda.avisos.length, 1);
+    // Vencida también la marca, una nueva escalación vuelve a avisar.
+    env.EVENTS.guardados.delete(`pausado:${de}`);
+    env.EVENTS.guardados.delete(`avisado:${de}`);
+    await correr(env, [texto('a4', de, '¿Y mi pedido de hoy lo mandan ya mismo?')]);
+    assert.equal(tienda.avisos.length, 2);
+  } finally { r.restaurar(); }
+});
+
+test('#1029: una respuesta que no escala no avisa; el FAQ fijo tampoco', async () => {
+  const r = red('Abrimos de 11 a 8.\nSCORE: 2');
+  const tienda = tiendaAvisos();
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    await correr(env, [texto('b1', '5214421234567', '¿Qué me recomiendan para un regalo de cumpleaños de mi mamá?'), texto('b2', '5214421234567', 'horario')]);
+    assert.equal(r.llamadas.meta.length, 2);
+    assert.equal(tienda.avisos.length, 0);
+  } finally { r.restaurar(); }
+});
+
+test('#1029: una imagen que no se puede leer avisa una sola vez y el cliente recibe su respuesta', async () => {
+  const r = red('no debe usarse');
+  const tienda = tiendaAvisos();
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    await correr(env, [{ id: 'i1', from: '5214421234567', type: 'image', image: {} }, { id: 'i2', from: '5214421234567', type: 'image', image: {} }]);
+    assert.equal(r.llamadas.meta.length, 2);
+    assert.deepEqual(tienda.avisos.map((a) => JSON.parse(a.cuerpo)), [{ motivo: 'imagen' }]);
+    assert.doesNotMatch(JSON.stringify(tienda.avisos), /5214421234567/);
+  } finally { r.restaurar(); }
+});
+
+test('#1029: si el aviso falla o la app no responde, el cliente recibe su respuesta y se reintenta con el siguiente mensaje', async () => {
+  const r = red('Eso lo confirmo con el equipo. ESCALAR');
+  const errores = [];
+  const original = console.error;
+  console.error = (m) => errores.push(String(m));
+  try {
+    // Falla: 500 de la app. La respuesta sale, la pausa queda y la marca se quita para reintentar.
+    const caida = tiendaAvisos(() => new Response('no', { status: 500 }));
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: caida });
+    await correr(env, [texto('c1', '5214421234567', '¿Aceptan tarjeta para una compra grande?')]);
+    assert.equal(r.llamadas.meta.length, 1);
+    assert.equal(env.EVENTS.guardados.has('pausado:5214421234567'), true);
+    assert.equal(env.EVENTS.guardados.has('avisado:5214421234567'), false);
+    assert.ok(errores.some((e) => e.includes('whatsapp_aviso_fallo') && !e.includes('5214421234567')));
+    // El binding lanza: tampoco rompe nada.
+    const lanza = { fetch: async () => { throw new Error('binding caído'); } };
+    const env2 = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: lanza });
+    await correr(env2, [texto('c2', '5214420000000', '¿Aceptan tarjeta para una compra grande?')]);
+    assert.equal(r.llamadas.meta.length, 2);
+    // Tarda: la respuesta ya salió y la pausa quedó guardada mientras el aviso sigue sin contestar.
+    let soltar;
+    const lenta = { fetch: () => new Promise((resolver) => { soltar = () => resolver(new Response('{}', { status: 200 })); }) };
+    const env3 = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: lenta });
+    await worker.fetch(firmado(evento([texto('c3', '5214429999999', '¿Aceptan tarjeta para una compra grande?')])), env3, ctx);
+    await pendientes[0];
+    assert.equal(r.llamadas.meta.length, 3);
+    assert.equal(env3.EVENTS.guardados.has('pausado:5214429999999'), true);
+    soltar();
+    while (pendientes.length) await Promise.all(pendientes.splice(0));
+  } finally { console.error = original; r.restaurar(); }
+});
+
+test('#1029: sin enlace a la tienda configurado no hay aviso ni error', async () => {
+  const r = red('Eso lo confirmo con el equipo. ESCALAR');
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    await correr(env, [texto('d1', '5214421234567', '¿Aceptan tarjeta para una compra grande?')]);
+    assert.equal(r.llamadas.meta.length, 1);
+    assert.equal(env.EVENTS.guardados.has('avisado:5214421234567'), false);
   } finally { r.restaurar(); }
 });

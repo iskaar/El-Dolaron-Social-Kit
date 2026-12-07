@@ -35,11 +35,11 @@ async function conPush() {
     p256dh: Buffer.from(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer).toString('base64url'),
     auth: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'),
   };
-  const llegadas: { url: string; headers: Headers }[] = [];
+  const llegadas: { url: string; headers: Headers; largo: number }[] = [];
   let respuesta = 201;
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: RequestInit) => {
-    llegadas.push({ url, headers: new Headers(init.headers) });
+    llegadas.push({ url, headers: new Headers(init.headers), largo: (init.body as Uint8Array).length });
     return new Response('', { status: respuesta });
   }) as typeof fetch;
   test.after(() => { globalThis.fetch = original; });
@@ -109,4 +109,42 @@ test('solicitud de acceso (#607): llega por push sin correo; si el dispositivo y
   await t.esperar();
   assert.equal(t.correos.length, 1);
   assert.match(t.correos[0].text, /caja[\s\S]*https:\/\/caja\.prueba\/avisos/);
+});
+
+test('aviso de WhatsApp (#1029): push a equipo y gerencia, gerencia con ruta /mensajes; sin dispositivo, correo; sin datos del cliente', async () => {
+  const t = await conPush();
+  t.env.ASISTENTE_TOKEN = 'token-de-prueba-largo-0123456789';
+  const cab = { 'x-asistente-token': t.env.ASISTENTE_TOKEN };
+  const avisar = (cuerpo: unknown, h: Record<string, string> = cab) => t.pedir('/api/asistente/aviso', cuerpo, 'POST', h);
+  // Una cuenta de gerencia y una de equipo, cada una con un dispositivo.
+  assert.equal((await t.pedir('/api/push/suscripcion', { endpoint: 'https://web.push.apple.com/gerencia', keys: t.keys })).status, 200);
+  t.db.prepare("insert into usuarios(correo, nombre, roles, activo, creado_en, actualizado_en) values ('caja@prueba.mx', 'Caja', 'cajero', 1, '', '')").run();
+  t.db.prepare("insert into push_suscripciones (endpoint, correo, p256dh, auth, creado_en) values ('https://web.push.apple.com/equipo', 'caja@prueba.mx', ?, ?, '')")
+    .run(t.keys.p256dh, t.keys.auth);
+  const antes = t.llegadas.length;
+
+  // Sin token o con motivo desconocido, nada sale.
+  assert.equal((await avisar({ motivo: 'escalada' }, {})).status, 401);
+  assert.equal((await avisar({ motivo: 'otro' })).status, 400);
+  assert.equal((await avisar('basura')).status, 400);
+  assert.equal(t.llegadas.length, antes);
+
+  // Llega a los dos dispositivos; el de gerencia lleva además la ruta (carga 19 bytes mayor: `,"ruta":"/mensajes"`).
+  const r = await avisar({ motivo: 'escalada', telefono: '5214421234567', texto: 'quiero comprar' });
+  assert.deepEqual(r.cuerpo, { ok: true, push: 2, correos: 0 });
+  const nuevas = t.llegadas.slice(antes);
+  const gerencia = nuevas.find((l) => l.url.endsWith('/gerencia'))!, equipo = nuevas.find((l) => l.url.endsWith('/equipo'))!;
+  assert.equal(gerencia.largo - equipo.largo, ',"ruta":"/mensajes"'.length);
+  assert.equal(t.correos.length, 0);
+
+  // Sin dispositivo que acepte el push: correo a gerencia, con el texto fijo y sin teléfono ni texto del cliente.
+  t.responder(410);
+  const sin = await avisar({ motivo: 'imagen', telefono: '5214421234567', texto: 'quiero comprar' });
+  assert.deepEqual(sin.cuerpo, { ok: true, push: 0, correos: 1 });
+  assert.equal(t.correos[0].subject, 'WhatsApp: una persona espera respuesta');
+  assert.match(t.correos[0].text, /imagen/);
+  assert.doesNotMatch(t.correos[0].text, /5214421234567|quiero comprar/);
+  // Sin push ni correo que lleguen, honesto: 503 para que el bot reintente.
+  t.env.CORREO = undefined;
+  assert.equal((await avisar({ motivo: 'escalada' })).status, 503);
 });
