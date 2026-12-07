@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { PROMPT, UBICACION } from './asistente.mjs';
-import { BIENVENIDA, ENLACES, GRUPO_ROPA, SUCURSALES } from './sucursales.mjs';
+import { BIENVENIDA, ENLACES, SUCURSALES } from './sucursales.mjs';
 import { respuestaPara } from './respuestas.mjs';
 
 const leer = (ruta) => readFileSync(new URL(`../site/public/${ruta}`, import.meta.url), 'utf8');
@@ -44,7 +44,6 @@ test('el sitio de inicio (index.html) tiene las mismas tiendas, grupos y datos d
     assert.ok(indexHtml.includes(bot.referencia), `index.html no trae «${bot.referencia}»`);
     assert.ok(indexHtml.includes(bot.direccion), `index.html no trae ${bot.direccion}`);
   }
-  assert.ok(indexHtml.includes(GRUPO_ROPA), 'index.html ya no enlaza el grupo de ropa');
   assert.ok(enlacesJs.includes(`SHARE_URL = "${ENLACES}"`), 'enlaces.js ya no se llama eldolaron.com/enlaces');
   assert.ok(indexHtml.includes('<dd>$100 · te la guardamos 7 días y puedes recoger en cualquiera de las 3 tiendas</dd>'));
   assert.ok(indexHtml.includes('<dd>Los viernes · gratis desde $1,000, si no $99 · pedidos hasta el jueves 8 p. m.</dd>'));

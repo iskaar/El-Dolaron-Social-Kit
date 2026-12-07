@@ -4,7 +4,7 @@ import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
 import { esSimple, respuestaFija, respuestaPara } from './respuestas.mjs';
 
-const GRUPOS = [/eldolaron\.com\/general/, /eldolaron\.com\/ropa/, /chat\.whatsapp\.com\/JL3BmCeiTG605owdTL2IHQ/, /chat\.whatsapp\.com\/JhnVd8oEChs99rUptOUdLJ/];
+const GRUPOS = [/eldolaron\.com\/general/, /chat\.whatsapp\.com\/JL3BmCeiTG605owdTL2IHQ/, /chat\.whatsapp\.com\/JhnVd8oEChs99rUptOUdLJ/];
 const DATOS_CADUCOS = /inauguraci|Mercancía General|11 a\. m\. a 8 p\. m\. para todas|abrimos todos los días/i;
 
 test('preguntas del FAQ reciben la respuesta aprobada, con o sin acentos', () => {
@@ -33,7 +33,7 @@ test('#1025: con una sucursal nombrada llega su ficha (dirección, cómo llegar,
     ['Salk', /Av\. Salk 1010.*Lunes a sábado · 10:00.*Domingos · 10:00 a\. m\. a 3:00 p\. m\..*maps\/dir.*Av\.\+Salk.*chat\.whatsapp\.com\/JhnVd8oEChs99rUptOUdLJ/s, /Romero|Hidalgo/],
     ['¿qué horario tiene la de Coronel Romero?', /Prol\. Coronel Romero 515-A.*9:00 a\. m\. a 7:00 p\. m\..*cerrado.*JL3BmCeiTG605owdTL2IHQ/s, /Salk 1010|Hidalgo/],
     ['la del himno nacional', /Prol\. Coronel Romero 515-A/, /Salk 1010|Hidalgo/],
-    ['donde esta la de soledad', /Jardín Hidalgo 129.*maps\.app\.goo\.gl\/RgWXq1AUvyXsV9ts6.*eldolaron\.com\/general.*eldolaron\.com\/ropa/s, /Romero|Salk/],
+    ['donde esta la de soledad', /Jardín Hidalgo 129.*maps\.app\.goo\.gl\/RgWXq1AUvyXsV9ts6.*eldolaron\.com\/general/s, /Romero|Salk|eldolaron\.com\/ropa/],
     ['me queda cerca la de progreso', /Av\. Salk 1010/, /Romero|Hidalgo/],
   ];
   for (const [pregunta, esperado, ajeno] of casos) {
@@ -181,4 +181,15 @@ test('#1025: quien llega de un anuncio con «Hola» recibe la bienvenida y, al d
     await Promise.all(pendientes.splice(0));
     assert.match(envio.llamadas[2].cuerpo.text.body, /lo confirma el equipo/);
   } finally { envio.restaurar(); }
+});
+
+test('#1028: ninguna respuesta fija ofrece el grupo de ropa; Soledad tiene un solo grupo', () => {
+  const preguntas = ['hola', 'grupos', 'quiero unirme al grupo', 'hay descuento?', 'donde esta la de soledad', 'Salk', 'romero', 'ubicacion', 'horario',
+    'apartar', 'envios', 'telefono', 'cuanto cuesta el sofa', 'grupo de ropa'];
+  for (const pregunta of preguntas) {
+    const r = respuestaPara(pregunta);
+    assert.doesNotMatch(r, /eldolaron\.com\/ropa/, pregunta);
+    assert.doesNotMatch(r, /grupo de ropa|Ropa americana \(Soledad\)/i, pregunta);
+  }
+  assert.equal(respuestaPara('grupos').match(/eldolaron\.com\/general/g).length, 1);
 });
