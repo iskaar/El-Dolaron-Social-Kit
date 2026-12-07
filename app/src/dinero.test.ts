@@ -493,3 +493,154 @@ test('GET /api/dinero: el personal de cada tienda no incluye a quien consulta, p
   assert.equal(personal('salk').includes(DUENO), false, 'quien consulta no se ofrece a sí mismo en Salk');
   assert.equal(personal('salk').includes(SARA), true, 'la cajera de Salk sigue');
 });
+
+/* ---------- La caja firma la entrega (#1018) ---------- */
+
+const PC_SOLEDAD = 'pcsoledad@prueba.mx';
+const PC_SALK = 'pcsalk@prueba.mx';
+const OTRO_DUENO = 'otrogerencia@prueba.mx';
+const LUZ = 'luz@prueba.mx';        // otra cajera de Soledad
+const PIN_LUZ = '264057';
+
+async function montarFirma() {
+  const m = await montar();
+  const { db, pedir, como } = m;
+  db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values
+    ('${PC_SOLEDAD}', 'PC Soledad', 'computadora', 1, 'soledad', '', ''), ('${PC_SALK}', 'PC Salk', 'computadora', 1, 'salk', '', ''),
+    ('${OTRO_DUENO}', 'Otra gerencia', 'dueno', 1, '', '', ''), ('${LUZ}', 'Luz', 'cajero', 1, '', '', '')`).run();
+  como(DUENO);
+  await pedir('/api/cuentas/pin', { correo: LUZ, pin: PIN_LUZ }, 'PUT');
+  /** La computadora de una tienda; con `cajero` entra con su PIN (x-cajero), sin él la cuenta compartida va sola. */
+  const terminal = async (pc: string, cajero?: [string, string]) => {
+    como(pc);
+    const token = cajero ? (await pedir('/api/cajeros/entrar', { correo: cajero[0], pin: cajero[1] })).cuerpo.token as string : '';
+    return (ruta: string, cuerpo?: unknown, metodo = 'POST') => { como(pc); return pedir(ruta, cuerpo, metodo, token ? { 'x-cajero': token } : {}); };
+  };
+  /** Gerencia recoge un corte de `caja` sin firma de quien entrega; devuelve el id de la recolección. */
+  const recogida = async (caja: string, tiendaClave: string, monto = 10000, contado = monto, quien = DUENO) => {
+    como(quien);
+    const id = crypto.randomUUID();
+    const r = await m.recoger({ id, tienda: tiendaClave, cortes: [m.corte(caja, monto)], contado, nota: contado === monto ? '' : 'prueba' });
+    assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+    return id;
+  };
+  const entrego = (id: string) => (db.prepare('select entrego from recolecciones where id = ?').get(id) as { entrego: string }).entrego;
+  return { ...m, terminal, recogida, entrego };
+}
+
+test('#1018 /api/avisos: la caja de la tienda ve la recolección sin firma de hoy y nada más cambia; otra tienda no la ve', async () => {
+  const { terminal, recogida } = await montarFirma();
+  const idSoledad = await recogida('Caja 1', 'soledad', 10000, 9500);
+  await recogida('Salk 1', 'salk', 3000);
+  const soledad = await terminal(PC_SOLEDAD, [ANA, PIN_ANA]);
+  const salk = await terminal(PC_SALK, [SARA, PIN_SARA]);
+  const deSoledad = await soledad('/api/avisos', undefined, 'GET');
+  assert.equal(deSoledad.status, 200);
+  // Lo de siempre sigue en la respuesta, igual que antes de #1018.
+  for (const llave of ['ventas_ml', 'transferencias', 'por_separar', 'por_mandar', 'por_llegar', 'por_regresar']) assert.ok(Array.isArray(deSoledad.cuerpo[llave]), llave);
+  assert.equal(deSoledad.cuerpo.recolecciones.length, 1);
+  const [r] = deSoledad.cuerpo.recolecciones;
+  assert.deepEqual(Object.keys(r).sort(), ['contado', 'cortes', 'creado_en', 'diferencia', 'esperado', 'id', 'nota', 'tienda', 'tienda_nombre']);
+  assert.deepEqual([r.id, r.tienda, r.cortes, r.esperado, r.contado, r.diferencia, r.nota], [idSoledad, 'soledad', 1, 10000, 9500, -500, 'prueba']);
+  const deSalk = (await salk('/api/avisos', undefined, 'GET')).cuerpo.recolecciones;
+  assert.deepEqual(deSalk.map((x: any) => x.tienda), ['salk'], 'cada caja ve solo lo de su tienda');
+});
+
+test('#1018 firmar: el cajero en turno firma con un toque; repetir lo deja igual; la computadora sin PIN no firma', async () => {
+  const { terminal, recogida, entrego } = await montarFirma();
+  const id = await recogida('Caja 1', 'soledad');
+  const sinPin = await terminal(PC_SOLEDAD);
+  const intento = await sinPin(`/api/avisos/recolecciones/${id}/firmar`, {});
+  assert.equal(intento.status, 401);
+  assert.equal(intento.cuerpo.pin, true);
+  assert.equal(entrego(id), '', 'la cuenta compartida no firma');
+  assert.equal((await sinPin('/api/avisos', undefined, 'GET')).status, 401, 'ni siquiera ve los avisos sin PIN');
+
+  const ana = await terminal(PC_SOLEDAD, [ANA, PIN_ANA]);
+  const firma = await ana(`/api/avisos/recolecciones/${id}/firmar`, {});
+  assert.equal(firma.status, 200, JSON.stringify(firma.cuerpo));
+  assert.equal(entrego(id), ANA, 'firma a nombre de quien está en turno');
+  assert.deepEqual((await ana('/api/avisos', undefined, 'GET')).cuerpo.recolecciones, [], 'el renglón desaparece');
+  const otra = await ana(`/api/avisos/recolecciones/${id}/firmar`, {});
+  assert.equal(otra.status, 200, 'la misma persona repite el toque: sin error');
+  assert.equal(otra.cuerpo.ya, true);
+  assert.equal(entrego(id), ANA);
+  // Otra cajera ya no puede cambiar la firma.
+  const luz = await terminal(PC_SOLEDAD, [LUZ, PIN_LUZ]);
+  assert.equal((await luz(`/api/avisos/recolecciones/${id}/firmar`, {})).status, 409);
+  assert.equal(entrego(id), ANA);
+});
+
+test('#1018 firmar: la caja de otra tienda no firma; dos firmas a la vez dejan una sola', async () => {
+  const { terminal, recogida, entrego } = await montarFirma();
+  const id = await recogida('Caja 1', 'soledad');
+  const salk = await terminal(PC_SALK, [SARA, PIN_SARA]);
+  const ajena = await salk(`/api/avisos/recolecciones/${id}/firmar`, {});
+  assert.equal(ajena.status, 409);
+  assert.match(ajena.cuerpo.error, /no está pendiente en esta caja/);
+  assert.equal(entrego(id), '');
+
+  const ana = await terminal(PC_SOLEDAD, [ANA, PIN_ANA]);
+  const luz = await terminal(PC_SOLEDAD, [LUZ, PIN_LUZ]);
+  const [a, b] = await Promise.all([ana(`/api/avisos/recolecciones/${id}/firmar`, {}), luz(`/api/avisos/recolecciones/${id}/firmar`, {})]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409], JSON.stringify([a.cuerpo, b.cuerpo]));
+  assert.equal(entrego(id), a.status === 200 ? ANA : LUZ, 'quien ganó es el único que quedó firmado');
+  assert.match((a.status === 409 ? a : b).cuerpo.error, /Ya la firmó otra persona/);
+});
+
+test('#1018 firmar: quien recibió no firma, otra gerencia sí y ve las de todas las tiendas', async () => {
+  const { pedir, como, terminal, recogida, entrego } = await montarFirma();
+  const id = await recogida('Salk 1', 'salk');
+  como(DUENO);
+  assert.deepEqual((await pedir('/api/avisos', undefined, 'GET')).cuerpo.recolecciones, [], 'a quien recogió no se le ofrece firmar');
+  const propia = await pedir(`/api/avisos/recolecciones/${id}/firmar`, {});
+  assert.equal(propia.status, 409);
+  assert.match(propia.cuerpo.error, /no puede firmar/);
+  assert.equal(entrego(id), '');
+  // Otra gerencia la ve (de cualquier tienda) y la firma con su propia identidad.
+  como(OTRO_DUENO);
+  assert.deepEqual((await pedir('/api/avisos', undefined, 'GET')).cuerpo.recolecciones.map((x: any) => x.id), [id]);
+  assert.equal((await pedir(`/api/avisos/recolecciones/${id}/firmar`, {})).status, 200);
+  assert.equal(entrego(id), OTRO_DUENO);
+  // La caja de la tienda ya no la ve y no la cambia.
+  const sara = await terminal(PC_SALK, [SARA, PIN_SARA]);
+  assert.deepEqual((await sara('/api/avisos', undefined, 'GET')).cuerpo.recolecciones, []);
+  assert.equal((await sara(`/api/avisos/recolecciones/${id}/firmar`, {})).status, 409);
+});
+
+test('#1018 al día siguiente ya no se ve ni se firma: queda sin firma; una con firma de PIN tampoco es aviso', async () => {
+  const { db, terminal, recogida, entrego, recoger, corte, como } = await montarFirma();
+  const ayer = await recogida('Caja 1', 'soledad');
+  db.prepare("update recolecciones set creado_en = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 day') where id = ?").run(ayer);
+  como(DUENO);
+  const firmada = await recoger({ cortes: [corte('Caja 2', 5000)], contado: 5000, entrego: ANA, pin: PIN_ANA });
+  assert.equal(firmada.status, 201, JSON.stringify(firmada.cuerpo));
+  const ana = await terminal(PC_SOLEDAD, [ANA, PIN_ANA]);
+  assert.deepEqual((await ana('/api/avisos', undefined, 'GET')).cuerpo.recolecciones, [], 'ni la de ayer ni la que ya trae firma');
+  const tarde = await ana(`/api/avisos/recolecciones/${ayer}/firmar`, {});
+  assert.equal(tarde.status, 409);
+  assert.match(tarde.cuerpo.error, /mismo día/);
+  assert.equal(entrego(ayer), '');
+});
+
+test('#1018 base sin las tablas de la migración 089: /api/avisos responde igual y recolecciones va vacía', async () => {
+  const { db, terminal } = await montarFirma();
+  db.exec('drop table recolecciones_cortes; drop table recolecciones;');
+  const ana = await terminal(PC_SOLEDAD, [ANA, PIN_ANA]);
+  const r = await ana('/api/avisos', undefined, 'GET');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.cuerpo.recolecciones, []);
+  assert.ok(Array.isArray(r.cuerpo.ventas_ml) && Array.isArray(r.cuerpo.transferencias) && Array.isArray(r.cuerpo.por_separar));
+});
+
+test('#1018 /dinero: «Contado» viene con lo esperado y lo sigue hasta que se escribe a mano; «Firma en la caja» es el valor por omisión; la firma pendiente se nombra', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync('public/dinero.html', 'utf8').replace(/\r\n/g, '\n');
+  assert.match(html, /name="contado"[^>]*value="\$\{\(t\.total \/ 100\)\.toFixed\(2\)\}"/, 'prellenado con lo esperado');
+  assert.match(html, /if \(!form\.dataset\.editado\) form\.elements\.contado\.value = \(esperado \/ 100\)\.toFixed\(2\);/, 'se recalcula mientras nadie lo edite');
+  assert.match(html, /if \(e\.target\.name === 'contado'\) form\.dataset\.editado = '1';/);
+  assert.match(html, /<option value="">Firma en la caja<\/option>/, 'quien entrega: por omisión la caja, sin PIN en el celular');
+  assert.match(html, /sinFirmaHoy\(r\) \? 'Falta la firma de la caja' : 'Sin firma'/);
+  assert.match(html, /const TOPE_VIGILAR = 120_000;/, 'el refresco automático tiene tope');
+  assert.match(html, /document\.hidden/, 'y no consulta con la pestaña oculta');
+});
