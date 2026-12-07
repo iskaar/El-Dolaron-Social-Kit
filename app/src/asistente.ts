@@ -93,8 +93,8 @@ function centavos(texto: string | null) {
 /**
  * Aviso de que el asistente de WhatsApp dejó a una persona esperando (#1029, #1041). Solo trae el motivo y, si la persona eligió
  * una tienda que está abierta, su clave: ni teléfono ni texto del cliente.
- *  - Con tienda: el renglón de «Avisos» en /caja de esa tienda (una marca en el KV de WhatsApp, `esperandoWhatsApp`, que vence con la
- *    pausa del bot) y push a los dispositivos de esa tienda, sin gerencia. Si no llegó a ninguno de los dos, se trata como sin tienda.
+ *  - Con tienda: el renglón de «Avisos» en /caja de esa tienda (una clave por tienda en el KV de WhatsApp con las horas de vencimiento de los avisos, que vencen con la
+ *    pausa del bot; la caja la lee con un `get`, nunca con `list`: su cuota diaria es baja y el sondeo es cada minuto por terminal) y push a los dispositivos de esa tienda, sin gerencia. Si no llegó a ninguno de los dos, se trata como sin tienda.
  *  - Sin tienda: push solo a gerencia (abre /mensajes); sin dispositivo, correo.
  */
 export const AVISOS_WHATSAPP = {
@@ -106,8 +106,13 @@ const AVISOS_TIENDA = {
   imagen: 'Eligió esta tienda y mandó una imagen que el asistente no puede leer. Contéstale desde el WhatsApp de la tienda.',
 } as const;
 const TITULO_AVISO = 'WhatsApp: una persona espera respuesta';
-const PREFIJO_AVISO = 'aviso-caja:';
+const CLAVE_AVISO = 'aviso-caja:';   // + tienda; valor: arreglo JSON de horas (ms) en que vence cada aviso pendiente
 const PAUSA_BOT_SEGUNDOS = 30 * 60;   // la misma pausa del bot (whatsapp/asistente.mjs): vencida, el bot vuelve a contestar
+
+/** Horas de vencimiento aún vigentes de lo guardado en la clave de una tienda (cualquier otra cosa guardada cuenta como nada). */
+const vigentes = (crudo: string | null, ahora: number): number[] => {
+  try { const v = JSON.parse(crudo ?? '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'number' && x > ahora) : []; } catch { return []; }
+};
 
 async function avisarGerencia(env: Env, motivo: keyof typeof AVISOS_WHATSAPP) {
   const cuerpo = AVISOS_WHATSAPP[motivo];
@@ -119,11 +124,15 @@ Abre /mensajes en la caja.`);
   return { ok: push + correos > 0, push, correos, caja: false };
 }
 
-async function avisarTienda(env: Env, motivo: keyof typeof AVISOS_WHATSAPP, tienda: string) {
+async function avisarTienda(env: Env, motivo: keyof typeof AVISOS_WHATSAPP, tienda: string, ahora = Date.now()) {
   let caja = false;
   try {
-    if (env.WHATSAPP_EVENTOS) {
-      await env.WHATSAPP_EVENTOS.put(`${PREFIJO_AVISO}${tienda}:${crypto.randomUUID()}`, motivo, { expirationTtl: PAUSA_BOT_SEGUNDOS });
+    const kv = env.WHATSAPP_EVENTOS;
+    if (kv) {
+      // ponytail: leer-modificar-escribir sin candado; dos avisos simultáneos de la misma tienda pueden contar una persona en vez de dos.
+      // Mejora si importa: un contador por aviso (clave propia) o un Durable Object.
+      const marcas = [...vigentes(await kv.get(`${CLAVE_AVISO}${tienda}`), ahora), ahora + PAUSA_BOT_SEGUNDOS * 1000];
+      await kv.put(`${CLAVE_AVISO}${tienda}`, JSON.stringify(marcas), { expirationTtl: PAUSA_BOT_SEGUNDOS });
       caja = true;
     }
   } catch (error) { console.error(JSON.stringify({ mensaje: 'aviso de WhatsApp a la caja fallido', error: String(error) })); }
@@ -132,11 +141,11 @@ async function avisarTienda(env: Env, motivo: keyof typeof AVISOS_WHATSAPP, tien
 }
 
 /** Cuántas personas esperan respuesta de WhatsApp en estas tiendas (renglón de «Avisos» de /caja). Sin KV o con error, 0: nunca rompe /api/avisos. */
-export async function esperandoWhatsApp(env: Env, tiendas: readonly string[]): Promise<number> {
+export async function esperandoWhatsApp(env: Env, tiendas: readonly string[], ahora = Date.now()): Promise<number> {
   const kv = env.WHATSAPP_EVENTOS;
   if (!kv) return 0;
   try {
-    const conteos = await Promise.all(tiendas.filter(esTienda).map(async (t) => (await kv.list({ prefix: `${PREFIJO_AVISO}${t}:` })).keys.length));
+    const conteos = await Promise.all(tiendas.filter(esTienda).map(async (t) => vigentes(await kv.get(`${CLAVE_AVISO}${t}`), ahora).length));
     return conteos.reduce((a, b) => a + b, 0);
   } catch { return 0; }
 }

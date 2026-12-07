@@ -153,15 +153,13 @@ test('aviso de WhatsApp (#1029, #1041): sin tienda, push solo a gerencia con rut
 
 /* ---------- #1041: el aviso de WhatsApp sale en /caja y por push de la tienda que la persona eligió ---------- */
 
-/** KV de WhatsApp en memoria: solo lo que usa el aviso (put con vencimiento y list por prefijo). */
+/** KV de WhatsApp en memoria: solo lo que usa el aviso (get y put con vencimiento). Sin `list`: el sondeo de la caja no debe listar. */
 function kvEnMemoria() {
   const datos = new Map<string, { valor: string; ttl?: number }>();
   return {
     datos,
+    async get(k: string) { return datos.get(k)?.valor ?? null; },
     async put(k: string, valor: string, o?: { expirationTtl?: number }) { datos.set(k, { valor, ttl: o?.expirationTtl }); },
-    async list({ prefix = '' }: { prefix?: string } = {}) {
-      return { keys: [...datos.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
-    },
   };
 }
 
@@ -204,11 +202,30 @@ test('#1041: con tienda elegida el aviso se ve en /caja de esa tienda y solo ah�
   assert.equal(await t.veEn(t.cajeros.romero), 0);
   assert.equal(await t.veEn(DUENO), 0);
   assert.equal(t.correos.length, 0);
-  // Un segundo aviso de la misma tienda suma; vence con la pausa del bot (30 min) y no guarda nada de la persona.
+  // Un segundo aviso de la misma tienda suma; una sola clave por tienda con las horas de vencimiento (+30 min, la pausa del bot), sin nada de la persona.
   await t.avisar({ motivo: 'imagen', tienda: 'salk' });
   assert.equal(await t.veEn(t.cajeros.salk), 2);
-  assert.deepEqual([...t.kv.datos.entries()].map(([k, v]) => [k.replace(/[0-9a-f-]{36}$/, '<id>'), v.valor, v.ttl]),
-    [['aviso-caja:salk:<id>', 'escalada', 1800], ['aviso-caja:salk:<id>', 'imagen', 1800]]);
+  assert.deepEqual([...t.kv.datos.keys()], ['aviso-caja:salk']);
+  const { valor, ttl } = t.kv.datos.get('aviso-caja:salk')!;
+  assert.equal(ttl, 1800);
+  const marcas = JSON.parse(valor) as number[];
+  assert.equal(marcas.length, 2);
+  assert.ok(marcas.every((m) => m > Date.now() + 29 * 60_000 && m <= Date.now() + 30 * 60_000));
+});
+
+test('#1041: un aviso vencido ya no cuenta aunque la clave siga existiendo, y al avisar de nuevo se descartan las vencidas', async () => {
+  const t = await conTiendas();
+  const ahora = Date.now();
+  t.kv.datos.set('aviso-caja:salk', { valor: JSON.stringify([ahora - 1000, ahora + 60_000]), ttl: 1800 });
+  assert.equal(await t.veEn(t.cajeros.salk), 1);
+  t.kv.datos.set('aviso-caja:salk', { valor: JSON.stringify([ahora - 1000]), ttl: 1800 });
+  assert.equal(await t.veEn(t.cajeros.salk), 0);
+  t.kv.datos.set('aviso-caja:salk', { valor: 'basura' });
+  assert.equal(await t.veEn(t.cajeros.salk), 0, 'lo ilegible cuenta como nada');
+  t.kv.datos.set('aviso-caja:salk', { valor: JSON.stringify([ahora - 1000, ahora - 5]) });
+  await t.avisar({ motivo: 'escalada', tienda: 'salk' });
+  assert.equal(JSON.parse(t.kv.datos.get('aviso-caja:salk')!.valor).length, 1);
+  assert.equal(await t.veEn(t.cajeros.salk), 1);
 });
 
 test('#1041: cada tienda recibe solo lo suyo', async () => {
@@ -271,7 +288,7 @@ test('#1041: con tienda pero sin ningún dispositivo suyo, el renglón de /caja 
 
 test('#1041: un almacén que falla al guardar no rompe el aviso: sale por push; si tampoco hay push, gerencia', async () => {
   const t = await conTiendas();
-  t.env.WHATSAPP_EVENTOS = { async put() { throw new Error('KV caído'); }, async list() { throw new Error('KV caído'); } } as never;
+  t.env.WHATSAPP_EVENTOS = { async put() { throw new Error('KV caído'); }, async get() { throw new Error('KV caído'); } } as never;
   const antes = t.llegadas.length;
   assert.deepEqual((await t.avisar({ motivo: 'escalada', tienda: 'romero' })).cuerpo, { ok: true, push: 1, correos: 0, caja: false });
   assert.deepEqual(t.destinos(antes), ['romero']);
