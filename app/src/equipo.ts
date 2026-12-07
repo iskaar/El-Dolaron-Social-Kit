@@ -72,6 +72,7 @@ export async function configBono(env: Env): Promise<ConfigBono> {
  * una cuenta de ESA tienda (`usuarios.tienda`; '' = la central). `alcanzada` = ventas >= linea (justo en la linea no hay bolsa: el excedente es 0).
  * Las ventas de revendedoras NO cuentan (decision de Isaac, #998): el ticket cuyo pedido es de una cuenta con rol `revendedora` (la misma regla que
  * `comisionDelMes` y los canales del Resumen) queda fuera del total, asi que tampoco mueve la linea, las metas, la bolsa ni el record. El Resumen no cambia.
+ * Las piezas de FEP SI cuentan (decision de Isaac, #1053): son venta de la tienda aunque no sean de El Dolaron; el Resumen y los demas reportes siguen mostrando solo lo propio.
  * `record`: la semana supero a todas las anteriores de la tienda (y la tienda no llego a su linea). Solo se calcula con `d_record` > 0 y lee hasta 52
  * semanas de historia antes de la primera pedida; `retos.ts` (que solo necesita el avance de la semana en curso) pide `sinHistorial`.
  * Lo ya pagado manda: si la empleada tiene su movimiento de nomina o su lote, el importe y los Dolarones salen de lo que se pago, no del recalculo
@@ -88,7 +89,7 @@ export async function semanasBono(env: Env, lunes: string[], config?: ConfigBono
      from netas n join ventas v on v.id = n.venta
        left join pedidos p on p.id = v.pedido_id
        left join usuarios u on u.correo = p.vendedora and (',' || u.roles || ',') like '%,revendedora,%'
-     where n.propietario = 'dolaron' and u.correo is null group by 1, 2`,
+     where u.correo is null group by 1, 2`,
   // ponytail: el record compara contra las 52 semanas anteriores; una mejor semana mas vieja no se ve. Subir el limite si importa.
   ).bind(delDia(conRecord ? sumarDias(primero, -7 * 52) : primero)[0], delDia(ultimo)[0]).all<{ lunes: string; tienda: string; total: number }>();
   const { results: asistencias } = await env.DB.prepare(
