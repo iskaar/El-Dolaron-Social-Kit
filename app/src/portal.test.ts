@@ -446,10 +446,11 @@ test('allowlist pública sirve sólo portal y assets necesarios; no abre caja, a
         { headers:{ 'content-type':ruta === '/portal' || ruta === '/manual' ? 'text/html' : 'text/javascript' } });
     } } as unknown as Fetcher;
     for (const ruta of ['/', '/portal', '/portal.html', '/portal.js', '/catalogo-ficha.js', '/apartar.js', '/apartados.js', '/carrito.js', '/pagos.js', '/comprobante.js', '/portal.css', '/code128.js', '/vendor/qrcode-generator.js', '/el-dolaron-logo.png',
+      '/fuentes/anton-400.woff2', '/fuentes/archivo-variable.woff2', '/fuentes/fraunces-normal.woff2', '/fuentes/fraunces-italic.woff2',
       '/manual', '/manual.js', '/vender.js']) {
       const r = await worker.fetch!(new Request('https://portal.prueba' + ruta) as never, p.env, {} as never);
       assert.equal(r.status, 200, ruta);
-      assert.equal(r.headers.get('cache-control'), 'no-store');
+      assert.equal(r.headers.get('cache-control'), ruta.startsWith('/fuentes/') ? 'public, max-age=31536000, immutable' : 'no-store');
       assert.match(r.headers.get('content-security-policy')!, /frame-ancestors 'none'/);
       const cuerpo = await r.text();
       assert.ok(cuerpo.length);
@@ -458,7 +459,7 @@ test('allowlist pública sirve sólo portal y assets necesarios; no abre caja, a
       '/cajero.js', '/venta.js', '/vender', '/vender.html', '/manual.html', '/manual/', '/api/vender', '/api/ventas', '/api/socios/codigo', '/api/socios/vincular',
       '/api/foto/123', '/api/portal/llegada', '/foo/portal.html'])
       assert.equal((await p.llamar(ruta, '')).status, 404, ruta);
-    assert.equal(leidos.length, 17);
+    assert.equal(leidos.length, 21);
     // El manual (#623) sale solo por GET/HEAD.
     assert.equal((await p.llamar('/manual', '', {}, 'POST')).status, 404);
     assert.equal((await p.llamar('/portal.js', '', {}, 'POST')).status, 404);
@@ -1108,4 +1109,21 @@ test('portal.js crea un solo RecaptchaVerifier por página: un segundo sobre #en
   assert.equal(js.match(/new sdk\.RecaptchaVerifier\(/g)?.length, 1);
   assert.match(js, /verificador \?\?= new sdk\.RecaptchaVerifier\(/);
   assert.doesNotMatch(js, /verificador\??\.clear\(/);
+});
+
+test('revamp del portal (#1016): fuentes de marca, viewport accesible, saldo en cabecera, pase en diálogo y barra de envío gratis', () => {
+  const html = readFileSync('public/portal.html', 'utf8');
+  const css = readFileSync('public/portal.css', 'utf8');
+  const js = readFileSync('public/portal.js', 'utf8');
+  assert.doesNotMatch(html, /maximum-scale=1/);
+  for (const fuente of ['anton-400.woff2', 'archivo-variable.woff2', 'fraunces-normal.woff2', 'fraunces-italic.woff2']) {
+    assert.ok(css.includes(`/fuentes/${fuente}`), fuente);
+  }
+  assert.doesNotMatch(css, /font-family:[^;]*Arial/);
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
+  for (const id of ['hdr-saldo', 'hdr-saldo-valor', 'hdr-carrito', 'hdr-carrito-n', 'codigo-dialogo', 'mobile-dock', 'dock-codigo']) {
+    assert.ok(html.includes(`id="${id}"`), id);
+  }
+  assert.ok(html.includes('class="carrito-envio"') && html.includes('class="carrito-envio-barra"'));
+  assert.ok(js.includes('transferenciaSaldo') && js.includes('prefers-reduced-motion'));
 });

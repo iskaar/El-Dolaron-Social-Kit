@@ -367,21 +367,27 @@ export function iniciarCatalogo(opciones = {}) {
     const boton = el('button', 'pieza');
     boton.type = 'button';
     boton.setAttribute('aria-label', `Ver ${pieza.nombre}, ${precio(pieza.precio)}${pieza.ultima ? ', última pieza' : ''}`);
-    const foto = el('span', 'pieza-foto');
+    const foto = el('span', pieza.recorte ? 'pieza-foto con-recorte' : 'pieza-foto');
     const img = new Image();
     img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
     img.addEventListener('error', () => {
-      if (pieza.recorte && img.src === pieza.recorte) img.src = pieza.foto; else img.remove();
+      if (pieza.recorte && img.src === pieza.recorte) { foto.classList?.remove('con-recorte'); img.src = pieza.foto; }
+      else img.remove();
     });
     img.src = pieza.recorte || pieza.foto;
     foto.append(img);
     if (pieza.ultima) foto.append(el('span', 'pieza-sello', '¡Última pieza!'));
+    if (pieza.precio_lista > pieza.precio) {
+      const pct = Math.round((1 - pieza.precio / pieza.precio_lista) * 100);
+      if (pct >= 5) foto.append(el('span', 'pieza-ahorro', `-${pct}%`));
+    }
     const rubro = rubroDe(pieza);
     const nombre = el('span', 'pieza-nombre', pieza.nombre === 'Ropa' ? 'Ropa americana' : pieza.nombre);
     const detalle = el('span', 'pieza-detalle', [rubro && rubro !== 'Otros' ? rubro : '', pieza.talla ? `Talla ${pieza.talla}` : ''].filter(Boolean).join(' · '));
     const valor = el('strong', 'pieza-precio');
     pintarPrecio(valor, pieza);
-    boton.append(foto, nombre, detalle, valor);
+    const disp = el('span', 'pieza-disp', 'Disponible');
+    boton.append(foto, nombre, detalle, valor, disp);
     boton.addEventListener('click', () => abrirFicha(pieza, boton));
     cargadas.push({ pieza, boton });
     li.append(boton);

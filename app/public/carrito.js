@@ -8,6 +8,7 @@ import { pesos } from './vender.js';
 
 export const TOPE_CARRITO = 10;
 export const CLAVE_CARRITO = 'carrito-dolaron';
+const ENVIO_GRATIS_DESDE = 1000_00;
 const CODIGO = /^ED-\d{1,10}$/;
 
 /** Códigos válidos, en mayúsculas, sin repetir (son piezas únicas) y hasta el tope. */
@@ -56,11 +57,20 @@ const el = (tag, className, text) => {
 export function iniciarCarrito({ alApartar }) {
   const dialogo = document.getElementById('carrito-dialogo');
   const boton = document.querySelector('.carrito-boton');
+  const badgeCabecera = document.getElementById('hdr-carrito-n');
   let lista = [];
   try { lista = codigosValidos(JSON.parse(localStorage.getItem(CLAVE_CARRITO) || '[]')); } catch { /* sin almacenamiento: el carrito vive solo en esta página */ }
-  function guardar() {
+  function guardar(animar = false) {
     try { localStorage.setItem(CLAVE_CARRITO, JSON.stringify(lista)); } catch { /* idem */ }
     if (boton) boton.querySelector('.carrito-n').textContent = String(lista.length);
+    if (badgeCabecera) {
+      badgeCabecera.textContent = String(lista.length);
+      if (animar && badgeCabecera.classList) {
+        badgeCabecera.classList.remove('cart-bump');
+        void badgeCabecera.offsetWidth;
+        badgeCabecera.classList.add('cart-bump');
+      }
+    }
   }
   guardar();
   // Otra pestaña cambió el carrito: esta lo recoge.
@@ -76,7 +86,7 @@ export function iniciarCarrito({ alApartar }) {
     tiene: (codigo) => lista.includes(codigo),
     agregar(pieza) {
       const r = agregarCodigo(lista, pieza.codigo);
-      lista = r.lista; guardar();
+      lista = r.lista; guardar(r.estado === 'agregado');
       return r.estado;
     },
     quitar(codigos) { lista = lista.filter((c) => !codigos.includes(c)); guardar(); },
@@ -89,11 +99,20 @@ export function iniciarCarrito({ alApartar }) {
   const q = (sel) => dialogo.querySelector(sel);
   const titulo = q('.carrito-titulo'), ul = q('.carrito-lista'), vacio = q('.carrito-vacio'), total = q('.carrito-total'), aviso = q('.carrito-aviso');
   const apartar = q('.carrito-apartar'), cuerpoTotal = q('.carrito-resumen');
+  const envioBox = q('.carrito-envio'), envioTexto = q('.carrito-envio-texto'), envioBarra = q('.carrito-envio-barra');
   let revision = null, generacion = 0;
 
   function pintar() {
     const { disponibles, vendidas, fallaron } = revision;
     const suma = disponibles.reduce((s, p) => s + p.precio, 0);
+    if (envioBox && envioTexto && envioBarra) {
+      envioBox.hidden = !disponibles.length;
+      const falta = Math.max(0, ENVIO_GRATIS_DESDE - suma);
+      envioTexto.textContent = falta === 0
+        ? '¡Ya tienes envío nacional gratis!'
+        : `Te faltan ${pesos(falta)} para envío nacional gratis (${pesos(ENVIO_GRATIS_DESDE)}).`;
+      if (envioBarra.style) envioBarra.style.width = `${Math.min(100, (suma / ENVIO_GRATIS_DESDE) * 100)}%`;
+    }
     ul.replaceChildren(...lista.map((codigo) => {
       const pieza = disponibles.find((p) => p.codigo === codigo);
       const vendida = vendidas.includes(codigo), fallo = fallaron.includes(codigo);
@@ -136,6 +155,7 @@ export function iniciarCarrito({ alApartar }) {
     revision = { disponibles: [], vendidas: [], fallaron: [] };
     ul.replaceChildren();
     vacio.hidden = true; cuerpoTotal.hidden = true;
+    if (envioBox) envioBox.hidden = true;
     titulo.textContent = `Tu carrito (${lista.length})`;
     if (!dialogo.open) dialogo.showModal();
     titulo.focus();
