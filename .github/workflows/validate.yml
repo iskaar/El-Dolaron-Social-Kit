@@ -49,4 +49,4 @@ jobs:
       - name: Storefront scripts
         run: node ../tools/check_site_catalogo.cjs && node ../tools/check_site_motion.cjs && node ../tools/check_site_stickers.cjs && node ../tools/check_site_aparador.cjs && node --test ../site/worker.test.mjs
       - name: WhatsApp webhook
-        run: node --test ../whatsapp/worker.test.mjs
+        run: node --test ../whatsapp/*.test.mjs

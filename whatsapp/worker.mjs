@@ -124,7 +124,7 @@ async function responderMensajes(event, env) {
       const desde = cambio.value?.metadata?.phone_number_id ?? numeros[0];
       if (!numeros.includes(desde)) continue;
       for (const mensaje of cambio.value?.messages ?? []) {
-        if ((mensaje.type !== 'text' && mensaje.type !== 'image') || !mensaje.id || !mensaje.from) continue;
+        if (!SE_CONTESTA.has(mensaje.type) || !mensaje.id || !mensaje.from) continue;
         // Meta reintenta los eventos; la marca evita contestar dos veces el mismo mensaje.
         const marca = `respondido:${mensaje.id}`;
         if (await env.EVENTS.get(marca)) continue;
@@ -138,13 +138,22 @@ async function responderMensajes(event, env) {
           await enviarYGuardar(env, desde, de, IMAGEN);
           continue;
         }
+        // Issue #1025: un audio, una ubicación o un video antes se quedaban sin respuesta.
+        if (mensaje.type !== 'text') {
+          await enviarYGuardar(env, desde, de, SOLO_TEXTO);
+          continue;
+        }
         const texto = String(mensaje.text?.body ?? '');
         const historial = await leerHistorial(env.EVENTS, de);
         if (esFinDeConversacion(texto, historial.length > 0)) continue;
+        // Issue #1025: Meta manda `referral` en el primer mensaje de quien llega de un anuncio de Clic a WhatsApp.
+        // Sin datos del anuncio en el log: solo que llegó uno, para poder contarlos.
+        const llegaDeAnuncio = !!mensaje.referral && historial.length === 0;
+        if (llegaDeAnuncio) console.log(JSON.stringify({ event: 'whatsapp_anuncio' }));
 
         let respuesta;
         let tarjetas = [];
-        const fija = esSimple(texto) ? respuestaFija(texto) : null;
+        const fija = esSimple(texto) ? respuestaFija(texto, { llegaDeAnuncio }) : null;
         if (fija) {
           respuesta = { texto: fija, puntaje: 0, escalar: false };
         } else {
@@ -183,6 +192,10 @@ async function responderMensajes(event, env) {
 }
 
 const IMAGEN = 'Recibimos tu imagen. Escríbenos tu pregunta por texto y te ayudamos.';
+const SOLO_TEXTO = 'Por aquí solo puedo leer mensajes de texto. Escríbenos tu pregunta o dinos cuál de nuestras 3 tiendas (Soledad, Coronel Romero o Av. Salk) te queda más cerca y te ayudamos.';
+// Texto e imagen ya se contestaban; el resto de lo que una persona puede mandar recibe SOLO_TEXTO. Reacciones, stickers,
+// mensajes de sistema y tipos sin contenido no se contestan.
+const SE_CONTESTA = new Set(['text', 'image', 'audio', 'video', 'document', 'location', 'contacts']);
 
 // Herramientas que atiende la tienda (Issue #296, #499): nombre → ruta de solo lectura y sus parámetros.
 const RUTAS = {
