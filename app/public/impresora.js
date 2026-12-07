@@ -508,6 +508,8 @@ export function imprimirDevolucion(d) {
 
 /* ---------- Comprobante de apartado (#1009) ---------- */
 
+// Como `parrafo`, pero corta entre palabras: un comprobante para el cliente no parte «2026» en dos renglones.
+const parrafoEnPalabras = (texto) => (sinAcentos(texto).match(new RegExp(`\\S.{0,${COLUMNAS - 1}}(?!\\S)`, 'g')) ?? []).map((l) => linea(l));
 const fechaDia = (iso) => new Date(iso).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'long', year: 'numeric' });
 
 /**
@@ -541,12 +543,13 @@ export function bytesApartado(p, ahora = new Date()) {
     separador(),
     ...(envio
       ? [
-        ...parrafo(p.liquidado_en ? `Liquidado. Sale el viernes ${fechaDia(`${p.viernes_envio}T12:00:00-06:00`)}.` : `Tu paquete vence el ${fechaDia(p.vence_en)}; cada pieza o abono renueva 7 días. Al vencer, lo pagado queda como saldo a favor por 1 mes.`),
-        ...parrafo('Liquida piezas + envío antes del jueves a las 20:00 para salir ese viernes; desde esa hora sale el viernes siguiente. Envío $99, gratis desde $1,000 en piezas.'),
+        ...parrafoEnPalabras(p.liquidado_en ? `Liquidado. Sale el viernes ${fechaDia(`${p.viernes_envio}T12:00:00-06:00`)}.` : `Tu paquete vence el ${fechaDia(p.vence_en)}; cada pieza o abono renueva 7 días. Al vencer, lo pagado queda como saldo a favor por 1 mes.`),
+        ...parrafoEnPalabras('Liquida piezas + envío antes del jueves a las 20:00 para salir ese viernes; desde esa hora sale el viernes siguiente. Envío $99, gratis desde $1,000 en piezas.'),
       ]
       : [
         linea(`Recoge en: ${sinAcentos(p.recoge_en_nombre)}`.slice(0, COLUMNAS)),
-        ...parrafo(`A más tardar el ${fechaDia(p.vence_en)}. Si no lo recoges a tiempo, tu anticipo queda como saldo a favor por 1 mes.`),
+        ...parrafoEnPalabras(`A más tardar el ${fechaDia(p.vence_en)}. Si no lo recoges a tiempo, tu anticipo queda como saldo a favor por 1 mes.`),
+        ...parrafoEnPalabras(p.faltante > 0 ? `Al recogerlo pagas lo que falta: ${importe(p.faltante)}.` : 'Ya está pagado completo.'),
       ]),
     separador(),
     centrado(envio ? 'Presenta este folio en caja' : 'Presenta este folio en caja para recoger'),
