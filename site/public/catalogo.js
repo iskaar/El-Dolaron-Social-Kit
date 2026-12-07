@@ -165,6 +165,15 @@
     sello.textContent = "¡Última pieza!";
     return sello;
   }
+  function crearBadgeAhorro(pieza, grande) {
+    if (!pieza || !(pieza.precio_lista > pieza.precio)) return null;
+    const pct = Math.round(((pieza.precio_lista - pieza.precio) / pieza.precio_lista) * 100);
+    if (pct < 10) return null;
+    const badge = document.createElement("span");
+    badge.className = grande ? "save-badge save-badge-lg" : "save-badge";
+    badge.textContent = `-${pct}%`;
+    return badge;
+  }
   function lineaDisponible() {
     const linea = document.createElement("p");
     linea.className = "piece-disp";
@@ -174,7 +183,7 @@
   function botonQuieroTarjeta(pieza, clase) {
     const boton = document.createElement("button");
     boton.type = "button";
-    boton.className = `button piece-quiero ${clase}`.trim();
+    boton.className = `button button-sweep piece-quiero ${clase}`.trim();
     boton.textContent = "Lo quiero";
     boton.setAttribute("aria-label", `Lo quiero: ${pieza.nombre}${pieza.ultima === true ? ", última pieza" : ""}`);
     return boton;
@@ -212,6 +221,8 @@
         });
         img.src = pieza.recorte || pieza.foto;
         foto.append(img);
+        const ahorroBadge = crearBadgeAhorro(pieza, true);
+        if (ahorroBadge) foto.append(ahorroBadge);
         if (pieza.ultima) foto.append(crearSello());   // lo dice el servidor cuando queda una sola pieza
         const cuerpo = document.createElement("div");
         cuerpo.className = "wanted-body";
@@ -248,6 +259,7 @@
         lista.append(li);
       }
       seccion.hidden = false;
+      if (typeof registrarMiniaturas === "function") registrarMiniaturas(conFoto);
     } catch {}
   }
   const destacados = typeof document !== "undefined" && document.getElementById("buscados");
@@ -458,11 +470,24 @@
   if (botonCompartir) botonCompartir.addEventListener("click", compartir);
 
   // ---- Carrito: lista de códigos en este navegador, botón «Carrito (n)» y hoja con las piezas ----
+  const docAll = (sel) => (typeof document !== "undefined" && typeof document.querySelectorAll === "function" ? [...document.querySelectorAll(sel)] : []);
   let carrito = [];
   try { carrito = codigosValidos(JSON.parse(localStorage.getItem(CLAVE_CARRITO) || "[]")); } catch {}
   function guardarCarrito() {
     try { localStorage.setItem(CLAVE_CARRITO, JSON.stringify(carrito)); } catch {}
     if (carritoN) carritoN.textContent = `Carrito (${carrito.length})`;
+    for (const badge of docAll("[data-cart-count]")) badge.textContent = String(carrito.length);
+  }
+  function pulsarCarrito() {
+    for (const badge of docAll("[data-cart-count]")) {
+      if (!badge.classList) continue;
+      badge.classList.remove("cart-bump");
+      void badge.offsetWidth;
+      badge.classList.add("cart-bump");
+    }
+    if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+      try { navigator.vibrate(10); } catch {}
+    }
   }
   guardarCarrito();
   // Otra pestaña cambió el carrito: esta lo recoge.
@@ -473,7 +498,11 @@
   });
   // Con la pieza ya en el carrito el botón pasa a «Ver carrito» (como Amazon): un segundo toque no la agrega otra vez.
   function pintarBotonCarrito() {
-    if (botonCarrito) botonCarrito.textContent = actual && carrito.includes(actual.codigo) ? `En tu carrito (${carrito.length}) · Ver carrito` : "Agregar al carrito";
+    const enCarrito = Boolean(actual && carrito.includes(actual.codigo));
+    if (botonCarrito) {
+      botonCarrito.textContent = enCarrito ? `En tu carrito (${carrito.length}) · Ver carrito` : "Agregar al carrito";
+      if (botonCarrito.classList) botonCarrito.classList[enCarrito ? "add" : "remove"]("is-added");
+    }
   }
   if (botonCarrito) botonCarrito.addEventListener("click", () => {
     if (!actual) return;
@@ -483,6 +512,7 @@
     guardarCarrito();
     if (r.estado === "agregado") {
       evento("carrito_agregar", actual.codigo);
+      pulsarCarrito();
       if (avisoFicha) avisoFicha.textContent = `Agregado al carrito. Llevas ${carrito.length} ${carrito.length === 1 ? "pieza" : "piezas"}.`;
     } else if (r.estado === "lleno" && avisoFicha) avisoFicha.textContent = "Tu carrito está lleno (10 piezas). Aparta lo que llevas y luego sigue con las demás.";
     pintarBotonCarrito();
@@ -529,6 +559,17 @@
     cartEmpty.hidden = carrito.length > 0;
     cartSummary.hidden = carrito.length === 0;
     cartTotal.textContent = `Total de las piezas: ${precio(suma)}`;
+    // Barra de progreso de envío nacional gratis ($1,000) si existe en la hoja del carrito.
+    const shipText = cartDialog && cartDialog.querySelector ? cartDialog.querySelector(".cart-ship-text") : null;
+    const shipFill = cartDialog && cartDialog.querySelector ? cartDialog.querySelector(".cart-ship-fill") : null;
+    if (shipFill) shipFill.style.width = `${Math.min(100, Math.round((suma / ENVIO_GRATIS_DESDE) * 100))}%`;
+    if (shipText) {
+      shipText.textContent = suma === 0
+        ? `Envío nacional gratis desde ${precio(ENVIO_GRATIS_DESDE)} (si no, ${precio(ENVIO_COSTO)}).`
+        : suma < ENVIO_GRATIS_DESDE
+          ? `Te faltan ${precio(ENVIO_GRATIS_DESDE - suma)} para envío nacional gratis el viernes.`
+          : "¡Tienes envío nacional gratis el viernes!";
+    }
     // «Apartar todo» lleva al portal solo las piezas que siguen disponibles, y no sin haberlas podido revisar.
     const puede = disponibles.length > 0 && fallaron.length === 0;
     cartApartar.hidden = !puede;
@@ -556,6 +597,9 @@
   }
   if (cartDialog && carritoBoton) {
     carritoBoton.addEventListener("click", abrirCarrito);
+    for (const disparador of docAll("[data-open-cart]")) {
+      if (disparador !== carritoBoton) disparador.addEventListener("click", abrirCarrito);
+    }
     cartApartar.addEventListener("click", () => { for (const p of revision.disponibles) evento("carrito_apartar", p.codigo); });   // el enlace al portal lo abre el navegador
     for (const cerrar of cartDialog.querySelectorAll(".cart-close")) cerrar.addEventListener("click", () => cartDialog.close());
     cartDialog.addEventListener("click", (ev) => { if (ev.target === cartDialog) cartDialog.close(); });
@@ -696,6 +740,8 @@
       img.src = pieza.recorte || pieza.foto;
       photo.append(img);
     }
+    const ahorroBadge = crearBadgeAhorro(pieza, false);
+    if (ahorroBadge) photo.append(ahorroBadge);
     if (pieza.ultima === true) photo.append(crearSello());
     const body = el("div", "piece-body");
     // ponytail: la ropa se captura sin nombre propio; hasta tener marca/equipo dice «Ropa americana».
@@ -721,6 +767,14 @@
   function pintar() {
     for (const [clave, chip] of chipsCategoria) chip.setAttribute("aria-pressed", String(clave === elegido.categoria));
     for (const [activo, chip] of chipsExtra) chip.setAttribute("aria-pressed", String(activo()));
+    for (const btn of docAll("[data-cat-jump]")) {
+      const k = btn.getAttribute("data-cat-jump") || "";
+      btn.setAttribute("aria-pressed", String(k === elegido.categoria));
+    }
+    for (const btn of docAll("[data-budget-jump]")) {
+      const idx = Number(btn.getAttribute("data-budget-jump"));
+      btn.setAttribute("aria-pressed", String(idx === elegido.banda));
+    }
     if (tallaSelect) tallaSelect.value = elegido.talla;
   }
   // Menú de tallas con las que hay en la categoría y búsqueda actuales; si la elegida ya no está, se conserva para no esconder el filtro.
@@ -773,6 +827,7 @@
       if (reiniciar && filtros) { filtros.hidden = !Array.isArray(data.tallas); if (!filtros.hidden) pintarTallas(data.tallas); }
       siguiente = data.siguiente || null;
       grid.append(...data.piezas.map(tarjeta));
+      registrarMiniaturas(data.piezas);
       if (deseada) {   // Issue #590: solo coincidencia exacta; si no está, queda el mensaje de búsqueda vacía
         const pieza = data.piezas.find((x) => x.codigo === deseada);
         deseada = "";
@@ -807,6 +862,8 @@
     searchForm.addEventListener("submit", (ev) => {
       if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
       busqueda = String(searchInput.value || "").trim();
+      const hIn = document.getElementById("header-search-input");
+      if (hIn) hIn.value = busqueda;
       if (clearBtn) clearBtn.hidden = !busqueda;
       cargar(true);
     });
@@ -814,10 +871,166 @@
   if (clearBtn && searchInput) {
     clearBtn.addEventListener("click", () => {
       searchInput.value = "";
+      const hIn = document.getElementById("header-search-input");
+      if (hIn) hIn.value = "";
       busqueda = "";
       clearBtn.hidden = true;
       cargar(true);
     });
+  }
+
+  // ---- Pasillos visuales por departamento y atajos de presupuesto (Issue #1008) ----
+  const miniaturasCat = new Map();   // categoria -> nodo .aisle-thumb
+  const conFotoCat = new Set();
+  const ICONOS_CAT = {
+    ropa: "M7 4l5 3 5-3 4 4-3 5-2-1v9H8v-9l-2 1-3-5 4-4Z",
+    accesorios: "M8 8V6a4 4 0 0 1 8 0v2h3v12H5V8h3Zm2 0h4V6a2 2 0 1 0-4 0v2Z",
+    belleza: "M10 3h4v3h2v15H8V6h2V3Zm0 7h4",
+    hogar: "M3 11l9-7 9 7v9h-6v-6H9v6H3v-9Z",
+    jardin: "M12 20v-7m0 0c0-4 3-7 7-7 0 4-3 7-7 7Zm0 0c0-4-3-7-7-7 0 4 3 7 7 7Z",
+    electronica: "M4 13a8 8 0 0 1 16 0v5a2 2 0 0 1-2 2h-2v-6h4m-16 0h4v6H6a2 2 0 0 1-2-2v-5Z",
+    juguetes: "M5 9h14v10H5V9Zm3-4h3v4H8V5Zm5 0h3v4h-3V5Z",
+    mascotas: "M7 15c0-3 2-5 5-5s5 2 5 5c0 2-1.5 4-5 4s-5-2-5-4Zm-2-5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm4-3a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm6 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm4 3a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z",
+    papeleria: "M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 1-2-2V4Zm3 4h7M8 12h7",
+    despensa: "M6 5h12l-1 15H7L6 5Zm3 5h6",
+    deportes: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm-7.5 8h15M12 4.5a11 11 0 0 1 0 15M12 4.5a11 11 0 0 0 0 15",
+    otros: "M4 8l8-4 8 4-8 4-8-4Zm0 4l8 4 8-4M4 16l8 4 8-4",
+  };
+  const NOMBRES_CORTOS = {
+    ropa: "Ropa y calzado", accesorios: "Bolsas", belleza: "Belleza", hogar: "Hogar",
+    jardin: "Jardín", electronica: "Electrónica", juguetes: "Juguetes", mascotas: "Mascotas",
+    papeleria: "Papelería", despensa: "Despensa", deportes: "Deportes", otros: "Otros",
+  };
+  const irACatalogo = () => {
+    if (root && typeof root.scrollIntoView === "function") root.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  function registrarMiniaturas(piezas) {
+    if (!miniaturasCat.size || !Array.isArray(piezas)) return;
+    for (const p of piezas) {
+      if (!p || !p.categoria || conFotoCat.has(p.categoria)) continue;
+      const thumb = miniaturasCat.get(p.categoria);
+      const src = /^https?:\/\//.test(p.recorte || "") ? p.recorte : /^https?:\/\//.test(p.foto || "") ? p.foto : "";
+      if (!thumb || !src) continue;
+      conFotoCat.add(p.categoria);
+      const img = new Image();
+      img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.addEventListener("load", () => {
+        if (p.recorte && src === p.recorte && thumb.classList) thumb.classList.add("con-recorte");
+        thumb.replaceChildren(img);
+      });
+      img.src = src;
+    }
+  }
+  const aislesWrap = document.getElementById("aisles-scroll");
+  if (aislesWrap) {
+    for (const [clave, nombre] of CATEGORIAS) {
+      if (!clave) continue;
+      const btn = el("button", "aisle-card");
+      btn.type = "button";
+      btn.setAttribute("data-cat-jump", clave);
+      btn.setAttribute("aria-pressed", String(clave === elegido.categoria));
+      const thumb = el("span", "aisle-thumb");
+      thumb.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONOS_CAT[clave] || ICONOS_CAT.otros}"/></svg>`;
+      const label = el("span", "aisle-name", NOMBRES_CORTOS[clave] || nombre);
+      btn.append(thumb, label);
+      miniaturasCat.set(clave, thumb);
+      aislesWrap.append(btn);
+    }
+  }
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("dolaron:piezas-cargadas", (ev) => { registrarMiniaturas(ev.detail && ev.detail.piezas); });
+  }
+  for (const btn of docAll("[data-cat-jump]")) {
+    btn.addEventListener("click", () => {
+      const clave = btn.getAttribute("data-cat-jump") || "";
+      aplicar(() => { elegido.categoria = clave; elegido.talla = ""; });
+      irACatalogo();
+    });
+  }
+  for (const btn of docAll("[data-budget-jump]")) {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.getAttribute("data-budget-jump"));
+      if (Number.isInteger(idx) && idx >= 0 && idx < BANDAS.length) {
+        aplicar(() => { elegido.banda = elegido.banda === idx ? -1 : idx; });
+        irACatalogo();
+      }
+    });
+  }
+
+  // ---- Buscador global en cabecera con sugerencias en vivo (Issue #1008) ----
+  const hForm = document.getElementById("header-search-form");
+  const hInput = document.getElementById("header-search-input");
+  const hSuggest = document.getElementById("header-search-suggest");
+  if (hForm && hInput) {
+    let sugTimer = null;
+    let sugCtrl = null;
+    const cerrarSug = () => { if (hSuggest) hSuggest.hidden = true; };
+    const ejecutarBusquedaGlobal = (texto) => {
+      busqueda = String(texto || "").trim();
+      hInput.value = busqueda;
+      if (searchInput) searchInput.value = busqueda;
+      if (clearBtn) clearBtn.hidden = !busqueda;
+      cerrarSug();
+      cargar(true);
+      irACatalogo();
+    };
+    hForm.addEventListener("submit", (ev) => {
+      if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+      ejecutarBusquedaGlobal(hInput.value);
+    });
+    if (hSuggest) {
+      hInput.addEventListener("input", () => {
+        clearTimeout(sugTimer);
+        const val = String(hInput.value || "").trim();
+        if (val.length < 2) { cerrarSug(); return; }
+        sugTimer = setTimeout(async () => {
+          if (sugCtrl) sugCtrl.abort();
+          const mio = (sugCtrl = new AbortController());
+          const low = val.toLowerCase();
+          const cats = CATEGORIAS.filter(([k, n]) => k && n.toLowerCase().includes(low)).slice(0, 2);
+          let piezas = [];
+          try {
+            const r = await fetch(`${base}/api/catalogo?q=${encodeURIComponent(val)}`, { signal: mio.signal, headers: { accept: "application/json" } });
+            if (r.ok) { const d = await r.json(); piezas = (Array.isArray(d && d.piezas) ? d.piezas : []).slice(0, 5); }
+          } catch { if (mio.signal.aborted) return; }
+          if (mio.signal.aborted) return;
+          const nodos = [];
+          for (const [clave, nombre] of cats) {
+            const b = el("button", "suggest-cat");
+            b.type = "button";
+            b.append(el("span", "", `Ir a ${nombre}`), el("span", "", "→"));
+            b.addEventListener("click", () => { cerrarSug(); aplicar(() => { elegido.categoria = clave; elegido.talla = ""; }); irACatalogo(); });
+            nodos.push(b);
+          }
+          for (const p of piezas) {
+            const b = el("button", "suggest-item");
+            b.type = "button";
+            const img = new Image();
+            img.alt = "";
+            img.src = /^https?:\/\//.test(p.recorte || "") ? p.recorte : (p.foto || "");
+            const meta = el("span", "suggest-meta");
+            meta.append(el("strong", "", p.nombre === "Ropa" ? "Ropa americana" : p.nombre), el("small", "", [p.marca, p.codigo].filter(Boolean).join(" · ")));
+            b.append(img, meta, el("span", "suggest-price", precio(p.precio)));
+            b.addEventListener("click", () => { cerrarSug(); abrirVisor(p, b, img); });
+            nodos.push(b);
+          }
+          if (!nodos.length) {
+            nodos.push(el("p", "suggest-empty", `Sin sugerencias para «${val}». Pulsa Buscar para ver todo.`));
+          } else {
+            const ver = el("button", "suggest-all", `Ver todos los resultados para «${val}» →`);
+            ver.type = "submit";
+            nodos.push(ver);
+          }
+          hSuggest.replaceChildren(...nodos);
+          hSuggest.hidden = false;
+        }, 220);
+      });
+      if (typeof document.addEventListener === "function") {
+        document.addEventListener("click", (ev) => { if (hForm.contains && !hForm.contains(ev.target)) cerrarSug(); });
+      }
+    }
   }
 
   for (const [clave, nombre] of CATEGORIAS) {
