@@ -69,6 +69,7 @@ export { hoyTienda, rangoDias };
 import { portal, llegada, identidad } from './portal.ts';
 import { mensajesApi, responderApi } from './mensajes.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
+import { limpiarContactos } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
@@ -3441,6 +3442,8 @@ export default {
     // Logros de las empleadas (#752): una vez al dia, 03:00 de la tienda. Idempotente.
     if (esCorridaDiaria(evento.scheduledTime ?? Date.now())) {
       ctx.waitUntil(otorgarLogros(env, evento.scheduledTime ?? Date.now()).catch((error) => console.error(JSON.stringify({ mensaje: 'logros de retos fallidos', error: String(error).slice(0, 200) }))));
+      // #1045: contactos de WhatsApp con último mensaje de hace más de 12 meses.
+      ctx.waitUntil(limpiarContactos(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza de contactos fallida', error: String(error).slice(0, 200) }))));
     }
     if (esCorridaSemanal(evento.scheduledTime ?? Date.now())) {
       ctx.waitUntil(reportarHuerfanosR2(env).catch((error) => console.error(JSON.stringify({ mensaje: 'reporte de huerfanos fallido', error: String(error).slice(0, 200) }))));

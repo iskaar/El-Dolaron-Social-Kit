@@ -11,6 +11,7 @@ import { promoDe, promoRestantes } from './descuentos.ts';
 import { correoADuenos } from './avisos.ts';
 import { pushADuenos, pushATienda } from './push.ts';
 import { esTienda } from './cuentas.ts';
+import { contactoDe, registrarContacto } from './contactos.ts';
 
 const encoder = new TextEncoder();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -173,6 +174,19 @@ export async function rutaAsistente(request: Request, env: Env, url: URL): Promi
     const blobs = blobsDeResumen(resumen);
     if (!blobs) return json({ error: 'Resumen no válido.' }, 400);
     try { env.EVENTOS?.writeDataPoint({ blobs, doubles: [1], indexes: ['whatsapp_resumen'] }); } catch { /* medir nunca rompe la respuesta */ }
+    return new Response(null, { status: 204 });
+  }
+  // #1045: registro de contactos (teléfono, fechas, tienda, anuncio, banderas; nunca texto ni nombre). Lista cerrada de contactos.ts; solo escribe, no hay lectura.
+  if (request.method === 'POST' && url.pathname === '/api/asistente/contacto') {
+    const texto = await request.text();
+    let cuerpo: unknown = null;
+    try { if (texto.length <= 600) cuerpo = JSON.parse(texto); } catch { /* cuerpo = null */ }
+    const contacto = contactoDe(cuerpo);
+    if (!contacto) return json({ error: 'Contacto no válido.' }, 400);
+    try { await registrarContacto(env.DB, contacto); } catch (error) {
+      console.error(JSON.stringify({ mensaje: 'registro de contacto fallido', error: String(error).slice(0, 200) }));
+      return json({ error: 'No se pudo registrar.' }, 503);
+    }
     return new Response(null, { status: 204 });
   }
   if (request.method !== 'GET') return json({ error: 'Ruta no encontrada.' }, 404);
