@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 200" width="180" height="200" role="img" aria-label="Escudo deportivo sucursal Soledad">
+  <defs>
+    <clipPath id="sol-clip">
+      <path d="M90 12 L158 30 L158 102 C158 148 128 176 90 190 C52 176 22 148 22 102 L22 30 Z"/>
+    </clipPath>
+    <linearGradient id="sol-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E488C"/>
+      <stop offset="100%" stop-color="#102952"/>
+    </linearGradient>
+    <linearGradient id="sol-gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFE47A"/>
+      <stop offset="100%" stop-color="#F2B81B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer badge silhouette -->
+  <path d="M90 5 L165 25 L165 103 C165 153 132 183 90 197 C48 183 15 153 15 103 L15 25 Z" fill="#16366B"/>
+  <path d="M90 9 L161 28 L161 103 C161 150 130 179 90 193 C50 179 19 150 19 103 L19 28 Z" fill="url(#sol-gold)"/>
+
+  <!-- Inner shield field -->
+  <g clip-path="url(#sol-clip)">
+    <rect x="18" y="10" width="144" height="184" fill="url(#sol-bg)"/>
+    <!-- Subtle vertical championship stripes -->
+    <rect x="44" y="10" width="22" height="184" fill="#16366B" opacity="0.55"/>
+    <rect x="114" y="10" width="22" height="184" fill="#16366B" opacity="0.55"/>
+    <!-- Lower red chevron -->
+    <path d="M18 118 L90 144 L162 118 L162 194 L18 194 Z" fill="#D72B32"/>
+    <path d="M18 114 L90 140 L162 114 L162 120 L90 146 L18 120 Z" fill="#FFD447"/>
+
+    <!-- Radiant sun emblem -->
+    <g transform="translate(90 80)">
+      <polygon points="0,-42 5,-25 21,-36 16,-19 36,-21 25,-6 42,0 25,6 36,21 16,19 21,36 5,25 0,42 -5,25 -21,36 -16,19 -36,21 -25,6 -42,0 -25,-6 -36,-21 -16,-19 -21,-36 -5,-25" fill="url(#sol-gold)"/>
+      <circle r="21" fill="#16366B" stroke="#FFD447" stroke-width="3.5"/>
+      <polygon points="0,-13 3.8,-4.2 13.4,-4.2 5.7,1.6 8.5,10.8 0,5.2 -8.5,10.8 -5.7,1.6 -13.4,-4.2 -3.8,-4.2" fill="#FFD447"/>
+    </g>
+
+    <!-- Top header bar -->
+    <rect x="18" y="12" width="144" height="25" fill="#102952" opacity="0.9"/>
+    <text x="90" y="31" text-anchor="middle" fill="#FFD447" font-family="'Archivo', 'Arial Black', 'Segoe UI', sans-serif" font-size="11.5" font-weight="900" letter-spacing="2.4">MATRIZ</text>
+  </g>
+
+  <!-- Inner gold trim -->
+  <path d="M90 12 L158 30 L158 102 C158 148 128 176 90 190 C52 176 22 148 22 102 L22 30 Z" fill="none" stroke="#16366B" stroke-width="3"/>
+
+  <!-- Name ribbon -->
+  <path d="M10 124 L170 124 L162 152 L90 162 L18 152 Z" fill="#16366B" stroke="#FFD447" stroke-width="3.2" stroke-linejoin="round"/>
+  <text x="90" y="147" text-anchor="middle" fill="#FFFFFF" font-family="'Archivo', 'Arial Black', 'Segoe UI', sans-serif" font-size="22" font-weight="900" letter-spacing="1.8">SOLEDAD</text>
+</svg>

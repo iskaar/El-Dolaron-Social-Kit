@@ -436,6 +436,27 @@
       "title": "Solicitud de cambio de precio",
       "description": "El capturista pide subir o bajar un precio y el dueño lo cambia o lo deja igual desde Revisar y la ficha (#451).",
       "format": "JS"
+    },
+    {
+      "file": "01-Logos/escudo-soledad.svg",
+      "title": "Escudo deportivo — Soledad",
+      "description": "Escudo de liga para la sucursal matriz Soledad (sol radiante y estrella matriz en azul marino, amarillo y rojo, #1038). Fondo transparente.",
+      "format": "SVG",
+      "background": "transparent"
+    },
+    {
+      "file": "01-Logos/escudo-salk.svg",
+      "title": "Escudo deportivo — Avenida Salk",
+      "description": "Escudo de liga para la sucursal Avenida Salk (rayo dorado y franja diagonal roja/azul, #1038). Fondo transparente.",
+      "format": "SVG",
+      "background": "transparent"
+    },
+    {
+      "file": "01-Logos/escudo-romero.svg",
+      "title": "Escudo deportivo — Coronel Romero",
+      "description": "Escudo de liga para la sucursal Coronel Romero (tres galones dorados, estrella y laurel verde, #1038). Fondo transparente.",
+      "format": "SVG",
+      "background": "transparent"
     }
   ],
   "version": "1.0"

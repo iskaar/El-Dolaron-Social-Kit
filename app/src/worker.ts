@@ -48,6 +48,7 @@ import { rutaCamaraRemota } from './camara-remota.ts';
 import { rutaEspejoCaptura } from './espejo-captura.ts';
 import { rutaNomina } from './nomina.ts';
 import { reporteEquipo, registrarBonoSemana, CLAVE_BONO_DESDE, fechaBono } from './equipo.ts';
+import { tarjetaEquipo } from './tarjeta-liga.ts';
 import { reporteCapturas } from './reportes-capturas.ts';
 import { reporteControl } from './reportes-control.ts';
 import { reporteDolarones } from './reportes-dolarones.ts';
@@ -3280,6 +3281,7 @@ export default {
       if (pathname === '/api/reportes/clientes' && request.method === 'GET') return await reporteClientes(url, env);
       if (pathname === '/api/reportes/finanzas' && request.method === 'GET') return await reporteFinanzas(url, env);
       if (pathname === '/api/reportes/equipo' && request.method === 'GET') return await reporteEquipo(url, env);
+      if (pathname === '/api/reportes/equipo/tarjeta' && request.method === 'GET') return await tarjetaEquipo(url, env);
       if (pathname === '/api/reportes/equipo/bono' && request.method === 'POST') return await registrarBonoSemana(request, env, correo);
       if (pathname === '/api/reportes/capturas' && request.method === 'GET') return await reporteCapturas(url, env);
       if (pathname === '/api/reportes/control' && request.method === 'GET') return await reporteControl(url, env);
