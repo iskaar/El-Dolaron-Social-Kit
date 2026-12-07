@@ -314,6 +314,7 @@ export function agregarYMarcar(lineas, pieza, cantidad = 1, ahora = Date.now()) 
 export function resumenAvisos(s, t) {
   const rojos = [
     ...(s.servidor ?? []).map((texto) => ({ texto, enlace: '/avisos' })),
+    ...(s.recolecciones ?? []).map(({ id, texto }) => ({ texto, entrega: id })),   // #1018: su botón «Confirmar entrega» firma esa recolección
     ...(s.impresora === 'rojo' ? [{ texto: t.impresora }] : []),
     ...(s.subir === 'rojo' ? [{ texto: t.subir }] : []),
     ...(s.reloj ? [{ texto: t.reloj }] : []),

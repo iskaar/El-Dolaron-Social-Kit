@@ -92,7 +92,7 @@ class Falso {
 function montarPaneles() {
   const mundo = { activo: 'codigo' };
   const el = new Map<string, Falso>();
-  const estado = { lineas: [{ codigo: 'A' }, { codigo: 'B' }], aviso: '', cancelados: 0, dialogoAbierto: false };
+  const estado = { lineas: [{ codigo: 'A' }, { codigo: 'B' }], aviso: '', cancelados: 0, dialogoAbierto: false, consultas: 0 };
   const $ = (id: string) => {
     if (!el.has(id)) {
       const f: any = new Falso(id, id.startsWith('panel-'), mundo);
@@ -107,7 +107,7 @@ function montarPaneles() {
   // Los dos trozos reales de caja.html: los paneles y el doble Esc.
   const codigo = `${entre('const PANELES =', '// Estado de lo que pide atención')}
     ${entre('// Doble Esc borra el ticket completo', '// Con descuento aprobado')}`;
-  runInNewContext(codigo, { $, ...PUERTA, idVenta: null, cobroIncierto: null, ticketEnDuda: () => false, document: Object.assign(doc, { querySelector: () => (estado.dialogoAbierto ? {} : null) }), get lineas() { return estado.lineas; } });
+  runInNewContext(codigo, { $, ...PUERTA, contarAvisos: () => { estado.consultas++; }, idVenta: null, cobroIncierto: null, ticketEnDuda: () => false, document: Object.assign(doc, { querySelector: () => (estado.dialogoAbierto ? {} : null) }), get lineas() { return estado.lineas; } });
   const tecla = (key: string, extra: Record<string, unknown> = {}) => { for (const f of doc.oyentes.keydown ?? []) f({ key, repeat: false, timeStamp: 10000, ...extra }); };
   const clic = (id: string) => { const e = { stopPropagation() { this.parado = true; }, parado: false, target: { closest: () => null } }; for (const f of $(id).oyentes.click ?? []) f(e); return e; };
   return { $, doc, mundo, estado, tecla, clic };
@@ -116,7 +116,9 @@ function montarPaneles() {
 test('#931 teclado: «Avisos» y «Más» abren y cierran (clic, mismo botón, Esc), aria-expanded lo dice y al cerrar el foco vuelve a #codigo', () => {
   const p = montarPaneles();
   for (const [boton, panel] of [['abrir-avisos', 'panel-avisos'], ['abrir-mas', 'panel-mas']]) {
+    const antes = p.estado.consultas;
     p.clic(boton);
+    assert.equal(p.estado.consultas - antes, boton === 'abrir-avisos' ? 1 : 0, '#1018: abrir «Avisos» consulta al servidor; «Más» no');
     assert.equal(p.$(panel).hidden, false, `${panel} abre`);
     assert.equal(p.$(boton).atributos['aria-expanded'], 'true');
     p.mundo.activo = boton;   // el clic dejó el foco en el botón
@@ -278,4 +280,19 @@ test('#931 lo que una acción revela se acerca a la vista dentro de la parte que
   assert.match(bloque, /\['datos-transferencia', 'descuento-form', 'pagar-dolarones'\]/);
   assert.match(bloque, /scrollIntoView\(\{ block: 'nearest' \}\)/);
   assert.doesNotMatch(bloque, /\.focus\(/);
+});
+
+test('#1018 «Avisos»: cada entrega por firmar suma al número y trae su botón; el botón no se queda con el foco del lector', () => {
+  const t = { impresora: '', subir: '', reloj: '', promo: '', buenfin: '', fallaImpresion: false };
+  const s = { servidor: [], impresora: 'ok', subir: 'ok', catalogo: 'ok', reloj: false, rechazadas: 0, recolecciones: [{ id: 'abc', texto: 'Gerencia recogió 2 cortes · $100' }] };
+  const r = resumenAvisos(s, t);
+  assert.equal(r.total, 1);
+  assert.deepEqual(r.rojos, [{ texto: 'Gerencia recogió 2 cortes · $100', entrega: 'abc' }]);
+  assert.equal(resumenAvisos({ ...s, recolecciones: undefined }, t).total, 0, 'una página vieja sin la lista no rompe el contador');
+  // Abrir el panel consulta sin esperar el minuto; confirmar devuelve el foco a #codigo antes de pedir nada y deja el renglón si falla.
+  assert.match(fuente, /else if \(panel === 'panel-avisos'\) contarAvisos\(\);/);
+  const confirmar = entre('async function confirmarEntrega(', '\n}\n');
+  assert.match(confirmar, /\$\('codigo'\)\.focus\(\);[\s\S]*?fetch\(`\/api\/avisos\/recolecciones\/\$\{encodeURIComponent\(id\)\}\/firmar`/);
+  assert.match(confirmar, /Sin conexión: la entrega sigue pendiente/);
+  assert.match(fuente, /b\.textContent = 'Confirmar entrega';/);
 });
