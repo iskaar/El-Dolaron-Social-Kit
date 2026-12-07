@@ -2,6 +2,8 @@
 // Open Graph de la portada con la foto, el nombre y el precio de esa pieza. Todo lo demás lo sirven los
 // assets tal cual. Autocontenido: el sitio no importa código de app/ (las constantes son copias de
 // site/public/catalogo.js y app/public/venta.js). Cualquier fallo sirve el HTML original; sin cookies ni logs.
+// Además (Issue #1044): /g/<tienda>/<origen> mide el clic al grupo de WhatsApp y redirige (ver `grupo`).
+import { GRUPOS, ORIGENES } from './grupos.mjs';
 
 const API = 'https://dolarones.eldolaron.com/api/catalogo';
 const FOTOS = 'https://dolarones.eldolaron.com/api/catalogo/';
@@ -57,9 +59,40 @@ function reescribir(respuesta, p, url) {
   return rewriter.transform(respuesta);
 }
 
+// Medición del clic al grupo (Issue #1044, docs/UX-COMPRA.md §6.1). El Worker del sitio no tiene el dataset de eventos: manda el
+// evento a la API pública de la app, que lo escribe (sin IP, agente ni cookies). Se mide el clic, no la entrada al grupo.
+const EVENTO = 'https://dolarones.eldolaron.com/api/catalogo/evento';
+const GRUPO = /^\/g\/([a-z]+)\/([a-z]+)$/;
+// Vistas previas y rastreadores no son personas: se redirige igual pero no se cuenta. Sin User-Agent tampoco se cuenta.
+const ROBOT = /bot|crawl|spider|preview|facebookexternalhit|facebot|^whatsapp\/|telegram|slurp|curl|wget|python|headless|lighthouse|monitor|uptime/i;
+const utm = (v) => (typeof v === 'string' ? v.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40) : ''); // copia de app/src/catalogo.ts
+
+const esRobot = (request) => {
+  const agente = request.headers.get('user-agent') || '';
+  return request.method === 'HEAD' || !agente || ROBOT.test(agente)
+    || /prefetch|prerender|preview/i.test(`${request.headers.get('sec-purpose')} ${request.headers.get('purpose')}`);
+};
+
+function grupo(request, url, ctx) {
+  const [, tienda, origen] = GRUPO.exec(url.pathname) || [];
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });
+  // Lista cerrada: el destino sale de GRUPOS, nunca de la URL. Lo desconocido va a la página de tres botones, dentro del sitio.
+  const valido = Object.hasOwn(GRUPOS, tienda || '') && ORIGENES.includes(origen);
+  const destino = valido ? GRUPOS[tienda] : 'https://eldolaron.com/grupos';
+  if (valido && !esRobot(request)) {
+    try {
+      const q = url.searchParams;
+      ctx?.waitUntil(fetch(EVENTO, { method: 'POST', body: JSON.stringify({ evento: 'grupo_clic', tienda, origen,
+        utm_source: utm(q.get('utm_source')), utm_campaign: utm(q.get('utm_campaign')), utm_content: utm(q.get('utm_content')) }) }).catch(() => {}));
+    } catch { /* medir nunca rompe la redirección */ }
+  }
+  return new Response(null, { status: 302, headers: { location: destino, 'cache-control': 'no-store' } });
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/g/')) return grupo(request, url, ctx);
     const codigo = (url.searchParams.get('pieza') || '').trim();
     // ponytail: solo GET; los rastreadores de vistas previas piden GET y HEAD pasa sin reescribir.
     if (request.method !== 'GET' || url.pathname !== '/' || !CODIGO.test(codigo)) return env.ASSETS.fetch(request);

@@ -525,6 +525,27 @@ test('catalogo (Issue #1024): /evento enlace_clic valida el boton y sanea los ut
   } finally { t.db.close(); }
 });
 
+test('catalogo (Issue #1044): /evento grupo_clic valida tienda y origen y sanea los utm', async () => {
+  const t = publica();
+  try {
+    const puntos: any[] = [];
+    (t.env as any).EVENTOS = { writeDataPoint: (p: unknown) => puntos.push(p) };
+    const enviar = (c: unknown) => worker.fetch!(new Request(`https://${HOST}/api/catalogo/evento`, { method: 'POST', body: JSON.stringify(c) }) as never, t.env, t.ctx as never);
+    for (const tienda of ['soledad', 'romero', 'salk']) for (const origen of ['bot', 'pagina'])
+      assert.equal((await enviar({ evento: 'grupo_clic', tienda, origen, utm_source: 'FaceBook', utm_campaign: 'dic-26', utm_content: 'Video 1<x>' })).status, 204);
+    assert.equal(puntos.length, 6);
+    assert.deepEqual(puntos[0], { blobs: ['grupo_clic', 'soledad', 'bot', 'facebook', 'dic-26', 'video1x'], indexes: ['grupo_clic'] });
+    assert.deepEqual(puntos[5].blobs, ['grupo_clic', 'salk', 'pagina', 'facebook', 'dic-26', 'video1x']);
+    await enviar({ evento: 'grupo_clic', tienda: 'salk', origen: 'bot' });
+    assert.deepEqual(puntos[6].blobs, ['grupo_clic', 'salk', 'bot', '', '', '']);
+    const n = puntos.length;
+    for (const m of [{ evento: 'grupo_clic' }, { evento: 'grupo_clic', tienda: 'otra', origen: 'bot' }, { evento: 'grupo_clic', tienda: 'salk', origen: 'sitio' },
+      { evento: 'grupo_clic', tienda: ['salk'], origen: 'bot' }, { evento: 'grupo_clic', tienda: 'https://x.com', origen: 'bot' }])
+      assert.equal((await enviar(m)).status, 400, JSON.stringify(m));
+    assert.equal(puntos.length, n, 'lo invalido no escribe');
+  } finally { t.db.close(); }
+});
+
 test('catalogo (Issue #651): sin el binding EVENTOS responde 204 igual', async () => {
   const t = publica();
   try {

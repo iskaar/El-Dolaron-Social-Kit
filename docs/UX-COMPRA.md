@@ -314,6 +314,17 @@ GROUP BY boton, utm_content
 ORDER BY clics DESC
 ```
 
+**Clics al grupo de WhatsApp (Issue #1044).** Ruta medible `https://eldolaron.com/g/<tienda>/<origen>` en el Worker del sitio (`site/src/worker.mjs`): registra el clic y responde 302 al grupo de esa tienda. `tienda` ∈ `soledad`, `romero`, `salk`; `origen` ∈ `pagina` (los tres botones de `https://eldolaron.com/grupos`) o `bot` (el botón «Unirme al grupo» del asistente de WhatsApp). El destino sale de la lista `site/src/grupos.mjs`, nunca de un parámetro; una tienda u origen desconocidos redirigen a `https://eldolaron.com/grupos` y no registran nada. Acepta `utm_source`, `utm_campaign` y `utm_content` (por ejemplo `https://eldolaron.com/grupos?utm_source=facebook&utm_campaign=dic-26&utm_content=video1`; la página los reenvía a los botones). El Worker del sitio no tiene el dataset: manda `{"evento":"grupo_clic","tienda":"…","origen":"…","utm_source":"…","utm_campaign":"…","utm_content":"…"}` a `POST /api/catalogo/evento` (sin esperarlo; si falla, la persona llega al grupo igual) y la app guarda `blob1` = `grupo_clic`, `blob2` = tienda, `blob3` = origen, `blob4` = `utm_source`, `blob5` = `utm_campaign`, `blob6` = `utm_content` (mismo saneo que `enlace_clic`). No se cuentan las vistas previas ni los rastreadores (User-Agent de WhatsApp, `facebookexternalhit` y bots comunes, peticiones sin User-Agent, `HEAD` y `Sec-Purpose: prefetch`): se redirigen sin registrar. Nada de IP, teléfono, cookies ni identificadores. **Límite:** se mide el clic, no la entrada al grupo (WhatsApp no informa quién se unió; la entrada real solo se ve en el número de integrantes de cada grupo) y un robot desconocido o una persona que toca dos veces suman clics. El evento pasa por el tope por IP del host público (100 por minuto): el Worker del sitio comparte esa llave, así que un pico enorme puede dejar clics sin contar, pero nunca sin redirigir.
+
+```sql
+-- Clics por día, tienda, origen y variante del anuncio (utm_content), últimos 14 días
+SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) AS dia, blob2 AS tienda, blob3 AS origen, blob6 AS variante, count() AS clics
+FROM el_dolaron_eventos
+WHERE blob1 = 'grupo_clic' AND timestamp > NOW() - INTERVAL '14' DAY
+GROUP BY dia, tienda, origen, variante
+ORDER BY dia DESC, clics DESC
+```
+
 ---
 
 ## 7. Prueba con personas reales (antes y después de «Ahora»)

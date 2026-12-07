@@ -230,6 +230,8 @@ const ORIGENES = ['sitio', 'portal'];
 const TIENDAS_ENLACES = ['soledad', 'romero', 'salk'];
 const BOTONES_ENLACES = ['vitrina_pieza', 'vitrina_catalogo', 'dolarones', 'whatsapp', 'instagram', 'facebook', 'saldo', 'compartir', 'qr',
   ...TIENDAS_ENLACES.flatMap(t => [`grupo_${t}`, `llegar_${t}`, `calle_${t}`, `tienda_grupo_${t}`])];
+// Clics al grupo de WhatsApp (Issue #1044): del boton del asistente (bot) o de la pagina /grupos (pagina).
+const ORIGENES_GRUPO = ['bot', 'pagina'];
 const utm = (v: unknown) => (typeof v === 'string' ? v.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40) : '');
 
 async function evento(request: Request, env: Env): Promise<Response> {
@@ -244,6 +246,12 @@ async function evento(request: Request, env: Env): Promise<Response> {
     const { boton } = c;
     if (typeof boton !== 'string' || !BOTONES_ENLACES.includes(boton)) return malo();
     try { env.EVENTOS?.writeDataPoint({ blobs: ['enlace_clic', boton, utm(c.utm_source), utm(c.utm_campaign), utm(c.utm_content)], indexes: ['enlace_clic'] }); } catch { /* medir nunca rompe la pagina */ }
+    return new Response(null, { status: 204, headers: CORS });
+  }
+  if (c.evento === 'grupo_clic') { // Issue #1044: lo manda el Worker del sitio en /g/<tienda>/<origen>; lista cerrada, sin identificadores
+    const { tienda, origen } = c;
+    if (typeof tienda !== 'string' || !TIENDAS_ENLACES.includes(tienda) || typeof origen !== 'string' || !ORIGENES_GRUPO.includes(origen)) return malo();
+    try { env.EVENTOS?.writeDataPoint({ blobs: ['grupo_clic', tienda, origen, utm(c.utm_source), utm(c.utm_campaign), utm(c.utm_content)], indexes: ['grupo_clic'] }); } catch { /* medir nunca rompe la pagina */ }
     return new Response(null, { status: 204, headers: CORS });
   }
   const { evento: e, codigo, origen } = c;

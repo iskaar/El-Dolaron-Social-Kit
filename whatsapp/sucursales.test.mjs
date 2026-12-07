@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { PROMPT, UBICACION, contextoHora } from './asistente.mjs';
 import { BOTONES_TIENDA, ENLACES, SUCURSALES, SITIO, fichaDe, tiendasAbiertas } from './sucursales.mjs';
 import { respuestaPara } from './respuestas.mjs';
+import { GRUPOS, ORIGENES, enlaceMedible } from '../site/src/grupos.mjs';
 
 const leer = (ruta) => readFileSync(new URL(`../site/public/${ruta}`, import.meta.url), 'utf8');
 const enlacesJs = leer('enlaces.js');
@@ -120,4 +121,29 @@ test('#1034: el guion pide mensajes cortos, no inventa festivos y escala lo que 
 
 test('el guion no confirma pagos hechos: los avisos y comprobantes los revisa el equipo', () => {
   assert.match(PROMPT, /Pagos: solo contestas la PREGUNTA por formas de pago.*NUNCA lo confirmes.*lo revisa el equipo.*ESCALAR/s);
+});
+
+// Issue #1044: una sola lista de grupos (site/src/grupos.mjs) para la ruta medible del sitio y para el asistente; las copias en HTML la vigila esta prueba.
+test('#1044: GRUPOS coincide con enlaces.js e index.html, y la página /grupos tiene exactamente tres botones de tienda por la ruta medible', () => {
+  assert.deepEqual(Object.keys(GRUPOS), Object.keys(SUCURSALES));
+  for (const [clave, grupo] of Object.entries(GRUPOS)) {
+    assert.equal(tienda(clave).group, grupo, `${clave}: enlaces.js`);
+    assert.ok(indexHtml.includes(grupo), `${clave}: index.html`);
+    assert.equal(SUCURSALES[clave].grupo, grupo);
+  }
+  assert.deepEqual(ORIGENES, ['bot', 'pagina']);
+  const pagina = leer('grupos.html');
+  assert.deepEqual([...pagina.matchAll(/<a class="tienda" data-tienda="(\w+)" href="([^"]+)"/g)].map((m) => [m[1], m[2]]),
+    Object.keys(GRUPOS).map((c) => [c, new URL(enlaceMedible(c, 'pagina')).pathname]));
+  assert.equal(pagina.match(/<a class="tienda"/g).length, 3);
+});
+
+test('#1044: «Unirme al grupo» de la ficha va por la ruta medible con origen bot y conserva el enlace directo para el respaldo', () => {
+  for (const [clave, s] of Object.entries(SUCURSALES)) {
+    const grupo = fichaDe(clave)[1].enlace;
+    assert.equal(grupo.titulo, 'Unirme al grupo');
+    assert.equal(grupo.url, `https://eldolaron.com/g/${clave}/bot`);
+    assert.equal(grupo.directo, s.grupo);
+    assert.equal(fichaDe(clave)[0].enlace.directo, undefined); // «Cómo llegar» no se mide
+  }
 });
