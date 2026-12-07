@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
+import { RESPALDO } from './respuestas.mjs';
 import { HERRAMIENTAS, PAUSA_SEGUNDOS, PROMPT, UBICACION, esFinDeConversacion, generarRespuesta, interpretar } from './asistente.mjs';
 import { MAX_TARJETAS } from './limites.mjs';
 
@@ -117,7 +118,10 @@ test('llama al modelo con el prompt y el historial, y propaga los errores', asyn
     assert.equal(texto, 'Hola, con gusto.\nSCORE: 1');
     const llamada = r.llamadas.modelo[0];
     assert.equal(llamada.cuerpo.model, 'claude-haiku-5-5');
-    assert.equal(llamada.cuerpo.system, PROMPT);
+    // #1034: el guion va con la fecha y hora de tienda y las tiendas abiertas.
+    assert.ok(llamada.cuerpo.system.startsWith(`${PROMPT}
+
+Ahora en San Luis Potosí: `));
     assert.equal(llamada.cuerpo.messages.at(-1).content, '¿abren?');
     assert.equal(llamada.cabeceras['x-api-key'], 'clave');
   } finally { r.restaurar(); }
@@ -145,7 +149,7 @@ test('si el asistente escala, la conversación queda pausada y no vuelve a conte
   const r = red('Eso lo confirmo con el equipo. ESCALAR');
   try {
     const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
-    await correr(env, [texto('m2', '5214421234567', '¿Aceptan tarjeta?')]);
+    await correr(env, [texto('m2', '5214421234567', '¿Hacen factura?')]);
     assert.equal(env.EVENTS.guardados.has('pausado:5214421234567'), true);
     await correr(env, [texto('m3', '5214421234567', '¿Y los precios?')]);
     assert.equal(r.llamadas.modelo.length, 1);
@@ -153,16 +157,54 @@ test('si el asistente escala, la conversación queda pausada y no vuelve a conte
   } finally { r.restaurar(); }
 });
 
-test('si el modelo falla o no hay clave, responde con el FAQ fijo', async () => {
+test('#1034: si el modelo falla se reintenta una vez; si vuelve a fallar sale el respaldo sin horario y se escala con su aviso', async () => {
   const r = red(null);
+  const tienda = tiendaAvisos();
   try {
-    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
-    await correr(env, [texto('m4', '5214421234567', 'horario')]);
-    assert.match(r.llamadas.meta[0].text.body, /Soledad.*11:00 a\. m\. a 8:00 p\. m\..*Salk.*10:00 a\. m\./s);
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    await correr(env, [texto('m4', '5214421234567', '¿tienen chamarras de piel para hombre?')]);
+    assert.equal(r.llamadas.modelo.length, 2);
+    assert.equal(r.llamadas.meta.length, 1);
+    assert.equal(r.llamadas.meta[0].text.body, RESPALDO);
+    assert.doesNotMatch(r.llamadas.meta[0].text.body, /\d/); // ningún horario
+    assert.equal(env.EVENTS.guardados.has('pausado:5214421234567'), true);
+    assert.deepEqual(tienda.avisos.map((x) => JSON.parse(x.cuerpo)), [{ motivo: 'escalada' }]);
+    assert.equal(JSON.parse(env.EVENTS.guardados.get('historial:5214421234567')).length, 2); // el turno queda guardado
   } finally { r.restaurar(); }
+  // Sin clave del modelo: mismo respaldo.
   const sinClave = red('no debe usarse');
   try {
-    await correr(entorno(), [texto('m5', '5214429999999', 'telefono')]);
+    const env = entorno();
+    await correr(env, [texto('m5', '5214429999999', '¿tienen chamarras de piel para hombre?')]);
+    assert.equal(sinClave.llamadas.meta[0].text.body, RESPALDO);
+    assert.equal(sinClave.llamadas.modelo.length, 0);
+  } finally { sinClave.restaurar(); }
+});
+
+test('#1034: si el primer intento del modelo falla y el segundo sale bien, el cliente recibe esa respuesta y no se escala', async () => {
+  const original = globalThis.fetch;
+  const meta = [];
+  let intentos = 0;
+  globalThis.fetch = async (url, opciones) => {
+    if (String(url).includes('anthropic')) {
+      return ++intentos === 1 ? new Response('boom', { status: 529 }) : new Response(JSON.stringify(textoFinal('Sí, tenemos tenis.\nSCORE: 3')), { status: 200 });
+    }
+    meta.push(JSON.parse(opciones.body));
+    return new Response(JSON.stringify({ messages: [{ id: `wamid.${meta.length}` }] }), { status: 200 });
+  };
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    await correr(env, [texto('r1', '5214421234567', 'Hola, ¿tienen tenis talla 8?')]);
+    assert.equal(intentos, 2);
+    assert.deepEqual(meta.map((m) => m.text.body), ['Sí, tenemos tenis.']);
+    assert.equal(env.EVENTS.guardados.has('pausado:5214421234567'), false);
+  } finally { globalThis.fetch = original; }
+});
+
+test('sin clave, un mensaje del FAQ se contesta fijo (sin modelo)', async () => {
+  const sinClave = red('no debe usarse');
+  try {
+    await correr(entorno(), [texto('m6', '5214429999999', 'telefono')]);
     assert.match(sinClave.llamadas.meta[0].text.body, /444 543 7754/);
     assert.equal(sinClave.llamadas.modelo.length, 0);
   } finally { sinClave.restaurar(); }
@@ -173,8 +215,9 @@ test('un mensaje corto del FAQ se contesta fijo sin llamar al modelo; uno largo 
   try {
     const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
     await correr(env, [texto('f1', '5214421234567', 'hola buenas')]);
-    assert.match(r.llamadas.meta[0].text.body, /3 tiendas.*Coronel Romero.*Av\. Salk.*cuál te queda más cerca/s);
-    assert.doesNotMatch(r.llamadas.meta[0].text.body, /inauguraci/i);
+    assert.equal(r.llamadas.meta[0].type, 'interactive');
+    assert.match(r.llamadas.meta[0].interactive.body.text, /Somos El Dolarón.*cuál tienda te queda más cerca/is);
+    assert.doesNotMatch(r.llamadas.meta[0].interactive.body.text, /inauguraci/i);
     assert.equal(r.llamadas.modelo.length, 0);
     await correr(env, [texto('f2', '5214421234567', 'hola, ¿dónde consigo una blusa talla M para un regalo de cumpleaños?')]);
     assert.equal(r.llamadas.modelo.length, 1);
@@ -421,14 +464,14 @@ test('#1029: al escalar sale un solo aviso con el token y solo el motivo; no se 
   const tienda = tiendaAvisos();
   try {
     const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
-    const de = '5214421234567', pregunta = '¿Aceptan tarjeta para una compra grande?';
+    const de = '5214421234567', pregunta = '¿Hacen factura para una compra grande?';
     await correr(env, [texto('a1', de, pregunta)]);
     assert.equal(tienda.avisos.length, 1);
     assert.deepEqual(
       { ...tienda.avisos[0], cuerpo: JSON.parse(tienda.avisos[0].cuerpo) },
       { url: 'https://tienda.interno/api/asistente/aviso', metodo: 'POST', token: 'token-enlace', cuerpo: { motivo: 'escalada' } });
     // Ni el teléfono ni el texto del cliente salen en ninguna parte de la petición.
-    assert.doesNotMatch(JSON.stringify(tienda.avisos), /5214421234567|tarjeta|compra grande/);
+    assert.doesNotMatch(JSON.stringify(tienda.avisos), /5214421234567|factura|compra grande/);
     // Pausado: el bot calla y no avisa de nuevo.
     await correr(env, [texto('a2', de, '¿Hay?')]);
     assert.equal(tienda.avisos.length, 1);
@@ -477,7 +520,7 @@ test('#1029: si el aviso falla o la app no responde, el cliente recibe su respue
     // Falla: 500 de la app. La respuesta sale, la pausa queda y la marca se quita para reintentar.
     const caida = tiendaAvisos(() => new Response('no', { status: 500 }));
     const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: caida });
-    await correr(env, [texto('c1', '5214421234567', '¿Aceptan tarjeta para una compra grande?')]);
+    await correr(env, [texto('c1', '5214421234567', '¿Hacen factura para una compra grande?')]);
     assert.equal(r.llamadas.meta.length, 1);
     assert.equal(env.EVENTS.guardados.has('pausado:5214421234567'), true);
     assert.equal(env.EVENTS.guardados.has('avisado:5214421234567'), false);
@@ -485,13 +528,13 @@ test('#1029: si el aviso falla o la app no responde, el cliente recibe su respue
     // El binding lanza: tampoco rompe nada.
     const lanza = { fetch: async () => { throw new Error('binding caído'); } };
     const env2 = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: lanza });
-    await correr(env2, [texto('c2', '5214420000000', '¿Aceptan tarjeta para una compra grande?')]);
+    await correr(env2, [texto('c2', '5214420000000', '¿Hacen factura para una compra grande?')]);
     assert.equal(r.llamadas.meta.length, 2);
     // Tarda: la respuesta ya salió y la pausa quedó guardada mientras el aviso sigue sin contestar.
     let soltar;
     const lenta = { fetch: () => new Promise((resolver) => { soltar = () => resolver(new Response('{}', { status: 200 })); }) };
     const env3 = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: lenta });
-    await worker.fetch(firmado(evento([texto('c3', '5214429999999', '¿Aceptan tarjeta para una compra grande?')])), env3, ctx);
+    await worker.fetch(firmado(evento([texto('c3', '5214429999999', '¿Hacen factura para una compra grande?')])), env3, ctx);
     await pendientes[0];
     assert.equal(r.llamadas.meta.length, 3);
     assert.equal(env3.EVENTS.guardados.has('pausado:5214429999999'), true);
@@ -504,7 +547,7 @@ test('#1029: sin enlace a la tienda configurado no hay aviso ni error', async ()
   const r = red('Eso lo confirmo con el equipo. ESCALAR');
   try {
     const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
-    await correr(env, [texto('d1', '5214421234567', '¿Aceptan tarjeta para una compra grande?')]);
+    await correr(env, [texto('d1', '5214421234567', '¿Hacen factura para una compra grande?')]);
     assert.equal(r.llamadas.meta.length, 1);
     assert.equal(env.EVENTS.guardados.has('avisado:5214421234567'), false);
   } finally { r.restaurar(); }

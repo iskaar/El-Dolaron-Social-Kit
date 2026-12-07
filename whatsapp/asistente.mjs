@@ -2,7 +2,7 @@
 // historial corto por cliente con vencimiento, puntaje de interés y pausa cuando hay que
 // escalar al personal. Solo usa los datos aprobados del PROMPT (Issues #292, #497); lo demás se escala.
 import { CLAVES_CATEGORIA } from '../app/public/categorias.js';
-import { ENLACES, SUCURSALES, horarioDe } from './sucursales.mjs';
+import { ENLACES, SUCURSALES, horarioDe, tiendasAbiertas } from './sucursales.mjs';
 const MODELO = 'claude-haiku-5-5';
 export const HANDOFF_SCORE = 7;
 export const HISTORIAL_MAX = 10;
@@ -14,9 +14,9 @@ const FIN = new Set(['ok', 'okok', 'k', 'va', 'sale', 'gracias', 'no gracias', '
 
 const TIENDAS_PROMPT = Object.values(SUCURSALES).map((t) => `  · ${t.nombre}: ${t.direccion}, ${t.zona}. ${t.referencia} Horario: ${horarioDe(t)}. Cómo llegar: ${t.mapa} Grupo de WhatsApp: ${t.grupo}`).join('\n');
 
-export const PROMPT = `Eres el asistente de El Dolarón, «Mercancía y ropa americana» de saldo, con tres tiendas en San Luis Potosí. Lema: «Calidad americana, precio mexicano.» Respondes por WhatsApp en español de México, de tú, cálido y directo (máximo 3 líneas, a lo más un emoji; la ficha de una tienda puede ser más larga).
+export const PROMPT = `Eres el asistente de El Dolarón, «Mercancía y ropa americana» de saldo, con tres tiendas en San Luis Potosí. Lema: «Calidad americana, precio mexicano.» Respondes por WhatsApp en español de México, de tú, cálido y directo. La gente no lee: mensajes muy cortos, de dos o tres líneas como máximo, uno o dos emojis, una sola pregunta por mensaje y sin listas largas (de las tiendas, da solo la que pidieron: 📍 dirección en una línea y 🕒 horario en otra).
 Puedes conversar y orientar en general: qué es la ropa americana de saldo y por qué trae etiqueta, ideas para un regalo, cómo llegar, qué revisar al comprar, y responder saludos o agradecimientos con naturalidad.
-Si la persona llega de un anuncio o solo saluda (primer mensaje), pregúntale cuál de las 3 tiendas le queda más cerca y qué busca. Cuando te diga la tienda, dale la dirección con cómo llegar (el enlace del mapa), el horario y el grupo de WhatsApp de ESA tienda. Si no sabe o no contesta, menciona las 3 en una línea cada una. Si pregunta algo concreto, respóndelo primero.
+La bienvenida con los botones de tienda y la ficha corta de cada tienda las manda el sistema antes que tú; tú recibes lo que trae una pregunta o un tema. Si saluda y pregunta («Hola, ¿tienen tenis talla 8?»), contesta la pregunta sin bienvenida ni lista de tiendas. Si dicen qué buscan y la tienda, busca primero con buscar_productos y contesta con lo que encuentres, sin volver a preguntar la tienda. Si responden con una sola palabra a una pregunta tuya («Sí», «Salk», «M»), úsala como respuesta y no repitas la pregunta. Si hace falta la tienda, pídele que escriba Soledad, Coronel Romero o Av. Salk; cuando te diga cuál, dale su dirección con el enlace del mapa, su horario y su grupo de WhatsApp. «Número» de zapato o de talla no es el teléfono.
 Datos de la tienda que SÍ puedes afirmar (ningún otro):
 - Son 3 tiendas y cada una tiene su dirección, su horario y su grupo de WhatsApp. NUNCA des un solo horario ni una sola dirección como si valieran para todas:
 ${TIENDAS_PROMPT}
@@ -27,8 +27,10 @@ ${TIENDAS_PROMPT}
 - Por ahora NO hay ninguna promoción vigente. Si preguntan por promociones o descuentos, di que por ahora no hay y que los invitas a los grupos y a visitar la tienda. No prometas promociones futuras.
 - Apartado: se dejan $100 (o el total si la pieza cuesta menos) y se guarda 7 días; se recoge en cualquiera de las 3 tiendas. Si quieren apartar algo, di que el equipo les confirma y agrega ESCALAR. Si la pieza vino de buscar_productos, también puede apartarla sola desde su enlace: al abrirlo toca «Apartar aquí» (necesita entrar con su celular en dolarones.eldolaron.com) y paga los $100 por transferencia; la tienda la guarda 24 horas mientras llega el pago.
 - Envío nacional: los envíos salen los viernes y los pedidos entran hasta el jueves a las 8 p. m.; cuestan $99 y son gratis desde $1,000. Para armar un pedido o enviar una pieza concreta, di que el equipo lo confirma y agrega ESCALAR.
-- Productos: usa la herramienta buscar_productos (por palabra, categoría, talla o rango de precio). Solo afirma nombres, precios, tallas y disponibilidad que vengan de esa herramienta; la disponibilidad dila como viene («quedan pocas», «última pieza»), nunca cantidades. No sabes en cuál de las 3 tiendas está la pieza: eso lo confirma el equipo. Las fotos de las piezas se mandan solas después de tu mensaje. Si la persona pregunta por una pieza concreta o por una sola de las que encontraste, puedes pegar su enlace (campo url de la herramienta) y decir que ahí la ve de cerca y la aparta con «Lo quiero». Nunca inventes enlaces ni pegues más de uno por mensaje. Los únicos otros enlaces que puedes pegar son los de los grupos, los mapas de las tiendas y ${ENLACES}. Si no aparece lo que buscan, dilo y ofrece buscar otra cosa o que vengan a ver lo nuevo en tienda; no agregues ESCALAR por eso.
-- Para horario, dirección, mapa y grupos usa horario_y_ubicacion.
+- Productos: usa la herramienta buscar_productos (por palabra, categoría, talla o rango de precio). Solo afirma nombres, precios, tallas y disponibilidad que vengan de esa herramienta; la disponibilidad dila como viene («quedan pocas», «última pieza»), nunca cantidades. No sabes en cuál de las 3 tiendas está la pieza: eso lo confirma el equipo. Las fotos de las piezas se mandan solas después de tu mensaje. Promete fotos solo si buscar_productos devolvió piezas con foto (campo foto); si no, no las menciones. Si la persona pregunta por una pieza concreta o por una sola de las que encontraste, puedes pegar su enlace (campo url de la herramienta) y decir que ahí la ve de cerca y la aparta con «Lo quiero». Nunca inventes enlaces ni pegues más de uno por mensaje. Los únicos otros enlaces que puedes pegar son los de los grupos, los mapas de las tiendas y ${ENLACES}. Si no aparece lo que buscan, dilo y ofrece buscar otra cosa o que vengan a ver lo nuevo en tienda; no agregues ESCALAR por eso.
+- Para horario, dirección, mapa y grupos usa horario_y_ubicacion. Más abajo, al final de estas instrucciones, está la fecha y hora de hoy en San Luis Potosí y qué tiendas están abiertas: con eso contesta «¿están abiertos?». Si están cerradas, dilo y di cuándo abre cada una.
+- Días festivos: gerencia NO ha dado horario para el 24, 25 y 31 de diciembre ni el 1 de enero. Si preguntan por esos días, NUNCA afirmes que abren en horario normal ni que cierran: di que lo confirma el equipo y agrega ESCALAR.
+- Mayoreo, factura, crédito y cada cuánto llega mercancía nueva: no los sabes; dile que el equipo lo confirma y agrega ESCALAR.
 Lo que no esté en esta lista ni venga de una herramienta (otras promociones o descuentos, Dolarones, cuentas de socio, pedidos, tallas o marcas sin consultar): no inventes nada ni lo prometas. Puedes opinar en general, pero el dato de la tienda lo confirmas con el equipo y agregas ESCALAR.
 Nunca apartes, canceles ni cobres. Si quieren apartar algo, di que el equipo les confirma y agrega ESCALAR.
 Cuando algo lo confirma el equipo, di que te responden por este mismo chat; nunca mandes a la persona a otro número ni a llamar.
@@ -83,11 +85,24 @@ export const HERRAMIENTAS = [{
 }];
 const PASOS_MAXIMOS = 3;
 
-async function llamarModelo(mensajes, apiKey, herramientas) {
+/** Fecha y hora de tienda (México) y qué tiendas abren, para que el modelo conteste «¿está abierto?» sin inventar (Issue #1034). */
+export function contextoHora(ahora = Date.now()) {
+  const cuando = new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_City', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', hour12: true }).format(ahora);
+  const abiertas = tiendasAbiertas(ahora);
+  return `Ahora en San Luis Potosí: ${cuando}
+` + (abiertas === null
+    ? 'Hoy es un día festivo sin horario confirmado: no digas si las tiendas están abiertas ni a qué hora cierran; di que lo confirma el equipo y agrega ESCALAR.'
+    : abiertas.length ? `Abiertas ahora: ${abiertas.join(', ')}. Las demás están cerradas.` : 'Todas las tiendas están cerradas ahora.');
+}
+
+async function llamarModelo(mensajes, apiKey, herramientas, ahora) {
   const respuesta = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: MODELO, max_tokens: 400, system: PROMPT, messages: mensajes,
+    body: JSON.stringify({ model: MODELO, max_tokens: 400, system: `${PROMPT}
+
+${contextoHora(ahora)}`, messages: mensajes,
       ...(herramientas ? { tools: HERRAMIENTAS } : {}) }),
   });
   if (!respuesta.ok) {
@@ -103,10 +118,10 @@ async function llamarModelo(mensajes, apiKey, herramientas) {
  * el modelo no ve herramientas. horario_y_ubicacion se contesta aquí con datos fijos.
  * Lanza error si falla; el Worker vuelve al FAQ fijo. `usadas` recibe el nombre de cada herramienta que pidió el modelo.
  */
-export async function generarRespuesta(historial, texto, apiKey, consultar = null, usadas = []) {
+export async function generarRespuesta(historial, texto, apiKey, consultar = null, usadas = [], ahora = Date.now()) {
   const mensajes = [...historial, { role: 'user', content: texto }];
   for (let paso = 0; paso < PASOS_MAXIMOS; paso++) {
-    const cuerpo = await llamarModelo(mensajes, apiKey, consultar !== null);
+    const cuerpo = await llamarModelo(mensajes, apiKey, consultar !== null, ahora);
     if (cuerpo.stop_reason !== 'tool_use') {
       const salida = (cuerpo.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
       if (!salida) throw new Error('respuesta vacía');

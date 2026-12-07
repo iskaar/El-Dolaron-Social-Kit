@@ -6,7 +6,7 @@ import worker from './worker.mjs';
 import { respuestaFijaConClave } from './respuestas.mjs';
 import { SUCURSALES } from './sucursales.mjs';
 import { herramientaUsada } from './resumen.mjs';
-import { CLAVES_FIJAS, RESOLUCIONES, blobsDeResumen } from '../app/public/resumen-whatsapp.js';
+import { CLAVES_FIJAS, RESOLUCIONES, TIPOS, blobsDeResumen } from '../app/public/resumen-whatsapp.js';
 
 const secreto = 'test-app-secret';
 const TEL = '5214421234567', TEL2 = '5214420000002', TEL3 = '5214420000003', TEL4 = '5214420000004', TEL5 = '5214420000005';
@@ -69,7 +69,7 @@ const correr = async (env, mensajes) => {
 
 test('toda respuesta fija trae una clave de la lista cerrada y ninguna clave queda sin cubrir', () => {
   const casos = { promo: 'promociones', apartado: 'quiero apartar', envio: 'hacen envios', grupos: 'el grupo', ubicacion: 'donde estan',
-    horario: 'horario', telefono: 'telefono', saludo: 'hola buenas', 'sucursal:soledad': 'soledad', 'sucursal:romero': 'romero', 'sucursal:salk': 'salk' };
+    horario: 'horario', telefono: 'telefono', pagos: 'formas de pago', que_es: 'que es un saldo', saludo: 'hola buenas', 'sucursal:soledad': 'soledad', 'sucursal:romero': 'romero', 'sucursal:salk': 'salk' };
   for (const [clave, mensaje] of Object.entries(casos)) {
     const fija = respuestaFijaConClave(mensaje);
     assert.equal(fija?.clave, clave, mensaje);
@@ -131,7 +131,7 @@ test('cada mensaje atendido deja un resumen con su categoría y sin teléfono, t
       'text|fija:horario|100|',
       'text|fin_conversacion|000|',
       'text|modelo|101|',
-      'text|respaldo|100|',
+      'text|respaldo|101|', // el modelo falla dos veces: respaldo y se escala (#1034)
     ]);
     for (const x of t.resumenes) assert.ok(blobsDeResumen(x), JSON.stringify(x));
     // Lo que viajó: ni teléfono, ni texto del cliente, ni ids de mensaje o de medios, ni datos del anuncio.
@@ -192,4 +192,5 @@ test('si el resumen falla, tarda o no hay enlace con la tienda, el cliente recib
 
 test('toda resolución posible está en la lista que valida la app', () => {
   for (const r of ['modelo', 'respaldo', 'sin_cuota', 'fin_conversacion', 'imagen', 'solo_texto']) assert.ok(RESOLUCIONES.includes(r), r);
+  assert.ok(TIPOS.includes('interactive')); // el toque de un botón (#1034)
 });

@@ -1,10 +1,10 @@
 // Resumen anónimo del asistente de WhatsApp (Issue #1030). Lo comparten el Worker de WhatsApp (arma el evento) y la
 // app (lo valida y lo guarda en Analytics Engine). Solo listas cerradas: ningún texto libre, teléfono, nombre ni id
 // puede pasar, porque un valor fuera de estas listas descarta el evento completo.
-export const TIPOS = ['text', 'image', 'audio', 'video', 'document', 'location', 'contacts'];
+export const TIPOS = ['text', 'interactive', 'image', 'audio', 'video', 'document', 'location', 'contacts'];
 // Claves de las respuestas fijas (respuestas.mjs); `sucursal:<clave>` usa las claves de sucursales.mjs; dos o más tiendas nombradas cuentan como `ubicacion`.
 export const CLAVES_FIJAS = ['promo', 'apartado', 'envio', 'sucursal:soledad', 'sucursal:romero', 'sucursal:salk',
-  'grupos', 'ubicacion', 'horario', 'telefono', 'saludo'];
+  'grupos', 'ubicacion', 'horario', 'telefono', 'pagos', 'que_es', 'saludo'];
 export const RESOLUCIONES = [...CLAVES_FIJAS.map((c) => `fija:${c}`),
   'modelo', 'respaldo', 'sin_cuota', 'fin_conversacion', 'imagen', 'solo_texto'];
 export const HERRAMIENTAS = ['', 'buscar_productos', 'horario_y_ubicacion', 'ambas'];
