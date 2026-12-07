@@ -59,7 +59,7 @@ test('el toque de cada botón de tienda devuelve la ficha de ESA tienda: foto, �
       assert.equal(ficha.interactive.header.image.link, `https://eldolaron.com/assets/fachada-${clave}.jpg`);
       assert.match(ficha.interactive.body.text, new RegExp(`^📍 ${tienda.direccion.replace('.', '\\.')}\\. .*\\n🕒 `, 's'));
       assert.deepEqual(ficha.interactive.action, { name: 'cta_url', parameters: { display_text: 'Cómo llegar', url: tienda.mapa } });
-      assert.deepEqual(grupo.interactive.action, { name: 'cta_url', parameters: { display_text: 'Unirme al grupo', url: tienda.grupo } });
+      assert.deepEqual(grupo.interactive.action, { name: 'cta_url', parameters: { display_text: 'Unirme al grupo', url: `https://eldolaron.com/g/${clave}/bot` } });
       assert.equal(grupo.interactive.header, undefined);
       // El historial y /mensajes guardan una versión de texto legible, con los títulos de los botones y los enlaces.
       assert.deepEqual(salientes(env).sort(), [`${ficha.interactive.body.text}\n[Botón: Cómo llegar] ${tienda.mapa}`,
@@ -100,6 +100,7 @@ test('si Meta rechaza el interactivo se manda el texto corto equivalente con los
     assert.equal(r.meta.length, 3);
     assert.ok(ficha.endsWith(`\nCómo llegar: ${SUCURSALES.salk.mapa}`), ficha);
     assert.ok(grupo.endsWith(`\nUnirme al grupo: ${SUCURSALES.salk.grupo}`), grupo);
+    assert.doesNotMatch(grupo, /eldolaron\.com\/g\//, 'el respaldo no depende de la ruta medible (#1044)');
     assert.match(ficha, /^📍 Av\. Salk 1010\./);
     // El turno se guardó aunque el interactivo fallara.
     assert.equal(JSON.parse(env.EVENTS.guardados.get('historial:5214421234567')).length, 4);

@@ -138,6 +138,28 @@ def check_enlaces_page(errors):
         errors.append("sitemap.xml is missing enlaces")
 
 
+def check_grupos_page(errors):
+    """Issue #1044: /grupos es una página de tres botones; cada uno va por la ruta medible del Worker (site/src/worker.mjs)."""
+    html = (PUBLIC / "grupos.html").read_text(encoding="utf-8")
+    page = Page()
+    page.feed(html)
+    if page.language not in {"es", "es-MX"} or page.h1_count != 1:
+        errors.append("grupos: expected Spanish lang and exactly one h1")
+    if 'href="https://eldolaron.com/grupos"' not in html:
+        errors.append("grupos: wrong canonical")
+    if re.search(r"\[[^\]]+\]", "".join(page.text)):
+        errors.append("grupos: unfilled bracket placeholder in page text")
+    stores = re.findall(r'<a class="tienda" data-tienda="(\w+)" href="([^"]+)"', html)
+    if stores != [(key, f"/g/{key}/pagina") for key in ("soledad", "romero", "salk")]:
+        errors.append(f"grupos: expected exactly the 3 store buttons to /g/<tienda>/pagina, found {stores}")
+    if re.search(r"https?://(?!(?:www\.)?eldolaron\.com|www\.w3\.org)", "".join(f'"{r}"' for r in page.references)):
+        errors.append("grupos: unexpected external reference")
+    for reference in page.references + re.findall(r"url\(['\"]?([^)'\"]+)", html):
+        url = urlsplit(reference)
+        if not url.scheme and url.path.lstrip("/") and not url.path.startswith("/g/") and not (PUBLIC / unquote(url.path.lstrip("/"))).is_file():
+            errors.append(f"grupos: missing local reference {reference}")
+
+
 def main():
     page = Page()
     page.feed((PUBLIC / "index.html").read_text(encoding="utf-8"))
@@ -145,6 +167,7 @@ def main():
     check_json_ld((PUBLIC / "index.html").read_text(encoding="utf-8"), "".join(page.text), errors)
     check_saldo_page(errors)
     check_enlaces_page(errors)
+    check_grupos_page(errors)
     if page.language not in {"es", "es-MX"} or page.h1_count != 1:
         errors.append("Expected Spanish lang and exactly one h1")
     if re.search(r"\[[^\]]+\]", "".join(page.text)):

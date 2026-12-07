@@ -3,6 +3,8 @@
 // site/public/enlaces.js (STORES: dirección, referencia, horario, mapa y grupo) e index.html.
 // Un solo grupo por tienda (Soledad: el general, #1028); el bot no ofrece el de ropa.
 // `whatsapp/sucursales.test.mjs` falla si algún dato deja de coincidir con esa fuente.
+import { GRUPOS, enlaceMedible } from '../site/src/grupos.mjs'; // fuente única de los enlaces de grupo (Issue #1044)
+
 export const ENLACES = 'https://eldolaron.com/enlaces'; // site/public/enlaces.js (SHARE_URL)
 
 export const SUCURSALES = {
@@ -14,7 +16,7 @@ export const SUCURSALES = {
     abre: { semana: [11, 20], domingo: [11, 20] },
     // Enlace corto aprobado en #583; apunta a la misma dirección que el `maps` del sitio.
     mapa: 'https://maps.app.goo.gl/RgWXq1AUvyXsV9ts6',
-    grupo: 'https://eldolaron.com/general',
+    grupo: GRUPOS.soledad,
     palabras: ['soledad', 'jardin', 'hidalgo'],
   },
   romero: {
@@ -24,7 +26,7 @@ export const SUCURSALES = {
     horario: 'Lunes a sábado · 9:00 a. m. a 7:00 p. m.', horarioExtra: 'Domingos cerrado',
     abre: { semana: [9, 19], domingo: null },
     mapa: 'https://www.google.com/maps/dir/?api=1&destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P.',
-    grupo: 'https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ',
+    grupo: GRUPOS.romero,
     // «Himno Nacional»: así ubica mucha gente esta tienda (dicho por Isaac, Issue #1025).
     palabras: ['romero', 'coronel', 'cnel', 'himno', 'independencia', 'judicial'],
   },
@@ -35,7 +37,7 @@ export const SUCURSALES = {
     horario: 'Lunes a sábado · 10:00 a. m. a 8:00 p. m.', horarioExtra: 'Domingos · 10:00 a. m. a 3:00 p. m.',
     abre: { semana: [10, 20], domingo: [10, 15] },
     mapa: 'https://www.google.com/maps/dir/?api=1&destination=Av.+Salk+1010%2C+Col.+Progreso%2C+San+Luis+Potos%C3%AD%2C+S.L.P.',
-    grupo: 'https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ',
+    grupo: GRUPOS.salk,
     palabras: ['salk', 'progreso', 'place'],
   },
 };
@@ -56,13 +58,14 @@ export const SITIO = 'https://eldolaron.com';
 
 /**
  * Ficha corta de UNA sucursal: dos mensajes con un botón de enlace cada uno (WhatsApp admite un solo botón por mensaje),
- * sin pegar URLs. El primero lleva la foto de la fachada, 📍 dirección y referencia, 🕒 horario y «Cómo llegar».
+ * sin pegar URLs. El botón «Unirme al grupo» va por el enlace medible (origen `bot`, Issue #1044); `directo` es el del grupo, que usan el
+ * respaldo de texto y el historial (interactivos.mjs) para que nadie se quede sin entrar si la ruta medible falla. El primero lleva la foto de la fachada, 📍 dirección y referencia, 🕒 horario y «Cómo llegar».
  */
 export const fichaDe = (clave) => {
   const s = SUCURSALES[clave];
   return [
     { cuerpo: `📍 ${s.direccion}. ${s.referencia}\n🕒 ${horarioDe(s)}`, enlace: { titulo: 'Cómo llegar', url: s.mapa }, imagen: `${SITIO}/assets/fachada-${clave}.jpg` },
-    { cuerpo: 'Entérate primero de lo que llega 👇', enlace: { titulo: 'Unirme al grupo', url: s.grupo } },
+    { cuerpo: 'Entérate primero de lo que llega 👇', enlace: { titulo: 'Unirme al grupo', url: enlaceMedible(clave, 'bot'), directo: s.grupo } },
   ];
 };
 

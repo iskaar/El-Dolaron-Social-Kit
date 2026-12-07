@@ -82,7 +82,8 @@ test('#1034: con una sucursal nombrada llega su ficha corta: foto, dirección, h
     assert.equal(ficha.imagen, `https://eldolaron.com/assets/fachada-${clave}.jpg`);
     assert.match(ficha.cuerpo, new RegExp(`^📍 ${SUCURSALES[clave].direccion.replace('.', '\\.')}\\. .*\\n🕒 `, 's'));
     assert.equal(grupo.enlace.titulo, 'Unirme al grupo');
-    assert.equal(grupo.enlace.url, SUCURSALES[clave].grupo);
+    assert.equal(grupo.enlace.url, `https://eldolaron.com/g/${clave}/bot`); // botón: enlace medible (#1044)
+    assert.equal(grupo.enlace.directo, SUCURSALES[clave].grupo); // respaldo e historial: el grupo, sin la ruta medible
     assert.equal(grupo.imagen, undefined);
   }
   // Dos sucursales a la vez: botones de tienda, sin elegir por la persona.
@@ -168,7 +169,7 @@ test('sin promocion vigente: las preguntas de promo invitan a los grupos; aparta
   const grupos = respuestaFijaConClave('quiero unirme al grupo');
   assert.equal(grupos.clave, 'grupos');
   assert.deepEqual(botones(grupos).map((b) => b.title), TIENDAS);
-  const urls = ['soledad', 'romero', 'salk'].map((k) => respuestaFijaConClave(k).mensajes[1].enlace.url);
+  const urls = ['soledad', 'romero', 'salk'].map((k) => respuestaFijaConClave(k).mensajes[1].enlace.directo);
   [/eldolaron\.com\/general/, /chat\.whatsapp\.com\/JL3BmCeiTG605owdTL2IHQ/, /chat\.whatsapp\.com\/JhnVd8oEChs99rUptOUdLJ/].forEach((re, i) => assert.match(urls[i], re));
   assert.equal(respuestaFijaConClave('¿Dónde están?').clave, 'ubicacion');
   assert.match(respuestaPara('me lo pueden apartar'), /\$100.*7 días.*cualquiera de las 3 tiendas/);
@@ -279,7 +280,7 @@ test('#1034: quien llega de un anuncio con «Hola» recibe la bienvenida con bot
     assert.equal(envio.llamadas.length, 3); // ficha (foto + «Cómo llegar») y «Unirme al grupo»
     assert.equal(envio.llamadas[1].cuerpo.interactive.type, 'cta_url');
     assert.match(envio.llamadas[1].cuerpo.interactive.body.text, /Av\. Salk 1010.*Domingos · 10:00 a\. m\. a 3:00 p\. m\./s);
-    assert.equal(envio.llamadas[2].cuerpo.interactive.action.parameters.url, SUCURSALES.salk.grupo);
+    assert.equal(envio.llamadas[2].cuerpo.interactive.action.parameters.url, "https://eldolaron.com/g/salk/bot");
     // Con `referral` pero una pregunta concreta que no es del FAQ: nada de bienvenida; va al modelo (aquí sin clave, al respaldo).
     const juguetes = { id: 'wamid.b1', from: '5214420000002', type: 'text', text: { body: '¿tienen juguetes?' }, referral: { source_type: 'ad', source_id: '1' } };
     await worker.fetch(firmado(evento([juguetes])), env, ctx);
