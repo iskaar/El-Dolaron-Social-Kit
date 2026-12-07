@@ -506,7 +506,7 @@ test('abono del personal a un apartado de revendedora: entra al corte de su caja
   assert.equal(despues.anticipo, 0);   // sigue siendo un apartado de revendedora
   assert.equal(despues.venta_id, null);   // en tienda no se liquida ni se emite ticket
   const dias = (Date.parse(despues.vence_en) - Date.now()) / 86_400_000;
-  assert.ok(dias > 6.9 && dias < 7.1, `vence en ${dias} d (antes 2)`);
+  assert.ok(dias > 6.9 && dias < 8 && despues.vence_en.endsWith('T05:59:59.999Z'), `vence en ${dias} d (antes 2)`);   // #1010: al fin del día de tienda del día 7
   assert.ok(Date.parse(despues.saldo_vence_en) > Date.parse(despues.vence_en));
   assert.equal(stockDe(t.db, p.id as string), 0);
   assert.equal((t.db.prepare('select count(*) as n from ventas').get() as any).n, 0);
@@ -795,7 +795,7 @@ test('#838 el primer pago de un apartado de revendedora da sus 7 días; el segun
   comoUsuario(t.env, DUENO);
   assert.equal((await abonar(t, ped.folio, 5000)).status, 200);
   const dias = (Date.parse(fila(t.db, 'select vence_en from pedidos where id = ?', ped.id).vence_en) - Date.now()) / 86_400_000;
-  assert.ok(dias > 6.9 && dias < 7.1, String(dias));
+  assert.ok(dias > 6.9 && dias < 8, String(dias));   // #1010: al fin del día de tienda del día 7
   const corto = new Date(Date.now() + 3_600_000).toISOString();
   t.db.prepare('update pedidos set vence_en = ? where id = ?').run(corto, ped.id);
   const saldoVence = fila(t.db, 'select saldo_vence_en from pedidos where id = ?', ped.id).saldo_vence_en;

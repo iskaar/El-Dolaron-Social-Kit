@@ -23,6 +23,15 @@ import { gananciasDe, mesesDe, inicioMesTienda, codigoDeRespuesta } from '../pub
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FORMAS_PAGO = new Set(['efectivo', 'tarjeta', 'transferencia']);
 export const DIAS_APARTADO = 7;
+/**
+ * #1010: el plazo en días termina en el ÚLTIMO milisegundo del día de tienda (UTC-6 fijo) `dias` días después del día de `momento`.
+ * No es la medianoche siguiente: `vence_en <= ahora` del cron sigue falso todo ese día (hasta su último ms), y la fecha que ven la caja y el cliente (zona
+ * de la tienda) sigue siendo la del día 7 en vez de saltar al 8.
+ */
+const finDelDia = (momento: Date, dias: number) => {
+  const local = new Date(momento.getTime() - 6 * 3_600_000);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + dias + 1) + 6 * 3_600_000 - 1);
+};
 // Revendedora externa (#575): aparta sin anticipo. El plazo corto lo cierra el cron de siempre (vence_en).
 export const HORAS_REVENDEDORA = 48;
 // Socio del portal (#668): aparta en linea sin anticipo y paga por transferencia; sin pago, 24 h y la pieza vuelve. Al registrar su abono se extiende a 7 dias.
@@ -395,7 +404,8 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
 
   const momento = new Date();
   const ahora = momento.toISOString();
-  const vence = new Date(momento.getTime() + (modo === 'portal' ? HORAS_PORTAL * 3_600_000 : modo === 'revendedora' ? HORAS_REVENDEDORA * 3_600_000 : DIAS_APARTADO * 86_400_000));
+  const base = new Date(momento.getTime() + (modo === 'portal' ? HORAS_PORTAL * 3_600_000 : modo === 'revendedora' ? HORAS_REVENDEDORA * 3_600_000 : DIAS_APARTADO * 86_400_000));
+  const vence = modo === 'portal' || modo === 'revendedora' ? base : finDelDia(momento, DIAS_APARTADO);   // saldo_vence_en sigue contando desde `base`
   try {
     await env.DB.batch([
       env.DB.prepare(
@@ -403,7 +413,7 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
                               forma_pago, caja, saldo, saldo_vence_en, creado_en, actualizado_en, recoge_en)
          values (?, (select coalesce(max(folio), 0) + 1 from pedidos), ?, ?, ?, ?, ?, 'apartado', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(id, cliente, telefono, entrega, envio, correo, vence.toISOString(), anticipo, formaPago, caja,
-        anticipo, sumarMeses(vence, 1), ahora, ahora, recogeEn),
+        anticipo, sumarMeses(base, 1), ahora, ahora, recogeEn),
       ...(transf ? [sentenciaTransferencia(env, transf, correo, ahora, 'anticipo', { pedido: id })] : []),
       // Nace separada la pieza que sale de la tienda de quien levanta el pedido (la tiene a la mano); las demás esperan su aviso.
       ...ids.map((productoId) => env.DB.prepare(
@@ -806,7 +816,8 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   const reportado = tipo === 'abono' && vencido && !!await env.DB.prepare("select 1 as x from pagos_reportados where pedido_id = ? and estado = 'pendiente'").bind(pedido.id).first();
   if ((pedido.entrega !== 'envio' && !abonoEnTienda) || pedido.estado !== 'apartado' || pedido.liquidado_en || (vencido && !reportado))
     return json({ error: 'El paquete ya no está abierto o venció. Actualiza la lista.' }, 409);
-  const vence = new Date(momento.getTime() + DIAS_APARTADO * 86_400_000);
+  const base = new Date(momento.getTime() + DIAS_APARTADO * 86_400_000);   // saldo_vence_en sigue contando desde aquí
+  const vence = finDelDia(momento, DIAS_APARTADO);
   let precio = 0;
   let precioCatalogo = 0;
   let origen: string = TIENDA_CENTRAL;
@@ -859,7 +870,7 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
       env.DB.prepare(`update pedidos set saldo = saldo + ?1, envio = ?2, vence_en = ?3,
         saldo_vence_en = ?4, actualizado_en = ?5, revision = revision + 1 where id = ?6`)
         .bind(tipo === 'abono' ? importe : 0, envio, mismoPlazo ? pedido.vence_en : vence.toISOString(),
-          mismoPlazo ? pedido.saldo_vence_en : sumarMeses(vence, 1), ahora, pedido.id),
+          mismoPlazo ? pedido.saldo_vence_en : sumarMeses(base, 1), ahora, pedido.id),
       ...(liquidado ? await ventaDePaquete(env, pedido.id, id, total, ahora, correo,
         tipo === 'abono' ? caja : pedido.caja, tipo === 'abono' ? formaPago : String(pedido.forma_pago)) : []),
       // La respuesta se guarda en el mismo batch: conserva el resultado original incluso después de otros movimientos.
