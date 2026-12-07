@@ -67,7 +67,7 @@
   .pedido .guia input { padding: 8px 10px; font-size: 15px; }
   .vacio { color: #78839a; font-size: 14px; margin: 4px 0; }
   #recibo { border: 2px solid var(--verde); border-radius: 10px; padding: 10px 12px; margin-top: 8px; font-size: 15px; }
-  #recibo[hidden], #recibo-wa[hidden] { display: none; }
+  #recibo[hidden], #recibo-wa[hidden], #recibo-imprimir[hidden] { display: none; }
   #recibo p { margin: 0 0 8px; }
   #recibo .nota:empty { display: none; }
   .pedido details.pagos { font-size: 14px; }
@@ -103,7 +103,9 @@
       <div class="folio" id="listo-folio"></div>
       <p id="listo-resumen"></p>
       <div class="aviso" id="listo-aviso" role="status"></div>
+      <div class="aviso" id="listo-impresion" role="status"></div>
       <div class="acciones">
+        <button class="boton" id="listo-imprimir" type="button">Imprimir comprobante</button>
         <a class="boton wa" id="listo-wa" target="_blank" rel="noopener">WhatsApp: confirmar</a>
         <button class="boton" id="otro-apartado" type="button">Nuevo apartado</button>
       </div>
@@ -125,6 +127,14 @@
         <input id="cliente" maxlength="80" required>
         <label for="telefono">WhatsApp (10 dígitos)</label>
         <input id="telefono" type="tel" inputmode="numeric" maxlength="16" required>
+
+        <fieldset>
+          <legend>¿El cliente está aquí en la tienda?</legend>
+          <div class="opciones">
+            <label><input type="radio" name="aqui" value="si" required> Sí, está aquí</label>
+            <label><input type="radio" name="aqui" value="no" required> No, es por WhatsApp</label>
+          </div>
+        </fieldset>
 
         <fieldset>
           <legend>Entrega</legend>
@@ -187,8 +197,10 @@
     <div class="aviso" id="aviso-lista" role="status"></div>
     <div id="recibo" hidden aria-live="polite">
       <p id="recibo-texto"></p>
+      <button class="boton chico" id="recibo-imprimir" type="button">Imprimir comprobante</button>
       <a class="boton chico wa" id="recibo-wa" target="_blank" rel="noopener">WhatsApp: mandar recibo</a>
       <p class="nota" id="recibo-cajon"></p>
+      <div class="aviso" id="recibo-impresion" role="status"></div>
     </div>
     <div class="aviso error" id="aviso-red" role="status"></div>
     <button class="boton" id="recuperar-movimiento" type="button" hidden>Reintentar movimiento pendiente</button>
@@ -256,7 +268,7 @@
         <div class="aviso error" id="mover-clave-error" role="alert"></div>
         <div class="nota" id="mover-cobro" aria-live="polite"></div>
       </div>
-      <p class="nota">Se registra en la caja elegida arriba. En efectivo, guarda el abono y abre el cajón desde /caja.</p>
+      <p class="nota">Se registra en la caja elegida arriba. En efectivo, el cajón se abre solo si la impresora está lista; si no, ábrelo desde /caja.</p>
     </div>
     <div class="aviso" id="mover-aviso" role="status"></div>
     <div class="botones">
@@ -269,6 +281,7 @@
 <script type="module">
 import { envioDe, anticipoMinimoDe, transferenciaDe, importeDeComprobante, BANCOS } from '/venta.js';
 import { codigoDeDigitos } from '/code128.js';
+import { reconectarImpresora, conectarImpresora, impresoraLista, imprimirApartado, abrirCajon, soltarImpresora, explicarErrorUsb, errorImpresora } from '/impresora.js';
 
 const $ = (id) => document.getElementById(id);
 // Nombres, clientes y guías los escribe una persona: texto, nunca HTML.
@@ -351,6 +364,7 @@ let catalogo = new Map();
 let piezas = [];            // { id, codigo, nombre, precio, stock, cantidad }
 let idIntento = null;       // un solo id por intento: reintentar tras un fallo de red no duplica el apartado
 let anticipoTocado = false;
+let formaTocada = false;    // #1009: si la cajera ya eligió la forma de pago, «Sí está aquí» no la cambia
 let enviando = false;
 
 async function cargarCatalogo() {
@@ -420,6 +434,8 @@ $('piezas').addEventListener('click', (e) => {
 });
 
 const entrega = () => document.querySelector('input[name="entrega"]:checked').value;
+/** #1009: 'si' | 'no' | undefined. No hay respuesta por omisión y no se manda al servidor. */
+const aqui = () => document.querySelector('input[name="aqui"]:checked')?.value;
 const telefonoLimpio = () => {
   const digitos = $('telefono').value.replace(/\D/g, '');
   return digitos.length === 12 && digitos.startsWith('52') ? digitos.slice(2) : digitos;
@@ -439,6 +455,7 @@ function calcular() {
   if (!piezas.length) motivo = 'Agrega al menos una pieza.';
   else if (!($('cliente').value.trim())) motivo = 'Escribe el nombre del cliente.';
   else if (telefonoLimpio().length !== 10) motivo = 'El WhatsApp debe tener 10 dígitos.';
+  else if (!aqui()) motivo = 'Elige si el cliente está aquí en la tienda.';
   else if (!Number.isSafeInteger(anticipo) || anticipo < minimo) motivo = `El anticipo mínimo es ${pesos(minimo)}.`;
   else if (anticipo > total) motivo = `El anticipo no puede pasar del total (${pesos(total)}).`;
   else if (!$('caja-nombre').value) motivo = 'Para cobrar elige arriba qué caja es esta computadora.';
@@ -495,6 +512,14 @@ for (const id of ['clave', 'monto-transf', 'banco']) $(id).addEventListener('inp
 for (const id of ['cliente', 'telefono', 'forma']) $(id).addEventListener('input', () => { quitarError(); mostrarTransferencia(); validar(); });
 $('anticipo').addEventListener('input', () => { anticipoTocado = true; quitarError(); pintar(); });
 for (const r of document.querySelectorAll('input[name="entrega"]')) r.addEventListener('change', pintar);
+// #1009: «Sí, está aquí» pone Efectivo mientras nadie haya elegido la forma de pago; «No» la deja como siempre (transferencia).
+$('forma').addEventListener('input', () => { formaTocada = true; });
+for (const r of document.querySelectorAll('input[name="aqui"]')) r.addEventListener('change', () => {
+  if (!formaTocada) $('forma').value = aqui() === 'si' ? 'efectivo' : 'transferencia';
+  quitarError();
+  mostrarTransferencia();
+  pintar();
+});
 const quitarError = () => { if ($('aviso').classList.contains('error')) decir('aviso', ''); };
 
 /* ---------- mensajes de WhatsApp ---------- */
@@ -550,6 +575,7 @@ $('form-apartado').addEventListener('submit', async (e) => {
   $('apartar').disabled = true;
   decir('aviso', 'Apartando…');
   idIntento ??= crypto.randomUUID();
+  const estaAqui = aqui() === 'si';   // se lee antes de que mostrarListo limpie la pregunta
   const cuerpo = {
     id: idIntento,
     lineas: piezas.map((p) => ({ producto_id: p.id, cantidad: p.cantidad })),
@@ -581,13 +607,15 @@ $('form-apartado').addEventListener('submit', async (e) => {
     if (r.status === 409) cargarCatalogo();   // alguna pieza ya no está: el catálogo se actualiza
     return;
   }
-  mostrarListo(datos.pedido, cuerpo.forma_pago, datos.excedente_transferencia);
+  mostrarListo(datos.pedido, cuerpo.forma_pago, datos.excedente_transferencia, estaAqui);
 });
 
-function mostrarListo(p, forma, excedente = 0) {
+function mostrarListo(p, forma, excedente = 0, imprimir = false) {
   idIntento = null;
   piezas = [];
   anticipoTocado = false;
+  formaTocada = false;
+  for (const r of document.querySelectorAll('input[name="aqui"]')) r.checked = false;   // cada apartado pregunta de nuevo
   for (const id of ['cliente', 'telefono', 'clave', 'monto-transf', 'banco']) $(id).value = '';
   limpiarAdjunto('comprobante'); $('comprobante-aviso').textContent = '';
   document.querySelector('input[name="entrega"][value="tienda"]').checked = true;
@@ -606,9 +634,57 @@ function mostrarListo(p, forma, excedente = 0) {
   $('listo').scrollIntoView({ block: 'nearest' });
   cargarLista();
   cargarCatalogo();
-  // ponytail: sin abrir el cajon desde aqui; tomar el USB en esta pestana se lo quita a /caja.
-  if (forma === 'efectivo') decir('listo-aviso', 'Guarda el anticipo en el cajón: ábrelo con «Abrir cajón» en la caja.', 'ok');
+  decir('listo-impresion', '');
+  const nota = 'Guarda el anticipo en el cajón: ábrelo con «Abrir cajón» en la caja.';
+  if (forma === 'efectivo') decir('listo-aviso', nota, 'ok');
+  comprobanteListo = { pedido: p, que: `El apartado P-${p.folio}`, efectivo: forma === 'efectivo', cajon: false, aviso: 'listo-impresion', nota: 'listo-aviso', textoNota: nota };
+  // El apartado YA está registrado (201): imprimir no reintenta nada. Con «No, es por WhatsApp» no se toca la impresora.
+  if (imprimir) imprimirComprobante(comprobanteListo);
 }
+
+/* ---------- comprobante impreso (#1009) ---------- */
+
+// /pedidos toma la impresora solo mientras sale el papel y la suelta: así la caja (otra pestaña, o esta misma al volver) la puede tomar.
+let comprobanteListo = null;    // lo que reimprime el botón del panel «Apartado registrado»
+let comprobanteRecibo = null;   // lo que imprime el botón del recibo de un abono
+let imprimiendo = false;
+/**
+ * Abre el cajón (una vez por pago en efectivo) e imprime el comprobante de `c.pedido`; con `imprimir: false` solo abre el cajón.
+ * El pago ya está registrado: una falla nunca lo deshace ni lo repite, solo avisa y deja el botón para reintentar.
+ * Sin permiso previo, solo un clic real (`desdeClic`) puede pedirlo: tras el POST ya no hay clic vigente.
+ */
+async function imprimirComprobante(c, { imprimir = true, desdeClic = false } = {}) {
+  if (imprimiendo) return;
+  imprimiendo = true;
+  let motivo = '';
+  if (imprimir) decir(c.aviso, 'Imprimiendo comprobante…');
+  try {
+    if (!('usb' in navigator)) motivo = 'este navegador no puede usar la impresora: usa la computadora de la caja';
+    else {
+      if (!impresoraLista() && !(await reconectarImpresora()) && desdeClic) await conectarImpresora();
+      if (!impresoraLista()) motivo = 'la impresora no está lista (falta darle permiso desde la caja, o la tiene abierta otra pestaña)';
+      else {
+        if (c.efectivo && !c.cajon) c.cajon = await abrirCajon();
+        if (imprimir && !(await imprimirApartado(c.pedido))) motivo = errorImpresora() || 'la impresora no respondió';
+      }
+    }
+  } catch (error) {
+    motivo = explicarErrorUsb(error);
+  } finally {
+    await soltarImpresora();
+    imprimiendo = false;
+  }
+  if (c.efectivo) $(c.nota).textContent = c.cajon ? '' : c.textoNota;
+  if (imprimir) decir(c.aviso, motivo
+    ? `${c.que} ya quedó registrado, pero el comprobante no salió: ${motivo}. Toca «Imprimir comprobante» para reintentar, o mándalo por WhatsApp.`
+    : 'Comprobante impreso.', motivo ? 'error' : 'ok');
+}
+$('listo-imprimir').addEventListener('click', () => {
+  // La lista ya trae el pedido al día (abonos hechos después): el papel dice lo pagado y lo que falta al momento.
+  comprobanteListo.pedido = pedidos.find((x) => x.folio === comprobanteListo.pedido.folio) ?? comprobanteListo.pedido;
+  imprimirComprobante(comprobanteListo, { desdeClic: true });
+});
+$('recibo-imprimir').addEventListener('click', () => imprimirComprobante(comprobanteRecibo, { desdeClic: true }));
 $('otro-apartado').addEventListener('click', () => { $('listo').hidden = true; $('codigo').focus(); });
 
 /* ---------- listas ---------- */
@@ -1054,8 +1130,14 @@ function mostrarRecibo(folio, importe, forma) {
   // Sin pedido no queda enlace: el href del recibo anterior sería de otro cliente.
   if (p) $('recibo-wa').href = enlaceWhatsApp(p.telefono, mensajeAbono(p, importe));
   else $('recibo-wa').removeAttribute('href');
-  $('recibo-cajon').textContent = forma === 'efectivo' ? 'En efectivo: guarda el abono en el cajón; ábrelo con «Abrir cajón» en la caja.' : '';
+  const nota = 'En efectivo: guarda el abono en el cajón; ábrelo con «Abrir cajón» en la caja.';
+  $('recibo-cajon').textContent = forma === 'efectivo' ? nota : '';
+  $('recibo-imprimir').hidden = !p;
+  decir('recibo-impresion', '');
+  comprobanteRecibo = { pedido: p, que: `El abono de P-${folio}`, efectivo: forma === 'efectivo', cajon: false, aviso: 'recibo-impresion', nota: 'recibo-cajon', textoNota: nota };
   $('recibo').hidden = false;
+  // El cajón se abre solo si la impresora ya está lista (sin pedir permiso); si no, queda la nota de arriba. El papel sale con el botón.
+  if (forma === 'efectivo') imprimirComprobante(comprobanteRecibo, { imprimir: false });
 }
 
 pintar();
