@@ -30,7 +30,7 @@ Desde #285/#499 **sí contesta**: FAQ fijo (`respuestas.mjs`), modelo con herram
 
 Aviso al equipo (#1029): cuando el asistente escala (pausa de 30 minutos) o llega una imagen que no puede leer, el Worker llama una vez por pausa a `POST /api/asistente/aviso` de la app (mismo service binding `TIENDA` y `ASISTENTE_TOKEN`; marca KV `avisado:<número>` de 30 minutos). La app manda un push a todo dispositivo con notificaciones activas (gerencia abre `/mensajes`, el equipo `/avisos`) o, sin dispositivos, un correo a gerencia. El aviso lleva solo un texto fijo: nunca el teléfono ni lo que escribió el cliente. Si falla o tarda, la respuesta al cliente ya salió. Primero se despliega la app y luego este Worker.
 
-Las tres sucursales (dirección, horario, mapa, grupo) viven en `sucursales.mjs`, copiadas de `site/public/enlaces.js`. `sucursales.test.mjs` falla si el sitio cambia y el bot no. Si cambia una sucursal, un horario o un grupo: edita el sitio, `sucursales.mjs` y despliega este Worker.
+Las tres sucursales (dirección, horario, mapa, grupo) viven en `sucursales.mjs`, copiadas de `site/public/enlaces.js`. `sucursales.test.mjs` falla si el sitio cambia y el bot no. Si cambia una sucursal, un horario o un grupo: edita el sitio, `sucursales.mjs` y despliega este Worker. Cada tienda tiene un solo grupo (Soledad: `eldolaron.com/general`); el asistente no ofrece el de ropa (#1028).
 
 Límite de cuerpo: 1 MiB, comprobado también durante lectura de streams. Solo sirve el host indicado y `/webhook` con GET/POST. No desactivar Cloudflare Access en los hosts de empleados.
 

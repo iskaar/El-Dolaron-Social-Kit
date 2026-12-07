@@ -19,7 +19,7 @@ const precio = (centavos) => new Intl.NumberFormat('es-MX', {
 // ponytail: sin la fecha del viernes de envío (la ficha la calcula); la vista previa se guarda en WhatsApp y se vencería.
 function descripcion(p) {
   const paga = p.precio < APARTADO ? 'Se paga completa al apartar.' : `Apártala con ${precio(APARTADO)} por 7 días.`;
-  return `${p.ultima === true ? '¡Última pieza! ' : ''}${paga} Recoge en Soledad (11 a 8) o te la enviamos el viernes (envío nacional gratis desde ${precio(ENVIO_GRATIS_DESDE)}; si no, ${precio(ENVIO_COSTO)}).`;
+  return `${p.ultima === true ? '¡Última pieza! ' : ''}${paga} Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes (envío nacional gratis desde ${precio(ENVIO_GRATIS_DESDE)}; si no, ${precio(ENVIO_COSTO)}).`;
 }
 
 /** La pieza o null; nunca lanza. Solo acepta lo que la API promete (código igual, precio entero, foto de la API). */

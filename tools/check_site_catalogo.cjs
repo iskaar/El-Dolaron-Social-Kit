@@ -25,8 +25,8 @@ assert.equal(viernesDeEnvio("2026-11-06T16:00:00Z"), "2026-11-13");   // viernes
 assert.equal(fechaCorta("2026-11-06"), "6 de noviembre");
 assert.equal(fechaCorta("2026-12-18"), "18 de diciembre");
 const SABADO = Date.parse("2026-10-31T18:00:00Z");
-assert.equal(lineaApartado({ precio: 15000 }, SABADO), "Apártala con $100 por 7 días. Recoge en Soledad (11 a 8) o te la enviamos el viernes 6 de noviembre (envío nacional gratis desde $1,000; si no, $99).");
-assert.equal(lineaApartado({ precio: 5000 }, SABADO), "Se paga completa al apartar. Recoge en Soledad (11 a 8) o te la enviamos el viernes 6 de noviembre (envío nacional gratis desde $1,000; si no, $99).");
+assert.equal(lineaApartado({ precio: 15000 }, SABADO), "Apártala con $100 por 7 días. Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes 6 de noviembre (envío nacional gratis desde $1,000; si no, $99).");
+assert.equal(lineaApartado({ precio: 5000 }, SABADO), "Se paga completa al apartar. Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes 6 de noviembre (envío nacional gratis desde $1,000; si no, $99).");
 const sudadera = { nombre: "Sudadera Nike", talla: "M", codigo: "ED-001850", precio: 15000 };
 assert.equal(enlaceLoQuiero(sudadera), "https://wa.me/524445437754?text=Quiero%20producto%20ED-001850");   // solo el código, nada más
 
@@ -207,7 +207,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.equal(f[".piece-dialog-price"].children.at(-1).textContent, "Ahorras $600");
   assert.equal(f[".ficha-barprecio"].textContent, "$300");
   assert.equal(f[".piece-dialog-stamp"].hidden, false);
-  assert.match(f[".ficha-compra"].textContent, /^Apártala con \$100 por 7 días\. Recoge en Soledad \(11 a 8\) o te la enviamos el viernes \d+ de \w+ \(envío nacional gratis desde \$1,000; si no, \$99\)\.$/);
+  assert.match(f[".ficha-compra"].textContent, /^Apártala con \$100 por 7 días\. Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes \d+ de \w+ \(envío nacional gratis desde \$1,000; si no, \$99\)\.$/);
   assert.equal(f[".ficha-pista"].hidden, false);   // primera vez, sin sessionStorage: se muestra
   abre(1);
   assert.equal(f[".piece-dialog-meta"].textContent, "Hogar y cocina · ED-6");   // sin marca, la categoría
