@@ -24,7 +24,11 @@ La verificación GET funciona con `WHATSAPP_VERIFY_TOKEN`. POST exige la firma `
 
 ## Alcance y retención
 
-Guarda cada evento firmado en el namespace KV privado `el-dolaron-whatsapp-events` durante **7 días** antes de responder 200. No publica números ni mensajes en logs y no tiene API pública para leerlos. Reintentos pueden dejar copias; no se ejecutan acciones de negocio. Es un buzón técnico temporal: **no responde, no envía mensajes y no ofrece bandeja de atención**. Añadir procesamiento antes de depender de él para atención a clientes. Los fallos de guardado responden 503 para permitir reintentos de Meta.
+Guarda cada evento firmado en el namespace KV privado `el-dolaron-whatsapp-events` durante **7 días** antes de responder 200. Ese mismo KV guarda lo que usa el asistente (`historial:`, `pausado:`, `respondido:`, `cuota:`, `rafaga:`, todo con vencimiento) y lo que contesta (`saliente:`); la app lo lee en `/mensajes` (detrás de Cloudflare Access). No publica números ni mensajes en logs y no tiene API pública para leerlos. Reintentos pueden dejar copias. Las conversaciones no están en D1 y, pasados 7 días, no existen.
+
+Desde #285/#499 **sí contesta**: FAQ fijo (`respuestas.mjs`), modelo con herramientas (`asistente.mjs`), límites (`limites.mjs`) y pausa de 30 minutos cuando escala a una persona. Qué hace con cada mensaje: texto → FAQ o modelo; imagen, audio, video, documento, ubicación o contacto → una invitación a escribir; reacciones y stickers → nada. El texto prellenado de los anuncios de Clic a WhatsApp debe empezar con «Hola»: así el saludo da la bienvenida con las 3 tiendas (#1025). Una pregunta concreta, venga o no de un anuncio, se contesta sin bienvenida (FAQ o modelo). Si el primer mensaje trae `referral`, el log solo anota `whatsapp_anuncio` para contarlos, sin datos del anuncio.
+
+Las tres sucursales (dirección, horario, mapa, grupo) viven en `sucursales.mjs`, copiadas de `site/public/enlaces.js`. `sucursales.test.mjs` falla si el sitio cambia y el bot no. Si cambia una sucursal, un horario o un grupo: edita el sitio, `sucursales.mjs` y despliega este Worker.
 
 Límite de cuerpo: 1 MiB, comprobado también durante lectura de streams. Solo sirve el host indicado y `/webhook` con GET/POST. No desactivar Cloudflare Access en los hosts de empleados.
 
@@ -33,7 +37,7 @@ Límite de cuerpo: 1 MiB, comprobado también durante lectura de streams. Solo s
 Desde la raíz, con Node 24 y el Wrangler existente de `app/` (sin nuevas dependencias):
 
 ```powershell
-node --test whatsapp/worker.test.mjs
+node --test whatsapp/*.test.mjs
 python tools/validate_assets.py
 $wranglerWhatsApp = 'C:\Users\isaac\Claude\Projects\El-Dolaron\app\node_modules\.bin\wrangler.cmd'
 & $wranglerWhatsApp deploy --dry-run --config whatsapp/wrangler.jsonc

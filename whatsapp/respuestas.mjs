@@ -1,38 +1,62 @@
-// Respuestas fijas del FAQ aprobado por Isaac (Issues #285, #497 y #583). Solo datos confirmados:
-// horario, telefonos, ubicacion con mapa, apartado en tienda y los dos grupos de WhatsApp. No hay
-// promocion vigente (la inauguracion termino, #583). Precios y envios no estan confirmados, asi que
-// caen en el respaldo.
+// Respuestas fijas del FAQ aprobado por Isaac (Issues #285, #497, #583 y #1025). Datos de las 3
+// sucursales (dirección, horario, mapa y grupo) de sucursales.mjs, que una prueba compara con el sitio.
+// Apartado y envío salen de site/public/index.html (#visitanos y «Cómo comprar»). No hay promoción
+// vigente (la inauguración terminó, #583). Precios y existencias no están aquí: caen en el respaldo o en el modelo.
+import { BIENVENIDA, ENLACES, LISTA_GRUPOS, LISTA_HORARIOS, LISTA_TIENDAS, PREGUNTA_TIENDA, fichaDe, sucursalesEn } from './sucursales.mjs';
+
 const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+
+const APARTADO = 'Sí apartamos: dejas $100 (o el total si cuesta menos) y te la guardamos 7 días; la recoges en cualquiera de las 3 tiendas. Escríbenos qué te interesa y el equipo te confirma.';
+const ENVIO = 'Sí enviamos a todo el país. Los envíos salen los viernes (pedidos hasta el jueves a las 8 p. m.): cuestan $99 y son gratis desde $1,000. Para apartar tu pieza se dejan $100 (o el total si cuesta menos). Escríbenos qué te interesa y el equipo te confirma el pedido.';
 
 const RESPUESTAS = [
   // Issue #583: sin promo vigente. Sigue primero para que «¿a qué hora es la inauguración?» no caiga en horario.
   { palabras: ['inauguracion', 'inaguracion', 'promocion', 'promociones', 'promo', 'promos', 'descuento', 'descuentos', 'ofertas', 'cupon', 'cien pesos', '100 pesos', 'oferta', 'primeras'],
-    texto: 'Por ahora no tenemos ninguna promoción vigente.\nEn nuestros grupos de WhatsApp te enteras primero de lo que llega: Ropa https://eldolaron.com/ropa y Mercancía General https://eldolaron.com/general\nY te esperamos en Jardín Hidalgo 129, Centro de Soledad: https://maps.app.goo.gl/RgWXq1AUvyXsV9ts6' },
-  { palabras: ['grupo', 'grupos', 'unirme', 'unirse', 'unirnos'],
-    texto: 'Tenemos dos grupos de WhatsApp. Ropa (novedades de ropa americana): https://eldolaron.com/ropa\nMercancía General (hogar, belleza, juguetes y más): https://eldolaron.com/general' },
-  { palabras: ['ubicacion', 'direccion', 'donde', 'llegar', 'ubicados', 'calle', 'soledad', 'mapa'],
-    texto: 'Estamos en Jardín Hidalgo 129, Centro, Soledad de Graciano Sánchez. Abrimos todos los días de 11 a. m. a 8 p. m. Mapa: https://maps.app.goo.gl/RgWXq1AUvyXsV9ts6' },
-  { palabras: ['apartar', 'aparto', 'apartado', 'apartan', 'separar', 'separan', 'reservar'],
-    texto: 'Sí apartamos en tienda: dejas $100 (o el total si cuesta menos) y te lo guardamos 7 días. Escríbenos qué te interesa y el equipo te confirma.' },
-  { palabras: ['horario', 'abren', 'abierto', 'cierran', 'hora'],
-    texto: 'Estamos abiertos todos los días de 11 a. m. a 8 p. m.' },
+    texto: `Por ahora no tenemos ninguna promoción vigente.
+En los grupos de WhatsApp te enteras primero de lo que llega:
+${LISTA_GRUPOS}
+Y te esperamos en cualquiera de nuestras 3 tiendas. ${PREGUNTA_TIENDA}` },
+  { palabras: ['apartar', 'aparto', 'apartado', 'apartan', 'separar', 'separan', 'reservar'], texto: APARTADO },
+  { palabras: ['envio', 'envios', 'enviar', 'envian', 'domicilio', 'entregan', 'mandan'], texto: ENVIO },
+  // Con una sucursal nombrada (o dos), la ficha va antes que las respuestas generales de grupo, ubicación y horario.
+  { sucursal: true },
+  { palabras: ['grupo', 'grupos', 'unirme', 'unirse', 'unirnos', 'enlaces', 'link', 'links'],
+    texto: `Tenemos un grupo de WhatsApp por tienda, más el de ropa americana de Soledad:
+${LISTA_GRUPOS}
+Todos nuestros enlaces: ${ENLACES}` },
+  { palabras: ['ubicacion', 'ubicaciones', 'direccion', 'direcciones', 'donde', 'llegar', 'ubicados', 'calle', 'mapa', 'sucursal', 'sucursales', 'tiendas'],
+    texto: `Tenemos 3 tiendas en San Luis Potosí:
+${LISTA_TIENDAS}
+${PREGUNTA_TIENDA}` },
+  { palabras: ['horario', 'horarios', 'abren', 'abre', 'abierto', 'cierran', 'cierra', 'hora'],
+    texto: `Cada tienda tiene su horario:
+${LISTA_HORARIOS}
+${PREGUNTA_TIENDA}` },
   { palabras: ['telefono', 'numero', 'llamar', 'marcar', 'whatsapp'],
     texto: 'Puedes escribirnos por este WhatsApp o llamar al 444 543 7754. El teléfono fijo es 444 854 5980 (no es WhatsApp).' },
-  { palabras: ['envio', 'envios', 'enviar', 'envian', 'domicilio', 'entregan', 'mandan'],
-    texto: 'Sobre envíos y entregas, el equipo te confirma por aquí mismo. Mientras, te esperamos en tienda de 11 a. m. a 8 p. m.' },
 ];
-const SALUDO = { palabras: ['hola', 'buenas', 'buenos', 'buen'],
-  texto: 'Hola, gracias por escribir a El Dolarón. Únete a nuestros grupos de WhatsApp para ver lo que llega antes que nadie: Ropa https://eldolaron.com/ropa y Mercancía General https://eldolaron.com/general\nTe esperamos en Jardín Hidalgo 129, Centro de Soledad, de 11 a. m. a 8 p. m.: https://maps.app.goo.gl/RgWXq1AUvyXsV9ts6' };
-const RESPALDO = 'Gracias por escribirnos. Eso lo confirma el equipo y te responde por este mismo chat, en horario de 11 a. m. a 8 p. m.';
+const SALUDO = { palabras: ['hola', 'buenas', 'buenos', 'buen'], texto: BIENVENIDA };
+const RESPALDO = 'Gracias por escribirnos. Eso lo confirma el equipo y te responde por este mismo chat durante el horario de las tiendas.';
 
 const contiene = (palabras, texto) => palabras.some((p) => new RegExp(`\\b${p}\\b`).test(texto));
 
-/** Respuesta fija si el mensaje cae en el FAQ o es un saludo; null si hace falta el modelo (Issue #499). */
+/**
+ * Respuesta fija si el mensaje cae en el FAQ o es un saludo; null si hace falta el modelo (Issue #499).
+ * El texto prellenado de los anuncios de Clic a WhatsApp empieza con «Hola», así que su bienvenida sale por
+ * el saludo; cualquier otra pregunta, aunque venga de un anuncio, va al modelo (Issue #1025).
+ */
 export function respuestaFija(texto) {
   const limpio = normalizar(String(texto ?? ''));
-  const hallada = RESPUESTAS.find(({ palabras }) => contiene(palabras, limpio));
-  if (hallada) return hallada.texto;
+  for (const r of RESPUESTAS) {
+    if (r.sucursal) {
+      const claves = sucursalesEn(limpio);
+      if (claves.length === 1) return fichaDe(claves[0]);
+      if (claves.length > 1) return `Tenemos 3 tiendas en San Luis Potosí:
+${LISTA_TIENDAS}
+${PREGUNTA_TIENDA}`;
+    } else if (contiene(r.palabras, limpio)) return r.texto;
+  }
   if (contiene(SALUDO.palabras, limpio)) return SALUDO.texto;
   return null;
 }

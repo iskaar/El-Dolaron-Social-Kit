@@ -71,12 +71,14 @@ test('mensajes de cierre no se contestan con historial', () => {
   assert.equal(esFinDeConversacion('gracias', true), true);
   assert.equal(esFinDeConversacion('gracias', false), false);
   assert.equal(esFinDeConversacion('¿?', true), false);
+  // Issue #1025: «Sí», «1» o «Salk» son respuestas a la pregunta del asistente; antes (menos de 4 letras) se tragaban en silencio.
+  for (const respuesta of ['Sí', 'si', 'no', '1', 'Salk']) assert.equal(esFinDeConversacion(respuesta, true), false, respuesta);
+  for (const cierre of ['👍', ':)', 'ok', 'Gracias']) assert.equal(esFinDeConversacion(cierre, true), true, cierre);
 });
 
 test('el prompt solo afirma los datos aprobados', () => {
   assert.match(PROMPT, /444 543 7754/);
-  assert.match(PROMPT, /11:00 a 20:00/);
-  assert.match(PROMPT, /ventas son en sucursal/);
+  assert.match(PROMPT, /Todos los días · 11:00 a\. m\. a 8:00 p\. m\./);
   assert.match(PROMPT, /no inventes nada/);
   // Issue #499: conversa en general, pero el dato de la tienda sigue cerrado a la lista.
   assert.match(PROMPT, /Puedes conversar y orientar en general/);
@@ -92,7 +94,8 @@ test('el prompt solo afirma los datos aprobados', () => {
   // Issue #497: la ubicación y el apartado son datos aprobados; los envíos se escalan.
   assert.match(PROMPT, /Jardín Hidalgo 129/);
   assert.match(PROMPT, /\$100 \(o el total si la pieza cuesta menos\).*7 días/);
-  assert.match(PROMPT, /envíos.*no afirmes ni niegues/);
+  assert.match(PROMPT, /Envío nacional: los envíos salen los viernes.*jueves a las 8 p\. m\..*\$99.*gratis desde \$1,000/);
+  assert.doesNotMatch(PROMPT, /no afirmes ni niegues|Las ventas son en sucursal/);
   // Issue #673 (2.ª parte): el apartado desde el portal (#668) se dice solo para piezas de buscar_productos.
   assert.match(PROMPT, /también puede apartarla sola desde su enlace.*«Apartar aquí».*24 horas/);
   // Issue #673: la ficha de una pieza concreta sí se puede pegar; cualquier otro enlace sigue prohibido.
@@ -100,7 +103,7 @@ test('el prompt solo afirma los datos aprobados', () => {
   assert.match(PROMPT, /Si la persona pregunta por una pieza concreta o por una sola de las que encontraste, puedes pegar su enlace \(campo url de la herramienta\)/);
   assert.match(PROMPT, /ahí la ve de cerca y la aparta con «Lo quiero»/);
   assert.match(PROMPT, /Nunca inventes enlaces ni pegues más de uno por mensaje/);
-  assert.match(PROMPT, /Los únicos otros enlaces que puedes pegar son los dos de los grupos y el del mapa/);
+  assert.match(PROMPT, /Los únicos otros enlaces que puedes pegar son los de los grupos, los mapas de las tiendas y https:\/\/eldolaron\.com\/enlaces/);
 });
 
 test('llama al modelo con el prompt y el historial, y propaga los errores', async () => {
@@ -151,7 +154,7 @@ test('si el modelo falla o no hay clave, responde con el FAQ fijo', async () => 
   try {
     const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
     await correr(env, [texto('m4', '5214421234567', 'horario')]);
-    assert.match(r.llamadas.meta[0].text.body, /11 a\. m\. a 8 p\. m\./);
+    assert.match(r.llamadas.meta[0].text.body, /Soledad.*11:00 a\. m\. a 8:00 p\. m\..*Salk.*10:00 a\. m\./s);
   } finally { r.restaurar(); }
   const sinClave = red('no debe usarse');
   try {
@@ -166,7 +169,7 @@ test('un mensaje corto del FAQ se contesta fijo sin llamar al modelo; uno largo 
   try {
     const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
     await correr(env, [texto('f1', '5214421234567', 'hola buenas')]);
-    assert.match(r.llamadas.meta[0].text.body, /eldolaron\.com\/ropa/);
+    assert.match(r.llamadas.meta[0].text.body, /3 tiendas.*Coronel Romero.*Av\. Salk.*cuál te queda más cerca/s);
     assert.doesNotMatch(r.llamadas.meta[0].text.body, /inauguraci/i);
     assert.equal(r.llamadas.modelo.length, 0);
     await correr(env, [texto('f2', '5214421234567', 'hola, ¿dónde consigo una blusa talla M para un regalo de cumpleaños?')]);
@@ -289,10 +292,12 @@ test('#499: horario_y_ubicacion responde con datos confirmados sin tocar la tien
     assert.equal(consultas, 0);
     const resultado = JSON.parse(r.modelo[1].messages.at(-1).content[0].content);
     assert.deepEqual(resultado, UBICACION);
-    assert.match(UBICACION.direccion, /Jardín Hidalgo 129/);
-    assert.match(UBICACION.horario, /11:00 a 20:00/);
-    assert.equal(UBICACION.mapa, 'https://maps.app.goo.gl/RgWXq1AUvyXsV9ts6');
-    assert.deepEqual(UBICACION.grupos, { ropa: 'https://eldolaron.com/ropa', mercancia_general: 'https://eldolaron.com/general' });
+    assert.deepEqual(UBICACION.tiendas.map((t) => t.nombre), ['Soledad', 'Coronel Romero', 'Av. Salk']);
+    assert.match(UBICACION.tiendas[0].direccion, /Jardín Hidalgo 129/);
+    assert.match(UBICACION.tiendas[1].horario, /9:00 a\. m\. a 7:00 p\. m\.; Domingos cerrado/);
+    assert.equal(UBICACION.tiendas[2].grupo_whatsapp, 'https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ');
+    assert.equal(UBICACION.grupo_ropa_americana_soledad, 'https://eldolaron.com/ropa');
+    assert.equal(UBICACION.horario, undefined); // un solo horario para todas ya no es cierto
   } finally { r.restaurar(); }
 });
 

@@ -8,7 +8,7 @@ export const MAX_MODELO_GLOBAL_DIA = 1500; // llamadas al modelo de toda la tien
 export const MAX_CARACTERES = 600;        // lo que va al modelo; lo demás se recorta
 export const MAX_TARJETAS = 3;            // fotos de producto después de la respuesta (Issue #499, B.4)
 
-export const SIN_CUOTA = 'Por hoy ya te ayudé con todo lo que puedo por aquí. El equipo te responde por este mismo chat en horario de 11 a. m. a 8 p. m.';
+export const SIN_CUOTA = 'Por hoy ya te ayudé con todo lo que puedo por aquí. El equipo te responde por este mismo chat durante el horario de las tiendas.';
 
 const dia = (ahora) => new Date(ahora).toISOString().slice(0, 10);
 const minuto = (ahora) => Math.floor(ahora / 60000);
