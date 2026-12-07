@@ -101,8 +101,10 @@ function centavos(texto: string | null) {
 export const AVISOS_WHATSAPP = {
   escalada: 'El asistente pasó una conversación al equipo y dejó de contestar 30 minutos. Contéstala desde WhatsApp Business o en Mensajes.',
   imagen: 'Llegó una imagen que el asistente no puede leer. Contéstala desde WhatsApp Business o en Mensajes.',
+  // #1045: quien escribe «BAJA DE REGISTRO» pide que se borre o no se guarde su teléfono. Siempre va a gerencia (nunca a una tienda).
+  baja: 'Alguien pidió la baja de su registro de contactos de WhatsApp. Atiéndela: contéstale desde WhatsApp Business o en Mensajes y borra su registro.',
 } as const;
-const AVISOS_TIENDA = {
+const AVISOS_TIENDA: Record<Exclude<keyof typeof AVISOS_WHATSAPP, 'baja'>, string> = {
   escalada: 'Eligió esta tienda. Contéstale desde el WhatsApp de la tienda.',
   imagen: 'Eligió esta tienda y mandó una imagen que el asistente no puede leer. Contéstale desde el WhatsApp de la tienda.',
 } as const;
@@ -125,7 +127,7 @@ Abre /mensajes en la caja.`);
   return { ok: push + correos > 0, push, correos, caja: false };
 }
 
-async function avisarTienda(env: Env, motivo: keyof typeof AVISOS_WHATSAPP, tienda: string, ahora = Date.now()) {
+async function avisarTienda(env: Env, motivo: Exclude<keyof typeof AVISOS_WHATSAPP, 'baja'>, tienda: string, ahora = Date.now()) {
   let caja = false;
   try {
     const kv = env.WHATSAPP_EVENTOS;
@@ -163,7 +165,7 @@ export async function rutaAsistente(request: Request, env: Env, url: URL): Promi
       || typeof motivo !== 'string' || !Object.hasOwn(AVISOS_WHATSAPP, motivo) || (tienda !== undefined && !esTienda(tienda)))
       return json({ error: 'Aviso no válido.' }, 400);
     const razon = motivo as keyof typeof AVISOS_WHATSAPP;
-    const r = tienda === undefined ? await avisarGerencia(env, razon) : await avisarTienda(env, razon, tienda as string);
+    const r = tienda === undefined || razon === 'baja' ? await avisarGerencia(env, razon) : await avisarTienda(env, razon, tienda as string);
     return json(r, r.ok ? 200 : 503);
   }
   // #1030: resumen anónimo de un mensaje atendido. Solo la lista cerrada de resumen-whatsapp.js; cualquier otra cosa se rechaza entera.

@@ -7,8 +7,12 @@
 import { BOTONES_TIENDA, fichaDe, sucursalesEn, SUCURSALES } from './sucursales.mjs';
 import { legibleDe } from './interactivos.mjs';
 
-const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+export const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+
+// Issue #1045: el aviso de privacidad promete que quien escriba «BAJA DE REGISTRO» es atendido por una persona.
+export const esBaja = (texto) => /\bbaja\s+de\s+registro\b/.test(normalizar(String(texto ?? '')));
+export const BAJA = 'Recibimos tu solicitud de baja de registro 🙌 Gerencia la atenderá y te confirma por este mismo chat.';
 
 const TIENDAS = (cuerpo) => [{ cuerpo, botones: BOTONES_TIENDA }];
 const APARTADO = ['Sí apartamos 🙌 Dejas $100 (o el total si cuesta menos), te la guardamos 7 días y la recoges en cualquiera de las 3 tiendas.\n¿Qué pieza te interesa? El equipo te confirma.'];

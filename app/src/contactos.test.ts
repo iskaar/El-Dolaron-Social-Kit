@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './worker.ts';
 import { tienda } from './prueba-d1.ts';
-import { telefonoWa, limpiarContactos, borrarContacto } from './contactos.ts';
+import { telefonoWa, limpiarContactos, borrarContacto, contactoDe } from './contactos.ts';
+import { cuerpoDeContacto } from '../../whatsapp/contacto.mjs';
 
 const TOKEN = 'token-de-prueba-largo-0123456789';
 const TEL = '5215550000001';          // 521 + 10 dígitos
@@ -172,4 +173,23 @@ test('borrar un contacto a petición quita el renglón y sus marcas de grupo, y 
     assert.deepEqual(filas().map((f) => f.id), [b.id]);
     assert.deepEqual((t.db.prepare('select contacto_id from contactos_wa_grupo').all() as { contacto_id: number }[]).map((f) => f.contacto_id), [b.id]);
   } finally { t.db.close(); }
+});
+
+test('lo que arma el Worker de WhatsApp (whatsapp/contacto.mjs) cumple la lista cerrada de contactoDe, con todos sus campos y con los mínimos', () => {
+  const mensaje = { from_user_id: 'MX.13491208655302741918', timestamp: String(T0), text: { body: 'no viaja' }, referral: { source_id: '120000000000001', source_type: 'ad', ctwa_clid: 'no viaja' } };
+  for (const caso of [
+    { de: TEL, mensaje, tienda: 'salk', escalo: true },
+    { de: TEL, mensaje: {} },
+    { de: 'MX.13491208655302741918', mensaje: { timestamp: String(T0), referral: { source_id: '5', source_type: 'post' } }, tienda: 'romero' },
+    { de: NACIONAL, mensaje: { timestamp: 'no es una hora' }, tienda: 'otra' },
+  ]) {
+    const cuerpo = cuerpoDeContacto(caso);
+    assert.ok(cuerpo, JSON.stringify(caso));
+    const c = contactoDe(cuerpo);
+    assert.ok(c, `la app rechaza ${JSON.stringify(cuerpo)}`);
+    assert.equal(c.telefono, caso.de === 'MX.13491208655302741918' ? '' : NACIONAL);
+    assert.equal(c.clicGrupo, false, 'el bot nunca manda clic_grupo');
+  }
+  assert.deepEqual(contactoDe(cuerpoDeContacto({ de: TEL, mensaje, tienda: 'salk', escalo: true })), { telefono: NACIONAL, bsuid: 'MX.13491208655302741918', hora: T0,
+    tienda: 'salk', anuncioId: '120000000000001', anuncioTipo: 'ad', clicGrupo: false, escalo: true });
 });

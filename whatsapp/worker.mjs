@@ -1,4 +1,5 @@
-import { esSimple, respuestaFijaConClave, RESPALDO } from './respuestas.mjs';
+import { BAJA, esBaja, esSimple, respuestaFijaConClave, RESPALDO } from './respuestas.mjs';
+import { registrarContacto } from './contacto.mjs';
 import { cargaDe, comoMensaje, esInteractivo, legibleDe, respaldoDe } from './interactivos.mjs';
 import { SUCURSALES, tiendasAbiertas } from './sucursales.mjs';
 import { enRafaga, MAX_TARJETAS, recortar, reservarModelo, SIN_CUOTA } from './limites.mjs';
@@ -149,8 +150,13 @@ async function responderMensajes(event, env, ctx) {
 
         // Issue #1030: resumen anónimo (solo categorías; nunca teléfono, texto ni ids). No retrasa ni rompe la respuesta.
         const historial = await leerHistorial(env.EVENTS, de);
-        const resumir = (resolucion, extra = {}) => registrarResumen(env, ctx, { tipo: mensaje.type, resolucion, primero: historial.length === 0,
-          anuncio: Boolean(mensaje.referral), escalo: false, herramienta: '', ...extra });
+        let tiendaElegida = null;
+        const resumir = async (resolucion, extra = {}) => {
+          await registrarResumen(env, ctx, { tipo: mensaje.type, resolucion, primero: historial.length === 0,
+            anuncio: Boolean(mensaje.referral), escalo: false, herramienta: '', ...extra });
+          // Issue #1045: registro del contacto en la app (teléfono o BSUID, hora, tienda, anuncio, escaló). Una vez por mensaje atendido; la imagen siempre avisa al equipo.
+          await registrarContacto(env, ctx, { de, mensaje, elegida: tiendaElegida, escalo: Boolean(extra.escalo) || resolucion === 'imagen' });
+        };
 
         if (mensaje.type === 'image') {
           await enviarYGuardar(env, desde, de, IMAGEN);
@@ -167,6 +173,13 @@ async function responderMensajes(event, env, ctx) {
           continue;
         }
         const texto = toque ?? String(mensaje.text?.body ?? '');
+        // Issue #1045: «BAJA DE REGISTRO» lo atiende una persona. Respuesta fija y aviso a gerencia; este mensaje no se registra ni va al modelo.
+        if (mensaje.type === 'text' && esBaja(texto)) {
+          await enviarYGuardar(env, desde, de, BAJA);
+          await pausar(env.EVENTS, de);
+          await avisarSinEsperar(env, ctx, de, 'baja');
+          continue;
+        }
         if (esFinDeConversacion(texto, historial.length > 0)) { await resumir('fin_conversacion'); continue; }
         // Issue #1025: Meta manda `referral` en el primer mensaje de quien llega de un anuncio de Clic a WhatsApp.
         // Solo se cuenta (sin datos del anuncio en el log); la respuesta no cambia por eso.
@@ -179,7 +192,7 @@ async function responderMensajes(event, env, ctx) {
         const fija = esSimple(texto) ? respuestaFijaConClave(texto) : null;
         // Issue #1041: la tienda elegida (botón o ficha de UNA sucursal) se recuerda para avisar a esa caja si hay que escalar. La última gana.
         const elegida = (mensaje.type === 'interactive' ? claveDeToque(mensaje.interactive) : null) ?? /^sucursal:(\w+)$/.exec(fija?.clave ?? '')?.[1];
-        if (elegida) await recordarTienda(env.EVENTS, de, elegida).catch(() => {});
+        if (elegida) { tiendaElegida = elegida; await recordarTienda(env.EVENTS, de, elegida).catch(() => {}); }
         if (fija) {
           respuesta = { mensajes: fija.mensajes, texto: fija.texto, puntaje: 0, escalar: false };
           resolucion = `fija:${fija.clave}`;
@@ -249,14 +262,16 @@ async function avisarSinEsperar(env, ctx, de, motivo) {
  */
 async function avisarEquipo(env, de, motivo) {
   if (!env.TIENDA || !env.ASISTENTE_TOKEN) return;
-  const marca = `avisado:${de}`;
+  // Issue #1045: la baja de registro no comparte marca con la escalada: un aviso reciente de esta persona no debe tragársela.
+  const marca = motivo === 'baja' ? `avisado-baja:${de}` : `avisado:${de}`;
   try {
     if (await env.EVENTS.get(marca)) return;
     await env.EVENTS.put(marca, '1', { expirationTtl: PAUSA_SEGUNDOS });
     try {
       // Issue #1041: solo la clave de la tienda elegida, y solo si está abierta ahora; cerrada, sin elegir o festivo sin horario, va a gerencia.
       const guardada = await leerTienda(env.EVENTS, de).catch(() => null);
-      const tienda = Object.hasOwn(SUCURSALES, guardada ?? '') && tiendasAbiertas()?.includes(SUCURSALES[guardada].nombre) ? guardada : null;
+      // La baja siempre va a gerencia, nunca a una caja.
+      const tienda = motivo !== 'baja' && Object.hasOwn(SUCURSALES, guardada ?? '') && tiendasAbiertas()?.includes(SUCURSALES[guardada].nombre) ? guardada : null;
       const r = await env.TIENDA.fetch(new Request('https://tienda.interno/api/asistente/aviso', {
         method: 'POST',
         headers: { 'x-asistente-token': env.ASISTENTE_TOKEN, 'content-type': 'application/json' },
