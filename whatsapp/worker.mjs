@@ -1,7 +1,7 @@
 import { esSimple, respuestaFija, respuestaPara } from './respuestas.mjs';
 import { enRafaga, MAX_TARJETAS, recortar, reservarModelo, SIN_CUOTA } from './limites.mjs';
 import { atenderAlta } from './alta.mjs';
-import { esFinDeConversacion, estaPausado, generarRespuesta, guardarTurno, interpretar, leerHistorial, pausar, RETENCION_SEGUNDOS } from './asistente.mjs';
+import { esFinDeConversacion, estaPausado, generarRespuesta, guardarTurno, interpretar, leerHistorial, PAUSA_SEGUNDOS, pausar, RETENCION_SEGUNDOS } from './asistente.mjs';
 
 const encoder = new TextEncoder();
 // Issue #673: si el texto ya trae el enlace ?pieza=<codigo> de una pieza, no se repite su tarjeta.
@@ -94,7 +94,7 @@ export default {
     }
     console.log(JSON.stringify({ event: 'whatsapp_event_saved' }));
     // Issue #285: la respuesta va despues de guardar; un fallo de envio no cambia el acuse a Meta.
-    const respuestas = responderMensajes(event, env).catch(() => console.error(JSON.stringify({ event: 'whatsapp_reply_error' })));
+    const respuestas = responderMensajes(event, env, ctx).catch(() => console.error(JSON.stringify({ event: 'whatsapp_reply_error' })));
     if (ctx) ctx.waitUntil(respuestas);
     else await respuestas;
     return reply('EVENT_RECEIVED');
@@ -107,7 +107,7 @@ export default {
  * si hay clave y el modelo contesta, y si no, al FAQ fijo. Si el asistente escala o el equipo
  * contesta desde la app (eco de coexistencia, #507), la conversacion queda pausada.
  */
-async function responderMensajes(event, env) {
+async function responderMensajes(event, env, ctx) {
   if (!env.WHATSAPP_ACCESS_TOKEN || !env.WHATSAPP_PHONE_NUMBER_ID) return;
   // Issue #507: el 442 y el 444 (coexistencia) comparten Worker; se contesta desde el número que
   // recibió el mensaje, solo si está en la lista. El primero es el de siempre (eventos sin metadata).
@@ -136,6 +136,7 @@ async function responderMensajes(event, env) {
 
         if (mensaje.type === 'image') {
           await enviarYGuardar(env, desde, de, IMAGEN);
+          await avisarSinEsperar(env, ctx, de, 'imagen');
           continue;
         }
         // Issue #1025: un audio, una ubicación o un video antes se quedaban sin respuesta.
@@ -184,9 +185,50 @@ async function responderMensajes(event, env) {
         if (!await enviarYGuardar(env, desde, de, respuesta.texto)) continue;
         await guardarTurno(env.EVENTS, de, texto, respuesta.texto);
         for (const p of tarjetas.filter((t) => !enlaceDePieza(respuesta.texto, t.codigo)).slice(0, MAX_TARJETAS)) await enviarYGuardar(env, desde, de, `${p.nombre} · ${p.precio} · ${p.codigo}\n${p.url}`, p.foto);
-        if (respuesta.escalar) await pausar(env.EVENTS, de);
+        if (respuesta.escalar) {
+          await pausar(env.EVENTS, de);
+          await avisarSinEsperar(env, ctx, de, 'escalada');
+        }
       }
     }
+  }
+}
+
+/**
+ * Issue #1029: avisa al equipo y a gerencia (push de la app, #600) que una persona espera respuesta. Va con waitUntil: ni la
+ * respuesta al cliente ni los mensajes siguientes esperan a la app. Sin ctx (pruebas) se espera aquí.
+ */
+async function avisarSinEsperar(env, ctx, de, motivo) {
+  const aviso = avisarEquipo(env, de, motivo);
+  if (ctx) ctx.waitUntil(aviso);
+  else await aviso;
+}
+
+/**
+ * Una sola vez por pausa por conversación (marca `avisado:` con la misma duración). El cuerpo solo lleva el motivo:
+ * ni teléfono ni texto del cliente. Si la app no lo acepta, se quita la marca para reintentar con el siguiente mensaje.
+ * Nunca lanza: un fallo se registra sin datos y la respuesta al cliente ya salió.
+ */
+async function avisarEquipo(env, de, motivo) {
+  if (!env.TIENDA || !env.ASISTENTE_TOKEN) return;
+  const marca = `avisado:${de}`;
+  try {
+    if (await env.EVENTS.get(marca)) return;
+    await env.EVENTS.put(marca, '1', { expirationTtl: PAUSA_SEGUNDOS });
+    try {
+      const r = await env.TIENDA.fetch(new Request('https://tienda.interno/api/asistente/aviso', {
+        method: 'POST',
+        headers: { 'x-asistente-token': env.ASISTENTE_TOKEN, 'content-type': 'application/json' },
+        body: JSON.stringify({ motivo }),
+        signal: AbortSignal.timeout(5000),
+      }));
+      if (!r.ok) throw new Error(`aviso ${r.status}`);
+    } catch (error) {
+      await env.EVENTS.delete(marca).catch(() => {});
+      throw error;
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'whatsapp_aviso_fallo', motivo, error: String(error?.message ?? error).slice(0, 80) }));
   }
 }
 

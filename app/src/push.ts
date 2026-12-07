@@ -67,7 +67,7 @@ export async function cifrar(
 interface Suscripcion { endpoint: string; p256dh: string; auth: string }
 
 /** true si el servicio de push la aceptó. Una suscripción vencida (404/410) se borra. */
-async function enviar(env: Env, jwk: JsonWebKey, s: Suscripcion, titulo: string, cuerpo: string): Promise<boolean> {
+async function enviar(env: Env, jwk: JsonWebKey, s: Suscripcion, titulo: string, cuerpo: string, ruta?: string): Promise<boolean> {
   try {
     const r = await fetch(s.endpoint, {
       method: 'POST',
@@ -75,7 +75,7 @@ async function enviar(env: Env, jwk: JsonWebKey, s: Suscripcion, titulo: string,
         authorization: await vapid(s.endpoint, jwk), 'content-encoding': 'aes128gcm',
         'content-type': 'application/octet-stream', ttl: '600', urgency: 'high',
       },
-      body: await cifrar(JSON.stringify({ titulo, cuerpo }), s.p256dh, s.auth),
+      body: await cifrar(JSON.stringify({ titulo, cuerpo, ruta }), s.p256dh, s.auth),
     });
     if (r.status === 404 || r.status === 410) await env.DB.prepare('delete from push_suscripciones where endpoint = ?').bind(s.endpoint).run();
     if (!r.ok) console.error(JSON.stringify({ mensaje: 'push rechazado', status: r.status, servicio: new URL(s.endpoint).host, detalle: (await r.text()).slice(0, 200) }));
@@ -115,6 +115,21 @@ export async function pushATienda(env: Env, tienda: string, titulo: string, cuer
     return roles.includes('dueno') || tiendaDe({ roles, tienda: s.tienda } as Usuario) === tienda;
   });
   return (await Promise.all(destino.map((s) => enviar(env, jwk, s, titulo, cuerpo)))).filter(Boolean).length;
+}
+
+/**
+ * Push a todo dispositivo con notificaciones activas, equipo y gerencia (#1029). Al tocarlo, gerencia abre `rutaGerencia`
+ * (solo ella puede ver /mensajes); el resto abre /avisos, como siempre. Devuelve cuántos lo aceptaron.
+ */
+export async function pushATodos(env: Env, titulo: string, cuerpo: string, rutaGerencia?: string): Promise<number> {
+  if (!env.VAPID_JWK) return 0;
+  const jwk = JSON.parse(env.VAPID_JWK) as JsonWebKey;
+  const { results } = await env.DB.prepare(
+    `select s.endpoint, s.p256dh, s.auth, u.roles from push_suscripciones s
+     join usuarios u on u.correo = s.correo where u.activo = 1`,
+  ).all<Suscripcion & { roles: string }>();
+  return (await Promise.all(results.map((s) =>
+    enviar(env, jwk, s, titulo, cuerpo, leerRoles(s.roles).includes('dueno') ? rutaGerencia : undefined)))).filter(Boolean).length;
 }
 
 /** Push a los dispositivos de una persona (por correo); no mira roles. Devuelve cuántos lo aceptaron. */
