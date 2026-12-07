@@ -91,10 +91,117 @@ export async function limpiarContactos(db: D1Database, ahora = Date.now()): Prom
   ]);
 }
 
-/** Borrado a petición de una persona (ARCO): el renglón y sus marcas de grupo. Sin ruta todavía: la usará la pantalla de gerencia (PR D). */
+/** Borrado a petición de una persona (ARCO): el renglón y sus marcas de grupo. Lo llama POST /api/contactos/borrar (solo gerencia). */
 export async function borrarContacto(db: D1Database, id: number): Promise<void> {
   await db.batch([
     db.prepare('delete from contactos_wa_grupo where contacto_id = ?').bind(id),
     db.prepare('delete from contactos_wa where id = ?').bind(id),
   ]);
+}
+
+/**
+ * «No registrar» (la persona pidió no ser registrada): vacía todo salvo teléfono/bsuid, borra sus marcas de grupo y deja `no_registrar = 1`,
+ * que `registrarContacto` respeta (no vuelve a escribir nada) y `limpiarContactos` conserva. Una sola `batch`.
+ */
+export async function noRegistrarContacto(db: D1Database, id: number): Promise<void> {
+  await db.batch([
+    db.prepare('delete from contactos_wa_grupo where contacto_id = ?').bind(id),
+    db.prepare(`update contactos_wa set primer_mensaje = '', ultimo_mensaje = '', tienda = '', anuncio_id = '', anuncio_tipo = '',
+      clic_grupo_en = '', clic_grupo_tienda = '', escalo_en = '', token_grupo = '', no_registrar = 1 where id = ?`).bind(id),
+  ]);
+}
+
+// ---- Lectura para gerencia (PR D) ----
+export const POR_PAGINA = 50;
+export const CSV_MAX = 5000;
+const SI_NO = ['', 'si', 'no'];
+const EN_GRUPO = `exists (select 1 from contactos_wa_grupo g where g.contacto_id = w.id and g.salio_en = '')`;
+const ES_SOCIO = `(w.telefono <> '' and exists (select 1 from clientes c where c.telefono = w.telefono))`;   // solo sí/no: nunca datos del socio
+
+export type FiltrosContactos = { tienda: string; anuncio: string; clicGrupo: string; enGrupo: string; q: string; pagina: number };
+
+/** Filtros de la URL; null = alguno no es válido (400). `q` solo cuenta por sus dígitos. */
+export function filtrosContactos(url: URL): FiltrosContactos | null {
+  const p = (k: string) => url.searchParams.get(k) ?? '';
+  const f = { tienda: p('tienda'), anuncio: p('anuncio'), clicGrupo: p('clic_grupo'), enGrupo: p('en_grupo'),
+    q: p('q').replace(/\D/g, '').slice(0, 15), pagina: Math.max(1, Math.floor(Number(p('pagina'))) || 1) };
+  if ((f.tienda && !esTienda(f.tienda)) || ![f.anuncio, f.clicGrupo, f.enGrupo].every((v) => SI_NO.includes(v))) return null;
+  return f;
+}
+
+function dondeDe(f: FiltrosContactos): { donde: string; datos: string[] } {
+  const c: string[] = ['1 = 1'], datos: string[] = [];
+  if (f.tienda) { c.push('w.tienda = ?'); datos.push(f.tienda); }
+  if (f.anuncio) c.push(f.anuncio === 'si' ? `w.anuncio_id <> ''` : `w.anuncio_id = ''`);
+  if (f.clicGrupo) c.push(f.clicGrupo === 'si' ? `w.clic_grupo_en <> ''` : `w.clic_grupo_en = ''`);
+  if (f.enGrupo) c.push(f.enGrupo === 'si' ? EN_GRUPO : `not ${EN_GRUPO}`);
+  if (f.q) { c.push('w.telefono like ?'); datos.push(`%${f.q}%`); }   // solo dígitos: sin comodines que escapar
+  return { donde: c.join(' and '), datos };
+}
+
+/** Hora de la tienda (UTC-6), como tickets.csv: «2026-12-01 09:30». */
+const fechaTienda = (iso: string) => iso ? new Date(Date.parse(iso) - 6 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ') : '';
+
+export type FilaContacto = {
+  id: number; telefono: string; primer_mensaje: string; ultimo_mensaje: string; tienda: string; anuncio_tipo: string; anuncio_id: string;
+  clic_grupo: string; clic_grupo_tienda: string; escalo: string; socio: boolean; no_registrar: boolean;
+  grupos: { tienda: string; desde: string; salio: string }[];   // fechas de tienda (día); `salio` vacío = sigue en el grupo
+};
+
+/** Una página (o hasta `limite` para el CSV) por último mensaje descendente, el total que coincide y los totales de toda la tabla. */
+export async function listarContactos(db: D1Database, f: FiltrosContactos, limite = POR_PAGINA, saltar = 0) {
+  const { donde, datos } = dondeDe(f);
+  const [{ results }, coinciden, totales] = await Promise.all([
+    db.prepare(`select w.id, w.telefono, w.primer_mensaje, w.ultimo_mensaje, w.tienda, w.anuncio_tipo, w.anuncio_id, w.clic_grupo_en, w.clic_grupo_tienda,
+        w.escalo_en, w.no_registrar, ${ES_SOCIO} as socio,
+        (select group_concat(g.tienda || ' ' || g.verificado_en || ' ' || g.salio_en, ',') from contactos_wa_grupo g where g.contacto_id = w.id) as grupos
+      from contactos_wa w where ${donde} order by w.ultimo_mensaje desc, w.id desc limit ? offset ?`).bind(...datos, limite, saltar)
+      .all<Record<string, string | number | null>>(),
+    db.prepare(`select count(*) as n from contactos_wa w where ${donde}`).bind(...datos).first<{ n: number }>(),
+    db.prepare(`select count(*) as contactos, coalesce(sum(w.tienda <> ''), 0) as con_tienda, coalesce(sum(w.clic_grupo_en <> ''), 0) as clic_grupo,
+        coalesce(sum(${EN_GRUPO}), 0) as en_grupo, coalesce(sum(${ES_SOCIO}), 0) as socios
+      from contactos_wa w where w.no_registrar = 0`).first<Record<string, number>>(),
+  ]);
+  const contactos: FilaContacto[] = results.map((r) => ({
+    id: r.id as number, telefono: r.telefono as string,
+    primer_mensaje: fechaTienda(r.primer_mensaje as string), ultimo_mensaje: fechaTienda(r.ultimo_mensaje as string),
+    tienda: r.tienda as string, anuncio_tipo: r.anuncio_tipo as string, anuncio_id: r.anuncio_id as string,
+    clic_grupo: fechaTienda(r.clic_grupo_en as string), clic_grupo_tienda: r.clic_grupo_tienda as string, escalo: fechaTienda(r.escalo_en as string),
+    socio: r.socio === 1, no_registrar: r.no_registrar === 1,
+    grupos: String(r.grupos ?? '').split(',').filter(Boolean).map((x) => x.split(' '))
+      .map(([tienda, desde, salio]) => ({ tienda, desde: fechaTienda(desde).slice(0, 10), salio: fechaTienda(salio ?? '').slice(0, 10) }))
+      .sort((a, b) => a.tienda.localeCompare(b.tienda)),
+  }));
+  return { totales: totales!, total: coinciden!.n, contactos };
+}
+
+const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
+  status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+});
+/** Sin la migración 096 la tabla no existe: error claro en vez de un 500. */
+export const falloContactos = (error: unknown): Response => /no such table/i.test(String(error))
+  ? json({ error: 'Falta correr la migración 096 (contactos de WhatsApp) en la base de datos.' }, 503)
+  : json({ error: 'No se pudieron leer los contactos.' }, 500);
+
+/** /api/contactos y /api/contactos/*: solo gerencia (cuentas.ts → permiso). El CSV vive en worker.ts, junto a `respuestaCsv`. */
+export async function rutaContactos(request: Request, env: Env, url: URL): Promise<Response> {
+  const accion = url.pathname.replace(/\/$/, '');
+  try {
+    if (accion === '/api/contactos' && request.method === 'GET') {
+      const f = filtrosContactos(url);
+      if (!f) return json({ error: 'Filtro no válido.' }, 400);
+      const r = await listarContactos(env.DB, f, POR_PAGINA, (f.pagina - 1) * POR_PAGINA);
+      return json({ ...r, pagina: f.pagina, por_pagina: POR_PAGINA });
+    }
+    if (request.method === 'POST' && (accion === '/api/contactos/borrar' || accion === '/api/contactos/no-registrar')) {
+      const texto = await request.text();
+      let id: unknown = null;
+      try { if (texto.length <= 100) id = (JSON.parse(texto) as { id?: unknown })?.id; } catch { /* id = null */ }
+      if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) return json({ error: 'Contacto no válido.' }, 400);
+      if (!await env.DB.prepare('select 1 as x from contactos_wa where id = ?').bind(id).first()) return json({ error: 'Ese contacto ya no existe.' }, 404);
+      if (accion === '/api/contactos/borrar') await borrarContacto(env.DB, id); else await noRegistrarContacto(env.DB, id);
+      return json({ ok: true });
+    }
+    return json({ error: 'Ruta no encontrada.' }, 404);
+  } catch (error) { return falloContactos(error); }
 }
