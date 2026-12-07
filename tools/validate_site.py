@@ -10,6 +10,11 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 PUBLIC = Path(__file__).resolve().parents[1] / "site" / "public"
 ADDRESS = "Jardín Hidalgo 129, Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, 78430"
+VALID_MAP_DESTINATIONS = {
+    ADDRESS,
+    "Prol. Coronel Romero 515-A, Col. Independencia, San Luis Potosí, S.L.P.",
+    "Av. Salk 1010, Col. Progreso, San Luis Potosí, S.L.P.",
+}
 EXPECTED_LINKS = {
     "https://wa.me/524445437754",
     "https://eldolaron.com/ropa",
@@ -155,7 +160,8 @@ def main():
     for link in EXPECTED_LINKS - set(page.references):
         errors.append(f"Missing expected link: {link}")
     maps = [urlsplit(link) for link in page.references if link.startswith("https://www.google.com/maps/dir/")]
-    if not maps or any(parse_qs(url.query).get("destination") != [ADDRESS] for url in maps):
+    destinations = [parse_qs(url.query).get("destination", [""])[0] for url in maps]
+    if ADDRESS not in destinations or any(dest not in VALID_MAP_DESTINATIONS for dest in destinations):
         errors.append("Missing or incorrect Google Maps destination")
     html = (PUBLIC / "index.html").read_text(encoding="utf-8")
     image = re.search(r'property="og:image" content="https://eldolaron.com/([^"]+)"', html)
