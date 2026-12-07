@@ -738,3 +738,37 @@ test('#1047: dos personas distintas sin teléfono no se mezclan; el eco de coexi
     assert.equal(r.llamadas.meta.length, 1);
   } finally { r.restaurar(); }
 });
+
+test('#1047: el alias se escribe una sola vez mientras no cambie, y un KV que falla al leerlo o escribirlo no impide contestar', async () => {
+  const r = red('Abrimos de 11:00 a 20:00.\nSCORE: 2');
+  const errores = mock.method(console, 'error', () => {});
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    const alias = [];
+    const poner = env.EVENTS.put;
+    env.EVENTS.put = async (k, v, o) => { if (k.startsWith('alias:')) alias.push(k); return poner(k, v, o); };
+    const hola = (id) => ({ ...texto(id, '5214421234567', '¿Qué me recomiendan para un regalo de cumpleaños de mi mamá?'), from_user_id: ANA });
+    await correr(env, [hola('c1')]);
+    await correr(env, [hola('c2')]);
+    assert.equal(r.llamadas.meta.length, 2);
+    assert.deepEqual(alias, [`alias:${ANA}`]);
+
+    // Escribir falla: con teléfono se contesta igual.
+    const roto = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    const poner2 = roto.EVENTS.put;
+    roto.EVENTS.put = async (k, v, o) => { if (k.startsWith('alias:')) throw new Error('KV caído'); return poner2(k, v, o); };
+    await correr(roto, [hola('c3')]);
+    assert.equal(r.llamadas.meta.length, 3);
+    assert.equal(r.llamadas.meta[2].to, '5214421234567');
+
+    // Leer falla: con teléfono se contesta con él; sin teléfono, con el BSUID.
+    const ciego = entorno({}, { ANTHROPIC_API_KEY: 'clave' });
+    const leer = ciego.EVENTS.get;
+    ciego.EVENTS.get = async (k, t) => { if (k.startsWith('alias:')) throw new Error('KV caído'); return leer(k, t); };
+    await correr(ciego, [hola('c4')]);
+    await correr(ciego, [sinTel(texto('c5', '', '¿Y hacen envíos a toda la república?'), LUIS)]);
+    assert.equal(r.llamadas.meta[3].to, '5214421234567');
+    assert.equal(r.llamadas.meta[4].recipient, LUIS);
+    assert.doesNotMatch(JSON.stringify(errores.mock.calls), /MX\.|5214421234567/);
+  } finally { errores.mock.restore(); r.restaurar(); }
+});

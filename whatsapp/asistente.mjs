@@ -161,11 +161,18 @@ export const esBsuid = (clave) => /^[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128}$/.test(
 export const destino = (clave) => (esBsuid(clave) ? { recipient: clave } : { to: clave });
 export async function resolverRemitente(kv, telefono, bsuid) {
   const id = esBsuid(bsuid) ? bsuid : null;
-  if (telefono) {
-    if (id) await kv.put(`alias:${id}`, String(telefono), { expirationTtl: RETENCION });
-    return String(telefono);
+  // El alias nunca impide contestar: si KV falla al leerlo o escribirlo, se sigue con lo que ya se sabe (log sin identificadores).
+  // Se escribe solo si falta o cambió (las escrituras de KV son pocas y compartidas con toda la campaña).
+  try {
+    if (telefono) {
+      if (id && (await kv.get(`alias:${id}`)) !== String(telefono)) await kv.put(`alias:${id}`, String(telefono), { expirationTtl: RETENCION });
+      return String(telefono);
+    }
+    return id ? (await kv.get(`alias:${id}`)) ?? id : null;
+  } catch {
+    console.error(JSON.stringify({ event: 'whatsapp_alias_fallo' }));
+    return telefono ? String(telefono) : id;
   }
-  return id ? (await kv.get(`alias:${id}`)) ?? id : null;
 }
 export const estaPausado = async (kv, de) => (await kv.get(`pausado:${de}`)) !== null;
 export const pausar = (kv, de) => kv.put(`pausado:${de}`, '1', { expirationTtl: PAUSA_SEGUNDOS });
