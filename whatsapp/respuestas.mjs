@@ -12,31 +12,31 @@ const ENVIO = 'Sí enviamos a todo el país. Los envíos salen los viernes (pedi
 
 const RESPUESTAS = [
   // Issue #583: sin promo vigente. Sigue primero para que «¿a qué hora es la inauguración?» no caiga en horario.
-  { palabras: ['inauguracion', 'inaguracion', 'promocion', 'promociones', 'promo', 'promos', 'descuento', 'descuentos', 'ofertas', 'cupon', 'cien pesos', '100 pesos', 'oferta', 'primeras'],
+  { clave: 'promo', palabras: ['inauguracion', 'inaguracion', 'promocion', 'promociones', 'promo', 'promos', 'descuento', 'descuentos', 'ofertas', 'cupon', 'cien pesos', '100 pesos', 'oferta', 'primeras'],
     texto: `Por ahora no tenemos ninguna promoción vigente.
 En los grupos de WhatsApp te enteras primero de lo que llega:
 ${LISTA_GRUPOS}
 Y te esperamos en cualquiera de nuestras 3 tiendas. ${PREGUNTA_TIENDA}` },
-  { palabras: ['apartar', 'aparto', 'apartado', 'apartan', 'separar', 'separan', 'reservar'], texto: APARTADO },
-  { palabras: ['envio', 'envios', 'enviar', 'envian', 'domicilio', 'entregan', 'mandan'], texto: ENVIO },
+  { clave: 'apartado', palabras: ['apartar', 'aparto', 'apartado', 'apartan', 'separar', 'separan', 'reservar'], texto: APARTADO },
+  { clave: 'envio', palabras: ['envio', 'envios', 'enviar', 'envian', 'domicilio', 'entregan', 'mandan'], texto: ENVIO },
   // Con una sucursal nombrada (o dos), la ficha va antes que las respuestas generales de grupo, ubicación y horario.
   { sucursal: true },
-  { palabras: ['grupo', 'grupos', 'unirme', 'unirse', 'unirnos', 'enlaces', 'link', 'links'],
+  { clave: 'grupos', palabras: ['grupo', 'grupos', 'unirme', 'unirse', 'unirnos', 'enlaces', 'link', 'links'],
     texto: `Tenemos un grupo de WhatsApp por tienda:
 ${LISTA_GRUPOS}
 Todos nuestros enlaces: ${ENLACES}` },
-  { palabras: ['ubicacion', 'ubicaciones', 'direccion', 'direcciones', 'donde', 'llegar', 'ubicados', 'calle', 'mapa', 'sucursal', 'sucursales', 'tiendas'],
+  { clave: 'ubicacion', palabras: ['ubicacion', 'ubicaciones', 'direccion', 'direcciones', 'donde', 'llegar', 'ubicados', 'calle', 'mapa', 'sucursal', 'sucursales', 'tiendas'],
     texto: `Tenemos 3 tiendas en San Luis Potosí:
 ${LISTA_TIENDAS}
 ${PREGUNTA_TIENDA}` },
-  { palabras: ['horario', 'horarios', 'abren', 'abre', 'abierto', 'cierran', 'cierra', 'hora'],
+  { clave: 'horario', palabras: ['horario', 'horarios', 'abren', 'abre', 'abierto', 'cierran', 'cierra', 'hora'],
     texto: `Cada tienda tiene su horario:
 ${LISTA_HORARIOS}
 ${PREGUNTA_TIENDA}` },
-  { palabras: ['telefono', 'numero', 'llamar', 'marcar', 'whatsapp'],
+  { clave: 'telefono', palabras: ['telefono', 'numero', 'llamar', 'marcar', 'whatsapp'],
     texto: 'Puedes escribirnos por este WhatsApp o llamar al 444 543 7754. El teléfono fijo es 444 854 5980 (no es WhatsApp).' },
 ];
-const SALUDO = { palabras: ['hola', 'buenas', 'buenos', 'buen'], texto: BIENVENIDA };
+const SALUDO = { clave: 'saludo', palabras: ['hola', 'buenas', 'buenos', 'buen'], texto: BIENVENIDA };
 const RESPALDO = 'Gracias por escribirnos. Eso lo confirma el equipo y te responde por este mismo chat durante el horario de las tiendas.';
 
 const contiene = (palabras, texto) => palabras.some((p) => new RegExp(`\\b${p}\\b`).test(texto));
@@ -45,21 +45,24 @@ const contiene = (palabras, texto) => palabras.some((p) => new RegExp(`\\b${p}\\
  * Respuesta fija si el mensaje cae en el FAQ o es un saludo; null si hace falta el modelo (Issue #499).
  * El texto prellenado de los anuncios de Clic a WhatsApp empieza con «Hola», así que su bienvenida sale por
  * el saludo; cualquier otra pregunta, aunque venga de un anuncio, va al modelo (Issue #1025).
+ * `clave` identifica la respuesta para el resumen anónimo (#1030): promo, apartado, envio, sucursal:<clave>, grupos,
+ * ubicacion (también con dos o más tiendas nombradas), horario, telefono o saludo.
  */
-export function respuestaFija(texto) {
+export function respuestaFijaConClave(texto) {
   const limpio = normalizar(String(texto ?? ''));
   for (const r of RESPUESTAS) {
     if (r.sucursal) {
       const claves = sucursalesEn(limpio);
-      if (claves.length === 1) return fichaDe(claves[0]);
-      if (claves.length > 1) return `Tenemos 3 tiendas en San Luis Potosí:
+      if (claves.length === 1) return { clave: `sucursal:${claves[0]}`, texto: fichaDe(claves[0]) };
+      if (claves.length > 1) return { clave: 'ubicacion', texto: `Tenemos 3 tiendas en San Luis Potosí:
 ${LISTA_TIENDAS}
-${PREGUNTA_TIENDA}`;
-    } else if (contiene(r.palabras, limpio)) return r.texto;
+${PREGUNTA_TIENDA}` };
+    } else if (contiene(r.palabras, limpio)) return { clave: r.clave, texto: r.texto };
   }
-  if (contiene(SALUDO.palabras, limpio)) return SALUDO.texto;
+  if (contiene(SALUDO.palabras, limpio)) return { clave: SALUDO.clave, texto: SALUDO.texto };
   return null;
 }
+export const respuestaFija = (texto) => respuestaFijaConClave(texto)?.texto ?? null;
 
 /**
  * Issue #499: un mensaje corto que cae en el FAQ se contesta fijo, sin modelo (gratis, al instante

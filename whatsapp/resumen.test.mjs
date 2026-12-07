@@ -3,9 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
-import { respuestaFija } from './respuestas.mjs';
+import { respuestaFijaConClave } from './respuestas.mjs';
 import { SUCURSALES } from './sucursales.mjs';
-import { claveDeFija, herramientaUsada } from './resumen.mjs';
+import { herramientaUsada } from './resumen.mjs';
 import { CLAVES_FIJAS, RESOLUCIONES, blobsDeResumen } from '../app/public/resumen-whatsapp.js';
 
 const secreto = 'test-app-secret';
@@ -67,17 +67,20 @@ const correr = async (env, mensajes) => {
   while (pendientes.length) await Promise.all(pendientes.splice(0));
 };
 
-test('cada clave de respuesta fija se reconoce por su texto; ninguna queda sin cubrir', () => {
+test('toda respuesta fija trae una clave de la lista cerrada y ninguna clave queda sin cubrir', () => {
   const casos = { promo: 'promociones', apartado: 'quiero apartar', envio: 'hacen envios', grupos: 'el grupo', ubicacion: 'donde estan',
     horario: 'horario', telefono: 'telefono', saludo: 'hola buenas', 'sucursal:soledad': 'soledad', 'sucursal:romero': 'romero', 'sucursal:salk': 'salk' };
   for (const [clave, mensaje] of Object.entries(casos)) {
-    assert.equal(claveDeFija(respuestaFija(mensaje)), clave, mensaje);
+    const fija = respuestaFijaConClave(mensaje);
+    assert.equal(fija?.clave, clave, mensaje);
+    assert.ok(CLAVES_FIJAS.includes(fija.clave), fija.clave);
+    assert.ok(fija.texto);
   }
   // Dos tiendas nombradas dan la lista de tiendas: cuenta como ubicación.
-  assert.equal(claveDeFija(respuestaFija('salk o romero')), 'ubicacion');
+  assert.equal(respuestaFijaConClave('salk o romero').clave, 'ubicacion');
   assert.deepEqual(Object.keys(casos).sort(), [...CLAVES_FIJAS].sort());
   for (const k of Object.keys(SUCURSALES)) assert.ok(CLAVES_FIJAS.includes(`sucursal:${k}`), k);
-  assert.equal(claveDeFija('Gracias por escribirnos. Eso lo confirma el equipo'), null);
+  assert.equal(respuestaFijaConClave('quiero una chamarra de piel color vino'), null);
 });
 
 test('la lista cerrada rechaza campos de más, valores libres y banderas que no son booleanas', () => {

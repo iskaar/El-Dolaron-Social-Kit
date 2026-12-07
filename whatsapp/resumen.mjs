@@ -2,19 +2,6 @@
 // ni id de mensaje o de conversación (ni hash de ninguno). La app lo valida contra listas cerradas y lo guarda en
 // Analytics Engine (`el_dolaron_eventos`, blob1 `whatsapp_resumen`); consulta en README.md.
 import { blobsDeResumen } from '../app/public/resumen-whatsapp.js';
-import { BIENVENIDA, SUCURSALES, fichaDe } from './sucursales.mjs';
-
-// Clave de una respuesta fija a partir de su texto, sin tocar respuestas.mjs. Una prueba comprueba cada clave: si cambia
-// un texto del FAQ y esto deja de reconocerlo, falla ahí y no en silencio. null = no es una respuesta fija conocida.
-const PREFIJOS = [['Por ahora no tenemos ninguna promoción', 'promo'], ['Sí apartamos', 'apartado'], ['Sí enviamos', 'envio'],
-  ['Tenemos un grupo de WhatsApp por tienda', 'grupos'], ['Tenemos 3 tiendas', 'ubicacion'], ['Cada tienda tiene su horario', 'horario'],
-  ['Puedes escribirnos por este WhatsApp', 'telefono']];
-export function claveDeFija(texto) {
-  const t = String(texto ?? '');
-  if (t === BIENVENIDA) return 'saludo';
-  for (const k of Object.keys(SUCURSALES)) if (t === fichaDe(k)) return `sucursal:${k}`;
-  return PREFIJOS.find(([prefijo]) => t.startsWith(prefijo))?.[1] ?? null;
-}
 
 /** 'ambas' | nombre | '' a partir de los nombres de herramienta que usó el modelo. */
 export const herramientaUsada = (usadas) => {

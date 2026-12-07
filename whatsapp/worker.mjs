@@ -1,7 +1,7 @@
-import { esSimple, respuestaFija, respuestaPara } from './respuestas.mjs';
+import { esSimple, respuestaFijaConClave, respuestaPara } from './respuestas.mjs';
 import { enRafaga, MAX_TARJETAS, recortar, reservarModelo, SIN_CUOTA } from './limites.mjs';
 import { atenderAlta } from './alta.mjs';
-import { claveDeFija, herramientaUsada, registrarResumen } from './resumen.mjs';
+import { herramientaUsada, registrarResumen } from './resumen.mjs';
 import { esFinDeConversacion, estaPausado, generarRespuesta, guardarTurno, interpretar, leerHistorial, PAUSA_SEGUNDOS, pausar, RETENCION_SEGUNDOS } from './asistente.mjs';
 
 const encoder = new TextEncoder();
@@ -162,10 +162,10 @@ async function responderMensajes(event, env, ctx) {
         let tarjetas = [];
         let resolucion = 'modelo';
         const herramientas = [];
-        const fija = esSimple(texto) ? respuestaFija(texto) : null;
+        const fija = esSimple(texto) ? respuestaFijaConClave(texto) : null;
         if (fija) {
-          respuesta = { texto: fija, puntaje: 0, escalar: false };
-          resolucion = `fija:${claveDeFija(fija)}`;
+          respuesta = { texto: fija.texto, puntaje: 0, escalar: false };
+          resolucion = `fija:${fija.clave}`;
         } else {
           // Issue #503: cuota del modelo por número y por día para toda la tienda; el FAQ fijo no la gasta.
           const limite = env.ANTHROPIC_API_KEY ? await reservarModelo(env.EVENTS, de) : null;
@@ -187,11 +187,11 @@ async function responderMensajes(event, env, ctx) {
             // Issue #499: sin esto el fallo del modelo era invisible y el cliente solo veía el respaldo.
             // Solo el motivo corto (p. ej. «modelo 401»), nunca la clave ni el texto del cliente.
             console.error(JSON.stringify({ event: 'whatsapp_modelo_fallo', motivo: String(error?.message ?? error).slice(0, 120) }));
-            respuesta = { texto: respuestaPara(texto), puntaje: 0, escalar: false };
+            const respaldo = respuestaFijaConClave(texto);
+            respuesta = { texto: respaldo?.texto ?? respuestaPara(texto), puntaje: 0, escalar: false };
             tarjetas = [];
             // Cuota global agotada → sin_cuota; si no, la respuesta fija que haya o el respaldo.
-            const clave = claveDeFija(respuesta.texto);
-            resolucion = limite ? 'sin_cuota' : clave ? `fija:${clave}` : 'respaldo';
+            resolucion = limite ? 'sin_cuota' : respaldo ? `fija:${respaldo.clave}` : 'respaldo';
           }
         }
         const herramienta = herramientaUsada(herramientas);
