@@ -299,6 +299,22 @@ test('#998 las ventas de revendedoras no cuentan para la linea ni la bolsa; una 
   } finally { t.db.close(); }
 });
 
+test('#1053 las piezas de FEP cuentan para la linea, las metas y la bolsa de la tienda; el Resumen sigue mostrando solo lo de El Dolaron', async () => {
+  const { t, empleado, dias, vender, config, semana, deTienda } = escenario();
+  try {
+    const ana = await empleado('Ana', 'ana@prueba.mx');
+    dias(ana.id, LUNES, 2);
+    const propias = await vender(undefined, 'soledad', 3);
+    const deFep = await vender(undefined, 'soledad', 2);
+    t.db.prepare(`update venta_lineas set propietario = 'fep' where venta_id in (select id from ventas order by rowid desc limit 2)`).run();
+    // La linea esta arriba de lo propio y abajo de propio + FEP: con FEP llega, y la bolsa es el porcentaje de lo que pasa.
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: propias + 10000 });
+    const s = deTienda(await semana(), 'soledad');
+    assert.deepEqual([s.ventas, s.alcanzada, s.bolsa], [propias + deFep, true, Math.floor((deFep - 10000) * 1000 / 10_000)]);
+    assert.equal((await t.pedir('/api/reportes?dias=30')).cuerpo.resumen.total, propias);   // el Resumen no cambia
+  } finally { t.db.close(); }
+});
+
 test('#998 el record de la tienda tampoco cuenta ventas de revendedoras, ni en la semana ni en las anteriores', async () => {
   const { t, empleado, dias, vender, config, semana, deTienda } = escenario();
   try {
