@@ -458,9 +458,9 @@ function pintarTodo() {
 
   $('sec-bonos').replaceChildren(
     bonoDesdeDiv,
-    ...catalogo.tiendas.map((t) => campoNumeroConfig({ clave: `bono_tienda_linea_${t.clave}`, etiqueta: `Línea semanal ${t.nombre} ($)`, ayuda: '0 = tienda sin bono.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' })),
-    campoNumeroConfig({ clave: 'bono_tienda_pb', etiqueta: 'Bono arriba de la línea (%)', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
-    campoNumeroConfig({ clave: 'bono_tienda_meta_tope', etiqueta: 'Meta tope semanal ($)', ayuda: '0 = todo excedente usa el % normal.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
+    ...catalogo.tiendas.map((t) => campoNumeroConfig({ clave: `bono_tienda_linea_${t.clave}`, etiqueta: `Meta base semanal ${t.nombre} ($)`, ayuda: 'Meta base sin bono: solo lo vendido arriba genera bono. 0 = tienda sin bono.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' })),
+    campoNumeroConfig({ clave: 'bono_tienda_pb', etiqueta: 'Bono arriba de la base (%)', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
+    campoNumeroConfig({ clave: 'bono_tienda_meta_tope', etiqueta: 'Meta tope semanal — La grande ($)', ayuda: '0 = todo excedente usa el % normal.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
     campoNumeroConfig({ clave: 'bono_tienda_pb_arriba', etiqueta: '% arriba de la meta tope', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
     campoNumeroConfig({ clave: 'bono_d_cada', etiqueta: '1 Dolarón por cada ($ de bono)', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
     campoNumeroConfig({ clave: 'bono_d_tope', etiqueta: 'Tope Dolarones / persona / semana', min: 0, max: 100_000 }),

@@ -28,34 +28,89 @@ export function anillos(m) {
 /** Donde deberia ir la tienda hoy (por ciento): dias transcurridos de la semana, hoy incluido, entre 7. */
 export const ritmoPct = (dia) => Math.round(Math.min(Math.max(dia, 1), 7) * 100 / 7);
 
+/** Donde cae el ritmo esperado de hoy sobre la barra de `meta` (si trae `ritmo_pct` del servidor lo usa directo). */
+export const ritmoDe = (meta, dia) => (meta && Number.isFinite(meta.ritmo_pct) ? meta.ritmo_pct : ritmoPct(dia));
+
 /** Cuanto de los 7 dias queda despues de hoy. */
 export const diasQuedan = (dia) => 7 - Math.min(Math.max(dia, 1), 7);
 
-/** Nombre de una meta: la 1 arranca el bono, la ultima es la grande (si solo hay una, es la que arranca el bono). */
-export const nombreMeta = (n, total) => (n === 1 ? 'Meta 1 · Arranca el bono' : n === total ? 'La grande' : `Meta ${n}`);
+/** Nombre de una meta (#1057): n = 0 es la meta base (sin bono); 1..totalBono son las metas con bono (la última, «La grande»). */
+export const nombreMeta = (n, totalBono) => (n === 0 ? 'Meta base (sin bono)' : totalBono > 1 && n === totalBono ? 'La grande' : `Meta ${n}`);
 
 /**
- * Las metas de la tienda como las pinta /retos y las usa la franja de la caja (#935). Todo sale de `metas` ([{ n, pct, lograda }]; solo porcentajes):
- * `vacio` si no hay metas (la seccion no aparece), `actual` = la primera sin lograr (con su porcentaje tal cual: exactamente en la meta marca 100 y sigue sin lograr,
- * porque se logra al superarla), `completa` si ya estan todas, `lista` con todas para el «?».
+ * Las metas de la tienda como las pinta /retos, /caja (#935, #1057) y la tarjeta de liga (#1038).
+ * `metas` trae la base (`n: 0, es_base: true, bono: 0`) y, si hay meta tope, las metas con bono (`n: 1..N`, con `bono` = bolsa TOTAL acumulada en centavos al llegar).
+ * La meta base NO mueve ninguna barra de bono: mientras `enBase` es true se llena la palabra BONO de abajo hacia arriba; al superarla arranca la barra por etapas desde 0 %.
  */
 export function panelMetas(metas) {
-  const lista = (metas ?? []).map((x) => ({ ...x, etiqueta: nombreMeta(x.n, metas.length) }));
+  const cruda = metas ?? [];
+  const esBaseDe = (x) => (typeof x.es_base === 'boolean' ? x.es_base : x.n === 0);
+  const totalBono = cruda.filter((x) => !esBaseDe(x)).length;
+  let idxBono = 0;
+  const lista = cruda.map((x) => {
+    const es_base = esBaseDe(x);
+    const num = es_base ? 0 : (x.n > 0 ? x.n : ++idxBono);
+    return { ...x, n: num, es_base, bono: Number.isFinite(x.bono) ? x.bono : 0, etiqueta: nombreMeta(num, totalBono) };
+  });
+  const base = lista.find((x) => x.es_base) ?? null;
+  const metasBono = lista.filter((x) => !x.es_base);
   const actual = lista.find((x) => !x.lograda) ?? null;
-  return { vacio: lista.length === 0, completa: lista.length > 0 && !actual, actual, lista, logradas: lista.filter((x) => x.lograda).length };
+  const siguienteBono = metasBono.find((x) => !x.lograda) ?? null;
+  const enBase = Boolean(base && !base.lograda);
+  const bonoActivo = Boolean(base && base.lograda);
+  return {
+    vacio: lista.length === 0,
+    completa: lista.length > 0 && !actual,
+    enBase,
+    bonoActivo,
+    base,
+    metasBono,
+    actual,
+    siguienteBono,
+    lista,
+    logradas: lista.filter((x) => x.lograda).length,
+    logradasBono: metasBono.filter((x) => x.lograda).length,
+    totalBono,
+  };
 }
 
 /** ¿Va la tienda por delante del ritmo de la semana hacia su meta mas cercana? Con todas logradas, si. Sin metas, no. */
 export function porDelante(metas, dia) {
   const { vacio, actual } = panelMetas(metas);
-  return vacio ? false : !actual || actual.pct >= ritmoPct(dia);
+  return vacio ? false : !actual || actual.pct >= ritmoDe(actual, dia);
 }
 
 /** Texto del estado de la tienda frente al ritmo; sin culpa: lo que falta se puede alcanzar. */
 export function estadoTienda(m) {
-  const { completa, actual, lista } = panelMetas(m.metas);
-  if (completa) return { icono: '★', texto: lista.length === 1 ? '¡Llegamos a la meta de la semana! Hay bono.' : '¡Llegamos a la meta más grande de la semana!' };
-  if (actual?.n > 1) return { icono: '★', texto: `¡Ya hay bono! Vamos por ${actual.n === lista.length ? 'la grande' : `la meta ${actual.n}`}.` };
+  const { completa, actual, enBase, totalBono, siguienteBono } = panelMetas(m.metas);
+  const bolsa = Number.isFinite(m.tienda_bolsa) ? m.tienda_bolsa : 0;
+  if (completa) {
+    if (totalBono === 0) {
+      return {
+        icono: '★',
+        texto: bolsa > 0
+          ? `¡BONO activado! Bolsa acumulada: ${pesos(bolsa, Math.floor)} (sigue creciendo con cada venta).`
+          : '¡Base cubierta! Todo lo vendido arriba de aquí suma bono.',
+      };
+    }
+    return {
+      icono: '★',
+      texto: bolsa > 0
+        ? `¡Llegamos a la meta más grande! Bolsa acumulada: ${pesos(bolsa, Math.floor)} (sigue creciendo).`
+        : '¡Llegamos a la meta más grande de la semana!',
+    };
+  }
+  if (!enBase && actual) {
+    const destino = actual.n === totalBono && totalBono > 1 ? 'la grande' : actual.etiqueta;
+    const monto = actual.bono > 0 ? ` (bolsa total ${pesos(actual.bono, Math.floor)})` : '';
+    const acum = bolsa > 0 ? ` Llevan ${pesos(bolsa, Math.floor)} acumulados;` : '';
+    return { icono: '★', texto: `¡BONO activado!${acum} vamos por ${destino}${monto}.` };
+  }
+  const prox = siguienteBono?.bono > 0 ? ` Al llenarla arranca ${siguienteBono.etiqueta} (bolsa total ${pesos(siguienteBono.bono, Math.floor)}).` : '';
+  if (enBase) {
+    if (porDelante(m.metas, m.semana.dia)) return { icono: '▲', texto: `Vamos por delante del ritmo de la base (aún sin bono).${prox}` };
+    return { icono: '▼', texto: `Vamos por detrás del ritmo de la base (aún sin bono), todavía hay días para alcanzarlo.${prox}` };
+  }
   if (porDelante(m.metas, m.semana.dia)) return { icono: '▲', texto: 'Vamos por delante del ritmo.' };
   return { icono: '▼', texto: 'Vamos por detrás del ritmo, todavía hay días para alcanzarlo.' };
 }

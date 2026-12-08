@@ -59,27 +59,43 @@
   #franja { position: relative; }
   #franja-meta { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
   #franja-meta[hidden] { display: none; }
-  /* Barra de la meta semanal de la tienda (#940): solo porcentajes. Sin red conserva el último dato, atenuado. Su alto (24 px + 2 × 5 px) cabe en los 34 px que ya ocupa la franja. */
+  /* Barra de la meta semanal de la tienda (#940, #1057): la meta base llena la palabra BONO de abajo hacia arriba (sin barra); al superarla arranca la barra por etapas con bolsa acumulada. Sin red conserva el último dato, atenuado. */
   #franja-meta.viejo { opacity: .55; }
+  .bono-palabra { position: relative; display: inline-block; flex: none; font-weight: 900; font-size: 20px; line-height: 1; letter-spacing: 1.5px; user-select: none; }
+  .bono-palabra .bono-vacio { display: block; color: rgba(255,255,255,.16); -webkit-text-stroke: 1px rgba(255,255,255,.55); }
+  .bono-palabra .bono-lleno { position: absolute; inset: 0; color: #FFD447; clip-path: inset(100% 0 0 0); transition: clip-path .4s ease-out; }
+  .bono-palabra.activo .bono-lleno { clip-path: inset(0 0 0 0); filter: drop-shadow(0 0 4px rgba(255,212,71,.45)); }
   #meta-nombre { font-size: 13px; font-weight: 700; white-space: nowrap; }
   #meta-barra { flex: 1 1 120px; min-width: 60px; height: 12px; background: #ffffff26; border-radius: 999px; position: relative; }
+  #meta-barra[hidden] { display: none; }
   #meta-relleno { display: block; height: 100%; width: 0; background: #FFD447; border-radius: 999px; }
   #meta-marca { position: absolute; top: -2px; bottom: -2px; left: 0; width: 2px; background: #fff; opacity: .85; }
   #meta-marca[hidden] { display: none; }
   #meta-pct { font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #meta-pct:empty { display: none; }
+  #meta-bolsa { font-size: 12.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: #ffffff1f; color: #FFD447; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #meta-bolsa.base { color: #d8e5fb; background: #ffffff14; }
+  #meta-bolsa[hidden] { display: none; }
   #meta-ritmo { font-size: 13px; color: #9be3bb; white-space: nowrap; }
   #meta-ritmo.atras { color: #ffd9a0; }
   #meta-ritmo.aviso { color: #FFD447; font-weight: 700; }
   #abrir-meta { flex: none; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid #ffffff88; background: transparent; color: #fff; font-weight: 700; font-size: 14px; line-height: 1; cursor: pointer; }
   #abrir-meta:hover { background: #ffffff22; }
-  #panel-meta { left: 14px; right: auto; width: min(390px, calc(100% - 28px)); }
-  .meta-fila { display: grid; grid-template-columns: 1fr 80px 64px; gap: 10px; align-items: center; padding: 8px 10px; font-size: 14px; }
+  #panel-meta { left: 14px; right: auto; width: min(420px, calc(100% - 28px)); }
+  .meta-resumen { margin: 4px 10px 6px; padding: 7px 10px; border-radius: 8px; background: #FFF8DB; border: 1px solid #E6C14F; color: #16366B; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .meta-sep { margin: 6px 10px 2px; padding-top: 6px; border-top: 1px solid var(--linea); font-size: 11px; font-weight: 800; letter-spacing: .4px; text-transform: uppercase; color: #5b6478; }
+  .meta-fila { display: grid; grid-template-columns: 1fr 78px 72px; gap: 10px; align-items: center; padding: 7px 10px; font-size: 14px; }
+  .meta-fila.meta-base { background: #f4f7fb; border-radius: 8px; margin: 4px 6px; padding: 8px 10px; }
+  .meta-fila .meta-monto { display: block; font-size: 12px; font-weight: 700; color: #16366B; font-variant-numeric: tabular-nums; }
+  .meta-bono-mini { position: relative; display: inline-block; justify-self: center; font-weight: 900; font-size: 15px; letter-spacing: 1px; line-height: 1; padding: 3px 6px; border-radius: 6px; background: #16366B; }
+  .meta-bono-mini > span { display: block; color: rgba(255,255,255,.22); }
+  .meta-bono-mini > i { position: absolute; inset: 3px 6px; font-style: normal; color: #FFD447; }
   .meta-fila .m { height: 8px; background: var(--fondo, #eef1f6); border-radius: 999px; overflow: hidden; }
   .meta-fila .m i { display: block; height: 100%; background: var(--azul); }
   .meta-fila.lograda .m i { background: #1f7a4d; }
-  .meta-fila b { text-align: right; font-variant-numeric: tabular-nums; }
+  .meta-fila b { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
   .meta-fila.lograda b { color: #1f7a4d; }
-  #panel-meta p { margin: 4px 10px 8px; font-size: 12px; color: #5b6478; }
+  #panel-meta p { margin: 4px 10px 8px; font-size: 12px; color: #5b6478; line-height: 1.35; }
   @media (max-width: 700px) { #meta-nombre, #meta-ritmo { display: none; } }
   #promo-cupo, #buenfin { font-size: 14px; font-weight: 700; padding: 3px 12px; border-radius: 999px; white-space: nowrap; }
   #promo-cupo { background: #FFD447; color: #1a1f2b; }
@@ -325,12 +341,14 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
   </div>
 </header>
 
-<!-- Franja siempre a la vista. A la izquierda, la barra de la meta semanal de la tienda (#940, GET /api/caja/meta): oculta mientras no haya dato o la tienda no tenga metas. Solo porcentajes. -->
+<!-- Franja siempre a la vista. A la izquierda, la meta semanal de la tienda (#940, #1057, GET /api/caja/meta): en base llena la palabra BONO de abajo hacia arriba sin barra; al superarla arranca la barra por etapas con bolsa acumulada. -->
 <div id="franja">
   <div id="franja-meta" hidden>
+    <span id="meta-bono-palabra" class="bono-palabra" role="img" aria-label="Meta base sin bono"><span class="bono-vacio" aria-hidden="true">BONO</span><span class="bono-lleno" id="meta-bono-lleno" aria-hidden="true">BONO</span></span>
     <span id="meta-nombre"></span>
-    <div id="meta-barra" role="img"><i id="meta-relleno"></i><u id="meta-marca" hidden></u></div>
+    <div id="meta-barra" role="img" hidden><i id="meta-relleno"></i><u id="meta-marca" hidden></u></div>
     <span id="meta-pct"></span>
+    <span id="meta-bolsa" hidden></span>
     <span id="meta-ritmo" role="status"></span>
     <button id="abrir-meta" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="panel-meta" aria-label="Ver las metas de la semana" title="Ver las metas de la semana">?</button>
   </div>
@@ -4059,12 +4077,28 @@ function metaValida(d) {
     && d.metas.every((m) => m && Number.isInteger(m.n) && Number.isFinite(m.pct) && typeof m.lograda === 'boolean');
 }
 
-/** La lista del «?»: las metas con su porcentaje; las logradas, marcadas. */
-function htmlPanelMetas(panel) {
-  return '<h3>Metas de la semana</h3>' + panel.lista.map((m) => `
-    <div class="meta-fila${m.lograda ? ' lograda' : ''}"><span>${m.lograda ? '✓ ' : ''}${escapar(m.etiqueta)}</span>
-      <span class="m" aria-hidden="true"><i style="width:${m.lograda ? 100 : pctMeta(m.pct)}%"></i></span><b>${m.lograda ? 'Lograda' : `${pctMeta(m.pct)} %`}</b></div>`).join('')
-    + '<p>Es el avance de toda la tienda esta semana, no el de una persona.</p>';
+/** La lista del «?»: primero la meta base (sin bono) con su llenado de BONO y luego las metas con bono y su bolsa total acumulada (no se suman). */
+function htmlPanelMetas(panel, bolsa = 0) {
+  const mxn = (c) => RETOS.pesos(c, Math.floor);
+  const resumen = bolsa > 0 ? `<div class="meta-resumen">Bolsa acumulada hoy: <b>${mxn(bolsa)}</b></div>` : '';
+  const base = panel.base;
+  const pctBase = base ? (base.lograda ? 100 : pctMeta(base.pct)) : 0;
+  const filaBase = base ? `
+    <div class="meta-fila meta-base${base.lograda ? ' lograda' : ''}">
+      <span>${base.lograda ? '✓ ' : ''}${escapar(base.etiqueta)}<small class="meta-monto">${base.lograda ? 'BONO activado' : 'Al llenarse arranca el bono'}</small></span>
+      <span class="meta-bono-mini" aria-hidden="true"><span>BONO</span><i style="clip-path:inset(${100 - pctBase}% 0 0 0)">BONO</i></span>
+      <b>${base.lograda ? 'Activado' : `${pctBase} % · $0`}</b>
+    </div>` : '';
+  const filasBono = panel.metasBono.length
+    ? '<div class="meta-sep">Metas con bono · bolsa total acumulada</div>' + panel.metasBono.map((m) => `
+      <div class="meta-fila${m.lograda ? ' lograda' : ''}">
+        <span>${m.lograda ? '✓ ' : ''}${escapar(m.etiqueta)}${m.bono > 0 ? `<small class="meta-monto">Bolsa total ${mxn(m.bono)}</small>` : ''}</span>
+        <span class="m" aria-hidden="true"><i style="width:${m.lograda ? 100 : pctMeta(m.pct)}%"></i></span>
+        <b>${m.lograda ? 'Lograda' : `${pctMeta(m.pct)} %`}</b>
+      </div>`).join('')
+    : '';
+  return '<h3>Metas de la semana</h3>' + resumen + filaBase + filasBono
+    + '<p>La meta base no genera bono: llena la palabra BONO para activarlo. Las cantidades son la bolsa total acumulada al llegar a cada meta (no se suman entre metas) y se reparten entre el equipo de la tienda por días trabajados. Las ventas de revendedoras no cuentan.</p>';
 }
 
 function pintarMeta() {
@@ -4076,26 +4110,66 @@ function pintarMeta() {
     $('abrir-meta').setAttribute('aria-expanded', 'false');
     return;
   }
+  const mxn = (c) => RETOS.pesos(c, Math.floor);
+  const bolsa = Number.isFinite(d.bolsa) ? d.bolsa : 0;
   const completa = panel.completa;
-  const pct = completa ? 100 : pctMeta(panel.actual.pct);
-  const nombre = completa ? 'Todas las metas' : panel.actual.etiqueta;
-  const marca = RETOS.ritmoPct(d.dia);
+  const enBase = panel.enBase;
+  const pctBase = panel.base ? (panel.base.lograda ? 100 : pctMeta(panel.base.pct)) : 100;
   $('franja-meta').classList.toggle('viejo', META.viejo);
   $('franja-meta').title = META.viejo ? 'Sin conexión: se muestra el último dato.' : '';
-  $('meta-nombre').textContent = nombre;
-  $('meta-relleno').style.width = `${pct}%`;
-  $('meta-marca').hidden = completa;
-  $('meta-marca').style.left = `${marca}%`;
-  $('meta-barra').setAttribute('aria-label', completa
-    ? 'La tienda logró todas las metas de la semana.'
-    : `La tienda lleva ${pct} por ciento de la meta «${nombre}». El ritmo esperado hoy es ${marca} por ciento.`);
-  $('meta-pct').textContent = `${pct} %`;
+  $('meta-bono-palabra').classList.toggle('activo', !enBase);
+  $('meta-bono-lleno').style.clipPath = `inset(${100 - pctBase}% 0 0 0)`;
+  $('meta-bono-palabra').setAttribute('aria-label', enBase
+    ? `Meta base sin bono: ${pctBase} por ciento. Al llenarse la palabra BONO arranca el bono.`
+    : 'BONO activado: la tienda ya superó su meta base.');
+
   const aviso = Date.now() < META.avisoHasta;
   const delante = RETOS.porDelante(d.metas, d.dia);
-  $('meta-ritmo').textContent = aviso ? META.avisoTexto : completa ? '★ ¡Todas las metas logradas!' : delante ? '▲ Por delante del ritmo' : '▼ Por detrás del ritmo';
+
+  if (enBase) {
+    const prox = panel.siguienteBono;
+    $('meta-barra').hidden = true;
+    $('meta-marca').hidden = true;
+    $('meta-nombre').textContent = 'Base sin bono';
+    $('meta-pct').textContent = `${pctBase} %`;
+    $('meta-bolsa').hidden = !(prox && prox.bono > 0);
+    $('meta-bolsa').classList.toggle('base', true);
+    $('meta-bolsa').textContent = prox && prox.bono > 0 ? `Siguiente: ${prox.etiqueta} (bolsa ${mxn(prox.bono)})` : '';
+    $('meta-ritmo').textContent = aviso ? META.avisoTexto : delante ? '▲ Por delante del ritmo' : '▼ Por detrás del ritmo';
+  } else if (completa) {
+    $('meta-barra').hidden = panel.totalBono === 0;
+    $('meta-relleno').style.width = '100%';
+    $('meta-marca').hidden = true;
+    $('meta-barra').setAttribute('aria-label', 'La tienda logró todas las metas de la semana.');
+    $('meta-nombre').textContent = panel.totalBono === 0 ? 'Bono activo' : 'Todas las metas';
+    $('meta-pct').textContent = panel.totalBono === 0 ? '' : '100 %';
+    $('meta-bolsa').hidden = !(bolsa > 0);
+    $('meta-bolsa').classList.toggle('base', false);
+    $('meta-bolsa').textContent = bolsa > 0 ? `Bolsa acumulada: ${mxn(bolsa)}` : '';
+    $('meta-ritmo').textContent = aviso ? META.avisoTexto : panel.totalBono === 0 ? '★ ¡Base cubierta! Sumando bono' : '★ ¡Todas las metas logradas!';
+  } else {
+    const actual = panel.actual;
+    const pct = pctMeta(actual.pct);
+    const marca = RETOS.ritmoDe(actual, d.dia);
+    $('meta-barra').hidden = false;
+    $('meta-relleno').style.width = `${pct}%`;
+    $('meta-marca').hidden = marca <= 0;
+    $('meta-marca').style.left = `${marca}%`;
+    $('meta-barra').setAttribute('aria-label',
+      `La tienda lleva ${pct} por ciento de ${actual.etiqueta}${actual.bono > 0 ? ` (bolsa total ${mxn(actual.bono)})` : ''}.`
+      + (marca > 0 ? ` El ritmo esperado hoy es ${marca} por ciento.` : ' Va por delante del ritmo.'));
+    $('meta-nombre').textContent = actual.etiqueta;
+    $('meta-pct').textContent = `${pct} %`;
+    $('meta-bolsa').hidden = !(actual.bono > 0 || bolsa > 0);
+    $('meta-bolsa').classList.toggle('base', false);
+    $('meta-bolsa').textContent = actual.bono > 0
+      ? `Bolsa ${mxn(bolsa)} de ${mxn(actual.bono)}`
+      : bolsa > 0 ? `Bolsa ${mxn(bolsa)}` : '';
+    $('meta-ritmo').textContent = aviso ? META.avisoTexto : delante ? '▲ Por delante del ritmo' : '▼ Por detrás del ritmo';
+  }
   $('meta-ritmo').classList.toggle('aviso', aviso || completa);
   $('meta-ritmo').classList.toggle('atras', !aviso && !completa && !delante);
-  $('panel-meta').innerHTML = htmlPanelMetas(panel);
+  $('panel-meta').innerHTML = htmlPanelMetas(panel, bolsa);
 }
 
 /** Dato nuevo y bueno. Una meta lograda desde la última vez avisa un momento en la franja; la primera lectura solo fija el punto de partida. */
@@ -4103,7 +4177,10 @@ function recibirMeta(d) {
   const logradas = RETOS.panelMetas(d.metas).logradas;
   if (META.vistas !== null && logradas > META.vistas) {
     const nuevas = RETOS.metasNuevas(d.metas, META.vistas);
-    META.avisoTexto = `¡Lograda: ${nuevas[nuevas.length - 1].etiqueta}!`;
+    const ultima = nuevas[nuevas.length - 1];
+    META.avisoTexto = ultima.es_base
+      ? '¡BONO activado! Arranca la barra'
+      : `¡Lograda: ${ultima.etiqueta}${ultima.bono > 0 ? ` (${RETOS.pesos(ultima.bono, Math.floor)} acum.)` : ''}!`;
     META.avisoHasta = Date.now() + META_AVISO_MS;
     clearTimeout(META.temporizadorAviso);
     META.temporizadorAviso = setTimeout(pintarMeta, META_AVISO_MS + 50);   // solo apaga el aviso: no consulta nada

@@ -232,7 +232,7 @@ test('ligar la cuenta de socia por telefono: el cron acredita ahi y no crea una 
   } finally { t.db.close(); }
 });
 
-test('/api/retos/mios: el avance de la tienda de quien pregunta sale solo como porcentajes, nunca pesos', async () => {
+test('/api/retos/mios: el avance de la tienda trae base sin bono (n=0), metas de bono desde 0 % y bolsa acumulada, nunca ventas ni linea', async () => {
   const { t, config, empleado, vender, mios } = escenario();
   try {
     // La linea de Soledad vale 2 tickets de 25,000; la meta tope, 6; la de Salk, otra.
@@ -243,29 +243,40 @@ test('/api/retos/mios: el avance de la tienda de quien pregunta sale solo como p
     assert.equal(m.tienda_pct, 50);
     assert.equal(Number.isInteger(m.tienda_pct), true);
     assert.equal(m.tienda_alcanzada, false);
+    assert.equal(m.tienda_bolsa, 0);
     assert.equal(m.bono_pct, 1.5);
-    // Cinco metas a pasos iguales entre la linea y el tope (50k, 75k, 100k, 125k, 150k), solo con numero, porcentaje y si ya se logro.
-    assert.deepEqual(m.metas, [{ n: 1, pct: 50, lograda: false }, { n: 2, pct: 33, lograda: false }, { n: 3, pct: 25, lograda: false },
-      { n: 4, pct: 20, lograda: false }, { n: 5, pct: 16, lograda: false }]);
+    // Base (50k, bono 0) + 4 metas con bono (75k, 100k, 125k, 150k) con pct en 0 mientras no se supera la base y bolsa total acumulada objetivo.
+    assert.deepEqual(
+      m.metas.map((x: { n: number; es_base: boolean; pct: number; bono: number; lograda: boolean }) => ({ n: x.n, es_base: x.es_base, pct: x.pct, bono: x.bono, lograda: x.lograda })),
+      [
+        { n: 0, es_base: true, pct: 50, bono: 0, lograda: false },
+        { n: 1, es_base: false, pct: 0, bono: 375, lograda: false },
+        { n: 2, es_base: false, pct: 0, bono: 750, lograda: false },
+        { n: 3, es_base: false, pct: 0, bono: 1125, lograda: false },
+        { n: 4, es_base: false, pct: 0, bono: 1500, lograda: false },
+      ],
+    );
     // Ni el total (25000), ni la linea (50000) ni el tope (150000), ni llaves con su nombre.
     const texto = JSON.stringify(m);
     for (const prohibido of ['25000', '50000', '75000', '100000', '125000', '150000', '90000']) assert.equal(texto.includes(prohibido), false, prohibido);
     assert.deepEqual(Object.keys(m).filter((k) => /meta|total|linea/.test(k) && !['tienda_alcanzada', 'metas'].includes(k)), []);
     assert.equal(m.semana.ventas, 0);   // lo de Ana, no lo de la tienda
-    // Pasar la linea: pasa de 100 y se marca alcanzada. Una meta se logra al SUPERARLA: con exactamente 75,000 la meta 2 aun no.
+    // Pasar la linea: 75,000 -> base superada (150 %), bolsa acumulada = 375, Meta 1 llega a 100 % pero aun no superada (75k = 75k).
     await vender('beto@prueba.mx', hoyTienda()); await vender('beto@prueba.mx', hoyTienda());
     const arriba = (await mios('ana@prueba.mx')).cuerpo;
     assert.equal(arriba.tienda_pct, 150);
     assert.equal(arriba.tienda_alcanzada, true);
-    assert.deepEqual(arriba.metas.map((x: { lograda: boolean }) => x.lograda), [true, false, false, false, false]);
+    assert.equal(arriba.tienda_bolsa, 375);
+    assert.deepEqual(arriba.metas.map((x: { pct: number; lograda: boolean }) => [x.pct, x.lograda]), [[150, true], [100, false], [50, false], [33, false], [25, false]]);
     // Otra tienda tiene su propio avance: Beto es de Salk y lo vendido en Soledad no cuenta para su linea.
     t.db.prepare(`update usuarios set tienda = 'salk' where correo = 'beto@prueba.mx'`).run();
     const salk = (await mios('beto@prueba.mx')).cuerpo;
     assert.equal(salk.tienda_pct, 0);
     assert.equal(salk.tienda_alcanzada, false);
+    assert.equal(salk.tienda_bolsa, 0);
     t.db.prepare(`update usuarios set tienda = 'romero' where correo = 'beto@prueba.mx'`).run();
     const sinLinea = (await mios('beto@prueba.mx')).cuerpo;   // Romero no tiene linea: bono apagado
-    assert.deepEqual([sinLinea.tienda_pct, sinLinea.tienda_alcanzada, sinLinea.metas], [0, false, []]);
+    assert.deepEqual([sinLinea.tienda_pct, sinLinea.tienda_alcanzada, sinLinea.tienda_bolsa, sinLinea.metas], [0, false, 0, []]);
   } finally { t.db.close(); }
 });
 
@@ -336,10 +347,11 @@ test('/api/caja/meta: porcentajes de la tienda de la CUENTA, mismas metas que /a
 
     const ana = await caja('ana@prueba.mx');   // cajera sin tienda: la central
     assert.equal(ana.status, 200);
-    assert.deepEqual(Object.keys(ana.cuerpo).sort(), ['dia', 'metas', 'por_delante', 'tienda']);
+    assert.deepEqual(Object.keys(ana.cuerpo).sort(), ['bolsa', 'dia', 'metas', 'por_delante', 'tienda']);
     assert.equal(ana.cuerpo.tienda, TIENDAS.soledad.nombre);
+    assert.equal(ana.cuerpo.bolsa, 0);
     assert.deepEqual(ana.cuerpo.metas, (await mios('ana@prueba.mx')).cuerpo.metas);   // misma fuente
-    assert.deepEqual(ana.cuerpo.metas.map((x: { pct: number }) => x.pct), [50, 33, 25, 20, 16]);
+    assert.deepEqual(ana.cuerpo.metas.map((x: { pct: number }) => x.pct), [50, 0, 0, 0, 0]);
     assert.equal(ana.cuerpo.dia, (new Date(`${hoyTienda()}T12:00:00Z`).getUTCDay() + 6) % 7 + 1);
     assert.equal(ana.cuerpo.por_delante, 50 >= Math.round(ana.cuerpo.dia * 100 / 7));
     const texto = JSON.stringify(ana.cuerpo);
@@ -349,12 +361,14 @@ test('/api/caja/meta: porcentajes de la tienda de la CUENTA, mismas metas que /a
     assert.deepEqual((await caja('ana@prueba.mx', '/api/caja/meta?tienda=salk&correo=cajasalk@prueba.mx')).cuerpo, ana.cuerpo);
     // Otra tienda ve la suya: lo vendido en Soledad no cuenta; Romero no tiene linea.
     const salk = await caja('cajasalk@prueba.mx');
-    assert.deepEqual([salk.status, salk.cuerpo.tienda, salk.cuerpo.metas, salk.cuerpo.por_delante], [200, TIENDAS.salk.nombre, [{ n: 1, pct: 0, lograda: false }, { n: 2, pct: 0, lograda: false }, { n: 3, pct: 0, lograda: false }, { n: 4, pct: 0, lograda: false }, { n: 5, pct: 0, lograda: false }], false]);
+    assert.deepEqual([salk.status, salk.cuerpo.tienda, salk.cuerpo.bolsa, salk.cuerpo.por_delante], [200, TIENDAS.salk.nombre, 0, false]);
+    assert.deepEqual(salk.cuerpo.metas.map((x: { n: number; es_base: boolean; pct: number; lograda: boolean }) => [x.n, x.es_base, x.pct, x.lograda]),
+      [[0, true, 0, false], [1, false, 0, false], [2, false, 0, false], [3, false, 0, false], [4, false, 0, false]]);
     assert.deepEqual((await caja('cajaromero@prueba.mx')).cuerpo.metas, []);
     // La computadora de caja entra sin PIN (la franja se pinta antes) y tiene la tienda de su cuenta; sin tienda asignada, nada.
     const pcSalk = await caja('pcsalk@prueba.mx');
     assert.deepEqual([pcSalk.status, pcSalk.cuerpo.tienda], [200, TIENDAS.salk.nombre]);
-    assert.deepEqual((await caja('pcsola@prueba.mx')).cuerpo, { tienda: '', metas: [], dia: ana.cuerpo.dia, por_delante: false });
+    assert.deepEqual((await caja('pcsola@prueba.mx')).cuerpo, { tienda: '', metas: [], bolsa: 0, dia: ana.cuerpo.dia, por_delante: false });
     // Quien no abre /caja no entra: capturista, revendedora, y escribir no existe.
     assert.equal((await caja('beto@prueba.mx')).status, 403);
     assert.equal((await caja('rev@prueba.mx')).status, 403);
@@ -376,8 +390,8 @@ test('#998 /api/caja/meta y /api/retos/mios: una venta de revendedora no mueve e
       assert.deepEqual(caja.metas, m.metas);   // la barra y Mis retos salen del mismo total
       return [m.tienda_pct, ...caja.metas.map((x: { pct: number }) => x.pct)];
     };
-    await vender('beto@prueba.mx', hoyTienda());   // una venta normal: 25,000 de una linea de 50,000
-    assert.deepEqual(await pcts(), [50, 50, 33, 25, 20, 16]);
+    await vender('beto@prueba.mx', hoyTienda());   // una venta normal: 25,000 de una linea de 50,000 (las de bono siguen en 0 %)
+    assert.deepEqual(await pcts(), [50, 50, 0, 0, 0, 0]);
 
     // El apartado de una revendedora cobrado en la caja de la tienda: la venta existe, pero la barra no se mueve.
     const deRevendedora = await vender('ana@prueba.mx', hoyTienda());
@@ -385,16 +399,18 @@ test('#998 /api/caja/meta y /api/retos/mios: una venta de revendedora no mueve e
         saldo, saldo_vence_en, venta_id, creado_en, actualizado_en)
       values ('p-rev', 1, 'c', '4440000000', 'tienda', 0, 'rev@prueba.mx', 'vendido', '', 0, 'efectivo', 0, '', ?, '', '')`).run(deRevendedora);
     t.db.prepare(`update ventas set pedido_id = 'p-rev' where id = ?`).run(deRevendedora);
-    assert.deepEqual(await pcts(), [50, 50, 33, 25, 20, 16]);
+    assert.deepEqual(await pcts(), [50, 50, 0, 0, 0, 0]);
     assert.equal((await mios('ana@prueba.mx')).cuerpo.semana.ventas, VENTA);   // lo propio de quien atendio no cambia: sigue siendo su venta
 
     // Si la cuenta que levanto el pedido no es revendedora (una cajera por WhatsApp), es venta de la tienda y cuenta.
     t.db.prepare(`update pedidos set vendedora = 'ana@prueba.mx' where id = 'p-rev'`).run();
-    assert.deepEqual(await pcts(), [100, 100, 66, 50, 40, 33]);
+    assert.deepEqual(await pcts(), [100, 100, 0, 0, 0, 0]);
     t.db.prepare(`update pedidos set vendedora = 'rev@prueba.mx' where id = 'p-rev'`).run();
 
     await vender('beto@prueba.mx', hoyTienda());   // otra venta normal si la mueve
-    assert.deepEqual(await pcts(), [100, 100, 66, 50, 40, 33]);
+    assert.deepEqual(await pcts(), [100, 100, 0, 0, 0, 0]);
+    await vender('beto@prueba.mx', hoyTienda());   // al cruzar la base (75,000 > 50,000) ya avanzan las metas con bono
+    assert.deepEqual(await pcts(), [150, 150, 100, 50, 33, 25]);
   } finally { t.db.close(); }
 });
 
@@ -406,9 +422,10 @@ test('/api/caja/meta: sin linea o sin fecha de inicio del bono, metas vacio; con
     config({ bono_tienda_linea_soledad: LINEA });   // linea sin fecha de inicio: apagado
     assert.deepEqual((await pedir()).metas, []);
     config({ bono_tienda_desde: Number(sumarDias(lunesDe(hoyTienda()), -7).replaceAll('-', '')), bono_tienda_linea_soledad: 10000 });
-    await vender('beto@prueba.mx', hoyTienda());   // 25,000 contra una linea de 10,000: solo hay una meta y ya paso
+    await vender('beto@prueba.mx', hoyTienda());   // 25,000 contra una linea de 10,000: solo hay base y ya paso
     const cuerpo = await pedir();
-    assert.deepEqual(cuerpo.metas, [{ n: 1, pct: 250, lograda: true }]);
+    assert.equal(cuerpo.metas.length, 1);
+    assert.deepEqual([cuerpo.metas[0].n, cuerpo.metas[0].es_base, cuerpo.metas[0].pct, cuerpo.metas[0].bono, cuerpo.metas[0].lograda], [0, true, 250, 0, true]);
     assert.equal(cuerpo.por_delante, true);
   } finally { t.db.close(); }
 });

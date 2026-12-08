@@ -188,7 +188,7 @@ test('#931 el escaneo vive junto a su aviso: #aviso conserva su nodo y su lugar 
     'cobrar-sin-dinero', 'socio', 'dolarones', 'pedido-cargado', 'datos-transferencia', 'rechazadas', 'impresiones-aviso', 'abrir-impresion-fallida', 'promo-cupo', 'buenfin', 'franja-meta',
     'corte', 'pendientes', 'reloj', 'catalogo-info', 'impresora-estado', 'conectar-impresora', 'impresiones-destino', 'aviso-remoto'];
   for (const id of ids) assert.equal(fuente.split(`id="${id}"`).length - 1, 1, `#${id} está una vez`);
-  assert.match(fuente, /<div id="franja-meta" hidden>\s*<span id="meta-nombre"><\/span>/, 'la barra de la meta (#940) vive en su lugar, oculta hasta que llega el dato');
+  assert.match(fuente, /<div id="franja-meta" hidden>\s*<span id="meta-bono-palabra"[\s\S]*?<span id="meta-nombre"><\/span>/, 'la barra de la meta (#940, #1057) vive en su lugar, oculta hasta que llega el dato');
 });
 
 test('#931 cobro: efectivo, rápidos, cambio y los botones de cobro están juntos fuera de la parte que se desplaza; socio, Dolarones, pedido y transferencia, dentro', () => {

@@ -240,7 +240,7 @@
   .cols-todas { display: none; border: 0; background: none; color: var(--tinta-2); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; padding: 2px 0; }
   .bono-parte { display: inline-block; margin: 0 12px 2px 0; white-space: nowrap; }
   #bono-semanas td, #bono-semanas th { white-space: nowrap; }   /* una semana, una fila: el reparto ocupa el resto */
-  #bono-semanas td:nth-child(6) { white-space: normal; min-width: 240px; }
+  #bono-semanas td.bono-reparto { white-space: normal; min-width: 240px; }
   /* Tarjeta compartible de competencia entre sucursales y revendedoras (#1038) */
   .equipo-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin: 14px 0 -10px; }
   .equipo-cab h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
@@ -772,9 +772,9 @@
       <form id="equipo-config" style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:12px">
         <label>El bono por tienda empieza en la semana del (un lunes) <input id="bono-desde" type="date" style="width:150px"></label>
         <div id="bono-lineas" style="display:contents"></div>
-        <label>Porcentaje de lo vendido arriba de la línea (%) <input id="bono-pct" type="number" min="0" step="0.01" style="width:90px"></label>
+        <label>Porcentaje de lo vendido arriba de la base (%) <input id="bono-pct" type="number" min="0" step="0.01" style="width:90px"></label>
         <label>Porcentaje arriba de la meta tope (%) <input id="bono-pct-arriba" type="number" min="0" step="0.01" style="width:90px"></label>
-        <label>Meta tope, la misma para todas ($) <input id="bono-tope" type="number" min="0" step="1" style="width:130px"></label>
+        <label>Meta tope (La grande), la misma para todas ($) <input id="bono-tope" type="number" min="0" step="1" style="width:130px"></label>
         <label>1 Dolarón por cada ($ de bono) <input id="bono-d-cada" type="number" min="0" step="1" style="width:110px"></label>
         <label>Tope de Dolarones por persona y semana <input id="bono-d-tope" type="number" min="0" step="1" style="width:110px"></label>
         <label>Premio «semana récord» (Dolarones) <input id="bono-d-record" type="number" min="0" step="1" style="width:110px"></label>
@@ -782,9 +782,9 @@
       </form>
       <div id="bono-semanas" style="overflow-x:auto"></div>
       <p class="nota">Sin fecha de inicio el bono por tienda está apagado, y las semanas anteriores a esa fecha no se asientan aquí (así no se mezclan con las que ya se pagaron con el esquema anterior).
-        Cada tienda tiene su línea semanal; una tienda sin línea (o en 0) no tiene bono. Solo hay bolsa si las ventas netas de esa tienda superan su línea, y es el porcentaje de lo que pasa de la línea. Las ventas de revendedoras no cuentan para la línea ni para el récord: «Ventas netas» aquí ya viene sin ellas (el Resumen sí las cuenta). Lo vendido arriba de la meta tope paga el porcentaje de «arriba de la meta tope» (en 0, o sin meta tope, todo paga el porcentaje normal).
+        Cada tienda tiene su meta base semanal (sin bono); una tienda sin base (o en 0) no tiene bono. La meta base no genera bono: solo hay bolsa si las ventas netas de esa tienda superan su base, y es el porcentaje del excedente arriba de la base. Las ventas de revendedoras no cuentan para la base ni para el récord: «Ventas netas» aquí ya viene sin ellas (el Resumen sí las cuenta). Lo vendido arriba de la meta tope paga el porcentaje de «arriba de la meta tope» (en 0, o sin meta tope, todo paga el porcentaje normal).
         Se reparte entre quienes trabajaron esa semana en esa tienda según sus días (el resto de centavos, a quien más días tuvo). Encima del efectivo, cada persona recibe 1 Dolarón por cada tanto de bono, con su tope;
-        y si la semana fue la mejor de la tienda sin llegar a su línea, el premio «semana récord» (con el premio o el tope en 0 no se da Dolarones).
+        y si la semana fue la mejor de la tienda sin superar su base, el premio «semana récord» (con el premio o el tope en 0 no se da Dolarones).
         Registrar crea el bono en Nómina fechado el domingo de la semana y acredita los Dolarones; hacerlo dos veces no duplica, y lo ya pagado no cambia aunque cambies los valores.
         Registra las semanas cerradas antes de cambiar a alguien de tienda: la bolsa de una semana pasada se reparte entre quienes hoy son de esa tienda.</p>
     </article>
@@ -793,7 +793,7 @@
 
   <dialog id="dlg-liga" aria-labelledby="liga-titulo">
     <div class="liga-cab">
-      <h3 id="liga-titulo">🏆 Tarjeta de competencia (solo porcentajes)</h3>
+      <h3 id="liga-titulo">🏆 Tarjeta de competencia (sin cifras de venta)</h3>
       <button type="button" class="liga-cerrar" id="liga-cerrar" aria-label="Cerrar">×</button>
     </div>
     <div class="liga-cuerpo">
@@ -1609,7 +1609,7 @@ function pintarEquipo(e) {
   pintarGrano(e);
   textoAnterior();
   const c = e.config, tiendasBono = e.semanas[0]?.tiendas ?? [];
-  $('bono-lineas').innerHTML = tiendasBono.map((t) => `<label>Línea semanal de ${escapar(t.nombre)} ($) <input id="bono-linea-${t.tienda}" data-tienda="${t.tienda}" type="number" min="0" step="1" style="width:130px"></label>`).join('');
+  $('bono-lineas').innerHTML = tiendasBono.map((t) => `<label>Meta base semanal de ${escapar(t.nombre)} (sin bono, $) <input id="bono-linea-${t.tienda}" data-tienda="${t.tienda}" type="number" min="0" step="1" style="width:130px"></label>`).join('');
   for (const t of tiendasBono) $(`bono-linea-${t.tienda}`).value = c.lineas[t.tienda] / 100;
   $('bono-desde').value = c.desde;
   $('bono-pct').value = c.pb / 100;
@@ -1624,19 +1624,20 @@ function pintarEquipo(e) {
     const hayParte = activas.some((t) => t.partes.some((p) => p.importe > 0 || p.d > 0));
     const accion = pendiente ? `<button type="button" data-semana="${s.lunes}" aria-label="Registrar el bono de la semana del ${diaCorto(s.lunes)}">Registrar</button>` : hayParte ? 'Registrado' : '';
     return activas.map((t, i) => {
+      const excedente = Math.max(0, t.ventas - t.linea);
       const reparto = t.partes.length === 0 ? (t.bolsa > 0
           ? '<strong style="color:var(--mal)">⚠ Hay bolsa y nadie la recibe: ninguna cuenta de esta tienda trabajó esa semana (¿cambió alguien de tienda?). Revísalo antes de registrar.</strong>'
           : 'Nadie con cuenta ligada trabajó esa semana')
-        : !t.alcanzada && !t.record ? 'Sin bono: no llegó a la línea'
+        : !t.alcanzada && !t.record ? 'Sin bono: no superó la base'
         : t.partes.map((p) => `<span class="bono-parte">${escapar(p.nombre)} (${n(p.dias)} d): ${pesos(p.importe)}${p.d ? ` + ${n(p.d)} D` : ''}${p.registrado ? ' ✓' : ''}</span>`).join('');
       return `<tr><td>${i === 0 ? `${diaCorto(s.lunes)} – ${diaCorto(s.domingo)}` : ''}</td><td>${escapar(t.nombre)}</td><td class="num">${pesos(t.ventas)}</td><td class="num">${pesos(t.linea)}</td>
-        <td>${t.alcanzada ? 'Sí' : 'No'}${t.record ? ' · semana récord' : ''}</td><td class="num">${pesos(t.bolsa)}</td><td>${reparto}</td><td>${i === 0 ? accion : ''}</td></tr>`;
+        <td class="num">${pesos(excedente)}</td><td>${t.alcanzada ? 'Sí' : 'No'}${t.record ? ' · semana récord' : ''}</td><td class="num">${pesos(t.bolsa)}</td><td class="bono-reparto">${reparto}</td><td>${i === 0 ? accion : ''}</td></tr>`;
     });
   });
   $('bono-semanas').innerHTML = filas.length
-    ? `<table class="tabla fija"><thead><tr><th>Semana</th><th>Tienda</th><th class="num">Ventas netas</th><th class="num">Línea</th><th>Llegó a la línea</th>
+    ? `<table class="tabla fija"><thead><tr><th>Semana</th><th>Tienda</th><th class="num">Ventas netas</th><th class="num">Meta base (sin bono)</th><th class="num">Excedente con bono</th><th>Superó base</th>
       <th class="num">Bolsa</th><th>Reparto</th><th></th></tr></thead><tbody>${filas.join('')}</tbody></table>`
-    : '<div class="vacio">Ninguna tienda tiene línea semanal. Escríbela arriba y guarda para activar el bono.</div>';
+    : '<div class="vacio">Ninguna tienda tiene meta base semanal. Escríbela arriba y guarda para activar el bono.</div>';
 }
 
 /* ---------- Ventas (#802): /api/reportes/ventas junto con /api/reportes/resumen (las tarjetas y la tendencia salen de Resumen) ---------- */
