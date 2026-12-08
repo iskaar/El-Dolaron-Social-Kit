@@ -1,14 +1,14 @@
 /**
- * Generador de tarjetas compartibles (PNG 1080x1350, formato 4:5 para WhatsApp) (#1038, #1040):
- *  - vista 'sucursales': liga exclusiva de las 3 sucursales (escudos, 5 metas y porcentajes; sin revendedoras).
- *  - vista 'revendedoras': tarjeta aparte para el grupo de revendedoras (podio, escalones mensuales y porcentajes).
- * Regla de negocio: CERO cifras en pesos o centavos — solo metas, escalones, posiciones y porcentajes.
+ * Generador de tarjetas compartibles (PNG 1080x1350, formato 4:5 para WhatsApp) (#1038, #1040, #1057):
+ *  - vista 'sucursales': liga exclusiva de las 3 sucursales (escudos, base sin bono con llenado de BONO, metas con bono y bolsa acumulada/objetivo; sin cifras de venta ni revendedoras).
+ *  - vista 'revendedoras': tarjeta aparte para el grupo de revendedoras (podio, escalones mensuales y porcentajes; cero pesos).
  * Las funciones de formato (`rangoCorto`, `resumenSucursal`, `mensajeWhatsApp`) son puras (sin DOM) y se prueban en `src/tarjeta-liga.test.ts`.
  */
 import { TEMAS_TIENDA, escudoDataUrl } from './escudos-sucursales.js';
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const ESCALONES_PCT = [7, 9, 11, 13];
+const pesosBolsa = (centavos) => `$${Math.floor((Number(centavos) || 0) / 100).toLocaleString('es-MX')}`;
 export const ANCHO_TARJETA = 1080;
 export const ALTO_TARJETA = 1350;
 
@@ -22,34 +22,44 @@ export function rangoCorto(lunes, domingo) {
     : `Del ${d1} ${MESES[m1 - 1]} al ${d2} ${MESES[m2 - 1]}`;
 }
 
-/** Etiqueta corta de la meta activa de una sucursal (sin pesos). */
+/** Etiqueta corta de la meta activa de una sucursal. */
 export function etiquetaMetaVisible(s) {
   if (!s.tiene_meta) return 'sin meta';
-  if (!s.actual) return s.total_metas === 1 ? 'de la meta' : 'de La grande';
-  if (s.actual.n === 1) return 'de Meta 1';
-  if (s.actual.n === s.total_metas) return 'de La grande';
+  const totalBono = s.total_bono ?? Math.max(0, (s.total_metas ?? 0) - 1);
+  if (s.en_base || s.actual?.es_base || s.actual?.n === 0) return 'de la base';
+  if (!s.actual) return totalBono === 0 ? 'de la base' : 'de La grande';
+  if (totalBono > 1 && s.actual.n === totalBono) return 'de La grande';
   return `de Meta ${s.actual.n}`;
 }
 
-/** Textos e insignia de estado para una sucursal (solo porcentajes y metas). */
+/** Textos e insignia de estado para una sucursal. */
 export function resumenSucursal(s, modo) {
   if (!s.tiene_meta) {
     return { titularPct: '—', subEtiqueta: 'Sin meta semanal', insignia: 'Sin meta configurada', tono: 'apagado' };
   }
   const subEtiqueta = etiquetaMetaVisible(s);
+  const totalBono = s.total_bono ?? Math.max(0, (s.total_metas ?? 0) - 1);
+  const logradasBono = s.logradas_bono ?? Math.max(0, (s.logradas ?? 0) - 1);
+  const bolsa = Number(s.bolsa) || 0;
+  const enBase = s.en_base ?? Boolean(s.actual?.es_base || s.actual?.n === 0 || (s.logradas ?? 0) === 0);
+
   if (s.logradas >= s.total_metas && s.total_metas > 0) {
     return {
-      titularPct: `${s.pct_visible} %`,
-      subEtiqueta,
-      insignia: s.total_metas === 1 ? '★ ¡Meta lograda!' : `★ ¡${s.total_metas} de ${s.total_metas} metas!`,
+      titularPct: totalBono === 0 && bolsa > 0 ? pesosBolsa(bolsa) : `${s.pct_visible} %`,
+      subEtiqueta: totalBono === 0 && bolsa > 0 ? 'bolsa acum.' : subEtiqueta,
+      insignia: totalBono === 0
+        ? (bolsa > 0 ? `★ BONO activo · ${pesosBolsa(bolsa)}` : '★ ¡Base cubierta!')
+        : (bolsa > 0 ? `★ ¡Todas! Bolsa ${pesosBolsa(bolsa)}` : `★ ¡${totalBono} de ${totalBono} metas!`),
       tono: 'oro',
     };
   }
-  if (s.logradas > 0 && s.actual) {
+  if (!enBase && s.actual) {
     return {
       titularPct: `${s.actual.pct} %`,
       subEtiqueta,
-      insignia: `★ Bono activo · ${s.logradas}/${s.total_metas} metas`,
+      insignia: bolsa > 0
+        ? `★ Bolsa ${pesosBolsa(bolsa)} · ${logradasBono}/${totalBono} metas`
+        : `★ Bono activo · ${logradasBono}/${totalBono} metas`,
       tono: 'verde',
     };
   }
@@ -57,15 +67,15 @@ export function resumenSucursal(s, modo) {
     return { titularPct: `${s.pct_meta1} %`, subEtiqueta, insignia: '★ Semana récord', tono: 'oro' };
   }
   if (modo === 'en_vivo') {
-    if (s.por_delante) return { titularPct: `${s.pct_meta1} %`, subEtiqueta, insignia: '▲ Adelante del ritmo', tono: 'azul' };
+    if (s.por_delante) return { titularPct: `${s.pct_meta1} %`, subEtiqueta, insignia: 'Sin bono aún · ▲ En ritmo', tono: 'azul' };
     return {
       titularPct: `${s.pct_meta1} %`,
       subEtiqueta,
-      insignia: s.tuvo_ventas ? 'En carrera · faltan días' : 'Arrancando la semana',
+      insignia: s.tuvo_ventas ? 'Sin bono aún · faltan días' : 'Arrancando la base',
       tono: 'neutro',
     };
   }
-  return { titularPct: `${s.pct_meta1} %`, subEtiqueta, insignia: `Cerró al ${s.pct_meta1} %`, tono: 'neutro' };
+  return { titularPct: `${s.pct_meta1} %`, subEtiqueta, insignia: `Sin bono · cerró al ${s.pct_meta1} %`, tono: 'neutro' };
 }
 
 /** Iniciales de un nombre para el medallón de revendedoras (hasta 2 letras). */
@@ -115,15 +125,39 @@ export function mensajeWhatsApp(d, vista = 'sucursales') {
       ? (enVivo ? `🤝 ¡Empate en la cima entre *${lideresNombres.join(' y ')}*!` : `🎉 ¡Empate en el 1.er lugar! Felicidades a *${lideresNombres.join(' y ')}*`)
       : (enVivo ? `👑 *${lideresNombres[0]}* va a la cabeza. ¡Todavía hay días para remontar!` : `🎉 ¡Felicidades a *${lideresNombres[0]}*, 1.er lugar de la semana!`);
 
+  let hayBolsa = false;
   const filas = d.sucursales.map((s) => {
     const r = resumenSucursal(s, d.modo);
     const icono = s.tiene_meta && s.tuvo_ventas ? (medallas[s.posicion] ?? '▪️') : '▪️';
     if (!s.tiene_meta) return `${icono} *${s.nombre}*: sin meta semanal`;
-    const detalleMetas = s.logradas > 0 ? ` (${s.logradas}/${s.total_metas} metas · bono activo)` : '';
-    return `${icono} *${s.nombre}*: ${r.titularPct} ${r.subEtiqueta}${detalleMetas}`;
+    const enBase = s.en_base ?? Boolean(s.actual?.es_base || s.actual?.n === 0 || (s.logradas ?? 0) === 0);
+    const bolsa = Number(s.bolsa) || 0;
+    const totalBono = s.total_bono ?? Math.max(0, (s.total_metas ?? 0) - 1);
+    const logradasBono = s.logradas_bono ?? Math.max(0, (s.logradas ?? 0) - 1);
+    if (enBase) {
+      const prox = Number(s.bono_siguiente) || 0;
+      if (prox > 0) hayBolsa = true;
+      const detalleProx = prox > 0 ? ` · al llenar BONO arranca Meta 1 (bolsa total ${pesosBolsa(prox)})` : '';
+      return `${icono} *${s.nombre}*: ${s.pct_meta1} % de la base (sin bono aún${detalleProx})`;
+    }
+    if (!s.actual) {
+      if (bolsa > 0) hayBolsa = true;
+      const acum = bolsa > 0 ? ` · bolsa acumulada ${pesosBolsa(bolsa)}` : '';
+      return `${icono} *${s.nombre}*: ${totalBono > 0 ? '¡todas las metas logradas!' : '¡BONO activado!'}${acum}`;
+    }
+    const obj = Number(s.actual.bono) || 0;
+    if (bolsa > 0 || obj > 0) hayBolsa = true;
+    const acum = obj > 0
+      ? ` · bolsa acumulada ${pesosBolsa(bolsa)} de ${pesosBolsa(obj)}`
+      : bolsa > 0 ? ` · bolsa acumulada ${pesosBolsa(bolsa)}` : '';
+    const detalleMetas = totalBono > 0 ? ` (${logradasBono}/${totalBono} metas con bono)` : '';
+    return `${icono} *${s.nombre}*: ${r.titularPct} ${r.subEtiqueta}${acum}${detalleMetas}`;
   });
 
-  return [...encabezados, '', felicitacion, '', ...filas].join('\n');
+  const pie = hayBolsa
+    ? ['', '_La meta base no genera bono. Las cantidades son la bolsa total acumulada al llegar a cada meta (no se suman entre metas) y se reparten por días trabajados._']
+    : [];
+  return [...encabezados, '', felicitacion, '', ...filas, ...pie].join('\n');
 }
 
 /* ---------- renderizado en Canvas (solo navegador) ---------- */
@@ -318,6 +352,40 @@ function pintarPie(ctx, izquierda, derecha) {
   ctx.fillText(derecha, ANCHO_TARJETA - 52, 1308);
 }
 
+function dibujarPalabraBono(ctx, x, y, w, h, pct, activo) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  rectRedondeado(ctx, x, y, w, h, Math.min(12, h / 2));
+  ctx.fillStyle = '#102952';
+  ctx.fill();
+  ctx.lineWidth = activo ? 2.5 : 1.5;
+  ctx.strokeStyle = activo ? '#FFD447' : '#3D5382';
+  ctx.stroke();
+
+  const fontSize = Math.round(h * 0.72);
+  const cx = x + w / 2;
+  const cy = y + h / 2 + Math.round(fontSize * 0.06);
+  ctx.save();
+  ctx.font = `400 ${fontSize}px Anton, Impact, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fillText('BONO', cx, cy);
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.strokeText('BONO', cx, cy);
+
+  if (p > 0) {
+    const top = y + (h - fontSize) / 2;
+    const fillH = (fontSize * p) / 100;
+    ctx.beginPath();
+    ctx.rect(x, top + (fontSize - fillH), w, fillH + h);
+    ctx.clip();
+    ctx.fillStyle = '#FFD447';
+    ctx.fillText('BONO', cx, cy);
+  }
+  ctx.restore();
+}
+
 /** Tarjeta 4:5 exclusiva de las 3 sucursales (sin sección de revendedoras). */
 function dibujarSucursales(ctx, datos, { logoImg, escudos }) {
   const enVivo = datos.modo === 'en_vivo';
@@ -329,8 +397,8 @@ function dibujarSucursales(ctx, datos, { logoImg, escudos }) {
     dia: datos.dia,
     titulo: enVivo ? 'LIGA DE SUCURSALES' : 'RESULTADOS DE LA SEMANA',
     subtitulo: enVivo
-      ? `${rango}  ·  Ritmo esperado hoy: ${datos.ritmo_pct} %  ·  Solo porcentajes`
-      : `${rango}  ·  Metas semanales en porcentaje`,
+      ? `${rango}  ·  Ritmo esperado hoy: ${datos.ritmo_pct} %  ·  Metas y bolsa de bono`
+      : `${rango}  ·  Metas semanales y bolsa de bono`,
   });
 
   // Banner principal de felicitación / líder (y = 262..438, h = 176)
@@ -389,19 +457,21 @@ function dibujarSucursales(ctx, datos, { logoImg, escudos }) {
   ctx.font = '900 41px Fraunces, Georgia, serif';
   ctx.fillText(truncarTexto(ctx, titularBanner, 996 - textoBannerX), textoBannerX, 368);
 
-  let apoyoBanner = 'Cada venta suma para alcanzar la meta semanal de tu tienda.';
+  let apoyoBanner = 'Primero llena BONO (base sin bono); al cruzarlo arranca la bolsa semanal.';
   if (lideres.length === 1) {
     const l = lideres[0];
     const r = resumenSucursal(l, datos.modo);
-    apoyoBanner = l.logradas > 0
-      ? `${l.logradas} de ${l.total_metas} metas logradas  ·  ${r.titularPct} ${r.subEtiqueta}  ·  ¡Ya hay bono!`
+    const totalBono = l.total_bono ?? Math.max(0, (l.total_metas ?? 0) - 1);
+    const logradasBono = l.logradas_bono ?? Math.max(0, (l.logradas ?? 0) - 1);
+    apoyoBanner = !l.en_base && l.logradas > 0
+      ? `${l.bolsa > 0 ? `Bolsa acumulada: ${pesosBolsa(l.bolsa)}  ·  ` : ''}${totalBono > 0 ? `${logradasBono}/${totalBono} metas con bono` : '¡BONO activo!'}`
       : enVivo
-        ? `${r.titularPct} ${r.subEtiqueta}  ·  ¡Todavía hay días para pelear el 1.er lugar!`
+        ? `${r.titularPct} ${r.subEtiqueta} (sin bono aún)  ·  ¡A llenar BONO!`
         : `1.er lugar de la semana con ${r.titularPct} ${r.subEtiqueta}`;
   } else if (lideres.length > 1) {
     const l = lideres[0];
     const r = resumenSucursal(l, datos.modo);
-    apoyoBanner = `Ambas con ${r.titularPct} ${r.subEtiqueta}${l.logradas > 0 ? ` · ${l.logradas}/${l.total_metas} metas` : ''}`;
+    apoyoBanner = `Ambas con ${r.titularPct} ${r.subEtiqueta}${!l.en_base && l.bolsa > 0 ? ` · bolsa ${pesosBolsa(l.bolsa)}` : ''}`;
   }
   ctx.fillStyle = '#102952';
   ctx.font = '700 21px Archivo, sans-serif';
@@ -471,25 +541,30 @@ function dibujarSucursales(ctx, datos, { logoImg, escudos }) {
       alto: 32,
     });
 
-    // Hitos de metas (M1..M4, ★ Grande)
+    // Hitos de metas (Base | M1..M3, ★ Grande)
     const metas = s.metas ?? [];
+    const totalBono = s.total_bono ?? Math.max(0, metas.length - 1);
+    const enBase = s.en_base ?? Boolean(s.actual?.es_base || s.actual?.n === 0 || (s.logradas ?? 0) === 0);
     if (metas.length > 0) {
       const gapP = 9;
       const anchoP = Math.floor((cw - gapP * (metas.length - 1)) / metas.length);
       metas.forEach((m, mi) => {
         const px = cx + mi * (anchoP + gapP);
-        const py = y0 + 82;
-        const ph = 40;
-        const esUltima = mi === metas.length - 1 && metas.length > 1;
+        const py = y0 + 80;
+        const ph = 38;
+        const esBase = typeof m.es_base === 'boolean' ? m.es_base : mi === 0;
+        const esUltima = !esBase && totalBono > 1 && m.n === totalBono;
         const esActual = s.actual && s.actual.n === m.n;
-        const etq = esUltima ? '★ Grande' : `M${m.n}`;
+        const etq = esBase ? 'Base' : esUltima ? '★ Grande' : `M${m.n}`;
         let bg = '#EEF2F8'; let bd = '#CBD5E1'; let tc = '#64748B';
         if (m.lograda) {
-          bg = esUltima ? '#FFD447' : '#158A60';
-          bd = esUltima ? '#B58100' : '#0E5A26';
-          tc = esUltima ? '#16366B' : '#FFFFFF';
+          bg = esBase ? '#16366B' : esUltima ? '#FFD447' : '#158A60';
+          bd = esBase ? '#FFD447' : esUltima ? '#B58100' : '#0E5A26';
+          tc = esBase ? '#FFD447' : esUltima ? '#16366B' : '#FFFFFF';
         } else if (esActual) {
-          bg = '#FFF8DB'; bd = '#16366B'; tc = '#16366B';
+          bg = esBase ? '#EEF2F8' : '#FFF8DB';
+          bd = '#16366B';
+          tc = '#16366B';
         }
         rectRedondeado(ctx, px, py, anchoP, ph, 10);
         ctx.fillStyle = bg; ctx.fill();
@@ -497,52 +572,83 @@ function dibujarSucursales(ctx, datos, { logoImg, escudos }) {
         ctx.fillStyle = tc;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = m.lograda || esActual ? '800 15px Archivo, sans-serif' : '700 14px Archivo, sans-serif';
+        ctx.font = m.lograda || esActual ? '800 14.5px Archivo, sans-serif' : '700 13.5px Archivo, sans-serif';
         ctx.fillText(m.lograda ? `✓ ${etq}` : etq, px + anchoP / 2, py + ph / 2 + 1);
       });
     } else {
       ctx.fillStyle = '#64748B';
       ctx.font = '600 16px Archivo, sans-serif';
-      ctx.fillText('Configura su línea semanal en Equipo para activar sus metas.', cx, y0 + 108);
+      ctx.fillText('Configura su meta base semanal en Equipo para activar sus metas.', cx, y0 + 108);
     }
 
-    // Barra de progreso de la meta visible
-    const by = y0 + 144;
-    const bh = 28;
-    rectRedondeado(ctx, cx, by, cw, bh, 14);
-    ctx.fillStyle = '#E4EAF4';
-    ctx.fill();
-
-    if (s.tiene_meta) {
-      const pctBarra = Math.max(0, Math.min(100, s.pct_visible));
-      if (pctBarra > 0) {
-        const bw = Math.max(28, Math.round((cw * pctBarra) / 100));
-        rectRedondeado(ctx, cx, by, bw, bh, 14);
-        ctx.fillStyle = s.logradas >= s.total_metas ? '#F2B81B' : s.logradas > 0 ? '#158A60' : '#2A78D6';
+    // Fase 1 (base sin bono): palabra BONO llenándose de abajo hacia arriba, SIN barra de progreso.
+    // Fase 2 (bono activo): BONO encendido + barra por etapas con bolsa acumulada y objetivo total.
+    if (s.tiene_meta && enBase) {
+      dibujarPalabraBono(ctx, cx, y0 + 132, 148, 46, s.pct_meta1, false);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#16366B';
+      ctx.font = '800 17.5px Archivo, sans-serif';
+      ctx.fillText('Meta base sin bono ($0)', cx + 162, y0 + 152);
+      ctx.fillStyle = '#3D5382';
+      ctx.font = '700 15.5px Archivo, sans-serif';
+      const subBase = s.bono_siguiente > 0
+        ? `Al llenar BONO → Meta 1 (bolsa total ${pesosBolsa(s.bono_siguiente)})`
+        : 'Al llenar BONO arranca la bolsa semanal';
+      ctx.fillText(truncarTexto(ctx, subBase, cw - 162), cx + 162, y0 + 174);
+      ctx.fillStyle = '#4D586A';
+      ctx.font = '700 15px Archivo, sans-serif';
+      const pieBase = enVivo
+        ? `Sin barra aún  ·  Ritmo esperado de la base: ${datos.ritmo_pct} %`
+        : 'Meta base sin bono  ·  No superó la base';
+      ctx.fillText(pieBase, cx, y0 + 206);
+    } else if (s.tiene_meta) {
+      dibujarPalabraBono(ctx, cx, y0 + 138, 86, 34, 100, true);
+      const bx = cx + 96;
+      const bwTotal = cw - 96;
+      const by = y0 + 141;
+      const bh = 28;
+      if (totalBono > 0) {
+        rectRedondeado(ctx, bx, by, bwTotal, bh, 14);
+        ctx.fillStyle = '#E4EAF4';
         ctx.fill();
-      }
-      if (enVivo && datos.ritmo_pct > 0 && datos.ritmo_pct < 100) {
-        const rx = cx + Math.round((cw * datos.ritmo_pct) / 100);
-        ctx.save();
-        ctx.strokeStyle = '#16366B';
-        ctx.lineWidth = 3.5;
-        ctx.beginPath();
-        ctx.moveTo(rx, by - 6);
-        ctx.lineTo(rx, by + bh + 6);
-        ctx.stroke();
-        ctx.restore();
+        const pctBarra = !s.actual ? 100 : Math.max(0, Math.min(100, s.pct_visible));
+        if (pctBarra > 0) {
+          const bw = Math.max(24, Math.round((bwTotal * pctBarra) / 100));
+          rectRedondeado(ctx, bx, by, bw, bh, 14);
+          ctx.fillStyle = !s.actual ? '#F2B81B' : '#158A60';
+          ctx.fill();
+        }
+        const ritmoBarra = s.actual && Number.isFinite(s.actual.ritmo_pct) ? s.actual.ritmo_pct : datos.ritmo_pct;
+        if (enVivo && s.actual && ritmoBarra > 0 && ritmoBarra < 100) {
+          const rx = bx + Math.round((bwTotal * ritmoBarra) / 100);
+          ctx.save();
+          ctx.strokeStyle = '#16366B';
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(rx, by - 6);
+          ctx.lineTo(rx, by + bh + 6);
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#0E5A26';
+        ctx.font = '800 19px Archivo, sans-serif';
+        ctx.fillText(s.bolsa > 0 ? `Bolsa acumulada: ${pesosBolsa(s.bolsa)}` : '¡Base cubierta! Sumando bono', bx, by + bh / 2);
       }
 
       ctx.textAlign = 'left';
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = '#3D5382';
-      ctx.font = '700 16.5px Archivo, sans-serif';
-      const pieBarra = s.logradas > 0
-        ? `Meta 1: ${s.pct_meta1} %  ·  ${s.logradas} de ${s.total_metas} metas alcanzadas`
-        : enVivo
-          ? `Avance a Meta 1  ·  Marca vertical = ritmo esperado (${datos.ritmo_pct} %)`
-          : `Avance final respecto a Meta 1`;
-      ctx.fillText(pieBarra, cx, y0 + 202);
+      ctx.font = '700 15.5px Archivo, sans-serif';
+      const pieBarra = s.actual && s.actual.bono > 0
+        ? `Bolsa acum.: ${pesosBolsa(s.bolsa)}  ·  ${s.actual.etiqueta}: bolsa total ${pesosBolsa(s.actual.bono)}`
+        : s.bolsa > 0
+          ? `Bolsa acumulada: ${pesosBolsa(s.bolsa)}  ·  ${s.logradas_bono ?? 0}/${totalBono} metas con bono`
+          : 'Base cubierta · bono activo';
+      ctx.fillText(truncarTexto(ctx, pieBarra, cw), cx, y0 + 204);
     }
 
     // Separador vertical y porcentaje gigante a la derecha
@@ -555,8 +661,8 @@ function dibujarSucursales(ctx, datos, { logoImg, escudos }) {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = s.logradas > 0 ? '#0E5A26' : '#16366B';
-    ctx.font = '400 76px Anton, Impact, sans-serif';
+    ctx.fillStyle = !enBase && s.logradas > 0 ? '#0E5A26' : '#16366B';
+    ctx.font = '400 72px Anton, Impact, sans-serif';
     ctx.fillText(res.titularPct, 908, y0 + 132);
 
     ctx.fillStyle = '#3D5382';
@@ -571,7 +677,7 @@ function dibujarSucursales(ctx, datos, { logoImg, escudos }) {
   ctx.moveTo(52, 1266);
   ctx.lineTo(ANCHO_TARJETA - 52, 1266);
   ctx.stroke();
-  pintarPie(ctx, 'EL DOLARÓN  ·  Soledad  ·  Avenida Salk  ·  Coronel Romero', 'Metas y porcentajes · Sin cifras fijas');
+  pintarPie(ctx, 'EL DOLARÓN  ·  Soledad  ·  Avenida Salk  ·  Coronel Romero', 'Bolsa total acumulada (no se suman entre metas) · Sin cifras de venta');
 }
 
 /** Tarjeta 4:5 dedicada aparte para el grupo de revendedoras (solo escalones y porcentajes, cero pesos). */

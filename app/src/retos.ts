@@ -8,7 +8,7 @@
 import { lineasNetas } from './netas.ts';
 import { hoyTienda, delDia } from './reportes.ts';
 import { lunesDe, sumarDias, semanasBono, configBono, notaBono, loteBono } from './equipo.ts';
-import { porDelante } from '../public/retos.js';
+import { porDelante, ritmoPct } from '../public/retos.js';
 import { TIENDA_CENTRAL, esTienda } from './cuentas.ts';
 import { saldo, acreditarReto } from './dolarones.ts';
 import { pushA } from './push.ts';
@@ -174,39 +174,60 @@ async function numerosDe(env: Env, correo: string, desdeDia: string, hastaDia: s
 const diaSemana = (dia: string) => (new Date(`${dia}T12:00:00Z`).getUTCDay() + 6) % 7 + 1;
 
 /**
- * Avance de UNA tienda en la semana que empieza el `lunes`: SOLO porcentajes (decision de Isaac, #760 y #935). Ni el total ni la linea ni las metas
- * en pesos salen de aqui. Lo comparten /api/retos/mios y /api/caja/meta, asi que nunca dicen cosas distintas.
- * Cinco metas a pasos iguales entre la linea y la meta tope (sin tope valido, solo la linea); cada una con numero, porcentaje y si ya se logro.
- * `metas` vacio = la tienda no tiene linea o el bono no tiene fecha de inicio.
+ * Metas semanales de una tienda (#760, #935, #1038, #1057):
+ * - n = 0 (`es_base: true`): la meta base (línea semanal). NO genera bono (`bono: 0`) y NO mueve barras de bono; llena la palabra BONO de 0 a 100 %.
+ * - n = 1..4 (`es_base: false`): Meta 1, Meta 2, Meta 3 y La grande (si hay `tope > linea`). Su `pct` arranca en 0 % al superar la base
+ *   (`(ventas - linea) / (meta - linea)`) y `bono` es la bolsa TOTAL acumulada en centavos al llegar a esa meta (no se suman entre metas).
+ * - `ritmo_pct`: posición del ritmo esperado del día `dia` sobre la escala de cada meta (0..100).
+ * Nunca salen ventas ni la meta base ni el tope en pesos; solo porcentajes y bolsa de bono.
  */
-/**
- * Cinco metas a pasos iguales entre la linea y la meta tope (sin tope valido, solo la linea): SOLO porcentajes y si ya se logro.
- * Fuente unica compartida por /api/retos/mios, /api/caja/meta y /api/reportes/equipo/tarjeta (#1038).
- */
-export function metasDe(ventas: number, linea: number, tope: number) {
-  const pct = (meta: number) => (meta > 0 ? Math.floor(ventas * 100 / meta) : 0);
-  const valores = linea <= 0 ? [] : tope > linea ? [0, 1, 2, 3, 4].map((k) => linea + Math.floor((tope - linea) * k / 4)) : [linea];
-  return valores.map((meta, i) => ({ n: i + 1, pct: pct(meta), lograda: ventas > meta }));
+export function metasDe(ventas: number, linea: number, tope: number, pb = 0, dia?: number) {
+  if (linea <= 0) return [];
+  const valores = tope > linea ? [0, 1, 2, 3, 4].map((k) => linea + Math.floor((tope - linea) * k / 4)) : [linea];
+  const diaAcotado = dia != null ? Math.min(Math.max(dia, 1), 7) : null;
+  return valores.map((meta, i) => {
+    const es_base = i === 0;
+    const tramo = meta - linea;
+    const pct = es_base
+      ? (meta > 0 ? Math.floor(ventas * 100 / meta) : 0)
+      : (ventas > linea && tramo > 0 ? Math.floor((ventas - linea) * 100 / tramo) : 0);
+    const bono = !es_base && pb > 0 && tramo > 0 ? Math.floor(tramo * pb / 10_000) : 0;
+    const ritmo_pct = diaAcotado == null ? undefined
+      : es_base ? ritmoPct(diaAcotado)
+        : (() => {
+            const esperado = meta * diaAcotado / 7;
+            return esperado <= linea || tramo <= 0 ? 0 : Math.min(100, Math.round((esperado - linea) * 100 / tramo));
+          })();
+    return {
+      n: i,
+      es_base,
+      pct,
+      bono,
+      ...(ritmo_pct !== undefined ? { ritmo_pct } : {}),
+      lograda: ventas > meta,
+    };
+  });
 }
 
-export async function avanceTienda(env: Env, tienda: string, lunes: string, bono?: Awaited<ReturnType<typeof configBono>>) {
+export async function avanceTienda(env: Env, tienda: string, lunes: string, dia: number, bono?: Awaited<ReturnType<typeof configBono>>) {
   bono ??= await configBono(env);
   const [{ tiendas }] = await semanasBono(env, [lunes], bono, true);
   const plan = tiendas.find((t) => t.tienda === (esTienda(tienda) ? tienda : TIENDA_CENTRAL))!;
-  const metas = metasDe(plan.ventas, plan.linea, bono.tope);
-  return { nombre: plan.nombre, pct: metas[0]?.pct ?? 0, alcanzada: plan.alcanzada, metas };
+  const metas = metasDe(plan.ventas, plan.linea, bono.tope, bono.pb, dia);
+  return { nombre: plan.nombre, pct: metas[0]?.pct ?? 0, alcanzada: plan.alcanzada, bolsa: plan.bolsa, metas };
 }
 
 /**
- * GET /api/caja/meta: lo que necesita la franja de la caja (#935) de la tienda de la cuenta que pregunta: metas con porcentaje, el dia de la semana
- * (1 = lunes) y si va por delante del ritmo. Sin pesos. Sin tienda (computadora sin asignar) o sin linea: `metas` vacio.
+ * GET /api/caja/meta: lo que necesita la franja de la caja (#935, #1057) de la tienda de la cuenta que pregunta:
+ * metas (base sin bono + metas con bono y su bolsa acumulada objetivo), bolsa acumulada actual, día de la semana (1 = lunes)
+ * y si va por delante del ritmo. Sin ventas ni línea base en pesos. Sin tienda o sin línea: `metas` vacío.
  */
 export async function metaCaja(env: Env, tienda: string, ahora = Date.now()): Promise<Response> {
   const hoy = hoyTienda(ahora);
   const dia = diaSemana(hoy);
-  if (!esTienda(tienda)) return json({ tienda: '', metas: [], dia, por_delante: false });
-  const { nombre, metas } = await avanceTienda(env, tienda, lunesDe(hoy));
-  return json({ tienda: nombre, metas, dia, por_delante: porDelante(metas, dia) });
+  if (!esTienda(tienda)) return json({ tienda: '', metas: [], bolsa: 0, dia, por_delante: false });
+  const { nombre, metas, bolsa } = await avanceTienda(env, tienda, lunesDe(hoy), dia);
+  return json({ tienda: nombre, metas, bolsa, dia, por_delante: porDelante(metas, dia) });
 }
 
 /**
@@ -245,8 +266,9 @@ export async function misRetos(env: Env, correo: string, ahora = Date.now()): Pr
     configBono(env),
     env.DB.prepare('select tienda from usuarios where correo = ?').bind(correo).first<{ tienda: string }>(),
   ]);
-  // La tienda de quien pregunta (la de su cuenta; '' = la central): mismo total y linea que el bono, pero solo salen porcentajes.
-  const avance = await avanceTienda(env, cuentaApp?.tienda || TIENDA_CENTRAL, lunes, bono);
+  // La tienda de quien pregunta (la de su cuenta; '' = la central): mismo total y linea que el bono; salen porcentajes y bolsa de bono (nunca ventas ni linea base).
+  const dia = diaSemana(hoy);
+  const avance = await avanceTienda(env, cuentaApp?.tienda || TIENDA_CENTRAL, lunes, dia, bono);
   const promedio = Object.fromEntries(Object.entries(previas).map(([k, v]) => [k, Math.round(v * 10 / 4) / 10]));
   const cuenta = emp?.cliente_id ? await saldo(env, emp.cliente_id, iso) : null;
   const liberan = emp?.cliente_id
@@ -267,9 +289,9 @@ export async function misRetos(env: Env, correo: string, ahora = Date.now()): Pr
     racha = { largo, cajas: largo ? (largo - 1) % cfg.reto_racha_dias + 1 : 0, meta: cfg.reto_racha_dias, d: cfg.reto_d_racha, hoy: estado };
   }
   return json({
-    nombre: emp?.nombre ?? '', semana: { desde: lunes, hoy, dia: diaSemana(hoy), ...semana }, promedio_4_semanas: promedio,
-    // Avance de SU tienda hacia su linea: SOLO porcentajes (decision de Isaac, #760). Ni el total ni la linea ni las metas en pesos salen del servidor.
-    tienda: avance.nombre, tienda_pct: avance.pct, tienda_alcanzada: avance.alcanzada, bono_pct: bono.pb / 100, metas: avance.metas,
+    nombre: emp?.nombre ?? '', semana: { desde: lunes, hoy, dia, ...semana }, promedio_4_semanas: promedio,
+    // Avance de SU tienda: porcentajes y bolsa de bono acumulada/objetivo (#760, #1057). Ni las ventas ni la meta base ni el tope salen del servidor.
+    tienda: avance.nombre, tienda_pct: avance.pct, tienda_alcanzada: avance.alcanzada, tienda_bolsa: avance.bolsa, bono_pct: bono.pb / 100, metas: avance.metas,
     bono_pasado: await bonoPasado(env, emp?.id, lunes),
     racha, liberan_el: liberan?.d ?? null,
     logros: logros.results.map((l) => ({ id: l.id, fecha: l.creado_en, logro: l.logro, etiqueta: ETIQUETAS[l.logro] ?? l.logro, d: l.d })),
