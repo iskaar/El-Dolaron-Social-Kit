@@ -493,9 +493,9 @@ function sentenciasDeReinauguracion(env: Env, p: { ventaId: string; total: numbe
   ] };
 }
 
-/** Lo que el bono de reinauguracion dio de verdad a esta venta (0 si no lo ganó): para el aviso, el ticket y los reintentos. */
+/** El bono de reinauguracion que esta venta conserva (0 si no lo ganó o ya se retiro): para el aviso, el ticket y los reintentos. */
 export async function bonoDeReinauguracion(env: Env, ventaId: string): Promise<number> {
-  return (await env.DB.prepare(`select coalesce(sum(importe), 0) as importe from dolarones_movimientos where venta_id = ? and tipo = 'reinauguracion'`)
+  return (await env.DB.prepare(`select coalesce(sum(importe), 0) as importe from dolarones_movimientos where venta_id = ? and tipo in ('reinauguracion', 'reverso_reinauguracion')`)
     .bind(ventaId).first<{ importe: number }>())?.importe ?? 0;
 }
 

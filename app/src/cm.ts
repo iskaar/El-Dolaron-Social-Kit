@@ -454,7 +454,8 @@ async function leerEstadoCm(env: Env, envBase: Env) {
     },
     env_overrides: envOverrides,
     // #1069: bonos dados por tienda contra el cupo (null con el bono apagado o a medias).
-    reinauguracion: await cupoDeReinauguracion(env),
+    // Se recalcula desde envBase: al guardar, `env` todavia trae los overrides de antes (#1079).
+    reinauguracion: await cupoDeReinauguracion(await aplicarOverridesEnv(envBase)),
     catalogo: {
       empleados,   // activas con cuenta ligada: quien puede ser la persona del reto de bultos (#1059)
       categorias: CATEGORIAS,
