@@ -101,8 +101,18 @@
   @media (max-width: 480px) { .fila-dos { grid-template-columns: 1fr; } }
   .pie-dialogo { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; align-items: center; }
   .pie-dialogo .falta { flex: 1; min-width: 180px; font-size: 12px; color: var(--suave); }
-  .filtros { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0 10px; }
+  .filtros { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 0 10px; }
   @media (max-width: 560px) { .filtros { grid-template-columns: 1fr 1fr; } .filtros .campo:first-child { grid-column: 1 / -1; } }
+  .barra-progreso { height: 10px; background: var(--linea); border-radius: 999px; overflow: hidden; margin: 8px 0 10px; }
+  .barra-progreso > div { height: 100%; background: var(--verde); transition: width .2s ease; }
+  .piso-actual { display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: start;
+    border: 2px solid var(--azul); border-radius: 10px; padding: 12px; margin: 10px 0; background: var(--fondo); }
+  .piso-actual img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: var(--linea); }
+  .piso-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  .piso-acciones input[type="number"] { width: 84px; font: inherit; font-size: 16px; padding: 6px 8px;
+    border: 1px solid var(--linea); border-radius: 8px; background: var(--panel); color: var(--texto); }
+  #piso-visor { margin: 10px 0; max-width: 420px; border-radius: 10px; overflow: hidden; }
+  @media (max-width: 560px) { .piso-actual { grid-template-columns: 52px 1fr; } .piso-actual img { width: 52px; height: 52px; } }
   fieldset { border: 1px solid var(--linea); border-radius: 10px; padding: 10px 12px 2px; margin: 0 0 12px; }
   legend { font-size: 13px; font-weight: 700; padding: 0 6px; }
 </style>
@@ -140,10 +150,45 @@
         <input id="lote-portada" type="checkbox" checked style="width:auto">
         Solo con portada lista / oficial o catálogo por UPC
       </label>
+      <label style="display:flex; gap:8px; align-items:center; font-weight:500; padding-bottom:8px">
+        <input id="lote-confirmadas" type="checkbox" checked style="width:auto">
+        Solo confirmadas en piso
+      </label>
       <button type="button" id="lote-ver">Ver candidatas</button>
       <button type="button" id="lote-publicar" class="primario">Publicar lote</button>
     </div>
     <div id="lote-salida" role="status" aria-live="polite" style="margin-top:12px"></div>
+  </section>
+
+  <section class="panel" id="panel-piso" aria-labelledby="h-piso" hidden>
+    <h2 id="h-piso">Confirmar en piso — Lote ML</h2>
+    <p class="nota" style="margin:-4px 0 10px">
+      Recorre el piso con tu escáner Bluetooth (o cámara) y dispara sobre cada etiqueta <code>ED-</code> para confirmar existencia y estado antes de publicar. Incluye piezas con stock ≥ 3 y stock 1–2.
+    </p>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px">
+      <button type="button" id="piso-activar" class="primario">Activar escáner Bluetooth</button>
+      <button type="button" id="piso-camara">Cámara</button>
+      <span id="piso-estado" class="insignia neutro" role="status" style="margin-top:0">Escáner apagado</span>
+    </div>
+    <div class="config-form" style="margin-top:0; padding-top:10px">
+      <label for="piso-precio">Precio mínimo de tienda ($ MXN)
+        <input id="piso-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100">
+      </label>
+      <label style="display:flex; gap:8px; align-items:center; font-weight:500; padding-bottom:8px">
+        <input id="piso-stock-bajo" type="checkbox" checked style="width:auto">
+        Incluir stock 1–2 (desbloquear piezas)
+      </label>
+      <label style="display:flex; gap:8px; align-items:center; font-weight:500; padding-bottom:8px">
+        <input id="piso-portada" type="checkbox" checked style="width:auto">
+        Solo con portada lista / oficial o catálogo por UPC
+      </label>
+      <button type="button" id="piso-actualizar">Actualizar lista</button>
+    </div>
+    <div id="piso-visor" hidden></div>
+    <div id="piso-progreso-texto" class="nota" style="margin-top:10px; font-weight:600">Cargando lista de piso…</div>
+    <div class="barra-progreso" aria-hidden="true"><div id="piso-progreso-barra" style="width:0%"></div></div>
+    <div id="piso-actual" role="status" aria-live="polite"></div>
+    <div id="piso-lista"></div>
   </section>
 
   <section class="panel" id="panel-piezas" aria-labelledby="h-piezas" hidden>
@@ -163,6 +208,12 @@
         </select></div>
       <div class="campo"><label for="min">Existencias mínimas</label>
         <input id="min" type="number" min="0" step="1" inputmode="numeric" placeholder="0"></div>
+      <div class="campo"><label for="piso">Piso</label>
+        <select id="piso">
+          <option value="">Todas</option>
+          <option value="pendiente">Falta confirmar</option>
+          <option value="confirmada">Confirmadas</option>
+        </select></div>
     </div>
     <div id="lista" role="tabpanel" aria-live="polite"></div>
     <div style="margin-top:12px"><button type="button" id="ver-mas" hidden>Ver más</button></div>
@@ -194,6 +245,7 @@
 import { enlacePreciosML } from '/precios-ml.js';
 import { conectarEtiquetera, etiqueteraLista, mandarTspl, errorEnvio, corrimiento } from '/etiquetera.js';
 import { tsplDePdf, TSPL_CALIBRAR_GUIA } from '/guia-tspl.js';
+import { escucharLector } from '/lector.js';
 const $ = (id) => document.getElementById(id);
 const OTRO = '__otro';
 
@@ -287,8 +339,10 @@ async function cargarEstado() {
   // Siempre a la vista, conectada o no: una venta en conflicto no puede esconderse
   // porque la sesion de ML vencio. Publicar sin conexion responde con su error.
   $('panel-lote').hidden = !estado.conectado;
+  $('panel-piso').hidden = false;
   $('panel-piezas').hidden = false;
   $('panel-ventas').hidden = false;
+  cargarPiso();
   cargarPiezas(true);
   cargarVentas(true);
 }
@@ -539,7 +593,7 @@ function filaPieza(item) {
   const sinPiso = p.stock < 3 && !item.existencia_confirmada_en;
   const motivoPiso = 'Confirma la pieza en piso escaneando su etiqueta en Inventario';
   if (sinPiso) info.append(h('span', { class: 'insignia mal' }, '⚠ Falta confirmar en piso'));
-  else if (p.stock < 3) info.append(h('div', { class: 'meta' }, `Confirmada en piso: ${new Date(item.existencia_confirmada_en).toLocaleString('es-MX')}`));
+  else if (item.existencia_confirmada_en) info.append(h('div', { class: 'meta' }, `Confirmada en piso: ${new Date(item.existencia_confirmada_en).toLocaleString('es-MX')}`));
   const acciones = h('div', { class: 'acciones' });
   const publicable = !pub || (pub.estado === 'error' && !pub.ml_item_id);
   if (pub) {
@@ -561,6 +615,9 @@ function filaPieza(item) {
   if (publicable) {
     acciones.append(h('button', { type: 'button', class: 'primario', onclick: () => abrirPublicar(p), disabled: sinPiso, title: sinPiso ? motivoPiso : null },
       pub ? 'Reintentar publicar…' : 'Publicar…'));
+    if (sinPiso && p.codigo) {
+      acciones.append(h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(p.codigo)}` }, 'Confirmar en Inventario'));
+    }
   }
   return h('div', { class: 'pieza' },
     h('img', { src: `/api/foto/${encodeURIComponent(p.id)}`, alt: `Foto de ${p.nombre}`, loading: 'lazy', width: 72, height: 72 }),
@@ -638,10 +695,10 @@ function actualizarFila(id, publicacion) {
 async function cargarPiezas(desdeCero) {
   if (desdeCero) { pagina = 1; piezas = []; $('lista').replaceChildren(h('p', { class: 'vacio' }, 'Cargando…')); }
   else pagina += 1;
-  const consulta = new URLSearchParams({ filtro, pagina, q: $('buscar').value.trim(), orden: $('orden').value, min: $('min').value });
+  const consulta = new URLSearchParams({ filtro, pagina, q: $('buscar').value.trim(), orden: $('orden').value, min: $('min').value, piso: $('piso').value });
   const r = await api(`/api/ml/piezas?${consulta}`);
   // Llego tarde: ya se escribio otra busqueda o se cambio el orden.
-  if (consulta.get('q') !== $('buscar').value.trim() || consulta.get('orden') !== $('orden').value || consulta.get('min') !== $('min').value) return;
+  if (consulta.get('q') !== $('buscar').value.trim() || consulta.get('orden') !== $('orden').value || consulta.get('min') !== $('min').value || consulta.get('piso') !== $('piso').value) return;
   if (!r.ok || !r.datos) {
     if (!desdeCero) pagina -= 1;
     $('lista').replaceChildren(h('div', { class: 'aviso error' }, textoError(r, 'No se pudieron cargar las piezas.')));
@@ -655,7 +712,7 @@ async function cargarPiezas(desdeCero) {
 $('ver-mas').addEventListener('click', () => cargarPiezas(false));
 let esperaBusqueda;
 for (const id of ['buscar', 'min']) $(id).addEventListener('input', () => { clearTimeout(esperaBusqueda); esperaBusqueda = setTimeout(() => cargarPiezas(true), 300); });
-$('orden').addEventListener('change', () => cargarPiezas(true));
+for (const id of ['orden', 'piso']) $(id).addEventListener('change', () => cargarPiezas(true));
 
 /* ---------- dialogo de publicacion ---------- */
 
@@ -1078,7 +1135,7 @@ const VIA_LOTE = {
   foto_propia: 'Foto propia',
 };
 let ultimasCandidatasLote = [];
-for (const id of ['lote-precio', 'lote-limite', 'lote-portada']) $(id).addEventListener('change', () => { ultimasCandidatasLote = []; });
+for (const id of ['lote-precio', 'lote-limite', 'lote-portada', 'lote-confirmadas']) $(id).addEventListener('change', () => { ultimasCandidatasLote = []; });
 
 function opcionesLote() {
   const precioPesos = Number($('lote-precio').value);
@@ -1089,7 +1146,12 @@ function opcionesLote() {
   if (!Number.isInteger(limite) || limite < 1 || limite > 15) {
     return { error: 'Las piezas por lote deben ser un entero entre 1 y 15.' };
   }
-  return { precio_minimo: precioPesos * 100, limite, solo_con_portada: $('lote-portada').checked };
+  return {
+    precio_minimo: precioPesos * 100,
+    limite,
+    solo_con_portada: $('lote-portada').checked,
+    solo_confirmadas: $('lote-confirmadas').checked,
+  };
 }
 
 function pintarVistaLote(d) {
@@ -1101,6 +1163,7 @@ function pintarVistaLote(d) {
       h('b', {}, `${r.elegibles_total ?? 0} piezas elegibles`),
       ` (mostrando ${r.seleccionadas ?? 0}): `,
       `${r.con_portada_lista ?? 0} con portada lista, ${r.con_foto_oficial ?? 0} con foto oficial, ${r.solo_catalogo_upc ?? 0} con UPC para catálogo. `,
+      r.faltan_confirmar_piso ? `Faltan confirmar en piso: ${r.faltan_confirmar_piso}. ` : null,
       r.sin_portada ? `Faltan portada en ${r.sin_portada}. ` : null,
       (r.excluidas_politica || r.excluidas_duplicado)
         ? `Excluidas automáticamente: ${r.excluidas_politica ?? 0} por política y ${r.excluidas_duplicado ?? 0} por duplicado.`
@@ -1118,7 +1181,10 @@ function pintarVistaLote(d) {
             `Existencias: ${x.stock}`,
             x.upc ? `UPC ${x.upc}` : 'Sin UPC',
           ].filter(Boolean).join(' · '))),
-        h('span', { class: 'insignia ok' }, VIA_LOTE[x.via_esperada] ?? x.via_esperada)))));
+        h('div', { style: 'display:flex; flex-direction:column; gap:4px; align-items:flex-end' },
+          h('span', { class: 'insignia ok' }, VIA_LOTE[x.via_esperada] ?? x.via_esperada),
+          h('span', { class: `insignia ${x.existencia_confirmada_en ? 'ok' : 'pausa'}` },
+            x.existencia_confirmada_en ? '✔ Confirmada en piso' : '⚠ Sin confirmar en piso'))))));
   } else {
     nodos.push(h('div', { class: 'vacio' }, 'No hay piezas elegibles con esos filtros.'));
   }
@@ -1194,6 +1260,351 @@ $('lote-publicar').addEventListener('click', async () => {
   pintarResultadoLote(r.datos);
   cargarPiezas(true);
 });
+
+/* ---------- confirmar en piso (#1071) ---------- */
+
+const MARCAS_SIN_PERMISO = new Set(['nike', 'adidas', 'reebok']);
+let audioCtx = null;
+function avisoFisico(tipo) {
+  try {
+    if (localStorage.getItem('inventario-vibracion') !== 'false') {
+      navigator.vibrate?.(tipo === 'ok' ? 40 : tipo === 'error' ? 120 : [40, 40, 40]);
+    }
+    if (localStorage.getItem('inventario-sonido') !== 'false') {
+      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!Ctx) return;
+      audioCtx ??= new Ctx();
+      if (audioCtx.state === 'suspended') void audioCtx.resume();
+      const ahora = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(tipo === 'ok' ? 880 : tipo === 'error' ? 220 : 440, ahora);
+      gain.gain.setValueAtTime(0.08, ahora);
+      gain.gain.exponentialRampToValueAtTime(0.001, ahora + (tipo === 'ok' ? 0.12 : 0.18));
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(ahora); osc.stop(ahora + 0.19);
+    }
+  } catch { /* sin audio o vibración */ }
+}
+
+let pisoActivo = false;
+let pisoProcesando = false;
+let pisoDatos = null;
+let apagarCamaraPiso = null;
+
+function actualizarEstadoLectorPiso() {
+  const pill = $('piso-estado');
+  const btn = $('piso-activar');
+  if (pisoActivo) {
+    pill.className = 'insignia ok';
+    pill.textContent = '● Escáner Bluetooth listo — escanea una etiqueta ED-';
+    btn.textContent = 'Detener escáner';
+  } else {
+    pill.className = 'insignia neutro';
+    pill.textContent = 'Escáner apagado';
+    btn.textContent = 'Activar escáner Bluetooth';
+  }
+}
+
+function opcionesPiso() {
+  const precioPesos = Number($('piso-precio').value);
+  if (!Number.isInteger(precioPesos) || precioPesos < 35 || precioPesos > 100000) {
+    return { error: 'El precio mínimo de tienda debe ser un entero entre $35 y $100,000.' };
+  }
+  return {
+    precio_minimo: precioPesos * 100,
+    incluir_stock_bajo: $('piso-stock-bajo').checked,
+    solo_con_portada: $('piso-portada').checked,
+    limite: 60,
+  };
+}
+
+function pintarPiso() {
+  if (!pisoDatos) return;
+  const r = pisoDatos.resumen ?? {};
+  const total = r.total ?? 0;
+  const conf = r.confirmadas ?? 0;
+  const pend = r.pendientes ?? 0;
+  const pct = total > 0 ? Math.min(100, Math.round((conf * 100) / total)) : 0;
+  $('piso-progreso-texto').textContent = total
+    ? `Confirmadas ${conf} de ${total} · Faltan ${pend} (${r.pendientes_stock_alto ?? 0} con stock ≥ 3, ${r.pendientes_stock_bajo ?? 0} con stock 1–2)`
+    : 'No hay piezas pendientes con estos filtros.';
+  $('piso-progreso-barra').style.width = `${pct}%`;
+
+  const lista = pisoDatos.pendientes ?? [];
+  const recientes = pisoDatos.confirmadas_recientes ?? [];
+  const nodos = [];
+  if (lista.length) {
+    nodos.push(h('div', {}, lista.map((x) =>
+      h('div', { class: 'venta' },
+        h('div', { style: 'display:flex; gap:10px; align-items:center' },
+          h('img', { src: `/api/foto/${encodeURIComponent(x.id)}`, alt: '', loading: 'lazy', width: 56, height: 56,
+            style: 'width:56px; height:56px; object-fit:cover; border-radius:8px; background:var(--linea); flex:none' }),
+          h('div', {},
+            h('div', { class: 'nombre' },
+              h('code', { style: 'margin-right:6px' }, x.codigo || 'Sin ED-'),
+              x.nombre),
+            h('div', { class: 'meta' }, [
+              x.marca || 'Sin marca',
+              `Tienda ${pesos(x.precio)}`,
+              `Existencias: ${x.stock}`,
+            ].join(' · ')))),
+        h('div', { style: 'display:flex; flex-direction:column; gap:4px; align-items:flex-end' },
+          h('span', { class: `insignia ${x.stock < 3 ? 'pausa' : 'ok'}` },
+            `${VIA_LOTE[x.via_esperada] ?? x.via_esperada}${x.stock < 3 ? ' · stock 1–2' : ''}`),
+          x.codigo ? h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(x.codigo)}` }, 'Inventario ↗') : null)))));
+  }
+  if (recientes.length) {
+    nodos.push(h('details', { style: 'margin-top:10px' },
+      h('summary', { class: 'nota', style: 'cursor:pointer' }, `Confirmadas recientes (${recientes.length})`),
+      h('div', {}, recientes.map((x) =>
+        h('div', { class: 'venta' },
+          h('div', {},
+            h('div', { class: 'nombre' }, `${x.codigo ?? ''} · ${x.nombre}`),
+            h('div', { class: 'meta' }, `Tienda ${pesos(x.precio)} · Existencias: ${x.stock} · Confirmada ${fechaLegible(x.existencia_confirmada_en)}`)),
+          h('span', { class: 'insignia ok' }, '✔ Confirmada')))));
+  }
+  $('piso-lista').replaceChildren(...nodos);
+}
+
+async function cargarPiso() {
+  const opt = opcionesPiso();
+  if (opt.error) { $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, opt.error)); return; }
+  const r = await api('/api/ml/lote/piso', { metodo: 'POST', cuerpo: opt });
+  if (!r.ok || !r.datos) {
+    $('piso-progreso-texto').textContent = textoError(r, 'No se pudo cargar la lista de piso.');
+    return;
+  }
+  pisoDatos = r.datos;
+  pintarPiso();
+}
+
+function registrarConfirmadaEnMemoria(pieza) {
+  if (!pisoDatos) return;
+  const idx = (pisoDatos.pendientes ?? []).findIndex((x) => x.id === pieza.id);
+  if (idx >= 0) {
+    pisoDatos.pendientes.splice(idx, 1);
+    pisoDatos.resumen.pendientes = Math.max(0, (pisoDatos.resumen.pendientes ?? 1) - 1);
+    pisoDatos.resumen.confirmadas = (pisoDatos.resumen.confirmadas ?? 0) + 1;
+    if (pieza.stock >= 3) pisoDatos.resumen.pendientes_stock_alto = Math.max(0, (pisoDatos.resumen.pendientes_stock_alto ?? 1) - 1);
+    else pisoDatos.resumen.pendientes_stock_bajo = Math.max(0, (pisoDatos.resumen.pendientes_stock_bajo ?? 1) - 1);
+  }
+  const yaRec = (pisoDatos.confirmadas_recientes ?? []).findIndex((x) => x.id === pieza.id);
+  const resumenPieza = {
+    id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, marca: pieza.marca, categoria: pieza.categoria,
+    precio: pieza.precio, stock: pieza.stock, existencia_confirmada_en: pieza.existencia_confirmada_en || new Date().toISOString(),
+  };
+  if (yaRec >= 0) pisoDatos.confirmadas_recientes[yaRec] = resumenPieza;
+  else pisoDatos.confirmadas_recientes = [resumenPieza, ...(pisoDatos.confirmadas_recientes ?? [])].slice(0, 20);
+  pintarPiso();
+}
+
+function pintarTarjetaPiso(pieza, notaAviso = null) {
+  const inputStock = h('input', { type: 'number', min: 0, max: 999, step: 1, inputMode: 'numeric',
+    value: String(pieza.stock), 'aria-label': 'Existencias físicas' });
+  const btnStock = h('button', { type: 'button', onclick: async () => {
+    const nuevo = Number(inputStock.value);
+    if (!Number.isInteger(nuevo) || nuevo < 0 || nuevo > 999) {
+      avisoFisico('error');
+      $('piso-actual').prepend(h('div', { class: 'aviso error', style: 'margin-bottom:8px' }, 'Escribe un número entero entre 0 y 999.'));
+      return;
+    }
+    if (nuevo === pieza.stock) {
+      $('piso-activar').focus();
+      return;
+    }
+    btnStock.disabled = true;
+    const aj = await api(`/api/piezas/${encodeURIComponent(pieza.id)}/existencia`, {
+      metodo: 'POST', cuerpo: { id: crypto.randomUUID(), fijar_a: nuevo, esperado: pieza.stock, motivo: 'correccion' },
+    });
+    if (!aj.ok) {
+      btnStock.disabled = false;
+      avisoFisico('error');
+      $('piso-actual').prepend(h('div', { class: 'aviso error', style: 'margin-bottom:8px' }, textoError(aj, 'No se pudo ajustar el stock.')));
+      return;
+    }
+    pieza.stock = nuevo;
+    if (nuevo > 0) {
+      const conf = await api(`/api/piezas/${encodeURIComponent(pieza.id)}/confirmar-existencia`, {
+        metodo: 'POST', cuerpo: { codigo: pieza.codigo, esperado: nuevo },
+      });
+      if (!conf.ok) {
+        btnStock.disabled = false;
+        avisoFisico('error');
+        $('piso-actual').prepend(h('div', { class: 'aviso error', style: 'margin-bottom:8px' }, textoError(conf, 'Stock ajustado, pero no se pudo confirmar.')));
+        return;
+      }
+      pieza.existencia_confirmada_en = conf.datos?.existencia_confirmada_en ?? new Date().toISOString();
+      avisoFisico('ok');
+      pintarTarjetaPiso(pieza, h('div', { class: 'aviso', style: 'margin-bottom:8px' }, `✔ Stock ajustado a ${nuevo} y confirmado en piso.`));
+      registrarConfirmadaEnMemoria(pieza);
+    } else {
+      avisoFisico('aviso');
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} quedó en 0 existencias y salió del lote.`));
+    }
+    await cargarPiso();
+    $('piso-activar').focus();
+  } }, 'Guardar y confirmar');
+
+  const btnDanada = h('button', { type: 'button', onclick: async () => {
+    if (!confirm(`¿Pasar ${pieza.codigo} (${pieza.nombre}) a grado B (dañado) y sacarla de Mercado Libre?`)) return;
+    btnDanada.disabled = true;
+    const r = await api(`/api/borradores/${encodeURIComponent(pieza.id)}`, {
+      metodo: 'PATCH', cuerpo: { estado_fisico: 'danado', destino: 'etiqueta' },
+    });
+    if (!r.ok) {
+      btnDanada.disabled = false;
+      avisoFisico('error');
+      $('piso-actual').prepend(h('div', { class: 'aviso error', style: 'margin-bottom:8px' }, textoError(r, 'No se pudo cambiar a grado B.')));
+      return;
+    }
+    avisoFisico('aviso');
+    $('piso-actual').replaceChildren(h('div', { class: 'aviso', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} pasó a grado B (dañado) y salió de la cola de Mercado Libre.`));
+    await cargarPiso();
+    $('piso-activar').focus();
+  } }, 'Dañada → grado B');
+
+  const btnCero = h('button', { type: 'button', onclick: async () => {
+    if (!confirm(`¿Marcar ${pieza.codigo} (${pieza.nombre}) con 0 existencias en Soledad?`)) return;
+    btnCero.disabled = true;
+    const r = await api(`/api/piezas/${encodeURIComponent(pieza.id)}/existencia`, {
+      metodo: 'POST', cuerpo: { id: crypto.randomUUID(), fijar_a: 0, esperado: pieza.stock, motivo: 'correccion' },
+    });
+    if (!r.ok) {
+      btnCero.disabled = false;
+      avisoFisico('error');
+      $('piso-actual').prepend(h('div', { class: 'aviso error', style: 'margin-bottom:8px' }, textoError(r, 'No se pudo marcar en 0.')));
+      return;
+    }
+    avisoFisico('aviso');
+    $('piso-actual').replaceChildren(h('div', { class: 'aviso', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} quedó en 0 existencias y salió del lote.`));
+    await cargarPiso();
+    $('piso-activar').focus();
+  } }, 'No está (0)');
+
+  $('piso-actual').replaceChildren(
+    notaAviso,
+    h('div', { class: 'piso-actual' },
+      h('img', { src: `/api/foto/${encodeURIComponent(pieza.id)}`, alt: '' }),
+      h('div', {},
+        h('div', { class: 'nombre' }, h('code', { style: 'margin-right:6px' }, pieza.codigo), pieza.nombre),
+        h('div', { class: 'meta' }, [pieza.marca || 'Sin marca', `Tienda ${pesos(pieza.precio)}`, `Existencias en D1: ${pieza.stock}`].join(' · ')),
+        h('span', { class: 'insignia ok' }, '✔ Confirmada en piso'),
+        h('div', { class: 'piso-acciones' },
+          h('span', { class: 'nota', style: 'font-weight:600' }, 'Ajustar stock y confirmar:'),
+          inputStock, btnStock, btnDanada, btnCero,
+          h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(pieza.codigo)}` }, 'Abrir en Inventario ↗')))));
+}
+
+async function procesarEscaneoPiso(raw) {
+  if (pisoProcesando || dialogo.open) return;
+  const limpio = String(raw ?? '').trim();
+  if (!limpio) return;
+  pisoProcesando = true;
+  try {
+    const ed = /^ed-?(\d{1,10})$/i.exec(limpio);
+    const digitos = /^\d{1,14}$/.test(limpio);
+    if (digitos && limpio.length >= 7) {
+      const rUpc = await api(`/api/piezas?q=${encodeURIComponent(limpio)}`);
+      const hallada = rUpc.ok && Array.isArray(rUpc.datos?.piezas) ? rUpc.datos.piezas[0] : null;
+      avisoFisico('aviso');
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso' },
+        `▲ Escaneaste el UPC (${limpio}). Escanea la etiqueta ED- (${hallada?.codigo ?? '…'}) para confirmar en piso.`));
+      return;
+    }
+    const codigo = ed ? `ED-${ed[1].padStart(6, '0')}` : digitos && limpio.length <= 6 ? `ED-${limpio.padStart(6, '0')}` : limpio.toUpperCase();
+    if (!/^ED-\d{1,10}$/.test(codigo)) {
+      avisoFisico('error');
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, `■ Código no reconocido (${limpio}). Escanea una etiqueta ED-.`));
+      return;
+    }
+    const rBusq = await api(`/api/piezas?q=${encodeURIComponent(codigo)}`);
+    const lista = rBusq.ok && Array.isArray(rBusq.datos?.piezas) ? rBusq.datos.piezas : [];
+    const match = lista.find((x) => x.codigo === codigo) ?? (lista.length === 1 ? lista[0] : null);
+    if (!match) {
+      avisoFisico('error');
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, `■ ${codigo}: no encontrada o sin existencias en Soledad.`));
+      return;
+    }
+    const rFicha = await api(`/api/piezas/${encodeURIComponent(match.id)}`);
+    const pieza = rFicha.ok ? rFicha.datos?.pieza : null;
+    if (!pieza || pieza.stock <= 0) {
+      avisoFisico('error');
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, `■ ${codigo}: no encontrada o sin existencias en Soledad.`));
+      return;
+    }
+    if (pieza.estado_fisico !== 'nuevo') {
+      avisoFisico('aviso');
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso' },
+        `▲ ${pieza.codigo} · ${pieza.nombre} es grado ${pieza.estado_fisico}: no entra a Mercado Libre.`));
+      return;
+    }
+    const conf = await api(`/api/piezas/${encodeURIComponent(pieza.id)}/confirmar-existencia`, {
+      metodo: 'POST', cuerpo: { codigo: pieza.codigo, esperado: pieza.stock },
+    });
+    if (!conf.ok) {
+      avisoFisico('error');
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, textoError(conf, `■ No se pudo confirmar ${pieza.codigo}.`)));
+      return;
+    }
+    pieza.existencia_confirmada_en = conf.datos?.existencia_confirmada_en ?? new Date().toISOString();
+    avisoFisico('ok');
+    let avisoExtra = null;
+    if (pieza.categoria === 'ropa' || MARCAS_SIN_PERMISO.has((pieza.marca ?? '').trim().toLowerCase())) {
+      avisoExtra = h('div', { class: 'aviso', style: 'margin-bottom:8px' },
+        `▲ ${pieza.codigo} · ${pieza.nombre} (${pieza.categoria === 'ropa' ? 'ropa' : pieza.marca}) queda fuera del lote general, pero quedó confirmada en piso.`);
+    }
+    pintarTarjetaPiso(pieza, avisoExtra);
+    registrarConfirmadaEnMemoria(pieza);
+  } finally {
+    pisoProcesando = false;
+  }
+}
+
+escucharLector(({ codigo, origen }) => {
+  if (!pisoActivo || origen === 'caja' || dialogo.open) return;
+  void procesarEscaneoPiso(codigo);
+}, { alCortar: () => { if (pisoActivo) { avisoFisico('error'); $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, '■ Lectura incompleta: escanea otra vez.')); } } });
+
+async function detenerCamaraPiso() {
+  if (!apagarCamaraPiso) return;
+  await apagarCamaraPiso().catch(() => {});
+  apagarCamaraPiso = null;
+  $('piso-visor').hidden = true;
+  $('piso-camara').textContent = 'Cámara';
+}
+
+$('piso-activar').addEventListener('click', () => {
+  pisoActivo = !pisoActivo;
+  if (pisoActivo && document.activeElement?.closest?.('input,textarea,select')) document.activeElement.blur();
+  if (!pisoActivo) void detenerCamaraPiso();
+  actualizarEstadoLectorPiso();
+});
+
+$('piso-camara').addEventListener('click', async () => {
+  if (apagarCamaraPiso) {
+    await detenerCamaraPiso();
+    return;
+  }
+  pisoActivo = true;
+  actualizarEstadoLectorPiso();
+  $('piso-visor').hidden = false;
+  $('piso-camara').textContent = 'Apagar cámara';
+  try {
+    const { abrirCamara } = await import('/camara.js');
+    apagarCamaraPiso = await abrirCamara('piso-visor', (codigo) => { if (pisoActivo) void procesarEscaneoPiso(codigo); });
+  } catch (e) {
+    await detenerCamaraPiso();
+    avisoFisico('error');
+    $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, e?.message || 'No se pudo abrir la cámara.'));
+  }
+});
+
+for (const id of ['piso-precio', 'piso-stock-bajo', 'piso-portada']) $(id).addEventListener('change', () => void cargarPiso());
+$('piso-actualizar').addEventListener('click', () => void cargarPiso());
+document.addEventListener('visibilitychange', () => { if (document.hidden) void detenerCamaraPiso(); });
+addEventListener('blur', () => { void detenerCamaraPiso(); });
+actualizarEstadoLectorPiso();
 
 pintarPestanas();
 await cargarEstado();

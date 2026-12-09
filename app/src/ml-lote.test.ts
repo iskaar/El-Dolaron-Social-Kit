@@ -128,6 +128,10 @@ async function prepararTienda(opt: OpcionesSim = {}) {
       body: JSON.stringify(cuerpo ?? {}),
     }) as never, t.env, t.ctx as never);
   };
+  const leer = (ruta: string, usuario = DUENO) => {
+    t.env.DEV_USUARIO = usuario;
+    return worker.fetch!(new Request(`https://escaner.prueba${ruta}`) as never, t.env, t.ctx as never);
+  };
 
   async function alta(n: number, p: Partial<{
     codigo: string; nombre: string; marca: string; categoria: string; precio: number; stock: number;
@@ -148,7 +152,7 @@ async function prepararTienda(opt: OpcionesSim = {}) {
     return id;
   }
 
-  return { t, sim, pedir, alta };
+  return { t, sim, pedir, leer, alta };
 }
 
 test('motivoExclusionPolitica: excluye marcas restringidas, prohibidos y nombres genéricos; permite productos válidos', () => {
@@ -342,5 +346,99 @@ test('#1067 lote tradicional usa precio_lista - descuento y reporta neto_estimad
     assert.equal(pd.publicadas.length, 1);
     assert.equal(pd.publicadas[0].precio_ml, 48_000);
     assert.ok(pd.publicadas[0].neto_estimado >= 15_000);
+  } finally { t.db.close(); }
+});
+
+test('#1071 lote piso: lista stock>=3 y stock 1-2 pendientes, separa confirmadas, respeta filtros y permisos', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const { t, pedir, alta } = await prepararTienda();
+  try {
+    await alta(1, { nombre: 'Vela Alta', precio: 25_000, stock: 5, portada_estado: 'lista', extra: png(1200, 1200) });
+    await alta(2, { nombre: 'Vela Baja', precio: 35_000, stock: 1, portada_estado: 'oficial' });
+    await alta(3, { nombre: 'Vela Confirmada', precio: 20_000, stock: 2, portada_estado: 'lista', confirmada: '2026-12-09T10:00:00Z' });
+    await alta(4, { nombre: 'Playera algodón', categoria: 'ropa', precio: 30_000, stock: 4, portada_estado: 'lista' });
+    await alta(5, { nombre: 'Tenis Air Max', marca: 'Nike', precio: 50_000, stock: 4, portada_estado: 'lista' });
+    await alta(6, { nombre: 'Insecticida Arber', marca: 'Arber', precio: 18_000, stock: 4, portada_estado: 'lista' });
+    await alta(7, { nombre: 'Vela Alta', precio: 24_000, stock: 4, portada_estado: 'lista' }); // duplicado de Vela Alta
+    const pausadaId = await alta(8, { nombre: 'Srixon Pausadas', precio: 79_900, stock: 4, portada_estado: 'lista' });
+    t.db.prepare("insert into ml_publicaciones (producto_id, ml_item_id, estado, precio_ml, categoria_id, permalink, ultimo_error, publicado_en, actualizado_en) values (?, 'MLM555', 'pausada', 89900, 'MLM1', '', '', '', '')").run(pausadaId);
+
+    const r = await pedir('/api/ml/lote/piso', { precio_minimo: 10_000, solo_con_portada: true, incluir_stock_bajo: true });
+    assert.equal(r.status, 200);
+    const d = await r.json() as any;
+    assert.deepEqual(d.resumen, {
+      total: 3,
+      confirmadas: 1,
+      pendientes: 2,
+      pendientes_stock_alto: 1,
+      pendientes_stock_bajo: 1,
+    });
+    assert.deepEqual(d.pendientes.map((x: any) => x.nombre), ['Vela Baja', 'Vela Alta']);
+    assert.deepEqual(d.confirmadas_recientes.map((x: any) => x.nombre), ['Vela Confirmada']);
+
+    const soloAlto = await pedir('/api/ml/lote/piso', { precio_minimo: 10_000, solo_con_portada: true, incluir_stock_bajo: false });
+    const sd = await soloAlto.json() as any;
+    assert.deepEqual(sd.pendientes.map((x: any) => x.nombre), ['Vela Alta']);
+
+    t.db.prepare("insert into usuarios (correo, nombre, roles, activo, editar_inventario, creado_en, actualizado_en) values (?, 'Cap', 'capturista', 1, 1, '', '')").run(CAPTURISTA);
+    assert.equal((await pedir('/api/ml/lote/piso', {}, CAPTURISTA)).status, 403);
+  } finally { t.db.close(); }
+});
+
+test('#1071 solo_confirmadas en vista y publicar salta piezas sin confirmar aunque tengan stock >= 3', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const { t, pedir, alta } = await prepararTienda();
+  try {
+    const idSin = await alta(1, { nombre: 'Vela Sin Piso', precio: 20_000, stock: 5, portada_estado: 'lista', extra: png(1200, 1200) });
+    const idCon3 = await alta(2, { nombre: 'Vela Con Piso 3', precio: 18_000, stock: 4, portada_estado: 'lista', extra: png(1200, 1200), confirmada: '2026-12-09T10:00:00Z' });
+    const idCon1 = await alta(3, { nombre: 'Vela Con Piso 1', precio: 16_000, stock: 1, portada_estado: 'lista', extra: png(1200, 1200), confirmada: '2026-12-09T10:01:00Z' });
+
+    const vista = await pedir('/api/ml/lote/vista', { precio_minimo: 10_000, limite: 10, solo_con_portada: true, solo_confirmadas: true });
+    assert.equal(vista.status, 200);
+    const vd = await vista.json() as any;
+    assert.equal(vd.solo_confirmadas, true);
+    assert.equal(vd.resumen.elegibles_total, 2);
+    assert.equal(vd.resumen.confirmadas_en_piso, 2);
+    assert.equal(vd.resumen.faltan_confirmar_piso, 1);
+    assert.deepEqual(vd.piezas.map((x: any) => x.nombre), ['Vela Con Piso 3', 'Vela Con Piso 1']);
+
+    // Incluso enviando ids explícitos, solo_confirmadas salta la que no tiene confirmación en piso.
+    const pub = await pedir('/api/ml/lote/publicar', {
+      precio_minimo: 10_000, limite: 10, solo_con_portada: true, solo_confirmadas: true,
+      ids: [idSin, idCon3, idCon1],
+    });
+    assert.equal(pub.status, 200);
+    const pd = await pub.json() as any;
+    assert.deepEqual(pd.publicadas.map((x: any) => x.id), [idCon3, idCon1]);
+    assert.equal(pd.saltadas.length, 1);
+    assert.equal(pd.saltadas[0].id, idSin);
+    assert.match(pd.saltadas[0].motivo, /Falta confirmar en piso/);
+  } finally { t.db.close(); }
+});
+
+test('#1071 confirmar stock >= 3, ajustar existencia (trigger limpia) y reconfirmar; filtro piso en GET /api/ml/piezas', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const { t, pedir, leer, alta } = await prepararTienda();
+  try {
+    const idA = await alta(1, { codigo: 'ED-700001', nombre: 'Vela Tres', precio: 18_000, stock: 3, portada_estado: 'lista' });
+    const idB = await alta(2, { codigo: 'ED-700002', nombre: 'Vela Cuatro', precio: 19_000, stock: 4, portada_estado: 'lista' });
+
+    const conf1 = await pedir(`/api/piezas/${idA}/confirmar-existencia`, { codigo: 'ED-700001', esperado: 3 });
+    assert.equal(conf1.status, 200);
+
+    const fPend = await (await leer('/api/ml/piezas?filtro=pendientes&piso=pendiente')).json() as any;
+    assert.deepEqual(fPend.piezas.map((x: any) => x.producto.id), [idB]);
+    const fConf = await (await leer('/api/ml/piezas?filtro=pendientes&piso=confirmada')).json() as any;
+    assert.deepEqual(fConf.piezas.map((x: any) => x.producto.id), [idA]);
+    assert.deepEqual(Object.keys(fConf.piezas[0].producto).sort(), ['categoria', 'codigo', 'estado_fisico', 'id', 'marca', 'nombre', 'precio', 'stock']);
+
+    // Ajustar existencia dispara trigger que borra existencia_confirmada_en; reconfirmar con el nuevo stock vuelve a marcarla.
+    const ajuste = await pedir(`/api/piezas/${idA}/existencia`, { id: crypto.randomUUID(), fijar_a: 2, esperado: 3, motivo: 'correccion' });
+    assert.equal(ajuste.status, 200);
+    assert.equal((t.db.prepare('select existencia_confirmada_en as e from productos where id = ?').get(idA) as any).e, null);
+
+    const conf2 = await pedir(`/api/piezas/${idA}/confirmar-existencia`, { codigo: 'ED-700001', esperado: 2 });
+    assert.equal(conf2.status, 200);
+    assert.ok((t.db.prepare('select existencia_confirmada_en as e from productos where id = ?').get(idA) as any).e);
   } finally { t.db.close(); }
 });

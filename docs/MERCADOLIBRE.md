@@ -145,12 +145,20 @@ En El Dolarón, `/mercadolibre`:
 8. **Envío**: el sistema usa **Mercado Envíos, modalidad drop-off** (llevas el paquete a una sucursal de paquetería). Costo: ML te cobra por peso y distancia, no es gratis desde cierta cantidad (a confirmar en tu cuenta).
 9. Haz clic en **«Publicar»**.
 
+### Confirmar en piso (Lote ML, #1071)
+
+Antes de subir un lote nuevo, en `/mercadolibre` tienes la sección **«Confirmar en piso — Lote ML»** (disponible en celular y PC):
+
+1. Toca **«Activar escáner Bluetooth»** (o usa **«Cámara»**) y recorre el piso escaneando las etiquetas `ED-` de las piezas del lote (incluye tanto piezas con **stock ≥ 3** como piezas con **stock 1–2** para desbloquear margen).
+2. Cada escaneo válido confirma la existencia en D1 con pitido/vibración y te deja ajustar el stock real al momento (reconfirmando en un paso), pasar la pieza a **grado B (dañado)** o marcar **0 existencias** si ya no está.
+3. Después, en **«Publicar en lote»**, deja marcada la casilla **«Solo confirmadas en piso»** para subir únicamente lo que verificaste físicamente.
+
 ### Publicar en lote (#1064)
 
 En `/mercadolibre`, la sección **«Publicar en lote»** (solo gerencia) permite subir varias piezas de mercancía general en una sola corrida sin despausar ninguna publicación pausada:
 
 1. Define **Precio mínimo de tienda** (por defecto **$100**, editable) y **Piezas por lote** (1–15).
-2. Deja marcada **«Solo con portada lista / oficial o catálogo por UPC»** para evitar publicaciones sin foto limpia (`poor_quality_thumbnail`).
+2. Deja marcada **«Solo con portada lista / oficial o catálogo por UPC»** para evitar publicaciones sin foto limpia (`poor_quality_thumbnail`) y **«Solo confirmadas en piso»** si acabas de recorrer el lote.
 3. Toca **«Ver candidatas»** para revisar el conteo de elegibles, sin portada y excluidas por política (marcas restringidas, duplicados, prohibidos/genéricos, stock < 3 sin confirmar en piso #724).
 4. Toca **«Publicar lote»**: para cada pieza intenta primero coincidencia exacta en **catálogo ML por UPC** (fotos/ficha oficiales y precio `buy_box − ml_descuento_referencia`); si no hay match, publica por vía tradicional solo con portada lista/oficial ≥ 500 px y atributos completos sin inventar datos, validando antes con `POST /items/validate` (#557). Al terminar muestra el resumen de publicadas, saltadas (con motivo) y errores.
 

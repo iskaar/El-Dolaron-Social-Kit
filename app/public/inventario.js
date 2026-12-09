@@ -18,6 +18,28 @@ const modulos = new Map(), activos = new Map();
 const fotoSinCodigo = dueno || identidad.usuario?.roles.includes('finanzas') === true;
 // Sin red, el celular encola la foto; la PC no encola nada y solo puede esperar (#967).
 const sinRedCaptura = () => pc() || !fotoSinCodigo ? 'Sin red · espera la señal' : 'Sin red · toma foto';
+let audioCtx = null;
+function avisoFisico(tipo) {
+  try {
+    if (localStorage.getItem('inventario-vibracion') !== 'false') {
+      navigator.vibrate?.(tipo === 'ok' ? 40 : [40, 40, 40]);
+    }
+    if (localStorage.getItem('inventario-sonido') !== 'false') {
+      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!Ctx) return;
+      audioCtx ??= new Ctx();
+      if (audioCtx.state === 'suspended') void audioCtx.resume();
+      const ahora = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(tipo === 'ok' ? 880 : 440, ahora);
+      gain.gain.setValueAtTime(0.08, ahora);
+      gain.gain.exponentialRampToValueAtTime(0.001, ahora + (tipo === 'ok' ? 0.12 : 0.18));
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(ahora); osc.stop(ahora + 0.19);
+    }
+  } catch { /* sin audio o vibración en este aparato */ }
+}
 const foco = () => { if (pc()) { $('consulta').focus({ preventScroll:true }); $('consulta').select(); } };
 const ficha = crearFicha({ mensaje, confirmar, integrada:true, antesCamara:apagarCamaras,
   alRepetida:(origen,destino,upc) => resolverRepetida(origen,destino,{...contexto,cerrar:cerrarHoja,upc,alTerminar:id=>ficha.abrir(id)}), elegirMotivo:() => new Promise(resolve => {
@@ -30,10 +52,12 @@ const ficha = crearFicha({ mensaje, confirmar, integrada:true, antesCamara:apaga
   $('solo-consulta').hidden = dueno || identidad.usuario?.editar_inventario === true;
   for (const b of document.querySelectorAll('.resultado')) b.setAttribute('aria-current', String(b.dataset.id === p.id));
   $('acciones-ficha').replaceChildren();
-  // #724: con menos de 3 existencias, Mercado Libre pide que alguien confirme la pieza en piso escaneando su etiqueta.
-  if (p.stock > 0 && p.stock < 3) $('acciones-ficha').append(nodo('p', p.existencia_confirmada_en
+  // #724: con menos de 3 existencias es obligatorio confirmar en piso; desde 3 existencias también se puede marcar como verificada.
+  if (p.stock > 0) $('acciones-ficha').append(nodo('p', p.existencia_confirmada_en
     ? `Existencia confirmada en piso: ${new Date(p.existencia_confirmada_en).toLocaleString('es-MX')} · ${p.existencia_confirmada_por}`
-    : 'Falta confirmar en piso: escanea la etiqueta de esta pieza para poder publicarla en Mercado Libre.', 'ayuda'));
+    : p.stock < 3
+      ? 'Falta confirmar en piso: escanea la etiqueta de esta pieza para poder publicarla en Mercado Libre.'
+      : 'Aún sin confirmar en piso: escanea su etiqueta ED- para marcarla verificada.', 'ayuda'));
   if (dueno || identidad.usuario?.editar_inventario === true) $('acciones-ficha').append(boton('Fijar a…', () => {
     const form=$('fijar');form.hidden=false;hoja('Fijar existencia',form);
     $('hoja').addEventListener('close',()=>{form.hidden=true;$('existencia').prepend(form);},{once:true});
@@ -157,16 +181,24 @@ if (dueno) {
   });
   addEventListener('online', actualizarPrecios);
 }
-// Escanear (lector o cámara; no teclear) la etiqueta de la pieza abierta confirma su existencia en piso (#724).
+// Escanear (lector o cámara; no teclear) la etiqueta ED- de la pieza abierta confirma su existencia en piso (#724).
 async function confirmarEnPiso(codigo, origen) {
   const p = piezaActual;
-  if (origen === 'caja' || !p?.codigo || p.stock < 1 || p.stock >= 3 || p.codigo !== codigo.trim().toUpperCase()) return;
-  if (!(dueno || identidad.usuario?.editar_inventario === true)) return mensaje('Tu cuenta no puede confirmar existencias.', 'aviso');
-  if (p.existencia_confirmada_en) return mensaje(`Ya confirmada en piso · ${p.codigo}`, 'ok');
+  if (origen === 'caja' || !p?.codigo || p.stock < 1) return;
+  if (p.codigo !== codigo.trim().toUpperCase()) {
+    avisoFisico('aviso');
+    return mensaje('Escanea la etiqueta ED- (no el UPC) para confirmar en piso.', 'aviso');
+  }
+  if (!(dueno || identidad.usuario?.editar_inventario === true)) {
+    avisoFisico('aviso');
+    return mensaje('Tu cuenta no puede confirmar existencias.', 'aviso');
+  }
+  if (p.existencia_confirmada_en) { avisoFisico('ok'); return mensaje(`Ya confirmada en piso · ${p.codigo}`, 'ok'); }
   try {
     await api(`/api/piezas/${p.id}/confirmar-existencia`, { codigo:p.codigo, esperado:p.stock });
+    avisoFisico('ok');
     await ficha.abrir(p.id); mensaje(`Existencia confirmada en piso · ${p.codigo}`, 'ok');
-  } catch (e) { mensaje(e.message, 'error'); }
+  } catch (e) { avisoFisico('aviso'); mensaje(e.message, 'error'); }
 }
 async function recibir({ codigo, origen }) {
   if ($('hoja').open) return;

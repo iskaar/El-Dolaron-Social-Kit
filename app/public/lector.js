@@ -41,7 +41,7 @@ export function crearLector({ emitir, caja = null, libre = null, alCortar = null
         if (caja) caja.value = '';
         consumida = false; limpiar(); return;
       }
-      if (libre && e.key === 'Shift') return;   // un lector que manda mayúsculas con Shift no parte la ráfaga
+      if (e.key === 'Shift') return;   // un lector USB/Bluetooth que manda mayúsculas con Shift no parte la ráfaga
       if (!(libre ? /^\S$/ : /^[\da-z-]$/i).test(e.key)) { limpiar(); return; }   // con `libre` también entran los signos de la URL del QR de un vale
       const t = ahora(), hueco = t - ultima;
       if (!libre && hueco >= VENTANA_CORTE) cortado = false;
