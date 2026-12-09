@@ -131,14 +131,14 @@ export const estanteria = (m) => m.reglas.filter((r) => r.d > 0).map((r) => ({
 
 /**
  * Reto de bultos (#1059): solo lo trae el servidor a la persona configurada (`m.bultos`). La regla en una frase y el avance hacia la siguiente tanda.
- * Si un faltante registrado le quitó bultos válidos a una tanda ya pagada, `falta` supera `por_tanda`: los siguientes bultos reponen ese hueco.
+ * Si un faltante registrado le quitó piezas válidas a una tanda ya pagada, `falta` supera `piezas`: los siguientes bultos reponen ese hueco (#1073).
  */
 export function avanceBultos(b, hoy) {
-  const falta = (b.tandas + 1) * b.por_tanda - b.validos;
-  const enTanda = Math.max(0, b.por_tanda - falta);
+  const falta = (b.tandas + 1) * b.piezas - b.validas;
+  const enTanda = Math.max(0, b.piezas - falta);
   return {
-    regla: `Por cada ${PLURAL(b.por_tanda, 'bulto', 'bultos')} de mercancía general con ${PLURAL(b.piezas, 'pieza', 'piezas')} o más que lleguen bien a su tienda: +${b.d} Dolarones. Ropa y calzado no cuentan.`,
-    enTanda, falta, pct: Math.floor(enTanda * 100 / b.por_tanda), repone: falta > b.por_tanda, terminado: hoy > b.hasta,
+    regla: `Por cada ${PLURAL(b.piezas, 'pieza', 'piezas')} de mercancía general que lleguen bien a su tienda: +${b.d} Dolarones. Ropa y calzado no cuentan.`,
+    enTanda, falta, pct: Math.floor(enTanda * 100 / b.piezas), repone: falta > b.piezas, terminado: hoy > b.hasta,
   };
 }
 

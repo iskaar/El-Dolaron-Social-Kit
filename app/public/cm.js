@@ -536,8 +536,7 @@ function pintarTodo() {
     }),
     campoFechaConfig({ clave: 'reto_bultos_desde', etiqueta: 'Reto de bultos: desde', ayuda: 'Día en que se sella el bulto, hora de la tienda; incluye el día.' }),
     campoFechaConfig({ clave: 'reto_bultos_hasta', etiqueta: 'Reto de bultos: hasta', ayuda: 'Último día que cuenta; incluye el día.' }),
-    campoNumeroConfig({ clave: 'reto_bultos_piezas', etiqueta: 'Reto de bultos: piezas mínimas por bulto', ayuda: 'Solo mercancía general: ropa y calzado no suman.', min: 0, max: 100_000 }),
-    campoNumeroConfig({ clave: 'reto_bultos_por_tanda', etiqueta: 'Reto de bultos: bultos por premio', min: 0, max: 1000 }),
+    campoNumeroConfig({ clave: 'reto_bultos_piezas', etiqueta: 'Reto de bultos: piezas por premio', ayuda: 'Se suman las piezas de todos los bultos que llegan bien en el periodo; sin mínimo por bulto. Solo mercancía general: ropa y calzado no suman.', min: 0, max: 100_000 }),
     campoNumeroConfig({ clave: 'reto_d_bultos', etiqueta: 'Reto de bultos: premio por tanda (Dolarones)', ayuda: '0 apaga el reto. No cuenta para el tope mensual.', min: 0, max: 100_000 }),
   );
 

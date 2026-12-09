@@ -24,7 +24,7 @@ const OMISIONES = {
   reto_dias_viejo: 90, reto_d_viejo: 50, reto_stock_alto: 5, reto_d_stock: 30, reto_racha_dias: 5,
   reto_d_racha: 100, reto_d_socio: 30, reto_d_apartado: 30, reto_d_tope_mes: 500,
   // #1059: reto de bultos para una sola persona; apagado (0) por omision. `reto_bultos_empleado` es texto y se lee aparte.
-  reto_bultos_desde: 0, reto_bultos_hasta: 0, reto_bultos_piezas: 300, reto_bultos_por_tanda: 3, reto_d_bultos: 0,
+  reto_bultos_desde: 0, reto_bultos_hasta: 0, reto_bultos_piezas: 300, reto_d_bultos: 0,
 };
 type ConfigRetos = typeof OMISIONES;
 // El cron corre cada 15 min: la corrida diaria es la que cae a las 03:00 de la tienda (09:00 UTC).
@@ -43,24 +43,25 @@ export async function configRetos(env: Env): Promise<ConfigRetos> {
 
 /**
  * Reto de bultos (#1059): el id de la persona configurada, o null si el reto esta apagado (sin persona, sin periodo, sin premio,
- * sin minimo de piezas o sin bultos por tanda). El id es de `empleados`; quien lo use debe revisar que siga activa y con cuenta.
+ * o sin piezas por premio). El id es de `empleados`; quien lo use debe revisar que siga activa y con cuenta.
  */
 async function empleadoDelReto(env: Env, cfg: ConfigRetos): Promise<string | null> {
   if (!(cfg.reto_d_bultos > 0 && cfg.reto_bultos_desde > 0 && cfg.reto_bultos_hasta >= cfg.reto_bultos_desde
-    && cfg.reto_bultos_piezas > 0 && cfg.reto_bultos_por_tanda > 0)) return null;
+    && cfg.reto_bultos_piezas > 0)) return null;
   const fila = await env.DB.prepare(`select valor from config where clave = 'reto_bultos_empleado'`).first<{ valor: string }>();
   return fila?.valor || null;
 }
 
 /**
- * Bultos del periodo que cuentan para el reto: bulto real (ni «parte» de #982 ni diferencia de #978) de Soledad a una sucursal,
- * sellado en el periodo (fecha de tienda, UTC-6) y con al menos `reto_bultos_piezas` unidades que no son ropa (las del bulto mas las de sus partes).
- * `validos`: ya recibidos y con neto de sobrantes/faltantes en cero por pieza. `en_camino`: cerrados (tambien a medio recibir pieza por pieza).
+ * Piezas del periodo que cuentan para el reto (#1073): bulto real (ni «parte» de #982 ni diferencia de #978) de Soledad a una sucursal,
+ * sellado en el periodo (fecha de tienda, UTC-6); suma las unidades que no son ropa (las del bulto mas las de sus partes), sin minimo por bulto.
+ * `validas`: de bultos ya recibidos y con neto de sobrantes/faltantes en cero por pieza (con diferencia, el bulto no aporta ninguna).
+ * `en_camino`: de bultos cerrados (tambien a medio recibir pieza por pieza).
  */
 export async function bultosDelReto(env: Env, cfg: ConfigRetos) {
   // ponytail: una subconsulta por bulto del periodo; con miles de bultos habria que acotar `bultos` por fecha de cierre con un indice.
   const fila = await env.DB.prepare(
-    `select coalesce(sum(estado = 'recibido'), 0) as validos, coalesce(sum(estado = 'cerrado'), 0) as en_camino from (
+    `select coalesce(sum(case when estado = 'recibido' then general end), 0) as validas, coalesce(sum(case when estado = 'cerrado' then general end), 0) as en_camino from (
        select b.estado,
          (select coalesce(sum(l.cantidad), 0) from bulto_lineas l join productos p on p.id = l.producto_id
            where l.quitada_en is null and p.categoria <> 'ropa'
@@ -72,9 +73,9 @@ export async function bultosDelReto(env: Env, cfg: ConfigRetos) {
          and not exists (select 1 from bultos x join bulto_lineas lx on lx.bulto_id = x.id
            where x.transicion = 'diferencia:' || b.folio and x.estado = 'recibido'
            group by lx.producto_id having sum(case when x.destino = b.destino then lx.cantidad else -lx.cantidad end) <> 0)
-     ) where general >= ?3`,
-  ).bind(cfg.reto_bultos_desde, cfg.reto_bultos_hasta, cfg.reto_bultos_piezas).first<{ validos: number; en_camino: number }>();
-  return { validos: fila?.validos ?? 0, en_camino: fila?.en_camino ?? 0 };
+     )`,
+  ).bind(cfg.reto_bultos_desde, cfg.reto_bultos_hasta).first<{ validas: number; en_camino: number }>();
+  return { validas: fila?.validas ?? 0, en_camino: fila?.en_camino ?? 0 };
 }
 
 interface Candidato { correo: string; logro: string; ref: string; d: number }
@@ -172,14 +173,14 @@ export async function otorgarLogros(env: Env, ahora = Date.now()): Promise<numbe
     }
   }
 
-  // Reto de bultos (#1059): con el estado de hoy, una tanda por cada `reto_bultos_por_tanda` bultos validos. Sin recorte del tope mensual.
+  // Reto de bultos (#1059): con el estado de hoy, una tanda por cada `reto_bultos_piezas` piezas validas (#1073). Sin recorte del tope mensual.
   // Lo ya registrado no se quita si despues aparece una diferencia: el siguiente bulto valido repone el hueco.
   const idBultos = await empleadoDelReto(env, cfg);
   const persona = idBultos
     ? await env.DB.prepare(`select correo from empleados where id = ? and activo = 1 and correo <> ''`).bind(idBultos).first<{ correo: string }>() : null;
   if (persona) {
-    const { validos } = await bultosDelReto(env, cfg);
-    for (let n = 1; n <= Math.floor(validos / cfg.reto_bultos_por_tanda); n++) {
+    const { validas } = await bultosDelReto(env, cfg);
+    for (let n = 1; n <= Math.floor(validas / cfg.reto_bultos_piezas); n++) {
       const r = await env.DB.prepare(
         `insert into retos_logros (id, correo, logro, ref, d, creado_en) values (?, ?, 'bultos', ?, ?, ?) on conflict (correo, logro, ref) do nothing`,
       ).bind(crypto.randomUUID(), persona.correo, `${cfg.reto_bultos_desde}:${n}`, cfg.reto_d_bultos, iso).run();
@@ -346,7 +347,7 @@ export async function misRetos(env: Env, correo: string, ahora = Date.now()): Pr
   }
   // Reto de bultos (#1059): solo la persona configurada ve la regla y el avance; para las demas la llave no existe.
   const bultos = emp && emp.id === await empleadoDelReto(env, cfg)
-    ? { ...await bultosDelReto(env, cfg), por_tanda: cfg.reto_bultos_por_tanda, piezas: cfg.reto_bultos_piezas, d: cfg.reto_d_bultos,
+    ? { ...await bultosDelReto(env, cfg), piezas: cfg.reto_bultos_piezas, d: cfg.reto_d_bultos,
       desde: diaDe(cfg.reto_bultos_desde), hasta: diaDe(cfg.reto_bultos_hasta), tandas: (await env.DB.prepare(`select count(*) as n from retos_logros where correo = ? and logro = 'bultos' and ref like ?`)
         .bind(correo, `${cfg.reto_bultos_desde}:%`).first<{ n: number }>())?.n ?? 0 }   // solo las del periodo en curso
     : null;

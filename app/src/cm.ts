@@ -79,7 +79,6 @@ const DEFAULTS_CONFIG: Record<string, string> = {
   reto_bultos_desde: '0',
   reto_bultos_hasta: '0',
   reto_bultos_piezas: '300',
-  reto_bultos_por_tanda: '3',
   reto_d_bultos: '0',
   ml_pct: '20',
   ml_descuento_referencia: '20',
@@ -257,10 +256,6 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
   if (clave === 'reto_bultos_piezas') {
     const n = enteroEnRango(valor, 0, 100_000);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'reto_bultos_piezas debe estar entre 0 y 100000.' };
-  }
-  if (clave === 'reto_bultos_por_tanda') {
-    const n = enteroEnRango(valor, 0, 1000);
-    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'reto_bultos_por_tanda debe estar entre 0 y 1000.' };
   }
   if (['reto_d_viejo', 'reto_d_stock', 'reto_d_racha', 'reto_d_socio', 'reto_d_apartado', 'reto_d_tope_mes', 'reto_d_bultos'].includes(clave)) {
     const n = enteroEnRango(valor, 0, 100_000);
