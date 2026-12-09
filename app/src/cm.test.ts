@@ -386,3 +386,37 @@ test('POST /api/cm/bandas crea banda dinámica en config, familias, productos, c
   });
   assert.equal(venta.status, 201);
 });
+
+test('#1059 claves del reto de bultos: persona de /nomina, fechas reales AAAAMMDD y cantidades en rango', async () => {
+  const t = tienda();
+  const id = crypto.randomUUID();
+  t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values ('ana@prueba.mx', 'Ana', 'cajero', 1, '', '')`).run();
+  assert.equal((await t.pedir(`/api/nomina/empleados/${id}`, { nombre: 'Ana', periodo: 'diario', pago_dia: 30000, dias: [1], pin: '123456', correo: 'ana@prueba.mx' })).status, 201);
+  const sinCuenta = crypto.randomUUID();
+  assert.equal((await t.pedir(`/api/nomina/empleados/${sinCuenta}`, { nombre: 'Sin cuenta', periodo: 'diario', pago_dia: 30000, dias: [1], pin: '123456' })).status, 201);
+  const poner = (config: Record<string, unknown>) => t.pedir('/api/cm', { config }, 'PUT');
+
+  // Para elegir a la persona, /cm lista solo empleadas activas con cuenta ligada.
+  const estado = (await t.pedir('/api/cm', undefined, 'GET')).cuerpo;
+  assert.deepEqual(estado.catalogo.empleados, [{ id, nombre: 'Ana' }]);
+  assert.deepEqual([estado.omisiones.reto_bultos_empleado, estado.omisiones.reto_bultos_piezas, estado.omisiones.reto_bultos_por_tanda, estado.omisiones.reto_d_bultos], ['', '300', '3', '0']);
+
+  const bien = await poner({ reto_bultos_empleado: id, reto_bultos_desde: 20261201, reto_bultos_hasta: '20261231', reto_bultos_piezas: 300, reto_bultos_por_tanda: 3, reto_d_bultos: 40 });
+  assert.equal(bien.status, 200, JSON.stringify(bien.cuerpo));
+  assert.deepEqual([bien.cuerpo.config.reto_bultos_empleado, bien.cuerpo.config.reto_bultos_desde, bien.cuerpo.config.reto_bultos_hasta, bien.cuerpo.config.reto_d_bultos], [id, '20261201', '20261231', '40']);
+
+  for (const malo of [{ reto_bultos_empleado: 'no existe' }, { reto_bultos_empleado: crypto.randomUUID() }, { reto_bultos_empleado: 7 },
+    { reto_bultos_desde: 20261340 }, { reto_bultos_desde: 20260230 }, { reto_bultos_hasta: '2026-12-31' }, { reto_bultos_hasta: -1 },
+    { reto_bultos_piezas: -1 }, { reto_bultos_piezas: 100001 }, { reto_bultos_por_tanda: 1001 }, { reto_bultos_por_tanda: 1.5 },
+    { reto_d_bultos: 100001 }, { reto_d_bultos: '' }, { reto_bultos_hasta: 20261130 }]) {
+    assert.equal((await poner(malo)).status, 400, JSON.stringify(malo));   // el último: termina antes de empezar (desde = 20261201)
+  }
+  assert.equal((await t.pedir('/api/cm', undefined, 'GET')).cuerpo.config.reto_bultos_hasta, '20261231', 'un PUT rechazado no cambia nada');
+  assert.equal((await poner({ reto_bultos_desde: 0, reto_bultos_hasta: 0 })).status, 200, 'apagar el periodo siempre se puede');
+  assert.equal((await poner({ reto_bultos_empleado: sinCuenta })).status, 200, 'existir basta: sin cuenta el reto simplemente no paga');
+
+  // «Nadie» (texto vacío) apaga al borrar la clave.
+  const nadie = await poner({ reto_bultos_empleado: '' });
+  assert.equal(nadie.status, 200);
+  assert.equal(nadie.cuerpo.config.reto_bultos_empleado, null);
+});
