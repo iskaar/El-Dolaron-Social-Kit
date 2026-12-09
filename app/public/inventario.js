@@ -12,10 +12,12 @@ const identidad = await api('/api/yo');
 const modos = identidad.modos_inventario || [];
 if (!modos.length) location.replace('/sin-acceso');
 const dueno = identidad.usuario?.roles.includes('dueno');
+const entrenamiento = identidad.entrenamiento === true;   // #1075: solo captura; nada se imprime hasta que gerencia aprueba
+if (entrenamiento) (await import('./etiquetera.js')).forzarNoImprime();
 let modo, siguiente = null, consulta = '', generacion = 0, cambioModo = 0, apagar = null, piezaActual = null, filtroTimer, cargando = false;
 const modulos = new Map(), activos = new Map();
 // #969: la foto de una pieza sin código (Mercancía) es de gerencia; FEP (`finanzas`) no tiene manifiesto y captura solo con foto.
-const fotoSinCodigo = dueno || identidad.usuario?.roles.includes('finanzas') === true;
+const fotoSinCodigo = dueno || entrenamiento || identidad.usuario?.roles.includes('finanzas') === true;   // entrenamiento (#1075): la foto sin código nace por aprobar
 // Sin red, el celular encola la foto; la PC no encola nada y solo puede esperar (#967).
 const sinRedCaptura = () => pc() || !fotoSinCodigo ? 'Sin red · espera la señal' : 'Sin red · toma foto';
 let audioCtx = null;
@@ -120,7 +122,7 @@ async function buscar(mas = false, abrir = false) {
   finally { if (turno === generacion) { cargando = false; bloquear($('mas'), ''); $('resultados').setAttribute('aria-busy', 'false'); } }
 }
 const problemas = {};
-const contexto = { $, nodo, boton, mensaje, hoja, confirmar, api, pesos, identidad, dueno, fotoSinCodigo, pc, foco, ficha, resultado, problemas,
+const contexto = { $, nodo, boton, mensaje, hoja, confirmar, api, pesos, identidad, dueno, entrenamiento, fotoSinCodigo, pc, foco, ficha, resultado, problemas,
   pieza:() => piezaActual, cambiarModo, imprimir:async (...args) => (await cargar('imprimir')).imprimir(...args) };
 // Modo enfocado (#461): solo celular y Capturar; la navegación se oculta con el mismo [hidden] que ya usa el modo único.
 const enfocado = contexto.enfocado = crearEnfocado({ $, problemas, aplica:() => !pc() && modo === 'capturar',
@@ -243,8 +245,8 @@ $('menu').onclick = () => {
     const e = boton('Modo enfocado', () => { cerrarHoja(); enfocado.poner(!enfocado.activo()); });
     e.setAttribute('role','switch'); e.setAttribute('aria-checked', String(enfocado.activo())); c.append(e);
   }
-  const inicio = nodo('a','Inicio'); inicio.href = '/'; c.append(inicio);
-  if (!identidad.vendedor && (dueno || identidad.usuario?.roles.includes('capturista'))) { const a = nodo('a','Ajustes'); a.href = '/admin'; c.append(a); }
+  const inicio = nodo('a','Inicio'); inicio.href = '/'; if (!entrenamiento) c.append(inicio);   // entrenamiento: «/» y /admin la devuelven a Inventario
+  if (!entrenamiento && !identidad.vendedor && (dueno || identidad.usuario?.roles.includes('capturista'))) { const a = nodo('a','Ajustes'); a.href = '/admin'; c.append(a); }
   c.append(boton('Cerrar sesión', async () => (await import('./cerrar-sesion.js')).cerrarSesion({ confirmar })));
   hoja('Menú', c);
 };
