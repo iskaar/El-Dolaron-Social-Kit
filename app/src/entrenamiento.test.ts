@@ -426,3 +426,52 @@ test('cliente: la identidad fuerza «no imprime» y la pantalla de Capturar no o
   assert.match(cap, /opciones\?\.aPC&&!ctx\.entrenamiento/, 'ninguna corrección manda etiquetas a la PC');
   assert.match(cel, /const revisar=!ctx\.entrenamiento&&/, 'nunca la tarjeta «Guardar e imprimir» (confirmar)');
 });
+
+test('una cuenta en entrenamiento corrige y descarta lo suyo solo mientras está por aprobar; aprobada, 403 y nada cambia; el capturista normal no cambia', async (t0) => {
+  const t = montar(); t0.after(() => t.db.close());
+  const estado = (id: string) => t.db.prepare('select stock, talla, nombre, estado_fisico, precio, estado_analisis, por_aprobar from productos where id = ?').get(id);
+  const intentos = (id: string) => [
+    () => t.pedir(`/api/borradores/${id}/existencia`, { stock: 7, esperado: 3 }, 'PATCH'),
+    () => t.pedir(`/api/borradores/${id}/talla`, { talla: 'L' }, 'PATCH'),
+    () => t.pedir(`/api/borradores/${id}/revision`, { estado_fisico: 'danado' }, 'PATCH'),
+    () => t.pedir(`/api/borradores/${id}/revision`, {}, 'DELETE'),
+  ];
+  // Aprobada (por gerencia) dentro de las 24 h: 403 con texto claro y ninguna escritura.
+  const aprobada = t.pieza({ capturo: ENT, aprobar: 0 });
+  const antes = { ...estado(aprobada) as object };
+  como(t, ENT);
+  for (const intento of intentos(aprobada)) {
+    const r = await intento();
+    assert.equal(r.status, 403); assert.match(r.cuerpo.error, /Gerencia ya la aprobó/);
+  }
+  assert.deepEqual({ ...estado(aprobada) as object }, antes);
+  assert.equal((await t.pedir(`/api/borradores/${aprobada}/revision`)).status, 200, 'leer la tarjeta sigue permitido');
+  // Sin aprobar: sigue funcionando.
+  const abierta = t.pieza({ capturo: ENT, aprobar: 1 });
+  const [existencia, talla, grado, descarte] = intentos(abierta);
+  assert.equal((await existencia()).status, 200); assert.equal((estado(abierta) as any).stock, 7);
+  assert.equal((await talla()).status, 200); assert.equal((estado(abierta) as any).talla, 'L');
+  assert.equal((await grado()).status, 200); assert.equal((estado(abierta) as any).estado_fisico, 'danado');
+  assert.equal((await descarte()).status, 200); assert.equal((estado(abierta) as any).estado_analisis, 'descartado');
+  // El UUID que reserva un descarte antes de que llegue la foto (cola sin red) se puede repetir.
+  const reservado = uuid();
+  assert.equal((await t.pedir(`/api/borradores/${reservado}/revision`, {}, 'DELETE')).status, 200);
+  assert.equal((estado(reservado) as any).por_aprobar, 1);
+  assert.equal((await t.pedir(`/api/borradores/${reservado}/revision`, {}, 'DELETE')).status, 200, 'reintento igual, no 403');
+  // Regresión: el capturista normal edita su captura aprobada o no aprobada, sin cambio.
+  como(t, CAP);
+  const suya = t.pieza({ capturo: CAP });
+  assert.equal((await t.pedir(`/api/borradores/${suya}/existencia`, { stock: 7, esperado: 3 }, 'PATCH')).status, 200);
+  assert.equal((await t.pedir(`/api/borradores/${suya}/talla`, { talla: 'L' }, 'PATCH')).status, 200);
+  assert.equal((await t.pedir(`/api/borradores/${suya}/revision`, {}, 'DELETE')).status, 200);
+});
+
+test('cliente (gerencia): «Aprobar e imprimir» usa el camino normal de impresión y dice lo que pasó; el chip y la insignia avisan de lo por aprobar', () => {
+  const rev = readFileSync('public/inventario-revisar.js', 'utf8'), inv = readFileSync('public/inventario.js', 'utf8');
+  assert.match(rev, /boton\('Aprobar e imprimir'/);
+  assert.match(rev, /ctx\.imprimir\(\[a\.id\],new Map\(\[\[a\.id,Math\.max\(1,a\.stock\)\]\]\),\{reimprimir:false\}\)/, 'el mismo camino que Buscar/Imprimir, con su reclamo');
+  for (const texto of ['Aprobada · etiqueta enviada', 'Aprobada · la etiqueta sale en la PC', 'Aprobada · sin impresora conectada', 'Aprobada · falta etiqueta'])
+    assert.ok(rev.includes(texto), texto);
+  assert.match(rev, /toggle\('con-pendientes',aprobaciones\.conteo>0&&filtro\.estado!=='aprobar'\)/);
+  assert.match(inv, /api\('\/api\/aprobaciones'\)\.then\(\(a\) => document\.dispatchEvent\(new CustomEvent\('aprobaciones'/, 'la insignia de Revisar cuenta lo por aprobar sin entrar');
+});

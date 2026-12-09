@@ -373,7 +373,7 @@ async function imprimir(ids, pedidas = new Map(), automatico = false, opciones =
   imprimiendo = true;
   pintarControles();
   if (!automatico) detenerEnvio(false);
-  let terminadas = 0, omitidas = 0, rechazadas = 0, sinContar = 0, sinSoltar = false;
+  let terminadas = 0, omitidas = 0, rechazadas = 0, retenidas = 0, sinContar = 0, sinSoltar = false;
   const sinEnviar = new Map();   // id -> hora del reclamo propio, de lo reclamado y aun sin mandar
   const soltarCandado = retenerCandado();
   try {
@@ -423,7 +423,7 @@ async function imprimir(ids, pedidas = new Map(), automatico = false, opciones =
           return false;
         }
         const reclamo = reclamos.get(p.id);
-        if (reclamo.rechazada) { rechazadas += 1; continue; }   // vendida o cambiada: se salta, no aborta el lote
+        if (reclamo.rechazada) { rechazadas += 1; if (reclamo.retenida) retenidas += 1; continue; }   // vendida o cambiada: se salta, no aborta el lote
         if (!reclamo.reclamada) {
           if (reclamo.cambio) {
             resumen.textContent = automatico ? 'La pieza cambió antes de imprimir. Revisa la cola y retoma la sesión.' : 'La pieza cambió antes de imprimir. Revisa la lista e intenta otra vez.';
@@ -474,7 +474,9 @@ async function imprimir(ids, pedidas = new Map(), automatico = false, opciones =
       }
     }
     // Nada salió y no fue por falla de la impresora: se dice por qué, sin presentarlo como envío (#713).
-    resumen.textContent = terminadas + omitidas === 0 && rechazadas > 0
+    resumen.textContent = terminadas + omitidas === 0 && rechazadas > 0 && retenidas === rechazadas
+      ? `No se imprimió: ${retenidas === 1 ? 'la pieza está' : 'las piezas están'} por aprobar por gerencia en Revisar.`   // #1075: lo capturado en entrenamiento no sale hasta aprobarlo
+      : terminadas + omitidas === 0 && rechazadas > 0
       ? `No se imprimió: ${rechazadas === 1 ? 'la pieza ya no se puede imprimir' : 'las piezas ya no se pueden imprimir'} (vendidas o cambiaron).`
       : `${terminadas} piezas enviadas${omitidas ? `; ${omitidas} ya las había enviado otro dispositivo y no se repitieron` : ''}${rechazadas ? `; ${rechazadas} ${rechazadas === 1 ? 'pieza ya no se puede imprimir' : 'piezas ya no se pueden imprimir'} (vendidas o cambiaron)` : ''}${sinContar ? `; ${sinContar} sin etiquetas nuevas: ya salieron todas las piezas contadas` : ''}. Si alguna no salió, usa «Mostrar impresas» y «No salió desde aquí».`;
     // true solo si salió alguna etiqueta o ya la había sacado otro dispositivo; si todo se rechazó (vendidas o cambiaron), nada salió.
@@ -647,6 +649,7 @@ async function imprimirNuevas() {
         if (bloqueados.has(p.capturado_por)) continue;
         const quien = `${p.nombre?.trim() || 'pieza sin nombre'} (capturada ${hora(p.creado_en)})`;
         // Una pieza nueva solo sale de aquí después de «Guardar» en su tarjeta de revisión (#573); mientras, no detiene la cola.
+        if (p.por_aprobar || p.suma_por_aprobar) { esperando ||= `Por aprobar por gerencia en Revisar: ${quien}. La cola sigue.`; continue; }   // #1075
         if (p.por_revisar) { esperando ||= `Por revisar en la tarjeta (precio, cantidad y grado): ${quien}. La cola sigue.`; continue; }
         const lista = p.estado_analisis === 'listo' && p.nombre?.trim() && p.precio > 0;
         // Lo escaneado sale en cuanto se guarda: su cantidad se cierra en el escáner (otro código

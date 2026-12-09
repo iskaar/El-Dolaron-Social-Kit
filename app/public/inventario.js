@@ -174,13 +174,23 @@ $('modos').addEventListener('keydown', (e) => {
 });
 // Precios por revisar (#451): el dueño ve cuántas esperan en la pestaña Revisar, con número y no solo con color.
 const insigniaPrecios = nodo('span', '', 'insignia insignia-modo'); insigniaPrecios.hidden = true; insigniaPrecios.setAttribute('aria-hidden', 'true');
-const actualizarPrecios = () => { if (navigator.onLine) refrescarPrecios().catch(() => {}); };
+// La insignia de Revisar suma los precios por revisar (#451) y lo capturado en entrenamiento por aprobar (#1075, GET /api/aprobaciones; Revisar la refresca al cargar).
+let nPrecios = 0, nAprobar = 0;
+const actualizarPrecios = () => {
+  if (!navigator.onLine) return;
+  refrescarPrecios().catch(() => {});
+  api('/api/aprobaciones').then((a) => document.dispatchEvent(new CustomEvent('aprobaciones', { detail:a.conteo }))).catch(() => {});
+};
 if (dueno) {
   $('tab-revisar').append(insigniaPrecios);
   document.addEventListener('precios', (e) => {
-    const n = e.detail; insigniaPrecios.hidden = !n; insigniaPrecios.textContent = n > 99 ? '99+' : String(n);
-    if (n) $('tab-revisar').setAttribute('aria-label', `Revisar, ${n} ${n === 1 ? 'precio' : 'precios'} por revisar`); else $('tab-revisar').removeAttribute('aria-label');
+    nPrecios = e.detail; pintarInsignia();
   });
+  document.addEventListener('aprobaciones', (e) => { nAprobar = e.detail; pintarInsignia(); });
+  function pintarInsignia() {
+    const n = nPrecios + nAprobar; insigniaPrecios.hidden = !n; insigniaPrecios.textContent = n > 99 ? '99+' : String(n);
+    if (n) $('tab-revisar').setAttribute('aria-label', `Revisar, ${n} por atender (${nPrecios} ${nPrecios === 1 ? 'precio' : 'precios'}, ${nAprobar} por aprobar)`); else $('tab-revisar').removeAttribute('aria-label');
+  }
   addEventListener('online', actualizarPrecios);
 }
 // Escanear (lector o cámara; no teclear) la etiqueta ED- de la pieza abierta confirma su existencia en piso (#724).

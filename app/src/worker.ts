@@ -450,7 +450,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
 /** Las columnas de la lista de piezas: la misma forma en `listarBorradores` y en `listarEtiquetasPendientes`. */
 const COLUMNAS_LISTA = `id, codigo, nombre, categoria, marca, talla, precio_lista, precio, estado_fisico,
                            estado_analisis, destino, stock, semana_ingreso, capturado_por, creado_en, upc, foto_key, propietario,
-                           etiqueta_en, etiqueta_precio, etiqueta_precio_lista, etiqueta_nombre, etiqueta_talla, etiqueta_origen, por_revisar`;
+                           etiqueta_en, etiqueta_precio, etiqueta_precio_lista, etiqueta_nombre, etiqueta_talla, etiqueta_origen, por_revisar, por_aprobar, suma_por_aprobar`;
 
 const LIMITE_PENDIENTES = 200;
 
@@ -1188,11 +1188,24 @@ const VENTANA_CAPTURA_MS = 24 * 60 * 60 * 1000;
  * revision), y pasado ese rato la pieza ya pudo venderse y un numero absoluto
  * pisaria la venta.
  */
+/**
+ * #1075: una cuenta en entrenamiento corrige, cancela o descarta lo suyo solo mientras gerencia no lo aprueba. Devuelve el 403 si ya la aprobó; si no, el
+ * fragmento SQL (`and por_aprobar = 1`) que cada escritura suma a su propio alcance, así la precondición no depende de esta lectura.
+ * Una fila `descartado` que solo reserva el UUID nace con por_aprobar = 1 para quien está en entrenamiento y sigue dentro del alcance.
+ */
+async function alcanceEntrenamiento(env: Env, correo: string, id: string): Promise<{ sql: string; rechazo: Response | null }> {
+  if (!esEntrenamiento(await leerUsuario(env, correo))) return { sql: '', rechazo: null };
+  const aprobada = await env.DB.prepare("select 1 as x from productos where id = ? and capturado_por = ? and por_aprobar = 0 and estado_analisis <> 'descartado'").bind(id, correo).first();
+  return { sql: ' and por_aprobar = 1', rechazo: aprobada ? json({ error: 'Gerencia ya la aprobó: pídele el cambio.' }, 403) : null };
+}
+
 async function corregirCaptura(id: string, campo: string, request: Request, env: Env, correo: string, sinFoto = false, ctx?: ExecutionContext): Promise<Response> {
   if (!UUID.test(id)) {
     return json({ error: 'Identificador invalido.' }, 400);
   }
   const cuerpo = (await request.json()) as { stock?: unknown; talla?: unknown; esperado?: unknown };
+  const ent = await alcanceEntrenamiento(env, correo, id);
+  if (ent.rechazo) return ent.rechazo;
   let valor: number | string;
   if (campo === 'existencia') {
     valor = Number(cuerpo.stock);
@@ -1222,7 +1235,7 @@ async function corregirCaptura(id: string, campo: string, request: Request, env:
   // En 0 se cancela y sale de la cola (#377). Una foto se elimina desde su miniatura.
   if (valor === 0) {
     const ahora = new Date().toISOString();
-    const cancelable = `id = ? and capturado_por = ? and upc is not null and creado_en > ? and estado_analisis ${sinFoto ? "<> 'descartado'" : "not in ('listo', 'descartado')"}
+    const cancelable = `id = ? and capturado_por = ? and upc is not null and creado_en > ?${ent.sql} and estado_analisis ${sinFoto ? "<> 'descartado'" : "not in ('listo', 'descartado')"}
         ${sinFoto ? `and ${alcanceSinFoto}` : ''}
         and not ${CAPTURA_SUMADA}
         and not ${fueraDeSoledad('productos.id')}
@@ -1241,7 +1254,7 @@ async function corregirCaptura(id: string, campo: string, request: Request, env:
   }
   if (campo === 'existencia' && !sinFoto) {
     const fila = await env.DB.prepare(`select estado_analisis, stock, propietario from productos
-      where id = ? and capturado_por = ? and creado_en > ? and upc is null and estado_analisis <> 'descartado'`)
+      where id = ? and capturado_por = ? and creado_en > ?${ent.sql} and upc is null and estado_analisis <> 'descartado'`)
       .bind(id, correo, desde).first<{ estado_analisis: string; stock: number; propietario: string }>();
     if (fila?.estado_analisis === 'listo') {
       const vencida = (stock: number) => json({ error: `La existencia cambió desde que la abriste (venta, apartado o ajuste): ahora hay ${stock}. Revísala y vuelve a intentar.`, stock }, 409);
@@ -1250,7 +1263,7 @@ async function corregirCaptura(id: string, campo: string, request: Request, env:
       if (valor === esperado) return json({ id, stock: valor });
       const ajuste = await escribirExistencia(env, ctx!, {
         id, propietario: fila.propietario, folio: crypto.randomUUID(), delta: valor as number - esperado, motivo: 'correccion', correo, esperado,
-        donde: `and capturado_por = ? and creado_en > ? and not ${CAPTURA_SUMADA}`, args: [correo, desde],
+        donde: `and capturado_por = ? and creado_en > ?${ent.sql} and not ${CAPTURA_SUMADA}`, args: [correo, desde],
       });
       if (ajuste) return json({ id, stock: valor });
       const actual = await env.DB.prepare('select stock from productos where id = ?').bind(id).first<{ stock: number }>();
@@ -1263,7 +1276,7 @@ async function corregirCaptura(id: string, campo: string, request: Request, env:
          and estado_fisico = productos.estado_fisico and coalesce(talla, '') = ? and id <> productos.id)` : '';
   // La existencia directa nunca toca una `listo`: si el análisis la terminó después de la lectura de arriba, 0 filas (#468).
   const resultado = await env.DB.prepare(
-    `update productos set ${columna} = ?, actualizado_en = ?, modificado_por = ? where id = ? and capturado_por = ? and creado_en > ?
+    `update productos set ${columna} = ?, actualizado_en = ?, modificado_por = ? where id = ? and capturado_por = ? and creado_en > ?${ent.sql}
        and (${sinFoto ? alcanceSinFoto : campo === 'existencia' ? "estado_analisis <> 'listo'" : "upc is null or estado_analisis <> 'listo' or por_revisar = 1"}) and estado_analisis <> 'descartado'
        ${campo === 'existencia' ? `and not ${CAPTURA_SUMADA}` : ''} ${sinOtraTalla}`,
   )
@@ -1288,14 +1301,16 @@ async function corregirCaptura(id: string, campo: string, request: Request, env:
 async function revisarCaptura(id: string, request: Request, env: Env, correo: string): Promise<Response> {
   if (!capturaRopaDisponible(env)) return json({ error: 'Ruta no encontrada.' }, 404);
   if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
+  const ent = await alcanceEntrenamiento(env, correo, id);
+  if (ent.rechazo && request.method !== 'GET') return ent.rechazo;   // leer la tarjeta de lo ya aprobado no cambia nada
   const ahora = new Date().toISOString();
   const desde = new Date(Date.now() - VENTANA_CAPTURA_MS).toISOString();
-  const alcance = 'id = ? and capturado_por = ? and creado_en > ? and sin_inventario = 0';
+  const alcance = `id = ? and capturado_por = ? and creado_en > ? and sin_inventario = 0${request.method === 'GET' ? '' : ent.sql}`;
   // Conserva el UUID incluso si aún no llegó el POST: una subida retrasada no revive la captura.
   if (request.method === 'DELETE') {
-    await env.DB.prepare(`insert into productos (id, stock, estado_analisis, semana_ingreso, capturado_por, creado_en, actualizado_en)
-      values (?, 0, 'descartado', ?, ?, ?, ?) on conflict(id) do nothing`)
-      .bind(id, semanaIngreso(new Date()), correo, ahora, ahora).run();
+    await env.DB.prepare(`insert into productos (id, stock, estado_analisis, semana_ingreso, capturado_por, creado_en, actualizado_en, por_aprobar)
+      values (?, 0, 'descartado', ?, ?, ?, ?, ?) on conflict(id) do nothing`)
+      .bind(id, semanaIngreso(new Date()), correo, ahora, ahora, ent.sql ? 1 : 0).run();
   }
   const fila = await env.DB.prepare(`select id, precio, precio_lista, estado_fisico, estado_analisis, stock, talla, codigo, nombre, marca, categoria, upc, propietario, por_revisar from productos where ${alcance}`)
     .bind(id, correo, desde).first<{ id: string; nombre: string; marca: string; categoria: string; estado_analisis: string; precio: number; precio_lista: number; estado_fisico: string; stock: number; talla: string | null; codigo: string | null; upc:string | null; propietario:string; por_revisar: number }>();
@@ -1467,7 +1482,7 @@ async function prepararEtiquetas(request: Request, env: Env, propietario: string
   }
 
   const { results } = await env.DB.prepare(
-    `select id, codigo, nombre, categoria, marca, talla, precio, precio_lista, semana_ingreso, destino, stock, estado_fisico,
+    `select id, codigo, nombre, categoria, marca, talla, precio, precio_lista, semana_ingreso, destino, stock, estado_fisico, por_aprobar, suma_por_aprobar,
        ${VERSION_ETIQUETA} as etiqueta_version
      from productos where id in (select value from json_each(?)) and propietario = ? and estado_analisis <> 'descartado' order by rowid`,
   )
