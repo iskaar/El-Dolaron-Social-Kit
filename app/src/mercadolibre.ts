@@ -15,7 +15,7 @@
  */
 
 import { correoADuenos } from './avisos.ts';
-import { sugerirAtributos, base64 } from './analisis.ts';
+import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
 import { tallaUs } from '../public/tallas.js';
 import { hoyTienda } from './reportes.ts';
 import { dimensionesImagen, mejorarFotoOficial } from './imagenes-upc.ts';
@@ -327,7 +327,7 @@ async function perfilML(env: Env): Promise<{ id: string; nickname: string; usaFa
 /* ---------- piezas ---------- */
 
 interface Pieza {
-  id: string; codigo: string | null; nombre: string; categoria: string; marca: string; precio: number;
+  id: string; codigo: string | null; nombre: string; categoria: string; marca: string; precio: number; precio_lista: number;
   estado_fisico: string; stock: number; destino: string; sin_inventario: number; estado_analisis: string; foto_key: string;
   talla: string | null; upc: string | null; existencia_confirmada_en: string | null;
 }
@@ -354,7 +354,7 @@ const faltaPiso = (stock: number, confirmada: string | null | undefined, verbo: 
 async function piezaPublicable(env: Env, id: string): Promise<{ ok: true; pieza: Pieza } | { ok: false; status: number; error: string }> {
   if (!ID_PIEZA.test(id)) return { ok: false, status: 404, error: 'La pieza no existe.' };
   const p = await env.DB.prepare(
-    `select id, codigo, nombre, categoria, marca, precio, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en
+    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en
      from productos where id = ?`,
   ).bind(id).first<Pieza>();
   if (!p) return { ok: false, status: 404, error: 'La pieza no existe.' };
@@ -382,6 +382,89 @@ export function precioML(precio: number, pct: number): number {
 /** Referencia de ML menos `descuentoPct` %, al peso, nunca menos de $35 (#871). */
 export function precioDesdeReferencia(referencia: number, descuentoPct: number): number {
   return alPeso((referencia * (100 - descuentoPct)) / 100);
+}
+
+/** Evita bandas muertas de envío 2026 ($299–$318 → $320, $499–$508 → $510; #1067). */
+export function esquivarBandaMuerta(centavos: number): number {
+  if (centavos >= 29_900 && centavos <= 31_800) return 32_000;
+  if (centavos >= 49_900 && centavos <= 50_800) return 51_000;
+  return centavos;
+}
+
+/** Peso estimado conservador (kg) por categoría para calcular envío Mercado Envíos (#1067). */
+export function pesoPorCategoria(categoria: string): number {
+  if (categoria === 'accesorios' || categoria === 'belleza' || categoria === 'papeleria') return 0.4;
+  if (categoria === 'mascotas' || categoria === 'despensa' || categoria === 'jardin') return 1.0;
+  if (categoria === 'electronica' || categoria === 'hogar' || categoria === 'deportes') return 0.8;
+  return 0.6;
+}
+
+const TABLA_ENVIO_40545: Array<[maxKg: number, tramos: [number, number, number, number, number]]> = [
+  [0.3, [3000, 3840, 4200, 6290, 7860]],
+  [0.5, [3420, 4080, 4560, 6720, 8400]],
+  [1.0, [3960, 4560, 4680, 7150, 8940]],
+  [2.0, [4200, 4800, 4920, 8110, 10140]],
+  [3.0, [4440, 5520, 5760, 9120, 11400]],
+  [4.0, [4680, 6000, 6480, 9890, 12360]],
+  [Number.POSITIVE_INFINITY, [4800, 6360, 7080, 10560, 13200]],
+];
+
+/** Costo estimado de los Envíos en MLM 2026 (tabla oficial ML-ayuda-40545, producto nuevo sin reputación verde; #1067). */
+export function costoEnvioML(precioCentavos: number, pesoKg = 0.6): number {
+  const col = precioCentavos < 9_900 ? 0 : precioCentavos < 19_900 ? 1 : precioCentavos < 29_900 ? 2 : precioCentavos < 49_900 ? 3 : 4;
+  const fila = TABLA_ENVIO_40545.find(([maxKg]) => pesoKg <= maxKg) ?? TABLA_ENVIO_40545[TABLA_ENVIO_40545.length - 1];
+  return fila[1][col];
+}
+
+export interface EstimacionNetoML {
+  bruto: number;
+  comision: number;
+  envio: number;
+  retenciones: number;
+  neto: number;
+}
+
+/** Estima neto real en Mercado Libre México tras comisión, costo de los envíos y retenciones (2.5 % ISR + 8 % IVA sobre base / 1.16; #1067). */
+export function estimarNetoML(
+  precioCentavos: number,
+  opts: { categoria?: string; tipoPublicacion?: string; pesoKg?: number } = {},
+): EstimacionNetoML {
+  const pctComision = opts.tipoPublicacion === 'gold_pro' ? 0.195 : opts.tipoPublicacion === 'free' ? 0 : 0.15;
+  const comision = Math.round(precioCentavos * pctComision);
+  const envio = opts.tipoPublicacion === 'free' ? 0 : costoEnvioML(precioCentavos, opts.pesoKg ?? pesoPorCategoria(opts.categoria ?? ''));
+  const retenciones = Math.round((precioCentavos * 0.105) / 1.16);
+  return {
+    bruto: precioCentavos,
+    comision,
+    envio,
+    retenciones,
+    neto: precioCentavos - comision - envio - retenciones,
+  };
+}
+
+/**
+ * Precio ML para publicación tradicional (#1067): usa precio real de mercado (`precio_lista - descuento`)
+ * o respaldo (`precio + ml_pct`), evita bandas muertas y asegura que el neto no baje del 60 % de tienda.
+ */
+export function precioTradicionalReal(
+  params: { precioTienda: number; precioLista: number; categoria: string },
+  cfg: { ml_pct: number; ml_tipo_publicacion: string; ml_descuento_referencia: number },
+): { precio: number; neto: number; origen: 'mercado' | 'respaldo' } {
+  const origen: 'mercado' | 'respaldo' = params.precioLista > 0 ? 'mercado' : 'respaldo';
+  let precio = esquivarBandaMuerta(
+    params.precioLista > 0
+      ? precioDesdeReferencia(params.precioLista, cfg.ml_descuento_referencia)
+      : precioML(params.precioTienda, cfg.ml_pct),
+  );
+  let neto = estimarNetoML(precio, { categoria: params.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto;
+  const pisoNeto = params.precioTienda > 0 ? Math.round(params.precioTienda * 0.6) : 0;
+  let pasos = 0;
+  while (pasos < 40 && pisoNeto > 0 && neto < pisoNeto && precio < Math.max(params.precioTienda * 4, 1_000_000)) {
+    precio = esquivarBandaMuerta(precio + 1_000);
+    neto = estimarNetoML(precio, { categoria: params.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto;
+    pasos++;
+  }
+  return { precio, neto, origen };
 }
 
 /**
@@ -1055,6 +1138,21 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
       avisos.push('El precio queda por debajo del mínimo de Mercado Libre ($35); se subió a $35.');
     }
     if (p.precio > 0 && precio < p.precio) avisos.push(`El precio propuesto (${pesosTexto(precio)}) queda por debajo del de tienda (${pesosTexto(p.precio)}).`);
+    const netoEstimado = estimarNetoML(precio, { categoria: p.categoria, tipoPublicacion: ml_tipo_publicacion });
+    const alertasPrecio: string[] = [];
+    const precioSinBanda = esquivarBandaMuerta(precio);
+    if (precioSinBanda !== precio) {
+      alertasPrecio.push(`El precio ${pesosTexto(precio)} cae en banda muerta de envío ($299–$318 o $499–$508); conviene subir a ${pesosTexto(precioSinBanda)}.`);
+    }
+    if (p.precio > 0 && netoEstimado.neto < Math.round(p.precio * 0.6)) {
+      alertasPrecio.push(`Con este precio el neto estimado sería ${pesosTexto(netoEstimado.neto)}, menor al 60 % de tienda (${pesosTexto(Math.round(p.precio * 0.6))}).`);
+    }
+    const precioMercadoLista = p.precio_lista > 0
+      ? precioTradicionalReal(
+          { precioTienda: p.precio, precioLista: p.precio_lista, categoria: p.categoria },
+          { ml_pct, ml_tipo_publicacion, ml_descuento_referencia },
+        ).precio
+      : null;
     if (!p.marca.trim()) avisos.push('La pieza no tiene marca: casi todas las categorías de ropa la piden.');
     else if (MARCAS_RESTRINGIDAS.includes(p.marca.trim().toLowerCase())) {
       avisos.push(`${p.marca} es una marca restringida en México: solo la venden tiendas oficiales o vendedores acreditados; Mercado Libre puede rechazar o dar de baja la publicación.`);
@@ -1087,6 +1185,9 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
         origen_referencia: referencia?.origen ?? null,
         descuento_referencia: ml_descuento_referencia,
         tipo_publicacion: ml_tipo_publicacion,
+        neto_estimado: netoEstimado,
+        precio_mercado_lista: precioMercadoLista,
+        alertas_precio: alertasPrecio,
         atributos,
         guia_tallas: guia,
         avisos,
@@ -1937,7 +2038,8 @@ async function duplicadosVivos(env: Env): Promise<Set<string>> {
 
 async function candidatasLote(env: Env, precioMinimo: number): Promise<FilaLote[]> {
   const { results } = await env.DB.prepare(
-    `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, p.estado_fisico, p.stock, p.destino,
+    `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, coalesce(p.precio_lista, 0) as precio_lista,
+            p.estado_fisico, p.stock, p.destino,
             p.sin_inventario, p.estado_analisis, p.foto_key, p.talla, p.upc, p.existencia_confirmada_en,
             p.portada_estado
      from productos p left join ml_publicaciones m on m.producto_id = p.id
@@ -1960,7 +2062,7 @@ async function vistaLote(env: Env, request: Request): Promise<Response> {
   const opt = leerOpcionesLote(cuerpo, 15, LOTE_VISTA_MAX);
   if ('error' in opt) return json({ error: opt.error }, 400);
 
-  const [filas, existentes] = await Promise.all([candidatasLote(env, opt.precioMinimo), duplicadosVivos(env)]);
+  const [filas, existentes, cfg] = await Promise.all([candidatasLote(env, opt.precioMinimo), duplicadosVivos(env), config(env)]);
   const vistos = new Set(existentes);
   const seleccionadas: Array<Record<string, unknown>> = [];
   const excluidasMuestra: Array<{ codigo: string | null; nombre: string; motivo: string }> = [];
@@ -1993,9 +2095,12 @@ async function vistaLote(env: Env, request: Request): Promise<Response> {
     else if (tieneUpc) soloCatalogoUpc++;
     if (seleccionadas.length < opt.limite) {
       const extras = await fotosExtra(env, p.id);
+      const trad = precioTradicionalReal({ precioTienda: p.precio, precioLista: p.precio_lista, categoria: p.categoria }, cfg);
       seleccionadas.push({
         id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria,
-        precio: p.precio, stock: p.stock, upc: p.upc, portada_estado: p.portada_estado,
+        precio: p.precio, precio_lista: p.precio_lista, precio_ml_estimado: trad.precio, neto_estimado: trad.neto,
+        origen_precio: trad.origen,
+        stock: p.stock, upc: p.upc, portada_estado: p.portada_estado,
         fotos_extra: extras.length,
         via_esperada: lista || extras.length ? 'portada_lista' : oficial ? 'foto_oficial' : tieneUpc && opt.soloConPortada ? 'solo_catalogo_upc' : 'foto_propia',
       });
@@ -2027,7 +2132,7 @@ async function publicarUnaDelLote(
   perfil: { id: string; nickname: string; usaFamilyName: boolean },
   cfg: { ml_pct: number; ml_tipo_publicacion: string; ml_descuento_referencia: number },
   soloConPortada: boolean,
-): Promise<{ tipo: 'publicada'; ml_item_id: string; permalink: string; precio_ml: number; via: 'catalogo' | 'tradicional' }
+): Promise<{ tipo: 'publicada'; ml_item_id: string; permalink: string; precio_ml: number; neto_estimado: number; via: 'catalogo' | 'tradicional' }
   | { tipo: 'saltada'; motivo: string }
   | { tipo: 'error'; error: string; detener?: 'rate_limit' | 'sesion' }> {
   const hallada = await piezaPublicable(env, p.id);
@@ -2061,6 +2166,17 @@ async function publicarUnaDelLote(
     precio = ref ? precioDesdeReferencia(ref.centavos, cfg.ml_descuento_referencia) : precioML(p.precio, cfg.ml_pct);
   } else {
     // 2) Publicación tradicional: exigir portada limpia (si soloConPortada), medidas ≥ 500 px, atributos completos sin inventar.
+    let precioLista = p.precio_lista;
+    if (precioLista <= 0 && tieneLlaveGemini(env)) {
+      try {
+        const hallado = await precioPorNombre({ nombre: p.nombre, marca: p.marca, categoria: p.categoria }, env);
+        const tc = await env.DB.prepare("select valor from config where clave = 'tipo_cambio'").first<{ valor: string }>();
+        const pesos = pesosDeLista(hallado, { tipo_cambio: tc?.valor ?? '1900' });
+        if (pesos > 0 && hallado.confianza >= 0.5) precioLista = pesos * 100;
+      } catch { /* sin freno si la búsqueda falla: cae al respaldo tienda + % */ }
+    }
+    precio = precioTradicionalReal({ precioTienda: p.precio, precioLista, categoria: p.categoria }, cfg).precio;
+
     let extras = await fotosExtra(env, p.id);
     if (extras.length === 0 && p.portada_estado === 'oficial') {
       const obj = await env.FOTOS.get(p.foto_key);
@@ -2190,7 +2306,8 @@ async function publicarUnaDelLote(
       throw error;
     }
     await conciliarSeguro(env, { productoIds: [p.id] });
-    return { tipo: 'publicada', ml_item_id: itemId, permalink: String(creado?.permalink ?? ''), precio_ml: precio, via: catalogoId ? 'catalogo' : 'tradicional' };
+    const neto = estimarNetoML(precio, { categoria: p.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto;
+    return { tipo: 'publicada', ml_item_id: itemId, permalink: String(creado?.permalink ?? ''), precio_ml: precio, neto_estimado: neto, via: catalogoId ? 'catalogo' : 'tradicional' };
   } catch (error) {
     const texto = error instanceof ErrorML ? error.detalle : String(error);
     if (!itemId) {
@@ -2223,7 +2340,7 @@ async function publicarLote(env: Env, request: Request): Promise<Response> {
     objetivo = [];
     for (const id of idsPedidos) {
       const f = mapa.get(id) ?? await env.DB.prepare(
-        `select id, codigo, nombre, categoria, marca, precio, estado_fisico, stock, destino, sin_inventario,
+        `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario,
                 estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado
          from productos where id = ?`,
       ).bind(id).first<FilaLote>();
@@ -2245,7 +2362,7 @@ async function publicarLote(env: Env, request: Request): Promise<Response> {
     }
   }
 
-  const publicadas: Array<{ id: string; codigo: string | null; nombre: string; ml_item_id: string; permalink: string; precio_ml: number; via: string }> = [];
+  const publicadas: Array<{ id: string; codigo: string | null; nombre: string; ml_item_id: string; permalink: string; precio_ml: number; neto_estimado: number; via: string }> = [];
   const saltadas: Array<{ id: string; codigo: string | null; nombre: string; motivo: string }> = [];
   const errores: Array<{ id: string; codigo: string | null; nombre: string; error: string }> = [];
   let detenidoPor: 'rate_limit' | 'sesion' | null = null;
@@ -2264,7 +2381,7 @@ async function publicarLote(env: Env, request: Request): Promise<Response> {
     const r = await publicarUnaDelLote(env, p, perfil, cfg, opt.soloConPortada);
     if (r.tipo === 'publicada') {
       publicadasClave.add(clave);
-      publicadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, ml_item_id: r.ml_item_id, permalink: r.permalink, precio_ml: r.precio_ml, via: r.via });
+      publicadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, ml_item_id: r.ml_item_id, permalink: r.permalink, precio_ml: r.precio_ml, neto_estimado: r.neto_estimado, via: r.via });
     } else if (r.tipo === 'saltada') {
       saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: r.motivo });
     } else {

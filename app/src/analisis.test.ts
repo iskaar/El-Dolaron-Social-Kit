@@ -3,8 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda } from './prueba-d1.ts';
-import { analizarBorrador, consultarGemini, LIMITES_MS } from './analisis.ts';
-import { identificarPieza } from './worker.ts';
+import { analizarBorrador, consultarGemini, ejemplosDeIsaac, LIMITES_MS } from './analisis.ts';
+import worker, { buscarPrecioPieza, identificarPieza } from './worker.ts';
 
 test('un modelo que nunca responde deja la fila en error (Claude y Gemini)', async (t) => {
   const { db, env } = tienda();
@@ -329,4 +329,201 @@ test('consultarGemini: sin el aviso de AI Studio la URL es la misma en toda comb
   Object.assign(llaves, { GEMINI_API_KEY: undefined });
   await assert.rejects(consultarGemini(env, {}, 1000, 'modelo-x', true), /GEMINI_API_KEY/);
   assert.equal(urls.length, 1);
+});
+
+test('#1067 solo_foto con Claude encola búsqueda de precio vigente y usar USD de respaldo', async (t) => {
+  const { db, env } = tienda();
+  const fetchOriginal = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetchOriginal; db.close(); });
+  const enviados: any[] = [];
+  Object.assign(env, {
+    ANTHROPIC_API_KEY: 'prueba',
+    GEMINI_API_KEY: 'prueba',
+    MODELO_ANALISIS: 'claude',
+    BUSQUEDA_WEB: 'si',
+    BUSQUEDAS: { send: async (msg: unknown) => { enviados.push(msg); } },
+  });
+
+  const id = '00000000-0000-4000-8000-000000000101';
+  db.prepare(`insert or replace into config (clave, valor) values ('tipo_cambio', '1900')`).run();
+  db.prepare(
+    `insert into productos (id, nombre, estado_fisico, estado_analisis, destino, foto_key, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+     values (?, '', 'nuevo', 'pendiente', 'etiqueta', ?, 1, 'S40', '', '', 'dolaron')`,
+  ).run(id, `fotos/${id}.jpg`);
+  await (env.FOTOS as any).put(`fotos/${id}.jpg`, new Uint8Array([1, 2, 3]));
+
+  globalThis.fetch = (async (url: unknown) => {
+    const u = String(url);
+    if (u.includes('api.anthropic.com')) {
+      return Response.json({
+        stop_reason: 'end_turn',
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            nombre: 'Cafetera Hamilton Beach 12 tazas',
+            marca: 'Hamilton Beach',
+            categoria: 'hogar',
+            precio_lista_mxn: 9999, // estimación de memoria: debe ignorarse al usar cola web
+            precio_venta_mxn: 5000,
+            confianza: 0.9,
+          }),
+        }],
+      });
+    }
+    // Segundo paso (cola): Gemini búsqueda web devuelve precio vigente en EE.UU. (35 USD × $19 = $665)
+    return Response.json({
+      candidates: [{
+        content: {
+          parts: [{
+            text: JSON.stringify({
+              nombre: 'Cafetera Hamilton Beach 12 tazas',
+              marca: 'Hamilton Beach',
+              categoria: 'hogar',
+              precio_lista_mxn: 0,
+              precio_usd: 35,
+              precio_venta_mxn: 0,
+              confianza: 0.9,
+            }),
+          }],
+        },
+      }],
+    });
+  }) as typeof fetch;
+
+  await analizarBorrador(id, env);
+  assert.equal(enviados.length, 1);
+  assert.deepEqual(enviados[0], {
+    id,
+    tipo: 'precio',
+    nombre: 'Cafetera Hamilton Beach 12 tazas',
+    marca: 'Hamilton Beach',
+    categoria: 'hogar',
+    pedidoPor: 'ia',
+  });
+  const intermedia = db.prepare('select estado_analisis, precio_lista, precio from productos where id = ?').get(id) as any;
+  assert.deepEqual([intermedia.estado_analisis, intermedia.precio_lista, intermedia.precio], ['pendiente', 0, 0]);
+
+  await buscarPrecioPieza(enviados[0], env, true);
+  const final = db.prepare('select estado_analisis, precio_lista, precio from productos where id = ?').get(id) as any;
+  const cambio = db.prepare(`select por from productos_cambios where producto_id = ? and campo = 'precio_lista' order by en desc limit 1`).get(id) as any;
+  assert.equal(final.estado_analisis, 'listo');
+  assert.equal(final.precio_lista, 66500);
+  assert.ok(final.precio > 0);
+  assert.equal(cambio.por, 'cola');
+
+  // queue() del worker también despacha tipo: 'precio'
+  let acked = false;
+  db.prepare(`update productos set estado_analisis = 'pendiente', precio = 0, precio_lista = 0 where id = ?`).run(id);
+  await worker.queue!({ messages: [{ body: enviados[0], attempts: 1, ack: () => { acked = true; }, retry: () => {} }] } as never, env, {} as never);
+  assert.equal(acked, true);
+  assert.equal((db.prepare('select estado_analisis from productos where id = ?').get(id) as any).estado_analisis, 'listo');
+});
+
+test('#1067 solo_foto sin cola descarta estimación de Claude si Gemini no encuentra precio confiable', async (t) => {
+  const { db, env } = tienda();
+  const fetchOriginal = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetchOriginal; db.close(); });
+  Object.assign(env, { ANTHROPIC_API_KEY: 'prueba', GEMINI_API_KEY: 'prueba', MODELO_ANALISIS: 'claude', BUSQUEDA_WEB: 'si' });
+
+  const id = '00000000-0000-4000-8000-000000000102';
+  db.prepare(
+    `insert into productos (id, nombre, estado_fisico, estado_analisis, destino, foto_key, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+     values (?, '', 'nuevo', 'pendiente', 'etiqueta', ?, 1, 'S40', '', '', 'dolaron')`,
+  ).run(id, `fotos/${id}.jpg`);
+  await (env.FOTOS as any).put(`fotos/${id}.jpg`, new Uint8Array([1, 2, 3]));
+
+  globalThis.fetch = (async (url: unknown) => {
+    if (String(url).includes('api.anthropic.com')) {
+      return Response.json({
+        stop_reason: 'end_turn',
+        content: [{ type: 'text', text: JSON.stringify({ nombre: 'Adorno cerámica', marca: '', categoria: 'hogar', precio_lista_mxn: 800, precio_venta_mxn: 0, confianza: 0.85 }) }],
+      });
+    }
+    return Response.json({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({ nombre: 'Adorno cerámica', marca: '', categoria: 'hogar', precio_lista_mxn: 0, precio_usd: 0, precio_venta_mxn: 0, confianza: 0.2 }) }] } }],
+    });
+  }) as typeof fetch;
+
+  await analizarBorrador(id, env);
+  const fila = db.prepare('select estado_analisis, precio_lista, precio from productos where id = ?').get(id) as any;
+  assert.deepEqual([fila.estado_analisis, fila.precio_lista, fila.precio], ['error', 0, 0]);
+});
+
+test('#1067 UPC con nombre seguro sin precio lanza 2do intento por marca+nombre y prioriza ejemplos por marca/categoría', async (t) => {
+  const { db, env } = tienda();
+  const fetchOriginal = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetchOriginal; db.close(); });
+  Object.assign(env, { GEMINI_API_KEY: 'prueba' });
+
+  // Sembrar 5 ejemplos corregidos: 2 de Hamilton Beach / hogar y 3 de otras categorías
+  for (let i = 1; i <= 5; i++) {
+    const marca = i <= 2 ? 'Hamilton Beach' : 'OtraMarca';
+    const cat = i <= 2 ? 'hogar' : 'juguetes';
+    db.prepare(
+      `insert into productos (id, nombre, marca, categoria, estado_fisico, estado_analisis, destino, precio_lista, precio, precio_sugerido, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+       values (?, ?, ?, ?, 'nuevo', 'listo', 'etiqueta', 80000, 36000, 40000, 1, 'S40', '', ?, 'dolaron')`,
+    ).run(`00000000-0000-4000-8000-00000000020${i}`, `Artículo ${i}`, marca, cat, `2026-12-0${i}T00:00:00Z`);
+  }
+  const filtrados = await ejemplosDeIsaac(env, 'hogar', 'Hamilton Beach');
+  assert.equal(filtrados[0].categoria, 'hogar');
+
+  const id = '00000000-0000-4000-8000-000000000299';
+  db.prepare(
+    `insert into productos (id, nombre, upc, estado_fisico, estado_analisis, destino, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+     values (?, '', '040094912345', 'nuevo', 'pendiente', 'etiqueta', 1, 'S40', '', '', 'dolaron')`,
+  ).run(id);
+
+  const prompts: string[] = [];
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    const sys = String(body?.systemInstruction?.parts?.[0]?.text ?? '');
+    const usr = String(body?.contents?.[0]?.parts?.[0]?.text ?? '');
+    prompts.push(sys + ' | ' + usr);
+    if (prompts.length === 1) {
+      return Response.json({
+        candidates: [{
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                nombre: 'Tostador Hamilton Beach 2 rebanadas',
+                marca: 'Hamilton Beach',
+                categoria: 'hogar',
+                precio_lista_mxn: 0,
+                precio_usd: 0,
+                precio_venta_mxn: 0,
+                fuente: 'Target',
+                confianza: 0.9,
+              }),
+            }],
+          },
+        }],
+      });
+    }
+    return Response.json({
+      candidates: [{
+        content: {
+          parts: [{
+            text: JSON.stringify({
+              nombre: 'Tostador Hamilton Beach 2 rebanadas',
+              marca: 'Hamilton Beach',
+              categoria: 'hogar',
+              precio_lista_mxn: 800,
+              precio_usd: 0,
+              precio_venta_mxn: 360,
+              confianza: 0.85,
+            }),
+          }],
+        },
+      }],
+    });
+  }) as typeof fetch;
+
+  await identificarPieza(id, '040094912345', env, true);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /Hamilton Beach/);
+  const res = db.prepare('select estado_analisis, nombre, precio_lista, precio from productos where id = ?').get(id) as any;
+  assert.equal(res.estado_analisis, 'listo');
+  assert.equal(res.nombre, 'Tostador Hamilton Beach 2 rebanadas');
+  assert.equal(res.precio_lista, 80000);
+  assert.equal(res.precio, 36000);
 });
