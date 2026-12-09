@@ -591,6 +591,14 @@ test('#1059 reto de bultos: solo la persona configurada ve el reto; las claves n
     assert.equal('bultos' in beto, false);
     assert.equal(JSON.stringify(beto).includes('bultos'), false);
     assert.deepEqual(beto.reglas, ana.reglas, 'las reglas fijas no cambian para nadie');
+    // Se renueva el reto con otro periodo: las tandas del anterior no cuentan para el avance del nuevo.
+    await r.bulto([['ED-000001', 3]]);
+    await otorgarLogros(t.env);
+    assert.equal((await r.mios('ana@prueba.mx')).cuerpo.bultos.tandas, 1);
+    const nuevo = String(sinGuion(sumarDias(r.hoy, -2)));
+    r.cfg({ reto_bultos_desde: nuevo });
+    const renovado = (await r.mios('ana@prueba.mx')).cuerpo.bultos;
+    assert.deepEqual([renovado.tandas, renovado.validos], [0, 2]);
     // Persona inactiva: tampoco.
     t.db.prepare(`update empleados set activo = 0 where correo = 'ana@prueba.mx'`).run();
     assert.equal('bultos' in (await r.mios('ana@prueba.mx')).cuerpo, false);

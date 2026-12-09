@@ -347,7 +347,8 @@ export async function misRetos(env: Env, correo: string, ahora = Date.now()): Pr
   // Reto de bultos (#1059): solo la persona configurada ve la regla y el avance; para las demas la llave no existe.
   const bultos = emp && emp.id === await empleadoDelReto(env, cfg)
     ? { ...await bultosDelReto(env, cfg), por_tanda: cfg.reto_bultos_por_tanda, piezas: cfg.reto_bultos_piezas, d: cfg.reto_d_bultos,
-      desde: diaDe(cfg.reto_bultos_desde), hasta: diaDe(cfg.reto_bultos_hasta), tandas: porTipo.results.find((t) => t.logro === 'bultos')?.n ?? 0 }
+      desde: diaDe(cfg.reto_bultos_desde), hasta: diaDe(cfg.reto_bultos_hasta), tandas: (await env.DB.prepare(`select count(*) as n from retos_logros where correo = ? and logro = 'bultos' and ref like ?`)
+        .bind(correo, `${cfg.reto_bultos_desde}:%`).first<{ n: number }>())?.n ?? 0 }   // solo las del periodo en curso
     : null;
   return json({
     nombre: emp?.nombre ?? '', semana: { desde: lunes, hoy, dia, ...semana }, promedio_4_semanas: promedio,
