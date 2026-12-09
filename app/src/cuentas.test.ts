@@ -255,3 +255,23 @@ test('inversionista (#610): solo GET /tablero y GET /api/tablero; todo lo demas 
   assert.equal(puede(usuario(['inversionista'], false), permiso('/tablero', 'GET')), false);
   assert.deepEqual(leerRoles('inversionista, socio'), ['inversionista']);   // «socio» no es un rol
 });
+
+test('#1076 /piso y confirmar-existencia: roles internos autorizados, externos fuera', () => {
+  for (const rol of ['cajero', 'capturista', 'computadora', 'auxiliar', 'supervisor', 'dueno'] as const) {
+    const u = usuario([rol]);
+    assert.equal(puede(u, permiso('/piso', 'GET')), true, `GET /piso ${rol}`);
+    assert.equal(puede(u, permiso('/api/ml/piso/confirmar', 'POST')), true, `POST confirmar ${rol}`);
+    assert.equal(puede(u, permiso('/api/ml/piso/resumen', 'GET')), true, `GET resumen ${rol}`);
+    assert.equal(puede(u, permiso('/api/foto/abc', 'GET')), true, `GET foto ${rol}`);
+  }
+  for (const rol of ['finanzas', 'revendedora', 'inversionista'] as const) {
+    const u = usuario([rol]);
+    assert.equal(puede(u, permiso('/piso', 'GET')), false, `GET /piso ${rol}`);
+    assert.equal(puede(u, permiso('/api/ml/piso/confirmar', 'POST')), false, `POST confirmar ${rol}`);
+    assert.equal(puede(u, permiso('/api/ml/piso/resumen', 'GET')), false, `GET resumen ${rol}`);
+  }
+  // confirmar-existencia sigue la misma regla de inventario (capturista/finanzas/dueno) y /api/foto/x requiere estar activo.
+  assert.equal(puede(usuario(['capturista']), permiso('/api/piezas/uuid/confirmar-existencia', 'POST')), true);
+  assert.equal(puede(usuario(['finanzas']), permiso('/api/piezas/uuid/confirmar-existencia', 'POST')), true);
+  assert.equal(puede(usuario(['cajero']), permiso('/api/piezas/uuid/confirmar-existencia', 'POST')), false);
+});

@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>El Dolarón — Confirmar vitrina (ML)</title>
+<style>
+  :root {
+    --azul: #16366B; --rojo: #D72B32; --amarillo: #FFD447; --verde: #1b7f46;
+    --fondo: #f4f6f9; --panel: #ffffff; --texto: #1a1f2b; --suave: #5b6478; --linea: #dfe3ea;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--fondo); color: var(--texto); line-height: 1.4; }
+  header { background: var(--azul); color: #fff; padding: 14px 18px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 18px; flex: 1; }
+  header a { color: var(--amarillo); text-decoration: none; font-size: 14px; font-weight: 600; }
+  main { max-width: 720px; margin: 0 auto; padding: 14px; display: grid; gap: 12px; }
+  .panel { background: var(--panel); border: 1px solid var(--linea); border-radius: 12px; padding: 14px 16px; }
+  .panel h2 { margin: 0 0 8px; font-size: 16px; }
+  .nota { font-size: 13px; color: var(--suave); margin: 0; }
+  .contadores { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  @media (max-width: 560px) { .contadores { grid-template-columns: repeat(2, 1fr); } }
+  .contador { background: var(--fondo); border: 1px solid var(--linea); border-radius: 10px; padding: 10px; text-align: center; }
+  .contador b { display: block; font-size: 22px; color: var(--azul); }
+  .contador span { font-size: 12px; color: var(--suave); }
+  .contador.no b { color: var(--rojo); }
+  .contador.si b { color: var(--verde); }
+  .barra { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .form-manual { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .form-manual input { flex: 1; min-width: 160px; font: inherit; font-size: 16px; padding: 9px 11px;
+    border: 1px solid var(--linea); border-radius: 8px; background: var(--fondo); color: var(--texto); text-transform: uppercase; }
+  button { font: inherit; font-size: 14px; font-weight: 600; border: 1px solid var(--linea); border-radius: 8px;
+    padding: 9px 14px; background: var(--panel); color: var(--texto); cursor: pointer; }
+  button.primario { background: var(--azul); border-color: var(--azul); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .estado-lector { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+    background: #eef6f0; color: var(--verde); border: 1px solid #9bd0ad; }
+  #visor { margin-top: 10px; max-width: 420px; border-radius: 10px; overflow: hidden; }
+  .resultado { border-radius: 12px; padding: 14px 16px; border: 2px solid var(--linea); background: var(--panel); }
+  .resultado.ok { border-color: var(--verde); background: #f2fbf5; }
+  .resultado.no-aplica { border-color: var(--rojo); background: #fff1f2; }
+  .etiqueta-estado { display: inline-block; font-size: 14px; font-weight: 800; letter-spacing: .02em;
+    padding: 4px 10px; border-radius: 999px; margin-bottom: 8px; }
+  .ok .etiqueta-estado { background: var(--verde); color: #fff; }
+  .no-aplica .etiqueta-estado { background: var(--rojo); color: #fff; }
+  .ficha { display: grid; grid-template-columns: 76px 1fr; gap: 12px; align-items: start; }
+  .ficha img { width: 76px; height: 76px; object-fit: cover; border-radius: 8px; background: var(--linea); }
+  .titulo-pieza { font-size: 16px; font-weight: 700; }
+  .meta-pieza { font-size: 13px; color: var(--suave); margin-top: 2px; }
+  .mensaje { font-size: 15px; font-weight: 600; margin-top: 6px; }
+  .no-aplica .mensaje { color: #8c161c; }
+  .insignias { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .insignia { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--linea); background: #fff; }
+  .insignia.ok { color: var(--verde); border-color: #9bd0ad; background: #eef6f0; }
+  .insignia.aviso { color: #7a4b00; border-color: #f3c46b; background: #fff7e6; }
+  .historial { display: grid; gap: 8px; }
+  .renglon { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between;
+    padding: 8px 0; border-top: 1px solid var(--linea); font-size: 13px; }
+  .renglon:first-child { border-top: 0; }
+  .renglon-marca { font-weight: 800; flex: none; padding: 2px 8px; border-radius: 999px; font-size: 12px; }
+  .renglon-marca.si { background: #eef6f0; color: var(--verde); }
+  .renglon-marca.no { background: #fdecec; color: var(--rojo); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Confirmar vitrina (ML)</h1>
+  <a href="/">← Inicio</a>
+</header>
+
+<main>
+  <section class="panel" aria-label="Contadores de confirmación">
+    <div class="contadores">
+      <div class="contador si"><b id="c-total">0</b><span>Confirmadas en piso</span></div>
+      <div class="contador"><b id="c-hoy">0</b><span>Confirmadas hoy</span></div>
+      <div class="contador si"><b id="c-sesion-si">0</b><span>Esta sesión ✔</span></div>
+      <div class="contador no"><b id="c-sesion-no">0</b><span>No aplicaron ✖</span></div>
+    </div>
+    <p class="nota" id="regla-precio" style="margin-top:10px">Cargando regla de precio…</p>
+  </section>
+
+  <section class="panel" aria-labelledby="h-escaner">
+    <h2 id="h-escaner">Escanear etiqueta ED-</h2>
+    <p class="nota">Solo escanea la etiqueta <strong>ED-</strong> de El Dolarón con el lector Bluetooth o cámara. Si no aplica, el sistema te avisa al instante y no se registra.</p>
+    <div class="barra">
+      <span class="estado-lector" id="estado-lector">● Escáner Bluetooth activo</span>
+      <button type="button" id="btn-camara">Cámara</button>
+    </div>
+    <div id="visor" hidden></div>
+    <form class="form-manual" id="form-manual">
+      <input id="codigo" name="codigo" maxlength="20" autocomplete="off" placeholder="ED-000000" aria-label="Código ED- de El Dolarón">
+      <button type="submit" class="primario" id="btn-confirmar">Confirmar</button>
+    </form>
+  </section>
+
+  <section id="resultado" role="alert" aria-live="assertive"></section>
+
+  <section class="panel" aria-labelledby="h-historial">
+    <h2 id="h-historial">Últimos escaneos de esta sesión</h2>
+    <div id="historial" class="historial"><p class="nota">Aún no has escaneado ninguna etiqueta.</p></div>
+  </section>
+</main>
+
+<script type="module">
+import { escucharLector } from '/lector.js';
+
+const $ = (id) => document.getElementById(id);
+const h = (tag, attrs = {}, ...hijos) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el) el[k] = v;
+    else el.setAttribute(k, String(v));
+  }
+  for (const x of hijos.flat()) {
+    if (x === undefined || x === null || x === false) continue;
+    el.append(x instanceof Node ? x : document.createTextNode(String(x)));
+  }
+  return el;
+};
+const pesos = (c) => `$${(Number(c || 0) / 100).toLocaleString('es-MX', { minimumFractionDigits: c % 100 ? 2 : 0 })}`;
+
+let sesionOk = 0;
+let sesionNoAplica = 0;
+let procesando = false;
+let apagarCamara = null;
+const historial = [];
+
+let audioCtx = null;
+function feedback(ok) {
+  try {
+    if (localStorage.getItem('inventario-vibracion') !== 'false') {
+      navigator.vibrate?.(ok ? 45 : [120, 60, 120]);
+    }
+    if (localStorage.getItem('inventario-sonido') !== 'false') {
+      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!Ctx) return;
+      audioCtx ??= new Ctx();
+      if (audioCtx.state === 'suspended') void audioCtx.resume();
+      const ahora = audioCtx.currentTime;
+      const tonos = ok ? [[880, 0, 0.12]] : [[210, 0, 0.14], [170, 0.16, 0.16]];
+      for (const [freq, off, dur] of tonos) {
+        const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+        osc.type = ok ? 'sine' : 'sawtooth';
+        osc.frequency.setValueAtTime(freq, ahora + off);
+        gain.gain.setValueAtTime(0.08, ahora + off);
+        gain.gain.exponentialRampToValueAtTime(0.001, ahora + off + dur);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(ahora + off); osc.stop(ahora + off + dur + 0.01);
+      }
+    }
+  } catch { /* sin audio o vibración */ }
+}
+
+async function cargarResumen() {
+  const r = await fetch('/api/ml/piso/resumen').catch(() => null);
+  if (!r?.ok) return;
+  const d = await r.json().catch(() => null);
+  if (!d) return;
+  $('c-total').textContent = String(d.confirmadas_total ?? 0);
+  $('c-hoy').textContent = String(d.confirmadas_hoy ?? 0);
+  const piso = d.precio_minimo ?? 10000;
+  const tol = d.tolerancia_minimo ?? 2000;
+  $('regla-precio').textContent = `Regla actual: tienda + ${d.ml_pct ?? 20} %. Si queda entre ${pesos(piso - tol)} y ${pesos(piso - 100)}, se ajusta a ${pesos(piso)}; debajo de ${pesos(piso - tol)} o sin imagen NO APLICA.`;
+}
+
+function pintarResultado(ok, datos, codigoIngresado) {
+  const contenedor = $('resultado');
+  const p = datos?.pieza;
+  const mostrarFoto = ok && p?.id;
+  const insignias = [];
+  if (ok) {
+    if (datos?.ajustada_a_100) insignias.push(h('span', { class: 'insignia aviso' }, 'Sube a $100 en ML'));
+    if (datos?.ya_confirmada) insignias.push(h('span', { class: 'insignia ok' }, 'Reconfirmada'));
+    if (!datos?.portada_lista) insignias.push(h('span', { class: 'insignia aviso' }, 'Portada en cola (se generará primero)'));
+  }
+  const cuerpo = h('div', { style: 'min-width:0' },
+    h('span', { class: 'etiqueta-estado' }, ok ? '✔ CONFIRMADA' : '✖ NO APLICA'),
+    p ? h('div', { class: 'titulo-pieza' }, `${p.codigo ?? codigoIngresado} · ${p.nombre}`) : null,
+    p ? h('div', { class: 'meta-pieza' }, [p.marca || 'Sin marca', `Tienda ${pesos(p.precio)}`, `Existencias: ${p.stock}`].join(' · ')) : null,
+    h('div', { class: 'mensaje' }, datos?.mensaje || 'No aplica para Mercado Libre.'),
+    insignias.length ? h('div', { class: 'insignias' }, insignias) : null);
+
+  contenedor.replaceChildren(
+    h('div', { class: `resultado ${ok ? 'ok' : 'no-aplica'}` },
+      mostrarFoto
+        ? h('div', { class: 'ficha' },
+            h('img', { src: `/api/foto/${encodeURIComponent(p.id)}`, alt: '' }),
+            cuerpo)
+        : cuerpo));
+}
+
+function agregarHistorial(ok, codigo, datos) {
+  historial.unshift({
+    ok,
+    codigo: datos?.pieza?.codigo || codigo,
+    nombre: datos?.pieza?.nombre || '',
+    mensaje: datos?.mensaje || '',
+  });
+  if (historial.length > 30) historial.length = 30;
+  $('historial').replaceChildren(
+    ...historial.map((item) => h('div', { class: 'renglon' },
+      h('div', {},
+        h('div', {}, h('strong', {}, item.codigo), item.nombre ? ` · ${item.nombre}` : ''),
+        h('div', { class: 'nota' }, item.mensaje)),
+      h('span', { class: `renglon-marca ${item.ok ? 'si' : 'no'}` }, item.ok ? '✔ Sí' : '✖ No'))));
+}
+
+async function procesar(raw) {
+  const codigo = String(raw ?? '').trim();
+  if (!codigo || procesando) return;
+  procesando = true;
+  $('btn-confirmar').disabled = true;
+  try {
+    const r = await fetch('/api/ml/piso/confirmar', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ codigo }),
+    });
+    const datos = await r.json().catch(() => ({ ok: false, aplica: false, mensaje: 'No se pudo validar la etiqueta. Intenta de nuevo.' }));
+    const ok = Boolean(r.ok && datos?.ok && datos?.aplica);
+    if (ok) sesionOk++;
+    else sesionNoAplica++;
+    $('c-sesion-si').textContent = String(sesionOk);
+    $('c-sesion-no').textContent = String(sesionNoAplica);
+    feedback(ok);
+    pintarResultado(ok, datos, codigo);
+    agregarHistorial(ok, codigo, datos);
+    if (ok) void cargarResumen();
+  } catch {
+    sesionNoAplica++;
+    $('c-sesion-no').textContent = String(sesionNoAplica);
+    feedback(false);
+    pintarResultado(false, { mensaje: 'Sin conexión o error de red. Vuelve a escanear cuando regrese la señal.' }, codigo);
+  } finally {
+    procesando = false;
+    $('btn-confirmar').disabled = false;
+  }
+}
+
+$('form-manual').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const valor = $('codigo').value;
+  $('codigo').value = '';
+  void procesar(valor);
+});
+
+escucharLector(({ codigo, origen }) => {
+  if (origen === 'caja') return;
+  void procesar(codigo);
+}, {
+  alCortar: () => {
+    feedback(false);
+    pintarResultado(false, { mensaje: 'Lectura incompleta del escáner: vuelve a disparar sobre la etiqueta ED-.' }, '');
+  },
+});
+
+async function detenerCamara() {
+  if (!apagarCamara) return;
+  await apagarCamara().catch(() => {});
+  apagarCamara = null;
+  $('visor').hidden = true;
+  $('btn-camara').textContent = 'Cámara';
+}
+
+$('btn-camara').addEventListener('click', async () => {
+  if (apagarCamara) {
+    await detenerCamara();
+    return;
+  }
+  $('visor').hidden = false;
+  $('btn-camara').textContent = 'Apagar cámara';
+  try {
+    const { abrirCamara } = await import('/camara.js');
+    apagarCamara = await abrirCamara('visor', (codigo) => { void procesar(codigo); });
+  } catch (e) {
+    await detenerCamara();
+    feedback(false);
+    pintarResultado(false, { mensaje: e?.message || 'No se pudo abrir la cámara.' }, '');
+  }
+});
+
+document.addEventListener('visibilitychange', () => { if (document.hidden) void detenerCamara(); });
+addEventListener('blur', () => { void detenerCamara(); });
+
+void cargarResumen();
+</script>
+</body>
+</html>

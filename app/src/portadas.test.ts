@@ -858,3 +858,16 @@ test('portadas (#1064): mejorarFotoOficial sube copia 1200 de Target o reencola 
     assert.equal(fila(t, uuid(1)).portada_estado, 'revisar', 'el cron la generó con IA en vez de re-marcarla oficial');
   } finally { t.db.close(); }
 });
+
+test('portadas (#1076): piezas confirmadas en piso (stock 1-2) pasan antes que stock >= 3 sin confirmar aunque sean más baratas', async () => {
+  const t = await preparar(3, { portadas_activo: '1', portadas_tope_diario: '1' });
+  // 0 ($300): hogar stock 4 sin confirmar; 1 ($200): hogar stock 3 sin confirmar; 2 ($100): hogar stock 1 confirmada en piso.
+  t.db.prepare("update productos set categoria='hogar', stock=4 where id=?").run(uuid(0));
+  t.db.prepare("update productos set categoria='hogar', stock=3 where id=?").run(uuid(1));
+  t.db.prepare("update productos set categoria='hogar', stock=1, existencia_confirmada_en='2026-12-09T12:00:00Z' where id=?").run(uuid(2));
+  const d = dependencias();
+  try {
+    await procesarPortadas(t.env, d.deps);
+    assert.deepEqual([0, 1, 2].map((i) => fila(t, uuid(i)).portada_estado), [null, null, 'revisar']);
+  } finally { t.db.close(); }
+});

@@ -15,9 +15,10 @@
  */
 
 import { correoADuenos } from './avisos.ts';
+import { TIENDA_CENTRAL, type Usuario } from './cuentas.ts';
 import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
 import { tallaUs } from '../public/tallas.js';
-import { hoyTienda } from './reportes.ts';
+import { delDia, hoyTienda } from './reportes.ts';
 import { dimensionesImagen, mejorarFotoOficial } from './imagenes-upc.ts';
 
 const API = 'https://api.mercadolibre.com';
@@ -442,20 +443,54 @@ export function estimarNetoML(
   };
 }
 
+export const ML_PRECIO_OBJETIVO_MINIMO = 10_000;   // $100 MXN
+export const ML_TOLERANCIA_SUBIDA_MINIMO = 2_000;  // $20 MXN ($80-$99 -> $100)
+
 /**
- * Precio ML para publicación tradicional (#1067): usa precio real de mercado (`precio_lista - descuento`)
- * o respaldo (`precio + ml_pct`), evita bandas muertas y asegura que el neto no baje del 60 % de tienda.
+ * Regla de precio mínimo para lote ML (#1076): suma `mlPct` % al precio de tienda y valida contra `pisoML` ($100).
+ * Si queda debajo de `pisoML` por más de $20 (< $80), no aplica; si queda hasta $20 abajo ($80–$99), se ajusta a `pisoML`.
+ */
+export function evaluarPrecioLoteML(
+  precioTienda: number,
+  mlPct: number,
+  pisoML = ML_PRECIO_OBJETIVO_MINIMO,
+): { aplica: boolean; conComision: number; precioBase: number; ajustadoAMinimo: boolean } {
+  const conComision = precioML(precioTienda, mlPct);
+  const umbral = Math.max(PRECIO_MINIMO, pisoML - ML_TOLERANCIA_SUBIDA_MINIMO);
+  if (conComision < umbral) return { aplica: false, conComision, precioBase: conComision, ajustadoAMinimo: false };
+  if (conComision < pisoML) return { aplica: true, conComision, precioBase: pisoML, ajustadoAMinimo: true };
+  return { aplica: true, conComision, precioBase: conComision, ajustadoAMinimo: false };
+}
+
+/**
+ * Precio ML para publicación tradicional (#1067, #1076): usa precio real de mercado (`precio_lista - descuento`)
+ * o respaldo (`precio + ml_pct`), ajusta a $100 si queda a ≤ $20 del mínimo, evita bandas muertas y asegura neto ≥ 60 %.
  */
 export function precioTradicionalReal(
   params: { precioTienda: number; precioLista: number; categoria: string },
   cfg: { ml_pct: number; ml_tipo_publicacion: string; ml_descuento_referencia: number },
 ): { precio: number; neto: number; origen: 'mercado' | 'respaldo' } {
   const origen: 'mercado' | 'respaldo' = params.precioLista > 0 ? 'mercado' : 'respaldo';
+  if (params.precioLista <= 0) {
+    const ev = evaluarPrecioLoteML(params.precioTienda, cfg.ml_pct);
+    if (ev.ajustadoAMinimo) {
+      return {
+        precio: ev.precioBase,
+        neto: estimarNetoML(ev.precioBase, { categoria: params.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto,
+        origen,
+      };
+    }
+  }
   let precio = esquivarBandaMuerta(
     params.precioLista > 0
       ? precioDesdeReferencia(params.precioLista, cfg.ml_descuento_referencia)
       : precioML(params.precioTienda, cfg.ml_pct),
   );
+  if (params.precioLista > 0
+      && precio >= ML_PRECIO_OBJETIVO_MINIMO - ML_TOLERANCIA_SUBIDA_MINIMO
+      && precio < ML_PRECIO_OBJETIVO_MINIMO) {
+    precio = ML_PRECIO_OBJETIVO_MINIMO;
+  }
   let neto = estimarNetoML(precio, { categoria: params.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto;
   const pisoNeto = params.precioTienda > 0 ? Math.round(params.precioTienda * 0.6) : 0;
   let pasos = 0;
@@ -1965,7 +2000,7 @@ const EXCLUSIONES_LOTE: [RegExp, string][] = [
   [/\b(caf[eé]\s+(?:molido|en\s+grano|soluble)|cereal|galletas|chocolate(?:s)?\s+comestible|dulces|botana|alimento\s+para)\b/i, 'Alimento perecedero: excluido por política de ML.'],
 ];
 const NOMBRE_GENERICO = /^(ropa|bolsa|pants|pantal[oó]n|playera|camisa|blusa|short|vestido|zapatos|tenis|juguete|art[ií]culo|producto|caja|varios|bolsa\s+\p{L}+)$/iu;
-const LOTE_PRECIO_DEFECTO = 10_000;   // $100 MXN en tienda (decisión de gerencia, #628/#1064)
+const LOTE_PRECIO_DEFECTO = ML_PRECIO_OBJETIVO_MINIMO;   // $100 MXN objetivo en ML (#628/#1064/#1076)
 const LOTE_VISTA_MAX = 25;
 const LOTE_PUBLICAR_MAX = 15;
 
@@ -2046,6 +2081,7 @@ async function duplicadosVivos(env: Env): Promise<Set<string>> {
 async function candidatasLote(
   env: Env,
   precioMinimo: number,
+  mlPct: number,
   { incluirSinPiso = false, soloConfirmadas = false }: { incluirSinPiso?: boolean; soloConfirmadas?: boolean } = {},
 ): Promise<FilaLote[]> {
   const filtroPiso = soloConfirmadas
@@ -2053,6 +2089,8 @@ async function candidatasLote(
     : incluirSinPiso
       ? ''
       : ` and (p.stock >= ${PISO_MINIMO} or p.existencia_confirmada_en is not null)`;
+  const umbral = Math.max(PRECIO_MINIMO, precioMinimo - ML_TOLERANCIA_SUBIDA_MINIMO);
+  const minimoTiendaSql = Math.max(0, Math.floor((umbral * 100) / (100 + mlPct)) - 100);
   const { results } = await env.DB.prepare(
     `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, coalesce(p.precio_lista, 0) as precio_lista,
             p.estado_fisico, p.stock, p.destino,
@@ -2067,8 +2105,8 @@ async function candidatasLote(
                    when p.upc is not null and trim(p.upc) <> '' then 1
                    else 2 end,
               p.precio desc, p.stock desc, p.id`,
-  ).bind(precioMinimo).all<FilaLote>();
-  return results;
+  ).bind(minimoTiendaSql).all<FilaLote>();
+  return results.filter((p) => evaluarPrecioLoteML(p.precio, mlPct, precioMinimo).aplica);
 }
 
 /** POST /api/ml/lote/vista: simulación de solo lectura de qué entraría al lote y qué se excluye por política (#1064). */
@@ -2077,10 +2115,10 @@ async function vistaLote(env: Env, request: Request): Promise<Response> {
   const opt = leerOpcionesLote(cuerpo, 15, LOTE_VISTA_MAX);
   if ('error' in opt) return json({ error: opt.error }, 400);
 
-  const [filas, existentes, cfg] = await Promise.all([
-    candidatasLote(env, opt.precioMinimo, { incluirSinPiso: opt.soloConfirmadas, soloConfirmadas: false }),
+  const cfg = await config(env);
+  const [filas, existentes] = await Promise.all([
+    candidatasLote(env, opt.precioMinimo, cfg.ml_pct, { incluirSinPiso: opt.soloConfirmadas, soloConfirmadas: false }),
     duplicadosVivos(env),
-    config(env),
   ]);
   const vistos = new Set(existentes);
   const seleccionadas: Array<Record<string, unknown>> = [];
@@ -2120,10 +2158,11 @@ async function vistaLote(env: Env, request: Request): Promise<Response> {
     if (seleccionadas.length < opt.limite) {
       const extras = await fotosExtra(env, p.id);
       const trad = precioTradicionalReal({ precioTienda: p.precio, precioLista: p.precio_lista, categoria: p.categoria }, cfg);
+      const evPrecio = evaluarPrecioLoteML(p.precio, cfg.ml_pct, opt.precioMinimo);
       seleccionadas.push({
         id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria,
         precio: p.precio, precio_lista: p.precio_lista, precio_ml_estimado: trad.precio, neto_estimado: trad.neto,
-        origen_precio: trad.origen,
+        origen_precio: trad.origen, ajustada_a_100: evPrecio.ajustadoAMinimo,
         stock: p.stock, upc: p.upc, portada_estado: p.portada_estado,
         existencia_confirmada_en: p.existencia_confirmada_en,
         fotos_extra: extras.length,
@@ -2168,8 +2207,9 @@ async function colaPisoLote(env: Env, request: Request): Promise<Response> {
   const soloConPortada = cuerpo?.solo_con_portada !== false;
   const incluirStockBajo = cuerpo?.incluir_stock_bajo !== false;
 
+  const cfg = await config(env);
   const [filas, existentes] = await Promise.all([
-    candidatasLote(env, precioMinimo, { incluirSinPiso: incluirStockBajo, soloConfirmadas: false }),
+    candidatasLote(env, precioMinimo, cfg.ml_pct, { incluirSinPiso: incluirStockBajo, soloConfirmadas: false }),
     duplicadosVivos(env),
   ]);
   const vistos = new Set(existentes);
@@ -2256,6 +2296,9 @@ async function publicarUnaDelLote(
     categoria = String(delDominio.category_id);
     const ref = await referenciaCatalogo(env, catalogoId);
     precio = ref ? precioDesdeReferencia(ref.centavos, cfg.ml_descuento_referencia) : precioML(p.precio, cfg.ml_pct);
+    if (precio >= ML_PRECIO_OBJETIVO_MINIMO - ML_TOLERANCIA_SUBIDA_MINIMO && precio < ML_PRECIO_OBJETIVO_MINIMO) {
+      precio = ML_PRECIO_OBJETIVO_MINIMO;
+    }
   } else {
     // 2) Publicación tradicional: exigir portada limpia (si soloConPortada), medidas ≥ 500 px, atributos completos sin inventar.
     let precioLista = p.precio_lista;
@@ -2425,7 +2468,7 @@ async function publicarLote(env: Env, request: Request): Promise<Response> {
   try { perfil = await perfilML(env); } catch (error) { return respuestaError(error, 'No se pudo conectar con Mercado Libre.'); }
   const cfg = await config(env);
   const [candidatas, existentes] = await Promise.all([
-    candidatasLote(env, opt.precioMinimo, { soloConfirmadas: opt.soloConfirmadas }),
+    candidatasLote(env, opt.precioMinimo, cfg.ml_pct, { soloConfirmadas: opt.soloConfirmadas }),
     duplicadosVivos(env),
   ]);
 
@@ -2468,8 +2511,8 @@ async function publicarLote(env: Env, request: Request): Promise<Response> {
       saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: 'Falta confirmar en piso antes de subir en lote.' });
       continue;
     }
-    if (p.precio < opt.precioMinimo) {
-      saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: `Precio de tienda (${pesosTexto(p.precio)}) menor al mínimo del lote (${pesosTexto(opt.precioMinimo)}).` });
+    if (!evaluarPrecioLoteML(p.precio, cfg.ml_pct, opt.precioMinimo).aplica) {
+      saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: `Con +${cfg.ml_pct} % queda en ${pesosTexto(precioML(p.precio, cfg.ml_pct))}, por debajo del mínimo (${pesosTexto(opt.precioMinimo)}).` });
       continue;
     }
     const clave = claveDuplicado(p.nombre, p.marca);
@@ -2492,17 +2535,174 @@ async function publicarLote(env: Env, request: Request): Promise<Response> {
   return json({ publicadas, saltadas, errores, detenido_por: detenidoPor });
 }
 
+/* ---------- confirmacion en piso para equipo (/piso, #1076) ---------- */
+
+async function tieneImagenEnR2(env: Env, fotoKey: string): Promise<boolean> {
+  const llave = fotoKey.trim();
+  if (!llave) return false;
+  if (typeof env.FOTOS.head === 'function') return (await env.FOTOS.head(llave)) !== null;
+  const obj = await env.FOTOS.get(llave);
+  await obj?.body?.cancel?.();
+  return Boolean(obj);
+}
+
+/**
+ * POST /api/ml/piso/confirmar (#1076): todo el equipo en Soledad escanea la etiqueta `ED-` de vitrina.
+ * Rechaza SIN confirmar en D1 si es UPC, no tiene imagen en R2, queda por debajo de $100 (con +ml_pct %)
+ * por más de $20, o queda fuera de política de ML. Si queda en $80–$99, confirma e indica subida a $100.
+ */
+async function confirmarEscaneoPisoML(
+  request: Request,
+  env: Env,
+  usuario: Usuario | null,
+  correo: string,
+  tienda: string,
+): Promise<Response> {
+  if (!usuario?.roles.includes('dueno') && tienda && tienda !== TIENDA_CENTRAL) {
+    return json({ ok: false, aplica: false, motivo_codigo: 'sucursal', mensaje: 'Solo se confirman existencias de Soledad para Mercado Libre.' }, 403);
+  }
+  const cuerpo = (await request.json().catch(() => null)) as { codigo?: unknown } | null;
+  const limpio = typeof cuerpo?.codigo === 'string' ? cuerpo.codigo.trim() : '';
+  if (!limpio) {
+    return json({ ok: false, aplica: false, motivo_codigo: 'vacio', mensaje: 'Escanea una etiqueta ED- de El Dolarón.' }, 400);
+  }
+  if (/^\d{7,14}$/.test(limpio)) {
+    return json({
+      ok: false, aplica: false, motivo_codigo: 'upc',
+      mensaje: `Escaneaste el código de barras del fabricante (${limpio}). Escanea siempre la etiqueta ED- de El Dolarón.`,
+    }, 422);
+  }
+  const ed = /^ed-?(\d{1,10})$/i.exec(limpio);
+  const codigo = ed ? `ED-${ed[1].padStart(6, '0')}` : /^\d{1,6}$/.test(limpio) ? `ED-${limpio.padStart(6, '0')}` : limpio.toUpperCase();
+  if (!/^ED-\d{1,10}$/.test(codigo)) {
+    return json({
+      ok: false, aplica: false, motivo_codigo: 'codigo_invalido',
+      mensaje: `Código no reconocido (${limpio}). Escanea una etiqueta ED- de El Dolarón.`,
+    }, 422);
+  }
+
+  const p = await env.DB.prepare(
+    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista,
+            estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc,
+            existencia_confirmada_en, portada_estado
+     from productos where codigo = ? and propietario = 'dolaron'`,
+  ).bind(codigo).first<FilaLote>();
+
+  const noAplica = (motivoCodigo: string, mensaje: string, status = 422, pieza?: FilaLote) => json({
+    ok: false, aplica: false, motivo_codigo: motivoCodigo, mensaje,
+    ...(pieza ? {
+      pieza: { id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, marca: pieza.marca, categoria: pieza.categoria, precio: pieza.precio, stock: pieza.stock },
+    } : {}),
+  }, status);
+
+  if (!p) return noAplica('no_encontrada', `No aplica: ${codigo} no está registrado en El Dolarón.`, 404);
+  if (p.sin_inventario || p.destino !== 'etiqueta') return noAplica('banda', `No aplica: ${p.codigo} (${p.nombre}) es banda o sin inventario; no va a Mercado Libre.`, 422, p);
+  if (p.estado_analisis === 'descartado') return noAplica('descartada', `No aplica: ${p.codigo} (${p.nombre}) fue descartado.`, 422, p);
+  if (p.estado_analisis !== 'listo') return noAplica('sin_revisar', `No aplica: ${p.codigo} (${p.nombre}) aún falta revisarlo en Ajustes.`, 422, p);
+  if (!await tieneImagenEnR2(env, p.foto_key)) {
+    return noAplica('sin_imagen', `No aplica: ${p.codigo} (${p.nombre}) no tiene imagen vinculada.`, 422, p);
+  }
+  if (p.stock <= 0) return noAplica('sin_stock', `No aplica: ${p.codigo} (${p.nombre}) tiene 0 existencias en Soledad.`, 422, p);
+  if (p.estado_fisico !== 'nuevo') {
+    return noAplica('grado', `No aplica: ${p.codigo} (${p.nombre}) es grado «${p.estado_fisico}» (solo entra nuevo).`, 422, p);
+  }
+  if (p.categoria === 'ropa') {
+    return noAplica('ropa', `No aplica: ${p.codigo} (${p.nombre}) es ropa/calzado (requiere guía de tallas y no entra en este lote).`, 422, p);
+  }
+  const exclusion = motivoExclusionPolitica(p);
+  if (exclusion) return noAplica('politica', `No aplica (${p.codigo} · ${p.nombre}): ${exclusion}`, 422, p);
+  if (await yaPublicada(env, p.id)) {
+    return noAplica('ya_publicada', `No aplica: ${p.codigo} (${p.nombre}) ya está publicada o en curso en Mercado Libre.`, 422, p);
+  }
+
+  const cfg = await config(env);
+  const ev = evaluarPrecioLoteML(p.precio, cfg.ml_pct, LOTE_PRECIO_DEFECTO);
+  if (!ev.aplica) {
+    return noAplica(
+      'precio_bajo',
+      `No aplica: ${p.codigo} (${p.nombre}) vale ${pesosTexto(p.precio)} en tienda y con +${cfg.ml_pct} % sale en ${pesosTexto(ev.conComision)} (por debajo de ${pesosTexto(LOTE_PRECIO_DEFECTO)}).`,
+      422, p,
+    );
+  }
+
+  const ahora = new Date().toISOString();
+  const { meta } = await env.DB.prepare(
+    `update productos set existencia_confirmada_en = ?, existencia_confirmada_por = ?
+     where id = ? and propietario = 'dolaron' and codigo = ? and stock = ? and stock > 0
+       and sin_inventario = 0 and estado_analisis = 'listo' and foto_key <> ''`,
+  ).bind(ahora, correo || usuario?.correo || '', p.id, p.codigo, p.stock).run();
+  if (meta.changes !== 1) {
+    return noAplica('cambio_concurrente', `La pieza ${p.codigo} cambió mientras se confirmaba. Escanea otra vez.`, 409, p);
+  }
+
+  const portadaLista = p.portada_estado === 'lista' || p.portada_estado === 'oficial' || Boolean(gtinDe(p.upc));
+  const mensaje = ev.ajustadoAMinimo
+    ? `✔ Confirmada (${p.codigo}). Tienda ${pesosTexto(p.precio)} (+${cfg.ml_pct} % = ${pesosTexto(ev.conComision)}) → sube a $100 en Mercado Libre.`
+    : `✔ Confirmada (${p.codigo}) para Mercado Libre.`;
+
+  return json({
+    ok: true,
+    aplica: true,
+    ya_confirmada: Boolean(p.existencia_confirmada_en),
+    ajustada_a_100: ev.ajustadoAMinimo,
+    precio_ml_base: ev.precioBase,
+    precio_con_comision: ev.conComision,
+    ml_pct: cfg.ml_pct,
+    portada_lista: portadaLista,
+    existencia_confirmada_en: ahora,
+    mensaje,
+    pieza: {
+      id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria,
+      precio: p.precio, stock: p.stock, portada_estado: p.portada_estado,
+    },
+  });
+}
+
+/** GET /api/ml/piso/resumen (#1076): conteo de piezas confirmadas en piso (sin publicar) para el equipo. */
+async function resumenPisoML(env: Env, usuario: Usuario | null, tienda: string): Promise<Response> {
+  if (!usuario?.roles.includes('dueno') && tienda && tienda !== TIENDA_CENTRAL) {
+    return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.' }, 403);
+  }
+  const [inicioDia, finDia] = delDia(hoyTienda());
+  const cfg = await config(env);
+  const totales = await env.DB.prepare(
+    `select count(*) as total,
+            sum(case when p.existencia_confirmada_en >= ? and p.existencia_confirmada_en < ? then 1 else 0 end) as hoy
+     from productos p left join ml_publicaciones m on m.producto_id = p.id
+     where (${PUBLICABLE}) and p.existencia_confirmada_en is not null and p.categoria <> 'ropa'
+       and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')`,
+  ).bind(inicioDia, finDia).first<{ total: number; hoy: number | null }>();
+
+  return json({
+    confirmadas_total: totales?.total ?? 0,
+    confirmadas_hoy: Number(totales?.hoy ?? 0),
+    ml_pct: cfg.ml_pct,
+    precio_minimo: LOTE_PRECIO_DEFECTO,
+    tolerancia_minimo: ML_TOLERANCIA_SUBIDA_MINIMO,
+  });
+}
+
 /* ---------- enrutador ---------- */
 
 /**
- * Las rutas del dueno: /api/ml/* y el retorno de OAuth. El permiso ya lo cobro
- * worker.ts (todo lo que no esta en cuentas.ts es solo del dueno). Null = no es de aqui.
+ * Las rutas de Mercado Libre. El permiso ya lo cobró cuentas.ts + worker.ts
+ * (`/api/ml/piso/*` abierto al equipo en piso; el resto solo gerencia). Null = no es de aquí.
  */
-export async function rutaML(request: Request, env: Env, url: URL): Promise<Response | null> {
+export async function rutaML(
+  request: Request,
+  env: Env,
+  url: URL,
+  usuario: Usuario | null = null,
+  correo = '',
+  tienda: string = TIENDA_CENTRAL,
+): Promise<Response | null> {
   const { pathname } = url;
   const metodo = request.method;
   if (pathname === '/ml/callback' && metodo === 'GET') return retorno(env, url);
   if (!pathname.startsWith('/api/ml/')) return null;
+
+  if (pathname === '/api/ml/piso/confirmar' && metodo === 'POST') return confirmarEscaneoPisoML(request, env, usuario, correo, tienda);
+  if (pathname === '/api/ml/piso/resumen' && metodo === 'GET') return resumenPisoML(env, usuario, tienda);
 
   if (pathname === '/api/ml/estado' && metodo === 'GET') return estado(env);
   if (pathname === '/api/ml/config' && metodo === 'PUT') return guardarConfig(request, env);
