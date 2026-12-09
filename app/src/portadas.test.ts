@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda } from './prueba-d1.ts';
-import { procesarPortadas, publicarPortada, reiniciarPortada, generarConGemini, comprobarConClaude, MODELO_IMAGEN, MODELO_IMAGEN_AI_STUDIO,
-  SinImagen, type Dependencias, type Veredicto } from './portadas.ts';
+import { procesarPortadas, publicarPortada, reiniciarPortada, generarConGemini, comprobarConClaude, mejorarFotoOficial,
+  esMarcaGoogle, dimensionesImagen, ampliarUrlTarget, INSTRUCCION_COMPROBAR, INSTRUCCION_COMPROBAR_GOOGLE,
+  MODELO_IMAGEN, MODELO_IMAGEN_AI_STUDIO, SinImagen, type Dependencias, type Veredicto } from './portadas.ts';
 import { hoyTienda } from './reportes.ts';
 import worker from './worker.ts';
 
@@ -738,4 +739,122 @@ test('portadas (#906): un error de Interactions sigue la clasificación (403 det
     Object.assign(t.env, { GEMINI_API_KEY: undefined, GEMINI2_API_KEY: undefined });
     await assert.rejects(generarConGemini(t.env, new ArrayBuffer(1), [], { modelo: NANO, tamano: '1K' }), /GEMINI_API_KEY/);
   } finally { console.error = consola; t.db.close(); }
+});
+
+// --- #1064: portadas híbridas (Ruta 3), revisor calibrado, prioridad ML y mejora de oficiales chicas ---
+
+/** Construye un PNG mínimo válido de ancho × alto (solo cabecera IHDR). */
+function pngFalso(ancho: number, alto: number): Uint8Array {
+  const b = new Uint8Array(24);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 0);
+  const v = new DataView(b.buffer);
+  v.setUint32(16, ancho); v.setUint32(20, alto);
+  return b;
+}
+
+test('portadas (#1064): esMarcaGoogle, dimensionesImagen, ampliarUrlTarget e instrucción calibrada', () => {
+  for (const m of ['', 'Threshold', 'Brightroom', 'Room Essentials', 'Heyday', 'Mainstays', 'Genérica']) {
+    assert.equal(esMarcaGoogle(m), true, m);
+  }
+  for (const m of ['Disney', 'Apple', 'Levis', 'Funko', 'Hasbro', 'Nike']) {
+    assert.equal(esMarcaGoogle(m), false, m);
+  }
+  assert.deepEqual(dimensionesImagen(pngFalso(1200, 900)), { ancho: 1200, alto: 900 });
+  assert.deepEqual(dimensionesImagen(pngFalso(400, 400)), { ancho: 400, alto: 400 });
+  assert.equal(dimensionesImagen(new Uint8Array([1, 2, 3])), null);
+  assert.equal(
+    ampliarUrlTarget('https://target.scene7.com/is/image/Target/GUEST_123?wid=400&hei=400'),
+    'https://target.scene7.com/is/image/Target/GUEST_123?wid=1200&hei=1200&qlt=90',
+  );
+  assert.equal(ampliarUrlTarget('https://otra.tienda.com/img.jpg'), null);
+  assert.match(INSTRUCCION_COMPROBAR, /NO marques como problema.*fondo blanco puro.*sombra suave/i);
+  assert.match(INSTRUCCION_COMPROBAR_GOOGLE, /exactamente el mismo producto/i);
+});
+
+test('portadas (#1064): marca propia usa Google Search + Claude sin gastar cupo de IA; marca con licencia va directo a IA', async () => {
+  const t = await preparar(2, { portadas_activo: '1', portadas_aprobacion: '0' });
+  t.db.prepare("update productos set categoria='hogar', marca='Threshold', nombre='Vela aromática' where id=?").run(uuid(0));
+  t.db.prepare("update productos set categoria='juguetes', marca='Disney', nombre='Muñeco Stitch' where id=?").run(uuid(1));
+  const googleLlamadas: string[] = [];
+  const instrucciones: (string | undefined)[] = [];
+  const d = dependencias([OK, OK]);
+  const comprobarBase = d.deps.comprobar;
+  d.deps.comprobar = async (env, orig, port, inst) => { instrucciones.push(inst); return comprobarBase(env, orig, port, inst); };
+  d.deps.buscarGoogle = async (_env, pieza) => {
+    googleLlamadas.push(pieza.id);
+    return [{ bytes: pngFalso(800, 800).buffer as ArrayBuffer, pagina: 'https://target.com/p/vela', imagen: 'https://target.scene7.com/vela.jpg' }];
+  };
+  try {
+    await procesarPortadas(t.env, d.deps);
+    assert.deepEqual(googleLlamadas, [uuid(0)], 'solo la marca propia buscó en Google');
+    assert.equal(d.llamadas.generar.length, 1, 'Threshold no gastó generación IA; Disney sí');
+    assert.equal(generadas(t), '1', 'el tope diario solo contó la generación IA de Disney');
+    assert.deepEqual([fila(t, uuid(0)).portada_estado, fila(t, uuid(0)).portada_origen], ['lista', 'ia']);
+    assert.equal(revision(t, uuid(0)).fuente, 'google');
+    assert.equal(revision(t, uuid(0)).pagina, 'https://target.com/p/vela');
+    assert.equal(instrucciones[0], INSTRUCCION_COMPROBAR_GOOGLE);
+    assert.equal(instrucciones[1], INSTRUCCION_COMPROBAR);
+    assert.ok(fotos(t).objetos.has(`extras/${uuid(0)}/01.jpg`));
+    assert.ok(fotos(t).objetos.has(`extras/${uuid(1)}/01.jpg`));
+  } finally { t.db.close(); }
+});
+
+test('portadas (#1064): si Google devuelve foto < 500 px o Claude la rechaza, cae a generación IA', async () => {
+  const t = await preparar(1, { portadas_activo: '1', portadas_aprobacion: '0' });
+  t.db.prepare("update productos set categoria='hogar', marca='Brightroom', nombre='Organizador' where id=?").run(uuid(0));
+  const d = dependencias([{ ok: false, problemas: ['otro color'], foto_mala: false }, OK]);
+  d.deps.buscarGoogle = async () => [
+    { bytes: pngFalso(400, 400).buffer as ArrayBuffer, pagina: 'https://ej.com/chica', imagen: 'https://ej.com/chica.png' },
+    { bytes: pngFalso(900, 900).buffer as ArrayBuffer, pagina: 'https://ej.com/otra', imagen: 'https://ej.com/otra.png' },
+  ];
+  try {
+    await procesarPortadas(t.env, d.deps);
+    assert.equal(d.llamadas.generar.length, 1, 'al fallar candidatas de Google, generó con IA');
+    assert.equal(fila(t, uuid(0)).portada_estado, 'lista');
+    assert.equal(revision(t, uuid(0)).fuente, undefined);
+  } finally { t.db.close(); }
+});
+
+test('portadas (#1064): la cola prioriza mercancía general con stock >= 3 sin publicar en ML sobre piezas más caras con stock < 3 o ropa', async () => {
+  const t = await preparar(4, { portadas_activo: '1', portadas_tope_diario: '2' });
+  // 0 ($400): ropa stock 3; 1 ($300): hogar stock 1 (bloqueada por piso); 2 ($200): hogar stock 3 (lista ML); 3 ($100): juguetes stock 4 (lista ML).
+  t.db.prepare("update productos set categoria='ropa', stock=3 where id=?").run(uuid(0));
+  t.db.prepare("update productos set categoria='hogar', stock=1 where id=?").run(uuid(1));
+  t.db.prepare("update productos set categoria='hogar', stock=3 where id=?").run(uuid(2));
+  t.db.prepare("update productos set categoria='juguetes', stock=4 where id=?").run(uuid(3));
+  const d = dependencias();
+  try {
+    await procesarPortadas(t.env, d.deps);
+    assert.deepEqual([0, 1, 2, 3].map((i) => fila(t, uuid(i)).portada_estado), [null, null, 'revisar', 'revisar']);
+  } finally { t.db.close(); }
+});
+
+test('portadas (#1064): mejorarFotoOficial sube copia 1200 de Target o reencola a IA sin volver a marcar oficial', async (t0) => {
+  const origFetch = globalThis.fetch;
+  t0.after(() => { globalThis.fetch = origFetch; });
+  const t = await preparar(2, { portadas_activo: '1' });
+  t.db.prepare("update productos set recorte_estado='original', portada_estado='oficial', upc='00840397509904' where id=?").run(uuid(0));
+  t.db.prepare("update productos set recorte_estado='original', portada_estado='oficial', upc='00840397509911' where id=?").run(uuid(1));
+  referencia(t, '840397509904');
+  referencia(t, '840397509911');
+  t.db.prepare("update imagenes_upc set url='https://target.scene7.com/is/image/Target/GUEST_A?wid=400&hei=400' where upc='840397509904'").run();
+  t.db.prepare("update imagenes_upc set url='https://target.scene7.com/is/image/Target/GUEST_B?wid=400&hei=400' where upc='840397509911'").run();
+  globalThis.fetch = (async (url: string) => {
+    if (url.includes('GUEST_A') && url.includes('wid=1200')) {
+      return new Response(pngFalso(1200, 1200), { status: 200, headers: { 'content-type': 'image/png' } });
+    }
+    return new Response('bloqueado', { status: 403 });
+  }) as typeof fetch;
+  try {
+    assert.equal(await mejorarFotoOficial(t.env, uuid(0), '00840397509904'), true);
+    assert.equal(fila(t, uuid(0)).portada_estado, 'lista');
+    assert.ok(fotos(t).objetos.has(`extras/${uuid(0)}/01.jpg`));
+
+    assert.equal(await mejorarFotoOficial(t.env, uuid(1), '00840397509911'), false);
+    assert.equal(fila(t, uuid(1)).portada_estado, null);
+    assert.ok(fila(t, uuid(1)).portada_revision, 'deja revision para que la pasada oficial no la vuelva a marcar');
+    const d = dependencias([OK]);
+    await procesarPortadas(t.env, d.deps);
+    assert.equal(fila(t, uuid(1)).portada_estado, 'revisar', 'el cron la generó con IA en vez de re-marcarla oficial');
+  } finally { t.db.close(); }
 });

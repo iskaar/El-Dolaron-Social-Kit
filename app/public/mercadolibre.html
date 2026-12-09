@@ -124,6 +124,28 @@
     <div id="conexion"><p class="vacio">Cargando…</p></div>
   </section>
 
+  <section class="panel" id="panel-lote" aria-labelledby="h-lote" hidden>
+    <h2 id="h-lote">Publicar en lote</h2>
+    <p class="nota" style="margin:-4px 0 10px">
+      Publica mercancía general nueva con 3 o más existencias (o confirmada en piso), sin duplicados ni marcas restringidas, validando cada pieza con Mercado Libre antes de crearla. <strong>No despausa ninguna publicación pausada.</strong>
+    </p>
+    <div class="config-form" style="margin-top:0; padding-top:0; border-top:0">
+      <label for="lote-precio">Precio mínimo de tienda ($ MXN)
+        <input id="lote-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100">
+      </label>
+      <label for="lote-limite">Piezas por lote (1–15)
+        <input id="lote-limite" type="number" min="1" max="15" step="1" inputmode="numeric" value="10">
+      </label>
+      <label style="display:flex; gap:8px; align-items:center; font-weight:500; padding-bottom:8px">
+        <input id="lote-portada" type="checkbox" checked style="width:auto">
+        Solo con portada lista / oficial o catálogo por UPC
+      </label>
+      <button type="button" id="lote-ver">Ver candidatas</button>
+      <button type="button" id="lote-publicar" class="primario">Publicar lote</button>
+    </div>
+    <div id="lote-salida" role="status" aria-live="polite" style="margin-top:12px"></div>
+  </section>
+
   <section class="panel" id="panel-piezas" aria-labelledby="h-piezas" hidden>
     <h2 id="h-piezas">Piezas</h2>
     <div class="pestanas" role="tablist" aria-label="Filtro de piezas" id="pestanas"></div>
@@ -264,6 +286,7 @@ async function cargarEstado() {
   pintarBanner();
   // Siempre a la vista, conectada o no: una venta en conflicto no puede esconderse
   // porque la sesion de ML vencio. Publicar sin conexion responde con su error.
+  $('panel-lote').hidden = !estado.conectado;
   $('panel-piezas').hidden = false;
   $('panel-ventas').hidden = false;
   cargarPiezas(true);
@@ -1017,6 +1040,126 @@ async function enviar(e) {
     textoDetalle ? h('div', { class: 'nota', style: 'margin-top:4px;overflow-wrap:anywhere' }, textoDetalle) : null));
   revisar();
 }
+
+/* ---------- publicar en lote (#1064) ---------- */
+
+const VIA_LOTE = {
+  portada_lista: 'Portada lista',
+  foto_oficial: 'Foto oficial',
+  solo_catalogo_upc: 'Solo catálogo por UPC',
+  foto_propia: 'Foto propia',
+};
+let ultimasCandidatasLote = [];
+for (const id of ['lote-precio', 'lote-limite', 'lote-portada']) $(id).addEventListener('change', () => { ultimasCandidatasLote = []; });
+
+function opcionesLote() {
+  const precioPesos = Number($('lote-precio').value);
+  const limite = Number($('lote-limite').value);
+  if (!Number.isInteger(precioPesos) || precioPesos < 35 || precioPesos > 100000) {
+    return { error: 'El precio mínimo de tienda debe ser un entero entre $35 y $100,000.' };
+  }
+  if (!Number.isInteger(limite) || limite < 1 || limite > 15) {
+    return { error: 'Las piezas por lote deben ser un entero entre 1 y 15.' };
+  }
+  return { precio_minimo: precioPesos * 100, limite, solo_con_portada: $('lote-portada').checked };
+}
+
+function pintarVistaLote(d) {
+  const r = d.resumen ?? {};
+  ultimasCandidatasLote = (d.piezas ?? []).map((x) => x.id);
+  const salida = $('lote-salida');
+  const nodos = [
+    h('div', { class: 'aviso' },
+      h('b', {}, `${r.elegibles_total ?? 0} piezas elegibles`),
+      ` (mostrando ${r.seleccionadas ?? 0}): `,
+      `${r.con_portada_lista ?? 0} con portada lista, ${r.con_foto_oficial ?? 0} con foto oficial, ${r.solo_catalogo_upc ?? 0} con UPC para catálogo. `,
+      r.sin_portada ? `Faltan portada en ${r.sin_portada}. ` : null,
+      (r.excluidas_politica || r.excluidas_duplicado)
+        ? `Excluidas automáticamente: ${r.excluidas_politica ?? 0} por política y ${r.excluidas_duplicado ?? 0} por duplicado.`
+        : null),
+  ];
+  if (d.piezas?.length) {
+    nodos.push(h('div', { style: 'margin-top:10px' }, d.piezas.map((x) =>
+      h('div', { class: 'venta' },
+        h('div', {},
+          h('div', { class: 'nombre' }, [x.codigo, x.nombre].filter(Boolean).join(' · ')),
+          h('div', { class: 'meta' }, [x.marca || 'Sin marca', `Tienda ${pesos(x.precio)}`, `Existencias: ${x.stock}`, x.upc ? `UPC ${x.upc}` : 'Sin UPC'].join(' · '))),
+        h('span', { class: 'insignia ok' }, VIA_LOTE[x.via_esperada] ?? x.via_esperada)))));
+  } else {
+    nodos.push(h('div', { class: 'vacio' }, 'No hay piezas elegibles con esos filtros.'));
+  }
+  if (d.excluidas_muestra?.length) {
+    nodos.push(h('details', { style: 'margin-top:8px' },
+      h('summary', { class: 'nota', style: 'cursor:pointer' }, `Ver muestra de piezas excluidas (${d.excluidas_muestra.length})`),
+      h('ul', { class: 'nota' }, d.excluidas_muestra.map((x) => h('li', {}, `${x.codigo ?? ''} ${x.nombre}: ${x.motivo}`)))));
+  }
+  salida.replaceChildren(...nodos);
+}
+
+function pintarResultadoLote(d) {
+  const pub = d.publicadas ?? [];
+  const sal = d.saltadas ?? [];
+  const err = d.errores ?? [];
+  const salida = $('lote-salida');
+  const nodos = [
+    h('div', { class: err.length || d.detenido_por ? 'aviso error' : 'aviso' },
+      h('b', {}, `Resultado del lote: ${pub.length} publicada${pub.length === 1 ? '' : 's'}, ${sal.length} saltada${sal.length === 1 ? '' : 's'}, ${err.length} error${err.length === 1 ? '' : 'es'}.`),
+      d.detenido_por === 'rate_limit' ? ' Se detuvo porque Mercado Libre pidió esperar (429).'
+        : d.detenido_por === 'sesion' ? ' Se detuvo porque venció la sesión de Mercado Libre.' : null),
+  ];
+  if (pub.length) {
+    nodos.push(h('div', { style: 'margin-top:10px' },
+      h('div', { class: 'nota', style: 'font-weight:700;margin-bottom:4px' }, 'Publicadas'),
+      pub.map((x) => h('div', { class: 'venta' },
+        h('div', {},
+          h('div', { class: 'nombre' }, `${x.codigo ?? ''} · ${x.nombre}`),
+          h('div', { class: 'meta' }, `${x.ml_item_id} · ${pesos(x.precio_ml)} · vía ${x.via}`)),
+        x.permalink ? h('a', { class: 'boton', href: x.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null))));
+  }
+  if (sal.length) {
+    nodos.push(h('div', { style: 'margin-top:10px' },
+      h('div', { class: 'nota', style: 'font-weight:700;margin-bottom:4px' }, 'Saltadas (sin error)'),
+      h('ul', { class: 'nota' }, sal.map((x) => h('li', {}, `${x.codigo ?? ''} ${x.nombre}: ${x.motivo}`)))));
+  }
+  if (err.length) {
+    nodos.push(h('div', { style: 'margin-top:10px' },
+      h('div', { class: 'error-texto', style: 'font-weight:700;margin-bottom:4px' }, 'Errores de Mercado Libre'),
+      h('ul', { class: 'error-texto' }, err.map((x) => h('li', {}, `${x.codigo ?? ''} ${x.nombre}: ${x.error}`)))));
+  }
+  salida.replaceChildren(...nodos);
+}
+
+$('lote-ver').addEventListener('click', async () => {
+  const opt = opcionesLote();
+  if (opt.error) { $('lote-salida').replaceChildren(h('div', { class: 'aviso error' }, opt.error)); return; }
+  $('lote-ver').disabled = $('lote-publicar').disabled = true;
+  $('lote-salida').replaceChildren(h('p', { class: 'vacio' }, 'Buscando candidatas…'));
+  const r = await api('/api/ml/lote/vista', { metodo: 'POST', cuerpo: opt });
+  $('lote-ver').disabled = $('lote-publicar').disabled = false;
+  if (!r.ok || !r.datos) {
+    $('lote-salida').replaceChildren(h('div', { class: 'aviso error' }, textoError(r, 'No se pudo consultar el lote.')));
+    return;
+  }
+  pintarVistaLote(r.datos);
+});
+
+$('lote-publicar').addEventListener('click', async () => {
+  const opt = opcionesLote();
+  if (opt.error) { $('lote-salida').replaceChildren(h('div', { class: 'aviso error' }, opt.error)); return; }
+  if (!confirm(`¿Publicar hasta ${opt.limite} piezas en Mercado Libre (tienda desde $${opt.precio_minimo / 100})?\n\nNo se despausará ninguna publicación pausada.`)) return;
+  $('lote-ver').disabled = $('lote-publicar').disabled = true;
+  $('lote-salida').replaceChildren(h('p', { class: 'vacio' }, 'Validando y publicando el lote en Mercado Libre… esto puede tardar unos segundos.'));
+  const cuerpo = ultimasCandidatasLote.length ? { ...opt, ids: ultimasCandidatasLote.slice(0, opt.limite) } : opt;
+  const r = await api('/api/ml/lote/publicar', { metodo: 'POST', cuerpo });
+  $('lote-ver').disabled = $('lote-publicar').disabled = false;
+  ultimasCandidatasLote = [];
+  if (!r.ok || !r.datos) {
+    $('lote-salida').replaceChildren(h('div', { class: 'aviso error' }, textoError(r, 'No se pudo publicar el lote.')));
+    return;
+  }
+  pintarResultadoLote(r.datos);
+  cargarPiezas(true);
+});
 
 pintarPestanas();
 await cargarEstado();
