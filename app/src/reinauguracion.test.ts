@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { reinauguracion, sentenciasDeVenta, disponibleDesde } from './dolarones.ts';
+import { BASES } from './legal.ts';
 import { tienda, codigoPrueba, PRODUCTO, DUENO } from './prueba-d1.ts';
 
 const DIA = 86_400_000;
@@ -188,6 +189,8 @@ test('cancelar la venta retira el bono y libera su lugar; si ya se gastó, la ca
   assert.equal((await t.pedir(`/api/ventas/${primera.cuerpo.id}/cancelar`, { motivo: 'prueba', caja: 'Salk 1' })).status, 200);
   assert.equal(t.bonos()[0].restante, 0);
   assert.equal(t.db.prepare("select sum(importe) as n from dolarones_movimientos where lote_id = ?").get(t.bonos()[0].id)!.n, 0);
+  // #1079: reimprimir el ticket cancelado ya no anuncia el bono retirado.
+  assert.equal((await t.pedir(`/api/ventas/${primera.cuerpo.id}?imprimir=1`, undefined, 'GET')).cuerpo.socio.bono_reinauguracion, 0);
   // Como en #684: el lugar se libera y el socio de la venta cancelada puede volver a ganarlo con otra compra.
   const nueva = await t.comprar('salk', c, MINIMO);
   assert.equal(nueva.cuerpo.bono_reinauguracion, BONO);
@@ -221,11 +224,14 @@ test('devolución parcial: bajo el mínimo retira el bono y libera el lugar; en 
   assert.equal(vA.cuerpo.bono_reinauguracion, BONO);
   assert.equal((await devolver(vA.cuerpo.id)).status, 201);
   assert.equal(t.bonos()[0].restante, BONO);
+  const enTicket = async () => (await t.pedir(`/api/ventas/${vA.cuerpo.id}?imprimir=1`, undefined, 'GET')).cuerpo.socio.bono_reinauguracion;
+  assert.equal(await enTicket(), BONO, 'bono conservado: la reimpresión lo sigue mostrando');
   // Devolver otra deja $150: bajo el mínimo, se retira.
   const baja = await devolver(vA.cuerpo.id);
   assert.equal(baja.status, 201, JSON.stringify(baja.cuerpo));
   assert.equal(t.bonos()[0].restante, 0);
   assert.equal(t.db.prepare("select count(*) as n from dolarones_movimientos where tipo = 'reverso_reinauguracion'").get()!.n, 1);
+  assert.equal(await enTicket(), 0, '#1079: bono retirado, la reimpresión no lo anuncia');
 
   // 2 piezas de $200 = $400: devolver una deja $200: se retira de una vez.
   const vB = await t.comprar('salk', b, 20_000, {}, 2);
@@ -336,15 +342,24 @@ test('/cm enciende el bono sin desplegar, rechaza datos mal formados y muestra l
 
   const guardado = await t.pedir('/api/cm', { env: { ...c, REINAUG_TIENDAS: 'salk:15000, romero:15000' } }, 'PUT');
   assert.equal(guardado.status, 200, JSON.stringify(guardado.cuerpo));
+  // #1079: la respuesta del guardado ya trae la tarjeta encendida, sin recargar.
+  assert.deepEqual(guardado.cuerpo.reinauguracion, [{ tienda: 'salk', bonos: 0, cupo: 200 }, { tienda: 'romero', bonos: 0, cupo: 200 }]);
   const socio = await t.alta();
   assert.equal((await t.comprar('salk', socio, MINIMO)).cuerpo.bono_reinauguracion, BONO);
   const estado = (await t.pedir('/api/cm', undefined, 'GET')).cuerpo;
   assert.deepEqual(estado.reinauguracion, [{ tienda: 'salk', bonos: 1, cupo: 200 }, { tienda: 'romero', bonos: 0, cupo: 200 }]);
   assert.equal(estado.env_overrides.find((e: { clave: string }) => e.clave === 'REINAUG_TIENDAS').efectivo, 'salk:15000,romero:15000');
   // Heredar del wrangler (sin valor) lo apaga otra vez.
-  assert.equal((await t.pedir('/api/cm', { env: { REINAUG_CUPO: null } }, 'PUT')).status, 200);
-  assert.equal((await t.pedir('/api/cm', undefined, 'GET')).cuerpo.reinauguracion, null);
+  assert.equal((await t.pedir('/api/cm', { env: { REINAUG_CUPO: null } }, 'PUT')).cuerpo.reinauguracion, null);
   t.db.close();
+});
+
+test('las bases publicadas traen el 7 ter y wrangler pide aceptar esa misma versión', () => {
+  assert.ok(BASES.includes('\n7 ter. Bono de reinauguración de diciembre de 2026\n'));
+  const version = /^Versión (\S+),/m.exec(BASES)![1];
+  for (const archivo of ['wrangler.jsonc', 'wrangler.sandbox.jsonc'])
+    assert.ok(readFileSync(archivo, 'utf8').includes(`"BASES_APROBADAS_VERSION": "${version}"`), archivo);
+  assert.equal(version, '2026-12-v8');
 });
 
 test('la caja, el ticket, el portal y la guía conocen el bono; wrangler lo deja apagado', () => {
