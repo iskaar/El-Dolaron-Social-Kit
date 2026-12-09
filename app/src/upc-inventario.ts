@@ -73,11 +73,20 @@ export async function capturaSumada(env: Env, id: string, correo: string) {
  * #783: las etiquetas de un «+N» de captura quedan debidas con el folio de su ajuste (migración 074). Va en el mismo batch que el ajuste:
  * si el ajuste no quedó, o es un reintento del mismo folio, no inserta nada.
  */
-export const deudaEtiquetas = (env: Env, folio: string) => env.DB.prepare(`insert into etiquetas_deuda (id, producto_id, copias, creado_en)
-  select id, producto_id, cantidad, ajustado_en from conteo_ajustes where id = ? and motivo = 'entrada' on conflict (id) do nothing`).bind(folio);
+export const deudaEtiquetas = (env: Env, folio: string, porAprobar = false) => [
+  env.DB.prepare(`insert into etiquetas_deuda (id, producto_id, copias, creado_en, por_aprobar)
+    select id, producto_id, cantidad, ajustado_en, ? from conteo_ajustes where id = ? and motivo = 'entrada' on conflict (id) do nothing`).bind(porAprobar ? 1 : 0, folio),
+  // #1075: la pieza que nunca se ha etiquetado espera con su etiqueta normal mientras tenga una suma por aprobar (se lee en la cola sin tocar etiquetas_deuda).
+  ...(porAprobar ? [env.DB.prepare(`update productos set suma_por_aprobar = 1
+    where id = (select producto_id from etiquetas_deuda where id = ? and por_aprobar = 1) and not exists (select 1 from etiquetas_enviadas where producto_id = productos.id)`).bind(folio)] : []),
+];
+
+/** #1075: apaga la espera de la etiqueta normal cuando ya no quedan sumas por aprobar de esa pieza (aprobadas o deshechas). Depende solo del estado: se puede repetir. */
+export const soltarSumaRetenida = (env: Env, productoId: string) => env.DB.prepare(`update productos set suma_por_aprobar = 0
+  where id = ? and suma_por_aprobar = 1 and not exists (select 1 from etiquetas_deuda where producto_id = productos.id and por_aprobar = 1)`).bind(productoId);
 
 /** Misma guarda y changes() de cambiarExistencia: cero filas nunca deja rastro ni repone stock. */
-export async function sumarCaptura(env: Env, id: string, upc: string, grado: string, talla: string, cantidad: number, correo: string, propietario = 'dolaron') {
+export async function sumarCaptura(env: Env, id: string, upc: string, grado: string, talla: string, cantidad: number, correo: string, propietario = 'dolaron', porAprobar = false) {
   const previa = await capturaSumada(env, id, correo);
   if (previa) return previa;
   const pieza = await repetidaUpc(env, upc, grado, talla, propietario, id);
@@ -93,7 +102,7 @@ export async function sumarCaptura(env: Env, id: string, upc: string, grado: str
       select ?, id, coalesce(codigo, ''), nombre, 'entrada', ?, stock - ?, stock, ?, ? from productos
       where id = ? and actualizado_en = ? and changes() = 1`)
       .bind(id, cantidad, cantidad, correo, ahora, pieza.id, ahora),
-    deudaEtiquetas(env, id),
+    ...deudaEtiquetas(env, id, porAprobar),
   ]);
   const guardada = await capturaSumada(env, id, correo);
   if (guardada) return guardada;

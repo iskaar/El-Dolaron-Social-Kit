@@ -24,8 +24,9 @@ import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { tallaValida, esCalzado } from '../public/tallas.js';
 import {
   permiso, puede, quienEs, leerUsuario, yo, pedirAcceso, listarCuentas, guardarCuenta, resolverSolicitud, propietarioDe,
-  esDeCaja, soloComputadora, esRevendedora, esInversionista, cajasDe, tiendaDe, TIENDAS, esTienda, TIENDA_CENTRAL, puedeEditarInventario, type Usuario,
+  esDeCaja, soloComputadora, esRevendedora, esInversionista, esEntrenamiento, permitidaParaEntrenamiento, cajasDe, tiendaDe, TIENDAS, esTienda, TIENDA_CENTRAL, puedeEditarInventario, type Usuario,
 } from './cuentas.ts';
+import { rutaAprobaciones } from './aprobaciones.ts';
 import { cajeroEnTurno, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
 import { rutaPush } from './push.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
@@ -148,6 +149,9 @@ export function permitidaParaVendedor(pathname: string, metodo: string): boolean
   if (/^\/api\/borradores\/[^/]+\/(fusionar|analizar|imagen\/buscar)$/.test(pathname)) return metodo === 'POST';
   if (/^\/api\/borradores\/[^/]+\/imagen$/.test(pathname)) return metodo === 'PUT';
   if (pathname === '/api/captura/espejo') return metodo === 'GET' || metodo === 'PUT';   // #775: el celular también publica
+  // Aprobar lo capturado en entrenamiento (#1075): el servidor exige gerencia en cada llamada.
+  if (pathname === '/api/aprobaciones') return metodo === 'GET';
+  if (/^\/api\/aprobaciones\/(?:piezas|sumas)\/[0-9a-f-]{36}\/(?:aprobar|deshacer)$/i.test(pathname)) return metodo === 'POST';
   if (pathname === '/camara-remota' || pathname === '/camara-remota.js') return metodo === 'GET';
   if (pathname === '/api/camara/solicitud') return metodo === 'GET';
   if (/^\/api\/camara\/solicitud\/[^/]+\/(tomar|lista|cancelar)$/.test(pathname)) return metodo === 'POST';
@@ -292,6 +296,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
 
   const usuario = await leerUsuario(env, correo);
   const propietario = propietarioDe(usuario);
+  const porAprobar = esEntrenamiento(usuario) ? 1 : 0;   // #1075: lo que captura una cuenta en entrenamiento nace por aprobar
   // 400 y no 403: un 403 detiene la cola de fotos del celular como si hubiera vencido la sesión.
   if (precioRopa !== null && !PRECIOS_ROPA.includes(precioRopa) && !autorizarPrecio(usuario, { codigo: null, preciadaPorSistema: true })) {
     return json({ error: 'Solo gerencia escribe un precio fuera de los escalones de ropa.' }, 400);
@@ -301,6 +306,11 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
   if (existente && existente.propietario !== propietario) return json({ error: 'Pieza no encontrada.' }, 404);
   if (existente?.estado_analisis === 'descartado' || (precioRopa !== null && existente && formulario.get('solo_foto') !== '1')) {
     return json(existente, 201);
+  }
+
+  // #1075: una cuenta en entrenamiento no reescribe (foto, grado, talla) una pieza que no capturó o que gerencia ya aprobó. 400 y no 403 por la cola de fotos.
+  if (porAprobar && existente && !await env.DB.prepare('select 1 as x from productos where id = ? and por_aprobar = 1 and capturado_por = ?').bind(id, correo).first()) {
+    return json({ error: 'En entrenamiento solo se cambia lo que capturaste y gerencia aún no aprueba.' }, 400);
   }
 
   if (upc && !existente) {
@@ -328,7 +338,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
         ...(talla ? { talla } : {}),
         ...(conEdicion && typeof formulario.get('nombre') === 'string' ? { nombre: formulario.get('nombre') } : {}),
         ...(conEdicion && formulario.has('precio') ? { precio: Number(formulario.get('precio')) } : {}) }),
-    }), env, correo, undefined, true);   // #573: una foto no libera la etiqueta; la libera «Guardar» en la tarjeta de revisión
+    }), env, correo, undefined, true);   // #573: una foto no libera la etiqueta; la libera «Guardar» en la tarjeta de revisión (en entrenamiento, gerencia: #1075)
     let respuesta = await alta(true);
     // Una edición no autorizada se descarta y se guarda con los valores del manifiesto: un 403 aquí
     // detendría la cola de fotos con «Tu sesión venció». El 403 va antes de cualquier escritura.
@@ -349,8 +359,10 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
   // lo que el dueno ya corrigio se quedan; para volver a analizar esta "Reintentar
   // analisis". La camara no manda esta marca: su reenvio si actualiza todo.
   if (formulario.get('solo_foto') === '1') {
-    const { meta } = await env.DB.prepare("update productos set foto_key = ?, actualizado_en = ?, recorte_estado=case when recorte_estado='original' then 'original' else null end, recorte_fecha=null, recorte_revision=null where id = ?")
-      .bind(fotoKey, new Date().toISOString(), id)
+    // #1075: una cuenta en entrenamiento solo cambia la foto de lo que ella capturó y gerencia aún no aprueba.
+    const { meta } = await env.DB.prepare(`update productos set foto_key = ?, actualizado_en = ?, recorte_estado=case when recorte_estado='original' then 'original' else null end, recorte_fecha=null, recorte_revision=null where id = ?
+      and (? = 0 or (por_aprobar = 1 and capturado_por = ?))`)
+      .bind(fotoKey, new Date().toISOString(), id, porAprobar, correo)
       .run();
     if (meta.changes) { await subirFoto(); await reiniciarRecorte(env, id); await reiniciarPortada(env, id); }
     if (meta.changes > 0) return json({ id });
@@ -365,11 +377,11 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
     // El reenvío de una foto conserva el precio revisado, el código y el stock ya vendido.
     await env.DB.prepare(
       `insert into productos (id, nombre, marca, categoria, precio, estado_analisis, destino, semana_ingreso,
-                              estado_fisico, stock, talla, foto_key, capturado_por, creado_en, actualizado_en, propietario, por_revisar)
-       values (?, ?, ?, 'ropa', ?, 'listo', 'etiqueta', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                              estado_fisico, stock, talla, foto_key, capturado_por, creado_en, actualizado_en, propietario, por_revisar, por_aprobar)
+       values (?, ?, ?, 'ropa', ?, 'listo', 'etiqueta', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
        on conflict (id) do nothing`,
     ).bind(id, nombreRopa(prenda, marca, paquete), marca, precioRopa, semanaIngreso(ahora), estadoFisico, cantidad, talla, fotoKey,
-      capturadoPor, ahora.toISOString(), ahora.toISOString(), propietario).run();
+      capturadoPor, ahora.toISOString(), ahora.toISOString(), propietario, porAprobar).run();
     await subirFoto();
     const guardada = await env.DB.prepare('select id, nombre, marca, precio, estado_fisico, estado_analisis, stock, talla, codigo, por_revisar from productos where id = ?')
       .bind(id).first<{ estado_analisis: string; nombre: string; marca: string; codigo: string | null }>();
@@ -377,8 +389,8 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
     return json(guardada ? { ...guardada, ...partesDeNombre(guardada.nombre, guardada.marca) } : guardada, 201);
   }
   const fotoGuardada = await env.DB.prepare(
-    `insert into productos (id, semana_ingreso, estado_fisico, stock, talla, foto_key, capturado_por, creado_en, actualizado_en, propietario, upc, por_revisar)
-     select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1
+    `insert into productos (id, semana_ingreso, estado_fisico, stock, talla, foto_key, capturado_por, creado_en, actualizado_en, propietario, upc, por_revisar, por_aprobar)
+     select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?
      where (exists (select 1 from productos where id = ?) or ? = ''
        or not exists (select 1 from productos where ${MISMO_UPC} and id <> ?))
        and not exists (select 1 from conteo_ajustes where id = ?)
@@ -400,7 +412,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
            and propietario = productos.propietario and ltrim(upc, '0') = ltrim(productos.upc, '0')
            and estado_fisico = excluded.estado_fisico and coalesce(talla, '') = coalesce(excluded.talla, '') and id <> productos.id)`,
   )
-    .bind(id, semanaIngreso(ahora), estadoFisico, cantidad, talla, fotoKey, capturadoPor, ahora.toISOString(), ahora.toISOString(), propietario, upc,
+    .bind(id, semanaIngreso(ahora), estadoFisico, cantidad, talla, fotoKey, capturadoPor, ahora.toISOString(), ahora.toISOString(), propietario, upc, porAprobar,
       id, normalizarUpc(upc), propietario, normalizarUpc(upc), estadoFisico, claveTalla(talla), id, id)
     .run();
   if (!fotoGuardada.meta.changes) {
@@ -443,6 +455,13 @@ const COLUMNAS_LISTA = `id, codigo, nombre, categoria, marca, talla, precio_list
 const LIMITE_PENDIENTES = 200;
 
 /**
+ * #1075: la pieza que nunca ha etiquetado y tiene un «+N» de entrenamiento sin aprobar (productos.suma_por_aprobar = 1) espera: su etiqueta normal
+ * saldría con la existencia que incluye esas unidades, y ninguna etiqueta sale de lo capturado en entrenamiento antes de la aprobación. `p` = alias de productos.
+ * Una pieza ya etiquetada no se frena: la deuda retenida es la que no sale, y reimprimir lo anterior sigue como siempre.
+ */
+const SIN_SUMA_RETENIDA = (p: string) => `${p}.suma_por_aprobar = 0`;
+
+/**
  * Imprimir (#493): solo lo que falta por etiquetar, filtrado aqui y no en el telefono (antes bajaba hasta 2000 filas).
  * Pendiente = la lista de Imprimir (lista, de etiqueta, con precio y existencia) sin marca en `etiquetas_enviadas`, o
  * cuya marca ya no dice lo mismo que la pieza: la misma comparacion (precio, tachado, nombre y talla) que `reclamarEtiquetas`.
@@ -453,8 +472,8 @@ async function listarEtiquetasPendientes(env: Env, propietario: string): Promise
   const { results } = await env.DB.prepare(
     `select * from (select productos.rowid as fila, ${COLUMNAS_LISTA}
        from productos left join etiquetas_enviadas on producto_id = productos.id
-       where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and stock > 0
-         and (producto_id is null or etiqueta_precio <> precio
+       where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and stock > 0 and por_aprobar = 0
+         and ${SIN_SUMA_RETENIDA('productos')} and (producto_id is null or etiqueta_precio <> precio
            or etiqueta_precio_lista <> case when precio_lista > precio then precio_lista else 0 end
            or etiqueta_nombre <> trim(nombre) or etiqueta_talla <> trim(coalesce(talla, '')))
        order by creado_en desc, productos.rowid desc limit ${LIMITE_PENDIENTES}) order by creado_en asc, fila asc`,
@@ -462,7 +481,7 @@ async function listarEtiquetasPendientes(env: Env, propietario: string): Promise
   return json(results.map(({ fila: _, ...pieza }) => pieza));
 }
 
-async function listarBorradores(url: URL, env: Env, propietario: string): Promise<Response> {
+async function listarBorradores(url: URL, env: Env, propietario: string, soloDe = ''): Promise<Response> {   // soloDe (#1075): una cuenta en entrenamiento solo ve lo que ella capturó
   const estado = url.searchParams.get('estado');
   const desde = url.searchParams.get('desde');
   // `cambios`: solo lo modificado despues (indice de la migracion 038), con las descartadas
@@ -484,10 +503,10 @@ async function listarBorradores(url: URL, env: Env, propietario: string): Promis
   const consulta = `select ${COLUMNAS_LISTA}
                     from productos left join etiquetas_enviadas on producto_id = productos.id
                     where productos.rowid in (select rowid from productos
-                    where sin_inventario = 0 and propietario = ? ${cambios ? 'and actualizado_en > ?' : "and estado_analisis <> 'descartado'"}
+                    where sin_inventario = 0 and propietario = ? ${soloDe ? 'and capturado_por = ?' : ''} ${cambios ? 'and actualizado_en > ?' : "and estado_analisis <> 'descartado'"}
                       ${estado ? 'and estado_analisis = ?' : ''} ${desde ? 'and creado_en >= ?' : ''}
                     order by creado_en desc, rowid desc limit 2000) order by creado_en asc, productos.rowid asc`;
-  const filtros = [propietario, ...(cambios ? [cambios] : []), ...(estado ? [estado] : []), ...(desde ? [desde] : [])];
+  const filtros = [propietario, ...(soloDe ? [soloDe] : []), ...(cambios ? [cambios] : []), ...(estado ? [estado] : []), ...(desde ? [desde] : [])];
   const sentencia = env.DB.prepare(consulta).bind(...filtros);
   const { results } = await sentencia.all<FilaBorrador>();
   return json(results);
@@ -886,7 +905,8 @@ async function capturaUpcGuardada(id: string, leido: string, env: Env, ctx?: Exe
 
 async function sumarUpc(id: string, upc: string, grado: string, talla: string, cantidad: number, env: Env, correo: string, ctx?: ExecutionContext, propietario = 'dolaron'): Promise<Response | null> {
   try {
-    const sumada = await sumarCaptura(env, id, upc, grado, talla, cantidad, correo, propietario);
+    // #1075: el «+N» de una cuenta en entrenamiento aplica la existencia pero deja su etiqueta retenida hasta que gerencia la apruebe.
+    const sumada = await sumarCaptura(env, id, upc, grado, talla, cantidad, correo, propietario, esEntrenamiento(await leerUsuario(env, correo)));
     if (!sumada) return null;
     if (sumada.propietario !== propietario) return json({ error:'Pieza no encontrada.' }, 404);
     if (propietario !== 'dolaron') {
@@ -916,7 +936,8 @@ async function capturarPorUpc(request: Request, env: Env, correo: string, ctx?: 
   const talla = cuerpo.talla === undefined || cuerpo.talla === '' || cuerpo.talla === null ? null : cuerpo.talla;
   if (talla !== null && (typeof talla !== 'string' || !tallaValida(talla))) return json({ error: 'Talla invalida.' }, 400);
   const editando = nombreEditado !== undefined || cuerpo.precio !== undefined;
-  const usuario = editando ? await leerUsuario(env, correo) : null;
+  const usuario = await leerUsuario(env, correo);
+  const entrenando = esEntrenamiento(usuario);   // #1075: lo que captura nace por aprobar (y por revisar)
   const validarEdicion = (nombre: string, precio: number): Response | null => {
     // El precio de un alta por UPC sale del manifiesto: solo el dueño lo cambia (#479).
     if (cuerpo.precio !== undefined && cuerpo.precio !== precio && !autorizarPrecio(usuario, { codigo: null, preciadaPorSistema: true })) {
@@ -968,8 +989,8 @@ async function capturarPorUpc(request: Request, env: Env, correo: string, ctx?: 
   // Una sola inserción completa: dos reintentos nunca restauran stock ni ven una pieza a medio llenar.
   await env.DB.prepare(`insert into productos
     (id, upc, nombre, marca, categoria, precio_lista, precio, precio_sugerido, estado_fisico, stock, talla, semana_ingreso,
-     capturado_por, creado_en, actualizado_en, estado_analisis, destino, propietario, por_revisar)
-    select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'listo', 'etiqueta', 'dolaron', ${porRevisar ? 1 : 0}
+     capturado_por, creado_en, actualizado_en, estado_analisis, destino, propietario, por_revisar, por_aprobar)
+    select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'listo', 'etiqueta', 'dolaron', ${porRevisar || entrenando ? 1 : 0}, ${entrenando ? 1 : 0}
     where not exists (select 1 from productos where ${MISMO_UPC})
       and not exists (select 1 from conteo_ajustes where id = ?) on conflict (id) do nothing`)
     .bind(cuerpo.id, leido, nombre, ficha.marca.trim().slice(0, 60), categoria, precioLista, precio, sugerido, estado, stock, talla,
@@ -995,13 +1016,14 @@ async function capturarDesconocido(request: Request, env: Env, ctx: ExecutionCon
   if (typeof estado !== 'string' || !ESTADOS_FISICOS.has(estado)) return json({ error: 'Estado físico inválido.' }, 400);
   const guardada = await capturaUpcGuardada(cuerpo.id, leido, env, undefined, correo);
   if (guardada) return guardada;
+  const entrenando = esEntrenamiento(await leerUsuario(env, correo));   // #1075
   const sumada = await sumarUpc(cuerpo.id, leido, estado, '', stock, env, correo);
   if (sumada) return sumada;
   if (await fichaDeManifiesto(upc, env)) return json({ error: 'Ese código sí está en la hoja: vuelve a escanearlo.' }, 409);
   const ahora = new Date();
   const { meta } = await env.DB.prepare(`insert into productos
-    (id, upc, nombre, estado_fisico, stock, semana_ingreso, capturado_por, creado_en, actualizado_en, estado_analisis, destino, propietario, por_revisar)
-    select ?, ?, '', ?, ?, ?, ?, ?, ?, 'pendiente', 'etiqueta', 'dolaron', 1
+    (id, upc, nombre, estado_fisico, stock, semana_ingreso, capturado_por, creado_en, actualizado_en, estado_analisis, destino, propietario, por_revisar, por_aprobar)
+    select ?, ?, '', ?, ?, ?, ?, ?, ?, 'pendiente', 'etiqueta', 'dolaron', 1, ${entrenando ? 1 : 0}
     where not exists (select 1 from productos where ${MISMO_UPC})
       and not exists (select 1 from conteo_ajustes where id = ?) on conflict (id) do nothing`)
     .bind(cuerpo.id, leido, estado, stock, semanaIngreso(ahora), correo, ahora.toISOString(), ahora.toISOString(), 'dolaron', upc, estado, '', cuerpo.id).run();
@@ -1321,6 +1343,8 @@ async function revisarCaptura(id: string, request: Request, env: Env, correo: st
   // #573: en la revisión de una pieza nueva el precio y el nombre se editan como en la tarjeta UPC. Ropa conserva sus precios fijos.
   const libre = conBanda && !!fila.por_revisar;
   const usuario = await leerUsuario(env, correo);
+  // #1075: quien está en entrenamiento no libera la revisión (#573): la aprueba gerencia.
+  if (cambios.confirmar && esEntrenamiento(usuario)) return json({ error: 'En entrenamiento gerencia aprueba la pieza: no se confirma desde aquí.' }, 403);
   // Ropa sin código (#714): escalones para todos; un precio libre solo lo escribe quien fija precios (dueño). Repetir el precio actual no cuenta.
   const fijo = typeof cambios.precio === 'number' && PRECIOS_ROPA.includes(cambios.precio);
   if (cambios.precio !== undefined && (typeof cambios.precio !== 'number' || !Number.isSafeInteger(cambios.precio) || cambios.precio <= 0
@@ -1430,7 +1454,7 @@ async function prepararEtiquetas(request: Request, env: Env, propietario: string
   const seleccion = JSON.stringify(limpios);
   // Una por una y en orden de captura: cada codigo nuevo ve el anterior (CODIGO_NUEVO).
   const { results: porCodificar } = await env.DB.prepare(
-    `select id from productos where id in (select value from json_each(?)) and propietario = ? and estado_analisis = 'listo' and precio > 0 and (codigo is null or codigo = '') order by rowid`,
+    `select id from productos where id in (select value from json_each(?)) and propietario = ? and estado_analisis = 'listo' and precio > 0 and por_aprobar = 0 and (codigo is null or codigo = '') order by rowid`,
   )
     .bind(seleccion, propietario)
     .all<{ id: string }>();
@@ -1438,7 +1462,7 @@ async function prepararEtiquetas(request: Request, env: Env, propietario: string
   if (porCodificar.length) {
     await env.DB.batch(porCodificar.map(({ id }) => env.DB.prepare(
       `update productos set codigo = ${CODIGO_NUEVO}, actualizado_en = ?, modificado_por = ?
-       where id = ? and estado_analisis = 'listo' and precio > 0 and (codigo is null or codigo = '')`,
+       where id = ? and estado_analisis = 'listo' and precio > 0 and por_aprobar = 0 and (codigo is null or codigo = '')`,
     ).bind(ahora, correo, id)));
   }
 
@@ -1497,7 +1521,7 @@ async function reclamarLote(env: Env, propietario: string, ids: string[], { reim
     `insert into etiquetas_enviadas (producto_id, etiqueta_en, etiqueta_precio, etiqueta_precio_lista, etiqueta_nombre, etiqueta_talla, etiqueta_origen)
      select id, ?, precio, case when precio_lista > precio then precio_lista else 0 end, trim(nombre), trim(coalesce(talla, '')), ?
      from productos where id = ? and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta'
-       and trim(nombre) <> '' and precio > 0 and codigo <> '' and stock > 0
+       and trim(nombre) <> '' and precio > 0 and codigo <> '' and stock > 0 and por_aprobar = 0 and ${SIN_SUMA_RETENIDA('productos')}
        and (? is null or ${VERSION_ETIQUETA} = ?)
      on conflict (producto_id) do update set etiqueta_en = excluded.etiqueta_en, etiqueta_precio = excluded.etiqueta_precio,
        etiqueta_precio_lista = excluded.etiqueta_precio_lista, etiqueta_nombre = excluded.etiqueta_nombre,
@@ -1556,7 +1580,7 @@ async function soltarEtiquetas(request: Request, env: Env, propietario: string):
 
 /** Lo que la automática de la PC puede etiquetar de una pieza (alias `p`): lista, de etiqueta, con nombre, precio y existencia. El código (`p.codigo <> ''`) se pide aparte: se asigna al imprimir la primera vez. */
 const PIEZA_ETIQUETABLE = `p.sin_inventario = 0 and p.estado_analisis = 'listo' and p.destino = 'etiqueta' and p.precio > 0 and p.stock > 0
-  and p.por_revisar = 0 and trim(p.nombre) <> ''`;
+  and p.por_revisar = 0 and p.por_aprobar = 0 and ${SIN_SUMA_RETENIDA('p')} and trim(p.nombre) <> ''`;
 
 /**
  * POST `{ crear: [{ id, producto_id, copias }] }` (#787): un aparato que no imprime manda una REIMPRESIÓN explícita a la PC.
@@ -1615,7 +1639,7 @@ async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario
     const { results } = await env.DB.prepare(
       `select d.id, d.producto_id, min(d.copias, p.stock) as copias, d.reimpresion
        from etiquetas_deuda d join productos p on p.id = d.producto_id left join etiquetas_enviadas e on e.producto_id = d.producto_id
-       where d.reclamada_en = '' and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
+       where d.reclamada_en = '' and d.por_aprobar = 0 and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
          and (d.reimpresion = 1 or e.etiqueta_en < d.creado_en)
        order by d.creado_en limit 50`,
     ).bind(desde, propietario).all();
@@ -1641,7 +1665,7 @@ async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario
   }
   const ahora = new Date().toISOString();
   const resultados = await env.DB.batch(ids.map((id) => env.DB.prepare(
-    `update etiquetas_deuda set reclamada_en = ? where id = ? and reclamada_en = '' and ${propia}`).bind(ahora, id, propietario)));
+    `update etiquetas_deuda set reclamada_en = ? where id = ? and reclamada_en = '' and por_aprobar = 0 and ${propia}`).bind(ahora, id, propietario)));
   const { results } = await env.DB.prepare(`select id from etiquetas_deuda where id in (select value from json_each(?)) and ${propia}`)
     .bind(JSON.stringify(ids), propietario).all<{ id: string }>();
   return json({ reclamadas: ids.filter((_, i) => (resultados[i]?.meta?.changes ?? 0) > 0), existen: results.map((r) => r.id), ahora });
@@ -3001,6 +3025,11 @@ export default {
       // La tienda de lo que se cobra es la de esta cuenta de Access (R1 de #793), nunca la que mande el navegador.
       const tienda = tiendaDe(usuario);
       if (regla !== 'cuenta') {
+        // Entrenamiento (#1075): lista cerrada por identidad (aplica además de la del host del celular). Lo que no está: 403 en la API y de vuelta a /inventario en las pantallas.
+        if (esEntrenamiento(usuario) && !permitidaParaEntrenamiento(pathname, request.method)) {
+          if (!pathname.startsWith('/api/') && request.method === 'GET') return Response.redirect(`${url.origin}/inventario`, 302);
+          return json({ error: 'Tu cuenta es de entrenamiento: solo captura en Inventario.' }, 403);
+        }
         if (!puede(usuario, regla)) {
           // Una pantalla lleva a donde se pide acceso; una llamada de la API
           // recibe el error tal cual.
@@ -3043,6 +3072,7 @@ export default {
         const cuentaYo = await leerUsuario(env, correo);
         return await yo(env, correo, soloComputadora(cuentaYo) ? await cajeroEnTurno(request, env, tiendaDe(cuentaYo)) : null, !!env.HOST_VENDEDOR && url.hostname === env.HOST_VENDEDOR);
       }
+      if (pathname === '/api/aprobaciones' || pathname.startsWith('/api/aprobaciones/')) return await rutaAprobaciones(request, env, ctx, pathname, correo);   // solo gerencia (cuentas.ts, DUENO)
       if (pathname === '/api/captura/espejo') return await rutaEspejoCaptura(request, env, usuario!);
       if (pathname === '/api/camara/solicitud' || pathname.startsWith('/api/camara/solicitud/')) {
         return await rutaCamaraRemota(request, env, pathname, usuario!);
@@ -3199,7 +3229,8 @@ export default {
           return await crearBorrador(request, env, ctx, url, correo);
         }
         if (request.method === 'GET') {
-          return await listarBorradores(url, env, propietarioDe(await leerUsuario(env, correo)));
+          const lector = await leerUsuario(env, correo);
+          return await listarBorradores(url, env, propietarioDe(lector), esEntrenamiento(lector) ? correo : '');
         }
         return json({ error: 'Metodo no permitido.' }, 405);
       }

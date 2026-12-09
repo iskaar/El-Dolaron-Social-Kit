@@ -20,11 +20,16 @@ import { avisarDueno } from './avisos.ts';
 // `revendedora`: externa (Issue #575). Solo /vender: aparta 48 h sin anticipo y ve lo suyo; nunca la caja.
 // `supervisor`: lo asigna el dueño (#837) a cuentas que ya tienen otro rol (casi siempre cajero). Aprueba con su PIN, en la caja, devolver dinero y cancelar un ticket pasados 5 minutos; y si es quien cobra, lo hace directo.
 //   Descuentos, cupones y cambios de precio siguen siendo solo del dueño. No abre pantallas por si solo.
+// `entrenamiento`: sub-rol de quien aprende a capturar (#1075), como `supervisor` va encima de `capturista` (guardarCuenta lo agrega). Solo abre /inventario → Capturar:
+//   lo que captura nace «por aprobar» y ninguna etiqueta sale hasta que gerencia lo apruebe. Su lista cerrada de rutas es `permitidaParaEntrenamiento`. Con `dueno` no tiene efecto.
 // `inversionista`: socio capitalista (Issue #610). Solo ve /tablero y GET /api/tablero (agregados, sin personas). No es `socio`: esa palabra es el cliente Dolarones.
-export type Rol = 'dueno' | 'cajero' | 'capturista' | 'computadora' | 'finanzas' | 'auxiliar' | 'revendedora' | 'inversionista' | 'supervisor';
-export const ROLES: readonly Rol[] = ['dueno', 'cajero', 'capturista', 'computadora', 'finanzas', 'auxiliar', 'revendedora', 'inversionista', 'supervisor'];
+export type Rol = 'dueno' | 'cajero' | 'capturista' | 'computadora' | 'finanzas' | 'auxiliar' | 'revendedora' | 'inversionista' | 'supervisor' | 'entrenamiento';
+export const ROLES: readonly Rol[] = ['dueno', 'cajero', 'capturista', 'computadora', 'finanzas', 'auxiliar', 'revendedora', 'inversionista', 'supervisor', 'entrenamiento'];
 /** Quien autoriza que salga dinero de vuelta al cliente (devolver dinero de una pieza, cancelar pasados 5 minutos): el dueño o un supervisor (#837). */
 export const apruebaDinero = (roles: readonly Rol[]): boolean => roles.includes('dueno') || roles.includes('supervisor');
+/** Cuenta en entrenamiento (#1075): activa, con el sub-rol y sin ser gerencia (gerencia gana). Decide por identidad, nunca por lo que mande el navegador. */
+export const esEntrenamiento = (usuario: Usuario | null): boolean =>
+  !!usuario?.activo && usuario.roles.includes('entrenamiento') && !usuario.roles.includes('dueno');
 /** Lo que recibe alguien al aprobarle el acceso si no se escoge otra cosa. */
 export const ROL_POR_OMISION: Rol = 'cajero';
 
@@ -162,6 +167,7 @@ export function permiso(pathname: string, metodo: string): Regla {
 
   if (ruta === '/api/tablero') return metodo === 'GET' ? INVERSIONISTA : DUENO;
   if (ruta === '/api/mensajes' || ruta === '/api/mensajes/responder') return DUENO;
+  if (ruta === '/api/aprobaciones' || ruta.startsWith('/api/aprobaciones/')) return DUENO;   // #1075: solo gerencia lista, aprueba y deshace lo capturado en entrenamiento
   if (ruta === '/api/contactos' || ruta === '/api/contactos.csv' || ruta.startsWith('/api/contactos/')) return DUENO;   // #1045: lectura, CSV y toda escritura, solo gerencia
   // #909: solo gerencia, explícito aunque sea el valor por omisión. #910: `finanzas` solo lee el saldo (GET /api/dinero); toda escritura es de gerencia.
   if (ruta === '/api/dinero' || ruta.startsWith('/api/dinero/')) return ruta === '/api/dinero' && metodo === 'GET' ? ['finanzas'] : DUENO;
@@ -239,6 +245,40 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/impresiones' || ruta.startsWith('/api/impresiones/')) return CAJA;
 
   return DUENO;
+}
+
+/**
+ * Lista CERRADA de lo que una cuenta en entrenamiento puede pedir (#1075): lo que usa /inventario → Capturar y nada más; lo demás, 403 en la API
+ * y redirección a /inventario en las pantallas. Se trazó del cliente (inventario*.js, foto-pendiente.js, camara-pc.js, espejo-captura.js).
+ * No hay Buscar, Revisar ni Imprimir: ni /api/etiquetas*, ni PATCH/DELETE de /api/borradores/:id, ni /api/config, /api/familias o /api/calibracion.
+ * Aplica por identidad, además de la lista del host del celular (permitidaParaVendedor). Cada handler sigue autorizando lo suyo (rol, 24 h, propietario).
+ */
+const ENTRENAMIENTO_GET = [
+  /^\/(?:inventario|camara-remota)(?:\.html)?\/?$/,
+  /^\/api\/piezas\/resolver$/, /^\/api\/piezas$/, /^\/api\/piezas\/[0-9a-f-]{36}$/i,   // resolver un código y consultar una pieza
+  /^\/api\/borradores$/,   // sus capturas de 24 h: el servidor la acota a lo que capturó la cuenta
+  /^\/api\/borradores\/upc\/[0-9a-f-]{36}$/i, /^\/api\/borradores\/[0-9a-f-]{36}\/revision$/i,
+  /^\/api\/manifiesto\/[^/]+$/, /^\/api\/manifiesto\/[^/]+\/imagen$/, /^\/api\/foto\/[0-9a-f-]{36}$/i,
+  /^\/api\/captura\/espejo$/, /^\/api\/camara\/solicitud$/,
+];
+const ENTRENAMIENTO_POST = [
+  /^\/api\/borradores$/, /^\/api\/borradores\/upc$/, /^\/api\/borradores\/upc\/buscar$/,   // alta por foto, por UPC y UPC desconocido
+  /^\/api\/piezas\/[0-9a-f-]{36}\/existencia$/i,   // «Sumar» a una pieza que ya existe: solo +N de entrada (cambiarExistencia)
+  /^\/api\/manifiesto\/[^/]+\/imagen$/, /^\/api\/camara\/solicitud\/[^/]+\/(?:tomar|lista|cancelar)$/,
+];
+const ENTRENAMIENTO_OTROS: Record<string, RegExp[]> = {
+  PATCH: [/^\/api\/borradores\/[0-9a-f-]{36}\/(?:existencia|talla|revision)$/i],   // corregir lo propio de 24 h
+  DELETE: [/^\/api\/borradores\/[0-9a-f-]{36}\/revision$/i],   // descartar lo propio
+  PUT: [/^\/api\/captura\/espejo$/, /^\/api\/camara\/solicitud$/],
+};
+export function permitidaParaEntrenamiento(pathname: string, metodo: string): boolean {
+  const ruta = pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1');
+  // Assets de las pantallas (permiso() los trata como 'cuenta'), /api/yo, /api/errores y /sin-acceso.
+  if (!ruta.startsWith('/api/') && /\.(js|css|png|svg|ico|webmanifest|woff2)$/.test(ruta)) return metodo === 'GET' || metodo === 'HEAD';
+  if (ruta === '/sin-acceso' || ruta === '/api/yo') return metodo === 'GET';
+  if (ruta === '/api/errores' || ruta === '/api/solicitudes/acceso') return metodo === 'POST';
+  const lista = metodo === 'GET' ? ENTRENAMIENTO_GET : metodo === 'POST' ? ENTRENAMIENTO_POST : ENTRENAMIENTO_OTROS[metodo] ?? [];
+  return lista.some((r) => r.test(ruta));
 }
 
 /** Lo de caja: lo unico que abre el PIN del cajero. */
@@ -450,13 +490,14 @@ export async function yo(env: Env, correo: string, cajero: Usuario | null = null
   )
     .bind(correo)
     .first<{ estado: string; creado_en: string }>();
-  const modos = usuario?.activo && (usuario.roles.includes('dueno') || usuario.roles.includes('capturista'))
+  const modos = esEntrenamiento(usuario) ? ['capturar']   // #1075: solo Capturar
+    : usuario?.activo && (usuario.roles.includes('dueno') || usuario.roles.includes('capturista'))
     ? ['capturar', 'buscar', 'revisar', 'imprimir']
     : usuario?.activo && usuario.roles.includes('finanzas') ? ['capturar', 'buscar', ...(puedeEditarInventario(usuario) ? ['revisar'] : []), 'imprimir'] : [];
   // Tienda y cajas de esta terminal (#793); la caja asignada al cajero solo vale si es de esta tienda.
   const tienda = tiendaDe(usuario);
   const cajas = cajasDe(tienda);
-  return json({ correo, usuario, solicitud, vendedor, revendedora: esRevendedora(usuario), modos_inventario: modos,
+  return json({ correo, usuario, solicitud, vendedor, revendedora: esRevendedora(usuario), modos_inventario: modos, entrenamiento: esEntrenamiento(usuario),
     tienda, tienda_nombre: esTienda(tienda) ? TIENDAS[tienda].nombre : '', cajas,
     // #800: dónde puede recoger un cliente; #863: sus cajas, para el fondo de cada una en /reportes.
     tiendas: (Object.keys(TIENDAS) as Tienda[]).map((clave) => ({ clave, nombre: TIENDAS[clave].nombre, cajas: [...TIENDAS[clave].cajas] })),
@@ -535,8 +576,13 @@ function validarRoles(crudo: unknown): Rol[] | null {
   if (!Array.isArray(crudo)) return null;
   const roles = [...new Set(crudo.map(String))];
   if (roles.length === 0 || !roles.every((r) => (ROLES as string[]).includes(r))) return null;
+  // #1075: «entrenamiento» va encima de capturista (como supervisor sobre otro rol): se agrega si falta.
+  if (roles.includes('entrenamiento') && !roles.includes('capturista')) roles.push('capturista');
   return roles as Rol[];
 }
+/** #1075: FEP (`finanzas`) no entra en entrenamiento (fuera de alcance): sus piezas son de otro propietario y gerencia no las aprueba aquí. */
+const ERROR_FEP_ENTRENAMIENTO = 'FEP no usa el perfil de entrenamiento.';
+const entrenamientoFep = (roles: readonly string[]) => roles.includes('entrenamiento') && roles.includes('finanzas');
 
 /** Alta o cambio de una cuenta desde /cuentas. */
 export async function guardarCuenta(request: Request, env: Env): Promise<Response> {
@@ -559,6 +605,7 @@ export async function guardarCuenta(request: Request, env: Env): Promise<Respons
   if (tienda !== null && tienda !== '' && !esTienda(tienda)) return json({ error: 'Tienda invalida.' }, 400);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) return json({ error: 'Correo invalido.' }, 400);
   if (!roles) return json({ error: 'Escoge al menos un rol.' }, 400);
+  if (entrenamientoFep(roles)) return json({ error: ERROR_FEP_ENTRENAMIENTO }, 400);
   // Lo que quedaria guardado: R2 (la computadora de caja necesita tienda) y la caja del cajero debe ser de su tienda.
   const previa = await leerUsuario(env, correo);
   const queda = { roles, tienda: tienda ?? previa?.tienda ?? '' } as Usuario;
@@ -615,6 +662,7 @@ export async function resolverSolicitud(id: string, request: Request, env: Env, 
   }
   const roles = cuerpo.roles === undefined ? [ROL_POR_OMISION] : validarRoles(cuerpo.roles);
   if (!roles) return json({ error: 'Escoge al menos un rol.' }, 400);
+  if (entrenamientoFep(roles)) return json({ error: ERROR_FEP_ENTRENAMIENTO }, 400);
   // La cuenta pudo darse de alta por otra via despues de la solicitud: aprobar la reemplazaria.
   const fallo = await env.DB.batch([
     marcar,
