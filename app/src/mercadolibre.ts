@@ -738,6 +738,12 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
   const busca = palabras.map(() =>
     ` and instr(lower(coalesce(p.nombre, '') || ' ' || coalesce(p.codigo, '') || ' ' || coalesce(p.marca, '') || ' ' || coalesce(p.categoria, '')), lower(?)) > 0`).join('');
   const min = Math.max(0, Math.floor(Number(url.searchParams.get('min') ?? 0)) || 0);
+  const pisoFiltro = url.searchParams.get('piso') ?? '';
+  const condicionPiso = pisoFiltro === 'pendiente'
+    ? ' and p.existencia_confirmada_en is null'
+    : pisoFiltro === 'confirmada'
+      ? ' and p.existencia_confirmada_en is not null'
+      : '';
   const orden = ORDENES[url.searchParams.get('orden') ?? ''] ?? ORDENES.recientes;
   const { results } = await env.DB.prepare(
     `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, p.estado_fisico, p.stock, p.existencia_confirmada_en,
@@ -746,7 +752,7 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
             (select coalesce(sum(v.cantidad), 0) from ml_ventas v
               where v.ml_item_id = m.ml_item_id and v.estado <> 'cancelada' and v.recibido_en >= ?) as ventas_7d
      from productos p left join ml_publicaciones m on m.producto_id = p.id
-     where (${donde})${busca}${min ? ' and p.stock >= ?' : ''}
+     where (${donde})${busca}${min ? ' and p.stock >= ?' : ''}${condicionPiso}
      order by ${orden}, p.id
      limit 51 offset ?`,
   ).bind(new Date(Date.now() - DIAS_VISITAS * 86_400_000).toISOString(), ...palabras, ...(min ? [min] : []), (pagina - 1) * 50).all<Record<string, any>>();
@@ -2025,7 +2031,8 @@ function leerOpcionesLote(cuerpo: Record<string, unknown> | null, limiteDefecto:
     return { error: `El límite por lote debe ser un entero entre 1 y ${limiteMax}.` as const };
   }
   const soloConPortada = cuerpo?.solo_con_portada !== false;
-  return { precioMinimo, limite, soloConPortada };
+  const soloConfirmadas = cuerpo?.solo_confirmadas === true;
+  return { precioMinimo, limite, soloConPortada, soloConfirmadas };
 }
 
 async function duplicadosVivos(env: Env): Promise<Set<string>> {
@@ -2036,15 +2043,23 @@ async function duplicadosVivos(env: Env): Promise<Set<string>> {
   return new Set(results.map((f) => claveDuplicado(f.nombre ?? '', f.marca ?? '')));
 }
 
-async function candidatasLote(env: Env, precioMinimo: number): Promise<FilaLote[]> {
+async function candidatasLote(
+  env: Env,
+  precioMinimo: number,
+  { incluirSinPiso = false, soloConfirmadas = false }: { incluirSinPiso?: boolean; soloConfirmadas?: boolean } = {},
+): Promise<FilaLote[]> {
+  const filtroPiso = soloConfirmadas
+    ? ' and p.existencia_confirmada_en is not null'
+    : incluirSinPiso
+      ? ''
+      : ` and (p.stock >= ${PISO_MINIMO} or p.existencia_confirmada_en is not null)`;
   const { results } = await env.DB.prepare(
     `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, coalesce(p.precio_lista, 0) as precio_lista,
             p.estado_fisico, p.stock, p.destino,
             p.sin_inventario, p.estado_analisis, p.foto_key, p.talla, p.upc, p.existencia_confirmada_en,
             p.portada_estado
      from productos p left join ml_publicaciones m on m.producto_id = p.id
-     where (${PUBLICABLE})
-       and (p.stock >= ${PISO_MINIMO} or p.existencia_confirmada_en is not null)
+     where (${PUBLICABLE})${filtroPiso}
        and p.categoria <> 'ropa'
        and p.precio >= ?
        and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')
@@ -2062,11 +2077,16 @@ async function vistaLote(env: Env, request: Request): Promise<Response> {
   const opt = leerOpcionesLote(cuerpo, 15, LOTE_VISTA_MAX);
   if ('error' in opt) return json({ error: opt.error }, 400);
 
-  const [filas, existentes, cfg] = await Promise.all([candidatasLote(env, opt.precioMinimo), duplicadosVivos(env), config(env)]);
+  const [filas, existentes, cfg] = await Promise.all([
+    candidatasLote(env, opt.precioMinimo, { incluirSinPiso: opt.soloConfirmadas, soloConfirmadas: false }),
+    duplicadosVivos(env),
+    config(env),
+  ]);
   const vistos = new Set(existentes);
   const seleccionadas: Array<Record<string, unknown>> = [];
   const excluidasMuestra: Array<{ codigo: string | null; nombre: string; motivo: string }> = [];
   let elegiblesTotal = 0, conPortadaLista = 0, conFotoOficial = 0, soloCatalogoUpc = 0, sinPortada = 0, excluidasPolitica = 0, excluidasDuplicado = 0;
+  let confirmadasEnPiso = 0, faltanConfirmarPiso = 0;
 
   for (const p of filas) {
     const motivo = motivoExclusionPolitica(p);
@@ -2088,6 +2108,10 @@ async function vistaLote(env: Env, request: Request): Promise<Response> {
       sinPortada++;
       continue;
     }
+    const confirmada = Boolean(p.existencia_confirmada_en);
+    if (confirmada) confirmadasEnPiso++;
+    else faltanConfirmarPiso++;
+    if (opt.soloConfirmadas && !confirmada) continue;
     vistos.add(clave);
     elegiblesTotal++;
     if (lista) conPortadaLista++;
@@ -2101,6 +2125,7 @@ async function vistaLote(env: Env, request: Request): Promise<Response> {
         precio: p.precio, precio_lista: p.precio_lista, precio_ml_estimado: trad.precio, neto_estimado: trad.neto,
         origen_precio: trad.origen,
         stock: p.stock, upc: p.upc, portada_estado: p.portada_estado,
+        existencia_confirmada_en: p.existencia_confirmada_en,
         fotos_extra: extras.length,
         via_esperada: lista || extras.length ? 'portada_lista' : oficial ? 'foto_oficial' : tieneUpc && opt.soloConPortada ? 'solo_catalogo_upc' : 'foto_propia',
       });
@@ -2111,6 +2136,7 @@ async function vistaLote(env: Env, request: Request): Promise<Response> {
     precio_minimo: opt.precioMinimo,
     limite: opt.limite,
     solo_con_portada: opt.soloConPortada,
+    solo_confirmadas: opt.soloConfirmadas,
     resumen: {
       elegibles_total: elegiblesTotal,
       seleccionadas: seleccionadas.length,
@@ -2120,9 +2146,75 @@ async function vistaLote(env: Env, request: Request): Promise<Response> {
       sin_portada: sinPortada,
       excluidas_politica: excluidasPolitica,
       excluidas_duplicado: excluidasDuplicado,
+      confirmadas_en_piso: confirmadasEnPiso,
+      faltan_confirmar_piso: faltanConfirmarPiso,
     },
     piezas: seleccionadas,
     excluidas_muestra: excluidasMuestra,
+  });
+}
+
+/** POST /api/ml/lote/piso: lista de piezas del lote (stock >= 3 y opcionalmente stock 1-2) para confirmar físicamente en piso (#1071). */
+async function colaPisoLote(env: Env, request: Request): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const precioMinimo = cuerpo?.precio_minimo === undefined ? LOTE_PRECIO_DEFECTO : Number(cuerpo.precio_minimo);
+  if (!Number.isInteger(precioMinimo) || precioMinimo < PRECIO_MINIMO || precioMinimo > 10_000_000) {
+    return json({ error: 'El precio mínimo de tienda debe ser un entero en centavos de al menos $35.' }, 400);
+  }
+  const limite = cuerpo?.limite === undefined ? 60 : Number(cuerpo.limite);
+  if (!Number.isInteger(limite) || limite < 1 || limite > 200) {
+    return json({ error: 'El límite debe ser un entero entre 1 y 200.' }, 400);
+  }
+  const soloConPortada = cuerpo?.solo_con_portada !== false;
+  const incluirStockBajo = cuerpo?.incluir_stock_bajo !== false;
+
+  const [filas, existentes] = await Promise.all([
+    candidatasLote(env, precioMinimo, { incluirSinPiso: incluirStockBajo, soloConfirmadas: false }),
+    duplicadosVivos(env),
+  ]);
+  const vistos = new Set(existentes);
+  const pendientes: FilaLote[] = [];
+  const confirmadas: FilaLote[] = [];
+
+  for (const p of filas) {
+    if (motivoExclusionPolitica(p)) continue;
+    const clave = claveDuplicado(p.nombre, p.marca);
+    if (vistos.has(clave)) continue;
+    const tieneUpc = Boolean(gtinDe(p.upc));
+    const lista = p.portada_estado === 'lista';
+    const oficial = p.portada_estado === 'oficial';
+    if (!lista && !oficial && !tieneUpc && soloConPortada) continue;
+    vistos.add(clave);
+    if (p.existencia_confirmada_en) confirmadas.push(p);
+    else pendientes.push(p);
+  }
+
+  pendientes.sort((a, b) => b.precio - a.precio || b.stock - a.stock || String(a.codigo ?? '').localeCompare(String(b.codigo ?? '')));
+  confirmadas.sort((a, b) => String(b.existencia_confirmada_en ?? '').localeCompare(String(a.existencia_confirmada_en ?? '')));
+
+  return json({
+    precio_minimo: precioMinimo,
+    solo_con_portada: soloConPortada,
+    incluir_stock_bajo: incluirStockBajo,
+    resumen: {
+      total: pendientes.length + confirmadas.length,
+      confirmadas: confirmadas.length,
+      pendientes: pendientes.length,
+      pendientes_stock_alto: pendientes.filter((x) => x.stock >= PISO_MINIMO).length,
+      pendientes_stock_bajo: pendientes.filter((x) => x.stock < PISO_MINIMO).length,
+    },
+    pendientes: pendientes.slice(0, limite).map((p) => ({
+      id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria,
+      precio: p.precio, stock: p.stock, upc: p.upc, portada_estado: p.portada_estado,
+      via_esperada: p.portada_estado === 'lista' ? 'portada_lista'
+        : p.portada_estado === 'oficial' ? 'foto_oficial'
+        : gtinDe(p.upc) && soloConPortada ? 'solo_catalogo_upc' : 'foto_propia',
+      existencia_confirmada_en: null,
+    })),
+    confirmadas_recientes: confirmadas.slice(0, 20).map((p) => ({
+      id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria,
+      precio: p.precio, stock: p.stock, existencia_confirmada_en: p.existencia_confirmada_en,
+    })),
   });
 }
 
@@ -2332,7 +2424,10 @@ async function publicarLote(env: Env, request: Request): Promise<Response> {
   let perfil: { id: string; nickname: string; usaFamilyName: boolean };
   try { perfil = await perfilML(env); } catch (error) { return respuestaError(error, 'No se pudo conectar con Mercado Libre.'); }
   const cfg = await config(env);
-  const [candidatas, existentes] = await Promise.all([candidatasLote(env, opt.precioMinimo), duplicadosVivos(env)]);
+  const [candidatas, existentes] = await Promise.all([
+    candidatasLote(env, opt.precioMinimo, { soloConfirmadas: opt.soloConfirmadas }),
+    duplicadosVivos(env),
+  ]);
 
   let objetivo: FilaLote[];
   if (idsPedidos) {
@@ -2369,6 +2464,10 @@ async function publicarLote(env: Env, request: Request): Promise<Response> {
   const publicadasClave = new Set<string>();
 
   for (const p of objetivo) {
+    if (opt.soloConfirmadas && !p.existencia_confirmada_en) {
+      saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: 'Falta confirmar en piso antes de subir en lote.' });
+      continue;
+    }
     if (p.precio < opt.precioMinimo) {
       saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: `Precio de tienda (${pesosTexto(p.precio)}) menor al mínimo del lote (${pesosTexto(opt.precioMinimo)}).` });
       continue;
@@ -2412,6 +2511,7 @@ export async function rutaML(request: Request, env: Env, url: URL): Promise<Resp
   if (pathname === '/api/ml/ventas' && metodo === 'GET') return listarVentas(env, url);
   if (pathname === '/api/ml/referencia' && metodo === 'GET') return referenciaDeProducto(env, url);
   if (pathname === '/api/ml/lote/vista' && metodo === 'POST') return vistaLote(env, request);
+  if (pathname === '/api/ml/lote/piso' && metodo === 'POST') return colaPisoLote(env, request);
   if (pathname === '/api/ml/lote/publicar' && metodo === 'POST') return publicarLote(env, request);
   const dePrecio = /^\/api\/ml\/(precio-referencia|precio)\/([^/]+)$/.exec(pathname);
   if (dePrecio && dePrecio[1] === 'precio-referencia' && metodo === 'GET') return precioReferenciaPublicacion(env, dePrecio[2]);
