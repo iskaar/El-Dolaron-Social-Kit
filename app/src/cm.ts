@@ -68,6 +68,12 @@ const DEFAULTS_CONFIG: Record<string, string> = {
   reto_d_socio: '30',
   reto_d_apartado: '30',
   reto_d_tope_mes: '500',
+  reto_bultos_empleado: '',
+  reto_bultos_desde: '0',
+  reto_bultos_hasta: '0',
+  reto_bultos_piezas: '300',
+  reto_bultos_por_tanda: '3',
+  reto_d_bultos: '0',
   ml_pct: '20',
   ml_descuento_referencia: '20',
   ml_tipo_publicacion: 'gold_special',
@@ -143,6 +149,13 @@ function normalizarIsoOpcional(valor: unknown): string | null {
   if (Number.isNaN(fecha.valueOf())) return null;
   return fecha.toISOString();
 }
+
+/** AAAAMMDD que es un día real del calendario. */
+const diaReal = (n: number) => {
+  const s = String(n);
+  const f = new Date(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T12:00:00Z`);
+  return s.length === 8 && !Number.isNaN(f.valueOf()) && f.toISOString().slice(0, 10).replaceAll('-', '') === s;
+};
 
 function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly number[] = []): { ok: true; valor: string | null } | { ok: false; error: string } {
   if (clave === 'tipo_cambio') {
@@ -225,7 +238,24 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
     const n = enteroEnRango(valor, 0, 365);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe estar entre 0 y 365.` };
   }
-  if (['reto_d_viejo', 'reto_d_stock', 'reto_d_racha', 'reto_d_socio', 'reto_d_apartado', 'reto_d_tope_mes'].includes(clave)) {
+  // Reto de bultos (#1059): persona (id de /nomina; '' o null la apaga), periodo AAAAMMDD (0 = apagado) y cantidades.
+  if (clave === 'reto_bultos_empleado') {
+    if (valor === null || valor === '') return { ok: true, valor: null };
+    return typeof valor === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(valor) ? { ok: true, valor } : { ok: false, error: 'reto_bultos_empleado debe ser una persona de /nomina.' };
+  }
+  if (clave === 'reto_bultos_desde' || clave === 'reto_bultos_hasta') {
+    const n = enteroEnRango(valor, 0, 99991231);
+    return n !== null && (n === 0 || diaReal(n)) ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe ser 0 o una fecha real en formato AAAAMMDD.` };
+  }
+  if (clave === 'reto_bultos_piezas') {
+    const n = enteroEnRango(valor, 0, 100_000);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'reto_bultos_piezas debe estar entre 0 y 100000.' };
+  }
+  if (clave === 'reto_bultos_por_tanda') {
+    const n = enteroEnRango(valor, 0, 1000);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'reto_bultos_por_tanda debe estar entre 0 y 1000.' };
+  }
+  if (['reto_d_viejo', 'reto_d_stock', 'reto_d_racha', 'reto_d_socio', 'reto_d_apartado', 'reto_d_tope_mes', 'reto_d_bultos'].includes(clave)) {
     const n = enteroEnRango(valor, 0, 100_000);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe estar entre 0 y 100000 Dolarones.` };
   }
@@ -364,6 +394,8 @@ async function leerEstadoCm(env: Env, envBase: Env) {
   });
 
   const hoy = hoyTienda();
+  const { results: empleados } = await env.DB.prepare(`select id, nombre from empleados where activo = 1 and correo <> '' order by nombre`)
+    .all<{ id: string; nombre: string }>();
   const historialListo = await env.DB.prepare('select 1 from config_historial limit 0').first().then(() => true, () => false);
   const historial = historialListo
     ? (await env.DB.prepare(
@@ -388,6 +420,7 @@ async function leerEstadoCm(env: Env, envBase: Env) {
     },
     env_overrides: envOverrides,
     catalogo: {
+      empleados,   // activas con cuenta ligada: quien puede ser la persona del reto de bultos (#1059)
       categorias: CATEGORIAS,
       montos_banda: montosActivos,
       montos_anteriores: montosAnteriores,
@@ -464,6 +497,17 @@ async function guardarCm(request: Request, env: Env, envBase: Env, correo: strin
     const r = validarConfigClave(clave, valor, extrasBanda);
     if (!r.ok) return json({ error: r.error }, 400);
     configValidado.push([clave, r.valor]);
+  }
+
+  // Reto de bultos (#1059): la persona existe y el periodo no va al revés.
+  const nuevoDe = (clave: string) => configValidado.find(([k]) => k === clave)?.[1];
+  const idReto = nuevoDe('reto_bultos_empleado');
+  if (idReto && !await env.DB.prepare('select 1 from empleados where id = ?').bind(idReto).first()) {
+    return json({ error: 'reto_bultos_empleado: esa persona no existe en /nomina.' }, 400);
+  }
+  if (nuevoDe('reto_bultos_desde') !== undefined || nuevoDe('reto_bultos_hasta') !== undefined) {
+    const [d, h] = ['reto_bultos_desde', 'reto_bultos_hasta'].map((k) => Number(nuevoDe(k) ?? mapaActual.get(k) ?? 0));
+    if (d > 0 && h > 0 && h < d) return json({ error: 'El reto de bultos debe terminar el mismo día o después de empezar.' }, 400);
   }
 
   const envValidado: [ClaveEnvOverride, string | null][] = [];

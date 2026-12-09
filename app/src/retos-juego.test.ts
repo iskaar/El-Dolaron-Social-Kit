@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { metaPersonal, anillos, ritmoPct, diasQuedan, estadoTienda, nombreMeta, panelMetas, porDelante, metasNuevas, premiosNuevos, estanteria, siguientePaso, dd } from '../public/retos.js';
+import { metaPersonal, anillos, ritmoPct, diasQuedan, estadoTienda, nombreMeta, panelMetas, porDelante, metasNuevas, premiosNuevos, estanteria, siguientePaso, dd, avanceBultos } from '../public/retos.js';
 
 const REGLAS = [
   { logro: 'antiguedad', etiqueta: 'Pieza con antigüedad', texto: 'Vende una pieza con 90 días', d: 50 },
@@ -177,4 +177,17 @@ test('retos.html no pide Google Fonts, guarda lo visto con try/catch y respeta m
   assert.match(html, /try \{ return localStorage\.getItem/);
   assert.match(html, /try \{ localStorage\.setItem/);
   assert.match(html, /prefers-reduced-motion: reduce/);
+});
+
+test('reto de bultos (#1059): regla en una frase, avance hacia la siguiente tanda y hueco por un faltante', () => {
+  const b = { validos: 4, en_camino: 1, por_tanda: 3, piezas: 300, d: 40, desde: '2026-12-01', hasta: '2026-12-31', tandas: 1 };
+  const a = avanceBultos(b, '2026-12-10');
+  assert.equal(a.regla, 'Por cada 3 bultos de mercancía general con 300 piezas o más que lleguen bien a su tienda: +40 Dolarones. Ropa y calzado no cuentan.');
+  assert.deepEqual([a.enTanda, a.falta, a.pct, a.repone, a.terminado], [1, 2, 33, false, false]);
+  assert.equal(avanceBultos({ ...b, validos: 3, tandas: 0, por_tanda: 1, piezas: 1 }, '2026-12-10').regla.startsWith('Por cada 1 bulto de mercancía general con 1 pieza o más'), true);
+  // Una tanda pagada y luego un faltante: 5 válidos bajan a 5 con 2 tandas pagadas -> faltan 4 para la siguiente (más que una tanda).
+  const hueco = avanceBultos({ ...b, validos: 5, tandas: 2 }, '2026-12-10');
+  assert.deepEqual([hueco.enTanda, hueco.falta, hueco.pct, hueco.repone], [0, 4, 0, true]);
+  assert.equal(avanceBultos(b, '2027-01-01').terminado, true);
+  assert.equal(avanceBultos(b, '2026-12-31').terminado, false, 'el último día todavía cuenta');
 });

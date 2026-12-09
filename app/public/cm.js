@@ -179,6 +179,27 @@ function campoSelectConfig({ clave, etiqueta, ayuda = '', opciones }) {
   return div;
 }
 
+/** Fecha AAAAMMDD de config (0 = apagada) con su botón «Apagar». */
+function campoFechaConfig({ clave, etiqueta, ayuda = '' }) {
+  const div = crearCampo({
+    seccion: 'config',
+    clave,
+    etiqueta,
+    ayuda,
+    controlHtml: `<div class="fila-input"><input id="${campoId('config', clave)}" type="date" value="${esc(bonoDesdeAFecha(actual.config[clave]))}"><button type="button" class="mini" data-apagar>Apagar</button></div>`,
+  });
+  const input = div.querySelector('input');
+  const validar = () => {
+    const n = fechaABonoDesde(input.value);
+    if (n === null) erroresValidacion.set(`config:${clave}`, `${etiqueta}: fecha inválida.`);
+    else { erroresValidacion.delete(`config:${clave}`); actual.config[clave] = String(n); }
+    marcarSuciedad();
+  };
+  input.addEventListener('input', validar);
+  div.querySelector('[data-apagar]').addEventListener('click', () => { input.value = ''; validar(); });
+  return div;
+}
+
 function campoCheckboxConfig({ clave, etiqueta, ayuda = '', invertir = false }) {
   const id = campoId('config', clave);
   const marcado = invertir ? actual.config[clave] !== '0' : actual.config[clave] === '1';
@@ -477,6 +498,22 @@ function pintarTodo() {
     campoNumeroConfig({ clave: 'reto_d_socio', etiqueta: 'Socio nuevo con compra (Dolarones)', min: 0, max: 100_000 }),
     campoNumeroConfig({ clave: 'reto_d_apartado', etiqueta: 'Apartado vendido (Dolarones)', min: 0, max: 100_000 }),
     campoNumeroConfig({ clave: 'reto_d_tope_mes', etiqueta: 'Tope mensual de retos (Dolarones)', min: 0, max: 100_000 }),
+    campoSelectConfig({
+      clave: 'reto_bultos_empleado',
+      etiqueta: 'Reto de bultos: persona',
+      ayuda: 'Solo ella lo ve y lo gana. Debe tener cuenta ligada en /nomina. «Nadie» apaga el reto.',
+      opciones: [
+        ['', 'Nadie (apagado)'],
+        ...(catalogo.empleados ?? []).map((e) => [e.id, e.nombre]),
+        ...(actual.config.reto_bultos_empleado && !(catalogo.empleados ?? []).some((e) => e.id === actual.config.reto_bultos_empleado)
+          ? [[actual.config.reto_bultos_empleado, 'Persona configurada (ya no está activa)']] : []),
+      ],
+    }),
+    campoFechaConfig({ clave: 'reto_bultos_desde', etiqueta: 'Reto de bultos: desde', ayuda: 'Día en que se sella el bulto, hora de la tienda; incluye el día.' }),
+    campoFechaConfig({ clave: 'reto_bultos_hasta', etiqueta: 'Reto de bultos: hasta', ayuda: 'Último día que cuenta; incluye el día.' }),
+    campoNumeroConfig({ clave: 'reto_bultos_piezas', etiqueta: 'Reto de bultos: piezas mínimas por bulto', ayuda: 'Solo mercancía general: ropa y calzado no suman.', min: 0, max: 100_000 }),
+    campoNumeroConfig({ clave: 'reto_bultos_por_tanda', etiqueta: 'Reto de bultos: bultos por premio', min: 0, max: 1000 }),
+    campoNumeroConfig({ clave: 'reto_d_bultos', etiqueta: 'Reto de bultos: premio por tanda (Dolarones)', ayuda: '0 apaga el reto. No cuenta para el tope mensual.', min: 0, max: 100_000 }),
   );
 
   // 5. Mercado Libre

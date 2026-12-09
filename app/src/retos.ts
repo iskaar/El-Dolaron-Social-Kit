@@ -13,6 +13,9 @@ import { TIENDA_CENTRAL, esTienda } from './cuentas.ts';
 import { saldo, acreditarReto } from './dolarones.ts';
 import { pushA } from './push.ts';
 
+/** Dia de tienda AAAAMMDD como AAAA-MM-DD. */
+const diaDe = (n: number) => String(n).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
   status, headers: { 'content-type': 'application/json; charset=utf-8' },
 });
@@ -20,6 +23,8 @@ const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuer
 const OMISIONES = {
   reto_dias_viejo: 90, reto_d_viejo: 50, reto_stock_alto: 5, reto_d_stock: 30, reto_racha_dias: 5,
   reto_d_racha: 100, reto_d_socio: 30, reto_d_apartado: 30, reto_d_tope_mes: 500,
+  // #1059: reto de bultos para una sola persona; apagado (0) por omision. `reto_bultos_empleado` es texto y se lee aparte.
+  reto_bultos_desde: 0, reto_bultos_hasta: 0, reto_bultos_piezas: 300, reto_bultos_por_tanda: 3, reto_d_bultos: 0,
 };
 type ConfigRetos = typeof OMISIONES;
 // El cron corre cada 15 min: la corrida diaria es la que cae a las 03:00 de la tienda (09:00 UTC).
@@ -34,6 +39,42 @@ export async function configRetos(env: Env): Promise<ConfigRetos> {
     if (clave in cfg && Number.isInteger(n) && n >= 0) cfg[clave as keyof ConfigRetos] = n;
   }
   return cfg;
+}
+
+/**
+ * Reto de bultos (#1059): el id de la persona configurada, o null si el reto esta apagado (sin persona, sin periodo, sin premio,
+ * sin minimo de piezas o sin bultos por tanda). El id es de `empleados`; quien lo use debe revisar que siga activa y con cuenta.
+ */
+async function empleadoDelReto(env: Env, cfg: ConfigRetos): Promise<string | null> {
+  if (!(cfg.reto_d_bultos > 0 && cfg.reto_bultos_desde > 0 && cfg.reto_bultos_hasta >= cfg.reto_bultos_desde
+    && cfg.reto_bultos_piezas > 0 && cfg.reto_bultos_por_tanda > 0)) return null;
+  const fila = await env.DB.prepare(`select valor from config where clave = 'reto_bultos_empleado'`).first<{ valor: string }>();
+  return fila?.valor || null;
+}
+
+/**
+ * Bultos del periodo que cuentan para el reto: bulto real (ni «parte» de #982 ni diferencia de #978) de Soledad a una sucursal,
+ * sellado en el periodo (fecha de tienda, UTC-6) y con al menos `reto_bultos_piezas` unidades que no son ropa (las del bulto mas las de sus partes).
+ * `validos`: ya recibidos y con neto de sobrantes/faltantes en cero por pieza. `en_camino`: cerrados (tambien a medio recibir pieza por pieza).
+ */
+export async function bultosDelReto(env: Env, cfg: ConfigRetos) {
+  // ponytail: una subconsulta por bulto del periodo; con miles de bultos habria que acotar `bultos` por fecha de cierre con un indice.
+  const fila = await env.DB.prepare(
+    `select coalesce(sum(estado = 'recibido'), 0) as validos, coalesce(sum(estado = 'cerrado'), 0) as en_camino from (
+       select b.estado,
+         (select coalesce(sum(l.cantidad), 0) from bulto_lineas l join productos p on p.id = l.producto_id
+           where l.quitada_en is null and p.categoria <> 'ropa'
+             and (l.bulto_id = b.id or l.bulto_id in (select d.id from bultos d where d.folio > b.folio || '/' and d.folio < b.folio || '0'))) as general
+       from bultos b
+       where b.estado in ('cerrado', 'recibido') and b.origen = '${TIENDA_CENTRAL}' and b.destino <> '${TIENDA_CENTRAL}'
+         and b.folio not like '%/%' and b.transicion not like 'diferencia:%'
+         and cast(strftime('%Y%m%d', b.cerrado_en, '-6 hours') as integer) between ?1 and ?2
+         and not exists (select 1 from bultos x join bulto_lineas lx on lx.bulto_id = x.id
+           where x.transicion = 'diferencia:' || b.folio and x.estado = 'recibido'
+           group by lx.producto_id having sum(case when x.destino = b.destino then lx.cantidad else -lx.cantidad end) <> 0)
+     ) where general >= ?3`,
+  ).bind(cfg.reto_bultos_desde, cfg.reto_bultos_hasta, cfg.reto_bultos_piezas).first<{ validos: number; en_camino: number }>();
+  return { validos: fila?.validos ?? 0, en_camino: fila?.en_camino ?? 0 };
 }
 
 interface Candidato { correo: string; logro: string; ref: string; d: number }
@@ -124,9 +165,24 @@ export async function otorgarLogros(env: Env, ahora = Date.now()): Promise<numbe
       const r = await env.DB.prepare(
         `insert into retos_logros (id, correo, logro, ref, d, creado_en)
          select ?1, ?2, ?3, ?4, max(0, min(?5, ?6 - coalesce((select sum(d) from retos_logros
-           where correo = ?2 and substr(datetime(creado_en, '-6 hours'), 1, 7) = ?7), 0))), ?8
+           where correo = ?2 and logro <> 'bultos' and substr(datetime(creado_en, '-6 hours'), 1, 7) = ?7), 0))), ?8
          where 1 on conflict (correo, logro, ref) do nothing`,
       ).bind(crypto.randomUUID(), c.correo, c.logro, c.ref, c.d, cfg.reto_d_tope_mes, mes, iso).run();
+      nuevos += r.meta.changes;
+    }
+  }
+
+  // Reto de bultos (#1059): con el estado de hoy, una tanda por cada `reto_bultos_por_tanda` bultos validos. Sin recorte del tope mensual.
+  // Lo ya registrado no se quita si despues aparece una diferencia: el siguiente bulto valido repone el hueco.
+  const idBultos = await empleadoDelReto(env, cfg);
+  const persona = idBultos
+    ? await env.DB.prepare(`select correo from empleados where id = ? and activo = 1 and correo <> ''`).bind(idBultos).first<{ correo: string }>() : null;
+  if (persona) {
+    const { validos } = await bultosDelReto(env, cfg);
+    for (let n = 1; n <= Math.floor(validos / cfg.reto_bultos_por_tanda); n++) {
+      const r = await env.DB.prepare(
+        `insert into retos_logros (id, correo, logro, ref, d, creado_en) values (?, ?, 'bultos', ?, ?, ?) on conflict (correo, logro, ref) do nothing`,
+      ).bind(crypto.randomUUID(), persona.correo, `${cfg.reto_bultos_desde}:${n}`, cfg.reto_d_bultos, iso).run();
       nuevos += r.meta.changes;
     }
   }
@@ -149,7 +205,7 @@ export async function otorgarLogros(env: Env, ahora = Date.now()): Promise<numbe
 
 const ETIQUETAS: Record<string, string> = {
   antiguedad: 'Pieza con antigüedad', desatorar: 'Desatorar inventario', racha: 'Racha de días con venta',
-  socio: 'Socio nuevo', apartado: 'Apartado cerrado',
+  socio: 'Socio nuevo', apartado: 'Apartado cerrado', bultos: 'Bultos que llegan bien',
 };
 
 /** Ventas netas, tickets, socios nuevos y apartados cerrados atendidos por `correo` en [desdeDia, hastaDia). */
@@ -260,7 +316,7 @@ export async function misRetos(env: Env, correo: string, ahora = Date.now()): Pr
     env.DB.prepare('select id, creado_en, logro, d from retos_logros where correo = ? order by creado_en desc, id limit 50')
       .bind(correo).all<{ id: string; creado_en: string; logro: string; d: number }>(),
     env.DB.prepare('select logro, count(*) as n from retos_logros where correo = ? group by logro').bind(correo).all<{ logro: string; n: number }>(),
-    env.DB.prepare(`select coalesce(sum(d), 0) as d from retos_logros where correo = ? and substr(datetime(creado_en, '-6 hours'), 1, 7) = ?`)
+    env.DB.prepare(`select coalesce(sum(d), 0) as d from retos_logros where correo = ? and logro <> 'bultos' and substr(datetime(creado_en, '-6 hours'), 1, 7) = ?`)
       .bind(correo, hoy.slice(0, 7)).first<{ d: number }>(),
     env.DB.prepare('select id, nombre, cliente_id from empleados where correo = ? and activo = 1').bind(correo).first<{ id: string; nombre: string; cliente_id: string }>(),
     configBono(env),
@@ -288,6 +344,12 @@ export async function misRetos(env: Env, correo: string, ahora = Date.now()): Pr
     // Cajas llenas del bloque actual: el premio cae en cada multiplo, asi que 5 muestra 5 de 5 y 6 muestra 1 de 5.
     racha = { largo, cajas: largo ? (largo - 1) % cfg.reto_racha_dias + 1 : 0, meta: cfg.reto_racha_dias, d: cfg.reto_d_racha, hoy: estado };
   }
+  // Reto de bultos (#1059): solo la persona configurada ve la regla y el avance; para las demas la llave no existe.
+  const bultos = emp && emp.id === await empleadoDelReto(env, cfg)
+    ? { ...await bultosDelReto(env, cfg), por_tanda: cfg.reto_bultos_por_tanda, piezas: cfg.reto_bultos_piezas, d: cfg.reto_d_bultos,
+      desde: diaDe(cfg.reto_bultos_desde), hasta: diaDe(cfg.reto_bultos_hasta), tandas: (await env.DB.prepare(`select count(*) as n from retos_logros where correo = ? and logro = 'bultos' and ref like ?`)
+        .bind(correo, `${cfg.reto_bultos_desde}:%`).first<{ n: number }>())?.n ?? 0 }   // solo las del periodo en curso
+    : null;
   return json({
     nombre: emp?.nombre ?? '', semana: { desde: lunes, hoy, dia, ...semana }, promedio_4_semanas: promedio,
     // Avance de SU tienda: porcentajes y bolsa de bono acumulada/objetivo (#760, #1057). Ni las ventas ni la meta base ni el tope salen del servidor.
@@ -296,7 +358,8 @@ export async function misRetos(env: Env, correo: string, ahora = Date.now()): Pr
     racha, liberan_el: liberan?.d ?? null,
     logros: logros.results.map((l) => ({ id: l.id, fecha: l.creado_en, logro: l.logro, etiqueta: ETIQUETAS[l.logro] ?? l.logro, d: l.d })),
     logros_por_tipo: Object.fromEntries(porTipo.results.map((t) => [t.logro, t.n])),
-    mes: { ganado: mes?.d ?? 0, tope: cfg.reto_d_tope_mes },
+    mes: { ganado: mes?.d ?? 0, tope: cfg.reto_d_tope_mes },   // sin el reto de bultos: ni se recorta con el tope ni lo consume
+    ...(bultos ? { bultos } : {}),
     saldo: cuenta?.disponible ?? 0, por_liberar: cuenta?.por_liberar ?? 0,
     reglas: [
       { logro: 'antiguedad', texto: `Vende una pieza con ${cfg.reto_dias_viejo} días o más en inventario`, d: cfg.reto_d_viejo },
