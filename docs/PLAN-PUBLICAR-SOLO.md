@@ -278,12 +278,25 @@ que cumplen todo; lo que no cumple sale en una lista de «qué le falta».
   - **Portadas híbridas (Ruta 3)** en `app/src/portadas.ts`: revisor de Claude calibrado (no rechaza fondo blanco/sombra/encuadre), cola priorizada hacia mercancía general `stock ≥ 3` sin publicar en ML, búsqueda vía Google Search (`paginasParaImagen`) + validación con Claude para marcas propias/genéricas (respaldo con Gemini IA para marcas con licencia o cuando Google falla) y mejora/reencolado automático de fotos `oficial` `< 500 px`.
   - **Publicador en lote** en `/mercadolibre` (`POST /api/ml/lote/vista` y `POST /api/ml/lote/publicar`): vista previa y publicación controlada por gerencia (precio mínimo editable, default $100; tope 1–15), sin despausar pausadas, con catálogo exacto por UPC (`product_identifier` + `buy_box − 20 %`), validación previa `POST /items/validate` (#557), y rechazo limpio sin inventar atributos.
 
-## Proyecto 4: precio más exacto (alcance; diseño propio después)
+## Proyecto 4: precio más exacto (implementado, #1067)
 
-Línea base de 30 días: del manifiesto, 4 de 1,359 piezas corregidas a mano. De UPC fuera del manifiesto, 196 de
-879 sin precio de lista y 330 corregidas (272 a la baja, en promedio 0.77× lo sugerido). Solo foto: 138 de 250
-sin precio de lista y 44 corregidas (0.69×). Meta propuesta: que la pieza fuera del manifiesto necesite a una
-persona en mucho menos del ~60 % de los casos.
+Línea base de 30 días (08/12/2026, 3,004 capturas): del manifiesto, 28 % corregidas (`0.84×`). De UPC fuera del
+manifiesto: 171 de 910 sin precio de lista (19 %) y 50 % corregidas (`0.70×`). Solo foto: 120 de 304 sin precio
+de lista (39 %) y 31 % corregidas (`0.72×`). Razón real medida (`precio / precio_lista`) entre 36.4 % (`accesorios`)
+y 46.0 % (`despensa`), con toda la configuración todavía en `50 %`.
+
+- **Precio vigente real desde la captura (`analisis.ts`, `worker.ts`):** las instrucciones piden precio real
+  de venta actual en México (y EE.UU. vigente como respaldo en USD, sin usar MSRP ni precios tachados).
+  Con Claude en modo `solo_foto` y web activa, se encola `tipo: 'precio'` en `BUSQUEDAS` (sin tope de 30 s) o se
+  busca por nombre inline; en UPC fuera de manifiesto con nombre seguro (`≥ 0.7`) y sin precio, corre un segundo
+  intento por marca + nombre. En ambos casos los ejemplos de Isaac se filtran priorizando marca y categoría.
+- **Calibración en `/cm` (`cm.ts`, `cm.js`):** cada porcentaje `pct_<categoria>` muestra el % real promedio de
+  los últimos 30 días, cuántas piezas se capturaron y cuántas se corrigieron.
+- **Neto real y bandas muertas en Mercado Libre (`mercadolibre.ts`, `mercadolibre.html`):** en lote tradicional,
+  usa `precio_lista − ml_descuento_referencia` (o respaldo por nombre si falta `precio_lista`), esquiva bandas
+  muertas de envío 2026 (`$299–$318` → `$320`, `$499–$508` → `$510`) y respeta el piso de neto estimado `≥ 60 %`
+  del precio de tienda; en `/mercadolibre` muestra neto estimado y avisos de banda muerta. Meta: que las piezas
+  fuera del manifiesto necesiten a una persona en mucho menos del ~60 % de los casos.
 
 ## Proyecto 5: reglas de precio con datos (alcance; diseño propio después)
 

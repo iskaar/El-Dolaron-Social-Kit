@@ -5,7 +5,7 @@
  * (docs/ARQUITECTURA-ESCANER.md).
  */
 
-import { analizarBorrador, identificarUpc, pesosDeLista, modeloPorDefecto, type Modelo } from './analisis.ts';
+import { analizarBorrador, ejemplosDeIsaac, identificarUpc, LIMITES_MS, modeloPorDefecto, pesosDeLista, precioPorNombre, resolverPrecioConEjemplos, sugerirSobreListo, tieneLlaveGemini, type Modelo } from './analisis.ts';
 import { fichaDeManifiesto, normalizarUpc, precioListaMxn, type FichaManifiesto } from './manifiesto.ts';
 import { decodificarNombre } from './nombre.ts';
 import { codigoLeido, SIN_CODIGO } from '../public/upc.js';
@@ -1028,9 +1028,10 @@ const LIMITE_COLA_MS = 60_000;
  */
 export async function identificarPieza(id: string, upc: string, env: Env, ultimo = true): Promise<void> {
   const inicio = Date.now();
+  const ejemplosBase = await ejemplosDeIsaac(env);
   let ficha: Awaited<ReturnType<typeof identificarUpc>> | null = null;
   try {
-    ficha = await identificarUpc(upc, env, env.BUSQUEDAS ? LIMITE_COLA_MS : undefined);
+    ficha = await identificarUpc(upc, env, env.BUSQUEDAS ? LIMITE_COLA_MS : undefined, ejemplosBase);
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'upc sin identificar', id, upc, ultimo, error: String(error).slice(0, 200) }));
     if (!ultimo) throw error;
@@ -1040,14 +1041,47 @@ export async function identificarPieza(id: string, upc: string, env: Env, ultimo
   if (!fila) return;   // ya está lista (captura manual o análisis) o la descartaron
   const config = await leerConfig(env);
   // Pesos de la página, o sus dólares por el tipo de cambio como la hoja (eBay, tiendas de EE.UU.; #397).
-  const precioLista = ficha ? pesosDeLista(ficha, config) * 100 : 0;
-  const precio = ficha ? calcularPrecio({ precioLista, categoria: ficha.categoria, estadoFisico: fila.estado_fisico, config }).precio : 0;
+  let precioLista = ficha ? pesosDeLista(ficha, config) * 100 : 0;
+  let ejemplosParaPrecio = ejemplosBase;
+  if (ficha && (ficha.categoria || ficha.marca)) {
+    ejemplosParaPrecio = await ejemplosDeIsaac(env, ficha.categoria, ficha.marca);
+  }
+  // Segundo intento por marca + nombre si el UPC dio artículo seguro pero sin precio (#1067).
+  if (ficha && precioLista <= 0 && ficha.nombre.trim() !== '' && ficha.confianza >= 0.7 && fila.estado_fisico !== 'caducado' && tieneLlaveGemini(env)) {
+    try {
+      const hallado = await precioPorNombre(ficha, env, env.BUSQUEDAS ? LIMITE_COLA_MS : LIMITES_MS.gemini, ejemplosParaPrecio);
+      const pesos = pesosDeLista(hallado, config);
+      if (pesos > 0 && hallado.confianza >= 0.5) {
+        precioLista = pesos * 100;
+        ficha.precio_lista_mxn = pesos;
+        if (hallado.precio_venta_mxn > 0) {
+          ficha.precio_venta_mxn = hallado.precio_venta_mxn;
+          ficha.confianza = hallado.confianza;
+        }
+      }
+    } catch (error) {
+      console.warn(JSON.stringify({ mensaje: 'segundo intento precio upc fallido', id, upc, error: String(error).slice(0, 200) }));
+    }
+  }
+  const { precio, destino } = ficha && precioLista > 0
+    ? resolverPrecioConEjemplos({
+        precioLista,
+        categoria: ficha.categoria,
+        precioVentaMxn: ficha.precio_venta_mxn,
+        confianza: ficha.confianza,
+        estadoFisico: fila.estado_fisico,
+        config,
+        ejemplos: ejemplosParaPrecio,
+      })
+    : ficha
+      ? calcularPrecio({ precioLista, categoria: ficha.categoria, estadoFisico: fila.estado_fisico, config })
+      : { precio: 0, destino: 'etiqueta' as Destino };
   // Sin nombre seguro o sin precio no se imprime: queda en `error` (con el nombre que diera la foto).
   const completa = !!ficha && ficha.nombre.trim() !== '' && ficha.confianza >= 0.5 && (precio > 0 || fila.estado_fisico === 'caducado');
   if (completa) {
-    await env.DB.prepare(`update productos set nombre = ?, marca = ?, categoria = ?, precio_lista = ?, precio = ?, precio_sugerido = ?,
+    await env.DB.prepare(`update productos set nombre = ?, marca = ?, categoria = ?, precio_lista = ?, precio = ?, precio_sugerido = ?, destino = ?,
         estado_analisis = 'listo', actualizado_en = ?, modificado_por = 'cola' where id = ? and estado_analisis in ('pendiente', 'error')`)
-      .bind(ficha!.nombre, ficha!.marca, ficha!.categoria, precioLista, precio, precio, new Date().toISOString(), id).run();
+      .bind(ficha!.nombre, ficha!.marca, ficha!.categoria, precioLista, precio, precio, destino, new Date().toISOString(), id).run();
   } else {
     // Sin precio, pero si el código dice con seguridad qué es, ese nombre va aparte en lugar del de la
     // foto: Haiku llamó «Laptop Intel Core» a un peluche de Mickey (#409). El admin solo pone el precio.
@@ -1064,6 +1098,47 @@ export async function identificarPieza(id: string, upc: string, env: Env, ultimo
       .bind(id).run();
   }
   console.log(JSON.stringify({ mensaje: completa ? 'upc identificado' : 'upc necesita foto', id, upc, ms: Date.now() - inicio, ficha }));
+}
+
+/** Busca el precio vigente en Google para una pieza solo-foto ya identificada por Claude (#1067). */
+export async function buscarPrecioPieza(msg: BusquedaPrecio, env: Env, ultimo = true): Promise<void> {
+  const inicio = Date.now();
+  const fila = await env.DB.prepare("select estado_fisico, estado_analisis from productos where id = ? and estado_analisis in ('pendiente', 'error', 'listo')")
+    .bind(msg.id).first<{ estado_fisico: string; estado_analisis: string }>();
+  if (!fila) return;
+  const [config, ejemplos] = await Promise.all([leerConfig(env), ejemplosDeIsaac(env, msg.categoria, msg.marca)]);
+  let hallado: Awaited<ReturnType<typeof precioPorNombre>> | null = null;
+  try {
+    hallado = await precioPorNombre({ nombre: msg.nombre, marca: msg.marca, categoria: msg.categoria }, env, env.BUSQUEDAS ? LIMITE_COLA_MS : LIMITES_MS.gemini, ejemplos);
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'precio por nombre en cola fallido', id: msg.id, ultimo, error: String(error).slice(0, 200) }));
+    if (!ultimo) throw error;
+  }
+  const precioLista = hallado && hallado.confianza >= 0.5 ? pesosDeLista(hallado, config) * 100 : 0;
+  const { precio, destino } = precioLista > 0 && hallado
+    ? resolverPrecioConEjemplos({
+        precioLista,
+        categoria: msg.categoria,
+        precioVentaMxn: hallado.precio_venta_mxn,
+        confianza: hallado.confianza,
+        estadoFisico: fila.estado_fisico,
+        config,
+        ejemplos,
+      })
+    : calcularPrecio({ precioLista: 0, categoria: msg.categoria, estadoFisico: fila.estado_fisico, config });
+  const completa = msg.nombre.trim() !== '' && (precio > 0 || fila.estado_fisico === 'caducado');
+  if (fila.estado_analisis === 'listo') {
+    await sugerirSobreListo(env, msg.id, { nombre: msg.nombre, precio, destino, completa }, msg.pedidoPor ?? 'ia');
+  } else {
+    await env.DB.prepare(
+      `update productos set precio_lista = ?, precio = ?, precio_sugerido = ?, destino = ?,
+          estado_analisis = ?, actualizado_en = ?, modificado_por = 'cola'
+       where id = ? and estado_analisis in ('pendiente', 'error')`,
+    )
+      .bind(precioLista, precio, precio, destino, completa ? 'listo' : 'error', new Date().toISOString(), msg.id)
+      .run();
+  }
+  console.log(JSON.stringify({ mensaje: completa ? 'precio en cola listo' : 'precio en cola incompleto', id: msg.id, ms: Date.now() - inicio, precioLista, precio, hallado }));
 }
 
 /** Lo que el escáner consulta mientras se busca una pieza desconocida. Solo quien la capturó. */
@@ -3451,12 +3526,17 @@ export default {
 
   // Cron de wrangler.jsonc, cada 15 min: ordenes de Mercado Libre perdidas y
   // conciliacion de existencias. Sin cuenta conectada no hace nada.
-  /** Búsquedas por código (#406): en paralelo, cada una con su reintento. */
+  /** Búsquedas por código (#406) o precio (#1067): en paralelo, cada una con su reintento. */
   async queue(lote, env): Promise<void> {
     env = await aplicarOverridesEnv(env);
     await Promise.all(lote.messages.map(async (mensaje) => {
       try {
-        await identificarPieza(mensaje.body.id, mensaje.body.upc, env, mensaje.attempts >= 2);
+        const ultimo = mensaje.attempts >= 2;
+        if ('tipo' in mensaje.body && mensaje.body.tipo === 'precio') {
+          await buscarPrecioPieza(mensaje.body, env, ultimo);
+        } else {
+          await identificarPieza(mensaje.body.id, (mensaje.body as BusquedaUpc).upc, env, ultimo);
+        }
         mensaje.ack();
       } catch {
         mensaje.retry();
@@ -3487,4 +3567,4 @@ export default {
       ctx.waitUntil(reportarHuerfanosR2(env).catch((error) => console.error(JSON.stringify({ mensaje: 'reporte de huerfanos fallido', error: String(error).slice(0, 200) }))));
     }
   },
-} satisfies ExportedHandler<Env, BusquedaUpc>;
+} satisfies ExportedHandler<Env, BusquedaCola>;

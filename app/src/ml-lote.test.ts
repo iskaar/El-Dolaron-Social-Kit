@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './worker.ts';
 import { tienda, DUENO } from './prueba-d1.ts';
-import { guardarTokens, motivoExclusionPolitica } from './mercadolibre.ts';
+import { esquivarBandaMuerta, estimarNetoML, guardarTokens, motivoExclusionPolitica, precioTradicionalReal } from './mercadolibre.ts';
 
 const CAPTURISTA = 'capturista@prueba.mx';
 
@@ -297,5 +297,50 @@ test('lote publicar: se detiene limpiamente si Mercado Libre responde 429', asyn
     assert.equal(d.publicadas.length, 1);
     assert.equal(d.errores.length, 1);
     assert.equal(d.detenido_por, 'rate_limit');
+  } finally { t.db.close(); }
+});
+
+test('#1067 esquivarBandaMuerta, estimarNetoML y precioTradicionalReal evitan bandas muertas y protegen piso del 60 %', () => {
+  assert.equal(esquivarBandaMuerta(29_900), 32_000);
+  assert.equal(esquivarBandaMuerta(31_800), 32_000);
+  assert.equal(esquivarBandaMuerta(49_900), 51_000);
+  assert.equal(esquivarBandaMuerta(50_800), 51_000);
+  assert.equal(esquivarBandaMuerta(29_500), 29_500);
+
+  const cfg = { ml_pct: 20, ml_tipo_publicacion: 'gold_special', ml_descuento_referencia: 20 };
+  const conMercado = precioTradicionalReal({ precioTienda: 25_000, precioLista: 70_000, categoria: 'hogar' }, cfg);
+  assert.equal(conMercado.origen, 'mercado');
+  assert.equal(conMercado.precio, 56_000);
+  assert.ok(conMercado.neto >= 15_000, `neto ${conMercado.neto} >= 60% de $250`);
+
+  const subePiso = precioTradicionalReal({ precioTienda: 25_000, precioLista: 38_000, categoria: 'hogar' }, cfg);
+  assert.equal(esquivarBandaMuerta(subePiso.precio), subePiso.precio);
+  assert.ok(subePiso.precio >= 32_000);
+  assert.ok(subePiso.neto >= 15_000, `neto ${subePiso.neto} >= 15000`);
+  assert.equal(estimarNetoML(94_900, { pesoKg: 0.4 }).neto, 63_675);
+  assert.equal(estimarNetoML(29_900, { pesoKg: 0.4 }).neto, 15_989);
+  assert.equal(estimarNetoML(18_000, { categoria: 'hogar' }).envio, 4_560);
+});
+
+test('#1067 lote tradicional usa precio_lista - descuento y reporta neto_estimado en vista', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const { t, pedir, alta } = await prepararTienda();
+  try {
+    const id = await alta(1, { nombre: 'Cafetera Hamilton Beach', marca: 'Hamilton Beach', precio: 25_000, stock: 4, portada_estado: 'lista', extra: png(1200, 1200) });
+    t.db.prepare('update productos set precio_lista = 60000 where id = ?').run(id);
+
+    const vista = await pedir('/api/ml/lote/vista', { precio_minimo: 10000, limite: 5, solo_con_portada: true });
+    assert.equal(vista.status, 200);
+    const vd = await vista.json() as any;
+    assert.equal(vd.piezas[0].precio_ml_estimado, 48_000);
+    assert.equal(vd.piezas[0].origen_precio, 'mercado');
+    assert.ok(vd.piezas[0].neto_estimado >= 15_000);
+
+    const pub = await pedir('/api/ml/lote/publicar', { precio_minimo: 10000, limite: 5, solo_con_portada: true });
+    assert.equal(pub.status, 200);
+    const pd = await pub.json() as any;
+    assert.equal(pd.publicadas.length, 1);
+    assert.equal(pd.publicadas[0].precio_ml, 48_000);
+    assert.ok(pd.publicadas[0].neto_estimado >= 15_000);
   } finally { t.db.close(); }
 });

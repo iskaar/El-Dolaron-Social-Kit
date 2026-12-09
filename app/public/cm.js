@@ -376,7 +376,13 @@ function pintarTodo() {
   const secPrecios = $('sec-precios');
   secPrecios.replaceChildren(
     campoNumeroConfig({ clave: 'tipo_cambio', etiqueta: 'Tipo de cambio ($ MXN por 1 USD)', ayuda: 'Precio de Target/manifiesto en USD × esto = precio de lista en MXN.', modo: 'pesos', min: 100, max: 20000, step: '0.01' }),
-    ...catalogo.categorias.map(([c, nombre]) => campoNumeroConfig({ clave: `pct_${c}`, etiqueta: `${nombre} (%)`, min: 0, max: 500 })),
+    ...catalogo.categorias.map(([c, nombre]) => {
+      const cal = salud.calibracion_precios?.[c];
+      const ayuda = cal && cal.piezas > 0
+        ? `Real 30d: ${cal.pct_real}% en ${cal.piezas} piezas${cal.corregidos ? ` (${cal.corregidos} corregidas)` : ''}.`
+        : 'Sin capturas en 30 días.';
+      return campoNumeroConfig({ clave: `pct_${c}`, etiqueta: `${nombre} (%)`, ayuda, min: 0, max: 500 });
+    }),
     campoNumeroConfig({ clave: 'pct_danado', etiqueta: 'Dañado grado B (%)', ayuda: 'Multiplica sobre el % de categoría.', min: 0, max: 500 }),
     campoNumeroConfig({ clave: 'pct_liquidacion', etiqueta: 'Liquidación grado C (%)', ayuda: '% directo del precio de lista.', min: 0, max: 500 }),
     campoNumeroConfig({ clave: 'meta_ventas_mes', etiqueta: 'Meta de ventas del mes ($)', ayuda: 'Tablero de inversionistas (0 = oculta la barra).', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),

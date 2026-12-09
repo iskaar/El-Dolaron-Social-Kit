@@ -407,6 +407,23 @@ async function leerEstadoCm(env: Env, envBase: Env) {
       ).all()).results
     : [];
 
+  const desde30 = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const { results: calRows } = await env.DB.prepare(
+    `select categoria,
+            count(*) as piezas,
+            sum(case when precio_sugerido > 0 and precio <> precio_sugerido then 1 else 0 end) as corregidos,
+            round(avg(precio * 100.0 / precio_lista), 1) as pct_real
+       from productos
+      where estado_analisis = 'listo'
+        and precio > 0 and precio_lista > 0
+        and estado_fisico not in ('liquidacion', 'caducado')
+        and creado_en >= ?
+      group by categoria`,
+  ).bind(desde30).all<{ categoria: string; piezas: number; corregidos: number; pct_real: number | null }>();
+  const calibracionPrecios = Object.fromEntries(
+    calRows.map((r) => [r.categoria, { piezas: Number(r.piezas), corregidos: Number(r.corregidos), pct_real: Number(r.pct_real ?? 0) }]),
+  );
+
   return {
     ambiente: envBase.AMBIENTE || 'produccion',
     config: configSalida,
@@ -448,6 +465,7 @@ async function leerEstadoCm(env: Env, envBase: Env) {
         imagenes_relleno_hasta: mapaConfig.get('imagenes_relleno_hasta') ?? null,
         recortes_ajuste_hasta: mapaConfig.get('recortes_ajuste_hasta') ?? null,
       },
+      calibracion_precios: calibracionPrecios,
       entorno_fijo: {
         bases_version: envBase.BASES_APROBADAS_VERSION ?? null,
         promocion_inicio: envBase.PROMOCION_INICIO ?? null,

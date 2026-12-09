@@ -420,3 +420,39 @@ test('#1059 claves del reto de bultos: persona de /nomina, fechas reales AAAAMMD
   assert.equal(nadie.status, 200);
   assert.equal(nadie.cuerpo.config.reto_bultos_empleado, null);
 });
+
+test('#1067 GET /api/cm reporta calibracion_precios de últimos 30 días por categoría', async () => {
+  const t = tienda();
+  try {
+    const ahora = new Date().toISOString();
+    const viejo = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
+    // 2 piezas recientes en `hogar`: una sin corregir (50%) y una corregida a 40% (promedio 45%)
+    t.db.prepare(
+      `insert into productos (id, nombre, categoria, estado_fisico, estado_analisis, destino, precio_lista, precio, precio_sugerido, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+       values (?, 'Lampara A', 'hogar', 'nuevo', 'listo', 'etiqueta', 100000, 50000, 50000, 1, 'S40', ?, ?, 'dolaron')`,
+    ).run(crypto.randomUUID(), ahora, ahora);
+    t.db.prepare(
+      `insert into productos (id, nombre, categoria, estado_fisico, estado_analisis, destino, precio_lista, precio, precio_sugerido, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+       values (?, 'Lampara B', 'hogar', 'nuevo', 'listo', 'etiqueta', 100000, 40000, 50000, 1, 'S40', ?, ?, 'dolaron')`,
+    ).run(crypto.randomUUID(), ahora, ahora);
+    // Ignorados: liquidación y pieza de hace 45 días
+    t.db.prepare(
+      `insert into productos (id, nombre, categoria, estado_fisico, estado_analisis, destino, precio_lista, precio, precio_sugerido, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+       values (?, 'Liquidación', 'hogar', 'liquidacion', 'listo', 'etiqueta', 100000, 20000, 20000, 1, 'S40', ?, ?, 'dolaron')`,
+    ).run(crypto.randomUUID(), ahora, ahora);
+    t.db.prepare(
+      `insert into productos (id, nombre, categoria, estado_fisico, estado_analisis, destino, precio_lista, precio, precio_sugerido, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+       values (?, 'Vieja', 'hogar', 'nuevo', 'listo', 'etiqueta', 100000, 10000, 50000, 1, 'S40', ?, ?, 'dolaron')`,
+    ).run(crypto.randomUUID(), viejo, viejo);
+
+    const res = await t.pedir('/api/cm', undefined, 'GET');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.cuerpo.salud.calibracion_precios.hogar, {
+      piezas: 2,
+      corregidos: 1,
+      pct_real: 45,
+    });
+  } finally {
+    t.db.close();
+  }
+});

@@ -2,10 +2,20 @@
 // declaran aqui y se cargan con `wrangler secret put`.
 declare global {
   /** Búsqueda de un código fuera de la hoja (#406). */
-  interface BusquedaUpc { id: string; upc: string }
+  interface BusquedaUpc { id: string; upc: string; tipo?: 'upc' }
+  /** Búsqueda web de precio actual para una pieza sin precio (#1067). */
+  interface BusquedaPrecio {
+    id: string;
+    tipo: 'precio';
+    nombre: string;
+    marca: string;
+    categoria: string;
+    pedidoPor?: string;
+  }
+  type BusquedaCola = BusquedaUpc | BusquedaPrecio;
   interface Env {
-    /** Cola de búsquedas por código; sin ella (local, pruebas) se busca en waitUntil. */
-    BUSQUEDAS?: Queue<BusquedaUpc>;
+    /** Cola de búsquedas por código o precio; sin ella (local, pruebas) se busca inline/waitUntil. */
+    BUSQUEDAS?: Queue<BusquedaCola>;
     ANTHROPIC_API_KEY: string;
     IMAGES: ImagesBinding;
     GEMINI_API_KEY: string;

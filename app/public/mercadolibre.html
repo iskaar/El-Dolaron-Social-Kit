@@ -832,14 +832,42 @@ function pintarPendientes() {
       `✨ La IA propuso ${deIA.join(', ')}. Revísalo abajo; si no lo cambias, se envía tal cual.`)] : []));
 }
 
+const TABLA_ENVIO_40545 = [
+  [0.3, [3000, 3840, 4200, 6290, 7860]],
+  [0.5, [3420, 4080, 4560, 6720, 8400]],
+  [1.0, [3960, 4560, 4680, 7150, 8940]],
+  [2.0, [4200, 4800, 4920, 8110, 10140]],
+  [3.0, [4440, 5520, 5760, 9120, 11400]],
+  [4.0, [4680, 6000, 6480, 9890, 12360]],
+  [Number.POSITIVE_INFINITY, [4800, 6360, 7080, 10560, 13200]],
+];
+
+function estimarNetoCliente(centavos, tipoPublicacion = 'gold_special', categoria = '') {
+  if (!centavos) return null;
+  const pct = tipoPublicacion === 'gold_pro' ? 0.195 : tipoPublicacion === 'free' ? 0 : 0.15;
+  const comision = Math.round(centavos * pct);
+  const peso = (categoria === 'accesorios' || categoria === 'belleza' || categoria === 'papeleria') ? 0.4
+    : (categoria === 'mascotas' || categoria === 'despensa' || categoria === 'jardin') ? 1.0
+    : (categoria === 'electronica' || categoria === 'hogar' || categoria === 'deportes') ? 0.8 : 0.6;
+  const col = centavos < 9900 ? 0 : centavos < 19900 ? 1 : centavos < 29900 ? 2 : centavos < 49900 ? 3 : 4;
+  const fila = TABLA_ENVIO_40545.find(([maxKg]) => peso <= maxKg) ?? TABLA_ENVIO_40545[TABLA_ENVIO_40545.length - 1];
+  const envio = tipoPublicacion === 'free' ? 0 : fila[1][col];
+  const ret = Math.round((centavos * 0.105) / 1.16);
+  return centavos - comision - envio - ret;
+}
+
 // Todo lo que cambia mientras se escribe, sin reconstruir el formulario.
 function revisar() {
   pintarPendientes();
   ref.contador.textContent = `${f.titulo.length}/60`;
   const c = aCentavos(f.precio);
+  const neto = estimarNetoCliente(c, prop?.tipo_publicacion, p?.categoria);
+  const bandaMuerta = (c >= 29900 && c <= 31800) || (c >= 49900 && c <= 50800);
+  const bajoPiso = p.precio > 0 && neto != null && neto < Math.round(p.precio * 0.6);
+  const mercadoTxt = prop?.precio_mercado_lista ? ` · Mercado est. ${pesos(prop.precio_mercado_lista)}` : '';
   ref.precioNota.textContent = c
-    ? `Precio en tienda ${pesos(p.precio)} · diferencia ${p.precio > 0 ? ((c - p.precio) * 100 / p.precio).toFixed(1) : '—'}%${p.precio > 0 && c < p.precio ? ' · ⚠ por debajo del precio de tienda' : ''}`
-    : `Precio en tienda ${pesos(p.precio)}`;
+    ? `Tienda ${pesos(p.precio)}${mercadoTxt} · Neto est. ML ${pesos(neto)}${bandaMuerta ? ' · ⚠ banda muerta ($299–$318 / $499–$508)' : ''}${bajoPiso ? ' · ⚠ neto < 60% tienda' : ''}${p.precio > 0 && c < p.precio ? ' · ⚠ menor que tienda' : ''}`
+    : `Tienda ${pesos(p.precio)}${mercadoTxt}`;
   const falta = faltante();
   ref.enviar.disabled = ref.enviando || falta.length > 0;
   ref.falta.textContent = falta.length ? `Falta: ${falta.join(', ')}.` : '';
@@ -931,7 +959,7 @@ function pintarFormulario() {
       h('img', { class: 'foto-dialogo', src: `/api/foto/${encodeURIComponent(p.id)}`, alt: `Foto de ${p.nombre}`, width: 88, height: 88 }),
       h('div', {}, h('div', { style: 'font-weight:700;overflow-wrap:anywhere' }, p.nombre),
         h('div', { class: 'nota' }, [p.codigo, p.marca].filter(Boolean).join(' · ')))),
-    ...avisosPropuesta.map((t) => h('div', { class: 'aviso', role: 'alert', style: 'margin-bottom:12px' }, t)),
+    ...[...avisosPropuesta, ...(prop.alertas_precio ?? [])].map((t) => h('div', { class: 'aviso', role: 'alert', style: 'margin-bottom:12px' }, t)),
     prop.fotos_extra && !f.catalogo_id ? h('div', { class: 'nota', style: 'margin-bottom:12px' },
       `📷 Se suben ${prop.fotos_extra + 1} fotos: ${prop.fotos_extra} adicional${prop.fotos_extra === 1 ? '' : 'es'} (la primera es la miniatura) y la foto de la pieza al final.`) : null,
     ref.pendientes,
@@ -1083,7 +1111,13 @@ function pintarVistaLote(d) {
       h('div', { class: 'venta' },
         h('div', {},
           h('div', { class: 'nombre' }, [x.codigo, x.nombre].filter(Boolean).join(' · ')),
-          h('div', { class: 'meta' }, [x.marca || 'Sin marca', `Tienda ${pesos(x.precio)}`, `Existencias: ${x.stock}`, x.upc ? `UPC ${x.upc}` : 'Sin UPC'].join(' · '))),
+          h('div', { class: 'meta' }, [
+            x.marca || 'Sin marca',
+            `Tienda ${pesos(x.precio)}`,
+            x.precio_ml_estimado ? `ML ~${pesos(x.precio_ml_estimado)} (neto est. ${pesos(x.neto_estimado)})` : null,
+            `Existencias: ${x.stock}`,
+            x.upc ? `UPC ${x.upc}` : 'Sin UPC',
+          ].filter(Boolean).join(' · '))),
         h('span', { class: 'insignia ok' }, VIA_LOTE[x.via_esperada] ?? x.via_esperada)))));
   } else {
     nodos.push(h('div', { class: 'vacio' }, 'No hay piezas elegibles con esos filtros.'));
@@ -1113,7 +1147,7 @@ function pintarResultadoLote(d) {
       pub.map((x) => h('div', { class: 'venta' },
         h('div', {},
           h('div', { class: 'nombre' }, `${x.codigo ?? ''} · ${x.nombre}`),
-          h('div', { class: 'meta' }, `${x.ml_item_id} · ${pesos(x.precio_ml)} · vía ${x.via}`)),
+          h('div', { class: 'meta' }, `${x.ml_item_id} · ${pesos(x.precio_ml)}${x.neto_estimado != null ? ` (neto est. ${pesos(x.neto_estimado)})` : ''} · vía ${x.via}`)),
         x.permalink ? h('a', { class: 'boton', href: x.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null))));
   }
   if (sal.length) {

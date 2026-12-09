@@ -189,7 +189,7 @@ Si publicas sin acreditación, Mercado Libre te rechaza con error `moderations.s
 - **Clásica**: 8% a 17% del precio de venta, según la categoría (revisa la de cada pieza en tu cuenta).
 - **Premium**: 11% a 21.5% (incluye meses sin intereses para el comprador).
 
-**Cargo fijo** en artículos baratos (< ~$299): es variable según peso y servicio de envío (después de abril 2026, antes había montos fijos como $25-$37). **Consulta en tu cuenta** > Configuración > "Conocer mis costos" para ver el desglose exacto.
+**Costo de los Envíos** (sustituyó al cargo fijo desde abril de 2026): aplica en todos los precios según peso y reputación (tabla oficial `ML-ayuda-40545` en [MERCADOLIBRE-ESTRATEGIA.md](MERCADOLIBRE-ESTRATEGIA.md) §3.2): `$30–$49` bajo `$299`, y `$62.90–$101.40` desde `$299` para `≤ 2 kg`. Evita publicar en las **bandas muertas** `$299–$318` y `$499–$508`: `/mercadolibre` te avisa al editar manualmente y el publicador en lote (#1067) salta directo a `$320` o `$510`, garantizando además un neto estimado ≥ 60 % del precio de tienda. **Consulta en tu cuenta** > Configuración > "Conocer mis costos" para ver el desglose exacto.
 
 **Impuestos**: Mercado Libre retiene ISR e IVA a vendedores en México según su régimen; confirma los porcentajes con tu contador.
 
