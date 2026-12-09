@@ -98,7 +98,8 @@
 <script type="module">
 const escapar = (texto) => String(texto ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 const NOMBRES = { dueno: 'Gerencia', cajero: 'Cajero', capturista: 'Capturista', computadora: 'Computadora de caja (pide PIN)', supervisor: 'Supervisor (aprueba devoluciones de dinero)',
-  finanzas: 'Finanzas', auxiliar: 'Auxiliar', revendedora: 'Revendedora', inversionista: 'Inversionista' };
+  finanzas: 'Finanzas', auxiliar: 'Auxiliar', revendedora: 'Revendedora', inversionista: 'Inversionista',
+  entrenamiento: 'Entrenamiento (solo captura; gerencia aprueba)' };
 let ROLES = [];
 let CAJAS = [];
 let TIENDAS = [];   // [{ clave, nombre, cajas }] (#793)

@@ -9,6 +9,7 @@ import { cerrarHoja, bloquear } from './inventario-ui.js';
 import { filaSolicitud, precios, refrescarPrecios } from './inventario-precio.js';
 import { normalizarUpc } from './upc.js';
 import { esRopa } from './ropa.js';
+import { etiqueteraLista, noImprime } from './etiquetera.js';
 
 const normalizar = t => String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim();
 export const diaTienda = iso => new Date(iso).toLocaleDateString('en-CA',{timeZone:'America/Mexico_City'});
@@ -51,11 +52,12 @@ export function cuerpoRevision(p, campos, dueno, recalcular=false) {
 }
 
 export async function iniciar(ctx) {
-  const {$,nodo,boton,mensaje,hoja,api,dueno,confirmar,ficha,resultado,pc}=ctx;
+  const {$,nodo,boton,mensaje,hoja,api,pesos,dueno,confirmar,ficha,resultado,pc}=ctx;
   const puedeEditar=dueno||ctx.identidad.usuario?.editar_inventario===true;
   const raiz=$('modo-revisar'),columnas=nodo('div',undefined,'columnas'),izquierda=nodo('div'),derecha=nodo('div');izquierda.id='revision-entrada';derecha.id='detalle-revisar';columnas.append(izquierda,derecha);raiz.replaceChildren(columnas);
   const chips=nodo('div',undefined,'chips filtros-estado'),controles=nodo('div',undefined,'acciones barra-lista'),placeholder=nodo('p','Elige una pieza de la lista','vacio solo-pc'),activos=nodo('div',undefined,'chips'),lista=nodo('ul',undefined,'lista'),barra=nodo('div',undefined,'acciones-fijas'),nota=nodo('p',undefined,'ayuda');
   derecha.append(placeholder);
+  let aprobaciones={piezas:[],sumas:[]};   // #1075: lo capturado en entrenamiento que gerencia aún no aprueba
   let piezas=[],visibles=[],familias=[],montos=[],sesiones,abierta=null,generacion=0,ocupada=false,temporizador;
   let repetidas = new Map(), siguienteRepetidas = null, cargandoRepetidas = false;
   const seleccion=new Set(),borradores=new Map();
@@ -63,7 +65,7 @@ export async function iniciar(ctx) {
   const estadoTexto=p=>p.estado_analisis==='error'?'■ Con error':p.estado_analisis==='pendiente'?'⏳ Analizando':p.precio<=0?'▲ Sin precio':'✓ Lista';
   const normalizarNombre=p=>normalizar(p.nombre);
   const gemela=p=>piezas.find(o=>o.id!==p.id&&o.estado_fisico===p.estado_fisico&&o.estado_analisis==='listo'&&normalizarNombre(o)===normalizarNombre(p)&&!(p.codigo&&o.codigo));
-  for(const [v,t]of [...(dueno?[['precios','Precios por revisar']]:[]),['revisar','Por revisar'],['hoy','Hoy'],['error','Error'],['todas','Todas']]){const b=boton(t,()=>{filtro.estado=v;pintar();});b.dataset.estado=v;chips.append(b);}
+  for(const [v,t]of [...(dueno?[['aprobar','Por aprobar'],['precios','Precios por revisar']]:[]),['revisar','Por revisar'],['hoy','Hoy'],['error','Error'],['todas','Todas']]){const b=boton(t,()=>{filtro.estado=v;pintar();});b.dataset.estado=v;chips.append(b);}
   if(puedeEditar){const b=boton('Repetidas · 0',()=>{filtro.estado='repetidas';abierta=null;ficha.cerrar();document.body.classList.remove('con-ficha');pintar();b.scrollIntoView({block:'nearest',inline:'nearest'});});b.dataset.estado='repetidas';chips.append(b);}
   const botonFiltros=boton('Filtros',filtros),guardarTodo=boton('Guardar todo',()=>masiva('guardar',visibles),'guardar-todo'),mas=boton('⋯',()=>{
     const c=nodo('div',undefined,'formulario'),errores=piezas.filter(p=>p.estado_analisis==='error');
@@ -80,7 +82,7 @@ export async function iniciar(ctx) {
   async function cargar(){
     if(!navigator.onLine){placeholder.hidden=true;lista.replaceChildren(vacio('Este modo necesita red',boton('Ir a Capturar',()=>ctx.cambiarModo('capturar'))));mensaje('Este modo necesita red','aviso');return;}
     const turno=++generacion;mensaje('Cargando piezas…');
-    const avisos=dueno?refrescarPrecios().catch(()=>{}):null;
+    const avisos=dueno?Promise.all([refrescarPrecios().catch(()=>{}),api('/api/aprobaciones').then(a=>{aprobaciones=a;document.dispatchEvent(new CustomEvent('aprobaciones',{detail:a.conteo}));}).catch(()=>{})]):null;
     try{const [datos,grupos]=await Promise.all([api('/api/borradores'),puedeEditar?api('/api/piezas/repetidas').catch(()=>null):null]);await avisos;if(turno!==generacion)return;piezas=datos.reverse();repetidas=new Map();siguienteRepetidas=grupos?.siguiente||null;if(grupos)agregarRepetidas(grupos.grupos);sesiones=agruparSesiones(piezas);for(const id of seleccion)if(!piezas.some(p=>p.id===id))seleccion.delete(id);pintar();}
     catch(e){if(turno!==generacion)return;mensaje(e.message,'error');placeholder.hidden=true;lista.replaceChildren(vacio('Sin conexión',boton('Reintentar',cargar,'primario')));}
   }
@@ -88,9 +90,10 @@ export async function iniciar(ctx) {
     visibles=filtrarRevision(piezas,filtro,sesiones?.porPieza);
     const pendientes=piezas.filter(p=>p.estado_analisis!=='listo'||p.precio<=0).length,errores=piezas.filter(p=>p.estado_analisis==='error').length;
     etiquetasFiltro(pendientes,errores);
-    controles.hidden=activos.hidden=filtro.estado==='precios';
+    controles.hidden=activos.hidden=filtro.estado==='precios'||filtro.estado==='aprobar';
     botonFiltros.hidden=filtro.estado==='repetidas';
     if(filtro.estado==='precios')return pintarPrecios();
+    if(filtro.estado==='aprobar')return pintarAprobar();
     if(filtro.estado==='repetidas'){pintarRepetidas();return;}
     const nFiltros=['dia','categoria','min','max','sesion'].filter(k=>filtro[k]).length;botonFiltros.textContent=nFiltros?`Filtros (${nFiltros})`:'Filtros';guardarTodo.hidden=!visibles.length;
     nota.hidden=piezas.length!==2000;nota.textContent='Mostrando las 2000 más recientes';
@@ -108,8 +111,9 @@ export async function iniciar(ctx) {
     if(pc()&&!abierta&&visibles[0]){const primera=visibles[0];void abrir(primera).then(()=>{if(abierta===primera)estadoLista();},e=>mensaje(e.message,'error'));}
   }
   function etiquetasFiltro(pendientes=piezas.filter(p=>p.estado_analisis!=='listo'||p.precio<=0).length,errores=piezas.filter(p=>p.estado_analisis==='error').length){
-    for(const b of chips.children){b.setAttribute('aria-pressed',String(b.dataset.estado===filtro.estado));b.textContent=({precios:`Precios por revisar · ${precios.n}`,revisar:`Por revisar ${pendientes}`,hoy:'Hoy',error:`Error ${errores}`,todas:'Todas',repetidas:`Repetidas · ${repetidas.size}${siguienteRepetidas?'+':''}`})[b.dataset.estado];}
+    for(const b of chips.children){b.setAttribute('aria-pressed',String(b.dataset.estado===filtro.estado));b.textContent=({aprobar:`Por aprobar · ${aprobaciones.piezas.length+aprobaciones.sumas.length}`,precios:`Precios por revisar · ${precios.n}`,revisar:`Por revisar ${pendientes}`,hoy:'Hoy',error:`Error ${errores}`,todas:'Todas',repetidas:`Repetidas · ${repetidas.size}${siguienteRepetidas?'+':''}`})[b.dataset.estado];}
     chips.querySelector('[data-estado=precios]')?.classList.toggle('con-pendientes',precios.n>0&&filtro.estado!=='precios');
+    chips.querySelector('[data-estado=aprobar]')?.classList.toggle('con-pendientes',aprobaciones.conteo>0&&filtro.estado!=='aprobar');
   }
   // Solicitudes de precio (#451): el dueño decide aquí mismo; la fila se queda con «✓ Ahora $X» hasta recargar.
   function pintarPrecios(){
@@ -119,6 +123,36 @@ export async function iniciar(ctx) {
     for(const s of precios.lista){const li=nodo('li',undefined,'fila-precio');li.append(filaSolicitud(ctx,s,{alAbrir:()=>verPieza(s),alResolver:r=>{const p=piezas.find(o=>o.id===s.producto_id);if(p&&r.precio)p.precio=r.precio;}}));lista.append(li);}
     if(!n)lista.append(vacio('✓ Sin precios por revisar',boton('Ver por revisar',()=>{filtro.estado='revisar';pintar();})));
     mensaje(n?`${n} ${n===1?'precio por revisar':'precios por revisar'}`:'Sin precios por revisar');
+  }
+  // Entrenamiento (#1075): gerencia aprueba (la etiqueta sale por el camino normal), corrige antes en la ficha, descarta o deshace una suma.
+  function pintarAprobar(){
+    lista.replaceChildren();placeholder.hidden=true;barra.hidden=true;nota.hidden=true;
+    const n=aprobaciones.piezas.length+aprobaciones.sumas.length;
+    const encabezado=nodo('li',undefined,'acciones');encabezado.append(nodo('b',n?`${n} por aprobar`:'Nada por aprobar'),boton('Actualizar',cargar));lista.append(encabezado);
+    const quien=c=>String(c||'').split('@')[0];
+    const llamar=async(ruta,ok,despues)=>{let texto;try{await api(ruta,{});texto=despues?await despues().catch(()=>'Aprobada · falta etiqueta: sale en la PC o desde Imprimir'):ok;}catch(e){return mensaje(e.message,'error');}await cargar();mensaje(texto,'ok');};
+    // «Aprobar e imprimir»: tras aprobar, el camino normal de impresión (reclamo incluido, así no repite lo de la automática). Sin impresora aquí queda para la PC o la lista Imprimir.
+    const imprimirAprobada=async a=>{
+      if(noImprime())return 'Aprobada · la etiqueta sale en la PC';
+      if(!etiqueteraLista())return 'Aprobada · sin impresora conectada: la etiqueta sale en la PC o desde Imprimir';
+      const salio=await ctx.imprimir([a.id],new Map([[a.id,Math.max(1,a.stock)]]),{reimprimir:false});
+      return salio?`Aprobada · etiqueta enviada${a.codigo?` · ${a.codigo}`:''}`:'Aprobada · falta etiqueta: sale en la PC o desde Imprimir';
+    };
+    for(const a of aprobaciones.piezas){
+      const li=nodo('li',undefined,'fila-precio'),detalle=`${a.nombre||'Sin nombre'}${a.talla?` · talla ${a.talla}`:''} · ${a.stock} pz · ${a.estado_analisis==='listo'?pesos(a.precio):'falta nombre o precio'} · ${quien(a.capturado_por)}`;
+      li.append(nodo('p',a.codigo?`${a.codigo} · ${detalle}`:detalle),boton('Revisar',()=>verPieza({producto_id:a.id,codigo:a.codigo,nombre:a.nombre})),
+        a.estado_analisis==='listo'?boton('Aprobar e imprimir',()=>llamar(`/api/aprobaciones/piezas/${a.id}/aprobar`,'',()=>imprimirAprobada(a)),'primario'):boton('Aprobar',()=>llamar(`/api/aprobaciones/piezas/${a.id}/aprobar`,'Aprobada')));
+      lista.append(li);
+    }
+    for(const a of aprobaciones.sumas){
+      const li=nodo('li',undefined,'fila-precio');
+      li.append(nodo('p',`+${a.copias} a ${a.codigo||a.nombre} · ${a.nombre||''}${a.talla?` · talla ${a.talla}`:''} · hay ${a.stock} · ${quien(a.capturado_por)}`),
+        boton('Aprobar suma',()=>llamar(`/api/aprobaciones/sumas/${a.id}/aprobar`,'Suma aprobada · sus etiquetas ya pueden imprimirse'),'primario'),
+        boton('Deshacer suma',async()=>{if(await confirmar(`Quitar las ${a.copias} piezas sumadas a ${a.codigo||a.nombre}`))await llamar(`/api/aprobaciones/sumas/${a.id}/deshacer`,'Suma deshecha');}));
+      lista.append(li);
+    }
+    if(!n)lista.append(vacio('✓ Nada por aprobar',boton('Ver por revisar',()=>{filtro.estado='revisar';pintar();})));
+    mensaje(n?`${n} por aprobar`:'Nada por aprobar');
   }
   let cuentaPrecios;
   const textoCuenta=()=>{if(cuentaPrecios?.isConnected)cuentaPrecios.textContent=precios.n?`${precios.n} ${precios.n===1?'precio por revisar':'precios por revisar'}`:'Nadie ha pedido cambios';};

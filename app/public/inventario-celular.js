@@ -122,6 +122,7 @@ export async function iniciarCelular(ctx,captura) {
       if(dato){dato.estado='error';pintar();}
       mensaje(`Aparte, sin etiqueta: ${p.nombre||'pieza sin nombre'}. ${ctx.dueno||ctx.identidad.usuario?.editar_inventario===true?'Ponle precio en Revisar.':'Avisa a gerencia para que le ponga precio.'}`,'aviso');sonar('error');return;
     }
+    if(ctx.entrenamiento){if(dato){dato.estado='subida';pintar();}mensaje(`Guardada: ${p.nombre} · gerencia la aprueba`,'aviso');return;}   // #1075: nunca «Guardar e imprimir»; la aprueba gerencia
     if(dato){dato.estado='revisar';dato.por_revisar=1;pintar();}
     mensaje(`Por revisar: ${p.nombre}. Toca ✎ para ver precio, cantidad y grado, y guarda para imprimir.`,'aviso');sonar('revisar');
   }
@@ -216,7 +217,7 @@ export async function iniciarCelular(ctx,captura) {
     catch(e){revisando=null;throw e;}
     if(actual.estado_analisis==='descartado'){sesion.delete(id);revisando=null;pintar();return;}
     // #573: una pieza nueva `por_revisar` abre su hoja como tarjeta de revisión (nombre, precio, cantidad, grado) y «Guardar e imprimir» la libera.
-    const revisar=!local&&!!actual.por_revisar&&actual.estado_analisis==='listo';
+    const revisar=!ctx.entrenamiento&&!local&&!!actual.por_revisar&&actual.estado_analisis==='listo';
     if(!revisar&&datos.estado==='revisar'){datos.estado='subida';pintar();}   // otro dispositivo ya la confirmó
     const c=nodo('div',undefined,'corregir-captura'),img=nodo('img');img.src=datos.url||`/api/foto/${id}`;img.alt='Foto de '+(datos.nombre||datos.prenda||'la pieza');c.append(img);
     const folioExistencia=crypto.randomUUID();
@@ -299,7 +300,7 @@ export async function iniciarCelular(ctx,captura) {
   }
   async function recuperar(){
     for(const r of await pendientes())if(!sesion.has(r.id))sesion.set(r.id,{...r,url:URL.createObjectURL(r.foto),subida:false});pintar();
-    if(navigator.onLine)try{const desde=new Date(Date.now()-86400000).toISOString(),d=await api('/api/borradores?'+new URLSearchParams({desde}));for(const p of d){if(p.capturado_por!==(ctx.identidad.correo||ctx.identidad.usuario?.correo)||sesion.has(p.id))continue;sesion.set(p.id,{...p,cantidad:p.stock,creado:Date.parse(p.creado_en),subida:true,estado:p.estado_analisis==='pendiente'?'analizando':p.por_revisar&&p.estado_analisis==='listo'&&p.precio>0?'revisar':'subida'});if(p.estado_analisis==='pendiente')void prepararRevision(p);}sincronizarMarcas(d.filter(p=>p.capturado_por===(ctx.identidad.correo||ctx.identidad.usuario?.correo)));pintar();}catch{}
+    if(navigator.onLine)try{const desde=new Date(Date.now()-86400000).toISOString(),d=await api('/api/borradores?'+new URLSearchParams({desde}));for(const p of d){if(p.capturado_por!==(ctx.identidad.correo||ctx.identidad.usuario?.correo)||sesion.has(p.id))continue;sesion.set(p.id,{...p,cantidad:p.stock,creado:Date.parse(p.creado_en),subida:true,estado:p.estado_analisis==='pendiente'?'analizando':!ctx.entrenamiento&&p.por_revisar&&p.estado_analisis==='listo'&&p.precio>0?'revisar':'subida'});if(p.estado_analisis==='pendiente')void prepararRevision(p);}sincronizarMarcas(d.filter(p=>p.capturado_por===(ctx.identidad.correo||ctx.identidad.usuario?.correo)));pintar();}catch{}
     void subir();
   }
   addEventListener('online',()=>{pintar();void subir();});addEventListener('offline',pintar);setInterval(subir,20000);

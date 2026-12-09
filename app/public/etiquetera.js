@@ -552,7 +552,12 @@ let ultimoError = '';   // lo que dijo el navegador la ultima vez que fallo el e
 const CLAVE_NO_IMPRIME = 'etiqueta-no-imprime';
 export const MENSAJE_NO_IMPRIME = 'Este aparato no imprime: la etiqueta sale en la PC.';
 
+let forzado = false;
+/** Entrenamiento (#1075): la identidad, no el interruptor del aparato, decide que no se imprime; no se guarda ni se puede apagar. */
+export function forzarNoImprime() { forzado = true; }
+
 export function noImprime() {
+  if (forzado) return true;
   try { return globalThis.localStorage?.getItem(CLAVE_NO_IMPRIME) === '1'; } catch { return false; }
 }
 

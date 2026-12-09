@@ -46,6 +46,7 @@ export async function prepararYReclamar(ids, { reimprimir = false, deLista = fal
   const marcas = impresas();
   const segunda = [];
   for (const pieza of piezas) {
+    if (pieza.por_aprobar || pieza.suma_por_aprobar) { reclamos.set(pieza.id, { reclamada: false, rechazada: true, retenida: true }); continue; }   // #1075: entrenamiento, espera a gerencia; el servidor tampoco la reclamaría
     if (!seImprime(pieza)) { reclamos.set(pieza.id, { reclamada: false, rechazada: true }); continue; }
     const marca = marcas[pieza.id];
     const forzada = reimprimir || forzadas.has(pieza.id)

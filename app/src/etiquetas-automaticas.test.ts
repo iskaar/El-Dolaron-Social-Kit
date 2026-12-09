@@ -1928,3 +1928,26 @@ test('#825: las pantallas usan la hoja y la página, no confirm()/prompt() nativ
   assert.match(escanear, /if \(n < 1\) throw new Error\(`No hay piezas contadas de \$\{guardada\.codigo\}/);
   assert.match(escanear, /imprimirEtiquetas\(datos\[0\], n\)\) avisarEtiqueta\(guardada\.codigo, n\)/);
 });
+
+test('#1075: lo por aprobar (entrenamiento) no sale ni a mano ni en la automática, y el mensaje dice por qué', async () => {
+  const t = tienda();
+  try {
+    const retenida = agregar(t, DESPUES, 'listo', 2);
+    t.db.prepare("update productos set por_aprobar = 1, por_revisar = 1, upc = '', capturado_por = 'ent@prueba.mx' where id = ?").run(retenida);
+    const sumada = agregar(t, DESPUES, 'listo', 2);
+    t.db.prepare("update productos set suma_por_aprobar = 1, upc = '' where id = ?").run(sumada);
+    const lista = (await t.pedir(`/api/borradores?desde=${encodeURIComponent(DESPUES)}`)).cuerpo as any[];
+    assert.deepEqual(lista.filter((p) => p.id === retenida).map((p) => [p.por_aprobar, p.suma_por_aprobar]), [[1, 0]], 'las listas traen la marca (campo aditivo)');
+    const pc = await pagina(t);
+    await pc.iniciarAutomatica();
+    assert.deepEqual(pc.estado.enviadas, []);
+    assert.match(pc.$('resumen').textContent, /Por aprobar por gerencia en Revisar/);
+    assert.doesNotMatch(pc.$('resumen').textContent, /Por revisar en la tarjeta/);
+    // A mano (Buscar / Imprimir): no se reclama nada y el aviso no habla de «cambió» ni de «vendidas».
+    assert.equal(await pc.imprimir([retenida, sumada]), false);
+    assert.deepEqual(pc.estado.enviadas, []);
+    assert.match(pc.$('resumen').textContent, /por aprobar por gerencia en Revisar/);
+    assert.doesNotMatch(pc.$('resumen').textContent, /cambió|vendidas/);
+    assert.equal(t.db.prepare('select count(*) as n from etiquetas_enviadas').get()!.n, 0);
+  } finally { t.db.close(); }
+});
