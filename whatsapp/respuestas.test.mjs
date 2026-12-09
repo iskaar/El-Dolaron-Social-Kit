@@ -201,7 +201,7 @@ const evento = (mensajes) => JSON.stringify({ object: 'whatsapp_business_account
   field: 'messages', value: { messages: mensajes } }] }] });
 const kv = () => {
   const datos = new Map();
-  return { datos, get: async (k) => datos.get(k) ?? null, put: async (k, v) => { datos.set(k, v); } };
+  return { datos, get: async (k) => datos.get(k) ?? null, put: async (k, v) => { datos.set(k, v); }, delete: async (k) => { datos.delete(k); } };
 };
 function conEnvio(envs) {
   const llamadas = [];
@@ -215,7 +215,7 @@ const ctx = { waitUntil: (p) => pendientes.push(p) };
 test('un mensaje de texto recibe una respuesta del FAQ una sola vez', async () => {
   const envio = conEnvio();
   try {
-    const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 'token', WHATSAPP_PHONE_NUMBER_ID: '1433484303171531', EVENTS: kv() };
+    const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, ESPERA_RAFAGA_MS: 0, WHATSAPP_ACCESS_TOKEN: 'token', WHATSAPP_PHONE_NUMBER_ID: '1433484303171531', EVENTS: kv() };
     const mensaje = [{ id: 'wamid.1', from: '5214421234567', type: 'text', text: { body: 'Horario?' } }];
     assert.equal((await worker.fetch(firmado(evento(mensaje)), env, ctx)).status, 200);
     await Promise.all(pendientes.splice(0));
@@ -234,7 +234,7 @@ test('un mensaje de texto recibe una respuesta del FAQ una sola vez', async () =
 test('sin token de envio no se contesta; sin texto, un audio recibe una sola invitacion a escribir y una reaccion nada (#1025)', async () => {
   const envio = conEnvio();
   try {
-    const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, EVENTS: kv() };
+    const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, ESPERA_RAFAGA_MS: 0, EVENTS: kv() };
     assert.equal((await worker.fetch(firmado(evento([{ id: 'wamid.2', from: '1', type: 'text', text: { body: 'hola' } }])), env, ctx)).status, 200);
     await Promise.all(pendientes.splice(0));
     assert.equal(envio.llamadas.length, 0);
@@ -252,7 +252,7 @@ test('sin token de envio no se contesta; sin texto, un audio recibe una sola inv
 test('un fallo de envio no cambia el acuse a Meta (el interactivo rechazado se reenvía como texto, #1034)', async () => {
   const envio = conEnvio(500);
   try {
-    const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p', EVENTS: kv() };
+    const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, ESPERA_RAFAGA_MS: 0, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p', EVENTS: kv() };
     const respuesta = await worker.fetch(firmado(evento([{ id: 'wamid.4', from: '1', type: 'text', text: { body: 'hola' } }])), env, ctx);
     assert.equal(respuesta.status, 200);
     assert.equal(await respuesta.text(), 'EVENT_RECEIVED');
@@ -264,7 +264,7 @@ test('un fallo de envio no cambia el acuse a Meta (el interactivo rechazado se r
 test('#1034: quien llega de un anuncio con «Hola» recibe la bienvenida con botones; al tocar su tienda, la ficha; una pregunta concreta no recibe la bienvenida', async () => {
   const envio = conEnvio();
   try {
-    const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p', EVENTS: kv() };
+    const env = { WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, ESPERA_RAFAGA_MS: 0, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p', EVENTS: kv() };
     // Clic a WhatsApp: Meta trae `referral` en el primer mensaje; el texto prellenado empieza con «Hola».
     const anuncio = { id: 'wamid.a1', from: '5214420000001', type: 'text', text: { body: 'Hola, quiero más información' }, referral: { source_type: 'ad', source_id: '1' } };
     await worker.fetch(firmado(evento([anuncio])), env, ctx);
@@ -310,6 +310,14 @@ test('pagos: la PREGUNTA por formas de pago es fija; quien avisa de un pago o pr
 test('anuncios: los textos por defecto de Meta reciben la bienvenida; con una pregunta o un producto van al modelo', () => {
   const bienvenida = respuestaFija('hola');
   for (const prellenado of ['Hola, ¿puedo obtener más información sobre esto?', '¡Hola! Quiero más información.', 'Hola, vi su anuncio en Facebook',
-    'Hola, me interesa', 'Hola, quisiera más información por favor']) assert.equal(respuestaFija(prellenado), bienvenida, prellenado);
+    'Hola, me interesa', 'Hola, quisiera más información por favor', '¡Hola! Me gustaría conseguir más información sobre esto.']) assert.equal(respuestaFija(prellenado), bienvenida, prellenado);
   for (const pregunta of ['Hola, me interesa una chamarra', 'Hola, ¿tienen tenis talla 8?', 'vi su anuncio, ¿tienen tenis?']) assert.equal(respuestaFija(pregunta), null, pregunta);
+});
+
+test('#1063: si ya nombró UNA tienda al pedir dirección, horario o grupo, sale su ficha y no se vuelve a preguntar cuál', () => {
+  for (const [pregunta, clave] of [['Me pasa la dirección exacta en soledad', 'soledad'], ['¿a qué hora abren en la de salk?', 'salk'],
+    ['pásame el grupo de la de romero porfa', 'romero']]) assert.equal(respuestaFijaConClave(pregunta)?.clave, `sucursal:${clave}`, pregunta);
+  // Sin tienda, o con dos, sigue la pregunta de cuál.
+  assert.equal(respuestaFijaConClave('Me pasa la dirección exacta')?.clave, 'ubicacion');
+  assert.equal(respuestaFijaConClave('horario de soledad y salk por favor')?.clave, 'ubicacion');
 });

@@ -52,7 +52,7 @@ const ctx = { waitUntil: (p) => pendientes.push(p) };
 // El resumen anónimo (#1030) se prueba en resumen.test.mjs: aquí la tienda simulada lo acepta sin contarlo.
 const sinResumen = (t) => t && { ...t, fetch: (p) => (new URL(p.url).pathname === '/api/asistente/resumen' ? Promise.resolve(new Response(null, { status: 204 })) : t.fetch(p)) };
 const entorno = (datos = {}, extra = {}) => ({
-  WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p',
+  WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, ESPERA_RAFAGA_MS: 0, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p',
   EVENTS: kv(datos), ...extra, ...(extra.TIENDA ? { TIENDA: sinResumen(extra.TIENDA) } : {}),
 });
 const correr = async (env, mensajes) => {
@@ -278,11 +278,15 @@ test('sin consulta disponible el modelo no recibe herramientas', async () => {
   } finally { r.restaurar(); }
 });
 
-test('el ciclo de herramientas tiene un tope', async () => {
-  const r = redSecuencia([herramienta('a'), herramienta('b'), herramienta('c')]);
+test('#1063: el ciclo de herramientas tiene un tope y en el último paso el modelo tiene que contestar', async () => {
+  const r = redSecuencia([herramienta('a'), herramienta('b'), herramienta('c'), textoFinal('En línea no la veo, pero en tienda hay más.\nSCORE: 3')]);
   try {
-    await assert.rejects(generarRespuesta([], 'hola', 'clave', async () => ({ productos: [] })), /demasiados pasos/);
-    assert.equal(r.modelo.length, 3);
+    const texto = await generarRespuesta([], 'hola', 'clave', async () => ({ productos: [] }));
+    assert.match(texto, /En línea no la veo/);
+    assert.equal(r.modelo.length, 4);
+    // Antes el cuarto pedido no existía: tras 3 búsquedas se lanzaba error y la persona recibía el respaldo genérico.
+    assert.deepEqual(r.modelo.map((c) => c.tool_choice?.type ?? null), [null, null, null, 'none']);
+    assert.ok(r.modelo.every((c) => c.tools));
   } finally { r.restaurar(); }
 });
 
@@ -359,10 +363,11 @@ test('#499: una herramienta que no existe no llega a la tienda', async () => {
   } finally { r.restaurar(); }
 });
 
-test('#499 B.4: tras buscar_productos manda el texto y luego a lo más 3 tarjetas con foto', async () => {
+test('#499 B.4 y #1063: tras buscar_productos manda el texto y luego a lo más 3 tarjetas, solo de las piezas que pidió el modelo', async () => {
   const productos = [pieza(1), pieza(2, false), pieza(3), pieza(4), pieza(5)];
   const r = redSecuencia([usar('buscar_productos', { q: 'blusa', categoria: 'ropa', talla: 'M', precio_max: 200 }),
-    textoFinal('Tengo varias blusas talla M desde $150.00.\nSCORE: 5')]);
+    // ED-000002 no tiene foto pública y ED-000009 no salió en la búsqueda: no se mandan. ED-000005 sobra del tope de 3.
+    textoFinal('Tengo varias blusas talla M desde $150.00.\nFOTOS: ED-000001, ED-000002, ED-000003, ED-000009, ED-000004, ED-000005\nSCORE: 5')]);
   const tienda = tiendaSimulada({ '/api/asistente/productos': { productos } });
   try {
     const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
@@ -377,9 +382,11 @@ test('#499 B.4: tras buscar_productos manda el texto y luego a lo más 3 tarjeta
     // La pieza sin foto pública se salta; el orden es el de la tienda.
     assert.deepEqual(tarjetas.map((m) => m.image.link), [1, 3, 4].map((n) => `https://dolarones.eldolaron.com/api/catalogo/foto/ED-00000${n}`));
     assert.equal(tarjetas[0].image.caption, 'Blusa 1 · $150.00 · ED-000001\nhttps://eldolaron.com/?pieza=ED-000001#catalogo');
-    // Las tarjetas quedan en la vista de mensajes del personal, pero el historial del modelo solo guarda el texto.
+    // Las tarjetas quedan en la vista de mensajes del personal; el historial del modelo guarda el texto y qué fotos ya salieron.
     assert.equal([...env.EVENTS.guardados.keys()].filter((k) => k.startsWith('saliente:')).length, 4);
-    assert.equal(JSON.parse(env.EVENTS.guardados.get('historial:5214421234567')).length, 2);
+    const historial = JSON.parse(env.EVENTS.guardados.get('historial:5214421234567'));
+    assert.equal(historial.length, 2);
+    assert.equal(historial[1].content, 'Tengo varias blusas talla M desde $150.00.\n[Fotos: ED-000001, ED-000003, ED-000004]');
   } finally { r.restaurar(); }
 });
 
@@ -397,7 +404,7 @@ test('#499 B.4: si el modelo falla después de buscar, no manda tarjetas sueltas
 test('#673: si el texto ya trae el enlace de ED-000001, el Worker no repite su tarjeta y manda las demás', async () => {
   const productos = [pieza(1), pieza(2), pieza(3), pieza(4)];
   const r = redSecuencia([usar('buscar_productos', { q: 'blusa' }),
-    textoFinal('Esta te puede interesar, ahí la ve de cerca y la aparta con «Lo quiero»: https://eldolaron.com/?pieza=ED-000001\nSCORE: 6')]);
+    textoFinal('Esta te puede interesar, ahí la ve de cerca y la aparta con «Lo quiero»: https://eldolaron.com/?pieza=ED-000001\nFOTOS: ED-000001, ED-000002, ED-000003, ED-000004\nSCORE: 6')]);
   const tienda = tiendaSimulada({ '/api/asistente/productos': { productos } });
   try {
     const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
@@ -771,4 +778,53 @@ test('#1047: el alias se escribe una sola vez mientras no cambie, y un KV que fa
     assert.equal(r.llamadas.meta[4].recipient, LUIS);
     assert.doesNotMatch(JSON.stringify(errores.mock.calls), /MX\.|5214421234567/);
   } finally { errores.mock.restore(); r.restaurar(); }
+});
+
+// Issue #1063: auditoría de las conversaciones reales de diciembre.
+test('#1063: una ráfaga de mensajes recibe UNA respuesta del modelo con todos los textos', async () => {
+  const r = red('¿Qué talla buscas?\nSCORE: 4');
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ESPERA_RAFAGA_MS: 30 });
+    // Como en producción: Meta manda cada mensaje en su propio webhook, casi al mismo tiempo.
+    await Promise.all([
+      worker.fetch(firmado(evento([texto('b1', '5214421234567', '¿tienen chamarras de mezclilla?')])), env, ctx),
+      new Promise((listo) => setTimeout(listo, 5)).then(() => worker.fetch(firmado(evento([texto('b2', '5214421234567', 'en talla XL por favor')])), env, ctx)),
+    ]);
+    while (pendientes.length) await Promise.all(pendientes.splice(0));
+    assert.equal(r.llamadas.modelo.length, 1);
+    assert.equal(r.llamadas.modelo[0].cuerpo.messages.at(-1).content, '¿tienen chamarras de mezclilla? en talla XL por favor');
+    assert.equal(r.llamadas.meta.length, 1);
+    assert.equal(JSON.parse(env.EVENTS.guardados.get('historial:5214421234567'))[0].content, '¿tienen chamarras de mezclilla?\nen talla XL por favor');
+    assert.equal(env.EVENTS.guardados.has('pendiente:5214421234567'), false);
+  } finally { r.restaurar(); }
+});
+
+test('#1063: sin línea FOTOS no sale ninguna foto, y una foto que ya salió no se repite', async () => {
+  const productos = [pieza(1), pieza(2), pieza(3)];
+  const r = redSecuencia([usar('buscar_productos', { q: 'capucha' }), textoFinal('En línea veo una sudadera con capucha.\nSCORE: 4'),
+    usar('buscar_productos', { q: 'blusa' }), textoFinal('Mira estas dos.\nFOTOS: ED-000001, ED-000002\nSCORE: 5')]);
+  const tienda = tiendaSimulada({ '/api/asistente/productos': { productos } });
+  try {
+    const historial = [{ role: 'user', content: 'blusas' }, { role: 'assistant', content: 'Esta es linda.\n[Fotos: ED-000001]' }];
+    const env = entorno({ 'historial:5214421234567': JSON.stringify(historial) }, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    await correr(env, [texto('f1', '5214421234567', '¿tienen sudaderas con capucha talla S?')]);
+    assert.equal(r.meta.length, 1);
+    assert.equal(r.meta[0].type, 'text');
+    await correr(env, [texto('f2', '5214421234567', '¿y blusas en talla M para regalo?')]);
+    const tarjetas = r.meta.slice(2);
+    assert.deepEqual(tarjetas.map((m) => m.image.caption.match(/ED-\d+/)[0]), ['ED-000002']);
+  } finally { r.restaurar(); }
+});
+
+test('#1063: interpretar quita FOTOS y [Fotos: …] del texto al cliente y devuelve los códigos', () => {
+  const r = interpretar('Te mando dos.\n[Fotos: ED-1]\nFOTOS: ed-000010, ED-000011, ED-000010\nSCORE: 5');
+  assert.equal(r.texto, 'Te mando dos.');
+  assert.deepEqual(r.fotos, ['ED-000010', 'ED-000011']);
+  assert.deepEqual(interpretar('Hola.\nSCORE: 1').fotos, []);
+});
+
+test('#1063: el guion no dice «no hay» cuando la búsqueda en línea no encuentra algo', () => {
+  assert.match(PROMPT, /buscar_productos solo ve lo que está publicado en línea/);
+  assert.match(PROMPT, /NUNCA digas que no hay ni que no tenemos/);
+  assert.match(PROMPT, /como máximo 3 piezas por mensaje/);
 });

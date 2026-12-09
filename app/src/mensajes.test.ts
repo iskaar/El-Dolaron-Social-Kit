@@ -169,3 +169,38 @@ test('#1047: a quien no tiene teléfono visible se le responde con `recipient`, 
     assert.equal((await responderApi(pedir({ de: 'no es un id', texto: 'x' }), env, 'dueno@x.com')).status, 400);
   } finally { envios.restaurar(); }
 });
+
+// Issue #1063: con miles de claves, /mensajes mostraba una muestra al azar (las 200 primeras en orden alfabético de UUID/wamid).
+test('#1063: muestra lo más reciente según el vencimiento de cada clave, entrantes y salientes del mismo periodo', async () => {
+  const claves = new Map<string, { valor: string; expiration: number }>();
+  const base = Date.parse('2026-12-08T00:00:00Z') / 1000;
+  // 400 clientes, uno por minuto; las claves son al azar, así que el orden alfabético no dice nada de la hora.
+  for (let i = 0; i < 400; i++) {
+    const de = `52144200${String(i).padStart(5, '0')}`, cuando = new Date((base + i * 60) * 1000).toISOString();
+    const azar = ((i * 7919) % 400).toString(36);
+    claves.set(`event:${azar}-${i}`, { valor: entrante(`in${i}`, de, cuando), expiration: base + i * 60 + 7 * 86400 });
+    claves.set(`saliente:${azar}-${i}`, { valor: JSON.stringify({ id: `out${i}`, para: de, texto: 'Hola', enviado_por: 'asistente automático', creado: cuando }),
+      expiration: base + i * 60 + 7 * 86400 });
+  }
+  const kv = {
+    list: async ({ prefix }: { prefix: string }) => ({ list_complete: true, keys: [...claves].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, v]) => ({ name, expiration: v.expiration })) }),
+    get: async (name: string) => claves.get(name)?.valor ?? null,
+  } as unknown as KVNamespace;
+  const lista = (await conversaciones({ WHATSAPP_EVENTOS: kv } as Env, Date.parse('2026-12-08T08:00:00Z')))!;
+  assert.equal(lista.length, 350);
+  assert.equal(lista[0].de, '5214420000399');
+  assert.equal(lista.at(-1)!.de, '5214420000050');
+  // Cada conversación trae su entrante y su respuesta: ninguna queda con un solo lado.
+  assert.ok(lista.every((c) => c.mensajes.length === 2));
+});
+
+test('#1063: lo que el equipo contesta desde WhatsApp Business aparece en la conversación; las reacciones no', async () => {
+  const eco = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'smb_message_echoes', value: {
+    message_echoes: [{ from: '524445437754', to: '5214421234567', id: 'eco1', type: 'text', text: { body: 'Sí la tenemos' }, timestamp: String(Date.parse('2026-10-12T19:05:00Z') / 1000) }],
+  } }] }] });
+  const reaccion = evento([{ id: 'r1', from: '5214421234567', type: 'reaction', reaction: { emoji: '👍' }, timestamp: String(Date.parse('2026-10-12T19:06:00Z') / 1000) }]);
+  const { kv } = almacen({ 'event:1': entrante('a', '5214421234567', '2026-10-12T19:00:00Z', '¿Tienen la chamarra?'), 'event:2': eco, 'event:3': reaccion });
+  const [c] = (await conversaciones({ WHATSAPP_EVENTOS: kv } as Env, AHORA))!;
+  assert.deepEqual(c.mensajes.map((m) => [m.sentido, m.texto, m.enviado_por]), [['entrante', '¿Tienen la chamarra?', ''], ['saliente', 'Sí la tenemos', 'equipo (WhatsApp Business)']]);
+});

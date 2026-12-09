@@ -14,6 +14,7 @@ function kv(datos = {}) {
       return tipo === 'json' ? JSON.parse(v) : v;
     },
     put: async (k, v) => { guardados.set(k, typeof v === 'string' ? v : JSON.stringify(v)); },
+    delete: async (k) => { guardados.delete(k); },
   };
 }
 const T = Date.UTC(2026, 9, 24, 18, 0, 0);
@@ -70,7 +71,7 @@ function red(respuestaModelo) {
 const pendientes = [];
 const ctx = { waitUntil: (p) => pendientes.push(p) };
 const entorno = (datos = {}) => ({
-  WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p',
+  WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, ESPERA_RAFAGA_MS: 0, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p',
   ANTHROPIC_API_KEY: 'clave', EVENTS: kv(datos),
 });
 const correr = async (env, mensajes) => {

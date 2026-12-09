@@ -115,7 +115,9 @@ test('#1034: el guion pide mensajes cortos, no inventa festivos y escala lo que 
   assert.match(PROMPT, /Si saluda y pregunta.*contesta la pregunta sin bienvenida/);
   assert.match(PROMPT, /busca primero con buscar_productos/);
   assert.match(PROMPT, /Si responden con una sola palabra.*no repitas la pregunta/);
-  assert.match(PROMPT, /Promete fotos solo si buscar_productos devolvió piezas con foto/);
+  // #1063: las fotos salen solo si el modelo las pide (FOTOS:) y no se repiten.
+  assert.match(PROMPT, /línea FOTOS: con los códigos.*SOLO de piezas que respondan a lo que pidió.*sin esa línea no sale ninguna foto/);
+  assert.match(PROMPT, /\[Fotos: …\] marca las que ya le llegaron: no las repitas/);
   assert.match(PROMPT, /«Número» de zapato o de talla no es el teléfono/);
 });
 
