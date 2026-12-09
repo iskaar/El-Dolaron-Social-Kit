@@ -35,6 +35,7 @@ export const ORIGENES = [
   { clave: 'vale', nombre: 'Vale de papel', libro: 'vale' },
   { clave: 'socio', nombre: 'Compra de socio', libro: 'socio' },
   { clave: 'promo', nombre: 'Bono de la promoción', libro: 'socio' },
+  { clave: 'reinauguracion', nombre: 'Bono de reinauguración', libro: 'socio' },
   { clave: 'regalo', nombre: 'Regalo de apertura', libro: 'socio' },
   { clave: 'referido', nombre: 'Referidos', libro: 'socio' },
   { clave: 'equipo', nombre: 'Equipo (retos)', libro: 'socio' },
@@ -44,11 +45,11 @@ export const ORIGENES = [
 type Libro = 'socio' | 'vale';
 
 /** Tipos de dolarones_movimientos que repiten el alta del lote (no mueven saldo: se comparan con `importe`). */
-const TIPOS_ALTA = ['compra', 'promo', 'regalo', 'reto', 'referido', 'referido_nuevo', 'alta_referido'];
+const TIPOS_ALTA = ['compra', 'promo', 'reinauguracion', 'regalo', 'reto', 'referido', 'referido_nuevo', 'alta_referido'];
 /** Los que retiran saldo de un lote (cancelar la compra que lo gano, cambiar el regalo de apertura). */
-const TIPOS_RETIRO = ['reverso_compra', 'reverso_promo', 'reverso_referido', 'reemplazo'];
+const TIPOS_RETIRO = ['reverso_compra', 'reverso_promo', 'reverso_reinauguracion', 'reverso_referido', 'reemplazo'];
 /** Los que dan origen a un lote desde una venta: de ahi sale la tienda del lote. */
-const TIPOS_NACIMIENTO = ['compra', 'promo', 'referido', 'referido_nuevo'];
+const TIPOS_NACIMIENTO = ['compra', 'promo', 'reinauguracion', 'referido', 'referido_nuevo'];
 
 const dia = (c: string) => `substr(datetime(${c}, '-6 hours'), 1, 10)`;
 // El ultimo segundo antes de vencer: un lote que vence a las 00:00 vence «el dia anterior».
@@ -76,7 +77,7 @@ export function consultaLibro(conTienda: boolean, libro: Libro) {
     : '';
   const lv = conTienda ? 'left join lv on lv.lote = l.id' : '';
   const ventaLote = conTienda ? 'lv.venta' : 'null';
-  const origenLote = `case l.origen when 'compra' then 'socio' when 'promo' then 'promo' when 'regalo' then 'regalo'
+  const origenLote = `case l.origen when 'compra' then 'socio' when 'promo' then 'promo' when 'reinauguracion' then 'reinauguracion' when 'regalo' then 'regalo'
     when 'referido' then 'referido' when 'reto' then 'equipo' else 'otro' end`;
   const origenVale = `case v.origen when 'compra' then 'vale' else 'cupon' end`;
   const ventaVale = 'coalesce(v.venta_id, v.venta_origen)';

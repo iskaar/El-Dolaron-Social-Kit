@@ -52,7 +52,7 @@ export interface Lote {
 export function repartir(lotes: Lote[], importe: number, ahora: string, total: number): { id: string; importe: number }[] | null {
   const usables = lotes
     .filter((l) => l.restante > 0 && l.disponible_desde <= ahora && l.vence_en > ahora)
-    .filter((l) => l.origen === 'compra' || l.origen === 'referido' || l.origen === 'promo' || l.origen === 'reto' || (l.origen === 'regalo' && total >= MINIMO_REGALO))
+    .filter((l) => l.origen === 'compra' || l.origen === 'referido' || l.origen === 'promo' || l.origen === 'reinauguracion' || l.origen === 'reto' || (l.origen === 'regalo' && total >= MINIMO_REGALO))
     .sort((a, b) => a.vence_en.localeCompare(b.vence_en) || a.id.localeCompare(b.id));
   const reparto: { id: string; importe: number }[] = [];
   let falta = importe;
@@ -101,6 +101,43 @@ export const enPeriodoDePromo = (meta: PromoMeta, instante: Date) => {
 export function bonosDeMeta(acumuladoAntes: number, dineroVenta: number, meta = PROMO_META,
   otorgados = Math.floor(acumuladoAntes / meta)): number {
   return Math.max(0, Math.floor((acumuladoAntes + Math.max(0, dineroVenta)) / meta) - otorgados);
+}
+
+/* ---------- bono de reinauguracion (Issue #1069), reglas puras ---------- */
+
+export interface Reinauguracion {
+  inicio: string; fin: string; vence: string;
+  /** Dinero pagado minimo en UN ticket, centavos. */
+  minimo: number;
+  /** Bonos que da cada tienda participante. */
+  cupo: number;
+  /** tienda -> centavos de D del bono (15000 = 150 D). */
+  tiendas: Record<string, number>;
+}
+
+const FECHA_ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/;
+const ENTERO_POSITIVO = /^[1-9]\d{0,9}$/;
+
+/**
+ * Configuracion del bono, de REINAUG_INICIO / _FIN / _VENCE (ISO, UTC), REINAUG_MINIMO (centavos),
+ * REINAUG_CUPO (bonos por tienda) y REINAUG_TIENDAS ("salk:15000,romero:15000": tienda:centavos de D).
+ * Con cualquiera ausente o mal formada (fechas ilegibles, inicio >= fin, vencimiento antes del fin, enteros que no son
+ * positivos, tienda repetida) la promo esta apagada y nada cambia. La clave de tienda se compara tal cual con `ventas.tienda`.
+ */
+export function reinauguracion(env: Env): Reinauguracion | null {
+  const fechas = [env.REINAUG_INICIO, env.REINAUG_FIN, env.REINAUG_VENCE];
+  if (!fechas.every((v) => !!v && FECHA_ISO.test(v) && Number.isFinite(Date.parse(v)))) return null;
+  const [inicio, fin, vence] = fechas.map((v) => new Date(v!).toISOString());
+  if (!(inicio < fin && fin < vence)) return null;
+  const minimo = String(env.REINAUG_MINIMO ?? ''), cupo = String(env.REINAUG_CUPO ?? '');
+  if (!ENTERO_POSITIVO.test(minimo) || !ENTERO_POSITIVO.test(cupo)) return null;
+  const tiendas: Record<string, number> = {};
+  for (const par of String(env.REINAUG_TIENDAS ?? '').split(',')) {
+    const m = /^\s*([a-z][a-z0-9_]*)\s*:\s*([1-9]\d{0,9})\s*$/.exec(par);
+    if (!m || Object.hasOwn(tiendas, m[1])) return null;
+    tiendas[m[1]] = Number(m[2]);
+  }
+  return { inicio, fin, vence, minimo: Number(minimo), cupo: Number(cupo), tiendas };
 }
 
 export const hex = (bytes: ArrayBuffer | Uint8Array) =>
@@ -267,7 +304,7 @@ export async function buscarSocio(url: URL, env: Env): Promise<Response> {
   return json(await socioConSaldo(env, cliente));
 }
 
-type Resultado = { ok: true; sentencias: D1PreparedStatement[]; ganados: number; referido?: number; bono_promo?: number } | { ok: false; status: number; error: string };
+type Resultado = { ok: true; sentencias: D1PreparedStatement[]; ganados: number; referido?: number; bono_promo?: number; bono_reinauguracion?: number } | { ok: false; status: number; error: string };
 
 /**
  * Lo que una venta le hace al saldo, como sentencias para el MISMO batch que
@@ -278,6 +315,8 @@ export async function sentenciasDeVenta(env: Env, p: {
   total: number; autor: string; ahora: Date;
   /** Hora de la venta en la caja (`creado_en`); decide si cae en el periodo de la promo. Omitida: `ahora`. */
   hora?: Date;
+  /** Tienda de la cuenta que cobra (nunca del navegador); decide el bono de reinauguracion (#1069). Omitida: Soledad, como `ventas.tienda`. */
+  tienda?: string;
 }): Promise<Resultado> {
   if (!Number.isSafeInteger(p.dolarones) || p.dolarones < 0 || p.dolarones > p.total) {
     return { ok: false, status: 400, error: 'Importe de Dolarones invalido.' };
@@ -327,7 +366,7 @@ export async function sentenciasDeVenta(env: Env, p: {
       sentencias.push(
         env.DB.prepare(
           `update dolarones_lotes set restante = case when vence_en > ? and disponible_desde <= ?
-           and (origen in ('compra', 'referido', 'promo', 'reto') or (origen = 'regalo' and ? >= ?)) then restante - ? else -1 end
+           and (origen in ('compra', 'referido', 'promo', 'reinauguracion', 'reto') or (origen = 'regalo' and ? >= ?)) then restante - ? else -1 end
            where id = ?`,
         ).bind(ahoraIso, ahoraIso, p.total, MINIMO_REGALO, parte.importe, parte.id),
         env.DB.prepare(
@@ -354,11 +393,13 @@ export async function sentenciasDeVenta(env: Env, p: {
   }
   const bono = await sentenciasDePromo(env, p, cliente.id);
   sentencias.push(...bono.sentencias);
+  const reinaug = sentenciasDeReinauguracion(env, p, cliente.id);
+  sentencias.push(...reinaug.sentencias);
   // Referidos (#489): la primera compra con $150 en dinero libera 25 D al nuevo y 25 D a quien lo invitó.
   const referente = p.total - p.dolarones >= MINIMO_COMPRA ? await pendienteDe(env, cliente.id) : null;
   if (referente) sentencias.push(...sentenciasDeLiberacion(env, {
     ventaId: p.ventaId, nuevoId: cliente.id, referenteId: referente, autor: p.autor, ahora: p.ahora }));
-  return { ok: true, sentencias, ganados, referido: referente ? D_PREMIO : 0, bono_promo: bono.bonos * PROMO_BONO };
+  return { ok: true, sentencias, ganados, referido: referente ? D_PREMIO : 0, bono_promo: bono.bonos * PROMO_BONO, bono_reinauguracion: reinaug.bono };
 }
 
 /**
@@ -414,6 +455,59 @@ async function sentenciasDePromo(env: Env, p: { ventaId: string; total: number; 
     );
   }
   return { sentencias, bonos };
+}
+
+/**
+ * Bonos de reinauguracion (#1069) ya dados, sin retirar, de ventas en la ventana (?1, ?2), mas el `filtro` (cliente o tienda).
+ * Un bono retirado (movimiento 'reverso_reinauguracion' de su lote) libera su lugar: del socio y del cupo de la tienda.
+ */
+const LUGARES_REINAUG = (filtro: string) => `(select count(*) from dolarones_movimientos m join ventas v on v.id = m.venta_id
+  where m.tipo = 'reinauguracion' and v.creado_en >= ?1 and v.creado_en < ?2 and ${filtro}
+  and not exists (select 1 from dolarones_movimientos r where r.lote_id = m.lote_id and r.tipo = 'reverso_reinauguracion'))`;
+
+/**
+ * Bono de reinauguracion (#1069): una venta de una tienda participante, con socio y al menos `minimo` en dinero pagado
+ * (total menos Dolarones) en UN ticket, da el bono de su tienda: un lote origen 'reinauguracion' SIN venta_id (como el de
+ * #684) enlazado por su movimiento. "Una vez por socio" y "cupo por tienda" se comprueban DENTRO del INSERT: D1 corre el
+ * batch completo antes del siguiente, asi que dos cajas por el ultimo lugar dejan solo una, y una lectura previa no
+ * decide nada. Si el INSERT no escribe fila (ya lo gano, cupo lleno) el movimiento tampoco; la venta sigue igual.
+ * El worker relee lo realmente otorgado para el aviso. Sin red cuenta la hora de la venta (`hora`), como #684.
+ */
+function sentenciasDeReinauguracion(env: Env, p: { ventaId: string; total: number; dolarones: number; autor: string; ahora: Date; hora?: Date; tienda?: string },
+  clienteId: string): { sentencias: D1PreparedStatement[]; bono: number } {
+  const r = reinauguracion(env);
+  const monto = r?.tiendas[p.tienda ?? 'soledad'] ?? 0;
+  const ahoraIso = p.ahora.toISOString(), hora = (p.hora ?? p.ahora).toISOString();
+  if (!r || !monto || p.total - p.dolarones < r.minimo || hora < r.inicio || hora >= r.fin || ahoraIso >= r.vence) return { sentencias: [], bono: 0 };
+  const lote = crypto.randomUUID();
+  return { bono: monto, sentencias: [
+    env.DB.prepare(
+      `insert into dolarones_lotes (id, cliente_id, origen, venta_id, importe, restante, disponible_desde, vence_en, creado_en)
+       select ?3, ?4, 'reinauguracion', null, ?5, ?5, ?6, ?7, ?8
+       where ${LUGARES_REINAUG('m.cliente_id = ?4')} = 0 and ${LUGARES_REINAUG('v.tienda = ?9')} < ?10`,
+    ).bind(r.inicio, r.fin, lote, clienteId, monto, disponibleDesde(p.ahora), r.vence, ahoraIso, p.tienda ?? 'soledad', r.cupo),
+    env.DB.prepare(
+      `insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
+       select ?, ?, ?, 'reinauguracion', ?, ?, ? where exists (select 1 from dolarones_lotes where id = ?)`,
+    ).bind(clienteId, lote, p.ventaId, monto, p.autor, ahoraIso, lote),
+  ] };
+}
+
+/** Lo que el bono de reinauguracion dio de verdad a esta venta (0 si no lo ganó): para el aviso, el ticket y los reintentos. */
+export async function bonoDeReinauguracion(env: Env, ventaId: string): Promise<number> {
+  return (await env.DB.prepare(`select coalesce(sum(importe), 0) as importe from dolarones_movimientos where venta_id = ? and tipo = 'reinauguracion'`)
+    .bind(ventaId).first<{ importe: number }>())?.importe ?? 0;
+}
+
+/** Lo que gerencia ve (/cm): bonos dados por tienda contra el cupo. null si la promo esta apagada. */
+export async function cupoDeReinauguracion(env: Env): Promise<{ tienda: string; bonos: number; cupo: number }[] | null> {
+  const r = reinauguracion(env);
+  if (!r) return null;
+  const { results } = await env.DB.prepare(`select v.tienda, count(*) as n from dolarones_movimientos m join ventas v on v.id = m.venta_id
+    where m.tipo = 'reinauguracion' and v.creado_en >= ? and v.creado_en < ?
+    and not exists (select 1 from dolarones_movimientos r where r.lote_id = m.lote_id and r.tipo = 'reverso_reinauguracion') group by v.tienda`)
+    .bind(r.inicio, r.fin).all<{ tienda: string; n: number }>();
+  return Object.keys(r.tiendas).map((tienda) => ({ tienda, bonos: results.find((f) => f.tienda === tienda)?.n ?? 0, cupo: r.cupo }));
 }
 
 /** Deshacer una venta: los Dolarones usados regresan a sus lotes y los ganados
@@ -539,7 +633,27 @@ export function sentenciasDeReversoPromo(env: Env, ventaId: string, autor: strin
   ];
 }
 
-export const codigoAleatorio = (prefijo: 'DC' | 'DV' | 'DP' | 'DA') => prefijo + '-' +
+/**
+ * Retira el bono de reinauguracion de la venta (#1069), igual que el de #684: el lote se quita entero o el trigger
+ * lote_no_negativo aborta la cancelacion/devolucion si ya se gasto. Con `pagadoRestante` (devolucion de piezas) solo
+ * se retira si el dinero que sigue pagado queda bajo REINAUG_MINIMO; sin minimo legible no se retira nada.
+ * Queda en 0 el lote y el movimiento 'reverso_reinauguracion' libera el lugar del socio y del cupo.
+ */
+export function sentenciasDeReversoReinauguracion(env: Env, ventaId: string, autor: string, ahora: string, pagadoRestante?: number): D1PreparedStatement[] {
+  if (pagadoRestante !== undefined && !(ENTERO_POSITIVO.test(String(env.REINAUG_MINIMO ?? '')) && pagadoRestante < Number(env.REINAUG_MINIMO))) return [];
+  const bonos = `select lote_id from dolarones_movimientos where venta_id = ? and tipo = 'reinauguracion'`;
+  return [
+    env.DB.prepare(`insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
+      select cliente_id, id, ?, 'reverso_reinauguracion', -restante, ?, ? from dolarones_lotes
+      where restante > 0 and id in (${bonos})`).bind(ventaId, autor, ahora, ventaId),
+    env.DB.prepare(`update dolarones_lotes set restante = case
+      when importe + coalesce((select sum(importe) from dolarones_movimientos
+        where lote_id = dolarones_lotes.id and tipo = 'reverso_reinauguracion'), 0) = 0
+      then 0 else -1 end where id in (${bonos})`).bind(ventaId),
+  ];
+}
+
+export const codigoAleatorio =(prefijo: 'DC' | 'DV' | 'DP' | 'DA') => prefijo + '-' +
   btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12)))).replace(/\+/g, '-').replace(/\//g, '_');
 
 export async function hashCodigo(codigo: string): Promise<string | null> {

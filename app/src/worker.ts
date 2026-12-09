@@ -34,7 +34,7 @@ import { avisosDePedidos, marcarRenglon, type Accion } from './avisos-pedidos.ts
 import { rutaCep, transferenciasPorValidar, validarTransferencia } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
-import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo } from './dolarones.ts';
+import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
 import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
@@ -2137,7 +2137,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
       where venta_id = ? and tipo = 'promo'`).bind(id).first<{ importe:number }>();
     // #943: el total, el descuento y el cambio registrados, como en el 201: la caja los compara con los suyos también en un reintento.
     const respuesta = json({ id, duplicada:true, total:previo.total, descuento:previo.descuento, cambio:previo.cambio, imprimir_en:previo.imprimir_en, ganados:ganado?.importe ?? 0,
-      referido_liberado:referido?.importe ?? 0, bono_promo:bono?.importe ?? 0,
+      referido_liberado:referido?.importe ?? 0, bono_promo:bono?.importe ?? 0, bono_reinauguracion:await bonoDeReinauguracion(env, id),
       anticipo:previo.anticipo, saldo_pedido:previo.pedido_id ? await saldoDe(env, previo.pedido_id) : null,
       excedente_transferencia:await excedenteDe(env, 'venta', id),
       vale_emitido:await valeDeVenta(env, id), ...(await usadosEnVenta(env, id)) }, 200);
@@ -2249,7 +2249,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
 
   // Valida socio, código y saldo; consumo y venta se confirman en el mismo batch.
   const recompensa = await sentenciasDeVenta(env, {
-    ventaId: id, clienteId, dolarones:codigoVale.length ? 0 : dolarones, codigo: String(venta.codigo_socio ?? ''), total, autor: correo, ahora: momento, hora: new Date(horaVenta),
+    ventaId: id, clienteId, dolarones:codigoVale.length ? 0 : dolarones, codigo: String(venta.codigo_socio ?? ''), total, autor: correo, ahora: momento, hora: new Date(horaVenta), tienda,
   });
   if (!recompensa.ok) {
     const concurrente = await reintento();
@@ -2353,6 +2353,8 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   if (enMano.marcas.length) ctx.waitUntil(avisarEnMano(env, request, id));
   const respuesta = json({
     id, total, descuento, dolarones, imprimir_en:imprimirEn, cambio: Math.max(0, efectivo - aPagar), ganados: recompensa.ganados, referido_liberado: recompensa.referido ?? 0, bono_promo: recompensa.bono_promo ?? 0,
+    // #1069: el bono depende del cupo y de "una vez por socio", que se deciden en el batch: se avisa lo que quedó escrito, no lo esperado.
+    bono_reinauguracion: recompensa.bono_reinauguracion ? await bonoDeReinauguracion(env, id) : 0,
     anticipo, saldo_pedido: pedidoId ? await saldoDe(env, pedidoId) : null,
     excedente_transferencia: transf?.ok ? transf.excedente : 0,
     saldo: clienteId ? await saldo(env, clienteId, ahora) : null,

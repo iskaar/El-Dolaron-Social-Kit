@@ -263,6 +263,8 @@ function campoEnv({ clave, etiqueta, ayuda = '', tipo, opciones = [] }) {
     control = `<input id="${id}" type="number" min="0" step="0.01" value="${esc(pesosDeCentavos(efectivoInicial))}">`;
   } else if (tipo === 'entero') {
     control = `<input id="${id}" type="number" min="0" step="1" value="${esc(efectivoInicial)}">`;
+  } else if (tipo === 'texto') {
+    control = `<input id="${id}" type="text" value="${esc(efectivoInicial)}" placeholder="salk:15000,romero:15000">`;
   } else if (tipo === 'tiendas') {
     const elegidas = new Set(String(efectivoInicial).split(',').map((s) => s.trim()).filter(Boolean));
     control = `<div class="tiendas-checks" id="${id}">${estadoServidor.catalogo.tiendas.map((t) =>
@@ -289,7 +291,7 @@ function campoEnv({ clave, etiqueta, ayuda = '', tipo, opciones = [] }) {
       div.querySelector('input').value = isoAMxLocal(valEfectivo);
     } else if (tipo === 'pesos') {
       div.querySelector('input').value = pesosDeCentavos(valEfectivo);
-    } else if (tipo === 'entero') {
+    } else if (tipo === 'entero' || tipo === 'texto') {
       div.querySelector('input').value = valEfectivo;
     } else if (tipo === 'tiendas') {
       const set = new Set(String(valEfectivo).split(',').map((s) => s.trim()).filter(Boolean));
@@ -343,6 +345,13 @@ function campoEnv({ clave, etiqueta, ayuda = '', tipo, opciones = [] }) {
       actualizarBadgeEnv(div, clave);
       marcarSuciedad();
     });
+  } else if (tipo === 'texto') {
+    // El servidor valida el formato (tienda:centavos) al guardar; aquí solo se manda lo escrito.
+    div.querySelector('input').addEventListener('input', (e) => {
+      actual.env[clave] = e.target.value.trim();
+      actualizarBadgeEnv(div, clave);
+      marcarSuciedad();
+    });
   } else if (tipo === 'tiendas') {
     for (const cb of div.querySelectorAll('input[type="checkbox"]')) {
       cb.addEventListener('change', () => {
@@ -363,6 +372,16 @@ function campoEnv({ clave, etiqueta, ayuda = '', tipo, opciones = [] }) {
   });
 
   actualizarBadgeEnv(div, clave);
+  return div;
+}
+
+/** Cuántos bonos de reinauguración van por tienda contra su cupo (solo lectura). */
+function cupoReinauguracion(cupos, tiendas) {
+  const div = document.createElement('div');
+  div.className = 'campo';
+  const nombre = (clave) => tiendas.find((t) => t.clave === clave)?.nombre ?? clave;
+  div.innerHTML = `<span class="etq">Bono de reinauguración · bonos dados</span><b>${cupos?.length
+    ? cupos.map((c) => `${esc(nombre(c.tienda))} ${esc(c.bonos)} de ${esc(c.cupo)}`).join(' · ') : 'apagado o sin configurar'}</b>`;
   return div;
 }
 
@@ -603,6 +622,13 @@ function pintarTodo() {
     campoEnv({ clave: 'PROMO_META_INICIO', etiqueta: 'Promo meta · inicio (hora tienda)', tipo: 'datetime' }),
     campoEnv({ clave: 'PROMO_META_FIN', etiqueta: 'Promo meta · fin (hora tienda)', tipo: 'datetime' }),
     campoEnv({ clave: 'PROMO_META_VENCE', etiqueta: 'Promo meta · vencimiento del bono', tipo: 'datetime' }),
+    campoEnv({ clave: 'REINAUG_INICIO', etiqueta: 'Bono de reinauguración · inicio (hora tienda)', tipo: 'datetime' }),
+    campoEnv({ clave: 'REINAUG_FIN', etiqueta: 'Bono de reinauguración · fin exclusivo (hora tienda)', tipo: 'datetime' }),
+    campoEnv({ clave: 'REINAUG_VENCE', etiqueta: 'Bono de reinauguración · vencimiento del bono', ayuda: 'Debe ser posterior al fin.', tipo: 'datetime' }),
+    campoEnv({ clave: 'REINAUG_MINIMO', etiqueta: 'Bono de reinauguración · compra mínima en dinero ($)', ayuda: 'Dinero pagado en un solo ticket, sin contar lo pagado con Dolarones.', tipo: 'pesos' }),
+    campoEnv({ clave: 'REINAUG_CUPO', etiqueta: 'Bono de reinauguración · bonos por tienda', tipo: 'entero' }),
+    campoEnv({ clave: 'REINAUG_TIENDAS', etiqueta: 'Bono de reinauguración · tiendas y bono', ayuda: 'tienda:centavos de D, separados por comas (15000 = 150 D). Ejemplo: salk:15000,romero:15000. Sin los seis datos, el bono está apagado.', tipo: 'texto' }),
+    cupoReinauguracion(estadoServidor.reinauguracion, catalogo.tiendas),
   );
 
   // 9. Etiquetera

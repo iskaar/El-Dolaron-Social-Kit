@@ -618,6 +618,19 @@ export const ESCENARIOS = [
     pantalla: 'caja',
     textos: ['Ya usó la promo: cobrar sin ella', 'Sin promo: este cliente ya la usó', 'Devolver la promo a este ticket'],
   },
+  {
+    id: 'bono-reinauguracion', categoria: 'socios', titulo: 'El socio ganó el bono de reinauguración',
+    palabras: ['bono', 'reinauguración', 'reinauguracion', 'compra mínima', 'una vez por socio', 'cupo', 'dolarones de regalo', 'salk', 'romero'],
+    pasos: [
+      'El bono solo se da cuando hay promoción de reinauguración en tu tienda, el ticket está a nombre de un socio y lo que paga en dinero (sin contar lo pagado con Dolarones) llega al mínimo en un solo ticket.',
+      'Busca al socio antes de cobrar: sin socio en el ticket no hay bono.',
+      'Al cobrar, el aviso dice «Bono de reinauguración» con los Dolarones ganados, y el ticket impreso lo trae en el renglón «Bono reinauguracion (desde manana)».',
+      'Dile al cliente que ese bono lo puede usar desde mañana y que vence en la fecha que marque la promoción.',
+    ],
+    ojo: 'Es una sola vez por socio en toda la promoción y hay un número limitado de bonos por tienda: si ya lo ganó o ya se acabaron, el cobro sale normal y el aviso no lo menciona. No se puede dar a mano. Si se cancela la compra, o se devuelve hasta que el dinero pagado queda bajo el mínimo, el bono se retira; si el socio ya lo gastó, sale «Los Dolarones ganados con esta compra ya se usaron» y se aclara con gerencia. Un vale de papel que el cliente pasa a su cuenta después no da el bono.',
+    pantalla: 'caja',
+    textos: ['Bono de reinauguración', ['impresora', 'Bono reinauguracion (desde manana)'], ['srv-devoluciones', 'Los Dolarones ganados con esta compra ya se usaron']],
+  },
 
   /* ---------------------------------------------------------------- Descuentos y precios */
   {

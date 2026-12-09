@@ -13,7 +13,7 @@
  * (cada reverso lee la bitacora que el anterior no toca, pero el batch es todo o nada).
  */
 
-import { sentenciasDeDevolucion, sentenciasDeCancelacion, sentenciasDeReversoPromo } from './dolarones.ts';
+import { sentenciasDeDevolucion, sentenciasDeCancelacion, sentenciasDeReversoPromo, sentenciasDeReversoReinauguracion } from './dolarones.ts';
 import { sentenciasDeReversoReferido } from './referidos.ts';
 import { reponerValesUsados, retirarVale } from './vales.ts';
 
@@ -78,6 +78,14 @@ export const PROGRAMAS: Programa[] = [
     origenes: ['promo'],
     completa: (env, c) => sentenciasDeReversoPromo(env, c.ventaId, c.autor, c.ahora),
     parcial: { nada: 'Bases punto 7 bis: el bono ya pagado no se retira; el progreso (ventas.devuelto) se lee de la venta y resta lo devuelto, y el bloque no se vuelve a pagar.' },
+  },
+  {
+    // Bono de reinauguracion (#1069): se retira al cancelar la venta y al devolver hasta quedar bajo el minimo del ticket.
+    nombre: 'reinauguracion',
+    tiposD: ['reinauguracion', 'reverso_reinauguracion'],
+    origenes: ['reinauguracion'],
+    completa: (env, c) => sentenciasDeReversoReinauguracion(env, c.ventaId, c.autor, c.ahora),
+    parcial: (env, c) => c.clienteId ? sentenciasDeReversoReinauguracion(env, c.ventaId, c.autor, c.ahora, c.pagadoRestante ?? 0) : [],
   },
   {
     // Vale que emite una compra sin socio (se retira o se recalcula sobre lo que sigue pagado).

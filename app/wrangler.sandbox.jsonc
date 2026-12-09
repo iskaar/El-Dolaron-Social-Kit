@@ -53,6 +53,16 @@
     "PROMO_META_INICIO": "2026-11-01T06:00:00Z",
     "PROMO_META_FIN": "2026-12-01T06:00:00Z",
     "PROMO_META_VENCE": "2027-01-01T06:00:00Z",
+    // Bono de reinauguracion (Issue #1069), APAGADO: sin estas seis variables no se da nada. Valores confirmados por Isaac (no activos):
+    // 150 D en Salk y Romero y 75 D en Soledad a quien pague $300 o mas en dinero en un ticket, una vez por socio, 200 bonos por tienda,
+    // del vie 11/12/2026 00:00 al vie 18/12/2026 23:59:59 (hora de la tienda, UTC-6); el bono vence el 31/01/2027 al cierre. Dinero en centavos.
+    // Se enciende desde /cm (sin desplegar) o aqui, pero solo con las bases aprobadas por el abogado:
+    //   "REINAUG_INICIO": "2026-12-11T06:00:00Z",
+    //   "REINAUG_FIN": "2026-12-19T06:00:00Z",
+    //   "REINAUG_VENCE": "2027-02-01T06:00:00Z",
+    //   "REINAUG_MINIMO": "30000",
+    //   "REINAUG_CUPO": "200",
+    //   "REINAUG_TIENDAS": "salk:15000,romero:15000,soledad:7500",
     // Buen Fin (Issue #772): sab 14/11 00:00 a mar 17/11 23:59:59 hora de la tienda (UTC-6): 30 % en mercancia general, 20 % en ropa,
     // por pieza y sin tocar productos.precio. Para apagarlo, quitar las dos lineas y desplegar. Intervalo [desde, hasta).
     "BUENFIN_DESDE": "2026-11-14T06:00:00Z",
