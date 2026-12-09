@@ -74,6 +74,14 @@ declare global {
     PROMO_META_INICIO?: string;
     PROMO_META_FIN?: string;
     PROMO_META_VENCE?: string;
+    /** Bono de reinauguracion (#1069), apagado si falta cualquiera. Ventana [inicio, fin) y vencimiento del bono (ISO UTC; vence despues del fin). */
+    REINAUG_INICIO?: string;
+    REINAUG_FIN?: string;
+    REINAUG_VENCE?: string;
+    /** Dinero pagado minimo en un ticket (centavos), bonos por tienda y "tienda:centavos de D" (p. ej. "salk:15000,romero:15000"). */
+    REINAUG_MINIMO?: string;
+    REINAUG_CUPO?: string;
+    REINAUG_TIENDAS?: string;
     /** Referidos (#489, #597): 'si' da código a todo socio del portal. Ausente = apagado. */
     REFERIDOS_ABIERTO?: string;
     /** Emisión de vales anónimos: ausente = apagada, requiere bases finales. */

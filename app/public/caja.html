@@ -2515,6 +2515,7 @@ async function cobrar(forma) {
       : forma === 'mixto' ? `Cobrado. Efectivo ${pesos(efectivo)} · tarjeta ${pesos(cobro.total - (venta.dolarones ?? 0) - (venta.anticipo ?? 0) - efectivo)}` : 'Cobrado.')
       + (ganados ? ` · Ganó ${dolares(ganados)}` : '')
       + (socioTicket?.bono_promo > 0 ? ` · Bono noviembre: +${dolares(socioTicket.bono_promo)}` : '')
+      + (socioTicket?.bono_reinauguracion > 0 ? ` · Bono de reinauguración: +${dolares(socioTicket.bono_reinauguracion)} (lo usa desde mañana)` : '')
       + (venta.referido_liberado > 0 ? ` · ${avisoReferido(venta.referido_liberado)}` : '');
     if (pedidoCargado) {
       $('aviso').textContent += ` · Anticipo P-${pedidoCargado.folio} −${pesos(anticipo)}`
@@ -2575,6 +2576,7 @@ function aplicarRespuesta(venta, cuerpo, socioTicket, t) {
     // Sin `ganados` o `saldo` (un reintento `duplicada` no trae saldo) el ticket lleva lo calculado aquí; con Dolarones, como siempre lo hizo esa ruta.
     socioTicket.ganados = cuerpo.ganados ?? (venta.dolarones > 0 ? dolaronesGanados(t.aPagar) : 0);
     socioTicket.bono_promo = cuerpo.bono_promo ?? 0;
+    if (cuerpo.bono_reinauguracion > 0) socioTicket.bono_reinauguracion = cuerpo.bono_reinauguracion;   // #1069: solo si lo ganó, para no cambiar la forma del renglón de socio
     socioTicket.saldo = cuerpo.saldo?.disponible ?? socioTicket.saldo - venta.dolarones;
   }
   return Number.isInteger(cuerpo.total) && cuerpo.total !== t.total
@@ -2630,6 +2632,7 @@ async function sincronizar() {
           ? `Venta ${venta.id} sincronizada. Dolarones ganados: ${dolares(cuerpo.ganados)}.`
             + (cuerpo.referido_liberado > 0 ? ` ${avisoReferido(cuerpo.referido_liberado)}.` : '')
             + (cuerpo.bono_promo > 0 ? ` Bono noviembre: +${dolares(cuerpo.bono_promo)}.` : '')
+            + (cuerpo.bono_reinauguracion > 0 ? ` Bono de reinauguración: +${dolares(cuerpo.bono_reinauguracion)} (lo usa desde mañana).` : '')
           : emitido ? `Venta ${venta.id} sincronizada. El vale fue emitido; imprímelo con el folio del ticket.`
           : `Venta ${venta.id} sincronizada. El servidor confirmó que no se emitió vale.`;
         if (venta.imprimir_en) $('aviso').textContent = `Venta ${venta.id} sincronizada. Ticket enviado a ${cuerpo.imprimir_en || venta.imprimir_en}.`;

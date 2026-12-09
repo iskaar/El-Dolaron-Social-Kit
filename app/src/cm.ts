@@ -7,6 +7,7 @@ import { MONTOS_BANDA, MONTOS_BANDA_ANTERIORES, montosBandaActivos, parsearMonto
 import { CLAVE_BONO_DESDE, claveLinea, fechaBono } from './equipo.ts';
 import { CLAVE_TOPE_RETIRO } from './corte.ts';
 import { hoyTienda } from './reportes.ts';
+import { cupoDeReinauguracion } from './dolarones.ts';
 import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
 import { claveFondo } from '../public/fondos.js';
 import { CLAVE_COMISION, LIMITE_COMISION_BP } from '../public/reportes-finanzas.js';
@@ -38,6 +39,12 @@ export const ENV_OVERRIDE_CLAVES = [
   'PROMO_META_INICIO',
   'PROMO_META_FIN',
   'PROMO_META_VENCE',
+  'REINAUG_INICIO',
+  'REINAUG_FIN',
+  'REINAUG_VENCE',
+  'REINAUG_MINIMO',
+  'REINAUG_CUPO',
+  'REINAUG_TIENDAS',
 ] as const;
 
 export type ClaveEnvOverride = (typeof ENV_OVERRIDE_CLAVES)[number];
@@ -326,9 +333,24 @@ function validarEnvClave(clave: string, valor: unknown): { ok: true; valor: stri
     const n = enteroEnRango(valor, 0, 1_000_000);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'PROMO_CUPO debe estar entre 0 y 1000000.' };
   }
-  if (['PROMO_DESDE', 'PROMO_HASTA', 'BUENFIN_DESDE', 'BUENFIN_HASTA', 'PROMO_META_INICIO', 'PROMO_META_FIN', 'PROMO_META_VENCE'].includes(clave)) {
+  if (['PROMO_DESDE', 'PROMO_HASTA', 'BUENFIN_DESDE', 'BUENFIN_HASTA', 'PROMO_META_INICIO', 'PROMO_META_FIN', 'PROMO_META_VENCE',
+    'REINAUG_INICIO', 'REINAUG_FIN', 'REINAUG_VENCE'].includes(clave)) {
     const iso = normalizarIsoOpcional(valor);
     return iso !== null ? { ok: true, valor: iso } : { ok: false, error: `${clave} debe ser una fecha/hora ISO válida o vacía.` };
+  }
+  if (clave === 'REINAUG_MINIMO' || clave === 'REINAUG_CUPO') {
+    if (valor === '') return { ok: true, valor: '' };
+    const n = enteroEnRango(valor, 1, clave === 'REINAUG_CUPO' ? 1_000_000 : 100_000_000);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe ser un entero positivo${clave === 'REINAUG_CUPO' ? ' (hasta 1000000)' : ' en centavos'}.` };
+  }
+  if (clave === 'REINAUG_TIENDAS') {
+    if (typeof valor !== 'string') return { ok: false, error: 'REINAUG_TIENDAS debe ser texto.' };
+    const partes = valor.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const pares = partes.map((p) => /^([a-z]+):([1-9]\d{0,7})$/.exec(p.replace(/\s+/g, '')));
+    if (pares.some((m) => !m || !esTienda(m[1])) || new Set(pares.map((m) => m![1])).size !== pares.length) {
+      return { ok: false, error: `REINAUG_TIENDAS debe ser tienda:centavos separados por comas, sin repetir (tiendas: ${Object.keys(TIENDAS).join(', ')}). Ejemplo: salk:15000,romero:15000.` };
+    }
+    return { ok: true, valor: pares.map((m) => `${m![1]}:${m![2]}`).join(',') };
   }
   if (clave === 'BUENFIN_TIENDAS') {
     if (typeof valor !== 'string') return { ok: false, error: 'BUENFIN_TIENDAS debe ser texto.' };
@@ -436,6 +458,8 @@ async function leerEstadoCm(env: Env, envBase: Env) {
       faltas_permitidas: nominaFila.faltas_permitidas,
     },
     env_overrides: envOverrides,
+    // #1069: bonos dados por tienda contra el cupo (null con el bono apagado o a medias).
+    reinauguracion: await cupoDeReinauguracion(env),
     catalogo: {
       empleados,   // activas con cuenta ligada: quien puede ser la persona del reto de bultos (#1059)
       categorias: CATEGORIAS,
@@ -572,6 +596,7 @@ async function guardarCm(request: Request, env: Env, envBase: Env, correo: strin
     ['PROMO_DESDE', 'PROMO_HASTA', 'la promo de inauguración'],
     ['BUENFIN_DESDE', 'BUENFIN_HASTA', 'Buen Fin'],
     ['PROMO_META_INICIO', 'PROMO_META_FIN', 'la promo de meta'],
+    ['REINAUG_INICIO', 'REINAUG_FIN', 'el bono de reinauguración'],
   ] as [ClaveEnvOverride, ClaveEnvOverride, string][]) {
     const d = efectivoEnvDespues(desdeClave);
     const h = efectivoEnvDespues(hastaClave);

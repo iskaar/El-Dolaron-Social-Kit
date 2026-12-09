@@ -15,7 +15,7 @@
 import { cajaDe, nombreCaja } from './corte.ts';
 import { sentenciasMover } from './existencias.ts';
 import { leerCupon, nuevoCupon, porcentajeCupon, usadosEnVenta, valeDeVenta } from './vales.ts';
-import { saldo } from './dolarones.ts';
+import { saldo, bonoDeReinauguracion } from './dolarones.ts';
 import { sentenciasDeReverso } from './reversos.ts';
 import { TICKET_CON_ANTICIPO } from './pedidos.ts';
 import { datosCorreccion } from './correcciones-pago.ts';
@@ -103,7 +103,7 @@ export async function detalleVenta(id: string, env: Env, paraImprimir = false, s
     from dolarones_movimientos where venta_id = ? and tipo = 'promo'`).bind(id).first<{ importe:number }>() : null;
   const saldoActual = venta.cliente_id ? await saldo(env, venta.cliente_id, new Date().toISOString()) : null;
   const respuesta = json({ ...venta, cliente_id: undefined, pedido_id: undefined, pedido_folio: folio,
-    socio:socio && { ...socio, ganados:ganados?.importe ?? 0, bono_promo:bono?.importe ?? 0, saldo:saldoActual?.disponible ?? 0 }, lineas, devoluciones,
+    socio:socio && { ...socio, ganados:ganados?.importe ?? 0, bono_promo:bono?.importe ?? 0, bono_reinauguracion:await bonoDeReinauguracion(env, id), saldo:saldoActual?.disponible ?? 0 }, lineas, devoluciones,
     vale_emitido:await valeDeVenta(env, id), ...(await usadosEnVenta(env, id)) });
   respuesta.headers.set('cache-control', 'no-store');
   return respuesta;
