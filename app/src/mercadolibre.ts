@@ -18,6 +18,7 @@ import { correoADuenos } from './avisos.ts';
 import { sugerirAtributos, base64 } from './analisis.ts';
 import { tallaUs } from '../public/tallas.js';
 import { hoyTienda } from './reportes.ts';
+import { dimensionesImagen, mejorarFotoOficial } from './imagenes-upc.ts';
 
 const API = 'https://api.mercadolibre.com';
 const AUTORIZACION = 'https://auth.mercadolibre.com.mx/authorization';
@@ -1846,6 +1847,435 @@ export async function recibirNotificacion(ruta: string, request: Request, env: E
   return json({ ok: true });
 }
 
+/* ---------- publicador en lote (Issue #1064, parte de #886 Proyecto 3) ---------- */
+
+const EXCLUSIONES_LOTE: [RegExp, string][] = [
+  [/\b(duraflame|combustible|encendedor|gas\s+butano|gasolina|queroseno|thinner)\b/i, 'Combustible o inflamable: excluido por política de ML.'],
+  [/\b(insecticida|pesticida|herbicida|roundup|veneno|raticida|plaguicida)\b/i, 'Pesticida o químico regulado: excluido por política de ML.'],
+  [/\b(medicamento|tabletas|c[aá]psulas|jarabe\s+medicinal|trayenta|insulina|antibi[oó]tico)\b/i, 'Medicamento o producto regulado: excluido por política de ML.'],
+  [/\b(tarjeta\s+de\s+regalo|gift\s*card|playstation\s+store|xbox\s+live\s+card|itunes\s+card)\b/i, 'Tarjeta de regalo o código digital: excluido por política de ML.'],
+  [/\b(incontinencia|pa[ñn]al(?:es)?\s+(?:de\s+)?adulto|toalla\s+sanitaria|tampon(?:es)?|copa\s+menstrual)\b/i, 'Higiene íntima: excluido por política de ML.'],
+  [/\b(caf[eé]\s+(?:molido|en\s+grano|soluble)|cereal|galletas|chocolate(?:s)?\s+comestible|dulces|botana|alimento\s+para)\b/i, 'Alimento perecedero: excluido por política de ML.'],
+];
+const NOMBRE_GENERICO = /^(ropa|bolsa|pants|pantal[oó]n|playera|camisa|blusa|short|vestido|zapatos|tenis|juguete|art[ií]culo|producto|caja|varios|bolsa\s+\p{L}+)$/iu;
+const LOTE_PRECIO_DEFECTO = 10_000;   // $100 MXN en tienda (decisión de gerencia, #628/#1064)
+const LOTE_VISTA_MAX = 25;
+const LOTE_PUBLICAR_MAX = 15;
+
+/** Reglas de política de publicación en lote (#628/#1064): marcas restringidas, artículos prohibidos/riesgosos y nombres genéricos. */
+export function motivoExclusionPolitica(p: { nombre: string; marca: string }): string | null {
+  const marca = (p.marca ?? '').trim();
+  const nombre = (p.nombre ?? '').trim();
+  if (marca && MARCAS_RESTRINGIDAS.includes(marca.toLowerCase())) {
+    return `${marca} es marca restringida en México (Nike/Adidas/Reebok).`;
+  }
+  const texto = `${marca} ${nombre}`.trim();
+  for (const [patron, motivo] of EXCLUSIONES_LOTE) if (patron.test(texto)) return motivo;
+  if (nombre.length < 4 || (!marca && NOMBRE_GENERICO.test(nombre))) {
+    return 'Nombre demasiado genérico: corrígelo en Inventario antes de publicar.';
+  }
+  return null;
+}
+
+const claveDuplicado = (nombre: string, marca: string) => `${nombre.trim().toLowerCase()}\u0000${marca.trim().toLowerCase()}`;
+const sinCeros = (codigo: string) => codigo.replace(/\D/g, '').replace(/^0+/, '');
+
+/**
+ * Busca coincidencia exacta en el catálogo de ML por código universal (GTIN/UPC) (#886/#1064).
+ * Solo acepta un producto activo cuyo GTIN declarado coincida (o único resultado de `product_identifier` sin GTIN contradictorio).
+ */
+export async function buscarCatalogoExactoPorUpc(env: Env, gtin: string): Promise<{ id: string; nombre: string; dominio: string } | null> {
+  const limpio = sinCeros(gtin);
+  if (!limpio) return null;
+  const r = await mlPublico(env, `/products/search?status=active&site_id=MLM&product_identifier=${encodeURIComponent(gtin)}&limit=5`).catch(() => null);
+  const resultados: any[] = Array.isArray(r?.results) ? r.results : [];
+  if (!resultados.length) return null;
+  for (const cand of resultados.slice(0, 3)) {
+    if (!cand?.id) continue;
+    const prod = await mlPublico(env, `/products/${encodeURIComponent(String(cand.id))}`).catch(() => null);
+    if (!prod || prod.status !== 'active') continue;
+    const attrs: any[] = Array.isArray(prod.attributes) ? prod.attributes : [];
+    const gtins = attrs
+      .filter((a) => a?.id === 'GTIN')
+      .flatMap((a) => [a.value_name, ...(Array.isArray(a.values) ? a.values.map((v: any) => v?.name) : [])])
+      .map((v) => sinCeros(String(v ?? '')))
+      .filter(Boolean);
+    if (gtins.length > 0) {
+      if (!gtins.includes(limpio)) continue;
+      return { id: String(prod.id), nombre: String(prod.name ?? prod.id), dominio: String(prod.domain_id ?? '') };
+    }
+    // Si ML no regresó el atributo GTIN en el producto, solo se acepta si fue el único resultado de `product_identifier`.
+    if (resultados.length === 1) {
+      return { id: String(prod.id), nombre: String(prod.name ?? prod.id), dominio: String(prod.domain_id ?? '') };
+    }
+  }
+  return null;
+}
+
+interface FilaLote extends Pieza { portada_estado: string | null }
+
+function leerOpcionesLote(cuerpo: Record<string, unknown> | null, limiteDefecto: number, limiteMax: number) {
+  const precioMinimo = cuerpo?.precio_minimo === undefined ? LOTE_PRECIO_DEFECTO : Number(cuerpo.precio_minimo);
+  if (!Number.isInteger(precioMinimo) || precioMinimo < PRECIO_MINIMO || precioMinimo > 10_000_000) {
+    return { error: 'El precio mínimo de tienda debe ser un entero en centavos de al menos $35.' as const };
+  }
+  const limite = cuerpo?.limite === undefined ? limiteDefecto : Number(cuerpo.limite);
+  if (!Number.isInteger(limite) || limite < 1 || limite > limiteMax) {
+    return { error: `El límite por lote debe ser un entero entre 1 y ${limiteMax}.` as const };
+  }
+  const soloConPortada = cuerpo?.solo_con_portada !== false;
+  return { precioMinimo, limite, soloConPortada };
+}
+
+async function duplicadosVivos(env: Env): Promise<Set<string>> {
+  const { results } = await env.DB.prepare(
+    `select p.nombre, p.marca from ml_publicaciones m join productos p on p.id = m.producto_id
+     where m.ml_item_id is not null and m.estado in ('activa', 'pausada', 'pausada_por_venta')`,
+  ).all<{ nombre: string; marca: string }>();
+  return new Set(results.map((f) => claveDuplicado(f.nombre ?? '', f.marca ?? '')));
+}
+
+async function candidatasLote(env: Env, precioMinimo: number): Promise<FilaLote[]> {
+  const { results } = await env.DB.prepare(
+    `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, p.estado_fisico, p.stock, p.destino,
+            p.sin_inventario, p.estado_analisis, p.foto_key, p.talla, p.upc, p.existencia_confirmada_en,
+            p.portada_estado
+     from productos p left join ml_publicaciones m on m.producto_id = p.id
+     where (${PUBLICABLE})
+       and (p.stock >= ${PISO_MINIMO} or p.existencia_confirmada_en is not null)
+       and p.categoria <> 'ropa'
+       and p.precio >= ?
+       and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')
+     order by case when p.portada_estado in ('lista', 'oficial') then 0
+                   when p.upc is not null and trim(p.upc) <> '' then 1
+                   else 2 end,
+              p.precio desc, p.stock desc, p.id`,
+  ).bind(precioMinimo).all<FilaLote>();
+  return results;
+}
+
+/** POST /api/ml/lote/vista: simulación de solo lectura de qué entraría al lote y qué se excluye por política (#1064). */
+async function vistaLote(env: Env, request: Request): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const opt = leerOpcionesLote(cuerpo, 15, LOTE_VISTA_MAX);
+  if ('error' in opt) return json({ error: opt.error }, 400);
+
+  const [filas, existentes] = await Promise.all([candidatasLote(env, opt.precioMinimo), duplicadosVivos(env)]);
+  const vistos = new Set(existentes);
+  const seleccionadas: Array<Record<string, unknown>> = [];
+  const excluidasMuestra: Array<{ codigo: string | null; nombre: string; motivo: string }> = [];
+  let elegiblesTotal = 0, conPortadaLista = 0, conFotoOficial = 0, soloCatalogoUpc = 0, sinPortada = 0, excluidasPolitica = 0, excluidasDuplicado = 0;
+
+  for (const p of filas) {
+    const motivo = motivoExclusionPolitica(p);
+    if (motivo) {
+      excluidasPolitica++;
+      if (excluidasMuestra.length < 10) excluidasMuestra.push({ codigo: p.codigo, nombre: p.nombre, motivo });
+      continue;
+    }
+    const clave = claveDuplicado(p.nombre, p.marca);
+    if (vistos.has(clave)) {
+      excluidasDuplicado++;
+      if (excluidasMuestra.length < 10) excluidasMuestra.push({ codigo: p.codigo, nombre: p.nombre, motivo: 'Posible duplicado de otra pieza ya publicada o en este lote.' });
+      continue;
+    }
+    const tieneUpc = Boolean(gtinDe(p.upc));
+    const lista = p.portada_estado === 'lista';
+    const oficial = p.portada_estado === 'oficial';
+    if (!lista && !oficial && !tieneUpc && opt.soloConPortada) {
+      sinPortada++;
+      continue;
+    }
+    vistos.add(clave);
+    elegiblesTotal++;
+    if (lista) conPortadaLista++;
+    else if (oficial) conFotoOficial++;
+    else if (tieneUpc) soloCatalogoUpc++;
+    if (seleccionadas.length < opt.limite) {
+      const extras = await fotosExtra(env, p.id);
+      seleccionadas.push({
+        id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria,
+        precio: p.precio, stock: p.stock, upc: p.upc, portada_estado: p.portada_estado,
+        fotos_extra: extras.length,
+        via_esperada: lista || extras.length ? 'portada_lista' : oficial ? 'foto_oficial' : tieneUpc && opt.soloConPortada ? 'solo_catalogo_upc' : 'foto_propia',
+      });
+    }
+  }
+
+  return json({
+    precio_minimo: opt.precioMinimo,
+    limite: opt.limite,
+    solo_con_portada: opt.soloConPortada,
+    resumen: {
+      elegibles_total: elegiblesTotal,
+      seleccionadas: seleccionadas.length,
+      con_portada_lista: conPortadaLista,
+      con_foto_oficial: conFotoOficial,
+      solo_catalogo_upc: soloCatalogoUpc,
+      sin_portada: sinPortada,
+      excluidas_politica: excluidasPolitica,
+      excluidas_duplicado: excluidasDuplicado,
+    },
+    piezas: seleccionadas,
+    excluidas_muestra: excluidasMuestra,
+  });
+}
+
+async function publicarUnaDelLote(
+  env: Env,
+  p: FilaLote,
+  perfil: { id: string; nickname: string; usaFamilyName: boolean },
+  cfg: { ml_pct: number; ml_tipo_publicacion: string; ml_descuento_referencia: number },
+  soloConPortada: boolean,
+): Promise<{ tipo: 'publicada'; ml_item_id: string; permalink: string; precio_ml: number; via: 'catalogo' | 'tradicional' }
+  | { tipo: 'saltada'; motivo: string }
+  | { tipo: 'error'; error: string; detener?: 'rate_limit' | 'sesion' }> {
+  const hallada = await piezaPublicable(env, p.id);
+  if (!hallada.ok) return { tipo: 'saltada', motivo: hallada.error };
+  if (p.categoria === 'ropa') return { tipo: 'saltada', motivo: 'Ropa/calzado no se publica en lote (requiere guía de tallas).' };
+  if (await yaPublicada(env, p.id)) return { tipo: 'saltada', motivo: 'Esta pieza ya está publicada en Mercado Libre.' };
+  const exclusion = motivoExclusionPolitica(p);
+  if (exclusion) return { tipo: 'saltada', motivo: exclusion };
+  const dups = await avisosDuplicado(env, p);
+  if (dups.length) return { tipo: 'saltada', motivo: dups[0] };
+
+  const titulo = tituloML(p.nombre, p.marca);
+  if (!titulo) return { tipo: 'saltada', motivo: 'La pieza no tiene título válido para Mercado Libre.' };
+
+  // 1) Coincidencia exacta en catálogo ML por UPC: fotos y ficha oficiales de ML, precio = buy_box - descuento (#871/#886).
+  const gtin = gtinDe(p.upc);
+  const enCatalogo = gtin ? await buscarCatalogoExactoPorUpc(env, gtin) : null;
+  let catalogoId = '';
+  let categoria = '';
+  let precio = precioML(p.precio, cfg.ml_pct);
+  let atributosML: Array<{ id: string; value_id?: string; value_name?: string }> = [];
+  let llavesFoto: string[] = [];
+
+  if (enCatalogo) {
+    catalogoId = enCatalogo.id;
+    const halladas: any[] = await mlPublico(env, `/sites/MLM/domain_discovery/search?q=${encodeURIComponent(enCatalogo.nombre || titulo)}&limit=8`).catch(() => []);
+    const delDominio = (Array.isArray(halladas) ? halladas : []).find((s) => s.domain_id === enCatalogo.dominio) ?? halladas[0];
+    if (!delDominio?.category_id) return { tipo: 'saltada', motivo: 'No se encontró categoría de Mercado Libre para el producto de catálogo.' };
+    categoria = String(delDominio.category_id);
+    const ref = await referenciaCatalogo(env, catalogoId);
+    precio = ref ? precioDesdeReferencia(ref.centavos, cfg.ml_descuento_referencia) : precioML(p.precio, cfg.ml_pct);
+  } else {
+    // 2) Publicación tradicional: exigir portada limpia (si soloConPortada), medidas ≥ 500 px, atributos completos sin inventar.
+    let extras = await fotosExtra(env, p.id);
+    if (extras.length === 0 && p.portada_estado === 'oficial') {
+      const obj = await env.FOTOS.get(p.foto_key);
+      const buf = obj ? await obj.arrayBuffer() : null;
+      const dim = buf ? dimensionesImagen(new Uint8Array(buf)) : null;
+      if (dim && (dim.ancho < 500 || dim.alto < 500)) {
+        const mejorada = await mejorarFotoOficial(env, p.id, p.upc);
+        if (mejorada) extras = await fotosExtra(env, p.id);
+        else return { tipo: 'saltada', motivo: `Foto oficial de ${dim.ancho}×${dim.alto} px (< 500 px): reencolada para generar portada 1200×1200.` };
+      }
+    }
+    if (soloConPortada && extras.length === 0 && p.portada_estado !== 'oficial') {
+      return { tipo: 'saltada', motivo: 'Falta portada aprobada (sin coincidencia exacta en catálogo ML).' };
+    }
+    // Si ya hay portada en extras/ y la foto original mide < 500 px (p. ej. oficial 400x400 mejorada), no se sube la original para evitar rechazo de ML.
+    const origObj = await env.FOTOS.get(p.foto_key);
+    const origBuf = origObj ? await origObj.arrayBuffer() : null;
+    const origDim = origBuf ? dimensionesImagen(new Uint8Array(origBuf)) : null;
+    const origChica = Boolean(origDim && (origDim.ancho < 500 || origDim.alto < 500));
+    llavesFoto = extras.length && origChica ? [...extras] : [...extras, p.foto_key];
+    const principalBytes = llavesFoto[0] === p.foto_key ? origBuf
+      : await (await env.FOTOS.get(llavesFoto[0]))?.arrayBuffer() ?? null;
+    if (!principalBytes) return { tipo: 'saltada', motivo: 'La foto principal no está en el almacén.' };
+    const dim = dimensionesImagen(new Uint8Array(principalBytes));
+    if (dim && (dim.ancho < 500 || dim.alto < 500)) {
+      return { tipo: 'saltada', motivo: `La foto mide ${dim.ancho}×${dim.alto} px (Mercado Libre pide mínimo 500×500).` };
+    }
+
+    const encontradas: any[] = await mlPublico(env, `/sites/MLM/domain_discovery/search?q=${encodeURIComponent(titulo)}&limit=4`).catch(() => []);
+    const sug = Array.isArray(encontradas) ? encontradas[0] : null;
+    if (!sug?.category_id) return { tipo: 'saltada', motivo: 'Mercado Libre no sugirió categoría para esta pieza.' };
+    categoria = String(sug.category_id);
+
+    const attrs: any[] = await mlPublico(env, `/categories/${categoria}/attributes`).catch(() => []);
+    const exigeGuia = attrs.some((a) => (a.id === 'SIZE_GRID_ID' && a.tags?.required) || a.tags?.grid_template_required);
+    if (exigeGuia) return { tipo: 'saltada', motivo: 'La categoría exige guía de tallas (no se publica en lote).' };
+
+    const datos: DatosPieza = { nombre: p.nombre, marca: p.marca.trim(), talla: p.talla?.trim() ?? '', upc: p.upc };
+    let pedidos = atributosPedidos(attrs, datos);
+    const porProponer = pedidos.filter(paraIA);
+    if (porProponer.length) {
+      const bytesFoto = origBuf ?? principalBytes;
+      let propuestos: Record<string, string> = {};
+      let fallo = '';
+      try {
+        propuestos = await sugerirAtributos(bytesFoto, env, { nombre: p.nombre, marca: datos.marca },
+          porProponer.map((a) => ({ id: a.id, nombre: a.nombre, valores: a.valores.map((v: { nombre: string }) => v.nombre) })));
+      } catch { fallo = 'la IA no respondió'; }
+      pedidos = atributosPedidos(attrs, datos, propuestos, fallo);
+    }
+    const faltan = pedidos.filter((a) => a.requerido && !a.valor_sugerido);
+    if (faltan.length) {
+      return { tipo: 'saltada', motivo: `Faltan atributos obligatorios (no se inventan): ${faltan.map((a) => a.nombre).join(', ')}.` };
+    }
+    atributosML = pedidos
+      .filter((a) => a.valor_sugerido)
+      .map((a) => a.valor_sugerido!.id ? { id: a.id, value_id: a.valor_sugerido!.id } : { id: a.id, value_name: a.valor_sugerido!.nombre });
+  }
+
+  // Reclamar la pieza atómicamente antes de llamar a ML (misma guarda que `publicar`).
+  const ahora = new Date().toISOString();
+  const { meta } = await env.DB.prepare(
+    `insert into ml_publicaciones (producto_id, estado, actualizado_en) values (?, 'publicando', ?)
+     on conflict (producto_id) do update set estado = 'publicando', ml_item_id = null, ultimo_error = '', actualizado_en = excluded.actualizado_en
+     where (ml_publicaciones.estado = 'error' and ml_publicaciones.ml_item_id is null)
+        or ml_publicaciones.estado = 'cerrada'
+        or (ml_publicaciones.estado = 'publicando' and ml_publicaciones.actualizado_en < ?)`,
+  ).bind(p.id, ahora, new Date(Date.now() - 120_000).toISOString()).run();
+  if (!meta.changes) return { tipo: 'saltada', motivo: 'Esta pieza ya está publicada (o se está publicando).' };
+
+  let itemId = '';
+  try {
+    const pictures: { id: string }[] = [];
+    if (!catalogoId) {
+      for (const llave of llavesFoto) {
+        const foto = await env.FOTOS.get(llave);
+        if (!foto) throw errorLocal(409, 'sin_foto', 'La foto de la pieza no está en el almacén.');
+        const formulario = new FormData();
+        const tipo = foto.httpMetadata?.contentType || 'image/jpeg';
+        formulario.append('file', new Blob([await foto.arrayBuffer()], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
+        const subida = await mlFetch(env, '/pictures/items/upload', { method: 'POST', body: formulario });
+        pictures.push({ id: String(subida?.id) });
+      }
+    }
+    const attrsCategoria: any[] = await mlPublico(env, `/categories/${categoria}/attributes`).catch(() => []);
+    const propios = attrsCategoria.some((a) => a.id === 'ITEM_CONDITION') && CONDICION_ML[p.estado_fisico]
+      ? [{ id: 'ITEM_CONDITION', value_id: CONDICION_ML[p.estado_fisico] }] : [];
+    const payload = {
+      ...(perfil.usaFamilyName ? { family_name: titulo } : { title: titulo }),
+      category_id: categoria,
+      price: precio / 100,
+      currency_id: 'MXN',
+      available_quantity: p.stock,
+      buying_mode: 'buy_it_now',
+      condition: 'new',
+      listing_type_id: cfg.ml_tipo_publicacion,
+      pictures,
+      attributes: catalogoId ? propios : [...atributosML, ...propios],
+      shipping: { mode: 'me2', local_pick_up: false, free_shipping: false },
+      ...(catalogoId ? { catalog_product_id: catalogoId, catalog_listing: true } : {}),
+    };
+    // #557: validar antes de crear el ítem para evitar publicaciones rotas o moderadas.
+    await mlFetch(env, '/items/validate', { method: 'POST', json: payload });
+    const creado = await mlFetch(env, '/items', { method: 'POST', json: payload });
+    itemId = String(creado?.id ?? '');
+    if (!itemId) throw errorLocal(502, 'sin_id', 'Mercado Libre no devolvió el identificador del artículo.');
+
+    let ultimoError = '';
+    if (!catalogoId) {
+      try {
+        await mlFetch(env, `/items/${itemId}/description`, { method: 'POST', json: { plain_text: descripcionPorDefecto(p).slice(0, 50_000) } });
+      } catch (error) {
+        ultimoError = `Descripción: ${error instanceof ErrorML ? error.detalle : String(error)}`;
+      }
+    }
+    const estadoML = String(creado?.status ?? 'active');
+    const estadoFila = estadoML === 'active' ? 'activa' : estadoML === 'paused' ? 'pausada' : estadoML === 'closed' ? 'cerrada' : 'error';
+    if (estadoFila === 'error') ultimoError = `Mercado Libre dejó el artículo en «${estadoML}» (${creado?.sub_status ?? ''}).`;
+    try {
+      await env.DB.prepare(
+        `update ml_publicaciones set ml_item_id = ?, estado = ?, precio_ml = ?, categoria_id = ?, permalink = ?,
+                ultimo_error = ?, publicado_en = ?, actualizado_en = ? where producto_id = ?`,
+      ).bind(itemId, estadoFila, precio, categoria, String(creado?.permalink ?? ''), ultimoError, ahora, new Date().toISOString(), p.id).run();
+    } catch (error) {
+      await mlFetch(env, `/items/${itemId}`, { method: 'PUT', json: { status: 'closed' } }).catch(() => undefined);
+      itemId = '';
+      throw error;
+    }
+    await conciliarSeguro(env, { productoIds: [p.id] });
+    return { tipo: 'publicada', ml_item_id: itemId, permalink: String(creado?.permalink ?? ''), precio_ml: precio, via: catalogoId ? 'catalogo' : 'tradicional' };
+  } catch (error) {
+    const texto = error instanceof ErrorML ? error.detalle : String(error);
+    if (!itemId) {
+      await env.DB.prepare(`update ml_publicaciones set estado = 'error', ml_item_id = null, ultimo_error = ?, actualizado_en = ? where producto_id = ?`)
+        .bind(texto.slice(0, 500), new Date().toISOString(), p.id).run();
+    }
+    const detener = error instanceof ErrorML && error.status === 429 ? 'rate_limit' as const
+      : error instanceof ErrorML && (error.status === 401 || error.codigo === 'no_conectado') ? 'sesion' as const : undefined;
+    return { tipo: 'error', error: texto, detener };
+  }
+}
+
+/** POST /api/ml/lote/publicar: publica hasta `limite` piezas elegibles respetando todas las políticas; nunca despausa nada (#1064). */
+async function publicarLote(env: Env, request: Request): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const opt = leerOpcionesLote(cuerpo, 10, LOTE_PUBLICAR_MAX);
+  if ('error' in opt) return json({ error: opt.error }, 400);
+  const idsPedidos = Array.isArray(cuerpo?.ids)
+    ? [...new Set(cuerpo!.ids.map(String).filter((x) => ID_PIEZA.test(x)))].slice(0, opt.limite)
+    : null;
+
+  let perfil: { id: string; nickname: string; usaFamilyName: boolean };
+  try { perfil = await perfilML(env); } catch (error) { return respuestaError(error, 'No se pudo conectar con Mercado Libre.'); }
+  const cfg = await config(env);
+  const [candidatas, existentes] = await Promise.all([candidatasLote(env, opt.precioMinimo), duplicadosVivos(env)]);
+
+  let objetivo: FilaLote[];
+  if (idsPedidos) {
+    const mapa = new Map(candidatas.map((c) => [c.id, c]));
+    objetivo = [];
+    for (const id of idsPedidos) {
+      const f = mapa.get(id) ?? await env.DB.prepare(
+        `select id, codigo, nombre, categoria, marca, precio, estado_fisico, stock, destino, sin_inventario,
+                estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado
+         from productos where id = ?`,
+      ).bind(id).first<FilaLote>();
+      if (f) objetivo.push(f);
+    }
+  } else {
+    // Escoger hasta `opt.limite` piezas filtrando primero duplicados y exclusiones para aprovechar todo el cupo del lote.
+    const vistos = new Set(existentes);
+    objetivo = [];
+    for (const p of candidatas) {
+      if (objetivo.length >= opt.limite) break;
+      if (motivoExclusionPolitica(p)) continue;
+      const clave = claveDuplicado(p.nombre, p.marca);
+      if (vistos.has(clave)) continue;
+      const tieneUpc = Boolean(gtinDe(p.upc));
+      if (opt.soloConPortada && p.portada_estado !== 'lista' && p.portada_estado !== 'oficial' && !tieneUpc) continue;
+      vistos.add(clave);
+      objetivo.push(p);
+    }
+  }
+
+  const publicadas: Array<{ id: string; codigo: string | null; nombre: string; ml_item_id: string; permalink: string; precio_ml: number; via: string }> = [];
+  const saltadas: Array<{ id: string; codigo: string | null; nombre: string; motivo: string }> = [];
+  const errores: Array<{ id: string; codigo: string | null; nombre: string; error: string }> = [];
+  let detenidoPor: 'rate_limit' | 'sesion' | null = null;
+  const publicadasClave = new Set<string>();
+
+  for (const p of objetivo) {
+    if (p.precio < opt.precioMinimo) {
+      saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: `Precio de tienda (${pesosTexto(p.precio)}) menor al mínimo del lote (${pesosTexto(opt.precioMinimo)}).` });
+      continue;
+    }
+    const clave = claveDuplicado(p.nombre, p.marca);
+    if (publicadasClave.has(clave)) {
+      saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: 'Duplicado de otra pieza ya publicada en este mismo lote.' });
+      continue;
+    }
+    const r = await publicarUnaDelLote(env, p, perfil, cfg, opt.soloConPortada);
+    if (r.tipo === 'publicada') {
+      publicadasClave.add(clave);
+      publicadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, ml_item_id: r.ml_item_id, permalink: r.permalink, precio_ml: r.precio_ml, via: r.via });
+    } else if (r.tipo === 'saltada') {
+      saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: r.motivo });
+    } else {
+      errores.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, error: r.error });
+      if (r.detener) { detenidoPor = r.detener; break; }
+    }
+  }
+
+  return json({ publicadas, saltadas, errores, detenido_por: detenidoPor });
+}
+
 /* ---------- enrutador ---------- */
 
 /**
@@ -1864,6 +2294,8 @@ export async function rutaML(request: Request, env: Env, url: URL): Promise<Resp
   if (pathname === '/api/ml/piezas' && metodo === 'GET') return listarPiezas(env, url);
   if (pathname === '/api/ml/ventas' && metodo === 'GET') return listarVentas(env, url);
   if (pathname === '/api/ml/referencia' && metodo === 'GET') return referenciaDeProducto(env, url);
+  if (pathname === '/api/ml/lote/vista' && metodo === 'POST') return vistaLote(env, request);
+  if (pathname === '/api/ml/lote/publicar' && metodo === 'POST') return publicarLote(env, request);
   const dePrecio = /^\/api\/ml\/(precio-referencia|precio)\/([^/]+)$/.exec(pathname);
   if (dePrecio && dePrecio[1] === 'precio-referencia' && metodo === 'GET') return precioReferenciaPublicacion(env, dePrecio[2]);
   if (dePrecio && dePrecio[1] === 'precio' && metodo === 'POST') return aplicarPrecio(env, dePrecio[2], request);

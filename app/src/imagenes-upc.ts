@@ -41,7 +41,7 @@ const leerJson = async (cuerpo: ReadableStream<Uint8Array> | null, maximo: numbe
 const FOTO_MAX_BYTES = 6 * 1024 * 1024;
 
 // #413: valida también la autoridad original: URL borra el puerto explícito :443.
-const httpsValida = (valor: unknown): valor is string => {
+export const httpsValida = (valor: unknown): valor is string => {
   if (typeof valor !== 'string' || valor.length > 2000 || /[\\\s]/.test(valor) || !/^https:\/\/[^/?#]+/i.test(valor)) return false;
   try {
     const u = new URL(valor);
@@ -68,7 +68,7 @@ async function abrirHttps(url: string, accept: string, redirecciones: number) {
 }
 
 /** #413: comparte los límites de descarga; Target conserva su política sin redirecciones. */
-async function descargarImagen(url: string, redirecciones = 0) {
+export async function descargarImagen(url: string, redirecciones = 0) {
   const { respuesta } = await abrirHttps(url, 'image/*', redirecciones);
   const tipo = respuesta.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
   if (respuesta.status !== 200 || !/^image\/[a-z0-9.+-]+$/.test(tipo)
@@ -224,7 +224,7 @@ function productoJsonLd(html: string): { imagen: string; nombre: string } | null
   return null;
 }
 
-async function candidataDePagina(pagina: string) {
+export async function candidataDePagina(pagina: string) {
   const { respuesta, url } = await abrirHttps(pagina, 'text/html', 3);
   if (respuesta.status !== 200) { await respuesta.body?.cancel(); return null; }
   const html = await leerTexto(respuesta.body, 3_000_000);
@@ -607,4 +607,102 @@ async function consultarTarget(upc: string, fuente: { tcin: string }, env: Env, 
     console.error(JSON.stringify({ mensaje: 'búsqueda de imagen fallida', error: error instanceof Error ? error.message.slice(0, 200) : 'error desconocido' }));
     return json({ error: 'La búsqueda no respondió. Toma o sube una foto.' }, 502);
   }
+}
+
+const LADO_MINIMO_ML = 500;
+const LADO_PORTADA = 1200;
+
+/** Ancho y alto de un JPEG, PNG o WebP a partir de su encabezado; null si no se reconoce (#1064). */
+export function dimensionesImagen(b: Uint8Array): { ancho: number; alto: number } | null {
+  if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47
+      && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) {
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    return { ancho: v.getUint32(16), alto: v.getUint32(20) };
+  }
+  if (b.length >= 30 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46
+      && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+    const chunk = String.fromCharCode(b[12], b[13], b[14], b[15]);
+    if (chunk === 'VP8X') return { ancho: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), alto: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) };
+    if (chunk === 'VP8 ' && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a) {
+      return { ancho: (b[26] | (b[27] << 8)) & 0x3fff, alto: (b[28] | (b[29] << 8)) & 0x3fff };
+    }
+    if (chunk === 'VP8L' && b[20] === 0x2f) {
+      const bits = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24);
+      return { ancho: (bits & 0x3fff) + 1, alto: ((bits >> 14) & 0x3fff) + 1 };
+    }
+  }
+  if (b.length >= 11 && b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const marca = b[i + 1];
+      if (marca === 0xff) { i++; continue; }
+      if (marca >= 0xc0 && marca <= 0xcf && marca !== 0xc4 && marca !== 0xc8 && marca !== 0xcc) {
+        return { alto: (b[i + 5] << 8) | b[i + 6], ancho: (b[i + 7] << 8) | b[i + 8] };
+      }
+      i += marca === 0x01 || (marca >= 0xd0 && marca <= 0xd9) ? 2 : 2 + ((b[i + 2] << 8) | b[i + 3]);
+    }
+  }
+  return null;
+}
+
+/** Pide a Scene7 de Target una copia de 1200×1200 cuando la guardada resultó de 400×400 (#1064). */
+export function ampliarUrlTarget(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' || u.hostname !== 'target.scene7.com' || !u.pathname.startsWith('/is/image/Target/')) return null;
+    u.searchParams.set('wid', String(LADO_PORTADA));
+    u.searchParams.set('hei', String(LADO_PORTADA));
+    u.searchParams.set('qlt', '90');
+    return u.toString();
+  } catch { return null; }
+}
+
+/**
+ * Si una foto marcada `oficial` (Target) resultó de < 500 px (p. ej. 400×400), intenta bajar la versión 1200×1200 desde Scene7 y
+ * guardarla como `extras/{id}/01.jpg`; si falla o sigue chica, reencola la pieza para que `procesarPortadas` genere una portada nueva
+ * (al dejar `portada_revision` no nula la pasada de «oficial» no vuelve a marcarla). Devuelve true si quedó lista en `extras/`.
+ */
+export async function mejorarFotoOficial(env: Env, id: string, upc: string | null): Promise<boolean> {
+  const ahora = new Date().toISOString();
+  const claveUpc = (upc ?? '').trim().replace(/^0+/, '');
+  if (claveUpc) {
+    const ref = await env.DB.prepare(
+      `select i.url from imagenes_upc i join manifiesto m on m.upc = i.upc and m.tcin = i.tcin
+       where i.upc = ? and i.confirmado_en <> '' limit 1`,
+    ).bind(claveUpc).first<{ url: string }>();
+    const grande = ref?.url ? ampliarUrlTarget(ref.url) : null;
+    if (grande) {
+      try {
+        const { cuerpo } = await descargarImagen(grande, 0);
+        const bytes = await cuerpo.arrayBuffer();
+        const dim = dimensionesImagen(new Uint8Array(bytes));
+        if (!dim || (dim.ancho >= LADO_MINIMO_ML && dim.alto >= LADO_MINIMO_ML)) {
+          let portada = bytes;
+          if (env.IMAGES) {
+            const salida = await (env.IMAGES as any).input(new Response(bytes).body)
+              .transform({ width: LADO_PORTADA, height: LADO_PORTADA, fit: 'pad', background: '#FFFFFF' })
+              .output({ format: 'image/jpeg', quality: 90 });
+            const stream = salida instanceof Response ? salida.body : salida.response().body;
+            if (stream) portada = await new Response(stream).arrayBuffer();
+          }
+          const puesta = await env.FOTOS.put(`extras/${id}/01.jpg`, portada, {
+            onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: 'image/jpeg' },
+          });
+          if (puesta) {
+            await env.DB.prepare(
+              `update productos set portada_estado = 'lista', portada_origen = 'ia', portada_fecha = ?, portada_revision = ?
+               where id = ? and portada_estado = 'oficial' and estado_analisis <> 'descartado'`,
+            ).bind(ahora, JSON.stringify({ ok: true, problemas: [], intentos: 0, fuente: 'target_1200' }), id).run();
+            return true;
+          }
+        }
+      } catch { /* cae a regeneración con IA */ }
+    }
+  }
+  await env.DB.prepare(
+    `update productos set portada_estado = null, portada_origen = null, portada_fecha = ?, portada_revision = ?
+     where id = ? and portada_estado = 'oficial' and estado_analisis <> 'descartado'`,
+  ).bind(ahora, JSON.stringify({ ok: false, problemas: ['Foto oficial menor a 500 px: reencolada para portada 1200×1200.'], intentos: 0 }), id).run();
+  return false;
 }

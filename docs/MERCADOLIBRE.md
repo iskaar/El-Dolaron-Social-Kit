@@ -145,6 +145,15 @@ En El Dolarón, `/mercadolibre`:
 8. **Envío**: el sistema usa **Mercado Envíos, modalidad drop-off** (llevas el paquete a una sucursal de paquetería). Costo: ML te cobra por peso y distancia, no es gratis desde cierta cantidad (a confirmar en tu cuenta).
 9. Haz clic en **«Publicar»**.
 
+### Publicar en lote (#1064)
+
+En `/mercadolibre`, la sección **«Publicar en lote»** (solo gerencia) permite subir varias piezas de mercancía general en una sola corrida sin despausar ninguna publicación pausada:
+
+1. Define **Precio mínimo de tienda** (por defecto **$100**, editable) y **Piezas por lote** (1–15).
+2. Deja marcada **«Solo con portada lista / oficial o catálogo por UPC»** para evitar publicaciones sin foto limpia (`poor_quality_thumbnail`).
+3. Toca **«Ver candidatas»** para revisar el conteo de elegibles, sin portada y excluidas por política (marcas restringidas, duplicados, prohibidos/genéricos, stock < 3 sin confirmar en piso #724).
+4. Toca **«Publicar lote»**: para cada pieza intenta primero coincidencia exacta en **catálogo ML por UPC** (fotos/ficha oficiales y precio `buy_box − ml_descuento_referencia`); si no hay match, publica por vía tradicional solo con portada lista/oficial ≥ 500 px y atributos completos sin inventar datos, validando antes con `POST /items/validate` (#557). Al terminar muestra el resumen de publicadas, saltadas (con motivo) y errores.
+
 ---
 
 ## 9. Qué pasa cuando se vende

@@ -10,19 +10,41 @@
  * Un 'original' sin referencia (p. ej. el botón «original» de /admin sobre una foto de anaquel) se genera como cualquier otra.
  */
 import { VENDIBLE } from './catalogo.ts';
-import { base64, conClaude, consultarGemini, consultarInteraccion, sinLlave } from './analisis.ts';
+import { base64, conClaude, consultarGemini, consultarInteraccion, paginasParaImagen, sinLlave } from './analisis.ts';
+import { ampliarUrlTarget, candidataDePagina, descargarImagen, dimensionesImagen, httpsValida, mejorarFotoOficial } from './imagenes-upc.ts';
 import { hoyTienda } from './reportes.ts';
+
+export { ampliarUrlTarget, dimensionesImagen, mejorarFotoOficial };
 
 export interface Generada { bytes: ArrayBuffer; tipo: string; tokens: { entrada: number; salida: number } }
 /** Modelo y tamaño con que se genera esta corrida (#906): salen de `transporteImagen`, ya validados. */
 export interface OpcionesImagen { modelo: string; tamano: string }
 export interface Veredicto { ok: boolean; problemas: string[]; foto_mala: boolean }
+export interface CandidataGoogle { bytes: ArrayBuffer; pagina: string; imagen: string }
 export interface Dependencias {
   generar(env: Env, foto: ArrayBuffer, problemas: string[], opciones?: OpcionesImagen): Promise<Generada>;
-  comprobar(env: Env, original: ArrayBuffer, portada: ArrayBuffer): Promise<Veredicto>;
+  comprobar(env: Env, original: ArrayBuffer, portada: ArrayBuffer, instruccion?: string): Promise<Veredicto>;
+  buscarGoogle?(env: Env, pieza: Pieza): Promise<CandidataGoogle[]>;
 }
 /** El modelo contestó, pero sin imagen (filtros de seguridad, o solo texto): la pieza pasa a `error` con el motivo. */
 export class SinImagen extends Error {}
+
+const LADO_MINIMO_ML = 500;
+/**
+ * Marcas propias de tienda o genéricas donde buscar la foto oficial por Google Search (Ruta 3, #1064) tiene riesgo mínimo de
+ * denuncia BPP en Mercado Libre. Marcas con licencia o fabricantes grandes van directo a edición de la foto propia con IA.
+ */
+export const MARCAS_BUSQUEDA_GOOGLE = new Set([
+  '', 'generica', 'genérica', 'sin marca',
+  'threshold', 'brightroom', 'room essentials', 'heyday', 'mainstays',
+  'cat & jack', 'universal thread', 'goodfellow & co', 'goodfellow',
+  'wild fable', 'a new day', 'all in motion', 'up & up', 'up&up',
+  'dealworthy', 'hearth & hand', 'pillowfort', 'sun squad', 'boots & barkley',
+  'figmint', 'pen+gear', 'pen + gear', 'great value', 'equate', 'ozark trail',
+  'better homes & gardens', 'time and tru', 'no boundaries', 'george',
+  "member's mark", 'kirkland signature', 'mondo llama', 'spritz',
+]);
+export const esMarcaGoogle = (marca: string | null | undefined) => MARCAS_BUSQUEDA_GOOGLE.has((marca ?? '').trim().toLowerCase());
 
 // Vertex, GA, endpoint global (docs.cloud.google.com/vertex-ai/generative-ai/docs/models/gemini/3-1-flash-image, 22/11/2026).
 // Falta probarlo con VERTEX_API_KEY real: el piloto en sandbox (#889) lo confirma; si no la acepta, cambiar solo esta constante.
@@ -118,18 +140,64 @@ export async function generarConGemini(env: Env, foto: ArrayBuffer, problemas: s
 const ESQUEMA_COMPROBAR = { type: 'object', properties: {
   ok: { type: 'boolean' }, problemas: { type: 'array', items: { type: 'string' } }, foto_mala: { type: 'boolean' },
 }, required: ['ok', 'problemas', 'foto_mala'], additionalProperties: false };
-// Se afina en el piloto (#889).
-const INSTRUCCION_COMPROBAR = 'Eres revisor de fidelidad de fotos de producto para una tienda. Recibes dos imágenes: la foto original del anaquel y una portada de estudio generada por IA a partir de ella. Compáralas a detalle, leyendo las letras. ok es true solo si la portada es EXACTAMENTE la misma pieza: mismo texto legible, logos, colores, estampados, proporciones y forma, sin partes inventadas, repetidas, borradas ni deformadas; con fondo blanco y sin manos, ganchos ni etiquetas de precio de la tienda. Ante la duda, ok es false. problemas: frases cortas en español de cada diferencia o defecto. foto_mala es true solo si el defecto viene de la foto original y ninguna portada fiel sería posible: pieza tapada o cortada, etiqueta de precio pegada sobre el producto, foto de otro artículo o demasiado borrosa para leerla; en ese caso ok es false.';
+// Calibrada tras el piloto #889 (#1064): separa identidad del producto de la presentación de estudio esperada.
+export const INSTRUCCION_COMPROBAR = 'Eres revisor de fidelidad de fotos de producto para una tienda en línea. Recibes dos imágenes: la foto original del anaquel (primera) y una portada de estudio generada por IA (segunda). ok es true si la portada muestra EL MISMO producto: misma marca y título/modelo legibles, mismos colores, forma, cantidad y piezas principales, sin texto inventado ni deformado, sin partes agregadas o faltantes, y sin manos, ganchos ni etiquetas de precio de la tienda. NO marques como problema lo que se pidió al editor: fondo blanco puro, sombra suave debajo, iluminación pareja, encuadre centrado/derecho, corrección ligera de perspectiva o que ya no se vea el anaquel; tampoco rechaces letra legal diminuta que ya era ilegible en la original si el producto y su texto principal coinciden. problemas: frases cortas en español solo de defectos reales de identidad o restos no deseados. foto_mala es true solo si el defecto viene de la foto original y ninguna portada fiel sería posible: pieza tapada o muy cortada, etiqueta de precio pegada tapando el producto, foto de otro artículo o demasiado borrosa para leerla; en ese caso ok es false.';
+
+export const INSTRUCCION_COMPROBAR_GOOGLE = 'Eres revisor de coincidencia de fotos de producto para una tienda en línea. Recibes dos imágenes: la foto real en tienda (primera) y una foto candidata encontrada en internet (segunda). ok es true SOLO si ambas muestran exactamente el mismo producto: misma marca, mismo modelo/versión, mismo color y misma presentación o cantidad de piezas, y la candidata está limpia (sin marcas de agua, sin precios encima, sin texto promocional ni artículos distintos). Diferencias de ángulo, fondo blanco o iluminación de estudio son normales y NO son problema. problemas: frases cortas en español de cualquier diferencia o defecto. foto_mala es true solo si la foto original de la tienda está demasiado tapada, borrosa o cortada para identificar qué producto es; en ese caso ok es false.';
 
 /** Comprobador real: Claude con las dos imágenes a resolución completa (aquí hay que leer letras). `llamar` se inyecta solo en pruebas. */
-export async function comprobarConClaude(env: Env, original: ArrayBuffer, portada: ArrayBuffer, llamar: typeof conClaude = conClaude): Promise<Veredicto> {
-  const r = await llamar([base64(original), base64(portada)], env, INSTRUCCION_COMPROBAR, ESQUEMA_COMPROBAR,
-    'Primera imagen: foto original. Segunda imagen: portada generada. Compáralas.') as Partial<Veredicto>;
+export async function comprobarConClaude(
+  env: Env,
+  original: ArrayBuffer,
+  portada: ArrayBuffer,
+  llamar: typeof conClaude = conClaude,
+  instruccion = INSTRUCCION_COMPROBAR,
+): Promise<Veredicto> {
+  const textoUsuario = instruccion === INSTRUCCION_COMPROBAR_GOOGLE
+    ? 'Primera imagen: foto real del producto en tienda. Segunda imagen: foto candidata de internet. ¿Son exactamente el mismo producto y la candidata sirve como portada?'
+    : 'Primera imagen: foto original. Segunda imagen: portada generada. Compáralas.';
+  const r = await llamar([base64(original), base64(portada)], env, instruccion, ESQUEMA_COMPROBAR, textoUsuario) as Partial<Veredicto>;
   const foto_mala = r.foto_mala === true;
   return { ok: r.ok === true && !foto_mala, problemas: (Array.isArray(r.problemas) ? r.problemas : []).map(String), foto_mala };
 }
 
-const real: Dependencias = { generar: generarConGemini, comprobar: comprobarConClaude };
+/**
+ * Busca fotos oficiales en tiendas vía Google Search (Grounding de Gemini, #413/#904/#1064) para marcas propias/genéricas.
+ * Devuelve hasta 3 candidatas descargadas de ≥ 500×500 px; nunca lanza (si Google o las tiendas fallan, el llamador cae a IA).
+ */
+export async function buscarCandidatasGoogle(env: Env, pieza: Pieza): Promise<CandidataGoogle[]> {
+  if (!env.VERTEX_API_KEY && !env.GEMINI_API_KEY && !env.GEMINI2_API_KEY) return [];
+  const consulta = [pieza.marca, pieza.nombre, pieza.upc].map((x) => (x ?? '').trim()).filter(Boolean).join(' ');
+  if (!consulta) return [];
+  let paginas: string[] = [];
+  try { paginas = await paginasParaImagen(consulta, env); } catch { return []; }
+  const resultados = await Promise.allSettled(paginas.filter(httpsValida).map(candidataDePagina));
+  const vistas = new Set<string>();
+  const urls: { imagen: string; pagina: string }[] = [];
+  for (const r of resultados) {
+    if (r.status !== 'fulfilled' || !r.value || vistas.has(r.value.imagen)) continue;
+    vistas.add(r.value.imagen);
+    urls.push({ imagen: r.value.imagen, pagina: r.value.pagina });
+    if (urls.length >= 3) break;
+  }
+  const candidatas: CandidataGoogle[] = [];
+  for (const u of urls) {
+    try {
+      const { cuerpo } = await descargarImagen(u.imagen, 3);
+      const bytes = await cuerpo.arrayBuffer();
+      const dim = dimensionesImagen(new Uint8Array(bytes));
+      if (dim && (dim.ancho < LADO_MINIMO_ML || dim.alto < LADO_MINIMO_ML)) continue;
+      candidatas.push({ bytes, pagina: u.pagina, imagen: u.imagen });
+    } catch { /* tienda bloqueada o descarga inválida: se prueba la siguiente */ }
+  }
+  return candidatas;
+}
+
+const real: Dependencias = {
+  generar: generarConGemini,
+  comprobar: (env, original, portada, instruccion) => comprobarConClaude(env, original, portada, conClaude, instruccion),
+  buscarGoogle: buscarCandidatasGoogle,
+};
 
 /** Normaliza lo que devolvió el modelo (PNG o cualquier tamaño) a JPEG 1200×1200 con IMAGES. Puede fallar con la cuota (9422). */
 async function normalizar(env: Env, cruda: ArrayBuffer): Promise<ArrayBuffer> {
@@ -326,7 +394,7 @@ export async function resolverPortada(env: Env, id: string, accion: AccionPortad
   return meta.changes ? 'ok' : 'cambio';
 }
 
-interface Pieza { id: string; foto_key: string }
+interface Pieza { id: string; foto_key: string; nombre?: string; marca?: string; upc?: string | null }
 /** Lo que costó y tardó esta corrida con la pieza (#895): va en `portada_revision` para medir el costo real desde D1. */
 interface Medidas { tokens: { entrada: number; salida: number }; ms_generar: number; ms_comprobar: number; modelo: string; tamano: string }
 const medidasNuevas = ({ modelo, tamano }: OpcionesImagen): Medidas => ({ tokens: { entrada: 0, salida: 0 }, ms_generar: 0, ms_comprobar: 0, modelo, tamano });
@@ -338,13 +406,44 @@ async function trabajar(env: Env, deps: Dependencias, pieza: Pieza, tope: number
   if (!foto) { await marcar(env, id, 'error', { ok: false, problemas: ['Foto no encontrada en R2.'], intentos: 0 }); return 'seguir'; }
   const etag = foto.etag;
   const original = await foto.arrayBuffer();
+
+  // Ruta 3 (#1064): para marcas propias/genéricas, intentar primero foto oficial vía Google Search + validación con Claude
+  // (no gasta cupo de generación de imagen). Si ya había una cruda pagada de IA de esta misma foto, se reanuda la de IA.
+  const crudaPrevia = await env.FOTOS.get(llaveCruda(id));
+  const tieneCrudaPropia = crudaPrevia?.customMetadata?.foto_etag === etag;
+  if (crudaPrevia && !tieneCrudaPropia) await crudaPrevia.body.cancel();
+  if (!tieneCrudaPropia && deps.buscarGoogle && esMarcaGoogle(pieza.marca)) {
+    let candidatas: CandidataGoogle[] = [];
+    try { candidatas = await deps.buscarGoogle(env, pieza); } catch { candidatas = []; }
+    for (const cand of candidatas.slice(0, 3)) {
+      const dim = dimensionesImagen(new Uint8Array(cand.bytes));
+      if (dim && (dim.ancho < LADO_MINIMO_ML || dim.alto < LADO_MINIMO_ML)) continue;
+      const portadaGoogle = await normalizar(env, cand.bytes);
+      const inicio = Date.now();
+      const v = await deps.comprobar(env, original, portadaGoogle, INSTRUCCION_COMPROBAR_GOOGLE);
+      medidas.ms_comprobar += Date.now() - inicio;
+      console.log(JSON.stringify({ mensaje: 'portada google comprobada', id, ok: v.ok, foto_mala: v.foto_mala, problemas: v.problemas, pagina: cand.pagina, ms: Date.now() - inicio }));
+      if (v.foto_mala || v.ok) {
+        const actual = await env.FOTOS.get(pieza.foto_key);
+        await actual?.body.cancel();
+        if (actual?.etag !== etag) { await borrarEspera(env, id); return 'seguir'; }
+        const revisionGoogle = { ok: v.ok, problemas: v.problemas, intentos: 0, fuente: 'google', pagina: cand.pagina, imagen: cand.imagen, ms_comprobar: medidas.ms_comprobar };
+        if (v.foto_mala) { await marcar(env, id, 'retomar', revisionGoogle); await borrarEspera(env, id); return 'seguir'; }
+        await env.FOTOS.put(llaveEspera(id), portadaGoogle, { httpMetadata: { contentType: 'image/jpeg' } });
+        if (!conAprobacion) { if (await promover(env, id, null, revisionGoogle)) return 'seguir'; }
+        else if (await marcar(env, id, 'revisar', revisionGoogle)) return 'seguir';
+        await borrarEspera(env, id);
+        return 'seguir';
+      }
+    }
+  }
+
   let veredicto: Veredicto = { ok: false, problemas: [], foto_mala: false };
   let portada: ArrayBuffer | null = null;
   let intentos = 0;
   for (let intento = 1; intento <= 2; intento++) {
     // Reanuda lo ya pagado (cuota de IMAGES, fallo de la comprobación), pero solo si es de esta misma foto.
-    const guardada = intento === 1 ? await env.FOTOS.get(llaveCruda(id)) : null;
-    let cruda = guardada?.customMetadata?.foto_etag === etag ? await guardada.arrayBuffer() : null;
+    let cruda = intento === 1 && tieneCrudaPropia && crudaPrevia ? await crudaPrevia.arrayBuffer() : null;
     if (!cruda) {
       if (!await gastarGeneracion(env, tope)) { if (intento === 1) return 'alto'; break; }
       const inicio = Date.now();
@@ -360,7 +459,7 @@ async function trabajar(env: Env, deps: Dependencias, pieza: Pieza, tope: number
     intentos = intento;
     portada = await normalizar(env, cruda);
     const inicio = Date.now();
-    veredicto = await deps.comprobar(env, original, portada);
+    veredicto = await deps.comprobar(env, original, portada, INSTRUCCION_COMPROBAR);
     medidas.ms_comprobar += Date.now() - inicio;
     console.log(JSON.stringify({ mensaje: 'portada comprobada', id, ok: veredicto.ok, foto_mala: veredicto.foto_mala, problemas: veredicto.problemas, ms: Date.now() - inicio }));
     if (veredicto.ok || veredicto.foto_mala) break;
@@ -401,10 +500,15 @@ export async function procesarPortadas(env: Env, deps: Dependencias = real): Pro
   await env.DB.prepare(`update productos as p indexed by productos_portadas_pendientes set portada_estado = 'oficial', portada_fecha = ? where p.portada_estado is null and p.portada_revision is null and p.recorte_estado = 'original'
     and exists (select 1 from imagenes_upc i join manifiesto m on m.upc = i.upc and m.tcin = i.tcin where i.upc = ltrim(p.upc, '0') and i.confirmado_en <> '')
     and ${VENDIBLE}`).bind(ahora()).run();
-  // ponytail: una pieza que falla siempre por un motivo transitorio (plazo, 5xx) encabeza la cola y frena a las demás; los 4xx y las
-  // respuestas sin imagen sí la marcan `error`. Si el piloto lo muestra, contar fallos por pieza.
-  const { results } = await env.DB.prepare(`select p.id, p.foto_key from productos p indexed by productos_portadas_pendientes
-    where p.portada_estado is null and ${VENDIBLE} order by p.precio desc limit ${CANDIDATAS}`).all<Pieza>();
+  // #1064: priorizar piezas listas para Mercado Libre (mercancía general con stock >= 3 y sin publicación viva, más caras primero)
+  // antes de piezas con stock 1-2 bloqueadas por confirmación en piso (#724).
+  const { results } = await env.DB.prepare(`select p.id, p.foto_key, p.nombre, p.marca, p.upc from productos p indexed by productos_portadas_pendientes
+    where p.portada_estado is null and ${VENDIBLE}
+    order by case when p.stock >= 3 and p.categoria <> 'ropa'
+      and lower(trim(coalesce(p.marca, ''))) not in ('nike', 'adidas', 'reebok')
+      and not exists (select 1 from ml_publicaciones m where m.producto_id = p.id and m.ml_item_id is not null and m.estado <> 'cerrada')
+      then 0 else 1 end, p.precio desc
+    limit ${CANDIDATAS}`).all<Pieza>();
   let hechas = 0;
   for (const pieza of results) {
     if (hechas >= LOTE) return;

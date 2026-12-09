@@ -1,0 +1,301 @@
+// node --test src/ml-lote.test.ts
+// Publicador en lote de Mercado Libre (Issue #1064, parte de #886 Proyecto 3).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from './worker.ts';
+import { tienda, DUENO } from './prueba-d1.ts';
+import { guardarTokens, motivoExclusionPolitica } from './mercadolibre.ts';
+
+const CAPTURISTA = 'capturista@prueba.mx';
+
+const LLAVE = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
+const fetchReal = globalThis.fetch;
+
+/** PNG mínimo válido (cabecera IHDR) de ancho × alto. */
+function png(ancho: number, alto: number): Uint8Array {
+  const b = new Uint8Array(24);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 0);
+  const v = new DataView(b.buffer);
+  v.setUint32(16, ancho); v.setUint32(20, alto);
+  return b;
+}
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+interface OpcionesSim {
+  catalogoPorUpc?: Record<string, { id: string; name: string; domain_id: string; gtin?: string; buy_box?: number | null }>;
+  atributosPorCat?: Record<string, any[]>;
+  validarRechazo?: { status: number; cuerpo: unknown } | null;
+  limitar429En?: number | null;
+  tags?: string[];
+}
+
+function crearSim(opt: OpcionesSim = {}) {
+  const llamadas: Array<{ metodo: string; ruta: string; cuerpo: any }> = [];
+  const items = new Map<string, any>();
+  let creados = 0;
+
+  globalThis.fetch = (async (entrada: unknown, init: RequestInit = {}) => {
+    const u = new URL(String(entrada));
+    if (u.origin === 'https://generativelanguage.googleapis.com') {
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ COLOR: 'Negro' }) }] } }] }), { status: 200 });
+    }
+    if (u.origin === 'https://target.scene7.com') {
+      return new Response('bloqueado', { status: 403 });
+    }
+    assert.equal(u.origin, 'https://api.mercadolibre.com');
+    const metodo = init.method ?? 'GET';
+    const ruta = u.pathname + u.search;
+    const cuerpo = init.body instanceof FormData ? { archivo: true } : init.body ? JSON.parse(String(init.body)) : undefined;
+    llamadas.push({ metodo, ruta, cuerpo });
+
+    if (metodo === 'GET' && ruta === '/users/me') {
+      return Response.json({ id: 555, nickname: 'ISKAAR', tags: opt.tags ?? ['user_product_seller'] });
+    }
+    if (metodo === 'GET' && ruta.startsWith('/products/search?')) {
+      const iden = u.searchParams.get('product_identifier') ?? '';
+      const hit = opt.catalogoPorUpc?.[iden];
+      return Response.json({ results: hit ? [{ id: hit.id, status: 'active', name: hit.name }] : [] });
+    }
+    const prod = /^\/products\/(MLM\d+)$/.exec(u.pathname);
+    if (metodo === 'GET' && prod) {
+      const hit = Object.values(opt.catalogoPorUpc ?? {}).find((x) => x.id === prod[1]);
+      if (!hit) return Response.json({ message: 'not found' }, { status: 404 });
+      return Response.json({
+        id: hit.id, status: 'active', name: hit.name, domain_id: hit.domain_id,
+        attributes: hit.gtin ? [{ id: 'GTIN', value_name: hit.gtin }] : [],
+        buy_box_winner: hit.buy_box != null ? { item_id: 'MLM999', price: hit.buy_box, currency_id: 'MXN' } : null,
+      });
+    }
+    if (metodo === 'GET' && ruta.startsWith('/sites/MLM/domain_discovery/search')) {
+      return Response.json([{ domain_id: 'MLM-TOYS', category_id: 'MLM3000', category_name: 'Juguetes' }]);
+    }
+    const catAttrs = /^\/categories\/(MLM\d+)\/attributes$/.exec(u.pathname);
+    if (metodo === 'GET' && catAttrs) {
+      const custom = opt.atributosPorCat?.[catAttrs[1]];
+      return Response.json(custom ?? [
+        { id: 'BRAND', name: 'Marca', value_type: 'string', tags: { required: true } },
+        { id: 'MODEL', name: 'Modelo', value_type: 'string', tags: { required: true } },
+        { id: 'COLOR', name: 'Color', value_type: 'string', tags: { required: true } },
+        { id: 'EMPTY_GTIN_REASON', name: 'Motivo sin código', value_type: 'list', tags: { conditional_required: true, hidden: true },
+          values: [{ id: '17055160', name: 'El producto no tiene código registrado' }] },
+        { id: 'ITEM_CONDITION', name: 'Condición', value_type: 'list', tags: {} },
+      ]);
+    }
+    if (metodo === 'POST' && ruta === '/pictures/items/upload') {
+      return Response.json({ id: `PIC-${llamadas.length}` });
+    }
+    if (metodo === 'POST' && ruta === '/items/validate') {
+      if (opt.limitar429En != null && creados >= opt.limitar429En) {
+        return Response.json({ message: 'too many requests', error: 'local_rate_limited', status: 429 }, { status: 429 });
+      }
+      if (opt.validarRechazo) return Response.json(opt.validarRechazo.cuerpo, { status: opt.validarRechazo.status });
+      return new Response(null, { status: 204 });
+    }
+    if (metodo === 'POST' && ruta === '/items') {
+      creados++;
+      const id = `MLM${9000 + creados}`;
+      items.set(id, { id, status: 'active', available_quantity: cuerpo.available_quantity });
+      return Response.json({ id, status: 'active', permalink: `https://articulo.mercadolibre.com.mx/${id}` }, { status: 201 });
+    }
+    if (metodo === 'POST' && /^\/items\/MLM\d+\/description$/.test(u.pathname)) {
+      return Response.json({ plain_text: cuerpo.plain_text });
+    }
+    if (metodo === 'GET' && ruta.startsWith('/items?ids=')) {
+      const ids = u.searchParams.get('ids')!.split(',');
+      return Response.json(ids.map((id) => items.has(id) ? { code: 200, body: items.get(id) } : { code: 404, body: {} }));
+    }
+    return Response.json({ message: `no simulado: ${metodo} ${ruta}` }, { status: 404 });
+  }) as typeof fetch;
+
+  return { llamadas, items };
+}
+
+async function prepararTienda(opt: OpcionesSim = {}) {
+  const t = tienda();
+  Object.assign(t.env, {
+    ML_CLIENT_ID: '123', ML_CLIENT_SECRET: 'sec', ML_LLAVE_TOKENS: LLAVE,
+    ML_RUTA_NOTIFICACIONES: 'ruta-secreta', ML_REDIRECT_URI: 'https://escaner.prueba/ml/callback',
+    MODELO_ANALISIS: 'gemini', GEMINI_API_KEY: 'prueba',
+  });
+  await guardarTokens(t.env, { access_token: 'AT-1', refresh_token: 'RT-1', expires_in: 10800, user_id: 555 });
+  const sim = crearSim(opt);
+  const pedir = (ruta: string, cuerpo?: unknown, usuario = DUENO) => {
+    t.env.DEV_USUARIO = usuario;
+    return worker.fetch!(new Request(`https://escaner.prueba${ruta}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(cuerpo ?? {}),
+    }) as never, t.env, t.ctx as never);
+  };
+
+  async function alta(n: number, p: Partial<{
+    codigo: string; nombre: string; marca: string; categoria: string; precio: number; stock: number;
+    estado_fisico: string; upc: string | null; portada_estado: string | null; confirmada: string | null;
+    foto: Uint8Array; extra: Uint8Array | null;
+  }> = {}) {
+    const id = uuid(n);
+    const fotoKey = `fotos/${id}.jpg`;
+    t.db.prepare(`insert into productos (id, codigo, nombre, marca, categoria, precio, estado_fisico, estado_analisis, destino, stock,
+        foto_key, upc, portada_estado, existencia_confirmada_en, semana_ingreso, creado_en, actualizado_en, propietario)
+      values (?, ?, ?, ?, ?, ?, ?, 'listo', 'etiqueta', ?, ?, ?, ?, ?, 'S40', '', '', 'dolaron')`).run(
+      id, p.codigo ?? `ED-${String(900000 + n)}`, p.nombre ?? `Producto ${n}`, p.marca ?? 'Threshold',
+      p.categoria ?? 'hogar', p.precio ?? 15000, p.estado_fisico ?? 'nuevo', p.stock ?? 4,
+      fotoKey, p.upc ?? null, p.portada_estado ?? null, p.confirmada ?? null,
+    );
+    await (t.env.FOTOS as any).put(fotoKey, p.foto ?? png(800, 800), { httpMetadata: { contentType: 'image/png' } });
+    if (p.extra) await (t.env.FOTOS as any).put(`extras/${id}/01.jpg`, p.extra, { httpMetadata: { contentType: 'image/png' } });
+    return id;
+  }
+
+  return { t, sim, pedir, alta };
+}
+
+test('motivoExclusionPolitica: excluye marcas restringidas, prohibidos y nombres genéricos; permite productos válidos', () => {
+  assert.match(motivoExclusionPolitica({ nombre: 'Tenis deportivos', marca: 'Nike' })!, /restringida/i);
+  assert.match(motivoExclusionPolitica({ nombre: 'Encendedor Duraflame 12 pzas', marca: 'Duraflame' })!, /Combustible/i);
+  assert.match(motivoExclusionPolitica({ nombre: 'Insecticida Arber 8 oz', marca: 'Arber' })!, /Pesticida/i);
+  assert.match(motivoExclusionPolitica({ nombre: 'Trayenta Duo 30 tabletas', marca: '' })!, /Medicamento/i);
+  assert.match(motivoExclusionPolitica({ nombre: 'Tarjeta de regalo PlayStation', marca: 'Sony' })!, /Tarjeta de regalo/i);
+  assert.match(motivoExclusionPolitica({ nombre: 'Pañales de adulto Nocturno', marca: 'Depend' })!, /Higiene/i);
+  assert.match(motivoExclusionPolitica({ nombre: 'Bolsa verde', marca: '' })!, /genérico/i);
+  assert.equal(motivoExclusionPolitica({ nombre: 'Vela aromática 200 g', marca: 'Threshold' }), null);
+  assert.equal(motivoExclusionPolitica({ nombre: 'Muñeco Stitch burbujas', marca: 'Disney' }), null);
+});
+
+test('lote vista: aplica piso (#724), precio mínimo, solo mercancía general, exclusiones y duplicados sin tocar ML ni D1', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const { t, sim, pedir, alta } = await prepararTienda();
+  try {
+    await alta(1, { nombre: 'Vela Threshold Vainilla', precio: 18000, stock: 5, portada_estado: 'lista', extra: png(1200, 1200) });
+    await alta(2, { nombre: 'Vela Threshold Vainilla', precio: 15000, stock: 5, portada_estado: 'lista', extra: png(1200, 1200) }); // duplicado en lote
+    await alta(3, { nombre: 'Lámpara Mainstays', precio: 20000, stock: 2, portada_estado: 'lista' }); // stock < 3 sin confirmar (#724)
+    await alta(4, { nombre: 'Lámpara Confirmada', precio: 20000, stock: 1, portada_estado: 'oficial', confirmada: '2026-12-08T10:00:00Z' }); // confirmada en piso!
+    await alta(5, { nombre: 'Playera algodón', categoria: 'ropa', precio: 25000, stock: 5, portada_estado: 'lista' }); // ropa excluida
+    await alta(6, { nombre: 'Tenis Air Max', marca: 'Nike', precio: 50000, stock: 5, portada_estado: 'lista' }); // marca restringida
+    await alta(7, { nombre: 'Insecticida Arber 8 oz', marca: 'Arber', precio: 15000, stock: 9, portada_estado: 'lista' }); // prohibido
+    await alta(8, { nombre: 'Taza barata', precio: 6000, stock: 5, portada_estado: 'lista' }); // < $100
+    await alta(9, { nombre: 'Set vasos sin portada', precio: 12000, stock: 4, portada_estado: null }); // sin portada ni UPC
+
+    // Publicación pausada con stock >= 3: NUNCA aparece en lote (no se despausa).
+    const pausadaId = await alta(10, { nombre: 'Pelotas Srixon Pausadas', precio: 79900, stock: 4, portada_estado: 'lista' });
+    t.db.prepare("insert into ml_publicaciones (producto_id, ml_item_id, estado, precio_ml, categoria_id, permalink, ultimo_error, publicado_en, actualizado_en) values (?, 'MLM555', 'pausada', 89900, 'MLM1', '', '', '', '')").run(pausadaId);
+
+    const r = await pedir('/api/ml/lote/vista', { precio_minimo: 10000, limite: 10, solo_con_portada: true });
+    assert.equal(r.status, 200);
+    const d = await r.json() as any;
+    assert.equal(sim.llamadas.length, 0, 'vista previa no llama a Mercado Libre');
+    assert.deepEqual(d.piezas.map((x: any) => x.nombre), ['Lámpara Confirmada', 'Vela Threshold Vainilla']);
+    assert.equal(d.resumen.elegibles_total, 2);
+    assert.equal(d.resumen.sin_portada, 1);
+    assert.equal(d.resumen.excluidas_politica, 2);
+    assert.equal(d.resumen.excluidas_duplicado, 1);
+
+    // Permiso: un capturista no puede acceder al publicador en lote (solo gerencia).
+    t.db.prepare("insert into usuarios (correo, nombre, roles, activo, editar_inventario, creado_en, actualizado_en) values (?, 'Cap', 'capturista', 1, 1, '', '')").run(CAPTURISTA);
+    const denegado = await pedir('/api/ml/lote/vista', {}, CAPTURISTA);
+    assert.equal(denegado.status, 403);
+  } finally { t.db.close(); }
+});
+
+test('lote publicar: publica catálogo por UPC (buy_box - 20 %) y tradicional con portada lista, valida con /items/validate y nunca despausa', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const { t, sim, pedir, alta } = await prepararTienda({
+    catalogoPorUpc: {
+      '093539020564': { id: 'MLM777111', name: 'Muñeco Stitch Burbujas', domain_id: 'MLM-TOYS', gtin: '093539020564', buy_box: 500 },
+    },
+  });
+  try {
+    // Pieza 1: con UPC que coincide en catálogo ML (sin portada propia -> ML pone sus fotos oficiales; precio = 500 - 20% = 400).
+    const idCat = await alta(1, { nombre: 'Muñeco Stitch burbujas', marca: 'Disney', precio: 27900, stock: 5, upc: '093539020564', portada_estado: null });
+    // Pieza 2: tradicional con portada aprobada en extras/ (se sube extras/01.jpg + foto original).
+    const idTrad = await alta(2, { nombre: 'Vela Threshold Canela', marca: 'Threshold', precio: 15000, stock: 4, portada_estado: 'lista', extra: png(1200, 1200) });
+    // Pieza 3: pausada con stock 5 -> debe quedar pausada sin tocarse.
+    const idPausada = await alta(3, { nombre: 'Pelotas Srixon', marca: 'Srixon', precio: 79900, stock: 5, portada_estado: 'lista' });
+    t.db.prepare("insert into ml_publicaciones (producto_id, ml_item_id, estado, precio_ml, categoria_id, permalink, ultimo_error, publicado_en, actualizado_en) values (?, 'MLM555', 'pausada', 89900, 'MLM1', '', '', '', '')").run(idPausada);
+
+    const r = await pedir('/api/ml/lote/publicar', { precio_minimo: 10000, limite: 10, solo_con_portada: true });
+    assert.equal(r.status, 200);
+    const d = await r.json() as any;
+    assert.equal(d.publicadas.length, 2);
+    assert.equal(d.errores.length, 0);
+
+    const pubCat = d.publicadas.find((x: any) => x.id === idCat);
+    const pubTrad = d.publicadas.find((x: any) => x.id === idTrad);
+    assert.equal(pubCat.via, 'catalogo');
+    assert.equal(pubCat.precio_ml, 40000, '500 MXN buy_box - 20% = $400');
+    assert.equal(pubTrad.via, 'tradicional');
+    assert.equal(pubTrad.precio_ml, 18000, '150 MXN + 20% = $180');
+
+    // Verificar que se llamó a POST /items/validate antes de cada POST /items (#557).
+    const validaciones = sim.llamadas.filter((l) => l.metodo === 'POST' && l.ruta === '/items/validate');
+    const altas = sim.llamadas.filter((l) => l.metodo === 'POST' && l.ruta === '/items');
+    assert.equal(validaciones.length, 2);
+    assert.equal(altas.length, 2);
+    assert.equal(altas.find((a) => a.cuerpo.catalog_listing)?.cuerpo.catalog_product_id, 'MLM777111');
+    assert.equal(altas.find((a) => a.cuerpo.catalog_listing)?.cuerpo.pictures.length, 0);
+    assert.equal(altas.find((a) => !a.cuerpo.catalog_listing)?.cuerpo.pictures.length, 2);
+
+    // La pausada sigue pausada.
+    const filaPausada = t.db.prepare('select estado from ml_publicaciones where producto_id=?').get(idPausada) as any;
+    assert.equal(filaPausada.estado, 'pausada');
+  } finally { t.db.close(); }
+});
+
+test('lote publicar: no inventa atributos obligatorios faltantes, rechaza fotos < 500 px y no crea ítem si /items/validate falla', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const { t, sim, pedir, alta } = await prepararTienda({
+    atributosPorCat: {
+      MLM3000: [
+        { id: 'BRAND', name: 'Marca', value_type: 'string', tags: { required: true } },
+        { id: 'GTIN', name: 'Código universal de producto', value_type: 'string', tags: { required: true } }, // obligatorio sin EMPTY_GTIN_REASON
+      ],
+    },
+  });
+  try {
+    // 1) Sin UPC en categoría que exige GTIN -> se salta sin inventar ni marcar error.
+    const idSinGtin = await alta(1, { nombre: 'Foco LED sin código', marca: 'GE', precio: 18000, stock: 5, portada_estado: 'lista', extra: png(1200, 1200) });
+    // 2) Foto oficial 400×400 -> se salta y se reencola para portada IA.
+    const idChica = await alta(2, { nombre: 'Marco chico', marca: 'Threshold', precio: 18000, stock: 5, portada_estado: 'oficial', foto: png(400, 400) });
+
+    const r = await pedir('/api/ml/lote/publicar', { precio_minimo: 10000, limite: 10, solo_con_portada: true });
+    const d = await r.json() as any;
+    assert.equal(d.publicadas.length, 0);
+    assert.equal(d.saltadas.length, 2);
+    assert.match(d.saltadas.find((x: any) => x.id === idSinGtin).motivo, /Faltan atributos obligatorios.*Código universal/);
+    assert.match(d.saltadas.find((x: any) => x.id === idChica).motivo, /400×400 px.*reencolada/);
+    assert.equal((t.db.prepare('select portada_estado from productos where id=?').get(idChica) as any).portada_estado, null);
+    assert.equal(sim.llamadas.filter((l) => l.metodo === 'POST' && l.ruta === '/items').length, 0);
+  } finally { t.db.close(); }
+
+  // 3) Si /items/validate rechaza (400), guarda el error y NO llama a POST /items.
+  const casoVal = await prepararTienda({
+    validarRechazo: { status: 400, cuerpo: { error: 'validation_error', cause: [{ type: 'error', code: 'item.title.invalid', message: 'title invalid' }] } },
+  });
+  try {
+    const id = await casoVal.alta(3, { nombre: 'Vela rechazada', marca: 'Threshold', precio: 15000, stock: 4, portada_estado: 'lista', extra: png(1200, 1200) });
+    const r = await casoVal.pedir('/api/ml/lote/publicar', { precio_minimo: 10000, limite: 5, solo_con_portada: true });
+    const d = await r.json() as any;
+    assert.equal(d.publicadas.length, 0);
+    assert.equal(d.errores.length, 1);
+    assert.match(d.errores[0].error, /título no es válido/i);
+    assert.equal(casoVal.sim.llamadas.filter((l) => l.metodo === 'POST' && l.ruta === '/items').length, 0);
+    const fila = casoVal.t.db.prepare('select estado, ml_item_id from ml_publicaciones where producto_id=?').get(id) as any;
+    assert.deepEqual([fila.estado, fila.ml_item_id], ['error', null]);
+  } finally { casoVal.t.db.close(); }
+});
+
+test('lote publicar: se detiene limpiamente si Mercado Libre responde 429', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const { t, pedir, alta } = await prepararTienda({ limitar429En: 1 });
+  try {
+    await alta(1, { nombre: 'Vela Uno', marca: 'Threshold', precio: 20000, stock: 4, portada_estado: 'lista', extra: png(1200, 1200) });
+    await alta(2, { nombre: 'Vela Dos', marca: 'Threshold', precio: 18000, stock: 4, portada_estado: 'lista', extra: png(1200, 1200) });
+    await alta(3, { nombre: 'Vela Tres', marca: 'Threshold', precio: 16000, stock: 4, portada_estado: 'lista', extra: png(1200, 1200) });
+    const r = await pedir('/api/ml/lote/publicar', { precio_minimo: 10000, limite: 5, solo_con_portada: true });
+    const d = await r.json() as any;
+    assert.equal(d.publicadas.length, 1);
+    assert.equal(d.errores.length, 1);
+    assert.equal(d.detenido_por, 'rate_limit');
+  } finally { t.db.close(); }
+});
