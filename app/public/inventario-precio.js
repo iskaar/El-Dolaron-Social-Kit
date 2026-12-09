@@ -94,6 +94,7 @@ export function pedirCambio(ctx, pieza) {
     cabeza.append(nodo('b', pieza.nombre || 'Sin nombre'), nodo('code', pieza.codigo || ''),
       nodo('small', 'Precio actual'), nodo('strong', pesos(pieza.precio), 'precio'));
 
+    const aviso = nodo('p', 'Solo gerencia cambia el precio. Esto es una sugerencia: gerencia la aprueba o deja el precio igual.', 'ayuda');   // #1061
     const opciones = nodo('fieldset', undefined, 'sp-opciones');
     opciones.append(nodo('legend', 'Elige una opción'));
     let primera;
@@ -151,7 +152,7 @@ export function pedirCambio(ctx, pieza) {
     sugerido.addEventListener('input', () => { error.hidden = true; });
     form.onsubmit = (e) => { e.preventDefault(); void enviar.click(); };
 
-    form.append(cabeza, opciones, lSugerido, pista, lNota, error, enviar, motivo);
+    form.append(cabeza, aviso, opciones, lSugerido, pista, lNota, error, enviar, motivo);
     actualizar();
     hoja('¿El precio está bien?', form);
     $('hoja').addEventListener('close', () => { avisoViejo(); resolve(resultado); }, { once:true });

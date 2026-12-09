@@ -518,10 +518,10 @@ async function corregirBorrador(id: string, cambios: Record<string, unknown>, en
     return json({ error: 'Identificador invalido.' }, 400);
   }
   const fila = await env.DB.prepare(
-    "select nombre, categoria, marca, talla, precio_lista, precio, estado_fisico, destino, stock, codigo, upc, propietario, estado_analisis from productos where id = ? and estado_analisis <> 'descartado'",
+    "select nombre, categoria, marca, talla, precio_lista, precio, estado_fisico, destino, stock, codigo, upc, propietario, estado_analisis, por_revisar from productos where id = ? and estado_analisis <> 'descartado'",
   )
     .bind(id)
-    .first<FilaBorrador & { codigo: string | null; estado_analisis: string }>();
+    .first<FilaBorrador & { codigo: string | null; estado_analisis: string; por_revisar: number }>();
   if (!fila) {
     return json({ error: 'La pieza no existe.' }, 404);
   }
@@ -579,22 +579,37 @@ async function corregirBorrador(id: string, cambios: Record<string, unknown>, en
   const porGrado = cambios.precio === undefined && estadoFisico !== fila.estado_fisico;
   // #733: grado D = merma sin precio. Pasar a D no pide precio al dueño; la pieza queda en $0 y nunca se vende.
   const esCaducado = estadoFisico === 'caducado';
-  let precioPedido: number | null = null;
+  let precioPedido = null as number | null, notaPedido = 'Por cambio de grado';
+  // #1061: quien no autoriza el precio de una pieza ya preciada guarda lo demás (grado, nombre…) y pide el precio nuevo a gerencia;
+  // el destino también se queda como estaba (la banda llevaría su precio). Una pieza de banda no admite solicitud: solo gerencia la mueve.
+  const pedirPrecio = (nuevo: number, nota: string): Response | null => {
+    if (fila.destino !== 'etiqueta') return json({ error: 'Solo gerencia cambia el precio de una pieza de banda. Avisa a gerencia.' }, 403);
+    precioPedido = nuevo; notaPedido = nota; precio = fila.precio; destino = fila.destino;
+    return null;
+  };
   if (cambios.precio === undefined) {
     const calculado = calcularPrecio({ precioLista, categoria, estadoFisico, config });
     destino = cambios.destino === undefined ? calculado.destino : String(cambios.destino);
     precio = porGrado && (precioLista <= 0 || esDestinoBanda(destino, extrasBanda)) ? fila.precio : calculado.precio;
-    // #479: quien no autoriza el precio de una pieza con etiqueta guarda el grado y pide el precio nuevo al dueño.
-    if (porGrado && !esCaducado && precio !== fila.precio && !autorizarPrecio(usuario, fila)) { precioPedido = precio; precio = fila.precio; }
+    // #479/#1061: grado, «Recalcular» o cambio de banda sin precio escrito: el precio nuevo se pide.
+    if (!esCaducado && precio !== fila.precio && !autorizarPrecio(usuario, fila)) {
+      const error = pedirPrecio(precio, porGrado ? 'Por cambio de grado' : 'Por recálculo');
+      if (error) return error;
+    }
   } else {
     precio = Math.round(Number(cambios.precio));
     destino = cambios.destino === undefined ? fila.destino : String(cambios.destino);
     if (!Number.isSafeInteger(precio) || precio < 0) {
       return json({ error: 'Precio invalido.' }, 400);
     }
-    // #969: un precio escrito solo lo acepta gerencia. Los escalones de ropa sin código siguen para todos; repetir el actual no cuenta.
+    // #969: un precio escrito solo lo acepta gerencia; repetir el actual no cuenta. El escalón de ropa sin código se elige al capturar
+    // (pieza sin precio); cambiarlo después (#1061) es una solicitud.
     const escalonRopa = categoria === 'ropa' && !normalizarUpc(upc) && PRECIOS_ROPA.includes(precio);
     if (!esCaducado && precio !== fila.precio && !escalonRopa && !esGerencia(usuario)) return json({ error: SOLO_GERENCIA_PRECIO }, 403);
+    if (!esCaducado && precio !== fila.precio && escalonRopa && !autorizarPrecio(usuario, fila)) {
+      const error = pedirPrecio(precio, 'Escalón de ropa distinto');
+      if (error) return error;
+    }
     if (esDestinoBanda(destino, extrasBanda)) {
       // Banda: manda el precio de la banda. Etiqueta: el precio tecleado por el dueno se respeta tal cual.
       precio = ajustarManual({ precio, destino: destino as Destino, config });
@@ -615,8 +630,10 @@ async function corregirBorrador(id: string, cambios: Record<string, unknown>, en
   if (destino === 'etiqueta' && (!nombre.trim() || (precio <= 0 && !esCaducado))) {
     return json({ error: 'Una pieza con etiqueta necesita nombre y un precio mayor a cero para quedar lista.' }, 400);
   }
+  // Mismo precio y otro destino: la banda pone el suyo (ajustarManual). Quien no autoriza el precio lo pide en vez de aplicarlo.
   if (precio !== fila.precio && !esCaducado && !autorizarPrecio(usuario, fila)) {
-    return json({ error: 'Esta pieza ya tiene etiqueta: solo gerencia cambia su precio.' }, 403);
+    const error = pedirPrecio(precio, `Pasar a ${esDestinoBanda(destino, extrasBanda) ? 'banda' : 'etiqueta'} $${precio / 100}`);
+    if (error) return error;
   }
 
   const ahora = new Date().toISOString();
@@ -681,10 +698,10 @@ async function corregirBorrador(id: string, cambios: Record<string, unknown>, en
   }
   const salida = { id, nombre, categoria, marca, talla, upc, precio_lista: precioLista, precio, estado_fisico: estadoFisico, destino, stock: guardada.stock };
   if (precioPedido === null) return json(salida);
-  const pedida = await crearSolicitud(env, id, fila.propietario, por, { id: crypto.randomUUID(), sentido: precioPedido > fila.precio ? 'subir' : 'bajar', sugerido: precioPedido, nota: 'Por cambio de grado' });
-  // 409 = ya había una pendiente de esta pieza: el dueño ya la tiene. Otro error: el grado quedó guardado, el precio no.
+  const pedida = await crearSolicitud(env, id, fila.propietario, por, { id: crypto.randomUUID(), sentido: precioPedido > fila.precio ? 'subir' : 'bajar', sugerido: precioPedido, nota: notaPedido });
+  // 409 = ya había una pendiente de esta pieza: el dueño ya la tiene. Otro error: lo demás quedó guardado, el precio no.
   const error = pedida.status === 409 || pedida.ok ? '' : (await pedida.json().catch(() => ({})) as { error?: string }).error ?? 'No se pudo pedir el cambio de precio.';
-  return json({ ...salida, solicitud_precio: !error, aviso: error || 'Grado guardado. El precio nuevo se pidió a gerencia' });
+  return json({ ...salida, solicitud_precio: !error, aviso: error || `${notaPedido === 'Por cambio de grado' ? 'Grado guardado' : 'Cambios guardados'}. El precio nuevo se pidió a gerencia` });
 }
 
 /**

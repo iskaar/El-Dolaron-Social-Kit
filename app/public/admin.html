@@ -48,6 +48,7 @@
   .etiqueta { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #eef1f6; }
   /* Issue #189: lo del dueno se oculta a capturistas (/admin tambien es suyo). */
   body:not(.dueno) .solo-dueno { display: none; }
+  body.dueno .sin-dueno { display: none; }
   .etiqueta.error { background: #fdecec; color: var(--rojo); }
   .etiqueta.pendiente { background: #fff6d9; color: #8a6d00; }
   .aviso { font-size: 13px; color: var(--rojo); min-height: 18px; }
@@ -262,19 +263,22 @@ function ficha(p) {
         <div><label>Estado</label><select data-campo="estado_fisico">
           ${opcionesEstado(p.estado_fisico)}
         </select></div>
-        <div><label>Precio de lista ($)</label>
+        <div class="solo-dueno"><label>Precio de lista ($)</label>
           <input data-campo="precio_lista" type="number" min="0" value="${pesos(p.precio_lista)}"></div>
-        <div><label>Precio de venta ($)</label>
+        <div class="solo-dueno"><label>Precio de venta ($)</label>
           <input data-campo="precio" type="number" min="0" value="${pesos(p.precio)}"></div>
         <div><label>Existencia</label>
           <input data-campo="stock" type="number" min="0" max="999" value="${p.stock ?? 1}"></div>
-        <div><label>Destino</label><select data-campo="destino">
+        <div${p.estado_analisis === 'listo' && p.precio > 0 ? ' class="solo-dueno"' : ''}><label>Destino</label><select data-campo="destino">
           ${(DESTINOS.some(([v]) => v === p.destino) ? DESTINOS : [...DESTINOS, [p.destino, p.destino]]).map(([v, t]) => `<option value="${v}" ${v === p.destino ? 'selected' : ''}>${t}</option>`).join('')}
         </select></div>
       </div>
+      <p class="aviso sin-dueno" data-nota-precio>${p.estado_analisis === 'listo' && p.precio > 0
+        ? `Solo gerencia cambia el precio. Si crees que está mal, sugiérelo con <a href="/inventario?pieza=${encodeURIComponent(p.codigo || p.nombre || p.id)}">Pedir cambio de precio</a>: gerencia lo aprueba o lo deja igual.`
+        : 'Solo gerencia escribe el precio de una pieza que aún no lo tiene: apártala y avisa a gerencia.'}</p>
       <div class="acciones">
         <button type="button" data-accion="guardar">Guardar</button>
-        <button type="button" class="claro" data-accion="recalcular">Recalcular precio</button>
+        <button type="button" class="claro solo-dueno" data-accion="recalcular">Recalcular precio</button>
         <button type="button" class="claro solo-dueno" data-accion="precios-ml">Ver precios en ML</button>
         <button type="button" class="claro" data-accion="reanalizar">Reintentar análisis</button>
         <button type="button" class="claro" data-accion="compartir"
