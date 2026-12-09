@@ -4,9 +4,11 @@ import { SUCURSALES, tiendasAbiertas } from './sucursales.mjs';
 import { enRafaga, MAX_TARJETAS, recortar, reservarModelo, SIN_CUOTA } from './limites.mjs';
 import { atenderAlta } from './alta.mjs';
 import { herramientaUsada, registrarResumen } from './resumen.mjs';
-import { destino, esFinDeConversacion, estaPausado, generarRespuesta, guardarTurno, interpretar, leerHistorial, leerTienda, PAUSA_SEGUNDOS, pausar, recordarTienda, resolverRemitente, RETENCION_SEGUNDOS } from './asistente.mjs';
+import { destino, esFinDeConversacion, estaPausado, generarRespuesta, guardarTurno, interpretar, juntarRafaga, leerHistorial, leerTienda, PAUSA_SEGUNDOS, pausar, recordarTienda, resolverRemitente, RETENCION_SEGUNDOS } from './asistente.mjs';
 
 const encoder = new TextEncoder();
+// #1063: espera antes de contestar con el modelo para juntar una ráfaga de mensajes (las pruebas la ponen en 0 con ESPERA_RAFAGA_MS).
+const ESPERA_RAFAGA_MS = 3500;
 // Issue #673: si el texto ya trae el enlace ?pieza=<codigo> de una pieza, no se repite su tarjeta.
 const enlaceDePieza = (texto, codigo) => new RegExp(`\\?pieza=${codigo}(?![\\w-])`).test(texto);
 const maxBytes = 1024 * 1024;
@@ -88,14 +90,19 @@ export default {
     if (event?.object !== 'whatsapp_business_account' || !Array.isArray(event.entry)) {
       return reply('Invalid WhatsApp event', 400);
     }
-    try {
-      // shortcut: seven-day private inbox only; add processing before automated replies.
-      await env.EVENTS.put(`event:${crypto.randomUUID()}`, body, { expirationTtl: 7 * 86400 });
-    } catch {
-      console.error(JSON.stringify({ event: 'whatsapp_storage_failed' }));
-      return reply('Storage unavailable', 503);
+    // #1063: solo se guarda lo que /mensajes muestra (mensajes de clientes y ecos del equipo). Los avisos de estado (enviado,
+    // entregado, leído) eran la mayoría de los eventos: llenaban el tope de /mensajes y gastaban escrituras de KV sin mostrarse nunca.
+    const conMensajes = event.entry.some((e) => (e?.changes ?? []).some((c) => c?.value?.messages?.length || c?.value?.message_echoes?.length));
+    if (conMensajes) {
+      try {
+        // shortcut: seven-day private inbox only; add processing before automated replies.
+        await env.EVENTS.put(`event:${crypto.randomUUID()}`, body, { expirationTtl: 7 * 86400 });
+      } catch {
+        console.error(JSON.stringify({ event: 'whatsapp_storage_failed' }));
+        return reply('Storage unavailable', 503);
+      }
+      console.log(JSON.stringify({ event: 'whatsapp_event_saved' }));
     }
-    console.log(JSON.stringify({ event: 'whatsapp_event_saved' }));
     // Issue #285: la respuesta va despues de guardar; un fallo de envio no cambia el acuse a Meta.
     const respuestas = responderMensajes(event, env, ctx).catch(() => console.error(JSON.stringify({ event: 'whatsapp_reply_error' })));
     if (ctx) ctx.waitUntil(respuestas);
@@ -148,7 +155,7 @@ async function responderMensajes(event, env, ctx) {
         if (await enRafaga(env.EVENTS, de)) { console.log(JSON.stringify({ event: 'whatsapp_limite', motivo: 'rafaga' })); continue; }
 
         // Issue #1030: resumen anónimo (solo categorías; nunca teléfono, texto ni ids). No retrasa ni rompe la respuesta.
-        const historial = await leerHistorial(env.EVENTS, de);
+        let historial = await leerHistorial(env.EVENTS, de);
         const resumir = (resolucion, extra = {}) => registrarResumen(env, ctx, { tipo: mensaje.type, resolucion, primero: historial.length === 0,
           anuncio: Boolean(mensaje.referral), escalo: false, herramienta: '', ...extra });
 
@@ -166,7 +173,7 @@ async function responderMensajes(event, env, ctx) {
           await resumir('solo_texto');
           continue;
         }
-        const texto = toque ?? String(mensaje.text?.body ?? '');
+        let texto = toque ?? String(mensaje.text?.body ?? '');
         if (esFinDeConversacion(texto, historial.length > 0)) { await resumir('fin_conversacion'); continue; }
         // Issue #1025: Meta manda `referral` en el primer mensaje de quien llega de un anuncio de Clic a WhatsApp.
         // Solo se cuenta (sin datos del anuncio en el log); la respuesta no cambia por eso.
@@ -184,6 +191,11 @@ async function responderMensajes(event, env, ctx) {
           respuesta = { mensajes: fija.mensajes, texto: fija.texto, puntaje: 0, escalar: false };
           resolucion = `fija:${fija.clave}`;
         } else {
+          // #1063: en una ráfaga solo contesta el último mensaje, con todos los textos; los anteriores no gastan cuota ni modelo.
+          const junto = await juntarRafaga(env.EVENTS, de, mensaje.id, texto, Number(env.ESPERA_RAFAGA_MS ?? ESPERA_RAFAGA_MS));
+          if (junto === null) continue;
+          texto = junto;
+          historial = await leerHistorial(env.EVENTS, de);
           // Issue #503: cuota del modelo por número y por día para toda la tienda; el FAQ fijo no la gasta.
           const limite = env.ANTHROPIC_API_KEY ? await reservarModelo(env.EVENTS, de) : null;
           if (limite) console.log(JSON.stringify({ event: 'whatsapp_limite', motivo: limite }));
@@ -192,10 +204,10 @@ async function responderMensajes(event, env, ctx) {
             if (limite === 'global') throw new Error('cuota global');
             if (limite === 'numero') { respuesta = { mensajes: [SIN_CUOTA], texto: SIN_CUOTA, puntaje: 0, escalar: false }; resolucion = 'sin_cuota'; }
             else {
-              // Issue #499 (B.4): las piezas con foto pública de la última búsqueda van como tarjetas.
+              // Issue #499 (B.4): piezas con foto pública de las búsquedas; #1063: solo salen las que el modelo pide con FOTOS.
               const consultar = env.TIENDA && env.ASISTENTE_TOKEN ? async (nombre, entrada) => {
                 const resultado = await consultarTienda(env, nombre, entrada);
-                if (nombre === 'buscar_productos') tarjetas = (resultado.productos ?? []).filter((p) => p.foto && p.codigo);
+                if (nombre === 'buscar_productos') tarjetas.push(...(resultado.productos ?? []).filter((p) => p.foto && p.codigo));
                 return resultado;
               } : null;
               const pedir = () => generarRespuesta(historial, recortar(texto), env.ANTHROPIC_API_KEY, consultar, herramientas);
@@ -219,9 +231,14 @@ async function responderMensajes(event, env, ctx) {
         if (!respuesta.texto) { await resumir(resolucion, { herramienta }); continue; }
         const [primero, ...siguientes] = respuesta.mensajes;
         if (!await enviarYGuardar(env, desde, de, primero)) { await resumir(resolucion, { herramienta }); continue; }
-        await guardarTurno(env.EVENTS, de, texto, respuesta.texto);
+        // #1063: fotos solo de las piezas que el modelo eligió (FOTOS:), sin repetir las que ya salieron en esta conversación;
+        // el historial las anota como [Fotos: …] para que el modelo sepa que ya le llegaron.
+        const yaVistas = new Set(respuesta.fotos?.length ? JSON.stringify(historial).match(/ED-\d+/g) : []);
+        const fotos = (respuesta.fotos ?? []).map((c) => tarjetas.find((t) => t.codigo === c)).filter((p) => p && !yaVistas.has(p.codigo)
+          && !enlaceDePieza(respuesta.texto, p.codigo)).slice(0, MAX_TARJETAS);
+        await guardarTurno(env.EVENTS, de, texto, fotos.length ? `${respuesta.texto}\n[Fotos: ${fotos.map((p) => p.codigo).join(', ')}]` : respuesta.texto);
         for (const m of siguientes) await enviarYGuardar(env, desde, de, m);
-        for (const p of tarjetas.filter((t) => !enlaceDePieza(respuesta.texto, t.codigo)).slice(0, MAX_TARJETAS)) await enviarYGuardar(env, desde, de, `${p.nombre} · ${p.precio} · ${p.codigo}\n${p.url}`, p.foto);
+        for (const p of fotos) await enviarYGuardar(env, desde, de, `${p.nombre} · ${p.precio} · ${p.codigo}\n${p.url}`, p.foto);
         if (respuesta.escalar) {
           await pausar(env.EVENTS, de);
           await avisarSinEsperar(env, ctx, de, 'escalada');

@@ -4,7 +4,9 @@
 // Meta solo deja escribir libremente dentro de 24 h del último mensaje del cliente.
 const VENTANA_MS = 24 * 60 * 60 * 1000;
 const RETENCION = 7 * 86400;
-const MAXIMO = 200;
+// #1063: por clase de clave (entrantes y salientes), las más recientes. Con el doble de lecturas cabe en las 1,000 operaciones de KV por petición.
+const MAXIMO = 350;
+const PAGINAS = 20;   // ponytail: hasta 20 mil claves por prefijo; con 7 días de retención y sin avisos de estado sobra
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'content-type':'application/json; charset=utf-8', 'cache-control':'no-store' },
 });
@@ -21,16 +23,27 @@ export interface Conversacion {
 // conversación es el teléfono si algún mensaje lo trae y, si no, el BSUID (misma regla que whatsapp/asistente.mjs). Se le responde con `recipient`.
 const esBsuid = (clave: string) => /^[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128}$/.test(clave);
 
+/**
+ * Las MAXIMO claves más recientes del prefijo (#1063). Las claves son UUID o wamid al azar: antes se tomaban las 200 primeras en
+ * orden alfabético, una muestra al azar de los 7 días. Todas se guardan con 7 días de vida, así que su vencimiento ordena por fecha.
+ * `desde` es el vencimiento de la más vieja que quedó si hubo que recortar (0 si cupieron todas).
+ */
 const claves = async (kv: KVNamespace, prefijo: string) => {
   const lista: { name: string; expiration?: number }[] = [];
   let cursor: string | undefined;
-  do {
-    const pagina = await kv.list({ prefix: prefijo, limit: 1000, cursor });
-    lista.push(...pagina.keys);
-    cursor = pagina.list_complete ? undefined : pagina.cursor;
-  } while (cursor && lista.length < MAXIMO);
-  return lista.slice(0, MAXIMO);
+  for (let pagina = 0; pagina < PAGINAS; pagina++) {
+    const r = await kv.list({ prefix: prefijo, limit: 1000, cursor });
+    lista.push(...r.keys);
+    if (r.list_complete) break;
+    cursor = r.cursor;
+  }
+  lista.sort((a, b) => (b.expiration ?? 0) - (a.expiration ?? 0));
+  const recientes = lista.slice(0, MAXIMO);
+  return { recientes, desde: lista.length > MAXIMO ? recientes.at(-1)?.expiration ?? 0 : 0 };
 };
+
+// Un evento sin hora válida no tumba toda la lista (toISOString lanza con una fecha inválida).
+const horaDe = (t: unknown) => { const d = new Date(Number(t) * 1000); return Number.isNaN(d.getTime()) ? new Date(0).toISOString() : d.toISOString(); };
 
 const leer = async (kv: KVNamespace, clave: string): Promise<any> => {
   try { const crudo = await kv.get(clave); return crudo ? JSON.parse(crudo) : null; } catch { return null; }
@@ -42,9 +55,26 @@ export async function conversaciones(env: Env, ahora = Date.now()): Promise<Conv
   if (!kv) return null;
   const mensajes: Mensaje[] = [];
   const telefonos = new Map<string, string>();   // BSUID → teléfono, de los mensajes que traen ambos
-  for (const clave of await claves(kv, 'event:')) {
-    const evento = await leer(kv, clave.name);
+  // Entrantes y salientes cubren el mismo periodo: si alguno se recortó, lo anterior a su mensaje más viejo no se muestra
+  // (si no, las conversaciones de la orilla salen solo con un lado).
+  const [entrantes, salientes] = await Promise.all([claves(kv, 'event:'), claves(kv, 'saliente:')]);
+  const desde = Math.max(entrantes.desde, salientes.desde);
+  const vigentes = (lista: { name: string; expiration?: number }[]) => lista.filter((c) => (c.expiration ?? Infinity) >= desde);
+  const [eventos, registros] = await Promise.all([vigentes(entrantes.recientes), vigentes(salientes.recientes)]
+    .map((lista) => Promise.all(lista.map((c) => leer(kv, c.name)))));
+  for (const evento of eventos) {
     for (const entrada of evento?.entry ?? []) for (const cambio of entrada?.changes ?? []) {
+      // #1063: lo que el equipo contesta desde WhatsApp Business (eco de coexistencia, #507) también se ve aquí.
+      if (cambio?.field === 'smb_message_echoes') {
+        for (const e of cambio.value?.message_echoes ?? []) {
+          const para = String(e?.to ?? '') || String(e?.to_user_id ?? '');
+          if (!para || e?.type === 'reaction') continue;
+          mensajes.push({ id: String(e.id ?? ''), sentido: 'saliente', de: para, tipo: String(e.type ?? ''),
+            texto: e.type === 'text' ? String(e.text?.body ?? '').slice(0, 1000) : `[${e.type}]`,
+            hora: horaDe(e.timestamp), nombre: '', enviado_por: 'equipo (WhatsApp Business)' });
+        }
+        continue;
+      }
       if (cambio?.field !== 'messages') continue;
       const nombres = new Map<string, string>((cambio.value?.contacts ?? []).flatMap((c: any) => [c.wa_id, c.user_id]
         .filter(Boolean).map((id: string) => [id, c.profile?.name ?? ''] as [string, string])));
@@ -52,15 +82,15 @@ export async function conversaciones(env: Env, ahora = Date.now()): Promise<Conv
         const telefono = String(m.from ?? ''), bsuid = String(m.from_user_id ?? '');
         if (telefono && esBsuid(bsuid)) telefonos.set(bsuid, telefono);
         if (!telefono && !esBsuid(bsuid)) continue;
+        if (m.type === 'reaction') continue;   // #1063: un 👍 a un mensaje no es un mensaje
         mensajes.push({ id: String(m.id ?? ''), sentido: 'entrante', de: telefono || bsuid, tipo: String(m.type ?? ''),
           texto: m.type === 'text' ? String(m.text?.body ?? '').slice(0, 1000)
             : m.type === 'interactive' ? String(m.interactive?.button_reply?.title ?? '').slice(0, 1000) || '[interactive]' : `[${m.type}]`,
-          hora: new Date(Number(m.timestamp) * 1000).toISOString(), nombre: nombres.get(telefono) ?? nombres.get(bsuid) ?? '', enviado_por: '' });
+          hora: horaDe(m.timestamp), nombre: nombres.get(telefono) ?? nombres.get(bsuid) ?? '', enviado_por: '' });
       }
     }
   }
-  for (const clave of await claves(kv, 'saliente:')) {
-    const r = await leer(kv, clave.name);
+  for (const r of registros) {
     if (r?.id && r?.para) mensajes.push({ id: String(r.id), sentido: 'saliente', de: String(r.para), tipo: 'text',
       texto: String(r.texto ?? ''), hora: String(r.creado ?? ''), nombre: '', enviado_por: String(r.enviado_por ?? '') });
   }

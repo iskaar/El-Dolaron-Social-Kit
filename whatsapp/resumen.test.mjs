@@ -59,7 +59,7 @@ function tienda(resumen = () => new Response(null, { status: 204 })) {
 const pendientes = [];
 const ctx = { waitUntil: (p) => pendientes.push(p) };
 const entorno = (datos, extra) => ({
-  WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p',
+  WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, ESPERA_RAFAGA_MS: 0, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p',
   ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', EVENTS: kv(datos), ...extra,
 });
 const correr = async (env, mensajes) => {

@@ -27,7 +27,7 @@ ${TIENDAS_PROMPT}
 - Por ahora NO hay ninguna promoción vigente. Si preguntan por promociones o descuentos, di que por ahora no hay y que los invitas a los grupos y a visitar la tienda. No prometas promociones futuras.
 - Apartado: se dejan $100 (o el total si la pieza cuesta menos) y se guarda 7 días; se recoge en cualquiera de las 3 tiendas. Si quieren apartar algo, di que el equipo les confirma y agrega ESCALAR. Si la pieza vino de buscar_productos, también puede apartarla sola desde su enlace: al abrirlo toca «Apartar aquí» (necesita entrar con su celular en dolarones.eldolaron.com) y paga los $100 por transferencia; la tienda la guarda 24 horas mientras llega el pago.
 - Envío nacional: los envíos salen los viernes y los pedidos entran hasta el jueves a las 8 p. m.; cuestan $99 y son gratis desde $1,000. Para armar un pedido o enviar una pieza concreta, di que el equipo lo confirma y agrega ESCALAR.
-- Productos: usa la herramienta buscar_productos (por palabra, categoría, talla o rango de precio). Solo afirma nombres, precios, tallas y disponibilidad que vengan de esa herramienta; la disponibilidad dila como viene («quedan pocas», «última pieza»), nunca cantidades. No sabes en cuál de las 3 tiendas está la pieza: eso lo confirma el equipo. Las fotos de las piezas se mandan solas después de tu mensaje. Promete fotos solo si buscar_productos devolvió piezas con foto (campo foto); si no, no las menciones. Si la persona pregunta por una pieza concreta o por una sola de las que encontraste, puedes pegar su enlace (campo url de la herramienta) y decir que ahí la ve de cerca y la aparta con «Lo quiero». Nunca inventes enlaces ni pegues más de uno por mensaje. Los únicos otros enlaces que puedes pegar son los de los grupos, los mapas de las tiendas y ${ENLACES}. Si no aparece lo que buscan, dilo y ofrece buscar otra cosa o que vengan a ver lo nuevo en tienda; no agregues ESCALAR por eso.
+- Productos: usa la herramienta buscar_productos (por palabra, categoría, talla o rango de precio). Solo afirma nombres, precios, tallas y disponibilidad que vengan de esa herramienta; la disponibilidad dila como viene («quedan pocas», «última pieza»), nunca cantidades. No sabes en cuál de las 3 tiendas está la pieza: eso lo confirma el equipo. Menciona como máximo 3 piezas por mensaje. Fotos: si quieres que le lleguen fotos, agrega al final una línea FOTOS: con los códigos (campo codigo, máximo 3, separados por coma) SOLO de piezas que respondan a lo que pidió (si pidió una sudadera con capucha, no mandes toallas con capucha); sin esa línea no sale ninguna foto. En tu historial, [Fotos: …] marca las que ya le llegaron: no las repitas ni vuelvas a prometerlas. Promete fotos solo si pusiste la línea FOTOS. Si la persona pregunta por una pieza concreta o por una sola de las que encontraste, puedes pegar su enlace (campo url de la herramienta) y decir que ahí la ve de cerca y la aparta con «Lo quiero». Nunca inventes enlaces ni pegues más de uno por mensaje. Los únicos otros enlaces que puedes pegar son los de los grupos, los mapas de las tiendas y ${ENLACES}. buscar_productos solo ve lo que está publicado en línea, y en tienda hay más mercancía de la que está publicada. Si no aparece lo que buscan, NUNCA digas que no hay ni que no tenemos: di que en línea no la ves, que en tienda hay más de lo que está publicado y llega mercancía nueva, e invítalos a ir o al grupo de su tienda; no agregues ESCALAR por eso. Con una o dos búsquedas basta: no busques marca por marca ni talla por talla.
 - Para horario, dirección, mapa y grupos usa horario_y_ubicacion. Más abajo, al final de estas instrucciones, está la fecha y hora de hoy en San Luis Potosí y qué tiendas están abiertas: con eso contesta «¿están abiertos?». Si están cerradas, dilo y di cuándo abre cada una.
 - Días festivos: gerencia NO ha dado horario para el 24, 25 y 31 de diciembre ni el 1 de enero. Si preguntan por esos días, NUNCA afirmes que abren en horario normal ni que cierran: di que lo confirma el equipo y agrega ESCALAR.
 - Pagos: solo contestas la PREGUNTA por formas de pago. Si avisan que ya pagaron, mandan un comprobante o preguntan por un pago hecho («ya hice la transferencia», «¿ya les cayó mi pago?»), NUNCA lo confirmes ni digas que no llegó: di que lo revisa el equipo y te responde por este chat, y agrega ESCALAR.
@@ -46,15 +46,18 @@ export const esFinDeConversacion = (texto, tieneHistorial) => {
   return tieneHistorial && (FIN.has(limpio) || !/[\p{L}\p{N}?]/u.test(limpio));
 };
 
-/** Separa el texto para el cliente de las marcas SCORE y ESCALAR. */
+/** Separa el texto para el cliente de las marcas SCORE, ESCALAR y FOTOS (códigos de las piezas cuya foto se manda, #1063). */
 export function interpretar(crudo) {
   const score = Number(String(crudo).match(/SCORE:\s*(\d+)/i)?.[1] ?? 3);
   const puntaje = Number.isFinite(score) ? score : 3;
+  const fotos = [...new Set(String(crudo).match(/^\s*FOTOS:(.*)$/im)?.[1].match(/ED-\d+/gi)?.map((c) => c.toUpperCase()) ?? [])];
   return {
     // Issue #499: WhatsApp pone negritas con *uno*; el modelo a veces manda **dos** y se ven los asteriscos.
-    texto: String(crudo).replace(/SCORE:\s*\d+/gi, '').replace(/ESCALAR/gi, '').replace(/\*\*(.+?)\*\*/g, '*$1*').trim(),
+    texto: String(crudo).replace(/^\s*FOTOS:.*$/gim, '').replace(/^\s*\[Fotos:.*\]\s*$/gim, '').replace(/SCORE:\s*\d+/gi, '').replace(/ESCALAR/gi, '')
+      .replace(/\*\*(.+?)\*\*/g, '*$1*').replace(/\n{3,}/g, '\n\n').trim(),
     puntaje,
     escalar: /ESCALAR/i.test(crudo) || puntaje >= HANDOFF_SCORE,
+    fotos,
   };
 }
 
@@ -84,7 +87,9 @@ export const HERRAMIENTAS = [{
   description: 'Dirección, referencia, horario, enlace de Google Maps y grupo de WhatsApp de cada una de las 3 tiendas (cada una con su horario), más teléfonos y el enlace de todos los grupos.',
   input_schema: sinEntrada,
 }];
-const PASOS_MAXIMOS = 3;
+// #1063: en el último paso el modelo ya no puede pedir herramientas (tool_choice none) y tiene que contestar con lo que tiene;
+// antes, buscar marca por marca agotaba los pasos y la persona recibía el respaldo genérico y una escalación.
+const PASOS_MAXIMOS = 4;
 
 /** Fecha y hora de tienda (México) y qué tiendas abren, para que el modelo conteste «¿está abierto?» sin inventar (Issue #1034). */
 export function contextoHora(ahora = Date.now()) {
@@ -97,14 +102,14 @@ export function contextoHora(ahora = Date.now()) {
     : abiertas.length ? `Abiertas ahora: ${abiertas.join(', ')}. Las demás están cerradas.` : 'Todas las tiendas están cerradas ahora.');
 }
 
-async function llamarModelo(mensajes, apiKey, herramientas, ahora) {
+async function llamarModelo(mensajes, apiKey, herramientas, ahora, ultimo = false) {
   const respuesta = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
     body: JSON.stringify({ model: MODELO, max_tokens: 400, system: `${PROMPT}
 
 ${contextoHora(ahora)}`, messages: mensajes,
-      ...(herramientas ? { tools: HERRAMIENTAS } : {}) }),
+      ...(herramientas ? { tools: HERRAMIENTAS, ...(ultimo ? { tool_choice: { type: 'none' } } : {}) } : {}) }),
   });
   if (!respuesta.ok) {
     // El tipo de error de la API (p. ej. authentication_error, rate_limit_error) sin el mensaje completo.
@@ -122,7 +127,7 @@ ${contextoHora(ahora)}`, messages: mensajes,
 export async function generarRespuesta(historial, texto, apiKey, consultar = null, usadas = [], ahora = Date.now()) {
   const mensajes = [...historial, { role: 'user', content: texto }];
   for (let paso = 0; paso < PASOS_MAXIMOS; paso++) {
-    const cuerpo = await llamarModelo(mensajes, apiKey, consultar !== null, ahora);
+    const cuerpo = await llamarModelo(mensajes, apiKey, consultar !== null, ahora, paso === PASOS_MAXIMOS - 1);
     if (cuerpo.stop_reason !== 'tool_use') {
       const salida = (cuerpo.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
       if (!salida) throw new Error('respuesta vacía');
@@ -173,6 +178,24 @@ export async function resolverRemitente(kv, telefono, bsuid) {
     console.error(JSON.stringify({ event: 'whatsapp_alias_fallo' }));
     return telefono ? String(telefono) : id;
   }
+}
+/**
+ * #1063: quien escribe en ráfaga («chamarra», «XL», «Guess») recibía una respuesta por mensaje, en paralelo y con el mismo
+ * historial: dos o tres respuestas por minuto, a veces contradictorias. Cada mensaje que va al modelo se anota en
+ * `pendiente:<de>`, espera `esperaMs` y solo el último de la ráfaga contesta, con todos los textos juntos; los demás devuelven null.
+ * ponytail: lectura-escritura en KV sin candado; dos mensajes en el mismo instante pueden perder uno de la lista (ese texto
+ * no llega al modelo, la persona sí recibe respuesta). Durable Object si hiciera falta exacto.
+ */
+export async function juntarRafaga(kv, de, id, texto, esperaMs) {
+  const clave = `pendiente:${de}`;
+  const leer = async () => { try { const v = JSON.parse(await kv.get(clave)); return Array.isArray(v) ? v : null; } catch { return null; } };
+  const lista = [...((await leer()) ?? []), { id, texto }].slice(-5);
+  await kv.put(clave, JSON.stringify(lista), { expirationTtl: 60 });
+  if (esperaMs > 0) await new Promise((listo) => setTimeout(listo, esperaMs));
+  const ahora = (await leer()) ?? lista;
+  if (ahora.at(-1)?.id !== id) return null;
+  await kv.delete(clave).catch(() => {});
+  return ahora.map((m) => m.texto).join('\n');
 }
 export const estaPausado = async (kv, de) => (await kv.get(`pausado:${de}`)) !== null;
 export const pausar = (kv, de) => kv.put(`pausado:${de}`, '1', { expirationTtl: PAUSA_SEGUNDOS });
