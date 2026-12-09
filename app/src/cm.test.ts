@@ -399,15 +399,15 @@ test('#1059 claves del reto de bultos: persona de /nomina, fechas reales AAAAMMD
   // Para elegir a la persona, /cm lista solo empleadas activas con cuenta ligada.
   const estado = (await t.pedir('/api/cm', undefined, 'GET')).cuerpo;
   assert.deepEqual(estado.catalogo.empleados, [{ id, nombre: 'Ana' }]);
-  assert.deepEqual([estado.omisiones.reto_bultos_empleado, estado.omisiones.reto_bultos_piezas, estado.omisiones.reto_bultos_por_tanda, estado.omisiones.reto_d_bultos], ['', '300', '3', '0']);
+  assert.deepEqual([estado.omisiones.reto_bultos_empleado, estado.omisiones.reto_bultos_piezas, estado.omisiones.reto_d_bultos], ['', '300', '0']);
 
-  const bien = await poner({ reto_bultos_empleado: id, reto_bultos_desde: 20261201, reto_bultos_hasta: '20261231', reto_bultos_piezas: 300, reto_bultos_por_tanda: 3, reto_d_bultos: 40 });
+  const bien = await poner({ reto_bultos_empleado: id, reto_bultos_desde: 20261201, reto_bultos_hasta: '20261231', reto_bultos_piezas: 300, reto_d_bultos: 40 });
   assert.equal(bien.status, 200, JSON.stringify(bien.cuerpo));
   assert.deepEqual([bien.cuerpo.config.reto_bultos_empleado, bien.cuerpo.config.reto_bultos_desde, bien.cuerpo.config.reto_bultos_hasta, bien.cuerpo.config.reto_d_bultos], [id, '20261201', '20261231', '40']);
 
   for (const malo of [{ reto_bultos_empleado: 'no existe' }, { reto_bultos_empleado: crypto.randomUUID() }, { reto_bultos_empleado: 7 },
     { reto_bultos_desde: 20261340 }, { reto_bultos_desde: 20260230 }, { reto_bultos_hasta: '2026-12-31' }, { reto_bultos_hasta: -1 },
-    { reto_bultos_piezas: -1 }, { reto_bultos_piezas: 100001 }, { reto_bultos_por_tanda: 1001 }, { reto_bultos_por_tanda: 1.5 },
+    { reto_bultos_piezas: -1 }, { reto_bultos_piezas: 100001 }, { reto_bultos_piezas: 1.5 },
     { reto_d_bultos: 100001 }, { reto_d_bultos: '' }, { reto_bultos_hasta: 20261130 }]) {
     assert.equal((await poner(malo)).status, 400, JSON.stringify(malo));   // el último: termina antes de empezar (desde = 20261201)
   }

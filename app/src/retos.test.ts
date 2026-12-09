@@ -465,7 +465,7 @@ test('/api/retos/mios: «mi bono de la semana pasada» sale solo de lo asentado 
   } finally { t.db.close(); }
 });
 
-// ---- #1059: reto de bultos. Bultos armados con la API real; `reto_bultos_piezas` chico para no crear cientos de piezas. ----
+// ---- #1059/#1073: reto de bultos por piezas acumuladas. Bultos armados con la API real; `reto_bultos_piezas` chico para no crear cientos de piezas. ----
 const ROPA = 'c3333333-3333-4333-8333-333333333333';
 const sinGuion = (dia: string) => Number(dia.replaceAll('-', ''));
 const camisa = (db: ReturnType<typeof tienda>['db']) => db.prepare(`insert into productos (id, codigo, nombre, categoria, precio, stock, semana_ingreso, creado_en, actualizado_en)
@@ -482,7 +482,7 @@ async function retoBultos(extra: Record<string, string> = {}) {
   const cfg = (c: Record<string, string>) => { for (const [k, v] of Object.entries(c)) t.db.prepare('insert or replace into config (clave, valor) values (?, ?)').run(k, v); };
   e.soloUno('');   // los retos de venta quedan apagados: solo se prueba el de bultos
   cfg({ reto_bultos_empleado: ana, reto_bultos_desde: String(desde), reto_bultos_hasta: String(sinGuion(hoy)),
-    reto_bultos_piezas: '3', reto_bultos_por_tanda: '2', reto_d_bultos: '40', ...extra });
+    reto_bultos_piezas: '7', reto_d_bultos: '40', ...extra });
   /** Un bulto de Soledad a `destino` con las líneas [código, cantidad]; cerrado, y recibido por folio si `recibir`. */
   const bulto = async (lineas: [string, number][], { destino = 'salk', recibir = true, origen = '' } = {}) => {
     const r = await t.pedir('/api/bultos', { id: crypto.randomUUID(), destino, ...(origen ? { origen } : {}) });
@@ -510,13 +510,13 @@ async function retoBultos(extra: Record<string, string> = {}) {
   return { ...e, ana, desde, cfg, bulto, diferencia, porPieza, logrosBultos, hoy };
 }
 
-test('#1059 reto de bultos: cuentan los válidos y solo ellos; el cron paga una tanda por cada N, sin duplicar', async () => {
+test('#1059 #1073 reto de bultos: suman las piezas de los bultos válidos y solo ellas; el cron paga una tanda por cada N piezas, sin duplicar', async () => {
   const r = await retoBultos();
   const { t } = r;
   try {
     const v1 = await r.bulto([['ED-000001', 3]]);                        // válido (3 piezas generales)
-    await r.bulto([['ED-000001', 2], ['ED-000003', 6]]);                 // 2 generales + 6 de ropa: contando solo lo general no llega al mínimo
-    await r.bulto([['ED-000001', 2]]);                                   // chico: 2 < 3
+    await r.bulto([['ED-000001', 2], ['ED-000003', 6]]);                 // aporta 2: las 6 de ropa no suman
+    await r.bulto([['ED-000001', 2]]);                                   // chico: sin mínimo por bulto, aporta 2
     const camino = await r.bulto([['ED-000001', 3]], { recibir: false }); // en camino
     const falta = await r.bulto([['ED-000001', 3]]); await r.diferencia(falta, 'falto');   // faltante sin resolver: no cuenta
     const neto = await r.bulto([['ED-000001', 3]]); await r.diferencia(neto, 'sobro'); await r.diferencia(neto, 'falto');   // sobrante y faltante de la misma pieza: neto cero, cuenta
@@ -529,9 +529,9 @@ test('#1059 reto de bultos: cuentan los válidos y solo ellos; el cron paga una 
     await r.bulto([['ED-000001', 3]], { origen: 'salk', destino: 'romero' });   // entre sucursales: no es de Soledad
 
     const cfg = await configRetos(t.env);
-    assert.deepEqual(await bultosDelReto(t.env, cfg), { validos: 3, en_camino: 2 });   // válidos: v1, neto y el de piezas; en camino: camino y el medio recibido
+    assert.deepEqual(await bultosDelReto(t.env, cfg), { validas: 13, en_camino: 6 });   // válidas: 3 + 2 + 2 + neto 3 + piezas 3; en camino: camino 3 y el medio recibido 3
 
-    // Tandas de 2: con 3 válidos, una tanda.
+    // Tandas de 7 piezas: con 13 válidas, una tanda.
     assert.equal(await otorgarLogros(t.env), 1);
     assert.deepEqual(r.logrosBultos(), [{ ref: `${r.desde}:1`, d: 40 }]);
     assert.equal(await otorgarLogros(t.env), 0);                        // segunda corrida: ni logro ni lote nuevo
@@ -539,7 +539,7 @@ test('#1059 reto de bultos: cuentan los válidos y solo ellos; el cron paga una 
     assert.deepEqual(r.lotes().map((l) => l.importe), [4000]);
     assert.deepEqual(r.logros('beto@prueba.mx'), [], 'otra empleada no recibe nada');
 
-    // Llega el que iba en camino: 4 válidos, segunda tanda.
+    // Llega el que iba en camino: 16 válidas, segunda tanda.
     assert.equal((await t.pedir('/api/bultos/recibir', { folio: camino })).status, 200);
     assert.equal(await otorgarLogros(t.env), 1);
     assert.deepEqual(r.logrosBultos().map((l) => l.ref), [`${r.desde}:1`, `${r.desde}:2`]);
@@ -547,20 +547,46 @@ test('#1059 reto de bultos: cuentan los válidos y solo ellos; el cron paga una 
 
     // Una diferencia posterior no revierte lo pagado ni lo duplica; el siguiente bulto válido solo repone el hueco.
     await r.diferencia(v1, 'falto');
-    assert.deepEqual(await bultosDelReto(t.env, cfg), { validos: 3, en_camino: 1 });
+    assert.deepEqual(await bultosDelReto(t.env, cfg), { validas: 13, en_camino: 3 });
     assert.equal(await otorgarLogros(t.env), 0);
     assert.equal(r.logrosBultos().length, 2);
-    await r.bulto([['ED-000001', 3]]);                                  // 4 válidos otra vez: la tanda 2 ya estaba pagada
+    await r.bulto([['ED-000001', 3]]);                                  // 16 válidas otra vez: la tanda 2 ya estaba pagada
     assert.equal(await otorgarLogros(t.env), 0);
-    await r.bulto([['ED-000001', 3]]); await r.bulto([['ED-000001', 3]]);   // 6 válidos: tercera tanda
+    await r.bulto([['ED-000001', 3]]); await r.bulto([['ED-000001', 3]]);   // 22 válidas: tercera tanda
     assert.equal(await otorgarLogros(t.env), 1);
     assert.deepEqual(r.logrosBultos().map((l) => l.ref), [`${r.desde}:1`, `${r.desde}:2`, `${r.desde}:3`]);
     assert.equal(r.lotes().length, 3);
   } finally { t.db.close(); }
 });
 
+test('#1073 reto de bultos: varios bultos chicos suman una tanda; con diferencia no aportan; la ropa no suma', async () => {
+  const r = await retoBultos({ reto_bultos_piezas: '10' });
+  const { t } = r;
+  try {
+    // Ninguno llega a 10 por sí solo.
+    await r.bulto([['ED-000001', 4]]);
+    await r.bulto([['ED-000001', 3], ['ED-000003', 20]]);   // 3 generales; las 20 de ropa no suman
+    const cfg = await configRetos(t.env);
+    assert.deepEqual(await bultosDelReto(t.env, cfg), { validas: 7, en_camino: 0 });
+    assert.equal(await otorgarLogros(t.env), 0, 'con 7 de 10 todavía no hay premio');
+
+    const malo = await r.bulto([['ED-000001', 5]]); await r.diferencia(malo, 'falto');   // con diferencia: no aporta ninguna pieza
+    assert.deepEqual(await bultosDelReto(t.env, cfg), { validas: 7, en_camino: 0 });
+    assert.equal(await otorgarLogros(t.env), 0);
+
+    await r.bulto([['ED-000001', 3]]);   // 10 en total repartidas en tres bultos
+    assert.equal(await otorgarLogros(t.env), 1);
+    assert.deepEqual(r.logrosBultos(), [{ ref: `${r.desde}:1`, d: 40 }]);
+    await r.bulto([['ED-000001', 9]]);   // 19: todavía una sola tanda
+    assert.equal(await otorgarLogros(t.env), 0);
+    await r.bulto([['ED-000001', 1]]);   // 20: la segunda
+    assert.equal(await otorgarLogros(t.env), 1);
+    assert.deepEqual(r.logrosBultos().map((l) => l.ref), [`${r.desde}:1`, `${r.desde}:2`]);
+  } finally { t.db.close(); }
+});
+
 test('#1059 reto de bultos: el premio no se recorta con el tope mensual ni gasta el tope de los otros logros', async () => {
-  const r = await retoBultos();
+  const r = await retoBultos({ reto_bultos_piezas: '6' });
   const { t } = r;
   try {
     r.soloUno('reto_d_viejo', { reto_d_tope_mes: 60 });   // tope de 60: dos tandas de 40 lo rebasan
@@ -579,14 +605,14 @@ test('#1059 reto de bultos: el premio no se recorta con el tope mensual ni gasta
 });
 
 test('#1059 reto de bultos: solo la persona configurada ve el reto; las claves no salen de /api/config', async () => {
-  const r = await retoBultos();
+  const r = await retoBultos({ reto_bultos_piezas: '4' });
   const { t } = r;
   try {
     await r.bulto([['ED-000001', 3]]); await r.bulto([['ED-000001', 3]], { recibir: false });
     await otorgarLogros(t.env);
     const ana = (await r.mios('ana@prueba.mx')).cuerpo;
     const d = String(r.desde);
-    assert.deepEqual(ana.bultos, { validos: 1, en_camino: 1, por_tanda: 2, piezas: 3, d: 40, desde: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`, hasta: r.hoy, tandas: 0 });
+    assert.deepEqual(ana.bultos, { validas: 3, en_camino: 3, piezas: 4, d: 40, desde: `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`, hasta: r.hoy, tandas: 0 });
     const beto = (await r.mios('beto@prueba.mx')).cuerpo;
     assert.equal('bultos' in beto, false);
     assert.equal(JSON.stringify(beto).includes('bultos'), false);
@@ -598,7 +624,7 @@ test('#1059 reto de bultos: solo la persona configurada ve el reto; las claves n
     const nuevo = String(sinGuion(sumarDias(r.hoy, -2)));
     r.cfg({ reto_bultos_desde: nuevo });
     const renovado = (await r.mios('ana@prueba.mx')).cuerpo.bultos;
-    assert.deepEqual([renovado.tandas, renovado.validos], [0, 2]);
+    assert.deepEqual([renovado.tandas, renovado.validas], [0, 6]);
     // Persona inactiva: tampoco.
     t.db.prepare(`update empleados set activo = 0 where correo = 'ana@prueba.mx'`).run();
     assert.equal('bultos' in (await r.mios('ana@prueba.mx')).cuerpo, false);
@@ -633,13 +659,13 @@ test('#1059 reto de bultos: sin configuración, o apagado, o sin cuenta, no pasa
       assert.equal('bultos' in (await e.mios('ana@prueba.mx')).cuerpo, false);
     };
     await nada();                                                           // sin ninguna clave
-    cfg({ reto_bultos_desde: desde, reto_bultos_hasta: String(sinGuion(hoy)), reto_bultos_piezas: '3', reto_bultos_por_tanda: '1', reto_d_bultos: '40', reto_bultos_empleado: '' });
+    cfg({ reto_bultos_desde: desde, reto_bultos_hasta: String(sinGuion(hoy)), reto_bultos_piezas: '9', reto_d_bultos: '40', reto_bultos_empleado: '' });
     await nada();                                                           // sin persona
     cfg({ reto_bultos_empleado: ana, reto_d_bultos: '0' }); await nada();   // sin premio
     cfg({ reto_d_bultos: '40', reto_bultos_desde: '0' }); await nada();     // sin periodo
     cfg({ reto_bultos_desde: desde, reto_bultos_hasta: String(sinGuion(sumarDias(hoy, -6))) }); await nada();   // periodo al revés
-    cfg({ reto_bultos_hasta: String(sinGuion(hoy)), reto_bultos_por_tanda: '0' }); await nada();                // sin bultos por tanda
-    cfg({ reto_bultos_por_tanda: '1', reto_bultos_empleado: 'no-existe' }); await nada();                       // persona que no existe
+    cfg({ reto_bultos_hasta: String(sinGuion(hoy)), reto_bultos_piezas: '0' }); await nada();                   // sin piezas por premio
+    cfg({ reto_bultos_piezas: '9', reto_bultos_empleado: 'no-existe' }); await nada();                       // persona que no existe
     cfg({ reto_bultos_empleado: ana });
     t.db.prepare(`update empleados set activo = 0 where id = ?`).run(ana); await nada();                        // persona dada de baja
     t.db.prepare(`update empleados set activo = 1, correo = '' where id = ?`).run(ana); await nada();           // sin cuenta ligada

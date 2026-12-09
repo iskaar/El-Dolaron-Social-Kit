@@ -204,8 +204,8 @@
     <div class="fila"><span class="gran" id="bultos-avance"></span><span class="nota" id="bultos-falta"></span></div>
     <div class="barra-s" id="bultos-barra" role="img"><i id="bultos-lleno"></i></div>
     <div class="cartera">
-      <div class="caja"><span class="num v" id="bultos-validos"></span><span class="nota">Bultos que ya llegaron bien</span></div>
-      <div class="caja"><span class="num" id="bultos-camino"></span><span class="nota">Bultos en camino</span></div>
+      <div class="caja"><span class="num v" id="bultos-validos"></span><span class="nota">Piezas que ya llegaron bien</span></div>
+      <div class="caja"><span class="num" id="bultos-camino"></span><span class="nota">Piezas en camino</span></div>
     </div>
     <p class="nota" id="bultos-nota"></p>
   </section>
@@ -434,15 +434,15 @@ function pintar(m) {
     const b = m.bultos, av = avanceBultos(b, s.hoy);
     $('bultos-regla').textContent = av.regla;
     $('bultos-fin').textContent = av.terminado ? `Terminó el ${dia(b.hasta, { day: 'numeric', month: 'short' })}` : `Hasta el ${dia(b.hasta, { day: 'numeric', month: 'short' })}`;
-    $('bultos-avance').textContent = `${av.enTanda} de ${b.por_tanda}`;
+    $('bultos-avance').textContent = `${av.enTanda} de ${b.piezas} piezas`;
     $('bultos-falta').textContent = av.repone
       ? 'Hay un faltante registrado: los siguientes bultos lo reponen antes del próximo premio.'
-      : `${av.falta === 1 ? 'Te falta' : 'Te faltan'} ${PLURAL(av.falta, 'bulto', 'bultos')} para ganar +${b.d} D`;
+      : `${av.falta === 1 ? 'Te falta' : 'Te faltan'} ${PLURAL(av.falta, 'pieza', 'piezas')} para ganar +${b.d} D`;
     $('bultos-lleno').style.width = `${av.pct}%`;
-    $('bultos-barra').setAttribute('aria-label', `${av.enTanda} de ${b.por_tanda} bultos para el siguiente premio`);
-    $('bultos-validos').textContent = String(b.validos);
+    $('bultos-barra').setAttribute('aria-label', `${av.enTanda} de ${b.piezas} piezas para el siguiente premio`);
+    $('bultos-validos').textContent = String(b.validas);
     $('bultos-camino').textContent = String(b.en_camino);
-    $('bultos-nota').textContent = `Cuentan los bultos de todo el equipo que salen de Soledad a una sucursal. Premios ganados: ${b.tandas}. Un bulto con faltantes o sobrantes sin resolver no cuenta.`;
+    $('bultos-nota').textContent = `Cuentan las piezas de los bultos de todo el equipo que salen de Soledad a una sucursal, sin importar el tamaño de cada bulto. Premios ganados: ${b.tandas}. Un bulto con faltantes o sobrantes sin resolver no aporta piezas.`;
     $('bultos').hidden = false;
   }
 
