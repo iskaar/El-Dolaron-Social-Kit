@@ -130,6 +130,19 @@ export const estanteria = (m) => m.reglas.filter((r) => r.d > 0).map((r) => ({
 }));
 
 /**
+ * Reto de bultos (#1059): solo lo trae el servidor a la persona configurada (`m.bultos`). La regla en una frase y el avance hacia la siguiente tanda.
+ * Si un faltante registrado le quitó bultos válidos a una tanda ya pagada, `falta` supera `por_tanda`: los siguientes bultos reponen ese hueco.
+ */
+export function avanceBultos(b, hoy) {
+  const falta = (b.tandas + 1) * b.por_tanda - b.validos;
+  const enTanda = Math.max(0, b.por_tanda - falta);
+  return {
+    regla: `Por cada ${PLURAL(b.por_tanda, 'bulto', 'bultos')} de mercancía general con ${PLURAL(b.piezas, 'pieza', 'piezas')} o más que lleguen bien a su tienda: +${b.d} Dolarones. Ropa y calzado no cuentan.`,
+    enTanda, falta, pct: Math.floor(enTanda * 100 / b.por_tanda), repone: falta > b.por_tanda, terminado: hoy > b.hasta,
+  };
+}
+
+/**
  * «Tu siguiente paso»: una sola accion, la mas cercana a cerrarse entre la racha y los anillos; si no hay nada a medias,
  * el primer logro que aun no ha ganado. Devuelve null solo si no queda nada que proponer.
  */

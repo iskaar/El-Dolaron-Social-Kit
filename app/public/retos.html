@@ -198,6 +198,18 @@
     <a class="btn" id="sig-ver" href="#semana">Verlo</a>
   </section>
 
+  <section class="card" aria-labelledby="t-bultos" id="bultos" hidden>
+    <div class="card-cab"><h2 id="t-bultos">Reto de bultos</h2><span class="nota" id="bultos-fin"></span></div>
+    <p class="nota" id="bultos-regla"></p>
+    <div class="fila"><span class="gran" id="bultos-avance"></span><span class="nota" id="bultos-falta"></span></div>
+    <div class="barra-s" id="bultos-barra" role="img"><i id="bultos-lleno"></i></div>
+    <div class="cartera">
+      <div class="caja"><span class="num v" id="bultos-validos"></span><span class="nota">Bultos que ya llegaron bien</span></div>
+      <div class="caja"><span class="num" id="bultos-camino"></span><span class="nota">Bultos en camino</span></div>
+    </div>
+    <p class="nota" id="bultos-nota"></p>
+  </section>
+
   <section class="panel" id="semana" aria-labelledby="t-sem">
     <div class="card-cab"><h2 id="t-sem">Mi semana</h2><span class="nota">Contra tu promedio +10 %</span></div>
     <div class="anillos" id="anillos"></div>
@@ -243,7 +255,7 @@
   </section>
 </main>
 <script type="module">
-import { anillos, ritmoDe, diasQuedan, estadoTienda, panelMetas, metasNuevas, premiosNuevos, estanteria, siguientePaso, PLURAL, pesos, dd } from '/retos.js';
+import { anillos, avanceBultos, ritmoDe, diasQuedan, estadoTienda, panelMetas, metasNuevas, premiosNuevos, estanteria, siguientePaso, PLURAL, pesos, dd } from '/retos.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, texto, clase) => { const e = Object.assign(document.createElement(tag), { textContent: texto }); if (clase) e.className = clase; return e; };
@@ -265,6 +277,7 @@ const GLIFOS = {
   racha: '<path d="M22 8c2 7 10 11 10 20a10 10 0 0 1-20 0c0-4 2-7 4-9 0 3 1 5 3 6 0-6 0-11 3-17z" fill="#FFD447"/>',
   socio: '<circle cx="22" cy="17" r="6" fill="#FFD447"/><path d="M10 34c1-7 6-10 12-10s11 3 12 10z" fill="#FFD447"/>',
   apartado: '<rect x="12" y="16" width="20" height="14" rx="2" fill="#FFD447"/>',
+  bultos: '<path d="M22 10l11 5v14l-11 5-11-5V15z" fill="#FFD447"/>',
 };
 const insignia = (logro, ganado) => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -414,6 +427,23 @@ function pintar(m) {
     $('sig-ver').href = `#${paso.ancla}`;
     $('sig-ver').textContent = { racha: 'Ver mi racha', semana: 'Ver mi semana', logros: 'Ver mis logros' }[paso.ancla];
     $('sig').hidden = false;
+  }
+
+  // 3b. Reto de bultos (#1059): solo existe para la persona configurada.
+  if (m.bultos) {
+    const b = m.bultos, av = avanceBultos(b, s.hoy);
+    $('bultos-regla').textContent = av.regla;
+    $('bultos-fin').textContent = av.terminado ? `Terminó el ${dia(b.hasta, { day: 'numeric', month: 'short' })}` : `Hasta el ${dia(b.hasta, { day: 'numeric', month: 'short' })}`;
+    $('bultos-avance').textContent = `${av.enTanda} de ${b.por_tanda}`;
+    $('bultos-falta').textContent = av.repone
+      ? 'Hay un faltante registrado: los siguientes bultos lo reponen antes del próximo premio.'
+      : `${av.falta === 1 ? 'Te falta' : 'Te faltan'} ${PLURAL(av.falta, 'bulto', 'bultos')} para ganar +${b.d} D`;
+    $('bultos-lleno').style.width = `${av.pct}%`;
+    $('bultos-barra').setAttribute('aria-label', `${av.enTanda} de ${b.por_tanda} bultos para el siguiente premio`);
+    $('bultos-validos').textContent = String(b.validos);
+    $('bultos-camino').textContent = String(b.en_camino);
+    $('bultos-nota').textContent = `Cuentan los bultos de todo el equipo que salen de Soledad a una sucursal. Premios ganados: ${b.tandas}. Un bulto con faltantes o sobrantes sin resolver no cuenta.`;
+    $('bultos').hidden = false;
   }
 
   // 4. Mi semana
