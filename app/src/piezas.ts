@@ -66,13 +66,18 @@ async function conExistencia<T extends { id: string }>(env: Env, piezas: T[]) {
 }
 
 /**
- * ¿Puede esta persona fijar el precio de esta pieza directamente? (#479, decisión de Isaac en #478.) El dueño siempre.
- * Las demás solo mientras la pieza no tiene etiqueta (`codigo`): el precio de una captura sin etiquetar es parte de la
- * captura. `preciadaPorSistema` (alta por UPC: el precio sale del manifiesto) lo deja solo al dueño aunque aún no tenga código.
- * Quien no pueda, pide el cambio con una solicitud de precio (solicitudes-precio.ts). Un rol «supervisor» se suma en la línea del dueño.
+ * ¿Puede esta persona fijar el precio de esta pieza directamente? (#479, #1061.) Solo gerencia (rol `dueno`) CAMBIA el precio de
+ * una pieza que ya lo tiene: las demás cuentas lo sugieren con una solicitud de precio (solicitudes-precio.ts). Lo que el sistema
+ * pone al capturar (manifiesto, fórmula, banda del análisis, escalón de ropa elegido al capturar) sí entra para quien captura:
+ * la pieza aún no tiene precio (`pendiente`/`error`, precio 0) o sigue «por revisar» antes de imprimir (#573).
+ * `preciadaPorSistema` (alta por UPC: el precio sale del manifiesto) lo deja solo a gerencia aunque aún no tenga código.
+ * Una pieza `listo` con precio > 0 y ya confirmada es «preciada» aunque no tenga etiqueta: pasar a D ($0, #733) no pasa por aquí.
+ * Un rol «supervisor» se suma en la línea del dueño.
  */
-export const autorizarPrecio = (usuario: Usuario | null, pieza: { codigo: string | null; preciadaPorSistema?: boolean }): boolean =>
-  (!!usuario?.activo && usuario.roles.includes('dueno')) || (!pieza.codigo && !pieza.preciadaPorSistema);
+export const autorizarPrecio = (usuario: Usuario | null,
+  pieza: { codigo: string | null; preciadaPorSistema?: boolean; estado_analisis?: string; precio?: number; por_revisar?: number }): boolean =>
+  (!!usuario?.activo && usuario.roles.includes('dueno'))
+  || (!pieza.codigo && !pieza.preciadaPorSistema && !(pieza.estado_analisis === 'listo' && (pieza.precio ?? 0) > 0 && !pieza.por_revisar));
 
 /** #969: un precio escrito en una pieza nueva lo acepta solo gerencia (rol interno `dueno`); sin código ni sistema de por medio nadie más lo escribe. */
 export const esGerencia = (usuario: Usuario | null): boolean => autorizarPrecio(usuario, { codigo: null, preciadaPorSistema: true });

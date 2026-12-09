@@ -59,7 +59,7 @@ test('miniatura 24 h con etiqueta: el capturista no cambia el precio, se pide a 
   assert.equal((await t.pedir(ruta, { precio: 15000, estado_fisico: 'nuevo' }, 'PATCH')).cuerpo.solicitud_precio, undefined);
 });
 
-test('miniatura con etiqueta: gerencia cambia el precio directo; sin etiqueta el capturista también', async (t0) => {
+test('miniatura con etiqueta: gerencia cambia el precio directo; sin etiqueta el capturista ya no (#1061: se pide)', async (t0) => {
   const t = tienda(); t0.after(() => t.db.close()); equipo(t);
   const etiquetada = ropa(t, { capturadoPor: DUENO });
   const r = await t.pedir(`/api/borradores/${etiquetada}/revision`, { precio: 8000 }, 'PATCH');
@@ -68,22 +68,27 @@ test('miniatura con etiqueta: gerencia cambia el precio directo; sin etiqueta el
   const sinEtiqueta = ropa(t, { codigo: '' });
   como(t, CAP);
   const s = await t.pedir(`/api/borradores/${sinEtiqueta}/revision`, { precio: 5000 }, 'PATCH');
-  assert.equal(s.status, 200); assert.equal(s.cuerpo.precio, 5000); assert.equal(s.cuerpo.solicitud_precio, undefined);
-  assert.equal(solicitudes(t).length, 0);
+  // #1061: una pieza ya lista con precio no cambia de escalón por cuenta de quien captura, tenga etiqueta o no: queda la solicitud.
+  assert.equal(s.status, 200); assert.equal(s.cuerpo.precio, 15000); assert.equal(s.cuerpo.solicitud_precio, true);
+  assert.equal(fila(t, sinEtiqueta).precio, 15000);
+  assert.deepEqual(solicitudes(t).map((x) => [x.producto_id, x.precio_sugerido]), [[sinEtiqueta, 5000]]);
 });
 
-test('la ficha (corregirBorrador) sigue negando el precio de una pieza etiquetada a quien no es dueño', async (t0) => {
+test('la ficha (corregirBorrador): quien no es dueño no cambia el precio de una pieza etiquetada; el escalón de ropa se pide', async (t0) => {
   const t = tienda(); t0.after(() => t.db.close()); equipo(t);
   const id = ropa(t);
   como(t, CAP_CASILLA);
+  const libre = await t.pedir(`/api/borradores/${id}`, { precio: 20100 }, 'PATCH');
+  assert.equal(libre.status, 403);
+  // #1061: un escalón de ropa distinto (con o sin etiqueta) ya no se aplica: se pide y el precio sigue igual.
   const r = await t.pedir(`/api/borradores/${id}`, { precio: 20000 }, 'PATCH');
-  assert.equal(r.status, 403);
+  assert.equal(r.status, 200); assert.equal(r.cuerpo.solicitud_precio, true); assert.equal(r.cuerpo.precio, 15000);
   assert.equal(fila(t, id).precio, 15000);
   // El mismo precio no es un cambio de precio: lo demás se guarda. El alta por UPC (validarEdicion) lo cubre manifiesto.test.ts.
   assert.equal((await t.pedir(`/api/borradores/${id}`, { precio: 15000, marca: 'Levi' }, 'PATCH')).status, 200);
 });
 
-test('#969: quien no es gerencia no escribe precio en una pieza sin etiqueta; los escalones de ropa y el recálculo por grado siguen', async (t0) => {
+test('#969: quien no es gerencia no escribe precio en una pieza sin etiqueta; el grado y el escalón de ropa de una pieza lista se piden (#1061)', async (t0) => {
   const t = tienda(); t0.after(() => t.db.close()); equipo(t);
   const ruta = (id: string) => `/api/borradores/${id}`;
   const lampara = () => {
@@ -100,13 +105,15 @@ test('#969: quien no es gerencia no escribe precio en una pieza sin etiqueta; lo
     assert.equal(r.status, 403, JSON.stringify(cuerpo)); assert.match(r.cuerpo.error, /gerencia/);
   }
   assert.equal(fila(t, id).precio, 20000);
-  // Repetir el actual no es escribir; cambiar el grado sin precio recalcula con la banda.
+  // Repetir el actual no es escribir. Cambiar el grado sin precio recalcula con la banda, pero (#1061) en una pieza ya lista
+  // el precio nuevo es una solicitud: el grado se guarda y el precio no se mueve.
   assert.equal((await t.pedir(ruta(id), { precio: 20000, marca: 'Oster' }, 'PATCH')).status, 200);
   const grado = await t.pedir(ruta(id), { estado_fisico: 'danado' }, 'PATCH');
-  assert.equal(grado.status, 200); assert.ok(grado.cuerpo.precio > 0 && grado.cuerpo.precio < 20000, JSON.stringify(grado.cuerpo));
-  // Ropa sin código: escalón fijo para todos; un precio libre solo gerencia.
-  assert.equal((await t.pedir(ruta(sinEtiqueta), { precio: 8000 }, 'PATCH')).status, 200);
-  assert.equal(fila(t, sinEtiqueta).precio, 8000);
+  assert.equal(grado.status, 200); assert.equal(grado.cuerpo.precio, 20000); assert.equal(grado.cuerpo.solicitud_precio, true, JSON.stringify(grado.cuerpo));
+  assert.equal(fila(t, id).estado_fisico, 'danado'); assert.equal(fila(t, id).precio, 20000);
+  // Ropa sin código: el escalón se elige al capturar; después se pide. Un precio libre solo gerencia.
+  assert.equal((await t.pedir(ruta(sinEtiqueta), { precio: 8000 }, 'PATCH')).cuerpo.solicitud_precio, true);
+  assert.equal(fila(t, sinEtiqueta).precio, 15000);
   assert.equal((await t.pedir(ruta(sinEtiqueta), { precio: 8100 }, 'PATCH')).status, 403);
   como(t, DUENO);
   assert.equal((await t.pedir(ruta(id), { precio: 15000, precio_lista: 90000 }, 'PATCH')).status, 200);

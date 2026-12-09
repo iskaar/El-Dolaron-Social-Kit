@@ -298,8 +298,9 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
     const precios = puedePrecio && pieza.destino === 'etiqueta';
     $('campos-precio').hidden = !precios;
     $('e-precio').value = (pieza.precio / 100).toFixed(2); $('e-lista').value = pieza.precio_lista > 0 ? (pieza.precio_lista / 100).toFixed(2) : '';
-    $('nota-precio').textContent = pieza.destino !== 'etiqueta' ? 'Pieza de banda: el precio se cambia en /admin.'
-      : puedePrecio ? '' : 'El precio lo cambia solo gerencia.';
+    $('nota-precio').textContent = puedePrecio ? (pieza.destino !== 'etiqueta' ? 'Pieza de banda: el precio se cambia en /admin.' : '')
+      : pieza.destino !== 'etiqueta' ? 'El precio de una banda lo cambia solo gerencia.'
+      : 'El precio lo cambia solo gerencia. Si crees que está mal, sugiérelo con «Pedir cambio de precio»: gerencia lo aprueba o lo deja igual.';   // #1061
     if ($('campo-estado')) { $('campo-estado').hidden = esRopa(pieza); $('e-estado').value = pieza.estado_fisico ?? 'nuevo'; }
     $('reimprimir').hidden = true;
     $('corregir').hidden = false; pintar();

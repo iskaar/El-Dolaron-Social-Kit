@@ -39,14 +39,14 @@ export const ocultoEnListo=(p,k)=>p.estado_analisis==='listo'&&['nombre','marca'
 
 /** El PATCH de revisión lleva stock solo si se tocó y la pieza no es `listo` (esa va por el ajuste auditado, ver guardar); solo Recalcular omite precio deliberadamente. */
 export function cuerpoRevision(p, campos, dueno, recalcular=false) {
-  const puedePrecio=dueno||!p.codigo;
+  const puedePrecio=dueno;   // #1061: solo gerencia cambia un precio; el resto lo sugiere con «Pedir cambio de precio»
   const destino=campos.destino||p.destino;
   const r=cuerpoCorreccion({...p,destino},campos,puedePrecio);
   if(r.error)return r;
   const e=existenciaNueva(p,campos);if(e?.error)return e;
   const cuerpo={...r.cuerpo,...(e&&p.estado_analisis!=='listo'?{stock:e.valor,stock_esperado:e.esperado}:{}),categoria:campos.categoria||p.categoria,estado_fisico:campos.estado_fisico||p.estado_fisico};
   // #708: solo cambió el grado y el precio sigue igual → cuerpoCorreccion ya omitió el precio (el servidor recalcula con la banda).
-  if(recalcular){if(p.codigo&&!dueno)return {error:'El precio lo cambia gerencia'};delete cuerpo.precio;}
+  if(recalcular){if(!dueno)return {error:'El precio lo cambia gerencia'};delete cuerpo.precio;}
   return {cuerpo};
 }
 
@@ -180,11 +180,11 @@ export async function iniciar(ctx) {
   function avanzado(p){
     const seccion=nodo('section'),form=nodo('form',undefined,'formulario'),campos=camposDe(p);seccion.append(nodo('h3','Corregir datos'),form);derecha.append(seccion);
     for(const[k,t]of [['nombre','Nombre'],['marca','Marca'],['talla','Talla'],['categoria','Categoría'],['estado_fisico','Estado'],['destino','Destino'],['precio_lista','Precio de lista ($)'],['precio','Precio de venta ($)'],['stock','Existencia']]){
-      if((k==='precio'||k==='precio_lista')&&p.codigo&&!dueno)continue;
+      if((k==='precio'||k==='precio_lista')&&!dueno)continue;   // #1061
       if(ocultoEnListo(p,k))continue;
       const l=nodo('label',t),input=nodo(['categoria','estado_fisico','destino'].includes(k)?'select':'input');
       const poner=opciones=>{for(const[v,t]of opciones){const o=nodo('option',t);o.value=v;input.append(o);}input.value=campos[k];};
-      if(k==='categoria')poner(CATEGORIAS);else if(k==='estado_fisico')poner(ESTADOS);else if(k==='destino'){poner([[p.destino,p.destino==='etiqueta'?'Etiqueta individual':p.destino]]);void destinos().then(d=>{input.replaceChildren();poner(d.some(([v])=>v===p.destino)?d:[...d,[p.destino,p.destino]]);}).catch(e=>mensaje(e.message,'error'));}
+      if(k==='categoria')poner(CATEGORIAS);else if(k==='estado_fisico')poner(ESTADOS);else if(k==='destino'){/* #1061: quien no es gerencia no pasa a otra banda una pieza con precio (cambia el precio): lo pide */poner([[p.destino,p.destino==='etiqueta'?'Etiqueta individual':p.destino]]);void destinos().then(d=>{input.replaceChildren();poner(!dueno&&p.estado_analisis==='listo'&&p.precio>0?[[p.destino,p.destino==='etiqueta'?'Etiqueta individual':p.destino]]:d.some(([v])=>v===p.destino)?d:[...d,[p.destino,p.destino]]);}).catch(e=>mensaje(e.message,'error'));}
       else if(k==='stock'){input.type='number';input.min=0;input.max=999;input.step=1;input.inputMode='numeric';input.value=campos[k];}
       else{input.value=campos[k];input.maxLength=k==='nombre'?120:k==='marca'?60:k==='talla'?30:12;if(k==='talla')input.setAttribute('list','tallas');}   // el desplegable de tallas (#tallas, lo llena ficha.js con TALLAS): a mano daba «Talla invalida»
       input.oninput=()=>{campos[k]=input.value;borradores.set(p.id,campos);if(k==='categoria')actualizarGrado();};input.onchange=input.oninput;l.append(input);form.append(l);
@@ -195,7 +195,7 @@ export async function iniciar(ctx) {
     form.onsubmit=e=>e.preventDefault();
     form.append(boton('Guardar cambios',()=>guardar(p,campos),'primario'));
     const acciones=nodo('div',undefined,'acciones');
-    if(dueno||!p.codigo)acciones.append(boton('Recalcular precio',async()=>{if(await confirmar('Recalcular con la configuración vigente'))await guardar(p,campos,true);}));
+    if(dueno)acciones.append(boton('Recalcular precio',async()=>{if(await confirmar('Recalcular con la configuración vigente'))await guardar(p,campos,true);}));
     acciones.append(boton('Reintentar análisis',()=>accion(p,'analizar')),boton('Sumar a existente',()=>elegirFusion(p)),boton('Descartar',()=>accion(p,'descartar'),'peligro'),boton('Buscar imagen',()=>buscarImagen(p)));
     form.append(acciones);void recorte(p,form);
   }
