@@ -2,9 +2,9 @@
 // Publicador en lote de Mercado Libre (Issue #1064, parte de #886 Proyecto 3).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker from './worker.ts';
+import worker, { permitidaParaVendedor } from './worker.ts';
 import { tienda, DUENO } from './prueba-d1.ts';
-import { esquivarBandaMuerta, estimarNetoML, guardarTokens, motivoExclusionPolitica, precioTradicionalReal } from './mercadolibre.ts';
+import { esquivarBandaMuerta, estimarNetoML, evaluarPrecioLoteML, guardarTokens, motivoExclusionPolitica, precioTradicionalReal } from './mercadolibre.ts';
 
 const CAPTURISTA = 'capturista@prueba.mx';
 
@@ -440,5 +440,131 @@ test('#1071 confirmar stock >= 3, ajustar existencia (trigger limpia) y reconfir
     const conf2 = await pedir(`/api/piezas/${idA}/confirmar-existencia`, { codigo: 'ED-700001', esperado: 2 });
     assert.equal(conf2.status, 200);
     assert.ok((t.db.prepare('select existencia_confirmada_en as e from productos where id = ?').get(idA) as any).e);
+  } finally { t.db.close(); }
+});
+
+test('#1076 regla $100 (+20 % / ≤ $20): evaluarPrecioLoteML y precioTradicionalReal', () => {
+  assert.equal(evaluarPrecioLoteML(6_500, 20).aplica, false, '$65 + 20% = $78 (< $80) no aplica');
+  assert.deepEqual(evaluarPrecioLoteML(6_700, 20), { aplica: true, conComision: 8_000, precioBase: 10_000, ajustadoAMinimo: true });
+  assert.deepEqual(evaluarPrecioLoteML(7_000, 20), { aplica: true, conComision: 8_400, precioBase: 10_000, ajustadoAMinimo: true });
+  assert.deepEqual(evaluarPrecioLoteML(8_000, 20), { aplica: true, conComision: 9_600, precioBase: 10_000, ajustadoAMinimo: true });
+  assert.deepEqual(evaluarPrecioLoteML(8_500, 20), { aplica: true, conComision: 10_200, precioBase: 10_200, ajustadoAMinimo: false });
+
+  const cfg = { ml_pct: 20, ml_tipo_publicacion: 'gold_special', ml_descuento_referencia: 20 };
+  const ajustado = precioTradicionalReal({ precioTienda: 7_000, precioLista: 0, categoria: 'hogar' }, cfg);
+  assert.equal(ajustado.precio, 10_000);
+  const protegido = precioTradicionalReal({ precioTienda: 8_500, precioLista: 0, categoria: 'hogar' }, cfg);
+  assert.ok(protegido.precio >= 10_200 && protegido.neto >= Math.round(8_500 * 0.6));
+  const normal = precioTradicionalReal({ precioTienda: 15_000, precioLista: 0, categoria: 'hogar' }, cfg);
+  assert.equal(normal.precio, 18_000);
+});
+
+test('#1076 /api/ml/piso/*: permisos por rol, rechazos sin imagen o < $80, ajuste $80–$99 -> $100 y publicación en lote', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const { t, pedir, leer, alta } = await prepararTienda();
+  try {
+    assert.equal(permitidaParaVendedor('/piso', 'GET'), true);
+    assert.equal(permitidaParaVendedor('/piso.html', 'GET'), true);
+    assert.equal(permitidaParaVendedor('/api/ml/piso/confirmar', 'POST'), true);
+    assert.equal(permitidaParaVendedor('/api/ml/piso/resumen', 'GET'), true);
+
+    const usuarios = [
+      ['cajero@p.mx', 'cajero', 0, 'soledad'],
+      ['cap-noedit@p.mx', 'capturista', 0, 'soledad'],
+      ['cap-edit@p.mx', 'capturista', 1, 'soledad'],
+      ['comp@p.mx', 'computadora', 0, 'soledad'],
+      ['aux@p.mx', 'auxiliar', 0, 'soledad'],
+      ['sup@p.mx', 'supervisor', 0, 'soledad'],
+      ['fep@p.mx', 'finanzas', 1, 'soledad'],
+      ['rev@p.mx', 'revendedora', 0, 'soledad'],
+      ['inv@p.mx', 'inversionista', 0, 'soledad'],
+      ['salk@p.mx', 'cajero', 0, 'salk'],
+    ] as const;
+    for (const [correo, roles, edit, tiendaCol] of usuarios) {
+      t.db.prepare('insert into usuarios (correo, nombre, roles, activo, editar_inventario, caja, tienda, creado_en, actualizado_en) values (?, ?, ?, 1, ?, ?, ?, \'\', \'\')')
+        .run(correo, correo, roles, edit, roles === 'computadora' ? 'Caja 1' : '', tiendaCol);
+    }
+
+    const id70 = await alta(1, { codigo: 'ED-800001', nombre: 'Florero Vidrio', precio: 7_000, stock: 1, portada_estado: 'lista', extra: png(1200, 1200) });
+    const id65 = await alta(2, { codigo: 'ED-800002', nombre: 'Vaso Barato', precio: 6_500, stock: 5, portada_estado: 'lista' });
+    const idSinKey = await alta(3, { codigo: 'ED-800003', nombre: 'Sin Foto Key', precio: 15_000, stock: 2 });
+    t.db.prepare("update productos set foto_key = '' where id = ?").run(idSinKey);
+    const idSinR2 = await alta(4, { codigo: 'ED-800004', nombre: 'Sin Foto R2', precio: 15_000, stock: 2 });
+    (t.env.FOTOS as any).objetos.delete(`fotos/${idSinR2}.jpg`);
+    const idBanda = await alta(5, { codigo: 'ED-800005', nombre: 'Banda Roja', precio: 15_000, stock: 2 });
+    t.db.prepare("update productos set destino = 'banda' where id = ?").run(idBanda);
+    const idSinStock = await alta(6, { codigo: 'ED-800006', nombre: 'Agotada', precio: 15_000, stock: 0 });
+    const idDanado = await alta(7, { codigo: 'ED-800007', nombre: 'Dañada', precio: 15_000, stock: 2, estado_fisico: 'danado' });
+    const idRopa = await alta(8, { codigo: 'ED-800008', nombre: 'Sudadera', categoria: 'ropa', precio: 20_000, stock: 2 });
+    const idNike = await alta(9, { codigo: 'ED-800009', nombre: 'Gorra', marca: 'Nike', precio: 25_000, stock: 2 });
+    const idPub = await alta(10, { codigo: 'ED-800010', nombre: 'Ya Publicada', precio: 20_000, stock: 2, portada_estado: 'lista' });
+    t.db.prepare("insert into ml_publicaciones (producto_id, ml_item_id, estado, precio_ml, categoria_id, permalink, ultimo_error, publicado_en, actualizado_en) values (?, 'MLM777', 'activa', 24000, 'MLM1', '', '', '', '')").run(idPub);
+    const idNormal = await alta(11, { codigo: 'ED-800011', nombre: 'Charola Blanca', precio: 12_000, stock: 2, portada_estado: 'lista', extra: png(1200, 1200) });
+
+    // Permisos permitidos (incluye computadora sin PIN y capturista con editar_inventario=0).
+    for (const correo of ['cajero@p.mx', 'cap-noedit@p.mx', 'comp@p.mx', 'aux@p.mx', 'sup@p.mx', DUENO]) {
+      assert.equal((await leer('/api/ml/piso/resumen', correo)).status, 200, `resumen ${correo}`);
+      const r = await pedir('/api/ml/piso/confirmar', { codigo: 'ED-800011' }, correo);
+      assert.equal(r.status, 200, `confirmar ${correo}`);
+    }
+    // Roles excluidos y sucursal reciben 403.
+    for (const correo of ['fep@p.mx', 'rev@p.mx', 'inv@p.mx', 'salk@p.mx']) {
+      assert.equal((await leer('/api/ml/piso/resumen', correo)).status, 403, `resumen denegado ${correo}`);
+      assert.equal((await pedir('/api/ml/piso/confirmar', { codigo: 'ED-800011' }, correo)).status, 403, `confirmar denegado ${correo}`);
+    }
+
+    // confirmar-existencia también respeta la corrección en cuentas.ts para capturista.
+    assert.equal((await pedir(`/api/piezas/${idNormal}/confirmar-existencia`, { codigo: 'ED-800011', esperado: 2 }, 'cap-edit@p.mx')).status, 200);
+    assert.equal((await pedir(`/api/piezas/${idNormal}/confirmar-existencia`, { codigo: 'ED-800011', esperado: 2 }, 'cap-noedit@p.mx')).status, 403);
+
+    // Todos los rechazos devuelven no aplica y dejan existencia_confirmada_en = null.
+    const rechazos: Array<[string, string, number, string | null]> = [
+      ['093539020564', 'upc', 422, null],
+      ['NO-VALIDO', 'codigo_invalido', 422, null],
+      ['ED-999999', 'no_encontrada', 404, null],
+      ['ED-800002', 'precio_bajo', 422, id65],
+      ['ED-800003', 'sin_imagen', 422, idSinKey],
+      ['ED-800004', 'sin_imagen', 422, idSinR2],
+      ['ED-800005', 'banda', 422, idBanda],
+      ['ED-800006', 'sin_stock', 422, idSinStock],
+      ['ED-800007', 'grado', 422, idDanado],
+      ['ED-800008', 'ropa', 422, idRopa],
+      ['ED-800009', 'politica', 422, idNike],
+      ['ED-800010', 'ya_publicada', 422, idPub],
+    ];
+    for (const [codigo, motivo, status, id] of rechazos) {
+      const res = await pedir('/api/ml/piso/confirmar', { codigo }, 'cajero@p.mx');
+      assert.equal(res.status, status, `${codigo} -> status`);
+      const d = await res.json() as any;
+      assert.equal(d.ok, false);
+      assert.equal(d.aplica, false);
+      assert.equal(d.motivo_codigo, motivo);
+      if (id) {
+        assert.equal((t.db.prepare('select existencia_confirmada_en as e from productos where id = ?').get(id) as any).e, null, `${codigo} sin confirmar`);
+      }
+    }
+
+    // Producto de $70 (+20% = $84, a $16 de $100): sí aplica, se confirma y se ajusta a $100 en vista y publicación.
+    const ok70 = await pedir('/api/ml/piso/confirmar', { codigo: '800001' }, 'cajero@p.mx');
+    assert.equal(ok70.status, 200);
+    const d70 = await ok70.json() as any;
+    assert.equal(d70.ok, true);
+    assert.equal(d70.aplica, true);
+    assert.equal(d70.ajustada_a_100, true);
+    assert.equal(d70.precio_ml_base, 10_000);
+    assert.equal(d70.precio_con_comision, 8_400);
+
+    const resumen = await (await leer('/api/ml/piso/resumen', 'cajero@p.mx')).json() as any;
+    assert.equal(resumen.confirmadas_total, 2);
+    assert.equal(resumen.confirmadas_hoy, 2);
+
+    const vista = await (await pedir('/api/ml/lote/vista', { precio_minimo: 10_000, limite: 10, solo_con_portada: true, solo_confirmadas: true })).json() as any;
+    const item70 = vista.piezas.find((x: any) => x.id === id70);
+    assert.ok(item70, 'pieza de $70 aparece en vista del lote');
+    assert.equal(item70.precio_ml_estimado, 10_000);
+    assert.equal(item70.ajustada_a_100, true);
+
+    const pub = await (await pedir('/api/ml/lote/publicar', { precio_minimo: 10_000, limite: 10, solo_con_portada: true, solo_confirmadas: true })).json() as any;
+    assert.equal(pub.publicadas.find((x: any) => x.id === id70)?.precio_ml, 10_000);
   } finally { t.db.close(); }
 });

@@ -93,6 +93,9 @@ const RETOS: Rol[] = [...CAJA, 'capturista'];
 // Solo da porcentajes de la tienda de la CUENTA que pregunta, asi que la franja se pinta antes de que alguien escriba su PIN.
 const META_CAJA: Rol[] = [...CAJA];
 const TODOS: Rol[] = ['cajero', 'capturista'];
+// #1076: confirmar piezas de vitrina para ML en /piso (sin editar stock ni publicar). Arreglo propio: `esDeCaja` es false,
+// así `computadora` no queda bloqueada por PIN; gerencia (`dueno`) entra por `puede()`. Quedan fuera FEP, revendedora e inversionista.
+const PISO_ML: Rol[] = ['cajero', 'capturista', 'computadora', 'auxiliar', 'supervisor'];
 const DUENO: Rol[] = [];
 const AUXILIAR: Rol[] = ['auxiliar'];
 const INVERSIONISTA: Rol[] = ['inversionista'];
@@ -126,6 +129,7 @@ const PANTALLAS: Record<string, Rol[]> = {
   '/reportes': DUENO,
   '/tablero': INVERSIONISTA,   // #610: solo lectura, agregados
   '/mercadolibre': DUENO,
+  '/piso': PISO_ML,
   '/cuentas': DUENO,
   '/cm': DUENO,
   '/conteo': TODOS,
@@ -184,14 +188,14 @@ export function permiso(pathname: string, metodo: string): Regla {
   // #413: buscar/confirmar imagen en /admin, sin acceso de FEP.
   if (/^\/api\/borradores\/[^/]+\/imagen(?:\/buscar)?$/.test(ruta)) return CAPTURA;
   if (ruta === '/api/borradores' || ruta.startsWith('/api/borradores/')) return CAPTURA_FEP;
-  // La caja muestra la foto de cada pieza escaneada para detectar etiquetas cambiadas (Issue #358).
-  if (ruta.startsWith('/api/foto/')) return metodo === 'GET' ? [...CAPTURA_FEP, ...VENDER] : [...CAPTURA_FEP, ...CAJA];
+  // La caja muestra la foto de cada pieza escaneada para detectar etiquetas cambiadas (Issue #358) y /piso para vitrina ML (#1076).
+  if (ruta.startsWith('/api/foto/')) return metodo === 'GET' ? [...CAPTURA_FEP, ...VENDER, 'auxiliar', 'supervisor'] : [...CAPTURA_FEP, ...CAJA];
   // Etiquetas y su registro de enviadas (#440): lo usan la PC y el celular; el cajero no imprime.
   if (ruta === '/api/etiquetas' || ruta === '/api/etiquetas/enviadas' || ruta === '/api/etiquetas/pendientes' || ruta === '/api/etiquetas/deudas') return CAPTURA_FEP;
   // Leer la calibracion lo hacen tambien FEP y el celular; cambiarla, solo quien captura.
   if (ruta === '/api/calibracion') return metodo === 'GET' ? CAPTURA_FEP : CAPTURA;
   if (metodo === 'GET' && (ruta === '/api/piezas' || /^\/api\/piezas\/[^/]+$/.test(ruta))) return CAPTURA_FEP;
-  if (metodo === 'POST' && /^\/api\/piezas\/[^/]+\/(existencia|juntar)$/.test(ruta)) return CAPTURA_FEP;
+  if (metodo === 'POST' && /^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar)$/.test(ruta)) return CAPTURA_FEP;
   // Pedir un cambio de precio (#451): capturista o dueño. Listar y resolver (/api/solicitudes-precio) son del dueño, por omisión.
   if (metodo === 'POST' && /^\/api\/piezas\/[^/]+\/solicitud-precio$/.test(ruta)) return CAPTURA;
   if (ruta === '/api/marketplace' || /^\/api\/marketplace\/foto\/[^/]+$/.test(ruta)) return CAPTURA;
@@ -237,6 +241,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   // #800: las cuentas de una tienda activan notificaciones para recibir los avisos de apartados; el resto de /api/push/* sigue siendo del dueño.
   if (ruta === '/api/push/clave' || ruta === '/api/push/suscripcion') return CAJA;
   if (ruta === '/api/impresiones' || ruta.startsWith('/api/impresiones/')) return CAJA;
+  if (ruta === '/api/ml/piso/confirmar' && metodo === 'POST') return PISO_ML;
+  if (ruta === '/api/ml/piso/resumen' && metodo === 'GET') return PISO_ML;
 
   return DUENO;
 }

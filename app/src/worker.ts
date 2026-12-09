@@ -130,11 +130,15 @@ const RUTAS_VENDEDOR = new Set(['/captura', '/foto.js', '/tallas.js', '/api/salu
   // Espejo de captura (#775): reglas del cliente; la API se permite abajo.
   '/espejo-captura.js',
   // #463: «Cerrar sesión» del menú de /inventario (import dinámico).
-  '/cerrar-sesion.js']);
+  '/cerrar-sesion.js',
+  // #1076: pantalla dedicada para confirmar vitrina ML en piso.
+  '/piso']);
 const CORRECCION_CAPTURA = /^\/api\/borradores\/([^/]+)\/(existencia|talla|revision)$/;
 
 export function permitidaParaVendedor(pathname: string, metodo: string): boolean {
-  if (/^\/(inventario|pieza)(?:\.html)?\/?$/.test(pathname)) return metodo === 'GET';
+  if (/^\/(inventario|pieza|piso)(?:\.html)?\/?$/.test(pathname)) return metodo === 'GET';
+  if (pathname === '/api/ml/piso/confirmar' && metodo === 'POST') return true;
+  if (pathname === '/api/ml/piso/resumen' && metodo === 'GET') return true;
   if (pathname === '/api/piezas' || /^\/api\/piezas\/[^/]+$/.test(pathname) || /^\/api\/foto\/[^/]+$/.test(pathname)) return metodo === 'GET';
   if (/^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar|solicitud-precio)$/.test(pathname)) return metodo === 'POST';
   // Precios por revisar (#451): el servidor exige el rol de dueño para listar y resolver.
@@ -3171,7 +3175,7 @@ export default {
       if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tienda, usuario);
 
       if (pathname.startsWith('/api/ml/') || pathname === '/ml/callback') {
-        const respuestaML = await rutaML(request, env, url);
+        const respuestaML = await rutaML(request, env, url, usuario, correo, tienda);
         if (respuestaML) return respuestaML;
       }
 

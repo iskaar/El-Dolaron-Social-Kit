@@ -137,10 +137,10 @@
   <section class="panel" id="panel-lote" aria-labelledby="h-lote" hidden>
     <h2 id="h-lote">Publicar en lote</h2>
     <p class="nota" style="margin:-4px 0 10px">
-      Publica mercancía general nueva con 3 o más existencias (o confirmada en piso), sin duplicados ni marcas restringidas, validando cada pieza con Mercado Libre antes de crearla. <strong>No despausa ninguna publicación pausada.</strong>
+      Publica mercancía general nueva con 3 o más existencias (o confirmada en piso), sin duplicados ni marcas restringidas, validando cada pieza con Mercado Libre antes de crearla. Con +20 % entre $80 y $99 sube a $100; debajo de $80 no aplica. <strong>No despausa ninguna publicación pausada.</strong>
     </p>
     <div class="config-form" style="margin-top:0; padding-top:0; border-top:0">
-      <label for="lote-precio">Precio mínimo de tienda ($ MXN)
+      <label for="lote-precio">Precio mínimo en ML ($ MXN)
         <input id="lote-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100">
       </label>
       <label for="lote-limite">Piezas por lote (1–15)
@@ -168,6 +168,7 @@
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px">
       <button type="button" id="piso-activar" class="primario">Activar escáner Bluetooth</button>
       <button type="button" id="piso-camara">Cámara</button>
+      <a class="boton" href="/piso">Abrir pantalla de equipo (/piso) ↗</a>
       <span id="piso-estado" class="insignia neutro" role="status" style="margin-top:0">Escáner apagado</span>
     </div>
     <div class="config-form" style="margin-top:0; padding-top:10px">
@@ -1183,6 +1184,7 @@ function pintarVistaLote(d) {
           ].filter(Boolean).join(' · '))),
         h('div', { style: 'display:flex; flex-direction:column; gap:4px; align-items:flex-end' },
           h('span', { class: 'insignia ok' }, VIA_LOTE[x.via_esperada] ?? x.via_esperada),
+          x.ajustada_a_100 ? h('span', { class: 'insignia pausa' }, 'Sube a $100') : null,
           h('span', { class: `insignia ${x.existencia_confirmada_en ? 'ok' : 'pausa'}` },
             x.existencia_confirmada_en ? '✔ Confirmada en piso' : '⚠ Sin confirmar en piso'))))));
   } else {
@@ -1246,7 +1248,7 @@ $('lote-ver').addEventListener('click', async () => {
 $('lote-publicar').addEventListener('click', async () => {
   const opt = opcionesLote();
   if (opt.error) { $('lote-salida').replaceChildren(h('div', { class: 'aviso error' }, opt.error)); return; }
-  if (!confirm(`¿Publicar hasta ${opt.limite} piezas en Mercado Libre (tienda desde $${opt.precio_minimo / 100})?\n\nNo se despausará ninguna publicación pausada.`)) return;
+  if (!confirm(`¿Publicar hasta ${opt.limite} piezas en Mercado Libre (precio mínimo en ML $${opt.precio_minimo / 100})?\n\nNo se despausará ninguna publicación pausada.`)) return;
   $('lote-ver').disabled = $('lote-publicar').disabled = true;
   $('lote-salida').replaceChildren(h('p', { class: 'vacio' }, 'Validando y publicando el lote en Mercado Libre… esto puede tardar unos segundos.'));
   const cuerpo = ultimasCandidatasLote.length ? { ...opt, ids: ultimasCandidatasLote.slice(0, opt.limite) } : opt;
