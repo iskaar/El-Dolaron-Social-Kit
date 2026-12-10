@@ -568,3 +568,43 @@ test('#1076 /api/ml/piso/*: permisos por rol, rechazos sin imagen o < $80, ajust
     assert.equal(pub.publicadas.find((x: any) => x.id === id70)?.precio_ml, 10_000);
   } finally { t.db.close(); }
 });
+
+test('#1086 /api/ml/piso/mias y /quitar: cada quien ve y borra lo suyo, gerencia todo; cambiar existencia y reconfirmar', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const { t, pedir, leer, alta } = await prepararTienda();
+  try {
+    assert.equal(permitidaParaVendedor('/api/ml/piso/mias', 'GET'), true);
+    assert.equal(permitidaParaVendedor('/api/ml/piso/quitar', 'POST'), true);
+    for (const [correo, roles, edit] of [['cajero@p.mx', 'cajero', 0], ['cap-edit@p.mx', 'capturista', 1], ['fep@p.mx', 'finanzas', 1]] as const) {
+      t.db.prepare('insert into usuarios (correo, nombre, roles, activo, editar_inventario, caja, tienda, creado_en, actualizado_en) values (?, ?, ?, 1, ?, \'\', \'soledad\', \'\', \'\')')
+        .run(correo, correo, roles, edit);
+    }
+    const idA = await alta(1, { codigo: 'ED-810001', precio: 15_000, stock: 3 });
+    const idB = await alta(2, { codigo: 'ED-810002', precio: 15_000, stock: 2 });
+    assert.equal((await pedir('/api/ml/piso/confirmar', { codigo: 'ED-810001' }, 'cap-edit@p.mx')).status, 200);
+    assert.equal((await pedir('/api/ml/piso/confirmar', { codigo: 'ED-810002' }, 'cajero@p.mx')).status, 200);
+
+    const mias = async (correo: string) => await (await leer('/api/ml/piso/mias', correo)).json() as any;
+    const cap = await mias('cap-edit@p.mx');
+    assert.deepEqual(cap.piezas.map((p: any) => p.id), [idA]);
+    assert.equal(cap.puede_editar, true);
+    assert.equal((await mias('cajero@p.mx')).puede_editar, false);
+    assert.equal((await mias(DUENO)).piezas.length, 2, 'gerencia ve todo');
+    assert.equal((await leer('/api/ml/piso/mias', 'fep@p.mx')).status, 403);
+
+    // Cambiar existencia (ruta de siempre, auditada) borra la confirmación por el trigger; /piso la vuelve a confirmar.
+    assert.equal((await pedir(`/api/piezas/${idA}/existencia`, { id: crypto.randomUUID(), fijar_a: 5, esperado: 3, motivo: 'correccion' }, 'cap-edit@p.mx')).status, 200);
+    assert.equal((await mias('cap-edit@p.mx')).piezas.length, 0);
+    assert.equal((await pedir(`/api/piezas/${idA}/confirmar-existencia`, { codigo: 'ED-810001', esperado: 5 }, 'cap-edit@p.mx')).status, 200);
+    assert.equal((await mias('cap-edit@p.mx')).piezas[0].stock, 5);
+    // El cajero no cambia existencia.
+    assert.equal((await pedir(`/api/piezas/${idB}/existencia`, { id: crypto.randomUUID(), fijar_a: 1, esperado: 2, motivo: 'correccion' }, 'cajero@p.mx')).status, 403);
+
+    // Borrar: lo ajeno no, lo propio sí, sin tocar la existencia; gerencia cualquiera.
+    assert.equal((await pedir('/api/ml/piso/quitar', { id: idB }, 'cap-edit@p.mx')).status, 404);
+    assert.equal((await pedir('/api/ml/piso/quitar', { id: idA }, 'cap-edit@p.mx')).status, 200);
+    assert.deepEqual({ ...t.db.prepare('select stock, existencia_confirmada_en as e, existencia_confirmada_por as p from productos where id = ?').get(idA) as object }, { stock: 5, e: null, p: null });
+    assert.equal((await pedir('/api/ml/piso/quitar', { id: idB })).status, 200);
+    assert.equal((await mias(DUENO)).piezas.length, 0);
+  } finally { t.db.close(); }
+});

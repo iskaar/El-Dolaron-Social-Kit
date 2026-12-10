@@ -60,6 +60,13 @@
   .renglon-marca { font-weight: 800; flex: none; padding: 2px 8px; border-radius: 999px; font-size: 12px; }
   .renglon-marca.si { background: #eef6f0; color: var(--verde); }
   .renglon-marca.no { background: #fdecec; color: var(--rojo); }
+  .mia { display: grid; grid-template-columns: 56px 1fr; gap: 10px; padding: 10px 0; border-top: 1px solid var(--linea); font-size: 13px; }
+  .mia:first-child { border-top: 0; }
+  .mia img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; background: var(--linea); }
+  .mia .barra { margin-top: 6px; }
+  .mia input { width: 72px; font: inherit; font-size: 15px; padding: 7px 8px; border: 1px solid var(--linea); border-radius: 8px; }
+  a.boton { font-size: 14px; font-weight: 600; border: 1px solid var(--linea); border-radius: 8px; padding: 9px 14px; color: var(--texto); text-decoration: none; }
+  button.peligro { color: var(--rojo); border-color: #f0b4b7; }
 </style>
 </head>
 <body>
@@ -98,6 +105,13 @@
   <section class="panel" aria-labelledby="h-historial">
     <h2 id="h-historial">Últimos escaneos de esta sesión</h2>
     <div id="historial" class="historial"><p class="nota">Aún no has escaneado ninguna etiqueta.</p></div>
+  </section>
+
+  <section class="panel" aria-labelledby="h-mias">
+    <h2 id="h-mias">Mis confirmaciones (<span id="n-mias">0</span>)</h2>
+    <p class="nota">Todo lo que confirmaste y sigue en piso, desde cualquier celular. Si la pieza se vende, sale de aquí.</p>
+    <p class="nota" id="estado-mias" role="status" aria-live="polite"></p>
+    <div id="mias"></div>
   </section>
 </main>
 
@@ -228,7 +242,7 @@ async function procesar(raw) {
     feedback(ok);
     pintarResultado(ok, datos, codigo);
     agregarHistorial(ok, codigo, datos);
-    if (ok) void cargarResumen();
+    if (ok) { void cargarResumen(); void cargarMias(); }
   } catch {
     sesionNoAplica++;
     $('c-sesion-no').textContent = String(sesionNoAplica);
@@ -285,7 +299,73 @@ $('btn-camara').addEventListener('click', async () => {
 document.addEventListener('visibilitychange', () => { if (document.hidden) void detenerCamara(); });
 addEventListener('blur', () => { void detenerCamara(); });
 
+// #1086: ver, editar (ficha /pieza), cambiar existencia y quitar lo confirmado. La lista sale de D1, no de esta sesión.
+const avisoMias = (texto) => { $('estado-mias').textContent = texto; };
+
+async function cargarMias() {
+  const r = await fetch('/api/ml/piso/mias').catch(() => null);
+  const d = r?.ok ? await r.json().catch(() => null) : null;
+  if (!d) return avisoMias('No se pudo cargar tu lista. Revisa la conexión.');
+  $('n-mias').textContent = String(d.piezas.length);
+  $('mias').replaceChildren(...(d.piezas.length ? d.piezas.map((p) => renglonMio(p, d.puede_editar)) : [h('p', { class: 'nota' }, 'Aún no tienes piezas confirmadas.')]));
+}
+
+function renglonMio(p, puedeEditar) {
+  const fecha = new Date(p.confirmada_en).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
+  const cantidad = h('input', { type: 'number', min: 0, max: 999, step: 1, value: p.stock, 'aria-label': `Existencia de ${p.codigo}` });
+  const guardar = h('button', { type: 'button', onclick: () => void cambiarExistencia(p, cantidad, guardar) }, 'Guardar existencia');
+  const foto = h('img', { src: `/api/foto/${encodeURIComponent(p.id)}`, alt: '', loading: 'lazy' });
+  foto.addEventListener('error', () => { foto.style.visibility = 'hidden'; });
+  return h('div', { class: 'mia' }, foto,
+    h('div', { style: 'min-width:0' },
+      h('div', {}, h('strong', {}, p.codigo), ` · ${p.nombre}`),
+      h('div', { class: 'nota' }, [p.marca || 'Sin marca', pesos(p.precio), `Existencias: ${p.stock}`, fecha].join(' · ')),
+      h('div', { class: 'barra' },
+        puedeEditar ? [cantidad, guardar] : null,
+        h('a', { class: 'boton', href: `/pieza?q=${encodeURIComponent(p.codigo)}` }, 'Editar'),
+        h('button', { type: 'button', class: 'peligro', onclick: () => void quitar(p) }, 'Borrar'))));
+}
+
+async function enviar(ruta, cuerpo) {
+  const r = await fetch(ruta, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'No se pudo guardar.');
+  return d;
+}
+
+// Cambiar la existencia borra la confirmación (trigger de la migración 068): si quedan piezas, se vuelve a confirmar con la nueva.
+async function cambiarExistencia(p, input, boton) {
+  const nueva = Number(input.value);
+  if (!Number.isInteger(nueva) || nueva < 0 || nueva > 999) return avisoMias('Escribe una existencia de 0 a 999.');
+  if (nueva === p.stock) return avisoMias(`${p.codigo} ya tiene ${nueva}.`);
+  boton.disabled = true;
+  try {
+    await enviar(`/api/piezas/${encodeURIComponent(p.id)}/existencia`, { id: crypto.randomUUID(), fijar_a: nueva, esperado: p.stock, motivo: 'correccion' });
+    if (nueva > 0) await enviar(`/api/piezas/${encodeURIComponent(p.id)}/confirmar-existencia`, { codigo: p.codigo, esperado: nueva });
+    avisoMias(nueva > 0 ? `${p.codigo}: existencia en ${nueva}.` : `${p.codigo}: existencia en 0, sale de tu lista.`);
+  } catch (e) {
+    avisoMias(`${p.codigo}: ${e.message}`);
+  } finally {
+    boton.disabled = false;
+    void cargarMias();
+    void cargarResumen();
+  }
+}
+
+async function quitar(p) {
+  if (!confirm(`¿Borrar la confirmación de ${p.codigo} · ${p.nombre}? La existencia no cambia.`)) return;
+  try {
+    await enviar('/api/ml/piso/quitar', { id: p.id });
+    avisoMias(`${p.codigo}: confirmación borrada.`);
+  } catch (e) {
+    avisoMias(`${p.codigo}: ${e.message}`);
+  }
+  void cargarMias();
+  void cargarResumen();
+}
+
 void cargarResumen();
+void cargarMias();
 </script>
 </body>
 </html>

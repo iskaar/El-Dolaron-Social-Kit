@@ -15,7 +15,7 @@
  */
 
 import { correoADuenos } from './avisos.ts';
-import { TIENDA_CENTRAL, type Usuario } from './cuentas.ts';
+import { TIENDA_CENTRAL, puedeEditarInventario, type Usuario } from './cuentas.ts';
 import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
 import { tallaUs } from '../public/tallas.js';
 import { delDia, hoyTienda } from './reportes.ts';
@@ -2682,6 +2682,36 @@ async function resumenPisoML(env: Env, usuario: Usuario | null, tienda: string):
   });
 }
 
+/**
+ * GET /api/ml/piso/mias (#1086): lo que la cuenta confirmó en piso y sigue confirmado (gerencia ve todo). El rastro vive en
+ * `existencia_confirmada_por`, que el trigger de la migración 068 borra cuando cambia el stock: lo vendido sale de la lista.
+ * `puede_editar` dice si la pantalla ofrece cambiar la existencia (la ruta de existencia vuelve a cobrar el permiso).
+ */
+async function misConfirmacionesPiso(env: Env, usuario: Usuario | null, correo: string, tienda: string): Promise<Response> {
+  const gerencia = Boolean(usuario?.roles.includes('dueno'));
+  if (!gerencia && tienda && tienda !== TIENDA_CENTRAL) return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.' }, 403);
+  // ponytail: tope de 500, paginar si alguien confirma más.
+  const { results } = await env.DB.prepare(
+    `select id, codigo, nombre, marca, precio, stock, existencia_confirmada_en as confirmada_en, existencia_confirmada_por as confirmada_por
+     from productos where propietario = 'dolaron' and existencia_confirmada_en is not null and (? or existencia_confirmada_por = ?)
+     order by existencia_confirmada_en desc limit 500`,
+  ).bind(gerencia ? 1 : 0, correo).all();
+  return json({ piezas: results, puede_editar: puedeEditarInventario(usuario) });
+}
+
+/** POST /api/ml/piso/quitar (#1086): borra la confirmación propia (gerencia, cualquiera). No toca existencia. */
+async function quitarConfirmacionPiso(request: Request, env: Env, usuario: Usuario | null, correo: string): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => null)) as { id?: unknown } | null;
+  const id = typeof cuerpo?.id === 'string' ? cuerpo.id : '';
+  if (!id) return json({ error: 'Falta la pieza.' }, 400);
+  const gerencia = usuario?.roles.includes('dueno') ? 1 : 0;
+  const { meta } = await env.DB.prepare(
+    `update productos set existencia_confirmada_en = null, existencia_confirmada_por = null
+     where id = ? and propietario = 'dolaron' and existencia_confirmada_en is not null and (? or existencia_confirmada_por = ?)`,
+  ).bind(id, gerencia, correo).run();
+  return meta.changes === 1 ? json({ ok: true }) : json({ error: 'Esa confirmación ya no está o no es tuya.' }, 404);
+}
+
 /* ---------- enrutador ---------- */
 
 /**
@@ -2703,6 +2733,8 @@ export async function rutaML(
 
   if (pathname === '/api/ml/piso/confirmar' && metodo === 'POST') return confirmarEscaneoPisoML(request, env, usuario, correo, tienda);
   if (pathname === '/api/ml/piso/resumen' && metodo === 'GET') return resumenPisoML(env, usuario, tienda);
+  if (pathname === '/api/ml/piso/mias' && metodo === 'GET') return misConfirmacionesPiso(env, usuario, correo, tienda);
+  if (pathname === '/api/ml/piso/quitar' && metodo === 'POST') return quitarConfirmacionPiso(request, env, usuario, correo);
 
   if (pathname === '/api/ml/estado' && metodo === 'GET') return estado(env);
   if (pathname === '/api/ml/config' && metodo === 'PUT') return guardarConfig(request, env);
