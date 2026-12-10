@@ -44,10 +44,8 @@ function montar() {
     const folio = nuevo.cuerpo.folio as string;
     for (let i = 0; i < unidades; i += 1) assert.equal((await cap(`/api/bultos/${folio}/piezas`, { id: crypto.randomUUID(), codigo })).status, 201);
     if (hasta !== 'abierto') assert.equal((await cap(`/api/bultos/${folio}/cerrar`, {})).status, 200);
-    if (hasta === 'recibido') {
-      const pc = await terminal(destino === 'salk' ? PC_SALK : PC_ROMERO);
-      assert.equal((await pc('/api/bultos/recibir', { folio })).status, 200);
-    }
+    // #1081: recibir el bulto completo sin escanear es de gerencia; la caja lo recibe escaneando pieza por pieza.
+    if (hasta === 'recibido') assert.equal((await yo(DUENO)('/api/bultos/recibir', { folio })).status, 200);
     return folio;
   };
   const reportes = async (consulta = '') => (await yo(DUENO)(`/api/reportes?dias=7${consulta}`, undefined, 'GET'));

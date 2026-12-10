@@ -367,13 +367,14 @@ export const ESCENARIOS = [
     pasos: [
       'No lo cobres: un código que empieza con BU- es un bulto de mercancía que viaja entre tiendas.',
       'Toca «Más», arriba, y luego «Bultos».',
-      'En la pestaña «Recibir», escanea la etiqueta de cada pieza: entra a tu tienda y la pantalla dice cuántas faltan. Compara el nombre con la pieza que tienes en la mano.',
+      'En la pestaña «Recibir», escanea la etiqueta del bulto (o escribe su folio y toca «Leer código»): se abre su lista, con cuántas llevas de cada artículo (por ejemplo 2 de 3). Rojo es que no ha llegado ninguna; amarillo, que llegaron algunas; verde, que llegaron todas. Abrirlo no recibe nada.',
+      'Escanea la etiqueta de cada pieza: entra a tu tienda. Compara el nombre con la pieza que tienes en la mano. Si suena grave y sale un aviso, esa pieza NO entró: toca «Entendido» y apártala.',
       'Si sale «Sin respuesta en», no la escanees otra vez: toca «Reintentar». Si una pieza no viene en el bulto, toca «Avisar a gerencia».',
-      'Si no puedes escanear, escribe el folio (BU-XXXXX) y toca «Recibir»: el bulto entra completo.',
+      'Al terminar, toca «Terminé de revisar»: si falta algo o sobró una pieza, gerencia recibe un aviso.',
     ],
-    ojo: 'Si en el bulto sobra o falta una pieza, no la cobres: apártala y avisa a gerencia con el folio del bulto. Solo gerencia lo corrige, en «Sobrantes y faltantes».',
+    ojo: 'Si en el bulto sobra o falta una pieza, no la cobres: apártala y avisa a gerencia con el folio del bulto. Solo gerencia recibe un bulto completo sin escanear y corrige sobrantes y faltantes, en «Sobrantes y faltantes».',
     pantalla: 'caja',
-    textos: [['bultos', 'Sobrantes y faltantes'], 'Más', 'es un bulto, no una pieza', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'BU-XXXXX'], ['bultos', 'Sin respuesta en'], ['bultos', 'Reintentar'], ['bultos', 'Avisar a gerencia']],
+    textos: [['bultos', 'Sobrantes y faltantes'], 'Más', 'es un bulto, no una pieza', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'Entendido'], ['bultos', 'Sin respuesta en'], ['bultos', 'Reintentar'], ['bultos', 'Avisar a gerencia'], ['bultos', 'Leer código'], ['bultos', 'Terminé de revisar']],
   },
   {
     id: 'cliente-se-arrepiente', categoria: 'cobrar', titulo: 'El cliente se arrepiente antes de pagar',

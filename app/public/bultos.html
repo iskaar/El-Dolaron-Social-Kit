@@ -33,6 +33,27 @@
   .aviso.ok { color: var(--verde); }
   .vacio, small { color: #5b6478; font-size: 13px; }
   .total { font-weight: 700; }
+  /* #1081: lista agrupada al recibir. El color nunca va solo: cada renglón lleva su símbolo y «n de m». */
+  .contadores { display: flex; gap: 24px; flex-wrap: wrap; margin: 4px 0 12px; }
+  .contadores b { display: block; font-size: 34px; line-height: 1.1; }
+  .reng { display: flex; gap: 10px; align-items: center; padding: 10px 12px; margin-bottom: 6px; border-radius: 8px; border-left: 8px solid; }
+  .reng .simbolo { font-size: 22px; font-weight: 800; width: 1.2em; text-align: center; }
+  .reng .grande { flex: 1; min-width: 140px; }
+  .reng .nde { font-size: 20px; font-weight: 800; white-space: nowrap; }
+  .est-ninguna { background: #fde8e8; border-color: var(--rojo); color: #6b0e13; }
+  .est-algunas { background: #fff3c4; border-color: #c98f00; color: #4d3800; }
+  .est-todas { background: #e0f3e5; border-color: var(--verde); color: #123f1c; }
+  .reng small { color: inherit; opacity: .85; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .de-otro { color: #7a4a00; font-weight: 700; }
+  /* Rechazo que bloquea: nadie escanea ni toca nada hasta «Entendido» (o «Reintentar»). */
+  dialog { border: 0; border-radius: 14px; padding: 22px; width: min(560px, calc(100% - 32px)); }
+  dialog::backdrop { background: rgba(10, 16, 30, .65); }
+  #bloqueo { border-top: 10px solid var(--rojo); }
+  #bloqueo h2 { font-size: 24px; margin: 0 0 12px; }
+  #bloqueo p { font-size: 22px; font-weight: 700; margin: 0 0 12px; }
+  #bloqueo button, #conteo button { font-size: 18px; padding: 14px 22px; }
+  #conteo input { font-size: 28px; width: 100%; margin: 8px 0; }
   [hidden] { display: none !important; }
 </style>
 <script src="/cajero.js"></script>
@@ -67,7 +88,7 @@
         <button type="button" id="agregar">Agregar</button>
       </div>
       <p class="aviso" id="aviso-armar" role="status"></p>
-      <p class="fila" id="reintento-armar" hidden><button type="button" data-reintentar>Reintentar</button></p>
+      <div id="rechazadas-armar"></div>
       <div id="lineas"></div>
       <p class="total" id="resumen-abierto"></p>
       <div class="fila">
@@ -92,19 +113,36 @@
   <section id="v-recibir">
     <div class="panel">
       <h2>Recibir un bulto</h2>
-      <p class="vacio" style="margin-top:0">Escanea la etiqueta de cada pieza: entra a esta tienda y el sistema encuentra su bulto. Revisa que el nombre sea el de la pieza que tienes en la mano. Las bandas y los botes no se escanean. Si no puedes escanear, escribe el folio del bulto (BU- y cinco caracteres): entra completo.</p>
+      <p class="vacio" style="margin-top:0">Escanea la etiqueta del bulto para abrir su lista y luego la de cada pieza: entra a esta tienda. Revisa que el nombre sea el de la pieza que tienes en la mano. Las bandas y los botes no se escanean. Si no puedes escanear, escribe el folio del bulto (BU- y cinco caracteres): solo abre la lista, no recibe nada. Al terminar toca «Terminé de revisar».</p>
       <div class="fila">
-        <input type="text" id="folio" placeholder="Escanea una pieza (o escribe BU-XXXXX)" autocomplete="off" autocapitalize="characters" maxlength="40">
-        <button type="button" id="recibir">Recibir</button>
+        <input type="text" id="folio" placeholder="Escanea la etiqueta del bulto o una pieza" autocomplete="off" autocapitalize="characters" maxlength="40">
+        <button type="button" id="recibir">Leer código</button>
       </div>
       <p class="aviso" id="aviso-recibir" role="status"></p>
-      <p class="fila" id="reintento-recibir" hidden><button type="button" data-reintentar>Reintentar</button></p>
       <div id="rechazadas"></div>
-      <div id="recibido"></div>
+    </div>
+    <div class="panel" id="recibiendo" hidden>
+      <h2>Bulto <span class="folio" id="folio-recibiendo"></span> <small id="de-recibiendo"></small></h2>
+      <p class="vacio" id="nota-recibiendo" hidden></p>
+      <div class="contadores">
+        <div><b id="c-piezas"></b><small>piezas recibidas</small></div>
+        <div><b id="c-articulos"></b><small>artículos completos</small></div>
+      </div>
+      <div id="lista-recibir"></div>
+      <div id="de-otro" hidden><h3>De otro bulto</h3><div id="lista-de-otro"></div></div>
+      <div class="fila">
+        <button type="button" id="termine">Terminé de revisar</button>
+        <button type="button" class="claro" id="dejar">Dejar este bulto y abrir otro</button>
+      </div>
+      <p class="aviso" id="aviso-termine" role="status"></p>
     </div>
     <div class="panel">
       <h2>Esperados en esta tienda</h2>
       <div id="entrantes"></div>
+    </div>
+    <div class="panel">
+      <h2>Recibidos esta semana</h2>
+      <div id="recibidos-semana"></div>
     </div>
   </section>
   <section id="v-ajustar" hidden>
@@ -131,9 +169,22 @@
     </div>
   </section>
 </main>
+<dialog id="bloqueo" aria-labelledby="bloqueo-titulo" aria-describedby="bloqueo-texto">
+  <h2 id="bloqueo-titulo">Revisa esto</h2>
+  <div id="bloqueo-texto" role="alert"></div>
+  <button type="button" id="bloqueo-ok">Entendido</button>
+</dialog>
+<dialog id="conteo" aria-labelledby="conteo-titulo">
+  <h2 id="conteo-titulo">Cuenta las piezas de la caja</h2>
+  <p class="vacio">Cuéntalas una por una y escribe cuántas son. El bulto solo se cierra si coincide con el sistema.</p>
+  <input type="text" id="conteo-n" inputmode="numeric" autocomplete="off" aria-label="Piezas contadas en la caja" maxlength="4">
+  <p class="aviso" id="aviso-conteo" role="alert"></p>
+  <div class="fila"><button type="button" id="conteo-ok">Cerrar e imprimir etiqueta</button><button type="button" class="claro" id="conteo-cancelar">Cancelar</button></div>
+</dialog>
 <script type="module">
 import { escucharLector } from '/lector.js';
 import { tsplBulto, conectarEtiquetera, etiqueteraLista, mandarTspl, errorEnvio } from '/etiquetera.js';
+import { agruparLineas, contadores } from '/bultos-lista.js';
 
 const $ = (id) => document.getElementById(id);
 const escapar = (texto) => String(texto ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -145,6 +196,62 @@ const pedir = async (ruta, cuerpo, metodo = cuerpo === undefined ? 'GET' : 'POST
     ...(cuerpo === undefined ? {} : { body: JSON.stringify(cuerpo) }) });
   return { ok: r.ok, status: r.status, cuerpo: await r.json().catch(() => ({})) };
 };
+
+// ponytail: copia de caja.html (#817); extraer a un módulo cuando se toque la caja
+// Tonos de la caja (#817): agudo al agregar una pieza, grave y doble al rechazar un código. Sin archivos de audio.
+// Para calibrar en la tienda con el parlante real: frecuencia (Hz), duración (ms) y volumen (0 a 1) de cada tono.
+const TONO_PIEZA = { hz: 1500, ms: 70, volumen: 0.25, veces: 1, pausaMs: 0 };
+const TONO_RECHAZO = { hz: 280, ms: 110, volumen: 0.35, veces: 2, pausaMs: 70 };
+let audio = null;
+/** Si el navegador no deja sonar (sin audio, o aún sin un gesto del cajero), no pasa nada. */
+function sonar({ hz, ms, volumen, veces, pausaMs }) {
+  try {
+    audio ??= new AudioContext();
+    if (audio.state === 'suspended') audio.resume().catch(() => {});
+    for (let i = 0; i < veces; i++) {
+      const inicio = audio.currentTime + (i * (ms + pausaMs)) / 1000;
+      const oscilador = audio.createOscillator();
+      const ganancia = audio.createGain();
+      oscilador.frequency.value = hz;
+      ganancia.gain.setValueAtTime(volumen, inicio);
+      ganancia.gain.exponentialRampToValueAtTime(0.001, inicio + ms / 1000);   // sin el «clic» del corte seco
+      oscilador.connect(ganancia).connect(audio.destination);
+      oscilador.start(inicio);
+      oscilador.stop(inicio + ms / 1000);
+    }
+  } catch { /* sin sonido */ }
+}
+
+/* ---------- rechazos (#1081): suenan, bloquean la pantalla hasta «Entendido» y quedan en una lista que sobrevive a recargar ---------- */
+const leer = (clave) => { try { return JSON.parse(sessionStorage.getItem(`bultos-${clave}`) ?? 'null'); } catch { return null; } };
+const escribir = (clave, valor) => { try { valor == null ? sessionStorage.removeItem(`bultos-${clave}`) : sessionStorage.setItem(`bultos-${clave}`, JSON.stringify(valor)); } catch { /* sin almacenamiento */ } };
+let avisos = [], reintentos = new Set();   // lo que dice el aviso abierto y lo que «Reintentar» vuelve a mandar
+function bloquear(texto, reintentar) {
+  sonar(TONO_RECHAZO);
+  avisos.push(texto);
+  if (reintentar) reintentos.add(reintentar);
+  $('bloqueo-titulo').textContent = reintentos.size ? 'Sin respuesta' : 'Revisa esto';
+  $('bloqueo-texto').innerHTML = avisos.map((t) => `<p>${escapar(t)}</p>`).join('');
+  $('bloqueo-ok').textContent = reintentos.size ? 'Reintentar' : 'Entendido';
+  if (!$('bloqueo').open) $('bloqueo').showModal();
+}
+$('bloqueo-ok').addEventListener('click', () => {
+  const volver = [...reintentos]; avisos = []; reintentos = new Set();
+  $('bloqueo').close();
+  volver.forEach((f) => f());
+});
+$('bloqueo').addEventListener('cancel', (e) => e.preventDefault());   // Escape no lo cierra
+$('bloqueo').addEventListener('close', () => { if (avisos.length) $('bloqueo').showModal(); });   // ni un segundo Escape (Chrome lo cierra aunque se cancele)
+/** Con el aviso abierto un escaneo nuevo no entra: vuelve a sonar el rechazo y se dice. */
+const hayAviso = () => { if (!$('bloqueo').open) return false; sonar(TONO_RECHAZO); return true; };
+/** La lista de rechazos de una pantalla: cada uno con el bulto en que pasó (vacío si no había) para no mezclarlos al abrir otro. */
+const rechazos = (clave) => ({
+  de: (folio) => (leer(clave) ?? []).filter((r) => !r.folio || r.folio === folio),
+  agregar(r) { escribir(clave, [{ id: crypto.randomUUID(), ...r }, ...(leer(clave) ?? [])].slice(0, 100)); },
+  marcar(id, cambios) { escribir(clave, (leer(clave) ?? []).map((r) => r.id === id ? { ...r, ...cambios } : r)); },
+  quitar(folio) { escribir(clave, (leer(clave) ?? []).filter((r) => r.folio && r.folio !== folio)); },   // los de ese bulto y los de «sin bulto»
+});
+const rechazosArmar = rechazos('rechazos-armar'), rechazosRecibir = rechazos('rechazos-recibir');
 
 const { usuario } = await (await fetch('/api/yo')).json();
 const roles = usuario?.activo ? usuario.roles : [];
@@ -162,7 +269,8 @@ function ir(vista) {
   if (vista === 'camino') cargarCamino();
   if (vista === 'recibir') cargarEntrantes();
   if (vista === 'ajustar') cargarRecibidos();
-  (vista === 'armar' ? ($('abierto').hidden ? $('destino') : $('codigo')) : vista === 'recibir' ? $('folio') : document.body).focus?.();
+  // Sin bulto abierto el foco va al botón, no al selector: un campo ajeno se come la ráfaga del lector y la pieza se perdería sin avisar.
+  (vista === 'armar' ? ($('abierto').hidden ? $('crear') : $('codigo')) : vista === 'recibir' ? $('folio') : document.body).focus?.();
 }
 document.querySelector('nav').addEventListener('click', (e) => { const b = e.target.closest('[data-vista]'); if (b) ir(b.dataset.vista); });
 
@@ -172,12 +280,31 @@ $('destino').innerHTML = nombresDeTiendas.filter(([c]) => dueno || c !== 'soleda
 $('origen').innerHTML = nombresDeTiendas.map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
 $('fila-origen').hidden = !dueno;   // solo gerencia arma desde una sucursal (regresar mercancía a Soledad)
 
-const lineas = (b) => b.lineas.length === 0 ? '<p class="vacio">Sin piezas todavía.</p>' : b.lineas.map((l) => `
-  <div class="fila"><span class="grande"><b>${escapar(l.codigo)}</b> ${escapar(l.nombre)} <small>×${l.cantidad} · ${pesos(l.precio)}</small></span>
-    ${b.estado === 'abierto' ? `<button type="button" class="claro" data-quitar="${l.id}">Quitar</button>` : ''}</div>`).join('');
+// Un renglón por artículo (×n); «Quitar» saca el renglón más reciente del grupo, por la misma ruta de siempre.
+const lineas = (b) => b.lineas.length === 0 ? '<p class="vacio">Sin piezas todavía.</p>' : agruparLineas(b.lineas).map((g) => `
+  <div class="fila"><span class="grande"><b>${escapar(g.codigo)}</b> ${escapar(g.nombre)} <small>×${g.total} · ${pesos(g.precio)}</small></span>
+    ${b.estado === 'abierto' ? `<button type="button" class="claro" data-quitar="${g.ultima.id}">Quitar ${g.ultima.cantidad}</button>` : ''}</div>`).join('');
+/** Un rechazo: suena, bloquea hasta «Entendido», queda en la lista de su pantalla y en el aviso de arriba (#1081). */
+function rechazar(pantalla, { codigo = '', texto, ...extra }) {
+  const folio = (pantalla === 'armar' ? abierto : recibiendo)?.folio ?? '';
+  (pantalla === 'armar' ? rechazosArmar : rechazosRecibir).agregar({ codigo, texto, folio, ...extra });
+  const completo = codigo ? `${codigo}: ${texto}` : texto;
+  aviso(`aviso-${pantalla}`, completo);
+  pintarRechazos(pantalla);
+  bloquear(completo);
+}
+function pintarRechazos(pantalla) {
+  const armar = pantalla === 'armar', lista = (armar ? rechazosArmar : rechazosRecibir).de((armar ? abierto : recibiendo)?.folio ?? '');
+  $(armar ? 'rechazadas-armar' : 'rechazadas').innerHTML = lista.length === 0 ? '' : `<h3>${armar ? 'No se guardaron' : 'No entraron'} (${lista.length})</h3>${lista.map((r) => `
+    <div class="fila"><span class="grande aviso">${r.codigo ? `${escapar(r.codigo)}: ` : ''}${escapar(r.texto)}</span>
+      ${r.sobra && !armar ? `<button type="button" class="claro" data-avisar="${escapar(r.sobra)}" data-id="${r.id}" ${r.avisado ? 'disabled' : ''}>${r.avisado ? 'Gerencia avisada' : 'Avisar a gerencia'}</button>` : ''}</div>`).join('')}${
+    armar ? '<p><button type="button" class="claro" data-borrar>Borrar lista</button></p>' : ''}`;
+}
+$('rechazadas-armar').addEventListener('click', (e) => { if (e.target.closest('[data-borrar]')) { rechazosArmar.quitar(abierto?.folio ?? ''); pintarRechazos('armar'); } });
 function pintarAbierto(b) {
   abierto = b.estado === 'abierto' ? b : null;
   $('abierto').hidden = !abierto;
+  pintarRechazos('armar');
   if (!abierto) return;
   $('folio-abierto').textContent = b.folio;
   $('destino-abierto').textContent = b.destino_nombre;
@@ -207,11 +334,12 @@ $('crear').addEventListener('click', async () => {
 });
 // Cada escaneo lleva su UUID y espera su turno (#982): dos piezas iguales seguidas son dos escaneos, y si la red falla la fila se detiene
 // y «Reintentar» manda el MISMO escaneo, así que el servidor no lo cuenta dos veces.
+// Si la red falla, la fila se detiene y abre un aviso con «Reintentar»; lo que ya estaba en la fila se termina de mandar aunque otro escaneo se rechace.
 function filaDeEscaneos(clave, enviar, alResponder) {
   const fila = []; let ocupada = false, detenida = false;
   const avanzar = async () => {
     if (ocupada || !fila.length) return;
-    ocupada = true; detenida = false; $(`reintento-${clave}`).hidden = true;
+    ocupada = true; detenida = false;
     while (fila.length) {
       const e = fila[0], r = await enviar(e).catch(() => null);
       if (!r || r.status >= 500 || r.status === 401) { detenida = true; break; }
@@ -220,32 +348,47 @@ function filaDeEscaneos(clave, enviar, alResponder) {
     }
     ocupada = false;
     if (detenida) {
-      $(`reintento-${clave}`).hidden = false;
-      aviso(`aviso-${clave}`, `Sin respuesta en ${fila[0].codigo}. No la escanees otra vez: toca «Reintentar».${fila.length > 1 ? ` Esperan ${fila.length} escaneos.` : ''}`);
+      const texto = `Sin respuesta en ${fila[0].codigo}. No la escanees otra vez: toca «Reintentar».${fila.length > 1 ? ` Esperan ${fila.length} escaneos.` : ''}`;
+      aviso(`aviso-${clave}`, texto);
+      bloquear(texto, avanzar);
     }
   };
-  $(`reintento-${clave}`).addEventListener('click', (e) => { if (e.target.closest('[data-reintentar]')) avanzar(); });
   return {
     meter(e) {
-      if (detenida) return aviso(`aviso-${clave}`, `Primero toca «Reintentar». ${e.codigo} no se guardó: escanéala después.`);
+      if (detenida) return bloquear(`Primero toca «Reintentar». ${e.codigo} no se guardó: escanéala después.`, avanzar);
       fila.push({ ...e, id: crypto.randomUUID() }); avanzar();
     },
     pendientes: () => fila.length,
   };
 }
 const filaArmar = filaDeEscaneos('armar', (e) => pedir(`/api/bultos/${e.folio}/piezas`, { id: e.id, codigo: e.codigo }), (r, e) => {
-  if (!r.ok) return aviso('aviso-armar', `${e.codigo}: ${r.cuerpo.error ?? 'No se pudo agregar.'}`);
+  if (!r.ok) return rechazar('armar', { codigo: e.codigo, texto: r.cuerpo.error ?? 'No se pudo agregar.', folio: e.folio });
+  sonar(TONO_PIEZA);
   if (abierto?.folio === e.folio) pintarAbierto(r.cuerpo);
   const a = r.cuerpo.agregada;
   aviso('aviso-armar', a ? `${a.codigo} · ${a.nombre}` : 'Ya estaba agregada.', true);
 });
-function agregar(codigo) { if (abierto && codigo.trim()) filaArmar.meter({ folio: abierto.folio, codigo: codigo.trim() }); }
+function agregar(codigo) {
+  if (!codigo.trim() || hayAviso()) return;
+  if (!abierto) return rechazar('armar', { codigo: codigo.trim(), texto: 'No hay bulto abierto: toca «Abrir bulto» o «Continuar». Esa pieza NO se guardó.' });
+  filaArmar.meter({ folio: abierto.folio, codigo: codigo.trim() });
+}
 // El bulto no se cierra, se cancela ni se suelta con escaneos por guardar.
-const faltaGuardar = () => filaArmar.pendientes() > 0 && (aviso('aviso-armar', 'Todavía se guardan escaneos: espera o toca «Reintentar».'), true);
+const faltaGuardar = () => filaArmar.pendientes() > 0 && (aviso('aviso-armar', 'Todavía se guardan escaneos: espera.'), true);
 $('agregar').addEventListener('click', () => { const c = $('codigo').value; $('codigo').value = ''; agregar(c); $('codigo').focus(); });
 $('codigo').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('agregar').click(); } });
-// El lector manda ráfagas de teclas fuera de los campos: se toman como un código escaneado.
-escucharLector(({ codigo }) => { if (!$('v-armar').hidden && abierto) agregar(codigo); else if (!$('v-recibir').hidden) { entrada(codigo); } else if (!$('v-ajustar').hidden && ajustando) mover('sobro', codigo); }, { alCortar: () => { for (const v of ['armar', 'recibir', 'ajuste']) aviso(`aviso-${v}`, 'Lectura incompleta: escanea otra vez.'); } });
+// El lector manda ráfagas de teclas fuera de los campos: se toman como un código escaneado. Un Enter de ráfaga con el foco en un botón
+// (el «Entendido» del aviso) no lo toca: lector.js lo consume (src/lector.test.ts, «consumen Enter sobre un botón»).
+const lecturaIncompleta = 'Lectura incompleta: escanea otra vez.';
+escucharLector(({ codigo }) => {
+  if (!$('v-armar').hidden) agregar(codigo);
+  else if (!$('v-recibir').hidden) entrada(codigo);
+  else if (!$('v-ajustar').hidden && ajustando) mover('sobro', codigo);
+}, { alCortar: () => {
+  if (!$('v-armar').hidden) rechazar('armar', { texto: lecturaIncompleta });
+  else if (!$('v-recibir').hidden) rechazar('recibir', { texto: lecturaIncompleta });
+  else aviso('aviso-ajuste', lecturaIncompleta);
+} });
 $('lineas').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-quitar]');
   if (!b || !abierto) return;
@@ -274,11 +417,27 @@ async function imprimirEtiqueta(b, aviso_) {
   aviso(aviso_, ok ? `Etiqueta de ${b.folio} impresa. Pégala al bulto.` : `No salió la etiqueta (${errorEnvio() || 'sin enlace'}). Reimprime desde «En camino».`, ok);
   return ok;
 }
-$('cerrar').addEventListener('click', async () => {
+// #1081: antes de cerrar se cuentan las piezas de la caja y se escribe el número; solo cierra si es el del sistema. El clic de «Cerrar e imprimir
+// etiqueta» del diálogo es el gesto que gasta el permiso de la impresora, igual que antes el del botón: la comparación es local y no espera nada.
+$('cerrar').addEventListener('click', () => {
   if (!abierto || faltaGuardar()) return;
-  const r = await pedir(`/api/bultos/${abierto.folio}/cerrar`, {});
+  $('conteo-n').value = ''; aviso('aviso-conteo', '');
+  $('conteo').showModal();
+  $('conteo-n').focus();
+});
+$('conteo-cancelar').addEventListener('click', () => $('conteo').close());
+$('conteo-n').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('conteo-ok').click(); } });
+$('conteo-ok').addEventListener('click', async () => {
+  if (!abierto || faltaGuardar()) return;
+  const dicho = $('conteo-n').value.trim();
+  if (!/^\d{1,4}$/.test(dicho)) return aviso('aviso-conteo', 'Escribe cuántas piezas contaste en la caja.');
+  if (Number(dicho) !== abierto.piezas) return aviso('aviso-conteo', `Contaste ${Number(dicho)} y el sistema tiene ${abierto.piezas}: revisa la lista antes de cerrar.`);
+  const folio = abierto.folio;
+  $('conteo').close();
+  const r = await pedir(`/api/bultos/${folio}/cerrar`, {});
   if (!r.ok) return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo cerrar.');
   const cerrado = r.cuerpo;
+  rechazosArmar.quitar(folio);
   pintarAbierto({ estado: '' });
   await imprimirEtiqueta(cerrado, 'aviso-armar');
   cargarAbiertos();
@@ -301,30 +460,73 @@ $('camino').addEventListener('click', async (e) => {
 });
 
 /* ---------- recibir ---------- */
-const resumen = (b) => `<div class="fila"><span class="grande"><span class="folio">${b.folio}</span> → ${escapar(b.destino_nombre)}
-  <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'} · ${pesos(b.valor)}</small></span></div>${(b.lineas ?? []).map((l) =>
-  `<div class="fila"><span class="grande"><b>${escapar(l.codigo)}</b> ${escapar(l.nombre)} <small>×${l.cantidad}</small></span></div>`).join('')}`;
+// #1081: escanear el folio ABRE el bulto (su lista agrupada, con color); cada pieza escaneada se recibe sola y, sin bulto abierto, abre el suyo.
+// Recibir un bulto completo sin escanear es solo de gerencia («Esperados en esta tienda»).
+let recibiendo = null;   // el bulto abierto en Recibir (vista del servidor)
+let soloLectura = false;   // abierto desde «Recibidos esta semana»
+const SIMBOLO = { ninguna: '✗', algunas: '◐', todas: '✓' }, PALABRA = { ninguna: 'Sin recibir', algunas: 'Faltan', todas: 'Completa' };
+const renglon = (r) => `<div class="reng est-${r.estado}"><span class="simbolo" aria-hidden="true">${SIMBOLO[r.estado]}</span>
+  <span class="grande"><span class="sr">${PALABRA[r.estado]}: </span><b>${escapar(r.codigo)}</b> ${escapar(r.nombre)}${r.vendidas ? ` <small>· vendida en caja${r.vendidas > 1 ? ` ×${r.vendidas}` : ''}</small>` : ''}</span>
+  <span class="nde">${r.recibidas} de ${r.total}</span></div>`;
+function pintarRecibiendo() {
+  const b = recibiendo;
+  $('recibiendo').hidden = !b;
+  escribir('recibiendo', b && !soloLectura ? b.folio : null);
+  if (!b) return;
+  const lista = agruparLineas(b.lineas), c = contadores(lista);
+  $('folio-recibiendo').textContent = b.folio;
+  $('de-recibiendo').textContent = `de ${b.origen_nombre} a ${b.destino_nombre}`;
+  $('nota-recibiendo').hidden = !soloLectura && b.estado !== 'recibido';
+  $('nota-recibiendo').textContent = soloLectura ? 'Solo lectura: este bulto ya se recibió.' : 'Este bulto ya está recibido completo.';
+  $('c-piezas').textContent = `${c.recibidas} de ${c.piezas}`;
+  $('c-articulos').textContent = `${c.completos} de ${c.articulos}`;
+  $('lista-recibir').innerHTML = lista.map(renglon).join('');
+  const otras = leer('de-otro') ?? [];
+  $('de-otro').hidden = otras.length === 0;
+  $('lista-de-otro').innerHTML = otras.map((o) => `<div class="fila de-otro"><span class="grande"><b>${escapar(o.codigo)}</b> ${escapar(o.nombre)} <small>entró a cuenta de ${escapar(o.folio)}</small></span></div>`).join('');
+  $('termine').hidden = soloLectura;
+  pintarRechazos('recibir');
+}
+/** Abre el bulto de un folio (escrito o escaneado) y lo fija como el que se está recibiendo. */
+async function abrirBulto(folio, lectura = false) {
+  const r = await pedir(`/api/bultos/entrantes?folio=${encodeURIComponent(folio)}`).catch(() => null);
+  if (!r) return rechazar('recibir', { codigo: folio, texto: 'Sin respuesta: vuelve a escanear la etiqueta del bulto.' });
+  if (!r.ok) return rechazar('recibir', { codigo: folio, texto: r.cuerpo.error ?? 'No se pudo abrir el bulto.' });
+  fijarBulto(r.cuerpo, lectura);
+  aviso('aviso-recibir', `Abierto ${r.cuerpo.folio}: ${r.cuerpo.recibidas} de ${r.cuerpo.piezas} recibidas. Escanea sus piezas.`, true);
+}
+function fijarBulto(b, lectura = false) {
+  if (recibiendo?.folio !== b.folio) escribir('de-otro', null);
+  recibiendo = b; soloLectura = lectura; $('aviso-termine').textContent = '';
+  pintarRecibiendo();
+}
 async function cargarEntrantes() {
-  const r = await pedir('/api/bultos/entrantes');
+  const [r, semana] = await Promise.all([pedir('/api/bultos/entrantes'), pedir('/api/bultos/entrantes?recibidos=1')]);
   $('entrantes').innerHTML = !r.ok ? `<p class="vacio">${escapar(r.cuerpo.error ?? 'Sin conexión.')}</p>` : r.cuerpo.length === 0
     ? '<p class="vacio">No hay bultos en camino hacia esta tienda.</p>' : r.cuerpo.map((b) => `
     <div class="fila"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.recibidas} de ${b.piezas} recibidas</small></span>
-      ${b.recibidas && !dueno ? '' : `<button type="button" class="claro" data-recibir="${b.folio}">${b.recibidas ? 'Dar por llegado lo que falta' : 'Recibir completo'}</button>`}</div>`).join('');
+      <button type="button" class="claro" data-abrir-recibir="${b.folio}">Abrir</button>
+      ${dueno ? `<button type="button" class="claro" data-recibir="${b.folio}">${b.recibidas ? 'Dar por llegado lo que falta' : 'Recibir completo'}</button>` : ''}</div>`).join('');
+  $('recibidos-semana').innerHTML = !semana.ok ? `<p class="vacio">${escapar(semana.cuerpo.error ?? 'Sin conexión.')}</p>` : semana.cuerpo.length === 0
+    ? '<p class="vacio">Esta tienda no ha recibido bultos en los últimos 7 días.</p>' : semana.cuerpo.map((b) => `
+    <div class="fila"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'} · ${escapar(new Date(b.recibido_en).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: '2-digit' }))}</small></span>
+      <button type="button" class="claro" data-ver="${b.folio}">Ver</button></div>`).join('');
 }
-let ultimoFolio = '';   // el bulto de la última pieza: si la siguiente viene en varios, se sigue con este
-const filaRecibir = filaDeEscaneos('recibir', (e) => pedir('/api/bultos/recibir-pieza', { id: e.id, codigo: e.codigo, folio: ultimoFolio }), (r, e) => {
-  if (!r.ok) {
-    aviso('aviso-recibir', r.cuerpo.error ?? 'No se pudo recibir.');
-    // Lo que no entró se queda a la vista aunque se siga escaneando.
-    $('rechazadas').insertAdjacentHTML('afterbegin', `<div class="fila"><span class="grande aviso">No entró ${escapar(e.codigo)}: ${escapar(r.cuerpo.error ?? 'No se pudo recibir.')}</span>
-      ${r.cuerpo.sobra ? `<button type="button" class="claro" data-avisar="${escapar(r.cuerpo.sobra.codigo)}">Avisar a gerencia</button>` : ''}</div>`);
-    return;
+const folioPreferido = () => (recibiendo && !soloLectura ? recibiendo.folio : '');   // la pieza se recibe a cuenta de este bulto si viene en él
+const filaRecibir = filaDeEscaneos('recibir', (e) => pedir('/api/bultos/recibir-pieza', { id: e.id, codigo: e.codigo, folio: folioPreferido() }), (r, e) => {
+  if (!r.ok) return rechazar('recibir', { codigo: e.codigo, texto: r.cuerpo.error ?? 'No se pudo recibir.', pieza: true, ...(r.cuerpo.sobra ? { sobra: r.cuerpo.sobra.codigo } : {}) });
+  sonar(TONO_PIEZA);
+  const b = r.cuerpo;
+  if (folioPreferido() && folioPreferido() !== b.folio) {
+    // Entró, pero a cuenta de otro bulto: el abierto no cambia y la pieza queda en su propia lista.
+    escribir('de-otro', [{ codigo: b.entro.codigo, nombre: b.entro.nombre, folio: b.folio }, ...(leer('de-otro') ?? [])]);
+    aviso('aviso-recibir', `Entró, pero venía en el bulto ${b.folio}, no en este: ${b.entro.codigo} · ${b.entro.nombre}.`);
+    pintarRecibiendo();
+  } else {
+    fijarBulto(b);
+    const faltan = b.piezas - b.recibidas;
+    aviso('aviso-recibir', `✓ ${b.entro.codigo} · ${b.entro.nombre} · ${b.folio}: ${b.recibidas} de ${b.piezas}. ${faltan ? `Faltan ${faltan}.` : 'Bulto completo.'}`, true);
   }
-  const b = r.cuerpo, faltan = b.piezas - b.recibidas;
-  ultimoFolio = b.folio;
-  aviso('aviso-recibir', `✓ ${b.entro.codigo} · ${b.entro.nombre} · ${b.folio}: ${b.recibidas} de ${b.piezas}. ${faltan ? `Faltan ${faltan}.` : 'Bulto completo.'}`, true);
-  $('recibido').innerHTML = `<details${faltan ? '' : ' open'}><summary>${faltan ? `Ver las ${faltan} que faltan de ${b.folio}` : `${b.folio} completo`}</summary>${
-    b.lineas.filter((l) => !faltan || !l.recibida).map((l) => `<div class="fila"><span class="grande"><b>${escapar(l.codigo)}</b> ${escapar(l.nombre)} <small>×${l.cantidad} · ${pesos(l.precio)}</small></span></div>`).join('')}</details>`;
   if (filaRecibir.pendientes() === 0) cargarEntrantes();
 });
 // Solo avisa: no vuelve a intentar recibirla (tocar el botón no es escanear).
@@ -335,25 +537,48 @@ $('rechazadas').addEventListener('click', async (e) => {
   const r = await pedir('/api/bultos/recibir-pieza', { id: crypto.randomUUID(), codigo: b.dataset.avisar, avisar: true }).catch(() => null);
   b.disabled = !!r?.cuerpo.avisado;
   b.textContent = r?.cuerpo.avisado ? 'Gerencia avisada' : 'No salió: avisar otra vez';
+  if (r?.cuerpo.avisado) rechazosRecibir.marcar(b.dataset.id, { avisado: true });
 });
-/** Lo escaneado o escrito en Recibir: un folio recibe el bulto; lo demás es una pieza. */
+/** Lo escaneado o escrito en Recibir: un folio abre su bulto; lo demás es una pieza. */
 function entrada(texto) {
   const t = texto.trim();
   $('folio').value = '';
-  if (!t) return;
-  if (/^BU-?[A-HJ-NP-Z2-9]{5}$/i.test(t)) recibir(t); else filaRecibir.meter({ codigo: t });
+  if (!t || hayAviso()) return;
+  if (/^BU-?[A-HJ-NP-Z2-9]{5}$/i.test(t)) abrirBulto(t); else filaRecibir.meter({ codigo: t });
 }
+// Recibir completo, sin escanear: solo gerencia (el servidor también lo exige).
 async function recibir(folio) {
   const r = await pedir('/api/bultos/recibir', { folio });
-  if (!r.ok) { $('recibido').innerHTML = ''; return aviso('aviso-recibir', r.cuerpo.error ?? 'No se pudo recibir.'); }
+  if (!r.ok) return rechazar('recibir', { codigo: folio, texto: r.cuerpo.error ?? 'No se pudo recibir.' });
   aviso('aviso-recibir', r.cuerpo.ya_estaba ? `El bulto ${r.cuerpo.folio} ya se había recibido: no se sumó otra vez.` : `Recibido ${r.cuerpo.folio}: ${r.cuerpo.piezas} piezas entraron a la existencia de ${r.cuerpo.destino_nombre}.`, true);
-  $('recibido').innerHTML = resumen(r.cuerpo);
-  $('folio').value = '';
+  fijarBulto(r.cuerpo);
   cargarEntrantes();
 }
 $('recibir').addEventListener('click', () => { entrada($('folio').value); $('folio').focus(); });
 $('folio').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('recibir').click(); } });
-$('entrantes').addEventListener('click', (e) => { const b = e.target.closest('[data-recibir]'); if (b && confirm(`¿Recibir ${b.dataset.recibir} completo, sin escanear sus piezas?`)) recibir(b.dataset.recibir); });
+$('entrantes').addEventListener('click', (e) => {
+  const abre = e.target.closest('[data-abrir-recibir]'), b = e.target.closest('[data-recibir]');
+  if (abre && !hayAviso()) abrirBulto(abre.dataset.abrirRecibir);
+  else if (b && confirm(`¿Recibir ${b.dataset.recibir} completo, sin escanear sus piezas?`)) recibir(b.dataset.recibir);
+});
+$('recibidos-semana').addEventListener('click', (e) => { const b = e.target.closest('[data-ver]'); if (b && !hayAviso()) abrirBulto(b.dataset.ver, true); });
+$('dejar').addEventListener('click', () => {
+  if (filaRecibir.pendientes()) return aviso('aviso-termine', 'Todavía se guardan escaneos: espera.');
+  recibiendo = null; soloLectura = false; escribir('de-otro', null);
+  pintarRecibiendo(); aviso('aviso-recibir', ''); $('folio').focus();
+});
+// «Terminé de revisar»: un solo aviso a gerencia con lo que falta y lo que no venía. No cierra ni cambia el bulto.
+$('termine').addEventListener('click', async () => {
+  if (!recibiendo || soloLectura) return;
+  if (filaRecibir.pendientes()) return aviso('aviso-termine', 'Todavía se guardan escaneos: espera.');
+  const folio = recibiendo.folio;
+  const rechazadas = rechazosRecibir.de(folio).filter((r) => r.pieza).map((r) => r.codigo.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24)).filter(Boolean).slice(0, 100);
+  const r = await pedir('/api/bultos/revisado', { folio, rechazadas }).catch(() => null);
+  if (!r?.ok) return aviso('aviso-termine', r?.cuerpo.error ?? 'Sin respuesta: no se avisó. Toca «Terminé de revisar» otra vez.');
+  rechazosRecibir.quitar(folio);
+  pintarRechazos('recibir');
+  aviso('aviso-termine', r.cuerpo.avisado ? `Gerencia avisada: faltan ${r.cuerpo.faltan}, no venían ${r.cuerpo.rechazadas}.` : 'Bulto completo, sin diferencias.', true);
+});
 
 /* ---------- ajustar faltantes y sobrantes (#798, solo el dueño) ---------- */
 let ajustando = null;   // el bulto recibido que se está corrigiendo
@@ -459,6 +684,10 @@ $('lineas-ajuste').addEventListener('click', async (e) => {
   if (otra.ok) { ajustando = otra.cuerpo; pintarAjuste(); }
 });
 
+// Tras recargar, el bulto que se estaba recibiendo vuelve a abrirse y los rechazos de la sesión siguen a la vista.
+const previo = leer('recibiendo');
+if (previo) pedir(`/api/bultos/entrantes?folio=${encodeURIComponent(previo)}`).then((r) => { if (r.ok) { recibiendo = r.cuerpo; pintarRecibiendo(); } else escribir('recibiendo', null); }).catch(() => {});
+pintarRechazos('recibir'); pintarRechazos('armar');
 ir(arma ? 'armar' : 'recibir');
 </script>
 </body>

@@ -87,6 +87,51 @@ async function vista(env: Env, b: Bulto, conLineas: boolean) {
   };
 }
 
+/** Lo que impide a esta tienda abrir o recibir el bulto (otra tienda, abierto, cancelado); null si es suyo y está cerrado o recibido. */
+function noEsDeAqui(b: Bulto, tienda: string, esDueno: boolean): Response | null {
+  // Solo la tienda destino o gerencia; una tienda equivocada recibe un rechazo que dice a dónde va.
+  if (b.destino !== tienda && !esDueno) return json({ error: `Ese bulto va a ${nombreTienda(b.destino)}, no a esta tienda.`, destino: b.destino }, 409);
+  if (b.estado === 'abierto') return json({ error: 'Ese bulto todavía no está cerrado: en Soledad aún lo están armando.' }, 409);
+  if (b.estado === 'cancelado') return json({ error: 'Ese bulto se canceló: sus piezas volvieron a la tienda de origen.' }, 409);
+  return null;
+}
+/** El bulto de un folio escrito o escaneado, si esta tienda puede abrirlo; si no, el rechazo que dice por qué. */
+async function bultoDeAqui(env: Env, texto: unknown, tienda: string, esDueno: boolean): Promise<Bulto | Response> {
+  const folio = leerFolio(texto);
+  if (!folio) return json({ error: 'Escribe el folio del bulto (BU- y cinco caracteres).' }, 400);
+  const b = await porFolio(env, folio);
+  if (!b) return json({ error: `No existe el bulto ${folio}. Revisa el folio.` }, 404);
+  return noEsDeAqui(b, tienda, esDueno) ?? b;
+}
+
+/**
+ * «Terminé de revisar» (#1081): un solo aviso a gerencia con lo que falta por recibir (un renglón por pieza) y lo escaneado que no venía en el
+ * bulto. No escribe nada: el bulto no guarda que se revisó (pediría una columna).
+ */
+const CORTE_AVISO = 40;
+const recortar = (items: string[]) => items.length > CORTE_AVISO ? [...items.slice(0, CORTE_AVISO), `y ${items.length - CORTE_AVISO} más`] : items;
+async function revisado(env: Env, ctx: ExecutionContext, request: Request, c: Record<string, unknown>, tienda: string, esDueno: boolean): Promise<Response> {
+  const crudas = c.rechazadas ?? [];
+  const invalida = json({ error: 'Lista de códigos rechazados inválida.' }, 400);
+  if (!Array.isArray(crudas) || crudas.length > 100 || crudas.some((x) => typeof x !== 'string')) return invalida;
+  const rechazadas = [...new Set((crudas as string[]).map((x) => x.toUpperCase().replace(/\s+/g, '')))];
+  if (!rechazadas.every((x) => /^[A-Z0-9-]{1,24}$/.test(x))) return invalida;
+  const b = await bultoDeAqui(env, c.folio, tienda, esDueno);
+  if (b instanceof Response) return b;
+  const faltan = new Map<string, { codigo: string; nombre: string; n: number }>();
+  if (b.estado === 'cerrado') {
+    for (const l of await lineasDe(env, b.id)) faltan.set(l.producto_id, { codigo: l.codigo, nombre: l.nombre, n: (faltan.get(l.producto_id)?.n ?? 0) + l.cantidad });
+  }
+  const piezas = [...faltan.values()].reduce((n, l) => n + l.n, 0);
+  if (!piezas && !rechazadas.length) return json({ avisado: false });
+  const texto = [`Bulto ${b.folio}, de ${nombreTienda(b.origen)} a ${nombreTienda(b.destino)}: la tienda terminó de revisarlo.`];
+  // Por código: dos renglones armados en el mismo milisegundo no tienen un orden propio.
+  if (piezas) texto.push(`Faltan (${piezas}): ${recortar([...faltan.values()].sort((a, b) => a.codigo.localeCompare(b.codigo)).map((l) => `${l.codigo} ${l.nombre} ×${l.n}`)).join('; ')}.`);
+  if (rechazadas.length) texto.push(`No venían (${rechazadas.length}): ${recortar(rechazadas).join(', ')}.`);
+  avisarDueno(env, ctx, request, `Bulto revisado con diferencias: ${nombreTienda(b.destino)}`, texto.join('\n'), { frase: 'Revísalo en', ruta: '/bultos' });
+  return json({ avisado: true, faltan: piezas, rechazadas: rechazadas.length });
+}
+
 /** Piezas que salen de la existencia del origen o vuelven a ella al quitar una línea: lo que dice la línea marcada por este intento. */
 const devolverLinea = (env: Env, origen: string, lineaId: string, token: string, ahora: string) => {
   const marcada = '(select cantidad from bulto_lineas where id = ?1 and quitada_intento = ?2)';
@@ -274,23 +319,29 @@ export async function rutaBultos(
 
   // ---- Recibir: dueño y cajero con PIN en la computadora de la sucursal (permiso CAJA) ----
   if (ruta === '/api/bultos/entrantes' && metodo === 'GET') {
+    // #1081: abrir un bulto por su folio (solo lectura: se recibe pieza por pieza) y ver lo que esta tienda recibió esta semana.
+    if (url.searchParams.has('folio')) {
+      const b = await bultoDeAqui(env, url.searchParams.get('folio'), tienda, esDueno);
+      return b instanceof Response ? b : json(await vista(env, b, true));
+    }
+    if (url.searchParams.get('recibidos') === '1') {
+      const desde = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+      const { results } = await env.DB.prepare(`select ${COLUMNAS} from bultos where estado = 'recibido' and destino = ? and recibido_en >= ?
+        and folio not like '%/%' and transicion not like '${DIFERENCIA}%' order by recibido_en desc limit 50`).bind(tienda, desde).all<Bulto>();
+      return json(await Promise.all(results.map((b) => vista(env, b, false))));
+    }
     const { results } = await env.DB.prepare(`select ${COLUMNAS} from bultos where estado = 'cerrado' and destino = ? order by cerrado_en`).bind(tienda).all<Bulto>();
     return json(await Promise.all(results.map((b) => vista(env, b, false))));
   }
   if (ruta === '/api/bultos/recibir-pieza' && metodo === 'POST') return recibirPieza(request, env, ctx, await cuerpo(), correo, tienda);
+  if (ruta === '/api/bultos/revisado' && metodo === 'POST') return revisado(env, ctx, request, await cuerpo(), tienda, esDueno);
   if (ruta === '/api/bultos/recibir' && metodo === 'POST') {
-    const folio = leerFolio((await cuerpo()).folio);
-    if (!folio) return json({ error: 'Escribe el folio del bulto (BU- y cinco caracteres).' }, 400);
-    const b = await porFolio(env, folio);
-    if (!b) return json({ error: `No existe el bulto ${folio}. Revisa el folio.` }, 404);
-    // Solo la tienda destino o el dueño; una tienda equivocada recibe un rechazo que dice a dónde va.
-    if (b.destino !== tienda && !esDueno) return json({ error: `Ese bulto va a ${nombreTienda(b.destino)}, no a esta tienda.`, destino: b.destino }, 409);
-    if (b.estado === 'abierto') return json({ error: 'Ese bulto todavía no está cerrado: en Soledad aún lo están armando.' }, 409);
-    if (b.estado === 'cancelado') return json({ error: 'Ese bulto se canceló: sus piezas volvieron a la tienda de origen.' }, 409);
+    const b = await bultoDeAqui(env, (await cuerpo()).folio, tienda, esDueno);
+    if (b instanceof Response) return b;
+    const folio = b.folio;
     if (b.estado === 'cerrado') {
-      // #982: empezado pieza por pieza, lo que no apareció es un faltante y lo resuelve gerencia (#978): el folio ya no lo da por llegado.
-      const recibidas = esDueno ? 0 : (await partesDe(env, b)).length;
-      if (recibidas) return json({ error: `${folio} ya se está recibiendo pieza por pieza: escanea las que faltan. Si una no aparece, avisa a gerencia.` }, 409);
+      // #1081: dar por buena toda la caja sin escanear es de gerencia; la caja abre el bulto y escanea sus piezas. Lo que no aparezca es un faltante (#978).
+      if (!esDueno) return json({ error: 'Solo gerencia recibe un bulto completo sin escanear: escanea sus piezas. Si no puedes, avisa a gerencia.' }, 403);
       const token = crypto.randomUUID(), ahora = new Date().toISOString();
       await env.DB.batch([
         env.DB.prepare(`update bultos set estado = 'recibido', recibido_por = ?, recibido_en = ?, transicion = ? where id = ? and estado = 'cerrado'`)
