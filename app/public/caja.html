@@ -1307,7 +1307,7 @@ function pintar() {
   $('ticket').innerHTML = ordenEnPantalla(lineas).map((i) => { const l = lineas[i]; return `
     <div class="renglon${l.sin_existencia ? ' sin-existencia' : ''}${reciente(l) ? ' nuevo' : ''}"${reciente(l) ? ` style="animation-delay:-${edad(l)}ms"` : ''}>
       ${l.producto_id ? `<img class="foto" src="/api/foto/${encodeURIComponent(l.producto_id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div></div>'}
-      <div><div class="nombre">${escapar(l.nombre)}</div><div class="codigo">${escapar(l.codigo)}${l.precio_lista > l.precio ? ` · Descuento, antes <s>${pesos(l.precio_lista)}</s>` : ''}${l.en_mano ? ' · <b class="en-mano">Sin existencia en el sistema</b>' : ''}</div></div>
+      <div><div class="nombre">${escapar(l.nombre)}</div><div class="codigo">${escapar(l.codigo)}${l.precio_lista > l.precio ? ` · Descuento, antes <s>${pesos(l.precio_lista)}</s>` : ''}${l.en_mano ? ' · <b class="en-mano">Sin existencia en el sistema</b>' : ''}${l.del_bulto ? ` · <b class="en-mano">Viene del bulto ${escapar(l.del_bulto.folio)} sin recibir</b>` : ''}</div></div>
       <div>x${l.cantidad}</div>
       <div class="importe">${pesos(l.precio * l.cantidad)}</div>
       <button type="button" data-quitar="${i}" aria-label="Quitar ${escapar(l.nombre)}"${l.cantidad > 1 ? ' title="Quita una pieza; Mayús + clic quita el renglón entero"' : ''} ${cobrando ? 'disabled' : ''}>✕</button>
@@ -1473,14 +1473,17 @@ function agregarCodigo(leido, reintento = false) {
     const enTicket = lineas
       .filter((l) => l.codigo === pieza.codigo)
       .reduce((suma, l) => suma + l.cantidad, 0);
-    const sinExistencia = avisoExistencia(pieza.nombre, pieza.stock, enTicket, cantidad, esGenerico(pieza.codigo));
+    // #1082: lo que el servidor dijo que viene en un bulto sellado hacia esta tienda: el segundo escaneo cuenta contra esas unidades.
+    const delBulto = lineas.find((l) => l.codigo === pieza.codigo && l.del_bulto)?.del_bulto;
+    const sinExistencia = pieza.stock <= 0 && delBulto && enTicket + cantidad <= delBulto.unidades ? ''
+      : avisoExistencia(pieza.nombre, pieza.stock, enTicket, cantidad, esGenerico(pieza.codigo));
     if (sinExistencia) {
       const rechazo = { aviso: sinExistencia };
       $('aviso').textContent = sinExistencia;
       $('aviso').style.color = '#D72B32';
       if (puedeVenderEnMano(pieza, enTicket, cantidad)) ofrecerEnMano(pieza, cantidad);
       // #884: el último mensaje de avisoExistencia (0 aquí y fuera del ticket) no dice cuál de las tres cosas pasó: se le pregunta al servidor.
-      if (pieza.stock <= 0 && enTicket === 0 && navigator.onLine) dondeHay(pieza, sinExistencia, rechazo);
+      if (pieza.stock <= 0 && enTicket === 0 && navigator.onLine) dondeHay(pieza, sinExistencia, rechazo, cantidad);
       // La existencia local puede estar vieja (otra caja, una devolución): se baja el catálogo una vez, como con «no encontrado», y si
       // ahora sí hay, entra. El aviso ya está en pantalla: no se retrasa.
       const sigue = escaneoVigente(rechazo);
@@ -1513,14 +1516,28 @@ function escaneoVigente(rechazo) {
  * #884: dónde sí hay la pieza que aquí no hay. Sin esperar: el aviso de siempre ya está en pantalla y esta respuesta lo reemplaza solo si
  * sigue ahí (un escaneo posterior, o la pieza que la recarga ya agregó, lo habrían cambiado). Sin red o con error se queda el de siempre.
  * No toca el foco: el siguiente Enter del lector sigue cayendo en #codigo.
+ * #1082: si el servidor dice que vienen suficientes unidades en un bulto sellado hacia esta tienda (`del_bulto`), la pieza entra al ticket sola, sin
+ * motivo, con su nota; el servidor la recibe y la vende en el mismo cobro y es quien autoriza (la marca solo avisa a la caja). Solo si el ticket
+ * sigue siendo el mismo del escaneo. Suena la pieza después del rechazo: para no sonar dos veces habría que esperar a la red antes de rechazar.
  */
-function dondeHay(pieza, avisoInmediato, rechazo) {
+function dondeHay(pieza, avisoInmediato, rechazo, cantidad = 1) {
+  const ticket = lineas;
   fetch(`/api/existencia?codigo=${encodeURIComponent(pieza.codigo)}`)
     .then((r) => (r.ok ? r.json() : null))
     .then((datos) => {
       if (!datos || $('aviso').textContent !== avisoInmediato) return;
-      $('aviso').textContent = avisoDondeHay(pieza.nombre, datos);
+      $('aviso').textContent = avisoDondeHay(pieza.nombre, datos, cantidad);
       if (rechazo) rechazo.aviso = $('aviso').textContent;   // #946: el reintento tardío sigue reconociendo este aviso como el de su escaneo
+      const delBulto = datos.del_bulto;
+      if (!delBulto || cantidad > delBulto.unidades || ticket !== lineas) return;
+      const entro = cambiarTicket(() => {
+        lineas = agregarYMarcar(lineas, { codigo: pieza.codigo, nombre: pieza.nombre, precio: precioHoy(pieza), precio_lista: pieza.precio, producto_id: pieza.id,
+          del_bulto: { folio: delBulto.folio, unidades: delBulto.unidades } }, cantidad);
+      });
+      if (!entro) return;
+      ocultarEnMano();   // para esta pieza no se ofrece «La tengo en la mano»
+      $('aviso').style.color = '#5b6478';
+      sonar(TONO_PIEZA);
     })
     .catch(() => {});
 }
@@ -2284,7 +2301,7 @@ async function cobrar(forma) {
   if (previo && boton !== previo.boton) return avisoRojo(`El cobro anterior quedó en duda. Toca otra vez ${nombres[previo.boton]}: con el mismo folio no se cobra dos veces.`);
   if (!previo?.cuerpo && !exigirCaja()) return;   // el reintento va con la caja del primer intento (#933)
   // #832: la pieza «en la mano» la ajusta el servidor junto con la venta; una venta con ella no se encola sin red.
-  if (lineas.some((l) => l.en_mano) && !navigator.onLine) {
+  if (lineas.some((l) => l.en_mano || l.del_bulto) && !navigator.onLine) {   // #1082: la pieza de un bulto sin recibir también la decide el servidor
     $('aviso').textContent = SIN_RED_EN_MANO;
     $('aviso').style.color = '#D72B32';
     $('codigo').focus();
@@ -2460,8 +2477,8 @@ async function cobrar(forma) {
       }
       if (r?.ok && cuerpo && Object.hasOwn(cuerpo, 'ganados') && Object.hasOwn(cuerpo, 'vale_emitido')) {
         registrada = cuerpo;
-      } else if (lineas.some((l) => l.en_mano)) {
-        // #832: una venta con una pieza «en la mano» nunca se encola. Se deja el folio en duda como en las otras rutas (#830): el finally lo guarda
+      } else if (lineas.some((l) => l.en_mano || l.del_bulto)) {
+        // #832 (y #1082, una pieza de un bulto sin recibir): una venta con una pieza «en la mano» nunca se encola. Se deja el folio en duda como en las otras rutas (#830): el finally lo guarda
         // en `cobroIncierto` y solo queda el mismo botón; el ticket no se puede tocar hasta que el servidor conteste.
         folioIncierto = venta.id;
         $('aviso').textContent = `No se supo si se cobró. Toca otra vez ${nombres[boton]}: con el mismo folio no se cobra dos veces. Si no avanza, abre «Más opciones» y luego «Ventas de hoy» para ver si la venta ya quedó registrada.`;

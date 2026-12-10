@@ -41,7 +41,7 @@ import { rutaGastos } from './gastos.ts';
 import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
 import { aplicarOverridesEnv, rutaCm } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
-import { rutaBultos } from './bultos.ts';
+import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto } from './bultos.ts';
 import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO } from './piezas.ts';
 import { rutaSolicitudesPrecio, crearSolicitud } from './solicitudes-precio.ts';
 import { UPC_VISIBLE, MISMO_UPC, claveTalla, PIEZA_UPC, CAPTURA_SUMADA, conflictoCapturaSumada, capturaSumada, sumarCaptura, conflictoUpc, corregirUpc, upcValido, type PiezaUpc } from './upc-inventario.ts';
@@ -1949,11 +1949,14 @@ async function existenciaEnOtras(env: Env, url: URL, tienda: string): Promise<Re
   if (!p) return json({ error: 'Codigo no encontrado.' }, 404);
   if (p.sin_inventario) return json({ tiendas: [], bulto: null, apartada: null });
   const propia = esTienda(tienda) ? TIENDAS[tienda].nombre : '';
+  const del_bulto = await delBulto(env, tienda, p.id);
   return json({
     tiendas: tiendasDe(p).filter((n) => n !== propia),
     bulto: p.bulto ? { folio: p.bulto, destino: esTienda(p.destino) ? TIENDAS[p.destino].nombre : String(p.destino), aqui: p.destino === tienda } : null,
     // #993: un apartado de un genérico es de OTRA pieza con la misma etiqueta; no se manda a cobrar su folio.
     apartada: p.apartada && !esGenerico(p.codigo) ? `P-${p.apartada}` : null,
+    // #1082: solo si la caja puede cobrarla de un bulto sellado hacia esta tienda sin recibirlo antes: folio y cuántas unidades vienen.
+    ...(del_bulto ? { del_bulto } : {}),
   });
 }
 
@@ -2226,8 +2229,15 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   if (!preparado.ok) {
     return json({ error: preparado.error }, 400);
   }
-  const enMano = await validarEnMano(env, tienda, venta.lineas as LineaVenta[], preparado.lineas);
-  if (!enMano.ok) return json({ error: enMano.error }, enMano.status);
+  // #1082: con existencia 0 en esta tienda, una pieza que viene en un bulto sellado hacia ella se recibe y se vende en este mismo batch.
+  // ponytail: un ticket con pedido queda fuera: sus piezas apartadas vuelven a la existencia dentro del batch y la lectura de 0 no las distingue.
+  const decidirBulto = async () => {
+    const plan = venta.pedido_id ? new Map() : await planDeBulto(env, tienda, preparado.lineas);
+    return { plan, enMano: await validarEnMano(env, tienda, venta.lineas as LineaVenta[], preparado.lineas, new Set(plan.keys())) };
+  };
+  const decidido = await decidirBulto();
+  if (!decidido.enMano.ok) return json({ error: decidido.enMano.error }, decidido.enMano.status);
+  let planBulto = decidido.plan, marcas = decidido.enMano.marcas;
 
   const subtotal = preparado.lineas.reduce((suma, l) => suma + l.precio * l.cantidad, 0);
   // Un descuento solo entra si el dueno lo aprobo (Issue #119); validarDescuento dice para que ticket.
@@ -2315,7 +2325,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     return json({ error: conPedido.error }, conPedido.status);
   }
 
-  const sentencias = [
+  const sentenciasDe = () => [
     // Primero: si el descuento venció o dejó de ser de este ticket mientras tanto, la venta completa no se escribe (Issue #845).
     ...(guardaDescuento ? [guardaDescuento] : []),
     env.DB.prepare(
@@ -2334,6 +2344,8 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     // Con pedido: sus piezas apartadas vuelven a la venta y se gasta el saldo ANTES de descontar las de
     // este ticket (si no, el trigger de stock aborta), pero despues del insert de la venta (FK pedidos.venta_id).
     ...(conPedido?.sentencias ?? []),
+    // #1082: las unidades que vienen en un bulto sellado hacia esta tienda se reciben aquí, antes de la baja normal que las descuenta.
+    ...sentenciasDeBulto(env, planBulto, { ventaId: id, correo, tienda, ahora }),
     // Los bins no descuentan: nadie cuenta cuantas piezas quedan en un bote.
     // Sin `max(0, ...)`: si dos ventas concurrentes se pelean la ultima pieza,
     // el trigger `stock_no_negativo` (migracion 006) aborta esta sentencia y
@@ -2341,7 +2353,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     // #795: la existencia que baja es la de la tienda de la terminal (R3 de #793): Soledad = productos.stock, una sucursal = existencia_tienda.
     // Vender en sucursal una pieza que nunca llegó o ya se agotó ahí aborta el ticket completo (trigger existencia_tienda_no_negativa).
     // #832: la pieza «en la mano» sube su faltante justo antes de esta baja, condicionada a la existencia que vio la caja (venta-en-mano.ts).
-    ...sentenciasEnMano(env, { tienda, ventaId: id, correo, caja, ahora, marcas: enMano.marcas }),
+    ...sentenciasEnMano(env, { tienda, ventaId: id, correo, caja, ahora, marcas }),
     ...preparado.lineas
       .filter((l) => !l.sinInventario)
       .flatMap((l) => sentenciasMover(env, tienda, l.producto_id, -l.cantidad, ahora)),
@@ -2352,7 +2364,22 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // Todo junto: un ticket a medias descuadra el corte del dia, y un canje a
   // medias descuadra el saldo del cliente.
   try {
-    await env.DB.batch(sentencias);
+    // #1082: si entre la lectura y el batch alguien se llevó una de las unidades del bulto (la escaneó en /bultos, gerencia recibió el folio u otra
+    // caja la vendió), cerrar su parte vacía aborta TODO el batch (trigger bulto_no_vacio): nada se escribió, ni la venta. Se decide otra vez con lo
+    // que hay ahora y se reintenta, máximo 3 veces. Entre intentos solo se repiten lecturas y este mismo batch (el UUID de la venta es el mismo);
+    // si otra solicitud ya registró esta venta, el error sale al catch y reintento() contesta con lo registrado.
+    for (let intento = 1; ; intento += 1) {
+      try {
+        await env.DB.batch(sentenciasDe());
+        break;
+      } catch (error) {
+        if (!planBulto.size || !/bulto vacio/.test(String(error)) || intento >= 3 || await reintento()) throw error;
+        const otra = await decidirBulto();
+        if (!otra.enMano.ok) return json({ error: otra.enMano.error }, otra.enMano.status);
+        planBulto = otra.plan;
+        marcas = otra.enMano.marcas;
+      }
+    }
   } catch (error) {
     // Un segundo cajero pudo confirmar este folio despues de la lectura inicial.
     // Solo el mismo pedido obtiene respuesta idempotente; otros errores siguen visibles.
@@ -2365,13 +2392,14 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     if (String(error).includes('codigo de socio invalido')) {
       return json({ error: 'Código de socio usado, vencido o actualizado. Pide otro al cliente.' }, 409);
     }
-    if (esExistenciaInsuficiente(error)) {
+    // 'bulto vacio' sin plan que lo explique no llega aquí; con él, tras 3 intentos, es una pieza que ya no está: el 409 de existencia de siempre.
+    if (esExistenciaInsuficiente(error) || (planBulto.size && /bulto vacio/.test(String(error)))) {
       const base = tienda === TIENDA_CENTRAL ? 'No hay existencia suficiente para completar la venta.'
         : 'No hay existencia suficiente en esta sucursal para completar la venta.';
       // #819: qué pieza ya no está (lectura aparte, después del aborto; no cambia si se acepta la venta). Con pedido las apartadas vuelven a la
       // existencia dentro del batch, así que una lectura posterior no distingue cuál faltó: se queda el mensaje general.
       // #832: la pieza «en la mano» con la existencia que vio la caja estaba cubierta por su ajuste: no es la que faltó.
-      const cubiertas = await cubiertasPorAjuste(env, tienda, id, enMano.marcas).catch(() => new Set<string>());
+      const cubiertas = await cubiertasPorAjuste(env, tienda, id, marcas).catch(() => new Set<string>());
       const faltantes = pedidoId ? [] : await piezasSinExistencia(env, tienda, preparado.lineas.filter((l) => !cubiertas.has(l.producto_id))).catch(() => []);
       const quita = faltantes.map((f) => f.nombre || f.codigo).join(', ');
       return json({ error: quita ? `${base} Quita ${quita}: ya no está disponible.` : base, ...faltantes[0], faltantes }, 409);
@@ -2393,7 +2421,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // Si una pieza publicada en Mercado Libre se agoto, se pausa alla (D1 manda). Despues de responder.
   // Solo Soledad publica en Mercado Libre: una venta de sucursal no toca su existencia.
   if (tienda === TIENDA_CENTRAL) ctx.waitUntil(conciliarSeguro(env, { productoIds: preparado.lineas.filter((l) => !l.sinInventario).map((l) => l.producto_id) }));
-  if (enMano.marcas.length) ctx.waitUntil(avisarEnMano(env, request, id));
+  if (marcas.length) ctx.waitUntil(avisarEnMano(env, request, id));
   const respuesta = json({
     id, total, descuento, dolarones, imprimir_en:imprimirEn, cambio: Math.max(0, efectivo - aPagar), ganados: recompensa.ganados, referido_liberado: recompensa.referido ?? 0, bono_promo: recompensa.bono_promo ?? 0,
     // #1069: el bono depende del cupo y de "una vez por socio", que se deciden en el batch: se avisa lo que quedó escrito, no lo esperado.

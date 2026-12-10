@@ -31,13 +31,18 @@ export interface MarcaEnMano {
  * (`enCaminoSql`, existencias.ts) y ninguna cancelación (o devolución de dinero de esa pieza) pendiente de una venta que la incluye. Binds: folio, pieza, pieza, pieza, pieza.
  */
 const SOLO_FOLIO = 'not exists (select 1 from conteo_ajustes where id = ?)';
-export const LIBRE_SQL = `${SOLO_FOLIO}
-  and not exists (select 1 from pedido_lineas pl join pedidos pe on pe.id = pl.pedido_id where pl.producto_id = ? and pe.estado = 'apartado')
-  and not exists (select 1 from ml_ventas where producto_id = ? and estado in ('recibida', 'descontada') and atendida_en = '')
-  and ${enCaminoSql('?')} = 0
-  and not exists (select 1 from solicitudes s join venta_lineas l on l.venta_id = json_extract(s.datos, '$.venta_id')
+// Binds: pieza, pieza (apartado y orden de Mercado Libre) y pieza (cancelación). Las comparte la venta de un bulto sellado (#1082).
+const SIN_APARTADO_NI_ML = `not exists (select 1 from pedido_lineas pl join pedidos pe on pe.id = pl.pedido_id where pl.producto_id = ? and pe.estado = 'apartado')
+  and not exists (select 1 from ml_ventas where producto_id = ? and estado in ('recibida', 'descontada') and atendida_en = '')`;
+const SIN_CANCELACION = `not exists (select 1 from solicitudes s join venta_lineas l on l.venta_id = json_extract(s.datos, '$.venta_id')
     where s.estado = 'pendiente' and l.producto_id = ?
       and (s.tipo = 'cancelacion' or (s.tipo = 'devolucion' and l.id = json_extract(s.datos, '$.linea_id'))))`;
+export const LIBRE_SQL = `${SOLO_FOLIO}
+  and ${SIN_APARTADO_NI_ML}
+  and ${enCaminoSql('?')} = 0
+  and ${SIN_CANCELACION}`;
+/** Lo que compromete una pieza fuera de su bulto: apartado, orden de Mercado Libre por atender y cancelación pendiente. Binds: pieza, pieza, pieza. */
+export const COMPROMISOS_SQL = `${SIN_APARTADO_NI_ML}\n  and ${SIN_CANCELACION}`;
 /** La única definición de la regla (#993): un genérico solo conserva la idempotencia por folio; la pieza única, todos los candados. */
 export const libreSql = (codigo: string | null) => esGenerico(codigo) ? SOLO_FOLIO : LIBRE_SQL;
 export const libreArgs = (codigo: string | null, folio: string, pieza: string) => esGenerico(codigo) ? [folio] : [folio, pieza, pieza, pieza, pieza];
@@ -52,6 +57,7 @@ interface PiezaMarcada {
  */
 export async function validarEnMano(
   env: Env, tienda: string, lineas: { producto_id?: unknown; en_mano?: unknown }[], preparadas: { producto_id: string; codigo: string; cantidad: number; sinInventario: boolean }[],
+  cubiertas: ReadonlySet<string> = new Set(),
 ): Promise<{ ok: true; marcas: MarcaEnMano[] } | { ok: false; error: string; status: number }> {
   const marcas: MarcaEnMano[] = [];
   for (const [i, l] of lineas.entries()) {
@@ -63,6 +69,8 @@ export async function validarEnMano(
       || typeof esperado !== 'number' || !Number.isInteger(esperado) || esperado < 0 || esperado > 999)
       return { ok: false, status: 400, error: 'La marca «La tengo en la mano» es inválida: escoge uno de los tres motivos.' };
     const p = preparadas[i];
+    // #1082: la pieza viene en un bulto sellado hacia esta tienda y la venta la recibe sola: la marca se ignora (sin ajuste ni motivo).
+    if (cubiertas.has(p.producto_id)) continue;
     // Una pieza a la vez y con la existencia en 0 que vio la caja: es lo único que ofrece la pantalla. Un genérico (#980) acepta varias y
     // existencia parcial, pero debe faltar al menos una.
     if (esGenerico(p.codigo) ? p.cantidad <= esperado : esperado !== 0 || p.cantidad !== 1)

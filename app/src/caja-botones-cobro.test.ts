@@ -761,6 +761,22 @@ test('#832 en la mano: la marca viaja en su línea (motivo y existencia que vio 
   assert.deepEqual(Object.keys(normal.enviadas[0].lineas[0]), ['codigo', 'nombre', 'precio', 'cantidad', 'producto_id']);
 });
 
+test('#1082 pieza de un bulto sin recibir: su nota no viaja al servidor; sin red no se envía ni se encola y con respuesta desconocida queda en duda, como «La tengo en la mano»', async () => {
+  const linea = () => ({ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: 30000, cantidad: 1, del_bulto: { folio: 'BU-K7Q2M', unidades: 1 } });
+  const c = armar({ lineas: [linea()] });
+  await c.clic('cobrar-tarjeta');
+  assert.deepEqual(Object.keys(c.enviadas[0].lineas[0]), ['codigo', 'nombre', 'precio', 'cantidad', 'producto_id']);
+  const sin = armar({ lineas: [linea()], enLinea: false, fetch: sinRed });
+  await sin.clic('cobrar-tarjeta');
+  assert.deepEqual([sin.enviadas.length, sin.guardadas.length, sin.$('aviso').textContent], [0, 0, SIN_RED_EN_MANO]);
+  for (const [que, falla] of RESPUESTAS_DESCONOCIDAS) {
+    const duda = armar({ lineas: [linea()], fetch: falla });
+    await duda.clic('cobrar-tarjeta');
+    assert.equal(duda.guardadas.length, 0, `${que}: no se encola`);
+    assert.equal(duda.estado().cobroIncierto.boton, 'tarjeta', que);
+  }
+});
+
 /* ---------- #931: lo último escaneado arriba, solo en pantalla ---------- */
 
 // Orden de captura A, B, C. B se escaneó otra vez al final (sumó una pieza): en pantalla va primero, en los datos sigue en su lugar.
