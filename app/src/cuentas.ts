@@ -208,7 +208,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/catalogo') return CAJA;
   if (ruta === '/api/existencia' && metodo === 'GET') return CAJA; // #884: en qué tienda sí hay la pieza que aquí no hay
   // Bultos (#795): recibir y ver lo que viene en camino lo hace la caja de la sucursal (la computadora con PIN); armar, cerrar y cancelar, dueño y capturista.
-  if ((ruta === '/api/bultos/entrantes' && metodo === 'GET') || ((ruta === '/api/bultos/recibir' || ruta === '/api/bultos/recibir-pieza') && metodo === 'POST')) return CAJA;
+  // #1081: abrir un bulto y avisar «terminé de revisar» también es de la caja; recibirlo completo sin escanear lo restringe el handler a gerencia.
+  if ((ruta === '/api/bultos/entrantes' && metodo === 'GET') || ((ruta === '/api/bultos/recibir' || ruta === '/api/bultos/recibir-pieza' || ruta === '/api/bultos/revisado') && metodo === 'POST')) return CAJA;
   if (ruta === '/api/bultos' || ruta.startsWith('/api/bultos/')) return CAPTURA;
   if (ruta === '/api/vender' || ruta === '/api/vender/descripcion' || ruta === '/api/interesados' || ruta.startsWith('/api/interesados/')) return VENDER;
   // Revendedora (#575): apartar 48 h sin anticipo, ver y cancelar lo suyo. vender.ts exige ademas que no sea personal de caja.
