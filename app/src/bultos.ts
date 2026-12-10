@@ -125,7 +125,8 @@ async function revisado(env: Env, ctx: ExecutionContext, request: Request, c: Re
   const piezas = [...faltan.values()].reduce((n, l) => n + l.n, 0);
   if (!piezas && !rechazadas.length) return json({ avisado: false });
   const texto = [`Bulto ${b.folio}, de ${nombreTienda(b.origen)} a ${nombreTienda(b.destino)}: la tienda terminó de revisarlo.`];
-  if (piezas) texto.push(`Faltan (${piezas}): ${recortar([...faltan.values()].map((l) => `${l.codigo} ${l.nombre} ×${l.n}`)).join('; ')}.`);
+  // Por código: dos renglones armados en el mismo milisegundo no tienen un orden propio.
+  if (piezas) texto.push(`Faltan (${piezas}): ${recortar([...faltan.values()].sort((a, b) => a.codigo.localeCompare(b.codigo)).map((l) => `${l.codigo} ${l.nombre} ×${l.n}`)).join('; ')}.`);
   if (rechazadas.length) texto.push(`No venían (${rechazadas.length}): ${recortar(rechazadas).join(', ')}.`);
   avisarDueno(env, ctx, request, `Bulto revisado con diferencias: ${nombreTienda(b.destino)}`, texto.join('\n'), { frase: 'Revísalo en', ruta: '/bultos' });
   return json({ avisado: true, faltan: piezas, rechazadas: rechazadas.length });
