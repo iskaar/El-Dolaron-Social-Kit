@@ -6,6 +6,8 @@ Actualización de conservación: 20 de septiembre de 2026. Publicación completa
 
 **Actualización de marca (22/10/2026, Issue #436):** el manual de marca ([docs/marca/VOZ.md](marca/VOZ.md), §7) fija el WhatsApp oficial (444 543 7754), el descriptor «Mercancía y ropa americana», el lema «Calidad americana, precio mexicano.», el horario «11 a. m. a 8 p. m.», el apartado de 15 % por 7 días y los envíos de los viernes. Donde este documento conserva propuestas históricas distintas, se marcan como corregidas y se deja el contexto.
 
+**Actualización de logo reducido (10/12/2026, Issue #983):** se adopta **La Caja del Hallazgo** (`01-Logos/el-dolaron-icono-caja*`, SVG y PNG) como logo reducido oficial para favicons, apps, avatares chicos, bolsas y bordado de pecho, coexistiendo con el logo completo «El Dolarón». El antiguo ícono «EL» aislado quedó retirado.
+
 Este documento conserva la información sustantiva de la conversación de planificación: datos confirmados por el propietario, condiciones comerciales que desea aplicar, investigación, propuesta estratégica y pendientes. No es una transcripción literal del chat ni indica que las campañas o políticas ya estén implementadas. El plan fue propuesto por el asistente; el usuario pidió conservarlo, pero no aprobó expresamente cada recomendación.
 
 ## 1. Cómo retomar este trabajo

@@ -4,13 +4,14 @@ Cómo correrlo (desde la raíz del repo, a mano; no forma parte de CI ni de tool
 
     python docs/marca/generar_variantes.py
 
-Requiere Pillow. Lee los tres PNG a color de 01-Logos/, que NO se modifican
-(sus hashes se comprueban antes y después), y escribe en 01-Logos/ las siete
-variantes monocromáticas. Método: recolor de los píxeles originales, misma
-geometría y resolución. La tinta es etiqueta amarilla, azul, rojo; el hueco
-(transparente) son las letras «EL», el contorno blanco y el exterior.
-No hay capas nativas: las máscaras se infieren por color y la separación de
-«EL» es específica de cada archivo (ver HUECO_EL).
+Requiere Pillow. Lee los dos PNG completos a color de 01-Logos/, que NO se modifican
+(sus hashes se comprueban antes y después), y escribe en 01-Logos/ las cinco
+variantes monocromáticas del logo completo. El logo reducido oficial («La Caja
+del Hallazgo», Issue #983) nace en SVG nativo y no se deriva por máscara. Método:
+recolor de los píxeles originales, misma geometría y resolución. La tinta es
+etiqueta amarilla, azul, rojo; el hueco (transparente) son las letras «EL», el
+contorno blanco y el exterior. No hay capas nativas: las máscaras se infieren por
+color y la separación de «EL» es específica de cada archivo (ver HUECO_EL).
 """
 
 from hashlib import sha256
@@ -33,13 +34,11 @@ MIN_ISLA = 300
 HUECO_EL = {
     'el-dolaron-logo.png': lambda x, y, w, h: x < 350,
     'el-dolaron-logo-vertical.png': lambda x, y, w, h: x < 560 and y < 530,
-    'el-dolaron-icono-el.png': lambda x, y, w, h: True,  # todo el azul es «EL»
 }
 # original -> (base del nombre de salida, {sufijo: color})
 VARIANTES = {
     'el-dolaron-logo.png': ('el-dolaron-logo-horizontal', {'negro': BLACK, 'blanco': WHITE, 'azul': BLUE}),
     'el-dolaron-logo-vertical.png': ('el-dolaron-logo-vertical', {'negro': BLACK, 'blanco': WHITE}),
-    'el-dolaron-icono-el.png': ('el-dolaron-icono-el', {'negro': BLACK, 'blanco': WHITE}),
 }
 
 

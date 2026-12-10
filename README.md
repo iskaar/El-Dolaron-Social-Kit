@@ -17,7 +17,7 @@ Consulta [el contexto, investigación y plan de 30 días](docs/MARKETING-30-DIAS
 
 | Ruta | Propósito |
 | --- | --- |
-| `01-Logos/` | Logo oficial (horizontal, vertical e ícono «EL»); el logo anterior con símbolo D está retirado |
+| `01-Logos/` | Logo completo oficial (horizontal y vertical «El Dolarón») + logo reducido oficial («La Caja del Hallazgo», SVG y PNG, #983); el ícono «EL» aislado y el logo anterior con símbolo D están retirados |
 | `02-Perfiles-y-portadas/` | Avatar y portada |
 | `03-Publicaciones/` | Plantillas 4:5 |
 | `04-Historias/` | Plantillas 9:16 |

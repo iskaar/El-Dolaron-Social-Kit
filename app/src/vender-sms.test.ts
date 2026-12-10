@@ -108,7 +108,7 @@ test('#991 el host no sirve nada del personal: ni pantallas, ni assets, ni API, 
     assert.equal(r.status, 404, `${metodo} ${ruta} ${tel ? 'con sesión' : 'sin sesión'}`);
   }
   // Lo que sí existe solo se lee por GET/HEAD: un POST a una pantalla o asset es 404.
-  for (const ruta of ['/vender', '/vender.js', '/vender-sms.js', '/categorias.js', '/comprobante.js', '/el-dolaron-logo.png', '/']) assert.equal((await m.llamar(ruta, TEL_ANA, {})).status, 404, `POST ${ruta}`);
+  for (const ruta of ['/vender', '/vender.js', '/vender-sms.js', '/categorias.js', '/comprobante.js', '/el-dolaron-logo.png', '/favicon.svg', '/favicon.png', '/apple-touch-icon.png', '/']) assert.equal((await m.llamar(ruta, TEL_ANA, {})).status, 404, `POST ${ruta}`);
   assert.deepEqual(m.leidos, [], 'ningún asset del personal se leyó');
 });
 
@@ -117,7 +117,7 @@ test('#991 sirve /vender con el acceso por SMS en lugar del PIN de caja, y solo 
   const raiz = await worker.fetch!(new Request(`https://${HOST}/`) as never, m.env, m.ctx as never);
   assert.equal(raiz.status, 302);
   assert.equal(raiz.headers.get('location'), `https://${HOST}/vender`);
-  for (const ruta of ['/vender', '/vender.html', '/vender.js', '/vender-sms.js', '/categorias.js', '/comprobante.js', '/el-dolaron-logo.png']) {
+  for (const ruta of ['/vender', '/vender.html', '/vender.js', '/vender-sms.js', '/categorias.js', '/comprobante.js', '/el-dolaron-logo.png', '/favicon.svg', '/favicon.png', '/apple-touch-icon.png']) {
     const r = await m.llamar(ruta, null);
     assert.equal(r.status, 200, ruta);
     assert.equal(r.headers.get('cache-control'), 'no-store');
