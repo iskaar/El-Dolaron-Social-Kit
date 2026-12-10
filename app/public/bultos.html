@@ -449,7 +449,7 @@ async function cargarCamino() {
   const cerrados = (r.cuerpo ?? []).filter?.((b) => b.estado === 'cerrado') ?? [];
   $('camino').innerHTML = !r.ok || cerrados.length === 0 ? '<p class="vacio">No hay bultos en camino.</p>' : cerrados.map((b) => `
     <div class="fila"><span class="folio">${b.folio}</span>
-      <span class="grande">${escapar(b.origen_nombre)} → ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}${b.recibidas ? ` · ${b.recibidas} ya recibidas` : ''} · ${pesos(b.valor)}</small></span>
+      <span class="grande">${escapar(b.origen_nombre)} → ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}${b.recibidas ? ` · ${b.recibidas} ya recibidas` : ''}${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''} · ${pesos(b.valor)}</small></span>
       <button type="button" class="claro" data-imprimir="${b.folio}">Reimprimir etiqueta</button></div>`).join('') + '<p class="aviso" id="aviso-camino" role="status"></p>';
 }
 $('camino').addEventListener('click', async (e) => {
@@ -504,7 +504,7 @@ async function cargarEntrantes() {
   const [r, semana] = await Promise.all([pedir('/api/bultos/entrantes'), pedir('/api/bultos/entrantes?recibidos=1')]);
   $('entrantes').innerHTML = !r.ok ? `<p class="vacio">${escapar(r.cuerpo.error ?? 'Sin conexión.')}</p>` : r.cuerpo.length === 0
     ? '<p class="vacio">No hay bultos en camino hacia esta tienda.</p>' : r.cuerpo.map((b) => `
-    <div class="fila"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.recibidas} de ${b.piezas} recibidas</small></span>
+    <div class="fila"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.recibidas} de ${b.piezas} recibidas${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''}</small></span>
       <button type="button" class="claro" data-abrir-recibir="${b.folio}">Abrir</button>
       ${dueno ? `<button type="button" class="claro" data-recibir="${b.folio}">${b.recibidas ? 'Dar por llegado lo que falta' : 'Recibir completo'}</button>` : ''}</div>`).join('');
   $('recibidos-semana').innerHTML = !semana.ok ? `<p class="vacio">${escapar(semana.cuerpo.error ?? 'Sin conexión.')}</p>` : semana.cuerpo.length === 0
