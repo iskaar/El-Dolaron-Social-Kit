@@ -140,6 +140,8 @@ export function permitidaParaVendedor(pathname: string, metodo: string): boolean
   if (/^\/(inventario|pieza|piso)(?:\.html)?\/?$/.test(pathname)) return metodo === 'GET';
   if (pathname === '/api/ml/piso/confirmar' && metodo === 'POST') return true;
   if (pathname === '/api/ml/piso/resumen' && metodo === 'GET') return true;
+  if (pathname === '/api/ml/piso/mias' && metodo === 'GET') return true;
+  if (pathname === '/api/ml/piso/quitar' && metodo === 'POST') return true;
   if (pathname === '/api/piezas' || /^\/api\/piezas\/[^/]+$/.test(pathname) || /^\/api\/foto\/[^/]+$/.test(pathname)) return metodo === 'GET';
   if (/^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar|solicitud-precio)$/.test(pathname)) return metodo === 'POST';
   // Precios por revisar (#451): el servidor exige el rol de dueño para listar y resolver.

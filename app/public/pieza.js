@@ -85,4 +85,6 @@ $('camara').addEventListener('click', async () => {
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden && apagarCamara) { await apagarCamara(); apagarCamara = null; $('visor').hidden = true; $('camara').textContent = 'Cámara'; $('camara').setAttribute('aria-expanded', 'false'); }
 });
-foco();
+// #1086: /piso abre la ficha directo con /pieza?q=<código>.
+const inicial = globalThis.location && new URLSearchParams(location.search).get('q');
+if (inicial) { $('consulta').value = inicial; void buscar(); } else foco();

@@ -250,6 +250,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/impresiones' || ruta.startsWith('/api/impresiones/')) return CAJA;
   if (ruta === '/api/ml/piso/confirmar' && metodo === 'POST') return PISO_ML;
   if (ruta === '/api/ml/piso/resumen' && metodo === 'GET') return PISO_ML;
+  if (ruta === '/api/ml/piso/mias' && metodo === 'GET') return PISO_ML;   // #1086: ver y quitar lo que confirmó
+  if (ruta === '/api/ml/piso/quitar' && metodo === 'POST') return PISO_ML;
 
   return DUENO;
 }
