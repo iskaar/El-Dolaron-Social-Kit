@@ -381,6 +381,7 @@ test('las mismas condiciones protegen en una sucursal, también cuando la fila d
 test('una pieza que va en un bulto sin recibir no se vende «en la mano», en el origen ni en el destino, y dice qué bulto recibir', async () => {
   for (const [terminal, que] of [['soledad', 'origen'], ['salk', 'destino']] as const) {
     for (const estado of ['abierto', 'cerrado']) {
+      if (terminal === 'salk' && estado === 'cerrado') continue;   // #1082: sellado hacia esta tienda, la venta lo recibe sola (bultos-venta.test.ts)
       const t = montar(terminal);
       const token = await t.entrar();
       enBulto(t, estado);
