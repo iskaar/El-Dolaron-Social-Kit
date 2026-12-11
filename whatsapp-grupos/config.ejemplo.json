@@ -1,0 +1,11 @@
+{
+  "catalogo": "https://dolarones.eldolaron.com/api/catalogo",
+  "modo": "prueba",
+  "grupo_prueba": "",
+  "grupos": { "soledad": "", "romero": "", "salk": "" },
+  "dias": 3,
+  "max_por_dia": 8,
+  "horario": { "desde": "11:00", "hasta": "19:30" },
+  "minutos_entre_publicaciones": 45,
+  "orden": "precio"
+}
