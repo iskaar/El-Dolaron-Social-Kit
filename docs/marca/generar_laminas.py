@@ -93,8 +93,8 @@ def laminas_variantes():
         ('Horizontal azul', 'el-dolaron-logo-horizontal-azul.png', NAVY),
         ('Vertical negro', 'el-dolaron-logo-vertical-negro.png', BLACK),
         ('Vertical blanco', 'el-dolaron-logo-vertical-blanco.png', WHITE),
-        ('Ícono EL negro', 'el-dolaron-icono-el-negro.png', BLACK),
-        ('Ícono EL blanco', 'el-dolaron-icono-el-blanco.png', WHITE),
+        ('Caja negro', 'el-dolaron-icono-caja-negro.png', BLACK),
+        ('Caja blanco', 'el-dolaron-icono-caja-blanco.png', WHITE),
     ]
     TW, TH, L = 380, 190, 190
     fondos = [('Claro', WHITE), ('Azul', NAVY), ('Negro', BLACK), ('Foto clara', 'foto-c'), ('Foto oscura', 'foto-o')]

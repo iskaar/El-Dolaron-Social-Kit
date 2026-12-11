@@ -66,7 +66,7 @@ Siempre: saludo breve, tuteo, una sola pregunta o acción por mensaje, y precio 
 2. **Los precios salen de la tienda.** El kit los deja vacíos a propósito; el sitio solo publica precios confirmados (`site/DESIGN.md`).
 3. **Nombre: «El Dolarón»**, con tilde y «El» en mayúscula. Nunca «Dolaron», «ElDolaron» ni «Viste Boutique» (proyecto abandonado). Etiqueta: `#ElDolarón`.
 4. **Acentos y ortografía completos** en todo lo que ve el cliente, con ¿ ¡. Horario: «11:00 a. m. a 8:00 p. m.».
-5. **Colores y logo** según `site/DESIGN.md`: azul #16366B, rojo #D72B32, amarillo #FFD447, blanco; un solo logo vigente.
+5. **Colores y logo** según `site/DESIGN.md`: azul #16366B, rojo #D72B32, amarillo #FFD447, blanco; logo completo «El Dolarón» en espacios amplios coexistiendo con el logo reducido oficial «La Caja del Hallazgo» en medios pequeños (10/12/2026, #983).
 6. **No afirmar** que todo el inventario fue probado: solo que se revisan las piezas y los productos grandes (`docs/MARKETING-30-DIAS.md`).
 
 ## 6. Inconsistencias encontradas (sin corregir en archivos; las resueltas llevan marca)

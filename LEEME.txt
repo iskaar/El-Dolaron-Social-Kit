@@ -6,7 +6,7 @@ EL DOLARÓN — KIT DE REDES
 4. Copia las bios y textos de 05-Guia-y-textos/Textos-para-redes.txt. Completa los campos entre corchetes.
 
 FORMATOS
-Logo completo: PNG con fondo blanco, no vector editable.
-Símbolo D: SVG y PNG transparente.
+Logo completo: PNG transparente con contorno blanco, no vector editable.
+Logo reducido (La Caja del Hallazgo): SVG vectorial y PNG transparente (#983).
 Piezas sociales: PNG planos, no archivos por capas.
 No incluye fuentes personalizadas ni cuentas publicadas.

@@ -1,5 +1,7 @@
 # Marca de El Dolarón — investigación de la fase 1 (#433)
 
+> **Actualización (10/12/2026, Issue #983):** Isaac aprobó **La Caja del Hallazgo** (variante 4B-1, con la «D» exacta nivelada del logo oficial) como **logo reducido oficial** en SVG y PNG (`01-Logos/el-dolaron-icono-caja*`), coexistiendo con el logo completo «El Dolarón». El antiguo ícono «EL» aislado (`el-dolaron-icono-el*.png`) quedó retirado y reemplazado en `site/public/assets/` (`favicon.svg`, `favicon.png`, `apple-touch-icon.png`) y `app/public/`. El texto siguiente conserva la investigación histórica del 22/10/2026.
+
 22/10/2026. **Recomendación: conservar los tres originales a color y añadir solamente un horizontal negro y uno blanco, derivados de sus píxeles.** Para `/vender`, usar el blanco transparente sobre azul. No producir todavía una familia de SVG ni versiones para aplicaciones sin pedido real.
 
 ## Alcance y evidencia

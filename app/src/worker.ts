@@ -2871,6 +2871,7 @@ function cspFirebase(env: Env, scripts = '', imagenes = ''): string {
 const ASSETS_REVENDEDORA: Record<string, string> = {
   '/vender': '/vender', '/vender.html': '/vender', '/vender.js': '/vender.js', '/vender-sms.js': '/vender-sms.js',
   '/categorias.js': '/categorias.js', '/comprobante.js': '/comprobante.js', '/el-dolaron-logo.png': '/el-dolaron-logo.png',
+  '/favicon.svg': '/favicon.svg', '/favicon.png': '/favicon.png', '/apple-touch-icon.png': '/apple-touch-icon.png',
 };
 // La API que /vender llama (inventario en el PR). Cualquier otra ruta del Worker responde 404 en este host.
 const API_REVENDEDORA = /^\/api\/(?:yo|vender|vender\/descripcion|vender\/apartar|vender\/mios|vender\/apartados\/\d{1,9}\/(?:cancelar|pago|comprobante)|interesados|interesados\/[^/]+|foto\/[^/]+|recortes\/[^/]+\/imagen)$/;
@@ -2967,6 +2968,9 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
     '/': '/portal', '/portal': '/portal', '/portal.html': '/portal', '/v': '/portal',
     '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
     '/el-dolaron-logo.png': '/el-dolaron-logo.png',
+    '/favicon.svg': '/favicon.svg',
+    '/favicon.png': '/favicon.png',
+    '/apple-touch-icon.png': '/apple-touch-icon.png',
     '/fuentes/anton-400.woff2': '/fuentes/anton-400.woff2',
     '/fuentes/archivo-variable.woff2': '/fuentes/archivo-variable.woff2',
     '/fuentes/fraunces-normal.woff2': '/fuentes/fraunces-normal.woff2',
