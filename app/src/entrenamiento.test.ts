@@ -299,6 +299,7 @@ test('solo gerencia lista, aprueba y deshace: capturista y entrenamiento reciben
   assert.deepEqual(lista.piezas.map((p: any) => [p.id, p.capturado_por]), [[porAprobar, ENT]]);
   assert.deepEqual(lista.sumas.map((s: any) => [s.id, s.copias, s.capturado_por, s.producto_id]), [[folio, 1, ENT, base]]);
   assert.equal(lista.conteo, 2);
+  assert.equal(lista.sumas[0].upc, t.db.prepare('select upc from productos where id = ?').get(base)!.upc, 'la barra de Revisar busca la suma por UPC (#1093)');
 });
 
 test('aprobar una pieza: guarda por_aprobar = 1, libera «por revisar», es idempotente y no aprueba una que aún no está lista', async (t0) => {
