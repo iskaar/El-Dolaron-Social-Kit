@@ -83,6 +83,7 @@ import { listarAltoValor, revisarConteo, ajustarExistencia, listarAjustes } from
 import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido } from './pedidos.ts';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { rutaVender } from './vender.ts';
+import { avisoBusqueda } from './busqueda.ts';
 
 interface FilaConfig {
   clave: string;
@@ -123,7 +124,7 @@ const RUTAS_VENDEDOR = new Set(['/captura', '/foto.js', '/tallas.js', '/api/salu
   '/inventario-revisar.js', '/inventario-precio.js', '/sesiones.js', '/precios-ml.js', '/compartir.js',
   '/inventario-capturar.js', '/inventario-ropa.js', '/envio-etiquetas.js', '/semana.js',
   // Imprimir desde el celular (#440, Isaac 23/10): el motor y su pestaña; el permiso se cobra en la API.
-  '/inventario-imprimir.js', '/imprimir-lote.js',
+  '/inventario-imprimir.js', '/imprimir-lote.js', '/registro-busqueda.js',
   '/inventario', '/inventario.css', '/inventario.js', '/inventario-ui.js', '/lector.js', '/ficha.js',
   '/venta.js', '/etiquetera.js', '/letreros.js', '/impresora.js', '/camara.js', '/vendor/html5-qrcode.min.js', '/ropa.js',
   // #459: imports de /inventario que faltaban (code128.js vía impresora.js; camara-pc.js por import() dinámico).
@@ -155,6 +156,7 @@ export function permitidaParaVendedor(pathname: string, metodo: string): boolean
   if (/^\/api\/borradores\/[^/]+\/(fusionar|analizar|imagen\/buscar)$/.test(pathname)) return metodo === 'POST';
   if (/^\/api\/borradores\/[^/]+\/imagen$/.test(pathname)) return metodo === 'PUT';
   if (pathname === '/api/captura/espejo') return metodo === 'GET' || metodo === 'PUT';   // #775: el celular también publica
+  if (pathname === '/api/busqueda') return metodo === 'POST';   // #1094: el aviso de lo buscado en Buscar; el permiso por rol lo cobra la ruta
   // Aprobar lo capturado en entrenamiento (#1075): el servidor exige gerencia en cada llamada.
   if (pathname === '/api/aprobaciones') return metodo === 'GET';
   if (/^\/api\/aprobaciones\/(?:piezas|sumas)\/[0-9a-f-]{36}\/(?:aprobar|deshacer)$/i.test(pathname)) return metodo === 'POST';
@@ -3133,6 +3135,10 @@ export default {
       if (pathname === '/api/solicitudes-precio' || pathname.startsWith('/api/solicitudes-precio/') || /^\/api\/piezas\/[^/]+\/solicitud-precio$/.test(pathname)) {
         // Aplicar un precio pasa por corregirBorrador: las mismas reglas que la corrección de la ficha.
         return await rutaSolicitudesPrecio(request, env, url, usuario!, (id, precio, esperado, solicitudId) => corregirBorrador(id, { precio }, env, usuario, undefined, esperado, correo, solicitudId));
+      }
+      // #1094: lo que buscaron las pantallas que consultan mientras se escribe (inventario, pieza, Mercado Libre); el permiso es el de esas pantallas (cuentas.ts).
+      if (pathname === '/api/busqueda') {
+        return request.method === 'POST' ? await avisoBusqueda(request, env, !!usuario?.roles.includes('dueno')) : json({ error: 'Metodo no permitido.' }, 405);
       }
       if (pathname === '/api/piezas/resolver' && request.method === 'GET') {
         return await resolverCodigo(env, url, await leerUsuario(env, correo), correo, ctx);

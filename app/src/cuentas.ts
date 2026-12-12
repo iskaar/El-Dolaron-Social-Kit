@@ -200,6 +200,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/etiquetas' || ruta === '/api/etiquetas/enviadas' || ruta === '/api/etiquetas/pendientes' || ruta === '/api/etiquetas/deudas') return CAPTURA_FEP;
   // Leer la calibracion lo hacen tambien FEP y el celular; cambiarla, solo quien captura.
   if (ruta === '/api/calibracion') return metodo === 'GET' ? CAPTURA_FEP : CAPTURA;
+  // #1094: aviso de lo que se buscó en Buscar (/inventario, /pieza): quien abre esas pantallas. La superficie «mercadolibre» la limita el handler a gerencia, como su pantalla.
+  if (ruta === '/api/busqueda') return CAPTURA_FEP;
   if (metodo === 'GET' && (ruta === '/api/piezas' || /^\/api\/piezas\/[^/]+$/.test(ruta))) return CAPTURA_FEP;
   if (metodo === 'POST' && /^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar)$/.test(ruta)) return CAPTURA_FEP;
   // Pedir un cambio de precio (#451): capturista o dueño. Listar y resolver (/api/solicitudes-precio) son del dueño, por omisión.
