@@ -39,7 +39,7 @@
     // Encendido de Dolarones (Isaac, 01/10). Altas, vales y premios esperan a
     // PROMOCION_INICIO: lunes 5/10/2026, 11:00 hora de la tienda (UTC-6).
     // Apagado de emergencia: quitar PORTAL_REGISTRO_ABIERTO o VALES_ABIERTOS y desplegar.
-    "BASES_APROBADAS_VERSION": "2026-12-v8",
+    "BASES_APROBADAS_VERSION": "2026-12-v9",
     "PROMOCION_INICIO": "2026-10-05T17:00:00Z",
     "VALES_ABIERTOS": "si",
     // Promo de inauguracion (Issue #487): se enciende con PROMO_DESDE, PROMO_HASTA y PROMO_CUPO (ver descuentos.ts).
@@ -60,10 +60,10 @@
     "PROMO_META_VENCE": "2027-01-01T06:00:00Z",
     // Bono de reinauguracion (Issue #1069), APAGADO: sin estas seis variables no se da nada. Valores confirmados por Isaac (no activos):
     // 150 D en Salk y Romero y 75 D en Soledad a quien pague $300 o mas en dinero en un ticket, una vez por socio, 200 bonos por tienda,
-    // del vie 11/12/2026 00:00 al vie 18/12/2026 23:59:59 (hora de la tienda, UTC-6); el bono vence el 31/01/2027 al cierre. Dinero en centavos.
+    // del vie 11/12/2026 00:00 al dom 20/12/2026 23:59:59 (hora de la tienda, UTC-6); el bono vence el 31/01/2027 al cierre. Dinero en centavos.
     // Se enciende desde /cm (sin desplegar) o aqui, pero solo con las bases aprobadas por el abogado:
     //   "REINAUG_INICIO": "2026-12-11T06:00:00Z",
-    //   "REINAUG_FIN": "2026-12-19T06:00:00Z",
+    //   "REINAUG_FIN": "2026-12-21T06:00:00Z",
     //   "REINAUG_VENCE": "2027-02-01T06:00:00Z",
     //   "REINAUG_MINIMO": "30000",
     //   "REINAUG_CUPO": "200",

@@ -359,7 +359,8 @@ test('las bases publicadas traen el 7 ter y wrangler pide aceptar esa misma vers
   const version = /^Versión (\S+),/m.exec(BASES)![1];
   for (const archivo of ['wrangler.jsonc', 'wrangler.sandbox.jsonc'])
     assert.ok(readFileSync(archivo, 'utf8').includes(`"BASES_APROBADAS_VERSION": "${version}"`), archivo);
-  assert.equal(version, '2026-12-v8');
+  assert.equal(version, '2026-12-v9');
+  assert.ok(BASES.includes('al domingo 20 de diciembre de 2026 a las 23:59:59'));
 });
 
 test('la caja, el ticket, el portal y la guía conocen el bono; wrangler lo deja apagado', () => {
