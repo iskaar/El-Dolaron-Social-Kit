@@ -27,6 +27,17 @@ export function filtrarRevision(piezas, filtro, sesionDe = new Map(), hoy = diaT
   });
 }
 
+/** ¿Lo leído o escrito es justo el código ED- (con o sin prefijo ni ceros) o el UPC de esta pieza? */
+const esCodigo=(p,codigo)=>p.codigo?.toUpperCase()===codigo.toUpperCase()||Number(p.codigo?.slice(3))===Number(codigo)||!!(p.upc&&normalizarUpc(p.upc)===normalizarUpc(codigo));
+
+/** #1093: lo «Por aprobar» que coincide con la barra o el lector. Un código exacto gana y el UPC solo cuenta completo: tras aprobar la «7728» no queda en su lugar otra pieza cuyo UPC lo contenga. */
+export function filtrarAprobaciones({piezas,sumas},busca){
+  if(!busca)return {piezas,sumas,exacta:false};
+  const exacta=[...piezas,...sumas].some(p=>esCodigo(p,busca));
+  const palabras=normalizar(busca).split(' '),coincide=p=>{if(exacta)return esCodigo(p,busca);const t=normalizar([p.nombre,p.marca,p.codigo].join(' '));return palabras.every(w=>t.includes(w));};
+  return {piezas:piezas.filter(coincide),sumas:sumas.filter(coincide),exacta};
+}
+
 /** Existencia que el usuario tocó (la caja pudo vender desde que se abrió el formulario); null si no. `stock_visto` es la que se mostró. */
 export function existenciaNueva(p,campos){
   const visto=campos.stock_visto??String(p.stock),t=String(campos.stock??'').trim();
@@ -78,6 +89,7 @@ export async function iniciar(ctx) {
   else controles.append(boton('Solo consulta',()=>hoja('Solo consulta',nodo('p','Tu cuenta no puede editar. Pídelo a gerencia.')),'solo-consulta'));
   controles.append(mas);
   izquierda.append(chips,controles,activos,nota,lista,barra);
+  const quitarBusqueda=()=>{filtro.busca='';$('consulta').value='';pintar();},abrirEnBuscar=async codigo=>{await ctx.cambiarModo('buscar');$('consulta').value=codigo;$('busqueda').requestSubmit();};
   const vacio=(texto,accion)=>{const li=nodo('li',undefined,'vacio');li.append(nodo('p',texto));if(accion)li.append(accion);return li;};
   async function cargar(){
     if(!navigator.onLine){placeholder.hidden=true;lista.replaceChildren(vacio('Este modo necesita red',boton('Ir a Capturar',()=>ctx.cambiarModo('capturar'))));mensaje('Este modo necesita red','aviso');return;}
@@ -97,7 +109,7 @@ export async function iniciar(ctx) {
     if(filtro.estado==='repetidas'){pintarRepetidas();return;}
     const nFiltros=['dia','categoria','min','max','sesion'].filter(k=>filtro[k]).length;botonFiltros.textContent=nFiltros?`Filtros (${nFiltros})`:'Filtros';guardarTodo.hidden=!visibles.length;
     nota.hidden=piezas.length!==2000;nota.textContent='Mostrando las 2000 más recientes';
-    activos.replaceChildren();for(const[k,t]of [['dia','Día'],['categoria','Categoría'],['min','Desde'],['max','Hasta'],['sesion','Sesión']])if(filtro[k])activos.append(boton(`${t}: ${filtro[k]} ✕`,()=>{filtro[k]='';pintar();}));
+    activos.replaceChildren();for(const[k,t]of [['busca','Búsqueda'],['dia','Día'],['categoria','Categoría'],['min','Desde'],['max','Hasta'],['sesion','Sesión']])if(filtro[k])activos.append(boton(`${t}: ${filtro[k]} ✕`,()=>{filtro[k]='';pintar();}));
     lista.replaceChildren();
     if(puedeEditar&&visibles.length){const li=nodo('li'),l=nodo('label',undefined,'casilla'),c=nodo('input');c.type='checkbox';c.checked=visibles.every(p=>seleccion.has(p.id));c.indeterminate=!c.checked&&visibles.some(p=>seleccion.has(p.id));c.onchange=()=>{for(const p of visibles)c.checked?seleccion.add(p.id):seleccion.delete(p.id);pintar();};l.append(c,nodo('span',`Todas (${visibles.length})`));li.append(l);lista.append(li);}
     for(const p of visibles){const li=resultado(p,()=>abrir(p));li.className='fila-revision';
@@ -127,8 +139,9 @@ export async function iniciar(ctx) {
   // Entrenamiento (#1075): gerencia aprueba (la etiqueta sale por el camino normal), corrige antes en la ficha, descarta o deshace una suma.
   function pintarAprobar(){
     lista.replaceChildren();placeholder.hidden=true;barra.hidden=true;nota.hidden=true;
-    const n=aprobaciones.piezas.length+aprobaciones.sumas.length;
-    const encabezado=nodo('li',undefined,'acciones');encabezado.append(nodo('b',n?`${n} por aprobar`:'Nada por aprobar'),boton('Actualizar',cargar));lista.append(encabezado);
+    const total=aprobaciones.piezas.length+aprobaciones.sumas.length,vistas=filtrarAprobaciones(aprobaciones,filtro.busca),n=vistas.piezas.length+vistas.sumas.length;
+    const cuenta=!total?'Nada por aprobar':filtro.busca?`${n} de ${total} por aprobar`:`${n} por aprobar`;
+    const encabezado=nodo('li',undefined,'acciones');encabezado.append(nodo('b',cuenta),boton('Actualizar',cargar));if(filtro.busca)encabezado.append(boton(`Búsqueda: ${filtro.busca} ✕`,quitarBusqueda));lista.append(encabezado);
     const quien=c=>String(c||'').split('@')[0];
     const llamar=async(ruta,ok,despues)=>{let texto;try{await api(ruta,{});texto=despues?await despues().catch(()=>'Aprobada · falta etiqueta: sale en la PC o desde Imprimir'):ok;}catch(e){return mensaje(e.message,'error');}await cargar();mensaje(texto,'ok');};
     // «Aprobar e imprimir»: tras aprobar, el camino normal de impresión (reclamo incluido, así no repite lo de la automática). Sin impresora aquí queda para la PC o la lista Imprimir.
@@ -138,21 +151,22 @@ export async function iniciar(ctx) {
       const salio=await ctx.imprimir([a.id],new Map([[a.id,Math.max(1,a.stock)]]),{reimprimir:false});
       return salio?`Aprobada · etiqueta enviada${a.codigo?` · ${a.codigo}`:''}`:'Aprobada · falta etiqueta: sale en la PC o desde Imprimir';
     };
-    for(const a of aprobaciones.piezas){
+    for(const a of vistas.piezas){
       const li=nodo('li',undefined,'fila-precio'),detalle=`${a.nombre||'Sin nombre'}${a.talla?` · talla ${a.talla}`:''} · ${a.stock} pz · ${a.estado_analisis==='listo'?pesos(a.precio):'falta nombre o precio'} · ${quien(a.capturado_por)}`;
       li.append(nodo('p',a.codigo?`${a.codigo} · ${detalle}`:detalle),boton('Revisar',()=>verPieza({producto_id:a.id,codigo:a.codigo,nombre:a.nombre})),
         a.estado_analisis==='listo'?boton('Aprobar e imprimir',()=>llamar(`/api/aprobaciones/piezas/${a.id}/aprobar`,'',()=>imprimirAprobada(a)),'primario'):boton('Aprobar',()=>llamar(`/api/aprobaciones/piezas/${a.id}/aprobar`,'Aprobada')));
       lista.append(li);
     }
-    for(const a of aprobaciones.sumas){
+    for(const a of vistas.sumas){
       const li=nodo('li',undefined,'fila-precio');
       li.append(nodo('p',`+${a.copias} a ${a.codigo||a.nombre} · ${a.nombre||''}${a.talla?` · talla ${a.talla}`:''} · hay ${a.stock} · ${quien(a.capturado_por)}`),
         boton('Aprobar suma',()=>llamar(`/api/aprobaciones/sumas/${a.id}/aprobar`,'Suma aprobada · sus etiquetas ya pueden imprimirse'),'primario'),
         boton('Deshacer suma',async()=>{if(await confirmar(`Quitar las ${a.copias} piezas sumadas a ${a.codigo||a.nombre}`))await llamar(`/api/aprobaciones/sumas/${a.id}/deshacer`,'Suma deshecha');}));
       lista.append(li);
     }
-    if(!n)lista.append(vacio('✓ Nada por aprobar',boton('Ver por revisar',()=>{filtro.estado='revisar';pintar();})));
-    mensaje(n?`${n} por aprobar`:'Nada por aprobar');
+    if(!total)lista.append(vacio('✓ Nada por aprobar',boton('Ver por revisar',()=>{filtro.estado='revisar';pintar();})));
+    else if(!n)lista.append(vacio(`«${filtro.busca}» no está por aprobar`,boton('Abrir en Buscar',()=>abrirEnBuscar(filtro.busca))));
+    mensaje(cuenta);
   }
   let cuentaPrecios;
   const textoCuenta=()=>{if(cuentaPrecios?.isConnected)cuentaPrecios.textContent=precios.n?`${precios.n} ${precios.n===1?'precio por revisar':'precios por revisar'}`:'Nadie ha pedido cambios';};
@@ -286,5 +300,23 @@ export async function iniciar(ctx) {
     }catch(e){if(e.status!==403&&e.status!==404)mensaje(e.message,'aviso');}
   }
   lista.addEventListener('keydown',e=>{if(e.target.closest('input,textarea,select'))return;const botones=[...lista.querySelectorAll('.resultado')],i=botones.indexOf(document.activeElement);if(e.ctrlKey&&e.key.toLowerCase()==='a'&&puedeEditar){e.preventDefault();for(const p of visibles)seleccion.add(p.id);pintar();}else if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();botones[Math.min(botones.length-1,Math.max(0,i+(e.key==='ArrowDown'?1:-1)))]?.focus();}else if(e.key===' '&&i>=0&&puedeEditar){e.preventDefault();const p=visibles[i];seleccion.has(p.id)?seleccion.delete(p.id):seleccion.add(p.id);pintarBarra();}});
-  return {cerrar(){abierta=null;derecha.replaceChildren($('ficha'),placeholder);},abrir:async()=>{abierta=null;derecha.replaceChildren($('ficha'),placeholder);await cargar();},leer:async codigo=>{filtro.busca=codigo;pintar();const p=(filtro.estado==='repetidas'?[...repetidas.values()].flatMap(g=>g.piezas):visibles).find(p=>p.codigo?.toUpperCase()===codigo.toUpperCase()||Number(p.codigo?.slice(3))===Number(codigo)||(p.upc&&normalizarUpc(p.upc)===normalizarUpc(codigo)));if(p)await abrir(p);else if(!visibles.length){mensaje('Fuera de la cola','aviso');lista.append(boton('Abrir en Buscar',async()=>{await ctx.cambiarModo('buscar');$('consulta').value=codigo;$('busqueda').requestSubmit();}));}},pausar(){++generacion;clearTimeout(temporizador);}};
+  // #1093: la fila filtrada ya trae sus botones. La ficha que estaba abierta es de otra pieza: se cierra, y en PC se abre la de la única que coincide
+  // (en el celular taparía el botón de aprobar).
+  async function verAprobar(){
+    filtro.estado='aprobar';abierta=null;ficha.cerrar();derecha.replaceChildren($('ficha'),placeholder);document.body.classList.remove('con-ficha');pintar();
+    const v=filtrarAprobaciones(aprobaciones,filtro.busca),unica=v.piezas.length===1&&!v.sumas.length&&piezas.find(p=>p.id===v.piezas[0].id);
+    if(pc()&&unica)await abrir(unica);
+  }
+  async function leer(codigo){
+    filtro.busca=codigo;
+    if(filtro.estado==='aprobar')return verAprobar();
+    pintar();
+    const p=(filtro.estado==='repetidas'?[...repetidas.values()].flatMap(g=>g.piezas):visibles).find(p=>esCodigo(p,codigo));
+    if(p)return abrir(p);
+    // #1093: no está en este filtro, pero espera la aprobación de gerencia: se muestra ahí, con su botón.
+    const espera=filtrarAprobaciones(aprobaciones,codigo);
+    if(codigo&&(espera.exacta||(!visibles.length&&filtro.estado!=='repetidas'&&espera.piezas.length+espera.sumas.length)))return verAprobar();
+    if(!visibles.length){mensaje('Fuera de la cola','aviso');lista.append(boton('Abrir en Buscar',()=>abrirEnBuscar(codigo)));}
+  }
+  return {cerrar(){abierta=null;derecha.replaceChildren($('ficha'),placeholder);},abrir:async()=>{abierta=null;filtro.busca='';derecha.replaceChildren($('ficha'),placeholder);await cargar();},leer,pausar(){++generacion;clearTimeout(temporizador);}};
 }
