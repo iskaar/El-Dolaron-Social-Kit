@@ -179,7 +179,11 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
     const corregible = puedeEditar && pieza.estado_analisis === 'listo';
     $('edicion').hidden = !puedeEditar;
     $('editar').hidden = !corregible || !$('corregir').hidden;
-    $('nota-edicion').textContent = puedeEditar && !corregible ? 'Esta pieza aún no está lista: corrígela en Inventario › Revisar.' : '';
+    // #1097: dentro de Revisar el formulario está abajo; una capturada en entrenamiento se completa y aprueba en «Por aprobar».
+    $('nota-edicion').textContent = !puedeEditar || corregible ? ''
+      : $('ficha').closest?.('#detalle-revisar') ? 'Esta pieza aún no está lista: complétala abajo, en «Corregir datos».'
+      : pieza.por_aprobar ? 'Capturada en entrenamiento: gerencia la completa y la aprueba en Inventario › Revisar › «Por aprobar».'
+      : 'Esta pieza aún no está lista: corrígela en Inventario › Revisar.';
     $('guardar-correccion').disabled = $('cancelar-correccion').disabled = guardando;
     $('foto').hidden = !pieza.tiene_foto;
     $('sin-foto').hidden = !!pieza.tiene_foto;

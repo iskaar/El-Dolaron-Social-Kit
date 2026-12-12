@@ -20,7 +20,7 @@ const LIMITE = 2000;   // #1093: el mismo tope que la cola de Revisar; con 200 (
 
 async function listar(env: Env): Promise<Response> {
   const { results: piezas } = await env.DB.prepare(
-    `select id, codigo, nombre, marca, talla, categoria, precio, estado_fisico, estado_analisis, destino, stock, upc, capturado_por, creado_en,
+    `select id, codigo, nombre, marca, talla, categoria, precio, precio_lista, precio_sugerido, estado_fisico, estado_analisis, destino, stock, upc, capturado_por, creado_en,
        foto_key <> '' as tiene_foto
      from productos where por_aprobar = 1 and estado_analisis <> 'descartado' and propietario = 'dolaron'
      order by creado_en, rowid limit ${LIMITE}`).all();
