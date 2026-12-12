@@ -299,6 +299,8 @@ test('solo gerencia lista, aprueba y deshace: capturista y entrenamiento reciben
   assert.deepEqual(lista.piezas.map((p: any) => [p.id, p.capturado_por]), [[porAprobar, ENT]]);
   assert.deepEqual(lista.sumas.map((s: any) => [s.id, s.copias, s.capturado_por, s.producto_id]), [[folio, 1, ENT, base]]);
   assert.equal(lista.conteo, 2);
+  for (const campo of ['precio', 'precio_lista', 'precio_sugerido', 'destino', 'tiene_foto', 'estado_analisis']) assert.ok(campo in lista.piezas[0], `#1097: la tarjeta de «Por aprobar» necesita ${campo}`);
+  assert.equal((await t.pedir(`/api/piezas/${porAprobar}`)).cuerpo.pieza.por_aprobar, 1, '#1097: la ficha dice que espera aprobación');
   assert.equal(lista.sumas[0].upc, t.db.prepare('select upc from productos where id = ?').get(base)!.upc, 'la barra de Revisar busca la suma por UPC (#1093)');
 });
 

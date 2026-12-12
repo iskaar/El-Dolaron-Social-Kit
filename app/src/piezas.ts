@@ -201,7 +201,7 @@ export async function buscarPiezas(env: Env, url: URL, propietario: string): Pro
 async function fichaPieza(env: Env, id: string, usuario: Usuario | null): Promise<Response> {
   if (!UUID.test(id)) return json({ error: 'Identificador inválido.' }, 400);
   // #724: la confirmación física en piso viaja solo en la ficha (migración 068); las listas no la traen.
-  const pieza = await env.DB.prepare(`select ${COLUMNAS}, p.existencia_confirmada_en, p.existencia_confirmada_por from productos p
+  const pieza = await env.DB.prepare(`select ${COLUMNAS}, p.existencia_confirmada_en, p.existencia_confirmada_por, p.por_aprobar from productos p
     where p.id = ? and p.propietario = ? and ${VISIBLE}`).bind(id, propietarioDe(usuario)).first<Pieza>();
   if (!pieza) return json({ error: 'Pieza no encontrada.' }, 404);
   // shortcut: índice por fecha existente; añadir (producto_id, ajustado_en) si el historial supera 10 mil filas.
