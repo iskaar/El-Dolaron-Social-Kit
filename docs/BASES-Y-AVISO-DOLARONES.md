@@ -1,6 +1,6 @@
 # Dolarones — bases del programa y aviso de privacidad
 
-**Estado: bases 2026-12-v8 y aviso 2026-10-v3.** La v8 (punto 7 ter, bono de reinauguración de diciembre) la aprobó el abogado; Isaac lo confirmó el 9/12/2026. La v7 (punto 7 bis, promoción de noviembre) la aprobó el abogado el 2/11/2026 y se encendió ese día (`BASES_APROBADAS_VERSION` = `2026-11-v7`, variables `PROMO_META_*` en `wrangler.jsonc`; PR #686). La v5 (vales y cupones acumulables, cupones, referidos en lugar de la promoción de apertura, cancelaciones) y el aviso v3 los aprobó el abogado el 30/10/2026 (PR #355). La v6 solo cambia el punto 7 por el piloto de familia y amigos (#631); el abogado la aprobó el 30/10/2026. No es asesoría legal.
+**Estado: bases 2026-12-v9 y aviso 2026-10-v3.** La v9 solo alarga el fin del punto 7 ter al 20/12/2026 y está pendiente del visto bueno del abogado. La v8 (punto 7 ter, bono de reinauguración de diciembre) la aprobó el abogado; Isaac lo confirmó el 9/12/2026. La v7 (punto 7 bis, promoción de noviembre) la aprobó el abogado el 2/11/2026 y se encendió ese día (`BASES_APROBADAS_VERSION` = `2026-11-v7`, variables `PROMO_META_*` en `wrangler.jsonc`; PR #686). La v5 (vales y cupones acumulables, cupones, referidos en lugar de la promoción de apertura, cancelaciones) y el aviso v3 los aprobó el abogado el 30/10/2026 (PR #355). La v6 solo cambia el punto 7 por el piloto de familia y amigos (#631); el abogado la aprobó el 30/10/2026. No es asesoría legal.
 
 **2026-11-v7 (Issue #684), aprobada el 2/11/2026.** Agrega el punto 7 bis, promoción de noviembre de 2026: cada $3,000 en dinero pagados del 1 al 30 de noviembre dan 300 Dolarones de bono, además del 10 %, sin tope; el bono se usa desde las 00:00 del día siguiente y vence el 31/12/2026. También aclara, sin cambiar reglas, los puntos 2, 6, 8 y 10 según la [auditoría del 1/11/2026](auditorias/2026-11-01-bases-dolarones.md), que además lista las decisiones pendientes para Isaac. Isaac resolvió el 1/11/2026 las cuatro que tocaban el 7 bis (retiro del bono, bonos anteriores a la publicación, vale pasado a la cuenta y devoluciones después del 30/11); el texto ya las refleja. El aviso sigue en v3: la promoción no usa datos nuevos.
 
@@ -11,6 +11,12 @@
 **2026-12-v8 (Issues #1069 y #1079).** Agrega el punto 7 ter, bono de reinauguración del 11 al 18/12/2026, con el texto del borrador de #1069 sin cambios. El punto 10 no cambia (sigue nombrando solo el bono de noviembre; las reglas de retiro de este bono están en el 7 ter). El bono no se enciende con este cambio: las variables `REINAUG_*` siguen apagadas.
 
 - Al desplegar con `BASES_APROBADAS_VERSION` = `2026-12-v8`, cada socio acepta la v8 en su siguiente entrada al portal. Mientras no la acepte no puede generar su código (gastar Dolarones), pasar un vale ni apartar; en caja sigue comprando y acumulando.
+
+**2026-12-v9 (Issue #1091).** Cambia solo el fin del punto 7 ter: el bono termina el domingo 20/12/2026 a las 23:59:59 en lugar del viernes 18. El inicio (viernes 11/12/2026 a las 00:00) y las demás reglas quedan igual. Motivo: la campaña se pospuso y se anuncia del 14 al 20/12/2026. Pendiente del visto bueno del abogado.
+
+- Al desplegar con `BASES_APROBADAS_VERSION` = `2026-12-v9`, cada socio vuelve a aceptar las bases en su siguiente entrada al portal.
+- En `/cm` hay que mover `REINAUG_FIN` a `2026-12-21T06:00:00Z` (lunes 21/12/2026 a las 00:00 hora de la tienda): la ventana real la da esa clave, no el texto.
+- Coronel Romero no abre en domingo: su último día de compra del bono es el sábado 19/12/2026.
 
 El texto que ve el cliente vive solo en estos dos archivos de texto plano, que son la única versión vigente:
 
