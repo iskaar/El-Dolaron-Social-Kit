@@ -95,7 +95,7 @@ export async function iniciar(ctx) {
   const seleccion=new Set(),borradores=new Map();
   const filtro={estado:'revisar',busca:'',dia:'',categoria:'',min:'',max:'',sesion:''};
   // #1097 «Por aprobar»: filtros propios, lo escrito en cada tarjeta (como `borradores`), tarjetas en trámite y dónde seguir tras repintar ({y:scroll, foco:índice de tarjeta|id}).
-  const fa={origen:null,categoria:'',quien:'',dia:''},aprobCampos=new Map(),ocupadasAp=new Set(),sincros=new Map(),fichasVistas=new Set();let entradasPrecio=[],reponer=null;
+  const fa={origen:null,categoria:'',quien:'',dia:''},aprobCampos=new Map(),ocupadasAp=new Set(),sincros=new Map(),fichasVistas=new Set(),controlesAp=new Map();let entradasPrecio=[],reponer=null,filtrosAbiertos=false;
   const cola=()=>dueno?piezas.filter(p=>!p.por_aprobar):piezas;   // #1097: gerencia aprueba lo de entrenamiento solo en «Por aprobar»
   const estadoTexto=p=>p.estado_analisis==='error'?'■ Con error':p.estado_analisis==='pendiente'?'⏳ Analizando':p.precio<=0?'▲ Sin precio':'✓ Lista';
   const normalizarNombre=p=>normalizar(p.nombre);
@@ -165,7 +165,8 @@ export async function iniciar(ctx) {
   const ORIGENES=[['sin','Sin precio'],['sistema','Precio del sistema'],['mano','A mano'],['todas','Todas'],['sumas','Sumas']];
   const PILDORA={sin:'▲ Sin precio',sistema:'✓ Precio del sistema',mano:'✎ Precio a mano'};
   function pintarAprobar(){
-    lista.replaceChildren();placeholder.hidden=true;barra.hidden=true;nota.hidden=true;entradasPrecio=[];sincros.clear();
+    const activoId=String(document.activeElement?.id||'');   // dónde estaba el cursor: la impresión tarda y gerencia puede estar ya escribiendo en otra tarjeta
+    lista.replaceChildren();placeholder.hidden=true;barra.hidden=true;nota.hidden=true;entradasPrecio=[];sincros.clear();controlesAp.clear();
     if(fa.origen===null)fa.origen=aprobaciones.piezas.some(p=>origenPrecio(p)==='sin')?'sin':'todas';
     const quienes=[...new Set(aprobaciones.piezas.map(p=>p.capturado_por))];if(fa.quien&&!quienes.includes(fa.quien))fa.quien='';
     const total=aprobaciones.piezas.length+aprobaciones.sumas.length,base=filtrarAprobaciones(aprobaciones,filtro.busca),vistas=filtrarPorAprobar(aprobaciones,filtro.busca,fa),n=vistas.piezas.length+vistas.sumas.length;
@@ -177,12 +178,13 @@ export async function iniciar(ctx) {
       const origenes=nodo('li',undefined,'origenes-aprobar'),chipsOrigen=nodo('div',undefined,'chips');
       for(const[o,t]of ORIGENES){const b=boton(`${t} · ${contar(o)}`,()=>{fa.origen=o;reponer={foco:b.id};pintar();});b.id=`aprobar-origen-${o}`;b.setAttribute('aria-pressed',String(fa.origen===o));chipsOrigen.append(b);}
       origenes.append(chipsOrigen);lista.append(origenes);
-      const filtros=nodo('li',undefined,'filtros-aprobar');
+      const filtros=nodo('div',undefined,'filtros-aprobar'),activos=['categoria','quien','dia'].filter(k=>fa[k]).length,mas=nodo('details',undefined,'mas-filtros'),resumen=nodo('summary',activos?`Más filtros (${activos})`:'Más filtros'),envoltura=nodo('li');
+      mas.open=activos>0||filtrosAbiertos;mas.ontoggle=()=>{filtrosAbiertos=mas.open;};
       const selector=(clave,titulo,todas,opciones)=>{const l=nodo('label',titulo),sel=nodo('select'),t=nodo('option',todas);sel.id=`aprobar-${clave}`;t.value='';sel.append(t);for(const[v,x]of opciones){const o=nodo('option',x);o.value=v;sel.append(o);}sel.value=fa[clave];sel.onchange=()=>{fa[clave]=sel.value;reponer={foco:sel.id};pintar();};l.append(sel);return l;};
       filtros.append(selector('categoria','Categoría','Todas',CATEGORIAS));
       if(quienes.length>1)filtros.append(selector('quien','Quién capturó','Todos',quienes.map(c=>[c,quien(c)])));
       const ld=nodo('label','Día'),dia=nodo('input');dia.type='date';dia.id='aprobar-dia';dia.value=fa.dia;dia.onchange=()=>{fa.dia=dia.value;reponer={foco:dia.id};pintar();};ld.append(dia);filtros.append(ld);
-      lista.append(filtros);
+      mas.append(resumen,filtros);envoltura.append(mas);lista.append(envoltura);
     }
     const llamar=async(ruta,ok)=>{try{await api(ruta,{});}catch(e){return mensaje(e.message,'error');}await cargar();mensaje(ok,'ok');};
     vistas.piezas.forEach((a,i)=>lista.append(tarjetaAprobar(a,i)));
@@ -199,8 +201,12 @@ export async function iniciar(ctx) {
     mensaje(cuenta);
     const r=reponer;reponer=null;
     if(typeof r?.y==='number')globalThis.scrollTo?.(0,r.y);
-    if(r?.foco!==undefined)(typeof r.foco==='number'?entradasPrecio[Math.min(r.foco,entradasPrecio.length-1)]:$(r.foco))?.focus({preventScroll:true});
+    // Foco: el mismo control de otra tarjeta si el cursor estaba ahí (con el cursor al final, no delante de lo escrito); si no, el precio de la siguiente.
+    if(typeof r?.foco==='string')enfocar($(r.foco));
+    else if(controlesAp.has(activoId))enfocar(controlesAp.get(activoId));
+    else if(typeof r?.foco==='number')enfocar(entradasPrecio[Math.min(r.foco,entradasPrecio.length-1)]);
   }
+  const enfocar=e=>{if(!e)return;e.focus({preventScroll:true});try{const n=String(e.value??'').length;e.setSelectionRange(n,n);}catch{/* select, fecha: sin cursor */}};
   // «Aprobar e imprimir»: tras aprobar, el camino normal de impresión (reclamo incluido, así no repite lo de la automática). Sin impresora aquí queda para la PC o la lista Imprimir.
   // Devuelve el texto y su tipo: solo «ok» si la etiqueta salió de este aparato; si no, «aviso» con dónde queda (la aprobación no se revierte).
   const imprimirAprobada=async a=>{
@@ -233,9 +239,9 @@ export async function iniciar(ctx) {
   }
   function tarjetaAprobar(a,indice){
     const campos=aprobCampos.get(a.id)??{...desdePieza(a),precio:a.precio>0?String(a.precio/100):''},que=a.codigo||a.nombre||'pieza sin nombre';
-    const li=nodo('li',undefined,'tarjeta-aprobar'),cabeza=nodo('div',undefined,'ta-cabeza'),foto=nodo('span','Sin foto','mini-foto');
+    const pintada={...a},li=nodo('li',undefined,'tarjeta-aprobar'),cabeza=nodo('div',undefined,'ta-cabeza'),foto=nodo('span','Sin foto','mini-foto');
     if(a.tiene_foto){const img=nodo('img');img.alt='';img.loading='lazy';img.src=`/api/foto/${a.id}`;img.onerror=()=>{foto.textContent='Sin foto';};foto.replaceChildren(img);}
-    const control=(k,t,e)=>{e.id=`ap-${a.id}-${k}`;e.setAttribute('aria-label',`${t} · ${que}`);e.value=campos[k]??'';e.oninput=e.onchange=()=>{campos[k]=e.value;aprobCampos.set(a.id,campos);sincronizar();};return e;};
+    const control=(k,t,e)=>{e.id=`ap-${a.id}-${k}`;controlesAp.set(e.id,e);e.setAttribute('aria-label',`${t} · ${que}`);e.value=campos[k]??'';e.oninput=e.onchange=()=>{campos[k]=e.value;aprobCampos.set(a.id,campos);sincronizar();};return e;};
     const texto=(k,t,max)=>{const e=nodo('input');e.maxLength=max;return control(k,t,e);};
     const opciones=(k,t,pares)=>{const e=nodo('select');for(const[v,x]of pares){const o=nodo('option',x);o.value=v;e.append(o);}return control(k,t,e);};
     const nombre=texto('nombre','Nombre',120);nombre.className='ta-nombre';
@@ -255,9 +261,10 @@ export async function iniciar(ctx) {
       try{
         // Si se abrió la ficha completa, lo guardado allí no llega a esta tarjeta: se relee y, si cambió, se muestra antes de aprobar con datos viejos.
         let vigente=a;
-        if(fichasVistas.has(a.id)){
+        // Se compara con lo que esta tarjeta pintó (`pintada`), no con `a`: un guardado externo ya pudo sincronizar `a` y entonces `campos` serían los viejos.
+        if(fichasVistas.has(a.id)||abierta?.id===a.id){
           await refrescarAprobar();vigente=aprobaciones.piezas.find(o=>o.id===a.id);
-          if(distintaEnCola(a,vigente)){reponer={y:globalThis.scrollY,foco:indice};pintar();return mensaje('La pieza cambió en la ficha: revisa la tarjeta y aprueba de nuevo','aviso');}
+          if(distintaEnCola(pintada,vigente)){aprobCampos.delete(a.id);reponer={y:globalThis.scrollY,foco:indice};pintar();return mensaje('La pieza cambió en la ficha: revisa la tarjeta y aprueba de nuevo','aviso');}
         }
         await aprobarTarjeta(vigente,campos,indice);}catch(e){mensaje(e.message,'error');}
       finally{ocupadasAp.delete(a.id);sincros.get(a.id)?.();}
@@ -369,7 +376,9 @@ export async function iniciar(ctx) {
     const r=cuerpoRevision(p,campos,dueno,recalcular);if(r.error)throw new Error(r.error);
     const e=existenciaNueva(p,campos),audita=e&&p.estado_analisis==='listo';
     const antes={...p},datos=await api(`/api/borradores/${p.id}`,r.cuerpo,'PATCH');Object.assign(p,datos,{estado_analisis:'listo'});borradores.delete(p.id);aprobCampos.delete(p.id);
-    const espera=aprobaciones.piezas.find(o=>o.id===p.id);if(espera&&espera!==p)Object.assign(espera,p);   // #1097: «Por aprobar» no se queda con lo de antes de corregir
+    const espera=aprobaciones.piezas.find(o=>o.id===p.id);if(espera&&espera!==p)Object.assign(espera,p);
+    // Y su tarjeta nace de lo guardado: con la ficha al lado (PC) conservaba el precio de antes y aprobar lo regresaba.
+    if(espera&&!tarjeta&&filtro.estado==='aprobar'){reponer={y:globalThis.scrollY};pintar();}   // #1097: «Por aprobar» no se queda con lo de antes de corregir
     // Una pieza `listo` ya es vendible: su existencia se fija por el ajuste auditado con la que se vio (`esperado`), igual que en la ficha.
     let aviso;if(audita)try{p.stock=(await api(`/api/piezas/${p.id}/existencia`,{id:crypto.randomUUID(),fijar_a:e.valor,esperado:e.esperado,motivo:'correccion'})).despues;}catch(x){aviso=x.status===409?'Datos guardados, pero la existencia cambió desde que abriste la pieza (venta, apartado o ajuste). Revísala y corrígela de nuevo.':x.status===403?'Datos guardados, pero tu cuenta no puede ajustar la existencia.':`Datos guardados, pero la existencia no cambió: ${x.message}`;}
     if(aviso){if(abierta?.id===p.id)await abrir(p);throw new Error(aviso);}

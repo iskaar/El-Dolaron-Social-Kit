@@ -85,12 +85,14 @@ class Nodo {
   get textContent():string{return this.texto+this.hijos.map(h=>h.textContent??'').join(' ');}
   set textContent(t:string){this.texto=t;this.hijos=[];}
   append(...h:any[]){this.hijos.push(...h);} prepend(...h:any[]){this.hijos.unshift(...h);} replaceChildren(...h:any[]){this.hijos=h;}
+  open=false;ontoggle:any;sel:any=null;setSelectionRange(a:number,b:number){this.sel=[a,b];}
   static foco:any=null;focus(){Nodo.foco=this;} closest(){return null;}
   setAttribute(k:string,v:string){this.atributos[k]=v;} addEventListener(){} querySelector(){return new Nodo();} querySelectorAll(){return [];} requestSubmit(){}
   botones():any[]{return this.hijos.flatMap(h=>h.tag==='button'?[h]:h.botones?.()??[]);}
 }
 async function revisar(t0:any,{dueno=true,enPC=false,porAprobar=[BLUSA,VASO],borradores=null as any,fallos={} as Record<string,string>}={}){
   const g=globalThis as any,previo={document:g.document,navigator:Object.getOwnPropertyDescriptor(g,'navigator')},ids:Record<string,Nodo>={};
+  porAprobar.forEach((p,i)=>{porAprobar[i]={...p};});   // el «servidor» de esta prueba es suyo: PATCH lo modifica sin tocar las constantes compartidas
   const eventos:any[]=[],llamadas:any[]=[];g.document={addEventListener(){},dispatchEvent(e:any){eventos.push(e.detail);},body:new Nodo()};
   Object.defineProperty(g,'navigator',{value:{onLine:true},configurable:true});
   t0.after(()=>{g.document=previo.document;if(previo.navigator)Object.defineProperty(g,'navigator',previo.navigator);});
@@ -102,15 +104,17 @@ async function revisar(t0:any,{dueno=true,enPC=false,porAprobar=[BLUSA,VASO],bor
       llamadas.push([ruta,cuerpo,metodo]);
       const clave=ruta.endsWith('/aprobar')?'aprobar':metodo??'POST';if(fallos[clave])throw Object.assign(new Error(fallos[clave]),{status:409});
       if(ruta.endsWith('/aprobar')){aprobadas.push(ruta);return {};}
+      if(metodo==='PATCH')Object.assign(porAprobar.find(p=>ruta.endsWith(p.id))??{},cuerpo,{estado_analisis:'listo'});   // el servidor guarda
       if(metodo==='PATCH'||metodo==='DELETE')return {...(borradores??[BLUSA,VASO,rota]).find((p:any)=>ruta.endsWith(p.id)),...cuerpo,estado_analisis:'listo'};
       if(ruta==='/api/aprobaciones')return {piezas:porAprobar.filter(p=>!aprobadas.some(r=>r.includes(`/${p.id}/`))).map(p=>({...p})),sumas:[SUMA],conteo:porAprobar.length+1};
       if(ruta==='/api/borradores')return (borradores??[BLUSA,VASO,rota]).map((p:any)=>({...p}));
       return {solicitudes:[],grupos:[]};
     }} as any) as any;
   await pantalla.abrir();
+  const derecha=$('modo-revisar').hijos[0].hijos[1] as Nodo;
   const [chips,,,,lista]=($('modo-revisar').hijos[0].hijos[0] as Nodo).hijos;
   const buscar=(raiz:Nodo,id:string):any=>raiz.id===id?raiz:raiz.hijos.map((h:any)=>h.hijos?buscar(h,id):null).find(Boolean);
-  return {pantalla,lista,aprobadas,abiertas,eventos,llamadas,buscar:(id:string)=>buscar(lista,id),ultimo:()=>ultimo,tipo:()=>tipoUltimo,chip:(e:string)=>chips.hijos.find((b:any)=>b.dataset.estado===e),boton:(t:RegExp)=>lista.botones().find((b:any)=>t.test(b.texto))};
+  return {pantalla,lista,derecha,aprobadas,abiertas,eventos,llamadas,buscar:(id:string)=>buscar(lista,id),ultimo:()=>ultimo,tipo:()=>tipoUltimo,chip:(e:string)=>chips.hijos.find((b:any)=>b.dataset.estado===e),boton:(t:RegExp)=>lista.botones().find((b:any)=>t.test(b.texto))};
 }
 
 test('#1093: buscar en «Por revisar» una pieza que espera aprobación lleva a «Por aprobar» con su botón, y de ahí se aprueba y se vuelve a ver todas',async(t0)=>{
@@ -287,4 +291,53 @@ test('#1097: lo guardado en la ficha completa llega a la tarjeta: al volver se r
   assert.equal(r.tipo(),'aviso');assert.match(r.ultimo(),/cambió en la ficha/);assert.equal(r.aprobadas.length,0);assert.equal(r.buscar('ap-h-precio').value,'60');
   await r.buscar('ap-h-aprobar').accion();
   assert.deepEqual(r.aprobadas,['/api/aprobaciones/piezas/h/aprobar']);
+});
+
+const hallar=(n:any,f:(x:any)=>boolean):any=>f(n)?n:n.hijos?.map((h:any)=>hallar(h,f)).find(Boolean);
+
+test('#1097: con la ficha completa al lado (PC), lo guardado en «Corregir datos» llega a la tarjeta y aprobar no regresa el valor viejo',async(t0)=>{
+  const tic=()=>new Promise(r=>setTimeout(r,0));
+  const r=await revisar(t0,{enPC:true,porAprobar:[SIN,SISTEMA],borradores:[{...SIN,por_aprobar:1},{...SISTEMA,por_aprobar:1}]});
+  r.chip('aprobar').accion();r.buscar('aprobar-origen-todas').accion();
+  await r.lista.botones().find((b:any)=>b.texto==='Abrir ficha completa').accion();await tic();assert.deepEqual(r.abiertas,['f']);
+  const campo=hallar(r.derecha,(n:any)=>n.tag==='label'&&n.texto==='Precio de venta ($)').hijos[0];
+  campo.value='80';campo.oninput();
+  await hallar(r.derecha,(n:any)=>n.tag==='button'&&n.texto==='Guardar cambios').accion();await tic();
+  assert.equal(r.buscar('ap-f-precio').value,'80','la tarjeta nace de lo guardado');assert.equal(r.buscar('ap-f-aprobar').texto,'Aprobar e imprimir');
+  await r.buscar('ap-f-aprobar').accion();
+  const parches=r.llamadas.filter((l:any)=>l[2]==='PATCH');
+  assert.deepEqual(parches.map((l:any)=>l[1].precio),[8000],'solo el de la ficha: la tarjeta no regresa el precio viejo');
+  assert.deepEqual(r.aprobadas,['/api/aprobaciones/piezas/f/aprobar']);
+  // Defensa: si el guardado ocurre por otro camino (la ficha compartida) y esta tarjeta ya se pintó, no manda sus campos.
+  const server=[{...SISTEMA},{...MANO}],s=await revisar(t0,{enPC:true,porAprobar:server,borradores:[{...SISTEMA,por_aprobar:1},{...MANO,por_aprobar:1}]});
+  s.chip('aprobar').accion();s.buscar('aprobar-origen-todas').accion();
+  await s.lista.botones().find((b:any)=>b.texto==='Abrir ficha completa').accion();await tic();
+  await s.buscar('ap-h-aprobar').accion();   // repinta la lista y suelta lo «visto»: la ficha de g sigue abierta
+  Object.assign(server[0],{precio:7000});
+  await s.buscar('ap-g-aprobar').accion();
+  assert.match(s.ultimo(),/cambió en la ficha/);assert.equal(s.buscar('ap-g-precio').value,'70');assert.equal(s.llamadas.filter((l:any)=>l[2]==='PATCH').length,0);
+});
+
+test('#1097: al terminar de aprobar el cursor vuelve al control de otra tarjeta donde se estaba escribiendo, al final del texto; si no, va al precio de la siguiente',async(t0)=>{
+  const I={...MANO,id:'i',codigo:'ED-000203'};
+  const r=await revisar(t0,{porAprobar:[SISTEMA,MANO,I],borradores:[{...SISTEMA,por_aprobar:1},{...MANO,por_aprobar:1},{...I,por_aprobar:1}]});
+  r.chip('aprobar').accion();r.buscar('aprobar-origen-todas').accion();
+  const precio=r.buscar('ap-h-precio');precio.value='150';precio.oninput();
+  (globalThis as any).document.activeElement={id:'ap-h-precio'};Nodo.foco=null;
+  await r.buscar('ap-g-aprobar').accion();
+  assert.equal(Nodo.foco,r.buscar('ap-h-precio'));assert.deepEqual(r.buscar('ap-h-precio').sel,[3,3]);assert.equal(r.buscar('ap-h-precio').value,'150','lo escrito se conserva');
+  // Sin cursor en otra tarjeta: al precio de la siguiente, también con el cursor al final.
+  (globalThis as any).document.activeElement={id:'ap-h-aprobar'};
+  await r.buscar('ap-h-aprobar').accion();
+  assert.equal(Nodo.foco,r.buscar('ap-i-precio'));assert.deepEqual(r.buscar('ap-i-precio').sel,[2,2]);
+});
+
+test('#1097: los filtros secundarios van plegados en «Más filtros» y se abren solos si hay alguno activo',async(t0)=>{
+  const r=await revisar(t0,{porAprobar:[SIN,SISTEMA,MANO]});r.chip('aprobar').accion();
+  const resumen=()=>hallar(r.lista,(n:any)=>n.tag==='summary'&&/^Más filtros/.test(n.texto)),detalle=()=>hallar(r.lista,(n:any)=>n.tag==='details'&&n.hijos[0]?.texto?.startsWith('Más filtros'));
+  assert.equal(resumen().texto,'Más filtros');assert.equal(detalle().open,false);
+  r.buscar('aprobar-categoria').value='hogar';r.buscar('aprobar-categoria').onchange();
+  assert.equal(resumen().texto,'Más filtros (1)');assert.equal(detalle().open,true);
+  r.buscar('aprobar-categoria').value='';r.buscar('aprobar-categoria').onchange();
+  assert.equal(resumen().texto,'Más filtros');
 });

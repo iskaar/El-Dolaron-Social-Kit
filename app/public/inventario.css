@@ -236,7 +236,7 @@ main:has(#modo-buscar:not([hidden])) .caja{margin-bottom:12px}
 
 /* «Por aprobar» (#1097): una tarjeta por pieza para corregir, aprobar e imprimir sin salir de la lista. En celular caben dos plegadas por pantalla. */
 .origenes-aprobar .chips{padding:4px 4px 6px;gap:8px}.origenes-aprobar .chips button{padding:0 10px;min-height:44px;font-size:15px}
-.filtros-aprobar{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;padding:4px 4px 12px}.filtros-aprobar label{margin:0;font-size:var(--t-sec)}.filtros-aprobar select,.filtros-aprobar input{margin-top:4px;min-height:44px;padding:6px 10px}
+.mas-filtros summary{min-height:44px;padding:8px 4px;font-weight:700}.filtros-aprobar{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;padding:0 4px 8px}.filtros-aprobar label{margin:0;font-size:var(--t-sec)}.filtros-aprobar select,.filtros-aprobar input{margin-top:4px;min-height:44px;padding:6px 10px}
 .lista>li.tarjeta-aprobar{display:grid;gap:6px;margin:0 0 12px;padding:8px;border:2px solid var(--azul);box-shadow:3px 3px 0 var(--azul);background:var(--blanco);contain-intrinsic-size:auto 230px}
 .ta-cabeza{display:grid;grid-template-columns:56px minmax(0,1fr);grid-template-areas:"foto nombre" "foto origen" "datos datos";gap:2px 10px;align-items:center}
 .ta-cabeza .mini-foto{grid-area:foto;width:56px;height:56px;display:grid;place-items:center;overflow:hidden;background:var(--niebla);font-size:var(--t-chico);color:var(--gris);text-align:center}.ta-cabeza .mini-foto img{width:56px;height:56px;object-fit:cover}
@@ -249,3 +249,7 @@ main:has(#modo-buscar:not([hidden])) .caja{margin-bottom:12px}
 .ta-cobro button.primario{min-height:48px;padding:4px 8px;font-size:16px;line-height:1.15}
 .ta-mas summary{min-height:44px;padding:8px 4px;font-weight:700}.ta-mas .formulario{padding:4px 4px 8px}
 @media(min-width:1000px){.ta-escalones{flex-wrap:wrap;overflow:visible}}
+/* «Por aprobar» en celular: cabecera corta para ver la primera tarjeta completa y el inicio de la segunda. */
+main:has(#modo-revisar:not([hidden])) .caja{margin-bottom:8px}
+.lista:has(.origenes-aprobar){margin-top:4px}.lista>li.acciones:has(+ .origenes-aprobar) button{min-height:44px}
+.origenes-aprobar .chips{padding:2px 4px 4px;gap:6px}.origenes-aprobar .chips button{padding:0 8px}
