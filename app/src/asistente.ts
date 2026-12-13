@@ -12,6 +12,7 @@ import { correoADuenos } from './avisos.ts';
 import { pushADuenos, pushATienda } from './push.ts';
 import { esTienda } from './cuentas.ts';
 import { contactoDe, registrarContacto } from './contactos.ts';
+import { registrarBusqueda } from './busqueda.ts';
 
 const encoder = new TextEncoder();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -196,7 +197,10 @@ export async function rutaAsistente(request: Request, env: Env, url: URL): Promi
     const min = centavos(url.searchParams.get('min')), max = centavos(url.searchParams.get('max'));
     if (categoria && !CLAVES_CATEGORIA.includes(categoria)) return json({ error: 'Categoría no válida.', categorias: CLAVES_CATEGORIA }, 400);
     if (min === null || max === null) return json({ error: 'Precio no válido.' }, 400);
-    return json({ productos: await buscarProductos(env.DB, { q: texto('q', 60), categoria, talla, min, max }, env.HOST_PORTAL) });
+    const q = texto('q', 60);
+    const productos = await buscarProductos(env.DB, { q, categoria, talla, min, max }, env.HOST_PORTAL);
+    registrarBusqueda(env, 'asistente', q, productos.length, true);   // #1094: el término que recibe la herramienta y cuántas devolvió, no el mensaje de la persona
+    return json({ productos });
   }
   if (url.pathname === '/api/asistente/promocion') return json(await cuposPromocion(env));
   return json({ error: 'Ruta no encontrada.' }, 404);

@@ -441,7 +441,8 @@ export function iniciarCatalogo(opciones = {}) {
   }
   addEventListener('popstate', () => { Object.assign(elegido, filtrosDeUrl(location.search)); pintar(); cargar(true); });
 
-  async function cargar(reiniciar) {
+  // `registrar` (#1094): solo la carga que nace de enviar el buscador cuenta como una búsqueda; filtros, «Ver más», Atrás y reintentos no.
+  async function cargar(reiniciar, registrar = false) {
     controller?.abort();
     const mio = (controller = new AbortController());
     // 15 s y se da por fallida: una red lenta no deja «Cargando…» para siempre.
@@ -455,6 +456,7 @@ export function iniciarCatalogo(opciones = {}) {
     if (siguiente) params.set('despues', siguiente);
     if (busqueda) params.set('q', busqueda);
     if (reiniciar) params.set('tallas', '1');   // el menú de tallas se arma con la primera página de cada búsqueda
+    if (registrar && busqueda) params.set('registrar', '1');
     try {
       const data = await pedir(params, mio.signal);
       if (mio.signal.aborted) throw new Error('Cancelada');
@@ -491,7 +493,7 @@ export function iniciarCatalogo(opciones = {}) {
     ev.preventDefault();
     busqueda = searchInput.value.trim();
     clearBtn.hidden = !busqueda;
-    cargar(true);
+    cargar(true, true);
   });
   clearBtn.addEventListener('click', () => {
     searchInput.value = ''; busqueda = ''; clearBtn.hidden = true;

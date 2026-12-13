@@ -5,8 +5,10 @@ import { montarPrecio, refrescarPrecios } from './inventario-precio.js';
 import { crearEnfocado } from './inventario-enfocado.js';
 import { avisoPC } from './envio-etiquetas.js';
 import { espejoEncendido, fijarEspejo, textoChip } from './espejo-captura.js';
+import { crearRegistroBusqueda } from './registro-busqueda.js';
 
 prepararHoja();
+const registro = crearRegistroBusqueda('inventario');   // #1094: qué se busca en Buscar, una vez por intención
 const pc = () => matchMedia('(min-width:1000px)').matches;
 const identidad = await api('/api/yo');
 const modos = identidad.modos_inventario || [];
@@ -49,7 +51,7 @@ const ficha = crearFicha({ mensaje, confirmar, integrada:true, antesCamara:apaga
   for(const [valor,texto] of [['correccion','Corrección'],['merma','Merma'],['robo','Robo'],['entrada','Entrada']]) c.append(boton(texto,()=>{ resolve(valor);cerrarHoja(); }));
   hoja('Motivo',c);$('hoja').addEventListener('close',()=>resolve(null),{once:true});
 }), alAbrir(p, datos) {
-  piezaActual = p; document.body.classList.add('con-ficha');
+  piezaActual = p; document.body.classList.add('con-ficha'); registro.enviar();   // abrir un resultado cierra la búsqueda (#1094)
   montarPrecio(contexto, $('bloque-precio'), p, datos?.solicitud_precio ?? null);
   $('solo-consulta').hidden = dueno || identidad.usuario?.editar_inventario === true;
   for (const b of document.querySelectorAll('.resultado')) b.setAttribute('aria-current', String(b.dataset.id === p.id));
@@ -117,6 +119,7 @@ async function buscar(mas = false, abrir = false) {
     const total = $('resultados').children.length; $('resumen').className = 'ayuda';
     $('resumen').textContent = consulta ? `${total}${siguiente ? '+' : ''} ${total === 1 && !siguiente ? 'resultado' : 'resultados'} para «${consulta}»` : 'Todo el inventario · más recientes primero';
     mensaje(filtroCorto($('consulta').value.trim()) ? 'Escribe 3 letras o un código' : siguiente && !total ? 'Carga más piezas' : NEUTRO_BUSCAR);
+    if (!mas) registro.anotar(consulta, datos.piezas.length, !siguiente, abrir);   // #1094: Enter, escaneo o ?pieza= (abrir) cuentan ya; escribir, tras 1.5 s quieto
     if (abrir && consulta && !mas && datos.piezas.length === 1 && !siguiente) await ficha.abrir(datos.piezas[0].id);
   } catch(e) { if (turno === generacion) mensaje(e.message, 'error'); }
   finally { if (turno === generacion) { cargando = false; bloquear($('mas'), ''); $('resultados').setAttribute('aria-busy', 'false'); } }
@@ -143,7 +146,7 @@ async function apagarCamaras() {
 async function cambiarModo(nuevo) {
   if (!modos.includes(nuevo)) return;
   const turno=++cambioModo;
-  await apagarCamaras();if(turno!==cambioModo)return; clearTimeout(filtroTimer); ++generacion; cargando = false; ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
+  await apagarCamaras();if(turno!==cambioModo)return; clearTimeout(filtroTimer); registro.cancelar(); ++generacion; cargando = false; ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
   modo = nuevo; enfocado.aplicar(); if (dueno && nuevo !== 'revisar') actualizarPrecios();
   localStorage.setItem('inventario-modo', modo); history.replaceState(null, '', `${location.pathname}${location.search}#${modo}`);
   $('consulta').value='';
@@ -224,7 +227,7 @@ $('busqueda').onsubmit = (e) => { e.preventDefault(); void lector.recibir($('con
 $('tienda')?.addEventListener('change', () => void buscar());   // #798: filtrar por dónde está la pieza
 $('consulta').addEventListener('input', () => {
   if (modo !== 'buscar') return;
-  clearTimeout(filtroTimer); ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
+  clearTimeout(filtroTimer); registro.cancelar(); ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
   const q = $('consulta').value.trim();
   if (filtroCorto(q) && !consulta) { bloquear($('mas'), cargando ? 'Cargando piezas' : ''); mensaje('Escribe 3 letras o un código'); return; }
   ++generacion; cargando = false;

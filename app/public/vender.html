@@ -418,6 +418,7 @@ let correo = '', compartidas = new Set(), revendedora = false, vista = 'piezas';
 let piezas = [], cola = [], seleccion = new Map();
 let cursores = [null], cursoresInteresados = [null], siguiente = null, siguienteInteresados = null;
 let consulta = new URLSearchParams(), cargando = false, cargandoInteresados = false;
+let registrarEnvio = false;   // #1094: solo la carga que nace de enviar «Buscar» lleva `registrar=1`; paginar, recargar o cambiar la vista no
 let piezaInteresado = null, intento = null, enviando = false;
 // #882, solo personal: qué ve la lista. `buscado` es lo que se mandó con «Buscar», no lo que se está escribiendo. Sin `listaTiendas`
 // (servidor anterior) la lista queda como antes. Nada de esto se guarda entre sesiones: siempre se entra a «Lo nuevo» de la tienda propia.
@@ -574,6 +575,8 @@ async function cargarPiezas() {
   try {
     const params = new URLSearchParams(consulta);
     if (cursores.at(-1)) params.set('cursor', cursores.at(-1));
+    else if (registrarEnvio) params.set('registrar', '1');
+    registrarEnvio = false;
     const datos = await api(`/api/vender?${params}`);
     piezas = datos.piezas;
     siguiente = datos.siguiente;
@@ -606,6 +609,7 @@ $('filtros').addEventListener('submit', (e) => {
     consulta = consultaDePersonal();
   }
   cursores = [null];
+  registrarEnvio = true;
   cargarPiezas();
 });
 function recargar() {

@@ -241,13 +241,13 @@ function pantalla(responder: (url: string, cuerpo?: any) => unknown | Promise<un
     return nodos.get(id)!;
   };
   const eventos: Record<string, Function> = {};
-  const llamadas: string[] = [];
+  const llamadas: string[] = [], avisos: any[] = [];   // avisos: lo que la pantalla manda a POST /api/busqueda (#1094)
   let camaras = 0, apagadas = 0, alLeer: (s: string) => void = () => {};
   const temporizadores: { fn: Function; ms: number }[] = [];
   // pieza.js importa la ficha de ficha.js: se evalúan juntas, cada módulo en su propio ámbito.
   const modulo = (archivo: string) => readFileSync(archivo, 'utf8').replace(/^import .+;$/gm, '').replace(/^export /gm, '');
   const api = runInNewContext(`${modulo('public/lector.js')}; const { api, crearFicha, pesos } = (() => {${modulo('public/ficha.js')}; return { api, crearFicha, pesos }; })();
-    ${modulo('public/pieza.js')}; ({buscar, abrir})`, {
+    ${modulo('public/registro-busqueda.js')}; ${modulo('public/pieza.js')}; ({buscar, abrir})`, {
     esRopa, estadoEnvio, impresas: etiquetera.impresas, etiquetaVigente: etiquetera.etiquetaVigente, precioImpreso: etiquetera.precioImpreso, TALLAS: ['M', '26'], tallaUs: (t: string) => t === '26' ? 'US 8 H · US 9 M' : '',
     document: { getElementById: $, createElement: (tag: string) => new Nodo(tag),
       querySelectorAll: () => $('resultados').children.map((li) => li.children[0]),
@@ -258,12 +258,13 @@ function pantalla(responder: (url: string, cuerpo?: any) => unknown | Promise<un
     setTimeout: (fn: Function, ms: number) => { temporizadores.push({ fn, ms }); return temporizadores.length; }, clearTimeout: () => {},
     abrirCamara: async (_id: string, fn: (s: string) => void) => { camaras++; alLeer = fn; return async () => { apagadas++; }; },
     fetch: async (url: string, opciones: RequestInit) => {
+      if (url === '/api/busqueda') { avisos.push(JSON.parse(String(opciones.body))); return { ok: true, status: 204, json: () => ({}) }; }
       llamadas.push(url);
       const datos = await responder(url, opciones.body ? JSON.parse(String(opciones.body)) : undefined);
       return { ok: !datos?.error, status: datos?.status ?? 200, json: () => datos };
     },
   });
-  return { $, api, eventos, llamadas, temporizadores, enfocado: () => enfocado, camaras: () => camaras, apagadas: () => apagadas, escanear: (s: string) => alLeer(s) };
+  return { $, api, eventos, llamadas, avisos, temporizadores, enfocado: () => enfocado, camaras: () => camaras, apagadas: () => apagadas, escanear: (s: string) => alLeer(s) };
 }
 
 test('pantalla: texto seguro, Buscar más tras tramo vacío, lector y cámara consultan sin escribir', async () => {
@@ -289,6 +290,9 @@ test('pantalla: texto seguro, Buscar más tras tramo vacío, lector y cámara co
   ui.escanear('ED-002318'); await new Promise(setImmediate);
   assert.ok(ui.llamadas.includes('/api/piezas?q=ED-002318'));
   await $('camara').eventos.click(); assert.equal(ui.apagadas(), 1);
+  // #1094: cada búsqueda con texto avisa una vez; «Buscar más» (cursor) no cuenta, y el aviso lleva si quedaban piezas por revisar.
+  assert.deepEqual(ui.avisos.map((a) => [a.superficie, a.q, a.encontrados, a.agotada]),
+    [['pieza', 'chamarra', 0, false], ['pieza', '2318', 0, false], ['pieza', 'ED-002318', 0, false]]);
   const html = readFileSync('public/pieza.html', 'utf8');
   assert.match(html, /min-width:1000px/);
   assert.equal($('existencia').hidden, true);

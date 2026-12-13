@@ -325,6 +325,47 @@ GROUP BY dia, tienda, origen, variante
 ORDER BY dia DESC, clics DESC
 ```
 
+**Búsquedas (Issue #1094).** Cada búsqueda de producto deja un punto en el mismo dataset: `blob1` = `busqueda`, `blob2` = superficie, `blob3` = tipo (`texto` o `codigo`), `blob4` = término, `blob5` = cubeta de resultados, `double1` = cuántos resultados, `index1` = `busqueda`. Nada de IP, agente, cuenta, cajero ni identificador de sesión.
+
+- **Superficie** (lista cerrada): `sitio` y `portal` (`/api/catalogo`, según el `Origin` de la petición: `https://eldolaron.com` es `sitio`, lo demás `portal`), `vender`, `inventario` (modo Buscar), `pieza`, `mercadolibre` y `asistente` (`buscarProductos`: el `q` que recibe la herramienta, no el mensaje de la persona). La caja busca en el navegador sobre su copia local y no registra.
+- **Término**: minúsculas, sin acentos, espacios colapsados, 40 caracteres como máximo. Una consulta que es código (`ED-…`, solo dígitos con o sin espacios y `. - ( ) +`, o con una corrida de 7 o más dígitos dentro del texto, p. ej. un teléfono dentro de un nombre) se guarda con `blob3` = `codigo` y `blob4` vacío: el valor nunca se guarda. Una consulta con `@` o vacía no deja nada.
+- **Cubeta** (`blob5`): `0` (cero de verdad: se revisó todo el catálogo), `0_parcial` (cero, pero quedaban piezas por revisar: `/api/vender` e inventario leen el catálogo por tramos), `1-5` y `6+`. En `0_parcial` el término **no** se puede dar por «no lo tenemos». El asistente nunca pasa de 5 (devuelve 5 como máximo), así que su cubeta más alta es `1-5`.
+- **Una por intención, no por tecla.** `sitio`, `portal` y `vender` registran en el servidor solo cuando la petición trae `registrar=1`, que el navegador añade a la petición que nace de **enviar** el formulario (no al cambiar un filtro, paginar, recargar, volver atrás ni pedir sugerencias), y solo en la primera página; en `/api/catalogo` el número es el `total` real. `inventario`, `pieza` y `mercadolibre` consultan mientras se escribe, así que el navegador avisa con `POST /api/busqueda {superficie, q, encontrados, agotada}` (204; `registro-busqueda.js`): cuando la consulta lleva 1.5 s sin cambiar tras pintar resultados, o antes si se pulsa Enter, se escanea o se abre un resultado, y nunca dos veces seguidas por la misma consulta. En `inventario` y `mercadolibre` solo cuenta la primera página de resultados (`encontrados` = lo que trajo, no el total). Lo que sigue sin registrarse: el buscador de «Mis ventas» y los canjes por código de `/vender`, que no buscan producto.
+- **Antes de desplegar**, revisar con Isaac si la política de privacidad del sitio debe decir que se guardan los términos de búsqueda de forma anónima.
+
+Se cuenta con `SUM(_sample_interval)`, no con `count()`: con mucho tráfico Analytics Engine guarda una muestra y `_sample_interval` dice a cuántos puntos reales representa cada fila guardada. Analytics Engine no tiene funciones de ventana, así que «los 50 de cada superficie en cada semana» son estas consultas, una por superficie y semana (cambia la superficie y las dos fechas, que van explícitas para que la semana empiece donde se quiera); la última las junta para ver cuántas búsquedas hubo.
+
+```sql
+-- Las 50 búsquedas más frecuentes de una superficie en una semana (texto; los códigos no tienen término)
+SELECT blob4 AS termino, SUM(_sample_interval) AS busquedas
+FROM el_dolaron_eventos
+WHERE blob1 = 'busqueda' AND blob2 = 'sitio' AND blob3 = 'texto'
+  AND timestamp >= toDateTime('2026-12-14 00:00:00') AND timestamp < toDateTime('2026-12-21 00:00:00')
+GROUP BY termino
+ORDER BY busquedas DESC
+LIMIT 50
+
+-- Las 50 que dieron cero de verdad (para sinónimos, errores frecuentes y mercancía que se pide y no hay);
+-- con blob5 = '0_parcial' salen las que dieron cero pero quedaban piezas por revisar
+SELECT blob4 AS termino, SUM(_sample_interval) AS busquedas
+FROM el_dolaron_eventos
+WHERE blob1 = 'busqueda' AND blob2 = 'sitio' AND blob3 = 'texto' AND blob5 = '0'
+  AND timestamp >= toDateTime('2026-12-14 00:00:00') AND timestamp < toDateTime('2026-12-21 00:00:00')
+GROUP BY termino
+ORDER BY busquedas DESC
+LIMIT 50
+
+-- Resumen por semana (bloques de 7 días, no lunes a domingo) y superficie: búsquedas, con cero y cuántas fueron códigos (sin valor)
+SELECT toStartOfInterval(timestamp, INTERVAL '7' DAY) AS semana, blob2 AS superficie,
+  SUM(_sample_interval) AS busquedas,
+  SUM(IF(blob5 = '0', _sample_interval, 0)) AS con_cero,
+  SUM(IF(blob3 = 'codigo', _sample_interval, 0)) AS codigos
+FROM el_dolaron_eventos
+WHERE blob1 = 'busqueda' AND timestamp > NOW() - INTERVAL '28' DAY
+GROUP BY semana, superficie
+ORDER BY semana DESC, busquedas DESC
+```
+
 ---
 
 ## 7. Prueba con personas reales (antes y después de «Ahora»)
