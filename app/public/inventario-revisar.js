@@ -49,11 +49,12 @@ export function faltaParaAprobar(campos){
   return nombre&&precio?'Falta nombre y precio':nombre?'Falta nombre':precio?'Falta precio':'';
 }
 
-/** #1097: «Por aprobar» = búsqueda (filtrarAprobaciones) + origen del precio + categoría + quién capturó + día de tienda. `sumas` solo muestra las sumas; los demás orígenes, solo piezas. */
+/** #1097: «Por aprobar» = búsqueda (filtrarAprobaciones) + origen del precio + categoría + quién capturó + día de tienda. `todas` (#1106) trae piezas y sumas: lo que se ve cuadra con el chip; `sumas`, solo las sumas; los demás orígenes, solo piezas. */
 export function filtrarPorAprobar(todo,busca,{origen,categoria,quien,dia}={}){
   const v=filtrarAprobaciones(todo,busca);
-  const ok=p=>(!origen||origen==='todas'||origen==='sumas'||origenPrecio(p)===origen)&&(!categoria||p.categoria===categoria)&&(!quien||p.capturado_por===quien)&&(!dia||diaTienda(p.creado_en)===dia);
-  return {piezas:origen==='sumas'?[]:v.piezas.filter(ok),sumas:!origen||origen==='sumas'?v.sumas:[],exacta:v.exacta};
+  const ok=p=>(!categoria||p.categoria===categoria)&&(!quien||p.capturado_por===quien)&&(!dia||diaTienda(p.creado_en)===dia);
+  const todas=!origen||origen==='todas';
+  return {piezas:origen==='sumas'?[]:v.piezas.filter(p=>ok(p)&&(todas||origenPrecio(p)===origen)),sumas:todas||origen==='sumas'?v.sumas.filter(ok):[],exacta:v.exacta};
 }
 
 /** #1097: ¿la pieza de la cola de aprobaciones ya no es la que mostraba la tarjeta (se guardó desde la ficha completa o ya salió)? */
@@ -95,7 +96,7 @@ export async function iniciar(ctx) {
   const seleccion=new Set(),borradores=new Map();
   const filtro={estado:'revisar',busca:'',dia:'',categoria:'',min:'',max:'',sesion:''};
   // #1097 «Por aprobar»: filtros propios, lo escrito en cada tarjeta (como `borradores`), tarjetas en trámite y dónde seguir tras repintar ({y:scroll, foco:índice de tarjeta|id}).
-  const fa={origen:null,categoria:'',quien:'',dia:''},aprobCampos=new Map(),ocupadasAp=new Set(),sincros=new Map(),fichasVistas=new Set(),controlesAp=new Map();let entradasPrecio=[],reponer=null,filtrosAbiertos=false;
+  const fa={origen:'todas',categoria:'',quien:'',dia:''},aprobCampos=new Map(),ocupadasAp=new Set(),sincros=new Map(),fichasVistas=new Set(),controlesAp=new Map();let entradasPrecio=[],reponer=null,filtrosAbiertos=false;
   const cola=()=>dueno?piezas.filter(p=>!p.por_aprobar):piezas;   // #1097: gerencia aprueba lo de entrenamiento solo en «Por aprobar»
   const estadoTexto=p=>p.estado_analisis==='error'?'■ Con error':p.estado_analisis==='pendiente'?'⏳ Analizando':p.precio<=0?'▲ Sin precio':'✓ Lista';
   const normalizarNombre=p=>normalizar(p.nombre);
@@ -167,14 +168,13 @@ export async function iniciar(ctx) {
   function pintarAprobar(){
     const activoId=String(document.activeElement?.id||'');   // dónde estaba el cursor: la impresión tarda y gerencia puede estar ya escribiendo en otra tarjeta
     lista.replaceChildren();placeholder.hidden=true;barra.hidden=true;nota.hidden=true;entradasPrecio=[];sincros.clear();controlesAp.clear();
-    if(fa.origen===null)fa.origen=aprobaciones.piezas.some(p=>origenPrecio(p)==='sin')?'sin':'todas';
     const quienes=[...new Set(aprobaciones.piezas.map(p=>p.capturado_por))];if(fa.quien&&!quienes.includes(fa.quien))fa.quien='';
     const total=aprobaciones.piezas.length+aprobaciones.sumas.length,base=filtrarAprobaciones(aprobaciones,filtro.busca),vistas=filtrarPorAprobar(aprobaciones,filtro.busca,fa),n=vistas.piezas.length+vistas.sumas.length;
     const filtrando=filtro.busca||fa.categoria||fa.quien||fa.dia||fa.origen!=='todas';
     const cuenta=!total?'Nada por aprobar':filtrando?`${n} de ${total} por aprobar`:`${total} por aprobar`;
     const encabezado=nodo('li',undefined,'acciones');encabezado.append(nodo('b',cuenta),boton('Actualizar',cargar));if(filtro.busca)encabezado.append(boton(`Búsqueda: ${filtro.busca} ✕`,quitarBusqueda));lista.append(encabezado);
     if(total){
-      const sinOrigen=filtrarPorAprobar(aprobaciones,filtro.busca,{...fa,origen:'todas'}).piezas,contar=o=>o==='sumas'?base.sumas.length:o==='todas'?sinOrigen.length:sinOrigen.filter(p=>origenPrecio(p)===o).length;
+      const todas=filtrarPorAprobar(aprobaciones,filtro.busca,{...fa,origen:'todas'}),contar=o=>o==='sumas'?todas.sumas.length:o==='todas'?todas.piezas.length+todas.sumas.length:todas.piezas.filter(p=>origenPrecio(p)===o).length;
       const origenes=nodo('li',undefined,'origenes-aprobar'),chipsOrigen=nodo('div',undefined,'chips');
       for(const[o,t]of ORIGENES){const b=boton(`${t} · ${contar(o)}`,()=>{fa.origen=o;reponer={foco:b.id};pintar();});b.id=`aprobar-origen-${o}`;b.setAttribute('aria-pressed',String(fa.origen===o));chipsOrigen.append(b);}
       origenes.append(chipsOrigen);lista.append(origenes);
@@ -449,5 +449,5 @@ export async function iniciar(ctx) {
     if(codigo&&(espera.exacta||(!visibles.length&&filtro.estado!=='repetidas'&&espera.piezas.length+espera.sumas.length)))return verAprobar();
     if(!visibles.length){mensaje('Fuera de la cola','aviso');lista.append(boton('Abrir en Buscar',()=>abrirEnBuscar(codigo)));}
   }
-  return {cerrar(){abierta=null;derecha.replaceChildren($('ficha'),placeholder);if(filtro.estado==='aprobar')pintar();},abrir:async()=>{abierta=null;filtro.busca='';Object.assign(fa,{origen:null,categoria:'',quien:'',dia:''});derecha.replaceChildren($('ficha'),placeholder);await cargar();},leer,pausar(){++generacion;clearTimeout(temporizador);}};
+  return {cerrar(){abierta=null;derecha.replaceChildren($('ficha'),placeholder);if(filtro.estado==='aprobar')pintar();},abrir:async()=>{abierta=null;filtro.busca='';Object.assign(fa,{origen:'todas',categoria:'',quien:'',dia:''});derecha.replaceChildren($('ficha'),placeholder);await cargar();},leer,pausar(){++generacion;clearTimeout(temporizador);}};
 }
