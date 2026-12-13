@@ -407,6 +407,37 @@ test('catalogo (Issue #241): busqueda ?q= por nombre, marca, codigo o talla sin 
   } finally { t.db.close(); }
 });
 
+test('catalogo (#1095): palabras sueltas en cualquier orden, sin acentos ni apóstrofos; solo apóstrofos o símbolos no traen todo', async () => {
+  const t = publica();
+  try {
+    const jeans = pieza(t, { nombre: 'Jeans', marca: "Levi's" });
+    const camisa = pieza(t, { nombre: 'Camisa polo', marca: 'Ralph Lauren', talla: 'M' });
+    const pantalon = pieza(t, { nombre: 'Pantalón de mezclilla', marca: 'Wrangler' });
+    pieza(t, { nombre: 'Jugo 100% manzana', marca: 'Tree_Top' });
+    const buscar = async (q: string) => (await leer(await t.llamar(`/api/catalogo?q=${encodeURIComponent(q)}`))).piezas.map((p: any) => p.codigo);
+    // «levis jeans» encuentra nombre «Jeans» marca «Levi's» (la consulta ya no es una sola subcadena)
+    for (const q of ['levis jeans', 'jeans levis', "Levi's jeans", 'LEVI’S  Jeans', 'levis', 'evi jea']) assert.deepEqual(await buscar(q), [jeans], q);
+    // nombre, marca, código y talla a la vez, en cualquier orden
+    assert.deepEqual(await buscar(`polo lauren ${camisa} m`), [camisa]);
+    assert.deepEqual(await buscar('ralph camisa'), [camisa]);
+    // todas son obligatorias
+    assert.deepEqual(await buscar('levis camisa'), []);
+    assert.deepEqual(await buscar('pantalon mezclilla'), [pantalon]);
+    assert.deepEqual(await buscar('PANTALÓN wrangler'), [pantalon]);
+    // % y _ son letras, no comodines; sin LIKE no hay límite de 50 bytes por patrón
+    assert.equal((await buscar('100%')).length, 1);
+    assert.equal((await buscar('tree_top')).length, 1);
+    assert.deepEqual(await buscar('%%'), []);
+    assert.deepEqual(await buscar('a_a'), []);
+    // sin palabras (solo apóstrofos): cero, nunca el catálogo entero
+    for (const q of ["'", "’’'", '` ´']) assert.deepEqual(await buscar(q), [], q);
+    const total = (await leer(await t.llamar("/api/catalogo?q=%27"))).total;
+    assert.equal(total, 0);
+    // más de 8 palabras: solo cuentan las primeras 8
+    assert.deepEqual(await buscar('jeans levis j e n s l v zzz'), [jeans]);
+  } finally { t.db.close(); }
+});
+
 test('catalogo (Issue #526): ?recorte=1 lista solo piezas con recorte listo y revisado, con total, q y cursor', async () => {
   const t = publica();
   try {
