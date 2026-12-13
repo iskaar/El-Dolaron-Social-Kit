@@ -119,18 +119,23 @@ export async function mensajesApi(env: Env): Promise<Response> {
   return json({ conversaciones: lista });
 }
 
-/** Responde a un cliente dentro de la ventana de 24 h. Nunca registra el texto en logs. */
-export async function responderApi(request: Request, env: Env, correo: string): Promise<Response> {
-  const cuerpo = await request.json().catch(() => ({})) as { de?: unknown; texto?: unknown };
-  const de = String(cuerpo.de ?? '');
-  const texto = String(cuerpo.texto ?? '').trim();
+const PAUSA_BOT = 30 * 60;   // la misma pausa del asistente (whatsapp/asistente.mjs)
+
+/** Valida destinatario y texto de una respuesta; devuelve el error (400) o null. */
+export function respuestaInvalida(de: string, texto: string): Response | null {
   if (!/^\d{8,15}$/.test(de) && !esBsuid(de)) return json({ error: 'Número de cliente inválido.' }, 400);
   if (!texto || texto.length > 1000) return json({ error: 'El mensaje debe tener entre 1 y 1000 caracteres.' }, 400);
+  return null;
+}
+
+/**
+ * Manda la respuesta por la API de Meta y la guarda como `saliente:*`. Quien llama ya comprobó que `conversacion` es de quien pregunta.
+ * #1114: además pausa al asistente 30 minutos en ese chat (`pausado:<de>`, la clave que lee whatsapp/asistente.mjs), igual que cuando
+ * el equipo contesta desde WhatsApp Business: sin la pausa, el asistente contestaría encima de la persona. Nunca registra el texto en logs.
+ */
+export async function enviarRespuesta(env: Env, conversacion: Conversacion | undefined, de: string, texto: string, correo: string): Promise<Response> {
   if (!env.WHATSAPP_ACCESS_TOKEN || !env.WHATSAPP_PHONE_NUMBER_ID || !env.WHATSAPP_EVENTOS)
     return json({ error: 'El envío de WhatsApp no está configurado en esta instancia.' }, 503);
-
-  const lista = await conversaciones(env);
-  const conversacion = lista?.find((c) => c.de === de);
   if (!conversacion?.puede_responder)
     return json({ error: 'Fuera de la ventana de 24 h: el cliente tiene que escribir primero.' }, 409);
 
@@ -144,8 +149,24 @@ export async function responderApi(request: Request, env: Env, correo: string): 
     return json({ error: 'No se pudo enviar el mensaje. Intenta de nuevo.' }, 502);
   }
   const id = String((await envio.json().catch(() => ({})) as any)?.messages?.[0]?.id ?? crypto.randomUUID());
+  const creado = new Date().toISOString();
   await env.WHATSAPP_EVENTOS.put(`saliente:${id}`,
-    JSON.stringify({ id, para: de, texto, enviado_por: correo, creado: new Date().toISOString() }),
+    JSON.stringify({ id, para: de, texto, enviado_por: correo, creado }),
     { expirationTtl: RETENCION });
-  return json({ id }, 201);
+  // El mensaje ya salió: si la pausa no se pudo guardar, no se le dice al cajero que falló (lo reenviaría).
+  await env.WHATSAPP_EVENTOS.put(`pausado:${de}`, '1', { expirationTtl: PAUSA_BOT }).catch(() => {});
+  return json({ id, creado }, 201);
+}
+
+/** Responde a un cliente dentro de la ventana de 24 h (gerencia, /mensajes). */
+export async function responderApi(request: Request, env: Env, correo: string): Promise<Response> {
+  const cuerpo = await request.json().catch(() => ({})) as { de?: unknown; texto?: unknown };
+  const de = String(cuerpo.de ?? '');
+  const texto = String(cuerpo.texto ?? '').trim();
+  const invalida = respuestaInvalida(de, texto);
+  if (invalida) return invalida;
+  if (!env.WHATSAPP_ACCESS_TOKEN || !env.WHATSAPP_PHONE_NUMBER_ID || !env.WHATSAPP_EVENTOS)
+    return json({ error: 'El envío de WhatsApp no está configurado en esta instancia.' }, 503);
+  const lista = await conversaciones(env);
+  return enviarRespuesta(env, lista?.find((c) => c.de === de), de, texto, correo);
 }

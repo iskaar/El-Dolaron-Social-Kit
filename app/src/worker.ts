@@ -69,6 +69,7 @@ import { esClaveFondoCaja } from '../public/fondos.js';
 export { hoyTienda, rangoDias };
 import { portal, llegada, identidad } from './portal.ts';
 import { mensajesApi, responderApi } from './mensajes.ts';
+import { rutaChat, ultimoDeChat, limpiarChat } from './chat.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
@@ -3220,7 +3221,8 @@ export default {
         const ml = gerencia || tienda === TIENDA_CENTRAL ? await (await avisosPendientes(env)).json() as object : { ventas_ml: [] };
         return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas),
           recolecciones: await recoleccionesSinFirma(env, tiendas, correo),   // #1018: entregas de hoy que la caja aún no firma
-          whatsapp: await esperandoWhatsApp(env, [tienda]) });   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
+          whatsapp: await esperandoWhatsApp(env, [tienda]),
+          chat: await ultimoDeChat(env, tienda, gerencia) });   // #1114: id del último mensaje interno que no escribió esta tienda (0 = nada)   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
       }
       // #1018: la caja firma la entrega que gerencia recogió. Firma el cajero en turno (`correo` ya es el del PIN; la cuenta compartida
       // de la computadora sin PIN no llega: 401 arriba) o gerencia; el resto de reglas van en el update.
@@ -3381,6 +3383,8 @@ export default {
       if (pathname === '/api/contactos' || pathname.startsWith('/api/contactos/')) return await rutaContactos(request, env, url);   // #1045: solo gerencia (cuentas.ts)
       if (pathname === '/api/mensajes' && request.method === 'GET') return await mensajesApi(env);
       if (pathname === '/api/mensajes/responder' && request.method === 'POST') return await responderApi(request, env, correo);
+      // #1114: chat de la caja. Autor = cajero del PIN; tienda = la de la cuenta de Access.
+      if (pathname === '/api/chat' || pathname.startsWith('/api/chat/')) return await rutaChat(request, env, url, { correo, tienda, gerencia: !!usuario?.roles.includes('dueno') });
       if (pathname === '/api/socios') {
         if (request.method === 'POST') return await registrarSocio(request, env, correo);
         if (request.method === 'GET') return await buscarSocio(url, env);
@@ -3654,6 +3658,8 @@ export default {
       ctx.waitUntil(otorgarLogros(env, evento.scheduledTime ?? Date.now()).catch((error) => console.error(JSON.stringify({ mensaje: 'logros de retos fallidos', error: String(error).slice(0, 200) }))));
       // #1045: contactos de WhatsApp con último mensaje de hace más de 12 meses.
       ctx.waitUntil(limpiarContactos(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza de contactos fallida', error: String(error).slice(0, 200) }))));
+      // #1114: mensajes internos del chat de más de 30 días.
+      ctx.waitUntil(limpiarChat(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza del chat fallida', error: String(error).slice(0, 200) }))));
     }
     if (esCorridaSemanal(evento.scheduledTime ?? Date.now())) {
       ctx.waitUntil(reportarHuerfanosR2(env).catch((error) => console.error(JSON.stringify({ mensaje: 'reporte de huerfanos fallido', error: String(error).slice(0, 200) }))));
