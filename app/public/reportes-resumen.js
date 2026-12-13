@@ -221,7 +221,8 @@ export function hallazgos(d, { nombreCategoria = (c) => c } = {}) {
 
   const viejo = d.inventario?.por_antiguedad?.find((x) => x.tramo === '9+');
   if (viejo && d.inventario.valor > 0 && viejo.valor >= U.pisoViejoMonto && (viejo.valor * 100) / d.inventario.valor >= U.pisoViejoPct) {
-    hechos.piso_viejo = { tono: 'neu', partes: [[`${entero(viejo.unidades)} piezas`, true], [` llevan 9 semanas o más en piso (${pesos(viejo.valor)}, ${un((viejo.valor * 100) / d.inventario.valor)} % del valor en piso). Son candidatas a rebaja.`]] };
+    const piso = d.tienda ? `el piso de ${d.nombre_tienda || 'la tienda elegida'}` : 'piso';   // #1109: con una tienda elegida, el inventario es el suyo
+    hechos.piso_viejo = { tono: 'neu', partes: [[`${entero(viejo.unidades)} piezas`, true], [` llevan 9 semanas o más en ${piso} (${pesos(viejo.valor)}, ${un((viejo.valor * 100) / d.inventario.valor)} % del valor en ${piso}). Son candidatas a rebaja.`]] };
   }
 
   return ['descuento_sube', 'gastos_suben', 'categoria_cae', 'categoria_crece', 'mejor_dia', 'piso_viejo']
@@ -333,7 +334,7 @@ export function tarjetasKpi(d, inv) {
   // Valor en piso: una foto de AHORA (no hay historial de inventario): sin minigrafica ni cambio.
   const edad = inv ? edadPromedio(inv) : null;
   tarjetas.push({ clave: 'piso', etiqueta: 'Valor en piso', valor: inv ? pesos(inv.valor) : '—', cambio: null, serie: [], clase: 's1', foto: true,
-    pie: inv ? `${cuenta(inv.unidades, 'pieza', 'piezas')}${edad == null ? '' : ` · ${entero(edad)} días de antigüedad promedio`} · foto de hoy, todo el negocio` : 'Cargando el inventario…' });
+    pie: inv ? `${cuenta(inv.unidades, 'pieza', 'piezas')}${edad == null ? '' : ` · ${entero(edad)} días de antigüedad promedio`} · foto de hoy, ${d.tienda ? d.nombre_tienda || 'la tienda elegida' : 'todo el negocio'}` : 'Cargando el inventario…' });
   return tarjetas.map((k) => ({ ...k, vs, hayComp, comparando: !!d.comparacion }));
 }
 

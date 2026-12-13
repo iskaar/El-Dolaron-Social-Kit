@@ -25,8 +25,8 @@ export const CLAVES_DE_PARTE = {
 export const PARTES_REPORTE = Object.keys(CLAVES_DE_PARTE);
 
 /**
- * Lo que NO cambia con el periodo ni con la tienda: fotos de ahora de todo el negocio (la pagina las pide una vez y las repite
- * cada 5 minutos como mucho). `merma` cambia con el periodo pero no con la tienda; `primera_venta` no cambia con nada.
+ * Fotos de ahora (la pagina las pide una vez y las repite cada 5 minutos como mucho): no cambian con el periodo. `inventario` y `dias_en_venta`
+ * si cambian con la tienda (#1109); `precio_sugerido` y `primera_venta` no. `merma` cambia con el periodo pero no con la tienda.
  */
 export const PARTES_FOTO = ['primera_venta', 'inventario', 'precio_sugerido', 'dias_en_venta'];
-export const PARTES_SIN_TIENDA = [...PARTES_FOTO, 'merma'];
+export const PARTES_SIN_TIENDA = ['primera_venta', 'precio_sugerido', 'merma'];
