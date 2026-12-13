@@ -349,3 +349,24 @@ test('#1095 «pantalon» y «Pantalón» dan lo mismo en /api/piezas, /api/vende
     for (const q of ["'''", "’’’"]) for (const [ruta, buscar] of rutas) assert.deepEqual(await buscar(q), [], `${ruta} «${q}»`);
   } finally { t.db.close(); }
 });
+
+test('#1095 /api/vender y el asistente buscan también en la marca', async () => {
+  const t = tienda();
+  try {
+    t.env.ASISTENTE_TOKEN = TOKEN_ASISTENTE;
+    const jeans = pieza(t, { nombre: 'Jeans', marca: "Levi's" });
+    pieza(t, { nombre: 'Jeans', marca: 'Wrangler' });
+    pieza(t, { nombre: 'Camisa', marca: 'Polo' });
+    const vender = async (q: string) => (await t.pedir(`/api/vender?q=${encodeURIComponent(q)}`, undefined, 'GET')).cuerpo.piezas.map((p: any) => p.codigo);
+    const asistente = async (q: string) => (await t.pedir(`/api/asistente/productos?q=${encodeURIComponent(q)}`, undefined, 'GET', { 'x-asistente-token': TOKEN_ASISTENTE }))
+      .cuerpo.productos.length;
+    assert.deepEqual(await vender('levis'), [jeans.codigo]);
+    assert.deepEqual(await vender("jeans LEVI'S"), [jeans.codigo]);
+    assert.deepEqual((await vender('jeans')).length, 2);
+    assert.deepEqual(await vender('polo camisa'), [(await vender('camisa'))[0]]);
+    assert.equal(await asistente('levis'), 1);
+    assert.equal(await asistente('levis jeans'), 1);
+    assert.equal(await asistente('jeans'), 2);
+    assert.equal(await asistente('wrangler camisa'), 0);
+  } finally { t.db.close(); }
+});

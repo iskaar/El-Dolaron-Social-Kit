@@ -44,8 +44,8 @@ const disponibilidad = (stock: number, sinInventario: number) =>
  */
 export async function buscarProductos(db: D1Database, filtros: Filtros, hostFoto?: string) {
   const condiciones: string[] = [], args: unknown[] = [];
-  // #1095: cada palabra en el nombre, sin acentos ni apóstrofos y en cualquier orden. Sin LIKE: «%» busca el signo, no todo el catálogo.
-  const busca = coincidenPalabras(['p.nombre'], filtros.q ?? '');
+  // #1095: cada palabra en el nombre o la marca, sin acentos ni apóstrofos y en cualquier orden. Sin LIKE: «%» busca el signo, no todo el catálogo.
+  const busca = coincidenPalabras(['p.nombre', 'p.marca'], filtros.q ?? '');
   if (busca.sql) { condiciones.push(busca.sql); args.push(...busca.args); }
   if (filtros.categoria) { condiciones.push('p.categoria = ?'); args.push(filtros.categoria); }
   // «M» es la talla de adulto; «Niño 6 años» también encuentra «Niño 6 años / M».

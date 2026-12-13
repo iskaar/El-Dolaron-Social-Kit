@@ -61,8 +61,8 @@ async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguie
   const sucursal = f.tienda !== null && f.tienda !== TIENDA_CENTRAL;
   const enSoledadCompartida = !!f.compartida && f.tienda === TIENDA_CENTRAL;
   const fecha = sucursal ? 'e.actualizado_en' : 'p.creado_en';
-  // #1095: cada palabra de la búsqueda (hasta 8) en el nombre, sin acentos ni apóstrofos, en cualquier orden.
-  const busca = q && !codigo ? coincidenPalabras(['p.nombre'], q) : { sql: '', args: [] as string[] };
+  // #1095: cada palabra de la búsqueda (hasta 8) en el nombre o la marca, sin acentos ni apóstrofos, en cualquier orden.
+  const busca = q && !codigo ? coincidenPalabras(['p.nombre', 'p.marca'], q) : { sql: '', args: [] as string[] };
   const filtroElegible = `${VENDIBLE} ${categoria ? 'and p.categoria = ?' : ''} ${busca.sql ? `and ${busca.sql}` : ''}`;
   const dia = new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10);
   const apertura = `${dia}T06:00:00.000Z`;
