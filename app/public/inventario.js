@@ -102,6 +102,7 @@ export function resultado(p, alElegir = () => ficha.abrir(p.id), reimprimir = fa
 // Reimprimir pide quedarse con la etiqueta en la base, que rechaza lo vendido o no listo: ahi el boton no se ofrece.
 function etiquetable(p) { return p.destino === 'etiqueta' && p.stock > 0 && (p.estado_analisis ?? 'listo') === 'listo'; }
 const NEUTRO_BUSCAR = 'Busca por código o nombre';
+const TOPE_TRAMOS = 5;   // #1095: peticiones seguidas por búsqueda si el tramo viene vacío pero queda catálogo
 const filtroCorto = (q) => q.length > 0 && q.length < 3 && !/^\d+$/.test(q);
 async function buscar(mas = false, abrir = false) {
   clearTimeout(filtroTimer);
@@ -112,13 +113,20 @@ async function buscar(mas = false, abrir = false) {
   cargando = true; bloquear($('mas'), 'Cargando piezas'); $('resultados').setAttribute('aria-busy', 'true');
   mensaje('Buscando…');
   try {
-    const datos = await api(`/api/piezas?${new URLSearchParams({ q:consulta, ...($('tienda')?.value ? { tienda:$('tienda').value } : {}), ...(mas && siguiente ? { cursor:siguiente } : {}) })}`);
+    const pedir = (cursor) => api(`/api/piezas?${new URLSearchParams({ q:consulta, ...($('tienda')?.value ? { tienda:$('tienda').value } : {}), ...(cursor ? { cursor } : {}) })}`);
+    let datos = await pedir(mas ? siguiente : null);
     if (turno !== generacion) return;
+    // #1095: un tramo vacío con `siguiente` no es «no hay»: seguir solo, hasta TOPE_TRAMOS peticiones; cambiar la búsqueda (turno) lo corta.
+    for (let n = 1; !datos.piezas.length && datos.siguiente && n < TOPE_TRAMOS; n++) {
+      mensaje('Buscando en piezas más antiguas…');
+      datos = await pedir(datos.siguiente);
+      if (turno !== generacion) return;
+    }
     siguiente = datos.siguiente; $('mas').hidden = !siguiente;
     $('resultados').append(...datos.piezas.map((p) => resultado(p, undefined, true)));
     const total = $('resultados').children.length; $('resumen').className = 'ayuda';
     $('resumen').textContent = consulta ? `${total}${siguiente ? '+' : ''} ${total === 1 && !siguiente ? 'resultado' : 'resultados'} para «${consulta}»` : 'Todo el inventario · más recientes primero';
-    mensaje(filtroCorto($('consulta').value.trim()) ? 'Escribe 3 letras o un código' : siguiente && !total ? 'Carga más piezas' : NEUTRO_BUSCAR);
+    mensaje(filtroCorto($('consulta').value.trim()) ? 'Escribe 3 letras o un código' : siguiente && !total ? 'Aún quedan piezas más antiguas por revisar. Toca «Cargar más» para seguir.' : NEUTRO_BUSCAR);
     if (!mas) registro.anotar(consulta, datos.piezas.length, !siguiente, abrir);   // #1094: Enter, escaneo o ?pieza= (abrir) cuentan ya; escribir, tras 1.5 s quieto
     if (abrir && consulta && !mas && datos.piezas.length === 1 && !siguiente) await ficha.abrir(datos.piezas[0].id);
   } catch(e) { if (turno === generacion) mensaje(e.message, 'error'); }

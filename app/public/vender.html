@@ -416,6 +416,8 @@ const listaAlDia = () => { decir('aviso', `Actualizado a las ${horaLegible(Date.
 for (const [clave, nombre] of CATEGORIAS) { $('categoria').add(new Option(nombre, clave)); $('vista-categoria').add(new Option(nombre, clave)); }
 let correo = '', compartidas = new Set(), revendedora = false, vista = 'piezas';
 let piezas = [], cola = [], seleccion = new Map();
+const TOPE_TRAMOS = 5;   // #1095: peticiones seguidas por búsqueda si el tramo viene vacío pero queda catálogo
+let cancelarCadena = false;
 let cursores = [null], cursoresInteresados = [null], siguiente = null, siguienteInteresados = null;
 let consulta = new URLSearchParams(), cargando = false, cargandoInteresados = false;
 let registrarEnvio = false;   // #1094: solo la carga que nace de enviar «Buscar» lleva `registrar=1`; paginar, recargar o cambiar la vista no
@@ -474,7 +476,7 @@ function pintarVacio() {
 function pintarPiezas() {
   $('piezas').replaceChildren();
   const explicado = pintarVacio();   // siempre: también esconde la explicación cuando la lista ya trae piezas
-  if (!piezas.length && !explicado) textoEn($('piezas'), 'p', siguiente ? 'No encontré piezas aquí. Toca «Ver más piezas».' : 'No hay más piezas por ahora.', 'vacio');
+  if (!piezas.length && !explicado) textoEn($('piezas'), 'p', siguiente ? 'Aún quedan piezas más antiguas por revisar. Toca «Ver más piezas» para seguir.' : 'No hay más piezas por ahora.', 'vacio');
   for (const p of piezas) {
     const fragmento = $('tarjeta').content.cloneNode(true);
     const tarjeta = fragmento.querySelector('article');
@@ -573,11 +575,21 @@ async function cargarPiezas() {
   siguiente = null;
   $('anterior').disabled = $('siguiente').disabled = true;
   try {
-    const params = new URLSearchParams(consulta);
-    if (cursores.at(-1)) params.set('cursor', cursores.at(-1));
-    else if (registrarEnvio) params.set('registrar', '1');
-    registrarEnvio = false;
-    const datos = await api(`/api/vender?${params}`);
+    // #1095: un tramo vacío con `siguiente` no es «no hay»: seguir solo, hasta TOPE_TRAMOS peticiones, con un cursor propio por tramo
+    // (`cursores` no se toca: «Anterior» y «Ver más» siguen igual). Teclear en los filtros o cambiar de vista lo corta.
+    const registrar = registrarEnvio && !cursores.at(-1);
+    registrarEnvio = false; cancelarCadena = false;
+    let cursor = cursores.at(-1), datos;
+    for (let n = 1; ; n++) {
+      const params = new URLSearchParams(consulta);
+      if (cursor) params.set('cursor', cursor);
+      if (registrar) { params.set('registrar', '1'); if (n < TOPE_TRAMOS) params.set('encadenar', '1'); }
+      datos = await api(`/api/vender?${params}`);
+      if (datos.piezas.length || !datos.siguiente || n >= TOPE_TRAMOS || cancelarCadena || vistaPendiente) break;
+      decir('aviso', 'Buscando en piezas más antiguas…');
+      cursor = datos.siguiente;
+    }
+    if ($('aviso').textContent === 'Buscando en piezas más antiguas…') decir('aviso', '');
     piezas = datos.piezas;
     siguiente = datos.siguiente;
     baseDe = datos.base ?? 'tienda';
@@ -593,6 +605,8 @@ async function cargarPiezas() {
     if (vistaPendiente) { vistaPendiente = false; cambiarVista(); }
   }
 }
+$('filtros').addEventListener('input', () => { cancelarCadena = true; });
+$('filtros').addEventListener('change', () => { cancelarCadena = true; });
 $('filtros').addEventListener('submit', (e) => {
   e.preventDefault();
   if (cargando) return;

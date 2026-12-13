@@ -5,6 +5,7 @@ import { crearRegistroBusqueda } from './registro-busqueda.js';
 
 const $ = (id) => document.getElementById(id);
 const mensaje = (texto) => { $('estado').textContent = texto; };
+const TOPE_TRAMOS = 5;   // #1095: peticiones seguidas por búsqueda si el tramo viene vacío pero queda catálogo
 let siguiente = null, consulta = '', tienda = '', generacion = 0;
 let apagarCamara = null;
 const registro = crearRegistroBusqueda('pieza');   // #1094: se registra al buscar (botón, Enter, lector o cámara), no al escribir
@@ -45,15 +46,22 @@ async function buscar(mas = false) {
   $('mas').disabled = true;
   mensaje('Buscando…');
   try {
-    const datos = await api(`/api/piezas?q=${encodeURIComponent(q)}${tienda ? `&tienda=${encodeURIComponent(tienda)}` : ''}${siguiente ? `&cursor=${encodeURIComponent(siguiente)}` : ''}`);
+    const pedir = (cursor) => api(`/api/piezas?q=${encodeURIComponent(q)}${tienda ? `&tienda=${encodeURIComponent(tienda)}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+    let datos = await pedir(siguiente);
     if (turno !== generacion) return;
+    // #1095: un tramo vacío con `siguiente` no es «no hay»: seguir solo, hasta TOPE_TRAMOS peticiones; cambiar la búsqueda (turno) lo corta.
+    for (let n = 1; !datos.piezas.length && datos.siguiente && n < TOPE_TRAMOS; n++) {
+      mensaje('Buscando en piezas más antiguas…');
+      datos = await pedir(datos.siguiente);
+      if (turno !== generacion) return;
+    }
     siguiente = datos.siguiente;
     $('resultados').append(...datos.piezas.map(resultado));
     $('mas').hidden = !siguiente;
     const n = $('resultados').children.length;
     $('resumen').textContent = `${n} ${n === 1 ? 'pieza encontrada' : 'piezas encontradas'}${siguiente ? ' · Hay más catálogo por revisar.' : '.'}`;
     if (!mas) registro.anotar(q, datos.piezas.length, !siguiente, true);
-    mensaje(datos.piezas.length ? 'Resultados listos.' : siguiente ? 'Sin coincidencias en este tramo. Pulsa Buscar más.' : 'No se encontraron piezas.');
+    mensaje(datos.piezas.length ? 'Resultados listos.' : siguiente ? 'Aún quedan piezas más antiguas por revisar. Pulsa Buscar más para seguir.' : 'No se encontraron piezas.');
     if (!mas && datos.piezas.length === 1) await abrir(datos.piezas[0].id);
     else document.body.classList.remove('con-ficha');
   } catch (error) { if (turno === generacion) mensaje(error.message); }
