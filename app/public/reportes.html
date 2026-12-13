@@ -168,6 +168,13 @@
   .avance i { display: block; height: 100%; background: var(--acento); border-radius: 3px; }
   .chip { font-weight: 700; margin-right: 6px; white-space: nowrap; }
   .chip.bien { color: var(--bien); } .chip.mal { color: var(--mal); } .chip.neu { color: var(--tinta-2); }
+  /* Por tienda (#1108) */
+  .liga-tienda { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--tinta); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+  .tabla-tiendas td { vertical-align: middle; }
+  .tabla-tiendas td .avance { min-width: 130px; margin-top: 4px; }
+  .tabla-tiendas td .pie { font-size: 11.5px; color: var(--tinta-2); white-space: nowrap; }
+  .tabla-tiendas tr.total td { font-weight: 700; border-top: 2px solid var(--borde); }
+  #leyenda-tiendas { margin-top: 18px; } #graf-tiendas { margin-top: 4px; }
   .hallazgos { margin: 0; padding: 0; list-style: none; display: grid; gap: 11px; }
   .hallazgos li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; font-size: 13.5px; }
   .hallazgos .g { font-weight: 700; } .hallazgos .g.bien { color: var(--bien); } .hallazgos .g.mal { color: var(--mal); } .hallazgos .g.neu { color: var(--tinta-2); }
@@ -444,6 +451,15 @@
     <div id="resumen-cuerpo">
       <p class="vacio" id="r-estado" role="status">Cargando el resumen…</p>
       <div class="tarjetas" id="r-kpis"></div>
+      <article class="panel" id="p-tiendas" hidden>
+        <header><h4>Por tienda <span class="subtitulo" id="tiendas-sub"></span></h4><button type="button" class="alterna">Ver tabla</button></header>
+        <div class="vista-grafica">
+          <div id="r-tiendas"></div>
+          <div id="leyenda-tiendas"></div>
+          <div id="graf-tiendas"></div>
+        </div>
+        <div class="vista-tabla" id="tabla-tiendas"></div>
+      </article>
       <div class="fila-r r-g21">
         <article class="panel" id="p-tendencia">
           <header><h4>Ventas netas <span class="subtitulo" id="tend-sub"></span></h4><button type="button" class="alterna">Ver tabla</button></header>
@@ -905,6 +921,7 @@ import {
 import {
   COMPARACIONES, GRANOS, granosPermitidos, tarjetasKpi, tarjetasHtml, datosTendencia, leyendaTendencia, tablaTendencia, metaHtml, graficaMeta, tablaMeta,
   hallazgos, hallazgosHtml, canalesHtml, tablaCanales, categoriasHtml, tablaCategorias, textoComparacion, unidadGrano, COMPARACION_POR_GRANO, rangoTexto, TEXTO_COMPARACION, cortadaPorElPeriodo,
+  tiendasHtml, tablaTiendas, tablaTiendasTiempo, leyendaTiendas, graficaTiendas,
 } from '/reportes-resumen.js';
 import { montarCapturas } from '/reportes-capturas.js';
 import * as Ventas from '/reportes-ventas.js';
@@ -1294,6 +1311,21 @@ function pintarMeta() {
 new ResizeObserver(() => pintarTendencia()).observe($('graf-tendencia'));
 new ResizeObserver(() => pintarTendencia()).observe($('v-graf-tendencia'));
 new ResizeObserver(() => pintarMeta()).observe($('graf-meta'));
+function pintarTendenciaTiendas() {
+  const d = datosResumen;
+  const caja = $('graf-tiendas');
+  const ancho = Math.floor(caja.clientWidth);
+  if (!d?.tiendas || !ancho) return;
+  caja.innerHTML = graficaTiendas(d, { ancho });
+}
+new ResizeObserver(() => pintarTendenciaTiendas()).observe($('graf-tiendas'));
+// Tocar el nombre de una tienda la elige en el filtro, como si se escogiera ahi.
+$('r-tiendas').addEventListener('click', (e) => {
+  const clave = e.target.closest?.('.liga-tienda')?.dataset.tienda;
+  if (!clave) return;
+  $('f-tienda').value = clave;
+  $('f-tienda').dispatchEvent(new Event('change'));
+});
 
 function pintarResumenEjecutivo() {
   const d = datosResumen;
@@ -1317,12 +1349,22 @@ function pintarResumenEjecutivo() {
   pintarTendencia();
 
   const mes = new Date(`${d.meta_mes}-15T12:00:00`).toLocaleDateString('es-MX', { month: 'long' });
-  $('meta-titulo').textContent = `Meta de ${mes}`;
+  $('meta-titulo').textContent = `Meta de ${mes}${d.tienda ? ` · ${d.tienda_nombre}` : ''}`;
   $('r-meta').innerHTML = metaHtml(d);
   $('tabla-meta').innerHTML = tablaMeta(d);
   $('meta-alterna').hidden = !d.meta.monto;
   if (!d.meta.monto) $('p-meta').classList.remove('en-tabla');
   pintarMeta();
+
+  // Con una tienda elegida el comparativo no va: el resto de Resumen ya es de esa tienda.
+  $('p-tiendas').hidden = !d.tiendas;
+  if (d.tiendas) {
+    $('tiendas-sub').textContent = `ventas netas · ${GRANO_TEXTO[d.grano]}`;
+    $('r-tiendas').innerHTML = tiendasHtml(d);
+    $('leyenda-tiendas').innerHTML = leyendaTiendas(d);
+    $('tabla-tiendas').innerHTML = `${tablaTiendas(d)}<p class="nota" style="margin:14px 0 6px">Ventas netas ${escapar(GRANO_TEXTO[d.grano])}:</p>${tablaTiendasTiempo(d)}`;
+    pintarTendenciaTiendas();
+  }
 
   $('r-cambios').innerHTML = hallazgosHtml(hallazgos(d, { nombreCategoria: nombreCat }));
   $('r-canales').innerHTML = canalesHtml(d);

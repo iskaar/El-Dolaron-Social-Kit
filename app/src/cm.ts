@@ -11,6 +11,7 @@ import { cupoDeReinauguracion } from './dolarones.ts';
 import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
 import { claveFondo } from '../public/fondos.js';
 import { CLAVE_COMISION, LIMITE_COMISION_BP } from '../public/reportes-finanzas.js';
+import { claveMetaTienda } from '../public/reportes-resumen.js';
 
 const json = (cuerpo: unknown, status = 200, extra: Record<string, string> = {}) =>
   new Response(JSON.stringify(cuerpo), {
@@ -20,6 +21,7 @@ const json = (cuerpo: unknown, status = 200, extra: Record<string, string> = {})
 
 const FONDOS_CAJA_CLAVES = new Set(CAJAS.map((c) => claveFondo(c)));
 const LINEAS_BONO_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveLinea(t)));
+const METAS_TIENDA_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveMetaTienda(t)));   // meta del mes por tienda (#1108)
 const TODOS_MONTOS_BANDA: readonly number[] = [...MONTOS_BANDA, ...MONTOS_BANDA_ANTERIORES];
 
 export const ENV_OVERRIDE_CLAVES = [
@@ -96,6 +98,7 @@ const DEFAULTS_CONFIG: Record<string, string> = {
 for (const c of CLAVES_CATEGORIA) DEFAULTS_CONFIG[`pct_${c}`] = '50';
 for (const m of TODOS_MONTOS_BANDA) DEFAULTS_CONFIG[`banda_${m}`] = String(m * 100);
 for (const clave of LINEAS_BONO_CLAVES) DEFAULTS_CONFIG[clave] = '0';
+for (const clave of METAS_TIENDA_CLAVES) DEFAULTS_CONFIG[clave] = '0';
 
 /**
  * Aplica overrides guardados en D1 (`config.env_<CLAVE>`) sobre una copia superficial de `env`.
@@ -183,9 +186,9 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
     const n = enteroEnRango(valor, 0, 10_000_000);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'limite_banda inválido.' };
   }
-  if (clave === 'meta_ventas_mes') {
+  if (clave === 'meta_ventas_mes' || METAS_TIENDA_CLAVES.has(clave)) {
     const n = enteroEnRango(valor, 0, 1_000_000_000);
-    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'meta_ventas_mes inválido.' };
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} inválido.` };
   }
   if (clave === 'fondo_caja') {
     const n = enteroEnRango(valor, 0, 100_000_000);
