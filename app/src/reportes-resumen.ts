@@ -1,15 +1,16 @@
 // GET /api/reportes/resumen (Issue #802): el Resumen ejecutivo de /reportes.
 // Ventas netas, tickets, piezas, descuentos y gastos del periodo y de la comparacion, por cubeta (dia, semana o mes); canales,
 // categorias y la meta del mes. Las ventas salen de `lineasNetas` (mismo neto que /api/reportes), los gastos de la misma
-// definicion que el tablero de inversionistas. Siete consultas (cuatro con tienda), todas sobre un rango: nada por producto.
+// definicion que el tablero de inversionistas. Ocho consultas (cuatro con tienda), todas sobre un rango: nada por producto.
+// Sin tienda trae ademas `tiendas` (#1108): el comparativo de las tres sale de la misma consulta 1, con `v.tienda` en el group by.
 import { lineasNetas } from './netas.ts';
 import { GASTOS_DEL_MES } from './gastos.ts';
 import { diaTienda, rangoDe } from './reportes.ts';
-import { esTienda, type Tienda } from './cuentas.ts';
+import { TIENDAS, esTienda, type Tienda } from './cuentas.ts';
 import { SQL_ML, apertura, canalML, type FilaML } from './tablero-comun.ts';
 import { sumarDias } from '../public/graficas.js';
 import {
-  COMPARACIONES, GRANOS, armarCubetas, calcularMeta, granoEfectivo, primeroDelMes, ventanaComparacion,
+  COMPARACIONES, GRANOS, CLAVE_META, armarCubetas, calcularMeta, claveMetaTienda, granoEfectivo, primeroDelMes, ventanaComparacion,
 } from '../public/reportes-resumen.js';
 
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -26,6 +27,9 @@ const entre = (clave: string, desde: string, hasta: string) => clave >= desde &&
 
 /** Los canales como /tablero (tablero-comun.ts): sin pedido = tienda; pedido de una revendedora = revendedoras; el resto, WhatsApp. */
 export const CANAL = `case when v.pedido_id is null then 'tienda' when u.correo is not null then 'revendedoras' else 'whatsapp' end`;
+
+const CLAVES_TIENDA = Object.keys(TIENDAS) as Tienda[];
+const CLAVES_META = [CLAVE_META, ...CLAVES_TIENDA.map(claveMetaTienda)];
 
 export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Promise<Response> {
   const rango = rangoDe(url, ahora);
@@ -55,17 +59,17 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
   const fechaFin = sumarDias(periodo.hasta, 1);
   const fechaIni = ventana && ventana.desde < periodo.desde ? ventana.desde : periodo.desde;
 
-  const [filasDia, filasCategoria, filasDescuento, filasGasto, filasML, meta, sinClasificar] = await Promise.all([
-    // 1. Ventas netas, tickets y piezas por dia y canal. Un ticket tiene un solo dia y un solo canal: los tickets suman sin repetirse.
+  const [filasDia, filasCategoria, filasDescuento, filasGasto, filasML, filasMeta, sinClasificar, primeras] = await Promise.all([
+    // 1. Ventas netas, tickets y piezas por dia, canal y tienda. Un ticket tiene un solo dia, un solo canal y una sola tienda: los tickets suman sin repetirse.
     env.DB.prepare(
       `${lineasNetas(`v.creado_en >= ? and v.creado_en < ?${deTienda}`)}
-       select ${diaTienda('n.creado_en')} as dia, ${CANAL} as canal,
+       select ${diaTienda('n.creado_en')} as dia, ${CANAL} as canal, v.tienda as tienda,
          count(distinct n.venta) as tickets, coalesce(sum(n.neta), 0) as ventas, coalesce(sum(n.cant), 0) as piezas
        from netas n join ventas v on v.id = n.venta
          left join pedidos p on p.id = v.pedido_id
          left join usuarios u on u.correo = p.vendedora and (',' || u.roles || ',') like '%,revendedora,%'
-       where n.propietario = 'dolaron' group by dia, canal`,
-    ).bind(ventasDesde, ventasHasta).all<{ dia: string; canal: string; tickets: number; ventas: number; piezas: number }>(),
+       where n.propietario = 'dolaron' group by dia, canal, v.tienda`,
+    ).bind(ventasDesde, ventasHasta).all<{ dia: string; canal: string; tienda: string; tickets: number; ventas: number; piezas: number }>(),
     // 2. Por categoria (las bandas juntas, como /api/reportes), el periodo y la comparacion en la misma pasada.
     env.DB.prepare(
       `${lineasNetas(`v.creado_en >= ? and v.creado_en < ?${deTienda}`)}
@@ -100,8 +104,8 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
          and ((m.recibido_en >= ? and m.recibido_en < ?) or (m.recibido_en >= ? and m.recibido_en < ?))
        group by ventana`,
     ).bind(...ventanaA, ...ventanaA, ...(ventanaB ?? ['', ''])).all<FilaML & { ventana: string }>(),
-    // 6. La meta del mes.
-    env.DB.prepare("select valor from config where clave = 'meta_ventas_mes'").first<{ valor: string }>(),
+    // 6. Las metas del mes: la del negocio y una por tienda (`meta_ventas_mes_<tienda>`, #1108). 0 o ausente = sin meta.
+    env.DB.prepare(`select clave, valor from config where clave in (${CLAVES_META.map((c) => `'${c}'`).join(', ')})`).all<{ clave: string; valor: string }>(),
     // 7. Retiros de caja sin clasificar: dinero que salio del cajon como `retiro` (no `gasto`) y no esta en `gastos`. NO entran a los gastos
     //    (no se sabe que son: nomina, reparto u otra cosa); solo se cuentan para que la pantalla diga lo que el total deja fuera.
     tienda ? Promise.resolve(null) : env.DB.prepare(
@@ -109,6 +113,11 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
        where r.tipo = 'retiro' and r.creado_en >= ? and r.creado_en < ?
          and not exists (select 1 from gastos g where g.retiro_id = r.id)`,
     ).bind(...ventanaA).first<{ n: number; importe: number }>(),
+    // 8. El dia de la primera venta de cada tienda (la que no sea cancelada), de todo el historial: «Abrió el ...» en el comparativo. Recorre el indice de creado_en
+    //    hasta la primera venta de la tienda y se detiene; no suma nada. Con tienda no hace falta.
+    tienda ? Promise.resolve(null) : env.DB.prepare(
+      `select ${CLAVES_TIENDA.map((t) => `(select ${diaTienda('creado_en')} from ventas where cancelada = 0 and tienda = '${t}' order by creado_en limit 1) as ${t}`).join(', ')}`,
+    ).first<Record<string, string | null>>(),
   ]);
 
   // --- de las filas a un mapa por dia
@@ -119,9 +128,14 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
     const x = m.get(canal) ?? { ventas: 0, tickets: 0 };
     x.ventas += f.ventas; x.tickets += f.tickets; m.set(canal, x);
   };
+  const porTienda = new Map<string, Map<string, Medidas>>();
   for (const f of filasDia.results) {
     const m = dia(porDia, f.dia);
     m.ventas += f.ventas; m.tickets += f.tickets; m.piezas += f.piezas;
+    let propias = porTienda.get(f.tienda);
+    if (!propias) porTienda.set(f.tienda, propias = new Map());
+    const mt = dia(propias, f.dia);
+    mt.ventas += f.ventas; mt.tickets += f.tickets; mt.piezas += f.piezas;
     if (entre(f.dia, periodo.desde, periodo.hasta)) acumula(porCanal.a, f.canal, f);
     if (ventana && entre(f.dia, ventana.desde, ventana.hasta)) acumula(porCanal.b, f.canal, f);
   }
@@ -155,17 +169,31 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
     .map((f) => ({ ...f, anterior: ventana ? f.anterior : 0 }))
     .sort((a, b) => b.total - a.total || b.anterior - a.anterior || a.categoria.localeCompare(b.categoria));
 
-  // --- meta del mes de la fecha final, a esa fecha; ignora el rango elegido. Es del negocio completo: con tienda no se calcula.
+  // --- meta del mes de la fecha final, a esa fecha; ignora el rango elegido. La del negocio, o la de la tienda elegida (#1108): cada una sale de su clave.
   const diasMes = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).getUTCDate();
-  let metaMes: Record<string, unknown>;
-  if (tienda) metaMes = { solo_negocio: true };
-  else {
-    const crudo = Number(meta?.valor);
+  const montos = new Map(filasMeta.results.map((f) => [f.clave, Number(f.valor)]));
+  const metaDe = (clave: string, ventasDelDia: Map<string, Medidas>) => {
+    const crudo = montos.get(clave);
     const acumulado: number[] = [];
     let suma = 0;
-    for (let d = inicioMes; d <= periodo.hasta; d = sumarDias(d, 1)) { suma += porDia.get(d)?.ventas ?? 0; acumulado.push(suma); }
-    metaMes = calcularMeta({ monto: Number.isSafeInteger(crudo) && crudo > 0 ? crudo : null, acumuladoPorDia: acumulado, diasMes });
-  }
+    for (let d = inicioMes; d <= periodo.hasta; d = sumarDias(d, 1)) { suma += ventasDelDia.get(d)?.ventas ?? 0; acumulado.push(suma); }
+    return calcularMeta({ monto: Number.isSafeInteger(crudo) && crudo! > 0 ? crudo : null, acumuladoPorDia: acumulado, diasMes });
+  };
+  const metaMes = metaDe(tienda ? claveMetaTienda(tienda) : CLAVE_META, porDia);   // con tienda, `porDia` ya es solo de esa tienda
+
+  // --- el comparativo de las tiendas (#1108): sale de las mismas filas del dia; la suma de las tres es el total de arriba, al centavo.
+  const tiendas = tienda ? null : CLAVES_TIENDA.map((clave) => {
+    const propias = porTienda.get(clave) ?? new Map<string, Medidas>();
+    const { cubetas: propiasCubetas, totales: propios, anterior: previo } = armarCubetas({
+      desde: periodo.desde, hasta: periodo.hasta, grano, ventana, porDia: propias, medidas: ['ventas', 'tickets', 'piezas'],
+    });
+    const m = metaDe(claveMetaTienda(clave), propias);
+    return {
+      clave, nombre: TIENDAS[clave].nombre, totales: propios, anterior: previo, serie: propiasCubetas.map((c) => (c as unknown as Medidas).ventas),
+      primera_venta: primeras?.[clave] ?? null,
+      meta: m.monto ? { monto: m.monto, avance_pct: m.avance_pct, proyeccion: m.proyeccion, proyeccion_pct: m.proyeccion_pct, cerrado: m.cerrado, confiable: m.confiable } : null,
+    };
+  });
 
   return json({
     periodo, comparar, comparacion: ventana, grano, tienda: tienda ?? '',
@@ -176,5 +204,6 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
     retiros_sin_clasificar: tienda ? null : { n: sinClasificar?.n ?? 0, importe: sinClasificar?.importe ?? 0 },
     mejor_dia: mejor, dias_con_ventas: diasConVentas,
     meta_mes: mes, meta: metaMes,
+    tiendas,
   });
 }

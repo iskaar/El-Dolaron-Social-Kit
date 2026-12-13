@@ -456,3 +456,23 @@ test('#1067 GET /api/cm reporta calibracion_precios de últimos 30 días por cat
     t.db.close();
   }
 });
+
+test('la meta del mes por tienda (#1108): se guarda y se lee en /cm con la misma validación, sin tocar la del negocio', async () => {
+  const t = tienda();
+  const inicial = await t.pedir('/api/cm', undefined, 'GET');
+  for (const clave of ['meta_ventas_mes_soledad', 'meta_ventas_mes_salk', 'meta_ventas_mes_romero']) assert.equal(inicial.cuerpo.config[clave], null, `${clave} existe en el GET y empieza sin valor`);
+  const ok = await t.pedir('/api/cm', { config: { meta_ventas_mes: 9_000_000, meta_ventas_mes_salk: 3_000_000, meta_ventas_mes_romero: 0 } }, 'PUT');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.cuerpo.config.meta_ventas_mes, '9000000');
+  assert.equal(ok.cuerpo.config.meta_ventas_mes_salk, '3000000');
+  assert.equal(ok.cuerpo.config.meta_ventas_mes_romero, '0');
+  assert.equal(ok.cuerpo.config.meta_ventas_mes_soledad, null, 'las que no se tocan siguen sin valor');
+  for (const malo of [-1, 1.5, 'abc', '', null, true, 1_000_000_001]) {
+    const r = await t.pedir('/api/cm', { config: { meta_ventas_mes_salk: malo } }, 'PUT');
+    assert.equal(r.status, 400, `meta_ventas_mes_salk = ${String(malo)} se rechaza`);
+  }
+  assert.equal((await t.pedir('/api/cm', { config: { meta_ventas_mes_narnia: 100 } }, 'PUT')).status, 400, 'una tienda que no existe no es una clave');
+  assert.equal((await t.pedir('/api/cm', undefined, 'GET')).cuerpo.config.meta_ventas_mes_salk, '3000000', 'lo rechazado no cambió nada');
+  assert.match(readFileSync('public/cm.js', 'utf8'), /Meta de ventas del mes · \$\{t\.nombre\} \(\$\)/, 'la etiqueta es la que cita Resumen');
+  t.db.close();
+});
