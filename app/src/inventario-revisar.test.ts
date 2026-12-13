@@ -165,9 +165,10 @@ test('#1097: origen del precio, lo que falta y los filtros combinados de «Por a
   assert.equal(faltaParaAprobar({nombre:'x',precio:'12.50'}),'');
   const todo={piezas:[SIN,SISTEMA,MANO],sumas:[SUMA]},ids=(busca:string,f:any)=>{const r=filtrarPorAprobar(todo,busca,f);return [...r.piezas,...r.sumas].map((p:any)=>p.id);};
   assert.deepEqual(ids('',{origen:'sin'}),['f']);assert.deepEqual(ids('',{origen:'sistema'}),['g']);assert.deepEqual(ids('',{origen:'mano'}),['h']);
-  assert.deepEqual(ids('',{origen:'todas'}),['f','g','h'],'las sumas viven en su chip');assert.deepEqual(ids('',{origen:'sumas'}),['s']);
+  assert.deepEqual(ids('',{origen:'todas'}),['f','g','h','s'],'#1106: «Todas» incluye las sumas');assert.deepEqual(ids('',{origen:'sumas'}),['s']);
   assert.deepEqual(ids('',{origen:'todas',categoria:'hogar'}),['g','h']);assert.deepEqual(ids('',{origen:'todas',quien:'otra@prueba.mx'}),['g']);
   assert.deepEqual(ids('',{origen:'todas',dia:'2026-12-11'}),['g','h'],'creado 01:48 UTC = día anterior en la tienda');assert.deepEqual(ids('',{origen:'todas',dia:'2026-12-12'}),['f']);
+  assert.deepEqual(ids('',{origen:'sumas',dia:'2026-12-30'}),[],'los demás filtros también valen para las sumas');
   assert.deepEqual(ids('precio',{origen:'todas',categoria:'hogar'}),['g','h'],'búsqueda + filtros');assert.deepEqual(ids('sugerido',{origen:'mano'}),[]);
   assert.deepEqual(ids('',{}),['f','g','h','s'],'sin filtros no esconde nada');
 });
@@ -186,24 +187,25 @@ test('#1097: gerencia ve lo por aprobar solo en «Por aprobar»: no sale ni cuen
   assert.equal(c.chip('revisar').texto,'Por revisar 2');   // los dos sin precio de la lista, tal como antes
 });
 
-test('#1097: «Por aprobar» abre en «Sin precio», filtra por origen con conteos y deja una tarjeta por pieza',async(t0)=>{
+test('#1097 #1106: «Por aprobar» abre en «Todas» (se ve lo mismo que cuenta el chip), filtra por origen con conteos y deja una tarjeta por pieza',async(t0)=>{
   const r=await revisar(t0,{porAprobar:[SIN,SISTEMA,MANO]});
   r.chip('aprobar').accion();
   const chip=(o:string)=>r.buscar(`aprobar-origen-${o}`);
-  assert.deepEqual(['sin','sistema','mano','todas','sumas'].map(o=>chip(o).texto),['Sin precio · 1','Precio del sistema · 1','A mano · 1','Todas · 3','Sumas · 1']);
-  assert.equal(chip('sin').atributos['aria-pressed'],'true');assert.equal(chip('todas').atributos['aria-pressed'],'false');
+  assert.deepEqual(['sin','sistema','mano','todas','sumas'].map(o=>chip(o).texto),['Sin precio · 1','Precio del sistema · 1','A mano · 1','Todas · 4','Sumas · 1']);
+  assert.equal(chip('todas').atributos['aria-pressed'],'true');assert.match(r.lista.textContent,/^4 por aprobar/);assert.ok(r.buscar('ap-g-nombre'));assert.ok(r.boton(/^Aprobar suma$/));
+  chip('sin').accion();assert.equal(chip('sin').atributos['aria-pressed'],'true');
   assert.match(r.lista.textContent,/^1 de 4 por aprobar/);assert.ok(r.buscar('ap-f-nombre'));assert.equal(r.buscar('ap-g-nombre'),undefined);
   const nombre=r.buscar('ap-f-nombre');assert.equal(nombre.value,'Sin precio aún');assert.equal(nombre.maxLength,120);assert.match(nombre.atributos['aria-label'],/ED-000200/);
   assert.match(r.lista.textContent,/▲ Sin precio/);assert.equal(r.buscar('ap-f-precio').inputMode,'decimal');
   chip('sistema').accion();assert.ok(r.buscar('ap-g-nombre'));assert.match(r.lista.textContent,/✓ Precio del sistema/);assert.match(r.lista.textContent,/Lista \$150/);
   chip('sumas').accion();assert.ok(r.boton(/^Aprobar suma$/));assert.equal(r.buscar('ap-g-nombre'),undefined);assert.match(r.lista.textContent,/^1 de 4 por aprobar/);
-  chip('todas').accion();assert.match(r.lista.textContent,/^4 por aprobar/);assert.equal(r.buscar('ap-f-nombre')&&r.buscar('ap-g-nombre')&&r.buscar('ap-h-nombre')?1:0,1,'las tres piezas, sin la suma');
+  chip('todas').accion();assert.match(r.lista.textContent,/^4 por aprobar/);assert.equal(r.buscar('ap-f-nombre')&&r.buscar('ap-g-nombre')&&r.buscar('ap-h-nombre')?1:0,1,'las tres piezas');assert.ok(r.boton(/^Aprobar suma$/),'y la suma');
   r.buscar('aprobar-categoria').value='hogar';r.buscar('aprobar-categoria').onchange();
   assert.match(r.lista.textContent,/^2 de 4 por aprobar/);assert.equal(r.buscar('ap-f-nombre'),undefined);
   assert.equal(r.buscar('aprobar-quien').tag,'select');   // hay dos quién capturó
   r.buscar('aprobar-dia').value='2026-12-30';r.buscar('aprobar-dia').onchange();
   assert.match(r.lista.textContent,/Nada en este filtro/);r.boton(/^Quitar filtros$/).accion();assert.match(r.lista.textContent,/^4 por aprobar/);assert.ok(r.buscar('ap-g-nombre'));
-  // Sin ninguna «sin precio» abre en «Todas»; con un solo quién capturó no hay selector.
+  // Con un solo quién capturó no hay selector.
   const t=await revisar(t0,{porAprobar:[SISTEMA,{...MANO,capturado_por:SISTEMA.capturado_por}]});t.chip('aprobar').accion();
   assert.equal(t.buscar('aprobar-origen-todas').atributos['aria-pressed'],'true');assert.equal(t.buscar('aprobar-quien'),undefined);
 });
@@ -226,7 +228,7 @@ test('#1097: la tarjeta sin precio dice qué falta sin llamar al servidor; con p
   const cuerpo=r.llamadas.find((l:any)=>l[2]==='PATCH')[1];assert.equal(cuerpo.nombre,'Lámpara de mesa');assert.equal(cuerpo.precio,12000);assert.equal(cuerpo.destino,'etiqueta');assert.equal('stock' in cuerpo,false);
   assert.equal(cargas(),cargasAntes,'no recarga las 2000');
   assert.equal(r.buscar('ap-f-nombre'),undefined);assert.ok(r.buscar('ap-f2-nombre'));assert.equal(r.eventos.at(-1),2,'la insignia de la pestaña se entera (una pieza y la suma)');
-  assert.equal(Nodo.foco,r.buscar('ap-f2-precio'),'el cursor pasa al precio de la siguiente');assert.match(r.ultimo(),/^Aprobada/);assert.match(r.lista.textContent,/^1 de 2 por aprobar/);
+  assert.equal(Nodo.foco,r.buscar('ap-f2-precio'),'el cursor pasa al precio de la siguiente');assert.match(r.ultimo(),/^Aprobada/);assert.match(r.lista.textContent,/^2 por aprobar/);
   // Sin impresora en este aparato la etiqueta no salió: aviso (no verde) que dice dónde queda; la aprobación no se revierte.
   assert.equal(r.tipo(),'aviso');assert.match(r.ultimo(),/sale en la PC/);
 });
@@ -268,7 +270,7 @@ test('#1097: en ropa los escalones llenan el precio; descartar quita la tarjeta 
   assert.equal(r.llamadas.at(-1)[2],'DELETE');assert.equal(r.buscar('ap-r-nombre'),undefined);assert.equal(r.eventos.at(-1),2);
   // Con el filtro en «Sin precio», escanear una que no entra ahí la muestra de todos modos.
   const s=await revisar(t0,{porAprobar:[SIN,MANO],borradores:[{...SIN,por_aprobar:1},{...MANO,por_aprobar:1}]});
-  s.chip('aprobar').accion();assert.equal(s.buscar('ap-h-nombre'),undefined);
+  s.chip('aprobar').accion();s.buscar('aprobar-origen-sin').accion();assert.equal(s.buscar('ap-h-nombre'),undefined);
   await s.pantalla.leer('ED-000202');assert.ok(s.buscar('ap-h-nombre'));assert.match(s.lista.textContent,/^1 de 3 por aprobar/);
   s.chip('todas').accion();await s.pantalla.leer('ED-000202');assert.ok(s.buscar('ap-h-nombre'),'desde «Todas» también');assert.equal(s.abiertas.length,0);
 });
