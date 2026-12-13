@@ -321,3 +321,31 @@ test('#1094 el portal y /vender mandan registrar=1 solo al enviar el buscador, y
   assert.match(vender, /\$\('filtros'\)\.addEventListener\('submit'[\s\S]*?registrarEnvio = true;\s*cargarPiezas\(\)/);
   assert.match(vender, /else if \(registrarEnvio\) params\.set\('registrar', '1'\);\s*registrarEnvio = false;/);   // nunca con cursor y se gasta en la primera carga
 });
+
+/* ---------- #1095: la misma palabra da lo mismo en todas las rutas ---------- */
+
+const TOKEN_ASISTENTE = 'token-de-prueba-largo-0123456789';
+
+test('#1095 «pantalon» y «Pantalón» dan lo mismo en /api/piezas, /api/vender, /api/ml/piezas y el asistente; las palabras van en cualquier orden', async () => {
+  const t = tienda();
+  try {
+    t.env.ASISTENTE_TOKEN = TOKEN_ASISTENTE;
+    const pantalon = pieza(t, { nombre: 'Pantalón de mezclilla', marca: 'Wrangler' });
+    pieza(t, { nombre: 'Camisa', marca: 'Polo' });
+    const codigos = (r: { cuerpo: Record<string, any> }, lista = 'piezas') => (r.cuerpo[lista] as any[]).map((p) => p.codigo ?? p.producto?.codigo);
+    const rutas: [string, (q: string) => Promise<string[]>][] = [
+      ['/api/piezas', async (q) => codigos(await t.pedir(`/api/piezas?q=${encodeURIComponent(q)}`, undefined, 'GET'))],
+      ['/api/vender', async (q) => codigos(await t.pedir(`/api/vender?q=${encodeURIComponent(q)}`, undefined, 'GET'))],
+      ['/api/ml/piezas', async (q) => codigos(await t.pedir(`/api/ml/piezas?q=${encodeURIComponent(q)}&filtro=todas`, undefined, 'GET'))],
+      ['asistente', async (q) => (await t.pedir(`/api/asistente/productos?q=${encodeURIComponent(q)}`, undefined, 'GET', { 'x-asistente-token': TOKEN_ASISTENTE }))
+        .cuerpo.productos.map((p: { nombre: string }) => p.nombre)],
+    ];
+    for (const [ruta, buscar] of rutas) {
+      const esperado = ruta === 'asistente' ? ['Pantalón de mezclilla'] : [pantalon.codigo];
+      for (const q of ['pantalon', 'Pantalón', 'PANTALON', 'mezclilla pantalon', 'pantalón mez']) assert.deepEqual(await buscar(q), esperado, `${ruta} «${q}»`);
+      assert.deepEqual(await buscar('pantalon camisa'), [], `${ruta}: todas las palabras son obligatorias`);
+    }
+    // Solo apóstrofos: cero, no el catálogo entero (en las rutas con consulta de al menos 3 caracteres).
+    for (const q of ["'''", "’’’"]) for (const [ruta, buscar] of rutas) assert.deepEqual(await buscar(q), [], `${ruta} «${q}»`);
+  } finally { t.db.close(); }
+});

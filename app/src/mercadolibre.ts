@@ -20,6 +20,7 @@ import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemi
 import { tallaUs } from '../public/tallas.js';
 import { delDia, hoyTienda } from './reportes.ts';
 import { dimensionesImagen, mejorarFotoOficial } from './imagenes-upc.ts';
+import { coincidenPalabras } from './busqueda.ts';
 
 const API = 'https://api.mercadolibre.com';
 const AUTORIZACION = 'https://auth.mercadolibre.com.mx/authorization';
@@ -768,10 +769,9 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
       ? `(${PUBLICABLE} or m.producto_id is not null)`
       // Pendientes: publicables sin publicacion (o con una que fallo/cerro, para reintentar).
       : `${PUBLICABLE} and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')`;
-  // Cada palabra debe aparecer en nombre, codigo, marca o categoria (instr: sin comodines que escapar).
-  const palabras = (url.searchParams.get('q') ?? '').trim().slice(0, 80).split(/\s+/).filter(Boolean).slice(0, 8);
-  const busca = palabras.map(() =>
-    ` and instr(lower(coalesce(p.nombre, '') || ' ' || coalesce(p.codigo, '') || ' ' || coalesce(p.marca, '') || ' ' || coalesce(p.categoria, '')), lower(?)) > 0`).join('');
+  // Cada palabra debe aparecer en nombre, codigo, marca o categoria, sin acentos ni apostrofos (#1095; instr: sin comodines que escapar).
+  const busca = coincidenPalabras([`coalesce(p.nombre, '') || ' ' || coalesce(p.codigo, '') || ' ' || coalesce(p.marca, '') || ' ' || coalesce(p.categoria, '')`],
+    (url.searchParams.get('q') ?? '').trim().slice(0, 80));
   const min = Math.max(0, Math.floor(Number(url.searchParams.get('min') ?? 0)) || 0);
   const pisoFiltro = url.searchParams.get('piso') ?? '';
   const condicionPiso = pisoFiltro === 'pendiente'
@@ -787,10 +787,10 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
             (select coalesce(sum(v.cantidad), 0) from ml_ventas v
               where v.ml_item_id = m.ml_item_id and v.estado <> 'cancelada' and v.recibido_en >= ?) as ventas_7d
      from productos p left join ml_publicaciones m on m.producto_id = p.id
-     where (${donde})${busca}${min ? ' and p.stock >= ?' : ''}${condicionPiso}
+     where (${donde})${busca.sql ? ` and ${busca.sql}` : ''}${min ? ' and p.stock >= ?' : ''}${condicionPiso}
      order by ${orden}, p.id
      limit 51 offset ?`,
-  ).bind(new Date(Date.now() - DIAS_VISITAS * 86_400_000).toISOString(), ...palabras, ...(min ? [min] : []), (pagina - 1) * 50).all<Record<string, any>>();
+  ).bind(new Date(Date.now() - DIAS_VISITAS * 86_400_000).toISOString(), ...busca.args, ...(min ? [min] : []), (pagina - 1) * 50).all<Record<string, any>>();
   return json({
     piezas: results.slice(0, 50).map((f) => ({
       producto: {

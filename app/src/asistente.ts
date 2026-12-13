@@ -12,7 +12,7 @@ import { correoADuenos } from './avisos.ts';
 import { pushADuenos, pushATienda } from './push.ts';
 import { esTienda } from './cuentas.ts';
 import { contactoDe, registrarContacto } from './contactos.ts';
-import { registrarBusqueda } from './busqueda.ts';
+import { registrarBusqueda, coincidenPalabras } from './busqueda.ts';
 
 const encoder = new TextEncoder();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -44,8 +44,9 @@ const disponibilidad = (stock: number, sinInventario: number) =>
  */
 export async function buscarProductos(db: D1Database, filtros: Filtros, hostFoto?: string) {
   const condiciones: string[] = [], args: unknown[] = [];
-  // Los comodines del usuario se escapan: «%» busca el signo, no todo el catálogo.
-  if (filtros.q) { condiciones.push(`p.nombre like ? escape '\\'`); args.push(`%${escapar(filtros.q)}%`); }
+  // #1095: cada palabra en el nombre, sin acentos ni apóstrofos y en cualquier orden. Sin LIKE: «%» busca el signo, no todo el catálogo.
+  const busca = coincidenPalabras(['p.nombre'], filtros.q ?? '');
+  if (busca.sql) { condiciones.push(busca.sql); args.push(...busca.args); }
   if (filtros.categoria) { condiciones.push('p.categoria = ?'); args.push(filtros.categoria); }
   // «M» es la talla de adulto; «Niño 6 años» también encuentra «Niño 6 años / M».
   if (filtros.talla) { condiciones.push(`(upper(p.talla) = upper(?) or upper(p.talla) like upper(?) escape '\\')`); args.push(filtros.talla, `${escapar(filtros.talla)} / %`); }
