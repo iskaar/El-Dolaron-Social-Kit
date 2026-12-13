@@ -126,7 +126,7 @@ test('#1094 /api/catalogo: solo con registrar=1 y primera página; el total es e
     await t.llamar('/api/catalogo?q=jeans&registrar=1&pagina=2');
     await t.llamar(`/api/catalogo?q=jeans&registrar=1&despues=${encodeURIComponent(p1.siguiente)}`);
     await t.llamar('/api/catalogo?registrar=1');
-    await t.llamar('/api/catalogo?q=ED-000501&registrar=1&sugerencias=1');
+    await t.llamar('/api/catalogo?q=ED-000501&registrar=1');
     assert.equal(puntos.length - antes, 1, 'solo el de ED-… (un código, sin su valor)');
     assert.deepEqual(puntos.at(-1)!.blobs.slice(0, 4), ['busqueda', 'portal', 'codigo', '']);
 

@@ -15,6 +15,7 @@ import { sinAcentosSql, coincidenPalabras, registrarBusqueda } from './busqueda.
 
 const POR_PAGINA = 24;
 const DESTACADOS = 6;
+const SUGERENCIAS = 5;
 const DIAS_DESTACADOS = 14;
 const ORIGEN_SITIO = 'https://eldolaron.com';
 const CODIGO = /^ED-\d{1,10}$/;
@@ -166,6 +167,8 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   if (Number.isNaN(dias) || (dias !== undefined && (dias < 1 || dias > DIAS_MAX))) return json({ error: 'Días no válidos.' }, 400);
   const tallasTexto = url.searchParams.get('tallas');
   if (tallasTexto !== null && tallasTexto !== '1') return json({ error: 'Parámetro tallas no válido.' }, 400);
+  const sugerencias = url.searchParams.get('sugerencias');
+  if (sugerencias !== null && sugerencias !== '1') return json({ error: 'Parámetro sugerencias no válido.' }, 400);
 
   // Issue #526: ?recorte=1 = solo piezas con recorte listo y revisado (la misma condicion que arma la URL `recorte`).
   const conRecorte = url.searchParams.get('recorte') === '1' ? ` and p.recorte_estado = 'listo' and p.recorte_revision = 'ok'` : '';
@@ -178,6 +181,12 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
     ...(dias === undefined ? [] : [new Date(Date.now() - dias * 86_400_000).toISOString()])];
   const filtro = `${base}${talla ? ` and ${SQL_TALLA} = ?` : ''}`;
   const args: unknown[] = [...argsBase, ...(talla ? [talla] : [])];
+  // Issue #1095: ?sugerencias=1 (el desplegable del buscador) son las primeras 5, sin total, tallas ni cursor, y nunca cuenta como una búsqueda.
+  if (sugerencias) {
+    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+      where ${filtro} order by p.creado_en desc, p.codigo limit ?`).bind(...args, SUGERENCIAS).all<Record<string, any>>();
+    return json({ piezas: filas.results.map((p) => ({ ...aPieza(p, url), ultima: p.a_la_venta === 1 })) }, 200, { 'cache-control': 'public, max-age=300' });
+  }
   const desde = cursor ? ' and (p.creado_en < ? or (p.creado_en = ? and p.codigo > ?))' : '';
   const [filas, cuenta, tallas] = await Promise.all([
     env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
