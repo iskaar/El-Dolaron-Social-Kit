@@ -445,14 +445,24 @@ async function prepararPush() {
       if (await Notification.requestPermission() !== 'granted') throw new Error('sin permiso; actívalas en Ajustes → Notificaciones → Avisos');
       await navigator.serviceWorker.ready;
       const llave = Uint8Array.from(atob(clave.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-      const suscripcion = await registro.pushManager.getSubscription()
-        ?? await registro.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: llave });
-      const g = await fetch('/api/push/suscripcion', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(suscripcion),
-      });
-      const cuerpo = await g.json().catch(() => ({}));
-      if (!g.ok) throw new Error(cuerpo.error ?? `Error ${g.status}`);
-      estado(cuerpo.prueba ? 'Listo: te mandamos una notificación de prueba.' : 'Guardado, pero la prueba no salió. Revisa los logs del Worker.');
+      const suscribir = () => registro.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: llave });
+      const guardar = async (suscripcion, reemplaza) => {
+        const g = await fetch('/api/push/suscripcion', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...suscripcion.toJSON(), reemplaza }),
+        });
+        const cuerpo = await g.json().catch(() => ({}));
+        if (!g.ok) throw new Error(cuerpo.error ?? `Error ${g.status}`);
+        return cuerpo;
+      };
+      const previa = await registro.pushManager.getSubscription();
+      let cuerpo = await guardar(previa ?? await suscribir());
+      // #1104: si el servicio rechaza la suscripción de antes (p. ej. cambió la llave VAPID), se renueva una sola vez.
+      if (!cuerpo.prueba && previa) {
+        await previa.unsubscribe();
+        cuerpo = await guardar(await suscribir(), previa.endpoint);
+      }
+      estado(cuerpo.prueba ? 'Listo: te mandamos una notificación de prueba.'
+        : `Guardado, pero la prueba no salió: el servicio de notificaciones respondió ${cuerpo.estado}${cuerpo.detalle ? ` (${cuerpo.detalle})` : ''}. Avísale a soporte con este mensaje.`);
     } catch (error) {
       estado(`No se pudo: ${error.message}`);
     }

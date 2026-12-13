@@ -37,14 +37,14 @@ async function conPush() {
     auth: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'),
   };
   const llegadas: { url: string; headers: Headers; largo: number }[] = [];
-  let respuesta = 201;
+  let respuesta = 201, textoRespuesta = '';
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     llegadas.push({ url, headers: new Headers(init.headers), largo: (init.body as Uint8Array).length });
-    return new Response('', { status: respuesta });
+    return new Response(textoRespuesta, { status: respuesta });
   }) as typeof fetch;
   test.after(() => { globalThis.fetch = original; });
-  return { ...t, jwk, llaves, keys, llegadas, correos, responder: (s: number) => { respuesta = s; } };
+  return { ...t, jwk, llaves, keys, llegadas, correos, responder: (s: number, texto = '') => { respuesta = s; textoRespuesta = texto; } };
 }
 
 test('gerencia activa push: se guarda, recibe una prueba con VAPID válido; la ayuda de caja le llega por push', async () => {
@@ -92,6 +92,39 @@ test('suscripción vencida (410) se borra y la ayuda cae al correo; datos invál
   assert.equal(t.correos.length, 1);
   assert.equal(t.correos[0].to, DUENO);
   assert.equal(t.correos[0].text, 'Isaac pide ayuda en Soledad.');
+});
+
+test('#1104: si el servicio rechaza la prueba (403), la alta dice qué contestó y la fila se conserva', async () => {
+  const t = await conPush();
+  const endpoint = 'https://web.push.apple.com/rechazada';
+  t.responder(403, 'x'.repeat(300));
+  const alta = await t.pedir('/api/push/suscripcion', { endpoint, keys: t.keys });
+  assert.equal(alta.status, 200);
+  assert.equal(alta.cuerpo.ok, true);
+  assert.equal(alta.cuerpo.prueba, false);
+  assert.equal(alta.cuerpo.estado, 403);
+  assert.equal(alta.cuerpo.detalle, 'x'.repeat(200));
+  assert.equal((t.db.prepare('select count(*) n from push_suscripciones where endpoint = ?').get(endpoint) as { n: number }).n, 1);
+});
+
+test('#1104: `reemplaza` borra la suscripción vieja de la misma cuenta, nunca la de otra', async () => {
+  const t = await conPush();
+  const hay = (e: string) => (t.db.prepare('select count(*) n from push_suscripciones where endpoint = ?').get(e) as { n: number }).n;
+  t.db.prepare("insert into usuarios(correo, nombre, roles, activo, creado_en, actualizado_en) values ('otra@prueba.mx', 'Otra', 'cajero', 1, '', '')").run();
+  const vieja = 'https://web.push.apple.com/vieja', ajena = 'https://web.push.apple.com/ajena';
+  assert.equal((await t.pedir('/api/push/suscripcion', { endpoint: vieja, keys: t.keys })).status, 200);
+  t.db.prepare("insert into push_suscripciones (endpoint, correo, p256dh, auth, creado_en) values (?, 'otra@prueba.mx', ?, ?, '')").run(ajena, t.keys.p256dh, t.keys.auth);
+
+  // El endpoint de otra cuenta no se toca.
+  assert.equal((await t.pedir('/api/push/suscripcion', { endpoint: 'https://web.push.apple.com/nueva1', reemplaza: ajena, keys: t.keys })).status, 200);
+  assert.equal(hay(ajena), 1);
+  assert.equal(hay(vieja), 1);
+
+  // El de la misma cuenta sí se reemplaza, y la nueva queda guardada.
+  const alta = await t.pedir('/api/push/suscripcion', { endpoint: 'https://web.push.apple.com/nueva2', reemplaza: vieja, keys: t.keys });
+  assert.equal(alta.cuerpo.prueba, true);
+  assert.equal(hay(vieja), 0);
+  assert.equal(hay('https://web.push.apple.com/nueva2'), 1);
 });
 
 test('solicitud de acceso (#607): llega por push sin correo; si el dispositivo ya no sirve, correo con el enlace a /avisos', async () => {
