@@ -375,7 +375,7 @@ const respuesta = (extra: Record<string, unknown> = {}, extraV: Record<string, u
   const cubetas = ['2026-11-02', '2026-11-03', '2026-11-04'].map((d, i) => ({ desde: d, hasta: d, dias: 1, parcial: false, ventas: 1000 * (i + 1), tickets: i + 1, piezas: 2 * (i + 1), descuento: 100 * i, gastos: 0, anterior: null }));
   const d: any = { periodo: { desde: '2026-11-02', hasta: '2026-11-04', dias: 3 }, comparar: 'anterior', comparacion: { desde: '2026-10-30', hasta: '2026-11-01', dias: 3 }, grano: 'dia',
     totales: { ventas: 6000, tickets: 6, piezas: 12, descuento: 300, gastos: 0 }, anterior: { ventas: 4000, tickets: 4, piezas: 8, descuento: 400, gastos: 0 },
-    cubetas, meta: { solo_negocio: true }, meta_mes: '2026-11', retiros_sin_clasificar: null, ...extra };
+    cubetas, meta: { monto: null }, meta_mes: '2026-11', retiros_sin_clasificar: null, ...extra };
   const v: any = {
     cubetas: cubetas.map((c, i) => ({ ...c, dias_con_venta: i === 1 ? 0 : 1 })),
     dias_con_venta: { periodo: 2, anterior: 3 },

@@ -9,6 +9,7 @@ import {
   mesAtras, ventanaComparacion, cubetas, granosPermitidos, granoEfectivo, armarCubetas, promedioMovil, calcularMeta, ritmoPorCubeta,
   cambioKpi, hallazgos, hallazgosHtml, tarjetasKpi, tarjetasHtml, textoComparacion, UMBRALES, edadPromedio, datosTendencia, metaHtml, canalesHtml,
   categoriasHtml, leyendaTendencia, tablaTendencia, unidadGrano, rangoTexto, deltaHtml, TEXTO_COMPARACION, cortadaPorElPeriodo,
+  cambioTienda, tiendasHtml, tablaTiendas, graficaTiendas, claveMetaTienda,
 } from '../public/reportes-resumen.js';
 
 /* ---------- puras ---------- */
@@ -305,8 +306,11 @@ test('los textos escapan lo que llega de la base y la meta dice donde se fija', 
   d.meta = calcularMeta({ monto: null, acumuladoPorDia: [100, 200], diasMes: 30 });
   assert.match(metaHtml(d), /Meta de ventas del mes/);
   assert.match(metaHtml(d), /No hay una meta/);
-  d.meta = { solo_negocio: true };
-  assert.match(metaHtml(d), /todo el negocio/);
+  d.tienda = 'salk'; d.nombre_tienda = 'Avenida Salk';
+  assert.match(metaHtml(d), /No hay una meta de ventas de Avenida Salk/);
+  assert.match(metaHtml(d), /Meta de ventas del mes · Avenida Salk \(\$\)/, 'dice donde se fija, con la etiqueta de \/cm');
+  assert.doesNotMatch(metaHtml(d), /todo el negocio/);
+  d.tienda = ''; d.nombre_tienda = '';
   assert.doesNotMatch(categoriasHtml(d), /<img/);
   assert.match(canalesHtml(d), /estimado/);
   assert.match(canalesHtml(d), /No suma a las ventas netas/);
@@ -553,7 +557,8 @@ test('con tienda: la meta y Mercado Libre no se inventan por tienda; los gastos 
   assert.equal(salk.tienda, 'salk');
   assert.equal(salk.totales.gastos, 0);                // el gasto de prueba no tiene tienda: no es de Salk, pero se avisa
   assert.equal(salk.gastos_sin_asignar, 1000);
-  assert.deepEqual(salk.meta, { solo_negocio: true });
+  assert.equal(salk.meta.monto, null, 'sin meta de la tienda no hay meta (la del negocio no se hereda)');
+  assert.equal(salk.tiendas, null);
   assert.equal(salk.canales.mercado_libre, null);
   assert.deepEqual(salk.retiros_sin_clasificar, { n: 0, importe: 0 });
   assert.equal(todo.totales.gastos, 1000);
@@ -617,7 +622,7 @@ test('retiros sin clasificar: se cuentan aparte y no cambian los gastos ni el re
 
 test('las tarjetas avisan de los retiros sin clasificar solo cuando hay', () => {
   const d: any = {
-    ...base(), grano: 'dia', meta_mes: '2026-11', meta: { solo_negocio: true }, retiros_sin_clasificar: { n: 0, importe: 0 },
+    ...base(), grano: 'dia', meta_mes: '2026-11', meta: { monto: null }, retiros_sin_clasificar: { n: 0, importe: 0 },
     cubetas: Array.from({ length: 3 }, (_, i) => ({ desde: `2026-11-0${i + 1}`, hasta: `2026-11-0${i + 1}`, dias: 1, parcial: false, ventas: 1, tickets: 1, piezas: 1, descuento: 0, gastos: 0, anterior: null })),
   };
   const limpio = tarjetasHtml(tarjetasKpi(d, null));
@@ -641,10 +646,133 @@ test('la pantalla habla de dias, semanas y meses, nunca de cubetas', () => {
   assert.equal(unidadGrano('semana', 1), 'semana');
   assert.equal(unidadGrano('mes', 3), 'meses');
   for (const grano of ['dia', 'semana', 'mes']) {
-    const d: any = { ...base(), grano, meta_mes: '2026-11', meta: { solo_negocio: true }, comparar: 'anterior', retiros_sin_clasificar: { n: 1, importe: 100 },
+    const d: any = { ...base(), grano, meta_mes: '2026-11', meta: { monto: null }, comparar: 'anterior', retiros_sin_clasificar: { n: 1, importe: 100 },
       cubetas: [{ desde: '2026-11-02', hasta: '2026-11-08', dias: 7, parcial: true, ventas: 100, tickets: 1, piezas: 1, descuento: 0, gastos: 0, anterior: { ventas: 50, tickets: 1, piezas: 1, descuento: 0, gastos: 0, dias: 5 } }] };
     const texto = [tarjetasHtml(tarjetasKpi(d, null)), leyendaTendencia(d), tablaTendencia(d), JSON.stringify(datosTendencia(d)), hallazgosHtml(hallazgos(d)), canalesHtmlSeguro(d)].join(' ');
     assert.doesNotMatch(texto, /cubeta/i);
   }
 });
 const canalesHtmlSeguro = (d: any) => canalesHtml({ ...d, canales: { tienda: { ventas: 1, tickets: 1, anterior: 1 }, whatsapp: { ventas: 0, tickets: 0, anterior: 0 }, revendedoras: { ventas: 0, tickets: 0, anterior: 0 }, mercado_libre: null } });
+
+/* ---------- por tienda (#1108) ---------- */
+
+/** Tres tiendas con ventas dentro del periodo, de la comparacion y antes: Soledad siempre, Salk abre dentro de la comparacion y Romero vendia desde antes. */
+async function tresTiendas(t: T) {
+  t.db.prepare('update productos set stock = 500 where id = ?').run(PRODUCTO);
+  const hoy = hoyTienda();
+  const dia = (n: number) => sumarDias(hoy, -n);
+  const ventas = [
+    ['soledad', dia(30), 1], ['soledad', dia(12), 1], ['soledad', dia(3), 2], ['soledad', dia(0), 1],
+    ['salk', dia(10), 1], ['salk', dia(2), 3],                  // su primera venta cae despues de que empieza la comparacion
+    ['romero', dia(20), 1], ['romero', dia(1), 1],              // vendia desde antes de la comparacion, pero no en ella
+  ] as const;
+  for (const [clave, cuando, piezas] of ventas) {
+    const id = await vender(t, cuando, {}, piezas);
+    t.db.prepare('update ventas set tienda = ? where id = ?').run(clave, id);
+  }
+  return { hoy, dia, ventas };
+}
+
+test('por tienda: la suma de las tres es el total de Resumen al centavo (ventas, tickets y piezas), en el periodo y en la comparacion', async () => {
+  const t = tienda();
+  const { dia } = await tresTiendas(t);
+  const d = (await resumen(t, 'dias=7')).cuerpo;
+  assert.deepEqual(d.tiendas.map((x: { clave: string }) => x.clave), ['soledad', 'salk', 'romero']);
+  for (const medida of ['ventas', 'tickets', 'piezas']) {
+    assert.equal(d.tiendas.reduce((s: number, x: any) => s + x.totales[medida], 0), d.totales[medida], `${medida} del periodo`);
+    assert.equal(d.tiendas.reduce((s: number, x: any) => s + x.anterior[medida], 0), d.anterior[medida], `${medida} de la comparacion`);
+  }
+  assert.equal(d.totales.ventas, 25000 * (2 + 1 + 3 + 1), 'el total sigue siendo el de siempre');
+  assert.equal(d.totales.tickets, 4);
+  d.cubetas.forEach((c: { ventas: number }, i: number) => assert.equal(d.tiendas.reduce((s: number, x: any) => s + x.serie[i], 0), c.ventas, `cubeta ${i}`));
+  assert.equal(d.tiendas[1].totales.ventas, 75000);
+  assert.equal(d.tiendas[1].primera_venta, dia(10));
+  assert.equal(d.tiendas[2].primera_venta, dia(20));
+  assert.equal(d.tiendas[0].primera_venta, dia(30));
+  // El comparativo no cambia lo que ya devolvia: los canales, las categorias y las cubetas siguen sumando el total.
+  assert.equal(d.canales.tienda.ventas + d.canales.whatsapp.ventas + d.canales.revendedoras.ventas, d.totales.ventas);
+  assert.equal(d.canales.tienda.tickets, d.totales.tickets);
+  assert.equal(suma(d.categorias.map((c: { total: number }) => ({ ventas: c.total }))), d.totales.ventas);
+  assert.equal(suma(d.cubetas), d.totales.ventas);
+  // Cada tienda sola da lo mismo que su renglon.
+  for (const x of d.tiendas) {
+    const sola = (await resumen(t, `dias=7&tienda=${x.clave}`)).cuerpo;
+    assert.equal(sola.totales.ventas, x.totales.ventas);
+    assert.equal(sola.totales.tickets, x.totales.tickets);
+    assert.equal(sola.anterior.ventas, x.anterior.ventas);
+    assert.equal(sola.tiendas, null, 'con una tienda elegida no va el comparativo');
+  }
+  t.db.close();
+});
+
+test('por tienda: una tienda que abrio dentro de la comparacion dice cuando abrio, no un porcentaje', async () => {
+  const t = tienda();
+  const { dia } = await tresTiendas(t);
+  const d = (await resumen(t, 'dias=7')).cuerpo;
+  assert.deepEqual(d.comparacion, { desde: dia(13), hasta: dia(7), dias: 7 });
+  const [soledad, salk, romero] = d.tiendas;
+  assert.match(cambioTienda(soledad, d)!.texto, /^▲ \+200\.0 ?%$/);                      // $750 contra $250
+  assert.equal(salk.anterior.ventas, 25000);                                        // vendio en la comparacion, pero no desde su inicio
+  assert.match(cambioTienda(salk, d)!.texto, /^Abrió el /);
+  assert.equal(cambioTienda(salk, d)!.tono, 'neu');
+  assert.equal(romero.anterior.ventas, 0);
+  assert.equal(cambioTienda(romero, d), null, 'vendia desde antes y no vendio en la comparacion: sin base, no inventa un porcentaje');
+  assert.match(tiendasHtml(d), /Abrió el /);
+  assert.match(tiendasHtml(d), /data-tienda="salk"/);
+  assert.equal(cambioTienda(salk, { ...d, comparacion: null }), null, 'sin comparar no hay cambio');
+  assert.match(tablaTiendas(d), /<td>Total<\/td>/);
+  assert.match(tablaTiendas(d), /Abrió el /);
+  // El «Abrió el» tambien vale cuando abrio dentro del periodo mismo.
+  const ayer = (await resumen(t, `desde=${dia(1)}&hasta=${dia(1)}`)).cuerpo;
+  assert.match(cambioTienda({ ...ayer.tiendas[1], primera_venta: dia(1) }, ayer)!.texto, /^Abrió el /);
+  t.db.close();
+});
+
+test('por tienda: sin ventas ni comparacion no se rompe nada ni se inventan porcentajes', async () => {
+  const t = tienda();
+  const d = (await resumen(t, 'dias=7&comparar=ninguna')).cuerpo;
+  assert.equal(d.tiendas.length, 3);
+  assert.ok(d.tiendas.every((x: any) => x.totales.ventas === 0 && x.primera_venta === null && x.anterior === null && x.meta === null));
+  assert.doesNotMatch(tiendasHtml(d), /NaN|undefined|Infinity/);
+  assert.doesNotMatch(tablaTiendas(d), /NaN|undefined|Infinity/);
+  assert.match(graficaTiendas(d, { ancho: 600 }), /Sin ventas/);
+  t.db.close();
+});
+
+test('por tienda: la meta del mes de cada tienda sale de su propia clave y no toca la del negocio', async () => {
+  const t = tienda();
+  const { hoy, ventas } = await tresTiendas(t);
+  const config = t.db.prepare('insert into config (clave, valor) values (?, ?)');
+  config.run('meta_ventas_mes', '10000000');
+  config.run(claveMetaTienda('salk'), '4000000');
+  config.run(claveMetaTienda('romero'), '0');
+  const mes = hoy.slice(0, 7);
+  const delMes = (clave: string) => ventas.filter(([c, dia]) => c === clave && dia.startsWith(mes)).reduce((s, [, , p]) => s + 25000 * p, 0);
+
+  const todas = (await resumen(t, 'dias=7')).cuerpo;
+  assert.equal(todas.meta.monto, 10_000_000, 'la del negocio no cambia de significado');
+  assert.equal(todas.meta.acumulado, delMes('soledad') + delMes('salk') + delMes('romero'));
+  const [soledad, salk, romero] = todas.tiendas;
+  assert.equal(soledad.meta, null);
+  assert.equal(romero.meta, null, '0 = apagada');
+  assert.equal(salk.meta.monto, 4_000_000);
+  assert.equal(salk.meta.avance_pct, Math.round((delMes('salk') * 1000) / 4_000_000) / 10);
+
+  const sola = (await resumen(t, 'dias=7&tienda=salk')).cuerpo;
+  assert.equal(sola.meta.monto, 4_000_000, 'con una tienda elegida, la meta es la de esa tienda');
+  assert.equal(sola.meta.acumulado, delMes('salk'));
+  assert.equal(sola.meta.acumulado_por_dia.at(-1), delMes('salk'));
+  assert.equal(sola.meta.avance_pct, salk.meta.avance_pct);
+  assert.equal(sola.meta.proyeccion, salk.meta.proyeccion);
+  assert.equal((await resumen(t, 'dias=7&tienda=soledad')).cuerpo.meta.monto, null, 'Soledad no hereda la del negocio ni la de otra tienda');
+  assert.equal((await resumen(t, 'dias=7&tienda=romero')).cuerpo.meta.monto, null);
+
+  // La clave por tienda sola no prende la del negocio.
+  t.db.prepare("delete from config where clave = 'meta_ventas_mes'").run();
+  assert.equal((await resumen(t, 'dias=7')).cuerpo.meta.monto, null);
+  assert.equal((await resumen(t, 'dias=7&tienda=salk')).cuerpo.meta.monto, 4_000_000);
+  // Un valor basura en config (escrito por fuera de /cm) se ignora como el de la del negocio.
+  t.db.prepare('update config set valor = ? where clave = ?').run('mucho', claveMetaTienda('salk'));
+  assert.equal((await resumen(t, 'dias=7&tienda=salk')).cuerpo.meta.monto, null);
+  t.db.close();
+});

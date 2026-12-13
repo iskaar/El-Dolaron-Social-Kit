@@ -405,6 +405,7 @@ function pintarTodo() {
     campoNumeroConfig({ clave: 'pct_danado', etiqueta: 'Dañado grado B (%)', ayuda: 'Multiplica sobre el % de categoría.', min: 0, max: 500 }),
     campoNumeroConfig({ clave: 'pct_liquidacion', etiqueta: 'Liquidación grado C (%)', ayuda: '% directo del precio de lista.', min: 0, max: 500 }),
     campoNumeroConfig({ clave: 'meta_ventas_mes', etiqueta: 'Meta de ventas del mes ($)', ayuda: 'Tablero de inversionistas (0 = oculta la barra).', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
+    ...catalogo.tiendas.map((t) => campoNumeroConfig({ clave: `meta_ventas_mes_${t.clave}`, etiqueta: `Meta de ventas del mes · ${t.nombre} ($)`, ayuda: 'Solo para /reportes, con esa tienda elegida y en el comparativo (0 = sin meta). No suma ni sustituye la del negocio.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' })),
   );
 
   // 2. Bandas
