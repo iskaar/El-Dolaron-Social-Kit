@@ -289,11 +289,11 @@ test('las tarjetas: 8, con el color por significado y el valor en piso sin cambi
   assert.match(tarjetasHtml(tarjetasKpi(d, null)), /Sin comparar/);
   assert.match(tarjetasHtml(tarjetasKpi(d, null)), /Cargando el inventario/);
   assert.equal(textoComparacion(d), 'Sin comparar');
-  // Con tienda: gastos y resultado no se calculan.
-  d.totales.gastos = null;
+  // Con tienda (#1110): sus gastos y resultado, rotulado, con el aviso de lo que aun no tiene tienda.
+  d.tienda = 'salk'; d.gastos_sin_asignar = 50000;
   const t = tarjetasKpi(d, null);
-  assert.equal(t[5].valor, '—');
-  assert.equal(t[6].valor, '—');
+  assert.match(t[5].nota, /Faltan \$500\.00 de gastos y nómina sin tienda/);
+  assert.match(t[6].pie, /antes de los gastos generales y del costo de la mercancía/);
 });
 
 test('los textos escapan lo que llega de la base y la meta dice donde se fija', () => {
@@ -538,7 +538,7 @@ test('la meta del mes: monto, acumulado, proyeccion lineal y brecha', async () =
   t.db.close();
 });
 
-test('con tienda: gastos, meta y Mercado Libre no se inventan por tienda; los canales y las ventas si se acotan', async () => {
+test('con tienda: la meta y Mercado Libre no se inventan por tienda; los gastos son los de la tienda; los canales y las ventas se acotan', async () => {
   const t = tienda();
   t.db.prepare('update productos set stock = 500 where id = ?').run(PRODUCTO);
   const hoy = hoyTienda();
@@ -551,12 +551,11 @@ test('con tienda: gastos, meta y Mercado Libre no se inventan por tienda; los ca
   assert.equal(todo.totales.ventas, 50000);
   assert.equal(salk.totales.ventas, 25000);
   assert.equal(salk.tienda, 'salk');
-  assert.equal(salk.totales.gastos, null);
-  assert.equal(salk.anterior.gastos, null);
-  assert.equal(salk.cubetas[0].gastos, null);
+  assert.equal(salk.totales.gastos, 0);                // el gasto de prueba no tiene tienda: no es de Salk, pero se avisa
+  assert.equal(salk.gastos_sin_asignar, 1000);
   assert.deepEqual(salk.meta, { solo_negocio: true });
   assert.equal(salk.canales.mercado_libre, null);
-  assert.equal(salk.retiros_sin_clasificar, null);
+  assert.deepEqual(salk.retiros_sin_clasificar, { n: 0, importe: 0 });
   assert.equal(todo.totales.gastos, 1000);
   assert.equal(salk.canales.tienda.ventas, 25000);
   assert.equal((await resumen(t, 'dias=7&tienda=narnia')).status, 400);

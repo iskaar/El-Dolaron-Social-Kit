@@ -3,7 +3,7 @@
  * Se le debe = devengo + pago + abono + ajuste + bono. Adelantos por descontar = adelanto + abono.
  * Pago y adelanto de caja crean un retiro 'nomina' que el corte resta; fuera no toca el corte.
  */
-import { CAJAS } from './cuentas.ts';
+import { CAJAS, TIENDA_CENTRAL } from './cuentas.ts';
 import { cajaDe } from './corte.ts';
 import { pagadoCon, tienePagadoCon } from './dinero.ts';
 import { hashPin } from './dolarones.ts';
@@ -240,8 +240,10 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
   if (tipo === 'devengo' && c.origen !== 'manual') return json({ error: 'El día trabajado requiere registro manual.' }, 400);
   const repetido = await env.DB.prepare('select * from nomina_movimientos where id = ?').bind(id).first();
   if (repetido) return json(repetido, 201);
-  const empleado = await env.DB.prepare('select pago_dia from empleados where id=? and activo=1')
-    .bind(empleadoId).first<{ pago_dia: number }>();
+  // #1110: la tienda de la persona al registrar, congelada como `ventas.tienda`: la de su cuenta ligada (sin tienda = Soledad, como el bono); sin cuenta, sin asignar.
+  const empleado = await env.DB.prepare(`select pago_dia, coalesce((select coalesce(nullif(u.tienda, ''), ?) from usuarios u
+      where u.correo = empleados.correo and empleados.correo <> ''), '') as tienda from empleados where id=? and activo=1`)
+    .bind(TIENDA_CENTRAL, empleadoId).first<{ pago_dia: number; tienda: string }>();
   if (!empleado) return json({ error: 'Empleado no encontrado.' }, 404);
   const monto = tipo === 'devengo' ? empleado.pago_dia : Number(c.importe);
   if (!Number.isInteger(monto) || monto <= 0 || monto > IMPORTE_MAXIMO) return json({ error: 'Importe inválido.' }, 400);
@@ -300,10 +302,11 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
   const importeLibro = ['adelanto', 'devengo'].includes(tipo) ? monto : -monto;
   const movimientoId = tipo === 'devengo' ? `devengo:${empleadoId}:${fecha}` : id;
   const conPagado = await tienePagadoCon(env, 'nomina_movimientos');   // antes de la migración 090 se guarda como siempre
-  sentencias.push(env.DB.prepare(`insert into nomina_movimientos (id,empleado_id,fecha,tipo,importe,nota,origen,retiro_id,creado_por,creado_en${conPagado ? ',pagado_con' : ''})
-    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${conPagado ? ', ?' : ''}) on conflict(id) do nothing`)
+  sentencias.push(env.DB.prepare(`insert into nomina_movimientos (id,empleado_id,fecha,tipo,importe,nota,origen,retiro_id,creado_por,creado_en,tienda${conPagado ? ',pagado_con' : ''})
+    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${conPagado ? ', ?' : ''}) on conflict(id) do nothing`)
     .bind(movimientoId, empleadoId, fecha, tipo, tipo === 'pago' ? -monto : importeLibro,
-      nota, origen, caja ? id : null, correo, ahora, ...(conPagado ? [pagado] : [])));
+      nota, origen, caja ? id : null, correo, ahora, origen ? empleado.tienda : '',   // solo pago y adelanto (los unicos con origen) cuentan como gasto de la tienda
+      ...(conPagado ? [pagado] : [])));
   if (tipo === 'pago' && bono > 0) {
     sentencias.push(env.DB.prepare(`insert into nomina_movimientos (id,empleado_id,fecha,tipo,importe,nota,origen,creado_por,creado_en)
       values (?, ?, ?, 'bono', ?, ?, ?, ?, ?) on conflict(id) do nothing`)
