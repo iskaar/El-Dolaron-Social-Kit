@@ -584,15 +584,17 @@
     <div class="tarjetas" id="inv-kpis"></div>
     <section aria-labelledby="t-inv-flujo">
       <h3 class="titulo-bloque" id="t-inv-flujo">Entradas y salidas</h3>
+      <p class="nota solo-negocio" hidden>Con una tienda elegida, capturadas contra vendidas sigue siendo del negocio completo: las capturas se hacen en Soledad y no se separan por tienda.</p>
       <div id="inv-flujo"><p class="vacio">Cargando…</p></div>
     </section>
     <section aria-labelledby="t-inv-rapido">
       <h3 class="titulo-bloque" id="t-inv-rapido">Qué tan rápido se vende</h3>
+      <p class="nota solo-negocio" hidden>Con una tienda elegida, las cohortes y el precio sugerido siguen siendo del negocio completo. Los días en venta por categoría sí son de la tienda.</p>
     <div class="malla">
       <div id="inv-cohortes"><p class="vacio">Cargando…</p></div>
       <div class="malla iguales">
         <article class="panel"><header><h4>Días en venta por categoría</h4></header><div class="nota" id="dias-mediana" style="margin:0 0 10px"></div><div id="dias-en-venta"></div>
-          <p class="nota">Días entre la captura y la venta, de siempre y no solo del periodo. No incluye bins: no son piezas individuales con fecha de captura propia.</p></article>
+          <p class="nota">Días entre la captura y la venta, de siempre y no solo del periodo. No incluye bins: no son piezas individuales con fecha de captura propia.<span class="solo-negocio" hidden> Con una tienda elegida solo cuenta lo vendido en ella.</span></p></article>
         <article class="panel"><header><h4>Precio sugerido vs. precio final</h4></header><div id="precio-sugerido"></div>
           <p class="nota">Qué tan lejos anda la IA del precio que de verdad se cobra. Sirve para ajustar los porcentajes de la configuración con datos, no a ojo.</p></article>
       </div>
@@ -623,10 +625,12 @@
     </section>
     <section aria-labelledby="t-inv-rebajas">
       <h3 class="titulo-bloque" id="t-inv-rebajas">Rebajas</h3>
+      <p class="nota solo-negocio" hidden>Con una tienda elegida, las rebajas siguen siendo del negocio completo: no se separan por tienda.</p>
       <div id="inv-rebajas"><p class="vacio">Cargando…</p></div>
     </section>
     <section aria-labelledby="t-merma">
       <h3 class="titulo-bloque" id="t-merma">Merma por caducidad</h3>
+      <p class="nota solo-negocio" hidden>Con una tienda elegida, la merma sigue siendo del negocio completo: se captura en Soledad y no se separa por tienda.</p>
     <article class="panel">
       <div class="tarjetas" id="merma-resumen" style="margin-bottom: 14px"></div>
       <div id="merma-detalle" style="overflow-x:auto"></div>
@@ -640,7 +644,7 @@
         <header><h4>Inventario en piso <span class="subtitulo">piezas individuales con etiqueta y existencia</span></h4></header>
         <div class="tarjetas" id="piso-resumen"></div>
         <div id="piso-por-tienda" hidden></div>
-        <p class="nota">Foto del momento: no depende del periodo de arriba. No incluye bandas (no tienen fecha de captura propia) ni piezas agotadas
+        <p class="nota">Foto del momento: no depende del periodo de arriba ni de la tienda elegida: siempre es el negocio completo, con lo que va en camino. No incluye bandas (no tienen fecha de captura propia) ni piezas agotadas
           o aún sin etiqueta. Las dañadas sí cuentan: siguen en piso. El valor es precio de tienda × existencia.</p>
       </article>
     </section>
@@ -1003,14 +1007,14 @@ const vigente = new Map();   // parte -> { clave, en }: de que periodo y tienda 
 const enVuelo = new Map();   // parte -> { clave, promesa }: una misma parte no se pide dos veces a la vez
 const VIDA_FOTO = 5 * 60_000;   // las fotos de ahora (inventario...) se repiten como mucho cada 5 minutos, no con cada cambio de periodo
 function claveParte(parte) {
-  if (PARTES_FOTO.includes(parte)) return 'foto';
-  const q = consultaPeriodo();
-  if (tiendaActual && !PARTES_SIN_TIENDA.includes(parte)) q.set('tienda', tiendaActual);
-  return q.toString();
+  const foto = PARTES_FOTO.includes(parte);
+  const q = foto ? new URLSearchParams() : consultaPeriodo();
+  if (tiendaActual && !PARTES_SIN_TIENDA.includes(parte)) q.set('tienda', tiendaActual);   // #1109: la foto de inventario es de la tienda elegida
+  return foto ? `foto ${q}` : q.toString();
 }
 function parteVigente(parte) {
   const v = vigente.get(parte);
-  return !!v && v.clave === claveParte(parte) && (v.clave !== 'foto' || Date.now() - v.en < VIDA_FOTO);
+  return !!v && v.clave === claveParte(parte) && (!PARTES_FOTO.includes(parte) || Date.now() - v.en < VIDA_FOTO);
 }
 /** Pide en UNA peticion las partes de /api/reportes que faltan (o ya no valen). Devuelve true si todas las pedidas quedaron vigentes. Nunca lanza. */
 async function pedirPartes(partes) {
@@ -1140,7 +1144,7 @@ for (const id of ['f-desde', 'f-hasta']) {
     recargar();
   });
 }
-// #798: las ventas, el corte, los retiros y los tickets se acotan a una tienda; el inventario es la foto de todo el negocio (la vista Inventario no la filtra).
+// #798: las ventas, el corte, los retiros y los tickets se acotan a una tienda; #1109: tambien lo que hay en piso y los dias en venta (Inventario). «Dónde está» y el resto de Inventario, no.
 $('f-tienda').addEventListener('change', () => {
   tiendaActual = $('f-tienda').value;
   recargar();
@@ -1302,7 +1306,9 @@ new ResizeObserver(() => pintarMeta()).observe($('graf-meta'));
 function pintarResumenEjecutivo() {
   const d = datosResumen;
   if (!d) return;
-  d.inventario = reporte.inventario ?? null;   // foto de ahora: se pide aparte y no depende del periodo
+  // foto de ahora: se pide aparte y no depende del periodo, pero si de la tienda (#1109): la de otra tienda no se pinta
+  d.inventario = vigente.get('inventario')?.clave === claveParte('inventario') ? reporte.inventario : null;
+  d.nombre_tienda = tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? '';
   $('r-estado').hidden = true;
   textoAnterior();
   pintarGrano(d);
@@ -1528,26 +1534,31 @@ function pintarRevendedoras(r) {
 // #798: dónde está lo que vale el inventario. Soledad, cada sucursal y lo que va en camino (bulto abierto o cerrado). Sin sucursales ni bultos,
 // todo es de Soledad y el bloque no se muestra: la pantalla queda como siempre.
 const NOMBRES_LUGAR = { soledad: 'Soledad', salk: 'Avenida Salk', romero: 'Coronel Romero', en_camino: 'En camino' };
-function pintarPisoPorTienda(por) {
+function pintarPisoPorTienda(por, conTienda) {
   const caja = $('piso-por-tienda');
-  const hayFuera = por && Object.entries(por).some(([clave, x]) => clave !== 'soledad' && x.unidades > 0);
+  const hayFuera = por && (conTienda || Object.entries(por).some(([clave, x]) => clave !== 'soledad' && x.unidades > 0));   // con una tienda elegida siempre se muestra: es el negocio completo
   caja.hidden = !hayFuera;
   if (!hayFuera) { caja.innerHTML = ''; return; }
   caja.innerHTML = tabla(['Dónde', 'Unidades', 'Valor'],
     Object.entries(por).map(([clave, x]) => [NOMBRES_LUGAR[clave] ?? clave, x.unidades.toLocaleString('es-MX'), pesos(x.valor)]), [1, 2]);
 }
 
-// El inventario en piso es una foto de ahora (Issue #174): no cambia con el periodo.
-function pintarPiso(inv) {
+// El inventario en piso es una foto de ahora (Issue #174): no cambia con el periodo. Con una tienda elegida (#1109) todo es de esa tienda,
+// menos «Dónde está» (tarjetas y tabla): ese bloque es siempre el negocio completo, y sale de `por_tienda`.
+function pintarPiso(inv, conTienda) {
   const vacio = '<div class="vacio">No hay piezas con etiqueta y existencia en piso.</div>';
   const piezas = (n) => cuenta(n, 'pieza', 'piezas');
-  $('piso-resumen').innerHTML = [
+  const negocio = (campo) => Object.values(inv.por_tienda).reduce((suma, x) => suma + x[campo], 0);
+  $('piso-resumen').innerHTML = (conTienda ? [
+    tarjeta('Unidades', negocio('unidades').toLocaleString('es-MX'), '<div class="delta">suma de las existencias, todo el negocio</div>'),
+    tarjeta('Valor a precio de tienda', pesos(negocio('valor')), '<div class="delta">todo el negocio</div>'),
+  ] : [
     tarjeta('Piezas en piso', inv.piezas.toLocaleString('es-MX'),
       inv.sin_fecha.piezas ? `<div class="delta">${escapar(piezas(inv.sin_fecha.piezas))} sin fecha de captura</div>` : ''),
     tarjeta('Unidades', inv.unidades.toLocaleString('es-MX'), '<div class="delta">suma de las existencias</div>'),
     tarjeta('Valor a precio de tienda', pesos(inv.valor)),
-  ].join('');
-  pintarPisoPorTienda(inv.por_tienda);
+  ]).join('');
+  pintarPisoPorTienda(inv.por_tienda, conTienda);
 
   // Categorias ordenadas: una sola escala secuencial, del paso mas claro (nuevas) al mas fuerte (viejas), no un tono por tramo.
   const tramos = TRAMOS_ANTIGUEDAD.map(([clave, nombre], i) => {
@@ -1586,10 +1597,12 @@ function pintarMerma(m) {
 }
 
 function pintarInventario(r) {
-  $('inv-aviso').textContent = avisoTienda(tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? '');
-  $('inv-kpis').innerHTML = tarjetasInventario(datosInventario, r);
+  const nombre = tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? '';
+  $('inv-aviso').textContent = avisoTienda(nombre);
+  for (const nota of $('v-inventario').querySelectorAll('.solo-negocio')) nota.hidden = !tiendaActual;
+  $('inv-kpis').innerHTML = tarjetasInventario(datosInventario, r, nombre);
   pintarMerma(r.merma_caducidad);
-  pintarPiso(r.inventario);
+  pintarPiso(r.inventario, !!tiendaActual);
   $('precio-sugerido').innerHTML = r.precio_sugerido.n === 0
     ? '<div class="vacio">Todavía no hay piezas con precio sugerido y precio final.</div>'
     : (() => {
@@ -1837,7 +1850,7 @@ async function cargarInventario() {
   if (tiendaActual) q.set('tienda', tiendaActual);
   const fallo = (texto) => { for (const id of ['inv-flujo', 'inv-cohortes', 'inv-rebajas']) $(id).innerHTML = `<p class="vacio">${escapar(texto)}</p>`; };
   try {
-    // La foto de ahora (en piso, precio sugerido, dias en venta) se pide una vez; lo que cambia con el periodo (la merma) se pide con cada periodo.
+    // La foto de ahora (en piso, precio sugerido, dias en venta) se pide una vez por tienda; lo que cambia con el periodo (la merma) se pide con cada periodo.
     const [respuesta, legado] = await Promise.all([fetch(`/api/reportes/inventario?${q}`), pedirPartes(['inventario', 'merma', 'precio_sugerido', 'dias_en_venta'])]);
     const r = await respuesta.json().catch(() => ({}));
     if (turno !== turnoInventario) return;
@@ -1847,9 +1860,9 @@ async function cargarInventario() {
     $('inv-flujo').innerHTML = html.flujo;
     $('inv-cohortes').innerHTML = html.cohortes;
     $('inv-rebajas').innerHTML = html.rebajas;
-    $('dias-mediana').textContent = textoMediana(r);
+    $('dias-mediana').textContent = textoMediana(r, tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? '');
     if (legado) pintarInventario(reporte);
-    else { pendientes.add('inventario'); $('inv-kpis').innerHTML = tarjetasInventario(r, null); for (const id of ['merma-detalle', 'piso-resumen', 'precio-sugerido', 'dias-en-venta']) $(id).innerHTML = '<div class="vacio">No se pudo cargar. Revisa la conexión.</div>'; }
+    else { pendientes.add('inventario'); $('inv-kpis').innerHTML = tarjetasInventario(r, null, tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? ''); for (const id of ['merma-detalle', 'piso-resumen', 'precio-sugerido', 'dias-en-venta']) $(id).innerHTML = '<div class="vacio">No se pudo cargar. Revisa la conexión.</div>'; }
     dibujarInventario();
   } catch {
     if (turno === turnoInventario) fallo('No se pudo cargar la vista de Inventario. Revisa la conexión.');
