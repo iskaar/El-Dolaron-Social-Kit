@@ -693,9 +693,13 @@
     </section>
     <div id="finanzas-cuerpo">
       <p class="vacio" id="f-estado" role="status">Cargando las finanzas…</p>
-      <p class="nota" id="f-tienda-aviso" hidden>Con una tienda elegida, las ventas, las diferencias de corte y lo cobrado por forma de pago son de esa tienda. Los gastos, la nómina,
-        los retiros sin clasificar y los pagos a inversionistas son de todo el negocio y no se calculan por tienda: elige «Todas las tiendas» para ver el resultado.</p>
+      <p class="nota" id="f-tienda-aviso" hidden></p>
       <div class="tarjetas" id="f-kpis"></div>
+      <article class="panel" id="p-f-tiendas" hidden>
+        <header><h4>Resultado por tienda <span class="subtitulo">del periodo, antes del costo de la mercancía</span></h4></header>
+        <div id="f-tiendas-tabla"></div>
+        <p class="nota">Los gastos generales («Todo el negocio») y lo que aún no tiene tienda («Sin asignar») no se reparten entre tiendas. Los pagos a inversionistas no son gasto: van aparte, en el estado de resultados.</p>
+      </article>
       <article class="panel" id="p-f-estado">
         <header><h4>Estado de resultados <span class="subtitulo">por mes calendario, hora de la tienda</span></h4></header>
         <div id="f-estado-tabla"></div>
@@ -1806,14 +1810,17 @@ function pintarFinanzas() {
   $('f-estado').hidden = true;
   textoAnterior();
   pintarGrano(d);
+  $('f-tienda-aviso').textContent = Finanzas.avisoTienda(d);
   $('f-tienda-aviso').hidden = !d.tienda;
+  $('p-f-tiendas').hidden = !!d.tienda;
+  $('f-tiendas-tabla').innerHTML = Finanzas.porTiendaHtml(d);
   $('f-kpis').innerHTML = tarjetasHtml(Finanzas.tarjetasFinanzas(d));
   $('f-estado-tabla').innerHTML = Finanzas.estadoHtml(d);
   $('f-estado-nota').textContent = Finanzas.notaEstado(d);
   $('f-gastos-sub').textContent = GRANO_TEXTO[d.grano];
   $('f-pago-sub').textContent = GRANO_TEXTO[d.grano];
   $('f-gastos-nota').textContent = Finanzas.notaGastos(d);
-  $('f-tabla-gastos').innerHTML = d.totales.gastos == null ? '<div class="vacio">Los gastos son del negocio completo: elige «Todas las tiendas».</div>' : Finanzas.tablaGastos(d);
+  $('f-tabla-gastos').innerHTML = Finanzas.tablaGastos(d);
   $('f-tabla-pago').innerHTML = Finanzas.tablaPago(d);
   $('f-cortes-resumen').innerHTML = Finanzas.resumenCortesHtml(d);
   $('f-tabla-cortes').innerHTML = d.efectivo.cortes.length ? Finanzas.tablaCortes(d) : '<div class="vacio">Sin cortes en este periodo.</div>';

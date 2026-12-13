@@ -19,7 +19,7 @@
   h2 { margin:0 0 12px; color:var(--azul); font-size:17px; }
   form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 12px; }
   label { display:grid; gap:5px; color:var(--suave); font-size:13px; }
-  label#pagado-campo[hidden] { display:none; }
+  label[hidden] { display:none; }   /* display:grid de arriba le gana al atributo hidden: sin esto «Caja» y «¿Con qué se pagó?» se veian siempre (#918) */
   input,select,textarea,button { font:inherit; }
   input,select,textarea { width:100%; min-height:44px; padding:10px; border:1px solid var(--linea); border-radius:8px; color:#1a1f2b; background:white; }
   textarea { resize:vertical; }
@@ -42,6 +42,8 @@
   th { color:var(--suave); font-size:12px; }
   td.importe { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
   td.acciones { text-align:right; }
+  td select { width:auto; max-width:100%; min-height:36px; padding:5px 8px; font-size:13px; }
+  .filtro-tienda { min-width:180px; }
   @media(max-width:560px) {
     main { padding:10px; gap:10px; }
     section { padding:13px; }
@@ -67,7 +69,8 @@
       <label>Importe ($)<input id="importe" type="number" min="0.01" step="0.01" inputmode="decimal" required></label>
       <label>Origen<select id="origen"><option value="fuera">Fuera de caja</option><option value="caja">Del cajón</option></select></label>
       <label id="pagado-campo">¿Con qué se pagó?<select id="pagado_con"><option value="efectivo">Efectivo</option><option value="banco">Transferencia</option></select></label>
-      <label id="caja-campo" hidden>Caja<select id="caja"><option>Caja 1</option><option>Caja 2</option><option>Caja 3</option></select></label>
+      <label id="caja-campo" hidden>Caja<select id="caja"><option data-tienda="soledad">Caja 1</option><option data-tienda="soledad">Caja 2</option><option data-tienda="soledad">Caja 3</option></select></label>
+      <label>¿De qué tienda es?<select id="tienda" required></select></label>
       <label class="ancho">Nota<textarea id="nota" maxlength="200" rows="2"></textarea></label>
       <label class="ancho">Comprobante (opcional)<input id="comprobante" type="file" accept="image/*,application/pdf,.xml"></label>
       <button class="ancho" id="guardar" type="submit">Registrar gasto</button>
@@ -76,27 +79,38 @@
     <p id="estado" role="status" aria-live="polite"></p>
   </section>
   <section>
-    <div class="barra-mes"><h2 style="flex:1">Gastos del mes</h2><label>Mes<input id="mes" type="month"></label></div>
+    <div class="barra-mes"><h2 style="flex:1">Gastos del mes</h2><label>Mes<input id="mes" type="month"></label><label class="filtro-tienda">Ver en la lista<select id="filtro-tienda"></select></label></div>
     <div id="total"></div>
     <div id="categorias"></div>
-    <div class="tabla"><table><thead><tr><th>Fecha</th><th>Categoría</th><th>Nota</th><th>Origen</th><th class="importe">Importe</th><th></th></tr></thead><tbody id="filas"></tbody></table></div>
+    <div class="tabla"><table><thead><tr><th>Fecha</th><th>Categoría</th><th>Nota</th><th>Origen</th><th>Tienda</th><th class="importe">Importe</th><th></th></tr></thead><tbody id="filas"></tbody></table></div>
   </section>
 </main>
 <script type="module">
 import { CATEGORIAS_GASTO } from '/categorias.js';
 const $ = (id) => document.getElementById(id);
 const nombres = new Map(CATEGORIAS_GASTO);
+// Las tiendas son tres y no cambian a diario (TIENDAS en cuentas.ts); «negocio» es el gasto general, de todas, que no se reparte.
+const TIENDAS = [['soledad', 'Soledad'], ['salk', 'Avenida Salk'], ['romero', 'Coronel Romero'], ['negocio', 'Todo el negocio']];
+const nombreTienda = (clave) => TIENDAS.find(([k]) => k === clave)?.[1] ?? 'Sin asignar';
+const opcionesTienda = (elegida) => TIENDAS.map(([k, n]) => `<option value="${k}"${k === elegida ? ' selected' : ''}>${n}</option>`).join('');
+$('tienda').innerHTML = '<option value="">Elige tienda</option>' + opcionesTienda('');
+$('filtro-tienda').innerHTML = '<option value="*">Todas</option><option value="">Sin asignar</option>' + opcionesTienda('');
 const pesos = (centavos) => (centavos / 100).toLocaleString('es-MX', { style:'currency', currency:'MXN' });
 const hoy = new Intl.DateTimeFormat('en-CA', { timeZone:'America/Mexico_City' }).format(new Date());
 $('fecha').value = hoy;
 $('mes').value = hoy.slice(0, 7);
 $('categoria').innerHTML = '<option value="">Elige categoría</option>' + CATEGORIAS_GASTO.map(([clave, nombre]) => `<option value="${clave}">${nombre}</option>`).join('');
 $('categoria').addEventListener('change', () => { $('nota').placeholder = $('categoria').value === 'inversionistas' ? '¿A quién?' : ''; });
+// Del cajón, la tienda se llena con la de la caja (se puede cambiar); fuera de caja hay que elegirla.
+const tiendaDeLaCaja = () => { $('tienda').value = $('caja').selectedOptions[0].dataset.tienda; };
 $('origen').addEventListener('change', () => {
   $('caja-campo').hidden = $('origen').value !== 'caja';
   $('pagado-campo').hidden = $('origen').value !== 'fuera';   // «¿Con qué se pagó?» solo importa si el gasto salió de fuera del cajón
+  if ($('origen').value === 'caja') tiendaDeLaCaja(); else $('tienda').value = '';
 });
+$('caja').addEventListener('change', tiendaDeLaCaja);
 
+let gastosMes = [];
 async function cargar() {
   const r = await fetch(`/api/gastos?mes=${encodeURIComponent($('mes').value)}`, { cache:'no-store' });
   const datos = await r.json();
@@ -104,9 +118,15 @@ async function cargar() {
   const inversionistas = datos.por_categoria.find((x) => x.categoria === 'inversionistas')?.importe || 0;
   $('total').textContent = `Gastos de operación: ${pesos(datos.total - inversionistas)}` + (inversionistas ? ` · Pagos a inversionistas: ${pesos(inversionistas)}` : '');
   $('categorias').innerHTML = datos.por_categoria.map((x) => `<div class="categoria"><span>${escapar(nombres.get(x.categoria) || (x.categoria === 'sin_categoria' ? 'Sin categoría' : x.categoria))}</span><b>${pesos(x.importe)}</b></div>`).join('') || '<span>Sin gastos este mes.</span>';
-  $('filas').innerHTML = datos.gastos.map((g) => `<tr>
+  gastosMes = datos.gastos;
+  pintarFilas();
+}
+function pintarFilas() {
+  const filtro = $('filtro-tienda').value;
+  $('filas').innerHTML = gastosMes.filter((g) => filtro === '*' || g.tienda === filtro).map((g) => `<tr>
     <td data-label="Fecha">${escapar(g.fecha)}</td><td data-label="Categoría">${escapar(nombres.get(g.categoria) || (g.categoria === 'sin_categoria' ? 'Sin categoría' : g.categoria))}</td>
     <td data-label="Nota">${escapar(g.nota || '—')}${g.caja ? ` · ${escapar(g.caja)}` : ''}</td><td data-label="Origen">${g.origen === 'caja' ? 'Caja' : g.pagado_con === 'banco' ? 'Fuera · transferencia' : 'Fuera'}</td>
+    <td data-label="Tienda">${g.origen === 'fuera' || g.retiro_id ? `<select data-tienda-gasto="${g.id}" aria-label="Tienda de este gasto">${g.tienda ? '' : '<option value="" selected disabled>Sin asignar</option>'}${opcionesTienda(g.tienda)}</select>` : escapar(nombreTienda(g.tienda))}</td>
     <td class="importe" data-label="Importe">${pesos(g.importe)}</td><td class="acciones">${g.con_comprobante ? `<a class="ver" href="/api/gastos/${g.id}/comprobante" target="_blank" rel="noopener">Ver comprobante</a>` : (g.origen === 'fuera' || g.retiro_id) ? `<button class="adjuntar" data-adjuntar="${g.id}">Adjuntar</button>` : ''}${g.origen === 'fuera' ? `<button class="borrar" data-borrar="${g.id}">Borrar</button>` : ''}</td></tr>`).join('') || '<tr><td>Sin gastos este mes.</td></tr>';
 }
 function escapar(texto) { return String(texto).replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]); }
@@ -134,6 +154,23 @@ async function subirComprobante(id, archivo) {
   const r = await fetch(`/api/gastos/${encodeURIComponent(id)}/comprobante`, { method:'PUT', headers:{ 'content-type':tipo }, body:cuerpo });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo subir el comprobante.');
 }
+// Cambiar la tienda de un gasto ya guardado: solo `tienda`, mismos permisos que registrar.
+$('filas').addEventListener('change', async (e) => {
+  const lista = e.target.closest('[data-tienda-gasto]');
+  if (!lista) return;
+  const gasto = gastosMes.find((g) => g.id === lista.dataset.tiendaGasto);
+  lista.disabled = true;
+  try {
+    const r = await fetch(`/api/gastos/${encodeURIComponent(gasto.id)}/tienda`, { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ tienda:lista.value }) });
+    const datos = await r.json();
+    if (!r.ok) throw new Error(datos.error || 'No se pudo cambiar la tienda.');
+    gasto.tienda = lista.value;
+    $('estado').textContent = 'Tienda cambiada.';
+  } catch (error) { $('estado').textContent = error.message; lista.value = gasto.tienda; }
+  lista.disabled = false;
+  if ($('filtro-tienda').value !== '*') pintarFilas();   // con un filtro, el gasto puede salir de la lista
+});
+$('filtro-tienda').addEventListener('change', pintarFilas);
 let gastoAdjuntar = '';
 $('filas').addEventListener('click', (e) => {
   const boton = e.target.closest('[data-adjuntar]');
@@ -156,6 +193,7 @@ $('formulario').addEventListener('submit', async (e) => {
   const boton = $('guardar'); boton.disabled = true; $('estado').textContent = '';
   try {
     const cuerpo = { id:idPendiente, fecha:$('fecha').value, categoria:$('categoria').value, importe:Math.round(Number($('importe').value) * 100), nota:$('nota').value, origen:$('origen').value };
+    cuerpo.tienda = $('tienda').value;
     if (cuerpo.origen === 'caja') cuerpo.caja = $('caja').value;
     else cuerpo.pagado_con = $('pagado_con').value;
     const r = await fetch('/api/gastos', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify(cuerpo) });
@@ -165,6 +203,7 @@ $('formulario').addEventListener('submit', async (e) => {
     idPendiente = crypto.randomUUID();
     $('comprobante').value = '';
     $('importe').value = ''; $('nota').value = ''; $('categoria').value = '';
+    if (cuerpo.origen === 'fuera') $('tienda').value = '';
     $('estado').textContent = 'Gasto registrado.';
     if (archivo) {
       try { await subirComprobante(id, archivo); $('estado').textContent = 'Gasto registrado con su comprobante.'; }

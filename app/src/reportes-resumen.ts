@@ -1,10 +1,11 @@
 // GET /api/reportes/resumen (Issue #802): el Resumen ejecutivo de /reportes.
 // Ventas netas, tickets, piezas, descuentos y gastos del periodo y de la comparacion, por cubeta (dia, semana o mes); canales,
 // categorias y la meta del mes. Las ventas salen de `lineasNetas` (mismo neto que /api/reportes), los gastos de la misma
-// definicion que el tablero de inversionistas. Ocho consultas (cuatro con tienda), todas sobre un rango: nada por producto.
+// definicion que el tablero de inversionistas. Ocho consultas, todas sobre un rango: nada por producto. Con tienda (#1110) los gastos y la nomina son
+// los de esa tienda y se avisa de lo que aun no tiene tienda.
 // Sin tienda trae ademas `tiendas` (#1108): el comparativo de las tres sale de la misma consulta 1, con `v.tienda` en el group by.
 import { lineasNetas } from './netas.ts';
-import { GASTOS_DEL_MES } from './gastos.ts';
+import { GASTOS_DEL_MES, tiendaDeCajaSql } from './gastos.ts';
 import { diaTienda, rangoDe } from './reportes.ts';
 import { TIENDAS, esTienda, type Tienda } from './cuentas.ts';
 import { SQL_ML, apertura, canalML, type FilaML } from './tablero-comun.ts';
@@ -85,16 +86,16 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
       `select ${diaTienda('creado_en')} as dia, coalesce(sum(descuento), 0) as descuento from ventas
        where cancelada = 0 and descuento > 0 and creado_en >= ? and creado_en < ?${deTiendaSola} group by dia`,
     ).bind(comparaDesde, ventasHasta).all<{ dia: string; descuento: number }>(),
-    // 4. Gastos de operacion por dia: la definicion del tablero (GASTOS_DEL_MES sin pagos a inversionistas) mas la nomina pagada
-    //    (pagos y adelantos; el libro guarda el pago en negativo). No hay gastos por tienda: con tienda no se piden.
-    tienda ? Promise.resolve({ results: [] as { fecha: string; importe: number }[] }) : env.DB.prepare(
-      `select fecha, sum(importe) as importe from (
-         select fecha, importe from (${GASTOS_DEL_MES}) where categoria != 'inversionistas'
+    // 4. Gastos de operacion por dia y tienda: la definicion del tablero (GASTOS_DEL_MES sin pagos a inversionistas) mas la nomina pagada
+    //    (pagos y adelantos; el libro guarda el pago en negativo). Con tienda se suman los de esa tienda y aparte los que aun no tienen (#1110).
+    env.DB.prepare(
+      `select fecha, tienda, sum(importe) as importe from (
+         select fecha, tienda, importe from (${GASTOS_DEL_MES}) where categoria != 'inversionistas'
          union all
-         select fecha, case tipo when 'adelanto' then importe else -importe end from nomina_movimientos
+         select fecha, tienda, case tipo when 'adelanto' then importe else -importe end from nomina_movimientos
          where tipo in ('adelanto', 'pago') and fecha >= ? and fecha < ?
-       ) group by fecha`,
-    ).bind(fechaIni, fechaFin, `${fechaIni}T00:00:00`, `${fechaFin}T00:00:00`, fechaIni, fechaFin).all<{ fecha: string; importe: number }>(),
+       ) group by fecha, tienda`,
+    ).bind(fechaIni, fechaFin, `${fechaIni}T00:00:00`, `${fechaFin}T00:00:00`, fechaIni, fechaFin).all<{ fecha: string; tienda: string; importe: number }>(),
     // 5. Mercado Libre, aparte de las ventas (como el tablero): periodo y comparacion. No lleva tienda.
     tienda ? Promise.resolve({ results: [] as (FilaML & { ventana: string })[] }) : env.DB.prepare(
       `select case when m.recibido_en >= ? and m.recibido_en < ? then 'a' else 'b' end as ventana, ${SQL_ML}
@@ -107,11 +108,11 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
     // 6. Las metas del mes: la del negocio y una por tienda (`meta_ventas_mes_<tienda>`, #1108). 0 o ausente = sin meta.
     env.DB.prepare(`select clave, valor from config where clave in (${CLAVES_META.map((c) => `'${c}'`).join(', ')})`).all<{ clave: string; valor: string }>(),
     // 7. Retiros de caja sin clasificar: dinero que salio del cajon como `retiro` (no `gasto`) y no esta en `gastos`. NO entran a los gastos
-    //    (no se sabe que son: nomina, reparto u otra cosa); solo se cuentan para que la pantalla diga lo que el total deja fuera.
-    tienda ? Promise.resolve(null) : env.DB.prepare(
+    //    (no se sabe que son: nomina, reparto u otra cosa); solo se cuentan para que la pantalla diga lo que el total deja fuera. Con tienda, los de sus cajas.
+    env.DB.prepare(
       `select count(*) as n, coalesce(sum(r.importe), 0) as importe from retiros r
        where r.tipo = 'retiro' and r.creado_en >= ? and r.creado_en < ?
-         and not exists (select 1 from gastos g where g.retiro_id = r.id)`,
+         and not exists (select 1 from gastos g where g.retiro_id = r.id)${tienda ? ` and ${tiendaDeCajaSql('r.caja')} = '${tienda}'` : ''}`,
     ).bind(...ventanaA).first<{ n: number; importe: number }>(),
     // 8. El dia de la primera venta de cada tienda (la que no sea cancelada), de todo el historial: «Abrió el ...» en el comparativo. Recorre el indice de creado_en
     //    hasta la primera venta de la tienda y se detiene; no suma nada. Con tienda no hace falta.
@@ -140,9 +141,13 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
     if (ventana && entre(f.dia, ventana.desde, ventana.hasta)) acumula(porCanal.b, f.canal, f);
   }
   for (const f of filasDescuento.results) dia(porDia, f.dia).descuento += f.descuento;
-  for (const f of filasGasto.results) dia(porDia, f.fecha).gastos += f.importe;
+  let gastosSinAsignar = 0;   // con tienda: lo del periodo que aun no tiene tienda (no se suma, se avisa)
+  for (const f of filasGasto.results) {
+    if (tienda && !f.tienda && entre(f.fecha, periodo.desde, periodo.hasta)) gastosSinAsignar += f.importe;
+    if (!tienda || f.tienda === tienda) dia(porDia, f.fecha).gastos += f.importe;
+  }
 
-  const { cubetas, totales, anterior } = armarCubetas({ desde: periodo.desde, hasta: periodo.hasta, grano, ventana, porDia, sinGastos: !!tienda });
+  const { cubetas, totales, anterior } = armarCubetas({ desde: periodo.desde, hasta: periodo.hasta, grano, ventana, porDia });
 
   // --- el mejor dia del periodo
   let mejor: { dia: string; ventas: number; tickets: number } | null = null;
@@ -201,7 +206,8 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
     cubetas,
     canales: { tienda: canal('tienda'), whatsapp: canal('whatsapp'), revendedoras: canal('revendedoras'), mercado_libre: mercadoLibre },
     categorias,
-    retiros_sin_clasificar: tienda ? null : { n: sinClasificar?.n ?? 0, importe: sinClasificar?.importe ?? 0 },
+    retiros_sin_clasificar: { n: sinClasificar?.n ?? 0, importe: sinClasificar?.importe ?? 0 },
+    gastos_sin_asignar: tienda ? gastosSinAsignar : null,
     mejor_dia: mejor, dias_con_ventas: diasConVentas,
     meta_mes: mes, meta: metaMes,
     tiendas,

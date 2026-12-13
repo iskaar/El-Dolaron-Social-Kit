@@ -306,8 +306,8 @@ export function tarjetasKpi(d, inv) {
   const descPct = (x) => (x.ventas + x.descuento > 0 ? (x.descuento * 100) / (x.ventas + x.descuento) : null);
   const serie = (f) => sc.map(f);
   const cierre = d.meta && d.meta.monto ? d.meta : null;
-  const sinGastos = t.gastos == null;
-  const resultado = (x) => (x.gastos == null ? null : x.ventas - x.gastos);
+  const resultado = (x) => x.ventas - x.gastos;
+  const deTienda = !!d.tienda;   // #1110: con una tienda, sus gastos y nomina; falta lo que aun no tiene tienda
   const dias = d.periodo.dias;
   // Retiros de caja sin clasificar (no son gasto conocido): se avisan, no se suman.
   const sinClasificar = d.retiros_sin_clasificar && d.retiros_sin_clasificar.n > 0 ? d.retiros_sin_clasificar : null;
@@ -325,14 +325,15 @@ export function tarjetasKpi(d, inv) {
     { clave: 'descuento', etiqueta: 'Descuento sobre bruto', valor: descPct(t) == null ? '—' : pct1(descPct(t)),
       cambio: hayComp ? cambioKpi(descPct(t), descPct(a), { tipo: 'pp', bueno: 'baja' }) : null, serie: serie(descPct), clase: 's2',
       pie: `${pesos(t.descuento)} en descuentos y promociones` },
-    { clave: 'gastos', etiqueta: 'Gastos', valor: sinGastos ? '—' : pesos(t.gastos),
-      cambio: !sinGastos && a && a.gastos > 0 ? cambioKpi(t.gastos, a.gastos, { bueno: 'baja' }) : null,
-      serie: sinGastos ? [] : serie((c) => c.gastos), clase: 's2',
-      pie: sinGastos ? 'Los gastos no se registran por tienda: elige «Todas las tiendas»' : t.ventas > 0 ? `${pct1((t.gastos * 100) / t.ventas)} de las ventas netas` : 'Sin ventas en el periodo',
-      nota: sinClasificar ? `No incluye ${cuenta(sinClasificar.n, 'retiro', 'retiros')} de caja por ${pesos(sinClasificar.importe)} sin clasificar (nómina u otros)` : null },
-    { clave: 'resultado', etiqueta: 'Resultado operativo', valor: sinGastos ? '—' : pesos(resultado(t)),
-      cambio: !sinGastos && a ? cambioKpi(resultado(t), resultado(a), { tipo: 'abs' }) : null,
-      serie: sinGastos ? [] : serie(resultado), clase: 's3', pie: sinGastos ? 'Necesita los gastos, que no son por tienda' : `Ventas netas − gastos, antes del costo de la mercancía${sinClasificar ? ' y de los retiros sin clasificar' : ''}` },
+    { clave: 'gastos', etiqueta: 'Gastos', valor: pesos(t.gastos),
+      cambio: a && a.gastos > 0 ? cambioKpi(t.gastos, a.gastos, { bueno: 'baja' }) : null,
+      serie: serie((c) => c.gastos), clase: 's2',
+      pie: t.ventas > 0 ? `${pct1((t.gastos * 100) / t.ventas)} de las ventas netas` : 'Sin ventas en el periodo',
+      nota: [sinClasificar ? `No incluye ${cuenta(sinClasificar.n, 'retiro', 'retiros')} de caja por ${pesos(sinClasificar.importe)} sin clasificar (nómina u otros)` : '',
+        d.gastos_sin_asignar > 0 ? `Faltan ${pesos(d.gastos_sin_asignar)} de gastos y nómina sin tienda: asígnalos en Gastos` : ''].filter(Boolean).join(' · ') || null },
+    { clave: 'resultado', etiqueta: 'Resultado operativo', valor: pesos(resultado(t)),
+      cambio: a ? cambioKpi(resultado(t), resultado(a), { tipo: 'abs' }) : null,
+      serie: serie(resultado), clase: 's3', pie: `Ventas netas − gastos, antes ${deTienda ? 'de los gastos generales y ' : ''}del costo de la mercancía${sinClasificar ? ' y de los retiros sin clasificar' : ''}` },
   ];
 
   // Valor en piso: una foto de AHORA (no hay historial de inventario): sin minigrafica ni cambio.
@@ -514,7 +515,7 @@ export function canalesHtml(d) {
   const aparte = ml
     ? `<p class="nota"><b>Mercado Libre, aparte:</b> ${escapar(pesos(ml.total))} · ${escapar(cuenta(ml.piezas, 'pieza', 'piezas'))}${hayComp && ml.anterior > 0 ? ` · ${escapar(`${cambioKpi(ml.total, ml.anterior).flecha} ${cambioKpi(ml.total, ml.anterior).texto}`)}` : ''}.
        No suma a las ventas netas${ml.estimado ? `; es un estimado: ${escapar(cuenta(ml.piezas - ml.piezas_reales, 'pieza', 'piezas'))} con el precio publicado, no el real de la orden` : ''}.</p>`
-    : '<p class="nota">Mercado Libre y los gastos no se registran por tienda.</p>';
+    : '<p class="nota">Mercado Libre no se registra por tienda.</p>';
   return `${apilada(items)}${aparte}`;
 }
 

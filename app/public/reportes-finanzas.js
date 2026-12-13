@@ -10,6 +10,8 @@
 //  - Retiros de caja sin clasificar: `retiros` tipo `retiro` sin fila en `gastos`; no se sabe que son (nomina, reparto, otra cosa), asi que
 //    NUNCA se restan: se muestran aparte para que alguien los clasifique.
 //  - Resultado operativo = ventas netas - gastos de operacion, ANTES del costo de la mercancia (el sistema no lo registra).
+//  - Por tienda (#1110): cada gasto y cada pago o adelanto de nomina lleva su tienda; `negocio` es el gasto general (de todas, no se reparte)
+//    y '' es «sin asignar». Con una tienda elegida: sus ventas, gastos y nomina; los pagos a inversionistas siguen siendo solo del negocio completo.
 import { escapar, pesos, pesosEje, tabla, columnas, leyendaSeries, escalaNumero, sumarDias, diaCorto, diaLargo } from './graficas.js';
 import { cubetas as listaCubetas, cambioKpi, vsCorto, etiquetaCubeta, tituloCubeta } from './reportes-resumen.js';
 import { FORMAS, MAX_COLUMNAS } from './reportes-ventas.js';
@@ -85,13 +87,14 @@ const sumarEn = (destino, fuente) => { if (fuente) for (const m of MEDIDAS) dest
 
 /**
  * Arma la respuesta de /api/reportes/finanzas. Filas de entrada (todo por dia de la tienda):
- *  - `filasVentas`: { dia, ventas };  `filasGasto`: { fecha, categoria, importe } (gastos de operacion, nomina e inversionistas juntos: aqui se separan);
+ *  - `filasVentas`: { dia, tienda, ventas };  `filasGasto`: { fecha, categoria, tienda, importe } (gastos de operacion, nomina e inversionistas juntos: aqui se separan);
  *  - `filasSinClasificar`: { dia, n, importe };  `filasPago`: { dia, forma_pago, total };  `filasCortes`: { dia, caja, hasta, diferencia };
  *  - `comisionBp`: puntos base de la comision de la terminal, o null.
- * Leen el periodo y, para comparar, la ventana de comparacion. Con `soloVentas` (una tienda elegida) no se calculan gastos, nomina,
- * retiros ni pagos a inversionistas: son del negocio completo, como en Resumen; van en null.
+ * Leen el periodo y, para comparar, la ventana de comparacion. Con `tienda` (una tienda elegida; las ventas y los retiros ya vienen acotados) solo cuentan
+ * los gastos y la nomina de esa tienda, los pagos a inversionistas van en null y `gastos_sin_asignar` dice cuanto del periodo no tiene tienda.
+ * Sin `tienda`, `por_tienda` reparte ventas, gastos y nomina del periodo por tienda (`tiendas`: [[clave, nombre]]), mas «Todo el negocio» y «Sin asignar».
  */
-export function armarFinanzas({ desde, hasta, grano, ventana, soloVentas = false, filasVentas, filasGasto, filasSinClasificar, filasPago, filasCortes, comisionBp }) {
+export function armarFinanzas({ desde, hasta, grano, ventana, tienda = '', tiendas = /** @type {string[][]} */ ([]), filasVentas, filasGasto, filasSinClasificar, filasPago, filasCortes, comisionBp }) {
   const enPeriodo = (d) => d >= desde && d <= hasta;
   const cubetas = listaCubetas(desde, hasta, grano);
   const meses = listaCubetas(desde, hasta, 'mes');
@@ -104,20 +107,25 @@ export function armarFinanzas({ desde, hasta, grano, ventana, soloVentas = false
 
   const porDia = new Map();
   const dia = (d) => porDia.get(d) ?? porDia.set(d, ceros()).get(d);
-  for (const f of filasVentas) dia(f.dia).ventas += f.ventas;
+  const porTienda = new Map([...tiendas.map(([clave, nombre]) => [clave, nombre]), ['negocio', 'Todo el negocio'], ['', 'Sin asignar']]
+    .map(([clave, nombre]) => [clave, { clave, nombre, ventas: 0, gastos: 0, nomina: 0, resultado: 0 }]));
+  const deTienda = (clave) => porTienda.get(porTienda.has(clave) ? clave : '');
+  for (const f of filasVentas) { dia(f.dia).ventas += f.ventas; if (enPeriodo(f.dia)) deTienda(f.tienda ?? '').ventas += f.ventas; }
   const porCategoria = new Map();   // categoria -> { total, cubetas: [..], meses: [..] } (solo gastos de operacion, solo el periodo)
-  if (!soloVentas) {
-    for (const f of filasGasto) {
-      const categoria = f.categoria || SIN_CATEGORIA;
-      if (categoria === INVERSIONISTAS) { dia(f.fecha).inversionistas += f.importe; continue; }
-      dia(f.fecha).gastos += f.importe;
-      if (!enPeriodo(f.fecha)) continue;
-      if (!porCategoria.has(categoria)) porCategoria.set(categoria, { categoria, total: 0, valores: cubetas.map(() => 0), meses: meses.map(() => 0) });
-      const c = porCategoria.get(categoria);
-      c.total += f.importe; c.valores[enCubeta.get(f.fecha)] += f.importe; c.meses[enMes.get(f.fecha)] += f.importe;
-    }
-    for (const f of filasSinClasificar) { dia(f.dia).sin_clasificar += f.importe; dia(f.dia).sin_clasificar_n += f.n; }
+  let sinAsignar = 0;
+  for (const f of filasGasto) {
+    const categoria = f.categoria || SIN_CATEGORIA;
+    if (categoria === INVERSIONISTAS) { if (!tienda) dia(f.fecha).inversionistas += f.importe; continue; }
+    if (tienda && !f.tienda && enPeriodo(f.fecha)) sinAsignar += f.importe;
+    if (tienda && f.tienda !== tienda) continue;
+    dia(f.fecha).gastos += f.importe;
+    if (!enPeriodo(f.fecha)) continue;
+    deTienda(f.tienda ?? '')[categoria === NOMINA ? 'nomina' : 'gastos'] += f.importe;
+    if (!porCategoria.has(categoria)) porCategoria.set(categoria, { categoria, total: 0, valores: cubetas.map(() => 0), meses: meses.map(() => 0) });
+    const c = porCategoria.get(categoria);
+    c.total += f.importe; c.valores[enCubeta.get(f.fecha)] += f.importe; c.meses[enMes.get(f.fecha)] += f.importe;
   }
+  for (const f of filasSinClasificar) { dia(f.dia).sin_clasificar += f.importe; dia(f.dia).sin_clasificar_n += f.n; }
 
   // Las cubetas del grano global (las de Resumen: misma funcion y mismo periodo), los totales y lo comparado.
   const totales = ceros(), anterior = ventana ? ceros() : null;
@@ -128,7 +136,7 @@ export function armarFinanzas({ desde, hasta, grano, ventana, soloVentas = false
     return fila;
   });
   if (ventana) for (let k = 0; k < ventana.dias; k++) sumarEn(anterior, porDia.get(sumarDias(ventana.desde, k)));
-  if (soloVentas) for (const x of [...lista, totales, anterior]) if (x) { x.gastos = x.inversionistas = x.sin_clasificar = x.sin_clasificar_n = null; }
+  if (tienda) for (const x of [...lista, totales, anterior]) if (x) x.inversionistas = null;
 
   // El estado de resultados: una columna por mes calendario tocado por el periodo.
   const porMes = meses.map(() => ceros());
@@ -136,12 +144,11 @@ export function armarFinanzas({ desde, hasta, grano, ventana, soloVentas = false
   const col = (f) => porMes.map(f);
   const estado = {
     ventas: col((m) => m.ventas),
-    ...(soloVentas ? {} : {
-      gastos: ordenGastos([...porCategoria.keys()]).map((c) => porCategoria.get(c))
-        .filter((c) => c.meses.some((v) => v !== 0)).map((c) => ({ categoria: c.categoria, valores: c.meses, total: c.total })),
-      total_gastos: col((m) => m.gastos), inversionistas: col((m) => m.inversionistas),
-      sin_clasificar: col((m) => m.sin_clasificar), sin_clasificar_n: col((m) => m.sin_clasificar_n),
-    }),
+    gastos: ordenGastos([...porCategoria.keys()]).map((c) => porCategoria.get(c))
+      .filter((c) => c.meses.some((v) => v !== 0)).map((c) => ({ categoria: c.categoria, valores: c.meses, total: c.total })),
+    total_gastos: col((m) => m.gastos),
+    ...(tienda ? {} : { inversionistas: col((m) => m.inversionistas) }),
+    sin_clasificar: col((m) => m.sin_clasificar), sin_clasificar_n: col((m) => m.sin_clasificar_n),
   };
 
   // Los gastos en el tiempo: las categorias mayores y, juntas, el resto (cada columna suma los gastos de su cubeta).
@@ -176,7 +183,9 @@ export function armarFinanzas({ desde, hasta, grano, ventana, soloVentas = false
   const tarjeta = pago.find((p) => p.clave === 'tarjeta').total;
   return {
     cubetas: lista, totales, anterior,
-    retiros_sin_clasificar: soloVentas ? null : { n: totales.sin_clasificar_n, importe: totales.sin_clasificar },
+    retiros_sin_clasificar: { n: totales.sin_clasificar_n, importe: totales.sin_clasificar },
+    por_tienda: tienda ? null : [...porTienda.values()].map((x) => ({ ...x, resultado: x.ventas - x.gastos - x.nomina })),
+    gastos_sin_asignar: tienda ? sinAsignar : null,
     meses, estado,
     gastos_tiempo: top, pago, efectivo,
     terminal: { tarjeta, comision_bp: bpDeConfig(comisionBp), comision: comisionDe(tarjeta, bpDeConfig(comisionBp)) },
@@ -192,25 +201,20 @@ export function tarjetasFinanzas(d) {
   const comparando = !!d.comparacion;
   const comunes = { vs, comparando, hayComp: true };
   const dias = d.periodo.dias;
-  const solo = t.gastos == null;
+  const deTienda = t.inversionistas == null;   // una tienda elegida: sus gastos y nomina si cuentan; los pagos a inversionistas no
   const resultado = (x) => x.ventas - x.gastos;
   const pctDe = (x) => (x.ventas > 0 ? (resultado(x) * 100) / x.ventas : null);
   const hayVentas = !!(a && a.ventas > 0);
-  const delNegocio = 'Es del negocio completo: elige «Todas las tiendas»';
-  const sinTienda = (clave, etiqueta) => ({ ...comunes, clave, etiqueta, valor: '—', cambio: null, serie: [], clase: 's1', pie: delNegocio });
+  const sinAsignar = d.gastos_sin_asignar > 0 ? `Faltan ${pesos(d.gastos_sin_asignar)} de gastos y nómina sin tienda: asígnalos en Gastos` : null;
   const ventas = { ...comunes, hayComp: hayVentas, clave: 'ventas', etiqueta: 'Ventas netas', valor: pesos(t.ventas), cambio: hayVentas ? cambioKpi(t.ventas, a.ventas) : null,
     serie: sc.map((c) => c.ventas), clase: 's1', pie: `${pesos(Math.round(t.ventas / dias))} por día` };
-  if (solo) {
-    return [ventas, sinTienda('gastos', 'Gastos de operación'), sinTienda('resultado', 'Resultado operativo'), sinTienda('resultado_pct', 'Resultado sobre ventas'),
-      sinTienda('sin_clasificar', 'Retiros sin clasificar'), sinTienda('inversionistas', 'Pagos a inversionistas')];
-  }
   const sinClasificar = t.sin_clasificar_n > 0;
   return [
     ventas,
     { ...comunes, clave: 'gastos', etiqueta: 'Gastos de operación', valor: pesos(t.gastos), cambio: a ? cambioKpi(t.gastos, a.gastos, { bueno: 'baja' }) : null,
-      serie: sc.map((c) => c.gastos), clase: 's2', pie: t.ventas > 0 ? `${un((t.gastos * 100) / t.ventas)} % de las ventas netas` : 'Sin ventas en el periodo' },
+      serie: sc.map((c) => c.gastos), clase: 's2', pie: t.ventas > 0 ? `${un((t.gastos * 100) / t.ventas)} % de las ventas netas` : 'Sin ventas en el periodo', nota: sinAsignar },
     { ...comunes, clave: 'resultado', etiqueta: 'Resultado operativo', valor: pesos(resultado(t)), cambio: a ? cambioKpi(resultado(t), resultado(a), { tipo: 'abs' }) : null,
-      serie: sc.map(resultado), clase: 's3', pie: `Ventas netas − gastos, antes del costo de la mercancía${sinClasificar ? ' y de los retiros sin clasificar' : ''}` },
+      serie: sc.map(resultado), clase: 's3', pie: `Ventas netas − gastos, antes ${deTienda ? 'de los gastos generales y ' : ''}del costo de la mercancía${sinClasificar ? ' y de los retiros sin clasificar' : ''}` },
     { ...comunes, hayComp: hayVentas, clave: 'resultado_pct', etiqueta: 'Resultado sobre ventas', valor: pctDe(t) == null ? '—' : `${un(pctDe(t))} %`,
       cambio: hayVentas && pctDe(t) != null && pctDe(a) != null ? cambioKpi(pctDe(t), pctDe(a), { tipo: 'pp' }) : null,
       serie: sc.map(pctDe), clase: 's3', pie: 'Resultado operativo ÷ ventas netas' },
@@ -219,7 +223,8 @@ export function tarjetasFinanzas(d) {
       nota: sinClasificar ? 'Hay que clasificarlos: nómina, reparto u otra cosa' : null },
     { ...comunes, clave: 'inversionistas', etiqueta: 'Pagos a inversionistas', valor: pesos(t.inversionistas),
       cambio: a ? cambioKpi(t.inversionistas, a.inversionistas, { bueno: 'neutro' }) : null,
-      serie: sc.map((c) => c.inversionistas), clase: 's1', pie: 'Reparto: no es gasto de operación' },
+      serie: sc.map((c) => c.inversionistas), clase: 's1',
+      ...(deTienda ? { valor: '—', cambio: null, serie: [], pie: 'Es del negocio completo: elige «Todas las tiendas»' } : { pie: 'Reparto: no es gasto de operación' }) },
   ];
 }
 
@@ -239,7 +244,9 @@ const pctTexto = (resultado, ventas) => (ventas > 0 ? `${un((resultado * 100) / 
 
 /** La nota al pie del estado: lo que el resultado NO incluye. */
 export function notaEstado(d) {
-  if (d.estado.total_gastos == null) return '';
+  if (d.estado.inversionistas === undefined) {
+    return 'El resultado de una tienda es antes de los gastos generales («Todo el negocio»), que no se reparten entre tiendas, del costo de la mercancía, que el sistema no registra, y de los retiros de caja sin clasificar. Los pagos a inversionistas son reparto y solo se ven con «Todas las tiendas».';
+  }
   const partes = ['El resultado es antes del costo de la mercancía, que el sistema no registra, y antes de los retiros de caja sin clasificar.'];
   if (d.retiros_sin_clasificar?.n > 0) partes.push('Los retiros sin clasificar no se restan porque no se sabe qué son (nómina, reparto u otra cosa): quien los hizo debe categorizarlos en Gastos.');
   partes.push('«Otros» y «Sin categoría» son gastos que aún no tienen una categoría precisa; se muestran tal cual para que se revisen. Los pagos a inversionistas son reparto, no gasto, y van aparte.');
@@ -253,10 +260,7 @@ export function estadoHtml(d, nombre = nombreGasto) {
   const fila = (clase, titulo, valores, total, fmt = pesos) => `<tr class="${clase}"><td>${titulo}</td>${valores.map((v) => `<td class="num${v < 0 ? ' neg' : ''}">${escapar(fmt(v))}</td>`).join('')}<td class="num acumulado${total < 0 ? ' neg' : ''}">${escapar(fmt(total))}</td></tr>`;
   const t = d.totales;
   const ventasFila = fila('total', 'Ventas netas', e.ventas, t.ventas);
-  if (e.total_gastos == null) {
-    return `<table class="tabla est-res"><thead>${cabecera}</thead><tbody>${ventasFila}
-      <tr class="aparte"><td colspan="${meses.length + 2}">Los gastos, la nómina, los retiros sin clasificar y los pagos a inversionistas son de todo el negocio y no se calculan por tienda.</td></tr></tbody></table>`;
-  }
+  const deTienda = e.inversionistas === undefined;   // una tienda elegida: sin pagos a inversionistas, y el resultado es antes de los gastos generales
   const resultado = e.ventas.map((v, i) => v - e.total_gastos[i]);
   const gastos = e.gastos.length === 0 ? `<tr class="sangria"><td colspan="${meses.length + 2}">Sin gastos en el periodo.</td></tr>`
     : e.gastos.map((g) => fila('sangria', escapar(nombre(g.categoria)), g.valores, g.total)).join('');
@@ -265,12 +269,30 @@ export function estadoHtml(d, nombre = nombreGasto) {
     <tr class="grupo"><td colspan="${meses.length + 2}">Gastos de operación</td></tr>
     ${gastos}
     ${fila('total', 'Total de gastos', e.total_gastos, t.gastos)}
-    ${fila('total', 'Resultado operativo', resultado, t.ventas - t.gastos)}
+    ${fila('total', deTienda ? 'Resultado operativo (antes de gastos generales)' : 'Resultado operativo', resultado, t.ventas - t.gastos)}
     <tr class="porcentaje"><td>Resultado sobre ventas</td>${resultado.map((r, i) => `<td class="num${r < 0 ? ' neg' : ''}">${escapar(pctTexto(r, e.ventas[i]))}</td>`).join('')}<td class="num acumulado${t.ventas - t.gastos < 0 ? ' neg' : ''}">${escapar(pctTexto(t.ventas - t.gastos, t.ventas))}</td></tr>
     <tr class="grupo aparte"><td colspan="${meses.length + 2}">Aparte: no se restan del resultado</td></tr>
     ${fila('aparte', `Retiros de caja sin clasificar <span class="sec">· ${escapar(cuenta(t.sin_clasificar_n, 'retiro', 'retiros'))}</span>`, e.sin_clasificar, t.sin_clasificar)}
-    ${fila('aparte', 'Pagos a inversionistas', e.inversionistas, t.inversionistas)}
+    ${deTienda ? '' : fila('aparte', 'Pagos a inversionistas', e.inversionistas, t.inversionistas)}
   </tbody></table>`;
+}
+
+/** «Resultado por tienda» (#1110): ventas, gastos, nomina y resultado de cada tienda; «Todo el negocio» y «Sin asignar» aparte. La suma es la del estado de resultados. */
+export function porTiendaHtml(d) {
+  if (!d.por_tienda) return '';
+  const t = d.totales;
+  const fila = (clase, nombre, x) => `<tr class="${clase}"><td>${escapar(nombre)}</td><td class="num">${escapar(pesos(x.ventas))}</td><td class="num">${escapar(pesos(x.gastos))}</td><td class="num">${escapar(pesos(x.nomina))}</td><td class="num${x.resultado < 0 ? ' neg' : ''}">${escapar(pesos(x.resultado))}</td></tr>`;
+  const nomina = suma(d.por_tienda.map((x) => x.nomina));
+  return `<table class="tabla est-res"><thead><tr><th>Tienda</th><th class="num">Ventas netas</th><th class="num">Gastos</th><th class="num">Nómina</th><th class="num">Resultado</th></tr></thead><tbody>
+    ${d.por_tienda.map((x) => fila(x.clave === '' || x.clave === 'negocio' ? 'aparte' : '', x.nombre, x)).join('')}
+    ${fila('total', 'Total', { ventas: t.ventas, gastos: t.gastos - nomina, nomina, resultado: t.ventas - t.gastos })}
+  </tbody></table>`;
+}
+
+/** El aviso de arriba de Finanzas con una tienda elegida: de que es cada cifra y cuanto falta por asignar. */
+export function avisoTienda(d) {
+  if (!d.tienda) return '';
+  return `Con una tienda elegida, las ventas, las diferencias de corte y lo cobrado por forma de pago son de esa tienda; los gastos y la nómina, los que tienen su tienda. Los gastos generales («Todo el negocio») y los pagos a inversionistas no se reparten entre tiendas: elige «Todas las tiendas» para verlos.${d.gastos_sin_asignar > 0 ? ` En el periodo hay ${pesos(d.gastos_sin_asignar)} de gastos y nómina sin tienda: asígnalos en Gastos para que cuenten aquí.` : ''}`;
 }
 
 /* ---------- gastos en el tiempo, formas de pago y cortes: ejes, tablas y graficas ---------- */
@@ -366,7 +388,7 @@ export function graficas(d, anchoDe, nombre = nombreGasto) {
     return `${leyendaSeries(series)}${columnas({ categorias: ejes, series, ancho: ancho(id), modo: 'apiladas', fmtEje: pesosEje, fmtValor: pesos })}`;
   };
   return {
-    gastos: d.totales.gastos == null ? vacio('Los gastos son del negocio completo: elige «Todas las tiendas».') : apilar('gastos', datosGastos(d, nombre), 'Sin gastos en este periodo.'),
+    gastos: apilar('gastos', datosGastos(d, nombre), 'Sin gastos en este periodo.'),
     pago: apilar('pago', datosPago(d).filter((p) => p.total !== 0), 'Sin cobros en este periodo.'),
     cortes: d.efectivo.cortes.length === 0 ? vacio('Sin cortes en este periodo.') : graficaCortes(d.efectivo, { ancho: ancho('cortes') }),
   };
@@ -375,7 +397,6 @@ export function graficas(d, anchoDe, nombre = nombreGasto) {
 /* ---------- textos ---------- */
 
 export function notaGastos(d) {
-  if (d.totales.gastos == null) return '';
   const otras = d.gastos_tiempo.find((c) => c.otras);
   return `Las ${MAX_CATEGORIAS} categorías con más gasto en el periodo${otras ? `; las otras ${num(otras.otras)} van juntas` : ''}. Sin pagos a inversionistas, que no son gasto de operación.`;
 }
