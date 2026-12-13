@@ -39,6 +39,22 @@ export function coincidenPalabras(campos: string[], q: string): { sql: string; a
   };
 }
 
+const SEPARADORES_SQL = [',', '.', ';', ':', '-', '/', '(', ')', '_', '!', '?', '&', '+', '"', '*', '#'];
+const SEPARADORES_JS = /[,.;:\-/()_!?&+"*#]/g;
+/**
+ * Cuántas palabras de `q` están completas (no como parte de otra) en alguno de los `campos`: SQL para ordenar de más a menos, con sus
+ * argumentos. «jean» no puntúa en «Jeans»; «levis» sí en «Levi's». Vacío si `q` no tiene palabras. Solo ordena: quién coincide lo decide `coincidenPalabras`.
+ */
+export function puntajePalabras(campos: string[], q: string): { sql: string; args: string[] } {
+  const lista = palabras(q).map((w) => w.replace(SEPARADORES_JS, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (!lista.length) return { sql: '', args: [] };
+  const enteros = campos.map((c) => `' ' || ${SEPARADORES_SQL.reduce((sql, s) => `replace(${sql}, '${s}', ' ')`, campoBusquedaSql(c))} || ' '`);
+  return {
+    sql: `(${lista.flatMap(() => enteros.map((c) => `(instr(${c}, ' ' || ? || ' ') > 0)`)).join(' + ')})`,
+    args: lista.flatMap((w) => enteros.map(() => w)),
+  };
+}
+
 /** Superficies que registran (lista cerrada). `sitio` y `portal` salen de /api/catalogo; las demás, de su ruta o de POST /api/busqueda. */
 export const SUPERFICIES = ['sitio', 'portal', 'vender', 'inventario', 'pieza', 'mercadolibre', 'asistente'] as const;
 export type Superficie = (typeof SUPERFICIES)[number];

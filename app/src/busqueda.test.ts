@@ -370,3 +370,27 @@ test('#1095 /api/vender y el asistente buscan también en la marca', async () =>
     assert.equal(await asistente('wrangler camisa'), 0);
   } finally { t.db.close(); }
 });
+
+test('#1095 asistente: primero donde más palabras coinciden enteras en nombre o marca; actualizado_en solo desempata; sin coincidencias, vacío', async () => {
+  const t = tienda();
+  try {
+    t.env.ASISTENTE_TOKEN = TOKEN_ASISTENTE;
+    const fecha = (p: { id: string }, dia: number) => t.db.prepare('update productos set actualizado_en = ? where id = ?').run(`2026-11-${String(dia).padStart(2, '0')}T10:00:00Z`, p.id);
+    const buscar = async (q: string) => (await t.pedir(`/api/asistente/productos?q=${encodeURIComponent(q)}`, undefined, 'GET', { 'x-asistente-token': TOKEN_ASISTENTE }))
+      .cuerpo.productos.map((p: { nombre: string }) => p.nombre);
+    fecha(pieza(t, { nombre: 'Jeans', marca: "Levi's" }), 1);
+    fecha(pieza(t, { nombre: 'Jeanshorts largos', marca: 'Levis' }), 20);   // «jeans» solo dentro de otra palabra
+    fecha(pieza(t, { nombre: 'Jeans slim', marca: 'Wrangler' }), 10);
+    fecha(pieza(t, { nombre: 'Chamarra de mezclilla', marca: 'Levis' }), 25);
+    // Dos palabras enteras (nombre y marca) antes que una sola, aunque la de una sola sea más nueva.
+    assert.deepEqual(await buscar('levis jeans'), ['Jeans', 'Jeanshorts largos']);
+    // Mismo puntaje: la fecha desempata, más nueva primero; la palabra solo dentro de otra va al final aunque sea más nueva.
+    assert.deepEqual(await buscar('jeans'), ['Jeans slim', 'Jeans', 'Jeanshorts largos']);
+    assert.deepEqual(await buscar('levis'), ['Chamarra de mezclilla', 'Jeanshorts largos', 'Jeans']);
+    // Sin coincidencias de todas las palabras, vacío; nunca parciales.
+    assert.deepEqual(await buscar('levis zapatos'), []);
+    assert.deepEqual(await buscar('chamarra jeans'), []);
+    // Sin q, el orden de siempre: lo más reciente primero.
+    assert.equal((await buscar(''))[0], 'Chamarra de mezclilla');
+  } finally { t.db.close(); }
+});
