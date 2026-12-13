@@ -1518,6 +1518,46 @@ async function cambiarEstado(env: Env, id: string, accion: 'pausar' | 'reactivar
 
 interface Filtro { productoIds?: string[]; itemIds?: string[] }
 
+interface ArticuloML { id: string; status: string; available_quantity?: number; sub_status?: unknown; tags?: unknown }
+const CAMPOS_ARTICULO = ['id', 'status', 'available_quantity', 'sub_status', 'tags'];
+
+/** El articulo solo si vino completo: sin `id` o `status` no se puede decidir nada con el (conciliar lo salta). */
+const articuloDe = (cuerpo: any): ArticuloML | null => cuerpo?.id && typeof cuerpo.status === 'string' ? cuerpo : null;
+
+/**
+ * Lee hasta 20 articulos de la cuenta (#1116). ML retiro `/items?ids=` (403 «Resource deprecated») y lo cambio por `/items/bulk?ids=`,
+ * con los campos pedidos como `body.<campo>`. Su respuesta se conoce por terceros: `[{ body }]` o `[{ id, status_code, body }]`, y `{}` o
+ * `{ id, status_code: 404, error }` si no lo halla. Lo que no venga completo se lee uno por uno con `/items/{id}`; un articulo
+ * que ML no deja leer se salta sin frenar a los demas. La falta de sesion, el limite de peticiones (429) y los 5xx si se lanzan.
+ */
+async function leerArticulos(env: Env, ids: string[]): Promise<Map<string, ArticuloML>> {
+  const leidos = new Map<string, ArticuloML>();
+  const seLanza = (error: unknown) => !(error instanceof ErrorML) || error.local || error.status === 401 || error.status === 429 || error.status >= 500;
+  try {
+    const respuesta = await mlFetch(env, `/items/bulk?ids=${ids.join(',')}&attributes=${CAMPOS_ARTICULO.map((c) => `body.${c}`).join(',')}`);
+    for (const r of Array.isArray(respuesta) ? respuesta : []) {
+      const articulo = (r?.status_code ?? 200) === 200 ? articuloDe(r?.body) : null;
+      if (articulo) leidos.set(String(articulo.id), articulo);
+    }
+  } catch (error) {
+    if (seLanza(error)) throw error;
+    console.error(JSON.stringify({ mensaje: 'lectura por lote de ML fallida; se lee uno por uno', error: String(error).slice(0, 200) }));
+  }
+  let ilegibles = 0;
+  for (const id of ids) {
+    if (leidos.has(id)) continue;
+    try {
+      const articulo = articuloDe(await mlFetch(env, `/items/${id}?attributes=${CAMPOS_ARTICULO.join(',')}`));
+      if (articulo) leidos.set(id, articulo); else ilegibles++;
+    } catch (error) {
+      if (seLanza(error)) throw error;
+      ilegibles++;
+    }
+  }
+  if (ilegibles) console.warn(JSON.stringify({ mensaje: 'articulos de ML que no se pudieron leer', cuantos: ilegibles }));
+  return leidos;
+}
+
 /**
  * Deja cada articulo de ML como D1 dice (D1 es el maestro): sin existencias se
  * pausa, con existencias se reactiva, y la cantidad se iguala. Tambien copia
@@ -1543,12 +1583,7 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
 
   for (let desde = 0; desde < filas.length; desde += 20) {
     const lote = filas.slice(desde, desde + 20);
-    const respuesta = await mlFetch(env, `/items?ids=${lote.map((f) => f.ml_item_id).join(',')}&attributes=id,status,available_quantity,sub_status,tags`);
-    const enML = new Map<string, { status: string; available_quantity: number; sub_status?: unknown; tags?: unknown }>();
-    for (const r of Array.isArray(respuesta) ? respuesta : []) {
-      const cuerpo = r?.body ?? r;
-      if ((r?.code ?? 200) === 200 && cuerpo?.id) enML.set(String(cuerpo.id), cuerpo);
-    }
+    const enML = await leerArticulos(env, lote.map((f) => f.ml_item_id));
     for (const f of lote) {
       const ml = enML.get(f.ml_item_id);
       if (!ml) continue;
@@ -1584,7 +1619,7 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
           if (ml.status === 'paused') await poner(f.producto_id, 'pausada');   // la pauso gerencia en ML
           // Solo baja: ML descuenta al crear la orden y D1 hasta que se paga, subirla ofreceria otra vez la pieza vendida.
           // Subir la cantidad tras un resurtido de varias piezas se hace a mano en ML.
-          else if (ml.available_quantity > f.stock) await poner_ml({ available_quantity: f.stock });
+          else if ((ml.available_quantity ?? 0) > f.stock) await poner_ml({ available_quantity: f.stock });
         } else if ((f.estado === 'pausada' || f.estado === 'error') && ml.status === 'active') {
           await poner(f.producto_id, 'activa');                                // la reactivo gerencia en ML
         }
