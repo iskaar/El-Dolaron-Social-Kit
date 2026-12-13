@@ -365,6 +365,7 @@ async function sembrarParaPartes(t: ReturnType<typeof tienda>) {
   const { db, pedir } = t;
   db.prepare('update productos set stock = 100 where id = ?').run(PRODUCTO);
   pieza(db, 'P1', { dias: 30, precio: 12000, stock: 3 });
+  db.prepare("insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) select id, 'salk', 2, '' from productos where codigo = 'P1'").run();   // #1109: con tienda=salk el inventario tambien trae datos
   pieza(db, 'P2', { dias: 3, estado_fisico: 'caducado', stock: 1 });
   await vender(pedir, 'Caja 1');
   await vender(pedir, 'Caja 1', { forma_pago: 'tarjeta', efectivo: 0 });
