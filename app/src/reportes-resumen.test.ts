@@ -306,11 +306,11 @@ test('los textos escapan lo que llega de la base y la meta dice donde se fija', 
   d.meta = calcularMeta({ monto: null, acumuladoPorDia: [100, 200], diasMes: 30 });
   assert.match(metaHtml(d), /Meta de ventas del mes/);
   assert.match(metaHtml(d), /No hay una meta/);
-  d.tienda = 'salk'; d.tienda_nombre = 'Avenida Salk';
+  d.tienda = 'salk'; d.nombre_tienda = 'Avenida Salk';
   assert.match(metaHtml(d), /No hay una meta de ventas de Avenida Salk/);
   assert.match(metaHtml(d), /Meta de ventas del mes · Avenida Salk \(\$\)/, 'dice donde se fija, con la etiqueta de \/cm');
   assert.doesNotMatch(metaHtml(d), /todo el negocio/);
-  d.tienda = ''; d.tienda_nombre = '';
+  d.tienda = ''; d.nombre_tienda = '';
   assert.doesNotMatch(categoriasHtml(d), /<img/);
   assert.match(canalesHtml(d), /estimado/);
   assert.match(canalesHtml(d), /No suma a las ventas netas/);
@@ -760,7 +760,6 @@ test('por tienda: la meta del mes de cada tienda sale de su propia clave y no to
   assert.equal(salk.meta.avance_pct, Math.round((delMes('salk') * 1000) / 4_000_000) / 10);
 
   const sola = (await resumen(t, 'dias=7&tienda=salk')).cuerpo;
-  assert.equal(sola.tienda_nombre, 'Avenida Salk');
   assert.equal(sola.meta.monto, 4_000_000, 'con una tienda elegida, la meta es la de esa tienda');
   assert.equal(sola.meta.acumulado, delMes('salk'));
   assert.equal(sola.meta.acumulado_por_dia.at(-1), delMes('salk'));

@@ -196,7 +196,7 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
   });
 
   return json({
-    periodo, comparar, comparacion: ventana, grano, tienda: tienda ?? '', tienda_nombre: tienda ? TIENDAS[tienda].nombre : '',
+    periodo, comparar, comparacion: ventana, grano, tienda: tienda ?? '',
     totales, anterior,
     cubetas,
     canales: { tienda: canal('tienda'), whatsapp: canal('whatsapp'), revendedoras: canal('revendedoras'), mercado_libre: mercadoLibre },

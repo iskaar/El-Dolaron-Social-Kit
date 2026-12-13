@@ -1355,7 +1355,7 @@ function pintarResumenEjecutivo() {
   pintarTendencia();
 
   const mes = new Date(`${d.meta_mes}-15T12:00:00`).toLocaleDateString('es-MX', { month: 'long' });
-  $('meta-titulo').textContent = `Meta de ${mes}${d.tienda ? ` · ${d.tienda_nombre}` : ''}`;
+  $('meta-titulo').textContent = `Meta de ${mes}${d.tienda ? ` · ${d.nombre_tienda}` : ''}`;
   $('r-meta').innerHTML = metaHtml(d);
   $('tabla-meta').innerHTML = tablaMeta(d);
   $('meta-alterna').hidden = !d.meta.monto;

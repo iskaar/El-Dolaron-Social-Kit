@@ -443,10 +443,10 @@ export function metaHtml(d) {
   const m = d.meta, mes = nombreMes(d.meta_mes);
   if (!m.monto) {
     const dondeSeFija = d.tienda
-      ? `<a href="/cm">Centro de Mando</a> → Precios, Dólar y Meta → «${escapar(textoMetaTienda(d.tienda_nombre))}»`
+      ? `<a href="/cm">Centro de Mando</a> → Precios, Dólar y Meta → «${escapar(textoMetaTienda(d.nombre_tienda))}»`
       : '<a href="/admin">Cola de revisión</a> → Configuración → «Meta de ventas del mes $ (tablero)»';
     return `<div class="meta-num">${escapar(pesos(m.acumulado))} <small>vendido en ${escapar(mes.toLowerCase())} al día ${m.transcurridos}</small></div>
-      <p class="vacio">No hay una meta de ventas${d.tienda ? ` de ${escapar(d.tienda_nombre)}` : ''} para ${escapar(mes.toLowerCase())}. Se fija en ${dondeSeFija}; con 0 se apaga.</p>`;
+      <p class="vacio">No hay una meta de ventas${d.tienda ? ` de ${escapar(d.nombre_tienda)}` : ''} para ${escapar(mes.toLowerCase())}. Se fija en ${dondeSeFija}; con 0 se apaga.</p>`;
   }
   const brecha = cambioKpi(m.proyeccion, m.monto);
   const final = m.cerrado;
