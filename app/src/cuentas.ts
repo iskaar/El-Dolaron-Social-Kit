@@ -243,6 +243,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   // Dar por buena a mano una transferencia que Banxico no confirmo (#603): solo el dueño, aunque el resto de avisos sea de caja.
   if (/^\/api\/avisos\/transferencias\/\d+\/validar$/.test(ruta)) return DUENO;
   if (ruta === '/api/avisos' || ruta.startsWith('/api/avisos/')) return CAJA;   // centro de avisos (Issue #429)
+  // #1114: chat de la caja (sucursales y WhatsApp de clientes de la tienda). Con PIN: el autor es el cajero en turno.
+  if (ruta === '/api/chat' || ruta.startsWith('/api/chat/')) return CAJA;
   if (ruta === '/api/plano') return metodo === 'GET' ? RETOS : DUENO;   // Issue #756
   if (ruta === '/api/retos/mios') return RETOS;   // solo lo propio de quien pregunta (Issue #752)
   if (ruta === '/api/caja/meta' && metodo === 'GET') return META_CAJA;   // #935: porcentajes de la tienda de la cuenta, sin pesos
