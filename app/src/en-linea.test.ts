@@ -832,7 +832,8 @@ async function pagado(cuerpo: Record<string, unknown> = ANA, antes = () => {}) {
   assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
   enMP('1001', { external_reference: cuerpo.id, transaction_amount: pagoDe(String(cuerpo.id)).esperado / 100 });
   assert.equal(await procesar(t, '1001'), 'por_confirmar');
-  pushes = []; correos = []; errores = [];
+  assert.deepEqual(errores, [], errores.join('\n'));   // sin esto un push fallido aquí pasaría inadvertido
+  pushes = []; correos = [];
   const folio = r.cuerpo.folio as number;
   const separar = async (producto = PRODUCTO) => { const s = await t.pedir(`/api/avisos/pedidos/${folio}/${producto}/separar`, {}); await t.esperar(); return s; };
   return { ...t, folio, separar };
@@ -867,6 +868,8 @@ test('separar la última pieza aplica el pago: saldo = total, abono tarjeta en c
   const portal = await apartarPortal(new Request('https://dolarones.prueba/api/portal/apartar', { method: 'POST',
     body: JSON.stringify({ id: crypto.randomUUID(), codigo: 'ED-000001', entrega: 'tienda' }) }) as never, t.env, t.ctx as never, SOCIA);
   const folioPortal = ((await portal.json()) as { pedido: { folio: number } }).pedido.folio;
+  await t.esperar();   // el aviso del apartado va en waitUntil: si queda suelto, llega al dispositivo de la prueba siguiente y no lo descifra
+  pushes = [];   // el del control es legítimo; lo que se afirma abajo es que aplicar el pago no avisa
   const abono = await t.pedir(`/api/pedidos/${folioPortal}/abonos`, { id: crypto.randomUUID(), importe: 1000, forma_pago: 'tarjeta', caja: 'Caja 1' });
   assert.equal(abono.status, 200, JSON.stringify(abono.cuerpo));
   const caja = movimientos()[1];
@@ -964,6 +967,7 @@ test('recoger: el precio de catálogo sube después del pago y la caja cobra lo 
   const portal = await apartarPortal(new Request('https://dolarones.prueba/api/portal/apartar', { method: 'POST',
     body: JSON.stringify({ id: crypto.randomUUID(), codigo: 'ED-000001', entrega: 'tienda' }) }) as never, t.env, t.ctx as never, SOCIA);
   const folioPortal = ((await portal.json()) as { pedido: { folio: number } }).pedido.folio;
+  await t.esperar();   // el aviso del apartado va en waitUntil: si queda suelto, llega al dispositivo de la prueba siguiente y no lo descifra
   db.prepare('update productos set precio = 32000 where id = ?').run(PRODUCTO);
   assert.equal((await t.pedir(`/api/pedidos/${folioPortal}`, undefined, 'GET')).cuerpo.pedido.lineas[0].precio, 32000);
 });
