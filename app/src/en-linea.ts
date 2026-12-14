@@ -6,12 +6,13 @@
  */
 import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida } from './mercadopago.ts';
 import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
-import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, VENDEDORA_EN_LINEA } from './pedidos.ts';
+import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, pedidoPor, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
 import { pushADuenos } from './push.ts';
 import { iguales, conciliarSeguro } from './mercadolibre.ts';
 import { TIENDA_CENTRAL } from './cuentas.ts';
 import { pesosExactos, viernesDeEnvio } from '../public/venta.js';
+import { fechaCorta } from '../public/catalogo-ficha.js';
 
 /**
  * La caja virtual del dinero de Mercado Pago (R6): sus abonos van a `pedido_movimientos` como los de cualquier caja, pero no es de
@@ -44,7 +45,92 @@ export async function rutaEnLinea(request: Request, env: Env, url: URL, ctx: Exe
   if (!mpActivo(env)) return json({ error: 'Ruta no encontrada.' }, 404);
   if (url.pathname === '/api/en-linea/comprar')
     return request.method === 'POST' ? comprar(request, env, url, ctx) : json({ error: 'Método no permitido.' }, 405);
+  const ticket = /^\/api\/en-linea\/ticket\/(.*)$/.exec(url.pathname);   // todo lo que cuelgue de aquí es un ticket: una clave mal formada da el mismo 404
+  if (ticket) return request.method === 'GET' ? verTicket(env, ctx, ticket[1], url.searchParams.get('pago')) : json({ error: 'Método no permitido.' }, 405);
   return json({ error: 'Ruta no encontrada.' }, 404);
+}
+
+/* ---------- el ticket del cliente (R16) ---------- */
+
+type EstadoTicket = 'por_pagar' | 'confirmando' | 'confirmado' | 'listo' | 'enviado' | 'entregado' | 'cancelado';
+/** La clave del ticket: 43 caracteres base64url. Lo que no la parece ni llega a la base. */
+const CLAVE_TICKET = /^[A-Za-z0-9_-]{43}$/;
+
+interface FilaTicket { pedido_id: string; clave: string; clave_corta: string; correo: string; url_pago: string; pago: string; pagado: number; reembolsado: number }
+const leerFilaTicket = (env: Env, columna: 'g.clave' | 'g.pedido_id', valor: string) => env.DB.prepare(
+  `select g.pedido_id, g.clave, g.clave_corta, g.correo, g.url_pago, g.estado as pago, g.pagado, g.reembolsado
+   from pagos_en_linea g join pedidos p on p.id = g.pedido_id where p.vendedora = ? and ${columna} = ?`).bind(VENDEDORA_EN_LINEA, valor).first<FilaTicket>();
+
+/**
+ * Lo que ve el cliente de su pedido: sin su teléfono, correo ni dirección y sin la clave del ticket. `clave_corta` y `qr` (`EDL-<folio>-<clave
+ * corta>`, lo que lee el lector en caja) solo en `'listo'`; `url_pago` solo en `'por_pagar'`. Estados: sin pagar y vigente → `por_pagar`; sin
+ * pagar y vencido, o pago reembolsado → `cancelado`; pago por confirmar → `confirmando`; aplicado: recoger → `confirmado` (alguna pieza aún
+ * viaja a la tienda), `listo` (todas ya están donde se recoge) o `entregado`; envío → `confirmado` (sin guía) o `enviado`.
+ */
+async function armarTicket(env: Env, g: FilaTicket) {
+  const p = await pedidoPor(env, 'id = ?', g.pedido_id);
+  if (!p) return null;
+  const { results: faltantes } = await env.DB.prepare(`select nombre, importe from reembolsos_en_linea where pedido_id = ? and motivo = 'faltante' order by creado_en, id`)
+    .bind(g.pedido_id).all<{ nombre: string; importe: number }>();
+  const muerto = p.estado === 'cancelado' || p.estado === 'vencido';
+  const estado: EstadoTicket = g.pago === 'reembolsado' ? 'cancelado'
+    : g.pago === 'creado' ? (p.estado === 'apartado' && p.vence_en > new Date().toISOString() ? 'por_pagar' : 'cancelado')
+    : muerto ? 'cancelado'
+    : g.pago === 'por_confirmar' ? 'confirmando'
+    : p.entrega === 'envio' ? (p.guia ? 'enviado' : 'confirmado')
+    : p.estado === 'vendido' ? 'entregado'
+    : p.lista_para_entregar ? 'listo' : 'confirmado';
+  return {
+    folio: p.folio, estado,
+    lineas: p.lineas.map((l) => ({ nombre: l.nombre, precio: l.precio * l.cantidad })),
+    faltantes, total: p.lineas.length ? p.subtotal + p.envio : 0, reembolsado: g.reembolsado,
+    // `cobrado`: Mercado Pago llegó a cobrar (el pago pasó de `creado`); `sin_reembolsar`: lo cobrado que aún no se devuelve (un pedido cancelado por la tienda
+    // con el pago aplicado lo conserva). Con esto el ticket cancelado no afirma ni «no te cobramos» ni «te devolvimos» sin saberlo.
+    cobrado: g.pago !== 'creado', sin_reembolsar: g.pagado - g.reembolsado,
+    entrega: p.entrega, recoge_en_nombre: p.recoge_en_nombre, viernes_envio: p.entrega === 'envio' ? p.viernes_envio : null, guia: p.guia,
+    ...(estado === 'por_pagar' ? { url_pago: g.url_pago } : {}),
+    ...(estado === 'listo' ? { clave_corta: g.clave_corta, qr: `EDL-${p.folio}-${g.clave_corta}` } : {}),
+  };
+}
+
+/**
+ * `GET /api/en-linea/ticket/<clave>[?pago=<id>]`: la clave es la única credencial (búsqueda exacta; clave equivocada o mal formada, el mismo 404).
+ * Con `?pago=` y el pago aún `creado` (el cliente regresó antes que la notificación) se procesa ese pago primero; solo dígitos, hasta 20, y se
+ * responde siempre el ticket de la clave, sea de quien sea ese pago. `json` ya manda `no-store`.
+ */
+async function verTicket(env: Env, ctx: ExecutionContext, clave: string, pago: string | null): Promise<Response> {
+  const noExiste = () => json({ error: 'Ticket no encontrado.' }, 404);
+  if (!CLAVE_TICKET.test(clave)) return noExiste();
+  let g = await leerFilaTicket(env, 'g.clave', clave);
+  if (!g) return noExiste();
+  if (g.pago === 'creado' && pago && /^\d{1,20}$/.test(pago)) {
+    await procesarPago(env, ctx, pago);   // nunca lanza; 'reintentar' = nada cambió todavía
+    g = (await leerFilaTicket(env, 'g.clave', clave)) ?? g;
+  }
+  const ticket = await armarTicket(env, g);
+  return ticket ? json(ticket) : noExiste();
+}
+
+/**
+ * El correo de «listo» (#1118): un pedido para recoger que ya está en su tienda, o un envío ya confirmado, avisa una sola vez; la guarda es el
+ * update de `listo_avisado_en` (cuenta quien lo cambió). Lo llaman `aplicarSiCompleto` (que también cubre el cron) y la ruta `llego`. Nunca lanza.
+ * ponytail: la marca va antes del envío; si el correo falla no se reintenta (el ticket muestra el mismo estado). Mejora: borrar la marca al fallar.
+ */
+export async function avisarListo(env: Env, ctx: ExecutionContext, pedidoId: string): Promise<void> {
+  try {
+    const g = await leerFilaTicket(env, 'g.pedido_id', pedidoId);
+    const t = g && await armarTicket(env, g);
+    if (!g || !t || !(t.estado === 'listo' || (t.entrega === 'envio' && t.estado === 'confirmado'))) return;
+    const marca = await env.DB.prepare('update pagos_en_linea set listo_avisado_en = ? where pedido_id = ? and listo_avisado_en is null')
+      .bind(new Date().toISOString(), pedidoId).run();
+    if (!marca.meta.changes) return;
+    const d = { folio: t.folio, total: t.total, enlace: `https://${env.HOST_PORTAL}/pedido/${g.clave}` };
+    const correo = t.estado === 'listo' ? textoCorreo('listo', { ...d, recoge: t.recoge_en_nombre })
+      : textoCorreo('confirmado', { ...d, viernes: t.viernes_envio ? `viernes ${fechaCorta(t.viernes_envio)}` : undefined });
+    ctx.waitUntil(correoACliente(env, g.correo, correo.asunto, correo.texto));
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'aviso de pedido listo fallido', tipo: (error as Error)?.name ?? '' }));
+  }
 }
 
 interface Pago { clave: string; url_pago: string; correo: string; esperado: number; estado: string; folio: number; pedido_estado: string }
@@ -147,8 +233,8 @@ export async function recibirAvisoMP(ruta: string, request: Request, env: Env, c
 
 interface FilaPago { pedido_id: string; clave: string; correo: string; esperado: number; pago_id: string | null; estado: string; folio: number; telefono: string; recoge_en: string }
 
-/** Aviso a gerencia: push a los dueños. Nunca lanza; el log no lleva datos del cliente. */
-const aGerencia = (env: Env, titulo: string, cuerpo: string) => pushADuenos(env, titulo, cuerpo)
+/** Aviso a gerencia: push a los dueños (al tocarlo abren `ruta`, si hay). Nunca lanza; el log no lleva datos del cliente. */
+const aGerencia = (env: Env, titulo: string, cuerpo: string, ruta?: string) => pushADuenos(env, titulo, cuerpo, ruta)
   .catch(() => { console.error(JSON.stringify({ mensaje: 'aviso a gerencia fallido', titulo })); return 0; });
 
 /**
@@ -347,6 +433,7 @@ export async function aplicarSiCompleto(env: Env, ctx: ExecutionContext, pedidoI
       env.DB.prepare(`update pagos_en_linea set estado = 'aplicado', aplicado_en = ?1, actualizado_en = ?1 where pedido_id = ?2`).bind(ahora, pedidoId),
       ...(envio ? await ventaDePaquete(env, pedidoId, id, total, ahora, CAJA_EN_LINEA, CAJA_EN_LINEA, 'tarjeta') : []),
     ]);
+    ctx.waitUntil(avisarListo(env, ctx, pedidoId));   // un envío ya confirmado, o un pedido con sus piezas ya donde se recoge; nunca lanza
     return true;
   } catch (error) {
     // La guarda: otro llamado ganó o el pedido cambió. (El mismo texto cubre el aborto propio de ventaDePaquete, saldo < total.)
@@ -463,6 +550,40 @@ export async function aplicarPendientes(env: Env, ctx: ExecutionContext): Promis
   return aplicados;
 }
 
+const DIAS_SIN_RECOGER = 7;
+const AVISAR_POR_CORRIDA = 50;
+
+/**
+ * El cron (R12): un pedido pagado en línea y confirmado, para recoger, que a los 7 días sigue sin recogerse avisa a gerencia una sola vez; no se
+ * libera ni se toca: sus piezas siguen apartadas y la existencia, descontada. La guarda es un update por pedido (`aviso_7d_en is null`): cuenta
+ * y avisa solo quien lo cambió, así que dos corridas a la vez mandan un solo push. Nunca lanza; devuelve a cuántos avisó.
+ * ponytail: la marca va antes del push; si el push falla no se reintenta (gerencia ve el pedido en Pedidos). Mejora: borrar la marca al fallar.
+ */
+export async function avisarNoRecogidos(env: Env): Promise<number> {
+  let avisados = 0;
+  try {
+    const limite = new Date(Date.now() - DIAS_SIN_RECOGER * 86_400_000).toISOString();
+    const { results } = await env.DB.prepare(`select p.id, p.folio, p.recoge_en from pedidos p join pagos_en_linea g on g.pedido_id = p.id
+      where p.vendedora = ? and p.entrega = 'tienda' and p.estado = 'apartado' and g.estado = 'aplicado' and g.aplicado_en <= ? and g.aviso_7d_en is null
+      order by g.aplicado_en, p.id limit ?`).bind(VENDEDORA_EN_LINEA, limite, AVISAR_POR_CORRIDA).all<{ id: string; folio: number; recoge_en: string }>();
+    for (const p of results) {
+      try {
+        const marca = await env.DB.prepare(`update pagos_en_linea set aviso_7d_en = ?1 where pedido_id = ?2 and aviso_7d_en is null and estado = 'aplicado'
+          and exists (select 1 from pedidos where id = ?2 and estado = 'apartado')`).bind(new Date().toISOString(), p.id).run();
+        if (!marca.meta.changes) continue;
+        avisados++;
+        await aGerencia(env, 'Pedido pagado sin recoger', `El pedido P-${p.folio} se pagó en línea hace ${DIAS_SIN_RECOGER} días o más y sigue sin recogerse en ${nombreTienda(p.recoge_en)}. `
+          + 'Sus piezas siguen apartadas: no se liberan solas. Decide con el cliente.', '/pedidos');
+      } catch (error) {
+        console.error(JSON.stringify({ mensaje: 'aviso de pedido sin recoger fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
+      }
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'leer pedidos sin recoger fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
+  }
+  return avisados;
+}
+
 /**
  * Los correos al cliente (#1118), en texto plano y con la voz de docs/marca/VOZ.md (tuteo, directo, sin adornos). Importes en centavos;
  * `total` es lo que pagó (o el nuevo total, si faltó una pieza), `importe` lo que se le reembolsa, `viernes` el día del envío en texto
@@ -476,11 +597,15 @@ export function textoCorreo(tipo: 'pago' | 'confirmado' | 'listo' | 'faltante' |
     pago: [`Recibimos tu pago · Pedido ${pedido}`, `Recibimos tu pago de ${total} por el pedido ${pedido}.`,
       'Estamos confirmando tus piezas en la tienda. Te avisamos por correo.'],
     confirmado: [`Pedido confirmado · ${pedido}`, `Confirmamos todas las piezas de tu pedido ${pedido}. Total pagado: ${total}.`,
-      `Te avisamos cuando esté listo${d.recoge ? ` para recoger en ${d.recoge}` : ''}.`],
+      d.viernes ? `Sale en el envío del ${d.viernes}.` : `Te avisamos cuando esté listo${d.recoge ? ` para recoger en ${d.recoge}` : ''}.`],
     listo: [`Tu pedido está listo · ${pedido}`, `Tu pedido ${pedido} está listo. Total pagado: ${total}.`,
       d.viernes ? `Sale en el envío del ${d.viernes}.` : `${d.recoge ? `Recógelo en ${d.recoge}. ` : ''}Enseña el QR de tu ticket en caja.`],
-    faltante: [`Una pieza de tu pedido ${pedido} no está`, `No encontramos ${d.pieza ?? 'una pieza'} de tu pedido ${pedido}. Lo sentimos.`,
-      `Te reembolsamos ${importe} a tu tarjeta. ${banco}`, `Tu pedido queda en ${total}.`],
+    // Sin nada que quede (la última pieza faltó): el pedido se canceló, no «queda en $0.00».
+    faltante: d.total > 0
+      ? [`Una pieza de tu pedido ${pedido} no está`, `No encontramos ${d.pieza ?? 'una pieza'} de tu pedido ${pedido}. Lo sentimos.`,
+        `Te reembolsamos ${importe} a tu tarjeta. ${banco}`, `Tu pedido queda en ${total}.`]
+      : [`Cancelamos tu pedido ${pedido}`, `No encontramos ${d.pieza ?? 'una pieza'} de tu pedido ${pedido}. Lo sentimos.`,
+        `Ya no queda ninguna pieza, así que cancelamos tu pedido y te devolvemos todo lo que pagaste. Este último reembolso es de ${importe} a tu tarjeta. ${banco}`],
     tardio: [`Te reembolsamos tu pago · Pedido ${pedido}`,
       `Tu pago de ${total} por el pedido ${pedido} llegó cuando el pedido ya no estaba vigente, y sus piezas ya no estaban apartadas.`,
       `Te reembolsamos ${importe} a tu tarjeta. ${banco}`],
