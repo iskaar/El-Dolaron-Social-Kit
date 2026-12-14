@@ -41,7 +41,10 @@ export const APARTADOS_PORTAL = 3;
 // ponytail: el tope se lee justo antes del batch; dos apartados a la vez pueden pasarse por una pieza.
 // Mejora: contar dentro del insert del pedido si algun dia importa.
 const PIEZAS_REVENDEDORA = 10;
-type Modo = 'caja' | 'revendedora' | 'portal';
+// Pago con tarjeta en línea (#1118): el invitado paga en Mercado Pago; sin pago en 30 minutos las piezas vuelven (las libera el cron).
+export const VENDEDORA_EN_LINEA = 'en-linea';
+export const MINUTOS_EN_LINEA = 30;
+type Modo = 'caja' | 'revendedora' | 'portal' | 'en-linea';
 const LIMITE_LISTA = 200;
 const ENVIO_ID = '00000000-0000-4000-8000-000000000099';
 /** La tienda que despacha los envíos (R7 de #793). Hoy solo Soledad envía; una constante para abrirlo después por tienda. */
@@ -318,7 +321,7 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
   const previo = await pedidoPor(env, 'id = ?', id);
   if (previo) {
     const ajeno = modo === 'revendedora' ? previo.vendedora !== correo
-      : modo === 'portal' && (previo.vendedora !== correo || previo.telefono !== telefonoDe(cuerpo.telefono));
+      : (modo === 'portal' || modo === 'en-linea') && (previo.vendedora !== correo || previo.telefono !== telefonoDe(cuerpo.telefono));
     return ajeno
       ? json({ error: 'El identificador ya corresponde a otro pedido.' }, 409)
       : json({ pedido: previo, excedente_transferencia: await excedenteDe(env, 'anticipo', id) });
@@ -404,8 +407,9 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
 
   const momento = new Date();
   const ahora = momento.toISOString();
-  const base = new Date(momento.getTime() + (modo === 'portal' ? HORAS_PORTAL * 3_600_000 : modo === 'revendedora' ? HORAS_REVENDEDORA * 3_600_000 : DIAS_APARTADO * 86_400_000));
-  const vence = modo === 'portal' || modo === 'revendedora' ? base : finDelDia(momento, DIAS_APARTADO);   // saldo_vence_en sigue contando desde `base`
+  const base = new Date(momento.getTime() + (modo === 'portal' ? HORAS_PORTAL * 3_600_000 : modo === 'revendedora' ? HORAS_REVENDEDORA * 3_600_000
+    : modo === 'en-linea' ? MINUTOS_EN_LINEA * 60_000 : DIAS_APARTADO * 86_400_000));
+  const vence = modo === 'caja' ? finDelDia(momento, DIAS_APARTADO) : base;   // saldo_vence_en sigue contando desde `base`
   try {
     await env.DB.batch([
       env.DB.prepare(
@@ -437,7 +441,8 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
   ctx.waitUntil(conciliarSeguro(env, { productoIds: ids }));
   const creado = await pedidoPor(env, 'id = ?', id);
   // R7 de #793: la tienda donde está la pieza recibe el aviso cuando la aparta alguien que no es su propio mostrador.
-  ctx.waitUntil(avisarTiendas(env, [...origenes.entries()].filter(([, origen]) => origen !== terminal).map(([productoId, origen]) => ({
+  // En línea (#1118) no: sin pago puede desaparecer en 30 minutos; avisa el pago aprobado.
+  if (modo !== 'en-linea') ctx.waitUntil(avisarTiendas(env, [...origenes.entries()].filter(([, origen]) => origen !== terminal).map(([productoId, origen]) => ({
     tienda: origen, titulo: 'Pieza por separar',
     cuerpo: `Separa ${cantidades.get(productoId)! > 1 ? `${cantidades.get(productoId)} piezas` : 'una pieza'} del pedido P-${creado!.folio}. Se recoge en ${nombreTienda(recogeEn)}.`,
   }))));
@@ -504,30 +509,9 @@ export async function apartarPortal(request: Request, env: Env, ctx: ExecutionCo
   const telefono = telefonoDe(socio.telefono);
   if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
   if (!telefono) return json({ error: 'Tu teléfono necesita revisión en la tienda antes de apartar.' }, 409);
-  // El reintento de un apartado que ya bajo la existencia no vuelve a buscar las piezas (ya no son VENDIBLE): lo responde crearPedidoDe.
-  let lineas: { producto_id: string; cantidad: number }[] = [];
-  let codigos: string[] = [];
-  if (!await pedidoPor(env, 'id = ?', id)) {
-    const pedidos = Array.isArray(cuerpo.codigos) ? cuerpo.codigos : [cuerpo.codigo];
-    codigos = [...new Set(pedidos.map((c) => String(c ?? '').trim().toUpperCase()))];   // son piezas unicas: una unidad por codigo
-    if (pedidos.length > PIEZAS_PORTAL || codigos.length > PIEZAS_PORTAL) return json({ error: `Un pedido lleva hasta ${PIEZAS_PORTAL} piezas.` }, 400);
-    if (!codigos.length || codigos.some((c) => !CODIGO_PIEZA.test(c))) return json({ error: 'Código de pieza inválido.' }, 400);
-    const { results } = await env.DB.prepare(`select p.id, p.codigo, (${VENDIBLE}) as vendible from productos p where p.codigo in (${codigos.map(() => '?').join(',')})`)
-      .bind(...codigos).all<{ id: string; codigo: string; vendible: number }>();
-    const faltan = codigos.filter((c) => !results.some((f) => f.codigo === c));
-    if (faltan.length) return json({ error: codigos.length === 1 ? 'La pieza no existe.' : `${faltan.length === 1 ? 'Una pieza no existe' : `${faltan.length} piezas no existen`}.`, no_disponibles: faltan }, 404);
-    const fuera = results.filter((f) => !f.vendible).map((f) => f.codigo);
-    if (fuera.length) return json({ error: textoNoDisponibles(fuera.length, codigos.length), no_disponibles: fuera }, 409);
-    lineas = results.map((f) => ({ producto_id: f.id, cantidad: 1 }));
-  }
-  const r = await crearPedidoDe({ id, lineas, cliente: socio.nombre.slice(0, 80), telefono, entrega: cuerpo.entrega, recoge_en: cuerpo.recoge_en }, env, ctx, VENDEDORA_PORTAL, 'portal', null);
-  if (r.status !== 200 && r.status !== 201) {
-    // Ganada por otro entre la lectura y el batch: el batch se deshizo completo; se dice cuales ya no estan.
-    const falla = await r.json() as Record<string, unknown>;
-    const fuera = r.status === 409 && codigos.length && /ya no está disponible/.test(String(falla.error)) ? await noDisponibles(env, codigos) : [];
-    return new Response(JSON.stringify(fuera.length ? { ...falla, error: textoNoDisponibles(fuera.length, codigos.length), no_disponibles: fuera } : falla),
-      { status: r.status, headers: sinCache });
-  }
+  const r = await apartarCodigos(env, ctx, { id, codigos: Array.isArray(cuerpo.codigos) ? cuerpo.codigos : [cuerpo.codigo], cliente: socio.nombre.slice(0, 80),
+    telefono, entrega: cuerpo.entrega, recoge_en: cuerpo.recoge_en }, VENDEDORA_PORTAL, 'portal');
+  if (r.status !== 200 && r.status !== 201) return r;
   const { pedido } = await r.json() as { pedido: NonNullable<Awaited<ReturnType<typeof pedidoPor>>> };
   return new Response(JSON.stringify({
     pedido: { folio: pedido.folio, vence_en: pedido.vence_en, entrega: pedido.entrega, envio: pedido.envio, subtotal: pedido.subtotal,
@@ -541,6 +525,70 @@ export async function apartarPortal(request: Request, env: Env, ctx: ExecutionCo
 }
 
 /**
+ * Compra con tarjeta en línea (#1118): el pedido del invitado, con dueño `'en-linea'` y 30 minutos para pagar. Mismas piezas, mismos
+ * 404/409 con `no_disponibles` y mismo reintento por `id` que `apartarPortal`; sin aviso a la tienda (avisa el pago aprobado). Nombre y
+ * teléfono los valida quien llama (en-linea.ts). La respuesta es la de crearPedidoDe: `{ pedido }` con 201 (nuevo) o 200 (reintento).
+ */
+export const crearPedidoEnLinea = (env: Env, ctx: ExecutionContext,
+  p: { id: string; codigos: unknown; cliente: string; telefono: string; entrega: unknown; recoge_en: unknown }): Promise<Response> =>
+  apartarCodigos(env, ctx, { ...p, codigos: Array.isArray(p.codigos) ? p.codigos : [p.codigos] }, VENDEDORA_EN_LINEA, 'en-linea');
+
+/**
+ * Lo común del portal y la compra en línea: de códigos ED-… a renglones (una unidad por código) y `crearPedidoDe` sin terminal.
+ * Si alguna pieza ya no está, el batch entero se deshace: 409 con `no_disponibles` para que la pantalla las quite y reintente.
+ */
+async function apartarCodigos(env: Env, ctx: ExecutionContext, datos: { id: string; codigos: unknown[]; cliente: string; telefono: string; entrega: unknown; recoge_en: unknown },
+  vendedora: string, modo: Modo): Promise<Response> {
+  const sinCache = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+  const { id } = datos;
+  // El reintento de un apartado que ya bajo la existencia no vuelve a buscar las piezas (ya no son VENDIBLE): lo responde crearPedidoDe.
+  let lineas: { producto_id: string; cantidad: number }[] = [];
+  let codigos: string[] = [];
+  if (!await pedidoPor(env, 'id = ?', id)) {
+    const pedidos = datos.codigos;
+    codigos = [...new Set(pedidos.map((c) => String(c ?? '').trim().toUpperCase()))];   // son piezas unicas: una unidad por codigo
+    if (pedidos.length > PIEZAS_PORTAL || codigos.length > PIEZAS_PORTAL) return json({ error: `Un pedido lleva hasta ${PIEZAS_PORTAL} piezas.` }, 400);
+    if (!codigos.length || codigos.some((c) => !CODIGO_PIEZA.test(c))) return json({ error: 'Código de pieza inválido.' }, 400);
+    const { results } = await env.DB.prepare(`select p.id, p.codigo, (${VENDIBLE}) as vendible from productos p where p.codigo in (${codigos.map(() => '?').join(',')})`)
+      .bind(...codigos).all<{ id: string; codigo: string; vendible: number }>();
+    const faltan = codigos.filter((c) => !results.some((f) => f.codigo === c));
+    if (faltan.length) return json({ error: codigos.length === 1 ? 'La pieza no existe.' : `${faltan.length === 1 ? 'Una pieza no existe' : `${faltan.length} piezas no existen`}.`, no_disponibles: faltan }, 404);
+    const fuera = results.filter((f) => !f.vendible).map((f) => f.codigo);
+    if (fuera.length) return json({ error: textoNoDisponibles(fuera.length, codigos.length), no_disponibles: fuera }, 409);
+    lineas = results.map((f) => ({ producto_id: f.id, cantidad: 1 }));
+  }
+  const r = await crearPedidoDe({ id, lineas, cliente: datos.cliente, telefono: datos.telefono, entrega: datos.entrega, recoge_en: datos.recoge_en }, env, ctx, vendedora, modo, null);
+  if (r.status !== 200 && r.status !== 201) {
+    // Ganada por otro entre la lectura y el batch: el batch se deshizo completo; se dice cuales ya no estan.
+    const falla = await r.json() as Record<string, unknown>;
+    const fuera = r.status === 409 && codigos.length && /ya no está disponible/.test(String(falla.error)) ? await noDisponibles(env, codigos) : [];
+    return new Response(JSON.stringify(fuera.length ? { ...falla, error: textoNoDisponibles(fuera.length, codigos.length), no_disponibles: fuera } : falla),
+      { status: r.status, headers: sinCache });
+  }
+  return r;
+}
+
+/**
+ * Mercado Pago no abrió el pago (#1118): las piezas vuelven en ese momento, no en 30 minutos. Solo si el pedido sigue apartado, sin
+ * dinero, su pago en línea sigue `creado` y nadie guardó aún su URL de pago (otro intento con el mismo id pudo abrirlo); las condiciones
+ * van en SQL dentro del batch, como en `cancelarSuyo`. true = se canceló.
+ */
+export async function cancelarEnLinea(env: Env, ctx: ExecutionContext, pedidoId: string): Promise<boolean> {
+  const momento = new Date();
+  const ahora = momento.toISOString();
+  const sinPago = `and vendedora = '${VENDEDORA_EN_LINEA}' and saldo = 0 and liquidado_en is null
+    and exists (select 1 from pagos_en_linea g where g.pedido_id = ?1 and g.estado = 'creado' and g.url_pago = '')`;
+  const resultados = await env.DB.batch([
+    ...devolverApartado(env, pedidoId, ahora, sinPago),
+    env.DB.prepare(`update pedidos set estado = 'cancelado', saldo_vence_en = ?2, actualizado_en = ?3, revision = revision + 1
+      where id = ?1 and estado = 'apartado' ${sinPago}`).bind(pedidoId, sumarMeses(momento, 1), ahora),
+  ]);
+  if (!resultados.at(-1)!.meta.changes) return false;
+  ctx.waitUntil(conciliarSeguro(env, { productoIds: await productosDe(env, pedidoId) }));
+  return true;
+}
+
+/**
  * Los apartados de un dueno (el socio del portal por `telefono`; «Mis ventas» de la revendedora tiene su propia lectura por mes desde
  * #1001, `pedidosDeRevendedora`): los abiertos (indice por estado) y lo de los ultimos 60 dias, con el ultimo reporte de pago de cada uno.
  * ponytail: pedidos no tiene indice por vendedora ni telefono; el historial se acota a los ultimos 400 folios.
@@ -549,9 +597,11 @@ export async function apartarPortal(request: Request, env: Env, ctx: ExecutionCo
 async function pedidosDe(env: Env, dueno: 'vendedora' | 'telefono', valor: string) {
   const columna = dueno === 'telefono' ? 'telefono' : 'vendedora';
   const desde = new Date(Date.now() - 60 * 86_400_000).toISOString();
+  // #1118: la compra en línea lleva un teléfono tecleado sin verificar; se sigue por su ticket, nunca en la cuenta de quien tenga ese número.
+  const propio = `${columna} = ? and vendedora <> '${VENDEDORA_EN_LINEA}'`;
   const [abiertos, recientes, reportes] = await Promise.all([
-    leerPedidos(env, `estado = 'apartado' and ${columna} = ?`, [valor], 'folio desc', 50),
-    leerPedidos(env, `folio > (select coalesce(max(folio), 0) - 400 from pedidos) and ${columna} = ? and creado_en >= ?`, [valor, desde], 'folio desc', 100),
+    leerPedidos(env, `estado = 'apartado' and ${propio}`, [valor], 'folio desc', 50),
+    leerPedidos(env, `folio > (select coalesce(max(folio), 0) - 400 from pedidos) and ${propio} and creado_en >= ?`, [valor, desde], 'folio desc', 100),
     reportesDe(env, dueno, valor, desde),
   ]);
   const porFolio = new Map([...recientes, ...abiertos].map((p) => [p.folio, p]));
@@ -997,24 +1047,27 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
 
 /**
  * El cron (cada 15 min): cada apartado cuyo plazo llego pasa a `vencido`, sus piezas
- * vuelven a la venta y el anticipo queda de saldo un mes desde hoy. Con un pago reportado por revisar (#609) no vence. Cada pedido en su
- * batch: uno que falle no frena a los demas. Devuelve cuantos vencieron.
+ * vuelven a la venta y el anticipo queda de saldo un mes desde hoy. Con un pago reportado por revisar (#609) no vence, ni con un pago en
+ * línea aprobado, confirmado o no (#1118, R9 y R12). Cada pedido en su batch: uno que falle no frena a los demas. Devuelve cuantos vencieron.
  */
 export async function vencerPedidos(env: Env, momento = new Date()): Promise<number> {
   const ahora = momento.toISOString();
   let vencidos = 0;
   const tocados: string[] = [];
+  // `pedidos.id`: en las tres sentencias es el renglón de pedidos que se evalúa (también dentro del exists de devolverApartado).
+  const sinPagoEnLinea = `and not exists (select 1 from pagos_en_linea g where g.pedido_id = pedidos.id and g.estado in ('por_confirmar', 'aplicado'))`;
   try {
     const { results } = await env.DB.prepare(
-      `select id from pedidos where estado = 'apartado' and liquidado_en is null and vence_en <= ? and not ${hayReportePendiente('pedidos.id')} order by vence_en limit 100`,
+      `select id from pedidos where estado = 'apartado' and liquidado_en is null and vence_en <= ? and not ${hayReportePendiente('pedidos.id')} ${sinPagoEnLinea}
+       order by vence_en limit 100`,
     ).bind(ahora).all<{ id: string }>();
     for (const { id } of results) {
       try {
         const resultados = await env.DB.batch([
-          ...devolverApartado(env, id, ahora, `and liquidado_en is null and vence_en <= ?2 and not ${hayReportePendiente('?1')}`),
+          ...devolverApartado(env, id, ahora, `and liquidado_en is null and vence_en <= ?2 and not ${hayReportePendiente('?1')} ${sinPagoEnLinea}`),
           env.DB.prepare(
             `update pedidos set estado = 'vencido', saldo_vence_en = ?1, actualizado_en = ?2, revision = revision + 1
-             where id = ?3 and estado = 'apartado' and liquidado_en is null and vence_en <= ?2 and not ${hayReportePendiente('?3')}`,
+             where id = ?3 and estado = 'apartado' and liquidado_en is null and vence_en <= ?2 and not ${hayReportePendiente('?3')} ${sinPagoEnLinea}`,
           ).bind(sumarMeses(momento, 1), ahora, id),
         ]);
         if (resultados.at(-1)!.meta.changes) { vencidos++; tocados.push(...await productosDe(env, id)); }

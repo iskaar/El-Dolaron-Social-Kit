@@ -75,6 +75,8 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
+import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos } from './en-linea.ts';
+import { mpActivo } from './mercadopago.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -3009,6 +3011,15 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   }
   const publico = await catalogoPublico(request, env, url);
   if (publico) return publico;
+  // Compra con tarjeta del invitado (#1118): sin sesión, detrás del mismo tope por IP; 404 sin los secretos de Mercado Pago.
+  // Como portal(): una falla responde 503 sin detalle; el log lleva solo el tipo de error (nunca teléfono, correo ni dirección).
+  let enLinea: Response | null;
+  try { enLinea = await rutaEnLinea(request, env, url, ctx); }
+  catch (error) {
+    console.error(JSON.stringify({ mensaje: 'compra en línea fallida', tipo: (error as Error)?.name ?? '' }));
+    return json({ error: 'Servicio no disponible.' }, 503);
+  }
+  if (enLinea) return enLinea;
   if (!pathname.startsWith('/api/portal/') || pathname === '/api/portal/llegada')
     return json({ error: 'Ruta no encontrada.' }, 404);
   try { return await portal(request, await aplicarOverridesEnv(env), url, ctx); }
@@ -3040,6 +3051,9 @@ export default {
       // llega por el host público del portal (único fuera de Access), por eso va antes.
       const aviso = pathname.match(/^\/api\/ml\/notificaciones\/([^/]+)$/);
       if (aviso && request.method === 'POST') return await recibirNotificacion(aviso[1], request, env, ctx);
+      // Mercado Pago (#1118) igual: ruta secreta, firma y el pago se vuelve a pedir con el token. 404 sin sus secretos.
+      const avisoMP = pathname.match(/^\/api\/mp\/notificaciones\/([^/]+)$/);
+      if (avisoMP && request.method === 'POST') return await recibirAvisoMP(avisoMP[1], request, env, ctx);
       // Puerta pública cerrada por defecto. Nunca comparte rutas ni assets del personal.
       if (env.HOST_PORTAL && url.hostname === env.HOST_PORTAL) {
         const publica = await rutaPortalPublico(request, env, url, ctx);
@@ -3618,8 +3632,8 @@ export default {
       return pantalla;
     } catch (error) {
       if (error instanceof CajaAjena || error instanceof RangoInvalido) return json({ error: error.message }, 400);
-      // El segmento secreto de /api/ml/notificaciones/<secreto> no va al log.
-      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/ml\/notificaciones\/).+/, '$1<secreto>'), error: String(error),
+      // El segmento secreto de /api/ml|mp/notificaciones/<secreto> no va al log.
+      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/m[lp]\/notificaciones\/).+/, '$1<secreto>'), error: String(error),
         pila: error instanceof Error ? error.stack?.slice(0, 2000) : undefined }));
       return json({ error: 'Error interno. Intenta de nuevo.' }, 500);
     }
@@ -3650,6 +3664,8 @@ export default {
     ctx.waitUntil(sincronizar(env));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
     ctx.waitUntil(vencerPedidos(env));
+    // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
     ctx.waitUntil(procesarColaRopa(env));
     ctx.waitUntil((async () => { await procesarRecortes(env); await revisarRecortes(env); await ajustarRecortesViejos(env); })());
     // #888: portadas con IA (apagado por omisión). Aparte de los recortes: tarda más y un fallo no frena al otro.
