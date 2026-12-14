@@ -862,7 +862,7 @@ test('pedido en línea: en lugar de la fecha dice «Pagado en línea ✓», «Pa
   }
 });
 
-test('pedido en línea sin pago aplicado: dice qué hacer y no ofrece cobrar, abonar, cancelar ni mensajes; con el pago aplicado trae «Validar entrega»', () => {
+test('pedido en línea sin pago aplicado: dice qué hacer y no ofrece cobrar, abonar ni mensajes; con el pago aplicado trae «Validar entrega»', () => {
   const $ = pintarLineas([
     { ...deLinea, folio: 1, vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado') },
     { ...deLinea, folio: 2, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('por_confirmar') },
@@ -871,44 +871,67 @@ test('pedido en línea sin pago aplicado: dice qué hacer y no ofrece cobrar, ab
   const [aplicado, porConfirmar, sinPagar] = ($('lista-apartados').innerHTML as string).split('<div class="pedido">').slice(1);
   assert.match(porConfirmar, /Separa sus piezas en Avisos para confirmar el pago\./);
   for (const t of [porConfirmar, sinPagar]) {
-    assert.doesNotMatch(t, /data-mover|data-cancelar|data-validar|wa:|Validar entrega/);
+    assert.doesNotMatch(t, /data-mover|data-validar|wa:|Validar entrega|Cancelar apartado/);
   }
+  assert.doesNotMatch(sinPagar, /data-cancelar/);   // sin pagar se cancela solo
   assert.match(sinPagar, /Espera su pago con tarjeta/);
   assert.doesNotMatch(sinPagar, /Separa sus piezas/);   // sin pagar no hay nada en Avisos
   assert.match(aplicado, /data-validar="1"[^>]*>Validar entrega</);
   assert.doesNotMatch(aplicado, /data-mover/);   // ya está pagado completo
-  assert.match(aplicado, /data-cancelar="1"/);   // gerencia (esDueno) sí puede cancelar lo pagado en línea
-  // La caja no: el servidor lo rechaza con 409, así que la pantalla no ofrece el botón; un apartado normal lo conserva.
+  // Gerencia (esDueno): «Cancelar y reembolsar» en lo pagado en línea, por confirmar o aplicado; nunca «Cancelar apartado» (saldo a favor).
+  assert.match(aplicado, /data-cancelar="1">Cancelar y reembolsar</);
+  assert.match(porConfirmar, /data-cancelar="2">Cancelar y reembolsar</);
+  assert.doesNotMatch(aplicado, /Cancelar apartado/);
+  // La caja no: el servidor lo rechaza (403), así que la pantalla no ofrece el botón; un apartado normal conserva «Cancelar apartado».
   const caja = pintarLineas([
     { ...deLinea, folio: 1, vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado') },
     { ...deLinea, folio: 2, vendedora: 'caja@prueba.mx', vence_en: '2030-01-01T12:00:00.000Z', saldo: 3000, faltante: 22000, anticipo: 3000, en_linea: null },
+    { ...deLinea, folio: 3, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('por_confirmar') },
   ], false);
-  const [lineaCaja, normalCaja] = (caja('lista-apartados').innerHTML as string).split('<div class="pedido">').slice(1);
+  const [lineaCaja, normalCaja, porConfirmarCaja] = (caja('lista-apartados').innerHTML as string).split('<div class="pedido">').slice(1);
   assert.doesNotMatch(lineaCaja, /data-cancelar/);
+  assert.doesNotMatch(porConfirmarCaja, /data-cancelar/);
   assert.match(lineaCaja, /data-validar="1"/);
-  assert.match(normalCaja, /data-cancelar="2"/);
+  assert.match(normalCaja, /data-cancelar="2">Cancelar apartado</);
+  // Gerencia en un apartado normal: «Cancelar apartado», como siempre.
+  const normalGerencia = pintarLineas([{ ...deLinea, folio: 2, vendedora: 'caja@prueba.mx', vence_en: '2030-01-01T12:00:00.000Z', saldo: 3000, faltante: 22000, anticipo: 3000, en_linea: null }]);
+  assert.match(normalGerencia('lista-apartados').innerHTML, /data-cancelar="2">Cancelar apartado</);
+  assert.doesNotMatch(normalGerencia('lista-apartados').innerHTML, /Cancelar y reembolsar/);
   // Los demás apartados no traen el botón.
   const otro = pintarLineas([{ ...deLinea, folio: 4, vendedora: 'caja@prueba.mx', vence_en: '2030-01-01T12:00:00.000Z', saldo: 3000, faltante: 22000, en_linea: null }]);
   assert.doesNotMatch(otro('lista-apartados').innerHTML, /data-validar|Validar entrega|En línea/);
 });
 
-test('cancelar un pedido pagado en línea avisa que el dinero queda como saldo a favor y que no se reembolsa también la tarjeta; uno normal no lo dice', () => {
+test('«Cancelar y reembolsar» confirma en la misma ventana con el folio y lo que vuelve a la tarjeta, y llama a su ruta; un apartado normal sigue con saldo a favor', async () => {
   const bloque = fuente.slice(fuente.indexOf("document.querySelector('main').addEventListener('click', (e) => {\n  const boton = e.target.closest('button[data-cancelar]');"),
-    fuente.indexOf("$('dlg-cancelar-no')"));
-  const texto = (en_linea: unknown) => {
+    fuente.indexOf('/* ---------- piezas y abonos'));
+  const abrir = async (en_linea: unknown) => {
     const el: Record<string, any> = {};
-    const $ = (id: string) => (el[id] ??= { showModal() {}, dataset: {} });
+    const $ = (id: string) => (el[id] ??= { showModal() {}, close() {}, addEventListener(tipo: string, fn: any) { this[tipo] = fn; }, dataset: {} });
+    const rutas: string[] = [];
+    const avisos: string[] = [];
     let alClic: any;
     runInNewContext(bloque, { document: { querySelector: () => ({ addEventListener: (_: string, fn: any) => { alClic = fn; } }) }, $, Number, pesos: (n: number) => `$${n / 100}`,
-      pedidos: [{ folio: 5, cliente: 'Ana', saldo: 25000, en_linea }], botonOrigen: null, folioACancelar: null });
-    alClic({ target: { closest: () => ({ dataset: { cancelar: '5' } }) } });
-    return el['dlg-cancelar-texto'].textContent as string;
+      pedidos: [{ folio: 5, cliente: 'Ana', saldo: 25000, en_linea }], botonOrigen: null, folioACancelar: null,
+      fetch: async (ruta: string) => { rutas.push(ruta); return { ok: true, json: async () => ({}) }; },
+      decir: (_: string, t: string) => avisos.push(t), cargarLista: () => {}, cargarCatalogo: () => {} });
+    alClic({ target: { closest: () => ({ dataset: { cancelar: '5' }, focus() {} }) } });
+    const vista = { titulo: el['dlg-cancelar-titulo'].textContent, texto: el['dlg-cancelar-texto'].textContent, si: el['dlg-cancelar-si'].textContent };
+    await el['dlg-cancelar-si'].click();
+    return { ...vista, rutas, avisos };
   };
-  // Cancelar deja el saldo a favor; reembolsar además la tarjeta sería devolver el dinero dos veces (I2 de la revisión final, provisional).
-  assert.match(texto({ estado: 'aplicado' }),
-    /por 1 mes\. El dinero queda como saldo a favor por un mes\. No reembolses también la tarjeta en Mercado Pago: sería devolverlo dos veces\.$/);
-  assert.doesNotMatch(texto(null), /Mercado Pago/);
-  assert.doesNotMatch(texto({ estado: 'por_confirmar' }), /Mercado Pago/);
+  const linea = await abrir({ estado: 'aplicado', neto: 25000 });
+  assert.deepEqual([linea.titulo, linea.texto, linea.si], ['¿Cancelar y reembolsar P-5?',
+    'Se cancela el pedido P-5, sus piezas vuelven a la venta y se reembolsan $250 a la tarjeta del cliente. No se puede deshacer.', 'Sí, cancelar y reembolsar']);
+  assert.deepEqual(linea.rutas, ['/api/pedidos/5/cancelar-en-linea']);
+  assert.doesNotMatch(linea.avisos.join(), /Saldos a favor/);
+  // Lo que queda de un pago por confirmar con una pieza ya reembolsada: el neto, no el saldo (que sigue en 0).
+  assert.match((await abrir({ estado: 'por_confirmar', neto: 15000 })).texto, /se reembolsan \$150 a la tarjeta/);
+  const normal = await abrir(null);
+  assert.deepEqual([normal.titulo, normal.si], ['¿Cancelar el apartado P-5?', 'Sí, cancelar apartado']);
+  assert.match(normal.texto, /queda como saldo a favor de Ana por 1 mes\.$/);
+  assert.doesNotMatch(normal.texto, /tarjeta|Mercado Pago/);
+  assert.deepEqual(normal.rutas, ['/api/pedidos/5/cancelar']);
 });
 
 test('pedido en línea validado: la tarjeta dice cómo; el envío trae su dirección y no trae «confirmar»', () => {
@@ -925,7 +948,9 @@ test('pedido en línea validado: la tarjeta dice cómo; el envío trae su direcc
   assert.match(envios, /Dirección de envío:<\/b> Calle Dos 45, Centro/);
   assert.match(envios, /Pago por confirmar/);
   assert.match(envios, /Pagado en línea ✓/);
-  assert.doesNotMatch(envios, /9999|wa:|data-mover="2"|data-cancelar="2"/);
+  assert.doesNotMatch(envios, /9999|wa:|data-mover="2"|Cancelar apartado/);
+  assert.match(envios, /data-cancelar="2">Cancelar y reembolsar</);   // por confirmar: gerencia lo cancela y reembolsa
+  assert.doesNotMatch(envios, /data-cancelar="3"/);   // ya enviado (vendido): se reembolsa en Mercado Pago
   assert.match(envios, /data-guia="3"/);
 });
 

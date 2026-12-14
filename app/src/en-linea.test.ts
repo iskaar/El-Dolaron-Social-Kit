@@ -598,6 +598,26 @@ test('monto distinto al esperado: no se aplica y avisa a gerencia', async () => 
   assert.equal(await procesar(t, '1005'), 'por_confirmar');
 });
 
+test('monto distinto: el mismo pago por la notificación, el barrido y el ticket avisa una sola vez; dos a la vez, también una', async () => {
+  const t = await conPedido();
+  enMP('1001', { transaction_amount: 249.99 });
+  assert.equal((await avisar(t, '1001')).status, 200);
+  assert.equal(await barrer(t), 1);
+  await worker.fetch!(new Request(`https://dolarones.prueba/api/en-linea/ticket/${pagoDe().clave}?pago=1001`) as never, t.env, t.ctx as never);
+  await t.esperar();
+  await Promise.all([procesar(t, '1001'), procesar(t, '1001')]);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago en línea que no cuadra']);
+  assert.equal(correosGerencia.length, 1);
+  // El dinero no cambia: sigue sin aplicarse.
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado], ['creado', null, 0]);
+  // Otro pago que tampoco cuadra sí avisa (una vez).
+  enMP('1002', { currency_id: 'USD' });
+  await procesar(t, '1002');
+  await barrer(t);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago en línea que no cuadra', 'Pago en línea que no cuadra']);
+});
+
 test('firma inválida → 401; ruta secreta equivocada → 404; tipo que no es payment → 200 sin leer el pago', async () => {
   const t = await conPedido();
   enMP('1001');
@@ -1252,33 +1272,28 @@ test('creado (sin pagar): las mismas tres → 409 «aún no está pagado»', asy
   assert.deepEqual(foto(), antes);
 });
 
-test('aplicado: se cancela y el abono sigue la regla de cualquier apartado', async () => {
+test('aplicado: el abono sigue la regla de cualquier apartado', async () => {
   const t = await pagado();
   assert.deepEqual((await t.separar()).cuerpo, { ok: true });
   // Ya pagado completo: un abono más pasa de lo que falta, como en cualquier apartado liquidado.
   const a = await abonar(t);
   assert.equal(a.status, 400);
   assert.equal(a.cuerpo.error, 'El abono no puede pasar de lo que falta por pagar.');
-  const c = await cancelar(t);
-  assert.equal(c.status, 200, JSON.stringify(c.cuerpo));
-  assert.deepEqual([pedidoDe().estado, pedidoDe().saldo, stock()], ['cancelado', 25000, 50]);
 });
 
-test('aplicado: la caja no cancela un pedido pagado en línea (409 y nada cambia); gerencia sí, como siempre', async () => {
+test('aplicado: «Cancelar apartado» (saldo a favor) ya no cancela un pedido pagado en línea, ni a la caja ni a gerencia: 409 y nada cambia', async () => {
   const t = await pagado(ANA, () => db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values
     ('cajerosoledad@prueba.mx', 'Cajero Soledad', 'cajero', 1, '', '', '')`).run());
   assert.deepEqual((await t.separar()).cuerpo, { ok: true });
   const como = (correo: string) => { (t.env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = correo; };
-  como('cajerosoledad@prueba.mx');
   const antes = foto();
-  const c = await cancelar(t);
-  assert.deepEqual([c.status, c.cuerpo.error], [409, 'Este pedido se pagó en línea. Solo gerencia puede cancelarlo.']);
-  await t.esperar();
-  assert.deepEqual(foto(), antes);
-  como(DUENO);
-  const g = await cancelar(t);
-  assert.equal(g.status, 200, JSON.stringify(g.cuerpo));
-  assert.deepEqual([pedidoDe().estado, pedidoDe().saldo, stock()], ['cancelado', 25000, 50]);
+  for (const correo of ['cajerosoledad@prueba.mx', DUENO]) {
+    como(correo);
+    const c = await cancelar(t);
+    assert.deepEqual([c.status, c.cuerpo.error], [409, 'Este pedido se pagó en línea. Gerencia lo cancela con «Cancelar y reembolsar».'], correo);
+    await t.esperar();
+    assert.deepEqual(foto(), antes);
+  }
 });
 
 test('aplicado: se cobra en caja', async () => {
@@ -1289,7 +1304,7 @@ test('aplicado: se cobra en caja', async () => {
   assert.deepEqual({ ...pedidoDe() }, { estado: 'vendido', saldo: 0, liquidado_en: null });
 });
 
-test('la regla también va en el SQL del batch: si el pago deja de estar aplicado entre la lectura y la escritura, ni cobro ni cancelación', async () => {
+test('la regla también va en el SQL del batch: si el pago deja de estar aplicado entre la lectura y la escritura, no se cobra', async () => {
   const t = await pagado();
   assert.deepEqual((await t.separar()).cuerpo, { ok: true });
   const batch = t.env.DB.batch.bind(t.env.DB);
@@ -1300,8 +1315,7 @@ test('la regla también va en el SQL del batch: si el pago deja de estar aplicad
   const antes = { ...foto(), pago: { ...pagoDe(), estado: 'por_confirmar' } };
   const v = await cobrar(t, 25000, 0);
   assert.equal(v.status, 409, JSON.stringify(v.cuerpo));
-  db.prepare("update pagos_en_linea set estado = 'aplicado' where pedido_id = ?").run(ID);
-  assert.equal((await cancelar(t)).status, 409);
+  // (Cancelar ya no llega al batch con un pedido en línea: lo rechaza antes, con o sin pago aplicado.)
   assert.deepEqual(foto(), antes);
 });
 
@@ -1761,12 +1775,12 @@ test('GET /api/pedidos: el pedido en línea trae en_linea con su estado y direcc
   await t.esperar();
   const lista = (await t.pedir('/api/pedidos', undefined, 'GET')).cuerpo.pedidos as Record<string, any>[];
   const linea = lista.find((x) => x.folio === t.folio)!, otro = lista.find((x) => x.folio === folioPortal)!;
-  assert.deepEqual(linea.en_linea, { estado: 'aplicado', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000', validado_con: null, correo: 'ana@ejemplo.mx' });
+  assert.deepEqual(linea.en_linea, { estado: 'aplicado', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000', validado_con: null, correo: 'ana@ejemplo.mx', neto: 34900 });
   assert.ok(otro && !otro.en_linea);   // null: no es un pedido en línea
   // La lectura por folio trae lo mismo, y con la validación hecha, cómo se hizo.
   assert.equal((await validar(t, { telefono4: '2222' })).status, 200);
   const leido = (await t.pedir(`/api/pedidos/${t.folio}`, undefined, 'GET')).cuerpo.pedido;
-  assert.deepEqual(leido.en_linea, { estado: 'aplicado', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000', validado_con: 'telefono', correo: 'ana@ejemplo.mx' });
+  assert.deepEqual(leido.en_linea, { estado: 'aplicado', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000', validado_con: 'telefono', correo: 'ana@ejemplo.mx', neto: 34900 });
   assert.ok(!(await t.pedir(`/api/pedidos/${folioPortal}`, undefined, 'GET')).cuerpo.pedido.en_linea);
   // Ni la clave del ticket ni la corta salen jamás.
   const crudo = JSON.stringify([lista, leido]);
@@ -1871,7 +1885,183 @@ test('pedidos.html y ayuda-contenido citan «Validar entrega» y «Pagado en lí
   const todo = JSON.stringify(e);
   assert.match(todo, /últimos 4/);
   assert.match(todo, /QR/);
-  // Cancelar un pedido pagado en línea deja saldo a favor: la guía no manda a reembolsar también la tarjeta (sería pagar dos veces).
-  assert.doesNotMatch(todo, /reembolso a la tarjeta se hace aparte/);
-  assert.match(todo, /No reembolses también la tarjeta en Mercado Pago/);
+  // Cancelar un pedido pagado en línea lo devuelve a la tarjeta («Cancelar y reembolsar»), ya no a saldo a favor.
+  assert.doesNotMatch(todo, /reembolso a la tarjeta se hace aparte|queda como saldo a favor por un mes/);
+  assert.match(todo, /Cancelar y reembolsar/);
+  // Y hay un escenario para gerencia que lo explica, sin mandar a reembolsar también en el panel.
+  const c = (ESCENARIOS as unknown as { id: string; pantalla: string; ojo?: string }[]).find((x) => x.id === 'cancelar-pedido-en-linea');
+  assert.ok(c);
+  assert.equal(c.pantalla, 'pedidos');
+  assert.match(c.ojo ?? '', /No reembolses también en el panel de Mercado Pago/);
+  assert.doesNotMatch(readFileSync('public/pedidos.html', 'utf8'), /No reembolses también la tarjeta/);
+});
+
+/* ---------- «Cancelar y reembolsar» (gerencia, I2 de la revisión final) ---------- */
+
+type ConPedir = { pedir: ReturnType<typeof montar>['pedir']; esperar: () => Promise<void> };
+const cancelarYReembolsar = (t: ConPedir, folio: number) => t.pedir(`/api/pedidos/${folio}/cancelar-en-linea`, {});
+const reembolsosCancelado = () => db.prepare(`select id, pedido_id, pago_id, importe, motivo, estado, pedido_por from reembolsos_en_linea
+  where motivo = 'cancelado' order by rowid`).all().map((f) => ({ ...f })) as Record<string, any>[];
+const enListaPedidos = async (t: ConPedir, folio: number) =>
+  ((await t.pedir('/api/pedidos', undefined, 'GET')).cuerpo.pedidos as { folio: number }[]).some((x) => x.folio === folio);
+/** «en línea» en Reportes (la misma consulta de Ventas y Finanzas: consultaFormaPago). */
+const formaEnLinea = async (t: ConPedir) => (((await t.pedir('/api/reportes?dias=1', undefined, 'GET')).cuerpo.por_forma_pago ?? []) as
+  { forma_pago: string; total: number }[]).find((x) => x.forma_pago === 'en línea')?.total ?? 0;
+const cajeroSoledad = () => db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values
+  ('cajerosoledad@prueba.mx', 'Cajero Soledad', 'cajero', 1, '', '', '')`).run();
+const apartarDeSocia = async (t: ReturnType<typeof montar>) => apartarPortal(new Request('https://dolarones.prueba/api/portal/apartar', { method: 'POST',
+  body: JSON.stringify({ id: crypto.randomUUID(), codigo: 'ED-000001', entrega: 'tienda' }) }) as never, t.env, t.ctx as never, SOCIA);
+
+test('cancelar y reembolsar un pedido por confirmar: piezas a la venta, cancelado sin saldo a favor, un reembolso «cancelado» por todo, correo y ticket', async () => {
+  const t = await pagado();
+  assert.equal(stock(), 49);
+  const r = await cancelarYReembolsar(t, t.folio);
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  await t.esperar();
+  assert.equal(stock(), 50);
+  const p = pedidoCompleto();
+  assert.deepEqual([p.estado, p.saldo], ['cancelado', 0]);
+  assert.deepEqual(reembolsosCancelado(), [{ id: `cancelado:${ID}`, pedido_id: ID, pago_id: '1001', importe: 25000, motivo: 'cancelado', estado: 'hecho', pedido_por: DUENO }]);
+  assert.deepEqual(reembolsosMP, [{ pago: '1001', importe: 250, llave: `cancelado:${ID}` }]);
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pagado, g.reembolsado], ['reembolsado', 25000, 25000]);
+  assert.equal(movimientos().length, 0);   // nunca entró al libro
+  assert.equal(await formaEnLinea(t), 0);   // y por eso no se resta nada
+  // Sin saldo a favor: no sale en «Saldos a favor» (ni en ninguna lista de Pedidos), y sale de «por separar» en Avisos.
+  assert.equal(await enListaPedidos(t, t.folio), false);
+  assert.deepEqual((await avisosDePedidos(t.env, ['soledad'])).por_separar, []);
+  // La pieza se vuelve a vender: otro pedido la aparta.
+  assert.equal((await apartarDeSocia(t)).status, 201);
+  await t.esperar();
+  // El correo: el folio en el asunto, el reembolso en futuro, su ticket y la firma de siempre, sin motivo inventado.
+  assert.equal(correos.length, 1);
+  assert.equal(correos[0].subject, `Cancelamos tu pedido P-${t.folio}`);
+  assert.equal(correos[0].text, ['Hola:', `Cancelamos tu pedido P-${t.folio}.`,
+    'Vamos a reembolsarte $250.00 a la misma tarjeta. Tu banco puede tardar unos días en reflejarlo.',
+    `Tu ticket: https://dolarones.prueba/pedido/${g.clave}`, 'El Dolarón'].join('\n\n'));
+  // El ticket: cancelado, con el reembolso hecho y sin piezas «no encontradas».
+  const ticket = await ticketDe(t);
+  assert.deepEqual([ticket.estado, ticket.cobrado, ticket.sin_reembolsar, ticket.por_reembolsar, ticket.reembolsado, ticket.faltantes],
+    ['cancelado', true, 0, 0, 25000, []]);
+  assert.deepEqual(vistaDe(ticket).lineas, ['Cancelamos tu pedido.', 'Te reembolsamos $250 a tu tarjeta. Tu banco puede tardar varios días en reflejarlo.']);
+  assert.deepEqual(errores, [], errores.join('\n'));
+});
+
+test('cancelar y reembolsar un pedido aplicado para recoger: «en línea» queda en cero en Reportes y el corte de la caja no cambia', async () => {
+  const t = await pagado();
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  assert.equal(pagoDe().estado, 'aplicado');
+  assert.equal(await formaEnLinea(t), 25000);
+  const corteAntes = (await t.pedir('/api/ventas', undefined, 'GET')).cuerpo;
+  rechaza = () => true;   // Mercado Pago aún no devuelve: el ticket lo dice en futuro
+  const r = await cancelarYReembolsar(t, t.folio);
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  await t.esperar();
+  assert.deepEqual([stock(), pedidoCompleto().estado, pedidoCompleto().saldo], [50, 'cancelado', 0]);
+  assert.deepEqual(reembolsosCancelado().map((x) => [x.importe, x.motivo, x.estado]), [[25000, 'cancelado', 'pendiente']]);
+  assert.deepEqual([pagoDe().estado, pagoDe().reembolsado], ['reembolsado', 25000]);
+  // El abono se queda en el libro y el reembolso lo compensa el mismo día: «en línea» suma cero.
+  assert.equal(movimientos().length, 1);
+  assert.equal(await formaEnLinea(t), 0);
+  // El resumen del día y el corte de la caja: iguales que antes.
+  assert.deepEqual((await t.pedir('/api/ventas', undefined, 'GET')).cuerpo, corteAntes);
+  const c = await t.pedir('/api/cortes', { id: crypto.randomUUID(), caja: 'Caja 1', efectivo_contado: 0, sin_efectivo: true, tarjeta_terminal: 0 });
+  assert.equal(c.status, 201, JSON.stringify(c.cuerpo));
+  assert.deepEqual([c.cuerpo.tickets, c.cuerpo.tarjeta_sistema, c.cuerpo.efectivo_ventas, c.cuerpo.transferencias], [0, 0, 0, 0]);
+  // Sin saldo a favor aunque el abono siga en el libro.
+  assert.equal(await enListaPedidos(t, t.folio), false);
+  const ticket = await ticketDe(t);
+  assert.deepEqual([ticket.estado, ticket.por_reembolsar], ['cancelado', 25000]);
+  assert.deepEqual(vistaDe(ticket).lineas, ['Cancelamos tu pedido.', 'Vamos a reembolsarte $250.']);
+});
+
+test('cancelar y reembolsar con una pieza ya reembolsada como faltante: el reembolso es lo que queda y reembolsado = pagado', async () => {
+  const t = await pagado(DOS, segundaPieza);
+  assert.deepEqual((await t.faltante(ED2)).cuerpo, { ok: true });
+  assert.equal(pagoDe().reembolsado, 10000);
+  const r = await cancelarYReembolsar(t, t.folio);
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  await t.esperar();
+  assert.deepEqual(reembolsosCancelado().map((x) => x.importe), [25000]);
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pagado, g.reembolsado], ['reembolsado', 35000, 35000]);
+  // La pieza que no se encontró sigue fuera (su existencia no vuelve); la otra sí.
+  assert.deepEqual([stockDe(PRODUCTO), stockDe(ED2)], [50, 4]);
+  // El ticket lista la faltante, no el reembolso de la cancelación.
+  assert.deepEqual((await ticketDe(t)).faltantes, [{ nombre: 'Lámpara', importe: 10000 }]);
+});
+
+test('cancelar y reembolsar sin nada por reembolsar: cancela sin renglón de reembolso', async () => {
+  const t = await pagado();
+  db.prepare('update pagos_en_linea set reembolsado = pagado where pedido_id = ?').run(ID);
+  const r = await cancelarYReembolsar(t, t.folio);
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  await t.esperar();
+  assert.deepEqual([pedidoCompleto().estado, pedidoCompleto().saldo, stock(), pagoDe().estado], ['cancelado', 0, 50, 'reembolsado']);
+  assert.deepEqual(reembolsosCancelado(), []);
+  assert.deepEqual(reembolsosMP, []);
+  assert.equal(correos.length, 1);
+  assert.doesNotMatch(correos[0].text, /reembols/);
+});
+
+test('cancelar y reembolsar: la caja → 403 y nada cambia', async () => {
+  const t = await pagado(ANA, cajeroSoledad);
+  (t.env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = 'cajerosoledad@prueba.mx';
+  const antes = foto();
+  const r = await cancelarYReembolsar(t, t.folio);
+  assert.deepEqual([r.status, r.cuerpo.error], [403, 'Tu cuenta no tiene permiso para esto.']);
+  await t.esperar();
+  assert.deepEqual(foto(), antes);
+  assert.deepEqual(reembolsos(), []);
+});
+
+test('cancelar y reembolsar: sin pagar, enviado, no en línea y ya cancelado → 409 con su texto y nada cambia', async () => {
+  const estado = () => ({ pedidos: db.prepare('select * from pedidos order by id').all().map((f) => ({ ...f })),
+    pagos: db.prepare('select * from pagos_en_linea order by pedido_id').all().map((f) => ({ ...f })), reembolsos: reembolsos(), stock: stock() });
+  const caso = async (t: ConPedir, folio: number, texto: string) => {
+    const antes = estado();
+    const r = await cancelarYReembolsar(t, folio);
+    await t.esperar();
+    assert.deepEqual([r.status, r.cuerpo.error], [409, texto]);
+    assert.deepEqual(estado(), antes);
+  };
+  const sinPagar = await conPedido();
+  await caso(sinPagar, sinPagar.folio, 'Este pedido en línea aún no está pagado: si no se paga, se cancela solo.');
+  const enviado = await pagado(ENVIO);
+  assert.deepEqual((await enviado.separar()).cuerpo, { ok: true });
+  await caso(enviado, enviado.folio, 'Este pedido ya se entregó o se envió: el reembolso se hace en Mercado Pago.');
+  const portal = await apartarDeSocia(enviado);
+  await enviado.esperar();
+  await caso(enviado, ((await portal.json()) as { pedido: { folio: number } }).pedido.folio, 'Este pedido no se pagó en línea: se cancela con «Cancelar apartado».');
+  const cancelado = await pagado();
+  assert.equal((await cancelarYReembolsar(cancelado, cancelado.folio)).status, 200);
+  await cancelado.esperar();
+  await caso(cancelado, cancelado.folio, 'Este pedido ya se canceló o se reembolsó.');
+  assert.equal((await cancelarYReembolsar(cancelado, 99999)).status, 404);
+});
+
+test('cancelar y reembolsar dos veces a la vez: uno cancela, el otro 409, y hay un solo reembolso', async () => {
+  const t = await pagado();
+  const [a, b] = await Promise.all([cancelarYReembolsar(t, t.folio), cancelarYReembolsar(t, t.folio)]);
+  await t.esperar();
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  assert.equal(reembolsosCancelado().length, 1);
+  assert.equal(reembolsosMP.length, 1);
+  assert.deepEqual([stock(), pagoDe().reembolsado, correos.length], [50, 25000, 1]);
+});
+
+test('migración 100 dos veces: conserva los reembolsos y su índice, acepta «cancelado» y sigue rechazando un motivo inventado', () => {
+  const { db: base } = tienda();
+  pedido(base, 'pa', 901);
+  base.prepare(`insert into reembolsos_en_linea (id, pedido_id, pago_id, importe, motivo, estado, pedido_por, creado_en, actualizado_en)
+    values ('r1', 'pa', 'p1', 100, 'faltante', 'hecho', 'a@b.mx', 'c', 'd')`).run();
+  const antes = base.prepare('select * from reembolsos_en_linea').all().map((f) => ({ ...f }));
+  // El segundo pase rehace la tabla igual y se detiene en la columna que ya existe (lo dice su encabezado).
+  assert.throws(() => base.exec(readFileSync('migracion-100-cancelar-en-linea.sql', 'utf8')), /duplicate column name: avisos_monto/);
+  assert.deepEqual(base.prepare('select * from reembolsos_en_linea').all().map((f) => ({ ...f })), antes);
+  assert.ok(base.prepare(`select 1 as x from sqlite_master where type = 'index' and name = 'reembolsos_en_linea_estado'`).get());
+  base.prepare(`insert into reembolsos_en_linea (id, pedido_id, pago_id, importe, motivo, estado, pedido_por, creado_en, actualizado_en)
+    values ('r2', 'pa', 'p1', 100, 'cancelado', 'pendiente', 'a@b.mx', '', '')`).run();
+  assert.throws(() => base.prepare(`insert into reembolsos_en_linea (id, pedido_id, pago_id, importe, motivo, estado, pedido_por, creado_en, actualizado_en)
+    values ('r3', 'pa', 'p1', 100, 'inventado', 'pendiente', 'a@b.mx', '', '')`).run(), /CHECK constraint failed/);
 });

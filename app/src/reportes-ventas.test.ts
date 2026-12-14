@@ -310,7 +310,19 @@ test('privacidad: la respuesta no lleva nombres, telefonos ni correos', async ()
 });
 
 test('D1 admite a lo mas 5 terminos por compound SELECT: las consultas de Ventas se quedan en cuatro o menos', () => {
-  const terminos = (sql: string) => (sql.match(/union all/g) ?? []).length + 1;
+  // El límite es de cada compound SELECT: los «union all» de una subconsulta o una CTE (entre paréntesis) son de otro compound. Se cuentan los
+  // de cada nivel de paréntesis por separado y se toma el mayor.
+  const terminos = (sql: string) => {
+    const pila = [0];
+    let mayor = 0;
+    for (const m of sql.matchAll(/\(|\)|union all/g)) {
+      if (m[0] === '(') pila.push(0);
+      else if (m[0] === ')') mayor = Math.max(mayor, pila.pop()!);
+      else pila[pila.length - 1]++;
+    }
+    return Math.max(mayor, ...pila) + 1;
+  };
+  assert.equal(terminos('select 1 union all select 2 union all select (select 3 union all select 4 union all select 5 union all select 6)'), 4);
   for (const conTienda of [false, true]) {
     const deCajas = (c: string) => (conTienda ? ` and ${c} in ('Caja 1')` : '');
     for (const porDia of [false, true]) assert.ok(terminos(consultaFormaPago(conTienda ? " and v.tienda = 'salk'" : '', deCajas, porDia)) <= 5, `pago ${conTienda} ${porDia}`);

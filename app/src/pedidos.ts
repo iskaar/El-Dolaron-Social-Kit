@@ -479,13 +479,14 @@ const deTienda = (tienda: string) => !esTienda(tienda) ? '0'
 
 /**
  * #1118: lo que Pedidos necesita del pago en línea de cada pedido, como `en_linea` (null si no es de pago en línea): estado, dirección, cómo se
- * validó la entrega y correo; nunca la clave del ticket ni la corta. Una consulta aparte con el mismo filtro que `leerPedidos` (que no lo trae).
+ * validó la entrega, correo y `neto` (lo que «Cancelar y reembolsar» devolvería: pagado − reembolsado); nunca la clave del ticket ni la corta.
+ * Una consulta aparte con el mismo filtro que `leerPedidos` (que no lo trae).
  */
 async function conEnLinea<T extends { id: unknown }>(env: Env, pedidos: T[], donde: string, args: unknown[]) {
   if (!pedidos.length) return [];
   const { results } = await env.DB.prepare(
-    `select pedido_id, estado, direccion, validado_con, correo from pagos_en_linea where pedido_id in (select id from pedidos where ${donde})`,
-  ).bind(...args).all<{ pedido_id: string; estado: string; direccion: string; validado_con: string | null; correo: string }>();
+    `select pedido_id, estado, direccion, validado_con, correo, pagado - reembolsado as neto from pagos_en_linea where pedido_id in (select id from pedidos where ${donde})`,
+  ).bind(...args).all<{ pedido_id: string; estado: string; direccion: string; validado_con: string | null; correo: string; neto: number }>();
   const pagos = new Map(results.map(({ pedido_id, ...pago }) => [pedido_id, pago]));
   return pedidos.map((p) => ({ ...p, en_linea: pagos.get(String(p.id)) ?? null }));
 }
@@ -983,21 +984,22 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   return (await reintento())!;
 }
 
-async function cancelarPedido(folio: number, env: Env, ctx: ExecutionContext, gerencia: boolean): Promise<Response> {
+async function cancelarPedido(folio: number, env: Env, ctx: ExecutionContext): Promise<Response> {
   const pedido = await pedidoPor(env, 'folio = ?', folio);
   if (!pedido) return json({ error: 'El pedido no existe.' }, 404);
   if (pedido.estado !== 'apartado' || pedido.liquidado_en) return json({ error: 'Solo se cancela un apartado sin liquidar.' }, 409);
-  const enLinea = await sinPagoAplicado(env, pedido);   // #1118; también va en el SQL del batch
+  const enLinea = await sinPagoAplicado(env, pedido);   // #1118
   if (enLinea) return json({ error: enLinea }, 409);
-  // #1118: lo pagado con tarjeta no se devuelve como saldo a favor; cancelarlo (y reembolsarlo aparte en Mercado Pago) lo decide gerencia.
-  if (pedido.vendedora === VENDEDORA_EN_LINEA && !gerencia) return json({ error: 'Este pedido se pagó en línea. Solo gerencia puede cancelarlo.' }, 409);
+  // #1118: lo pagado con tarjeta no queda como saldo a favor: vuelve a la tarjeta con «Cancelar y reembolsar» (cancelarYReembolsar, en-linea.ts).
+  if (pedido.vendedora === VENDEDORA_EN_LINEA) return json({ error: 'Este pedido se pagó en línea. Gerencia lo cancela con «Cancelar y reembolsar».' }, 409);
   const momento = new Date();
   const ahora = momento.toISOString();
+  const noEnLinea = `and vendedora <> '${VENDEDORA_EN_LINEA}'`;   // la misma regla en el SQL del batch
   const resultados = await env.DB.batch([
-    ...devolverApartado(env, pedido.id, ahora, `and liquidado_en is null and ${PAGO_EN_LINEA_APLICADO}`),
+    ...devolverApartado(env, pedido.id, ahora, `and liquidado_en is null ${noEnLinea}`),
     env.DB.prepare(
       `update pedidos set estado = 'cancelado', saldo_vence_en = ?, actualizado_en = ?, revision = revision + 1
-       where id = ? and estado = 'apartado' and liquidado_en is null and ${PAGO_EN_LINEA_APLICADO}`,
+       where id = ? and estado = 'apartado' and liquidado_en is null ${noEnLinea}`,
     ).bind(sumarMeses(momento, 1), ahora, pedido.id),
   ]);
   if (!resultados.at(-1)!.meta.changes) return json({ error: 'Alguien más cambió este pedido. Vuelve a abrirlo.' }, 409);
@@ -1083,7 +1085,7 @@ const deOtraTienda = (env: Env, folio: number, tienda: string) => env.DB.prepare
 
 /** null = la ruta no es de pedidos. El permiso (CAJA) ya lo cobro cuentas.ts. `gerencia` y `tienda` salen de la cuenta de Access, nunca del navegador. */
 export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionContext, pathname: string, correo: string, tienda: string, gerencia = false): Promise<Response | null> {
-  const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
+  const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|cancelar-en-linea|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
   if (!m) return null;
   const metodo = request.method;
   const folio = m[1] === undefined ? null : Number(m[1]);
@@ -1111,7 +1113,10 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
       return json({ pedido: { ...conPago, pagos: await pagosDe(env, pedido) } });
     }
   } else if (m[2] === 'cancelar') {
-    if (metodo === 'POST') return cancelarPedido(folio, env, ctx, gerencia);
+    if (metodo === 'POST') return cancelarPedido(folio, env, ctx);
+  } else if (m[2] === 'cancelar-en-linea') {
+    // #1118: vive en en-linea.ts, que importa este módulo; la importación al llamar evita el ciclo al cargar (en-linea.ts usa constantes de aquí).
+    if (metodo === 'POST') return (await import('./en-linea.ts')).cancelarYReembolsar(folio, env, ctx, correo, gerencia);
   } else if (m[2] === 'rechazar-pago') {
     if (metodo === 'POST') return rechazarPago(folio, request, env, correo);
   } else if (m[2] === 'validar-entrega') {
