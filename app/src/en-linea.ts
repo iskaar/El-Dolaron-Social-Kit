@@ -397,8 +397,10 @@ export async function ejecutarReembolsos(env: Env): Promise<number> {
           estado = case when intentos + 1 >= ?3 then 'fallido' else 'pendiente' end where id = ?1 and estado = ?4 returning estado`)
           .bind(r.id, ahora, INTENTOS_REEMBOLSO, r.estado).first<{ estado: string }>();
         if (r.estado === 'pendiente' && fila?.estado === 'fallido')
-          await aGerencia(env, 'Reembolso fallido', `No se pudo reembolsar ${pesosExactos(r.importe)} del pedido P-${r.folio} tras ${INTENTOS_REEMBOLSO} intentos. `
-            + `La app lo seguirá intentando cada ${HORAS_REINTENTO_FALLIDO} horas. También se puede reembolsar a mano en Mercado Pago.`);
+          // No invita a reembolsar a mano: la app sigue con su llave, y uno a mano más un reintento que pase devolvería dos veces.
+          await aGerencia(env, 'Reembolso fallido', `No se pudo reembolsar ${pesosExactos(r.importe)} del pedido P-${r.folio}. `
+            + `La app lo vuelve a intentar sola cada ${HORAS_REINTENTO_FALLIDO} horas. No lo reembolses a mano en Mercado Pago: se podría reembolsar dos veces. `
+            + 'Revisa que la cuenta de Mercado Pago tenga saldo disponible.');
       } catch (error) {
         console.error(JSON.stringify({ mensaje: 'reembolso en línea fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
       }
@@ -598,19 +600,20 @@ const VENTANA_BUSQUEDA_MS = 24 * 3_600_000;
 
 /**
  * El cron (R3, el tercer camino además de la notificación y el regreso del cliente): los pedidos en línea con el pago aún `creado` y un
- * enlace de pago abierto (`url_pago`), creados en las últimas 24 horas, vivos o ya vencidos, los más viejos primero y hasta 20, se buscan en
- * Mercado Pago; cada pago aprobado pasa por `procesarPago`, que es idempotente: uno de un pedido vivo queda `por_confirmar` y uno de un
- * pedido vencido cae en el reembolso tardío (R10), así que da igual si corre antes o después de `vencerPedidos`. Uno que falla no frena a
- * los demás. Nunca lanza; devuelve cuántos pagos aprobados encontró.
- * ponytail: los más viejos primero con tope de 20; con más de 20 sin pagar en 24 horas, los recientes esperan a que los viejos salgan de la
- * ventana. Mejora: ordenar los vivos primero, o marcar cuándo se buscó cada uno.
+ * enlace de pago abierto (`url_pago`), creados en las últimas 24 horas, vivos o ya vencidos, los más nuevos primero y hasta 20, se buscan en
+ * Mercado Pago. Los topes del invitado (R15) dejan los vivos sin pagar en 20 o menos, así que cada vivo se busca en cada corrida y los
+ * vencidos, cuando el tráfico deja lugar. Cada pago aprobado pasa por `procesarPago`, que es idempotente: uno de un pedido vivo queda
+ * `por_confirmar` y uno de un pedido vencido cae en el reembolso tardío (R10), así que da igual si corre antes o después de `vencerPedidos`.
+ * Uno que falla no frena a los demás. Nunca lanza; devuelve cuántos pagos aprobados encontró.
+ * ponytail: tope de 20, los más nuevos primero; con tráfico sostenido, el pago perdido de un pedido vencido puede no volver a buscarse una
+ * vez que sale de los 20 más nuevos. Mejora: marcar cuándo se buscó cada uno y repartir los vencidos entre corridas.
  */
 export async function buscarPagosPerdidos(env: Env, ctx: ExecutionContext): Promise<number> {
   let hallados = 0;
   try {
     const { results } = await env.DB.prepare(`select g.pedido_id from pagos_en_linea g join pedidos p on p.id = g.pedido_id
       where p.vendedora = ? and g.estado = 'creado' and g.url_pago <> '' and g.creado_en >= ?
-      order by g.creado_en, g.pedido_id limit ?`).bind(VENDEDORA_EN_LINEA, new Date(Date.now() - VENTANA_BUSQUEDA_MS).toISOString(), BUSCAR_POR_CORRIDA)
+      order by g.creado_en desc, g.pedido_id desc limit ?`).bind(VENDEDORA_EN_LINEA, new Date(Date.now() - VENTANA_BUSQUEDA_MS).toISOString(), BUSCAR_POR_CORRIDA)
       .all<{ pedido_id: string }>();
     for (const { pedido_id } of results) {
       for (const pagoId of await pagosAprobados(env, pedido_id) ?? []) {   // null: no se pudo leer; el siguiente barrido lo vuelve a intentar

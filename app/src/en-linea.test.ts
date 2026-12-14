@@ -817,7 +817,7 @@ test('barrido: la búsqueda no se puede leer → nada cambia y no lanza; una fal
   assert.ok(errores.length);
 });
 
-test('barrido: no busca pedidos de hace más de 24 horas ni sin url_pago; hasta 20 por corrida, los más viejos primero', async () => {
+test('barrido: no busca pedidos de hace más de 24 horas ni sin url_pago; hasta 20 por corrida, los más nuevos primero', async () => {
   const t = await conPedido();
   const otro = crypto.randomUUID(), viejo = crypto.randomUUID();
   assert.equal((await comprar({ ...ANA, id: otro, telefono: '4440000001', correo: 'b@ejemplo.mx' })).status, 201);
@@ -828,7 +828,7 @@ test('barrido: no busca pedidos de hace más de 24 horas ni sin url_pago; hasta 
   await barrer(t);
   assert.deepEqual(busquedas(), [`https://api.mercadopago.com/v1/payments/search?external_reference=${ID}`]);
 
-  // 22 dentro de la ventana: salen los 20 más viejos.
+  // 22 dentro de la ventana: salen los 20 más nuevos (los vivos siempre entran: los topes del invitado los dejan en 20 o menos).
   db.prepare("update pagos_en_linea set url_pago = 'https://mp/x' where pedido_id = ?").run(otro);
   const ids: string[] = [];
   for (let i = 0; i < 20; i++) {
@@ -842,7 +842,10 @@ test('barrido: no busca pedidos de hace más de 24 horas ni sin url_pago; hasta 
   llamadas = [];
   await barrer(t);
   const buscados = busquedas().map((u) => decodeURIComponent(u.split('=')[1]));
-  assert.deepEqual(buscados, ids);   // los 20 insertados son más viejos que los dos pedidos de la prueba
+  // Los dos pedidos vivos de la prueba son los más nuevos; después, los vencidos del más nuevo al más viejo, y los dos más viejos esperan.
+  assert.equal(buscados.length, 20);
+  assert.deepEqual(buscados.slice(0, 2).sort(), [ID, otro].sort());
+  assert.deepEqual(buscados.slice(2), ids.slice(2).reverse());
 });
 
 test('barrido: dos a la vez no procesan dos veces el mismo pago', async () => {
@@ -878,8 +881,8 @@ test('textoCorreo: cada tipo trae folio, importe en pesos y el enlace del ticket
 /* ---------- ejecutar reembolsos ---------- */
 
 const reembolso = (id: string) => ({ ...db.prepare('select estado, intentos from reembolsos_en_linea where id = ?').get(id) as Record<string, any> });
-const REEMBOLSO_FALLIDO = (folio: number) => `No se pudo reembolsar $250.00 del pedido P-${folio} tras 3 intentos. La app lo seguirá intentando cada 6 horas. `
-  + 'También se puede reembolsar a mano en Mercado Pago.';
+const REEMBOLSO_FALLIDO = (folio: number) => `No se pudo reembolsar $250.00 del pedido P-${folio}. La app lo vuelve a intentar sola cada 6 horas. `
+  + 'No lo reembolses a mano en Mercado Pago: se podría reembolsar dos veces. Revisa que la cuenta de Mercado Pago tenga saldo disponible.';
 /** Un reembolso `pendiente` puesto directo en la tabla (`creado` fija el orden: más viejo primero). */
 const pendiente = (id: string, pago: string, creado: string) => db.prepare(`insert into reembolsos_en_linea
   (id, pedido_id, pago_id, producto_id, nombre, importe, motivo, estado, pedido_por, creado_en, actualizado_en)
@@ -911,7 +914,9 @@ test('Mercado Pago rechaza: intentos 1, 2 y al tercero fallido con aviso a geren
   assert.equal(await ejecutarReembolsos(t.env), 0);
   assert.deepEqual(reembolso('tardio:1001'), { estado: 'fallido', intentos: 3 });
   assert.deepEqual(pushes.slice(1), [{ titulo: 'Reembolso fallido', cuerpo: REEMBOLSO_FALLIDO(t.folio) }]);
-  assert.doesNotMatch(pushes[1].cuerpo, /saldo/i);   // no sugiere que recargar el saldo lo arregla
+  // La app sigue reintentando con su llave: un reembolso a mano más el reintento podría devolver dos veces. El correo dice lo mismo.
+  assert.doesNotMatch(pushes[1].cuerpo, /se puede reembolsar a mano/i);
+  assert.deepEqual(correosGerencia.filter((c) => c.subject === 'Reembolso fallido').map((c) => c.text), [REEMBOLSO_FALLIDO(t.folio)]);
   // Antes de 6 horas un fallido no se vuelve a mandar, y el cliente sigue a deber: `reembolsado` no se toca.
   assert.equal(await ejecutarReembolsos(t.env), 0);
   assert.equal(reembolsosMP.length, 3);
