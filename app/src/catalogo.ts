@@ -11,7 +11,7 @@ import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { TALLAS } from '../public/tallas.js';
 import { PUBLICABLE_SIN_EXISTENCIA } from './mercadolibre.ts';
 import { TIENDAS, TIENDA_CENTRAL, esTienda } from './cuentas.ts';
-import { EN_CAJA_OFRECIDA, cajasPublicas } from './mayoreo.ts';
+import { EN_CAJA_PUBLICADA, cajasPublicas } from './mayoreo.ts';
 import { sinAcentosSql, normalizarBusqueda, registrarBusqueda } from './busqueda.ts';
 
 const POR_PAGINA = 24;
@@ -206,7 +206,7 @@ async function foto(env: Env, codigo: string, recorte = false): Promise<Response
   // Una pieza apartada (stock 0) sigue enseñando su foto: «Mis apartados» del portal (#669) la pide aqui. No se sirve ninguna otra sin existencia.
   const p = await env.DB.prepare(`select p.id, p.foto_key, p.recorte_estado, p.recorte_revision from productos p
     where (${VENDIBLE} or (p.codigo like 'ED-%' and p.propietario = 'dolaron' and exists (select 1 from pedido_lineas l join pedidos d on d.id = l.pedido_id
-      where l.producto_id = p.id and d.estado = 'apartado')) or ${EN_CAJA_OFRECIDA}) and p.codigo = ?`)   // #1134: y la que va en una caja de mayoreo
+      where l.producto_id = p.id and d.estado = 'apartado')) or ${EN_CAJA_PUBLICADA}) and p.codigo = ?`)   // #1134: y la que va en una caja de mayoreo
     .bind(codigo).first<{ id: string; foto_key: string; recorte_estado: string | null; recorte_revision: string | null }>();
   const objeto = p && (!recorte || (p.recorte_estado === 'listo' && p.recorte_revision === 'ok')) && await env.FOTOS.get(recorte ? `recortes/${p.id}.webp` : p.foto_key);
   if (!objeto) return no();

@@ -57,8 +57,19 @@
   #bloqueo p { font-size: 22px; font-weight: 700; margin: 0 0 12px; }
   #bloqueo button, #conteo button { font-size: 18px; padding: 14px 22px; }
   #conteo input { font-size: 28px; width: 100%; margin: 8px 0; }
-  .mayoreo { flex-basis: 100%; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 14px; }
-  .mayoreo input { width: 72px; padding: 8px; border: 1px solid var(--linea); border-radius: 8px; font-size: 16px; }
+  /* #1134: medidor de una caja de mayoreo. El color nunca va solo: el texto dice qué falta, qué sobra o que ya está lista. */
+  #nuevo-caja label, #tamano { max-width: 100%; }
+  .medida { margin: 12px 0 0; }
+  .medida b { font-size: 22px; }
+  .barra { position: relative; height: 14px; margin-top: 4px; background: #eef1f6; border-radius: 7px; overflow: hidden; }
+  .barra i { display: block; height: 100%; background: var(--azul); }
+  .barra u { position: absolute; top: 0; bottom: 0; border: solid #1a1f2b; border-width: 0 2px; background: rgba(44, 122, 63, .22); }
+  .medida.listo .barra i { background: var(--verde); }
+  .medida.pasado .barra i { background: var(--rojo); }
+  .faltas { margin: 12px 0 0; padding-left: 20px; font-size: 15px; font-weight: 600; color: #7a4a00; }
+  .faltas li { margin-bottom: 4px; }
+  .lista-ok { margin: 12px 0 0; color: var(--verde); font-weight: 700; }
+  .muchos-dias { margin: 8px 0 0; padding: 8px 12px; border-left: 8px solid #c98f00; border-radius: 8px; background: #fff3c4; color: #4d3800; font-weight: 700; }
   [hidden] { display: none !important; }
 </style>
 <script src="/cajero.js"></script>
@@ -86,9 +97,18 @@
       </div>
       <p class="vacio">Cada bulto sale de Soledad; escanea la etiqueta de cada pieza, ciérralo e imprime su etiqueta. Las bandas y los botes viajan sin escanear.</p>
     </div>
-    <div class="panel" id="abierto" hidden>
-      <h2>Bulto <span class="folio" id="folio-abierto"></span> → <span id="destino-abierto"></span></h2>
+    <div class="panel" id="nuevo-caja">
+      <h2>Armar una caja de mayoreo</h2>
       <div class="fila">
+        <label>Tamaño <select id="tamano"></select></label>
+        <button type="button" id="crear-caja">Abrir caja de mayoreo</button>
+      </div>
+      <p class="vacio">Se vende completa y con su lista publicada: no es caja sorpresa. Sale de Soledad y sus piezas quedan apartadas en la caja hasta que se venda o regrese a piso. Máximo <span id="max-iguales"></span> piezas iguales; la despensa no entra.</p>
+      <p class="aviso" id="aviso-caja" role="status"></p>
+    </div>
+    <div class="panel" id="abierto" hidden>
+      <h2><span id="clase-abierto">Bulto</span> <span class="folio" id="folio-abierto"></span> → <span id="destino-abierto"></span></h2>
+      <div class="fila" id="fila-escanear">
         <input type="text" id="codigo" placeholder="Escanea la etiqueta o escribe el código" autocomplete="off" inputmode="text">
         <button type="button" id="agregar">Agregar</button>
       </div>
@@ -96,8 +116,12 @@
       <div id="rechazadas-armar"></div>
       <div id="lineas"></div>
       <p class="total" id="resumen-abierto"></p>
+      <div id="medidor" hidden></div>
       <div class="fila">
         <button type="button" id="cerrar">Cerrar e imprimir etiqueta</button>
+        <button type="button" id="publicar" hidden>Publicar e imprimir etiqueta</button>
+        <button type="button" class="claro" id="despublicar" hidden>Despublicar para cambiarla</button>
+        <button type="button" class="claro" id="reimprimir-caja" hidden>Reimprimir etiqueta</button>
         <button type="button" class="peligro" id="cancelar">Cancelar bulto</button>
         <button type="button" class="claro" id="soltar">Dejar para después</button>
       </div>
@@ -105,6 +129,10 @@
     <div class="panel">
       <h2>Bultos abiertos</h2>
       <div id="abiertos"></div>
+    </div>
+    <div class="panel">
+      <h2>Cajas de mayoreo</h2>
+      <div id="cajas"></div>
     </div>
   </section>
 
@@ -181,7 +209,7 @@
 </dialog>
 <dialog id="conteo" aria-labelledby="conteo-titulo">
   <h2 id="conteo-titulo">Cuenta las piezas de la caja</h2>
-  <p class="vacio">Cuéntalas una por una y escribe cuántas son. El bulto solo se cierra si coincide con el sistema.</p>
+  <p class="vacio" id="conteo-texto">Cuéntalas una por una y escribe cuántas son. El bulto solo se cierra si coincide con el sistema.</p>
   <input type="text" id="conteo-n" inputmode="numeric" autocomplete="off" aria-label="Piezas contadas en la caja" maxlength="4">
   <p class="aviso" id="aviso-conteo" role="alert"></p>
   <div class="fila"><button type="button" id="conteo-ok">Cerrar e imprimir etiqueta</button><button type="button" class="claro" id="conteo-cancelar">Cancelar</button></div>
@@ -190,6 +218,7 @@
 import { escucharLector } from '/lector.js';
 import { tsplBulto, conectarEtiquetera, etiqueteraLista, mandarTspl, errorEnvio } from '/etiquetera.js';
 import { agruparLineas, contadores } from '/bultos-lista.js';
+import { TAMANOS, MAX_IGUALES } from '/mayoreo-tamanos.js';
 
 const $ = (id) => document.getElementById(id);
 const escapar = (texto) => String(texto ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -288,7 +317,7 @@ $('fila-origen').hidden = !dueno;   // solo gerencia arma desde una sucursal (re
 // Un renglón por artículo (×n); «Quitar» saca el renglón más reciente del grupo, por la misma ruta de siempre.
 const lineas = (b) => b.lineas.length === 0 ? '<p class="vacio">Sin piezas todavía.</p>' : agruparLineas(b.lineas).map((g) => `
   <div class="fila"><span class="grande"><b>${escapar(g.codigo)}</b> ${escapar(g.nombre)} <small>×${g.total} · ${pesos(g.precio)}</small></span>
-    ${b.estado === 'abierto' ? `<button type="button" class="claro" data-quitar="${g.ultima.id}">Quitar ${g.ultima.cantidad}</button>` : ''}</div>`).join('');
+    ${b.estado === 'abierto' && !b.mayoreo?.publicada ? `<button type="button" class="claro" data-quitar="${g.ultima.id}">Quitar ${g.ultima.cantidad}</button>` : ''}</div>`).join('');
 /** Un rechazo: suena, bloquea hasta «Entendido», queda en la lista de su pantalla y en el aviso de arriba (#1081). */
 function rechazar(pantalla, { codigo = '', texto, ...extra }) {
   const folio = (pantalla === 'armar' ? abierto : recibiendo)?.folio ?? '';
@@ -311,12 +340,69 @@ function pintarAbierto(b) {
   $('abierto').hidden = !abierto;
   pintarRechazos('armar');
   if (!abierto) return;
+  const caja = b.mayoreo ?? null;   // #1134: una caja de mayoreo no se cierra: se publica
+  $('clase-abierto').textContent = caja ? caja.nombre : 'Bulto';
   $('folio-abierto').textContent = b.folio;
   $('destino-abierto').textContent = b.destino_nombre;
   $('lineas').innerHTML = lineas(b);
   $('resumen-abierto').textContent = `${b.piezas} pieza${b.piezas === 1 ? '' : 's'} · ${pesos(b.valor)} a precio de hoy`;
   $('cerrar').disabled = b.piezas === 0;
+  $('cerrar').hidden = !!caja;
+  $('fila-escanear').hidden = !!caja?.publicada;
+  $('medidor').hidden = !caja;
+  $('medidor').innerHTML = caja ? medidor(b) : '';
+  $('publicar').hidden = !caja || caja.publicada;
+  $('publicar').disabled = !caja || caja.faltas.length > 0;
+  $('despublicar').hidden = $('reimprimir-caja').hidden = !caja?.publicada;
+  $('cancelar').textContent = caja ? 'Regresar todo a piso' : 'Cancelar bulto';
 }
+
+/* ---------- cajas de mayoreo (#1134): tamaño y precio fijos; el medidor dice qué falta o sobra para publicar ---------- */
+$('tamano').innerHTML = Object.entries(TAMANOS).map(([c, t]) => `<option value="${c}">${t.nombre} · ${t.piezas} piezas · ${pesos(t.precio)}</option>`).join('');
+$('max-iguales').textContent = MAX_IGUALES;
+const hace = (dias) => dias === 0 ? 'hoy' : dias === 1 ? 'hace 1 día' : `hace ${dias} días`;
+const muchosDias = (c) => c.avisar ? `<p class="muchos-dias">Lleva ${c.dias} días publicada sin venderse: regrésala a piso o avisa a gerencia.</p>` : '';
+function medidor(b) {
+  const c = b.mayoreo, tope = c.valor_max * 1.1, pct = (n, de) => Math.min(100, Math.round((n / de) * 1000) / 10);
+  const clase = (ok, pasado) => ok ? ' listo' : pasado ? ' pasado' : '';
+  return `
+    <div class="medida${clase(b.piezas === c.piezas_meta, b.piezas > c.piezas_meta)}"><b>${b.piezas} de ${c.piezas_meta}</b> piezas
+      <div class="barra" role="progressbar" aria-label="Piezas de la caja" aria-valuemin="0" aria-valuemax="${c.piezas_meta}" aria-valuenow="${Math.min(b.piezas, c.piezas_meta)}"><i style="width:${pct(b.piezas, c.piezas_meta)}%"></i></div></div>
+    <div class="medida${clase(b.valor >= c.valor_min && b.valor <= c.valor_max, b.valor > c.valor_max)}"><b>${pesos(b.valor)}</b> en tienda · debe quedar entre ${pesos(c.valor_min)} y ${pesos(c.valor_max)}
+      <div class="barra" aria-hidden="true"><i style="width:${pct(b.valor, tope)}%"></i><u style="left:${pct(c.valor_min, tope)}%;width:${pct(c.valor_max - c.valor_min, tope)}%"></u></div></div>
+    ${c.publicada ? `<p class="lista-ok">✓ Publicada ${hace(c.dias)} en el sitio: se vende completa en ${pesos(c.precio)}. No se le cambian piezas.</p>${muchosDias(c)}`
+      : c.faltas.length ? `<ul class="faltas">${c.faltas.map((f) => `<li>${escapar(f)}</li>`).join('')}</ul>`
+      : `<p class="lista-ok">✓ Lista para publicar: se vende completa en ${pesos(c.precio)}.</p>`}`;
+}
+async function cargarCajas() {
+  const r = await pedir('/api/bultos?mayoreo=1');
+  $('cajas').innerHTML = !r.ok || r.cuerpo.length === 0 ? '<p class="vacio">No hay cajas de mayoreo armadas.</p>' : r.cuerpo.map((b) => { const c = b.mayoreo; return `
+    <div class="fila"><span class="folio">${b.folio}</span>
+      <span class="grande">${escapar(c.nombre)} <small>${b.piezas} de ${c.piezas_meta} piezas · ${pesos(b.valor)} en tienda · se vende en ${pesos(c.precio)}</small><br>
+        <small>${c.publicada ? `Publicada ${hace(c.dias)}` : c.faltas.length ? 'En armado' : 'En armado: lista para publicar'}</small>${muchosDias(c)}</span>
+      <button type="button" class="claro" data-abrir="${b.folio}">${c.publicada ? 'Ver' : 'Continuar'}</button></div>`; }).join('');
+}
+$('cajas').addEventListener('click', (e) => { const b = e.target.closest('[data-abrir]'); if (b) abrir(b.dataset.abrir); });
+$('crear-caja').addEventListener('click', async () => {
+  if (faltaGuardar()) return;
+  const r = await pedir('/api/bultos', { id: crypto.randomUUID(), destino: 'mayoreo', tamano: $('tamano').value }).catch(() => ({ ok: false, cuerpo: { error: 'Sin red. Intenta otra vez.' } }));
+  aviso('aviso-caja', r.ok ? '' : r.cuerpo.error ?? 'No se pudo abrir la caja.');
+  if (!r.ok) return;
+  pintarAbierto(r.cuerpo);
+  cargarCajas();
+  $('codigo').focus();
+});
+$('despublicar').addEventListener('click', async () => {
+  if (!abierto) return;
+  const r = await pedir(`/api/bultos/${abierto.folio}/despublicar`, {}).catch(() => ({ ok: false, cuerpo: { error: 'Sin red. Intenta otra vez.' } }));
+  if (!r.ok) return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo despublicar.');
+  pintarAbierto(r.cuerpo);
+  aviso('aviso-armar', 'Ya no sale en el sitio: puedes cambiarle piezas. Sigue apartada hasta que la regreses a piso.', true);
+  cargarCajas();
+  $('codigo').focus();
+});
+$('reimprimir-caja').addEventListener('click', () => { if (abierto) imprimirEtiqueta(abierto, 'aviso-armar'); });
+
 async function abrir(folio) {
   const r = await pedir(`/api/bultos/${folio}`);
   if (!r.ok) return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo abrir el bulto.');
@@ -329,6 +415,7 @@ async function cargarAbiertos() {
   $('abiertos').innerHTML = !r.ok || r.cuerpo.length === 0 ? '<p class="vacio">No hay bultos abiertos.</p>' : r.cuerpo.map((b) => `
     <div class="fila"><span class="folio">${b.folio}</span><span class="grande">→ ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}</small></span>
       <button type="button" class="claro" data-abrir="${b.folio}">Continuar</button></div>`).join('');
+  cargarCajas();   // #1134: su lista va aparte, pero se refresca en los mismos momentos
 }
 $('abiertos').addEventListener('click', (e) => { const b = e.target.closest('[data-abrir]'); if (b) abrir(b.dataset.abrir); });
 $('crear').addEventListener('click', async () => {
@@ -404,11 +491,13 @@ $('lineas').addEventListener('click', async (e) => {
 });
 $('soltar').addEventListener('click', () => { if (faltaGuardar()) return; pintarAbierto({ estado: '' }); cargarAbiertos(); });
 $('cancelar').addEventListener('click', async () => {
-  if (!abierto || faltaGuardar() || !confirm(`¿Cancelar el bulto ${abierto.folio}? Todas sus piezas vuelven a la existencia de origen.`)) return;
+  const caja = !!abierto?.mayoreo;
+  if (!abierto || faltaGuardar() || !confirm(caja ? `¿Regresar a piso la caja ${abierto.folio}? ${abierto.mayoreo.publicada ? 'Sale del sitio y todas' : 'Todas'} sus piezas vuelven a la existencia de Soledad.`
+    : `¿Cancelar el bulto ${abierto.folio}? Todas sus piezas vuelven a la existencia de origen.`)) return;
   const r = await pedir(`/api/bultos/${abierto.folio}/cancelar`, {});
   if (!r.ok) return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo cancelar.');
   pintarAbierto({ estado: '' });
-  aviso('aviso-armar', 'Bulto cancelado: todo volvió al origen.', true);
+  aviso(caja ? 'aviso-caja' : 'aviso-armar', caja ? `Caja ${r.cuerpo.folio} cancelada: todo volvió a piso.` : 'Bulto cancelado: todo volvió al origen.', true);
   cargarAbiertos();
 });
 
@@ -416,29 +505,50 @@ $('cancelar').addEventListener('click', async () => {
 async function imprimirEtiqueta(b, aviso_) {
   // Pedir la impresora gasta el permiso del clic: va antes de cualquier espera.
   if (!etiqueteraLista()) {
-    try { await conectarEtiquetera(); } catch (error) { aviso(aviso_, `No se conectó la impresora: ${error.message}. El bulto quedó cerrado; reimprime desde «En camino».`); return false; }
+    try { await conectarEtiquetera(); } catch (error) { aviso(aviso_, `No se conectó la impresora: ${error.message}. ${b.mayoreo ? 'La caja quedó publicada; toca «Reimprimir etiqueta».' : 'El bulto quedó cerrado; reimprime desde «En camino».'}`); return false; }
   }
   const ok = await mandarTspl(tsplBulto(b.etiqueta));
-  aviso(aviso_, ok ? `Etiqueta de ${b.folio} impresa. Pégala al bulto.` : `No salió la etiqueta (${errorEnvio() || 'sin enlace'}). Reimprime desde «En camino».`, ok);
+  aviso(aviso_, ok ? `Etiqueta de ${b.folio} impresa. Pégala ${b.mayoreo ? 'a la caja' : 'al bulto'}.` : `No salió la etiqueta (${errorEnvio() || 'sin enlace'}). ${b.mayoreo ? 'Toca «Reimprimir etiqueta».' : 'Reimprime desde «En camino».'}`, ok);
   return ok;
 }
 // #1081: antes de cerrar se cuentan las piezas de la caja y se escribe el número; solo cierra si es el del sistema. El clic de «Cerrar e imprimir
 // etiqueta» del diálogo es el gesto que gasta el permiso de la impresora, igual que antes el del botón: la comparación es local y no espera nada.
-$('cerrar').addEventListener('click', () => {
+// #1134: publicar una caja de mayoreo pasa por el mismo conteo: lo anunciado tiene que ser lo que hay en la caja.
+const CONTEO = {
+  cerrar: { texto: $('conteo-texto').textContent, boton: $('conteo-ok').textContent },
+  publicar: { texto: 'Cuéntalas una por una y escribe cuántas son. La caja solo se publica si coincide con el sistema.', boton: 'Publicar e imprimir etiqueta' },
+};
+let conteoPara = 'cerrar';
+function pedirConteo(para) {
   if (!abierto || faltaGuardar()) return;
+  conteoPara = para;
+  $('conteo-texto').textContent = CONTEO[para].texto; $('conteo-ok').textContent = CONTEO[para].boton;
   $('conteo-n').value = ''; aviso('aviso-conteo', '');
   $('conteo').showModal();
   $('conteo-n').focus();
-});
+}
+$('cerrar').addEventListener('click', () => pedirConteo('cerrar'));
+$('publicar').addEventListener('click', () => pedirConteo('publicar'));
 $('conteo-cancelar').addEventListener('click', () => $('conteo').close());
 $('conteo-n').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('conteo-ok').click(); } });
 $('conteo-ok').addEventListener('click', async () => {
   if (!abierto || faltaGuardar()) return;
   const dicho = $('conteo-n').value.trim();
   if (!/^\d{1,4}$/.test(dicho)) return aviso('aviso-conteo', 'Escribe cuántas piezas contaste en la caja.');
-  if (Number(dicho) !== abierto.piezas) return aviso('aviso-conteo', `Contaste ${Number(dicho)} y el sistema tiene ${abierto.piezas}: revisa la lista antes de cerrar.`);
+  if (Number(dicho) !== abierto.piezas) return aviso('aviso-conteo', `Contaste ${Number(dicho)} y el sistema tiene ${abierto.piezas}: revisa la lista antes de ${conteoPara === 'publicar' ? 'publicar' : 'cerrar'}.`);
   const folio = abierto.folio;
   $('conteo').close();
+  if (conteoPara === 'publicar') {
+    const r = await pedir(`/api/bultos/${folio}/publicar`, {}).catch(() => ({ ok: false, cuerpo: { error: 'Sin red. Intenta otra vez.' } }));
+    if (!r.ok) {
+      if (r.cuerpo.faltas && abierto?.folio === folio) await abrir(folio);   // la caja cambió: el medidor se pone al día
+      return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo publicar.');
+    }
+    rechazosArmar.quitar(folio);
+    pintarAbierto(r.cuerpo);   // sigue a la vista: congelada, con su aviso y «Reimprimir etiqueta»
+    await imprimirEtiqueta(r.cuerpo, 'aviso-armar');
+    return cargarCajas();
+  }
   const r = await pedir(`/api/bultos/${folio}/cerrar`, {});
   if (!r.ok) return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo cerrar.');
   const cerrado = r.cuerpo;
@@ -455,26 +565,9 @@ async function cargarCamino() {
   $('camino').innerHTML = !r.ok || cerrados.length === 0 ? '<p class="vacio">No hay bultos en camino.</p>' : cerrados.map((b) => `
     <div class="fila"><span class="folio">${b.folio}</span>
       <span class="grande">${escapar(b.origen_nombre)} → ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}${b.recibidas ? ` · ${b.recibidas} ya recibidas` : ''}${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''} · ${pesos(b.valor)}</small></span>
-      <button type="button" class="claro" data-imprimir="${b.folio}">Reimprimir etiqueta</button>${dueno ? mayoreo(b) : ''}</div>`).join('') + '<p class="aviso" id="aviso-camino" role="status"></p>';
+      <button type="button" class="claro" data-imprimir="${b.folio}">Reimprimir etiqueta</button></div>`).join('') + '<p class="aviso" id="aviso-camino" role="status"></p>';
 }
-// Cajas de mayoreo (#1134): gerencia pone el % y la caja sale con su manifiesto en eldolaron.com/mayoreo. Al recibir una pieza se oculta sola.
-const mayoreo = (b) => `<span class="mayoreo" data-folio="${b.folio}"><label>Descuento de mayoreo
-    <input type="number" min="1" max="50" step="1" inputmode="numeric" value="${b.oferta?.descuento ?? ''}"> %</label>
-  <button type="button" class="claro" data-ofrecer>${b.oferta ? 'Cambiar' : 'Ofrecer al público'}</button>${b.oferta ? `
-  <button type="button" class="claro" data-retirar>Quitar del sitio</button>
-  <small>${b.oferta.completa ? `En el sitio a ${pesos(b.oferta.precio)}` : 'Oculta: ya se recibió o vendió una pieza'}</small>` : ''}</span>`;
 $('camino').addEventListener('click', async (e) => {
-  const oferta = e.target.closest('[data-ofrecer], [data-retirar]');
-  if (oferta) {
-    const caja = oferta.closest('[data-folio]'), quitar = oferta.matches('[data-retirar]');
-    oferta.disabled = true;
-    const r = await pedir(`/api/bultos/${caja.dataset.folio}/${quitar ? 'retirar-oferta' : 'ofrecer'}`, quitar ? {} : { descuento: Number(caja.querySelector('input').value) })
-      .catch(() => ({ ok: false, cuerpo: { error: 'Sin red. Intenta otra vez.' } }));
-    oferta.disabled = false;
-    if (r.ok) await cargarCamino();
-    const o = r.cuerpo.oferta;
-    return aviso('aviso-camino', !r.ok ? r.cuerpo.error ?? 'No se pudo guardar.' : o ? `${caja.dataset.folio} se ofrece a ${pesos(o.precio)} (−${o.descuento} %).` : `${caja.dataset.folio} ya no se ofrece.`, r.ok);
-  }
   const b = e.target.closest('[data-imprimir]');
   if (!b) return;
   const r = await pedir(`/api/bultos/${b.dataset.imprimir}`);
