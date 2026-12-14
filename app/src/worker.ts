@@ -75,7 +75,7 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
-import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, aplicarPendientes, CAJA_EN_LINEA } from './en-linea.ts';
+import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, aplicarPendientes, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
@@ -3255,9 +3255,13 @@ export default {
         return await firmarRecoleccion(env, firmar[1].toLowerCase(), correo, gerenciaFirma ? '' : tienda);
       }
       // #800: un toque cierra un aviso de apartado, a nombre de quien lo hace. Quien no es dueño solo marca lo de su tienda.
-      const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso)$/i);
+      // #1118: «No la encuentro» (faltante) va por la misma puerta y la misma regla de tienda; reembolsa y avisa por su cuenta.
+      const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso|faltante)$/i);
       if (marcarPedido && request.method === 'POST') {
-        const r = await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), marcarPedido[3] as Accion, correo, usuario?.roles.includes('dueno') ? '' : tienda);
+        const terminal = usuario?.roles.includes('dueno') ? '' : tienda;
+        const r = marcarPedido[3].toLowerCase() === 'faltante'
+          ? await marcarFaltante(env, ctx, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), correo, terminal)
+          : await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), marcarPedido[3] as Accion, correo, terminal);
         // #1118: separar la última pieza de una compra en línea pagada registra su pago. No cambia la respuesta; se espera para que la
         // lista que se lee después ya lo traiga (aplicarSiCompleto nunca lanza).
         if (r === 'ok' && marcarPedido[3] === 'separar') {

@@ -31,16 +31,20 @@ const LISTAS = {
 } as const;
 
 interface FilaAviso {
-  folio: number; cliente: string; recoge_en: string; vendedora: string; canal: string | null; producto_id: string; cantidad: number;
-  tienda: string; enviada_desde: string | null; codigo: string; nombre: string;
+  folio: number; cliente: string; telefono: string; recoge_en: string; vendedora: string; canal: string | null; producto_id: string; cantidad: number;
+  tienda: string; enviada_desde: string | null; codigo: string; nombre: string; en_linea: number;
 }
 
-/** Las cuatro listas de las tiendas dadas (claves de TIENDAS: seguras para el SQL). */
+/**
+ * Las cuatro listas de las tiendas dadas (claves de TIENDAS: seguras para el SQL). #1118: cada fila de por separar dice si es una compra en
+ * línea pagada y por confirmar (`en_linea`: «Pagado en línea» y «No la encuentro») y, solo entonces, el WhatsApp del cliente.
+ */
 export async function avisosDePedidos(env: Env, tiendas: readonly string[]) {
   const donde = `l.tienda in (${tiendas.filter(esTienda).map((t) => `'${t}'`).join(', ') || "''"})`;
   const desde = new Date(Date.now() - DIAS_REGRESAR * 86_400_000).toISOString();
-  const leer = async (condicion: string) => (await env.DB.prepare(
-    `select p.folio, p.cliente, p.recoge_en, p.vendedora, u.nombre as canal, l.producto_id, l.cantidad, l.tienda, l.enviada_desde, pr.codigo, pr.nombre
+  const leer = async (condicion: string, i: number) => (await env.DB.prepare(
+    `select p.folio, p.cliente, p.telefono, p.recoge_en, p.vendedora, u.nombre as canal, l.producto_id, l.cantidad, l.tienda, l.enviada_desde, pr.codigo, pr.nombre,
+       p.vendedora = 'en-linea' and exists (select 1 from pagos_en_linea g where g.pedido_id = p.id and g.estado = 'por_confirmar') as en_linea
      from pedido_lineas l join pedidos p on p.id = l.pedido_id join productos pr on pr.id = l.producto_id
        left join usuarios u on u.correo = p.vendedora
      where ${donde} and ${condicion} order by p.folio, pr.nombre limit 100`,
@@ -49,6 +53,7 @@ export async function avisosDePedidos(env: Env, tiendas: readonly string[]) {
     canal: f.vendedora === 'portal' ? 'Portal' : f.canal || 'Tienda',
     tienda: f.tienda, tienda_nombre: nombreTienda(f.tienda), recoge_en: f.recoge_en, recoge_en_nombre: nombreTienda(f.recoge_en),
     desde: f.enviada_desde, desde_nombre: f.enviada_desde ? nombreTienda(f.enviada_desde) : null,
+    ...(i === 0 ? { en_linea: !!f.en_linea, ...(f.en_linea ? { telefono: f.telefono } : {}) } : {}),   // 0 = por_separar
   }));
   const [por_separar, por_mandar, por_llegar, por_regresar] = await Promise.all(Object.values(LISTAS).map(leer));
   return { por_separar, por_mandar, por_llegar, por_regresar };
