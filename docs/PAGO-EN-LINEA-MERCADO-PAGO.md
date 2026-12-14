@@ -1,6 +1,6 @@
 # Pago con tarjeta en línea con Mercado Pago (Issue #1118)
 
-13/12/2026 · **Diseño; no cambia código.** Revisado por un lector independiente el mismo día (sus correcciones al código citado ya están incorporadas). Reabre la decisión D4 de [UX-COMPRA.md](UX-COMPRA.md) («Mercado Pago: no por ahora», 31/10). Leído sobre `main` 59a07d7.
+13/12/2026 · **Diseño aprobado por Isaac el 13/12/2026** («me gusta»), con sus respuestas a P1 y P6 ya incorporadas; no cambia código. Revisado por un lector independiente el mismo día (sus correcciones al código citado ya están incorporadas). Reabre la decisión D4 de [UX-COMPRA.md](UX-COMPRA.md) («Mercado Pago: no por ahora», 31/10). Leído sobre `main` 59a07d7.
 
 Marcas: **[ISAAC]** = lo decidió Isaac en la conversación del 13/12; **[PROPUESTA]** = lo propone este documento y Isaac lo puede corregir; **[CÓDIGO]** = leído en el repositorio; **[MP-LEÍDO]** = leído en la documentación o ayuda de Mercado Pago México el 13/12 (la herramienta devuelve un resumen de la página, no el HTML); **[SIN VERIFICAR]** = memoria o inferencia: se confirma con una llamada real en sandbox antes de depender de ello.
 
@@ -22,6 +22,8 @@ Hoy nadie puede pagarle a El Dolarón sin que una persona revise un comprobante.
 | 4 | Se manda un **ticket por correo**, con un **QR** que el cliente presenta para que le entreguen. | [ISAAC] |
 | 5 | El dinero **no se da por cobrado hasta que piso confirme** que cada pieza está. | [ISAAC] |
 | 6 | Camino B: **se cobra al momento y se reembolsa** lo que falte (parte o todo). No se usa la «reserva de fondos» de Mercado Pago. | [ISAAC] |
+| 7 | Para entregar basta el QR o la clave del ticket; **sin ticket, los últimos 4 dígitos del teléfono** con que se hizo el pedido. Lo más fácil y seguro, a criterio de este documento (R16). | [ISAAC] |
+| 8 | La cuenta de Mercado Pago que recibe **cambiará más adelante**; lo contable no detiene esto. | [ISAAC] |
 
 ## 3. Metas, lo que no se hace y lo que sería un fracaso
 
@@ -138,7 +140,7 @@ Hoy nadie puede pagarle a El Dolarón sin que una persona revise un comprobante.
 **Acceso y abuso**
 
 - R15. Comprar como invitado es una escritura pública sin sesión. Topes [PROPUESTA]: 10 piezas por pedido (como el portal), 2 pedidos sin pagar a la vez por teléfono o correo, 20 pedidos de invitado sin pagar en toda la tienda (pasado ese número: «Intenta en unos minutos o regístrate»), más el tope por IP que ya tiene el host público.
-- R16. El enlace del ticket lleva una clave aleatoria de al menos 128 bits; quien la tiene ve el pedido y su QR, y nada más. El QR lleva el folio y una clave que el servidor valida; el folio solo no entrega nada. En v1 la validación del QR **se registra pero no bloquea** el cierre en caja [PROPUESTA, pregunta abierta P6]: un pedido entregado sin «QR validado» queda a la vista de gerencia. Si el cliente perdió el ticket, el personal puede entregar verificando nombre, teléfono y correo.
+- R16. El enlace del ticket lleva una clave aleatoria de al menos 128 bits; quien la tiene ve el pedido y su QR, y nada más. El QR lleva el folio y una clave que el servidor valida; el folio solo no entrega nada. La validación **se registra pero no bloquea** el cierre en caja [ISAAC 13/12, P6]. Dos caminos: (a) QR o clave corta del ticket → «QR validado»; (b) sin ticket, el personal pide el nombre y los **últimos 4 dígitos del teléfono** del pedido, Pedidos los comprueba contra el servidor y queda «Entregado con teléfono» (quién y cuándo). Un pedido cerrado sin (a) ni (b) queda a la vista de gerencia. El QR es el camino seguro (clave aleatoria); los 4 dígitos son el respaldo cómodo: los conoce cualquiera que tenga el número del cliente, por eso quedan registrados aparte. Mandar el código por WhatsApp no entra en v1: un mensaje que inicia el negocio necesita una plantilla aprobada por Meta [SIN VERIFICAR] y otra integración; se reconsidera si la prueba del correo falla.
 - R17. La ruta de notificaciones de Mercado Pago vive en el host público con un segmento secreto en la ruta (como la de Mercado Libre) y además valida la firma.
 - R18. Sin el secreto del Access Token la función está **apagada**: el botón «Pagar con tarjeta» no aparece y las rutas responden 404. El sandbox usa credenciales de prueba, nunca las de producción.
 
@@ -180,7 +182,7 @@ vencido ──(pago aprobado tarde)──▶ reembolsado
 
 ## 9. Pruebas
 
-- **Automáticas** (`npm test`, Mercado Pago detrás de una función que las pruebas sustituyen): monto que no coincide; notificación repetida; notificación y regreso del cliente a la vez; pago aprobado tras el vencimiento (R10); el cron no vence un pedido con pago aprobado (R9); «No la encuentro» con una de varias piezas, con la única pieza y dos veces seguidas; reembolso que falla y se reintenta sin duplicarse; envío gratis que no se cobra al bajar de $1,000 (R7); el precio de catálogo cambia después del pago y la caja cobra lo pagado (R19); un pedido en línea con el teléfono de un socio no aparece en «Mis apartados» ni acepta «Ya pagué»; un pedido en línea sin pagar no avisa ni sale en «por separar»; un pedido pagado para recoger no vence a los 7 días (R9); pieza en otra sucursal: confirmado sin QR hasta que llega; topes del invitado (R15); ticket con clave incorrecta; función apagada sin secretos (R18); el abono en línea no aparece en ningún corte (R6).
+- **Automáticas** (`npm test`, Mercado Pago detrás de una función que las pruebas sustituyen): monto que no coincide; notificación repetida; notificación y regreso del cliente a la vez; pago aprobado tras el vencimiento (R10); el cron no vence un pedido con pago aprobado (R9); «No la encuentro» con una de varias piezas, con la única pieza y dos veces seguidas; reembolso que falla y se reintenta sin duplicarse; envío gratis que no se cobra al bajar de $1,000 (R7); el precio de catálogo cambia después del pago y la caja cobra lo pagado (R19); validar la entrega con QR, con clave corta, con los 4 dígitos correctos y con 4 dígitos equivocados (R16); un pedido en línea con el teléfono de un socio no aparece en «Mis apartados» ni acepta «Ya pagué»; un pedido en línea sin pagar no avisa ni sale en «por separar»; un pedido pagado para recoger no vence a los 7 días (R9); pieza en otra sucursal: confirmado sin QR hasta que llega; topes del invitado (R15); ticket con clave incorrecta; función apagada sin secretos (R18); el abono en línea no aparece en ningún corte (R6).
 - **Sandbox con credenciales de prueba:** una compra completa con tarjeta de prueba aprobada y una rechazada; confirmar las llamadas marcadas [SIN VERIFICAR] (firma, exclusión de medios, vencimiento de la preferencia, reembolso parcial).
 - **Con personas y hardware (no lo sustituye el navegador):** que el correo llegue a Gmail y Outlook sin caer en spam; leer el QR del ticket en Pedidos con el lector y con la cámara desde la pantalla de un celular; una compra real de bajo monto en producción con reembolso, autorizada por Isaac.
 
@@ -192,12 +194,12 @@ Nombres de rutas, tablas, columnas y archivos; el formato exacto del QR y de la 
 
 | # | Qué | Por qué |
 | --- | --- | --- |
-| P1 | Confirmar **qué cuenta de Mercado Pago** recibe estos cobros y crear ahí la aplicación (aparte de la de Mercado Libre), con credenciales de prueba y de producción. | El dinero cae en la cuenta dueña del token; hoy las transferencias llegan a una cuenta personal ([CEP-BANXICO.md](CEP-BANXICO.md) §6). Verlo con el contador. |
+| P1 | **Resuelto (13/12):** se usa la cuenta a la que ya hay acceso y después se cambiará. Falta solo cargar sus credenciales (de prueba y de producción) como secretos; la aplicación de Mercado Pago es aparte de la de Mercado Libre. | Cambiar de cuenta es cambiar los secretos, pero un pago solo se puede consultar y reembolsar con el token de la cuenta que lo cobró: antes del cambio no debe quedar ningún pedido en línea «por confirmar», y los reembolsos posteriores de pagos viejos se hacen en el panel de la cuenta anterior. |
 | P2 | Verificar la **comisión real** en el panel. | La cifra de este documento es de terceros. |
 | P3 | Textos legales: el **aviso de privacidad** debe cubrir el correo y la dirección del invitado, y debe existir una **política de reembolso** visible antes de pagar (pieza faltante, plazo del banco). | Son textos publicables; no se inventan. |
 | P4 | Mantener **saldo disponible** en la cuenta de Mercado Pago para reembolsos, o aceptar que un reembolso espere a que haya. | Sin saldo el reembolso falla [MP-LEÍDO]. |
 | P5 | Corregir, si no está de acuerdo, las [PROPUESTA]: dirección de envío en el formulario (6.1), pedido pagado que no se libera solo (R12), topes del invitado (R15), el socio sigue su compra por el ticket y no en «Mis apartados» (sección 8). | Son reglas de negocio que este documento supuso. |
-| P6 | **¿El QR es obligatorio?** v1 propone registrar «QR validado» sin bloquear la caja. La alternativa es que el servidor no deje cerrar un pedido pagado en línea sin QR validado, salvo excepción de gerencia. | Bloquear toca el cobro de la caja (más prueba física); no bloquear deja la entrega a criterio del personal, como los apartados de hoy. |
+| P6 | **Resuelto (13/12):** el QR no bloquea; sin ticket valen los últimos 4 dígitos del teléfono (R16). | — |
 
 ## 12. Fuentes
 
