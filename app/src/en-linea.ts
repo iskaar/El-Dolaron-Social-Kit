@@ -304,9 +304,11 @@ export function crearReembolso(env: Env, r: { id: string; pedidoId: string; pago
  * caja CAJA_EN_LINEA, el pedido ya no vence ni pierde su saldo (R12) y un envío queda liquidado con su ticket, al precio pagado. Lo llama la
  * ruta de «Separar» tras marcar una pieza. Un solo batch: las precondiciones se vuelven a evaluar en SQL en su primera sentencia (revisión,
  * apartado, pago por confirmar con ese neto, todas separadas), así que dos llamados a la vez o repetidos dan un solo abono. El neto debe ser
- * `subtotal + envio`; si no, no se aplica y se avisa a gerencia. Nunca lanza: `true` si aplicó.
+ * `subtotal + envio`; si no, no se aplica y se avisa a gerencia. Una falla inesperada también avisa; el cron (`aplicarPendientes`) reintenta.
+ * Nunca lanza: `true` si aplicó.
  */
 export async function aplicarSiCompleto(env: Env, ctx: ExecutionContext, pedidoId: string): Promise<boolean> {
+  let folio: number | null = null;
   try {
     const p = await env.DB.prepare(`select p.folio, p.revision, p.estado, p.entrega, p.envio, g.estado as pago, g.pagado - g.reembolsado as neto,
         (select sum(l.precio * l.cantidad) from pedido_lineas l where l.pedido_id = p.id) as subtotal,
@@ -314,6 +316,7 @@ export async function aplicarSiCompleto(env: Env, ctx: ExecutionContext, pedidoI
       from pedidos p join pagos_en_linea g on g.pedido_id = p.id where p.id = ? and p.vendedora = ?`).bind(pedidoId, VENDEDORA_EN_LINEA)
       .first<{ folio: number; revision: number; estado: string; entrega: string; envio: number; pago: string; neto: number; subtotal: number | null; sin_separar: number }>();
     if (!p || p.estado !== 'apartado' || p.pago !== 'por_confirmar' || p.subtotal === null || p.sin_separar > 0) return false;
+    folio = p.folio;
     const total = p.subtotal + p.envio;
     if (p.neto !== total) {
       ctx.waitUntil(aGerencia(env, 'Pago en línea que no cuadra',
@@ -328,9 +331,11 @@ export async function aplicarSiCompleto(env: Env, ctx: ExecutionContext, pedidoI
     const respuesta = JSON.stringify({ movimiento_id: id, pedido_id: pedidoId, folio: p.folio, saldo: envio ? 0 : p.neto, faltante: 0,
       liquidado_en: envio ? ahora : null, viernes_envio: envio ? viernesDeEnvio(ahora) : null, excedente_transferencia: 0 });
     await env.DB.batch([
-      // La guarda: -1 tumba el batch por el CHECK de saldo si algo cambió desde la lectura (o si otro llamado ya aplicó).
+      // La guarda: -1 tumba el batch por el CHECK de saldo si algo cambió desde la lectura (o si otro llamado ya aplicó). El neto se compara
+      // con las líneas de ahora: una línea cambiada entre la lectura y el batch no deja un ticket con el total viejo.
       env.DB.prepare(`update pedidos set saldo = case when revision = ?2 and estado = 'apartado'
           and exists (select 1 from pagos_en_linea g where g.pedido_id = ?1 and g.estado = 'por_confirmar' and g.pagado - g.reembolsado = ?3)
+          and ?3 = (select coalesce(sum(precio * cantidad), 0) from pedido_lineas where pedido_id = ?1) + envio
           and exists (select 1 from pedido_lineas where pedido_id = ?1)
           and not exists (select 1 from pedido_lineas where pedido_id = ?1 and separada_en is null)
         then saldo else -1 end where id = ?1`).bind(pedidoId, p.revision, p.neto),
@@ -343,10 +348,37 @@ export async function aplicarSiCompleto(env: Env, ctx: ExecutionContext, pedidoI
     ]);
     return true;
   } catch (error) {
-    if (String(error).includes('saldo de pedido invalido')) return false;   // la guarda: otro llamado ganó o el pedido cambió
+    // La guarda: otro llamado ganó o el pedido cambió. (El mismo texto cubre el aborto propio de ventaDePaquete, saldo < total.)
+    if (String(error).includes('saldo de pedido invalido')) return false;
     console.error(JSON.stringify({ mensaje: 'aplicar pago en línea fallido', tipo: (error as Error)?.name ?? '' }));
+    // ponytail: una falla que se repite avisa en cada corrida del cron (cada 15 min). Mejora: marca de «ya avisado» en pagos_en_linea.
+    ctx.waitUntil(aGerencia(env, 'Pago en línea sin registrar', `No se pudo registrar el pago del pedido ${folio === null ? 'en línea' : `P-${folio}`} con sus piezas separadas. `
+      + 'Se reintenta solo cada 15 minutos; si sigue, revísalo.'));
     return false;
   }
+}
+
+const APLICAR_POR_CORRIDA = 20;
+
+/**
+ * El cron: los pedidos con el pago por confirmar y todas sus piezas separadas que no se aplicaron al separar (una falla de D1), los más
+ * viejos primero, hasta 20. Uno que no cuadra no se toma: ya avisó al separar su última pieza. `aplicarSiCompleto` no lanza, así que uno que
+ * falla no frena a los demás. Nunca lanza; devuelve cuántos aplicó.
+ */
+export async function aplicarPendientes(env: Env, ctx: ExecutionContext): Promise<number> {
+  let aplicados = 0;
+  try {
+    const { results } = await env.DB.prepare(`select p.id from pedidos p join pagos_en_linea g on g.pedido_id = p.id
+      where g.estado = 'por_confirmar' and p.estado = 'apartado' and p.vendedora = ?
+        and exists (select 1 from pedido_lineas l where l.pedido_id = p.id)
+        and not exists (select 1 from pedido_lineas l where l.pedido_id = p.id and l.separada_en is null)
+        and g.pagado - g.reembolsado = p.envio + (select sum(l.precio * l.cantidad) from pedido_lineas l where l.pedido_id = p.id)
+      order by g.aprobado_en, p.id limit ?`).bind(VENDEDORA_EN_LINEA, APLICAR_POR_CORRIDA).all<{ id: string }>();
+    for (const { id } of results) if (await aplicarSiCompleto(env, ctx, id)) aplicados++;
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'leer pagos en línea por aplicar fallido', tipo: (error as Error)?.name ?? '' }));
+  }
+  return aplicados;
 }
 
 /**

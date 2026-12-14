@@ -7,7 +7,7 @@ import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
-import { procesarPago, ejecutarReembolsos, textoCorreo, aplicarSiCompleto, CAJA_EN_LINEA } from './en-linea.ts';
+import { procesarPago, ejecutarReembolsos, textoCorreo, aplicarSiCompleto, aplicarPendientes, CAJA_EN_LINEA } from './en-linea.ts';
 import { TIENDAS } from './cuentas.ts';
 import worker from './worker.ts';
 
@@ -906,7 +906,7 @@ test('aplicarSiCompleto dos veces: un solo abono', async () => {
   assert.deepEqual([errores, pushes], [[], []]);   // una carrera perdida no es una falla
 });
 
-test('neto distinto del total: no aplica y avisa a gerencia una vez; una falla inesperada no cambia la respuesta de separar', async () => {
+test('neto distinto del total: no aplica y avisa a gerencia una vez; una falla inesperada avisa y no cambia la respuesta de separar', async () => {
   const t = await pagado();
   db.prepare('update pagos_en_linea set reembolsado = 5000 where pedido_id = ?').run(ID);
   assert.deepEqual((await t.separar()).cuerpo, { ok: true });
@@ -914,7 +914,8 @@ test('neto distinto del total: no aplica y avisa a gerencia una vez; una falla i
   assert.deepEqual(pushes, [{ titulo: 'Pago en línea que no cuadra',
     cuerpo: `El pedido P-${t.folio} tiene $200.00 pagados en línea y suma $250.00. No se aplicó: revísalo.` }]);
 
-  // D1 falla al escribir: false, una línea fija en el log sin datos del cliente, y la marca de Avisos responde igual.
+  // D1 falla al escribir: false, una línea fija en el log sin datos del cliente, aviso a gerencia con el folio (el cron reintenta), y la
+  // marca de Avisos responde igual.
   db.prepare('update pagos_en_linea set reembolsado = 0 where pedido_id = ?').run(ID);
   db.prepare('update pedido_lineas set separada_en = null where pedido_id = ?').run(ID);
   pushes = [];
@@ -923,7 +924,129 @@ test('neto distinto del total: no aplica y avisa a gerencia una vez; una falla i
   assert.deepEqual((await t.separar()).cuerpo, { ok: true });
   assert.deepEqual([pagoDe().estado, pedidoDe().saldo, movimientos().length], ['por_confirmar', 0, 0]);
   assert.deepEqual(errores, [JSON.stringify({ mensaje: 'aplicar pago en línea fallido', tipo: 'Error' })]);
-  assert.deepEqual(pushes, []);
+  assert.deepEqual(pushes, [{ titulo: 'Pago en línea sin registrar', cuerpo: `No se pudo registrar el pago del pedido P-${t.folio} con sus piezas separadas. `
+    + 'Se reintenta solo cada 15 minutos; si sigue, revísalo.' }]);
+  // Volver a tocar «Separar» ya no lo aplica (la pieza ya está separada: 409): lo recoge el cron.
+  t.env.DB.batch = batch as never;
+  errores.length = 0; pushes = [];
+  assert.equal((await t.separar()).status, 409);
+  assert.deepEqual([pagoDe().estado, movimientos().length], ['por_confirmar', 0]);
+  assert.equal(await aplicarPendientes(t.env, t.ctx as never), 1);
+  assert.deepEqual([pagoDe().estado, pedidoDe().saldo, movimientos().length], ['aplicado', 25000, 1]);
+});
+
+test('la guarda del batch compara el neto con las líneas de ahora: una línea que cambia tras la lectura no aplica', async () => {
+  const t = await pagado();
+  assert.equal(await marcarRenglon(t.env, t.folio, PRODUCTO, 'separar', DUENO, ''), 'ok');
+  const batch = t.env.DB.batch.bind(t.env.DB);
+  t.env.DB.batch = (async (s: D1PreparedStatement[]) => {
+    db.prepare('update pedido_lineas set precio = 20000 where pedido_id = ?').run(ID);   // entre la lectura y el batch
+    return batch(s);
+  }) as never;
+  assert.equal(await aplicarSiCompleto(t.env, t.ctx as never, ID), false);
+  await t.esperar();
+  assert.deepEqual([pagoDe().estado, pedidoDe().saldo, movimientos().length], ['por_confirmar', 0, 0]);
+  assert.deepEqual([errores, pushes], [[], []]);   // la guarda no es una falla
+});
+
+test('cron: aplica los por_confirmar con todo separado, los más viejos primero; uno que falla no frena a los demás; solo con MP activo', async () => {
+  const t = await pagado(ANA, segundaPieza);
+  const ID2 = crypto.randomUUID();
+  const r = await comprar({ id: ID2, codigos: ['ED-000002'], entrega: 'tienda', nombre: 'Bety', telefono: '4443334444', correo: 'bety@ejemplo.mx' });
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  enMP('1002', { external_reference: ID2, transaction_amount: 100 });
+  assert.equal(await procesar(t, '1002'), 'por_confirmar');
+  db.prepare("update pagos_en_linea set aprobado_en = '2026-01-01T00:00:00.000Z' where pedido_id = ?").run(ID2);   // el más viejo
+  // Una tercera, sin separar, no se toma.
+  assert.equal(await marcarRenglon(t.env, t.folio, PRODUCTO, 'separar', DUENO, ''), 'ok');
+  assert.equal(await marcarRenglon(t.env, r.cuerpo.folio, ED2, 'separar', DUENO, ''), 'ok');
+  pushes = []; correos = [];
+
+  // La primera escritura (la del más viejo) falla: el de Ana se aplica igual.
+  const batch = t.env.DB.batch.bind(t.env.DB);
+  let fallas = 1;
+  t.env.DB.batch = (async (s: D1PreparedStatement[]) => s.length > 1 && fallas-- > 0 ? Promise.reject(new Error('D1 caída')) : batch(s)) as never;
+  assert.equal(await aplicarPendientes(t.env, t.ctx as never), 1);
+  await t.esperar();
+  assert.deepEqual([pagoDe(ID2).estado, pagoDe().estado], ['por_confirmar', 'aplicado']);
+  assert.equal(pushes.length, 1);
+  t.env.DB.batch = batch as never;
+  errores.length = 0; pushes = [];
+
+  // El cron: nada sin Mercado Pago activo; con él, el que faltaba.
+  const cron = async (env: Env) => { await worker.scheduled!({ scheduledTime: Date.now() } as never, env, t.ctx as never); await t.esperar(); };
+  await cron({ ...t.env, MP_ACCESS_TOKEN: '' });
+  assert.equal(pagoDe(ID2).estado, 'por_confirmar');
+  await cron(t.env);
+  assert.deepEqual([pagoDe(ID2).estado, pedidoDe(ID2).saldo], ['aplicado', 10000]);
+  assert.equal(movimientos().length, 2);
+  assert.equal(await aplicarPendientes(t.env, t.ctx as never), 0);
+});
+
+/* ---------- el personal no toca un pedido en línea sin pago aplicado ---------- */
+
+const POR_CONFIRMAR = 'Este pedido se pagó en línea y aún no se confirma. Separa sus piezas en Avisos.';
+const SIN_PAGAR = 'Este pedido en línea aún no está pagado.';
+const cobrar = (t: Awaited<ReturnType<typeof pagado>>, anticipo: number, efectivo: number) => t.pedir('/api/ventas', { id: crypto.randomUUID(),
+  lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo, caja: 'Caja 1', pedido_id: ID, anticipo });
+const abonar = (t: Awaited<ReturnType<typeof pagado>>) => t.pedir(`/api/pedidos/${t.folio}/abonos`,
+  { id: crypto.randomUUID(), importe: 1000, forma_pago: 'tarjeta', caja: 'Caja 1' });
+const cancelar = (t: Awaited<ReturnType<typeof pagado>>) => t.pedir(`/api/pedidos/${t.folio}/cancelar`, {});
+const foto = () => ({ pedido: { ...pedidoCompleto() }, pago: { ...pagoDe() }, stock: stock(), ventas: db.prepare('select count(*) as n from ventas').get(),
+  movimientos: movimientos().length });
+
+test('por_confirmar: cobrarlo en caja, abonarle o cancelarlo desde Pedidos → 409 y nada cambia', async () => {
+  const t = await pagado();
+  const antes = foto();
+  for (const r of [await cobrar(t, 0, 25000), await abonar(t), await cancelar(t)])
+    assert.deepEqual([r.status, r.cuerpo.error], [409, POR_CONFIRMAR]);
+  await t.esperar();
+  assert.deepEqual(foto(), antes);
+  assert.deepEqual(pedidoDe().estado, 'apartado');
+});
+
+test('creado (sin pagar): las mismas tres → 409 «aún no está pagado»', async () => {
+  const t = await conPedido();
+  const antes = foto();
+  for (const r of [await cobrar(t as never, 0, 25000), await abonar(t as never), await cancelar(t as never)])
+    assert.deepEqual([r.status, r.cuerpo.error], [409, SIN_PAGAR]);
+  assert.deepEqual(foto(), antes);
+});
+
+test('aplicado: se cancela y el abono sigue la regla de cualquier apartado', async () => {
+  const t = await pagado();
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  // Ya pagado completo: un abono más pasa de lo que falta, como en cualquier apartado liquidado.
+  const a = await abonar(t);
+  assert.equal(a.status, 400);
+  assert.equal(a.cuerpo.error, 'El abono no puede pasar de lo que falta por pagar.');
+  const c = await cancelar(t);
+  assert.equal(c.status, 200, JSON.stringify(c.cuerpo));
+  assert.deepEqual([pedidoDe().estado, pedidoDe().saldo, stock()], ['cancelado', 25000, 50]);
+});
+
+test('aplicado: se cobra en caja', async () => {
+  const t = await pagado();
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  const v = await cobrar(t, 25000, 0);
+  assert.equal(v.status, 201, JSON.stringify(v.cuerpo));
+  assert.deepEqual({ ...pedidoDe() }, { estado: 'vendido', saldo: 0, liquidado_en: null });
+});
+
+test('la regla también va en el SQL del batch: si el pago deja de estar aplicado entre la lectura y la escritura, ni cobro ni cancelación', async () => {
+  const t = await pagado();
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  const batch = t.env.DB.batch.bind(t.env.DB);
+  t.env.DB.batch = (async (s: D1PreparedStatement[]) => {
+    db.prepare("update pagos_en_linea set estado = 'por_confirmar' where pedido_id = ?").run(ID);
+    return batch(s);
+  }) as never;
+  const antes = { ...foto(), pago: { ...pagoDe(), estado: 'por_confirmar' } };
+  const v = await cobrar(t, 25000, 0);
+  assert.equal(v.status, 409, JSON.stringify(v.cuerpo));
+  db.prepare("update pagos_en_linea set estado = 'aplicado' where pedido_id = ?").run(ID);
+  assert.equal((await cancelar(t)).status, 409);
+  assert.deepEqual(foto(), antes);
 });
 
 test('envío: al aplicar queda vendido y liquidado con su ticket, al precio pagado', async () => {

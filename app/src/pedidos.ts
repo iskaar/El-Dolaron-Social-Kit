@@ -44,6 +44,20 @@ const PIEZAS_REVENDEDORA = 10;
 // Pago con tarjeta en línea (#1118): el invitado paga en Mercado Pago; sin pago en 30 minutos las piezas vuelven (las libera el cron).
 export const VENDEDORA_EN_LINEA = 'en-linea';
 export const MINUTOS_EN_LINEA = 30;
+/**
+ * Una compra en línea la toca el personal (cobrarla en caja, abonar, cambiar piezas, cancelarla) solo con su pago ya aplicado: antes, el
+ * cliente pagaría dos veces o su pago quedaría sin reembolso. Avisos (separar) y los caminos del sistema no pasan por aquí. Condición SQL
+ * sobre el renglón de `pedidos` (sin alias), para la guarda dentro del batch de cada acción.
+ */
+const PAGO_EN_LINEA_APLICADO = `(pedidos.vendedora <> '${VENDEDORA_EN_LINEA}'
+  or exists (select 1 from pagos_en_linea g where g.pedido_id = pedidos.id and g.estado = 'aplicado'))`;
+/** El 409 de esa regla para quien llama, leído antes del batch; null si el pedido no es en línea o su pago ya se aplicó. */
+async function sinPagoAplicado(env: Env, pedido: { id: string; vendedora: string }): Promise<string | null> {
+  if (pedido.vendedora !== VENDEDORA_EN_LINEA) return null;
+  const g = await env.DB.prepare('select estado from pagos_en_linea where pedido_id = ?').bind(pedido.id).first<{ estado: string }>();
+  return g?.estado === 'aplicado' ? null : g?.estado === 'por_confirmar'
+    ? 'Este pedido se pagó en línea y aún no se confirma. Separa sus piezas en Avisos.' : 'Este pedido en línea aún no está pagado.';
+}
 type Modo = 'caja' | 'revendedora' | 'portal' | 'en-linea';
 const LIMITE_LISTA = 200;
 const ENVIO_ID = '00000000-0000-4000-8000-000000000099';
@@ -167,9 +181,11 @@ export async function sentenciasDePedido(env: Env, p: {
   pedidoId: string; ventaId: string; anticipo: number; ahora: string; tienda: string;
   total: number; porPagar: number; lineas: { producto_id: string; cantidad: number; precio: number }[];
 }): Promise<{ ok: true; sentencias: D1PreparedStatement[] } | { ok: false; error: string; status: number }> {
-  const pedido = await env.DB.prepare('select saldo, saldo_vence_en, estado, entrega, revision, liquidado_en, recoge_en from pedidos where id = ?')
-    .bind(p.pedidoId).first<{ saldo: number; saldo_vence_en: string; estado: string; entrega: string; revision: number; liquidado_en: string | null; recoge_en: string }>();
+  const pedido = await env.DB.prepare('select saldo, saldo_vence_en, estado, entrega, revision, liquidado_en, recoge_en, id, vendedora from pedidos where id = ?')
+    .bind(p.pedidoId).first<{ id: string; vendedora: string; saldo: number; saldo_vence_en: string; estado: string; entrega: string; revision: number; liquidado_en: string | null; recoge_en: string }>();
   if (!pedido) return { ok: false, status: 409, error: 'El pedido no existe.' };
+  const enLinea = await sinPagoAplicado(env, pedido);   // #1118; también va en el update de abajo
+  if (enLinea) return { ok: false, status: 409, error: enLinea };
   // #800: un apartado se cobra en una caja de la tienda donde se recoge y solo cuando todas sus piezas ya están ahí. (El saldo a favor de un
   // pedido cancelado o vencido no tiene piezas que entregar: se gasta en cualquier tienda.) Una pieza que se mande justo ahora cambia
   // `revision` y el update de abajo aborta el ticket.
@@ -212,6 +228,7 @@ export async function sentenciasDePedido(env: Env, p: {
         `update pedidos set saldo = case when revision = ?5 and (saldo_vence_en > ?1
                               or (estado = 'apartado' and entrega = 'envio' and liquidado_en is not null))
                               and not (estado = 'apartado' and entrega = 'tienda' and ?2 < min(saldo, ?6))
+                              and ${PAGO_EN_LINEA_APLICADO}
                               then saldo - ?2 else -1 end,
                             estado = case when estado = 'apartado' then 'vendido' else estado end,
                             venta_id = case when estado = 'apartado' then ?3 else venta_id end,
@@ -855,6 +872,8 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   if (usada) return usada;
   const pedido = await pedidoPor(env, 'folio = ?', folio);
   if (!pedido) return json({ error: 'El pedido no existe.' }, 404);
+  const enLinea = await sinPagoAplicado(env, pedido);   // #1118; también va en la guarda del batch
+  if (enLinea) return json({ error: enLinea }, 409);
   const momento = new Date();
   const ahora = momento.toISOString();
   // #575 / #838: un apartado para recoger (con o sin anticipo) recibe abonos como un paquete, pero no se liquida: lo que falte
@@ -899,7 +918,7 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
       // La revisión y el estado se comprueban DENTRO del batch. Un WHERE que no modifica filas no lo aborta.
       env.DB.prepare(`update pedidos set saldo = case when revision = ?1 and estado = 'apartado'
         and (entrega = 'envio'${abonoEnTienda ? " or entrega = 'tienda'" : ''})
-        and liquidado_en is null and (vence_en > ?2 or ${tipo === 'abono' ? hayReportePendiente('pedidos.id') : '0'}) ${tipo === 'pieza' ? `and exists (select 1 from productos
+        and liquidado_en is null and ${PAGO_EN_LINEA_APLICADO} and (vence_en > ?2 or ${tipo === 'abono' ? hayReportePendiente('pedidos.id') : '0'}) ${tipo === 'pieza' ? `and exists (select 1 from productos
           where id = ?4 and propietario = 'dolaron' and sin_inventario = 0 and codigo is not null and codigo != ''
           and ${origen === TIENDA_CENTRAL ? 'stock' : enTiendaSql('productos.id', origen as Tienda)} >= ?5 and precio = ?6)` : ''} then saldo else -1 end where id = ?3`)
         .bind(pedido.revision, ahora, pedido.id, ...(tipo === 'pieza' ? [productoId, cantidad, precioCatalogo] : [])),
@@ -950,13 +969,15 @@ async function cancelarPedido(folio: number, env: Env, ctx: ExecutionContext): P
   const pedido = await pedidoPor(env, 'folio = ?', folio);
   if (!pedido) return json({ error: 'El pedido no existe.' }, 404);
   if (pedido.estado !== 'apartado' || pedido.liquidado_en) return json({ error: 'Solo se cancela un apartado sin liquidar.' }, 409);
+  const enLinea = await sinPagoAplicado(env, pedido);   // #1118; también va en el SQL del batch
+  if (enLinea) return json({ error: enLinea }, 409);
   const momento = new Date();
   const ahora = momento.toISOString();
   const resultados = await env.DB.batch([
-    ...devolverApartado(env, pedido.id, ahora, 'and liquidado_en is null'),
+    ...devolverApartado(env, pedido.id, ahora, `and liquidado_en is null and ${PAGO_EN_LINEA_APLICADO}`),
     env.DB.prepare(
       `update pedidos set estado = 'cancelado', saldo_vence_en = ?, actualizado_en = ?, revision = revision + 1
-       where id = ? and estado = 'apartado' and liquidado_en is null`,
+       where id = ? and estado = 'apartado' and liquidado_en is null and ${PAGO_EN_LINEA_APLICADO}`,
     ).bind(sumarMeses(momento, 1), ahora, pedido.id),
   ]);
   if (!resultados.at(-1)!.meta.changes) return json({ error: 'Alguien más cambió este pedido. Vuelve a abrirlo.' }, 409);
