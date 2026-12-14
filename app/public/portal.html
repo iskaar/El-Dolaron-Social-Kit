@@ -435,13 +435,43 @@
       </select>
       <p class="nota">Si tu pieza está en otra tienda, esa tienda la manda y te avisamos cuando llegue.</p>
     </div>
-    <p class="apartar-apartas"></p>
-    <p class="apartar-falta"></p>
-    <p class="apartar-explica nota"></p>
-    <p class="nota">Tienes 24 horas para transferir. Si no pagas, lo apartado vuelve a la venta.</p>
+    <p class="apartar-tarjeta-nota nota" hidden>Con tarjeta pagas el total ahora, en la página de Mercado Pago. Mientras pagas te guardamos las piezas 30 minutos.</p>
+    <div class="apartar-transferencia">
+      <p class="apartar-apartas"></p>
+      <p class="apartar-falta"></p>
+      <p class="apartar-explica nota"></p>
+      <p class="nota">Tienes 24 horas para transferir. Si no pagas, lo apartado vuelve a la venta.</p>
+    </div>
     <div class="apartar-pie">
       <p class="apartar-error" role="alert"></p>
+      <button class="apartar-tarjeta" type="button" hidden>Pagar con tarjeta</button>
       <button class="apartar-enviar" type="submit">Apartar</button>
+      <button class="apartar-otras secundario" type="button" hidden>Prefiero apartar con $100: registrarme o WhatsApp</button>
+    </div>
+  </form>
+  <form class="apartar-contacto" hidden novalidate>
+    <p class="contacto-total"></p>
+    <p class="contacto-explica nota">Vas a pagar en la página de Mercado Pago. Mientras pagas te guardamos las piezas 30 minutos; si no pagas a tiempo, vuelven al catálogo.</p>
+    <label for="contacto-nombre">Tu nombre</label>
+    <input id="contacto-nombre" class="contacto-nombre" autocomplete="name" maxlength="80" required aria-describedby="contacto-nombre-error">
+    <p id="contacto-nombre-error" class="apartar-error contacto-nombre-error" role="alert"></p>
+    <label for="contacto-correo">Tu correo</label>
+    <input id="contacto-correo" class="contacto-correo" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" required aria-describedby="contacto-correo-ayuda contacto-correo-error">
+    <p id="contacto-correo-ayuda" class="nota">Ahí te mandamos tu ticket.</p>
+    <p id="contacto-correo-error" class="apartar-error contacto-correo-error" role="alert"></p>
+    <label for="contacto-telefono">Tu WhatsApp</label>
+    <div class="telefono"><span>+52</span><input id="contacto-telefono" class="contacto-telefono" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="16" placeholder="10 dígitos" required aria-describedby="contacto-telefono-error"></div>
+    <p id="contacto-telefono-error" class="apartar-error contacto-telefono-error" role="alert"></p>
+    <div class="contacto-direccion-bloque" hidden>
+      <label for="contacto-direccion">Dirección del envío</label>
+      <textarea id="contacto-direccion" class="contacto-direccion" rows="3" autocomplete="street-address" maxlength="300" required aria-describedby="contacto-direccion-ayuda contacto-direccion-error"></textarea>
+      <p id="contacto-direccion-ayuda" class="nota">Calle y número, colonia, ciudad y código postal.</p>
+      <p id="contacto-direccion-error" class="apartar-error contacto-direccion-error" role="alert"></p>
+    </div>
+    <div class="apartar-pie">
+      <p class="apartar-error contacto-error" role="alert"></p>
+      <button class="contacto-enviar" type="submit">Ir a pagar</button>
+      <button class="contacto-volver secundario" type="button">Volver al resumen</button>
     </div>
   </form>
   <div class="apartar-vacio" hidden>

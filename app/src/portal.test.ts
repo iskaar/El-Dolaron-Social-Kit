@@ -478,6 +478,20 @@ test('allowlist pública sirve sólo portal y assets necesarios; no abre caja, a
   } finally { p.cerrar(); }
 });
 
+test('config: pago_tarjeta es false sin secretos de Mercado Pago y true con los tres (#1118)', async () => {
+  const p = portalDePrueba();
+  try {
+    const pago = async () => (await p.llamar('/api/portal/config', '')).body.pago_tarjeta;
+    assert.equal(await pago(), false);
+    Object.assign(p.env, { MP_ACCESS_TOKEN: 'token-de-prueba', MP_FIRMA_SECRETA: 'secreto-de-prueba' });
+    assert.equal(await pago(), false, 'con dos de tres sigue apagado');
+    p.env.MP_RUTA_NOTIFICACIONES = 'ruta-de-prueba';
+    assert.equal(await pago(), true);
+    p.env.MP_ACCESS_TOKEN = '';
+    assert.equal(await pago(), false);
+  } finally { p.cerrar(); }
+});
+
 test('barcode privado: monto limitado, caducidad, un solo uso e idempotencia de la compra', async () => {
   const p = portalDePrueba();
   try {
