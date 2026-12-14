@@ -75,7 +75,7 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
-import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
+import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
@@ -3689,6 +3689,8 @@ export default {
     if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
     // #1118: pagos en línea con todas sus piezas separadas que no se aplicaron al separar (una falla). Aparte; `aplicarPendientes` no lanza.
     if (mpActivo(env)) ctx.waitUntil(aplicarPendientes(env, ctx));
+    // #1118 (R12): pedidos pagados en línea que a los 7 días siguen sin recogerse: un push a gerencia y nada más. Aparte; `avisarNoRecogidos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(avisarNoRecogidos(env));
     ctx.waitUntil(procesarColaRopa(env));
     ctx.waitUntil((async () => { await procesarRecortes(env); await revisarRecortes(env); await ajustarRecortesViejos(env); })());
     // #888: portadas con IA (apagado por omisión). Aparte de los recortes: tarda más y un fallo no frena al otro.

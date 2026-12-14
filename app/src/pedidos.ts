@@ -12,7 +12,7 @@ import { TIENDA_CENTRAL, TIENDAS, esTienda, tiendaDeCaja, cajasDe, type Tienda }
 import { sentenciasMover, esExistenciaInsuficiente, enTiendaSql } from './existencias.ts';
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
 import { sumarMeses } from './dolarones.ts';
-import { conciliarSeguro } from './mercadolibre.ts';
+import { conciliarSeguro, iguales } from './mercadolibre.ts';
 import { VENDIBLE } from './catalogo.ts';
 import { sentenciasVale } from './vales.ts';
 import { envioDe, anticipoMinimoDe, ANTICIPO, viernesDeEnvio, claveRastreoDe } from '../public/venta.js';
@@ -477,16 +477,34 @@ const deTienda = (tienda: string) => !esTienda(tienda) ? '0'
       or (pedidos.caja = '' and exists (select 1 from usuarios u where u.correo = pedidos.vendedora
         and coalesce(nullif(u.tienda, ''), '${TIENDA_CENTRAL}') = '${tienda}')))`;
 
+/**
+ * #1118: lo que Pedidos necesita del pago en línea de cada pedido, como `en_linea` (null si no es de pago en línea): estado, dirección, cómo se
+ * validó la entrega y correo; nunca la clave del ticket ni la corta. Una consulta aparte con el mismo filtro que `leerPedidos` (que no lo trae).
+ */
+async function conEnLinea<T extends { id: unknown }>(env: Env, pedidos: T[], donde: string, args: unknown[]) {
+  if (!pedidos.length) return [];
+  const { results } = await env.DB.prepare(
+    `select pedido_id, estado, direccion, validado_con, correo from pagos_en_linea where pedido_id in (select id from pedidos where ${donde})`,
+  ).bind(...args).all<{ pedido_id: string; estado: string; direccion: string; validado_con: string | null; correo: string }>();
+  const pagos = new Map(results.map(({ pedido_id, ...pago }) => [pedido_id, pago]));
+  return pedidos.map((p) => ({ ...p, en_linea: pagos.get(String(p.id)) ?? null }));
+}
+
+/** R16: cuánto tiempo sigue viendo gerencia, en la lista, un pedido en línea que se entregó sin validar. */
+const DIAS_SIN_VALIDAR = 30;
+
 /** Apartados, envios por mandar y saldos a favor vigentes, solo los de la tienda de la sesion (gerencia: todos). */
 async function listarPedidos(env: Env, gerencia: boolean, tienda: string): Promise<Response> {
   const ahora = new Date().toISOString();
-  const pedidos = await leerPedidos(
-    env,
-    `(estado = 'apartado' or (estado = 'vendido' and entrega = 'envio' and guia = '')
-      or (estado != 'apartado' and saldo > 0 and saldo_vence_en > ?)) and ${gerencia ? '1' : deTienda(tienda)}`,
-    [ahora],
-    `estado != 'apartado', case when estado = 'apartado' then vence_en else '' end, actualizado_en desc`,
-  );
+  // R16: solo gerencia ve, además, el pedido en línea para recoger que ya se entregó y nadie validó.
+  // ponytail: la ventana de 30 días evita una lista que crece sin fin; pasado ese plazo ya no sale en esta pantalla.
+  const sinValidar = gerencia ? `or (vendedora = '${VENDEDORA_EN_LINEA}' and estado = 'vendido' and entrega = 'tienda' and actualizado_en > ?
+    and exists (select 1 from pagos_en_linea g where g.pedido_id = pedidos.id and g.estado = 'aplicado' and g.validado_con is null))` : '';
+  const donde = `(estado = 'apartado' or (estado = 'vendido' and entrega = 'envio' and guia = '')
+    or (estado != 'apartado' and saldo > 0 and saldo_vence_en > ?) ${sinValidar}) and ${gerencia ? '1' : deTienda(tienda)}`;
+  const args = gerencia ? [ahora, new Date(Date.now() - DIAS_SIN_VALIDAR * 86_400_000).toISOString()] : [ahora];
+  const pedidos = await conEnLinea(env, await leerPedidos(env, donde, args,
+    `estado != 'apartado', case when estado = 'apartado' then vence_en else '' end, actualizado_en desc`), donde, args);
   // #609: el pago que reporto la revendedora y la tienda aun no revisa, junto a su apartado.
   const reportes = await reportesPendientes(env);
   return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null })) });
@@ -1021,6 +1039,38 @@ async function pagosDe(env: Env, p: FilaPedido) {
 }
 
 /**
+ * `POST /api/pedidos/:folio/validar-entrega { clave?, via?, telefono4? }` (R16): antes de entregar un pedido pagado en línea, la clave del ticket
+ * (los 6 dígitos, o el texto del QR `EDL-<folio>-<clave>`, cuyo folio debe ser el de la URL) o, sin ticket, los últimos 4 dígitos del teléfono del
+ * pedido. Se registra quién, cuándo y cómo; no bloquea el cierre en caja y validar otra vez deja lo último (es un registro, no un candado).
+ * Lo que no coincide responde siempre igual (403 «No coincide.»): no dice cuál campo falló ni cuál era el bueno. Lo que ni parece clave o
+ * dígitos es 400. 409 si el pedido no es de pago en línea con el pago aplicado. La comparación es en tiempo constante.
+ */
+async function validarEntrega(folio: number, request: Request, env: Env, correo: string): Promise<Response> {
+  const c = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const dado = (valor: unknown, forma: RegExp) => typeof valor === 'string' && forma.test(valor.trim()) ? valor.trim() : null;
+  const escaneo = /^EDL-(\d{1,9})-(\d{6})$/.exec(typeof c.clave === 'string' ? c.clave.trim() : '');
+  const telefono4 = dado(c.telefono4, /^\d{4}$/);
+  const clave = escaneo ? escaneo[2] : dado(c.clave, /^\d{6}$/);
+  if (c.telefono4 === undefined ? !clave : !telefono4) return json({ error: 'Escribe los 6 dígitos de la clave del ticket o los últimos 4 del teléfono.' }, 400);
+  const p = await env.DB.prepare(
+    `select p.id, p.vendedora, p.telefono, g.clave_corta from pedidos p left join pagos_en_linea g on g.pedido_id = p.id where p.folio = ?`,
+  ).bind(folio).first<{ id: string; vendedora: string; telefono: string; clave_corta: string | null }>();
+  if (!p) return json({ error: 'El pedido no existe.' }, 404);
+  if (p.vendedora !== VENDEDORA_EN_LINEA) return json({ error: 'Este pedido no se pagó en línea: no hay nada que validar.' }, 409);
+  const sinPago = await sinPagoAplicado(env, p);
+  if (sinPago) return json({ error: sinPago }, 409);
+  const con = telefono4 ? 'telefono' : c.via === 'qr' ? 'qr' : 'clave';
+  const bueno = telefono4 ? String(p.telefono).replace(/\D/g, '').slice(-4) : String(p.clave_corta);
+  // El folio de otro pedido en el QR, o un valor equivocado, dan la misma respuesta.
+  if (!(await iguales(telefono4 ?? clave!, bueno)) || (escaneo && Number(escaneo[1]) !== folio)) return json({ error: 'No coincide.' }, 403);
+  const hecho = await env.DB.prepare(
+    `update pagos_en_linea set validado_en = ?, validado_por = ?, validado_con = ? where pedido_id = ? and estado = 'aplicado'`,
+  ).bind(new Date().toISOString(), correo, con, p.id).run();
+  if (!hecho.meta.changes) return json({ error: 'El pedido cambió. Actualiza la lista.' }, 409);
+  return json({ ok: true, con });
+}
+
+/**
  * #920: el pedido de ESTE folio cuando es de otra tienda (null = es de la sesion, o no existe y el handler responde 404). Trae lo minimo
  * para el saldo a favor vigente de un pedido cancelado o vencido, que se gasta en cualquier caja (#800).
  */
@@ -1030,7 +1080,7 @@ const deOtraTienda = (env: Env, folio: number, tienda: string) => env.DB.prepare
 
 /** null = la ruta no es de pedidos. El permiso (CAJA) ya lo cobro cuentas.ts. `gerencia` y `tienda` salen de la cuenta de Access, nunca del navegador. */
 export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionContext, pathname: string, correo: string, tienda: string, gerencia = false): Promise<Response | null> {
-  const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|guia|piezas|abonos|rechazar-pago))?)?$/.exec(pathname);
+  const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
   if (!m) return null;
   const metodo = request.method;
   const folio = m[1] === undefined ? null : Number(m[1]);
@@ -1053,12 +1103,16 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
   if (m[2] === undefined) {
     if (metodo === 'GET') {
       const pedido = await pedidoPor(env, 'folio = ?', folio);
-      return pedido ? json({ pedido: { ...pedido, pagos: await pagosDe(env, pedido) } }) : json({ error: 'El pedido no existe.' }, 404);
+      if (!pedido) return json({ error: 'El pedido no existe.' }, 404);
+      const [conPago] = await conEnLinea(env, [pedido], 'folio = ?', [folio]);   // #1118
+      return json({ pedido: { ...conPago, pagos: await pagosDe(env, pedido) } });
     }
   } else if (m[2] === 'cancelar') {
     if (metodo === 'POST') return cancelarPedido(folio, env, ctx);
   } else if (m[2] === 'rechazar-pago') {
     if (metodo === 'POST') return rechazarPago(folio, request, env, correo);
+  } else if (m[2] === 'validar-entrega') {
+    if (metodo === 'POST') return validarEntrega(folio, request, env, correo);   // #1118
   } else if (m[2] === 'piezas' || m[2] === 'abonos') {
     if (metodo === 'POST') return moverPaquete(folio, m[2] === 'piezas' ? 'pieza' : 'abono', request, env, ctx, correo, tienda);
   } else if (metodo === 'PUT') {

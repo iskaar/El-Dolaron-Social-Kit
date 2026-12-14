@@ -230,8 +230,8 @@ export async function recibirAvisoMP(ruta: string, request: Request, env: Env, c
 
 interface FilaPago { pedido_id: string; clave: string; correo: string; esperado: number; pago_id: string | null; estado: string; folio: number; telefono: string; recoge_en: string }
 
-/** Aviso a gerencia: push a los dueños. Nunca lanza; el log no lleva datos del cliente. */
-const aGerencia = (env: Env, titulo: string, cuerpo: string) => pushADuenos(env, titulo, cuerpo)
+/** Aviso a gerencia: push a los dueños (al tocarlo abren `ruta`, si hay). Nunca lanza; el log no lleva datos del cliente. */
+const aGerencia = (env: Env, titulo: string, cuerpo: string, ruta?: string) => pushADuenos(env, titulo, cuerpo, ruta)
   .catch(() => { console.error(JSON.stringify({ mensaje: 'aviso a gerencia fallido', titulo })); return 0; });
 
 /**
@@ -545,6 +545,40 @@ export async function aplicarPendientes(env: Env, ctx: ExecutionContext): Promis
     console.error(JSON.stringify({ mensaje: 'leer pagos en línea por aplicar fallido', tipo: (error as Error)?.name ?? '' }));
   }
   return aplicados;
+}
+
+const DIAS_SIN_RECOGER = 7;
+const AVISAR_POR_CORRIDA = 50;
+
+/**
+ * El cron (R12): un pedido pagado en línea y confirmado, para recoger, que a los 7 días sigue sin recogerse avisa a gerencia una sola vez; no se
+ * libera ni se toca: sus piezas siguen apartadas y la existencia, descontada. La guarda es un update por pedido (`aviso_7d_en is null`): cuenta
+ * y avisa solo quien lo cambió, así que dos corridas a la vez mandan un solo push. Nunca lanza; devuelve a cuántos avisó.
+ * ponytail: la marca va antes del push; si el push falla no se reintenta (gerencia ve el pedido en Pedidos). Mejora: borrar la marca al fallar.
+ */
+export async function avisarNoRecogidos(env: Env): Promise<number> {
+  let avisados = 0;
+  try {
+    const limite = new Date(Date.now() - DIAS_SIN_RECOGER * 86_400_000).toISOString();
+    const { results } = await env.DB.prepare(`select p.id, p.folio, p.recoge_en from pedidos p join pagos_en_linea g on g.pedido_id = p.id
+      where p.vendedora = ? and p.entrega = 'tienda' and p.estado = 'apartado' and g.estado = 'aplicado' and g.aplicado_en <= ? and g.aviso_7d_en is null
+      order by g.aplicado_en, p.id limit ?`).bind(VENDEDORA_EN_LINEA, limite, AVISAR_POR_CORRIDA).all<{ id: string; folio: number; recoge_en: string }>();
+    for (const p of results) {
+      try {
+        const marca = await env.DB.prepare(`update pagos_en_linea set aviso_7d_en = ?1 where pedido_id = ?2 and aviso_7d_en is null and estado = 'aplicado'
+          and exists (select 1 from pedidos where id = ?2 and estado = 'apartado')`).bind(new Date().toISOString(), p.id).run();
+        if (!marca.meta.changes) continue;
+        avisados++;
+        await aGerencia(env, 'Pedido pagado sin recoger', `El pedido P-${p.folio} se pagó en línea hace ${DIAS_SIN_RECOGER} días o más y sigue sin recogerse en ${nombreTienda(p.recoge_en)}. `
+          + 'Sus piezas siguen apartadas: no se liberan solas. Decide con el cliente.', '/pedidos');
+      } catch (error) {
+        console.error(JSON.stringify({ mensaje: 'aviso de pedido sin recoger fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
+      }
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'leer pedidos sin recoger fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
+  }
+  return avisados;
 }
 
 /**

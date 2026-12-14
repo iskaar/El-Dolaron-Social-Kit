@@ -7,7 +7,7 @@ import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
-import { procesarPago, ejecutarReembolsos, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
+import { procesarPago, ejecutarReembolsos, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, avisarNoRecogidos, CAJA_EN_LINEA } from './en-linea.ts';
 import { TIENDAS } from './cuentas.ts';
 import worker from './worker.ts';
 import { readFileSync } from 'node:fs';
@@ -1393,4 +1393,220 @@ test('ayuda-contenido cita «No la encuentro» y src/ayuda.test.ts pasa', () => 
   assert.match(e.ojo ?? '', /reembols/);
   assert.match(e.ojo ?? '', /[Gg]erencia/);
   assert.match(e.ojo ?? '', /no vuelve a la venta/);
+});
+
+/* ---------- validar la entrega y Pedidos (R12, R16) ---------- */
+
+type Pagado = Awaited<ReturnType<typeof pagado>>;
+const validar = (t: Pagado, cuerpo: unknown, folio = t.folio) => t.pedir(`/api/pedidos/${folio}/validar-entrega`, cuerpo);
+const validacion = () => ({ ...db.prepare('select validado_en, validado_por, validado_con from pagos_en_linea where pedido_id = ?').get(ID) as Record<string, any> });
+const SIN_VALIDAR = { validado_en: null, validado_por: null, validado_con: null };
+/** El pedido de Ana con su pago ya aplicado (su única pieza separada). */
+async function aplicado(cuerpo: Record<string, unknown> = ANA, antes = () => {}) {
+  const t = await pagado(cuerpo, antes);
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  assert.equal(pagoDe().estado, 'aplicado');
+  return t;
+}
+
+test('validar-entrega: clave correcta por qr → con «qr»; tecleada → «clave»; 4 dígitos correctos → «telefono»', async () => {
+  const t = await aplicado();
+  const { clave_corta } = pagoDe();
+  assert.deepEqual(validacion(), SIN_VALIDAR);
+  // El QR del ticket es `EDL-<folio>-<clave corta>`: el servidor saca la clave y exige que el folio sea el de la URL.
+  const qr = await validar(t, { clave: `EDL-${t.folio}-${clave_corta}`, via: 'qr' });
+  assert.deepEqual([qr.status, qr.cuerpo], [200, { ok: true, con: 'qr' }]);
+  const v = validacion();
+  assert.deepEqual([v.validado_con, v.validado_por], ['qr', DUENO]);
+  assert.ok(Math.abs(Date.now() - Date.parse(v.validado_en)) < 60_000);
+  // Validar de nuevo es un registro, no un candado: queda lo último (quién, cuándo y cómo).
+  const tecleada = await validar(t, { clave: clave_corta, via: 'clave' });
+  assert.deepEqual([tecleada.status, tecleada.cuerpo], [200, { ok: true, con: 'clave' }]);
+  assert.equal(validacion().validado_con, 'clave');
+  const sinVia = await validar(t, { clave: clave_corta });
+  assert.deepEqual([sinVia.status, sinVia.cuerpo.con], [200, 'clave']);
+  const telefono = await validar(t, { telefono4: '2222' });
+  assert.deepEqual([telefono.status, telefono.cuerpo], [200, { ok: true, con: 'telefono' }]);
+  assert.equal(validacion().validado_con, 'telefono');
+});
+
+test('validar-entrega no bloquea el cierre en caja (R16): sin validar se cobra igual', async () => {
+  const t = await aplicado();
+  assert.deepEqual(validacion(), SIN_VALIDAR);
+  const v = await cobrar(t, 25000, 0);
+  assert.equal(v.status, 201, JSON.stringify(v.cuerpo));
+  assert.equal(pedidoDe().estado, 'vendido');
+});
+
+test('validar-entrega: clave o dígitos equivocados → 403 y no guarda nada; pedido sin pago aplicado → 409', async () => {
+  const t = await aplicado();
+  const { clave_corta } = pagoDe();
+  const otra = clave_corta === '000000' ? '000001' : '000000';
+  const mal = [{ clave: otra, via: 'clave' }, { clave: `EDL-${t.folio}-${otra}`, via: 'qr' }, { telefono4: '0000' },
+    { clave: `EDL-${t.folio + 1}-${clave_corta}`, via: 'qr' }];   // la clave buena con el folio de otro pedido
+  for (const cuerpo of mal) {
+    const r = await validar(t, cuerpo);
+    assert.deepEqual([r.status, r.cuerpo], [403, { error: 'No coincide.' }], JSON.stringify(cuerpo));
+  }
+  assert.deepEqual(validacion(), SIN_VALIDAR);
+  // Lo que ni parece clave ni dígitos no se compara: 400, no guarda nada y no dice cuál sería la buena.
+  for (const cuerpo of [{}, { clave: '12345' }, { clave: '1234567' }, { clave: 'abcdef' }, { telefono4: '123' }, { telefono4: '12345' }, { telefono4: 2222 }, { clave: 123456 }]) {
+    const r = await validar(t, cuerpo);
+    assert.equal(r.status, 400, JSON.stringify(cuerpo));
+    assert.ok(!JSON.stringify(r.cuerpo).includes(clave_corta));
+  }
+  assert.deepEqual(validacion(), SIN_VALIDAR);
+  assert.equal((await validar(t, { telefono4: '2222' }, 987654)).status, 404);
+  // Un apartado que no es de pago en línea tampoco.
+  const portal = await apartarPortal(new Request('https://dolarones.prueba/api/portal/apartar', { method: 'POST',
+    body: JSON.stringify({ id: crypto.randomUUID(), codigo: 'ED-000001', entrega: 'tienda' }) }) as never, t.env, t.ctx as never, SOCIA);
+  const folioPortal = ((await portal.json()) as { pedido: { folio: number } }).pedido.folio;
+  await t.esperar();
+  assert.equal((await validar(t, { telefono4: '1112' }, folioPortal)).status, 409);
+});
+
+test('validar-entrega: con el pago por confirmar o sin pagar → 409 aunque la clave sea la buena', async () => {
+  const t = await pagado();
+  const { clave_corta } = pagoDe();
+  const r = await validar(t, { clave: clave_corta });
+  assert.deepEqual([r.status, r.cuerpo.error], [409, POR_CONFIRMAR]);
+  db.prepare("update pagos_en_linea set estado = 'creado' where pedido_id = ?").run(ID);
+  const c = await validar(t, { telefono4: '2222' });
+  assert.deepEqual([c.status, c.cuerpo.error], [409, SIN_PAGAR]);
+  assert.deepEqual(validacion(), SIN_VALIDAR);
+});
+
+test('validar-entrega: la tienda se comprueba como en cualquier acción de Pedidos; el nombre de quien valida queda', async () => {
+  const t = await aplicado(ANA, () => db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values
+    ('cajerosoledad@prueba.mx', 'Cajero Soledad', 'cajero', 1, '', '', ''), ('cajerosalk@prueba.mx', 'Cajero Salk', 'cajero', 1, 'salk', '', '')`).run());
+  const como = (correo: string) => { (t.env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = correo; };
+  como('cajerosalk@prueba.mx');   // el pedido se recoge en Soledad
+  const ajeno = await validar(t, { clave: pagoDe().clave_corta });
+  assert.equal(ajeno.status, 403);
+  assert.deepEqual(validacion(), SIN_VALIDAR);
+  como('cajerosoledad@prueba.mx');
+  assert.deepEqual((await validar(t, { telefono4: '0000' })).cuerpo, { error: 'No coincide.' });
+  const bueno = await validar(t, { clave: pagoDe().clave_corta });
+  assert.deepEqual([bueno.status, bueno.cuerpo], [200, { ok: true, con: 'clave' }]);
+  assert.equal(validacion().validado_por, 'cajerosoledad@prueba.mx');
+});
+
+test('GET /api/pedidos: el pedido en línea trae en_linea con su estado y dirección; los demás no', async () => {
+  const t = await aplicado({ ...ANA, entrega: 'envio', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000' });
+  const portal = await apartarPortal(new Request('https://dolarones.prueba/api/portal/apartar', { method: 'POST',
+    body: JSON.stringify({ id: crypto.randomUUID(), codigo: 'ED-000001', entrega: 'tienda' }) }) as never, t.env, t.ctx as never, SOCIA);
+  const folioPortal = ((await portal.json()) as { pedido: { folio: number } }).pedido.folio;
+  await t.esperar();
+  const lista = (await t.pedir('/api/pedidos', undefined, 'GET')).cuerpo.pedidos as Record<string, any>[];
+  const linea = lista.find((x) => x.folio === t.folio)!, otro = lista.find((x) => x.folio === folioPortal)!;
+  assert.deepEqual(linea.en_linea, { estado: 'aplicado', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000', validado_con: null, correo: 'ana@ejemplo.mx' });
+  assert.ok(otro && !otro.en_linea);   // null: no es un pedido en línea
+  // La lectura por folio trae lo mismo, y con la validación hecha, cómo se hizo.
+  assert.equal((await validar(t, { telefono4: '2222' })).status, 200);
+  const leido = (await t.pedir(`/api/pedidos/${t.folio}`, undefined, 'GET')).cuerpo.pedido;
+  assert.deepEqual(leido.en_linea, { estado: 'aplicado', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000', validado_con: 'telefono', correo: 'ana@ejemplo.mx' });
+  assert.ok(!(await t.pedir(`/api/pedidos/${folioPortal}`, undefined, 'GET')).cuerpo.pedido.en_linea);
+  // Ni la clave del ticket ni la corta salen jamás.
+  const crudo = JSON.stringify([lista, leido]);
+  for (const secreto of [pagoDe().clave, pagoDe().clave_corta, 'clave_corta']) assert.ok(!crudo.includes(secreto), secreto);
+});
+
+test('GET /api/pedidos: un pedido en línea con el pago por confirmar sale con su estado', async () => {
+  const t = await pagado();
+  const lista = (await t.pedir('/api/pedidos', undefined, 'GET')).cuerpo.pedidos as Record<string, any>[];
+  assert.deepEqual(lista.map((x) => [x.folio, x.en_linea?.estado]), [[t.folio, 'por_confirmar']]);
+});
+
+test('gerencia ve el pedido en línea que se entregó sin validar; la caja no, y al validarlo sale de la lista', async () => {
+  const t = await aplicado(ANA, () => db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values
+    ('cajerosoledad@prueba.mx', 'Cajero Soledad', 'cajero', 1, '', '', '')`).run());
+  const v = await cobrar(t, 25000, 0);
+  assert.equal(v.status, 201, JSON.stringify(v.cuerpo));
+  assert.equal(pedidoDe().estado, 'vendido');
+  const como = (correo: string) => { (t.env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = correo; };
+  const folios = async () => ((await t.pedir('/api/pedidos', undefined, 'GET')).cuerpo.pedidos as { folio: number }[]).map((x) => x.folio);
+  assert.deepEqual(await folios(), [t.folio]);
+  como('cajerosoledad@prueba.mx');
+  assert.deepEqual(await folios(), []);
+  como(DUENO);
+  assert.equal((await validar(t, { telefono4: '2222' })).status, 200);   // ya entregado: se registra cómo
+  assert.deepEqual(await folios(), []);
+});
+
+/* ---------- avisarNoRecogidos (R12) ---------- */
+
+const aplicadoHace = (dias: number) => db.prepare('update pagos_en_linea set aplicado_en = ? where pedido_id = ?')
+  .run(new Date(Date.now() - dias * 86_400_000 - 60_000).toISOString(), ID);
+
+test('avisarNoRecogidos: avisa una vez a los 7 días y no libera las piezas', async () => {
+  const t = await aplicado();
+  aplicadoHace(6);
+  assert.equal(await avisarNoRecogidos(t.env), 0);   // aún no
+  aplicadoHace(7);
+  const antes = { pedido: pedidoCompleto(), lineas: lineas(), stock: stock() };
+  assert.equal(await avisarNoRecogidos(t.env), 1);
+  await t.esperar();
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].titulo, 'Pedido pagado sin recoger');
+  assert.match(pushes[0].cuerpo, new RegExp(`P-${t.folio}`));
+  assert.match(pushes[0].cuerpo, /7 días/);
+  assert.ok(pagoDe().aviso_7d_en);
+  // Otra corrida del cron: nada. Y el pedido, sus piezas y la existencia siguen igual (no se libera solo).
+  assert.equal(await avisarNoRecogidos(t.env), 0);
+  await t.esperar();
+  assert.equal(pushes.length, 1);
+  assert.deepEqual({ pedido: pedidoCompleto(), lineas: lineas(), stock: stock() }, antes);
+  assert.equal(pedidoCompleto().vence_en, SIN_VENCER);
+  assert.equal(await vencerPedidos(t.env, new Date(Date.now() + 90 * 86_400_000)), 0);
+  assert.equal(pedidoCompleto().estado, 'apartado');
+});
+
+test('avisarNoRecogidos: dos corridas a la vez mandan un solo push; no toma envíos, pagos por confirmar ni pedidos ya entregados', async () => {
+  const t = await aplicado();
+  aplicadoHace(8);
+  const hechos = await Promise.all([avisarNoRecogidos(t.env), avisarNoRecogidos(t.env)]);
+  await t.esperar();
+  assert.equal(hechos[0] + hechos[1], 1);
+  assert.equal(pushes.length, 1);
+  // Ya entregado (vendido): no hay nada que recoger.
+  db.prepare('update pagos_en_linea set aviso_7d_en = null where pedido_id = ?').run(ID);
+  db.prepare("update pedidos set estado = 'vendido' where id = ?").run(ID);
+  assert.equal(await avisarNoRecogidos(t.env), 0);
+  db.prepare("update pedidos set estado = 'apartado', entrega = 'envio' where id = ?").run(ID);
+  assert.equal(await avisarNoRecogidos(t.env), 0);
+  db.prepare("update pedidos set entrega = 'tienda' where id = ?").run(ID);
+  db.prepare("update pagos_en_linea set estado = 'por_confirmar' where pedido_id = ?").run(ID);
+  assert.equal(await avisarNoRecogidos(t.env), 0);
+  db.prepare("update pagos_en_linea set estado = 'aplicado' where pedido_id = ?").run(ID);
+  assert.equal(await avisarNoRecogidos(t.env), 1);
+});
+
+test('avisarNoRecogidos nunca lanza y el cron lo corre solo con Mercado Pago activo', async () => {
+  const t = await aplicado();
+  aplicadoHace(9);
+  const cron = async (env: Env) => { await worker.scheduled!({ scheduledTime: Date.now() } as never, env, t.ctx as never); await t.esperar(); };
+  await cron({ ...t.env, MP_ACCESS_TOKEN: '' });
+  assert.deepEqual([pushes.length, pagoDe().aviso_7d_en], [0, null]);
+  await cron(t.env);
+  assert.equal(pushes.length, 1);
+  assert.ok(pagoDe().aviso_7d_en);
+  const roto = { ...t.env, DB: { prepare() { throw new Error('D1 caída'); } } } as unknown as Env;
+  errores = [];
+  assert.equal(await avisarNoRecogidos(roto), 0);
+  assert.ok(errores.length);
+  assert.ok(!errores.join('').includes('ana@ejemplo.mx'));
+});
+
+test('pedidos.html y ayuda-contenido citan «Validar entrega» y «Pagado en línea»', () => {
+  const html = readFileSync('public/pedidos.html', 'utf8');
+  for (const texto of ['Validar entrega', 'Pagado en línea ✓', 'Pago por confirmar', 'En línea, sin pagar', 'Entregado sin validar', 'Separa sus piezas en Avisos para confirmar el pago.'])
+    assert.ok(html.includes(texto), texto);
+  const e = (ESCENARIOS as unknown as { id: string; pasos: string[]; ojo?: string; pantalla: string; textos: (string | string[])[] }[])
+    .find((x) => x.pasos.some((p) => p.includes('«Validar entrega»')));
+  assert.ok(e, 'ningún escenario cita «Validar entrega»');
+  assert.equal(e.pantalla, 'pedidos');
+  for (const texto of ['Validar entrega', 'Pagado en línea ✓', 'Pago por confirmar']) assert.ok(e.textos.includes(texto), texto);
+  const todo = JSON.stringify(e);
+  assert.match(todo, /últimos 4/);
+  assert.match(todo, /QR/);
 });

@@ -215,6 +215,8 @@
     <div id="lista-envios"></div>
     <h3>Saldos a favor</h3>
     <div id="lista-saldos"></div>
+    <h3 id="titulo-sin-validar" hidden>Entregados sin validar</h3>
+    <div id="lista-sin-validar"></div>
   </section>
 </main>
 
@@ -237,6 +239,24 @@
     <button class="boton rojo" id="rechazar-si" type="button">Rechazar pago</button>
     <button class="boton" id="rechazar-no" type="button">No, regresar</button>
   </div>
+</dialog>
+
+<dialog id="dlg-validar" aria-labelledby="dlg-validar-titulo">
+  <h2 id="dlg-validar-titulo">Validar entrega</h2>
+  <p id="dlg-validar-texto"></p>
+  <form id="form-validar" novalidate autocomplete="off">
+    <label for="validar-clave">Escanea el QR del ticket o escribe su clave de 6 dígitos</label>
+    <input id="validar-clave" autocomplete="off" inputmode="text" placeholder="Escanea o escribe la clave">
+    <button class="boton chico" id="validar-camara" type="button">Escanear con la cámara</button>
+    <div id="validar-visor" hidden style="width:100%;min-height:240px"></div>
+    <label for="validar-telefono">Sin ticket: últimos 4 dígitos del teléfono</label>
+    <input id="validar-telefono" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Pídele su nombre y esos 4 dígitos">
+    <div class="aviso" id="validar-aviso" role="status"></div>
+    <div class="botones">
+      <button class="boton relleno" id="validar-guardar" type="submit">Validar</button>
+      <button class="boton" id="validar-cerrar" type="button">Cerrar</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="dlg-mover" aria-labelledby="dlg-mover-titulo">
@@ -531,6 +551,8 @@ const enlaceWhatsApp = (telefono, texto) => `https://wa.me/52${telefono}?text=${
 const nombreDe = (p) => p.cliente.trim().split(/\s+/)[0];
 const piezasDe = (p) => p.lineas.map((l) => (l.cantidad > 1 ? `${l.cantidad} × ${l.nombre}` : l.nombre)).join(', ');
 const totalDe = (p) => p.subtotal + p.envio;
+/** #1118: un pedido pagado en línea no vence (su fecha es el año 9999): sus mensajes no dicen «a más tardar». */
+const aMasTardar = (p) => (p.en_linea ? '' : ` a más tardar el ${fecha(p.vence_en)}`);
 
 /** Lo realmente pagado (#878): anticipo + abonos mientras está apartado; el total si ya se liquidó o se vendió. */
 const pagadoDe = (p) => p.liquidado_en || p.estado !== 'apartado' ? totalDe(p) : p.saldo;
@@ -545,8 +567,10 @@ const mensajeConfirmar = (p) => `¡Hola ${nombreDe(p)}! Tu apartado P-${p.folio}
     : `Anticipo de al menos $100 (o el total si la pieza cuesta menos). Recógelo en ${p.recoge_en === 'soledad' ? 'Jardín Hidalgo #129' : `la tienda ${p.recoge_en_nombre}`} a más tardar el ${fecha(p.vence_en)}. Si no lo recoges a tiempo, tu anticipo queda como saldo a favor por 1 mes. `
     + `${p.faltante > 0 ? `Al recogerlo pagas lo que falta: ${pesos(p.faltante)}.` : 'Ya está pagado completo.'} Guarda tu folio P-${p.folio}.`);
 // #800: la pieza vino de otra tienda; se le avisa al cliente cuando ya está donde la recoge. Sin direcciones ni horarios: no se inventan.
-const mensajeLista = (p) => `Hola ${nombreDe(p)}, tu pedido P-${p.folio} ya está en ${p.recoge_en === 'soledad' ? 'Soledad (Jardín Hidalgo #129)' : p.recoge_en_nombre}. Recógelo a más tardar el ${fecha(p.vence_en)}; menciona P-${p.folio} en caja.`;
-const mensajeRecordar = (p) => `Hola ${nombreDe(p)}, te recordamos que tu apartado P-${p.folio} vence el ${fecha(p.vence_en)}.`
+const mensajeLista = (p) => `Hola ${nombreDe(p)}, tu pedido P-${p.folio} ya está en ${p.recoge_en === 'soledad' ? 'Soledad (Jardín Hidalgo #129)' : p.recoge_en_nombre}. Recógelo${aMasTardar(p)}; menciona P-${p.folio} en caja.`;
+const mensajeRecordar = (p) => p.en_linea
+  ? `Hola ${nombreDe(p)}, te recordamos que tu pedido P-${p.folio} ya está pagado y te espera en ${p.recoge_en_nombre}. Menciona P-${p.folio} en caja. ¡Te esperamos!`
+  : `Hola ${nombreDe(p)}, te recordamos que tu apartado P-${p.folio} vence el ${fecha(p.vence_en)}.`
   + `${p.saldo > 0 ? (p.faltante > 0 ? ` Llevas pagado ${pesos(p.saldo)}; te faltan ${pesos(p.faltante)}.` : ' Ya está pagado.') : ''} ¡Te esperamos!`;
 /** Recibo de un abono (#878): sin direcciones ni horarios, solo lo pagado, lo que falta y el plazo. `p` ya viene refrescado de la lista. */
 function mensajeAbono(p, importe) {
@@ -555,8 +579,8 @@ function mensajeAbono(p, importe) {
     ? `${base} Con esto tu paquete quedó liquidado. Sale el viernes ${viernesDe(p)}.`
     : `${base} Llevas pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))} (envío incluido); te faltan ${pesos(p.faltante)}. Tu paquete vence el ${fecha(p.vence_en)}; cada pieza o abono renueva 7 días.`;
   return p.faltante > 0
-    ? `${base} Llevas pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))}; te faltan ${pesos(p.faltante)}, que pagas al recogerlo. Recógelo a más tardar el ${fecha(p.vence_en)}.`
-    : `${base} Ya está pagado completo. Recógelo a más tardar el ${fecha(p.vence_en)}.`;
+    ? `${base} Llevas pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))}; te faltan ${pesos(p.faltante)}, que pagas al recogerlo. Recógelo${aMasTardar(p)}.`
+    : `${base} Ya está pagado completo. Recógelo${aMasTardar(p)}.`;
 }
 /** El renglón del aviso tras guardar un abono; sin el pedido en la lista (ya no está), solo lo registrado. */
 function textoRecibo(folio, p, importe) {
@@ -709,9 +733,9 @@ async function cargarLista() {
 }
 
 // 'portal' no es un correo: es el canal de los apartados que hacen los socios desde el portal (#668).
-const vendedoraDe = (p) => p.vendedora === 'portal' ? 'Portal' : escapar(String(p.vendedora ?? '').split('@')[0]);
+const vendedoraDe = (p) => p.vendedora === 'portal' ? 'Portal' : p.vendedora === 'en-linea' ? 'En línea' : escapar(String(p.vendedora ?? '').split('@')[0]);
 // Apartado de revendedora (#575): sin anticipo, dura 48 h y el pago lo registra la tienda con un abono.
-const sinAnticipo = (p) => p.estado === 'apartado' && p.anticipo === 0 && !p.liquidado_en;
+const sinAnticipo = (p) => p.estado === 'apartado' && p.anticipo === 0 && !p.liquidado_en && !p.en_linea;   // #1118: lo pagado en línea tampoco es «sin anticipo»
 // #838: días de calendario (hora de tienda) que le quedan a un apartado para recogerlo; un abono no los alarga.
 const diasQuedan = (p, ahora) => Math.max(0, Math.round((Date.parse(`${dia(Date.parse(p.vence_en))}T00:00:00Z`) - Date.parse(`${dia(ahora)}T00:00:00Z`)) / 86400000));
 const notaPlazo = (p, ahora, vencido) => {
@@ -720,6 +744,19 @@ const notaPlazo = (p, ahora, vencido) => {
   return ` (${dias >= 1 ? `${dias === 1 ? 'queda 1 día' : `quedan ${dias} días`}; ` : ''}los abonos no lo alargan)`;
 };
 const revendedoraNombre = (p) => p.vendedora === 'portal' ? 'Portal' : escapar(p.vendedora_nombre || String(p.vendedora ?? '').split('@')[0]);
+
+// #1118: un pedido pagado con tarjeta no vence (su fecha es el año 9999): en lugar de la fecha, cómo va su pago y qué sigue. Lo demás de la tarjeta no cambia.
+const COMO_SE_VALIDO = { qr: 'el QR del ticket', clave: 'la clave del ticket', telefono: 'los últimos 4 dígitos del teléfono' };
+const pagoSinAplicar = (p) => !!p.en_linea && p.en_linea.estado !== 'aplicado';   // no se cobra, ni se abona ni se cancela hasta que se confirme (409 en el servidor)
+function enLineaHtml(p) {
+  const e = p.en_linea;
+  if (!e) return '';
+  const direccion = p.entrega === 'envio' && e.direccion ? `<div class="ubicacion"><b>Dirección de envío:</b> ${escapar(e.direccion)}</div>` : '';
+  if (e.estado === 'aplicado') return `<div class="vence"><b>Pagado en línea ✓</b></div>${direccion}`
+    + (e.validado_con ? `<div class="nota">Entrega validada con ${COMO_SE_VALIDO[e.validado_con] ?? 'el ticket'}.</div>` : '');
+  if (e.estado === 'por_confirmar') return `<div class="vence"><b>Pago por confirmar</b></div>${direccion}<div>Separa sus piezas en Avisos para confirmar el pago.</div>`;
+  return `<div class="vence"><b>En línea, sin pagar</b></div>${direccion}<div>Espera su pago con tarjeta: todavía no se cobra ni se entrega.</div>`;
+}
 
 // Pago que reporto la revendedora (#609): se acepta registrando el abono (llena la ventana de abono) o se rechaza con motivo.
 const bancoNombre = (codigo) => BANCOS.find(([c]) => c === codigo)?.[1] ?? '';
@@ -784,11 +821,13 @@ function pintarLista() {
     const vencido = Date.parse(p.vence_en) <= ahora;
     const urgente = vencido || dia(Date.parse(p.vence_en)) === hoy;
     const reventa = sinAnticipo(p);
+    const sinAplicar = pagoSinAplicar(p);
     return filaPedido(p, {
-      vence: `<div class="vence ${urgente ? 'urgente' : ''}">${reventa ? 'Sin anticipo · ' : ''}${vencido ? 'Venció el' : dia(Date.parse(p.vence_en)) === hoy ? 'Vence hoy,' : 'Vence el'} ${fecha(p.vence_en)}${notaPlazo(p, ahora, vencido)}${reventa ? ` · ${revendedoraNombre(p)}` : ''}</div>`
+      vence: (p.en_linea ? enLineaHtml(p) : `<div class="vence ${urgente ? 'urgente' : ''}">${reventa ? 'Sin anticipo · ' : ''}${vencido ? 'Venció el' : dia(Date.parse(p.vence_en)) === hoy ? 'Vence hoy,' : 'Vence el'} ${fecha(p.vence_en)}${notaPlazo(p, ahora, vencido)}${reventa ? ` · ${revendedoraNombre(p)}` : ''}</div>`)
         + (p.faltante <= 0 && !vencido ? `<div><b>Pagado completo: entrégalo en la caja con P-${p.folio}</b></div>` : ''),
-      botones: botonWa(p, mensajeRecordar(p), 'WhatsApp: recordar')
+      botones: sinAplicar ? '' : botonWa(p, mensajeRecordar(p), 'WhatsApp: recordar')
         + (p.lista_para_entregar && p.lineas.some((l) => l.desde_nombre) ? botonWa(p, mensajeLista(p), 'WhatsApp: ya llegó a la tienda') : '')
+        + (p.en_linea ? `<button class="boton chico relleno" type="button" data-validar="${p.folio}">Validar entrega</button>` : '')
         + (!reventa && (vencido || p.faltante <= 0) ? '' : `<button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>`)
         + `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>`,
     });
@@ -797,16 +836,16 @@ function pintarLista() {
   const grupos = [...new Set(enviosVistos.map((p) => p.viernes_envio ?? ''))].sort();
   $('lista-envios').innerHTML = grupos.map((viernes) => `<h3>${viernes ? `Viernes ${fecha(viernes + 'T12:00:00-06:00')}` : 'Por liquidar · viernes pendiente'}</h3>`
     + enviosVistos.filter((p) => (p.viernes_envio ?? '') === viernes).map((p) => filaPedido(p, {
-    vence: p.liquidado_en ? '<div>Liquidado: no vence.</div>'
+    vence: p.en_linea ? enLineaHtml(p) : p.liquidado_en ? '<div>Liquidado: no vence.</div>'
       : `<div class="vence">${sinAnticipo(p) ? 'Sin anticipo · ' : ''}Vence el ${fecha(p.vence_en)}${sinAnticipo(p) ? ` · ${revendedoraNombre(p)}` : ''}; cada pieza o abono renueva 7 días.</div>`,
     botones: guardadas.has(p.folio)
       ? `<span class="aviso ok">Guía ${escapar(p.guia)} guardada.</span>` + botonWa(p, mensajeGuia(p), 'WhatsApp: avisar guía')
-      : p.estado === 'apartado' ? (p.liquidado_en
+      : p.estado === 'apartado' ? (pagoSinAplicar(p) ? '' : p.liquidado_en
         ? '<span>Cierra el pedido en /caja con su folio P-… para guardar la guía.</span>'
         : `<button class="boton chico" type="button" data-mover="${p.folio}" data-tipo="pieza">Agregar pieza</button>
            <button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>
            <button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>`)
-        + botonWa(p, mensajeConfirmar(p), 'WhatsApp: confirmar')
+        + (pagoSinAplicar(p) ? '' : botonWa(p, mensajeConfirmar(p), 'WhatsApp: confirmar'))
       : `<form class="guia" data-guia="${p.folio}">
            <input aria-label="Número de guía de P-${p.folio}" maxlength="60" placeholder="Número de guía" required>
            <button class="boton chico relleno" type="submit">Guardar guía</button>
@@ -818,10 +857,15 @@ function pintarLista() {
     vence: `<div class="vence">Saldo vigente hasta el ${fecha(p.saldo_vence_en)}</div>`,
     botones: botonWa(p, mensajeSaldo(p), 'WhatsApp: avisar saldo'),
   })).join('') || vacio('No hay saldos a favor.');
+
+  // R16: lo que se cerró sin validar queda a la vista de gerencia (el servidor solo lo manda a gerencia).
+  const sinValidar = pedidos.filter((p) => p.estado === 'vendido' && p.entrega === 'tienda' && p.en_linea && !p.en_linea.validado_con && coincide(p, busca));
+  $('titulo-sin-validar').hidden = !sinValidar.length;
+  $('lista-sin-validar').innerHTML = sinValidar.map((p) => filaPedido(p, { saldo: true, vence: '<div class="vence urgente"><b>Entregado sin validar</b></div>' + enLineaHtml(p), botones: '' })).join('');
 }
 
 $('actualizar').addEventListener('click', cargarLista);
-setInterval(() => { if (document.visibilityState === 'visible' && !$('dlg-cancelar').open && !$('dlg-mover').open && !$('dlg-rechazar').open) cargarLista(); }, 60000);
+setInterval(() => { if (document.visibilityState === 'visible' && !$('dlg-cancelar').open && !$('dlg-mover').open && !$('dlg-rechazar').open && !$('dlg-validar').open) cargarLista(); }, 60000);
 $('buscar-pedido').addEventListener('input', pintarLista);
 
 /** «Ver pagos» (#878): un renglón por pago, con la hora de la tienda. Todo lo que viene del servidor pasa por `escapar`. */
@@ -909,6 +953,79 @@ $('rechazar-si').addEventListener('click', async () => {
   }
   cargarLista();
 });
+
+/* ---------- validar la entrega de un pedido pagado en línea (#1118, R16): se registra, no bloquea el cobro en caja ---------- */
+
+let folioAValidar = null;
+let apagarVisor = null;
+async function cerrarVisor() {
+  const apagar = apagarVisor;
+  apagarVisor = null;
+  $('validar-visor').hidden = true;
+  await apagar?.();
+}
+function abrirValidacion(folio) {
+  const p = pedidos.find((x) => x.folio === folio);
+  if (!p) return;
+  folioAValidar = folio;
+  $('dlg-validar-texto').textContent = `P-${folio} · ${p.cliente}. Se registra cómo se validó; no bloquea la entrega. Sin ticket, pídele su nombre y los últimos 4 dígitos de su teléfono.`;
+  $('validar-clave').value = '';
+  $('validar-telefono').value = '';
+  decir('validar-aviso', '');
+  $('validar-guardar').disabled = false;
+  $('dlg-validar').showModal();
+  $('validar-clave').focus();   // el lector escribe aquí y manda Enter
+}
+async function validarEntrega(cuerpo) {
+  const folio = folioAValidar;
+  $('validar-guardar').disabled = true;
+  try {
+    const r = await fetch(`/api/pedidos/${folio}/validar-entrega`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
+    const datos = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      decir('validar-aviso', datos.error ?? 'No se pudo validar.', 'error');
+      $('validar-guardar').disabled = false;
+      return;
+    }
+    $('dlg-validar').close();
+    decir('aviso-lista', `Entrega de P-${folio} validada con ${COMO_SE_VALIDO[datos.con] ?? 'el ticket'}. Entrégala en la caja con su folio.`, 'ok');
+    cargarLista();
+  } catch {
+    decir('validar-aviso', 'Sin red: no se validó. Intenta otra vez.', 'error');
+    $('validar-guardar').disabled = false;
+  }
+}
+$('form-validar').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if ($('validar-guardar').disabled) return;
+  const texto = $('validar-clave').value.trim();
+  const telefono = $('validar-telefono').value.trim();
+  // `EDL-<folio>-<clave>` es lo que trae el QR (lector o cámara); la clave tecleada son solo los 6 dígitos.
+  if (texto) return validarEntrega({ clave: texto, via: texto.startsWith('EDL-') ? 'qr' : 'clave' });
+  if (telefono) return validarEntrega({ telefono4: telefono });
+  decir('validar-aviso', 'Escanea el QR, escribe la clave de 6 dígitos o los últimos 4 del teléfono.', 'error');
+});
+$('validar-camara').addEventListener('click', async () => {
+  if (apagarVisor) return cerrarVisor();
+  $('validar-visor').hidden = false;
+  decir('validar-aviso', 'Abriendo la cámara…');
+  try {
+    const { abrirCamara } = await import('/camara.js');
+    apagarVisor = await abrirCamara('validar-visor', async (texto) => {
+      if (!apagarVisor) return;
+      navigator.vibrate?.(60);
+      $('validar-clave').value = texto;
+      await cerrarVisor();
+      $('form-validar').requestSubmit();
+    });
+    decir('validar-aviso', 'Lista: apunta al QR del ticket del cliente.');
+  } catch (error) {
+    $('validar-visor').hidden = true;
+    decir('validar-aviso', error.message, 'error');
+  }
+});
+$('validar-cerrar').addEventListener('click', () => $('dlg-validar').close());
+$('dlg-validar').addEventListener('close', () => { folioAValidar = null; cerrarVisor(); });
 
 /* ---------- cancelar un apartado: ventana propia, nada de confirm() ---------- */
 
@@ -1048,6 +1165,8 @@ for (const lista of ['lista-envios', 'lista-apartados']) $(lista).addEventListen
   if (registrar) abrirMovimiento(Number(registrar.dataset.registrar), 'abono', pedidos.find((x) => x.folio === Number(registrar.dataset.registrar))?.reporte);
   const rechazar = e.target.closest('button[data-rechazar]');
   if (rechazar) abrirRechazo(Number(rechazar.dataset.rechazar));
+  const validar = e.target.closest('button[data-validar]');
+  if (validar) abrirValidacion(Number(validar.dataset.validar));
 });
 $('recuperar-movimiento').addEventListener('click', () => abrirMovimiento(movimiento.folio, movimiento.tipo));
 $('mover-cerrar').addEventListener('click', () => $('dlg-mover').close());

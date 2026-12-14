@@ -824,3 +824,179 @@ test('#1009 las reglas del comprobante son las del mensaje de WhatsApp: la misma
     assert.ok(envio.includes(sinTildes(frase)), `el comprobante no dice: ${frase}`);
   }
 });
+
+/* ---------- pedido pagado en línea (#1118, R12, R16) ---------- */
+
+const VENCE_9999 = '9999-12-31T00:00:00.000Z';
+const enLinea = (estado: string, extra: object = {}) => ({ estado, direccion: '', validado_con: null, correo: 'ana@ejemplo.mx', ...extra });
+const deLinea = { cliente: 'Ana', telefono: '4441112222', vendedora: 'en-linea', entrega: 'tienda', estado: 'apartado', guia: '', liquidado_en: null, envio: 0,
+  subtotal: 25000, anticipo: 0, lineas: [], recoge_en: 'soledad', recoge_en_nombre: 'Soledad' };
+
+function pintarLineas(pedidos: any[]) {
+  const html = new Map<string, any>();
+  const $ = (id: string) => { if (!html.has(id)) html.set(id, {}); return html.get(id); };
+  const bloque = fuente.slice(fuente.indexOf('const vendedoraDe ='), fuente.indexOf("$('actualizar').addEventListener"));
+  const { pintarLista } = runInNewContext(`${bloque}\n({ pintarLista })`, {
+    $, pedidos, Date, guardadas: new Map(), escapar: (t: string) => String(t).replace(/</g, '&lt;'), pesos: (n: number) => `$${n / 100}`, dia: () => '2026-10-22',
+    fecha: (s: string) => s.slice(0, 10), piezasDe: () => 'Prenda', totalDe: (p: any) => p.subtotal + p.envio,
+    enlaceWhatsApp: (_t: string, texto: string) => `wa:${texto}`, mensajeConfirmar: () => 'confirmar', mensajeRecordar: () => 'recordar', mensajeGuia: () => '', mensajeSaldo: () => '',
+  });
+  pintarLista();
+  return $;
+}
+
+test('pedido en línea: en lugar de la fecha dice «Pagado en línea ✓», «Pago por confirmar» o «En línea, sin pagar»; nunca la fecha del año 9999', () => {
+  const $ = pintarLineas([
+    { ...deLinea, folio: 1, vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado') },
+    { ...deLinea, folio: 2, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('por_confirmar') },
+    { ...deLinea, folio: 3, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('creado') },
+  ]);
+  const [aplicado, porConfirmar, sinPagar] = ($('lista-apartados').innerHTML as string).split('<div class="pedido">').slice(1);
+  assert.match(aplicado, /Pagado en línea ✓/);
+  assert.match(aplicado, /Pagado completo: entrégalo en la caja con P-1/);
+  assert.match(porConfirmar, /Pago por confirmar/);
+  assert.match(sinPagar, /En línea, sin pagar/);
+  for (const tarjeta of [aplicado, porConfirmar, sinPagar]) {
+    assert.doesNotMatch(tarjeta, /9999|Vence|Venció|los abonos no lo alargan/);
+    assert.match(tarjeta, /En línea/);   // el dueño del pedido: «En línea», no el texto crudo
+  }
+});
+
+test('pedido en línea sin pago aplicado: dice qué hacer y no ofrece cobrar, abonar, cancelar ni mensajes; con el pago aplicado trae «Validar entrega»', () => {
+  const $ = pintarLineas([
+    { ...deLinea, folio: 1, vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado') },
+    { ...deLinea, folio: 2, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('por_confirmar') },
+    { ...deLinea, folio: 3, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('creado') },
+  ]);
+  const [aplicado, porConfirmar, sinPagar] = ($('lista-apartados').innerHTML as string).split('<div class="pedido">').slice(1);
+  assert.match(porConfirmar, /Separa sus piezas en Avisos para confirmar el pago\./);
+  for (const t of [porConfirmar, sinPagar]) {
+    assert.doesNotMatch(t, /data-mover|data-cancelar|data-validar|wa:|Validar entrega/);
+  }
+  assert.match(sinPagar, /Espera su pago con tarjeta/);
+  assert.doesNotMatch(sinPagar, /Separa sus piezas/);   // sin pagar no hay nada en Avisos
+  assert.match(aplicado, /data-validar="1"[^>]*>Validar entrega</);
+  assert.doesNotMatch(aplicado, /data-mover/);   // ya está pagado completo
+  assert.match(aplicado, /data-cancelar="1"/);
+  // Los demás apartados no traen el botón.
+  const otro = pintarLineas([{ ...deLinea, folio: 4, vendedora: 'caja@prueba.mx', vence_en: '2030-01-01T12:00:00.000Z', saldo: 3000, faltante: 22000, en_linea: null }]);
+  assert.doesNotMatch(otro('lista-apartados').innerHTML, /data-validar|Validar entrega|En línea/);
+});
+
+test('pedido en línea validado: la tarjeta dice cómo; el envío trae su dirección y no trae «confirmar»', () => {
+  const $ = pintarLineas([
+    { ...deLinea, folio: 1, vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado', { validado_con: 'telefono' }) },
+    { ...deLinea, folio: 2, entrega: 'envio', envio: 9900, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 34900, viernes_envio: null,
+      en_linea: enLinea('por_confirmar', { direccion: 'Calle <Uno> 123, Centro' }) },
+    { ...deLinea, folio: 3, entrega: 'envio', envio: 9900, estado: 'vendido', vence_en: VENCE_9999, saldo: 0, faltante: 0, liquidado_en: '2026-10-22T19:00:00.000Z', viernes_envio: '2026-10-23',
+      en_linea: enLinea('aplicado', { direccion: 'Calle Dos 45, Centro' }) },
+  ]);
+  assert.match($('lista-apartados').innerHTML, /Entrega validada con los últimos 4 dígitos del teléfono\./);
+  const envios = $('lista-envios').innerHTML as string;
+  assert.match(envios, /Dirección de envío:<\/b> Calle &lt;Uno> 123, Centro/);
+  assert.match(envios, /Dirección de envío:<\/b> Calle Dos 45, Centro/);
+  assert.match(envios, /Pago por confirmar/);
+  assert.match(envios, /Pagado en línea ✓/);
+  assert.doesNotMatch(envios, /9999|wa:|data-mover="2"|data-cancelar="2"/);
+  assert.match(envios, /data-guia="3"/);
+});
+
+test('«Entregado sin validar»: la sección solo aparece con pedidos en línea entregados sin validación', () => {
+  const vendido = { ...deLinea, estado: 'vendido', vence_en: VENCE_9999, saldo: 0, faltante: 0 };
+  const $ = pintarLineas([
+    { ...vendido, folio: 1, en_linea: enLinea('aplicado') },
+    { ...vendido, folio: 2, en_linea: enLinea('aplicado', { validado_con: 'qr' }) },
+    { ...vendido, folio: 3, en_linea: null, vendedora: 'caja@prueba.mx', saldo: 0 },
+  ]);
+  assert.equal($('titulo-sin-validar').hidden, false);
+  const sin = $('lista-sin-validar').innerHTML as string;
+  assert.match(sin, /P-1/);
+  assert.match(sin, /Entregado sin validar/);
+  assert.doesNotMatch(sin, /P-2|P-3|9999/);
+  const vacia = pintarLineas([{ ...vendido, folio: 2, en_linea: enLinea('aplicado', { validado_con: 'qr' }) }]);
+  assert.equal(vacia('titulo-sin-validar').hidden, true);
+  assert.equal(vacia('lista-sin-validar').innerHTML, '');
+});
+
+test('los mensajes de WhatsApp de un pedido en línea no dicen «a más tardar» ni la fecha del año 9999', () => {
+  const bloque = fuente.slice(fuente.indexOf('const enlaceWhatsApp ='), fuente.indexOf('/* ---------- crear'));
+  const { mensajeLista, mensajeRecordar, mensajeAbono } = runInNewContext(`${bloque}\n({ mensajeLista, mensajeRecordar, mensajeAbono })`, {
+    pesos: (n: number) => `$${n / 100}`, fecha: (s: string) => s.slice(0, 10), encodeURIComponent,
+  });
+  const p = { ...base, entrega: 'tienda', vendedora: 'en-linea', vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado'), recoge_en_nombre: 'Soledad' };
+  for (const texto of [mensajeLista(p), mensajeRecordar(p), mensajeAbono(p, 5000)]) {
+    assert.doesNotMatch(texto, /9999|a más tardar|vence/i);
+  }
+  assert.match(mensajeLista(p), /ya está en Soledad \(Jardín Hidalgo #129\)\. Recógelo; menciona P-17 en caja\./);
+  assert.match(mensajeRecordar(p), /tu pedido P-17 ya está pagado y te espera en Soledad/);
+  // Los de siempre no cambian.
+  const normal = { ...p, vendedora: 'caja@prueba.mx', en_linea: null, vence_en: '2026-11-25T10:00:00.000Z', saldo: 15000, faltante: 10000 };
+  assert.match(mensajeLista(normal), /Recógelo a más tardar el 2026-11-25; menciona P-17 en caja\./);
+  assert.match(mensajeRecordar(normal), /vence el 2026-11-25/);
+});
+
+/** La ventana «Validar entrega»: el texto que escribe el lector o la cámara, la clave tecleada o los 4 dígitos, y lo que dice el servidor. */
+function ventanaValidar(responder: (ruta: string, cuerpo: any) => Promise<any>) {
+  const elementos = new Map<string, any>();
+  const $ = (id: string) => {
+    if (!elementos.has(id)) elementos.set(id, {
+      value: '', hidden: false, disabled: false, textContent: '', className: '',
+      addEventListener(tipo: string, fn: any) { (this.oyentes ??= {})[tipo] = fn; },   // `close` es también un método: los oyentes no pueden ir en `this[tipo]`
+      showModal() { this.open = true; }, focus() { this.enfocado = true; }, close() { this.open = false; this.oyentes?.close?.(); },
+    });
+    return elementos.get(id);
+  };
+  const recargas: number[] = [];
+  const bloque = fuente.slice(fuente.indexOf('let folioAValidar = null;'), fuente.indexOf('/* ---------- cancelar un apartado'));
+  const como = fuente.slice(fuente.indexOf('const COMO_SE_VALIDO ='), fuente.indexOf('\n', fuente.indexOf('const COMO_SE_VALIDO =')));
+  const { abrirValidacion } = runInNewContext(`${como}\n${bloque}\n({ abrirValidacion })`, {
+    $, JSON, navigator: {}, pedidos: [{ folio: 17, cliente: 'Ana' }], cargarLista: () => { recargas.push(1); },
+    decir: (id: string, texto: string, clase = '') => { $(id).textContent = texto; $(id).className = clase; },
+    fetch: (ruta: string, opciones: any) => responder(ruta, JSON.parse(opciones.body)),
+  });
+  const enviar = async () => { await $('form-validar').oyentes.submit({ preventDefault() {} }); await new Promise((ok) => setTimeout(ok, 0)); };
+  return { $, abrirValidacion, enviar, recargas };
+}
+const respuesta = (status: number, cuerpo: object) => async () => ({ ok: status < 400, status, json: async () => cuerpo });
+
+test('«Validar entrega»: el QR (lector o cámara) viaja como qr, la clave tecleada como clave y los 4 dígitos como telefono4; el lector escribe en el campo enfocado', async () => {
+  const enviados: { ruta: string; cuerpo: any }[] = [];
+  const v = ventanaValidar(async (ruta, cuerpo) => { enviados.push({ ruta, cuerpo }); return { ok: true, status: 200, json: async () => ({ ok: true, con: cuerpo.telefono4 ? 'telefono' : cuerpo.via }) }; });
+  v.abrirValidacion(17);
+  assert.equal(v.$('dlg-validar').open, true);
+  assert.equal(v.$('validar-clave').enfocado, true);
+  v.$('validar-clave').value = '  EDL-17-123456 ';   // el lector manda el texto y Enter: el formulario se envía solo
+  await v.enviar();
+  assert.deepEqual(enviados[0], { ruta: '/api/pedidos/17/validar-entrega', cuerpo: { clave: 'EDL-17-123456', via: 'qr' } });
+  assert.equal(v.$('dlg-validar').open, false);
+  assert.match(v.$('aviso-lista').textContent, /Entrega de P-17 validada con el QR del ticket/);
+  assert.equal(v.recargas.length, 1);
+  v.abrirValidacion(17);
+  v.$('validar-clave').value = '123456';
+  await v.enviar();
+  assert.deepEqual(enviados[1].cuerpo, { clave: '123456', via: 'clave' });
+  v.abrirValidacion(17);
+  v.$('validar-telefono').value = '2222';
+  await v.enviar();
+  assert.deepEqual(enviados[2].cuerpo, { telefono4: '2222' });
+  assert.match(v.$('aviso-lista').textContent, /validada con los últimos 4 dígitos del teléfono/);
+  // Sin nada escrito no se manda nada.
+  v.abrirValidacion(17);
+  await v.enviar();
+  assert.equal(enviados.length, 3);
+  assert.equal(v.$('validar-aviso').className, 'error');
+});
+
+test('«Validar entrega»: «No coincide.» deja la ventana abierta para corregir; sin red lo dice y deja reintentar', async () => {
+  const mal = ventanaValidar(respuesta(403, { error: 'No coincide.' }));
+  mal.abrirValidacion(17);
+  mal.$('validar-clave').value = '000000';
+  await mal.enviar();
+  assert.deepEqual([mal.$('dlg-validar').open, mal.$('validar-aviso').textContent, mal.$('validar-guardar').disabled, mal.recargas.length], [true, 'No coincide.', false, 0]);
+  const sinRed = ventanaValidar(async () => { throw new Error('sin red'); });
+  sinRed.abrirValidacion(17);
+  sinRed.$('validar-telefono').value = '2222';
+  await sinRed.enviar();
+  assert.deepEqual([sinRed.$('dlg-validar').open, sinRed.$('validar-guardar').disabled], [true, false]);
+  assert.match(sinRed.$('validar-aviso').textContent, /Sin red: no se validó/);
+});
