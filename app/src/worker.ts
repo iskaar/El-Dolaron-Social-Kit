@@ -75,7 +75,7 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
-import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, aplicarPendientes, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
+import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
@@ -2975,6 +2975,8 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   const archivos: Record<string, string> = {
     '/': '/portal', '/portal': '/portal', '/portal.html': '/portal', '/v': '/portal',
     '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
+    // El script del ticket del cliente (#1118). No es `/ticket.js`: ese es el desglose de tickets de la caja y del personal.
+    '/ticket-cliente.js': '/ticket-cliente.js',
     '/el-dolaron-logo.png': '/el-dolaron-logo.png',
     '/favicon.svg': '/favicon.svg',
     '/favicon.png': '/favicon.png',
@@ -2986,8 +2988,11 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
     // Manual de la revendedora (#623): práctica con datos de ejemplo, sin API. Importa vender.js (solo funciones puras de texto y fechas).
     '/manual': '/manual', '/manual.js': '/manual.js', '/vender.js': '/vender.js',
   };
-  if (archivos[pathname] && (request.method === 'GET' || request.method === 'HEAD')) {
-    const asset = new URL(archivos[pathname], url.origin);
+  // #1118: el ticket del cliente. Toda clave bien formada sirve la misma página (ella pide sus datos a la API); no lleva datos del pedido.
+  // La clave va en la URL: con `no-referrer` (abajo) no sale hacia otros sitios.
+  const ruta = /^\/pedido\/[A-Za-z0-9_-]{43}$/.test(pathname) ? '/ticket' : archivos[pathname];
+  if (ruta && (request.method === 'GET' || request.method === 'HEAD')) {
+    const asset = new URL(ruta, url.origin);
     const pantalla = await env.ASSETS.fetch(new Request(asset, { method: request.method }));
     // Assets no hace redirección de HTML hacia el index del personal.
     if (pantalla.status >= 300 && pantalla.status < 400)
@@ -3259,15 +3264,18 @@ export default {
       const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso|faltante)$/i);
       if (marcarPedido && request.method === 'POST') {
         const terminal = usuario?.roles.includes('dueno') ? '' : tienda;
-        const r = marcarPedido[3].toLowerCase() === 'faltante'
+        const accion = marcarPedido[3].toLowerCase();
+        const r = accion === 'faltante'
           ? await marcarFaltante(env, ctx, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), correo, terminal)
-          : await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), marcarPedido[3] as Accion, correo, terminal);
+          : await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), accion as Accion, correo, terminal);
         // #1118: separar la última pieza de una compra en línea pagada registra su pago. No cambia la respuesta; se espera para que la
-        // lista que se lee después ya lo traiga (aplicarSiCompleto nunca lanza).
-        if (r === 'ok' && marcarPedido[3] === 'separar') {
+        // lista que se lee después ya lo traiga (aplicarSiCompleto nunca lanza). Que llegue la última pieza a su tienda avisa al cliente
+        // que su pedido está listo (avisarListo manda un solo correo y tampoco lanza).
+        if (r === 'ok' && (accion === 'separar' || accion === 'llego')) {
           const enLinea = await env.DB.prepare('select id from pedidos where folio = ? and vendedora = ?')
             .bind(Number(marcarPedido[1]), VENDEDORA_EN_LINEA).first<{ id: string }>().catch(() => null);
-          if (enLinea) await aplicarSiCompleto(env, ctx, enLinea.id);
+          if (enLinea && accion === 'separar') await aplicarSiCompleto(env, ctx, enLinea.id);
+          else if (enLinea) ctx.waitUntil(avisarListo(env, ctx, enLinea.id));
         }
         return r === 'ok' ? json({ ok: true }) : r === 'no_existe' ? json({ error: 'Esa pieza no está en ese pedido.' }, 404)
           : json({ error: 'Alguien más ya lo marcó, o ya no aplica. Recarga la lista.' }, 409);

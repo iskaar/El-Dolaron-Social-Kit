@@ -127,7 +127,7 @@ async function leerPedidos(env: Env, donde: string, args: unknown[], orden = 'fo
   });
 }
 
-const pedidoPor = async (env: Env, donde: string, valor: unknown) => (await leerPedidos(env, donde, [valor], 'folio', 1))[0] ?? null;
+export const pedidoPor = async (env: Env, donde: string, valor: unknown) => (await leerPedidos(env, donde, [valor], 'folio', 1))[0] ?? null;
 
 /* ---------- stock ---------- */
 

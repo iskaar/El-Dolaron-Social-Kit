@@ -1224,7 +1224,9 @@ test('falta la única pieza de un envío: reembolso de precio + envío, pedido c
   assert.equal(stock(), 49);   // no vuelve a la venta
   assert.deepEqual(ajustes().map((a) => [a.antes, a.despues]), [[50, 49]]);
   assert.equal(movimientos().length, 0);
-  assert.ok(correos[0].text.includes('Te reembolsamos $349.00'), correos[0].text);
+  // Sin nada que quede, el correo dice que se canceló y se devolvió todo (no «Tu pedido queda en $0.00»).
+  assert.ok(correos[0].text.includes('cancelamos tu pedido') && correos[0].text.includes('$349.00'), correos[0].text);
+  assert.equal(correos[0].text.includes('queda en'), false, correos[0].text);
   // Nada queda por regresar al piso ni por separar, y el cron no lo toca.
   const listas = await avisosDePedidos(t.env, ['soledad']);
   assert.deepEqual([listas.por_separar, listas.por_regresar], [[], []]);
