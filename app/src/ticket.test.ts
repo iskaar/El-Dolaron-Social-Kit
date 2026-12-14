@@ -186,11 +186,11 @@ test('ticket: entregado, envío (confirmado con viernes, enviado con guía) y ca
   assert.match(vistaDe(tarde).lineas.join('|'), /Te reembolsamos \$250 a tu tarjeta\. Tu banco puede tardar/);
 });
 
-test('un pedido aplicado que la tienda cancela: cancelado, cobrado y sin reembolso; el ticket no dice «No te cobramos nada» ni promete una devolución', async () => {
+test('un pedido aplicado cancelado sin devolver el dinero (como lo dejaba «Cancelar apartado» antes de «Cancelar y reembolsar»): el ticket no dice «No te cobramos nada» ni promete una devolución', async () => {
   const t = await pagado();
   await t.separar();
-  const c = await t.pedir(`/api/pedidos/${t.folio}/cancelar`, {});   // la cancelación de siempre de Pedidos
-  assert.equal(c.status, 200, JSON.stringify(c.cuerpo));
+  // Ya no hay ruta que lo deje así (la de Pedidos responde 409 a un pedido en línea); queda el estado por si existe uno de antes.
+  db.prepare("update pedidos set estado = 'cancelado' where folio = ?").run(t.folio);
   const r = await ver(t, t.clave());
   assert.deepEqual([r.cuerpo.estado, r.cuerpo.cobrado, r.cuerpo.reembolsado, r.cuerpo.sin_reembolsar], ['cancelado', true, 0, 25000]);
   for (const secreto of ['4441112222', 'ana@ejemplo.mx', t.clave()]) assert.equal(r.texto.includes(secreto), false, secreto);
@@ -205,7 +205,7 @@ test('un pedido aplicado que la tienda cancela: cancelado, cobrado y sin reembol
   const u = await pagado({ ...ANA, id: 'f6666666-6666-4666-8666-666666666666', telefono: '4441114444', codigos: ['ED-000001', 'ED-000002'] });
   await u.faltante(ED2);
   await u.separar();
-  assert.equal((await u.pedir(`/api/pedidos/${u.folio}/cancelar`, {})).status, 200);
+  db.prepare("update pedidos set estado = 'cancelado' where folio = ?").run(u.folio);
   const p = (await ver(u, u.clave())).cuerpo;
   assert.deepEqual([p.estado, p.cobrado, p.reembolsado, p.sin_reembolsar], ['cancelado', true, 10000, 25000]);
   assert.equal(/Te reembolsamos|\$100/.test(vistaDe(p).lineas.join('|')), false);

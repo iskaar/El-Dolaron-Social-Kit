@@ -6,7 +6,7 @@
  */
 import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida, pagosAprobados } from './mercadopago.ts';
 import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
-import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, pedidoPor, VENDEDORA_EN_LINEA } from './pedidos.ts';
+import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, pedidoPor, devolverApartado, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
 import { pushADuenos } from './push.ts';
 import { correoADuenos } from './avisos.ts';
@@ -422,7 +422,7 @@ export async function ejecutarReembolsos(env: Env): Promise<number> {
  * en el mismo batch, antes del insert. La última sentencia es el insert: `meta.changes` = 1 si este llamado lo creó.
  */
 export function crearReembolso(env: Env, r: { id: string; pedidoId: string; pagoId: string; productoId: string | null; nombre: string; importe: number;
-  motivo: 'faltante' | 'tardio' | 'duplicado'; quien: string }): D1PreparedStatement[] {
+  motivo: 'faltante' | 'tardio' | 'duplicado' | 'cancelado'; quien: string }): D1PreparedStatement[] {
   const ahora = new Date().toISOString();
   return [
     ...(r.motivo === 'duplicado' ? [] : [env.DB.prepare(`update pagos_en_linea set reembolsado = reembolsado + ?1, actualizado_en = ?2
@@ -576,6 +576,56 @@ export async function marcarFaltante(env: Env, ctx: ExecutionContext, folio: num
   return 'ya';
 }
 
+/**
+ * `POST /api/pedidos/:folio/cancelar-en-linea` (I2 de la revisión final, aprobado por Isaac el 14/12): gerencia cancela un pedido pagado en
+ * línea, por confirmar o aplicado, que sigue apartado. Las piezas que el pedido aún tiene vuelven a la venta como en «Cancelar apartado»
+ * (`devolverApartado`; las reportadas «No la encuentro» ya no son renglones y se quedan fuera), el pedido queda cancelado con saldo 0 (sin
+ * saldo a favor) y se pide el reembolso de lo que queda del pago (`pagado - reembolsado`) con motivo 'cancelado'; si no queda nada, no hay
+ * renglón de reembolso. El abono de un pago aplicado se queda en el libro: Reportes lo compensa con ese reembolso (`consultaFormaPago`).
+ * Un batch: la primera sentencia es la guarda (-1 tumba el batch por el trigger de saldo) con todo lo leído evaluado en SQL, así que un
+ * segundo llamado, uno a la vez, «Separar» o «No la encuentro» entre la lectura y el batch dejan el pedido como estaba (409). Después del
+ * batch: el reembolso en Mercado Pago, el correo al cliente y Mercado Libre, como al cancelar un apartado. `gerencia` sale de la cuenta.
+ */
+export async function cancelarYReembolsar(folio: number, env: Env, ctx: ExecutionContext, correo: string, gerencia: boolean): Promise<Response> {
+  if (!gerencia) return json({ error: 'Tu cuenta no tiene permiso para esto.' }, 403);
+  const p = await env.DB.prepare(`select p.id, p.folio, p.estado, p.vendedora, p.revision, p.liquidado_en, g.estado as pago, g.pago_id, g.pagado, g.reembolsado,
+      g.correo, g.clave from pedidos p left join pagos_en_linea g on g.pedido_id = p.id where p.folio = ?`).bind(folio)
+    .first<{ id: string; folio: number; estado: string; vendedora: string; revision: number; liquidado_en: string | null; pago: string | null; pago_id: string;
+      pagado: number; reembolsado: number; correo: string; clave: string }>();
+  if (!p) return json({ error: 'El pedido no existe.' }, 404);
+  if (p.vendedora !== VENDEDORA_EN_LINEA || !p.pago) return json({ error: 'Este pedido no se pagó en línea: se cancela con «Cancelar apartado».' }, 409);
+  if (p.estado === 'vendido' || p.liquidado_en) return json({ error: 'Este pedido ya se entregó o se envió: el reembolso se hace en Mercado Pago.' }, 409);
+  if (p.estado !== 'apartado' || p.pago === 'reembolsado') return json({ error: 'Este pedido ya se canceló o se reembolsó.' }, 409);
+  if (p.pago === 'creado') return json({ error: 'Este pedido en línea aún no está pagado: si no se paga, se cancela solo.' }, 409);
+  const neto = p.pagado - p.reembolsado;
+  const ahora = new Date().toISOString();
+  try {
+    await env.DB.batch([
+      env.DB.prepare(`update pedidos set saldo = case when revision = ?2 and estado = 'apartado' and liquidado_en is null and vendedora = '${VENDEDORA_EN_LINEA}'
+          and exists (select 1 from pagos_en_linea g where g.pedido_id = ?1 and g.estado = ?3 and g.pagado - g.reembolsado = ?4)
+        then saldo else -1 end where id = ?1`).bind(p.id, p.revision, p.pago, neto),
+      ...devolverApartado(env, p.id, ahora),
+      // saldo 0: lo pagado vuelve a la tarjeta, no queda como saldo a favor (esa lista pide saldo > 0).
+      env.DB.prepare(`update pedidos set estado = 'cancelado', saldo = 0, saldo_vence_en = ?2, actualizado_en = ?2, revision = revision + 1 where id = ?1`)
+        .bind(p.id, ahora),
+      ...(neto > 0 ? crearReembolso(env, { id: `cancelado:${p.id}`, pedidoId: p.id, pagoId: p.pago_id, productoId: null, nombre: `Pedido P-${p.folio}`,
+        importe: neto, motivo: 'cancelado', quien: correo }) : []),
+      env.DB.prepare(`update pagos_en_linea set estado = 'reembolsado', actualizado_en = ?2 where pedido_id = ?1`).bind(p.id, ahora),
+    ]);
+  } catch (error) {
+    if (String(error).includes('saldo de pedido invalido')) return json({ error: 'Alguien más cambió este pedido. Vuelve a abrirlo.' }, 409);
+    throw error;
+  }
+  const correoCliente = textoCorreo('cancelado', { folio: p.folio, total: neto, importe: neto, enlace: `https://${env.HOST_PORTAL}/pedido/${p.clave}` });
+  const { results: piezas } = await env.DB.prepare('select producto_id from pedido_lineas where pedido_id = ?').bind(p.id).all<{ producto_id: string }>();
+  ctx.waitUntil(Promise.all([
+    ejecutarReembolsos(env),
+    correoACliente(env, p.correo, correoCliente.asunto, correoCliente.texto),
+    conciliarSeguro(env, { productoIds: piezas.map((x) => x.producto_id) }),
+  ]));
+  return json({ pedido: await pedidoPor(env, 'id = ?', p.id) });
+}
+
 const APLICAR_POR_CORRIDA = 20;
 
 /**
@@ -670,7 +720,7 @@ export async function avisarNoRecogidos(env: Env): Promise<number> {
  * `total` es lo que pagó (o el nuevo total, si faltó una pieza), `importe` lo que se le reembolsa, `viernes` el día del envío en texto
  * («viernes 19 de diciembre»). `enlace` es su ticket: `https://<HOST_PORTAL>/pedido/<clave>`.
  */
-export function textoCorreo(tipo: 'pago' | 'confirmado' | 'listo' | 'faltante' | 'tardio',
+export function textoCorreo(tipo: 'pago' | 'confirmado' | 'listo' | 'faltante' | 'tardio' | 'cancelado',
   d: { folio: number; total: number; enlace: string; recoge?: string; viernes?: string; pieza?: string; importe?: number }): { asunto: string; texto: string } {
   const pedido = `P-${d.folio}`, total = pesosExactos(d.total), importe = pesosExactos(d.importe ?? d.total);
   // Estos correos salen al guardar la intención, antes de que Mercado Pago reembolse (y puede fallar y reintentarse): en futuro.
@@ -691,6 +741,8 @@ export function textoCorreo(tipo: 'pago' | 'confirmado' | 'listo' | 'faltante' |
     tardio: [`Vamos a reembolsarte tu pago · Pedido ${pedido}`,
       `Tu pago de ${total} por el pedido ${pedido} llegó cuando el pedido ya no estaba vigente, y sus piezas ya no estaban apartadas.`,
       reembolso],
+    // Gerencia lo canceló («Cancelar y reembolsar»): sin motivo (no se inventa uno). `importe` 0 = ya no quedaba nada por devolver.
+    cancelado: [`Cancelamos tu pedido ${pedido}`, `Cancelamos tu pedido ${pedido}.`, ...(d.importe ? [reembolso] : [])],
   }[tipo];
   return { asunto, texto: ['Hola:', ...parrafos, `Tu ticket: ${d.enlace}`, 'El Dolarón'].join('\n\n') };
 }
