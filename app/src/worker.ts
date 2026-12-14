@@ -75,6 +75,7 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
+import { rutaEnLinea } from './en-linea.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -3009,6 +3010,9 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   }
   const publico = await catalogoPublico(request, env, url);
   if (publico) return publico;
+  // Compra con tarjeta del invitado (#1118): sin sesión, detrás del mismo tope por IP; 404 sin los secretos de Mercado Pago.
+  const enLinea = await rutaEnLinea(request, env, url, ctx);
+  if (enLinea) return enLinea;
   if (!pathname.startsWith('/api/portal/') || pathname === '/api/portal/llegada')
     return json({ error: 'Ruta no encontrada.' }, 404);
   try { return await portal(request, await aplicarOverridesEnv(env), url, ctx); }

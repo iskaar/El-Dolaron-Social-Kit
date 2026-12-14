@@ -17,10 +17,12 @@ export const nombreTienda = (clave: string) => esTienda(clave) ? TIENDAS[clave].
 export const ACTIVO = `(p.estado = 'apartado' or (p.estado = 'vendido' and p.entrega = 'envio' and p.guia = ''))`;
 /** El pedido tiene dinero registrado (anticipo o abono): solo entonces se manda una pieza a otra tienda. */
 export const CON_DINERO = `(p.anticipo > 0 or p.saldo > 0 or p.liquidado_en is not null)`;
+/** Una compra en línea (#1118) se separa solo con el pago aprobado: sin pagar puede desaparecer en 30 minutos. */
+const PAGO_VISTO = `(p.vendedora <> 'en-linea' or exists (select 1 from pagos_en_linea g where g.pedido_id = p.id and g.estado in ('por_confirmar', 'aplicado')))`;
 
 const DIAS_REGRESAR = 60;
 const LISTAS = {
-  por_separar: `${ACTIVO} and l.separada_en is null`,
+  por_separar: `${ACTIVO} and l.separada_en is null and ${PAGO_VISTO}`,
   por_mandar: `${ACTIVO} and l.separada_en is not null and l.enviada_en is null and l.tienda <> p.recoge_en and ${CON_DINERO}`,
   por_llegar: `l.enviada_en is not null and l.llego_en is null`,
   // ponytail: solo los de los últimos 60 días; un apartado cancelado hace más ya no se atiende desde aquí. Mejora: índice por tienda y estado.
@@ -68,7 +70,7 @@ export async function marcarRenglon(env: Env, folio: number, productoId: string,
   // que marca y para la que sube `revision`, y se evalúa en SQL dentro del batch: no depende de lo leído antes.
   const enTienda = `(?4 = '' or l.tienda = ?4)`;
   const condicion = {
-    separar: `${ACTIVO} and l.separada_en is null and ${enTienda}`,
+    separar: `${ACTIVO} and l.separada_en is null and ${PAGO_VISTO} and ${enTienda}`,
     mandar: `${ACTIVO} and l.separada_en is not null and l.enviada_en is null and l.tienda <> p.recoge_en and ${CON_DINERO} and ${enTienda}`,
     llego: `l.enviada_en is not null and l.llego_en is null and ${enTienda}`,
     regreso: `p.estado in ('cancelado', 'vencido') and l.separada_en is not null and l.regresada_en is null
