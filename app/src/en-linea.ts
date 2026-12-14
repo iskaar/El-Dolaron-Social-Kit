@@ -92,9 +92,11 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
     urlTicket: `${url.origin}/pedido/${g.clave}`, urlAviso: `${url.origin}/api/mp/notificaciones/${env.MP_RUTA_NOTIFICACIONES}`,
   });
   if (!pref) {
-    // Review Focus 3: las piezas vuelven al catálogo ahora, no en 30 minutos.
-    await cancelarEnLinea(env, ctx, id);
-    return json({ error: 'No pudimos abrir el pago. Intenta de nuevo.' }, 502);
+    // Review Focus 3: las piezas vuelven al catálogo ahora, no en 30 minutos. Si otro intento con el mismo id ya guardó su URL, no se
+    // cancela (lo impide el SQL) y esta respuesta es la de ese intento.
+    if (await cancelarEnLinea(env, ctx, id)) return json({ error: 'No pudimos abrir el pago. Intenta de nuevo.' }, 502);
+    const ganador = await leerPago();
+    return ganador?.url_pago ? respuesta(ganador, 200) : json({ error: 'No pudimos abrir el pago. Intenta de nuevo.' }, 502);
   }
   await env.DB.prepare("update pagos_en_linea set preferencia_id = ?, url_pago = ?, actualizado_en = ? where pedido_id = ? and url_pago = ''")
     .bind(pref.id, pref.url, new Date().toISOString(), id).run();

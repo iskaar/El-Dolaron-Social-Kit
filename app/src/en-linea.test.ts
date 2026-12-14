@@ -4,7 +4,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
-import { apartarPortal, apartadosDeSocio, APARTADOS_PORTAL } from './pedidos.ts';
+import { apartarPortal, apartadosDeSocio, cancelarEnLinea, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
 import worker from './worker.ts';
@@ -161,6 +161,31 @@ test('Mercado Pago no responde: 502, pedido cancelado y existencia de vuelta en 
   assert.equal(otra.status, 409);
   assert.equal(preferencia, null);
   assert.equal(stock(), 50);
+});
+
+test('cancelarEnLinea no cancela un pedido con url_pago guardada; comprar responde con esa URL si otro intento la guardó', async () => {
+  const t = montar();
+  ({ db, comprarCon: comprar } = t);
+  mpDeMentira();
+  const cuerpo = { id: ID, codigos: ['ED-000001'], entrega: 'tienda', nombre: 'Ana', telefono: '4441112222', correo: 'ana@ejemplo.mx' };
+  assert.equal((await comprar(cuerpo)).status, 201);
+  assert.equal(await cancelarEnLinea(t.env, t.ctx as never, ID), false);
+  assert.equal((db.prepare('select estado from pedidos where id = ?').get(ID) as { estado: string }).estado, 'apartado');
+  assert.equal(stock(), 49);
+
+  // Dos intentos con el mismo id: mientras este espera a Mercado Pago, el otro guarda su URL; a este le falla la preferencia.
+  const id = crypto.randomUUID();
+  mpDeMentira(true);
+  const falla = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    db.prepare("update pagos_en_linea set preferencia_id = 'pref-otro', url_pago = 'https://mp/otro' where pedido_id = ?").run(id);
+    return falla(url as string, init);
+  }) as typeof fetch;
+  const r = await comprar({ ...cuerpo, id, correo: 'ana2@ejemplo.mx' });
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.equal(r.cuerpo.url_pago, 'https://mp/otro');
+  assert.equal((db.prepare('select estado from pedidos where id = ?').get(id) as { estado: string }).estado, 'apartado');
+  assert.equal(stock(), 48);
 });
 
 test('envío sin dirección → 400 campo "direccion"; correo inválido → 400 campo "correo"; teléfono de 9 dígitos → 400 campo "telefono"', async () => {
