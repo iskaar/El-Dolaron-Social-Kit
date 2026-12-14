@@ -6,11 +6,20 @@
  */
 import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida } from './mercadopago.ts';
 import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
-import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, VENDEDORA_EN_LINEA } from './pedidos.ts';
+import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
 import { pushADuenos } from './push.ts';
-import { iguales } from './mercadolibre.ts';
-import { pesosExactos } from '../public/venta.js';
+import { iguales, conciliarSeguro } from './mercadolibre.ts';
+import { TIENDA_CENTRAL } from './cuentas.ts';
+import { pesosExactos, viernesDeEnvio } from '../public/venta.js';
+
+/**
+ * La caja virtual del dinero de Mercado Pago (R6): sus abonos van a `pedido_movimientos` como los de cualquier caja, pero no es de
+ * ninguna tienda (`cajaDe` nunca la devuelve), así que ningún corte la toma; Reportes la muestra como forma «en línea».
+ */
+export const CAJA_EN_LINEA = 'en-linea';
+/** R12: un pedido pagado y confirmado no vence ni pierde su saldo; espera a que lo recojan. */
+const SIN_VENCER = '9999-12-31T00:00:00.000Z';
 
 // R15: pedidos sin pagar a la vez por teléfono o por correo, y de todos los invitados. Las piezas por pedido las topa PIEZAS_PORTAL.
 const SIN_PAGAR_POR_CLIENTE = 2;
@@ -289,6 +298,169 @@ export function crearReembolso(env: Env, r: { id: string; pedidoId: string; pago
       values (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pendiente', ?8, ?9, ?9) on conflict (id) do nothing`)
       .bind(r.id, r.pedidoId, r.pagoId, r.productoId, r.nombre, r.importe, r.motivo, r.quien, ahora),
   ];
+}
+
+/**
+ * Con todas las piezas separadas, el pago `por_confirmar` entra al libro (R4, R5): el neto (pagado − reembolsado) como abono con tarjeta de la
+ * caja CAJA_EN_LINEA, el pedido ya no vence ni pierde su saldo (R12) y un envío queda liquidado con su ticket, al precio pagado. Lo llama la
+ * ruta de «Separar» tras marcar una pieza. Un solo batch: las precondiciones se vuelven a evaluar en SQL en su primera sentencia (revisión,
+ * apartado, pago por confirmar con ese neto, todas separadas), así que dos llamados a la vez o repetidos dan un solo abono. El neto debe ser
+ * `subtotal + envio`; si no, no se aplica y se avisa a gerencia. Una falla inesperada también avisa; el cron (`aplicarPendientes`) reintenta.
+ * Nunca lanza: `true` si aplicó.
+ */
+export async function aplicarSiCompleto(env: Env, ctx: ExecutionContext, pedidoId: string): Promise<boolean> {
+  let folio: number | null = null;
+  try {
+    const p = await env.DB.prepare(`select p.folio, p.revision, p.estado, p.entrega, p.envio, g.estado as pago, g.pagado - g.reembolsado as neto,
+        (select sum(l.precio * l.cantidad) from pedido_lineas l where l.pedido_id = p.id) as subtotal,
+        (select count(*) from pedido_lineas l where l.pedido_id = p.id and l.separada_en is null) as sin_separar
+      from pedidos p join pagos_en_linea g on g.pedido_id = p.id where p.id = ? and p.vendedora = ?`).bind(pedidoId, VENDEDORA_EN_LINEA)
+      .first<{ folio: number; revision: number; estado: string; entrega: string; envio: number; pago: string; neto: number; subtotal: number | null; sin_separar: number }>();
+    if (!p || p.estado !== 'apartado' || p.pago !== 'por_confirmar' || p.subtotal === null || p.sin_separar > 0) return false;
+    folio = p.folio;
+    const total = p.subtotal + p.envio;
+    if (p.neto !== total) {
+      ctx.waitUntil(aGerencia(env, 'Pago en línea que no cuadra',
+        `El pedido P-${p.folio} tiene ${pesosExactos(p.neto)} pagados en línea y suma ${pesosExactos(total)}. No se aplicó: revísalo.`));
+      return false;
+    }
+    // El abono, como los de moverPaquete (mismas columnas y mismo JSON); en un envío el ticket lleva su mismo id.
+    const id = crypto.randomUUID();
+    const ahora = new Date().toISOString();
+    const envio = p.entrega === 'envio';
+    const solicitud = JSON.stringify({ folio: p.folio, tipo: 'abono', importe: p.neto, formaPago: 'tarjeta', caja: CAJA_EN_LINEA });
+    const respuesta = JSON.stringify({ movimiento_id: id, pedido_id: pedidoId, folio: p.folio, saldo: envio ? 0 : p.neto, faltante: 0,
+      liquidado_en: envio ? ahora : null, viernes_envio: envio ? viernesDeEnvio(ahora) : null, excedente_transferencia: 0 });
+    await env.DB.batch([
+      // La guarda: -1 tumba el batch por el CHECK de saldo si algo cambió desde la lectura (o si otro llamado ya aplicó). El neto se compara
+      // con las líneas de ahora: una línea cambiada entre la lectura y el batch no deja un ticket con el total viejo.
+      env.DB.prepare(`update pedidos set saldo = case when revision = ?2 and estado = 'apartado'
+          and exists (select 1 from pagos_en_linea g where g.pedido_id = ?1 and g.estado = 'por_confirmar' and g.pagado - g.reembolsado = ?3)
+          and ?3 = (select coalesce(sum(precio * cantidad), 0) from pedido_lineas where pedido_id = ?1) + envio
+          and exists (select 1 from pedido_lineas where pedido_id = ?1)
+          and not exists (select 1 from pedido_lineas where pedido_id = ?1 and separada_en is null)
+        then saldo else -1 end where id = ?1`).bind(pedidoId, p.revision, p.neto),
+      env.DB.prepare(`insert into pedido_movimientos (id, pedido_id, tipo, solicitud, importe, forma_pago, caja, autor, creado_en, respuesta)
+        values (?, ?, 'abono', ?, ?, 'tarjeta', ?, ?, ?, ?)`).bind(id, pedidoId, solicitud, p.neto, CAJA_EN_LINEA, CAJA_EN_LINEA, ahora, respuesta),
+      env.DB.prepare(`update pedidos set saldo = saldo + ?1, vence_en = ?2, saldo_vence_en = ?2, actualizado_en = ?3, revision = revision + 1
+        where id = ?4`).bind(p.neto, SIN_VENCER, ahora, pedidoId),
+      env.DB.prepare(`update pagos_en_linea set estado = 'aplicado', aplicado_en = ?1, actualizado_en = ?1 where pedido_id = ?2`).bind(ahora, pedidoId),
+      ...(envio ? await ventaDePaquete(env, pedidoId, id, total, ahora, CAJA_EN_LINEA, CAJA_EN_LINEA, 'tarjeta') : []),
+    ]);
+    return true;
+  } catch (error) {
+    // La guarda: otro llamado ganó o el pedido cambió. (El mismo texto cubre el aborto propio de ventaDePaquete, saldo < total.)
+    if (String(error).includes('saldo de pedido invalido')) return false;
+    console.error(JSON.stringify({ mensaje: 'aplicar pago en línea fallido', tipo: (error as Error)?.name ?? '' }));
+    // ponytail: una falla que se repite avisa en cada corrida del cron (cada 15 min). Mejora: marca de «ya avisado» en pagos_en_linea.
+    ctx.waitUntil(aGerencia(env, 'Pago en línea sin registrar', `No se pudo registrar el pago del pedido ${folio === null ? 'en línea' : `P-${folio}`} con sus piezas separadas. `
+      + 'Se reintenta solo cada 15 minutos; si sigue, revísalo.'));
+    return false;
+  }
+}
+
+/**
+ * La condición única de «No la encuentro» (R11) sobre `l` (renglón), `p` (pedido) y `g` (pago): compra en línea apartada, pago por confirmar,
+ * pieza sin separar y en la tienda de la terminal (?3; '' = gerencia, como en `marcarRenglon`). Pide lo mismo que «Separar» (`separada_en is
+ * null` sobre un renglón que existe) y cada una se lo quita a la otra: la que escriba primero deja a la otra sin renglón que tocar.
+ */
+const FALTANTE = `l.separada_en is null and (?3 = '' or l.tienda = ?3) and p.estado = 'apartado' and p.vendedora = '${VENDEDORA_EN_LINEA}'
+  and g.estado = 'por_confirmar'`;
+/** La misma condición para las sentencias del batch: ?1 pedido, ?2 pieza, ?3 tienda. */
+const SIGUE_FALTANTE = `exists (select 1 from pedido_lineas l join pedidos p on p.id = l.pedido_id join pagos_en_linea g on g.pedido_id = p.id
+  where l.pedido_id = ?1 and l.producto_id = ?2 and ${FALTANTE})`;
+/** Lo que vale la pieza en el pedido: su precio por cantidad, o, si es la última, todo lo que queda del pago (con el envío que se pagó). */
+const IMPORTE_FALTANTE = `case when (select count(*) from pedido_lineas where pedido_id = ?1) = 1
+  then (select pagado - reembolsado from pagos_en_linea where pedido_id = ?1)
+  else (select precio * cantidad from pedido_lineas where pedido_id = ?1 and producto_id = ?2) end`;
+/** La existencia de la tienda del renglón `l` sobre la pieza `pr`: Soledad es `stock`; una sucursal, su `existencia_tienda`. */
+const EXISTENCIA_RENGLON = `case when l.tienda = '${TIENDA_CENTRAL}' then pr.stock
+  else coalesce((select e.unidades from existencia_tienda e where e.producto_id = pr.id and e.tienda = l.tienda), 0) end`;
+
+/**
+ * «No la encuentro» (R11, Review Focus 4): la pieza de una compra en línea pagada y por confirmar no aparece. Sale del pedido, al cliente se
+ * le reembolsa su precio (si era la última, todo lo que queda del pago, con el envío, y el pedido se cancela) y el rastro queda en
+ * `conteo_ajustes` como un ajuste del conteo (motivo 'no encontrada'). La existencia no se devuelve: ya estaba descontada y la pieza no vuelve a
+ * la venta hasta que gerencia la resuelva con Inventario. El envío del pedido no se recalcula (R7).
+ * Un batch: la primera sentencia es la guarda (-1 tumba el batch por el trigger de saldo) con la condición y el importe evaluados en SQL, así
+ * que el reembolso nunca queda sin su renglón quitado ni al revés, y contra «Separar» o un doble toque gana uno. Si la guarda cae porque otro
+ * faltante del mismo pedido cambió el importe (la pieza pasó a ser la última), se vuelve a leer y a intentar.
+ * Solo el llamado que quitó el renglón avisa a gerencia, escribe al cliente, ejecuta el reembolso y aplica el pago si las que quedan ya están
+ * separadas (R5). Devuelve 'ok', 'no_existe' o 'ya' (otra persona lo marcó antes, ya se reportó, o no aplica), como `marcarRenglon`.
+ */
+export async function marcarFaltante(env: Env, ctx: ExecutionContext, folio: number, productoId: string, quien: string, tienda: string): Promise<'ok' | 'no_existe' | 'ya'> {
+  // ponytail: tres intentos; cada guarda que cae es otro faltante del mismo pedido que sí entró. Con más de tres a la vez en un pedido, el que
+  // se queda sin intentos responde 'ya' y basta tocarlo otra vez.
+  for (let intento = 0; intento < 3; intento++) {
+    const f = await env.DB.prepare(`select p.id as pedido_id, p.folio, l.cantidad, pr.codigo, pr.nombre, g.pago_id, g.correo, g.clave,
+        g.pagado - g.reembolsado as neto,
+        case when (select count(*) from pedido_lineas o where o.pedido_id = p.id) = 1 then g.pagado - g.reembolsado else l.precio * l.cantidad end as importe,
+        coalesce(l.producto_id is not null and ${FALTANTE}, 0) as aplica,
+        exists (select 1 from reembolsos_en_linea r where r.pedido_id = p.id and r.producto_id = ?2 and r.motivo = 'faltante') as reportada
+      from pedidos p left join pedido_lineas l on l.pedido_id = p.id and l.producto_id = ?2 left join productos pr on pr.id = l.producto_id
+        left join pagos_en_linea g on g.pedido_id = p.id
+      where p.folio = ?1`).bind(folio, productoId, tienda).first<{ pedido_id: string; folio: number; cantidad: number | null; codigo: string; nombre: string;
+        pago_id: string; correo: string; clave: string; neto: number; importe: number; aplica: number; reportada: number }>();
+    if (!f || (f.cantidad === null && !f.reportada)) return 'no_existe';
+    if (!f.aplica) return 'ya';
+    const id = crypto.randomUUID();
+    const ahora = new Date().toISOString();
+    const tres = [f.pedido_id, productoId, tienda];
+    try {
+      await env.DB.batch([
+        env.DB.prepare(`update pedidos set saldo = case when ${SIGUE_FALTANTE} and ?4 = ${IMPORTE_FALTANTE} then saldo else -1 end where id = ?1`).bind(...tres, f.importe),
+        ...crearReembolso(env, { id, pedidoId: f.pedido_id, pagoId: f.pago_id, productoId, nombre: f.nombre, importe: f.importe, motivo: 'faltante', quien }),
+        env.DB.prepare(`insert into conteo_ajustes (id, producto_id, codigo, nombre, motivo, cantidad, antes, despues, ajustado_por, ajustado_en, tienda)
+          select ?4, pr.id, coalesce(pr.codigo, ''), pr.nombre, 'no encontrada', l.cantidad, ${EXISTENCIA_RENGLON} + l.cantidad, ${EXISTENCIA_RENGLON}, ?5, ?6, l.tienda
+          from pedido_lineas l join productos pr on pr.id = l.producto_id where l.pedido_id = ?1 and l.producto_id = ?2 and ${SIGUE_FALTANTE}`)
+          .bind(...tres, id, quien, ahora),
+        env.DB.prepare(`update pedidos set revision = revision + 1, actualizado_en = ?4 where id = ?1 and ${SIGUE_FALTANTE}`).bind(...tres, ahora),
+        env.DB.prepare(`delete from pedido_lineas where pedido_id = ?1 and producto_id = ?2 and ${SIGUE_FALTANTE}`).bind(...tres),
+        // Ya sin el renglón la condición no se puede volver a leer: sin piezas y con este reembolso guardado, es la última que faltó.
+        env.DB.prepare(`update pagos_en_linea set estado = 'reembolsado', actualizado_en = ?2 where pedido_id = ?1 and estado = 'por_confirmar'
+          and not exists (select 1 from pedido_lineas where pedido_id = ?1) and exists (select 1 from reembolsos_en_linea where id = ?3)`).bind(f.pedido_id, ahora, id),
+        env.DB.prepare(`update pedidos set estado = 'cancelado', actualizado_en = ?2 where id = ?1 and estado = 'apartado'
+          and not exists (select 1 from pedido_lineas where pedido_id = ?1) and exists (select 1 from reembolsos_en_linea where id = ?3)`).bind(f.pedido_id, ahora, id),
+      ]);
+    } catch (error) {
+      if (String(error).includes('saldo de pedido invalido')) continue;   // la guarda: otro llamado ganó o el importe cambió; se vuelve a leer
+      throw error;
+    }
+    const correo = textoCorreo('faltante', { folio: f.folio, total: f.neto - f.importe, enlace: `https://${env.HOST_PORTAL}/pedido/${f.clave}`,
+      pieza: f.nombre, importe: f.importe });
+    ctx.waitUntil(Promise.all([
+      ejecutarReembolsos(env),
+      aGerencia(env, 'Pieza no encontrada', `P-${f.folio}: ${f.nombre} (${f.codigo}) no se encontró. La reportó ${quien}.`),
+      correoACliente(env, f.correo, correo.asunto, correo.texto),
+    ]));
+    await aplicarSiCompleto(env, ctx, f.pedido_id);   // nunca lanza
+    ctx.waitUntil(conciliarSeguro(env, { productoIds: [productoId] }));
+    return 'ok';
+  }
+  return 'ya';
+}
+
+const APLICAR_POR_CORRIDA = 20;
+
+/**
+ * El cron: los pedidos con el pago por confirmar y todas sus piezas separadas que no se aplicaron al separar (una falla de D1), los más
+ * viejos primero, hasta 20. Uno que no cuadra no se toma: ya avisó al separar su última pieza. `aplicarSiCompleto` no lanza, así que uno que
+ * falla no frena a los demás. Nunca lanza; devuelve cuántos aplicó.
+ */
+export async function aplicarPendientes(env: Env, ctx: ExecutionContext): Promise<number> {
+  let aplicados = 0;
+  try {
+    const { results } = await env.DB.prepare(`select p.id from pedidos p join pagos_en_linea g on g.pedido_id = p.id
+      where g.estado = 'por_confirmar' and p.estado = 'apartado' and p.vendedora = ?
+        and exists (select 1 from pedido_lineas l where l.pedido_id = p.id)
+        and not exists (select 1 from pedido_lineas l where l.pedido_id = p.id and l.separada_en is null)
+        and g.pagado - g.reembolsado = p.envio + (select sum(l.precio * l.cantidad) from pedido_lineas l where l.pedido_id = p.id)
+      order by g.aprobado_en, p.id limit ?`).bind(VENDEDORA_EN_LINEA, APLICAR_POR_CORRIDA).all<{ id: string }>();
+    for (const { id } of results) if (await aplicarSiCompleto(env, ctx, id)) aplicados++;
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'leer pagos en línea por aplicar fallido', tipo: (error as Error)?.name ?? '' }));
+  }
+  return aplicados;
 }
 
 /**

@@ -75,7 +75,7 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
-import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos } from './en-linea.ts';
+import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, aplicarPendientes, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
@@ -84,7 +84,7 @@ import { rutaPortadasAdmin } from './portadas-admin.ts';
 import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML } from './mercadolibre.ts';
 import { pedirDescuento, quitarDescuento, validarDescuento, listarDescuentos, listarDuenos, promoDe, promoRestantes, buenFinDe } from './descuentos.ts';
 import { listarAltoValor, revisarConteo, ajustarExistencia, listarAjustes } from './conteo.ts';
-import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido } from './pedidos.ts';
+import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { rutaVender } from './vender.ts';
 import { avisoBusqueda } from './busqueda.ts';
@@ -2218,9 +2218,10 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     .all<ProductoVenta>();
   const productos = new Map(filas.map((f) => [f.id, f]));
   if (venta.pedido_id) {
-    // El precio pactado al apartar pertenece a D1, nunca al precio que envíe el navegador.
+    // El precio pactado al apartar pertenece a D1, nunca al precio que envíe el navegador. Lo pagado en línea (#1118, R19) se entrega a
+    // su precio pagado también para recoger; la línea ENVIO sigue siendo solo del envío.
     const { results: pactadas } = await env.DB.prepare(`select l.producto_id, l.precio from pedido_lineas l
-      join pedidos p on p.id = l.pedido_id where p.id = ?1 and p.estado = 'apartado' and p.entrega = 'envio'
+      join pedidos p on p.id = l.pedido_id where p.id = ?1 and p.estado = 'apartado' and (p.entrega = 'envio' or p.vendedora = '${VENDEDORA_EN_LINEA}')
       union all select '00000000-0000-4000-8000-000000000099', envio from pedidos
       where id = ?1 and estado = 'apartado' and entrega = 'envio' and envio > 0`)
       .bind(String(venta.pedido_id)).all<{ producto_id: string; precio: number }>();
@@ -2569,14 +2570,15 @@ async function corte(url: URL, env: Env, tienda: string): Promise<Response> {
        -- Lo devuelto en cupón (Issue #330) se quedó en el cajón.
        select forma_pago, count(*) as tickets, sum(total - dolarones - anticipo - devuelto + devuelto_cupon) as total,
               sum(dolarones - dolarones_devueltos) as dolarones
-       from ventas where creado_en >= ? and creado_en < ? and cancelada = 0 and tienda = ? group by forma_pago
+       from ventas where creado_en >= ? and creado_en < ? and cancelada = 0 and tienda = ? and caja <> '${CAJA_EN_LINEA}' group by forma_pago
        union all
        -- ponytail: pedidos y pedido_movimientos no guardan la tienda donde entro el dinero (solo caja; recoge_en es donde se recoge):
        -- siguen sumando todas. La caja solo pinta tickets y piezas (actualizarCorte), no estos importes (#912).
        select forma_pago, 0, sum(anticipo), 0 from pedidos where creado_en >= ? and creado_en < ? group by forma_pago
        union all
+       -- #1118 (R6): lo pagado en línea no está en ningún cajón ni en la terminal; tampoco el ticket del envío que liquida.
        select forma_pago, 0, sum(importe), 0 from pedido_movimientos
-       where tipo = 'abono' and creado_en >= ? and creado_en < ? group by forma_pago
+       where tipo = 'abono' and creado_en >= ? and creado_en < ? and caja <> '${CAJA_EN_LINEA}' group by forma_pago
      ) group by forma_pago`,
   )
     .bind(...rango, tienda, ...rango, ...rango)
@@ -2585,7 +2587,7 @@ async function corte(url: URL, env: Env, tienda: string): Promise<Response> {
   const piezas = await env.DB.prepare(
     `select coalesce(sum(l.cantidad - l.cancelada_cantidad), 0) as piezas from venta_lineas l
      join ventas v on v.id = l.venta_id
-     where v.creado_en >= ? and v.creado_en < ? and v.cancelada = 0 and v.tienda = ?`,
+     where v.creado_en >= ? and v.creado_en < ? and v.cancelada = 0 and v.tienda = ? and v.caja <> '${CAJA_EN_LINEA}'`,
   )
     .bind(...rango, tienda)
     .first<{ piezas: number }>();
@@ -3253,9 +3255,20 @@ export default {
         return await firmarRecoleccion(env, firmar[1].toLowerCase(), correo, gerenciaFirma ? '' : tienda);
       }
       // #800: un toque cierra un aviso de apartado, a nombre de quien lo hace. Quien no es dueño solo marca lo de su tienda.
-      const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso)$/i);
+      // #1118: «No la encuentro» (faltante) va por la misma puerta y la misma regla de tienda; reembolsa y avisa por su cuenta.
+      const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso|faltante)$/i);
       if (marcarPedido && request.method === 'POST') {
-        const r = await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), marcarPedido[3] as Accion, correo, usuario?.roles.includes('dueno') ? '' : tienda);
+        const terminal = usuario?.roles.includes('dueno') ? '' : tienda;
+        const r = marcarPedido[3].toLowerCase() === 'faltante'
+          ? await marcarFaltante(env, ctx, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), correo, terminal)
+          : await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), marcarPedido[3] as Accion, correo, terminal);
+        // #1118: separar la última pieza de una compra en línea pagada registra su pago. No cambia la respuesta; se espera para que la
+        // lista que se lee después ya lo traiga (aplicarSiCompleto nunca lanza).
+        if (r === 'ok' && marcarPedido[3] === 'separar') {
+          const enLinea = await env.DB.prepare('select id from pedidos where folio = ? and vendedora = ?')
+            .bind(Number(marcarPedido[1]), VENDEDORA_EN_LINEA).first<{ id: string }>().catch(() => null);
+          if (enLinea) await aplicarSiCompleto(env, ctx, enLinea.id);
+        }
         return r === 'ok' ? json({ ok: true }) : r === 'no_existe' ? json({ error: 'Esa pieza no está en ese pedido.' }, 404)
           : json({ error: 'Alguien más ya lo marcó, o ya no aplica. Recarga la lista.' }, 409);
       }
@@ -3666,6 +3679,8 @@ export default {
     ctx.waitUntil(vencerPedidos(env));
     // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
     if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
+    // #1118: pagos en línea con todas sus piezas separadas que no se aplicaron al separar (una falla). Aparte; `aplicarPendientes` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(aplicarPendientes(env, ctx));
     ctx.waitUntil(procesarColaRopa(env));
     ctx.waitUntil((async () => { await procesarRecortes(env); await revisarRecortes(env); await ajustarRecortesViejos(env); })());
     // #888: portadas con IA (apagado por omisión). Aparte de los recortes: tarda más y un fallo no frena al otro.

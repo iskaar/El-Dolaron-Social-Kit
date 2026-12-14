@@ -370,13 +370,24 @@ function filaApartado(clave, a) {
   const [accion, etiqueta, texto] = PASOS[clave];
   const boton = h('button', { type: 'button', class: 'relleno' }, etiqueta);
   boton.addEventListener('click', () => marcarApartado(a, accion, boton));
+  // #1118: compra pagada con tarjeta que espera confirmación en piso. Si la pieza no aparece, «No la encuentro» la quita del pedido y le
+  // reembolsa al cliente (el servidor decide si aplica; aquí solo se pregunta antes).
+  let falta = null;
+  if (a.en_linea) {
+    falta = h('button', { type: 'button' }, 'No la encuentro');
+    falta.addEventListener('click', () => {
+      if (confirm('¿Segura que no está? Se le reembolsará al cliente y se avisará a gerencia.')) marcarApartado(a, 'faltante', falta);
+    });
+  }
   return h('div', { class: 'venta' },
     h('img', { src: `/api/foto/${encodeURIComponent(a.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }),
     h('div', {},
       h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, a.codigo), ' · ', a.nombre),
       h('div', { class: 'nota' }, `${a.cantidad} ${a.cantidad === 1 ? 'pieza' : 'piezas'} · P-${a.folio} · ${a.canal} · ahora en ${a.tienda_nombre}`),
+      a.en_linea ? h('div', { class: 'ok' }, 'Pagado en línea') : null,
+      a.en_linea ? h('div', { class: 'nota' }, `WhatsApp del cliente: ${a.telefono}`) : null,
       h('div', { class: 'accion' }, texto(a)),
-      h('div', { class: 'botones' }, boton)));
+      h('div', { class: 'botones' }, boton, falta)));
 }
 function pintarApartados(listas) {
   const grupos = Object.keys(PASOS).filter((k) => (listas[k] ?? []).length);

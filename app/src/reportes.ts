@@ -94,8 +94,10 @@ export function consultaFormaPago(deTienda: string, deCajas: (columna: string) =
        union all
        select ${dia('creado_en')}forma_pago, 0, coalesce(sum(anticipo), 0) from pedidos where creado_en >= ? and creado_en < ?${deCajas('caja')} group by ${g}forma_pago
        union all
-       select ${dia('creado_en')}forma_pago, 0, coalesce(sum(importe), 0) from pedido_movimientos
-       where tipo = 'abono' and creado_en >= ? and creado_en < ?${deCajas('caja')} group by ${g}forma_pago
+       -- Lo pagado en línea (#1118, R6) es su propia forma, aparte del cobro con terminal: caja virtual 'en-linea' (CAJA_EN_LINEA de en-linea.ts).
+       -- Se agrupa por posición: \`group by forma_pago\` tomaría la columna y no la expresión.
+       select ${dia('creado_en')}case when caja = 'en-linea' then 'en línea' else forma_pago end as forma_pago, 0, coalesce(sum(importe), 0) from pedido_movimientos
+       where tipo = 'abono' and creado_en >= ? and creado_en < ?${deCajas('caja')} group by ${porDia ? '1, 2' : '1'}
        union all
        select ${g}'dolarones', coalesce(sum(d <> 0), 0), coalesce(sum(d), 0) from (
          select ${dia('creado_en')}sum(neta - cobrado - anticipo_linea) as d from cobros where propietario = 'dolaron' group by venta
