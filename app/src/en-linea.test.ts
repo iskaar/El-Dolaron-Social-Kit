@@ -4,7 +4,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
-import { apartarPortal, apartadosDeSocio, cancelarEnLinea, APARTADOS_PORTAL } from './pedidos.ts';
+import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
 import worker from './worker.ts';
@@ -186,6 +186,58 @@ test('cancelarEnLinea no cancela un pedido con url_pago guardada; comprar respon
   assert.equal(r.cuerpo.url_pago, 'https://mp/otro');
   assert.equal((db.prepare('select estado from pedidos where id = ?').get(id) as { estado: string }).estado, 'apartado');
   assert.equal(stock(), 48);
+});
+
+test('al revés: otro intento cancela el pedido mientras este espera a Mercado Pago → 502, sin url_pago y existencia de vuelta', async () => {
+  const t = montar();
+  ({ db, comprarCon: comprar } = t);
+  mpDeMentira();
+  const responde = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    assert.equal(await cancelarEnLinea(t.env, t.ctx as never, ID), true);   // al otro intento le falló la preferencia
+    return responde(url as string, init);
+  }) as typeof fetch;
+  const r = await comprar({ id: ID, codigos: ['ED-000001'], entrega: 'tienda', nombre: 'Ana', telefono: '4441112222', correo: 'ana@ejemplo.mx' });
+  assert.equal(r.status, 502);
+  assert.equal(r.cuerpo.error, 'No pudimos abrir el pago. Intenta de nuevo.');
+  assert.equal((db.prepare('select url_pago from pagos_en_linea where pedido_id = ?').get(ID) as { url_pago: string }).url_pago, '');
+  assert.equal((db.prepare('select estado from pedidos where id = ?').get(ID) as { estado: string }).estado, 'cancelado');
+  assert.equal(stock(), 50);
+});
+
+test('reintento de un pedido vencido sin pagar → 409 sin su URL; con el pago ya aprobado devuelve la respuesta guardada', async () => {
+  const t = montar();
+  ({ db, comprarCon: comprar } = t);
+  mpDeMentira();
+  const cuerpo = { id: ID, codigos: ['ED-000001'], entrega: 'tienda', nombre: 'Ana', telefono: '4441112222', correo: 'ana@ejemplo.mx' };
+  const primera = await comprar(cuerpo);
+  assert.equal(primera.status, 201);
+  assert.equal(await vencerPedidos(t.env, new Date(Date.now() + 31 * 60_000)), 1);
+  assert.equal(stock(), 50);
+  mpDeMentira();
+  const muerto = await comprar(cuerpo);
+  assert.equal(muerto.status, 409);
+  assert.equal(JSON.stringify(muerto.cuerpo).includes('mp/pagar'), false);
+  assert.equal(preferencia, null);
+  assert.equal(stock(), 50);
+  // Pagado (aunque tarde): el ticket sigue siendo suyo y el reintento lo recibe igual que antes.
+  db.prepare("update pagos_en_linea set estado = 'por_confirmar' where pedido_id = ?").run(ID);
+  const pagado = await comprar(cuerpo);
+  assert.equal(pagado.status, 200);
+  assert.deepEqual(pagado.cuerpo, primera.cuerpo);
+});
+
+test('una falla inesperada responde 503 sin detalle y el log no lleva datos del cliente', async () => {
+  const t = montar();
+  ({ db, comprarCon: comprar } = t);
+  mpDeMentira();
+  t.env.DB.batch = (async () => { throw new Error('D1 caída 4441112222 ana@ejemplo.mx Calle Uno 123'); }) as never;
+  const r = await comprar({ id: ID, codigos: ['ED-000001'], entrega: 'envio', nombre: 'Ana', telefono: '4441112222', correo: 'ana@ejemplo.mx',
+    direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000' });
+  assert.equal(r.status, 503);
+  assert.deepEqual(r.cuerpo, { error: 'Servicio no disponible.' });
+  assert.ok(errores.length > 0);
+  assert.equal(errores.some((e) => /4441112222|ana@ejemplo|Calle Uno/.test(e)), false);
 });
 
 test('envío sin dirección → 400 campo "direccion"; correo inválido → 400 campo "correo"; teléfono de 9 dígitos → 400 campo "telefono"', async () => {

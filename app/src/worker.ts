@@ -3011,7 +3011,13 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   const publico = await catalogoPublico(request, env, url);
   if (publico) return publico;
   // Compra con tarjeta del invitado (#1118): sin sesión, detrás del mismo tope por IP; 404 sin los secretos de Mercado Pago.
-  const enLinea = await rutaEnLinea(request, env, url, ctx);
+  // Como portal(): una falla responde 503 sin detalle; el log lleva solo el tipo de error (nunca teléfono, correo ni dirección).
+  let enLinea: Response | null;
+  try { enLinea = await rutaEnLinea(request, env, url, ctx); }
+  catch (error) {
+    console.error(JSON.stringify({ mensaje: 'compra en línea fallida', tipo: (error as Error)?.name ?? '' }));
+    return json({ error: 'Servicio no disponible.' }, 503);
+  }
   if (enLinea) return enLinea;
   if (!pathname.startsWith('/api/portal/') || pathname === '/api/portal/llegada')
     return json({ error: 'Ruta no encontrada.' }, 404);

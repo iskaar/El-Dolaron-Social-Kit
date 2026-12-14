@@ -16,6 +16,7 @@ const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuer
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
 const invalido = (error: string, campo: string) => json({ error, campo }, 400);
+const sinPago = () => json({ error: 'No pudimos abrir el pago. Intenta de nuevo.' }, 502);
 const texto = (valor: unknown) => String(valor ?? '').replace(/\s+/g, ' ').trim();
 
 /** La clave del ticket (R16): 32 bytes al azar en base64url, 43 caracteres. */
@@ -33,7 +34,7 @@ export async function rutaEnLinea(request: Request, env: Env, url: URL, ctx: Exe
   return json({ error: 'Ruta no encontrada.' }, 404);
 }
 
-interface Pago { clave: string; url_pago: string; correo: string; esperado: number; folio: number }
+interface Pago { clave: string; url_pago: string; correo: string; esperado: number; estado: string; folio: number; pedido_estado: string }
 
 /**
  * `POST /api/en-linea/comprar { id, codigos, entrega, recoge_en, nombre, telefono, correo, direccion }` → `{ folio, url_pago, ticket }`.
@@ -56,11 +57,15 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
     return invalido('Escribe la dirección completa del envío: calle, número, colonia, ciudad y código postal.', 'direccion');
   if (!envio && direccion) return invalido('La dirección solo se pide para envío.', 'direccion');
 
-  const leerPago = () => env.DB.prepare(`select g.clave, g.url_pago, g.correo, g.esperado, p.folio from pagos_en_linea g join pedidos p on p.id = g.pedido_id
+  const leerPago = () => env.DB.prepare(`select g.clave, g.url_pago, g.correo, g.esperado, g.estado, p.folio, p.estado as pedido_estado
+    from pagos_en_linea g join pedidos p on p.id = g.pedido_id
     where g.pedido_id = ? and p.vendedora = ? and p.telefono = ?`).bind(id, VENDEDORA_EN_LINEA, telefono).first<Pago>();
   const respuesta = (g: Pago, status: number) => json({ folio: g.folio, url_pago: g.url_pago, ticket: `/pedido/${g.clave}` }, status);
+  // La URL guardada se devuelve mientras sirva: pedido vivo, o pago que ya pasó de `creado` (su ticket sigue valiendo). La de un pedido
+  // que venció o se canceló sin pagar no: el reintento sigue y responde 409 como cualquier id gastado.
+  const sirve = (g: Pago | null) => !!g?.url_pago && (g.pedido_estado === 'apartado' || g.estado !== 'creado');
   const previo = await leerPago();
-  if (previo?.url_pago) return respuesta(previo, 200);
+  if (sirve(previo)) return respuesta(previo!, 200);
 
   // Sin pagar = apartado y su pago sigue `creado` (o aún no tiene renglón). El propio `id` no cuenta: es su reintento.
   // ponytail: los topes se leen antes del batch; dos compras a la vez pueden pasarse por una (como el tope del portal).
@@ -85,7 +90,7 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
     select p.id, ?2, ?3, ?4, ?5, p.envio + (select sum(l.precio * l.cantidad) from pedido_lineas l where l.pedido_id = p.id), 'creado', ?6, ?6
     from pedidos p where p.id = ?1`).bind(id, claveTicket(), claveCorta(), correo, envio ? direccion : '', ahora).run();
   const g = (await leerPago())!;
-  if (g.url_pago) return respuesta(g, 200);   // otro intento con el mismo id terminó primero
+  if (sirve(g)) return respuesta(g, 200);   // otro intento con el mismo id terminó primero
 
   const pref = await crearPreferencia(env, {
     pedidoId: id, folio: g.folio, total: g.esperado, correo: g.correo, vence: pedido.vence_en,
@@ -94,11 +99,14 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
   if (!pref) {
     // Review Focus 3: las piezas vuelven al catálogo ahora, no en 30 minutos. Si otro intento con el mismo id ya guardó su URL, no se
     // cancela (lo impide el SQL) y esta respuesta es la de ese intento.
-    if (await cancelarEnLinea(env, ctx, id)) return json({ error: 'No pudimos abrir el pago. Intenta de nuevo.' }, 502);
+    if (await cancelarEnLinea(env, ctx, id)) return sinPago();
     const ganador = await leerPago();
-    return ganador?.url_pago ? respuesta(ganador, 200) : json({ error: 'No pudimos abrir el pago. Intenta de nuevo.' }, 502);
+    return sirve(ganador) ? respuesta(ganador!, 200) : sinPago();
   }
-  await env.DB.prepare("update pagos_en_linea set preferencia_id = ?, url_pago = ?, actualizado_en = ? where pedido_id = ? and url_pago = ''")
-    .bind(pref.id, pref.url, new Date().toISOString(), id).run();
-  return respuesta((await leerPago())!, r.status);
+  // Solo sobre un pedido vivo: si otro intento con el mismo id ya lo canceló mientras esperábamos, esta URL no se guarda ni se da.
+  const guardada = await env.DB.prepare(`update pagos_en_linea set preferencia_id = ?1, url_pago = ?2, actualizado_en = ?3 where pedido_id = ?4 and url_pago = ''
+    and exists (select 1 from pedidos where id = ?4 and estado = 'apartado')`).bind(pref.id, pref.url, new Date().toISOString(), id).run();
+  if (guardada.meta.changes) return respuesta((await leerPago())!, r.status);
+  const ganador = await leerPago();
+  return ganador?.url_pago && ganador.pedido_estado === 'apartado' ? respuesta(ganador, 200) : sinPago();
 }
