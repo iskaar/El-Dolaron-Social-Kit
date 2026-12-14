@@ -3,6 +3,7 @@
 // El mismo resumen sirve para «Comprar ya» (una pieza) y para «Apartar todo» del carrito (hasta 10): lista de piezas, cómo la recibe
 // (recoger preseleccionado), lo que aparta hoy y lo que falta. El navegador solo manda { id, codigos, entrega } a
 // POST /api/portal/apartar; precio, existencia, anticipo y envío los decide el servidor (las cuentas de aquí solo se muestran).
+// Con `pago_tarjeta` (#1118) el mismo resumen ofrece también «Pagar con tarjeta»: un formulario de contacto y POST /api/en-linea/comprar (ver abajo).
 // venta.js no se sirve en el host del portal: envioDe se copia aquí y src/apartar.test.ts la ata a venta.js.
 import { pesos, fechaLegible } from './vender.js';
 import { APARTADO, ENVIO_COSTO, ENVIO_GRATIS_DESDE, viernesDeEnvio, fechaCorta, WHATSAPP, enlaceLoQuiero } from './catalogo-ficha.js';
@@ -65,6 +66,52 @@ export function clabeDe(texto) {
 
 export const horasHasta = (iso, ahora = Date.now()) => Math.max(1, Math.ceil((Date.parse(iso) - ahora) / 3_600_000));
 
+/* ---------- pago con tarjeta en línea (#1118, docs/PAGO-EN-LINEA-MERCADO-PAGO.md §6.1) ---------- */
+
+/** Mismas reglas que el servidor (correo-cliente.ts, pedidos.ts y en-linea.ts); src/apartar.test.ts las ata a esas fuentes. */
+export const CORREO_VALIDO = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
+export function telefonoDe(valor) {
+  let digitos = String(valor ?? '').replace(/\D/g, '');
+  if (digitos.length === 12 && digitos.startsWith('52')) digitos = digitos.slice(2);
+  return digitos.length === 10 ? digitos : null;
+}
+const texto = (valor) => String(valor ?? '').replace(/\s+/g, ' ').trim();
+const correoDe = (valor) => String(valor ?? '').trim().toLowerCase();
+const SIN_PAGO = 'No pudimos abrir el pago. Intenta de nuevo.';
+/** Donde se guarda la ruta del ticket (`/pedido/<clave>`) al ir a Mercado Pago: solo la ruta, nunca nombre, teléfono, correo ni dirección. */
+export const TICKET_EN_LINEA = 'ticket-en-linea';
+/** La forma de esa ruta (la clave del ticket son 43 caracteres base64url): lo guardado que no la tenga ni se consulta ni se abre. */
+const TICKET_RUTA = /^\/pedido\/[A-Za-z0-9_-]{43}$/;
+
+/** `{ campo, error }` del primer dato inválido, en el orden del formulario, o null. Los textos son los del servidor. */
+export function validarContacto({ nombre, correo, telefono, direccion, entrega }) {
+  const n = texto(nombre), c = correoDe(correo);
+  if (!n || n.length > 80) return { campo: 'nombre', error: 'Escribe tu nombre (hasta 80 letras).' };
+  if (c.length > 254 || !CORREO_VALIDO.test(c)) return { campo: 'correo', error: 'Revisa tu correo: ahí te mandamos tu ticket.' };
+  if (!telefonoDe(telefono)) return { campo: 'telefono', error: 'Tu WhatsApp debe tener 10 dígitos.' };
+  const d = texto(direccion);
+  if (entrega === 'envio' && (d.length < 15 || d.length > 300))
+    return { campo: 'direccion', error: 'Escribe la dirección completa del envío: calle, número, colonia, ciudad y código postal.' };
+  return null;
+}
+
+/** El cuerpo de POST /api/en-linea/comprar. La dirección solo viaja con envío; `recoge_en` solo al recoger (un envío sale de Soledad). */
+export function cuerpoCompra(id, codigos, entrega, recogeEn, contacto) {
+  const envio = entrega === 'envio';
+  return { id, codigos, entrega, recoge_en: envio ? '' : recogeEn ?? '', nombre: texto(contacto.nombre),
+    telefono: telefonoDe(contacto.telefono) ?? '', correo: correoDe(contacto.correo), direccion: envio ? texto(contacto.direccion) : '' };
+}
+
+export const textoTarjeta = (total) => `Pagar ${pesos(total)} con tarjeta`;
+
+/** Sin sesión y sin token: el invitado compra con su formulario. El error trae `status` y `datos`, como el `api` del portal. */
+async function comprarEnLinea(cuerpo) {
+  const r = await fetch('/api/en-linea/comprar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo), cache: 'no-store' });
+  const datos = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(datos.error || 'No se pudo completar. Intenta de nuevo.'), { status: r.status, datos });
+  return datos;
+}
+
 // Medición (Issue #651): solo evento, código y origen. Mismo host, sin CORS; errores en silencio.
 function medir(nombre, codigo) {
   try {
@@ -87,16 +134,22 @@ const el = (tag, className, text) => {
  * terminar, `alTerminar()` se llama al cerrar la confirmación, `alVerApartados()` si toca «Ver mis apartados» (#669), `alPagar(info)` si
  * toca «Ya pagué» (#670: abre la hoja de pago), `alApartar(codigos)` cuando el servidor creó el pedido y `alAgotarse(codigos)` cuando
  * dice que algunas ya no están (para que el carrito las quite). Devuelve { abrir(piezas, origen) }, con `origen` 'comprar_ya' o 'carrito'.
+ * Pago con tarjeta (#1118): `conTarjeta()` dice si la config del portal trae `pago_tarjeta` (sin ella, todo es como antes) y `datosSocio()`
+ * devuelve `{ nombre, telefono }` del socio con sesión para prellenar el formulario (o null).
  */
-export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApartados, alPagar, alApartar, alAgotarse }) {
+export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApartados, alPagar, alApartar, alAgotarse, conTarjeta, datosSocio }) {
   const dialogo = document.getElementById('apartar-dialogo');
   if (!dialogo) return { abrir() {} };
   const q = (sel) => dialogo.querySelector(sel);
   const titulo = q('.apartar-titulo'), lista = q('.apartar-piezas');
   const form = q('.apartar-form'), enviar = q('.apartar-enviar'), error = q('.apartar-error'), explica = q('.apartar-explica');
   const radios = [...dialogo.querySelectorAll('input[name="apartar-entrega"]')];
-  const vistas = { invitado: q('.apartar-invitado'), form, listo: q('.apartar-listo'), vacio: q('.apartar-vacio') };
-  let piezas = [], origen = 'comprar_ya', intento = null, hecho = false, pagar = null;
+  // Como #800: con el HTML viejo en caché y este script nuevo faltan estos nodos; sin ellos no hay camino de tarjeta y se aparta como antes.
+  const contacto = q('.apartar-contacto'), botonTarjeta = q('.apartar-tarjeta');
+  const vistas = { invitado: q('.apartar-invitado'), form, ...(contacto ? { contacto } : {}), listo: q('.apartar-listo'), vacio: q('.apartar-vacio') };
+  let piezas = [], origen = 'comprar_ya', intento = null, hecho = false, pagar = null, compra = null;
+  const conPagoEnLinea = () => !!(contacto && botonTarjeta && conTarjeta?.() === true);
+  const mostrar = (nodo, si) => { if (nodo) nodo.hidden = !si; };
 
   const entrega = () => radios.find((r) => r.checked)?.value === 'envio' ? 'envio' : 'tienda';
   // #800: con el HTML viejo en caché y este script nuevo no existen estos nodos: todo lo de abajo es opcional y sin ellos se aparta como antes.
@@ -124,8 +177,22 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
     q('.apartar-falta').textContent = r.falta > 0 ? `Falta por pagar ${pesos(r.falta)} ${entrega() === 'envio' ? 'antes del envío' : 'al recoger'}.` : 'No falta nada: pagas todo ahora.';
     explica.textContent = explicaEntrega(r.subtotal, entrega(), Date.now(), piezas.length, tiendaElegida());
     if (bloqueRecoge) bloqueRecoge.hidden = entrega() === 'envio';   // un envío sale de Soledad
-    enviar.textContent = `Apartar por ${pesos(r.apartas)}`;
     q('.apartar-envio-costo').textContent = textoEnvio(r.subtotal);
+    // Con pago en línea la tarjeta es la acción principal; la transferencia (con $100 de anticipo) queda debajo y solo para socios.
+    const tarjeta = conPagoEnLinea(), socio = estaListo();
+    enviar.textContent = tarjeta ? `Apartar con ${pesos(r.apartas)} (transferencia)` : `Apartar por ${pesos(r.apartas)}`;
+    if (tarjeta) form.dataset.tarjeta = ''; else delete form.dataset.tarjeta;
+    mostrar(q('.apartar-transferencia'), socio);
+    enviar.hidden = !socio;
+    mostrar(botonTarjeta, tarjeta);
+    if (tarjeta) botonTarjeta.textContent = textoTarjeta(r.total);
+    mostrar(q('.apartar-tarjeta-nota'), tarjeta);
+    mostrar(q('.apartar-otras'), tarjeta && !socio);
+  }
+  function mostrarInvitado() {
+    pintarLista();
+    q('.apartar-whatsapp').href = enlaceLoQuiero(piezas);
+    ver('invitado', 'Apartar aquí');
   }
   for (const r of radios) r.addEventListener('change', pintarForm);
   recoge?.addEventListener('change', pintarForm);
@@ -149,21 +216,25 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   }
 
   // El servidor dijo que algunas ya no están (409/404 con `no_disponibles`): se quitan del resumen y del carrito y se avisa cuáles.
-  function quitarAgotadas(codigos) {
+  // `verbo` es lo que se vuelve a hacer: 'apartar' (transferencia) o 'pagar' (tarjeta); desde el formulario de tarjeta se regresa al resumen.
+  function quitarAgotadas(codigos, verbo = 'apartar') {
     const fuera = piezas.filter((p) => codigos.includes(p.codigo));
     piezas = piezas.filter((p) => !codigos.includes(p.codigo));
     alAgotarse?.(codigos);
     if (!piezas.length) { ver('vacio', 'Ya no están disponibles'); return; }
+    ver('form', 'Tu pedido');
     pintarForm();
-    error.textContent = `${fuera.length === 1 ? 'Se vendió' : 'Se vendieron'} ${fuera.map((p) => p.nombre).join(', ') || 'una pieza'} y ${fuera.length === 1 ? 'la quitamos' : 'las quitamos'} de tu pedido. Revisa el total y vuelve a apartar.`;
+    error.textContent = `${fuera.length === 1 ? 'Se vendió' : 'Se vendieron'} ${fuera.map((p) => p.nombre).join(', ') || 'una pieza'} y ${fuera.length === 1 ? 'la quitamos' : 'las quitamos'} de tu pedido. Revisa el total y vuelve a ${verbo}.`;
   }
+
+  // El mismo UUID mientras sean las mismas piezas y entrega: un reintento tras perder la red no aparta (ni compra) dos veces.
+  const claveDe = (codigos, eleccion) => `${codigos.join(',')}|${eleccion}|${eleccion === 'tienda' ? recoge?.value ?? '' : ''}`;
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const eleccion = entrega();
     const codigos = piezas.map((p) => p.codigo);
-    // El mismo UUID mientras sean las mismas piezas y entrega: un reintento tras perder la red no aparta dos veces.
-    const clave = `${codigos.join(',')}|${eleccion}|${eleccion === 'tienda' ? recoge?.value ?? '' : ''}`;
+    const clave = claveDe(codigos, eleccion);
     if (intento?.clave !== clave) intento = { clave, id: crypto.randomUUID() };
     enviar.disabled = true; error.textContent = '';
     try {
@@ -185,6 +256,99 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
     } finally { enviar.disabled = false; }
   });
 
+  if (contacto && botonTarjeta) {
+    const campos = Object.fromEntries(['nombre', 'correo', 'telefono', 'direccion'].map((c) => [c, { campo: q(`.contacto-${c}`), error: q(`.contacto-${c}-error`) }]));
+    const errorGeneral = q('.contacto-error'), enviarContacto = q('.contacto-enviar');
+    const limpiarErrores = () => {
+      for (const { campo, error: texto } of Object.values(campos)) { texto.textContent = ''; campo.removeAttribute('aria-invalid'); }
+      errorGeneral.textContent = '';
+    };
+    // Un error de un dato va bajo su campo (y el foco ahí); cualquier otro, en el espacio general de la hoja.
+    const mostrarFalla = ({ campo, error: texto }) => {
+      const f = campos[campo];
+      if (!f) { errorGeneral.textContent = texto; return; }
+      f.error.textContent = texto; f.campo.setAttribute('aria-invalid', 'true'); f.campo.focus();
+    };
+    function pintarContacto() {
+      const r = resumenDe(subtotal(), entrega());
+      q('.contacto-total').textContent = `Total ${pesos(r.total)}`;
+      mostrar(q('.contacto-direccion-bloque'), entrega() === 'envio');
+      enviarContacto.textContent = `Ir a pagar ${pesos(r.total)}`;
+    }
+
+    // Si esta pestaña ya mandó a la persona a Mercado Pago y su pedido sigue esperando pago, no se crea otro: sus piezas siguen retenidas por
+    // ese pedido y un id nuevo recibiría un 409 «no disponibles» que mentiría («se vendió») y vaciaría su carrito. Se ofrece abrir ese ticket.
+    // ponytail: quien quiera cambiar la forma de entrega espera a que venza la retención (30 min); sessionStorage es por pestaña, así que
+    // desde otra pestaña u otro dispositivo se sigue viendo el aviso de «se vendió». Mejora: que el servidor reconozca al comprador.
+    const pendiente = q('.apartar-pendiente');
+    const rutaGuardada = () => { try { return sessionStorage.getItem(TICKET_EN_LINEA); } catch { return null; } };
+    const olvidar = () => { try { sessionStorage.removeItem(TICKET_EN_LINEA); } catch { /* sin almacenamiento */ } };
+    const pedidoPendiente = async (ruta) => {
+      if (!TICKET_RUTA.test(ruta)) { olvidar(); return null; }   // nunca se consulta ni se abre lo que no tenga la forma de un ticket
+      try {
+        const r = await fetch(`/api/en-linea/ticket/${ruta.slice('/pedido/'.length)}`, { cache: 'no-store', headers: { accept: 'application/json' } });
+        if (r.ok && (await r.json()).estado === 'por_pagar') return ruta;
+      } catch { /* sin red: se sigue como siempre */ }
+      olvidar();   // pagado, vencido, cancelado, desconocido o sin respuesta: ya no sirve
+      return null;
+    };
+
+    botonTarjeta.addEventListener('click', async () => {
+      let ruta = null;
+      const guardada = rutaGuardada();
+      if (guardada !== null) {   // sin ticket guardado no hay espera ni consulta
+        botonTarjeta.disabled = true;
+        try { ruta = await pedidoPendiente(guardada); } finally { botonTarjeta.disabled = false; }
+      }
+      mostrar(pendiente, !!ruta);
+      if (ruta) {
+        if (pendiente) pendiente.href = ruta;
+        error.textContent = 'Ya tienes un pedido esperando tu pago. Si quieres cambiar algo, se libera solo a los 30 minutos.';
+        return;
+      }
+      error.textContent = '';
+      limpiarErrores();
+      const yo = estaListo() ? datosSocio?.() : null;   // con sesión, nombre y teléfono del socio (sin pisar lo que ya escribió); el correo siempre se pide
+      if (yo?.nombre && !campos.nombre.campo.value) campos.nombre.campo.value = yo.nombre;
+      if (yo?.telefono && !campos.telefono.campo.value) campos.telefono.campo.value = telefonoDe(yo.telefono) ?? '';
+      pintarContacto();
+      ver('contacto', 'Pagar con tarjeta');
+      titulo.focus();
+    });
+    q('.contacto-volver').addEventListener('click', () => { ver('form', 'Tu pedido'); titulo.focus(); });
+    q('.apartar-otras')?.addEventListener('click', () => { mostrarInvitado(); titulo.focus(); });
+
+    contacto.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      limpiarErrores();
+      const eleccion = entrega();
+      const datos = { nombre: campos.nombre.campo.value, correo: campos.correo.campo.value, telefono: campos.telefono.campo.value,
+        direccion: campos.direccion.campo.value, entrega: eleccion };
+      const falla = validarContacto(datos);
+      if (falla) { mostrarFalla(falla); return; }
+      const codigos = piezas.map((p) => p.codigo);
+      const clave = claveDe(codigos, eleccion);
+      if (compra?.clave !== clave) compra = { clave, id: crypto.randomUUID() };
+      enviarContacto.disabled = true;
+      try {
+        const r = await comprarEnLinea(cuerpoCompra(compra.id, codigos, eleccion, eleccion === 'tienda' ? recoge?.value : '', datos));
+        if (!/^https:\/\//.test(r.url_pago ?? '')) throw Object.assign(new Error(SIN_PAGO), { status: 502 });
+        // Solo la ruta del ticket (la clave va en ella, no el contacto): si la persona vuelve sin pagar, la ruta sirve para ver su pedido.
+        try { if (TICKET_RUTA.test(r.ticket ?? '')) sessionStorage.setItem(TICKET_EN_LINEA, r.ticket); } catch { /* sin almacenamiento: el correo trae el enlace */ }
+        for (const codigo of codigos) medir('pagar_tarjeta', codigo);
+        location.href = r.url_pago;   // el id se conserva: un segundo toque (o volver con «atrás») recibe la misma url_pago
+      } catch (err) {
+        if (err instanceof TypeError) errorGeneral.textContent = 'No pudimos conectar. Revisa tu red e intenta de nuevo: no se hace el pedido dos veces.';
+        else {
+          compra = null;   // el servidor contestó (502, 503, 409…): ese id quedó gastado y el próximo intento lleva otro
+          const fuera = err.datos?.no_disponibles;
+          if (Array.isArray(fuera) && fuera.length) { quitarAgotadas(fuera, 'pagar'); titulo.focus(); }   // cambió la vista: el foco va al título, como en los demás cambios
+          else mostrarFalla({ campo: err.datos?.campo, error: err.message });
+        }
+      } finally { enviarContacto.disabled = false; }
+    });
+  }
+
   q('.apartar-registrar').addEventListener('click', () => { const codigos = piezas.map((p) => p.codigo); dialogo.close(); irAAcceso(codigos); });
   q('.apartar-copiar-clabe').addEventListener('click', async (e) => {
     const aviso = q('.apartar-copiado');
@@ -200,17 +364,15 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   return {
     abrir(elegidas, desde = 'comprar_ya') {
       if (!elegidas.length) return;
-      piezas = elegidas.map(({ codigo, nombre, precio }) => ({ codigo, nombre, precio })); origen = desde; hecho = false; intento = null;
+      piezas = elegidas.map(({ codigo, nombre, precio }) => ({ codigo, nombre, precio })); origen = desde; hecho = false; intento = null; compra = null;
       error.textContent = ''; q('.apartar-copiado').textContent = '';
-      if (estaListo()) {
+      mostrar(q('.apartar-pendiente'), false);
+      contacto?.reset?.();   // nada de datos de contacto de una compra anterior en una hoja que se vuelve a abrir
+      if (estaListo() || conPagoEnLinea()) {
         radios[0].checked = true;   // «Recoger en tienda» preseleccionada: un toque si no cambia nada
         pintarForm();
         ver('form', 'Tu pedido');
-      } else {
-        pintarLista();
-        q('.apartar-whatsapp').href = enlaceLoQuiero(piezas);
-        ver('invitado', 'Apartar aquí');
-      }
+      } else mostrarInvitado();
       dialogo.showModal();
       titulo.focus();
     },

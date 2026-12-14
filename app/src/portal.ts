@@ -3,6 +3,7 @@ import { reclamarVale } from './vales.ts';
 import { programaActivo, revisarCodigo, resumenReferidos, sentenciasDeAlta, D_ALTA } from './referidos.ts';
 import { apartarPortal, apartadosDeSocio, cancelarDeSocio, telefonoDe } from './pedidos.ts';
 import { reportarPago, subirFoto } from './pagos-reportados.ts';
+import { mpActivo } from './mercadopago.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DIA = 86_400_000;
@@ -230,7 +231,8 @@ export async function portal(request: Request, env: Env, url: URL, ctx: Executio
       authDomain: env.FIREBASE_AUTH_DOMAIN || `${env.FIREBASE_PROJECT_ID}.firebaseapp.com`,
     } : null, registro_abierto: promocionAbierta(env), referidos: programaActivo(env),
       bases_version: env.BASES_APROBADAS_VERSION || '', bases: env.PORTAL_BASES_TEXTO || '',
-      aviso: env.PORTAL_AVISO_TEXTO || '' });
+      aviso: env.PORTAL_AVISO_TEXTO || '',
+      pago_tarjeta: mpActivo(env) });   // #1118: sin los tres secretos de Mercado Pago el portal no ofrece pagar con tarjeta
   }
   const auth = await identidad(request, env);
   if (!auth) return json({ error: 'Sesión inválida.' }, 401);

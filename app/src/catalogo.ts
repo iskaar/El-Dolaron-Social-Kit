@@ -221,7 +221,7 @@ async function foto(env: Env, codigo: string, recorte = false): Promise<Response
 
 // Medicion de la ficha (Issue #651, docs/UX-COMPRA.md §6). Solo evento, pieza y origen: nada de IP, agente ni identificadores.
 const EVENTOS = ['ficha_abierta', 'lo_quiero', 'apartar_recoger', 'apartar_envio', 'preguntar', 'whatsapp_abierto', 'compartir', 'apartado_portal',
-  'carrito_agregar', 'comprar_ya', 'carrito_apartar'];
+  'carrito_agregar', 'comprar_ya', 'carrito_apartar', 'pagar_tarjeta'];
 const ORIGENES = ['sitio', 'portal'];
 
 // Clics de /enlaces del sitio (Issue #1024): id de boton fijo + utm de llegada saneados. Sin pieza, IP, agente ni identificadores.
