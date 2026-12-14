@@ -332,11 +332,13 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
       enviarContacto.disabled = true;
       try {
         const r = await comprarEnLinea(cuerpoCompra(compra.id, codigos, eleccion, eleccion === 'tienda' ? recoge?.value : '', datos));
+        // Sin `url_pago`: ese pedido ya se pagó (volvió con «atrás» y tocó otra vez). Se abre su ticket, no otro pago.
+        if (r.url_pago === undefined && TICKET_RUTA.test(r.ticket ?? '')) { location.href = r.ticket; return; }
         if (!/^https:\/\//.test(r.url_pago ?? '')) throw Object.assign(new Error(SIN_PAGO), { status: 502 });
         // Solo la ruta del ticket (la clave va en ella, no el contacto): si la persona vuelve sin pagar, la ruta sirve para ver su pedido.
         try { if (TICKET_RUTA.test(r.ticket ?? '')) sessionStorage.setItem(TICKET_EN_LINEA, r.ticket); } catch { /* sin almacenamiento: el correo trae el enlace */ }
         for (const codigo of codigos) medir('pagar_tarjeta', codigo);
-        location.href = r.url_pago;   // el id se conserva: un segundo toque (o volver con «atrás») recibe la misma url_pago
+        location.href = r.url_pago;   // el id se conserva: un segundo toque (o volver con «atrás») recibe la misma url_pago mientras no se pague
       } catch (err) {
         if (err instanceof TypeError) errorGeneral.textContent = 'No pudimos conectar. Revisa tu red e intenta de nuevo: no se hace el pedido dos veces.';
         else {

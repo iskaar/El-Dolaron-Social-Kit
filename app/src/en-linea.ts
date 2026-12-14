@@ -143,7 +143,8 @@ interface Pago { clave: string; url_pago: string; correo: string; esperado: numb
 /**
  * `POST /api/en-linea/comprar { id, codigos, entrega, recoge_en, nombre, telefono, correo, direccion }` → `{ folio, url_pago, ticket }`.
  * Orden (R13): topes → pedido (existencia −1 en su batch) → renglón del pago → preferencia de Mercado Pago → su URL. El monto sale de los
- * renglones del pedido en D1 (R1). El reintento con el mismo `id` y teléfono devuelve lo mismo, o sigue donde se quedó un intento roto.
+ * renglones del pedido en D1 (R1). El reintento con el mismo `id` y teléfono devuelve lo mismo (y, mientras no se paga, guarda el nombre, el
+ * correo y la dirección que traiga), o sigue donde se quedó un intento roto; si el pedido ya se pagó, responde `{ folio, ticket }` sin `url_pago`.
  */
 async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const c = await request.json().catch(() => null) as Record<string, unknown> | null;
@@ -161,14 +162,25 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
     return invalido('Escribe la dirección completa del envío: calle, número, colonia, ciudad y código postal.', 'direccion');
   if (!envio && direccion) return invalido('La dirección solo se pide para envío.', 'direccion');
 
-  const leerPago = () => env.DB.prepare(`select g.clave, g.url_pago, g.correo, g.esperado, g.estado, p.folio, p.estado as pedido_estado
+  const leerCompra = () => env.DB.prepare(`select g.clave, g.url_pago, g.correo, g.esperado, g.estado, p.folio, p.estado as pedido_estado
     from pagos_en_linea g join pedidos p on p.id = g.pedido_id
     where g.pedido_id = ? and p.vendedora = ? and p.telefono = ?`).bind(id, VENDEDORA_EN_LINEA, telefono).first<Pago>();
-  const respuesta = (g: Pago, status: number) => json({ folio: g.folio, url_pago: g.url_pago, ticket: `/pedido/${g.clave}` }, status);
-  // La URL guardada se devuelve mientras sirva: pedido vivo, o pago que ya pasó de `creado` (su ticket sigue valiendo). La de un pedido
+  // Ya pagado (el pago pasó de `creado`): solo el ticket, sin el enlace de pago, para que volver con «atrás» no lleve a pagar dos veces.
+  const respuesta = (g: Pago, status: number) => json({ folio: g.folio, ...(g.estado === 'creado' ? { url_pago: g.url_pago } : {}), ticket: `/pedido/${g.clave}` }, status);
+  // La respuesta guardada se devuelve mientras sirva: pedido vivo, o pago que ya pasó de `creado` (su ticket sigue valiendo). La de un pedido
   // que venció o se canceló sin pagar no: el reintento sigue y responde 409 como cualquier id gastado.
   const sirve = (g: Pago | null) => !!g?.url_pago && (g.pedido_estado === 'apartado' || g.estado !== 'creado');
-  const previo = await leerPago();
+  const previo = await leerCompra();
+  if (previo?.estado === 'creado') {
+    // El reintento del mismo id y teléfono mientras no se paga trae lo que la persona corrigió al volver de Mercado Pago: se guarda. Ya pagado,
+    // no (la tienda ya trabaja con esos datos). La dirección solo si la entrega es la del pedido (el id sale de las piezas y la entrega).
+    const sinPagar = `exists (select 1 from pagos_en_linea where pedido_id = ?1 and estado = 'creado')`;
+    await env.DB.batch([
+      env.DB.prepare(`update pedidos set cliente = ?2, actualizado_en = ?3 where id = ?1 and ${sinPagar}`).bind(id, nombre, new Date().toISOString()),
+      env.DB.prepare(`update pagos_en_linea set correo = ?2, direccion = case when ?4 = (select entrega from pedidos where id = ?1) then ?3 else direccion end,
+        actualizado_en = ?5 where pedido_id = ?1 and estado = 'creado'`).bind(id, correo, envio ? direccion : '', envio ? 'envio' : 'tienda', new Date().toISOString()),
+    ]);
+  }
   if (sirve(previo)) return respuesta(previo!, 200);
 
   // Sin pagar = apartado y su pago sigue `creado` (o aún no tiene renglón). El propio `id` no cuenta: es su reintento.
@@ -193,7 +205,7 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
   await env.DB.prepare(`insert or ignore into pagos_en_linea (pedido_id, clave, clave_corta, correo, direccion, esperado, estado, creado_en, actualizado_en)
     select p.id, ?2, ?3, ?4, ?5, p.envio + (select sum(l.precio * l.cantidad) from pedido_lineas l where l.pedido_id = p.id), 'creado', ?6, ?6
     from pedidos p where p.id = ?1`).bind(id, claveTicket(), claveCorta(), correo, envio ? direccion : '', ahora).run();
-  const g = (await leerPago())!;
+  const g = (await leerCompra())!;
   if (sirve(g)) return respuesta(g, 200);   // otro intento con el mismo id terminó primero
 
   const pref = await crearPreferencia(env, {
@@ -204,14 +216,14 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
     // Review Focus 3: las piezas vuelven al catálogo ahora, no en 30 minutos. Si otro intento con el mismo id ya guardó su URL, no se
     // cancela (lo impide el SQL) y esta respuesta es la de ese intento.
     if (await cancelarEnLinea(env, ctx, id)) return sinPago();
-    const ganador = await leerPago();
+    const ganador = await leerCompra();
     return sirve(ganador) ? respuesta(ganador!, 200) : sinPago();
   }
   // Solo sobre un pedido vivo: si otro intento con el mismo id ya lo canceló mientras esperábamos, esta URL no se guarda ni se da.
   const guardada = await env.DB.prepare(`update pagos_en_linea set preferencia_id = ?1, url_pago = ?2, actualizado_en = ?3 where pedido_id = ?4 and url_pago = ''
     and exists (select 1 from pedidos where id = ?4 and estado = 'apartado')`).bind(pref.id, pref.url, new Date().toISOString(), id).run();
-  if (guardada.meta.changes) return respuesta((await leerPago())!, r.status);
-  const ganador = await leerPago();
+  if (guardada.meta.changes) return respuesta((await leerCompra())!, r.status);
+  const ganador = await leerCompra();
   return ganador?.url_pago && ganador.pedido_estado === 'apartado' ? respuesta(ganador, 200) : sinPago();
 }
 

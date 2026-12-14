@@ -253,11 +253,39 @@ test('reintento de un pedido vencido sin pagar → 409 sin su URL; con el pago y
   assert.equal(JSON.stringify(muerto.cuerpo).includes('mp/pagar'), false);
   assert.equal(preferencia, null);
   assert.equal(stock(), 50);
-  // Pagado (aunque tarde): el ticket sigue siendo suyo y el reintento lo recibe igual que antes.
+  // Pagado (aunque tarde): el ticket sigue siendo suyo y el reintento lo recibe, sin el enlace de pago (no se paga dos veces).
   db.prepare("update pagos_en_linea set estado = 'por_confirmar' where pedido_id = ?").run(ID);
   const pagado = await comprar(cuerpo);
   assert.equal(pagado.status, 200);
-  assert.deepEqual(pagado.cuerpo, primera.cuerpo);
+  assert.deepEqual(pagado.cuerpo, { folio: primera.cuerpo.folio, ticket: primera.cuerpo.ticket });
+});
+
+test('reintento con el mismo id mientras no se paga: guarda el correo, la dirección y el nombre nuevos; ya pagado no los toca ni da url_pago', async () => {
+  const t = montar();
+  ({ db, comprarCon: comprar } = t);
+  mpDeMentira();
+  const cuerpo = { id: ID, codigos: ['ED-000001'], entrega: 'envio', nombre: 'Ana', telefono: '4441112222', correo: 'ana@ejemplo.mx',
+    direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000' };
+  const primera = await comprar(cuerpo);
+  assert.equal(primera.status, 201, JSON.stringify(primera.cuerpo));
+  // Vuelve de Mercado Pago con «atrás», corrige y toca «Ir a pagar» otra vez: mismo id, mismo teléfono.
+  const corregido = { ...cuerpo, nombre: 'Ana María', correo: 'ana.maria@ejemplo.mx', direccion: 'Calle Dos 456, Centro, San Luis Potosí, 78000' };
+  const otra = await comprar(corregido);
+  assert.equal(otra.status, 200);
+  assert.deepEqual(otra.cuerpo, primera.cuerpo);   // el mismo pago de siempre
+  const g = pagoDe();
+  assert.deepEqual([g.correo, g.direccion], ['ana.maria@ejemplo.mx', 'Calle Dos 456, Centro, San Luis Potosí, 78000']);
+  assert.equal((db.prepare('select cliente from pedidos where id = ?').get(ID) as { cliente: string }).cliente, 'Ana María');
+  assert.equal(llamadas.filter((u) => u.startsWith('https://api.mercadopago.com/')).length, 1);   // ni otra preferencia
+  // Otro teléfono con el mismo id sigue sin tocar nada.
+  assert.equal((await comprar({ ...corregido, telefono: '4449998888', correo: 'otra@ejemplo.mx' })).status, 409);
+  assert.equal(pagoDe().correo, 'ana.maria@ejemplo.mx');
+  // Ya pagado: responde el ticket sin enlace de pago y no cambia los datos (la tienda ya trabaja con ellos).
+  db.prepare("update pagos_en_linea set estado = 'por_confirmar' where pedido_id = ?").run(ID);
+  const pagado = await comprar({ ...corregido, nombre: 'Otra', correo: 'tarde@ejemplo.mx', direccion: 'Calle Tres 789, Centro, San Luis Potosí, 78000' });
+  assert.deepEqual([pagado.status, pagado.cuerpo], [200, { folio: primera.cuerpo.folio, ticket: primera.cuerpo.ticket }]);
+  assert.deepEqual([pagoDe().correo, pagoDe().direccion], ['ana.maria@ejemplo.mx', 'Calle Dos 456, Centro, San Luis Potosí, 78000']);
+  assert.equal((db.prepare('select cliente from pedidos where id = ?').get(ID) as { cliente: string }).cliente, 'Ana María');
 });
 
 test('una falla inesperada responde 503 sin detalle y el log no lleva datos del cliente', async () => {

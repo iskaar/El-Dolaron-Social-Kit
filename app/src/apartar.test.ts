@@ -605,6 +605,27 @@ test('un 400 con campo pone el error en ese campo; otro 400 usa el espacio gener
   } finally { nav.restaurar(); }
 });
 
+test('el servidor responde sin url_pago (ese pedido ya se pagó): abre su ticket en vez de pagar otra vez; un ticket mal formado no se abre', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+    hoja.abrir([PIEZA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    llenar(d, {});
+    nav.responder({ status: 200, cuerpo: { folio: 9, ticket: EXITO.cuerpo.ticket } });
+    await enviarContacto(d);
+    assert.equal(nav.destino.href, EXITO.cuerpo.ticket);
+    assert.deepEqual(d.eventos, [], 'no se mide un pago que no se hizo');
+    assert.equal(d.nodo('.contacto-error').textContent, '');
+    // Sin url_pago y con algo que no tiene la forma de un ticket: ni se abre ni se va a pagar.
+    nav.destino.href = '';
+    nav.responder({ status: 200, cuerpo: { folio: 9, ticket: 'https://malo.example/pedido/x' } });
+    await enviarContacto(d);
+    assert.equal(nav.destino.href, '');
+    assert.equal(d.nodo('.contacto-error').textContent, 'No pudimos abrir el pago. Intenta de nuevo.');
+  } finally { nav.restaurar(); }
+});
+
 test('409 con no_disponibles al pagar: quita la pieza del resumen y del carrito, vuelve al resumen y el siguiente intento usa otro id; si no queda ninguna, lo dice', async () => {
   const d = dominio(); const nav = navegador();
   try {
