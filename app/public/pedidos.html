@@ -747,9 +747,12 @@ const revendedoraNombre = (p) => p.vendedora === 'portal' ? 'Portal' : escapar(p
 
 // #1118: un pedido pagado con tarjeta no vence (su fecha es el año 9999): en lugar de la fecha, cómo va su pago y qué sigue. Lo demás de la tarjeta no cambia.
 const COMO_SE_VALIDO = { qr: 'el QR del ticket', clave: 'la clave del ticket', telefono: 'los últimos 4 dígitos del teléfono' };
-// Lo pagado con tarjeta no se devuelve como saldo a favor: cancelarlo (y reembolsarlo en Mercado Pago) es de gerencia.
-const puedeCancelar = (p) => p.en_linea?.estado !== 'aplicado' || esDueno;
-const pagoSinAplicar = (p) => !!p.en_linea && p.en_linea.estado !== 'aplicado';   // no se cobra, ni se abona ni se cancela hasta que se confirme (409 en el servidor)
+// Lo pagado con tarjeta no se devuelve como saldo a favor: «Cancelar apartado» es solo de lo que no es en línea; lo pagado en línea (por
+// confirmar o aplicado) lo cancela gerencia con «Cancelar y reembolsar», que lo devuelve a la tarjeta (409 en el servidor para los demás).
+const puedeCancelar = (p) => !p.en_linea;
+const botonReembolsar = (p) => ['por_confirmar', 'aplicado'].includes(p.en_linea?.estado) && p.estado === 'apartado' && esDueno
+  ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar y reembolsar</button>` : '';
+const pagoSinAplicar = (p) => !!p.en_linea && p.en_linea.estado !== 'aplicado';   // no se cobra ni se abona hasta que se confirme (409 en el servidor)
 function enLineaHtml(p) {
   const e = p.en_linea;
   if (!e) return '';
@@ -827,11 +830,12 @@ function pintarLista() {
     return filaPedido(p, {
       vence: (p.en_linea ? enLineaHtml(p) : `<div class="vence ${urgente ? 'urgente' : ''}">${reventa ? 'Sin anticipo · ' : ''}${vencido ? 'Venció el' : dia(Date.parse(p.vence_en)) === hoy ? 'Vence hoy,' : 'Vence el'} ${fecha(p.vence_en)}${notaPlazo(p, ahora, vencido)}${reventa ? ` · ${revendedoraNombre(p)}` : ''}</div>`)
         + (p.faltante <= 0 && !vencido ? `<div><b>Pagado completo: entrégalo en la caja con P-${p.folio}</b></div>` : ''),
-      botones: sinAplicar ? '' : botonWa(p, mensajeRecordar(p), 'WhatsApp: recordar')
+      botones: (sinAplicar ? '' : botonWa(p, mensajeRecordar(p), 'WhatsApp: recordar')
         + (p.lista_para_entregar && p.lineas.some((l) => l.desde_nombre) ? botonWa(p, mensajeLista(p), 'WhatsApp: ya llegó a la tienda') : '')
         + (p.en_linea ? `<button class="boton chico relleno" type="button" data-validar="${p.folio}">Validar entrega</button>` : '')
         + (!reventa && (vencido || p.faltante <= 0) ? '' : `<button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>`)
-        + (puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''),
+        + (puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''))
+        + botonReembolsar(p),
     });
   }).join('') || vacio('No hay apartados.');
 
@@ -842,7 +846,7 @@ function pintarLista() {
       : `<div class="vence">${sinAnticipo(p) ? 'Sin anticipo · ' : ''}Vence el ${fecha(p.vence_en)}${sinAnticipo(p) ? ` · ${revendedoraNombre(p)}` : ''}; cada pieza o abono renueva 7 días.</div>`,
     botones: guardadas.has(p.folio)
       ? `<span class="aviso ok">Guía ${escapar(p.guia)} guardada.</span>` + botonWa(p, mensajeGuia(p), 'WhatsApp: avisar guía')
-      : p.estado === 'apartado' ? (pagoSinAplicar(p) ? '' : p.liquidado_en
+      : p.estado === 'apartado' ? botonReembolsar(p) + (pagoSinAplicar(p) ? '' : p.liquidado_en
         ? '<span>Cierra el pedido en /caja con su folio P-… para guardar la guía.</span>'
         : `<button class="boton chico" type="button" data-mover="${p.folio}" data-tipo="pieza">Agregar pieza</button>
            <button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>
@@ -1032,6 +1036,7 @@ $('dlg-validar').addEventListener('close', () => { folioAValidar = null; cerrarV
 /* ---------- cancelar un apartado: ventana propia, nada de confirm() ---------- */
 
 let folioACancelar = null;
+let cancelarEnLinea = false;
 let botonOrigen = null;
 document.querySelector('main').addEventListener('click', (e) => {
   const boton = e.target.closest('button[data-cancelar]');
@@ -1040,11 +1045,13 @@ document.querySelector('main').addEventListener('click', (e) => {
   if (!p) return;
   folioACancelar = p.folio;
   botonOrigen = boton;
-  $('dlg-cancelar-titulo').textContent = `¿Cancelar el apartado P-${p.folio}?`;
-  $('dlg-cancelar-texto').textContent = `Las piezas vuelven a la venta y lo pagado (${pesos(p.saldo)}) queda como saldo a favor de ${p.cliente} por 1 mes.`
-    // ponytail: provisional (I2 de la revisión final): cancelar deja saldo a favor; cómo cerrar un pedido en línea cuyo dinero vuelve a la
-    // tarjeta lo decide Isaac.
-    + (p.en_linea?.estado === 'aplicado' ? ' El dinero queda como saldo a favor por un mes. No reembolses también la tarjeta en Mercado Pago: sería devolverlo dos veces.' : '');
+  // #1118: lo pagado en línea vuelve a la tarjeta («Cancelar y reembolsar», solo gerencia); lo demás, a saldo a favor.
+  cancelarEnLinea = !!p.en_linea;
+  $('dlg-cancelar-titulo').textContent = cancelarEnLinea ? `¿Cancelar y reembolsar P-${p.folio}?` : `¿Cancelar el apartado P-${p.folio}?`;
+  $('dlg-cancelar-texto').textContent = cancelarEnLinea
+    ? `Se cancela el pedido P-${p.folio}, sus piezas vuelven a la venta y se reembolsan ${pesos(p.en_linea.neto)} a la tarjeta del cliente. No se puede deshacer.`
+    : `Las piezas vuelven a la venta y lo pagado (${pesos(p.saldo)}) queda como saldo a favor de ${p.cliente} por 1 mes.`;
+  $('dlg-cancelar-si').textContent = cancelarEnLinea ? 'Sí, cancelar y reembolsar' : 'Sí, cancelar apartado';
   $('dlg-cancelar-si').disabled = false;
   $('dlg-cancelar').showModal();
 });
@@ -1054,12 +1061,14 @@ $('dlg-cancelar-si').addEventListener('click', async () => {
   if (folioACancelar === null) return;
   $('dlg-cancelar-si').disabled = true;
   const folio = folioACancelar;
+  const enLinea = cancelarEnLinea;
   try {
-    const r = await fetch(`/api/pedidos/${folio}/cancelar`, { method: 'POST' });
+    const r = await fetch(`/api/pedidos/${folio}/${enLinea ? 'cancelar-en-linea' : 'cancelar'}`, { method: 'POST' });
     const cuerpo = await r.json().catch(() => ({}));
     $('dlg-cancelar').close();
     if (!r.ok) decir('aviso-lista', cuerpo.error ?? `No se pudo cancelar P-${folio}.`, 'error');
-    else decir('aviso-lista', `P-${folio} cancelado. Su anticipo quedó en «Saldos a favor»: avísale por WhatsApp.`, 'ok');
+    else decir('aviso-lista', enLinea ? `P-${folio} cancelado. El reembolso a su tarjeta ya se pidió a Mercado Pago y al cliente le llega un correo.`
+      : `P-${folio} cancelado. Su anticipo quedó en «Saldos a favor»: avísale por WhatsApp.`, 'ok');
   } catch {
     $('dlg-cancelar').close();
     decir('aviso-lista', 'Sin red: no se canceló. Intenta otra vez.', 'error');
