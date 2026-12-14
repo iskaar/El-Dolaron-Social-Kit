@@ -80,6 +80,8 @@ const correoDe = (valor) => String(valor ?? '').trim().toLowerCase();
 const SIN_PAGO = 'No pudimos abrir el pago. Intenta de nuevo.';
 /** Donde se guarda la ruta del ticket (`/pedido/<clave>`) al ir a Mercado Pago: solo la ruta, nunca nombre, teléfono, correo ni dirección. */
 export const TICKET_EN_LINEA = 'ticket-en-linea';
+/** La forma de esa ruta (la clave del ticket son 43 caracteres base64url): lo guardado que no la tenga ni se consulta ni se abre. */
+const TICKET_RUTA = /^\/pedido\/[A-Za-z0-9_-]{43}$/;
 
 /** `{ campo, error }` del primer dato inválido, en el orden del formulario, o null. Los textos son los del servidor. */
 export function validarContacto({ nombre, correo, telefono, direccion, entrega }) {
@@ -274,11 +276,41 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
       enviarContacto.textContent = `Ir a pagar ${pesos(r.total)}`;
     }
 
-    botonTarjeta.addEventListener('click', () => {
+    // Si esta pestaña ya mandó a la persona a Mercado Pago y su pedido sigue esperando pago, no se crea otro: sus piezas siguen retenidas por
+    // ese pedido y un id nuevo recibiría un 409 «no disponibles» que mentiría («se vendió») y vaciaría su carrito. Se ofrece abrir ese ticket.
+    // ponytail: quien quiera cambiar la forma de entrega espera a que venza la retención (30 min); sessionStorage es por pestaña, así que
+    // desde otra pestaña u otro dispositivo se sigue viendo el aviso de «se vendió». Mejora: que el servidor reconozca al comprador.
+    const pendiente = q('.apartar-pendiente');
+    const rutaGuardada = () => { try { return sessionStorage.getItem(TICKET_EN_LINEA); } catch { return null; } };
+    const olvidar = () => { try { sessionStorage.removeItem(TICKET_EN_LINEA); } catch { /* sin almacenamiento */ } };
+    const pedidoPendiente = async (ruta) => {
+      if (!TICKET_RUTA.test(ruta)) { olvidar(); return null; }   // nunca se consulta ni se abre lo que no tenga la forma de un ticket
+      try {
+        const r = await fetch(`/api/en-linea/ticket/${ruta.slice('/pedido/'.length)}`, { cache: 'no-store', headers: { accept: 'application/json' } });
+        if (r.ok && (await r.json()).estado === 'por_pagar') return ruta;
+      } catch { /* sin red: se sigue como siempre */ }
+      olvidar();   // pagado, vencido, cancelado, desconocido o sin respuesta: ya no sirve
+      return null;
+    };
+
+    botonTarjeta.addEventListener('click', async () => {
+      let ruta = null;
+      const guardada = rutaGuardada();
+      if (guardada !== null) {   // sin ticket guardado no hay espera ni consulta
+        botonTarjeta.disabled = true;
+        try { ruta = await pedidoPendiente(guardada); } finally { botonTarjeta.disabled = false; }
+      }
+      mostrar(pendiente, !!ruta);
+      if (ruta) {
+        if (pendiente) pendiente.href = ruta;
+        error.textContent = 'Ya tienes un pedido esperando tu pago. Si quieres cambiar algo, se libera solo a los 30 minutos.';
+        return;
+      }
+      error.textContent = '';
       limpiarErrores();
-      const yo = estaListo() ? datosSocio?.() : null;   // con sesión, nombre y teléfono del socio; el correo siempre se pide
-      if (yo?.nombre) campos.nombre.campo.value = yo.nombre;
-      if (yo?.telefono) campos.telefono.campo.value = telefonoDe(yo.telefono) ?? '';
+      const yo = estaListo() ? datosSocio?.() : null;   // con sesión, nombre y teléfono del socio (sin pisar lo que ya escribió); el correo siempre se pide
+      if (yo?.nombre && !campos.nombre.campo.value) campos.nombre.campo.value = yo.nombre;
+      if (yo?.telefono && !campos.telefono.campo.value) campos.telefono.campo.value = telefonoDe(yo.telefono) ?? '';
       pintarContacto();
       ver('contacto', 'Pagar con tarjeta');
       titulo.focus();
@@ -302,7 +334,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
         const r = await comprarEnLinea(cuerpoCompra(compra.id, codigos, eleccion, eleccion === 'tienda' ? recoge?.value : '', datos));
         if (!/^https:\/\//.test(r.url_pago ?? '')) throw Object.assign(new Error(SIN_PAGO), { status: 502 });
         // Solo la ruta del ticket (la clave va en ella, no el contacto): si la persona vuelve sin pagar, la ruta sirve para ver su pedido.
-        try { if (String(r.ticket ?? '').startsWith('/pedido/')) sessionStorage.setItem(TICKET_EN_LINEA, r.ticket); } catch { /* sin almacenamiento: el correo trae el enlace */ }
+        try { if (TICKET_RUTA.test(r.ticket ?? '')) sessionStorage.setItem(TICKET_EN_LINEA, r.ticket); } catch { /* sin almacenamiento: el correo trae el enlace */ }
         for (const codigo of codigos) medir('pagar_tarjeta', codigo);
         location.href = r.url_pago;   // el id se conserva: un segundo toque (o volver con «atrás») recibe la misma url_pago
       } catch (err) {
@@ -310,7 +342,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
         else {
           compra = null;   // el servidor contestó (502, 503, 409…): ese id quedó gastado y el próximo intento lleva otro
           const fuera = err.datos?.no_disponibles;
-          if (Array.isArray(fuera) && fuera.length) quitarAgotadas(fuera, 'pagar');
+          if (Array.isArray(fuera) && fuera.length) { quitarAgotadas(fuera, 'pagar'); titulo.focus(); }   // cambió la vista: el foco va al título, como en los demás cambios
           else mostrarFalla({ campo: err.datos?.campo, error: err.message });
         }
       } finally { enviarContacto.disabled = false; }
@@ -334,6 +366,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
       if (!elegidas.length) return;
       piezas = elegidas.map(({ codigo, nombre, precio }) => ({ codigo, nombre, precio })); origen = desde; hecho = false; intento = null; compra = null;
       error.textContent = ''; q('.apartar-copiado').textContent = '';
+      mostrar(q('.apartar-pendiente'), false);
       contacto?.reset?.();   // nada de datos de contacto de una compra anterior en una hoja que se vuelve a abrir
       if (estaListo() || conPagoEnLinea()) {
         radios[0].checked = true;   // «Recoger en tienda» preseleccionada: un toque si no cambia nada

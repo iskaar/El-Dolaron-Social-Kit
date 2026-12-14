@@ -406,7 +406,7 @@ function navegador() {
   const cola: any[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: any) => {
-    llamadas.push({ url, ...JSON.parse(init.body) });
+    llamadas.push(init?.body ? { url, ...JSON.parse(init.body) } : { url, consulta: true });   // sin cuerpo = GET del ticket guardado
     const r = cola.shift();
     if (r instanceof Error) throw r;
     return new Response(JSON.stringify(r.cuerpo), { status: r.status, headers: { 'content-type': 'application/json' } });
@@ -624,7 +624,8 @@ test('409 con no_disponibles al pagar: quita la pieza del resumen y del carrito,
     await enviarContacto(d);
     assert.deepEqual(nav.llamadas.map((l) => l.codigos), [['ED-000123', 'ED-000124'], ['ED-000123']]);
     assert.notEqual(nav.llamadas[0].id, nav.llamadas[1].id);
-    // Ninguna queda.
+    // Ninguna queda (otra hoja, sin el ticket del éxito anterior).
+    delete nav.guardado['ticket-en-linea'];
     const e = dominio();
     nav.responder({ status: 404, cuerpo: { error: 'x', no_disponibles: ['ED-000123'] } });
     const sola = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
@@ -655,5 +656,93 @@ test('envío con tarjeta: manda la dirección y no manda recoge_en; sin direcci�
     await enviarContacto(d);
     assert.equal(nav.llamadas.length, 0);
     assert.match(d.nodo('.contacto-direccion-error').textContent, /^Escribe la dirección completa del envío/);
+  } finally { nav.restaurar(); }
+});
+
+/* ---------- volver de Mercado Pago sin pagar (fix de la revisión de la Tarea 11) ---------- */
+
+const RUTA = `/pedido/${'a'.repeat(43)}`;
+
+test('con un ticket por pagar guardado no se crea otro pedido: avisa, ofrece abrirlo y no toca el carrito (ni cambiando la entrega)', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const agotadas: string[][] = [], apartadas: string[][] = [];
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true,
+      alAgotarse: (c: string[]) => agotadas.push(c), alApartar: (c: string[]) => apartadas.push(c) });
+    hoja.abrir([PIEZA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    llenar(d, {});
+    nav.responder(EXITO);
+    await enviarContacto(d);
+    assert.equal(nav.guardado['ticket-en-linea'], EXITO.cuerpo.ticket);
+    // Regresa con «atrás», vuelve al resumen, cambia a envío y toca la tarjeta otra vez: el pedido anterior sigue reteniendo las piezas.
+    d.nodo('.contacto-volver').oyentes.click();
+    d.radios[0].checked = false; d.radios[1].checked = true; d.radios[1].oyentes.change();
+    nav.llamadas.length = 0;
+    nav.responder({ status: 200, cuerpo: { estado: 'por_pagar', folio: 9 } });
+    await d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.deepEqual(nav.llamadas, [{ url: `/api/en-linea/ticket/${'a'.repeat(43)}`, consulta: true }]);   // ni un POST a /comprar
+    assert.deepEqual(vistaCon(d), ['form']);
+    assert.match(d.nodo('.apartar-error').textContent, /^Ya tienes un pedido esperando tu pago\./);
+    assert.equal(d.nodo('.apartar-pendiente').hidden, false);
+    assert.equal(d.nodo('.apartar-pendiente').href, EXITO.cuerpo.ticket);
+    assert.equal(d.nodo('.apartar-tarjeta').disabled, false);
+    assert.deepEqual([agotadas, apartadas], [[], []], 'el carrito no se toca');
+    assert.equal(nav.guardado['ticket-en-linea'], EXITO.cuerpo.ticket, 'sigue guardado mientras espere pago');
+    // Reabrir la hoja esconde el aviso.
+    hoja.abrir([PIEZA]);
+    assert.equal(d.nodo('.apartar-pendiente').hidden, true);
+  } finally { nav.restaurar(); }
+});
+
+test('un ticket guardado que ya no espera pago (cancelado, 404, sin red) o mal formado se olvida y la compra sigue como siempre', async () => {
+  const casos: [string, any, boolean][] = [
+    ['cancelado', { status: 200, cuerpo: { estado: 'cancelado' } }, true],
+    ['confirmando', { status: 200, cuerpo: { estado: 'confirmando' } }, true],
+    ['404', { status: 404, cuerpo: { error: 'Ticket no encontrado.' } }, true],
+    ['sin red', new TypeError('Failed to fetch'), true],
+    ['mal formado', null, false],
+  ];
+  for (const [nombre, respuesta, consulta] of casos) {
+    const d = dominio(); const nav = navegador();
+    try {
+      const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+      nav.guardado['ticket-en-linea'] = respuesta ? RUTA : 'https://malo.example/pedido/x';
+      hoja.abrir([PIEZA]);
+      if (respuesta) nav.responder(respuesta);
+      await d.nodo('.apartar-tarjeta').oyentes.click();
+      assert.equal(nav.llamadas.length, consulta ? 1 : 0, nombre);
+      assert.equal(nav.guardado['ticket-en-linea'], undefined, `${nombre}: se olvida`);
+      assert.deepEqual(vistaCon(d), ['contacto'], nombre);
+      assert.equal(d.nodo('.apartar-pendiente').hidden, true, nombre);
+      llenar(d, {});
+      nav.responder(EXITO);
+      await enviarContacto(d);   // y la compra se manda
+      assert.equal(nav.llamadas.at(-1).url, '/api/en-linea/comprar', nombre);
+      assert.equal(nav.destino.href, EXITO.cuerpo.url_pago, nombre);
+    } finally { nav.restaurar(); }
+  }
+});
+
+test('volver a tocar la tarjeta no pisa el nombre ni el teléfono ya escritos, y un 409 que regresa al resumen lleva el foco al título', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => true, irAAcceso: () => {}, conTarjeta: () => true, datosSocio: () => SOCIO });
+    hoja.abrir([PIEZA, OTRA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.equal(d.nodo('.contacto-nombre').value, 'Ana Socia');
+    d.nodo('.contacto-nombre').value = 'Ana M. Socia'; d.nodo('.contacto-telefono').value = '4441112233';
+    d.nodo('.contacto-volver').oyentes.click();
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.equal(d.nodo('.contacto-nombre').value, 'Ana M. Socia');
+    assert.equal(d.nodo('.contacto-telefono').value, '4441112233');
+    // Foco al volver al resumen por una pieza vendida.
+    let foco = 0;
+    d.nodo('.apartar-titulo').focus = () => { foco++; };
+    llenar(d, {});
+    nav.responder({ status: 409, cuerpo: { error: 'x', no_disponibles: ['ED-000124'] } });
+    await enviarContacto(d);
+    assert.deepEqual(vistaCon(d), ['form']);
+    assert.equal(foco, 1);
   } finally { nav.restaurar(); }
 });
