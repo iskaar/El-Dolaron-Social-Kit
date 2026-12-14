@@ -7,7 +7,8 @@ import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
-import { procesarPago, ejecutarReembolsos, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, avisarNoRecogidos, CAJA_EN_LINEA } from './en-linea.ts';
+import { procesarPago, ejecutarReembolsos, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, avisarNoRecogidos, buscarPagosPerdidos, CAJA_EN_LINEA } from './en-linea.ts';
+import { vistaDe } from '../public/ticket-cliente.js';
 import { TIENDAS } from './cuentas.ts';
 import worker from './worker.ts';
 import { readFileSync } from 'node:fs';
@@ -59,13 +60,15 @@ let pushes: { titulo: string; cuerpo: string }[] = [];
 let correos: { to: string; subject: string; text: string }[] = [];
 /** true: Mercado Pago responde 500 al leer un pago (falla pasajera). */
 let leerCaido = false;
+/** true: Mercado Pago responde 500 a la búsqueda de pagos de un pedido. */
+let buscarCaido = false;
 /** Cada POST /v1/payments/:id/refunds (importe en pesos y llave de idempotencia) y qué pagos rechaza Mercado Pago al reembolsar. */
 let reembolsosMP: { pago: string; importe: number; llave: string }[] = [];
 let rechaza: (pagoId: string) => boolean = () => false;
 
 /** Mercado Pago de mentira. `falla`: responde 500 a crear la preferencia. Lo que no es Mercado Pago (push) responde 201. */
 function mpDeMentira(falla = false) {
-  preferencia = null; llamadas = []; errores = []; pagosMP = {}; pushes = []; correos = []; leerCaido = false;
+  preferencia = null; llamadas = []; errores = []; pagosMP = {}; pushes = []; correos = []; leerCaido = false; buscarCaido = false;
   reembolsosMP = []; rechaza = () => false;
   globalThis.fetch = (async (url: unknown, init: RequestInit = {}) => {
     llamadas.push(String(url));
@@ -78,6 +81,10 @@ function mpDeMentira(falla = false) {
       reembolsosMP.push({ pago: reembolso[1], importe: JSON.parse(String(init.body)).amount, llave: (init.headers as Record<string, string>)['x-idempotency-key'] });
       return rechaza(reembolso[1]) ? new Response('{}', { status: 400 }) : Response.json({ id: 1 }, { status: 201 });
     }
+    // La búsqueda del barrido (GET /v1/payments/search?external_reference=…): los pagos que «tiene» Mercado Pago para ese pedido.
+    const busqueda = /^https:\/\/api\.mercadopago\.com\/v1\/payments\/search\?external_reference=([^&]+)$/.exec(String(url));
+    if (busqueda) return buscarCaido ? new Response('{}', { status: 500 }) : Response.json({ results: Object.values(pagosMP)
+      .filter((p) => p.external_reference === decodeURIComponent(busqueda[1])).map((p) => ({ id: p.id, status: p.status })) });
     const pago = /^https:\/\/api\.mercadopago\.com\/v1\/payments\/([^/]+)$/.exec(String(url));
     if (pago) return leerCaido ? new Response('{}', { status: 500 }) : pagosMP[pago[1]] ? Response.json(pagosMP[pago[1]]) : new Response('{}', { status: 404 });
     if (falla) return new Response('{}', { status: 500 });
@@ -707,6 +714,118 @@ test('notificación de refunded que la app no pidió: no mueve saldo ni existenc
   assert.equal(reembolsos().length, 1);
   assert.equal(correos.length, 1);
   assert.equal(pagoDe().reembolsado, 0);
+});
+
+/* ---------- barrido de pagos perdidos (R3, C1 de la revisión final) ---------- */
+
+/** El ticket del cliente por su ruta pública. */
+const ticketDe = async (t: ReturnType<typeof montar>, id = ID) => (await (await worker.fetch!(new Request(`https://dolarones.prueba/api/en-linea/ticket/${pagoDe(id).clave}`) as never,
+  t.env, t.ctx as never)).json()) as Record<string, any>;
+const busquedas = () => llamadas.filter((u) => u.includes('/v1/payments/search?'));
+const barrer = async (t: ReturnType<typeof montar>) => { const n = await buscarPagosPerdidos(t.env, t.ctx as never); await t.esperar(); await t.esperar(); return n; };
+
+test('barrido: un pedido vencido cuyo pago aprobado nunca se notificó → reembolso tardío, y el ticket ya no dice que no se cobró', async () => {
+  const t = await conPedido();
+  assert.equal(await vencerPedidos(t.env, new Date(Date.now() + 31 * 60_000)), 1);
+  // Antes del barrido: cancelado sin pago registrado; el ticket no afirma que no se cobró (la app no lo sabe).
+  const antes = vistaDe(await ticketDe(t)).lineas.join('|');
+  assert.doesNotMatch(antes, /No te cobramos nada/);
+  assert.match(antes, new RegExp(`no recibimos tu pago\\. Si pagaste, escríbenos por WhatsApp con tu folio P-${t.folio}\\.`));
+  enMP('1001');   // Mercado Pago lo cobró; ni la notificación ni el regreso del cliente llegaron
+  assert.equal(await barrer(t), 1);
+  assert.deepEqual(busquedas(), [`https://api.mercadopago.com/v1/payments/search?external_reference=${ID}`]);
+  assert.deepEqual(reembolsos(), [{ id: 'tardio:1001', pedido_id: ID, pago_id: '1001', importe: 25000, motivo: 'tardio', estado: 'hecho' }]);
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado, g.reembolsado], ['reembolsado', '1001', 25000, 25000]);
+  assert.deepEqual([pedidoDe().estado, stock()], ['vencido', 50]);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
+  assert.equal(correos.length, 1);
+  const despues = await ticketDe(t);
+  assert.deepEqual([despues.estado, despues.cobrado, despues.reembolsado], ['cancelado', true, 25000]);
+  assert.doesNotMatch(vistaDe(despues).lineas.join('|'), /No te cobramos nada|no recibimos tu pago/);
+  assert.match(vistaDe(despues).lineas.join('|'), /Te reembolsamos \$250/);
+  // Ya no es `creado`: el siguiente barrido no lo vuelve a buscar.
+  llamadas = [];
+  assert.equal(await barrer(t), 0);
+  assert.deepEqual(busquedas(), []);
+  assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
+});
+
+test('barrido: un pedido vivo con su pago aprobado sin registrar pasa a por_confirmar; el cron lo corre solo con Mercado Pago activo', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  const cron = async (env: Env) => { await worker.scheduled!({ scheduledTime: Date.now() } as never, env, t.ctx as never); await t.esperar(); await t.esperar(); };
+  await cron({ ...t.env, MP_ACCESS_TOKEN: '' });
+  assert.deepEqual([busquedas(), pagoDe().estado], [[], 'creado']);
+  await cron(t.env);
+  assert.equal(busquedas().length, 1);
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado], ['por_confirmar', '1001', 25000]);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pieza por separar · Pagado en línea']);
+  assert.equal(correos.length, 1);
+  assert.deepEqual(reembolsos(), []);
+});
+
+test('barrido: la búsqueda no se puede leer → nada cambia y no lanza; una falla de D1 tampoco lanza', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  buscarCaido = true;
+  assert.equal(await barrer(t), 0);
+  assert.deepEqual([pagoDe().estado, pagoDe().pago_id, pushes.length, correos.length, reembolsos().length], ['creado', null, 0, 0, 0]);
+  assert.equal(busquedas().length, 1);
+  assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
+  // Leer el pago falla (la búsqueda sí respondió): sigue `creado` y el siguiente barrido lo vuelve a intentar.
+  buscarCaido = false; leerCaido = true;
+  assert.equal(await barrer(t), 1);
+  assert.equal(pagoDe().estado, 'creado');
+  leerCaido = false;
+  assert.equal(await barrer(t), 1);
+  assert.equal(pagoDe().estado, 'por_confirmar');
+  const roto = { ...t.env, DB: { prepare() { throw new Error('D1 caída'); } } } as unknown as Env;
+  errores = [];
+  assert.equal(await buscarPagosPerdidos(roto, t.ctx as never), 0);
+  assert.ok(errores.length);
+});
+
+test('barrido: no busca pedidos de hace más de 24 horas ni sin url_pago; hasta 20 por corrida, los más viejos primero', async () => {
+  const t = await conPedido();
+  const otro = crypto.randomUUID(), viejo = crypto.randomUUID();
+  assert.equal((await comprar({ ...ANA, id: otro, telefono: '4440000001', correo: 'b@ejemplo.mx' })).status, 201);
+  assert.equal((await comprar({ ...ANA, id: viejo, telefono: '4440000002', correo: 'c@ejemplo.mx' })).status, 201);
+  db.prepare("update pagos_en_linea set url_pago = '' where pedido_id = ?").run(otro);   // un intento roto: nunca abrió un pago
+  db.prepare('update pagos_en_linea set creado_en = ? where pedido_id = ?').run(new Date(Date.now() - 25 * 3_600_000).toISOString(), viejo);
+  llamadas = [];
+  await barrer(t);
+  assert.deepEqual(busquedas(), [`https://api.mercadopago.com/v1/payments/search?external_reference=${ID}`]);
+
+  // 22 dentro de la ventana: salen los 20 más viejos.
+  db.prepare("update pagos_en_linea set url_pago = 'https://mp/x' where pedido_id = ?").run(otro);
+  const ids: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const id = crypto.randomUUID();
+    ids.push(id);
+    db.prepare(`insert into pedidos (id, folio, cliente, telefono, entrega, vendedora, estado, vence_en, anticipo, saldo, forma_pago, saldo_vence_en, creado_en, actualizado_en)
+      values (?, ?, 'X', '4449990000', 'tienda', 'en-linea', 'vencido', 'z', 0, 0, 'transferencia', 'z', '', '')`).run(id, 700 + i);
+    db.prepare(`insert into pagos_en_linea (pedido_id, clave, clave_corta, correo, esperado, estado, url_pago, creado_en, actualizado_en)
+      values (?, ?, '000000', 'x@ejemplo.mx', 100, 'creado', 'https://mp/x', ?, '')`).run(id, `k${i}`, new Date(Date.now() - (20 - i) * 60_000 - 3_600_000).toISOString());
+  }
+  llamadas = [];
+  await barrer(t);
+  const buscados = busquedas().map((u) => decodeURIComponent(u.split('=')[1]));
+  assert.deepEqual(buscados, ids);   // los 20 insertados son más viejos que los dos pedidos de la prueba
+});
+
+test('barrido: dos a la vez no procesan dos veces el mismo pago', async () => {
+  const t = await conPedido();
+  assert.equal(await vencerPedidos(t.env, new Date(Date.now() + 31 * 60_000)), 1);
+  enMP('1001');
+  await Promise.all([buscarPagosPerdidos(t.env, t.ctx as never), buscarPagosPerdidos(t.env, t.ctx as never)]);
+  await t.esperar(); await t.esperar();
+  assert.deepEqual(reembolsos().map((r) => [r.id, r.estado]), [['tardio:1001', 'hecho']]);
+  assert.deepEqual(reembolsosMP.map((r) => r.llave), ['tardio:1001']);
+  assert.equal(pagoDe().reembolsado, 25000);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
+  assert.equal(correos.length, 1);
 });
 
 test('textoCorreo: cada tipo trae folio, importe en pesos y el enlace del ticket', () => {

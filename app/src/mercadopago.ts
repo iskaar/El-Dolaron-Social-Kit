@@ -1,5 +1,5 @@
 /**
- * Mercado Pago (Checkout Pro), Issue #1118: las cuatro llamadas que necesita el
+ * Mercado Pago (Checkout Pro), Issue #1118: las llamadas que necesita el
  * pago con tarjeta en línea y la firma de sus notificaciones. Solo HTTP y
  * criptografía: nada de D1 ni de rutas (las usa en-linea.ts).
  *
@@ -95,6 +95,25 @@ export async function leerPago(env: Env, pagoId: string): Promise<PagoMP | null 
     }
   } catch { /* cuerpo ilegible: igual que sin monto */ }
   console.error('Mercado Pago: leer pago respondió sin monto válido');
+  return null;
+}
+
+/**
+ * Los pagos aprobados de un pedido, para el barrido del cron (R3): `GET /v1/payments/search?external_reference=<pedido>` → los ids (solo
+ * dígitos) con `status` `approved`; `null` = no se pudo leer. [SIN VERIFICAR] la forma `{ results: [{ id, status }] }` sale de la
+ * documentación: se confirma en sandbox. Sin paginar: un pedido tiene uno o dos pagos, no decenas.
+ */
+export async function pagosAprobados(env: Env, pedidoId: string): Promise<string[] | null> {
+  const r = await llamar(env, 'buscar pagos', `/v1/payments/search?external_reference=${encodeURIComponent(pedidoId)}`);
+  if (!r) return null;
+  try {
+    const j = await r.json() as { results?: unknown };
+    if (Array.isArray(j.results)) return j.results
+      .filter((p: { id?: unknown; status?: unknown } | null) => p?.status === 'approved')
+      .map((p: { id?: unknown }) => String(p.id ?? ''))
+      .filter((id) => /^\d{1,20}$/.test(id));
+  } catch { /* cuerpo ilegible: igual que sin resultados */ }
+  console.error('Mercado Pago: buscar pagos respondió sin resultados');
   return null;
 }
 

@@ -3,7 +3,7 @@
 // Se reemplaza globalThis.fetch y se restaura al terminar cada una.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida } from './mercadopago.ts';
+import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida, pagosAprobados } from './mercadopago.ts';
 
 const fetchReal = globalThis.fetch;
 const errorReal = console.error;
@@ -157,6 +157,35 @@ test('reembolsar: amount en pesos y llave de idempotencia; 400 → false', async
   try {
     assert.equal(await reembolsar(env, '777', 100, 'llave-3'), false);
     assert.equal(await reembolsar({} as Env, '777', 100, 'llave-3'), false);
+  } finally { restaurar(); }
+});
+
+test('pagosAprobados: busca por external_reference y devuelve solo los ids aprobados (solo dígitos); sin leer → null', async () => {
+  const { llamadas, errores } = simular((l) => l.url.includes('external_reference=p1')
+    ? json({ results: [{ id: 777, status: 'approved' }, { id: 778, status: 'rejected' }, { id: '12a', status: 'approved' }, { status: 'approved' }, { id: 779, status: 'approved' }] })
+    : l.url.includes('external_reference=caido') ? json({ message: 'error cliente@ejemplo.mx' }, 500)
+    : l.url.includes('external_reference=raro') ? json({ resultados: [] })
+    : json({ results: [] }));
+  try {
+    assert.deepEqual(await pagosAprobados(env, 'p1'), ['777', '779']);
+    assert.equal(llamadas[0].url, 'https://api.mercadopago.com/v1/payments/search?external_reference=p1');
+    assert.equal(llamadas[0].metodo, 'GET');
+    assert.equal(llamadas[0].cabeceras.authorization, 'Bearer token-de-prueba');
+    assert.ok(llamadas[0].senal, 'lleva AbortSignal.timeout');
+    assert.deepEqual(await pagosAprobados(env, 'nada'), []);
+    // 500, cuerpo sin `results` o red caída: no se pudo leer. El log, sin cuerpo ni token.
+    assert.equal(await pagosAprobados(env, 'caido'), null);
+    assert.equal(await pagosAprobados(env, 'raro'), null);
+    assert.ok(errores.length >= 2);
+    for (const e of errores) assert.doesNotMatch(e, /token-de-prueba|cliente@ejemplo/);
+    // La referencia va codificada en la query.
+    await pagosAprobados(env, 'a&b=c');
+    assert.equal(llamadas.at(-1)!.url, 'https://api.mercadopago.com/v1/payments/search?external_reference=a%26b%3Dc');
+  } finally { restaurar(); }
+  simular(() => { throw new Error('timeout'); });
+  try {
+    assert.equal(await pagosAprobados(env, 'p1'), null);
+    assert.equal(await pagosAprobados({} as Env, 'p1'), null);
   } finally { restaurar(); }
 });
 

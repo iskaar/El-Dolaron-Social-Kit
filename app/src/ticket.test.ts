@@ -171,7 +171,10 @@ test('ticket: entregado, envío (confirmado con viernes, enviado con guía) y ca
   assert.equal(await vencerPedidos(v.env), 1);
   const vencido = (await ver(v, pagoDe().clave)).cuerpo;
   assert.deepEqual([vencido.estado, vencido.reembolsado, 'url_pago' in vencido, vencido.cobrado, vencido.sin_reembolsar], ['cancelado', 0, false, false, 0]);
-  assert.match(vistaDe(vencido).lineas.join('|'), /No te cobramos nada\./);
+  // La app no sabe si Mercado Pago cobró algo que nunca le avisó: no lo afirma; ofrece el WhatsApp con el folio.
+  const vistaVencido = vistaDe(vencido);
+  assert.deepEqual(vistaVencido.lineas, [`Este pedido se canceló porque no recibimos tu pago. Si pagaste, escríbenos por WhatsApp con tu folio P-${vencido.folio}.`]);
+  assert.equal(vistaVencido.ayuda, `https://wa.me/524445437754?text=${encodeURIComponent(`Hola, mi pedido P-${vencido.folio} se canceló y quiero revisar mi pago.`)}`);
 
   // Pagó tarde: se reembolsa completo y solo.
   aprobar('2002');
@@ -329,7 +332,8 @@ test('vistaDe: faltante tachado con su importe; por_pagar ofrece volver a Mercad
 
   // Cancelado: dice si hubo reembolso.
   const sin = vistaDe({ ...base, estado: 'cancelado', reembolsado: 0, cobrado: false, sin_reembolsar: 0 });
-  assert.ok(sin.lineas.some((l: string) => /No te cobramos nada/.test(l)), sin.lineas.join('|'));
+  assert.deepEqual(sin.lineas, ['Este pedido se canceló porque no recibimos tu pago. Si pagaste, escríbenos por WhatsApp con tu folio P-1234.']);
+  assert.match(sin.ayuda, /^https:\/\/wa\.me\/524445437754\?text=/);
   assert.deepEqual(sin.piezas, []);   // un cancelado no lista piezas como si el pedido estuviera vivo
   const con = vistaDe({ ...base, estado: 'cancelado', lineas: [], faltantes: [{ nombre: 'Sudadera Nike · M', importe: 45000 }], total: 0, reembolsado: 45000, cobrado: true, sin_reembolsar: 0 });
   assert.ok(con.lineas.some((l: string) => /Te reembolsamos \$450/.test(l) && /tu banco/i.test(l)), con.lineas.join('|'));
@@ -374,6 +378,36 @@ test('ticket.html: noindex, sin recursos de terceros, sin script en línea, con 
   assert.deepEqual(js.match(/https?:\/\//g) ?? [], []);
   // Los datos del pedido no van en el HTML.
   assert.equal(/P-\d|\$\d/.test(html), false);
+});
+
+test('la página manda el pago de Mercado Pago en cada sondeo mientras siga «por pagar», y quita su query de la barra', async () => {
+  const poner = (nombre: string, valor: unknown) => Object.defineProperty(globalThis, nombre, { value: valor, configurable: true, writable: true });
+  const nodo = () => ({ textContent: '', hidden: false, href: '', innerHTML: '', classList: { toggle() {} }, replaceChildren() {} });
+  const nodos = new Map<string, ReturnType<typeof nodo>>();
+  const pedidas: string[] = [], reemplazos: string[] = [], sondeos: (() => void)[] = [];
+  const estados = ['por_pagar', 'por_pagar', 'confirmando', 'confirmando'];
+  const originales = { setTimeout: globalThis.setTimeout, fetch: globalThis.fetch };
+  const clave = 'A'.repeat(43);
+  poner('document', { getElementById: (id: string) => nodos.get(id) ?? nodos.set(id, nodo()).get(id), createElement: nodo });
+  poner('location', { pathname: `/pedido/${clave}`, search: '?collection_id=1001&payment_id=1001&status=approved' });
+  poner('history', { replaceState: (_: unknown, __: string, ruta: string) => { reemplazos.push(ruta); } });
+  globalThis.fetch = (async (url: string) => {
+    pedidas.push(url);
+    return Response.json({ ...base, estado: estados[pedidas.length - 1] ?? 'confirmando', cobrado: false, sin_reembolsar: 0 });
+  }) as typeof fetch;
+  globalThis.setTimeout = ((fn: () => void) => { sondeos.push(fn); return 0; }) as unknown as typeof setTimeout;
+  const listo = () => new Promise((r) => setImmediate(r));
+  try {
+    await import(new URL('../public/ticket-cliente.js?sondeo', import.meta.url).href);
+    for (let i = 0; i < 3; i++) { await listo(); await listo(); sondeos.shift()!(); }
+    await listo(); await listo();
+    assert.deepEqual(reemplazos, [`/pedido/${clave}`]);   // sin lo que agregó Mercado Pago
+    assert.deepEqual(pedidas, [`/api/en-linea/ticket/${clave}?pago=1001`, `/api/en-linea/ticket/${clave}?pago=1001`, `/api/en-linea/ticket/${clave}?pago=1001`,
+      `/api/en-linea/ticket/${clave}`]);   // ya «confirmando»: el pago ya está registrado
+  } finally {
+    globalThis.setTimeout = originales.setTimeout; globalThis.fetch = originales.fetch;
+    for (const n of ['document', 'location', 'history']) delete (globalThis as Record<string, unknown>)[n];
+  }
 });
 
 /** Lo que sirve Assets: solo lo que existe en public (el pedido `/ticket` es ticket.html, como `/portal` es portal.html). */

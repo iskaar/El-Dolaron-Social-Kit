@@ -11,7 +11,7 @@ const BANCO = 'Tu banco puede tardar varios días en reflejarlo.';
 
 /**
  * Lo que dice el ticket en cada estado, sin tocar el DOM. `titulo`; `lineas`: los párrafos; `piezas`: lo que lleva el pedido y, tachado,
- * lo que no se encontró con lo que se le reembolsa; `pagar`: el enlace de vuelta a Mercado Pago (solo https) o null; `ayuda`: el WhatsApp de la tienda con su folio, solo en un cancelado con dinero sin devolver; `qr`: el texto del
+ * lo que no se encontró con lo que se le reembolsa; `pagar`: el enlace de vuelta a Mercado Pago (solo https) o null; `ayuda`: el WhatsApp de la tienda con su folio, solo en un cancelado sin pago registrado o con dinero sin devolver; `qr`: el texto del
  * código, solo cuando está listo para entregar.
  */
 export function vistaDe(t) {
@@ -60,12 +60,14 @@ export function vistaDe(t) {
       return vista('Entregado', ['Pedido entregado. Gracias por tu compra.', total, ...reembolso]);
     default: {   // cancelado: sin lista de piezas (ya no son un pedido vivo)
       const base = { piezas: [] };
-      if (!t.cobrado) return vista('Cancelado', ['Este pedido se canceló. No te cobramos nada.'], base);
+      const whatsapp = `${WHATSAPP}?text=${encodeURIComponent(`Hola, mi pedido ${folio} se canceló y quiero revisar mi pago.`)}`;
+      // Sin pago registrado la app no sabe si Mercado Pago cobró algo que nunca le avisó: no afirma que no se cobró.
+      if (!t.cobrado)
+        return vista('Cancelado', [`Este pedido se canceló porque no recibimos tu pago. Si pagaste, escríbenos por WhatsApp con tu folio ${folio}.`], { ...base, ayuda: whatsapp });
       if (t.sin_reembolsar === 0)
         return vista('Cancelado', [`Cancelamos tu pedido. Te reembolsamos ${pesos(t.reembolsado)} a tu tarjeta. ${BANCO}`], base);
       // Cobrado y sin devolver todo (por ejemplo, la tienda lo canceló ya confirmado): no se promete nada; se revisa a mano.
-      return vista('Cancelado', [`Cancelamos tu pedido ${folio}. Escríbenos por WhatsApp con tu folio ${folio} y revisamos tu pago.`],
-        { ...base, ayuda: `${WHATSAPP}?text=${encodeURIComponent(`Hola, mi pedido ${folio} se canceló y quiero revisar mi pago.`)}` });
+      return vista('Cancelado', [`Cancelamos tu pedido ${folio}. Escríbenos por WhatsApp con tu folio ${folio} y revisamos tu pago.`], { ...base, ayuda: whatsapp });
     }
   }
 }
@@ -125,11 +127,13 @@ function arrancar() {
         const t = await r.json();
         pintar(t);
         siguiente = t.estado === 'por_pagar' || t.estado === 'confirmando';
+        // Mientras siga por pagar, cada sondeo vuelve a mandar el pago: si el primero no se pudo leer en Mercado Pago, el siguiente lo reintenta.
+        if (t.estado !== 'por_pagar') pago = null;
       }
     } catch {
       estado('No pudimos actualizar tu pedido. Lo intentamos de nuevo en unos segundos.', true);
     }
-    if (siguiente) setTimeout(() => ciclo(null), SONDEO_MS);
+    if (siguiente) setTimeout(() => ciclo(pago), SONDEO_MS);
   }
 
   const pago = pagoDeLaUrl(location.search);

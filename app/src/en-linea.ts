@@ -4,7 +4,7 @@
  * `pagos_en_linea` (migración 099). Sin los tres secretos de Mercado Pago todo responde 404 (R18).
  * El log nunca lleva teléfono, correo ni dirección del cliente.
  */
-import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida } from './mercadopago.ts';
+import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida, pagosAprobados } from './mercadopago.ts';
 import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
 import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, pedidoPor, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
@@ -548,6 +548,37 @@ export async function aplicarPendientes(env: Env, ctx: ExecutionContext): Promis
     console.error(JSON.stringify({ mensaje: 'leer pagos en línea por aplicar fallido', tipo: (error as Error)?.name ?? '' }));
   }
   return aplicados;
+}
+
+const BUSCAR_POR_CORRIDA = 20;
+const VENTANA_BUSQUEDA_MS = 24 * 3_600_000;
+
+/**
+ * El cron (R3, el tercer camino además de la notificación y el regreso del cliente): los pedidos en línea con el pago aún `creado` y un
+ * enlace de pago abierto (`url_pago`), creados en las últimas 24 horas, vivos o ya vencidos, los más viejos primero y hasta 20, se buscan en
+ * Mercado Pago; cada pago aprobado pasa por `procesarPago`, que es idempotente: uno de un pedido vivo queda `por_confirmar` y uno de un
+ * pedido vencido cae en el reembolso tardío (R10), así que da igual si corre antes o después de `vencerPedidos`. Uno que falla no frena a
+ * los demás. Nunca lanza; devuelve cuántos pagos aprobados encontró.
+ * ponytail: los más viejos primero con tope de 20; con más de 20 sin pagar en 24 horas, los recientes esperan a que los viejos salgan de la
+ * ventana. Mejora: ordenar los vivos primero, o marcar cuándo se buscó cada uno.
+ */
+export async function buscarPagosPerdidos(env: Env, ctx: ExecutionContext): Promise<number> {
+  let hallados = 0;
+  try {
+    const { results } = await env.DB.prepare(`select g.pedido_id from pagos_en_linea g join pedidos p on p.id = g.pedido_id
+      where p.vendedora = ? and g.estado = 'creado' and g.url_pago <> '' and g.creado_en >= ?
+      order by g.creado_en, g.pedido_id limit ?`).bind(VENDEDORA_EN_LINEA, new Date(Date.now() - VENTANA_BUSQUEDA_MS).toISOString(), BUSCAR_POR_CORRIDA)
+      .all<{ pedido_id: string }>();
+    for (const { pedido_id } of results) {
+      for (const pagoId of await pagosAprobados(env, pedido_id) ?? []) {   // null: no se pudo leer; el siguiente barrido lo vuelve a intentar
+        hallados++;
+        await procesarPago(env, ctx, pagoId);   // nunca lanza
+      }
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'buscar pagos en línea perdidos fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
+  }
+  return hallados;
 }
 
 const DIAS_SIN_RECOGER = 7;
