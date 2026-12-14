@@ -983,12 +983,14 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   return (await reintento())!;
 }
 
-async function cancelarPedido(folio: number, env: Env, ctx: ExecutionContext): Promise<Response> {
+async function cancelarPedido(folio: number, env: Env, ctx: ExecutionContext, gerencia: boolean): Promise<Response> {
   const pedido = await pedidoPor(env, 'folio = ?', folio);
   if (!pedido) return json({ error: 'El pedido no existe.' }, 404);
   if (pedido.estado !== 'apartado' || pedido.liquidado_en) return json({ error: 'Solo se cancela un apartado sin liquidar.' }, 409);
   const enLinea = await sinPagoAplicado(env, pedido);   // #1118; también va en el SQL del batch
   if (enLinea) return json({ error: enLinea }, 409);
+  // #1118: lo pagado con tarjeta no se devuelve como saldo a favor; cancelarlo (y reembolsarlo aparte en Mercado Pago) lo decide gerencia.
+  if (pedido.vendedora === VENDEDORA_EN_LINEA && !gerencia) return json({ error: 'Este pedido se pagó en línea. Solo gerencia puede cancelarlo.' }, 409);
   const momento = new Date();
   const ahora = momento.toISOString();
   const resultados = await env.DB.batch([
@@ -1059,7 +1061,8 @@ async function validarEntrega(folio: number, request: Request, env: Env, correo:
   if (p.vendedora !== VENDEDORA_EN_LINEA) return json({ error: 'Este pedido no se pagó en línea: no hay nada que validar.' }, 409);
   const sinPago = await sinPagoAplicado(env, p);
   if (sinPago) return json({ error: sinPago }, 409);
-  const con = telefono4 ? 'telefono' : c.via === 'qr' ? 'qr' : 'clave';
+  // Lo que el servidor vio, no lo que diga `via` (se acepta por compatibilidad y no se usa): QR solo si llegó como `EDL-<folio>-<clave>`.
+  const con = telefono4 ? 'telefono' : escaneo ? 'qr' : 'clave';
   const bueno = telefono4 ? String(p.telefono).replace(/\D/g, '').slice(-4) : String(p.clave_corta);
   // El folio de otro pedido en el QR, o un valor equivocado, dan la misma respuesta.
   if (!(await iguales(telefono4 ?? clave!, bueno)) || (escaneo && Number(escaneo[1]) !== folio)) return json({ error: 'No coincide.' }, 403);
@@ -1108,7 +1111,7 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
       return json({ pedido: { ...conPago, pagos: await pagosDe(env, pedido) } });
     }
   } else if (m[2] === 'cancelar') {
-    if (metodo === 'POST') return cancelarPedido(folio, env, ctx);
+    if (metodo === 'POST') return cancelarPedido(folio, env, ctx, gerencia);
   } else if (m[2] === 'rechazar-pago') {
     if (metodo === 'POST') return rechazarPago(folio, request, env, correo);
   } else if (m[2] === 'validar-entrega') {

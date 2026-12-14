@@ -1028,6 +1028,23 @@ test('aplicado: se cancela y el abono sigue la regla de cualquier apartado', asy
   assert.deepEqual([pedidoDe().estado, pedidoDe().saldo, stock()], ['cancelado', 25000, 50]);
 });
 
+test('aplicado: la caja no cancela un pedido pagado en línea (409 y nada cambia); gerencia sí, como siempre', async () => {
+  const t = await pagado(ANA, () => db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values
+    ('cajerosoledad@prueba.mx', 'Cajero Soledad', 'cajero', 1, '', '', '')`).run());
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  const como = (correo: string) => { (t.env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = correo; };
+  como('cajerosoledad@prueba.mx');
+  const antes = foto();
+  const c = await cancelar(t);
+  assert.deepEqual([c.status, c.cuerpo.error], [409, 'Este pedido se pagó en línea. Solo gerencia puede cancelarlo.']);
+  await t.esperar();
+  assert.deepEqual(foto(), antes);
+  como(DUENO);
+  const g = await cancelar(t);
+  assert.equal(g.status, 200, JSON.stringify(g.cuerpo));
+  assert.deepEqual([pedidoDe().estado, pedidoDe().saldo, stock()], ['cancelado', 25000, 50]);
+});
+
 test('aplicado: se cobra en caja', async () => {
   const t = await pagado();
   assert.deepEqual((await t.separar()).cuerpo, { ok: true });
@@ -1425,6 +1442,15 @@ test('validar-entrega: clave correcta por qr → con «qr»; tecleada → «clav
   assert.equal(validacion().validado_con, 'clave');
   const sinVia = await validar(t, { clave: clave_corta });
   assert.deepEqual([sinVia.status, sinVia.cuerpo.con], [200, 'clave']);
+  // `via` no se cree: «qr» es lo que el servidor vio llegar con la forma `EDL-<folio>-<clave>`, no lo que diga el cuerpo.
+  const mentida = await validar(t, { clave: clave_corta, via: 'qr' });
+  assert.deepEqual([mentida.status, mentida.cuerpo.con, validacion().validado_con], [200, 'clave', 'clave']);
+  const escaneada = await validar(t, { clave: `EDL-${t.folio}-${clave_corta}`, via: 'clave' });
+  assert.deepEqual([escaneada.status, escaneada.cuerpo.con, validacion().validado_con], [200, 'qr', 'qr']);
+  const sinViaQr = await validar(t, { clave: `EDL-${t.folio}-${clave_corta}` });
+  assert.equal(sinViaQr.cuerpo.con, 'qr');
+  const delTelefono = await validar(t, { telefono4: '2222', via: 'qr' });
+  assert.equal(delTelefono.cuerpo.con, 'telefono');
   const telefono = await validar(t, { telefono4: '2222' });
   assert.deepEqual([telefono.status, telefono.cuerpo], [200, { ok: true, con: 'telefono' }]);
   assert.equal(validacion().validado_con, 'telefono');

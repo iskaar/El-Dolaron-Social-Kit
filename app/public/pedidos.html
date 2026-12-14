@@ -747,6 +747,8 @@ const revendedoraNombre = (p) => p.vendedora === 'portal' ? 'Portal' : escapar(p
 
 // #1118: un pedido pagado con tarjeta no vence (su fecha es el año 9999): en lugar de la fecha, cómo va su pago y qué sigue. Lo demás de la tarjeta no cambia.
 const COMO_SE_VALIDO = { qr: 'el QR del ticket', clave: 'la clave del ticket', telefono: 'los últimos 4 dígitos del teléfono' };
+// Lo pagado con tarjeta no se devuelve como saldo a favor: cancelarlo (y reembolsarlo en Mercado Pago) es de gerencia.
+const puedeCancelar = (p) => p.en_linea?.estado !== 'aplicado' || esDueno;
 const pagoSinAplicar = (p) => !!p.en_linea && p.en_linea.estado !== 'aplicado';   // no se cobra, ni se abona ni se cancela hasta que se confirme (409 en el servidor)
 function enLineaHtml(p) {
   const e = p.en_linea;
@@ -829,7 +831,7 @@ function pintarLista() {
         + (p.lista_para_entregar && p.lineas.some((l) => l.desde_nombre) ? botonWa(p, mensajeLista(p), 'WhatsApp: ya llegó a la tienda') : '')
         + (p.en_linea ? `<button class="boton chico relleno" type="button" data-validar="${p.folio}">Validar entrega</button>` : '')
         + (!reventa && (vencido || p.faltante <= 0) ? '' : `<button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>`)
-        + `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>`,
+        + (puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''),
     });
   }).join('') || vacio('No hay apartados.');
 
@@ -1039,7 +1041,8 @@ document.querySelector('main').addEventListener('click', (e) => {
   folioACancelar = p.folio;
   botonOrigen = boton;
   $('dlg-cancelar-titulo').textContent = `¿Cancelar el apartado P-${p.folio}?`;
-  $('dlg-cancelar-texto').textContent = `Las piezas vuelven a la venta y lo pagado (${pesos(p.saldo)}) queda como saldo a favor de ${p.cliente} por 1 mes.`;
+  $('dlg-cancelar-texto').textContent = `Las piezas vuelven a la venta y lo pagado (${pesos(p.saldo)}) queda como saldo a favor de ${p.cliente} por 1 mes.`
+    + (p.en_linea?.estado === 'aplicado' ? ' El reembolso a la tarjeta se hace aparte, en Mercado Pago.' : '');
   $('dlg-cancelar-si').disabled = false;
   $('dlg-cancelar').showModal();
 });

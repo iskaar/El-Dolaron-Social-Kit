@@ -832,12 +832,12 @@ const enLinea = (estado: string, extra: object = {}) => ({ estado, direccion: ''
 const deLinea = { cliente: 'Ana', telefono: '4441112222', vendedora: 'en-linea', entrega: 'tienda', estado: 'apartado', guia: '', liquidado_en: null, envio: 0,
   subtotal: 25000, anticipo: 0, lineas: [], recoge_en: 'soledad', recoge_en_nombre: 'Soledad' };
 
-function pintarLineas(pedidos: any[]) {
+function pintarLineas(pedidos: any[], esDueno = true) {
   const html = new Map<string, any>();
   const $ = (id: string) => { if (!html.has(id)) html.set(id, {}); return html.get(id); };
   const bloque = fuente.slice(fuente.indexOf('const vendedoraDe ='), fuente.indexOf("$('actualizar').addEventListener"));
   const { pintarLista } = runInNewContext(`${bloque}\n({ pintarLista })`, {
-    $, pedidos, Date, guardadas: new Map(), escapar: (t: string) => String(t).replace(/</g, '&lt;'), pesos: (n: number) => `$${n / 100}`, dia: () => '2026-10-22',
+    $, pedidos, esDueno, Date, guardadas: new Map(), escapar: (t: string) => String(t).replace(/</g, '&lt;'), pesos: (n: number) => `$${n / 100}`, dia: () => '2026-10-22',
     fecha: (s: string) => s.slice(0, 10), piezasDe: () => 'Prenda', totalDe: (p: any) => p.subtotal + p.envio,
     enlaceWhatsApp: (_t: string, texto: string) => `wa:${texto}`, mensajeConfirmar: () => 'confirmar', mensajeRecordar: () => 'recordar', mensajeGuia: () => '', mensajeSaldo: () => '',
   });
@@ -877,10 +877,36 @@ test('pedido en línea sin pago aplicado: dice qué hacer y no ofrece cobrar, ab
   assert.doesNotMatch(sinPagar, /Separa sus piezas/);   // sin pagar no hay nada en Avisos
   assert.match(aplicado, /data-validar="1"[^>]*>Validar entrega</);
   assert.doesNotMatch(aplicado, /data-mover/);   // ya está pagado completo
-  assert.match(aplicado, /data-cancelar="1"/);
+  assert.match(aplicado, /data-cancelar="1"/);   // gerencia (esDueno) sí puede cancelar lo pagado en línea
+  // La caja no: el servidor lo rechaza con 409, así que la pantalla no ofrece el botón; un apartado normal lo conserva.
+  const caja = pintarLineas([
+    { ...deLinea, folio: 1, vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado') },
+    { ...deLinea, folio: 2, vendedora: 'caja@prueba.mx', vence_en: '2030-01-01T12:00:00.000Z', saldo: 3000, faltante: 22000, anticipo: 3000, en_linea: null },
+  ], false);
+  const [lineaCaja, normalCaja] = (caja('lista-apartados').innerHTML as string).split('<div class="pedido">').slice(1);
+  assert.doesNotMatch(lineaCaja, /data-cancelar/);
+  assert.match(lineaCaja, /data-validar="1"/);
+  assert.match(normalCaja, /data-cancelar="2"/);
   // Los demás apartados no traen el botón.
   const otro = pintarLineas([{ ...deLinea, folio: 4, vendedora: 'caja@prueba.mx', vence_en: '2030-01-01T12:00:00.000Z', saldo: 3000, faltante: 22000, en_linea: null }]);
   assert.doesNotMatch(otro('lista-apartados').innerHTML, /data-validar|Validar entrega|En línea/);
+});
+
+test('cancelar un pedido pagado en línea avisa que el reembolso a la tarjeta es aparte; uno normal no lo dice', () => {
+  const bloque = fuente.slice(fuente.indexOf("document.querySelector('main').addEventListener('click', (e) => {\n  const boton = e.target.closest('button[data-cancelar]');"),
+    fuente.indexOf("$('dlg-cancelar-no')"));
+  const texto = (en_linea: unknown) => {
+    const el: Record<string, any> = {};
+    const $ = (id: string) => (el[id] ??= { showModal() {}, dataset: {} });
+    let alClic: any;
+    runInNewContext(bloque, { document: { querySelector: () => ({ addEventListener: (_: string, fn: any) => { alClic = fn; } }) }, $, Number, pesos: (n: number) => `$${n / 100}`,
+      pedidos: [{ folio: 5, cliente: 'Ana', saldo: 25000, en_linea }], botonOrigen: null, folioACancelar: null });
+    alClic({ target: { closest: () => ({ dataset: { cancelar: '5' } }) } });
+    return el['dlg-cancelar-texto'].textContent as string;
+  };
+  assert.match(texto({ estado: 'aplicado' }), /por 1 mes\. El reembolso a la tarjeta se hace aparte, en Mercado Pago\.$/);
+  assert.doesNotMatch(texto(null), /Mercado Pago/);
+  assert.doesNotMatch(texto({ estado: 'por_confirmar' }), /Mercado Pago/);
 });
 
 test('pedido en línea validado: la tarjeta dice cómo; el envío trae su dirección y no trae «confirmar»', () => {
