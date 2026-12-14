@@ -3653,8 +3653,9 @@ export default {
       return pantalla;
     } catch (error) {
       if (error instanceof CajaAjena || error instanceof RangoInvalido) return json({ error: error.message }, 400);
-      // El segmento secreto de /api/ml|mp/notificaciones/<secreto> no va al log.
-      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/m[lp]\/notificaciones\/).+/, '$1<secreto>'), error: String(error),
+      // El segmento secreto de /api/ml|mp/notificaciones/<secreto> y la clave del ticket del cliente (/pedido/<clave>, /api/en-linea/ticket/<clave>) no van al log.
+      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/m[lp]\/notificaciones\/).+/, '$1<secreto>')
+        .replace(/^(\/pedido\/|\/api\/en-linea\/ticket\/).+/, '$1<clave>'), error: String(error),
         pila: error instanceof Error ? error.stack?.slice(0, 2000) : undefined }));
       return json({ error: 'Error interno. Intenta de nuevo.' }, 500);
     }

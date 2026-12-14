@@ -478,6 +478,23 @@ test('host público: /pedido/<clave> sirve ticket.html y /ticket-cliente.js; en 
   }
 });
 
+test('el log de una falla inesperada no lleva la clave del ticket', async () => {
+  const t = montar();
+  const clave = 'B'.repeat(43);
+  const lineas: string[] = [];
+  const errorReal = console.error;
+  console.error = (...a: unknown[]) => { lineas.push(a.map(String).join(' ')); };
+  try {
+    // Assets cae al servir la página del ticket; el tope por IP cae en la API del ticket: los dos llegan al catch general.
+    (t.env as any).ASSETS = { fetch: async () => { throw new Error('assets caído'); } };
+    (t.env as any).LIMITE_PORTAL = { limit: async () => { throw new Error('tope caído'); } };
+    for (const ruta of [`/pedido/${clave}`, `/api/en-linea/ticket/${clave}`]) assert.equal((await publico(t, ruta)).status, 500, ruta);
+    const rutas = lineas.map((l) => JSON.parse(l)).filter((l) => l.mensaje === 'fallo en la peticion').map((l) => l.pathname);
+    assert.deepEqual(rutas, ['/pedido/<clave>', '/api/en-linea/ticket/<clave>']);
+    assert.equal(lineas.some((l) => l.includes(clave)), false);
+  } finally { console.error = errorReal; }
+});
+
 test('/ticket.js del personal sigue siendo el de la caja (el del cliente es /ticket-cliente.js)', () => {
   assert.match(readFileSync('public/ticket.js', 'utf8'), /Desglose de un ticket ya cobrado/);
   assert.ok(existsSync('public/ticket-cliente.js'));

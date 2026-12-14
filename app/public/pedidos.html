@@ -1003,7 +1003,7 @@ $('form-validar').addEventListener('submit', (e) => {
   const texto = $('validar-clave').value.trim();
   const telefono = $('validar-telefono').value.trim();
   // `EDL-<folio>-<clave>` es lo que trae el QR (lector o cámara); la clave tecleada son solo los 6 dígitos.
-  if (texto) return validarEntrega({ clave: texto, via: texto.startsWith('EDL-') ? 'qr' : 'clave' });
+  if (texto) return validarEntrega({ clave: texto });   // el servidor reconoce el QR por su forma
   if (telefono) return validarEntrega({ telefono4: telefono });
   decir('validar-aviso', 'Escanea el QR, escribe la clave de 6 dígitos o los últimos 4 del teléfono.', 'error');
 });
@@ -1042,7 +1042,9 @@ document.querySelector('main').addEventListener('click', (e) => {
   botonOrigen = boton;
   $('dlg-cancelar-titulo').textContent = `¿Cancelar el apartado P-${p.folio}?`;
   $('dlg-cancelar-texto').textContent = `Las piezas vuelven a la venta y lo pagado (${pesos(p.saldo)}) queda como saldo a favor de ${p.cliente} por 1 mes.`
-    + (p.en_linea?.estado === 'aplicado' ? ' El reembolso a la tarjeta se hace aparte, en Mercado Pago.' : '');
+    // ponytail: provisional (I2 de la revisión final): cancelar deja saldo a favor; cómo cerrar un pedido en línea cuyo dinero vuelve a la
+    // tarjeta lo decide Isaac.
+    + (p.en_linea?.estado === 'aplicado' ? ' El dinero queda como saldo a favor por un mes. No reembolses también la tarjeta en Mercado Pago: sería devolverlo dos veces.' : '');
   $('dlg-cancelar-si').disabled = false;
   $('dlg-cancelar').showModal();
 });

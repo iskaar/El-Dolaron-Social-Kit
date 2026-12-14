@@ -1866,4 +1866,7 @@ test('pedidos.html y ayuda-contenido citan «Validar entrega» y «Pagado en lí
   const todo = JSON.stringify(e);
   assert.match(todo, /últimos 4/);
   assert.match(todo, /QR/);
+  // Cancelar un pedido pagado en línea deja saldo a favor: la guía no manda a reembolsar también la tarjeta (sería pagar dos veces).
+  assert.doesNotMatch(todo, /reembolso a la tarjeta se hace aparte/);
+  assert.match(todo, /No reembolses también la tarjeta en Mercado Pago/);
 });

@@ -892,7 +892,7 @@ test('pedido en línea sin pago aplicado: dice qué hacer y no ofrece cobrar, ab
   assert.doesNotMatch(otro('lista-apartados').innerHTML, /data-validar|Validar entrega|En línea/);
 });
 
-test('cancelar un pedido pagado en línea avisa que el reembolso a la tarjeta es aparte; uno normal no lo dice', () => {
+test('cancelar un pedido pagado en línea avisa que el dinero queda como saldo a favor y que no se reembolsa también la tarjeta; uno normal no lo dice', () => {
   const bloque = fuente.slice(fuente.indexOf("document.querySelector('main').addEventListener('click', (e) => {\n  const boton = e.target.closest('button[data-cancelar]');"),
     fuente.indexOf("$('dlg-cancelar-no')"));
   const texto = (en_linea: unknown) => {
@@ -904,7 +904,9 @@ test('cancelar un pedido pagado en línea avisa que el reembolso a la tarjeta es
     alClic({ target: { closest: () => ({ dataset: { cancelar: '5' } }) } });
     return el['dlg-cancelar-texto'].textContent as string;
   };
-  assert.match(texto({ estado: 'aplicado' }), /por 1 mes\. El reembolso a la tarjeta se hace aparte, en Mercado Pago\.$/);
+  // Cancelar deja el saldo a favor; reembolsar además la tarjeta sería devolver el dinero dos veces (I2 de la revisión final, provisional).
+  assert.match(texto({ estado: 'aplicado' }),
+    /por 1 mes\. El dinero queda como saldo a favor por un mes\. No reembolses también la tarjeta en Mercado Pago: sería devolverlo dos veces\.$/);
   assert.doesNotMatch(texto(null), /Mercado Pago/);
   assert.doesNotMatch(texto({ estado: 'por_confirmar' }), /Mercado Pago/);
 });
@@ -987,20 +989,22 @@ const respuesta = (status: number, cuerpo: object) => async () => ({ ok: status 
 
 test('«Validar entrega»: el QR (lector o cámara) viaja como qr, la clave tecleada como clave y los 4 dígitos como telefono4; el lector escribe en el campo enfocado', async () => {
   const enviados: { ruta: string; cuerpo: any }[] = [];
-  const v = ventanaValidar(async (ruta, cuerpo) => { enviados.push({ ruta, cuerpo }); return { ok: true, status: 200, json: async () => ({ ok: true, con: cuerpo.telefono4 ? 'telefono' : cuerpo.via }) }; });
+  // Como el servidor: «qr» es la forma `EDL-<folio>-<clave>`, no algo que mande la pantalla.
+  const v = ventanaValidar(async (ruta, cuerpo) => { enviados.push({ ruta, cuerpo });
+    return { ok: true, status: 200, json: async () => ({ ok: true, con: cuerpo.telefono4 ? 'telefono' : cuerpo.clave.startsWith('EDL-') ? 'qr' : 'clave' }) }; });
   v.abrirValidacion(17);
   assert.equal(v.$('dlg-validar').open, true);
   assert.equal(v.$('validar-clave').enfocado, true);
   v.$('validar-clave').value = '  EDL-17-123456 ';   // el lector manda el texto y Enter: el formulario se envía solo
   await v.enviar();
-  assert.deepEqual(enviados[0], { ruta: '/api/pedidos/17/validar-entrega', cuerpo: { clave: 'EDL-17-123456', via: 'qr' } });
+  assert.deepEqual(enviados[0], { ruta: '/api/pedidos/17/validar-entrega', cuerpo: { clave: 'EDL-17-123456' } });   // sin `via`: el servidor no la cree
   assert.equal(v.$('dlg-validar').open, false);
   assert.match(v.$('aviso-lista').textContent, /Entrega de P-17 validada con el QR del ticket/);
   assert.equal(v.recargas.length, 1);
   v.abrirValidacion(17);
   v.$('validar-clave').value = '123456';
   await v.enviar();
-  assert.deepEqual(enviados[1].cuerpo, { clave: '123456', via: 'clave' });
+  assert.deepEqual(enviados[1].cuerpo, { clave: '123456' });
   v.abrirValidacion(17);
   v.$('validar-telefono').value = '2222';
   await v.enviar();

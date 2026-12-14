@@ -303,7 +303,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
       mostrar(pendiente, !!ruta);
       if (ruta) {
         if (pendiente) pendiente.href = ruta;
-        error.textContent = 'Ya tienes un pedido esperando tu pago. Si quieres cambiar algo, se libera solo a los 30 minutos.';
+        error.textContent = 'Ya tienes un pedido esperando tu pago. Si quieres cambiar algo, se libera solo en unos minutos.';
         return;
       }
       error.textContent = '';

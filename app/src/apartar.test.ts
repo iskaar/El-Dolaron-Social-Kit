@@ -387,6 +387,8 @@ test('portal.html: el formulario del invitado usa los tipos nativos, labels real
   assert.match(campo('contacto-telefono'), /type="tel"/);
   assert.match(campo('contacto-telefono'), /inputmode="numeric"/);
   assert.match(campo('contacto-telefono'), /autocomplete="tel-national"/);
+  // Un autollenado con lada y formato («+52 (444) 555-0123», 18 caracteres) cabe entero: el servidor se queda con los dígitos.
+  assert.ok(Number(/maxlength="(\d+)"/.exec(campo('contacto-telefono'))![1]) >= '+52 (444) 555-0123'.length);
   assert.match(form, /<textarea[^>]*id="contacto-direccion"[^>]*autocomplete="street-address"[^>]*maxlength="300"/);
   assert.match(form, /Mercado Pago/);
   assert.match(form, /30 minutos/);
@@ -704,7 +706,8 @@ test('con un ticket por pagar guardado no se crea otro pedido: avisa, ofrece abr
     await d.nodo('.apartar-tarjeta').oyentes.click();
     assert.deepEqual(nav.llamadas, [{ url: `/api/en-linea/ticket/${'a'.repeat(43)}`, consulta: true }]);   // ni un POST a /comprar
     assert.deepEqual(vistaCon(d), ['form']);
-    assert.match(d.nodo('.apartar-error').textContent, /^Ya tienes un pedido esperando tu pago\./);
+    // «En unos minutos», no «a los 30 minutos»: los 30 corren desde que se hizo el pedido, no desde ahora.
+    assert.equal(d.nodo('.apartar-error').textContent, 'Ya tienes un pedido esperando tu pago. Si quieres cambiar algo, se libera solo en unos minutos.');
     assert.equal(d.nodo('.apartar-pendiente').hidden, false);
     assert.equal(d.nodo('.apartar-pendiente').href, EXITO.cuerpo.ticket);
     assert.equal(d.nodo('.apartar-tarjeta').disabled, false);
