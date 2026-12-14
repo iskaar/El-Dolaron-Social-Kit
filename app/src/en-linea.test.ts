@@ -7,7 +7,8 @@ import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
-import { procesarPago, ejecutarReembolsos, textoCorreo } from './en-linea.ts';
+import { procesarPago, ejecutarReembolsos, textoCorreo, aplicarSiCompleto, CAJA_EN_LINEA } from './en-linea.ts';
+import { TIENDAS } from './cuentas.ts';
 import worker from './worker.ts';
 
 // Pedido mínimo, como en bultos-venta.test.ts: la FK de pagos_en_linea y reembolsos_en_linea necesita uno real.
@@ -808,4 +809,212 @@ test('el cron ejecuta los reembolsos pendientes solo con Mercado Pago activo', a
   assert.deepEqual([reembolsosMP.length, reembolso('a')], [0, { estado: 'pendiente', intentos: 0 }]);
   await cron(t.env);
   assert.deepEqual([reembolsosMP.map((r) => r.llave), reembolso('a').estado], [['a'], 'hecho']);
+});
+
+/* ---------- aplicar el pago cuando todo está separado (R4, R5, R6, R12, R19) ---------- */
+
+const SIN_VENCER = '9999-12-31T00:00:00.000Z';
+const ED2 = 'b2222222-2222-4222-8222-222222222222';
+const movimientos = () => db.prepare('select * from pedido_movimientos order by rowid').all().map((f) => ({ ...f })) as Record<string, any>[];
+const pedidoCompleto = (id = ID) => ({ ...db.prepare('select * from pedidos where id = ?').get(id) as Record<string, any> });
+
+/**
+ * Compra `cuerpo` (por omisión la de Ana: ED-000001, $250, recoge en Soledad) y deja su pago aprobado (`por_confirmar`). `antes` corre
+ * con la tienda ya montada (para poner más piezas a la venta). `separar` es el toque de Avisos, por la ruta, como lo hace piso.
+ */
+async function pagado(cuerpo: Record<string, unknown> = ANA, antes = () => {}) {
+  const t = montar();
+  ({ db, comprarCon: comprar } = t);
+  antes();
+  await conPush(t);
+  mpDeMentira();
+  const r = await comprar(cuerpo);
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  enMP('1001', { external_reference: cuerpo.id, transaction_amount: pagoDe(String(cuerpo.id)).esperado / 100 });
+  assert.equal(await procesar(t, '1001'), 'por_confirmar');
+  pushes = []; correos = []; errores = [];
+  const folio = r.cuerpo.folio as number;
+  const separar = async (producto = PRODUCTO) => { const s = await t.pedir(`/api/avisos/pedidos/${folio}/${producto}/separar`, {}); await t.esperar(); return s; };
+  return { ...t, folio, separar };
+}
+/** ED-000002, $100, a la venta en línea en Soledad. */
+const segundaPieza = () => db.prepare(`insert into productos (id, codigo, nombre, precio, stock, estado_analisis, foto_key, semana_ingreso, creado_en, actualizado_en)
+  values (?, 'ED-000002', 'Lámpara', 10000, 5, 'listo', 'fotos/x.jpg', 'S40', '', '')`).run(ED2);
+
+test('separar la última pieza aplica el pago: saldo = total, abono tarjeta en caja en-linea, pago aplicado', async () => {
+  const t = await pagado({ ...ANA, codigos: ['ED-000001', 'ED-000002'] }, segundaPieza);
+  // La primera pieza: la respuesta de siempre y nada de dinero todavía (R4).
+  const una = await t.separar();
+  assert.deepEqual([una.status, una.cuerpo], [200, { ok: true }]);
+  assert.deepEqual([pagoDe().estado, pedidoDe().saldo, movimientos().length], ['por_confirmar', 0, 0]);
+  // La última: la misma respuesta, y el neto entra al libro una vez (R5).
+  const otra = await t.separar(ED2);
+  assert.deepEqual([otra.status, otra.cuerpo], [200, { ok: true }]);
+  const g = pagoDe();
+  assert.equal(g.estado, 'aplicado');
+  assert.ok(g.aplicado_en);
+  const p = pedidoCompleto();
+  assert.deepEqual([p.estado, p.saldo, p.vence_en, p.saldo_vence_en, p.liquidado_en], ['apartado', 35000, SIN_VENCER, SIN_VENCER, null]);
+  const [m, ...mas] = movimientos();
+  assert.equal(mas.length, 0);
+  assert.equal(CAJA_EN_LINEA, 'en-linea');
+  assert.deepEqual([m.pedido_id, m.tipo, m.importe, m.forma_pago, m.caja, m.autor, m.corte_id], [ID, 'abono', 35000, 'tarjeta', 'en-linea', 'en-linea', null]);
+  assert.deepEqual(JSON.parse(m.solicitud), { folio: t.folio, tipo: 'abono', importe: 35000, formaPago: 'tarjeta', caja: 'en-linea' });
+  assert.deepEqual(JSON.parse(m.respuesta), { movimiento_id: m.id, pedido_id: ID, folio: t.folio, saldo: 35000, faltante: 0,
+    liquidado_en: null, viernes_envio: null, excedente_transferencia: 0 });
+
+  // La misma forma que un abono de la caja (moverPaquete): mismas columnas llenas y mismas llaves en su JSON.
+  const portal = await apartarPortal(new Request('https://dolarones.prueba/api/portal/apartar', { method: 'POST',
+    body: JSON.stringify({ id: crypto.randomUUID(), codigo: 'ED-000001', entrega: 'tienda' }) }) as never, t.env, t.ctx as never, SOCIA);
+  const folioPortal = ((await portal.json()) as { pedido: { folio: number } }).pedido.folio;
+  const abono = await t.pedir(`/api/pedidos/${folioPortal}/abonos`, { id: crypto.randomUUID(), importe: 1000, forma_pago: 'tarjeta', caja: 'Caja 1' });
+  assert.equal(abono.status, 200, JSON.stringify(abono.cuerpo));
+  const caja = movimientos()[1];
+  assert.deepEqual(Object.keys(m).filter((k) => m[k] !== null), Object.keys(caja).filter((k) => caja[k] !== null));
+  for (const k of ['solicitud', 'respuesta']) assert.deepEqual(Object.keys(JSON.parse(m[k])), Object.keys(JSON.parse(caja[k])), k);
+
+  // Pedidos: nada por cobrar, y «Ver pagos» lo muestra.
+  const leido = (await t.pedir(`/api/pedidos/${t.folio}`, undefined, 'GET')).cuerpo.pedido;
+  assert.deepEqual([leido.faltante, leido.pagos.length, leido.pagos[0].importe, leido.pagos[0].caja], [0, 1, 35000, 'en-linea']);
+  assert.deepEqual(pushes, []);
+});
+
+test('con una pieza sin separar no aplica nada', async () => {
+  const t = await pagado({ ...ANA, codigos: ['ED-000001', 'ED-000002'] }, segundaPieza);
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  assert.equal(await aplicarSiCompleto(t.env, t.ctx as never, ID), false);
+  await t.esperar();
+  assert.deepEqual([pagoDe().estado, pagoDe().aplicado_en, pedidoDe().saldo, movimientos().length], ['por_confirmar', null, 0, 0]);
+  assert.deepEqual([pushes, errores], [[], []]);
+  // Un pedido que no existe (o que no es en línea): tampoco.
+  assert.equal(await aplicarSiCompleto(t.env, t.ctx as never, crypto.randomUUID()), false);
+});
+
+test('aplicarSiCompleto dos veces: un solo abono', async () => {
+  const t = await pagado();
+  assert.equal(await marcarRenglon(t.env, t.folio, PRODUCTO, 'separar', DUENO, ''), 'ok');   // separada sin pasar por la ruta
+  // Dos a la vez (las dos leen antes de que la otra escriba): la guarda del batch deja pasar una.
+  const dos = await Promise.all([aplicarSiCompleto(t.env, t.ctx as never, ID), aplicarSiCompleto(t.env, t.ctx as never, ID)]);
+  assert.deepEqual(dos.sort(), [false, true]);
+  assert.equal(await aplicarSiCompleto(t.env, t.ctx as never, ID), false);
+  await t.esperar();
+  assert.equal(movimientos().length, 1);
+  assert.deepEqual([pedidoDe().saldo, pagoDe().estado], [25000, 'aplicado']);
+  assert.deepEqual([errores, pushes], [[], []]);   // una carrera perdida no es una falla
+});
+
+test('neto distinto del total: no aplica y avisa a gerencia una vez; una falla inesperada no cambia la respuesta de separar', async () => {
+  const t = await pagado();
+  db.prepare('update pagos_en_linea set reembolsado = 5000 where pedido_id = ?').run(ID);
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  assert.deepEqual([pagoDe().estado, pedidoDe().saldo, movimientos().length], ['por_confirmar', 0, 0]);
+  assert.deepEqual(pushes, [{ titulo: 'Pago en línea que no cuadra',
+    cuerpo: `El pedido P-${t.folio} tiene $200.00 pagados en línea y suma $250.00. No se aplicó: revísalo.` }]);
+
+  // D1 falla al escribir: false, una línea fija en el log sin datos del cliente, y la marca de Avisos responde igual.
+  db.prepare('update pagos_en_linea set reembolsado = 0 where pedido_id = ?').run(ID);
+  db.prepare('update pedido_lineas set separada_en = null where pedido_id = ?').run(ID);
+  pushes = [];
+  const batch = t.env.DB.batch.bind(t.env.DB);
+  t.env.DB.batch = (async (s: D1PreparedStatement[]) => s.length === 1 ? batch(s) : Promise.reject(new Error('D1 caída 4441112222 ana@ejemplo.mx'))) as never;
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  assert.deepEqual([pagoDe().estado, pedidoDe().saldo, movimientos().length], ['por_confirmar', 0, 0]);
+  assert.deepEqual(errores, [JSON.stringify({ mensaje: 'aplicar pago en línea fallido', tipo: 'Error' })]);
+  assert.deepEqual(pushes, []);
+});
+
+test('envío: al aplicar queda vendido y liquidado con su ticket, al precio pagado', async () => {
+  const t = await pagado({ ...ANA, entrega: 'envio', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000' });
+  db.prepare('update productos set precio = 30000 where id = ?').run(PRODUCTO);   // el catálogo cambia después del pago
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  const p = pedidoCompleto();
+  assert.equal(p.estado, 'vendido');
+  assert.equal(p.saldo, 0);
+  assert.ok(p.liquidado_en);
+  const v = { ...db.prepare('select * from ventas where id = ?').get(p.venta_id) as Record<string, any> };
+  assert.deepEqual([v.total, v.forma_pago, v.caja, v.cajero, v.anticipo, v.pedido_id, v.tienda, v.creado_en, v.corte_id],
+    [34900, 'tarjeta', 'en-linea', 'en-linea', 34900, ID, 'soledad', p.liquidado_en, null]);
+  assert.deepEqual(db.prepare('select codigo, precio, cantidad from venta_lineas where venta_id = ? order by codigo').all(v.id).map((f) => ({ ...f })),
+    [{ codigo: 'ED-000001', precio: 25000, cantidad: 1 }, { codigo: 'ENVIO', precio: 9900, cantidad: 1 }]);
+  const [m] = movimientos();
+  assert.equal(m.id, v.id);   // como moverPaquete: el ticket lleva el id del abono que lo liquidó
+  assert.deepEqual([m.importe, JSON.parse(m.respuesta).saldo, JSON.parse(m.respuesta).liquidado_en], [34900, 0, p.liquidado_en]);
+  assert.ok(JSON.parse(m.respuesta).viernes_envio);
+  assert.equal(pagoDe().estado, 'aplicado');
+  assert.equal(stock(), 49);
+  // Entra a la lista de envíos por mandar, como hoy.
+  const lista = (await t.pedir('/api/pedidos', undefined, 'GET')).cuerpo.pedidos as { folio: number; estado: string }[];
+  assert.deepEqual(lista.filter((x) => x.folio === t.folio).map((x) => x.estado), ['vendido']);
+});
+
+test('recoger: el precio de catálogo sube después del pago y la caja cobra lo pagado; el saldo cubre el total', async () => {
+  const t = await pagado();
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  db.prepare('update productos set precio = 30000 where id = ?').run(PRODUCTO);
+  const leido = (await t.pedir(`/api/pedidos/${t.folio}`, undefined, 'GET')).cuerpo.pedido;
+  assert.deepEqual([leido.lineas[0].precio, leido.subtotal, leido.saldo, leido.faltante], [25000, 25000, 25000, 0]);
+  const id = crypto.randomUUID();
+  const v = await t.pedir('/api/ventas', { id, lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 0,
+    caja: 'Caja 1', pedido_id: ID, anticipo: 25000 });
+  assert.equal(v.status, 201, JSON.stringify(v.cuerpo));
+  assert.deepEqual([v.cuerpo.total, v.cuerpo.cambio], [25000, 0]);
+  assert.equal((db.prepare('select precio from venta_lineas where venta_id = ?').get(id) as { precio: number }).precio, 25000);
+  assert.deepEqual({ ...pedidoDe() }, { estado: 'vendido', saldo: 0, liquidado_en: null });
+  // Control: un apartado del portal para recoger sigue al precio de catálogo del día.
+  const portal = await apartarPortal(new Request('https://dolarones.prueba/api/portal/apartar', { method: 'POST',
+    body: JSON.stringify({ id: crypto.randomUUID(), codigo: 'ED-000001', entrega: 'tienda' }) }) as never, t.env, t.ctx as never, SOCIA);
+  const folioPortal = ((await portal.json()) as { pedido: { folio: number } }).pedido.folio;
+  db.prepare('update productos set precio = 32000 where id = ?').run(PRODUCTO);
+  assert.equal((await t.pedir(`/api/pedidos/${folioPortal}`, undefined, 'GET')).cuerpo.pedido.lineas[0].precio, 32000);
+});
+
+test('el abono en-linea no entra al corte de ninguna caja y en Reportes sale como «en línea»', async () => {
+  const t = await pagado({ ...ANA, entrega: 'envio', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000' });
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  // El corte del día de la caja (GET /api/ventas): ni el abono ni el ticket del envío.
+  const hoy = (await t.pedir('/api/ventas', undefined, 'GET')).cuerpo as { total: number; piezas: number; por_forma_pago: { forma_pago: string; tickets: number }[] };
+  assert.deepEqual([hoy.total, hoy.piezas, hoy.por_forma_pago.reduce((s, f) => s + f.tickets, 0)], [0, 0, 0]);
+  assert.equal(hoy.por_forma_pago.some((f) => f.forma_pago === 'tarjeta'), false);
+  // Un corte en cada caja de cada tienda (el código real de corte.ts): ninguno toma el abono ni el ticket.
+  for (const [clave, { cajas }] of Object.entries(TIENDAS)) {
+    db.prepare('update usuarios set tienda = ? where correo = ?').run(clave, DUENO);
+    for (const caja of cajas) {
+      const c = await t.pedir('/api/cortes', { id: crypto.randomUUID(), caja, efectivo_contado: 0, sin_efectivo: true, tarjeta_terminal: 0 });
+      assert.equal(c.status, 201, `${caja}: ${JSON.stringify(c.cuerpo)}`);
+      assert.deepEqual([c.cuerpo.tickets, c.cuerpo.tarjeta_sistema, c.cuerpo.efectivo_ventas, c.cuerpo.transferencias], [0, 0, 0, 0], caja);
+    }
+  }
+  // La caja virtual no se puede cortar.
+  assert.equal((await t.pedir('/api/cortes', { id: crypto.randomUUID(), caja: CAJA_EN_LINEA, efectivo_contado: 0, sin_efectivo: true, tarjeta_terminal: 0 })).status, 400);
+  assert.equal(movimientos()[0].corte_id, null);
+  assert.equal((db.prepare('select corte_id from ventas where pedido_id = ?').get(ID) as { corte_id: string | null }).corte_id, null);
+
+  // Reportes: el dinero sale como «en línea», aparte de «tarjeta», y las formas suman lo vendido (nada doble ni perdido).
+  db.prepare("update usuarios set tienda = '' where correo = ?").run(DUENO);
+  const r = (await t.pedir('/api/reportes?dias=1', undefined, 'GET')).cuerpo;
+  const forma = (f: string) => (r.por_forma_pago as { forma_pago: string; total: number }[]).find((x) => x.forma_pago === f)?.total ?? 0;
+  assert.deepEqual([forma('en línea'), forma('tarjeta')], [34900, 0]);
+  assert.equal((r.por_forma_pago as { total: number }[]).reduce((s, x) => s + x.total, 0), r.resumen.total);
+  assert.equal(r.resumen.total, 34900);
+});
+
+test('pieza en otra sucursal: tras aplicar aparece en por_mandar (ya tiene dinero registrado)', async () => {
+  const t = await pagado({ ...ANA, recoge_en: 'salk' });   // la pieza está en Soledad y se recoge en Salk
+  assert.equal(await marcarRenglon(t.env, t.folio, PRODUCTO, 'separar', DUENO, ''), 'ok');
+  assert.deepEqual((await avisosDePedidos(t.env, ['soledad'])).por_mandar, []);   // por confirmar: no se manda todavía
+  assert.equal(await aplicarSiCompleto(t.env, t.ctx as never, ID), true);
+  const mandar = (await avisosDePedidos(t.env, ['soledad'])).por_mandar;
+  assert.deepEqual(mandar.map((a) => [a.folio, a.codigo, a.recoge_en]), [[t.folio, 'ED-000001', 'salk']]);
+});
+
+test('un pedido aplicado se cobra en caja 40 días después: el saldo no venció', async (c) => {
+  const t = await pagado();
+  assert.deepEqual((await t.separar()).cuerpo, { ok: true });
+  c.mock.timers.enable({ apis: ['Date'], now: Date.now() + 40 * 86_400_000 });
+  assert.equal(await vencerPedidos(t.env), 0);
+  assert.equal(pedidoDe().estado, 'apartado');
+  const v = await t.pedir('/api/ventas', { id: crypto.randomUUID(), lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 0,
+    caja: 'Caja 1', pedido_id: ID, anticipo: 25000 });
+  assert.equal(v.status, 201, JSON.stringify(v.cuerpo));
+  assert.deepEqual({ ...pedidoDe() }, { estado: 'vendido', saldo: 0, liquidado_en: null });
 });

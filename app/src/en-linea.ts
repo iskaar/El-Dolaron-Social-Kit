@@ -6,11 +6,19 @@
  */
 import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida } from './mercadopago.ts';
 import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
-import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, VENDEDORA_EN_LINEA } from './pedidos.ts';
+import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
 import { pushADuenos } from './push.ts';
 import { iguales } from './mercadolibre.ts';
-import { pesosExactos } from '../public/venta.js';
+import { pesosExactos, viernesDeEnvio } from '../public/venta.js';
+
+/**
+ * La caja virtual del dinero de Mercado Pago (R6): sus abonos van a `pedido_movimientos` como los de cualquier caja, pero no es de
+ * ninguna tienda (`cajaDe` nunca la devuelve), así que ningún corte la toma; Reportes la muestra como forma «en línea».
+ */
+export const CAJA_EN_LINEA = 'en-linea';
+/** R12: un pedido pagado y confirmado no vence ni pierde su saldo; espera a que lo recojan. */
+const SIN_VENCER = '9999-12-31T00:00:00.000Z';
 
 // R15: pedidos sin pagar a la vez por teléfono o por correo, y de todos los invitados. Las piezas por pedido las topa PIEZAS_PORTAL.
 const SIN_PAGAR_POR_CLIENTE = 2;
@@ -289,6 +297,56 @@ export function crearReembolso(env: Env, r: { id: string; pedidoId: string; pago
       values (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pendiente', ?8, ?9, ?9) on conflict (id) do nothing`)
       .bind(r.id, r.pedidoId, r.pagoId, r.productoId, r.nombre, r.importe, r.motivo, r.quien, ahora),
   ];
+}
+
+/**
+ * Con todas las piezas separadas, el pago `por_confirmar` entra al libro (R4, R5): el neto (pagado − reembolsado) como abono con tarjeta de la
+ * caja CAJA_EN_LINEA, el pedido ya no vence ni pierde su saldo (R12) y un envío queda liquidado con su ticket, al precio pagado. Lo llama la
+ * ruta de «Separar» tras marcar una pieza. Un solo batch: las precondiciones se vuelven a evaluar en SQL en su primera sentencia (revisión,
+ * apartado, pago por confirmar con ese neto, todas separadas), así que dos llamados a la vez o repetidos dan un solo abono. El neto debe ser
+ * `subtotal + envio`; si no, no se aplica y se avisa a gerencia. Nunca lanza: `true` si aplicó.
+ */
+export async function aplicarSiCompleto(env: Env, ctx: ExecutionContext, pedidoId: string): Promise<boolean> {
+  try {
+    const p = await env.DB.prepare(`select p.folio, p.revision, p.estado, p.entrega, p.envio, g.estado as pago, g.pagado - g.reembolsado as neto,
+        (select sum(l.precio * l.cantidad) from pedido_lineas l where l.pedido_id = p.id) as subtotal,
+        (select count(*) from pedido_lineas l where l.pedido_id = p.id and l.separada_en is null) as sin_separar
+      from pedidos p join pagos_en_linea g on g.pedido_id = p.id where p.id = ? and p.vendedora = ?`).bind(pedidoId, VENDEDORA_EN_LINEA)
+      .first<{ folio: number; revision: number; estado: string; entrega: string; envio: number; pago: string; neto: number; subtotal: number | null; sin_separar: number }>();
+    if (!p || p.estado !== 'apartado' || p.pago !== 'por_confirmar' || p.subtotal === null || p.sin_separar > 0) return false;
+    const total = p.subtotal + p.envio;
+    if (p.neto !== total) {
+      ctx.waitUntil(aGerencia(env, 'Pago en línea que no cuadra',
+        `El pedido P-${p.folio} tiene ${pesosExactos(p.neto)} pagados en línea y suma ${pesosExactos(total)}. No se aplicó: revísalo.`));
+      return false;
+    }
+    // El abono, como los de moverPaquete (mismas columnas y mismo JSON); en un envío el ticket lleva su mismo id.
+    const id = crypto.randomUUID();
+    const ahora = new Date().toISOString();
+    const envio = p.entrega === 'envio';
+    const solicitud = JSON.stringify({ folio: p.folio, tipo: 'abono', importe: p.neto, formaPago: 'tarjeta', caja: CAJA_EN_LINEA });
+    const respuesta = JSON.stringify({ movimiento_id: id, pedido_id: pedidoId, folio: p.folio, saldo: envio ? 0 : p.neto, faltante: 0,
+      liquidado_en: envio ? ahora : null, viernes_envio: envio ? viernesDeEnvio(ahora) : null, excedente_transferencia: 0 });
+    await env.DB.batch([
+      // La guarda: -1 tumba el batch por el CHECK de saldo si algo cambió desde la lectura (o si otro llamado ya aplicó).
+      env.DB.prepare(`update pedidos set saldo = case when revision = ?2 and estado = 'apartado'
+          and exists (select 1 from pagos_en_linea g where g.pedido_id = ?1 and g.estado = 'por_confirmar' and g.pagado - g.reembolsado = ?3)
+          and exists (select 1 from pedido_lineas where pedido_id = ?1)
+          and not exists (select 1 from pedido_lineas where pedido_id = ?1 and separada_en is null)
+        then saldo else -1 end where id = ?1`).bind(pedidoId, p.revision, p.neto),
+      env.DB.prepare(`insert into pedido_movimientos (id, pedido_id, tipo, solicitud, importe, forma_pago, caja, autor, creado_en, respuesta)
+        values (?, ?, 'abono', ?, ?, 'tarjeta', ?, ?, ?, ?)`).bind(id, pedidoId, solicitud, p.neto, CAJA_EN_LINEA, CAJA_EN_LINEA, ahora, respuesta),
+      env.DB.prepare(`update pedidos set saldo = saldo + ?1, vence_en = ?2, saldo_vence_en = ?2, actualizado_en = ?3, revision = revision + 1
+        where id = ?4`).bind(p.neto, SIN_VENCER, ahora, pedidoId),
+      env.DB.prepare(`update pagos_en_linea set estado = 'aplicado', aplicado_en = ?1, actualizado_en = ?1 where pedido_id = ?2`).bind(ahora, pedidoId),
+      ...(envio ? await ventaDePaquete(env, pedidoId, id, total, ahora, CAJA_EN_LINEA, CAJA_EN_LINEA, 'tarjeta') : []),
+    ]);
+    return true;
+  } catch (error) {
+    if (String(error).includes('saldo de pedido invalido')) return false;   // la guarda: otro llamado ganó o el pedido cambió
+    console.error(JSON.stringify({ mensaje: 'aplicar pago en línea fallido', tipo: (error as Error)?.name ?? '' }));
+    return false;
+  }
 }
 
 /**

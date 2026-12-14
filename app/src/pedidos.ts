@@ -82,7 +82,7 @@ interface LineaPedido {
 }
 
 /**
- * El paquete conserva el precio pactado; recoger mantiene el precio de catálogo de #269.
+ * El paquete conserva el precio pactado; recoger mantiene el precio de catálogo de #269, salvo lo pagado en línea (#1118, R19: se entrega al precio pagado).
  * `conFoto` (#1001, «Mis ventas»): cada línea trae además la ruta de su foto, la misma que arma /api/vender (recorte aprobado o foto original).
  */
 async function leerPedidos(env: Env, donde: string, args: unknown[], orden = 'folio desc', limite = LIMITE_LISTA, conFoto = false) {
@@ -92,7 +92,7 @@ async function leerPedidos(env: Env, donde: string, args: unknown[], orden = 'fo
   if (!results.length) return [];
   const { results: piezas } = await env.DB.prepare(
     `select l.pedido_id, p.id as producto_id, p.codigo, p.nombre,
-       case when pe.entrega = 'envio' then l.precio else p.precio end as precio, l.cantidad,
+       case when pe.entrega = 'envio' or pe.vendedora = '${VENDEDORA_EN_LINEA}' then l.precio else p.precio end as precio, l.cantidad,
        l.tienda, l.separada_en, l.enviada_en, l.enviada_desde, l.llego_en,
        (p.recorte_estado = 'listo' and p.recorte_revision = 'ok') as recorte
      from pedido_lineas l join productos p on p.id = l.producto_id join pedidos pe on pe.id = l.pedido_id
@@ -228,8 +228,9 @@ export const saldoDe = async (env: Env, pedidoId: string) =>
 /**
  * Al liquidar se emite el ticket en el mismo batch. El stock ya se apartó y el dinero
  * ya entró como anticipo/abonos: ventas.anticipo cubre el total, sin cobrarlos otra vez.
+ * También lo usa el pago en línea al aplicarse (en-linea.ts `aplicarSiCompleto`).
  */
-async function ventaDePaquete(env: Env, pedidoId: string, ventaId: string, total: number, ahora: string,
+export async function ventaDePaquete(env: Env, pedidoId: string, ventaId: string, total: number, ahora: string,
   correo: string, caja: string, formaPago: string): Promise<D1PreparedStatement[]> {
   const vale = await sentenciasVale(env, { ventaId, clienteId: null, codigo: '', dolarones: 0,
     total, autor: correo, ahora: new Date(ahora) });

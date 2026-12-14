@@ -945,6 +945,7 @@ const $ = (id) => document.getElementById(id);
 const FORMAS = [
   ['efectivo', 'Efectivo', 'var(--serie-1)'], ['tarjeta', 'Tarjeta', 'var(--serie-2)'],
   ['transferencia', 'Transferencia', 'var(--serie-3)'], ['dolarones', 'Dolarones', 'var(--serie-4)'],
+  ['en línea', 'En línea', 'var(--d-5)'],   // tarjeta en Mercado Pago (#1118): no pasa por la terminal
 ];
 const mayuscula = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 const cuenta = (n, uno, varios) => `${n.toLocaleString('es-MX')} ${n === 1 ? uno : varios}`;
