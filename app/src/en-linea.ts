@@ -279,7 +279,7 @@ const aGerencia = (env: Env, titulo: string, cuerpo: string, ruta?: string) => {
  *   con piezas y correo «Recibimos tu pago».
  * - Aprobado para un pedido que venció o se canceló sin pago → reembolso `tardio` del total (R10).
  * - Aprobado para un pedido que ya tiene otro pago → reembolso `duplicado` contra este pago; el renglón no se toca.
- * - Monto o moneda distintos → aviso a gerencia y nada más. `refunded`/`charged_back` que la app no pidió → aviso a gerencia (R14).
+ * - Monto o moneda distintos → aviso a gerencia (una vez por pago) y nada más. `refunded`/`charged_back` que la app no pidió → aviso a gerencia (R14).
  */
 export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: string): Promise<'por_confirmar' | 'reembolsado' | 'ignorado' | 'reintentar'> {
   try {
@@ -306,8 +306,12 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
     }
     if (pago.estado !== 'approved') return 'ignorado';
     if (pago.moneda !== 'MXN' || pago.monto !== g.esperado) {
-      // ponytail: igual que arriba, una notificación repetida vuelve a avisar.
-      ctx.waitUntil(aGerencia(env, 'Pago en línea que no cuadra', `El pago ${pago.id} del pedido ${folio} es de ${pesos} ${pago.moneda} y el pedido es de ${pesosExactos(g.esperado)} MXN. No se aplicó: revísalo en Mercado Pago.`));
+      // Una vez por pago (migración 100): la notificación, el barrido y el ticket lo vuelven a presentar mientras el renglón siga `creado`.
+      // La guarda es el update: avisa solo quien agregó este id a la lista.
+      const marca = await env.DB.prepare(`update pagos_en_linea set avisos_monto = coalesce(avisos_monto, ',') || ?2 || ','
+        where pedido_id = ?1 and instr(coalesce(avisos_monto, ','), ',' || ?2 || ',') = 0`).bind(g.pedido_id, pago.id).run();
+      if (marca.meta.changes)
+        ctx.waitUntil(aGerencia(env, 'Pago en línea que no cuadra', `El pago ${pago.id} del pedido ${folio} es de ${pesos} ${pago.moneda} y el pedido es de ${pesosExactos(g.esperado)} MXN. No se aplicó: revísalo en Mercado Pago.`));
       return 'ignorado';
     }
 

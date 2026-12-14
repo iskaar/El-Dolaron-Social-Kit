@@ -598,6 +598,26 @@ test('monto distinto al esperado: no se aplica y avisa a gerencia', async () => 
   assert.equal(await procesar(t, '1005'), 'por_confirmar');
 });
 
+test('monto distinto: el mismo pago por la notificación, el barrido y el ticket avisa una sola vez; dos a la vez, también una', async () => {
+  const t = await conPedido();
+  enMP('1001', { transaction_amount: 249.99 });
+  assert.equal((await avisar(t, '1001')).status, 200);
+  assert.equal(await barrer(t), 1);
+  await worker.fetch!(new Request(`https://dolarones.prueba/api/en-linea/ticket/${pagoDe().clave}?pago=1001`) as never, t.env, t.ctx as never);
+  await t.esperar();
+  await Promise.all([procesar(t, '1001'), procesar(t, '1001')]);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago en línea que no cuadra']);
+  assert.equal(correosGerencia.length, 1);
+  // El dinero no cambia: sigue sin aplicarse.
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado], ['creado', null, 0]);
+  // Otro pago que tampoco cuadra sí avisa (una vez).
+  enMP('1002', { currency_id: 'USD' });
+  await procesar(t, '1002');
+  await barrer(t);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago en línea que no cuadra', 'Pago en línea que no cuadra']);
+});
+
 test('firma inválida → 401; ruta secreta equivocada → 404; tipo que no es payment → 200 sin leer el pago', async () => {
   const t = await conPedido();
   enMP('1001');
