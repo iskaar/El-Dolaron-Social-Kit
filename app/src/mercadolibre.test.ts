@@ -48,6 +48,7 @@ class SimML {
   detalle = new Map<string, unknown>();
   /** #637/#901: lo que contesta GET /items/{id}/visits/time_window segun el id pedido; null = ML no lo contesta (404). */
   visitas: ((id: string, consulta: URLSearchParams) => { status?: number; cuerpo: unknown }) | null = null;
+  bulk: ((ids: string[]) => { status?: number; cuerpo: unknown }) | null = null;   // #1116: respuesta de /items/bulk a la medida
   /** Costos de envio por shipment (GET /shipments/{id}/costs); `fallarEnvios` los hace responder 500; `fallarOrdenes` hace lo mismo con GET /orders/{id}. */
   envios = new Map<string, unknown>();
   fallarEnvios = false;
@@ -135,10 +136,14 @@ class SimML {
       if (item) Object.assign(item, l.cuerpo);
       return { cuerpo: { id: put[1] } };
     }
-    if (metodo === 'GET' && ruta.startsWith('/items?ids=')) {
+    // ML retiró el multiget viejo: quien lo use truena aquí igual que en producción.
+    if (metodo === 'GET' && ruta.startsWith('/items?ids=')) return { status: 403, cuerpo: { message: 'Resource deprecated - client no longer allowed to consume this resource', error: 'ResourceDeprecated', status: 403 } };
+    if (metodo === 'GET' && ruta.startsWith('/items/bulk?ids=')) {
       const ids = new URL(`https://x${ruta}`).searchParams.get('ids')!.split(',');
-      return { cuerpo: ids.map((id) => this.items.has(id) ? { code: 200, body: this.items.get(id) } : { code: 404, body: {} }) };
+      return this.bulk ? this.bulk(ids) : { cuerpo: ids.map((id) => this.items.has(id) ? { body: this.items.get(id) } : {}) };
     }
+    const uno = /^\/items\/(MLM\d+)\?attributes=/.exec(ruta);
+    if (metodo === 'GET' && uno) return this.items.has(uno[1]) ? { cuerpo: this.items.get(uno[1]) } : { status: 404, cuerpo: { message: 'Item not found', error: 'not_found', status: 404 } };
     const visitas = /^\/items\/([^/]+)\/visits\/time_window\?/.exec(ruta);
     if (metodo === 'GET' && visitas && this.visitas) return this.visitas(visitas[1], new URL(`https://x${ruta}`).searchParams);
     if (metodo === 'GET' && ruta.startsWith('/orders/search')) return { cuerpo: { results: [...this.ordenes.values()] } };
@@ -2230,7 +2235,7 @@ test('tags y sub_status de ML se guardan al conciliar, solo cuando cambian, y si
     Object.assign(t.sim.items.get(itemId)!, { sub_status: ['waiting_for_patch', 'under_review'], tags: ['poor_quality_thumbnail', 'good_quality_picture'] });
     await conciliarPublicaciones(t.env);
     assert.deepEqual(fila(), { s: 'waiting_for_patch,under_review', t: '["poor_quality_thumbnail","good_quality_picture"]' });
-    assert.match(t.sim.de('GET', /^\/items\?ids=/).at(-1)!.ruta, /attributes=id,status,available_quantity,sub_status,tags/);
+    assert.match(t.sim.de('GET', /^\/items\/bulk\?ids=/).at(-1)!.ruta, /attributes=body\.id,body\.status,body\.available_quantity,body\.sub_status,body\.tags$/);
     // ML deja de mandarlos (campo ausente): se conservan. Mandados vacios: se vacian.
     delete t.sim.items.get(itemId)!.sub_status; delete t.sim.items.get(itemId)!.tags;
     await conciliarPublicaciones(t.env);
@@ -2257,5 +2262,59 @@ test('/api/ml/piezas: trae visitas, ventas de 7 días (sin canceladas) y estado 
     const pa = lista[1].publicacion;
     assert.deepEqual([pa.visitas_7d, pa.ventas_7d, pa.sub_status, pa.tags], [5, 2, ['under_review'], ['poor_quality_thumbnail']]);
     assert.deepEqual([lista[2].publicacion.visitas_7d, lista[2].publicacion.ventas_7d, lista[2].publicacion.sub_status], [null, 0, []]);
+  });
+});
+
+/* ---------- #1116: ML retiró /items?ids= ---------- */
+
+const agotar = (t: any, id: string) => t.db.prepare('update productos set stock = 0 where id = ?').run(id);
+const lecturasUnoPorUno = (t: any) => t.sim.de('GET', /^\/items\/MLM\d+\?attributes=/).length;
+
+test('conciliar (#1116): lee por /items/bulk en sus dos formatos y pausa lo agotado, sin leer uno por uno', async () => {
+  for (const conEnvoltura of [false, true]) await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t);
+    agotar(t, id);
+    if (conEnvoltura) t.sim.bulk = (ids: string[]) => ({ cuerpo: ids.map((x) => ({ id: x, status_code: 200, body: t.sim.items.get(x) })) });
+    await conciliarPublicaciones(t.env);
+    assert.equal(estadoDe(t, id), 'pausada_por_venta');
+    assert.equal(t.sim.items.get(itemId)!.status, 'paused');
+    assert.equal(lecturasUnoPorUno(t), 0);
+    assert.equal(t.sim.de('GET', /^\/items\?ids=/).length, 0, 'el multiget retirado ya no se usa');
+  });
+});
+
+test('conciliar (#1116): si el lote falla con 4xx, viene vacío o incompleto, lee el artículo por separado', async () => {
+  const respuestas: ((ids: string[]) => { status?: number; cuerpo: unknown })[] = [
+    () => ({ status: 403, cuerpo: { message: 'Resource deprecated', error: 'ResourceDeprecated', status: 403 } }),
+    () => ({ cuerpo: { results: [] } }),
+    (ids) => ({ cuerpo: ids.map(() => ({})) }),
+    (ids) => ({ cuerpo: ids.map((x) => ({ body: { id: x } })) }),
+  ];
+  for (const bulk of respuestas) await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t);
+    agotar(t, id);
+    t.sim.bulk = bulk;
+    await conciliarPublicaciones(t.env);
+    assert.equal(estadoDe(t, id), 'pausada_por_venta');
+    assert.equal(t.sim.items.get(itemId)!.status, 'paused');
+    assert.equal(lecturasUnoPorUno(t), 1);
+  });
+});
+
+test('conciliar (#1116): un artículo que ML no deja leer no cambia nada; con 429 o 500 la corrida se detiene', async () => {
+  await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t);
+    agotar(t, id);
+    t.sim.items.delete(itemId);
+    t.sim.bulk = (ids: string[]) => ({ cuerpo: ids.map((x) => ({ id: x, status_code: 404, error: 'not_found' })) });
+    await conciliarPublicaciones(t.env);
+    assert.equal(estadoDe(t, id), 'activa', 'sin leerlo no se marca pausada: en ML podría seguir a la venta');
+    assert.equal(t.sim.de('PUT', /^\/items\//).length, 0);
+    for (const status of [429, 500]) {
+      t.sim.bulk = () => ({ status, cuerpo: { message: 'x', error: 'x', status } });
+      const antes = lecturasUnoPorUno(t);
+      await assert.rejects(conciliarPublicaciones(t.env));
+      assert.equal(lecturasUnoPorUno(t), antes, 'no multiplica las peticiones');
+    }
   });
 });

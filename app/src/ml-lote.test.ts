@@ -101,9 +101,9 @@ function crearSim(opt: OpcionesSim = {}) {
     if (metodo === 'POST' && /^\/items\/MLM\d+\/description$/.test(u.pathname)) {
       return Response.json({ plain_text: cuerpo.plain_text });
     }
-    if (metodo === 'GET' && ruta.startsWith('/items?ids=')) {
+    if (metodo === 'GET' && ruta.startsWith('/items/bulk?ids=')) {
       const ids = u.searchParams.get('ids')!.split(',');
-      return Response.json(ids.map((id) => items.has(id) ? { code: 200, body: items.get(id) } : { code: 404, body: {} }));
+      return Response.json(ids.map((id) => items.has(id) ? { body: items.get(id) } : {}));
     }
     return Response.json({ message: `no simulado: ${metodo} ${ruta}` }, { status: 404 });
   }) as typeof fetch;
