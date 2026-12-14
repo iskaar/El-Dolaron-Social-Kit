@@ -948,6 +948,22 @@ export const ESCENARIOS = [
       'Cancelar apartado', ['srv-en-linea', 'Este pedido ya se entregó o se envió: el reembolso se hace en Mercado Pago.'], 'En línea, sin pagar'],
   },
   {
+    id: 'reembolso-que-no-pasa', categoria: 'apartados', titulo: 'Un reembolso en línea que Mercado Pago no aceptó (gerencia)',
+    palabras: ['reembolso fallido', 'no se pudo reembolsar', 'reembolso rechazado', 'mercado pago no acepta', 'marcar como resuelto', 'devolver por transferencia'],
+    pasos: [
+      'Te llega el aviso «Reembolso fallido». Primero revisa que la cuenta de Mercado Pago tenga saldo disponible: la app lo intenta otra vez cada 6 horas y, si pasa, ya no haces nada.',
+      'Si no va a pasar, toca «Apartados», arriba, y baja a «Reembolsos que no pasaron». Solo lo ve gerencia.',
+      'Toca «Marcar como resuelto», lee la ventana y toca «Sí, yo lo devuelvo». La app deja de intentarlo y queda registrado quién lo marcó y cuándo.',
+      'Ahora sí, devuélvele el dinero al cliente: por transferencia o desde el panel de Mercado Pago.',
+    ],
+    ojo: 'Márcalo primero y devuelve el dinero después. Si lo devuelves antes, un reintento de la app puede devolverlo otra vez. No se puede deshacer, y la app no comprueba que sí lo devolviste.',
+    si_no: 'Si dice «Este reembolso ya se hizo o alguien más ya lo marcó. No lo devuelvas otra vez sin revisarlo.», búscalo en el panel de Mercado Pago antes de dar dinero.',
+    ver: ['cancelar-pedido-en-linea'],
+    pantalla: 'pedidos',
+    textos: [['caja', 'Apartados'], 'Reembolsos que no pasaron', 'Marcar como resuelto', 'Sí, yo lo devuelvo',
+      ['srv-en-linea', 'Reembolso fallido'], ['srv-en-linea', 'Este reembolso ya se hizo o alguien más ya lo marcó. No lo devuelvas otra vez sin revisarlo.']],
+  },
+  {
     id: 'pedido-sin-saldo', categoria: 'apartados', titulo: 'Sale «ya no tiene saldo vigente»',
     palabras: ['pedido vencido', 'apartado vencido', 'saldo vencido', 'perdió su anticipo', 'no tiene saldo a favor'],
     pasos: [
