@@ -8,6 +8,7 @@
 import { guardarYLeer } from './comprobante.ts';
 import { dondeSeUso } from './transferencias.ts';
 import { avisarDueno } from './avisos.ts';
+import { VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { bancoDe, claveRastreoDe, CLAVE_RASTREO } from '../public/venta.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -36,11 +37,14 @@ const SIN_PAGO = 'Ya no se puede mandar el pago de esta venta. Pregunta a la tie
 export interface Dueno { quien: string; telefono?: string; nombre?: string }
 const revendedora = (correo: string): Dueno => ({ quien: correo });
 
-/** Solo su pedido, abierto y sin dinero registrado; null = no existe (o es de otro: no se distingue). */
+/**
+ * Solo su pedido, abierto y sin dinero registrado; null = no existe (o es de otro: no se distingue). Una compra en línea (#1118) nunca es
+ * suya: su teléfono se tecleó sin verificar y se paga con tarjeta, no con transferencia.
+ */
 async function pedidoSuyo(env: Env, folio: number, dueno: Dueno): Promise<PedidoSuyo | null> {
   const p = await env.DB.prepare('select id, folio, estado, saldo, liquidado_en, vendedora, telefono from pedidos where folio = ?')
     .bind(folio).first<PedidoSuyo>();
-  return p && (dueno.telefono === undefined ? p.vendedora === dueno.quien : p.telefono === dueno.telefono) ? p : null;
+  return p && p.vendedora !== VENDEDORA_EN_LINEA && (dueno.telefono === undefined ? p.vendedora === dueno.quien : p.telefono === dueno.telefono) ? p : null;
 }
 const abierto = (p: PedidoSuyo) => p.estado === 'apartado' && Number(p.saldo) === 0 && !p.liquidado_en;
 

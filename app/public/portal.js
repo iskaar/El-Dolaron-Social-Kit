@@ -5,11 +5,13 @@ import { iniciarApartar } from './apartar.js';
 import { iniciarCarrito, codigosDeUrl, codigosValidos, piezasDe } from './carrito.js';
 import { iniciarApartados } from './apartados.js';
 import { iniciarPagos } from './pagos.js';
+import { iniciarPorPagar } from './pedidos-por-pagar.js';
 
 const $ = (id) => document.getElementById(id);
 const d = (c) => (c / 100).toLocaleString('es-MX', { maximumFractionDigits:2 }) + ' D';
 const pesos = (c) => (c / 100).toLocaleString('es-MX', { style:'currency', currency:'MXN' });
 const fecha = (iso) => new Date(iso).toLocaleDateString('es-MX', { timeZone:'America/Mexico_City' });
+let perfil = null;   // { nombre, telefono } del socio con sesión (de /api/portal/yo): prellena el formulario de pago con tarjeta
 let auth, sdk, config, confirmacion, verificador, siguiente = null, venceCodigo = 0, codigoTotalMs = 5 * 60_000, reenviarDesde = 0, socioListo = false, saldoCentavos = 0;
 
 // Vale de papel (Issue #258): su QR abre /v#<dígitos>. Se guarda en este teléfono hasta
@@ -177,6 +179,7 @@ async function cargarCuenta() {
       return;
     }
     guardarReferido(null);
+    perfil = { nombre: yo.nombre, telefono: yo.telefono };
     $('titular').textContent = yo.nombre;
     $('numero').textContent = '#' + yo.numero;
     await actualizarSaldo();
@@ -488,6 +491,8 @@ const transferenciaSaldo = (() => {
 })();
 
 // El catálogo es público: arranca aunque el monedero no esté disponible.
+// #1130: los pedidos por pagar de este navegador (con o sin sesión): no dependen de Firebase ni del monedero.
+iniciarPorPagar();
 // «Ya pagué» (#670): la hoja de pago la abren «Mis apartados» y la confirmación de apartar; al mandar, la lista se refresca.
 const pagos = iniciarPagos({ api, token:() => auth.currentUser?.getIdToken(), alReportar:() => misApartados.cargar() });
 const misApartados = iniciarApartados({ api, alPagar:(info) => pagos.abrir(info) });
@@ -495,6 +500,7 @@ const misApartados = iniciarApartados({ api, alPagar:(info) => pagos.abrir(info)
 const apartador = iniciarApartar({ api, estaListo:() => socioListo, irAAcceso, alTerminar:() => { $('ficha-dialogo').close(); $('carrito-dialogo').close(); },
   alApartar:(codigos) => carrito.quitar(codigos), alAgotarse:(codigos) => carrito.quitar(codigos),
   alPagar:(info) => pagos.abrir(info),
+  conTarjeta:() => config?.pago_tarjeta === true, datosSocio:() => perfil,   // #1118: la config llega después de crear la hoja
   alVerApartados: async () => { await misApartados.cargar(); $('apartados').scrollIntoView({ behavior:'smooth', block:'start' }); } });
 const carrito = iniciarCarrito({ alApartar:(piezas) => apartador.abrir(piezas, 'carrito') });
 $('hdr-carrito').addEventListener('click', () => carrito.abrir());
@@ -525,6 +531,7 @@ try {
     ocultarCodigo();
     if (user) { cargarCuenta(); return; }
     socioListo = false;
+    perfil = null;
     saldoCentavos = 0;
     misApartados.limpiar();
     ubicarCatalogo(false);

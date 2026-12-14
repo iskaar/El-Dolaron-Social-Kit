@@ -65,7 +65,8 @@ function dominio() {
   const nodo = (sel: string) => {
     if (!nodos.has(sel)) nodos.set(sel, { sel, hidden: false, textContent: '', href: '', disabled: false, dataset: {} as Record<string, string>, hijos: [] as any[],
       oyentes: {} as Record<string, (e: any) => any>, addEventListener(tipo: string, f: (e: any) => any) { this.oyentes[tipo] = f; }, focus() {},
-      replaceChildren(...hijos: any[]) { this.hijos = hijos; } });
+      replaceChildren(...hijos: any[]) { this.hijos = hijos; }, attrs: {} as Record<string, string>,
+      setAttribute(k: string, v: string) { this.attrs[k] = v; }, removeAttribute(k: string) { delete this.attrs[k]; } });
     return nodos.get(sel);
   };
   const radios = [{ value: 'tienda', checked: true, ...{ oyentes: {} as any, addEventListener(t: string, f: any) { this.oyentes[t] = f; } } },
@@ -324,4 +325,503 @@ test('HTML viejo en caché con el script nuevo (#800): sin los nodos de «¿Dón
   d.radios[0].checked = true; d.radios[1].checked = false;
   await d.enviar();
   assert.deepEqual(Object.keys(llamadas[0]).sort(), ['codigos', 'entrega', 'id', 'ruta']);
+});
+
+/* ---------- pago con tarjeta (#1118, Tarea 11) ---------- */
+
+const CONTACTO = { nombre: 'Ana Prueba', correo: 'ana@ejemplo.com', telefono: '4445550123', direccion: '', entrega: 'tienda' as const };
+
+test('validarContacto: nombre vacío, correo sin @, teléfono de 9 dígitos y envío sin dirección devuelven su campo; todo bien → null', () => {
+  assert.equal(apartar.validarContacto(CONTACTO), null);
+  assert.equal(apartar.validarContacto({ ...CONTACTO, nombre: '   ' })?.campo, 'nombre');
+  assert.equal(apartar.validarContacto({ ...CONTACTO, nombre: 'x'.repeat(81) })?.campo, 'nombre');
+  assert.equal(apartar.validarContacto({ ...CONTACTO, correo: 'ana.ejemplo.com' })?.campo, 'correo');
+  assert.equal(apartar.validarContacto({ ...CONTACTO, correo: 'a@b' })?.campo, 'correo');
+  assert.equal(apartar.validarContacto({ ...CONTACTO, correo: `${'x'.repeat(250)}@ej.com` })?.campo, 'correo');
+  assert.equal(apartar.validarContacto({ ...CONTACTO, telefono: '444555012' })?.campo, 'telefono');
+  assert.equal(apartar.validarContacto({ ...CONTACTO, entrega: 'envio' })?.campo, 'direccion');
+  assert.equal(apartar.validarContacto({ ...CONTACTO, entrega: 'envio', direccion: 'Calle corta 1' })?.campo, 'direccion');
+  assert.equal(apartar.validarContacto({ ...CONTACTO, entrega: 'envio', direccion: 'x'.repeat(301) })?.campo, 'direccion');
+  assert.equal(apartar.validarContacto({ ...CONTACTO, entrega: 'envio', direccion: 'Calle Hidalgo 129, Centro, Soledad, SLP, 78430' }), null);
+  // Cada falla trae el mismo texto que el servidor, para que el cliente lea lo mismo con red o sin ella.
+  assert.equal(apartar.validarContacto({ ...CONTACTO, telefono: '1' })?.error, 'Tu WhatsApp debe tener 10 dígitos.');
+  assert.equal(apartar.validarContacto({ ...CONTACTO, correo: '' })?.error, 'Revisa tu correo: ahí te mandamos tu ticket.');
+  // Con recoger en tienda la dirección no se pide ni se valida.
+  assert.equal(apartar.validarContacto({ ...CONTACTO, direccion: 'lo que sea' }), null);
+});
+
+test('telefonoDe y CORREO_VALIDO de apartar.js siguen las mismas reglas que el servidor (pedidos.ts y correo-cliente.ts)', async () => {
+  const { telefonoDe } = await import('./pedidos.ts');
+  const { CORREO_VALIDO } = await import('./correo-cliente.ts');
+  for (const valor of ['4445550123', '444 555 0123', '+52 444 555 0123', '524445550123', '44455501', '44455501234', '', null, undefined, 4445550123])
+    assert.equal(apartar.telefonoDe(valor), telefonoDe(valor), String(valor));
+  for (const correo of ['ana@ejemplo.com', 'a@b.co', 'a@b', 'sin-arroba.com', 'a b@c.com', '@c.com', 'a@@c.com', `${'x'.repeat(65)}@c.com`, 'a@c.c'])
+    assert.equal(apartar.CORREO_VALIDO.test(correo), CORREO_VALIDO.test(correo), correo);
+});
+
+test('cuerpoCompra arma { id, codigos, entrega, recoge_en, nombre, telefono, correo, direccion } y textoTarjeta dice el total', () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  assert.deepEqual(apartar.cuerpoCompra(id, ['ED-000123'], 'tienda', 'salk', { ...CONTACTO, nombre: '  Ana   Prueba ', correo: ' ANA@Ejemplo.com ', telefono: '444 555 0123' }),
+    { id, codigos: ['ED-000123'], entrega: 'tienda', recoge_en: 'salk', nombre: 'Ana Prueba', telefono: '4445550123', correo: 'ana@ejemplo.com', direccion: '' });
+  // Envío: sin recoge_en (sale de Soledad) y con la dirección; recoger: la dirección no viaja aunque el campo la traiga.
+  const dir = 'Calle Hidalgo 129, Centro, Soledad, SLP, 78430';
+  assert.deepEqual(apartar.cuerpoCompra(id, ['ED-000123', 'ED-000124'], 'envio', 'salk', { ...CONTACTO, entrega: 'envio', direccion: ` ${dir} ` }),
+    { id, codigos: ['ED-000123', 'ED-000124'], entrega: 'envio', recoge_en: '', nombre: 'Ana Prueba', telefono: '4445550123', correo: 'ana@ejemplo.com', direccion: dir });
+  assert.equal(apartar.cuerpoCompra(id, ['ED-000123'], 'tienda', '', { ...CONTACTO, direccion: dir }).direccion, '');
+  assert.equal(apartar.textoTarjeta(45000), 'Pagar $450 con tarjeta');
+  assert.equal(apartar.textoTarjeta(34900), 'Pagar $349 con tarjeta');
+});
+
+test('portal.html: el formulario del invitado usa los tipos nativos, labels reales y los topes del servidor', () => {
+  const html = readFileSync('public/portal.html', 'utf8');
+  const form = html.match(/<form class="apartar-contacto"[\s\S]*?<\/form>/)![0];
+  const campo = (id: string) => form.match(new RegExp(`<(?:input|textarea)[^>]*id="${id}"[^>]*>`))![0];
+  for (const id of ['contacto-nombre', 'contacto-correo', 'contacto-telefono', 'contacto-direccion'])
+    assert.match(form, new RegExp(`<label for="${id}">`), `${id} lleva su label`);
+  assert.match(campo('contacto-nombre'), /autocomplete="name"/);
+  assert.match(campo('contacto-nombre'), /maxlength="80"/);
+  assert.match(campo('contacto-correo'), /type="email"/);
+  assert.match(campo('contacto-correo'), /inputmode="email"/);
+  assert.match(campo('contacto-correo'), /autocomplete="email"/);
+  assert.match(campo('contacto-correo'), /maxlength="254"/);
+  assert.match(campo('contacto-telefono'), /type="tel"/);
+  assert.match(campo('contacto-telefono'), /inputmode="numeric"/);
+  assert.match(campo('contacto-telefono'), /autocomplete="tel-national"/);
+  // Un autollenado con lada y formato («+52 (444) 555-0123», 18 caracteres) cabe entero: el servidor se queda con los dígitos.
+  assert.ok(Number(/maxlength="(\d+)"/.exec(campo('contacto-telefono'))![1]) >= '+52 (444) 555-0123'.length);
+  assert.match(form, /<textarea[^>]*id="contacto-direccion"[^>]*autocomplete="street-address"[^>]*maxlength="300"/);
+  assert.match(form, /Mercado Pago/);
+  assert.match(form, /30 minutos/);
+  // Sin aviso de privacidad de compras en línea publicado, el formulario no lo enlaza ni dice que se acepta uno (ver el reporte de la Tarea 11).
+  assert.doesNotMatch(form, /privacidad/i);
+  // El botón de tarjeta vive en el resumen, oculto hasta que la config diga que hay pago en línea.
+  assert.match(html, /<button class="apartar-tarjeta" type="button" hidden>/);
+  assert.match(html, /<form class="apartar-contacto" hidden novalidate>/);
+});
+
+const poner = (nombre: string, valor: unknown) => Object.defineProperty(globalThis, nombre, { value: valor, configurable: true, writable: true });
+const SOCIO = { nombre: 'Ana Socia', telefono: '+524445550123' };
+
+/** El navegador de mentira de la compra con tarjeta: fetch, localStorage (`guardado`), sessionStorage (`sesion`) y location. `responder` encola lo que contesta el servidor. */
+function navegador() {
+  const llamadas: any[] = [], guardado: Record<string, string> = {}, sesion: Record<string, string> = {}, destino = { href: '' };
+  const cola: any[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: any) => {
+    llamadas.push(init?.body ? { url, ...JSON.parse(init.body) } : { url, consulta: true });   // sin cuerpo = GET del ticket guardado
+    const r = cola.shift();
+    if (r instanceof Error) throw r;
+    return new Response(JSON.stringify(r.cuerpo), { status: r.status, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  poner('localStorage', { setItem: (k: string, v: string) => { guardado[k] = v; }, getItem: (k: string) => guardado[k] ?? null, removeItem: (k: string) => { delete guardado[k]; } });
+  poner('sessionStorage', { setItem: (k: string, v: string) => { sesion[k] = v; }, getItem: (k: string) => sesion[k] ?? null, removeItem: (k: string) => { delete sesion[k]; } });
+  poner('location', destino);
+  return { llamadas, guardado, sesion, destino, responder: (...r: any[]) => cola.push(...r), restaurar: () => { globalThis.fetch = original; } };
+}
+const EXITO = { status: 201, cuerpo: { folio: 9, url_pago: 'https://www.mercadopago.com.mx/checkout/v1/redirect?pref_id=prueba', ticket: `/pedido/${'a'.repeat(43)}` } };
+const llenar = (d: any, v: Partial<typeof CONTACTO>) => {
+  d.nodo('.contacto-nombre').value = v.nombre ?? CONTACTO.nombre; d.nodo('.contacto-correo').value = v.correo ?? CONTACTO.correo;
+  d.nodo('.contacto-telefono').value = v.telefono ?? CONTACTO.telefono; d.nodo('.contacto-direccion').value = v.direccion ?? '';
+};
+const enviarContacto = (d: any) => d.nodo('.apartar-contacto').oyentes.submit({ preventDefault() {} });
+const vistaCon = (d: any) => ['invitado', 'form', 'contacto', 'listo', 'vacio'].filter((v) => !d.nodo(`.apartar-${v}`).hidden);
+
+test('pago_tarjeta false: el resumen es el de hoy; el botón de tarjeta y el formulario quedan ocultos y el invitado ve su hoja de siempre', () => {
+  const d = dominio();
+  const hoja = apartar.iniciarApartar({ api: async () => { throw new Error('no debe llamarse'); }, estaListo: () => true, irAAcceso: () => {}, conTarjeta: () => false, datosSocio: () => SOCIO });
+  hoja.abrir([PIEZA]);
+  assert.deepEqual(vistaCon(d), ['form']);
+  assert.equal(d.nodo('.apartar-tarjeta').hidden, true);
+  assert.equal(d.nodo('.apartar-tarjeta-nota').hidden, true);
+  assert.equal(d.nodo('.apartar-contacto').hidden, true);
+  assert.equal(d.nodo('.apartar-otras').hidden, true);
+  assert.equal(d.nodo('.apartar-transferencia').hidden, false);
+  assert.equal(d.nodo('.apartar-enviar').hidden, false);
+  assert.equal(d.nodo('.apartar-enviar').textContent, 'Apartar por $100');
+  assert.equal(d.nodo('.apartar-form').dataset.tarjeta, undefined);
+  // Sin sesión: la hoja de invitado (registro o WhatsApp), sin camino de tarjeta.
+  const e = dominio();
+  const invitada = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => false });
+  invitada.abrir([PIEZA]);
+  assert.deepEqual(vistaCon(e), ['invitado']);
+  assert.equal(e.nodo('.apartar-form').hidden, true, 'el resumen, y con él la tarjeta, ni se muestra');
+  // Sin la opción (portal anterior) pasa lo mismo.
+  const f = dominio();
+  apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {} }).abrir([PIEZA]);
+  assert.deepEqual(vistaCon(f), ['invitado']);
+});
+
+test('con sesión y pago_tarjeta: «Pagar $total con tarjeta» es el botón principal, la transferencia queda debajo y el formulario trae nombre y teléfono del socio', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => { throw new Error('la tarjeta no usa /api/portal'); }, estaListo: () => true, irAAcceso: () => {},
+      conTarjeta: () => true, datosSocio: () => SOCIO });
+    hoja.abrir([PIEZA]);
+    assert.deepEqual(vistaCon(d), ['form']);
+    assert.equal(d.nodo('.apartar-tarjeta').hidden, false);
+    assert.equal(d.nodo('.apartar-tarjeta').textContent, 'Pagar $250 con tarjeta');
+    assert.equal(d.nodo('.apartar-tarjeta-nota').hidden, false);
+    assert.equal(d.nodo('.apartar-enviar').hidden, false);
+    assert.equal(d.nodo('.apartar-enviar').textContent, 'Apartar con $100 (transferencia)');
+    assert.equal(d.nodo('.apartar-transferencia').hidden, false);
+    assert.equal(d.nodo('.apartar-otras').hidden, true);
+    assert.equal(typeof d.nodo('.apartar-form').dataset.tarjeta, 'string');   // el CSS la baja a botón secundario
+    // El envío cambia el total del botón.
+    d.radios[0].checked = false; d.radios[1].checked = true; d.radios[1].oyentes.change();
+    assert.equal(d.nodo('.apartar-tarjeta').textContent, 'Pagar $349 con tarjeta');
+    // Toca la tarjeta: formulario con nombre y teléfono del socio; pide correo y, por el envío, la dirección.
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.deepEqual(vistaCon(d), ['contacto']);
+    assert.equal(d.nodo('.apartar-titulo').textContent, 'Pagar con tarjeta');
+    assert.equal(d.nodo('.contacto-nombre').value, 'Ana Socia');
+    assert.equal(d.nodo('.contacto-telefono').value, '4445550123');
+    assert.equal(d.nodo('.contacto-total').textContent, 'Total $349');
+    assert.equal(d.nodo('.contacto-direccion-bloque').hidden, false);
+    assert.equal(d.nodo('.contacto-enviar').textContent, 'Ir a pagar $349');
+    // Volver conserva el resumen; recoger en tienda esconde la dirección.
+    d.nodo('.contacto-volver').oyentes.click();
+    assert.deepEqual(vistaCon(d), ['form']);
+    d.radios[0].checked = true; d.radios[1].checked = false; d.radios[0].oyentes.change();
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.equal(d.nodo('.contacto-direccion-bloque').hidden, true);
+    assert.equal(d.nodo('.contacto-enviar').textContent, 'Ir a pagar $250');
+    assert.equal(nav.llamadas.length, 0);
+  } finally { nav.restaurar(); }
+});
+
+test('sin sesión y pago_tarjeta: el invitado ve el resumen con «Pagar con tarjeta», sin la transferencia, y «otras formas» lleva a registro o WhatsApp', () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true, datosSocio: () => null });
+    hoja.abrir([PIEZA, OTRA]);
+    assert.deepEqual(vistaCon(d), ['form']);
+    assert.deepEqual(d.renglones(), ['Chamarra Levis · $250', 'Blusa floral · $40']);
+    assert.equal(d.nodo('.apartar-tarjeta').textContent, 'Pagar $290 con tarjeta');
+    assert.equal(d.nodo('.apartar-transferencia').hidden, true);
+    assert.equal(d.nodo('.apartar-enviar').hidden, true);
+    assert.equal(d.nodo('.apartar-otras').hidden, false);
+    d.nodo('.apartar-otras').oyentes.click();
+    assert.deepEqual(vistaCon(d), ['invitado']);
+    assert.equal(decodeURIComponent(d.nodo('.apartar-whatsapp').href), 'https://wa.me/524445437754?text=Quiero estos productos: ED-000123, ED-000124');
+    // Sin socio no hay nada que prellenar: el formulario sale vacío.
+    hoja.abrir([PIEZA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.equal(d.nodo('.contacto-nombre').value ?? '', '');
+  } finally { nav.restaurar(); }
+});
+
+test('enviar el formulario: valida antes de llamar, manda el cuerpo, guarda solo la ruta del ticket, mide y va a Mercado Pago', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+    d.nodo('.apartar-recoge').value = 'salk';
+    hoja.abrir([PIEZA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    // Correo sin arroba: error en su campo, sin red.
+    llenar(d, { correo: 'ana.ejemplo.com' });
+    await enviarContacto(d);
+    assert.equal(nav.llamadas.length, 0);
+    assert.equal(d.nodo('.contacto-correo-error').textContent, 'Revisa tu correo: ahí te mandamos tu ticket.');
+    assert.equal(d.nodo('.contacto-correo').attrs['aria-invalid'], 'true');
+    assert.equal(d.nodo('.contacto-nombre-error').textContent, '');
+    // Bien: un solo POST con el cuerpo de la Tarea 4, y al terminar la persona está en Mercado Pago.
+    nav.responder(EXITO);
+    llenar(d, {});
+    await enviarContacto(d);
+    assert.equal(nav.llamadas.length, 1);
+    assert.match(nav.llamadas[0].id, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(nav.llamadas[0], { url: '/api/en-linea/comprar', id: nav.llamadas[0].id, codigos: ['ED-000123'], entrega: 'tienda', recoge_en: 'salk',
+      nombre: 'Ana Prueba', telefono: '4445550123', correo: 'ana@ejemplo.com', direccion: '' });
+    assert.equal(nav.destino.href, EXITO.cuerpo.url_pago);
+    assert.deepEqual(nav.guardado, { 'pedidos-por-pagar': JSON.stringify([EXITO.cuerpo.ticket]) });   // solo la ruta: ni nombre, ni teléfono, ni correo
+    assert.deepEqual(d.eventos, [{ evento: 'pagar_tarjeta', codigo: 'ED-000123', origen: 'portal' }]);
+    assert.equal(d.nodo('.contacto-enviar').disabled, false);   // volver con «atrás» no deja el botón muerto
+    assert.equal(d.nodo('.contacto-correo').attrs['aria-invalid'], undefined, 'se limpia al reintentar');
+  } finally { nav.restaurar(); }
+});
+
+test('el doble toque no manda dos pedidos y un reintento sin respuesta usa el mismo id; tras 502, 503 o 409 el siguiente intento usa otro', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+    hoja.abrir([PIEZA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    llenar(d, {});
+    // Doble toque: el botón queda deshabilitado mientras la petición vuela.
+    const delServidor = globalThis.fetch;
+    let soltar!: (r: unknown) => void;
+    globalThis.fetch = (async (...a: [any, any]) => { await new Promise((r) => { soltar = r; }); return delServidor(...a); }) as typeof fetch;
+    nav.responder(EXITO);
+    const primero = enviarContacto(d);
+    assert.equal(d.nodo('.contacto-enviar').disabled, true);
+    soltar(null); await primero;
+    globalThis.fetch = delServidor;
+    assert.equal(nav.llamadas.length, 1);
+    assert.equal(d.nodo('.contacto-enviar').disabled, false);
+
+    // Se cae la red (dos veces): mismo id. Un 502: id nuevo. Un 503: id nuevo. Un 409 de tope: id nuevo.
+    nav.llamadas.length = 0; nav.destino.href = '';
+    nav.responder(new TypeError('Failed to fetch'), new TypeError('Failed to fetch'),
+      { status: 502, cuerpo: { error: 'No pudimos abrir el pago. Intenta de nuevo.' } },
+      { status: 503, cuerpo: { error: 'Servicio no disponible.' } },
+      { status: 409, cuerpo: { error: 'Ya tienes 2 pedidos esperando pago. Págalos o espera 30 minutos a que se liberen.' } }, EXITO);
+    await enviarContacto(d);
+    assert.match(d.nodo('.contacto-error').textContent, /No pudimos conectar.*no se hace el pedido dos veces/);
+    await enviarContacto(d);
+    await enviarContacto(d);
+    assert.equal(d.nodo('.contacto-error').textContent, 'No pudimos abrir el pago. Intenta de nuevo.');
+    await enviarContacto(d);
+    assert.equal(d.nodo('.contacto-error').textContent, 'Servicio no disponible.');
+    await enviarContacto(d);
+    assert.match(d.nodo('.contacto-error').textContent, /^Ya tienes 2 pedidos esperando pago/);
+    assert.deepEqual(vistaCon(d), ['contacto']);   // el formulario sigue ahí con lo escrito
+    await enviarContacto(d);
+    const ids = nav.llamadas.map((l) => l.id);
+    assert.equal(ids.length, 6);
+    assert.deepEqual([ids[0] === ids[1], ids[1] === ids[2]], [true, true], 'sin respuesta (y el 502 que sigue) usan el mismo id');
+    assert.equal(new Set(ids).size, 4, 'cada respuesta del servidor gasta el id: 502, 503 y 409 cambian el siguiente');
+    assert.equal(nav.destino.href, EXITO.cuerpo.url_pago);
+    assert.equal(d.nodo('.contacto-error').textContent, '');
+  } finally { nav.restaurar(); }
+});
+
+test('un 400 con campo pone el error en ese campo; otro 400 usa el espacio general; una url_pago que no es https no se visita', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+    hoja.abrir([PIEZA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    llenar(d, {});
+    nav.responder({ status: 400, cuerpo: { error: 'Escribe tu nombre (hasta 80 letras).', campo: 'nombre' } },
+      { status: 400, cuerpo: { error: 'Pedido inválido.' } },
+      { status: 201, cuerpo: { folio: 9, url_pago: 'javascript:alert(1)', ticket: '/pedido/x' } });
+    await enviarContacto(d);
+    assert.equal(d.nodo('.contacto-nombre-error').textContent, 'Escribe tu nombre (hasta 80 letras).');
+    assert.equal(d.nodo('.contacto-error').textContent, '');
+    await enviarContacto(d);
+    assert.equal(d.nodo('.contacto-error').textContent, 'Pedido inválido.');
+    assert.equal(d.nodo('.contacto-nombre-error').textContent, '', 'se limpia al reintentar');
+    await enviarContacto(d);
+    assert.equal(nav.destino.href, '');
+    assert.equal(d.nodo('.contacto-error').textContent, 'No pudimos abrir el pago. Intenta de nuevo.');
+    assert.deepEqual(nav.guardado, {});
+  } finally { nav.restaurar(); }
+});
+
+test('el servidor responde sin url_pago (ese pedido ya se pagó): abre su ticket en vez de pagar otra vez; un ticket mal formado no se abre', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+    hoja.abrir([PIEZA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    llenar(d, {});
+    nav.responder({ status: 200, cuerpo: { folio: 9, ticket: EXITO.cuerpo.ticket } });
+    await enviarContacto(d);
+    assert.equal(nav.destino.href, EXITO.cuerpo.ticket);
+    assert.deepEqual(d.eventos, [], 'no se mide un pago que no se hizo');
+    assert.equal(d.nodo('.contacto-error').textContent, '');
+    // Sin url_pago y con algo que no tiene la forma de un ticket: ni se abre ni se va a pagar.
+    nav.destino.href = '';
+    nav.responder({ status: 200, cuerpo: { folio: 9, ticket: 'https://malo.example/pedido/x' } });
+    await enviarContacto(d);
+    assert.equal(nav.destino.href, '');
+    assert.equal(d.nodo('.contacto-error').textContent, 'No pudimos abrir el pago. Intenta de nuevo.');
+  } finally { nav.restaurar(); }
+});
+
+test('409 con no_disponibles al pagar: quita la pieza del resumen y del carrito, vuelve al resumen y el siguiente intento usa otro id; si no queda ninguna, lo dice', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const agotadas: string[][] = [];
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true, alAgotarse: (c: string[]) => agotadas.push(c) });
+    hoja.abrir([PIEZA, OTRA], 'carrito');
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    llenar(d, {});
+    nav.responder({ status: 409, cuerpo: { error: 'Una pieza ya no está disponible.', no_disponibles: ['ED-000124'] } }, EXITO);
+    await enviarContacto(d);
+    assert.deepEqual(agotadas, [['ED-000124']]);
+    assert.deepEqual(vistaCon(d), ['form']);
+    assert.deepEqual(d.renglones(), ['Chamarra Levis · $250']);
+    assert.match(d.nodo('.apartar-error').textContent, /^Se vendió Blusa floral y la quitamos de tu pedido\. Revisa el total y vuelve a pagar\.$/);
+    assert.equal(d.nodo('.apartar-tarjeta').textContent, 'Pagar $250 con tarjeta');
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    await enviarContacto(d);
+    assert.deepEqual(nav.llamadas.map((l) => l.codigos), [['ED-000123', 'ED-000124'], ['ED-000123']]);
+    assert.notEqual(nav.llamadas[0].id, nav.llamadas[1].id);
+    // Ninguna queda (otra hoja, sin el ticket del éxito anterior).
+    delete nav.guardado['pedidos-por-pagar'];
+    const e = dominio();
+    nav.responder({ status: 404, cuerpo: { error: 'x', no_disponibles: ['ED-000123'] } });
+    const sola = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+    sola.abrir([PIEZA]);
+    e.nodo('.apartar-tarjeta').oyentes.click();
+    llenar(e, {});
+    await enviarContacto(e);
+    assert.deepEqual(vistaCon(e), ['vacio']);
+  } finally { nav.restaurar(); }
+});
+
+test('envío con tarjeta: manda la dirección y no manda recoge_en; sin dirección el error cae en su campo y no hay red', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => true, irAAcceso: () => {}, conTarjeta: () => true, datosSocio: () => SOCIO });
+    d.nodo('.apartar-recoge').value = 'salk';
+    hoja.abrir([TERCERA]);
+    d.radios[0].checked = false; d.radios[1].checked = true; d.radios[1].oyentes.change();
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    llenar(d, { nombre: 'Ana Socia', telefono: '4445550123', direccion: 'Calle Hidalgo 129, Centro, Soledad, SLP, 78430' });
+    nav.responder(EXITO);
+    await enviarContacto(d);
+    const { id: _id, ...resto } = nav.llamadas[0];
+    assert.deepEqual(resto, { url: '/api/en-linea/comprar', codigos: ['ED-000125'], entrega: 'envio', recoge_en: '', nombre: 'Ana Socia', telefono: '4445550123',
+      correo: 'ana@ejemplo.com', direccion: 'Calle Hidalgo 129, Centro, Soledad, SLP, 78430' });
+    nav.llamadas.length = 0;
+    llenar(d, { direccion: '' });
+    await enviarContacto(d);
+    assert.equal(nav.llamadas.length, 0);
+    assert.match(d.nodo('.contacto-direccion-error').textContent, /^Escribe la dirección completa del envío/);
+  } finally { nav.restaurar(); }
+});
+
+/* ---------- volver de Mercado Pago sin pagar (fix de la revisión de la Tarea 11) ---------- */
+
+const RUTA = `/pedido/${'a'.repeat(43)}`;
+
+const GUARDADAS = 'pedidos-por-pagar';
+
+test('con un pedido por pagar de las mismas piezas en este navegador no se crea otro: avisa, lleva a «Pedidos por pagar» y no toca el carrito (ni cambiando la entrega)', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const agotadas: string[][] = [], apartadas: string[][] = [];
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true,
+      alAgotarse: (c: string[]) => agotadas.push(c), alApartar: (c: string[]) => apartadas.push(c) });
+    hoja.abrir([PIEZA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    llenar(d, {});
+    nav.responder(EXITO);
+    await enviarContacto(d);
+    assert.equal(nav.guardado[GUARDADAS], JSON.stringify([EXITO.cuerpo.ticket]));
+    // Regresa con «atrás», vuelve al resumen, cambia a envío y toca la tarjeta otra vez: el pedido anterior sigue reteniendo las piezas.
+    d.nodo('.contacto-volver').oyentes.click();
+    d.radios[0].checked = false; d.radios[1].checked = true; d.radios[1].oyentes.change();
+    nav.llamadas.length = 0;
+    nav.responder({ status: 200, cuerpo: { estado: 'por_pagar', folio: 9, codigos: ['ED-000123'] } });
+    await d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.deepEqual(nav.llamadas, [{ url: `/api/en-linea/ticket/${'a'.repeat(43)}`, consulta: true }]);   // ni un POST a /comprar
+    assert.deepEqual(vistaCon(d), ['form']);
+    // No dice «se vendió»: dice que ya hay un pedido con estas piezas y adónde ir.
+    assert.equal(d.nodo('.apartar-error').textContent, 'Ya tienes un pedido esperando pago con estas piezas. Págalo o cancélalo en «Pedidos por pagar»; si no, se libera solo en unos minutos.');
+    assert.equal(d.nodo('.apartar-pendiente').hidden, false);
+    assert.equal(d.nodo('.apartar-pendiente').href, '#por-pagar');
+    assert.equal(d.nodo('.apartar-tarjeta').disabled, false);
+    assert.deepEqual([agotadas, apartadas], [[], []], 'el carrito no se toca');
+    assert.equal(nav.guardado[GUARDADAS], JSON.stringify([EXITO.cuerpo.ticket]), 'sigue guardado mientras espere pago');
+    // Tocar el enlace cierra la hoja (la navegación a #por-pagar sigue sola).
+    d.nodo('.apartar-pendiente').oyentes.click();
+    assert.equal(d.dialogo.abierto, false);
+    // Reabrir la hoja esconde el aviso.
+    hoja.abrir([PIEZA]);
+    assert.equal(d.nodo('.apartar-pendiente').hidden, true);
+  } finally { nav.restaurar(); }
+});
+
+const OTRA_RUTA = `/pedido/${'b'.repeat(43)}`;
+test('un pedido por pagar con OTRAS piezas no impide comprar: el servidor decide', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+    nav.guardado[GUARDADAS] = JSON.stringify([OTRA_RUTA]);
+    hoja.abrir([PIEZA]);
+    nav.responder({ status: 200, cuerpo: { estado: 'por_pagar', folio: 9, codigos: ['ED-000999'] } });
+    await d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.equal(nav.llamadas.length, 1, 'sí consulta el pedido pendiente');
+    assert.deepEqual(vistaCon(d), ['contacto']);
+    assert.equal(d.nodo('.apartar-pendiente').hidden, true);
+    assert.equal(d.nodo('.apartar-error').textContent, '');
+    assert.equal(nav.guardado[GUARDADAS], JSON.stringify([OTRA_RUTA]), 'ese pedido sigue por pagar: su ruta se queda');
+    llenar(d, {});
+    nav.responder(EXITO);
+    await enviarContacto(d);
+    assert.equal(nav.llamadas.at(-1).url, '/api/en-linea/comprar');
+    assert.equal(nav.destino.href, EXITO.cuerpo.url_pago);
+    // La ruta nueva se suma a la anterior (las dos esperan pago).
+    assert.deepEqual(JSON.parse(nav.guardado[GUARDADAS]), [OTRA_RUTA, EXITO.cuerpo.ticket]);
+  } finally { nav.restaurar(); }
+});
+
+test('un ticket guardado que ya no espera pago (cancelado, confirmando, 404) se olvida; sin red o con 5xx se queda; uno mal formado ni se consulta; la compra sigue', async () => {
+  const casos: [string, any, boolean, boolean][] = [   // [nombre, respuesta, se consulta, la ruta se queda]
+    ['cancelado', { status: 200, cuerpo: { estado: 'cancelado' } }, true, false],
+    ['confirmando', { status: 200, cuerpo: { estado: 'confirmando' } }, true, false],
+    ['404', { status: 404, cuerpo: { error: 'Ticket no encontrado.' } }, true, false],
+    ['sin red', new TypeError('Failed to fetch'), true, true],
+    ['503', { status: 503, cuerpo: { error: 'Servicio no disponible.' } }, true, true],
+    ['mal formado', null, false, false],
+  ];
+  for (const [nombre, respuesta, consulta, seQueda] of casos) {
+    const d = dominio(); const nav = navegador();
+    try {
+      const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+      nav.guardado[GUARDADAS] = JSON.stringify([respuesta ? RUTA : 'https://malo.example/pedido/x']);
+      hoja.abrir([PIEZA]);
+      if (respuesta) nav.responder(respuesta);
+      await d.nodo('.apartar-tarjeta').oyentes.click();
+      assert.equal(nav.llamadas.length, consulta ? 1 : 0, nombre);
+      assert.equal(nav.guardado[GUARDADAS]?.includes(RUTA) ?? false, seQueda, `${nombre}: ${seQueda ? 'se queda' : 'se olvida'}`);
+      assert.deepEqual(vistaCon(d), ['contacto'], nombre);
+      assert.equal(d.nodo('.apartar-pendiente').hidden, true, nombre);
+      llenar(d, {});
+      nav.responder(EXITO);
+      await enviarContacto(d);   // y la compra se manda
+      assert.equal(nav.llamadas.at(-1).url, '/api/en-linea/comprar', nombre);
+      assert.equal(nav.destino.href, EXITO.cuerpo.url_pago, nombre);
+    } finally { nav.restaurar(); }
+  }
+});
+
+test('el 409 del tope por cliente ofrece ir a «Pedidos por pagar» solo si este navegador tiene alguno; otro 409 no', async () => {
+  const TOPE = { status: 409, cuerpo: { error: 'Ya tienes 2 pedidos esperando pago. Págalos, cancela alguno o intenta otra vez a las 2:15 p. m., cuando se libere el primero.', tope: 'cliente' } };
+  const OTRO = { status: 409, cuerpo: { error: 'Hay muchos pedidos esperando pago.' } };
+  for (const [guardadas, respuesta, ofrece] of [[true, TOPE, true], [false, TOPE, false], [true, OTRO, false]] as const) {
+    const d = dominio(); const nav = navegador();
+    try {
+      const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+      hoja.abrir([PIEZA]);
+      d.nodo('.apartar-tarjeta').oyentes.click();
+      llenar(d, {});
+      // Se guarda después de abrir: lo que se consulta al tocar la tarjeta ya pasó; aquí solo importa lo que hay al fallar.
+      if (guardadas) nav.guardado[GUARDADAS] = JSON.stringify([RUTA]);
+      nav.responder(respuesta);
+      await enviarContacto(d);
+      assert.equal(d.nodo('.contacto-error').textContent, respuesta.cuerpo.error);
+      assert.equal(d.nodo('.contacto-pendiente').hidden, !ofrece);
+      // Volver a intentar esconde el enlace.
+      nav.responder(EXITO);
+      await enviarContacto(d);
+      assert.equal(d.nodo('.contacto-pendiente').hidden, true);
+    } finally { nav.restaurar(); }
+  }
+});
+
+test('volver a tocar la tarjeta no pisa el nombre ni el teléfono ya escritos, y un 409 que regresa al resumen lleva el foco al título', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => true, irAAcceso: () => {}, conTarjeta: () => true, datosSocio: () => SOCIO });
+    hoja.abrir([PIEZA, OTRA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.equal(d.nodo('.contacto-nombre').value, 'Ana Socia');
+    d.nodo('.contacto-nombre').value = 'Ana M. Socia'; d.nodo('.contacto-telefono').value = '4441112233';
+    d.nodo('.contacto-volver').oyentes.click();
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.equal(d.nodo('.contacto-nombre').value, 'Ana M. Socia');
+    assert.equal(d.nodo('.contacto-telefono').value, '4441112233');
+    // Foco al volver al resumen por una pieza vendida.
+    let foco = 0;
+    d.nodo('.apartar-titulo').focus = () => { foco++; };
+    llenar(d, {});
+    nav.responder({ status: 409, cuerpo: { error: 'x', no_disponibles: ['ED-000124'] } });
+    await enviarContacto(d);
+    assert.deepEqual(vistaCon(d), ['form']);
+    assert.equal(foco, 1);
+  } finally { nav.restaurar(); }
 });

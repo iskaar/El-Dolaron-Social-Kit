@@ -34,43 +34,35 @@ export const ritmoDe = (meta, dia) => (meta && Number.isFinite(meta.ritmo_pct) ?
 /** Cuanto de los 7 dias queda despues de hoy. */
 export const diasQuedan = (dia) => 7 - Math.min(Math.max(dia, 1), 7);
 
-/** Nombre de una meta (#1057): n = 0 es la meta base (sin bono); 1..totalBono son las metas con bono (la última, «La grande»). */
-export const nombreMeta = (n, totalBono) => (n === 0 ? 'Meta base (sin bono)' : totalBono > 1 && n === totalBono ? 'La grande' : `Meta ${n}`);
+/** Nombre de una meta: Meta 1, Meta 2, Meta 3 y la ultima, «La grande». */
+export const nombreMeta = (n, total) => (total > 1 && n === total ? 'La grande' : `Meta ${n}`);
 
 /**
- * Las metas de la tienda como las pinta /retos, /caja (#935, #1057) y la tarjeta de liga (#1038).
- * `metas` trae la base (`n: 0, es_base: true, bono: 0`) y, si hay meta tope, las metas con bono (`n: 1..N`, con `bono` = bolsa TOTAL acumulada en centavos al llegar).
- * La meta base NO mueve ninguna barra de bono: mientras `enBase` es true se llena la palabra BONO de abajo hacia arriba; al superarla arranca la barra por etapas desde 0 %.
+ * Las metas de la tienda como las pinta /retos, /caja (#935) y la tarjeta de liga (#1038).
+ * `metas` trae las metas con bono (`n: 1..N`, con `bono` = bolsa fija en centavos al alcanzar esa meta; no es comision continua ni se suman).
+ * La primer barra va de 0 % a Meta 1 y lleva `minima_pct` (el marcador de la venta minima dentro de esa barra).
  */
 export function panelMetas(metas) {
-  const cruda = metas ?? [];
-  const esBaseDe = (x) => (typeof x.es_base === 'boolean' ? x.es_base : x.n === 0);
-  const totalBono = cruda.filter((x) => !esBaseDe(x)).length;
-  let idxBono = 0;
-  const lista = cruda.map((x) => {
-    const es_base = esBaseDe(x);
-    const num = es_base ? 0 : (x.n > 0 ? x.n : ++idxBono);
-    return { ...x, n: num, es_base, bono: Number.isFinite(x.bono) ? x.bono : 0, etiqueta: nombreMeta(num, totalBono) };
-  });
-  const base = lista.find((x) => x.es_base) ?? null;
-  const metasBono = lista.filter((x) => !x.es_base);
+  const cruda = (metas ?? []).filter((x) => !x.es_base && x.n > 0);
+  const total = cruda.length;
+  const lista = cruda.map((x) => ({
+    ...x,
+    bono: Number.isFinite(x.bono) ? x.bono : 0,
+    minima_pct: Number.isFinite(x.minima_pct) ? x.minima_pct : null,
+    etiqueta: nombreMeta(x.n, total),
+  }));
   const actual = lista.find((x) => !x.lograda) ?? null;
-  const siguienteBono = metasBono.find((x) => !x.lograda) ?? null;
-  const enBase = Boolean(base && !base.lograda);
-  const bonoActivo = Boolean(base && base.lograda);
+  const logradasLista = lista.filter((x) => x.lograda);
+  const ultimaLograda = logradasLista.at(-1) ?? null;
   return {
     vacio: lista.length === 0,
     completa: lista.length > 0 && !actual,
-    enBase,
-    bonoActivo,
-    base,
-    metasBono,
     actual,
-    siguienteBono,
+    ultimaLograda,
+    bonoGanado: ultimaLograda?.bono ?? 0,
     lista,
-    logradas: lista.filter((x) => x.lograda).length,
-    logradasBono: metasBono.filter((x) => x.lograda).length,
-    totalBono,
+    logradas: logradasLista.length,
+    total,
   };
 }
 
@@ -82,37 +74,27 @@ export function porDelante(metas, dia) {
 
 /** Texto del estado de la tienda frente al ritmo; sin culpa: lo que falta se puede alcanzar. */
 export function estadoTienda(m) {
-  const { completa, actual, enBase, totalBono, siguienteBono } = panelMetas(m.metas);
-  const bolsa = Number.isFinite(m.tienda_bolsa) ? m.tienda_bolsa : 0;
+  const { completa, actual, logradas, total, bonoGanado } = panelMetas(m.metas);
+  const bolsa = Number.isFinite(m.tienda_bolsa) ? m.tienda_bolsa : bonoGanado;
   if (completa) {
-    if (totalBono === 0) {
-      return {
-        icono: '★',
-        texto: bolsa > 0
-          ? `¡BONO activado! Bolsa acumulada: ${pesos(bolsa, Math.floor)} (sigue creciendo con cada venta).`
-          : '¡Base cubierta! Todo lo vendido arriba de aquí suma bono.',
-      };
-    }
     return {
       icono: '★',
       texto: bolsa > 0
-        ? `¡Llegamos a la meta más grande! Bolsa acumulada: ${pesos(bolsa, Math.floor)} (sigue creciendo).`
+        ? `¡Llegamos a La grande! Bono ganado: ${pesos(bolsa, Math.floor)}.`
         : '¡Llegamos a la meta más grande de la semana!',
     };
   }
-  if (!enBase && actual) {
-    const destino = actual.n === totalBono && totalBono > 1 ? 'la grande' : actual.etiqueta;
-    const monto = actual.bono > 0 ? ` (bolsa total ${pesos(actual.bono, Math.floor)})` : '';
-    const acum = bolsa > 0 ? ` Llevan ${pesos(bolsa, Math.floor)} acumulados;` : '';
-    return { icono: '★', texto: `¡BONO activado!${acum} vamos por ${destino}${monto}.` };
+  if (logradas > 0 && actual) {
+    const destino = actual.n === total && total > 1 ? 'La grande' : actual.etiqueta;
+    const monto = actual.bono > 0 ? ` (bono ${pesos(actual.bono, Math.floor)})` : '';
+    const ganado = bolsa > 0 ? `Bono ganado: ${pesos(bolsa, Math.floor)}. ` : '¡Ya hay bono! ';
+    return { icono: '★', texto: `${ganado}Vamos por ${destino}${monto}.` };
   }
-  const prox = siguienteBono?.bono > 0 ? ` Al llenarla arranca ${siguienteBono.etiqueta} (bolsa total ${pesos(siguienteBono.bono, Math.floor)}).` : '';
-  if (enBase) {
-    if (porDelante(m.metas, m.semana.dia)) return { icono: '▲', texto: `Vamos por delante del ritmo de la base (aún sin bono).${prox}` };
-    return { icono: '▼', texto: `Vamos por detrás del ritmo de la base (aún sin bono), todavía hay días para alcanzarlo.${prox}` };
+  const premio = actual?.bono > 0 ? ` Al alcanzar ${actual.etiqueta} ganan ${pesos(actual.bono, Math.floor)}.` : '';
+  if (porDelante(m.metas, m.semana.dia)) {
+    return { icono: '▲', texto: `Vamos por delante del ritmo (sin bono hasta alcanzar Meta 1).${premio}` };
   }
-  if (porDelante(m.metas, m.semana.dia)) return { icono: '▲', texto: 'Vamos por delante del ritmo.' };
-  return { icono: '▼', texto: 'Vamos por detrás del ritmo, todavía hay días para alcanzarlo.' };
+  return { icono: '▼', texto: `Vamos por detrás del ritmo, todavía hay días para alcanzarla.${premio}` };
 }
 
 /** Metas que se lograron desde la ultima visita (`vistas` = cuantas ya se celebraron esta semana); la mas alta va al final. */

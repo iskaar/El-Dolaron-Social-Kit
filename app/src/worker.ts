@@ -29,6 +29,7 @@ import {
 import { rutaAprobaciones } from './aprobaciones.ts';
 import { cajeroEnTurno, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
 import { rutaPush } from './push.ts';
+import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
 import { avisosDePedidos, marcarRenglon, type Accion } from './avisos-pedidos.ts';
@@ -74,6 +75,8 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
+import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
+import { mpActivo } from './mercadopago.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -81,7 +84,7 @@ import { rutaPortadasAdmin } from './portadas-admin.ts';
 import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML } from './mercadolibre.ts';
 import { pedirDescuento, quitarDescuento, validarDescuento, listarDescuentos, listarDuenos, promoDe, promoRestantes, buenFinDe } from './descuentos.ts';
 import { listarAltoValor, revisarConteo, ajustarExistencia, listarAjustes } from './conteo.ts';
-import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido } from './pedidos.ts';
+import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { rutaVender } from './vender.ts';
 import { avisoBusqueda } from './busqueda.ts';
@@ -2215,9 +2218,10 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     .all<ProductoVenta>();
   const productos = new Map(filas.map((f) => [f.id, f]));
   if (venta.pedido_id) {
-    // El precio pactado al apartar pertenece a D1, nunca al precio que envíe el navegador.
+    // El precio pactado al apartar pertenece a D1, nunca al precio que envíe el navegador. Lo pagado en línea (#1118, R19) se entrega a
+    // su precio pagado también para recoger; la línea ENVIO sigue siendo solo del envío.
     const { results: pactadas } = await env.DB.prepare(`select l.producto_id, l.precio from pedido_lineas l
-      join pedidos p on p.id = l.pedido_id where p.id = ?1 and p.estado = 'apartado' and p.entrega = 'envio'
+      join pedidos p on p.id = l.pedido_id where p.id = ?1 and p.estado = 'apartado' and (p.entrega = 'envio' or p.vendedora = '${VENDEDORA_EN_LINEA}')
       union all select '00000000-0000-4000-8000-000000000099', envio from pedidos
       where id = ?1 and estado = 'apartado' and entrega = 'envio' and envio > 0`)
       .bind(String(venta.pedido_id)).all<{ producto_id: string; precio: number }>();
@@ -2566,14 +2570,15 @@ async function corte(url: URL, env: Env, tienda: string): Promise<Response> {
        -- Lo devuelto en cupón (Issue #330) se quedó en el cajón.
        select forma_pago, count(*) as tickets, sum(total - dolarones - anticipo - devuelto + devuelto_cupon) as total,
               sum(dolarones - dolarones_devueltos) as dolarones
-       from ventas where creado_en >= ? and creado_en < ? and cancelada = 0 and tienda = ? group by forma_pago
+       from ventas where creado_en >= ? and creado_en < ? and cancelada = 0 and tienda = ? and caja <> '${CAJA_EN_LINEA}' group by forma_pago
        union all
        -- ponytail: pedidos y pedido_movimientos no guardan la tienda donde entro el dinero (solo caja; recoge_en es donde se recoge):
        -- siguen sumando todas. La caja solo pinta tickets y piezas (actualizarCorte), no estos importes (#912).
        select forma_pago, 0, sum(anticipo), 0 from pedidos where creado_en >= ? and creado_en < ? group by forma_pago
        union all
+       -- #1118 (R6): lo pagado en línea no está en ningún cajón ni en la terminal; tampoco el ticket del envío que liquida.
        select forma_pago, 0, sum(importe), 0 from pedido_movimientos
-       where tipo = 'abono' and creado_en >= ? and creado_en < ? group by forma_pago
+       where tipo = 'abono' and creado_en >= ? and creado_en < ? and caja <> '${CAJA_EN_LINEA}' group by forma_pago
      ) group by forma_pago`,
   )
     .bind(...rango, tienda, ...rango, ...rango)
@@ -2582,7 +2587,7 @@ async function corte(url: URL, env: Env, tienda: string): Promise<Response> {
   const piezas = await env.DB.prepare(
     `select coalesce(sum(l.cantidad - l.cancelada_cantidad), 0) as piezas from venta_lineas l
      join ventas v on v.id = l.venta_id
-     where v.creado_en >= ? and v.creado_en < ? and v.cancelada = 0 and v.tienda = ?`,
+     where v.creado_en >= ? and v.creado_en < ? and v.cancelada = 0 and v.tienda = ? and v.caja <> '${CAJA_EN_LINEA}'`,
   )
     .bind(...rango, tienda)
     .first<{ piezas: number }>();
@@ -2969,7 +2974,9 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   const { pathname } = url;
   const archivos: Record<string, string> = {
     '/': '/portal', '/portal': '/portal', '/portal.html': '/portal', '/v': '/portal',
-    '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
+    '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/pedidos-por-pagar.js': '/pedidos-por-pagar.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
+    // El script del ticket del cliente (#1118). No es `/ticket.js`: ese es el desglose de tickets de la caja y del personal.
+    '/ticket-cliente.js': '/ticket-cliente.js',
     '/el-dolaron-logo.png': '/el-dolaron-logo.png',
     '/favicon.svg': '/favicon.svg',
     '/favicon.png': '/favicon.png',
@@ -2981,8 +2988,11 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
     // Manual de la revendedora (#623): práctica con datos de ejemplo, sin API. Importa vender.js (solo funciones puras de texto y fechas).
     '/manual': '/manual', '/manual.js': '/manual.js', '/vender.js': '/vender.js',
   };
-  if (archivos[pathname] && (request.method === 'GET' || request.method === 'HEAD')) {
-    const asset = new URL(archivos[pathname], url.origin);
+  // #1118: el ticket del cliente. Toda clave bien formada sirve la misma página (ella pide sus datos a la API); no lleva datos del pedido.
+  // La clave va en la URL: con `no-referrer` (abajo) no sale hacia otros sitios.
+  const ruta = /^\/pedido\/[A-Za-z0-9_-]{43}$/.test(pathname) ? '/ticket' : archivos[pathname];
+  if (ruta && (request.method === 'GET' || request.method === 'HEAD')) {
+    const asset = new URL(ruta, url.origin);
     const pantalla = await env.ASSETS.fetch(new Request(asset, { method: request.method }));
     // Assets no hace redirección de HTML hacia el index del personal.
     if (pantalla.status >= 300 && pantalla.status < 400)
@@ -3008,6 +3018,15 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   }
   const publico = await catalogoPublico(request, env, url);
   if (publico) return publico;
+  // Compra con tarjeta del invitado (#1118): sin sesión, detrás del mismo tope por IP; 404 sin los secretos de Mercado Pago.
+  // Como portal(): una falla responde 503 sin detalle; el log lleva solo el tipo de error (nunca teléfono, correo ni dirección).
+  let enLinea: Response | null;
+  try { enLinea = await rutaEnLinea(request, env, url, ctx); }
+  catch (error) {
+    console.error(JSON.stringify({ mensaje: 'compra en línea fallida', tipo: (error as Error)?.name ?? '' }));
+    return json({ error: 'Servicio no disponible.' }, 503);
+  }
+  if (enLinea) return enLinea;
   if (!pathname.startsWith('/api/portal/') || pathname === '/api/portal/llegada')
     return json({ error: 'Ruta no encontrada.' }, 404);
   try { return await portal(request, await aplicarOverridesEnv(env), url, ctx); }
@@ -3039,6 +3058,9 @@ export default {
       // llega por el host público del portal (único fuera de Access), por eso va antes.
       const aviso = pathname.match(/^\/api\/ml\/notificaciones\/([^/]+)$/);
       if (aviso && request.method === 'POST') return await recibirNotificacion(aviso[1], request, env, ctx);
+      // Mercado Pago (#1118) igual: ruta secreta, firma y el pago se vuelve a pedir con el token. 404 sin sus secretos.
+      const avisoMP = pathname.match(/^\/api\/mp\/notificaciones\/([^/]+)$/);
+      if (avisoMP && request.method === 'POST') return await recibirAvisoMP(avisoMP[1], request, env, ctx);
       // Puerta pública cerrada por defecto. Nunca comparte rutas ni assets del personal.
       if (env.HOST_PORTAL && url.hostname === env.HOST_PORTAL) {
         const publica = await rutaPortalPublico(request, env, url, ctx);
@@ -3178,6 +3200,10 @@ export default {
         if (request.method === 'PUT') return await guardarCuenta(request, env);
         return json({ error: 'Metodo no permitido.' }, 405);
       }
+      if (pathname === '/api/correo/prueba' && request.method === 'POST') {
+        const { para } = (await request.json().catch(() => ({}))) as { para?: unknown };
+        return json({ enviado: typeof para === 'string' && await correoACliente(env, para, 'Prueba de correo', 'Si lo lees, el correo a clientes de El Dolarón llega.') });
+      }
       if (pathname === '/api/descuentos' && request.method === 'POST') return await pedirDescuento(request, env, correo, ctx, tienda);
       const quitar = pathname.match(/^\/api\/descuentos\/([^/]+)\/quitar$/);
       if (quitar && request.method === 'POST') return await quitarDescuento(env, quitar[1], correo);
@@ -3234,9 +3260,23 @@ export default {
         return await firmarRecoleccion(env, firmar[1].toLowerCase(), correo, gerenciaFirma ? '' : tienda);
       }
       // #800: un toque cierra un aviso de apartado, a nombre de quien lo hace. Quien no es dueño solo marca lo de su tienda.
-      const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso)$/i);
+      // #1118: «No la encuentro» (faltante) va por la misma puerta y la misma regla de tienda; reembolsa y avisa por su cuenta.
+      const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso|faltante)$/i);
       if (marcarPedido && request.method === 'POST') {
-        const r = await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), marcarPedido[3] as Accion, correo, usuario?.roles.includes('dueno') ? '' : tienda);
+        const terminal = usuario?.roles.includes('dueno') ? '' : tienda;
+        const accion = marcarPedido[3].toLowerCase();
+        const r = accion === 'faltante'
+          ? await marcarFaltante(env, ctx, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), correo, terminal)
+          : await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), accion as Accion, correo, terminal);
+        // #1118: separar la última pieza de una compra en línea pagada registra su pago. No cambia la respuesta; se espera para que la
+        // lista que se lee después ya lo traiga (aplicarSiCompleto nunca lanza). Que llegue la última pieza a su tienda avisa al cliente
+        // que su pedido está listo (avisarListo manda un solo correo y tampoco lanza).
+        if (r === 'ok' && (accion === 'separar' || accion === 'llego')) {
+          const enLinea = await env.DB.prepare('select id from pedidos where folio = ? and vendedora = ?')
+            .bind(Number(marcarPedido[1]), VENDEDORA_EN_LINEA).first<{ id: string }>().catch(() => null);
+          if (enLinea && accion === 'separar') await aplicarSiCompleto(env, ctx, enLinea.id);
+          else if (enLinea) ctx.waitUntil(avisarListo(env, ctx, enLinea.id));
+        }
         return r === 'ok' ? json({ ok: true }) : r === 'no_existe' ? json({ error: 'Esa pieza no está en ese pedido.' }, 404)
           : json({ error: 'Alguien más ya lo marcó, o ya no aplica. Recarga la lista.' }, 409);
       }
@@ -3613,8 +3653,9 @@ export default {
       return pantalla;
     } catch (error) {
       if (error instanceof CajaAjena || error instanceof RangoInvalido) return json({ error: error.message }, 400);
-      // El segmento secreto de /api/ml/notificaciones/<secreto> no va al log.
-      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/ml\/notificaciones\/).+/, '$1<secreto>'), error: String(error),
+      // El segmento secreto de /api/ml|mp/notificaciones/<secreto> y la clave del ticket del cliente (/pedido/<clave>, /api/en-linea/ticket/<clave>) no van al log.
+      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/m[lp]\/notificaciones\/).+/, '$1<secreto>')
+        .replace(/^(\/pedido\/|\/api\/en-linea\/ticket\/).+/, '$1<clave>'), error: String(error),
         pila: error instanceof Error ? error.stack?.slice(0, 2000) : undefined }));
       return json({ error: 'Error interno. Intenta de nuevo.' }, 500);
     }
@@ -3645,6 +3686,14 @@ export default {
     ctx.waitUntil(sincronizar(env));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
     ctx.waitUntil(vencerPedidos(env));
+    // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
+    // #1118: pagos en línea con todas sus piezas separadas que no se aplicaron al separar (una falla). Aparte; `aplicarPendientes` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(aplicarPendientes(env, ctx));
+    // #1118 (R12): pedidos pagados en línea que a los 7 días siguen sin recogerse: un push a gerencia y nada más. Aparte; `avisarNoRecogidos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(avisarNoRecogidos(env));
+    // #1118 (R3): pagos aprobados en Mercado Pago que ni la notificación ni el regreso del cliente registraron. Aparte; `buscarPagosPerdidos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(buscarPagosPerdidos(env, ctx));
     ctx.waitUntil(procesarColaRopa(env));
     ctx.waitUntil((async () => { await procesarRecortes(env); await revisarRecortes(env); await ajustarRecortesViejos(env); })());
     // #888: portadas con IA (apagado por omisión). Aparte de los recortes: tarda más y un fallo no frena al otro.

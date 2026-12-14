@@ -505,10 +505,9 @@ function pintarTodo() {
 
   $('sec-bonos').replaceChildren(
     bonoDesdeDiv,
-    ...catalogo.tiendas.map((t) => campoNumeroConfig({ clave: `bono_tienda_linea_${t.clave}`, etiqueta: `Meta base semanal ${t.nombre} ($)`, ayuda: 'Meta base sin bono: solo lo vendido arriba genera bono. 0 = tienda sin bono.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' })),
-    campoNumeroConfig({ clave: 'bono_tienda_pb', etiqueta: 'Bono arriba de la base (%)', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
-    campoNumeroConfig({ clave: 'bono_tienda_meta_tope', etiqueta: 'Meta tope semanal — La grande ($)', ayuda: '0 = todo excedente usa el % normal.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
-    campoNumeroConfig({ clave: 'bono_tienda_pb_arriba', etiqueta: '% arriba de la meta tope', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
+    ...catalogo.tiendas.map((t) => campoNumeroConfig({ clave: `bono_tienda_linea_${t.clave}`, etiqueta: `Venta mínima semanal ${t.nombre} ($)`, ayuda: 'Marca de venta mínima en Meta 1 y punto de partida para calcular el bono de cada meta. 0 = tienda sin bono.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' })),
+    campoNumeroConfig({ clave: 'bono_tienda_pb', etiqueta: 'Porcentaje de bono por meta (%)', ayuda: 'Cada meta paga (meta − venta mínima) × este % solo al alcanzarla (no es comisión continua).', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
+    campoNumeroConfig({ clave: 'bono_tienda_meta_tope', etiqueta: 'Meta tope semanal — La grande ($)', ayuda: 'Debe ser mayor a la venta mínima para activar las 4 metas. Arriba de La grande el bono queda topado aquí.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
     campoNumeroConfig({ clave: 'bono_d_cada', etiqueta: '1 Dolarón por cada ($ de bono)', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
     campoNumeroConfig({ clave: 'bono_d_tope', etiqueta: 'Tope Dolarones / persona / semana', min: 0, max: 100_000 }),
     campoNumeroConfig({ clave: 'bono_d_record', etiqueta: 'Premio semana récord (Dolarones)', min: 0, max: 100_000 }),

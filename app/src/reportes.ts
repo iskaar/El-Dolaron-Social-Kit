@@ -94,8 +94,17 @@ export function consultaFormaPago(deTienda: string, deCajas: (columna: string) =
        union all
        select ${dia('creado_en')}forma_pago, 0, coalesce(sum(anticipo), 0) from pedidos where creado_en >= ? and creado_en < ?${deCajas('caja')} group by ${g}forma_pago
        union all
-       select ${dia('creado_en')}forma_pago, 0, coalesce(sum(importe), 0) from pedido_movimientos
-       where tipo = 'abono' and creado_en >= ? and creado_en < ?${deCajas('caja')} group by ${g}forma_pago
+       -- Lo pagado en línea (#1118, R6) es su propia forma, aparte del cobro con terminal: caja virtual 'en-linea' (CAJA_EN_LINEA de en-linea.ts).
+       -- Se agrupa por posición: \`group by forma_pago\` tomaría la columna y no la expresión.
+       -- «Cancelar y reembolsar» de un pedido ya aplicado: su abono se queda y el reembolso 'cancelado' lo resta, en «en línea», el día en que
+       -- se pidió (desde ahí se le debe al cliente). Uno de un pedido que no llegó a aplicarse no resta: nunca entró. Los demás motivos tampoco:
+       -- faltante, tardío y duplicado pasan antes de que exista el abono (o sin él), y el abono ya es el neto.
+       select ${dia('creado_en')}case when caja = 'en-linea' then 'en línea' else forma_pago end as forma_pago, 0, coalesce(sum(importe), 0) from (
+         select creado_en, caja, forma_pago, importe from pedido_movimientos where tipo = 'abono'
+         union all
+         select r.creado_en, 'en-linea', 'tarjeta', -r.importe from reembolsos_en_linea r where r.motivo = 'cancelado'
+           and exists (select 1 from pedido_movimientos m where m.pedido_id = r.pedido_id and m.tipo = 'abono' and m.caja = 'en-linea'))
+       where creado_en >= ? and creado_en < ?${deCajas('caja')} group by ${porDia ? '1, 2' : '1'}
        union all
        select ${g}'dolarones', coalesce(sum(d <> 0), 0), coalesce(sum(d), 0) from (
          select ${dia('creado_en')}sum(neta - cobrado - anticipo_linea) as d from cobros where propietario = 'dolaron' group by venta

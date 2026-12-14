@@ -142,7 +142,7 @@ async function descifrar(env: Env, dato: string): Promise<string> {
 }
 
 /** Comparacion en tiempo constante (via SHA-256: ambos del mismo largo). */
-async function iguales(a: string, b: string): Promise<boolean> {
+export async function iguales(a: string, b: string): Promise<boolean> {
   const huella = async (t: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
   const [x, y] = [await huella(a), await huella(b)];
   let diferencia = 0;
