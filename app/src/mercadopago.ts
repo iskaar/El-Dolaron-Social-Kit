@@ -78,14 +78,19 @@ export async function leerPago(env: Env, pagoId: string): Promise<PagoMP | null>
   if (!r) return null;
   try {
     const j = await r.json() as Record<string, unknown>;
-    return {
-      id: String(j.id ?? ''),
-      estado: String(j.status ?? ''),
-      referencia: String(j.external_reference ?? ''),
-      monto: Math.round(Number(j.transaction_amount) * 100),
-      moneda: String(j.currency_id ?? ''),
-    };
-  } catch { return null; }
+    // Sin monto numérico no hay pago que comparar: un NaN dejaría pasar `monto < total`.
+    if (typeof j.transaction_amount === 'number' && Number.isFinite(j.transaction_amount)) {
+      return {
+        id: String(j.id ?? ''),
+        estado: String(j.status ?? ''),
+        referencia: String(j.external_reference ?? ''),
+        monto: Math.round(j.transaction_amount * 100),
+        moneda: String(j.currency_id ?? ''),
+      };
+    }
+  } catch { /* cuerpo ilegible: igual que sin monto */ }
+  console.error('Mercado Pago: leer pago respondió sin monto válido');
+  return null;
 }
 
 /** Reembolsa `importe` centavos del pago. La misma `llave` no reembolsa dos veces. */

@@ -112,6 +112,15 @@ test('leerPago: redondea flotantes (19.99 → 1999), campos ausentes → cadena 
     const p = await leerPago(env, '5');
     assert.deepEqual(p, { id: '5', estado: 'rejected', referencia: '', monto: 1999, moneda: '' });
   } finally { restaurar(); }
+  // Sin monto, con monto no numérico o con cuerpo ilegible: null y una sola línea de log (nunca un NaN).
+  for (const cuerpo of [{ id: 5, status: 'approved' }, { id: 5, transaction_amount: null }, { id: 5, transaction_amount: 'abc' }, '{no es json']) {
+    const { errores } = simular(() => typeof cuerpo === 'string' ? new Response(cuerpo, { status: 200 }) : json(cuerpo));
+    try {
+      assert.equal(await leerPago(env, '5'), null);
+      assert.equal(errores.length, 1);
+      assert.doesNotMatch(errores[0], /token-de-prueba|abc|no es json/);
+    } finally { restaurar(); }
+  }
   simular(() => { throw new Error('timeout'); });
   try {
     assert.equal(await leerPago(env, '5'), null);
