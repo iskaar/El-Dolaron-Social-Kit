@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
 import { RESPALDO } from './respuestas.mjs';
-import { HERRAMIENTAS, PAUSA_SEGUNDOS, PROMPT, RETENCION_SEGUNDOS, UBICACION, esFinDeConversacion, generarRespuesta, interpretar } from './asistente.mjs';
+import { HERRAMIENTAS, PAUSA_SEGUNDOS, RETENCION_SEGUNDOS, UBICACION, esFinDeConversacion, generarRespuesta, interpretar, promptDe } from './asistente.mjs';
 import { MAX_TARJETAS } from './limites.mjs';
 
+// #1125: el guion cambia por fecha de tienda. Las pruebas del guion de siempre usan una fecha sin bono (21/12/2026 12:00 hora de tienda).
+const SIN_BONO = Date.parse('2026-12-21T18:00:00Z');
+const PROMPT = promptDe(SIN_BONO);
 const endpoint = 'https://whatsapp.eldolaron.com/webhook';
 const secreto = 'test-app-secret';
 const firmado = (cuerpo) => new Request(endpoint, {
@@ -114,7 +117,7 @@ test('el prompt solo afirma los datos aprobados', () => {
 test('llama al modelo con el prompt y el historial, y propaga los errores', async () => {
   const r = red('Hola, con gusto.\nSCORE: 1');
   try {
-    const texto = await generarRespuesta([{ role: 'user', content: 'hola' }, { role: 'assistant', content: 'hola' }], '¿abren?', 'clave');
+    const texto = await generarRespuesta([{ role: 'user', content: 'hola' }, { role: 'assistant', content: 'hola' }], '¿abren?', 'clave', null, [], SIN_BONO);
     assert.equal(texto, 'Hola, con gusto.\nSCORE: 1');
     const llamada = r.llamadas.modelo[0];
     assert.equal(llamada.cuerpo.model, 'claude-haiku-5-5');
@@ -827,4 +830,41 @@ test('#1063: el guion no dice «no hay» cuando la búsqueda en línea no encuen
   assert.match(PROMPT, /buscar_productos solo ve lo que está publicado en línea/);
   assert.match(PROMPT, /NUNCA digas que no hay ni que no tenemos/);
   assert.match(PROMPT, /como máximo 3 piezas por mensaje/);
+});
+
+test('#1125: el guion del modelo cambia por fecha de tienda: el bono hasta el 20/12 inclusive y, después, solo «sin promoción»', () => {
+  const en = (iso) => promptDe(Date.parse(iso));
+  const dia14 = en('2026-12-14T18:00:00Z');
+  const ultimo = en('2026-12-21T05:59:00Z');   // 20/12 23:59 en San Luis Potosí
+  const despues = en('2026-12-21T06:00:00Z');  // 21/12 00:00
+  for (const vigente of [dia14, ultimo]) {
+    assert.match(vigente, /bono de reinauguración.*domingo 20 de diciembre/s);
+    assert.match(vigente, /\$300 o más pagada en dinero.*150 Dolarones en Av\. Salk o en Coronel Romero, y 75 en Soledad/s);
+    assert.match(vigente, /150 Dolarones equivalen a \$150.*31 de enero de 2027/s);
+    assert.match(vigente, /primeros 200 por tienda: NO sabes cuántos quedan, así que nunca prometas que todavía hay lugar/);
+    assert.match(vigente, /NO es solo para quien ya es socio.*se registra gratis en caja.*ANTES de pagar.*sin cuenta de socio no da el bono/s);
+    assert.match(vigente, /Coronel Romero cierra los domingos.*sábado 19/);
+    assert.match(vigente, /Mercado Libre, en línea o por apartado: no afirmes.*ESCALAR/);
+    assert.match(vigente, /Saldos, canjes y aclaraciones de la cuenta.*ESCALAR/);
+    assert.doesNotMatch(vigente, /NO hay ninguna promoción vigente/);
+    assert.match(vigente, /otras promociones o descuentos, saldos y canjes de Dolarones, aclaraciones de cuentas de socio/);
+  }
+  assert.match(despues, /NO hay ninguna promoción vigente/);
+  assert.match(despues, /otras promociones o descuentos, Dolarones, cuentas de socio/);
+  assert.doesNotMatch(despues, /reinauguración|150 Dolarones/);
+  assert.equal(despues, PROMPT);
+  // Se evalúa en cada llamada al modelo, no al cargar el módulo.
+  assert.ok(en('2026-12-11T06:00:00Z').includes('bono de reinauguración'));
+  assert.ok(!en('2026-12-11T05:59:00Z').includes('bono de reinauguración')); // 10/12 23:59: aún no empieza
+});
+
+test('#1125: generarRespuesta manda al modelo el guion de la fecha de tienda', async () => {
+  const r = red('Con gusto.\nSCORE: 1');
+  try {
+    await generarRespuesta([], '¿qué es el bono?', 'clave', null, [], Date.parse('2026-12-15T18:00:00Z'));
+    await generarRespuesta([], '¿qué es el bono?', 'clave', null, [], SIN_BONO);
+    const [con, sin] = r.llamadas.modelo.map((l) => l.cuerpo.system);
+    assert.match(con, /bono de reinauguración/);
+    assert.doesNotMatch(sin, /reinauguración/);
+  } finally { r.restaurar(); }
 });

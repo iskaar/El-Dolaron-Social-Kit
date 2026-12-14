@@ -4,11 +4,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { PROMPT, UBICACION, contextoHora } from './asistente.mjs';
+import { UBICACION, contextoHora, promptDe } from './asistente.mjs';
 import { BOTONES_TIENDA, ENLACES, SUCURSALES, SITIO, fichaDe, tiendasAbiertas } from './sucursales.mjs';
 import { respuestaPara } from './respuestas.mjs';
 import { GRUPOS, ORIGENES, enlaceMedible } from '../site/src/grupos.mjs';
 
+const PROMPT = promptDe(Date.parse('2026-12-21T18:00:00Z')); // #1125: fecha sin bono; el guion de siempre
 const leer = (ruta) => readFileSync(new URL(`../site/public/${ruta}`, import.meta.url), 'utf8');
 const enlacesJs = leer('enlaces.js');
 const indexHtml = leer('index.html');
