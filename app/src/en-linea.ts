@@ -72,6 +72,10 @@ async function armarTicket(env: Env, g: FilaTicket) {
   if (!p) return null;
   const { results: faltantes } = await env.DB.prepare(`select nombre, importe from reembolsos_en_linea where pedido_id = ? and motivo = 'faltante' order by creado_en, id`)
     .bind(g.pedido_id).all<{ nombre: string; importe: number }>();
+  // De `reembolsado` (que cuenta desde que se guarda la intención), lo que Mercado Pago aún no devuelve: pendiente o fallido. Un duplicado no
+  // cuenta en `reembolsado` (es otro pago), así que tampoco aquí.
+  const pendiente = await env.DB.prepare(`select coalesce(sum(importe), 0) as n from reembolsos_en_linea where pedido_id = ? and motivo <> 'duplicado'
+    and estado <> 'hecho'`).bind(g.pedido_id).first<{ n: number }>();
   const muerto = p.estado === 'cancelado' || p.estado === 'vencido';
   const estado: EstadoTicket = g.pago === 'reembolsado' ? 'cancelado'
     : g.pago === 'creado' ? (p.estado === 'apartado' && p.vence_en > new Date().toISOString() ? 'por_pagar' : 'cancelado')
@@ -85,8 +89,9 @@ async function armarTicket(env: Env, g: FilaTicket) {
     lineas: p.lineas.map((l) => ({ nombre: l.nombre, precio: l.precio * l.cantidad })),
     faltantes, total: p.lineas.length ? p.subtotal + p.envio : 0, reembolsado: g.reembolsado,
     // `cobrado`: Mercado Pago llegó a cobrar (el pago pasó de `creado`); `sin_reembolsar`: lo cobrado que aún no se devuelve (un pedido cancelado por la tienda
-    // con el pago aplicado lo conserva). Con esto el ticket cancelado no afirma ni «no te cobramos» ni «te devolvimos» sin saberlo.
-    cobrado: g.pago !== 'creado', sin_reembolsar: g.pagado - g.reembolsado,
+    // con el pago aplicado lo conserva); `por_reembolsar`: de `reembolsado`, lo que aún no sale de Mercado Pago. Con esto el ticket no afirma ni
+    // «no te cobramos» ni «te devolvimos» sin saberlo.
+    cobrado: g.pago !== 'creado', sin_reembolsar: g.pagado - g.reembolsado, por_reembolsar: pendiente?.n ?? 0,
     entrega: p.entrega, recoge_en_nombre: p.recoge_en_nombre, viernes_envio: p.entrega === 'envio' ? p.viernes_envio : null, guia: p.guia,
     ...(estado === 'por_pagar' ? { url_pago: g.url_pago } : {}),
     ...(estado === 'listo' ? { clave_corta: g.clave_corta, qr: `EDL-${p.folio}-${g.clave_corta}` } : {}),
@@ -329,34 +334,42 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
 
 const REEMBOLSOS_POR_CORRIDA = 20;
 const INTENTOS_REEMBOLSO = 3;
+const HORAS_REINTENTO_FALLIDO = 6;
 
 /**
- * Manda a Mercado Pago los reembolsos `pendiente` (R13): hasta 20, los más viejos primero, uno por uno; la llave de idempotencia es el id de
- * la fila. Éxito → `hecho`. Fallo → `intentos + 1`, y al tercero `fallido` (ya no se reintenta solo) con push a gerencia. `reembolsado` del
- * pago no se toca aquí: se sumó al crear la intención, y un `fallido` sigue siendo dinero que se le debe al cliente. Dos corridas pueden
- * cruzarse (cron y `waitUntil`): mandar dos veces es inocuo por la llave, y cada cambio de estado es un update con `estado = 'pendiente'`
- * en el SQL, así que cuenta, suma intentos y avisa solo la corrida cuyo update cambió la fila. Nunca lanza; devuelve cuántas quedaron `hecho`.
+ * Manda a Mercado Pago los reembolsos `pendiente` (R13) y los `fallido` que llevan más de 6 horas sin tocarse: hasta 20, los pendientes
+ * primero y luego los más viejos, uno por uno; la llave de idempotencia es el id de la fila, la misma en cada reintento. Éxito → `hecho`.
+ * Fallo de un pendiente → `intentos + 1`, y al tercero `fallido` con un aviso a gerencia (solo en ese paso); fallo de un fallido →
+ * `intentos + 1` y se vuelve a intentar en 6 horas, sin otro aviso. `reembolsado` del pago no se toca aquí: se sumó al crear la intención, y
+ * un `fallido` sigue siendo dinero que se le debe al cliente. Dos corridas pueden cruzarse (cron y `waitUntil`): mandar dos veces es inocuo
+ * por la llave, y cada cambio es un update con el estado que se leyó en el SQL, así que cuenta y avisa solo la corrida cuyo update cambió la
+ * fila. Nunca lanza; devuelve cuántas quedaron `hecho`.
+ * ponytail: un fallido que nunca pasará (pago ya reembolsado a mano por completo) se reintenta cada 6 horas para siempre; es inocuo (Mercado
+ * Pago lo rechaza). Mejora: que gerencia lo marque resuelto.
  */
 export async function ejecutarReembolsos(env: Env): Promise<number> {
   if (!mpActivo(env)) return 0;   // sin secretos `reembolsar` falla siempre: no se gastan intentos
   let hechos = 0;
   try {
-    const { results } = await env.DB.prepare(`select r.id, r.pago_id, r.importe, p.folio from reembolsos_en_linea r join pedidos p on p.id = r.pedido_id
-      where r.estado = 'pendiente' order by r.creado_en, r.id limit ?`).bind(REEMBOLSOS_POR_CORRIDA).all<{ id: string; pago_id: string; importe: number; folio: number }>();
+    const { results } = await env.DB.prepare(`select r.id, r.pago_id, r.importe, r.estado, p.folio from reembolsos_en_linea r join pedidos p on p.id = r.pedido_id
+      where r.estado = 'pendiente' or (r.estado = 'fallido' and r.actualizado_en <= ?2) order by r.estado = 'fallido', r.creado_en, r.id limit ?1`)
+      .bind(REEMBOLSOS_POR_CORRIDA, new Date(Date.now() - HORAS_REINTENTO_FALLIDO * 3_600_000).toISOString())
+      .all<{ id: string; pago_id: string; importe: number; estado: string; folio: number }>();
     for (const r of results) {
       try {
         const ahora = new Date().toISOString();
         if (await reembolsar(env, r.pago_id, r.importe, r.id)) {
-          const hecho = await env.DB.prepare("update reembolsos_en_linea set estado = 'hecho', actualizado_en = ?2 where id = ?1 and estado = 'pendiente'")
-            .bind(r.id, ahora).run();
+          const hecho = await env.DB.prepare("update reembolsos_en_linea set estado = 'hecho', actualizado_en = ?2 where id = ?1 and estado = ?3")
+            .bind(r.id, ahora, r.estado).run();
           if (hecho.meta.changes) hechos++;
           continue;
         }
         const fila = await env.DB.prepare(`update reembolsos_en_linea set intentos = intentos + 1, actualizado_en = ?2,
-          estado = case when intentos + 1 >= ?3 then 'fallido' else 'pendiente' end where id = ?1 and estado = 'pendiente' returning estado`)
-          .bind(r.id, ahora, INTENTOS_REEMBOLSO).first<{ estado: string }>();
-        if (fila?.estado === 'fallido')
-          await aGerencia(env, 'Reembolso fallido', `No se pudo reembolsar ${pesosExactos(r.importe)} del pedido P-${r.folio}. Revisa el saldo de Mercado Pago.`);
+          estado = case when intentos + 1 >= ?3 then 'fallido' else 'pendiente' end where id = ?1 and estado = ?4 returning estado`)
+          .bind(r.id, ahora, INTENTOS_REEMBOLSO, r.estado).first<{ estado: string }>();
+        if (r.estado === 'pendiente' && fila?.estado === 'fallido')
+          await aGerencia(env, 'Reembolso fallido', `No se pudo reembolsar ${pesosExactos(r.importe)} del pedido P-${r.folio} tras ${INTENTOS_REEMBOLSO} intentos. `
+            + `La app lo seguirá intentando cada ${HORAS_REINTENTO_FALLIDO} horas. También se puede reembolsar a mano en Mercado Pago.`);
       } catch (error) {
         console.error(JSON.stringify({ mensaje: 'reembolso en línea fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
       }
@@ -623,7 +636,8 @@ export async function avisarNoRecogidos(env: Env): Promise<number> {
 export function textoCorreo(tipo: 'pago' | 'confirmado' | 'listo' | 'faltante' | 'tardio',
   d: { folio: number; total: number; enlace: string; recoge?: string; viernes?: string; pieza?: string; importe?: number }): { asunto: string; texto: string } {
   const pedido = `P-${d.folio}`, total = pesosExactos(d.total), importe = pesosExactos(d.importe ?? d.total);
-  const banco = 'Tu banco puede tardar varios días en reflejarlo.';
+  // Estos correos salen al guardar la intención, antes de que Mercado Pago reembolse (y puede fallar y reintentarse): en futuro.
+  const reembolso = `Vamos a reembolsarte ${importe} a la misma tarjeta. Tu banco puede tardar unos días en reflejarlo.`;
   const [asunto, ...parrafos] = {
     pago: [`Recibimos tu pago · Pedido ${pedido}`, `Recibimos tu pago de ${total} por el pedido ${pedido}.`,
       'Estamos confirmando tus piezas en la tienda. Te avisamos por correo.'],
@@ -634,12 +648,12 @@ export function textoCorreo(tipo: 'pago' | 'confirmado' | 'listo' | 'faltante' |
     // Sin nada que quede (la última pieza faltó): el pedido se canceló, no «queda en $0.00».
     faltante: d.total > 0
       ? [`Una pieza de tu pedido ${pedido} no está`, `No encontramos ${d.pieza ?? 'una pieza'} de tu pedido ${pedido}. Lo sentimos.`,
-        `Te reembolsamos ${importe} a tu tarjeta. ${banco}`, `Tu pedido queda en ${total}.`]
+        reembolso, `Tu pedido queda en ${total}.`]
       : [`Cancelamos tu pedido ${pedido}`, `No encontramos ${d.pieza ?? 'una pieza'} de tu pedido ${pedido}. Lo sentimos.`,
-        `Ya no queda ninguna pieza, así que cancelamos tu pedido y te devolvemos todo lo que pagaste. Este último reembolso es de ${importe} a tu tarjeta. ${banco}`],
-    tardio: [`Te reembolsamos tu pago · Pedido ${pedido}`,
+        `Ya no queda ninguna pieza, así que cancelamos tu pedido y te devolvemos todo lo que pagaste. ${reembolso}`],
+    tardio: [`Vamos a reembolsarte tu pago · Pedido ${pedido}`,
       `Tu pago de ${total} por el pedido ${pedido} llegó cuando el pedido ya no estaba vigente, y sus piezas ya no estaban apartadas.`,
-      `Te reembolsamos ${importe} a tu tarjeta. ${banco}`],
+      reembolso],
   }[tipo];
   return { asunto, texto: ['Hola:', ...parrafos, `Tu ticket: ${d.enlace}`, 'El Dolarón'].join('\n\n') };
 }

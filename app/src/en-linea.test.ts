@@ -640,7 +640,7 @@ test('pago aprobado después de vencer: reembolso tardio por el total y el pedid
   assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
   assert.equal(correos.length, 1);
   assert.match(correos[0].subject, new RegExp(`P-${t.folio}`));
-  assert.match(correos[0].text, /Tu banco puede tardar varios días en reflejarlo/);
+  assert.match(correos[0].text, /Vamos a reembolsarte \$250\.00 a la misma tarjeta\. Tu banco puede tardar unos días en reflejarlo\./);
   // Un segundo pago para el mismo pedido muerto también se devuelve completo, contra su propio id.
   enMP('1002');
   assert.equal(await procesar(t, '1002'), 'reembolsado');
@@ -837,9 +837,10 @@ test('textoCorreo: cada tipo trae folio, importe en pesos y el enlace del ticket
   }
   assert.match(textoCorreo('listo', d).texto, /Enseña el QR de tu ticket en caja/);
   assert.match(textoCorreo('listo', { ...d, recoge: undefined, viernes: 'viernes 19 de diciembre' }).texto, /viernes 19 de diciembre/);
-  for (const tipo of ['faltante', 'tardio'] as const) {
-    assert.match(textoCorreo(tipo, d).texto, /Tu banco puede tardar varios días en reflejarlo/, tipo);
-    assert.ok(textoCorreo(tipo, d).texto.includes('$250.00'), tipo);
+  // El correo sale al guardar la intención, antes de que Mercado Pago reembolse: futuro, nunca «te reembolsamos».
+  for (const correo of [textoCorreo('faltante', d), textoCorreo('tardio', d), textoCorreo('faltante', { ...d, total: 0 })]) {
+    assert.ok(correo.texto.includes('Vamos a reembolsarte $250.00 a la misma tarjeta. Tu banco puede tardar unos días en reflejarlo.'), correo.texto);
+    assert.doesNotMatch(`${correo.asunto}\n${correo.texto}`, /Te reembolsamos/);
   }
   assert.ok(textoCorreo('faltante', d).texto.includes('Ventilador'));
 });
@@ -847,6 +848,8 @@ test('textoCorreo: cada tipo trae folio, importe en pesos y el enlace del ticket
 /* ---------- ejecutar reembolsos ---------- */
 
 const reembolso = (id: string) => ({ ...db.prepare('select estado, intentos from reembolsos_en_linea where id = ?').get(id) as Record<string, any> });
+const REEMBOLSO_FALLIDO = (folio: number) => `No se pudo reembolsar $250.00 del pedido P-${folio} tras 3 intentos. La app lo seguirá intentando cada 6 horas. `
+  + 'También se puede reembolsar a mano en Mercado Pago.';
 /** Un reembolso `pendiente` puesto directo en la tabla (`creado` fija el orden: más viejo primero). */
 const pendiente = (id: string, pago: string, creado: string) => db.prepare(`insert into reembolsos_en_linea
   (id, pedido_id, pago_id, producto_id, nombre, importe, motivo, estado, pedido_por, creado_en, actualizado_en)
@@ -877,14 +880,64 @@ test('Mercado Pago rechaza: intentos 1, 2 y al tercero fallido con aviso a geren
   assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
   assert.equal(await ejecutarReembolsos(t.env), 0);
   assert.deepEqual(reembolso('tardio:1001'), { estado: 'fallido', intentos: 3 });
-  assert.deepEqual(pushes.slice(1), [{ titulo: 'Reembolso fallido',
-    cuerpo: `No se pudo reembolsar $250.00 del pedido P-${t.folio}. Revisa el saldo de Mercado Pago.` }]);
-  // Fallido no se vuelve a mandar y el cliente sigue a deber: `reembolsado` no se toca.
+  assert.deepEqual(pushes.slice(1), [{ titulo: 'Reembolso fallido', cuerpo: REEMBOLSO_FALLIDO(t.folio) }]);
+  assert.doesNotMatch(pushes[1].cuerpo, /saldo/i);   // no sugiere que recargar el saldo lo arregla
+  // Antes de 6 horas un fallido no se vuelve a mandar, y el cliente sigue a deber: `reembolsado` no se toca.
   assert.equal(await ejecutarReembolsos(t.env), 0);
   assert.equal(reembolsosMP.length, 3);
   assert.equal(pushes.length, 2);
   assert.equal(pagoDe().reembolsado, 25000);
   assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
+});
+
+/** Hace `horas` que se tocó la fila por última vez. */
+const tocadoHace = (id: string, horas: number) => db.prepare('update reembolsos_en_linea set actualizado_en = ? where id = ?')
+  .run(new Date(Date.now() - horas * 3_600_000).toISOString(), id);
+/** Un pedido vencido con su reembolso tardío ya `fallido` tras tres rechazos. */
+async function conReembolsoFallido() {
+  const t = await conReembolsoTardio();
+  rechaza = () => true;
+  await procesar(t, '1001');
+  await ejecutarReembolsos(t.env);
+  await ejecutarReembolsos(t.env);
+  assert.deepEqual(reembolso('tardio:1001'), { estado: 'fallido', intentos: 3 });
+  return t;
+}
+
+test('un fallido de menos de 6 horas no se reintenta; uno más viejo sí, con la misma llave, y queda hecho', async () => {
+  const t = await conReembolsoFallido();
+  rechaza = () => false;
+  tocadoHace('tardio:1001', 5.9);
+  assert.equal(await ejecutarReembolsos(t.env), 0);
+  assert.equal(reembolsosMP.length, 3);
+  tocadoHace('tardio:1001', 6.1);
+  assert.equal(await ejecutarReembolsos(t.env), 1);
+  assert.deepEqual(reembolsosMP.map((r) => r.llave), ['tardio:1001', 'tardio:1001', 'tardio:1001', 'tardio:1001']);
+  assert.equal(reembolso('tardio:1001').estado, 'hecho');
+  assert.equal(await ejecutarReembolsos(t.env), 0);
+  assert.equal(reembolsosMP.length, 4);
+  assert.equal(pagoDe().reembolsado, 25000);
+});
+
+test('el aviso de «Reembolso fallido» sale una sola vez aunque los reintentos lentos sigan fallando; los pendientes van primero', async () => {
+  const t = await conReembolsoFallido();
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa', 'Reembolso fallido']);
+  for (let i = 0; i < 3; i++) {
+    tocadoHace('tardio:1001', 7);
+    assert.equal(await ejecutarReembolsos(t.env), 0);
+  }
+  assert.equal(reembolsosMP.length, 6);
+  assert.deepEqual(reembolso('tardio:1001'), { estado: 'fallido', intentos: 6 });
+  assert.ok(Date.now() - Date.parse(db.prepare("select actualizado_en from reembolsos_en_linea where id = 'tardio:1001'").get()!.actualizado_en as string) < 60_000);
+  await t.esperar();
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa', 'Reembolso fallido']);
+  // Un pendiente sale antes que un fallido más viejo.
+  rechaza = () => false;
+  tocadoHace('tardio:1001', 7);
+  pendiente('nuevo', 'X9', '2027-01-01T00:00:00Z');
+  reembolsosMP = [];
+  assert.equal(await ejecutarReembolsos(t.env), 2);
+  assert.deepEqual(reembolsosMP.map((r) => r.llave), ['nuevo', 'tardio:1001']);
 });
 
 test('ejecutarReembolsos dos veces seguidas: la fila hecha no se vuelve a mandar', async () => {
@@ -1327,7 +1380,7 @@ test('falta 1 de 2: reembolso por su precio, renglón fuera, existencia sigue de
   assert.equal(correos.length, 1);
   assert.equal(correos[0].to, 'ana@ejemplo.mx');
   assert.equal(correos[0].subject, `Una pieza de tu pedido P-${t.folio} no está`);
-  for (const debe of ['Lámpara', 'Te reembolsamos $100.00', 'Tu pedido queda en $250.00', `https://dolarones.prueba/pedido/${g.clave}`])
+  for (const debe of ['Lámpara', 'Vamos a reembolsarte $100.00 a la misma tarjeta.', 'Tu pedido queda en $250.00', `https://dolarones.prueba/pedido/${g.clave}`])
     assert.ok(correos[0].text.includes(debe), debe);
   assert.deepEqual((await avisosDePedidos(t.env, ['soledad'])).por_separar.map((a) => a.codigo), ['ED-000001']);
   assert.deepEqual(errores, [], errores.join('\n'));

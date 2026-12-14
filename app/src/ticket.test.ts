@@ -107,7 +107,7 @@ test('ticket: clave equivocada → 404; por_confirmar → «confirmando», sin c
   // R16: ni el teléfono, ni el correo, ni la dirección, ni la propia clave salen en el cuerpo.
   for (const secreto of ['4441112222', 'ana@ejemplo.mx', clave, pagoDe().clave_corta]) assert.equal(r.texto.includes(secreto), false, secreto);
   assert.deepEqual(Object.keys(r.cuerpo).sort(),
-    ['cobrado', 'entrega', 'estado', 'faltantes', 'folio', 'guia', 'lineas', 'recoge_en_nombre', 'reembolsado', 'sin_reembolsar', 'total', 'viernes_envio']);
+    ['cobrado', 'entrega', 'estado', 'faltantes', 'folio', 'guia', 'lineas', 'por_reembolsar', 'recoge_en_nombre', 'reembolsado', 'sin_reembolsar', 'total', 'viernes_envio']);
 });
 
 test('ticket: sin los secretos de Mercado Pago responde 404; el host público limita por IP; otros métodos 405', async () => {
@@ -283,6 +283,19 @@ test('faltante: el ticket trae la pieza con su importe y el nuevo total; si falt
   assert.deepEqual([r.estado, r.lineas, r.faltantes, r.total, r.reembolsado],
     ['confirmando', [{ nombre: 'Ventilador', precio: 25000 }], [{ nombre: 'Lámpara', importe: 10000 }], 25000, 10000]);
   assert.match(correos.at(-1)!.text, /Tu pedido queda en \$250\.00/);
+  // «Te reembolsamos» solo con el reembolso hecho; pendiente o fallido, «Vamos a reembolsarte».
+  assert.equal(r.por_reembolsar, 0);
+  assert.match(vistaDe(r).lineas.join('|'), /Te reembolsamos \$100 a tu tarjeta/);
+  for (const estado of ['pendiente', 'fallido']) {
+    db.prepare("update reembolsos_en_linea set estado = ? where pedido_id = ? and motivo = 'faltante'").run(estado, ID);
+    const espera = (await ver(t, t.clave())).cuerpo;
+    assert.deepEqual([espera.reembolsado, espera.por_reembolsar], [10000, 10000], estado);
+    const texto = vistaDe(espera).lineas.join('|');
+    assert.match(texto, /Vamos a reembolsarte \$100\./, estado);
+    assert.doesNotMatch(texto, /Te reembolsamos/, estado);
+    assert.doesNotMatch(vistaDe(espera).piezas.map((p: { texto: string }) => p.texto).join('|'), /reembolsado/, estado);
+  }
+  db.prepare("update reembolsos_en_linea set estado = 'hecho' where pedido_id = ?").run(ID);
   await t.separar();
   assert.equal((await ver(t, t.clave())).cuerpo.estado, 'listo');
 
@@ -318,10 +331,18 @@ test('vistaDe: faltante tachado con su importe; por_pagar ofrece volver a Mercad
   const v = vistaDe({ ...base, estado: 'confirmando', lineas: [base.lineas[0]], total: 25000, reembolsado: 20000, faltantes: [{ nombre: 'Pantalón Levi\'s · 32', importe: 20000 }] });
   assert.equal(v.qr, null);
   assert.match(v.titulo, /Pedido P-1234/);
-  assert.deepEqual(v.piezas, [{ texto: 'Sudadera Nike · M · $250', tachada: false }, { texto: 'Pantalón Levi\'s · 32 · reembolsado $200', tachada: true }]);
+  // La pieza tachada dice «reembolso», sin afirmar que ya salió: eso lo dice la línea de abajo según el estado del reembolso.
+  assert.deepEqual(v.piezas, [{ texto: 'Sudadera Nike · M · $250', tachada: false }, { texto: 'Pantalón Levi\'s · 32 · reembolso $200', tachada: true }]);
   assert.ok(v.lineas.some((l: string) => /Recibimos tu pago de \$450/.test(l)), v.lineas.join('|'));   // lo pagado = lo que queda + lo reembolsado
   assert.ok(v.lineas.some((l: string) => /Te reembolsamos \$200/.test(l)));
   assert.equal(v.pagar, null);
+  // Con parte del reembolso aún sin salir: lo hecho en pasado y lo pendiente en futuro.
+  const parte = vistaDe({ ...base, estado: 'confirmando', total: 15000, reembolsado: 30000, por_reembolsar: 20000 }).lineas.join('|');
+  assert.match(parte, /Te reembolsamos \$100 a tu tarjeta/);
+  assert.match(parte, /Vamos a reembolsarte \$200\./);
+  const todo = vistaDe({ ...base, estado: 'cancelado', lineas: [], total: 0, reembolsado: 45000, por_reembolsar: 45000, cobrado: true, sin_reembolsar: 0 }).lineas.join('|');
+  assert.match(todo, /Vamos a reembolsarte \$450\./);
+  assert.doesNotMatch(todo, /Te reembolsamos/);
 
   const p = vistaDe({ ...base, estado: 'por_pagar', url_pago: 'https://mp/pagar', total: 45000 });
   assert.equal(p.pagar, 'https://mp/pagar');

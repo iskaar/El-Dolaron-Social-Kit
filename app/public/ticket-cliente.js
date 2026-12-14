@@ -21,13 +21,19 @@ export function vistaDe(t) {
   const piezas = [
     ...t.lineas.map((l) => ({ texto: `${l.nombre} · ${pesos(l.precio)}`, tachada: false })),
     ...(envio > 0 ? [{ texto: `Envío · ${pesos(envio)}`, tachada: false }] : []),
-    ...t.faltantes.map((f) => ({ texto: `${f.nombre} · reembolsado ${pesos(f.importe)}`, tachada: true })),
+    ...t.faltantes.map((f) => ({ texto: `${f.nombre} · reembolso ${pesos(f.importe)}`, tachada: true })),
+  ];
+  // «Te reembolsamos» solo lo que Mercado Pago ya devolvió; lo pendiente (o que falló y se reintenta), en futuro.
+  const porReembolsar = t.por_reembolsar ?? 0, hecho = t.reembolsado - porReembolsar;
+  const reembolsos = (por) => [
+    ...(hecho > 0 ? [`Te reembolsamos ${pesos(hecho)} a tu tarjeta${por}. ${BANCO}`] : []),
+    ...(porReembolsar > 0 ? [`Vamos a reembolsarte ${pesos(porReembolsar)}.`] : []),
   ];
   const sale = t.viernes_envio ? `Sale el viernes ${fechaCorta(t.viernes_envio)}.` : 'Sale en el envío del viernes.';
   const recoge = `Recoge en ${t.recoge_en_nombre}.`;
   const pagado = pesos(t.total + t.reembolsado);
   const total = `Total pagado: ${pesos(t.total)}`;
-  const reembolso = t.reembolsado > 0 ? [`Te reembolsamos ${pesos(t.reembolsado)} a tu tarjeta por lo que no encontramos. ${BANCO}`] : [];
+  const reembolso = reembolsos(' por lo que no encontramos');
   const vista = (titulo, lineas, extra = {}) => ({ titulo: `Pedido ${folio} · ${titulo}`, lineas, piezas, pagar: null, ayuda: null, qr: null, ...extra });
   switch (t.estado) {
     case 'por_pagar':
@@ -65,7 +71,7 @@ export function vistaDe(t) {
       if (!t.cobrado)
         return vista('Cancelado', [`Este pedido se canceló porque no recibimos tu pago. Si pagaste, escríbenos por WhatsApp con tu folio ${folio}.`], { ...base, ayuda: whatsapp });
       if (t.sin_reembolsar === 0)
-        return vista('Cancelado', [`Cancelamos tu pedido. Te reembolsamos ${pesos(t.reembolsado)} a tu tarjeta. ${BANCO}`], base);
+        return vista('Cancelado', ['Cancelamos tu pedido.', ...reembolsos('')], base);
       // Cobrado y sin devolver todo (por ejemplo, la tienda lo canceló ya confirmado): no se promete nada; se revisa a mano.
       return vista('Cancelado', [`Cancelamos tu pedido ${folio}. Escríbenos por WhatsApp con tu folio ${folio} y revisamos tu pago.`], { ...base, ayuda: whatsapp });
     }
