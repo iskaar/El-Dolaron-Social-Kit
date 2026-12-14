@@ -5,7 +5,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { tienda, PRODUCTO } from './prueba-d1.ts';
+import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import worker from './worker.ts';
 import { procesarPago, avisarListo, textoCorreo } from './en-linea.ts';
 import { vencerPedidos } from './pedidos.ts';
@@ -32,7 +32,8 @@ function montar() {
   db.prepare("update productos set estado_analisis = 'listo', foto_key = 'fotos/x.jpg' where id = ?").run(PRODUCTO);
   db.prepare(`insert into productos (id, codigo, nombre, precio, stock, estado_analisis, foto_key, semana_ingreso, creado_en, actualizado_en)
     values (?, 'ED-000002', 'Lámpara', 10000, 5, 'listo', 'fotos/x.jpg', 'S40', '', '')`).run(ED2);
-  Object.assign(t.env, { HOST_PORTAL: 'dolarones.prueba', ...SECRETOS, CORREO: { send: async (m: { to: string; subject: string; text: string }) => { correos.push(m); } } });
+  // Solo los correos al cliente: los avisos a gerencia (al dueño) son de en-linea.test.ts.
+  Object.assign(t.env, { HOST_PORTAL: 'dolarones.prueba', ...SECRETOS, CORREO: { send: async (m: { to: string; subject: string; text: string }) => { if (m.to !== DUENO) correos.push(m); } } });
   correos = []; pagosMP = {}; lecturasDePago = [];
   globalThis.fetch = (async (url: unknown) => {
     const u = String(url);
@@ -250,19 +251,24 @@ test('avisarListo: un solo correo aunque se llame dos veces; se manda al marcar 
   await t.esperar();
   assert.equal(correos.length, 1);
 
-  // Otra sucursal: al aplicar no hay correo («confirmado» sin envío no se manda); sale al marcar «llegó» la pieza.
+  // Otra sucursal: al aplicar sale «Pedido confirmado» (una vez: aplicar pasa una sola vez); «listo» sale al marcar «llegó» la pieza.
   const o = await pagado({ ...ANA, recoge_en: 'salk' });
   await o.separar();
   await o.mandar();
-  assert.deepEqual([correos.length, pagoDe().listo_avisado_en], [0, null]);
-  await avisarListo(o.env, o.ctx as never, ID);   // aún no está lista: nada
-  assert.equal(correos.length, 0);
-  await o.llego();
-  assert.deepEqual(correos.map((c) => c.subject), [`Tu pedido está listo · P-${o.folio}`]);
-  assert.ok(correos[0].text.includes('Recógelo en Avenida Salk'), correos[0].text);
-  await Promise.all([avisarListo(o.env, o.ctx as never, ID), avisarListo(o.env, o.ctx as never, ID)]);
+  assert.deepEqual(correos.map((c) => c.subject), [`Pedido confirmado · P-${o.folio}`]);
+  assert.equal(correos[0].to, 'ana@ejemplo.mx');
+  assert.ok(correos[0].text.includes('Te avisamos cuando esté listo para recoger en Avenida Salk.'), correos[0].text);
+  assert.ok(correos[0].text.includes(`https://dolarones.prueba/pedido/${o.clave()}`));
+  assert.equal(pagoDe().listo_avisado_en, null);   // la marca es solo de «listo»
+  await avisarListo(o.env, o.ctx as never, ID);   // aún no está lista: nada (ni otro «confirmado»)
   await o.esperar();
   assert.equal(correos.length, 1);
+  await o.llego();
+  assert.deepEqual(correos.map((c) => c.subject), [`Pedido confirmado · P-${o.folio}`, `Tu pedido está listo · P-${o.folio}`]);
+  assert.ok(correos[1].text.includes('Recógelo en Avenida Salk'), correos[1].text);
+  await Promise.all([avisarListo(o.env, o.ctx as never, ID), avisarListo(o.env, o.ctx as never, ID)]);
+  await o.esperar();
+  assert.equal(correos.length, 2);
 
   // Envío: al aplicarse queda confirmado y sale el correo con el viernes del envío, una vez.
   const e = await pagado({ ...ANA, entrega: 'envio', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000' });

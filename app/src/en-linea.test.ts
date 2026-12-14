@@ -58,6 +58,7 @@ let errores: string[] = [];
 let pagosMP: Record<string, Record<string, unknown>> = {};
 let pushes: { titulo: string; cuerpo: string }[] = [];
 let correos: { to: string; subject: string; text: string }[] = [];
+let correosGerencia: { to: string; subject: string; text: string }[] = [];
 /** true: Mercado Pago responde 500 al leer un pago (falla pasajera). */
 let leerCaido = false;
 /** true: Mercado Pago responde 500 a la búsqueda de pagos de un pedido. */
@@ -68,7 +69,7 @@ let rechaza: (pagoId: string) => boolean = () => false;
 
 /** Mercado Pago de mentira. `falla`: responde 500 a crear la preferencia. Lo que no es Mercado Pago (push) responde 201. */
 function mpDeMentira(falla = false) {
-  preferencia = null; llamadas = []; errores = []; pagosMP = {}; pushes = []; correos = []; leerCaido = false; buscarCaido = false;
+  preferencia = null; llamadas = []; errores = []; pagosMP = {}; pushes = []; correos = []; leerCaido = false; buscarCaido = false; correosGerencia = [];
   reembolsosMP = []; rechaza = () => false;
   globalThis.fetch = (async (url: unknown, init: RequestInit = {}) => {
     llamadas.push(String(url));
@@ -101,7 +102,8 @@ function montar(secretos: Record<string, string> = SECRETOS) {
   const t = tienda();
   t.db.prepare("update productos set estado_analisis = 'listo', foto_key = 'fotos/x.jpg' where id = ?").run(PRODUCTO);
   Object.assign(t.env, { HOST_PORTAL: 'dolarones.prueba', ...secretos,
-    CORREO: { send: async (m: { to: string; subject: string; text: string }) => { correos.push(m); } } });
+    // Al dueño van los avisos a gerencia; a cualquier otra dirección, los correos al cliente.
+    CORREO: { send: async (m: { to: string; subject: string; text: string }) => { (m.to === DUENO ? correosGerencia : correos).push(m); } } });
   dispositivo = null;
   const comprarCon = async (cuerpo: Record<string, unknown>) => {
     const r = await worker.fetch!(new Request('https://dolarones.prueba/api/en-linea/comprar', {
@@ -966,6 +968,35 @@ test('el aviso de «Reembolso fallido» sale una sola vez aunque los reintentos 
   reembolsosMP = [];
   assert.equal(await ejecutarReembolsos(t.env), 2);
   assert.deepEqual(reembolsosMP.map((r) => r.llave), ['nuevo', 'tardio:1001']);
+});
+
+test('un aviso a gerencia llega por push y por correo a los dueños, sin datos del cliente; si un canal falla, el otro sale igual', async () => {
+  const t = await conReembolsoTardio();
+  assert.equal(await procesar(t, '1001'), 'reembolsado');
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
+  assert.deepEqual(correosGerencia.map((c) => [c.to, c.subject, c.text]), [[DUENO, 'Pago tardío: se reembolsa', pushes[0].cuerpo]]);
+  assert.equal(correos.length, 1);   // el del cliente, aparte
+  for (const texto of [...pushes.map((p) => p.cuerpo), ...correosGerencia.map((c) => c.text)])
+    assert.doesNotMatch(texto, /4441112222|ana@ejemplo|Calle/);
+
+  // El push falla (sin red hacia el servicio de push): el correo sale igual y procesarPago no lanza.
+  const conRed = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    if (String(url).startsWith('https://push.prueba/')) throw new TypeError('sin red');
+    return conRed(url as string, init);
+  }) as typeof fetch;
+  pushes = []; correosGerencia = [];
+  enMP('1002');
+  assert.equal(await procesar(t, '1002'), 'reembolsado');
+  assert.deepEqual([pushes.length, correosGerencia.map((c) => c.subject)], [0, ['Pago duplicado: se reembolsa']]);
+  globalThis.fetch = conRed;
+
+  // El correo falla: el push sale igual.
+  t.env.CORREO = { send: async () => { throw new Error('correo caído'); } } as never;
+  enMP('1003');
+  assert.equal(await procesar(t, '1003'), 'reembolsado');
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago duplicado: se reembolsa']);
+  assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
 });
 
 test('ejecutarReembolsos dos veces seguidas: la fila hecha no se vuelve a mandar', async () => {

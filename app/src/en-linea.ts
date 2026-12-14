@@ -9,6 +9,7 @@ import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
 import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, pedidoPor, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
 import { pushADuenos } from './push.ts';
+import { correoADuenos } from './avisos.ts';
 import { iguales, conciliarSeguro } from './mercadolibre.ts';
 import { TIENDA_CENTRAL } from './cuentas.ts';
 import { pesosExactos, viernesDeEnvio } from '../public/venta.js';
@@ -119,13 +120,21 @@ async function verTicket(env: Env, ctx: ExecutionContext, clave: string, pago: s
 /**
  * El correo de «listo» (#1118): un pedido para recoger que ya está en su tienda, o un envío ya confirmado, avisa una sola vez; la guarda es el
  * update de `listo_avisado_en` (cuenta quien lo cambió). Lo llaman `aplicarSiCompleto` (que también cubre el cron) y la ruta `llego`. Nunca lanza.
+ * Con `alAplicar` (solo `aplicarSiCompleto`), un pedido para recoger que aún espera una pieza de otra tienda recibe «Pedido confirmado» sin
+ * marca: aplicar pasa una sola vez, y la marca es del «listo» que llega después.
  * ponytail: la marca va antes del envío; si el correo falla no se reintenta (el ticket muestra el mismo estado). Mejora: borrar la marca al fallar.
  */
-export async function avisarListo(env: Env, ctx: ExecutionContext, pedidoId: string): Promise<void> {
+export async function avisarListo(env: Env, ctx: ExecutionContext, pedidoId: string, alAplicar = false): Promise<void> {
   try {
     const g = await leerFilaTicket(env, 'g.pedido_id', pedidoId);
     const t = g && await armarTicket(env, g);
-    if (!g || !t || !(t.estado === 'listo' || (t.entrega === 'envio' && t.estado === 'confirmado'))) return;
+    if (!g || !t) return;
+    if (alAplicar && t.entrega !== 'envio' && t.estado === 'confirmado') {
+      const correo = textoCorreo('confirmado', { folio: t.folio, total: t.total, enlace: `https://${env.HOST_PORTAL}/pedido/${g.clave}`, recoge: t.recoge_en_nombre });
+      ctx.waitUntil(correoACliente(env, g.correo, correo.asunto, correo.texto));
+      return;
+    }
+    if (!(t.estado === 'listo' || (t.entrega === 'envio' && t.estado === 'confirmado'))) return;
     const marca = await env.DB.prepare('update pagos_en_linea set listo_avisado_en = ? where pedido_id = ? and listo_avisado_en is null')
       .bind(new Date().toISOString(), pedidoId).run();
     if (!marca.meta.changes) return;
@@ -250,9 +259,17 @@ export async function recibirAvisoMP(ruta: string, request: Request, env: Env, c
 
 interface FilaPago { pedido_id: string; clave: string; correo: string; esperado: number; pago_id: string | null; estado: string; folio: number; telefono: string; recoge_en: string }
 
-/** Aviso a gerencia: push a los dueños (al tocarlo abren `ruta`, si hay). Nunca lanza; el log no lleva datos del cliente. */
-const aGerencia = (env: Env, titulo: string, cuerpo: string, ruta?: string) => pushADuenos(env, titulo, cuerpo, ruta)
-  .catch(() => { console.error(JSON.stringify({ mensaje: 'aviso a gerencia fallido', titulo })); return 0; });
+/**
+ * Aviso a gerencia: push a los dueños (al tocarlo abren `ruta`, si hay) y el mismo título y texto por correo a cada dueño, para que un aviso
+ * de dinero no dependa de un dispositivo suscrito. Los textos nunca llevan teléfono, correo ni dirección del cliente. Un canal que falla no
+ * frena al otro. Nunca lanza; el log no lleva datos del cliente.
+ * No es `avisarDueno` (avisos.ts): ese manda el correo solo si el push no llegó a nadie y pide el Request de la petición, que el cron no tiene;
+ * `correoADuenos` es su mitad de correo, la misma que usa la venta en Mercado Libre.
+ */
+const aGerencia = (env: Env, titulo: string, cuerpo: string, ruta?: string) => {
+  const fallo = (canal: string) => () => { console.error(JSON.stringify({ mensaje: 'aviso a gerencia fallido', canal, titulo })); return 0; };
+  return Promise.all([pushADuenos(env, titulo, cuerpo, ruta).catch(fallo('push')), correoADuenos(env, titulo, cuerpo).catch(fallo('correo'))]);
+};
 
 /**
  * Lo que significa un pago de Mercado Pago para su pedido (R2, R3, R4, R10, R14). Idempotente: la notificación repetida, dos a la vez o el
@@ -458,7 +475,8 @@ export async function aplicarSiCompleto(env: Env, ctx: ExecutionContext, pedidoI
       env.DB.prepare(`update pagos_en_linea set estado = 'aplicado', aplicado_en = ?1, actualizado_en = ?1 where pedido_id = ?2`).bind(ahora, pedidoId),
       ...(envio ? await ventaDePaquete(env, pedidoId, id, total, ahora, CAJA_EN_LINEA, CAJA_EN_LINEA, 'tarjeta') : []),
     ]);
-    ctx.waitUntil(avisarListo(env, ctx, pedidoId));   // un envío ya confirmado, o un pedido con sus piezas ya donde se recoge; nunca lanza
+    // Un envío ya confirmado o un pedido con sus piezas ya donde se recoge: «listo»; uno que aún espera una pieza de otra tienda: «confirmado».
+    ctx.waitUntil(avisarListo(env, ctx, pedidoId, true));   // nunca lanza
     return true;
   } catch (error) {
     // La guarda: otro llamado ganó o el pedido cambió. (El mismo texto cubre el aborto propio de ventaDePaquete, saldo < total.)
