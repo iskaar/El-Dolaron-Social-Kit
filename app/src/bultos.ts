@@ -12,6 +12,7 @@ import { folioEnCaminoSql, sentenciasMover, unidadesEn } from './existencias.ts'
 import { avisarDueno } from './avisos.ts';
 import { conciliarSeguro } from './mercadolibre.ts';
 import { COMPROMISOS_SQL, libreSql } from './venta-en-mano.ts';
+import { ofertaDe, ofrecer, retirarOferta } from './mayoreo.ts';
 import { esGenerico } from '../public/venta.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -83,6 +84,7 @@ async function vista(env: Env, b: Bulto, conLineas: boolean) {
     ...publico, origen_nombre: nombreTienda(b.origen), destino_nombre: nombreTienda(b.destino), piezas, valor,
     recibidas: lineas.reduce((n, l) => n + (l.recibida ? l.cantidad : 0), 0),
     vendidas: lineas.reduce((n, l) => n + (l.vendida ? l.cantidad : 0), 0),
+    oferta: b.estado === 'cerrado' ? await ofertaDe(env, b.id, pendientes.reduce((n, l) => n + l.cantidad * l.precio, 0)) : null,   // #1134
     ...(conLineas ? { lineas: ajustable } : {}),
     ...(conLineas && b.estado === 'recibido' ? { diferencias: await diferenciasDe(env, b) } : {}),
     etiqueta: { folio: b.folio, destino: nombreTienda(b.destino), origen: nombreTienda(b.origen), piezas,
@@ -459,7 +461,7 @@ export async function rutaBultos(
     return json({ error: 'No se pudo asignar un folio. Intenta otra vez.' }, 503);
   }
 
-  const dentro = /^\/api\/bultos\/([^/]+)(?:\/(piezas|quitar|cerrar|cancelar|diferencia))?$/.exec(ruta);
+  const dentro = /^\/api\/bultos\/([^/]+)(?:\/(piezas|quitar|cerrar|cancelar|diferencia|ofrecer|retirar-oferta))?$/.exec(ruta);
   if (!dentro) return json({ error: 'No encontrado.' }, 404);
   const folio = leerFolio(decodeURIComponent(dentro[1]));
   if (!folio) return json({ error: 'Folio inválido.' }, 400);
@@ -475,6 +477,13 @@ export async function rutaBultos(
   if (accion === 'diferencia') {
     if (!esDueno) return json({ error: 'Solo gerencia registra sobrantes y faltantes.' }, 403);
     return registrarDiferencia(env, ctx, b, c, correo);
+  }
+
+  // Cajas de mayoreo (#1134): solo gerencia pone precio a una caja completa. No mueve existencia.
+  if (accion === 'ofrecer' || accion === 'retirar-oferta') {
+    if (!esDueno) return json({ error: 'Solo gerencia ofrece cajas por mayoreo.' }, 403);
+    const rechazo = accion === 'ofrecer' ? await ofrecer(env, b, c.descuento, correo) : (await retirarOferta(env, b.id, correo), null);
+    return rechazo ?? json(await vista(env, (await porFolio(env, folio))!, true));
   }
 
   if (accion === 'piezas') {

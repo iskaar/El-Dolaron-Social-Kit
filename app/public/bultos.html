@@ -57,6 +57,8 @@
   #bloqueo p { font-size: 22px; font-weight: 700; margin: 0 0 12px; }
   #bloqueo button, #conteo button { font-size: 18px; padding: 14px 22px; }
   #conteo input { font-size: 28px; width: 100%; margin: 8px 0; }
+  .mayoreo { flex-basis: 100%; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+  .mayoreo input { width: 72px; padding: 8px; border: 1px solid var(--linea); border-radius: 8px; font-size: 16px; }
   [hidden] { display: none !important; }
 </style>
 <script src="/cajero.js"></script>
@@ -453,9 +455,26 @@ async function cargarCamino() {
   $('camino').innerHTML = !r.ok || cerrados.length === 0 ? '<p class="vacio">No hay bultos en camino.</p>' : cerrados.map((b) => `
     <div class="fila"><span class="folio">${b.folio}</span>
       <span class="grande">${escapar(b.origen_nombre)} → ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}${b.recibidas ? ` · ${b.recibidas} ya recibidas` : ''}${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''} · ${pesos(b.valor)}</small></span>
-      <button type="button" class="claro" data-imprimir="${b.folio}">Reimprimir etiqueta</button></div>`).join('') + '<p class="aviso" id="aviso-camino" role="status"></p>';
+      <button type="button" class="claro" data-imprimir="${b.folio}">Reimprimir etiqueta</button>${dueno ? mayoreo(b) : ''}</div>`).join('') + '<p class="aviso" id="aviso-camino" role="status"></p>';
 }
+// Cajas de mayoreo (#1134): gerencia pone el % y la caja sale con su manifiesto en eldolaron.com/mayoreo. Al recibir una pieza se oculta sola.
+const mayoreo = (b) => `<span class="mayoreo" data-folio="${b.folio}"><label>Descuento de mayoreo
+    <input type="number" min="1" max="50" step="1" inputmode="numeric" value="${b.oferta?.descuento ?? ''}"> %</label>
+  <button type="button" class="claro" data-ofrecer>${b.oferta ? 'Cambiar' : 'Ofrecer al público'}</button>${b.oferta ? `
+  <button type="button" class="claro" data-retirar>Quitar del sitio</button>
+  <small>${b.oferta.completa ? `En el sitio a ${pesos(b.oferta.precio)}` : 'Oculta: ya se recibió o vendió una pieza'}</small>` : ''}</span>`;
 $('camino').addEventListener('click', async (e) => {
+  const oferta = e.target.closest('[data-ofrecer], [data-retirar]');
+  if (oferta) {
+    const caja = oferta.closest('[data-folio]'), quitar = oferta.matches('[data-retirar]');
+    oferta.disabled = true;
+    const r = await pedir(`/api/bultos/${caja.dataset.folio}/${quitar ? 'retirar-oferta' : 'ofrecer'}`, quitar ? {} : { descuento: Number(caja.querySelector('input').value) })
+      .catch(() => ({ ok: false, cuerpo: { error: 'Sin red. Intenta otra vez.' } }));
+    oferta.disabled = false;
+    if (r.ok) await cargarCamino();
+    const o = r.cuerpo.oferta;
+    return aviso('aviso-camino', !r.ok ? r.cuerpo.error ?? 'No se pudo guardar.' : o ? `${caja.dataset.folio} se ofrece a ${pesos(o.precio)} (−${o.descuento} %).` : `${caja.dataset.folio} ya no se ofrece.`, r.ok);
+  }
   const b = e.target.closest('[data-imprimir]');
   if (!b) return;
   const r = await pedir(`/api/bultos/${b.dataset.imprimir}`);
