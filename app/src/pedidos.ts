@@ -609,12 +609,14 @@ async function apartarCodigos(env: Env, ctx: ExecutionContext, datos: { id: stri
  * Mercado Pago no abrió el pago (#1118): las piezas vuelven en ese momento, no en 30 minutos. Solo si el pedido sigue apartado, sin
  * dinero, su pago en línea sigue `creado` y nadie guardó aún su URL de pago (otro intento con el mismo id pudo abrirlo); las condiciones
  * van en SQL dentro del batch, como en `cancelarSuyo`. true = se canceló.
+ * `conPagoAbierto` (#1130): la cancelación del cliente desde su ticket; mismas condiciones, pero el pago ya abierto (`url_pago` guardada) no la
+ * impide. Quien la llama antes preguntó a Mercado Pago si ya hay un pago aprobado; uno que llegue después cae en el reembolso tardío (R10).
  */
-export async function cancelarEnLinea(env: Env, ctx: ExecutionContext, pedidoId: string): Promise<boolean> {
+export async function cancelarEnLinea(env: Env, ctx: ExecutionContext, pedidoId: string, conPagoAbierto = false): Promise<boolean> {
   const momento = new Date();
   const ahora = momento.toISOString();
   const sinPago = `and vendedora = '${VENDEDORA_EN_LINEA}' and saldo = 0 and liquidado_en is null
-    and exists (select 1 from pagos_en_linea g where g.pedido_id = ?1 and g.estado = 'creado' and g.url_pago = '')`;
+    and exists (select 1 from pagos_en_linea g where g.pedido_id = ?1 and g.estado = 'creado'${conPagoAbierto ? '' : " and g.url_pago = ''"})`;
   const resultados = await env.DB.batch([
     ...devolverApartado(env, pedidoId, ahora, sinPago),
     env.DB.prepare(`update pedidos set estado = 'cancelado', saldo_vence_en = ?2, actualizado_en = ?3, revision = revision + 1

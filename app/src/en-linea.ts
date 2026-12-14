@@ -14,6 +14,7 @@ import { iguales, conciliarSeguro } from './mercadolibre.ts';
 import { TIENDA_CENTRAL } from './cuentas.ts';
 import { pesosExactos, viernesDeEnvio } from '../public/venta.js';
 import { fechaCorta } from '../public/catalogo-ficha.js';
+import { horaLegible } from '../public/vender.js';
 
 /**
  * La caja virtual del dinero de Mercado Pago (R6): sus abonos van a `pedido_movimientos` como los de cualquier caja, pero no es de
@@ -46,8 +47,12 @@ export async function rutaEnLinea(request: Request, env: Env, url: URL, ctx: Exe
   if (!mpActivo(env)) return json({ error: 'Ruta no encontrada.' }, 404);
   if (url.pathname === '/api/en-linea/comprar')
     return request.method === 'POST' ? comprar(request, env, url, ctx) : json({ error: 'Método no permitido.' }, 405);
-  const ticket = /^\/api\/en-linea\/ticket\/(.*)$/.exec(url.pathname);   // todo lo que cuelgue de aquí es un ticket: una clave mal formada da el mismo 404
-  if (ticket) return request.method === 'GET' ? verTicket(env, ctx, ticket[1], url.searchParams.get('pago')) : json({ error: 'Método no permitido.' }, 405);
+  // Todo lo que cuelgue de aquí es un ticket: una clave mal formada da el mismo 404. `/cancelar` (#1130) es lo único que se le puede agregar.
+  const ticket = /^\/api\/en-linea\/ticket\/(.*?)(\/cancelar)?$/.exec(url.pathname);
+  if (ticket) {
+    if (request.method !== (ticket[2] ? 'POST' : 'GET')) return json({ error: 'Método no permitido.' }, 405);
+    return ticket[2] ? cancelarTicket(env, ctx, ticket[1]) : verTicket(env, ctx, ticket[1], url.searchParams.get('pago'));
+  }
   return json({ error: 'Ruta no encontrada.' }, 404);
 }
 
@@ -64,7 +69,7 @@ const leerFilaTicket = (env: Env, columna: 'g.clave' | 'g.pedido_id', valor: str
 
 /**
  * Lo que ve el cliente de su pedido: sin su teléfono, correo ni dirección y sin la clave del ticket. `clave_corta` y `qr` (`EDL-<folio>-<clave
- * corta>`, lo que lee el lector en caja) solo en `'listo'`; `url_pago` solo en `'por_pagar'`. Estados: sin pagar y vigente → `por_pagar`; sin
+ * corta>`, lo que lee el lector en caja) solo en `'listo'`; `url_pago` y `codigos` solo en `'por_pagar'`. Estados: sin pagar y vigente → `por_pagar`; sin
  * pagar y vencido, o pago reembolsado → `cancelado`; pago por confirmar → `confirmando`; aplicado: recoger → `confirmado` (alguna pieza aún
  * viaja a la tienda), `listo` (todas ya están donde se recoge) o `entregado`; envío → `confirmado` (sin guía) o `enviado`.
  */
@@ -94,7 +99,8 @@ async function armarTicket(env: Env, g: FilaTicket) {
     // «no te cobramos» ni «te devolvimos» sin saberlo.
     cobrado: g.pago !== 'creado', sin_reembolsar: g.pagado - g.reembolsado, por_reembolsar: pendiente?.n ?? 0,
     entrega: p.entrega, recoge_en_nombre: p.recoge_en_nombre, viernes_envio: p.entrega === 'envio' ? p.viernes_envio : null, guia: p.guia,
-    ...(estado === 'por_pagar' ? { url_pago: g.url_pago } : {}),
+    // `codigos` (#1130): las piezas que retiene, para que el navegador sepa si una compra nueva choca con este pedido (no son dato personal).
+    ...(estado === 'por_pagar' ? { url_pago: g.url_pago, codigos: p.lineas.map((l) => l.codigo) } : {}),
     ...(estado === 'listo' ? { clave_corta: g.clave_corta, qr: `EDL-${p.folio}-${g.clave_corta}` } : {}),
   };
 }
@@ -114,6 +120,42 @@ async function verTicket(env: Env, ctx: ExecutionContext, clave: string, pago: s
     g = (await leerFilaTicket(env, 'g.clave', clave)) ?? g;
   }
   const ticket = await armarTicket(env, g);
+  return ticket ? json(ticket) : noExiste();
+}
+
+/**
+ * `POST /api/en-linea/ticket/<clave>/cancelar` (#1130): el cliente cancela su pedido sin pagar; la clave del ticket es su única credencial
+ * (la misma validación y el mismo 404 que `verTicket`). Las piezas vuelven a la venta en ese momento. Antes se pregunta a Mercado Pago si ya
+ * hay un pago aprobado: si lo hay se procesa (queda `por_confirmar`, o se avisa a gerencia si no cuadra) y NO se cancela; si no se pudo
+ * preguntar, tampoco (503). Las condiciones van en SQL dentro del batch (`cancelarEnLinea`): un pago que se registre entre la lectura y el
+ * batch gana y nada se cancela. Un pago que llegue después cae en el reembolso tardío (R10). 200 = el ticket ya cancelado; 409 = el ticket
+ * como quedó, más `error`, porque esta llamada no canceló nada.
+ */
+async function cancelarTicket(env: Env, ctx: ExecutionContext, clave: string): Promise<Response> {
+  const noExiste = () => json({ error: 'Ticket no encontrado.' }, 404);
+  if (!CLAVE_TICKET.test(clave)) return noExiste();
+  const g = await leerFilaTicket(env, 'g.clave', clave);
+  if (!g) return noExiste();
+  const yaPagado = 'Tu pago ya se registró, así que el pedido no se cancela. Tu ticket está en tu correo.';
+  // El ticket como quedó, con el porqué de que esta llamada no cancelara.
+  const noSePudo = async (error: string) => {
+    const ahora = await leerFilaTicket(env, 'g.clave', clave);
+    const ticket = ahora && await armarTicket(env, ahora);
+    return ticket ? json({ ...ticket, error }, 409) : noExiste();
+  };
+  const viva = await env.DB.prepare("select 1 as x from pedidos where id = ? and estado = 'apartado'").bind(g.pedido_id).first();
+  if (g.pago !== 'creado' || !viva)
+    return noSePudo(g.pago !== 'creado' && g.pago !== 'reembolsado' ? yaPagado : 'Este pedido ya no está esperando pago.');
+  const aprobados = await pagosAprobados(env, g.pedido_id);
+  if (aprobados === null) return json({ error: 'No pudimos confirmar si ya pagaste. Intenta de nuevo en un momento.' }, 503);
+  if (aprobados.length) {
+    for (const id of aprobados) await procesarPago(env, ctx, id);   // nunca lanza
+    const despues = await leerFilaTicket(env, 'g.clave', clave);
+    return noSePudo(despues && despues.pago !== 'creado' ? yaPagado
+      : 'Encontramos un pago de este pedido y lo estamos revisando, así que no se cancela. Escríbenos por WhatsApp con tu folio.');
+  }
+  if (!await cancelarEnLinea(env, ctx, g.pedido_id, true)) return noSePudo('Tu pedido cambió mientras lo cancelabas. Revisa cómo quedó.');
+  const ticket = await armarTicket(env, (await leerFilaTicket(env, 'g.clave', clave)) ?? g);
   return ticket ? json(ticket) : noExiste();
 }
 
@@ -194,12 +236,15 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
 
   // Sin pagar = apartado y su pago sigue `creado` (o aún no tiene renglón). El propio `id` no cuenta: es su reintento.
   // ponytail: los topes se leen antes del batch; dos compras a la vez pueden pasarse por una (como el tope del portal).
-  const topes = await env.DB.prepare(`select coalesce(sum(p.telefono = ?2 or g.correo = ?3), 0) as suyos, count(*) as todos
+  // #1130: un pedido cuyo plazo ya venció no cuenta (solo falta que pase el cron, que en sandbox ni existe); `libera` es cuándo se libera el primero suyo.
+  const topes = await env.DB.prepare(`select coalesce(sum(p.telefono = ?2 or g.correo = ?3), 0) as suyos, count(*) as todos,
+      min(case when p.telefono = ?2 or g.correo = ?3 then p.vence_en end) as libera
     from pedidos p left join pagos_en_linea g on g.pedido_id = p.id
-    where p.vendedora = '${VENDEDORA_EN_LINEA}' and p.estado = 'apartado' and coalesce(g.estado, 'creado') = 'creado' and p.id <> ?1`)
-    .bind(id, telefono, correo).first<{ suyos: number; todos: number }>();
+    where p.vendedora = '${VENDEDORA_EN_LINEA}' and p.estado = 'apartado' and coalesce(g.estado, 'creado') = 'creado' and p.id <> ?1 and p.vence_en > ?4`)
+    .bind(id, telefono, correo, new Date().toISOString()).first<{ suyos: number; todos: number; libera: string | null }>();
   if ((topes?.suyos ?? 0) >= SIN_PAGAR_POR_CLIENTE)
-    return json({ error: `Ya tienes ${SIN_PAGAR_POR_CLIENTE} pedidos esperando pago. Págalos o espera 30 minutos a que se liberen.` }, 409);
+    return json({ error: `Ya tienes ${SIN_PAGAR_POR_CLIENTE} pedidos esperando pago. Págalos, cancela alguno o intenta otra vez a las ${horaLegible(topes!.libera!)}, cuando se libere el primero.`,
+      tope: 'cliente' }, 409);
   if ((topes?.todos ?? 0) >= SIN_PAGAR_EN_TIENDA)
     return json({ error: 'Hay muchos pedidos esperando pago. Intenta en unos minutos o regístrate.' }, 409);
 
