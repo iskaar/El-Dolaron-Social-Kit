@@ -126,7 +126,7 @@ test('#1094 /api/catalogo: solo con registrar=1 y primera página; el total es e
     await t.llamar('/api/catalogo?q=jeans&registrar=1&pagina=2');
     await t.llamar(`/api/catalogo?q=jeans&registrar=1&despues=${encodeURIComponent(p1.siguiente)}`);
     await t.llamar('/api/catalogo?registrar=1');
-    await t.llamar('/api/catalogo?q=ED-000501&registrar=1&sugerencias=1');
+    await t.llamar('/api/catalogo?q=ED-000501&registrar=1');
     assert.equal(puntos.length - antes, 1, 'solo el de ED-… (un código, sin su valor)');
     assert.deepEqual(puntos.at(-1)!.blobs.slice(0, 4), ['busqueda', 'portal', 'codigo', '']);
 
@@ -320,4 +320,77 @@ test('#1094 el portal y /vender mandan registrar=1 solo al enviar el buscador, y
   assert.equal(vender.match(/registrarEnvio = true/g)!.length, 1);
   assert.match(vender, /\$\('filtros'\)\.addEventListener\('submit'[\s\S]*?registrarEnvio = true;\s*cargarPiezas\(\)/);
   assert.match(vender, /else if \(registrarEnvio\) params\.set\('registrar', '1'\);\s*registrarEnvio = false;/);   // nunca con cursor y se gasta en la primera carga
+});
+
+/* ---------- #1095: la misma palabra da lo mismo en todas las rutas ---------- */
+
+const TOKEN_ASISTENTE = 'token-de-prueba-largo-0123456789';
+
+test('#1095 «pantalon» y «Pantalón» dan lo mismo en /api/piezas, /api/vender, /api/ml/piezas y el asistente; las palabras van en cualquier orden', async () => {
+  const t = tienda();
+  try {
+    t.env.ASISTENTE_TOKEN = TOKEN_ASISTENTE;
+    const pantalon = pieza(t, { nombre: 'Pantalón de mezclilla', marca: 'Wrangler' });
+    pieza(t, { nombre: 'Camisa', marca: 'Polo' });
+    const codigos = (r: { cuerpo: Record<string, any> }, lista = 'piezas') => (r.cuerpo[lista] as any[]).map((p) => p.codigo ?? p.producto?.codigo);
+    const rutas: [string, (q: string) => Promise<string[]>][] = [
+      ['/api/piezas', async (q) => codigos(await t.pedir(`/api/piezas?q=${encodeURIComponent(q)}`, undefined, 'GET'))],
+      ['/api/vender', async (q) => codigos(await t.pedir(`/api/vender?q=${encodeURIComponent(q)}`, undefined, 'GET'))],
+      ['/api/ml/piezas', async (q) => codigos(await t.pedir(`/api/ml/piezas?q=${encodeURIComponent(q)}&filtro=todas`, undefined, 'GET'))],
+      ['asistente', async (q) => (await t.pedir(`/api/asistente/productos?q=${encodeURIComponent(q)}`, undefined, 'GET', { 'x-asistente-token': TOKEN_ASISTENTE }))
+        .cuerpo.productos.map((p: { nombre: string }) => p.nombre)],
+    ];
+    for (const [ruta, buscar] of rutas) {
+      const esperado = ruta === 'asistente' ? ['Pantalón de mezclilla'] : [pantalon.codigo];
+      for (const q of ['pantalon', 'Pantalón', 'PANTALON', 'mezclilla pantalon', 'pantalón mez']) assert.deepEqual(await buscar(q), esperado, `${ruta} «${q}»`);
+      assert.deepEqual(await buscar('pantalon camisa'), [], `${ruta}: todas las palabras son obligatorias`);
+    }
+    // Solo apóstrofos: cero, no el catálogo entero (en las rutas con consulta de al menos 3 caracteres).
+    for (const q of ["'''", "’’’"]) for (const [ruta, buscar] of rutas) assert.deepEqual(await buscar(q), [], `${ruta} «${q}»`);
+  } finally { t.db.close(); }
+});
+
+test('#1095 /api/vender y el asistente buscan también en la marca', async () => {
+  const t = tienda();
+  try {
+    t.env.ASISTENTE_TOKEN = TOKEN_ASISTENTE;
+    const jeans = pieza(t, { nombre: 'Jeans', marca: "Levi's" });
+    pieza(t, { nombre: 'Jeans', marca: 'Wrangler' });
+    pieza(t, { nombre: 'Camisa', marca: 'Polo' });
+    const vender = async (q: string) => (await t.pedir(`/api/vender?q=${encodeURIComponent(q)}`, undefined, 'GET')).cuerpo.piezas.map((p: any) => p.codigo);
+    const asistente = async (q: string) => (await t.pedir(`/api/asistente/productos?q=${encodeURIComponent(q)}`, undefined, 'GET', { 'x-asistente-token': TOKEN_ASISTENTE }))
+      .cuerpo.productos.length;
+    assert.deepEqual(await vender('levis'), [jeans.codigo]);
+    assert.deepEqual(await vender("jeans LEVI'S"), [jeans.codigo]);
+    assert.deepEqual((await vender('jeans')).length, 2);
+    assert.deepEqual(await vender('polo camisa'), [(await vender('camisa'))[0]]);
+    assert.equal(await asistente('levis'), 1);
+    assert.equal(await asistente('levis jeans'), 1);
+    assert.equal(await asistente('jeans'), 2);
+    assert.equal(await asistente('wrangler camisa'), 0);
+  } finally { t.db.close(); }
+});
+
+test('#1095 asistente: primero donde más palabras coinciden enteras en nombre o marca; actualizado_en solo desempata; sin coincidencias, vacío', async () => {
+  const t = tienda();
+  try {
+    t.env.ASISTENTE_TOKEN = TOKEN_ASISTENTE;
+    const fecha = (p: { id: string }, dia: number) => t.db.prepare('update productos set actualizado_en = ? where id = ?').run(`2026-11-${String(dia).padStart(2, '0')}T10:00:00Z`, p.id);
+    const buscar = async (q: string) => (await t.pedir(`/api/asistente/productos?q=${encodeURIComponent(q)}`, undefined, 'GET', { 'x-asistente-token': TOKEN_ASISTENTE }))
+      .cuerpo.productos.map((p: { nombre: string }) => p.nombre);
+    fecha(pieza(t, { nombre: 'Jeans', marca: "Levi's" }), 1);
+    fecha(pieza(t, { nombre: 'Jeanshorts largos', marca: 'Levis' }), 20);   // «jeans» solo dentro de otra palabra
+    fecha(pieza(t, { nombre: 'Jeans slim', marca: 'Wrangler' }), 10);
+    fecha(pieza(t, { nombre: 'Chamarra de mezclilla', marca: 'Levis' }), 25);
+    // Dos palabras enteras (nombre y marca) antes que una sola, aunque la de una sola sea más nueva.
+    assert.deepEqual(await buscar('levis jeans'), ['Jeans', 'Jeanshorts largos']);
+    // Mismo puntaje: la fecha desempata, más nueva primero; la palabra solo dentro de otra va al final aunque sea más nueva.
+    assert.deepEqual(await buscar('jeans'), ['Jeans slim', 'Jeans', 'Jeanshorts largos']);
+    assert.deepEqual(await buscar('levis'), ['Chamarra de mezclilla', 'Jeanshorts largos', 'Jeans']);
+    // Sin coincidencias de todas las palabras, vacío; nunca parciales.
+    assert.deepEqual(await buscar('levis zapatos'), []);
+    assert.deepEqual(await buscar('chamarra jeans'), []);
+    // Sin q, el orden de siempre: lo más reciente primero.
+    assert.equal((await buscar(''))[0], 'Chamarra de mezclilla');
+  } finally { t.db.close(); }
 });

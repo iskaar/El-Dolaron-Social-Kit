@@ -11,10 +11,11 @@ import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { TALLAS } from '../public/tallas.js';
 import { PUBLICABLE_SIN_EXISTENCIA } from './mercadolibre.ts';
 import { TIENDAS, TIENDA_CENTRAL, esTienda } from './cuentas.ts';
-import { sinAcentosSql, normalizarBusqueda, registrarBusqueda } from './busqueda.ts';
+import { sinAcentosSql, coincidenPalabras, registrarBusqueda } from './busqueda.ts';
 
 const POR_PAGINA = 24;
 const DESTACADOS = 6;
+const SUGERENCIAS = 5;
 const DIAS_DESTACADOS = 14;
 const ORIGEN_SITIO = 'https://eldolaron.com';
 const CODIGO = /^ED-\d{1,10}$/;
@@ -119,8 +120,8 @@ export async function revisionCatalogo(env: Env): Promise<Response> {
 // (offset), una venta entre paginas recorria las filas y se saltaba una pieza.
 // La fecha va tal cual la guarda D1 (siempre como parametro, nunca en el SQL).
 const CURSOR = /^([^~]{1,40})~(ED-\d{1,10})$/;
-const CAMPO_BUSQUEDA = sinAcentosSql(`p.nombre || ' ' || p.marca || ' ' || p.codigo || ' ' || coalesce(p.talla, '')`);
-const paraLike = (q: string) => normalizarBusqueda(q).replace(/[\\%_]/g, (c) => `\\${c}`);
+// Issue #1095: cada palabra de `q` debe estar en nombre, marca, código o talla, en cualquier orden; sin acentos ni apóstrofos (busqueda.ts).
+const CAMPO_BUSQUEDA = `p.nombre || ' ' || p.marca || ' ' || p.codigo || ' ' || coalesce(p.talla, '')`;
 
 // Talla (Issue #672): igualdad exacta sin acentos ni mayusculas ni espacios de mas (no es LIKE: «M» no debe traer «XM»).
 const normalizarTalla = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
@@ -166,17 +167,26 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   if (Number.isNaN(dias) || (dias !== undefined && (dias < 1 || dias > DIAS_MAX))) return json({ error: 'Días no válidos.' }, 400);
   const tallasTexto = url.searchParams.get('tallas');
   if (tallasTexto !== null && tallasTexto !== '1') return json({ error: 'Parámetro tallas no válido.' }, 400);
+  const sugerencias = url.searchParams.get('sugerencias');
+  if (sugerencias !== null && sugerencias !== '1') return json({ error: 'Parámetro sugerencias no válido.' }, 400);
 
   // Issue #526: ?recorte=1 = solo piezas con recorte listo y revisado (la misma condicion que arma la URL `recorte`).
   const conRecorte = url.searchParams.get('recorte') === '1' ? ` and p.recorte_estado = 'listo' and p.recorte_revision = 'ok'` : '';
+  const busca = coincidenPalabras([CAMPO_BUSQUEDA], q);
   // `base` es todo menos la talla: la lista de tallas (`tallas=1`) se calcula con ella para que el menu no se reduzca a la talla elegida.
-  const base = `${VENDIBLE}${conRecorte}${categoria === null ? '' : ' and p.categoria = ?'}${q ? ` and ${CAMPO_BUSQUEDA} like ? escape '\\'` : ''}`
+  const base = `${VENDIBLE}${conRecorte}${categoria === null ? '' : ' and p.categoria = ?'}${busca.sql ? ` and ${busca.sql}` : ''}`
     + `${precioMin === undefined ? '' : ' and p.precio >= ?'}${precioMax === undefined ? '' : ' and p.precio <= ?'}${dias === undefined ? '' : ' and p.creado_en >= ?'}`;
-  const argsBase: unknown[] = [...(categoria === null ? [] : [categoria]), ...(q ? [`%${paraLike(q)}%`] : []),
+  const argsBase: unknown[] = [...(categoria === null ? [] : [categoria]), ...busca.args,
     ...(precioMin === undefined ? [] : [precioMin]), ...(precioMax === undefined ? [] : [precioMax]),
     ...(dias === undefined ? [] : [new Date(Date.now() - dias * 86_400_000).toISOString()])];
   const filtro = `${base}${talla ? ` and ${SQL_TALLA} = ?` : ''}`;
   const args: unknown[] = [...argsBase, ...(talla ? [talla] : [])];
+  // Issue #1095: ?sugerencias=1 (el desplegable del buscador) son las primeras 5, sin total, tallas ni cursor, y nunca cuenta como una búsqueda.
+  if (sugerencias) {
+    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+      where ${filtro} order by p.creado_en desc, p.codigo limit ?`).bind(...args, SUGERENCIAS).all<Record<string, any>>();
+    return json({ piezas: filas.results.map((p) => ({ ...aPieza(p, url), ultima: p.a_la_venta === 1 })) }, 200, { 'cache-control': 'public, max-age=300' });
+  }
   const desde = cursor ? ' and (p.creado_en < ? or (p.creado_en = ? and p.codigo > ?))' : '';
   const [filas, cuenta, tallas] = await Promise.all([
     env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p

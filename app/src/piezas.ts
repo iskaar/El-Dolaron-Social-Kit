@@ -6,6 +6,7 @@ import { conciliarSeguro } from './mercadolibre.ts';
 import { pendienteDe } from './solicitudes-precio.ts';
 import { UPC_VISIBLE, claveTalla, repetidaUpc, deudaEtiquetas } from './upc-inventario.ts';
 import { normalizarUpc } from '../public/upc.js';
+import { coincidenPalabras } from './busqueda.ts';
 
 const PAGINA = 25;
 const TRAMO = 200;
@@ -155,9 +156,9 @@ export async function buscarPiezas(env: Env, url: URL, propietario: string): Pro
   // Todas las variantes usan productos_upc, sin perder esas piezas ni sus ceros.
   const variantes = upc ? Array.from({ length: 15 - upc.length }, (_, i) => upc.padStart(upc.length + i, '0')) : [];
   if (upc && cursor && !variantes.includes(cursor.fecha)) return json({ error: 'Cursor inválido.' }, 400);
-  const palabras = upc ? [] : q.split(/\s+/).filter(Boolean);
-  // shortcut: lower() de SQLite no pliega acentos; normalizar en una migración si hace falta.
-  const coincide = palabras.map(() => "(instr(lower(p.nombre), lower(?)) > 0 or instr(lower(p.marca), lower(?)) > 0)");
+  // #1095: cada palabra (hasta 8) en nombre o marca, sin acentos ni apóstrofos, en cualquier orden. Sin palabras (solo apóstrofos): cero, no todo.
+  const busca = upc ? { sql: '', args: [] } : coincidenPalabras(['p.nombre', 'p.marca'], q);
+  if (busca.sql === '0') return json({ piezas: [], siguiente: null });
   const piezas: Pieza[] = [];
   let siguiente: string | null = null;
   let restantes = codigo ? 999 : 1000;
@@ -165,16 +166,16 @@ export async function buscarPiezas(env: Env, url: URL, propietario: string): Pro
   // El filtro va en SELECT: LIMIT acota candidatas leídas, incluso si ninguna coincide.
   while (restantes > 0 && piezas.length < PAGINA) {
     // Sin filtro casi toda candidata es elegible: leer una página, no un tramo de 200 (cuota de D1).
-    const limite = Math.min(upc || palabras.length ? TRAMO : PAGINA, restantes);
+    const limite = Math.min(upc || busca.sql ? TRAMO : PAGINA, restantes);
     const { results } = await env.DB.prepare(`select p.rowid as fila, ${COLUMNAS},
-        (${VISIBLE} ${upc ? 'and p.propietario = ?' : ''} ${coincide.length ? 'and ' + coincide.join(' and ') : ''} ${dondeTienda ? `and ${dondeTienda}` : ''}) as elegible
+        (${VISIBLE} ${upc ? 'and p.propietario = ?' : ''} ${busca.sql ? `and ${busca.sql}` : ''} ${dondeTienda ? `and ${dondeTienda}` : ''}) as elegible
       from productos p indexed by ${upc ? 'productos_upc' : 'productos_propietario_creado'}
       where ${upc ? `p.upc in (${variantes.map(() => '?').join(',')})` : 'p.propietario = ?'}
         ${cursor ? empate
           ? `and p.${upc ? 'upc' : 'creado_en'} = ? and p.rowid < ?`
           : `and p.${upc ? 'upc' : 'creado_en'} < ?` : ''}
       order by p.${upc ? 'upc' : 'creado_en'} desc, p.rowid desc limit ?`)
-      .bind(...(upc ? [propietario] : []), ...palabras.flatMap((p) => [p, p]), ...(upc ? variantes : [propietario]),
+      .bind(...(upc ? [propietario] : []), ...busca.args, ...(upc ? variantes : [propietario]),
         ...(cursor ? [cursor.fecha, ...(empate ? [cursor.fila] : [])] : []), limite).all<Candidata>();
     restantes -= results.length;
     siguiente = null;

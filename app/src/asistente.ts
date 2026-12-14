@@ -12,7 +12,7 @@ import { correoADuenos } from './avisos.ts';
 import { pushADuenos, pushATienda } from './push.ts';
 import { esTienda } from './cuentas.ts';
 import { contactoDe, registrarContacto } from './contactos.ts';
-import { registrarBusqueda } from './busqueda.ts';
+import { registrarBusqueda, coincidenPalabras, puntajePalabras } from './busqueda.ts';
 
 const encoder = new TextEncoder();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -44,8 +44,10 @@ const disponibilidad = (stock: number, sinInventario: number) =>
  */
 export async function buscarProductos(db: D1Database, filtros: Filtros, hostFoto?: string) {
   const condiciones: string[] = [], args: unknown[] = [];
-  // Los comodines del usuario se escapan: «%» busca el signo, no todo el catálogo.
-  if (filtros.q) { condiciones.push(`p.nombre like ? escape '\\'`); args.push(`%${escapar(filtros.q)}%`); }
+  // #1095: cada palabra en el nombre o la marca, sin acentos ni apóstrofos y en cualquier orden. Sin LIKE: «%» busca el signo, no todo el catálogo.
+  const busca = coincidenPalabras(['p.nombre', 'p.marca'], filtros.q ?? '');
+  if (busca.sql) { condiciones.push(busca.sql); args.push(...busca.args); }
+  const orden = puntajePalabras(['p.nombre', 'p.marca'], filtros.q ?? '');   // primero donde más palabras coinciden enteras; la fecha solo desempata
   if (filtros.categoria) { condiciones.push('p.categoria = ?'); args.push(filtros.categoria); }
   // «M» es la talla de adulto; «Niño 6 años» también encuentra «Niño 6 años / M».
   if (filtros.talla) { condiciones.push(`(upper(p.talla) = upper(?) or upper(p.talla) like upper(?) escape '\\')`); args.push(filtros.talla, `${escapar(filtros.talla)} / %`); }
@@ -56,7 +58,7 @@ export async function buscarProductos(db: D1Database, filtros: Filtros, hostFoto
     where p.estado_fisico = 'nuevo' and p.estado_analisis = 'listo' and p.nombre <> ''
       and substr(p.destino, 1, 6) <> 'banda_'
       and (${A_LA_VENTA} > 0 or p.sin_inventario = 1)${condiciones.map((c) => ` and ${c}`).join('')}
-    order by p.actualizado_en desc limit 5`).bind(...args)
+    order by ${orden.sql ? `${orden.sql} desc, ` : ''}p.actualizado_en desc limit 5`).bind(...args, ...orden.args)
     .all<{ nombre: string; precio: number; codigo: string; talla: string | null; stock: number; sin_inventario: number; vendible: number }>();
   return results.map((p) => {
     const publica = p.vendible === 1 && !!hostFoto;
