@@ -5,6 +5,7 @@
 import qrcode from './vendor/qrcode-generator.js';
 import { pesos } from './vender.js';
 import { fechaCorta, WHATSAPP } from './catalogo-ficha.js';
+import { quitarRuta, cancelarRuta, resultadoDeCancelar } from './pedidos-por-pagar.js';
 
 const SONDEO_MS = 20_000;
 const BANCO = 'Tu banco puede tardar varios días en reflejarlo.';
@@ -110,6 +111,10 @@ function arrancar() {
     if (v.ayuda) $('ticket-ayuda').href = v.ayuda;
     $('ticket-pagar').hidden = !v.pagar;
     if (v.pagar) $('ticket-pagar').href = v.pagar;
+    // #1130: «Cancelar pedido» solo mientras espera pago. Un ticket que ya no lo espera sale también de «Pedidos por pagar» de este navegador.
+    const cancelar = $('ticket-cancelar-abrir');
+    if (cancelar) cancelar.hidden = t.estado !== 'por_pagar';
+    if (t.estado !== 'por_pagar') quitarRuta(location.pathname);
     $('ticket-qr').hidden = !v.qr;
     if (v.qr) {
       const qr = qrcode(0, 'M'); qr.addData(v.qr); qr.make();
@@ -119,6 +124,27 @@ function arrancar() {
     $('ticket').hidden = false;
     estado('');
   }
+
+  // #1130: cancelar con su diálogo propio, sin el cuadro del navegador. Con el HTML viejo en caché y este script nuevo faltan los nodos: no hay botón y nada se rompe.
+  const dialogo = $('ticket-cancelar'), confirmar = $('ticket-cancelar-si'), falla = $('ticket-cancelar-error');
+  $('ticket-cancelar-abrir')?.addEventListener?.('click', () => { falla.textContent = ''; dialogo.showModal(); });
+  $('ticket-cancelar-no')?.addEventListener?.('click', () => dialogo.close());
+  confirmar?.addEventListener?.('click', async () => {
+    confirmar.disabled = true; falla.textContent = '';
+    try {
+      const respuesta = await cancelarRuta(location.pathname);
+      const v = resultadoDeCancelar(respuesta, respuesta.cuerpo?.folio ?? '');
+      if (v.quitar) quitarRuta(location.pathname);
+      if (v.listo || v.quitar) {
+        dialogo.close();
+        if (respuesta.cuerpo?.estado) pintar(respuesta.cuerpo);   // el ticket como quedó (cancelado, o ya pagado si el pago ganó)
+        if (v.listo) parrafos($('ticket-lineas'), ['Cancelaste este pedido. Las piezas ya volvieron a la venta.']);
+        estado(v.listo ? '' : v.texto, !v.listo);
+      } else falla.textContent = v.texto;
+    } catch (e) {
+      falla.textContent = e instanceof TypeError ? 'No pudimos conectar. Revisa tu red e intenta de nuevo: no se cobra nada.' : 'No pudimos cancelar. Intenta de nuevo.';
+    } finally { confirmar.disabled = false; }
+  });
 
   async function ciclo(pago) {
     let siguiente = true;

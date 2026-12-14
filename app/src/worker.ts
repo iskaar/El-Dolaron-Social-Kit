@@ -2974,7 +2974,7 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   const { pathname } = url;
   const archivos: Record<string, string> = {
     '/': '/portal', '/portal': '/portal', '/portal.html': '/portal', '/v': '/portal',
-    '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
+    '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/pedidos-por-pagar.js': '/pedidos-por-pagar.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
     // El script del ticket del cliente (#1118). No es `/ticket.js`: ese es el desglose de tickets de la caja y del personal.
     '/ticket-cliente.js': '/ticket-cliente.js',
     '/el-dolaron-logo.png': '/el-dolaron-logo.png',

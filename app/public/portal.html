@@ -58,6 +58,21 @@
     <p id="vale-aviso" class="vale-aviso" hidden>Tienes un vale de papel por pasar a tu cuenta. Entra o regístrate y lo abonamos solo, con la tarifa de socio: el doble.</p>
   </div>
 
+  <!-- #1130: pedidos pagados con tarjeta que no se terminaron de pagar, de este navegador (con o sin sesión; solo se ve si hay alguno). -->
+  <section id="por-pagar" class="por-pagar" hidden aria-labelledby="titulo-por-pagar">
+    <div class="wrap">
+      <div class="apartados por-pagar-card">
+        <div class="card-box-head apartados-head">
+          <h2 id="titulo-por-pagar">Pedidos por pagar</h2>
+        </div>
+        <p class="nota">Pedidos con tarjeta que no terminaste de pagar. Si no pagas a tiempo, las piezas vuelven a la venta.</p>
+        <p class="por-pagar-aviso nota" role="status" aria-live="polite"></p>
+        <p class="por-pagar-falla nota" role="status" aria-live="polite"></p>
+        <ul class="por-pagar-lista"></ul>
+      </div>
+    </div>
+  </section>
+
   <section id="acceso" class="acceso-hero" hidden aria-labelledby="titulo-acceso">
     <div class="wrap acceso-grid">
       <div class="acceso-copy">
@@ -355,6 +370,14 @@
   <button class="cancelar-no secundario" type="button">No, regresar</button>
 </dialog>
 
+<dialog id="por-pagar-cancelar" aria-labelledby="por-pagar-cancelar-titulo">
+  <h2 id="por-pagar-cancelar-titulo">Cancelar pedido</h2>
+  <p class="cancelar-pregunta"></p>
+  <p class="cancelar-error apartar-error" role="alert"></p>
+  <button class="cancelar-si" type="button">Sí, cancelar</button>
+  <button class="cancelar-no secundario" type="button">No, regresar</button>
+</dialog>
+
 <dialog id="ficha-dialogo" aria-labelledby="ficha-titulo">
   <div class="ficha-caja">
     <div class="ficha-cabeza">
@@ -444,7 +467,7 @@
     </div>
     <div class="apartar-pie">
       <p class="apartar-error" role="alert"></p>
-      <a class="apartar-pendiente boton-enlace" href="/" hidden>Ver mi pedido</a>
+      <a class="apartar-pendiente boton-enlace" href="#por-pagar" hidden>Ver pedidos por pagar</a>
       <button class="apartar-tarjeta" type="button" hidden>Pagar con tarjeta</button>
       <button class="apartar-enviar" type="submit">Apartar</button>
       <button class="apartar-otras secundario" type="button" hidden>Prefiero apartar con $100: registrarme o WhatsApp</button>
@@ -471,6 +494,7 @@
     </div>
     <div class="apartar-pie">
       <p class="apartar-error contacto-error" role="alert"></p>
+      <a class="contacto-pendiente boton-enlace" href="#por-pagar" hidden>Ver pedidos por pagar</a>
       <button class="contacto-enviar" type="submit">Ir a pagar</button>
       <button class="contacto-volver secundario" type="button">Volver al resumen</button>
     </div>

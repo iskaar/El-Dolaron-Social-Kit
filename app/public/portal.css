@@ -196,6 +196,14 @@ button.enlace { display:inline; width:auto; min-height:0; margin:0; padding:0; b
 .apartado-pague { background:var(--amarillo); color:var(--azul); }
 .apartado-piezas { margin:0 0 6px; padding-left:18px; font-size:14px; }
 .apartado-piezas li { margin:2px 0; }
+/* Pedidos por pagar (#1130): antes de «Mis apartados», con o sin sesión */
+.por-pagar { padding-top:20px; }
+.por-pagar-card { margin:0; }
+.por-pagar-lista { list-style:none; padding:0; margin:0; display:grid; gap:12px; }
+.por-pagar-lista:empty, .por-pagar-aviso:empty, .por-pagar-falla:empty { display:none; }
+.por-pagar-item { margin:0; padding:14px; background:var(--niebla); border:2px solid var(--azul); box-shadow:3px 3px 0 var(--azul); }
+.por-pagar-folio { margin:0 0 6px; font-family:var(--display); font-variation-settings:var(--display-axes); font-weight:800; font-size:17px; overflow-wrap:anywhere; }
+.por-pagar-item .apartado-acciones > * { margin-top:6px; }
 .apartados-previos { margin-top:14px; padding-top:12px; border-top:1.5px dashed var(--azul); border-bottom:0; }
 .apartados-previos summary { font-weight:800; cursor:pointer; }
 
@@ -455,6 +463,7 @@ button:not(:disabled):not(.enlace):not(.ficha-sec):active, .boton-enlace:active,
 .ticket-card .auth-card-head h1 { font-size:clamp(20px, 5.4vw, 26px); }
 .ticket-qr { margin-bottom:14px; }
 .ticket-qr #qr svg { width:min(80vw, 300px); }   /* grande y con la zona muda completa: el lector la lee de la pantalla del teléfono */
+.ticket-cancelar { width:100%; margin-top:14px; }
 .ticket-piezas { list-style:none; margin:12px 0 0; padding:0; border-top:2px solid var(--azul); }
 .ticket-piezas:empty { display:none; }
 .ticket-piezas li { padding:10px 0; border-bottom:1px solid var(--linea); font-weight:700; overflow-wrap:anywhere; }

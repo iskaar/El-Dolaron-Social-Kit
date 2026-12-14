@@ -402,9 +402,9 @@ test('portal.html: el formulario del invitado usa los tipos nativos, labels real
 const poner = (nombre: string, valor: unknown) => Object.defineProperty(globalThis, nombre, { value: valor, configurable: true, writable: true });
 const SOCIO = { nombre: 'Ana Socia', telefono: '+524445550123' };
 
-/** El navegador de mentira de la compra con tarjeta: fetch, sessionStorage y location. `responder` encola lo que contesta el servidor. */
+/** El navegador de mentira de la compra con tarjeta: fetch, localStorage (`guardado`), sessionStorage (`sesion`) y location. `responder` encola lo que contesta el servidor. */
 function navegador() {
-  const llamadas: any[] = [], guardado: Record<string, string> = {}, destino = { href: '' };
+  const llamadas: any[] = [], guardado: Record<string, string> = {}, sesion: Record<string, string> = {}, destino = { href: '' };
   const cola: any[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: any) => {
@@ -413,9 +413,10 @@ function navegador() {
     if (r instanceof Error) throw r;
     return new Response(JSON.stringify(r.cuerpo), { status: r.status, headers: { 'content-type': 'application/json' } });
   }) as typeof fetch;
-  poner('sessionStorage', { setItem: (k: string, v: string) => { guardado[k] = v; }, getItem: (k: string) => guardado[k] ?? null, removeItem: (k: string) => { delete guardado[k]; } });
+  poner('localStorage', { setItem: (k: string, v: string) => { guardado[k] = v; }, getItem: (k: string) => guardado[k] ?? null, removeItem: (k: string) => { delete guardado[k]; } });
+  poner('sessionStorage', { setItem: (k: string, v: string) => { sesion[k] = v; }, getItem: (k: string) => sesion[k] ?? null, removeItem: (k: string) => { delete sesion[k]; } });
   poner('location', destino);
-  return { llamadas, guardado, destino, responder: (...r: any[]) => cola.push(...r), restaurar: () => { globalThis.fetch = original; } };
+  return { llamadas, guardado, sesion, destino, responder: (...r: any[]) => cola.push(...r), restaurar: () => { globalThis.fetch = original; } };
 }
 const EXITO = { status: 201, cuerpo: { folio: 9, url_pago: 'https://www.mercadopago.com.mx/checkout/v1/redirect?pref_id=prueba', ticket: `/pedido/${'a'.repeat(43)}` } };
 const llenar = (d: any, v: Partial<typeof CONTACTO>) => {
@@ -532,7 +533,7 @@ test('enviar el formulario: valida antes de llamar, manda el cuerpo, guarda solo
     assert.deepEqual(nav.llamadas[0], { url: '/api/en-linea/comprar', id: nav.llamadas[0].id, codigos: ['ED-000123'], entrega: 'tienda', recoge_en: 'salk',
       nombre: 'Ana Prueba', telefono: '4445550123', correo: 'ana@ejemplo.com', direccion: '' });
     assert.equal(nav.destino.href, EXITO.cuerpo.url_pago);
-    assert.deepEqual(nav.guardado, { 'ticket-en-linea': EXITO.cuerpo.ticket });   // solo la ruta: ni nombre, ni teléfono, ni correo
+    assert.deepEqual(nav.guardado, { 'pedidos-por-pagar': JSON.stringify([EXITO.cuerpo.ticket]) });   // solo la ruta: ni nombre, ni teléfono, ni correo
     assert.deepEqual(d.eventos, [{ evento: 'pagar_tarjeta', codigo: 'ED-000123', origen: 'portal' }]);
     assert.equal(d.nodo('.contacto-enviar').disabled, false);   // volver con «atrás» no deja el botón muerto
     assert.equal(d.nodo('.contacto-correo').attrs['aria-invalid'], undefined, 'se limpia al reintentar');
@@ -648,7 +649,7 @@ test('409 con no_disponibles al pagar: quita la pieza del resumen y del carrito,
     assert.deepEqual(nav.llamadas.map((l) => l.codigos), [['ED-000123', 'ED-000124'], ['ED-000123']]);
     assert.notEqual(nav.llamadas[0].id, nav.llamadas[1].id);
     // Ninguna queda (otra hoja, sin el ticket del éxito anterior).
-    delete nav.guardado['ticket-en-linea'];
+    delete nav.guardado['pedidos-por-pagar'];
     const e = dominio();
     nav.responder({ status: 404, cuerpo: { error: 'x', no_disponibles: ['ED-000123'] } });
     const sola = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
@@ -686,7 +687,9 @@ test('envío con tarjeta: manda la dirección y no manda recoge_en; sin direcci�
 
 const RUTA = `/pedido/${'a'.repeat(43)}`;
 
-test('con un ticket por pagar guardado no se crea otro pedido: avisa, ofrece abrirlo y no toca el carrito (ni cambiando la entrega)', async () => {
+const GUARDADAS = 'pedidos-por-pagar';
+
+test('con un pedido por pagar de las mismas piezas en este navegador no se crea otro: avisa, lleva a «Pedidos por pagar» y no toca el carrito (ni cambiando la entrega)', async () => {
   const d = dominio(); const nav = navegador();
   try {
     const agotadas: string[][] = [], apartadas: string[][] = [];
@@ -697,46 +700,74 @@ test('con un ticket por pagar guardado no se crea otro pedido: avisa, ofrece abr
     llenar(d, {});
     nav.responder(EXITO);
     await enviarContacto(d);
-    assert.equal(nav.guardado['ticket-en-linea'], EXITO.cuerpo.ticket);
+    assert.equal(nav.guardado[GUARDADAS], JSON.stringify([EXITO.cuerpo.ticket]));
     // Regresa con «atrás», vuelve al resumen, cambia a envío y toca la tarjeta otra vez: el pedido anterior sigue reteniendo las piezas.
     d.nodo('.contacto-volver').oyentes.click();
     d.radios[0].checked = false; d.radios[1].checked = true; d.radios[1].oyentes.change();
     nav.llamadas.length = 0;
-    nav.responder({ status: 200, cuerpo: { estado: 'por_pagar', folio: 9 } });
+    nav.responder({ status: 200, cuerpo: { estado: 'por_pagar', folio: 9, codigos: ['ED-000123'] } });
     await d.nodo('.apartar-tarjeta').oyentes.click();
     assert.deepEqual(nav.llamadas, [{ url: `/api/en-linea/ticket/${'a'.repeat(43)}`, consulta: true }]);   // ni un POST a /comprar
     assert.deepEqual(vistaCon(d), ['form']);
-    // «En unos minutos», no «a los 30 minutos»: los 30 corren desde que se hizo el pedido, no desde ahora.
-    assert.equal(d.nodo('.apartar-error').textContent, 'Ya tienes un pedido esperando tu pago. Si quieres cambiar algo, se libera solo en unos minutos.');
+    // No dice «se vendió»: dice que ya hay un pedido con estas piezas y adónde ir.
+    assert.equal(d.nodo('.apartar-error').textContent, 'Ya tienes un pedido esperando pago con estas piezas. Págalo o cancélalo en «Pedidos por pagar»; si no, se libera solo en unos minutos.');
     assert.equal(d.nodo('.apartar-pendiente').hidden, false);
-    assert.equal(d.nodo('.apartar-pendiente').href, EXITO.cuerpo.ticket);
+    assert.equal(d.nodo('.apartar-pendiente').href, '#por-pagar');
     assert.equal(d.nodo('.apartar-tarjeta').disabled, false);
     assert.deepEqual([agotadas, apartadas], [[], []], 'el carrito no se toca');
-    assert.equal(nav.guardado['ticket-en-linea'], EXITO.cuerpo.ticket, 'sigue guardado mientras espere pago');
+    assert.equal(nav.guardado[GUARDADAS], JSON.stringify([EXITO.cuerpo.ticket]), 'sigue guardado mientras espere pago');
+    // Tocar el enlace cierra la hoja (la navegación a #por-pagar sigue sola).
+    d.nodo('.apartar-pendiente').oyentes.click();
+    assert.equal(d.dialogo.abierto, false);
     // Reabrir la hoja esconde el aviso.
     hoja.abrir([PIEZA]);
     assert.equal(d.nodo('.apartar-pendiente').hidden, true);
   } finally { nav.restaurar(); }
 });
 
-test('un ticket guardado que ya no espera pago (cancelado, 404, sin red) o mal formado se olvida y la compra sigue como siempre', async () => {
-  const casos: [string, any, boolean][] = [
-    ['cancelado', { status: 200, cuerpo: { estado: 'cancelado' } }, true],
-    ['confirmando', { status: 200, cuerpo: { estado: 'confirmando' } }, true],
-    ['404', { status: 404, cuerpo: { error: 'Ticket no encontrado.' } }, true],
-    ['sin red', new TypeError('Failed to fetch'), true],
-    ['mal formado', null, false],
+const OTRA_RUTA = `/pedido/${'b'.repeat(43)}`;
+test('un pedido por pagar con OTRAS piezas no impide comprar: el servidor decide', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+    nav.guardado[GUARDADAS] = JSON.stringify([OTRA_RUTA]);
+    hoja.abrir([PIEZA]);
+    nav.responder({ status: 200, cuerpo: { estado: 'por_pagar', folio: 9, codigos: ['ED-000999'] } });
+    await d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.equal(nav.llamadas.length, 1, 'sí consulta el pedido pendiente');
+    assert.deepEqual(vistaCon(d), ['contacto']);
+    assert.equal(d.nodo('.apartar-pendiente').hidden, true);
+    assert.equal(d.nodo('.apartar-error').textContent, '');
+    assert.equal(nav.guardado[GUARDADAS], JSON.stringify([OTRA_RUTA]), 'ese pedido sigue por pagar: su ruta se queda');
+    llenar(d, {});
+    nav.responder(EXITO);
+    await enviarContacto(d);
+    assert.equal(nav.llamadas.at(-1).url, '/api/en-linea/comprar');
+    assert.equal(nav.destino.href, EXITO.cuerpo.url_pago);
+    // La ruta nueva se suma a la anterior (las dos esperan pago).
+    assert.deepEqual(JSON.parse(nav.guardado[GUARDADAS]), [OTRA_RUTA, EXITO.cuerpo.ticket]);
+  } finally { nav.restaurar(); }
+});
+
+test('un ticket guardado que ya no espera pago (cancelado, confirmando, 404) se olvida; sin red o con 5xx se queda; uno mal formado ni se consulta; la compra sigue', async () => {
+  const casos: [string, any, boolean, boolean][] = [   // [nombre, respuesta, se consulta, la ruta se queda]
+    ['cancelado', { status: 200, cuerpo: { estado: 'cancelado' } }, true, false],
+    ['confirmando', { status: 200, cuerpo: { estado: 'confirmando' } }, true, false],
+    ['404', { status: 404, cuerpo: { error: 'Ticket no encontrado.' } }, true, false],
+    ['sin red', new TypeError('Failed to fetch'), true, true],
+    ['503', { status: 503, cuerpo: { error: 'Servicio no disponible.' } }, true, true],
+    ['mal formado', null, false, false],
   ];
-  for (const [nombre, respuesta, consulta] of casos) {
+  for (const [nombre, respuesta, consulta, seQueda] of casos) {
     const d = dominio(); const nav = navegador();
     try {
       const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
-      nav.guardado['ticket-en-linea'] = respuesta ? RUTA : 'https://malo.example/pedido/x';
+      nav.guardado[GUARDADAS] = JSON.stringify([respuesta ? RUTA : 'https://malo.example/pedido/x']);
       hoja.abrir([PIEZA]);
       if (respuesta) nav.responder(respuesta);
       await d.nodo('.apartar-tarjeta').oyentes.click();
       assert.equal(nav.llamadas.length, consulta ? 1 : 0, nombre);
-      assert.equal(nav.guardado['ticket-en-linea'], undefined, `${nombre}: se olvida`);
+      assert.equal(nav.guardado[GUARDADAS]?.includes(RUTA) ?? false, seQueda, `${nombre}: ${seQueda ? 'se queda' : 'se olvida'}`);
       assert.deepEqual(vistaCon(d), ['contacto'], nombre);
       assert.equal(d.nodo('.apartar-pendiente').hidden, true, nombre);
       llenar(d, {});
@@ -744,6 +775,30 @@ test('un ticket guardado que ya no espera pago (cancelado, 404, sin red) o mal f
       await enviarContacto(d);   // y la compra se manda
       assert.equal(nav.llamadas.at(-1).url, '/api/en-linea/comprar', nombre);
       assert.equal(nav.destino.href, EXITO.cuerpo.url_pago, nombre);
+    } finally { nav.restaurar(); }
+  }
+});
+
+test('el 409 del tope por cliente ofrece ir a «Pedidos por pagar» solo si este navegador tiene alguno; otro 409 no', async () => {
+  const TOPE = { status: 409, cuerpo: { error: 'Ya tienes 2 pedidos esperando pago. Págalos, cancela alguno o intenta otra vez a las 2:15 p. m., cuando se libere el primero.', tope: 'cliente' } };
+  const OTRO = { status: 409, cuerpo: { error: 'Hay muchos pedidos esperando pago.' } };
+  for (const [guardadas, respuesta, ofrece] of [[true, TOPE, true], [false, TOPE, false], [true, OTRO, false]] as const) {
+    const d = dominio(); const nav = navegador();
+    try {
+      const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+      hoja.abrir([PIEZA]);
+      d.nodo('.apartar-tarjeta').oyentes.click();
+      llenar(d, {});
+      // Se guarda después de abrir: lo que se consulta al tocar la tarjeta ya pasó; aquí solo importa lo que hay al fallar.
+      if (guardadas) nav.guardado[GUARDADAS] = JSON.stringify([RUTA]);
+      nav.responder(respuesta);
+      await enviarContacto(d);
+      assert.equal(d.nodo('.contacto-error').textContent, respuesta.cuerpo.error);
+      assert.equal(d.nodo('.contacto-pendiente').hidden, !ofrece);
+      // Volver a intentar esconde el enlace.
+      nav.responder(EXITO);
+      await enviarContacto(d);
+      assert.equal(d.nodo('.contacto-pendiente').hidden, true);
     } finally { nav.restaurar(); }
   }
 });
