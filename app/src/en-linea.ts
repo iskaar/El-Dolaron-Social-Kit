@@ -56,9 +56,9 @@ type EstadoTicket = 'por_pagar' | 'confirmando' | 'confirmado' | 'listo' | 'envi
 /** La clave del ticket: 43 caracteres base64url. Lo que no la parece ni llega a la base. */
 const CLAVE_TICKET = /^[A-Za-z0-9_-]{43}$/;
 
-interface FilaTicket { pedido_id: string; clave: string; clave_corta: string; correo: string; url_pago: string; pago: string; reembolsado: number }
+interface FilaTicket { pedido_id: string; clave: string; clave_corta: string; correo: string; url_pago: string; pago: string; pagado: number; reembolsado: number }
 const leerFilaTicket = (env: Env, columna: 'g.clave' | 'g.pedido_id', valor: string) => env.DB.prepare(
-  `select g.pedido_id, g.clave, g.clave_corta, g.correo, g.url_pago, g.estado as pago, g.reembolsado
+  `select g.pedido_id, g.clave, g.clave_corta, g.correo, g.url_pago, g.estado as pago, g.pagado, g.reembolsado
    from pagos_en_linea g join pedidos p on p.id = g.pedido_id where p.vendedora = ? and ${columna} = ?`).bind(VENDEDORA_EN_LINEA, valor).first<FilaTicket>();
 
 /**
@@ -84,6 +84,9 @@ async function armarTicket(env: Env, g: FilaTicket) {
     folio: p.folio, estado,
     lineas: p.lineas.map((l) => ({ nombre: l.nombre, precio: l.precio * l.cantidad })),
     faltantes, total: p.lineas.length ? p.subtotal + p.envio : 0, reembolsado: g.reembolsado,
+    // `cobrado`: Mercado Pago llegó a cobrar (el pago pasó de `creado`); `sin_reembolsar`: lo cobrado que aún no se devuelve (un pedido cancelado por la tienda
+    // con el pago aplicado lo conserva). Con esto el ticket cancelado no afirma ni «no te cobramos» ni «te devolvimos» sin saberlo.
+    cobrado: g.pago !== 'creado', sin_reembolsar: g.pagado - g.reembolsado,
     entrega: p.entrega, recoge_en_nombre: p.recoge_en_nombre, viernes_envio: p.entrega === 'envio' ? p.viernes_envio : null, guia: p.guia,
     ...(estado === 'por_pagar' ? { url_pago: g.url_pago } : {}),
     ...(estado === 'listo' ? { clave_corta: g.clave_corta, qr: `EDL-${p.folio}-${g.clave_corta}` } : {}),

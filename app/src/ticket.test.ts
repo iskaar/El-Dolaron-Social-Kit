@@ -93,6 +93,7 @@ test('ticket: clave equivocada → 404; por_confirmar → «confirmando», sin c
   assert.equal(sin.headers.get('cache-control'), 'no-store');
   assert.deepEqual([sin.cuerpo.estado, sin.cuerpo.folio, sin.cuerpo.url_pago, sin.cuerpo.total, sin.cuerpo.reembolsado],
     ['por_pagar', folio, 'https://mp/pagar', 25000, 0]);
+  assert.deepEqual([sin.cuerpo.cobrado, sin.cuerpo.sin_reembolsar], [false, 0]);
   assert.deepEqual(sin.cuerpo.lineas, [{ nombre: 'Ventilador', precio: 25000 }]);
   assert.deepEqual(sin.cuerpo.faltantes, []);
 
@@ -106,7 +107,7 @@ test('ticket: clave equivocada → 404; por_confirmar → «confirmando», sin c
   // R16: ni el teléfono, ni el correo, ni la dirección, ni la propia clave salen en el cuerpo.
   for (const secreto of ['4441112222', 'ana@ejemplo.mx', clave, pagoDe().clave_corta]) assert.equal(r.texto.includes(secreto), false, secreto);
   assert.deepEqual(Object.keys(r.cuerpo).sort(),
-    ['entrega', 'estado', 'faltantes', 'folio', 'guia', 'lineas', 'recoge_en_nombre', 'reembolsado', 'total', 'viernes_envio']);
+    ['cobrado', 'entrega', 'estado', 'faltantes', 'folio', 'guia', 'lineas', 'recoge_en_nombre', 'reembolsado', 'sin_reembolsar', 'total', 'viernes_envio']);
 });
 
 test('ticket: sin los secretos de Mercado Pago responde 404; el host público limita por IP; otros métodos 405', async () => {
@@ -169,14 +170,41 @@ test('ticket: entregado, envío (confirmado con viernes, enviado con guía) y ca
   assert.equal((await ver(v, pagoDe().clave)).cuerpo.estado, 'cancelado');   // aunque el cron no haya pasado
   assert.equal(await vencerPedidos(v.env), 1);
   const vencido = (await ver(v, pagoDe().clave)).cuerpo;
-  assert.deepEqual([vencido.estado, vencido.reembolsado, 'url_pago' in vencido], ['cancelado', 0, false]);
+  assert.deepEqual([vencido.estado, vencido.reembolsado, 'url_pago' in vencido, vencido.cobrado, vencido.sin_reembolsar], ['cancelado', 0, false, false, 0]);
+  assert.match(vistaDe(vencido).lineas.join('|'), /No te cobramos nada\./);
 
   // Pagó tarde: se reembolsa completo y solo.
   aprobar('2002');
   assert.equal(await procesarPago(v.env, v.ctx as never, '2002'), 'reembolsado');
   await v.esperar();
   const tarde = (await ver(v, pagoDe().clave)).cuerpo;
-  assert.deepEqual([tarde.estado, tarde.reembolsado], ['cancelado', 25000]);
+  assert.deepEqual([tarde.estado, tarde.reembolsado, tarde.cobrado, tarde.sin_reembolsar], ['cancelado', 25000, true, 0]);
+  assert.match(vistaDe(tarde).lineas.join('|'), /Te reembolsamos \$250 a tu tarjeta\. Tu banco puede tardar/);
+});
+
+test('un pedido aplicado que la tienda cancela: cancelado, cobrado y sin reembolso; el ticket no dice «No te cobramos nada» ni promete una devolución', async () => {
+  const t = await pagado();
+  await t.separar();
+  const c = await t.pedir(`/api/pedidos/${t.folio}/cancelar`, {});   // la cancelación de siempre de Pedidos
+  assert.equal(c.status, 200, JSON.stringify(c.cuerpo));
+  const r = await ver(t, t.clave());
+  assert.deepEqual([r.cuerpo.estado, r.cuerpo.cobrado, r.cuerpo.reembolsado, r.cuerpo.sin_reembolsar], ['cancelado', true, 0, 25000]);
+  for (const secreto of ['4441112222', 'ana@ejemplo.mx', t.clave()]) assert.equal(r.texto.includes(secreto), false, secreto);
+  const v = vistaDe(r.cuerpo);
+  const texto = v.lineas.join('|');
+  assert.equal(/No te cobramos nada|Te reembolsamos|\$250/.test(texto), false, texto);
+  assert.match(texto, new RegExp(`WhatsApp con tu folio P-${t.folio}\\b`));
+  assert.deepEqual(v.piezas, []);
+  assert.equal(v.ayuda, `https://wa.me/524445437754?text=${encodeURIComponent(`Hola, mi pedido P-${t.folio} se canceló y quiero revisar mi pago.`)}`);
+
+  // Con una pieza que faltó antes, el reembolso parcial tampoco se presenta como el reembolso de todo.
+  const u = await pagado({ ...ANA, id: 'f6666666-6666-4666-8666-666666666666', telefono: '4441114444', codigos: ['ED-000001', 'ED-000002'] });
+  await u.faltante(ED2);
+  await u.separar();
+  assert.equal((await u.pedir(`/api/pedidos/${u.folio}/cancelar`, {})).status, 200);
+  const p = (await ver(u, u.clave())).cuerpo;
+  assert.deepEqual([p.estado, p.cobrado, p.reembolsado, p.sin_reembolsar], ['cancelado', true, 10000, 25000]);
+  assert.equal(/Te reembolsamos|\$100/.test(vistaDe(p).lineas.join('|')), false);
 });
 
 test('ticket con ?pago= aplica el pago si la notificación no ha llegado', async () => {
@@ -300,11 +328,13 @@ test('vistaDe: faltante tachado con su importe; por_pagar ofrece volver a Mercad
   assert.equal(vistaDe({ ...base, estado: 'por_pagar', url_pago: 'javascript:alert(1)' }).pagar, null);
 
   // Cancelado: dice si hubo reembolso.
-  const sin = vistaDe({ ...base, estado: 'cancelado', reembolsado: 0 });
+  const sin = vistaDe({ ...base, estado: 'cancelado', reembolsado: 0, cobrado: false, sin_reembolsar: 0 });
   assert.ok(sin.lineas.some((l: string) => /No te cobramos nada/.test(l)), sin.lineas.join('|'));
-  const con = vistaDe({ ...base, estado: 'cancelado', lineas: [], faltantes: [{ nombre: 'Sudadera Nike · M', importe: 45000 }], total: 0, reembolsado: 45000 });
+  assert.deepEqual(sin.piezas, []);   // un cancelado no lista piezas como si el pedido estuviera vivo
+  const con = vistaDe({ ...base, estado: 'cancelado', lineas: [], faltantes: [{ nombre: 'Sudadera Nike · M', importe: 45000 }], total: 0, reembolsado: 45000, cobrado: true, sin_reembolsar: 0 });
   assert.ok(con.lineas.some((l: string) => /Te reembolsamos \$450/.test(l) && /tu banco/i.test(l)), con.lineas.join('|'));
-  assert.deepEqual(con.piezas, [{ texto: 'Sudadera Nike · M · reembolsado $450', tachada: true }]);
+  assert.deepEqual(con.piezas, []);
+  assert.equal(con.ayuda, null);
 });
 
 test('vistaDe: listo trae el qr y la clave corta; confirmado no; envío dice el viernes y después la guía', () => {
@@ -312,7 +342,8 @@ test('vistaDe: listo trae el qr y la clave corta; confirmado no; envío dice el 
   assert.equal(listo.qr, 'EDL-1234-123456');
   assert.match(listo.titulo, /Listo para recoger/);
   assert.ok(listo.lineas.some((l: string) => /Enséñalo en caja/.test(l)), listo.lineas.join('|'));
-  assert.ok(listo.lineas.some((l: string) => /Recoge en Soledad/.test(l)));
+  assert.ok(listo.lineas.some((l: string) => l === 'Recoge en Soledad.'));   // sin horario: no hay uno solo para las tres tiendas (#1032)
+  assert.equal(/\d a \d|a\. m\./.test(JSON.stringify(vistaDe({ ...base, estado: 'confirmando' }).lineas)), false);
   assert.ok(listo.lineas.some((l: string) => /Clave: 123456/.test(l)));
   assert.ok(listo.lineas.some((l: string) => /Total pagado: \$450/.test(l)));
   // Sin `qr` en el ticket (otro estado) no hay qr aunque la vista lo reciba suelto.

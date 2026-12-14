@@ -4,15 +4,14 @@
 // `vistaDe` es pura y se prueba sin DOM (src/ticket.test.ts); lo demás solo pinta con textContent: los nombres de las piezas son texto, nunca HTML.
 import qrcode from './vendor/qrcode-generator.js';
 import { pesos } from './vender.js';
-import { fechaCorta } from './catalogo-ficha.js';
+import { fechaCorta, WHATSAPP } from './catalogo-ficha.js';
 
 const SONDEO_MS = 20_000;
-const TIENDA_HORARIO = '11 a 8';
 const BANCO = 'Tu banco puede tardar varios días en reflejarlo.';
 
 /**
  * Lo que dice el ticket en cada estado, sin tocar el DOM. `titulo`; `lineas`: los párrafos; `piezas`: lo que lleva el pedido y, tachado,
- * lo que no se encontró con lo que se le reembolsa; `pagar`: el enlace de vuelta a Mercado Pago (solo https) o null; `qr`: el texto del
+ * lo que no se encontró con lo que se le reembolsa; `pagar`: el enlace de vuelta a Mercado Pago (solo https) o null; `ayuda`: el WhatsApp de la tienda con su folio, solo en un cancelado con dinero sin devolver; `qr`: el texto del
  * código, solo cuando está listo para entregar.
  */
 export function vistaDe(t) {
@@ -25,11 +24,11 @@ export function vistaDe(t) {
     ...t.faltantes.map((f) => ({ texto: `${f.nombre} · reembolsado ${pesos(f.importe)}`, tachada: true })),
   ];
   const sale = t.viernes_envio ? `Sale el viernes ${fechaCorta(t.viernes_envio)}.` : 'Sale en el envío del viernes.';
-  const recoge = `Recoge en ${t.recoge_en_nombre} (${TIENDA_HORARIO}).`;
+  const recoge = `Recoge en ${t.recoge_en_nombre}.`;
   const pagado = pesos(t.total + t.reembolsado);
   const total = `Total pagado: ${pesos(t.total)}`;
   const reembolso = t.reembolsado > 0 ? [`Te reembolsamos ${pesos(t.reembolsado)} a tu tarjeta por lo que no encontramos. ${BANCO}`] : [];
-  const vista = (titulo, lineas, extra = {}) => ({ titulo: `Pedido ${folio} · ${titulo}`, lineas, piezas, pagar: null, qr: null, ...extra });
+  const vista = (titulo, lineas, extra = {}) => ({ titulo: `Pedido ${folio} · ${titulo}`, lineas, piezas, pagar: null, ayuda: null, qr: null, ...extra });
   switch (t.estado) {
     case 'por_pagar':
       return vista('Por pagar', [
@@ -59,10 +58,15 @@ export function vistaDe(t) {
       return vista('Enviado', ['Tu pedido va en camino.', ...(t.guia ? [`Guía: ${t.guia}`] : []), total, ...reembolso]);
     case 'entregado':
       return vista('Entregado', ['Pedido entregado. Gracias por tu compra.', total, ...reembolso]);
-    default:   // cancelado
-      return vista('Cancelado', t.reembolsado > 0
-        ? [`Cancelamos tu pedido. Te reembolsamos ${pesos(t.reembolsado)} a tu tarjeta. ${BANCO}`]
-        : ['Este pedido se canceló. No te cobramos nada.']);
+    default: {   // cancelado: sin lista de piezas (ya no son un pedido vivo)
+      const base = { piezas: [] };
+      if (!t.cobrado) return vista('Cancelado', ['Este pedido se canceló. No te cobramos nada.'], base);
+      if (t.sin_reembolsar === 0)
+        return vista('Cancelado', [`Cancelamos tu pedido. Te reembolsamos ${pesos(t.reembolsado)} a tu tarjeta. ${BANCO}`], base);
+      // Cobrado y sin devolver todo (por ejemplo, la tienda lo canceló ya confirmado): no se promete nada; se revisa a mano.
+      return vista('Cancelado', [`Cancelamos tu pedido ${folio}. Escríbenos por WhatsApp con tu folio ${folio} y revisamos tu pago.`],
+        { ...base, ayuda: `${WHATSAPP}?text=${encodeURIComponent(`Hola, mi pedido ${folio} se canceló y quiero revisar mi pago.`)}` });
+    }
   }
 }
 
@@ -94,6 +98,8 @@ function arrancar() {
       li.classList.toggle('tachada', pieza.tachada);
       return li;
     }));
+    $('ticket-ayuda').hidden = !v.ayuda;
+    if (v.ayuda) $('ticket-ayuda').href = v.ayuda;
     $('ticket-pagar').hidden = !v.pagar;
     if (v.pagar) $('ticket-pagar').href = v.pagar;
     $('ticket-qr').hidden = !v.qr;
