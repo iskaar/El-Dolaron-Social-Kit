@@ -1047,24 +1047,27 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
 
 /**
  * El cron (cada 15 min): cada apartado cuyo plazo llego pasa a `vencido`, sus piezas
- * vuelven a la venta y el anticipo queda de saldo un mes desde hoy. Con un pago reportado por revisar (#609) no vence. Cada pedido en su
- * batch: uno que falle no frena a los demas. Devuelve cuantos vencieron.
+ * vuelven a la venta y el anticipo queda de saldo un mes desde hoy. Con un pago reportado por revisar (#609) no vence, ni con un pago en
+ * línea aprobado, confirmado o no (#1118, R9 y R12). Cada pedido en su batch: uno que falle no frena a los demas. Devuelve cuantos vencieron.
  */
 export async function vencerPedidos(env: Env, momento = new Date()): Promise<number> {
   const ahora = momento.toISOString();
   let vencidos = 0;
   const tocados: string[] = [];
+  // `pedidos.id`: en las tres sentencias es el renglón de pedidos que se evalúa (también dentro del exists de devolverApartado).
+  const sinPagoEnLinea = `and not exists (select 1 from pagos_en_linea g where g.pedido_id = pedidos.id and g.estado in ('por_confirmar', 'aplicado'))`;
   try {
     const { results } = await env.DB.prepare(
-      `select id from pedidos where estado = 'apartado' and liquidado_en is null and vence_en <= ? and not ${hayReportePendiente('pedidos.id')} order by vence_en limit 100`,
+      `select id from pedidos where estado = 'apartado' and liquidado_en is null and vence_en <= ? and not ${hayReportePendiente('pedidos.id')} ${sinPagoEnLinea}
+       order by vence_en limit 100`,
     ).bind(ahora).all<{ id: string }>();
     for (const { id } of results) {
       try {
         const resultados = await env.DB.batch([
-          ...devolverApartado(env, id, ahora, `and liquidado_en is null and vence_en <= ?2 and not ${hayReportePendiente('?1')}`),
+          ...devolverApartado(env, id, ahora, `and liquidado_en is null and vence_en <= ?2 and not ${hayReportePendiente('?1')} ${sinPagoEnLinea}`),
           env.DB.prepare(
             `update pedidos set estado = 'vencido', saldo_vence_en = ?1, actualizado_en = ?2, revision = revision + 1
-             where id = ?3 and estado = 'apartado' and liquidado_en is null and vence_en <= ?2 and not ${hayReportePendiente('?3')}`,
+             where id = ?3 and estado = 'apartado' and liquidado_en is null and vence_en <= ?2 and not ${hayReportePendiente('?3')} ${sinPagoEnLinea}`,
           ).bind(sumarMeses(momento, 1), ahora, id),
         ]);
         if (resultados.at(-1)!.meta.changes) { vencidos++; tocados.push(...await productosDe(env, id)); }

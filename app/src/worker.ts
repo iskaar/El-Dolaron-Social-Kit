@@ -75,7 +75,7 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
-import { rutaEnLinea } from './en-linea.ts';
+import { rutaEnLinea, recibirAvisoMP } from './en-linea.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -3050,6 +3050,9 @@ export default {
       // llega por el host público del portal (único fuera de Access), por eso va antes.
       const aviso = pathname.match(/^\/api\/ml\/notificaciones\/([^/]+)$/);
       if (aviso && request.method === 'POST') return await recibirNotificacion(aviso[1], request, env, ctx);
+      // Mercado Pago (#1118) igual: ruta secreta, firma y el pago se vuelve a pedir con el token. 404 sin sus secretos.
+      const avisoMP = pathname.match(/^\/api\/mp\/notificaciones\/([^/]+)$/);
+      if (avisoMP && request.method === 'POST') return await recibirAvisoMP(avisoMP[1], request, env, ctx);
       // Puerta pública cerrada por defecto. Nunca comparte rutas ni assets del personal.
       if (env.HOST_PORTAL && url.hostname === env.HOST_PORTAL) {
         const publica = await rutaPortalPublico(request, env, url, ctx);
@@ -3628,8 +3631,8 @@ export default {
       return pantalla;
     } catch (error) {
       if (error instanceof CajaAjena || error instanceof RangoInvalido) return json({ error: error.message }, 400);
-      // El segmento secreto de /api/ml/notificaciones/<secreto> no va al log.
-      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/ml\/notificaciones\/).+/, '$1<secreto>'), error: String(error),
+      // El segmento secreto de /api/ml|mp/notificaciones/<secreto> no va al log.
+      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/m[lp]\/notificaciones\/).+/, '$1<secreto>'), error: String(error),
         pila: error instanceof Error ? error.stack?.slice(0, 2000) : undefined }));
       return json({ error: 'Error interno. Intenta de nuevo.' }, 500);
     }

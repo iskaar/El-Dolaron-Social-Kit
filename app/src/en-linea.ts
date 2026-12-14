@@ -4,9 +4,13 @@
  * `pagos_en_linea` (migración 099). Sin los tres secretos de Mercado Pago todo responde 404 (R18).
  * El log nunca lleva teléfono, correo ni dirección del cliente.
  */
-import { mpActivo, crearPreferencia } from './mercadopago.ts';
-import { CORREO_VALIDO } from './correo-cliente.ts';
+import { mpActivo, crearPreferencia, leerPago, firmaValida } from './mercadopago.ts';
+import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
 import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, VENDEDORA_EN_LINEA } from './pedidos.ts';
+import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
+import { pushADuenos } from './push.ts';
+import { iguales } from './mercadolibre.ts';
+import { pesosExactos } from '../public/venta.js';
 
 // R15: pedidos sin pagar a la vez por teléfono o por correo, y de todos los invitados. Las piezas por pedido las topa PIEZAS_PORTAL.
 const SIN_PAGAR_POR_CLIENTE = 2;
@@ -109,4 +113,159 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
   if (guardada.meta.changes) return respuesta((await leerPago())!, r.status);
   const ganador = await leerPago();
   return ganador?.url_pago && ganador.pedido_estado === 'apartado' ? respuesta(ganador, 200) : sinPago();
+}
+
+/* ---------- notificación de Mercado Pago ---------- */
+
+/**
+ * `POST /api/mp/notificaciones/<ruta>`: lo llama Mercado Pago, sin sesión (R17). La puerta es el segmento secreto (tiempo constante) y la
+ * firma `x-signature`; del aviso solo se toman el id y el tipo, y el pago se vuelve a pedir con el token (R2). Responde enseguida y trabaja
+ * en `ctx.waitUntil`. El id llega en la query (`?data.id=…&type=payment`) o en el cuerpo (`{ type, data: { id } }`); si viene en la query,
+ * esa es la que firma Mercado Pago.
+ */
+export async function recibirAvisoMP(ruta: string, request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  if (!mpActivo(env) || !(await iguales(ruta, env.MP_RUTA_NOTIFICACIONES!))) return json({ error: 'Ruta no encontrada.' }, 404);
+  const { searchParams } = new URL(request.url);
+  const cuerpo = await request.json().catch(() => null) as { type?: unknown; data?: { id?: unknown } } | null;
+  const id = searchParams.get('data.id') ?? String(cuerpo?.data?.id ?? '');
+  if (!await firmaValida(env, request, id)) return json({ error: 'Firma inválida.' }, 401);
+  if (!id || (searchParams.get('type') ?? cuerpo?.type) !== 'payment') return json({ ok: true });
+  ctx.waitUntil(procesarPago(env, ctx, id));
+  return json({ ok: true });
+}
+
+interface FilaPago { pedido_id: string; clave: string; correo: string; esperado: number; pago_id: string | null; estado: string; folio: number; telefono: string; recoge_en: string }
+
+/** Aviso a gerencia: push a los dueños. Nunca lanza; el log no lleva datos del cliente. */
+const aGerencia = (env: Env, titulo: string, cuerpo: string) => pushADuenos(env, titulo, cuerpo)
+  .catch(() => { console.error(JSON.stringify({ mensaje: 'aviso a gerencia fallido', titulo })); return 0; });
+
+/**
+ * Lo que significa un pago de Mercado Pago para su pedido (R2, R3, R4, R10, R14). Idempotente: la notificación repetida, dos a la vez o el
+ * reintento dan lo mismo, y avisa y manda correo solo el llamado cuyo SQL cambió algo. Nunca lanza (corre en `ctx.waitUntil`).
+ * - Aprobado, con el monto y la moneda esperados, sobre un pedido apartado → `por_confirmar` (no suma al saldo: R4), aviso a cada tienda
+ *   con piezas y correo «Recibimos tu pago».
+ * - Aprobado para un pedido que venció o se canceló sin pago → reembolso `tardio` del total (R10).
+ * - Aprobado para un pedido que ya tiene otro pago → reembolso `duplicado` contra este pago; el renglón no se toca.
+ * - Monto o moneda distintos → aviso a gerencia y nada más. `refunded`/`charged_back` que la app no pidió → aviso a gerencia (R14).
+ */
+export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: string): Promise<'por_confirmar' | 'reembolsado' | 'ignorado'> {
+  try {
+    const pago = await leerPago(env, pagoId);
+    if (!pago?.id) return 'ignorado';
+    const leerFila = () => env.DB.prepare(`select g.pedido_id, g.clave, g.correo, g.esperado, g.pago_id, g.estado, p.folio, p.telefono, p.recoge_en
+      from pagos_en_linea g join pedidos p on p.id = g.pedido_id where g.pedido_id = ?`).bind(pago.referencia).first<FilaPago>();
+    const g = await leerFila();
+    if (!g) return 'ignorado';
+    const folio = `P-${g.folio}`;
+    const enlace = `https://${env.HOST_PORTAL}/pedido/${g.clave}`;
+    const pesos = pesosExactos(pago.monto);
+
+    if (pago.estado === 'refunded' || pago.estado === 'charged_back') {
+      // R14: solo se avisa; existencias y saldo no se mueven. Un reembolso que la app pidió (tiene su renglón) no avisa.
+      // ponytail: sin marca de «ya avisado», cada notificación repetida de este estado vuelve a avisar. Mejora: columna en la tabla.
+      const pedido = await env.DB.prepare('select 1 as x from reembolsos_en_linea where pago_id = ? limit 1').bind(pago.id).first();
+      if (pago.estado === 'charged_back' && (pedido || g.pago_id === pago.id))
+        await aGerencia(env, 'Contracargo en Mercado Pago', `El pago ${pago.id} del pedido ${folio} tiene un contracargo. La app no movió existencias ni saldo: revísalo en Mercado Pago.`);
+      else if (pago.estado === 'refunded' && !pedido && g.pago_id === pago.id)
+        await aGerencia(env, 'Reembolso hecho en Mercado Pago', `Mercado Pago reembolsó el pago ${pago.id} del pedido ${folio} y la app no lo pidió. No se movieron existencias ni saldo: revisa el pedido.`);
+      return 'ignorado';
+    }
+    if (pago.estado !== 'approved') return 'ignorado';
+    if (pago.moneda !== 'MXN' || pago.monto !== g.esperado) {
+      // ponytail: igual que arriba, una notificación repetida vuelve a avisar.
+      await aGerencia(env, 'Pago en línea que no cuadra', `El pago ${pago.id} del pedido ${folio} es de ${pesos} ${pago.moneda} y el pedido es de ${pesosExactos(g.esperado)} MXN. No se aplicó: revísalo en Mercado Pago.`);
+      return 'ignorado';
+    }
+
+    const ahora = new Date().toISOString();
+    const aprobado = await env.DB.prepare(`update pagos_en_linea set estado = 'por_confirmar', pago_id = ?1, pagado = ?2, aprobado_en = ?3, actualizado_en = ?3
+      where pedido_id = ?4 and estado = 'creado' and exists (select 1 from pedidos where id = ?4 and estado = 'apartado')`)
+      .bind(pago.id, pago.monto, ahora, g.pedido_id).run();
+    if (aprobado.meta.changes) {
+      // Un aviso por tienda con piezas, como el de un apartado nuevo (crearPedidoDe), con el WhatsApp del cliente por si el correo no llega.
+      const { results } = await env.DB.prepare('select tienda, sum(cantidad) as n from pedido_lineas where pedido_id = ? group by tienda')
+        .bind(g.pedido_id).all<{ tienda: string; n: number }>();
+      const correo = textoCorreo('pago', { folio: g.folio, total: pago.monto, enlace });
+      await Promise.all([
+        avisarTiendas(env, results.map(({ tienda, n }) => ({ tienda, titulo: 'Pieza por separar · Pagado en línea',
+          cuerpo: `Separa ${n > 1 ? `${n} piezas` : 'una pieza'} del pedido ${folio}. Se recoge en ${nombreTienda(g.recoge_en)}. WhatsApp del cliente: ${g.telefono}.` }))),
+        correoACliente(env, g.correo, correo.asunto, correo.texto),
+      ]);
+      return 'por_confirmar';
+    }
+
+    const fila = await leerFila();
+    if (!fila) return 'ignorado';
+    // Ya registrado (R3): el estado de ahora. `aplicado` también cuenta como pago en pie.
+    if (fila.pago_id === pago.id) return fila.estado === 'reembolsado' ? 'reembolsado' : 'por_confirmar';
+    // Sigue `creado` sin cambiar: el pedido venció o se canceló sin pago (R10). Con otro pago ya registrado: es un pago duplicado.
+    const tarde = fila.estado === 'creado';
+    const motivo = tarde ? 'tardio' : 'duplicado';
+    const resultados = await env.DB.batch([
+      // `pagado` antes que el reembolso: el CHECK pide reembolsado <= pagado. La condición en SQL hace que dos avisos a la vez cuenten uno.
+      ...(tarde ? [env.DB.prepare(`update pagos_en_linea set estado = 'reembolsado', pago_id = ?1, pagado = ?2, aprobado_en = ?3, actualizado_en = ?3
+        where pedido_id = ?4 and estado = 'creado'`).bind(pago.id, pago.monto, ahora, g.pedido_id)] : []),
+      ...crearReembolso(env, { id: `${motivo}:${pago.id}`, pedidoId: g.pedido_id, pagoId: pago.id, productoId: null, nombre: `Pedido ${folio}`,
+        importe: pago.monto, motivo, quien: 'sistema' }),
+    ]);
+    if (!resultados.at(-1)!.meta.changes) return 'reembolsado';   // otro aviso de este mismo pago ya lo dejó pedido
+    if (tarde) {
+      const correo = textoCorreo('tardio', { folio: g.folio, total: pago.monto, importe: pago.monto, enlace });
+      await Promise.all([
+        aGerencia(env, 'Pago tardío: se reembolsa', `Llegó un pago de ${pesos} (pago ${pago.id}) para el pedido ${folio}, que ya había vencido o se canceló. Se reembolsa completo.`),
+        correoACliente(env, g.correo, correo.asunto, correo.texto),
+      ]);
+    } else {
+      await aGerencia(env, 'Pago duplicado: se reembolsa', `El pedido ${folio} recibió un segundo pago de ${pesos} (pago ${pago.id}). Se reembolsa completo; el primero sigue en pie.`);
+    }
+    return 'reembolsado';
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'procesar pago en línea fallido', tipo: (error as Error)?.name ?? '' }));
+    return 'ignorado';
+  }
+}
+
+/**
+ * Las sentencias que dejan pedido un reembolso (R13), para el batch de quien llama; lo ejecuta en Mercado Pago el cron (queda `pendiente`).
+ * `id` es la llave de idempotencia: la misma llave no se guarda ni se cuenta dos veces. Salvo un duplicado (ese pago no es el del pedido),
+ * el importe se suma a `reembolsado` del renglón cuyo `pago_id` es este pago, solo si la llave aún no existía; la condición se evalúa en SQL
+ * en el mismo batch, antes del insert. La última sentencia es el insert: `meta.changes` = 1 si este llamado lo creó.
+ */
+export function crearReembolso(env: Env, r: { id: string; pedidoId: string; pagoId: string; productoId: string | null; nombre: string; importe: number;
+  motivo: 'faltante' | 'tardio' | 'duplicado'; quien: string }): D1PreparedStatement[] {
+  const ahora = new Date().toISOString();
+  return [
+    ...(r.motivo === 'duplicado' ? [] : [env.DB.prepare(`update pagos_en_linea set reembolsado = reembolsado + ?1, actualizado_en = ?2
+      where pedido_id = ?3 and pago_id = ?4 and not exists (select 1 from reembolsos_en_linea where id = ?5)`)
+      .bind(r.importe, ahora, r.pedidoId, r.pagoId, r.id)]),
+    env.DB.prepare(`insert into reembolsos_en_linea (id, pedido_id, pago_id, producto_id, nombre, importe, motivo, estado, pedido_por, creado_en, actualizado_en)
+      values (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pendiente', ?8, ?9, ?9) on conflict (id) do nothing`)
+      .bind(r.id, r.pedidoId, r.pagoId, r.productoId, r.nombre, r.importe, r.motivo, r.quien, ahora),
+  ];
+}
+
+/**
+ * Los correos al cliente (#1118), en texto plano y con la voz de docs/marca/VOZ.md (tuteo, directo, sin adornos). Importes en centavos;
+ * `total` es lo que pagó (o el nuevo total, si faltó una pieza), `importe` lo que se le reembolsa, `viernes` el día del envío en texto
+ * («viernes 19 de diciembre»). `enlace` es su ticket: `https://<HOST_PORTAL>/pedido/<clave>`.
+ */
+export function textoCorreo(tipo: 'pago' | 'confirmado' | 'listo' | 'faltante' | 'tardio',
+  d: { folio: number; total: number; enlace: string; recoge?: string; viernes?: string; pieza?: string; importe?: number }): { asunto: string; texto: string } {
+  const pedido = `P-${d.folio}`, total = pesosExactos(d.total), importe = pesosExactos(d.importe ?? d.total);
+  const banco = 'Tu banco puede tardar varios días en reflejarlo.';
+  const [asunto, ...parrafos] = {
+    pago: [`Recibimos tu pago · Pedido ${pedido}`, `Recibimos tu pago de ${total} por el pedido ${pedido}.`,
+      'Estamos confirmando tus piezas en la tienda. Te avisamos por correo.'],
+    confirmado: [`Pedido confirmado · ${pedido}`, `Confirmamos todas las piezas de tu pedido ${pedido}. Total pagado: ${total}.`,
+      `Te avisamos cuando esté listo${d.recoge ? ` para recoger en ${d.recoge}` : ''}.`],
+    listo: [`Tu pedido está listo · ${pedido}`, `Tu pedido ${pedido} está listo. Total pagado: ${total}.`,
+      d.viernes ? `Sale en el envío del ${d.viernes}.` : `${d.recoge ? `Recógelo en ${d.recoge}. ` : ''}Enseña el QR de tu ticket en caja.`],
+    faltante: [`Una pieza de tu pedido ${pedido} no está`, `No encontramos ${d.pieza ?? 'una pieza'} de tu pedido ${pedido}. Lo sentimos.`,
+      `Te reembolsamos ${importe} a tu tarjeta. ${banco}`, `Tu pedido queda en ${total}.`],
+    tardio: [`Te reembolsamos tu pago · Pedido ${pedido}`,
+      `Tu pago de ${total} por el pedido ${pedido} llegó cuando el pedido ya no estaba vigente, y sus piezas ya no estaban apartadas.`,
+      `Te reembolsamos ${importe} a tu tarjeta. ${banco}`],
+  }[tipo];
+  return { asunto, texto: ['Hola:', ...parrafos, `Tu ticket: ${d.enlace}`, 'El Dolarón'].join('\n\n') };
 }

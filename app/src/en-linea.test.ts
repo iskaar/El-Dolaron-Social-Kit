@@ -7,6 +7,7 @@ import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
+import { procesarPago, textoCorreo } from './en-linea.ts';
 import worker from './worker.ts';
 
 // Pedido mínimo, como en bultos-venta.test.ts: la FK de pagos_en_linea y reembolsos_en_linea necesita uno real.
@@ -49,13 +50,22 @@ let preferencia: { total: number; correo: string; vence: string; urlTicket: stri
 /** Cada URL que se pidió con fetch (Mercado Pago y push) y lo que se escribió en console.error. */
 let llamadas: string[] = [];
 let errores: string[] = [];
+/** Los pagos que «tiene» Mercado Pago (GET /v1/payments/:id), lo que dijo cada push (descifrado) y cada correo al cliente. */
+let pagosMP: Record<string, Record<string, unknown>> = {};
+let pushes: { titulo: string; cuerpo: string }[] = [];
+let correos: { to: string; subject: string; text: string }[] = [];
 
 /** Mercado Pago de mentira. `falla`: responde 500 a crear la preferencia. Lo que no es Mercado Pago (push) responde 201. */
 function mpDeMentira(falla = false) {
-  preferencia = null; llamadas = []; errores = [];
+  preferencia = null; llamadas = []; errores = []; pagosMP = {}; pushes = []; correos = [];
   globalThis.fetch = (async (url: unknown, init: RequestInit = {}) => {
     llamadas.push(String(url));
-    if (!String(url).startsWith('https://api.mercadopago.com/')) return new Response('', { status: 201 });
+    if (!String(url).startsWith('https://api.mercadopago.com/')) {
+      if (dispositivo) pushes.push(await leerPush(init.body as Uint8Array));
+      return new Response('', { status: 201 });
+    }
+    const pago = /^https:\/\/api\.mercadopago\.com\/v1\/payments\/([^/]+)$/.exec(String(url));
+    if (pago) return pagosMP[pago[1]] ? Response.json(pagosMP[pago[1]]) : new Response('{}', { status: 404 });
     if (falla) return new Response('{}', { status: 500 });
     const c = JSON.parse(String(init.body));
     preferencia = { total: Math.round(c.items[0].unit_price * 100), correo: c.payer.email, vence: c.expiration_date_to,
@@ -69,7 +79,9 @@ function mpDeMentira(falla = false) {
 function montar(secretos: Record<string, string> = SECRETOS) {
   const t = tienda();
   t.db.prepare("update productos set estado_analisis = 'listo', foto_key = 'fotos/x.jpg' where id = ?").run(PRODUCTO);
-  Object.assign(t.env, { HOST_PORTAL: 'dolarones.prueba', ...secretos });
+  Object.assign(t.env, { HOST_PORTAL: 'dolarones.prueba', ...secretos,
+    CORREO: { send: async (m: { to: string; subject: string; text: string }) => { correos.push(m); } } });
+  dispositivo = null;
   const comprarCon = async (cuerpo: Record<string, unknown>) => {
     const r = await worker.fetch!(new Request('https://dolarones.prueba/api/en-linea/comprar', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) }) as never, t.env, t.ctx as never);
@@ -314,14 +326,35 @@ test('sin secretos de Mercado Pago: 404', async () => {
   assert.equal(preferencia, null);
 });
 
-/** Activa push con una suscripción del dueño (recibe los avisos de toda tienda). */
+/** El dispositivo de conPush: con su llave privada la prueba lee lo que dice cada push. */
+let dispositivo: { ua: CryptoKeyPair; auth: Uint8Array } | null = null;
+
+/** Activa push con una suscripción del dueño (recibe los avisos de toda tienda y los de gerencia). */
 async function conPush(t: ReturnType<typeof montar>) {
   const llaves = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
   t.env.VAPID_JWK = JSON.stringify(await crypto.subtle.exportKey('jwk', llaves.privateKey));
   const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
+  const auth = crypto.getRandomValues(new Uint8Array(16));
+  dispositivo = { ua, auth };
   t.db.prepare("insert into push_suscripciones (endpoint, correo, p256dh, auth, creado_en) values ('https://push.prueba/dueno', ?, ?, ?, '')").run(DUENO,
-    Buffer.from(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer).toString('base64url'),
-    Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'));
+    Buffer.from(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer).toString('base64url'), Buffer.from(auth).toString('base64url'));
+}
+
+/** RFC 8291 al revés (push.ts `cifrar`): el título y el cuerpo que recibiría el dispositivo. */
+async function leerPush(cifrado: Uint8Array): Promise<{ titulo: string; cuerpo: string }> {
+  const { ua, auth } = dispositivo!;
+  const hkdf = async (sal: Uint8Array, ikm: Uint8Array, info: Uint8Array | string, bits: number) => new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: sal, info: typeof info === 'string' ? new TextEncoder().encode(info) : info },
+    await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']), bits));
+  const sal = cifrado.slice(0, 16), asPublica = cifrado.slice(21, 86);
+  const uaPublica = new Uint8Array(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer);
+  const as = await crypto.subtle.importKey('raw', asPublica, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const compartido = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: as } as never, ua.privateKey, 256));
+  const ikm = await hkdf(auth, compartido, new Uint8Array(Buffer.concat([Buffer.from('WebPush: info\0'), uaPublica, asPublica])), 256);
+  const cek = await crypto.subtle.importKey('raw', await hkdf(sal, ikm, 'Content-Encoding: aes128gcm\0', 128), 'AES-GCM', false, ['decrypt']);
+  const plano = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: await hkdf(sal, ikm, 'Content-Encoding: nonce\0', 96) }, cek, cifrado.slice(86)));
+  const { titulo, cuerpo } = JSON.parse(new TextDecoder().decode(plano.slice(0, -1)));
+  return { titulo, cuerpo };
 }
 
 test('un pedido en-linea sin pagar no sale en por_separar, no acepta «separar» y no manda push', async () => {
@@ -403,4 +436,234 @@ test('apartarPortal sigue igual: 201, 409 con no_disponibles, tope de 3', async 
   const cuarta = await apartar([pieza(1)]);
   assert.equal(cuarta.status, 409);
   assert.match(cuarta.cuerpo.error, /3 apartados sin pago/);
+});
+
+/* ---------- notificación de Mercado Pago y procesarPago ---------- */
+
+const ANA = { id: ID, codigos: ['ED-000001'], entrega: 'tienda', nombre: 'Ana', telefono: '4441112222', correo: 'ana@ejemplo.mx' };
+
+/** Un pago tal como lo devuelve GET /v1/payments/:id (en pesos): aprobado por $250 MXN para el pedido de Ana, salvo `cambios`. */
+const enMP = (id: string, cambios: Record<string, unknown> = {}) => {
+  pagosMP[id] = { id: Number(id), status: 'approved', external_reference: ID, transaction_amount: 250, currency_id: 'MXN', ...cambios };
+};
+
+/** La firma que calcularía Mercado Pago (el mismo manifiesto de mercadopago.test.ts). */
+async function firmar(secreto: string, dataId: string, requestId: string, ts: string): Promise<string> {
+  const llave = await crypto.subtle.importKey('raw', new TextEncoder().encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = await crypto.subtle.sign('HMAC', llave, new TextEncoder().encode(`id:${dataId};request-id:${requestId};ts:${ts};`));
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Avisa como Mercado Pago (id en la query y en el cuerpo, o solo en el cuerpo) y espera lo que quedó en ctx.waitUntil. */
+async function avisar(t: ReturnType<typeof montar>, pagoId: string,
+  { ruta = SECRETOS.MP_RUTA_NOTIFICACIONES, tipo = 'payment', secreto = SECRETOS.MP_FIRMA_SECRETA, enQuery = true } = {}) {
+  const ts = String(Math.floor(Date.now() / 1000)), peticion = crypto.randomUUID();
+  const r = await worker.fetch!(new Request(`https://dolarones.prueba/api/mp/notificaciones/${ruta}${enQuery ? `?data.id=${pagoId}&type=${tipo}` : ''}`, {
+    method: 'POST', body: JSON.stringify({ action: 'payment.updated', type: tipo, data: { id: pagoId } }),
+    headers: { 'content-type': 'application/json', 'x-request-id': peticion, 'x-signature': `ts=${ts},v1=${await firmar(secreto, pagoId, peticion, ts)}` },
+  }) as never, t.env, t.ctx as never);
+  await t.esperar();
+  return { status: r.status, cuerpo: await r.text() };
+}
+
+const pagoDe = (id = ID) => db.prepare('select * from pagos_en_linea where pedido_id = ?').get(id) as Record<string, any>;
+const pedidoDe = (id = ID) => db.prepare('select estado, saldo, liquidado_en from pedidos where id = ?').get(id) as Record<string, any>;
+const reembolsos = () => db.prepare('select id, pedido_id, pago_id, importe, motivo, estado from reembolsos_en_linea order by id').all().map((f) => ({ ...f }));
+const procesar = (t: ReturnType<typeof montar>, pagoId: string) => procesarPago(t.env, t.ctx as never, pagoId);
+
+/** El pedido de Ana (ED-000001, $250, recoge en Soledad) esperando su pago; el dueño tiene push. */
+async function conPedido() {
+  const t = montar();
+  ({ db, comprarCon: comprar } = t);
+  await conPush(t);
+  mpDeMentira();
+  const r = await comprar(ANA);
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  await t.esperar();
+  assert.deepEqual(pushes, []);
+  return { ...t, folio: r.cuerpo.folio as number };
+}
+
+test('pago aprobado: por_confirmar, saldo del pedido sigue en 0, la tienda recibe el aviso y el cliente el correo', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  assert.equal((await avisar(t, '1001')).status, 200);
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado, g.reembolsado], ['por_confirmar', '1001', 25000, 0]);
+  assert.ok(g.aprobado_en);
+  // R4: Mercado Pago ya cobró, pero para la tienda todavía no es una venta.
+  assert.deepEqual({ ...pedidoDe() }, { estado: 'apartado', saldo: 0, liquidado_en: null });
+  assert.equal(contar('select count(*) as n from pedido_movimientos'), 0);
+  assert.equal(stock(), 49);
+  assert.deepEqual(pushes, [{ titulo: 'Pieza por separar · Pagado en línea',
+    cuerpo: `Separa una pieza del pedido P-${t.folio}. Se recoge en Soledad. WhatsApp del cliente: 4441112222.` }]);
+  assert.equal((await avisosDePedidos(t.env, ['soledad'])).por_separar.length, 1);
+  assert.equal(correos.length, 1);
+  assert.equal(correos[0].to, 'ana@ejemplo.mx');
+  assert.match(correos[0].subject, new RegExp(`^Recibimos tu pago · Pedido P-${t.folio}$`));
+  assert.ok(correos[0].text.includes(`https://dolarones.prueba/pedido/${g.clave}`), correos[0].text);
+  assert.ok(correos[0].text.includes('$250.00'), correos[0].text);
+  assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
+});
+
+test('la misma notificación dos veces: un solo aviso, un solo correo, pagado = esperado', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  // Dos a la vez (la notificación y su reintento), otra por la ruta y otra más tarde: el mismo resultado.
+  assert.deepEqual(await Promise.all([procesar(t, '1001'), procesar(t, '1001')]), ['por_confirmar', 'por_confirmar']);
+  assert.equal((await avisar(t, '1001')).status, 200);
+  assert.equal(await procesar(t, '1001'), 'por_confirmar');
+  assert.equal(pushes.length, 1);
+  assert.equal(correos.length, 1);
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado, g.esperado, g.reembolsado], ['por_confirmar', '1001', 25000, 25000, 0]);
+  assert.deepEqual(reembolsos(), []);
+});
+
+test('monto distinto al esperado: no se aplica y avisa a gerencia', async () => {
+  const t = await conPedido();
+  enMP('1001', { transaction_amount: 249.99 });
+  enMP('1002', { currency_id: 'USD' });
+  assert.equal(await procesar(t, '1001'), 'ignorado');
+  assert.equal(await procesar(t, '1002'), 'ignorado');
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado], ['creado', null, 0]);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago en línea que no cuadra', 'Pago en línea que no cuadra']);
+  assert.ok(pushes[0].cuerpo.includes(`P-${t.folio}`) && pushes[0].cuerpo.includes('1001'), pushes[0].cuerpo);
+  assert.equal(correos.length, 0);
+  // Otro pedido, un pago no aprobado o uno que Mercado Pago no conoce: nada, ni aviso.
+  enMP('1003', { external_reference: crypto.randomUUID() });
+  enMP('1004', { status: 'rejected' });
+  for (const id of ['1003', '1004', '9999']) assert.equal(await procesar(t, id), 'ignorado', id);
+  assert.equal(pushes.length, 2);
+  assert.equal(pagoDe().estado, 'creado');
+  // El pago correcto todavía entra.
+  enMP('1005');
+  assert.equal(await procesar(t, '1005'), 'por_confirmar');
+});
+
+test('firma inválida → 401; ruta secreta equivocada → 404; tipo que no es payment → 200 sin leer el pago', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  const leidos = () => llamadas.filter((u) => u.includes('/v1/payments/')).length;
+  assert.equal((await avisar(t, '1001', { secreto: 'otro-secreto' })).status, 401);
+  const otra = await avisar(t, '1001', { ruta: 'ruta-de-prueba-x' });
+  assert.equal(otra.status, 404);
+  assert.equal((await avisar(t, '1001', { ruta: 'ruta-de-prueb' })).status, 404);
+  assert.equal((await avisar(t, '1001', { tipo: 'merchant_order' })).status, 200);
+  // Apagado (falta un secreto): el mismo 404 que una ruta equivocada.
+  assert.deepEqual(await avisar({ ...t, env: { ...t.env, MP_ACCESS_TOKEN: '' } }, '1001'), otra);
+  assert.equal(leidos(), 0);
+  assert.equal(pagoDe().estado, 'creado');
+  // El id puede llegar solo en el cuerpo ({ type, data: { id } }): con su firma, el pago entra.
+  assert.equal((await avisar(t, '1001', { enQuery: false })).status, 200);
+  assert.equal(leidos(), 1);
+  assert.equal(pagoDe().estado, 'por_confirmar');
+});
+
+test('pago aprobado después de vencer: reembolso tardio por el total y el pedido sigue vencido', async () => {
+  const t = await conPedido();
+  assert.equal(await vencerPedidos(t.env, new Date(Date.now() + 31 * 60_000)), 1);
+  assert.equal(stock(), 50);
+  enMP('1001');
+  assert.equal((await avisar(t, '1001')).status, 200);
+  assert.equal(await procesar(t, '1001'), 'reembolsado');   // repetida: nada nuevo
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado, g.reembolsado], ['reembolsado', '1001', 25000, 25000]);
+  assert.deepEqual(reembolsos(), [{ id: 'tardio:1001', pedido_id: ID, pago_id: '1001', importe: 25000, motivo: 'tardio', estado: 'pendiente' }]);
+  assert.equal(pedidoDe().estado, 'vencido');
+  assert.equal(stock(), 50);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
+  assert.equal(correos.length, 1);
+  assert.match(correos[0].subject, new RegExp(`P-${t.folio}`));
+  assert.match(correos[0].text, /Tu banco puede tardar varios días en reflejarlo/);
+  // Un segundo pago para el mismo pedido muerto también se devuelve completo, contra su propio id.
+  enMP('1002');
+  assert.equal(await procesar(t, '1002'), 'reembolsado');
+  assert.deepEqual(reembolsos().map((r) => [r.id, r.pago_id, r.importe]), [['duplicado:1002', '1002', 25000], ['tardio:1001', '1001', 25000]]);
+  assert.equal(pagoDe().reembolsado, 25000);
+});
+
+test('dos pagos distintos a la vez para un pedido vencido: los dos se reembolsan completos y el renglón cuadra', async () => {
+  const t = await conPedido();
+  assert.equal(await vencerPedidos(t.env, new Date(Date.now() + 31 * 60_000)), 1);
+  enMP('1001'); enMP('1002');
+  assert.deepEqual(await Promise.all([procesar(t, '1001'), procesar(t, '1002')]), ['reembolsado', 'reembolsado']);
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pagado, g.reembolsado], ['reembolsado', 25000, 25000]);
+  assert.deepEqual(reembolsos().map((r) => [r.pago_id, r.importe]), [['1001', 25000], ['1002', 25000]]);
+  assert.equal(errores.length, 0, errores.join('\n'));
+});
+
+test('segundo pago aprobado para el mismo pedido: reembolso duplicado contra ese pago_id; el primero sigue por_confirmar', async () => {
+  const t = await conPedido();
+  enMP('1001'); enMP('1002');
+  assert.equal((await avisar(t, '1001')).status, 200);
+  assert.equal((await avisar(t, '1002')).status, 200);
+  assert.equal((await avisar(t, '1002')).status, 200);
+  assert.equal(await procesar(t, '1002'), 'reembolsado');
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado, g.reembolsado], ['por_confirmar', '1001', 25000, 0]);
+  assert.deepEqual(reembolsos(), [{ id: 'duplicado:1002', pedido_id: ID, pago_id: '1002', importe: 25000, motivo: 'duplicado', estado: 'pendiente' }]);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pieza por separar · Pagado en línea', 'Pago duplicado: se reembolsa']);
+  assert.ok(pushes[1].cuerpo.includes(`P-${t.folio}`) && pushes[1].cuerpo.includes('1002'), pushes[1].cuerpo);
+  assert.equal(correos.length, 1);
+  assert.equal(stock(), 49);
+});
+
+test('vencerPedidos no vence un pedido por_confirmar ni uno aplicado, aunque vence_en ya pasó', async () => {
+  const t = await conPedido();
+  const otros = [crypto.randomUUID(), crypto.randomUUID()];
+  for (const [i, id] of otros.entries())
+    assert.equal((await comprar({ ...ANA, id, telefono: `444000000${i}`, correo: `otro${i}@ejemplo.mx` })).status, 201);
+  db.prepare("update pagos_en_linea set estado = 'por_confirmar' where pedido_id = ?").run(ID);
+  db.prepare("update pagos_en_linea set estado = 'aplicado' where pedido_id = ?").run(otros[0]);
+  assert.equal(stock(), 47);
+  // Ni a los 30 minutos ni a los 8 días (R12: pagado espera a que lo recojan); el que sigue sin pagar sí vence.
+  assert.equal(await vencerPedidos(t.env, new Date(Date.now() + 8 * 86_400_000)), 1);
+  assert.deepEqual([ID, ...otros].map((id) => pedidoDe(id).estado), ['apartado', 'apartado', 'vencido']);
+  assert.equal(stock(), 48);
+});
+
+test('notificación de refunded que la app no pidió: no mueve saldo ni existencia y avisa a gerencia', async () => {
+  const t = await conPedido();
+  enMP('1001'); enMP('1002');
+  await avisar(t, '1001');
+  await avisar(t, '1002');   // duplicado: su reembolso sí lo pidió la app
+  pushes = [];
+  enMP('1001', { status: 'refunded' });
+  assert.equal((await avisar(t, '1001')).status, 200);
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado, g.reembolsado], ['por_confirmar', '1001', 25000, 0]);
+  assert.deepEqual({ ...pedidoDe() }, { estado: 'apartado', saldo: 0, liquidado_en: null });
+  assert.equal(stock(), 49);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Reembolso hecho en Mercado Pago']);
+  assert.ok(pushes[0].cuerpo.includes(`P-${t.folio}`) && pushes[0].cuerpo.includes('1001'), pushes[0].cuerpo);
+  // El reembolso que pidió la app no avisa; un contracargo siempre; un pago que la app nunca registró, nunca.
+  enMP('1002', { status: 'refunded' });
+  await avisar(t, '1002');
+  enMP('1002', { status: 'charged_back' });
+  await avisar(t, '1002');
+  enMP('1003', { status: 'refunded' });
+  await avisar(t, '1003');
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Reembolso hecho en Mercado Pago', 'Contracargo en Mercado Pago']);
+  assert.equal(reembolsos().length, 1);
+  assert.equal(correos.length, 1);
+  assert.equal(pagoDe().reembolsado, 0);
+});
+
+test('textoCorreo: cada tipo trae folio, importe en pesos y el enlace del ticket', () => {
+  const d = { folio: 12, total: 45050, enlace: 'https://dolarones.prueba/pedido/k', recoge: 'Soledad', pieza: 'Ventilador', importe: 25000 };
+  for (const tipo of ['pago', 'confirmado', 'listo', 'faltante', 'tardio'] as const) {
+    const { asunto, texto } = textoCorreo(tipo, d);
+    assert.match(asunto, /P-12\b/, tipo);
+    for (const debe of ['P-12', '$450.50', d.enlace]) assert.ok(texto.includes(debe), `${tipo}: ${debe}`);
+  }
+  assert.match(textoCorreo('listo', d).texto, /Enseña el QR de tu ticket en caja/);
+  assert.match(textoCorreo('listo', { ...d, recoge: undefined, viernes: 'viernes 19 de diciembre' }).texto, /viernes 19 de diciembre/);
+  for (const tipo of ['faltante', 'tardio'] as const) {
+    assert.match(textoCorreo(tipo, d).texto, /Tu banco puede tardar varios días en reflejarlo/, tipo);
+    assert.ok(textoCorreo(tipo, d).texto.includes('$250.00'), tipo);
+  }
+  assert.ok(textoCorreo('faltante', d).texto.includes('Ventilador'));
 });
