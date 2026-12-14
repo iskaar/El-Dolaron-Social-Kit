@@ -75,7 +75,8 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
-import { rutaEnLinea, recibirAvisoMP } from './en-linea.ts';
+import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos } from './en-linea.ts';
+import { mpActivo } from './mercadopago.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -3663,6 +3664,8 @@ export default {
     ctx.waitUntil(sincronizar(env));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
     ctx.waitUntil(vencerPedidos(env));
+    // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
     ctx.waitUntil(procesarColaRopa(env));
     ctx.waitUntil((async () => { await procesarRecortes(env); await revisarRecortes(env); await ajustarRecortesViejos(env); })());
     // #888: portadas con IA (apagado por omisión). Aparte de los recortes: tarda más y un fallo no frena al otro.

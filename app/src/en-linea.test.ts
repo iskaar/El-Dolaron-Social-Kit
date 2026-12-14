@@ -7,7 +7,7 @@ import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
-import { procesarPago, textoCorreo } from './en-linea.ts';
+import { procesarPago, ejecutarReembolsos, textoCorreo } from './en-linea.ts';
 import worker from './worker.ts';
 
 // Pedido mínimo, como en bultos-venta.test.ts: la FK de pagos_en_linea y reembolsos_en_linea necesita uno real.
@@ -56,15 +56,24 @@ let pushes: { titulo: string; cuerpo: string }[] = [];
 let correos: { to: string; subject: string; text: string }[] = [];
 /** true: Mercado Pago responde 500 al leer un pago (falla pasajera). */
 let leerCaido = false;
+/** Cada POST /v1/payments/:id/refunds (importe en pesos y llave de idempotencia) y qué pagos rechaza Mercado Pago al reembolsar. */
+let reembolsosMP: { pago: string; importe: number; llave: string }[] = [];
+let rechaza: (pagoId: string) => boolean = () => false;
 
 /** Mercado Pago de mentira. `falla`: responde 500 a crear la preferencia. Lo que no es Mercado Pago (push) responde 201. */
 function mpDeMentira(falla = false) {
   preferencia = null; llamadas = []; errores = []; pagosMP = {}; pushes = []; correos = []; leerCaido = false;
+  reembolsosMP = []; rechaza = () => false;
   globalThis.fetch = (async (url: unknown, init: RequestInit = {}) => {
     llamadas.push(String(url));
     if (!String(url).startsWith('https://api.mercadopago.com/')) {
       if (dispositivo) pushes.push(await leerPush(init.body as Uint8Array));
       return new Response('', { status: 201 });
+    }
+    const reembolso = /^https:\/\/api\.mercadopago\.com\/v1\/payments\/([^/]+)\/refunds$/.exec(String(url));
+    if (reembolso) {
+      reembolsosMP.push({ pago: reembolso[1], importe: JSON.parse(String(init.body)).amount, llave: (init.headers as Record<string, string>)['x-idempotency-key'] });
+      return rechaza(reembolso[1]) ? new Response('{}', { status: 400 }) : Response.json({ id: 1 }, { status: 201 });
     }
     const pago = /^https:\/\/api\.mercadopago\.com\/v1\/payments\/([^/]+)$/.exec(String(url));
     if (pago) return leerCaido ? new Response('{}', { status: 500 }) : pagosMP[pago[1]] ? Response.json(pagosMP[pago[1]]) : new Response('{}', { status: 404 });
@@ -615,7 +624,7 @@ test('pago aprobado después de vencer: reembolso tardio por el total y el pedid
   assert.equal(await procesar(t, '1001'), 'reembolsado');   // repetida: nada nuevo
   const g = pagoDe();
   assert.deepEqual([g.estado, g.pago_id, g.pagado, g.reembolsado], ['reembolsado', '1001', 25000, 25000]);
-  assert.deepEqual(reembolsos(), [{ id: 'tardio:1001', pedido_id: ID, pago_id: '1001', importe: 25000, motivo: 'tardio', estado: 'pendiente' }]);
+  assert.deepEqual(reembolsos(), [{ id: 'tardio:1001', pedido_id: ID, pago_id: '1001', importe: 25000, motivo: 'tardio', estado: 'hecho' }]);
   assert.equal(pedidoDe().estado, 'vencido');
   assert.equal(stock(), 50);
   assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
@@ -649,7 +658,7 @@ test('segundo pago aprobado para el mismo pedido: reembolso duplicado contra ese
   assert.equal(await procesar(t, '1002'), 'reembolsado');
   const g = pagoDe();
   assert.deepEqual([g.estado, g.pago_id, g.pagado, g.reembolsado], ['por_confirmar', '1001', 25000, 0]);
-  assert.deepEqual(reembolsos(), [{ id: 'duplicado:1002', pedido_id: ID, pago_id: '1002', importe: 25000, motivo: 'duplicado', estado: 'pendiente' }]);
+  assert.deepEqual(reembolsos(), [{ id: 'duplicado:1002', pedido_id: ID, pago_id: '1002', importe: 25000, motivo: 'duplicado', estado: 'hecho' }]);
   assert.deepEqual(pushes.map((p) => p.titulo), ['Pieza por separar · Pagado en línea', 'Pago duplicado: se reembolsa']);
   assert.ok(pushes[1].cuerpo.includes(`P-${t.folio}`) && pushes[1].cuerpo.includes('1002'), pushes[1].cuerpo);
   assert.equal(correos.length, 1);
@@ -711,4 +720,92 @@ test('textoCorreo: cada tipo trae folio, importe en pesos y el enlace del ticket
     assert.ok(textoCorreo(tipo, d).texto.includes('$250.00'), tipo);
   }
   assert.ok(textoCorreo('faltante', d).texto.includes('Ventilador'));
+});
+
+/* ---------- ejecutar reembolsos ---------- */
+
+const reembolso = (id: string) => ({ ...db.prepare('select estado, intentos from reembolsos_en_linea where id = ?').get(id) as Record<string, any> });
+/** Un reembolso `pendiente` puesto directo en la tabla (`creado` fija el orden: más viejo primero). */
+const pendiente = (id: string, pago: string, creado: string) => db.prepare(`insert into reembolsos_en_linea
+  (id, pedido_id, pago_id, producto_id, nombre, importe, motivo, estado, pedido_por, creado_en, actualizado_en)
+  values (?1, ?2, ?3, null, '', 5000, 'faltante', 'pendiente', 'sistema', ?4, ?4)`).run(id, ID, pago, creado);
+/** Un pedido vencido y su pago 1001 aprobado tarde: queda el reembolso `tardio:1001` por $250. */
+async function conReembolsoTardio() {
+  const t = await conPedido();
+  assert.equal(await vencerPedidos(t.env, new Date(Date.now() + 31 * 60_000)), 1);
+  enMP('1001');
+  return t;
+}
+
+test('reembolso pendiente: una llamada a Mercado Pago con importe en pesos y la llave = id; queda hecho', async () => {
+  const t = await conReembolsoTardio();
+  assert.equal(await procesar(t, '1001'), 'reembolsado');   // procesarPago lo ejecuta en ctx.waitUntil
+  assert.deepEqual(reembolsosMP, [{ pago: '1001', importe: 250, llave: 'tardio:1001' }]);
+  assert.deepEqual(reembolso('tardio:1001'), { estado: 'hecho', intentos: 0 });
+  assert.equal(pagoDe().reembolsado, 25000);   // ya contaba desde que se pidió
+});
+
+test('Mercado Pago rechaza: intentos 1, 2 y al tercero fallido con aviso a gerencia; reembolsado no cambia', async () => {
+  const t = await conReembolsoTardio();
+  rechaza = () => true;
+  await procesar(t, '1001');
+  assert.deepEqual(reembolso('tardio:1001'), { estado: 'pendiente', intentos: 1 });
+  assert.equal(await ejecutarReembolsos(t.env), 0);
+  assert.deepEqual(reembolso('tardio:1001'), { estado: 'pendiente', intentos: 2 });
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
+  assert.equal(await ejecutarReembolsos(t.env), 0);
+  assert.deepEqual(reembolso('tardio:1001'), { estado: 'fallido', intentos: 3 });
+  assert.deepEqual(pushes.slice(1), [{ titulo: 'Reembolso fallido',
+    cuerpo: `No se pudo reembolsar $250.00 del pedido P-${t.folio}. Revisa el saldo de Mercado Pago.` }]);
+  // Fallido no se vuelve a mandar y el cliente sigue a deber: `reembolsado` no se toca.
+  assert.equal(await ejecutarReembolsos(t.env), 0);
+  assert.equal(reembolsosMP.length, 3);
+  assert.equal(pushes.length, 2);
+  assert.equal(pagoDe().reembolsado, 25000);
+  assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
+});
+
+test('ejecutarReembolsos dos veces seguidas: la fila hecha no se vuelve a mandar', async () => {
+  const t = await conReembolsoTardio();
+  rechaza = () => true;
+  await procesar(t, '1001');   // un intento fallido
+  rechaza = () => false;
+  assert.equal(await ejecutarReembolsos(t.env), 1);
+  assert.equal(await ejecutarReembolsos(t.env), 0);
+  assert.deepEqual(reembolsosMP.map((r) => r.llave), ['tardio:1001', 'tardio:1001']);   // el fallo y el que pasó
+  assert.equal(reembolso('tardio:1001').estado, 'hecho');
+});
+
+test('dos corridas a la vez sobre el tercer fallo: un solo fallido y un solo aviso', async () => {
+  const t = await conReembolsoTardio();
+  rechaza = () => true;
+  await procesar(t, '1001');
+  db.prepare("update reembolsos_en_linea set intentos = 2 where id = 'tardio:1001'").run();
+  pushes = [];
+  assert.deepEqual(await Promise.all([ejecutarReembolsos(t.env), ejecutarReembolsos(t.env)]), [0, 0]);
+  assert.deepEqual(reembolso('tardio:1001'), { estado: 'fallido', intentos: 3 });
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Reembolso fallido']);
+});
+
+test('una fila que falla no frena a las demás; salen las más viejas primero y 20 por corrida', async () => {
+  const t = await conPedido();
+  rechaza = (pago) => pago === 'X1';
+  pendiente('a', 'X1', '2026-01-01T00:00:00Z');
+  pendiente('b', 'X2', '2026-01-01T00:00:01Z');
+  assert.equal(await ejecutarReembolsos(t.env), 1);
+  assert.deepEqual([reembolso('a'), reembolso('b')], [{ estado: 'pendiente', intentos: 1 }, { estado: 'hecho', intentos: 0 }]);
+  db.prepare("update reembolsos_en_linea set estado = 'hecho'").run();
+  for (let i = 0; i < 22; i++) pendiente(`r${String(i).padStart(2, '0')}`, `Y${i}`, `2026-02-01T00:00:${String(i).padStart(2, '0')}Z`);
+  assert.equal(await ejecutarReembolsos(t.env), 20);
+  assert.deepEqual(db.prepare("select id from reembolsos_en_linea where estado = 'pendiente' order by id").all().map((f) => f.id), ['r20', 'r21']);
+});
+
+test('el cron ejecuta los reembolsos pendientes solo con Mercado Pago activo', async () => {
+  const t = await conPedido();
+  pendiente('a', 'X1', '2026-01-01T00:00:00Z');
+  const cron = async (env: Env) => { await worker.scheduled!({ scheduledTime: Date.now() } as never, env, t.ctx as never); await t.esperar(); };
+  await cron({ ...t.env, MP_ACCESS_TOKEN: '' });
+  assert.deepEqual([reembolsosMP.length, reembolso('a')], [0, { estado: 'pendiente', intentos: 0 }]);
+  await cron(t.env);
+  assert.deepEqual([reembolsosMP.map((r) => r.llave), reembolso('a').estado], [['a'], 'hecho']);
 });

@@ -4,7 +4,7 @@
  * `pagos_en_linea` (migración 099). Sin los tres secretos de Mercado Pago todo responde 404 (R18).
  * El log nunca lleva teléfono, correo ni dirección del cliente.
  */
-import { mpActivo, crearPreferencia, leerPago, firmaValida } from './mercadopago.ts';
+import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida } from './mercadopago.ts';
 import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
 import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
@@ -214,6 +214,7 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
         importe: pago.monto, motivo, quien: 'sistema' }),
     ]);
     if (!resultados.at(-1)!.meta.changes) return 'reembolsado';   // otro aviso de este mismo pago ya lo dejó pedido
+    ctx.waitUntil(ejecutarReembolsos(env));
     if (tarde) {
       const correo = textoCorreo('tardio', { folio: g.folio, total: pago.monto, importe: pago.monto, enlace });
       ctx.waitUntil(Promise.all([
@@ -231,8 +232,48 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
   }
 }
 
+const REEMBOLSOS_POR_CORRIDA = 20;
+const INTENTOS_REEMBOLSO = 3;
+
 /**
- * Las sentencias que dejan pedido un reembolso (R13), para el batch de quien llama; lo ejecuta en Mercado Pago el cron (queda `pendiente`).
+ * Manda a Mercado Pago los reembolsos `pendiente` (R13): hasta 20, los más viejos primero, uno por uno; la llave de idempotencia es el id de
+ * la fila. Éxito → `hecho`. Fallo → `intentos + 1`, y al tercero `fallido` (ya no se reintenta solo) con push a gerencia. `reembolsado` del
+ * pago no se toca aquí: se sumó al crear la intención, y un `fallido` sigue siendo dinero que se le debe al cliente. Dos corridas pueden
+ * cruzarse (cron y `waitUntil`): mandar dos veces es inocuo por la llave, y cada cambio de estado es un update con `estado = 'pendiente'`
+ * en el SQL, así que cuenta, suma intentos y avisa solo la corrida cuyo update cambió la fila. Nunca lanza; devuelve cuántas quedaron `hecho`.
+ */
+export async function ejecutarReembolsos(env: Env): Promise<number> {
+  if (!mpActivo(env)) return 0;   // sin secretos `reembolsar` falla siempre: no se gastan intentos
+  let hechos = 0;
+  try {
+    const { results } = await env.DB.prepare(`select r.id, r.pago_id, r.importe, p.folio from reembolsos_en_linea r join pedidos p on p.id = r.pedido_id
+      where r.estado = 'pendiente' order by r.creado_en, r.id limit ?`).bind(REEMBOLSOS_POR_CORRIDA).all<{ id: string; pago_id: string; importe: number; folio: number }>();
+    for (const r of results) {
+      try {
+        const ahora = new Date().toISOString();
+        if (await reembolsar(env, r.pago_id, r.importe, r.id)) {
+          const hecho = await env.DB.prepare("update reembolsos_en_linea set estado = 'hecho', actualizado_en = ?2 where id = ?1 and estado = 'pendiente'")
+            .bind(r.id, ahora).run();
+          if (hecho.meta.changes) hechos++;
+          continue;
+        }
+        const fila = await env.DB.prepare(`update reembolsos_en_linea set intentos = intentos + 1, actualizado_en = ?2,
+          estado = case when intentos + 1 >= ?3 then 'fallido' else 'pendiente' end where id = ?1 and estado = 'pendiente' returning estado`)
+          .bind(r.id, ahora, INTENTOS_REEMBOLSO).first<{ estado: string }>();
+        if (fila?.estado === 'fallido')
+          await aGerencia(env, 'Reembolso fallido', `No se pudo reembolsar ${pesosExactos(r.importe)} del pedido P-${r.folio}. Revisa el saldo de Mercado Pago.`);
+      } catch (error) {
+        console.error(JSON.stringify({ mensaje: 'reembolso en línea fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
+      }
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'leer reembolsos pendientes fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
+  }
+  return hechos;
+}
+
+/**
+ * Las sentencias que dejan pedido un reembolso (R13), para el batch de quien llama; lo ejecuta en Mercado Pago `ejecutarReembolsos` (queda `pendiente`).
  * `id` es la llave de idempotencia: la misma llave no se guarda ni se cuenta dos veces. Salvo un duplicado (ese pago no es el del pedido),
  * el importe se suma a `reembolsado` del renglón cuyo `pago_id` es este pago, solo si la llave aún no existía; la condición se evalúa en SQL
  * en el mismo batch, antes del insert. La última sentencia es el insert: `meta.changes` = 1 si este llamado lo creó.
