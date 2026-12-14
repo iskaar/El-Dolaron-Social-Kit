@@ -29,6 +29,7 @@ import {
 import { rutaAprobaciones } from './aprobaciones.ts';
 import { cajeroEnTurno, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
 import { rutaPush } from './push.ts';
+import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
 import { avisosDePedidos, marcarRenglon, type Accion } from './avisos-pedidos.ts';
@@ -3177,6 +3178,10 @@ export default {
         if (request.method === 'GET') return await listarCuentas(env);
         if (request.method === 'PUT') return await guardarCuenta(request, env);
         return json({ error: 'Metodo no permitido.' }, 405);
+      }
+      if (pathname === '/api/correo/prueba' && request.method === 'POST') {
+        const { para } = (await request.json().catch(() => ({}))) as { para?: unknown };
+        return json({ enviado: typeof para === 'string' && await correoACliente(env, para, 'Prueba de correo', 'Si lo lees, el correo a clientes de El Dolarón llega.') });
       }
       if (pathname === '/api/descuentos' && request.method === 'POST') return await pedirDescuento(request, env, correo, ctx, tienda);
       const quitar = pathname.match(/^\/api\/descuentos\/([^/]+)\/quitar$/);
