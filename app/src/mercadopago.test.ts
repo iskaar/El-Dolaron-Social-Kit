@@ -92,17 +92,19 @@ test('crearPreferencia: no 2xx, red caída, respuesta sin id o sin secretos → 
   } finally { restaurar(); }
 });
 
-test('leerPago: 450.5 → 45050 centavos; 404 → null', async () => {
+test("leerPago: 450.5 → 45050 centavos; 404 → 'no_existe'; 500 → null", async () => {
   const { llamadas } = simular((l) => l.url.endsWith('/v1/payments/777')
     ? json({ id: 777, status: 'approved', external_reference: 'p1', transaction_amount: 450.5, currency_id: 'MXN' })
-    : json({ message: 'not found' }, 404));
+    : l.url.endsWith('/v1/payments/999') ? json({ message: 'error' }, 500) : json({ message: 'not found' }, 404));
   try {
     assert.deepEqual(await leerPago(env, '777'), { id: '777', estado: 'approved', referencia: 'p1', monto: 45050, moneda: 'MXN' });
     assert.equal(llamadas[0].url, 'https://api.mercadopago.com/v1/payments/777');
     assert.equal(llamadas[0].metodo, 'GET');
     assert.equal(llamadas[0].cabeceras.authorization, 'Bearer token-de-prueba');
     assert.ok(llamadas[0].senal);
-    assert.equal(await leerPago(env, '888'), null);
+    // No existe (lo que manda el simulador del panel): definitivo. Cualquier otra falla: no se pudo leer, se reintenta.
+    assert.equal(await leerPago(env, '888'), 'no_existe');
+    assert.equal(await leerPago(env, '999'), null);
   } finally { restaurar(); }
 });
 

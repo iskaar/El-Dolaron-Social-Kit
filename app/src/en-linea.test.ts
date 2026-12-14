@@ -54,10 +54,12 @@ let errores: string[] = [];
 let pagosMP: Record<string, Record<string, unknown>> = {};
 let pushes: { titulo: string; cuerpo: string }[] = [];
 let correos: { to: string; subject: string; text: string }[] = [];
+/** true: Mercado Pago responde 500 al leer un pago (falla pasajera). */
+let leerCaido = false;
 
 /** Mercado Pago de mentira. `falla`: responde 500 a crear la preferencia. Lo que no es Mercado Pago (push) responde 201. */
 function mpDeMentira(falla = false) {
-  preferencia = null; llamadas = []; errores = []; pagosMP = {}; pushes = []; correos = [];
+  preferencia = null; llamadas = []; errores = []; pagosMP = {}; pushes = []; correos = []; leerCaido = false;
   globalThis.fetch = (async (url: unknown, init: RequestInit = {}) => {
     llamadas.push(String(url));
     if (!String(url).startsWith('https://api.mercadopago.com/')) {
@@ -65,7 +67,7 @@ function mpDeMentira(falla = false) {
       return new Response('', { status: 201 });
     }
     const pago = /^https:\/\/api\.mercadopago\.com\/v1\/payments\/([^/]+)$/.exec(String(url));
-    if (pago) return pagosMP[pago[1]] ? Response.json(pagosMP[pago[1]]) : new Response('{}', { status: 404 });
+    if (pago) return leerCaido ? new Response('{}', { status: 500 }) : pagosMP[pago[1]] ? Response.json(pagosMP[pago[1]]) : new Response('{}', { status: 404 });
     if (falla) return new Response('{}', { status: 500 });
     const c = JSON.parse(String(init.body));
     preferencia = { total: Math.round(c.items[0].unit_price * 100), correo: c.payer.email, vence: c.expiration_date_to,
@@ -469,7 +471,12 @@ async function avisar(t: ReturnType<typeof montar>, pagoId: string,
 const pagoDe = (id = ID) => db.prepare('select * from pagos_en_linea where pedido_id = ?').get(id) as Record<string, any>;
 const pedidoDe = (id = ID) => db.prepare('select estado, saldo, liquidado_en from pedidos where id = ?').get(id) as Record<string, any>;
 const reembolsos = () => db.prepare('select id, pedido_id, pago_id, importe, motivo, estado from reembolsos_en_linea order by id').all().map((f) => ({ ...f }));
-const procesar = (t: ReturnType<typeof montar>, pagoId: string) => procesarPago(t.env, t.ctx as never, pagoId);
+/** procesarPago y lo que dejó en ctx.waitUntil (avisos y correos). */
+const procesar = async (t: ReturnType<typeof montar>, pagoId: string) => {
+  const r = await procesarPago(t.env, t.ctx as never, pagoId);
+  await t.esperar();
+  return r;
+};
 
 /** El pedido de Ana (ED-000001, $250, recoge en Soledad) esperando su pago; el dueño tiene push. */
 async function conPedido() {
@@ -558,6 +565,44 @@ test('firma inválida → 401; ruta secreta equivocada → 404; tipo que no es p
   // El id puede llegar solo en el cuerpo ({ type, data: { id } }): con su firma, el pago entra.
   assert.equal((await avisar(t, '1001', { enQuery: false })).status, 200);
   assert.equal(leidos(), 1);
+  assert.equal(pagoDe().estado, 'por_confirmar');
+});
+
+test('Mercado Pago no responde al leer el pago: 500 para que reintente, nada cambia; el reintento ya sano deja por_confirmar con un aviso y un correo', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  leerCaido = true;
+  const caido = await avisar(t, '1001');
+  assert.equal(caido.status, 500);
+  assert.equal(caido.cuerpo.includes('1001'), false);
+  assert.equal(await procesar(t, '1001'), 'reintentar');
+  assert.deepEqual([pagoDe().estado, pagoDe().pago_id], ['creado', null]);
+  assert.deepEqual([pushes.length, correos.length], [0, 0]);
+  // Mercado Pago reenvía la misma notificación.
+  leerCaido = false;
+  assert.equal((await avisar(t, '1001')).status, 200);
+  assert.deepEqual([pagoDe().estado, pagoDe().pago_id], ['por_confirmar', '1001']);
+  assert.deepEqual([pushes.length, correos.length], [1, 1]);
+  // Un id que Mercado Pago no conoce (el simulador del panel): definitivo, 200 y nada más.
+  assert.equal((await avisar(t, '4040')).status, 200);
+  assert.equal(await procesar(t, '4040'), 'ignorado');
+  assert.deepEqual([pushes.length, correos.length], [1, 1]);
+});
+
+test('una falla de D1 al procesar el pago: 500 para que reintente y el log sin datos del cliente', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  const prepare = t.env.DB.prepare;
+  t.env.DB.prepare = ((sql: string) => /^update pagos_en_linea/.test(sql.trim())
+    ? { bind: () => ({ run: async () => { throw new Error('D1_ERROR: database is locked'); } }) }
+    : prepare(sql)) as never;
+  assert.equal((await avisar(t, '1001')).status, 500);
+  assert.equal(pagoDe().estado, 'creado');
+  assert.ok(errores.some((e) => e.includes('procesar pago en línea fallido') && e.includes('database is locked')), errores.join('\n'));
+  assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
+  assert.deepEqual([pushes.length, correos.length], [0, 0]);
+  t.env.DB.prepare = prepare;
+  assert.equal((await avisar(t, '1001')).status, 200);
   assert.equal(pagoDe().estado, 'por_confirmar');
 });
 

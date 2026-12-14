@@ -119,9 +119,11 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
 
 /**
  * `POST /api/mp/notificaciones/<ruta>`: lo llama Mercado Pago, sin sesión (R17). La puerta es el segmento secreto (tiempo constante) y la
- * firma `x-signature`; del aviso solo se toman el id y el tipo, y el pago se vuelve a pedir con el token (R2). Responde enseguida y trabaja
- * en `ctx.waitUntil`. El id llega en la query (`?data.id=…&type=payment`) o en el cuerpo (`{ type, data: { id } }`); si viene en la query,
- * esa es la que firma Mercado Pago.
+ * firma `x-signature`; del aviso solo se toman el id y el tipo, y el pago se vuelve a pedir con el token (R2). El id llega en la query
+ * (`?data.id=…&type=payment`) o en el cuerpo (`{ type, data: { id } }`); si viene en la query, esa es la que firma Mercado Pago.
+ * Un `payment` se procesa antes de responder: 200 solo con un resultado definitivo; ante una falla pasajera, 500 para que Mercado Pago
+ * reintente (si no, el pago se perdería y el cliente quedaría cobrado sin pedido). Cabe en su espera de 22 s: leer el pago topa en 10 s, y
+ * avisos y correos van en `ctx.waitUntil`.
  */
 export async function recibirAvisoMP(ruta: string, request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   if (!mpActivo(env) || !(await iguales(ruta, env.MP_RUTA_NOTIFICACIONES!))) return json({ error: 'Ruta no encontrada.' }, 404);
@@ -130,7 +132,7 @@ export async function recibirAvisoMP(ruta: string, request: Request, env: Env, c
   const id = searchParams.get('data.id') ?? String(cuerpo?.data?.id ?? '');
   if (!await firmaValida(env, request, id)) return json({ error: 'Firma inválida.' }, 401);
   if (!id || (searchParams.get('type') ?? cuerpo?.type) !== 'payment') return json({ ok: true });
-  ctx.waitUntil(procesarPago(env, ctx, id));
+  if (await procesarPago(env, ctx, id) === 'reintentar') return json({ error: 'No se pudo procesar. Reintenta.' }, 500);
   return json({ ok: true });
 }
 
@@ -142,17 +144,19 @@ const aGerencia = (env: Env, titulo: string, cuerpo: string) => pushADuenos(env,
 
 /**
  * Lo que significa un pago de Mercado Pago para su pedido (R2, R3, R4, R10, R14). Idempotente: la notificación repetida, dos a la vez o el
- * reintento dan lo mismo, y avisa y manda correo solo el llamado cuyo SQL cambió algo. Nunca lanza (corre en `ctx.waitUntil`).
+ * reintento dan lo mismo, y avisa y manda correo solo el llamado cuyo SQL cambió algo; avisos y correos van en `ctx.waitUntil`. Nunca lanza:
+ * `'reintentar'` = no se pudo leer el pago o algo falló (la ruta responde 500 y Mercado Pago reenvía); `'ignorado'` es definitivo.
  * - Aprobado, con el monto y la moneda esperados, sobre un pedido apartado → `por_confirmar` (no suma al saldo: R4), aviso a cada tienda
  *   con piezas y correo «Recibimos tu pago».
  * - Aprobado para un pedido que venció o se canceló sin pago → reembolso `tardio` del total (R10).
  * - Aprobado para un pedido que ya tiene otro pago → reembolso `duplicado` contra este pago; el renglón no se toca.
  * - Monto o moneda distintos → aviso a gerencia y nada más. `refunded`/`charged_back` que la app no pidió → aviso a gerencia (R14).
  */
-export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: string): Promise<'por_confirmar' | 'reembolsado' | 'ignorado'> {
+export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: string): Promise<'por_confirmar' | 'reembolsado' | 'ignorado' | 'reintentar'> {
   try {
     const pago = await leerPago(env, pagoId);
-    if (!pago?.id) return 'ignorado';
+    if (pago === null) return 'reintentar';
+    if (pago === 'no_existe' || !pago.id) return 'ignorado';
     const leerFila = () => env.DB.prepare(`select g.pedido_id, g.clave, g.correo, g.esperado, g.pago_id, g.estado, p.folio, p.telefono, p.recoge_en
       from pagos_en_linea g join pedidos p on p.id = g.pedido_id where g.pedido_id = ?`).bind(pago.referencia).first<FilaPago>();
     const g = await leerFila();
@@ -166,15 +170,15 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
       // ponytail: sin marca de «ya avisado», cada notificación repetida de este estado vuelve a avisar. Mejora: columna en la tabla.
       const pedido = await env.DB.prepare('select 1 as x from reembolsos_en_linea where pago_id = ? limit 1').bind(pago.id).first();
       if (pago.estado === 'charged_back' && (pedido || g.pago_id === pago.id))
-        await aGerencia(env, 'Contracargo en Mercado Pago', `El pago ${pago.id} del pedido ${folio} tiene un contracargo. La app no movió existencias ni saldo: revísalo en Mercado Pago.`);
+        ctx.waitUntil(aGerencia(env, 'Contracargo en Mercado Pago', `El pago ${pago.id} del pedido ${folio} tiene un contracargo. La app no movió existencias ni saldo: revísalo en Mercado Pago.`));
       else if (pago.estado === 'refunded' && !pedido && g.pago_id === pago.id)
-        await aGerencia(env, 'Reembolso hecho en Mercado Pago', `Mercado Pago reembolsó el pago ${pago.id} del pedido ${folio} y la app no lo pidió. No se movieron existencias ni saldo: revisa el pedido.`);
+        ctx.waitUntil(aGerencia(env, 'Reembolso hecho en Mercado Pago', `Mercado Pago reembolsó el pago ${pago.id} del pedido ${folio} y la app no lo pidió. No se movieron existencias ni saldo: revisa el pedido.`));
       return 'ignorado';
     }
     if (pago.estado !== 'approved') return 'ignorado';
     if (pago.moneda !== 'MXN' || pago.monto !== g.esperado) {
       // ponytail: igual que arriba, una notificación repetida vuelve a avisar.
-      await aGerencia(env, 'Pago en línea que no cuadra', `El pago ${pago.id} del pedido ${folio} es de ${pesos} ${pago.moneda} y el pedido es de ${pesosExactos(g.esperado)} MXN. No se aplicó: revísalo en Mercado Pago.`);
+      ctx.waitUntil(aGerencia(env, 'Pago en línea que no cuadra', `El pago ${pago.id} del pedido ${folio} es de ${pesos} ${pago.moneda} y el pedido es de ${pesosExactos(g.esperado)} MXN. No se aplicó: revísalo en Mercado Pago.`));
       return 'ignorado';
     }
 
@@ -187,11 +191,11 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
       const { results } = await env.DB.prepare('select tienda, sum(cantidad) as n from pedido_lineas where pedido_id = ? group by tienda')
         .bind(g.pedido_id).all<{ tienda: string; n: number }>();
       const correo = textoCorreo('pago', { folio: g.folio, total: pago.monto, enlace });
-      await Promise.all([
+      ctx.waitUntil(Promise.all([
         avisarTiendas(env, results.map(({ tienda, n }) => ({ tienda, titulo: 'Pieza por separar · Pagado en línea',
           cuerpo: `Separa ${n > 1 ? `${n} piezas` : 'una pieza'} del pedido ${folio}. Se recoge en ${nombreTienda(g.recoge_en)}. WhatsApp del cliente: ${g.telefono}.` }))),
         correoACliente(env, g.correo, correo.asunto, correo.texto),
-      ]);
+      ]));
       return 'por_confirmar';
     }
 
@@ -212,17 +216,18 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
     if (!resultados.at(-1)!.meta.changes) return 'reembolsado';   // otro aviso de este mismo pago ya lo dejó pedido
     if (tarde) {
       const correo = textoCorreo('tardio', { folio: g.folio, total: pago.monto, importe: pago.monto, enlace });
-      await Promise.all([
+      ctx.waitUntil(Promise.all([
         aGerencia(env, 'Pago tardío: se reembolsa', `Llegó un pago de ${pesos} (pago ${pago.id}) para el pedido ${folio}, que ya había vencido o se canceló. Se reembolsa completo.`),
         correoACliente(env, g.correo, correo.asunto, correo.texto),
-      ]);
+      ]));
     } else {
-      await aGerencia(env, 'Pago duplicado: se reembolsa', `El pedido ${folio} recibió un segundo pago de ${pesos} (pago ${pago.id}). Se reembolsa completo; el primero sigue en pie.`);
+      ctx.waitUntil(aGerencia(env, 'Pago duplicado: se reembolsa', `El pedido ${folio} recibió un segundo pago de ${pesos} (pago ${pago.id}). Se reembolsa completo; el primero sigue en pie.`));
     }
     return 'reembolsado';
   } catch (error) {
-    console.error(JSON.stringify({ mensaje: 'procesar pago en línea fallido', tipo: (error as Error)?.name ?? '' }));
-    return 'ignorado';
+    // El error de D1 no lleva datos del cliente (el pago leído no está a la vista aquí): sirve para diagnosticar un batch que falló.
+    console.error(JSON.stringify({ mensaje: 'procesar pago en línea fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
+    return 'reintentar';
   }
 }
 

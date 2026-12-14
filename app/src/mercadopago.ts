@@ -21,8 +21,9 @@ export function mpActivo(env: Env): boolean {
   return !!(env.MP_ACCESS_TOKEN && env.MP_FIRMA_SECRETA && env.MP_RUTA_NOTIFICACIONES);
 }
 
-/** Una llamada a la API: la respuesta si fue 2xx; `null` si no (red, tiempo agotado o error de MP). */
-async function llamar(env: Env, nombre: string, ruta: string, init: { metodo?: string; cuerpo?: unknown; llave?: string } = {}): Promise<Response | null> {
+/** Una llamada a la API: la respuesta si fue 2xx (o 404 con `con404`); `null` si no (red, tiempo agotado o error de MP). */
+async function llamar(env: Env, nombre: string, ruta: string,
+  init: { metodo?: string; cuerpo?: unknown; llave?: string; con404?: boolean } = {}): Promise<Response | null> {
   if (!mpActivo(env)) return null;
   try {
     const r = await globalThis.fetch(API + ruta, {
@@ -35,7 +36,7 @@ async function llamar(env: Env, nombre: string, ruta: string, init: { metodo?: s
       body: init.cuerpo === undefined ? undefined : JSON.stringify(init.cuerpo),
       signal: AbortSignal.timeout(TIEMPO_MS),
     });
-    if (r.ok) return r;
+    if (r.ok || (init.con404 && r.status === 404)) return r;
     console.error(`Mercado Pago: ${nombre} respondió ${r.status}`);
   } catch {
     console.error(`Mercado Pago: ${nombre} sin respuesta`);
@@ -72,10 +73,14 @@ export async function crearPreferencia(env: Env, p: {
   return null;
 }
 
-/** El pago tal como lo ve Mercado Pago (del cuerpo de una notificación no se cree nada: R2). */
-export async function leerPago(env: Env, pagoId: string): Promise<PagoMP | null> {
-  const r = await llamar(env, 'leer pago', `/v1/payments/${encodeURIComponent(pagoId)}`);
+/**
+ * El pago tal como lo ve Mercado Pago (del cuerpo de una notificación no se cree nada: R2). `'no_existe'` = 404, definitivo (lo que manda
+ * el simulador del panel); `null` = no se pudo leer (red, tiempo, error de MP, cuerpo sin monto): quien llama pide que se reintente.
+ */
+export async function leerPago(env: Env, pagoId: string): Promise<PagoMP | null | 'no_existe'> {
+  const r = await llamar(env, 'leer pago', `/v1/payments/${encodeURIComponent(pagoId)}`, { con404: true });
   if (!r) return null;
+  if (r.status === 404) return 'no_existe';
   try {
     const j = await r.json() as Record<string, unknown>;
     // Sin monto numérico no hay pago que comparar: un NaN dejaría pasar `monto < total`.
