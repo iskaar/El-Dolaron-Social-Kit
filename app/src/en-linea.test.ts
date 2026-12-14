@@ -7,7 +7,8 @@ import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
-import { procesarPago, ejecutarReembolsos, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, avisarNoRecogidos, CAJA_EN_LINEA } from './en-linea.ts';
+import { procesarPago, ejecutarReembolsos, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, avisarNoRecogidos, buscarPagosPerdidos, CAJA_EN_LINEA } from './en-linea.ts';
+import { vistaDe } from '../public/ticket-cliente.js';
 import { TIENDAS } from './cuentas.ts';
 import worker from './worker.ts';
 import { readFileSync } from 'node:fs';
@@ -57,15 +58,18 @@ let errores: string[] = [];
 let pagosMP: Record<string, Record<string, unknown>> = {};
 let pushes: { titulo: string; cuerpo: string }[] = [];
 let correos: { to: string; subject: string; text: string }[] = [];
+let correosGerencia: { to: string; subject: string; text: string }[] = [];
 /** true: Mercado Pago responde 500 al leer un pago (falla pasajera). */
 let leerCaido = false;
+/** true: Mercado Pago responde 500 a la búsqueda de pagos de un pedido. */
+let buscarCaido = false;
 /** Cada POST /v1/payments/:id/refunds (importe en pesos y llave de idempotencia) y qué pagos rechaza Mercado Pago al reembolsar. */
 let reembolsosMP: { pago: string; importe: number; llave: string }[] = [];
 let rechaza: (pagoId: string) => boolean = () => false;
 
 /** Mercado Pago de mentira. `falla`: responde 500 a crear la preferencia. Lo que no es Mercado Pago (push) responde 201. */
 function mpDeMentira(falla = false) {
-  preferencia = null; llamadas = []; errores = []; pagosMP = {}; pushes = []; correos = []; leerCaido = false;
+  preferencia = null; llamadas = []; errores = []; pagosMP = {}; pushes = []; correos = []; leerCaido = false; buscarCaido = false; correosGerencia = [];
   reembolsosMP = []; rechaza = () => false;
   globalThis.fetch = (async (url: unknown, init: RequestInit = {}) => {
     llamadas.push(String(url));
@@ -78,6 +82,10 @@ function mpDeMentira(falla = false) {
       reembolsosMP.push({ pago: reembolso[1], importe: JSON.parse(String(init.body)).amount, llave: (init.headers as Record<string, string>)['x-idempotency-key'] });
       return rechaza(reembolso[1]) ? new Response('{}', { status: 400 }) : Response.json({ id: 1 }, { status: 201 });
     }
+    // La búsqueda del barrido (GET /v1/payments/search?external_reference=…): los pagos que «tiene» Mercado Pago para ese pedido.
+    const busqueda = /^https:\/\/api\.mercadopago\.com\/v1\/payments\/search\?external_reference=([^&]+)$/.exec(String(url));
+    if (busqueda) return buscarCaido ? new Response('{}', { status: 500 }) : Response.json({ results: Object.values(pagosMP)
+      .filter((p) => p.external_reference === decodeURIComponent(busqueda[1])).map((p) => ({ id: p.id, status: p.status })) });
     const pago = /^https:\/\/api\.mercadopago\.com\/v1\/payments\/([^/]+)$/.exec(String(url));
     if (pago) return leerCaido ? new Response('{}', { status: 500 }) : pagosMP[pago[1]] ? Response.json(pagosMP[pago[1]]) : new Response('{}', { status: 404 });
     if (falla) return new Response('{}', { status: 500 });
@@ -94,7 +102,8 @@ function montar(secretos: Record<string, string> = SECRETOS) {
   const t = tienda();
   t.db.prepare("update productos set estado_analisis = 'listo', foto_key = 'fotos/x.jpg' where id = ?").run(PRODUCTO);
   Object.assign(t.env, { HOST_PORTAL: 'dolarones.prueba', ...secretos,
-    CORREO: { send: async (m: { to: string; subject: string; text: string }) => { correos.push(m); } } });
+    // Al dueño van los avisos a gerencia; a cualquier otra dirección, los correos al cliente.
+    CORREO: { send: async (m: { to: string; subject: string; text: string }) => { (m.to === DUENO ? correosGerencia : correos).push(m); } } });
   dispositivo = null;
   const comprarCon = async (cuerpo: Record<string, unknown>) => {
     const r = await worker.fetch!(new Request('https://dolarones.prueba/api/en-linea/comprar', {
@@ -246,11 +255,39 @@ test('reintento de un pedido vencido sin pagar → 409 sin su URL; con el pago y
   assert.equal(JSON.stringify(muerto.cuerpo).includes('mp/pagar'), false);
   assert.equal(preferencia, null);
   assert.equal(stock(), 50);
-  // Pagado (aunque tarde): el ticket sigue siendo suyo y el reintento lo recibe igual que antes.
+  // Pagado (aunque tarde): el ticket sigue siendo suyo y el reintento lo recibe, sin el enlace de pago (no se paga dos veces).
   db.prepare("update pagos_en_linea set estado = 'por_confirmar' where pedido_id = ?").run(ID);
   const pagado = await comprar(cuerpo);
   assert.equal(pagado.status, 200);
-  assert.deepEqual(pagado.cuerpo, primera.cuerpo);
+  assert.deepEqual(pagado.cuerpo, { folio: primera.cuerpo.folio, ticket: primera.cuerpo.ticket });
+});
+
+test('reintento con el mismo id mientras no se paga: guarda el correo, la dirección y el nombre nuevos; ya pagado no los toca ni da url_pago', async () => {
+  const t = montar();
+  ({ db, comprarCon: comprar } = t);
+  mpDeMentira();
+  const cuerpo = { id: ID, codigos: ['ED-000001'], entrega: 'envio', nombre: 'Ana', telefono: '4441112222', correo: 'ana@ejemplo.mx',
+    direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000' };
+  const primera = await comprar(cuerpo);
+  assert.equal(primera.status, 201, JSON.stringify(primera.cuerpo));
+  // Vuelve de Mercado Pago con «atrás», corrige y toca «Ir a pagar» otra vez: mismo id, mismo teléfono.
+  const corregido = { ...cuerpo, nombre: 'Ana María', correo: 'ana.maria@ejemplo.mx', direccion: 'Calle Dos 456, Centro, San Luis Potosí, 78000' };
+  const otra = await comprar(corregido);
+  assert.equal(otra.status, 200);
+  assert.deepEqual(otra.cuerpo, primera.cuerpo);   // el mismo pago de siempre
+  const g = pagoDe();
+  assert.deepEqual([g.correo, g.direccion], ['ana.maria@ejemplo.mx', 'Calle Dos 456, Centro, San Luis Potosí, 78000']);
+  assert.equal((db.prepare('select cliente from pedidos where id = ?').get(ID) as { cliente: string }).cliente, 'Ana María');
+  assert.equal(llamadas.filter((u) => u.startsWith('https://api.mercadopago.com/')).length, 1);   // ni otra preferencia
+  // Otro teléfono con el mismo id sigue sin tocar nada.
+  assert.equal((await comprar({ ...corregido, telefono: '4449998888', correo: 'otra@ejemplo.mx' })).status, 409);
+  assert.equal(pagoDe().correo, 'ana.maria@ejemplo.mx');
+  // Ya pagado: responde el ticket sin enlace de pago y no cambia los datos (la tienda ya trabaja con ellos).
+  db.prepare("update pagos_en_linea set estado = 'por_confirmar' where pedido_id = ?").run(ID);
+  const pagado = await comprar({ ...corregido, nombre: 'Otra', correo: 'tarde@ejemplo.mx', direccion: 'Calle Tres 789, Centro, San Luis Potosí, 78000' });
+  assert.deepEqual([pagado.status, pagado.cuerpo], [200, { folio: primera.cuerpo.folio, ticket: primera.cuerpo.ticket }]);
+  assert.deepEqual([pagoDe().correo, pagoDe().direccion], ['ana.maria@ejemplo.mx', 'Calle Dos 456, Centro, San Luis Potosí, 78000']);
+  assert.equal((db.prepare('select cliente from pedidos where id = ?').get(ID) as { cliente: string }).cliente, 'Ana María');
 });
 
 test('una falla inesperada responde 503 sin detalle y el log no lleva datos del cliente', async () => {
@@ -633,7 +670,7 @@ test('pago aprobado después de vencer: reembolso tardio por el total y el pedid
   assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
   assert.equal(correos.length, 1);
   assert.match(correos[0].subject, new RegExp(`P-${t.folio}`));
-  assert.match(correos[0].text, /Tu banco puede tardar varios días en reflejarlo/);
+  assert.match(correos[0].text, /Vamos a reembolsarte \$250\.00 a la misma tarjeta\. Tu banco puede tardar unos días en reflejarlo\./);
   // Un segundo pago para el mismo pedido muerto también se devuelve completo, contra su propio id.
   enMP('1002');
   assert.equal(await procesar(t, '1002'), 'reembolsado');
@@ -709,6 +746,121 @@ test('notificación de refunded que la app no pidió: no mueve saldo ni existenc
   assert.equal(pagoDe().reembolsado, 0);
 });
 
+/* ---------- barrido de pagos perdidos (R3, C1 de la revisión final) ---------- */
+
+/** El ticket del cliente por su ruta pública. */
+const ticketDe = async (t: ReturnType<typeof montar>, id = ID) => (await (await worker.fetch!(new Request(`https://dolarones.prueba/api/en-linea/ticket/${pagoDe(id).clave}`) as never,
+  t.env, t.ctx as never)).json()) as Record<string, any>;
+const busquedas = () => llamadas.filter((u) => u.includes('/v1/payments/search?'));
+const barrer = async (t: ReturnType<typeof montar>) => { const n = await buscarPagosPerdidos(t.env, t.ctx as never); await t.esperar(); await t.esperar(); return n; };
+
+test('barrido: un pedido vencido cuyo pago aprobado nunca se notificó → reembolso tardío, y el ticket ya no dice que no se cobró', async () => {
+  const t = await conPedido();
+  assert.equal(await vencerPedidos(t.env, new Date(Date.now() + 31 * 60_000)), 1);
+  // Antes del barrido: cancelado sin pago registrado; el ticket no afirma que no se cobró (la app no lo sabe).
+  const antes = vistaDe(await ticketDe(t)).lineas.join('|');
+  assert.doesNotMatch(antes, /No te cobramos nada/);
+  assert.match(antes, new RegExp(`no recibimos tu pago\\. Si pagaste, escríbenos por WhatsApp con tu folio P-${t.folio}\\.`));
+  enMP('1001');   // Mercado Pago lo cobró; ni la notificación ni el regreso del cliente llegaron
+  assert.equal(await barrer(t), 1);
+  assert.deepEqual(busquedas(), [`https://api.mercadopago.com/v1/payments/search?external_reference=${ID}`]);
+  assert.deepEqual(reembolsos(), [{ id: 'tardio:1001', pedido_id: ID, pago_id: '1001', importe: 25000, motivo: 'tardio', estado: 'hecho' }]);
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado, g.reembolsado], ['reembolsado', '1001', 25000, 25000]);
+  assert.deepEqual([pedidoDe().estado, stock()], ['vencido', 50]);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
+  assert.equal(correos.length, 1);
+  const despues = await ticketDe(t);
+  assert.deepEqual([despues.estado, despues.cobrado, despues.reembolsado], ['cancelado', true, 25000]);
+  assert.doesNotMatch(vistaDe(despues).lineas.join('|'), /No te cobramos nada|no recibimos tu pago/);
+  assert.match(vistaDe(despues).lineas.join('|'), /Te reembolsamos \$250/);
+  // Ya no es `creado`: el siguiente barrido no lo vuelve a buscar.
+  llamadas = [];
+  assert.equal(await barrer(t), 0);
+  assert.deepEqual(busquedas(), []);
+  assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
+});
+
+test('barrido: un pedido vivo con su pago aprobado sin registrar pasa a por_confirmar; el cron lo corre solo con Mercado Pago activo', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  const cron = async (env: Env) => { await worker.scheduled!({ scheduledTime: Date.now() } as never, env, t.ctx as never); await t.esperar(); await t.esperar(); };
+  await cron({ ...t.env, MP_ACCESS_TOKEN: '' });
+  assert.deepEqual([busquedas(), pagoDe().estado], [[], 'creado']);
+  await cron(t.env);
+  assert.equal(busquedas().length, 1);
+  const g = pagoDe();
+  assert.deepEqual([g.estado, g.pago_id, g.pagado], ['por_confirmar', '1001', 25000]);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pieza por separar · Pagado en línea']);
+  assert.equal(correos.length, 1);
+  assert.deepEqual(reembolsos(), []);
+});
+
+test('barrido: la búsqueda no se puede leer → nada cambia y no lanza; una falla de D1 tampoco lanza', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  buscarCaido = true;
+  assert.equal(await barrer(t), 0);
+  assert.deepEqual([pagoDe().estado, pagoDe().pago_id, pushes.length, correos.length, reembolsos().length], ['creado', null, 0, 0, 0]);
+  assert.equal(busquedas().length, 1);
+  assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
+  // Leer el pago falla (la búsqueda sí respondió): sigue `creado` y el siguiente barrido lo vuelve a intentar.
+  buscarCaido = false; leerCaido = true;
+  assert.equal(await barrer(t), 1);
+  assert.equal(pagoDe().estado, 'creado');
+  leerCaido = false;
+  assert.equal(await barrer(t), 1);
+  assert.equal(pagoDe().estado, 'por_confirmar');
+  const roto = { ...t.env, DB: { prepare() { throw new Error('D1 caída'); } } } as unknown as Env;
+  errores = [];
+  assert.equal(await buscarPagosPerdidos(roto, t.ctx as never), 0);
+  assert.ok(errores.length);
+});
+
+test('barrido: no busca pedidos de hace más de 24 horas ni sin url_pago; hasta 20 por corrida, los más nuevos primero', async () => {
+  const t = await conPedido();
+  const otro = crypto.randomUUID(), viejo = crypto.randomUUID();
+  assert.equal((await comprar({ ...ANA, id: otro, telefono: '4440000001', correo: 'b@ejemplo.mx' })).status, 201);
+  assert.equal((await comprar({ ...ANA, id: viejo, telefono: '4440000002', correo: 'c@ejemplo.mx' })).status, 201);
+  db.prepare("update pagos_en_linea set url_pago = '' where pedido_id = ?").run(otro);   // un intento roto: nunca abrió un pago
+  db.prepare('update pagos_en_linea set creado_en = ? where pedido_id = ?').run(new Date(Date.now() - 25 * 3_600_000).toISOString(), viejo);
+  llamadas = [];
+  await barrer(t);
+  assert.deepEqual(busquedas(), [`https://api.mercadopago.com/v1/payments/search?external_reference=${ID}`]);
+
+  // 22 dentro de la ventana: salen los 20 más nuevos (los vivos siempre entran: los topes del invitado los dejan en 20 o menos).
+  db.prepare("update pagos_en_linea set url_pago = 'https://mp/x' where pedido_id = ?").run(otro);
+  const ids: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const id = crypto.randomUUID();
+    ids.push(id);
+    db.prepare(`insert into pedidos (id, folio, cliente, telefono, entrega, vendedora, estado, vence_en, anticipo, saldo, forma_pago, saldo_vence_en, creado_en, actualizado_en)
+      values (?, ?, 'X', '4449990000', 'tienda', 'en-linea', 'vencido', 'z', 0, 0, 'transferencia', 'z', '', '')`).run(id, 700 + i);
+    db.prepare(`insert into pagos_en_linea (pedido_id, clave, clave_corta, correo, esperado, estado, url_pago, creado_en, actualizado_en)
+      values (?, ?, '000000', 'x@ejemplo.mx', 100, 'creado', 'https://mp/x', ?, '')`).run(id, `k${i}`, new Date(Date.now() - (20 - i) * 60_000 - 3_600_000).toISOString());
+  }
+  llamadas = [];
+  await barrer(t);
+  const buscados = busquedas().map((u) => decodeURIComponent(u.split('=')[1]));
+  // Los dos pedidos vivos de la prueba son los más nuevos; después, los vencidos del más nuevo al más viejo, y los dos más viejos esperan.
+  assert.equal(buscados.length, 20);
+  assert.deepEqual(buscados.slice(0, 2).sort(), [ID, otro].sort());
+  assert.deepEqual(buscados.slice(2), ids.slice(2).reverse());
+});
+
+test('barrido: dos a la vez no procesan dos veces el mismo pago', async () => {
+  const t = await conPedido();
+  assert.equal(await vencerPedidos(t.env, new Date(Date.now() + 31 * 60_000)), 1);
+  enMP('1001');
+  await Promise.all([buscarPagosPerdidos(t.env, t.ctx as never), buscarPagosPerdidos(t.env, t.ctx as never)]);
+  await t.esperar(); await t.esperar();
+  assert.deepEqual(reembolsos().map((r) => [r.id, r.estado]), [['tardio:1001', 'hecho']]);
+  assert.deepEqual(reembolsosMP.map((r) => r.llave), ['tardio:1001']);
+  assert.equal(pagoDe().reembolsado, 25000);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
+  assert.equal(correos.length, 1);
+});
+
 test('textoCorreo: cada tipo trae folio, importe en pesos y el enlace del ticket', () => {
   const d = { folio: 12, total: 45050, enlace: 'https://dolarones.prueba/pedido/k', recoge: 'Soledad', pieza: 'Ventilador', importe: 25000 };
   for (const tipo of ['pago', 'confirmado', 'listo', 'faltante', 'tardio'] as const) {
@@ -718,9 +870,10 @@ test('textoCorreo: cada tipo trae folio, importe en pesos y el enlace del ticket
   }
   assert.match(textoCorreo('listo', d).texto, /Enseña el QR de tu ticket en caja/);
   assert.match(textoCorreo('listo', { ...d, recoge: undefined, viernes: 'viernes 19 de diciembre' }).texto, /viernes 19 de diciembre/);
-  for (const tipo of ['faltante', 'tardio'] as const) {
-    assert.match(textoCorreo(tipo, d).texto, /Tu banco puede tardar varios días en reflejarlo/, tipo);
-    assert.ok(textoCorreo(tipo, d).texto.includes('$250.00'), tipo);
+  // El correo sale al guardar la intención, antes de que Mercado Pago reembolse: futuro, nunca «te reembolsamos».
+  for (const correo of [textoCorreo('faltante', d), textoCorreo('tardio', d), textoCorreo('faltante', { ...d, total: 0 })]) {
+    assert.ok(correo.texto.includes('Vamos a reembolsarte $250.00 a la misma tarjeta. Tu banco puede tardar unos días en reflejarlo.'), correo.texto);
+    assert.doesNotMatch(`${correo.asunto}\n${correo.texto}`, /Te reembolsamos/);
   }
   assert.ok(textoCorreo('faltante', d).texto.includes('Ventilador'));
 });
@@ -728,6 +881,8 @@ test('textoCorreo: cada tipo trae folio, importe en pesos y el enlace del ticket
 /* ---------- ejecutar reembolsos ---------- */
 
 const reembolso = (id: string) => ({ ...db.prepare('select estado, intentos from reembolsos_en_linea where id = ?').get(id) as Record<string, any> });
+const REEMBOLSO_FALLIDO = (folio: number) => `No se pudo reembolsar $250.00 del pedido P-${folio}. La app lo vuelve a intentar sola cada 6 horas. `
+  + 'No lo reembolses a mano en Mercado Pago: se podría reembolsar dos veces. Revisa que la cuenta de Mercado Pago tenga saldo disponible.';
 /** Un reembolso `pendiente` puesto directo en la tabla (`creado` fija el orden: más viejo primero). */
 const pendiente = (id: string, pago: string, creado: string) => db.prepare(`insert into reembolsos_en_linea
   (id, pedido_id, pago_id, producto_id, nombre, importe, motivo, estado, pedido_por, creado_en, actualizado_en)
@@ -758,13 +913,94 @@ test('Mercado Pago rechaza: intentos 1, 2 y al tercero fallido con aviso a geren
   assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
   assert.equal(await ejecutarReembolsos(t.env), 0);
   assert.deepEqual(reembolso('tardio:1001'), { estado: 'fallido', intentos: 3 });
-  assert.deepEqual(pushes.slice(1), [{ titulo: 'Reembolso fallido',
-    cuerpo: `No se pudo reembolsar $250.00 del pedido P-${t.folio}. Revisa el saldo de Mercado Pago.` }]);
-  // Fallido no se vuelve a mandar y el cliente sigue a deber: `reembolsado` no se toca.
+  assert.deepEqual(pushes.slice(1), [{ titulo: 'Reembolso fallido', cuerpo: REEMBOLSO_FALLIDO(t.folio) }]);
+  // La app sigue reintentando con su llave: un reembolso a mano más el reintento podría devolver dos veces. El correo dice lo mismo.
+  assert.doesNotMatch(pushes[1].cuerpo, /se puede reembolsar a mano/i);
+  assert.deepEqual(correosGerencia.filter((c) => c.subject === 'Reembolso fallido').map((c) => c.text), [REEMBOLSO_FALLIDO(t.folio)]);
+  // Antes de 6 horas un fallido no se vuelve a mandar, y el cliente sigue a deber: `reembolsado` no se toca.
   assert.equal(await ejecutarReembolsos(t.env), 0);
   assert.equal(reembolsosMP.length, 3);
   assert.equal(pushes.length, 2);
   assert.equal(pagoDe().reembolsado, 25000);
+  assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
+});
+
+/** Hace `horas` que se tocó la fila por última vez. */
+const tocadoHace = (id: string, horas: number) => db.prepare('update reembolsos_en_linea set actualizado_en = ? where id = ?')
+  .run(new Date(Date.now() - horas * 3_600_000).toISOString(), id);
+/** Un pedido vencido con su reembolso tardío ya `fallido` tras tres rechazos. */
+async function conReembolsoFallido() {
+  const t = await conReembolsoTardio();
+  rechaza = () => true;
+  await procesar(t, '1001');
+  await ejecutarReembolsos(t.env);
+  await ejecutarReembolsos(t.env);
+  assert.deepEqual(reembolso('tardio:1001'), { estado: 'fallido', intentos: 3 });
+  return t;
+}
+
+test('un fallido de menos de 6 horas no se reintenta; uno más viejo sí, con la misma llave, y queda hecho', async () => {
+  const t = await conReembolsoFallido();
+  rechaza = () => false;
+  tocadoHace('tardio:1001', 5.9);
+  assert.equal(await ejecutarReembolsos(t.env), 0);
+  assert.equal(reembolsosMP.length, 3);
+  tocadoHace('tardio:1001', 6.1);
+  assert.equal(await ejecutarReembolsos(t.env), 1);
+  assert.deepEqual(reembolsosMP.map((r) => r.llave), ['tardio:1001', 'tardio:1001', 'tardio:1001', 'tardio:1001']);
+  assert.equal(reembolso('tardio:1001').estado, 'hecho');
+  assert.equal(await ejecutarReembolsos(t.env), 0);
+  assert.equal(reembolsosMP.length, 4);
+  assert.equal(pagoDe().reembolsado, 25000);
+});
+
+test('el aviso de «Reembolso fallido» sale una sola vez aunque los reintentos lentos sigan fallando; los pendientes van primero', async () => {
+  const t = await conReembolsoFallido();
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa', 'Reembolso fallido']);
+  for (let i = 0; i < 3; i++) {
+    tocadoHace('tardio:1001', 7);
+    assert.equal(await ejecutarReembolsos(t.env), 0);
+  }
+  assert.equal(reembolsosMP.length, 6);
+  assert.deepEqual(reembolso('tardio:1001'), { estado: 'fallido', intentos: 6 });
+  assert.ok(Date.now() - Date.parse(db.prepare("select actualizado_en from reembolsos_en_linea where id = 'tardio:1001'").get()!.actualizado_en as string) < 60_000);
+  await t.esperar();
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa', 'Reembolso fallido']);
+  // Un pendiente sale antes que un fallido más viejo.
+  rechaza = () => false;
+  tocadoHace('tardio:1001', 7);
+  pendiente('nuevo', 'X9', '2027-01-01T00:00:00Z');
+  reembolsosMP = [];
+  assert.equal(await ejecutarReembolsos(t.env), 2);
+  assert.deepEqual(reembolsosMP.map((r) => r.llave), ['nuevo', 'tardio:1001']);
+});
+
+test('un aviso a gerencia llega por push y por correo a los dueños, sin datos del cliente; si un canal falla, el otro sale igual', async () => {
+  const t = await conReembolsoTardio();
+  assert.equal(await procesar(t, '1001'), 'reembolsado');
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
+  assert.deepEqual(correosGerencia.map((c) => [c.to, c.subject, c.text]), [[DUENO, 'Pago tardío: se reembolsa', pushes[0].cuerpo]]);
+  assert.equal(correos.length, 1);   // el del cliente, aparte
+  for (const texto of [...pushes.map((p) => p.cuerpo), ...correosGerencia.map((c) => c.text)])
+    assert.doesNotMatch(texto, /4441112222|ana@ejemplo|Calle/);
+
+  // El push falla (sin red hacia el servicio de push): el correo sale igual y procesarPago no lanza.
+  const conRed = globalThis.fetch;
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    if (String(url).startsWith('https://push.prueba/')) throw new TypeError('sin red');
+    return conRed(url as string, init);
+  }) as typeof fetch;
+  pushes = []; correosGerencia = [];
+  enMP('1002');
+  assert.equal(await procesar(t, '1002'), 'reembolsado');
+  assert.deepEqual([pushes.length, correosGerencia.map((c) => c.subject)], [0, ['Pago duplicado: se reembolsa']]);
+  globalThis.fetch = conRed;
+
+  // El correo falla: el push sale igual.
+  t.env.CORREO = { send: async () => { throw new Error('correo caído'); } } as never;
+  enMP('1003');
+  assert.equal(await procesar(t, '1003'), 'reembolsado');
+  assert.deepEqual(pushes.map((p) => p.titulo), ['Pago duplicado: se reembolsa']);
   assert.equal(errores.some((e) => /4441112222|ana@ejemplo/.test(e)), false);
 });
 
@@ -1208,7 +1444,7 @@ test('falta 1 de 2: reembolso por su precio, renglón fuera, existencia sigue de
   assert.equal(correos.length, 1);
   assert.equal(correos[0].to, 'ana@ejemplo.mx');
   assert.equal(correos[0].subject, `Una pieza de tu pedido P-${t.folio} no está`);
-  for (const debe of ['Lámpara', 'Te reembolsamos $100.00', 'Tu pedido queda en $250.00', `https://dolarones.prueba/pedido/${g.clave}`])
+  for (const debe of ['Lámpara', 'Vamos a reembolsarte $100.00 a la misma tarjeta.', 'Tu pedido queda en $250.00', `https://dolarones.prueba/pedido/${g.clave}`])
     assert.ok(correos[0].text.includes(debe), debe);
   assert.deepEqual((await avisosDePedidos(t.env, ['soledad'])).por_separar.map((a) => a.codigo), ['ED-000001']);
   assert.deepEqual(errores, [], errores.join('\n'));
@@ -1635,4 +1871,7 @@ test('pedidos.html y ayuda-contenido citan «Validar entrega» y «Pagado en lí
   const todo = JSON.stringify(e);
   assert.match(todo, /últimos 4/);
   assert.match(todo, /QR/);
+  // Cancelar un pedido pagado en línea deja saldo a favor: la guía no manda a reembolsar también la tarjeta (sería pagar dos veces).
+  assert.doesNotMatch(todo, /reembolso a la tarjeta se hace aparte/);
+  assert.match(todo, /No reembolses también la tarjeta en Mercado Pago/);
 });

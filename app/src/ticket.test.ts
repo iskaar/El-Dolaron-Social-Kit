@@ -5,7 +5,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { tienda, PRODUCTO } from './prueba-d1.ts';
+import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import worker from './worker.ts';
 import { procesarPago, avisarListo, textoCorreo } from './en-linea.ts';
 import { vencerPedidos } from './pedidos.ts';
@@ -32,7 +32,8 @@ function montar() {
   db.prepare("update productos set estado_analisis = 'listo', foto_key = 'fotos/x.jpg' where id = ?").run(PRODUCTO);
   db.prepare(`insert into productos (id, codigo, nombre, precio, stock, estado_analisis, foto_key, semana_ingreso, creado_en, actualizado_en)
     values (?, 'ED-000002', 'Lámpara', 10000, 5, 'listo', 'fotos/x.jpg', 'S40', '', '')`).run(ED2);
-  Object.assign(t.env, { HOST_PORTAL: 'dolarones.prueba', ...SECRETOS, CORREO: { send: async (m: { to: string; subject: string; text: string }) => { correos.push(m); } } });
+  // Solo los correos al cliente: los avisos a gerencia (al dueño) son de en-linea.test.ts.
+  Object.assign(t.env, { HOST_PORTAL: 'dolarones.prueba', ...SECRETOS, CORREO: { send: async (m: { to: string; subject: string; text: string }) => { if (m.to !== DUENO) correos.push(m); } } });
   correos = []; pagosMP = {}; lecturasDePago = [];
   globalThis.fetch = (async (url: unknown) => {
     const u = String(url);
@@ -107,7 +108,7 @@ test('ticket: clave equivocada → 404; por_confirmar → «confirmando», sin c
   // R16: ni el teléfono, ni el correo, ni la dirección, ni la propia clave salen en el cuerpo.
   for (const secreto of ['4441112222', 'ana@ejemplo.mx', clave, pagoDe().clave_corta]) assert.equal(r.texto.includes(secreto), false, secreto);
   assert.deepEqual(Object.keys(r.cuerpo).sort(),
-    ['cobrado', 'entrega', 'estado', 'faltantes', 'folio', 'guia', 'lineas', 'recoge_en_nombre', 'reembolsado', 'sin_reembolsar', 'total', 'viernes_envio']);
+    ['cobrado', 'entrega', 'estado', 'faltantes', 'folio', 'guia', 'lineas', 'por_reembolsar', 'recoge_en_nombre', 'reembolsado', 'sin_reembolsar', 'total', 'viernes_envio']);
 });
 
 test('ticket: sin los secretos de Mercado Pago responde 404; el host público limita por IP; otros métodos 405', async () => {
@@ -171,7 +172,10 @@ test('ticket: entregado, envío (confirmado con viernes, enviado con guía) y ca
   assert.equal(await vencerPedidos(v.env), 1);
   const vencido = (await ver(v, pagoDe().clave)).cuerpo;
   assert.deepEqual([vencido.estado, vencido.reembolsado, 'url_pago' in vencido, vencido.cobrado, vencido.sin_reembolsar], ['cancelado', 0, false, false, 0]);
-  assert.match(vistaDe(vencido).lineas.join('|'), /No te cobramos nada\./);
+  // La app no sabe si Mercado Pago cobró algo que nunca le avisó: no lo afirma; ofrece el WhatsApp con el folio.
+  const vistaVencido = vistaDe(vencido);
+  assert.deepEqual(vistaVencido.lineas, [`Este pedido se canceló porque no recibimos tu pago. Si pagaste, escríbenos por WhatsApp con tu folio P-${vencido.folio}.`]);
+  assert.equal(vistaVencido.ayuda, `https://wa.me/524445437754?text=${encodeURIComponent(`Hola, mi pedido P-${vencido.folio} se canceló y quiero revisar mi pago.`)}`);
 
   // Pagó tarde: se reembolsa completo y solo.
   aprobar('2002');
@@ -247,19 +251,24 @@ test('avisarListo: un solo correo aunque se llame dos veces; se manda al marcar 
   await t.esperar();
   assert.equal(correos.length, 1);
 
-  // Otra sucursal: al aplicar no hay correo («confirmado» sin envío no se manda); sale al marcar «llegó» la pieza.
+  // Otra sucursal: al aplicar sale «Pedido confirmado» (una vez: aplicar pasa una sola vez); «listo» sale al marcar «llegó» la pieza.
   const o = await pagado({ ...ANA, recoge_en: 'salk' });
   await o.separar();
   await o.mandar();
-  assert.deepEqual([correos.length, pagoDe().listo_avisado_en], [0, null]);
-  await avisarListo(o.env, o.ctx as never, ID);   // aún no está lista: nada
-  assert.equal(correos.length, 0);
-  await o.llego();
-  assert.deepEqual(correos.map((c) => c.subject), [`Tu pedido está listo · P-${o.folio}`]);
-  assert.ok(correos[0].text.includes('Recógelo en Avenida Salk'), correos[0].text);
-  await Promise.all([avisarListo(o.env, o.ctx as never, ID), avisarListo(o.env, o.ctx as never, ID)]);
+  assert.deepEqual(correos.map((c) => c.subject), [`Pedido confirmado · P-${o.folio}`]);
+  assert.equal(correos[0].to, 'ana@ejemplo.mx');
+  assert.ok(correos[0].text.includes('Te avisamos cuando esté listo para recoger en Avenida Salk.'), correos[0].text);
+  assert.ok(correos[0].text.includes(`https://dolarones.prueba/pedido/${o.clave()}`));
+  assert.equal(pagoDe().listo_avisado_en, null);   // la marca es solo de «listo»
+  await avisarListo(o.env, o.ctx as never, ID);   // aún no está lista: nada (ni otro «confirmado»)
   await o.esperar();
   assert.equal(correos.length, 1);
+  await o.llego();
+  assert.deepEqual(correos.map((c) => c.subject), [`Pedido confirmado · P-${o.folio}`, `Tu pedido está listo · P-${o.folio}`]);
+  assert.ok(correos[1].text.includes('Recógelo en Avenida Salk'), correos[1].text);
+  await Promise.all([avisarListo(o.env, o.ctx as never, ID), avisarListo(o.env, o.ctx as never, ID)]);
+  await o.esperar();
+  assert.equal(correos.length, 2);
 
   // Envío: al aplicarse queda confirmado y sale el correo con el viernes del envío, una vez.
   const e = await pagado({ ...ANA, entrega: 'envio', direccion: 'Calle Uno 123, Centro, San Luis Potosí, 78000' });
@@ -280,6 +289,19 @@ test('faltante: el ticket trae la pieza con su importe y el nuevo total; si falt
   assert.deepEqual([r.estado, r.lineas, r.faltantes, r.total, r.reembolsado],
     ['confirmando', [{ nombre: 'Ventilador', precio: 25000 }], [{ nombre: 'Lámpara', importe: 10000 }], 25000, 10000]);
   assert.match(correos.at(-1)!.text, /Tu pedido queda en \$250\.00/);
+  // «Te reembolsamos» solo con el reembolso hecho; pendiente o fallido, «Vamos a reembolsarte».
+  assert.equal(r.por_reembolsar, 0);
+  assert.match(vistaDe(r).lineas.join('|'), /Te reembolsamos \$100 a tu tarjeta/);
+  for (const estado of ['pendiente', 'fallido']) {
+    db.prepare("update reembolsos_en_linea set estado = ? where pedido_id = ? and motivo = 'faltante'").run(estado, ID);
+    const espera = (await ver(t, t.clave())).cuerpo;
+    assert.deepEqual([espera.reembolsado, espera.por_reembolsar], [10000, 10000], estado);
+    const texto = vistaDe(espera).lineas.join('|');
+    assert.match(texto, /Vamos a reembolsarte \$100\./, estado);
+    assert.doesNotMatch(texto, /Te reembolsamos/, estado);
+    assert.doesNotMatch(vistaDe(espera).piezas.map((p: { texto: string }) => p.texto).join('|'), /reembolsado/, estado);
+  }
+  db.prepare("update reembolsos_en_linea set estado = 'hecho' where pedido_id = ?").run(ID);
   await t.separar();
   assert.equal((await ver(t, t.clave())).cuerpo.estado, 'listo');
 
@@ -315,10 +337,18 @@ test('vistaDe: faltante tachado con su importe; por_pagar ofrece volver a Mercad
   const v = vistaDe({ ...base, estado: 'confirmando', lineas: [base.lineas[0]], total: 25000, reembolsado: 20000, faltantes: [{ nombre: 'Pantalón Levi\'s · 32', importe: 20000 }] });
   assert.equal(v.qr, null);
   assert.match(v.titulo, /Pedido P-1234/);
-  assert.deepEqual(v.piezas, [{ texto: 'Sudadera Nike · M · $250', tachada: false }, { texto: 'Pantalón Levi\'s · 32 · reembolsado $200', tachada: true }]);
+  // La pieza tachada dice «reembolso», sin afirmar que ya salió: eso lo dice la línea de abajo según el estado del reembolso.
+  assert.deepEqual(v.piezas, [{ texto: 'Sudadera Nike · M · $250', tachada: false }, { texto: 'Pantalón Levi\'s · 32 · reembolso $200', tachada: true }]);
   assert.ok(v.lineas.some((l: string) => /Recibimos tu pago de \$450/.test(l)), v.lineas.join('|'));   // lo pagado = lo que queda + lo reembolsado
   assert.ok(v.lineas.some((l: string) => /Te reembolsamos \$200/.test(l)));
   assert.equal(v.pagar, null);
+  // Con parte del reembolso aún sin salir: lo hecho en pasado y lo pendiente en futuro.
+  const parte = vistaDe({ ...base, estado: 'confirmando', total: 15000, reembolsado: 30000, por_reembolsar: 20000 }).lineas.join('|');
+  assert.match(parte, /Te reembolsamos \$100 a tu tarjeta/);
+  assert.match(parte, /Vamos a reembolsarte \$200\./);
+  const todo = vistaDe({ ...base, estado: 'cancelado', lineas: [], total: 0, reembolsado: 45000, por_reembolsar: 45000, cobrado: true, sin_reembolsar: 0 }).lineas.join('|');
+  assert.match(todo, /Vamos a reembolsarte \$450\./);
+  assert.doesNotMatch(todo, /Te reembolsamos/);
 
   const p = vistaDe({ ...base, estado: 'por_pagar', url_pago: 'https://mp/pagar', total: 45000 });
   assert.equal(p.pagar, 'https://mp/pagar');
@@ -329,7 +359,8 @@ test('vistaDe: faltante tachado con su importe; por_pagar ofrece volver a Mercad
 
   // Cancelado: dice si hubo reembolso.
   const sin = vistaDe({ ...base, estado: 'cancelado', reembolsado: 0, cobrado: false, sin_reembolsar: 0 });
-  assert.ok(sin.lineas.some((l: string) => /No te cobramos nada/.test(l)), sin.lineas.join('|'));
+  assert.deepEqual(sin.lineas, ['Este pedido se canceló porque no recibimos tu pago. Si pagaste, escríbenos por WhatsApp con tu folio P-1234.']);
+  assert.match(sin.ayuda, /^https:\/\/wa\.me\/524445437754\?text=/);
   assert.deepEqual(sin.piezas, []);   // un cancelado no lista piezas como si el pedido estuviera vivo
   const con = vistaDe({ ...base, estado: 'cancelado', lineas: [], faltantes: [{ nombre: 'Sudadera Nike · M', importe: 45000 }], total: 0, reembolsado: 45000, cobrado: true, sin_reembolsar: 0 });
   assert.ok(con.lineas.some((l: string) => /Te reembolsamos \$450/.test(l) && /tu banco/i.test(l)), con.lineas.join('|'));
@@ -376,6 +407,36 @@ test('ticket.html: noindex, sin recursos de terceros, sin script en línea, con 
   assert.equal(/P-\d|\$\d/.test(html), false);
 });
 
+test('la página manda el pago de Mercado Pago en cada sondeo mientras siga «por pagar», y quita su query de la barra', async () => {
+  const poner = (nombre: string, valor: unknown) => Object.defineProperty(globalThis, nombre, { value: valor, configurable: true, writable: true });
+  const nodo = () => ({ textContent: '', hidden: false, href: '', innerHTML: '', classList: { toggle() {} }, replaceChildren() {} });
+  const nodos = new Map<string, ReturnType<typeof nodo>>();
+  const pedidas: string[] = [], reemplazos: string[] = [], sondeos: (() => void)[] = [];
+  const estados = ['por_pagar', 'por_pagar', 'confirmando', 'confirmando'];
+  const originales = { setTimeout: globalThis.setTimeout, fetch: globalThis.fetch };
+  const clave = 'A'.repeat(43);
+  poner('document', { getElementById: (id: string) => nodos.get(id) ?? nodos.set(id, nodo()).get(id), createElement: nodo });
+  poner('location', { pathname: `/pedido/${clave}`, search: '?collection_id=1001&payment_id=1001&status=approved' });
+  poner('history', { replaceState: (_: unknown, __: string, ruta: string) => { reemplazos.push(ruta); } });
+  globalThis.fetch = (async (url: string) => {
+    pedidas.push(url);
+    return Response.json({ ...base, estado: estados[pedidas.length - 1] ?? 'confirmando', cobrado: false, sin_reembolsar: 0 });
+  }) as typeof fetch;
+  globalThis.setTimeout = ((fn: () => void) => { sondeos.push(fn); return 0; }) as unknown as typeof setTimeout;
+  const listo = () => new Promise((r) => setImmediate(r));
+  try {
+    await import(new URL('../public/ticket-cliente.js?sondeo', import.meta.url).href);
+    for (let i = 0; i < 3; i++) { await listo(); await listo(); sondeos.shift()!(); }
+    await listo(); await listo();
+    assert.deepEqual(reemplazos, [`/pedido/${clave}`]);   // sin lo que agregó Mercado Pago
+    assert.deepEqual(pedidas, [`/api/en-linea/ticket/${clave}?pago=1001`, `/api/en-linea/ticket/${clave}?pago=1001`, `/api/en-linea/ticket/${clave}?pago=1001`,
+      `/api/en-linea/ticket/${clave}`]);   // ya «confirmando»: el pago ya está registrado
+  } finally {
+    globalThis.setTimeout = originales.setTimeout; globalThis.fetch = originales.fetch;
+    for (const n of ['document', 'location', 'history']) delete (globalThis as Record<string, unknown>)[n];
+  }
+});
+
 /** Lo que sirve Assets: solo lo que existe en public (el pedido `/ticket` es ticket.html, como `/portal` es portal.html). */
 const assets = { async fetch(request: Request) {
   const ruta = new URL(request.url).pathname;
@@ -415,6 +476,23 @@ test('host público: /pedido/<clave> sirve ticket.html y /ticket-cliente.js; en 
     assert.notEqual(r.status, 200, ruta);
     assert.equal((await r.text()).includes('noindex'), false, ruta);
   }
+});
+
+test('el log de una falla inesperada no lleva la clave del ticket', async () => {
+  const t = montar();
+  const clave = 'B'.repeat(43);
+  const lineas: string[] = [];
+  const errorReal = console.error;
+  console.error = (...a: unknown[]) => { lineas.push(a.map(String).join(' ')); };
+  try {
+    // Assets cae al servir la página del ticket; el tope por IP cae en la API del ticket: los dos llegan al catch general.
+    (t.env as any).ASSETS = { fetch: async () => { throw new Error('assets caído'); } };
+    (t.env as any).LIMITE_PORTAL = { limit: async () => { throw new Error('tope caído'); } };
+    for (const ruta of [`/pedido/${clave}`, `/api/en-linea/ticket/${clave}`]) assert.equal((await publico(t, ruta)).status, 500, ruta);
+    const rutas = lineas.map((l) => JSON.parse(l)).filter((l) => l.mensaje === 'fallo en la peticion').map((l) => l.pathname);
+    assert.deepEqual(rutas, ['/pedido/<clave>', '/api/en-linea/ticket/<clave>']);
+    assert.equal(lineas.some((l) => l.includes(clave)), false);
+  } finally { console.error = errorReal; }
 });
 
 test('/ticket.js del personal sigue siendo el de la caja (el del cliente es /ticket-cliente.js)', () => {

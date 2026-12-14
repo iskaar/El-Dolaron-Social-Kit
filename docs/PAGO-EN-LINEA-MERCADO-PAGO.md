@@ -134,7 +134,7 @@ Hoy nadie puede pagarle a El Dolarón sin que una persona revise un comprobante.
 
 **Reembolsos**
 
-- R13. Antes de llamar a Mercado Pago se guarda la intención de reembolso (pedido, pieza, importe, llave de idempotencia). Si la llamada falla, el cron reintenta; al tercer fallo avisa a gerencia. La misma llave nunca reembolsa dos veces.
+- R13. Antes de llamar a Mercado Pago se guarda la intención de reembolso (pedido, pieza, importe, llave de idempotencia). Si la llamada falla, el cron reintenta; al tercer fallo avisa a gerencia (una vez) y desde ahí reintenta cada 6 horas con la misma llave. La misma llave nunca reembolsa dos veces.
 - R14. Un reembolso o contracargo que llegue por notificación sin que la app lo haya pedido solo se registra y se avisa: la app no mueve existencias ni saldo por su cuenta.
 
 **Acceso y abuso**
@@ -183,7 +183,7 @@ vencido ──(pago aprobado tarde)──▶ reembolsado
 ## 9. Pruebas
 
 - **Automáticas** (`npm test`, Mercado Pago detrás de una función que las pruebas sustituyen): monto que no coincide; notificación repetida; notificación y regreso del cliente a la vez; pago aprobado tras el vencimiento (R10); el cron no vence un pedido con pago aprobado (R9); «No la encuentro» con una de varias piezas, con la única pieza y dos veces seguidas; reembolso que falla y se reintenta sin duplicarse; envío gratis que no se cobra al bajar de $1,000 (R7); el precio de catálogo cambia después del pago y la caja cobra lo pagado (R19); validar la entrega con QR, con clave corta, con los 4 dígitos correctos y con 4 dígitos equivocados (R16); un pedido en línea con el teléfono de un socio no aparece en «Mis apartados» ni acepta «Ya pagué»; un pedido en línea sin pagar no avisa ni sale en «por separar»; un pedido pagado para recoger no vence a los 7 días (R9); pieza en otra sucursal: confirmado sin QR hasta que llega; topes del invitado (R15); ticket con clave incorrecta; función apagada sin secretos (R18); el abono en línea no aparece en ningún corte (R6).
-- **Sandbox con credenciales de prueba:** una compra completa con tarjeta de prueba aprobada y una rechazada; confirmar las llamadas marcadas [SIN VERIFICAR] (firma, exclusión de medios, vencimiento de la preferencia, reembolso parcial).
+- **Sandbox con credenciales de prueba:** una compra completa con tarjeta de prueba aprobada y una rechazada; confirmar las llamadas marcadas [SIN VERIFICAR] (firma, exclusión de medios, vencimiento de la preferencia, reembolso parcial, y la búsqueda del barrido del cron `GET /v1/payments/search?external_reference=<pedido>`: que responda `results[]` con `id` y `status`).
 - **Con personas y hardware (no lo sustituye el navegador):** que el correo llegue a Gmail y Outlook sin caer en spam; leer el QR del ticket en Pedidos con el lector y con la cámara desde la pantalla de un celular; una compra real de bajo monto en producción con reembolso, autorizada por Isaac.
 
 ## 10. Lo que queda a quien implemente

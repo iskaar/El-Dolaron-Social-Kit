@@ -75,7 +75,7 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
-import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
+import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
@@ -3653,8 +3653,9 @@ export default {
       return pantalla;
     } catch (error) {
       if (error instanceof CajaAjena || error instanceof RangoInvalido) return json({ error: error.message }, 400);
-      // El segmento secreto de /api/ml|mp/notificaciones/<secreto> no va al log.
-      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/m[lp]\/notificaciones\/).+/, '$1<secreto>'), error: String(error),
+      // El segmento secreto de /api/ml|mp/notificaciones/<secreto> y la clave del ticket del cliente (/pedido/<clave>, /api/en-linea/ticket/<clave>) no van al log.
+      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/m[lp]\/notificaciones\/).+/, '$1<secreto>')
+        .replace(/^(\/pedido\/|\/api\/en-linea\/ticket\/).+/, '$1<clave>'), error: String(error),
         pila: error instanceof Error ? error.stack?.slice(0, 2000) : undefined }));
       return json({ error: 'Error interno. Intenta de nuevo.' }, 500);
     }
@@ -3691,6 +3692,8 @@ export default {
     if (mpActivo(env)) ctx.waitUntil(aplicarPendientes(env, ctx));
     // #1118 (R12): pedidos pagados en línea que a los 7 días siguen sin recogerse: un push a gerencia y nada más. Aparte; `avisarNoRecogidos` no lanza.
     if (mpActivo(env)) ctx.waitUntil(avisarNoRecogidos(env));
+    // #1118 (R3): pagos aprobados en Mercado Pago que ni la notificación ni el regreso del cliente registraron. Aparte; `buscarPagosPerdidos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(buscarPagosPerdidos(env, ctx));
     ctx.waitUntil(procesarColaRopa(env));
     ctx.waitUntil((async () => { await procesarRecortes(env); await revisarRecortes(env); await ajustarRecortesViejos(env); })());
     // #888: portadas con IA (apagado por omisión). Aparte de los recortes: tarda más y un fallo no frena al otro.

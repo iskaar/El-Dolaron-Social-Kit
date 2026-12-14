@@ -387,6 +387,8 @@ test('portal.html: el formulario del invitado usa los tipos nativos, labels real
   assert.match(campo('contacto-telefono'), /type="tel"/);
   assert.match(campo('contacto-telefono'), /inputmode="numeric"/);
   assert.match(campo('contacto-telefono'), /autocomplete="tel-national"/);
+  // Un autollenado con lada y formato («+52 (444) 555-0123», 18 caracteres) cabe entero: el servidor se queda con los dígitos.
+  assert.ok(Number(/maxlength="(\d+)"/.exec(campo('contacto-telefono'))![1]) >= '+52 (444) 555-0123'.length);
   assert.match(form, /<textarea[^>]*id="contacto-direccion"[^>]*autocomplete="street-address"[^>]*maxlength="300"/);
   assert.match(form, /Mercado Pago/);
   assert.match(form, /30 minutos/);
@@ -605,6 +607,27 @@ test('un 400 con campo pone el error en ese campo; otro 400 usa el espacio gener
   } finally { nav.restaurar(); }
 });
 
+test('el servidor responde sin url_pago (ese pedido ya se pagó): abre su ticket en vez de pagar otra vez; un ticket mal formado no se abre', async () => {
+  const d = dominio(); const nav = navegador();
+  try {
+    const hoja = apartar.iniciarApartar({ api: async () => ({}), estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true });
+    hoja.abrir([PIEZA]);
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    llenar(d, {});
+    nav.responder({ status: 200, cuerpo: { folio: 9, ticket: EXITO.cuerpo.ticket } });
+    await enviarContacto(d);
+    assert.equal(nav.destino.href, EXITO.cuerpo.ticket);
+    assert.deepEqual(d.eventos, [], 'no se mide un pago que no se hizo');
+    assert.equal(d.nodo('.contacto-error').textContent, '');
+    // Sin url_pago y con algo que no tiene la forma de un ticket: ni se abre ni se va a pagar.
+    nav.destino.href = '';
+    nav.responder({ status: 200, cuerpo: { folio: 9, ticket: 'https://malo.example/pedido/x' } });
+    await enviarContacto(d);
+    assert.equal(nav.destino.href, '');
+    assert.equal(d.nodo('.contacto-error').textContent, 'No pudimos abrir el pago. Intenta de nuevo.');
+  } finally { nav.restaurar(); }
+});
+
 test('409 con no_disponibles al pagar: quita la pieza del resumen y del carrito, vuelve al resumen y el siguiente intento usa otro id; si no queda ninguna, lo dice', async () => {
   const d = dominio(); const nav = navegador();
   try {
@@ -683,7 +706,8 @@ test('con un ticket por pagar guardado no se crea otro pedido: avisa, ofrece abr
     await d.nodo('.apartar-tarjeta').oyentes.click();
     assert.deepEqual(nav.llamadas, [{ url: `/api/en-linea/ticket/${'a'.repeat(43)}`, consulta: true }]);   // ni un POST a /comprar
     assert.deepEqual(vistaCon(d), ['form']);
-    assert.match(d.nodo('.apartar-error').textContent, /^Ya tienes un pedido esperando tu pago\./);
+    // «En unos minutos», no «a los 30 minutos»: los 30 corren desde que se hizo el pedido, no desde ahora.
+    assert.equal(d.nodo('.apartar-error').textContent, 'Ya tienes un pedido esperando tu pago. Si quieres cambiar algo, se libera solo en unos minutos.');
     assert.equal(d.nodo('.apartar-pendiente').hidden, false);
     assert.equal(d.nodo('.apartar-pendiente').href, EXITO.cuerpo.ticket);
     assert.equal(d.nodo('.apartar-tarjeta').disabled, false);
