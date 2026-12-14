@@ -1941,12 +1941,12 @@ test('#1075: lo por aprobar (entrenamiento) no sale ni a mano ni en la automáti
     const pc = await pagina(t);
     await pc.iniciarAutomatica();
     assert.deepEqual(pc.estado.enviadas, []);
-    assert.match(pc.$('resumen').textContent, /Por aprobar por gerencia en Revisar/);
+    assert.match(pc.$('resumen').textContent, /Falta que gerencia apruebe en Revisar → «Por aprobar»/);
     assert.doesNotMatch(pc.$('resumen').textContent, /Por revisar en la tarjeta/);
     // A mano (Buscar / Imprimir): no se reclama nada y el aviso no habla de «cambió» ni de «vendidas».
     assert.equal(await pc.imprimir([retenida, sumada]), false);
     assert.deepEqual(pc.estado.enviadas, []);
-    assert.match(pc.$('resumen').textContent, /por aprobar por gerencia en Revisar/);
+    assert.match(pc.$('resumen').textContent, /por aprobar: gerencia las aprueba en Revisar → «Por aprobar»/);
     assert.doesNotMatch(pc.$('resumen').textContent, /cambió|vendidas/);
     assert.equal(t.db.prepare('select count(*) as n from etiquetas_enviadas').get()!.n, 0);
   } finally { t.db.close(); }

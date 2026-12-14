@@ -7,6 +7,7 @@ import {
   tarjetasInventario, avisoTienda, tablaCohortes, leyendaCohortes, maximoCohortes, panelFlujo, panelCohortes, panelRebajas, vistaInventario, graficas,
   datosFlujo, tablaFlujo, resumenFlujo, textoMediana, comparacionRebajas,
 } from '../public/reportes-inventario.js';
+import { hallazgos, tarjetasKpi } from '../public/reportes-resumen.js';
 
 // Reloj fijo: las cohortes maduran por semana calendario, asi que el resultado dependia del dia en que corria la prueba (#823).
 mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-16T20:47:00Z') });
@@ -67,11 +68,25 @@ test('con dos cohortes maduras el vendido a 4 semanas lleva su minigrafica', () 
   assert.match(html, /vs anterior/);
 });
 
-test('el aviso de tienda dice que la vista no se filtra', () => {
+test('el aviso de tienda dice qué se acota (lo que hay en piso, días en venta) y qué sigue siendo del negocio (#1109)', () => {
   assert.match(avisoTienda(''), /negocio completo/);
   const con = avisoTienda('Avenida Salk');
-  assert.match(con, /Con Avenida Salk elegida esta vista no cambia/);
+  assert.match(con, /Con Avenida Salk elegida, lo que hay en piso/);
+  assert.match(con, /en camino en bultos no es de ninguna tienda y no entra/);
+  assert.match(con, /desde la captura, no desde que la pieza llegó a Avenida Salk/);
   assert.match(con, /Dónde está el inventario/);
+  assert.doesNotMatch(con, /no cambia/);
+});
+
+test('las tarjetas con una tienda elegida: lo de piso es suyo y lo que no se separa dice «todo el negocio» (#1109)', () => {
+  const base = { inventario: { valor: 100000, unidades: 4, piezas: 2, sin_fecha: { piezas: 0, valor: 0 }, por_categoria: [] }, merma_caducidad: { valor_lista: 0, piezas: 0 } };
+  const r = { cohortes: { semanas: [], vendido_4: { pct: 20, unidades: 20, vendidas: 4, semanas: 2 } }, dias_en_venta: { mediana: 12, mediana_antes: 15, unidades: 9, unidades_antes: 8, tramos: [] } };
+  const con = tarjetasInventario(r, base, 'Avenida Salk');
+  assert.match(con, /a precio de tienda · Avenida Salk/);
+  assert.equal((con.match(/ · todo el negocio/g) ?? []).length, 3, 'vendido a 4 semanas, días en venta y merma');
+  const sin = tarjetasInventario(r, base);
+  assert.match(sin, /a precio de tienda · todo el negocio/);
+  assert.equal((sin.match(/ · todo el negocio/g) ?? []).length, 1, 'sin tienda, igual que siempre');
 });
 
 test('la tabla de cohortes: guion donde no ha madurado, 0.0 % donde si y nada se inventa', async () => {
@@ -163,4 +178,18 @@ test('rebajas: sin bitacora, sin rebajas, con muestra chica y con comparacion', 
   const ninguna = structuredClone(r);
   ninguna.rebajas.comparacion.rebajadas.piezas = 0;
   assert.match(comparacionRebajas(ninguna), /todavía no se puede medir/);
+});
+
+test('Resumen con una tienda elegida: el hallazgo de «piso viejo» y la tarjeta hablan del inventario de esa tienda (#1109)', () => {
+  const d: any = {
+    periodo: { desde: '2026-10-19', hasta: '2026-11-15', dias: 28 }, comparacion: null, anterior: null, categorias: [], totales: { ventas: 0, tickets: 0, piezas: 0, descuento: 0, gastos: null },
+    cubetas: [], mejor_dia: null, dias_con_ventas: 0, tienda: 'salk', nombre_tienda: 'Avenida Salk',
+    inventario: { valor: 10_000_000, unidades: 40, por_categoria: [], por_antiguedad: [{ tramo: '9+', piezas: 10, unidades: 12, valor: 2_000_000 }] },
+  };
+  const texto = (h: { partes: [string, boolean?][] }[]) => h.map((x) => x.partes.map(([t]) => t).join('')).join(' ');
+  assert.match(texto(hallazgos(d)), /12 piezas llevan 9 semanas o más en el piso de Avenida Salk \(\$20,000\.00, 20\.0 % del valor en el piso de Avenida Salk\)/);
+  assert.match(tarjetasKpi(d, d.inventario).at(-1).pie, /foto de hoy, Avenida Salk$/);
+  d.tienda = ''; d.nombre_tienda = '';
+  assert.match(texto(hallazgos(d)), /llevan 9 semanas o más en piso \(/);
+  assert.match(tarjetasKpi(d, d.inventario).at(-1).pie, /foto de hoy, todo el negocio$/);
 });

@@ -475,7 +475,7 @@ async function imprimir(ids, pedidas = new Map(), automatico = false, opciones =
     }
     // Nada salió y no fue por falla de la impresora: se dice por qué, sin presentarlo como envío (#713).
     resumen.textContent = terminadas + omitidas === 0 && rechazadas > 0 && retenidas === rechazadas
-      ? `No se imprimió: ${retenidas === 1 ? 'la pieza está' : 'las piezas están'} por aprobar por gerencia en Revisar.`   // #1075: lo capturado en entrenamiento no sale hasta aprobarlo
+      ? `No se imprimió: ${retenidas === 1 ? 'la pieza está' : 'las piezas están'} por aprobar: gerencia la${retenidas === 1 ? '' : 's'} aprueba en Revisar → «Por aprobar».`   // #1075: lo capturado en entrenamiento no sale hasta aprobarlo
       : terminadas + omitidas === 0 && rechazadas > 0
       ? `No se imprimió: ${rechazadas === 1 ? 'la pieza ya no se puede imprimir' : 'las piezas ya no se pueden imprimir'} (vendidas o cambiaron).`
       : `${terminadas} piezas enviadas${omitidas ? `; ${omitidas} ya las había enviado otro dispositivo y no se repitieron` : ''}${rechazadas ? `; ${rechazadas} ${rechazadas === 1 ? 'pieza ya no se puede imprimir' : 'piezas ya no se pueden imprimir'} (vendidas o cambiaron)` : ''}${sinContar ? `; ${sinContar} sin etiquetas nuevas: ya salieron todas las piezas contadas` : ''}. Si alguna no salió, usa «Mostrar impresas» y «No salió desde aquí».`;
@@ -649,7 +649,7 @@ async function imprimirNuevas() {
         if (bloqueados.has(p.capturado_por)) continue;
         const quien = `${p.nombre?.trim() || 'pieza sin nombre'} (capturada ${hora(p.creado_en)})`;
         // Una pieza nueva solo sale de aquí después de «Guardar» en su tarjeta de revisión (#573); mientras, no detiene la cola.
-        if (p.por_aprobar || p.suma_por_aprobar) { esperando ||= `Por aprobar por gerencia en Revisar: ${quien}. La cola sigue.`; continue; }   // #1075
+        if (p.por_aprobar || p.suma_por_aprobar) { esperando ||= `Falta que gerencia apruebe en Revisar → «Por aprobar»: ${quien}. La cola sigue.`; continue; }   // #1075
         if (p.por_revisar) { esperando ||= `Por revisar en la tarjeta (precio, cantidad y grado): ${quien}. La cola sigue.`; continue; }
         const lista = p.estado_analisis === 'listo' && p.nombre?.trim() && p.precio > 0;
         // Lo escaneado sale en cuanto se guarda: su cantidad se cierra en el escáner (otro código

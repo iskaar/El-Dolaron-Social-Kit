@@ -11,6 +11,7 @@ import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { TALLAS } from '../public/tallas.js';
 import { PUBLICABLE_SIN_EXISTENCIA } from './mercadolibre.ts';
 import { TIENDAS, TIENDA_CENTRAL, esTienda } from './cuentas.ts';
+import { sinAcentosSql, normalizarBusqueda, registrarBusqueda } from './busqueda.ts';
 
 const POR_PAGINA = 24;
 const DESTACADOS = 6;
@@ -118,15 +119,8 @@ export async function revisionCatalogo(env: Env): Promise<Response> {
 // (offset), una venta entre paginas recorria las filas y se saltaba una pieza.
 // La fecha va tal cual la guarda D1 (siempre como parametro, nunca en el SQL).
 const CURSOR = /^([^~]{1,40})~(ED-\d{1,10})$/;
-const ACENTOS: readonly [string, string][] = [
-  ['á', 'a'], ['é', 'e'], ['í', 'i'], ['ó', 'o'], ['ú', 'u'], ['ü', 'u'], ['ñ', 'n'],
-  ['Á', 'a'], ['É', 'e'], ['Í', 'i'], ['Ó', 'o'], ['Ú', 'u'], ['Ü', 'u'], ['Ñ', 'n'],
-];
-const sinAcentosSql = (expr: string) =>
-  ACENTOS.reduce((sql, [de, a]) => `replace(${sql}, '${de}', '${a}')`, `lower(${expr})`);
 const CAMPO_BUSQUEDA = sinAcentosSql(`p.nombre || ' ' || p.marca || ' ' || p.codigo || ' ' || coalesce(p.talla, '')`);
-const normalizarBusqueda = (q: string) =>
-  q.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`);
+const paraLike = (q: string) => normalizarBusqueda(q).replace(/[\\%_]/g, (c) => `\\${c}`);
 
 // Talla (Issue #672): igualdad exacta sin acentos ni mayusculas ni espacios de mas (no es LIKE: «M» no debe traer «XM»).
 const normalizarTalla = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
@@ -139,7 +133,7 @@ const entero = (texto: string | null) => (texto === null ? undefined : /^\d{1,9}
 const ORDEN_TALLA = new Map<string, number>(TALLAS.map((t: string, i: number) => [t, i]));
 const porTalla = (a: string, b: string) => (ORDEN_TALLA.get(a) ?? Infinity) - (ORDEN_TALLA.get(b) ?? Infinity) || a.localeCompare(b, 'es');
 
-async function listar(env: Env, url: URL): Promise<Response> {
+async function listar(env: Env, url: URL, origen: string | null): Promise<Response> {
   // Issue #671: ?codigo=ED-… = exactamente esa pieza (la vista previa del sitio); q= también coincidiría con ED-0001234.
   const codigo = url.searchParams.get('codigo');
   if (codigo !== null) {
@@ -178,7 +172,7 @@ async function listar(env: Env, url: URL): Promise<Response> {
   // `base` es todo menos la talla: la lista de tallas (`tallas=1`) se calcula con ella para que el menu no se reduzca a la talla elegida.
   const base = `${VENDIBLE}${conRecorte}${categoria === null ? '' : ' and p.categoria = ?'}${q ? ` and ${CAMPO_BUSQUEDA} like ? escape '\\'` : ''}`
     + `${precioMin === undefined ? '' : ' and p.precio >= ?'}${precioMax === undefined ? '' : ' and p.precio <= ?'}${dias === undefined ? '' : ' and p.creado_en >= ?'}`;
-  const argsBase: unknown[] = [...(categoria === null ? [] : [categoria]), ...(q ? [`%${normalizarBusqueda(q)}%`] : []),
+  const argsBase: unknown[] = [...(categoria === null ? [] : [categoria]), ...(q ? [`%${paraLike(q)}%`] : []),
     ...(precioMin === undefined ? [] : [precioMin]), ...(precioMax === undefined ? [] : [precioMax]),
     ...(dias === undefined ? [] : [new Date(Date.now() - dias * 86_400_000).toISOString()])];
   const filtro = `${base}${talla ? ` and ${SQL_TALLA} = ?` : ''}`;
@@ -196,9 +190,13 @@ async function listar(env: Env, url: URL): Promise<Response> {
   const hayMas = filas.results.length > POR_PAGINA;
   const ultima = filas.results[POR_PAGINA - 1];
   const piezas = filas.results.slice(0, POR_PAGINA).map((p) => ({ ...aPieza(p, url), ultima: p.a_la_venta === 1 })); // solo la marca, nunca stock
+  // Issue #1094: la búsqueda que nace de enviar el formulario (`registrar=1`, solo primera página) deja un punto con el total real.
+  // Sin max-age: una repetición idéntica dentro de 5 minutos no llegaría al Worker y no se contaría.
+  const registrar = url.searchParams.get('registrar') === '1' && !cursor && pagina === 1;
+  if (registrar) registrarBusqueda(env, origen === ORIGEN_SITIO ? 'sitio' : 'portal', q, cuenta?.n ?? 0, true);
   return json({ piezas, pagina, hay_mas: hayMas, siguiente: hayMas ? `${ultima.creado_en}~${ultima.codigo}` : null, total: cuenta?.n ?? 0,
     ...(tallas ? { tallas: tallas.results.map((r) => r.talla).sort(porTalla) } : {}) }, 200,
-    { 'cache-control': 'public, max-age=300' });
+    { 'cache-control': registrar ? 'no-store' : 'public, max-age=300' });
 }
 
 async function foto(env: Env, codigo: string, recorte = false): Promise<Response> {
@@ -279,7 +277,7 @@ export async function catalogoPublico(request: Request, env: Env, url: URL): Pro
   try {
     if (esFoto) return await foto(env, pathname.slice('/api/catalogo/foto/'.length));
     if (esRecorte) return await foto(env, pathname.slice('/api/catalogo/recorte/'.length), true);
-    return esDestacados ? await destacados(env, url) : await listar(env, url);
+    return esDestacados ? await destacados(env, url) : await listar(env, url, request.headers.get('origin'));
   } catch {
     return json({ error: 'Servicio no disponible.' }, 503);
   }

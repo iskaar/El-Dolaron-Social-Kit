@@ -5,7 +5,7 @@ const CACHE = 'caja-v4';   // ponytail: subir el numero si cambia esta logica; a
 // Todo modulo que importe caja.html va aqui: uno sin copia tumba la pagina entera sin red.
 // La barra de la meta semanal (#940) importa retos.js (sin dependencias): sin su copia la caja no abriria sin red.
 // La guia de la caja (#818) se baja con import() la primera vez: ayuda.js y su contenido van aqui para abrir sin internet.
-const RUTAS = ['/caja', '/cajero.js', '/venta.js', '/camara.js', '/impresora.js', '/ticket.js', '/code128.js', '/lector.js', '/categorias.js', '/ayuda.js', '/ayuda-contenido.js', '/retos.js'];
+const RUTAS = ['/caja', '/cajero.js', '/venta.js', '/camara.js', '/impresora.js', '/ticket.js', '/code128.js', '/lector.js', '/categorias.js', '/ayuda.js', '/ayuda-contenido.js', '/retos.js', '/chat.js'];
 
 // Solo GET del mismo origen, de la lista, con 200 directo (ni redireccion de Access ni opaca).
 function debeCachear(request, response, origen = self.location.origin) {

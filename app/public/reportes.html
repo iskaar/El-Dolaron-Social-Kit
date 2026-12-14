@@ -168,6 +168,13 @@
   .avance i { display: block; height: 100%; background: var(--acento); border-radius: 3px; }
   .chip { font-weight: 700; margin-right: 6px; white-space: nowrap; }
   .chip.bien { color: var(--bien); } .chip.mal { color: var(--mal); } .chip.neu { color: var(--tinta-2); }
+  /* Por tienda (#1108) */
+  .liga-tienda { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--tinta); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+  .tabla-tiendas td { vertical-align: middle; }
+  .tabla-tiendas td .avance { min-width: 130px; margin-top: 4px; }
+  .tabla-tiendas td .pie { font-size: 11.5px; color: var(--tinta-2); white-space: nowrap; }
+  .tabla-tiendas tr.total td { font-weight: 700; border-top: 2px solid var(--borde); }
+  #leyenda-tiendas { margin-top: 18px; } #graf-tiendas { margin-top: 4px; }
   .hallazgos { margin: 0; padding: 0; list-style: none; display: grid; gap: 11px; }
   .hallazgos li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; font-size: 13.5px; }
   .hallazgos .g { font-weight: 700; } .hallazgos .g.bien { color: var(--bien); } .hallazgos .g.mal { color: var(--mal); } .hallazgos .g.neu { color: var(--tinta-2); }
@@ -444,6 +451,15 @@
     <div id="resumen-cuerpo">
       <p class="vacio" id="r-estado" role="status">Cargando el resumen…</p>
       <div class="tarjetas" id="r-kpis"></div>
+      <article class="panel" id="p-tiendas" hidden>
+        <header><h4>Por tienda <span class="subtitulo" id="tiendas-sub"></span></h4><button type="button" class="alterna">Ver tabla</button></header>
+        <div class="vista-grafica">
+          <div id="r-tiendas"></div>
+          <div id="leyenda-tiendas"></div>
+          <div id="graf-tiendas"></div>
+        </div>
+        <div class="vista-tabla" id="tabla-tiendas"></div>
+      </article>
       <div class="fila-r r-g21">
         <article class="panel" id="p-tendencia">
           <header><h4>Ventas netas <span class="subtitulo" id="tend-sub"></span></h4><button type="button" class="alterna">Ver tabla</button></header>
@@ -584,15 +600,17 @@
     <div class="tarjetas" id="inv-kpis"></div>
     <section aria-labelledby="t-inv-flujo">
       <h3 class="titulo-bloque" id="t-inv-flujo">Entradas y salidas</h3>
+      <p class="nota solo-negocio" hidden>Con una tienda elegida, capturadas contra vendidas sigue siendo del negocio completo: las capturas se hacen en Soledad y no se separan por tienda.</p>
       <div id="inv-flujo"><p class="vacio">Cargando…</p></div>
     </section>
     <section aria-labelledby="t-inv-rapido">
       <h3 class="titulo-bloque" id="t-inv-rapido">Qué tan rápido se vende</h3>
+      <p class="nota solo-negocio" hidden>Con una tienda elegida, las cohortes y el precio sugerido siguen siendo del negocio completo. Los días en venta por categoría sí son de la tienda.</p>
     <div class="malla">
       <div id="inv-cohortes"><p class="vacio">Cargando…</p></div>
       <div class="malla iguales">
         <article class="panel"><header><h4>Días en venta por categoría</h4></header><div class="nota" id="dias-mediana" style="margin:0 0 10px"></div><div id="dias-en-venta"></div>
-          <p class="nota">Días entre la captura y la venta, de siempre y no solo del periodo. No incluye bins: no son piezas individuales con fecha de captura propia.</p></article>
+          <p class="nota">Días entre la captura y la venta, de siempre y no solo del periodo. No incluye bins: no son piezas individuales con fecha de captura propia.<span class="solo-negocio" hidden> Con una tienda elegida solo cuenta lo vendido en ella.</span></p></article>
         <article class="panel"><header><h4>Precio sugerido vs. precio final</h4></header><div id="precio-sugerido"></div>
           <p class="nota">Qué tan lejos anda la IA del precio que de verdad se cobra. Sirve para ajustar los porcentajes de la configuración con datos, no a ojo.</p></article>
       </div>
@@ -623,10 +641,12 @@
     </section>
     <section aria-labelledby="t-inv-rebajas">
       <h3 class="titulo-bloque" id="t-inv-rebajas">Rebajas</h3>
+      <p class="nota solo-negocio" hidden>Con una tienda elegida, las rebajas siguen siendo del negocio completo: no se separan por tienda.</p>
       <div id="inv-rebajas"><p class="vacio">Cargando…</p></div>
     </section>
     <section aria-labelledby="t-merma">
       <h3 class="titulo-bloque" id="t-merma">Merma por caducidad</h3>
+      <p class="nota solo-negocio" hidden>Con una tienda elegida, la merma sigue siendo del negocio completo: se captura en Soledad y no se separa por tienda.</p>
     <article class="panel">
       <div class="tarjetas" id="merma-resumen" style="margin-bottom: 14px"></div>
       <div id="merma-detalle" style="overflow-x:auto"></div>
@@ -640,7 +660,7 @@
         <header><h4>Inventario en piso <span class="subtitulo">piezas individuales con etiqueta y existencia</span></h4></header>
         <div class="tarjetas" id="piso-resumen"></div>
         <div id="piso-por-tienda" hidden></div>
-        <p class="nota">Foto del momento: no depende del periodo de arriba. No incluye bandas (no tienen fecha de captura propia) ni piezas agotadas
+        <p class="nota">Foto del momento: no depende del periodo de arriba ni de la tienda elegida: siempre es el negocio completo, con lo que va en camino. No incluye bandas (no tienen fecha de captura propia) ni piezas agotadas
           o aún sin etiqueta. Las dañadas sí cuentan: siguen en piso. El valor es precio de tienda × existencia.</p>
       </article>
     </section>
@@ -673,9 +693,13 @@
     </section>
     <div id="finanzas-cuerpo">
       <p class="vacio" id="f-estado" role="status">Cargando las finanzas…</p>
-      <p class="nota" id="f-tienda-aviso" hidden>Con una tienda elegida, las ventas, las diferencias de corte y lo cobrado por forma de pago son de esa tienda. Los gastos, la nómina,
-        los retiros sin clasificar y los pagos a inversionistas son de todo el negocio y no se calculan por tienda: elige «Todas las tiendas» para ver el resultado.</p>
+      <p class="nota" id="f-tienda-aviso" hidden></p>
       <div class="tarjetas" id="f-kpis"></div>
+      <article class="panel" id="p-f-tiendas" hidden>
+        <header><h4>Resultado por tienda <span class="subtitulo">del periodo, antes del costo de la mercancía</span></h4></header>
+        <div id="f-tiendas-tabla"></div>
+        <p class="nota">Los gastos generales («Todo el negocio») y lo que aún no tiene tienda («Sin asignar») no se reparten entre tiendas. Los pagos a inversionistas no son gasto: van aparte, en el estado de resultados.</p>
+      </article>
       <article class="panel" id="p-f-estado">
         <header><h4>Estado de resultados <span class="subtitulo">por mes calendario, hora de la tienda</span></h4></header>
         <div id="f-estado-tabla"></div>
@@ -905,6 +929,7 @@ import {
 import {
   COMPARACIONES, GRANOS, granosPermitidos, tarjetasKpi, tarjetasHtml, datosTendencia, leyendaTendencia, tablaTendencia, metaHtml, graficaMeta, tablaMeta,
   hallazgos, hallazgosHtml, canalesHtml, tablaCanales, categoriasHtml, tablaCategorias, textoComparacion, unidadGrano, COMPARACION_POR_GRANO, rangoTexto, TEXTO_COMPARACION, cortadaPorElPeriodo,
+  tiendasHtml, tablaTiendas, tablaTiendasTiempo, leyendaTiendas, graficaTiendas,
 } from '/reportes-resumen.js';
 import { montarCapturas } from '/reportes-capturas.js';
 import * as Ventas from '/reportes-ventas.js';
@@ -920,6 +945,7 @@ const $ = (id) => document.getElementById(id);
 const FORMAS = [
   ['efectivo', 'Efectivo', 'var(--serie-1)'], ['tarjeta', 'Tarjeta', 'var(--serie-2)'],
   ['transferencia', 'Transferencia', 'var(--serie-3)'], ['dolarones', 'Dolarones', 'var(--serie-4)'],
+  ['en línea', 'En línea', 'var(--d-5)'],   // tarjeta en Mercado Pago (#1118): no pasa por la terminal
 ];
 const mayuscula = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
 const cuenta = (n, uno, varios) => `${n.toLocaleString('es-MX')} ${n === 1 ? uno : varios}`;
@@ -999,14 +1025,14 @@ const vigente = new Map();   // parte -> { clave, en }: de que periodo y tienda 
 const enVuelo = new Map();   // parte -> { clave, promesa }: una misma parte no se pide dos veces a la vez
 const VIDA_FOTO = 5 * 60_000;   // las fotos de ahora (inventario...) se repiten como mucho cada 5 minutos, no con cada cambio de periodo
 function claveParte(parte) {
-  if (PARTES_FOTO.includes(parte)) return 'foto';
-  const q = consultaPeriodo();
-  if (tiendaActual && !PARTES_SIN_TIENDA.includes(parte)) q.set('tienda', tiendaActual);
-  return q.toString();
+  const foto = PARTES_FOTO.includes(parte);
+  const q = foto ? new URLSearchParams() : consultaPeriodo();
+  if (tiendaActual && !PARTES_SIN_TIENDA.includes(parte)) q.set('tienda', tiendaActual);   // #1109: la foto de inventario es de la tienda elegida
+  return foto ? `foto ${q}` : q.toString();
 }
 function parteVigente(parte) {
   const v = vigente.get(parte);
-  return !!v && v.clave === claveParte(parte) && (v.clave !== 'foto' || Date.now() - v.en < VIDA_FOTO);
+  return !!v && v.clave === claveParte(parte) && (!PARTES_FOTO.includes(parte) || Date.now() - v.en < VIDA_FOTO);
 }
 /** Pide en UNA peticion las partes de /api/reportes que faltan (o ya no valen). Devuelve true si todas las pedidas quedaron vigentes. Nunca lanza. */
 async function pedirPartes(partes) {
@@ -1136,7 +1162,7 @@ for (const id of ['f-desde', 'f-hasta']) {
     recargar();
   });
 }
-// #798: las ventas, el corte, los retiros y los tickets se acotan a una tienda; el inventario es la foto de todo el negocio (la vista Inventario no la filtra).
+// #798: las ventas, el corte, los retiros y los tickets se acotan a una tienda; #1109: tambien lo que hay en piso y los dias en venta (Inventario). «Dónde está» y el resto de Inventario, no.
 $('f-tienda').addEventListener('change', () => {
   tiendaActual = $('f-tienda').value;
   recargar();
@@ -1294,11 +1320,28 @@ function pintarMeta() {
 new ResizeObserver(() => pintarTendencia()).observe($('graf-tendencia'));
 new ResizeObserver(() => pintarTendencia()).observe($('v-graf-tendencia'));
 new ResizeObserver(() => pintarMeta()).observe($('graf-meta'));
+function pintarTendenciaTiendas() {
+  const d = datosResumen;
+  const caja = $('graf-tiendas');
+  const ancho = Math.floor(caja.clientWidth);
+  if (!d?.tiendas || !ancho) return;
+  caja.innerHTML = graficaTiendas(d, { ancho });
+}
+new ResizeObserver(() => pintarTendenciaTiendas()).observe($('graf-tiendas'));
+// Tocar el nombre de una tienda la elige en el filtro, como si se escogiera ahi.
+$('r-tiendas').addEventListener('click', (e) => {
+  const clave = e.target.closest?.('.liga-tienda')?.dataset.tienda;
+  if (!clave) return;
+  $('f-tienda').value = clave;
+  $('f-tienda').dispatchEvent(new Event('change'));
+});
 
 function pintarResumenEjecutivo() {
   const d = datosResumen;
   if (!d) return;
-  d.inventario = reporte.inventario ?? null;   // foto de ahora: se pide aparte y no depende del periodo
+  // foto de ahora: se pide aparte y no depende del periodo, pero si de la tienda (#1109): la de otra tienda no se pinta
+  d.inventario = vigente.get('inventario')?.clave === claveParte('inventario') ? reporte.inventario : null;
+  d.nombre_tienda = tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? '';
   $('r-estado').hidden = true;
   textoAnterior();
   pintarGrano(d);
@@ -1317,12 +1360,22 @@ function pintarResumenEjecutivo() {
   pintarTendencia();
 
   const mes = new Date(`${d.meta_mes}-15T12:00:00`).toLocaleDateString('es-MX', { month: 'long' });
-  $('meta-titulo').textContent = `Meta de ${mes}`;
+  $('meta-titulo').textContent = `Meta de ${mes}${d.tienda ? ` · ${d.nombre_tienda}` : ''}`;
   $('r-meta').innerHTML = metaHtml(d);
   $('tabla-meta').innerHTML = tablaMeta(d);
   $('meta-alterna').hidden = !d.meta.monto;
   if (!d.meta.monto) $('p-meta').classList.remove('en-tabla');
   pintarMeta();
+
+  // Con una tienda elegida el comparativo no va: el resto de Resumen ya es de esa tienda.
+  $('p-tiendas').hidden = !d.tiendas;
+  if (d.tiendas) {
+    $('tiendas-sub').textContent = `ventas netas · ${GRANO_TEXTO[d.grano]}`;
+    $('r-tiendas').innerHTML = tiendasHtml(d);
+    $('leyenda-tiendas').innerHTML = leyendaTiendas(d);
+    $('tabla-tiendas').innerHTML = `${tablaTiendas(d)}<p class="nota" style="margin:14px 0 6px">Ventas netas ${escapar(GRANO_TEXTO[d.grano])}:</p>${tablaTiendasTiempo(d)}`;
+    pintarTendenciaTiendas();
+  }
 
   $('r-cambios').innerHTML = hallazgosHtml(hallazgos(d, { nombreCategoria: nombreCat }));
   $('r-canales').innerHTML = canalesHtml(d);
@@ -1524,26 +1577,31 @@ function pintarRevendedoras(r) {
 // #798: dónde está lo que vale el inventario. Soledad, cada sucursal y lo que va en camino (bulto abierto o cerrado). Sin sucursales ni bultos,
 // todo es de Soledad y el bloque no se muestra: la pantalla queda como siempre.
 const NOMBRES_LUGAR = { soledad: 'Soledad', salk: 'Avenida Salk', romero: 'Coronel Romero', en_camino: 'En camino' };
-function pintarPisoPorTienda(por) {
+function pintarPisoPorTienda(por, conTienda) {
   const caja = $('piso-por-tienda');
-  const hayFuera = por && Object.entries(por).some(([clave, x]) => clave !== 'soledad' && x.unidades > 0);
+  const hayFuera = por && (conTienda || Object.entries(por).some(([clave, x]) => clave !== 'soledad' && x.unidades > 0));   // con una tienda elegida siempre se muestra: es el negocio completo
   caja.hidden = !hayFuera;
   if (!hayFuera) { caja.innerHTML = ''; return; }
   caja.innerHTML = tabla(['Dónde', 'Unidades', 'Valor'],
     Object.entries(por).map(([clave, x]) => [NOMBRES_LUGAR[clave] ?? clave, x.unidades.toLocaleString('es-MX'), pesos(x.valor)]), [1, 2]);
 }
 
-// El inventario en piso es una foto de ahora (Issue #174): no cambia con el periodo.
-function pintarPiso(inv) {
+// El inventario en piso es una foto de ahora (Issue #174): no cambia con el periodo. Con una tienda elegida (#1109) todo es de esa tienda,
+// menos «Dónde está» (tarjetas y tabla): ese bloque es siempre el negocio completo, y sale de `por_tienda`.
+function pintarPiso(inv, conTienda) {
   const vacio = '<div class="vacio">No hay piezas con etiqueta y existencia en piso.</div>';
   const piezas = (n) => cuenta(n, 'pieza', 'piezas');
-  $('piso-resumen').innerHTML = [
+  const negocio = (campo) => Object.values(inv.por_tienda).reduce((suma, x) => suma + x[campo], 0);
+  $('piso-resumen').innerHTML = (conTienda ? [
+    tarjeta('Unidades', negocio('unidades').toLocaleString('es-MX'), '<div class="delta">suma de las existencias, todo el negocio</div>'),
+    tarjeta('Valor a precio de tienda', pesos(negocio('valor')), '<div class="delta">todo el negocio</div>'),
+  ] : [
     tarjeta('Piezas en piso', inv.piezas.toLocaleString('es-MX'),
       inv.sin_fecha.piezas ? `<div class="delta">${escapar(piezas(inv.sin_fecha.piezas))} sin fecha de captura</div>` : ''),
     tarjeta('Unidades', inv.unidades.toLocaleString('es-MX'), '<div class="delta">suma de las existencias</div>'),
     tarjeta('Valor a precio de tienda', pesos(inv.valor)),
-  ].join('');
-  pintarPisoPorTienda(inv.por_tienda);
+  ]).join('');
+  pintarPisoPorTienda(inv.por_tienda, conTienda);
 
   // Categorias ordenadas: una sola escala secuencial, del paso mas claro (nuevas) al mas fuerte (viejas), no un tono por tramo.
   const tramos = TRAMOS_ANTIGUEDAD.map(([clave, nombre], i) => {
@@ -1582,10 +1640,12 @@ function pintarMerma(m) {
 }
 
 function pintarInventario(r) {
-  $('inv-aviso').textContent = avisoTienda(tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? '');
-  $('inv-kpis').innerHTML = tarjetasInventario(datosInventario, r);
+  const nombre = tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? '';
+  $('inv-aviso').textContent = avisoTienda(nombre);
+  for (const nota of $('v-inventario').querySelectorAll('.solo-negocio')) nota.hidden = !tiendaActual;
+  $('inv-kpis').innerHTML = tarjetasInventario(datosInventario, r, nombre);
   pintarMerma(r.merma_caducidad);
-  pintarPiso(r.inventario);
+  pintarPiso(r.inventario, !!tiendaActual);
   $('precio-sugerido').innerHTML = r.precio_sugerido.n === 0
     ? '<div class="vacio">Todavía no hay piezas con precio sugerido y precio final.</div>'
     : (() => {
@@ -1751,14 +1811,17 @@ function pintarFinanzas() {
   $('f-estado').hidden = true;
   textoAnterior();
   pintarGrano(d);
+  $('f-tienda-aviso').textContent = Finanzas.avisoTienda(d);
   $('f-tienda-aviso').hidden = !d.tienda;
+  $('p-f-tiendas').hidden = !!d.tienda;
+  $('f-tiendas-tabla').innerHTML = Finanzas.porTiendaHtml(d);
   $('f-kpis').innerHTML = tarjetasHtml(Finanzas.tarjetasFinanzas(d));
   $('f-estado-tabla').innerHTML = Finanzas.estadoHtml(d);
   $('f-estado-nota').textContent = Finanzas.notaEstado(d);
   $('f-gastos-sub').textContent = GRANO_TEXTO[d.grano];
   $('f-pago-sub').textContent = GRANO_TEXTO[d.grano];
   $('f-gastos-nota').textContent = Finanzas.notaGastos(d);
-  $('f-tabla-gastos').innerHTML = d.totales.gastos == null ? '<div class="vacio">Los gastos son del negocio completo: elige «Todas las tiendas».</div>' : Finanzas.tablaGastos(d);
+  $('f-tabla-gastos').innerHTML = Finanzas.tablaGastos(d);
   $('f-tabla-pago').innerHTML = Finanzas.tablaPago(d);
   $('f-cortes-resumen').innerHTML = Finanzas.resumenCortesHtml(d);
   $('f-tabla-cortes').innerHTML = d.efectivo.cortes.length ? Finanzas.tablaCortes(d) : '<div class="vacio">Sin cortes en este periodo.</div>';
@@ -1830,7 +1893,7 @@ async function cargarInventario() {
   if (tiendaActual) q.set('tienda', tiendaActual);
   const fallo = (texto) => { for (const id of ['inv-flujo', 'inv-cohortes', 'inv-rebajas']) $(id).innerHTML = `<p class="vacio">${escapar(texto)}</p>`; };
   try {
-    // La foto de ahora (en piso, precio sugerido, dias en venta) se pide una vez; lo que cambia con el periodo (la merma) se pide con cada periodo.
+    // La foto de ahora (en piso, precio sugerido, dias en venta) se pide una vez por tienda; lo que cambia con el periodo (la merma) se pide con cada periodo.
     const [respuesta, legado] = await Promise.all([fetch(`/api/reportes/inventario?${q}`), pedirPartes(['inventario', 'merma', 'precio_sugerido', 'dias_en_venta'])]);
     const r = await respuesta.json().catch(() => ({}));
     if (turno !== turnoInventario) return;
@@ -1840,9 +1903,9 @@ async function cargarInventario() {
     $('inv-flujo').innerHTML = html.flujo;
     $('inv-cohortes').innerHTML = html.cohortes;
     $('inv-rebajas').innerHTML = html.rebajas;
-    $('dias-mediana').textContent = textoMediana(r);
+    $('dias-mediana').textContent = textoMediana(r, tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? '');
     if (legado) pintarInventario(reporte);
-    else { pendientes.add('inventario'); $('inv-kpis').innerHTML = tarjetasInventario(r, null); for (const id of ['merma-detalle', 'piso-resumen', 'precio-sugerido', 'dias-en-venta']) $(id).innerHTML = '<div class="vacio">No se pudo cargar. Revisa la conexión.</div>'; }
+    else { pendientes.add('inventario'); $('inv-kpis').innerHTML = tarjetasInventario(r, null, tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? ''); for (const id of ['merma-detalle', 'piso-resumen', 'precio-sugerido', 'dias-en-venta']) $(id).innerHTML = '<div class="vacio">No se pudo cargar. Revisa la conexión.</div>'; }
     dibujarInventario();
   } catch {
     if (turno === turnoInventario) fallo('No se pudo cargar la vista de Inventario. Revisa la conexión.');

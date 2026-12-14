@@ -176,7 +176,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   // #909: solo gerencia, explícito aunque sea el valor por omisión. #910: `finanzas` solo lee el saldo (GET /api/dinero); toda escritura es de gerencia.
   if (ruta === '/api/dinero' || ruta.startsWith('/api/dinero/')) return ruta === '/api/dinero' && metodo === 'GET' ? ['finanzas'] : DUENO;
   if (ruta === '/api/cm' || ruta.startsWith('/api/cm/')) return DUENO;
-  if (ruta === '/api/gastos' || /^\/api\/gastos\/[^/]+(\/comprobante)?$/.test(ruta)) return AUXILIAR;
+  if (ruta === '/api/correo/prueba') return DUENO;   // #1118: probar que el correo a clientes llega; solo gerencia, manda a la dirección que ella escriba
+  if (ruta === '/api/gastos' || /^\/api\/gastos\/[^/]+(\/comprobante|\/tienda)?$/.test(ruta)) return AUXILIAR;   // #1110: PUT .../tienda cambia solo la tienda del gasto
   if (ruta === '/api/nomina/entrada' || ruta === '/api/nomina/checador') return CAJA;
   if (ruta === '/api/nomina' || ruta.startsWith('/api/nomina/')) return AUXILIAR;
   if (ruta === '/api/config') return metodo === 'GET' ? CAPTURA_FEP : DUENO;
@@ -200,6 +201,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/etiquetas' || ruta === '/api/etiquetas/enviadas' || ruta === '/api/etiquetas/pendientes' || ruta === '/api/etiquetas/deudas') return CAPTURA_FEP;
   // Leer la calibracion lo hacen tambien FEP y el celular; cambiarla, solo quien captura.
   if (ruta === '/api/calibracion') return metodo === 'GET' ? CAPTURA_FEP : CAPTURA;
+  // #1094: aviso de lo que se buscó en Buscar (/inventario, /pieza): quien abre esas pantallas. La superficie «mercadolibre» la limita el handler a gerencia, como su pantalla.
+  if (ruta === '/api/busqueda') return CAPTURA_FEP;
   if (metodo === 'GET' && (ruta === '/api/piezas' || /^\/api\/piezas\/[^/]+$/.test(ruta))) return CAPTURA_FEP;
   if (metodo === 'POST' && /^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar)$/.test(ruta)) return CAPTURA_FEP;
   // Pedir un cambio de precio (#451): capturista o dueño. Listar y resolver (/api/solicitudes-precio) son del dueño, por omisión.
@@ -241,6 +244,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   // Dar por buena a mano una transferencia que Banxico no confirmo (#603): solo el dueño, aunque el resto de avisos sea de caja.
   if (/^\/api\/avisos\/transferencias\/\d+\/validar$/.test(ruta)) return DUENO;
   if (ruta === '/api/avisos' || ruta.startsWith('/api/avisos/')) return CAJA;   // centro de avisos (Issue #429)
+  // #1114: chat de la caja (sucursales y WhatsApp de clientes de la tienda). Con PIN: el autor es el cajero en turno.
+  if (ruta === '/api/chat' || ruta.startsWith('/api/chat/')) return CAJA;
   if (ruta === '/api/plano') return metodo === 'GET' ? RETOS : DUENO;   // Issue #756
   if (ruta === '/api/retos/mios') return RETOS;   // solo lo propio de quien pregunta (Issue #752)
   if (ruta === '/api/caja/meta' && metodo === 'GET') return META_CAJA;   // #935: porcentajes de la tienda de la cuenta, sin pesos

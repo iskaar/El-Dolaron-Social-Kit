@@ -17,10 +17,12 @@ export const nombreTienda = (clave: string) => esTienda(clave) ? TIENDAS[clave].
 export const ACTIVO = `(p.estado = 'apartado' or (p.estado = 'vendido' and p.entrega = 'envio' and p.guia = ''))`;
 /** El pedido tiene dinero registrado (anticipo o abono): solo entonces se manda una pieza a otra tienda. */
 export const CON_DINERO = `(p.anticipo > 0 or p.saldo > 0 or p.liquidado_en is not null)`;
+/** Una compra en línea (#1118) se separa solo con el pago aprobado: sin pagar puede desaparecer en 30 minutos. */
+const PAGO_VISTO = `(p.vendedora <> 'en-linea' or exists (select 1 from pagos_en_linea g where g.pedido_id = p.id and g.estado in ('por_confirmar', 'aplicado')))`;
 
 const DIAS_REGRESAR = 60;
 const LISTAS = {
-  por_separar: `${ACTIVO} and l.separada_en is null`,
+  por_separar: `${ACTIVO} and l.separada_en is null and ${PAGO_VISTO}`,
   por_mandar: `${ACTIVO} and l.separada_en is not null and l.enviada_en is null and l.tienda <> p.recoge_en and ${CON_DINERO}`,
   por_llegar: `l.enviada_en is not null and l.llego_en is null`,
   // ponytail: solo los de los últimos 60 días; un apartado cancelado hace más ya no se atiende desde aquí. Mejora: índice por tienda y estado.
@@ -29,16 +31,20 @@ const LISTAS = {
 } as const;
 
 interface FilaAviso {
-  folio: number; cliente: string; recoge_en: string; vendedora: string; canal: string | null; producto_id: string; cantidad: number;
-  tienda: string; enviada_desde: string | null; codigo: string; nombre: string;
+  folio: number; cliente: string; telefono: string; recoge_en: string; vendedora: string; canal: string | null; producto_id: string; cantidad: number;
+  tienda: string; enviada_desde: string | null; codigo: string; nombre: string; en_linea: number;
 }
 
-/** Las cuatro listas de las tiendas dadas (claves de TIENDAS: seguras para el SQL). */
+/**
+ * Las cuatro listas de las tiendas dadas (claves de TIENDAS: seguras para el SQL). #1118: cada fila de por separar dice si es una compra en
+ * línea pagada y por confirmar (`en_linea`: «Pagado en línea» y «No la encuentro») y, solo entonces, el WhatsApp del cliente.
+ */
 export async function avisosDePedidos(env: Env, tiendas: readonly string[]) {
   const donde = `l.tienda in (${tiendas.filter(esTienda).map((t) => `'${t}'`).join(', ') || "''"})`;
   const desde = new Date(Date.now() - DIAS_REGRESAR * 86_400_000).toISOString();
   const leer = async (condicion: string) => (await env.DB.prepare(
-    `select p.folio, p.cliente, p.recoge_en, p.vendedora, u.nombre as canal, l.producto_id, l.cantidad, l.tienda, l.enviada_desde, pr.codigo, pr.nombre
+    `select p.folio, p.cliente, p.telefono, p.recoge_en, p.vendedora, u.nombre as canal, l.producto_id, l.cantidad, l.tienda, l.enviada_desde, pr.codigo, pr.nombre,
+       p.vendedora = 'en-linea' and exists (select 1 from pagos_en_linea g where g.pedido_id = p.id and g.estado = 'por_confirmar') as en_linea
      from pedido_lineas l join pedidos p on p.id = l.pedido_id join productos pr on pr.id = l.producto_id
        left join usuarios u on u.correo = p.vendedora
      where ${donde} and ${condicion} order by p.folio, pr.nombre limit 100`,
@@ -47,6 +53,7 @@ export async function avisosDePedidos(env: Env, tiendas: readonly string[]) {
     canal: f.vendedora === 'portal' ? 'Portal' : f.canal || 'Tienda',
     tienda: f.tienda, tienda_nombre: nombreTienda(f.tienda), recoge_en: f.recoge_en, recoge_en_nombre: nombreTienda(f.recoge_en),
     desde: f.enviada_desde, desde_nombre: f.enviada_desde ? nombreTienda(f.enviada_desde) : null,
+    ...(condicion === LISTAS.por_separar ? { en_linea: !!f.en_linea, ...(f.en_linea ? { telefono: f.telefono } : {}) } : {}),
   }));
   const [por_separar, por_mandar, por_llegar, por_regresar] = await Promise.all(Object.values(LISTAS).map(leer));
   return { por_separar, por_mandar, por_llegar, por_regresar };
@@ -68,7 +75,7 @@ export async function marcarRenglon(env: Env, folio: number, productoId: string,
   // que marca y para la que sube `revision`, y se evalúa en SQL dentro del batch: no depende de lo leído antes.
   const enTienda = `(?4 = '' or l.tienda = ?4)`;
   const condicion = {
-    separar: `${ACTIVO} and l.separada_en is null and ${enTienda}`,
+    separar: `${ACTIVO} and l.separada_en is null and ${PAGO_VISTO} and ${enTienda}`,
     mandar: `${ACTIVO} and l.separada_en is not null and l.enviada_en is null and l.tienda <> p.recoge_en and ${CON_DINERO} and ${enTienda}`,
     llego: `l.enviada_en is not null and l.llego_en is null and ${enTienda}`,
     regreso: `p.estado in ('cancelado', 'vencido') and l.separada_en is not null and l.regresada_en is null

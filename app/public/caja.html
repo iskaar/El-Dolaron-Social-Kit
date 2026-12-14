@@ -24,6 +24,28 @@
   header .avisos { border-color: #FFD447; color: #FFD447; font-weight: 700; gap: 8px; }
   #avisos-n { background: var(--rojo); color: #fff; border-radius: 999px; min-width: 22px; height: 22px; padding: 0 6px; font-size: 13px; display: inline-grid; place-items: center; }
   #avisos-n[hidden] { display: none; }
+  /* #1114: chat de la caja */
+  #chat-n, #chat-wa-n { background: var(--rojo); color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 12px; }
+  #chat-n[hidden], #chat-wa-n[hidden] { display: none; }
+  #dialogo-chat { width: min(640px, 96vw); }
+  .chat-pestanas { display: flex; gap: 8px; margin-bottom: 10px; }
+  .chat-pestanas button, #wa-volver, #wa-actualizar { padding: 10px 14px; font-size: 15px; border-radius: 10px; border: 1px solid var(--azul); background: #fff; color: var(--azul); cursor: pointer; }
+  .chat-pestanas button[aria-pressed="true"] { background: var(--azul); color: #fff; font-weight: 700; }
+  .chat-lista { height: min(46vh, 420px); overflow-y: auto; border: 1px solid var(--linea); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .chat-m { max-width: 85%; align-self: flex-start; background: #eef1f6; border-radius: 10px; padding: 6px 10px; display: grid; }
+  .chat-m.mio { align-self: flex-end; background: #dbe7fb; }
+  .chat-m small { font-size: 11px; color: #5b6478; }
+  .chat-m span { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .chat-escribir { display: flex; gap: 6px; margin-top: 8px; }
+  .chat-escribir input { flex: 1; width: auto; min-width: 0; }
+  .chat-escribir select { padding: 8px; font-size: 14px; border: 1px solid var(--linea); border-radius: 10px; max-width: 38%; }
+  .chat-escribir button { padding: 10px 14px; font-size: 15px; border-radius: 10px; border: 0; background: var(--azul); color: #fff; font-weight: 700; cursor: pointer; }
+  .chat-escribir button:disabled { background: #c8cfda; }
+  #wa-conversaciones { display: grid; gap: 6px; max-height: min(46vh, 420px); overflow-y: auto; margin-bottom: 8px; }
+  .wa-fila { text-align: left; display: grid; gap: 2px; padding: 10px; border: 1px solid var(--linea); border-radius: 10px; background: #fff; cursor: pointer; font-size: 14px; }
+  .wa-fila.espera { border-color: var(--rojo); }
+  .wa-fila span { color: #5b6478; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wa-cabecera { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
   /* Una venta rechazada es dinero ya cobrado sin registro: el botón lo dice con palabras y en rojo, no solo con un número (#931). */
   #avisos-rechazo { font-size: 13px; }
   #avisos-rechazo[hidden] { display: none; }
@@ -322,6 +344,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
   <button id="abrir-retiro" class="b" type="button">Gasto / retiro</button>
   <a href="/pedidos">Apartados</a>
   <button id="abrir-mas" class="b" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="panel-mas">Más ▾</button>
+  <button id="abrir-chat" class="b" type="button" title="Mensajes entre tiendas y WhatsApp de clientes de esta tienda">Chat <span id="chat-n" aria-live="polite" hidden></span></button>
   <button id="abrir-avisos" class="b avisos" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="panel-avisos">Avisos <span id="avisos-rechazo" hidden></span> <span id="avisos-n" aria-live="polite" hidden></span></button>
   <button id="abrir-guia" type="button" class="b" title="Guía de la caja: qué hacer cuando… (tecla F1)">¿Cómo se hace?</button>
   <button id="pedir-ayuda" type="button" aria-live="polite">Ayuda</button>
@@ -653,6 +676,38 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
   </div>
 </dialog>
 
+<!-- #1114: chat de la caja (public/chat.js). Modal: con la ventana abierta el lector no cobra. -->
+<dialog id="dialogo-chat" aria-labelledby="chat-titulo">
+  <h2 id="chat-titulo">Chat</h2>
+  <div class="chat-pestanas">
+    <button id="chat-ver-sucursales" type="button" aria-pressed="true">Sucursales</button>
+    <button id="chat-ver-whatsapp" type="button" aria-pressed="false">WhatsApp de clientes <span id="chat-wa-n" hidden></span></button>
+  </div>
+  <section id="chat-sucursales">
+    <div id="chat-lista" class="chat-lista" role="log" aria-label="Mensajes entre tiendas"></div>
+    <form id="chat-form" class="chat-escribir">
+      <select id="chat-para" aria-label="¿A quién le escribes?"><option value="">Todas las tiendas</option></select>
+      <input id="chat-texto" maxlength="500" autocomplete="off" placeholder="Escribe a las otras tiendas" aria-label="Mensaje para las otras tiendas">
+      <button id="chat-enviar" type="submit">Enviar</button>
+    </form>
+  </section>
+  <section id="chat-whatsapp" hidden>
+    <p class="nota">Clientes que eligieron esta tienda o tienen un apartado aquí y escribieron en las últimas 24 horas. Lo que contestes le llega por WhatsApp desde el número de El Dolarón.</p>
+    <div id="wa-conversaciones"></div>
+    <button id="wa-actualizar" type="button">Actualizar</button>
+    <div id="wa-abierta" hidden>
+      <div class="wa-cabecera"><button id="wa-volver" type="button">← Conversaciones</button> <strong id="wa-quien"></strong></div>
+      <div id="wa-lista" class="chat-lista" role="log" aria-label="Conversación con el cliente"></div>
+      <form id="wa-form" class="chat-escribir">
+        <input id="wa-texto" maxlength="1000" autocomplete="off" placeholder="Escribe al cliente" aria-label="Mensaje para el cliente">
+        <button id="wa-enviar" type="submit">Enviar por WhatsApp</button>
+      </form>
+    </div>
+  </section>
+  <p id="chat-msg" class="aviso-dialogo" role="status"></p>
+  <div class="acciones"><button id="chat-cerrar" type="button" class="secundario">Cerrar y volver a la venta</button></div>
+</dialog>
+
 <dialog id="dlg-libre" aria-labelledby="dlg-libre-titulo">
   <h2 id="dlg-libre-titulo">Cobrar una pieza sin etiqueta</h2>
   <p class="nota">Para una pieza que no tiene etiqueta ni banda de precio y que no está dada de alta. Escribe qué es y cuánto cuesta.</p>
@@ -722,6 +777,7 @@ import {
 import { imprimirDevolucion } from '/impresora.js';
 import { codigoDeDigitos } from '/code128.js';
 import { escucharLector } from '/lector.js';
+import { iniciarChat } from '/chat.js';
 import { leerMensajeAlta } from '/venta.js';
 
 // Tonos de la caja (#817): agudo al agregar una pieza, grave y doble al rechazar un código. Sin archivos de audio.
@@ -901,11 +957,14 @@ setInterval(cargarConfigVales, 60000);
  * nunca frena un cobro; el dueño las valida en /avisos). Sin red o sin PIN se queda como estaba.
  * #931: cada una es un renglón del panel «Avisos» (antes, una franja roja suelta en el encabezado).
  */
+// #1114: ventana «Chat» (mensajes entre tiendas y WhatsApp de clientes). Al cerrarla el foco vuelve al lector.
+const chatCaja = iniciarChat({ alCerrar: () => $('codigo').focus() });
 async function contarAvisos() {
   try {
     const r = await fetch('/api/avisos');
     if (!r.ok) return;
-    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], recolecciones = [], whatsapp = 0 } = await r.json();
+    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], recolecciones = [], chat = 0, whatsapp = 0 } = await r.json();
+    chatCaja.avisar({ chat, whatsapp });   // #1114: marca del botón «Chat»
     const partes = [];
     // #800: apartados de esta tienda por atender (la página vieja en caché no trae estas listas: quedan vacías).
     const pieza = (n) => `${n} pieza${n === 1 ? '' : 's'}`;
@@ -921,8 +980,8 @@ async function contarAvisos() {
       return { id: x.id, texto: `Gerencia recogió ${x.cortes} corte${x.cortes === 1 ? '' : 's'} · ${pesos(x.contado)}${dif}` };
     });
     // #1041: personas de WhatsApp que eligieron esta tienda y esperan respuesta (la página vieja en caché no trae el número: queda en 0).
-    const espera = whatsapp === 1 ? '💬 WhatsApp: una persona espera respuesta. Eligió esta tienda: contéstale desde el WhatsApp de la tienda.'
-      : whatsapp > 1 ? `💬 WhatsApp: ${whatsapp} personas esperan respuesta. Eligieron esta tienda: contéstales desde el WhatsApp de la tienda.` : '';
+    const espera = whatsapp === 1 ? '💬 WhatsApp: una persona espera respuesta. Eligió esta tienda: contéstale desde el WhatsApp de la tienda. También puedes contestarle aquí: toca «Chat».'
+      : whatsapp > 1 ? `💬 WhatsApp: ${whatsapp} personas esperan respuesta. Eligieron esta tienda: contéstales desde el WhatsApp de la tienda. También puedes contestarles aquí: toca «Chat».` : '';
     pintarAvisos({ servidor: partes, recolecciones: entregas, whatsapp: espera });
   } catch { /* sin red */ }
 }

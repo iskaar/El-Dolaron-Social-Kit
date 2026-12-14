@@ -1,5 +1,6 @@
 /** Vender por WhatsApp (#431): lecturas acotadas e interesados sin reservar existencias. */
 import { VENDIBLE, A_LA_VENTA, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
+import { registrarBusqueda } from './busqueda.ts';
 import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
 import { TIENDA_CENTRAL, esTienda, type Tienda } from './cuentas.ts';
 import { telefonoInteresado, pesos } from '../public/vender.js';
@@ -340,6 +341,8 @@ async function listarPiezas(env: Env, url: URL, correo: string, revendedora: boo
   const codigo = /^ED-\d{1,10}$/i.test(q) ? q.toUpperCase() : null;
   // Un código exacto ignora la tienda: la tarjeta dice dónde está, y prepararEnvio y «Me escribieron con un código» dependen de encontrarla.
   const { piezas, siguiente } = await recorrer(env, { q, codigo, categoria, hoy: hoy !== null, cursor, tienda: codigo ? null : tienda, compartida: compartida && !codigo });
+  // Issue #1094: solo la búsqueda que nace de enviar el formulario (`registrar=1`), en su primera página. Con piezas por revisar y ninguna encontrada es «0_parcial».
+  if (url.searchParams.get('registrar') === '1' && !cursor) registrarBusqueda(env, 'vender', q, piezas.length, siguiente === null);
   return json({ piezas: await aTarjetas(env, piezas, correo, revendedora), siguiente });
 }
 

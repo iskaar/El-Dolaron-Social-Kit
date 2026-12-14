@@ -250,6 +250,7 @@ import { enlacePreciosML } from '/precios-ml.js';
 import { conectarEtiquetera, etiqueteraLista, mandarTspl, errorEnvio, corrimiento } from '/etiquetera.js';
 import { tsplDePdf, TSPL_CALIBRAR_GUIA } from '/guia-tspl.js';
 import { escucharLector } from '/lector.js';
+import { crearRegistroBusqueda } from '/registro-busqueda.js';
 const $ = (id) => document.getElementById(id);
 const OTRO = '__otro';
 
@@ -696,6 +697,8 @@ function actualizarFila(id, publicacion) {
   pintarLista();
 }
 
+// #1094: qué se busca aquí, una vez por intención: 1.5 s sin cambiar tras pintar, Enter o abrir una pieza de la lista.
+const registroBusqueda = crearRegistroBusqueda('mercadolibre');
 async function cargarPiezas(desdeCero) {
   if (desdeCero) { pagina = 1; piezas = []; $('lista').replaceChildren(h('p', { class: 'vacio' }, 'Cargando…')); }
   else pagina += 1;
@@ -712,10 +715,13 @@ async function cargarPiezas(desdeCero) {
   piezas = piezas.concat(r.datos.piezas ?? []);
   hayMas = Boolean(r.datos.hay_mas);
   pintarLista();
+  if (desdeCero) registroBusqueda.anotar(consulta.get('q'), piezas.length, true);   // #1094: la consulta es SQL completa: cero es cero de verdad
 }
 $('ver-mas').addEventListener('click', () => cargarPiezas(false));
 let esperaBusqueda;
-for (const id of ['buscar', 'min']) $(id).addEventListener('input', () => { clearTimeout(esperaBusqueda); esperaBusqueda = setTimeout(() => cargarPiezas(true), 300); });
+$('buscar').addEventListener('keydown', (e) => { if (e.key === 'Enter') registroBusqueda.enviar(); });
+$('lista').addEventListener('click', () => registroBusqueda.enviar());
+for (const id of ['buscar', 'min']) $(id).addEventListener('input', () => { registroBusqueda.cancelar(); clearTimeout(esperaBusqueda); esperaBusqueda = setTimeout(() => cargarPiezas(true), 300); });
 for (const id of ['orden', 'piso']) $(id).addEventListener('change', () => cargarPiezas(true));
 
 /* ---------- dialogo de publicacion ---------- */

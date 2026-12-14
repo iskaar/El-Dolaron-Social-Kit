@@ -109,6 +109,12 @@ declare global {
     ML_REDIRECT_URI?: string;
     /** 'no' = no usar PKCE (solo si la app de ML se creo sin esa casilla). */
     ML_PKCE?: string;
+    /** Pago con tarjeta en línea (Issue #1118, mercadopago.ts): apagado si falta cualquiera de los tres. Secreto: wrangler secret put. */
+    MP_ACCESS_TOKEN?: string;
+    /** Firma de las notificaciones de Mercado Pago (x-signature). Secreto: wrangler secret put. */
+    MP_FIRMA_SECRETA?: string;
+    /** Segmento secreto de la URL de notificaciones: /api/mp/notificaciones/<esto>. Secreto: wrangler secret put. */
+    MP_RUTA_NOTIFICACIONES?: string;
   }
 }
 
