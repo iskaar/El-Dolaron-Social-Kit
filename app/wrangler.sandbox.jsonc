@@ -37,7 +37,7 @@
     "HOST_REVENDEDORA": "vender-sandbox.eldolaron.com",
     "FIREBASE_PROJECT_ID": "el-dolaron",
     "FIREBASE_WEB_API_KEY": "AIzaSyBNauTOpaIaRagXrz0mn3yV1n4MrA4cab4",
-    "BASES_APROBADAS_VERSION": "2026-12-v8",
+    "BASES_APROBADAS_VERSION": "2026-12-v9",
     "PROMOCION_INICIO": "2026-10-01T00:00:00Z",
     "VALES_ABIERTOS": "si",
     // Promo de inauguracion: en el sandbox ya esta corriendo y con cupo de 3, para probar
@@ -55,10 +55,10 @@
     "PROMO_META_VENCE": "2027-01-01T06:00:00Z",
     // Bono de reinauguracion (Issue #1069), APAGADO: sin estas seis variables no se da nada. Valores confirmados por Isaac (no activos):
     // 150 D en Salk y Romero y 75 D en Soledad a quien pague $300 o mas en dinero en un ticket, una vez por socio, 200 bonos por tienda,
-    // del vie 11/12/2026 00:00 al vie 18/12/2026 23:59:59 (hora de la tienda, UTC-6); el bono vence el 31/01/2027 al cierre. Dinero en centavos.
+    // del vie 11/12/2026 00:00 al dom 20/12/2026 23:59:59 (hora de la tienda, UTC-6); el bono vence el 31/01/2027 al cierre. Dinero en centavos.
     // Se enciende desde /cm (sin desplegar) o aqui, pero solo con las bases aprobadas por el abogado:
     //   "REINAUG_INICIO": "2026-12-11T06:00:00Z",
-    //   "REINAUG_FIN": "2026-12-19T06:00:00Z",
+    //   "REINAUG_FIN": "2026-12-21T06:00:00Z",
     //   "REINAUG_VENCE": "2027-02-01T06:00:00Z",
     //   "REINAUG_MINIMO": "30000",
     //   "REINAUG_CUPO": "200",
