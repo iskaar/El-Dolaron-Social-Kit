@@ -5,6 +5,7 @@ import { iniciarApartar } from './apartar.js';
 import { iniciarCarrito, codigosDeUrl, codigosValidos, piezasDe } from './carrito.js';
 import { iniciarApartados } from './apartados.js';
 import { iniciarPagos } from './pagos.js';
+import { iniciarPorPagar } from './pedidos-por-pagar.js';
 
 const $ = (id) => document.getElementById(id);
 const d = (c) => (c / 100).toLocaleString('es-MX', { maximumFractionDigits:2 }) + ' D';
@@ -490,6 +491,8 @@ const transferenciaSaldo = (() => {
 })();
 
 // El catálogo es público: arranca aunque el monedero no esté disponible.
+// #1130: los pedidos por pagar de este navegador (con o sin sesión): no dependen de Firebase ni del monedero.
+iniciarPorPagar();
 // «Ya pagué» (#670): la hoja de pago la abren «Mis apartados» y la confirmación de apartar; al mandar, la lista se refresca.
 const pagos = iniciarPagos({ api, token:() => auth.currentUser?.getIdToken(), alReportar:() => misApartados.cargar() });
 const misApartados = iniciarApartados({ api, alPagar:(info) => pagos.abrir(info) });

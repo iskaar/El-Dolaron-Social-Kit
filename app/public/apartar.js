@@ -7,6 +7,7 @@
 // venta.js no se sirve en el host del portal: envioDe se copia aquí y src/apartar.test.ts la ata a venta.js.
 import { pesos, fechaLegible } from './vender.js';
 import { APARTADO, ENVIO_COSTO, ENVIO_GRATIS_DESDE, viernesDeEnvio, fechaCorta, WHATSAPP, enlaceLoQuiero } from './catalogo-ficha.js';
+import { TICKET_RUTA, guardarRuta, rutasGuardadas, consultarPendientes } from './pedidos-por-pagar.js';
 
 /** Copia de envioDe (app/public/venta.js): bajo $1,000 el envío cuesta $99. Se calcula sobre el subtotal de TODO el pedido. */
 export const envioDe = (precio) => (precio > 0 && precio < ENVIO_GRATIS_DESDE ? ENVIO_COSTO : 0);
@@ -78,10 +79,8 @@ export function telefonoDe(valor) {
 const texto = (valor) => String(valor ?? '').replace(/\s+/g, ' ').trim();
 const correoDe = (valor) => String(valor ?? '').trim().toLowerCase();
 const SIN_PAGO = 'No pudimos abrir el pago. Intenta de nuevo.';
-/** Donde se guarda la ruta del ticket (`/pedido/<clave>`) al ir a Mercado Pago: solo la ruta, nunca nombre, teléfono, correo ni dirección. */
-export const TICKET_EN_LINEA = 'ticket-en-linea';
-/** La forma de esa ruta (la clave del ticket son 43 caracteres base64url): lo guardado que no la tenga ni se consulta ni se abre. */
-const TICKET_RUTA = /^\/pedido\/[A-Za-z0-9_-]{43}$/;
+// La ruta del ticket (`/pedido/<clave>`) se guarda al ir a Mercado Pago en localStorage, hasta 5, y solo la ruta, nunca nombre, teléfono, correo
+// ni dirección: ver pedidos-por-pagar.js (#1130), que también tiene la forma de esa ruta (TICKET_RUTA).
 
 /** `{ campo, error }` del primer dato inválido, en el orden del formulario, o null. Los textos son los del servidor. */
 export function validarContacto({ nombre, correo, telefono, direccion, entrega }) {
@@ -262,6 +261,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
     const limpiarErrores = () => {
       for (const { campo, error: texto } of Object.values(campos)) { texto.textContent = ''; campo.removeAttribute('aria-invalid'); }
       errorGeneral.textContent = '';
+      mostrar(pendienteContacto, false);
     };
     // Un error de un dato va bajo su campo (y el foco ahí); cualquier otro, en el espacio general de la hoja.
     const mostrarFalla = ({ campo, error: texto }) => {
@@ -276,34 +276,25 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
       enviarContacto.textContent = `Ir a pagar ${pesos(r.total)}`;
     }
 
-    // Si esta pestaña ya mandó a la persona a Mercado Pago y su pedido sigue esperando pago, no se crea otro: sus piezas siguen retenidas por
-    // ese pedido y un id nuevo recibiría un 409 «no disponibles» que mentiría («se vendió») y vaciaría su carrito. Se ofrece abrir ese ticket.
-    // ponytail: quien quiera cambiar la forma de entrega espera a que venza la retención (30 min); sessionStorage es por pestaña, así que
-    // desde otra pestaña u otro dispositivo se sigue viendo el aviso de «se vendió». Mejora: que el servidor reconozca al comprador.
-    const pendiente = q('.apartar-pendiente');
-    const rutaGuardada = () => { try { return sessionStorage.getItem(TICKET_EN_LINEA); } catch { return null; } };
-    const olvidar = () => { try { sessionStorage.removeItem(TICKET_EN_LINEA); } catch { /* sin almacenamiento */ } };
-    const pedidoPendiente = async (ruta) => {
-      if (!TICKET_RUTA.test(ruta)) { olvidar(); return null; }   // nunca se consulta ni se abre lo que no tenga la forma de un ticket
-      try {
-        const r = await fetch(`/api/en-linea/ticket/${ruta.slice('/pedido/'.length)}`, { cache: 'no-store', headers: { accept: 'application/json' } });
-        if (r.ok && (await r.json()).estado === 'por_pagar') return ruta;
-      } catch { /* sin red: se sigue como siempre */ }
-      olvidar();   // pagado, vencido, cancelado, desconocido o sin respuesta: ya no sirve
-      return null;
-    };
+    // Si este navegador ya mandó a la persona a Mercado Pago con ESTAS piezas y ese pedido sigue esperando pago, no se crea otro: sus piezas siguen
+    // retenidas por ese pedido y un id nuevo recibiría un 409 «no disponibles» que mentiría («se vendió») y vaciaría su carrito. Se ofrece ir a
+    // «Pedidos por pagar» (#1130). Un pedido por pagar con OTRAS piezas no estorba: el servidor decide (tope de 2 por cliente).
+    // Un ticket que ya no espera pago se olvida; sin red, no se borra y la compra sigue como siempre (consultarRuta).
+    const pendiente = q('.apartar-pendiente'), pendienteContacto = q('.contacto-pendiente');
+    // Sin `codigos` (un servidor anterior) no se sabe qué piezas retiene: se trata como las mismas, como antes de #1130.
+    const retiene = (ticket, codigos) => !Array.isArray(ticket.codigos) || ticket.codigos.some((c) => codigos.includes(c));
 
     botonTarjeta.addEventListener('click', async () => {
-      let ruta = null;
-      const guardada = rutaGuardada();
-      if (guardada !== null) {   // sin ticket guardado no hay espera ni consulta
+      const codigos = piezas.map((p) => p.codigo);
+      let choca = false;
+      if (rutasGuardadas().length) {   // sin ticket guardado no hay espera ni consulta
         botonTarjeta.disabled = true;
-        try { ruta = await pedidoPendiente(guardada); } finally { botonTarjeta.disabled = false; }
+        try { choca = (await consultarPendientes()).some((x) => x.estado === 'por_pagar' && retiene(x.ticket, codigos)); } finally { botonTarjeta.disabled = false; }
       }
-      mostrar(pendiente, !!ruta);
-      if (ruta) {
-        if (pendiente) pendiente.href = ruta;
-        error.textContent = 'Ya tienes un pedido esperando tu pago. Si quieres cambiar algo, se libera solo en unos minutos.';
+      mostrar(pendiente, choca);
+      if (choca) {
+        if (pendiente) pendiente.href = '#por-pagar';
+        error.textContent = 'Ya tienes un pedido esperando pago con estas piezas. Págalo o cancélalo en «Pedidos por pagar»; si no, se libera solo en unos minutos.';
         return;
       }
       error.textContent = '';
@@ -335,8 +326,8 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
         // Sin `url_pago`: ese pedido ya se pagó (volvió con «atrás» y tocó otra vez). Se abre su ticket, no otro pago.
         if (r.url_pago === undefined && TICKET_RUTA.test(r.ticket ?? '')) { location.href = r.ticket; return; }
         if (!/^https:\/\//.test(r.url_pago ?? '')) throw Object.assign(new Error(SIN_PAGO), { status: 502 });
-        // Solo la ruta del ticket (la clave va en ella, no el contacto): si la persona vuelve sin pagar, la ruta sirve para ver su pedido.
-        try { if (TICKET_RUTA.test(r.ticket ?? '')) sessionStorage.setItem(TICKET_EN_LINEA, r.ticket); } catch { /* sin almacenamiento: el correo trae el enlace */ }
+        // Solo la ruta del ticket (la clave va en ella, no el contacto): si la persona vuelve sin pagar, «Pedidos por pagar» la muestra (#1130).
+        guardarRuta(r.ticket ?? '');
         for (const codigo of codigos) medir('pagar_tarjeta', codigo);
         location.href = r.url_pago;   // el id se conserva: un segundo toque (o volver con «atrás») recibe la misma url_pago mientras no se pague
       } catch (err) {
@@ -345,7 +336,11 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
           compra = null;   // el servidor contestó (502, 503, 409…): ese id quedó gastado y el próximo intento lleva otro
           const fuera = err.datos?.no_disponibles;
           if (Array.isArray(fuera) && fuera.length) { quitarAgotadas(fuera, 'pagar'); titulo.focus(); }   // cambió la vista: el foco va al título, como en los demás cambios
-          else mostrarFalla({ campo: err.datos?.campo, error: err.message });
+          else {
+            mostrarFalla({ campo: err.datos?.campo, error: err.message });
+            // El tope por cliente (#1130): si este navegador tiene pedidos por pagar, se ofrece ir a verlos para pagarlos o cancelarlos.
+            if (err.status === 409 && err.datos?.tope === 'cliente' && rutasGuardadas().length) mostrar(pendienteContacto, true);
+          }
         }
       } finally { enviarContacto.disabled = false; }
     });
@@ -359,6 +354,8 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   });
   q('.apartar-pague').addEventListener('click', () => { if (pagar) alPagar?.(pagar); });
   q('.apartar-ver').addEventListener('click', () => { dialogo.close(); alVerApartados?.(); });
+  // «Ver pedidos por pagar» (#1130) es un enlace a #por-pagar: la hoja se cierra para que se vea la sección (la navegación sigue sola).
+  for (const ir of [q('.apartar-pendiente'), q('.contacto-pendiente')]) ir?.addEventListener('click', () => dialogo.close());
   for (const cerrar of dialogo.querySelectorAll('.apartar-cerrar')) cerrar.addEventListener('click', () => dialogo.close());
   dialogo.addEventListener('click', (ev) => { if (ev.target === dialogo) dialogo.close(); });
   dialogo.addEventListener('close', () => { const fue = hecho; hecho = false; if (fue) alTerminar?.(); });
@@ -368,7 +365,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
       if (!elegidas.length) return;
       piezas = elegidas.map(({ codigo, nombre, precio }) => ({ codigo, nombre, precio })); origen = desde; hecho = false; intento = null; compra = null;
       error.textContent = ''; q('.apartar-copiado').textContent = '';
-      mostrar(q('.apartar-pendiente'), false);
+      mostrar(q('.apartar-pendiente'), false); mostrar(q('.contacto-pendiente'), false);
       contacto?.reset?.();   // nada de datos de contacto de una compra anterior en una hoja que se vuelve a abrir
       if (estaListo() || conPagoEnLinea()) {
         radios[0].checked = true;   // «Recoger en tienda» preseleccionada: un toque si no cambia nada

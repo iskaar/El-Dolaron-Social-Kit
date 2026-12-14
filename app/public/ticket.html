@@ -37,10 +37,18 @@
         <ul id="ticket-piezas" class="ticket-piezas"></ul>
         <a id="ticket-pagar" class="boton-enlace" href="#" rel="noopener" hidden>Volver a Mercado Pago</a>
         <a id="ticket-ayuda" class="boton-enlace boton-wa" href="#" rel="noopener" hidden>Escribir por WhatsApp</a>
+        <button id="ticket-cancelar-abrir" class="secundario ticket-cancelar" type="button" hidden>Cancelar pedido</button>
       </div>
     </section>
     <p class="nota">¿Dudas con tu pedido? Escríbenos por WhatsApp al 444 543 7754 y dinos tu folio.</p>
   </div>
+<dialog id="ticket-cancelar" aria-labelledby="ticket-cancelar-titulo">
+  <h2 id="ticket-cancelar-titulo">Cancelar pedido</h2>
+  <p>¿Cancelar este pedido? Las piezas vuelven a la venta. No se te cobra nada.</p>
+  <p id="ticket-cancelar-error" class="cancelar-error apartar-error" role="alert"></p>
+  <button id="ticket-cancelar-si" class="cancelar-si" type="button">Sí, cancelar</button>
+  <button id="ticket-cancelar-no" class="cancelar-no secundario" type="button">No, regresar</button>
+</dialog>
 </main>
 </body>
 </html>
