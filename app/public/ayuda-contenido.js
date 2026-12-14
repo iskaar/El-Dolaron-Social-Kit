@@ -141,17 +141,17 @@ export const ESCENARIOS = [
     textos: ['El reloj de esta computadora está', 'Corrígelo en la configuración de Windows'],
   },
   {
-    id: 'barra-meta', categoria: 'dia', titulo: 'Arriba aparece la palabra BONO y la barra de metas de la semana',
-    palabras: ['meta', 'base', 'barra', 'porcentaje', 'bono', 'bolsa', 'ritmo', 'semana', 'metas', 'la grande', 'signo de interrogación', 'lograda'],
+    id: 'barra-meta', categoria: 'dia', titulo: 'Arriba aparece la barra de metas de la semana',
+    palabras: ['meta', 'minima', 'venta minima', 'barra', 'porcentaje', 'bono', 'bolsa', 'ritmo', 'semana', 'metas', 'la grande', 'signo de interrogación', 'lograda'],
     pasos: [
-      'Primero ves la palabra «BONO» llenándose de abajo hacia arriba con el porcentaje de «Base sin bono»: mientras no se llene, todavía no hay barra ni bono ($0).',
-      'Cuando «BONO» se llena y se enciende, arranca la barra de la Meta 1 (y luego las demás hasta La grande) mostrando la bolsa acumulada de la tienda y el total de la bolsa al llegar a esa meta.',
+      'La primer barra avanza hasta «Meta 1» (y luego sigue con las demás metas hasta La grande). Dentro de «Meta 1» verás una marca naranja que señala la «Venta mínima» de la tienda.',
+      'A la derecha de la barra aparece el porcentaje y el bono: antes de llegar muestra cuánto se gana al alcanzar la meta; al alcanzarla muestra el «Bono ganado» y el de la siguiente meta.',
       'La rayita blanca sobre la barra marca dónde debería ir la tienda hoy. Si ya la pasó dice «Por delante del ritmo»; si no, dice «Por detrás del ritmo»: todavía hay días para alcanzarla.',
-      'Toca el botón «?» para ver la meta base y todas las metas con bono. Las metas ya cumplidas dicen «Lograda». Se cierra con Esc, con otro toque o al escanear una pieza.',
+      'Toca el botón «?» para ver todas las metas de la semana y sus bonos. Las metas ya cumplidas dicen «Lograda». Se cierra con Esc, con otro toque o al escanear una pieza.',
     ],
-    ojo: 'Es el avance de toda la tienda esta semana, no el de una persona. La meta base no genera bono. Los montos de cada meta son la bolsa total acumulada al llegar ahí (no se suman entre metas) y se reparten entre el equipo de la tienda por días trabajados. Las ventas de revendedoras no cuentan para la meta: cobrar el apartado de una revendedora no mueve el avance. Las piezas de FEP sí cuentan. Se actualiza sola al abrir la caja, después de cada cobro y cada pocos minutos. Si se ve apagada, no hay red y está mostrando el último dato. Si no aparece, la tienda no tiene metas esta semana: pregunta a gerencia. Nunca frena ni retrasa un cobro.',
+    ojo: 'Es el avance de toda la tienda esta semana, no el de una persona. El bono es por meta alcanzada (no es comisión): si no se llega a la meta, no se paga ese bono, aunque se pase la venta mínima. Los montos de cada meta son la bolsa total al llegar ahí (no se suman entre metas) y se reparten entre el equipo de la tienda por días trabajados. Las ventas de revendedoras no cuentan para la meta: cobrar el apartado de una revendedora no mueve el avance. Las piezas de FEP sí cuentan. Se actualiza sola al abrir la caja, después de cada cobro y cada pocos minutos. Si se ve apagada, no hay red y está mostrando el último dato. Si no aparece, la tienda no tiene metas esta semana: pregunta a gerencia. Nunca frena ni retrasa un cobro.',
     pantalla: 'caja',
-    textos: ['BONO', 'Base sin bono', 'Por delante del ritmo', 'Por detrás del ritmo', '?', 'Lograda'],
+    textos: ['Meta 1', 'Venta mínima', 'Bono ganado', 'Por delante del ritmo', 'Por detrás del ritmo', '?', 'Lograda'],
   },
 
   /* ---------------------------------------------------------------- Cobrar */
