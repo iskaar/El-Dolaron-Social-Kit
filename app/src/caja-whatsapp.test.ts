@@ -128,3 +128,8 @@ test('#1137 si cambian al socio mientras se manda, la respuesta no se aplica al 
   await envio;
   assert.equal(c.estado().whatsappEnviado, null);
 });
+
+test('#1137 la casilla de los 6 números se esconde de verdad: .socio-fila (display:flex) le gana a [hidden] sin su regla', () => {
+  assert.match(fuente, /<div class="socio-fila" id="whatsapp-entrada" hidden>/);
+  assert.match(fuente, /#whatsapp-entrada\[hidden\] \{ display:none; \}/);
+});
