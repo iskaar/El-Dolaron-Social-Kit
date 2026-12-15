@@ -464,6 +464,18 @@ export const MOTIVOS_EN_MANO = {
   no_se: 'No sé',
 };
 export const SIN_RED_EN_MANO = 'Sin red: no se puede vender una pieza sin existencia.';
+
+/* ---------- cajas de mayoreo (#1134) ---------- */
+// Una caja de mayoreo publicada se cobra completa escaneando su folio (BU-XXXXX): entra como UN renglón al precio fijo y el servidor pone sus
+// piezas. Su ticket lleva solo cajas de mayoreo (sin piezas sueltas, descuento, promo ni pedido) y siempre se cobra con red.
+export const hayCajaMayoreo = (lineas) => lineas.some((l) => !!l.caja_mayoreo);
+/** Hay una caja en el ticket y se quiso agregar otra cosa. */
+export const CAJA_MAYOREO_SOLA = 'Este ticket lleva una caja de mayoreo y se cobra solo. Cóbralo o quita la caja antes de agregar otra cosa.';
+/** Hay otra cosa en el ticket y se escaneó una caja. */
+export const CAJA_MAYOREO_APARTE = 'La caja de mayoreo se cobra sola, en su propio ticket. Cobra o cancela este ticket y escanéala otra vez.';
+export const SIN_RED_CAJA_MAYOREO = 'Sin red: una caja de mayoreo no se cobra sin conexión.';
+/** El renglón de una caja con lo que contestó GET /api/mayoreo/caja. El precio es para mostrarlo: al cobrar, el servidor pone el suyo. */
+export const renglonDeCaja = (c) => ({ codigo: c.folio, nombre: `${c.nombre} de mayoreo · ${c.piezas} piezas`, precio: c.precio, caja_mayoreo: c.folio });
 export const puedeVenderEnMano = (pieza, enTicket, cantidad = 1) =>
   !pieza.sin_inventario && pieza.estado_fisico !== 'caducado' && !!pieza.codigo && pieza.precio > 0
   && (esGenerico(pieza.codigo) ? pieza.stock < enTicket + cantidad : pieza.stock <= 0 && enTicket === 0);

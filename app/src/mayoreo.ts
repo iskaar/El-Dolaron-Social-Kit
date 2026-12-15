@@ -203,3 +203,119 @@ export async function cajasPublicas(env: Env, origen: string) {
     };
   });
 }
+
+// ---- Cobro por folio en la caja registradora (parte 2 de #1134) ----
+
+/** Un ticket con una caja de mayoreo solo lleva cajas de mayoreo: su precio fijo no se junta con piezas sueltas, descuentos, promos ni pedidos. */
+export const MENSAJE_CAJA_SOLA = 'La caja de mayoreo se cobra sola, en su propio ticket: sin piezas sueltas, descuento ni pedido.';
+
+export interface CajaCobrable { bulto_id: string; folio: string; tamano: Tamano; nombre: string; precio: number; piezas: number; publicacion: string }
+type RechazoDeCaja = { ok: false; error: string; status: number; es_bulto?: true };
+
+/**
+ * La caja de un folio ya normalizado (BU-XXXXX), si se puede cobrar en `tienda`: publicada, sin vender y en la tienda donde se armó. Si no,
+ * el rechazo dice por qué; `es_bulto` = el folio es de un bulto a sucursal (la caja registradora conserva su aviso de siempre).
+ * Es una lectura: quien decide es el batch de la venta (`ventaDeCajas`).
+ */
+export async function cajaParaCobrar(env: Env, folio: string, tienda: string): Promise<{ ok: true; caja: CajaCobrable } | RechazoDeCaja> {
+  const f = await env.DB.prepare(`select b.id as bulto_id, b.folio, b.origen, b.destino, b.estado, m.tamano, m.precio, m.piezas, m.publicada_en, m.transicion as publicacion,
+      exists (select 1 from mayoreo_ventas v where v.bulto_id = b.id) as vendida
+    from bultos b left join bulto_mayoreo m on m.bulto_id = b.id where b.folio = ?`).bind(folio)
+    .first<{ bulto_id: string; folio: string; origen: string; destino: string; estado: string; tamano: Tamano | null; precio: number | null; piezas: number | null;
+      publicada_en: string | null; publicacion: string | null; vendida: number }>();
+  const no = (error: string, status = 409): RechazoDeCaja => ({ ok: false, error, status });
+  if (!f) return no(`No existe la caja ${folio}. Revisa el folio.`, 404);
+  if (f.destino !== DESTINO_MAYOREO || !f.tamano) return { ...no(`${folio} es un bulto, no una caja de mayoreo: se recibe en «Bultos».`), es_bulto: true };
+  if (f.vendida) return no(`La caja ${folio} ya se vendió.`);
+  if (f.estado !== 'abierto') return no(`La caja ${folio} se regresó a piso: ya no se vende completa. Sus piezas se cobran sueltas.`);
+  if (!f.publicada_en || !f.precio || !f.piezas) return no(`La caja ${folio} todavía no está publicada. Publícala en «Bultos» antes de cobrarla.`);
+  if (f.origen !== tienda) return no(`Las cajas de mayoreo se cobran en ${nombreDestino(f.origen)}, donde están.`);
+  return { ok: true, caja: { bulto_id: f.bulto_id, folio: f.folio, tamano: f.tamano, nombre: TAMANOS[f.tamano].nombre, precio: f.precio, piezas: f.piezas, publicacion: f.publicacion ?? '' } };
+}
+
+/**
+ * Reparte el precio fijo de una caja entre sus renglones, en proporción a su precio de tienda y en centavos enteros: la suma de
+ * `precio × cantidad` da EXACTAMENTE `total`. Los centavos que sobran del redondeo hacia abajo (menos de uno por unidad) se suben a los
+ * primeros renglones; si ninguno los absorbe completos (todos llevan 2 o 3 unidades), se aparta una unidad en un renglón propio. Por eso una
+ * devolución o cancelación por pieza regresa lo que esa pieza costó dentro de la caja.
+ */
+export function repartir<T extends { precio: number; cantidad: number }>(lineas: T[], total: number): T[] {
+  const valor = lineas.reduce((n, l) => n + l.precio * l.cantidad, 0);
+  const unidades = lineas.reduce((n, l) => n + l.cantidad, 0);
+  // Sin valor de tienda (no pasa en una caja publicada: se publicó con su valor en el rango) se reparte parejo por unidad.
+  const partes = lineas.map((l) => ({ ...l, precio: valor > 0 ? Math.floor((l.precio * total) / valor) : Math.floor(total / Math.max(1, unidades)) }));
+  let resto = total - partes.reduce((n, l) => n + l.precio * l.cantidad, 0);
+  for (const l of partes) {
+    const sube = Math.floor(resto / l.cantidad);
+    l.precio += sube;
+    resto -= sube * l.cantidad;
+  }
+  if (resto > 0) {
+    const i = partes.findIndex((l) => l.cantidad > 1);   // con un renglón de una unidad el resto ya habría quedado en 0
+    if (i < 0) return partes;   // sin renglones: nada que repartir
+    partes[i] = { ...partes[i], cantidad: partes[i].cantidad - 1 };
+    partes.splice(i + 1, 0, { ...partes[i], cantidad: 1, precio: partes[i].precio + resto });
+  }
+  return partes;
+}
+
+export interface LineaDeCaja { producto_id: string; codigo: string; nombre: string; precio: number; cantidad: number; sinInventario: false; propietario: string }
+export interface VentaDeCajas {
+  cajas: CajaCobrable[];
+  /** Un renglón por pieza, con el precio fijo de su caja ya repartido: su suma es lo que se cobra. */
+  lineas: LineaDeCaja[];
+  sentencias(a: { ventaId: string; correo: string; ahora: string }): D1PreparedStatement[];
+}
+
+/**
+ * Lo que una venta de cajas de mayoreo escribe, para el MISMO batch que inserta la venta. `folios` ya normalizados.
+ *
+ * Por caja van dos sentencias. La primera la saca de la venta: el bulto pasa a `cancelado` con `transicion = 'venta:<id>'`, solo si sigue
+ * abierto y publicado con la MISMA publicación, precio y piezas que se leyeron (cero filas no aborta). La segunda la liga a la venta y es el
+ * candado: lee el precio de la caja solo si ESTA venta fue la que la sacó; si no, llega nulo, `mayoreo_ventas.precio` es NOT NULL y el batch
+ * completo se deshace. Dos cajas registradoras con la misma caja: una cobra y la otra no escribe nada.
+ *
+ * Existencia: las piezas ya salieron de `productos.stock` al armar la caja y ahí se quedan. No se suman y restan en este batch porque daría
+ * lo mismo: en `movimientos_existencia` el bulto cancelado cuenta como regreso (+) y la venta como salida (−), y la suma sigue siendo el stock.
+ * Los renglones de la venta entran en una sola sentencia (json_each): una caja grande son 100 piezas y el batch no crece con ellas.
+ */
+export async function ventaDeCajas(env: Env, folios: string[], tienda: string): Promise<({ ok: true } & VentaDeCajas) | RechazoDeCaja> {
+  if (new Set(folios).size !== folios.length) return { ok: false, status: 400, error: 'La misma caja de mayoreo está dos veces en el ticket.' };
+  const cajas: CajaCobrable[] = [];
+  const lineas: LineaDeCaja[] = [];
+  for (const folio of folios) {
+    const r = await cajaParaCobrar(env, folio, tienda);
+    if (!r.ok) return r;
+    const { results } = await env.DB.prepare(`select l.producto_id, p.codigo, p.nombre, p.precio, p.propietario, sum(l.cantidad) as cantidad
+      from bulto_lineas l join productos p on p.id = l.producto_id where l.bulto_id = ? and l.quitada_en is null
+      group by p.id order by p.precio desc, p.codigo`).bind(r.caja.bulto_id)
+      .all<{ producto_id: string; codigo: string; nombre: string; precio: number; propietario: string; cantidad: number }>();
+    // Publicada = congelada (triggers de la migración 102): las piezas de hoy son las que se anunciaron. Si no cuadran, no se cobra a ciegas.
+    if (results.reduce((n, l) => n + l.cantidad, 0) !== r.caja.piezas)
+      return { ok: false, status: 409, error: `La caja ${folio} no trae las ${r.caja.piezas} piezas con que se publicó. Despublícala y revísala en «Bultos».` };
+    cajas.push(r.caja);
+    lineas.push(...repartir(results, r.caja.precio).map((l) => ({ ...l, sinInventario: false as const })));
+  }
+  return {
+    ok: true, cajas, lineas,
+    sentencias: ({ ventaId, correo, ahora }) => [
+      env.DB.prepare(`insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad, propietario)
+        select ?1, json_extract(value, '$.producto_id'), json_extract(value, '$.codigo'), json_extract(value, '$.nombre'),
+          json_extract(value, '$.precio'), json_extract(value, '$.cantidad'), json_extract(value, '$.propietario') from json_each(?2)`)
+        .bind(ventaId, JSON.stringify(lineas.map(({ producto_id, codigo, nombre, precio, cantidad, propietario }) => ({ producto_id, codigo, nombre, precio, cantidad, propietario })))),
+      ...cajas.flatMap((c) => [
+        env.DB.prepare(`update bultos set estado = 'cancelado', cancelado_por = ?2, cancelado_en = ?3, transicion = ?4
+          where id = ?1 and estado = 'abierto' and destino = '${DESTINO_MAYOREO}'
+            and exists (select 1 from bulto_mayoreo m where m.bulto_id = bultos.id and m.publicada_en is not null and m.transicion = ?5 and m.precio = ?6 and m.piezas = ?7)`)
+          .bind(c.bulto_id, correo, ahora, `venta:${ventaId}`, c.publicacion, c.precio, c.piezas),
+        env.DB.prepare(`insert into mayoreo_ventas (bulto_id, venta_id, precio, piezas)
+          values (?1, ?2, (select m.precio from bulto_mayoreo m join bultos b on b.id = m.bulto_id
+            where b.id = ?1 and b.estado = 'cancelado' and b.transicion = ?3), ?4)`)
+          .bind(c.bulto_id, ventaId, `venta:${ventaId}`, c.piezas),
+      ]),
+    ],
+  };
+}
+
+/** El aborto del candado de `ventaDeCajas`: la caja ya no estaba a la venta cuando el batch llegó. */
+export const esCajaNoDisponible = (error: unknown) => String(error).includes('mayoreo_ventas');

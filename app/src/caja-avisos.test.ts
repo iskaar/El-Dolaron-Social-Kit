@@ -805,6 +805,7 @@ function montarAgregar(piezas: any[], { enLinea = true, recarga = [] as any[], r
   const contexto: Record<string, unknown> = {
     $, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, esGenerico, avisoDondeHay, fetch: (url: string) => { consultas.push(url); return respuesta; }, precioHoy: (p: any) => p.precio, Map, Date, puedeVenderEnMano, ocultarEnMano() {}, ofrecerEnMano() {}, ticketEnDuda: () => false,
     navigator: { onLine: enLinea }, pintar() {}, cargarPedido() {}, buscarSocio() {},
+    ...PUERTA,   // #1134: agregarCodigo pregunta si el ticket lleva una caja de mayoreo (venta.js)
     // El catálogo que baja la recarga: reemplaza lo que había (como cargarCatalogo).
     cargarCatalogo: async () => { recargas.push(1); for (const p of recarga) catalogo.set(p.codigo, p); },
     escanear: (leido: string, reintento: boolean) => { escaneos.push([leido, reintento]); return true; },
