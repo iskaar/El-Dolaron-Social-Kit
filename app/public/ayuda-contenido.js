@@ -43,6 +43,7 @@ export const FUENTES = {
   'srv-vales': 'src/vales.ts',
   'srv-push': 'src/push.ts',
   'srv-venta-en-mano': 'src/venta-en-mano.ts',
+  'srv-mayoreo': 'src/mayoreo.ts',
 };
 
 export const CATEGORIAS = [
@@ -374,9 +375,24 @@ export const ESCENARIOS = [
       'Si sale «Sin respuesta en», no la escanees otra vez: toca «Reintentar». Si una pieza no viene en el bulto, toca «Avisar a gerencia».',
       'Al terminar, toca «Terminé de revisar»: si falta algo o sobró una pieza, gerencia recibe un aviso.',
     ],
-    ojo: 'Si en el bulto sobra o falta una pieza, no la cobres: apártala y avisa a gerencia con el folio del bulto. Solo gerencia recibe un bulto completo sin escanear y corrige sobrantes y faltantes, en «Sobrantes y faltantes». Una pieza que ya se cobró en caja antes de recibir el bulto sale en la lista como «vendida en caja»: ya no está en él, no la busques ni la escanees.',
+    ojo: 'Si en el bulto sobra o falta una pieza, no la cobres: apártala y avisa a gerencia con el folio del bulto. Solo gerencia recibe un bulto completo sin escanear y corrige sobrantes y faltantes, en «Sobrantes y faltantes». Una pieza que ya se cobró en caja antes de recibir el bulto sale en la lista como «vendida en caja»: ya no está en él, no la busques ni la escanees. La etiqueta de una caja de mayoreo también empieza con BU-, pero esa sí se cobra y no saca este aviso.',
+    ver: ['cobrar-caja-mayoreo'],
     pantalla: 'caja',
     textos: [['bultos', 'Sobrantes y faltantes'], 'Más', 'es un bulto, no una pieza', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'Entendido'], ['bultos', 'Sin respuesta en'], ['bultos', 'Reintentar'], ['bultos', 'Avisar a gerencia'], ['bultos', 'Leer código'], ['bultos', 'Terminé de revisar'], ['bultos', 'vendida en caja']],
+  },
+  {
+    id: 'cobrar-caja-mayoreo', categoria: 'cobrar', titulo: 'Cobrar una caja de mayoreo',
+    palabras: ['mayoreo', 'caja de mayoreo', 'caja chica', 'caja mediana', 'caja grande', 'caja completa', 'BU-', 'revendedora', 'lote'],
+    pasos: [
+      'Empieza con el ticket vacío: una caja de mayoreo se cobra sola, sin piezas sueltas, descuento ni pedido. Si el cliente lleva algo más, cóbralo en otro ticket.',
+      'Escanea la etiqueta de la caja (su folio empieza con BU-). Entra un solo renglón con el tamaño, las piezas y el precio fijo, y dice «Caja de mayoreo: se entrega completa».',
+      'Cobra con el botón de la forma de pago, como cualquier venta. Necesita red: sin conexión no se cobra.',
+      'Entrega la caja cerrada, con su etiqueta. No se abre para escoger ni se cambian piezas.',
+    ],
+    ojo: 'Si sale «todavía no está publicada», falta publicarla en «Bultos». Si sale «ya se vendió» o «se regresó a piso», esa caja ya no se vende completa: no la entregues y avisa al encargado. Si sale «es un bulto, no una pieza», no es de mayoreo: es mercancía para una sucursal.',
+    ver: ['es-un-bulto'],
+    pantalla: 'caja',
+    textos: ['Caja de mayoreo: se entrega completa', ['srv-mayoreo', 'todavía no está publicada'], ['bultos', 'Bultos'], ['srv-mayoreo', 'ya se vendió'], ['srv-mayoreo', 'se regresó a piso'], 'es un bulto, no una pieza'],
   },
   {
     id: 'cliente-se-arrepiente', categoria: 'cobrar', titulo: 'El cliente se arrepiente antes de pagar',

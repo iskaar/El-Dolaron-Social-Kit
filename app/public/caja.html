@@ -759,7 +759,8 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
 import { CATEGORIAS_GASTO } from '/categorias.js';
 import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAlcanza, mixtoValido, montosRapidos, montoTransferidoRazonable, dolaronesGanados, saldoCanjeable, maximoCanje, MINIMO_REGALO, descuentoDe, TOPE_DESCUENTO, TOPE_DESCUENTO_CAJERO, TICKET_VIGENTE_MS, huellaTicket, DENOMINACIONES, contadoDe, promoInauguracion, letreroPromo, desfaseReloj, anticipoDePedido, transferenciaDe, CLAVE_DESDE, BANCOS, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin,
   esBusquedaPorTexto, avisoExistencia, avisoDondeHay, moverSugerencia, cancelarPideConfirmar, nVentas, avisoCorteSinEnviar, gastoRequiereDueno, pesosExactos, centavosDeTexto, alertaConteo,
-  MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada, pedidoPideSocio } from '/venta.js';
+  MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada, pedidoPideSocio,
+  hayCajaMayoreo, renglonDeCaja, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO } from '/venta.js';
 import { abrirCamara } from '/camara.js';
 import {
   reconectarImpresora, conectarImpresora, impresoraLista, imprimirTicket, abrirCajon, explicarErrorUsb, errorImpresora,
@@ -1351,7 +1352,7 @@ function pintar() {
     idVenta = null;
     pintarDescuento(habiaSolicitud && subtotal > 0 ? 'El ticket cambió: el descuento ya no aplica. Pide otro.' : '');
   }
-  $('pedir-descuento').hidden = subtotal === 0 || (!!descuento && !descuentoCerrado());
+  $('pedir-descuento').hidden = subtotal === 0 || (!!descuento && !descuentoCerrado()) || hayCajaMayoreo(lineas);   // #1134: el precio fijo de una caja de mayoreo no lleva descuento encima
   pintarTopeDescuento();   // #949: el tope depende del subtotal; solo toca «Enviar a gerencia» y su aviso, nada de lo que apaga la duda del cobro (#933)
   if (subtotal === 0) $('descuento-form').hidden = true;
   guardarTicket();
@@ -1363,7 +1364,7 @@ function pintar() {
   $('ticket').innerHTML = ordenEnPantalla(lineas).map((i) => { const l = lineas[i]; return `
     <div class="renglon${l.sin_existencia ? ' sin-existencia' : ''}${reciente(l) ? ' nuevo' : ''}"${reciente(l) ? ` style="animation-delay:-${edad(l)}ms"` : ''}>
       ${l.producto_id ? `<img class="foto" src="/api/foto/${encodeURIComponent(l.producto_id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div></div>'}
-      <div><div class="nombre">${escapar(l.nombre)}</div><div class="codigo">${escapar(l.codigo)}${l.precio_lista > l.precio ? ` · Descuento, antes <s>${pesos(l.precio_lista)}</s>` : ''}${l.en_mano ? ' · <b class="en-mano">Sin existencia en el sistema</b>' : ''}${l.del_bulto ? ` · <b class="en-mano">Viene del bulto ${escapar(l.del_bulto.folio)} sin recibir</b>` : ''}</div></div>
+      <div><div class="nombre">${escapar(l.nombre)}</div><div class="codigo">${escapar(l.codigo)}${l.precio_lista > l.precio ? ` · Descuento, antes <s>${pesos(l.precio_lista)}</s>` : ''}${l.en_mano ? ' · <b class="en-mano">Sin existencia en el sistema</b>' : ''}${l.del_bulto ? ` · <b class="en-mano">Viene del bulto ${escapar(l.del_bulto.folio)} sin recibir</b>` : ''}${l.caja_mayoreo ? ' · Caja de mayoreo: se entrega completa' : ''}</div></div>
       <div>x${l.cantidad}</div>
       <div class="importe">${pesos(l.precio * l.cantidad)}</div>
       <button type="button" data-quitar="${i}" aria-label="Quitar ${escapar(l.nombre)}"${l.cantidad > 1 ? ' title="Quita una pieza; Mayús + clic quita el renglón entero"' : ''} ${cobrando ? 'disabled' : ''}>✕</button>
@@ -1394,7 +1395,8 @@ function pintar() {
   $('original').textContent = t.descuento ? `Original ${pesos(t.subtotal)}` : '';
   // Con Dolarones o anticipo de pedido, el total grande es lo que se cobra en dinero; el bruto queda en la linea de abajo.
   $('total').textContent = pesos(usados || anticipo ? t.aPagar : t.total);
-  $('piezas').textContent = `${t.piezas} ${t.piezas === 1 ? 'pieza' : 'piezas'}`;
+  // #1134: un renglón de caja de mayoreo es una caja completa, no una pieza.
+  $('piezas').textContent = hayCajaMayoreo(lineas) ? `${t.piezas} ${t.piezas === 1 ? 'caja' : 'cajas'} de mayoreo` : `${t.piezas} ${t.piezas === 1 ? 'pieza' : 'piezas'}`;
   $('a-pagar').textContent = [
     promo ? `Promo inauguración −${pesos(promo)}${promoConfig.restantes != null ? ` (quedan ${promoConfig.restantes})` : ''}` : '',
     sinPromo && promoActual(true) ? 'Sin promo: este cliente ya la usó' : '',
@@ -1487,6 +1489,7 @@ function agregarCodigo(leido, reintento = false) {
   const codigo = codigoDeDigitos(multiplicado.codigo) ?? multiplicado.codigo;
   // Folio de un pedido por WhatsApp (P-17): trae sus piezas apartadas y su saldo (Issue #269).
   if (/^P-?\d+$/i.test(codigo.trim())) {
+    if (hayCajaMayoreo(lineas)) { $('aviso').textContent = CAJA_MAYOREO_SOLA; $('aviso').style.color = '#D72B32'; return false; }   // #1134
     cargarPedido(Number(codigo.trim().replace(/\D/g, '')));
     return 'pedido';   // la camara se cierra para dejar ver el aviso
   }
@@ -1496,10 +1499,13 @@ function agregarCodigo(leido, reintento = false) {
     return 'socio'; // la camara se cierra para dejar ver el pop-up de Dolarones
   }
   const pieza = buscarPieza(codigo);
-  // Folio de un bulto (BU- y 5 caracteres de su alfabeto, #795): no es una pieza; se recibe en /bultos, no se cobra. Va DESPUÉS de buscar la
-  // pieza: «bufanda» o un código de catálogo con esa forma se cobra como siempre; solo un texto sin pieza y con la forma exacta del folio es un bulto.
-  if (!pieza && /^BU-[A-HJ-NP-Z2-9]{5}$/i.test(codigo.trim())) {
-    $('aviso').textContent = `${codigo.trim().toUpperCase()} es un bulto, no una pieza. Recíbelo en «Bultos».`;
+  // Folio de un bulto (BU- y 5 caracteres de su alfabeto, #795): no es una pieza. Va DESPUÉS de buscar la pieza: «bufanda» o un código de
+  // catálogo con esa forma se cobra como siempre; solo un texto sin pieza y con la forma exacta del folio es un bulto.
+  // #1134: puede ser una caja de mayoreo (se cobra completa) o un bulto a sucursal (se recibe en /bultos, no se cobra): lo dice el servidor.
+  if (!pieza && /^BU-[A-HJ-NP-Z2-9]{5}$/i.test(codigo.trim())) return agregarCajaMayoreo(codigo.trim().toUpperCase(), cantidad);
+  // #1134: con una caja de mayoreo en el ticket no entra nada más (ni una pieza que no esté en el catálogo: sería buscarla para rechazarla).
+  if (hayCajaMayoreo(lineas)) {
+    $('aviso').textContent = CAJA_MAYOREO_SOLA;
     $('aviso').style.color = '#D72B32';
     return false;
   }
@@ -1598,6 +1604,41 @@ function dondeHay(pieza, avisoInmediato, rechazo, cantidad = 1) {
     .catch(() => {});
 }
 
+/**
+ * #1134: se escaneó un folio BU-. Si es una caja de mayoreo publicada entra al ticket como UN renglón al precio fijo; al cobrar, el servidor pone
+ * sus piezas y la saca de la venta. Si es un bulto a sucursal, el aviso de siempre: no se cobra. Con red siempre: sin ella no se sabe cuál de los
+ * dos es ni si la caja sigue a la venta. Devuelve 'caja' si salió a preguntar (el sonido llega con la respuesta) o false si se rechazó aquí.
+ * Como dondeHay: la respuesta solo cuenta si el ticket y el aviso siguen siendo los de este escaneo. No toca el foco.
+ */
+function agregarCajaMayoreo(folio, cantidad = 1) {
+  const rojo = (texto) => { $('aviso').textContent = texto; $('aviso').style.color = '#D72B32'; return false; };
+  if (lineas.some((l) => l.caja_mayoreo === folio)) return rojo(`La caja ${folio} ya está en este ticket.`);
+  if (!navigator.onLine) return rojo(`${SIN_RED_CAJA_MAYOREO} Si ${folio} es un bulto de sucursal, se recibe en «Bultos».`);
+  const ticket = lineas;
+  const buscando = `Buscando la caja ${folio}…`;
+  $('aviso').textContent = buscando;
+  $('aviso').style.color = '#5b6478';
+  const vigente = () => ticket === lineas && $('aviso').textContent === buscando;
+  const rechazar = (texto) => { if (vigente()) { rojo(texto); sonar(TONO_RECHAZO); } };
+  fetch(`/api/mayoreo/caja?folio=${encodeURIComponent(folio)}`)
+    .then(async (r) => ({ ok: r.ok, caja: await r.json().catch(() => ({})) }))
+    .then(({ ok, caja }) => {
+      if (!vigente()) return;
+      if (caja.es_bulto) return rechazar(`${folio} es un bulto, no una pieza. Recíbelo en «Bultos».`);
+      if (!ok) return rechazar(caja.error || `No se pudo consultar la caja ${folio}. Escanéala otra vez.`);
+      if (cantidad !== 1) return rechazar('Una caja de mayoreo se cobra de una en una: escanea su etiqueta sin cantidad.');
+      if (lineas.some((l) => !l.caja_mayoreo) || pedidoCargado) return rechazar(CAJA_MAYOREO_APARTE);
+      const entro = cambiarTicket(() => {
+        lineas = agregarYMarcar(lineas, renglonDeCaja(caja));
+        $('aviso').textContent = `${caja.nombre} ${caja.folio}: ${caja.piezas} piezas por ${pesos(caja.precio)}. Entrégala cerrada, con su etiqueta.`;
+        $('aviso').style.color = '#1f7a4d';
+      });
+      if (entro) sonar(TONO_PIEZA);
+    })
+    .catch(() => rechazar(`Sin respuesta: no se pudo consultar la caja ${folio}. Escanéala otra vez.`));
+  return 'caja';
+}
+
 /* ---------- busqueda a mano ---------- */
 
 // Las bandas ya no tienen botones: se cobran escaneando su etiqueta como
@@ -1664,6 +1705,7 @@ function agregarEnMano(codigo, motivo, cantidad) {
 $('sin-etiqueta').addEventListener('click', () => {
   if (cobrando || ticketEnDuda()) return;
   ocultarEnMano();
+  if (hayCajaMayoreo(lineas)) { $('aviso').textContent = CAJA_MAYOREO_SOLA; $('aviso').style.color = '#D72B32'; $('codigo').focus(); return; }   // #1134
   $('libre-descripcion').value = '';
   $('libre-precio').value = '';
   $('libre-error').textContent = '';
@@ -1816,7 +1858,7 @@ function quitarDescuentoEnServidor(d) {
 // La hora guardada solo vale mientras el ticket conserva su folio (reintento); sin folio, cobrar() fijara la de ahora.
 // Con cupo (Issue #250) la caja deja de darla al llegar a 0; sin red sigue con lo último que supo.
 // Con un cobro en duda la promo es la del primer intento (#933): ni el cupo ni la ventana de la promo mueven el total del reintento.
-const promoActual = (aunQuitada = false) => cobroIncierto?.cuerpo && cobroEnDuda({ idVenta, cobroIncierto }) ? (cobroIncierto.cuerpo.promo ?? 0) : (sinPromo && !aunQuitada) || promoConfig?.restantes === 0 ? 0 : promoInauguracion(totales(lineas).subtotal, idVenta && creadoEnVenta ? Date.parse(creadoEnVenta) : Date.now(), promoConfig);
+const promoActual = (aunQuitada = false) => cobroIncierto?.cuerpo && cobroEnDuda({ idVenta, cobroIncierto }) ? (cobroIncierto.cuerpo.promo ?? 0) : (sinPromo && !aunQuitada) || promoConfig?.restantes === 0 || hayCajaMayoreo(lineas) ? 0 : promoInauguracion(totales(lineas).subtotal, idVenta && creadoEnVenta ? Date.parse(creadoEnVenta) : Date.now(), promoConfig);
 /** Lo que vale el ticket ya con descuento aprobado y promo: contra esto se canjean Dolarones. */
 const totalNeto = () => totales(lineas, 0, 0, descuentoAplicado() + promoActual()).total;
 
@@ -2357,8 +2399,8 @@ async function cobrar(forma) {
   if (previo && boton !== previo.boton) return avisoRojo(`El cobro anterior quedó en duda. Toca otra vez ${nombres[previo.boton]}: con el mismo folio no se cobra dos veces.`);
   if (!previo?.cuerpo && !exigirCaja()) return;   // el reintento va con la caja del primer intento (#933)
   // #832: la pieza «en la mano» la ajusta el servidor junto con la venta; una venta con ella no se encola sin red.
-  if (lineas.some((l) => l.en_mano || l.del_bulto) && !navigator.onLine) {   // #1082: la pieza de un bulto sin recibir también la decide el servidor
-    $('aviso').textContent = SIN_RED_EN_MANO;
+  if (lineas.some((l) => l.en_mano || l.del_bulto || l.caja_mayoreo) && !navigator.onLine) {   // #1082: la pieza de un bulto sin recibir también la decide el servidor; #1134: y la caja de mayoreo
+    $('aviso').textContent = hayCajaMayoreo(lineas) ? SIN_RED_CAJA_MAYOREO : SIN_RED_EN_MANO;
     $('aviso').style.color = '#D72B32';
     $('codigo').focus();
     return;
@@ -2486,9 +2528,10 @@ async function cobrar(forma) {
   try {
     const venta = previo?.cuerpo ? cuerpoSinCodigos(previo.cuerpo) : {
       id: idVenta,
-      lineas: lineas.map(({ codigo, nombre, precio, precio_lista, cantidad, producto_id, en_mano, descripcion }) =>
+      lineas: lineas.map(({ codigo, nombre, precio, precio_lista, cantidad, producto_id, en_mano, descripcion, caja_mayoreo }) =>
         ({ codigo, nombre, precio, ...(precio_lista > precio ? { precio_lista } : {}), cantidad, producto_id, ...(en_mano ? { en_mano } : {}),
-          ...(descripcion === undefined ? {} : { descripcion }) })),   // #880: solo la linea «sin etiqueta» la trae
+          ...(descripcion === undefined ? {} : { descripcion }),   // #880: solo la linea «sin etiqueta» la trae
+          ...(caja_mayoreo ? { caja_mayoreo } : {}) })),   // #1134: el folio de la caja de mayoreo; el servidor pone sus piezas y su precio
       forma_pago: forma,
       efectivo: forma === 'efectivo' || forma === 'mixto' ? efectivo : 0,
       creado_en: creadoEnVenta,
@@ -2533,8 +2576,8 @@ async function cobrar(forma) {
       }
       if (r?.ok && cuerpo && Object.hasOwn(cuerpo, 'ganados') && Object.hasOwn(cuerpo, 'vale_emitido')) {
         registrada = cuerpo;
-      } else if (lineas.some((l) => l.en_mano || l.del_bulto)) {
-        // #832 (y #1082, una pieza de un bulto sin recibir): una venta con una pieza «en la mano» nunca se encola. Se deja el folio en duda como en las otras rutas (#830): el finally lo guarda
+      } else if (lineas.some((l) => l.en_mano || l.del_bulto || l.caja_mayoreo)) {
+        // #832 (y #1082, una pieza de un bulto sin recibir; #1134, una caja de mayoreo): una venta con una pieza «en la mano» nunca se encola. Se deja el folio en duda como en las otras rutas (#830): el finally lo guarda
         // en `cobroIncierto` y solo queda el mismo botón; el ticket no se puede tocar hasta que el servidor conteste.
         folioIncierto = venta.id;
         $('aviso').textContent = `No se supo si se cobró. Toca otra vez ${nombres[boton]}: con el mismo folio no se cobra dos veces. Si no avanza, abre «Más opciones» y luego «Ventas de hoy» para ver si la venta ya quedó registrada.`;
@@ -3544,7 +3587,7 @@ $('abrir-camara').addEventListener('click', async () => {
     apagarCamara = await abrirCamara('lector-camara', (codigo) => {
       const ok = escanear(codigo);
       navigator.vibrate?.(ok ? 60 : [80, 60, 80]);
-      if (ok === 'socio' || ok === 'pedido') { cerrarCamara(); return; }
+      if (ok === 'socio' || ok === 'pedido' || ok === 'caja') { cerrarCamara(); return; }   // #1134: la caja de mayoreo contesta en el aviso
       info.className = ok ? '' : 'error';
       info.textContent = ok ? `✓ ${buscarPieza(codigoDeDigitos(codigo) ?? codigo).nombre} · ${$('piezas').textContent}` : $('aviso').textContent;
     });
