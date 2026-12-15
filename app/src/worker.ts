@@ -37,6 +37,7 @@ import { rutaCep, transferenciasPorValidar, validarTransferencia } from './cep.t
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
+import { mandarCodigoWhatsapp, verificarCodigoWhatsapp, codigoWhatsappListo } from './codigo-whatsapp.ts';
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
 import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
@@ -3443,7 +3444,8 @@ export default {
         const promo = promoDe(env), restantes = promo && await promoRestantes(env);
         return json({ habilitado:valesAbiertos(env), prueba:env.AMBIENTE === 'sandbox', promo:promo && (restantes === null ? promo : { ...promo, restantes }),
           buenfin:buenFinDe(env, tienda),
-          cupon_porcentaje:await porcentajeCupon(env) });
+          cupon_porcentaje:await porcentajeCupon(env),
+          whatsapp_codigo:codigoWhatsappListo(env) });
       }
       if (pathname === '/api/vales/buscar' && request.method === 'POST')
         return await buscarVale(request, env);
@@ -3452,6 +3454,11 @@ export default {
 
       if (pathname === '/api/socios/codigo' && request.method === 'POST')
         return await buscarPorCodigo(request, env);
+      // #1137: código para gastar mandado al WhatsApp del socio; la cajera teclea los 6 dígitos que le dicen.
+      if (pathname === '/api/socios/whatsapp' && request.method === 'POST')
+        return await mandarCodigoWhatsapp(request, env, correo, tienda);
+      if (pathname === '/api/socios/whatsapp/verificar' && request.method === 'POST')
+        return await verificarCodigoWhatsapp(request, env);
       if (pathname === '/api/socios/legal' && request.method === 'GET')
         return json({ disponible:basesListas(env), bases:env.PORTAL_BASES_TEXTO || '', aviso:env.PORTAL_AVISO_TEXTO || '' });
 
