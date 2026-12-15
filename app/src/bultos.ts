@@ -517,7 +517,7 @@ export async function rutaBultos(
 
   // Cajas de mayoreo (#1134): publica quien arma (el precio es fijo por tamaño, no hay nada que autorizar). No mueve existencia.
   if (accion === 'publicar' || accion === 'despublicar') {
-    const r = await (accion === 'publicar' ? publicar : despublicar)(env, b, correo);
+    const r = accion === 'publicar' ? await publicar(env, b, correo, c.sin_caducidad === true) : await despublicar(env, b, correo);
     return r.rechazo ?? json({ ...(await vista(env, (await porFolio(env, folio))!, true)), ya_estaba: r.ya_estaba });
   }
 

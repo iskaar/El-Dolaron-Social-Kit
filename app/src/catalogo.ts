@@ -27,7 +27,7 @@ const CODIGO = /^ED-\d{1,10}$/;
 // ponytail: falsos positivos si una pieza real trae mayusculas y numeros ("TV 55 PULGADAS") o es
 // marca + modelo ("Xbox 360"); la revision en /admin la deja corregir. Subir a columna `interna` si pasa seguido.
 const RESTO_NOMBRE = `ltrim(substr(trim(p.nombre), instr(trim(p.nombre), ' ')))`;
-const NOMBRE_INTERNO = `((p.nombre glob '*[0-9]*' and upper(p.nombre) = p.nombre)
+export const NOMBRE_INTERNO = `((p.nombre glob '*[0-9]*' and upper(p.nombre) = p.nombre)
   or (instr(trim(p.nombre), ' ') > 0 and ${RESTO_NOMBRE} glob '[0-9$]*' and not ${RESTO_NOMBRE} glob '*[A-Za-zÁÉÍÓÚÑáéíóúñ]*'))`;
 const PRESENTABLE = `p.precio > 0 and p.foto_key <> '' and trim(p.nombre) <> '' and not ${NOMBRE_INTERNO}`;
 // Lo mismo que se publica en Mercado Libre, mas presentable: el sitio nunca muestra $0, sin foto ni nombre interno.

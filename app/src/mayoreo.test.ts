@@ -8,13 +8,13 @@ import { catalogoPublico } from './catalogo.ts';
 import { validarEnMano } from './venta-en-mano.ts';
 import { bultosDelReto, configRetos } from './retos.ts';
 import { TOPE_DESCUENTO } from '../public/venta.js';
-import { TAMANOS, MAX_IGUALES, TOPE_POR_TAMANO, DIAS_AVISO, ahorroDe, faltasDe } from '../public/mayoreo-tamanos.js';
+import { TAMANOS, MAX_IGUALES, TOPE_POR_TAMANO, DIAS_AVISO, CONFIRMA_CADUCIDAD, ahorroDe, faltasDe, dicePoco } from '../public/mayoreo-tamanos.js';
 
 const CAPTURISTA = 'cap@prueba.mx';
 const uuid = () => crypto.randomUUID();
 type Tamano = keyof typeof TAMANOS;
 
-/** Una tienda con capturista y `n` productos surtidos ED-0001xx de $105 (3 unidades de cada uno llenan una caja al centro de su rango). */
+/** Una tienda con capturista y `n` productos surtidos ED-0001xx de $105, con marca, foto y nombre legible (3 unidades de cada uno llenan una caja al centro de su rango). */
 function montar(n = 40) {
   const t = tienda();
   t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values (?, 'Cap', 'capturista', 1, '', '', '')`).run(CAPTURISTA);
@@ -23,7 +23,7 @@ function montar(n = 40) {
     ids.push(uuid());
     t.db.prepare(`insert into productos (id, codigo, nombre, marca, categoria, precio, precio_lista, estado_fisico, estado_analisis, foto_key, stock, semana_ingreso, creado_en, actualizado_en)
       values (?, ?, ?, 'Threshold', 'hogar', 10500, ?, ?, 'listo', ?, 9, 'S40', '', '')`)
-      .run(ids[i], `ED-0001${String(i).padStart(2, '0')}`, `Pieza ${i}`, i === 0 ? 40000 : 0, i === 0 ? 'danado' : 'A', i === 0 ? 'fotos/0.jpg' : '');
+      .run(ids[i], `ED-0001${String(i).padStart(2, '0')}`, `Pieza tipo ${i}`, i === 0 ? 40000 : 0, i === 0 ? 'danado' : 'A', `fotos/${i}.jpg`);
   }
   const como = (correo: string) => (ruta: string, cuerpo?: unknown, metodo = 'POST') => {
     (t.env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = correo;
@@ -44,7 +44,7 @@ function montar(n = 40) {
     }
     return folio;
   };
-  const publicar = (folio: string, quien = cap) => quien(`/api/bultos/${folio}/publicar`, {});
+  const publicar = (folio: string, quien = cap, cuerpo: unknown = { sin_caducidad: true }) => quien(`/api/bultos/${folio}/publicar`, cuerpo);
   const ver = async (folio: string) => (await cap(`/api/bultos/${folio}`, undefined, 'GET')).cuerpo;
   const publico = async (ruta: string) => (await catalogoPublico(new Request(`https://dolarones.eldolaron.com${ruta}`), t.env, new URL(`https://dolarones.eldolaron.com${ruta}`)))!;
   const cajas = async () => ((await (await publico('/api/catalogo/cajas')).json()) as { cajas: any[] }).cajas;
@@ -160,24 +160,36 @@ test('al escanear se rechaza, con la pieza en la mano, lo que no podría publica
   const rechazo = async (cod: string, cantidad = 1) => { const r = await m.meter(folio, cod, cantidad); assert.equal(r.status, 409, JSON.stringify(r.cuerpo)); return r.cuerpo.error as string; };
   const con = (i: number, cambio: string) => m.db.prepare(`update productos set ${cambio} where id = ?`).run(m.ids[i]);
   con(1, "categoria = 'despensa'"); con(2, "estado_fisico = 'caducado'"); con(3, 'precio = 0'); con(4, "nombre = ' '");
-  assert.equal(await rechazo(m.codigo(1)), 'Pieza 1 es despensa: no entra a una caja de mayoreo.');
-  assert.equal(await rechazo(m.codigo(2)), 'Pieza 2 está caducada: no entra a una caja de mayoreo.');
-  assert.equal(await rechazo(m.codigo(3)), 'Pieza 3 no tiene precio: corrígela antes de meterla.');
+  assert.equal(await rechazo(m.codigo(1)), 'Pieza tipo 1 es despensa: no entra a una caja de mayoreo.');
+  assert.equal(await rechazo(m.codigo(2)), 'Pieza tipo 2 está caducada: no entra a una caja de mayoreo.');
+  assert.equal(await rechazo(m.codigo(3)), 'Pieza tipo 3 no tiene precio: corrígela antes de meterla.');
   assert.equal(await rechazo(m.codigo(4)), 'ED-000104 no tiene nombre: el manifiesto no diría qué es. Corrígela antes de meterla.');
-  assert.equal(await rechazo(m.codigo(5), 4), 'La caja ya lleva 0 de Pieza 5 y el máximo es 3 iguales.');
+  assert.equal(await rechazo(m.codigo(5), 4), 'La caja ya lleva 0 de Pieza tipo 5 y el máximo es 3 iguales.');
   assert.equal((await m.meter(folio, m.codigo(5), 3)).status, 201);
-  assert.equal(await rechazo(m.codigo(5)), 'La caja ya lleva 3 de Pieza 5 y el máximo es 3 iguales.');
+  assert.equal(await rechazo(m.codigo(5)), 'La caja ya lleva 3 de Pieza tipo 5 y el máximo es 3 iguales.');
   for (let i = 6; i < 15; i += 1) assert.equal((await m.meter(folio, m.codigo(i), 3)).status, 201);
   assert.equal(await rechazo(m.codigo(20)), 'La caja chica ya lleva 30 de 30 piezas: para cambiar una, quita otra primero.');
   assert.deepEqual([1, 2, 3, 4, 20].map(m.stock), [9, 9, 9, 9, 9], 'un rechazo no saca nada de la existencia');
   assert.equal(m.stock(5), 6);
+  // Presentable: con foto y con un nombre que el cliente entienda (marca, o al menos tres palabras; nunca un nombre interno).
+  const otra = (await m.abrir('chica')).cuerpo.folio as string;
+  const noEntra = async (i: number) => { const r = await m.meter(otra, m.codigo(i)); assert.equal(r.status, 409, JSON.stringify(r.cuerpo)); return r.cuerpo.error as string; };
+  con(21, "foto_key = ''"); con(22, "nombre = 'DAMA 150 12'"); con(23, "nombre = 'Juguetes $49'"); con(24, "nombre = 'lata chica', marca = ''"); con(25, "nombre = 'pañales ', marca = ' '");
+  con(26, "nombre = 'ventilador de escritorio', marca = ''"); con(27, "nombre = 'Sharpie'");
+  assert.equal(await noEntra(21), 'Pieza tipo 21 no tiene foto: la lista de la caja se publica con fotos. Tómale foto antes de meterla.');
+  for (const [i, nombre] of [[22, 'DAMA 150 12'], [23, 'Juguetes $49'], [24, 'lata chica'], [25, 'pañales']] as const) {
+    assert.equal(await noEntra(i), `«${nombre}» no le dice al cliente qué es: ponle marca o un nombre más completo antes de meterla.`);
+  }
+  assert.equal((await m.meter(otra, m.codigo(26))).status, 201, 'sin marca pero con tres palabras: entra');
+  assert.equal((await m.meter(otra, m.codigo(27))).status, 201, 'una palabra con marca: entra');
+  assert.deepEqual([21, 22, 23, 24, 25].map(m.stock), [9, 9, 9, 9, 9]);
   // Un bulto a sucursal no lleva estas reglas.
   const bulto = (await m.cap('/api/bultos', { id: uuid(), destino: 'salk' })).cuerpo.folio as string;
   assert.equal((await m.meter(bulto, m.codigo(1), 5)).status, 201);
 });
 
 test('faltasDe dice exactamente qué falta o sobra', () => {
-  const linea = (i: number, cantidad: number, extra = {}) => ({ producto_id: `p${i}`, codigo: `ED-${i}`, nombre: `Pieza ${i}`, cantidad, precio: 10_500, categoria: 'hogar', estado_fisico: 'A', ...extra });
+  const linea = (i: number, cantidad: number, extra = {}) => ({ producto_id: `p${i}`, codigo: `ED-${i}`, nombre: `Pieza ${i}`, marca: 'Threshold', cantidad, precio: 10_500, categoria: 'hogar', estado_fisico: 'A', sin_foto: 0, nombre_interno: 0, ...extra });
   const diez = (extra: Record<number, object> = {}) => Array.from({ length: 10 }, (_, i) => linea(i, 3, extra[i]));
   assert.deepEqual(faltasDe('chica', diez()), []);
   assert.deepEqual(faltasDe('enorme', diez()), ['Tamaño de caja desconocido.']);
@@ -191,6 +203,11 @@ test('faltasDe dice exactamente qué falta o sobra', () => {
   assert.deepEqual(faltasDe('chica', diez({ 1: { categoria: 'despensa' }, 2: { estado_fisico: 'caducado' }, 3: { nombre: ' ' } })), [
     'La despensa no entra a una caja de mayoreo. Quita: ED-1.', 'Hay piezas caducadas. Quita: ED-2.',
     'Hay piezas sin nombre: el manifiesto no diría qué son. Quita o corrige: ED-3.']);
+  assert.deepEqual(faltasDe('chica', diez({ 5: { sin_foto: 1 }, 6: { nombre_interno: 1 }, 7: { nombre: 'lata chica', marca: '' }, 8: { nombre: 'vaso de plastico', marca: '' }, 9: { nombre: ' ', marca: '' } })), [
+    'Hay piezas sin nombre: el manifiesto no diría qué son. Quita o corrige: ED-9.', 'Hay piezas sin foto. Quita o tómales foto: ED-5.',
+    'Hay piezas con un nombre que el cliente no entendería. Quita o ponles marca o un nombre más completo: ED-6, ED-7.']);
+  assert.deepEqual([dicePoco({ nombre: 'pañales', marca: '' }), dicePoco({ nombre: 'lata chica', marca: null }), dicePoco({ nombre: 'vaso de plastico', marca: '' }), dicePoco({ nombre: 'Sharpie', marca: 'Sharpie' })],
+    [true, true, false, false]);
   assert.deepEqual(faltasDe('chica', diez({ 4: { precio: 0 } })), ['Faltan $165.00 de valor en tienda: lleva $2,835.00 y va de $3,000.00 a $3,300.00.', 'Hay piezas sin precio. Quita o corrige: ED-4.']);
 });
 
@@ -204,6 +221,11 @@ test('publicar valida cada regla en el servidor y el rechazo dice qué corregir;
     ['caducada', (m) => m.db.prepare(`update productos set estado_fisico = 'caducado' where id = ?`).run(m.ids[1]), /Hay piezas caducadas\. Quita: ED-000101\./],
     ['sin nombre', (m) => m.db.prepare(`update productos set nombre = ' ' where id = ?`).run(m.ids[1]), /Hay piezas sin nombre.*ED-000101\./],
     ['sin precio', (m) => m.db.prepare('update productos set precio = 0 where id = ?').run(m.ids[1]), /Hay piezas sin precio\. Quita o corrige: ED-000101\./],
+    ['sin foto', (m) => m.db.prepare(`update productos set foto_key = '' where id = ?`).run(m.ids[1]), /Hay piezas sin foto\. Quita o tómales foto: ED-000101\./],
+    ['nombre interno', (m) => m.db.prepare(`update productos set nombre = 'dama 50' where id = ?`).run(m.ids[1]), /un nombre que el cliente no entendería\..*: ED-000101\./],
+    ['nombre corto sin marca', (m) => m.db.prepare(`update productos set nombre = 'lata chica', marca = '' where id = ?`).run(m.ids[1]), /un nombre que el cliente no entendería\..*: ED-000101\./],
+    // Dos espacios seguidos: la pantalla y la sentencia que publica cuentan igual (por espacios), así que las dos la dejan pasar o ninguna.
+    ['sin marca, una palabra y espacios', (m) => m.db.prepare(`update productos set nombre = ' algodon ', marca = '' where id = ?`).run(m.ids[1]), /un nombre que el cliente no entendería\..*: ED-000101\./],
   ];
   for (const [nombre, cambio, esperado] of casos) {
     const m = montar();
@@ -216,6 +238,14 @@ test('publicar valida cada regla en el servidor y el rechazo dice qué corregir;
     assert.deepEqual((await m.ver(folio)).mayoreo.faltas, r.cuerpo.faltas, `${nombre}: la pantalla muestra lo mismo antes de intentar`);
     assert.equal((await m.ver(folio)).mayoreo.publicada, false, nombre);
     assert.deepEqual(await m.cajas(), [], nombre);
+  }
+  // Lo que sí pasa: sin marca con tres palabras (también con dos espacios seguidos, que cuentan igual en la pantalla y en la base).
+  for (const nombre of ['ventilador de escritorio', 'bolsa  verde']) {
+    const ok = montar();
+    const folio = await ok.armar();
+    ok.db.prepare(`update productos set nombre = ?, marca = '' where id = ?`).run(nombre, ok.ids[1]);
+    assert.deepEqual((await ok.ver(folio)).mayoreo.faltas, [], nombre);
+    assert.equal((await ok.publicar(folio)).status, 200, nombre);
   }
   const m = montar();
   const vacia = (await m.abrir('grande')).cuerpo.folio as string;
@@ -244,6 +274,29 @@ test('publicar: lo hace quien arma, guarda el precio del tamaño, es idempotente
   const [caja] = await m.cajas();
   assert.deepEqual([caja.precio, caja.valor, caja.ahorro], [180_000, 343_500, 47]);
   assert.equal((await m.ver(folio)).mayoreo.precio, 180_000);
+});
+
+test('publicar pide confirmar que ninguna pieza trae fecha de caducidad: sin eso no publica, y lo que falta en la caja se dice primero', async () => {
+  const m = montar();
+  const folio = await m.armar();
+  for (const cuerpo of [{}, { sin_caducidad: false }, { sin_caducidad: 'true' }, { sin_caducidad: 1 }]) {
+    const r = await m.publicar(folio, m.cap, cuerpo);
+    assert.deepEqual([r.status, r.cuerpo.falta_confirmar, r.cuerpo.faltas], [409, 'caducidad', undefined], JSON.stringify(cuerpo));
+    assert.equal(r.cuerpo.error, `Falta confirmar antes de publicar: «${CONFIRMA_CADUCIDAD}»`);
+  }
+  assert.equal((await m.ver(folio)).mayoreo.publicada, false);
+  assert.deepEqual(await m.cajas(), []);
+  // Incompleta y sin confirmar: primero lo que se arregla en la caja.
+  const corta = await m.armar('chica', { piezas: 27, desde: 10 });
+  const r = await m.publicar(corta, m.cap, {});
+  assert.deepEqual([r.status, r.cuerpo.falta_confirmar], [409, undefined]);
+  assert.match(r.cuerpo.error, /Faltan 3 piezas: lleva 27 de 30\./);
+  // Con la confirmación publica y queda quién la dio; el reintento sin el campo contesta lo mismo que cualquier otro.
+  const ok = await m.publicar(folio);
+  assert.deepEqual([ok.status, ok.cuerpo.ya_estaba], [200, false]);
+  assert.equal((m.db.prepare('select publicada_por from bulto_mayoreo m join bultos b on b.id = m.bulto_id where b.folio = ?').get(folio) as { publicada_por: string }).publicada_por, CAPTURISTA);
+  const otra = await m.publicar(folio, m.cap, {});
+  assert.deepEqual([otra.status, otra.cuerpo.ya_estaba], [200, true]);
 });
 
 test('publicar no confía en la lectura previa: si la caja deja de cumplir entre revisar y escribir, no se publica', async () => {
@@ -337,9 +390,10 @@ test('el público ve tamaño, piezas, valor en tienda, precio fijo, ahorro y el 
   const { manifiesto, ...resumen } = caja;
   assert.deepEqual(resumen, { folio, tamano: 'chica', nombre: 'Caja chica', tienda: 'Soledad', piezas: 30, precio_lista: 403_500, valor: 315_000, precio: 195_000, ahorro: 38 });
   assert.equal(manifiesto.length, 10);
-  assert.deepEqual(manifiesto[0], { codigo: 'ED-000100', nombre: 'Pieza 0', marca: 'Threshold', talla: null, categoria: 'hogar', condicion: 'Con daño', cantidad: 3,
+  assert.deepEqual(manifiesto[0], { codigo: 'ED-000100', nombre: 'Pieza tipo 0', marca: 'Threshold', talla: null, categoria: 'hogar', condicion: 'Con daño', cantidad: 3,
     precio: 10_500, precio_lista: 40_000, foto: 'https://dolarones.eldolaron.com/api/catalogo/foto/ED-000100' });
-  assert.deepEqual([manifiesto[1].condicion, manifiesto[1].precio_lista, manifiesto[1].foto], [null, 0, null]);
+  // Toda pieza publicada lleva foto: sin ella no entra a la caja.
+  assert.deepEqual([manifiesto[1].condicion, manifiesto[1].precio_lista, manifiesto[1].foto], [null, 0, 'https://dolarones.eldolaron.com/api/catalogo/foto/ED-000101']);
   assert.equal(manifiesto.reduce((n: number, p: { cantidad: number }) => n + p.cantidad, 0), caja.piezas);
   const texto = JSON.stringify(caja);
   for (const privado of [DUENO, CAPTURISTA, PRODUCTO, m.ids[0], 'stock', 'fotos/0.jpg', 'publicada']) assert.ok(!texto.includes(privado), privado);
@@ -383,7 +437,7 @@ test('consumidores: la caja dice «Mayoreo», la pieza retenida no se vende «en
   // «La tengo en la mano» (#832): está retenida; el rechazo no manda a recibir un bulto que no se recibe.
   const mano = await validarEnMano(m.env, 'soledad', [{ producto_id: m.ids[0], en_mano: { motivo: 'no_se', esperado: 0 } }],
     [{ producto_id: m.ids[0], codigo: 'ED-000100', cantidad: 1, sinInventario: false }]);
-  assert.deepEqual(mano, { ok: false, status: 409, error: `Pieza 0: Está en la caja de Mayoreo ${folio} y se vende con ella, no suelta. Avisa al encargado.` });
+  assert.deepEqual(mano, { ok: false, status: 409, error: `Pieza tipo 0: Está en la caja de Mayoreo ${folio} y se vende con ella, no suelta. Avisa al encargado.` });
   // Existencia total (#793): lo retenido se sigue contando una sola vez, como «en camino».
   const desglose = m.db.prepare(`select stock, (select coalesce(sum(l.cantidad), 0) from bulto_lineas l join bultos b on b.id = l.bulto_id
     where l.producto_id = productos.id and l.quitada_en is null and b.estado in ('abierto', 'cerrado')) as en_bulto from productos where id = ?`).get(m.ids[0]);

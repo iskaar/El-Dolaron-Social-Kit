@@ -9,7 +9,8 @@
  * `bulto_lineas`; nada se copia.
  */
 import { TIENDAS, TIENDA_CENTRAL, esTienda } from './cuentas.ts';
-import { TAMANOS, MAX_IGUALES, TOPE_POR_TAMANO, DIAS_AVISO, CATEGORIA_FUERA, esTamano as esClaveDeTamano, ahorroDe, faltasDe } from '../public/mayoreo-tamanos.js';
+import { TAMANOS, MAX_IGUALES, TOPE_POR_TAMANO, DIAS_AVISO, CATEGORIA_FUERA, PALABRAS_SIN_MARCA, CONFIRMA_CADUCIDAD, esTamano as esClaveDeTamano, ahorroDe, faltasDe, dicePoco } from '../public/mayoreo-tamanos.js';
+import { NOMBRE_INTERNO } from './catalogo.ts';
 
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
@@ -27,9 +28,20 @@ const PUBLICADA = `m.publicada_en is not null and b.estado = 'abierto' and b.des
 export const EN_CAJA_PUBLICADA = `exists (select 1 from bulto_lineas l join bultos b on b.id = l.bulto_id join bulto_mayoreo m on m.bulto_id = b.id
   where l.producto_id = p.id and l.quitada_en is null and ${PUBLICADA})`;
 
-interface LineaCaja { producto_id: string; codigo: string; nombre: string; cantidad: number; precio: number; categoria: string; estado_fisico: string }
+/**
+ * Lo que el catálogo del sitio pide para enseñar una pieza (foto y nombre que no sea interno) y, además, que el nombre diga algo: con marca
+ * o con al menos PALABRAS_SIN_MARCA palabras. Son funciones porque catalogo.ts importa de aquí: NOMBRE_INTERNO se lee al llamar, no al cargar.
+ */
+const PALABRAS = `(length(trim(p.nombre)) - length(replace(trim(p.nombre), ' ', '')) + 1)`;
+const nombreInterno = () => `(${NOMBRE_INTERNO})`;
+const noPresentable = () => `(p.foto_key = '' or ${nombreInterno()} or (trim(p.marca) = '' and ${PALABRAS} < ${PALABRAS_SIN_MARCA}))`;
+
+interface LineaCaja {
+  producto_id: string; codigo: string; nombre: string; marca: string; cantidad: number; precio: number; categoria: string; estado_fisico: string;
+  sin_foto: number; nombre_interno: number;
+}
 const lineasDeCaja = async (env: Env, bultoId: string) => (await env.DB.prepare(
-  `select l.producto_id, p.codigo, p.nombre, l.cantidad, p.precio, p.categoria, p.estado_fisico
+  `select l.producto_id, p.codigo, p.nombre, p.marca, l.cantidad, p.precio, p.categoria, p.estado_fisico, (p.foto_key = '') as sin_foto, ${nombreInterno()} as nombre_interno
    from bulto_lineas l join productos p on p.id = l.producto_id where l.bulto_id = ? and l.quitada_en is null order by l.creado_en, l.id`)
   .bind(bultoId).all<LineaCaja>()).results;
 
@@ -85,14 +97,17 @@ export async function rechazoAlAgregar(env: Env, bulto: { id: string }, producto
   const m = await filaDe(env, bulto.id);
   if (!m) return null;
   if (m.publicada_en) return MENSAJE_CONGELADA;
-  const p = await env.DB.prepare('select codigo, nombre, precio, categoria, estado_fisico from productos where id = ?').bind(productoId)
-    .first<{ codigo: string; nombre: string; precio: number; categoria: string; estado_fisico: string }>();
+  const p = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.precio, p.categoria, p.estado_fisico, (p.foto_key = '') as sin_foto, ${nombreInterno()} as nombre_interno
+    from productos p where p.id = ?`).bind(productoId)
+    .first<{ codigo: string; nombre: string; marca: string; precio: number; categoria: string; estado_fisico: string; sin_foto: number; nombre_interno: number }>();
   if (!p) return null;
   const nombre = p.nombre.trim() || p.codigo;
   if (p.categoria === CATEGORIA_FUERA) return `${nombre} es despensa: no entra a una caja de mayoreo.`;
   if (p.estado_fisico === 'caducado') return `${nombre} está caducada: no entra a una caja de mayoreo.`;
   if (!p.nombre.trim()) return `${p.codigo} no tiene nombre: el manifiesto no diría qué es. Corrígela antes de meterla.`;
   if (!(p.precio > 0)) return `${nombre} no tiene precio: corrígela antes de meterla.`;
+  if (p.sin_foto) return `${nombre} no tiene foto: la lista de la caja se publica con fotos. Tómale foto antes de meterla.`;
+  if (p.nombre_interno || dicePoco(p)) return `«${nombre}» no le dice al cliente qué es: ponle marca o un nombre más completo antes de meterla.`;
   const lineas = await lineasDeCaja(env, bulto.id);
   const t = TAMANOS[m.tamano], lleva = lineas.reduce((n, l) => n + l.cantidad, 0);
   if (lleva + cantidad > t.piezas) return `La ${t.nombre.toLowerCase()} ya lleva ${lleva} de ${t.piezas} piezas: para cambiar una, quita otra primero.`;
@@ -109,22 +124,29 @@ const VALOR = '(select coalesce(sum(l.cantidad * p.precio), 0) from bulto_lineas
 
 /**
  * Publicar: la caja queda congelada, con su precio guardado, y sale en el sitio. Las reglas (piezas exactas, valor en el rango, máximo de
- * iguales, sin despensa, caducadas, sin nombre o sin precio) van DENTRO de la sentencia que publica: una pieza que entre o cambie de precio
+ * iguales, sin despensa, caducadas, sin nombre, sin precio, sin foto o con un nombre que no dice qué es) van DENTRO de la sentencia que publica: una pieza que entre o cambie de precio
  * entre la lectura y la escritura no deja publicada una caja que no cumple. Cero filas no aborta, así que el resultado se lee después.
  * Repetirlo deja lo mismo (`ya_estaba`). `rechazo` lleva `faltas`, con exactamente qué falta o sobra.
+ * `sinCaducidad`: quien publica confirma que revisó la caja y ninguna pieza trae fecha de caducidad. El sistema no guarda esas fechas, así
+ * que no puede comprobarlo: sin la confirmación no publica, y `publicada_por` dice quién la dio.
  */
-export async function publicar(env: Env, bulto: { id: string; estado: string }, correo: string): Promise<{ rechazo?: Response; ya_estaba: boolean }> {
+export async function publicar(env: Env, bulto: { id: string; estado: string }, correo: string, sinCaducidad: boolean): Promise<{ rechazo?: Response; ya_estaba: boolean }> {
   const m = await filaDe(env, bulto.id);
   if (!m) return { rechazo: json({ error: 'Ese bulto no es una caja de mayoreo.' }, 409), ya_estaba: false };
   if (bulto.estado !== 'abierto') return { rechazo: json({ error: 'Esa caja ya se canceló: sus piezas volvieron a piso.' }, 409), ya_estaba: false };
   if (m.publicada_en) return { ya_estaba: true };
+  if (!sinCaducidad) {
+    const faltas = faltasDe(m.tamano, await lineasDeCaja(env, bulto.id));   // primero lo que se arregla en la caja
+    return { ya_estaba: false, rechazo: json(faltas.length ? { error: `Todavía no se puede publicar. ${faltas.join(' ')}`, faltas }
+      : { error: `Falta confirmar antes de publicar: «${CONFIRMA_CADUCIDAD}»`, falta_confirmar: 'caducidad' }, 409) };
+  }
   const t = TAMANOS[m.tamano], token = crypto.randomUUID();
   await env.DB.prepare(`update bulto_mayoreo set precio = ?2, piezas = ?3, publicada_por = ?4, publicada_en = ?5, transicion = ?6, retirada_por = null, retirada_en = null
     where bulto_id = ?1 and publicada_en is null
       and exists (select 1 from bultos where id = ?1 and estado = 'abierto' and destino = '${DESTINO_MAYOREO}')
       and ${UNIDADES} = ?3 and ${VALOR} between ?7 and ?8
       and not exists (select 1 from bulto_lineas l join productos p on p.id = l.producto_id where l.bulto_id = ?1 and l.quitada_en is null
-        and (p.categoria = '${CATEGORIA_FUERA}' or p.estado_fisico = 'caducado' or p.precio <= 0 or trim(p.nombre) = ''))
+        and (p.categoria = '${CATEGORIA_FUERA}' or p.estado_fisico = 'caducado' or p.precio <= 0 or trim(p.nombre) = '' or ${noPresentable()}))
       and not exists (select 1 from bulto_lineas l where l.bulto_id = ?1 and l.quitada_en is null group by l.producto_id having sum(l.cantidad) > ?9)`)
     .bind(bulto.id, t.precio, t.piezas, correo, new Date().toISOString(), token, t.valor_min, t.valor_max, MAX_IGUALES).run();
   const despues = await filaDe(env, bulto.id);

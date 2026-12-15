@@ -18,6 +18,14 @@ export const TOPE_POR_TAMANO = 2;
 export const DIAS_AVISO = 7;
 /** Categoría que no entra: caduca y se vende por pieza. */
 export const CATEGORIA_FUERA = 'despensa';
+/**
+ * Una pieza sin marca necesita un nombre de al menos estas palabras («pañales» o «lata chica» no le dicen al cliente qué compra).
+ * Se cuentan los espacios, igual que la sentencia que publica (src/mayoreo.ts).
+ */
+export const PALABRAS_SIN_MARCA = 3;
+export const dicePoco = (pieza) => !String(pieza.marca ?? '').trim() && String(pieza.nombre ?? '').trim().split(' ').length < PALABRAS_SIN_MARCA;
+/** El sistema no guarda fechas de caducidad: quien publica revisa la caja y lo confirma. */
+export const CONFIRMA_CADUCIDAD = 'Revisé la caja: ninguna pieza trae fecha de caducidad.';
 
 export const esTamano = (valor) => typeof valor === 'string' && Object.hasOwn(TAMANOS, valor);
 
@@ -29,7 +37,7 @@ const lista = (items) => (items.length > 5 ? `${items.slice(0, 5).join(', ')} y 
 
 /**
  * Lo que le falta o le sobra a una caja para publicarse; vacío = lista. `lineas`: una por renglón del bulto, con `producto_id`, `codigo`,
- * `nombre`, `cantidad`, `precio`, `categoria` y `estado_fisico`. Cada texto dice exactamente qué corregir.
+ * `nombre`, `marca`, `cantidad`, `precio`, `categoria`, `estado_fisico`, `sin_foto` y `nombre_interno`. Cada texto dice exactamente qué corregir.
  */
 export function faltasDe(tamano, lineas) {
   const t = TAMANOS[tamano];
@@ -58,5 +66,10 @@ export function faltasDe(tamano, lineas) {
   if (sinNombre.length) faltas.push(`Hay piezas sin nombre: el manifiesto no diría qué son. Quita o corrige: ${lista(sinNombre)}.`);
   const sinPrecio = codigos((l) => !(l.precio > 0));
   if (sinPrecio.length) faltas.push(`Hay piezas sin precio. Quita o corrige: ${lista(sinPrecio)}.`);
+  // Presentable como en el catálogo del sitio: la lista se publica con foto y con un nombre que el cliente entienda.
+  const sinFoto = codigos((l) => !!l.sin_foto);
+  if (sinFoto.length) faltas.push(`Hay piezas sin foto. Quita o tómales foto: ${lista(sinFoto)}.`);
+  const dicenPoco = codigos((l) => String(l.nombre ?? '').trim() && (!!l.nombre_interno || dicePoco(l)));
+  if (dicenPoco.length) faltas.push(`Hay piezas con un nombre que el cliente no entendería. Quita o ponles marca o un nombre más completo: ${lista(dicenPoco)}.`);
   return faltas;
 }

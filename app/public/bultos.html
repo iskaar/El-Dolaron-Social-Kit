@@ -57,6 +57,8 @@
   #bloqueo p { font-size: 22px; font-weight: 700; margin: 0 0 12px; }
   #bloqueo button, #conteo button { font-size: 18px; padding: 14px 22px; }
   #conteo input { font-size: 28px; width: 100%; margin: 8px 0; }
+  #conteo label { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; font-size: 17px; }
+  #conteo label input { width: 26px; height: 26px; flex: none; margin: 0; }
   /* #1134: medidor de una caja de mayoreo. El color nunca va solo: el texto dice qué falta, qué sobra o que ya está lista. */
   #nuevo-caja label, #tamano { max-width: 100%; }
   .medida { margin: 12px 0 0; }
@@ -103,7 +105,7 @@
         <label>Tamaño <select id="tamano"></select></label>
         <button type="button" id="crear-caja">Abrir caja de mayoreo</button>
       </div>
-      <p class="vacio">Se vende completa y con su lista publicada: no es caja sorpresa. Sale de Soledad y sus piezas quedan apartadas en la caja hasta que se venda o regrese a piso. Máximo <span id="max-iguales"></span> piezas iguales; la despensa no entra.</p>
+      <p class="vacio">Se vende completa y con su lista publicada: no es caja sorpresa. Sale de Soledad y sus piezas quedan apartadas en la caja hasta que se venda o regrese a piso. Máximo <span id="max-iguales"></span> piezas iguales. No entra la despensa ni nada con fecha de caducidad, y cada pieza va con foto y un nombre que el cliente entienda.</p>
       <p class="aviso" id="aviso-caja" role="status"></p>
     </div>
     <div class="panel" id="abierto" hidden>
@@ -211,6 +213,7 @@
   <h2 id="conteo-titulo">Cuenta las piezas de la caja</h2>
   <p class="vacio" id="conteo-texto">Cuéntalas una por una y escribe cuántas son. El bulto solo se cierra si coincide con el sistema.</p>
   <input type="text" id="conteo-n" inputmode="numeric" autocomplete="off" aria-label="Piezas contadas en la caja" maxlength="4">
+  <label id="conteo-caducidad" hidden><input type="checkbox" id="conteo-caducidad-ok"> <span id="conteo-caducidad-texto"></span></label>
   <p class="aviso" id="aviso-conteo" role="alert"></p>
   <div class="fila"><button type="button" id="conteo-ok">Cerrar e imprimir etiqueta</button><button type="button" class="claro" id="conteo-cancelar">Cancelar</button></div>
 </dialog>
@@ -218,7 +221,7 @@
 import { escucharLector } from '/lector.js';
 import { tsplBulto, conectarEtiquetera, etiqueteraLista, mandarTspl, errorEnvio } from '/etiquetera.js';
 import { agruparLineas, contadores } from '/bultos-lista.js';
-import { TAMANOS, MAX_IGUALES } from '/mayoreo-tamanos.js';
+import { TAMANOS, MAX_IGUALES, CONFIRMA_CADUCIDAD } from '/mayoreo-tamanos.js';
 
 const $ = (id) => document.getElementById(id);
 const escapar = (texto) => String(texto ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -360,6 +363,7 @@ function pintarAbierto(b) {
 /* ---------- cajas de mayoreo (#1134): tamaño y precio fijos; el medidor dice qué falta o sobra para publicar ---------- */
 $('tamano').innerHTML = Object.entries(TAMANOS).map(([c, t]) => `<option value="${c}">${t.nombre} · ${t.piezas} piezas · ${pesos(t.precio)}</option>`).join('');
 $('max-iguales').textContent = MAX_IGUALES;
+$('conteo-caducidad-texto').textContent = CONFIRMA_CADUCIDAD;
 const hace = (dias) => dias === 0 ? 'hoy' : dias === 1 ? 'hace 1 día' : `hace ${dias} días`;
 const muchosDias = (c) => c.avisar ? `<p class="muchos-dias">Lleva ${c.dias} días publicada sin venderse: regrésala a piso o avisa a gerencia.</p>` : '';
 function medidor(b) {
@@ -524,6 +528,8 @@ function pedirConteo(para) {
   conteoPara = para;
   $('conteo-texto').textContent = CONTEO[para].texto; $('conteo-ok').textContent = CONTEO[para].boton;
   $('conteo-n').value = ''; aviso('aviso-conteo', '');
+  // #1134: el sistema no guarda fechas de caducidad; quien publica revisa la caja y lo confirma aquí. El servidor no publica sin esto.
+  $('conteo-caducidad').hidden = para !== 'publicar'; $('conteo-caducidad-ok').checked = false;
   $('conteo').showModal();
   $('conteo-n').focus();
 }
@@ -536,10 +542,11 @@ $('conteo-ok').addEventListener('click', async () => {
   const dicho = $('conteo-n').value.trim();
   if (!/^\d{1,4}$/.test(dicho)) return aviso('aviso-conteo', 'Escribe cuántas piezas contaste en la caja.');
   if (Number(dicho) !== abierto.piezas) return aviso('aviso-conteo', `Contaste ${Number(dicho)} y el sistema tiene ${abierto.piezas}: revisa la lista antes de ${conteoPara === 'publicar' ? 'publicar' : 'cerrar'}.`);
+  if (conteoPara === 'publicar' && !$('conteo-caducidad-ok').checked) return aviso('aviso-conteo', 'Revisa que ninguna pieza traiga fecha de caducidad y marca la casilla.');
   const folio = abierto.folio;
   $('conteo').close();
   if (conteoPara === 'publicar') {
-    const r = await pedir(`/api/bultos/${folio}/publicar`, {}).catch(() => ({ ok: false, cuerpo: { error: 'Sin red. Intenta otra vez.' } }));
+    const r = await pedir(`/api/bultos/${folio}/publicar`, { sin_caducidad: true }).catch(() => ({ ok: false, cuerpo: { error: 'Sin red. Intenta otra vez.' } }));
     if (!r.ok) {
       if (r.cuerpo.faltas && abierto?.folio === folio) await abrir(folio);   // la caja cambió: el medidor se pone al día
       return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo publicar.');
