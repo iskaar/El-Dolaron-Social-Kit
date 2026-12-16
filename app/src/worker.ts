@@ -57,6 +57,7 @@ import { reporteDolarones } from './reportes-dolarones.ts';
 import { rutaPlano } from './plano.ts';
 import { misRetos, metaCaja, otorgarLogros, esCorridaDiaria } from './retos.ts';
 import { rutaTablero } from './tablero.ts';
+import { acreditadaSql } from './netas.ts';
 import { diaTienda, hoyTienda, rangoDias, rangoDe, delDia, DIA, reportes, RangoInvalido } from './reportes.ts';
 import { reporteResumen } from './reportes-resumen.ts';
 import { reporteInventario } from './reportes-inventario.ts';
@@ -2337,12 +2338,13 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   const sentenciasDe = () => [
     // Primero: si el descuento venció o dejó de ser de este ticket mientras tanto, la venta completa no se escribe (Issue #845).
     ...(guardaDescuento ? [guardaDescuento] : []),
+    // #1142: `tienda` es la de la caja que cobra (corte, existencias, devoluciones); `tienda_acreditada`, la que atendió al cliente (mérito).
     env.DB.prepare(
       `insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en, cliente_id, dolarones,
-                           caja, cajero, pedido_hash, imprimir_en, descuento, descuento_id, promo, anticipo, pedido_id, vendedora, tienda)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                           caja, cajero, pedido_hash, imprimir_en, descuento, descuento_id, promo, anticipo, pedido_id, vendedora, tienda, tienda_acreditada)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(id, total, formaPago, efectivo, Math.max(0, efectivo - aPagar), creadoEn, ahora, clienteId, dolarones,
-      caja, correo, pedidoHash, imprimirEn, descuento, descuentoId, promo, anticipo, pedidoId, vendedora, tienda),
+      caja, correo, pedidoHash, imprimirEn, descuento, descuentoId, promo, anticipo, pedidoId, vendedora, tienda, conPedido?.acreditada ?? tienda),
     ...(transf ? [sentenciaTransferencia(env, transf, correo, ahora, 'venta', { venta: id })] : []),
     ...preparado.lineas.map((l) =>
       env.DB.prepare(
@@ -2480,7 +2482,7 @@ async function tomarImpresion(id: string, request: Request, env: Env, correo: st
 
 // Lo que lleva un renglon de la lista de tickets (ticket.js `renglonTicket`), del dia o del rango.
 const COLUMNAS_TICKET = `v.id, v.total, v.forma_pago, v.cancelada, v.creado_en, v.dolarones, v.devuelto, v.dolarones_devueltos,
-            v.caja, v.cajero, v.vendedora, v.tienda, v.cliente_id is not null as con_socio,
+            v.caja, v.cajero, v.vendedora, v.tienda, ${acreditadaSql('v')} as tienda_acreditada, v.cliente_id is not null as con_socio,
             (select group_concat(nombre, ' · ') from venta_lineas where venta_id = v.id) as piezas,
             (select coalesce(sum(cantidad), 0) from venta_lineas where venta_id = v.id) as cantidad,
             (select coalesce(sum(cancelada_cantidad), 0) from venta_lineas where venta_id = v.id) as cancelada_cantidad`;
@@ -2643,9 +2645,10 @@ function filtrosTickets(url: URL) {
     const valor = q.get(campo);
     if (valor) { filtros.push(`v.${campo} = ?`); datos.push(valor); }
   }
-  // #798: la tienda donde se cobró (ventas.tienda). Una clave que no existe no filtra nada: igual que `forma_pago` inválida.
+  // #798 / #1142: la tienda a la que se acredita la venta (la que atendió al cliente; sin pedido o antes de la migración 102, la que cobró), igual que
+  // las tarjetas de /reportes: así la lista cuadra con ellas. Una clave que no existe no filtra nada: igual que `forma_pago` inválida.
   const tienda = q.get('tienda');
-  if (esTienda(tienda)) { filtros.push('v.tienda = ?'); datos.push(tienda); }
+  if (esTienda(tienda)) { filtros.push(`${acreditadaSql('v')} = ?`); datos.push(tienda); }
   const estado = q.get('estado');
   if (estado === 'vigente') filtros.push('v.cancelada = 0');
   if (estado === 'cancelado') filtros.push('v.cancelada = 1');

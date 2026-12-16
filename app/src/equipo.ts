@@ -9,7 +9,7 @@
  * del esquema nuevo: sin ella, o antes de ella, no hay bono por tienda (las semanas ya asentadas con el esquema anterior no se tocan). Todo en centavos enteros; el bono se paga como
  * `nomina_movimientos` tipo 'bono' (nomina.ts) y los Dolarones como lotes 'reto' de id fijo (dolarones.ts).
  */
-import { lineasNetas } from './netas.ts';
+import { lineasNetas, acreditadaSql } from './netas.ts';
 import { atiende } from './cajeros.ts';
 import { leerRoles, esTienda, TIENDAS, TIENDA_CENTRAL, type Tienda } from './cuentas.ts';
 import { acreditarReto } from './dolarones.ts';
@@ -99,7 +99,7 @@ export function bonoAlcanzado(ventas: number, linea: number, tope: number, pb: n
 }
 
 /**
- * Para cada lunes y cada tienda: ventas netas (mismo neto que el Resumen, por `ventas.tienda`), venta minima (`linea`), meta alcanzada, bolsa y la parte de cada empleada ligada a
+ * Para cada lunes y cada tienda: ventas netas (mismo neto que el Resumen, por la tienda a la que se ACREDITA la venta, #1142), venta minima (`linea`), meta alcanzada, bolsa y la parte de cada empleada ligada a
  * una cuenta de ESA tienda (`usuarios.tienda`; '' = la central). `alcanzada` = alcanzo al menos Meta 1 (`ventas >= meta1`).
  * Las ventas de revendedoras NO cuentan (decision de Isaac, #998): el ticket cuyo pedido es de una cuenta con rol `revendedora` (la misma regla que
  * `comisionDelMes` y los canales del Resumen) queda fuera del total, asi que tampoco mueve la linea, las metas, la bolsa ni el record. El Resumen no cambia.
@@ -116,7 +116,7 @@ export async function semanasBono(env: Env, lunes: string[], config?: ConfigBono
   const ultimo = sumarDias([...lunes].sort().at(-1)!, 7);   // el lunes siguiente: limite exclusivo
   const { results: ventas } = await env.DB.prepare(
     `${lineasNetas('v.creado_en >= ? and v.creado_en < ?')}
-     select date(datetime(n.creado_en, '-6 hours'), 'weekday 0', '-6 days') as lunes, v.tienda, coalesce(sum(n.neta), 0) as total
+     select date(datetime(n.creado_en, '-6 hours'), 'weekday 0', '-6 days') as lunes, ${acreditadaSql('v')} as tienda, coalesce(sum(n.neta), 0) as total
      from netas n join ventas v on v.id = n.venta
        left join pedidos p on p.id = v.pedido_id
        left join usuarios u on u.correo = p.vendedora and (',' || u.roles || ',') like '%,revendedora,%'

@@ -3,8 +3,9 @@
 // categorias y la meta del mes. Las ventas salen de `lineasNetas` (mismo neto que /api/reportes), los gastos de la misma
 // definicion que el tablero de inversionistas. Ocho consultas, todas sobre un rango: nada por producto. Con tienda (#1110) los gastos y la nomina son
 // los de esa tienda y se avisa de lo que aun no tiene tienda.
-// Sin tienda trae ademas `tiendas` (#1108): el comparativo de las tres sale de la misma consulta 1, con `v.tienda` en el group by.
-import { lineasNetas } from './netas.ts';
+// Sin tienda trae ademas `tiendas` (#1108): el comparativo de las tres sale de la misma consulta 1, con la tienda ACREDITADA en el group by (#1142:
+// la que atendio al cliente; los descuentos y la primera venta siguen siendo de la tienda que cobro).
+import { lineasNetas, acreditadaSql } from './netas.ts';
 import { GASTOS_DEL_MES, tiendaDeCajaSql } from './gastos.ts';
 import { diaTienda, rangoDe } from './reportes.ts';
 import { TIENDAS, esTienda, type Tienda } from './cuentas.ts';
@@ -39,7 +40,7 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
   const pedida = url.searchParams.get('tienda') ?? '';
   if (pedida && !esTienda(pedida)) return json({ error: 'Tienda invalida.' }, 400);
   const tienda: Tienda | null = esTienda(pedida) ? pedida : null;
-  const deTienda = tienda ? ` and v.tienda = '${tienda}'` : '';          // la clave sale de TIENDAS: segura en el SQL
+  const deTienda = tienda ? ` and ${acreditadaSql('v')} = '${tienda}'` : '';          // la clave sale de TIENDAS: segura en el SQL
   const deTiendaSola = tienda ? ` and tienda = '${tienda}'` : '';
 
   const comparar = url.searchParams.get('comparar') || 'anterior';
@@ -64,12 +65,12 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
     // 1. Ventas netas, tickets y piezas por dia, canal y tienda. Un ticket tiene un solo dia, un solo canal y una sola tienda: los tickets suman sin repetirse.
     env.DB.prepare(
       `${lineasNetas(`v.creado_en >= ? and v.creado_en < ?${deTienda}`)}
-       select ${diaTienda('n.creado_en')} as dia, ${CANAL} as canal, v.tienda as tienda,
+       select ${diaTienda('n.creado_en')} as dia, ${CANAL} as canal, ${acreditadaSql('v')} as tienda,
          count(distinct n.venta) as tickets, coalesce(sum(n.neta), 0) as ventas, coalesce(sum(n.cant), 0) as piezas
        from netas n join ventas v on v.id = n.venta
          left join pedidos p on p.id = v.pedido_id
          left join usuarios u on u.correo = p.vendedora and (',' || u.roles || ',') like '%,revendedora,%'
-       where n.propietario = 'dolaron' group by dia, canal, v.tienda`,
+       where n.propietario = 'dolaron' group by 1, 2, 3`,
     ).bind(ventasDesde, ventasHasta).all<{ dia: string; canal: string; tienda: string; tickets: number; ventas: number; piezas: number }>(),
     // 2. Por categoria (las bandas juntas, como /api/reportes), el periodo y la comparacion en la misma pasada.
     env.DB.prepare(

@@ -8,7 +8,7 @@
  */
 
 import { cajaDe } from './corte.ts';
-import { TIENDA_CENTRAL, TIENDAS, esTienda, tiendaDeCaja, cajasDe, type Tienda } from './cuentas.ts';
+import { TIENDA_CENTRAL, TIENDAS, esTienda, esRevendedora, leerRoles, tiendaDeCaja, cajasDe, type Tienda, type Usuario } from './cuentas.ts';
 import { sentenciasMover, esExistenciaInsuficiente, enTiendaSql } from './existencias.ts';
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
 import { sumarMeses } from './dolarones.ts';
@@ -180,7 +180,7 @@ export async function enPedido(env: Env, productoId: string): Promise<boolean> {
 export async function sentenciasDePedido(env: Env, p: {
   pedidoId: string; ventaId: string; anticipo: number; ahora: string; tienda: string;
   total: number; porPagar: number; lineas: { producto_id: string; cantidad: number; precio: number }[];
-}): Promise<{ ok: true; sentencias: D1PreparedStatement[] } | { ok: false; error: string; status: number }> {
+}): Promise<{ ok: true; sentencias: D1PreparedStatement[]; acreditada: string } | { ok: false; error: string; status: number }> {
   const pedido = await env.DB.prepare('select saldo, saldo_vence_en, estado, entrega, revision, liquidado_en, recoge_en, id, vendedora from pedidos where id = ?')
     .bind(p.pedidoId).first<{ id: string; vendedora: string; saldo: number; saldo_vence_en: string; estado: string; entrega: string; revision: number; liquidado_en: string | null; recoge_en: string }>();
   if (!pedido) return { ok: false, status: 409, error: 'El pedido no existe.' };
@@ -222,6 +222,9 @@ export async function sentenciasDePedido(env: Env, p: {
     return { ok: false, status: 409, error: 'El saldo del pedido cambió. Vuelve a cargarlo.' };
   return {
     ok: true,
+    // #1142: el ticket que liquida un apartado se acredita a la tienda que atendió al cliente; el que solo gasta un saldo a favor (pedido cancelado o
+    // vencido, que ya no se entrega) es una venta de mostrador de la caja que cobra.
+    acreditada: pedido.estado === 'apartado' ? await tiendaAtendio(env, p.pedidoId) ?? p.tienda : p.tienda,
     sentencias: [
       ...devolverApartado(env, p.pedidoId, p.ahora),
       env.DB.prepare(
@@ -239,6 +242,26 @@ export async function sentenciasDePedido(env: Env, p: {
   };
 }
 
+/**
+ * #1142: la tienda que ATENDIÓ al cliente de un pedido, y a la que se acredita su venta (ventas.tienda_acreditada). Mismo criterio de #920 (`deTienda`)
+ * pero hacia una sola tienda y sin mirar `recoge_en` salvo al final: (1) la tienda de la caja que lo levantó; (2) sin caja, la tienda de la cuenta de
+ * personal que lo levantó desde /vender (sin tienda = Soledad, como `tiendaDe`); (3) revendedora externa sin tienda, portal y pago en línea: nadie de una
+ * tienda atendió, se acredita a la que entrega (`recoge_en`). Todo sale del pedido en el servidor; el navegador no lo propone.
+ */
+export function tiendaQueAtendio(p: { caja: string; recoge_en: string }, cuenta: { tienda: string; roles: string } | null): string {
+  if (p.caja) return tiendaDeCaja(p.caja);
+  if (esTienda(cuenta?.tienda)) return cuenta!.tienda;
+  if (cuenta && !esRevendedora({ activo: true, roles: leerRoles(cuenta.roles) } as Usuario)) return TIENDA_CENTRAL;
+  return esTienda(p.recoge_en) ? p.recoge_en : TIENDA_CENTRAL;
+}
+
+/** `tiendaQueAtendio` de un pedido guardado; null si el pedido no existe todavía (el que se crea en el mismo batch que su venta). */
+export async function tiendaAtendio(env: Env, pedidoId: string): Promise<string | null> {
+  const f = await env.DB.prepare(`select p.caja, p.recoge_en, u.tienda, u.roles from pedidos p left join usuarios u on u.correo = p.vendedora where p.id = ?`)
+    .bind(pedidoId).first<{ caja: string; recoge_en: string; tienda: string | null; roles: string | null }>();
+  return f ? tiendaQueAtendio(f, f.roles === null ? null : { tienda: f.tienda ?? '', roles: f.roles }) : null;
+}
+
 export const saldoDe = async (env: Env, pedidoId: string) =>
   (await env.DB.prepare('select saldo from pedidos where id = ?').bind(pedidoId).first<{ saldo: number }>())?.saldo ?? 0;
 
@@ -254,8 +277,9 @@ export async function ventaDePaquete(env: Env, pedidoId: string, ventaId: string
   if (!vale.ok) throw new Error(vale.error);
   return [
     env.DB.prepare(`insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en,
-      caja, cajero, anticipo, pedido_id, tienda) values (?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(ventaId, total, formaPago, ahora, ahora, caja, correo, total, pedidoId, tiendaDeCaja(caja)),
+      caja, cajero, anticipo, pedido_id, tienda, tienda_acreditada) values (?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(ventaId, total, formaPago, ahora, ahora, caja, correo, total, pedidoId, tiendaDeCaja(caja),
+        (await tiendaAtendio(env, pedidoId)) ?? tiendaDeCaja(caja)),   // #1142: sin pedido guardado aún, es el que levanta esta misma caja
     env.DB.prepare(`insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad, propietario)
       select ?1, p.id, p.codigo, p.nombre, l.precio, l.cantidad, 'dolaron'
       from pedido_lineas l join productos p on p.id = l.producto_id where l.pedido_id = ?2

@@ -292,7 +292,7 @@ export function porTiendaHtml(d) {
 /** El aviso de arriba de Finanzas con una tienda elegida: de que es cada cifra y cuanto falta por asignar. */
 export function avisoTienda(d) {
   if (!d.tienda) return '';
-  return `Con una tienda elegida, las ventas, las diferencias de corte y lo cobrado por forma de pago son de esa tienda; los gastos y la nómina, los que tienen su tienda. Los gastos generales («Todo el negocio») y los pagos a inversionistas no se reparten entre tiendas: elige «Todas las tiendas» para verlos.${d.gastos_sin_asignar > 0 ? ` En el periodo hay ${pesos(d.gastos_sin_asignar)} de gastos y nómina sin tienda: asígnalos en Gastos para que cuenten aquí.` : ''}`;
+  return `Con una tienda elegida, las ventas son las que atendió esa tienda (aunque se hayan cobrado en otra); las diferencias de corte y lo cobrado por forma de pago son del dinero de sus cajas, así que pueden no coincidir con las ventas; los gastos y la nómina, los que tienen su tienda. Los gastos generales («Todo el negocio») y los pagos a inversionistas no se reparten entre tiendas: elige «Todas las tiendas» para verlos.${d.gastos_sin_asignar > 0 ? ` En el periodo hay ${pesos(d.gastos_sin_asignar)} de gastos y nómina sin tienda: asígnalos en Gastos para que cuenten aquí.` : ''}`;
 }
 
 /* ---------- gastos en el tiempo, formas de pago y cortes: ejes, tablas y graficas ---------- */
