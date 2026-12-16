@@ -957,7 +957,7 @@ async function contarAvisos() {
   try {
     const r = await fetch('/api/avisos');
     if (!r.ok) return;
-    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], recolecciones = [], chat = 0, whatsapp = 0 } = await r.json();
+    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], traspasos = [], recolecciones = [], chat = 0, whatsapp = 0 } = await r.json();
     chatCaja.avisar({ chat, whatsapp });   // #1114: marca del botón «Chat»
     const partes = [];
     // #800: apartados de esta tienda por atender (la página vieja en caché no trae estas listas: quedan vacías).
@@ -966,6 +966,10 @@ async function contarAvisos() {
     if (por_mandar.length) partes.push(`🚚 ${pieza(por_mandar.length)} por mandar a otra tienda`);
     if (por_llegar.length) partes.push(`📥 ${pieza(por_llegar.length)} por llegar: marca «Ya llegó»`);
     if (por_regresar.length) partes.push(`↩ ${pieza(por_regresar.length)} por regresar al piso`);
+    // #1141: traspasos entre tiendas (la página vieja en caché no trae la lista: queda vacía). Gerencia ve todos; aquí solo cuenta lo que esta cuenta puede resolver.
+    const piden = traspasos.filter((t) => t.acciones.includes('mandar')).length, vienen = traspasos.filter((t) => t.acciones.includes('llego')).length;
+    if (piden) partes.push(`🔁 ${piden} traspaso${piden === 1 ? '' : 's'} que otra tienda te pide: mándalo${piden === 1 ? '' : 's'}`);
+    if (vienen) partes.push(`📥 ${vienen} traspaso${vienen === 1 ? '' : 's'} en camino a tu tienda: marca «Ya llegó»`);
     if (ml.length) partes.push(`📦 ${ml.length} venta${ml.length === 1 ? '' : 's'} de Mercado Libre por atender`);
     if (transferencias.length) partes.push(`⚠ ${transferencias.length} transferencia${transferencias.length === 1 ? '' : 's'} por validar con gerencia`);
     // #1018: un renglón por entrega que gerencia recogió hoy y la caja aún no firma (la página vieja en caché no trae la lista: queda vacía).

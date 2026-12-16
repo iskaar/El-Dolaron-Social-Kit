@@ -371,9 +371,19 @@
     <div class="acciones columna"><button id="descargar" type="button" disabled>Guardar las fotos y abrir WhatsApp</button><a id="abrir-wa" class="boton" target="_blank" rel="noopener">Abrir WhatsApp</a></div>
   </details>
 </dialog>
+<dialog id="dlg-pedir" aria-labelledby="titulo-pedir">
+  <h2 id="titulo-pedir" tabindex="-1">Pedir a otra tienda</h2><p id="pieza-pedir" class="grande"></p>
+  <form id="form-pedir">
+    <p class="nota">Sin apartado y sin dinero. La otra tienda recibe el aviso y te la manda; cuando llegue, márcala «Ya llegó» en Avisos y será de tu tienda.</p>
+    <div id="bloque-pedir-cantidad"><label for="pedir-cantidad">¿Cuántas?</label><input id="pedir-cantidad" type="number" inputmode="numeric" min="1" max="99" value="1"></div>
+    <label for="pedir-nota">Nota (opcional)</label><textarea id="pedir-nota" rows="2" maxlength="200"></textarea>
+    <p id="aviso-pedir" class="aviso" role="status" aria-live="polite"></p>
+    <div class="acciones"><button id="enviar-pedir" class="principal" type="submit">Pedir</button><button id="cerrar-pedir" type="button">Volver</button></div>
+  </form>
+</dialog>
 <template id="tarjeta"><article class="pieza">
   <img width="320" height="320" loading="lazy" decoding="async"><div class="detalle">
-    <h2></h2><div class="precio"></div><div class="codigo"></div><div class="nota talla"></div><div class="nota donde"></div><div class="motivo fuerte" hidden></div><div class="marca"></div>
+    <h2></h2><div class="precio"></div><div class="codigo"></div><div class="nota talla"></div><div class="nota donde"></div><div class="pedir-a"></div><div class="motivo fuerte" hidden></div><div class="marca"></div>
     <label class="check"><input type="checkbox"><span class="txt-elegir">Seleccionar</span></label><div class="cola"></div>
     <button type="button" class="principal compartir-uno">Compartir</button><button type="button" class="vendida" hidden>Ya la vendí</button><button type="button" class="quiere">La quiere</button>
   </div>
@@ -496,6 +506,16 @@ function pintarPiezas() {
       donde.textContent = '';
       textoEn(donde, 'span', 'Está en ', 'sr-only');
       for (const nombre of p.tiendas) { textoEn(donde, 'span', nombre === nombreMiTienda ? `${nombre} · aquí` : nombre, `chip ${nombre === nombreMiTienda ? 'ok' : 'cerrada'}`); donde.append(' '); }
+    }
+    // #1141: personal de tienda: «Pedir a <tienda>» por cada otra tienda donde está la pieza (el servidor decide el destino: la tienda de esta cuenta).
+    if (conVista() && miTienda) {
+      for (const nombre of p.tiendas ?? []) {
+        const clave = listaTiendas.find((t) => t.nombre === nombre)?.clave;
+        if (!clave || clave === miTienda) continue;
+        const pedir = textoEn(tarjeta.querySelector('.pedir-a'), 'button', `Pedir a ${nombre}`);
+        pedir.type = 'button';
+        pedir.addEventListener('click', () => abrirPedir(p, clave, nombre));
+      }
     }
     const motivo = tarjeta.querySelector('.motivo');
     motivo.textContent = p.motivo ?? '';
@@ -795,6 +815,39 @@ function mostrar(nueva) {
 $('ver-piezas').addEventListener('click', () => mostrar('piezas'));
 $('ver-interesados').addEventListener('click', () => mostrar('interesados'));
 $('ver-mias').addEventListener('click', () => { vistaMias = { mes: '', q: '' }; $('q-mias').value = ''; mostrar('mias'); });   // la pestaña siempre abre lo de hoy
+
+/* ---------- Pedir una pieza a otra tienda (#1141, solo personal) ---------- */
+let pedido = null;   // { id, producto_id, origen }: el mismo UUID en cada reintento, así un toque repetido no crea otra solicitud
+function abrirPedir(p, clave, nombre) {
+  pedido = { id: crypto.randomUUID(), producto_id: p.id, origen: clave, generica: /^(SK|CR)\d+$/.test(p.codigo ?? '') };
+  $('titulo-pedir').textContent = `Pedir a ${nombre}`;
+  $('pieza-pedir').textContent = `${p.nombre} · ${p.codigo}`;
+  $('bloque-pedir-cantidad').hidden = !pedido.generica;
+  $('pedir-cantidad').value = '1';
+  $('pedir-nota').value = '';
+  decir('aviso-pedir', '');
+  $('dlg-pedir').showModal();
+}
+$('cerrar-pedir').addEventListener('click', () => $('dlg-pedir').close());
+$('form-pedir').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (enviando || !pedido) return;
+  enviando = true;
+  $('enviar-pedir').disabled = true;
+  try {
+    const cuerpo = { ...pedido, nota: $('pedir-nota').value.trim(), ...(pedido.generica ? { cantidad: Number($('pedir-cantidad').value) || 1 } : {}) };
+    delete cuerpo.generica;
+    const r = await api('/api/traspasos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
+    pedido = null;
+    $('dlg-pedir').close();
+    resultado(`✓ Pedida a ${r.origen_nombre}. Cuando te la manden, márcala «Ya llegó» en Avisos.`);
+  } catch (error) {
+    // Sin PIN (401) la computadora de caja abre su ventana de PIN: se vuelve a tocar «Pedir» con el mismo identificador.
+    decir('aviso-pedir', error.status === 401 ? 'Escribe tu PIN de cajero y toca «Pedir» otra vez.' : mensaje(error), true);
+  }
+  enviando = false;
+  $('enviar-pedir').disabled = false;
+});
 
 /* ---------- Ya la vendí (solo revendedoras, #575): aparta 48 h sin anticipo ---------- */
 
