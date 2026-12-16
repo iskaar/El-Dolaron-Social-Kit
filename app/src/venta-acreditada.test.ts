@@ -46,7 +46,9 @@ function montar() {
     assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
     return id;
   };
-  const venta = (id: string) => ({ ...t.db.prepare('select tienda, tienda_acreditada, anticipo, total from ventas where id = ?').get(id) } as { tienda: string; tienda_acreditada: string; anticipo: number; total: number });
+  /** `tienda_acreditada` es la que leen los reportes (vacía = la de la caja); `guardada`, lo que dice la columna. */
+  const venta = (id: string) => ({ ...t.db.prepare(`select tienda, coalesce(nullif(tienda_acreditada, ''), tienda) as tienda_acreditada, anticipo, total, tienda_acreditada as guardada
+    from ventas where id = ?`).get(id) } as { tienda: string; tienda_acreditada: string; anticipo: number; total: number; guardada: string });
   const unidades = (clave: string) => (t.db.prepare('select unidades from existencia_tienda where producto_id = ? and tienda = ?').get(PRODUCTO, clave) as { unidades: number }).unidades;
   const ventasDe = async (clave = '') => {
     const r = await pedir(DUENO, `/api/reportes/resumen?dias=1${clave ? `&tienda=${clave}` : ''}`);
@@ -61,7 +63,7 @@ test('levantado en Salk con anticipo, recoge y se liquida en Romero: el dinero y
   m.db.prepare("insert into config (clave, valor) values ('meta_ventas_mes_salk', '10000000'), ('meta_ventas_mes_romero', '10000000')").run();
   const pedido = await m.apartar('salk', 'romero');
   const id = await m.cobrar(pedido, 'romero');
-  assert.deepEqual(m.venta(id), { tienda: 'romero', tienda_acreditada: 'salk', anticipo: 10000, total: 25000 });
+  assert.deepEqual(m.venta(id), { tienda: 'romero', tienda_acreditada: 'salk', anticipo: 10000, total: 25000, guardada: 'salk' });
   // El corte de Salk cuenta el anticipo; el de Romero, la liquidación. La existencia sale de Romero, donde estaba la pieza.
   const corte = (t: T) => m.pedir(CAJERA[t], '/api/cortes', { id: crypto.randomUUID(), caja: CAJA[t], efectivo_contado: 1, tarjeta_terminal: 0 });
   const cSalk = await corte('salk'), cRomero = await corte('romero');
@@ -102,7 +104,7 @@ test('levantado en Salk con anticipo, recoge y se liquida en Romero: el dinero y
 test('recogido en la misma tienda que lo levantó: todo igual que hoy', async () => {
   const m = montar();
   const id = await m.cobrar(await m.apartar('salk', 'salk'), 'salk');
-  assert.deepEqual(m.venta(id), { tienda: 'salk', tienda_acreditada: 'salk', anticipo: 10000, total: 25000 });
+  assert.deepEqual(m.venta(id), { tienda: 'salk', tienda_acreditada: 'salk', anticipo: 10000, total: 25000, guardada: '' }, 'misma tienda: la columna queda vacía');
   assert.deepEqual([(await m.ventasDe('salk')).totales.ventas, (await m.ventasDe('romero')).totales.ventas], [25000, 0]);
 });
 

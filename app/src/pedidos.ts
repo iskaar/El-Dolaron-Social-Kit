@@ -272,14 +272,15 @@ export const saldoDe = async (env: Env, pedidoId: string) =>
  */
 export async function ventaDePaquete(env: Env, pedidoId: string, ventaId: string, total: number, ahora: string,
   correo: string, caja: string, formaPago: string): Promise<D1PreparedStatement[]> {
+  // #1142: la tienda que atendió al cliente; sin pedido guardado aún, es la caja que lo levanta. En la venta va vacía si es la misma que cobra.
+  const acreditada = (await tiendaAtendio(env, pedidoId)) ?? tiendaDeCaja(caja);
   const vale = await sentenciasVale(env, { ventaId, clienteId: null, codigo: '', dolarones: 0,
     total, autor: correo, ahora: new Date(ahora) });
   if (!vale.ok) throw new Error(vale.error);
   return [
     env.DB.prepare(`insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en,
       caja, cajero, anticipo, pedido_id, tienda, tienda_acreditada) values (?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(ventaId, total, formaPago, ahora, ahora, caja, correo, total, pedidoId, tiendaDeCaja(caja),
-        (await tiendaAtendio(env, pedidoId)) ?? tiendaDeCaja(caja)),   // #1142: sin pedido guardado aún, es el que levanta esta misma caja
+      .bind(ventaId, total, formaPago, ahora, ahora, caja, correo, total, pedidoId, tiendaDeCaja(caja), acreditada === tiendaDeCaja(caja) ? '' : acreditada),
     env.DB.prepare(`insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad, propietario)
       select ?1, p.id, p.codigo, p.nombre, l.precio, l.cantidad, 'dolaron'
       from pedido_lineas l join productos p on p.id = l.producto_id where l.pedido_id = ?2

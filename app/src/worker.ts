@@ -2338,13 +2338,14 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   const sentenciasDe = () => [
     // Primero: si el descuento venció o dejó de ser de este ticket mientras tanto, la venta completa no se escribe (Issue #845).
     ...(guardaDescuento ? [guardaDescuento] : []),
-    // #1142: `tienda` es la de la caja que cobra (corte, existencias, devoluciones); `tienda_acreditada`, la que atendió al cliente (mérito).
+    // #1142: `tienda` es la de la caja que cobra (corte, existencias, devoluciones); `tienda_acreditada`, la que atendió al cliente (mérito), solo si
+    // es otra: '' = la de la caja (mostrador y casi todo pedido).
     env.DB.prepare(
       `insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en, cliente_id, dolarones,
                            caja, cajero, pedido_hash, imprimir_en, descuento, descuento_id, promo, anticipo, pedido_id, vendedora, tienda, tienda_acreditada)
        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(id, total, formaPago, efectivo, Math.max(0, efectivo - aPagar), creadoEn, ahora, clienteId, dolarones,
-      caja, correo, pedidoHash, imprimirEn, descuento, descuentoId, promo, anticipo, pedidoId, vendedora, tienda, conPedido?.acreditada ?? tienda),
+      caja, correo, pedidoHash, imprimirEn, descuento, descuentoId, promo, anticipo, pedidoId, vendedora, tienda, conPedido?.acreditada === tienda ? '' : conPedido?.acreditada ?? ''),
     ...(transf ? [sentenciaTransferencia(env, transf, correo, ahora, 'venta', { venta: id })] : []),
     ...preparado.lineas.map((l) =>
       env.DB.prepare(
