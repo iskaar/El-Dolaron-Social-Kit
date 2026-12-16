@@ -2,7 +2,8 @@
  * Bultos (Issue #795, R4 de #793): la mercancía se captura y etiqueta en Soledad, se arma un bulto escaneando cada etiqueta, se cierra y
  * se sella con su folio impreso; al llegar, la sucursal escribe o escanea el folio y sus piezas entran a su existencia.
  *
- * Estados: abierto → cerrado (en camino) → recibido; un bulto abierto se puede cancelar (todo vuelve al origen).
+ * Estados: abierto → cerrado (en camino) → recibido; un bulto abierto se puede cancelar (todo vuelve al origen). Un traspaso (#1141, traspasos.ts)
+ * es un bulto de una pieza: gerencia lo cierra «no llegó» y por eso su trigger (migración 101) deja pasar cerrado → cancelado solo a esos bultos.
  * Cada escritura de existencia va en el mismo batch que su renglón del bulto. Lo que no se puede garantizar con filas modificadas
  * (D1 no aborta con cero filas) lo garantizan los triggers de la migración 077 y las sentencias que comparan el token de la
  * transición (`bultos.transicion`): un reintento no mueve existencia dos veces.
@@ -149,7 +150,7 @@ const devolverLinea = (env: Env, origen: string, lineaId: string, token: string,
  * Todas las unidades activas del bulto entran a `tienda` en un solo batch, solo si ESTE intento fue el que cambió el estado del bulto
  * (token de `transicion` y estado esperado). Recibir suma al destino; cancelar regresa al origen.
  */
-function entrarAlBulto(env: Env, b: Bulto, tienda: string, token: string, estado: 'recibido' | 'cancelado', ahora: string): D1PreparedStatement[] {
+export function entrarAlBulto(env: Env, b: Pick<Bulto, 'id'>, tienda: string, token: string, estado: 'recibido' | 'cancelado', ahora: string): D1PreparedStatement[] {
   const propio = `exists (select 1 from bultos where id = ?1 and transicion = ?2 and estado = '${estado}')`;
   const activas = '(select coalesce(sum(l.cantidad), 0) from bulto_lineas l where l.bulto_id = ?1 and l.producto_id = ##.producto_id and l.quitada_en is null)';
   if (tienda === TIENDA_CENTRAL) {
@@ -166,7 +167,7 @@ function entrarAlBulto(env: Env, b: Bulto, tienda: string, token: string, estado
   ];
 }
 
-const conciliar = (env: Env, ctx: ExecutionContext, productoIds: string[], tiendas: string[]) => {
+export const conciliar = (env: Env, ctx: ExecutionContext, productoIds: string[], tiendas: string[]) => {
   // Solo Soledad publica en Mercado Libre: meter la última unidad a un bulto la pausa por la conciliación que ya existe.
   if (tiendas.includes(TIENDA_CENTRAL) && productoIds.length) ctx.waitUntil(conciliarSeguro(env, { productoIds: [...new Set(productoIds)] }));
 };
@@ -176,9 +177,9 @@ const normalizarCodigo = (texto: unknown) => {
   return /^\d+$/.test(limpio) ? `ED-${limpio.padStart(6, '0')}` : limpio;
 };
 
-interface PiezaBulto { id: string; codigo: string; nombre: string }
+export interface PiezaBulto { id: string; codigo: string; nombre: string }
 /** La pieza de un código escaneado, si puede viajar en un bulto; si no, el rechazo que dice por qué. La usan armar y las diferencias. */
-async function piezaQueViaja(env: Env, texto: unknown): Promise<PiezaBulto | Response> {
+export async function piezaQueViaja(env: Env, texto: unknown): Promise<PiezaBulto | Response> {
   const codigo = normalizarCodigo(texto);
   if (leerFolio(codigo)) return json({ error: 'Eso es el folio de un bulto, no una pieza.' }, 400);
   const pieza = await env.DB.prepare(`select id, codigo, nombre, sin_inventario, propietario, estado_analisis from productos where codigo = ?`)

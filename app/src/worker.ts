@@ -43,6 +43,7 @@ import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.t
 import { aplicarOverridesEnv, rutaCm } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
 import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto } from './bultos.ts';
+import { rutaTraspasos, avisosDeTraspasos } from './traspasos.ts';
 import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO } from './piezas.ts';
 import { rutaSolicitudesPrecio, crearSolicitud } from './solicitudes-precio.ts';
 import { UPC_VISIBLE, MISMO_UPC, claveTalla, PIEZA_UPC, CAPTURA_SUMADA, conflictoCapturaSumada, capturaSumada, sumarCaptura, conflictoUpc, corregirUpc, upcValido, type PiezaUpc } from './upc-inventario.ts';
@@ -3249,7 +3250,7 @@ export default {
         const gerencia = !!usuario?.roles.includes('dueno');
         const tiendas = gerencia ? Object.keys(TIENDAS) : [tienda];
         const ml = gerencia || tienda === TIENDA_CENTRAL ? await (await avisosPendientes(env)).json() as object : { ventas_ml: [] };
-        return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas),
+        return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas), traspasos: await avisosDeTraspasos(env, tiendas, gerencia),   // #1141: pedir una pieza a otra tienda
           recolecciones: await recoleccionesSinFirma(env, tiendas, correo),   // #1018: entregas de hoy que la caja aún no firma
           whatsapp: await esperandoWhatsApp(env, [tienda]),
           chat: await ultimoDeChat(env, tienda, gerencia) });   // #1114: id del último mensaje interno que no escribió esta tienda (0 = nada)   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
@@ -3404,6 +3405,10 @@ export default {
 
       if (pathname === '/api/bultos' || pathname.startsWith('/api/bultos/')) {
         return await rutaBultos(request, env, ctx, url, usuario, correo, tienda);
+      }
+
+      if (pathname === '/api/traspasos' || pathname.startsWith('/api/traspasos/')) {
+        return await rutaTraspasos(request, env, ctx, url, correo, tienda, !!usuario?.roles.includes('dueno'));   // gerencia = la cuenta de Access, como /api/avisos
       }
 
       if (pathname.startsWith('/api/pedidos')) {

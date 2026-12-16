@@ -214,6 +214,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   // #1081: abrir un bulto y avisar «terminé de revisar» también es de la caja; recibirlo completo sin escanear lo restringe el handler a gerencia.
   if ((ruta === '/api/bultos/entrantes' && metodo === 'GET') || ((ruta === '/api/bultos/recibir' || ruta === '/api/bultos/recibir-pieza' || ruta === '/api/bultos/revisado') && metodo === 'POST')) return CAJA;
   if (ruta === '/api/bultos' || ruta.startsWith('/api/bultos/')) return CAPTURA;
+  // Traspasos (#1141): pedir una pieza a otra tienda, mandarla y marcar que llegó lo hace la caja (con PIN); ni revendedoras ni el portal. El handler acota por tienda.
+  if (ruta === '/api/traspasos' || ruta.startsWith('/api/traspasos/')) return CAJA;
   if (ruta === '/api/vender' || ruta === '/api/vender/descripcion' || ruta === '/api/interesados' || ruta.startsWith('/api/interesados/')) return VENDER;
   // Revendedora (#575): apartar 48 h sin anticipo, ver y cancelar lo suyo. vender.ts exige ademas que no sea personal de caja.
   // #609: ademas, mandar el pago (foto del comprobante y clave) de uno suyo; ver la foto despues es solo del dueño (/api/pagos-reportados/:id/comprobante, por omisión).

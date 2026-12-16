@@ -993,6 +993,38 @@ export const ESCENARIOS = [
     textos: ['Ver', 'por separar', 'por mandar a otra tienda', 'por llegar', 'por regresar al piso', ['avisos', 'Ya la aparté'], ['avisos', 'Ya la mandé'], ['avisos', 'Ya llegó'], ['avisos', 'Ya la regresé'], ['avisos', 'Avisos']],
   },
   {
+    id: 'pedir-pieza-otra-tienda', categoria: 'apartados', titulo: 'El cliente quiere una pieza que está en otra tienda',
+    palabras: ['traspaso', 'pedir pieza', 'otra tienda', 'otra sucursal', 'mandar pieza', 'la tienen en otra', 'no hay aquí', 'pedir a salk', 'pedir a soledad', 'pedir a romero'],
+    pasos: [
+      'En «Vender por WhatsApp» busca la pieza: la tarjeta dice en qué tiendas está.',
+      'Toca «Pedir a» y el nombre de la tienda donde está. Si es un genérico, escribe cuántas; si quieres, deja una nota.',
+      'Toca «Pedir». Escribe tu PIN si la computadora lo pide.',
+      'No se aparta ni se cobra nada: la otra tienda recibe el aviso y te la manda.',
+      'En «Avisos», en «Traspasos entre tiendas», verás en qué va. Cuando la tengas en la mano toca «Ya llegó»: desde ese momento es de tu tienda y la vende quien la cobre.',
+      'Si cambias de idea antes de que la manden, toca «Cancelar solicitud».',
+    ],
+    ojo: 'La pieza no se aparta: si la otra tienda la vende antes de mandarla, la solicitud se cierra sola. Mientras viaja no es de ninguna tienda. No sirve para las piezas que solo se venden en Soledad.',
+    si_no: 'Si la pieza no llega, avisa a gerencia: es quien toca «No llegó» y la regresa a la tienda de origen.',
+    ver: ['mandar-pieza-que-piden', 'avisos-de-apartados'],
+    pantalla: 'vender',
+    textos: ['Vender por WhatsApp', 'Pedir a', 'Pedir', ['avisos', 'Avisos'], ['avisos', 'Traspasos entre tiendas'], ['avisos', 'Ya llegó'], ['avisos', 'Cancelar solicitud'], ['avisos', 'No llegó']],
+  },
+  {
+    id: 'mandar-pieza-que-piden', categoria: 'apartados', titulo: 'Otra tienda me pide una pieza',
+    palabras: ['traspaso', 'me piden una pieza', 'te piden esta pieza', 'mandar pieza', 'otra tienda la pide', 'ya la mandé', 'no la encuentro', 'no la mando'],
+    pasos: [
+      'Toca «Avisos»: el renglón dice cuántos traspasos otra tienda te pide.',
+      'En «Traspasos entre tiendas» busca la pieza y la tienda que la pide.',
+      'Sácala de tu piso y llévala o mándala a esa tienda.',
+      'Toca «Ya la mandé»: en ese momento la unidad sale de la existencia de tu tienda.',
+      'Si no la vas a mandar, toca «No la mando»: gerencia recibe el aviso y no se mueve nada.',
+    ],
+    ojo: 'No marques «Ya la mandé» antes de que la pieza salga de tu tienda. Si la vendiste antes, el sistema lo dice y la solicitud se cierra sola. Si de verdad no la encuentras, toca «No la encuentro».',
+    ver: ['pedir-pieza-otra-tienda', 'avisos-de-apartados'],
+    pantalla: 'caja',
+    textos: ['Avisos', ['avisos', 'Traspasos entre tiendas'], ['avisos', 'Ya la mandé'], ['avisos', 'No la encuentro'], ['avisos', 'No la mando']],
+  },
+  {
     id: 'pieza-pagada-no-aparece', categoria: 'apartados', titulo: 'No encuentro una pieza que dice «Pagado en línea»',
     palabras: ['no la encuentro', 'no aparece', 'no está', 'pieza perdida', 'robada', 'robo', 'falta una pieza', 'pagado con tarjeta', 'reembolso'],
     pasos: [
