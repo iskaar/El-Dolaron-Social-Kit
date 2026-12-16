@@ -5,7 +5,7 @@
 -- 2. Una sola solicitud abierta (pedida) por pieza y tienda destino.
 -- 3. El trigger bulto_estado_valido (077) se recrea para que gerencia pueda cerrar «no llegó»: un bulto de un traspaso puede pasar de cerrado a
 --    cancelado (la pieza regresa al origen). Cualquier otro bulto sigue igual: abierto→cerrado|cancelado y cerrado→recibido.
--- Aditiva: no cambia ninguna fila existente. El número 102 está reservado para la parte 2 (Issue #1142).
+-- Aditiva: no cambia ninguna fila existente. La 102 es de la parte 2 (Issue #1142), independiente de esta.
 --
 -- Isaac la ejecuta UNA vez, después de 100 y ANTES del deploy (sandbox primero, luego producción). Sin comentarios al final de línea.
 --   npx wrangler d1 execute el-dolaron-sandbox --remote --config wrangler.sandbox.jsonc --file=migracion-101-traspasos.sql
