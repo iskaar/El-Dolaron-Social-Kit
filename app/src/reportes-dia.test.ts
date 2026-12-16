@@ -219,8 +219,34 @@ test('una tienda que abrio hace dos semanas, con semanas=4: su promedio y su pro
     assert.equal(semana.ventas, 3 * PIEZA);
     assert.equal(semana.proyeccion, 12 * PIEZA);
     assert.equal(d.metas.semana.tiendas.find((x: any) => x.tienda === 'salk').proyeccion, 12 * PIEZA);
+    assert.equal(semana.semanas_historia, 2);
+    assert.equal(d.metas.semana.tiendas[0].semanas_historia, 4);
     // Romero no tiene historia: sin proyeccion.
-    assert.equal(d.metas.semana.tiendas.find((x: any) => x.tienda === 'romero').proyeccion, null);
+    const romero = d.metas.semana.tiendas.find((x: any) => x.tienda === 'romero');
+    assert.equal(romero.proyeccion, null);
+    assert.equal(romero.semanas_historia, 0);
+  } finally { t.db.close(); }
+});
+
+test('semanas_historia: una tienda que abrio un jueves, el martes siguiente temprano, tiene 1 semana de historia y 0 martes', async () => {
+  const { t, vender, dia } = escenario();
+  try {
+    await vender('2026-11-12', '12:00', 2, 'salk');    // abre el jueves
+    await vender('2026-11-14', '16:00', 3, 'salk');    // sabado
+    await vender(LUNES, '12:00', 1, 'salk');
+    const temprano = Date.parse('2026-11-17T14:30:00.000Z');   // martes 17, 08:30
+    const d = (await dia(`fecha=${F}`, temprano)).cuerpo;
+    assert.equal(d.corte, '08:30');
+    const salk = d.tiendas.find((x: any) => x.tienda === 'salk');
+    assert.equal(salk.dias_validos, 0, 'ningun martes anterior con ventas');
+    const semana = d.metas.semana.tiendas.find((x: any) => x.tienda === 'salk');
+    assert.equal(semana.semanas_historia, 1, 'pero si una semana');
+    assert.equal(semana.proyeccion, null, 'a esta hora esa semana no llevaba nada: no llega al 15 %');
+    assert.equal(d.metas.semana.tiendas.find((x: any) => x.tienda === 'romero').semanas_historia, 0);
+    // La semana cerrada sigue diciendo cuanta historia tenia; la proyeccion es null por estar cerrada.
+    const cerrada = (await dia(`fecha=${F}&tienda=salk`, Date.parse('2026-11-24T18:00:00.000Z'))).cuerpo.metas.semana.tiendas[0];
+    assert.equal(cerrada.semanas_historia, 1);
+    assert.equal(cerrada.proyeccion, null);
   } finally { t.db.close(); }
 });
 

@@ -311,12 +311,16 @@ export function rangoHoras(d) {
 
 /**
  * El acumulado por hora: un valor por cada hora en punto de `desde` a `hasta + 1` (lo vendido ANTES de esa hora). El de hoy se corta en el
- * corte: las horas en punto después del corte son null (no hay dato, no es cero) y, si el corte cae a media hora, `puntoCorte` trae el
- * último punto. `porHora` es la venta de cada hora; la de hoy es null después del corte.
+ * corte: las horas en punto después del corte son null (no hay dato, no es cero) y `puntoCorte` trae el último punto, con todo lo vendido
+ * (lo mismo que la tarjeta). `porHora` es la venta de cada hora; la de hoy es null después del corte.
+ *
+ * Con el corte en punto («14:00») ya pudo venderse algo en ese minuto: la tarjeta lo cuenta, así que la hora del corte va como hora en
+ * curso (un minuto adentro) y lo de ese minuto sale en la línea, en su columna y en la tabla.
  */
 export function datosRitmo(d) {
   const { desde, hasta } = rangoHoras(d);
-  const corte = horaCorte(d), s = haceUnaSemana(d);
+  const completo = esCompleto(d), s = haceUnaSemana(d);
+  const corte = completo ? horaCorte(d) : Math.max(horaCorte(d), Math.floor(horaCorte(d)) + 1 / 60);
   const horas = Array.from({ length: hasta - desde + 1 }, (_, i) => desde + i);
   const limites = [...horas, hasta + 1];
   const acumulado = (arr) => {
@@ -326,11 +330,10 @@ export function datosRitmo(d) {
   };
   const total = d.dia.por_hora.reduce((a, v) => a + (v ?? 0), 0);
   const hoy = acumulado(d.dia.por_hora).map((v, i) => (limites[i] <= corte ? v : null));
-  const enPunto = Number.isInteger(corte);
   return {
     desde, hasta, horas, limites, corte,
     hoy, promedio: acumulado(d.promedio.por_hora), semana: s?.cuenta ? acumulado(s.por_hora) : null,
-    puntoCorte: !enPunto && corte > desde && corte < hasta + 1 ? { x: corte, v: total } : null,
+    puntoCorte: !completo && corte > desde && corte < hasta + 1 ? { x: corte, v: total } : null,
     porHora: {
       hoy: horas.map((h) => (h < corte ? d.dia.por_hora[h] ?? 0 : null)),
       promedio: horas.map((h) => d.promedio.por_hora[h] ?? 0),
@@ -537,9 +540,21 @@ export function barraMeta(t, semana) {
   </div>`;
 }
 
+/**
+ * El día de la semana (1 = lunes) hasta el que va el avance: con la semana abierta es HOY (`8 - dias_restantes`), no el día elegido
+ * (`semana.dia`, que puede ser un día pasado de esta misma semana); cerrada, el domingo.
+ */
+export const diaAvanceSemana = (semana) => (semana.dias_restantes > 0 ? 8 - semana.dias_restantes : 7);
+
 /** Por qué una semana abierta no trae estimación: sin historia, o (con historia, o sin saberlo hasta el martes) porque apenas empieza. */
-export const sinEstimacionSemana = (semana, conHistoria) => (conHistoria === false || (conHistoria === null && semana.dia > 2)
+export const sinEstimacionSemana = (semana, conHistoria) => (conHistoria === false || (conHistoria === null && diaAvanceSemana(semana) > 2)
   ? 'sin estimación (no hay semanas anteriores con ventas)' : ESTIMACION_SEMANA_PENDIENTE.toLowerCase());
+
+/**
+ * ¿La tienda tiene semanas anteriores con ventas para estimar la semana? `semanas_historia` (cuántas de las semanas anteriores vendieron) lo dice:
+ * 0 = no. Si la respuesta no lo trae, `alterno` (lo que se sabe por sus días: `conHistoria`).
+ */
+export const historiaSemana = (t, alterno = null) => (Number.isInteger(t.semanas_historia) ? t.semanas_historia > 0 : alterno);
 
 /** ¿La tienda tiene días pasados con ventas? Con una tienda elegida es el promedio de arriba; si no, su fila de «Por sucursal». null = no se sabe. */
 export function conHistoria(d, clave) {
@@ -563,7 +578,7 @@ export function renglonesMeta(t, semana, conHistoria = null) {
   renglones.push({ clase: '', texto: t.bolsa > 0 ? `Bolsa alcanzada: ${pesos(t.bolsa)}` : `Sin bono todavía: ${nombre(1)} paga ${pesos(primera.bono)}` });
   if (t.ventas < t.linea) renglones.push({ clase: '', texto: `Le faltan ${pesos(t.linea - t.ventas)} para la venta mínima (${pesos(t.linea)})` });
   if (abierta) {
-    if (t.proyeccion == null) renglones.push({ clase: 'sec', texto: `Cierre de la semana: ${sinEstimacionSemana(semana, conHistoria)}` });
+    if (t.proyeccion == null) renglones.push({ clase: 'sec', texto: `Cierre de la semana: ${sinEstimacionSemana(semana, historiaSemana(t, conHistoria))}` });
     else {
       const llega = metaDeProyeccion(t);
       renglones.push({ clase: 'sec', texto: `Cierre estimado de la semana: ${pesos(t.proyeccion)} (estimación) · ${llega ? `llegaría a ${nombre(llega)}` : `no llegaría a ${nombre(1)}`}` });
@@ -577,17 +592,26 @@ const rangoSemana = (lunes) => {
   return `${diaCorto(lunes)} – ${diaCorto(domingo)}`;
 };
 
+/** La semana abierta va hasta hoy aunque se vea un día pasado de ella: el subtítulo cuenta desde hoy («día 4 de 7 · 4 días quedan contando hoy»). */
 export function subtituloMetas(d) {
   const s = d.metas.semana;
-  const estado = s.dias_restantes > 0 ? `día ${s.dia} de 7 · ${cuenta(s.dias_restantes, 'día queda', 'días quedan')}${d.es_hoy ? ' contando hoy' : ''}` : 'semana cerrada';
+  const estado = s.dias_restantes > 0 ? `día ${diaAvanceSemana(s)} de 7 · ${cuenta(s.dias_restantes, 'día queda', 'días quedan')} contando hoy` : 'semana cerrada';
   return `lunes a domingo, ${rangoSemana(s.lunes)} · ${estado}`;
+}
+
+/** Hasta dónde llegan las ventas de la semana: hoy a la hora del corte; o, viendo un día pasado de la semana en curso, hasta hoy y no hasta ese día. */
+export function hastaCuandoSemana(d) {
+  const s = d.metas.semana;
+  if (s.dias_restantes === 0) return '';
+  if (d.es_hoy) return `Las ventas de la semana llegan hasta las ${d.corte} de hoy.`;
+  return `La semana sigue abierta: sus ventas, el ritmo y lo que falta van hasta hoy, ${nombreDia(diaAvanceSemana(s))}, no hasta el ${nombreDia(d.dia_semana)} ${diaCorto(d.fecha)} que se ve arriba.`;
 }
 
 export const NOTA_METAS = 'Para las metas no cuentan las ventas de revendedoras y sí las de FEP, igual que el bono y la caja: por eso no coinciden con las ventas netas de arriba.';
 
 export function metasHtml(d, { nombreTienda = '' } = {}) {
   const s = d.metas.semana;
-  const nota = `<p class="nota">${escapar(NOTA_METAS)}${s.configurada && s.dias_restantes > 0 && d.es_hoy ? ` Las ventas de la semana llegan hasta las ${escapar(d.corte)} de hoy.` : ''}</p>`;
+  const nota = `<p class="nota">${escapar(NOTA_METAS)}${hastaCuandoSemana(d) ? ` ${escapar(hastaCuandoSemana(d))}` : ''}</p>`;
   if (!s.configurada) {
     const ventas = s.tiendas.length ? `<table class="tabla"><thead><tr><th>Tienda</th><th class="num">Ventas de la semana</th></tr></thead><tbody>${
       s.tiendas.map((t) => `<tr><td>${escapar(t.nombre)}</td><td class="num">${escapar(pesos(t.ventas))}</td></tr>`).join('')}</tbody></table>` : '';
@@ -618,7 +642,7 @@ export function tablaMetas(d) {
       t.meta_lograda ? nombre(t.meta_lograda) : 'Ninguna', pesos(t.bolsa),
       t.siguiente ? nombre(t.siguiente.n) : '—', t.siguiente ? pesos(t.siguiente.falta) : '—', t.siguiente?.por_dia != null ? pesos(t.siguiente.por_dia) : '—',
       ritmoEnPesos(t, s) == null ? '—' : pesos(ritmoEnPesos(t, s)), s.dias_restantes > 0 ? (t.por_delante ? 'Por delante' : 'Por detrás') : '—',
-      t.proyeccion != null ? pesos(t.proyeccion) : s.dias_restantes > 0 ? mayuscula(sinEstimacionSemana(s, conHistoria(d, t.tienda))) : '—'];
+      t.proyeccion != null ? pesos(t.proyeccion) : s.dias_restantes > 0 ? mayuscula(sinEstimacionSemana(s, historiaSemana(t, conHistoria(d, t.tienda)))) : '—'];
   });
   return tabla(['Tienda', 'Ventas de la semana', 'Venta mínima', 'Meta 1', 'Meta 2', 'Meta 3', 'La grande', 'Meta lograda', 'Bolsa', 'Siguiente meta', 'Falta', 'Por día', 'Ritmo de hoy', 'Contra el ritmo', 'Cierre estimado'],
     filas, [1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 14]);
@@ -688,9 +712,70 @@ export function graficaDe(clave, d, ancho) {
   return '';
 }
 
-/** Pinta la vista en `raiz` y redibuja cada gráfica cuando cambia su ancho (al girar el teléfono, al volver de «Ver tabla»). */
+/* ---------- lo que el refresco conserva: los paneles en «Ver tabla» y dónde estaba el foco ---------- */
+
+const ENFOCABLES = 'a[href], button, input, select, textarea, [tabindex]';
+
+/** Lo que se ve de cada panel antes de volver a pintar: cuáles están en tabla (y cuánto se desplazó su tabla) y el elemento con el foco. */
+export function estadoVista(raiz, activo = raiz.ownerDocument?.activeElement) {
+  const tablas = [...raiz.querySelectorAll('.panel.en-tabla[id]')].map((p) => {
+    const v = p.querySelector('.vista-tabla');
+    return { id: p.id, arriba: v?.scrollTop ?? 0, izquierda: v?.scrollLeft ?? 0 };
+  });
+  let foco = null;
+  const panel = activo && activo !== raiz && raiz.contains(activo) ? activo.closest('[id]') : null;
+  if (panel && raiz.contains(panel)) {
+    const grafica = activo.closest('[data-grafica]')?.dataset.grafica ?? '';
+    const caja = grafica ? activo.closest('[data-grafica]') : panel;
+    foco = { panel: panel.id, grafica, csv: activo.matches('.csv-panel'),
+      indice: [...caja.querySelectorAll(ENFOCABLES)].filter((x) => !x.matches('.csv-panel')).indexOf(activo) };
+  }
+  return { tablas, foco };
+}
+
+/** Vuelve a poner los paneles en tabla y el foco donde estaba, sin mover la página. El botón «CSV» se agrega después (reportes.html): se espera. */
+export function restaurarVista(raiz, { tablas = [], foco = null } = {}) {
+  for (const t of tablas) {
+    const p = raiz.querySelector(`#${CSS.escape(t.id)}`);
+    if (!p) continue;
+    p.classList.add('en-tabla');
+    const boton = p.querySelector('header .alterna');
+    if (boton) boton.textContent = 'Ver gráfica';
+    const v = p.querySelector('.vista-tabla');
+    if (v) { v.scrollTop = t.arriba; v.scrollLeft = t.izquierda; }
+  }
+  if (!foco) return;
+  const panel = raiz.querySelector(`#${CSS.escape(foco.panel)}`);
+  if (!panel) return;
+  const enfocar = (el) => {
+    const grupo = el.closest('svg.svg-grafica');   // dentro de una gráfica, el enfocado es la parada del tabulador (graficas.js activarTeclado)
+    const items = grupo ? [...grupo.querySelectorAll('[tabindex]')] : [];
+    if (items.length > 1) { grupo.dataset.parada = '1'; for (const x of items) x.setAttribute('tabindex', x === el ? '0' : '-1'); }
+    el.focus({ preventScroll: true });
+  };
+  if (foco.csv) {
+    setTimeout(() => {
+      const b = panel.isConnected && panel.querySelector('.csv-panel');
+      const libre = !raiz.ownerDocument.activeElement || raiz.ownerDocument.activeElement === raiz.ownerDocument.body;
+      if (b && libre) enfocar(b);   // si entretanto se enfocó otra cosa, no se le quita
+    });
+    return;
+  }
+  const caja = foco.grafica ? panel.querySelector(`[data-grafica="${CSS.escape(foco.grafica)}"]`) : panel;
+  const lista = caja ? [...caja.querySelectorAll(ENFOCABLES)].filter((x) => !x.matches('.csv-panel')) : [];
+  const el = lista[Math.min(Math.max(foco.indice, 0), lista.length - 1)] ?? panel.querySelector('header .alterna');
+  if (el) enfocar(el);
+}
+
+/**
+ * Pinta la vista en `raiz` y redibuja cada gráfica cuando cambia su ancho (al girar el teléfono, al volver de «Ver tabla»). Al volver a
+ * pintar (el refresco de cada 5 minutos, otro día) conserva los paneles puestos en «Ver tabla» y el foco.
+ */
 export function montarDia(raiz, d, opciones = {}) {
+  const previo = estadoVista(raiz);
+  const pagina = raiz.ownerDocument?.scrollingElement, y = pagina?.scrollTop ?? 0;
   raiz.innerHTML = vistaDia(d, opciones);
+  restaurarVista(raiz, { tablas: previo.tablas });   // antes de medir las gráficas: un panel en tabla no se mide
   raiz._observadores?.forEach((o) => o.disconnect());
   raiz._observadores = [...raiz.querySelectorAll('[data-grafica]')].map((el) => {
     let antes = 0;
@@ -705,4 +790,7 @@ export function montarDia(raiz, d, opciones = {}) {
     o.observe(el);
     return o;
   });
+  restaurarVista(raiz, { foco: previo.foco });   // con las gráficas ya dibujadas: el foco puede estar en una columna
+  // Mientras se vuelve a pintar, las gráficas están un momento vacías y el anclaje de desplazamiento del navegador puede mover la página: se deja donde estaba.
+  if (pagina && pagina.scrollTop !== y) pagina.scrollTop = y;
 }

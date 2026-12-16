@@ -158,9 +158,10 @@ export async function reporteDia(url: URL, env: Env, ahora = Date.now()): Promis
 
   // --- la semana: cifras del bono; la proyeccion usa la historia de la tienda (neto de Resumen) hasta el mismo dia y hora.
   const configurada = !!bono.desde && bono.tope > 0 && lunes >= bono.desde;
-  const proyeccionSemana = (filas: Map<string, Fila[]>, ventasMeta: number) => {
-    if (!abierta) return null;
-    let parcial = 0, completa = 0;
+  // `semanas`: cuantas de las N semanas anteriores tuvieron ventas (las que usa la proyeccion), con la semana cerrada tambien. Sin ellas
+  // la proyeccion es null por falta de historia; con ellas, puede ser null por el umbral (o porque la semana ya cerro).
+  const historiaSemana = (filas: Map<string, Fila[]>, ventasMeta: number) => {
+    let parcial = 0, completa = 0, semanas = 0;
     for (const l of lunesPrevios) {
       let p = 0, c = 0;
       for (let i = 0; i < 7; i++) {
@@ -169,10 +170,11 @@ export async function reporteDia(url: URL, env: Env, ahora = Date.now()): Promis
           if (i < diaCorte - 1 || (i === diaCorte - 1 && f.antes)) p += f.ventas;
         }
       }
-      if (c > 0) { parcial += p; completa += c; }   // solo las semanas con ventas
+      if (c > 0) { parcial += p; completa += c; semanas++; }   // solo las semanas con ventas
     }
-    // fraccion = parcial / completa; sin semanas con ventas o por debajo del umbral, null.
-    return completa > 0 && alcanza(parcial, completa) ? Math.round(ventasMeta * completa / parcial) : null;
+    // fraccion = parcial / completa; semana cerrada, sin semanas con ventas o por debajo del umbral: null.
+    const proyeccion = abierta && completa > 0 && alcanza(parcial, completa) ? Math.round(ventasMeta * completa / parcial) : null;
+    return { semanas, proyeccion };
   };
   const semana = {
     lunes, dia, dias_restantes: diasRestantes, ritmo_pct: ritmoPct(diaCorte), configurada,
@@ -181,12 +183,13 @@ export async function reporteDia(url: URL, env: Env, ahora = Date.now()): Promis
       const metas = (configurada ? escalonesBono(b.linea, bono.tope, bono.pb) : [])
         .map((e) => ({ n: e.n, valor: e.valor, bono: e.bono, lograda: b.ventas >= e.valor }));
       const sigue = metas.find((m) => !m.lograda);
+      const historia = historiaSemana(deCada.get(t)!, b.ventas);
       return {
         tienda: t, nombre: b.nombre, ventas: b.ventas, linea: b.linea, metas, meta_lograda: b.meta_lograda, bolsa: b.bolsa,
         siguiente: sigue ? {
           n: sigue.n, falta: sigue.valor - b.ventas, por_dia: diasRestantes > 0 ? Math.ceil((sigue.valor - b.ventas) / diasRestantes) : null,
         } : null,
-        proyeccion: proyeccionSemana(deCada.get(t)!, b.ventas),
+        proyeccion: historia.proyeccion, semanas_historia: historia.semanas,
         por_delante: porDelante(metasDe(b.ventas, b.linea, bono.tope, bono.pb, diaCorte), diaCorte),
       };
     }),

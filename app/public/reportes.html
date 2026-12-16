@@ -2037,6 +2037,7 @@ async function cargarDia(forzar = false) {
     datosDia = datos;
     diaEn = Date.now();
     montarDia(caja, datos, { nombreTienda: tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? '', actualizado: fechaHora(new Date()) });
+    repintarEncabezadoDia();
     sello();
   } catch (error) {
     if (turno !== turnoDia) return;
@@ -2054,11 +2055,20 @@ async function cargarDia(forzar = false) {
     if (turno === turnoDia) { diaEnVuelo = ''; caja.style.opacity = ''; caja.removeAttribute('aria-busy'); programarRefrescoDia(); }
   }
 }
-// El refresco de hoy: solo mientras se ve la vista Día, la pestaña está visible y lo que se ve es hoy.
+// Tras cada carga: con «Hoy» abierto pasada la medianoche, el refresco trae el día nuevo; el encabezado y el calendario (valor y máximo) lo siguen.
+// El calendario solo se toca si cambió: no se le mueve a quien lo está usando.
+function repintarEncabezadoDia() {
+  if (vistaActual !== 'dia') return;
+  const hoy = hoyTienda();
+  if ($('f-fecha').max !== hoy || (!fechaDia && $('f-fecha').value !== hoy)) pintarControlesDia();
+  pintarPeriodo();
+}
+// El refresco de hoy: solo mientras se ve la vista Día, la pestaña está visible y lo que se ve es hoy. Con una petición en vuelo no se agenda:
+// se agenda al terminar (si no, con datos viejos saldría otra petición al segundo, encima de la que ya va).
 function programarRefrescoDia() {
   clearTimeout(relojDia);
   relojDia = null;
-  if (vistaActual !== 'dia' || document.hidden || !datosDia?.es_hoy || diaClave !== consultaDia().toString()) return;
+  if (diaEnVuelo || vistaActual !== 'dia' || document.hidden || !datosDia?.es_hoy || diaClave !== consultaDia().toString()) return;
   relojDia = setTimeout(() => cargarDia(true), Math.max(1_000, REFRESCO_MS - (Date.now() - diaEn)));
 }
 document.addEventListener('visibilitychange', () => {

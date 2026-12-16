@@ -9,6 +9,7 @@ import {
   cambioSucursal, sucursalesHtml, tablaSucursales, lecturaMeta, metaDeProyeccion, ritmoEnPesos, barraMeta, renglonesMeta, metasHtml, tablaMetas,
   metaMesHtml, tablaMetaMes, vistaDia, graficaDe, NOTA_METAS, SEMANAS_DIA, REFRESCO_MS,
   ESTIMACION_DIA_PENDIENTE, ESTIMACION_SEMANA_PENDIENTE, textoCierreDia, sinEstimacionSemana, conHistoria,
+  subtituloMetas, hastaCuandoSemana, historiaSemana, diaAvanceSemana,
 } from '../public/reportes-dia.js';
 
 /* ---------- una respuesta de ejemplo que cumple el contrato ---------- */
@@ -206,11 +207,61 @@ test('el lunes temprano la semana no trae estimación: «aparece cuando avance l
   assert.match(renglonesMeta(t, s, true).map((x) => x.texto).join('\n'), /Cierre de la semana: la estimación aparece cuando avance la semana/);
   assert.match(renglonesMeta(t, s, false).map((x) => x.texto).join('\n'), /sin estimación \(no hay semanas anteriores con ventas\)/);
   assert.equal(sinEstimacionSemana(s, null), 'la estimación aparece cuando avance la semana');
-  assert.equal(sinEstimacionSemana({ ...s, dia: 4 }, null), 'sin estimación (no hay semanas anteriores con ventas)');
+  // Sin saber la historia, la sospecha depende de cuánto avanzó la semana HASTA HOY (no del día elegido): el jueves ya debería haber estimación.
+  assert.equal(sinEstimacionSemana({ ...s, dias_restantes: 4 }, null), 'sin estimación (no hay semanas anteriores con ventas)');
+  assert.equal(sinEstimacionSemana({ ...s, dia: 4 }, null), 'la estimación aparece cuando avance la semana', 'hoy es martes aunque se vea otro día');
   assert.equal(conHistoria(d, 'romero'), true);
   assert.equal(conHistoria({ ...d, tiendas: d.tiendas!.map((x) => (x.tienda === 'romero' ? { ...x, dias_validos: 0 } : x)) }, 'romero'), false);
   assert.equal(conHistoria(ejemplo({ tienda: 'salk' }), 'salk'), true);
   assert.equal(ESTIMACION_SEMANA_PENDIENTE, 'La estimación aparece cuando avance la semana');
+});
+
+test('semanas_historia decide si la semana no tiene con qué estimar; sin el campo, lo de antes', () => {
+  const d = ejemplo();
+  const s = { ...d.metas.semana, dias_restantes: 4, ritmo_pct: 57 };   // jueves: ya pasó el martes
+  const t = { ...s.tiendas[0], proyeccion: null };
+  const cierre = (fila: object, alterno: boolean | null) => renglonesMeta(fila, s, alterno).map((x) => x.texto).find((x) => x.startsWith('Cierre'));
+  // 0 semanas con ventas: sin historia, aunque la tienda sí tenga días con ventas (`dias_validos`)
+  assert.equal(cierre({ ...t, semanas_historia: 0 }, true), 'Cierre de la semana: sin estimación (no hay semanas anteriores con ventas)');
+  // con semanas con ventas y sin proyección: la semana aún no avanza lo suficiente, aunque `dias_validos` diga otra cosa
+  assert.equal(cierre({ ...t, semanas_historia: 3 }, false), 'Cierre de la semana: la estimación aparece cuando avance la semana');
+  assert.equal(cierre({ ...t, semanas_historia: 3 }, null), 'Cierre de la semana: la estimación aparece cuando avance la semana');
+  // sin el campo: lo que digan sus días, y si no se sabe, cuánto avanzó la semana
+  assert.equal(cierre(t, true), 'Cierre de la semana: la estimación aparece cuando avance la semana');
+  assert.equal(cierre(t, false), 'Cierre de la semana: sin estimación (no hay semanas anteriores con ventas)');
+  assert.equal(historiaSemana({ semanas_historia: 0 }, true), false);
+  assert.equal(historiaSemana({ semanas_historia: 2 }, false), true);
+  assert.equal(historiaSemana({}, null), null);
+  assert.equal(historiaSemana({ semanas_historia: null }, true), true);
+  // la tabla usa lo mismo
+  const filas = d.metas.semana.tiendas.map((x) => ({ ...x, proyeccion: null, semanas_historia: x.tienda === 'romero' ? 0 : 4 }));
+  const tabla = tablaMetas({ ...d, metas: { ...d.metas, semana: { ...d.metas.semana, tiendas: filas } } });
+  assert.equal(tabla.match(/La estimación aparece cuando avance la semana/g)!.length, 2);
+  assert.equal(tabla.match(/Sin estimación \(no hay semanas anteriores con ventas\)/g)!.length, 1);
+});
+
+test('un día pasado de la semana en curso: el avance de la semana es hasta hoy, y se dice', () => {
+  // hoy es jueves 17 dic; se ve el martes 15: `semana.dia` es el martes, pero las ventas, el ritmo y lo que falta van hasta hoy
+  const d = ejemplo({ esHoy: false });
+  d.metas.semana = { ...d.metas.semana, dia: 2, dias_restantes: 4, ritmo_pct: 57 };
+  assert.equal(diaAvanceSemana(d.metas.semana), 4);
+  const sub = subtituloMetas(d);
+  assert.equal(sub, 'lunes a domingo, 14 dic – 20 dic · día 4 de 7 · 4 días quedan contando hoy');
+  assert.doesNotMatch(sub, /día 2 de 7/);
+  assert.equal(hastaCuandoSemana(d), 'La semana sigue abierta: sus ventas, el ritmo y lo que falta van hasta hoy, jueves, no hasta el martes 15 dic que se ve arriba.');
+  assert.ok(metasHtml(d).includes(hastaCuandoSemana(d)), 'la nota se ve bajo las metas');
+  // hoy: hasta la hora del corte
+  const h = ejemplo();
+  assert.equal(subtituloMetas(h), 'lunes a domingo, 14 dic – 20 dic · día 2 de 7 · 6 días quedan contando hoy');
+  assert.equal(hastaCuandoSemana(h), 'Las ventas de la semana llegan hasta las 13:37 de hoy.');
+  // semana cerrada: nada que avisar
+  const c = ejemplo({ esHoy: false });
+  assert.match(subtituloMetas(c), /semana cerrada$/);
+  assert.equal(hastaCuandoSemana(c), '');
+  // sin bono configurado, la nota también lo dice (las ventas de la semana se siguen viendo)
+  const sinBono = ejemplo({ esHoy: false, configurada: false });
+  sinBono.metas.semana = { ...sinBono.metas.semana, dias_restantes: 4 };
+  assert.match(metasHtml(sinBono), /La semana sigue abierta/);
 });
 
 test('hace una semana cerrada: no se compara contra un cero', () => {
@@ -282,6 +333,28 @@ test('ritmo: el acumulado de hoy se corta en el corte; el promedio y hace una se
   const t = tablaRitmo(d);
   assert.match(t, /14:00–15:00<\/td><td class="num">—<\/td>/);
   assert.match(lecturaRitmo(d), /^Hoy, hasta las 13:37, \$[\d,]+\.\d\d: ▲ \+[\d.]+% contra el promedio a esta hora/);
+});
+
+test('corte en punto (14:00): lo vendido en ese minuto sale en la línea, en su columna y en la tabla, igual que en la tarjeta', () => {
+  const d = ejemplo({ corte: '14:00' });
+  d.dia.por_hora[14] = 5_000;   // una venta de $50 a las 14:00:20
+  d.dia.ventas += 5_000;
+  const r = datosRitmo(d);
+  assert.equal(r.puntoCorte!.v, d.dia.ventas, 'la línea termina en lo mismo que dice la tarjeta');
+  assert.ok(r.puntoCorte!.x > 14 && r.puntoCorte!.x < 14.1);
+  assert.equal(r.hoy[r.limites.indexOf(14)], d.dia.ventas - 5_000, 'a las 14:00 en punto, lo de antes');
+  assert.equal(r.hoy[r.limites.indexOf(15)], null);
+  assert.equal(r.porHora.hoy[r.horas.indexOf(14)], 5_000, 'la hora del corte es la hora en curso');
+  assert.equal(r.porHora.hoy[r.horas.indexOf(15)], null);
+  const fila = tablaRitmo(d).split('<tr>').find((x) => x.includes('14:00–15:00'))!;
+  assert.match(fila, /<td class="num">\$50\.00<\/td>/);
+  const total = (d.dia.ventas / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  assert.ok(fila.includes(`$${total}`), 'el acumulado de la hora en curso es todo lo vendido');
+  assert.match(graficaHoras(d, 600), /dia-en-curso/);
+  assert.match(graficaRitmo(d, 600), /class="dia-ahora"/);
+  // sin venta en ese minuto, la línea igual llega a lo de la tarjeta
+  const e = ejemplo({ corte: '14:00' });
+  assert.equal(datosRitmo(e).puntoCorte!.v, e.dia.ventas);
 });
 
 test('ritmo de un día completo: sin corte, sin «ahora», la línea llega al final', () => {
