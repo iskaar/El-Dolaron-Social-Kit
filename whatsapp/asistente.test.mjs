@@ -2,7 +2,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
-import { RESPALDO } from './respuestas.mjs';
+import { RESPALDO, respuestaFijaConClave } from './respuestas.mjs';
 import { HERRAMIENTAS, PAUSA_SEGUNDOS, RETENCION_SEGUNDOS, UBICACION, esFinDeConversacion, generarRespuesta, interpretar, promptDe } from './asistente.mjs';
 import { MAX_TARJETAS } from './limites.mjs';
 
@@ -363,6 +363,24 @@ test('#499: una herramienta que no existe no llega a la tienda', async () => {
     await correr(env, [texto('p2', '5214421234567', 'necesito que me ayudes con algo de la tienda por favor')]);
     assert.equal(tienda.llamadas.filter((l) => l.ruta !== '/api/asistente/aviso').length, 0);
     assert.match(r.modelo[1].messages.at(-1).content[0].content, /error/);
+  } finally { r.restaurar(); }
+});
+
+test('#1152: «Quiero la ED-…» (enlace «Lo quiero» de los grupos) va al modelo, consulta la tienda por código, manda la foto y escala', async () => {
+  // No cae en respuesta fija ni en la bienvenida, ni con saludo delante.
+  for (const t of ['Quiero la ED-000001', 'Hola, quiero la ED-000001']) assert.equal(respuestaFijaConClave(t), null, t);
+  assert.match(PROMPT, /SOLO codigo/);
+  assert.ok(HERRAMIENTAS[0].input_schema.properties.codigo);
+  const r = redSecuencia([usar('buscar_productos', { codigo: 'ED-000001' }),
+    textoFinal('Sí la tenemos: Blusa 1, talla M, $150.00. El equipo te confirma el apartado por este chat.\nFOTOS: ED-000001\nSCORE: 9\nESCALAR')]);
+  const tienda = tiendaSimulada({ '/api/asistente/productos': { productos: [pieza(1)] }, '/api/asistente/aviso': { ok: true } });
+  try {
+    const env = entorno({}, { ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', TIENDA: tienda });
+    await correr(env, [texto('q1', '5214421234567', 'Quiero la ED-000001')]);
+    assert.deepEqual(tienda.llamadas[0], { ruta: '/api/asistente/productos', params: { codigo: 'ED-000001' }, token: 'token-enlace' });
+    assert.deepEqual(r.meta.map((m) => m.type), ['text', 'image']);
+    assert.equal(r.meta[1].image.link, 'https://dolarones.eldolaron.com/api/catalogo/foto/ED-000001');
+    assert.equal(env.EVENTS.guardados.has('pausado:5214421234567'), true);
   } finally { r.restaurar(); }
 });
 
