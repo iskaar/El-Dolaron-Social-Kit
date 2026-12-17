@@ -228,8 +228,8 @@ const ORIGENES = ['sitio', 'portal'];
 const TIENDAS_ENLACES = ['soledad', 'romero', 'salk'];
 const BOTONES_ENLACES = ['vitrina_pieza', 'vitrina_catalogo', 'dolarones', 'whatsapp', 'instagram', 'facebook', 'saldo', 'compartir', 'qr',
   ...TIENDAS_ENLACES.flatMap(t => [`grupo_${t}`, `llegar_${t}`, `calle_${t}`, `tienda_grupo_${t}`])];
-// Clics al grupo de WhatsApp (Issue #1044): del boton del asistente (bot) o de la pagina /grupos (pagina).
-const ORIGENES_GRUPO = ['bot', 'pagina'];
+// Clics al grupo de WhatsApp (Issue #1044): del boton del asistente (bot), de la pagina /grupos (pagina) o de la bienvenida al socio que manda la caja (alta, #1147).
+const ORIGENES_GRUPO = ['bot', 'pagina', 'alta'];
 const utm = (v: unknown) => (typeof v === 'string' ? v.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40) : '');
 
 async function evento(request: Request, env: Env): Promise<Response> {
