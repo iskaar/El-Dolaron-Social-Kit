@@ -9,6 +9,7 @@ export const MODOS = ['prueba', 'produccion'];
 export const ORDENES = ['precio', 'reciente'];
 const JID_GRUPO = /^\d{5,40}@g\.us$/;
 const HORA = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const TELEFONO = /^\d{11,15}$/;   // solo dígitos, con lada de país: es lo que pide wa.me
 
 export const carpetaDatos = (env = process.env) => env.GRUPOS_DATOS || join(homedir(), '.local', 'state', 'el-dolaron-grupos');
 export const esJidGrupo = (valor) => typeof valor === 'string' && JID_GRUPO.test(valor);
@@ -37,12 +38,15 @@ export function validarConfig(c) {
   if (!ORDENES.includes(c.orden)) mal.push(`"orden" debe ser ${ORDENES.join(' o ')}.`);
   const h = c.horario ?? {};
   if (!HORA.test(h.desde ?? '') || !HORA.test(h.hasta ?? '') || minutos(h.desde) >= minutos(h.hasta)) mal.push('"horario" debe ser { "desde": "HH:MM", "hasta": "HH:MM" } con desde < hasta.');
+  // #1152: número del asistente oficial para el enlace «Lo quiero»; vacío o ausente, la publicación sale sin enlace.
+  const asistente = c.whatsapp_asistente ?? '';
+  if (asistente !== '' && !(typeof asistente === 'string' && TELEFONO.test(asistente))) mal.push('"whatsapp_asistente" va solo con dígitos y lada de país, por ejemplo "5214441234567"; vacío para publicar sin enlace.');
   if (mal.length) throw new Error(`config.json no es válido:\n- ${mal.join('\n- ')}`);
   return {
     catalogo: catalogo.href, modo: c.modo, grupoPrueba: c.grupo_prueba || '',
     grupos: Object.fromEntries(TIENDAS.map((t) => [t, grupos[t] || ''])),
     dias: c.dias, maxPorDia: c.max_por_dia, minutosEntre: c.minutos_entre_publicaciones, orden: c.orden,
-    desde: minutos(h.desde), hasta: minutos(h.hasta),
+    desde: minutos(h.desde), hasta: minutos(h.hasta), asistente,
   };
 }
 

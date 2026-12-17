@@ -41,7 +41,7 @@ async function simular() {
     const lista = candidatas(piezas, estado, tienda, config);
     const { hoyPublicadas } = resumenTienda(estado, tienda, ahora);
     console.log(`\n== ${tienda}: ${lista.length} por publicar · hoy van ${hoyPublicadas}/${config.maxPorDia} · ${leToca(estado, tienda, config, ahora) ? 'le toca ahora' : 'ahora no le toca'}`);
-    for (const p of lista.slice(0, 3)) console.log(`\n${textoPieza(p, { modo: config.modo, tienda })}\n(foto: ${p.foto})`);
+    for (const p of lista.slice(0, 3)) console.log(`\n${textoPieza(p, { modo: config.modo, tienda, asistente: config.asistente })}\n(foto: ${p.foto})`);
   }
 }
 
@@ -121,7 +121,7 @@ async function cmdProbar() {
   if (!tienda) throw new Detener('El catálogo no trae piezas nuevas para probar.');
   const [pieza] = candidatas(piezas, { publicadas: {} }, tienda, config);
   const foto = await bajarFoto(pieza.foto);
-  await conSocket([config.grupoPrueba], (sock) => enviarFoto(sock, config.grupoPrueba, foto, textoPieza(pieza, { modo: 'prueba', tienda })));
+  await conSocket([config.grupoPrueba], (sock) => enviarFoto(sock, config.grupoPrueba, foto, textoPieza(pieza, { modo: 'prueba', tienda, asistente: config.asistente })));
   decir(`Enviada ${pieza.codigo} al grupo de prueba.`);
 }
 
@@ -178,7 +178,7 @@ async function iniciar() {
         const pieza = await piezaVigente({ catalogo: config.catalogo, codigo: candidata.codigo });
         if (!pieza || !pieza.tiendas.includes(d.tienda)) { descartadas[d.tienda].add(candidata.codigo); decir(`${candidata.codigo} ya no está a la venta en ${d.tienda}; se omite.`); continue; }
         const foto = await bajarFoto(pieza.foto);
-        await enviarFoto(sock, d.jid, foto, textoPieza(pieza, { modo: config.modo, tienda: d.tienda }));
+        await enviarFoto(sock, d.jid, foto, textoPieza(pieza, { modo: config.modo, tienda: d.tienda, asistente: config.asistente }));
         estado = podar(anotar(estado, d.tienda, pieza.codigo, new Date()), ahora);
         await guardarEstado(ruta, estado);
         desfase[d.tienda] = Math.floor(Math.random() * DESFASE_MAX_MS);

@@ -1,6 +1,6 @@
 # WhatsApp — bot de grupos
 
-Publica solo las piezas nuevas del catálogo en el grupo de WhatsApp de cada tienda: foto + el mismo texto que arma `/vender` (nombre, talla, precio con «antes» y código). Corre en la VM, no en Cloudflare. Es independiente del asistente de `whatsapp/` (ese es la API oficial de Meta y atiende chats uno a uno).
+Publica solo las piezas nuevas del catálogo en el grupo de WhatsApp de cada tienda: foto + el mismo texto que arma `/vender` (nombre, talla, precio con «antes» y código) y, si está configurado, el enlace «Lo quiero» al asistente (#1152). Corre en la VM, no en Cloudflare. Es independiente del asistente de `whatsapp/` (ese es la API oficial de Meta y atiende chats uno a uno).
 
 Estado al 11/12/2026: **código listo y probado sin WhatsApp; falta vincular un número y probar en un grupo de prueba.** Nada se ha publicado en ningún grupo.
 
@@ -9,6 +9,7 @@ Estado al 11/12/2026: **código listo y probado sin WhatsApp; falta vincular un 
 - **Número nuevo dedicado**, no el de la tienda. El bot entra como «dispositivo vinculado» con [Baileys](https://github.com/WhiskeySockets/Baileys), una librería **no oficial**: va contra los términos de WhatsApp y el número puede ser suspendido. Con un número aparte, una suspensión no tumba el 444 ni el asistente.
 - **Contenido**: las piezas nuevas del catálogo público, en automático.
 - **Destino**: los tres grupos (Soledad, Coronel Romero, Av. Salk); cada grupo recibe solo lo que está en su tienda. Primero, todo a un grupo de prueba.
+- **Enlace «Lo quiero» (Isaac, 17/12/2026, #1152)**: cada publicación puede terminar con un enlace que abre el chat con el asistente oficial (`whatsapp/`) con «Quiero la <código>» ya escrito. La persona escribe primero, así que la conversación sigue en la API oficial. El bot no manda mensajes privados ni lee respuestas: se descartó por riesgo de suspensión y para no mezclar este número con la cuenta oficial.
 - Es una excepción a «sin dependencias ni automatizaciones de publicación» de `AGENTS.md`, autorizada por Isaac en esa fecha. Falta abrir su Issue y anotarla en `AGENTS.md` (la VM no tiene credenciales de GitHub).
 
 Por qué no la API oficial: la [Groups API](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/) de Meta solo escribe en grupos creados por la propia API (según [reportes de desarrolladores](https://developers.facebook.com/community/threads/1084199161066371/), de hasta 8 integrantes) y no puede adoptar los grupos que ya tenemos.
@@ -62,6 +63,7 @@ El servicio corre el código de esta carpeta de la VM: si el repositorio cambia 
 | `horario` | `11:00`–`19:30` | Ventana en la que publica |
 | `minutos_entre_publicaciones` | `45` | Pausa mínima entre dos publicaciones del mismo grupo |
 | `orden` | `precio` | `precio`: primero lo de mayor precio; `reciente`: primero lo más nuevo |
+| `whatsapp_asistente` | vacío | Número del asistente oficial (`whatsapp/`), solo dígitos con lada de país. Con valor, cada publicación termina con «Lo quiero 👉 https://wa.me/<número>?text=Quiero%20la%20<código>» (#1152). Vacío: sin enlace |
 
 Hoy llegan unas 85 piezas al día: con 8 al día por grupo sale una selección, no todo. Subir el tope es decisión de gerencia; mientras más mensajes automáticos, más riesgo para el número y más gente que silencia el grupo.
 

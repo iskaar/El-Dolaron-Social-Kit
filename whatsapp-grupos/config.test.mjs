@@ -31,3 +31,12 @@ test('rechaza valores fuera de rango y los reporta juntos', () => {
   assert.throws(() => validarConfig({ ...ejemplo, grupo_prueba: G(1), modo: 'real' }), /"modo"/);
   assert.throws(() => validarConfig([]), /objeto/);
 });
+
+test('#1152: "whatsapp_asistente" es opcional; con valor, solo dígitos con lada de país', () => {
+  assert.equal(validarConfig({ ...ejemplo, grupo_prueba: G(1) }).asistente, '');
+  const { whatsapp_asistente: _, ...sinCampo } = ejemplo;
+  assert.equal(validarConfig({ ...sinCampo, grupo_prueba: G(1) }).asistente, '');
+  assert.equal(validarConfig({ ...ejemplo, grupo_prueba: G(1), whatsapp_asistente: '5214440000000' }).asistente, '5214440000000');
+  for (const malo of ['444 000 0000', '+5214440000000', '4440000000', 5214440000000])
+    assert.throws(() => validarConfig({ ...ejemplo, grupo_prueba: G(1), whatsapp_asistente: malo }), /"whatsapp_asistente"/);
+});

@@ -31,7 +31,7 @@ async function tokenValido(recibido: string | null, esperado: string | undefined
 
 const pesos = (centavos: number) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(centavos / 100);
 
-export type Filtros = { q?: string; categoria?: string; talla?: string; min?: number; max?: number };
+export type Filtros = { q?: string; codigo?: string; categoria?: string; talla?: string; min?: number; max?: number };
 const escapar = (texto: string) => texto.replace(/[\\%_]/g, (c) => '\\' + c);
 // Sin cifras: el cliente sabe si apurarse, no cuánto inventario hay (igual que «¡Última pieza!» del sitio, #339).
 const disponibilidad = (stock: number, sinInventario: number) =>
@@ -46,6 +46,8 @@ export async function buscarProductos(db: D1Database, filtros: Filtros, hostFoto
   const condiciones: string[] = [], args: unknown[] = [];
   // Los comodines del usuario se escapan: «%» busca el signo, no todo el catálogo.
   if (filtros.q) { condiciones.push(`p.nombre like ? escape '\\'`); args.push(`%${escapar(filtros.q)}%`); }
+  // #1152: quien llega del enlace «Lo quiero» de un grupo manda el código; coincidencia exacta, sin distinguir mayúsculas.
+  if (filtros.codigo) { condiciones.push('upper(p.codigo) = upper(?)'); args.push(filtros.codigo); }
   if (filtros.categoria) { condiciones.push('p.categoria = ?'); args.push(filtros.categoria); }
   // «M» es la talla de adulto; «Niño 6 años» también encuentra «Niño 6 años / M».
   if (filtros.talla) { condiciones.push(`(upper(p.talla) = upper(?) or upper(p.talla) like upper(?) escape '\\')`); args.push(filtros.talla, `${escapar(filtros.talla)} / %`); }
@@ -197,8 +199,8 @@ export async function rutaAsistente(request: Request, env: Env, url: URL): Promi
     const min = centavos(url.searchParams.get('min')), max = centavos(url.searchParams.get('max'));
     if (categoria && !CLAVES_CATEGORIA.includes(categoria)) return json({ error: 'Categoría no válida.', categorias: CLAVES_CATEGORIA }, 400);
     if (min === null || max === null) return json({ error: 'Precio no válido.' }, 400);
-    const q = texto('q', 60);
-    const productos = await buscarProductos(env.DB, { q, categoria, talla, min, max }, env.HOST_PORTAL);
+    const q = texto('q', 60), codigo = texto('codigo', 30);
+    const productos = await buscarProductos(env.DB, { q, codigo, categoria, talla, min, max }, env.HOST_PORTAL);
     registrarBusqueda(env, 'asistente', q, productos.length, true);   // #1094: el término que recibe la herramienta y cuántas devolvió, no el mensaje de la persona
     return json({ productos });
   }

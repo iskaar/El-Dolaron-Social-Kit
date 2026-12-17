@@ -78,6 +78,32 @@ test('#499: filtra por categoría, talla y rango de precio en pesos; disponibili
   } finally { t.db.close(); }
 });
 
+test('#1152: busca por código exacto (sin distinguir mayúsculas) y solo si la pieza sigue a la venta', async () => {
+  const t = abrir();
+  try {
+    t.env.HOST_PORTAL = 'dolarones.eldolaron.com';
+    const id = producto(t, { nombre: 'Sudadera gris', precio: 20000, codigo: 'ED-000777', fotoKey: 'fotos/sudadera.jpg' });
+    producto(t, { nombre: 'Sudadera azul', precio: 21000, codigo: 'ED-0007770', fotoKey: 'fotos/azul.jpg' });
+    const porCodigo = async (codigo: string) => {
+      const r = await t.pedir(`/api/asistente/productos?codigo=${encodeURIComponent(codigo)}`, undefined, 'GET', cabecera(TOKEN));
+      assert.equal(r.status, 200, codigo);
+      return r.cuerpo.productos as { nombre: string; codigo: string | null; disponibilidad: string; foto: string | null }[];
+    };
+    for (const codigo of ['ED-000777', 'ed-000777', ' ED-000777 ']) {
+      const lista = await porCodigo(codigo);
+      assert.deepEqual(lista.map((p) => [p.nombre, p.codigo, p.disponibilidad]), [['Sudadera gris', 'ED-000777', 'última pieza']], codigo);
+      assert.equal(lista[0].foto, 'https://dolarones.eldolaron.com/api/catalogo/foto/ED-000777');
+    }
+    // Ni un pedazo del código ni un comodín traen otra pieza.
+    assert.deepEqual(await porCodigo('ED-00077'), []);
+    assert.deepEqual(await porCodigo('ED-%'), []);
+    assert.deepEqual(await porCodigo('ED-999999'), []);
+    // Vendida o apartada (sin existencia a la venta): lista vacía, igual que en la búsqueda por nombre.
+    t.db.prepare('update productos set stock = 0 where id = ?').run(id);
+    assert.deepEqual(await porCodigo('ED-000777'), []);
+  } finally { t.db.close(); }
+});
+
 test('#499: categoría o precio inválidos se rechazan en vez de buscar todo', async () => {
   const t = abrir();
   try {
