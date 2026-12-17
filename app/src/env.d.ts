@@ -42,6 +42,10 @@ declare global {
     WHATSAPP_PLANTILLA_BIENVENIDA_IDIOMA?: string;
     /** #1150: 'si' = recorre la bienvenida sin llamar a Meta (solo sandbox, que no tiene token de WhatsApp). */
     WHATSAPP_BIENVENIDA_SIMULAR?: string;
+    /** #1137: nombre de la plantilla de autenticación de Meta («Copiar código») con la que la caja manda el código para gastar Dolarones. Vacío = la caja no ofrece el botón. */
+    WHATSAPP_PLANTILLA_CODIGO?: string;
+    /** Idioma de esa plantilla en Meta; vacío = es_MX. */
+    WHATSAPP_PLANTILLA_IDIOMA?: string;
     /** Token del asistente de WhatsApp (Issue #296). Secreto: el mismo valor va en el Worker de WhatsApp. */
     ASISTENTE_TOKEN?: string;
     /** Avisos al dueno por correo (Issue #75, avisos.ts). Binding send_email; ausente en pruebas. */

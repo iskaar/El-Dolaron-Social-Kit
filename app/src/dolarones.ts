@@ -187,14 +187,14 @@ export async function saldo(env: Env, clienteId: string, ahora: string): Promise
   return { disponible: fila?.disponible ?? 0, por_liberar: fila?.por_liberar ?? 0, regalo_disponible: fila?.regalo_disponible ?? 0 };
 }
 
-interface FilaCliente {
+export interface FilaCliente {
   id: string;
   numero: number;
   nombre: string;
   telefono: string;
 }
 
-async function socioConSaldo(env: Env, cliente: FilaCliente) {
+export async function socioConSaldo(env: Env, cliente: FilaCliente) {
   return { ...cliente, ...(await saldo(env, cliente.id, new Date().toISOString())) };
 }
 
@@ -350,17 +350,36 @@ export async function sentenciasDeVenta(env: Env, p: {
   const sentencias: D1PreparedStatement[] = [];
 
   if (p.dolarones > 0) {
-    const tokenHash = await hashCodigo(p.codigo);
+    // #1137: el código que le llegó por WhatsApp (DW-######) es del socio que la caja buscó; su huella lleva el id del socio.
+    const porWhatsapp = esCodigoWhatsapp(p.codigo);
+    const tokenHash = porWhatsapp ? await hashCodigoWhatsapp(cliente.id, p.codigo) : await hashCodigo(p.codigo);
     if (!tokenHash) return { ok: false, status: 403, error: 'Escanea un código vigente autorizado por el cliente.' };
-    const autorizado = await env.DB.prepare(`select 1 from codigos_cliente k join clientes c on c.id = k.cliente_id
+    const autorizado = porWhatsapp
+      ? await env.DB.prepare(`select 1 from codigos_cliente k
+        where k.cliente_id = ? and token_hash = ? and venta_id = '' and expira_en > ?
+        and maximo >= ? and k.auth_uid = '${AUTH_WHATSAPP}' and ${WHATSAPP_SIN_AGOTAR}`)
+        .bind(cliente.id, tokenHash, ahoraIso, p.dolarones).first()
+      : await env.DB.prepare(`select 1 from codigos_cliente k join clientes c on c.id = k.cliente_id
       where k.cliente_id = ? and token_hash = ? and venta_id = '' and expira_en > ?
       and maximo >= ? and k.auth_uid = c.auth_uid`)
       .bind(cliente.id, tokenHash, ahoraIso, p.dolarones).first();
-    if (!autorizado) return { ok: false, status: 403, error: 'Código vencido, usado o importe no autorizado. El cliente debe generar otro.' };
+    if (!autorizado) {
+      if (porWhatsapp) await contarFalloWhatsapp(env, cliente.id, tokenHash);
+      return { ok: false, status: 403, error: porWhatsapp
+        ? 'Código de WhatsApp vencido, usado, equivocado o importe no autorizado. Manda otro código.'
+        : 'Código vencido, usado o importe no autorizado. El cliente debe generar otro.' };
+    }
     // Volver a comprobar dentro del batch: otro cajero, un nuevo código o el
     // reloj real pueden invalidar lo leído. NULL dispara el trigger y revierte
     // también venta, existencias y saldo. Cerrar sesión revoca sin borrar la fila.
-    sentencias.push(env.DB.prepare(`update codigos_cliente set venta_id = case
+    sentencias.push(porWhatsapp
+      ? env.DB.prepare(`update codigos_cliente set venta_id = case
+      when token_hash = ? and venta_id = '' and expira_en > ?
+      and expira_en > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') and maximo >= ?
+      and auth_uid = '${AUTH_WHATSAPP}'
+      then ? else null end where cliente_id = ?`)
+      .bind(tokenHash, ahoraIso, p.dolarones, p.ventaId, cliente.id)
+      : env.DB.prepare(`update codigos_cliente set venta_id = case
       when token_hash = ? and venta_id = '' and expira_en > ?
       and expira_en > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') and maximo >= ?
       and auth_uid = (select auth_uid from clientes where id = ?)
@@ -676,6 +695,47 @@ export const codigoAleatorio =(prefijo: 'DC' | 'DV' | 'DP' | 'DA') => prefijo + 
 export async function hashCodigo(codigo: string): Promise<string | null> {
   if (!/^D[CV]-[A-Za-z0-9_-]{16}$/.test(codigo)) return null;
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codigo)));
+}
+
+/* ---------- código por WhatsApp (#1137) ---------- */
+
+/**
+ * La caja manda 6 dígitos al WhatsApp del socio (codigo-whatsapp.ts) y los guarda en `codigos_cliente`, en la misma fila
+ * que el código del portal, con este auth_uid: ningún uid de Firebase se llama así. En la venta viajan como `DW-######`.
+ */
+export const AUTH_WHATSAPP = 'whatsapp';
+/** Tecleos equivocados (en «Validar» o en la venta) que anulan el código. */
+export const INTENTOS_WHATSAPP = 5;
+/** SQL: el último envío al socio de la fila `k` no se ha tecleado mal INTENTOS_WHATSAPP veces. */
+export const WHATSAPP_SIN_AGOTAR = `coalesce((select e.intentos from codigos_whatsapp_envios e
+  where e.cliente_id = k.cliente_id order by e.id desc limit 1), 0) < ${INTENTOS_WHATSAPP}`;
+
+export const esCodigoWhatsapp = (codigo: string) => /^DW-\d{6}$/.test(codigo);
+
+/** Huella del código de WhatsApp: lleva el id del socio, así dos socios con los mismos 6 dígitos no chocan (token_hash es único). */
+export async function hashCodigoWhatsapp(clienteId: string, codigo: string): Promise<string | null> {
+  if (!esCodigoWhatsapp(codigo)) return null;
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${codigo}:${clienteId}`)));
+}
+
+/**
+ * Un tecleo equivocado del código vivo del socio suma un intento a su último envío; al quinto, el código se anula.
+ * Si no hay código vivo (vencido o ya usado) o la huella es la buena (falló otra cosa, p. ej. el importe), no cuenta.
+ * Devuelve los intentos que quedan, o null si no contó.
+ */
+export async function contarFalloWhatsapp(env: Env, clienteId: string, tokenHash: string | null): Promise<number | null> {
+  const vivo = await env.DB.prepare(`select token_hash from codigos_cliente
+    where cliente_id = ? and auth_uid = '${AUTH_WHATSAPP}' and venta_id = '' and expira_en > ?`)
+    .bind(clienteId, new Date().toISOString()).first<{ token_hash: string }>();
+  if (!vivo || vivo.token_hash === tokenHash) return null;
+  const fila = await env.DB.prepare(`update codigos_whatsapp_envios set intentos = intentos + 1
+    where id = (select max(id) from codigos_whatsapp_envios where cliente_id = ?) returning intentos`)
+    .bind(clienteId).first<{ intentos: number }>();
+  const intentos = fila?.intentos ?? INTENTOS_WHATSAPP;
+  if (intentos >= INTENTOS_WHATSAPP)
+    await env.DB.prepare(`update codigos_cliente set expira_en = '' where cliente_id = ? and auth_uid = '${AUTH_WHATSAPP}' and venta_id = ''`)
+      .bind(clienteId).run();
+  return Math.max(0, INTENTOS_WHATSAPP - intentos);
 }
 
 /** Socio dueño de un código DC- vigente y sin usar, o null. No lo consume: sirve para identificar (caja, llegada física #839). */
