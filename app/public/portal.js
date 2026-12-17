@@ -72,7 +72,7 @@ async function referidos() {
     if (!r.puede_referir) return;
     enlaceReferido = location.origin + '/?r=' + r.codigo;
     $('ref-codigo').textContent = r.codigo;
-    $('ref-cuenta').textContent = r.referidos + ' de ' + r.maximo + ' invitados · ' + r.liberados + ' con su primera compra' +
+    $('ref-cuenta').textContent = r.este_mes + ' de ' + r.maximo + ' invitados este mes · ' + r.liberados + ' con su primera compra' +
       (r.pendientes ? ' · ' + r.pendientes + ' por comprar' : '');
     $('ref-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent('Únete a Dolarones de El Dolarón con mi código ' + r.codigo + ' y recibe 50 D: ' + enlaceReferido);
   } catch { $('referidos').hidden = true; /* Sin referidos, el monedero sigue igual. */ }

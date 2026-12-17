@@ -514,8 +514,8 @@ const DETALLE = {
         `<article class="tarjeta"><p class="etiqueta">Regresaron</p><p class="cifra">${s.regresaron_pct === null ? '—' : `${s.regresaron_pct} %`}</p>
           ${s.regresaron_pct === null ? sinDato : `${barra(s.regresaron_pct)}<p class="frase">${s.regresaron === null ? 'Socios que compraron dos veces o más.' : `${entero(s.regresaron)} de ${entero(s.total)} socios compraron dos veces o más.`}</p>
           ${falta('Solo contamos a quienes tienen cuenta Dolarones; no sabemos cuántos clientes sin cuenta regresan')}`}</article>`,
-        r ? `<article class="tarjeta" style="gap:10px"><p class="etiqueta">Programa de referidos (piloto)</p>
-          <p class="frase">Un socio invita a un conocido con su código. El invitado recibe ${Dn(r.reglas.alta)} al registrarse y, con su primera compra de ${pesos(r.reglas.minimo_compra)} o más en dinero, cada uno recibe ${Dn(r.reglas.premio)} más.</p>
+        r ? `<article class="tarjeta" style="gap:10px"><p class="etiqueta">Programa de referidos</p>
+          <p class="frase">Cada socio invita a conocidos con su código, hasta ${entero(r.reglas.maximo_por_socio)} por mes. El invitado recibe ${Dn(r.reglas.alta)} al registrarse y, con su primera compra de ${pesos(r.reglas.minimo_compra)} o más en dinero, cada uno recibe ${Dn(r.reglas.premio)} más.</p>
           <div class="fila"><span>Socios que llegaron con un código</span><span>${entero(r.total)}</span></div>
           ${r.liberados === null ? '<span class="nota">El desglose se muestra cuando cada grupo tiene 5 o más.</span>'
             : `<div class="fila"><span>Ya hicieron su compra</span><span>${entero(r.liberados)}</span></div><div class="fila"><span>Esperando su primera compra</span><span>${entero(r.pendientes)}</span></div>`}
