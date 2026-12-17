@@ -546,8 +546,8 @@ test('bienvenida al socio (#1147): cierra con el grupo de WhatsApp de la sucursa
   const grupo = { tienda: 'salk', nombre: 'Avenida Salk', url: 'https://eldolaron.com/g/salk/alta' };
   const con = textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0, grupo });
   assert.equal(con, textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0 })
-    + '\n\nÚnete al grupo de WhatsApp de Avenida Salk y entérate primero de lo que llega: https://eldolaron.com/g/salk/alta');
-  assert.match(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 5000, grupo }), /antes de descontar Dolarones\.\n\nÚnete al grupo/);
+    + '\n\nNuestro grupo de Avenida Salk: https://eldolaron.com/g/salk/alta');   // neutro, sin invitación (Isaac, 17/12/2026)
+  assert.match(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 5000, grupo }), /antes de descontar Dolarones\.\n\nNuestro grupo de Avenida Salk: /);
   assert.equal(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0, grupo: null }), textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0 }));
   assert.equal(new URL(enlaceCliente('4441234567', con)).searchParams.get('text'), con);   // el salto de línea viaja en el enlace
 });
