@@ -733,7 +733,7 @@ async function cargarLista() {
 }
 
 // 'portal' no es un correo: es el canal de los apartados que hacen los socios desde el portal (#668).
-const vendedoraDe = (p) => p.vendedora === 'portal' ? 'Portal' : p.vendedora === 'en-linea' ? 'En línea' : escapar(String(p.vendedora ?? '').split('@')[0]);
+const vendedoraDe = (p) => p.vendedora === 'portal' ? 'Portal' : p.vendedora === 'whatsapp' ? 'WhatsApp' : p.vendedora === 'en-linea' ? 'En línea' : escapar(String(p.vendedora ?? '').split('@')[0]);
 // Apartado de revendedora (#575): sin anticipo, dura 48 h y el pago lo registra la tienda con un abono.
 const sinAnticipo = (p) => p.estado === 'apartado' && p.anticipo === 0 && !p.liquidado_en && !p.en_linea;   // #1118: lo pagado en línea tampoco es «sin anticipo»
 // #838: días de calendario (hora de tienda) que le quedan a un apartado para recogerlo; un abono no los alarga.
@@ -743,7 +743,7 @@ const notaPlazo = (p, ahora, vencido) => {
   const dias = diasQuedan(p, ahora);
   return ` (${dias >= 1 ? `${dias === 1 ? 'queda 1 día' : `quedan ${dias} días`}; ` : ''}los abonos no lo alargan)`;
 };
-const revendedoraNombre = (p) => p.vendedora === 'portal' ? 'Portal' : escapar(p.vendedora_nombre || String(p.vendedora ?? '').split('@')[0]);
+const revendedoraNombre = (p) => p.vendedora === 'portal' ? 'Portal' : p.vendedora === 'whatsapp' ? 'WhatsApp' : escapar(p.vendedora_nombre || String(p.vendedora ?? '').split('@')[0]);
 
 // #1118: un pedido pagado con tarjeta no vence (su fecha es el año 9999): en lugar de la fecha, cómo va su pago y qué sigue. Lo demás de la tarjeta no cambia.
 const COMO_SE_VALIDO = { qr: 'el QR del ticket', clave: 'la clave del ticket', telefono: 'los últimos 4 dígitos del teléfono' };
@@ -770,7 +770,7 @@ function reporteHtml(p) {
   if (!r) return '';
   const datos = [r.clave && `clave ${escapar(r.clave)}`, r.monto && pesos(r.monto), bancoNombre(r.banco_emisor)].filter(Boolean).join(' · ');
   const foto = !r.comprobante_key ? '' : esDueno ? ` · <a href="/api/pagos-reportados/${r.id}/comprobante" target="_blank" rel="noopener noreferrer">Ver foto ↗</a>` : ' · con foto (solo la ve gerencia)';
-  return `<div class="reporte"><b>${escapar(r.revendedora)} ${r.desde_portal ? 'dice que ya pagó (desde el portal)' : 'dice que su cliente ya pagó'}.</b> ${datos || 'Sin clave'}${foto}. Revisa que el dinero haya llegado, luego regístralo o recházalo.</div>`;
+  return `<div class="reporte"><b>${escapar(r.revendedora)} ${r.por_whatsapp ? 'dice que ya pagó (por WhatsApp)' : r.desde_portal ? 'dice que ya pagó (desde el portal)' : 'dice que su cliente ya pagó'}.</b> ${datos || 'Sin clave'}${foto}. Revisa que el dinero haya llegado, luego regístralo o recházalo.</div>`;
 }
 const botonesReporte = (p) => p.reporte
   ? `<button class="boton chico relleno" type="button" data-registrar="${p.folio}">Registrar pago</button><button class="boton chico rojo" type="button" data-rechazar="${p.folio}">Rechazar</button>` : '';

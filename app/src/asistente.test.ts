@@ -198,7 +198,8 @@ test('sin token correcto o sin configurar, la tienda no responde datos', async (
 test('otras rutas del asistente responden 404 aun con token', async () => {
   const t = abrir();
   try {
-    assert.equal((await t.pedir('/api/asistente/apartar', {}, 'POST', cabecera(TOKEN))).status, 404);
+    // #1154: apartar y comprobante ya existen; cancelar, cobrar o abonar desde el asistente, no.
+    for (const ruta of ['cancelar', 'cobrar', 'abonos', 'pedidos']) assert.equal((await t.pedir(`/api/asistente/${ruta}`, {}, 'POST', cabecera(TOKEN))).status, 404, ruta);
   } finally { t.db.close(); }
 });
 

@@ -50,7 +50,7 @@ export async function avisosDePedidos(env: Env, tiendas: readonly string[]) {
      where ${donde} and ${condicion} order by p.folio, pr.nombre limit 100`,
   ).bind(...(condicion.includes('?') ? [desde] : [])).all<FilaAviso>()).results.map((f) => ({
     folio: f.folio, producto_id: f.producto_id, codigo: f.codigo, nombre: f.nombre, cantidad: f.cantidad, cliente: f.cliente,
-    canal: f.vendedora === 'portal' ? 'Portal' : f.canal || 'Tienda',
+    canal: f.vendedora === 'portal' ? 'Portal' : f.vendedora === 'whatsapp' ? 'WhatsApp' : f.canal || 'Tienda',
     tienda: f.tienda, tienda_nombre: nombreTienda(f.tienda), recoge_en: f.recoge_en, recoge_en_nombre: nombreTienda(f.recoge_en),
     desde: f.enviada_desde, desde_nombre: f.enviada_desde ? nombreTienda(f.enviada_desde) : null,
     ...(condicion === LISTAS.por_separar ? { en_linea: !!f.en_linea, ...(f.en_linea ? { telefono: f.telefono } : {}) } : {}),

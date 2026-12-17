@@ -11,7 +11,7 @@ const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g,
   .replace(/[^\p{L}\p{N}\s]/gu, ' ');
 
 const TIENDAS = (cuerpo) => [{ cuerpo, botones: BOTONES_TIENDA }];
-const APARTADO = ['Sí apartamos 🙌 Dejas $100 (o el total si cuesta menos), te la guardamos 7 días y la recoges en cualquiera de las 3 tiendas.\n¿Qué pieza te interesa? El equipo te confirma.'];
+const APARTADO = ['Sí apartamos 🙌 Dejas $100 (o el total si cuesta menos), te la guardamos 7 días y la recoges en cualquiera de las 3 tiendas.\n¿Qué pieza te interesa? Con su código (ED-…) te la aparto aquí mismo.'];
 const ENVIO = ['Sí enviamos a todo el país 📦 Salen los viernes (pedidos hasta el jueves a las 8 p. m.): $99, gratis desde $1,000.\n¿Qué pieza te interesa? El equipo te confirma el pedido.'];
 const PAGOS = ['Aceptamos efectivo, transferencia y tarjeta 💳\n¿Qué estás buscando?'];
 // Texto aprobado de que-es-un-saldo.html: «Un saldo es mercancía que se vende por debajo de su precio original» y «Casi todas son únicas».

@@ -18,6 +18,7 @@ import { sentenciasVale } from './vales.ts';
 import { envioDe, anticipoMinimoDe, ANTICIPO, viernesDeEnvio, claveRastreoDe } from '../public/venta.js';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { hayReportePendiente, reportesDe, reportesPendientes, rechazarPago } from './pagos-reportados.ts';
+import { avisarChat, textoPagoConfirmado } from './whatsapp-cliente.ts';
 import { gananciasDe, mesesDe, inicioMesTienda, codigoDeRespuesta } from '../public/vender.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -586,6 +587,59 @@ export async function apartarPortal(request: Request, env: Env, ctx: ExecutionCo
   }), { status: r.status, headers: sinCache });
 }
 
+// Asistente de WhatsApp (#1154): aparta en el chat con las reglas del canal `portal` (sin anticipo, 24 h para pagar, tope de 3 sin pago
+// por teléfono). No es una cuenta: el dueño es el teléfono del chat, que Meta ya verificó.
+export const VENDEDORA_WHATSAPP = 'whatsapp';
+const CHAT_WHATSAPP = /^(\d{8,15}|[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128})$/;
+
+/**
+ * Apartar desde el chat (#1154): `POST /api/asistente/apartar { id, codigo, nombre, telefono, chat, numero_id? }`, solo con el token del
+ * asistente. Una pieza por pedido, para recoger en la tienda donde está (sin traspaso). Del cuerpo solo son de confianza el código, el
+ * nombre y el chat (los pone el Worker de WhatsApp, no la persona); precio, anticipo y plazo salen de `productos` / `venta.js`. Lo demás es
+ * `crearPedidoDe` en modo portal: existencia - 1 en el mismo batch que el pedido, `id` idempotente, 24 h, tope de 3 sin pago.
+ * La respuesta es la del portal (folio, vence, a_pagar, concepto, datos_pago) más `pagado` (lo ya abonado), para que el Worker arme el mensaje fijo de pago.
+ */
+export async function apartarWhatsApp(env: Env, ctx: ExecutionContext,
+  datos: { id: unknown; codigo: unknown; nombre: unknown; telefono: unknown; chat: unknown; numero_id?: unknown }): Promise<Response> {
+  const fallo = (error: string, motivo: string, status = 400) => new Response(JSON.stringify({ error, motivo }),
+    { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  const id = String(datos.id ?? '');
+  if (!UUID.test(id)) return fallo('Identificador invalido.', 'solicitud');
+  const telefono = telefonoDe(datos.telefono);
+  if (!telefono) return fallo('El chat no trae un teléfono de 10 dígitos.', 'telefono');
+  const cliente = texto(datos.nombre, 81);
+  if (cliente.length < 2 || cliente.length > 80) return fallo('Falta el nombre de quien recoge (hasta 80 letras).', 'nombre');
+  const chat = String(datos.chat ?? '');
+  const numeroId = String(datos.numero_id ?? '');
+  if (!CHAT_WHATSAPP.test(chat) || !/^\d{0,20}$/.test(numeroId)) return fallo('Chat inválido.', 'chat');
+  const codigo = String(datos.codigo ?? '').trim().toUpperCase();
+  if (!CODIGO_PIEZA.test(codigo)) return fallo('Código de pieza inválido.', 'codigo');
+  // Se recoge donde está la pieza: la misma tienda que elegiría `crearPedidoDe` como origen, para que no haga falta moverla.
+  let recogeEn: string = TIENDA_CENTRAL;
+  const pieza = await env.DB.prepare('select id from productos where codigo = ?').bind(codigo).first<{ id: string }>();
+  if (pieza) recogeEn = elegirOrigen((await existenciasPorTienda(env, [pieza.id])).get(pieza.id) ?? {}, 1, TIENDA_CENTRAL) ?? TIENDA_CENTRAL;
+  // La misma persona pide otra vez la pieza que ya tiene apartada (otro mensaje, o el modelo repitió la herramienta): es ese apartado, no
+  // un «ya no está disponible». Así también se reenvían los datos de pago.
+  const suyo = await env.DB.prepare(`select d.id from pedidos d join pedido_lineas l on l.pedido_id = d.id join productos p on p.id = l.producto_id
+    where d.vendedora = ? and d.telefono = ? and d.estado = 'apartado' and d.liquidado_en is null and p.codigo = ? order by d.creado_en desc limit 1`)
+    .bind(VENDEDORA_WHATSAPP, telefono, codigo).first<{ id: string }>();
+  const r = await apartarCodigos(env, ctx, { id: suyo?.id ?? id, codigos: [codigo], cliente, telefono, entrega: 'tienda', recoge_en: recogeEn }, VENDEDORA_WHATSAPP, 'portal');
+  if (r.status !== 200 && r.status !== 201) {
+    const falla = await r.json().catch(() => ({})) as { error?: string; no_disponibles?: unknown };
+    return fallo(String(falla.error ?? 'No se pudo apartar.'), falla.no_disponibles ? 'no_disponible' : /apartados sin pago/.test(String(falla.error)) ? 'tope' : 'otro', r.status);
+  }
+  const { pedido } = await r.json() as { pedido: NonNullable<Awaited<ReturnType<typeof pedidoPor>>> };
+  // A qué chat avisar cuando el pago se confirme o se rechace. Fuera del batch del pedido: si faltara, solo se pierde el aviso.
+  await env.DB.prepare('insert into pedidos_whatsapp (pedido_id, chat, numero_id, creado_en) values (?, ?, ?, ?) on conflict (pedido_id) do nothing')
+    .bind(pedido.id, chat, numeroId, new Date().toISOString()).run();
+  return new Response(JSON.stringify({
+    pedido: { folio: pedido.folio, vence_en: pedido.vence_en, subtotal: pedido.subtotal, recoge_en_nombre: pedido.recoge_en_nombre,
+      lineas: pedido.lineas.map(({ codigo: c, nombre, precio }) => ({ codigo: c, nombre, precio })) },
+    a_pagar: anticipoMinimoDe(pedido.subtotal), concepto: `P-${pedido.folio}`, pagado: Number(pedido.saldo),
+    datos_pago: env.PORTAL_DATOS_PAGO?.trim() || null,
+  }), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
 /**
  * Compra con tarjeta en línea (#1118): el pedido del invitado, con dueño `'en-linea'` y 30 minutos para pagar. Mismas piezas, mismos
  * 404/409 con `no_disponibles` y mismo reintento por `id` que `apartarPortal`; sin aviso a la tienda (avisa el pago aprobado). Nombre y
@@ -1008,7 +1062,29 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
     if (origen !== terminal) ctx.waitUntil(avisarTiendas(env, [{ tienda: origen, titulo: 'Pieza por separar',
       cuerpo: `Separa ${cantidad > 1 ? `${cantidad} piezas` : 'una pieza'} del pedido P-${folio}. Se recoge en ${nombreTienda(pedido.recoge_en)}.` }]));
   }
+  // #1154: si este abono aceptó el pago reportado de un apartado hecho por WhatsApp, se le confirma a la persona en su chat.
+  if (tipo === 'abono') ctx.waitUntil(confirmarEnChat(env, pedido.id, id, importe));
   return (await reintento())!;
+}
+
+/**
+ * «Pago confirmado» en el chat (#1154): solo si el movimiento aceptó un pago reportado y el pedido lo hizo el asistente de WhatsApp
+ * (tiene renglón en `pedidos_whatsapp`). Lo llaman el abono de la tienda y la verificación automática. Nunca lanza.
+ */
+export async function confirmarEnChat(env: Env, pedidoId: string, movimientoId: string, importe: number): Promise<void> {
+  try {
+    const f = await env.DB.prepare(`select d.folio, d.vence_en, d.saldo, d.envio, d.recoge_en,
+        (select coalesce(sum(precio * cantidad), 0) from pedido_lineas where pedido_id = d.id) as subtotal
+      from pedidos d where d.id = ?1
+        and exists (select 1 from pagos_reportados r where r.pedido_id = d.id and r.movimiento_id = ?2 and r.estado = 'aceptado')
+        and exists (select 1 from pedidos_whatsapp w where w.pedido_id = d.id)`).bind(pedidoId, movimientoId)
+      .first<{ folio: number; vence_en: string; saldo: number; envio: number; recoge_en: string; subtotal: number }>();
+    if (!f) return;
+    await avisarChat(env, pedidoId, textoPagoConfirmado({ folio: f.folio, pagado: importe, falta: Math.max(0, f.subtotal + f.envio - f.saldo),
+      vence_en: f.vence_en, recoge: nombreTienda(f.recoge_en) }));
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'confirmar pago en el chat', tipo: (error as Error)?.name ?? '' }));
+  }
 }
 
 async function cancelarPedido(folio: number, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -1065,7 +1141,7 @@ async function pagosDe(env: Env, p: FilaPedido) {
   ).bind(p.id).all<{ importe: number; forma_pago: string; caja: string; creado_en: string; autor: string; nombre: string | null }>();
   const pagos: { tipo: 'anticipo' | 'abono'; importe: number; forma_pago: string; caja: string; quien: string; creado_en: string }[] = results.map((m) => ({ tipo: 'abono', importe: m.importe, forma_pago: m.forma_pago, caja: m.caja, quien: quienDe(m.nombre, m.autor), creado_en: m.creado_en }));
   if (p.anticipo > 0) pagos.push({ tipo: 'anticipo', importe: p.anticipo, forma_pago: p.forma_pago, caja: p.caja,
-    quien: p.vendedora === 'portal' ? 'Portal' : quienDe(p.vendedora_nombre, p.vendedora), creado_en: p.creado_en });
+    quien: p.vendedora === 'portal' ? 'Portal' : p.vendedora === VENDEDORA_WHATSAPP ? 'WhatsApp' : quienDe(p.vendedora_nombre, p.vendedora), creado_en: p.creado_en });
   return pagos.sort((a, b) => a.creado_en.localeCompare(b.creado_en));
 }
 
@@ -1145,7 +1221,7 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
     // #1118: vive en en-linea.ts, que importa este módulo; la importación al llamar evita el ciclo al cargar (en-linea.ts usa constantes de aquí).
     if (metodo === 'POST') return (await import('./en-linea.ts')).cancelarYReembolsar(folio, env, ctx, correo, gerencia);
   } else if (m[2] === 'rechazar-pago') {
-    if (metodo === 'POST') return rechazarPago(folio, request, env, correo);
+    if (metodo === 'POST') return rechazarPago(folio, request, env, correo, ctx);
   } else if (m[2] === 'validar-entrega') {
     if (metodo === 'POST') return validarEntrega(folio, request, env, correo);   // #1118
   } else if (m[2] === 'piezas' || m[2] === 'abonos') {

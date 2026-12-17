@@ -3091,7 +3091,7 @@ export default {
 
       // Issue #296: el Worker de WhatsApp consulta la tienda por service binding, sin Access, con token.
       // Va antes de quienEs; cualquier otra ruta /api/asistente/* responde 404 dentro de rutaAsistente.
-      if (pathname.startsWith('/api/asistente/')) return await rutaAsistente(request, await aplicarOverridesEnv(env), url);
+      if (pathname.startsWith('/api/asistente/')) return await rutaAsistente(request, await aplicarOverridesEnv(env), url, ctx);
 
       // #603: la PC de la caja verifica transferencias con Banxico. Entra solo con su service token de Access
       // (cep.ts lo verifica); va antes de quienEs porque ese token no trae correo de persona.

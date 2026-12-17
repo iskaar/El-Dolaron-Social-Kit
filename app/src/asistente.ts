@@ -1,4 +1,5 @@
-// Enlace privado del asistente de WhatsApp con la tienda (Issue #296; herramientas de #499). Solo lectura.
+// Enlace privado del asistente de WhatsApp con la tienda (Issue #296; herramientas de #499). Solo lectura, salvo apartar una pieza y
+// entregar el comprobante de quien escribe (#1154).
 // El Worker de WhatsApp llega aqui por service binding con un token secreto; sin token, nada.
 // Devuelve nombre, precio y disponibilidad cualitativa de piezas nuevas listas y con existencia, y el
 // cupo de la promo vigente. Codigo, foto y enlace solo de piezas que ya muestra el catalogo publico
@@ -13,6 +14,8 @@ import { pushADuenos, pushATienda } from './push.ts';
 import { esTienda } from './cuentas.ts';
 import { contactoDe, registrarContacto } from './contactos.ts';
 import { registrarBusqueda } from './busqueda.ts';
+import { apartarWhatsApp } from './pedidos.ts';
+import { comprobanteDeWhatsApp } from './pagos-reportados.ts';
 
 const encoder = new TextEncoder();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -154,7 +157,7 @@ export async function esperandoWhatsApp(env: Env, tiendas: readonly string[], ah
   } catch { return 0; }
 }
 
-export async function rutaAsistente(request: Request, env: Env, url: URL): Promise<Response> {
+export async function rutaAsistente(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   if (!env.ASISTENTE_TOKEN) return json({ error: 'Asistente no configurado.' }, 503);
   if (!await tokenValido(request.headers.get('x-asistente-token'), env.ASISTENTE_TOKEN))
     return json({ error: 'No autorizado.' }, 401);
@@ -192,6 +195,14 @@ export async function rutaAsistente(request: Request, env: Env, url: URL): Promi
     }
     return new Response(null, { status: 204 });
   }
+  // #1154: el asistente aparta una pieza a nombre de quien escribe y entrega la foto de su comprobante. Lo que decide (precio, anticipo,
+  // plazo, existencia, a qué apartado va el pago) lo decide la tienda; el Worker de WhatsApp solo pasa código, nombre, teléfono y chat.
+  if (request.method === 'POST' && url.pathname === '/api/asistente/apartar') {
+    const cuerpo = await request.json().catch(() => null) as Record<string, unknown> | null;
+    if (!cuerpo || typeof cuerpo !== 'object' || Array.isArray(cuerpo)) return json({ error: 'Solicitud inválida.', motivo: 'solicitud' }, 400);
+    return apartarWhatsApp(env, ctx, { id: cuerpo.id, codigo: cuerpo.codigo, nombre: cuerpo.nombre, telefono: cuerpo.telefono, chat: cuerpo.chat, numero_id: cuerpo.numero_id });
+  }
+  if (request.method === 'POST' && url.pathname === '/api/asistente/comprobante') return comprobanteDeWhatsApp(request, env, ctx, url);
   if (request.method !== 'GET') return json({ error: 'Ruta no encontrada.' }, 404);
   if (url.pathname === '/api/asistente/productos') {
     const texto = (nombre: string, max: number) => (url.searchParams.get(nombre) ?? '').trim().slice(0, max);
