@@ -117,10 +117,10 @@ export async function registro(request: Request, env: Env, auth: Identidad): Pro
     body.bases_version !== env.BASES_APROBADAS_VERSION || body.acepta_bases !== true || body.declara_mayor_edad !== true)
     return json({ error: 'Nombre, declaración de mayoría de edad y aceptación vigente requeridos.' }, 400);
   let socio = await socioDe(env, auth);
-  // Referido (#489) o piloto (#631): solo cuenta una membresía nueva. Quien ya existe ignora el código (reintento idempotente).
+  // Referido (#489, #1145) o código de familia y amigos (#631): solo cuenta una membresía nueva. Quien ya existe ignora el código (reintento idempotente).
   let alta: { referenteId: string | null } | null = null;
   if (!socio && body.referido_codigo) {
-    const revision = await revisarCodigo(env, body.referido_codigo, auth);
+    const revision = await revisarCodigo(env, body.referido_codigo, auth, ahora);
     if (!revision.ok) return json({ error: revision.error }, revision.status);
     alta = { referenteId: revision.referenteId };
   }
