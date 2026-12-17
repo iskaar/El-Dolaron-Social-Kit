@@ -10,6 +10,7 @@
 import { dolaronesGanados, MINIMO_REGALO } from '../public/venta.js';
 import { MINIMO_COMPRA, D_PREMIO, pendienteDe, sentenciasDeLiberacion } from './referidos.ts';
 import { TIENDAS, esTienda } from './cuentas.ts';
+import { registrarConsentimiento } from './bienvenida-whatsapp.ts';
 
 // America/Mexico_City no tiene horario de verano desde 2022: siempre UTC-6.
 const MX = -6 * 3_600_000;
@@ -231,8 +232,11 @@ export async function registrarSocio(request: Request, env: Env, autor: string, 
   const previo = await leer('id', id);
   // Reintento del alta (la respuesta se perdió): quien la hizo recupera su prueba de llegada mientras siga vigente.
   const grupo = grupoDeAlta(tienda);
+  // #1150: el cliente aceptó la bienvenida automática por WhatsApp; null = no aceptó, no está configurada o falta la migración 106.
+  const conBienvenida = (clienteId: string) =>
+    cuerpo.acepta_whatsapp === true && grupo ? registrarConsentimiento(env, clienteId, tienda, autor) : Promise.resolve(null);
   if (previo) return json({ ...await socioConSaldo(env, previo), prueba_llegada: await emitirPruebaAlta(env, id, autor, new Date()),
-    llegada_pendiente: await llegadaPendiente(env, id), grupo });
+    llegada_pendiente: await llegadaPendiente(env, id), grupo, bienvenida: await conBienvenida(previo.id) });
   const mismoTelefono = await leer('telefono', telefono);
   if (mismoTelefono) return json({ error: `Ese telefono ya es el socio #${mismoTelefono.numero}.` }, 409);
 
@@ -252,7 +256,7 @@ export async function registrarSocio(request: Request, env: Env, autor: string, 
 
   const socio = (await leer('id', id))!;
   return json({ ...(await socioConSaldo(env, socio)), regalo: 0, regalo_vence: null,
-    prueba_llegada: await emitirPruebaAlta(env, id, autor, ahora), llegada_pendiente: await llegadaPendiente(env, id), grupo }, 201);
+    prueba_llegada: await emitirPruebaAlta(env, id, autor, ahora), llegada_pendiente: await llegadaPendiente(env, id), grupo, bienvenida: await conBienvenida(id) }, 201);
 }
 
 const VIGENCIA_PRUEBA_ALTA = 30 * 60_000;
