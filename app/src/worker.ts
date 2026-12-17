@@ -3435,7 +3435,7 @@ export default {
       // #1114: chat de la caja. Autor = cajero del PIN; tienda = la de la cuenta de Access.
       if (pathname === '/api/chat' || pathname.startsWith('/api/chat/')) return await rutaChat(request, env, url, { correo, tienda, gerencia: !!usuario?.roles.includes('dueno') });
       if (pathname === '/api/socios') {
-        if (request.method === 'POST') return await registrarSocio(request, env, correo);
+        if (request.method === 'POST') return await registrarSocio(request, env, correo, tienda);   // #1147: grupo de la sucursal en la bienvenida
         if (request.method === 'GET') return await buscarSocio(url, env);
         return json({ error: 'Metodo no permitido.' }, 405);
       }
