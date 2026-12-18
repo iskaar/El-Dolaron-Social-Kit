@@ -99,7 +99,10 @@ async function fotoDeReferencia(r: Referencia, env: Env) {
     });
     if (!reserva) continue;
     try {
-      const { cuerpo, tipo } = await descargarImagen(r.url);
+      // Pide a Scene7 la copia 1200×1200 para no guardar miniaturas de 400×400 que Mercado Libre rechaza.
+      const grande = ampliarUrlTarget(r.url);
+      const { cuerpo, tipo } = await descargarImagen(grande ?? r.url)
+        .catch((e) => (grande && grande !== r.url ? descargarImagen(r.url) : Promise.reject(e)));
       await env.FOTOS.put(key, cuerpo, { onlyIf: { etagMatches: reserva.etag }, httpMetadata: { contentType: tipo } });
     } catch (error) {
       await env.FOTOS.put(key, crypto.randomUUID(), { onlyIf: { etagMatches: reserva.etag }, customMetadata: { pendiente: '0' } });
