@@ -6,12 +6,11 @@ import { join } from 'node:path';
 import { bajarFoto, piezasNuevas, piezaVigente } from './catalogo.mjs';
 import { carpetaDatos, destinos, leerConfig, TIENDAS, validarConfig } from './config.mjs';
 import { anotar, guardarEstado, leerEstado, podar, rutaEstado } from './estado.mjs';
-import { candidatas, horaTienda, leToca, resumenTienda } from './plan.mjs';
+import { candidatas, desfaseMaxMs, horaTienda, leToca, resumenTienda } from './plan.mjs';
 import { textoPieza } from './texto.mjs';
 
 const CADA_MS = 60_000;             // cada cuánto revisa si a algún grupo le toca
 const LECTURA_MIN_MS = 5 * 60_000;  // el catálogo se lee como mucho cada 5 minutos (es lo que dura su caché)
-const DESFASE_MAX_MS = 10 * 60_000; // desfase al azar sobre la pausa entre publicaciones
 const FALLOS_MAX = 3;               // tras 3 fallos seguidos una pieza se deja hasta el siguiente arranque
 const NECESITA_PERSONA = 2;         // código de salida: systemd NO reinicia (falta vincular, config mal o sesión cerrada)
 
@@ -181,7 +180,7 @@ async function iniciar() {
         await enviarFoto(sock, d.jid, foto, textoPieza(pieza, { modo: config.modo, tienda: d.tienda, asistente: config.asistente }));
         estado = podar(anotar(estado, d.tienda, pieza.codigo, new Date()), ahora);
         await guardarEstado(ruta, estado);
-        desfase[d.tienda] = Math.floor(Math.random() * DESFASE_MAX_MS);
+        desfase[d.tienda] = Math.floor(Math.random() * desfaseMaxMs(config));
         decir(`Publicada ${pieza.codigo} en ${d.tienda} (${resumenTienda(estado, d.tienda, new Date()).hoyPublicadas}/${config.maxPorDia} hoy).`);
       } catch (e) {
         const n = (fallos.get(clave) ?? 0) + 1;

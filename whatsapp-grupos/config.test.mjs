@@ -29,6 +29,7 @@ test('rechaza valores fuera de rango y los reporta juntos', () => {
     minutos_entre_publicaciones: 1, orden: 'azar', horario: { desde: '20:00', hasta: '11:00' }, grupos: { centro: G(1) } }),
   (e) => ['"catalogo"', '"grupos.centro"', '"grupo_prueba"', '"dias"', '"max_por_dia"', '"minutos_entre_publicaciones"', '"orden"', '"horario"'].every((x) => e.message.includes(x)));
   assert.throws(() => validarConfig({ ...ejemplo, grupo_prueba: G(1), modo: 'real' }), /"modo"/);
+  assert.equal(validarConfig({ ...ejemplo, grupo_prueba: G(1), max_por_dia: 120 }).maxPorDia, 120); // #1157: todas las piezas de una tienda
   assert.throws(() => validarConfig([]), /objeto/);
 });
 
