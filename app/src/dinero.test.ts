@@ -644,3 +644,17 @@ test('#1018 /dinero: «Contado» viene con lo esperado y lo sigue hasta que se e
   assert.match(html, /const TOPE_VIGILAR = 120_000;/, 'el refresco automático tiene tope');
   assert.match(html, /document\.hidden/, 'y no consulta con la pestaña oculta');
 });
+
+test('#1161 DIN-15 /dinero: los mensajes de depósito, movimiento, arqueo y fecha salen junto a su formulario; renglones de 44 px y «Cargando…» al abrir', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync('public/dinero.html', 'utf8').replace(/\r\n/g, '\n');
+  const forma = html.slice(html.indexOf('<form id="forma"'), html.indexOf('<h2>Pendiente de recoger</h2>'));
+  assert.match(forma, /<p id="estado-saldo" role="status"/, 'el estado del formulario de arriba vive en su sección');
+  const envio = html.slice(html.indexOf("$('forma').addEventListener('submit'"), html.indexOf("$('guardar-desde')"));
+  assert.doesNotMatch(envio, /aviso\([^)]*\)(?<!'estado-saldo'\))/, 'ningún mensaje del formulario va a «Pendiente de recoger»');
+  assert.match(envio, /aviso\(error\.message, true, 'estado-saldo'\)/);
+  assert.match(html, /aviso\(error\.message, true, 'estado-desde'\)/);
+  assert.match(html, /\.corte \{[^}]*min-height:44px/, 'todo el renglón del corte es el área de toque');
+  assert.match(html, /<div id="saldo"><p class="suave">Cargando…<\/p><\/div>/);
+  assert.match(html, /<div id="tiendas"><p class="suave">Cargando…<\/p><\/div>/);
+});

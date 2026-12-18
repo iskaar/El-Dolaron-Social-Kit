@@ -3040,7 +3040,6 @@ let idCancelacion = null;
 let idCorreccion = null;
 // Cancelacion de ticket completo que paso los 5 minutos y espera al dueño (Issue #200).
 let aprobacionCancelar = null;
-let esperando = null;
 
 $('lista-tickets').addEventListener('click', (e) => {
   const fila = e.target.closest('[data-ticket]');
@@ -3170,7 +3169,7 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     idCancelacion = crypto.randomUUID();
     const destino = d.cancelarLinea ? $(`form-linea-${d.cancelarLinea}`) : $('form-todo');
     const celda = d.cancelarLinea ? destino.firstElementChild : destino;
-    celda.innerHTML = d.cancelarLinea ? formularioPieza(d.cancelarLinea, Number(d.quedan), cuponPorcentaje, ticketAbierto.forma_pago) : formularioTodo(cuponPorcentaje);
+    celda.innerHTML = d.cancelarLinea ? formularioPieza(d.cancelarLinea, Number(d.quedan), cuponPorcentaje, ticketAbierto.forma_pago) : formularioTodo(cuponPorcentaje, ticketAbierto.forma_pago);
     destino.hidden = false;
     celda.querySelector('.motivo-cancelar').focus();
     return;
@@ -3291,8 +3290,8 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     if (r.status === 202) {
       panel.innerHTML = `<p class="esperando">Esperando aprobación de gerencia…</p>
         <p class="nota">Puedes cerrar esta ventana: avisaremos aquí cuando responda.</p>`;
-      if (pieza) revisarDevoluciones();   // la solicitud de una pieza se vigila con lo que dice el servidor (sobrevive a recargar y a varias a la vez)
-      else esperarAprobacion(cuerpo.solicitud_id, ticketId);
+      // Pieza o ticket completo (#1161): se vigila con lo que dice el servidor (sobrevive a recargar y a varias a la vez).
+      revisarDevoluciones();
       return;
     }
     if (!r.ok) {
@@ -3428,24 +3427,29 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     if (d.confirmarLinea && r.status === 403 && cuerpo.requiere_aprobacion) {
       aprobacionCancelar = { motivo, linea: d.confirmarLinea, cantidad, id: idCancelacion, devolver_en: campoDevolver?.value };
       $('ticket-aviso').textContent = '';
-      form.parentElement.innerHTML = panelAprobacion(cuerpo, true);
-      form.parentElement.querySelector('.pin-dueno')?.focus();
+      // #1161: innerHTML saca a `form` del documento; la celda se guarda antes (si no, TypeError y el PIN sin foco).
+      const celda = form.parentElement;
+      celda.innerHTML = panelAprobacion(cuerpo, true);
+      celda.querySelector('.pin-dueno')?.focus();
       return;
     }
     await terminarCancelacion(r, cuerpo, { linea: d.confirmarLinea, cantidad, ticketId });
   }
 });
 
-/** Qué entrega quien cancela. Un ticket mixto (#956) saca una parte del cajón y cancela la otra en la terminal. */
+/** Qué entrega quien cancela. Un ticket mixto (#956) saca una parte del cajón y cancela la otra en la terminal.
+ *  Con `forma_pago` (#1161) dice por dónde: el corte resta la tarjeta de la terminal y la transferencia de las transferencias, no del cajón. */
 const queDevolver = (c) => c.en_tarjeta !== undefined
   ? `Devuelve ${pesos(c.en_efectivo)} en efectivo y cancela ${pesos(c.en_tarjeta)} en la terminal`
-  : `Devuelve ${pesos(c.dinero)}`;
+  : c.dinero > 0 && c.forma_pago === 'tarjeta' ? `Cancela ${pesos(c.dinero)} en la terminal (no sale del cajón)`
+  : c.dinero > 0 && c.forma_pago === 'transferencia' ? `Gerencia regresa ${pesos(c.dinero)} por transferencia (no sale del cajón)`
+  : `Devuelve ${pesos(c.dinero)}${c.dinero > 0 && c.forma_pago === 'efectivo' ? ' en efectivo' : ''}`;
 
 /** Lo que sigue a una cancelacion enviada (pieza o ticket): aviso, ticket al dia, comprobante y existencias. */
 async function terminarCancelacion(r, cuerpo, { linea, cantidad, ticketId }) {
   const pieza = linea ? (cantidad > 1 ? 'las piezas' : 'la pieza') : 'las piezas';
   const texto = r.ok
-    ? `${linea ? 'Pieza cancelada' : 'Ticket cancelado'}. ${queDevolver({ dinero: cuerpo.devuelto ?? 0, en_efectivo: cuerpo.en_efectivo, en_tarjeta: cuerpo.en_tarjeta })} y regresa ${pieza} al anaquel.`
+    ? `${linea ? 'Pieza cancelada' : 'Ticket cancelado'}. ${queDevolver({ dinero: cuerpo.devuelto ?? 0, en_efectivo: cuerpo.en_efectivo, en_tarjeta: cuerpo.en_tarjeta, forma_pago: cuerpo.forma_pago })} y regresa ${pieza} al anaquel.`
       + (cuerpo.dolarones ? ` Los ${dolares(cuerpo.dolarones)} regresaron al socio o al mismo vale, con su vencimiento original.` : '')
     : (cuerpo.error ?? 'No se pudo cancelar.');
   if (ticketVisible(ticketId)) idCancelacion = null;
@@ -3503,46 +3507,9 @@ function pedirAprobacionCupon(form, { error, duenos = [] }) {
 const aprobacionCupon = (form) => form.querySelector('.pin-cupon')
   ? { aprobador: form.querySelector('.aprobador-cupon').value, pin: form.querySelector('.pin-cupon').value } : {};
 
-/** Pregunta cada 5 s si el dueño ya respondió; la caja puede seguir cobrando mientras tanto. */
-function esperarAprobacion(solicitudId, ticketId) {
-  clearInterval(esperando?.timer);
-  esperando = { solicitudId, ticketId, consultando: false, timer: setInterval(consultarAprobacion, 5000) };
-}
-
-async function consultarAprobacion() {
-  if (!esperando || esperando.consultando) return;
-  const { solicitudId, ticketId } = esperando;
-  esperando.consultando = true;
-  let estado;
-  try {
-    const r = await fetch(`/api/solicitudes/${solicitudId}`);
-    const cuerpo = await r.json();
-    estado = r.ok ? cuerpo.estado : (r.status === 404 ? 'perdida' : 'pendiente');
-  } catch { estado = 'pendiente'; }   // sin red: se vuelve a preguntar
-  if (!esperando || esperando.solicitudId !== solicitudId) return;
-  esperando.consultando = false;
-  if (estado === 'pendiente') return;
-
-  clearInterval(esperando.timer);
-  esperando = null;
-  const aprobada = estado === 'aprobada';
-  const texto = aprobada ? 'Gerencia aprobó la cancelación del ticket.'
-    : estado === 'rechazada' ? 'Gerencia rechazó la cancelación: el ticket sigue vigente.'
-    : 'No se encontró la solicitud de cancelación.';
-  const abierto = $('dialogo-ticket').open && ticketAbierto?.id === ticketId;
-  if (abierto) {
-    await abrirTicket(ticketId);
-    $('ticket-aviso').textContent = aprobada
-      ? `${texto} ${queDevolver(comprobanteCancelacion(ticketAbierto))} y regresa las piezas al anaquel.` : texto;
-    $('ticket-aviso').style.color = aprobada ? '#1f7a4d' : '#D72B32';
-    if (aprobada && ticketAbierto?.cancelada) await imprimirComprobante(comprobanteCancelacion(ticketAbierto));
-  } else {
-    $('aviso').textContent = `${texto} (ticket ${ticketId.slice(0, 8)})`;
-  }
-  if (aprobada) { await cargarTickets(); await actualizarCorte(); await cargarCatalogo(); }
-}
-
-/* ---------- devoluciones de dinero esperando al dueño (#837) ---------- */
+/* ---------- devoluciones de dinero y cancelaciones esperando al dueño (#837, #1161) ---------- */
+// Las cancelaciones completas pedidas a distancia van por el mismo camino desde #1161 (antes, una sola variable en memoria: una segunda solicitud
+// pisaba a la primera y recargar la perdia).
 // La caja le pregunta al SERVIDOR por las solicitudes de esta caja (pendientes y de las ultimas 24 h), no recuerda en memoria: sobrevive a recargar la
 // pagina y a mas de una solicitud a la vez. Cada una resuelta se muestra y, si se aprobo, se imprime su comprobante UNA vez: lo ya mostrado
 // queda en localStorage (si no se puede, en memoria; tras una recarga sin eso solo avisa y no reimprime lo que resolvio hace mas de 30 minutos).
@@ -3564,7 +3531,24 @@ async function mostrarSolicitudResuelta(s) {
   const abierto = $('dialogo-ticket').open && ticketAbierto?.id === s.venta_id;
   let texto;
   let color = '#D72B32';
-  if (s.estado === 'aprobada') {
+  if (s.tipo === 'cancelacion' && s.estado === 'aprobada') {
+    // Cancelación del ticket completo (#1161): hecha si el ticket quedó cancelado; el comprobante sale una vez, como el de una pieza.
+    let ticket = null;
+    try { const r = await fetch(`/api/ventas/${s.venta_id}`); if (r.ok) ticket = await r.json(); } catch { return false; }   // sin red: se intenta de nuevo
+    if (!ticket?.cancelada) return true;   // aprobada sin cancelar: no está hecha, no se imprime nada
+    texto = `Gerencia aprobó la cancelación del ticket. ${queDevolver(comprobanteCancelacion(ticket))} y regresa las piezas al anaquel.`;
+    color = '#1f7a4d';
+    if (reciente && impresoraLista()) {
+      const ok = await imprimirDevolucion(comprobanteCancelacion(ticket));
+      texto += ok ? ' Comprobante impreso: que lo firme el cliente y guárdalo con el corte.' : ` No se imprimió el comprobante (${errorImpresora() || 'impresora no conectada'}): ábrelo en el ticket con «Imprimir comprobante».`;
+      pintarImpresora();
+    } else {
+      texto += ' El comprobante se imprime desde el ticket con «Imprimir comprobante».';
+    }
+    await cargarTickets(); await actualizarCorte(); await cargarCatalogo();
+  } else if (s.tipo === 'cancelacion') {
+    texto = s.rechazo ? `No se canceló el ticket: ${s.rechazo}` : 'Gerencia rechazó la cancelación: el ticket sigue vigente.';
+  } else if (s.estado === 'aprobada') {
     // La devolución sale del ticket: se busca la que se llama igual que la solicitud (mismo id) y de ahí el importe y el comprobante.
     let ticket = null;
     try { const r = await fetch(`/api/ventas/${s.venta_id}`); if (r.ok) ticket = await r.json(); } catch { return false; }   // sin red: se intenta de nuevo
@@ -3599,7 +3583,7 @@ async function revisarDevoluciones() {
   try {
     let lista;
     try {
-      const r = await fetch(`/api/ventas/devoluciones-pedidas?caja=${encodeURIComponent(cajaActual())}`);
+      const r = await fetch(`/api/ventas/devoluciones-pedidas?caja=${encodeURIComponent(cajaActual())}&cancelaciones=1`);
       if (!r.ok) return;
       lista = await r.json();
     } catch { return; }   // sin red: se vuelve a preguntar
