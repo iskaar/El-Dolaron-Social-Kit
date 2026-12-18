@@ -1591,6 +1591,50 @@ test('cron: reintenta el aviso que fallo, aunque la orden sea vieja (Issue #253)
   });
 });
 
+test('cron (#1161): una orden creada hace días y pagada hoy, sin aviso, entra por la búsqueda de actualizadas', async () => {
+  await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t);
+    t.sim.ordenes.set('9311', orden(9311, 'paid', [[itemId, 1]]));
+    const buscar = t.sim.responder.bind(t.sim);
+    // ML solo la devuelve al buscar por fecha de actualización: se creó hace 3 días.
+    t.sim.responder = (l) => l.ruta.startsWith('/orders/search') && !l.ruta.includes('order.date_last_updated.from=') ? { cuerpo: { results: [] } } : buscar(l);
+    await worker.scheduled!({} as never, t.env, t.ctx as never);
+    await t.esperar();
+    assert.equal(stockDe(t, id), 2);
+    // Si ML rechaza esa búsqueda, la de siempre sigue y el cron no truena.
+    t.sim.responder = (l) => l.ruta.includes('order.date_last_updated.from=') ? { status: 400, cuerpo: { message: 'bad filter', error: 'bad_request', status: 400 } } : buscar(l);
+    t.sim.ordenes.set('9312', orden(9312, 'paid', [[itemId, 1]]));
+    await worker.scheduled!({} as never, t.env, t.ctx as never);
+    await t.esperar();
+    assert.equal(stockDe(t, id), 1);
+  });
+});
+
+test('cron (#1161): con 25 avisos rotos, uno nuevo que falló se reintenta en la siguiente corrida; lo viejo procesado se borra', async () => {
+  await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t);
+    const hace = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+    // 25 avisos de una orden que ML nunca deja leer, reintentados en la corrida anterior (hace 15 min).
+    for (let i = 0; i < 25; i++) {
+      t.db.prepare(`insert into ml_notificaciones (topic, resource, recibido_en, procesado_en, error) values ('orders_v2', '/orders/1', ?, ?, 'roto')`)
+        .run(hace(3 * 24 * 60), hace(15));
+    }
+    // El nuevo: la venta de hoy, cuyo unico intento fallo hace 20 min.
+    t.db.prepare(`insert into ml_notificaciones (topic, resource, recibido_en, procesado_en, error) values ('orders_v2', '/orders/9321', ?, ?, 'ML caido')`)
+      .run(hace(25), hace(20));
+    // Bitacora vieja: procesada sin error (se borra) y con error (se queda).
+    t.db.prepare(`insert into ml_notificaciones (topic, resource, recibido_en, procesado_en, error) values ('items', '/items/MLM1', ?, ?, ''), ('items', '/items/MLM2', ?, ?, 'x')`)
+      .run(hace(40 * 24 * 60), hace(40 * 24 * 60), hace(40 * 24 * 60), hace(40 * 24 * 60));
+    t.sim.ordenes.set('9321', orden(9321, 'paid', [[itemId, 1]]));
+    const buscar = t.sim.responder.bind(t.sim);
+    t.sim.responder = (l) => l.ruta.startsWith('/orders/search') ? { cuerpo: { results: [] } } : buscar(l);
+    await worker.scheduled!({} as never, t.env, t.ctx as never);
+    await t.esperar();
+    assert.equal(stockDe(t, id), 2);
+    assert.deepEqual(t.db.prepare(`select resource from ml_notificaciones where topic = 'items' order by resource`).all().map((f: any) => f.resource), ['/items/MLM2']);
+  });
+});
+
 /* ---------- permisos ---------- */
 
 test('permisos: cajero y capturista reciben 403 en /api/ml/*; gerencia entra', async () => {

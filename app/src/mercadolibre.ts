@@ -1962,13 +1962,20 @@ export async function atenderVentaML(env: Env, orden: string, item: string, corr
   return r.meta.changes ? json({ ok: true }) : json({ error: 'Alguien más ya la atendió. Recarga la lista.' }, 409);
 }
 
-/** Respaldo de las notificaciones perdidas: las ordenes del vendedor de las ultimas 24 h. */
+/**
+ * Respaldo de las notificaciones perdidas: las ordenes del vendedor creadas en las ultimas 24 h y (#1161) las
+ * actualizadas en ese lapso, para el pago de OXXO o la cancelacion de una orden vieja cuyo aviso nunca llego.
+ * La segunda busqueda es aparte: si ML la rechaza, la de siempre ya corrio. procesarOrden es idempotente.
+ */
 async function traerOrdenesRecientes(env: Env, vendedor: string): Promise<string[]> {
   const desde = new Date(Date.now() - 24 * 3_600_000).toISOString().replace('Z', '-00:00');
-  // ponytail: una sola pagina (50 ordenes); sobra para una tienda de piezas unicas.
-  const r = await mlFetch(env, `/orders/search?seller=${vendedor}&order.date_created.from=${encodeURIComponent(desde)}&sort=date_desc`);
+  // ponytail: una sola pagina (50 ordenes) por busqueda; sobra para una tienda de piezas unicas.
+  const buscar = (filtro: string) => mlFetch(env, `/orders/search?seller=${vendedor}&${filtro}=${encodeURIComponent(desde)}&sort=date_desc`);
   const tocados: string[] = [];
-  for (const orden of Array.isArray(r?.results) ? r.results : []) tocados.push(...await procesarOrden(env, orden));
+  const procesar = async (r: any) => { for (const orden of Array.isArray(r?.results) ? r.results : []) tocados.push(...await procesarOrden(env, orden)); };
+  await procesar(await buscar('order.date_created.from'));
+  try { await procesar(await buscar('order.date_last_updated.from')); }
+  catch (error) { console.error(JSON.stringify({ mensaje: 'ordenes actualizadas de ML', error: String(error) })); }
   return tocados;
 }
 
@@ -1978,11 +1985,14 @@ async function traerOrdenesRecientes(env: Env, vendedor: string): Promise<string
  */
 async function reintentarAvisos(env: Env): Promise<void> {
   const hace = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-  // ponytail: sin contador de intentos; un aviso roto se repite cada 15 min por 7 dias, 20 por corrida.
+  // ponytail: sin contador de intentos; un aviso roto se repite por 7 dias, 20 por corrida. #1161: primero el que lleva
+  // mas tiempo sin intentarse (cada intento pone procesado_en), asi 20 avisos rotos no tapan a uno nuevo que fallo.
   const { results } = await env.DB.prepare(
-    `select id from ml_notificaciones where (error != '' or procesado_en = '') and recibido_en between ? and ? order by id limit 20`,
+    `select id from ml_notificaciones where (error != '' or procesado_en = '') and recibido_en between ? and ? order by procesado_en, id limit 20`,
   ).bind(hace(7 * 24 * 60), hace(5)).all<{ id: number }>();
   for (const { id } of results) await procesarNotificacion(env, id);
+  // #1161: la bitacora crecia sin fin (un aviso por cada cambio de articulo); lo procesado sin error de mas de 30 dias se borra.
+  await env.DB.prepare(`delete from ml_notificaciones where error = '' and procesado_en <> '' and recibido_en < ?`).bind(hace(30 * 24 * 60)).run();
 }
 
 /** El cron (cada 15 min): avisos fallidos, ordenes perdidas y luego conciliacion. No hace nada sin cuenta conectada. */
