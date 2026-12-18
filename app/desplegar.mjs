@@ -351,6 +351,9 @@ async function principal(o) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  // Si quien lee la salida la corta (| head), el despliegue no debe morir a medias: la bitácora queda completa.
+  process.stdout.on('error', () => {});
+  process.stderr.on('error', () => {});
   let o;
   try {
     o = leerArgumentos(process.argv.slice(2));
