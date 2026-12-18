@@ -987,10 +987,11 @@ export const ESCENARIOS = [
       'Si en «Pedidos por WhatsApp» (toca «Apartados», arriba) dice «dice que su cliente ya pagó», no lo tomes como pagado por una foto del comprobante: gerencia confirma en la app del banco que el dinero llegó.',
       'Solo después toca «Registrar pago» (o «Rechazar»).',
     ],
-    ojo: 'Un apartado de revendedora no lleva anticipo («Sin anticipo») y dura 48 horas. El cajero nunca toma como pagado un comprobante en foto.',
+    ojo: 'Un apartado de revendedora no lleva anticipo («Sin anticipo») y dura 48 horas. El cajero nunca toma como pagado un comprobante en foto. Mientras el pago esté por revisar, el apartado no se cancela: primero «Registrar pago» o «Rechazar». Un abono en efectivo o con tarjeta no da por recibida la transferencia que mandaron: esa sigue por revisar.',
     ver: ['entregar-pedido', 'recibir-abono'],
     pantalla: 'pedidos',
-    textos: [['caja', 'Apartados'], 'Pedidos por WhatsApp', 'dice que su cliente ya pagó', 'Registrar pago', 'Rechazar', 'Sin anticipo'],
+    textos: [['caja', 'Apartados'], 'Pedidos por WhatsApp', 'dice que su cliente ya pagó', 'Registrar pago', 'Rechazar', 'Sin anticipo',
+      ['srv-pedidos', 'Este apartado tiene un pago reportado por revisar: regístralo o recházalo antes de cancelar.']],
   },
   {
     id: 'avisos-de-apartados', categoria: 'apartados', titulo: 'El botón «Avisos» tiene un número rojo',

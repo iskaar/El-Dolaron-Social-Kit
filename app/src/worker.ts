@@ -32,7 +32,7 @@ import { rutaPush } from './push.ts';
 import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
-import { avisosDePedidos, marcarRenglon, type Accion } from './avisos-pedidos.ts';
+import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
 import { rutaCep, transferenciasPorValidar, validarTransferencia } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
@@ -3312,7 +3312,7 @@ export default {
         // #921: las transferencias son de la tienda que cobró; las ventas de ML, de Soledad (solo existencia de Soledad) y gerencia.
         const gerencia = !!usuario?.roles.includes('dueno');
         const tiendas = gerencia ? Object.keys(TIENDAS) : [tienda];
-        const ml = gerencia || tienda === TIENDA_CENTRAL ? await (await avisosPendientes(env)).json() as object : { ventas_ml: [] };
+        const ml = gerencia || tienda === TIENDA_CENTRAL ? { ...await (await avisosPendientes(env)).json() as object, ml: true } : { ventas_ml: [], ml: false };   // #1161: `ml` = ¿se muestra la sección?
         return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas), traspasos: await avisosDeTraspasos(env, tiendas, gerencia),   // #1141: pedir una pieza a otra tienda
           recolecciones: await recoleccionesSinFirma(env, tiendas, correo),   // #1018: entregas de hoy que la caja aún no firma
           bultos: await bultosPorRecibir(env, tienda),   // T3-05 (#1161): bultos cerrados hacia la tienda de esta terminal (sin traspasos)
@@ -3345,6 +3345,7 @@ export default {
             .bind(Number(marcarPedido[1]), VENDEDORA_EN_LINEA).first<{ id: string }>().catch(() => null);
           if (enLinea && accion === 'separar') await aplicarSiCompleto(env, ctx, enLinea.id);
           else if (enLinea) ctx.waitUntil(avisarListo(env, ctx, enLinea.id));
+          else if (accion === 'llego') ctx.waitUntil(avisarCompleto(env, Number(marcarPedido[1])));   // #1161: la tienda que recoge avisa al cliente
         }
         return r === 'ok' ? json({ ok: true }) : r === 'no_existe' ? json({ error: 'Esa pieza no está en ese pedido.' }, 404)
           : json({ error: 'Alguien más ya lo marcó, o ya no aplica. Recarga la lista.' }, 409);
