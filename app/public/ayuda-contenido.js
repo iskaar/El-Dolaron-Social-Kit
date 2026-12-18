@@ -1499,13 +1499,13 @@ export const ESCENARIOS = [
     pasos: [
       'La caja solo vende lo que hay en esta tienda: una pieza de otra tienda dice «no está en esta tienda». No la cobres.',
       'Con red, en un momento el mensaje añade «Hay en» y el nombre de las tiendas donde sí está la pieza: dile al cliente cuál. Sin red solo dice que no está aquí.',
-      'Si el cliente la quiere, toca «Apartados», arriba, y apártala para que la manden a esta tienda (mira abajo, en Ver también).',
+      'Si el cliente la quiere, toca «Apartar y pedirla a» y el nombre de la tienda, abajo del mensaje: se abre «Apartados» en otra pestaña con la pieza ya puesta. Apártala para que la manden a esta tienda (mira abajo, en Ver también). Si el botón no aparece, toca «Apartados», arriba.',
       'Dile al cliente que llega en 2 días y que le avisan por WhatsApp; no prometas un día exacto sin confirmar.',
     ],
     ojo: 'En «Pedidos por WhatsApp» (toca «Apartados», arriba), al apartar, la pantalla dice: «Si la pieza está en otra tienda, esa tienda la manda y se avisa al llegar.»',
     ver: ['ya-se-vendio', 'apartar-una-pieza', 'avisos-de-apartados'],
     pantalla: 'caja',
-    textos: [['venta', 'no está en esta tienda'], ['venta', 'Hay en'], ['caja', 'Apartados'], ['pedidos', 'Pedidos por WhatsApp'], ['pedidos', 'Si la pieza está en otra tienda, esa tienda la manda y se avisa al llegar.']],
+    textos: [['venta', 'no está en esta tienda'], ['venta', 'Hay en'], ['caja', 'Apartados'], ['caja', 'Apartar y pedirla a'], ['pedidos', 'Pedidos por WhatsApp'], ['pedidos', 'Si la pieza está en otra tienda, esa tienda la manda y se avisa al llegar.']],
   },
   {
     id: 'compartir-en-whatsapp', categoria: 'clientes', titulo: 'Quiero compartir una pieza en mis grupos de WhatsApp',

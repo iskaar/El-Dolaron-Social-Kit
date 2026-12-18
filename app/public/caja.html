@@ -217,6 +217,7 @@
   #en-mano { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; font-size: 14px; }
   #en-mano[hidden] { display: none; }
   #en-mano button { padding: 10px 14px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px; background: #fff; color: var(--azul); cursor: pointer; }
+  #en-mano a.apartar { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px; background: #fff; color: var(--azul); text-decoration: none; box-sizing: border-box; }
   .en-mano { color: var(--rojo); }
   /* Pie con señales (#931): verde, nada que atender; ámbar, ojo; rojo, también sube a «Avisos». */
   #pie { padding: 6px 16px 10px; font-size: 13px; color: #5b6478; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -1601,6 +1602,7 @@ function dondeHay(pieza, avisoInmediato, rechazo, cantidad = 1) {
       if (!datos || $('aviso').textContent !== avisoInmediato) return;
       $('aviso').textContent = avisoDondeHay(pieza.nombre, datos, cantidad);
       if (rechazo) rechazo.aviso = $('aviso').textContent;   // #946: el reintento tardío sigue reconociendo este aviso como el de su escaneo
+      if (datos.tiendas?.length && !datos.apartada && !datos.bulto && !datos.del_bulto) ofrecerApartar(pieza, datos.tiendas);   // #1161 (CAJA-09)
       const delBulto = datos.del_bulto;
       if (!delBulto || cantidad > delBulto.unidades || ticket !== lineas) return;
       const entro = cambiarTicket(() => {
@@ -1657,6 +1659,19 @@ function ofrecerEnMano(pieza, cantidad) {
   caja.replaceChildren(botonEnMano('La tengo en la mano: venderla', () => {
     caja.replaceChildren('¿Por qué no estaba?', ...Object.entries(MOTIVOS_EN_MANO).map(([clave, texto]) => botonEnMano(texto, () => agregarEnMano(pieza.codigo, clave, cantidad))));
   }));
+}
+// #1161 (CAJA-09): la pieza está en otra tienda. El enlace abre «Apartados» en otra pestaña con el código ya puesto, para apartarla y pedirla
+// sin salir de la caja. No toma el foco (ni con Tab): el Enter del lector sigue cayendo en #codigo.
+function ofrecerApartar(pieza, tiendas) {
+  const a = document.createElement('a');
+  a.href = `/pedidos?codigo=${encodeURIComponent(pieza.codigo)}`;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.tabIndex = -1;
+  a.className = 'apartar';
+  a.textContent = `Apartar y pedirla a ${tiendas.join(' o ')}`;
+  $('en-mano').hidden = false;
+  $('en-mano').append(a);
 }
 function agregarEnMano(codigo, motivo, cantidad) {
   ocultarEnMano();
