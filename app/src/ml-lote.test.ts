@@ -512,6 +512,12 @@ test('#1076 /api/ml/piso/*: permisos por rol, rechazos sin imagen o < $80, ajust
       assert.equal((await leer('/api/ml/piso/resumen', correo)).status, 403, `resumen denegado ${correo}`);
       assert.equal((await pedir('/api/ml/piso/confirmar', { codigo: 'ED-800011' }, correo)).status, 403, `confirmar denegado ${correo}`);
     }
+    // #1161: a la sucursal se le dice por qué (la pantalla avisa «solo para Soledad», no «revisa la conexión»).
+    for (const ruta of ['/api/ml/piso/resumen', '/api/ml/piso/mias']) {
+      const r = await leer(ruta, 'salk@p.mx');
+      assert.equal(r.status, 403, ruta);
+      assert.equal(((await r.json()) as any).motivo_codigo, 'sucursal', ruta);
+    }
 
     // confirmar-existencia también respeta la corrección en cuentas.ts para capturista.
     assert.equal((await pedir(`/api/piezas/${idNormal}/confirmar-existencia`, { codigo: 'ED-800011', esperado: 2 }, 'cap-edit@p.mx')).status, 200);
