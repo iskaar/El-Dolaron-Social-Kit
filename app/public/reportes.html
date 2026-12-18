@@ -666,6 +666,14 @@
       </article>
     </div>
     </section>
+    <section aria-labelledby="t-inv-frias">
+      <h3 class="titulo-bloque" id="t-inv-frias">Piezas frías por tienda</h3>
+      <div class="filtros-tickets"><label class="campo">Sin venderse en
+        <select id="frias-umbral" aria-label="Días sin venderse que cuentan como pieza fría"><option value="15">15 días</option><option value="30" selected>30 días</option><option value="60">60 días</option><option value="90">90 días</option></select></label>
+        <span class="sec">En cada tienda, lo que lleva más de esos días sin venderse ahí, desde que llegó a esa tienda o desde su última venta ahí. Sirve para decidir rebajas y traspasos.</span></div>
+      <article class="panel"><div id="inv-frias" role="status"><p class="vacio">Cargando…</p></div>
+        <p class="nota">Foto de hoy: no depende del periodo de arriba. Soledad cuenta desde la captura; las sucursales, desde que la pieza llegó ahí. El valor es precio de tienda × unidades en esa tienda. No incluye bandas, piezas sin código ni lo que va en camino.</p></article>
+    </section>
     <section aria-labelledby="t-inv-rebajas">
       <h3 class="titulo-bloque" id="t-inv-rebajas">Rebajas</h3>
       <p class="nota solo-negocio" hidden>Con una tienda elegida, las rebajas siguen siendo del negocio completo: no se separan por tienda.</p>
@@ -946,6 +954,7 @@
 import { renglonTicket, pintarDetalle } from '/ticket.js';
 import { vistaDolarones, graficas as graficasDolarones } from '/reportes-dolarones.js';
 import { vistaInventario, graficas as graficasInventario, tarjetasInventario, avisoTienda, textoMediana } from '/reportes-inventario.js';
+import { vistaFrias } from '/reportes-frias.js';   // CRE-02 (#1161)
 import { CATEGORIAS } from '/categorias.js';
 import {
   escapar, pesos, pesosConSigno, dolarones, cambio, rellenarDias, sumarDias, diaCorto, diaLargo, diaSemana, textoPeriodo,
@@ -1964,6 +1973,7 @@ function dibujarInventario() {
 }
 async function cargarInventario() {
   const turno = ++turnoInventario;
+  cargarFrias();   // CRE-02 (#1161)
   const q = consultaPeriodo();
   if (tiendaActual) q.set('tienda', tiendaActual);
   const fallo = (texto) => { for (const id of ['inv-flujo', 'inv-cohortes', 'inv-rebajas']) $(id).innerHTML = `<p class="vacio">${escapar(texto)}</p>`; };
@@ -1987,6 +1997,24 @@ async function cargarInventario() {
   }
 }
 new ResizeObserver(() => dibujarInventario()).observe($('v-inventario'));
+
+// CRE-02 (#1161): piezas frías por tienda y categoría. Foto de hoy con su propio umbral; un fallo aquí no tumba el resto de la vista.
+let turnoFrias = 0;
+async function cargarFrias() {
+  const turno = ++turnoFrias, caja = $('inv-frias');
+  const q = new URLSearchParams({ umbral: $('frias-umbral').value });
+  if (tiendaActual) q.set('tienda', tiendaActual);
+  caja.innerHTML = '<p class="vacio">Cargando…</p>';
+  try {
+    const respuesta = await fetch(`/api/reportes/frias?${q}`);
+    const r = await respuesta.json().catch(() => ({}));
+    if (turno !== turnoFrias) return;
+    caja.innerHTML = respuesta.ok ? vistaFrias(r) : `<p class="vacio">${escapar(r.error ?? 'No se pudieron cargar las piezas frías.')}</p>`;
+  } catch {
+    if (turno === turnoFrias) caja.innerHTML = '<p class="vacio">No se pudieron cargar las piezas frías. Revisa la conexión.</p>';
+  }
+}
+$('frias-umbral').addEventListener('change', cargarFrias);
 
 let turnoEquipo = 0;
 async function cargarEquipo() {
