@@ -997,3 +997,14 @@ test('#1161 (WA-19): si el envío a Meta falla por red en un mensaje, los demás
     assert.ok(error.mock.calls.some((c) => /whatsapp_mensaje_fallo/.test(c.arguments[0])));
   } finally { globalThis.fetch = original; error.mock.restore(); }
 });
+
+test('#1161 (WA-20): el aviso de «solo texto» nombra las tiendas de SUCURSALES', async () => {
+  const { SUCURSALES } = await import('./sucursales.mjs');
+  const r = red('no se usa');
+  try {
+    await correr(entorno(), [{ id: 'audio-wa20', from: '5214421234560', type: 'audio', audio: { id: 'm' } }]);
+    const cuerpo = r.llamadas.meta[0].text.body;
+    for (const s of Object.values(SUCURSALES)) assert.match(cuerpo, new RegExp(s.nombre.replace('.', '\\.')));
+    assert.match(cuerpo, /Soledad, Coronel Romero o Av\. Salk/);
+  } finally { r.restaurar(); }
+});

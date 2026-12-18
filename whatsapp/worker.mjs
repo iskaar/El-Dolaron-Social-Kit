@@ -347,7 +347,9 @@ function textoDeToque(interactivo) {
 
 const IMAGEN = 'Recibimos tu imagen. Escríbenos tu pregunta por texto y te ayudamos.';
 const APARTADA = 'Listo, ya quedó apartada 🙌 Te mando los datos para transferir.';   // #1154: el modelo falló después de apartar
-const SOLO_TEXTO = 'Por aquí solo puedo leer mensajes de texto. Escríbenos tu pregunta o dinos cuál de nuestras 3 tiendas (Soledad, Coronel Romero o Av. Salk) te queda más cerca y te ayudamos.';
+// #1161 (WA-20): los nombres salen de SUCURSALES (la misma lista del guion y los botones), no escritos a mano.
+const nombres = Object.values(SUCURSALES).map((s) => s.nombre);
+const SOLO_TEXTO = `Por aquí solo puedo leer mensajes de texto. Escríbenos tu pregunta o dinos cuál de nuestras ${nombres.length} tiendas (${nombres.slice(0, -1).join(', ')} o ${nombres.at(-1)}) te queda más cerca y te ayudamos.`;
 // Texto e imagen ya se contestaban; el resto de lo que una persona puede mandar recibe SOLO_TEXTO. Reacciones, stickers,
 // mensajes de sistema y tipos sin contenido no se contestan.
 const SE_CONTESTA = new Set(['text', 'interactive', 'image', 'audio', 'video', 'document', 'location', 'contacts']);
