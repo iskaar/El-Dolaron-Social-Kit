@@ -116,7 +116,7 @@ test('cada mensaje atendido deja un resumen con su categoría y sin teléfono, t
     // Un mismo número solo puede mandar 5 por minuto (#503): lo demás va con otros números.
     await correr(env, [{ id: 'wamid.ID6', from: TEL3, type: 'audio', audio: { id: 'MEDIA-AUDIO' } }]);     // solo_texto, primero
     await correr(env, [texto('wamid.ID7', TEL2, 'horario')]);
-    await correr(env, [texto('wamid.ID8', TEL2, '👍')]);                                                  // fin_conversacion
+    await correr(env, [texto('wamid.ID8', TEL2, 'gracias')]);                                             // fin_conversacion (👍 tras una pregunta es un «sí», #1161)
     await correr(env, [texto('wamid.ID9', TEL4, `${largo} ahora con otra frase larga distinta`)]);          // modelo que escala
     await correr(env, [texto('wamid.ID10', TEL5, `${largo} y ahora el modelo falla, qué hacemos`)]);        // respaldo
 

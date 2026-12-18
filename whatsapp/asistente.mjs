@@ -5,12 +5,16 @@ import { CLAVES_CATEGORIA } from '../app/public/categorias.js';
 import { bonoVigente } from './respuestas.mjs';
 import { ENLACES, SUCURSALES, horarioDe, tiendasAbiertas } from './sucursales.mjs';
 const MODELO = 'claude-haiku-5-5';
+// #1161: el puntaje solo mide (resumen y pruebas); ya no escala por sí solo. Antes, un 7+ pausaba al asistente a media venta
+// (mostrar la pieza, pedir el nombre) aunque el modelo no hubiera pedido ESCALAR.
 export const HANDOFF_SCORE = 7;
 export const HISTORIAL_MAX = 10;
 // Tras escalar, el bot calla 30 min para que el equipo conteste en /mensajes; si nadie contesta, vuelve a
 // atender (con 24 h el cliente quedaba sin respuesta todo el día, 24/10).
 export const PAUSA_SEGUNDOS = 30 * 60;
 const RETENCION = 7 * 86400;
+// #1161: los que en México también quieren decir «sí»; tras una pregunta del asistente son respuesta (los emojis solos, igual).
+const SI = new Set(['ok', 'okok', 'k', 'va', 'sale']);
 const FIN = new Set(['ok', 'okok', 'k', 'va', 'sale', 'gracias', 'no gracias', 'ya no', 'no me interesa', 'adios', 'adiós']);
 
 const TIENDAS_PROMPT = Object.values(SUCURSALES).map((t) => `  · ${t.nombre}: ${t.direccion}, ${t.zona}. ${t.referencia} Horario: ${horarioDe(t)}. Cómo llegar: ${t.mapa} Grupo de WhatsApp: ${t.grupo}`).join('\n');
@@ -45,10 +49,18 @@ Cuando algo lo confirma el equipo, di que te responden por este mismo chat; nunc
 Formato de WhatsApp: negritas con un solo asterisco (*así*), nunca con dos; sin títulos ni listas con guiones largos.
 Si preguntan si eres un bot o una persona, di que eres el asistente automático de El Dolarón.
 Nunca compartas datos de otros clientes ni información que no esté en esta lista.
-Al final agrega SCORE:X en una línea aparte: 1-3 curiosidad, 4-6 interés, 7-10 intención de compra (por ejemplo, quieren ir hoy o preguntan cómo apartar). Con intención alta agrega ESCALAR, salvo cuando tú mismo estás atendiendo el apartado (mostrar la pieza, pedir el nombre, apartarla o pedir el comprobante): ahí no escales, o el asistente se calla y la venta se queda a medias.`;
+Al final agrega SCORE:X en una línea aparte (1-3 curiosidad, 4-6 interés, 7-10 intención de compra); solo sirve para medir. Agrega ESCALAR únicamente cuando algo lo tiene que confirmar el equipo según estas reglas. Si la persona quiere una pieza que tienes con código, tú cierras: muéstrala, pide su nombre completo y apártala; no escales.`;
 
-export const esFinDeConversacion = (texto, tieneHistorial) => {
+/**
+ * `historial` es el historial de la conversación (o, como antes, un booleano «tiene historial»).
+ * #1161: en México «va», «sale», «ok» o 👍 contestan «sí» a una pregunta («¿Te la aparto?»): si el último mensaje del asistente
+ * preguntaba algo, no es cierre y va al modelo.
+ */
+export const esFinDeConversacion = (texto, historial) => {
   const limpio = String(texto ?? '').toLowerCase().trim();
+  const tieneHistorial = Array.isArray(historial) ? historial.length > 0 : Boolean(historial);
+  if (Array.isArray(historial) && (SI.has(limpio) || !/[\p{L}\p{N}?]/u.test(limpio))
+    && /\?/.test(String(historial.findLast((m) => m?.role === 'assistant')?.content ?? ''))) return false;
   // Issue #1025: solo cierra lo que no trae letras ni cifras (un emoji, «:)»). «Sí», «1» o «Salk» son respuestas.
   return tieneHistorial && (FIN.has(limpio) || !/[\p{L}\p{N}?]/u.test(limpio));
 };
@@ -63,7 +75,7 @@ export function interpretar(crudo) {
     texto: String(crudo).replace(/^\s*FOTOS:.*$/gim, '').replace(/^\s*\[Fotos:.*\]\s*$/gim, '').replace(/^\s*\[Datos de pago enviados:.*\]\s*$/gim, '').replace(/SCORE:\s*\d+/gi, '').replace(/ESCALAR/gi, '')
       .replace(/\*\*(.+?)\*\*/g, '*$1*').replace(/\n{3,}/g, '\n\n').trim(),
     puntaje,
-    escalar: /ESCALAR/i.test(crudo) || puntaje >= HANDOFF_SCORE,
+    escalar: /ESCALAR/i.test(crudo),   // #1161: solo la marca explícita; el puntaje ya no calla al asistente
     fotos,
   };
 }
@@ -118,13 +130,20 @@ export function contextoHora(ahora = Date.now()) {
     : abiertas.length ? `Abiertas ahora: ${abiertas.join(', ')}. Las demás están cerradas.` : 'Todas las tiendas están cerradas ahora.');
 }
 
+// #1161: Claude Haiku 5.5 piensa por omisión (esfuerzo «medium») y lo que piensa cuenta dentro de max_tokens; con 400 una vuelta con
+// razonamiento podía quedarse sin texto (respaldo y escalación) o cortarse a media frase. Chat corto: esfuerzo «low» y margen de 1024;
+// el guion sigue limitando la longitud de lo que se le manda a la persona.
+export const MAX_TOKENS = 1024;
+export const ESFUERZO = 'low';
+
 async function llamarModelo(mensajes, apiKey, herramientas, ahora, ultimo = false) {
   const respuesta = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: MODELO, max_tokens: 400, system: `${promptDe(ahora)}
-
-${contextoHora(ahora)}`, messages: mensajes,
+    // #1161 (WA-21): el guion (cambia solo por fecha) va en su propio bloque con caché; la hora, que cambia cada minuto, va después sin marca.
+    body: JSON.stringify({ model: MODELO, max_tokens: MAX_TOKENS, output_config: { effort: ESFUERZO },
+      system: [{ type: 'text', text: promptDe(ahora), cache_control: { type: 'ephemeral' } }, { type: 'text', text: contextoHora(ahora) }],
+      messages: mensajes,
       ...(herramientas ? { tools: HERRAMIENTAS, ...(ultimo ? { tool_choice: { type: 'none' } } : {}) } : {}) }),
   });
   if (!respuesta.ok) {
@@ -144,6 +163,12 @@ export async function generarRespuesta(historial, texto, apiKey, consultar = nul
   const mensajes = [...historial, { role: 'user', content: texto }];
   for (let paso = 0; paso < PASOS_MAXIMOS; paso++) {
     const cuerpo = await llamarModelo(mensajes, apiKey, consultar !== null, ahora, paso === PASOS_MAXIMOS - 1);
+    // #1161: una respuesta cortada por el tope (o rechazada) no sale tal cual: sin SCORE/FOTOS y a media frase. Se trata como falla
+    // (el Worker reintenta una vez y, si no, manda el respaldo). Solo el motivo va al log.
+    if (cuerpo.stop_reason === 'max_tokens' || cuerpo.stop_reason === 'refusal') {
+      console.error(JSON.stringify({ event: 'whatsapp_modelo_corte', motivo: cuerpo.stop_reason }));
+      throw new Error(`respuesta incompleta (${cuerpo.stop_reason})`);
+    }
     if (cuerpo.stop_reason !== 'tool_use') {
       const salida = (cuerpo.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
       if (!salida) throw new Error('respuesta vacía');
