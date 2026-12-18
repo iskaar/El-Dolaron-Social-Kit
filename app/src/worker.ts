@@ -62,6 +62,7 @@ import { acreditadaSql, lineasNetas } from './netas.ts';
 import { diaTienda, hoyTienda, rangoDias, rangoDe, delDia, DIA, reportes, RangoInvalido } from './reportes.ts';
 import { reporteResumen } from './reportes-resumen.ts';
 import { reporteInventario } from './reportes-inventario.ts';
+import { reporteFrias } from './reportes-frias.ts';   // CRE-02 (#1161)
 import { reporteVentas } from './reportes-ventas.ts';
 import { reporteClientes } from './reportes-clientes.ts';
 import { reporteFinanzas } from './reportes-finanzas.ts';
@@ -3608,6 +3609,7 @@ export default {
       if (pathname === '/api/reportes/dolarones' && request.method === 'GET') return await reporteDolarones(url, env);
       if (pathname === '/api/reportes/resumen' && request.method === 'GET') return await reporteResumen(url, env);
       if (pathname === '/api/reportes/inventario' && request.method === 'GET') return await reporteInventario(url, env);
+      if (pathname === '/api/reportes/frias' && request.method === 'GET') return await reporteFrias(url, env);   // CRE-02 (#1161): piezas frías por tienda
       if (pathname === '/api/reportes/ventas' && request.method === 'GET') return await reporteVentas(url, env);
       if (pathname === '/api/reportes/clientes' && request.method === 'GET') return await reporteClientes(url, env);
       if (pathname === '/api/reportes/finanzas' && request.method === 'GET') return await reporteFinanzas(url, env);
