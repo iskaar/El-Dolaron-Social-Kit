@@ -755,6 +755,17 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
     <button id="dlg-no" type="button">No usar</button>
   </div>
 </dialog>
+
+<!-- #1179: cobro en la terminal Mercado Pago Point. Escape no lo cierra: un cobro en marcha se cancela con su botón. -->
+<dialog id="dlg-point" aria-labelledby="dlg-point-titulo">
+  <h2 id="dlg-point-titulo">Cobro en la terminal</h2>
+  <p id="point-texto" role="status"></p>
+  <div class="dlg-botones">
+    <button id="point-cancelar" type="button">Cancelar cobro</button>
+    <button id="point-manual" type="button" class="primario" hidden>Cobrar a mano en la terminal</button>
+    <button id="point-cerrar" type="button" hidden>No cobrar: dejar el ticket abierto</button>
+  </div>
+</dialog>
 <script type="module">
 import { CATEGORIAS_GASTO } from '/categorias.js';
 import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAlcanza, mixtoValido, montosRapidos, montoTransferidoRazonable, dolaronesGanados, saldoCanjeable, maximoCanje, MINIMO_REGALO, descuentoDe, TOPE_DESCUENTO, TOPE_DESCUENTO_CAJERO, TICKET_VIGENTE_MS, huellaTicket, DENOMINACIONES, contadoDe, promoInauguracion, letreroPromo, desfaseReloj, anticipoDePedido, transferenciaDe, CLAVE_DESDE, BANCOS, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin,
@@ -2342,6 +2353,45 @@ $('comprobante').addEventListener('change', async () => {
 // Banxico pide el banco emisor para verificar la transferencia despues (#603); «Otro banco» no se verifica sola.
 $('banco-emisor').append(...[...BANCOS, ['otro', 'Otro banco (no se verifica sola)']].map(([codigo, nombre]) => new Option(nombre, codigo)));
 
+/* ---------- terminal Mercado Pago Point (#1179): la ventana y lo que toca la pantalla; el flujo está en cobrarEnPoint() ---------- */
+const pausa = (ms) => new Promise((listo) => setTimeout(listo, ms));
+let pointCancelado = false;   // «Cancelar cobro» tocado; cobrarEnPoint() lo lee y lo apaga
+const pointCancelaPedida = () => { const pedido = pointCancelado; pointCancelado = false; return pedido; };
+function pointVentana(texto, { cancelable = true } = {}) {
+  $('point-texto').textContent = texto;
+  $('point-cancelar').hidden = !cancelable;
+  $('point-cancelar').disabled = false;
+  $('point-manual').hidden = true;
+  $('point-cerrar').hidden = true;
+  if (!$('dlg-point').open) $('dlg-point').showModal();
+}
+function pointCerrarVentana() { if ($('dlg-point').open) $('dlg-point').close(); }
+/** Sin respuesta de la terminal: «Cobrar a mano en la terminal» (el flujo de siempre) o dejar el ticket abierto. Devuelve 'manual' o 'cerrar'. */
+function pointOpcionManual(texto) {
+  pointVentana(texto, { cancelable: false });
+  $('point-manual').hidden = false;
+  $('point-cerrar').hidden = false;
+  $('point-manual').focus();
+  return new Promise((listo) => {
+    const elegir = (r) => () => { $('point-manual').hidden = true; $('point-cerrar').hidden = true; listo(r); };
+    $('point-manual').onclick = elegir('manual');
+    $('point-cerrar').onclick = elegir('cerrar');
+  });
+}
+$('point-cancelar').addEventListener('click', () => { pointCancelado = true; $('point-cancelar').disabled = true; });
+$('dlg-point').addEventListener('cancel', (e) => e.preventDefault());
+/** ¿Esta caja cobra con terminal? Lo dice el servidor (secretos y terminal de la caja). Sin red se queda lo último que se supo; sin nada, a mano como siempre. */
+async function refrescarPoint() {
+  try {
+    const r = await fetch(`/api/point/disponible?caja=${encodeURIComponent(cajaActual())}`, { signal: AbortSignal.timeout(5000) });
+    if (r.ok) pointActivo = (await r.json()).activo === true;
+  } catch { /* sin red: igual que hoy */ }
+}
+$('caja-nombre').addEventListener('change', refrescarPoint);
+setTimeout(refrescarPoint, 3000);   // con la caja ya elegida (/api/yo); el servidor usa la asignada a la cuenta aunque aquí diga otra
+addEventListener('online', refrescarPoint);
+setInterval(refrescarPoint, 5 * 60_000);
+
 /**
  * Cobra con la forma que trae el botón tocado (#830): 'efectivo', 'tarjeta', 'transferencia' o 'mixto' (#956: lo de «Efectivo recibido» en efectivo y el resto
  * con tarjeta); 'sin-dinero' solo cuando Dolarones, vale o pedido cubren todo el ticket. No hay forma por omisión ni estado entre toques: sin una de esas, no se cobra (17/10, #260).
@@ -2474,7 +2524,7 @@ async function cobrar(forma) {
   // #944: «primero la terminal, después la caja». Si el servidor RECHAZA la venta (4xx) cuando el dinero ya se cobró fuera de la caja (tarjeta o
   // transferencia), el aviso del rechazo termina con esto en las tres rutas. No aplica a efectivo, a «ya está pagado» ni a un cobro sin respuesta
   // (red, tiempo agotado, 5xx): ese es un cobro en duda y tiene su propio aviso (#933).
-  const siRechaza = sinDinero || t.aPagar <= 0 ? ''
+  let siRechaza = sinDinero || t.aPagar <= 0 ? ''
     : forma === 'tarjeta' ? ` Si la terminal ya cobró ${pesos(t.aPagar)}, no vuelvas a cobrar en la terminal. ${QUE_HACER_SI_RECHAZA}`
     : forma === 'mixto' ? ` Si la terminal ya cobró ${pesos(t.aPagar - efectivo)} de la parte en tarjeta, no vuelvas a cobrar en la terminal. ${QUE_HACER_SI_RECHAZA}`
     : forma === 'transferencia' ? ` Si el cliente ya transfirió ${pesos(t.aPagar)}, no le pidas otra transferencia. ${QUE_HACER_SI_RECHAZA}` : '';
@@ -2488,6 +2538,25 @@ async function cobrar(forma) {
   pintar();
   let cuerpoEnviado = null;   // lo que se mandó, tal cual: si no se sabe qué pasó, el reintento manda ESTO y no vuelve a armarlo con lo que haya en pantalla (#933)
   try {
+    // #1179: con terminal Point (y red) el monto de la tarjeta se manda a la terminal ANTES de armar la venta; solo un cobro aprobado sigue. Sin terminal, sin red
+    // o sin respuesta (si quien cobra elige cobrar a mano) todo sigue como siempre. Un cobro en duda (`previo.cuerpo`) ya lleva su orden: no se vuelve a cobrar.
+    let pointOrden = null;
+    if (!previo?.cuerpo && pointActivo && pointAMano !== idVenta && navigator.onLine && (forma === 'tarjeta' || forma === 'mixto') && t.aPagar > 0) {
+      const montoPoint = forma === 'mixto' ? t.aPagar - efectivo : t.aPagar;
+      const p = await cobrarEnPoint(montoPoint);
+      if (!p) return;
+      if (p.manual) {
+        // El flujo de hoy: primero la terminal y después la caja. Nada se registra todavía; el próximo toque del mismo botón (mismo folio) registra sin usar la terminal.
+        pointAMano = idVenta;
+        $('aviso').textContent = `Cobra a mano: escribe ${pesos(montoPoint)} en la terminal y, cuando apruebe, toca otra vez ${nombres[boton]}. Si la terminal ya mostró el cobro aprobado, no cobres otra vez.`;
+        $('aviso').style.color = '#16366B';
+        return;
+      }
+      if (p.orden) {
+        pointOrden = p.orden;
+        siRechaza = ` El cobro de ${pesos(montoPoint)} ya está aprobado en la terminal y queda ligado a este folio: no vuelvas a cobrar en la terminal. ${QUE_HACER_SI_RECHAZA}`;
+      }
+    }
     const venta = previo?.cuerpo ? cuerpoSinCodigos(previo.cuerpo) : {
       id: idVenta,
       lineas: lineas.map(({ codigo, nombre, precio, precio_lista, cantidad, producto_id, en_mano, descripcion }) =>
@@ -2504,6 +2573,7 @@ async function cobrar(forma) {
       promo: promoActual(),
       ...(pedidoCargado ? { pedido_id: pedidoCargado.id, anticipo } : {}),
       ...(imprimirEn ? { imprimir_en: imprimirEn } : {}),
+      ...(pointOrden ? { point_orden: pointOrden } : {}),
       ...(transf ? { clave_rastreo: transf.clave, monto_transferido: transf.transferido, banco_emisor: $('banco-emisor').value } : {}),
       ...(transf && $('comprobante').dataset?.key ? { comprobante_key: $('comprobante').dataset.key, fecha_comprobante: $('comprobante').dataset.fecha || undefined } : {}),
     };
@@ -2667,6 +2737,66 @@ function limpiarDatosTransferencia() {
   $('clave-rastreo').value = ''; $('monto-transferido').value = ''; $('banco-emisor').value = '';
   $('comprobante').value = ''; if ($('comprobante').dataset) { $('comprobante').dataset.key = ''; $('comprobante-aviso').textContent = ''; }
   $('clave-error').textContent = '';
+}
+
+/* ---------- terminal Mercado Pago Point (#1179): el cobro con tarjeta manda el monto a la terminal ---------- */
+let pointActivo = false;                // lo pone refrescarPoint(): hay secretos y terminal para esta caja
+let pointAMano = null;                  // folio que quien cobra decidió cobrar a mano en la terminal (sin respuesta de ella): su próximo toque no la usa
+const POINT_ESPERA_MS = 4 * 60_000;     // la orden vence a los 3 min en la terminal
+const POINT_MENSAJES = {
+  rechazado: 'La terminal no aprobó el cobro (tarjeta rechazada o cobro cancelado en la terminal). No se registró nada y el ticket sigue abierto: pide otra tarjeta u otra forma de pago.',
+  vencido: 'El cobro venció sin que se pasara la tarjeta. No se registró nada y el ticket sigue abierto: toca otra vez el mismo botón de cobro.',
+  cancelado: 'Cobro cancelado. No se registró nada y el ticket sigue abierto.',
+};
+/**
+ * Manda `monto` (centavos) a la terminal y espera su resultado, con el folio del ticket (`idVenta`). Devuelve { orden } si la terminal aprobó, { manual: true } si
+ * quien cobra eligió cobrar a mano (sin respuesta de la terminal: el flujo de siempre, primero la terminal y después la caja) o null si no se cobra (el aviso ya salió y el ticket sigue abierto).
+ * Un cobro aprobado cuya venta no se registró bloquea otro por distinto monto; por el mismo monto se reusa su folio (no se cobra dos veces).
+ */
+async function cobrarEnPoint(monto) {
+  const pedir = async (ruta, cuerpo) => {
+    try {
+      const r = await fetch(ruta, { ...(cuerpo ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) } : {}), signal: AbortSignal.timeout(8000) });
+      return { status: r.status, c: await r.json().catch(() => ({})) };
+    } catch { return null; }
+  };
+  const falla = (texto) => { avisoRojo(texto); return null; };
+  const aMano = async (motivo) => {
+    pedir(`/api/point/${idVenta}/cancelar`, {});   // por si la orden alcanzó a llegar a la terminal; sin respuesta no pasa nada
+    const eleccion = await pointOpcionManual(`${motivo} Revisa la terminal: si ya muestra el cobro aprobado, NO cobres otra vez. Para cobrar a mano, escribe el total en la terminal y, cuando apruebe, toca otra vez el botón de cobro de la caja.`);
+    return eleccion === 'manual' ? { manual: true } : falla('No se cobró: el ticket sigue abierto.');
+  };
+  pointVentana(`Cobrando ${pesos(monto)} en la terminal… Pide al cliente que pase o inserte la tarjeta.`);
+  try {
+    let q = await pedir('/api/point/cobrar', { venta_id: idVenta, caja: cajaActual(), monto });
+    const pendiente = q?.status === 409 && q.c.cobro_pendiente;
+    if (pendiente) {
+      if (pendiente.monto !== monto) return falla(`Hay un cobro aprobado por ${pesos(pendiente.monto)} en la terminal que no se registró. No cobres otra vez en la terminal: deja el ticket como estaba o llama a gerencia.`);
+      idVenta = pendiente.venta_id;   // el mismo cobro: la venta se registra con su folio
+      q = await pedir('/api/point/cobrar', { venta_id: idVenta, caja: cajaActual(), monto });
+    }
+    if (!q || q.status >= 500) return await aMano('No se pudo hablar con la terminal.');
+    if (q.status >= 400) return falla(q.c.error ?? 'No se pudo cobrar en la terminal.');
+    let o = q.c;
+    let fallos = 0;
+    const limite = Date.now() + POINT_ESPERA_MS;
+    while (o.estado === 'creado' || o.estado === 'en_terminal') {
+      let cancelar = false;
+      for (let i = 0; i < 8 && !cancelar; i++) { await pausa(250); cancelar = pointCancelaPedida(); }
+      if (cancelar) {
+        pointVentana('Cancelando el cobro…', { cancelable: false });
+        const c = await pedir(`/api/point/${idVenta}/cancelar`, {});
+        if (!c || c.status >= 300) pointVentana('No se pudo cancelar el cobro. Revisa la terminal: si el cliente ya pagó, el cobro queda aprobado.', { cancelable: false });
+      }
+      if (Date.now() > limite) return await aMano('La terminal no contestó a tiempo.');
+      const s = await pedir(`/api/point/${idVenta}`);
+      if (s && s.status < 300 && s.c.estado) { o = s.c; fallos = 0; }
+      else if (++fallos >= 3) return await aMano('Se perdió la conexión con la terminal.');
+    }
+    return o.estado === 'aprobado' ? { orden: o.orden } : falla(POINT_MENSAJES[o.estado] ?? POINT_MENSAJES.rechazado);
+  } finally {
+    pointCerrarVentana();
+  }
 }
 
 let sincronizando = false;
