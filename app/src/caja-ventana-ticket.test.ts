@@ -51,7 +51,8 @@ function montar() {
     if (!els.has(id)) els.set(id, id === 'dialogo-ticket' ? dialogo : elemento(id === 'dialogo-devolucion' ? { open: false } : {}));
     return els.get(id);
   };
-  const servidor = { cancelada: false, solicitud: diferida<any>(), peticiones: [] as string[], ticket: ticketServidor as (e: { cancelada: boolean }) => unknown };
+  const servidor = { cancelada: false, solicitud: diferida<any>(), peticiones: [] as string[], urls: [] as string[], pedidas: [] as unknown[],
+    ticket: ticketServidor as (e: { cancelada: boolean }) => unknown };
   const impresos: any[] = [];
   const vales: any[] = [];
   const contexto: Record<string, unknown> = {
@@ -66,17 +67,19 @@ function montar() {
     cargarTickets: async () => {}, cargarCatalogo: async () => {}, reimprimirValeDeVenta: async () => {},
     fetch: (url: string, init?: { method?: string }) => {
       servidor.peticiones.push(`${init?.method ?? 'GET'} ${url.split('?')[0]}`);
-      if (url.includes('devoluciones-pedidas')) return Promise.resolve(respuesta([]));
+      servidor.urls.push(url);
+      if (url.includes('devoluciones-pedidas')) return Promise.resolve(respuesta(servidor.pedidas));
       if (!init?.method) return Promise.resolve(respuesta(servidor.ticket(servidor)));
       return servidor.solicitud.promesa;   // el POST espera a que la prueba responda
     },
   };
   const rutina = runInNewContext(`${entre('let encontradas = new Map();', '/* ---------- eventos ---------- */')}
-    ({ abrirTicket, esperando: () => esperando, aprobacion: () => aprobacionCancelar })`, contexto);
-  const clic = (dataset: Record<string, string | undefined>, { form = {}, panel = {} } = {}) => {
+    ({ abrirTicket, revisarDevoluciones, aprobacion: () => aprobacionCancelar })`, contexto);
+  const clic = (dataset: Record<string, string | undefined>, { form = {}, panel = {}, conFormulario = (_f: any) => {} } = {}) => {
     const boton = elemento({ dataset, closest: (s: string) => (s === 'button' ? boton : s === '.aprobacion' ? panelEl : formEl) });
     const campos: Record<string, any> = { '.motivo-cancelar': elemento({ value: 'motivo' }), '.motivo-pago': elemento({ value: 'motivo' }), ...form };
     const formEl = elemento({ querySelector: (s: string) => campos[s] ?? null, querySelectorAll: () => [], parentElement: elemento() });
+    conFormulario(formEl);
     const camposPanel: Record<string, any> = { '.aviso-aprobacion': elemento(), '.pin-dueno': elemento({ value: '123456' }), '.aprobador': elemento({ value: 'g@x' }), ...panel };
     const panelEl = elemento({ querySelector: (s: string) => camposPanel[s] ?? null, querySelectorAll: () => [] });
     return $('ticket-contenido').oyentes.click({ target: { closest: (s: string) => (s === 'button' ? boton : null) } });
@@ -145,8 +148,8 @@ test('#945 aprobación a distancia: con la ventana cerrada la solicitud queda vi
   c.cerrarVentana();
   c.servidor.solicitud.resolver(respuesta({ solicitud_id: 'SOL-1' }, 202));
   await pendiente;   // sin el arreglo: TypeError en ticketAbierto.id
-  assert.equal(c.esperando().solicitudId, 'SOL-1');
-  assert.equal(c.esperando().ticketId, 'VENTA-0001');
+  // #1161: se vigila con lo que dice el servidor (lista de esta caja con las cancelaciones), no con una variable en memoria.
+  assert.ok(c.servidor.urls.some((u) => u.includes('/api/ventas/devoluciones-pedidas?') && u.includes('cancelaciones=1')));
 });
 
 test('#945 cupón: con la ventana cerrada a media petición el cupón se imprime y el aviso es visible', async () => {
@@ -255,4 +258,76 @@ test('#956 el comprobante de una pieza devuelta de un mixto sale en efectivo y e
   assert.equal(cancelacion.en_efectivo, 10000);
   assert.equal(cancelacion.en_tarjeta, 20000);
   assert.equal((comprobanteCancelacion({ ...t, forma_pago: 'tarjeta' }) as any).en_tarjeta, undefined);
+});
+
+/* ---------- #1161: auditoría de posventa ---------- */
+
+test('#1161 DIN-04 dos cancelaciones resueltas a distancia: cada una se avisa, la aprobada imprime su comprobante UNA vez y sobrevive a recargar', async () => {
+  const c = montar();
+  const ahora = new Date().toISOString();
+  c.servidor.cancelada = true;   // el ticket que trae el servidor ya está cancelado (la aprobada)
+  c.servidor.pedidas = [
+    { id: 'SOL-1', tipo: 'cancelacion', estado: 'aprobada', venta_id: 'VENTA-0001', creado_en: ahora, resuelto_en: ahora, hecha: true },
+    { id: 'SOL-2', tipo: 'cancelacion', estado: 'rechazada', venta_id: 'VENTA-0002', creado_en: ahora, resuelto_en: ahora, rechazo: 'Pasó el corte: vuelve a pedirla.', hecha: false },
+  ];
+  const avisos: string[] = [];
+  const aviso = c.$('aviso');
+  Object.defineProperty(aviso, 'textContent', { get: () => avisos.at(-1) ?? '', set: (v: string) => { avisos.push(v); } });
+  await c.revisarDevoluciones();   // lo que hace la caja al cargar: no depende de la memoria de la página
+  assert.equal(c.impresos.length, 1);
+  assert.equal(c.impresos[0].titulo, 'CANCELACION DE TICKET');
+  assert.ok(avisos.some((a) => /Gerencia aprobó la cancelación del ticket\. Devuelve \$50 en efectivo/.test(a)), avisos.join(' | '));
+  assert.ok(avisos.some((a) => /No se canceló el ticket: Pasó el corte/.test(a)), 'la segunda no pisa a la primera');
+  await c.revisarDevoluciones();
+  assert.equal(c.impresos.length, 1, 'no se reimprime');
+});
+
+test('#1161 DIN-04 una cancelación aprobada sin que el ticket quedara cancelado no se da por hecha ni imprime', async () => {
+  const c = montar();
+  const ahora = new Date().toISOString();
+  c.servidor.pedidas = [{ id: 'SOL-1', tipo: 'cancelacion', estado: 'aprobada', venta_id: 'VENTA-0001', creado_en: ahora, resuelto_en: ahora, hecha: false }];
+  await c.revisarDevoluciones();
+  assert.equal(c.impresos.length, 0);
+  assert.doesNotMatch(c.$('aviso').textContent, /aprobó/);
+});
+
+test('#1161 DIN-10 cancelar completo un ticket con tarjeta o transferencia dice por dónde regresa el dinero, no «Devuelve»', async () => {
+  for (const [forma, esperado] of [['tarjeta', /^Ticket cancelado\. Cancela \$50 en la terminal \(no sale del cajón\)/],
+    ['transferencia', /^Ticket cancelado\. Gerencia regresa \$50 por transferencia \(no sale del cajón\)/],
+    ['efectivo', /^Ticket cancelado\. Devuelve \$50 en efectivo y regresa/]] as const) {
+    const c = montar();
+    c.servidor.ticket = (e) => ({ ...ticketServidor(e), forma_pago: forma });
+    await c.abrirTicket('VENTA-0001');
+    const pendiente = c.clic({ confirmarTodo: '' });
+    c.servidor.cancelada = true;
+    c.servidor.solicitud.resolver(respuesta({ id: 'DEV-1', devuelto: 5000, forma_pago: forma }, 200));
+    await pendiente;
+    assert.match(c.$('ticket-aviso').textContent, esperado);
+  }
+  const { formularioTodo, comoRegresa } = await import('../public/ticket.js');
+  assert.match(formularioTodo(null, 'tarjeta'), /se cancela en la terminal, no sale del cajón/);
+  assert.match(formularioTodo(null, 'transferencia'), /gerencia lo regresa por transferencia/);
+  assert.match(formularioTodo(null, 'efectivo'), /sale del cajón, en efectivo/);
+  assert.equal(comoRegresa(undefined), 'El dinero sale del cajón, en efectivo.');
+});
+
+test('#1161 DIN-11 pedir aprobación para devolver dinero de una pieza: sin TypeError y el PIN queda con el foco', async () => {
+  const c = montar();
+  await c.abrirTicket('VENTA-0001');
+  const pin = elemento();
+  let celdaPintada = '';
+  const pide = c.clic({ confirmarLinea: '1' }, {
+    form: { '.devolver-en': elemento({ value: 'efectivo' }) },
+    // Como el DOM real: al reemplazar el contenido de la celda, el formulario queda sin padre.
+    conFormulario: (formEl: any) => {
+      let suelto = false;
+      const celda = elemento({ querySelector: (s: string) => (s === '.pin-dueno' ? pin : null) });
+      Object.defineProperty(celda, 'innerHTML', { get: () => celdaPintada, set: (v: string) => { celdaPintada = v; suelto = true; } });
+      Object.defineProperty(formEl, 'parentElement', { get: () => (suelto ? null : celda) });
+    },
+  });
+  c.servidor.solicitud.resolver(respuesta({ error: 'Pide al supervisor.', requiere_aprobacion: true, duenos: [{ correo: 's@x', nombre: 'Sup' }] }, 403));
+  await pide;   // sin el arreglo: TypeError (form.parentElement es null)
+  assert.match(celdaPintada, /Aprobar con PIN/);
+  assert.equal(pin.enfocado, 1);
 });
