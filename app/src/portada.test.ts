@@ -81,3 +81,19 @@ test('ADM-11: en /gastos, con el filtro de tienda, el total y las categorías so
   assert.match(html, /const vista = resumirGastos\(gastosMes, filtro\);/);
   assert.doesNotMatch(html, /datos\.por_categoria/, 'el total ya no sale del resumen de todo el negocio');
 });
+
+test('#1161 «Del cajón» en /gastos y /nomina arranca con una caja de la tienda de la cuenta; gerencia y sin tienda como antes', async () => {
+  const { cajaPorOmision } = await import('../public/gastos-resumen.js');
+  const yo = (usuario: Record<string, unknown>, cajas: string[]) => ({ usuario: { activo: true, roles: ['auxiliar'], caja: '', tienda: '', ...usuario }, cajas });
+  assert.equal(cajaPorOmision(yo({ tienda: 'salk' }, ['Salk 1', 'Salk 2'])), 'Salk 1', 'la primera de su tienda');
+  assert.equal(cajaPorOmision(yo({ tienda: 'salk', roles: ['cajero'], caja: 'Salk 2' }, ['Salk 1', 'Salk 2'])), 'Salk 2', 'su caja asignada');
+  assert.equal(cajaPorOmision(yo({ tienda: 'romero', caja: 'Caja 1' }, ['Romero 1', 'Romero 2'])), 'Romero 1', 'una caja asignada de otra tienda no vale');
+  assert.equal(cajaPorOmision(yo({ tienda: '' }, ['Caja 1', 'Caja 2', 'Caja 3'])), '', 'sin tienda: como antes');
+  assert.equal(cajaPorOmision(yo({ tienda: 'salk', roles: ['dueno'] }, ['Salk 1'])), '', 'gerencia: como antes');
+  assert.equal(cajaPorOmision(null), '');
+  const gastos = readFileSync('public/gastos.html', 'utf8'), nomina = readFileSync('public/nomina.html', 'utf8');
+  // En /gastos la caja propia se pone antes de llenar la tienda con la de la caja.
+  assert.ok(gastos.indexOf("if (propia) $('caja').value = propia;") > 0
+    && gastos.indexOf("if (propia) $('caja').value = propia;") < gastos.indexOf("if ($('origen').value === 'caja') tiendaDeLaCaja();", gastos.indexOf('const propia')));
+  assert.match(nomina, /if \(propia\) \$\('accion-form'\)\.elements\.caja\.value = propia;/);
+});
