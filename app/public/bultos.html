@@ -49,6 +49,10 @@
   .reng small { color: inherit; opacity: .85; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .de-otro { color: #7a4a00; font-weight: 700; }
+  /* T3-05 (#1161): cuánto lleva en camino; pasado el plazo (bultos-lista.js) el renglón se resalta. El color no va solo: dice «Lleva N días». */
+  .dias { white-space: nowrap; }
+  .fila.atrasado { background: #fff3c4; border-left: 6px solid #c98f00; padding-left: 8px; border-radius: 6px; }
+  .fila.atrasado .dias { color: #6b3f00; font-weight: 700; }
   /* Rechazo que bloquea: nadie escanea ni toca nada hasta «Entendido» (o «Reintentar»). */
   dialog { border: 0; border-radius: 14px; padding: 22px; width: min(560px, calc(100% - 32px)); }
   dialog::backdrop { background: rgba(10, 16, 30, .65); }
@@ -140,7 +144,7 @@
       <p class="aviso" id="aviso-termine" role="status"></p>
     </div>
     <div class="panel">
-      <h2>Esperados en esta tienda</h2>
+      <h2 id="t-entrantes">Esperados en esta tienda</h2>
       <div id="entrantes"></div>
     </div>
     <div class="panel">
@@ -187,7 +191,7 @@
 <script type="module">
 import { escucharLector } from '/lector.js';
 import { tsplBulto, conectarEtiquetera, etiqueteraLista, mandarTspl, errorEnvio } from '/etiquetera.js';
-import { agruparLineas, contadores } from '/bultos-lista.js';
+import { agruparLineas, contadores, DIAS_BULTO_ATRASADO, textoDias, recibeCompleto as puedeRecibirCompleto } from '/bultos-lista.js';
 
 const $ = (id) => document.getElementById(id);
 const escapar = (texto) => String(texto ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -256,9 +260,13 @@ const rechazos = (clave) => ({
 });
 const rechazosArmar = rechazos('rechazos-armar'), rechazosRecibir = rechazos('rechazos-recibir');
 
-const { usuario } = await (await fetch('/api/yo')).json();
+const { usuario, cajero } = await (await fetch('/api/yo')).json();
 const roles = usuario?.activo ? usuario.roles : [];
 const dueno = roles.includes('dueno');
+// T3-10 (#1161): gerencia con su PIN en la computadora de una sucursal: /api/yo trae `es_dueno` del cajero en turno (la cuenta es la de la
+// computadora). Solo cambia «Recibir completo», que el servidor ya le permite por el correo del PIN; armar y «Sobrantes y faltantes» siguen
+// siendo de la cuenta de gerencia o de captura (el permiso de esas rutas es de la cuenta de Access, no del PIN).
+const recibeCompleto = puedeRecibirCompleto({ usuario, cajero });
 const arma = dueno || roles.includes('capturista');
 const TIENDAS = { soledad: 'Soledad', salk: 'Avenida Salk', romero: 'Coronel Romero' };
 $('inicio').href = roles.includes('computadora') && !dueno ? '/caja' : '/';
@@ -447,12 +455,17 @@ $('conteo-ok').addEventListener('click', async () => {
 });
 
 /* ---------- en camino ---------- */
+/** T3-05 (#1161): «Lleva N días en camino», resaltado pasado DIAS_BULTO_ATRASADO. Una página vieja del servidor no trae el dato: no dice nada. */
+const enCamino = (b) => b.dias_en_camino === undefined ? '' : ` · <span class="dias">${b.atrasado ? '⚠ ' : ''}lleva ${textoDias(b.dias_en_camino)} en camino</span>`;
 async function cargarCamino() {
   const r = await pedir('/api/bultos');
-  const cerrados = (r.cuerpo ?? []).filter?.((b) => b.estado === 'cerrado') ?? [];
-  $('camino').innerHTML = !r.ok || cerrados.length === 0 ? '<p class="vacio">No hay bultos en camino.</p>' : cerrados.map((b) => `
-    <div class="fila"><span class="folio">${b.folio}</span>
-      <span class="grande">${escapar(b.origen_nombre)} → ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}${b.recibidas ? ` · ${b.recibidas} ya recibidas` : ''}${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''} · ${pesos(b.valor)}</small></span>
+  // Los atrasados arriba (el sort es estable: lo demás queda en su orden de siempre).
+  const cerrados = ((r.cuerpo ?? []).filter?.((b) => b.estado === 'cerrado') ?? []).sort((a, b) => Number(!!b.atrasado) - Number(!!a.atrasado));
+  const atrasados = cerrados.filter((b) => b.atrasado).length;
+  $('camino').innerHTML = !r.ok || cerrados.length === 0 ? '<p class="vacio">No hay bultos en camino.</p>' : (atrasados
+    ? `<p class="aviso">${atrasados} bulto${atrasados === 1 ? ' lleva' : 's llevan'} ${DIAS_BULTO_ATRASADO} días o más en camino: pregunta a la tienda si ya llegó${atrasados === 1 ? '' : 'n'}.</p>` : '') + cerrados.map((b) => `
+    <div class="fila${b.atrasado ? ' atrasado' : ''}"><span class="folio">${b.folio}</span>
+      <span class="grande">${escapar(b.origen_nombre)} → ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}${b.recibidas ? ` · ${b.recibidas} ya recibidas` : ''}${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''} · ${pesos(b.valor)}${enCamino(b)}</small></span>
       <button type="button" class="claro" data-imprimir="${b.folio}">Reimprimir etiqueta</button></div>`).join('') + '<p class="aviso" id="aviso-camino" role="status"></p>';
 }
 $('camino').addEventListener('click', async (e) => {
@@ -505,11 +518,15 @@ function fijarBulto(b, lectura = false) {
 }
 async function cargarEntrantes() {
   const [r, semana] = await Promise.all([pedir('/api/bultos/entrantes'), pedir('/api/bultos/entrantes?recibidos=1')]);
+  // T3-05 (#1161): cuántos esperan, en la pestaña y en el título, para que quien recibe vea que hay bultos por recibir.
+  const n = r.ok && Array.isArray(r.cuerpo) ? r.cuerpo.length : 0;
+  $('t-recibir').textContent = n ? `Recibir (${n})` : 'Recibir';
+  $('t-entrantes').textContent = n ? `Esperados en esta tienda (${n})` : 'Esperados en esta tienda';
   $('entrantes').innerHTML = !r.ok ? `<p class="vacio">${escapar(r.cuerpo.error ?? 'Sin conexión.')}</p>` : r.cuerpo.length === 0
     ? '<p class="vacio">No hay bultos en camino hacia esta tienda.</p>' : r.cuerpo.map((b) => `
-    <div class="fila"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.recibidas} de ${b.piezas} recibidas${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''}</small></span>
+    <div class="fila${b.atrasado ? ' atrasado' : ''}"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.recibidas} de ${b.piezas} recibidas${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''}${enCamino(b)}</small></span>
       <button type="button" class="claro" data-abrir-recibir="${b.folio}">Abrir</button>
-      ${dueno ? `<button type="button" class="claro" data-recibir="${b.folio}">${b.recibidas ? 'Dar por llegado lo que falta' : 'Recibir completo'}</button>` : ''}</div>`).join('');
+      ${recibeCompleto ? `<button type="button" class="claro" data-recibir="${b.folio}">${b.recibidas ? 'Dar por llegado lo que falta' : 'Recibir completo'}</button>` : ''}</div>`).join('');
   $('recibidos-semana').innerHTML = !semana.ok ? `<p class="vacio">${escapar(semana.cuerpo.error ?? 'Sin conexión.')}</p>` : semana.cuerpo.length === 0
     ? '<p class="vacio">Esta tienda no ha recibido bultos en los últimos 7 días.</p>' : semana.cuerpo.map((b) => `
     <div class="fila"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'} · ${escapar(new Date(b.recibido_en).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: '2-digit' }))}</small></span>
@@ -692,6 +709,7 @@ const previo = leer('recibiendo');
 if (previo) pedir(`/api/bultos/entrantes?folio=${encodeURIComponent(previo)}`).then((r) => { if (r.ok) { recibiendo = r.cuerpo; pintarRecibiendo(); } else escribir('recibiendo', null); }).catch(() => {});
 pintarRechazos('recibir'); pintarRechazos('armar');
 ir(arma ? 'armar' : 'recibir');
+if (arma) cargarEntrantes();   // T3-05 (#1161): la pestaña «Recibir» dice cuántos esperan aunque se abra en «Armar»
 </script>
 </body>
 </html>
