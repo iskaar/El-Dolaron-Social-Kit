@@ -1373,7 +1373,7 @@ function pintarPiso() {
           h('div', {},
             h('div', { class: 'nombre' }, `${x.codigo ?? ''} · ${x.nombre}`),
             h('div', { class: 'meta' }, `Tienda ${pesos(x.precio)} · Existencias: ${x.stock} · Confirmada ${fechaLegible(x.existencia_confirmada_en)}`)),
-          h('span', { class: 'insignia ok' }, '✔ Confirmada')))));
+          h('span', { class: 'insignia ok' }, '✔ Confirmada'))))));
   }
   $('piso-lista').replaceChildren(...nodos);
 }
