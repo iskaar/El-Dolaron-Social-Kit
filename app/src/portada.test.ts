@@ -64,3 +64,20 @@ test('ADM-17: la barra común lleva al menú (a la caja en la computadora), dice
   assert.doesNotMatch(readFileSync('public/caja.html', 'utf8'), /barra\.js/);
   assert.doesNotMatch(readFileSync('public/sw-caja.js', 'utf8'), /barra\.js/);
 });
+
+test('ADM-11: en /gastos, con el filtro de tienda, el total y las categorías son solo de esa tienda', async () => {
+  const { resumirGastos } = await import('../public/gastos-resumen.js');
+  const gastos = [
+    { tienda: 'salk', categoria: 'luz', importe: 1000 }, { tienda: 'salk', categoria: 'renta', importe: 5000 },
+    { tienda: 'soledad', categoria: 'luz', importe: 700 }, { tienda: 'negocio', categoria: 'luz', importe: 300 }, { tienda: '', categoria: 'renta', importe: 11 },
+  ];
+  const salk = resumirGastos(gastos, 'salk');
+  assert.equal(salk.total, 6000);
+  assert.deepEqual(salk.por_categoria, [{ categoria: 'luz', importe: 1000 }, { categoria: 'renta', importe: 5000 }]);
+  assert.equal(salk.gastos.length, 2);
+  assert.equal(resumirGastos(gastos, '*').total, 7011, 'todas: lo mismo que el servidor');
+  assert.equal(resumirGastos(gastos, '').total, 11);
+  const html = readFileSync('public/gastos.html', 'utf8');
+  assert.match(html, /const vista = resumirGastos\(gastosMes, filtro\);/);
+  assert.doesNotMatch(html, /datos\.por_categoria/, 'el total ya no sale del resumen de todo el negocio');
+});
