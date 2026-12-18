@@ -56,6 +56,8 @@ declare global {
     DEV_USUARIO?: string;
     /** Client ID del service token de Access de la PC de la caja (#603, cep.ts): lo unico que entra a /api/cep/*. Ausente = cerrado. Secreto: wrangler secret put. */
     CEP_CLIENT_ID?: string;
+    /** #1154: 'si' = los pagos reportados por WhatsApp se verifican solos con Banxico (el script de tools/cep_verificar.py ya corre). */
+    CEP_REPORTES?: string;
     /** Solo con ACCESS_EQUIPO:local: el Client ID con el que entra la PC de la caja. */
     DEV_SERVICIO?: string;
     /** Tope por IP a la API del host público (binding ratelimits de wrangler.jsonc). Ausente = sin tope (local, pruebas). */

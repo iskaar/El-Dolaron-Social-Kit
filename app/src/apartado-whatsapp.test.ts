@@ -158,7 +158,7 @@ test('comprobante: la foto queda como pago reportado del apartado más antiguo p
   const b = (await apartar(t, pieza(t.db).codigo)).cuerpo.pedido.folio as number;
   const id = crypto.randomUUID();
   const r = await comprobante(t, TELEFONO, id);
-  assert.deepEqual([r.status, r.cuerpo], [201, { folio: a, monto: 10000, legible: true }]);
+  assert.deepEqual([r.status, r.cuerpo], [201, { folio: a, monto: 10000, legible: true, verificando: false }]);   // sin CEP_REPORTES, a mano
   // Nunca devuelve la clave ni el banco al Worker de WhatsApp.
   assert.doesNotMatch(JSON.stringify(r.cuerpo), /40012|clave/i);
   const rep = fila(t.db, 'select r.*, d.folio from pagos_reportados r join pedidos d on d.id = r.pedido_id');
@@ -194,7 +194,7 @@ test('comprobante: sin apartado por pagar, con uno ya en revisión, foto ilegibl
   t.db.prepare("update pedidos set vendedora = 'whatsapp' where folio = ?").run(a);
   assert.deepEqual(await comprobante(t, TELEFONO, crypto.randomUUID(), 'no soy imagen', 'image/png').then((x) => [x.status, x.cuerpo.motivo]), [415, 'imagen']);
   const r = await comprobante(t);
-  assert.deepEqual([r.status, r.cuerpo], [201, { folio: a, monto: null, legible: false }]);
+  assert.deepEqual([r.status, r.cuerpo], [201, { folio: a, monto: null, legible: false, verificando: false }]);
   const rep = fila(t.db, 'select clave_rastreo, banco_emisor, monto, estado from pagos_reportados');
   assert.deepEqual({ ...rep }, { clave_rastreo: null, banco_emisor: null, monto: null, estado: 'pendiente' });
   assert.deepEqual(await comprobante(t).then((x) => [x.status, x.cuerpo.motivo, x.cuerpo.folio]), [409, 'en_revision', a]);

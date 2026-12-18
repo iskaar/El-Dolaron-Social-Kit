@@ -939,7 +939,7 @@ async function cancelarSuyo(folio: number, env: Env, ctx: ExecutionContext, vend
 
 /** Un movimiento tiene ID del navegador y contenido fijo: una respuesta perdida no cobra ni aparta dos veces. */
 async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Request,
-  env: Env, ctx: ExecutionContext, correo: string, terminal: string): Promise<Response> {
+  env: Env, ctx: ExecutionContext, correo: string, terminal: string, cajaFija?: string): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
   if (!UUID.test(id)) return json({ error: 'Identificador inválido.' }, 400);
@@ -947,7 +947,7 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   const cantidad = Number(cuerpo.cantidad);
   const importe = Number(cuerpo.importe);
   const formaPago = String(cuerpo.forma_pago ?? '');
-  const caja = tipo === 'abono' ? await cajaDe(env, correo, cuerpo.caja, terminal) : '';
+  const caja = tipo === 'abono' ? cajaFija ?? await cajaDe(env, correo, cuerpo.caja, terminal) : '';
   if (tipo === 'pieza' && (!UUID.test(productoId) || !Number.isInteger(cantidad) || cantidad < 1 || cantidad > 999))
     return json({ error: 'Pieza o cantidad inválida.' }, 400);
   if (tipo === 'abono' && (!Number.isSafeInteger(importe) || importe <= 0 || !FORMAS_PAGO.has(formaPago) || !caja))
@@ -1066,6 +1066,21 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   if (tipo === 'abono') ctx.waitUntil(confirmarEnChat(env, pedido.id, id, importe));
   return (await reintento())!;
 }
+
+/** #1154: lo que entra por transferencia a un apartado de WhatsApp y confirma Banxico no está en ningún cajón (como CAJA_EN_LINEA). */
+export const CAJA_WHATSAPP = 'whatsapp';
+/** Quién registra ese abono: no es una cuenta. */
+export const AUTOR_BANXICO = 'banxico';
+
+/**
+ * Abono que registra el sistema cuando Banxico confirmó la transferencia de un pago reportado por WhatsApp (#1154, cep.ts).
+ * Es el MISMO movimiento que registra la tienda (`moverPaquete`): mismas guardas, misma clave única, acepta el reporte en su batch y
+ * confirma en el chat. Solo cambian quién (AUTOR_BANXICO) y dónde (CAJA_WHATSAPP). `cuerpo`: { id, importe, clave_rastreo,
+ * monto_transferido, banco_emisor, comprobante_key, fecha_comprobante }.
+ */
+export const abonoVerificado = (folio: number, cuerpo: Record<string, unknown>, env: Env, ctx: ExecutionContext): Promise<Response> =>
+  moverPaquete(folio, 'abono', new Request('https://tienda.interno/abono', { method: 'POST', body: JSON.stringify({ ...cuerpo, forma_pago: 'transferencia' }) }),
+    env, ctx, AUTOR_BANXICO, '', CAJA_WHATSAPP);
 
 /**
  * «Pago confirmado» en el chat (#1154): solo si el movimiento aceptó un pago reportado y el pedido lo hizo el asistente de WhatsApp
