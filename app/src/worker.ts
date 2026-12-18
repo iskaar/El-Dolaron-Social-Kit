@@ -222,6 +222,15 @@ const estacionValida = (valor: unknown, tienda: string): valor is string =>
 // R3: captura, «+N», suma por UPC, fusión, descarte y ajustes de Soledad. Una cuenta de sucursal no captura. (`/api/conteo/ajustes` ya no va aquí: #798
 // lo hace actuar sobre la existencia de la tienda de la cuenta.)
 const CAPTURA_SOLEDAD = /^\/api\/(?:borradores|piezas|ropa-ia)(?:\/.*)?$/;
+/**
+ * #1161: gerencia con tienda de sucursal sí ajusta la existencia de una SUCURSAL (`tienda` en POST /api/piezas/:id/existencia, que piezas.ts ya
+ * reserva al dueño; es el ajuste de bultos.html al recibir). Soledad sigue cerrada para toda cuenta de sucursal (R3 de #793).
+ */
+async function ajusteDeSucursal(request: Request, pathname: string, usuario: Usuario | null): Promise<boolean> {
+  if (request.method !== 'POST' || !usuario?.activo || !usuario.roles.includes('dueno') || !/^\/api\/piezas\/[^/]+\/existencia$/.test(pathname)) return false;
+  const cuerpo = (await request.clone().json().catch(() => null)) as { tienda?: unknown } | null;
+  return esTienda(cuerpo?.tienda) && cuerpo.tienda !== TIENDA_CENTRAL;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FOTO_MAX_BYTES = 6 * 1024 * 1024;
 const textoCapturaRopa = (valor: unknown) => typeof valor === 'string' && valor.trim().length <= 40 && !/[\r\n]/.test(valor);
@@ -3143,8 +3152,10 @@ export default {
           // R2: una computadora de caja sin tienda no cobra.
           if (!tienda && pathname.startsWith('/api/')) return json({ error: 'Esta computadora no tiene tienda asignada. Pídele a gerencia que se la asigne en Cuentas.' }, 403);
         }
-        if (tienda !== TIENDA_CENTRAL && request.method !== 'GET' && CAPTURA_SOLEDAD.test(pathname)) {
-          return json({ error: 'Una cuenta de sucursal no captura ni ajusta la existencia de Soledad: la mercancía se captura y etiqueta allá.' }, 403);
+        if (tienda !== TIENDA_CENTRAL && request.method !== 'GET' && CAPTURA_SOLEDAD.test(pathname) && !await ajusteDeSucursal(request, pathname, usuario)) {
+          // #1161: la cola de fotos lee un 403 como sesión vencida y se detiene; el alta por foto recibe 409 con el motivo y sigue con las demás.
+          return json({ error: 'Una cuenta de sucursal no captura ni ajusta la existencia de Soledad: la mercancía se captura y etiqueta allá.' },
+            pathname === '/api/borradores' && request.method === 'POST' ? 409 : 403);
         }
       }
 

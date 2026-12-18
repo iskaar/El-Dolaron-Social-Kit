@@ -513,7 +513,10 @@ export async function yo(env: Env, correo: string, cajero: Usuario | null = null
   // Tienda y cajas de esta terminal (#793); la caja asignada al cajero solo vale si es de esta tienda.
   const tienda = tiendaDe(usuario);
   const cajas = cajasDe(tienda);
-  return json({ correo, usuario, solicitud, vendedor, revendedora: esRevendedora(usuario), modos_inventario: modos, entrenamiento: esEntrenamiento(usuario),
+  // #1161: una cuenta de sucursal no captura ni ajusta Soledad (R3 de #793, el servidor lo rechaza): no ve Capturar ni Revisar ni los botones de editar.
+  const deSucursal = tienda !== TIENDA_CENTRAL && esTienda(tienda);
+  const modosInventario = deSucursal ? modos.filter((m) => m === 'buscar' || m === 'imprimir') : modos;
+  return json({ correo, usuario: deSucursal && usuario ? { ...usuario, editar_inventario: false } : usuario, solicitud, vendedor, revendedora: esRevendedora(usuario), modos_inventario: modosInventario, entrenamiento: esEntrenamiento(usuario),
     tienda, tienda_nombre: esTienda(tienda) ? TIENDAS[tienda].nombre : '', cajas,
     // #800: dónde puede recoger un cliente; #863: sus cajas, para el fondo de cada una en /reportes.
     tiendas: (Object.keys(TIENDAS) as Tienda[]).map((clave) => ({ clave, nombre: TIENDAS[clave].nombre, cajas: [...TIENDAS[clave].cajas] })),

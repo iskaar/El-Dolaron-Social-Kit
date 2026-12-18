@@ -87,3 +87,49 @@ test('INV-01: la etiquetera cuenta la existencia de todas las tiendas: una pieza
   assert.equal(etiquetaVigente({ precio: 30000, precio_lista: 0, nombre: 'Chamarra', talla: '' }, enSalk), false, 'la etiqueta pegada en Salk dice el precio viejo');
   assert.equal(etiquetaVigente({ precio: 30000, precio_lista: 0, nombre: 'Chamarra', talla: '' }, { ...enSalk, existencia: { ...enSalk.existencia, sucursales: { salk: 0 }, total: 0 } }), true, 'vendida en todas partes: nada que cambiar');
 });
+
+test('INV-02: un capturista de sucursal no ve Capturar ni Revisar, y el alta por foto responde 409 con el motivo (no un 403 de sesión)', async () => {
+  const m = montar();
+  m.db.prepare("update usuarios set tienda = 'salk', editar_inventario = 1 where correo = ?").run(CAPTURISTA);
+  const cap = m.yo(CAPTURISTA);
+  const yo = await cap('/api/yo', undefined, 'GET');
+  assert.deepEqual(yo.cuerpo.modos_inventario, ['buscar', 'imprimir']);
+  assert.equal(yo.cuerpo.usuario.editar_inventario, false, 'sin botones de editar existencia que el servidor rechaza');
+  const forma = new FormData();
+  forma.set('id', crypto.randomUUID()); forma.set('estado_fisico', 'nuevo'); forma.set('foto', new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' }), 'x.jpg');
+  m.como(CAPTURISTA);
+  const r = await (await import('./worker.ts')).default.fetch!(new Request('https://caja.prueba/api/borradores', { method: 'POST', body: forma }) as never, m.env, m.ctx as never);
+  assert.equal(r.status, 409);
+  assert.match(((await r.json()) as { error: string }).error, /sucursal no captura/);
+  // Una cuenta de Soledad conserva sus cuatro modos.
+  m.db.prepare("update usuarios set tienda = '' where correo = ?").run(CAPTURISTA);
+  assert.deepEqual((await cap('/api/yo', undefined, 'GET')).cuerpo.modos_inventario, ['capturar', 'buscar', 'revisar', 'imprimir']);
+});
+
+test('INV-02: la cola de fotos muestra el 409 de sucursal como rechazo con motivo y sigue con la siguiente foto (no «sesión vencida»)', async () => {
+  const { crearSubida } = await import('../public/foto-pendiente.js');
+  const cola = new Map([1, 2].map((n) => [`f${n}`, { id: `f${n}`, foto: new Blob([new Uint8Array([n])]), estado_fisico: 'nuevo', creado: n }]));
+  const estados: string[] = [];
+  let enviadas = 0;
+  await crearSubida({ pendientes: async () => [...cola.values()], leer: async (id: string) => cola.get(id), borrar: async (id: string) => { cola.delete(id); },
+    enviar: async () => { enviadas += 1; return Response.json({ error: 'Una cuenta de sucursal no captura.' }, { status: 409 }); },
+    alEstado: (estado: string, _r: unknown, motivo?: string) => estados.push(`${estado}:${motivo ?? ''}`) }).subir();
+  assert.equal(enviadas, 2, 'sigue con la siguiente foto');
+  assert.deepEqual(estados.filter((e) => !e.startsWith('subiendo')), ['error:Una cuenta de sucursal no captura.', 'error:Una cuenta de sucursal no captura.']);
+});
+
+test('INV-06: gerencia con tienda de sucursal ajusta la existencia de una sucursal, pero no la de Soledad', async () => {
+  const m = montar();
+  m.db.prepare("update usuarios set tienda = 'salk' where correo = ?").run(DUENO);
+  const id = m.pieza(1, { salk: 3 });
+  const gerencia = m.yo(DUENO);
+  const salk = await gerencia(`/api/piezas/${id}/existencia`, { id: crypto.randomUUID(), fijar_a: 2, esperado: 3, motivo: 'correccion', tienda: 'salk' });
+  assert.equal(salk.status, 200, JSON.stringify(salk.cuerpo));
+  assert.equal((m.db.prepare("select unidades from existencia_tienda where producto_id = ? and tienda = 'salk'").get(id) as { unidades: number }).unidades, 2);
+  const soledad = await gerencia(`/api/piezas/${id}/existencia`, { id: crypto.randomUUID(), fijar_a: 5, esperado: 1, motivo: 'correccion' });
+  assert.equal(soledad.status, 403, 'Soledad sigue cerrada a una cuenta de sucursal');
+  assert.equal((await gerencia(`/api/piezas/${id}/existencia`, { id: crypto.randomUUID(), fijar_a: 5, esperado: 1, motivo: 'correccion', tienda: 'soledad' })).status, 403);
+  // Un capturista de sucursal tampoco ajusta la sucursal (piezas.ts lo reserva a gerencia).
+  m.db.prepare("update usuarios set tienda = 'salk' where correo = ?").run(CAPTURISTA);
+  assert.equal((await m.yo(CAPTURISTA)(`/api/piezas/${id}/existencia`, { id: crypto.randomUUID(), fijar_a: 1, esperado: 2, motivo: 'correccion', tienda: 'salk' })).status, 403);
+});
