@@ -4,7 +4,8 @@
  * rutas no existen (caen en el control de Access de siempre). Solo lectura y sin
  * campos internos: ni id, ni costo, ni existencias, ni llave de R2.
  * Sin Cache API: el max-age de 300 s ya protege a D1 y una pieza vendida no debe
- * seguir en el escaparate mas de eso. ponytail: caches.default si el trafico lo pide.
+ * seguir en el escaparate mas de eso. Lo mismo vale para `bot_grupos_activo` (#1159): apagar el bot
+ * en /cm surte efecto en el bot en 5 minutos como maximo. ponytail: caches.default si el trafico lo pide.
  */
 
 import { CLAVES_CATEGORIA } from '../public/categorias.js';
@@ -44,6 +45,18 @@ export const COLUMNAS_UBICACION = `${A_LA_VENTA} as a_la_venta, p.stock > 0 as e
 export function tiendasDe(p: { en_soledad?: unknown; sucursales?: unknown }): string[] {
   const con = new Set(String(p.sucursales ?? '').split(',').filter(esTienda));
   return (Object.keys(TIENDAS) as (keyof typeof TIENDAS)[]).filter((t) => t === TIENDA_CENTRAL ? !!p.en_soledad : con.has(t)).map((t) => TIENDAS[t].nombre);
+}
+
+/**
+ * Interruptor del bot de grupos (#1159, /cm). Dato público e inocuo. Misma regla que aplicarOverridesEnv (cm.ts, que aquí
+ * no se importa: cm.ts importa módulos que dependen de este): el override `env_BOT_GRUPOS_ACTIVO` manda ('' = apagado) y,
+ * sin él, la variable de wrangler. Sin ninguno, o con un fallo de D1, queda apagado.
+ */
+async function botGruposActivo(env: Env): Promise<boolean> {
+  try {
+    const fila = await env.DB.prepare(`select valor from config where clave = 'env_BOT_GRUPOS_ACTIVO'`).first<{ valor: string }>();
+    return (fila ? fila.valor : env.BOT_GRUPOS_ACTIVO) === 'si';
+  } catch { return false; }
 }
 
 const CORS = {
@@ -140,7 +153,7 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
     if (!CODIGO.test(codigo)) return json({ error: 'Código no válido.' }, 400);
     const p = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
       where ${VENDIBLE} and p.codigo = ?`).bind(codigo).first<Record<string, any>>();
-    return json({ piezas: p ? [{ ...aPieza(p, url), ultima: p.a_la_venta === 1 }] : [] }, 200, { 'cache-control': 'public, max-age=300' });
+    return json({ piezas: p ? [{ ...aPieza(p, url), ultima: p.a_la_venta === 1 }] : [], bot_grupos_activo: await botGruposActivo(env) }, 200, { 'cache-control': 'public, max-age=300' });
   }
   const categoria = url.searchParams.get('categoria');
   if (categoria !== null && !CLAVES_CATEGORIA.includes(categoria)) return json({ error: 'Categoría no válida.' }, 400);
@@ -195,6 +208,7 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   const registrar = url.searchParams.get('registrar') === '1' && !cursor && pagina === 1;
   if (registrar) registrarBusqueda(env, origen === ORIGEN_SITIO ? 'sitio' : 'portal', q, cuenta?.n ?? 0, true);
   return json({ piezas, pagina, hay_mas: hayMas, siguiente: hayMas ? `${ultima.creado_en}~${ultima.codigo}` : null, total: cuenta?.n ?? 0,
+    bot_grupos_activo: await botGruposActivo(env),
     ...(tallas ? { tallas: tallas.results.map((r) => r.talla).sort(porTalla) } : {}) }, 200,
     { 'cache-control': registrar ? 'no-store' : 'public, max-age=300' });
 }

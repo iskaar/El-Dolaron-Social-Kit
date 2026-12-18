@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { candidatas, desfaseMaxMs, horaTienda, leToca, resumenTienda } from './plan.mjs';
+import { avisoInterruptor, candidatas, desfaseMaxMs, horaTienda, leToca, resumenTienda } from './plan.mjs';
 
 const config = { desde: 11 * 60, hasta: 19 * 60 + 30, maxPorDia: 2, minutosEntre: 45, orden: 'precio' };
 // México no tiene horario de verano: siempre UTC-6. 18:00Z = 12:00 en tienda.
@@ -60,4 +60,13 @@ test('candidatas: orden por precio (mayor primero, empate por código) o el del 
   assert.deepEqual(candidatas(piezas, vacio, 'soledad', config).map((p) => p.codigo), ['ED-0001', 'ED-0002', 'ED-0009']);
   assert.deepEqual(candidatas(piezas, vacio, 'soledad', { ...config, orden: 'reciente' }).map((p) => p.codigo), ['ED-0009', 'ED-0002', 'ED-0001']);
   assert.deepEqual(piezas.map((p) => p.codigo), ['ED-0009', 'ED-0002', 'ED-0001'], 'no reordena la lista recibida');
+});
+
+test('avisoInterruptor (#1159) solo habla cuando el estado cambia, no cada minuto', () => {
+  assert.equal(avisoInterruptor(undefined, false), 'Apagado desde /cm; no publico.');
+  assert.equal(avisoInterruptor(undefined, true), 'Encendido desde /cm; publico.');
+  assert.equal(avisoInterruptor(false, false), null);
+  assert.equal(avisoInterruptor(true, true), null);
+  assert.equal(avisoInterruptor(true, false), 'Apagado desde /cm; no publico.');
+  assert.equal(avisoInterruptor(false, true), 'Encendido desde /cm; publico.');
 });
