@@ -268,13 +268,12 @@ async function principal(o) {
   const asunto = git('log', '-1', '--format=%s').stdout.trim();
   const rama = git('rev-parse', '--abbrev-ref', 'HEAD').stdout.trim();
   const sucio = git('status', '--porcelain').stdout.trim();
-  const etiqueta = o.destino === 'prod' ? 'main' : rama === 'HEAD' ? 'commit' : rama;
+  const remoto = o.destino === 'prod' && git('fetch', '-q', 'origin', 'main').ok ? git('rev-parse', 'origin/main').stdout.trim() : null;
+  const etiqueta = remoto === sha ? 'main' : rama === 'HEAD' ? 'commit' : rama;
   linea('✓', 'Destino', `${o.destino} (${d.worker}) · ${etiqueta} ${sha.slice(0, 7)} «${asunto.slice(0, 70)}»${o.ensayo ? ' · ENSAYO: no migra ni despliega' : ''}`);
   if (sucio) detener('Destino', `hay ${sucio.split('\n').length} archivo(s) sin confirmar; lo desplegado no sería el commit ${sha.slice(0, 7)}`, cola(sucio));
   if (o.destino === 'prod') {
-    const traer = git('fetch', '-q', 'origin', 'main');
-    const remoto = git('rev-parse', 'origin/main').stdout.trim();
-    if (!traer.ok) detener('Destino', 'no pude actualizar origin/main', cola(traer.salida));
+    if (!remoto) detener('Destino', 'no pude actualizar origin/main');
     else if (remoto !== sha) detener('Destino', `prod sale de origin/main (${remoto.slice(0, 7)}) y este commit es ${sha.slice(0, 7)}`);
   }
 
