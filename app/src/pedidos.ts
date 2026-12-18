@@ -1205,6 +1205,28 @@ const deOtraTienda = (env: Env, folio: number, tienda: string) => env.DB.prepare
   `select id, folio, estado, entrega, envio, anticipo, saldo, saldo_vence_en, vence_en, liquidado_en, cliente, recoge_en from pedidos
    where folio = ? and not ${deTienda(tienda)}`).bind(folio).first<FilaPedido>();
 
+/**
+ * #1161 (VEN-04): el pedido que levanta el personal en /pedidos (p. ej. «Apartar» desde Interesados) cierra las anotaciones abiertas de
+ * esas piezas con ese mismo teléfono, como ya pasa cuando aparta la revendedora. Las de revendedoras no se tocan: son suyas.
+ * Si falla, el pedido ya quedó: la anotación se descarta a mano como siempre.
+ */
+async function cerrarAnotacionesDelPersonal(env: Env, respuesta: Response): Promise<Response> {
+  if (!respuesta.ok) return respuesta;
+  try {
+    const { pedido } = await respuesta.clone().json() as { pedido?: { telefono?: string; lineas?: { producto_id?: string }[] } };
+    const piezas = (pedido?.lineas ?? []).map((l) => l.producto_id).filter((id): id is string => typeof id === 'string');
+    if (!pedido?.telefono || !piezas.length) return respuesta;
+    const { results } = await env.DB.prepare(`select i.id, i.vendedora, u.roles, u.activo from interesados i left join usuarios u on u.correo = i.vendedora
+      where i.telefono = ? and i.estado = 'abierto' and i.producto_id in (${piezas.map(() => '?').join(',')})`)
+      .bind(pedido.telefono, ...piezas).all<{ id: string; vendedora: string; roles: string | null; activo: number | null }>();
+    const ids = results.filter((f) => !esRevendedora({ activo: !!f.activo, roles: leerRoles(f.roles ?? '') } as Usuario)).map((f) => f.id);
+    if (ids.length)
+      await env.DB.prepare(`update interesados set estado = 'descartado', actualizado_en = ? where estado = 'abierto' and id in (${ids.map(() => '?').join(',')})`)
+        .bind(new Date().toISOString(), ...ids).run();
+  } catch (e) { console.error('cerrar anotaciones', (e as Error).name); }
+  return respuesta;
+}
+
 /** null = la ruta no es de pedidos. El permiso (CAJA) ya lo cobro cuentas.ts. `gerencia` y `tienda` salen de la cuenta de Access, nunca del navegador. */
 export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionContext, pathname: string, correo: string, tienda: string, gerencia = false): Promise<Response | null> {
   const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|cancelar-en-linea|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
@@ -1212,7 +1234,7 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
   const metodo = request.method;
   const folio = m[1] === undefined ? null : Number(m[1]);
   if (folio === null) {
-    if (metodo === 'POST') return crearPedido(request, env, ctx, correo, 'caja', tienda);
+    if (metodo === 'POST') return cerrarAnotacionesDelPersonal(env, await crearPedido(request, env, ctx, correo, 'caja', tienda));
     if (metodo === 'GET') return listarPedidos(env, gerencia, tienda);
     return json({ error: 'Metodo no permitido.' }, 405);
   }
