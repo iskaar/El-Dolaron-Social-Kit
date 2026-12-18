@@ -1607,6 +1607,11 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
           if (f.estado === 'activa' || f.estado === 'error') {
             if (ml.status === 'active') await poner_ml({ status: 'paused' });
             await poner(f.producto_id, 'pausada_por_venta');
+          } else if (ml.status === 'active') {
+            // #1161: pausada, pausada_por_venta o vendida, sin pieza, y alguien la reactivo en ML: se pausa allá
+            // (si no, se vende sin pieza). Queda pausada_por_venta para que vuelva sola con existencias; vendida se queda.
+            await poner_ml({ status: 'paused' });
+            if (f.estado === 'pausada') await poner(f.producto_id, 'pausada_por_venta');
           }
         } else if ((f.estado === 'pausada_por_venta' || f.estado === 'vendida') && piso) {
           // #727: con menos de 3 y sin confirmacion en piso no se reactiva sola (p. ej. al cancelarse la orden); queda pausada y avisa.

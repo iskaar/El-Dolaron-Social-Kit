@@ -1451,6 +1451,25 @@ test('conciliar (#727): con 1 existencia y confirmación vigente al correr el cr
   });
 });
 
+test('conciliar (#1161): fila pausada, pausada_por_venta o vendida sin existencias y reactivada en ML se pausa allá', async () => {
+  await conML(async (t) => {
+    const casos = [];
+    for (const estado of ['pausada', 'pausada_por_venta', 'vendida']) {
+      const p = await publicarPieza(t, pieza(t, { stock: 1 }));
+      t.db.prepare('update ml_publicaciones set estado = ? where producto_id = ?').run(estado, p.id);
+      t.db.prepare('update productos set stock = 0 where id = ?').run(p.id);
+      t.sim.items.get(p.itemId)!.status = 'active';   // alguien la reactivo en la web de ML
+      casos.push({ ...p, estado });
+    }
+    await worker.scheduled!({} as never, t.env, t.ctx as never);
+    await t.esperar();
+    for (const c of casos) {
+      assert.equal(t.sim.items.get(c.itemId)!.status, 'paused', c.estado);
+      assert.equal(estadoDe(t, c.id), c.estado === 'vendida' ? 'vendida' : 'pausada_por_venta', c.estado);
+    }
+  });
+});
+
 /* ---------- cron ---------- */
 
 test('cron: sin cuenta conectada no llama a ML', async () => {
