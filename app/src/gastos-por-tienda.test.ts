@@ -123,6 +123,34 @@ test('un pago o adelanto de nómina lleva la tienda de la cuenta de la persona a
   t.db.close();
 });
 
+test('#1161: la auxiliar (sin tienda) paga del cajón de una sucursal: la caja vale si es de la tienda del gasto o de la persona', async () => {
+  const t = montar();
+  cuenta(t, 'aux@prueba.mx', 'auxiliar'); cuenta(t, 'caj@prueba.mx', 'cajero', 'salk');
+  t.env.DEV_USUARIO = 'aux@prueba.mx';
+  const luz = await t.pedir('/api/gastos', gasto({ origen: 'caja', caja: 'Salk 1', tienda: 'salk', categoria: 'luz' }));
+  assert.equal(luz.status, 201, JSON.stringify(luz.cuerpo));
+  assert.equal(tiendaDelGasto(t, luz.cuerpo.id), 'salk');
+  assert.equal((t.db.prepare('select caja from retiros where id = ?').get(luz.cuerpo.retiro_id) as { caja: string }).caja, 'Salk 1', 'el retiro es del cajón de Salk');
+  // La caja de otra tienda que no es ni la del gasto ni la de la cuenta se rechaza y no deja nada.
+  const ajena = await t.pedir('/api/gastos', gasto({ origen: 'caja', caja: 'Salk 1', tienda: 'romero' }));
+  assert.equal(ajena.status, 400);
+  assert.equal(t.db.prepare("select count(*) n from retiros where caja = 'Salk 1'").get()!.n, 1);
+  // Como antes: una caja de la tienda de la cuenta (Soledad) sigue valiendo.
+  assert.equal((await t.pedir('/api/gastos', gasto({ origen: 'caja', caja: 'Caja 3', tienda: 'soledad' }))).status, 201);
+
+  // Nómina: adelanto a una persona de Salk con el efectivo del cajón de Salk.
+  const empleado = '33333333-3333-4333-8333-333333333333';
+  assert.equal((await t.pedir(`/api/nomina/empleados/${empleado}`, { nombre: 'Persona', periodo: 'diario', pago_dia: 10000, dias: [], pin: '123456', correo: 'caj@prueba.mx' })).status, 201);
+  assert.equal(((await t.pedir('/api/nomina', undefined, 'GET')).cuerpo.empleados as { id: string; tienda: string }[]).find((e) => e.id === empleado)?.tienda, 'salk', 'la lista trae la tienda de la persona');
+  const adelanto = (caja: string) => t.pedir('/api/nomina/movimientos', { id: crypto.randomUUID(), empleado_id: empleado, tipo: 'adelanto', fecha: hoy(), importe: 1500, origen: 'caja', caja });
+  const bien = await adelanto('Salk 2');
+  assert.equal(bien.status, 201, JSON.stringify(bien.cuerpo));
+  assert.equal(t.db.prepare("select count(*) n from retiros where tipo = 'nomina' and caja = 'Salk 2'").get()!.n, 1);
+  assert.equal((await adelanto('Romero 1')).status, 400, 'ni de la persona ni de la cuenta');
+  assert.equal((await adelanto('Caja 1')).status, 201, 'como antes, la de la cuenta');
+  t.db.close();
+});
+
 /** Un día de la tienda con de todo y de cada tienda; devuelve las cifras que se esperan. */
 async function sembrar(t: T) {
   t.db.prepare('update productos set stock = 100000 where id = ?').run(PRODUCTO);
@@ -288,6 +316,7 @@ test('la pantalla de gastos ofrece las tiendas del servidor, llena la de la caja
   for (const [clave, { nombre }] of Object.entries(TIENDAS)) assert.ok(html.includes(`['${clave}', '${nombre}']`), nombre);
   assert.match(html, /<label>¿De qué tienda es\?<select id="tienda" required>/);
   assert.match(html, /<option data-tienda="soledad">Caja 1<\/option>/);
+  assert.match(html, /<optgroup label="\$\{escapar\(t\.nombre\)\}">/, '#1161: las cajas de las tres tiendas salen de /api/yo');
   // #918: un label con display:grid ignora `hidden`; la regla tiene que valer para todas las etiquetas ocultables.
   assert.match(html, /label\[hidden\]\s*\{\s*display:none;/);
   assert.match(html, /\/tienda`, \{ method:'PUT'/);

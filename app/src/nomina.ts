@@ -3,8 +3,8 @@
  * Se le debe = devengo + pago + abono + ajuste + bono. Adelantos por descontar = adelanto + abono.
  * Pago y adelanto de caja crean un retiro 'nomina' que el corte resta; fuera no toca el corte.
  */
-import { CAJAS, TIENDA_CENTRAL } from './cuentas.ts';
-import { cajaDe } from './corte.ts';
+import { CAJAS, TIENDA_CENTRAL, cajasDe } from './cuentas.ts';
+import { cajaDe, nombreCaja } from './corte.ts';
 import { pagadoCon, tienePagadoCon } from './dinero.ts';
 import { hashPin } from './dolarones.ts';
 import { vendedoras, esVendedora } from './cajeros.ts';
@@ -49,9 +49,10 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
       `select e.id, e.nombre, e.periodo, e.pago_dia, e.dias, e.hora_entrada, e.activo, e.correo, e.cliente_id,
          (select case when c.telefono like 'retos-%' then '' else c.telefono end from clientes c where c.id = e.cliente_id) as cliente_telefono,
          (select ${DEBE} from nomina_movimientos m where m.empleado_id = e.id) as debe,
-         (select ${ADELANTOS} from nomina_movimientos m where m.empleado_id = e.id) as adelantos
+         (select ${ADELANTOS} from nomina_movimientos m where m.empleado_id = e.id) as adelantos,
+         coalesce((select coalesce(nullif(u.tienda, ''), ?) from usuarios u where u.correo = e.correo and e.correo <> ''), '') as tienda
        from empleados e order by e.activo desc, e.nombre`,
-    ).all();
+    ).bind(TIENDA_CENTRAL).all();   // #1161: `tienda` (la de su cuenta ligada, como el pago) para ofrecer las cajas de esa tienda
     // `cuentas`: a quien se puede ligar un empleado (#751); /api/vendedoras es de caja y la nomina la ve el auxiliar.
     return json({ empleados: results, config: await configNomina(env), cuentas: await vendedoras(env) });
   }
@@ -293,7 +294,9 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
   const sentencias: D1PreparedStatement[] = [];
   let caja = '';
   if (origen === 'caja') {
-    caja = await cajaDe(env, correo, c.caja, tienda);
+    // #1161: el pago o adelanto de una persona de sucursal puede salir del cajón de su tienda; si no, como antes, de una caja de la tienda de la cuenta (cajaDe).
+    const elegida = nombreCaja(c.caja);
+    caja = cajasDe(empleado.tienda).includes(elegida) ? elegida : await cajaDe(env, correo, c.caja, tienda);
     if (!CAJAS.includes(caja)) return json({ error: 'Caja inválida.' }, 400);
     sentencias.push(env.DB.prepare(`insert into retiros (id,tipo,caja,cajero,importe,motivo,corte_id,creado_en,categoria)
       values (?, 'nomina', ?, ?, ?, ?, null, ?, '') on conflict(id) do nothing`)

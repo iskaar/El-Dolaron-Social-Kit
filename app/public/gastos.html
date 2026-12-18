@@ -109,6 +109,12 @@ $('origen').addEventListener('change', () => {
   if ($('origen').value === 'caja') tiendaDeLaCaja(); else $('tienda').value = '';
 });
 $('caja').addEventListener('change', tiendaDeLaCaja);
+// #1161: las cajas de las tres tiendas (TIENDAS en cuentas.ts, vía /api/yo), agrupadas; sin red se quedan las de Soledad del HTML.
+fetch('/api/yo').then((r) => r.json()).then(({ tiendas }) => {
+  if (!Array.isArray(tiendas) || !tiendas.length) return;
+  $('caja').innerHTML = tiendas.map((t) => `<optgroup label="${escapar(t.nombre)}">${t.cajas.map((c) => `<option data-tienda="${escapar(t.clave)}">${escapar(c)}</option>`).join('')}</optgroup>`).join('');
+  if ($('origen').value === 'caja') tiendaDeLaCaja();
+}).catch(() => {});
 
 let gastosMes = [];
 async function cargar() {

@@ -230,6 +230,7 @@ function abrir(empleado, tipo) {
   ver('.solo-pago', tipo === 'pago');
   ver('.solo-bono', tipo === 'pago' && !!config.checador_activo);
   mostrarCaja();
+  if (tipo === 'pago' || tipo === 'adelanto') cajasPara(empleado);
   resumir();
   $('accion-titulo').textContent = `${TITULOS[tipo]} ${empleado.nombre}`;
   $('accion').hidden = false;
@@ -243,6 +244,18 @@ function abrir(empleado, tipo) {
 }
 
 const cargarPeriodo = (empleado) => api(`/api/nomina/${empleado.id}/periodo`);
+
+// #1161: las cajas que acepta el servidor: las de la tienda de la persona (su cuenta ligada) y las de la tienda de esta cuenta.
+// Sin red, o con un servidor viejo, se quedan las de Soledad del HTML.
+const yo = fetch('/api/yo').then((r) => r.json()).catch(() => null);
+async function cajasPara(empleado) {
+  const datos = await yo;
+  if (!Array.isArray(datos?.tiendas)) return;
+  const grupos = datos.tiendas.filter((t) => t.clave === empleado.tienda || t.clave === datos.tienda);
+  if (!grupos.length) return;
+  grupos.sort((a, b) => (b.clave === empleado.tienda) - (a.clave === empleado.tienda));   // primero la de la persona
+  $('accion-form').elements.caja.innerHTML = grupos.map((t) => `<optgroup label="${escapar(t.nombre)}">${t.cajas.map((c) => `<option>${escapar(c)}</option>`).join('')}</optgroup>`).join('');
+}
 
 function mostrarCaja() {
   const f = $('accion-form');
