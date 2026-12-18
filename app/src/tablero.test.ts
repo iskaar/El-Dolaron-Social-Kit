@@ -32,6 +32,15 @@ const cliente = (t: T, n: number) => {
     values (?, ?, ?, ?, 'privado@correo.mx', 'v', 'x', '')`).run(id, n, CLIENTE_PRIVADO, `44400000${String(n).padStart(2, '0')}`);
   return id;
 };
+/** Un ticket de otro dia (fuera del mes) con una pieza de El Dolaron: para que «regreso» sea en dos dias distintos (#1161). */
+const ticketViejo = (t: T, clienteId: string, creadoEn = '2025-01-15T18:00:00.000Z') => {
+  const id = crypto.randomUUID();
+  t.db.prepare(`insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en, caja, cajero, cliente_id)
+    values (?, 25000, 'efectivo', 25000, 0, ?, ?, 'Caja 1', 'x@x', ?)`).run(id, creadoEn, creadoEn, clienteId);
+  t.db.prepare(`insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad, propietario, cancelada_cantidad)
+    values (?, ?, 'X', 'x', 25000, 1, 'dolaron', 0)`).run(id, PRODUCTO);
+  return id;
+};
 const comoUsuario = (t: T, correo: string) => { (t.env as unknown as Record<string, string>).DEV_USUARIO = correo; };
 
 test('/api/tablero suma al centavo ventas, canales, gastos y publicidad, y no suelta ningun dato privado', async () => {
@@ -74,10 +83,11 @@ test('/api/tablero suma al centavo ventas, canales, gastos y publicidad, y no su
   mov.run('m2', hoy, 'adelanto', 20000, ahoraIso);
   mov.run('m3', hoy, 'pago', -80000, ahoraIso);
 
-  // Clientes: 5 socios; dos compraron dos veces (la cancelada no cuenta).
+  // Clientes: 5 socios; dos compraron en dos dias distintos (la cancelada no cuenta; dos tickets de hoy son una compra, #1161).
   const c = [1, 2, 3, 4, 5].map((n) => cliente(t, n));
   const asignar = t.db.prepare('update ventas set cliente_id = ? where id = ?');
   asignar.run(c[0], v1); asignar.run(c[0], v2); asignar.run(c[1], v4); asignar.run(c[1], v5); asignar.run(c[2], v6); asignar.run(c[2], v3);
+  ticketViejo(t, c[0]); ticketViejo(t, c[1]);
   t.db.prepare("insert into config (clave, valor) values ('meta_ventas_mes', '600000')").run();
 
   const r = await t.pedir('/api/tablero', undefined, 'GET');
@@ -171,5 +181,30 @@ test('el navegador nunca guarda /api/tablero y el inversionista entra a /tablero
   assert.equal(inicio.status, 302);
   assert.equal(new URL(inicio.headers.get('location')!).pathname, '/tablero');
   assert.equal(new URL((await t.enviar('/reportes')).headers.get('location')!).pathname, '/sin-acceso');
+  t.db.close();
+});
+
+test('#1161 REP-01: «regresaron» cuenta días de compra, como Clientes: ni dos tickets el mismo día, ni cuentas del equipo, ni un ticket devuelto completo', async () => {
+  const t = tienda();
+  t.db.prepare('update productos set stock = 100 where id = ?').run(PRODUCTO);
+  const c = [1, 2, 3, 4, 5].map((n) => cliente(t, n));
+  const asignar = t.db.prepare('update ventas set cliente_id = ? where id = ?');
+  // Socio 1: dos tickets el mismo dia (cobro en dos partes) = una compra.
+  asignar.run(c[0], await venta(t)); asignar.run(c[0], await venta(t));
+  // Socio 2: un ticket de otro dia, pero devuelto completo = no es compra.
+  asignar.run(c[1], await venta(t));
+  const devuelto = ticketViejo(t, c[1]);
+  t.db.prepare('update venta_lineas set cancelada_cantidad = cantidad where venta_id = ?').run(devuelto);
+  // Una cuenta del equipo con compras en dos dias: no es socio y no cuenta arriba ni abajo.
+  const equipo = cliente(t, 6);
+  t.db.prepare(`update clientes set registrado_por = 'retos' where id = ?`).run(equipo);
+  asignar.run(equipo, await venta(t)); ticketViejo(t, equipo);
+  let d = (await t.pedir('/api/tablero', undefined, 'GET')).cuerpo;
+  assert.deepEqual(d.clientes, { socios: 5, regresaron_pct: 0 });
+  // Socio 3: compro hoy y otro dia: ese si regreso (1 de 5).
+  asignar.run(c[2], await venta(t)); ticketViejo(t, c[2]);
+  d = (await t.pedir('/api/tablero', undefined, 'GET')).cuerpo;
+  assert.deepEqual(d.clientes, { socios: 5, regresaron_pct: 20 });
+  assert.equal((await t.pedir('/api/tablero?vista=clientes', undefined, 'GET')).cuerpo.socios.regresaron_pct, 20, 'la vista Clientes dice lo mismo');
   t.db.close();
 });

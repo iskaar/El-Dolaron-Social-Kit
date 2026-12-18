@@ -10,7 +10,7 @@ import { ANTICIPO } from '../public/venta.js';
 import { ESCALONES } from '../public/vender.js';
 import {
   apertura, canalML, canalesDelMes, comisionDelMes, desdeComparacion, gastosDelMes, mercadoLibre, personasVisibles, quedaML, SQL_ML, resumenDeVentas,
-  ventasPorDia, type Calendario, type FilaCanal,
+  ventasPorDia, SOCIOS_Y_REGRESARON, type Calendario, type FilaCanal,
 } from './tablero-comun.ts';
 
 type Vista = (env: Env, cal: Calendario) => Promise<unknown>;
@@ -187,9 +187,7 @@ async function clientes(env: Env, cal: Calendario) {
   const [filasDia, socios, nuevos, dolarones, referidos] = await Promise.all([
     ventasPorDia(env, cal.primero, cal),
     env.DB.prepare(
-      `select (select count(*) from clientes where registrado_por <> 'retos') as socios,
-         (select count(*) from (select cliente_id from ventas where cliente_id is not null and cancelada = 0
-            group by cliente_id having count(*) >= 2)) as regresaron`,
+      SOCIOS_Y_REGRESARON,   // misma definicion que Clientes de /reportes (#1161)
     ).first<{ socios: number; regresaron: number }>(),
     // Altas del mes por dia de la tienda; por semana se suman abajo y las de menos de 5 no se muestran.
     env.DB.prepare(
