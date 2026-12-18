@@ -18,6 +18,7 @@ import { entrarAlBulto, nuevoFolio, piezaQueViaja, conciliar } from './bultos.ts
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
 import { avisarDueno } from './avisos.ts';
 import { esGenerico } from '../public/venta.js';
+import { DIAS_TRASPASO_SIN_RESPUESTA, DIAS_TRASPASO_EN_CAMINO, diasDesde } from '../public/bultos-lista.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -39,10 +40,19 @@ const LEER = `select t.id, t.producto_id, t.origen, t.destino, t.cantidad, t.not
   from traspasos t join productos p on p.id = t.producto_id left join bultos b on b.id = t.bulto_id left join usuarios u on u.correo = t.pedido_por`;
 const porId = (env: Env, id: string) => env.DB.prepare(`${LEER} where t.id = ?`).bind(id).first<Traspaso>();
 
-const vista = ({ producto_id, id, codigo, nombre, cantidad, nota, origen, destino, situacion, motivo, pedido_por_nombre, pedido_en, folio }: Traspaso) => ({
+const vista = ({ producto_id, id, codigo, nombre, cantidad, nota, origen, destino, situacion, motivo, pedido_por_nombre, pedido_en, respondida_en, folio }: Traspaso) => ({
   id, producto_id, codigo, nombre, cantidad, nota, origen, origen_nombre: nombreTienda(origen), destino, destino_nombre: nombreTienda(destino),
-  situacion, motivo, pedido_por_nombre, pedido_en, folio,
+  situacion, motivo, pedido_por_nombre, pedido_en, folio, ...esperando(situacion, pedido_en, respondida_en),
 });
+/**
+ * T3-09 (#1161): cuántos días lleva esperando una solicitud abierta (pedida: desde que se pidió; en camino: desde que se mandó) y si ya pasó
+ * su plazo (public/bultos-lista.js). Solo se muestra y se resalta: nada vence solo ni se avisa a nadie.
+ */
+function esperando(situacion: string, pedidoEn: string, respondidaEn: string | null) {
+  if (situacion === 'pedida') { const dias = diasDesde(pedidoEn); return { dias, atrasado: dias >= DIAS_TRASPASO_SIN_RESPUESTA }; }
+  if (situacion === 'en_camino') { const dias = diasDesde(respondidaEn); return { dias, atrasado: dias >= DIAS_TRASPASO_EN_CAMINO }; }
+  return {};
+}
 
 /** Lo que puede hacer `quien` con la solicitud: gerencia, todo; una tienda, lo suyo (el origen responde, el destino cancela y recibe). */
 export const ACCIONES = ['mandar', 'no-encuentro', 'no-mando', 'cancelar', 'llego', 'no-llego'] as const;

@@ -510,3 +510,37 @@ test('la guía de un envío liquidado no se guarda mientras una pieza siga en un
   assert.equal(lista.status, 200, JSON.stringify(lista.cuerpo));
   assert.deepEqual([(await m.avisos(salk)).por_mandar, (await m.avisos(soledad)).por_llegar], [[], []]);
 });
+
+// T3-11 (#1161, migración 120): el rastro por tienda de un apartado dice la tienda de verdad, no 'soledad' fijo. La suma de la vista por tienda
+// es lo que cambió la existencia de esa tienda (la pieza se sembró a mano, sin renglón de entrada: se compara el cambio).
+const rastroPorTienda = (m: ReturnType<typeof montar>, id: string) => Object.fromEntries((m.db.prepare(
+  "select tienda, sum(cantidad) as n from movimientos_existencia where producto_id = ? and tipo like 'apartado%' or (producto_id = ? and tipo = 'venta') group by tienda order by tienda",
+).all(id, id) as { tienda: string; n: number }[]).map((f) => [f.tienda, f.n]));
+
+test('T3-11: apartado de Salk mandado y vendido en Romero: el rastro baja Salk y deja Romero en cero; nada en Soledad', async () => {
+  const m = montar();
+  const a = m.pieza(25000, 0, 1);
+  const salk = await m.terminal(PC_SALK), romero = await m.terminal(PC_ROMERO);
+  assert.equal((await m.portal(a.codigo, { recoge_en: 'romero' })).status, 201);
+  assert.equal((await m.marcar(salk, 1, a.id, 'separar')).status, 200);
+  assert.equal((await romero('/api/pedidos/1/abonos', { id: crypto.randomUUID(), importe: 10000, forma_pago: 'efectivo', caja: 'Romero 1' })).status, 200);
+  assert.equal((await m.marcar(salk, 1, a.id, 'mandar')).status, 200);
+  assert.equal((await m.marcar(romero, 1, a.id, 'llego')).status, 200);
+  assert.equal((await m.venta(romero, a.id, m.pedido(1).id as string, 10000, 'Romero 1')).status, 201);
+  assert.deepEqual(m.db.prepare("select tipo, tienda from movimientos_existencia where producto_id = ? and tipo like 'apartado%' order by tipo").all(a.id)
+    .map((f: any) => [f.tipo, f.tienda]), [['apartado', 'salk'], ['apartado_a_venta', 'romero']]);
+  assert.deepEqual(rastroPorTienda(m, a.id), { romero: 0, salk: -1 }, 'Salk perdió la unidad; Romero la recibió y la vendió');
+});
+
+test('T3-11: apartado de Salk cancelado ya enviado a Romero: el rastro dice que salió de Salk y regresó a Romero, como la existencia', async () => {
+  const m = montar();
+  const a = m.pieza(25000, 0, 1);
+  const salk = await m.terminal(PC_SALK), romero = await m.terminal(PC_ROMERO);
+  assert.equal((await m.portal(a.codigo, { recoge_en: 'romero' })).status, 201);
+  assert.equal((await m.marcar(salk, 1, a.id, 'separar')).status, 200);
+  assert.equal((await romero('/api/pedidos/1/abonos', { id: crypto.randomUUID(), importe: 10000, forma_pago: 'efectivo', caja: 'Romero 1' })).status, 200);
+  assert.equal((await m.marcar(salk, 1, a.id, 'mandar')).status, 200);
+  assert.equal((await romero('/api/pedidos/1/cancelar', {})).status, 200);
+  assert.deepEqual([m.unidades(a.id, 'salk'), m.unidades(a.id, 'romero')], [0, 1]);
+  assert.deepEqual(rastroPorTienda(m, a.id), { romero: 1, salk: -1 });
+});

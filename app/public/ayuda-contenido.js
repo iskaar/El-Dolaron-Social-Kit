@@ -368,7 +368,7 @@ export const ESCENARIOS = [
     id: 'es-un-bulto', categoria: 'cobrar', titulo: 'Sale «es un bulto, no una pieza»',
     palabras: ['bulto', 'BU-', 'mercancía entre tiendas', 'recibir bulto', 'caja de mercancía'],
     pasos: [
-      'No lo cobres: un código que empieza con BU- es un bulto de mercancía que viaja entre tiendas.',
+      'No lo cobres: un código que empieza con BU- es un bulto de mercancía que viaja entre tiendas. Si en «Avisos» sale 📦 con bultos «por recibir», ya viene uno o más hacia tu tienda.',
       'Toca «Más», arriba, y luego «Bultos».',
       'En la pestaña «Recibir», escanea la etiqueta del bulto (o escribe su folio y toca «Leer código»): se abre su lista, con cuántas llevas de cada artículo (por ejemplo 2 de 3). Rojo es que no ha llegado ninguna; amarillo, que llegaron algunas; verde, que llegaron todas. Abrirlo no recibe nada.',
       'Escanea la etiqueta de cada pieza: entra a tu tienda. Compara el nombre con la pieza que tienes en la mano. Si suena grave y sale un aviso, esa pieza NO entró: toca «Entendido» y apártala.',
@@ -378,7 +378,7 @@ export const ESCENARIOS = [
     ojo: 'Si en el bulto sobra o falta una pieza, no la cobres: apártala y avisa a gerencia con el folio del bulto. Solo gerencia recibe un bulto completo sin escanear y corrige sobrantes y faltantes, en «Sobrantes y faltantes». Una pieza que ya se cobró en caja antes de recibir el bulto sale en la lista como «vendida en caja»: ya no está en él, no la busques ni la escanees. La etiqueta de una caja de mayoreo también empieza con BU-, pero esa sí se cobra y no saca este aviso.',
     ver: ['cobrar-caja-mayoreo'],
     pantalla: 'caja',
-    textos: [['bultos', 'Sobrantes y faltantes'], 'Más', 'es un bulto, no una pieza', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'Entendido'], ['bultos', 'Sin respuesta en'], ['bultos', 'Reintentar'], ['bultos', 'Avisar a gerencia'], ['bultos', 'Leer código'], ['bultos', 'Terminé de revisar'], ['bultos', 'vendida en caja']],
+    textos: [['bultos', 'Sobrantes y faltantes'], 'Más', 'es un bulto, no una pieza', 'Avisos', 'por recibir', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'Entendido'], ['bultos', 'Sin respuesta en'], ['bultos', 'Reintentar'], ['bultos', 'Avisar a gerencia'], ['bultos', 'Leer código'], ['bultos', 'Terminé de revisar'], ['bultos', 'vendida en caja']],
   },
   {
     id: 'cobrar-caja-mayoreo', categoria: 'cobrar', titulo: 'Cobrar una caja de mayoreo',
