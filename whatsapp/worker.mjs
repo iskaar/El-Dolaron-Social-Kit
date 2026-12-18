@@ -201,6 +201,8 @@ async function responderMensajes(event, env, ctx) {
         // general del FAQ: lo atiende el modelo, que puede apartarla o reenviar los datos de pago.
         if ((fija?.clave === 'apartado' || fija?.clave === 'pagos') && env.ANTHROPIC_API_KEY
           && (/ED-\d+/i.test(texto) || /ED-\d+/.test(JSON.stringify(historial)) || await env.EVENTS.get(clavePorPagar(de)).catch(() => null))) fija = null;
+        // #1161 (WA-07): «la ED-008332 en qué sucursal» o «horario para recoger la ED-…» preguntan por esa pieza: el modelo sabe en qué tienda está.
+        if ((fija?.clave === 'ubicacion' || fija?.clave === 'horario') && env.ANTHROPIC_API_KEY && /ED-\d+/i.test(texto)) fija = null;
         // Issue #1041: la tienda elegida (botón o ficha de UNA sucursal) se recuerda para avisar a esa caja si hay que escalar. La última gana.
         const elegida = (mensaje.type === 'interactive' ? claveDeToque(mensaje.interactive) : null) ?? /^sucursal:(\w+)$/.exec(fija?.clave ?? '')?.[1];
         if (elegida) await recordarTienda(env.EVENTS, de, elegida).catch(() => {});
@@ -340,7 +342,7 @@ const SE_CONTESTA = new Set(['text', 'interactive', 'image', 'audio', 'video', '
 
 // Herramientas que atiende la tienda (Issue #296, #499): nombre → ruta de solo lectura y sus parámetros.
 const RUTAS = {
-  buscar_productos: ['productos', { q: 'q', codigo: 'codigo', categoria: 'categoria', talla: 'talla', precio_min: 'min', precio_max: 'max' }],
+  buscar_productos: ['productos', { q: 'q', codigo: 'codigo', categoria: 'categoria', talla: 'talla', precio_min: 'min', precio_max: 'max', tienda: 'tienda' }],
 };
 
 /** Consulta de solo lectura en la app principal. Otra herramienta, error; el token nunca sale a logs. */

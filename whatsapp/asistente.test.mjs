@@ -127,6 +127,11 @@ test('el prompt solo afirma los datos aprobados', () => {
   // Issue #497: la ubicación y el apartado son datos aprobados; los envíos se escalan.
   assert.match(PROMPT, /Jardín Hidalgo 129/);
   assert.match(PROMPT, /\$100 \(o el total si la pieza cuesta menos\).*7 días/);
+  // #1161 (WA-08, WA-07, WA-13): una sola regla de apartado, la tienda de cada pieza y qué hacer con una ya vendida.
+  assert.doesNotMatch(PROMPT, /cualquiera de las 3 tiendas|No sabes en cuál de las 3 tiendas/);
+  assert.match(PROMPT, /Cada pieza trae tiendas: di dónde está/);
+  assert.match(PROMPT, /si la herramienta trae vendida, en ese mismo mensaje busca con buscar_productos su misma categoría y talla/);
+  assert.deepEqual(HERRAMIENTAS[0].input_schema.properties.tienda.enum, ['soledad', 'romero', 'salk']);
   assert.match(PROMPT, /Envío nacional: los envíos salen los viernes.*jueves a las 8 p\. m\..*\$99.*gratis desde \$1,000/);
   assert.doesNotMatch(PROMPT, /no afirmes ni niegues|Las ventas son en sucursal/);
   // Issue #673 (2.ª parte): el apartado desde el portal (#668) se dice solo para piezas de buscar_productos.
@@ -943,4 +948,28 @@ test('#1161 (WA-03): una respuesta cortada por max_tokens (o rechazada) no sale 
     await correr(entorno({}, { ANTHROPIC_API_KEY: 'clave' }), [texto('corte1', '5214421234567', '¿Qué blusas tienen en talla mediana para regalo?')]);
     assert.deepEqual(llamadas.map((m) => m.text?.body), [RESPALDO]);
   } finally { globalThis.fetch = original; silencio.mock.restore(); }
+});
+
+test('#1161 (WA-07): «la ED-… en qué sucursal» va al modelo (sabe dónde está la pieza) y el filtro tienda llega a la búsqueda', async () => {
+  const r = red('Está en Soledad 🙌 ¿Te la aparto?\nSCORE: 6');
+  try {
+    await correr(entorno({}, { ANTHROPIC_API_KEY: 'clave' }), [texto('ubic1', '5214421234567', 'la ED-008332 en qué sucursal')]);
+    assert.equal(r.llamadas.modelo.length, 1);
+    await correr(entorno({}, { ANTHROPIC_API_KEY: 'clave' }), [texto('ubic2', '5214421234568', 'horario para recoger la ED-008332')]);
+    assert.equal(r.llamadas.modelo.length, 2);
+    // Sin código sigue la respuesta fija de siempre.
+    await correr(entorno({}, { ANTHROPIC_API_KEY: 'clave' }), [texto('ubic3', '5214421234569', '¿en qué sucursal están?')]);
+    assert.equal(r.llamadas.modelo.length, 2);
+  } finally { r.restaurar(); }
+  const original = globalThis.fetch;
+  let paso = 0;
+  globalThis.fetch = async () => new Response(JSON.stringify(paso++ === 0
+    ? { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'buscar_productos', input: { q: 'chamarra', tienda: 'salk' } }] }
+    : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'En Av. Salk no la veo en línea.\nSCORE: 3' }] }), { status: 200 });
+  const urls = [];
+  try {
+    const consultar = async (nombre, entrada) => { urls.push(entrada); return { productos: [] }; };
+    await generarRespuesta([], '¿tienen chamarras en Salk?', 'clave', consultar);
+    assert.deepEqual(urls, [{ q: 'chamarra', tienda: 'salk' }]);
+  } finally { globalThis.fetch = original; }
 });

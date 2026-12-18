@@ -43,7 +43,7 @@ test('solo lista piezas nuevas, revisadas y con existencia; el bin sin inventari
     const polo = r.cuerpo.productos.find((p: { nombre: string }) => p.nombre === 'Camisa polo caballero');
     assert.match(polo.precio, /250/);
     // Sin existencias exactas ni campos internos; sin foto la pieza no sale en el catálogo público: ni código ni foto.
-    assert.equal(Object.keys(polo).sort().join(','), 'codigo,disponibilidad,foto,nombre,precio,talla,url');
+    assert.equal(Object.keys(polo).sort().join(','), 'codigo,disponibilidad,foto,nombre,precio,talla,tiendas,url');
     assert.deepEqual([polo.codigo, polo.foto, polo.url], [null, null, null]);
   } finally { t.db.close(); }
 });
@@ -101,6 +101,43 @@ test('#1152: busca por código exacto (sin distinguir mayúsculas) y solo si la 
     // Vendida o apartada (sin existencia a la venta): lista vacía, igual que en la búsqueda por nombre.
     t.db.prepare('update productos set stock = 0 where id = ?').run(id);
     assert.deepEqual(await porCodigo('ED-000777'), []);
+  } finally { t.db.close(); }
+});
+
+test('#1161 (WA-07): cada pieza dice en qué tienda está (sin cantidades) y se puede filtrar por tienda', async () => {
+  const t = abrir();
+  try {
+    const salk = producto(t, { nombre: 'Chamarra Salk', precio: 50000, stock: 0, categoria: 'ropa' });
+    t.db.prepare(`insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) values (?, 'salk', 2, '2026-12-01T00:00:00Z')`).run(salk);
+    const ambas = producto(t, { nombre: 'Chamarra ambas', precio: 50000, stock: 1, categoria: 'ropa' });
+    t.db.prepare(`insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) values (?, 'romero', 1, '2026-12-01T00:00:00Z')`).run(ambas);
+    producto(t, { nombre: 'Chamarra Soledad', precio: 50000, stock: 3, categoria: 'ropa' });
+    const buscar = async (consulta: string) => {
+      const r = await t.pedir(`/api/asistente/productos?${consulta}`, undefined, 'GET', cabecera(TOKEN));
+      assert.equal(r.status, 200, consulta);
+      return Object.fromEntries((r.cuerpo.productos as { nombre: string; tiendas: string[] }[]).map((p) => [p.nombre, p.tiendas]));
+    };
+    assert.deepEqual(await buscar('q=chamarra'), { 'Chamarra Salk': ['Avenida Salk'], 'Chamarra ambas': ['Soledad', 'Coronel Romero'], 'Chamarra Soledad': ['Soledad'] });
+    assert.deepEqual(Object.keys(await buscar('q=chamarra&tienda=salk')), ['Chamarra Salk']);
+    assert.deepEqual(Object.keys(await buscar('q=chamarra&tienda=soledad')).sort(), ['Chamarra Soledad', 'Chamarra ambas']);
+    assert.deepEqual(Object.keys(await buscar('q=chamarra&tienda=romero')), ['Chamarra ambas']);
+    assert.equal((await t.pedir('/api/asistente/productos?tienda=centro', undefined, 'GET', cabecera(TOKEN))).status, 400);
+    assert.doesNotMatch(JSON.stringify(await buscar('q=chamarra')), /unidades|"2"|stock/);
+  } finally { t.db.close(); }
+});
+
+test('#1161 (WA-13): el código de una pieza ya vendida devuelve qué era (categoría, talla y precio), sin datos de nadie', async () => {
+  const t = abrir();
+  try {
+    producto(t, { nombre: 'Sudadera gris', precio: 20000, codigo: 'ED-000888', stock: 0, categoria: 'ropa', talla: 'M' });
+    const r = await t.pedir('/api/asistente/productos?codigo=ed-000888', undefined, 'GET', cabecera(TOKEN));
+    assert.deepEqual(r.cuerpo.productos, []);
+    assert.equal(r.cuerpo.vendida.categoria, 'ropa');
+    assert.equal(r.cuerpo.vendida.talla, 'M');
+    assert.match(r.cuerpo.vendida.precio, /200/);
+    assert.deepEqual(Object.keys(r.cuerpo.vendida).sort(), ['categoria', 'precio', 'talla']);
+    // Un código que no existe: solo la lista vacía.
+    assert.deepEqual((await t.pedir('/api/asistente/productos?codigo=ED-999999', undefined, 'GET', cabecera(TOKEN))).cuerpo, { productos: [] });
   } finally { t.db.close(); }
 });
 
