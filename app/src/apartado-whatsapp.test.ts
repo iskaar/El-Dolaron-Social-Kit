@@ -196,6 +196,23 @@ test('comprobante: la foto queda como pago reportado del apartado más antiguo p
   t.db.close();
 });
 
+test('comprobante (#1161 WA-04): con `folio` del mismo chat paga ese apartado; un folio ajeno o inválido cae en el más antiguo', async () => {
+  const t = mundo();
+  const r1 = red(t, null);   // ilegibles: sin clave, para que dos reportes no choquen por clave repetida
+  const a = (await apartar(t, pieza(t.db).codigo)).cuerpo.pedido.folio as number;
+  const b = (await apartar(t, pieza(t.db).codigo)).cuerpo.pedido.folio as number;
+  const ajeno = (await apartar(t, pieza(t.db).codigo, { telefono: '4449999999', chat: '5214449999999' })).cuerpo.pedido.folio as number;
+  const con = (folio: unknown) => worker.fetch!(new Request(`https://tienda.interno/api/asistente/comprobante?telefono=${TELEFONO}&id=${crypto.randomUUID()}&folio=${folio}`,
+    { method: 'POST', headers: { 'content-type': 'image/jpeg', ...cabecera }, body: JPEG }) as never, t.env, t.ctx as never)
+    .then(async (r) => [r.status, ((await r.json()) as any).folio]);
+  assert.deepEqual(await con(b), [201, b]);
+  assert.deepEqual(await con(ajeno), [201, a]);   // el folio de otro teléfono no cuenta: el más antiguo por pagar
+  assert.deepEqual(await con('x'), [409, a]);     // ya no queda otro por pagar: el que está en revisión
+  assert.equal(fila(t.db, 'select count(*) as n from pagos_reportados r join pedidos d on d.id = r.pedido_id where d.folio = ?', ajeno).n, 0);
+  r1.restaurar();
+  t.db.close();
+});
+
 test('comprobante: sin apartado por pagar, con uno ya en revisión, foto ilegible, formato y teléfono inválidos', async () => {
   const t = mundo();
   const r1 = red(t, null);   // la lectura falla: el reporte queda solo con la foto, para revisión a mano
