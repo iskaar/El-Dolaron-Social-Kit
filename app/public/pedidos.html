@@ -209,6 +209,7 @@
     <button class="boton" id="recuperar-movimiento" type="button" hidden>Reintentar movimiento pendiente</button>
     <label for="buscar-pedido">Buscar pedido</label>
     <input type="search" id="buscar-pedido" autocomplete="off" placeholder="Busca por folio, nombre o teléfono">
+    <div id="buscado" aria-live="polite"></div>
     <h3>Apartados</h3>
     <div id="lista-apartados"></div>
     <h3>Por enviar</h3>
@@ -589,7 +590,7 @@ function textoRecibo(folio, p, importe) {
   const resta = p.liquidado_en ? `liquidado: sale el viernes ${viernesDe(p)}` : p.faltante > 0 ? `faltan ${pesos(p.faltante)}` : 'pagado completo';
   return `${registrado} · ${p.cliente} lleva ${pesos(pagadoDe(p))} de ${pesos(totalDe(p))} · ${resta}`;
 }
-const mensajeSaldo = (p) => `Hola ${nombreDe(p)}, tu apartado P-${p.folio} venció. Tu anticipo quedó como saldo a favor de ${pesos(p.saldo)} hasta el ${fecha(p.saldo_vence_en)}: menciona P-${p.folio} en caja.`;
+const mensajeSaldo = (p) => `Hola ${nombreDe(p)}, tu apartado P-${p.folio} ${p.estado === 'cancelado' ? 'se canceló' : 'venció'}. Tu anticipo quedó como saldo a favor de ${pesos(p.saldo)} hasta el ${fecha(p.saldo_vence_en)}: menciona P-${p.folio} en caja.`;
 const mensajeGuia = (p) => `Hola ${nombreDe(p)}, tu pedido P-${p.folio} ya va en camino. Número de guía: ${p.guia}.`;
 
 /* ---------- crear ---------- */
@@ -749,7 +750,8 @@ const revendedoraNombre = (p) => p.vendedora === 'portal' ? 'Portal' : p.vendedo
 const COMO_SE_VALIDO = { qr: 'el QR del ticket', clave: 'la clave del ticket', telefono: 'los últimos 4 dígitos del teléfono' };
 // Lo pagado con tarjeta no se devuelve como saldo a favor: «Cancelar apartado» es solo de lo que no es en línea; lo pagado en línea (por
 // confirmar o aplicado) lo cancela gerencia con «Cancelar y reembolsar», que lo devuelve a la tarjeta (409 en el servidor para los demás).
-const puedeCancelar = (p) => !p.en_linea;
+// #1161: con un pago reportado por revisar tampoco: primero se registra o se rechaza (409 en el servidor).
+const puedeCancelar = (p) => !p.en_linea && !p.reporte;
 const botonReembolsar = (p) => ['por_confirmar', 'aplicado'].includes(p.en_linea?.estado) && p.estado === 'apartado' && esDueno
   ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar y reembolsar</button>` : '';
 const pagoSinAplicar = (p) => !!p.en_linea && p.en_linea.estado !== 'aplicado';   // no se cobra ni se abona hasta que se confirme (409 en el servidor)
@@ -811,6 +813,40 @@ function filaPedido(p, { botones, vence, saldo = false }) {
 }
 const botonWa = (p, texto, etiqueta) => `<a class="boton chico wa" target="_blank" rel="noopener" href="${enlaceWhatsApp(p.telefono, texto)}">${etiqueta}</a>`;
 
+/* #1161: un folio que ya no está en la lista (vendido, vencido o cancelado sin saldo) se pide al servidor y se ve de solo lectura. */
+const ESTADOS = { apartado: 'Apartado', vendido: 'Vendido', cancelado: 'Cancelado', vencido: 'Vencido' };
+let folioBuscado = null;
+function pedidoBuscadoHtml(p) {
+  const nombre = escapar(ESTADOS[p.estado] ?? p.estado);
+  const cuando = p.estado === 'apartado' ? `vence el ${fecha(p.vence_en)}` : p.actualizado_en ? `desde el ${fecha(p.actualizado_en)}` : '';
+  const saldo = ['cancelado', 'vencido'].includes(p.estado) && p.saldo > 0 && p.saldo_vence_en ? ` · Saldo a favor ${pesos(p.saldo)} hasta el ${fecha(p.saldo_vence_en)}` : '';
+  return `<div class="pedido">
+    <div class="cabeza"><span class="folio">P-${p.folio}</span><span><b>${escapar(p.cliente)}</b>${p.telefono ? ` · ${escapar(p.telefono)}` : ''}</span></div>
+    ${p.lineas?.length ? `<div class="piezas">${escapar(piezasDe(p))}</div>` : ''}
+    <div><b>${nombre}</b>${cuando ? ` ${cuando}` : ''}${saldo}${p.creado_en ? ` · Hecho el ${fecha(p.creado_en)}` : ''}</div>
+    ${p.pagos ? `<div class="pagos">${pagosHtml(p.pagos)}</div>` : ''}
+  </div>`;
+}
+async function buscarFolio(busca, hayResultados) {
+  const m = /^\s*p-?\s*(\d{1,9})\s*$/i.exec(busca) ?? /^\s*(\d{1,6})\s*$/.exec(busca);
+  const folio = m && !hayResultados && !pedidos.some((p) => p.folio === Number(m[1])) ? Number(m[1]) : null;
+  if (folio === folioBuscado) return;
+  folioBuscado = folio;
+  if (folio === null) { $('buscado').innerHTML = ''; return; }
+  $('buscado').innerHTML = `<p class="nota">Buscando P-${folio}…</p>`;
+  let r, cuerpo;
+  try {
+    r = await fetch(`/api/pedidos/${folio}`);
+    cuerpo = await r.json().catch(() => ({}));
+  } catch {
+    r = null;
+  }
+  if (folioBuscado !== folio) return;   // ya se busca otra cosa
+  $('buscado').innerHTML = !r ? `<p class="aviso error">Sin red: no se pudo buscar P-${folio}.</p>`
+    : r.ok && cuerpo.pedido ? pedidoBuscadoHtml(cuerpo.pedido)
+    : `<p class="aviso error">${escapar(r.status === 404 ? `No existe el pedido P-${folio}.` : cuerpo.error ?? `No se pudo leer P-${folio}.`)}</p>`;
+}
+
 function pintarLista() {
   const ahora = Date.now();
   const hoy = dia(ahora);
@@ -833,7 +869,7 @@ function pintarLista() {
       botones: (sinAplicar ? '' : botonWa(p, mensajeRecordar(p), 'WhatsApp: recordar')
         + (p.lista_para_entregar && p.lineas.some((l) => l.desde_nombre) ? botonWa(p, mensajeLista(p), 'WhatsApp: ya llegó a la tienda') : '')
         + (p.en_linea ? `<button class="boton chico relleno" type="button" data-validar="${p.folio}">Validar entrega</button>` : '')
-        + (!reventa && (vencido || p.faltante <= 0) ? '' : `<button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>`)
+        + ((vencido && !p.reporte) || p.faltante <= 0 ? '' : `<button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>`)
         + (puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''))
         + botonReembolsar(p),
     });
@@ -850,7 +886,7 @@ function pintarLista() {
         ? '<span>Cierra el pedido en /caja con su folio P-… para guardar la guía.</span>'
         : `<button class="boton chico" type="button" data-mover="${p.folio}" data-tipo="pieza">Agregar pieza</button>
            <button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>
-           <button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>`)
+           ${puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''}`)
         + (pagoSinAplicar(p) ? '' : botonWa(p, mensajeConfirmar(p), 'WhatsApp: confirmar'))
       : `<form class="guia" data-guia="${p.folio}">
            <input aria-label="Número de guía de P-${p.folio}" maxlength="60" placeholder="Número de guía" required>
@@ -868,6 +904,7 @@ function pintarLista() {
   const sinValidar = pedidos.filter((p) => p.estado === 'vendido' && p.entrega === 'tienda' && p.en_linea && !p.en_linea.validado_con && coincide(p, busca));
   $('titulo-sin-validar').hidden = !sinValidar.length;
   $('lista-sin-validar').innerHTML = sinValidar.map((p) => filaPedido(p, { saldo: true, vence: '<div class="vence urgente"><b>Entregado sin validar</b></div>' + enLineaHtml(p), botones: '' })).join('');
+  buscarFolio(busca, apartados.length + enviosVistos.length + saldos.length + sinValidar.length > 0);   // #1161
 }
 
 $('actualizar').addEventListener('click', cargarLista);
@@ -1037,6 +1074,7 @@ $('dlg-validar').addEventListener('close', () => { folioAValidar = null; cerrarV
 
 let folioACancelar = null;
 let cancelarEnLinea = false;
+let cancelarConSaldo = false;
 let botonOrigen = null;
 document.querySelector('main').addEventListener('click', (e) => {
   const boton = e.target.closest('button[data-cancelar]');
@@ -1047,10 +1085,12 @@ document.querySelector('main').addEventListener('click', (e) => {
   botonOrigen = boton;
   // #1118: lo pagado en línea vuelve a la tarjeta («Cancelar y reembolsar», solo gerencia); lo demás, a saldo a favor.
   cancelarEnLinea = !!p.en_linea;
+  cancelarConSaldo = p.saldo > 0;
   $('dlg-cancelar-titulo').textContent = cancelarEnLinea ? `¿Cancelar y reembolsar P-${p.folio}?` : `¿Cancelar el apartado P-${p.folio}?`;
   $('dlg-cancelar-texto').textContent = cancelarEnLinea
     ? `Se cancela el pedido P-${p.folio}, sus piezas vuelven a la venta y se reembolsan ${pesos(p.en_linea.neto)} a la tarjeta del cliente. No se puede deshacer.`
-    : `Las piezas vuelven a la venta y lo pagado (${pesos(p.saldo)}) queda como saldo a favor de ${p.cliente} por 1 mes.`;
+    : cancelarConSaldo ? `Las piezas vuelven a la venta y lo pagado (${pesos(p.saldo)}) queda como saldo a favor de ${p.cliente} por 1 mes.`
+    : 'Las piezas vuelven a la venta. No hay pago registrado.';   // #1161: sin nada pagado no se promete un saldo a favor de $0
   $('dlg-cancelar-si').textContent = cancelarEnLinea ? 'Sí, cancelar y reembolsar' : 'Sí, cancelar apartado';
   $('dlg-cancelar-si').disabled = false;
   $('dlg-cancelar').showModal();
@@ -1062,13 +1102,14 @@ $('dlg-cancelar-si').addEventListener('click', async () => {
   $('dlg-cancelar-si').disabled = true;
   const folio = folioACancelar;
   const enLinea = cancelarEnLinea;
+  const conSaldo = cancelarConSaldo;
   try {
     const r = await fetch(`/api/pedidos/${folio}/${enLinea ? 'cancelar-en-linea' : 'cancelar'}`, { method: 'POST' });
     const cuerpo = await r.json().catch(() => ({}));
     $('dlg-cancelar').close();
     if (!r.ok) decir('aviso-lista', cuerpo.error ?? `No se pudo cancelar P-${folio}.`, 'error');
     else decir('aviso-lista', enLinea ? `P-${folio} cancelado. El reembolso a su tarjeta ya se pidió a Mercado Pago y al cliente le llega un correo.`
-      : `P-${folio} cancelado. Su anticipo quedó en «Saldos a favor»: avísale por WhatsApp.`, 'ok');
+      : conSaldo ? `P-${folio} cancelado. Su anticipo quedó en «Saldos a favor»: avísale por WhatsApp.` : `P-${folio} cancelado. Sus piezas ya están a la venta.`, 'ok');
   } catch {
     $('dlg-cancelar').close();
     decir('aviso-lista', 'Sin red: no se canceló. Intenta otra vez.', 'error');
@@ -1113,7 +1154,8 @@ function abrirMovimiento(folio, tipo, reporte = null) {
   const p = pedidos.find((x) => x.folio === folio);
   if (!movimiento && !p) return;
   $('recibo').hidden = true;
-  if (!movimiento) movimiento = { folio, tipo, cuerpo: null };
+  // #1161: `reporte` = se abrió con «Registrar pago»: solo ese abono (por transferencia) da por llegado el pago reportado.
+  if (!movimiento) movimiento = { folio, tipo, cuerpo: null, ...(reporte && tipo === 'abono' ? { reporte: true } : {}) };
   const pendiente = !!movimiento.cuerpo;
   $('dlg-mover-titulo').textContent = `${movimiento.tipo === 'pieza' ? 'Agregar pieza' : 'Recibir abono'} · P-${movimiento.folio}`;
   $('dlg-mover-resumen').textContent = pendiente ? `Reintento del mismo movimiento: ${movimiento.tipo === 'abono'
@@ -1203,7 +1245,7 @@ $('form-mover').addEventListener('submit', async (e) => {
       const importe = conComprobante ? importeDeComprobante(centavos('mover-monto'), faltanteDe()) : Math.round(Number($('mover-importe').value) * 100);
       if (!Number.isSafeInteger(importe) || (importe <= 0 && !conComprobante) || !caja)
         return decir('mover-aviso', conComprobante ? 'Elige la caja arriba.' : 'Escribe el abono y elige la caja arriba.', 'error');
-      cuerpo = { id: crypto.randomUUID(), importe, forma_pago: $('mover-forma').value, caja };
+      cuerpo = { id: crypto.randomUUID(), importe, forma_pago: $('mover-forma').value, caja, ...(movimiento.reporte ? { acepta_reporte: true } : {}) };
       if (cuerpo.forma_pago === 'transferencia') {
         const transf = leerTransferencia('mover-clave', 'mover-monto', importe, 'mover-banco');
         if (!transf.ok) return errorTransferencia('mover-clave-error', 'mover-clave', 'mover-monto', transf, 'mover-banco');
@@ -1237,7 +1279,7 @@ $('form-mover').addEventListener('submit', async (e) => {
   if (!r.ok && datos.campo) {
     // Clave o monto rechazados: no se registró nada. Se queda abierto, se corrige junto al campo y el siguiente intento lleva ID nuevo.
     try { localStorage.removeItem(CLAVE_MOVIMIENTO); } catch { /* el ID viejo ya no se reutiliza */ }
-    movimiento = { folio: intento.folio, tipo: intento.tipo, cuerpo: null };
+    movimiento = { folio: intento.folio, tipo: intento.tipo, cuerpo: null, ...(intento.reporte ? { reporte: true } : {}) };
     $('recuperar-movimiento').hidden = true;
     for (const id of ['mover-codigo', 'mover-cantidad', 'mover-importe', 'mover-todo', 'mover-forma', 'mover-clave', 'mover-monto', 'mover-banco', 'mover-comprobante']) $(id).disabled = false;
     $('mover-guardar').disabled = false;
