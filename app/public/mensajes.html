@@ -12,9 +12,11 @@
     --fondo:#f4f6f9; --panel:#ffffff; --linea:#dfe3ea; --texto:#1a1f2b; --suave:#5b6478; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--fondo); color:var(--texto); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; height:100vh; display:flex; flex-direction:column; }
-  header { background:var(--azul); color:#fff; padding:12px 20px; display:flex; align-items:center; gap:16px; }
-  header h1 { font-size:17px; margin:0; font-weight:600; flex:1; }
-  header a, header button.ghost { color:var(--amarillo); font-size:14px; text-decoration:none; background:none; border:0; cursor:pointer; padding:6px; }
+  /* #1161 (UX-03): en celular el encabezado se acomoda en dos renglones en vez de desbordar la pantalla. */
+  header { background:var(--azul); color:#fff; padding:12px 20px; display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; }
+  header h1 { font-size:17px; margin:0; font-weight:600; flex:1 1 auto; min-width:0; }
+  header a, header button.ghost { color:var(--amarillo); font-size:14px; text-decoration:none; background:none; border:0; cursor:pointer; padding:6px; min-height:44px; }
+  header a { display:inline-flex; align-items:center; }
   .layout { flex:1; display:grid; grid-template-columns: minmax(260px, 340px) 1fr; min-height:0; }
   aside { background:var(--panel); border-right:1px solid var(--linea); overflow-y:auto; }
   .buscar { padding:12px; border-bottom:1px solid var(--linea); position:sticky; top:0; background:var(--panel); }
@@ -28,6 +30,13 @@
   .chip { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; margin-top:4px; }
   .chip.ok { background:#e5f6ec; color:#17653a; }
   .chip.cerrada { background:#f1f2f5; color:var(--suave); }
+  /* #1161 (WA-15): quién espera respuesta, si el asistente está pausado y de qué tienda es. */
+  .chip.espera { background:#fdecec; color:#9b1c22; font-weight:600; }
+  .chip.pausado { background:#fff4cc; color:#6b5200; }
+  .chip.tienda { background:var(--azul-claro); color:var(--azul); }
+  .chips { display:flex; flex-wrap:wrap; gap:4px; }
+  .solo-espera { display:flex; align-items:center; gap:8px; min-height:44px; margin-top:6px; font-size:14px; color:var(--suave); cursor:pointer; }
+  .solo-espera input { width:20px; height:20px; }
   section.hilo { display:flex; flex-direction:column; min-width:0; min-height:0; }
   .cabecera { padding:14px 20px; background:var(--panel); border-bottom:1px solid var(--linea); }
   .cabecera .nombre { font-weight:600; font-size:16px; }
@@ -48,11 +57,13 @@
   .compositor button:disabled { opacity:.45; cursor:not-allowed; }
   .vacio { margin:auto; color:var(--suave); text-align:center; padding:24px; }
   .atras { display:none; }
+  @media (max-width: 760px) { header { padding:8px 12px; } }
   @media (max-width: 760px) {
     .layout { grid-template-columns: 1fr; }
     body.con-hilo aside { display:none; }
     body:not(.con-hilo) section.hilo { display:none; }
     .atras { display:inline-block; }
+    body:not(.con-hilo) .atras { display:none; }   /* #1161 (UX-03): en la lista no hay a dónde regresar */
     .burbuja { max-width:88%; }
   }
 </style>
@@ -67,7 +78,8 @@
 </header>
 <div class="layout">
   <aside>
-    <div class="buscar"><input id="buscar" type="search" placeholder="Buscar por nombre o número" aria-label="Buscar conversación"></div>
+    <div class="buscar"><input id="buscar" type="search" placeholder="Buscar por nombre o número" aria-label="Buscar conversación">
+      <label class="solo-espera"><input id="solo-espera" type="checkbox"> Solo las que esperan respuesta</label></div>
     <div id="lista"></div>
   </aside>
   <section class="hilo" id="hilo">
@@ -84,7 +96,7 @@
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
-const estado = { conversaciones: [], activa: null, filtro: '' };
+const estado = { conversaciones: [], activa: null, filtro: '', soloEspera: false };
 
 const etiquetaHora = (iso) => {
   const f = new Date(iso);
@@ -113,17 +125,23 @@ function dibujarLista() {
   const lista = $('lista');
   lista.innerHTML = '';
   const q = estado.filtro.trim().toLowerCase();
-  const visibles = estado.conversaciones.filter((c) => !q || nombreVisible(c).toLowerCase().includes(q) || (!c.sin_telefono && c.de.includes(q)));
-  if (!visibles.length) { lista.append(elemento('p', 'vacio', q ? 'Sin resultados.' : 'No hay conversaciones recientes.')); return; }
+  // #1161 (WA-15): «espera» = su último mensaje no tiene respuesta y todavía se le puede contestar.
+  const espera = (c) => c.espera && c.puede_responder;
+  const visibles = estado.conversaciones.filter((c) => (!q || nombreVisible(c).toLowerCase().includes(q) || (!c.sin_telefono && c.de.includes(q)))
+    && (!estado.soloEspera || espera(c)));
+  if (!visibles.length) { lista.append(elemento('p', 'vacio', q ? 'Sin resultados.' : estado.soloEspera ? 'Nadie espera respuesta ahora.' : 'No hay conversaciones recientes.')); return; }
   for (const c of visibles) {
     const b = elemento('button', 'conv' + (c.de === estado.activa ? ' activa' : ''));
     b.type = 'button';
     const f1 = elemento('div', 'fila1');
     f1.append(elemento('span', 'nombre', nombreVisible(c)), elemento('span', 'hora', etiquetaHora(c.ultimo)));
     const vista = elemento('div', 'vista', ultimoTexto(c));
-    const chip = elemento('span', 'chip ' + (c.puede_responder ? 'ok' : 'cerrada'),
-      c.puede_responder ? 'Puedes responder' : 'Fuera de 24 h');
-    b.append(f1, vista, chip);
+    const chips = elemento('div', 'chips');
+    if (espera(c)) chips.append(elemento('span', 'chip espera', 'Espera respuesta'));
+    if (c.pausado) chips.append(elemento('span', 'chip pausado', 'Bot pausado'));
+    if (c.tienda) chips.append(elemento('span', 'chip tienda', c.tienda));
+    chips.append(elemento('span', 'chip ' + (c.puede_responder ? 'ok' : 'cerrada'), c.puede_responder ? 'Puedes responder' : 'Fuera de 24 h'));
+    b.append(f1, vista, chips);
     b.addEventListener('click', () => abrir(c.de));
     lista.append(b);
   }
@@ -210,6 +228,7 @@ $('texto').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('formulario').requestSubmit(); }
 });
 $('buscar').addEventListener('input', (e) => { estado.filtro = e.target.value; dibujarLista(); });
+$('solo-espera').addEventListener('change', (e) => { estado.soloEspera = e.target.checked; dibujarLista(); });
 $('atras').addEventListener('click', () => document.body.classList.remove('con-hilo'));
 $('actualizar').addEventListener('click', cargar);
 cargar();
