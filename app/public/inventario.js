@@ -14,6 +14,7 @@ const identidad = await api('/api/yo');
 const modos = identidad.modos_inventario || [];
 if (!modos.length) location.replace('/sin-acceso');
 const dueno = identidad.usuario?.roles.includes('dueno');
+const nombreCentral = identidad.tiendas?.[0]?.nombre ?? 'Soledad';   // #1161: la tienda central va primero en TIENDAS
 const entrenamiento = identidad.entrenamiento === true;   // #1075: solo captura; nada se imprime hasta que gerencia aprueba
 if (entrenamiento) (await import('./etiquetera.js')).forzarNoImprime();
 let modo, siguiente = null, consulta = '', generacion = 0, cambioModo = 0, apagar = null, piezaActual = null, filtroTimer, cargando = false;
@@ -45,7 +46,7 @@ function avisoFisico(tipo) {
   } catch { /* sin audio o vibración en este aparato */ }
 }
 const foco = () => { if (pc()) { $('consulta').focus({ preventScroll:true }); $('consulta').select(); } };
-const ficha = crearFicha({ mensaje, confirmar, integrada:true, antesCamara:apagarCamaras,
+const ficha = crearFicha({ mensaje, confirmar, integrada:true, antesCamara:apagarCamaras, tiendas:identidad.tiendas, tiendaCuenta:identidad.tienda ?? '',   // #1161
   alRepetida:(origen,destino,upc) => resolverRepetida(origen,destino,{...contexto,cerrar:cerrarHoja,upc,alTerminar:id=>ficha.abrir(id)}), elegirMotivo:() => new Promise(resolve => {
   const c=nodo('div',undefined,'chips');
   for(const [valor,texto] of [['correccion','Corrección'],['merma','Merma'],['robo','Robo'],['entrada','Entrada']]) c.append(boton(texto,()=>{ resolve(valor);cerrarHoja(); }));
@@ -85,7 +86,8 @@ export function resultado(p, alElegir = () => ficha.abrir(p.id), reimprimir = fa
   imagen.onerror = () => { foto.textContent = 'Sin foto'; };
   const texto = nodo('span', undefined, 'texto-pieza'), codigo = nodo(p.codigo ? 'code' : 'small', p.codigo || 'Sin código');
   texto.append(codigo, nodo('b', p.nombre || 'Sin nombre'), nodo('small', `${pesos(p.precio)}${p.upc ? ` · ${p.upc}` : ''}${p.talla ? ` · talla ${p.talla}` : ''}${!conFoto ? ' · sin foto' : ''}`));
-  b.append(foto, texto, nodo('span', `×${p.stock}${p.existencia && p.existencia.total !== p.stock ? ` (total ${p.existencia.total})` : ''}`, 'insignia')); li.append(b);
+  // #1161: con unidades fuera de Soledad, el número dice de dónde es («Soledad ×0 · total 3»).
+  b.append(foto, texto, nodo('span', p.existencia && p.existencia.total !== p.stock ? `${nombreCentral} ×${p.stock} · total ${p.existencia.total}` : `×${p.stock}`, 'insignia')); li.append(b);
   if (reimprimir) li.className = 'fila-busqueda';
   if (reimprimir && p.codigo && etiquetable(p)) {
     const imprimir = boton('', async (boton) => {
@@ -225,6 +227,9 @@ async function recibir({ codigo, origen }) {
 const lector=escucharLector((lectura) => recibir(lectura).catch(e=>mensaje(e.message,'error')), { caja:$('consulta'), alCortar:() => mensaje('Lectura incompleta: escanea otra vez.','error') });
 contexto.recibir=(codigo,origen)=>lector.recibir(codigo,origen);
 $('busqueda').onsubmit = (e) => { e.preventDefault(); void lector.recibir($('consulta').value,'caja'); };
+// #1161: las tiendas del filtro salen de /api/yo (TIENDAS en el servidor), no de una lista escrita a mano.
+if ($('tienda') && identidad.tiendas?.length) $('tienda').replaceChildren(Object.assign(nodo('option', 'En cualquier tienda'), { value:'' }),
+  ...identidad.tiendas.map((t) => Object.assign(nodo('option', `En ${t.nombre}`), { value:t.clave })), Object.assign(nodo('option', 'En camino (bulto)'), { value:'en_camino' }));
 $('tienda')?.addEventListener('change', () => void buscar());   // #798: filtrar por dónde está la pieza
 $('consulta').addEventListener('input', () => {
   if (modo !== 'buscar') return;
