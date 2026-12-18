@@ -33,7 +33,7 @@ export function validarConfig(c) {
   if (c.modo === 'prueba' && !esJidGrupo(c.grupo_prueba)) mal.push('En modo prueba falta "grupo_prueba".');
   if (c.modo === 'produccion' && !TIENDAS.some((t) => esJidGrupo(grupos[t]))) mal.push('En modo producción falta al menos un grupo en "grupos".');
   if (!entero(c.dias, 1, 30)) mal.push('"dias" debe ser un entero de 1 a 30.');
-  if (!entero(c.max_por_dia, 1, 40)) mal.push('"max_por_dia" debe ser un entero de 1 a 40.');
+  if (!entero(c.max_por_dia, 1, 150)) mal.push('"max_por_dia" debe ser un entero de 1 a 150.'); // #1157: Soledad recibe ~80 piezas al día
   if (!entero(c.minutos_entre_publicaciones, 5, 720)) mal.push('"minutos_entre_publicaciones" debe ser un entero de 5 a 720.');
   if (!ORDENES.includes(c.orden)) mal.push(`"orden" debe ser ${ORDENES.join(' o ')}.`);
   const h = c.horario ?? {};

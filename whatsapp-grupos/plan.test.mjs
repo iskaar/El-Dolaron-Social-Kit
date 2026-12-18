@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { candidatas, horaTienda, leToca, resumenTienda } from './plan.mjs';
+import { candidatas, desfaseMaxMs, horaTienda, leToca, resumenTienda } from './plan.mjs';
 
 const config = { desde: 11 * 60, hasta: 19 * 60 + 30, maxPorDia: 2, minutosEntre: 45, orden: 'precio' };
 // México no tiene horario de verano: siempre UTC-6. 18:00Z = 12:00 en tienda.
@@ -27,6 +27,11 @@ test('leToca espera la pausa entre publicaciones más el desfase', () => {
   assert.equal(leToca(estado, 'soledad', config, new Date('2026-12-11T18:05:00Z')), true);  // 45 min
   assert.equal(leToca(estado, 'soledad', config, new Date('2026-12-11T18:05:00Z'), 5 * 60_000), false);
   assert.equal(leToca(estado, 'romero', config, new Date('2026-12-11T17:21:00Z')), true, 'la pausa es por tienda');
+});
+
+test('#1157: el desfase al azar llega a 10 minutos pero nunca pasa de la pausa', () => {
+  assert.equal(desfaseMaxMs({ minutosEntre: 45 }), 10 * 60_000);
+  assert.equal(desfaseMaxMs({ minutosEntre: 5 }), 5 * 60_000);
 });
 
 test('leToca no pasa el tope del día y el tope se reinicia al día siguiente de la tienda', () => {

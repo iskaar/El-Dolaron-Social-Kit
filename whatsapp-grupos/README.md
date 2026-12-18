@@ -2,7 +2,7 @@
 
 Publica solo las piezas nuevas del catálogo en el grupo de WhatsApp de cada tienda: foto + el mismo texto que arma `/vender` (nombre, talla, precio con «antes» y código) y, si está configurado, el enlace «Lo quiero» al asistente (#1152). Corre en la VM, no en Cloudflare. Es independiente del asistente de `whatsapp/` (ese es la API oficial de Meta y atiende chats uno a uno).
 
-Estado al 11/12/2026: **código listo y probado sin WhatsApp; falta vincular un número y probar en un grupo de prueba.** Nada se ha publicado en ningún grupo.
+Estado al 17/12/2026: **número vinculado y publicando en el grupo de prueba.** Sigue la prueba en el grupo real de Soledad (#1157); falta que el número del bot entre a ese grupo. Nada se ha publicado todavía en un grupo de tienda.
 
 ## Decisiones (Isaac, 11/12/2026)
 
@@ -10,6 +10,7 @@ Estado al 11/12/2026: **código listo y probado sin WhatsApp; falta vincular un 
 - **Contenido**: las piezas nuevas del catálogo público, en automático.
 - **Destino**: los tres grupos (Soledad, Coronel Romero, Av. Salk); cada grupo recibe solo lo que está en su tienda. Primero, todo a un grupo de prueba.
 - **Enlace «Lo quiero» (Isaac, 17/12/2026, #1152)**: cada publicación puede terminar con un enlace que abre el chat con el asistente oficial (`whatsapp/`) con «Quiero la <código>» ya escrito. La persona escribe primero, así que la conversación sigue en la API oficial. El bot no manda mensajes privados ni lee respuestas: se descartó por riesgo de suspensión y para no mezclar este número con la cuenta oficial.
+- **Prueba en Soledad (Isaac, 17/12/2026, #1157)**: en el grupo real de Soledad salen **todas** las piezas nuevas de esa tienda, espaciadas durante el día (una cada 5 a 10 minutos); lo capturado antes de arrancar no se publica. Los otros dos grupos esperan el resultado. Antes de arrancar se respaldan los integrantes del grupo, a petición de Isaac; ese respaldo no vive en el repositorio ni en la VM.
 - Es una excepción a «sin dependencias ni automatizaciones de publicación» de `AGENTS.md`, autorizada por Isaac en esa fecha. Falta abrir su Issue y anotarla en `AGENTS.md` (la VM no tiene credenciales de GitHub).
 
 Por qué no la API oficial: la [Groups API](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/) de Meta solo escribe en grupos creados por la propia API (según [reportes de desarrolladores](https://developers.facebook.com/community/threads/1084199161066371/), de hasta 8 integrantes) y no puede adoptar los grupos que ya tenemos.
@@ -17,7 +18,7 @@ Por qué no la API oficial: la [Groups API](https://developers.facebook.com/docu
 ## Qué hace y qué no
 
 - Lee **solo** `GET https://dolarones.eldolaron.com/api/catalogo` (público, sin credenciales). No toca D1, la app ni rutas de empleados; el catálogo ya filtra lo vendible y no dice existencias.
-- Cada minuto revisa si a algún grupo le toca: dentro del horario, sin pasar el tope del día y con la pausa mínima (más un desfase al azar de hasta 10 minutos). Si le toca, lee lo llegado en los últimos `dias` días, toma la primera pieza que no ha salido en ese grupo, **vuelve a preguntar al catálogo si sigue a la venta en esa tienda**, baja la foto y la manda.
+- Cada minuto revisa si a algún grupo le toca: dentro del horario, sin pasar el tope del día y con la pausa mínima (más un desfase al azar de hasta 10 minutos, nunca mayor que la pausa). Si le toca, lee lo llegado en los últimos `dias` días, toma la primera pieza que no ha salido en ese grupo, **vuelve a preguntar al catálogo si sigue a la venta en esa tienda**, baja la foto y la manda.
 - Anota lo publicado en `estado-<modo>.json` (por tienda y código, 45 días). Una pieza no sale dos veces en el mismo grupo. Lo enviado en modo prueba no cuenta como publicado en producción.
 - **Solo envía.** No guarda, no registra ni contesta mensajes. Ignora los demás grupos, estados y canales del número. Los logs dicen código de pieza y tienda; nunca teléfonos ni mensajes.
 - Límite conocido: una pieza que llega a una sucursal más de `dias` días después de capturada no se anuncia ahí (el catálogo solo dice el día de captura).
@@ -59,13 +60,13 @@ El servicio corre el código de esta carpeta de la VM: si el repositorio cambia 
 | `modo` | `prueba` | `prueba`: todas las tiendas van a `grupo_prueba` con «[Prueba · tienda]». `produccion`: cada tienda a su grupo |
 | `grupo_prueba`, `grupos` | `…@g.us` | Identificadores de grupo; los escribe `node bot.mjs grupos` |
 | `dias` | `3` | Solo piezas capturadas en los últimos N días (1 a 30) |
-| `max_por_dia` | `8` | Tope de publicaciones por grupo y día (hora de México) |
+| `max_por_dia` | `8` | Tope de publicaciones por grupo y día (hora de México), de 1 a 150 |
 | `horario` | `11:00`–`19:30` | Ventana en la que publica |
-| `minutos_entre_publicaciones` | `45` | Pausa mínima entre dos publicaciones del mismo grupo |
+| `minutos_entre_publicaciones` | `45` | Pausa mínima entre dos publicaciones del mismo grupo, de 5 a 720. Con `5` sale una pieza cada 5 a 10 minutos: unas 80 en una ventana de 10 horas |
 | `orden` | `precio` | `precio`: primero lo de mayor precio; `reciente`: primero lo más nuevo |
 | `whatsapp_asistente` | vacío | Número del asistente oficial (`whatsapp/`), solo dígitos con lada de país. Con valor, cada publicación termina con «Lo quiero 👉 https://wa.me/<número>?text=Quiero%20la%20<código>» (#1152). Vacío: sin enlace |
 
-Hoy llegan unas 85 piezas al día: con 8 al día por grupo sale una selección, no todo. Subir el tope es decisión de gerencia; mientras más mensajes automáticos, más riesgo para el número y más gente que silencia el grupo.
+Hoy llegan unas 85 piezas al día: con 8 al día por grupo sale una selección, no todo. Para que salga todo lo de una tienda (#1157): `"max_por_dia": 120`, `"minutos_entre_publicaciones": 5`, `"orden": "reciente"` y `"dias": 2`, para que lo capturado al final del día salga a la mañana siguiente. Subir el tope es decisión de gerencia; mientras más mensajes automáticos, más riesgo para el número y más gente que silencia el grupo.
 
 ## Cuando algo falla
 
@@ -77,7 +78,7 @@ Hoy llegan unas 85 piezas al día: con 8 al día por grupo sale una selección, 
 ## Validar
 
 ```bash
-node --test whatsapp-grupos/*.test.mjs   # 23 pruebas, sin red ni dependencias; también corre en CI
+node --test whatsapp-grupos/*.test.mjs   # 26 pruebas, sin red ni dependencias; también corre en CI
 python3 tools/validate_assets.py
 ```
 
