@@ -1707,10 +1707,10 @@ export async function procesarOrden(env: Env, orden: any): Promise<string[]> {
         // se pidio cancelar en ML, no sacarla: esa cancelacion es la esperada y no vuelve.
         // 'recibida' (murio antes del batch de pago) nunca desconto: solo se cierra, para que
         // /avisos no la siga pidiendo empacar.
+        // #1161: atendida_por se conserva: dice si alguien la habia apartado (hay que regresarla) o no (no hay nada que hacer).
         env.DB.prepare(
           `update ml_ventas set estado = 'cancelada',
-             atendida_en = case when conflicto then atendida_en else '' end,
-             atendida_por = case when conflicto then atendida_por else '' end
+             atendida_en = case when conflicto then atendida_en else '' end
            where order_id = ? and ml_item_id = ? and estado in ('recibida', 'descontada')`,
         ).bind(...llave),
       ]);
@@ -1932,7 +1932,7 @@ async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: nu
 /** Las ventas de ML que nadie ha atendido, la mas vieja primero. Lo ve la caja. */
 export async function avisosPendientes(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `select v.order_id, v.ml_item_id, v.producto_id, v.cantidad, v.estado, v.conflicto, v.recibido_en, p.codigo, p.nombre
+    `select v.order_id, v.ml_item_id, v.producto_id, v.cantidad, v.estado, v.conflicto, v.recibido_en, v.atendida_por, p.codigo, p.nombre
      from ml_ventas v left join productos p on p.id = v.producto_id
      where v.atendida_en = '' order by v.recibido_en, v.order_id, v.ml_item_id`,
   ).all<Record<string, any>>();
@@ -1941,6 +1941,8 @@ export async function avisosPendientes(env: Env): Promise<Response> {
       order_id: f.order_id, ml_item_id: f.ml_item_id, producto_id: f.producto_id,
       codigo: f.codigo ?? '', nombre: f.nombre ?? '', cantidad: f.cantidad,
       estado: f.estado, conflicto: !!f.conflicto, recibido_en: f.recibido_en,
+      // #1161: cancelada despues de que alguien la marco «Ya la aparté»: hay que regresarla al piso.
+      apartada: f.estado === 'cancelada' && !!f.atendida_por,
     })),
   });
 }

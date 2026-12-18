@@ -1213,6 +1213,7 @@ test('centro de avisos: la venta espera en /avisos hasta que un cajero la marca;
     await t.esperar();
     const otra = (await t.pedir('/api/avisos')).cuerpo.ventas_ml;
     assert.deepEqual(otra.map((v: any) => v.estado), ['cancelada']);
+    assert.equal(otra[0].apartada, true, '#1161: la habian apartado, hay que regresarla');
     assert.equal(stockDe(t, id), 3);
   });
 });
@@ -1244,6 +1245,7 @@ test('centro de avisos: la cancelación de un conflicto no vuelve; una venta a m
     await avisar(t, '/orders/9302');
     await t.esperar();
     assert.deepEqual(await pendientes(), [['9302', 'cancelada']]);
+    assert.equal((await t.pedir('/api/avisos')).cuerpo.ventas_ml[0].apartada, false, '#1161: nadie la aparto: no hay que regresar nada');
     assert.equal(stockDe(t, id), 3);
   });
 });
