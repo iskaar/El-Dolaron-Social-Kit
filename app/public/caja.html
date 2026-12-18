@@ -327,7 +327,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
 </head>
 <body>
 <header>
-  <h1>Caja</h1>
+  <h1>Caja<span id="caja-tienda"></span></h1>
   <label class="caja-nombre">Esta computadora es
     <select id="caja-nombre">
       <option value="">— elige —</option>
@@ -1104,17 +1104,17 @@ const avisoReferido = (centavos) => `Referido: +${dolares(centavos)} para el cli
 // dinero de un cajon. Se elige una vez por computadora y se recuerda aqui.
 const CLAVE_CAJA = 'caja-nombre';
 // Las cajas son las de la tienda de esta computadora (#793): las manda /api/yo y se recuerda la ultima lista conocida, para
-// abrir sin red y con la pagina vieja en cache. Sin ninguna, las tres de Soledad (lo de siempre).
-const CAJAS_SOLEDAD = ['Caja 1', 'Caja 2', 'Caja 3'];
+// abrir sin red y con la pagina vieja en cache. #1161 (CAJA-14): sin ninguna no se ofrece ninguna: las de Soledad escritas a mano hacían cobrar
+// en Salk o Romero con una caja ajena, y esa venta se rechazaba al subir. La primera vez hace falta red.
 function cajasConocidas() {
   try { const g = JSON.parse(localStorage.getItem('cajas-tienda')); if (Array.isArray(g) && g.length && g.every((c) => typeof c === 'string')) return g; } catch { /* sin lista guardada */ }
-  return CAJAS_SOLEDAD;
+  return [];
 }
 // Reconstruye «Esta computadora es» e «Imprimir en» con la lista; conserva lo elegido si sigue siendo de la tienda.
 function pintarCajas(lista) {
   const elegida = $('caja-nombre').value;
   const imprimir = $('imprimir-en').value;
-  $('caja-nombre').innerHTML = '<option value="">— elige —</option>' + lista.map((c) => `<option>${escapar(c)}</option>`).join('');
+  $('caja-nombre').innerHTML = `<option value="">${lista.length ? '— elige —' : '— conecta a internet —'}</option>` + lista.map((c) => `<option>${escapar(c)}</option>`).join('');
   $('imprimir-en').innerHTML = lista.map((c) => `<option>${escapar(c)}</option>`).join('');
   $('caja-nombre').value = lista.includes(elegida) ? elegida : '';
   $('imprimir-en').value = lista.includes(imprimir) ? imprimir : lista[0] ?? '';
@@ -1131,6 +1131,15 @@ $('caja-nombre').addEventListener('change', () => {
   $('codigo').focus();
 });
 const cajaActual = () => $('caja-nombre').value;
+
+// #1161 (CAJA-08): la tienda de esta computadora junto a «Caja» (la decide el servidor por la cuenta, #793). Se recuerda para abrir sin red.
+// `tiendaCaja` es su clave (soledad, salk…): cargarPedido la compara con la tienda de recogida (CAJA-04). null mientras no se sepa.
+let tiendaCaja = null;
+function pintarTienda(t) {
+  tiendaCaja = t?.tienda || null;
+  $('caja-tienda').textContent = t?.nombre ? ` · ${t.nombre}` : '';
+}
+try { pintarTienda(JSON.parse(localStorage.getItem('caja-tienda'))); } catch { /* sin tienda guardada */ }
 
 // #856: en la computadora de caja (cuenta solo «computadora»), «Cerrar sesión» saca a toda la computadora de Access y
 // para volver a entrar hace falta su correo, que los cajeros no tienen: solo lo ve gerencia con su PIN. Cualquier otra
@@ -1154,7 +1163,7 @@ const pintarCerrarSesion = (yo) => {
 // cualquier computadora (el servidor la usa aunque aqui diga otra). Sin red se
 // queda lo que se eligio en esta computadora. En la computadora de la tienda,
 // la del cajero que entro con su PIN (Issue #112).
-fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda }) => {
+fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda, tienda_nombre }) => {
   pintarCerrarSesion({ usuario, cajero });
   // La tienda y sus cajas las decide el servidor por la cuenta de esta computadora (#793). Una respuesta de una version
   // anterior del servidor no trae `cajas`: se queda la lista conocida.
@@ -1166,6 +1175,11 @@ fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda })
     if (!$('caja-nombre').value && cajas.includes(guardada)) $('caja-nombre').value = guardada;
     try { localStorage.setItem(CLAVE_CAJA, $('caja-nombre').value); } catch { /* idem */ }
     try { localStorage.setItem('imprimir-en', $('imprimir-en').value); } catch { /* idem */ }
+  }
+  if (typeof tienda === 'string') {
+    const t = { tienda, nombre: tienda_nombre || '' };
+    pintarTienda(t);
+    try { localStorage.setItem('caja-tienda', JSON.stringify(t)); } catch { /* idem */ }
   }
   if (tienda === '') {
     $('aviso').textContent = 'Esta computadora no tiene tienda asignada. Pídele a gerencia que se la asigne en Cuentas.';
@@ -1210,7 +1224,6 @@ fetch('/api/yo').then((r) => r.json()).then(async ({ usuario, cajero }) => {
 const impresionRemota = () => !impresoraLista() && $('modo-remoto').checked;
 // Las estaciones son las cajas de la tienda (pintarCajas, mas arriba), sin otra lista.
 try { const g = localStorage.getItem('imprimir-en'); if (g && cajasConocidas().includes(g)) $('imprimir-en').value = g; } catch { /* se elige cada vez */ }
-if (!$('imprimir-en').value) $('imprimir-en').value = 'Caja 1';   // pintarCajas ya eligio la primera de la tienda; esto solo cubre una lista vacia
 $('imprimir-en').addEventListener('change', () => {
   try { localStorage.setItem('imprimir-en', $('imprimir-en').value); } catch { /* idem */ }
 });
@@ -2243,6 +2256,16 @@ async function cargarPedido(folio) {
   if (cobrando || pedidoCargado) return;   // otro escaneo ganó mientras se esperaba
   if (p.estado === 'apartado' && p.entrega === 'envio' && !p.liquidado_en)
     return avisoRojo(`El paquete P-${p.folio} recibe piezas y abonos en /pedidos. Liquídalo ahí para programar su viernes de envío.`);
+  // #1161 (CAJA-04): lo mismo que contesta el servidor al cobrar (#800), pero antes de cobrar en la terminal: un apartado se cobra en la tienda
+  // donde se recoge y con todas sus piezas ahí. Sin la tienda de esta caja (aún no la dijo /api/yo) o con un servidor anterior, lo decide él como hoy.
+  if (p.estado === 'apartado' && tiendaCaja && p.recoge_en && p.recoge_en !== tiendaCaja)
+    return avisoRojo(`El pedido P-${p.folio} se recoge en ${p.recoge_en_nombre || p.recoge_en}. Cóbralo en una caja de esa tienda.`);
+  const faltan = p.estado === 'apartado' ? (p.lineas ?? []).filter((l) => l.lista === false) : [];
+  if (faltan.length) {
+    const f = faltan[0];
+    const donde = f.en_camino ? `viene de ${f.desde_nombre || 'otra tienda'} y falta marcar «Ya llegó» en Avisos` : `está en ${f.tienda_nombre || f.tienda}`;
+    return avisoRojo(`Todavía falta ${f.nombre} (${f.codigo}) del pedido P-${p.folio}: ${donde}.${faltan.length > 1 ? ` Y ${faltan.length - 1} más.` : ''}`);
+  }
   const envioPagado = p.estado === 'apartado' && p.entrega === 'envio' && p.liquidado_en;
   // Apartado de revendedora (#575): sin anticipo, el cliente paga todo al recoger (o ya abonó una parte por transferencia).
   const sinAnticipo = p.estado === 'apartado' && p.entrega === 'tienda' && p.anticipo === 0 && Date.parse(p.vence_en) > Date.now();
