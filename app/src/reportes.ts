@@ -223,7 +223,7 @@ export async function diasEnVentaPorCategoria(env: Env, tienda: Tienda | null = 
   // Diferido a proposito en CONTRATO-ESCANER.md hasta que hubiera ventas reales.
   const { results } = await env.DB.prepare(
     `select coalesce(nullif(p.categoria, ''), 'sin categoria') as categoria,
-       avg(julianday(substr(v.creado_en, 1, 10)) - julianday(substr(p.creado_en, 1, 10))) as dias_promedio,
+       avg(julianday(${diaTienda('v.creado_en')}) - julianday(${diaTienda('p.creado_en')})) as dias_promedio,   -- dia de la tienda, no UTC (#1161)
        count(*) as n
      from venta_lineas l join ventas v on v.id = l.venta_id join productos p on p.id = l.producto_id
      where v.cancelada = 0 and p.sin_inventario = 0 and l.cantidad > l.cancelada_cantidad and l.propietario = 'dolaron'${tienda ? ` and v.tienda = '${tienda}'` : ''}

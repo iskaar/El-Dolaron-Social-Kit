@@ -215,7 +215,20 @@ function bloqueInventario(d) {
   const i = d.inventario;
   const semanas = i.semanas_de_inventario ? ` Alcanza para unas ${entero(i.semanas_de_inventario)} semanas al ritmo actual.` : '';
   return tarjeta('Mercancía en el piso', `${entero(i.piezas)} <small>piezas</small>`,
-    `<p class="frase">Valen <strong>${pesos(i.valor)}</strong> a precio de venta.${semanas}</p>`, '', 'mercancia');
+    `<p class="frase">Valen <strong>${pesos(i.valor)}</strong> a precio de venta.${semanas}</p>${dondeEsta(i)}`, '', 'mercancia');
+}
+
+// #1161: dónde está la mercancía, con el reparto `por_tienda` que ya manda el servidor (#798): unidades y valor por tienda y en camino.
+// Solo se muestra si hay algo fuera de la primera tienda (la central); si todo está en ella no dice nada nuevo.
+const COLORES_LUGAR = ['var(--acento)', 'var(--serie-2)', 'var(--serie-3)', 'var(--serie-4)', 'var(--serie-5)'];
+function dondeEsta(i) {
+  const lugares = Object.entries(i.por_tienda ?? {});
+  if (!lugares.slice(1).some(([, x]) => x.unidades > 0)) return '';
+  const items = lugares.map(([clave, x], n) => ({
+    nombre: escapar(i.lugares?.[clave] ?? clave), color: COLORES_LUGAR[n % COLORES_LUGAR.length], valor: x.valor,
+    texto: `${entero(x.unidades)} ${x.unidades === 1 ? 'unidad' : 'unidades'} · ${pesos(x.valor)}`,
+  }));
+  return `<div style="display:flex;flex-direction:column;gap:8px"><p class="etiqueta">Dónde está (valor)</p>${leyenda(items)}</div>`;
 }
 
 function seccionCanales(d) {
@@ -440,6 +453,7 @@ const DETALLE = {
           ? `Hay <strong>${entero(i.piezas)}</strong> piezas en el piso que valen <strong>${pesos(i.valor)}</strong> a precio de venta. ${Math.round(reciente * 10 / i.piezas)} de cada 10 llevan menos de 5 semanas.`
           : 'Todavía no hay mercancía con etiqueta y existencia en el piso.'),
         tarjeta('Piezas en el piso', entero(i.piezas)), tarjeta('Valor a precio de venta', pesos(i.valor)),
+        dondeEsta(i) ? `<article class="tarjeta" style="gap:10px">${dondeEsta(i)}</article>` : '',
         `<article class="tarjeta" style="gap:14px"><p class="etiqueta">Por categoría</p>
           ${visibles.map((c) => filaBarra(c.categoria === null ? 'Otras categorías' : escapar(categoria(c.categoria)), `${entero(c.piezas)} piezas · ${pesos(c.valor)}`, c.valor, maxCat, 'var(--acento)')).join('')}</article>`,
         `<article class="tarjeta" style="gap:10px"><p class="etiqueta">Cuánto lleva en el piso</p>${i.piezas > 0 ? leyenda(tramos) : ''}
@@ -448,6 +462,7 @@ const DETALLE = {
           ${vendidas.map((c) => `<div class="fila"><span>${escapar(categoria(c.categoria))}</span><span>${dias(c.dias_promedio)}</span></div>`).join('')}</article>` : '',
         detalleDe([
           '<strong>Mercancía en el piso:</strong> piezas con existencia y etiqueta, valoradas a su precio de venta. Sin las bandas ni el inventario de otros propietarios.',
+          '<strong>Dónde está:</strong> unidades y su valor en cada tienda y en camino entre tiendas; se muestra cuando hay mercancía fuera de la tienda central.',
           '<strong>Cuánto lleva:</strong> semanas completas desde que la pieza se capturó.',
           '<strong>Días que tardó en venderse:</strong> promedio histórico entre capturar una pieza y venderla, por categoría; solo categorías con 3 o más ventas.',
         ]),

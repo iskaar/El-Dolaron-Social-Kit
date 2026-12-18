@@ -5,7 +5,7 @@ import { diasEnVentaPorCategoria, inventarioEnPiso } from './reportes.ts';
 import { DETALLES } from './tablero-detalle.ts';
 import {
   calendario, canalML, canalesDelMes, comisionDelMes, desdeComparacion, gastosDelMes, json, mercadoLibre, personasVisibles, resumenDeVentas,
-  ventasPorDia, MIN_PERSONAS,
+  ventasPorDia, MIN_PERSONAS, NOMBRES_LUGAR, SOCIOS_Y_REGRESARON,
 } from './tablero-comun.ts';
 
 const CACHE_SEGUNDOS = 300;
@@ -24,9 +24,7 @@ export async function calcularTablero(env: Env, ahora = Date.now()) {
     inventarioEnPiso(env, ahora),
     diasEnVentaPorCategoria(env),
     env.DB.prepare(
-      `select (select count(*) from clientes where registrado_por <> 'retos') as socios,
-         (select count(*) from (select cliente_id from ventas where cliente_id is not null and cancelada = 0
-            group by cliente_id having count(*) >= 2)) as regresaron`,
+      SOCIOS_Y_REGRESARON,   // misma definicion que Clientes de /reportes (#1161)
     ).first<{ socios: number; regresaron: number }>(),
   ]);
 
@@ -74,6 +72,7 @@ export async function calcularTablero(env: Env, ahora = Date.now()) {
       piezas: inventario.unidades,
       valor: inventario.valor,
       por_tienda: inventario.por_tienda,   // #798: dónde está (solo agregados): Soledad, cada sucursal y en camino
+      lugares: NOMBRES_LUGAR,               // #1161: cómo se llama cada lugar de `por_tienda`, para pintarlo
       semanas_de_inventario: semanasDeInventario,
       por_antiguedad: inventario.por_antiguedad,
       sin_fecha: inventario.sin_fecha,
