@@ -81,3 +81,9 @@ test('ADM-11: en /gastos, con el filtro de tienda, el total y las categorías so
   assert.match(html, /const vista = resumirGastos\(gastosMes, filtro\);/);
   assert.doesNotMatch(html, /datos\.por_categoria/, 'el total ya no sale del resumen de todo el negocio');
 });
+
+test('#1161: ninguna tarjeta de la portada está repetida (dos ramas agregaron «Conteo de alto valor»)', () => {
+  const enlaces = [...portada.matchAll(/<a class="tool" href="([^"]+)"/g)].map((m) => m[1]);
+  const repetidas = enlaces.filter((e, i) => enlaces.indexOf(e) !== i);
+  assert.deepEqual(repetidas, []);
+});
