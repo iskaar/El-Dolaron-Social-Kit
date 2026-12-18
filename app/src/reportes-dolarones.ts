@@ -22,7 +22,7 @@
  *  Para los dos libros:   emitido + traspaso - canjeado(neto) - retirado = vivo + vencido
  *  y el cuadre compara vivo + vencido (de los movimientos) contra la suma de `restante` guardada.
  */
-import { lineasNetas } from './netas.ts';
+import { lineasNetas, acreditadaSql } from './netas.ts';
 import { rangoDe, hoyTienda } from './reportes.ts';
 import { esTienda, TIENDAS } from './cuentas.ts';
 import { sumarDias, lunesDe } from './equipo.ts';
@@ -255,7 +255,8 @@ export async function reporteDolarones(url: URL, env: Env, ahora = Date.now()): 
   const ahoraIso = new Date(ahora).toISOString();
   const { dia_desde: ini, dia_hasta: fin, dias, desde, hasta } = rango;
   const antes = { ini: sumarDias(ini, -dias), fin: sumarDias(ini, -1), desde: rango.anterior_desde };
-  const deTienda = tienda ? ` and v.tienda = '${tienda}'` : '';
+  // Ventas netas por tienda ACREDITADA, como Resumen (#1142, #1161); los libros y `en_tickets` siguen con la tienda que cobro.
+  const deTienda = tienda ? ` and ${acreditadaSql('v')} = '${tienda}'` : '';
 
   // Ventas netas y tickets con/sin Dolarones, con la misma definicion de /api/reportes (lineasNetas, solo piezas de la tienda).
   const efecto = async (d: string, h: string) => {
