@@ -2974,7 +2974,9 @@ async function rutaRevendedora(request: Request, env: Env, url: URL, ctx: Execut
     if (!await env.DB.prepare("select id from productos where id = ? and propietario = 'dolaron'").bind(id).first()) return json({ error: 'Foto no encontrada.' }, 404);
     return foto[1] ? await servirFoto(id, env) : (await rutaRecortesAdmin(request, env, pathname)) ?? json({ error: 'Ruta no encontrada.' }, 404);
   }
-  return (await rutaVender(request, env, url, correo, ctx, true)) ?? json({ error: 'Ruta no encontrada.' }, 404);
+  // #1161: la frase de venta usa el modelo de IA elegido en /cm, como en el host del personal.
+  const envVender = pathname === '/api/vender/descripcion' ? await aplicarOverridesEnv(env) : env;
+  return (await rutaVender(request, envVender, url, correo, ctx, true)) ?? json({ error: 'Ruta no encontrada.' }, 404);
 }
 
 /** Todo lo que responde el host del portal (dolarones.eldolaron.com): assets fijos, catálogo público y /api/portal/*. */
@@ -3166,7 +3168,7 @@ export default {
       }
 
       // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML y /cm) pagan la consulta a D1.
-      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm)(?:\/|$)/.test(pathname)) {
+      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm|vender\/descripcion)(?:\/|$)/.test(pathname)) {
         env = await aplicarOverridesEnv(env);
       }
 
