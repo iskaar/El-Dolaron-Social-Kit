@@ -6,6 +6,7 @@
  * Leer: cualquier cuenta de piso. Escribir: solo el dueno (cuentas.ts lo cierra por ruta y aqui se vuelve a verificar).
  */
 import type { Usuario } from './cuentas.ts';
+import { historialConfig } from './cm.ts';
 
 const LETREROS = 36;
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -50,7 +51,13 @@ export async function rutaPlano(request: Request, env: Env, usuario: Usuario | n
       }
       sentencias.push(guardar(env, 'plano_nombres', nuevos));
     }
-    await env.DB.batch(sentencias);
+    // #1161: quién cambió las áreas o los nombres queda en el historial de /cm.
+    const previos = new Map((await env.DB.prepare(`select clave, valor from config where clave in ('plano_areas', 'plano_nombres')`).all<{ clave: string; valor: string }>()).results.map((f) => [f.clave, f.valor]));
+    const historial = await historialConfig(env, correo, 'config', [
+      ...(areas !== undefined ? [['plano_areas', previos.get('plano_areas') ?? null, JSON.stringify(areas)] as const] : []),
+      ...(nuevos ? [['plano_nombres', previos.get('plano_nombres') ?? null, JSON.stringify(nuevos)] as const] : []),
+    ]);
+    await env.DB.batch([...sentencias, ...historial]);
     return json({ ...(areas !== undefined && { areas }), ...(nuevos && { nombres: nuevos }) });
   }
   if (request.method !== 'GET') return json({ error: 'Método no permitido.' }, 405);

@@ -105,9 +105,13 @@ const DUENO: Rol[] = [];
 const AUXILIAR: Rol[] = ['auxiliar'];
 const INVERSIONISTA: Rol[] = ['inversionista'];
 
+// #1161: la portada (sin datos; esconde lo que no toca) es de todo rol interno: sin ella la auxiliar y FEP caían en «sin acceso» sin fin.
+// Quedan fuera revendedora, inversionista (el Worker los manda a su pantalla) y la computadora (a /caja).
+const PORTADA: Rol[] = [...TODOS, 'auxiliar', 'finanzas', 'supervisor'];
+
 const PANTALLAS: Record<string, Rol[]> = {
-  '/': TODOS,
-  '/index': TODOS,
+  '/': PORTADA,
+  '/index': PORTADA,
   '/captura': CAPTURA_FEP,
   '/camara-remota': CAPTURA,
   '/escanear': CAPTURA,
@@ -525,12 +529,14 @@ export async function yo(env: Env, correo: string, cajero: Usuario | null = null
 export async function pedirAcceso(request: Request, env: Env, correo: string, ctx?: ExecutionContext): Promise<Response> {
   const usuario = await leerUsuario(env, correo);
   if (usuario?.activo) return json({ error: 'Ya tienes cuenta.' }, 409);
-  const cuerpo = (await request.json().then((c) => c ?? {}, () => ({}))) as { nombre?: unknown; justificacion?: unknown };
+  const cuerpo = (await request.json().then((c) => c ?? {}, () => ({}))) as { nombre?: unknown; justificacion?: unknown; tienda?: unknown };
   const nombre = texto(cuerpo.nombre, 80);
   const justificacion = texto(cuerpo.justificacion, 500);
   if (!nombre || !justificacion) {
     return json({ error: 'Escribe tu nombre y para que necesitas entrar.' }, 400);
   }
+  // #1161: en qué tienda dice trabajar; gerencia la ve ya puesta al aprobar (la decide ella). Lo que no es tienda no se guarda.
+  const datos = JSON.stringify(esTienda(cuerpo.tienda) ? { tienda: cuerpo.tienda } : {});
   const ahora = new Date().toISOString();
   const pendiente = await env.DB.prepare(
     `select id from solicitudes where tipo = 'acceso' and correo = ? and estado = 'pendiente'`,
@@ -538,16 +544,16 @@ export async function pedirAcceso(request: Request, env: Env, correo: string, ct
     .bind(correo)
     .first<{ id: string }>();
   if (pendiente) {
-    await env.DB.prepare('update solicitudes set nombre = ?, justificacion = ?, creado_en = ? where id = ?')
-      .bind(nombre, justificacion, ahora, pendiente.id)
+    await env.DB.prepare('update solicitudes set nombre = ?, justificacion = ?, datos = ?, creado_en = ? where id = ?')
+      .bind(nombre, justificacion, datos, ahora, pendiente.id)
       .run();
     return json({ id: pendiente.id, estado: 'pendiente' });
   }
   const id = crypto.randomUUID();
   await env.DB.prepare(
-    `insert into solicitudes (id, tipo, correo, nombre, justificacion, creado_en) values (?, 'acceso', ?, ?, ?, ?)`,
+    `insert into solicitudes (id, tipo, correo, nombre, justificacion, datos, creado_en) values (?, 'acceso', ?, ?, ?, ?, ?)`,
   )
-    .bind(id, correo, nombre, justificacion, ahora)
+    .bind(id, correo, nombre, justificacion, datos, ahora)
     .run();
   avisarDueno(env, ctx, request, `Solicitud de acceso: ${nombre}`, `${nombre} (${correo}) pide entrar.\nPara qué: ${justificacion}`);
   return json({ id, estado: 'pendiente' }, 201);
@@ -652,7 +658,7 @@ export async function guardarCuenta(request: Request, env: Env): Promise<Respons
 
 /** Aprobar o rechazar una solicitud: de acceso (Issue #75), de cancelacion (Issue #200), de devolucion de dinero (#837) o de descuento (Issue #119). */
 export async function resolverSolicitud(id: string, request: Request, env: Env, dueno: string): Promise<Response> {
-  const cuerpo = (await request.json().then((c) => c ?? {}, () => ({}))) as { aprobar?: unknown; roles?: unknown };
+  const cuerpo = (await request.json().then((c) => c ?? {}, () => ({}))) as { aprobar?: unknown; roles?: unknown; tienda?: unknown; caja?: unknown };
   const solicitud = await env.DB.prepare(
     `select id, tipo, correo, nombre, estado, resuelto_por from solicitudes where id = ?`,
   )
@@ -679,14 +685,31 @@ export async function resolverSolicitud(id: string, request: Request, env: Env, 
   const roles = cuerpo.roles === undefined ? [ROL_POR_OMISION] : validarRoles(cuerpo.roles);
   if (!roles) return json({ error: 'Escoge al menos un rol.' }, 400);
   if (entrenamientoFep(roles)) return json({ error: ERROR_FEP_ENTRENAMIENTO }, 400);
+  // #1161: la tienda y la caja se ponen al aprobar, con las reglas de guardarCuenta (R2 y caja de su tienda). Sin el campo no se tocan.
+  const tienda = cuerpo.tienda === undefined ? null : String(cuerpo.tienda);
+  const caja = cuerpo.caja === undefined ? null : String(cuerpo.caja);
+  if (caja !== null && caja !== '' && !CAJAS.includes(caja)) return json({ error: 'Caja invalida.' }, 400);
+  if (tienda !== null && tienda !== '' && !esTienda(tienda)) return json({ error: 'Tienda invalida.' }, 400);
+  const previa = await leerUsuario(env, solicitud.correo);
+  const queda = { roles, tienda: tienda ?? previa?.tienda ?? '' } as Usuario;
+  const cajaQueda = caja ?? previa?.caja ?? '';
+  if (!tiendaDe(queda)) return json({ error: 'La computadora de caja necesita su tienda.' }, 400);
+  if (cajaQueda && !cajasDe(tiendaDe(queda)).includes(cajaQueda)) return json({ error: 'Esa caja no es de la tienda de la cuenta.' }, 400);
   // La cuenta pudo darse de alta por otra via despues de la solicitud: aprobar la reemplazaria.
   const fallo = await env.DB.batch([
     marcar,
     env.DB.prepare(
-      `insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values (?, ?, ?, 1, ?, ?)
-       on conflict (correo) do update set roles = excluded.roles, activo = 1, actualizado_en = excluded.actualizado_en`,
-    ).bind(solicitud.correo, solicitud.nombre, roles.join(','), ahora, ahora),
+      `insert into usuarios (correo, nombre, roles, activo, caja, tienda, creado_en, actualizado_en) values (?, ?, ?, 1, coalesce(?, ''), coalesce(?, ''), ?, ?)
+       on conflict (correo) do update set roles = excluded.roles, activo = 1, caja = coalesce(?, usuarios.caja), tienda = coalesce(?, usuarios.tienda),
+         -- #1161 (SEG-10): reactivar a alguien dado de baja no le revive el PIN de antes: gerencia le pone uno nuevo en /cuentas.
+         pin_hash = case when usuarios.activo = 0 then '' else usuarios.pin_hash end,
+         pin_sal = case when usuarios.activo = 0 then '' else usuarios.pin_sal end,
+         pin_fallos = case when usuarios.activo = 0 then 0 else usuarios.pin_fallos end,
+         actualizado_en = excluded.actualizado_en`,
+    ).bind(solicitud.correo, solicitud.nombre, roles.join(','), caja, tienda, ahora, ahora, caja, tienda),
+    // #850: si una cuenta que ya existía cambia de tienda, o vuelve de una baja (SEG-10), sus sesiones de PIN se cierran (como en guardarCuenta).
+    ...(previa && (!previa.activo || tiendaDe(previa) !== tiendaDe(queda)) ? [env.DB.prepare('delete from sesiones_cajero where correo = ?').bind(solicitud.correo)] : []),
   ]).then(() => null, sinDueno);
   if (fallo) return fallo;
-  return json({ id, estado: 'aprobada', correo: solicitud.correo, roles });
+  return json({ id, estado: 'aprobada', correo: solicitud.correo, roles, tienda: queda.tienda, caja: cajaQueda });
 }
