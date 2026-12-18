@@ -1063,3 +1063,14 @@ test('#1161 CAJA-13 tras cobrar en efectivo el total grande dice el cambio hasta
   await tarjeta.clic('cobrar-tarjeta');
   assert.equal(tarjeta.$('total').textContent, '0');
 });
+
+test('#1161 CAJA-16 una venta con pieza «en la mano» o de bulto espera 15 s al servidor antes de quedar en duda; la normal (que se encola) sigue en 5 s', async () => {
+  const delBulto = [{ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: 30000, cantidad: 1, del_bulto: { folio: 'BU-K7Q2M', unidades: 1 } }];
+  for (const [que, op, ms] of [['en la mano', { enMano: true }, 15000], ['de bulto', { lineas: delBulto }, 15000], ['normal', {}, 5000]] as [string, Opciones, number][]) {
+    const c = armar(op);
+    const pedidos: number[] = [];
+    c.contexto.AbortSignal = { timeout: (n: number) => { pedidos.push(n); return AbortSignal.timeout(n); } };
+    await c.clic('cobrar-tarjeta');
+    assert.deepEqual(pedidos, [ms], que);
+  }
+});

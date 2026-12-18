@@ -2573,8 +2573,9 @@ async function cobrar(forma) {
       // venta en cola con el mismo folio y el ticket deja el beneficio pendiente.
       let r, cuerpo;
       try {
+        // #1161 (CAJA-16): con una pieza «en la mano» o de bulto la venta no se encola: sin respuesta queda en duda. Espera 15 s, como las otras rutas.
         r = await fetch('/api/ventas', { method:'POST', headers:{ 'content-type':'application/json' },
-          body:JSON.stringify(venta), signal:AbortSignal.timeout(5000) });
+          body:JSON.stringify(venta), signal:AbortSignal.timeout(lineas.some((l) => l.en_mano || l.del_bulto) ? 15000 : 5000) });
         cuerpo = await r.json();
       } catch { /* respuesta desconocida: reintento idempotente al sincronizar */ }
       if (r && cuerpo && !r.ok && r.status < 500) {
