@@ -26,6 +26,13 @@ Este archivo es la instrucción común para cualquier agente que trabaje en el r
   Excepción autorizada por Isaac el 25/10/2026 (Issue #531): el sitio se publica solo desde `deploy-sitio.yml` con el secreto `CLOUDFLARE_API_TOKEN`, (que también regenera la pila de la portada cada semana). No ampliarlo sin nueva autorización.
   Excepción autorizada por Isaac el 11/12/2026: el bot de grupos de WhatsApp (`whatsapp-grupos/`) publica piezas del catálogo en grupos de WhatsApp desde la VM, con una sesión vinculada y una librería no oficial (Baileys). Corre con systemd y está deshabilitado hasta vincular un número dedicado. Solo envía; no guarda ni responde mensajes. No ampliarlo sin nueva autorización.
 
+## Dónde van los archivos
+
+- **Código, sitio, kit de marca y documentación técnica:** este repositorio. No lo clones ni lo edites dentro de Google Drive; la sincronización puede dañar git.
+- **Todo lo demás** (videos, crudos, campañas, investigación, informes, Excel y material de apoyo): Google Drive, `G:\My Drive\Claude\El-Dolaron\`. Su `LEEME.txt` explica cada carpeta. Los entregables nuevos van ahí, no en Documentos, Descargas ni el repositorio.
+- Si `G:` no está montada, detente y avisa a Isaac; no recrees esas carpetas en `C:`.
+- El repositorio es público: no copies aquí documentos privados de Drive. Las contraseñas y llaves tampoco van a Drive.
+
 ## Entrega del agente
 
 El comentario final del Issue o PR debe incluir:
