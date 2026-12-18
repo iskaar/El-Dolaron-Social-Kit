@@ -318,6 +318,9 @@
   }
   @media (max-width: 820px) {
     #pago { margin-top: 10px; }
+    /* #1161 (UX-02): en una columna el cobro rebasa el alto de la pantalla: main se desplaza y el pie no se encima en los botones de cobro. */
+    main { overflow-y: auto; }
+    #pie { flex: none; }
   }
 </style>
 <script src="/cajero.js"></script>

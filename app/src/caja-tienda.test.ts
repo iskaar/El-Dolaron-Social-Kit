@@ -104,3 +104,9 @@ test('#1161 CAJA-10 «¿El cliente es socio?» dice los Dolarones que ganaría y
   // El cobrar() real le pasa lo que se va a cobrar.
   assert.match(fuente, /const r = await preguntarSocio\(t\.aPagar\);/);
 });
+
+test('#1161 UX-02 en pantallas chicas main se desplaza y el pie no se encoge encima de los botones de cobro (solo CSS)', () => {
+  const chica = [...fuente.matchAll(/@media \(max-width: 820px\) \{([\s\S]*?)\n  \}/g)].map((m) => m[1]).join('\n');
+  assert.match(chica, /main \{ overflow-y: auto; \}/);
+  assert.match(chica, /#pie \{ flex: none; \}/);
+});
