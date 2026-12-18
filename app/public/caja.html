@@ -217,6 +217,7 @@
   #en-mano { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; font-size: 14px; }
   #en-mano[hidden] { display: none; }
   #en-mano button { padding: 10px 14px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px; background: #fff; color: var(--azul); cursor: pointer; }
+  #en-mano a.apartar { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px; background: #fff; color: var(--azul); text-decoration: none; box-sizing: border-box; }
   .en-mano { color: var(--rojo); }
   /* Pie con señales (#931): verde, nada que atender; ámbar, ojo; rojo, también sube a «Avisos». */
   #pie { padding: 6px 16px 10px; font-size: 13px; color: #5b6478; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -317,6 +318,9 @@
   }
   @media (max-width: 820px) {
     #pago { margin-top: 10px; }
+    /* #1161 (UX-02): en una columna el cobro rebasa el alto de la pantalla: main se desplaza y el pie no se encima en los botones de cobro. */
+    main { overflow-y: auto; }
+    #pie { flex: none; }
   }
 </style>
 <script src="/cajero.js"></script>
@@ -327,7 +331,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
 </head>
 <body>
 <header>
-  <h1>Caja</h1>
+  <h1>Caja<span id="caja-tienda"></span></h1>
   <label class="caja-nombre">Esta computadora es
     <select id="caja-nombre">
       <option value="">— elige —</option>
@@ -1111,17 +1115,17 @@ const avisoReferido = (centavos) => `Referido: +${dolares(centavos)} para el cli
 // dinero de un cajon. Se elige una vez por computadora y se recuerda aqui.
 const CLAVE_CAJA = 'caja-nombre';
 // Las cajas son las de la tienda de esta computadora (#793): las manda /api/yo y se recuerda la ultima lista conocida, para
-// abrir sin red y con la pagina vieja en cache. Sin ninguna, las tres de Soledad (lo de siempre).
-const CAJAS_SOLEDAD = ['Caja 1', 'Caja 2', 'Caja 3'];
+// abrir sin red y con la pagina vieja en cache. #1161 (CAJA-14): sin ninguna no se ofrece ninguna: las de Soledad escritas a mano hacían cobrar
+// en Salk o Romero con una caja ajena, y esa venta se rechazaba al subir. La primera vez hace falta red.
 function cajasConocidas() {
   try { const g = JSON.parse(localStorage.getItem('cajas-tienda')); if (Array.isArray(g) && g.length && g.every((c) => typeof c === 'string')) return g; } catch { /* sin lista guardada */ }
-  return CAJAS_SOLEDAD;
+  return [];
 }
 // Reconstruye «Esta computadora es» e «Imprimir en» con la lista; conserva lo elegido si sigue siendo de la tienda.
 function pintarCajas(lista) {
   const elegida = $('caja-nombre').value;
   const imprimir = $('imprimir-en').value;
-  $('caja-nombre').innerHTML = '<option value="">— elige —</option>' + lista.map((c) => `<option>${escapar(c)}</option>`).join('');
+  $('caja-nombre').innerHTML = `<option value="">${lista.length ? '— elige —' : '— conecta a internet —'}</option>` + lista.map((c) => `<option>${escapar(c)}</option>`).join('');
   $('imprimir-en').innerHTML = lista.map((c) => `<option>${escapar(c)}</option>`).join('');
   $('caja-nombre').value = lista.includes(elegida) ? elegida : '';
   $('imprimir-en').value = lista.includes(imprimir) ? imprimir : lista[0] ?? '';
@@ -1138,6 +1142,15 @@ $('caja-nombre').addEventListener('change', () => {
   $('codigo').focus();
 });
 const cajaActual = () => $('caja-nombre').value;
+
+// #1161 (CAJA-08): la tienda de esta computadora junto a «Caja» (la decide el servidor por la cuenta, #793). Se recuerda para abrir sin red.
+// `tiendaCaja` es su clave (soledad, salk…): cargarPedido la compara con la tienda de recogida (CAJA-04). null mientras no se sepa.
+let tiendaCaja = null;
+function pintarTienda(t) {
+  tiendaCaja = t?.tienda || null;
+  $('caja-tienda').textContent = t?.nombre ? ` · ${t.nombre}` : '';
+}
+try { pintarTienda(JSON.parse(localStorage.getItem('caja-tienda'))); } catch { /* sin tienda guardada */ }
 
 // #856: en la computadora de caja (cuenta solo «computadora»), «Cerrar sesión» saca a toda la computadora de Access y
 // para volver a entrar hace falta su correo, que los cajeros no tienen: solo lo ve gerencia con su PIN. Cualquier otra
@@ -1161,7 +1174,7 @@ const pintarCerrarSesion = (yo) => {
 // cualquier computadora (el servidor la usa aunque aqui diga otra). Sin red se
 // queda lo que se eligio en esta computadora. En la computadora de la tienda,
 // la del cajero que entro con su PIN (Issue #112).
-fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda }) => {
+fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda, tienda_nombre }) => {
   pintarCerrarSesion({ usuario, cajero });
   $('cola-revision').hidden = !['capturista', 'dueno'].some((r) => usuario?.roles?.includes(r));   // #1161: /admin es de captura; a la caja la regresaba aquí
   // La tienda y sus cajas las decide el servidor por la cuenta de esta computadora (#793). Una respuesta de una version
@@ -1174,6 +1187,11 @@ fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda })
     if (!$('caja-nombre').value && cajas.includes(guardada)) $('caja-nombre').value = guardada;
     try { localStorage.setItem(CLAVE_CAJA, $('caja-nombre').value); } catch { /* idem */ }
     try { localStorage.setItem('imprimir-en', $('imprimir-en').value); } catch { /* idem */ }
+  }
+  if (typeof tienda === 'string') {
+    const t = { tienda, nombre: tienda_nombre || '' };
+    pintarTienda(t);
+    try { localStorage.setItem('caja-tienda', JSON.stringify(t)); } catch { /* idem */ }
   }
   if (tienda === '') {
     $('aviso').textContent = 'Esta computadora no tiene tienda asignada. Pídele a gerencia que se la asigne en Cuentas.';
@@ -1218,7 +1236,6 @@ fetch('/api/yo').then((r) => r.json()).then(async ({ usuario, cajero }) => {
 const impresionRemota = () => !impresoraLista() && $('modo-remoto').checked;
 // Las estaciones son las cajas de la tienda (pintarCajas, mas arriba), sin otra lista.
 try { const g = localStorage.getItem('imprimir-en'); if (g && cajasConocidas().includes(g)) $('imprimir-en').value = g; } catch { /* se elige cada vez */ }
-if (!$('imprimir-en').value) $('imprimir-en').value = 'Caja 1';   // pintarCajas ya eligio la primera de la tienda; esto solo cubre una lista vacia
 $('imprimir-en').addEventListener('change', () => {
   try { localStorage.setItem('imprimir-en', $('imprimir-en').value); } catch { /* idem */ }
 });
@@ -1470,6 +1487,9 @@ function pintar() {
     cambio.textContent = `Cambio ${pesos(t.cambio)}`;
     cambio.className = 'ok';
   }
+  // #1161 (CAJA-13): tras cobrar en efectivo, el número grande dice el cambio que hay que entregar hasta que se escanea la pieza siguiente.
+  if (lineas.length) { if (cambio.dataset) delete cambio.dataset.entregar; }
+  else if (cambio.dataset?.entregar) $('total').textContent = `Cambio ${pesos(Number(cambio.dataset.entregar))}`;
 }
 
 /**
@@ -1596,6 +1616,7 @@ function dondeHay(pieza, avisoInmediato, rechazo, cantidad = 1) {
       if (!datos || $('aviso').textContent !== avisoInmediato) return;
       $('aviso').textContent = avisoDondeHay(pieza.nombre, datos, cantidad);
       if (rechazo) rechazo.aviso = $('aviso').textContent;   // #946: el reintento tardío sigue reconociendo este aviso como el de su escaneo
+      if (datos.tiendas?.length && !datos.apartada && !datos.bulto && !datos.del_bulto) ofrecerApartar(pieza, datos.tiendas);   // #1161 (CAJA-09)
       const delBulto = datos.del_bulto;
       if (!delBulto || cantidad > delBulto.unidades || ticket !== lineas) return;
       const entro = cambiarTicket(() => {
@@ -1652,6 +1673,19 @@ function ofrecerEnMano(pieza, cantidad) {
   caja.replaceChildren(botonEnMano('La tengo en la mano: venderla', () => {
     caja.replaceChildren('¿Por qué no estaba?', ...Object.entries(MOTIVOS_EN_MANO).map(([clave, texto]) => botonEnMano(texto, () => agregarEnMano(pieza.codigo, clave, cantidad))));
   }));
+}
+// #1161 (CAJA-09): la pieza está en otra tienda. El enlace abre «Apartados» en otra pestaña con el código ya puesto, para apartarla y pedirla
+// sin salir de la caja. No toma el foco (ni con Tab): el Enter del lector sigue cayendo en #codigo.
+function ofrecerApartar(pieza, tiendas) {
+  const a = document.createElement('a');
+  a.href = `/pedidos?codigo=${encodeURIComponent(pieza.codigo)}`;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.tabIndex = -1;
+  a.className = 'apartar';
+  a.textContent = `Apartar y pedirla a ${tiendas.join(' o ')}`;
+  $('en-mano').hidden = false;
+  $('en-mano').append(a);
 }
 function agregarEnMano(codigo, motivo, cantidad) {
   ocultarEnMano();
@@ -2251,6 +2285,16 @@ async function cargarPedido(folio) {
   if (cobrando || pedidoCargado) return;   // otro escaneo ganó mientras se esperaba
   if (p.estado === 'apartado' && p.entrega === 'envio' && !p.liquidado_en)
     return avisoRojo(`El paquete P-${p.folio} recibe piezas y abonos en /pedidos. Liquídalo ahí para programar su viernes de envío.`);
+  // #1161 (CAJA-04): lo mismo que contesta el servidor al cobrar (#800), pero antes de cobrar en la terminal: un apartado se cobra en la tienda
+  // donde se recoge y con todas sus piezas ahí. Sin la tienda de esta caja (aún no la dijo /api/yo) o con un servidor anterior, lo decide él como hoy.
+  if (p.estado === 'apartado' && tiendaCaja && p.recoge_en && p.recoge_en !== tiendaCaja)
+    return avisoRojo(`El pedido P-${p.folio} se recoge en ${p.recoge_en_nombre || p.recoge_en}. Cóbralo en una caja de esa tienda.`);
+  const faltan = p.estado === 'apartado' ? (p.lineas ?? []).filter((l) => l.lista === false) : [];
+  if (faltan.length) {
+    const f = faltan[0];
+    const donde = f.en_camino ? `viene de ${f.desde_nombre || 'otra tienda'} y falta marcar «Ya llegó» en Avisos` : `está en ${f.tienda_nombre || f.tienda}`;
+    return avisoRojo(`Todavía falta ${f.nombre} (${f.codigo}) del pedido P-${p.folio}: ${donde}.${faltan.length > 1 ? ` Y ${faltan.length - 1} más.` : ''}`);
+  }
   const envioPagado = p.estado === 'apartado' && p.entrega === 'envio' && p.liquidado_en;
   // Apartado de revendedora (#575): sin anticipo, el cliente paga todo al recoger (o ya abonó una parte por transferencia).
   const sinAnticipo = p.estado === 'apartado' && p.entrega === 'tienda' && p.anticipo === 0 && Date.parse(p.vence_en) > Date.now();
@@ -2323,9 +2367,14 @@ async function cobrarConPedido(venta, boton = 'el mismo botón de cobro', siRech
 /* ---------- cobro: primero al disco, luego a la red ---------- */
 
 // Sin socio real la venta no gana Dolarones y no se puede ligar despues (#730). Devuelve la opcion elegida o '' si cierra.
-function preguntarSocio() {
+// #1161 (CAJA-10): dice cuánto ganaría con socio y, con los vales abiertos, el vale que sí se lleva sin socio (vales.ts: 5 D por cada $100).
+function preguntarSocio(aPagar = 0) {
   const d = $('dlg-socio');
-  $('dlg-socio-texto').textContent = 'Esta venta no tiene socio, así que no ganaría Dolarones.'
+  const gana = dolaronesGanados(aPagar);
+  const vale = valesHabilitados === true && !socio?.vale ? dolaronesGanados(aPagar, 5) : 0;
+  $('dlg-socio-texto').textContent = (gana > 0
+    ? `Esta venta no tiene socio. Con socio ganaría ${dolares(gana)} (= ${pesos(gana)} para su próxima compra)${vale > 0 ? `; sin socio se lleva solo un vale de ${dolares(vale)}` : ''}.`
+    : 'Esta venta no tiene socio, así que no ganaría Dolarones.')
     + (socio?.vale ? ` Los vales no se juntan con una membresía: si buscas al socio, ${valesCargados.length > 1 ? 'los vales salen' : 'el vale sale'} del ticket (puedes volver a escanear${valesCargados.length > 1 ? 'los' : 'lo'}). ${guiaVale(valesCargados)}` : '')
     + ' Para darlo de alta se abre una ventana y esta venta se queda aquí.';
   d.querySelector('[value="cobrar"]').textContent = socio?.vale ? (valesCargados.length > 1 ? 'Usar los vales sin socio' : 'Usar el vale sin socio') : 'No quiere ser socio: cobrar así';
@@ -2456,11 +2505,17 @@ async function cobrar(forma) {
     if (!$('banco-emisor').value) { pintar(); return errorClave({ campo: 'banco', error: 'Elige el banco de donde salió la transferencia (viene en el comprobante).' }); }
   }
   $('clave-error').textContent = '';
+  // #1161 (CAJA-02): sin red, una venta que espera al servidor (Dolarones, pedido, transferencia con clave) ni sale: el fetch fallaría sin
+  // mandar nada y dejaría el folio en duda, con la caja congelada. Solo sin duda previa: el reintento de un cobro en duda sigue como siempre (#933).
+  if (!previo && !navigator.onLine && (usados > 0 || pedidoCargado || transf)) {
+    $('codigo').focus();
+    return avisoRojo('Sin red: esta venta necesita conexión (lleva pedido, Dolarones o clave de transferencia). Cóbrala cuando vuelva la red; el ticket sigue aquí.');
+  }
 
   // Sin socio real (o solo con vale) y con red, nadie cobra sin preguntar (#730). Todo lo de arriba ya pasó: la ventana es lo último antes de cobrar.
   // Con el cobro en duda no se pregunta: el reintento va con el socio (o sin él) que ya se mandó, y la ventana ofrecería cambiarlo (#933).
   if (!previo && debePreguntarSocio(socio, navigator.onLine)) {
-    const r = await preguntarSocio();
+    const r = await preguntarSocio(t.aPagar);
     if (r !== 'cobrar') {
       if (r === 'alta') abrirAlta();
       $('socio').focus();
@@ -2529,8 +2584,9 @@ async function cobrar(forma) {
       // venta en cola con el mismo folio y el ticket deja el beneficio pendiente.
       let r, cuerpo;
       try {
+        // #1161 (CAJA-16): con una pieza «en la mano» o de bulto la venta no se encola: sin respuesta queda en duda. Espera 15 s, como las otras rutas.
         r = await fetch('/api/ventas', { method:'POST', headers:{ 'content-type':'application/json' },
-          body:JSON.stringify(venta), signal:AbortSignal.timeout(5000) });
+          body:JSON.stringify(venta), signal:AbortSignal.timeout(lineas.some((l) => l.en_mano || l.del_bulto) ? 15000 : 5000) });
         cuerpo = await r.json();
       } catch { /* respuesta desconocida: reintento idempotente al sincronizar */ }
       if (r && cuerpo && !r.ok && r.status < 500) {
@@ -2620,6 +2676,7 @@ async function cobrar(forma) {
     if (cobro.total !== t.total) fallas.unshift({ texto: `${avisoOtroTotal(cobro.total, t.total)} El ticket impreso lleva lo registrado. `
       + (forma === 'efectivo' && efectivo > 0 ? 'Entrega el cambio que dice aquí y avisa a gerencia.' : 'No vuelvas a cobrar: compara con lo que se cobró en la terminal o en la transferencia y llama a gerencia para cobrar o devolver la diferencia.') });
     for (const falla of fallas) pintarFalla(falla, nodoAviso);
+    if (forma === 'efectivo' && efectivo > 0 && $('cambio').dataset) $('cambio').dataset.entregar = String(cobro.cambio);   // #1161 (CAJA-13): pintar() lo pone en grande
     lineas = [];
     idVenta = null;
     pedidoCargado = null;
@@ -2869,7 +2926,7 @@ $('emitir-cupon').addEventListener('click', async () => {
   aviso.textContent = '';
   try {
     const r = await fetch('/api/cupones', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: idCuponManual, importe: importe * 100, motivo, aprobador: $('cupon-aprobador').value, pin }) });
+      body: JSON.stringify({ id: idCuponManual, importe: importe * 100, motivo, aprobador: $('cupon-aprobador').value, pin, caja: cajaActual() }) });
     const cuerpo = await r.json();
     if (!r.ok) throw new Error(cuerpo.error || 'No se pudo emitir el cupón.');
     $('cupon-pin').value = '';
