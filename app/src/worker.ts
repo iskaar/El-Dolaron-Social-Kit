@@ -3716,9 +3716,11 @@ export default {
 
   async scheduled(evento, env, ctx): Promise<void> {
     env = await aplicarOverridesEnv(env);
-    ctx.waitUntil(sincronizar(env));
+    // #1161: cada tarea con su propio catch y su log en JSON: una que falla no se lleva a las demás ni sale sin `mensaje`.
+    const fallo = (mensaje: string) => (error: unknown) => console.error(JSON.stringify({ mensaje, error: String(error).slice(0, 200) }));
+    ctx.waitUntil(sincronizar(env).catch(fallo('sincronización de Mercado Libre fallida')));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
-    ctx.waitUntil(vencerPedidos(env));
+    ctx.waitUntil(vencerPedidos(env).catch(fallo('vencimiento de pedidos fallido')));
     // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
     if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
     // #1118: pagos en línea con todas sus piezas separadas que no se aplicaron al separar (una falla). Aparte; `aplicarPendientes` no lanza.
@@ -3727,8 +3729,13 @@ export default {
     if (mpActivo(env)) ctx.waitUntil(avisarNoRecogidos(env));
     // #1118 (R3): pagos aprobados en Mercado Pago que ni la notificación ni el regreso del cliente registraron. Aparte; `buscarPagosPerdidos` no lanza.
     if (mpActivo(env)) ctx.waitUntil(buscarPagosPerdidos(env, ctx));
-    ctx.waitUntil(procesarColaRopa(env));
-    ctx.waitUntil((async () => { await procesarRecortes(env); await revisarRecortes(env); await ajustarRecortesViejos(env); })());
+    ctx.waitUntil(procesarColaRopa(env).catch(fallo('cola de ropa fallida')));
+    // En orden, pero un paso que falla no se salta los siguientes (#1161).
+    ctx.waitUntil((async () => {
+      await procesarRecortes(env).catch(fallo('recortes fallidos'));
+      await revisarRecortes(env).catch(fallo('revisión de recortes fallida'));
+      await ajustarRecortesViejos(env).catch(fallo('ajuste de recortes viejos fallido'));
+    })());
     // #888: portadas con IA (apagado por omisión). Aparte de los recortes: tarda más y un fallo no frena al otro.
     ctx.waitUntil(procesarPortadas(env).catch((error) => console.error(JSON.stringify({ mensaje: 'portadas fallidas', error: String(error).slice(0, 200) }))));
     // #718: UPCitemdb va después, para no competir con el relleno de las referencias de Target.
