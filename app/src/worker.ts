@@ -42,7 +42,7 @@ import { rutaGastos } from './gastos.ts';
 import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
 import { aplicarOverridesEnv, rutaCm } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
-import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto } from './bultos.ts';
+import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto, bultosPorRecibir } from './bultos.ts';
 import { rutaTraspasos, avisosDeTraspasos } from './traspasos.ts';
 import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO } from './piezas.ts';
 import { rutaSolicitudesPrecio, crearSolicitud } from './solicitudes-precio.ts';
@@ -3252,6 +3252,7 @@ export default {
         const ml = gerencia || tienda === TIENDA_CENTRAL ? await (await avisosPendientes(env)).json() as object : { ventas_ml: [] };
         return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas), traspasos: await avisosDeTraspasos(env, tiendas, gerencia),   // #1141: pedir una pieza a otra tienda
           recolecciones: await recoleccionesSinFirma(env, tiendas, correo),   // #1018: entregas de hoy que la caja aún no firma
+          bultos: await bultosPorRecibir(env, tienda),   // T3-05 (#1161): bultos cerrados hacia la tienda de esta terminal (sin traspasos)
           whatsapp: await esperandoWhatsApp(env, [tienda]),
           chat: await ultimoDeChat(env, tienda, gerencia) });   // #1114: id del último mensaje interno que no escribió esta tienda (0 = nada)   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
       }

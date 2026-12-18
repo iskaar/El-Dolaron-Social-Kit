@@ -437,11 +437,13 @@ function filaTraspaso(t) {
     b.addEventListener('click', () => marcarTraspaso(t, a, b));
     return b;
   });
-  return h('div', { class: `venta${t.situacion === 'rechazada' || t.situacion === 'no_llego' ? ' mal' : ''}` },
+  // T3-09 (#1161): cuánto lleva esperando (pedida o en camino); pasado su plazo se resalta y lo dice. Nada vence solo.
+  const espera = t.dias === undefined ? '' : ` · ${t.atrasado ? '⚠ ' : ''}${t.situacion === 'pedida' ? 'pedida hace' : 'en camino hace'} ${t.dias < 1 ? 'menos de un día' : `${t.dias} día${t.dias === 1 ? '' : 's'}`}`;
+  return h('div', { class: `venta${t.situacion === 'rechazada' || t.situacion === 'no_llego' || t.atrasado ? ' mal' : ''}` },
     h('img', { src: `/api/foto/${encodeURIComponent(t.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }),
     h('div', {},
       h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, t.codigo), ' · ', t.nombre),
-      h('div', { class: 'nota' }, `${t.cantidad} ${t.cantidad === 1 ? 'pieza' : 'piezas'} · de ${t.origen_nombre} a ${t.destino_nombre} · pidió ${t.pedido_por_nombre}`),
+      h('div', { class: 'nota' }, `${t.cantidad} ${t.cantidad === 1 ? 'pieza' : 'piezas'} · de ${t.origen_nombre} a ${t.destino_nombre} · pidió ${t.pedido_por_nombre}${espera}`),
       t.nota ? h('div', { class: 'nota' }, `Nota: ${t.nota}`) : null,
       h('div', { class: 'accion' }, textoTraspaso(t)),
       botones.length ? h('div', { class: 'botones' }, ...botones) : null));
