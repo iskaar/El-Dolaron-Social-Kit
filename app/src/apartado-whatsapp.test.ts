@@ -151,6 +151,22 @@ test('apartar: se recoge en la tienda donde está la pieza', async () => {
   t.db.close();
 });
 
+test('apartar (#1161 WA-05): con la pieza en dos tiendas se recoge en la que eligió la persona; una tienda inválida se ignora', async () => {
+  const t = mundo();
+  const p = pieza(t.db);   // 1 en Soledad
+  t.db.prepare("insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) values (?, 'salk', 1, '')").run(p.id);
+  const r = await apartar(t, p.codigo, { tienda: 'salk' });
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  const d = fila(t.db, 'select d.recoge_en, l.tienda from pedidos d join pedido_lineas l on l.pedido_id = d.id where d.folio = ?', r.cuerpo.pedido.folio);
+  assert.deepEqual([d.recoge_en, d.tienda], ['salk', 'salk']);
+  assert.equal(stockDe(t.db, p.id), 1);   // la de Soledad sigue a la venta
+  const q = pieza(t.db);
+  const r2 = await apartar(t, q.codigo, { tienda: 'no-es-tienda' });
+  assert.equal(r2.status, 201, JSON.stringify(r2.cuerpo));
+  assert.equal(fila(t.db, 'select recoge_en from pedidos where folio = ?', r2.cuerpo.pedido.folio).recoge_en, 'soledad');
+  t.db.close();
+});
+
 test('comprobante: la foto queda como pago reportado del apartado más antiguo por pagar; el apartado no vence y no se da por pagado', async () => {
   const t = mundo();
   red(t);
@@ -177,6 +193,23 @@ test('comprobante: la foto queda como pago reportado del apartado más antiguo p
   // /pedidos lo muestra como pago por WhatsApp, a nombre de la persona.
   const lista = (await t.pedir('/api/pedidos', undefined, 'GET')).cuerpo.pedidos.find((x: any) => x.folio === a);
   assert.deepEqual([lista.reporte.revendedora, lista.reporte.por_whatsapp, lista.reporte.desde_portal], ['Carla Cliente', 1, 0]);
+  t.db.close();
+});
+
+test('comprobante (#1161 WA-04): con `folio` del mismo chat paga ese apartado; un folio ajeno o inválido cae en el más antiguo', async () => {
+  const t = mundo();
+  const r1 = red(t, null);   // ilegibles: sin clave, para que dos reportes no choquen por clave repetida
+  const a = (await apartar(t, pieza(t.db).codigo)).cuerpo.pedido.folio as number;
+  const b = (await apartar(t, pieza(t.db).codigo)).cuerpo.pedido.folio as number;
+  const ajeno = (await apartar(t, pieza(t.db).codigo, { telefono: '4449999999', chat: '5214449999999' })).cuerpo.pedido.folio as number;
+  const con = (folio: unknown) => worker.fetch!(new Request(`https://tienda.interno/api/asistente/comprobante?telefono=${TELEFONO}&id=${crypto.randomUUID()}&folio=${folio}`,
+    { method: 'POST', headers: { 'content-type': 'image/jpeg', ...cabecera }, body: JPEG }) as never, t.env, t.ctx as never)
+    .then(async (r) => [r.status, ((await r.json()) as any).folio]);
+  assert.deepEqual(await con(b), [201, b]);
+  assert.deepEqual(await con(ajeno), [201, a]);   // el folio de otro teléfono no cuenta: el más antiguo por pagar
+  assert.deepEqual(await con('x'), [409, a]);     // ya no queda otro por pagar: el que está en revisión
+  assert.equal(fila(t.db, 'select count(*) as n from pagos_reportados r join pedidos d on d.id = r.pedido_id where d.folio = ?', ajeno).n, 0);
+  r1.restaurar();
   t.db.close();
 });
 
@@ -219,7 +252,7 @@ test('la tienda acepta el pago con el abono de siempre: la persona recibe «pago
   assert.equal(r.meta[0].url, 'https://graph.facebook.com/v26.0/2222/messages');   // sale del número que recibió el chat
   assert.equal(r.meta[0].cuerpo.to, CHAT);
   const texto = r.meta[0].cuerpo.text.body as string;
-  assert.match(texto, new RegExp(`^✅ Pago confirmado: recibimos \\$100\\.00 de tu apartado P-${folio}\\.\\nTe lo guardamos hasta el \\d{1,2} de [a-z]+ en la tienda Soledad\\. Al recoger pagas \\$180\\.00\\.$`));
+  assert.match(texto, new RegExp(`^✅ Pago confirmado: recibimos \\$100\\.00 de tu apartado P-${folio}\\.\\nTe lo guardamos hasta el \\d{1,2} de [a-z]+ en la tienda Soledad\\. Al recoger pagas \\$180\\.00\\.\\n📍 Jardín Hidalgo 129\\n🕒 Todos los días · 11:00 a\\. m\\. a 8:00 p\\. m\\.$`));   // #1161 (WA-09): con dirección y horario
   const historial = JSON.parse(kv.guardados.get(`historial:${CHAT}`)!);
   assert.equal(historial.length, 2);
   assert.equal(historial[1].content, `Recibí tu comprobante.\n${texto}`);

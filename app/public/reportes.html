@@ -335,6 +335,10 @@
     .riel { flex-direction: row; overflow-x: auto; padding-block: 6px; padding-right: max(16px, env(safe-area-inset-right, 0px)); z-index: 6;
       background: var(--pagina); border-bottom: 1px solid var(--borde); scrollbar-width: none; }
     .riel a { white-space: nowrap; padding: 7px 11px; }
+    /* Pista de que hay más pestañas y atajos a la derecha: el borde se desvanece (#1161, UX-09) */
+    .riel, .fila-periodo { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+    .riel { padding-right: max(36px, env(safe-area-inset-right, 0px)); }
+    .fila-periodo .seg { margin-right: 28px; }
     .riel .grupo { display: none; }
     .trabajo { border-left: 0; padding-left: max(16px, env(safe-area-inset-left, 0px)); }
     .filtros { position: static; flex-direction: column; align-items: stretch; gap: 8px; }
@@ -364,6 +368,9 @@
     .tabla.fija .ordena { white-space: normal; text-align: right; }
     .tabla.fija:not(.todas) .baja { display: none; }
     .cols-todas { display: inline-block; margin: 0 0 8px; }
+    /* «Ver tabla» y «CSV» de cada panel: objetivo de toque de 44 px y separados entre si (#1161). */
+    .alterna, .csv-panel { min-height: 44px; padding: 0 8px; }
+    .csv-panel { margin-left: 0; }
   }
   @media (prefers-reduced-motion: reduce) { main { transition: none; } }
 
@@ -396,7 +403,7 @@
 <header class="barra"><div class="dentro gutter">
   <h1><b>El Dolarón</b> · Reportes</h1>
   <span class="hora" id="actualizado"></span>
-  <a href="/admin">← Cola de revisión</a>
+  <a href="/admin">← Ajustes</a>
   <a href="/cm">Centro de mando</a>
   <a href="/caja">Caja →</a>
 </div></header>
@@ -1166,6 +1173,7 @@ for (const id of ['f-desde', 'f-hasta']) {
 // #798: las ventas, el corte, los retiros y los tickets se acotan a una tienda; #1109: tambien lo que hay en piso y los dias en venta (Inventario). «Dónde está» y el resto de Inventario, no.
 $('f-tienda').addEventListener('change', () => {
   tiendaActual = $('f-tienda').value;
+  $('f-caja').value = ''; $('f-cajero').value = '';   // la caja y el cajero de otra tienda dejarian la lista vacia (#1161)
   recargar();
 });
 function pintarTiendas() {
@@ -1264,27 +1272,48 @@ function consultaResumen() {
   return q;
 }
 
+// #1161: la consulta (periodo, tienda, comparacion, grano) que produjo `datosResumen`, y la peticion en vuelo: Ventas solo reusa un resumen de su misma consulta.
+let consultaDeResumen = '';
+let resumenEnVuelo = null;   // { consulta, promesa }
+/** El resumen de la consulta actual para Ventas: el ya cargado si es de ella, el que esta en camino si es de ella, o uno nuevo. */
+function resumenVigente() {
+  const consulta = consultaResumen().toString();
+  if (!pendientes.has('resumen') && datosResumen && consultaDeResumen === consulta) return datosResumen;
+  if (resumenEnVuelo?.consulta === consulta) return resumenEnVuelo.promesa;
+  pendientes.delete('resumen');
+  return cargarResumen();
+}
+
 /** Pide /api/reportes/resumen y pinta Resumen. Devuelve la respuesta (Ventas la reusa) o null si fallo o llego tarde. */
-async function cargarResumen() {
+function cargarResumen() {
+  const consulta = consultaResumen().toString();
+  const promesa = pedirResumen(consulta);
+  resumenEnVuelo = { consulta, promesa };
+  return promesa;
+}
+async function pedirResumen(consulta) {
   const turno = ++turnoResumen;
   $('resumen-cuerpo').classList.add('pidiendo');   // se queda el cuadro anterior, atenuado: sin saltos
   try {
-    const respuesta = await fetch(`/api/reportes/resumen?${consultaResumen()}`);
+    const respuesta = await fetch(`/api/reportes/resumen?${consulta}`);
     const d = await respuesta.json().catch(() => ({}));
     if (turno !== turnoResumen) return null;   // llego tarde: ya se pidio otra cosa
     if (!respuesta.ok) {
       $('r-estado').textContent = d.error ?? 'No se pudo cargar el resumen.';
       $('r-estado').hidden = false;
+      pendientes.add('resumen');   // volver a Resumen lo pide otra vez (#1161)
       return null;
     }
     datosResumen = d;
+    consultaDeResumen = consulta;
     pintarResumenEjecutivo();
     return d;
   } catch {
-    if (turno === turnoResumen) { $('r-estado').textContent = 'No se pudo cargar el resumen. Revisa la conexión.'; $('r-estado').hidden = false; }
+    if (turno === turnoResumen) { $('r-estado').textContent = 'No se pudo cargar el resumen. Revisa la conexión.'; $('r-estado').hidden = false; pendientes.add('resumen'); }
     return null;
   } finally {
     if (turno === turnoResumen) $('resumen-cuerpo').classList.remove('pidiendo');
+    if (resumenEnVuelo?.consulta === consulta && turno === turnoResumen) resumenEnVuelo = null;
   }
 }
 
@@ -1744,18 +1773,18 @@ async function cargarVentas() {
   $('ventas-cuerpo').classList.add('pidiendo');   // se queda el cuadro anterior, atenuado: sin saltos
   const falla = (texto) => { $('v-estado').textContent = texto; $('v-estado').hidden = false; };
   try {
-    // El resumen se pide una sola vez por periodo: si Resumen ya lo trajo, no se repite.
-    const [resumen, respuesta, legado] = await Promise.all([pendientes.delete('resumen') ? cargarResumen() : datosResumen, fetch(`/api/reportes/ventas?${consultaResumen()}`), pedirPartes(PARTES_VENTAS)]);
+    // El resumen se pide una sola vez por periodo: si Resumen ya lo trajo (o lo esta trayendo) para esta misma consulta, no se repite (#1161).
+    const [resumen, respuesta, legado] = await Promise.all([resumenVigente(), fetch(`/api/reportes/ventas?${consultaResumen()}`), pedirPartes(PARTES_VENTAS)]);
     const v = await respuesta.json().catch(() => ({}));
     if (turno !== turnoVentas) return;   // llego tarde: ya se pidio otra cosa
-    if (!respuesta.ok) { falla(v.error ?? 'No se pudieron cargar las ventas.'); return; }
-    if (!resumen) { falla('No se pudo cargar el resumen del periodo. Revisa la conexión.'); return; }
+    if (!respuesta.ok) { falla(v.error ?? 'No se pudieron cargar las ventas.'); pendientes.add('ventas'); return; }
+    if (!resumen || resumen !== datosResumen) { falla('No se pudo cargar el resumen del periodo. Revisa la conexión.'); pendientes.add('ventas'); return; }
     datosVentas = v;
     pintarVentasNuevas();
     if (!legado) { falla('No se pudieron cargar el mapa de horas, las categorías, los descuentos y las revendedoras. Revisa la conexión.'); pendientes.add('ventas'); return; }
     pintarVentas(reporte, resumen.totales.ventas); pintarDescuentos(reporte); pintarRevendedoras(reporte);
   } catch {
-    if (turno === turnoVentas) falla('No se pudieron cargar las ventas. Revisa la conexión.');
+    if (turno === turnoVentas) { falla('No se pudieron cargar las ventas. Revisa la conexión.'); pendientes.add('ventas'); }
   } finally {
     if (turno === turnoVentas) $('ventas-cuerpo').classList.remove('pidiendo');
   }
@@ -1780,7 +1809,7 @@ async function cargarClientes() {
     const respuesta = await fetch(`/api/reportes/clientes?${consultaResumen()}`);
     const r = await respuesta.json().catch(() => ({}));
     if (turno !== turnoClientes) return;
-    if (!respuesta.ok) { caja.innerHTML = `<p class="vacio">${escapar(r.error ?? 'No se pudo cargar la vista de Clientes.')}</p>`; return; }
+    if (!respuesta.ok) { caja.innerHTML = `<p class="vacio">${escapar(r.error ?? 'No se pudo cargar la vista de Clientes.')}</p>`; pendientes.add('clientes'); return; }
     datosClientes = r;
     caja.innerHTML = Clientes.vistaClientes(r);
     $('c-kpis').innerHTML = tarjetasHtml(Clientes.tarjetasClientes(r));
@@ -1788,7 +1817,7 @@ async function cargarClientes() {
     textoAnterior();
     dibujarClientes();
   } catch {
-    if (turno === turnoClientes) caja.innerHTML = '<p class="vacio">No se pudo cargar la vista de Clientes. Revisa la conexión.</p>';
+    if (turno === turnoClientes) { caja.innerHTML = '<p class="vacio">No se pudo cargar la vista de Clientes. Revisa la conexión.</p>'; pendientes.add('clientes'); }   // volver a la vista reintenta (#1161)
   } finally {
     if (turno === turnoClientes) caja.style.opacity = '';
   }
@@ -1870,12 +1899,12 @@ async function cargarDolarones() {
     const respuesta = await fetch(`/api/reportes/dolarones?${q}`);
     const r = await respuesta.json().catch(() => ({}));
     if (turno !== turnoDolarones) return;
-    if (!respuesta.ok) { $('dolarones-contenido').innerHTML = `<p class="vacio">${escapar(r.error ?? 'No se pudo cargar la vista de Dolarones.')}</p>`; return; }
+    if (!respuesta.ok) { $('dolarones-contenido').innerHTML = `<p class="vacio">${escapar(r.error ?? 'No se pudo cargar la vista de Dolarones.')}</p>`; pendientes.add('dolarones'); return; }
     datosDolarones = r;
     $('dolarones-contenido').innerHTML = vistaDolarones(r);
     dibujarDolarones();
   } catch {
-    if (turno === turnoDolarones) $('dolarones-contenido').innerHTML = '<p class="vacio">No se pudo cargar la vista de Dolarones. Revisa la conexión.</p>';
+    if (turno === turnoDolarones) { $('dolarones-contenido').innerHTML = '<p class="vacio">No se pudo cargar la vista de Dolarones. Revisa la conexión.</p>'; pendientes.add('dolarones'); }   // volver a la vista reintenta (#1161)
   }
 }
 new ResizeObserver(() => dibujarDolarones()).observe($('dolarones-contenido'));
@@ -1900,7 +1929,7 @@ async function cargarInventario() {
     const [respuesta, legado] = await Promise.all([fetch(`/api/reportes/inventario?${q}`), pedirPartes(['inventario', 'merma', 'precio_sugerido', 'dias_en_venta'])]);
     const r = await respuesta.json().catch(() => ({}));
     if (turno !== turnoInventario) return;
-    if (!respuesta.ok) { fallo(r.error ?? 'No se pudo cargar la vista de Inventario.'); return; }
+    if (!respuesta.ok) { fallo(r.error ?? 'No se pudo cargar la vista de Inventario.'); pendientes.add('inventario'); return; }
     datosInventario = r;
     const html = vistaInventario(r);
     $('inv-flujo').innerHTML = html.flujo;
@@ -1911,7 +1940,7 @@ async function cargarInventario() {
     else { pendientes.add('inventario'); $('inv-kpis').innerHTML = tarjetasInventario(r, null, tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? ''); for (const id of ['merma-detalle', 'piso-resumen', 'precio-sugerido', 'dias-en-venta']) $(id).innerHTML = '<div class="vacio">No se pudo cargar. Revisa la conexión.</div>'; }
     dibujarInventario();
   } catch {
-    if (turno === turnoInventario) fallo('No se pudo cargar la vista de Inventario. Revisa la conexión.');
+    if (turno === turnoInventario) { fallo('No se pudo cargar la vista de Inventario. Revisa la conexión.'); pendientes.add('inventario'); }   // volver a la vista reintenta (#1161)
   }
 }
 new ResizeObserver(() => dibujarInventario()).observe($('v-inventario'));
@@ -1927,7 +1956,7 @@ async function cargarEquipo() {
     if (!r.ok) throw new Error(datos.error);
     pintarEquipo(datos);
   } catch (error) {
-    if (turno === turnoEquipo) caja.innerHTML = `<div class="vacio">${escapar(error.message || 'No se pudo cargar el equipo.')}</div>`;
+    if (turno === turnoEquipo) { caja.innerHTML = `<div class="vacio">${escapar(error.message || 'No se pudo cargar el equipo.')}</div>`; pendientes.add('equipo'); }   // volver a la vista reintenta (#1161)
   } finally {
     if (turno === turnoEquipo) caja.style.opacity = '';
   }
@@ -1950,7 +1979,7 @@ async function cargarControl() {
     if (legado) { pintarCancelaciones(reporte); pintarAperturas(reporte); }
     else { pendientes.add('control'); for (const id of ['cancelaciones-detalle', 'aperturas-cajon']) $(id).innerHTML = '<div class="vacio">No se pudo cargar el detalle. Revisa la conexión.</div>'; }
   } catch (error) {
-    if (turno === turnoControl) caja.innerHTML = `<div class="vacio">${escapar(error.message || 'No se pudo cargar el control.')}</div>`;
+    if (turno === turnoControl) { caja.innerHTML = `<div class="vacio">${escapar(error.message || 'No se pudo cargar el control.')}</div>`; pendientes.add('control'); }   // volver a la vista reintenta (#1161)
   } finally {
     if (turno === turnoControl) caja.style.opacity = '';
   }
@@ -2361,7 +2390,10 @@ async function cargarTickets(mas = false) {
     $('tickets-rango').insertAdjacentHTML('beforeend', r.tickets.map((t) => renglonTicket(t, { completo: true, fechas: FECHAS_TICKET })).join(''));
     $('tickets-mas').hidden = !r.hay_mas;
   } catch {
-    $('tickets-rango').innerHTML = '<div class="vacio">No se pudieron cargar los tickets.</div>';
+    if (turno !== turnoTickets) return;   // una peticion vieja que falla no borra la lista nueva (#1161)
+    if (!mas) $('tickets-resumen').innerHTML = '';   // las tarjetas eran de los filtros anteriores
+    $('tickets-rango').innerHTML = '<div class="vacio">No se pudieron cargar los tickets. Revisa la conexión.</div>';
+    if (!mas) pendientes.add('tickets');   // volver a la vista reintenta
   }
 }
 for (const id of ['f-forma', 'f-caja', 'f-cajero', 'f-estado', 'f-socio', 'f-dolarones']) {
@@ -2380,11 +2412,15 @@ $('tickets-rango').addEventListener('click', async (e) => {
   if (!fila) return;
   $('ticket-contenido').innerHTML = '<p class="nota">Cargando…</p>';
   $('dialogo-ticket').showModal();
-  const r = await fetch(`/api/ventas/${fila.dataset.ticket}`);
-  const cuerpo = await r.json().catch(() => ({}));
-  $('ticket-contenido').innerHTML = r.ok
-    ? pintarDetalle(cuerpo, { fechas: FECHAS_TICKET })
-    : `<p class="nota" style="color:var(--mal)">${escapar(cuerpo.error ?? 'No se pudo abrir el ticket.')}</p>`;
+  try {
+    const r = await fetch(`/api/ventas/${fila.dataset.ticket}`);
+    const cuerpo = await r.json().catch(() => ({}));
+    $('ticket-contenido').innerHTML = r.ok
+      ? pintarDetalle(cuerpo, { fechas: FECHAS_TICKET })
+      : `<p class="nota" style="color:var(--mal)">${escapar(cuerpo.error ?? 'No se pudo abrir el ticket.')}</p>`;
+  } catch {   // sin red: no se queda en «Cargando…» (#1161)
+    $('ticket-contenido').innerHTML = '<p class="nota" style="color:var(--mal)">No se pudo abrir el ticket. Revisa la conexión.</p>';
+  }
 });
 $('ticket-cerrar').addEventListener('click', () => $('dialogo-ticket').close());
 
@@ -2448,5 +2484,6 @@ pintarPeriodo();
 mostrarVista(true);
 cargarBase();
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

@@ -69,6 +69,7 @@ test('imagen: sirve la portada en espera o la publicada solo en su estado, sin c
   let r = await pedir();
   assert.equal(r.status, 200);
   assert.equal(r.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual([r.headers.get('x-content-type-options'), r.headers.get('content-security-policy')], ['nosniff', 'sandbox']);   // #1161 (SEG-05)
   assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [7]);
   poner(t, 'lista', 'ia');
   r = await pedir();

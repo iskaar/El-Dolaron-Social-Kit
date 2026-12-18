@@ -104,14 +104,14 @@ test('exporta los tickets a CSV: encabezado, centavos, hora de la tienda y los m
   assert.ok(todos.texto.startsWith('﻿'), 'BOM para Excel');
   const filas = filasCsv(todos.texto);
   assert.deepEqual(filas[0], ['fecha', 'ticket', 'caja', 'cajero', 'forma_pago', 'estado', 'piezas', 'cantidad', 'total', 'devuelto',
-    'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta']);
+    'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta', 'tienda', 'tienda_acreditada']);
   assert.equal(filas.length, 5);   // encabezado + 4 tickets, todos: no se pagina
   const por = (id: string) => filas.find((f) => f[1] === id)!;
   assert.equal(por(efectivo.id)[0], `${tienda21} 21:05`);
   assert.deepEqual(por(efectivo.id).slice(2), [
-    'Caja 1', DUENO, 'efectivo', 'vigente', 'Ventilador', '1', '250.00', '0.00', '0.00', '0.00', '250.00', 'no', '', '']);
+    'Caja 1', DUENO, 'efectivo', 'vigente', 'Ventilador', '1', '250.00', '0.00', '0.00', '0.00', '250.00', 'no', '', '', 'Soledad', 'Soledad']);
   // Devolvio 1 de 2: el ticket vale lo que queda.
-  assert.deepEqual(por(doble.id).slice(5), ['con devoluciones', 'Ventilador', '2', '500.00', '250.00', '0.00', '0.00', '250.00', 'no', '', '']);
+  assert.deepEqual(por(doble.id).slice(5), ['con devoluciones', 'Ventilador', '2', '500.00', '250.00', '0.00', '0.00', '250.00', 'no', '', '', 'Soledad', 'Soledad']);
   // Un cancelado ya no vale nada, aunque conserve su total.
   assert.deepEqual(por(cancelada.id).slice(5, 13), ['cancelado', 'Ventilador', '1', '250.00', '0.00', '0.00', '0.00', '0.00']);
 
@@ -177,4 +177,95 @@ test('A4: «Ver más tickets» oculto de verdad: el display de su clase no le ga
   const html = readFileSync('public/reportes.html', 'utf8');
   assert.match(html, /<button id="tickets-mas"[^>]*class="ver-mas" hidden>/);
   assert.match(html, /\.ver-mas\[hidden\]\s*\{\s*display:\s*none;?\s*\}/);
+});
+
+test('#1161 REP-04: los CSV de tickets y de ventas dicen la tienda que cobró y la acreditada; ventas.csv, el ticket y la caja', async () => {
+  const { db, pedir, pedirTexto } = tienda();
+  const venta = await vender(pedir, 'Caja 1');
+  db.prepare(`update ventas set tienda = 'salk', caja = 'Salk 1', tienda_acreditada = 'romero' where id = ?`).run(venta.id);
+  const t = filasCsv((await pedirTexto('/api/reportes/tickets.csv?dias=7')).texto);
+  const fila = t.find((f) => f[1] === venta.id)!;
+  assert.deepEqual(fila.slice(-2), ['Avenida Salk', 'Coronel Romero']);
+  const v = filasCsv((await pedirTexto('/api/reportes/ventas.csv')).texto);
+  assert.deepEqual(v[0].slice(-4), ['ticket', 'caja', 'tienda', 'tienda_acreditada']);
+  assert.deepEqual(v[0].slice(0, 12), ['fecha', 'forma_pago', 'cancelada', 'cancelada_por', 'motivo_cancelacion',
+    'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas'], 'las columnas de siempre no se mueven');
+  assert.deepEqual(v.find((f) => f[12] === venta.id)!.slice(-4), [venta.id, 'Salk 1', 'Avenida Salk', 'Coronel Romero']);
+});
+
+test('#1161 REP-09: con una tienda elegida, los selectores de caja y cajero solo traen lo de sus ventas', async () => {
+  const { db, pedir } = tienda();
+  const salk = await vender(pedir, 'Caja 1');
+  await vender(pedir, 'Caja 2');
+  db.prepare(`update ventas set tienda = 'salk', caja = 'Salk 1', cajero = 'cajera.salk@prueba.mx' where id = ?`).run(salk.id);
+  const todos = (await tickets(pedir)).cuerpo;
+  assert.deepEqual(todos.cajas, ['Caja 2', 'Salk 1']);
+  const deSalk = (await tickets(pedir, '&tienda=salk')).cuerpo;
+  assert.deepEqual(deSalk.cajas, ['Salk 1']);
+  assert.deepEqual(deSalk.cajeros, ['cajera.salk@prueba.mx']);
+  assert.deepEqual((await tickets(pedir, '&tienda=romero')).cuerpo.cajas, []);
+});
+
+test('#1161 REP-13: «Vendido» y «Piezas» de la lista son solo de El Dolaron, como Resumen', async () => {
+  const { db, pedir } = tienda();
+  db.prepare('update productos set stock = 100 where id = ?').run(PRODUCTO);
+  const mixto = await vender(pedir, 'Caja 1', { lineas: [{ producto_id: PRODUCTO, cantidad: 2 }], efectivo: 50000 });
+  await vender(pedir, 'Caja 1');
+  // Una de las dos piezas del primer ticket es de otro dueño (FEP).
+  const linea = db.prepare('select id from venta_lineas where venta_id = ?').get(mixto.id) as { id: number };
+  db.prepare(`update venta_lineas set cantidad = 1 where id = ?`).run(linea.id);
+  db.prepare(`insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad, propietario, cancelada_cantidad)
+              values (?, ?, 'FEP-1', 'De FEP', 25000, 1, 'fep', 0)`).run(mixto.id, PRODUCTO);
+  const lista = (await tickets(pedir)).cuerpo.resumen;
+  const reporte = (await pedir('/api/reportes?dias=7&partes=resumen')).cuerpo.resumen;
+  assert.equal(lista.vendido, reporte.total);
+  assert.equal(lista.vendido, 50000);
+  assert.equal(lista.piezas, 2);
+  assert.equal(lista.tickets, 2);
+});
+
+// Pruebas de la pantalla por su código (como A4): no hay DOM en estas pruebas.
+const pantalla = () => readFileSync('public/reportes.html', 'utf8');
+const cuerpoDe = (html: string, firma: string) => {
+  const i = html.indexOf(firma);
+  assert.ok(i >= 0, firma);
+  return html.slice(i, html.indexOf('\n}\n', i));
+};
+
+test('#1161 REP-02: Ventas solo reusa el resumen de su misma consulta, y un resumen fallido se vuelve a pedir', () => {
+  const html = pantalla();
+  const vigente = cuerpoDe(html, 'function resumenVigente()');
+  assert.match(vigente, /consultaDeResumen === consulta\) return datosResumen/);
+  assert.match(vigente, /resumenEnVuelo\?\.consulta === consulta\) return resumenEnVuelo\.promesa/);
+  assert.match(cuerpoDe(html, 'async function cargarVentas()'), /resumenVigente\(\)/);
+  assert.doesNotMatch(cuerpoDe(html, 'async function cargarVentas()'), /pendientes\.delete\('resumen'\) \? cargarResumen\(\) : datosResumen/);
+  const pedir = cuerpoDe(html, 'async function pedirResumen(consulta)');
+  assert.match(pedir, /consultaDeResumen = consulta/);
+  assert.equal(pedir.match(/pendientes\.add\('resumen'\)/g)?.length, 2, 'al fallar la respuesta y al fallar la red');
+});
+
+test('#1161 REP-03: una vista que falló se vuelve a pedir al regresar a ella', () => {
+  const html = pantalla();
+  for (const [fn, vista, veces] of [['cargarClientes', 'clientes', 2], ['cargarDolarones', 'dolarones', 2], ['cargarInventario', 'inventario', 3],
+    ['cargarEquipo', 'equipo', 1], ['cargarControl', 'control', 2], ['cargarVentas', 'ventas', 4]] as const) {
+    const cuerpo = cuerpoDe(html, `async function ${fn}(`);
+    assert.ok((cuerpo.match(new RegExp(`pendientes\\.add\\('${vista}'\\)`, 'g'))?.length ?? 0) >= veces, fn);
+  }
+});
+
+test('#1161 REP-10 y REP-09: Tickets no deja tarjetas viejas ni se queda en «Cargando…»; cambiar de tienda limpia caja y cajero', () => {
+  const html = pantalla();
+  const tickets = cuerpoDe(html, 'async function cargarTickets(');
+  assert.match(tickets, /catch \{\s*if \(turno !== turnoTickets\) return;/);
+  assert.match(tickets, /\$\('tickets-resumen'\)\.innerHTML = '';/);
+  const abrir = html.slice(html.indexOf("$('tickets-rango').addEventListener('click'"), html.indexOf("$('ticket-cerrar')"));
+  assert.match(abrir, /try \{[\s\S]*catch \{[\s\S]*No se pudo abrir el ticket/);
+  const tienda = html.slice(html.indexOf("$('f-tienda').addEventListener('change'"), html.indexOf('function pintarTiendas'));
+  assert.match(tienda, /\$\('f-caja'\)\.value = ''; \$\('f-cajero'\)\.value = '';/);
+});
+
+test('#1161 REP-14: «Ver tabla» y «CSV» de cada panel miden 44 px en el celular', () => {
+  const html = pantalla();
+  const celular = html.slice(html.indexOf('@media (max-width: 860px)'), html.indexOf('@media (prefers-reduced-motion'));
+  assert.match(celular, /\.alterna, \.csv-panel \{ min-height: 44px;/);
 });

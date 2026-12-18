@@ -27,7 +27,7 @@
   button:disabled { opacity:.6; }
   #estado { min-height:20px; color:var(--suave); font-size:14px; }
   #estado:empty { display:none; }
-  #estado.error { color:var(--rojo); }
+  #estado.error, #estado-saldo.error, #estado-desde.error { color:var(--rojo); }
   .tienda { border:1px solid var(--linea); border-radius:10px; padding:12px; display:grid; gap:10px; }
   .tienda + .tienda { margin-top:10px; }
   .resumen { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
@@ -35,7 +35,7 @@
   .total { font-size:24px; font-weight:750; font-variant-numeric:tabular-nums; }
   .suave { color:var(--suave); font-size:13px; }
   .panel { display:grid; gap:10px; border-top:1px solid var(--linea); padding-top:10px; }
-  .corte { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--linea); }
+  .corte { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--linea); min-height:44px; cursor:pointer; }   /* #1161: todo el renglón es el toque */
   .corte input { width:24px; min-height:24px; flex:none; }
   .corte span { flex:1; font-size:14px; }
   .corte b { font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -67,7 +67,7 @@
 <main>
   <section>
     <h2>Efectivo de gerencia</h2>
-    <div id="saldo"></div>
+    <div id="saldo"><p class="suave">Cargando…</p></div>
     <div id="acciones" class="campos" hidden>
       <button type="button" data-forma="deposito">Depósito al banco</button>
       <button type="button" data-forma="otro" class="claro">Otro movimiento</button>
@@ -90,11 +90,13 @@
         <button type="button" class="claro" id="cancelar-forma">Cancelar</button>
       </div>
     </form>
+    <!-- #1161: lo que responden depósito, movimiento y arqueo se ve aquí, junto al botón, no en otra sección -->
+    <p id="estado-saldo" role="status" aria-live="polite"></p>
   </section>
   <section>
     <h2>Pendiente de recoger</h2>
     <p id="estado" role="status" aria-live="polite"></p>
-    <div id="tiendas"></div>
+    <div id="tiendas"><p class="suave">Cargando…</p></div>
   </section>
   <section id="seccion-desde">
     <h2>Contar desde</h2>
@@ -103,6 +105,7 @@
       <label>Fecha<input id="desde" type="date"></label>
       <button id="guardar-desde" type="button" style="align-self:end">Guardar fecha</button>
     </div>
+    <p id="estado-desde" role="status" aria-live="polite"></p>
   </section>
   <section>
     <h2>Recolecciones</h2>
@@ -123,7 +126,7 @@ const pesos = (centavos) => (centavos / 100).toLocaleString('es-MX', { style:'cu
 const escapar = (texto) => String(texto).replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 const fechaHora = (iso) => new Date(iso).toLocaleString('es-MX', { timeZone:'America/Mexico_City', dateStyle:'short', timeStyle:'short' });
 const dia = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone:'America/Mexico_City' }).format(new Date(iso));
-const aviso = (texto, error = false) => { $('estado').textContent = texto; $('estado').classList.toggle('error', error); };
+const aviso = (texto, error = false, donde = 'estado') => { $(donde).textContent = texto; $(donde).classList.toggle('error', error); };
 const signo = (n) => (n > 0 ? '+' : '') + pesos(n);
 const clase = (n) => (n < 0 ? 'falta' : n > 0 ? 'sobra' : '');
 let datos = null;
@@ -329,7 +332,7 @@ $('forma').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target, boton = f.querySelector('button[type=submit]'), clave = abierta;
   const tipo = clave === 'otro' ? f.elements.tipo.value : clave;
-  boton.disabled = true; aviso('');
+  boton.disabled = true; aviso('', false, 'estado-saldo');
   try {
     const llave = clave === 'otro' ? `otro:${tipo}` : clave;
     formaIds[llave] ||= crypto.randomUUID();
@@ -342,8 +345,8 @@ $('forma').addEventListener('submit', async (e) => {
     delete formaIds[llave]; cerrarForma();
     await cargar();
     aviso(esArqueo ? 'Arqueo registrado.' : cuerpo.cuenta === false
-      ? 'Quedó registrado. Es anterior al último arqueo, así que no mueve el saldo.' : 'Movimiento registrado.');
-  } catch (error) { aviso(error.message, true); }
+      ? 'Quedó registrado. Es anterior al último arqueo, así que no mueve el saldo.' : 'Movimiento registrado.', false, 'estado-saldo');
+  } catch (error) { aviso(error.message, true, 'estado-saldo'); }
   boton.disabled = false;
 });
 $('guardar-desde').addEventListener('click', async () => {
@@ -352,10 +355,11 @@ $('guardar-desde').addEventListener('click', async () => {
     const r = await fetch('/api/dinero/desde', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ desde:$('desde').value }) });
     const cuerpo = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(cuerpo.error || 'No se pudo guardar la fecha.');
-    await cargar(); aviso('Fecha guardada.');
-  } catch (error) { aviso(error.message, true); }
+    await cargar(); aviso('Fecha guardada.', false, 'estado-desde');
+  } catch (error) { aviso(error.message, true, 'estado-desde'); }
 });
-cargar().catch((e) => aviso(e.message, true));
+cargar().catch((e) => { $('saldo').innerHTML = $('tiendas').innerHTML = ''; aviso(e.message, true); });   // #1161: sin «Cargando…» colgado
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

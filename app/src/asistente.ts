@@ -7,11 +7,11 @@
 import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { PROMO_DESCUENTO, PROMO_MINIMO } from '../public/venta.js';
 import { blobsDeResumen } from '../public/resumen-whatsapp.js';
-import { VENDIBLE, A_LA_VENTA } from './catalogo.ts';
+import { VENDIBLE, A_LA_VENTA, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
 import { promoDe, promoRestantes } from './descuentos.ts';
 import { correoADuenos } from './avisos.ts';
 import { pushADuenos, pushATienda } from './push.ts';
-import { esTienda } from './cuentas.ts';
+import { esTienda, TIENDA_CENTRAL } from './cuentas.ts';
 import { contactoDe, registrarContacto } from './contactos.ts';
 import { registrarBusqueda } from './busqueda.ts';
 import { apartarWhatsApp } from './pedidos.ts';
@@ -34,7 +34,7 @@ async function tokenValido(recibido: string | null, esperado: string | undefined
 
 const pesos = (centavos: number) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(centavos / 100);
 
-export type Filtros = { q?: string; codigo?: string; categoria?: string; talla?: string; min?: number; max?: number };
+export type Filtros = { q?: string; codigo?: string; categoria?: string; talla?: string; min?: number; max?: number; tienda?: string };
 const escapar = (texto: string) => texto.replace(/[\\%_]/g, (c) => '\\' + c);
 // Sin cifras: el cliente sabe si apurarse, no cuánto inventario hay (igual que «¡Última pieza!» del sitio, #339).
 const disponibilidad = (stock: number, sinInventario: number) =>
@@ -56,17 +56,23 @@ export async function buscarProductos(db: D1Database, filtros: Filtros, hostFoto
   if (filtros.talla) { condiciones.push(`(upper(p.talla) = upper(?) or upper(p.talla) like upper(?) escape '\\')`); args.push(filtros.talla, `${escapar(filtros.talla)} / %`); }
   if (filtros.min !== undefined) { condiciones.push('p.precio >= ?'); args.push(filtros.min); }
   if (filtros.max !== undefined) { condiciones.push('p.precio <= ?'); args.push(filtros.max); }
-  const { results } = await db.prepare(`select p.nombre, p.precio, p.codigo, p.talla, ${A_LA_VENTA} as stock, p.sin_inventario, (${VENDIBLE}) as vendible
+  // #1161 (WA-07): solo lo que hay en esa tienda (Soledad: `p.stock`; sucursales: `existencia_tienda`). El bin sin inventario no está en ninguna.
+  if (filtros.tienda && esTienda(filtros.tienda)) {
+    if (filtros.tienda === TIENDA_CENTRAL) condiciones.push('p.stock > 0');
+    else { condiciones.push('exists (select 1 from existencia_tienda e where e.producto_id = p.id and e.tienda = ? and e.unidades > 0)'); args.push(filtros.tienda); }
+  }
+  const { results } = await db.prepare(`select p.nombre, p.precio, p.codigo, p.talla, ${A_LA_VENTA} as stock, p.sin_inventario, (${VENDIBLE}) as vendible, ${COLUMNAS_UBICACION}
     from productos p
     where p.estado_fisico = 'nuevo' and p.estado_analisis = 'listo' and p.nombre <> ''
       and substr(p.destino, 1, 6) <> 'banda_'
       and (${A_LA_VENTA} > 0 or p.sin_inventario = 1)${condiciones.map((c) => ` and ${c}`).join('')}
     order by p.actualizado_en desc limit 5`).bind(...args)
-    .all<{ nombre: string; precio: number; codigo: string; talla: string | null; stock: number; sin_inventario: number; vendible: number }>();
+    .all<{ nombre: string; precio: number; codigo: string; talla: string | null; stock: number; sin_inventario: number; vendible: number; en_soledad: number; sucursales: string | null }>();
   return results.map((p) => {
     const publica = p.vendible === 1 && !!hostFoto;
     return {
       nombre: p.nombre, precio: pesos(p.precio), talla: p.talla ?? null, disponibilidad: disponibilidad(p.stock, p.sin_inventario),
+      tiendas: tiendasDe(p),   // #1161 (WA-07): en qué tienda está (nombres, nunca cuántas), como el sitio (#800)
       codigo: publica ? p.codigo : null,
       foto: publica ? `https://${hostFoto}/api/catalogo/foto/${p.codigo}` : null,
       // Issue #590: el sitio abre el visor del catálogo sobre esta pieza (catalogo.js lee ?pieza=).
@@ -200,7 +206,7 @@ export async function rutaAsistente(request: Request, env: Env, url: URL, ctx: E
   if (request.method === 'POST' && url.pathname === '/api/asistente/apartar') {
     const cuerpo = await request.json().catch(() => null) as Record<string, unknown> | null;
     if (!cuerpo || typeof cuerpo !== 'object' || Array.isArray(cuerpo)) return json({ error: 'Solicitud inválida.', motivo: 'solicitud' }, 400);
-    return apartarWhatsApp(env, ctx, { id: cuerpo.id, codigo: cuerpo.codigo, nombre: cuerpo.nombre, telefono: cuerpo.telefono, chat: cuerpo.chat, numero_id: cuerpo.numero_id });
+    return apartarWhatsApp(env, ctx, { id: cuerpo.id, codigo: cuerpo.codigo, nombre: cuerpo.nombre, telefono: cuerpo.telefono, chat: cuerpo.chat, numero_id: cuerpo.numero_id, tienda: cuerpo.tienda });
   }
   if (request.method === 'POST' && url.pathname === '/api/asistente/comprobante') return comprobanteDeWhatsApp(request, env, ctx, url);
   if (request.method !== 'GET') return json({ error: 'Ruta no encontrada.' }, 404);
@@ -210,9 +216,17 @@ export async function rutaAsistente(request: Request, env: Env, url: URL, ctx: E
     const min = centavos(url.searchParams.get('min')), max = centavos(url.searchParams.get('max'));
     if (categoria && !CLAVES_CATEGORIA.includes(categoria)) return json({ error: 'Categoría no válida.', categorias: CLAVES_CATEGORIA }, 400);
     if (min === null || max === null) return json({ error: 'Precio no válido.' }, 400);
-    const q = texto('q', 60), codigo = texto('codigo', 30);
-    const productos = await buscarProductos(env.DB, { q, codigo, categoria, talla, min, max }, env.HOST_PORTAL);
+    const q = texto('q', 60), codigo = texto('codigo', 30), tienda = texto('tienda', 20);
+    if (tienda && !esTienda(tienda)) return json({ error: 'Tienda no válida.' }, 400);
+    const productos = await buscarProductos(env.DB, { q, codigo, categoria, talla, min, max, tienda }, env.HOST_PORTAL);
     registrarBusqueda(env, 'asistente', q, productos.length, true);   // #1094: el término que recibe la herramienta y cuántas devolvió, no el mensaje de la persona
+    // #1161 (WA-13): «Quiero la ED-…» de una pieza que ya se vendió: qué era (categoría, talla y precio; nunca cliente ni existencia), para que
+    // el modelo ofrezca algo parecido en el mismo mensaje.
+    if (codigo && !productos.length) {
+      const v = await env.DB.prepare(`select p.categoria, p.talla, p.precio from productos p where upper(p.codigo) = upper(?) and p.estado_fisico = 'nuevo' and p.precio > 0`)
+        .bind(codigo).first<{ categoria: string | null; talla: string | null; precio: number }>();
+      if (v) return json({ productos, vendida: { categoria: v.categoria ?? null, talla: v.talla ?? null, precio: pesos(v.precio) } });
+    }
     return json({ productos });
   }
   if (url.pathname === '/api/asistente/promocion') return json(await cuposPromocion(env));

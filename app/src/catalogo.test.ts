@@ -203,6 +203,7 @@ test('catalogo: foto solo de piezas vendibles', async () => {
     assert.equal(r.headers.get('content-type'), 'image/jpeg');
     assert.equal(r.headers.get('cache-control'), 'public, max-age=86400');
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(r.headers.get('content-security-policy'), 'sandbox');   // #1161 (SEG-05)
     assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [0xff, 0xd8, 0xff, 0xd9]);
     for (const extra of [{ stock: 0 }, { precio: 0 }, { estado_analisis: 'pendiente' }, { estado_fisico: 'danado' }, { estado_fisico: 'liquidacion' }, { sin_inventario: 1 }]) {
       assert.equal((await t.llamar(`/api/catalogo/foto/${pieza(t, extra)}`)).status, 404, JSON.stringify(extra));

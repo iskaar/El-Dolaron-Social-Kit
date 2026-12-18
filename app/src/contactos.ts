@@ -1,7 +1,7 @@
 // Registro de contactos de WhatsApp (Issue #1045). Teléfono, fechas, tienda elegida, anuncio de origen y dos banderas;
 // nunca texto de mensajes, nombre de perfil ni ctwa_clid. Lo escribe solo POST /api/asistente/contacto (detrás del token).
 import { telefonoDe } from './pedidos.ts';
-import { esTienda } from './cuentas.ts';
+import { esTienda, TIENDAS } from './cuentas.ts';
 
 export const MESES_CONSERVACION = 12;
 const TIPOS_ANUNCIO = ['ad', 'post'];
@@ -243,7 +243,9 @@ export async function rutaContactos(request: Request, env: Env, url: URL): Promi
       const f = filtrosContactos(url);
       if (!f) return json({ error: 'Filtro no válido.' }, 400);
       const r = await listarContactos(env.DB, f, POR_PAGINA, (f.pagina - 1) * POR_PAGINA);
-      return json({ ...r, pagina: f.pagina, por_pagina: POR_PAGINA });
+      // #1161 (WA-20): las tiendas (clave y nombre) de cuentas.ts, para que la pantalla no las escriba a mano.
+      const tiendas = Object.entries(TIENDAS).map(([clave, t]) => ({ clave, nombre: t.nombre }));
+      return json({ ...r, pagina: f.pagina, por_pagina: POR_PAGINA, tiendas });
     }
     if (request.method === 'POST' && accion === '/api/contactos/grupo') {
       if (Number(request.headers.get('content-length') ?? 0) > TEXTO_GRUPO_MAX * 4) return json({ error: 'El texto es demasiado grande.' }, 413);

@@ -1009,3 +1009,68 @@ test('#933 con el cobro en duda el reintento no pregunta «¿el cliente es socio
   assert.equal(c.crudas[1], c.crudas[0]);
   assert.match(c.$('aviso').textContent, /^Cobrado/);
 });
+
+/* ---------- #1161 (CAJA-02): sin red, lo que espera al servidor no sale ni deja el folio en duda ---------- */
+
+test('#1161 CAJA-02 sin red: pedido, Dolarones o transferencia con clave no mandan nada, no dejan el cobro en duda y el ticket sigue libre; con red sí cobran', async () => {
+  const transf = { datosVisibles: true, valores: { 'clave-rastreo': 'EJEMPLO123456', 'monto-transferido': '300', 'banco-emisor': '40012' } };
+  const CASOS: [string, Opciones, string][] = [
+    ['pedido', { pedido: { id: 'ped-1', folio: 17, saldo: 10000 } }, 'cobrar-tarjeta'],
+    ['Dolarones', { dolarones: 5000 }, 'cobrar-tarjeta'],
+    ['transferencia con clave', transf, 'cobrar-transferencia'],
+  ];
+  for (const [que, op, boton] of CASOS) {
+    const c = armar({ ...op, enLinea: false, fetch: sinRed });
+    await c.clic(boton);
+    assert.equal(c.enviadas.length, 0, `${que}: no sale ninguna petición`);
+    assert.equal(c.guardadas.length, 0, `${que}: no se encola`);
+    assert.equal(c.estado().cobroIncierto, null, `${que}: no queda en duda`);
+    assert.equal(c.estado().folioIncierto, null, que);
+    assert.match(c.$('aviso').textContent, /^Sin red: esta venta necesita conexión/, que);
+    assert.doesNotMatch(c.$('aviso').textContent, /otra forma|de nuevo|No se supo/, `${que}: no invita a cobrar de otra forma`);
+    assert.deepEqual(DE_DINERO.filter((id) => c.habilitados().includes(id)), DE_DINERO, `${que}: todos los botones siguen`);
+    assert.equal(c.p.activo, 'codigo', que);
+    // Control: con red (aunque el fetch falle) sigue el camino de siempre: un intento y el folio en duda (#933).
+    const conRed = armar({ ...op, fetch: sinRed });
+    await conRed.clic(boton);
+    assert.equal(conRed.enviadas.length, 1, `${que}: con red sí se intenta`);
+    assert.notEqual(conRed.estado().cobroIncierto, null, `${que}: con red y sin respuesta queda en duda, como hoy`);
+  }
+  // Una venta normal sin red se sigue encolando.
+  const normal = armar({ enLinea: false, fetch: sinRed });
+  await normal.clic('cobrar-tarjeta');
+  assert.equal(normal.guardadas.length, 1);
+});
+
+/* ---------- #1161 (CAJA-13): el cambio queda en el número grande ---------- */
+
+test('#1161 CAJA-13 tras cobrar en efectivo el total grande dice el cambio hasta la pieza siguiente; con tarjeta no', async () => {
+  for (const enLinea of [true, false]) {
+    const c = armar({ efectivo: '500', precio: 32000, enLinea, fetch: enLinea ? respuestaOk : sinRed });
+    await c.clic('cobrar-efectivo');
+    assert.match(c.$('aviso').textContent, /^Cobrado\. Cambio 18000/);
+    assert.equal(c.$('total').textContent, 'Cambio 18000', `en línea: ${enLinea}`);
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, 'Cambio 18000', 'otro pintar() con el ticket vacío no lo borra');
+    c.contexto.lineas = [{ producto_id: 'p2', codigo: 'ED-000002', nombre: 'Lámpara', precio: 10000, cantidad: 1 }];
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, '10000', 'el siguiente escaneo lo limpia');
+    c.contexto.lineas = [];
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, '0', 'y no vuelve si el ticket se vacía otra vez');
+  }
+  const tarjeta = armar({ precio: 32000 });
+  await tarjeta.clic('cobrar-tarjeta');
+  assert.equal(tarjeta.$('total').textContent, '0');
+});
+
+test('#1161 CAJA-16 una venta con pieza «en la mano» o de bulto espera 15 s al servidor antes de quedar en duda; la normal (que se encola) sigue en 5 s', async () => {
+  const delBulto = [{ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: 30000, cantidad: 1, del_bulto: { folio: 'BU-K7Q2M', unidades: 1 } }];
+  for (const [que, op, ms] of [['en la mano', { enMano: true }, 15000], ['de bulto', { lineas: delBulto }, 15000], ['normal', {}, 5000]] as [string, Opciones, number][]) {
+    const c = armar(op);
+    const pedidos: number[] = [];
+    c.contexto.AbortSignal = { timeout: (n: number) => { pedidos.push(n); return AbortSignal.timeout(n); } };
+    await c.clic('cobrar-tarjeta');
+    assert.deepEqual(pedidos, [ms], que);
+  }
+});
