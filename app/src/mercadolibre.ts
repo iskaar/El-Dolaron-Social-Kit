@@ -567,23 +567,24 @@ async function estado(env: Env): Promise<Response> {
     user_product_seller: tags.includes('user_product_seller'),
     config: await config(env),
     faltan: faltantes(env),
-    // Para avisar al dueno: que empacar y que cancelar en ML.
+    // Para avisar al dueno: que empacar y que cancelar en ML. #1161: sin las ya marcadas en /avisos ni las de conflicto (esas se cancelan).
     ventas_sin_despachar: (await env.DB.prepare(
-      `select count(*) as n from ml_ventas where estado = 'descontada' and recibido_en >= ?`,
+      `select count(*) as n from ml_ventas where estado = 'descontada' and conflicto = 0 and atendida_en = '' and recibido_en >= ?`,
     ).bind(new Date(Date.now() - 7 * 86_400_000).toISOString()).first<{ n: number }>())?.n ?? 0,
     conflictos: await contarConflictos(env),
   });
 }
 
 const contarConflictos = async (env: Env) => (await env.DB.prepare(
-  `select count(*) as n from ml_ventas where conflicto = 1 and estado <> 'cancelada'`,
+  // #1161: la que alguien ya atendió en /avisos (canceló en ML o encontró la pieza) deja de contar.
+  `select count(*) as n from ml_ventas where conflicto = 1 and estado <> 'cancelada' and atendida_en = ''`,
 ).first<{ n: number }>())?.n ?? 0;
 
 /** Las ventas hechas en ML, las mas nuevas primero. `conflicto` = se vendio algo que en tienda ya no habia. */
 async function listarVentas(env: Env, url: URL): Promise<Response> {
   const pagina = Math.max(1, Math.floor(Number(url.searchParams.get('pagina') ?? 1)) || 1);
   const { results } = await env.DB.prepare(
-    `select v.order_id, v.ml_item_id, v.cantidad, v.descontado, v.estado, v.conflicto, v.recibido_en,
+    `select v.order_id, v.ml_item_id, v.cantidad, v.descontado, v.estado, v.conflicto, v.recibido_en, v.atendida_en,
             v.producto_id, p.codigo, p.nombre, p.marca, p.precio, m.permalink
      from ml_ventas v left join productos p on p.id = v.producto_id left join ml_publicaciones m on m.producto_id = v.producto_id
      order by v.recibido_en desc, v.order_id desc, v.ml_item_id
@@ -595,6 +596,7 @@ async function listarVentas(env: Env, url: URL): Promise<Response> {
       producto: { id: f.producto_id, codigo: f.codigo ?? null, nombre: f.nombre ?? '', marca: f.marca ?? '', precio: f.precio ?? 0 },
       cantidad: f.cantidad, descontado: f.descontado, estado: f.estado, conflicto: f.conflicto,
       recibido_en: f.recibido_en, permalink: f.permalink ?? '',
+      atendida_en: f.atendida_en ?? '',   // #1161: ya marcada en /avisos
     })),
     pendientes_conflicto: await contarConflictos(env),
     hay_mas: results.length > 50,
@@ -2701,7 +2703,8 @@ async function confirmarEscaneoPisoML(
 /** GET /api/ml/piso/resumen (#1076): conteo de piezas confirmadas en piso (sin publicar) para el equipo. */
 async function resumenPisoML(env: Env, usuario: Usuario | null, tienda: string): Promise<Response> {
   if (!usuario?.roles.includes('dueno') && tienda && tienda !== TIENDA_CENTRAL) {
-    return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.' }, 403);
+    // #1161: motivo_codigo (como en confirmar) para que /piso diga que es solo de Soledad y no «revisa la conexión».
+    return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.', motivo_codigo: 'sucursal' }, 403);
   }
   const [inicioDia, finDia] = delDia(hoyTienda());
   const cfg = await config(env);
@@ -2729,7 +2732,7 @@ async function resumenPisoML(env: Env, usuario: Usuario | null, tienda: string):
  */
 async function misConfirmacionesPiso(env: Env, usuario: Usuario | null, correo: string, tienda: string): Promise<Response> {
   const gerencia = Boolean(usuario?.roles.includes('dueno'));
-  if (!gerencia && tienda && tienda !== TIENDA_CENTRAL) return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.' }, 403);
+  if (!gerencia && tienda && tienda !== TIENDA_CENTRAL) return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.', motivo_codigo: 'sucursal' }, 403);
   // ponytail: tope de 500, paginar si alguien confirma más.
   const { results } = await env.DB.prepare(
     `select id, codigo, nombre, marca, precio, stock, existencia_confirmada_en as confirmada_en, existencia_confirmada_por as confirmada_por

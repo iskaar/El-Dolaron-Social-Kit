@@ -1319,15 +1319,15 @@ test('ventas en ML: lista (nuevas primero), conflictos y conteos del estado', as
     assert.equal(r.pendientes_conflicto, 1);
     assert.deepEqual(r.ventas.map((v: any) => v.order_id), ['9303', '9302', '9301']);
     const v = r.ventas[1];
-    assert.deepEqual(Object.keys(v).sort(), ['cantidad', 'conflicto', 'descontado', 'estado', 'ml_item_id', 'order_id', 'permalink', 'producto', 'recibido_en']);
+    assert.deepEqual(Object.keys(v).sort(), ['atendida_en', 'cantidad', 'conflicto', 'descontado', 'estado', 'ml_item_id', 'order_id', 'permalink', 'producto', 'recibido_en']);
     assert.deepEqual({ ...v, recibido_en: 'x', producto: { ...v.producto, codigo: 'x' } }, {
-      order_id: '9302', ml_item_id: itemId, cantidad: 1, descontado: 0, estado: 'descontada', conflicto: 1, recibido_en: 'x',
+      order_id: '9302', ml_item_id: itemId, cantidad: 1, descontado: 0, estado: 'descontada', conflicto: 1, recibido_en: 'x', atendida_en: '',
       permalink: `https://articulo.mercadolibre.com.mx/${itemId}`,
       producto: { id, codigo: 'x', nombre: "Jeans Levi's 501 Hombre", marca: "Levi's", precio: 25000 },
     });
     assert.equal(r.ventas[0].descontado, 2);
     const e = (await t.pedir('/api/ml/estado')).cuerpo;
-    assert.equal(e.ventas_sin_despachar, 3);
+    assert.equal(e.ventas_sin_despachar, 2);   // #1161: la del conflicto se cancela, no se empaca
     assert.equal(e.conflictos, 1);
 
     // Las de hace mas de 7 dias ya no estan "sin despachar"; cancelada no es conflicto.
@@ -1347,6 +1347,27 @@ test('ventas en ML: lista (nuevas primero), conflictos y conteos del estado', as
     assert.equal(p1.ventas.length, 50);
     assert.equal(p1.hay_mas, true);
     assert.equal((await t.pedir('/api/ml/ventas?pagina=2')).cuerpo.ventas.length, 3);
+  });
+});
+
+test('estado (#1161): lo marcado en /avisos no cuenta como por empacar ni como conflicto; el conflicto tampoco se empaca', async () => {
+  await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t, pieza(t, { stock: 1 }));
+    const otra = await publicarPieza(t, pieza(t, { stock: 5, nombre: 'Playera azul' }));
+    t.sim.ordenes.set('9401', orden(9401, 'paid', [[itemId, 1]]));
+    t.sim.ordenes.set('9402', orden(9402, 'paid', [[itemId, 1]]));         // ya no habia: conflicto
+    t.sim.ordenes.set('9403', orden(9403, 'paid', [[otra.itemId, 1]]));
+    for (const n of [9401, 9402, 9403]) { await avisar(t, `/orders/${n}`); await t.esperar(); }
+    const cuentas = async () => { const e = (await t.pedir('/api/ml/estado')).cuerpo; return [e.ventas_sin_despachar, e.conflictos]; };
+    assert.deepEqual(await cuentas(), [2, 1]);
+    // Empacada la primera y resuelto el conflicto sin que ML lo cancele (la pieza estaba mal contada).
+    assert.equal((await t.pedir(`/api/avisos/ml/9401/${itemId}`, {})).status, 200);
+    assert.equal((await t.pedir(`/api/avisos/ml/9402/${itemId}`, {})).status, 200);
+    assert.deepEqual(await cuentas(), [1, 0]);
+    const r = (await t.pedir('/api/ml/ventas')).cuerpo;
+    assert.equal(r.pendientes_conflicto, 0);
+    assert.deepEqual(r.ventas.map((v: any) => [v.order_id, Boolean(v.atendida_en)]), [['9403', false], ['9402', true], ['9401', true]]);
+    assert.equal(stockDe(t, id), 0);
   });
 });
 
