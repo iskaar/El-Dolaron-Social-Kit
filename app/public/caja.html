@@ -957,7 +957,7 @@ async function contarAvisos() {
   try {
     const r = await fetch('/api/avisos');
     if (!r.ok) return;
-    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], traspasos = [], recolecciones = [], chat = 0, whatsapp = 0, bultos = {} } = await r.json();
+    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], traspasos = [], recolecciones = [], chat = 0, bultos = {}, whatsapp = 0 } = await r.json();
     chatCaja.avisar({ chat, whatsapp });   // #1114: marca del botón «Chat»
     const partes = [];
     // #800: apartados de esta tienda por atender (la página vieja en caché no trae estas listas: quedan vacías).
