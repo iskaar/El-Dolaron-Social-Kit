@@ -330,7 +330,7 @@ async function perfilML(env: Env): Promise<{ id: string; nickname: string; usaFa
 interface Pieza {
   id: string; codigo: string | null; nombre: string; categoria: string; marca: string; precio: number; precio_lista: number;
   estado_fisico: string; stock: number; destino: string; sin_inventario: number; estado_analisis: string; foto_key: string;
-  talla: string | null; upc: string | null; existencia_confirmada_en: string | null;
+  talla: string | null; upc: string | null; existencia_confirmada_en: string | null; portada_estado: string | null;
 }
 
 const productoDe = (p: Pieza) => ({
@@ -355,7 +355,7 @@ const faltaPiso = (stock: number, confirmada: string | null | undefined, verbo: 
 async function piezaPublicable(env: Env, id: string): Promise<{ ok: true; pieza: Pieza } | { ok: false; status: number; error: string }> {
   if (!ID_PIEZA.test(id)) return { ok: false, status: 404, error: 'La pieza no existe.' };
   const p = await env.DB.prepare(
-    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en
+    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado
      from productos where id = ?`,
   ).bind(id).first<Pieza>();
   if (!p) return { ok: false, status: 404, error: 'La pieza no existe.' };
@@ -1136,7 +1136,13 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
     const fotoR2 = await env.FOTOS.get(p.foto_key);
     const bytesFoto = fotoR2 ? await fotoR2.arrayBuffer() : null;
     // Medidas y diagnostico van sobre la miniatura: la primera adicional si la hay.
-    const extras = await fotosExtra(env, p.id);
+    let extras = await fotosExtra(env, p.id);
+    if (extras.length === 0 && p.portada_estado === 'oficial' && bytesFoto) {
+      const dim = dimensionesImagen(new Uint8Array(bytesFoto));
+      if (dim && (dim.ancho < 500 || dim.alto < 500) && await mejorarFotoOficial(env, p.id, p.upc)) {
+        extras = await fotosExtra(env, p.id);
+      }
+    }
     const miniaturaR2 = extras.length ? await env.FOTOS.get(extras[0]) : null;
     const bytesMiniatura = miniaturaR2 ? await miniaturaR2.arrayBuffer() : bytesFoto;
 
@@ -1409,12 +1415,26 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
         if (delDominio) categoria = String(delDominio.category_id);
       }
     } else {
-      for (const llave of [...await fotosExtra(env, p.id), p.foto_key]) {
-        const foto = await env.FOTOS.get(llave);
-        if (!foto) throw errorLocal(409, 'sin_foto', 'La foto de la pieza no está en el almacén.');
+      const extras = await fotosExtra(env, p.id);
+      const origFoto = extras.length ? await env.FOTOS.get(p.foto_key) : null;
+      const origBuf = origFoto ? await origFoto.arrayBuffer() : null;
+      const origDim = origBuf ? dimensionesImagen(new Uint8Array(origBuf)) : null;
+      const origChica = Boolean(origDim && (origDim.ancho < 500 || origDim.alto < 500));
+      const llaves = extras.length && origChica ? extras : [...extras, p.foto_key];
+      for (const llave of llaves) {
+        let bytes: ArrayBuffer;
+        let tipo: string;
+        if (llave === p.foto_key && origFoto && origBuf) {
+          bytes = origBuf;
+          tipo = origFoto.httpMetadata?.contentType || 'image/jpeg';
+        } else {
+          const foto = await env.FOTOS.get(llave);
+          if (!foto) throw errorLocal(409, 'sin_foto', 'La foto de la pieza no está en el almacén.');
+          bytes = await foto.arrayBuffer();
+          tipo = foto.httpMetadata?.contentType || 'image/jpeg';
+        }
         const formulario = new FormData();
-        const tipo = foto.httpMetadata?.contentType || 'image/jpeg';
-        formulario.append('file', new Blob([await foto.arrayBuffer()], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
+        formulario.append('file', new Blob([bytes], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
         const subida = await mlFetch(env, '/pictures/items/upload', { method: 'POST', body: formulario });
         pictures.push({ id: String(subida?.id) });
       }
