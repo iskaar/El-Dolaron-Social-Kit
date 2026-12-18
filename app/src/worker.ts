@@ -47,7 +47,7 @@ import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDe
 import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto, leerFolio, bultosPorRecibir } from './bultos.ts';
 import { rutaTraspasos, avisosDeTraspasos } from './traspasos.ts';
 import { nombreDestino, cajaParaCobrar, ventaDeCajas, esCajaNoDisponible, MENSAJE_CAJA_SOLA, type VentaDeCajas } from './mayoreo.ts';
-import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO } from './piezas.ts';
+import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO, conExistencia } from './piezas.ts';
 import { rutaSolicitudesPrecio, crearSolicitud } from './solicitudes-precio.ts';
 import { UPC_VISIBLE, MISMO_UPC, claveTalla, PIEZA_UPC, CAPTURA_SUMADA, conflictoCapturaSumada, capturaSumada, sumarCaptura, conflictoUpc, corregirUpc, upcValido, type PiezaUpc } from './upc-inventario.ts';
 import { rutaCamaraRemota } from './camara-remota.ts';
@@ -226,6 +226,15 @@ const estacionValida = (valor: unknown, tienda: string): valor is string =>
 // R3: captura, «+N», suma por UPC, fusión, descarte y ajustes de Soledad. Una cuenta de sucursal no captura. (`/api/conteo/ajustes` ya no va aquí: #798
 // lo hace actuar sobre la existencia de la tienda de la cuenta.)
 const CAPTURA_SOLEDAD = /^\/api\/(?:borradores|piezas|ropa-ia)(?:\/.*)?$/;
+/**
+ * #1161: gerencia con tienda de sucursal sí ajusta la existencia de una SUCURSAL (`tienda` en POST /api/piezas/:id/existencia, que piezas.ts ya
+ * reserva al dueño; es el ajuste de bultos.html al recibir). Soledad sigue cerrada para toda cuenta de sucursal (R3 de #793).
+ */
+async function ajusteDeSucursal(request: Request, pathname: string, usuario: Usuario | null): Promise<boolean> {
+  if (request.method !== 'POST' || !usuario?.activo || !usuario.roles.includes('dueno') || !/^\/api\/piezas\/[^/]+\/existencia$/.test(pathname)) return false;
+  const cuerpo = (await request.clone().json().catch(() => null)) as { tienda?: unknown } | null;
+  return esTienda(cuerpo?.tienda) && cuerpo.tienda !== TIENDA_CENTRAL;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FOTO_MAX_BYTES = 6 * 1024 * 1024;
 const textoCapturaRopa = (valor: unknown) => typeof valor === 'string' && valor.trim().length <= 40 && !/[\r\n]/.test(valor);
@@ -480,6 +489,12 @@ const LIMITE_PENDIENTES = 200;
 const SIN_SUMA_RETENIDA = (p: string) => `${p}.suma_por_aprobar = 0`;
 
 /**
+ * #1161: la pieza tiene existencia en alguna tienda o en camino, no solo en Soledad. Una pieza que se mandó toda a una sucursal sigue
+ * necesitando su etiqueta (cambio de precio, etiqueta caída): reimprimirla no toca existencia. `p` = alias de productos.
+ */
+const CON_EXISTENCIA = (p: string) => `${existenciaTotalSql(`${p}.stock`, `${p}.id`)} > 0`;
+
+/**
  * Imprimir (#493): solo lo que falta por etiquetar, filtrado aqui y no en el telefono (antes bajaba hasta 2000 filas).
  * Pendiente = la lista de Imprimir (lista, de etiqueta, con precio y existencia) sin marca en `etiquetas_enviadas`, o
  * cuya marca ya no dice lo mismo que la pieza: la misma comparacion (precio, tachado, nombre y talla) que `reclamarEtiquetas`.
@@ -490,13 +505,13 @@ async function listarEtiquetasPendientes(env: Env, propietario: string): Promise
   const { results } = await env.DB.prepare(
     `select * from (select productos.rowid as fila, ${COLUMNAS_LISTA}
        from productos left join etiquetas_enviadas on producto_id = productos.id
-       where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and stock > 0 and por_aprobar = 0
+       where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and ${CON_EXISTENCIA('productos')} and por_aprobar = 0
          and ${SIN_SUMA_RETENIDA('productos')} and (producto_id is null or etiqueta_precio <> precio
            or etiqueta_precio_lista <> case when precio_lista > precio then precio_lista else 0 end
            or etiqueta_nombre <> trim(nombre) or etiqueta_talla <> trim(coalesce(talla, '')))
        order by creado_en desc, productos.rowid desc limit ${LIMITE_PENDIENTES}) order by creado_en asc, fila asc`,
   ).bind(propietario).all<FilaBorrador & { fila: number }>();
-  return json(results.map(({ fila: _, ...pieza }) => pieza));
+  return json(await conExistencia(env, results.map(({ fila: _, ...pieza }) => pieza)));
 }
 
 async function listarBorradores(url: URL, env: Env, propietario: string, soloDe = ''): Promise<Response> {   // soloDe (#1075): una cuenta en entrenamiento solo ve lo que ella capturó
@@ -527,7 +542,7 @@ async function listarBorradores(url: URL, env: Env, propietario: string, soloDe 
   const filtros = [propietario, ...(soloDe ? [soloDe] : []), ...(cambios ? [cambios] : []), ...(estado ? [estado] : []), ...(desde ? [desde] : [])];
   const sentencia = env.DB.prepare(consulta).bind(...filtros);
   const { results } = await sentencia.all<FilaBorrador>();
-  return json(results);
+  return json(await conExistencia(env, results));   // #1161: /etiquetas ve también lo que está en una sucursal o en camino
 }
 
 const CATEGORIAS = new Set(CLAVES_CATEGORIA);
@@ -1507,12 +1522,13 @@ async function prepararEtiquetas(request: Request, env: Env, propietario: string
     .bind(seleccion, propietario)
     .all<{ id: string; etiqueta_version: string }>();
 
-  if (reclamar !== true) return json(results);
+  const piezas = await conExistencia(env, results);   // #1161: la existencia de todas las tiendas, para el tope de copias
+  if (reclamar !== true) return json(piezas);
   // Prepara y reclama en una sola llamada (#492): ahorra un viaje por pieza. Cada reclamo exige la version que se acaba de leer.
   const reclamo = await reclamarLote(env, propietario, results.map((p) => p.id), {
     reimprimir: reimprimir === true, origen: origenDe(origen, hostVendedor), versiones: new Map(results.map((p) => [p.id, p.etiqueta_version])),
   });
-  return json({ piezas: results, ...reclamo });
+  return json({ piezas, ...reclamo });
 }
 
 /**
@@ -1554,7 +1570,7 @@ async function reclamarLote(env: Env, propietario: string, ids: string[], { reim
     `insert into etiquetas_enviadas (producto_id, etiqueta_en, etiqueta_precio, etiqueta_precio_lista, etiqueta_nombre, etiqueta_talla, etiqueta_origen)
      select id, ?, precio, case when precio_lista > precio then precio_lista else 0 end, trim(nombre), trim(coalesce(talla, '')), ?
      from productos where id = ? and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta'
-       and trim(nombre) <> '' and precio > 0 and codigo <> '' and stock > 0 and por_aprobar = 0 and ${SIN_SUMA_RETENIDA('productos')}
+       and trim(nombre) <> '' and precio > 0 and codigo <> '' and ${CON_EXISTENCIA('productos')} and por_aprobar = 0 and ${SIN_SUMA_RETENIDA('productos')}
        and (? is null or ${VERSION_ETIQUETA} = ?)
      on conflict (producto_id) do update set etiqueta_en = excluded.etiqueta_en, etiqueta_precio = excluded.etiqueta_precio,
        etiqueta_precio_lista = excluded.etiqueta_precio_lista, etiqueta_nombre = excluded.etiqueta_nombre,
@@ -1612,7 +1628,7 @@ async function soltarEtiquetas(request: Request, env: Env, propietario: string):
 }
 
 /** Lo que la automática de la PC puede etiquetar de una pieza (alias `p`): lista, de etiqueta, con nombre, precio y existencia. El código (`p.codigo <> ''`) se pide aparte: se asigna al imprimir la primera vez. */
-const PIEZA_ETIQUETABLE = `p.sin_inventario = 0 and p.estado_analisis = 'listo' and p.destino = 'etiqueta' and p.precio > 0 and p.stock > 0
+const PIEZA_ETIQUETABLE = `p.sin_inventario = 0 and p.estado_analisis = 'listo' and p.destino = 'etiqueta' and p.precio > 0 and ${CON_EXISTENCIA('p')}
   and p.por_revisar = 0 and p.por_aprobar = 0 and ${SIN_SUMA_RETENIDA('p')} and trim(p.nombre) <> ''`;
 
 /**
@@ -1639,7 +1655,7 @@ async function crearDeudasEtiquetas(env: Env, propietario: string, crear: unknow
      where p.id = ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> '' and exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id)
      on conflict (id) do nothing`).bind(d.id, d.copias, ahora, d.producto_id, propietario)));
   const piezas = new Map((await env.DB.prepare(
-    `select p.id, p.stock, ${PIEZA_ETIQUETABLE} as ok, exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id) as impresa
+    `select p.id, ${existenciaTotalSql('p.stock', 'p.id')} as stock, ${PIEZA_ETIQUETABLE} as ok, exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id) as impresa
      from productos p where p.propietario = ? and p.id in (select value from json_each(?))`)
     .bind(propietario, JSON.stringify([...new Set(lista.map((d) => d.producto_id))])).all<{ id: string; stock: number; ok: number; impresa: number }>()).results.map((r) => [r.id, r]));
   const existentes = new Set((await env.DB.prepare(
@@ -1670,7 +1686,7 @@ async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario
     const desde = url.searchParams.get('desde');
     if (!desde || !Number.isFinite(Date.parse(desde)) || new Date(desde).toISOString() !== desde) return json({ error: 'Fecha inválida.' }, 400);
     const { results } = await env.DB.prepare(
-      `select d.id, d.producto_id, min(d.copias, p.stock) as copias, d.reimpresion
+      `select d.id, d.producto_id, min(d.copias, ${existenciaTotalSql('p.stock', 'p.id')}) as copias, d.reimpresion
        from etiquetas_deuda d join productos p on p.id = d.producto_id left join etiquetas_enviadas e on e.producto_id = d.producto_id
        where d.reclamada_en = '' and d.por_aprobar = 0 and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
          and (d.reimpresion = 1 or e.etiqueta_en < d.creado_en)
@@ -3217,8 +3233,10 @@ export default {
           // R2: una computadora de caja sin tienda no cobra.
           if (!tienda && pathname.startsWith('/api/')) return json({ error: 'Esta computadora no tiene tienda asignada. Pídele a gerencia que se la asigne en Cuentas.' }, 403);
         }
-        if (tienda !== TIENDA_CENTRAL && request.method !== 'GET' && CAPTURA_SOLEDAD.test(pathname)) {
-          return json({ error: 'Una cuenta de sucursal no captura ni ajusta la existencia de Soledad: la mercancía se captura y etiqueta allá.' }, 403);
+        if (tienda !== TIENDA_CENTRAL && request.method !== 'GET' && CAPTURA_SOLEDAD.test(pathname) && !await ajusteDeSucursal(request, pathname, usuario)) {
+          // #1161: la cola de fotos lee un 403 como sesión vencida y se detiene; el alta por foto recibe 409 con el motivo y sigue con las demás.
+          return json({ error: 'Una cuenta de sucursal no captura ni ajusta la existencia de Soledad: la mercancía se captura y etiqueta allá.' },
+            pathname === '/api/borradores' && request.method === 'POST' ? 409 : 403);
         }
       }
 
@@ -3383,10 +3401,13 @@ export default {
       }
 
       // Conteo de piezas de alto valor (Issue #219, conteo.ts). Contar: cualquier cuenta de piso; ajustar y el rastro: dueno.
-      if (pathname === '/api/conteo' && request.method === 'GET') return await listarAltoValor(env, propietarioDe(usuario), tienda);
-      if (pathname === '/api/conteo' && request.method === 'POST') return await revisarConteo(request, env, propietarioDe(usuario), tienda);
+      // #1161: gerencia elige la tienda con `?tienda=` (una clave de TIENDAS); las demás cuentas cuentan siempre la de su cuenta de Access.
+      const tiendaConteo = (pathname === '/api/conteo' || pathname === '/api/conteo/ajustes') && usuario?.roles.includes('dueno') && esTienda(url.searchParams.get('tienda'))
+        ? url.searchParams.get('tienda')! : tienda;
+      if (pathname === '/api/conteo' && request.method === 'GET') return await listarAltoValor(env, propietarioDe(usuario), tiendaConteo);
+      if (pathname === '/api/conteo' && request.method === 'POST') return await revisarConteo(request, env, propietarioDe(usuario), tiendaConteo, correo);
       if (pathname === '/api/conteo/ajustes' && request.method === 'GET') return await listarAjustes(env, propietarioDe(usuario));
-      if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tienda, usuario);
+      if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tiendaConteo, usuario);
 
       if (pathname.startsWith('/api/ml/') || pathname === '/ml/callback') {
         const respuestaML = await rutaML(request, env, url, usuario, correo, tienda);
