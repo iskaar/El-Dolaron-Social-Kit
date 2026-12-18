@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
 import { enRafaga, MAX_CARACTERES, MAX_MODELO_DIA, MAX_MODELO_GLOBAL_DIA, MAX_POR_MINUTO, recortar, reservarModelo, SIN_CUOTA } from './limites.mjs';
+import { horaDeTienda } from './sucursales.mjs';
 
 function kv(datos = {}) {
   const guardados = new Map(Object.entries(datos));
@@ -38,6 +39,16 @@ test('la cuota diaria por número se agota antes que la global y se reinicia al 
 test('la cuota global corta a todos los números cuando la tienda ya gastó su día', async () => {
   const k = kv({ [`cuota:2026-10-24:global`]: String(MAX_MODELO_GLOBAL_DIA) });
   assert.equal(await reservarModelo(k, '529', T), 'global');
+});
+
+test('#1161 (WA-17): la cuota cuenta por día de tienda: las 17:59 y las 18:01 caen en el mismo día; la medianoche de tienda lo cambia', async () => {
+  const k = kv();
+  // 24/10/2026 en San Luis Potosí (UTC-6): 17:59 = 23:59Z y 18:01 = 00:01Z del 25.
+  await reservarModelo(k, '521', Date.parse('2026-10-24T23:59:00Z'));
+  await reservarModelo(k, '521', Date.parse('2026-10-25T00:01:00Z'));
+  assert.equal(await k.get('cuota:2026-10-24:521'), '2');
+  await reservarModelo(k, '521', Date.parse('2026-10-25T06:01:00Z'));   // 00:01 del 25 en tienda
+  assert.equal(await k.get('cuota:2026-10-25:521'), '1');
 });
 
 test('recortar limpia espacios y corta al tope de caracteres', () => {
@@ -94,7 +105,7 @@ test('una ráfaga del mismo número deja de recibir respuestas, incluso del FAQ'
 test('al agotar la cuota diaria el número recibe la respuesta fija y el modelo ya no se llama; el FAQ sigue', async () => {
   const r = red('Claro.\nSCORE: 2');
   try {
-    const hoy = new Date().toISOString().slice(0, 10);
+    const hoy = horaDeTienda().fecha;   // #1161: día de tienda
     const env = entorno({ [`cuota:${hoy}:5214422222222`]: String(MAX_MODELO_DIA) });
     await correr(env, [texto('c1', '5214422222222', largo(1))]);
     assert.equal(r.llamadas.modelo.length, 0);
@@ -107,7 +118,7 @@ test('al agotar la cuota diaria el número recibe la respuesta fija y el modelo 
 test('con la cuota global agotada todos caen al FAQ fijo o al respaldo, sin modelo', async () => {
   const r = red('Claro.\nSCORE: 2');
   try {
-    const hoy = new Date().toISOString().slice(0, 10);
+    const hoy = horaDeTienda().fecha;   // #1161: día de tienda
     const env = entorno({ [`cuota:${hoy}:global`]: String(MAX_MODELO_GLOBAL_DIA) });
     await correr(env, [texto('g1', '5214423333333', largo(2))]);
     assert.equal(r.llamadas.modelo.length, 0);

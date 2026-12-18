@@ -204,3 +204,20 @@ test('#1063: lo que el equipo contesta desde WhatsApp Business aparece en la con
   const [c] = (await conversaciones({ WHATSAPP_EVENTOS: kv } as Env, AHORA))!;
   assert.deepEqual(c.mensajes.map((m) => [m.sentido, m.texto, m.enviado_por]), [['entrante', '¿Tienen la chamarra?', ''], ['saliente', 'Sí la tenemos', 'equipo (WhatsApp Business)']]);
 });
+
+test('#1161 (WA-15): /api/mensajes dice quién espera respuesta, de qué tienda es y si el asistente está pausado', async () => {
+  const { mensajesApi } = await import('./mensajes.ts');
+  const ahora = Date.now();
+  const hace = (min: number) => new Date(ahora - min * 60_000).toISOString();
+  const { kv } = almacen({
+    'event:1': entrante('a', '5214421234567', hace(10), '¿La tienen en M?'),
+    'event:2': entrante('b', '5214429999999', hace(30)),
+    'saliente:s1': JSON.stringify({ id: 's1', para: '5214429999999', texto: 'Sí, pásate', creado: hace(20), enviado_por: 'ana@x' }),
+    'tienda:5214421234567': 'salk', 'pausado:5214421234567': '1', 'tienda:5214429999999': 'inventada',
+  });
+  const r = await mensajesApi({ WHATSAPP_EVENTOS: kv } as Env);
+  const { conversaciones: lista } = await r.json() as { conversaciones: { de: string; espera: boolean; tienda: string; pausado: boolean }[] };
+  const de = (n: string) => lista.find((c) => c.de === n)!;
+  assert.deepEqual([de('5214421234567').espera, de('5214421234567').tienda, de('5214421234567').pausado], [true, 'Avenida Salk', true]);
+  assert.deepEqual([de('5214429999999').espera, de('5214429999999').tienda, de('5214429999999').pausado], [false, '', false]);
+});
