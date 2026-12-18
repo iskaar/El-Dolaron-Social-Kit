@@ -711,5 +711,6 @@ pintarRechazos('recibir'); pintarRechazos('armar');
 ir(arma ? 'armar' : 'recibir');
 if (arma) cargarEntrantes();   // T3-05 (#1161): la pestaña «Recibir» dice cuántos esperan aunque se abra en «Armar»
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>
