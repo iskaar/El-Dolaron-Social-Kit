@@ -4,6 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, DUENO, PRODUCTO } from './prueba-d1.ts';
 import { hoyTienda } from './reportes.ts';
+import { readFileSync } from 'node:fs';
+import { escapar } from '../public/graficas.js';
+import { TIENDAS } from './cuentas.ts';
 
 const INVERSIONISTA = 'socio.capital@prueba.mx';
 const CLIENTE_PRIVADO = 'Carla Privada Sintetica';
@@ -207,4 +210,29 @@ test('#1161 REP-01: «regresaron» cuenta días de compra, como Clientes: ni dos
   assert.deepEqual(d.clientes, { socios: 5, regresaron_pct: 20 });
   assert.equal((await t.pedir('/api/tablero?vista=clientes', undefined, 'GET')).cuerpo.socios.regresaron_pct, 20, 'la vista Clientes dice lo mismo');
   t.db.close();
+});
+
+test('#1161 REP-06: el tablero pinta dónde está la mercancía con el `por_tienda` que ya manda el servidor', async () => {
+  const t = tienda();
+  const d = (await t.pedir('/api/tablero', undefined, 'GET')).cuerpo;
+  for (const clave of Object.keys(d.inventario.por_tienda)) assert.ok(d.inventario.lugares[clave], clave);
+  assert.equal(d.inventario.lugares.salk, TIENDAS.salk.nombre);
+  const m = (await t.pedir('/api/tablero?vista=mercancia', undefined, 'GET')).cuerpo;
+  assert.deepEqual(m.inventario.lugares, d.inventario.lugares);
+  t.db.close();
+
+  // La funcion de la pagina, tal cual, con las ayudas que usa.
+  const html = readFileSync('public/tablero.html', 'utf8');
+  const trozo = (desde: string, hasta: string) => html.slice(html.indexOf(desde), html.indexOf(hasta, html.indexOf(desde)));
+  const codigo = `${trozo('function leyenda(items)', '\nfunction resumen(')}\n${trozo('const COLORES_LUGAR', '\nfunction seccionCanales')}\nreturn dondeEsta;`;
+  const dondeEsta = new Function('escapar', 'entero', 'pesos', 'pct', codigo)(
+    escapar, (n: number) => String(n), (c: number) => `$${c / 100}`, (a: number, b: number) => (b > 0 ? Math.round(a * 100 / b) : 0));
+  const lugar = (unidades: number, valor: number) => ({ unidades, valor });
+  const nombres = d.inventario.lugares;
+  assert.equal(dondeEsta({ por_tienda: { soledad: lugar(10, 1000), salk: lugar(0, 0), romero: lugar(0, 0), en_camino: lugar(0, 0) }, lugares: nombres }), '',
+    'todo en la central: no dice nada nuevo');
+  const conSalk = dondeEsta({ por_tienda: { soledad: lugar(10, 1000), salk: lugar(4, 400), romero: lugar(0, 0), en_camino: lugar(1, 100) }, lugares: nombres });
+  assert.match(conSalk, /Dónde está/);
+  assert.ok(conSalk.includes(`${TIENDAS.salk.nombre}</span><span>4 unidades · $4`), conSalk);
+  assert.ok(conSalk.includes('En camino</span><span>1 unidad · $1'), conSalk);
 });

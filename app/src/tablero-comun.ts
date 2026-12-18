@@ -3,11 +3,14 @@
 import { lineasNetas } from './netas.ts';
 import { GASTOS_DEL_MES } from './gastos.ts';
 import { diaTienda, hoyTienda } from './reportes.ts';
+import { TIENDAS } from './cuentas.ts';
 import { sumarDias } from '../public/graficas.js';
 import { comisionMes } from '../public/vender.js';
 import { BASE_COMISION, LINEAS_COMISION } from './pedidos.ts';
 
 export const MIN_PERSONAS = 5;
+/** #1161: el nombre de cada lugar de `inventario.por_tienda` (las tiendas de TIENDAS y lo que va en camino), para que la pagina no los escriba a mano. */
+export const NOMBRES_LUGAR: Record<string, string> = { ...Object.fromEntries(Object.entries(TIENDAS).map(([clave, t]) => [clave, t.nombre])), en_camino: 'En camino' };
 export const MIN_VENTAS_COMPARACION = 10;   // con menos tickets en la semana anterior no se muestra porcentaje
 
 export const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {

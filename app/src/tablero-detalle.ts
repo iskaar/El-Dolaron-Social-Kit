@@ -10,7 +10,7 @@ import { ANTICIPO } from '../public/venta.js';
 import { ESCALONES } from '../public/vender.js';
 import {
   apertura, canalML, canalesDelMes, comisionDelMes, desdeComparacion, gastosDelMes, mercadoLibre, personasVisibles, quedaML, SQL_ML, resumenDeVentas,
-  ventasPorDia, SOCIOS_Y_REGRESARON, type Calendario, type FilaCanal,
+  ventasPorDia, NOMBRES_LUGAR, SOCIOS_Y_REGRESARON, type Calendario, type FilaCanal,
 } from './tablero-comun.ts';
 
 type Vista = (env: Env, cal: Calendario) => Promise<unknown>;
@@ -154,6 +154,7 @@ async function mercancia(env: Env, cal: Calendario) {
       piezas: inventario.unidades,
       valor: inventario.valor,
       por_tienda: inventario.por_tienda,   // #798
+      lugares: NOMBRES_LUGAR,               // #1161
       por_categoria: inventario.por_categoria.map(({ categoria, unidades, valor }) => ({ categoria, piezas: unidades, valor })),
       por_antiguedad: porTramo,
       // Piezas con existencia pero sin fecha de captura valida: no se adivina su edad.
