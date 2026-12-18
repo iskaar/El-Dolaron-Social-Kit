@@ -1028,8 +1028,10 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
         .bind(id, pedido.id, tipo, solicitud, tipo === 'abono' ? importe : 0, tipo === 'abono' ? formaPago : '', caja, correo, ahora),
       ...(transf ? [sentenciaTransferencia(env, transf, correo, ahora, 'abono', { pedido: pedido.id, movimiento: id })] : []),
       // #609: el abono es el pago que la revendedora reporto: el reporte se acepta en el mismo batch (si el abono falla, sigue pendiente).
-      ...(tipo === 'abono' ? [env.DB.prepare(`update pagos_reportados set estado = 'aceptado', revisado_por = ?, revisado_en = ?, movimiento_id = ?
-        where pedido_id = ? and estado = 'pendiente'`).bind(correo, ahora, id, pedido.id)] : []),
+      // #1161: solo una transferencia con la clave del reporte, o la que se guarda desde «Registrar pago» (`acepta_reporte`). Un abono en
+      // efectivo, con tarjeta o con otra clave no da por llegada la transferencia reportada: el reporte sigue por revisar.
+      ...(transf?.ok ? [env.DB.prepare(`update pagos_reportados set estado = 'aceptado', revisado_por = ?, revisado_en = ?, movimiento_id = ?
+        where pedido_id = ? and estado = 'pendiente' and (? = 1 or clave_rastreo = ?)`).bind(correo, ahora, id, pedido.id, cuerpo.acepta_reporte === true ? 1 : 0, transf.clave)] : []),
       ...(tipo === 'pieza' ? [
         env.DB.prepare(`insert into pedido_lineas (pedido_id, producto_id, cantidad, precio, tienda, separada_en, separada_por) values (?, ?, ?, ?, ?, ?, ?)
           on conflict (pedido_id, producto_id) do update set cantidad = cantidad + excluded.cantidad`)
@@ -1110,14 +1112,17 @@ async function cancelarPedido(folio: number, env: Env, ctx: ExecutionContext): P
   if (enLinea) return json({ error: enLinea }, 409);
   // #1118: lo pagado con tarjeta no queda como saldo a favor: vuelve a la tarjeta con «Cancelar y reembolsar» (cancelarYReembolsar, en-linea.ts).
   if (pedido.vendedora === VENDEDORA_EN_LINEA) return json({ error: 'Este pedido se pagó en línea. Gerencia lo cancela con «Cancelar y reembolsar».' }, 409);
+  // #1161: con un pago reportado sin revisar no se cancela (el cliente ya transfirió): primero se registra o se rechaza. También va en el batch.
+  const conReporte = 'Este apartado tiene un pago reportado por revisar: regístralo o recházalo antes de cancelar.';
+  if (await env.DB.prepare(`select 1 as x where ${hayReportePendiente('?')}`).bind(pedido.id).first()) return json({ error: conReporte }, 409);
   const momento = new Date();
   const ahora = momento.toISOString();
   const noEnLinea = `and vendedora <> '${VENDEDORA_EN_LINEA}'`;   // la misma regla en el SQL del batch
   const resultados = await env.DB.batch([
-    ...devolverApartado(env, pedido.id, ahora, `and liquidado_en is null ${noEnLinea}`),
+    ...devolverApartado(env, pedido.id, ahora, `and liquidado_en is null ${noEnLinea} and not ${hayReportePendiente('?1')}`),
     env.DB.prepare(
       `update pedidos set estado = 'cancelado', saldo_vence_en = ?, actualizado_en = ?, revision = revision + 1
-       where id = ? and estado = 'apartado' and liquidado_en is null ${noEnLinea}`,
+       where id = ? and estado = 'apartado' and liquidado_en is null ${noEnLinea} and not ${hayReportePendiente('pedidos.id')}`,
     ).bind(sumarMeses(momento, 1), ahora, pedido.id),
   ]);
   if (!resultados.at(-1)!.meta.changes) return json({ error: 'Alguien más cambió este pedido. Vuelve a abrirlo.' }, 409);
