@@ -2120,7 +2120,7 @@ interface FilaLote extends Pieza { portada_estado: string | null }
 function leerOpcionesLote(cuerpo: Record<string, unknown> | null, limiteDefecto: number, limiteMax: number) {
   const precioMinimo = cuerpo?.precio_minimo === undefined ? LOTE_PRECIO_DEFECTO : Number(cuerpo.precio_minimo);
   if (!Number.isInteger(precioMinimo) || precioMinimo < PRECIO_MINIMO || precioMinimo > 10_000_000) {
-    return { error: 'El precio mínimo de tienda debe ser un entero en centavos de al menos $35.' as const };
+    return { error: 'El precio mínimo en Mercado Libre debe ser un entero en centavos de al menos $35.' as const };
   }
   const limite = cuerpo?.limite === undefined ? limiteDefecto : Number(cuerpo.limite);
   if (!Number.isInteger(limite) || limite < 1 || limite > limiteMax) {
@@ -2259,7 +2259,7 @@ async function colaPisoLote(env: Env, request: Request): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
   const precioMinimo = cuerpo?.precio_minimo === undefined ? LOTE_PRECIO_DEFECTO : Number(cuerpo.precio_minimo);
   if (!Number.isInteger(precioMinimo) || precioMinimo < PRECIO_MINIMO || precioMinimo > 10_000_000) {
-    return json({ error: 'El precio mínimo de tienda debe ser un entero en centavos de al menos $35.' }, 400);
+    return json({ error: 'El precio mínimo en Mercado Libre debe ser un entero en centavos de al menos $35.' }, 400);
   }
   const limite = cuerpo?.limite === undefined ? 60 : Number(cuerpo.limite);
   if (!Number.isInteger(limite) || limite < 1 || limite > 200) {

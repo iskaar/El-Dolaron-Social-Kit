@@ -140,10 +140,10 @@
   <section class="panel" id="panel-lote" aria-labelledby="h-lote" hidden>
     <h2 id="h-lote">Publicar en lote</h2>
     <p class="nota" style="margin:-4px 0 10px">
-      Publica mercancía general nueva con 3 o más existencias (o confirmada en piso), sin duplicados ni marcas restringidas, validando cada pieza con Mercado Libre antes de crearla. Con +20 % entre $80 y $99 sube a $100; debajo de $80 no aplica. <strong>No despausa ninguna publicación pausada.</strong>
+      Publica mercancía general nueva con 3 o más existencias (o confirmada en piso), sin duplicados ni marcas restringidas, validando cada pieza con Mercado Libre antes de crearla. Con +<span id="lote-pct">20</span> % entre $80 y $99 sube a $100; debajo de $80 no aplica. <strong>No despausa ninguna publicación pausada.</strong>
     </p>
     <div class="config-form" style="margin-top:0; padding-top:0; border-top:0">
-      <label for="lote-precio">Precio mínimo en ML ($ MXN)
+      <label for="lote-precio">Precio mínimo en Mercado Libre ($ MXN)
         <input id="lote-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100">
       </label>
       <label for="lote-limite">Piezas por lote (1–15)
@@ -175,7 +175,7 @@
       <span id="piso-estado" class="insignia neutro" role="status" style="margin-top:0">Escáner apagado</span>
     </div>
     <div class="config-form" style="margin-top:0; padding-top:10px">
-      <label for="piso-precio">Precio mínimo de tienda ($ MXN)
+      <label for="piso-precio">Precio mínimo en Mercado Libre ($ MXN)
         <input id="piso-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100">
       </label>
       <label style="display:flex; gap:8px; align-items:center; font-weight:500; padding-bottom:8px">
@@ -340,6 +340,7 @@ async function cargarEstado() {
       h('a', { class: 'boton primario', href: '/api/ml/conectar' }, 'Conectar con Mercado Libre'));
   }
   caja.append(linea, formularioConfig());
+  $('lote-pct').textContent = String(estado.config?.ml_pct ?? 20);   // #1161: el recargo configurado, no un 20 fijo
   pintarBanner();
   // Siempre a la vista, conectada o no: una venta en conflicto no puede esconderse
   // porque la sesion de ML vencio. Publicar sin conexion responde con su error.
@@ -383,6 +384,7 @@ function formularioConfig() {
       guardar.disabled = false;
       if (r.ok && r.datos) {
         estado.config = r.datos;
+        $('lote-pct').textContent = String(estado.config?.ml_pct ?? n);
         mensaje.textContent = 'Guardado. Aplica a las publicaciones nuevas; las ya publicadas conservan su precio.';
       } else mensaje.textContent = textoError(r, 'No se pudo guardar.');
     },
@@ -1155,7 +1157,7 @@ function opcionesLote() {
   const precioPesos = Number($('lote-precio').value);
   const limite = Number($('lote-limite').value);
   if (!Number.isInteger(precioPesos) || precioPesos < 35 || precioPesos > 100000) {
-    return { error: 'El precio mínimo de tienda debe ser un entero entre $35 y $100,000.' };
+    return { error: 'El precio mínimo en Mercado Libre debe ser un entero entre $35 y $100,000.' };
   }
   if (!Number.isInteger(limite) || limite < 1 || limite > 15) {
     return { error: 'Las piezas por lote deben ser un entero entre 1 y 15.' };
@@ -1324,7 +1326,7 @@ function actualizarEstadoLectorPiso() {
 function opcionesPiso() {
   const precioPesos = Number($('piso-precio').value);
   if (!Number.isInteger(precioPesos) || precioPesos < 35 || precioPesos > 100000) {
-    return { error: 'El precio mínimo de tienda debe ser un entero entre $35 y $100,000.' };
+    return { error: 'El precio mínimo en Mercado Libre debe ser un entero entre $35 y $100,000.' };
   }
   return {
     precio_minimo: precioPesos * 100,

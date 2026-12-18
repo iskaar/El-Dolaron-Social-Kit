@@ -185,6 +185,12 @@ test('lote vista: aplica piso (#724), precio mínimo, solo mercancía general, e
     const pausadaId = await alta(10, { nombre: 'Pelotas Srixon Pausadas', precio: 79900, stock: 4, portada_estado: 'lista' });
     t.db.prepare("insert into ml_publicaciones (producto_id, ml_item_id, estado, precio_ml, categoria_id, permalink, ultimo_error, publicado_en, actualizado_en) values (?, 'MLM555', 'pausada', 89900, 'MLM1', '', '', '', '')").run(pausadaId);
 
+    // #1161: el mínimo se compara con el precio en ML ($100), no con el de tienda; el error lo dice.
+    for (const ruta of ['/api/ml/lote/vista', '/api/ml/lote/piso']) {
+      const malo = await pedir(ruta, { precio_minimo: 100 });
+      assert.equal(malo.status, 400, ruta);
+      assert.match(((await malo.json()) as any).error, /mínimo en Mercado Libre/, ruta);
+    }
     const r = await pedir('/api/ml/lote/vista', { precio_minimo: 10000, limite: 10, solo_con_portada: true });
     assert.equal(r.status, 200);
     const d = await r.json() as any;
