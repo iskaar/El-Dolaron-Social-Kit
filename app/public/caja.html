@@ -2448,6 +2448,12 @@ async function cobrar(forma) {
     if (!$('banco-emisor').value) { pintar(); return errorClave({ campo: 'banco', error: 'Elige el banco de donde salió la transferencia (viene en el comprobante).' }); }
   }
   $('clave-error').textContent = '';
+  // #1161 (CAJA-02): sin red, una venta que espera al servidor (Dolarones, pedido, transferencia con clave) ni sale: el fetch fallaría sin
+  // mandar nada y dejaría el folio en duda, con la caja congelada. Solo sin duda previa: el reintento de un cobro en duda sigue como siempre (#933).
+  if (!previo && !navigator.onLine && (usados > 0 || pedidoCargado || transf)) {
+    $('codigo').focus();
+    return avisoRojo('Sin red: esta venta necesita conexión (lleva pedido, Dolarones o clave de transferencia). Cóbrala cuando vuelva la red; el ticket sigue aquí.');
+  }
 
   // Sin socio real (o solo con vale) y con red, nadie cobra sin preguntar (#730). Todo lo de arriba ya pasó: la ventana es lo último antes de cobrar.
   // Con el cobro en duda no se pregunta: el reintento va con el socio (o sin él) que ya se mandó, y la ventana ofrecería cambiarlo (#933).

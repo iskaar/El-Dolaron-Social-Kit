@@ -1009,3 +1009,35 @@ test('#933 con el cobro en duda el reintento no pregunta «¿el cliente es socio
   assert.equal(c.crudas[1], c.crudas[0]);
   assert.match(c.$('aviso').textContent, /^Cobrado/);
 });
+
+/* ---------- #1161 (CAJA-02): sin red, lo que espera al servidor no sale ni deja el folio en duda ---------- */
+
+test('#1161 CAJA-02 sin red: pedido, Dolarones o transferencia con clave no mandan nada, no dejan el cobro en duda y el ticket sigue libre; con red sí cobran', async () => {
+  const transf = { datosVisibles: true, valores: { 'clave-rastreo': 'EJEMPLO123456', 'monto-transferido': '300', 'banco-emisor': '40012' } };
+  const CASOS: [string, Opciones, string][] = [
+    ['pedido', { pedido: { id: 'ped-1', folio: 17, saldo: 10000 } }, 'cobrar-tarjeta'],
+    ['Dolarones', { dolarones: 5000 }, 'cobrar-tarjeta'],
+    ['transferencia con clave', transf, 'cobrar-transferencia'],
+  ];
+  for (const [que, op, boton] of CASOS) {
+    const c = armar({ ...op, enLinea: false, fetch: sinRed });
+    await c.clic(boton);
+    assert.equal(c.enviadas.length, 0, `${que}: no sale ninguna petición`);
+    assert.equal(c.guardadas.length, 0, `${que}: no se encola`);
+    assert.equal(c.estado().cobroIncierto, null, `${que}: no queda en duda`);
+    assert.equal(c.estado().folioIncierto, null, que);
+    assert.match(c.$('aviso').textContent, /^Sin red: esta venta necesita conexión/, que);
+    assert.doesNotMatch(c.$('aviso').textContent, /otra forma|de nuevo|No se supo/, `${que}: no invita a cobrar de otra forma`);
+    assert.deepEqual(DE_DINERO.filter((id) => c.habilitados().includes(id)), DE_DINERO, `${que}: todos los botones siguen`);
+    assert.equal(c.p.activo, 'codigo', que);
+    // Control: con red (aunque el fetch falle) sigue el camino de siempre: un intento y el folio en duda (#933).
+    const conRed = armar({ ...op, fetch: sinRed });
+    await conRed.clic(boton);
+    assert.equal(conRed.enviadas.length, 1, `${que}: con red sí se intenta`);
+    assert.notEqual(conRed.estado().cobroIncierto, null, `${que}: con red y sin respuesta queda en duda, como hoy`);
+  }
+  // Una venta normal sin red se sigue encolando.
+  const normal = armar({ enLinea: false, fetch: sinRed });
+  await normal.clic('cobrar-tarjeta');
+  assert.equal(normal.guardadas.length, 1);
+});
