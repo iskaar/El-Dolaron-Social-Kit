@@ -256,6 +256,21 @@ test('inversionista (#610): solo GET /tablero y GET /api/tablero; todo lo demas 
   assert.deepEqual(leerRoles('inversionista, socio'), ['inversionista']);   // «socio» no es un rol
 });
 
+test('#1161 la portada abre a todo rol interno (auxiliar, FEP, supervisor); revendedora, inversionista y computadora siguen fuera', () => {
+  for (const rol of ['cajero', 'capturista', 'auxiliar', 'finanzas', 'supervisor', 'dueno'] as const) {
+    assert.equal(puede(usuario([rol]), permiso('/', 'GET')), true, `/ ${rol}`);
+    assert.equal(puede(usuario([rol]), permiso('/index.html', 'GET')), true, `/index ${rol}`);
+  }
+  for (const rol of ['revendedora', 'inversionista', 'computadora', 'entrenamiento'] as const) {
+    assert.equal(puede(usuario([rol]), permiso('/', 'GET')), false, `/ ${rol}`);
+  }
+  assert.equal(puede(usuario(['auxiliar'], false), permiso('/', 'GET')), false, 'cuenta inactiva');
+  // La tarjeta «Dinero» se enseña a FEP (#910), que sí abre /dinero.
+  const portada = readFileSync('public/index.html', 'utf8');
+  assert.match(portada, /href="\/dinero" data-roles="finanzas"/);
+  assert.equal(puede(usuario(['finanzas']), permiso('/dinero', 'GET')), true);
+});
+
 test('#1076 /piso y confirmar-existencia: roles internos autorizados, externos fuera', () => {
   for (const rol of ['cajero', 'capturista', 'computadora', 'auxiliar', 'supervisor', 'dueno'] as const) {
     const u = usuario([rol]);

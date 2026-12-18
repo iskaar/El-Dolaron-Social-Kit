@@ -83,7 +83,7 @@ if (usuario?.activo) {
     ${quien}
     <p>${desde ? `<b>${escapar(desde)}</b> necesita` : 'Necesitas'} otro rol. Tus roles: <b>${escapar(usuario.roles.map((r) => (r === 'dueno' ? 'gerencia' : r)).join(', '))}</b>.
     Si te hace falta, pídeselo a gerencia.</p>
-    <button type="button" onclick="location.href='/'">Ir al inicio</button>`;
+    ${/^\/(?:index(?:\.html)?)?$/.test(desde || '') ? '' : `<button type="button" onclick="location.href='/'">Ir al inicio</button>`}`;   // #1161: si el inicio es lo que no abre, el botón daba vueltas sin fin
 } else if (usuario && !usuario.activo) {
   panel.innerHTML = `<h2 style="margin-top:0">Tu cuenta está desactivada</h2>${quien}<p>Habla con gerencia.</p>`;
 } else if (solicitud?.estado === 'pendiente') {

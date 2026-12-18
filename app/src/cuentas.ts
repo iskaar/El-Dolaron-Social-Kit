@@ -105,9 +105,13 @@ const DUENO: Rol[] = [];
 const AUXILIAR: Rol[] = ['auxiliar'];
 const INVERSIONISTA: Rol[] = ['inversionista'];
 
+// #1161: la portada (sin datos; esconde lo que no toca) es de todo rol interno: sin ella la auxiliar y FEP caían en «sin acceso» sin fin.
+// Quedan fuera revendedora, inversionista (el Worker los manda a su pantalla) y la computadora (a /caja).
+const PORTADA: Rol[] = [...TODOS, 'auxiliar', 'finanzas', 'supervisor'];
+
 const PANTALLAS: Record<string, Rol[]> = {
-  '/': TODOS,
-  '/index': TODOS,
+  '/': PORTADA,
+  '/index': PORTADA,
   '/captura': CAPTURA_FEP,
   '/camara-remota': CAPTURA,
   '/escanear': CAPTURA,
