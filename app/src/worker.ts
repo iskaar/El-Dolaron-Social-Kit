@@ -2866,6 +2866,9 @@ async function servirFoto(id: string, env: Env): Promise<Response> {
     headers: {
       'content-type': objeto.httpMetadata?.contentType || 'image/jpeg',
       'cache-control': 'private, max-age=3600',
+      // #1161: abierta sola en una pestaña, una foto nunca corre como página.
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': 'sandbox',
     },
   });
 }
