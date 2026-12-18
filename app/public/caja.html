@@ -1476,6 +1476,9 @@ function pintar() {
     cambio.textContent = `Cambio ${pesos(t.cambio)}`;
     cambio.className = 'ok';
   }
+  // #1161 (CAJA-13): tras cobrar en efectivo, el número grande dice el cambio que hay que entregar hasta que se escanea la pieza siguiente.
+  if (lineas.length) { if (cambio.dataset) delete cambio.dataset.entregar; }
+  else if (cambio.dataset?.entregar) $('total').textContent = `Cambio ${pesos(Number(cambio.dataset.entregar))}`;
 }
 
 /**
@@ -2661,6 +2664,7 @@ async function cobrar(forma) {
     if (cobro.total !== t.total) fallas.unshift({ texto: `${avisoOtroTotal(cobro.total, t.total)} El ticket impreso lleva lo registrado. `
       + (forma === 'efectivo' && efectivo > 0 ? 'Entrega el cambio que dice aquí y avisa a gerencia.' : 'No vuelvas a cobrar: compara con lo que se cobró en la terminal o en la transferencia y llama a gerencia para cobrar o devolver la diferencia.') });
     for (const falla of fallas) pintarFalla(falla, nodoAviso);
+    if (forma === 'efectivo' && efectivo > 0 && $('cambio').dataset) $('cambio').dataset.entregar = String(cobro.cambio);   // #1161 (CAJA-13): pintar() lo pone en grande
     lineas = [];
     idVenta = null;
     pedidoCargado = null;

@@ -164,7 +164,7 @@ export const ESCENARIOS = [
       'Escribe en «Efectivo recibido» lo que te da el cliente, o toca «Exacto» o el billete que te dio: la caja dice «Cambio» o «Faltan».',
       'Toca el botón verde «Efectivo», debajo de «Cobrar en».',
       'Si pregunta «¿El cliente es socio?», contéstale (mira abajo, en Ver también).',
-      'Entrega el cambio que dice «Cobrado. Cambio».',
+      'Entrega el cambio que dice «Cobrado. Cambio». También se ve en grande, donde estaba el total, hasta que escaneas la pieza siguiente.',
     ],
     ojo: 'Compara la foto del renglón con la pieza que tienes en la mano: si no se parece, la etiqueta puede estar cambiada. «Exacto» y los billetes solo llenan el campo: no cobran. Si tocas «Efectivo» sin escribir cuánto te dieron, la caja dice «Escribe cuánto te dio el cliente» y no cobra. Si después de «Cobrado.» aparece en rojo «El cajón no abrió: ábrelo con la llave.» o «El ticket no se imprimió: reimprímelo desde Ventas de hoy.», la venta sí quedó cobrada.',
     ver: ['cliente-es-socio', 'etiqueta-no-escanea', 'cobrar-tarjeta', 'corregir-forma-de-pago'],

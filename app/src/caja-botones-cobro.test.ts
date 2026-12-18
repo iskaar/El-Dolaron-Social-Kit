@@ -1041,3 +1041,25 @@ test('#1161 CAJA-02 sin red: pedido, Dolarones o transferencia con clave no mand
   await normal.clic('cobrar-tarjeta');
   assert.equal(normal.guardadas.length, 1);
 });
+
+/* ---------- #1161 (CAJA-13): el cambio queda en el número grande ---------- */
+
+test('#1161 CAJA-13 tras cobrar en efectivo el total grande dice el cambio hasta la pieza siguiente; con tarjeta no', async () => {
+  for (const enLinea of [true, false]) {
+    const c = armar({ efectivo: '500', precio: 32000, enLinea, fetch: enLinea ? respuestaOk : sinRed });
+    await c.clic('cobrar-efectivo');
+    assert.match(c.$('aviso').textContent, /^Cobrado\. Cambio 18000/);
+    assert.equal(c.$('total').textContent, 'Cambio 18000', `en línea: ${enLinea}`);
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, 'Cambio 18000', 'otro pintar() con el ticket vacío no lo borra');
+    c.contexto.lineas = [{ producto_id: 'p2', codigo: 'ED-000002', nombre: 'Lámpara', precio: 10000, cantidad: 1 }];
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, '10000', 'el siguiente escaneo lo limpia');
+    c.contexto.lineas = [];
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, '0', 'y no vuelve si el ticket se vacía otra vez');
+  }
+  const tarjeta = armar({ precio: 32000 });
+  await tarjeta.clic('cobrar-tarjeta');
+  assert.equal(tarjeta.$('total').textContent, '0');
+});
