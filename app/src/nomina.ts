@@ -117,15 +117,35 @@ async function marcarEntrada(request: Request, env: Env): Promise<Response> {
   if (!empleado) return json({ error: 'Empleado no encontrado.' }, 404);
   const ahora = new Date().toISOString();
   // Una entrada vale un dia de sueldo: tras PIN_INTENTOS fallos se bloquea 15 min, como el PIN de cajero.
-  if (empleado.pin_bloqueo > ahora) return json({ error: 'PIN bloqueado por intentos fallidos. Espera 15 minutos.' }, 423);
+  const bloqueado = () => json({ error: 'PIN bloqueado por intentos fallidos. Espera 15 minutos.' }, 423);
+  if (empleado.pin_bloqueo > ahora) return bloqueado();
+  // El intento se cuenta ANTES de comparar, como verificarPin en cajeros.ts (#1161): si se contara despues, una rafaga
+  // en paralelo (todas leyeron "0 fallos") probaria cientos de PIN por ventana. Asi solo PIN_INTENTOS comparan.
+  const hasta = new Date(Date.now() + 15 * 60_000).toISOString();
+  const reservado = await env.DB.prepare(
+    `update empleados set pin_fallos = pin_fallos + 1
+     where id = ? and pin_hash = ? and pin_bloqueo <= ? and pin_fallos < ? returning pin_fallos`,
+  ).bind(empleadoId, empleado.pin_hash, ahora, PIN_INTENTOS).first();
+  if (!reservado) {
+    // Los intentos ya estan repartidos: se cierra la ventana (tambien repara un contador que quedo en el tope).
+    await env.DB.prepare(
+      'update empleados set pin_bloqueo = ?, pin_fallos = 0 where id = ? and pin_hash = ? and pin_fallos >= ? and pin_bloqueo <= ?',
+    ).bind(hasta, empleadoId, empleado.pin_hash, PIN_INTENTOS, ahora).run();
+    return bloqueado();
+  }
   const [sal, hash] = empleado.pin_hash.split(':');
   if (!sal || !hash || await hashPin(pin, sal) !== hash) {
-    const bloqueo = empleado.pin_fallos + 1 >= PIN_INTENTOS ? new Date(Date.now() + 15 * 60_000).toISOString() : '';
-    await env.DB.prepare('update empleados set pin_fallos = ?, pin_bloqueo = ? where id = ?')
-      .bind(bloqueo ? 0 : empleado.pin_fallos + 1, bloqueo, empleadoId).run();
+    // El ultimo intento permitido que falla bloquea; sin tocar un PIN recien cambiado.
+    await env.DB.prepare(
+      'update empleados set pin_bloqueo = ?, pin_fallos = 0 where id = ? and pin_hash = ? and pin_fallos >= ? and pin_bloqueo <= ?',
+    ).bind(hasta, empleadoId, empleado.pin_hash, PIN_INTENTOS, ahora).run();
     return json({ error: 'PIN incorrecto.' }, 401);
   }
-  if (empleado.pin_fallos) await env.DB.prepare('update empleados set pin_fallos = 0 where id = ?').bind(empleadoId).run();
+  // Confirmar y limpiar fallos juntos: el PIN o el bloqueo pudieron cambiar durante PBKDF2.
+  const autorizado = await env.DB.prepare(
+    'update empleados set pin_fallos = 0 where id = ? and pin_hash = ? and pin_bloqueo <= ? returning id',
+  ).bind(empleadoId, empleado.pin_hash, ahora).first();
+  if (!autorizado) return json({ error: 'PIN bloqueado o recién cambiado. Intenta otra vez.' }, 423);
   const fecha = hoyTienda();
   const id = `devengo:${empleadoId}:${fecha}`;
   const existente = await env.DB.prepare('select fecha from asistencias where empleado_id = ? and fecha = ?')

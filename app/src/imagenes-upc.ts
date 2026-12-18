@@ -71,7 +71,8 @@ async function abrirHttps(url: string, accept: string, redirecciones: number) {
 export async function descargarImagen(url: string, redirecciones = 0) {
   const { respuesta } = await abrirHttps(url, 'image/*', redirecciones);
   const tipo = respuesta.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
-  if (respuesta.status !== 200 || !/^image\/[a-z0-9.+-]+$/.test(tipo)
+  // #1161: solo formatos de foto; un SVG trae scripts y se abriría en el origen del personal o del portal.
+  if (respuesta.status !== 200 || !/^image\/(?:jpeg|jpg|png|webp|gif|avif)$/.test(tipo)
       || Number(respuesta.headers.get('content-length')) > FOTO_MAX_BYTES) {
     await respuesta.body?.cancel();
     throw new Error('Respuesta de imagen inválida.');
