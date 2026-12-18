@@ -600,7 +600,7 @@ const CHAT_WHATSAPP = /^(\d{8,15}|[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128})$/;
  * La respuesta es la del portal (folio, vence, a_pagar, concepto, datos_pago) más `pagado` (lo ya abonado), para que el Worker arme el mensaje fijo de pago.
  */
 export async function apartarWhatsApp(env: Env, ctx: ExecutionContext,
-  datos: { id: unknown; codigo: unknown; nombre: unknown; telefono: unknown; chat: unknown; numero_id?: unknown }): Promise<Response> {
+  datos: { id: unknown; codigo: unknown; nombre: unknown; telefono: unknown; chat: unknown; numero_id?: unknown; tienda?: unknown }): Promise<Response> {
   const fallo = (error: string, motivo: string, status = 400) => new Response(JSON.stringify({ error, motivo }),
     { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   const id = String(datos.id ?? '');
@@ -615,9 +615,11 @@ export async function apartarWhatsApp(env: Env, ctx: ExecutionContext,
   const codigo = String(datos.codigo ?? '').trim().toUpperCase();
   if (!CODIGO_PIEZA.test(codigo)) return fallo('Código de pieza inválido.', 'codigo');
   // Se recoge donde está la pieza: la misma tienda que elegiría `crearPedidoDe` como origen, para que no haga falta moverla.
+  // #1161 (WA-05): si la pieza está en la tienda que eligió la persona (`tienda`, la manda el Worker), esa; un valor que no es tienda se ignora.
+  const preferida = esTienda(datos.tienda) ? datos.tienda : TIENDA_CENTRAL;
   let recogeEn: string = TIENDA_CENTRAL;
   const pieza = await env.DB.prepare('select id from productos where codigo = ?').bind(codigo).first<{ id: string }>();
-  if (pieza) recogeEn = elegirOrigen((await existenciasPorTienda(env, [pieza.id])).get(pieza.id) ?? {}, 1, TIENDA_CENTRAL) ?? TIENDA_CENTRAL;
+  if (pieza) recogeEn = elegirOrigen((await existenciasPorTienda(env, [pieza.id])).get(pieza.id) ?? {}, 1, preferida) ?? TIENDA_CENTRAL;
   // La misma persona pide otra vez la pieza que ya tiene apartada (otro mensaje, o el modelo repitió la herramienta): es ese apartado, no
   // un «ya no está disponible». Así también se reenvían los datos de pago.
   const suyo = await env.DB.prepare(`select d.id from pedidos d join pedido_lineas l on l.pedido_id = d.id join productos p on p.id = l.producto_id

@@ -151,6 +151,22 @@ test('apartar: se recoge en la tienda donde está la pieza', async () => {
   t.db.close();
 });
 
+test('apartar (#1161 WA-05): con la pieza en dos tiendas se recoge en la que eligió la persona; una tienda inválida se ignora', async () => {
+  const t = mundo();
+  const p = pieza(t.db);   // 1 en Soledad
+  t.db.prepare("insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) values (?, 'salk', 1, '')").run(p.id);
+  const r = await apartar(t, p.codigo, { tienda: 'salk' });
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  const d = fila(t.db, 'select d.recoge_en, l.tienda from pedidos d join pedido_lineas l on l.pedido_id = d.id where d.folio = ?', r.cuerpo.pedido.folio);
+  assert.deepEqual([d.recoge_en, d.tienda], ['salk', 'salk']);
+  assert.equal(stockDe(t.db, p.id), 1);   // la de Soledad sigue a la venta
+  const q = pieza(t.db);
+  const r2 = await apartar(t, q.codigo, { tienda: 'no-es-tienda' });
+  assert.equal(r2.status, 201, JSON.stringify(r2.cuerpo));
+  assert.equal(fila(t.db, 'select recoge_en from pedidos where folio = ?', r2.cuerpo.pedido.folio).recoge_en, 'soledad');
+  t.db.close();
+});
+
 test('comprobante: la foto queda como pago reportado del apartado más antiguo por pagar; el apartado no vence y no se da por pagado', async () => {
   const t = mundo();
   red(t);

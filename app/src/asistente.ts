@@ -206,7 +206,7 @@ export async function rutaAsistente(request: Request, env: Env, url: URL, ctx: E
   if (request.method === 'POST' && url.pathname === '/api/asistente/apartar') {
     const cuerpo = await request.json().catch(() => null) as Record<string, unknown> | null;
     if (!cuerpo || typeof cuerpo !== 'object' || Array.isArray(cuerpo)) return json({ error: 'Solicitud inválida.', motivo: 'solicitud' }, 400);
-    return apartarWhatsApp(env, ctx, { id: cuerpo.id, codigo: cuerpo.codigo, nombre: cuerpo.nombre, telefono: cuerpo.telefono, chat: cuerpo.chat, numero_id: cuerpo.numero_id });
+    return apartarWhatsApp(env, ctx, { id: cuerpo.id, codigo: cuerpo.codigo, nombre: cuerpo.nombre, telefono: cuerpo.telefono, chat: cuerpo.chat, numero_id: cuerpo.numero_id, tienda: cuerpo.tienda });
   }
   if (request.method === 'POST' && url.pathname === '/api/asistente/comprobante') return comprobanteDeWhatsApp(request, env, ctx, url);
   if (request.method !== 'GET') return json({ error: 'Ruta no encontrada.' }, 404);
