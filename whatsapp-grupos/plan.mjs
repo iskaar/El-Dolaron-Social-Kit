@@ -44,3 +44,9 @@ export function candidatas(piezas, estado, tienda, config, descartadas = new Set
   // «reciente» respeta el orden del catálogo (lo más nuevo primero); «precio» pone primero lo de mayor precio.
   return config.orden === 'precio' ? lista.toSorted((a, b) => b.precio - a.precio || a.codigo.localeCompare(b.codigo)) : lista;
 }
+
+/** Qué anotar en el registro cuando el interruptor de /cm cambia (`anterior` undefined = primera lectura); null si no cambió. */
+export function avisoInterruptor(anterior, activo) {
+  if (anterior === activo) return null;
+  return activo ? 'Encendido desde /cm; publico.' : 'Apagado desde /cm; no publico.';
+}

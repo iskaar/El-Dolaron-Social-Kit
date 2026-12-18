@@ -15,10 +15,22 @@ Estado al 17/12/2026: **número vinculado y publicando en el grupo de prueba.** 
 
 Por qué no la API oficial: la [Groups API](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/) de Meta solo escribe en grupos creados por la propia API (según [reportes de desarrolladores](https://developers.facebook.com/community/threads/1084199161066371/), de hasta 8 integrantes) y no puede adoptar los grupos que ya tenemos.
 
+## Interruptor en /cm (#1159)
+
+Gerencia enciende y apaga el bot desde el Centro de Mando (`/cm` → «Promociones, Conteo e Interruptores» → **«Bot de grupos de WhatsApp»**), sin entrar a la VM. Es un solo interruptor para todos los grupos y **está apagado por omisión**. Vive como la variable `BOT_GRUPOS_ACTIVO` (`si` = encendido, vacía o ausente = apagado), con el mismo mecanismo, validación e historial que las demás variables de `/cm`; solo gerencia puede cambiarla.
+
+- El catálogo público (`GET /api/catalogo`, el listado y la consulta por `codigo`) lleva el campo booleano `bot_grupos_activo`. Es lo único que el bot necesita: sigue sin credenciales.
+- El bot publica **solo** si recibe `bot_grupos_activo: true` explícito. Campo ausente, `false`, un valor raro, una página sin el campo o el catálogo caído = no publica (falla cerrado). Lo comprueba al leer el listado y otra vez justo antes de cada envío.
+- **Cuánto tarda:** como mucho 5 minutos. El bot lee el listado cada 5 minutos como máximo (y la respuesta del catálogo lleva `max-age=300`); la comprobación previa a cada envío vuelve a preguntar. Un cambio hecho en `/cm` puede dejar pasar a lo sumo lo que ya estaba por salir en esa ventana.
+- **Apagado no es detenido:** el servicio sigue corriendo y conectado a WhatsApp; solo no envía. Lo anota una vez en `journalctl` por cada cambio («Apagado desde /cm; no publico.» / «Encendido desde /cm; publico.»), no cada minuto. Al encenderlo retoma sin reiniciar nada.
+- `node bot.mjs simular` dice en qué estado está el interruptor. `node bot.mjs probar` es manual y explícito: manda de todos modos, pero avisa si el interruptor está apagado.
+- **Hasta que se despliegue la app con este cambio, el bot no publica:** el catálogo en producción todavía no trae `bot_grupos_activo`, y un campo ausente cuenta como apagado. Después del despliegue, además hay que encenderlo en `/cm`.
+- Fuera de alcance: interruptor por tienda, horario o tope desde `/cm` (siguen en `config.json`) y saber desde `/cm` si el bot está vivo (el bot no escribe en la app).
+
 ## Qué hace y qué no
 
 - Lee **solo** `GET https://dolarones.eldolaron.com/api/catalogo` (público, sin credenciales). No toca D1, la app ni rutas de empleados; el catálogo ya filtra lo vendible y no dice existencias.
-- Cada minuto revisa si a algún grupo le toca: dentro del horario, sin pasar el tope del día y con la pausa mínima (más un desfase al azar de hasta 10 minutos, nunca mayor que la pausa). Si le toca, lee lo llegado en los últimos `dias` días, toma la primera pieza que no ha salido en ese grupo, **vuelve a preguntar al catálogo si sigue a la venta en esa tienda**, baja la foto y la manda.
+- Cada minuto revisa si a algún grupo le toca (y si `/cm` lo tiene encendido): dentro del horario, sin pasar el tope del día y con la pausa mínima (más un desfase al azar de hasta 10 minutos, nunca mayor que la pausa). Si le toca, lee lo llegado en los últimos `dias` días, toma la primera pieza que no ha salido en ese grupo, **vuelve a preguntar al catálogo si sigue a la venta en esa tienda**, baja la foto y la manda.
 - Anota lo publicado en `estado-<modo>.json` (por tienda y código, 45 días). Una pieza no sale dos veces en el mismo grupo. Lo enviado en modo prueba no cuenta como publicado en producción.
 - **Solo envía.** No guarda, no registra ni contesta mensajes. Ignora los demás grupos, estados y canales del número. Los logs dicen código de pieza y tienda; nunca teléfonos ni mensajes.
 - Límite conocido: una pieza que llega a una sucursal más de `dias` días después de capturada no se anuncia ahí (el catálogo solo dice el día de captura).
@@ -73,12 +85,12 @@ Hoy llegan unas 85 piezas al día: con 8 al día por grupo sale una selección, 
 - El bot termina con código 2 y systemd **no** lo reinicia si falta vincular, `config.json` está mal, no puede escribir en un grupo o WhatsApp cerró la sesión. El motivo queda en `journalctl`. Cualquier otro fallo se reintenta a los 30 s (máximo 5 veces en 10 minutos).
 - Si WhatsApp cierra la sesión o suspende el número: no insistir. `node bot.mjs desvincular`, revisar el teléfono y decidir con Isaac.
 - Una pieza que falla 3 veces se deja hasta el siguiente arranque. Si el catálogo no responde, no se publica nada.
-- Detener todo: `sudo systemctl disable --now el-dolaron-grupos`. Quitar el acceso: `node bot.mjs desvincular` (o desde el teléfono, en «Dispositivos vinculados»).
+- Pausar sin tocar la VM: apagar el interruptor en `/cm`. Detener todo: `sudo systemctl disable --now el-dolaron-grupos`. Quitar el acceso: `node bot.mjs desvincular` (o desde el teléfono, en «Dispositivos vinculados»).
 
 ## Validar
 
 ```bash
-node --test whatsapp-grupos/*.test.mjs   # 26 pruebas, sin red ni dependencias; también corre en CI
+node --test whatsapp-grupos/*.test.mjs   # 30 pruebas, sin red ni dependencias; también corre en CI
 python3 tools/validate_assets.py
 ```
 

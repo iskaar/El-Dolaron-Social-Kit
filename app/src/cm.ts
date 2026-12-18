@@ -32,6 +32,7 @@ export const ENV_OVERRIDE_CLAVES = [
   'VALES_ABIERTOS',
   'REFERIDOS_ABIERTO',
   'PREMIOS_APERTURA',
+  'BOT_GRUPOS_ACTIVO',
   'PROMO_DESDE',
   'PROMO_HASTA',
   'PROMO_CUPO',
@@ -316,7 +317,7 @@ function validarEnvClave(clave: string, valor: unknown): { ok: true; valor: stri
       ? { ok: true, valor }
       : { ok: false, error: 'MODELO_ANALISIS debe ser claude o gemini.' };
   }
-  if (['BUSQUEDA_WEB', 'PORTAL_REGISTRO_ABIERTO', 'VALES_ABIERTOS', 'REFERIDOS_ABIERTO', 'PREMIOS_APERTURA'].includes(clave)) {
+  if (['BUSQUEDA_WEB', 'PORTAL_REGISTRO_ABIERTO', 'VALES_ABIERTOS', 'REFERIDOS_ABIERTO', 'PREMIOS_APERTURA', 'BOT_GRUPOS_ACTIVO'].includes(clave)) {
     if (valor === 'si' || valor === true) return { ok: true, valor: 'si' };
     if (valor === '' || valor === false) return { ok: true, valor: '' };
     return { ok: false, error: `${clave} debe ser "si" o "".` };

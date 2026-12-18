@@ -681,3 +681,38 @@ test('catalogo (#672): filtros combinados con cursor; total y pagina siguiente u
     assert.equal(p1.piezas[0].talla, 'M');
   } finally { t.db.close(); }
 });
+
+test('catalogo (#1159): bot_grupos_activo, apagado por omisión; solo gerencia lo enciende desde /cm y queda en el historial', async () => {
+  const t = publica();
+  try {
+    const codigo = pieza(t);
+    const estado = async () => ({
+      lista: (await leer(await t.llamar('/api/catalogo'))).bot_grupos_activo,
+      una: (await leer(await t.llamar(`/api/catalogo?codigo=${codigo}`))).bot_grupos_activo,
+    });
+    assert.deepEqual(await estado(), { lista: false, una: false }); // sin override: apagado
+
+    // Un cajero no puede cambiarlo.
+    t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values ('cajera@prueba.mx', 'Cajera', 'cajero', 1, 'soledad', '', '')`).run();
+    const gerencia = t.env.DEV_USUARIO;
+    t.env.DEV_USUARIO = 'cajera@prueba.mx';
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'si' } }, 'PUT')).status, 403);
+    assert.deepEqual(await estado(), { lista: false, una: false });
+
+    // Gerencia: valida, enciende y apaga; solo 'si' o ''.
+    t.env.DEV_USUARIO = gerencia;
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'quizá' } }, 'PUT')).status, 400);
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'si' } }, 'PUT')).status, 200);
+    assert.deepEqual(await estado(), { lista: true, una: true });
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: '' } }, 'PUT')).status, 200);
+    assert.deepEqual(await estado(), { lista: false, una: false });
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'si' } }, 'PUT')).status, 200);
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: null } }, 'PUT')).status, 200); // heredar = apagado
+    assert.deepEqual(await estado(), { lista: false, una: false });
+
+    const { cuerpo } = await t.pedir('/api/cm/historial', undefined, 'GET');
+    assert.ok(JSON.stringify(cuerpo).includes('BOT_GRUPOS_ACTIVO'));
+    // Lo demás de la respuesta sigue igual: el interruptor es lo único que se agrega.
+    assert.deepEqual(Object.keys(await leer(await t.llamar('/api/catalogo'))).sort(), ['bot_grupos_activo', 'hay_mas', 'pagina', 'piezas', 'siguiente', 'total']);
+  } finally { t.db.close(); }
+});

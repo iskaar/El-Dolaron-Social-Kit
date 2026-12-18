@@ -612,6 +612,7 @@ function pintarTodo() {
     campoEnv({ clave: 'VALES_ABIERTOS', etiqueta: 'Emisión de vales impresos en caja', tipo: 'si_no' }),
     campoEnv({ clave: 'REFERIDOS_ABIERTO', etiqueta: 'Programa de referidos en portal', tipo: 'si_no' }),
     campoEnv({ clave: 'PREMIOS_APERTURA', etiqueta: 'Premios de apertura (registro y llegada)', tipo: 'si_no' }),
+    campoEnv({ clave: 'BOT_GRUPOS_ACTIVO', etiqueta: 'Bot de grupos de WhatsApp', ayuda: 'Publica piezas nuevas en los grupos de las tiendas. Un solo interruptor para todos los grupos; tarda hasta 5 minutos en surtir efecto.', tipo: 'si_no' }),
     campoEnv({ clave: 'BUENFIN_DESDE', etiqueta: 'Buen Fin · inicio (hora tienda)', tipo: 'datetime' }),
     campoEnv({ clave: 'BUENFIN_HASTA', etiqueta: 'Buen Fin · fin exclusivo (hora tienda)', tipo: 'datetime' }),
     campoEnv({ clave: 'BUENFIN_TIENDAS', etiqueta: 'Buen Fin · tiendas', ayuda: 'Sin marcar = aplica en todas las tiendas.', tipo: 'tiendas' }),

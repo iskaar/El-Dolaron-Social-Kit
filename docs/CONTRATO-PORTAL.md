@@ -81,6 +81,8 @@ Con `pago_tarjeta` en `true`, el mismo resumen de un paso (arriba) gana **«Paga
 
 `POST /api/portal/apartados/:folio/cancelar` reutiliza la cancelación de revendedoras con dueño `vendedora = 'portal' and telefono = <socio>`; las condiciones van en SQL, así que dos cancelaciones (o el cron) devuelven la existencia una sola vez. Un apartado que levantó la tienda es del socio para verlo, pero solo la tienda lo cancela.
 
+`GET /api/catalogo` (listado y `?codigo=`) lleva además `bot_grupos_activo` (booleano, #1159): el interruptor «Bot de grupos de WhatsApp» de `/cm` (`BOT_GRUPOS_ACTIVO=si`; apagado por omisión). Lo lee solo el bot de `whatsapp-grupos/`; el sitio y el portal lo ignoran. Es el único dato nuevo y no dice nada del inventario. Un cambio en `/cm` llega al bot en 5 minutos como máximo (`max-age=300`).
+
 `/api/catalogo/foto/<codigo>` sigue sirviendo la foto de una pieza **apartada** (stock 0, pedido en `apartado`) para que «Mis apartados» la muestre; una pieza sin existencia y sin pedido abierto sigue en 404.
 
 ### Ya pagué — #670 (B2 de #643)
@@ -129,6 +131,7 @@ npx wrangler d1 execute el-dolaron --remote --file=migracion-021-pedido-hash.sql
 | `HOST_PORTAL` | Host público aislado; también necesita DNS/ruta autorizados. | `app/src/worker.ts:1135`; rutas en `app/wrangler.jsonc:43` |
 | `REFERIDOS_ABIERTO` | Referidos (#489, #597): `si` da código a todo socio del portal. Ausente = programa apagado; sin ella `/config` devuelve `referidos:false` y un código se rechaza con 400. Apagado de emergencia: quitarla de `wrangler.jsonc` y desplegar. | `app/src/referidos.ts` |
 | `VALES_ABIERTOS=si` | Emisión nueva de papel, además de bases e inicio. | `app/src/vales.ts:6` y `:80` |
+| `BOT_GRUPOS_ACTIVO=si` | Bot de grupos de WhatsApp (#1159): lo enciende en `/cm` (solo gerencia). Ausente = apagado; se publica como `bot_grupos_activo` en `GET /api/catalogo`. No afecta al portal. | `app/src/catalogo.ts` |
 
 **Matiz de canje:** sin vales emitidos, el canje falla cerrado (403 al buscar / 409 al cobrar). `VALES_ABIERTOS` controla emisión, **no bloquea vales previos válidos**, tampoco al apagar la promoción o las bases; #134 conserva su canje/reimpresión/cancelación hasta vencimiento. No interpretar estas variables como un interruptor de emergencia del saldo ya prometido. A06 debe revisar ese comportamiento; si Isaac requiere suspender también vales vigentes, debe decidirlo expresamente antes de cambiarlo.
 
