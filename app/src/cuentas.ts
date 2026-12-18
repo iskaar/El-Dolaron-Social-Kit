@@ -240,6 +240,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/solicitudes/cancelaciones' || ruta === '/api/solicitudes/descuentos') return DUENO;
   if (/^\/api\/solicitudes\/[^/]+$/.test(ruta) && metodo === 'GET') return CAJA;   // la caja ve como va la suya
   if (ruta === '/api/ventas' || ruta.startsWith('/api/ventas/')) return CAJA;
+  if (ruta === '/api/point' || ruta.startsWith('/api/point/')) return CAJA;   // #1179: cobrar con la terminal Point; mismas cuentas que /api/ventas, acotado por tienda en point-rutas.ts
   if (ruta === '/api/pedidos' || ruta.startsWith('/api/pedidos/')) return CAJA;   // pedidos por WhatsApp (Issue #269, pedidos.ts)
   // Subir el comprobante de una transferencia para leerlo (#603): lo hace quien cobra. Verlo (/api/transferencias/:id/comprobante) es solo del dueño, por omisión.
   if (ruta === '/api/transferencias/comprobante' && metodo === 'POST') return CAJA;

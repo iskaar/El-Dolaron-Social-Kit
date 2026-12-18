@@ -117,6 +117,10 @@ declare global {
     MP_FIRMA_SECRETA?: string;
     /** Segmento secreto de la URL de notificaciones: /api/mp/notificaciones/<esto>. Secreto: wrangler secret put. */
     MP_RUTA_NOTIFICACIONES?: string;
+    /** Cobro con la terminal Mercado Pago Point (Issue #1179, point.ts): apagado si falta cualquiera de los dos. Secretos: wrangler secret put. */
+    POINT_ACCESS_TOKEN?: string;
+    /** JSON `{ "<caja>": "<terminal_id>" }`: la terminal de cada caja. Una caja que no está ahí cobra a mano. */
+    POINT_TERMINALES?: string;
   }
 }
 

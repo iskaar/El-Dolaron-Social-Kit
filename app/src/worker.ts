@@ -79,6 +79,7 @@ import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale,
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
 import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
+import { rutaPoint, validarOrden, cobroAprobadoDe, pointActivoPara } from './point-rutas.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -2124,7 +2125,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     efectivo?: unknown; creado_en?: unknown;
     cliente_id?: unknown; dolarones?: unknown; codigo_socio?: unknown; codigo_vale?: unknown; caja?: unknown; imprimir_en?: unknown;
     descuento_id?: unknown; promo?: unknown; sin_red?: unknown; pedido_id?: unknown; anticipo?: unknown;
-    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown;
+    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown; point_orden?: unknown;
   };
   const id = String(venta.id ?? '');
   if (!UUID.test(id)) {
@@ -2296,6 +2297,16 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   }
   if (!efectivoAlcanza({ formaPago, total: aPagar, efectivo })) {
     return json({ error: 'El efectivo no alcanza para el total.' }, 400);
+  }
+  // Terminal Point (#1179): la orden que trae la caja debe ser de este folio, estar aprobada y ser por lo que ESTE ticket cobra con tarjeta (en «Mixto», solo esa parte).
+  // Sin orden, una venta «a mano» no se registra encima de un cobro que la terminal ya aprobó para este folio: se cobraría dos veces.
+  const tarjeta = formaPago === 'tarjeta' ? aPagar : formaPago === 'mixto' ? aPagar - efectivo : 0;
+  if (venta.point_orden !== undefined) {
+    if (typeof venta.point_orden !== 'string' || !venta.point_orden || tarjeta <= 0) return json({ error: 'Orden de la terminal inválida.' }, 400);
+    const motivo = await validarOrden(env, { ventaId: id, orden: venta.point_orden, tarjeta, caja, tienda });
+    if (motivo) return json({ error: motivo }, 409);
+  } else if (tarjeta > 0 && pointActivoPara(env, caja) && await cobroAprobadoDe(env, id)) {
+    return json({ error: 'La terminal ya aprobó el cobro de este ticket. Toca otra vez el mismo botón de cobro: se registra sin cobrar de nuevo.' }, 409);
   }
   // Transferencia (#593): desde $300 la clave de rastreo y el monto del comprobante son obligatorios; abajo, solo si la trae.
   // Se valida contra lo que se cobra por transferencia (despues de Dolarones y anticipo) y la clave queda «confirmada por cajero».
@@ -3415,6 +3426,8 @@ export default {
         const respuestaPedidos = await rutaPedidos(request, env, ctx, pathname, correo, tienda, !!usuario?.roles.includes('dueno'));   // #920: gerencia = la cuenta de Access, como /api/avisos
         if (respuestaPedidos) return respuestaPedidos;
       }
+
+      if (pathname.startsWith('/api/point/')) return await rutaPoint(request, env, url, correo, tienda);   // #1179: cobrar con la terminal Mercado Pago Point
 
       if (pathname === '/api/ventas') {
         if (request.method === 'POST') {
