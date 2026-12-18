@@ -158,8 +158,10 @@ export async function comprobanteDeWhatsApp(request: Request, env: Env, ctx: Exe
     .bind(id, QUIEN_WHATSAPP, telefono).first<{ folio: number; monto: number | null; legible: number; cep_estado: string }>();
   if (previo) return json({ folio: previo.folio, monto: previo.monto, legible: previo.legible === 1, verificando: previo.cep_estado === 'pendiente' });
   const propios = `d.telefono = ?1 and d.estado = 'apartado' and d.saldo = 0 and d.liquidado_en is null and d.vendedora = '${VENDEDORA_WHATSAPP}'`;
-  const p = await env.DB.prepare(`select d.folio, d.cliente from pedidos d where ${propios} and not ${hayReportePendiente('d.id')} order by d.creado_en, d.folio limit 1`)
-    .bind(telefono).first<{ folio: number; cliente: string }>();
+  // #1161 (WA-04): el Worker manda `folio` (el apartado por pagar más reciente del chat); si es de este teléfono y sigue abierto, va primero.
+  const folio = Number(url.searchParams.get('folio'));
+  const p = await env.DB.prepare(`select d.folio, d.cliente from pedidos d where ${propios} and not ${hayReportePendiente('d.id')} order by d.folio = ?2 desc, d.creado_en, d.folio limit 1`)
+    .bind(telefono, Number.isSafeInteger(folio) && folio > 0 ? folio : 0).first<{ folio: number; cliente: string }>();
   if (!p) {
     const enRevision = await env.DB.prepare(`select d.folio from pedidos d where ${propios} and ${hayReportePendiente('d.id')} order by d.creado_en limit 1`)
       .bind(telefono).first<{ folio: number }>();

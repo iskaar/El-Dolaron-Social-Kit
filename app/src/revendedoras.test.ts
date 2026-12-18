@@ -1122,3 +1122,23 @@ test('#1161 VEN-04: al apartar la pieza a su cliente, su anotación con ese tel�
   assert.ok(otra.status < 300, JSON.stringify(otra.cuerpo));
   t.db.close();
 });
+
+test('#1161 VEN-04: el pedido que levanta el personal en /pedidos cierra las anotaciones del personal con ese teléfono; las de revendedoras siguen', async () => {
+  const t = mundo();
+  const p = pieza(t.db);
+  const anotar = (cliente: string, telefono: string) =>
+    t.pedir('/api/interesados', { id: crypto.randomUUID(), producto_id: p.id, cliente, telefono, nota: '' });
+  comoUsuario(t.env, CAJERO);
+  assert.equal((await anotar('Carla', '4441234567')).status, 201);
+  assert.equal((await anotar('Dora', '4447654321')).status, 201);   // otra clienta: sigue
+  comoUsuario(t.env, ANA);
+  assert.equal((await anotar('Carla', '4441234567')).status, 201);   // la revendedora, mismo teléfono: es suya, no se toca
+  comoUsuario(t.env, DUENO);   // «Apartar» desde Interesados: /pedidos con pieza, nombre y WhatsApp
+  const r = await t.pedir('/api/pedidos', { id: crypto.randomUUID(), lineas: [{ producto_id: p.id, cantidad: 1 }], cliente: 'Carla',
+    telefono: '4441234567', entrega: 'tienda', anticipo: 10000, forma_pago: 'efectivo', caja: 'Caja 1' });
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  const abiertas = (t.db.prepare("select cliente, vendedora from interesados where estado = 'abierto' order by cliente, vendedora").all() as any[])
+    .map((i) => [i.cliente, i.vendedora]);
+  assert.deepEqual(abiertas, [['Carla', ANA], ['Dora', CAJERO]]);
+  t.db.close();
+});

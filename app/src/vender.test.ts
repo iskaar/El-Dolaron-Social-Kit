@@ -282,7 +282,8 @@ test('cola paginada compartida: excluye más de siete días y descartados; mios 
 test('disponibilidad sale de stock y pedidos; apartar sigue exigiendo anticipo y su API existente', async (t) => {
   const { db, pedir, esperar } = tienda(); t.after(() => db.close());
   const p = pieza(db);
-  await pedir('/api/interesados', registro(p.id));
+  // Otra clienta anotada: la de quien aparta se cierra al apartar (#1161 VEN-04); esta sigue y muestra la disponibilidad.
+  await pedir('/api/interesados', registro(p.id, { cliente: 'Bea', telefono: '4447654321' }));
   const leer = async () => (await pedir('/api/interesados')).cuerpo.interesados[0];
   assert.equal((await leer()).disponibilidad, 'Disponible');
   const pedido = { id: crypto.randomUUID(), lineas: [{ producto_id: p.id, cantidad: 1 }], cliente: 'Ana', telefono: '4441234567',

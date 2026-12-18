@@ -229,6 +229,7 @@ async function foto(env: Env, codigo: string, recorte = false): Promise<Response
       'content-type': objeto.httpMetadata?.contentType || (recorte ? 'image/webp' : 'image/jpeg'),
       'cache-control': 'public, max-age=86400',
       'x-content-type-options': 'nosniff',
+      'content-security-policy': 'sandbox',   // #1161 (SEG-05): abierta sola en una pestaña, una foto nunca corre como página
       'access-control-allow-origin': ORIGEN_SITIO,
     },
   });

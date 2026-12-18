@@ -339,6 +339,16 @@ export function elegirOrigen(unidades: Record<string, number>, necesita: number,
     ?? [...alcanzan].sort((a, b) => unidades[b] - unidades[a])[0] ?? null;
 }
 
+/**
+ * #1161 (PED-08): dónde se recoge si el navegador no lo dijo. La misma regla que `tiendaSugerida` (vender.js) en pantalla: una tienda
+ * que tenga completas todas las piezas, prefiriendo la propia (la de la terminal), luego Soledad, luego el orden de TIENDAS. Si ninguna
+ * las tiene todas, Soledad, como antes.
+ */
+export function recogeSugerida(piezas: [Record<string, number>, number][], propia: string | null = null): string {
+  const todas = (Object.keys(TIENDAS) as string[]).filter((t) => piezas.length > 0 && piezas.every(([unidades, n]) => (unidades[t] ?? 0) >= n));
+  return [propia, TIENDA_CENTRAL, ...todas].find((t) => t && todas.includes(t)) ?? TIENDA_CENTRAL;
+}
+
 const CONTABLE = `propietario = 'dolaron' and sin_inventario = 0 and codigo is not null and codigo != ''`;
 
 /**
@@ -394,9 +404,9 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
   // en un envío es la tienda que envía. El servidor valida la clave: nunca es texto libre.
   const caja = sinDinero ? '' : await cajaDe(env, correo, cuerpo.caja, terminal ?? TIENDA_CENTRAL);
   if (!sinDinero && !caja) return json({ error: 'Falta la caja.' }, 400);
-  const pedidaRecoge = cuerpo.recoge_en === undefined || cuerpo.recoge_en === null || cuerpo.recoge_en === '' ? TIENDA_CENTRAL : cuerpo.recoge_en;
-  if (!esTienda(pedidaRecoge)) return json({ error: 'Esa tienda no existe.' }, 400);
-  const recogeEn: string = entrega === 'envio' ? TIENDA_ENVIO : pedidaRecoge;
+  // #1161 (PED-08): sin `recoge_en` (páginas viejas en caché) ya no es Soledad a ciegas: se decide abajo con la existencia (`recogeSugerida`).
+  const pedidaRecoge = cuerpo.recoge_en === undefined || cuerpo.recoge_en === null || cuerpo.recoge_en === '' ? null : cuerpo.recoge_en;
+  if (pedidaRecoge !== null && !esTienda(pedidaRecoge)) return json({ error: 'Esa tienda no existe.' }, 400);
 
   const ids = [...cantidades.keys()];
   const { results: filas } = await env.DB.prepare(
@@ -442,6 +452,8 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
 
   // #800: cada renglón sale de una sola tienda; si ninguna tiene las unidades completas ya no está disponible.
   const existencias = await existenciasPorTienda(env, ids);
+  const recogeEn: string = entrega === 'envio' ? TIENDA_ENVIO
+    : pedidaRecoge ?? recogeSugerida(ids.map((productoId) => [existencias.get(productoId) ?? {}, cantidades.get(productoId)!]), terminal);
   const origenes = new Map<string, string>();
   for (const productoId of ids) {
     const origen = elegirOrigen(existencias.get(productoId) ?? {}, cantidades.get(productoId)!, recogeEn);
@@ -600,7 +612,7 @@ const CHAT_WHATSAPP = /^(\d{8,15}|[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128})$/;
  * La respuesta es la del portal (folio, vence, a_pagar, concepto, datos_pago) más `pagado` (lo ya abonado), para que el Worker arme el mensaje fijo de pago.
  */
 export async function apartarWhatsApp(env: Env, ctx: ExecutionContext,
-  datos: { id: unknown; codigo: unknown; nombre: unknown; telefono: unknown; chat: unknown; numero_id?: unknown }): Promise<Response> {
+  datos: { id: unknown; codigo: unknown; nombre: unknown; telefono: unknown; chat: unknown; numero_id?: unknown; tienda?: unknown }): Promise<Response> {
   const fallo = (error: string, motivo: string, status = 400) => new Response(JSON.stringify({ error, motivo }),
     { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   const id = String(datos.id ?? '');
@@ -615,9 +627,11 @@ export async function apartarWhatsApp(env: Env, ctx: ExecutionContext,
   const codigo = String(datos.codigo ?? '').trim().toUpperCase();
   if (!CODIGO_PIEZA.test(codigo)) return fallo('Código de pieza inválido.', 'codigo');
   // Se recoge donde está la pieza: la misma tienda que elegiría `crearPedidoDe` como origen, para que no haga falta moverla.
+  // #1161 (WA-05): si la pieza está en la tienda que eligió la persona (`tienda`, la manda el Worker), esa; un valor que no es tienda se ignora.
+  const preferida = esTienda(datos.tienda) ? datos.tienda : TIENDA_CENTRAL;
   let recogeEn: string = TIENDA_CENTRAL;
   const pieza = await env.DB.prepare('select id from productos where codigo = ?').bind(codigo).first<{ id: string }>();
-  if (pieza) recogeEn = elegirOrigen((await existenciasPorTienda(env, [pieza.id])).get(pieza.id) ?? {}, 1, TIENDA_CENTRAL) ?? TIENDA_CENTRAL;
+  if (pieza) recogeEn = elegirOrigen((await existenciasPorTienda(env, [pieza.id])).get(pieza.id) ?? {}, 1, preferida) ?? TIENDA_CENTRAL;
   // La misma persona pide otra vez la pieza que ya tiene apartada (otro mensaje, o el modelo repitió la herramienta): es ese apartado, no
   // un «ya no está disponible». Así también se reenvían los datos de pago.
   const suyo = await env.DB.prepare(`select d.id from pedidos d join pedido_lineas l on l.pedido_id = d.id join productos p on p.id = l.producto_id
@@ -1206,6 +1220,28 @@ const deOtraTienda = (env: Env, folio: number, tienda: string) => env.DB.prepare
   `select id, folio, estado, entrega, envio, anticipo, saldo, saldo_vence_en, vence_en, liquidado_en, cliente, recoge_en from pedidos
    where folio = ? and not ${deTienda(tienda)}`).bind(folio).first<FilaPedido>();
 
+/**
+ * #1161 (VEN-04): el pedido que levanta el personal en /pedidos (p. ej. «Apartar» desde Interesados) cierra las anotaciones abiertas de
+ * esas piezas con ese mismo teléfono, como ya pasa cuando aparta la revendedora. Las de revendedoras no se tocan: son suyas.
+ * Si falla, el pedido ya quedó: la anotación se descarta a mano como siempre.
+ */
+async function cerrarAnotacionesDelPersonal(env: Env, respuesta: Response): Promise<Response> {
+  if (!respuesta.ok) return respuesta;
+  try {
+    const { pedido } = await respuesta.clone().json() as { pedido?: { telefono?: string; lineas?: { producto_id?: string }[] } };
+    const piezas = (pedido?.lineas ?? []).map((l) => l.producto_id).filter((id): id is string => typeof id === 'string');
+    if (!pedido?.telefono || !piezas.length) return respuesta;
+    const { results } = await env.DB.prepare(`select i.id, i.vendedora, u.roles, u.activo from interesados i left join usuarios u on u.correo = i.vendedora
+      where i.telefono = ? and i.estado = 'abierto' and i.producto_id in (${piezas.map(() => '?').join(',')})`)
+      .bind(pedido.telefono, ...piezas).all<{ id: string; vendedora: string; roles: string | null; activo: number | null }>();
+    const ids = results.filter((f) => !esRevendedora({ activo: !!f.activo, roles: leerRoles(f.roles ?? '') } as Usuario)).map((f) => f.id);
+    if (ids.length)
+      await env.DB.prepare(`update interesados set estado = 'descartado', actualizado_en = ? where estado = 'abierto' and id in (${ids.map(() => '?').join(',')})`)
+        .bind(new Date().toISOString(), ...ids).run();
+  } catch (e) { console.error('cerrar anotaciones', (e as Error).name); }
+  return respuesta;
+}
+
 /** null = la ruta no es de pedidos. El permiso (CAJA) ya lo cobro cuentas.ts. `gerencia` y `tienda` salen de la cuenta de Access, nunca del navegador. */
 export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionContext, pathname: string, correo: string, tienda: string, gerencia = false): Promise<Response | null> {
   const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|cancelar-en-linea|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
@@ -1213,7 +1249,7 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
   const metodo = request.method;
   const folio = m[1] === undefined ? null : Number(m[1]);
   if (folio === null) {
-    if (metodo === 'POST') return crearPedido(request, env, ctx, correo, 'caja', tienda);
+    if (metodo === 'POST') return cerrarAnotacionesDelPersonal(env, await crearPedido(request, env, ctx, correo, 'caja', tienda));
     if (metodo === 'GET') return listarPedidos(env, gerencia, tienda);
     return json({ error: 'Metodo no permitido.' }, 405);
   }
