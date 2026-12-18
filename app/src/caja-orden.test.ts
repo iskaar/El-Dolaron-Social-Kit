@@ -58,7 +58,7 @@ test('#931 orden: ordenEnPantalla no toca el arreglo y sin sello (ticket anterio
 
 test('#931 la caja arma el envío campo por campo: el sello de pantalla no tiene por dónde viajar', () => {
   const cobro = entre('async function cobrar(', 'let sincronizando = false;');
-  assert.match(cobro, /lineas: lineas\.map\(\(\{ codigo, nombre, precio, precio_lista, cantidad, producto_id, en_mano, descripcion \}\) =>/);
+  assert.match(cobro, /lineas: lineas\.map\(\(\{ codigo, nombre, precio, precio_lista, cantidad, producto_id, en_mano, descripcion, caja_mayoreo \}\) =>/);   // #1134: el folio de una caja de mayoreo
   assert.doesNotMatch(cobro, /tocada/);
   assert.doesNotMatch(fuente, /lineas\.(reverse|sort)\(/, 'ningún orden se aplica sobre los datos del ticket');
 });

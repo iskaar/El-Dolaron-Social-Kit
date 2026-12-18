@@ -253,6 +253,13 @@
   .dlg-botones { display:flex; flex-direction:column; gap:8px; }
   .dlg-botones button { min-height:52px; font-size:18px; border:1px solid var(--azul); background:#fff; color:var(--azul); border-radius:10px; cursor:pointer; }
   .dlg-botones button.primario { background:var(--azul); color:#fff; }
+  /* #1137: código por WhatsApp cuando el cliente no puede entrar a su cuenta. */
+  #mandar-whatsapp { margin-top:6px; border:1px solid var(--azul); background:#fff; color:var(--azul); border-radius:10px; padding:8px 12px; min-height:44px; font-size:14px; cursor:pointer; }
+  #whatsapp-entrada { margin-top:6px; }
+  #whatsapp-entrada[hidden] { display:none; }   /* .socio-fila (display:flex) le gana a [hidden] */
+  #whatsapp-digitos { flex:1; min-width:0; padding:10px 12px; font-size:20px; letter-spacing:4px; border:1px solid var(--linea); border-radius:10px; }
+  #whatsapp-estado { font-size:13px; margin:6px 0 0; }
+  #whatsapp-estado:empty { display:none; }
   #usar-maximo { border:1px solid var(--azul); background:#fff; color:var(--azul); border-radius:10px; padding:8px 12px; min-height:44px; cursor:pointer; }
   #pedido-cargado { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px;
     padding: 8px 10px; border: 1px solid var(--azul); border-radius: 10px; font-size: 14px; color: var(--azul); font-weight: 700; }
@@ -442,6 +449,14 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
       <div class="dolarones-fila"><input id="dolarones" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0">
         <button id="usar-maximo" type="button">Usar máximo</button></div>
       <p id="codigo-autorizacion" aria-live="polite">Para gastar, escanea el código que el cliente genera en su cuenta.</p>
+      <div id="whatsapp-codigo" hidden>
+        <button id="mandar-whatsapp" type="button">Mandar código por WhatsApp</button>
+        <div class="socio-fila" id="whatsapp-entrada" hidden>
+          <input id="whatsapp-digitos" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="6 números" aria-label="Código de 6 números que le llegó por WhatsApp">
+          <button id="validar-whatsapp" type="button">Validar</button>
+        </div>
+        <p id="whatsapp-estado" aria-live="polite"></p>
+      </div>
     </div>
     <p id="nota-vales" style="font-size:12px;color:#5b6478">El teléfono sólo acumula; para gastar hace falta el código.</p>
 
@@ -759,7 +774,8 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
 import { CATEGORIAS_GASTO } from '/categorias.js';
 import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAlcanza, mixtoValido, montosRapidos, montoTransferidoRazonable, dolaronesGanados, saldoCanjeable, maximoCanje, MINIMO_REGALO, descuentoDe, TOPE_DESCUENTO, TOPE_DESCUENTO_CAJERO, TICKET_VIGENTE_MS, huellaTicket, DENOMINACIONES, contadoDe, promoInauguracion, letreroPromo, desfaseReloj, anticipoDePedido, transferenciaDe, CLAVE_DESDE, BANCOS, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin,
   esBusquedaPorTexto, avisoExistencia, avisoDondeHay, moverSugerencia, cancelarPideConfirmar, nVentas, avisoCorteSinEnviar, gastoRequiereDueno, pesosExactos, centavosDeTexto, alertaConteo,
-  MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada, pedidoPideSocio } from '/venta.js';
+  MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada, pedidoPideSocio,
+  hayCajaMayoreo, renglonDeCaja, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO } from '/venta.js';
 import { abrirCamara } from '/camara.js';
 import {
   reconectarImpresora, conectarImpresora, impresoraLista, imprimirTicket, abrirCajon, explicarErrorUsb, errorImpresora,
@@ -893,6 +909,10 @@ let valesCargados = [];          // vales impresos juntos en este ticket: { codi
 // (nunca más que maximoCanje, así no se cobra de más). Se apaga al teclear a mano o quitar socio.
 let usarTodos = false;
 let busquedaSocio = 0;
+// #1137: el servidor dice en /api/vales/config si puede mandar el código por WhatsApp. `whatsappEnviado`: a qué socio
+// (id) se le mandó en este ticket; con él aparece la casilla de los 6 números. La caja nunca ve el código.
+let whatsappCodigo = false;
+let whatsappEnviado = null;
 // La configuración cambia en el servidor; sin consulta vigente sigue desconocida.
 let valesHabilitados = null;
 // Sandbox (Issue #279): el servidor acepta vales de prueba de 6 digitos.
@@ -922,6 +942,7 @@ async function cargarConfigVales() {
     valesHabilitados = c && typeof c.habilitado === 'boolean' ? c.habilitado : null;
     valesPrueba = c?.prueba === true;
     cuponPorcentaje = Number.isInteger(c?.cupon_porcentaje) ? c.cupon_porcentaje : null;
+    if (c && whatsappCodigo !== (c.whatsapp_codigo === true)) { whatsappCodigo = c.whatsapp_codigo === true; pintarSocio(); pintar(); }
     if (c && 'buenfin' in c) {
       buenFinConfig = c.buenfin;
       try { localStorage.setItem('buenfin', JSON.stringify(buenFinConfig)); } catch {}
@@ -1355,7 +1376,7 @@ function pintar() {
     idVenta = null;
     pintarDescuento(habiaSolicitud && subtotal > 0 ? 'El ticket cambió: el descuento ya no aplica. Pide otro.' : '');
   }
-  $('pedir-descuento').hidden = subtotal === 0 || (!!descuento && !descuentoCerrado());
+  $('pedir-descuento').hidden = subtotal === 0 || (!!descuento && !descuentoCerrado()) || hayCajaMayoreo(lineas);   // #1134: el precio fijo de una caja de mayoreo no lleva descuento encima
   pintarTopeDescuento();   // #949: el tope depende del subtotal; solo toca «Enviar a gerencia» y su aviso, nada de lo que apaga la duda del cobro (#933)
   if (subtotal === 0) $('descuento-form').hidden = true;
   guardarTicket();
@@ -1367,7 +1388,7 @@ function pintar() {
   $('ticket').innerHTML = ordenEnPantalla(lineas).map((i) => { const l = lineas[i]; return `
     <div class="renglon${l.sin_existencia ? ' sin-existencia' : ''}${reciente(l) ? ' nuevo' : ''}"${reciente(l) ? ` style="animation-delay:-${edad(l)}ms"` : ''}>
       ${l.producto_id ? `<img class="foto" src="/api/foto/${encodeURIComponent(l.producto_id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div></div>'}
-      <div><div class="nombre">${escapar(l.nombre)}</div><div class="codigo">${escapar(l.codigo)}${l.precio_lista > l.precio ? ` · Descuento, antes <s>${pesos(l.precio_lista)}</s>` : ''}${l.en_mano ? ' · <b class="en-mano">Sin existencia en el sistema</b>' : ''}${l.del_bulto ? ` · <b class="en-mano">Viene del bulto ${escapar(l.del_bulto.folio)} sin recibir</b>` : ''}</div></div>
+      <div><div class="nombre">${escapar(l.nombre)}</div><div class="codigo">${escapar(l.codigo)}${l.precio_lista > l.precio ? ` · Descuento, antes <s>${pesos(l.precio_lista)}</s>` : ''}${l.en_mano ? ' · <b class="en-mano">Sin existencia en el sistema</b>' : ''}${l.del_bulto ? ` · <b class="en-mano">Viene del bulto ${escapar(l.del_bulto.folio)} sin recibir</b>` : ''}${l.caja_mayoreo ? ' · Caja de mayoreo: se entrega completa' : ''}</div></div>
       <div>x${l.cantidad}</div>
       <div class="importe">${pesos(l.precio * l.cantidad)}</div>
       <button type="button" data-quitar="${i}" aria-label="Quitar ${escapar(l.nombre)}"${l.cantidad > 1 ? ' title="Quita una pieza; Mayús + clic quita el renglón entero"' : ''} ${cobrando ? 'disabled' : ''}>✕</button>
@@ -1398,7 +1419,8 @@ function pintar() {
   $('original').textContent = t.descuento ? `Original ${pesos(t.subtotal)}` : '';
   // Con Dolarones o anticipo de pedido, el total grande es lo que se cobra en dinero; el bruto queda en la linea de abajo.
   $('total').textContent = pesos(usados || anticipo ? t.aPagar : t.total);
-  $('piezas').textContent = `${t.piezas} ${t.piezas === 1 ? 'pieza' : 'piezas'}`;
+  // #1134: un renglón de caja de mayoreo es una caja completa, no una pieza.
+  $('piezas').textContent = hayCajaMayoreo(lineas) ? `${t.piezas} ${t.piezas === 1 ? 'caja' : 'cajas'} de mayoreo` : `${t.piezas} ${t.piezas === 1 ? 'pieza' : 'piezas'}`;
   $('a-pagar').textContent = [
     promo ? `Promo inauguración −${pesos(promo)}${promoConfig.restantes != null ? ` (quedan ${promoConfig.restantes})` : ''}` : '',
     sinPromo && promoActual(true) ? 'Sin promo: este cliente ya la usó' : '',
@@ -1445,7 +1467,8 @@ function pintar() {
     : codigoSocio
     ? `El cliente autorizó hasta ${dolares(socio.maximo)}. Su código vence a las ${new Date(socio.expira_en).toLocaleTimeString('es-MX')}.`
       + (!autorizado ? ' Pide otro código o reduce los D solicitados.' : '')
-    : 'Para gastar, escanea el código que el cliente genera en su cuenta.';
+    : 'Para gastar, escanea el código que el cliente genera en su cuenta.'
+      + (whatsappCodigo ? ' Si no puede entrar, mándale uno por WhatsApp.' : '');
   $('regla-regalo').hidden = !socio?.regalo_disponible;
   $('regla-regalo').textContent = socio?.regalo_disponible
     ? `${dolares(socio.regalo_disponible)} de apertura: ticket mínimo de ${pesos(MINIMO_REGALO)} MXN antes de descontar Dolarones. Puedes usar ${dolares(Math.min(canjeable, t.total))} en este ticket.`
@@ -1491,6 +1514,7 @@ function agregarCodigo(leido, reintento = false) {
   const codigo = codigoDeDigitos(multiplicado.codigo) ?? multiplicado.codigo;
   // Folio de un pedido por WhatsApp (P-17): trae sus piezas apartadas y su saldo (Issue #269).
   if (/^P-?\d+$/i.test(codigo.trim())) {
+    if (hayCajaMayoreo(lineas)) { $('aviso').textContent = CAJA_MAYOREO_SOLA; $('aviso').style.color = '#D72B32'; return false; }   // #1134
     cargarPedido(Number(codigo.trim().replace(/\D/g, '')));
     return 'pedido';   // la camara se cierra para dejar ver el aviso
   }
@@ -1500,10 +1524,13 @@ function agregarCodigo(leido, reintento = false) {
     return 'socio'; // la camara se cierra para dejar ver el pop-up de Dolarones
   }
   const pieza = buscarPieza(codigo);
-  // Folio de un bulto (BU- y 5 caracteres de su alfabeto, #795): no es una pieza; se recibe en /bultos, no se cobra. Va DESPUÉS de buscar la
-  // pieza: «bufanda» o un código de catálogo con esa forma se cobra como siempre; solo un texto sin pieza y con la forma exacta del folio es un bulto.
-  if (!pieza && /^BU-[A-HJ-NP-Z2-9]{5}$/i.test(codigo.trim())) {
-    $('aviso').textContent = `${codigo.trim().toUpperCase()} es un bulto, no una pieza. Recíbelo en «Bultos».`;
+  // Folio de un bulto (BU- y 5 caracteres de su alfabeto, #795): no es una pieza. Va DESPUÉS de buscar la pieza: «bufanda» o un código de
+  // catálogo con esa forma se cobra como siempre; solo un texto sin pieza y con la forma exacta del folio es un bulto.
+  // #1134: puede ser una caja de mayoreo (se cobra completa) o un bulto a sucursal (se recibe en /bultos, no se cobra): lo dice el servidor.
+  if (!pieza && /^BU-[A-HJ-NP-Z2-9]{5}$/i.test(codigo.trim())) return agregarCajaMayoreo(codigo.trim().toUpperCase(), cantidad);
+  // #1134: con una caja de mayoreo en el ticket no entra nada más (ni una pieza que no esté en el catálogo: sería buscarla para rechazarla).
+  if (hayCajaMayoreo(lineas)) {
+    $('aviso').textContent = CAJA_MAYOREO_SOLA;
     $('aviso').style.color = '#D72B32';
     return false;
   }
@@ -1602,6 +1629,41 @@ function dondeHay(pieza, avisoInmediato, rechazo, cantidad = 1) {
     .catch(() => {});
 }
 
+/**
+ * #1134: se escaneó un folio BU-. Si es una caja de mayoreo publicada entra al ticket como UN renglón al precio fijo; al cobrar, el servidor pone
+ * sus piezas y la saca de la venta. Si es un bulto a sucursal, el aviso de siempre: no se cobra. Con red siempre: sin ella no se sabe cuál de los
+ * dos es ni si la caja sigue a la venta. Devuelve 'caja' si salió a preguntar (el sonido llega con la respuesta) o false si se rechazó aquí.
+ * Como dondeHay: la respuesta solo cuenta si el ticket y el aviso siguen siendo los de este escaneo. No toca el foco.
+ */
+function agregarCajaMayoreo(folio, cantidad = 1) {
+  const rojo = (texto) => { $('aviso').textContent = texto; $('aviso').style.color = '#D72B32'; return false; };
+  if (lineas.some((l) => l.caja_mayoreo === folio)) return rojo(`La caja ${folio} ya está en este ticket.`);
+  if (!navigator.onLine) return rojo(`${SIN_RED_CAJA_MAYOREO} Si ${folio} es un bulto de sucursal, se recibe en «Bultos».`);
+  const ticket = lineas;
+  const buscando = `Buscando la caja ${folio}…`;
+  $('aviso').textContent = buscando;
+  $('aviso').style.color = '#5b6478';
+  const vigente = () => ticket === lineas && $('aviso').textContent === buscando;
+  const rechazar = (texto) => { if (vigente()) { rojo(texto); sonar(TONO_RECHAZO); } };
+  fetch(`/api/mayoreo/caja?folio=${encodeURIComponent(folio)}`)
+    .then(async (r) => ({ ok: r.ok, caja: await r.json().catch(() => ({})) }))
+    .then(({ ok, caja }) => {
+      if (!vigente()) return;
+      if (caja.es_bulto) return rechazar(`${folio} es un bulto, no una pieza. Recíbelo en «Bultos».`);
+      if (!ok) return rechazar(caja.error || `No se pudo consultar la caja ${folio}. Escanéala otra vez.`);
+      if (cantidad !== 1) return rechazar('Una caja de mayoreo se cobra de una en una: escanea su etiqueta sin cantidad.');
+      if (lineas.some((l) => !l.caja_mayoreo) || pedidoCargado) return rechazar(CAJA_MAYOREO_APARTE);
+      const entro = cambiarTicket(() => {
+        lineas = agregarYMarcar(lineas, renglonDeCaja(caja));
+        $('aviso').textContent = `${caja.nombre} ${caja.folio}: ${caja.piezas} piezas por ${pesos(caja.precio)}. Entrégala cerrada, con su etiqueta.`;
+        $('aviso').style.color = '#1f7a4d';
+      });
+      if (entro) sonar(TONO_PIEZA);
+    })
+    .catch(() => rechazar(`Sin respuesta: no se pudo consultar la caja ${folio}. Escanéala otra vez.`));
+  return 'caja';
+}
+
 /* ---------- busqueda a mano ---------- */
 
 // Las bandas ya no tienen botones: se cobran escaneando su etiqueta como
@@ -1668,6 +1730,7 @@ function agregarEnMano(codigo, motivo, cantidad) {
 $('sin-etiqueta').addEventListener('click', () => {
   if (cobrando || ticketEnDuda()) return;
   ocultarEnMano();
+  if (hayCajaMayoreo(lineas)) { $('aviso').textContent = CAJA_MAYOREO_SOLA; $('aviso').style.color = '#D72B32'; $('codigo').focus(); return; }   // #1134
   $('libre-descripcion').value = '';
   $('libre-precio').value = '';
   $('libre-error').textContent = '';
@@ -1820,7 +1883,7 @@ function quitarDescuentoEnServidor(d) {
 // La hora guardada solo vale mientras el ticket conserva su folio (reintento); sin folio, cobrar() fijara la de ahora.
 // Con cupo (Issue #250) la caja deja de darla al llegar a 0; sin red sigue con lo último que supo.
 // Con un cobro en duda la promo es la del primer intento (#933): ni el cupo ni la ventana de la promo mueven el total del reintento.
-const promoActual = (aunQuitada = false) => cobroIncierto?.cuerpo && cobroEnDuda({ idVenta, cobroIncierto }) ? (cobroIncierto.cuerpo.promo ?? 0) : (sinPromo && !aunQuitada) || promoConfig?.restantes === 0 ? 0 : promoInauguracion(totales(lineas).subtotal, idVenta && creadoEnVenta ? Date.parse(creadoEnVenta) : Date.now(), promoConfig);
+const promoActual = (aunQuitada = false) => cobroIncierto?.cuerpo && cobroEnDuda({ idVenta, cobroIncierto }) ? (cobroIncierto.cuerpo.promo ?? 0) : (sinPromo && !aunQuitada) || promoConfig?.restantes === 0 || hayCajaMayoreo(lineas) ? 0 : promoInauguracion(totales(lineas).subtotal, idVenta && creadoEnVenta ? Date.parse(creadoEnVenta) : Date.now(), promoConfig);
 /** Lo que vale el ticket ya con descuento aprobado y promo: contra esto se canjean Dolarones. */
 const totalNeto = () => totales(lineas, 0, 0, descuentoAplicado() + promoActual()).total;
 
@@ -1947,11 +2010,22 @@ function pintarSocio() {
       : `<b>#${socio.numero} · ${escapar(socio.nombre)}</b>`) + ` — ${dolares(socio.disponible)} disponibles`
       + (socio.por_liberar ? ` (+${dolares(socio.por_liberar)} desde mañana)` : '')
     : '';
+  // #1137: socio buscado por teléfono o número (sin código de su cuenta) y con saldo.
+  const porWhatsapp = whatsappCodigo && !!socio && !socio.vale && !codigoSocio && socio.disponible > 0;
+  $('whatsapp-codigo').hidden = !porWhatsapp;
+  $('whatsapp-entrada').hidden = !porWhatsapp || whatsappEnviado !== socio.id;
+  $('mandar-whatsapp').textContent = porWhatsapp && whatsappEnviado === socio.id ? 'Mandar otro código' : 'Mandar código por WhatsApp';
+  if (!porWhatsapp) $('whatsapp-estado').textContent = '';
+}
+function estadoWhatsapp(texto, error = false) {
+  $('whatsapp-estado').textContent = texto;
+  $('whatsapp-estado').style.color = error ? '#D72B32' : '';
 }
 
 function quitarSocio() {
   socio = null;
   codigoSocio = '';
+  whatsappEnviado = null;
   codigoLlegada = '';
   valesCargados = [];
   usarTodos = false;
@@ -2031,6 +2105,7 @@ async function buscarSocio({ silencioso = false } = {}) {   // silencioso (#1009
       socio = sumar ? { ...socio, disponible:socio.disponible + cuerpo.disponible, maximo:socio.maximo + cuerpo.maximo,
         expira_en:Date.parse(cuerpo.expira_en) < Date.parse(socio.expira_en) ? cuerpo.expira_en : socio.expira_en } : cuerpo;
       codigoSocio = sumar ? codigoSocio : esCodigo ? q : '';
+      if (!sumar) whatsappEnviado = null;
       // #839: un código escaneado de un socio con la llegada pendiente ofrece acreditarla en la ventana de alta.
       codigoLlegada = !esVale && esCodigo && cuerpo.llegada_pendiente ? q : '';
       // Vacío con vale: el siguiente vale se escanea aquí mismo.
@@ -2052,6 +2127,64 @@ async function buscarSocio({ silencioso = false } = {}) {   // silencioso (#1009
 }
 
 $('buscar-socio').addEventListener('click', buscarSocio);
+
+/* #1137: el cliente no puede entrar a su cuenta (no le llega el SMS). El servidor manda 6 números al WhatsApp de su teléfono
+   registrado; el cliente se los dice a la cajera y «Validar» deja al socio como si hubiera escaneado el código de su cuenta. */
+$('mandar-whatsapp').addEventListener('click', async () => {
+  if (!socio || socio.vale || codigoSocio || cobrando || ticketEnDuda()) return;
+  const para = socio.id;
+  $('mandar-whatsapp').disabled = true;
+  estadoWhatsapp('Mandando el código…');
+  try {
+    const r = await fetch('/api/socios/whatsapp', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ cliente_id:para }) });
+    const cuerpo = await r.json().catch(() => ({}));
+    if (socio?.id !== para) return;
+    if (!r.ok) { estadoWhatsapp(cuerpo.error ?? 'No se pudo mandar el código.', true); return; }
+    whatsappEnviado = para;
+    pintarSocio();
+    const vence = new Date(cuerpo.expira_en).toLocaleTimeString('es-MX', { hour:'2-digit', minute:'2-digit' });
+    estadoWhatsapp(`Se mandó un WhatsApp de El Dolarón al número que termina en ${cuerpo.termina}. Pídele los 6 números y escríbelos aquí. Vence a las ${vence}.`);
+    $('whatsapp-digitos').value = '';
+    $('whatsapp-digitos').focus();
+  } catch {
+    if (socio?.id === para) estadoWhatsapp('Sin red: no se pudo mandar el código. Cobra sin Dolarones.', true);
+  } finally {
+    $('mandar-whatsapp').disabled = false;
+  }
+});
+async function validarWhatsapp() {
+  if (!socio || whatsappEnviado !== socio.id || codigoSocio) return;
+  const digitos = $('whatsapp-digitos').value.replace(/\D/g, '');
+  if (digitos.length !== 6) { estadoWhatsapp('Escribe los 6 números que le llegaron por WhatsApp.', true); return; }
+  const para = socio.id;
+  $('validar-whatsapp').disabled = true;
+  try {
+    const r = await fetch('/api/socios/whatsapp/verificar', { method:'POST', headers:{ 'content-type':'application/json' },
+      body:JSON.stringify({ cliente_id:para, codigo:digitos }) });
+    const cuerpo = await r.json().catch(() => ({}));
+    if (socio?.id !== para) return;
+    if (!r.ok) { estadoWhatsapp(cuerpo.error ?? 'No se pudo validar el código.', true); $('whatsapp-digitos').select(); return; }
+    // Mismo socio que /api/socios/codigo (saldo, máximo y vencimiento): de aquí en adelante es el camino del código de su cuenta.
+    if (!cambiarTicket(() => {
+      socio = cuerpo;
+      codigoSocio = cuerpo.codigo;
+      codigoLlegada = '';
+      whatsappEnviado = null;
+      $('whatsapp-digitos').value = '';
+      $('dolarones').value = '';
+      $('socio-info').style.color = '';
+      pintarSocio();
+    })) return;
+    $('codigo').focus();
+    preguntarDolarones();
+  } catch {
+    if (socio?.id === para) estadoWhatsapp('Sin red: no se pudo validar el código.', true);
+  } finally {
+    $('validar-whatsapp').disabled = false;
+  }
+}
+$('validar-whatsapp').addEventListener('click', validarWhatsapp);
+$('whatsapp-digitos').addEventListener('keydown', (e) => { if (e.key === 'Enter') validarWhatsapp(); });
 $('socio').addEventListener('keydown', (e) => { if (e.key === 'Enter') buscarSocio(); });
 $('quitar-socio').addEventListener('click', () => { cambiarTicket(quitarSocio); });
 
@@ -2361,8 +2494,8 @@ async function cobrar(forma) {
   if (previo && boton !== previo.boton) return avisoRojo(`El cobro anterior quedó en duda. Toca otra vez ${nombres[previo.boton]}: con el mismo folio no se cobra dos veces.`);
   if (!previo?.cuerpo && !exigirCaja()) return;   // el reintento va con la caja del primer intento (#933)
   // #832: la pieza «en la mano» la ajusta el servidor junto con la venta; una venta con ella no se encola sin red.
-  if (lineas.some((l) => l.en_mano || l.del_bulto) && !navigator.onLine) {   // #1082: la pieza de un bulto sin recibir también la decide el servidor
-    $('aviso').textContent = SIN_RED_EN_MANO;
+  if (lineas.some((l) => l.en_mano || l.del_bulto || l.caja_mayoreo) && !navigator.onLine) {   // #1082: la pieza de un bulto sin recibir también la decide el servidor; #1134: y la caja de mayoreo
+    $('aviso').textContent = hayCajaMayoreo(lineas) ? SIN_RED_CAJA_MAYOREO : SIN_RED_EN_MANO;
     $('aviso').style.color = '#D72B32';
     $('codigo').focus();
     return;
@@ -2490,9 +2623,10 @@ async function cobrar(forma) {
   try {
     const venta = previo?.cuerpo ? cuerpoSinCodigos(previo.cuerpo) : {
       id: idVenta,
-      lineas: lineas.map(({ codigo, nombre, precio, precio_lista, cantidad, producto_id, en_mano, descripcion }) =>
+      lineas: lineas.map(({ codigo, nombre, precio, precio_lista, cantidad, producto_id, en_mano, descripcion, caja_mayoreo }) =>
         ({ codigo, nombre, precio, ...(precio_lista > precio ? { precio_lista } : {}), cantidad, producto_id, ...(en_mano ? { en_mano } : {}),
-          ...(descripcion === undefined ? {} : { descripcion }) })),   // #880: solo la linea «sin etiqueta» la trae
+          ...(descripcion === undefined ? {} : { descripcion }),   // #880: solo la linea «sin etiqueta» la trae
+          ...(caja_mayoreo ? { caja_mayoreo } : {}) })),   // #1134: el folio de la caja de mayoreo; el servidor pone sus piezas y su precio
       forma_pago: forma,
       efectivo: forma === 'efectivo' || forma === 'mixto' ? efectivo : 0,
       creado_en: creadoEnVenta,
@@ -2537,8 +2671,8 @@ async function cobrar(forma) {
       }
       if (r?.ok && cuerpo && Object.hasOwn(cuerpo, 'ganados') && Object.hasOwn(cuerpo, 'vale_emitido')) {
         registrada = cuerpo;
-      } else if (lineas.some((l) => l.en_mano || l.del_bulto)) {
-        // #832 (y #1082, una pieza de un bulto sin recibir): una venta con una pieza «en la mano» nunca se encola. Se deja el folio en duda como en las otras rutas (#830): el finally lo guarda
+      } else if (lineas.some((l) => l.en_mano || l.del_bulto || l.caja_mayoreo)) {
+        // #832 (y #1082, una pieza de un bulto sin recibir; #1134, una caja de mayoreo): una venta con una pieza «en la mano» nunca se encola. Se deja el folio en duda como en las otras rutas (#830): el finally lo guarda
         // en `cobroIncierto` y solo queda el mismo botón; el ticket no se puede tocar hasta que el servidor conteste.
         folioIncierto = venta.id;
         $('aviso').textContent = `No se supo si se cobró. Toca otra vez ${nombres[boton]}: con el mismo folio no se cobra dos veces. Si no avanza, abre «Más opciones» y luego «Ventas de hoy» para ver si la venta ya quedó registrada.`;
@@ -3548,7 +3682,7 @@ $('abrir-camara').addEventListener('click', async () => {
     apagarCamara = await abrirCamara('lector-camara', (codigo) => {
       const ok = escanear(codigo);
       navigator.vibrate?.(ok ? 60 : [80, 60, 80]);
-      if (ok === 'socio' || ok === 'pedido') { cerrarCamara(); return; }
+      if (ok === 'socio' || ok === 'pedido' || ok === 'caja') { cerrarCamara(); return; }   // #1134: la caja de mayoreo contesta en el aviso
       info.className = ok ? '' : 'error';
       info.textContent = ok ? `✓ ${buscarPieza(codigoDeDigitos(codigo) ?? codigo).nombre} · ${$('piezas').textContent}` : $('aviso').textContent;
     });

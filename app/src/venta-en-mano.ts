@@ -11,6 +11,7 @@
 import { enviarAviso } from './avisos.ts';
 import { TIENDA_CENTRAL, TIENDAS, esTienda } from './cuentas.ts';
 import { unidadesEn, enCaminoSql, folioEnCaminoSql } from './existencias.ts';
+import { DESTINO_MAYOREO } from './mayoreo.ts';
 import { MOTIVOS_EN_MANO, esGenerico } from '../public/venta.js';
 
 export const MOTIVO_AJUSTE = 'hallada_en_caja';
@@ -95,7 +96,10 @@ export async function validarEnMano(
       if (await env.DB.prepare(`select 1 as x from ml_ventas where producto_id = ? and estado in ('recibida', 'descontada') and atendida_en = '' limit 1`)
         .bind(p.producto_id).first())
         return rechazo(`${nombre} tiene una venta de Mercado Libre por atender: no la cobres aquí. Avisa al encargado (Avisos).`);
-      const bulto = await env.DB.prepare(`select ${folioEnCaminoSql('?1')} as folio`).bind(p.producto_id).first<{ folio: string | null }>();
+      const bulto = await env.DB.prepare(`select b.folio, b.destino from bultos b where b.folio = ${folioEnCaminoSql('?1')}`).bind(p.producto_id)
+        .first<{ folio: string; destino: string }>();
+      // #1134: una caja de mayoreo no se recibe; sus piezas están retenidas hasta que la caja se venda o regrese a piso.
+      if (bulto?.destino === DESTINO_MAYOREO) return rechazo(`${nombre}: Está en la caja de Mayoreo ${bulto.folio} y se vende con ella, no suelta. Avisa al encargado.`);
       if (bulto?.folio) return rechazo(`${nombre}: Va en el bulto ${bulto.folio}: recíbelo primero en «Bultos».`);
       const pendiente = await env.DB.prepare(`select s.tipo from solicitudes s join venta_lineas l on l.venta_id = json_extract(s.datos, '$.venta_id')
         where s.estado = 'pendiente' and l.producto_id = ?

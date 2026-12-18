@@ -36,14 +36,17 @@ import { avisosDePedidos, marcarRenglon, type Accion } from './avisos-pedidos.ts
 import { rutaCep, transferenciasPorValidar, validarTransferencia } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
+import { configBienvenida, mandarBienvenida } from './bienvenida-whatsapp.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
+import { mandarCodigoWhatsapp, verificarCodigoWhatsapp, codigoWhatsappListo } from './codigo-whatsapp.ts';
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
 import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
 import { aplicarOverridesEnv, rutaCm } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
-import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto } from './bultos.ts';
+import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto, leerFolio } from './bultos.ts';
 import { rutaTraspasos, avisosDeTraspasos } from './traspasos.ts';
+import { nombreDestino, cajaParaCobrar, ventaDeCajas, esCajaNoDisponible, MENSAJE_CAJA_SOLA, type VentaDeCajas } from './mayoreo.ts';
 import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO } from './piezas.ts';
 import { rutaSolicitudesPrecio, crearSolicitud } from './solicitudes-precio.ts';
 import { UPC_VISIBLE, MISMO_UPC, claveTalla, PIEZA_UPC, CAPTURA_SUMADA, conflictoCapturaSumada, capturaSumada, sumarCaptura, conflictoUpc, corregirUpc, upcValido, type PiezaUpc } from './upc-inventario.ts';
@@ -1962,7 +1965,7 @@ async function existenciaEnOtras(env: Env, url: URL, tienda: string): Promise<Re
   const del_bulto = await delBulto(env, tienda, p.id);
   return json({
     tiendas: tiendasDe(p).filter((n) => n !== propia),
-    bulto: p.bulto ? { folio: p.bulto, destino: esTienda(p.destino) ? TIENDAS[p.destino].nombre : String(p.destino), aqui: p.destino === tienda } : null,
+    bulto: p.bulto ? { folio: p.bulto, destino: nombreDestino(String(p.destino)), aqui: p.destino === tienda } : null,   // una tienda o «Mayoreo» (#1134)
     // #993: un apartado de un genérico es de OTRA pieza con la misma etiqueta; no se manda a cobrar su folio.
     apartada: p.apartada && !esGenerico(p.codigo) ? `P-${p.apartada}` : null,
     // #1082: solo si la caja puede cobrarla de un bulto sellado hacia esta tienda sin recibirlo antes: folio y cuántas unidades vienen.
@@ -2018,6 +2021,8 @@ interface LineaVenta {
   en_mano?: unknown;
   // «Sin etiqueta» (#880): lo que es la pieza. Solo cuenta en la linea del producto LIBRE_ID, junto con su `precio`.
   descripcion?: unknown;
+  // Caja de mayoreo (#1134): el folio BU-XXXXX de una caja publicada. Ese renglón no trae producto: el servidor pone sus piezas y su precio.
+  caja_mayoreo?: unknown;
 }
 
 interface ProductoVenta {
@@ -2162,8 +2167,9 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   const pedido = JSON.stringify({
     // La marca «en la mano» (#832) entra al hash solo si la trae: una venta sin ella conserva el suyo.
     // Igual la pieza «sin etiqueta» (#880): su precio y descripcion entran al hash solo en la linea de LIBRE_ID; ninguna otra venta cambia.
+    // Y el folio de una caja de mayoreo (#1134), solo en su renglón.
     lineas:(venta.lineas as LineaVenta[]).map((l) => [String(l.producto_id ?? ''), l.cantidad, ...(l.en_mano === undefined ? [] : [l.en_mano]),
-      ...(l.producto_id === LIBRE_ID ? [l.precio, l.descripcion] : [])]),
+      ...(l.producto_id === LIBRE_ID ? [l.precio, l.descripcion] : []), ...(l.caja_mayoreo === undefined ? [] : [l.caja_mayoreo])]),
     forma_pago:formaPago, efectivo:venta.efectivo ?? 0, creado_en:venta.creado_en ?? null,
     cliente_id:venta.cliente_id ?? null, dolarones:venta.dolarones ?? 0,
     codigo_socio:venta.codigo_socio ?? '', codigo_vale:venta.codigo_vale ?? '',
@@ -2208,12 +2214,27 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     return json({ error: 'Quien atendió debe ser una cuenta activa de cajero o capturista.' }, 400);
   }
 
-  const idsPedidos = [...new Set((venta.lineas as LineaVenta[]).map((l) => String(l.producto_id ?? '')))];
+  // Cajas de mayoreo (#1134): el ticket lleva solo cajas, cada una un renglón con su folio. De la caja registradora solo se confía el folio:
+  // las piezas y el precio fijo salen de D1 (mayoreo.ts). No se mezcla con piezas, descuento ni pedido, y nunca se cobra sin red: la caja pudo
+  // venderse o regresar a piso mientras tanto.
+  const conCaja = (venta.lineas as LineaVenta[]).filter((l) => l.caja_mayoreo !== undefined);
+  let cajas: VentaDeCajas | null = null;
+  if (conCaja.length) {
+    if (conCaja.length !== venta.lineas.length || venta.pedido_id || venta.descuento_id) return json({ error: MENSAJE_CAJA_SOLA }, 400);
+    if (venta.sin_red === true) return json({ error: 'Una caja de mayoreo no se cobra sin red: escanéala otra vez con conexión.' }, 409);
+    const folios = conCaja.map((l) => leerFolio(l.caja_mayoreo));
+    if (folios.some((f) => !f) || conCaja.some((l) => Number(l.cantidad) !== 1)) return json({ error: 'Caja de mayoreo inválida: escanea su etiqueta otra vez.' }, 400);
+    const leidas = await ventaDeCajas(env, folios as string[], tienda);
+    if (!leidas.ok) return json({ error: leidas.error }, leidas.status);
+    cajas = leidas;
+  }
+
+  const idsPedidos = cajas ? [] : [...new Set((venta.lineas as LineaVenta[]).map((l) => String(l.producto_id ?? '')))];
   if (idsPedidos.some((pid) => !UUID.test(pid))) {
     return json({ error: 'Producto inexistente.' }, 400);
   }
   const huecos = idsPedidos.map(() => '?').join(',');
-  const { results: filas } = await env.DB.prepare(
+  const { results: filas } = cajas ? { results: [] as ProductoVenta[] } : await env.DB.prepare(
     `select id, codigo, nombre, precio, sin_inventario, propietario, estado_fisico, precio_anterior, precio_cambiado_en, categoria from productos where id in (${huecos})`,
   )
     .bind(...idsPedidos)
@@ -2236,13 +2257,16 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // Hora fiable de la venta (la de la caja): una hora futura no se acepta.
   const horaCaja = Date.parse(String(venta.creado_en ?? ''));
   const horaVenta = Number.isFinite(horaCaja) && horaCaja <= Date.now() + 300_000 ? horaCaja : Date.now();
-  const preparado = prepararLineas(venta.lineas as LineaVenta[], productos, horaVenta, buenFinDe(env, tienda));
+  // Con cajas de mayoreo los renglones ya vienen de D1 con su precio repartido: no pasan por el precio de catálogo ni por el Buen Fin.
+  const preparado = cajas ? { ok: true as const, lineas: cajas.lineas as LineaPreparada[] } : prepararLineas(venta.lineas as LineaVenta[], productos, horaVenta, buenFinDe(env, tienda));
   if (!preparado.ok) {
     return json({ error: preparado.error }, 400);
   }
   // #1082: con existencia 0 en esta tienda, una pieza que viene en un bulto sellado hacia ella se recibe y se vende en este mismo batch.
   // ponytail: un ticket con pedido queda fuera: sus piezas apartadas vuelven a la existencia dentro del batch y la lectura de 0 no las distingue.
   const decidirBulto = async () => {
+    // #1134: las piezas de una caja de mayoreo no salen de un bulto sellado ni se venden «en la mano»: ya están retenidas en su caja.
+    if (cajas) return { plan: new Map() as Awaited<ReturnType<typeof planDeBulto>>, enMano: { ok: true as const, marcas: [] } };
     const plan = venta.pedido_id ? new Map() : await planDeBulto(env, tienda, preparado.lineas);
     return { plan, enMano: await validarEnMano(env, tienda, venta.lineas as LineaVenta[], preparado.lineas, new Set(plan.keys())) };
   };
@@ -2269,7 +2293,8 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // `descuento`: devoluciones la prorratea igual.
   // La caja manda la promo que mostro (una caja vieja no la manda: se asume la que corresponde).
   const elegible = promoInauguracion(subtotal, horaVenta, promoDe(env));
-  const promo = venta.promo === undefined || Number(venta.promo) > 0 ? elegible : 0;
+  // #1134: el precio fijo de una caja de mayoreo no lleva promo encima.
+  const promo = cajas ? 0 : venta.promo === undefined || Number(venta.promo) > 0 ? elegible : 0;
   // Con cupo agotado, un cobro en linea se rechaza y la caja vuelve a cobrar sin promo. Una venta
   // cobrada sin red ya se pago con la promo: se respeta aunque pase del tope (nunca se pierde).
   // ponytail: contar y luego insertar deja que dos cajas al mismo instante tomen el ultimo lugar; pasa por uno.
@@ -2348,12 +2373,14 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     ).bind(id, total, formaPago, efectivo, Math.max(0, efectivo - aPagar), creadoEn, ahora, clienteId, dolarones,
       caja, correo, pedidoHash, imprimirEn, descuento, descuentoId, promo, anticipo, pedidoId, vendedora, tienda, conPedido?.acreditada === tienda ? '' : conPedido?.acreditada ?? ''),
     ...(transf ? [sentenciaTransferencia(env, transf, correo, ahora, 'venta', { venta: id })] : []),
-    ...preparado.lineas.map((l) =>
+    // #1134: una venta de cajas de mayoreo escribe sus renglones, saca cada caja de la venta y la liga a este ticket (mayoreo.ts); si una caja
+    // ya no está disponible, su candado deshace el batch completo.
+    ...(cajas ? cajas.sentencias({ ventaId: id, correo, ahora }) : preparado.lineas.map((l) =>
       env.DB.prepare(
         `insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad, propietario)
          values (?, ?, ?, ?, ?, ?, ?)`,
       ).bind(id, l.producto_id, l.codigo, l.nombre, l.precio, l.cantidad, l.propietario),
-    ),
+    )),
     // Con pedido: sus piezas apartadas vuelven a la venta y se gasta el saldo ANTES de descontar las de
     // este ticket (si no, el trigger de stock aborta), pero despues del insert de la venta (FK pedidos.venta_id).
     ...(conPedido?.sentencias ?? []),
@@ -2367,9 +2394,10 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     // Vender en sucursal una pieza que nunca llegó o ya se agotó ahí aborta el ticket completo (trigger existencia_tienda_no_negativa).
     // #832: la pieza «en la mano» sube su faltante justo antes de esta baja, condicionada a la existencia que vio la caja (venta-en-mano.ts).
     ...sentenciasEnMano(env, { tienda, ventaId: id, correo, caja, ahora, marcas }),
-    ...preparado.lineas
+    // #1134: las piezas de una caja de mayoreo ya salieron de la existencia al armarla (mayoreo.ts): aquí no bajan otra vez.
+    ...(cajas ? [] : preparado.lineas
       .filter((l) => !l.sinInventario)
-      .flatMap((l) => sentenciasMover(env, tienda, l.producto_id, -l.cantidad, ahora)),
+      .flatMap((l) => sentenciasMover(env, tienda, l.producto_id, -l.cantidad, ahora))),
     ...recompensa.sentencias,
     ...vale.sentencias,
   ];
@@ -2402,6 +2430,12 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     if (transf && esChoqueDeClave(error)) return (await respuestaClaveUsada(env, transf.clave)) ?? json({ error:'Esa clave de rastreo ya se usó.', campo:'clave' }, 409);
     if (String(error).includes('saldo de vale invalido'))
       return json({ error:'El vale cambió, venció o se agotó. Vuelve a escanearlo.' }, 409);
+    // #1134: entre la lectura y el batch la caja se vendió en otra caja registradora, se despublicó o se regresó a piso: nada se escribió.
+    // Se lee otra vez solo para decir cuál de las tres cosas pasó.
+    if (cajas && esCajaNoDisponible(error)) {
+      const ahoraEsta = await ventaDeCajas(env, cajas.cajas.map((c) => c.folio), tienda);
+      return json({ error: ahoraEsta.ok ? 'La caja de mayoreo cambió mientras se cobraba. Quítala del ticket y escanéala otra vez.' : `${ahoraEsta.error} Quítala del ticket.` }, 409);
+    }
     if (String(error).includes('codigo de socio invalido')) {
       return json({ error: 'Código de socio usado, vencido o actualizado. Pide otro al cliente.' }, 409);
     }
@@ -2433,7 +2467,8 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   }
   // Si una pieza publicada en Mercado Libre se agoto, se pausa alla (D1 manda). Despues de responder.
   // Solo Soledad publica en Mercado Libre: una venta de sucursal no toca su existencia.
-  if (tienda === TIENDA_CENTRAL) ctx.waitUntil(conciliarSeguro(env, { productoIds: preparado.lineas.filter((l) => !l.sinInventario).map((l) => l.producto_id) }));
+  // #1134: una venta de cajas de mayoreo no mueve existencia: no hay nada que conciliar.
+  if (tienda === TIENDA_CENTRAL && !cajas) ctx.waitUntil(conciliarSeguro(env, { productoIds: preparado.lineas.filter((l) => !l.sinInventario).map((l) => l.producto_id) }));
   if (marcas.length) ctx.waitUntil(avisarEnMano(env, request, id));
   const respuesta = json({
     id, total, descuento, dolarones, imprimir_en:imprimirEn, cambio: Math.max(0, efectivo - aPagar), ganados: recompensa.ganados, referido_liberado: recompensa.referido ?? 0, bono_promo: recompensa.bono_promo ?? 0,
@@ -3398,6 +3433,15 @@ export default {
       if (pathname === '/api/existencia' && request.method === 'GET') {
         return await existenciaEnOtras(env, url, tienda);
       }
+      // #1134: la caja registradora escaneó un folio BU-: ¿es una caja de mayoreo que se puede cobrar aquí? Solo lectura; quien decide es la venta.
+      if (pathname === '/api/mayoreo/caja' && request.method === 'GET') {
+        const folio = leerFolio(url.searchParams.get('folio'));
+        if (!folio) return json({ error: 'Folio inválido: BU- y cinco caracteres.' }, 400);
+        const r = await cajaParaCobrar(env, folio, tienda);
+        if (!r.ok) return json({ error: r.error, ...(r.es_bulto ? { es_bulto: true } : {}) }, r.status);
+        const { folio: f, tamano, nombre, precio, piezas } = r.caja;
+        return json({ folio: f, tamano, nombre, precio, piezas });
+      }
       // Issue #220: piezas que no pueden salir en el sitio, para corregir en /admin. Solo el dueno (cuentas.ts).
       if (pathname === '/api/catalogo/revision' && request.method === 'GET') {
         return await revisionCatalogo(env);
@@ -3452,7 +3496,8 @@ export default {
         const promo = promoDe(env), restantes = promo && await promoRestantes(env);
         return json({ habilitado:valesAbiertos(env), prueba:env.AMBIENTE === 'sandbox', promo:promo && (restantes === null ? promo : { ...promo, restantes }),
           buenfin:buenFinDe(env, tienda),
-          cupon_porcentaje:await porcentajeCupon(env) });
+          cupon_porcentaje:await porcentajeCupon(env),
+          whatsapp_codigo:codigoWhatsappListo(env) });
       }
       if (pathname === '/api/vales/buscar' && request.method === 'POST')
         return await buscarVale(request, env);
@@ -3461,6 +3506,17 @@ export default {
 
       if (pathname === '/api/socios/codigo' && request.method === 'POST')
         return await buscarPorCodigo(request, env);
+      // #1150: bienvenida automática por WhatsApp del socio que esta sesión acaba de registrar.
+      if (pathname === '/api/socios/bienvenida') {
+        if (request.method === 'GET') return configBienvenida(env);
+        if (request.method === 'POST') return await mandarBienvenida(request, env, correo);
+        return json({ error: 'Metodo no permitido.' }, 405);
+      }
+      // #1137: código para gastar mandado al WhatsApp del socio; la cajera teclea los 6 dígitos que le dicen.
+      if (pathname === '/api/socios/whatsapp' && request.method === 'POST')
+        return await mandarCodigoWhatsapp(request, env, correo, tienda);
+      if (pathname === '/api/socios/whatsapp/verificar' && request.method === 'POST')
+        return await verificarCodigoWhatsapp(request, env);
       if (pathname === '/api/socios/legal' && request.method === 'GET')
         return json({ disponible:basesListas(env), bases:env.PORTAL_BASES_TEXTO || '', aviso:env.PORTAL_AVISO_TEXTO || '' });
 
