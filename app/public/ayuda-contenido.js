@@ -465,10 +465,10 @@ export const ESCENARIOS = [
       'Si no es socio y quiere serlo, toca «Darlo de alta».',
       'Si no quiere, toca «No quiere ser socio: cobrar así».',
     ],
-    ojo: 'Esta ventana sale cada vez que cobras sin socio. Enter y Esc solo regresan a buscar: no cobran. Sin socio la venta «no ganaría Dolarones».',
+    ojo: 'Esta ventana sale cada vez que cobras sin socio. Enter y Esc solo regresan a buscar: no cobran. La ventana dice cuántos Dolarones ganaría con socio («Con socio ganaría»); díselo al cliente. Con los vales abiertos también dice el vale que se lleva sin socio. Si el ticket es de menos de $100, dice que «no ganaría Dolarones».',
     ver: ['buscar-socio', 'alta-de-socio', 'no-quiere-socio'],
     pantalla: 'caja',
-    textos: ['¿El cliente es socio?', 'Es socio: buscarlo', 'Darlo de alta', 'No quiere ser socio: cobrar así', 'no ganaría Dolarones'],
+    textos: ['¿El cliente es socio?', 'Es socio: buscarlo', 'Darlo de alta', 'No quiere ser socio: cobrar así', 'no ganaría Dolarones', 'Con socio ganaría'],
   },
   {
     id: 'alta-de-socio', categoria: 'socios', titulo: 'Dar de alta a un cliente nuevo como socio',

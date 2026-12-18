@@ -2353,9 +2353,14 @@ async function cobrarConPedido(venta, boton = 'el mismo botón de cobro', siRech
 /* ---------- cobro: primero al disco, luego a la red ---------- */
 
 // Sin socio real la venta no gana Dolarones y no se puede ligar despues (#730). Devuelve la opcion elegida o '' si cierra.
-function preguntarSocio() {
+// #1161 (CAJA-10): dice cuánto ganaría con socio y, con los vales abiertos, el vale que sí se lleva sin socio (vales.ts: 5 D por cada $100).
+function preguntarSocio(aPagar = 0) {
   const d = $('dlg-socio');
-  $('dlg-socio-texto').textContent = 'Esta venta no tiene socio, así que no ganaría Dolarones.'
+  const gana = dolaronesGanados(aPagar);
+  const vale = valesHabilitados === true && !socio?.vale ? dolaronesGanados(aPagar, 5) : 0;
+  $('dlg-socio-texto').textContent = (gana > 0
+    ? `Esta venta no tiene socio. Con socio ganaría ${dolares(gana)} (= ${pesos(gana)} para su próxima compra)${vale > 0 ? `; sin socio se lleva solo un vale de ${dolares(vale)}` : ''}.`
+    : 'Esta venta no tiene socio, así que no ganaría Dolarones.')
     + (socio?.vale ? ` Los vales no se juntan con una membresía: si buscas al socio, ${valesCargados.length > 1 ? 'los vales salen' : 'el vale sale'} del ticket (puedes volver a escanear${valesCargados.length > 1 ? 'los' : 'lo'}). ${guiaVale(valesCargados)}` : '')
     + ' Para darlo de alta se abre una ventana y esta venta se queda aquí.';
   d.querySelector('[value="cobrar"]').textContent = socio?.vale ? (valesCargados.length > 1 ? 'Usar los vales sin socio' : 'Usar el vale sin socio') : 'No quiere ser socio: cobrar así';
@@ -2496,7 +2501,7 @@ async function cobrar(forma) {
   // Sin socio real (o solo con vale) y con red, nadie cobra sin preguntar (#730). Todo lo de arriba ya pasó: la ventana es lo último antes de cobrar.
   // Con el cobro en duda no se pregunta: el reintento va con el socio (o sin él) que ya se mandó, y la ventana ofrecería cambiarlo (#933).
   if (!previo && debePreguntarSocio(socio, navigator.onLine)) {
-    const r = await preguntarSocio();
+    const r = await preguntarSocio(t.aPagar);
     if (r !== 'cobrar') {
       if (r === 'alta') abrirAlta();
       $('socio').focus();

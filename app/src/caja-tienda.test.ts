@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { dolaronesGanados } from '../public/venta.js';
 
 const fuente = readFileSync('public/caja.html', 'utf8').replace(/\r\n/g, '\n');
 const entre = (desde: string, hasta: string) => {
@@ -75,4 +76,31 @@ test('#1161 CAJA-14 sin lista de cajas guardada y sin red, la caja no ofrece «C
   await red.listo();
   assert.match(red.$('caja-nombre').innerHTML, /Salk 1.*Salk 2/);
   assert.equal(red.$('caja-nombre').value, 'Salk 2');
+});
+
+/* ---------- #1161 (CAJA-10): la ventana «¿El cliente es socio?» dice cuánto ganaría ---------- */
+
+function ventanaSocio(op: { valesHabilitados?: boolean | null; socio?: object | null } = {}) {
+  const els = new Map<string, any>();
+  const boton = { textContent: '' };
+  const $ = (id: string) => {
+    if (!els.has(id)) els.set(id, { textContent: '', returnValue: '', showModal() {}, addEventListener() {}, querySelector: () => boton });
+    return els.get(id);
+  };
+  const f = runInNewContext(`${entre('function preguntarSocio(', '/** El error de la clave')}; preguntarSocio`, {
+    $, dolaronesGanados, dolares: (c: number) => `${c / 100} D`, pesos: (c: number) => `$${c / 100}`, guiaVale: () => '', valesCargados: [],
+    valesHabilitados: op.valesHabilitados ?? null, socio: op.socio ?? null, Promise,
+  });
+  return (aPagar?: number) => { f(aPagar); return $('dlg-socio-texto').textContent as string; };
+}
+
+test('#1161 CAJA-10 «¿El cliente es socio?» dice los Dolarones que ganaría y, con vales abiertos, el vale que se lleva sin socio', () => {
+  assert.match(ventanaSocio()(35000), /^Esta venta no tiene socio\. Con socio ganaría 30 D \(= \$30 para su próxima compra\)\./);
+  assert.doesNotMatch(ventanaSocio()(35000), /vale/);
+  assert.match(ventanaSocio({ valesHabilitados: true })(35000), /ganaría 30 D \(= \$30 para su próxima compra\); sin socio se lleva solo un vale de 15 D\./);
+  // Menos de $100: no gana nada, el texto de siempre.
+  assert.match(ventanaSocio({ valesHabilitados: true })(9900), /^Esta venta no tiene socio, así que no ganaría Dolarones\./);
+  assert.match(ventanaSocio()(), /no ganaría Dolarones/);
+  // El cobrar() real le pasa lo que se va a cobrar.
+  assert.match(fuente, /const r = await preguntarSocio\(t\.aPagar\);/);
 });
