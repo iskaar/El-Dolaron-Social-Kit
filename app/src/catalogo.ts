@@ -240,9 +240,9 @@ const EVENTOS = ['ficha_abierta', 'lo_quiero', 'apartar_recoger', 'apartar_envio
 const ORIGENES = ['sitio', 'portal'];
 
 // Clics de /enlaces del sitio (Issue #1024): id de boton fijo + utm de llegada saneados. Sin pieza, IP, agente ni identificadores.
-const TIENDAS_ENLACES = ['soledad', 'romero', 'salk'];
-const BOTONES_ENLACES = ['vitrina_pieza', 'vitrina_catalogo', 'dolarones', 'whatsapp', 'instagram', 'facebook', 'saldo', 'compartir', 'qr',
-  ...TIENDAS_ENLACES.flatMap(t => [`grupo_${t}`, `llegar_${t}`, `calle_${t}`, `tienda_grupo_${t}`])];
+// #1161 (VEN-14): los botones por tienda valen para las claves de TIENDAS (esTienda), no para una lista aparte.
+const BOTONES_ENLACES = ['vitrina_pieza', 'vitrina_catalogo', 'dolarones', 'whatsapp', 'instagram', 'facebook', 'saldo', 'compartir', 'qr'];
+const esBotonEnlace = (b: string) => BOTONES_ENLACES.includes(b) || esTienda(/^(?:grupo|llegar|calle|tienda_grupo)_([a-z]+)$/.exec(b)?.[1] ?? '');
 // Clics al grupo de WhatsApp (Issue #1044): del boton del asistente (bot), de la pagina /grupos (pagina) o de la bienvenida al socio que manda la caja (alta, #1147).
 const ORIGENES_GRUPO = ['bot', 'pagina', 'alta'];
 const utm = (v: unknown) => (typeof v === 'string' ? v.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40) : '');
@@ -257,13 +257,13 @@ async function evento(request: Request, env: Env): Promise<Response> {
   if (!c || typeof c !== 'object') return malo();
   if (c.evento === 'enlace_clic') {
     const { boton } = c;
-    if (typeof boton !== 'string' || !BOTONES_ENLACES.includes(boton)) return malo();
+    if (typeof boton !== 'string' || !esBotonEnlace(boton)) return malo();
     try { env.EVENTOS?.writeDataPoint({ blobs: ['enlace_clic', boton, utm(c.utm_source), utm(c.utm_campaign), utm(c.utm_content)], indexes: ['enlace_clic'] }); } catch { /* medir nunca rompe la pagina */ }
     return new Response(null, { status: 204, headers: CORS });
   }
   if (c.evento === 'grupo_clic') { // Issue #1044: lo manda el Worker del sitio en /g/<tienda>/<origen>; lista cerrada, sin identificadores
     const { tienda, origen } = c;
-    if (typeof tienda !== 'string' || !TIENDAS_ENLACES.includes(tienda) || typeof origen !== 'string' || !ORIGENES_GRUPO.includes(origen)) return malo();
+    if (typeof tienda !== 'string' || !esTienda(tienda) || typeof origen !== 'string' || !ORIGENES_GRUPO.includes(origen)) return malo();
     try { env.EVENTOS?.writeDataPoint({ blobs: ['grupo_clic', tienda, origen, utm(c.utm_source), utm(c.utm_campaign), utm(c.utm_content)], indexes: ['grupo_clic'] }); } catch { /* medir nunca rompe la pagina */ }
     return new Response(null, { status: 204, headers: CORS });
   }
