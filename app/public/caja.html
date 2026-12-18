@@ -2867,7 +2867,7 @@ $('emitir-cupon').addEventListener('click', async () => {
   aviso.textContent = '';
   try {
     const r = await fetch('/api/cupones', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: idCuponManual, importe: importe * 100, motivo, aprobador: $('cupon-aprobador').value, pin }) });
+      body: JSON.stringify({ id: idCuponManual, importe: importe * 100, motivo, aprobador: $('cupon-aprobador').value, pin, caja: cajaActual() }) });
     const cuerpo = await r.json();
     if (!r.ok) throw new Error(cuerpo.error || 'No se pudo emitir el cupón.');
     $('cupon-pin').value = '';

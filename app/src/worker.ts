@@ -3522,7 +3522,7 @@ export default {
       if (cupon && request.method === 'POST') {
         return cupon[2] ? await reimprimirCupon(cupon[1], cupon[2], env) : await conAvisoReverso(await devolverEnCupon(cupon[1], request, env, correo, tienda), cupon[1], 'Devolución en cupón');
       }
-      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo);
+      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo, tienda);
       const ticket = pathname.match(/^\/api\/ventas\/([^/]+)$/);
       if (ticket && request.method === 'GET') {
         return await detalleVenta(ticket[1], env, url.searchParams.get('imprimir') === '1',
