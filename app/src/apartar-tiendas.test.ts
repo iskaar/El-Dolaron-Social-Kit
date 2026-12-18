@@ -510,3 +510,46 @@ test('la guía de un envío liquidado no se guarda mientras una pieza siga en un
   assert.equal(lista.status, 200, JSON.stringify(lista.cuerpo));
   assert.deepEqual([(await m.avisos(salk)).por_mandar, (await m.avisos(soledad)).por_llegar], [[], []]);
 });
+
+test('#1161: al llegar la última pieza que faltaba, la tienda donde se recoge recibe un push para avisar al cliente (sin gerencia); un cancelado no', async () => {
+  const m = montar();
+  const llaves = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
+  m.env.VAPID_JWK = JSON.stringify(await crypto.subtle.exportKey('jwk', llaves.privateKey));
+  const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
+  const keys = {
+    p256dh: Buffer.from(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer).toString('base64url'),
+    auth: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'),
+  };
+  const llegadas: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => { llegadas.push(url); return new Response('', { status: 201 }); }) as typeof fetch;
+  try {
+    const salk = await m.terminal(PC_SALK), romero = await m.terminal(PC_ROMERO);
+    assert.equal((await salk('/api/push/suscripcion', { endpoint: 'https://push.prueba/salk', keys })).status, 200);
+    assert.equal((await romero('/api/push/suscripcion', { endpoint: 'https://push.prueba/romero', keys })).status, 200);
+    assert.equal((await m.dueno('/api/push/suscripcion', { endpoint: 'https://push.prueba/dueno', keys })).status, 200);
+    const pasarA = async (folio: number, id: string) => {
+      assert.equal((await m.marcar(salk, folio, id, 'separar')).status, 200);
+      assert.equal((await romero(`/api/pedidos/${folio}/abonos`, { id: crypto.randomUUID(), importe: 10000, forma_pago: 'efectivo', caja: 'Romero 1' })).status, 200);
+      assert.equal((await m.marcar(salk, folio, id, 'mandar')).status, 200);
+    };
+    const a = m.pieza(25000, 0, 1);
+    assert.equal((await m.portal(a.codigo, { recoge_en: 'romero' })).status, 201);
+    await pasarA(1, a.id);
+    await m.esperar();
+    llegadas.length = 0;
+    assert.equal((await m.marcar(romero, 1, a.id, 'llego')).status, 200);
+    await m.esperar();
+    assert.deepEqual(llegadas, ['https://push.prueba/romero']);
+    // Cancelado en el camino: al llegar va «por regresar al piso», no se avisa al cliente.
+    const b = m.pieza(25000, 0, 1);
+    assert.equal((await m.portal(b.codigo, { recoge_en: 'romero' })).status, 201);
+    await pasarA(2, b.id);
+    assert.equal((await romero('/api/pedidos/2/cancelar', {})).status, 200);
+    await m.esperar();
+    llegadas.length = 0;
+    assert.equal((await m.marcar(romero, 2, b.id, 'llego')).status, 200);
+    await m.esperar();
+    assert.deepEqual(llegadas, []);
+  } finally { globalThis.fetch = original; }
+});
