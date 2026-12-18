@@ -105,7 +105,11 @@ test('el prompt solo afirma los datos aprobados', () => {
   assert.match(PROMPT, /Envío nacional: los envíos salen los viernes.*jueves a las 8 p\. m\..*\$99.*gratis desde \$1,000/);
   assert.doesNotMatch(PROMPT, /no afirmes ni niegues|Las ventas son en sucursal/);
   // Issue #673 (2.ª parte): el apartado desde el portal (#668) se dice solo para piezas de buscar_productos.
-  assert.match(PROMPT, /también puede apartarla sola desde su enlace.*«Apartar aquí».*24 horas/);
+  // #1154: el asistente aparta en el chat; los datos para transferir nunca los escribe el modelo.
+  assert.match(PROMPT, /Tú la apartas aquí mismo con apartar_pieza cuando se cumplen TRES cosas/);
+  assert.match(PROMPT, /nunca escribas banco, CLABE, cuenta ni titular/);
+  assert.match(PROMPT, /Nunca canceles un apartado, nunca cobres ni des por recibido un pago, y nunca apartes sin que la persona lo pida/);
+  assert.doesNotMatch(PROMPT, /\b\d{18}\b/);   // ninguna CLABE en el guion
   // Issue #673: la ficha de una pieza concreta sí se puede pegar; cualquier otro enlace sigue prohibido.
   assert.doesNotMatch(PROMPT, /no pegues enlaces de piezas/);
   assert.match(PROMPT, /Si la persona pregunta por una pieza concreta o por una sola de las que encontraste, puedes pegar su enlace \(campo url de la herramienta\)/);
@@ -330,7 +334,7 @@ function tiendaSimulada(respuestas) {
 }
 
 test('#499 y #583: el prompt obliga a consultar disponibilidad y mapa en vez de inventarlos; ya no hay herramienta de cupos', () => {
-  assert.deepEqual(HERRAMIENTAS.map((h) => h.name), ['buscar_productos', 'horario_y_ubicacion']);
+  assert.deepEqual(HERRAMIENTAS.map((h) => h.name), ['buscar_productos', 'apartar_pieza', 'horario_y_ubicacion']);
   assert.doesNotMatch(PROMPT, /cupos_promocion/);
   assert.match(PROMPT, /nunca cantidades/);
   assert.match(PROMPT, /horario_y_ubicacion/);

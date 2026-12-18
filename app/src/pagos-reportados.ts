@@ -8,7 +8,8 @@
 import { guardarYLeer } from './comprobante.ts';
 import { dondeSeUso } from './transferencias.ts';
 import { avisarDueno } from './avisos.ts';
-import { VENDEDORA_EN_LINEA } from './pedidos.ts';
+import { VENDEDORA_EN_LINEA, VENDEDORA_WHATSAPP, telefonoDe } from './pedidos.ts';
+import { avisarChat, textoPagoRechazado } from './whatsapp-cliente.ts';
 import { bancoDe, claveRastreoDe, CLAVE_RASTREO } from '../public/venta.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,10 +33,12 @@ const SIN_PAGO = 'Ya no se puede mandar el pago de esta venta. Pregunta a la tie
 /**
  * Quien manda el pago. `quien` es lo que queda en reportado_por / subido_por: el correo de la revendedora (dueña = `vendedora`)
  * o 'portal:<id del socio>' (#670, dueño = el `telefono` del socio, de cualquier `vendedora`: tambien paga en linea lo que la tienda levanto
- * por WhatsApp a ese numero). `nombre` es solo para el aviso.
+ * por WhatsApp a ese numero), o 'whatsapp' (#1154: el asistente, a nombre del teléfono del chat). `nombre` es solo para el aviso.
  */
 export interface Dueno { quien: string; telefono?: string; nombre?: string }
 const revendedora = (correo: string): Dueno => ({ quien: correo });
+/** #1154: lo que el asistente de WhatsApp reporta a nombre de quien escribe. */
+export const QUIEN_WHATSAPP = 'whatsapp';
 
 /**
  * Solo su pedido, abierto y sin dinero registrado; null = no existe (o es de otro: no se distingue). Una compra en línea (#1118) nunca es
@@ -74,8 +77,11 @@ const error = (mensaje: string, campo: string, status = 400) => json({ error: me
 export const reportarPagoDeRevendedora = (folio: number, request: Request, env: Env, ctx: ExecutionContext, correo: string) =>
   reportarPago(folio, request, env, ctx, revendedora(correo));
 
-export async function reportarPago(folio: number, request: Request, env: Env, ctx: ExecutionContext, dueno: Dueno): Promise<Response> {
-  const c = await request.json().catch(() => null) as Record<string, unknown> | null;
+export const reportarPago = async (folio: number, request: Request, env: Env, ctx: ExecutionContext, dueno: Dueno): Promise<Response> =>
+  reportarPagoCon(folio, await request.json().catch(() => null) as Record<string, unknown> | null, request, env, ctx, dueno);
+
+/** Lo mismo con el cuerpo ya leído: lo usa también el asistente de WhatsApp (#1154), que arma el reporte con lo que se leyó de la foto. */
+async function reportarPagoCon(folio: number, c: Record<string, unknown> | null, request: Request, env: Env, ctx: ExecutionContext, dueno: Dueno): Promise<Response> {
   if (!c || typeof c !== 'object' || Array.isArray(c) || typeof c.id !== 'string' || !UUID.test(c.id)) return json({ error: 'Identificador inválido.' }, 400);
   const p = await pedidoSuyo(env, folio, dueno);
   if (!p) return json({ error: 'El pedido no existe.' }, 404);
@@ -125,9 +131,47 @@ export async function reportarPago(folio: number, request: Request, env: Env, ct
   // Sin clave ni telefono en el aviso. El socio del portal va con su nombre y «desde el portal».
   const nombre = dueno.telefono !== undefined ? dueno.nombre || 'Un socio'
     : (await env.DB.prepare('select nombre from usuarios where correo = ?').bind(dueno.quien).first<{ nombre: string }>())?.nombre || dueno.quien.split('@')[0];
-  avisarDueno(env, ctx, request, 'Pago reportado', `${nombre} mandó el pago de P-${folio}${dueno.telefono !== undefined ? ' desde el portal' : ''}.`,
+  avisarDueno(env, ctx, request, 'Pago reportado', `${nombre} mandó el pago de P-${folio}${dueno.quien === QUIEN_WHATSAPP ? ' por WhatsApp' : dueno.telefono !== undefined ? ' desde el portal' : ''}.`,
     { frase: 'Revísalo y regístralo o recházalo en', ruta: '/pedidos' });
   return json({ reporte: reporteDe(creado) }, 201);
+}
+
+/**
+ * Comprobante que llega por el chat de WhatsApp (#1154): `POST /api/asistente/comprobante?telefono=&id=` con la imagen JPEG, solo con el
+ * token del asistente. El dueño es el teléfono del chat (Meta ya lo verificó). La foto paga el apartado MÁS ANTIGUO de ese teléfono que
+ * sigue sin dinero y sin reporte por revisar, solo de los que se apartaron en el chat (los del portal se pagan en el portal). Se guarda y se lee como cualquier otra
+ * (`subirFoto`) y queda como pago reportado (`reportarPagoCon`): NO da el pedido por pagado. `id` (UUID que el Worker deriva del mensaje)
+ * hace idempotente el reintento. `motivo` le dice al Worker qué contestar; nunca devuelve la clave ni el banco.
+ */
+export async function comprobanteDeWhatsApp(request: Request, env: Env, ctx: ExecutionContext, url: URL): Promise<Response> {
+  const fallo = (error: string, motivo: string, status: number, extra: Record<string, unknown> = {}) => json({ error, motivo, ...extra }, status);
+  const telefono = telefonoDe(url.searchParams.get('telefono'));
+  const id = url.searchParams.get('id') ?? '';
+  if (!telefono || !UUID.test(id)) return fallo('Solicitud inválida.', 'solicitud', 400);
+  const dueno: Dueno = { quien: QUIEN_WHATSAPP, telefono };
+  const previo = await env.DB.prepare(`select d.folio, r.monto, r.clave_rastreo is not null and r.banco_emisor is not null as legible
+    from pagos_reportados r join pedidos d on d.id = r.pedido_id where r.solicitud_id = ? and r.reportado_por = ? and d.telefono = ?`)
+    .bind(id, QUIEN_WHATSAPP, telefono).first<{ folio: number; monto: number | null; legible: number }>();
+  if (previo) return json({ folio: previo.folio, monto: previo.monto, legible: previo.legible === 1 });
+  const propios = `d.telefono = ?1 and d.estado = 'apartado' and d.saldo = 0 and d.liquidado_en is null and d.vendedora = '${VENDEDORA_WHATSAPP}'`;
+  const p = await env.DB.prepare(`select d.folio, d.cliente from pedidos d where ${propios} and not ${hayReportePendiente('d.id')} order by d.creado_en, d.folio limit 1`)
+    .bind(telefono).first<{ folio: number; cliente: string }>();
+  if (!p) {
+    const enRevision = await env.DB.prepare(`select d.folio from pedidos d where ${propios} and ${hayReportePendiente('d.id')} order by d.creado_en limit 1`)
+      .bind(telefono).first<{ folio: number }>();
+    return enRevision ? fallo('Ese apartado ya tiene un pago en revisión.', 'en_revision', 409, { folio: enRevision.folio })
+      : fallo('No hay un apartado por pagar.', 'sin_apartado', 404);
+  }
+  const foto = await subirFoto(p.folio, request, env, dueno);
+  if (foto.status !== 200) return fallo('No se pudo guardar la foto.', foto.status === 429 ? 'muchas_fotos' : foto.status === 415 || foto.status === 413 ? 'imagen' : 'otro', foto.status, { folio: p.folio });
+  const { key, lectura } = await foto.json() as { key: string; lectura: { clave: string; banco_emisor: string; monto: number; fecha: string } | null };
+  const r = await reportarPagoCon(p.folio, { id, comprobante_key: key, clave_rastreo: lectura?.clave || null, banco_emisor: lectura?.banco_emisor || null,
+    monto: lectura?.monto || null, fecha_comprobante: lectura?.fecha || null }, request, env, ctx, { ...dueno, nombre: p.cliente });
+  if (r.status !== 200 && r.status !== 201) {
+    const falla = await r.json().catch(() => ({})) as { error?: string; campo?: string };
+    return fallo(String(falla.error ?? 'No se pudo registrar el pago.'), r.status === 409 && falla.campo === 'clave' ? 'clave_usada' : r.status === 409 ? 'en_revision' : 'otro', r.status, { folio: p.folio });
+  }
+  return json({ folio: p.folio, monto: lectura?.monto || null, legible: Boolean(lectura?.clave && lectura?.banco_emisor) }, 201);
 }
 
 /**
@@ -147,15 +191,15 @@ export const reportesDeRevendedora = (env: Env, correo: string, desde: string) =
 export async function reportesPendientes(env: Env) {
   const { results } = await env.DB.prepare(`select r.id, r.pedido_id, r.clave_rastreo as clave, r.banco_emisor, r.monto, r.comprobante_key,
       r.fecha_comprobante, r.reportado_en,
-      case when r.reportado_por like 'portal:%' then d.cliente else coalesce(nullif(u.nombre, ''), r.reportado_por) end as revendedora,
-      (r.reportado_por like 'portal:%') as desde_portal
+      case when r.reportado_por like 'portal:%' or r.reportado_por = '${QUIEN_WHATSAPP}' then d.cliente else coalesce(nullif(u.nombre, ''), r.reportado_por) end as revendedora,
+      (r.reportado_por like 'portal:%') as desde_portal, (r.reportado_por = '${QUIEN_WHATSAPP}') as por_whatsapp
     from pagos_reportados r join pedidos d on d.id = r.pedido_id left join usuarios u on u.correo = r.reportado_por where r.estado = 'pendiente'`)
     .all<{ id: number; pedido_id: string; [campo: string]: unknown }>();
   return new Map(results.map(({ pedido_id, ...resto }) => [pedido_id, resto]));
 }
 
 /** POST /api/pedidos/:folio/rechazar-pago { motivo }: quien puede recibir abonos. */
-export async function rechazarPago(folio: number, request: Request, env: Env, correo: string): Promise<Response> {
+export async function rechazarPago(folio: number, request: Request, env: Env, correo: string, ctx?: ExecutionContext): Promise<Response> {
   const c = await request.json().catch(() => ({})) as { motivo?: unknown };
   const motivo = String(c.motivo ?? '').replace(/\s+/g, ' ').trim();
   if (!motivo || motivo.length > 140) return json({ error: 'Escribe en pocas palabras por qué (hasta 140 letras). Quien lo mandó lo verá.' }, 400);
@@ -173,6 +217,9 @@ export async function rechazarPago(folio: number, request: Request, env: Env, co
       .bind(gracia, ahora, pedido.id),
   ]);
   if (!marca.meta.changes) return json({ error: 'Ya no hay un pago por revisar en este pedido. Actualiza la lista.' }, 409);
+  // #1154: a quien apartó por WhatsApp se le dice en su chat (solo si el pedido salió de ahí; nunca lanza).
+  const aviso = avisarChat(env, pedido.id, textoPagoRechazado(folio, motivo));
+  if (ctx) ctx.waitUntil(aviso); else await aviso;
   return json({ ok: true, folio });
 }
 
