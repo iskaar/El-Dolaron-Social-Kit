@@ -93,7 +93,7 @@
 </main>
 <script type="module">
 import { CATEGORIAS_GASTO } from '/categorias.js';
-import { resumirGastos } from '/gastos-resumen.js';
+import { resumirGastos, cajaPorOmision } from '/gastos-resumen.js';
 const $ = (id) => document.getElementById(id);
 const nombres = new Map(CATEGORIAS_GASTO);
 // Las tiendas son tres y no cambian a diario (TIENDAS en cuentas.ts); «negocio» es el gasto general, de todas, que no se reparte.
@@ -117,9 +117,13 @@ $('origen').addEventListener('change', () => {
 });
 $('caja').addEventListener('change', tiendaDeLaCaja);
 // #1161: las cajas de las tres tiendas (TIENDAS en cuentas.ts, vía /api/yo), agrupadas; sin red se quedan las de Soledad del HTML.
-fetch('/api/yo').then((r) => r.json()).then(({ tiendas }) => {
+fetch('/api/yo').then((r) => r.json()).then((yo) => {
+  const { tiendas } = yo;
   if (!Array.isArray(tiendas) || !tiendas.length) return;
   $('caja').innerHTML = tiendas.map((t) => `<optgroup label="${escapar(t.nombre)}">${t.cajas.map((c) => `<option data-tienda="${escapar(t.clave)}">${escapar(c)}</option>`).join('')}</optgroup>`).join('');
+  // Una cuenta de sucursal arranca con su caja (y con eso, su tienda); gerencia y sin tienda, con la primera, como antes.
+  const propia = cajaPorOmision(yo);
+  if (propia) $('caja').value = propia;
   if ($('origen').value === 'caja') tiendaDeLaCaja();
 }).catch(() => {});
 

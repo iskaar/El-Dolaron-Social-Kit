@@ -134,6 +134,7 @@
 </main>
 
 <script type="module">
+import { cajaPorOmision } from '/gastos-resumen.js';   // #1161: la caja que propone «Sale de: el cajón»
 const $ = (id) => document.getElementById(id);
 const pesos = (centavos) => (centavos / 100).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
 const centavos = (valor) => Math.round(Number(valor || 0) * 100);
@@ -253,8 +254,12 @@ async function cajasPara(empleado) {
   if (!Array.isArray(datos?.tiendas)) return;
   const grupos = datos.tiendas.filter((t) => t.clave === empleado.tienda || t.clave === datos.tienda);
   if (!grupos.length) return;
-  grupos.sort((a, b) => (b.clave === empleado.tienda) - (a.clave === empleado.tienda));   // primero la de la persona
+  // Una cuenta de sucursal paga de su cajón: su tienda va primero y su caja queda puesta. Gerencia o sin tienda: primero la de la persona.
+  const propia = cajaPorOmision(datos);
+  const primero = propia ? datos.tienda : empleado.tienda;
+  grupos.sort((a, b) => (b.clave === primero) - (a.clave === primero));
   $('accion-form').elements.caja.innerHTML = grupos.map((t) => `<optgroup label="${escapar(t.nombre)}">${t.cajas.map((c) => `<option>${escapar(c)}</option>`).join('')}</optgroup>`).join('');
+  if (propia) $('accion-form').elements.caja.value = propia;
 }
 
 function mostrarCaja() {
