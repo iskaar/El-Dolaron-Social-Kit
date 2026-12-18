@@ -476,3 +476,30 @@ test('la meta del mes por tienda (#1108): se guarda y se lee en /cm con la misma
   assert.match(readFileSync('public/cm.js', 'utf8'), /Meta de ventas del mes · \$\{t\.nombre\} \(\$\)/, 'la etiqueta es la que cita Resumen');
   t.db.close();
 });
+
+test('#1161 los cambios de config hechos fuera de /cm (reportes, nómina, plano) también quedan en el historial', async () => {
+  const t = tienda();
+  const historial = async (clave: string) => (await t.pedir(`/api/cm/historial?clave=${clave}`, undefined, 'GET')).cuerpo.historial as Record<string, unknown>[];
+  // PUT /api/config (desde /reportes): tope de retiro.
+  assert.equal((await t.pedir('/api/config', { tope_retiro: 150000 }, 'PUT')).status, 200);
+  const [tope] = await historial('tope_retiro');
+  assert.deepEqual([tope.despues, tope.cambiado_por, tope.origen], ['150000', DUENO, 'config']);
+  assert.equal((await t.pedir('/api/config', { tope_retiro: 150000 }, 'PUT')).status, 200);
+  assert.equal((await historial('tope_retiro')).length, 1, 'el mismo valor no deja otra fila');
+  // PUT /api/nomina/config (desde /nomina): solo las claves que cambiaron.
+  const n = await t.pedir('/api/nomina/config', { checador_activo: true, bono_centavos: 5000, tolerancia_minutos: 0, retardos_permitidos: 0, faltas_permitidas: 0 }, 'PUT');
+  assert.equal(n.status, 200, JSON.stringify(n.cuerpo));
+  const [bono] = await historial('bono_centavos');
+  assert.deepEqual([bono.antes, bono.despues, bono.origen, bono.cambiado_por], ['0', '5000', 'nomina_config', DUENO]);
+  assert.equal((await historial('checador_activo')).length, 1);
+  assert.equal((await historial('tolerancia_minutos')).length, 0);
+  // PUT /api/plano: los nombres de los letreros.
+  assert.equal((await t.pedir('/api/plano', { nombres: { '3': 'Juguetes' } }, 'PUT')).status, 200);
+  assert.equal((await historial('plano_nombres'))[0].despues, JSON.stringify({ 3: 'Juguetes' }));
+  // Sin la tabla (migración 092 pendiente) los tres guardan igual.
+  t.db.exec('drop table config_historial');
+  assert.equal((await t.pedir('/api/config', { tope_retiro: 99 }, 'PUT')).status, 200);
+  assert.equal((await t.pedir('/api/nomina/config', { checador_activo: false, bono_centavos: 0, tolerancia_minutos: 0, retardos_permitidos: 0, faltas_permitidas: 0 }, 'PUT')).status, 200);
+  assert.equal((await t.pedir('/api/plano', { nombres: { '3': '' } }, 'PUT')).status, 200);
+  t.db.close();
+});
