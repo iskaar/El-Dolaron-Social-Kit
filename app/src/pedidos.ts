@@ -339,6 +339,16 @@ export function elegirOrigen(unidades: Record<string, number>, necesita: number,
     ?? [...alcanzan].sort((a, b) => unidades[b] - unidades[a])[0] ?? null;
 }
 
+/**
+ * #1161 (PED-08): dónde se recoge si el navegador no lo dijo. La misma regla que `tiendaSugerida` (vender.js) en pantalla: una tienda
+ * que tenga completas todas las piezas, prefiriendo la propia (la de la terminal), luego Soledad, luego el orden de TIENDAS. Si ninguna
+ * las tiene todas, Soledad, como antes.
+ */
+export function recogeSugerida(piezas: [Record<string, number>, number][], propia: string | null = null): string {
+  const todas = (Object.keys(TIENDAS) as string[]).filter((t) => piezas.length > 0 && piezas.every(([unidades, n]) => (unidades[t] ?? 0) >= n));
+  return [propia, TIENDA_CENTRAL, ...todas].find((t) => t && todas.includes(t)) ?? TIENDA_CENTRAL;
+}
+
 const CONTABLE = `propietario = 'dolaron' and sin_inventario = 0 and codigo is not null and codigo != ''`;
 
 /**
@@ -394,9 +404,9 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
   // en un envío es la tienda que envía. El servidor valida la clave: nunca es texto libre.
   const caja = sinDinero ? '' : await cajaDe(env, correo, cuerpo.caja, terminal ?? TIENDA_CENTRAL);
   if (!sinDinero && !caja) return json({ error: 'Falta la caja.' }, 400);
-  const pedidaRecoge = cuerpo.recoge_en === undefined || cuerpo.recoge_en === null || cuerpo.recoge_en === '' ? TIENDA_CENTRAL : cuerpo.recoge_en;
-  if (!esTienda(pedidaRecoge)) return json({ error: 'Esa tienda no existe.' }, 400);
-  const recogeEn: string = entrega === 'envio' ? TIENDA_ENVIO : pedidaRecoge;
+  // #1161 (PED-08): sin `recoge_en` (páginas viejas en caché) ya no es Soledad a ciegas: se decide abajo con la existencia (`recogeSugerida`).
+  const pedidaRecoge = cuerpo.recoge_en === undefined || cuerpo.recoge_en === null || cuerpo.recoge_en === '' ? null : cuerpo.recoge_en;
+  if (pedidaRecoge !== null && !esTienda(pedidaRecoge)) return json({ error: 'Esa tienda no existe.' }, 400);
 
   const ids = [...cantidades.keys()];
   const { results: filas } = await env.DB.prepare(
@@ -442,6 +452,8 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
 
   // #800: cada renglón sale de una sola tienda; si ninguna tiene las unidades completas ya no está disponible.
   const existencias = await existenciasPorTienda(env, ids);
+  const recogeEn: string = entrega === 'envio' ? TIENDA_ENVIO
+    : pedidaRecoge ?? recogeSugerida(ids.map((productoId) => [existencias.get(productoId) ?? {}, cantidades.get(productoId)!]), terminal);
   const origenes = new Map<string, string>();
   for (const productoId of ids) {
     const origen = elegirOrigen(existencias.get(productoId) ?? {}, cantidades.get(productoId)!, recogeEn);

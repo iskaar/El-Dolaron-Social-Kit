@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { tienda, DUENO } from './prueba-d1.ts';
-import { apartarPortal, cancelarDeSocio, vencerPedidos, elegirOrigen, HORAS_PORTAL } from './pedidos.ts';
+import { apartarPortal, cancelarDeSocio, vencerPedidos, elegirOrigen, recogeSugerida, HORAS_PORTAL } from './pedidos.ts';
 import { avisarTiendas } from './avisos-pedidos.ts';
 import { PUBLICABLE } from './mercadolibre.ts';
 import { PATRON_FOLIO } from './bultos.ts';
@@ -105,7 +105,7 @@ test('apartar desde el portal una pieza que solo está en Salk: baja Salk, no So
   const m = montar();
   const a = m.pieza(25000, 0, 1);
   const antes = m.total(a.id);
-  const r = await m.portal(a.codigo);
+  const r = await m.portal(a.codigo, { recoge_en: 'soledad' });   // #1161 (PED-08): sin recoge_en ya se recogería en Salk
   assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
   assert.equal(m.unidades(a.id, 'salk'), 0);
   assert.equal(m.unidades(a.id, 'soledad'), 0);
@@ -120,8 +120,32 @@ test('apartar desde el portal una pieza que solo está en Salk: baja Salk, no So
   assert.deepEqual([(await m.avisos(romero)).por_separar, (await m.avisos(soledad)).por_separar], [[], []]);
   assert.equal((await m.avisos(m.dueno)).por_separar.length, 1, 'gerencia ve las de todas las tiendas');
   // Un reintento del mismo apartado no baja otra unidad.
-  assert.equal((await m.portal(a.codigo, { id: r.id })).status, 200);
+  assert.equal((await m.portal(a.codigo, { id: r.id, recoge_en: 'soledad' })).status, 200);
   assert.equal(m.total(a.id), antes);
+});
+
+test('#1161 PED-08: sin recoge_en se recoge donde están todas las piezas (prefiere la terminal, luego Soledad); repartidas, Soledad como antes', async () => {
+  assert.equal(recogeSugerida([[{ soledad: 0, salk: 1 }, 1]]), 'salk');
+  assert.equal(recogeSugerida([[{ soledad: 1, salk: 1 }, 1]]), 'soledad');
+  assert.equal(recogeSugerida([[{ soledad: 1, salk: 1 }, 1]], 'salk'), 'salk');
+  assert.equal(recogeSugerida([[{ soledad: 1, romero: 1 }, 1]], 'salk'), 'soledad');
+  assert.equal(recogeSugerida([[{ salk: 1 }, 1], [{ romero: 1 }, 1]], 'salk'), 'soledad', 'repartidas: como antes');
+  assert.equal(recogeSugerida([[{ salk: 1, romero: 1 }, 1], [{ romero: 2 }, 2]]), 'romero');
+  const m = montar();
+  const a = m.pieza(25000, 0, 1), b = m.pieza(25000, 0, 0, 1);
+  // El portal (y el asistente) de una página vieja que no manda recoge_en.
+  const r = await m.portal(a.codigo);
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  assert.deepEqual([r.cuerpo.pedido.recoge_en_nombre, m.linea(1, a.id).tienda], ['Avenida Salk', 'salk']);
+  // La caja de una página vieja en Soledad, pieza solo en Romero.
+  const soledad = await m.terminal(PC_SOLEDAD);
+  const c = await soledad('/api/pedidos', { id: crypto.randomUUID(), lineas: [{ producto_id: b.id, cantidad: 1 }], cliente: 'Cliente Prueba',
+    telefono: '4441234567', entrega: 'tienda', anticipo: 10000, forma_pago: 'efectivo', caja: 'Caja 1' });
+  assert.equal(c.status, 201, JSON.stringify(c.cuerpo));
+  assert.equal(m.pedido(2).recoge_en, 'romero');
+  // Con recoge_en explícito manda lo que eligió la pantalla.
+  const d = m.pieza(25000, 0, 1);
+  assert.equal((await m.portal(d.codigo, { recoge_en: 'romero' }, OTRA_SOCIA)).cuerpo.pedido.recoge_en_nombre, 'Coronel Romero');
 });
 
 test('cancelar o vencer ese apartado devuelve la unidad a Salk una sola vez; ya separada, aparece por regresar al piso', async () => {
