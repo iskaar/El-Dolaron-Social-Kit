@@ -3038,6 +3038,24 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   catch { return json({ error: 'Servicio no disponible.' }, 503); }
 }
 
+/** #1161: un cambio (no GET/HEAD/OPTIONS) con `Origin` de otro sitio u otro host se rechaza; sin `Origin` pasa (no viene de un navegador). */
+export function origenPermitido(request: Request, url: URL): boolean {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return true;
+  const origen = request.headers.get('origin');
+  if (origen !== null) return origen === url.origin;
+  // Sin Origin, un navegador que avisa que viene de otro sitio tampoco entra.
+  const sitio = request.headers.get('sec-fetch-site');
+  return sitio === null || sitio === 'same-origin' || sitio === 'none';
+}
+
+/** #1161: las pantallas del personal solo se muestran dentro de un marco propio (la caja abre /socios así). */
+function sinMarcoAjeno(pantalla: Response): Response {
+  const respuesta = new Response(pantalla.body, pantalla);
+  respuesta.headers.set('x-frame-options', 'SAMEORIGIN');
+  respuesta.headers.append('content-security-policy', "frame-ancestors 'self'");
+  return respuesta;
+}
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
@@ -3076,6 +3094,9 @@ export default {
       }
       if (pathname.startsWith('/api/portal/') && pathname !== '/api/portal/llegada')
         return json({ error: 'Ruta no encontrada.' }, 404);
+      // #1161: de aquí en adelante es el host del personal (Access). Un cambio que llega desde una página de otro sitio u
+      // otro host (incluido el sandbox) no entra con la sesión de quien la abrió. Sin `Origin` (service token, Worker de WhatsApp, guiones) pasa igual.
+      if (!origenPermitido(request, url)) return json({ error: 'Petición de otro sitio rechazada.' }, 403);
       if (env.HOST_VENDEDOR && url.hostname === env.HOST_VENDEDOR) {
         if (pathname === '/') {
           return Response.redirect(`${url.origin}/captura`, 302);
@@ -3652,14 +3673,14 @@ export default {
       // Los precios llegan del servidor; solo sandbox lleva la franja de pruebas.
       if (pantalla.headers.get('content-type')?.includes('text/html')
           && (env.AMBIENTE === 'sandbox' || (capturaRopaDisponible(env) && /^\/captura(?:\.html)?\/?$/.test(pathname)))) {
-        return new HTMLRewriter()
+        return sinMarcoAjeno(new HTMLRewriter()
           .on('body', { element: (e) => {
             e.setAttribute('data-precios-ropa', JSON.stringify(PRECIOS_ROPA));
             if (env.AMBIENTE === 'sandbox') e.prepend(FRANJA_SANDBOX, { html: true });
           } })
-          .transform(pantalla);
+          .transform(pantalla));
       }
-      return pantalla;
+      return sinMarcoAjeno(pantalla);
     } catch (error) {
       if (error instanceof CajaAjena || error instanceof RangoInvalido) return json({ error: error.message }, 400);
       // El segmento secreto de /api/ml|mp/notificaciones/<secreto> y la clave del ticket del cliente (/pedido/<clave>, /api/en-linea/ticket/<clave>) no van al log.
