@@ -3,6 +3,10 @@
 // la pieza, el nombre, el teléfono del chat y la imagen. Los datos para transferir van en un mensaje FIJO que arma este módulo con lo que
 // devuelve la tienda; el modelo nunca los escribe. Nada de aquí afirma que un pago llegó. Ni teléfono, ni texto, ni imagen van a logs.
 
+import { leerTienda } from './asistente.mjs';
+import { normalizar } from './respuestas.mjs';
+import { SUCURSALES, sucursalesEn } from './sucursales.mjs';
+
 const GRAPH = 'https://graph.facebook.com/v26.0';
 /** Hasta cuándo una imagen de ese chat se trata como comprobante: el plazo para pagar (24 h) más margen para reenviar uno rechazado. */
 export const POR_PAGAR_SEGUNDOS = 3 * 86400;
@@ -26,6 +30,9 @@ export async function uuidDe(texto) {
 
 const aTienda = (env, ruta, opciones) => env.TIENDA.fetch(new Request(`https://tienda.interno${ruta}`,
   { ...opciones, headers: { ...opciones.headers, 'x-asistente-token': env.ASISTENTE_TOKEN } }));
+
+/** #1161 (WA-06, WA-09): clave de la tienda de recoger a partir del nombre que devuelve la tienda («Avenida Salk» → salk); null si no es una sola. */
+export const claveDeTienda = (nombre) => { const c = sucursalesEn(normalizar(String(nombre ?? ''))); return c.length === 1 ? c[0] : null; };
 
 /** Lo que la herramienta le dice al modelo cuando la tienda no apartó (`motivo` de la tienda → frase). */
 const NO_APARTO = {
@@ -69,14 +76,17 @@ export async function apartarPieza(env, { de, desde, mensajeId, entrada }) {
   const nombre = String(entrada?.nombre ?? '').replace(/\s+/g, ' ').trim();
   if (!/^ED-\d{1,10}$/.test(codigo)) return { modelo: { apartada: false, que_decir: NO_APARTO.codigo } };
   if (nombre.length < 2 || nombre.length > 80) return { modelo: { apartada: false, que_decir: NO_APARTO.nombre } };
+  // #1161 (WA-05): la tienda que eligió la persona, para que la app desempate a su favor si la pieza está en varias (la app decide).
+  const elegida = await leerTienda(env.EVENTS, de).catch(() => null);
   const respuesta = await aTienda(env, '/api/asistente/apartar', { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ id: await uuidDe(`apartar:${mensajeId}:${codigo}`), codigo, nombre, telefono, chat: de, numero_id: /^\d{1,20}$/.test(String(desde)) ? String(desde) : '' }) });
+    body: JSON.stringify({ id: await uuidDe(`apartar:${mensajeId}:${codigo}`), codigo, nombre, telefono, chat: de, numero_id: /^\d{1,20}$/.test(String(desde)) ? String(desde) : '',
+      ...(Object.hasOwn(SUCURSALES, elegida ?? '') ? { tienda: elegida } : {}) }) });
   const r = await respuesta.json().catch(() => ({}));
   if (!respuesta.ok) return { modelo: { apartada: false, que_decir: NO_APARTO[r?.motivo] ?? NO_APARTO_OTRO } };
   const folio = r.concepto;
   if (r.pagado > 0) return { folio, modelo: { apartada: true, folio, ya_pagada: true, que_decir: `Esa pieza ya está apartada a su nombre (${folio}) y con su pago registrado. No hace falta pagar otra vez.` } };
   await env.EVENTS.put(clavePorPagar(de), folio, { expirationTtl: POR_PAGAR_SEGUNDOS });
-  return { folio, pago: mensajeDePago(r), sinDatos: !r.datos_pago,
+  return { folio, pago: mensajeDePago(r), sinDatos: !r.datos_pago, recoge: claveDeTienda(r.pedido.recoge_en_nombre),
     modelo: { apartada: true, folio, pieza: r.pedido.lineas?.[0]?.nombre ?? codigo, para_confirmar: pesos(r.a_pagar), vence: cuando(r.pedido.vence_en),
       recoge_en: r.pedido.recoge_en_nombre,
       que_decir: 'Confírmale en una frase que quedó apartada y que en el siguiente mensaje van los datos para transferir. Ese mensaje sale solo: NO escribas banco, CLABE, cuenta ni titular. No agregues ESCALAR.' } };

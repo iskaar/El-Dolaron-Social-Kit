@@ -1,3 +1,6 @@
+import { TIENDAS } from './cuentas.ts';
+// #1161 (WA-09): la misma ficha de tiendas que el asistente (dirección y horario confirmados, probada contra el sitio).
+import { SUCURSALES, horarioDe } from '../../whatsapp/sucursales.mjs';
 /**
  * Avisos del sistema a quien apartó desde el chat de WhatsApp (#1154): «pago confirmado» o «pago rechazado» de SU apartado.
  * Solo a pedidos con renglón en `pedidos_whatsapp` (los que hizo el asistente). Sale por la API de Meta con el mismo token de las
@@ -42,10 +45,21 @@ export async function avisarChat(env: Env, pedidoId: string, texto: string): Pro
   }
 }
 
-/** Texto del «pago confirmado»: cuánto entró, hasta cuándo se guarda, dónde se recoge y cuánto falta. */
+/**
+ * #1161 (WA-09): dirección y horario de la tienda donde se recoge, de la misma fuente que usa el asistente para contestar ubicación
+ * (whatsapp/sucursales.mjs, con prueba contra el sitio). `recoge` llega como el nombre de TIENDAS; una tienda sin ficha no agrega nada.
+ */
+export function ubicacionDe(recoge: string): string {
+  const clave = (Object.keys(TIENDAS) as (keyof typeof TIENDAS)[]).find((t) => TIENDAS[t].nombre === recoge);
+  const s = clave && Object.hasOwn(SUCURSALES, clave) ? (SUCURSALES as Record<string, { direccion: string; horario: string; horarioExtra: string }>)[clave] : null;
+  return s ? `📍 ${s.direccion}\n🕒 ${horarioDe(s)}` : '';
+}
+
+/** Texto del «pago confirmado»: cuánto entró, hasta cuándo se guarda, dónde se recoge (con dirección y horario) y cuánto falta. */
 export const textoPagoConfirmado = (d: { folio: number; pagado: number; falta: number; vence_en: string; recoge: string }) =>
   `✅ Pago confirmado: recibimos ${pesosDe(d.pagado)} de tu apartado P-${d.folio}.\n`
-  + `Te lo guardamos hasta el ${diaDe(d.vence_en)} en la tienda ${d.recoge}.${d.falta > 0 ? ` Al recoger pagas ${pesosDe(d.falta)}.` : ' Ya quedó pagado: solo pasa a recogerlo.'}`;
+  + `Te lo guardamos hasta el ${diaDe(d.vence_en)} en la tienda ${d.recoge}.${d.falta > 0 ? ` Al recoger pagas ${pesosDe(d.falta)}.` : ' Ya quedó pagado: solo pasa a recogerlo.'}`
+  + (ubicacionDe(d.recoge) ? `\n${ubicacionDe(d.recoge)}` : '');
 
 export const textoPagoRechazado = (folio: number, motivo: string) =>
   `No pudimos confirmar el pago de tu apartado P-${folio}: ${motivo}\nSi ya transferiste, mándame por aquí la foto del comprobante correcto.`;

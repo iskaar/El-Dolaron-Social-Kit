@@ -1,6 +1,6 @@
-import { esSimple, respuestaFijaConClave, RESPALDO } from './respuestas.mjs';
+import { esSimple, normalizar, respuestaFijaConClave, RESPALDO } from './respuestas.mjs';
 import { cargaDe, comoMensaje, esInteractivo, legibleDe, respaldoDe } from './interactivos.mjs';
-import { SUCURSALES, tiendasAbiertas } from './sucursales.mjs';
+import { fichaDe, SUCURSALES, sucursalesEn, tiendasAbiertas } from './sucursales.mjs';
 import { enRafaga, MAX_TARJETAS, recortar, reservarModelo, SIN_CUOTA } from './limites.mjs';
 import { atenderAlta } from './alta.mjs';
 import { herramientaUsada, registrarResumen } from './resumen.mjs';
@@ -204,7 +204,10 @@ async function responderMensajes(event, env, ctx) {
         // #1161 (WA-07): «la ED-008332 en qué sucursal» o «horario para recoger la ED-…» preguntan por esa pieza: el modelo sabe en qué tienda está.
         if ((fija?.clave === 'ubicacion' || fija?.clave === 'horario') && env.ANTHROPIC_API_KEY && /ED-\d+/i.test(texto)) fija = null;
         // Issue #1041: la tienda elegida (botón o ficha de UNA sucursal) se recuerda para avisar a esa caja si hay que escalar. La última gana.
-        const elegida = (mensaje.type === 'interactive' ? claveDeToque(mensaje.interactive) : null) ?? /^sucursal:(\w+)$/.exec(fija?.clave ?? '')?.[1];
+        // #1161 (WA-06): también si el texto nombra UNA sola tienda aunque conteste el modelo («¿tienen chamarras en Salk?»).
+        const nombradas = sucursalesEn(normalizar(texto));
+        const elegida = (mensaje.type === 'interactive' ? claveDeToque(mensaje.interactive) : null) ?? /^sucursal:(\w+)$/.exec(fija?.clave ?? '')?.[1]
+          ?? (nombradas.length === 1 ? nombradas[0] : null);
         if (elegida) await recordarTienda(env.EVENTS, de, elegida).catch(() => {});
         if (fija) {
           respuesta = { mensajes: fija.mensajes, texto: fija.texto, puntaje: 0, escalar: false };
@@ -257,7 +260,11 @@ async function responderMensajes(event, env, ctx) {
         // #1154: tras apartar no se escala por puntaje (el asistente lleva la venta), salvo que falten los datos de pago: los manda el equipo.
         if (pagos.length) {
           respuesta.escalar = pagos.some((x) => x.sinDatos);
-          respuesta.mensajes = [...respuesta.mensajes, ...pagos.map((x) => x.pago)];
+          // #1161 (WA-09): tras los datos de pago, la ficha (foto, 📍, 🕒 y «Cómo llegar») de cada tienda donde se recoge.
+          const recoger = [...new Set(pagos.map((x) => x.recoge).filter(Boolean))];
+          respuesta.mensajes = [...respuesta.mensajes, ...pagos.map((x) => x.pago), ...recoger.map((clave) => fichaDe(clave)[0])];
+          // #1161 (WA-06): la tienda que va a entregar es la que recibe los avisos si luego hay que escalar. La última gana.
+          if (recoger.length) await recordarTienda(env.EVENTS, de, recoger.at(-1)).catch(() => {});
         }
         const herramienta = herramientaUsada(herramientas);
         if (!respuesta.texto) { await resumir(resolucion, { herramienta }); continue; }

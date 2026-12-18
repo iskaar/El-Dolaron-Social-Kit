@@ -219,7 +219,7 @@ test('la tienda acepta el pago con el abono de siempre: la persona recibe «pago
   assert.equal(r.meta[0].url, 'https://graph.facebook.com/v26.0/2222/messages');   // sale del número que recibió el chat
   assert.equal(r.meta[0].cuerpo.to, CHAT);
   const texto = r.meta[0].cuerpo.text.body as string;
-  assert.match(texto, new RegExp(`^✅ Pago confirmado: recibimos \\$100\\.00 de tu apartado P-${folio}\\.\\nTe lo guardamos hasta el \\d{1,2} de [a-z]+ en la tienda Soledad\\. Al recoger pagas \\$180\\.00\\.$`));
+  assert.match(texto, new RegExp(`^✅ Pago confirmado: recibimos \\$100\\.00 de tu apartado P-${folio}\\.\\nTe lo guardamos hasta el \\d{1,2} de [a-z]+ en la tienda Soledad\\. Al recoger pagas \\$180\\.00\\.\\n📍 Jardín Hidalgo 129\\n🕒 Todos los días · 11:00 a\\. m\\. a 8:00 p\\. m\\.$`));   // #1161 (WA-09): con dirección y horario
   const historial = JSON.parse(kv.guardados.get(`historial:${CHAT}`)!);
   assert.equal(historial.length, 2);
   assert.equal(historial[1].content, `Recibí tu comprobante.\n${texto}`);

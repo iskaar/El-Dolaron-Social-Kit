@@ -268,3 +268,16 @@ test('resumen anónimo (#1030): guarda solo la lista cerrada en Analytics Engine
     assert.equal((await t.pedir('/api/asistente/resumen', undefined, 'GET', cabecera(TOKEN))).status, 404);
   } finally { t.db.close(); }
 });
+
+test('#1161 (WA-09): el «pago confirmado» trae dirección y horario de la tienda de recoger, de la ficha del asistente', async () => {
+  const { textoPagoConfirmado, ubicacionDe } = await import('./whatsapp-cliente.ts');
+  const { TIENDAS } = await import('./cuentas.ts');
+  const { SUCURSALES, horarioDe } = await import('../../whatsapp/sucursales.mjs');
+  for (const [clave, t] of Object.entries(TIENDAS)) {
+    const s = SUCURSALES[clave as keyof typeof SUCURSALES];
+    assert.equal(ubicacionDe(t.nombre), `📍 ${s.direccion}\n🕒 ${horarioDe(s)}`, clave);
+  }
+  assert.equal(ubicacionDe('Tienda nueva'), '');   // sin ficha confirmada no se inventa nada
+  const texto = textoPagoConfirmado({ folio: 7, pagado: 10000, falta: 0, vence_en: '2026-12-24T18:00:00Z', recoge: 'Coronel Romero' });
+  assert.match(texto, /en la tienda Coronel Romero\. Ya quedó pagado: solo pasa a recogerlo\.\n📍 Prol\. Coronel Romero 515-A\n🕒 Lunes a sábado.*Domingos cerrado$/);
+});

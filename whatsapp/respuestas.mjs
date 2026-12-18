@@ -7,7 +7,7 @@
 import { BOTONES_TIENDA, fichaDe, sucursalesEn, SUCURSALES } from './sucursales.mjs';
 import { legibleDe } from './interactivos.mjs';
 
-const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+export const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[^\p{L}\p{N}\s]/gu, ' ');
 
 const TIENDAS = (cuerpo) => [{ cuerpo, botones: BOTONES_TIENDA }];

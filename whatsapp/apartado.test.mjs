@@ -8,7 +8,8 @@ import worker from './worker.mjs';
 import { interpretar, promptDe } from './asistente.mjs';
 const PROMPT = promptDe();
 import { herramientaUsada } from './resumen.mjs';
-import { clavePorPagar, COMPROBANTE, mensajeDePago, telefonoDeChat, uuidDe } from './apartado.mjs';
+import { claveDeTienda, clavePorPagar, COMPROBANTE, mensajeDePago, telefonoDeChat, uuidDe } from './apartado.mjs';
+import { fichaDe } from './sucursales.mjs';
 
 const secreto = 'app-secret';
 const CHAT = '5214421234567';
@@ -74,7 +75,9 @@ const correr = async (env, mensajes) => {
   await worker.fetch(firmado(evento(mensajes)), env, ctx);
   while (pendientes.length) await Promise.all(pendientes.splice(0));   // lo que se deja para después (waitUntil) puede dejar más
 };
-const cuerpos = (visto) => visto.enviados.map((m) => m.text?.body);
+const cuerpos = (visto) => visto.enviados.map((m) => m.text?.body ?? m.interactive?.body?.text);
+// #1161 (WA-09): tras los datos de pago sale la ficha de la tienda donde se recoge (foto, 📍, 🕒 y «Cómo llegar»).
+const FICHA_SOLEDAD = fichaDe('soledad')[0].cuerpo;
 
 test('telefonoDeChat y uuidDe: solo chats de México con teléfono; la misma entrada da la misma solicitud', async () => {
   assert.equal(telefonoDeChat('5214421234567'), '4421234567');
@@ -117,7 +120,7 @@ test('apartar_pieza: la tienda aparta, el modelo confirma y los datos de pago sa
     assert.deepEqual([llamada.ruta, llamada.token], ['/api/asistente/apartar', 'token-enlace']);
     assert.deepEqual(llamada.cuerpo, { id: await uuidDe('apartar:wamid.A:ED-000007'), codigo: 'ED-000007', nombre: 'Carla Cliente', telefono: '4421234567', chat: CHAT, numero_id: '1111' });
     // Dos mensajes: el del modelo y el fijo de pago.
-    assert.deepEqual(cuerpos(r.visto), ['¡Listo, Carla! Ya quedó apartada 🙌 Te mando los datos para transferir.', mensajeDePago(APARTADO.cuerpo)]);
+    assert.deepEqual(cuerpos(r.visto), ['¡Listo, Carla! Ya quedó apartada 🙌 Te mando los datos para transferir.', mensajeDePago(APARTADO.cuerpo), FICHA_SOLEDAD]);
     // El modelo recibió el resultado sin banco ni CLABE, y con la instrucción de no escalar.
     const resultado = r.visto.modelo[1].messages.at(-1).content[0].content;
     assert.doesNotMatch(resultado, /0{18}|Banco de prueba|Titular de prueba/);
@@ -175,7 +178,7 @@ test('apartar_pieza: sin datos de pago configurados se avisa al equipo (pausa); 
   try {
     const env = entorno(t);
     await correr(env, [texto('wamid.F', 'apártame la ED-000007, soy Carla Cliente, paso mañana por ella')]);
-    assert.deepEqual(cuerpos(r2.visto), ['Listo, ya quedó apartada 🙌 Te mando los datos para transferir.', mensajeDePago(APARTADO.cuerpo)]);
+    assert.deepEqual(cuerpos(r2.visto), ['Listo, ya quedó apartada 🙌 Te mando los datos para transferir.', mensajeDePago(APARTADO.cuerpo), FICHA_SOLEDAD]);
     assert.equal(env.EVENTS.guardados.has(`pausado:${CHAT}`), false);
     // El reintento del modelo repite la herramienta con el mismo id de solicitud: la tienda no crea otro apartado.
     assert.equal(new Set(t.llamadas.map((l) => l.cuerpo.id)).size, 1);
@@ -305,4 +308,28 @@ test('la nota de «datos de pago enviados» del historial nunca sale al cliente;
   assert.equal(herramientaUsada(['buscar_productos', 'apartar_pieza']), 'apartar_pieza');
   assert.equal(herramientaUsada(['buscar_productos']), 'buscar_productos');
   assert.doesNotMatch(PROMPT, /CLABE \d|\b\d{16,18}\b/);
+});
+
+test('#1161 (WA-05, WA-06, WA-09): se manda la tienda elegida, se recuerda la de recoger y sale su ficha', async () => {
+  assert.deepEqual(['Soledad', 'Avenida Salk', 'Coronel Romero', 'Av. Salk', '', null].map(claveDeTienda), ['soledad', 'salk', 'romero', 'salk', null, null]);
+  const enSalk = { ...APARTADO, cuerpo: { ...APARTADO.cuerpo, pedido: { ...APARTADO.cuerpo.pedido, recoge_en_nombre: 'Avenida Salk' } } };
+  const t = tienda({ '/api/asistente/apartar': enSalk });
+  const r = red([usar('apartar_pieza', { codigo: 'ED-000007', nombre: 'Carla Cliente' }), final('Listo, quedó apartada 🙌\nSCORE: 9')]);
+  try {
+    const env = entorno(t, { [`tienda:${CHAT}`]: 'romero' });
+    await correr(env, [texto('wamid.T', 'apártame la ED-000007, soy Carla Cliente, paso mañana por ella')]);
+    assert.equal(t.llamadas[0].cuerpo.tienda, 'romero');   // la app desempata con esta (si la pieza está en varias)
+    assert.deepEqual(cuerpos(r.visto).slice(1), [mensajeDePago(enSalk.cuerpo), fichaDe('salk')[0].cuerpo]);
+    assert.ok(r.visto.enviados[2].interactive);   // la ficha va con su botón «Cómo llegar»
+    assert.equal(env.EVENTS.guardados.get(`tienda:${CHAT}`), 'salk');   // los avisos van a la tienda que entrega
+  } finally { r.restaurar(); }
+});
+
+test('#1161 (WA-06): «¿tienen chamarras en Salk?» recuerda Salk aunque conteste el modelo', async () => {
+  const r = red([final('En línea no la veo, pero en tienda hay más 🙌\nSCORE: 4')]);
+  try {
+    const env = entorno(tienda());
+    await correr(env, [texto('wamid.SALK', '¿tienen chamarras de mezclilla en talla grande en Salk?')]);
+    assert.equal(env.EVENTS.guardados.get(`tienda:${CHAT}`), 'salk');
+  } finally { r.restaurar(); }
 });
