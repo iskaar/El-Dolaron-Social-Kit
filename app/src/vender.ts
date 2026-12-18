@@ -3,6 +3,7 @@ import { VENDIBLE, A_LA_VENTA, COLUMNAS_UBICACION, tiendasDe } from './catalogo.
 import { registrarBusqueda } from './busqueda.ts';
 import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
 import { TIENDA_CENTRAL, esTienda, type Tienda } from './cuentas.ts';
+import { hayLlegadaSucursal } from './existencias.ts';   // T3-08 (#1161)
 import { telefonoInteresado, pesos } from '../public/vender.js';
 import { apartarRevendedora, pedidosDeRevendedora, cancelarDeRevendedora } from './pedidos.ts';
 import { modeloPorDefecto, conClaude, conGemini, base64, sinLlave } from './analisis.ts';
@@ -52,15 +53,17 @@ function compartidaEn(tienda: Tienda): { sql: string; args: string[] } {
  * - Sucursal: `existencia_tienda` por `actualizado_en` (índice existencia_tienda_cambios); `tienda` siempre va ligada.
  * - `compartida` (#924): en una sucursal, el mismo recorrido con un filtro más (la otra tienda). En Soledad parte de las piezas con fila en
  *   `existencia_tienda` (unos cientos) en vez de recorrer `productos`, y como ahí ya filtra todo lo vendible no gasta tramos en descartes.
- * ponytail: la llegada a una sucursal es `actualizado_en`, que también sube cuando se vende o se ajusta una pieza con varias unidades.
- * Si estorba, columna `llegada_en` (migración) y este mismo orden sobre ella.
+ * T3-08 (#1161): la llegada a una sucursal es `llegada_en` (migración 121: cuándo pasó de 0 a tener unidades ahí; vender no la mueve).
+ * Sin la migración, `actualizado_en` como antes (también sube cuando se vende o se ajusta una pieza con varias unidades).
  */
 async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguiente: string | null }> {
   const { q, codigo, categoria, hoy } = f;
   let cursor = f.cursor;
   const sucursal = f.tienda !== null && f.tienda !== TIENDA_CENTRAL;
   const enSoledadCompartida = !!f.compartida && f.tienda === TIENDA_CENTRAL;
-  const fecha = sucursal ? 'e.actualizado_en' : 'p.creado_en';
+  const llegada = sucursal && await hayLlegadaSucursal(env);   // T3-08 (#1161)
+  const colSuc = llegada ? 'e.llegada_en' : 'e.actualizado_en';
+  const fecha = sucursal ? colSuc : 'p.creado_en';
   const filtroElegible = `${VENDIBLE} ${categoria ? 'and p.categoria = ?' : ''} ${q && !codigo ? "and instr(lower(p.nombre), lower(?)) > 0" : ''}`;
   const dia = new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10);
   const apertura = `${dia}T06:00:00.000Z`;
@@ -73,9 +76,9 @@ async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguie
   for (let tramo = 0; tramo < 10 && piezas.length < PAGINA; tramo++) {
     const { results } = await env.DB.prepare(`select p.rowid as fila, p.id, p.codigo, p.nombre, p.descripcion_venta, p.marca,
         p.talla, p.categoria, p.precio, p.precio_lista, p.estado_fisico, p.creado_en,
-        p.recorte_estado, p.recorte_revision, ${COLUMNAS_UBICACION}, ${sucursal ? 'e.actualizado_en as llegada,' : ''}
+        p.recorte_estado, p.recorte_revision, ${COLUMNAS_UBICACION}, ${sucursal ? `${colSuc} as llegada,` : ''}
         ${enSoledadCompartida ? '1' : `(${filtroElegible})`} as elegible
-      ${sucursal ? `from existencia_tienda e indexed by existencia_tienda_cambios join productos p on p.id = e.producto_id
+      ${sucursal ? `from existencia_tienda e indexed by ${llegada ? 'existencia_tienda_llegada' : 'existencia_tienda_cambios'} join productos p on p.id = e.producto_id
       where e.tienda = ? and e.unidades > 0 and p.propietario = 'dolaron' and p.sin_inventario = 0 and p.destino = 'etiqueta'
         ${f.compartida ? 'and (p.stock > 0 or exists (select 1 from existencia_tienda x where x.producto_id = p.id and x.tienda <> e.tienda and x.unidades > 0))' : ''}`
       : enSoledadCompartida ? `from (select e.producto_id from existencia_tienda e where e.unidades > 0 group by e.producto_id) c
@@ -85,7 +88,7 @@ async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguie
       where p.propietario = 'dolaron' and p.sin_inventario = 0 and p.destino = 'etiqueta' ${codigo ? 'and p.codigo = ?' : ''}
         ${f.tienda ? 'and p.stock > 0' : ''}`}
         ${hoy ? `and ${fecha} >= ? and ${fecha} < ?` : ''}
-        ${cursor ? `${sucursal ? 'and e.actualizado_en <= ?' : ''} and (${fecha}, p.rowid) < (?, ?)` : ''}
+        ${cursor ? `${sucursal ? `and ${colSuc} <= ?` : ''} and (${fecha}, p.rowid) < (?, ?)` : ''}
       order by ${fecha} desc, p.rowid desc limit ?`)
       .bind(...(enSoledadCompartida ? [] : [...(categoria ? [categoria] : []), ...(q && !codigo ? [q] : [])]), ...(sucursal ? [f.tienda] : codigo ? [codigo] : []),
         ...(enSoledadCompartida ? [...(categoria ? [categoria] : []), ...(q && !codigo ? [q] : [])] : []),
