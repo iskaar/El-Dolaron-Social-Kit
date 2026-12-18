@@ -223,3 +223,49 @@ test('#1161 REP-13: «Vendido» y «Piezas» de la lista son solo de El Dolaron,
   assert.equal(lista.piezas, 2);
   assert.equal(lista.tickets, 2);
 });
+
+// Pruebas de la pantalla por su código (como A4): no hay DOM en estas pruebas.
+const pantalla = () => readFileSync('public/reportes.html', 'utf8');
+const cuerpoDe = (html: string, firma: string) => {
+  const i = html.indexOf(firma);
+  assert.ok(i >= 0, firma);
+  return html.slice(i, html.indexOf('\n}\n', i));
+};
+
+test('#1161 REP-02: Ventas solo reusa el resumen de su misma consulta, y un resumen fallido se vuelve a pedir', () => {
+  const html = pantalla();
+  const vigente = cuerpoDe(html, 'function resumenVigente()');
+  assert.match(vigente, /consultaDeResumen === consulta\) return datosResumen/);
+  assert.match(vigente, /resumenEnVuelo\?\.consulta === consulta\) return resumenEnVuelo\.promesa/);
+  assert.match(cuerpoDe(html, 'async function cargarVentas()'), /resumenVigente\(\)/);
+  assert.doesNotMatch(cuerpoDe(html, 'async function cargarVentas()'), /pendientes\.delete\('resumen'\) \? cargarResumen\(\) : datosResumen/);
+  const pedir = cuerpoDe(html, 'async function pedirResumen(consulta)');
+  assert.match(pedir, /consultaDeResumen = consulta/);
+  assert.equal(pedir.match(/pendientes\.add\('resumen'\)/g)?.length, 2, 'al fallar la respuesta y al fallar la red');
+});
+
+test('#1161 REP-03: una vista que falló se vuelve a pedir al regresar a ella', () => {
+  const html = pantalla();
+  for (const [fn, vista, veces] of [['cargarClientes', 'clientes', 2], ['cargarDolarones', 'dolarones', 2], ['cargarInventario', 'inventario', 3],
+    ['cargarEquipo', 'equipo', 1], ['cargarControl', 'control', 2], ['cargarVentas', 'ventas', 4]] as const) {
+    const cuerpo = cuerpoDe(html, `async function ${fn}(`);
+    assert.ok((cuerpo.match(new RegExp(`pendientes\\.add\\('${vista}'\\)`, 'g'))?.length ?? 0) >= veces, fn);
+  }
+});
+
+test('#1161 REP-10 y REP-09: Tickets no deja tarjetas viejas ni se queda en «Cargando…»; cambiar de tienda limpia caja y cajero', () => {
+  const html = pantalla();
+  const tickets = cuerpoDe(html, 'async function cargarTickets(');
+  assert.match(tickets, /catch \{\s*if \(turno !== turnoTickets\) return;/);
+  assert.match(tickets, /\$\('tickets-resumen'\)\.innerHTML = '';/);
+  const abrir = html.slice(html.indexOf("$('tickets-rango').addEventListener('click'"), html.indexOf("$('ticket-cerrar')"));
+  assert.match(abrir, /try \{[\s\S]*catch \{[\s\S]*No se pudo abrir el ticket/);
+  const tienda = html.slice(html.indexOf("$('f-tienda').addEventListener('change'"), html.indexOf('function pintarTiendas'));
+  assert.match(tienda, /\$\('f-caja'\)\.value = ''; \$\('f-cajero'\)\.value = '';/);
+});
+
+test('#1161 REP-14: «Ver tabla» y «CSV» de cada panel miden 44 px en el celular', () => {
+  const html = pantalla();
+  const celular = html.slice(html.indexOf('@media (max-width: 860px)'), html.indexOf('@media (prefers-reduced-motion'));
+  assert.match(celular, /\.alterna, \.csv-panel \{ min-height: 44px;/);
+});
