@@ -27,6 +27,7 @@ export const FUENTES = {
   vender: 'public/vender.html',
   avisos: 'public/avisos.html',
   bultos: 'public/bultos.html',
+  conteo: 'public/conteo.html',
   impresora: 'public/impresora.js',
   chat: 'public/chat.js',
   camara: 'public/camara.js',
@@ -377,6 +378,20 @@ export const ESCENARIOS = [
     ojo: 'Si en el bulto sobra o falta una pieza, no la cobres: apártala y avisa a gerencia con el folio del bulto. Solo gerencia recibe un bulto completo sin escanear y corrige sobrantes y faltantes, en «Sobrantes y faltantes». Una pieza que ya se cobró en caja antes de recibir el bulto sale en la lista como «vendida en caja»: ya no está en él, no la busques ni la escanees.',
     pantalla: 'caja',
     textos: [['bultos', 'Sobrantes y faltantes'], 'Más', 'es un bulto, no una pieza', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'Entendido'], ['bultos', 'Sin respuesta en'], ['bultos', 'Reintentar'], ['bultos', 'Avisar a gerencia'], ['bultos', 'Leer código'], ['bultos', 'Terminé de revisar'], ['bultos', 'vendida en caja']],
+  },
+  {
+    id: 'conteo-alto-valor', categoria: 'dia', titulo: 'Contar las piezas caras en la noche',
+    palabras: ['conteo', 'contar', 'alto valor', 'inventario', 'faltante', 'robo', 'piezas caras'],
+    pasos: [
+      'Toca «Más», arriba, y luego «Conteo de alto valor». En la computadora de caja pide tu PIN.',
+      'Arriba dice qué tienda estás contando. Escanea la etiqueta de cada pieza cara: cada lectura suma 1 en su renglón. También puedes escribir la cantidad.',
+      'Lo contado se guarda en este aparato hasta terminar el día: si se recarga la pantalla, no se pierde.',
+      'Cuando estén todas, toca «Revisar conteo».',
+      'Si salen faltantes, toca «Avisar a gerencia»: le llega un aviso con tu nombre, la tienda y cuántas faltan.',
+    ],
+    ojo: 'Si un código sale «no es de alto valor o no es de esta tienda», esa pieza no va en este conteo. Solo gerencia ajusta la existencia.',
+    pantalla: 'conteo',
+    textos: [['caja', 'Más'], ['caja', 'Conteo de alto valor'], 'Revisar conteo', 'Avisar a gerencia', 'no es de alto valor o no es de esta tienda'],
   },
   {
     id: 'cliente-se-arrepiente', categoria: 'cobrar', titulo: 'El cliente se arrepiente antes de pagar',

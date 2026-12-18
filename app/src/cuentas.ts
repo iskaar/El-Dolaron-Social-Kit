@@ -137,7 +137,7 @@ const PANTALLAS: Record<string, Rol[]> = {
   '/piso': PISO_ML,
   '/cuentas': DUENO,
   '/cm': DUENO,
-  '/conteo': TODOS,
+  '/conteo': RETOS,   // #1161: también la computadora de caja, con el PIN de quien cuenta (como /retos)
   // Issue #287: mensajes de clientes por WhatsApp; datos personales, solo el dueño.
   '/mensajes': DUENO,
   '/contactos': DUENO,   // #1045: registro de contactos de WhatsApp (teléfonos): solo gerencia
@@ -233,7 +233,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/vendedoras') return CAJA;
   if (ruta === '/api/cajeros' || ruta === '/api/cajeros/entrar' || ruta === '/api/cajeros/salir') return CAJA;
   // Contar piezas de alto valor (Issue #219): cualquier cuenta de piso. Ajustar y ver el rastro es del dueno (default).
-  if (ruta === '/api/conteo') return TODOS;
+  if (ruta === '/api/conteo') return RETOS;   // #1161: RETOS = cajero, capturista y la computadora con PIN (esDeCaja)
   if (ruta === '/api/descuentos' || ruta === '/api/descuentos/duenos' || (metodo === 'POST' && /^\/api\/descuentos\/[^/]+\/quitar$/.test(ruta))) return CAJA;   // pedir un descuento (Issue #119, descuentos.ts)
   // Cancelar una venta completa: el cajero solo en los primeros minutos; despues
   // pide aprobacion del dueno (Issue #200, cancelaciones.ts).

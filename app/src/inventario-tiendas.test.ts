@@ -133,3 +133,112 @@ test('INV-06: gerencia con tienda de sucursal ajusta la existencia de una sucurs
   m.db.prepare("update usuarios set tienda = 'salk' where correo = ?").run(CAPTURISTA);
   assert.equal((await m.yo(CAPTURISTA)(`/api/piezas/${id}/existencia`, { id: crypto.randomUUID(), fijar_a: 1, esperado: 2, motivo: 'correccion', tienda: 'salk' })).status, 403);
 });
+
+/** Una pieza de alto valor ($500) con `soledad` en Soledad y `salk` en Avenida Salk. */
+const altoValor = (m: ReturnType<typeof montar>, soledad: number, salk: number) => m.pieza(soledad, { salk }, 50000);
+
+test('INV-04: la computadora de Salk cuenta con el PIN de la cajera, solo la existencia de Salk; sin PIN no entra', async () => {
+  const m = montar();
+  const PC_SALK = 'pcsalk@prueba.mx', ANA = 'ana@prueba.mx', PIN = '482913';
+  m.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values
+    (?, 'PC Salk', 'computadora', 1, 'salk', '', ''), (?, 'Ana', 'cajero', 1, 'salk', '', '')`).run(PC_SALK, ANA);
+  const id = altoValor(m, 5, 2);
+  m.como(DUENO); assert.equal((await m.pedir('/api/cuentas/pin', { correo: ANA, pin: PIN }, 'PUT')).status, 200);
+  m.como(PC_SALK);
+  const sinPin = await m.pedir('/api/conteo', undefined, 'GET');
+  assert.equal(sinPin.status, 401); assert.equal(sinPin.cuerpo.pin, true);
+  const token = (await m.pedir('/api/cajeros/entrar', { correo: ANA, pin: PIN })).cuerpo.token as string;
+  const lista = await m.pedir('/api/conteo', undefined, 'GET', { 'x-cajero': token });
+  assert.equal(lista.status, 200, JSON.stringify(lista.cuerpo));
+  assert.deepEqual((lista.cuerpo as unknown as { id: string; stock: number }[]).map((p) => [p.id, p.stock]), [[id, 2]], 'Salk 2, no Soledad 5');
+  // ?tienda= no le sirve a quien no es gerencia: sigue contando su tienda.
+  const otra = await m.pedir('/api/conteo?tienda=soledad', undefined, 'GET', { 'x-cajero': token });
+  assert.equal((otra.cuerpo as unknown as { stock: number }[])[0].stock, 2);
+  // Ajustar sigue siendo de gerencia.
+  assert.equal((await m.pedir('/api/conteo/ajustes', { id: crypto.randomUUID(), producto_id: id, cantidad: 1, motivo: 'robo', esperado: 2 }, 'POST', { 'x-cajero': token })).status, 403);
+});
+
+test('INV-04: gerencia (cuenta de Soledad) cuenta y ajusta los faltantes de una sucursal con ?tienda=; el rastro guarda la tienda', async () => {
+  const m = montar();
+  const id = altoValor(m, 5, 2);
+  const gerencia = m.yo(DUENO);
+  assert.equal((await gerencia('/api/conteo?tienda=salk', undefined, 'GET')).cuerpo[0].stock, 2);
+  const revision = await gerencia('/api/conteo?tienda=salk', { conteos: [{ producto_id: id, contado: 1 }] });
+  assert.deepEqual(revision.cuerpo.faltantes.map((f: { sistema: number; faltan: number }) => [f.sistema, f.faltan]), [[2, 1]]);
+  const ajuste = await gerencia('/api/conteo/ajustes?tienda=salk', { id: crypto.randomUUID(), producto_id: id, cantidad: 1, motivo: 'robo', esperado: 2 });
+  assert.equal(ajuste.status, 201, JSON.stringify(ajuste.cuerpo));
+  assert.equal((m.db.prepare("select unidades from existencia_tienda where producto_id = ? and tienda = 'salk'").get(id) as { unidades: number }).unidades, 1);
+  assert.equal((m.db.prepare('select stock from productos where id = ?').get(id) as { stock: number }).stock, 5, 'Soledad no se tocó');
+  const rastro = await gerencia('/api/conteo/ajustes', undefined, 'GET');
+  assert.equal((rastro.cuerpo as unknown as { tienda: string }[])[0].tienda, 'salk');
+  assert.equal((await gerencia('/api/conteo?tienda=narnia', undefined, 'GET')).cuerpo[0].stock, 5, 'una clave que no es tienda: la de la cuenta');
+});
+
+test('INV-04: /conteo está en el menú y en «Más» de la caja; la pantalla dice la tienda y no ofrece /admin a la caja', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { permiso, puede } = await import('./cuentas.ts');
+  assert.match(readFileSync('public/index.html', 'utf8'), /href="\/conteo" data-roles="cajero capturista computadora"/);
+  assert.match(readFileSync('public/caja.html', 'utf8'), /<a href="\/conteo">Conteo de alto valor<\/a>/);
+  const html = readFileSync('public/conteo.html', 'utf8');
+  assert.match(html, /<script src="\/cajero.js"><\/script>/);
+  assert.match(html, /id="tienda-conteo"/);
+  assert.match(html, /<a href="\/admin" id="admin" hidden>/);
+  const computadora = { correo: 'pc@x.mx', nombre: '', roles: ['computadora'] as never, activo: true, caja: '' };
+  assert.equal(puede(computadora, permiso('/conteo', 'GET')), true);
+  assert.equal(puede(computadora, permiso('/api/conteo', 'GET')), true);
+  assert.equal(puede(computadora, permiso('/api/conteo/ajustes', 'POST')), false);
+});
+
+test('INV-05: «Avisar a gerencia» manda el aviso solo con faltantes y solo cuando se pide', async () => {
+  const m = montar();
+  const id = altoValor(m, 3, 0);
+  m.db.prepare(`insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values ('ana@prueba.mx', 'Ana', 'cajero', 1, '', '')`).run();
+  const ana = m.yo('ana@prueba.mx');
+  // Sin llaves de push en la prueba, `avisados` es 0: la pantalla dice que se avise en persona.
+  const conAviso = await ana('/api/conteo', { conteos: [{ producto_id: id, contado: 1 }], avisar: true });
+  assert.equal(conAviso.status, 200);
+  assert.equal(conAviso.cuerpo.avisados, 0);
+  assert.equal(conAviso.cuerpo.faltantes[0].faltan, 2);
+  assert.equal((await ana('/api/conteo', { conteos: [{ producto_id: id, contado: 1 }] })).cuerpo.avisados, undefined, 'revisar no avisa');
+  assert.equal((await ana('/api/conteo', { conteos: [{ producto_id: id, contado: 3 }], avisar: true })).cuerpo.avisados, undefined, 'sin faltantes no hay aviso');
+});
+
+test('INV-05: lo contado se guarda por tienda y día de tienda, y se recupera solo para piezas de la lista', async () => {
+  const { llaveConteo, guardarAvance, leerAvance, diaTienda } = await import('../public/conteo-lectura.js');
+  const datos = new Map<string, string>();
+  const almacen = { get length() { return datos.size; }, key: (i: number) => [...datos.keys()][i] ?? null, getItem: (k: string) => datos.get(k) ?? null,
+    setItem: (k: string, v: string) => { datos.set(k, v); }, removeItem: (k: string) => { datos.delete(k); } };
+  // 23:30 del 17/12 en la tienda (05:30 UTC del 18) sigue siendo el 17.
+  assert.equal(diaTienda(new Date('2026-12-18T05:30:00Z')), '2026-12-17');
+  const hoy = new Date('2026-12-18T05:30:00Z');
+  const llave = llaveConteo('salk', hoy);
+  guardarAvance(almacen, llave, { a: '2', b: '', c: 'x' });
+  assert.deepEqual(JSON.parse(datos.get(llave)!), { a: 2 });
+  datos.set(llaveConteo('salk', new Date('2026-12-16T12:00:00Z')), '{"a":9}');
+  assert.deepEqual(leerAvance(almacen, llave, [{ id: 'a' }, { id: 'b' }]), { a: 2 });
+  assert.equal(datos.size, 1, 'el avance de otro día se borra');
+  assert.deepEqual(leerAvance(almacen, llaveConteo('soledad', hoy), [{ id: 'a' }]), {}, 'otra tienda no hereda el conteo');
+});
+
+test('INV-08: escanear una etiqueta suma 1 a su renglón; un código fuera de la lista no suma', async () => {
+  const { sumarLectura, codigoLeido } = await import('../public/conteo-lectura.js');
+  const piezas = [{ id: 'a', codigo: 'ED-000006' }, { id: 'b', codigo: 'ED-000123' }];
+  assert.equal(codigoLeido('0006'), 'ED-000006');
+  assert.equal(codigoLeido(' ed-000123 '), 'ED-000123');
+  assert.deepEqual(sumarLectura(piezas, {}, '6'), { id: 'a', contado: 1 });
+  assert.deepEqual(sumarLectura(piezas, { b: '2' }, 'ED-000123'), { id: 'b', contado: 3 });
+  assert.equal(sumarLectura(piezas, {}, 'ED-999999'), null);
+});
+
+test('INV-09: la revisión acepta más de 200 renglones en una sola consulta y explica el tope', async () => {
+  const m = montar();
+  const ids = Array.from({ length: 201 }, () => altoValor(m, 1, 0));
+  const ana = m.yo(DUENO);
+  const r = await ana('/api/conteo', { conteos: ids.map((id, i) => ({ producto_id: id, contado: i === 200 ? 0 : 1 })) });
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.deepEqual(r.cuerpo.faltantes.map((f: { producto_id: string }) => f.producto_id), [ids[200]]);
+  const { MAX_CONTEO } = await import('./conteo.ts');
+  const demas = await ana('/api/conteo', { conteos: Array.from({ length: MAX_CONTEO + 1 }, () => ({ producto_id: ids[0], contado: 1 })) });
+  assert.equal(demas.status, 400);
+  assert.match(demas.cuerpo.error, /más de 1000 piezas/);
+});

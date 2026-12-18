@@ -3319,10 +3319,13 @@ export default {
       }
 
       // Conteo de piezas de alto valor (Issue #219, conteo.ts). Contar: cualquier cuenta de piso; ajustar y el rastro: dueno.
-      if (pathname === '/api/conteo' && request.method === 'GET') return await listarAltoValor(env, propietarioDe(usuario), tienda);
-      if (pathname === '/api/conteo' && request.method === 'POST') return await revisarConteo(request, env, propietarioDe(usuario), tienda);
+      // #1161: gerencia elige la tienda con `?tienda=` (una clave de TIENDAS); las demás cuentas cuentan siempre la de su cuenta de Access.
+      const tiendaConteo = (pathname === '/api/conteo' || pathname === '/api/conteo/ajustes') && usuario?.roles.includes('dueno') && esTienda(url.searchParams.get('tienda'))
+        ? url.searchParams.get('tienda')! : tienda;
+      if (pathname === '/api/conteo' && request.method === 'GET') return await listarAltoValor(env, propietarioDe(usuario), tiendaConteo);
+      if (pathname === '/api/conteo' && request.method === 'POST') return await revisarConteo(request, env, propietarioDe(usuario), tiendaConteo, correo);
       if (pathname === '/api/conteo/ajustes' && request.method === 'GET') return await listarAjustes(env, propietarioDe(usuario));
-      if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tienda, usuario);
+      if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tiendaConteo, usuario);
 
       if (pathname.startsWith('/api/ml/') || pathname === '/ml/callback') {
         const respuestaML = await rutaML(request, env, url, usuario, correo, tienda);
