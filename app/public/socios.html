@@ -43,7 +43,7 @@
 <body>
 <header>
   <h1>Socios Dolarones</h1>
-  <a href="/caja">Volver a la caja</a>
+  <a href="/caja" data-roles="cajero computadora">Volver a la caja</a>
 </header>
 
 <main>
@@ -367,5 +367,6 @@ try {
 
 $('nombre').focus();
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

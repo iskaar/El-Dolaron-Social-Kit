@@ -272,5 +272,6 @@ $('filtros').addEventListener('input', () => { estado.pagina = 1; clearTimeout(e
 $('filtros').addEventListener('submit', (e) => { e.preventDefault(); estado.pagina = 1; cargar(); });
 cargar();
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

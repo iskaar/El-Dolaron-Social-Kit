@@ -39,6 +39,11 @@
     background: var(--azul); color: #fff; }
   button.claro { background: #eef1f6; color: #1a1f2b; }
   button.peligro { background: #fff; color: var(--rojo); border: 1px solid var(--rojo); }
+  /* Objetivos de toque de 44 px y foco visible (#1161, UX-12) */
+  input[type=text], input[type=email], input[type=password], input[type=tel], select, button { min-height: 44px; }
+  .roles label, .marca { min-height: 44px; }
+  .roles input[type=checkbox], .marca input[type=checkbox] { width: 22px; height: 22px; }
+  :is(a, button, input, select):focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; box-shadow: 0 0 0 1px var(--azul); }
   .solicitud { border-top: 1px solid var(--linea); padding: 12px 0; display: grid; gap: 8px; }
   .solicitud:first-of-type { border-top: 0; }
   .justificacion { background: #f4f6f9; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
@@ -111,11 +116,11 @@ const cajasDeTienda = (clave) => (TIENDAS.find((t) => t.clave === (clave || 'sol
 // Issue #105: la caja del cajero. Sin caja, usa la que se elija en la computadora.
 const opcionesCaja = (actual, tienda) => `<option value="">Caja de la computadora</option>
   ${cajasDeTienda(tienda).map((c) => `<option ${c === actual ? 'selected' : ''}>${escapar(c)}</option>`).join('')}`;
-const selectorCaja = (actual, tienda) => `<select data-campo="caja" title="Caja del cajero (solo las de su tienda)">${opcionesCaja(actual, tienda)}</select>`;
+const selectorCaja = (actual, tienda) => `<select data-campo="caja" aria-label="Caja del cajero" title="Caja del cajero (solo las de su tienda)">${opcionesCaja(actual, tienda)}</select>`;
 // #793: «Sin tienda» cuenta como Soledad, salvo la computadora de caja, que no cobra sin tienda.
 const opcionesTienda = (actual) => `<option value="">Sin tienda (cuenta como Soledad)</option>
   ${TIENDAS.map((t) => `<option value="${escapar(t.clave)}" ${t.clave === actual ? 'selected' : ''}>${escapar(t.nombre)}</option>`).join('')}`;
-const selectorTienda = (actual) => `<select data-campo="tienda" title="Tienda de la cuenta. La computadora de caja necesita una.">${opcionesTienda(actual)}</select>`;
+const selectorTienda = (actual) => `<select data-campo="tienda" aria-label="Tienda" title="Tienda de la cuenta. La computadora de caja necesita una.">${opcionesTienda(actual)}</select>`;
 
 const casillas = (marcados) => ROLES.map((r) =>
   `<label><input type="checkbox" value="${r}" ${marcados.includes(r) ? 'checked' : ''}>${NOMBRES[r] ?? r}</label>`).join('');

@@ -55,6 +55,12 @@
   .etiqueta.error { background: #fdecec; color: var(--rojo); }
   .etiqueta.pendiente { background: #fff6d9; color: #8a6d00; }
   .aviso { font-size: 13px; color: var(--rojo); min-height: 18px; }
+  /* Objetivos de toque de 44 px y foco visible (#1161, UX-12) */
+  input:not([type=checkbox]):not([type=radio]):not([type=file]), select, button { min-height: 44px; }
+  header a { display: inline-flex; align-items: center; min-height: 44px; }
+  header { row-gap: 0; }
+  label:has(> input[type=checkbox]) { display: flex; align-items: center; gap: 6px; min-height: 44px; }
+  :is(a, button, input, select, textarea, summary):focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; box-shadow: 0 0 0 1px var(--azul); }
   @media (max-width: 640px) { .ficha, .ficha.portada { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -870,5 +876,7 @@ async function cargarPortadas(mensaje = '') {
 }
 await cargarPortadas();
 </script>
+<script src="/nombrar-campos.js" defer></script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

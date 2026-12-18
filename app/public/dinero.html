@@ -360,5 +360,6 @@ $('guardar-desde').addEventListener('click', async () => {
 });
 cargar().catch((e) => { $('saldo').innerHTML = $('tiendas').innerHTML = ''; aviso(e.message, true); });   // #1161: sin «Cargando…» colgado
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>
