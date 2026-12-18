@@ -199,6 +199,12 @@ test('clientes: solo conteos, y menos de 5 socios, de nuevos en una semana o de 
   const v1 = await venta(t); const v2 = await venta(t); const v3 = await venta(t);
   const asignar = t.db.prepare('update ventas set cliente_id = ? where id = ?');
   asignar.run(socios[0], v1); asignar.run(socios[0], v2); asignar.run(socios[1], v3);
+  // #1161: regresar es comprar en dos dias distintos; un ticket viejo (fuera del mes) del primer socio.
+  const viejo = crypto.randomUUID();
+  t.db.prepare(`insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en, caja, cajero, cliente_id)
+    values (?, 25000, 'efectivo', 25000, 0, '2025-01-15T18:00:00.000Z', '2025-01-15T18:00:00.000Z', 'Caja 1', 'x@x', ?)`).run(viejo, socios[0]);
+  t.db.prepare(`insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad, propietario, cancelada_cantidad)
+    values (?, ?, 'X', 'x', 25000, 1, 'dolaron', 0)`).run(viejo, PRODUCTO);
   d = (await vista(t, 'clientes')).cuerpo;
   assert.deepEqual(d.compras, { tickets: 3, ticket_promedio: 25000 });
   assert.equal(d.socios.total, 5);

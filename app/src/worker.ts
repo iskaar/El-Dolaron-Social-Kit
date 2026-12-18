@@ -58,7 +58,7 @@ import { reporteDolarones } from './reportes-dolarones.ts';
 import { rutaPlano } from './plano.ts';
 import { misRetos, metaCaja, otorgarLogros, esCorridaDiaria } from './retos.ts';
 import { rutaTablero } from './tablero.ts';
-import { acreditadaSql } from './netas.ts';
+import { acreditadaSql, lineasNetas } from './netas.ts';
 import { diaTienda, hoyTienda, rangoDias, rangoDe, delDia, DIA, reportes, RangoInvalido } from './reportes.ts';
 import { reporteResumen } from './reportes-resumen.ts';
 import { reporteInventario } from './reportes-inventario.ts';
@@ -2682,13 +2682,14 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
   const { desde, hasta, donde, datos } = filtrosTickets(url);
   const pagina = Math.min(1000, Math.max(0, Math.floor(Number(url.searchParams.get('pagina'))) || 0));
 
+  // #1161: «Vendido» y «Piezas» son solo de El Dolaron (lineasNetas), como las tarjetas de Resumen: un ticket con piezas de otro dueño (FEP) no las suma.
   const resumen = await env.DB.prepare(
-    `select count(*) as tickets,
-            coalesce(sum(case when v.cancelada = 0 then v.total - v.devuelto - v.dolarones_devueltos end), 0) as vendido,
+    `${lineasNetas(donde)}
+     select count(*) as tickets,
+            (select coalesce(sum(neta), 0) from netas where propietario = 'dolaron') as vendido,
             coalesce(sum(case when v.cancelada = 0 then v.dolarones - v.dolarones_devueltos end), 0) as dolarones,
             coalesce(sum(case when v.cancelada = 1 then 1 end), 0) as cancelados,
-            coalesce((select sum(l.cantidad - l.cancelada_cantidad) from venta_lineas l join ventas v on v.id = l.venta_id
-                      where v.cancelada = 0 and ${donde}), 0) as piezas
+            (select coalesce(sum(cant), 0) from netas where propietario = 'dolaron') as piezas
      from ventas v where ${donde}`,
   )
     .bind(...datos, ...datos)
@@ -2699,12 +2700,14 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
   )
     .bind(...datos, TICKETS_POR_PAGINA + 1, pagina * TICKETS_POR_PAGINA)
     .all();
-  // Para los selectores: lo que hubo en el rango, sin importar los filtros.
+  // Para los selectores: lo que hubo en el rango, sin importar los filtros; con tienda, solo lo de sus ventas (acreditadas, como la lista, #1161).
+  const tiendaSel = url.searchParams.get('tienda');
+  const deTienda = esTienda(tiendaSel) ? ` and ${acreditadaSql('ventas')} = '${tiendaSel}'` : '';
   const { results: cajas } = await env.DB.prepare(
-    `select distinct caja as valor from ventas where creado_en >= ? and creado_en < ? and caja != '' order by caja`,
+    `select distinct caja as valor from ventas where creado_en >= ? and creado_en < ? and caja != ''${deTienda} order by caja`,
   ).bind(desde, hasta).all<{ valor: string }>();
   const { results: cajeros } = await env.DB.prepare(
-    `select distinct cajero as valor from ventas where creado_en >= ? and creado_en < ? and cajero != '' order by cajero`,
+    `select distinct cajero as valor from ventas where creado_en >= ? and creado_en < ? and cajero != ''${deTienda} order by cajero`,
   ).bind(desde, hasta).all<{ valor: string }>();
 
   return json({
@@ -2717,6 +2720,8 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
 }
 
 const pesosDe = (centavos: number) => (centavos / 100).toFixed(2);
+/** El nombre de una tienda para los CSV (#1161); una clave desconocida va tal cual. */
+const nombreTienda = (clave: string) => (esTienda(clave) ? TIENDAS[clave].nombre : clave);
 
 // ponytail: tope de filas del CSV de tickets; un rango de 12 meses lo rebasaria solo con mucho volumen. Si
 // pasa, hay que avisarlo en la pantalla o pasar a un export por tramos (hoy el tope ya cubre ~14 tickets al dia).
@@ -2736,6 +2741,7 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
       id: string; total: number; forma_pago: string; cancelada: number; creado_en: string; dolarones: number;
       devuelto: number; dolarones_devueltos: number; caja: string; cajero: string; con_socio: number;
       piezas: string | null; cantidad: number; cancelada_cantidad: number; parte_efectivo: number | null; parte_tarjeta: number | null;
+      tienda: string; tienda_acreditada: string;
     }>();
 
   const filas = results.map((f) => [
@@ -2749,11 +2755,13 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
     f.con_socio ? 'sí' : 'no',
     // Al final para no mover las columnas de siempre (#956): solo un ticket mixto las llena.
     f.parte_efectivo === null ? '' : pesosDe(f.parte_efectivo), f.parte_tarjeta === null ? '' : pesosDe(f.parte_tarjeta),
+    // #1161: la tienda que cobró y la acreditada (#1142), también al final.
+    nombreTienda(f.tienda), nombreTienda(f.tienda_acreditada),
   ]);
   return respuestaCsv(
     'tickets.csv',
     ['fecha', 'ticket', 'caja', 'cajero', 'forma_pago', 'estado', 'piezas', 'cantidad', 'total', 'devuelto',
-      'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta'],
+      'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta', 'tienda', 'tienda_acreditada'],
     filas,
   );
 }
@@ -2780,13 +2788,15 @@ async function exportarContactosCsv(url: URL, env: Env): Promise<Response> {
 async function exportarVentasCsv(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
     `select v.creado_en, v.forma_pago, v.cancelada, v.cancelada_por, v.motivo_cancelacion,
-            l.codigo, coalesce(p.categoria, '') as categoria, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad
+            l.codigo, coalesce(p.categoria, '') as categoria, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad,
+            v.id as ticket, v.caja, v.tienda, ${acreditadaSql('v')} as tienda_acreditada
      from venta_lineas l join ventas v on v.id = l.venta_id left join productos p on p.id = l.producto_id
      order by v.creado_en`,
   ).all<{
     creado_en: string; forma_pago: string; cancelada: number; cancelada_por: string;
     motivo_cancelacion: string; codigo: string; categoria: string; nombre: string;
     precio: number; cantidad: number; cancelada_cantidad: number;
+    ticket: string; caja: string; tienda: string; tienda_acreditada: string;
   }>();
 
   const filas = results.map((f) => [
@@ -2795,11 +2805,13 @@ async function exportarVentasCsv(env: Env): Promise<Response> {
     f.forma_pago, f.cancelada ? 'si' : 'no', f.cancelada_por, f.motivo_cancelacion,
     f.codigo, f.categoria, f.nombre, pesosDe(f.precio), f.cantidad, pesosDe(f.precio * f.cantidad),
     f.cancelada_cantidad,
+    // #1161: al final para no mover columnas: de qué ticket, caja y tienda es cada renglón.
+    f.ticket, f.caja, nombreTienda(f.tienda), nombreTienda(f.tienda_acreditada),
   ]);
   return respuestaCsv(
     'ventas.csv',
     ['fecha', 'forma_pago', 'cancelada', 'cancelada_por', 'motivo_cancelacion',
-      'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas'],
+      'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas', 'ticket', 'caja', 'tienda', 'tienda_acreditada'],
     filas,
   );
 }

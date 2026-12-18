@@ -2,12 +2,15 @@
 // Mismas reglas de privacidad en las dos: SOLO agregados, y un grupo de menos de MIN_PERSONAS personas no se cuenta.
 import { lineasNetas } from './netas.ts';
 import { GASTOS_DEL_MES } from './gastos.ts';
-import { hoyTienda } from './reportes.ts';
+import { diaTienda, hoyTienda } from './reportes.ts';
+import { TIENDAS } from './cuentas.ts';
 import { sumarDias } from '../public/graficas.js';
 import { comisionMes } from '../public/vender.js';
 import { BASE_COMISION, LINEAS_COMISION } from './pedidos.ts';
 
 export const MIN_PERSONAS = 5;
+/** #1161: el nombre de cada lugar de `inventario.por_tienda` (las tiendas de TIENDAS y lo que va en camino), para que la pagina no los escriba a mano. */
+export const NOMBRES_LUGAR: Record<string, string> = { ...Object.fromEntries(Object.entries(TIENDAS).map(([clave, t]) => [clave, t.nombre])), en_camino: 'En camino' };
 export const MIN_VENTAS_COMPARACION = 10;   // con menos tickets en la semana anterior no se muestra porcentaje
 
 export const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -76,6 +79,17 @@ export const desdeMasAntiguo = (cal: Calendario) => (cal.lunes < cal.primero ? c
 
 /** Desde donde se lee para comparar la semana en curso con la anterior: la anterior tambien puede abrir en el mes pasado. */
 export const desdeComparacion = (cal: Calendario) => (cal.lunesAnterior < cal.primero ? cal.lunesAnterior : cal.primero);
+
+/**
+ * Socios (sin cuentas del equipo) y cuantos regresaron, con la definicion de la vista Clientes de /reportes (#1161):
+ * regreso = compro en 2 o mas DIAS de la tienda; dos tickets el mismo dia son una compra, y un ticket cancelado o
+ * devuelto completo no es compra (debe quedarle una pieza de El Dolaron sin devolver). Lo usan el resumen y la vista Clientes.
+ */
+export const SOCIOS_Y_REGRESARON = `select (select count(*) from clientes where registrado_por <> 'retos') as socios,
+  (select count(*) from (select v.cliente_id from ventas v join clientes c on c.id = v.cliente_id
+     where v.cancelada = 0 and v.cliente_id is not null and c.registrado_por <> 'retos'
+       and exists (select 1 from venta_lineas l where l.venta_id = v.id and l.propietario = 'dolaron' and l.cantidad > l.cancelada_cantidad)
+     group by v.cliente_id having count(distinct ${diaTienda('v.creado_en')}) >= 2)) as regresaron`;
 
 export type FilaCanal = {
   canal: string; tickets: number; total: number; personas: number;
