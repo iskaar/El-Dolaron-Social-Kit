@@ -207,7 +207,7 @@ test('comprobante: la foto de quien tiene un apartado por pagar va a la tienda, 
     assert.ok(r.visto.media.every((m) => m.autorizacion === 'Bearer token-meta'));
     const llamada = t.llamadas[0];
     assert.deepEqual([llamada.ruta, llamada.token, llamada.tipo], ['/api/asistente/comprobante', 'token-enlace', 'image/jpeg']);
-    assert.deepEqual(llamada.params, { telefono: '4421234567', id: await uuidDe('comprobante:wamid.I') });
+    assert.deepEqual(llamada.params, { telefono: '4421234567', id: await uuidDe('comprobante:wamid.I'), folio: '12' });   // #1161 (WA-04)
     assert.deepEqual([...llamada.cuerpo], [0xff, 0xd8, 0xff, 0xd9]);
     assert.deepEqual(cuerpos(r.visto), ['Recibí tu comprobante de *P-12* por $100.00 ✅\nEn cuanto se confirme el pago te aviso por este chat.']);
     assert.doesNotMatch(cuerpos(r.visto)[0], /pago confirmado|ya quedó pagad/i);

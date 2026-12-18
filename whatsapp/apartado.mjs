@@ -131,7 +131,10 @@ export async function atenderComprobante(env, { de, mensaje }) {
   try {
     const imagen = await bajarImagen(env, mensaje.image?.id);
     if (imagen.formato) return { texto: COMPROBANTE.formato, avisar: false };
-    const respuesta = await aTienda(env, `/api/asistente/comprobante?telefono=${telefono}&id=${await uuidDe(`comprobante:${mensaje.id}`)}`,
+    // #1161 (WA-04): `folio` es el apartado por pagar más reciente de este chat, para que la tienda lo prefiera si la persona tiene varios
+    // (hoy la tienda toma el más antiguo; usarlo es un cambio de app/src/pagos-reportados.ts, pendiente).
+    const folioNum = /^P-(\d{1,10})$/.exec(folioGuardado)?.[1];
+    const respuesta = await aTienda(env, `/api/asistente/comprobante?telefono=${telefono}&id=${await uuidDe(`comprobante:${mensaje.id}`)}${folioNum ? `&folio=${folioNum}` : ''}`,
       { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: imagen.bytes });
     const r = await respuesta.json().catch(() => ({}));
     const folio = Number.isInteger(r?.folio) ? `P-${r.folio}` : folioGuardado;
