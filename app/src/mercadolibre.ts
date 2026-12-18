@@ -15,6 +15,7 @@
  */
 
 import { correoADuenos } from './avisos.ts';
+import { pushATienda } from './push.ts';
 import { TIENDA_CENTRAL, puedeEditarInventario, type Usuario } from './cuentas.ts';
 import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
 import { tallaUs } from '../public/tallas.js';
@@ -1912,6 +1913,12 @@ async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: nu
        where v.order_id = ? and v.ml_item_id = ?`,
     ).bind(ordenId, itemId).first<{ nombre: string; codigo: string; cantidad: number; conflicto: number }>();
     if (!v) return;
+    // #1161: quien empaca es la caja de Soledad; push a sus dispositivos con avisos activos (los dueños ya tienen el correo).
+    await pushATienda(env, TIENDA_CENTRAL,
+      `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo}`,
+      v.conflicto ? `${v.nombre}: ya no había en tienda. Cancela la venta en Mercado Libre.` : `${v.nombre}: sácala del piso y empácala.`,
+      { ruta: '/avisos', gerencia: false })
+      .catch((error) => console.error(JSON.stringify({ mensaje: 'push de venta ML fallido', orden: ordenId, error: String(error) })));
     await correoADuenos(env,
       `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo} ${v.nombre}`,
       [

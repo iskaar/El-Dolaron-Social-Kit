@@ -1185,6 +1185,33 @@ test('venta en ML: un correo a los dueños por venta; sin existencias en D1, el 
   });
 });
 
+test('venta en ML (#1161): push a la caja de Soledad una vez por orden y artículo; ni a Salk ni a los dueños (ya tienen el correo)', async () => {
+  await conML(async (t) => {
+    const llaves = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
+    t.env.VAPID_JWK = JSON.stringify(await crypto.subtle.exportKey('jwk', llaves.privateKey));
+    const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
+    const p256dh = Buffer.from(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer).toString('base64url');
+    const auth = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url');
+    t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values
+      ('cajera@prueba.mx', 'Cajera', 'cajero', 1, 'soledad', '', ''), ('salk@prueba.mx', 'Salk', 'cajero', 1, 'salk', '', '')`).run();
+    for (const [endpoint, correo] of [['https://push.prueba/soledad', 'cajera@prueba.mx'], ['https://push.prueba/salk', 'salk@prueba.mx'], ['https://push.prueba/dueno', DUENO]]) {
+      t.db.prepare('insert into push_suscripciones (endpoint, correo, p256dh, auth, creado_en) values (?, ?, ?, ?, \'\')').run(endpoint, correo, p256dh, auth);
+    }
+    const llegadas: string[] = [];
+    const delSim = globalThis.fetch;
+    globalThis.fetch = (async (entrada: unknown, init?: RequestInit) => {
+      if (String(entrada).startsWith('https://push.prueba/')) { llegadas.push(String(entrada)); return new Response('', { status: 201 }); }
+      return delSim(entrada as never, init);
+    }) as typeof fetch;
+    const { itemId } = await publicarPieza(t);
+    t.sim.ordenes.set('9151', orden(9151, 'paid', [[itemId, 1]]));
+    await avisar(t, '/orders/9151');
+    await avisar(t, '/orders/9151');
+    await t.esperar();
+    assert.deepEqual(llegadas, ['https://push.prueba/soledad']);
+  });
+});
+
 test('centro de avisos: la venta espera en /avisos hasta que un cajero la marca; si ML la cancela, vuelve (#429)', async () => {
   await conML(async (t) => {
     const { id, itemId } = await publicarPieza(t);
