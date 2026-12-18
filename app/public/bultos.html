@@ -693,5 +693,6 @@ if (previo) pedir(`/api/bultos/entrantes?folio=${encodeURIComponent(previo)}`).t
 pintarRechazos('recibir'); pintarRechazos('armar');
 ir(arma ? 'armar' : 'recibir');
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

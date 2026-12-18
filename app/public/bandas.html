@@ -40,7 +40,7 @@
 <body>
 <header>
   <h1>Bandas</h1>
-  <a href="/admin">← Cola de revisión</a>
+  <a href="/admin">← Ajustes</a>
   <a href="/tarjeta-bandas">Tarjeta impresa →</a>
 </header>
 
@@ -216,5 +216,6 @@ document.getElementById('familias').addEventListener('click', async (e) => {
   }
 });
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>
