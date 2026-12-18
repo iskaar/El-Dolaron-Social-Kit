@@ -87,6 +87,7 @@
 </main>
 <script type="module">
 import { CATEGORIAS_GASTO } from '/categorias.js';
+import { resumirGastos } from '/gastos-resumen.js';
 const $ = (id) => document.getElementById(id);
 const nombres = new Map(CATEGORIAS_GASTO);
 // Las tiendas son tres y no cambian a diario (TIENDAS en cuentas.ts); «negocio» es el gasto general, de todas, que no se reparte.
@@ -109,21 +110,30 @@ $('origen').addEventListener('change', () => {
   if ($('origen').value === 'caja') tiendaDeLaCaja(); else $('tienda').value = '';
 });
 $('caja').addEventListener('change', tiendaDeLaCaja);
+// #1161: las cajas de las tres tiendas (TIENDAS en cuentas.ts, vía /api/yo), agrupadas; sin red se quedan las de Soledad del HTML.
+fetch('/api/yo').then((r) => r.json()).then(({ tiendas }) => {
+  if (!Array.isArray(tiendas) || !tiendas.length) return;
+  $('caja').innerHTML = tiendas.map((t) => `<optgroup label="${escapar(t.nombre)}">${t.cajas.map((c) => `<option data-tienda="${escapar(t.clave)}">${escapar(c)}</option>`).join('')}</optgroup>`).join('');
+  if ($('origen').value === 'caja') tiendaDeLaCaja();
+}).catch(() => {});
 
 let gastosMes = [];
 async function cargar() {
   const r = await fetch(`/api/gastos?mes=${encodeURIComponent($('mes').value)}`, { cache:'no-store' });
   const datos = await r.json();
   if (!r.ok) throw new Error(datos.error || 'No se pudieron cargar los gastos.');
-  const inversionistas = datos.por_categoria.find((x) => x.categoria === 'inversionistas')?.importe || 0;
-  $('total').textContent = `Gastos de operación: ${pesos(datos.total - inversionistas)}` + (inversionistas ? ` · Pagos a inversionistas: ${pesos(inversionistas)}` : '');
-  $('categorias').innerHTML = datos.por_categoria.map((x) => `<div class="categoria"><span>${escapar(nombres.get(x.categoria) || (x.categoria === 'sin_categoria' ? 'Sin categoría' : x.categoria))}</span><b>${pesos(x.importe)}</b></div>`).join('') || '<span>Sin gastos este mes.</span>';
   gastosMes = datos.gastos;
   pintarFilas();
 }
 function pintarFilas() {
   const filtro = $('filtro-tienda').value;
-  $('filas').innerHTML = gastosMes.filter((g) => filtro === '*' || g.tienda === filtro).map((g) => `<tr>
+  // #1161: el total y las categorías son de lo que se ve en la lista, no de todo el negocio.
+  const vista = resumirGastos(gastosMes, filtro);
+  const de = filtro === '*' ? 'de todo el negocio' : filtro === '' ? 'sin tienda asignada' : filtro === 'negocio' ? 'generales del negocio' : `de ${nombreTienda(filtro)}`;
+  const inversionistas = vista.por_categoria.find((x) => x.categoria === 'inversionistas')?.importe || 0;
+  $('total').textContent = `Gastos de operación ${de}: ${pesos(vista.total - inversionistas)}` + (inversionistas ? ` · Pagos a inversionistas: ${pesos(inversionistas)}` : '');
+  $('categorias').innerHTML = vista.por_categoria.map((x) => `<div class="categoria"><span>${escapar(nombres.get(x.categoria) || (x.categoria === 'sin_categoria' ? 'Sin categoría' : x.categoria))}</span><b>${pesos(x.importe)}</b></div>`).join('') || '<span>Sin gastos este mes.</span>';
+  $('filas').innerHTML = vista.gastos.map((g) => `<tr>
     <td data-label="Fecha">${escapar(g.fecha)}</td><td data-label="Categoría">${escapar(nombres.get(g.categoria) || (g.categoria === 'sin_categoria' ? 'Sin categoría' : g.categoria))}</td>
     <td data-label="Nota">${escapar(g.nota || '—')}${g.caja ? ` · ${escapar(g.caja)}` : ''}</td><td data-label="Origen">${g.origen === 'caja' ? 'Caja' : g.pagado_con === 'banco' ? 'Fuera · transferencia' : 'Fuera'}</td>
     <td data-label="Tienda">${g.origen === 'fuera' || g.retiro_id ? `<select data-tienda-gasto="${g.id}" aria-label="Tienda de este gasto">${g.tienda ? '' : '<option value="" selected disabled>Sin asignar</option>'}${opcionesTienda(g.tienda)}</select>` : escapar(nombreTienda(g.tienda))}</td>
@@ -216,5 +226,6 @@ $('formulario').addEventListener('submit', async (e) => {
 });
 cargar().catch((e) => { $('estado').textContent = e.message; });
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>
