@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="/reportes-control.css">
 <link rel="stylesheet" href="/reportes-inventario.css">
 <link rel="stylesheet" href="/reportes-finanzas.css">
+<link rel="stylesheet" href="/reportes-dia.css">
 <style>
   /* Archivo: la misma del tablero, servida por la app (licencia OFL), sin Google Fonts. */
   @font-face { font-family: Archivo; src: url("/fuentes/archivo-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
@@ -405,6 +406,7 @@
   <nav class="riel gutter" id="nav" aria-label="Vistas del reporte">
     <span class="grupo" aria-hidden="true">Vistas</span>
     <a href="#resumen" data-v="resumen">Resumen</a>
+    <a href="#dia" data-v="dia">Día</a>
     <a href="#ventas" data-v="ventas">Ventas</a>
     <a href="#clientes" data-v="clientes">Clientes</a>
     <a href="#dolarones" data-v="dolarones">Dolarones</a>
@@ -417,7 +419,17 @@
   </nav>
   <div class="trabajo gutter">
     <div class="filtros" role="group" aria-label="Filtros del reporte">
-      <div class="fila-periodo"><div class="seg" id="rango" role="group" aria-label="Periodo"></div></div>
+      <div class="fila-periodo" id="fila-periodo"><div class="seg" id="rango" role="group" aria-label="Periodo"></div></div>
+      <!-- Vista Día (#1139): un día contra el mismo día de semanas pasadas. El periodo no aplica ahí: el JS oculta sus atajos y muestra estos. -->
+      <div class="fila-dia" id="fila-dia" hidden>
+        <label class="campo">Día <input type="date" id="f-fecha"></label>
+        <div class="seg"><button type="button" id="f-fecha-hoy" aria-pressed="true">Hoy</button></div>
+        <div class="seg" id="f-semanas" role="group" aria-label="Comparar contra las últimas semanas">
+          <button type="button" data-semanas="4" aria-pressed="true">4 semanas</button>
+          <button type="button" data-semanas="8" aria-pressed="false">8 semanas</button>
+          <button type="button" data-semanas="12" aria-pressed="false">12 semanas</button>
+        </div>
+      </div>
       <span class="pers" id="pers" hidden>
         <label class="campo">Desde <input type="date" id="f-desde"></label>
         <label class="campo">Hasta <input type="date" id="f-hasta"></label>
@@ -496,6 +508,12 @@
         </article>
       </div>
     </div>
+  </section>
+
+  <section class="vista" id="v-dia" data-vista="dia" aria-labelledby="h-dia" hidden>
+    <h2 id="h-dia" tabindex="-1">Día</h2>
+    <p class="bajada">Un día contra el mismo día de semanas pasadas, el ritmo de venta por hora y cómo va cada sucursal con sus metas.</p>
+    <div id="dia-contenido" style="display:grid;gap:16px;min-width:0"><p class="vacio" role="status">Cargando el día…</p></div>
   </section>
 
   <section class="vista" id="v-ventas" data-vista="ventas" aria-labelledby="h-ventas" hidden>
@@ -936,6 +954,7 @@ import { montarCapturas } from '/reportes-capturas.js';
 import * as Ventas from '/reportes-ventas.js';
 import * as Clientes from '/reportes-clientes.js';
 import { montarControl } from '/reportes-control.js';
+import { montarDia, encabezadoDia, SEMANAS_DIA, REFRESCO_MS } from '/reportes-dia.js';
 import { montarEquipo } from '/reportes-equipo.js';
 import { renderizarTarjetaLiga, canvasAPng, mensajeWhatsApp, rangoCorto } from '/tarjeta-liga.js';
 import * as Finanzas from '/reportes-finanzas.js';
@@ -958,9 +977,9 @@ const decimal = (n) => n.toLocaleString('es-MX', { minimumFractionDigits: 1, max
 const DIA = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DIAS = 366;   // el mismo tope del servidor
 const PERIODOS = [['hoy', 'Hoy'], ['7', '7 días'], ['28', '28 días'], ['mes', 'Este mes'], ['mes-pasado', 'Mes pasado'], ['apertura', 'Desde la apertura'], ['custom', 'Personalizado']];
-const VISTAS = ['resumen', 'ventas', 'clientes', 'dolarones', 'inventario', 'capturas', 'finanzas', 'equipo', 'control', 'tickets'];
+const VISTAS = ['resumen', 'dia', 'ventas', 'clientes', 'dolarones', 'inventario', 'capturas', 'finanzas', 'equipo', 'control', 'tickets'];
 const VISTAS_CON_COMPARACION = ['resumen', 'ventas', 'clientes', 'finanzas', 'control', 'equipo'];
-const NOMBRES_VISTA = { resumen: 'Resumen', ventas: 'Ventas', clientes: 'Clientes', dolarones: 'Dolarones', inventario: 'Inventario', capturas: 'Capturas', finanzas: 'Finanzas', equipo: 'Equipo', control: 'Control', tickets: 'Tickets' };
+const NOMBRES_VISTA = { resumen: 'Resumen', dia: 'Día', ventas: 'Ventas', clientes: 'Clientes', dolarones: 'Dolarones', inventario: 'Inventario', capturas: 'Capturas', finanzas: 'Finanzas', equipo: 'Equipo', control: 'Control', tickets: 'Tickets' };
 // El dia de la tienda (UTC-6), como lo calcula el servidor: «hoy» y «este mes» no dependen de la zona del navegador.
 const hoyTienda = () => new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10);
 
@@ -981,6 +1000,9 @@ let datosEquipo = null;
 let turnoResumen = 0;
 let datosClientes = null;    // la ultima respuesta de /api/reportes/clientes
 let textoAnteriorBase = '';  // «Comparado con ...» de /api/reportes: el de las demas vistas
+// Día (#1139): un día de la tienda contra el mismo día de las semanas anteriores. Viven en la URL (`fecha`, `semanas`); el periodo de arriba no aplica.
+let fechaDia = '';           // '' = hoy de la tienda (y se refresca cada 5 minutos); si no, un día pasado AAAA-MM-DD
+let semanasDia = 4;
 
 /* ---------- periodo ---------- */
 
@@ -1094,7 +1116,7 @@ function validarPersonalizado(desde, hasta) {
 function pintarRango() {
   $('rango').innerHTML = PERIODOS.map(([clave, texto]) =>
     `<button type="button" data-periodo="${clave}" aria-pressed="${clave === periodo.clave}">${texto}</button>`).join('');
-  $('pers').hidden = periodo.clave !== 'custom';
+  $('pers').hidden = periodo.clave !== 'custom' || vistaActual === 'dia';
   $('f-desde').value = periodo.desde;
   $('f-hasta').value = periodo.hasta;
   $('f-desde').max = $('f-hasta').max = hoyTienda();
@@ -1108,6 +1130,8 @@ function guardarUrl() {
   if (comparar !== 'anterior') q.set('comparar', comparar);
   if (granoPedido) q.set('grano', granoPedido);
   if (pausa !== 10) q.set('pausa', pausa);
+  if (fechaDia) q.set('fecha', fechaDia);
+  if (semanasDia !== 4) q.set('semanas', semanasDia);
   try { history.replaceState(null, '', `${location.pathname}?${q}${location.hash}`); } catch { /* sin historial: el enlace no se actualiza */ }
 }
 function leerUrl() {
@@ -1127,6 +1151,12 @@ function leerUrl() {
   if (GRANOS.includes(q.get('grano'))) granoPedido = q.get('grano');
   if ([5, 10, 15, 20].includes(Number(q.get('pausa')))) pausa = Number(q.get('pausa'));
   $('f-pausa').value = pausa;
+  if (q.has('fecha')) {   // un día de un enlace: real y no futuro; si no, hoy (y se avisa)
+    const f = q.get('fecha');
+    if (diaReal(f) && f <= hoyTienda()) fechaDia = f === hoyTienda() ? '' : f;
+    else { avisoPeriodo('La fecha del enlace no es válida. Se muestra hoy.'); corregido = true; }
+  }
+  if (SEMANAS_DIA.includes(Number(q.get('semanas')))) semanasDia = Number(q.get('semanas'));
   if (corregido) guardarUrl();   // la barra de direcciones deja de traer las fechas que no sirven
 }
 
@@ -1194,8 +1224,14 @@ function mostrarVista(inicial = false) {
   document.title = `${NOMBRES_VISTA[vista]} · El Dolarón — reportes`;
   vistaActual = vista;
   $('fila-vista').hidden = !VISTAS_CON_COMPARACION.includes(vista);   // Comparar con y grano: solo donde reaccionan
-  textoAnterior();
+  // Día no usa el periodo: en su lugar, su día y sus semanas (y el texto de arriba dice qué día se ve, no el periodo)
+  $('fila-periodo').hidden = vista === 'dia';
+  $('fila-dia').hidden = vista !== 'dia';
+  $('pers').hidden = periodo.clave !== 'custom' || vista === 'dia';
+  if (vista === 'dia') pintarControlesDia();
+  pintarPeriodo();
   cargarVista();
+  programarRefrescoDia();   // el refresco de hoy corre solo mientras se ve Día
   if (cambio && !inicial) {
     window.scrollTo(0, 0);
     $(`h-${vista}`).focus({ preventScroll: true });   // quien navega con teclado o lector llega al titulo de la vista
@@ -1220,6 +1256,7 @@ function cargarVista() {
   if (vistaActual === 'finanzas' && pendientes.delete('finanzas')) { cargarFondo(); cargarTerminal(); }
   if (vistaActual === 'finanzas' && pendientes.delete('finanzas-datos')) cargarFinanzas();
   if (vistaActual === 'capturas') cargarCapturas();
+  if (vistaActual === 'dia') cargarDia();
 }
 function pedirTickets() {   // el filtro de dia cambio: se vuelve a pedir ahora si se ve, o al verlos
   pendientes.add('tickets');
@@ -1241,6 +1278,11 @@ function pintarPeriodo() {
   $('p-texto').textContent = textoPeriodo(r.desde, r.hasta);
   // Si el periodo abre el dia de la primera venta, antes no hubo nada que comparar.
   textoAnteriorBase = r.desde === primeraVenta ? TEXTO_COMPARACION.sinDatos : `Comparado con ${antes}`;
+  if (vistaActual === 'dia') {
+    const e = encabezadoDia(fechaDia || hoyTienda(), semanasDia, !fechaDia);
+    $('p-etq').textContent = e.etiqueta;
+    $('p-texto').textContent = e.texto;
+  }
   textoAnterior();
 }
 
@@ -1252,7 +1294,8 @@ function textoAnterior() {
   // Lo que el papel debe decir y la pantalla ya muestra en los filtros: la tienda y como se agrupa (el periodo y la comparacion ya van arriba).
   const tienda = tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? 'Todas las tiendas';
   $('p-impresion').textContent = `Tienda: ${tienda}${VISTAS_CON_COMPARACION.includes(vistaActual) && datos?.grano ? ` · Agrupado por ${{ dia: 'día', semana: 'semana', mes: 'mes' }[datos.grano]}` : ''}`;
-  // Tickets no compara con nada: no dice «Comparado con...».
+  // Tickets no compara con nada: no dice «Comparado con...». Día compara con el mismo día de semanas pasadas.
+  if (vistaActual === 'dia') { $('p-anterior').textContent = encabezadoDia(fechaDia || hoyTienda(), semanasDia, !fechaDia).contra; return; }
   $('p-anterior').textContent = vistaActual === 'tickets' ? '' : VISTAS_CON_COMPARACION.includes(vistaActual) && datos ? textoComparacion(datos) : textoAnteriorBase;
 }
 
@@ -1956,6 +1999,105 @@ async function cargarControl() {
   }
 }
 
+/* ---------- Día (#1139): un día contra el mismo día de semanas pasadas; si es hoy, se refresca cada 5 minutos mientras se ve ---------- */
+let datosDia = null;         // la última respuesta de /api/reportes/dia
+let diaClave = '';           // la consulta de lo que se pidió por última vez
+let diaEn = 0;               // cuándo llegó
+let turnoDia = 0;
+let relojDia = null;
+let diaEnVuelo = '';         // la consulta que se está pidiendo: la misma no se pide dos veces a la vez
+function consultaDia() {
+  const q = new URLSearchParams();
+  if (fechaDia) q.set('fecha', fechaDia);
+  q.set('semanas', semanasDia);
+  if (tiendaActual) q.set('tienda', tiendaActual);
+  return q;
+}
+function pintarControlesDia() {
+  const hoy = hoyTienda();
+  $('f-fecha').max = hoy;
+  $('f-fecha').value = fechaDia || hoy;
+  $('f-fecha-hoy').setAttribute('aria-pressed', String(!fechaDia));
+  for (const b of $('f-semanas').querySelectorAll('button')) b.setAttribute('aria-pressed', String(Number(b.dataset.semanas) === semanasDia));
+}
+async function cargarDia(forzar = false) {
+  const q = consultaDia(), clave = q.toString();
+  const vigenteDia = datosDia && clave === diaClave && !(datosDia.es_hoy && Date.now() - diaEn >= REFRESCO_MS);
+  if (!forzar && (vigenteDia || clave === diaEnVuelo)) return;   // lo que se ve ya es de este día, tienda y semanas (y de hace menos de 5 minutos si es hoy), o ya viene
+  const refresco = !!datosDia && clave === diaClave;   // si falla un refresco, se queda lo que se ve y se avisa
+  diaClave = clave;
+  clearTimeout(relojDia);
+  const turno = ++turnoDia, caja = $('dia-contenido');
+  diaEnVuelo = clave;
+  caja.style.opacity = refresco ? '' : '.55';
+  caja.setAttribute('aria-busy', 'true');
+  try {
+    const r = await fetch(`/api/reportes/dia?${q}`);
+    const datos = await r.json().catch(() => ({}));
+    if (turno !== turnoDia) return;   // llegó tarde: ya se pidió otro día
+    if (!r.ok) throw new Error(datos.error || 'No se pudo cargar el día.');
+    datosDia = datos;
+    diaEn = Date.now();
+    montarDia(caja, datos, { nombreTienda: tiendasLista.find((t) => t.clave === tiendaActual)?.nombre ?? '', actualizado: fechaHora(new Date()) });
+    repintarEncabezadoDia();
+    sello();
+  } catch (error) {
+    if (turno !== turnoDia) return;
+    const texto = error instanceof TypeError || !error?.message ? 'No se pudo cargar el día. Revisa la conexión.' : error.message;   // TypeError: sin red
+    if (refresco) {
+      diaEn = Date.now();   // se reintenta en 5 minutos, no en un ciclo
+      caja.querySelector('.dia-fallo')?.remove();
+      caja.querySelector('.dia-contexto')?.insertAdjacentHTML('afterend', `<p class="nota aviso-pie dia-fallo" role="status">${escapar(`No se pudo actualizar (${fechaHora(new Date())}): ${texto} Se muestra lo anterior.`)}</p>`);
+    } else {
+      diaClave = '';   // volver a la vista lo intenta otra vez
+      datosDia = null;
+      caja.innerHTML = `<div class="vacio" role="alert">${escapar(texto)}</div>`;
+    }
+  } finally {
+    if (turno === turnoDia) { diaEnVuelo = ''; caja.style.opacity = ''; caja.removeAttribute('aria-busy'); programarRefrescoDia(); }
+  }
+}
+// Tras cada carga: con «Hoy» abierto pasada la medianoche, el refresco trae el día nuevo; el encabezado y el calendario (valor y máximo) lo siguen.
+// El calendario solo se toca si cambió: no se le mueve a quien lo está usando.
+function repintarEncabezadoDia() {
+  if (vistaActual !== 'dia') return;
+  const hoy = hoyTienda();
+  if ($('f-fecha').max !== hoy || (!fechaDia && $('f-fecha').value !== hoy)) pintarControlesDia();
+  pintarPeriodo();
+}
+// El refresco de hoy: solo mientras se ve la vista Día, la pestaña está visible y lo que se ve es hoy. Con una petición en vuelo no se agenda:
+// se agenda al terminar (si no, con datos viejos saldría otra petición al segundo, encima de la que ya va).
+function programarRefrescoDia() {
+  clearTimeout(relojDia);
+  relojDia = null;
+  if (diaEnVuelo || vistaActual !== 'dia' || document.hidden || !datosDia?.es_hoy || diaClave !== consultaDia().toString()) return;
+  relojDia = setTimeout(() => cargarDia(true), Math.max(1_000, REFRESCO_MS - (Date.now() - diaEn)));
+}
+document.addEventListener('visibilitychange', () => {
+  if (vistaActual === 'dia' && !document.hidden) cargarDia();   // al volver a la pestaña: si pasaron 5 minutos, se pide ya
+  programarRefrescoDia();
+});
+function cambiarDia() {
+  guardarUrl();
+  pintarControlesDia();
+  pintarPeriodo();
+  cargarDia();
+}
+$('f-fecha').addEventListener('change', () => {
+  const f = $('f-fecha').value, hoy = hoyTienda();
+  if (f && (!diaReal(f) || f > hoy)) { avisoPeriodo('El día no puede ser futuro.'); pintarControlesDia(); return; }
+  avisoPeriodo('');
+  fechaDia = !f || f === hoy ? '' : f;
+  cambiarDia();
+});
+$('f-fecha-hoy').addEventListener('click', () => { if (!fechaDia) return; fechaDia = ''; avisoPeriodo(''); cambiarDia(); });
+$('f-semanas').addEventListener('click', (e) => {
+  const n = Number(e.target.closest?.('[data-semanas]')?.dataset.semanas);
+  if (!SEMANAS_DIA.includes(n) || n === semanasDia) return;
+  semanasDia = n;
+  cambiarDia();
+});
+
 function avisoBono(texto, ok) { $('aviso-bono').textContent = texto; $('aviso-bono').style.color = ok ? 'var(--bien)' : 'var(--mal)'; }
 $('equipo-config').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -2430,7 +2572,7 @@ document.addEventListener('click', (e) => {
   if (!tablas.length) return;
   const titulo = panel.querySelector('h4').cloneNode(true);
   titulo.querySelector('.subtitulo')?.remove();
-  const { desde, hasta } = rangoActual();
+  const { desde, hasta } = vistaActual === 'dia' ? { desde: datosDia?.fecha ?? (fechaDia || hoyTienda()), hasta: datosDia?.fecha ?? (fechaDia || hoyTienda()) } : rangoActual();
   const archivo = nombreCsv(vistaActual, titulo.textContent, desde, hasta, tiendaActual);
   const url = URL.createObjectURL(new Blob([csvDeTablas(tablas)], { type: 'text/csv;charset=utf-8' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: archivo });
