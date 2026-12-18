@@ -1038,7 +1038,10 @@ test('la tienda acepta el reporte del socio con el abono, o lo rechaza con motiv
     const segundo = await reportarPortal(p, auth, folio);
     assert.equal(segundo.status, 201, JSON.stringify(segundo.body));
     // El abono que registra la tienda acepta el reporte en el mismo batch y el apartado pasa a 7 días.
-    const abono = await p.pedir(`/api/pedidos/${folio}/abonos`, { id: crypto.randomUUID(), importe: 10000, forma_pago: 'efectivo', caja: 'Caja 1' });
+    // #1161: es la transferencia reportada («Registrar pago» llena su clave); un abono en efectivo ya no la da por llegada.
+    const claveReporte = p.db.prepare('select clave_rastreo from pagos_reportados order by id desc limit 1').get()!.clave_rastreo;
+    const abono = await p.pedir(`/api/pedidos/${folio}/abonos`, { id: crypto.randomUUID(), importe: 10000, forma_pago: 'transferencia', caja: 'Caja 1',
+      clave_rastreo: claveReporte, monto_transferido: 10000 });
     assert.equal(abono.status, 200, JSON.stringify(abono.cuerpo));
     const aceptado = p.db.prepare("select estado from pagos_reportados order by id desc limit 1").get()!;
     assert.equal(aceptado.estado, 'aceptado');
