@@ -5,6 +5,7 @@ import worker from './worker.mjs';
 import { RESPALDO, respuestaFijaConClave } from './respuestas.mjs';
 import { HERRAMIENTAS, PAUSA_SEGUNDOS, RETENCION_SEGUNDOS, UBICACION, esFinDeConversacion, generarRespuesta, interpretar, promptDe } from './asistente.mjs';
 import { MAX_TARJETAS } from './limites.mjs';
+import { horaDeTienda } from './sucursales.mjs';
 
 // #1125: el guion cambia por fecha de tienda. Las pruebas del guion de siempre usan una fecha sin bono (21/12/2026 12:00 hora de tienda).
 const SIN_BONO = Date.parse('2026-12-21T18:00:00Z');
@@ -737,7 +738,7 @@ test('#1047: sin teléfono, texto de quien trae solo BSUID: contesta con `recipi
     assert.equal(env.EVENTS.guardados.has(`historial:${ANA}`), true);
     assert.equal(env.EVENTS.guardados.has(`pausado:${ANA}`), true);
     assert.equal(env.EVENTS.guardados.has(`avisado:${ANA}`), true);
-    assert.equal(env.EVENTS.guardados.has(`cuota:${new Date().toISOString().slice(0, 10)}:${ANA}`), true);
+    assert.equal(env.EVENTS.guardados.has(`cuota:${horaDeTienda().fecha}:${ANA}`), true);
     const salida = [...env.EVENTS.guardados.entries()].find(([k]) => k.startsWith('saliente:'));
     assert.equal(JSON.parse(salida[1]).para, ANA);
     assert.deepEqual(avisosDe(tienda), [{ motivo: 'escalada' }]);
@@ -972,4 +973,27 @@ test('#1161 (WA-07): «la ED-… en qué sucursal» va al modelo (sabe dónde es
     await generarRespuesta([], '¿tienen chamarras en Salk?', 'clave', consultar);
     assert.deepEqual(urls, [{ q: 'chamarra', tienda: 'salk' }]);
   } finally { globalThis.fetch = original; }
+});
+
+test('#1161 (WA-19): si el envío a Meta falla por red en un mensaje, los demás del mismo evento sí se contestan', async () => {
+  const original = globalThis.fetch;
+  const enviados = [];
+  globalThis.fetch = async (url, opciones) => {
+    if (JSON.parse(opciones.body).to === '5214421111111') throw new TypeError('fetch failed');   // la red falla con ese chat
+    enviados.push(JSON.parse(opciones.body).to);
+    return new Response(JSON.stringify({ messages: [{ id: 'wamid.ok' }] }), { status: 200 });
+  };
+  const error = mock.method(console, 'error', () => {});
+  try {
+    const env = entorno();
+    await correr(env, [texto('red1', '5214421111111', 'horario'), texto('red2', '5214422222222', 'horario')]);
+    assert.deepEqual(enviados, ['5214422222222']);
+    // Un KV que falla con el primero tampoco tumba al segundo.
+    const get = env.EVENTS.get;
+    let veces = 0;
+    env.EVENTS.get = async (...a) => { if (veces++ === 0) throw new Error('kv'); return get(...a); };
+    await correr(env, [texto('red3', '5214423333333', 'horario'), texto('red4', '5214424444444', 'horario')]);
+    assert.ok(enviados.includes('5214424444444'));
+    assert.ok(error.mock.calls.some((c) => /whatsapp_mensaje_fallo/.test(c.arguments[0])));
+  } finally { globalThis.fetch = original; error.mock.restore(); }
 });

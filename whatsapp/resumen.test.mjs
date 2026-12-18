@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
 import { respuestaFijaConClave } from './respuestas.mjs';
-import { SUCURSALES } from './sucursales.mjs';
+import { horaDeTienda, SUCURSALES } from './sucursales.mjs';
 import { herramientaUsada } from './resumen.mjs';
 import { CLAVES_FIJAS, RESOLUCIONES, TIPOS, blobsDeResumen } from '../app/public/resumen-whatsapp.js';
 
@@ -150,7 +150,7 @@ test('con la cuota del número agotada el resumen dice sin_cuota', async () => {
   const r = red([]);
   const t = tienda();
   try {
-    const hoy = new Date().toISOString().slice(0, 10);
+    const hoy = horaDeTienda().fecha;   // #1161: día de tienda
     const env = entorno({ [`cuota:${hoy}:${TEL}`]: '25' }, { TIENDA: t });
     await correr(env, [texto('wamid.Q1', TEL, 'quiero saber si tienen una chamarra de piel color vino en talla grande')]);
     assert.deepEqual(t.resumenes.map((x) => x.resolucion), ['sin_cuota']);
