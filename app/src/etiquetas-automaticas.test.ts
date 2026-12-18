@@ -52,7 +52,7 @@ test('desde filtra en servidor antes del tope de 2000 y combina el estado sin ca
   try {
     for (let i = 0; i < 2001; i++) agregar(t, ANTES);
     const listo = agregar(t), pendiente = agregar(t, DESPUES, 'pendiente');
-    assert.equal((await t.pedir('/api/borradores')).cuerpo.length, 2000);
+    assert.equal((await t.pedir('/api/borradores')).cuerpo.length, 2003);   // DAT-05 (#1161): las que siguen sin código no caen por el tope (aquí ninguna tiene código)
     const nuevas = await t.pedir(`/api/borradores?desde=${DESDE}`);
     assert.equal(nuevas.status, 200);
     assert.deepEqual(nuevas.cuerpo.map((p: any) => p.id), [listo, pendiente]);
