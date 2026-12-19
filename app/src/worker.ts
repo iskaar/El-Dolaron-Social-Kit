@@ -36,6 +36,7 @@ import { avisosDePedidos, marcarRenglon, type Accion } from './avisos-pedidos.ts
 import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
+import { configBienvenida, mandarBienvenida } from './bienvenida-whatsapp.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
@@ -3476,6 +3477,12 @@ export default {
 
       if (pathname === '/api/socios/codigo' && request.method === 'POST')
         return await buscarPorCodigo(request, env);
+      // #1150: bienvenida automática por WhatsApp del socio que esta sesión acaba de registrar.
+      if (pathname === '/api/socios/bienvenida') {
+        if (request.method === 'GET') return configBienvenida(env);
+        if (request.method === 'POST') return await mandarBienvenida(request, env, correo);
+        return json({ error: 'Metodo no permitido.' }, 405);
+      }
       if (pathname === '/api/socios/legal' && request.method === 'GET')
         return json({ disponible:basesListas(env), bases:env.PORTAL_BASES_TEXTO || '', aviso:env.PORTAL_AVISO_TEXTO || '' });
 
