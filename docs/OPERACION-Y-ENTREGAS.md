@@ -57,6 +57,21 @@ Opciones: `--ensayo` hace todo menos migrar y desplegar (`wrangler deploy --dry-
 
 El script no sabe si una migración ya se aplicó (no hay tabla de registro): por eso nunca aplica una por su cuenta y exige que se le diga qué hacer con cada archivo nuevo. El orden sigue siendo sandbox primero y luego producción.
 
+### El mismo script desde GitHub
+
+`.github/workflows/deploy-app.yml` (Issue #1190) corre ese script en GitHub: Actions → «Deploy de la app» → «Run workflow». Solo se dispara a mano; no corre en push ni con horario. Usa el secreto `CLOUDFLARE_API_TOKEN` del repo y no necesita una máquina con Wrangler.
+
+| Campo del botón | Equivale a |
+| --- | --- |
+| Destino | `sandbox` o `prod`. Para `prod`, el flujo debe lanzarse desde `main`. |
+| Ensayo (marcado por omisión) | `--ensayo`. Hay que desmarcarlo para desplegar de verdad. |
+| Migraciones | `--migracion`, separadas por comas. |
+| Las migraciones nuevas ya están en el D1 | `--migraciones-aplicadas` |
+| Commit del despliegue anterior | `--desde` |
+| Desplegar también el asistente | `--asistente` |
+
+El resultado sale en el resumen de la corrida, con los mismos renglones que en la máquina y el comando de regreso. El repo es público: el flujo no sube la bitácora completa y el script quita las direcciones de correo de lo que imprime. Las reglas no cambian por usar el botón: nadie lo dispara, tampoco un agente, sin la instrucción vigente de Isaac para ese destino y esas migraciones.
+
 ## Recuperación
 
 Un [rollback de Worker](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) no restaura D1 ni R2. Por ello, la reversión preferida de código requiere esquema compatible; para datos, decidir reparación hacia adelante o restauración ensayada con conciliación de operaciones posteriores. Nunca prometer recuperar ventas recientes a partir de un respaldo anterior sin reconciliarlas.
