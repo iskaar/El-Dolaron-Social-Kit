@@ -47,7 +47,7 @@ function montar(pedido: object, socioRespuesta: { ok: boolean; cuerpo: object } 
     },
   };
   const caja = runInNewContext(`let socio = ${JSON.stringify(inicial.socio ?? null)}, valesCargados = ${JSON.stringify(inicial.vales ?? [])}, busquedaSocio = 0,
-    cobrando = false, valesPrueba = false, codigoSocio = '', codigoLlegada = '', usarTodos = false, idVenta = null, lineas = [], pedidoCargado = null, cobroIncierto = null;
+    cobrando = false, valesPrueba = false, codigoSocio = '', codigoLlegada = '', usarTodos = false, whatsappCodigo = false, whatsappEnviado = null, idVenta = null, lineas = [], pedidoCargado = null, cobroIncierto = null;
     const ticketEnDuda = () => false;
     ${entre('function cambiarTicket(', '// Pedido por WhatsApp cargado')}
     ${entre('function pintarSocio()', "$('buscar-socio').addEventListener")}
