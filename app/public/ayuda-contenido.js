@@ -224,7 +224,7 @@ export const ESCENARIOS = [
     pasos: [
       'Haz clic en el campo grande de arriba y escribe el número de la etiqueta (por ejemplo, 9001 o ED-009001).',
       'Presiona Enter.',
-      'Si no sale, escribe parte del nombre: abajo del campo aparecen sugerencias. Toca la que sea, o elige una con las flechas ↑ ↓ y presiona Enter.',
+      'Si no sale, escribe parte del nombre, la marca o la talla (por ejemplo, levis jeans): abajo del campo aparecen sugerencias. Toca la que sea, o elige una con las flechas ↑ ↓ y presiona Enter.',
       'Si tampoco, toca «Cámara» y apunta al código.',
     ],
     ojo: 'Si presionas Enter con un nombre sin elegir una sugerencia, la caja dice «Código no encontrado:» pero el texto se queda en el campo para que sigas buscando.',
