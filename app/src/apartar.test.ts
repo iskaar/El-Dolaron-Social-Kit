@@ -392,8 +392,12 @@ test('portal.html: el formulario del invitado usa los tipos nativos, labels real
   assert.match(form, /<textarea[^>]*id="contacto-direccion"[^>]*autocomplete="street-address"[^>]*maxlength="300"/);
   assert.match(form, /Mercado Pago/);
   assert.match(form, /30 minutos/);
-  // Sin aviso de privacidad de compras en línea publicado, el formulario no lo enlaza ni dice que se acepta uno (ver el reporte de la Tarea 11).
-  assert.doesNotMatch(form, /privacidad/i);
+  // Antes de «Ir a pagar» dice qué pasa si falta una pieza y enlaza la política de privacidad, en una sección que sí existe en el sitio.
+  const antes = form.slice(0, form.indexOf('contacto-enviar'));
+  assert.match(antes, /Si alguna no aparece, te reembolsamos su precio/);
+  const ancla = /href="https:\/\/eldolaron\.com\/politica-de-privacidad#([\w-]+)"/.exec(antes);
+  assert.ok(ancla, 'enlaza la política de privacidad');
+  assert.ok(readFileSync('../site/public/politica-de-privacidad.html', 'utf8').includes(`<section id="${ancla[1]}">`), ancla[1]);
   // El botón de tarjeta vive en el resumen, oculto hasta que la config diga que hay pago en línea.
   assert.match(html, /<button class="apartar-tarjeta" type="button" hidden>/);
   assert.match(html, /<form class="apartar-contacto" hidden novalidate>/);
