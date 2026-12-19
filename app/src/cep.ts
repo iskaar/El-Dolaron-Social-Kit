@@ -10,6 +10,9 @@
 import { quienEsServicio, tiendaDeCaja } from './cuentas.ts';
 import { pushADuenos } from './push.ts';
 import { correoADuenos } from './avisos.ts';
+import { abonoVerificado } from './pedidos.ts';
+import { avisarChat } from './whatsapp-cliente.ts';
+import { anticipoMinimoDe } from '../public/venta.js';
 
 const json = (cuerpo: unknown, status = 200) =>
   new Response(JSON.stringify(cuerpo), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -24,11 +27,21 @@ const POR_VALIDAR = ['no_encontrada', 'no_coincide'];
 const pesos = (centavos: number) => `$${(centavos / 100).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /** /api/cep/*: solo el service token de la PC de la caja (CEP_CLIENT_ID). Cerrado por omision; una persona, ni el dueno, entra aqui. */
-export async function rutaCep(request: Request, env: Env, url: URL): Promise<Response> {
+export async function rutaCep(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const servicio = await quienEsServicio(request, env, url.hostname);
   if (!servicio || !env.CEP_CLIENT_ID || servicio !== env.CEP_CLIENT_ID) return json({ error: 'Sin sesion.' }, 401);
-  if (url.pathname === '/api/cep/pendientes' && request.method === 'GET') return pendientes(env);
-  if (url.pathname === '/api/cep/resultado' && request.method === 'POST') return resultado(request, env, url.origin);
+  if (url.pathname === '/api/cep/pendientes' && request.method === 'GET') {
+    // #1154: `?tipo=reporte` = solo los pagos reportados por WhatsApp; `?tipo=todo` = ambos. Sin `tipo`, solo las transferencias de
+    // caja, como antes: un script viejo (que no devuelve `tipo` en el resultado) nunca recibe un reporte.
+    const tipo = url.searchParams.get('tipo');
+    const reportes = tipo === 'reporte' || tipo === 'todo' ? await reportesPorVerificar(env) : [];
+    const transferencias = tipo === 'reporte' ? [] : await pendientes(env);
+    return json({ transferencias: [...reportes, ...transferencias] });   // primero los reportes: hay una persona esperando en el chat
+  }
+  if (url.pathname === '/api/cep/resultado' && request.method === 'POST') {
+    const c = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    return c.tipo === 'reporte' ? resultadoDeReporte(c, env, ctx, url.origin) : resultado(c, env, url.origin);
+  }
   return json({ error: 'Ruta no encontrada.' }, 404);
 }
 
@@ -39,7 +52,7 @@ export async function rutaCep(request: Request, env: Env, url: URL): Promise<Res
  * La segunda consulta usa un dia antes. Sin banco emisor no se puede consultar.
  * La CLABE y el banco que reciben no se guardan aqui: viven en la configuracion local de la PC.
  */
-async function pendientes(env: Env): Promise<Response> {
+async function pendientes(env: Env) {
   const hace = (ms: number) => new Date(Date.now() - ms).toISOString();
   const { results } = await env.DB.prepare(
     `select id, clave_rastreo, monto, banco_emisor, cep_intentos,
@@ -49,9 +62,9 @@ async function pendientes(env: Env): Promise<Response> {
        and ((cep_intentos = 0 and registrado_en <= ?) or (cep_intentos = 1 and cep_ultimo_intento <= ?))
      order by registrado_en limit 10`,
   ).bind(hace(ESPERA_PRIMERA_S * 1000), hace(ESPERA_REINTENTO_MIN * 60_000)).all<{ id: number; clave_rastreo: string; monto: number; banco_emisor: string; cep_intentos: number; fecha: string }>();
-  return json({ transferencias: results.map((f) => ({
+  return results.map((f) => ({
     id: f.id, clave: f.clave_rastreo, monto: f.monto, banco_emisor: f.banco_emisor, fecha: f.fecha, intento: f.cep_intentos + 1,
-  })) });
+  }));
 }
 
 /**
@@ -59,8 +72,7 @@ async function pendientes(env: Env): Promise<Response> {
  * o `no_existe`. El Worker decide el estado: monto y cuenta se comparan aqui, con lo guardado. Repetir el mismo reporte
  * (o reportar uno viejo) no cambia nada y devuelve el estado actual: gana el primero.
  */
-async function resultado(request: Request, env: Env, origen: string): Promise<Response> {
-  const c = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+async function resultado(c: Record<string, unknown>, env: Env, origen: string): Promise<Response> {
   const { id, intento } = c;
   if (!Number.isInteger(id) || !Number.isInteger(intento) || !['encontrada', 'no_existe'].includes(String(c.estado)))
     return json({ error: 'Reporte inválido.' }, 400);
@@ -82,6 +94,138 @@ async function resultado(request: Request, env: Env, origen: string): Promise<Re
   if (!r.meta.changes) return json({ ok: true, estado: f.cep_estado, repetido: true });
   if (POR_VALIDAR.includes(estado)) await avisarDueno(env, origen, f.monto, estado);
   return json({ ok: true, estado });
+}
+
+/* ---------- Pagos reportados por WhatsApp (#1154, parte 2) ---------- */
+
+/** Tres consultas como máximo por reporte: al minuto, 5 minutos después y 30 minutos después (esa, con un día menos). */
+const MAX_INTENTOS_REPORTE = 3;
+const ESPERA_SEGUNDA_MIN = 5;
+/** Un reporte en cola que nadie verificó en este tiempo (el script no corre, o Banxico pide captcha) pasa a revisión de la tienda. */
+const VENCE_COLA_MIN = 60;
+const NO_CONFIRMADO = {
+  no_encontrada: 'Banxico no encontró la transferencia',
+  no_coincide: 'el comprobante no coincide con lo que registró Banxico',
+  banxico_ok: 'Banxico confirmó la transferencia, pero no se pudo registrar sola',
+  sin_verificar: 'no se pudo consultar a Banxico',
+} as const;
+
+/** UUID estable del abono de un reporte: reportar dos veces el mismo resultado no registra dos abonos. */
+async function uuidDe(texto: string) {
+  const hex = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Los pagos reportados por WhatsApp que toca consultar ahora, con la misma forma que una transferencia más `tipo: 'reporte'` (el script lo
+ * devuelve en el resultado). La fecha sigue la regla de `pendientes`: día de tienda del reporte, o el del comprobante si es anterior; la
+ * tercera consulta usa un día menos. Solo reportes sin revisar: si la tienda ya lo registró o lo rechazó, sale de la cola.
+ */
+async function reportesPorVerificar(env: Env) {
+  const hace = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const { results } = await env.DB.prepare(
+    `select id, clave_rastreo, monto, banco_emisor, cep_intentos,
+       date(min(substr(datetime(reportado_en, '-6 hours'), 1, 10), coalesce(fecha_comprobante, '9999-12-31')), '-' || (cep_intentos >= 2) || ' days') as fecha
+     from pagos_reportados
+     where estado = 'pendiente' and cep_estado = 'pendiente' and clave_rastreo is not null and banco_emisor is not null and monto is not null
+       and ((cep_intentos = 0 and reportado_en <= ?) or (cep_intentos = 1 and cep_ultimo_intento <= ?) or (cep_intentos = 2 and cep_ultimo_intento <= ?))
+     order by reportado_en limit 10`,
+  ).bind(hace(ESPERA_PRIMERA_S * 1000), hace(ESPERA_SEGUNDA_MIN * 60_000), hace(ESPERA_REINTENTO_MIN * 60_000))
+    .all<{ id: number; clave_rastreo: string; monto: number; banco_emisor: string; cep_intentos: number; fecha: string }>();
+  return results.map((f) => ({ tipo: 'reporte' as const,
+    id: f.id, clave: f.clave_rastreo, monto: f.monto, banco_emisor: f.banco_emisor, fecha: f.fecha, intento: f.cep_intentos + 1 }));
+}
+
+interface Reporte { id: number; pedido_id: string; folio: number; clave_rastreo: string; banco_emisor: string; monto: number;
+  comprobante_key: string | null; fecha_comprobante: string | null; estado: string; cep_estado: string; cep_intentos: number }
+
+/**
+ * El script reporta la consulta de un pago reportado. Si Banxico confirma que ese monto llegó a la cuenta de la tienda, la app registra
+ * el abono sola (`aplicarReporte`) y la persona recibe su «pago confirmado» en el chat. Si no lo encuentra tras los tres intentos, no
+ * coincide o no se pudo registrar, el reporte sigue pendiente en /pedidos y se avisa a gerencia y a la persona. Gana el primer reporte.
+ */
+async function resultadoDeReporte(c: Record<string, unknown>, env: Env, ctx: ExecutionContext, origen: string): Promise<Response> {
+  const { id, intento } = c;
+  if (!Number.isInteger(id) || !Number.isInteger(intento) || !['encontrada', 'no_existe'].includes(String(c.estado)))
+    return json({ error: 'Reporte inválido.' }, 400);
+  if (c.estado === 'encontrada' && (!Number.isSafeInteger(c.monto_cep) || typeof c.cuenta_ok !== 'boolean'))
+    return json({ error: 'Falta el monto del CEP o si la cuenta coincide.' }, 400);
+  const f = await env.DB.prepare(`select r.id, r.pedido_id, d.folio, r.clave_rastreo, r.banco_emisor, r.monto, r.comprobante_key, r.fecha_comprobante,
+      r.estado, r.cep_estado, r.cep_intentos from pagos_reportados r join pedidos d on d.id = r.pedido_id where r.id = ?`).bind(id).first<Reporte>();
+  if (!f) return json({ error: 'El reporte no existe.' }, 404);
+  if (f.estado !== 'pendiente' || f.cep_estado !== 'pendiente' || intento !== f.cep_intentos + 1) return json({ ok: true, estado: f.cep_estado, repetido: true });
+
+  const estado = c.estado === 'encontrada'
+    ? (c.monto_cep === f.monto && c.cuenta_ok ? 'banxico_ok' : 'no_coincide')
+    : (f.cep_intentos + 1 >= MAX_INTENTOS_REPORTE ? 'no_encontrada' : 'pendiente');
+  const r = await env.DB.prepare(`update pagos_reportados set cep_estado = ?, cep_intentos = cep_intentos + 1, cep_ultimo_intento = ?
+     where id = ? and estado = 'pendiente' and cep_estado = 'pendiente' and cep_intentos = ?`)
+    .bind(estado, new Date().toISOString(), id, f.cep_intentos).run();
+  if (!r.meta.changes) return json({ ok: true, estado: f.cep_estado, repetido: true });
+  if (estado === 'pendiente') return json({ ok: true, estado });
+  const aplicado = estado === 'banxico_ok' && await aplicarReporte(env, ctx, f, c.monto_cep as number);
+  if (!aplicado) await pedirRevision(env, f, estado, origen);
+  return json({ ok: true, estado, aplicado });
+}
+
+/**
+ * Registra el abono de un reporte que Banxico confirmó. Solo si lo transferido cubre el apartado (o lo que falta, si es menos) y no pasa
+ * de lo que falta: menos que el apartado o un excedente lo decide una persona. Devuelve false si no se registró. Nunca lanza.
+ */
+async function aplicarReporte(env: Env, ctx: ExecutionContext, f: Reporte, montoCep: number): Promise<boolean> {
+  try {
+    const p = await env.DB.prepare(`select d.saldo, d.envio, (select coalesce(sum(precio * cantidad), 0) from pedido_lineas where pedido_id = d.id) as subtotal
+      from pedidos d where d.id = ?`).bind(f.pedido_id).first<{ saldo: number; envio: number; subtotal: number }>();
+    if (!p) return false;
+    const falta = p.subtotal + p.envio - p.saldo;
+    if (falta <= 0 || montoCep > falta || montoCep < Math.min(anticipoMinimoDe(p.subtotal), falta)) return false;
+    const movimiento = await uuidDe(`cep-reporte:${f.id}`);
+    const r = await abonoVerificado(f.folio, { id: movimiento, importe: montoCep, clave_rastreo: f.clave_rastreo, monto_transferido: montoCep,
+      banco_emisor: f.banco_emisor, comprobante_key: f.comprobante_key, fecha_comprobante: f.fecha_comprobante }, env, ctx);
+    if (r.status !== 200) { console.error(JSON.stringify({ mensaje: 'abono verificado no registrado', status: r.status })); return false; }
+    // La transferencia nació con el abono como «por cajero, pendiente»: ya la confirmó Banxico, no vuelve a la cola.
+    await env.DB.prepare(`update transferencias_spei set verificacion = 'banxico', cep_estado = 'banxico_ok', cep_intentos = 1, cep_ultimo_intento = ?
+      where movimiento_id = ? and cep_estado = 'pendiente'`).bind(new Date().toISOString(), movimiento).run();
+    return true;
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'abono verificado fallido', tipo: (error as Error)?.name ?? '' }));
+    return false;
+  }
+}
+
+/** Banxico no lo resolvió: el reporte sigue pendiente en /pedidos. Aviso a gerencia (sin clave ni datos del cliente) y a la persona en su chat. Nunca lanza. */
+async function pedirRevision(env: Env, f: { pedido_id: string; folio: number }, estado: keyof typeof NO_CONFIRMADO, origen?: string) {
+  const titulo = 'Pago por revisar';
+  const cuerpo = `P-${f.folio} (WhatsApp): ${NO_CONFIRMADO[estado]}. Revísalo en Pedidos: regístralo o recházalo.`;
+  try {
+    if (!await pushADuenos(env, titulo, cuerpo, '/pedidos')) await correoADuenos(env, titulo, origen ? `${cuerpo}\n\n${origen}/pedidos` : cuerpo);
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'aviso de pago por revisar fallido', error: String(error) }));
+  }
+  await avisarChat(env, f.pedido_id, `Todavía no pude confirmar con el banco tu pago de P-${f.folio}. El equipo lo revisa y te avisa por este chat.`);
+}
+
+/**
+ * Cron: reportes que llevan más de una hora en cola sin resolverse (el script no corre o Banxico se lo impide). Dejan la cola y pasan a
+ * revisión de la tienda, con su aviso: nunca se quedan callados. Devuelve cuántos. Nunca lanza.
+ */
+export async function vencerVerificaciones(env: Env, ahora = Date.now()): Promise<number> {
+  try {
+    const { results } = await env.DB.prepare(`select r.id, r.pedido_id, d.folio from pagos_reportados r join pedidos d on d.id = r.pedido_id
+      where r.estado = 'pendiente' and r.cep_estado = 'pendiente' and r.reportado_en <= ? order by r.reportado_en limit 20`)
+      .bind(new Date(ahora - VENCE_COLA_MIN * 60_000).toISOString()).all<{ id: number; pedido_id: string; folio: number }>();
+    let n = 0;
+    for (const f of results) {
+      const r = await env.DB.prepare("update pagos_reportados set cep_estado = 'no_encontrada' where id = ? and estado = 'pendiente' and cep_estado = 'pendiente'").bind(f.id).run();
+      if (!r.meta.changes) continue;
+      n++;
+      await pedirRevision(env, f, 'sin_verificar');
+    }
+    return n;
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'vencer verificaciones fallido', tipo: (error as Error)?.name ?? '' }));
+    return 0;
+  }
 }
 
 /** Push al dueno (como el boton «Ayuda»); sin dispositivo que lo reciba, correo. Sin clave ni datos del cliente. Un fallo se registra y no tumba el reporte: la lista de Avisos ya la trae. */
