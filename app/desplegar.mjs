@@ -155,10 +155,22 @@ export function evaluarHumo(esperado, respuesta) {
   return null;
 }
 
-/** El CI de GitHub cubre este commit: están las pruebas de la app y todo terminó bien. */
+// Los checks de .github/workflows/validate.yml. Los demás (el despliegue del sitio, o el de la app
+// cuando este script corre desde deploy-app.yml) no dicen nada sobre si el commit está validado.
+const CHECKS_DE_VALIDACION = ['app', 'validate-assets'];
+
+/** El CI de GitHub validó este commit: cada check de validación corrió y todas sus corridas terminaron bien. */
 export function ciVerde(checkRuns) {
-  if (!Array.isArray(checkRuns) || !checkRuns.some((r) => r.name === 'app')) return false;
-  return checkRuns.every((r) => r.status === 'completed' && ['success', 'skipped', 'neutral'].includes(r.conclusion));
+  if (!Array.isArray(checkRuns)) return false;
+  return CHECKS_DE_VALIDACION.every((nombre) => {
+    const corridas = checkRuns.filter((r) => r.name === nombre);
+    return corridas.length > 0 && corridas.every((r) => r.status === 'completed' && r.conclusion === 'success');
+  });
+}
+
+/** Lo que se imprime puede acabar en un registro público (Actions): sin direcciones de correo. */
+export function sinCorreos(texto) {
+  return String(texto ?? '').replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '‹correo›');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -191,7 +203,7 @@ const wrangler = (args, opciones) => correr(process.execPath, [WRANGLER, ...args
 const cola = (texto, n = 15) => texto.trim().split('\n').slice(-n).join('\n');
 const corto = (id) => (id ?? '').slice(0, 8);
 const conConfig = (config) => (config ? ['--config', config] : []);
-const linea = (marca, etiqueta, texto) => console.log(`${marca} ${etiqueta}: ${texto}`);
+const linea = (marca, etiqueta, texto) => console.log(sinCorreos(`${marca} ${etiqueta}: ${texto}`));
 
 function estadoDespliegue(config) {
   const r = wrangler(['deployments', 'status', '--json', ...conConfig(config)]);
@@ -370,7 +382,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } catch (e) {
     if (!(e instanceof Alto)) throw e;
     linea('✗', e.paso, e.message);
-    if (e.detalle) console.log(e.detalle.replace(/^/gm, '    '));
+    if (e.detalle) console.log(sinCorreos(e.detalle).replace(/^/gm, '    '));
     process.exitCode = 1;
   }
   if (archivoBitacora) console.log(`  Bitácora: ${relative(process.cwd(), archivoBitacora) || archivoBitacora}`);
