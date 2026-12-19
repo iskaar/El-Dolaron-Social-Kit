@@ -141,6 +141,7 @@ const PANTALLAS: Record<string, Rol[]> = {
   // Issue #287: mensajes de clientes por WhatsApp; datos personales, solo el dueño.
   '/mensajes': DUENO,
   '/contactos': DUENO,   // #1045: registro de contactos de WhatsApp (teléfonos): solo gerencia
+  '/clientes': DUENO,    // Directorio de socios y bitácora completa de Dolarones: solo gerencia
   '/gastos': AUXILIAR,
   '/dinero': ['finanzas'],   // #909: recoger el efectivo de los cortes por tienda (gerencia); #910: `finanzas` la ve sin botones
   '/nomina': AUXILIAR,
@@ -173,6 +174,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/mensajes' || ruta === '/api/mensajes/responder') return DUENO;
   if (ruta === '/api/aprobaciones' || ruta.startsWith('/api/aprobaciones/')) return DUENO;   // #1075: solo gerencia lista, aprueba y deshace lo capturado en entrenamiento
   if (ruta === '/api/contactos' || ruta === '/api/contactos.csv' || ruta.startsWith('/api/contactos/')) return DUENO;   // #1045: lectura, CSV y toda escritura, solo gerencia
+  if (ruta === '/api/clientes' || ruta.startsWith('/api/clientes/')) return DUENO;   // Directorio de socios y sesiones confidenciales: solo gerencia
   // #909: solo gerencia, explícito aunque sea el valor por omisión. #910: `finanzas` solo lee el saldo (GET /api/dinero); toda escritura es de gerencia.
   if (ruta === '/api/dinero' || ruta.startsWith('/api/dinero/')) return ruta === '/api/dinero' && metodo === 'GET' ? ['finanzas'] : DUENO;
   if (ruta === '/api/cm' || ruta.startsWith('/api/cm/')) return DUENO;
@@ -646,6 +648,9 @@ export async function guardarCuenta(request: Request, env: Env): Promise<Respons
     ...(cobra && !cambioTienda ? [] : [env.DB.prepare('delete from sesiones_cajero where correo = ?').bind(correo)]),
   ]).then(() => null, sinDueno);
   if (fallo) return fallo;
+  if (!(activo && roles.includes('dueno'))) {
+    try { await env.DB.prepare('delete from sesiones_confidenciales where correo = ?').bind(correo).run(); } catch { /* tabla ausente antes de migracion 109 */ }
+  }
   const guardado = await leerUsuario(env, correo);
   const { telefono: guardadoTel } = (await env.DB.prepare('select telefono from usuarios where correo = ?').bind(correo).first<{ telefono: string }>()) ?? { telefono: '' };
   return json({ correo, nombre, roles, activo, caja: guardado?.caja ?? '', tienda: guardado?.tienda ?? '', editar_inventario: guardado?.editar_inventario ?? false, telefono: guardadoTel });
