@@ -52,7 +52,8 @@ test('el sitio de inicio (index.html) tiene las mismas tiendas, grupos y datos d
   assert.ok(indexHtml.includes('<dd>Efectivo, transferencia y tarjeta</dd>'));
   assert.ok(indexHtml.includes('WhatsApp: 444 543 7754'));
   // Lo mismo, dicho por el asistente.
-  assert.match(respuestaPara('apartar'), /\$100.*7 días.*cualquiera de las 3 tiendas/);
+  // #1161 (WA-08): «en cualquiera de las 3 tiendas» es la regla del mostrador; por el chat se recoge en la tienda donde está la pieza.
+  assert.match(respuestaPara('apartar'), /\$100.*7 días en la tienda donde está/);
   assert.match(respuestaPara('envios'), /viernes.*jueves a las 8 p\. m\..*\$99.*gratis desde \$1,000/s);
   assert.match(PROMPT, /efectivo, transferencia y tarjeta/);
   assert.match(PROMPT, /cuestan \$99 y son gratis desde \$1,000/);
