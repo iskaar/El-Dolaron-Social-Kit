@@ -11,7 +11,7 @@ import * as venta from '../public/venta.js';
 import { textoWhatsApp, telefonoInteresado, codigoDeRespuesta, enlaceApartar, textoSeguimiento, compartirTarjetas, crearTarjeta, partirNombre,
   fechaLegible, horaLegible, tituloLista, textoAvisoCliente, textoBienvenidaSocio, enlaceCliente, estadoMia, agruparMias,
   GRUPOS_MIAS, grupoMia, tableroMias, urgeMia, pasoMia, historiaMia, avanceEscalon, textoFaltaEscalon, escalonDe, comisionMes, gananciasDe, mesesDe,
-  diaLegible, semanaLegible, nombreMes } from '../public/vender.js';
+  diaLegible, semanaLegible, nombreMes, tiendaSugerida, notaRecoge, otraLaQuiere } from '../public/vender.js';
 
 function pieza(db: DatabaseSync, cambios: Record<string, unknown> = {}) {
   const id = crypto.randomUUID();
@@ -1544,4 +1544,78 @@ test('#987 vender.html pide la frase en paralelo con la tarjeta, con plazo de 10
   assert.match(funcion, /AbortSignal\.timeout\?\.\(10_000\)/);
   assert.match(funcion, /catch \{ \/\* el nombre basta \*\/ \}/);
   assert.ok(!/resultado\(|decir\(/.test(funcion), 'un fallo no muestra aviso');
+});
+
+/* ---------- #1161: arreglos de la auditoría (vender) ---------- */
+
+const TRES = [{ clave: 'soledad', nombre: 'Soledad' }, { clave: 'salk', nombre: 'Avenida Salk' }, { clave: 'romero', nombre: 'Coronel Romero' }];
+
+test('#1161 VEN-01: la tienda donde se recoge por omisión es donde ya está la pieza; repartida, la propia o Soledad', () => {
+  assert.equal(tiendaSugerida([['Avenida Salk']], TRES, ''), 'salk', 'solo en Salk: Salk, aunque la cuenta no tenga tienda');
+  assert.equal(tiendaSugerida([['Avenida Salk']], TRES, 'romero'), 'salk', 'la tienda de la cuenta no gana a donde está la pieza');
+  assert.equal(tiendaSugerida([['Soledad', 'Avenida Salk']], TRES, 'salk'), 'salk', 'en varias: la propia si la tiene');
+  assert.equal(tiendaSugerida([['Soledad', 'Avenida Salk']], TRES, 'romero'), 'soledad', 'en varias sin la propia: la primera (Soledad)');
+  assert.equal(tiendaSugerida([['Soledad'], ['Avenida Salk']], TRES, 'romero'), 'romero', 'repartidas: la propia');
+  assert.equal(tiendaSugerida([['Soledad'], ['Avenida Salk']], TRES, ''), 'soledad', 'repartidas y sin propia: Soledad');
+  assert.equal(tiendaSugerida([undefined], TRES, 'otra'), 'soledad', 'sin datos de la pieza ni tienda válida: Soledad');
+  assert.equal(tiendaSugerida([['Avenida Salk']], [], ''), '', 'sin lista de tiendas no se elige nada');
+  assert.equal(notaRecoge([['Avenida Salk']], 'Avenida Salk'), 'La pieza ya está en Avenida Salk.');
+  assert.equal(notaRecoge([['Avenida Salk']], 'Soledad'), 'La pieza está en Avenida Salk: esa tienda la manda a Soledad y se avisa cuando llegue.');
+  assert.equal(notaRecoge([undefined], 'Soledad'), '');
+});
+
+test('#1161 VEN-01: «Ya la vendí» parte de la tienda donde está la pieza y lo dice en el diálogo', () => {
+  const html = readFileSync('public/vender.html', 'utf8');
+  assert.match(html, /<select id="vendida-recoge"><\/select>/, 'sin lista de tiendas escrita a mano: la llena /api/yo');
+  assert.match(html, /tiendaSugerida\(\[p\.tiendas\], tiendasRecoge, tiendaCuenta\)/);
+  assert.match(html, /abrirVendida\(\{ id: i\.producto_id, codigo: i\.codigo, nombre: i\.nombre, precio: i\.precio, tiendas: i\.tiendas \}, i\)/);
+});
+
+test('#1161 VEN-02: el aviso al cliente dice el envío y el total, o la tienda donde la recoge', () => {
+  const vence = '2025-10-30T20:00:00Z';
+  const pieza = { nombre: 'Blusa de algodón', codigo: 'ED-002335', precio: 20000 };
+  assert.match(textoAvisoCliente(pieza, 'Ana', vence, { entrega: 'envio', envio: 9900 }), /por \$200 \+ envío \$99 = \$299\. La tengo apartada/);
+  assert.match(textoAvisoCliente({ ...pieza, precio: 120000 }, 'Ana', vence, { entrega: 'envio', envio: 0 }), /por \$1,200, con envío gratis\. /);
+  assert.match(textoAvisoCliente(pieza, 'Ana', vence, { entrega: 'tienda', recogeEn: 'Avenida Salk' }), /por \$200\. La recoges en Avenida Salk\. La tengo/);
+  assert.equal(textoAvisoCliente(pieza, 'Ana', vence, {}), textoAvisoCliente(pieza, 'Ana', vence), 'sin datos, el texto de siempre');
+  const html = readFileSync('public/vender.html', 'utf8');
+  assert.match(html, /recogeEn: pedido\.recoge_en_nombre/);
+  assert.match(html, /recogeEn: p\.recoge_en_nombre/);
+});
+
+test('#1161 VEN-03: «Otra persona también la quiere» solo con anotaciones ajenas', () => {
+  const yo = 'rev@prueba.mx';
+  assert.equal(otraLaQuiere([], yo), false);
+  assert.equal(otraLaQuiere([{ vendedora: yo }], yo), false, 'solo la suya');
+  assert.equal(otraLaQuiere([{ vendedora: '' }], yo), true, 'ajena (llega anonimizada)');
+  assert.equal(otraLaQuiere([{ vendedora: yo }, { vendedora: '' }], yo), true, 'mixta');
+  assert.match(readFileSync('public/vender.html', 'utf8'), /if \(otraLaQuiere\(p\.cola, correo\)\) marcar/);
+});
+
+test('#1161 VEN-03 (API): la revendedora recibe su anotación con su correo y las ajenas sin él', async (t) => {
+  const tt = tienda(); t.after(() => tt.db.close());
+  const p = pieza(tt.db);
+  usuario(tt.db, 'marta@prueba.mx', 'cajero');
+  tt.env.DEV_USUARIO = 'marta@prueba.mx';
+  assert.equal((await tt.pedir('/api/interesados', registro(p.id, { cliente: 'Luis' }))).status, 201);
+  comoRevendedora(tt);
+  assert.equal((await tt.pedir('/api/interesados', registro(p.id))).status, 201);
+  const cola = (await tt.pedir('/api/vender')).cuerpo.piezas[0].cola;
+  assert.equal(otraLaQuiere(cola, 'rev@prueba.mx'), true);
+  assert.equal(otraLaQuiere(cola.filter((i: any) => i.vendedora === 'rev@prueba.mx'), 'rev@prueba.mx'), false);
+});
+
+test('#1161 VEN-12: cada interesado dice en qué tiendas está la pieza y se puede pedir solo lo de una tienda', async (t) => {
+  const { db, env, pedir } = tienda(); t.after(() => db.close());
+  usuario(db, 'marta@prueba.mx', 'cajero');
+  env.DEV_USUARIO = 'marta@prueba.mx';
+  const enSoledad = pieza(db);
+  const enSalk = pieza(db, { stock: 0 }); enSucursal(db, enSalk.id, 'salk', 1);
+  for (const p of [enSoledad, enSalk]) assert.equal((await pedir('/api/interesados', registro(p.id))).status, 201);
+  const todos = (await pedir('/api/interesados')).cuerpo.interesados;
+  assert.deepEqual(todos.map((i: any) => [i.producto_id, i.tiendas]), [[enSoledad.id, ['Soledad']], [enSalk.id, ['Avenida Salk']]]);
+  assert.ok(!('sucursales' in todos[0]) && !('en_soledad' in todos[0]), 'solo nombres, nunca cuántas hay');
+  assert.deepEqual((await pedir('/api/interesados?tienda=salk')).cuerpo.interesados.map((i: any) => i.producto_id), [enSalk.id]);
+  assert.deepEqual((await pedir('/api/interesados?tienda=soledad')).cuerpo.interesados.map((i: any) => i.producto_id), [enSoledad.id]);
+  assert.equal((await pedir('/api/interesados?tienda=otra')).status, 400);
 });
