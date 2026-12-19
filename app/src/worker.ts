@@ -3529,7 +3529,7 @@ export default {
       }
       // #837: las devoluciones de dinero que esta caja pidio al dueño (pendientes y de las ultimas 24 h) y retirar la propia; antes de /api/ventas/:id.
       if (pathname === '/api/ventas/devoluciones-pedidas' && request.method === 'GET')
-        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''));
+        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''), url.searchParams.get('cancelaciones') === '1');
       const retiro = pathname.match(/^\/api\/ventas\/([^/]+)\/retirar-solicitud$/);
       if (retiro && request.method === 'POST') return await retirarSolicitud(retiro[1], request, env, correo);
       // Cupones en lugar de devolver dinero (Issue #330).
