@@ -75,6 +75,7 @@ import { mensajesApi, responderApi } from './mensajes.ts';
 import { rutaChat, ultimoDeChat, limpiarChat } from './chat.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
+import { rutaClientes } from './clientes-admin.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
 import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
@@ -3152,8 +3153,8 @@ export default {
         }
       }
 
-      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML y /cm) pagan la consulta a D1.
-      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm)(?:\/|$)/.test(pathname)) {
+      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML, /cm y /clientes) pagan la consulta a D1.
+      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm|clientes)(?:\/|$)/.test(pathname)) {
         env = await aplicarOverridesEnv(env);
       }
 
@@ -3443,6 +3444,7 @@ export default {
 
       if (pathname === '/api/contactos.csv' && request.method === 'GET') return await exportarContactosCsv(url, env);
       if (pathname === '/api/contactos' || pathname.startsWith('/api/contactos/')) return await rutaContactos(request, env, url);   // #1045: solo gerencia (cuentas.ts)
+      if (pathname === '/api/clientes' || pathname.startsWith('/api/clientes/')) return await rutaClientes(request, env, url, correo);   // solo gerencia (cuentas.ts)
       if (pathname === '/api/mensajes' && request.method === 'GET') return await mensajesApi(env);
       if (pathname === '/api/mensajes/responder' && request.method === 'POST') return await responderApi(request, env, correo);
       // #1114: chat de la caja. Autor = cajero del PIN; tienda = la de la cuenta de Access.

@@ -225,5 +225,6 @@ export async function ponerPin(request: Request, env: Env): Promise<Response> {
       .bind(await hashPin(pin, sal), sal, correo),
     env.DB.prepare('delete from sesiones_cajero where correo = ?').bind(correo),
   ]);
+  try { await env.DB.prepare('delete from sesiones_confidenciales where correo = ?').bind(correo).run(); } catch { /* tabla ausente antes de migracion 109 */ }
   return json({ correo, tiene_pin: true });
 }
