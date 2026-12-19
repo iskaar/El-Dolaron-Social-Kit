@@ -7,7 +7,7 @@ import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
-import { procesarPago, ejecutarReembolsos, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, avisarNoRecogidos, buscarPagosPerdidos, CAJA_EN_LINEA } from './en-linea.ts';
+import { procesarPago, ejecutarReembolsos, resolverReembolso, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, avisarNoRecogidos, buscarPagosPerdidos, CAJA_EN_LINEA } from './en-linea.ts';
 import { vistaDe } from '../public/ticket-cliente.js';
 import { TIENDAS } from './cuentas.ts';
 import worker from './worker.ts';
@@ -902,7 +902,8 @@ test('textoCorreo: cada tipo trae folio, importe en pesos y el enlace del ticket
 
 const reembolso = (id: string) => ({ ...db.prepare('select estado, intentos from reembolsos_en_linea where id = ?').get(id) as Record<string, any> });
 const REEMBOLSO_FALLIDO = (folio: number) => `No se pudo reembolsar $250.00 del pedido P-${folio}. La app lo vuelve a intentar sola cada 6 horas. `
-  + 'No lo reembolses a mano en Mercado Pago: se podría reembolsar dos veces. Revisa que la cuenta de Mercado Pago tenga saldo disponible.';
+  + 'No lo reembolses a mano en Mercado Pago: se podría reembolsar dos veces. Revisa que la cuenta de Mercado Pago tenga saldo disponible. '
+  + 'Si no va a pasar, márcalo como resuelto en Pedidos y después devuélvelo tú.';
 /** Un reembolso `pendiente` puesto directo en la tabla (`creado` fija el orden: más viejo primero). */
 const pendiente = (id: string, pago: string, creado: string) => db.prepare(`insert into reembolsos_en_linea
   (id, pedido_id, pago_id, producto_id, nombre, importe, motivo, estado, pedido_por, creado_en, actualizado_en)
@@ -1894,6 +1895,65 @@ test('pedidos.html y ayuda-contenido citan «Validar entrega» y «Pagado en lí
   assert.equal(c.pantalla, 'pedidos');
   assert.match(c.ojo ?? '', /No reembolses también en el panel de Mercado Pago/);
   assert.doesNotMatch(readFileSync('public/pedidos.html', 'utf8'), /No reembolses también la tarjeta/);
+});
+
+/* ---------- «Marcar como resuelto» un reembolso que Mercado Pago no aceptó (gerencia) ---------- */
+
+const resolver = (t: ConPedir, folio: number, id: unknown) => t.pedir(`/api/pedidos/${folio}/resolver-reembolso`, { id });
+const resuelto = (id: string) => ({ ...db.prepare(`select r.estado, s.resuelto_por, s.resuelto_en is not null as con_fecha from reembolsos_en_linea r
+  left join reembolsos_resueltos s on s.id = r.id where r.id = ?`).get(id) as Record<string, any> });
+const fallidosDe = async (t: ConPedir) => (await t.pedir('/api/pedidos', undefined, 'GET')).cuerpo.reembolsos as Record<string, any>[] | undefined;
+
+test('marcar como resuelto: sale de la lista, queda quién y cuándo, la app deja de reintentar y el ticket no dice que volvió a la tarjeta', async () => {
+  const t = await conReembolsoFallido();
+  assert.deepEqual((await fallidosDe(t))!.map((r) => [r.id, r.folio, r.importe, r.intentos]), [['tardio:1001', t.folio, 25000, 3]]);
+  const r = await resolver(t, t.folio, 'tardio:1001');
+  assert.deepEqual([r.status, r.cuerpo], [200, { ok: true }]);
+  assert.deepEqual(resuelto('tardio:1001'), { estado: 'hecho', resuelto_por: DUENO, con_fecha: 1 });
+  assert.deepEqual(await fallidosDe(t), []);
+  assert.equal(pagoDe().reembolsado, 25000);   // ya contaba: no se suma otra vez
+  rechaza = () => false;
+  tocadoHace('tardio:1001', 100);
+  assert.equal(await ejecutarReembolsos(t.env), 0);
+  assert.equal(reembolsosMP.length, 3);   // ninguna llamada nueva a Mercado Pago
+  const ticket = await ticketDe(t);
+  assert.deepEqual([ticket.por_reembolsar, ticket.devuelto_aparte], [0, 25000]);
+  const texto = vistaDe(ticket).lineas.join('|');
+  assert.match(texto, /La tienda te devuelve \$250 directamente, no por Mercado Pago/);
+  assert.doesNotMatch(texto, /a tu tarjeta|Vamos a reembolsarte/);
+  // Otra vez: 409 y no cambia quién lo marcó.
+  assert.equal((await resolver(t, t.folio, 'tardio:1001')).status, 409);
+});
+
+test('marcar como resuelto solo lo hace gerencia, sobre un fallido de ese folio', async () => {
+  const t = await conReembolsoFallido();
+  assert.equal((await resolver(t, t.folio + 1, 'tardio:1001')).status, 404);
+  for (const id of ['otro', '', null, 5, { a: 1 }]) assert.equal((await resolver(t, t.folio, id)).status, 404, JSON.stringify(id));
+  assert.equal((await t.pedir(`/api/pedidos/${t.folio}/resolver-reembolso`, undefined, 'GET')).status, 405);
+  // Uno que la app todavía intenta, o que ya pasó, no se marca.
+  for (const estado of ['pendiente', 'hecho']) {
+    db.prepare("update reembolsos_en_linea set estado = ? where id = 'tardio:1001'").run(estado);
+    assert.equal((await resolver(t, t.folio, 'tardio:1001')).status, 409, estado);
+    assert.deepEqual(resuelto('tardio:1001'), { estado, resuelto_por: null, con_fecha: 0 });
+  }
+  db.prepare("update reembolsos_en_linea set estado = 'fallido' where id = 'tardio:1001'").run();
+  const sinPermiso = await resolverReembolso(t.folio, new Request('https://x/', { method: 'POST', body: '{"id":"tardio:1001"}' }), t.env, 'caja@prueba.mx', false);
+  assert.equal(sinPermiso.status, 403);
+  assert.equal(reembolso('tardio:1001').estado, 'fallido');
+});
+
+test('un reintento que pasa mientras gerencia lo marca: queda marcado y avisa que no lo devuelva otra vez', async () => {
+  const t = await conReembolsoFallido();
+  tocadoHace('tardio:1001', 7);
+  pushes = [];
+  // Mercado Pago lo acepta y, antes de que la app lo anote, gerencia lo marca.
+  rechaza = () => {
+    db.exec("insert into reembolsos_resueltos values ('tardio:1001', 'x', 'g'); update reembolsos_en_linea set estado = 'hecho' where id = 'tardio:1001'");
+    return false;
+  };
+  assert.equal(await ejecutarReembolsos(t.env), 0);
+  assert.deepEqual(pushes.map((p) => p.titulo), ['El reembolso sí pasó']);
+  assert.match(pushes[0].cuerpo, /No se lo devuelvas al cliente otra vez/);
 });
 
 /* ---------- «Cancelar y reembolsar» (gerencia, I2 de la revisión final) ---------- */
