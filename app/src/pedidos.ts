@@ -534,7 +534,9 @@ async function listarPedidos(env: Env, gerencia: boolean, tienda: string): Promi
     `estado != 'apartado', case when estado = 'apartado' then vence_en else '' end, actualizado_en desc`), donde, args);
   // #609: el pago que reporto la revendedora y la tienda aun no revisa, junto a su apartado.
   const reportes = await reportesPendientes(env);
-  return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null })) });
+  return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null })),
+    // #1118: solo gerencia ve (y resuelve) los reembolsos que Mercado Pago no aceptó.
+    ...(gerencia ? { reembolsos: await (await import('./en-linea.ts')).reembolsosFallidos(env) } : {}) });
 }
 
 /** Apartar como revendedora (#575): `POST /api/vender/apartar`. */
@@ -1188,7 +1190,7 @@ const deOtraTienda = (env: Env, folio: number, tienda: string) => env.DB.prepare
 
 /** null = la ruta no es de pedidos. El permiso (CAJA) ya lo cobro cuentas.ts. `gerencia` y `tienda` salen de la cuenta de Access, nunca del navegador. */
 export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionContext, pathname: string, correo: string, tienda: string, gerencia = false): Promise<Response | null> {
-  const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|cancelar-en-linea|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
+  const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|cancelar-en-linea|resolver-reembolso|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
   if (!m) return null;
   const metodo = request.method;
   const folio = m[1] === undefined ? null : Number(m[1]);
@@ -1220,6 +1222,8 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
   } else if (m[2] === 'cancelar-en-linea') {
     // #1118: vive en en-linea.ts, que importa este módulo; la importación al llamar evita el ciclo al cargar (en-linea.ts usa constantes de aquí).
     if (metodo === 'POST') return (await import('./en-linea.ts')).cancelarYReembolsar(folio, env, ctx, correo, gerencia);
+  } else if (m[2] === 'resolver-reembolso') {
+    if (metodo === 'POST') return (await import('./en-linea.ts')).resolverReembolso(folio, request, env, correo, gerencia);   // #1118
   } else if (m[2] === 'rechazar-pago') {
     if (metodo === 'POST') return rechazarPago(folio, request, env, correo, ctx);
   } else if (m[2] === 'validar-entrega') {
