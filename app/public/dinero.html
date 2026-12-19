@@ -96,6 +96,8 @@
   <section>
     <h2>Pendiente de recoger</h2>
     <p id="estado" role="status" aria-live="polite"></p>
+    <!-- DAT-04 (#1161): cajas con ventas o retiros que ningún corte ha contado en más de un día -->
+    <div id="sin-corte" class="panel" role="status" hidden></div>
     <div id="tiendas"><p class="suave">Cargando…</p></div>
   </section>
   <section id="seccion-desde">
@@ -176,8 +178,25 @@ function pintarHistorial() {
     <td data-label="Nota">${escapar(m.nota || '—')}</td></tr>`).join('') || '<tr><td>Todavía no hay movimientos.</td></tr>';
 }
 
+// DAT-04 (#1161): «Caja 3 (Soledad): 1 venta y 1 retiro sin corte desde el 29/09 10:05 p. m.». Solo avisa; el corte se hace en esa caja.
+const cuantos = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+function textoSinCorte(c) {
+  const partes = [[c.ventas, 'venta', 'ventas'], [c.retiros, 'retiro', 'retiros'], [c.devoluciones, 'devolución', 'devoluciones'], [c.apartados, 'anticipo o abono', 'anticipos o abonos']]
+    .filter(([n]) => n > 0).map(([n, uno, varios]) => cuantos(n, uno, varios));
+  const lista = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : partes[0];
+  return `${c.caja} (${c.tienda_nombre}): ${lista} sin corte desde el ${fechaHora(c.desde)}${c.ultimo_corte ? ` · último corte ${fechaHora(c.ultimo_corte)}` : ' · nunca ha hecho corte'}`;
+}
+function pintarSinCorte() {
+  const cajas = datos.sin_corte ?? [];   // un servidor anterior no lo manda
+  $('sin-corte').hidden = !cajas.length;
+  $('sin-corte').innerHTML = cajas.length ? `<b>Cajas sin corte de más de un día</b>
+    <p class="suave">Ese dinero no está en ningún corte ni en ninguna recolección. Pide que hagan el corte en esa caja.</p>
+    <ul>${cajas.map((c) => `<li>${escapar(textoSinCorte(c))}</li>`).join('')}</ul>` : '';
+}
+
 function pintar() {
   pintarSaldo();
+  pintarSinCorte();
   pintarHistorial();
   $('seccion-desde').hidden = !datos.puede_escribir;
   $('desde').value = dia(datos.desde);

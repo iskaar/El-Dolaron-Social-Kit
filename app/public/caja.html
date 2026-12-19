@@ -769,6 +769,7 @@ import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAl
   esBusquedaPorTexto, avisoExistencia, avisoDondeHay, moverSugerencia, cancelarPideConfirmar, nVentas, avisoCorteSinEnviar, gastoRequiereDueno, pesosExactos, centavosDeTexto, alertaConteo,
   MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada, pedidoPideSocio } from '/venta.js';
 import { abrirCamara } from '/camara.js';
+import { textoFaltaDolarones } from '/dolarones-faltan.js';   // CRE-01 (#1161)
 import {
   reconectarImpresora, conectarImpresora, impresoraLista, imprimirTicket, abrirCajon, explicarErrorUsb, errorImpresora,
   imprimirCorte, imprimirRetiro, imprimirVale,
@@ -1431,6 +1432,7 @@ function pintar() {
     usados ? `Antes ${pesos(t.total)} · Dolarones −${pesos(usados)}` : '',
     anticipo ? `Anticipo P-${pedidoCargado.folio} −${pesos(anticipo)}` : '',
     usados || anticipo ? `A pagar ${pesos(t.aPagar)}` : '',
+    anticipo ? '' : textoFaltaDolarones(t.total - usados, !!socio && !socio.vale),   // CRE-01 (#1161): la regla de venta.js, sin cambiarla
   ].filter(Boolean).join(' · ');
   const canjeable = saldoCanjeable(socio, t.total);
   // Con la respuesta de este folio en duda (#817), el código se sigue dando por bueno: el servidor contesta `duplicada` sin validarlo.
