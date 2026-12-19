@@ -24,6 +24,18 @@ import { gananciasDe, mesesDe, inicioMesTienda, codigoDeRespuesta } from '../pub
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FORMAS_PAGO = new Set(['efectivo', 'tarjeta', 'transferencia']);
 export const DIAS_APARTADO = 7;
+/** Días de apartado para recoger por tienda (cuando /cm no ha guardado un valor propio). */
+export const DIAS_APARTADO_TIENDA: Partial<Record<Tienda, number>> = { salk: 15 };
+export const claveDiasApartado = (tienda: Tienda) => `apartado_dias_${tienda}`;
+export const diasApartadoBase = (tienda: Tienda) => DIAS_APARTADO_TIENDA[tienda] ?? DIAS_APARTADO;
+/** Días vigentes para un apartado para recoger en `tienda`; envío y otros modos siguen con `DIAS_APARTADO`. */
+export async function diasApartadoDe(env: Env, tienda: string | null | undefined, entrega: string): Promise<number> {
+  if (entrega !== 'tienda' || !tienda || !esTienda(tienda)) return DIAS_APARTADO;
+  const fila = await env.DB.prepare('select valor from config where clave = ?')
+    .bind(claveDiasApartado(tienda)).first<{ valor: string }>();
+  const n = Number(fila?.valor);
+  return Number.isInteger(n) && n >= 1 && n <= 90 ? n : diasApartadoBase(tienda);
+}
 /**
  * #1010: el plazo en días termina en el ÚLTIMO milisegundo del día de tienda (UTC-6 fijo) `dias` días después del día de `momento`.
  * No es la medianoche siguiente: `vence_en <= ahora` del cron sigue falso todo ese día (hasta su último ms), y la fecha que ven la caja y el cliente (zona
@@ -451,9 +463,10 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
 
   const momento = new Date();
   const ahora = momento.toISOString();
+  const dias = await diasApartadoDe(env, recogeEn, entrega);
   const base = new Date(momento.getTime() + (modo === 'portal' ? HORAS_PORTAL * 3_600_000 : modo === 'revendedora' ? HORAS_REVENDEDORA * 3_600_000
-    : modo === 'en-linea' ? MINUTOS_EN_LINEA * 60_000 : DIAS_APARTADO * 86_400_000));
-  const vence = modo === 'caja' ? finDelDia(momento, DIAS_APARTADO) : base;   // saldo_vence_en sigue contando desde `base`
+    : modo === 'en-linea' ? MINUTOS_EN_LINEA * 60_000 : dias * 86_400_000));
+  const vence = modo === 'caja' ? finDelDia(momento, dias) : base;   // saldo_vence_en sigue contando desde `base`
   try {
     await env.DB.batch([
       env.DB.prepare(
@@ -988,8 +1001,9 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   const reportado = tipo === 'abono' && vencido && !!await env.DB.prepare("select 1 as x from pagos_reportados where pedido_id = ? and estado = 'pendiente'").bind(pedido.id).first();
   if ((pedido.entrega !== 'envio' && !abonoEnTienda) || pedido.estado !== 'apartado' || pedido.liquidado_en || (vencido && !reportado))
     return json({ error: 'El paquete ya no está abierto o venció. Actualiza la lista.' }, 409);
-  const base = new Date(momento.getTime() + DIAS_APARTADO * 86_400_000);   // saldo_vence_en sigue contando desde aquí
-  const vence = finDelDia(momento, DIAS_APARTADO);
+  const dias = await diasApartadoDe(env, pedido.recoge_en, pedido.entrega);
+  const base = new Date(momento.getTime() + dias * 86_400_000);   // saldo_vence_en sigue contando desde aquí
+  const vence = finDelDia(momento, dias);
   let precio = 0;
   let precioCatalogo = 0;
   let origen: string = TIENDA_CENTRAL;
