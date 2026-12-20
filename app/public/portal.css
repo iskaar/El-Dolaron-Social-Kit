@@ -196,6 +196,14 @@ button.enlace { display:inline; width:auto; min-height:0; margin:0; padding:0; b
 .apartado-pague { background:var(--amarillo); color:var(--azul); }
 .apartado-piezas { margin:0 0 6px; padding-left:18px; font-size:14px; }
 .apartado-piezas li { margin:2px 0; }
+/* Pedidos por pagar (#1130): antes de «Mis apartados», con o sin sesión */
+.por-pagar { padding-top:20px; }
+.por-pagar-card { margin:0; }
+.por-pagar-lista { list-style:none; padding:0; margin:0; display:grid; gap:12px; }
+.por-pagar-lista:empty, .por-pagar-aviso:empty, .por-pagar-falla:empty { display:none; }
+.por-pagar-item { margin:0; padding:14px; background:var(--niebla); border:2px solid var(--azul); box-shadow:3px 3px 0 var(--azul); }
+.por-pagar-folio { margin:0 0 6px; font-family:var(--display); font-variation-settings:var(--display-axes); font-weight:800; font-size:17px; overflow-wrap:anywhere; }
+.por-pagar-item .apartado-acciones > * { margin-top:6px; }
 .apartados-previos { margin-top:14px; padding-top:12px; border-top:1.5px dashed var(--azul); border-bottom:0; }
 .apartados-previos summary { font-weight:800; cursor:pointer; }
 
@@ -338,7 +346,7 @@ dialog::backdrop { background:rgb(22 54 107 / .72); }
 .apartar-piezas { list-style:none; margin:0 0 8px; padding:0; }
 .apartar-linea { display:flex; justify-content:space-between; gap:12px; margin:0; padding:8px 0; border-bottom:1.5px solid var(--linea); }
 .apartar-linea-nombre { overflow-wrap:anywhere; font-weight:700; }
-.apartar-total { margin:10px 0 0; font-family:"Anton", sans-serif; font-size:24px; }
+.apartar-total, .contacto-total { margin:10px 0 0; font-family:"Anton", sans-serif; font-size:24px; }
 .apartar-desglose { margin:0 0 4px; }
 .apartar-desglose:empty { display:none; }
 .apartar-apartas { margin:14px 0 0; color:var(--rojo); font-family:"Anton", sans-serif; font-size:28px; line-height:1.1; }
@@ -349,11 +357,15 @@ dialog::backdrop { background:rgb(22 54 107 / .72); }
 .apartar-opcion > span { display:block; }
 .apartar-opcion small { display:block; color:var(--tinta-suave); font-size:13.5px; }
 .apartar-recoge { width:100%; min-height:46px; padding:8px 12px; font:700 16px/1.3 "Archivo", sans-serif; border:2px solid var(--azul); border-radius:2px; box-shadow:3px 3px 0 var(--azul); background:var(--blanco); color:var(--azul); }
-.apartar-explica { padding:10px 12px; background:var(--niebla); border-left:3px solid var(--azul); }
+.apartar-explica, .contacto-explica { padding:10px 12px; background:var(--niebla); border-left:3px solid var(--azul); }
+#apartar-dialogo textarea { width:100%; min-height:88px; padding:10px 14px; font:700 17px/1.3 "Archivo", sans-serif; border:2px solid var(--azul); border-radius:2px; box-shadow:3px 3px 0 var(--azul); color:var(--azul); background:var(--blanco); resize:vertical; }
+#apartar-dialogo .apartar-contacto :is(input, textarea)[aria-invalid="true"]:not(.contacto-telefono), #apartar-dialogo .apartar-contacto .telefono:has([aria-invalid="true"]) { border-color:var(--rojo-texto); box-shadow:3px 3px 0 var(--rojo-texto); }
 .apartar-error { margin:8px 0 0; color:var(--rojo-texto); font-weight:800; }
 .apartar-error:empty { display:none; }
 .apartar-pie { position:sticky; bottom:0; z-index:2; background:var(--blanco); box-shadow:0 0 0 8px var(--blanco); }
-.apartar-enviar { background:var(--rojo); font-size:19px; min-height:56px; }
+.apartar-enviar, .apartar-tarjeta, .contacto-enviar { background:var(--rojo); font-size:19px; min-height:56px; }
+/* Con pago con tarjeta, la tarjeta es la principal y la transferencia baja a secundaria (mismo trazo que button.secundario). */
+.apartar-form[data-tarjeta] .apartar-enviar { background:var(--blanco); color:var(--azul); font-size:15px; min-height:48px; }
 .apartar-folio { margin:0; font-family:"Anton", sans-serif; font-size:30px; color:var(--verde); }
 .apartar-monto { font-size:22px; }
 .apartar-concepto { display:block; padding:14px; border:2.5px dashed var(--azul); background:var(--amarillo-suave); text-align:center; font-family:"Anton", sans-serif; font-size:30px; letter-spacing:2px; }
@@ -446,6 +458,16 @@ button:not(:disabled):not(.enlace):not(.ficha-sec):active, .boton-enlace:active,
   .hdr-cart { padding:5px 7px; }
   button.discreto { padding:5px 7px; font-size:11.5px; }
 }
+/* Ticket del cliente de la compra en línea (#1118, ticket.html) */
+.ticket-wrap { max-width:560px; padding-block:20px 40px; }
+.ticket-card .auth-card-head h1 { font-size:clamp(20px, 5.4vw, 26px); }
+.ticket-qr { margin-bottom:14px; }
+.ticket-qr #qr svg { width:min(80vw, 300px); }   /* grande y con la zona muda completa: el lector la lee de la pantalla del teléfono */
+.ticket-cancelar { width:100%; margin-top:14px; }
+.ticket-piezas { list-style:none; margin:12px 0 0; padding:0; border-top:2px solid var(--azul); }
+.ticket-piezas:empty { display:none; }
+.ticket-piezas li { padding:10px 0; border-bottom:1px solid var(--linea); font-weight:700; overflow-wrap:anywhere; }
+.ticket-piezas li.tachada { text-decoration:line-through; color:var(--tinta-suave); font-weight:500; }
 @media (prefers-reduced-motion:reduce) {
   html { scroll-behavior:auto; }
   *, *::before, *::after { animation:none !important; transition:none !important; }

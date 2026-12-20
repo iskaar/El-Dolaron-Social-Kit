@@ -38,78 +38,71 @@ test('anillos: porcentaje contra la meta propia; sin promedio no se inventa uno'
   assert.equal(anillos(semana({ tickets: 20 }, { tickets: 10 }))[1].pct, 181);   // pasa de 100: el aro se llena y el texto dice la verdad
 });
 
-// Base (n = 0, es_base: true, sin bono) + 4 metas con bono (n = 1..4), como las manda el servidor (#1057).
-const metas = (basePct: number, ...bonoPcts: number[]) => [
-  { n: 0, es_base: true, pct: basePct, bono: 0, lograda: false },
-  ...bonoPcts.map((pct, i) => ({ n: i + 1, es_base: false, pct, bono: (i + 1) * 50000, lograda: false })),
-];
-const logradas = (k: number, basePct: number, ...bonoPcts: number[]) =>
-  metas(basePct, ...bonoPcts).map((x, i) => ({ ...x, lograda: i < k }));
+// 4 metas con bono (n = 1..4), con `minima_pct` en Meta 1, como las manda el servidor.
+const metas = (...pcts: number[]) =>
+  pcts.map((pct, i) => ({ n: i + 1, pct, bono: (i + 1) * 50000, ...(i === 0 ? { minima_pct: 67 } : {}), lograda: false }));
+const logradas = (k: number, ...pcts: number[]) =>
+  metas(...pcts).map((x, i) => ({ ...x, lograda: i < k }));
 
 test('ritmo de la tienda: días transcurridos entre 7 y estado sin culpa', () => {
   assert.deepEqual([1, 3, 7].map(ritmoPct), [14, 43, 100]);
   assert.deepEqual([1, 5, 7].map(diasQuedan), [6, 2, 0]);
-  assert.match(estadoTienda(base({ metas: metas(50, 0, 0, 0, 0) })).texto, /delante.*base.*sin bono.*Meta 1.*\$500/i);   // dia 3: ritmo 43 %
-  assert.match(estadoTienda(base({ metas: metas(10, 0, 0, 0, 0) })).texto, /detrás.*base.*sin bono/i);
+  assert.match(estadoTienda(base({ metas: metas(50, 35, 25, 20) })).texto, /delante.*sin bono hasta alcanzar Meta 1.*\$500/i);   // dia 3: ritmo 43 %
+  assert.match(estadoTienda(base({ metas: metas(10, 8, 5, 4) })).texto, /detrás del ritmo.*\$500/i);
   assert.doesNotMatch(estadoTienda(base({ metas: metas(10) })).texto, /perdi|fall/i);
-  assert.match(estadoTienda(base({ metas: logradas(1, 120), tienda_bolsa: 32000 })).texto, /BONO activado.*\$320/);   // una sola meta (la base) lograda
-  assert.match(estadoTienda(base({ metas: logradas(1, 120, 40, 20, 13, 10), tienda_bolsa: 20000 })).texto, /BONO activado.*\$200.*Meta 1.*bolsa total \$500/);
-  assert.match(estadoTienda(base({ metas: logradas(4, 300, 200, 150, 120, 90), tienda_bolsa: 180000 })).texto, /vamos por la grande.*\$2,000/);
-  assert.match(estadoTienda(base({ metas: logradas(5, 300, 200, 150, 120, 100), tienda_bolsa: 210000 })).texto, /meta más grande.*\$2,100/);
+  assert.match(estadoTienda(base({ metas: logradas(1, 105, 80, 65, 52), tienda_bolsa: 50000 })).texto, /Bono ganado: \$500.*Meta 2.*\$1,000/);
+  assert.match(estadoTienda(base({ metas: logradas(3, 180, 140, 110, 90), tienda_bolsa: 150000 })).texto, /Bono ganado: \$1,500.*La grande.*\$2,000/);
+  assert.match(estadoTienda(base({ metas: logradas(4, 200, 150, 120, 100), tienda_bolsa: 200000 })).texto, /La grande.*Bono ganado: \$2,000/);
 });
 
-test('metas: nombres renumerados (Base + Meta 1..3 + La grande), la mas cercana sin lograr y todas logradas', () => {
-  assert.deepEqual([0, 1, 2, 3, 4].map((n) => nombreMeta(n, 4)), ['Meta base (sin bono)', 'Meta 1', 'Meta 2', 'Meta 3', 'La grande']);
-  assert.equal(nombreMeta(0, 0), 'Meta base (sin bono)');   // solo la base
-  const p = panelMetas(logradas(2, 300, 200, 90, 70, 56));
-  assert.deepEqual([p.vacio, p.completa, p.enBase, p.bonoActivo, p.actual!.n, p.actual!.pct, p.actual!.etiqueta, p.logradas, p.logradasBono, p.totalBono],
-    [false, false, false, true, 2, 90, 'Meta 2', 2, 1, 4]);
+test('metas: nombres (Meta 1..3 + La grande), la mas cercana sin lograr y todas logradas', () => {
+  assert.deepEqual([1, 2, 3, 4].map((n) => nombreMeta(n, 4)), ['Meta 1', 'Meta 2', 'Meta 3', 'La grande']);
+  const p = panelMetas(logradas(1, 120, 90, 70, 56));
+  assert.deepEqual([p.vacio, p.completa, p.actual!.n, p.actual!.pct, p.actual!.etiqueta, p.logradas, p.total, p.bonoGanado],
+    [false, false, 2, 90, 'Meta 2', 1, 4, 50000]);
   assert.deepEqual(p.lista.map((x) => [x.etiqueta, x.pct, x.lograda]), [
-    ['Meta base (sin bono)', 300, true], ['Meta 1', 200, true], ['Meta 2', 90, false], ['Meta 3', 70, false], ['La grande', 56, false],
+    ['Meta 1', 120, true], ['Meta 2', 90, false], ['Meta 3', 70, false], ['La grande', 56, false],
   ]);
-  const enBase = panelMetas(metas(40, 0, 0, 0, 0));
-  assert.equal(enBase.enBase, true);
-  assert.equal(enBase.bonoActivo, false);
-  assert.equal(enBase.actual!.etiqueta, 'Meta base (sin bono)');
-  assert.equal(enBase.siguienteBono!.etiqueta, 'Meta 1');
-  const todas = panelMetas(logradas(5, 300, 200, 150, 120, 101));
-  assert.deepEqual([todas.completa, todas.actual, todas.logradas, todas.logradasBono], [true, null, 5, 4]);
+  assert.equal(p.lista[0].minima_pct, 67);
+  const enMeta1 = panelMetas(metas(40, 30, 20, 15));
+  assert.equal(enMeta1.actual!.etiqueta, 'Meta 1');
+  assert.equal(enMeta1.bonoGanado, 0);
+  const todas = panelMetas(logradas(4, 200, 150, 120, 101));
+  assert.deepEqual([todas.completa, todas.actual, todas.logradas, todas.bonoGanado], [true, null, 4, 200000]);
 });
 
-test('metas: sin metas la seccion no aparece; exactamente en una meta marca 100 % y sigue siendo la actual', () => {
+test('metas: sin metas la seccion no aparece; con Meta 1 alcanzada pasa a Meta 2', () => {
   for (const sin of [undefined, null, []]) {
     const p = panelMetas(sin as never);
-    assert.deepEqual([p.vacio, p.completa, p.enBase, p.bonoActivo, p.actual, p.lista, p.logradas], [true, false, false, false, null, [], 0]);
+    assert.deepEqual([p.vacio, p.completa, p.actual, p.lista, p.logradas, p.bonoGanado], [true, false, null, [], 0, 0]);
   }
   assert.equal(porDelante([], 7), false);
-  // Se logra al SUPERAR la meta (lo decide el servidor): con justo 100 % Meta 1 aun no esta lograda y sigue en la barra.
-  const justo = panelMetas([
-    { n: 0, es_base: true, pct: 160, bono: 0, lograda: true },
-    { n: 1, es_base: false, pct: 100, bono: 50000, lograda: false },
-    { n: 2, es_base: false, pct: 80, bono: 100000, lograda: false },
+  const enMeta1 = panelMetas([
+    { n: 1, pct: 99, bono: 50000, minima_pct: 67, lograda: false },
+    { n: 2, pct: 79, bono: 100000, lograda: false },
   ]);
-  assert.deepEqual([justo.actual!.n, justo.actual!.pct, justo.completa], [1, 100, false]);
-  assert.equal(porDelante([{ n: 0, es_base: true, pct: 100, bono: 0, lograda: false }], 7), true);   // dia 7, ritmo 100 %: justo en el ritmo cuenta como delante
-  assert.equal(porDelante([{ n: 0, es_base: true, pct: 99, bono: 0, lograda: false }], 7), false);
+  assert.deepEqual([enMeta1.actual!.n, enMeta1.actual!.pct, enMeta1.completa], [1, 99, false]);
+  assert.equal(porDelante([{ n: 1, pct: 100, bono: 50000, lograda: false }], 7), true);   // dia 7, ritmo 100 %: justo en el ritmo cuenta como delante
+  assert.equal(porDelante([{ n: 1, pct: 99, bono: 50000, lograda: false }], 7), false);
 });
 
 test('metas: por delante del ritmo usa ritmo_pct de la meta activa cuando llega del servidor; con todas logradas, si', () => {
-  assert.equal(porDelante(metas(43, 0, 0, 0, 0), 3), true);
-  assert.equal(porDelante(metas(42, 0, 0, 0, 0), 3), false);
-  assert.equal(porDelante(logradas(1, 200, 40, 30, 20, 10), 3), false);   // sin ritmo_pct cae a ritmoPct(3) = 43 %
-  assert.equal(porDelante([{ n: 0, es_base: true, pct: 110, bono: 0, ritmo_pct: 43, lograda: true }, { n: 1, es_base: false, pct: 10, bono: 50000, ritmo_pct: 0, lograda: false }], 3), true);
-  assert.equal(porDelante([{ n: 0, es_base: true, pct: 110, bono: 0, ritmo_pct: 86, lograda: true }, { n: 1, es_base: false, pct: 20, bono: 50000, ritmo_pct: 57, lograda: false }], 6), false);
-  assert.equal(porDelante(logradas(5, 300, 200, 150, 120, 101), 1), true);
+  assert.equal(porDelante(metas(43, 30, 20, 10), 3), true);
+  assert.equal(porDelante(metas(42, 30, 20, 10), 3), false);
+  assert.equal(porDelante(logradas(1, 120, 40, 30, 20), 3), false);   // sin ritmo_pct cae a ritmoPct(3) = 43 %
+  assert.equal(porDelante([{ n: 1, pct: 110, bono: 50000, ritmo_pct: 43, lograda: true }, { n: 2, pct: 50, bono: 100000, ritmo_pct: 43, lograda: false }], 3), true);
+  assert.equal(porDelante([{ n: 1, pct: 110, bono: 50000, ritmo_pct: 86, lograda: true }, { n: 2, pct: 50, bono: 100000, ritmo_pct: 86, lograda: false }], 6), false);
+  assert.equal(porDelante(logradas(4, 200, 150, 120, 101), 1), true);
 });
 
 test('metas nuevas: las logradas que aun no se celebraron esta semana', () => {
-  const m = logradas(3, 300, 200, 150, 80, 60);
-  assert.deepEqual(metasNuevas(m, 0).map((x) => x.n), [0, 1, 2]);
-  assert.deepEqual(metasNuevas(m, 2).map((x) => x.n), [2]);
-  assert.deepEqual(metasNuevas(m, 3), []);
+  const m = logradas(2, 160, 120, 80, 60);
+  assert.deepEqual(metasNuevas(m, 0).map((x) => x.n), [1, 2]);
+  assert.deepEqual(metasNuevas(m, 1).map((x) => x.n), [2]);
+  assert.deepEqual(metasNuevas(m, 2), []);
   assert.deepEqual(metasNuevas(m, 9), []);
   assert.deepEqual(metasNuevas([], 0), []);
-  assert.deepEqual(metasNuevas(metas(10, 0, 0, 0, 0)), []);
+  assert.deepEqual(metasNuevas(metas(10, 8, 5, 3)), []);
 });
 
 test('premio nuevo: lo que está antes del último visto; sin visto, solo la última semana', () => {

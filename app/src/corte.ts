@@ -278,7 +278,11 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            -- se descuenta. Un ticket de FEP cancelado despues resta de este corte; el cancelado en el mismo turno no cuenta.
            -- Mismo reparto por pieza que los reportes (netas.ts).
            (${lineasNetas('v.corte_id = ?1')} select coalesce(sum(cobrado), 0) from cobros where propietario = 'fep')
-           - (${lineasNetas('v.corte_cancelacion_id = ?1 and v.corte_id != ?1', true)} select coalesce(sum(cobrado), 0) from cobros where propietario = 'fep') as fp)`,
+           - (${lineasNetas('v.corte_cancelacion_id = ?1 and v.corte_id != ?1', true)} select coalesce(sum(cobrado), 0) from cobros where propietario = 'fep')
+           -- #1161 (DIN-13): una pieza de FEP devuelta aquí de una venta ya contada en un corte anterior también resta (en dinero o en cupón:
+           -- en el mismo turno tampoco se le paga, porque lineasNetas ya no la cuenta).
+           - (select coalesce(sum(d.importe + d.cupon), 0) from devoluciones d join venta_lineas l on l.id = d.linea_id
+              where ${DEVUELTAS} and l.propietario = 'fep') as fp)`,
       ).bind(id, caja, correo, ahora, contado, terminal, fondoConfig, notas, JSON.stringify(conteo ?? {})),
     ]);
   } catch (error) {

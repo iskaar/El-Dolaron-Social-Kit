@@ -147,7 +147,7 @@ test('un apartado de revendedora (anticipo 0) dice «Sin anticipo · vence … �
 pintarLista`, {
     $, pedidos, Date, guardadas: new Map(), escapar: (t: string) => String(t).replace(/</g, '&lt;'), pesos: (n: number) => `$${n / 100}`, dia: () => '2026-10-22',
     fecha: (s: string) => s.slice(0, 10), piezasDe: () => 'Prenda', totalDe: () => 20000,
-    enlaceWhatsApp: () => '#', mensajeConfirmar: () => '', mensajeRecordar: () => '', mensajeGuia: () => '', mensajeSaldo: () => '',
+    enlaceWhatsApp: () => '#', mensajeConfirmar: () => '', mensajeRecordar: () => '', mensajeGuia: () => '', mensajeSaldo: () => '', BANCOS: [],
   });
   pintar();
   const apartados = $('lista-apartados').innerHTML as string;
@@ -262,7 +262,7 @@ test('un apartado del portal (#668) se muestra como «Portal» y, sin anticipo, 
 pintarLista`, {
     $, pedidos: [base], Date, guardadas: new Map(), escapar: (t: string) => String(t).replace(/</g, '&lt;'), pesos: (n: number) => `$${n / 100}`, dia: () => '2026-10-22',
     fecha: (s: string) => s.slice(0, 10), piezasDe: () => 'Prenda', totalDe: () => 20000,
-    enlaceWhatsApp: () => '#', mensajeConfirmar: () => '', mensajeRecordar: () => '', mensajeGuia: () => '', mensajeSaldo: () => '',
+    enlaceWhatsApp: () => '#', mensajeConfirmar: () => '', mensajeRecordar: () => '', mensajeGuia: () => '', mensajeSaldo: () => '', BANCOS: [],
   });
   pintar();
   const apartados = $('lista-apartados').innerHTML as string;
@@ -286,7 +286,7 @@ function apartadosEn(ahoraIso: string, pedidos: any[]) {
     $, pedidos: pedidos.map((p, i) => ({ ...base, folio: i + 1, ...p })), Date: FechaFija, guardadas: new Map(), escapar: String, pesos: (n: number) => `$${n / 100}`,
     dia: (t: number) => new Date(t).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' }),
     fecha: (s: string) => s.slice(0, 10), piezasDe: () => 'Prenda', totalDe: () => 25000,
-    enlaceWhatsApp: () => '#', mensajeConfirmar: () => '', mensajeRecordar: () => '', mensajeGuia: () => '', mensajeSaldo: () => '',
+    enlaceWhatsApp: () => '#', mensajeConfirmar: () => '', mensajeRecordar: () => '', mensajeGuia: () => '', mensajeSaldo: () => '', BANCOS: [],
   });
   pintar();
   return ($('lista-apartados').innerHTML as string).split('<div class="pedido">').slice(1);
@@ -521,7 +521,7 @@ function listas(pedidos: any[], busca: string) {
   const { pintarLista, pagosVistos } = runInNewContext(`${bloque}\n({ pintarLista, pagosVistos })`, {
     $, pedidos, Date, guardadas: new Map(), escapar: String, pesos: (n: number) => `$${n / 100}`, dia: () => '2026-10-22',
     fecha: (s: string) => s.slice(0, 10), piezasDe: () => 'Prenda', totalDe: () => 25000,
-    enlaceWhatsApp: () => '#', mensajeConfirmar: () => '', mensajeRecordar: () => '', mensajeGuia: () => '', mensajeSaldo: () => '',
+    enlaceWhatsApp: () => '#', mensajeConfirmar: () => '', mensajeRecordar: () => '', mensajeGuia: () => '', mensajeSaldo: () => '', BANCOS: [],
   });
   return { $, pintarLista, pagosVistos, pedidos };
 }
@@ -604,7 +604,8 @@ test('#1011: un apartado en tienda sin faltante dice «Pagado completo: entréga
   assert.doesNotMatch(debe, /Pagado completo/);
   assert.doesNotMatch(vencido, /Pagado completo/);
   assert.match(reventa, /Pagado completo: entrégalo en la caja con P-4</);
-  assert.match(reventa, /data-tipo="abono"/, 'el caso de revendedora conserva su botón');
+  // #1161: pagado completo no ofrece «Recibir abono» tampoco al de revendedora (el servidor respondería 400).
+  assert.doesNotMatch(reventa, /data-tipo="abono"/);
 });
 
 test('#1011: la confirmación de «tienda» dice lo que falta al recoger y que guarde su folio; la de envío no cambia', () => {
@@ -823,4 +824,377 @@ test('#1009 las reglas del comprobante son las del mensaje de WhatsApp: la misma
     assert.ok(mensaje.includes(frase), `mensajeConfirmar ya no dice: ${frase}`);
     assert.ok(envio.includes(sinTildes(frase)), `el comprobante no dice: ${frase}`);
   }
+});
+
+/* ---------- pedido pagado en línea (#1118, R12, R16) ---------- */
+
+const VENCE_9999 = '9999-12-31T00:00:00.000Z';
+const enLinea = (estado: string, extra: object = {}) => ({ estado, direccion: '', validado_con: null, correo: 'ana@ejemplo.mx', ...extra });
+const deLinea = { cliente: 'Ana', telefono: '4441112222', vendedora: 'en-linea', entrega: 'tienda', estado: 'apartado', guia: '', liquidado_en: null, envio: 0,
+  subtotal: 25000, anticipo: 0, lineas: [], recoge_en: 'soledad', recoge_en_nombre: 'Soledad' };
+
+function pintarLineas(pedidos: any[], esDueno = true) {
+  const html = new Map<string, any>();
+  const $ = (id: string) => { if (!html.has(id)) html.set(id, {}); return html.get(id); };
+  const bloque = fuente.slice(fuente.indexOf('const vendedoraDe ='), fuente.indexOf("$('actualizar').addEventListener"));
+  const { pintarLista } = runInNewContext(`${bloque}\n({ pintarLista })`, {
+    $, pedidos, esDueno, Date, guardadas: new Map(), escapar: (t: string) => String(t).replace(/</g, '&lt;'), pesos: (n: number) => `$${n / 100}`, dia: () => '2026-10-22',
+    fecha: (s: string) => s.slice(0, 10), piezasDe: () => 'Prenda', totalDe: (p: any) => p.subtotal + p.envio,
+    enlaceWhatsApp: (_t: string, texto: string) => `wa:${texto}`, mensajeConfirmar: () => 'confirmar', mensajeRecordar: () => 'recordar', mensajeGuia: () => '', mensajeSaldo: () => '',
+  });
+  pintarLista();
+  return $;
+}
+
+test('pedido en línea: en lugar de la fecha dice «Pagado en línea ✓», «Pago por confirmar» o «En línea, sin pagar»; nunca la fecha del año 9999', () => {
+  const $ = pintarLineas([
+    { ...deLinea, folio: 1, vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado') },
+    { ...deLinea, folio: 2, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('por_confirmar') },
+    { ...deLinea, folio: 3, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('creado') },
+  ]);
+  const [aplicado, porConfirmar, sinPagar] = ($('lista-apartados').innerHTML as string).split('<div class="pedido">').slice(1);
+  assert.match(aplicado, /Pagado en línea ✓/);
+  assert.match(aplicado, /Pagado completo: entrégalo en la caja con P-1/);
+  assert.match(porConfirmar, /Pago por confirmar/);
+  assert.match(sinPagar, /En línea, sin pagar/);
+  for (const tarjeta of [aplicado, porConfirmar, sinPagar]) {
+    assert.doesNotMatch(tarjeta, /9999|Vence|Venció|los abonos no lo alargan/);
+    assert.match(tarjeta, /En línea/);   // el dueño del pedido: «En línea», no el texto crudo
+  }
+});
+
+test('pedido en línea sin pago aplicado: dice qué hacer y no ofrece cobrar, abonar ni mensajes; con el pago aplicado trae «Validar entrega»', () => {
+  const $ = pintarLineas([
+    { ...deLinea, folio: 1, vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado') },
+    { ...deLinea, folio: 2, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('por_confirmar') },
+    { ...deLinea, folio: 3, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('creado') },
+  ]);
+  const [aplicado, porConfirmar, sinPagar] = ($('lista-apartados').innerHTML as string).split('<div class="pedido">').slice(1);
+  assert.match(porConfirmar, /Separa sus piezas en Avisos para confirmar el pago\./);
+  for (const t of [porConfirmar, sinPagar]) {
+    assert.doesNotMatch(t, /data-mover|data-validar|wa:|Validar entrega|Cancelar apartado/);
+  }
+  assert.doesNotMatch(sinPagar, /data-cancelar/);   // sin pagar se cancela solo
+  assert.match(sinPagar, /Espera su pago con tarjeta/);
+  assert.doesNotMatch(sinPagar, /Separa sus piezas/);   // sin pagar no hay nada en Avisos
+  assert.match(aplicado, /data-validar="1"[^>]*>Validar entrega</);
+  assert.doesNotMatch(aplicado, /data-mover/);   // ya está pagado completo
+  // Gerencia (esDueno): «Cancelar y reembolsar» en lo pagado en línea, por confirmar o aplicado; nunca «Cancelar apartado» (saldo a favor).
+  assert.match(aplicado, /data-cancelar="1">Cancelar y reembolsar</);
+  assert.match(porConfirmar, /data-cancelar="2">Cancelar y reembolsar</);
+  assert.doesNotMatch(aplicado, /Cancelar apartado/);
+  // La caja no: el servidor lo rechaza (403), así que la pantalla no ofrece el botón; un apartado normal conserva «Cancelar apartado».
+  const caja = pintarLineas([
+    { ...deLinea, folio: 1, vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado') },
+    { ...deLinea, folio: 2, vendedora: 'caja@prueba.mx', vence_en: '2030-01-01T12:00:00.000Z', saldo: 3000, faltante: 22000, anticipo: 3000, en_linea: null },
+    { ...deLinea, folio: 3, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 25000, en_linea: enLinea('por_confirmar') },
+  ], false);
+  const [lineaCaja, normalCaja, porConfirmarCaja] = (caja('lista-apartados').innerHTML as string).split('<div class="pedido">').slice(1);
+  assert.doesNotMatch(lineaCaja, /data-cancelar/);
+  assert.doesNotMatch(porConfirmarCaja, /data-cancelar/);
+  assert.match(lineaCaja, /data-validar="1"/);
+  assert.match(normalCaja, /data-cancelar="2">Cancelar apartado</);
+  // Gerencia en un apartado normal: «Cancelar apartado», como siempre.
+  const normalGerencia = pintarLineas([{ ...deLinea, folio: 2, vendedora: 'caja@prueba.mx', vence_en: '2030-01-01T12:00:00.000Z', saldo: 3000, faltante: 22000, anticipo: 3000, en_linea: null }]);
+  assert.match(normalGerencia('lista-apartados').innerHTML, /data-cancelar="2">Cancelar apartado</);
+  assert.doesNotMatch(normalGerencia('lista-apartados').innerHTML, /Cancelar y reembolsar/);
+  // Los demás apartados no traen el botón.
+  const otro = pintarLineas([{ ...deLinea, folio: 4, vendedora: 'caja@prueba.mx', vence_en: '2030-01-01T12:00:00.000Z', saldo: 3000, faltante: 22000, en_linea: null }]);
+  assert.doesNotMatch(otro('lista-apartados').innerHTML, /data-validar|Validar entrega|En línea/);
+});
+
+test('«Cancelar y reembolsar» confirma en la misma ventana con el folio y lo que vuelve a la tarjeta, y llama a su ruta; un apartado normal sigue con saldo a favor', async () => {
+  const bloque = fuente.slice(fuente.indexOf("document.querySelector('main').addEventListener('click', (e) => {\n  const boton = e.target.closest('button[data-cancelar]');"),
+    fuente.indexOf('/* ---------- piezas y abonos'));
+  const abrir = async (en_linea: unknown) => {
+    const el: Record<string, any> = {};
+    const $ = (id: string) => (el[id] ??= { showModal() {}, close() {}, addEventListener(tipo: string, fn: any) { this[tipo] = fn; }, dataset: {} });
+    const rutas: string[] = [];
+    const avisos: string[] = [];
+    let alClic: any;
+    runInNewContext(bloque, { document: { querySelector: () => ({ addEventListener: (_: string, fn: any) => { alClic = fn; } }) }, $, Number, pesos: (n: number) => `$${n / 100}`,
+      pedidos: [{ folio: 5, cliente: 'Ana', saldo: 25000, en_linea }], botonOrigen: null, folioACancelar: null,
+      fetch: async (ruta: string) => { rutas.push(ruta); return { ok: true, json: async () => ({}) }; },
+      decir: (_: string, t: string) => avisos.push(t), cargarLista: () => {}, cargarCatalogo: () => {} });
+    alClic({ target: { closest: () => ({ dataset: { cancelar: '5' }, focus() {} }) } });
+    const vista = { titulo: el['dlg-cancelar-titulo'].textContent, texto: el['dlg-cancelar-texto'].textContent, si: el['dlg-cancelar-si'].textContent };
+    await el['dlg-cancelar-si'].click();
+    return { ...vista, rutas, avisos };
+  };
+  const linea = await abrir({ estado: 'aplicado', neto: 25000 });
+  assert.deepEqual([linea.titulo, linea.texto, linea.si], ['¿Cancelar y reembolsar P-5?',
+    'Se cancela el pedido P-5, sus piezas vuelven a la venta y se reembolsan $250 a la tarjeta del cliente. No se puede deshacer.', 'Sí, cancelar y reembolsar']);
+  assert.deepEqual(linea.rutas, ['/api/pedidos/5/cancelar-en-linea']);
+  assert.doesNotMatch(linea.avisos.join(), /Saldos a favor/);
+  // Lo que queda de un pago por confirmar con una pieza ya reembolsada: el neto, no el saldo (que sigue en 0).
+  assert.match((await abrir({ estado: 'por_confirmar', neto: 15000 })).texto, /se reembolsan \$150 a la tarjeta/);
+  const normal = await abrir(null);
+  assert.deepEqual([normal.titulo, normal.si], ['¿Cancelar el apartado P-5?', 'Sí, cancelar apartado']);
+  assert.match(normal.texto, /queda como saldo a favor de Ana por 1 mes\.$/);
+  assert.doesNotMatch(normal.texto, /tarjeta|Mercado Pago/);
+  assert.deepEqual(normal.rutas, ['/api/pedidos/5/cancelar']);
+});
+
+test('pedido en línea validado: la tarjeta dice cómo; el envío trae su dirección y no trae «confirmar»', () => {
+  const $ = pintarLineas([
+    { ...deLinea, folio: 1, vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado', { validado_con: 'telefono' }) },
+    { ...deLinea, folio: 2, entrega: 'envio', envio: 9900, vence_en: '2026-10-22T20:30:00.000Z', saldo: 0, faltante: 34900, viernes_envio: null,
+      en_linea: enLinea('por_confirmar', { direccion: 'Calle <Uno> 123, Centro' }) },
+    { ...deLinea, folio: 3, entrega: 'envio', envio: 9900, estado: 'vendido', vence_en: VENCE_9999, saldo: 0, faltante: 0, liquidado_en: '2026-10-22T19:00:00.000Z', viernes_envio: '2026-10-23',
+      en_linea: enLinea('aplicado', { direccion: 'Calle Dos 45, Centro' }) },
+  ]);
+  assert.match($('lista-apartados').innerHTML, /Entrega validada con los últimos 4 dígitos del teléfono\./);
+  const envios = $('lista-envios').innerHTML as string;
+  assert.match(envios, /Dirección de envío:<\/b> Calle &lt;Uno> 123, Centro/);
+  assert.match(envios, /Dirección de envío:<\/b> Calle Dos 45, Centro/);
+  assert.match(envios, /Pago por confirmar/);
+  assert.match(envios, /Pagado en línea ✓/);
+  assert.doesNotMatch(envios, /9999|wa:|data-mover="2"|Cancelar apartado/);
+  assert.match(envios, /data-cancelar="2">Cancelar y reembolsar</);   // por confirmar: gerencia lo cancela y reembolsa
+  assert.doesNotMatch(envios, /data-cancelar="3"/);   // ya enviado (vendido): se reembolsa en Mercado Pago
+  assert.match(envios, /data-guia="3"/);
+});
+
+test('«Entregado sin validar»: la sección solo aparece con pedidos en línea entregados sin validación', () => {
+  const vendido = { ...deLinea, estado: 'vendido', vence_en: VENCE_9999, saldo: 0, faltante: 0 };
+  const $ = pintarLineas([
+    { ...vendido, folio: 1, en_linea: enLinea('aplicado') },
+    { ...vendido, folio: 2, en_linea: enLinea('aplicado', { validado_con: 'qr' }) },
+    { ...vendido, folio: 3, en_linea: null, vendedora: 'caja@prueba.mx', saldo: 0 },
+  ]);
+  assert.equal($('titulo-sin-validar').hidden, false);
+  const sin = $('lista-sin-validar').innerHTML as string;
+  assert.match(sin, /P-1/);
+  assert.match(sin, /Entregado sin validar/);
+  assert.doesNotMatch(sin, /P-2|P-3|9999/);
+  const vacia = pintarLineas([{ ...vendido, folio: 2, en_linea: enLinea('aplicado', { validado_con: 'qr' }) }]);
+  assert.equal(vacia('titulo-sin-validar').hidden, true);
+  assert.equal(vacia('lista-sin-validar').innerHTML, '');
+});
+
+/** El bloque de «Reembolsos que no pasaron» (#1118) con su lista, su ventana y lo que se mandó al servidor. */
+function bloqueReembolsos(reembolsos: any[], fetch: (ruta: string, o: any) => Promise<any> = async () => ({ ok: true, json: async () => ({}) }), busca = '') {
+  const bloque = fuente.slice(fuente.indexOf('let reembolsos = [];'), fuente.indexOf('/** «Ver pagos» (#878)'));
+  const el: Record<string, any> = { 'buscar-pedido': { value: busca, addEventListener() {} } };
+  const $ = (id: string) => (el[id] ??= { showModal() {}, close() { this.cerrar?.(); }, addEventListener(tipo: string, fn: any) { this[tipo === 'close' ? 'cerrar' : tipo] = fn; } });
+  const avisos: string[] = [];
+  let alClic: any;
+  let recargas = 0;
+  const { pintar } = runInNewContext(`${bloque}\n({ pintar: (r) => { reembolsos = r; pintarReembolsos(); } })`, {
+    document: { querySelector: () => ({ addEventListener: (_: string, fn: any) => { alClic = fn; } }) }, $, JSON, pesos: (n: number) => `$${n / 100}`, fetch,
+    escapar: (t: string) => String(t).replace(/</g, '&lt;'), fecha: (x: string) => x.slice(0, 10), coincide: (r: any, q: string) => !q || `P-${r.folio}` === q,
+    decir: (_: string, t: string) => avisos.push(t), cargarLista: () => { recargas++; } });
+  pintar(reembolsos);
+  return { $, avisos, recargas: () => recargas, tocar: (id: string) => alClic({ target: { closest: () => ({ dataset: { resolver: id }, focus() {} }) } }) };
+}
+const SIN_PASAR = { id: 'cancelado:a1', folio: 9, cliente: 'Ana <b>', telefono: '4441112222', importe: 25000, intentos: 3, creado_en: '2026-12-14T18:00:00.000Z' };
+
+test('«Reembolsos que no pasaron»: la sección solo sale si hay alguno que coincida, con su cliente escapado y su botón', () => {
+  const { $ } = bloqueReembolsos([SIN_PASAR]);
+  assert.equal($('titulo-reembolsos').hidden, false);
+  const lista = $('lista-reembolsos').innerHTML as string;
+  assert.match(lista, /P-9.*Ana &lt;b>.*Faltan por devolver \$250.*3 intentos desde el 2026-12-14/s);
+  assert.match(lista, /data-resolver="cancelado:a1">Marcar como resuelto</);
+  for (const vacia of [bloqueReembolsos([]), bloqueReembolsos([SIN_PASAR], undefined, 'P-8')])
+    assert.deepEqual([vacia.$('titulo-reembolsos').hidden, vacia.$('lista-reembolsos').innerHTML], [true, '']);
+});
+
+test('«Marcar como resuelto» dice que el dinero se devuelve después, manda el id a su ruta y, sin red, no invita a pagar', async () => {
+  const abrir = async (fetch: (ruta: string, o: any) => Promise<any>) => {
+    const b = bloqueReembolsos([{ ...SIN_PASAR, cliente: 'Ana' }], fetch);
+    b.tocar('cancelado:a1');
+    const texto = b.$('dlg-resolver-texto').textContent as string;
+    await b.$('dlg-resolver-si').click();
+    return { texto, avisos: b.avisos, recargas: b.recargas() };
+  };
+  const llamadas: unknown[] = [];
+  const bien = await abrir(async (ruta, o) => { llamadas.push([ruta, o.method, o.body]); return { ok: true, json: async () => ({ ok: true }) }; });
+  assert.match(bien.texto, /deja de intentar el reembolso de \$250 del pedido P-9.*Después devuélvele el dinero a Ana/s);
+  assert.deepEqual(llamadas, [['/api/pedidos/9/resolver-reembolso', 'POST', '{"id":"cancelado:a1"}']]);
+  assert.deepEqual([bien.avisos, bien.recargas], [['La app ya no intentará este reembolso. Ahora devuélvele $250 a Ana (P-9).'], 1]);
+  const ya = await abrir(async () => ({ ok: false, json: async () => ({ error: 'Este reembolso ya se hizo.' }) }));
+  assert.deepEqual(ya.avisos, ['Este reembolso ya se hizo.']);
+  const sinRed = await abrir(async () => { throw new TypeError('sin red'); });
+  assert.match(sinRed.avisos[0], /Actualiza la lista antes de devolver el dinero/);
+});
+
+test('los mensajes de WhatsApp de un pedido en línea no dicen «a más tardar» ni la fecha del año 9999', () => {
+  const bloque = fuente.slice(fuente.indexOf('const enlaceWhatsApp ='), fuente.indexOf('/* ---------- crear'));
+  const { mensajeLista, mensajeRecordar, mensajeAbono } = runInNewContext(`${bloque}\n({ mensajeLista, mensajeRecordar, mensajeAbono })`, {
+    pesos: (n: number) => `$${n / 100}`, fecha: (s: string) => s.slice(0, 10), encodeURIComponent,
+  });
+  const p = { ...base, entrega: 'tienda', vendedora: 'en-linea', vence_en: VENCE_9999, saldo: 25000, faltante: 0, en_linea: enLinea('aplicado'), recoge_en_nombre: 'Soledad' };
+  for (const texto of [mensajeLista(p), mensajeRecordar(p), mensajeAbono(p, 5000)]) {
+    assert.doesNotMatch(texto, /9999|a más tardar|vence/i);
+  }
+  assert.match(mensajeLista(p), /ya está en Soledad \(Jardín Hidalgo #129\)\. Recógelo; menciona P-17 en caja\./);
+  assert.match(mensajeRecordar(p), /tu pedido P-17 ya está pagado y te espera en Soledad/);
+  // Los de siempre no cambian.
+  const normal = { ...p, vendedora: 'caja@prueba.mx', en_linea: null, vence_en: '2026-11-25T10:00:00.000Z', saldo: 15000, faltante: 10000 };
+  assert.match(mensajeLista(normal), /Recógelo a más tardar el 2026-11-25; menciona P-17 en caja\./);
+  assert.match(mensajeRecordar(normal), /vence el 2026-11-25/);
+});
+
+/** La ventana «Validar entrega»: el texto que escribe el lector o la cámara, la clave tecleada o los 4 dígitos, y lo que dice el servidor. */
+function ventanaValidar(responder: (ruta: string, cuerpo: any) => Promise<any>) {
+  const elementos = new Map<string, any>();
+  const $ = (id: string) => {
+    if (!elementos.has(id)) elementos.set(id, {
+      value: '', hidden: false, disabled: false, textContent: '', className: '',
+      addEventListener(tipo: string, fn: any) { (this.oyentes ??= {})[tipo] = fn; },   // `close` es también un método: los oyentes no pueden ir en `this[tipo]`
+      showModal() { this.open = true; }, focus() { this.enfocado = true; }, close() { this.open = false; this.oyentes?.close?.(); },
+    });
+    return elementos.get(id);
+  };
+  const recargas: number[] = [];
+  const bloque = fuente.slice(fuente.indexOf('let folioAValidar = null;'), fuente.indexOf('/* ---------- cancelar un apartado'));
+  const como = fuente.slice(fuente.indexOf('const COMO_SE_VALIDO ='), fuente.indexOf('\n', fuente.indexOf('const COMO_SE_VALIDO =')));
+  const { abrirValidacion } = runInNewContext(`${como}\n${bloque}\n({ abrirValidacion })`, {
+    $, JSON, navigator: {}, pedidos: [{ folio: 17, cliente: 'Ana' }], cargarLista: () => { recargas.push(1); },
+    decir: (id: string, texto: string, clase = '') => { $(id).textContent = texto; $(id).className = clase; },
+    fetch: (ruta: string, opciones: any) => responder(ruta, JSON.parse(opciones.body)),
+  });
+  const enviar = async () => { await $('form-validar').oyentes.submit({ preventDefault() {} }); await new Promise((ok) => setTimeout(ok, 0)); };
+  return { $, abrirValidacion, enviar, recargas };
+}
+const respuesta = (status: number, cuerpo: object) => async () => ({ ok: status < 400, status, json: async () => cuerpo });
+
+test('«Validar entrega»: el QR (lector o cámara) viaja como qr, la clave tecleada como clave y los 4 dígitos como telefono4; el lector escribe en el campo enfocado', async () => {
+  const enviados: { ruta: string; cuerpo: any }[] = [];
+  // Como el servidor: «qr» es la forma `EDL-<folio>-<clave>`, no algo que mande la pantalla.
+  const v = ventanaValidar(async (ruta, cuerpo) => { enviados.push({ ruta, cuerpo });
+    return { ok: true, status: 200, json: async () => ({ ok: true, con: cuerpo.telefono4 ? 'telefono' : cuerpo.clave.startsWith('EDL-') ? 'qr' : 'clave' }) }; });
+  v.abrirValidacion(17);
+  assert.equal(v.$('dlg-validar').open, true);
+  assert.equal(v.$('validar-clave').enfocado, true);
+  v.$('validar-clave').value = '  EDL-17-123456 ';   // el lector manda el texto y Enter: el formulario se envía solo
+  await v.enviar();
+  assert.deepEqual(enviados[0], { ruta: '/api/pedidos/17/validar-entrega', cuerpo: { clave: 'EDL-17-123456' } });   // sin `via`: el servidor no la cree
+  assert.equal(v.$('dlg-validar').open, false);
+  assert.match(v.$('aviso-lista').textContent, /Entrega de P-17 validada con el QR del ticket/);
+  assert.equal(v.recargas.length, 1);
+  v.abrirValidacion(17);
+  v.$('validar-clave').value = '123456';
+  await v.enviar();
+  assert.deepEqual(enviados[1].cuerpo, { clave: '123456' });
+  v.abrirValidacion(17);
+  v.$('validar-telefono').value = '2222';
+  await v.enviar();
+  assert.deepEqual(enviados[2].cuerpo, { telefono4: '2222' });
+  assert.match(v.$('aviso-lista').textContent, /validada con los últimos 4 dígitos del teléfono/);
+  // Sin nada escrito no se manda nada.
+  v.abrirValidacion(17);
+  await v.enviar();
+  assert.equal(enviados.length, 3);
+  assert.equal(v.$('validar-aviso').className, 'error');
+});
+
+test('«Validar entrega»: «No coincide.» deja la ventana abierta para corregir; sin red lo dice y deja reintentar', async () => {
+  const mal = ventanaValidar(respuesta(403, { error: 'No coincide.' }));
+  mal.abrirValidacion(17);
+  mal.$('validar-clave').value = '000000';
+  await mal.enviar();
+  assert.deepEqual([mal.$('dlg-validar').open, mal.$('validar-aviso').textContent, mal.$('validar-guardar').disabled, mal.recargas.length], [true, 'No coincide.', false, 0]);
+  const sinRed = ventanaValidar(async () => { throw new Error('sin red'); });
+  sinRed.abrirValidacion(17);
+  sinRed.$('validar-telefono').value = '2222';
+  await sinRed.enviar();
+  assert.deepEqual([sinRed.$('dlg-validar').open, sinRed.$('validar-guardar').disabled], [true, false]);
+  assert.match(sinRed.$('validar-aviso').textContent, /Sin red: no se validó/);
+});
+
+test('#1161: con un pago reportado por revisar no sale «Cancelar apartado» y sí «Recibir abono» aunque haya vencido; sin reporte, vencido no ofrece abono', () => {
+  const reporte = { id: 1, revendedora: 'Ana R.', clave: 'X', monto: 10000 };
+  const [conReporte, vencidoConReporte, vencidoReventa, sinReporte] = apartadosEn('2026-11-22T08:00:00-06:00', [
+    { vence_en: '2026-11-25T10:00:00-06:00', anticipo: 0, saldo: 0, faltante: 25000, vendedora: 'ana@revende.mx', reporte },
+    { vence_en: '2026-11-22T07:00:00-06:00', anticipo: 0, saldo: 0, faltante: 25000, vendedora: 'ana@revende.mx', reporte },
+    { vence_en: '2026-11-22T07:00:00-06:00', anticipo: 0, saldo: 0, faltante: 25000, vendedora: 'ana@revende.mx' },
+    { vence_en: '2026-11-25T10:00:00-06:00', anticipo: 0, saldo: 0, faltante: 25000, vendedora: 'ana@revende.mx' },
+  ]);
+  assert.doesNotMatch(conReporte, /data-cancelar=/);
+  assert.match(conReporte, /data-registrar="1"/);
+  assert.match(conReporte, /data-tipo="abono"/);
+  assert.match(vencidoConReporte, /data-tipo="abono"/);
+  assert.doesNotMatch(vencidoReventa, /data-tipo="abono"/);
+  assert.match(sinReporte, /data-cancelar="4"/);
+  // En «Por enviar» tampoco se cancela con el reporte pendiente.
+  const l = listas([{ ...tarjeta, folio: 9, entrega: 'envio', anticipo: 0, saldo: 0, faltante: 25000, viernes_envio: null, reporte }], '');
+  l.pintarLista();
+  assert.doesNotMatch(l.$('lista-envios').innerHTML, /data-cancelar=/);
+  assert.match(l.$('lista-envios').innerHTML, /data-registrar="9"/);
+});
+
+test('#1161: cancelar un apartado sin nada pagado no promete saldo a favor de $0; el WhatsApp de saldo dice «se canceló» o «venció»', async () => {
+  const bloque = fuente.slice(fuente.indexOf("document.querySelector('main').addEventListener('click', (e) => {\n  const boton = e.target.closest('button[data-cancelar]');"),
+    fuente.indexOf('/* ---------- piezas y abonos'));
+  const abrir = async (saldo: number) => {
+    const el: Record<string, any> = {};
+    const $ = (id: string) => (el[id] ??= { showModal() {}, close() {}, addEventListener(tipo: string, fn: any) { this[tipo] = fn; }, dataset: {} });
+    const avisos: string[] = [];
+    let alClic: any;
+    runInNewContext(bloque, { document: { querySelector: () => ({ addEventListener: (_: string, fn: any) => { alClic = fn; } }) }, $, Number, pesos: (n: number) => `$${n / 100}`,
+      pedidos: [{ folio: 5, cliente: 'Ana', saldo, en_linea: null }], botonOrigen: null, folioACancelar: null, cancelarConSaldo: false,
+      fetch: async () => ({ ok: true, json: async () => ({}) }), decir: (_: string, t: string) => avisos.push(t), cargarLista: () => {}, cargarCatalogo: () => {} });
+    alClic({ target: { closest: () => ({ dataset: { cancelar: '5' }, focus() {} }) } });
+    const texto = el['dlg-cancelar-texto'].textContent;
+    await el['dlg-cancelar-si'].click();
+    return { texto, aviso: avisos.join() };
+  };
+  const sinPago = await abrir(0);
+  assert.equal(sinPago.texto, 'Las piezas vuelven a la venta. No hay pago registrado.');
+  assert.doesNotMatch(sinPago.aviso, /saldo/i);
+  const conPago = await abrir(10000);
+  assert.match(conPago.texto, /lo pagado \(\$100\) queda como saldo a favor de Ana/);
+  assert.match(conPago.aviso, /Saldos a favor/);
+
+  const linea = fuente.split('\n').find((x) => x.startsWith('const mensajeSaldo ='))!;
+  const mensajeSaldo = runInNewContext(`${linea}\nmensajeSaldo`, { nombreDe: (p: any) => p.cliente, pesos: (n: number) => `$${n / 100}`, fecha: (s: string) => s.slice(0, 10) });
+  const p = { folio: 7, cliente: 'Ana', saldo: 10000, saldo_vence_en: '2030-01-01' };
+  assert.match(mensajeSaldo({ ...p, estado: 'cancelado' }), /P-7 se canceló\./);
+  assert.doesNotMatch(mensajeSaldo({ ...p, estado: 'cancelado' }), /venció/);
+  assert.match(mensajeSaldo({ ...p, estado: 'vencido' }), /P-7 venció\./);
+});
+
+test('#1161: «Registrar pago» manda acepta_reporte con el abono; «Recibir abono» no', async () => {
+  const enviados: any[] = [];
+  const ok = async (_ruta: string, cuerpo: any) => { enviados.push(cuerpo); return { ok: true, status: 200, json: async () => ({ movimiento_id: cuerpo.id, saldo: 100, faltante: 0 }) }; };
+  for (const reporte of [{ clave: null, monto: null }, null]) {
+    const p = pantalla(new Map(), ok);
+    p.abrir(17, 'abono', reporte);
+    p.$('mover-forma').value = 'efectivo';
+    p.$('mover-importe').value = '50';
+    await p.guardar();
+  }
+  assert.deepEqual(enviados.map((c) => c.acepta_reporte), [true, undefined]);
+});
+
+test('#1161: buscar un folio que ya no está en la lista lo pide al servidor y lo muestra de solo lectura con su estado; si no existe, lo dice', async () => {
+  const html = new Map<string, any>();
+  const $ = (id: string) => { if (!html.has(id)) html.set(id, {}); return html.get(id); };
+  const rutas: string[] = [];
+  const respuestas: Record<string, any> = {
+    '/api/pedidos/120': { ok: true, status: 200, json: async () => ({ pedido: { ...tarjeta, folio: 120, estado: 'vendido', actualizado_en: '2026-11-02T18:00:00.000Z',
+      creado_en: '2026-10-30T18:00:00.000Z', lineas: [{ nombre: 'Blusa', cantidad: 1 }], pagos: [{ importe: 10000 }] } }) },
+    '/api/pedidos/121': { ok: false, status: 404, json: async () => ({ error: 'El pedido no existe.' }) },
+  };
+  const bloque = fuente.slice(fuente.indexOf('const vendedoraDe ='), fuente.indexOf("$('actualizar').addEventListener"));
+  const pintarLista = runInNewContext(`${bloque}\npintarLista`, {
+    $, pedidos: [{ ...tarjeta, folio: 17 }], Date, guardadas: new Map(), escapar: String, pesos: (n: number) => `$${n / 100}`, dia: () => '2026-10-22',
+    fecha: (s: string) => s.slice(0, 10), piezasDe: (p: any) => p.lineas.map((l: any) => l.nombre).join(', '), totalDe: () => 25000,
+    enlaceWhatsApp: () => '#', mensajeConfirmar: () => '', mensajeRecordar: () => '', mensajeGuia: () => '', mensajeSaldo: () => '', BANCOS: [],
+    pagosHtml: (pagos: any[]) => `<ul>${pagos.map((g) => `<li>${g.importe}</li>`).join('')}</ul>`,
+    fetch: async (ruta: string) => { rutas.push(ruta); return respuestas[ruta]; },
+  });
+  const buscar = async (texto: string) => { $('buscar-pedido').value = texto; pintarLista(); await new Promise((r) => setTimeout(r, 0)); return ($('buscado').innerHTML ?? '') as string; };
+  assert.equal(await buscar('17'), '');   // está en la lista: no se pide nada
+  const vendido = await buscar('P-120');
+  assert.match(vendido, /P-120/);
+  assert.match(vendido, /<b>Vendido<\/b> desde el 2026-11-02/);
+  assert.match(vendido, /Blusa/);
+  assert.match(vendido, /<li>10000<\/li>/);
+  assert.doesNotMatch(vendido, /<button/);
+  await buscar('P-120');   // repintar (cada 60 s) no lo vuelve a pedir
+  assert.match(await buscar('p121'), /No existe el pedido P-121\./);
+  assert.equal(await buscar('ana'), '');
+  assert.deepEqual(rutas, ['/api/pedidos/120', '/api/pedidos/121']);
 });

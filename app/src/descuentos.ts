@@ -15,7 +15,7 @@
  */
 import { descuentoDe, huellaTicket, TOPE_DESCUENTO_CAJERO, VIGENCIA_DESCUENTO_MS, TICKET_VIGENTE_MS } from '../public/venta.js';
 import { leerUsuario, leerRoles } from './cuentas.ts';
-import { verificarPin } from './cajeros.ts';
+import { verificarPinAprobacion } from './cajeros.ts';
 import { avisarDueno } from './avisos.ts';
 import { cajaDe, CajaAjena } from './corte.ts';
 
@@ -66,7 +66,8 @@ export async function pedirDescuento(request: Request, env: Env, correo: string,
     aprobo = { por: correo, via: 'dueno' };
   } else if (cuerpo.aprobador) {
     const dueno = String(cuerpo.aprobador).trim().toLowerCase();
-    const verificado = await verificarPin(env, dueno, String(cuerpo.pin ?? ''), (roles) => roles.includes('dueno'));
+    // #1161 (CAJA-03): los fallos se cuentan por aprobador y por caja (#837), aparte del acceso: equivocarse aquí no bloquea el PIN del dueño en todas las cajas.
+    const verificado = await verificarPinAprobacion(env, dueno, String(cuerpo.pin ?? ''), caja, (roles) => roles.includes('dueno'), tienda);
     if ('error' in verificado) return json({ error: verificado.error }, verificado.status);
     aprobo = { por: dueno, via: 'pin' };
   }

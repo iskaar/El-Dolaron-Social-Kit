@@ -533,6 +533,45 @@ test('pantalla: ajustar, motivos, confirmar fijar, deshacer por delta y refresca
   ui.$('motivo').value = 'entrada'; ui.$('motivo').eventos.change(); assert.equal(ui.$('menos').disabled, true);
 });
 
+test('INV-03 (#1161): con unidades fuera de Soledad la ficha rotula Soledad, y «Fijar a…» de gerencia ajusta la sucursal elegida sin tocar Soledad', async () => {
+  const p = { id:'pieza', nombre:'Chamarra', stock:2, precio:10000 };
+  let salk = 3;
+  const escritos: any[] = [], confirmaciones: string[] = [];
+  const ui = pantalla((_url, cuerpo) => {
+    if (!cuerpo) return { pieza:{ ...p }, puede_editar:true, puede_precio:true, historial:[],
+      existencia:{ soledad:p.stock, sucursales:{ salk, romero:0 }, en_camino:0, total:p.stock + salk } };
+    escritos.push(cuerpo);
+    if (cuerpo.tienda === 'salk') { const antes = salk; salk = cuerpo.delta === undefined ? cuerpo.fijar_a : salk + cuerpo.delta; return { antes, despues:salk, motivo:cuerpo.motivo, tienda:'salk' }; }
+    const antes = p.stock; p.stock = cuerpo.delta === undefined ? cuerpo.fijar_a : p.stock + cuerpo.delta; return { antes, despues:p.stock, motivo:cuerpo.motivo };
+  }, (s: string) => { confirmaciones.push(s); return true; });
+  await ui.api.abrir(p.id);
+  assert.equal(ui.$('titulo-existencia').textContent, 'Existencia en Soledad');
+  assert.equal(ui.$('stock').value, '2');
+  assert.equal(ui.$('desglose').hidden, false); assert.match(ui.$('desglose').textContent, /Soledad 2 · Avenida Salk 3 · Coronel Romero 0 · En camino 0 · Total 5/);
+  assert.equal(ui.$('fijar-tienda').hidden, false); assert.equal(ui.$('fijar-tienda').dataset.opciones, 'soledad,salk,romero');
+  ui.$('fijar-tienda').value = 'salk'; ui.$('fijar-a').value = '2';
+  ui.$('fijar').eventos.submit({ preventDefault() {} }); await new Promise(setImmediate);
+  assert.match(confirmaciones[0], /en Avenida Salk de 3 a 2/);
+  assert.deepEqual({ ...escritos[0], id:undefined }, { id:undefined, fijar_a:2, esperado:3, motivo:'correccion', tienda:'salk' });
+  assert.equal(p.stock, 2, 'Soledad no se tocó');
+  assert.match(ui.$('estado').textContent, /en Avenida Salk de 3 a 2/);
+  ui.$('deshacer').eventos.click(); await new Promise(setImmediate);
+  assert.equal(escritos[1].tienda, 'salk', 'deshacer regresa la sucursal, no Soledad'); assert.equal(escritos[1].delta, 1); assert.equal(salk, 3);
+  // Sin tienda (Soledad), como siempre; el aviso dice que es Soledad.
+  ui.$('fijar-tienda').value = ''; ui.$('fijar-a').value = '4';
+  ui.$('fijar').eventos.submit({ preventDefault() {} }); await new Promise(setImmediate);
+  assert.match(confirmaciones[1], /en Soledad de 2 a 4/); assert.equal(escritos[2].tienda, undefined); assert.equal(p.stock, 4);
+});
+
+test('INV-03 (#1161): sin unidades fuera de Soledad ni rol de gerencia, la ficha queda como antes', async () => {
+  const ui = pantalla((_url, cuerpo) => cuerpo ? { antes:1, despues:2 } : { pieza:{ id:'p', nombre:'Taza', stock:1, precio:5000 }, puede_editar:true, historial:[],
+    existencia:{ soledad:1, sucursales:{ salk:0, romero:0 }, en_camino:0, total:1 } });
+  await ui.api.abrir('p');
+  assert.equal(ui.$('titulo-existencia').textContent, 'Existencia');
+  assert.equal(ui.$('desglose').hidden, true);
+  assert.equal(ui.$('fijar-tienda').hidden, true);
+});
+
 test('pantalla: respuesta perdida reintenta el mismo UUID; conflicto refresca stock y respuesta atrasada no pisa otra pieza', async () => {
   const cuerpos: any[] = [];
   let fallo = true, conflicto = false;

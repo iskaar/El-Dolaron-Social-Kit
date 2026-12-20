@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
-import { esSimple, respuestaFija, respuestaFijaConClave, respuestaPara, temporada, RESPALDO } from './respuestas.mjs';
+import { esSimple, respuestaFija, respuestaFijaConClave, respuestaPara, temporada, bonoVigente, RESPALDO } from './respuestas.mjs';
 import { SUCURSALES } from './sucursales.mjs';
 import { comoMensaje } from './interactivos.mjs';
 
+// #1125: el bono de reinauguración vence el 20/12/2026 (fecha de tienda). Las pruebas del FAQ de siempre usan una fecha sin bono.
+const SIN_BONO = Date.parse('2026-12-21T18:00:00Z');
 const DATOS_CADUCOS = /inauguraci|Mercancía General|11 a\. m\. a 8 p\. m\. para todas|abrimos todos los días/i;
 const TIENDAS = ['Soledad', 'Coronel Romero', 'Av. Salk'];
 const botones = (fija) => fija.mensajes.flatMap((m) => m.botones ?? []);
@@ -125,7 +127,8 @@ test('#1034: la bienvenida son botones de tienda y una frase de temporada que ve
   assert.equal(t('2027-01-07T06:00:00Z'), '');                   // 7/1 00:00
   assert.equal(t('2027-02-01T18:00:00Z'), '');
   // La frase va dentro de la bienvenida y fuera de vigencia desaparece; nunca afirma promociones, precios ni existencias.
-  const en = (iso) => respuestaFijaConClave('hola', Date.parse(iso)).mensajes[0].cuerpo;
+  // (el bono de reinauguración, #1125, agrega su línea hasta el 20/12; aquí se quita para ver solo la temporada)
+  const en = (iso) => respuestaFijaConClave('hola', Date.parse(iso)).mensajes[0].cuerpo.replace(/\n🎁[^\n]*/, '');
   assert.match(en('2026-12-20T18:00:00Z'), /^¡Hola! 👋 Somos El Dolarón: mercancía y ropa americana 🇺🇸 ¡Feliz Navidad!\n¿Cuál tienda te queda más cerca\?$/);
   assert.match(en('2026-12-30T18:00:00Z'), /¡Feliz Día de Reyes!/);
   assert.equal(en('2027-01-10T18:00:00Z'), '¡Hola! 👋 Somos El Dolarón: mercancía y ropa americana 🇺🇸\n¿Cuál tienda te queda más cerca?');
@@ -137,7 +140,7 @@ test('#1034: ningún texto fijo pasa de dos líneas ni ~200 caracteres (salvo la
     'que es un saldo', 'salk', 'romero', 'soledad', 'salk o romero'];
   const emojis = (t) => [...new Intl.Segmenter('es', { granularity: 'grapheme' }).segment(t)].filter((g) => /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g.segment)).length;
   for (const pregunta of preguntas) {
-    const r = respuestaFijaConClave(pregunta);
+    const r = respuestaFijaConClave(pregunta, SIN_BONO);
     assert.ok(r, pregunta);
     const esFicha = r.clave.startsWith('sucursal:');
     for (const m of r.mensajes.map(comoMensaje)) {
@@ -153,13 +156,13 @@ test('#1034: ningún texto fijo pasa de dos líneas ni ~200 caracteres (salvo la
     }
   }
   // Solo la ficha lleva enlaces, y solo como botón (sin URLs pegadas en el texto).
-  for (const pregunta of preguntas) for (const m of respuestaFijaConClave(pregunta).mensajes.map(comoMensaje)) assert.doesNotMatch(m.cuerpo, /https?:\/\//, pregunta);
+  for (const pregunta of preguntas) for (const m of respuestaFijaConClave(pregunta, SIN_BONO).mensajes.map(comoMensaje)) assert.doesNotMatch(m.cuerpo, /https?:\/\//, pregunta);
   assert.ok(RESPALDO.length <= 200);
 });
 
 test('sin promocion vigente: las preguntas de promo invitan a los grupos; apartado y envio siguen (#583, #1025, #1034)', () => {
   for (const pregunta of ['¿A qué hora es la inauguración?', 'tienen promocion', 'cómo funciona el cupón de 100 pesos', 'hay descuento?']) {
-    const r = respuestaFijaConClave(pregunta);
+    const r = respuestaFijaConClave(pregunta, SIN_BONO);
     assert.equal(r.clave, 'promo', pregunta);
     assert.match(r.texto, /no tenemos ninguna promoción vigente.*grupos de WhatsApp/s);
     assert.doesNotMatch(r.texto, /inauguraci|primeras 100/i);
@@ -172,7 +175,11 @@ test('sin promocion vigente: las preguntas de promo invitan a los grupos; aparta
   const urls = ['soledad', 'romero', 'salk'].map((k) => respuestaFijaConClave(k).mensajes[1].enlace.directo);
   [/eldolaron\.com\/general/, /chat\.whatsapp\.com\/JL3BmCeiTG605owdTL2IHQ/, /chat\.whatsapp\.com\/JhnVd8oEChs99rUptOUdLJ/].forEach((re, i) => assert.match(urls[i], re));
   assert.equal(respuestaFijaConClave('¿Dónde están?').clave, 'ubicacion');
-  assert.match(respuestaPara('me lo pueden apartar'), /\$100.*7 días.*cualquiera de las 3 tiendas/);
+  assert.match(respuestaPara('me lo pueden apartar'), /\$100.*24 h.*7 días en la tienda donde está/);
+  // #1161 (WA-08): la respuesta fija ya no promete recoger en cualquier tienda; (WA-12) quien avisa que ya pagó su apartado va al modelo.
+  assert.doesNotMatch(respuestaPara('me lo pueden apartar'), /cualquiera de las 3/);
+  for (const aviso of ['ya transferí el apartado', 'ya pagué mi apartado', 'te mando el comprobante del apartado']) assert.equal(respuestaFija(aviso), null, aviso);
+  assert.equal(respuestaFijaConClave('¿apartan?').clave, 'apartado');
   assert.match(respuestaPara('apartar en salk'), /\$100.*7 días/); // la pregunta de apartado gana a la ficha
 });
 
@@ -320,4 +327,79 @@ test('#1063: si ya nombró UNA tienda al pedir dirección, horario o grupo, sale
   // Sin tienda, o con dos, sigue la pregunta de cuál.
   assert.equal(respuestaFijaConClave('Me pasa la dirección exacta')?.clave, 'ubicacion');
   assert.equal(respuestaFijaConClave('horario de soledad y salk por favor')?.clave, 'ubicacion');
+});
+
+// #1125: bono de reinauguración (punto 7 ter de app/src/legal.ts, v9). Hora de tienda = UTC-6.
+const DIA_14 = Date.parse('2026-12-14T18:00:00Z');
+const ULTIMO_INSTANTE = Date.parse('2026-12-21T05:59:59Z'); // 20/12 23:59:59
+const PASADO = Date.parse('2026-12-21T06:00:00Z');          // 21/12 00:00
+const LINEA_BONO = '🎁 Compra $300 o más y llévate 150 Dolarones en Av. Salk o Coronel Romero (75 en Soledad). ¿Primera vez? Te registras gratis en caja.';
+const TEXTO_BONO = 'Sí 🎉 Hasta el domingo 20 de diciembre, en tu compra de $300 o más te llevas 150 Dolarones ($150 para tu siguiente compra) en Av. Salk o Coronel Romero; en Soledad, 75.\n¿Es tu primera compra? Te registras gratis en caja antes de pagar y también te tocan. ¿Cuál tienda te queda más cerca?';
+const TEXTO_SIN_PROMO = 'Por ahora no tenemos ninguna promoción vigente 🙌 En los grupos de WhatsApp te enteras primero de lo que llega.\n¿Cuál tienda te queda más cerca?';
+
+test('#1125: el bono vale hasta el 20/12/2026 23:59:59 hora de tienda y después vuelve solo el texto de «sin promoción»', () => {
+  assert.equal(bonoVigente(Date.parse('2026-12-11T05:59:00Z')), false); // 10/12 23:59
+  assert.equal(bonoVigente(Date.parse('2026-12-11T06:00:00Z')), true);  // 11/12 00:00
+  assert.equal(bonoVigente(DIA_14), true);
+  assert.equal(bonoVigente(ULTIMO_INSTANTE), true);
+  assert.equal(bonoVigente(PASADO), false);
+  for (const [ahora, vigente] of [[DIA_14, true], [ULTIMO_INSTANTE, true], [PASADO, false]]) {
+    const promo = respuestaFijaConClave('¿tienen alguna promoción?', ahora);
+    assert.equal(promo.clave, 'promo');
+    assert.equal(promo.mensajes[0].cuerpo, vigente ? TEXTO_BONO : TEXTO_SIN_PROMO, new Date(ahora).toISOString());
+    assert.deepEqual(botones(promo).map((b) => b.title), TIENDAS);
+    const hola = respuestaFijaConClave('hola', ahora);
+    assert.equal(hola.clave, 'saludo');
+    assert.equal(hola.mensajes[0].cuerpo.includes(LINEA_BONO), vigente);
+    assert.match(hola.mensajes[0].cuerpo, /\n¿Cuál tienda te queda más cerca\?$/);   // la pregunta sigue al final
+    assert.deepEqual(botones(hola).map((b) => b.title), TIENDAS);
+  }
+  // Después del 20/12 la bienvenida es exactamente la de antes del bono.
+  assert.equal(respuestaFijaConClave('hola', PASADO).mensajes[0].cuerpo, '¡Hola! 👋 Somos El Dolarón: mercancía y ropa americana 🇺🇸 ¡Feliz Navidad!\n¿Cuál tienda te queda más cerca?');
+});
+
+test('#1125: textos literales del bono y límites de WhatsApp para mensajes con botones', () => {
+  const bienvenida = respuestaFijaConClave('hola', DIA_14);
+  assert.equal(bienvenida.mensajes[0].cuerpo, `¡Hola! 👋 Somos El Dolarón: mercancía y ropa americana 🇺🇸 ¡Feliz Navidad!\n${LINEA_BONO}\n¿Cuál tienda te queda más cerca?`);
+  assert.equal(respuestaFijaConClave('promo', DIA_14).mensajes[0].cuerpo, TEXTO_BONO);
+  assert.doesNotMatch(`${TEXTO_BONO}${LINEA_BONO}`, /https?:\/\/|quedan|todavía hay|aún hay/i); // nunca promete que hay lugar
+  for (const fija of [bienvenida, respuestaFijaConClave('promo', DIA_14)]) {
+    for (const m of fija.mensajes.map(comoMensaje)) {
+      assert.ok(m.cuerpo.length <= 1024, `${m.cuerpo.length} caracteres`);
+      assert.ok(m.botones.length <= 3);
+      for (const b of m.botones) assert.ok(b.title.length <= 20 && b.id.length <= 256, b.title);
+    }
+  }
+});
+
+test('#1125: con el bono vigente, las preguntas cortas sobre el bono y el registro caen en la respuesta fija; las de una cuenta concreta, no', () => {
+  for (const pregunta of ['reinauguración', '¿Qué es el bono?', '150 dolarones', '¿Qué son los dolarones?', 'cómo me registro', '¿Tengo que ser socio?', 'bono de reinauguración',
+    'hay promocion?', '¿a qué hora es la reinauguración?', 'cómo me hago socio', 'puedo registrarme en caja']) {
+    for (const ahora of [DIA_14, ULTIMO_INSTANTE]) {
+      const r = respuestaFijaConClave(pregunta, ahora);
+      assert.equal(r?.clave, 'promo', pregunta);
+      assert.equal(r.mensajes[0].cuerpo, TEXTO_BONO, pregunta);
+    }
+  }
+  // Una cuenta concreta o una compra fuera de caja sigue al modelo, que la pasa al equipo.
+  for (const pregunta of ['¿cuántos dolarones tengo?', 'no me cayeron mis dolarones', 'quiero usar mis dolarones', 'ya me registré', 'ya soy socio, ¿cuántos dolarones tengo?',
+    'mis dolarones no aparecen', '¿cuenta el bono en Mercado Libre?', 'no me llegó el bono']) {
+    assert.equal(respuestaFijaConClave(pregunta, DIA_14), null, pregunta);
+  }
+  // Después del 20/12 las preguntas del bono ya no caen en una respuesta fija: «sin promoción» es solo para promociones.
+  for (const pregunta of ['150 dolarones', '¿Qué son los dolarones?', 'cómo me registro', '¿Tengo que ser socio?', 'reinauguración', '¿qué es el bono?']) {
+    assert.equal(respuestaFijaConClave(pregunta, PASADO), null, pregunta);
+  }
+  assert.equal(respuestaFijaConClave('tienen promoción', PASADO).mensajes[0].cuerpo, TEXTO_SIN_PROMO);
+});
+
+test('#1125: el prellenado de los anuncios sigue cayendo en la bienvenida con el bono, y un mensaje sobre el bono recibe la respuesta fija', () => {
+  const bienvenida = respuestaFijaConClave('hola', DIA_14).texto;
+  assert.match(bienvenida, /150 Dolarones/);
+  for (const prellenado of ['Hola', '¡Hola! Me gustaría conseguir más información sobre esto.', 'Hola, me interesa', 'Hola, ¿puedo obtener más información sobre esto?', 'Hola, vi su anuncio en Facebook']) {
+    const r = respuestaFijaConClave(prellenado, DIA_14);
+    assert.equal(r?.clave, 'saludo', prellenado);
+    assert.equal(r.texto, bienvenida, prellenado);
+  }
+  assert.equal(respuestaFijaConClave('Hola, quiero el bono de reinauguración', DIA_14).clave, 'promo');
 });

@@ -1,15 +1,16 @@
 /**
- * Referidos Dolarones (Issues #489, #597, #631). Las bases 2026-10-v6 (punto 7) los describen
- * (aprobadas por el abogado el 30/10/2026); las reglas son estas:
+ * Referidos Dolarones (Issues #489, #597, #631, #1145). Las bases 2026-12-v10 (punto 7) los
+ * describen; las reglas son estas:
  *
+ * - Todo socio tiene codigo DOL para invitar (#1145).
  * - Quien se une al portal con el codigo de un referente recibe 50 D (30 dias).
  * - Al cobrarle una compra con al menos $150 en dinero, el nuevo y el referente
  *   reciben 25 D cada uno (12 meses, desde la medianoche siguiente).
- * - Cada referente admite hasta 10 personas (tambien en SQL: trigger referidos_tope).
+ * - Cada referente admite hasta 10 personas por mes, hora de la tienda (tambien en SQL:
+ *   trigger referidos_tope_mes).
  * - Sin REFERIDOS_ABIERTO='si' el programa esta apagado.
- * - Piloto familia y amigos (Issue #631): Isaac comparte CODIGO_PILOTO (50 registros, trigger
- *   piloto_tope). Da solo los 50 D al unirse, sin referente ni premio por compra. Solo esas
- *   cuentas (tabla piloto_socios) tienen codigo DOL; quien se une con un DOL no recibe uno.
+ * - Codigo de familia y amigos (Issue #631): Isaac comparte CODIGO_PILOTO (50 registros, trigger
+ *   piloto_tope). Da solo los 50 D al unirse, sin referente ni premio por compra.
  *
  * Centavos enteros como todo el dinero (1 D = 100). Nada aqui usa azar: el codigo
  * sale del numero de socio y los premios los fija la venta, en su mismo batch.
@@ -21,8 +22,10 @@ export const D_ALTA = 50_00;
 export const D_PREMIO = 25_00;
 /** Dinero cobrado (total menos Dolarones usados) que libera el premio. */
 export const MINIMO_COMPRA = 150_00;
-/** Tambien esta en migracion-055-referidos.sql (trigger referidos_tope). */
+/** Por referente y por mes. Tambien esta en migracion-105-referidos-tope-mensual.sql (trigger referidos_tope_mes). */
 export const MAXIMO_REFERIDOS = 10;
+/** creado_en cae en el mismo mes de la tienda (UTC-6) que el instante ISO del parametro. Igual que el trigger. */
+const MISMO_MES = `strftime('%Y-%m', creado_en, '-6 hours') = strftime('%Y-%m', ?, '-6 hours')`;
 // ponytail: un solo codigo fijo; tabla de codigos si algun dia hay otro piloto.
 export const CODIGO_PILOTO = 'EDS1026';
 /** Tambien esta en migracion-065-piloto-familia.sql (trigger piloto_tope). */
@@ -133,8 +136,8 @@ type Revision = { ok: true; referenteId: string | null } | { ok: false; status: 
 
 const lleno: Revision = { ok: false, status: 409, error: 'Ese código ya llegó a su límite de referidos. Quítalo para registrarte sin él.' };
 
-/** El codigo que escribio quien se registra: el del piloto, o un DOL de una cuenta del piloto que no es suya y no esta llena. */
-export async function revisarCodigo(env: Env, codigo: unknown, quien: { uid: string; telefono: string }): Promise<Revision> {
+/** El codigo que escribio quien se registra: el de familia y amigos, o el DOL de otro socio que este mes no esta lleno. */
+export async function revisarCodigo(env: Env, codigo: unknown, quien: { uid: string; telefono: string }, ahora: Date): Promise<Revision> {
   if (!programaActivo(env)) return { ok: false, status: 400, error: 'Los referidos todavía no están disponibles. Quita el código para registrarte.' };
   if (String(codigo ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '') === CODIGO_PILOTO) {
     const { total } = (await env.DB.prepare('select count(*) as total from piloto_socios').first<{ total: number }>())!;
@@ -143,30 +146,29 @@ export async function revisarCodigo(env: Env, codigo: unknown, quien: { uid: str
   const invalido: Revision = { ok: false, status: 400, error: 'Ese código no es válido. Revísalo o quítalo para registrarte sin él.' };
   const numero = numeroDeCodigo(codigo);
   if (!numero) return invalido;
-  const referente = await env.DB.prepare(`select id, telefono, auth_uid from clientes
-    where numero = ? and id in (select cliente_id from piloto_socios)`)
+  const referente = await env.DB.prepare('select id, telefono, auth_uid from clientes where numero = ?')
     .bind(numero).first<{ id: string; telefono: string; auth_uid: string | null }>();
   if (!referente) return invalido;
   if (referente.telefono === quien.telefono || referente.auth_uid === quien.uid)
     return { ok: false, status: 400, error: 'No puedes usar tu propio código.' };
-  const { total } = (await env.DB.prepare('select count(*) as total from referidos where referente_id = ?')
-    .bind(referente.id).first<{ total: number }>())!;
+  const { total } = (await env.DB.prepare(`select count(*) as total from referidos where referente_id = ? and ${MISMO_MES}`)
+    .bind(referente.id, ahora.toISOString()).first<{ total: number }>())!;
   if (total >= MAXIMO_REFERIDOS) return lleno;
   return { ok: true, referenteId: referente.id };
 }
 
-/** Lo que muestra el portal: tu codigo, cuantos llevas y como va tu propia invitacion. */
+/** Lo que muestra el portal: tu codigo, cuantos llevas (en total y este mes) y como va tu propia invitacion. */
 export async function resumenReferidos(env: Env, socio: { id: string; numero: number }) {
-  const puede = programaActivo(env) &&
-    !!await env.DB.prepare('select 1 from piloto_socios where cliente_id = ?').bind(socio.id).first();
+  const puede = programaActivo(env);
   const llevas = puede ? await env.DB.prepare(
-    `select count(*) as total, coalesce(sum(estado = 'liberado'), 0) as liberados from referidos where referente_id = ?`)
-    .bind(socio.id).first<{ total: number; liberados: number }>() : null;
+    `select count(*) as total, coalesce(sum(estado = 'liberado'), 0) as liberados, coalesce(sum(${MISMO_MES}), 0) as este_mes
+     from referidos where referente_id = ?`)
+    .bind(new Date().toISOString(), socio.id).first<{ total: number; liberados: number; este_mes: number }>() : null;
   const mio = await env.DB.prepare('select estado from referidos where nuevo_id = ?').bind(socio.id).first<{ estado: string }>();
   return {
     habilitado: programaActivo(env), puede_referir: puede,
     codigo: puede ? codigoReferido(socio.numero) : null,
-    maximo: MAXIMO_REFERIDOS, referidos: llevas?.total ?? 0, liberados: llevas?.liberados ?? 0,
+    maximo: MAXIMO_REFERIDOS, este_mes: llevas?.este_mes ?? 0, referidos: llevas?.total ?? 0, liberados: llevas?.liberados ?? 0,
     pendientes: (llevas?.total ?? 0) - (llevas?.liberados ?? 0),
     premio: D_PREMIO, alta: D_ALTA, minimo_compra: MINIMO_COMPRA,
     mi_referido: mio ? { estado: mio.estado } : null,

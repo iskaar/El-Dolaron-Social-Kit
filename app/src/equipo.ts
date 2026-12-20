@@ -1,14 +1,15 @@
 /**
  * Equipo en /reportes (Issue #751, Fase 1 de #749): lo que hizo cada persona en el rango y el bono semanal POR TIENDA (#930).
- * Bono: cada tienda tiene su linea semanal (`bono_tienda_linea_<tienda>`; sin linea = apagado). Si las ventas netas de una semana
- * cerrada (lunes a domingo, fecha de tienda, `ventas.tienda`) superan la linea, la bolsa es `bono_tienda_pb` puntos base (100 = 1 %)
- * de lo vendido ARRIBA de la linea (lo vendido arriba de la meta tope `bono_tienda_meta_tope` paga `bono_tienda_pb_arriba`, #960; 0 = `pb`) y se reparte entre las empleadas de ESA tienda por dias trabajados de ESA semana. Sin ranking.
+ * Bono por metas alcanzadas: cada tienda tiene su venta minima semanal (`bono_tienda_linea_<tienda>`) y la meta tope (`bono_tienda_meta_tope`, La grande).
+ * Entre la venta minima y La grande se reparten 4 metas (Meta 1, Meta 2, Meta 3, La grande) en pasos iguales. La bolsa de cada meta es
+ * `floor((meta - venta_minima) * bono_tienda_pb / 10_000)` y NO es comision continua: solo se gana al alcanzar la meta (`ventas >= meta`),
+ * no se suman entre metas, y al superar La grande se queda en su tope. Sin Meta 1 alcanzada la bolsa es 0. Se reparte entre las empleadas de ESA tienda por dias trabajados de ESA semana. Sin ranking.
  * Encima del efectivo van Dolarones: 1 D por cada `bono_d_cada` centavos de bono (tope semanal por persona `bono_d_tope`) y un premio fijo
  * `bono_d_record` si la semana fue la mejor de la tienda y no llego a su linea. `bono_tienda_desde` (un lunes, AAAAMMDD) es la primera semana
  * del esquema nuevo: sin ella, o antes de ella, no hay bono por tienda (las semanas ya asentadas con el esquema anterior no se tocan). Todo en centavos enteros; el bono se paga como
  * `nomina_movimientos` tipo 'bono' (nomina.ts) y los Dolarones como lotes 'reto' de id fijo (dolarones.ts).
  */
-import { lineasNetas } from './netas.ts';
+import { lineasNetas, acreditadaSql } from './netas.ts';
 import { atiende } from './cajeros.ts';
 import { leerRoles, esTienda, TIENDAS, TIENDA_CENTRAL, type Tienda } from './cuentas.ts';
 import { acreditarReto } from './dolarones.ts';
@@ -68,12 +69,42 @@ export async function configBono(env: Env): Promise<ConfigBono> {
 }
 
 /**
- * Para cada lunes y cada tienda: ventas netas (mismo neto que el Resumen, por `ventas.tienda`), linea, bolsa y la parte de cada empleada ligada a
- * una cuenta de ESA tienda (`usuarios.tienda`; '' = la central). `alcanzada` = ventas >= linea (justo en la linea no hay bolsa: el excedente es 0).
+ * Escalones de meta semanal por tienda: 4 metas a pasos iguales entre `linea` (venta minima) y `tope` (La grande).
+ * Cada meta tiene su objetivo de ventas y su bolsa fija en centavos: `floor((valor - linea) * pb / 10_000)`.
+ * Requiere `linea > 0` y `tope > linea`; sin ambos no hay metas ni bono.
+ */
+export function escalonesBono(linea: number, tope: number, pb: number) {
+  if (linea <= 0 || tope <= linea) return [];
+  return [1, 2, 3, 4].map((n) => {
+    const valor = linea + Math.floor((tope - linea) * n / 4);
+    const bono = pb > 0 ? Math.floor((valor - linea) * pb / 10_000) : 0;
+    return { n, valor, bono };
+  });
+}
+
+/**
+ * Bono alcanzado por ventas netas de la semana: no es comision continua sino meta por ventas alcanzadas.
+ * Si no llega a Meta 1 (`ventas < valor_1`), la bolsa es 0 aunque haya pasado la venta minima.
+ * Si supera La grande (`ventas > tope`), se queda en la bolsa fija de La grande.
+ */
+export function bonoAlcanzado(ventas: number, linea: number, tope: number, pb: number) {
+  const escalones = escalonesBono(linea, tope, pb);
+  let ganado: { n: number; valor: number; bono: number } | null = null;
+  for (const e of escalones) if (ventas >= e.valor) ganado = e;
+  return {
+    alcanzada: ganado !== null,
+    meta_lograda: ganado?.n ?? 0,
+    bolsa: ganado?.bono ?? 0,
+  };
+}
+
+/**
+ * Para cada lunes y cada tienda: ventas netas (mismo neto que el Resumen, por la tienda a la que se ACREDITA la venta, #1142), venta minima (`linea`), meta alcanzada, bolsa y la parte de cada empleada ligada a
+ * una cuenta de ESA tienda (`usuarios.tienda`; '' = la central). `alcanzada` = alcanzo al menos Meta 1 (`ventas >= meta1`).
  * Las ventas de revendedoras NO cuentan (decision de Isaac, #998): el ticket cuyo pedido es de una cuenta con rol `revendedora` (la misma regla que
  * `comisionDelMes` y los canales del Resumen) queda fuera del total, asi que tampoco mueve la linea, las metas, la bolsa ni el record. El Resumen no cambia.
  * Las piezas de FEP SI cuentan (decision de Isaac, #1053): son venta de la tienda aunque no sean de El Dolaron; el Resumen y los demas reportes siguen mostrando solo lo propio.
- * `record`: la semana supero a todas las anteriores de la tienda (y la tienda no llego a su linea). Solo se calcula con `d_record` > 0 y lee hasta 52
+ * `record`: la semana supero a todas las anteriores de la tienda y no alcanzo Meta 1. Solo se calcula con `d_record` > 0 y lee hasta 52
  * semanas de historia antes de la primera pedida; `retos.ts` (que solo necesita el avance de la semana en curso) pide `sinHistorial`.
  * Lo ya pagado manda: si la empleada tiene su movimiento de nomina o su lote, el importe y los Dolarones salen de lo que se pago, no del recalculo
  * (cambiar la config despues de asentar no cambia lo pagado ni lo vuelve a pagar). Antes de `config.desde` (o sin ella) la linea cuenta como 0.
@@ -85,7 +116,7 @@ export async function semanasBono(env: Env, lunes: string[], config?: ConfigBono
   const ultimo = sumarDias([...lunes].sort().at(-1)!, 7);   // el lunes siguiente: limite exclusivo
   const { results: ventas } = await env.DB.prepare(
     `${lineasNetas('v.creado_en >= ? and v.creado_en < ?')}
-     select date(datetime(n.creado_en, '-6 hours'), 'weekday 0', '-6 days') as lunes, v.tienda, coalesce(sum(n.neta), 0) as total
+     select date(datetime(n.creado_en, '-6 hours'), 'weekday 0', '-6 days') as lunes, ${acreditadaSql('v')} as tienda, coalesce(sum(n.neta), 0) as total
      from netas n join ventas v on v.id = n.venta
        left join pedidos p on p.id = v.pedido_id
        left join usuarios u on u.correo = p.vendedora and (',' || u.roles || ',') like '%,revendedora,%'
@@ -110,10 +141,7 @@ export async function semanasBono(env: Env, lunes: string[], config?: ConfigBono
     tiendas: TIENDAS_CLAVES.map((t) => {
       const total = totalDe(dia, t);
       const linea = config.desde && dia >= config.desde ? config.lineas[t] : 0;
-      // Acelerador: arriba de la meta tope rige `pb_arriba` (0 = `pb`). Sin tope, o tope <= linea, no hay tramo: todo a `pb`.
-      const tramoTope = config.tope > linea ? config.tope : Infinity;
-      const alcanzada = linea > 0 && total > linea;   // justo en la linea no llego: no hay excedente
-      const bolsa = linea > 0 && total > linea ? Math.floor(((Math.min(total, tramoTope) - linea) * config.pb + Math.max(0, total - tramoTope) * (config.pb_arriba || config.pb)) / 10_000) : 0;
+      const { alcanzada, meta_lograda, bolsa } = bonoAlcanzado(total, linea, config.tope, config.pb);
       const mejorAntes = conRecord ? Math.max(0, ...ventas.filter((v) => v.tienda === t && v.lunes < dia).map((v) => v.total)) : 0;
       const record = conRecord && linea > 0 && !alcanzada && mejorAntes > 0 && total > mejorAntes;
       const dias = new Map<string, { id: string; nombre: string; correo: string; dias: number }>();
@@ -134,7 +162,7 @@ export async function semanasBono(env: Env, lunes: string[], config?: ConfigBono
           registrado: (importe === 0 || pago !== undefined) && (d === 0 || lote !== undefined),
         };
       });
-      return { tienda: t, nombre: TIENDAS[t].nombre, ventas: total, linea, alcanzada, bolsa, record, partes };
+      return { tienda: t, nombre: TIENDAS[t].nombre, ventas: total, linea, alcanzada, meta_lograda, bolsa, record, partes };
     }),
   }));
 }

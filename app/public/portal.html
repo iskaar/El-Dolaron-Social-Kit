@@ -55,8 +55,24 @@
 <main>
   <div class="wrap status-strip">
     <p id="estado" role="status" aria-live="polite">Cargando tu monedero…</p>
+    <button id="reintentar" class="discreto" type="button" hidden>Reintentar</button>
     <p id="vale-aviso" class="vale-aviso" hidden>Tienes un vale de papel por pasar a tu cuenta. Entra o regístrate y lo abonamos solo, con la tarifa de socio: el doble.</p>
   </div>
+
+  <!-- #1130: pedidos pagados con tarjeta que no se terminaron de pagar, de este navegador (con o sin sesión; solo se ve si hay alguno). -->
+  <section id="por-pagar" class="por-pagar" hidden aria-labelledby="titulo-por-pagar">
+    <div class="wrap">
+      <div class="apartados por-pagar-card">
+        <div class="card-box-head apartados-head">
+          <h2 id="titulo-por-pagar">Pedidos por pagar</h2>
+        </div>
+        <p class="nota">Pedidos con tarjeta que no terminaste de pagar. Si no pagas a tiempo, las piezas vuelven a la venta.</p>
+        <p class="por-pagar-aviso nota" role="status" aria-live="polite"></p>
+        <p class="por-pagar-falla nota" role="status" aria-live="polite"></p>
+        <ul class="por-pagar-lista"></ul>
+      </div>
+    </div>
+  </section>
 
   <section id="acceso" class="acceso-hero" hidden aria-labelledby="titulo-acceso">
     <div class="wrap acceso-grid">
@@ -355,6 +371,14 @@
   <button class="cancelar-no secundario" type="button">No, regresar</button>
 </dialog>
 
+<dialog id="por-pagar-cancelar" aria-labelledby="por-pagar-cancelar-titulo">
+  <h2 id="por-pagar-cancelar-titulo">Cancelar pedido</h2>
+  <p class="cancelar-pregunta"></p>
+  <p class="cancelar-error apartar-error" role="alert"></p>
+  <button class="cancelar-si" type="button">Sí, cancelar</button>
+  <button class="cancelar-no secundario" type="button">No, regresar</button>
+</dialog>
+
 <dialog id="ficha-dialogo" aria-labelledby="ficha-titulo">
   <div class="ficha-caja">
     <div class="ficha-cabeza">
@@ -422,26 +446,54 @@
     <fieldset>
       <legend>¿Cómo la recibes?</legend>
       <label class="apartar-opcion"><input type="radio" name="apartar-entrega" value="tienda" checked>
-        <span><b>Recoger en tienda</b><small>En cualquiera de las 3 tiendas, cada una con su horario</small></span></label>
+        <span><b>Recoger en tienda</b><small>En cualquiera de nuestras tiendas, cada una con su horario</small></span></label>
       <label class="apartar-opcion"><input type="radio" name="apartar-entrega" value="envio">
         <span><b>Envío a domicilio</b><small>Envío <span class="apartar-envio-costo"></span></small></span></label>
     </fieldset>
     <div class="apartar-recoge-bloque">
       <label for="apartar-recoge">¿Dónde recoges?</label>
-      <select id="apartar-recoge" class="apartar-recoge">
-        <option value="soledad">Soledad</option>
-        <option value="salk">Avenida Salk</option>
-        <option value="romero">Coronel Romero</option>
-      </select>
+      <select id="apartar-recoge" class="apartar-recoge"></select>
       <p class="nota">Si tu pieza está en otra tienda, esa tienda la manda y te avisamos cuando llegue.</p>
     </div>
-    <p class="apartar-apartas"></p>
-    <p class="apartar-falta"></p>
-    <p class="apartar-explica nota"></p>
-    <p class="nota">Tienes 24 horas para transferir. Si no pagas, lo apartado vuelve a la venta.</p>
+    <p class="apartar-tarjeta-nota nota" hidden>Con tarjeta pagas el total ahora, en la página de Mercado Pago. Mientras pagas te guardamos las piezas 30 minutos.</p>
+    <div class="apartar-transferencia">
+      <p class="apartar-apartas"></p>
+      <p class="apartar-falta"></p>
+      <p class="apartar-explica nota"></p>
+      <p class="nota">Tienes 24 horas para transferir. Si no pagas, lo apartado vuelve a la venta.</p>
+    </div>
     <div class="apartar-pie">
       <p class="apartar-error" role="alert"></p>
+      <a class="apartar-pendiente boton-enlace" href="#por-pagar" hidden>Ver pedidos por pagar</a>
+      <button class="apartar-tarjeta" type="button" hidden>Pagar con tarjeta</button>
       <button class="apartar-enviar" type="submit">Apartar</button>
+      <button class="apartar-otras secundario" type="button" hidden>Prefiero apartar con $100: registrarme o WhatsApp</button>
+    </div>
+  </form>
+  <form class="apartar-contacto" hidden novalidate>
+    <p class="contacto-total"></p>
+    <p class="contacto-explica nota">Vas a pagar en la página de Mercado Pago. Mientras pagas te guardamos las piezas 30 minutos; si no pagas a tiempo, vuelven al catálogo.</p>
+    <label for="contacto-nombre">Tu nombre</label>
+    <input id="contacto-nombre" class="contacto-nombre" autocomplete="name" maxlength="80" required aria-describedby="contacto-nombre-error">
+    <p id="contacto-nombre-error" class="apartar-error contacto-nombre-error" role="alert"></p>
+    <label for="contacto-correo">Tu correo</label>
+    <input id="contacto-correo" class="contacto-correo" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" required aria-describedby="contacto-correo-ayuda contacto-correo-error">
+    <p id="contacto-correo-ayuda" class="nota">Ahí te mandamos tu ticket.</p>
+    <p id="contacto-correo-error" class="apartar-error contacto-correo-error" role="alert"></p>
+    <label for="contacto-telefono">Tu WhatsApp</label>
+    <div class="telefono"><span>+52</span><input id="contacto-telefono" class="contacto-telefono" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="20" placeholder="10 dígitos" required aria-describedby="contacto-telefono-error"></div>
+    <p id="contacto-telefono-error" class="apartar-error contacto-telefono-error" role="alert"></p>
+    <div class="contacto-direccion-bloque" hidden>
+      <label for="contacto-direccion">Dirección del envío</label>
+      <textarea id="contacto-direccion" class="contacto-direccion" rows="3" autocomplete="street-address" maxlength="300" required aria-describedby="contacto-direccion-ayuda contacto-direccion-error"></textarea>
+      <p id="contacto-direccion-ayuda" class="nota">Calle y número, colonia, ciudad y código postal.</p>
+      <p id="contacto-direccion-error" class="apartar-error contacto-direccion-error" role="alert"></p>
+    </div>
+    <div class="apartar-pie">
+      <p class="apartar-error contacto-error" role="alert"></p>
+      <a class="contacto-pendiente boton-enlace" href="#por-pagar" hidden>Ver pedidos por pagar</a>
+      <button class="contacto-enviar" type="submit">Ir a pagar</button>
+      <button class="contacto-volver secundario" type="button">Volver al resumen</button>
     </div>
   </form>
   <div class="apartar-vacio" hidden>
