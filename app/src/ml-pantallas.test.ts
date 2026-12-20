@@ -49,6 +49,6 @@ test('/piso (#1161): en sucursal dice «solo para Soledad» y no escanea; «Edit
   assert.match(html, /if \(!codigo \|\| procesando \|\| soloSoledad\) return;/);
   assert.match(html, /puedeEditar \? h\('a', \{ class: 'boton', href: `\/pieza\?q=/);
   const menu = fuente('index.html');
-  assert.match(menu, /const \{ correo, usuario, tienda \} = await/);
+  assert.match(menu, /const \{ correo, usuario, tienda, tienda_nombre \} = await/);
   assert.match(menu, /if \(!dueno && tienda && tienda !== 'soledad'\) piso\.hidden = true;/);
 });
