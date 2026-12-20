@@ -25,10 +25,12 @@ export function vistaDe(t) {
     ...t.faltantes.map((f) => ({ texto: `${f.nombre} · reembolso ${pesos(f.importe)}`, tachada: true })),
   ];
   // «Te reembolsamos» solo lo que Mercado Pago ya devolvió; lo pendiente (o que falló y se reintenta), en futuro.
-  const porReembolsar = t.por_reembolsar ?? 0, hecho = t.reembolsado - porReembolsar;
+  // `devuelto_aparte`: Mercado Pago no lo aceptó y la tienda lo devuelve por su cuenta; no se afirma que ya llegó ni que fue a la tarjeta.
+  const porReembolsar = t.por_reembolsar ?? 0, aparte = t.devuelto_aparte ?? 0, hecho = t.reembolsado - porReembolsar - aparte;
   const reembolsos = (por) => [
     ...(hecho > 0 ? [`Te reembolsamos ${pesos(hecho)} a tu tarjeta${por}. ${BANCO}`] : []),
     ...(porReembolsar > 0 ? [`Vamos a reembolsarte ${pesos(porReembolsar)}.`] : []),
+    ...(aparte > 0 ? [`La tienda te devuelve ${pesos(aparte)} directamente, no por Mercado Pago. Si no lo has recibido, escríbenos por WhatsApp con tu folio ${folio}.`] : []),
   ];
   const sale = t.viernes_envio ? `Sale el viernes ${fechaCorta(t.viernes_envio)}.` : 'Sale en el envío del viernes.';
   const recoge = `Recoge en ${t.recoge_en_nombre}.`;

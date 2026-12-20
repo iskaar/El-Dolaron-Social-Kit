@@ -6,6 +6,12 @@ const MAX_PAGINAS = 60; // 24 por página: hasta 1,440 piezas por lectura
 const MAX_FOTO = 8 * 1024 * 1024;
 const AGENTE = { 'user-agent': 'el-dolaron-grupos/1' };
 
+/**
+ * Interruptor del bot en /cm (#1159): solo un `true` explícito enciende. Campo ausente (app sin desplegar), `false`,
+ * texto, número o una respuesta rara = apagado. El bot falla cerrado.
+ */
+export const interruptorEncendido = (cuerpo) => cuerpo?.bot_grupos_activo === true;
+
 /** Pieza del catálogo → lo que usa el bot, o null si algo no cuadra (no se publica lo que no se entiende). */
 export function normalizarPieza(p, origenCatalogo) {
   if (!p || typeof p.codigo !== 'string' || !CODIGO.test(p.codigo)) return null;
@@ -23,11 +29,11 @@ export function normalizarPieza(p, origenCatalogo) {
   };
 }
 
-/** Todas las piezas llegadas en los últimos `dias` días, de la más nueva a la más vieja. */
+/** Las piezas llegadas en los últimos `dias` días (de la más nueva a la más vieja) y si /cm tiene encendido el bot (en TODAS las páginas leídas). */
 export async function piezasNuevas({ catalogo, dias, fetch = globalThis.fetch }) {
   const base = new URL(catalogo);
   const piezas = [];
-  let despues = null;
+  let activo = true, despues = null;
   for (let pagina = 0; pagina < MAX_PAGINAS; pagina++) {
     const url = new URL(base);
     url.searchParams.set('dias', String(dias));
@@ -36,21 +42,22 @@ export async function piezasNuevas({ catalogo, dias, fetch = globalThis.fetch })
     if (!r.ok) throw new Error(`El catálogo respondió ${r.status}.`);
     const cuerpo = await r.json();
     if (!Array.isArray(cuerpo?.piezas)) throw new Error('El catálogo respondió algo inesperado.');
+    activo = activo && interruptorEncendido(cuerpo);
     for (const p of cuerpo.piezas) { const n = normalizarPieza(p, base.origin); if (n) piezas.push(n); }
     if (!cuerpo.hay_mas || typeof cuerpo.siguiente !== 'string') break;
     despues = cuerpo.siguiente;
   }
-  return piezas;
+  return { piezas, activo };
 }
 
-/** La pieza tal como está AHORA (o null si ya no está a la venta): se consulta justo antes de publicar. */
+/** La pieza tal como está AHORA (`pieza` null si ya no está a la venta) y el interruptor de /cm: se consulta justo antes de publicar. */
 export async function piezaVigente({ catalogo, codigo, fetch = globalThis.fetch }) {
   const url = new URL(catalogo);
   url.searchParams.set('codigo', codigo);
   const r = await fetch(url, { headers: AGENTE, signal: AbortSignal.timeout(20_000) });
   if (!r.ok) throw new Error(`El catálogo respondió ${r.status}.`);
   const cuerpo = await r.json();
-  return normalizarPieza(cuerpo?.piezas?.[0], url.origin);
+  return { pieza: normalizarPieza(cuerpo?.piezas?.[0], url.origin), activo: interruptorEncendido(cuerpo) };
 }
 
 export async function bajarFoto(url, fetch = globalThis.fetch) {

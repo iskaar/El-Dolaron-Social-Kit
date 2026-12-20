@@ -5,7 +5,7 @@
 // mas la nomina pagada), mismos retiros sin clasificar; el test las cuadra contra /api/reportes y /api/reportes/resumen.
 // Seis consultas, todas sobre un rango: nada por producto. Con tienda (#1110) las ventas, los cortes, las formas de pago y los retiros son de esa tienda
 // y los gastos y la nomina, los que llevan su tienda; los pagos a inversionistas siguen siendo del negocio completo.
-import { lineasNetas } from './netas.ts';
+import { lineasNetas, acreditadaSql } from './netas.ts';
 import { GASTOS_DEL_MES, tiendaDeCajaSql } from './gastos.ts';
 import { TIENDAS, cajasDe, esTienda, type Tienda } from './cuentas.ts';
 import { consultaFormaPago, diaTienda, rangoDe } from './reportes.ts';
@@ -38,7 +38,9 @@ export async function reporteFinanzas(url: URL, env: Env, ahora = Date.now()): P
   const pedida = url.searchParams.get('tienda') ?? '';
   if (pedida && !esTienda(pedida)) return json({ error: 'Tienda invalida.' }, 400);
   const tienda: Tienda | null = esTienda(pedida) ? pedida : null;
-  const deTienda = tienda ? ` and v.tienda = '${tienda}'` : '';          // la clave sale de TIENDAS: segura en el SQL
+  // #1142: las ventas son de la tienda a la que se acreditan; la forma de pago y los cortes, de la caja que cobró.
+  const deTienda = tienda ? ` and ${acreditadaSql('v')} = '${tienda}'` : '';          // la clave sale de TIENDAS: segura en el SQL
+  const deTiendaCaja = tienda ? ` and v.tienda = '${tienda}'` : '';
   const deCajas = (columna: string) => tienda ? ` and ${columna} in (${cajasDe(tienda).map((c) => `'${c}'`).join(', ')})` : '';
 
   const comparar = url.searchParams.get('comparar') || 'anterior';
@@ -58,7 +60,7 @@ export async function reporteFinanzas(url: URL, env: Env, ahora = Date.now()): P
     // 1. Ventas netas por dia y tienda (el mismo neto que /api/reportes y Resumen).
     env.DB.prepare(
       `${lineasNetas(`v.creado_en >= ? and v.creado_en < ?${deTienda}`)}
-       select ${diaTienda('n.creado_en')} as dia, v.tienda, coalesce(sum(n.neta), 0) as ventas
+       select ${diaTienda('n.creado_en')} as dia, ${acreditadaSql('v')} as tienda, coalesce(sum(n.neta), 0) as ventas
        from netas n join ventas v on v.id = n.venta where n.propietario = 'dolaron' group by 1, 2`,
     ).bind(lecturaApertura, hasta).all<{ dia: string; tienda: string; ventas: number }>(),
     // 2. Gastos, nomina e inversionistas por dia, categoria y tienda (armarFinanzas elige: todas o la pedida).
@@ -71,7 +73,7 @@ export async function reporteFinanzas(url: URL, env: Env, ahora = Date.now()): P
        where r.tipo = 'retiro' and r.creado_en >= ? and r.creado_en < ? and not exists (select 1 from gastos g where g.retiro_id = r.id)${tienda ? ` and ${tiendaDeCajaSql('r.caja')} = '${tienda}'` : ''} group by 1`,
     ).bind(lecturaApertura, hasta).all<{ dia: string; n: number; importe: number }>(),
     // 4. Lo cobrado por forma de pago y dia: LA MISMA consulta de /api/reportes (anticipos incluidos), solo el periodo.
-    env.DB.prepare(consultaFormaPago(deTienda, deCajas, true))
+    env.DB.prepare(consultaFormaPago(deTiendaCaja, deCajas, true))
       .bind(desde, hasta, desde, hasta, desde, hasta).all<{ dia: string; forma_pago: string; total: number }>(),
     // 5. Los cortes del periodo (la misma ventana que /api/reportes): su diferencia = contado - esperado.
     env.DB.prepare(

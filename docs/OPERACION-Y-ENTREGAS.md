@@ -41,6 +41,37 @@ En un checkout limpio, `npm ci` prepara dependencias. La CI existente ejecuta am
 5. Aplicar únicamente los pasos autorizados; comprobar login, captura, lectura de stock, operación de prueba apropiada al entorno y jobs. La validación en producción debe evitar cobros o cambios de inventario reales no autorizados.
 6. Observar errores, latencia y pendientes durante la ventana definida en el Issue. Registrar versión entregada, migraciones, pruebas y anomalías. Si aparece discrepancia de dinero/stock, detener ampliación del despliegue y activar recuperación del flujo afectado.
 
+### Script de despliegue de la app
+
+`npm run desplegar -- <sandbox|prod>` (en `app/`, Issue #1181) hace los pasos 2, 5 y 6 de la secuencia en un comando e imprime un renglón por paso; la salida completa queda en `app/.wrangler/desplegar/*.log`. No sustituye la autorización: nadie lo corre sin la instrucción vigente de Isaac para ese destino, y no corre solo.
+
+| Paso | Qué hace | Cuándo se detiene |
+| --- | --- | --- |
+| Destino | Lee el commit y la rama. | Hay archivos sin confirmar; para `prod`, el commit no es el de `origin/main`. |
+| Validación | Toma el CI de GitHub si está verde para ese commit exacto; si no, corre `npm test` y `npm run typecheck`. | Falla una prueba o el typecheck. |
+| Migraciones | Aplica solo las pedidas con `--migracion NNN`, sin sus renglones de comentario. | El commit agrega migraciones que no se pidieron (las nombra); en `prod`, no se sabe de qué commit salió el despliegue anterior. |
+| App | `wrangler deploy` con un mensaje `rama commit: asunto` y luego el humo HTTP: catálogo público 200, API del asistente 404 en el host público, host del equipo redirige a Access. | Falla el despliegue o el humo. No regresa la versión por su cuenta: imprime el comando de regreso. |
+| Asistente | Con `--asistente` (solo `prod`), lo mismo para el Worker de WhatsApp. | Igual que App. |
+
+Opciones: `--ensayo` hace todo menos migrar y desplegar (`wrangler deploy --dry-run`); `--migraciones-aplicadas` declara que las migraciones nuevas ya están en el D1 del destino; `--desde <commit>` da el commit del despliegue anterior cuando su mensaje no lo trae (los despliegues hechos con `npm run deploy` no lo traen); `--pruebas-locales` ignora el CI; `--sin-pruebas` solo existe para sandbox. `npm run desplegar -- --ayuda` las lista.
+
+El script no sabe si una migración ya se aplicó (no hay tabla de registro): por eso nunca aplica una por su cuenta y exige que se le diga qué hacer con cada archivo nuevo. El orden sigue siendo sandbox primero y luego producción.
+
+### El mismo script desde GitHub
+
+`.github/workflows/deploy-app.yml` (Issue #1190) corre ese script en GitHub: Actions → «Deploy de la app» → «Run workflow». Solo se dispara a mano; no corre en push ni con horario. Usa el secreto `CLOUDFLARE_API_TOKEN` del repo y no necesita una máquina con Wrangler.
+
+| Campo del botón | Equivale a |
+| --- | --- |
+| Destino | `sandbox` o `prod`. Para `prod`, el flujo debe lanzarse desde `main`. |
+| Ensayo (marcado por omisión) | `--ensayo`. Hay que desmarcarlo para desplegar de verdad. |
+| Migraciones | `--migracion`, separadas por comas. |
+| Las migraciones nuevas ya están en el D1 | `--migraciones-aplicadas` |
+| Commit del despliegue anterior | `--desde` |
+| Desplegar también el asistente | `--asistente` |
+
+El resultado sale en el resumen de la corrida, con los mismos renglones que en la máquina y el comando de regreso. El repo es público: el flujo no sube la bitácora completa y el script quita las direcciones de correo de lo que imprime. Las reglas no cambian por usar el botón: nadie lo dispara, tampoco un agente, sin la instrucción vigente de Isaac para ese destino y esas migraciones.
+
 ## Recuperación
 
 Un [rollback de Worker](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) no restaura D1 ni R2. Por ello, la reversión preferida de código requiere esquema compatible; para datos, decidir reparación hacia adelante o restauración ensayada con conciliación de operaciones posteriores. Nunca prometer recuperar ventas recientes a partir de un respaldo anterior sin reconciliarlas.

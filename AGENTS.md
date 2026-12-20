@@ -24,7 +24,15 @@ Este archivo es la instrucción común para cualquier agente que trabaje en el r
 - Si agregas, quitas o renombras un asset, actualiza `05-Guia-y-textos/Inventario-de-archivos.json` y revisa `EMPIEZA-AQUI.html`.
 - No agregues dependencias, servicios, automatizaciones de publicación ni credenciales para resolver un cambio de este kit.
   Excepción autorizada por Isaac el 25/10/2026 (Issue #531): el sitio se publica solo desde `deploy-sitio.yml` con el secreto `CLOUDFLARE_API_TOKEN`, (que también regenera la pila de la portada cada semana). No ampliarlo sin nueva autorización.
+  Excepción autorizada por Isaac el 18/12/2026 (Issue #1190): la app (`app/`, y el asistente de `whatsapp/` si se pide) se puede desplegar desde `deploy-app.yml`, solo a mano con el botón «Run workflow» y con el mismo secreto; no corre en push ni con horario, y llama a `app/desplegar.mjs`. El botón no cambia quién autoriza: cada despliegue y cada migración de producción necesitan la instrucción de Isaac (el sandbox sigue la tabla de `app/AGENTS.md`). No ampliarlo sin nueva autorización.
   Excepción autorizada por Isaac el 11/12/2026: el bot de grupos de WhatsApp (`whatsapp-grupos/`) publica piezas del catálogo en grupos de WhatsApp desde la VM, con una sesión vinculada y una librería no oficial (Baileys). Corre con systemd y está deshabilitado hasta vincular un número dedicado. Solo envía; no guarda ni responde mensajes. No ampliarlo sin nueva autorización.
+
+## Dónde van los archivos
+
+- **Código, sitio, kit de marca y documentación técnica:** este repositorio. No lo clones ni lo edites dentro de Google Drive; la sincronización puede dañar git.
+- **Todo lo demás** (videos, crudos, campañas, investigación, informes, Excel y material de apoyo): Google Drive, `G:\My Drive\Claude\El-Dolaron\`. Su `LEEME.txt` explica cada carpeta. Los entregables nuevos van ahí, no en Documentos, Descargas ni el repositorio.
+- Si `G:` no está montada, detente y avisa a Isaac; no recrees esas carpetas en `C:`.
+- El repositorio es público: no copies aquí documentos privados de Drive. Las contraseñas y llaves tampoco van a Drive.
 
 ## Entrega del agente
 

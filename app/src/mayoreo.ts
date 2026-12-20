@@ -4,7 +4,7 @@
  *
  * Una caja es un bulto con `destino = 'mayoreo'` que se queda ABIERTO: al escanear cada pieza sale de la existencia de Soledad (queda
  * retenida: no se vende suelta ni se publica en Mercado Libre) y «regresar a piso» es la cancelación de siempre. Nunca se cierra ni se
- * recibe (trigger de la migración 102 y rechazos en bultos.ts), así que no cuenta para el reto de bultos ni llega a una sucursal.
+ * recibe (trigger de la migración 122 y rechazos en bultos.ts), así que no cuenta para el reto de bultos ni llega a una sucursal.
  * Aquí viven las reglas propias: tope por tamaño, publicar (queda congelada y sale en el sitio) y despublicar. El manifiesto es
  * `bulto_lineas`; nada se copia.
  */

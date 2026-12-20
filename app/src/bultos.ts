@@ -2,7 +2,8 @@
  * Bultos (Issue #795, R4 de #793): la mercancía se captura y etiqueta en Soledad, se arma un bulto escaneando cada etiqueta, se cierra y
  * se sella con su folio impreso; al llegar, la sucursal escribe o escanea el folio y sus piezas entran a su existencia.
  *
- * Estados: abierto → cerrado (en camino) → recibido; un bulto abierto se puede cancelar (todo vuelve al origen).
+ * Estados: abierto → cerrado (en camino) → recibido; un bulto abierto se puede cancelar (todo vuelve al origen). Un traspaso (#1141, traspasos.ts)
+ * es un bulto de una pieza: gerencia lo cierra «no llegó» y por eso su trigger (migración 101) deja pasar cerrado → cancelado solo a esos bultos.
  * Una caja de mayoreo (#1134, mayoreo.ts) es un bulto con destino 'mayoreo' que se queda abierto: aquí solo se arma, se publica y se cancela.
  * Cada escritura de existencia va en el mismo batch que su renglón del bulto. Lo que no se puede garantizar con filas modificadas
  * (D1 no aborta con cero filas) lo garantizan los triggers de la migración 077 y las sentencias que comparan el token de la
@@ -15,6 +16,7 @@ import { conciliarSeguro } from './mercadolibre.ts';
 import { COMPROMISOS_SQL, libreSql } from './venta-en-mano.ts';
 import { DESTINO_MAYOREO, MENSAJE_CONGELADA, esCongelada, esDeTamano, esTamano, estadoDeCaja, despublicar, nombreDestino, publicar, rechazoAlAgregar, rechazoPorTope, sentenciasAbrir } from './mayoreo.ts';
 import { esGenerico } from '../public/venta.js';
+import { DIAS_BULTO_ATRASADO, diasDesde } from '../public/bultos-lista.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -89,6 +91,8 @@ async function vista(env: Env, b: Bulto, conLineas: boolean) {
     recibidas: lineas.reduce((n, l) => n + (l.recibida ? l.cantidad : 0), 0),
     vendidas: lineas.reduce((n, l) => n + (l.vendida ? l.cantidad : 0), 0),
     ...(mayoreo ? { mayoreo } : {}),   // #1134: solo en una caja de mayoreo
+    // T3-05 (#1161): cuánto lleva en camino un bulto cerrado; pasado DIAS_BULTO_ATRASADO, la pantalla lo resalta (no vence solo).
+    ...(b.estado === 'cerrado' ? { dias_en_camino: diasDesde(b.cerrado_en), atrasado: diasDesde(b.cerrado_en) >= DIAS_BULTO_ATRASADO } : {}),
     ...(conLineas ? { lineas: ajustable } : {}),
     ...(conLineas && b.estado === 'recibido' ? { diferencias: await diferenciasDe(env, b) } : {}),
     etiqueta: { folio: b.folio, destino: nombreTienda(b.destino), origen: nombreTienda(b.origen), piezas,
@@ -156,7 +160,7 @@ const devolverLinea = (env: Env, origen: string, lineaId: string, token: string,
  * Todas las unidades activas del bulto entran a `tienda` en un solo batch, solo si ESTE intento fue el que cambió el estado del bulto
  * (token de `transicion` y estado esperado). Recibir suma al destino; cancelar regresa al origen.
  */
-function entrarAlBulto(env: Env, b: Bulto, tienda: string, token: string, estado: 'recibido' | 'cancelado', ahora: string): D1PreparedStatement[] {
+export function entrarAlBulto(env: Env, b: Pick<Bulto, 'id'>, tienda: string, token: string, estado: 'recibido' | 'cancelado', ahora: string): D1PreparedStatement[] {
   const propio = `exists (select 1 from bultos where id = ?1 and transicion = ?2 and estado = '${estado}')`;
   const activas = '(select coalesce(sum(l.cantidad), 0) from bulto_lineas l where l.bulto_id = ?1 and l.producto_id = ##.producto_id and l.quitada_en is null)';
   if (tienda === TIENDA_CENTRAL) {
@@ -173,7 +177,7 @@ function entrarAlBulto(env: Env, b: Bulto, tienda: string, token: string, estado
   ];
 }
 
-const conciliar = (env: Env, ctx: ExecutionContext, productoIds: string[], tiendas: string[]) => {
+export const conciliar = (env: Env, ctx: ExecutionContext, productoIds: string[], tiendas: string[]) => {
   // Solo Soledad publica en Mercado Libre: meter la última unidad a un bulto la pausa por la conciliación que ya existe.
   if (tiendas.includes(TIENDA_CENTRAL) && productoIds.length) ctx.waitUntil(conciliarSeguro(env, { productoIds: [...new Set(productoIds)] }));
 };
@@ -183,9 +187,9 @@ const normalizarCodigo = (texto: unknown) => {
   return /^\d+$/.test(limpio) ? `ED-${limpio.padStart(6, '0')}` : limpio;
 };
 
-interface PiezaBulto { id: string; codigo: string; nombre: string }
+export interface PiezaBulto { id: string; codigo: string; nombre: string }
 /** La pieza de un código escaneado, si puede viajar en un bulto; si no, el rechazo que dice por qué. La usan armar y las diferencias. */
-async function piezaQueViaja(env: Env, texto: unknown): Promise<PiezaBulto | Response> {
+export async function piezaQueViaja(env: Env, texto: unknown): Promise<PiezaBulto | Response> {
   const codigo = normalizarCodigo(texto);
   if (leerFolio(codigo)) return json({ error: 'Eso es el folio de un bulto, no una pieza.' }, 400);
   const pieza = await env.DB.prepare(`select id, codigo, nombre, sin_inventario, propietario, estado_analisis from productos where codigo = ?`)
@@ -377,6 +381,18 @@ export async function planDeBulto(
   for (const [id, tomas] of await renglonesSellados(env, tienda, [...pedidas.keys()]))
     if (tomas.length >= pedidas.get(id)! && await aplicaVenderDeBulto(env, tienda, id)) plan.set(id, tomas.slice(0, pedidas.get(id)));
   return plan;
+}
+
+/**
+ * T3-05 (#1161): cuántos bultos cerrados vienen hacia esta tienda y cuántos llevan DIAS_BULTO_ATRASADO o más, para la franja de avisos de la caja.
+ * Sin los traspasos: esos ya salen en la franja como «traspaso en camino» (traspasos.ts). Las partes (`folio/…`) nunca están cerradas.
+ */
+export async function bultosPorRecibir(env: Env, tienda: string): Promise<{ por_recibir: number; atrasados: number }> {
+  if (!esTienda(tienda)) return { por_recibir: 0, atrasados: 0 };
+  const limite = new Date(Date.now() - DIAS_BULTO_ATRASADO * 86_400_000).toISOString();
+  const r = await env.DB.prepare(`select count(*) as por_recibir, coalesce(sum(cerrado_en <= ?), 0) as atrasados from bultos
+    where estado = 'cerrado' and destino = ? and transicion not like 'traspaso:%'`).bind(limite, tienda).first<{ por_recibir: number; atrasados: number }>();
+  return { por_recibir: r?.por_recibir ?? 0, atrasados: r?.atrasados ?? 0 };
 }
 
 /** Las sentencias del plan, para el batch de la venta ANTES de su baja normal: cada unidad es una parte nueva ligada a la venta y a quien cobra. */

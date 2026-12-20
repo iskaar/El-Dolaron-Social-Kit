@@ -17,7 +17,7 @@
   .panel { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 18px; }
   p { line-height: 1.45; }
   label { display: block; font-size: 13px; color: #5b6478; margin: 12px 0 4px; }
-  input, textarea { width: 100%; padding: 10px; border: 1px solid var(--linea); border-radius: 8px; font: inherit; }
+  input, textarea, select { width: 100%; min-height: 44px; padding: 10px; border: 1px solid var(--linea); border-radius: 8px; font: inherit; }
   textarea { min-height: 96px; resize: vertical; }
   button { margin-top: 14px; width: 100%; border: 0; border-radius: 8px; padding: 12px; font-size: 15px;
     font-weight: 600; background: var(--azul); color: #fff; cursor: pointer; }
@@ -34,7 +34,7 @@
 const panel = document.getElementById('panel');
 const desde = new URLSearchParams(location.search).get('desde');
 const escapar = (texto) => String(texto).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
-const { correo, usuario, solicitud } = await (await fetch('/api/yo')).json();
+const { correo, usuario, solicitud, tiendas = [] } = await (await fetch('/api/yo')).json();
 const quien = `<p class="correo">Entraste como <b>${escapar(correo)}</b>.</p>`;
 
 function formulario(titulo) {
@@ -47,6 +47,8 @@ function formulario(titulo) {
       <input id="nombre" required maxlength="80" autocomplete="name">
       <label for="justificacion">¿Para qué necesitas entrar?</label>
       <textarea id="justificacion" required maxlength="500" placeholder="Ej.: Soy cajera del turno de la tarde."></textarea>
+      <label for="tienda">¿En qué tienda trabajas?</label>
+      <select id="tienda"><option value="">No sé / ninguna en especial</option>${tiendas.map((t) => `<option value="${escapar(t.clave)}">${escapar(t.nombre)}</option>`).join('')}</select>
       <button type="submit">Pedir acceso</button>
       <p class="aviso" id="aviso"></p>
     </form>`;
@@ -57,6 +59,7 @@ function formulario(titulo) {
       body: JSON.stringify({
         nombre: document.getElementById('nombre').value,
         justificacion: document.getElementById('justificacion').value,
+        tienda: document.getElementById('tienda').value,   // #1161: gerencia la ve ya puesta al aprobar
       }),
     });
     const cuerpo = await respuesta.json();
@@ -83,7 +86,7 @@ if (usuario?.activo) {
     ${quien}
     <p>${desde ? `<b>${escapar(desde)}</b> necesita` : 'Necesitas'} otro rol. Tus roles: <b>${escapar(usuario.roles.map((r) => (r === 'dueno' ? 'gerencia' : r)).join(', '))}</b>.
     Si te hace falta, pídeselo a gerencia.</p>
-    <button type="button" onclick="location.href='/'">Ir al inicio</button>`;
+    ${/^\/(?:index(?:\.html)?)?$/.test(desde || '') ? '' : `<button type="button" onclick="location.href='/'">Ir al inicio</button>`}`;   // #1161: si el inicio es lo que no abre, el botón daba vueltas sin fin
 } else if (usuario && !usuario.activo) {
   panel.innerHTML = `<h2 style="margin-top:0">Tu cuenta está desactivada</h2>${quien}<p>Habla con gerencia.</p>`;
 } else if (solicitud?.estado === 'pendiente') {

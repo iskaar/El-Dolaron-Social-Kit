@@ -36,6 +36,10 @@ declare global {
     /** Envio de respuestas desde el sitio de personal (Issue #290). Secreto: wrangler secret put. */
     WHATSAPP_ACCESS_TOKEN?: string;
     WHATSAPP_PHONE_NUMBER_ID?: string;
+    /** #1137: nombre de la plantilla de autenticación de Meta («Copiar código») con la que la caja manda el código para gastar Dolarones. Vacío = la caja no ofrece el botón. */
+    WHATSAPP_PLANTILLA_CODIGO?: string;
+    /** Idioma de esa plantilla en Meta; vacío = es_MX. */
+    WHATSAPP_PLANTILLA_IDIOMA?: string;
     /** Token del asistente de WhatsApp (Issue #296). Secreto: el mismo valor va en el Worker de WhatsApp. */
     ASISTENTE_TOKEN?: string;
     /** Avisos al dueno por correo (Issue #75, avisos.ts). Binding send_email; ausente en pruebas. */
@@ -46,6 +50,8 @@ declare global {
     DEV_USUARIO?: string;
     /** Client ID del service token de Access de la PC de la caja (#603, cep.ts): lo unico que entra a /api/cep/*. Ausente = cerrado. Secreto: wrangler secret put. */
     CEP_CLIENT_ID?: string;
+    /** #1154: 'si' = los pagos reportados por WhatsApp se verifican solos con Banxico (el script de tools/cep_verificar.py ya corre). */
+    CEP_REPORTES?: string;
     /** Solo con ACCESS_EQUIPO:local: el Client ID con el que entra la PC de la caja. */
     DEV_SERVICIO?: string;
     /** Tope por IP a la API del host público (binding ratelimits de wrangler.jsonc). Ausente = sin tope (local, pruebas). */
@@ -84,6 +90,8 @@ declare global {
     REINAUG_TIENDAS?: string;
     /** Referidos (#489, #597): 'si' da código a todo socio del portal. Ausente = apagado. */
     REFERIDOS_ABIERTO?: string;
+    /** Bot de grupos de WhatsApp (#1159): 'si' lo enciende; ausente = apagado. Solo se cambia desde /cm; el catálogo público lo publica como `bot_grupos_activo`. */
+    BOT_GRUPOS_ACTIVO?: string;
     /** Emisión de vales anónimos: ausente = apagada, requiere bases finales. */
     VALES_ABIERTOS?: string;
     /** Promo de inauguracion (ISO, UTC): ambas o ninguna. Quitarlas y desplegar la apaga. */
@@ -115,6 +123,10 @@ declare global {
     MP_FIRMA_SECRETA?: string;
     /** Segmento secreto de la URL de notificaciones: /api/mp/notificaciones/<esto>. Secreto: wrangler secret put. */
     MP_RUTA_NOTIFICACIONES?: string;
+    /** Cobro con la terminal Mercado Pago Point (Issue #1179, point.ts): apagado si falta cualquiera de los dos. Secretos: wrangler secret put. */
+    POINT_ACCESS_TOKEN?: string;
+    /** JSON `{ "<caja>": "<terminal_id>" }`: la terminal de cada caja. Una caja que no está ahí cobra a mano. */
+    POINT_TERMINALES?: string;
   }
 }
 

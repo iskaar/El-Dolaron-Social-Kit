@@ -9,6 +9,7 @@ export const MODOS = ['prueba', 'produccion'];
 export const ORDENES = ['precio', 'reciente'];
 const JID_GRUPO = /^\d{5,40}@g\.us$/;
 const HORA = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const TELEFONO = /^\d{11,15}$/;   // solo dígitos, con lada de país: es lo que pide wa.me
 
 export const carpetaDatos = (env = process.env) => env.GRUPOS_DATOS || join(homedir(), '.local', 'state', 'el-dolaron-grupos');
 export const esJidGrupo = (valor) => typeof valor === 'string' && JID_GRUPO.test(valor);
@@ -32,17 +33,20 @@ export function validarConfig(c) {
   if (c.modo === 'prueba' && !esJidGrupo(c.grupo_prueba)) mal.push('En modo prueba falta "grupo_prueba".');
   if (c.modo === 'produccion' && !TIENDAS.some((t) => esJidGrupo(grupos[t]))) mal.push('En modo producción falta al menos un grupo en "grupos".');
   if (!entero(c.dias, 1, 30)) mal.push('"dias" debe ser un entero de 1 a 30.');
-  if (!entero(c.max_por_dia, 1, 40)) mal.push('"max_por_dia" debe ser un entero de 1 a 40.');
+  if (!entero(c.max_por_dia, 1, 150)) mal.push('"max_por_dia" debe ser un entero de 1 a 150.'); // #1157: Soledad recibe ~80 piezas al día
   if (!entero(c.minutos_entre_publicaciones, 5, 720)) mal.push('"minutos_entre_publicaciones" debe ser un entero de 5 a 720.');
   if (!ORDENES.includes(c.orden)) mal.push(`"orden" debe ser ${ORDENES.join(' o ')}.`);
   const h = c.horario ?? {};
   if (!HORA.test(h.desde ?? '') || !HORA.test(h.hasta ?? '') || minutos(h.desde) >= minutos(h.hasta)) mal.push('"horario" debe ser { "desde": "HH:MM", "hasta": "HH:MM" } con desde < hasta.');
+  // #1152: número del asistente oficial para el enlace «Lo quiero»; vacío o ausente, la publicación sale sin enlace.
+  const asistente = c.whatsapp_asistente ?? '';
+  if (asistente !== '' && !(typeof asistente === 'string' && TELEFONO.test(asistente))) mal.push('"whatsapp_asistente" va solo con dígitos y lada de país, por ejemplo "5214441234567"; vacío para publicar sin enlace.');
   if (mal.length) throw new Error(`config.json no es válido:\n- ${mal.join('\n- ')}`);
   return {
     catalogo: catalogo.href, modo: c.modo, grupoPrueba: c.grupo_prueba || '',
     grupos: Object.fromEntries(TIENDAS.map((t) => [t, grupos[t] || ''])),
     dias: c.dias, maxPorDia: c.max_por_dia, minutosEntre: c.minutos_entre_publicaciones, orden: c.orden,
-    desde: minutos(h.desde), hasta: minutos(h.hasta),
+    desde: minutos(h.desde), hasta: minutos(h.hasta), asistente,
   };
 }
 

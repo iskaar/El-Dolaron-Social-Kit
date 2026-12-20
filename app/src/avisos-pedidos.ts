@@ -50,7 +50,7 @@ export async function avisosDePedidos(env: Env, tiendas: readonly string[]) {
      where ${donde} and ${condicion} order by p.folio, pr.nombre limit 100`,
   ).bind(...(condicion.includes('?') ? [desde] : [])).all<FilaAviso>()).results.map((f) => ({
     folio: f.folio, producto_id: f.producto_id, codigo: f.codigo, nombre: f.nombre, cantidad: f.cantidad, cliente: f.cliente,
-    canal: f.vendedora === 'portal' ? 'Portal' : f.canal || 'Tienda',
+    canal: f.vendedora === 'portal' ? 'Portal' : f.vendedora === 'whatsapp' ? 'WhatsApp' : f.canal || 'Tienda',
     tienda: f.tienda, tienda_nombre: nombreTienda(f.tienda), recoge_en: f.recoge_en, recoge_en_nombre: nombreTienda(f.recoge_en),
     desde: f.enviada_desde, desde_nombre: f.enviada_desde ? nombreTienda(f.enviada_desde) : null,
     ...(condicion === LISTAS.por_separar ? { en_linea: !!f.en_linea, ...(f.en_linea ? { telefono: f.telefono } : {}) } : {}),
@@ -110,3 +110,22 @@ export async function avisarTiendas(env: Env, avisos: { tienda: string; titulo: 
   }
 }
 
+
+/**
+ * #1161: al marcar «Ya llegó» la última pieza que faltaba de un apartado para recoger (no en línea: ese avisa al cliente por su cuenta),
+ * push a la tienda donde se recoge para que le avise al cliente desde Pedidos («WhatsApp: ya llegó a la tienda»). Sin datos del cliente.
+ * Nunca lanza.
+ */
+export async function avisarCompleto(env: Env, folio: number): Promise<void> {
+  try {
+    const p = await env.DB.prepare(`select p.recoge_en from pedidos p where p.folio = ? and p.estado = 'apartado' and p.entrega = 'tienda'
+        and p.vendedora <> 'en-linea'
+        and not exists (select 1 from pedido_lineas l where l.pedido_id = p.id and (l.tienda <> p.recoge_en or (l.enviada_en is not null and l.llego_en is null)))`)
+      .bind(folio).first<{ recoge_en: string }>();
+    if (!p) return;
+    await pushATienda(env, p.recoge_en, 'Apartado completo', `P-${folio} ya tiene todas sus piezas en ${nombreTienda(p.recoge_en)}: avísale al cliente desde Pedidos.`,
+      { ruta: '/pedidos', gerencia: false });
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'aviso de apartado completo fallido', error: String(error) }));
+  }
+}

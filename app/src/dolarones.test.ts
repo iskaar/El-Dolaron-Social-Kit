@@ -2,8 +2,10 @@
 // Dinero, lotes y autorización contra SQLite real y todas las migraciones.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { repartir, disponibleDesde, sumarMeses, sentenciasDeVenta, promocionIniciada } from './dolarones.ts';
+import { repartir, disponibleDesde, sumarMeses, sentenciasDeVenta, promocionIniciada, grupoDeAlta } from './dolarones.ts';
 import { tienda, codigoPrueba, DUENO, PRODUCTO } from './prueba-d1.ts';
+// @ts-expect-error: módulo JS del sitio sin tipos; fuente única de los grupos (#1044)
+import { GRUPOS, ORIGENES as ORIGENES_SITIO, enlaceMedible } from '../../site/src/grupos.mjs';
 
 let telefonos = 4440000000;
 const venta = (extra: Record<string, unknown> = {}) => ({
@@ -80,6 +82,24 @@ test('el canje sale primero del lote que vence antes y no toca vencidos ni por l
   assert.equal(repartir(lotes, 12001, ahora, 1000_00), null);
 });
 
+
+test('alta (#1147): trae el grupo de WhatsApp de la tienda de la cuenta que registra, también en el reintento; sin tienda, sin grupo', async () => {
+  const t = abrir();
+  const primero = await t.alta();
+  assert.deepEqual(primero.cuerpo.grupo, { tienda: 'soledad', nombre: 'Soledad', url: 'https://eldolaron.com/g/soledad/alta' });   // cuenta sin tienda = Soledad
+  t.db.prepare(`update usuarios set tienda = 'salk' where correo = ?`).run(DUENO);
+  const otro = await t.alta({ tienda: 'romero' });   // la tienda del navegador no cuenta: manda la de la cuenta
+  assert.equal(otro.status, 201);
+  assert.deepEqual(otro.cuerpo.grupo, { tienda: 'salk', nombre: 'Avenida Salk', url: 'https://eldolaron.com/g/salk/alta' });
+  const reintento = await t.pedir('/api/socios', { id: otro.cuerpo.id, nombre: 'Cliente', telefono: otro.cuerpo.telefono, acepta_bases: true, declara_mayor_edad: true });
+  assert.equal(reintento.cuerpo.numero, otro.cuerpo.numero);
+  assert.equal(reintento.cuerpo.grupo.url, 'https://eldolaron.com/g/salk/alta');
+  assert.deepEqual(grupoDeAlta('romero'), { tienda: 'romero', nombre: 'Coronel Romero', url: 'https://eldolaron.com/g/romero/alta' });
+  for (const clave of Object.keys(GRUPOS)) assert.equal(grupoDeAlta(clave)?.url, enlaceMedible(clave, 'alta'));   // misma ruta medible que el sitio acepta
+  assert.ok(ORIGENES_SITIO.includes('alta'));
+  for (const sin of ['', 'otra', '__proto__']) assert.equal(grupoDeAlta(sin), null);   // computadora de caja sin tienda: bienvenida sin grupo
+  t.db.close();
+});
 
 test('altas sin PIN: número, teléfono único, aceptación y reintento idempotente', async () => {
   const t = abrir();

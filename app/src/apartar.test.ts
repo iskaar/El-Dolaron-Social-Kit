@@ -295,11 +295,7 @@ test('¿Dónde recoges? (#800): manda recoge_en, el resumen nombra la tienda, el
     'Tu pieza está en Avenida Salk: la mandan a Coronel Romero cuando pagues y te avisamos al llegar.');
 });
 
-test('portal.html ofrece las tiendas de TIENDAS en «¿Dónde recoges?» y los textos de apartados usan la tienda del pedido', async () => {
-  const { TIENDAS } = await import('./cuentas.ts');
-  const html = readFileSync('public/portal.html', 'utf8');
-  const opciones = [...html.match(/<select id="apartar-recoge"[\s\S]*?<\/select>/)![0].matchAll(/<option value="([^"]+)">([^<]+)<\/option>/g)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(opciones, Object.entries(TIENDAS).map(([clave, t]) => [clave, t.nombre]));
+test('los textos de apartados usan la tienda del pedido (las opciones de «¿Dónde recoges?» salen de /api/portal/config: portal.test.ts)', async () => {
   const { estadoApartado, detalleApartado } = await import('../public/apartados.js');
   const ahora = Date.parse('2026-11-14T18:00:00Z');
   const pedido = { estado: 'apartado', entrega: 'tienda', saldo: 10000, subtotal: 25000, envio: 0, faltante: 15000, vence_en: '2026-11-20T18:00:00Z',
@@ -824,4 +820,37 @@ test('volver a tocar la tarjeta no pisa el nombre ni el teléfono ya escritos, y
     assert.deepEqual(vistaCon(d), ['form']);
     assert.equal(foco, 1);
   } finally { nav.restaurar(); }
+});
+
+test('¿Dónde recoges? por omisión (#1161, VEN-01/PED-08): donde ya están todas las piezas; repartidas, la última elegida o Soledad', async () => {
+  const { TIENDAS } = await import('./cuentas.ts');
+  const d = dominio();
+  const guardado = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true,
+    value: { getItem: (k: string) => guardado.get(k) ?? null, setItem: (k: string, v: string) => { guardado.set(k, v); } } });
+  try {
+    const llamadas: any[] = [];
+    const hoja = apartar.iniciarApartar({ api: async (_r: string, cuerpo: any) => { llamadas.push(cuerpo); return RESPUESTA(); },
+      estaListo: () => true, irAAcceso: () => {}, alTerminar: () => {}, alApartar: () => {}, alPagar: () => {} });
+    const recoge = d.nodo('.apartar-recoge');
+    recoge.options = Object.entries(TIENDAS).map(([value, t]) => ({ value, textContent: t.nombre }));
+    recoge.value = 'soledad';
+    // Solo en Coronel Romero: el pedido nace para recoger ahí (sin traspaso), aunque el selector estuviera en Soledad.
+    hoja.abrir([{ ...PIEZA, tiendas: ['Coronel Romero'] }]);
+    assert.equal(recoge.value, 'romero');
+    await d.enviar();
+    assert.equal(llamadas[0].recoge_en, 'romero');
+    // Dos piezas que están juntas en Avenida Salk (una también en Soledad): Salk.
+    hoja.abrir([{ ...PIEZA, tiendas: ['Soledad', 'Avenida Salk'] }, { ...OTRA, tiendas: ['Avenida Salk'] }], 'carrito');
+    assert.equal(recoge.value, 'salk');
+    // Repartidas entre tiendas: la última que eligió este navegador (Romero, del apartado anterior).
+    hoja.abrir([{ ...PIEZA, tiendas: ['Soledad'] }, { ...OTRA, tiendas: ['Avenida Salk'] }], 'carrito');
+    assert.equal(recoge.value, 'romero');
+    // Sin nada guardado, Soledad; y una respuesta sin `tiendas` no decide nada.
+    guardado.clear();
+    hoja.abrir([{ ...PIEZA, tiendas: ['Soledad'] }, { ...OTRA, tiendas: ['Avenida Salk'] }], 'carrito');
+    assert.equal(recoge.value, 'soledad');
+    hoja.abrir([PIEZA]);
+    assert.equal(recoge.value, 'soledad');
+  } finally { delete (globalThis as any).localStorage; }
 });

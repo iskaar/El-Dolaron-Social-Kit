@@ -21,8 +21,9 @@
 4. Si otra rama ya modifica los mismos archivos, coordina en el Issue antes de editar.
 
 No trabajes directamente en `main`. No leas, muestres ni confirmes archivos de secretos como
-`app/.dev.vars` o `app/.env*`. No despliegues, ejecutes migraciones remotas, cambies Cloudflare
-Access ni hagas `git push --force` salvo instrucción explícita de Isaac.
+`app/.dev.vars` o `app/.env*`. No despliegues ni ejecutes migraciones en producción, cambies Cloudflare
+Access ni hagas `git push --force` salvo instrucción explícita de Isaac; el sandbox y lo demás que
+puedes hacer sin preguntar están en la tabla de `app/AGENTS.md`.
 
 ## Validación
 
