@@ -306,3 +306,18 @@ test('las piezas puras: cubetas, vivo al cierre, flujo y cohorte', () => {
   assert.deepEqual([c.vale.base, c.vale.canjeado, c.vale.vencido], [1000, 200, 800]);
   assert.equal(cohorteCerrada(filas, '', '2026-01-01', '2026-01-31').total.tasa, null);
 });
+
+test('#1161 REP-07: con tienda, las ventas netas van por la tienda acreditada, como Resumen', async () => {
+  const t = tienda();
+  try {
+    const { id } = await vender(t);
+    t.db.prepare(`update ventas set tienda = 'soledad', tienda_acreditada = 'romero' where id = ?`).run(id);
+    const romero = await reporte(t, 'dias=7&tienda=romero');
+    const soledad = await reporte(t, 'dias=7&tienda=soledad');
+    const resumen = (await t.pedir('/api/reportes?dias=7&tienda=romero&partes=resumen')).cuerpo.resumen.total;
+    assert.equal(romero.periodo.ventas_netas, 25000);
+    assert.equal(romero.periodo.ventas_netas, resumen, 'cuadra con Resumen de Romero');
+    assert.equal(soledad.periodo.ventas_netas, 0, 'no cuenta en la tienda que cobró');
+    assert.equal(romero.efecto.tickets, 1);
+  } finally { t.db.close(); }
+});

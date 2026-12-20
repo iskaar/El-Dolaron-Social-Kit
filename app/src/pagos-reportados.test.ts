@@ -383,7 +383,7 @@ test('si el abono falla (clave repetida, monto de menos) el reporte sigue pendie
   t.db.close();
 });
 
-test('un abono en efectivo tambien cierra el reporte pendiente (el dinero ya llego); un apartado sin reporte vencido sigue sin recibir abonos', async () => {
+test('#1161: un abono en efectivo NO da por llegada la transferencia reportada (sigue por revisar); un apartado sin reporte vencido sigue sin recibir abonos', async () => {
   const t = mundo();
   comoUsuario(t.env, ANA);
   const a = await apartado(t);
@@ -394,7 +394,58 @@ test('un abono en efectivo tambien cierra el reporte pendiente (el dinero ya lle
   const abono = (folio: number) => t.pedir(`/api/pedidos/${folio}/abonos`, { id: crypto.randomUUID(), importe: 100, forma_pago: 'efectivo', caja: 'Caja 1' });
   assert.equal((await abono(b.folio)).status, 409);
   assert.equal((await abono(a.folio)).status, 200);
-  assert.equal(fila(t.db, 'select estado from pagos_reportados').estado, 'aceptado');
+  assert.deepEqual({ ...fila(t.db, 'select estado, movimiento_id from pagos_reportados') }, { estado: 'pendiente', movimiento_id: null });
+  // tampoco con tarjeta, aunque diga que viene de «Registrar pago»
+  assert.equal((await t.pedir(`/api/pedidos/${a.folio}/abonos`, { id: crypto.randomUUID(), importe: 100, forma_pago: 'tarjeta', caja: 'Caja 1', acepta_reporte: true })).status, 200);
+  assert.equal(fila(t.db, 'select estado from pagos_reportados').estado, 'pendiente');
+  t.db.close();
+});
+
+test('#1161: una transferencia con otra clave no acepta el reporte; con la clave del reporte o desde «Registrar pago» (acepta_reporte) sí', async () => {
+  const t = mundo();
+  comoUsuario(t.env, ANA);
+  const a = await apartado(t);
+  const b = await apartado(t);
+  const k = clave();
+  await reportar(t, a.folio, { clave_rastreo: k });
+  await reportar(t, b.folio, { clave_rastreo: clave() });
+  comoUsuario(t.env, CAJERO);
+  const abono = (folio: number, extra: Record<string, unknown>) => t.pedir(`/api/pedidos/${folio}/abonos`,
+    { id: crypto.randomUUID(), importe: 5000, forma_pago: 'transferencia', caja: 'Caja 1', monto_transferido: 5000, ...extra });
+  const reporteDe = (id: string) => fila(t.db, 'select estado from pagos_reportados where pedido_id = ?', id).estado;
+  assert.equal((await abono(a.folio, { clave_rastreo: clave() })).status, 200);
+  assert.equal(reporteDe(a.id), 'pendiente');
+  assert.equal((await abono(a.folio, { clave_rastreo: k })).status, 200);
+  assert.equal(reporteDe(a.id), 'aceptado');
+  // la cajera corrigió la clave en «Registrar pago»: el reporte se acepta con el abono que ella registró
+  const corregido = await abono(b.folio, { clave_rastreo: clave(), acepta_reporte: true });
+  assert.equal(corregido.status, 200);
+  assert.deepEqual({ ...fila(t.db, 'select estado, movimiento_id from pagos_reportados where pedido_id = ?', b.id) }, { estado: 'aceptado', movimiento_id: corregido.cuerpo.movimiento_id });
+  t.db.close();
+});
+
+test('#1161: «Cancelar apartado» en la tienda con un pago reportado por revisar da 409 y no toca nada; ya rechazado, sí cancela', async () => {
+  const t = mundo();
+  comoUsuario(t.env, ANA);
+  const a = await apartado(t);
+  await reportar(t, a.folio, { monto: 10000 });
+  const stock = stockDe(t.db, a.pieza.id);
+  comoUsuario(t.env, CAJERO);
+  const cancelar = await t.pedir(`/api/pedidos/${a.folio}/cancelar`, {});
+  assert.equal(cancelar.status, 409);
+  assert.match(cancelar.cuerpo.error, /pago reportado por revisar/);
+  assert.deepEqual({ ...fila(t.db, 'select estado, saldo from pedidos where id = ?', a.id) }, { estado: 'apartado', saldo: 0 });
+  assert.equal(stockDe(t.db, a.pieza.id), stock);
+  assert.equal(fila(t.db, 'select estado from pagos_reportados').estado, 'pendiente');
+  // el reporte sigue a la vista de la tienda
+  const lista = (await t.pedir('/api/pedidos', undefined, 'GET')).cuerpo.pedidos as any[];
+  assert.equal(lista.find((p) => p.folio === a.folio)?.reporte?.monto, 10000);
+  comoUsuario(t.env, DUENO);
+  assert.equal((await t.pedir(`/api/pedidos/${a.folio}/cancelar`, {})).status, 409);   // tampoco gerencia
+  assert.equal((await t.pedir(`/api/pedidos/${a.folio}/rechazar-pago`, { motivo: 'No llegó' })).status, 200);
+  assert.equal((await t.pedir(`/api/pedidos/${a.folio}/cancelar`, {})).status, 200);
+  assert.equal(fila(t.db, 'select estado from pedidos where id = ?', a.id).estado, 'cancelado');
+  assert.equal(stockDe(t.db, a.pieza.id), stock + 1);
   t.db.close();
 });
 
@@ -447,11 +498,11 @@ test('envio de revendedora: tambien puede reportar y su abono acepta el reporte'
   const t = mundo();
   comoUsuario(t.env, ANA);
   const a = await apartado(t, 'envio');
-  assert.equal((await reportar(t, a.folio)).status, 201);
+  const k = clave();   // #1161: el abono lleva la clave del reporte (la que llena «Registrar pago»)
+  assert.equal((await reportar(t, a.folio, { clave_rastreo: k })).status, 201);
   comoUsuario(t.env, CAJERO);
   const lista = (await t.pedir('/api/pedidos', undefined, 'GET')).cuerpo.pedidos as any[];
   assert.equal(lista.find((p) => p.folio === a.folio).reporte.revendedora, 'Ana R.');
-  const k = clave();
   assert.equal((await t.pedir(`/api/pedidos/${a.folio}/abonos`, { id: crypto.randomUUID(), importe: 5000, forma_pago: 'transferencia', caja: 'Caja 1', clave_rastreo: k, monto_transferido: 5000 })).status, 200);
   assert.equal(fila(t.db, 'select estado from pagos_reportados').estado, 'aceptado');
   t.db.close();

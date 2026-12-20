@@ -958,7 +958,7 @@ test('#1001 /api/vender/mios: cada venta trae su historia (foto, abonos, lo que 
   assert.equal(reporte.status, 201, JSON.stringify(reporte.cuerpo));
   // La cajera Marta registra dos abonos en su caja (el primero acepta el reporte): nada de eso es de la revendedora.
   comoUsuario(t.env, DUENO);
-  assert.equal((await abonar(t, pedido.folio, 15000, { forma_pago: 'transferencia' })).status, 200);
+  assert.equal((await abonar(t, pedido.folio, 15000, { forma_pago: 'transferencia', acepta_reporte: true })).status, 200);   // #1161: desde «Registrar pago»
   assert.equal((await abonar(t, pedido.folio, 5000)).status, 200);
   // Aunque los dos abonos caigan en el mismo milisegundo, salen en el orden en que se registraron (su id es un UUID al azar).
   t.db.prepare('update pedido_movimientos set creado_en = ? where pedido_id = ?').run(new Date().toISOString(), pedido.id);
@@ -1097,5 +1097,28 @@ test('#1001 lo de hoy incluye el envío pagado sin guía aunque sea de otro mes;
   const deSuMes = (await verMios(t, `?mes=${mes}`)).cuerpo;
   assert.deepEqual(deSuMes.pedidos.map((x: any) => [x.folio, x.guia]), [[envio.folio, 'DHL 123456']]);
   assert.deepEqual((await verMios(t, '?q=' + envio.folio)).cuerpo.pedidos.map((x: any) => x.guia), ['DHL 123456']);
+  t.db.close();
+});
+
+test('#1161 VEN-04: al apartar la pieza a su cliente, su anotación con ese teléfono se cierra; las de otros teléfonos y vendedoras siguen', async () => {
+  const t = mundo();
+  const p = pieza(t.db);
+  const anotar = (cliente: string, telefono: string) =>
+    t.pedir('/api/interesados', { id: crypto.randomUUID(), producto_id: p.id, cliente, telefono, nota: '' });
+  comoUsuario(t.env, BETY);
+  assert.equal((await anotar('Carla', '4441234567')).status, 201);   // otra revendedora, mismo teléfono: no es suya
+  comoUsuario(t.env, ANA);
+  assert.equal((await anotar('Carla', '4441234567')).status, 201);
+  assert.equal((await anotar('Dora', '4447654321')).status, 201);   // otra clienta de Ana
+  const r = await apartar(t, [p.id]);
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  const abiertas = (await t.pedir('/api/interesados', undefined, 'GET')).cuerpo.interesados.map((i: any) => i.cliente);
+  assert.deepEqual(abiertas, ['Dora'], 'la de Carla (ya vendida) se cerró; la de Dora sigue');
+  comoUsuario(t.env, BETY);
+  assert.deepEqual((await t.pedir('/api/interesados', undefined, 'GET')).cuerpo.interesados.map((i: any) => i.cliente), ['Carla'], 'lo de otra revendedora no se toca');
+  // Un reintento con el mismo id no falla ni reabre nada.
+  comoUsuario(t.env, ANA);
+  const otra = await t.pedir('/api/vender/apartar', { id: r.id, lineas: [{ producto_id: p.id, cantidad: 1 }], cliente: 'Carla', telefono: '4441234567', entrega: 'tienda' });
+  assert.ok(otra.status < 300, JSON.stringify(otra.cuerpo));
   t.db.close();
 });

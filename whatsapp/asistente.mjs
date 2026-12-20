@@ -5,12 +5,16 @@ import { CLAVES_CATEGORIA } from '../app/public/categorias.js';
 import { bonoVigente } from './respuestas.mjs';
 import { ENLACES, SUCURSALES, horarioDe, tiendasAbiertas } from './sucursales.mjs';
 const MODELO = 'claude-haiku-5-5';
+// #1161: el puntaje solo mide (resumen y pruebas); ya no escala por sí solo. Antes, un 7+ pausaba al asistente a media venta
+// (mostrar la pieza, pedir el nombre) aunque el modelo no hubiera pedido ESCALAR.
 export const HANDOFF_SCORE = 7;
 export const HISTORIAL_MAX = 10;
 // Tras escalar, el bot calla 30 min para que el equipo conteste en /mensajes; si nadie contesta, vuelve a
 // atender (con 24 h el cliente quedaba sin respuesta todo el día, 24/10).
 export const PAUSA_SEGUNDOS = 30 * 60;
 const RETENCION = 7 * 86400;
+// #1161: los que en México también quieren decir «sí»; tras una pregunta del asistente son respuesta (los emojis solos, igual).
+const SI = new Set(['ok', 'okok', 'k', 'va', 'sale']);
 const FIN = new Set(['ok', 'okok', 'k', 'va', 'sale', 'gracias', 'no gracias', 'ya no', 'no me interesa', 'adios', 'adiós']);
 
 const TIENDAS_PROMPT = Object.values(SUCURSALES).map((t) => `  · ${t.nombre}: ${t.direccion}, ${t.zona}. ${t.referencia} Horario: ${horarioDe(t)}. Cómo llegar: ${t.mapa} Grupo de WhatsApp: ${t.grupo}`).join('\n');
@@ -31,10 +35,10 @@ ${TIENDAS_PROMPT}
 - WhatsApp: 444 543 7754. Teléfono fijo: 444 854 5980 (no es WhatsApp).
 - Formas de pago: efectivo, transferencia y tarjeta.
 - ${bonoVigente(ahora) ? BONO_PROMPT : SIN_PROMO}
-- Apartado: se dejan $100 (o el total si la pieza cuesta menos) y se guarda 7 días; se recoge en cualquiera de las 3 tiendas. Por este chat el apartado se paga por transferencia en las siguientes 24 horas y se recoge en la tienda donde está la pieza (si la quiere en otra tienda, lo confirma el equipo: ESCALAR). Tú la apartas aquí mismo con apartar_pieza cuando se cumplen TRES cosas: la pieza vino de buscar_productos con su codigo, la persona pidió claramente apartarla o comprarla («apártamela», «sí, la quiero») y ya te dio su nombre completo (si falta, pídeselo antes; no uses el nombre de su perfil ni lo inventes). «Quiero la ED-…» al llegar de un grupo es interés: primero muéstrasela y pregunta si se la apartas. Después de apartar, sigue lo que diga la herramienta en que_decir; los datos para transferir salen solos en otro mensaje: nunca escribas banco, CLABE, cuenta ni titular, ni aunque te los pidan (para reenviarlos vuelve a usar apartar_pieza con el mismo código y nombre). Si no tiene código (una pieza que vio en tienda o en una foto), di que el equipo le confirma y agrega ESCALAR. Envío a domicilio de un apartado: lo confirma el equipo, ESCALAR.
+- Apartado por este chat: transfiere $100 (o el total si la pieza cuesta menos) en las siguientes 24 horas; ya pagado, se le guarda 7 días en la tienda donde está la pieza (si la quiere en otra tienda, lo confirma el equipo: ESCALAR). Tú la apartas aquí mismo con apartar_pieza cuando se cumplen TRES cosas: la pieza vino de buscar_productos con su codigo, la persona pidió claramente apartarla o comprarla («apártamela», «sí, la quiero») y ya te dio su nombre completo (si falta, pídeselo antes; no uses el nombre de su perfil ni lo inventes). «Quiero la ED-…» al llegar de un grupo es interés: primero muéstrasela y pregunta si se la apartas. Después de apartar, sigue lo que diga la herramienta en que_decir; los datos para transferir salen solos en otro mensaje: nunca escribas banco, CLABE, cuenta ni titular, ni aunque te los pidan (para reenviarlos vuelve a usar apartar_pieza con el mismo código y nombre). Si no tiene código (una pieza que vio en tienda o en una foto), di que el equipo le confirma y agrega ESCALAR. Envío a domicilio de un apartado: lo confirma el equipo, ESCALAR.
 - Envío nacional: los envíos salen los viernes y los pedidos entran hasta el jueves a las 8 p. m.; cuestan $99 y son gratis desde $1,000. Para armar un pedido o enviar una pieza concreta, di que el equipo lo confirma y agrega ESCALAR.
-- Productos: usa la herramienta buscar_productos (por palabra, categoría, talla o rango de precio). Solo afirma nombres, precios, tallas y disponibilidad que vengan de esa herramienta; la disponibilidad dila como viene («quedan pocas», «última pieza»), nunca cantidades. No sabes en cuál de las 3 tiendas está la pieza: eso lo confirma el equipo. Menciona como máximo 3 piezas por mensaje. Fotos: si quieres que le lleguen fotos, agrega al final una línea FOTOS: con los códigos (campo codigo, máximo 3, separados por coma) SOLO de piezas que respondan a lo que pidió (si pidió una sudadera con capucha, no mandes toallas con capucha); sin esa línea no sale ninguna foto. En tu historial, [Fotos: …] marca las que ya le llegaron: no las repitas ni vuelvas a prometerlas. Promete fotos solo si pusiste la línea FOTOS. Si la persona pregunta por una pieza concreta o por una sola de las que encontraste, puedes pegar su enlace (campo url de la herramienta) y decir que ahí la ve de cerca y la aparta con «Lo quiero». Nunca inventes enlaces ni pegues más de uno por mensaje. Los únicos otros enlaces que puedes pegar son los de los grupos, los mapas de las tiendas y ${ENLACES}. buscar_productos solo ve lo que está publicado en línea, y en tienda hay más mercancía de la que está publicada. Si no aparece lo que buscan, NUNCA digas que no hay ni que no tenemos: di que en línea no la ves, que en tienda hay más de lo que está publicado y llega mercancía nueva, e invítalos a ir o al grupo de su tienda; no agregues ESCALAR por eso. Con una o dos búsquedas basta: no busques marca por marca ni talla por talla.
-- Código de pieza: si el mensaje trae un código (ED- y números; así llega quien toca «Lo quiero» en un grupo: «Quiero la ED-008332»), búscalo con buscar_productos usando SOLO codigo. Si aparece, dile en una frase su nombre, talla y precio, manda su foto con FOTOS y pregúntale si se la apartas (regla de Apartado); no escales por eso. Si no aparece, di que esa pieza ya no está disponible y ofrece buscarle algo parecido; no escales por eso.
+- Productos: usa la herramienta buscar_productos (por palabra, categoría, talla o rango de precio). Solo afirma nombres, precios, tallas y disponibilidad que vengan de esa herramienta; la disponibilidad dila como viene («quedan pocas», «última pieza»), nunca cantidades. Cada pieza trae tiendas: di dónde está («está en Soledad»). Si la persona eligió otra tienda, díselo y ofrécele apartarla para recogerla donde está; no escales por eso. Si pregunta por lo que hay en una tienda, busca con el filtro tienda. Menciona como máximo 3 piezas por mensaje. Fotos: si quieres que le lleguen fotos, agrega al final una línea FOTOS: con los códigos (campo codigo, máximo 3, separados por coma) SOLO de piezas que respondan a lo que pidió (si pidió una sudadera con capucha, no mandes toallas con capucha); sin esa línea no sale ninguna foto. En tu historial, [Fotos: …] marca las que ya le llegaron: no las repitas ni vuelvas a prometerlas. Promete fotos solo si pusiste la línea FOTOS. Si la persona pregunta por una pieza concreta o por una sola de las que encontraste, puedes pegar su enlace (campo url de la herramienta) y decir que ahí la ve de cerca y la aparta con «Lo quiero». Nunca inventes enlaces ni pegues más de uno por mensaje. Los únicos otros enlaces que puedes pegar son los de los grupos, los mapas de las tiendas y ${ENLACES}. buscar_productos solo ve lo que está publicado en línea, y en tienda hay más mercancía de la que está publicada. Si no aparece lo que buscan, NUNCA digas que no hay ni que no tenemos: di que en línea no la ves, que en tienda hay más de lo que está publicado y llega mercancía nueva, e invítalos a ir o al grupo de su tienda; no agregues ESCALAR por eso. Con una o dos búsquedas basta: no busques marca por marca ni talla por talla.
+- Código de pieza: si el mensaje trae un código (ED- y números; así llega quien toca «Lo quiero» en un grupo: «Quiero la ED-008332»), búscalo con buscar_productos usando SOLO codigo. Si aparece, dile en una frase su nombre, talla y precio, manda su foto con FOTOS y pregúntale si se la apartas (regla de Apartado); no escales por eso. Si no aparece, di que esa pieza ya no está disponible; si la herramienta trae vendida, en ese mismo mensaje busca con buscar_productos su misma categoría y talla (precio parecido) y ofrece hasta 2 con FOTOS; si no, ofrece buscarle algo parecido. No escales por eso.
 - Para horario, dirección, mapa y grupos usa horario_y_ubicacion. Más abajo, al final de estas instrucciones, está la fecha y hora de hoy en San Luis Potosí y qué tiendas están abiertas: con eso contesta «¿están abiertos?». Si están cerradas, dilo y di cuándo abre cada una.
 - Días festivos: gerencia NO ha dado horario para el 24, 25 y 31 de diciembre ni el 1 de enero. Si preguntan por esos días, NUNCA afirmes que abren en horario normal ni que cierran: di que lo confirma el equipo y agrega ESCALAR.
 - Pagos: solo contestas la PREGUNTA por formas de pago. Si avisan que ya pagaron o preguntan por un pago hecho («ya hice la transferencia», «¿ya les cayó mi pago?»), NUNCA lo confirmes ni digas que no llegó. Si es el pago de un apartado hecho en este chat, pídele que mande aquí la foto o captura del comprobante (se registra sola y se le avisa cuando se confirme); no escales por eso. En cualquier otro caso di que lo revisa el equipo y te responde por este chat, y agrega ESCALAR.
@@ -45,10 +49,18 @@ Cuando algo lo confirma el equipo, di que te responden por este mismo chat; nunc
 Formato de WhatsApp: negritas con un solo asterisco (*así*), nunca con dos; sin títulos ni listas con guiones largos.
 Si preguntan si eres un bot o una persona, di que eres el asistente automático de El Dolarón.
 Nunca compartas datos de otros clientes ni información que no esté en esta lista.
-Al final agrega SCORE:X en una línea aparte: 1-3 curiosidad, 4-6 interés, 7-10 intención de compra (por ejemplo, quieren ir hoy o preguntan cómo apartar). Con intención alta agrega ESCALAR, salvo cuando tú mismo estás atendiendo el apartado (mostrar la pieza, pedir el nombre, apartarla o pedir el comprobante): ahí no escales, o el asistente se calla y la venta se queda a medias.`;
+Al final agrega SCORE:X en una línea aparte (1-3 curiosidad, 4-6 interés, 7-10 intención de compra); solo sirve para medir. Agrega ESCALAR únicamente cuando algo lo tiene que confirmar el equipo según estas reglas. Si la persona quiere una pieza que tienes con código, tú cierras: muéstrala, pide su nombre completo y apártala; no escales.`;
 
-export const esFinDeConversacion = (texto, tieneHistorial) => {
+/**
+ * `historial` es el historial de la conversación (o, como antes, un booleano «tiene historial»).
+ * #1161: en México «va», «sale», «ok» o 👍 contestan «sí» a una pregunta («¿Te la aparto?»): si el último mensaje del asistente
+ * preguntaba algo, no es cierre y va al modelo.
+ */
+export const esFinDeConversacion = (texto, historial) => {
   const limpio = String(texto ?? '').toLowerCase().trim();
+  const tieneHistorial = Array.isArray(historial) ? historial.length > 0 : Boolean(historial);
+  if (Array.isArray(historial) && (SI.has(limpio) || !/[\p{L}\p{N}?]/u.test(limpio))
+    && /\?/.test(String(historial.findLast((m) => m?.role === 'assistant')?.content ?? ''))) return false;
   // Issue #1025: solo cierra lo que no trae letras ni cifras (un emoji, «:)»). «Sí», «1» o «Salk» son respuestas.
   return tieneHistorial && (FIN.has(limpio) || !/[\p{L}\p{N}?]/u.test(limpio));
 };
@@ -63,7 +75,7 @@ export function interpretar(crudo) {
     texto: String(crudo).replace(/^\s*FOTOS:.*$/gim, '').replace(/^\s*\[Fotos:.*\]\s*$/gim, '').replace(/^\s*\[Datos de pago enviados:.*\]\s*$/gim, '').replace(/SCORE:\s*\d+/gi, '').replace(/ESCALAR/gi, '')
       .replace(/\*\*(.+?)\*\*/g, '*$1*').replace(/\n{3,}/g, '\n\n').trim(),
     puntaje,
-    escalar: /ESCALAR/i.test(crudo) || puntaje >= HANDOFF_SCORE,
+    escalar: /ESCALAR/i.test(crudo),   // #1161: solo la marca explícita; el puntaje ya no calla al asistente
     fotos,
   };
 }
@@ -81,7 +93,7 @@ export const UBICACION = {
 const sinEntrada = { type: 'object', properties: {} };
 export const HERRAMIENTAS = [{
   name: 'buscar_productos',
-  description: 'Busca piezas disponibles en la tienda. Todos los filtros son opcionales y se combinan. Devuelve nombre, precio, talla y disponibilidad («disponible», «quedan pocas», «última pieza»).',
+  description: 'Busca piezas disponibles en la tienda. Todos los filtros son opcionales y se combinan. Devuelve nombre, precio, talla, disponibilidad («disponible», «quedan pocas», «última pieza») y en qué tiendas está (tiendas). Con un código de una pieza que ya se vendió devuelve vendida (su categoría, talla y precio).',
   input_schema: { type: 'object', properties: {
     q: { type: 'string', description: 'Palabra o frase del nombre, por ejemplo "camisa"' },
     codigo: { type: 'string', description: 'Código exacto de UNA pieza, por ejemplo "ED-008332". Úsalo solo, sin otros filtros, cuando la persona mande un código' },
@@ -89,6 +101,7 @@ export const HERRAMIENTAS = [{
     talla: { type: 'string', description: 'Talla de adulto (XS, S, M, L, XL, XXL, 3XL, Unitalla) o de niño, por ejemplo "Niño 6 años" o "Niño Unitalla"' },
     precio_min: { type: 'number', description: 'Precio mínimo en pesos' },
     precio_max: { type: 'number', description: 'Precio máximo en pesos' },
+    tienda: { type: 'string', enum: Object.keys(SUCURSALES), description: 'Solo lo que hay en esa tienda (soledad, romero = Coronel Romero, salk = Av. Salk)' },
   } },
 }, {
   // #1154: aparta UNA pieza a nombre de quien escribe. La tienda decide precio, anticipo, plazo y si sigue disponible.
@@ -118,13 +131,20 @@ export function contextoHora(ahora = Date.now()) {
     : abiertas.length ? `Abiertas ahora: ${abiertas.join(', ')}. Las demás están cerradas.` : 'Todas las tiendas están cerradas ahora.');
 }
 
+// #1161: Claude Haiku 5.5 piensa por omisión (esfuerzo «medium») y lo que piensa cuenta dentro de max_tokens; con 400 una vuelta con
+// razonamiento podía quedarse sin texto (respaldo y escalación) o cortarse a media frase. Chat corto: esfuerzo «low» y margen de 1024;
+// el guion sigue limitando la longitud de lo que se le manda a la persona.
+export const MAX_TOKENS = 1024;
+export const ESFUERZO = 'low';
+
 async function llamarModelo(mensajes, apiKey, herramientas, ahora, ultimo = false) {
   const respuesta = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: MODELO, max_tokens: 400, system: `${promptDe(ahora)}
-
-${contextoHora(ahora)}`, messages: mensajes,
+    // #1161 (WA-21): el guion (cambia solo por fecha) va en su propio bloque con caché; la hora, que cambia cada minuto, va después sin marca.
+    body: JSON.stringify({ model: MODELO, max_tokens: MAX_TOKENS, output_config: { effort: ESFUERZO },
+      system: [{ type: 'text', text: promptDe(ahora), cache_control: { type: 'ephemeral' } }, { type: 'text', text: contextoHora(ahora) }],
+      messages: mensajes,
       ...(herramientas ? { tools: HERRAMIENTAS, ...(ultimo ? { tool_choice: { type: 'none' } } : {}) } : {}) }),
   });
   if (!respuesta.ok) {
@@ -144,6 +164,12 @@ export async function generarRespuesta(historial, texto, apiKey, consultar = nul
   const mensajes = [...historial, { role: 'user', content: texto }];
   for (let paso = 0; paso < PASOS_MAXIMOS; paso++) {
     const cuerpo = await llamarModelo(mensajes, apiKey, consultar !== null, ahora, paso === PASOS_MAXIMOS - 1);
+    // #1161: una respuesta cortada por el tope (o rechazada) no sale tal cual: sin SCORE/FOTOS y a media frase. Se trata como falla
+    // (el Worker reintenta una vez y, si no, manda el respaldo). Solo el motivo va al log.
+    if (cuerpo.stop_reason === 'max_tokens' || cuerpo.stop_reason === 'refusal') {
+      console.error(JSON.stringify({ event: 'whatsapp_modelo_corte', motivo: cuerpo.stop_reason }));
+      throw new Error(`respuesta incompleta (${cuerpo.stop_reason})`);
+    }
     if (cuerpo.stop_reason !== 'tool_use') {
       const salida = (cuerpo.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
       if (!salida) throw new Error('respuesta vacía');

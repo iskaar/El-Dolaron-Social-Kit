@@ -156,6 +156,7 @@ async function cargarCancelaciones() {
         ${s.tipo === 'devolucion' ? `<div>${escapar(s.resumen ?? '')}</div>` : ''}
         <div>Ticket <span class="correo">${escapar(String(s.venta_id ?? '').slice(0, 8))}</span> · <b>${s.total == null ? '—' : pesos(s.total)}</b>
           · vendido ${s.venta_creado_en ? fecha(s.venta_creado_en) : '—'}</div>
+        ${s.tienda_nombre ? `<div>${escapar(s.tienda_nombre)} · ${escapar(s.caja || 'sin caja')}${s.por_devolver != null ? ` · devolvería <b>${pesos(s.por_devolver)}</b>` : ''}</div>` : ''}
         <div class="justificacion">${escapar(s.motivo)}</div>
         <div class="acciones">
           <button type="button" data-accion="aprobar-cancelacion">Aprobar</button>

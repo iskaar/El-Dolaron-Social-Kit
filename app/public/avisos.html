@@ -98,11 +98,11 @@
   </section>
   <section id="transferencias" hidden>
     <h2>Transferencias por validar</h2>
-    <div class="nota">Banxico no confirmó estas transferencias (no la encontró o no coincide con lo capturado). El cobro ya se hizo: revisa el dinero en la cuenta de la tienda y, si llegó, márcala como validada. Solo gerencia puede validarlas.</div>
+    <div class="nota">Banxico no confirmó estas transferencias (no la encontró, no coincide con lo capturado o se cobró con «Otro banco», que Banxico no consulta). El cobro ya se hizo: revisa el dinero en la cuenta de la tienda y, si llegó, márcala como validada. Solo gerencia puede validarlas.</div>
     <div id="lista-transferencias" aria-live="polite"></div>
   </section>
-  <h2>Ventas de Mercado Libre por atender</h2>
-  <div class="nota">Cada venta se queda aquí hasta que alguien la marca. Se actualiza sola cada 30 segundos.</div>
+  <h2 id="t-ml">Ventas de Mercado Libre por atender</h2>
+  <div class="nota" id="nota-ml">Cada venta se queda aquí hasta que alguien la marca. Se actualiza sola cada 30 segundos.</div>
   <div class="ok" id="ok" role="status"></div>
   <div class="error" id="error" role="alert"></div>
   <div id="lista" aria-live="polite"></div>
@@ -123,7 +123,9 @@ const fecha = (iso) => new Date(iso).toLocaleString('es-MX', { dateStyle: 'mediu
 /** Qué hacer con la venta y cómo se llama el botón para marcarla. */
 function queHacer(v) {
   if (v.estado === 'cancelada' && v.conflicto) return ['cancelada', 'Mercado Libre ya canceló esta venta. No había pieza que apartar: no hay nada que enviar.', 'Enterado'];
-  if (v.estado === 'cancelada') return ['cancelada', 'Mercado Libre canceló esta venta: no la envíes y regresa la pieza al piso.', 'Ya la regresé'];
+  if (v.estado === 'cancelada' && v.apartada) return ['cancelada', 'Mercado Libre canceló esta venta: no la envíes y regresa la pieza al piso.', 'Ya la regresé'];
+  // #1161: nadie la había marcado como apartada; si alguien la sacó sin marcarla, que la regrese.
+  if (v.estado === 'cancelada') return ['cancelada', 'Mercado Libre la canceló antes de que la apartaran: no hay nada que enviar. Si ya la habías sacado del piso, regrésala.', 'Enterado'];
   if (v.conflicto) return ['mal', 'No había existencia en tienda: cancela la venta en Mercado Libre y avisa al comprador.', 'Ya la cancelé en ML'];
   return ['', 'Sácala del piso de venta y empácala para el envío.', 'Ya la aparté'];
 }
@@ -173,7 +175,8 @@ async function validar(t, boton) {
 }
 
 function filaTransferencia(t) {
-  const motivo = t.estado === 'no_coincide' ? 'El CEP de Banxico existe pero no coincide con el monto o la cuenta capturados.' : 'Banxico no encontró esta transferencia.';
+  const motivo = t.estado === 'no_coincide' ? 'El CEP de Banxico existe pero no coincide con el monto o la cuenta capturados.'
+    : t.estado === 'sin_banco' ? 'Sin banco: se cobró con «Otro banco» y Banxico no la puede consultar.' : 'Banxico no encontró esta transferencia.';   // #1161
   const boton = h('button', { type: 'button', class: 'relleno' }, 'Ya llegó: validar a mano');
   boton.addEventListener('click', () => validar(t, boton));
   return h('div', { class: 'venta mal', style: 'grid-template-columns: 1fr' },
@@ -259,6 +262,9 @@ function filaCancelacion(s) {
     devolucion ? h('div', {}, h('b', {}, s.resumen ?? 'una pieza')) : null,
     h('div', {}, `Ticket ${String(s.venta_id ?? '').slice(0, 8)} · `, h('b', {}, s.total == null ? '—' : pesos(s.total)),
       ` · vendido ${s.venta_creado_en ? fecha(s.venta_creado_en) : '—'}`),
+    // #1161 (DIN-09): de qué tienda y caja saldría el dinero, y cuánto
+    s.tienda_nombre ? h('div', {}, `${s.tienda_nombre} · ${s.caja || 'sin caja'}`, s.por_devolver != null ? ' · devolvería ' : '',
+      s.por_devolver != null ? h('b', {}, pesos(s.por_devolver)) : null) : null,
     h('div', { class: 'motivo' }, s.motivo),
   ], aprobarRechazar(s));
 }
@@ -465,6 +471,8 @@ async function cargarMl() {
     pintarTraspasos(cuerpo.traspasos ?? []);
     $('transferencias').hidden = transferencias.length === 0;
     $('lista-transferencias').replaceChildren(...transferencias.map(filaTransferencia));
+    // #1161: las sucursales no atienden Mercado Libre (`ml: false`): la sección no se muestra.
+    for (const id of ['t-ml', 'nota-ml', 'lista']) $(id).hidden = cuerpo.ml === false;
     $('lista').replaceChildren(...(ventas_ml.length ? ventas_ml.map(fila)
       : [h('div', { class: 'vacio' }, 'Nada por atender.')]));
     conteos.ml = ventas_ml.length + transferencias.length;
