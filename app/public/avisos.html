@@ -261,6 +261,9 @@ function filaCancelacion(s) {
     devolucion ? h('div', {}, h('b', {}, s.resumen ?? 'una pieza')) : null,
     h('div', {}, `Ticket ${String(s.venta_id ?? '').slice(0, 8)} · `, h('b', {}, s.total == null ? '—' : pesos(s.total)),
       ` · vendido ${s.venta_creado_en ? fecha(s.venta_creado_en) : '—'}`),
+    // #1161 (DIN-09): de qué tienda y caja saldría el dinero, y cuánto
+    s.tienda_nombre ? h('div', {}, `${s.tienda_nombre} · ${s.caja || 'sin caja'}`, s.por_devolver != null ? ' · devolvería ' : '',
+      s.por_devolver != null ? h('b', {}, pesos(s.por_devolver)) : null) : null,
     h('div', { class: 'motivo' }, s.motivo),
   ], aprobarRechazar(s));
 }
