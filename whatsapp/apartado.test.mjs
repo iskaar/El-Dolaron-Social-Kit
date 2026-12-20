@@ -221,6 +221,7 @@ test('comprobante: la foto de quien tiene un apartado por pagar va a la tienda, 
 test('comprobante: cada respuesta de la tienda tiene su texto; sin apartado por pagar la imagen sigue el camino de siempre', async () => {
   const casos = [
     [{ status: 201, cuerpo: { folio: 12, monto: null, legible: false } }, COMPROBANTE.ilegible('P-12'), false],
+    [{ status: 201, cuerpo: { folio: 12, monto: 10000, legible: true, verificando: true } }, COMPROBANTE.verificando('P-12', 10000), false],
     [{ status: 409, cuerpo: { motivo: 'en_revision', folio: 12 } }, COMPROBANTE.en_revision('P-12'), false],
     [{ status: 409, cuerpo: { motivo: 'clave_usada', folio: 13 } }, COMPROBANTE.clave_usada('P-13'), false],
     [{ status: 415, cuerpo: { motivo: 'imagen' } }, COMPROBANTE.formato, false],

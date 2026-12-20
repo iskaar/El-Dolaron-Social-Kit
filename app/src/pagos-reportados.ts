@@ -81,7 +81,8 @@ export const reportarPago = async (folio: number, request: Request, env: Env, ct
   reportarPagoCon(folio, await request.json().catch(() => null) as Record<string, unknown> | null, request, env, ctx, dueno);
 
 /** Lo mismo con el cuerpo ya leído: lo usa también el asistente de WhatsApp (#1154), que arma el reporte con lo que se leyó de la foto. */
-async function reportarPagoCon(folio: number, c: Record<string, unknown> | null, request: Request, env: Env, ctx: ExecutionContext, dueno: Dueno): Promise<Response> {
+async function reportarPagoCon(folio: number, c: Record<string, unknown> | null, request: Request, env: Env, ctx: ExecutionContext, dueno: Dueno,
+  verificar = false): Promise<Response> {
   if (!c || typeof c !== 'object' || Array.isArray(c) || typeof c.id !== 'string' || !UUID.test(c.id)) return json({ error: 'Identificador inválido.' }, 400);
   const p = await pedidoSuyo(env, folio, dueno);
   if (!p) return json({ error: 'El pedido no existe.' }, 404);
@@ -114,8 +115,9 @@ async function reportarPagoCon(folio: number, c: Record<string, unknown> | null,
   const ahora = new Date().toISOString();
   let marca;
   try {
-    marca = await env.DB.prepare(`insert into pagos_reportados (pedido_id, solicitud_id, clave_rastreo, banco_emisor, monto, comprobante_key, fecha_comprobante, reportado_por, reportado_en)
-      select ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+    // `verificar` (#1154): entra a la cola del CEP de Banxico solo si quedó con clave, banco y monto; si no, se revisa a mano como siempre.
+    marca = await env.DB.prepare(`insert into pagos_reportados (pedido_id, solicitud_id, clave_rastreo, banco_emisor, monto, comprobante_key, fecha_comprobante, reportado_por, reportado_en, cep_estado)
+      select ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, case when ${verificar ? '?3 is not null and ?4 is not null and ?5 is not null' : '0'} then 'pendiente' else 'no_aplica' end
       where exists (select 1 from pedidos where id = ?1 and estado = 'apartado' and saldo = 0 and liquidado_en is null
         and ${dueno.telefono === undefined ? 'vendedora = ?8' : 'telefono = ?10'})`)
       .bind(p.id, c.id, clave || null, banco, monto, foto, fecha, dueno.quien, ahora, ...(dueno.telefono === undefined ? [] : [dueno.telefono])).run();
@@ -131,7 +133,9 @@ async function reportarPagoCon(folio: number, c: Record<string, unknown> | null,
   // Sin clave ni telefono en el aviso. El socio del portal va con su nombre y «desde el portal».
   const nombre = dueno.telefono !== undefined ? dueno.nombre || 'Un socio'
     : (await env.DB.prepare('select nombre from usuarios where correo = ?').bind(dueno.quien).first<{ nombre: string }>())?.nombre || dueno.quien.split('@')[0];
-  avisarDueno(env, ctx, request, 'Pago reportado', `${nombre} mandó el pago de P-${folio}${dueno.quien === QUIEN_WHATSAPP ? ' por WhatsApp' : dueno.telefono !== undefined ? ' desde el portal' : ''}.`,
+  // #1154: el que va a verificarse solo con Banxico no pide revisión todavía; si Banxico no lo confirma, avisa cep.ts.
+  const enCola = verificar && !!await env.DB.prepare("select 1 as x from pagos_reportados where solicitud_id = ? and cep_estado = 'pendiente'").bind(c.id).first();
+  if (!enCola) avisarDueno(env, ctx, request, 'Pago reportado', `${nombre} mandó el pago de P-${folio}${dueno.quien === QUIEN_WHATSAPP ? ' por WhatsApp' : dueno.telefono !== undefined ? ' desde el portal' : ''}.`,
     { frase: 'Revísalo y regístralo o recházalo en', ruta: '/pedidos' });
   return json({ reporte: reporteDe(creado) }, 201);
 }
@@ -149,10 +153,10 @@ export async function comprobanteDeWhatsApp(request: Request, env: Env, ctx: Exe
   const id = url.searchParams.get('id') ?? '';
   if (!telefono || !UUID.test(id)) return fallo('Solicitud inválida.', 'solicitud', 400);
   const dueno: Dueno = { quien: QUIEN_WHATSAPP, telefono };
-  const previo = await env.DB.prepare(`select d.folio, r.monto, r.clave_rastreo is not null and r.banco_emisor is not null as legible
+  const previo = await env.DB.prepare(`select d.folio, r.monto, r.clave_rastreo is not null and r.banco_emisor is not null as legible, r.cep_estado
     from pagos_reportados r join pedidos d on d.id = r.pedido_id where r.solicitud_id = ? and r.reportado_por = ? and d.telefono = ?`)
-    .bind(id, QUIEN_WHATSAPP, telefono).first<{ folio: number; monto: number | null; legible: number }>();
-  if (previo) return json({ folio: previo.folio, monto: previo.monto, legible: previo.legible === 1 });
+    .bind(id, QUIEN_WHATSAPP, telefono).first<{ folio: number; monto: number | null; legible: number; cep_estado: string }>();
+  if (previo) return json({ folio: previo.folio, monto: previo.monto, legible: previo.legible === 1, verificando: previo.cep_estado === 'pendiente' });
   const propios = `d.telefono = ?1 and d.estado = 'apartado' and d.saldo = 0 and d.liquidado_en is null and d.vendedora = '${VENDEDORA_WHATSAPP}'`;
   // #1161 (WA-04): el Worker manda `folio` (el apartado por pagar más reciente del chat); si es de este teléfono y sigue abierto, va primero.
   const folio = Number(url.searchParams.get('folio'));
@@ -168,13 +172,21 @@ export async function comprobanteDeWhatsApp(request: Request, env: Env, ctx: Exe
   if (foto.status !== 200) return fallo('No se pudo guardar la foto.', foto.status === 429 ? 'muchas_fotos' : foto.status === 415 || foto.status === 413 ? 'imagen' : 'otro', foto.status, { folio: p.folio });
   const { key, lectura } = await foto.json() as { key: string; lectura: { clave: string; banco_emisor: string; monto: number; fecha: string } | null };
   const r = await reportarPagoCon(p.folio, { id, comprobante_key: key, clave_rastreo: lectura?.clave || null, banco_emisor: lectura?.banco_emisor || null,
-    monto: lectura?.monto || null, fecha_comprobante: lectura?.fecha || null }, request, env, ctx, { ...dueno, nombre: p.cliente });
+    monto: lectura?.monto || null, fecha_comprobante: lectura?.fecha || null }, request, env, ctx, { ...dueno, nombre: p.cliente }, verificaSolo(env));
   if (r.status !== 200 && r.status !== 201) {
     const falla = await r.json().catch(() => ({})) as { error?: string; campo?: string };
     return fallo(String(falla.error ?? 'No se pudo registrar el pago.'), r.status === 409 && falla.campo === 'clave' ? 'clave_usada' : r.status === 409 ? 'en_revision' : 'otro', r.status, { folio: p.folio });
   }
-  return json({ folio: p.folio, monto: lectura?.monto || null, legible: Boolean(lectura?.clave && lectura?.banco_emisor) }, 201);
+  const verificando = !!await env.DB.prepare("select 1 as x from pagos_reportados where solicitud_id = ? and cep_estado = 'pendiente'").bind(id).first();
+  return json({ folio: p.folio, monto: lectura?.monto || null, legible: Boolean(lectura?.clave && lectura?.banco_emisor), verificando }, 201);
 }
+
+/**
+ * #1154, parte 2: ¿los pagos reportados por WhatsApp se verifican solos con Banxico? Solo con el service token del script configurado
+ * (CEP_CLIENT_ID) y el interruptor CEP_REPORTES = 'si', que se prende cuando el script ya corre (docs/CEP-BANXICO.md). Apagado, todo se
+ * revisa a mano en /pedidos como siempre.
+ */
+export const verificaSolo = (env: Env) => Boolean(env.CEP_CLIENT_ID) && env.CEP_REPORTES === 'si';
 
 /**
  * Lo ultimo que paso con el reporte de cada pedido de su dueno (60 dias): la revendedora por `vendedora` (chip de «Mis ventas»)
@@ -194,7 +206,7 @@ export async function reportesPendientes(env: Env) {
   const { results } = await env.DB.prepare(`select r.id, r.pedido_id, r.clave_rastreo as clave, r.banco_emisor, r.monto, r.comprobante_key,
       r.fecha_comprobante, r.reportado_en,
       case when r.reportado_por like 'portal:%' or r.reportado_por = '${QUIEN_WHATSAPP}' then d.cliente else coalesce(nullif(u.nombre, ''), r.reportado_por) end as revendedora,
-      (r.reportado_por like 'portal:%') as desde_portal, (r.reportado_por = '${QUIEN_WHATSAPP}') as por_whatsapp
+      (r.reportado_por like 'portal:%') as desde_portal, (r.reportado_por = '${QUIEN_WHATSAPP}') as por_whatsapp, r.cep_estado
     from pagos_reportados r join pedidos d on d.id = r.pedido_id left join usuarios u on u.correo = r.reportado_por where r.estado = 'pendiente'`)
     .all<{ id: number; pedido_id: string; [campo: string]: unknown }>();
   return new Map(results.map(({ pedido_id, ...resto }) => [pedido_id, resto]));

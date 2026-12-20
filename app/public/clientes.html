@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>El Dolarón — Socios y Dolarones</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/clientes.css">
+</head>
+<body>
+<header class="barra">
+  <div class="dentro">
+    <h1><b>El Dolarón</b> · Socios y Dolarones</h1>
+    <div class="identidad-barra">
+      <span id="estado-id" class="estado-id">Vista sin datos personales</span>
+      <button id="btn-identidad" type="button" class="btn-barra">Validar identidad (PIN)</button>
+      <button id="btn-bloquear" type="button" class="btn-barra secundario" hidden>Ocultar datos</button>
+    </div>
+    <nav class="nav-enlaces" aria-label="Navegación principal">
+      <a href="/reportes">Reportes</a>
+      <a href="/cm">Centro de mando</a>
+      <a href="/">Inicio</a>
+    </nav>
+  </div>
+</header>
+
+<div class="pagina">
+  <div id="aviso-migracion" class="alerta-banner aviso" role="status" hidden></div>
+  <div id="error-global" class="alerta-banner error" role="alert" hidden></div>
+
+  <section id="kpis" class="kpis" aria-label="Resumen de socios"></section>
+
+  <main id="workspace" class="workspace">
+    <aside class="directorio" aria-label="Directorio de socios">
+      <form id="form-buscar" class="buscador-caja" role="search">
+        <input id="q" type="search" autocomplete="off" placeholder="Buscar por #socio, DOL… o folio de ticket" aria-label="Buscar socio">
+        <button id="btn-limpiar-q" type="button" class="btn" hidden>Limpiar</button>
+      </form>
+
+      <div id="aviso-busqueda" class="aviso-busqueda" hidden>
+        <span>La búsqueda por nombre, teléfono o correo requiere validar tu identidad con tu PIN de gerencia.</span>
+        <button id="btn-validar-busqueda" type="button" class="btn primario chico">Validar identidad ahora</button>
+      </div>
+
+      <div id="filtros-rapidos" class="chips-filtro" role="group" aria-label="Filtros rápidos">
+        <button type="button" class="chip-filtro" data-filtro="" aria-pressed="true">Todos</button>
+        <button type="button" class="chip-filtro" data-filtro="revisar" aria-pressed="false">Por revisar</button>
+        <button type="button" class="chip-filtro" data-filtro="con_saldo" aria-pressed="false">Con saldo</button>
+        <button type="button" class="chip-filtro" data-filtro="por_liberar" aria-pressed="false">Por liberar</button>
+        <button type="button" class="chip-filtro" data-filtro="con_vencidos" aria-pressed="false">Con vencidos</button>
+        <button type="button" class="chip-filtro" data-filtro="sin_portal" aria-pressed="false">Sin portal</button>
+        <button type="button" class="chip-filtro" data-filtro="sin_compras" aria-pressed="false">Sin compras</button>
+      </div>
+
+      <div class="controles-dir">
+        <label>Cuenta
+          <select id="f-tipo">
+            <option value="clientes">Clientes</option>
+            <option value="equipo">Equipo</option>
+            <option value="todos">Todos</option>
+          </select>
+        </label>
+        <label>Alta
+          <select id="f-canal">
+            <option value="">Todas</option>
+            <option value="portal">Portal</option>
+            <option value="tienda">Tienda</option>
+          </select>
+        </label>
+        <label>Ordenar
+          <select id="f-orden">
+            <option value="actividad">Actividad</option>
+            <option value="saldo">Mayor saldo</option>
+            <option value="recientes">Más recientes</option>
+            <option value="compras">Mayor compra</option>
+            <option value="numero">Número</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="cuenta-dir">
+        <span id="cuenta-dir" aria-live="polite">Cargando socios…</span>
+      </div>
+
+      <div id="lista-socios" class="lista-socios" role="list"></div>
+      <div id="paginacion" class="paginacion"></div>
+    </aside>
+
+    <section class="detalle" aria-label="Detalle y bitácora del socio">
+      <div id="detalle-vacio" class="detalle-vacio">
+        <h2>Audita un socio o revisa quejas de Dolarones</h2>
+        <p>Elige un socio del directorio de la izquierda para ver su saldo por lote, su cuadre contable, el detalle de cada ticket y su bitácora cronológica completa.</p>
+        <p>Por seguridad, los datos personales (nombre, teléfono y correo) permanecen ocultos hasta validar tu identidad con tu PIN de 6 dígitos de gerencia.</p>
+      </div>
+
+      <div id="detalle-contenido" hidden></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="dlg-identidad" aria-labelledby="dlg-id-titulo">
+  <h2 id="dlg-id-titulo">Validar identidad de gerencia</h2>
+  <p class="ficha-sub">Escribe tu PIN de 6 dígitos para ver nombres, teléfonos y correos durante 15 minutos en esta pestaña.</p>
+  <form id="form-pin" class="pin-form" autocomplete="off">
+    <label for="pin-input">PIN de gerencia (6 dígitos)
+      <input id="pin-input" type="password" inputmode="numeric" maxlength="6" pattern="\d{6}" required autocomplete="off">
+    </label>
+    <div id="pin-error" class="alerta-banner error" role="alert" hidden></div>
+    <div class="dlg-acciones">
+      <button id="pin-cancelar" type="button" class="btn">Cancelar</button>
+      <button id="pin-enviar" type="submit" class="btn primario">Desbloquear por 15 min</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-ticket" aria-labelledby="dlg-ticket-titulo">
+  <h2 id="dlg-ticket-titulo">Detalle del ticket</h2>
+  <div id="dlg-ticket-cuerpo" class="ticket-bloque"></div>
+  <div class="dlg-acciones">
+    <button id="dlg-ticket-cerrar" type="button" class="btn primario">Cerrar</button>
+  </div>
+</dialog>
+
+<script type="module" src="/clientes.js"></script>
+</body>
+</html>

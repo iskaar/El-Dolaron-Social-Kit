@@ -110,6 +110,8 @@ async function bajarImagen(env, mediaId) {
 export const COMPROBANTE = {
   formato: 'Mándame el comprobante como *foto o captura de pantalla*, por favor. Por ahora no puedo leer PDF ni otros archivos.',
   recibido: (folio, monto) => `Recibí tu comprobante de *${folio}*${monto ? ` por ${pesos(monto)}` : ''} ✅\nEn cuanto se confirme el pago te aviso por este chat.`,
+  // Parte 2: la tienda lo puso en la cola de Banxico; la confirmación llega sola en unos minutos.
+  verificando: (folio, monto) => `Recibí tu comprobante de *${folio}*${monto ? ` por ${pesos(monto)}` : ''} ✅\nLo estoy verificando con el banco; en unos minutos te confirmo por este chat.`,
   ilegible: (folio) => `Recibí tu comprobante de *${folio}*. No lo pude leer bien, así que el equipo lo revisa y te confirma por este chat.`,
   en_revision: (folio) => `Ya tengo un comprobante de *${folio}* en revisión. En cuanto se confirme el pago te aviso por este chat.`,
   clave_usada: (folio) => `Ese comprobante ya se usó en otro pago. Mándame el de la transferencia de *${folio}*, por favor.`,
@@ -138,7 +140,7 @@ export async function atenderComprobante(env, { de, mensaje }) {
       { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: imagen.bytes });
     const r = await respuesta.json().catch(() => ({}));
     const folio = Number.isInteger(r?.folio) ? `P-${r.folio}` : folioGuardado;
-    if (respuesta.ok) return { texto: r.legible ? COMPROBANTE.recibido(folio, r.monto) : COMPROBANTE.ilegible(folio), avisar: false };
+    if (respuesta.ok) return { texto: r.verificando ? COMPROBANTE.verificando(folio, r.monto) : r.legible ? COMPROBANTE.recibido(folio, r.monto) : COMPROBANTE.ilegible(folio), avisar: false };
     if (r?.motivo === 'sin_apartado') { await env.EVENTS.delete(clavePorPagar(de)).catch(() => {}); return null; }
     if (r?.motivo === 'en_revision' || r?.motivo === 'clave_usada') return { texto: COMPROBANTE[r.motivo](folio), avisar: false };
     if (r?.motivo === 'imagen') return { texto: COMPROBANTE.formato, avisar: false };

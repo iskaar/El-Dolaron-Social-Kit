@@ -33,7 +33,7 @@ import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
 import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
-import { rutaCep, transferenciasPorValidar, validarTransferencia } from './cep.ts';
+import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
@@ -76,10 +76,12 @@ import { mensajesApi, responderApi } from './mensajes.ts';
 import { rutaChat, ultimoDeChat, limpiarChat } from './chat.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
+import { rutaClientes } from './clientes-admin.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
 import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
+import { rutaPoint, validarOrden, cobroAprobadoDe, pointActivoPara } from './point-rutas.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -2154,7 +2156,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     efectivo?: unknown; creado_en?: unknown;
     cliente_id?: unknown; dolarones?: unknown; codigo_socio?: unknown; codigo_vale?: unknown; caja?: unknown; imprimir_en?: unknown;
     descuento_id?: unknown; promo?: unknown; sin_red?: unknown; pedido_id?: unknown; anticipo?: unknown;
-    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown;
+    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown; point_orden?: unknown;
   };
   const id = String(venta.id ?? '');
   if (!UUID.test(id)) {
@@ -2329,6 +2331,16 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   }
   if (!efectivoAlcanza({ formaPago, total: aPagar, efectivo })) {
     return json({ error: 'El efectivo no alcanza para el total.' }, 400);
+  }
+  // Terminal Point (#1179): la orden que trae la caja debe ser de este folio, estar aprobada y ser por lo que ESTE ticket cobra con tarjeta (en «Mixto», solo esa parte).
+  // Sin orden, una venta «a mano» no se registra encima de un cobro que la terminal ya aprobó para este folio: se cobraría dos veces.
+  const tarjeta = formaPago === 'tarjeta' ? aPagar : formaPago === 'mixto' ? aPagar - efectivo : 0;
+  if (venta.point_orden !== undefined) {
+    if (typeof venta.point_orden !== 'string' || !venta.point_orden || tarjeta <= 0) return json({ error: 'Orden de la terminal inválida.' }, 400);
+    const motivo = await validarOrden(env, { ventaId: id, orden: venta.point_orden, tarjeta, caja, tienda });
+    if (motivo) return json({ error: motivo }, 409);
+  } else if (tarjeta > 0 && pointActivoPara(env, caja) && await cobroAprobadoDe(env, id)) {
+    return json({ error: 'La terminal ya aprobó el cobro de este ticket. Toca otra vez el mismo botón de cobro: se registra sin cobrar de nuevo.' }, 409);
   }
   // Transferencia (#593): desde $300 la clave de rastreo y el monto del comprobante son obligatorios; abajo, solo si la trae.
   // Se valida contra lo que se cobra por transferencia (despues de Dolarones y anticipo) y la clave queda «confirmada por cajero».
@@ -3166,7 +3178,7 @@ export default {
 
       // #603: la PC de la caja verifica transferencias con Banxico. Entra solo con su service token de Access
       // (cep.ts lo verifica); va antes de quienEs porque ese token no trae correo de persona.
-      if (pathname.startsWith('/api/cep/')) return await rutaCep(request, env, url);
+      if (pathname.startsWith('/api/cep/')) return await rutaCep(request, env, url, ctx);
 
       // Quien es (JWT de Access verificado) y si su cuenta le deja entrar aqui.
       const regla = permiso(pathname, request.method);
@@ -3214,8 +3226,8 @@ export default {
         }
       }
 
-      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML y /cm) pagan la consulta a D1.
-      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm|vender\/descripcion)(?:\/|$)/.test(pathname)) {
+      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML, /cm y /clientes) pagan la consulta a D1.
+      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm|clientes|vender\/descripcion)(?:\/|$)/.test(pathname)) {
         env = await aplicarOverridesEnv(env);
       }
 
@@ -3494,6 +3506,8 @@ export default {
         if (respuestaPedidos) return respuestaPedidos;
       }
 
+      if (pathname.startsWith('/api/point/')) return await rutaPoint(request, env, url, correo, tienda);   // #1179: cobrar con la terminal Mercado Pago Point
+
       if (pathname === '/api/ventas') {
         if (request.method === 'POST') {
           return await registrarVenta(request, env, ctx, correo, tienda);
@@ -3508,6 +3522,7 @@ export default {
 
       if (pathname === '/api/contactos.csv' && request.method === 'GET') return await exportarContactosCsv(url, env);
       if (pathname === '/api/contactos' || pathname.startsWith('/api/contactos/')) return await rutaContactos(request, env, url);   // #1045: solo gerencia (cuentas.ts)
+      if (pathname === '/api/clientes' || pathname.startsWith('/api/clientes/')) return await rutaClientes(request, env, url, correo);   // solo gerencia (cuentas.ts)
       if (pathname === '/api/mensajes' && request.method === 'GET') return await mensajesApi(env);
       if (pathname === '/api/mensajes/responder' && request.method === 'POST') return await responderApi(request, env, correo);
       // #1114: chat de la caja. Autor = cajero del PIN; tienda = la de la cuenta de Access.
@@ -3776,6 +3791,8 @@ export default {
     ctx.waitUntil(sincronizar(env).catch(fallo('sincronización de Mercado Libre fallida')));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
     ctx.waitUntil(vencerPedidos(env).catch(fallo('vencimiento de pedidos fallido')));
+    // #1154: pagos reportados por WhatsApp que el script de Banxico no alcanzó a verificar: pasan a revisión de la tienda. No lanza.
+    ctx.waitUntil(vencerVerificaciones(env));
     // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
     if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
     // #1118: pagos en línea con todas sus piezas separadas que no se aplicaron al separar (una falla). Aparte; `aplicarPendientes` no lanza.
