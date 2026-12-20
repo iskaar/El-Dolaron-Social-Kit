@@ -18,6 +18,9 @@
   "vars": {
     // Numero de WhatsApp para responder desde /mensajes (Issue #290). Publico, no secreto.
     "WHATSAPP_PHONE_NUMBER_ID": "1433484303171531",
+    // Plantilla de autenticacion de Meta del codigo por WhatsApp para gastar Dolarones (#1137).
+    // Isaac confirmo el 20/12/2026 que Meta ya la aprobo. Quitar esta linea apaga la funcion.
+    "WHATSAPP_PLANTILLA_CODIGO": "codigo_dolarones",
     // Ese hostname solo sirve la camara y la subida de fotos: el vendedor no
     // llega a precios ni a la caja aunque escriba la ruta.
     "HOST_VENDEDOR": "captura.viste.com.mx",
