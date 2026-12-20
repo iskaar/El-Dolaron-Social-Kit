@@ -3,10 +3,11 @@
  * Se le debe = devengo + pago + abono + ajuste + bono. Adelantos por descontar = adelanto + abono.
  * Pago y adelanto de caja crean un retiro 'nomina' que el corte resta; fuera no toca el corte.
  */
-import { CAJAS } from './cuentas.ts';
-import { cajaDe } from './corte.ts';
+import { CAJAS, TIENDA_CENTRAL, cajasDe } from './cuentas.ts';
+import { cajaDe, nombreCaja } from './corte.ts';
 import { pagadoCon, tienePagadoCon } from './dinero.ts';
 import { hashPin } from './dolarones.ts';
+import { historialConfig } from './cm.ts';
 import { vendedoras, esVendedora } from './cajeros.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -49,14 +50,15 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
       `select e.id, e.nombre, e.periodo, e.pago_dia, e.dias, e.hora_entrada, e.activo, e.correo, e.cliente_id,
          (select case when c.telefono like 'retos-%' then '' else c.telefono end from clientes c where c.id = e.cliente_id) as cliente_telefono,
          (select ${DEBE} from nomina_movimientos m where m.empleado_id = e.id) as debe,
-         (select ${ADELANTOS} from nomina_movimientos m where m.empleado_id = e.id) as adelantos
+         (select ${ADELANTOS} from nomina_movimientos m where m.empleado_id = e.id) as adelantos,
+         coalesce((select coalesce(nullif(u.tienda, ''), ?) from usuarios u where u.correo = e.correo and e.correo <> ''), '') as tienda
        from empleados e order by e.activo desc, e.nombre`,
-    ).all();
+    ).bind(TIENDA_CENTRAL).all();   // #1161: `tienda` (la de su cuenta ligada, como el pago) para ofrecer las cajas de esa tienda
     // `cuentas`: a quien se puede ligar un empleado (#751); /api/vendedoras es de caja y la nomina la ve el auxiliar.
     return json({ empleados: results, config: await configNomina(env), cuentas: await vendedoras(env) });
   }
 
-  if (request.method === 'PUT' && url.pathname === '/api/nomina/config') return guardarConfig(request, env);
+  if (request.method === 'PUT' && url.pathname === '/api/nomina/config') return guardarConfig(request, env, correo);
   const edicion = /^\/api\/nomina\/empleados\/([^/]+)$/.exec(url.pathname);
   if (edicion && ['POST', 'PUT', 'DELETE'].includes(request.method)) return guardarEmpleado(request, env, edicion[1]);
   const historial = /^\/api\/nomina\/([^/]+)\/movimientos$/.exec(url.pathname);
@@ -78,7 +80,7 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
   return json({ error: 'Método no permitido.' }, 405);
 }
 
-async function guardarConfig(request: Request, env: Env): Promise<Response> {
+async function guardarConfig(request: Request, env: Env, correo: string): Promise<Response> {
   const c = await request.json().catch(() => ({})) as Record<string, unknown>;
   const checador = c.checador_activo === true;
   const bono = Number(c.bono_centavos);
@@ -89,12 +91,17 @@ async function guardarConfig(request: Request, env: Env): Promise<Response> {
       || tolerancia < 0 || tolerancia > 240 || retardos < 0 || retardos > 31 || faltas < 0 || faltas > 31) {
     return json({ error: 'Configuración del bono inválida.' }, 400);
   }
-  await env.DB.prepare(
+  // #1161: el cambio queda en el historial de /cm, como si se hubiera hecho allá (mismas claves y origen).
+  const antes = await configNomina(env);
+  const despues = { checador_activo: checador ? 1 : 0, bono_centavos: bono, tolerancia_minutos: tolerancia, retardos_permitidos: retardos, faltas_permitidas: faltas };
+  const historial = await historialConfig(env, correo, 'nomina_config',
+    (Object.keys(despues) as (keyof ConfigNomina)[]).map((k) => [k, String(antes[k]), String(despues[k])] as const));
+  await env.DB.batch([env.DB.prepare(
     `insert into nomina_config (id, checador_activo, bono_centavos, tolerancia_minutos, retardos_permitidos, faltas_permitidas)
      values (1, ?, ?, ?, ?, ?) on conflict(id) do update set checador_activo=excluded.checador_activo,
        bono_centavos=excluded.bono_centavos, tolerancia_minutos=excluded.tolerancia_minutos,
        retardos_permitidos=excluded.retardos_permitidos, faltas_permitidas=excluded.faltas_permitidas`,
-  ).bind(checador ? 1 : 0, bono, tolerancia, retardos, faltas).run();
+  ).bind(despues.checador_activo, bono, tolerancia, retardos, faltas), ...historial]);
   return json(await configNomina(env));
 }
 
@@ -110,15 +117,35 @@ async function marcarEntrada(request: Request, env: Env): Promise<Response> {
   if (!empleado) return json({ error: 'Empleado no encontrado.' }, 404);
   const ahora = new Date().toISOString();
   // Una entrada vale un dia de sueldo: tras PIN_INTENTOS fallos se bloquea 15 min, como el PIN de cajero.
-  if (empleado.pin_bloqueo > ahora) return json({ error: 'PIN bloqueado por intentos fallidos. Espera 15 minutos.' }, 423);
+  const bloqueado = () => json({ error: 'PIN bloqueado por intentos fallidos. Espera 15 minutos.' }, 423);
+  if (empleado.pin_bloqueo > ahora) return bloqueado();
+  // El intento se cuenta ANTES de comparar, como verificarPin en cajeros.ts (#1161): si se contara despues, una rafaga
+  // en paralelo (todas leyeron "0 fallos") probaria cientos de PIN por ventana. Asi solo PIN_INTENTOS comparan.
+  const hasta = new Date(Date.now() + 15 * 60_000).toISOString();
+  const reservado = await env.DB.prepare(
+    `update empleados set pin_fallos = pin_fallos + 1
+     where id = ? and pin_hash = ? and pin_bloqueo <= ? and pin_fallos < ? returning pin_fallos`,
+  ).bind(empleadoId, empleado.pin_hash, ahora, PIN_INTENTOS).first();
+  if (!reservado) {
+    // Los intentos ya estan repartidos: se cierra la ventana (tambien repara un contador que quedo en el tope).
+    await env.DB.prepare(
+      'update empleados set pin_bloqueo = ?, pin_fallos = 0 where id = ? and pin_hash = ? and pin_fallos >= ? and pin_bloqueo <= ?',
+    ).bind(hasta, empleadoId, empleado.pin_hash, PIN_INTENTOS, ahora).run();
+    return bloqueado();
+  }
   const [sal, hash] = empleado.pin_hash.split(':');
   if (!sal || !hash || await hashPin(pin, sal) !== hash) {
-    const bloqueo = empleado.pin_fallos + 1 >= PIN_INTENTOS ? new Date(Date.now() + 15 * 60_000).toISOString() : '';
-    await env.DB.prepare('update empleados set pin_fallos = ?, pin_bloqueo = ? where id = ?')
-      .bind(bloqueo ? 0 : empleado.pin_fallos + 1, bloqueo, empleadoId).run();
+    // El ultimo intento permitido que falla bloquea; sin tocar un PIN recien cambiado.
+    await env.DB.prepare(
+      'update empleados set pin_bloqueo = ?, pin_fallos = 0 where id = ? and pin_hash = ? and pin_fallos >= ? and pin_bloqueo <= ?',
+    ).bind(hasta, empleadoId, empleado.pin_hash, PIN_INTENTOS, ahora).run();
     return json({ error: 'PIN incorrecto.' }, 401);
   }
-  if (empleado.pin_fallos) await env.DB.prepare('update empleados set pin_fallos = 0 where id = ?').bind(empleadoId).run();
+  // Confirmar y limpiar fallos juntos: el PIN o el bloqueo pudieron cambiar durante PBKDF2.
+  const autorizado = await env.DB.prepare(
+    'update empleados set pin_fallos = 0 where id = ? and pin_hash = ? and pin_bloqueo <= ? returning id',
+  ).bind(empleadoId, empleado.pin_hash, ahora).first();
+  if (!autorizado) return json({ error: 'PIN bloqueado o recién cambiado. Intenta otra vez.' }, 423);
   const fecha = hoyTienda();
   const id = `devengo:${empleadoId}:${fecha}`;
   const existente = await env.DB.prepare('select fecha from asistencias where empleado_id = ? and fecha = ?')
@@ -240,8 +267,10 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
   if (tipo === 'devengo' && c.origen !== 'manual') return json({ error: 'El día trabajado requiere registro manual.' }, 400);
   const repetido = await env.DB.prepare('select * from nomina_movimientos where id = ?').bind(id).first();
   if (repetido) return json(repetido, 201);
-  const empleado = await env.DB.prepare('select pago_dia from empleados where id=? and activo=1')
-    .bind(empleadoId).first<{ pago_dia: number }>();
+  // #1110: la tienda de la persona al registrar, congelada como `ventas.tienda`: la de su cuenta ligada (sin tienda = Soledad, como el bono); sin cuenta, sin asignar.
+  const empleado = await env.DB.prepare(`select pago_dia, coalesce((select coalesce(nullif(u.tienda, ''), ?) from usuarios u
+      where u.correo = empleados.correo and empleados.correo <> ''), '') as tienda from empleados where id=? and activo=1`)
+    .bind(TIENDA_CENTRAL, empleadoId).first<{ pago_dia: number; tienda: string }>();
   if (!empleado) return json({ error: 'Empleado no encontrado.' }, 404);
   const monto = tipo === 'devengo' ? empleado.pago_dia : Number(c.importe);
   if (!Number.isInteger(monto) || monto <= 0 || monto > IMPORTE_MAXIMO) return json({ error: 'Importe inválido.' }, 400);
@@ -291,7 +320,9 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
   const sentencias: D1PreparedStatement[] = [];
   let caja = '';
   if (origen === 'caja') {
-    caja = await cajaDe(env, correo, c.caja, tienda);
+    // #1161: el pago o adelanto de una persona de sucursal puede salir del cajón de su tienda; si no, como antes, de una caja de la tienda de la cuenta (cajaDe).
+    const elegida = nombreCaja(c.caja);
+    caja = cajasDe(empleado.tienda).includes(elegida) ? elegida : await cajaDe(env, correo, c.caja, tienda);
     if (!CAJAS.includes(caja)) return json({ error: 'Caja inválida.' }, 400);
     sentencias.push(env.DB.prepare(`insert into retiros (id,tipo,caja,cajero,importe,motivo,corte_id,creado_en,categoria)
       values (?, 'nomina', ?, ?, ?, ?, null, ?, '') on conflict(id) do nothing`)
@@ -300,10 +331,11 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
   const importeLibro = ['adelanto', 'devengo'].includes(tipo) ? monto : -monto;
   const movimientoId = tipo === 'devengo' ? `devengo:${empleadoId}:${fecha}` : id;
   const conPagado = await tienePagadoCon(env, 'nomina_movimientos');   // antes de la migración 090 se guarda como siempre
-  sentencias.push(env.DB.prepare(`insert into nomina_movimientos (id,empleado_id,fecha,tipo,importe,nota,origen,retiro_id,creado_por,creado_en${conPagado ? ',pagado_con' : ''})
-    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${conPagado ? ', ?' : ''}) on conflict(id) do nothing`)
+  sentencias.push(env.DB.prepare(`insert into nomina_movimientos (id,empleado_id,fecha,tipo,importe,nota,origen,retiro_id,creado_por,creado_en,tienda${conPagado ? ',pagado_con' : ''})
+    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${conPagado ? ', ?' : ''}) on conflict(id) do nothing`)
     .bind(movimientoId, empleadoId, fecha, tipo, tipo === 'pago' ? -monto : importeLibro,
-      nota, origen, caja ? id : null, correo, ahora, ...(conPagado ? [pagado] : [])));
+      nota, origen, caja ? id : null, correo, ahora, origen ? empleado.tienda : '',   // solo pago y adelanto (los unicos con origen) cuentan como gasto de la tienda
+      ...(conPagado ? [pagado] : [])));
   if (tipo === 'pago' && bono > 0) {
     sentencias.push(env.DB.prepare(`insert into nomina_movimientos (id,empleado_id,fecha,tipo,importe,nota,origen,creado_por,creado_en)
       values (?, ?, ?, 'bono', ?, ?, ?, ?, ?) on conflict(id) do nothing`)

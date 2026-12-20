@@ -247,7 +247,7 @@ test('lo cobrado por forma de pago es el de /api/reportes y los cortes traen su 
   t.db.close();
 });
 
-test('con una tienda: ventas, cortes y formas de pago se acotan; gastos, nomina, retiros e inversionistas no se inventan por tienda', async () => {
+test('con una tienda: ventas, cortes y formas de pago se acotan; gastos y nomina son los de la tienda (aqui ninguno la tiene) y los pagos a inversionistas no se reparten', async () => {
   const t = tienda();
   const { hoy, desde, primero } = await sembrar(t);
   t.db.prepare("update ventas set tienda = 'salk' where id = (select id from ventas order by creado_en desc limit 1)").run();
@@ -256,18 +256,20 @@ test('con una tienda: ventas, cortes y formas de pago se acotan; gastos, nomina,
   assert.equal(salk.tienda, 'salk');
   assert.equal(salk.totales.ventas, 25000);
   assert.ok(todo.totales.ventas > salk.totales.ventas);
-  assert.equal(salk.totales.gastos, null);
+  assert.equal(salk.totales.gastos, 0);                 // los gastos sembrados no tienen tienda: no son de Salk
+  assert.ok(salk.gastos_sin_asignar > 0);
   assert.equal(salk.totales.inversionistas, null);
-  assert.equal(salk.retiros_sin_clasificar, null);
-  assert.equal(salk.cubetas[0].gastos, null);
-  assert.equal(salk.estado.total_gastos, undefined);
+  assert.deepEqual(salk.retiros_sin_clasificar, { n: 0, importe: 0 });
+  assert.equal(salk.cubetas[0].gastos, 0);
+  assert.equal(suma(salk.estado.total_gastos), 0);
+  assert.equal(salk.estado.inversionistas, undefined);
   assert.deepEqual(salk.efectivo.cortes.map((c: any) => c.caja), ['Salk 1']);
   assert.equal(salk.pago.find((p: any) => p.clave === 'tarjeta').total, 0);
   assert.ok(todo.totales.gastos > 0);
-  assert.match(estadoHtml(salk), /son de todo el negocio y no se calculan por tienda/);
-  assert.match(tarjetasHtml(tarjetasFinanzas(salk)), /Es del negocio completo/);
-  assert.match(graficas(salk, () => 600).gastos, /negocio completo/);
-  assert.equal(notaEstado(salk), '');
+  assert.match(estadoHtml(salk), /antes de gastos generales/);
+  assert.match(tarjetasHtml(tarjetasFinanzas(salk)), /Es del negocio completo/);    // los pagos a inversionistas
+  assert.match(graficas(salk, () => 600).gastos, /Sin gastos/);
+  assert.match(notaEstado(salk), /antes de los gastos generales/);
   assert.equal((await finanzas(t, 'dias=7&tienda=narnia')).status, 400);
   assert.equal((await finanzas(t, 'dias=7&comparar=nunca')).status, 400);
   assert.equal((await finanzas(t, 'dias=7&grano=hora')).status, 400);

@@ -7,9 +7,12 @@ import { MONTOS_BANDA, MONTOS_BANDA_ANTERIORES, montosBandaActivos, parsearMonto
 import { CLAVE_BONO_DESDE, claveLinea, fechaBono } from './equipo.ts';
 import { CLAVE_TOPE_RETIRO } from './corte.ts';
 import { hoyTienda } from './reportes.ts';
+import { cupoDeReinauguracion } from './dolarones.ts';
 import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
 import { claveFondo } from '../public/fondos.js';
 import { CLAVE_COMISION, LIMITE_COMISION_BP } from '../public/reportes-finanzas.js';
+import { claveMetaTienda } from '../public/reportes-resumen.js';
+import { claveDiasApartado, diasApartadoBase } from './pedidos.ts';
 
 const json = (cuerpo: unknown, status = 200, extra: Record<string, string> = {}) =>
   new Response(JSON.stringify(cuerpo), {
@@ -19,6 +22,8 @@ const json = (cuerpo: unknown, status = 200, extra: Record<string, string> = {})
 
 const FONDOS_CAJA_CLAVES = new Set(CAJAS.map((c) => claveFondo(c)));
 const LINEAS_BONO_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveLinea(t)));
+const METAS_TIENDA_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveMetaTienda(t)));   // meta del mes por tienda (#1108)
+const APARTADO_DIAS_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveDiasApartado(t)));
 const TODOS_MONTOS_BANDA: readonly number[] = [...MONTOS_BANDA, ...MONTOS_BANDA_ANTERIORES];
 
 export const ENV_OVERRIDE_CLAVES = [
@@ -29,6 +34,7 @@ export const ENV_OVERRIDE_CLAVES = [
   'VALES_ABIERTOS',
   'REFERIDOS_ABIERTO',
   'PREMIOS_APERTURA',
+  'BOT_GRUPOS_ACTIVO',
   'PROMO_DESDE',
   'PROMO_HASTA',
   'PROMO_CUPO',
@@ -38,6 +44,12 @@ export const ENV_OVERRIDE_CLAVES = [
   'PROMO_META_INICIO',
   'PROMO_META_FIN',
   'PROMO_META_VENCE',
+  'REINAUG_INICIO',
+  'REINAUG_FIN',
+  'REINAUG_VENCE',
+  'REINAUG_MINIMO',
+  'REINAUG_CUPO',
+  'REINAUG_TIENDAS',
 ] as const;
 
 export type ClaveEnvOverride = (typeof ENV_OVERRIDE_CLAVES)[number];
@@ -68,6 +80,11 @@ const DEFAULTS_CONFIG: Record<string, string> = {
   reto_d_socio: '30',
   reto_d_apartado: '30',
   reto_d_tope_mes: '500',
+  reto_bultos_empleado: '',
+  reto_bultos_desde: '0',
+  reto_bultos_hasta: '0',
+  reto_bultos_piezas: '300',
+  reto_d_bultos: '0',
   ml_pct: '20',
   ml_descuento_referencia: '20',
   ml_tipo_publicacion: 'gold_special',
@@ -84,6 +101,8 @@ const DEFAULTS_CONFIG: Record<string, string> = {
 for (const c of CLAVES_CATEGORIA) DEFAULTS_CONFIG[`pct_${c}`] = '50';
 for (const m of TODOS_MONTOS_BANDA) DEFAULTS_CONFIG[`banda_${m}`] = String(m * 100);
 for (const clave of LINEAS_BONO_CLAVES) DEFAULTS_CONFIG[clave] = '0';
+for (const clave of METAS_TIENDA_CLAVES) DEFAULTS_CONFIG[clave] = '0';
+for (const tienda of Object.keys(TIENDAS) as Tienda[]) DEFAULTS_CONFIG[claveDiasApartado(tienda)] = String(diasApartadoBase(tienda));
 
 /**
  * Aplica overrides guardados en D1 (`config.env_<CLAVE>`) sobre una copia superficial de `env`.
@@ -144,6 +163,13 @@ function normalizarIsoOpcional(valor: unknown): string | null {
   return fecha.toISOString();
 }
 
+/** AAAAMMDD que es un día real del calendario. */
+const diaReal = (n: number) => {
+  const s = String(n);
+  const f = new Date(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T12:00:00Z`);
+  return s.length === 8 && !Number.isNaN(f.valueOf()) && f.toISOString().slice(0, 10).replaceAll('-', '') === s;
+};
+
 function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly number[] = []): { ok: true; valor: string | null } | { ok: false; error: string } {
   if (clave === 'tipo_cambio') {
     const n = enteroEnRango(valor, 100, 20000);
@@ -164,9 +190,13 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
     const n = enteroEnRango(valor, 0, 10_000_000);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'limite_banda inválido.' };
   }
-  if (clave === 'meta_ventas_mes') {
+  if (clave === 'meta_ventas_mes' || METAS_TIENDA_CLAVES.has(clave)) {
     const n = enteroEnRango(valor, 0, 1_000_000_000);
-    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'meta_ventas_mes inválido.' };
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} inválido.` };
+  }
+  if (APARTADO_DIAS_CLAVES.has(clave)) {
+    const n = enteroEnRango(valor, 1, 90);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe estar entre 1 y 90 días.` };
   }
   if (clave === 'fondo_caja') {
     const n = enteroEnRango(valor, 0, 100_000_000);
@@ -225,7 +255,20 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
     const n = enteroEnRango(valor, 0, 365);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe estar entre 0 y 365.` };
   }
-  if (['reto_d_viejo', 'reto_d_stock', 'reto_d_racha', 'reto_d_socio', 'reto_d_apartado', 'reto_d_tope_mes'].includes(clave)) {
+  // Reto de bultos (#1059): persona (id de /nomina; '' o null la apaga), periodo AAAAMMDD (0 = apagado) y cantidades.
+  if (clave === 'reto_bultos_empleado') {
+    if (valor === null || valor === '') return { ok: true, valor: null };
+    return typeof valor === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(valor) ? { ok: true, valor } : { ok: false, error: 'reto_bultos_empleado debe ser una persona de /nomina.' };
+  }
+  if (clave === 'reto_bultos_desde' || clave === 'reto_bultos_hasta') {
+    const n = enteroEnRango(valor, 0, 99991231);
+    return n !== null && (n === 0 || diaReal(n)) ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe ser 0 o una fecha real en formato AAAAMMDD.` };
+  }
+  if (clave === 'reto_bultos_piezas') {
+    const n = enteroEnRango(valor, 0, 100_000);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'reto_bultos_piezas debe estar entre 0 y 100000.' };
+  }
+  if (['reto_d_viejo', 'reto_d_stock', 'reto_d_racha', 'reto_d_socio', 'reto_d_apartado', 'reto_d_tope_mes', 'reto_d_bultos'].includes(clave)) {
     const n = enteroEnRango(valor, 0, 100_000);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe estar entre 0 y 100000 Dolarones.` };
   }
@@ -281,7 +324,7 @@ function validarEnvClave(clave: string, valor: unknown): { ok: true; valor: stri
       ? { ok: true, valor }
       : { ok: false, error: 'MODELO_ANALISIS debe ser claude o gemini.' };
   }
-  if (['BUSQUEDA_WEB', 'PORTAL_REGISTRO_ABIERTO', 'VALES_ABIERTOS', 'REFERIDOS_ABIERTO', 'PREMIOS_APERTURA'].includes(clave)) {
+  if (['BUSQUEDA_WEB', 'PORTAL_REGISTRO_ABIERTO', 'VALES_ABIERTOS', 'REFERIDOS_ABIERTO', 'PREMIOS_APERTURA', 'BOT_GRUPOS_ACTIVO'].includes(clave)) {
     if (valor === 'si' || valor === true) return { ok: true, valor: 'si' };
     if (valor === '' || valor === false) return { ok: true, valor: '' };
     return { ok: false, error: `${clave} debe ser "si" o "".` };
@@ -296,9 +339,24 @@ function validarEnvClave(clave: string, valor: unknown): { ok: true; valor: stri
     const n = enteroEnRango(valor, 0, 1_000_000);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'PROMO_CUPO debe estar entre 0 y 1000000.' };
   }
-  if (['PROMO_DESDE', 'PROMO_HASTA', 'BUENFIN_DESDE', 'BUENFIN_HASTA', 'PROMO_META_INICIO', 'PROMO_META_FIN', 'PROMO_META_VENCE'].includes(clave)) {
+  if (['PROMO_DESDE', 'PROMO_HASTA', 'BUENFIN_DESDE', 'BUENFIN_HASTA', 'PROMO_META_INICIO', 'PROMO_META_FIN', 'PROMO_META_VENCE',
+    'REINAUG_INICIO', 'REINAUG_FIN', 'REINAUG_VENCE'].includes(clave)) {
     const iso = normalizarIsoOpcional(valor);
     return iso !== null ? { ok: true, valor: iso } : { ok: false, error: `${clave} debe ser una fecha/hora ISO válida o vacía.` };
+  }
+  if (clave === 'REINAUG_MINIMO' || clave === 'REINAUG_CUPO') {
+    if (valor === '') return { ok: true, valor: '' };
+    const n = enteroEnRango(valor, 1, clave === 'REINAUG_CUPO' ? 1_000_000 : 100_000_000);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe ser un entero positivo${clave === 'REINAUG_CUPO' ? ' (hasta 1000000)' : ' en centavos'}.` };
+  }
+  if (clave === 'REINAUG_TIENDAS') {
+    if (typeof valor !== 'string') return { ok: false, error: 'REINAUG_TIENDAS debe ser texto.' };
+    const partes = valor.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const pares = partes.map((p) => /^([a-z]+):([1-9]\d{0,7})$/.exec(p.replace(/\s+/g, '')));
+    if (pares.some((m) => !m || !esTienda(m[1])) || new Set(pares.map((m) => m![1])).size !== pares.length) {
+      return { ok: false, error: `REINAUG_TIENDAS debe ser tienda:centavos separados por comas, sin repetir (tiendas: ${Object.keys(TIENDAS).join(', ')}). Ejemplo: salk:15000,romero:15000.` };
+    }
+    return { ok: true, valor: pares.map((m) => `${m![1]}:${m![2]}`).join(',') };
   }
   if (clave === 'BUENFIN_TIENDAS') {
     if (typeof valor !== 'string') return { ok: false, error: 'BUENFIN_TIENDAS debe ser texto.' };
@@ -364,6 +422,8 @@ async function leerEstadoCm(env: Env, envBase: Env) {
   });
 
   const hoy = hoyTienda();
+  const { results: empleados } = await env.DB.prepare(`select id, nombre from empleados where activo = 1 and correo <> '' order by nombre`)
+    .all<{ id: string; nombre: string }>();
   const historialListo = await env.DB.prepare('select 1 from config_historial limit 0').first().then(() => true, () => false);
   const historial = historialListo
     ? (await env.DB.prepare(
@@ -374,6 +434,23 @@ async function leerEstadoCm(env: Env, envBase: Env) {
           order by h.cambiado_en desc, h.rowid desc limit 50`,
       ).all()).results
     : [];
+
+  const desde30 = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const { results: calRows } = await env.DB.prepare(
+    `select categoria,
+            count(*) as piezas,
+            sum(case when precio_sugerido > 0 and precio <> precio_sugerido then 1 else 0 end) as corregidos,
+            round(avg(precio * 100.0 / precio_lista), 1) as pct_real
+       from productos
+      where estado_analisis = 'listo'
+        and precio > 0 and precio_lista > 0
+        and estado_fisico not in ('liquidacion', 'caducado')
+        and creado_en >= ?
+      group by categoria`,
+  ).bind(desde30).all<{ categoria: string; piezas: number; corregidos: number; pct_real: number | null }>();
+  const calibracionPrecios = Object.fromEntries(
+    calRows.map((r) => [r.categoria, { piezas: Number(r.piezas), corregidos: Number(r.corregidos), pct_real: Number(r.pct_real ?? 0) }]),
+  );
 
   return {
     ambiente: envBase.AMBIENTE || 'produccion',
@@ -387,7 +464,11 @@ async function leerEstadoCm(env: Env, envBase: Env) {
       faltas_permitidas: nominaFila.faltas_permitidas,
     },
     env_overrides: envOverrides,
+    // #1069: bonos dados por tienda contra el cupo (null con el bono apagado o a medias).
+    // Se recalcula desde envBase: al guardar, `env` todavia trae los overrides de antes (#1079).
+    reinauguracion: await cupoDeReinauguracion(await aplicarOverridesEnv(envBase)),
     catalogo: {
+      empleados,   // activas con cuenta ligada: quien puede ser la persona del reto de bultos (#1059)
       categorias: CATEGORIAS,
       montos_banda: montosActivos,
       montos_anteriores: montosAnteriores,
@@ -415,6 +496,7 @@ async function leerEstadoCm(env: Env, envBase: Env) {
         imagenes_relleno_hasta: mapaConfig.get('imagenes_relleno_hasta') ?? null,
         recortes_ajuste_hasta: mapaConfig.get('recortes_ajuste_hasta') ?? null,
       },
+      calibracion_precios: calibracionPrecios,
       entorno_fijo: {
         bases_version: envBase.BASES_APROBADAS_VERSION ?? null,
         promocion_inicio: envBase.PROMOCION_INICIO ?? null,
@@ -466,6 +548,17 @@ async function guardarCm(request: Request, env: Env, envBase: Env, correo: strin
     configValidado.push([clave, r.valor]);
   }
 
+  // Reto de bultos (#1059): la persona existe y el periodo no va al revés.
+  const nuevoDe = (clave: string) => configValidado.find(([k]) => k === clave)?.[1];
+  const idReto = nuevoDe('reto_bultos_empleado');
+  if (idReto && !await env.DB.prepare('select 1 from empleados where id = ?').bind(idReto).first()) {
+    return json({ error: 'reto_bultos_empleado: esa persona no existe en /nomina.' }, 400);
+  }
+  if (nuevoDe('reto_bultos_desde') !== undefined || nuevoDe('reto_bultos_hasta') !== undefined) {
+    const [d, h] = ['reto_bultos_desde', 'reto_bultos_hasta'].map((k) => Number(nuevoDe(k) ?? mapaActual.get(k) ?? 0));
+    if (d > 0 && h > 0 && h < d) return json({ error: 'El reto de bultos debe terminar el mismo día o después de empezar.' }, 400);
+  }
+
   const envValidado: [ClaveEnvOverride, string | null][] = [];
   for (const [clave, valor] of Object.entries(envIn)) {
     const r = validarEnvClave(clave, valor);
@@ -510,6 +603,7 @@ async function guardarCm(request: Request, env: Env, envBase: Env, correo: strin
     ['PROMO_DESDE', 'PROMO_HASTA', 'la promo de inauguración'],
     ['BUENFIN_DESDE', 'BUENFIN_HASTA', 'Buen Fin'],
     ['PROMO_META_INICIO', 'PROMO_META_FIN', 'la promo de meta'],
+    ['REINAUG_INICIO', 'REINAUG_FIN', 'el bono de reinauguración'],
   ] as [ClaveEnvOverride, ClaveEnvOverride, string][]) {
     const d = efectivoEnvDespues(desdeClave);
     const h = efectivoEnvDespues(hastaClave);
@@ -668,6 +762,23 @@ async function agregarBanda(request: Request, env: Env, envBase: Env, correo: st
 }
 
 /* ---------- Enrutador ---------- */
+
+/**
+ * #1161 (ADM-08): los cambios de configuración hechos fuera de /cm (metas, fondos y tope de retiro desde /reportes, el bono de
+ * asistencia desde /nomina, el plano) quedan en el mismo historial, con quién y cuándo. Devuelve las sentencias para ir en el
+ * batch de quien guarda; solo diferencias reales. Sin la tabla (migración 092 pendiente) no devuelve nada y el guardado sigue.
+ */
+export async function historialConfig(env: Env, correo: string, origen: 'config' | 'nomina_config',
+  cambios: readonly (readonly [clave: string, antes: string | null, despues: string | null])[]): Promise<D1PreparedStatement[]> {
+  const reales = cambios.filter(([, antes, despues]) => antes !== despues);
+  if (!reales.length) return [];
+  const lista = await env.DB.prepare('select 1 from config_historial limit 0').first().then(() => true, () => false);
+  if (!lista) return [];
+  const ahora = new Date().toISOString();
+  return reales.map(([clave, antes, despues]) => env.DB.prepare(
+    `insert into config_historial (id, clave, origen, antes, despues, cambiado_por, cambiado_en) values (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(crypto.randomUUID(), clave, origen, antes, despues, correo, ahora));
+}
 
 export async function rutaCm(
   request: Request,

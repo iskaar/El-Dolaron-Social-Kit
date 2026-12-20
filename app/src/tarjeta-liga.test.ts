@@ -9,21 +9,22 @@ import { hoyTienda } from './reportes.ts';
 import { TIENDAS, type Tienda } from './cuentas.ts';
 import { ordenarSucursales } from './tarjeta-liga.ts';
 import { ESCUDOS_SVG, TEMAS_TIENDA, escudoDataUrl } from '../public/escudos-sucursales.js';
-import { rangoCorto, resumenSucursal, mensajeWhatsApp } from '../public/tarjeta-liga.js';
+import { rangoCorto, resumenSucursal, mensajeWhatsApp, ESCALONES_PCT } from '../public/tarjeta-liga.js';
+import { ESCALONES } from '../public/vender.js';
 
 const HOY = hoyTienda();
 const LUNES_ACTUAL = lunesDe(HOY);
 const LUNES_PASADO = sumarDias(LUNES_ACTUAL, -7);
 const DESDE = Number(sumarDias(LUNES_PASADO, -28).replaceAll('-', ''));
 
-const LLAVES_PROHIBIDAS = new Set(['ventas', 'linea', 'tope', 'bolsa', 'subtotal', 'importe', 'falta', 'correo', 'total', 'precio']);
+const LLAVES_PROHIBIDAS = new Set(['ventas', 'linea', 'tope', 'subtotal', 'importe', 'falta', 'correo', 'total', 'precio']);
 
-function revisarSinPesos(obj: unknown, ruta = '$') {
-  if (Array.isArray(obj)) { obj.forEach((v, i) => revisarSinPesos(v, `${ruta}[${i}]`)); return; }
+function revisarSinCifrasDeVenta(obj: unknown, ruta = '$') {
+  if (Array.isArray(obj)) { obj.forEach((v, i) => revisarSinCifrasDeVenta(v, `${ruta}[${i}]`)); return; }
   if (!obj || typeof obj !== 'object') return;
   for (const [k, v] of Object.entries(obj)) {
     assert.equal(LLAVES_PROHIBIDAS.has(k), false, `No debe salir la llave sensible «${k}» en ${ruta}`);
-    revisarSinPesos(v, `${ruta}.${k}`);
+    revisarSinCifrasDeVenta(v, `${ruta}.${k}`);
   }
 }
 
@@ -95,19 +96,21 @@ test('cierre semanal: ordena por metas y porcentajes sin exponer pesos, y destac
   const { t, venderEn, ventaRevendedora } = escenario();
   try {
     const miercoles = `${sumarDias(LUNES_PASADO, 2)}T18:00:00.000Z`;
-    // Salk vende 3 piezas con línea de 2 -> supera Meta 1 y avanza en Meta 2 (1er lugar).
-    // Soledad vende 4 piezas pero su línea es de 5 -> va al 80 % de Meta 1 (2do lugar aunque vendió más pesos).
-    // Romero vende 1 pieza con línea de 2 -> 50 % (3er lugar).
-    const salk = await venderEn('salk', 3, miercoles);
+    // Tope = 10 unidades.
+    // Salk vende 4 piezas con venta minima de 2 -> Meta 1 = 4 (alcanzada, bolsa = bono de Meta 1, avanza en Meta 2 al 66 % -> 1er lugar).
+    // Soledad vende 4 piezas con venta minima de 5 -> Meta 1 = 6.25 (64 % de Meta 1, sin bono -> 2do lugar).
+    // Romero vende 3 piezas con venta minima de 2 -> paso la venta minima, pero Meta 1 = 4 (75 % de Meta 1, sin bono -> ojo: 75 % > 64 % -> 2do lugar; Romero 2do, Soledad 3ro).
+    const salk = await venderEn('salk', 4, miercoles);
     const sol = await venderEn('soledad', 4, miercoles);
-    const rom = await venderEn('romero', 1, miercoles);
-    const unidad = rom;
+    const rom = await venderEn('romero', 3, miercoles);
+    const unidad = Math.round(rom / 3);
 
     await t.pedir('/api/config', {
       bono_tienda_linea_salk: unidad * 2,
       bono_tienda_linea_soledad: unidad * 5,
       bono_tienda_linea_romero: unidad * 2,
       bono_tienda_meta_tope: unidad * 10,
+      bono_tienda_pb: 100,
     }, 'PUT');
 
     // Revendedoras: Lupita vende 3, Karla vende 1 (no mueven el porcentaje de Soledad).
@@ -116,10 +119,10 @@ test('cierre semanal: ordena por metas y porcentajes sin exponer pesos, y destac
 
     const r = await t.pedir(`/api/reportes/equipo/tarjeta?semana=${LUNES_PASADO}`);
     assert.equal(r.status, 200);
-    revisarSinPesos(r.cuerpo);
+    revisarSinCifrasDeVenta(r.cuerpo);
     const textoJson = JSON.stringify(r.cuerpo);
-    assert.equal(textoJson.includes(String(salk)), false, 'no debe filtrar centavos de Salk');
-    assert.equal(textoJson.includes(String(sol)), false, 'no debe filtrar centavos de Soledad');
+    assert.equal(textoJson.includes(String(salk)), false, 'no debe filtrar centavos de venta de Salk');
+    assert.equal(textoJson.includes(String(sol)), false, 'no debe filtrar centavos de venta de Soledad');
 
     assert.equal(r.cuerpo.modo, 'cierre');
     assert.equal(r.cuerpo.dia, 7);
@@ -127,32 +130,61 @@ test('cierre semanal: ordena por metas y porcentajes sin exponer pesos, y destac
     assert.deepEqual(r.cuerpo.lideres, ['salk']);
     assert.deepEqual(r.cuerpo.sucursales.map((s: { tienda: string; posicion: number }) => [s.tienda, s.posicion]), [
       ['salk', 1],
-      ['soledad', 2],
-      ['romero', 3],
+      ['romero', 2],
+      ['soledad', 3],
     ]);
 
     const salkResp = r.cuerpo.sucursales[0];
     assert.equal(salkResp.logradas, 1);
-    assert.equal(salkResp.total_metas, 5);
+    assert.equal(salkResp.total_metas, 4);
     assert.equal(salkResp.alcanzada, true);
-    assert.equal(salkResp.pct_meta1, 150);
+    assert.equal(salkResp.pct_meta1, 100);
+    assert.equal(salkResp.pct_visible, 66, '4 unidades de Meta 2 (6 unidades) = 66 %');
+    assert.equal(salkResp.bolsa, Math.floor((unidad * 2) * 100 / 10_000));
+    assert.equal(salkResp.actual.etiqueta, 'Meta 2');
+    assert.equal(salkResp.metas[0].minima_pct, 50, 'venta minima (2) a la mitad de Meta 1 (4)');
 
-    const solResp = r.cuerpo.sucursales[1];
-    assert.equal(solResp.pct_meta1, 80, 'las ventas de revendedoras no inflan a Soledad');
+    // Romero supero su venta minima (3 > 2), pero NO alcanzo Meta 1 (4) -> bolsa 0 (no es comision).
+    const romResp = r.cuerpo.sucursales[1];
+    assert.equal(romResp.logradas, 0);
+    assert.equal(romResp.alcanzada, false);
+    assert.equal(romResp.bolsa, 0);
+    assert.equal(romResp.pct_meta1, 75);
+    assert.equal(romResp.actual.etiqueta, 'Meta 1');
+    assert.equal(romResp.actual.minima_pct, 50);
 
-    // Revendedora destacada: Lupita con 75 % de participación entre revendedoras y escalón mensual 7 %
+    const solResp = r.cuerpo.sucursales[2];
+    assert.equal(solResp.bolsa, 0);
+    assert.equal(solResp.pct_meta1, 64, 'las ventas de revendedoras no inflan a Soledad (4 de 6.25 = 64 %)');
+
+    // Podio de revendedoras aparte: Lupita 1° (75 %) y Karla 2° (25 %), sin pesos
     assert.equal(r.cuerpo.revendedora.nombre, 'Lupita');
     assert.equal(r.cuerpo.revendedora.participacion_pct, 75);
     assert.equal(r.cuerpo.revendedora.escalon_pct, 7);
     assert.equal(r.cuerpo.revendedora.siguiente_pct, 9);
     assert.equal(r.cuerpo.revendedora.total_activas, 2);
+    assert.deepEqual(r.cuerpo.lideres_revendedoras, ['Lupita']);
+    assert.deepEqual(
+      r.cuerpo.revendedoras.map((x: { nombre: string; posicion: number; participacion_pct: number }) => [x.nombre, x.posicion, x.participacion_pct]),
+      [['Lupita', 1, 75], ['Karla', 2, 25]],
+    );
 
-    // El mensaje de WhatsApp tampoco incluye signo de pesos
-    const msg = mensajeWhatsApp(r.cuerpo);
-    assert.equal(msg.includes('$'), false);
-    assert.match(msg, /Avenida Salk/);
-    assert.match(msg, /Lupita/);
-    assert.match(msg, /%/);
+    // Mensaje de Sucursales (#1040): muestra bono ganado por meta alcanzada, aclara que si no se llega no se paga y NO mezcla revendedoras ni ventas
+    const msgSuc = mensajeWhatsApp(r.cuerpo);
+    assert.match(msgSuc, /Avenida Salk/);
+    assert.match(msgSuc, /bono ganado \$/);
+    assert.match(msgSuc, /sin bono aún/);
+    assert.match(msgSuc, /si no se llega no se paga/);
+    assert.equal(msgSuc.includes('Lupita'), false, 'la tarjeta/mensaje de sucursales no debe mezclar revendedoras');
+    assert.equal(/revendedora/i.test(msgSuc), false, 'la tarjeta/mensaje de sucursales no debe mencionar revendedoras');
+
+    // Mensaje de Revendedoras (aparte): cero pesos, incluye podio de revendedoras y no mezcla sucursales
+    const msgRev = mensajeWhatsApp(r.cuerpo, 'revendedoras');
+    assert.equal(msgRev.includes('$'), false);
+    assert.match(msgRev, /Lupita/);
+    assert.match(msgRev, /Karla/);
+    assert.match(msgRev, /%/);
+    assert.equal(msgRev.includes('Avenida Salk'), false, 'el mensaje de revendedoras va aparte de las sucursales');
   } finally { t.db.close(); }
 });
 
@@ -169,13 +201,19 @@ test('semana en vivo sin ventas no corona líder falso y omite revendedora cuand
     assert.equal(r.cuerpo.modo, 'en_vivo');
     assert.deepEqual(r.cuerpo.lideres, []);
     assert.equal(r.cuerpo.revendedora, null);
+    assert.deepEqual(r.cuerpo.revendedoras, []);
+    assert.deepEqual(r.cuerpo.lideres_revendedoras, []);
     assert.ok(r.cuerpo.semanas_disponibles.length >= 2);
     assert.equal(r.cuerpo.semanas_disponibles[0].clave, 'actual');
   } finally { t.db.close(); }
 });
 
 test('ordenarSucursales: empates comparten posición', () => {
-  const base = { tiene_meta: true, tuvo_ventas: true, alcanzadas: 0, alcanzada: false, record: false, logradas: 0, total_metas: 5, metas: [], actual: { n: 1, pct: 75, etiqueta: 'Meta 1 · Arranca el bono' }, por_delante: true };
+  const base = {
+    tiene_meta: true, tuvo_ventas: true, alcanzada: false, bolsa: 0, bono_siguiente: 50000, record: false,
+    logradas: 0, total_metas: 4, metas: [],
+    actual: { n: 1, pct: 75, bono: 50000, minima_pct: 67, etiqueta: 'Meta 1' }, por_delante: true,
+  };
   const res = ordenarSucursales([
     { ...base, tienda: 'soledad', nombre: 'Soledad', pct_meta1: 75, pct_visible: 75 },
     { ...base, tienda: 'salk', nombre: 'Avenida Salk', pct_meta1: 75, pct_visible: 75 },
@@ -198,9 +236,16 @@ test('formato puro: rangoCorto y resumenSucursal cubren meses distintos y metas 
   assert.equal(rangoCorto('2026-12-07', '2026-12-13'), 'Del 7 al 13 dic');
   assert.equal(rangoCorto('2026-11-30', '2026-12-06'), 'Del 30 nov al 6 dic');
   const completa = resumenSucursal({
-    tiene_meta: true, tuvo_ventas: true, logradas: 5, total_metas: 5, pct_visible: 112, pct_meta1: 210, actual: null, record: false, por_delante: true,
+    tiene_meta: true, tuvo_ventas: true, logradas: 4, total_metas: 4, pct_visible: 112, pct_meta1: 210, actual: null, record: false, por_delante: true,
   }, 'cierre');
   assert.equal(completa.titularPct, '112 %');
   assert.equal(completa.tono, 'oro');
   assert.equal(completa.subEtiqueta, 'de La grande');
+});
+
+test('#1161 VEN-14: los porcentajes de la tarjeta de revendedoras son los de ESCALONES y el pie nombra las tiendas de la liga', () => {
+  assert.deepEqual(ESCALONES_PCT, ESCALONES.map((e) => e.pct));
+  const js = readFileSync('public/tarjeta-liga.js', 'utf8');
+  assert.doesNotMatch(js, /Soledad  ·  Avenida Salk/, 'sin nombres de tienda escritos a mano en el pie');
+  assert.match(js, /datos\.sucursales\.map\(\(s\) => s\.nombre\)/);
 });

@@ -1,7 +1,9 @@
 /** Vender por WhatsApp (#431): lecturas acotadas e interesados sin reservar existencias. */
 import { VENDIBLE, A_LA_VENTA, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
+import { registrarBusqueda, coincidenPalabras, palabras } from './busqueda.ts';
 import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
 import { TIENDA_CENTRAL, esTienda, type Tienda } from './cuentas.ts';
+import { hayLlegadaSucursal } from './existencias.ts';   // T3-08 (#1161)
 import { telefonoInteresado, pesos } from '../public/vender.js';
 import { apartarRevendedora, pedidosDeRevendedora, cancelarDeRevendedora } from './pedidos.ts';
 import { modeloPorDefecto, conClaude, conGemini, base64, sinLlave } from './analisis.ts';
@@ -51,16 +53,20 @@ function compartidaEn(tienda: Tienda): { sql: string; args: string[] } {
  * - Sucursal: `existencia_tienda` por `actualizado_en` (índice existencia_tienda_cambios); `tienda` siempre va ligada.
  * - `compartida` (#924): en una sucursal, el mismo recorrido con un filtro más (la otra tienda). En Soledad parte de las piezas con fila en
  *   `existencia_tienda` (unos cientos) en vez de recorrer `productos`, y como ahí ya filtra todo lo vendible no gasta tramos en descartes.
- * ponytail: la llegada a una sucursal es `actualizado_en`, que también sube cuando se vende o se ajusta una pieza con varias unidades.
- * Si estorba, columna `llegada_en` (migración) y este mismo orden sobre ella.
+ * T3-08 (#1161): la llegada a una sucursal es `llegada_en` (migración 121: cuándo pasó de 0 a tener unidades ahí; vender no la mueve).
+ * Sin la migración, `actualizado_en` como antes (también sube cuando se vende o se ajusta una pieza con varias unidades).
  */
 async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguiente: string | null }> {
   const { q, codigo, categoria, hoy } = f;
   let cursor = f.cursor;
   const sucursal = f.tienda !== null && f.tienda !== TIENDA_CENTRAL;
   const enSoledadCompartida = !!f.compartida && f.tienda === TIENDA_CENTRAL;
-  const fecha = sucursal ? 'e.actualizado_en' : 'p.creado_en';
-  const filtroElegible = `${VENDIBLE} ${categoria ? 'and p.categoria = ?' : ''} ${q && !codigo ? "and instr(lower(p.nombre), lower(?)) > 0" : ''}`;
+  const llegada = sucursal && await hayLlegadaSucursal(env);   // T3-08 (#1161)
+  const colSuc = llegada ? 'e.llegada_en' : 'e.actualizado_en';
+  const fecha = sucursal ? colSuc : 'p.creado_en';
+  // #1095: cada palabra de la búsqueda (hasta 8) en el nombre o la marca, sin acentos ni apóstrofos, en cualquier orden.
+  const busca = q && !codigo ? coincidenPalabras(['p.nombre', 'p.marca'], q) : { sql: '', args: [] as string[] };
+  const filtroElegible = `${VENDIBLE} ${categoria ? 'and p.categoria = ?' : ''} ${busca.sql ? `and ${busca.sql}` : ''}`;
   const dia = new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10);
   const apertura = `${dia}T06:00:00.000Z`;
   const cierre = new Date(Date.parse(apertura) + 86_400_000).toISOString();
@@ -72,9 +78,9 @@ async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguie
   for (let tramo = 0; tramo < 10 && piezas.length < PAGINA; tramo++) {
     const { results } = await env.DB.prepare(`select p.rowid as fila, p.id, p.codigo, p.nombre, p.descripcion_venta, p.marca,
         p.talla, p.categoria, p.precio, p.precio_lista, p.estado_fisico, p.creado_en,
-        p.recorte_estado, p.recorte_revision, ${COLUMNAS_UBICACION}, ${sucursal ? 'e.actualizado_en as llegada,' : ''}
+        p.recorte_estado, p.recorte_revision, ${COLUMNAS_UBICACION}, ${sucursal ? `${colSuc} as llegada,` : ''}
         ${enSoledadCompartida ? '1' : `(${filtroElegible})`} as elegible
-      ${sucursal ? `from existencia_tienda e indexed by existencia_tienda_cambios join productos p on p.id = e.producto_id
+      ${sucursal ? `from existencia_tienda e indexed by ${llegada ? 'existencia_tienda_llegada' : 'existencia_tienda_cambios'} join productos p on p.id = e.producto_id
       where e.tienda = ? and e.unidades > 0 and p.propietario = 'dolaron' and p.sin_inventario = 0 and p.destino = 'etiqueta'
         ${f.compartida ? 'and (p.stock > 0 or exists (select 1 from existencia_tienda x where x.producto_id = p.id and x.tienda <> e.tienda and x.unidades > 0))' : ''}`
       : enSoledadCompartida ? `from (select e.producto_id from existencia_tienda e where e.unidades > 0 group by e.producto_id) c
@@ -84,10 +90,10 @@ async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguie
       where p.propietario = 'dolaron' and p.sin_inventario = 0 and p.destino = 'etiqueta' ${codigo ? 'and p.codigo = ?' : ''}
         ${f.tienda ? 'and p.stock > 0' : ''}`}
         ${hoy ? `and ${fecha} >= ? and ${fecha} < ?` : ''}
-        ${cursor ? `${sucursal ? 'and e.actualizado_en <= ?' : ''} and (${fecha}, p.rowid) < (?, ?)` : ''}
+        ${cursor ? `${sucursal ? `and ${colSuc} <= ?` : ''} and (${fecha}, p.rowid) < (?, ?)` : ''}
       order by ${fecha} desc, p.rowid desc limit ?`)
-      .bind(...(enSoledadCompartida ? [] : [...(categoria ? [categoria] : []), ...(q && !codigo ? [q] : [])]), ...(sucursal ? [f.tienda] : codigo ? [codigo] : []),
-        ...(enSoledadCompartida ? [...(categoria ? [categoria] : []), ...(q && !codigo ? [q] : [])] : []),
+      .bind(...(enSoledadCompartida ? [] : [...(categoria ? [categoria] : []), ...busca.args]), ...(sucursal ? [f.tienda] : codigo ? [codigo] : []),
+        ...(enSoledadCompartida ? [...(categoria ? [categoria] : []), ...busca.args] : []),
         ...(hoy ? [apertura, cierre] : []), ...(cursor ? [...(sucursal ? [cursor.fecha] : []), cursor.fecha, cursor.fila] : []), PAGINA)
       .all<Pieza>();
     hayMas = results.length === PAGINA;
@@ -338,8 +344,14 @@ async function listarPiezas(env: Env, url: URL, correo: string, revendedora: boo
   const compartida = marca === '1';
   if (orden !== null && tienda) return (orden === 'llamativo' ? llamativos : recomendar)(env, tienda, categoria, compartida, correo, revendedora);
   const codigo = /^ED-\d{1,10}$/i.test(q) ? q.toUpperCase() : null;
+  if (q && !codigo && !palabras(q).length) return json({ piezas: [], siguiente: null });   // #1095: solo apóstrofos = cero, no «todo»
   // Un código exacto ignora la tienda: la tarjeta dice dónde está, y prepararEnvio y «Me escribieron con un código» dependen de encontrarla.
   const { piezas, siguiente } = await recorrer(env, { q, codigo, categoria, hoy: hoy !== null, cursor, tienda: codigo ? null : tienda, compartida: compartida && !codigo });
+  // Issue #1094: solo la búsqueda que nace de enviar el formulario (`registrar=1`; «Ver más» y «Anterior» no lo mandan). Con piezas por revisar y ninguna encontrada es «0_parcial».
+  // Issue #1095: la pantalla encadena tramos vacíos (hasta 5 peticiones, todas con `registrar=1`) y marca con `encadenar=1` las que seguirá pidiendo si vienen vacías:
+  // esas no cuentan, y la búsqueda se registra una sola vez, con el resultado de la última.
+  const seguira = url.searchParams.get('encadenar') === '1' && !piezas.length && siguiente !== null;
+  if (url.searchParams.get('registrar') === '1' && !seguira) registrarBusqueda(env, 'vender', q, piezas.length, siguiente === null);
   return json({ piezas: await aTarjetas(env, piezas, correo, revendedora), siguiente });
 }
 
@@ -347,11 +359,16 @@ async function listarInteresados(env: Env, url: URL, correo: string, revendedora
   // Las revendedoras compiten entre si: para ellas la lista siempre es la suya.
   const mios = revendedora ? '1' : url.searchParams.get('mios');
   const cursor = leerCursor(url.searchParams.get('cursor'));
-  if ((url.searchParams.get('mios') !== null && url.searchParams.get('mios') !== '1') || (url.searchParams.has('cursor') && !cursor))
+  // #1161 (VEN-12): ?tienda=<clave> = solo las piezas con unidades en esa tienda (como `disponibles`). Las revendedoras no filtran por tienda.
+  const claveTienda = revendedora ? null : url.searchParams.get('tienda');
+  if ((url.searchParams.get('mios') !== null && url.searchParams.get('mios') !== '1') || (url.searchParams.has('cursor') && !cursor)
+      || (claveTienda !== null && !esTienda(claveTienda)))
     return json({ error: 'Filtros o cursor inválidos.' }, 400);
+  const enTienda = claveTienda === null ? '' : claveTienda === TIENDA_CENTRAL ? 'and p.stock > 0'
+    : 'and exists (select 1 from existencia_tienda e where e.producto_id = p.id and e.tienda = ? and e.unidades > 0)';
   const { results } = await env.DB.prepare(`select i.rowid as fila, i.*,
       coalesce(nullif(u.nombre, ''), i.vendedora) as vendedora_nombre,
-      p.codigo, p.nombre, p.precio,
+      p.codigo, p.nombre, p.precio, ${COLUMNAS_UBICACION},
       case when ${A_LA_VENTA} > 0 then 'Disponible'
         when exists (select 1 from pedido_lineas l join pedidos d on d.id = l.pedido_id
           where l.producto_id = p.id and d.estado = 'apartado') then 'Apartada'
@@ -359,11 +376,13 @@ async function listarInteresados(env: Env, url: URL, correo: string, revendedora
     from interesados i indexed by ${mios ? 'interesados_vendedora' : 'interesados_estado'}
     join productos p on p.id = i.producto_id left join usuarios u on u.correo = i.vendedora
     where i.estado = 'abierto' and i.creado_en >= ? and p.propietario = 'dolaron'
-      ${mios ? 'and i.vendedora = ?' : ''} ${cursor ? 'and (i.creado_en, i.rowid) > (?, ?)' : ''}
+      ${mios ? 'and i.vendedora = ?' : ''} ${enTienda} ${cursor ? 'and (i.creado_en, i.rowid) > (?, ?)' : ''}
     order by i.creado_en, i.rowid limit ?`)
-    .bind(desdeInteresados(), ...(mios ? [correo] : []), ...(cursor ? [cursor.fecha, cursor.fila] : []), PAGINA + 1)
-    .all<Interesado & { fila: number }>();
-  return json({ interesados: results.slice(0, PAGINA).map(({ fila, ...i }) => i),
+    .bind(desdeInteresados(), ...(mios ? [correo] : []), ...(claveTienda && claveTienda !== TIENDA_CENTRAL ? [claveTienda] : []),
+      ...(cursor ? [cursor.fecha, cursor.fila] : []), PAGINA + 1)
+    .all<Interesado & { fila: number; a_la_venta: number; en_soledad: number; sucursales: string | null }>();
+  // #1161 (VEN-12): en qué tiendas está cada pieza (nombres, nunca cuántas), como las tarjetas.
+  return json({ interesados: results.slice(0, PAGINA).map(({ fila, a_la_venta, en_soledad, sucursales, ...i }) => ({ ...i, tiendas: tiendasDe({ en_soledad, sucursales }) })),
     siguiente: results.length > PAGINA ? cursorDe(results[PAGINA - 1]) : null });
 }
 
@@ -415,6 +434,24 @@ async function descartarInteresado(request: Request, env: Env, id: string, propi
 }
 
 /**
+ * #1161 (VEN-04): la revendedora ya le apartó la pieza a su cliente: sus anotaciones abiertas de esas piezas con ese mismo teléfono se cierran,
+ * para que no queden 7 días como «Ya la apartaron». Solo las suyas; idempotente (un reintento con el mismo id las vuelve a buscar y no hay).
+ * Si falla, el apartado ya quedó: la anotación se descarta a mano como siempre.
+ */
+async function cerrarAnotaciones(env: Env, correo: string, respuesta: Response): Promise<Response> {
+  if (!respuesta.ok) return respuesta;
+  try {
+    const { pedido } = await respuesta.clone().json() as { pedido?: { telefono?: string; lineas?: { producto_id?: string }[] } };
+    const piezas = (pedido?.lineas ?? []).map((l) => l.producto_id).filter((id): id is string => typeof id === 'string');
+    if (pedido?.telefono && piezas.length)
+      await env.DB.prepare(`update interesados set estado = 'descartado', actualizado_en = ?
+        where vendedora = ? and telefono = ? and estado = 'abierto' and producto_id in (${piezas.map(() => '?').join(',')})`)
+        .bind(new Date().toISOString(), correo, pedido.telefono, ...piezas).run();
+  } catch (e) { console.error('cerrar anotaciones', (e as Error).name); }
+  return respuesta;
+}
+
+/**
  * La identidad y el permiso de caja se resuelven antes, en worker.ts/cuentas.ts. `revendedora` (esRevendedora)
  * acota lo que ve y habilita el apartado sin anticipo (#575): ninguna cuenta de la tienda lo usa.
  */
@@ -437,7 +474,7 @@ export async function rutaVender(request: Request, env: Env, url: URL, correo: s
     if (!revendedora) return json({ error: 'Solo las revendedoras apartan sin anticipo. En la tienda, aparta desde Pedidos.' }, 403);
     if (cancelar) return cancelarDeRevendedora(Number(cancelar[1]), env, ctx, correo);
     if (pago) return pago[2] === 'pago' ? reportarPagoDeRevendedora(Number(pago[1]), request, env, ctx, correo) : subirFotoDeRevendedora(Number(pago[1]), request, env, correo);
-    return metodo === 'GET' ? pedidosDeRevendedora(env, correo, url.searchParams) : apartarRevendedora(request, env, ctx, correo);
+    return metodo === 'GET' ? pedidosDeRevendedora(env, correo, url.searchParams) : cerrarAnotaciones(env, correo, await apartarRevendedora(request, env, ctx, correo));
   }
   return pathname === '/api/vender' || pathname === '/api/interesados' || detalle
     ? json({ error: 'Método no permitido.' }, 405) : null;

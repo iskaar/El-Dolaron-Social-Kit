@@ -4,16 +4,19 @@
  * rutas no existen (caen en el control de Access de siempre). Solo lectura y sin
  * campos internos: ni id, ni costo, ni existencias, ni llave de R2.
  * Sin Cache API: el max-age de 300 s ya protege a D1 y una pieza vendida no debe
- * seguir en el escaparate mas de eso. ponytail: caches.default si el trafico lo pide.
+ * seguir en el escaparate mas de eso. Lo mismo vale para `bot_grupos_activo` (#1159): apagar el bot
+ * en /cm surte efecto en el bot en 5 minutos como maximo. ponytail: caches.default si el trafico lo pide.
  */
 
 import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { TALLAS } from '../public/tallas.js';
 import { PUBLICABLE_SIN_EXISTENCIA } from './mercadolibre.ts';
 import { TIENDAS, TIENDA_CENTRAL, esTienda } from './cuentas.ts';
+import { sinAcentosSql, coincidenPalabras, registrarBusqueda } from './busqueda.ts';
 
 const POR_PAGINA = 24;
 const DESTACADOS = 6;
+const SUGERENCIAS = 5;
 const DIAS_DESTACADOS = 14;
 const ORIGEN_SITIO = 'https://eldolaron.com';
 const CODIGO = /^ED-\d{1,10}$/;
@@ -43,6 +46,18 @@ export const COLUMNAS_UBICACION = `${A_LA_VENTA} as a_la_venta, p.stock > 0 as e
 export function tiendasDe(p: { en_soledad?: unknown; sucursales?: unknown }): string[] {
   const con = new Set(String(p.sucursales ?? '').split(',').filter(esTienda));
   return (Object.keys(TIENDAS) as (keyof typeof TIENDAS)[]).filter((t) => t === TIENDA_CENTRAL ? !!p.en_soledad : con.has(t)).map((t) => TIENDAS[t].nombre);
+}
+
+/**
+ * Interruptor del bot de grupos (#1159, /cm). Dato público e inocuo. Misma regla que aplicarOverridesEnv (cm.ts, que aquí
+ * no se importa: cm.ts importa módulos que dependen de este): el override `env_BOT_GRUPOS_ACTIVO` manda ('' = apagado) y,
+ * sin él, la variable de wrangler. Sin ninguno, o con un fallo de D1, queda apagado.
+ */
+async function botGruposActivo(env: Env): Promise<boolean> {
+  try {
+    const fila = await env.DB.prepare(`select valor from config where clave = 'env_BOT_GRUPOS_ACTIVO'`).first<{ valor: string }>();
+    return (fila ? fila.valor : env.BOT_GRUPOS_ACTIVO) === 'si';
+  } catch { return false; }
 }
 
 const CORS = {
@@ -118,15 +133,8 @@ export async function revisionCatalogo(env: Env): Promise<Response> {
 // (offset), una venta entre paginas recorria las filas y se saltaba una pieza.
 // La fecha va tal cual la guarda D1 (siempre como parametro, nunca en el SQL).
 const CURSOR = /^([^~]{1,40})~(ED-\d{1,10})$/;
-const ACENTOS: readonly [string, string][] = [
-  ['á', 'a'], ['é', 'e'], ['í', 'i'], ['ó', 'o'], ['ú', 'u'], ['ü', 'u'], ['ñ', 'n'],
-  ['Á', 'a'], ['É', 'e'], ['Í', 'i'], ['Ó', 'o'], ['Ú', 'u'], ['Ü', 'u'], ['Ñ', 'n'],
-];
-const sinAcentosSql = (expr: string) =>
-  ACENTOS.reduce((sql, [de, a]) => `replace(${sql}, '${de}', '${a}')`, `lower(${expr})`);
-const CAMPO_BUSQUEDA = sinAcentosSql(`p.nombre || ' ' || p.marca || ' ' || p.codigo || ' ' || coalesce(p.talla, '')`);
-const normalizarBusqueda = (q: string) =>
-  q.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[\\%_]/g, (c) => `\\${c}`);
+// Issue #1095: cada palabra de `q` debe estar en nombre, marca, código o talla, en cualquier orden; sin acentos ni apóstrofos (busqueda.ts).
+const CAMPO_BUSQUEDA = `p.nombre || ' ' || p.marca || ' ' || p.codigo || ' ' || coalesce(p.talla, '')`;
 
 // Talla (Issue #672): igualdad exacta sin acentos ni mayusculas ni espacios de mas (no es LIKE: «M» no debe traer «XM»).
 const normalizarTalla = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
@@ -139,14 +147,14 @@ const entero = (texto: string | null) => (texto === null ? undefined : /^\d{1,9}
 const ORDEN_TALLA = new Map<string, number>(TALLAS.map((t: string, i: number) => [t, i]));
 const porTalla = (a: string, b: string) => (ORDEN_TALLA.get(a) ?? Infinity) - (ORDEN_TALLA.get(b) ?? Infinity) || a.localeCompare(b, 'es');
 
-async function listar(env: Env, url: URL): Promise<Response> {
+async function listar(env: Env, url: URL, origen: string | null): Promise<Response> {
   // Issue #671: ?codigo=ED-… = exactamente esa pieza (la vista previa del sitio); q= también coincidiría con ED-0001234.
   const codigo = url.searchParams.get('codigo');
   if (codigo !== null) {
     if (!CODIGO.test(codigo)) return json({ error: 'Código no válido.' }, 400);
     const p = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
       where ${VENDIBLE} and p.codigo = ?`).bind(codigo).first<Record<string, any>>();
-    return json({ piezas: p ? [{ ...aPieza(p, url), ultima: p.a_la_venta === 1 }] : [] }, 200, { 'cache-control': 'public, max-age=300' });
+    return json({ piezas: p ? [{ ...aPieza(p, url), ultima: p.a_la_venta === 1 }] : [], bot_grupos_activo: await botGruposActivo(env) }, 200, { 'cache-control': 'public, max-age=300' });
   }
   const categoria = url.searchParams.get('categoria');
   if (categoria !== null && !CLAVES_CATEGORIA.includes(categoria)) return json({ error: 'Categoría no válida.' }, 400);
@@ -172,17 +180,26 @@ async function listar(env: Env, url: URL): Promise<Response> {
   if (Number.isNaN(dias) || (dias !== undefined && (dias < 1 || dias > DIAS_MAX))) return json({ error: 'Días no válidos.' }, 400);
   const tallasTexto = url.searchParams.get('tallas');
   if (tallasTexto !== null && tallasTexto !== '1') return json({ error: 'Parámetro tallas no válido.' }, 400);
+  const sugerencias = url.searchParams.get('sugerencias');
+  if (sugerencias !== null && sugerencias !== '1') return json({ error: 'Parámetro sugerencias no válido.' }, 400);
 
   // Issue #526: ?recorte=1 = solo piezas con recorte listo y revisado (la misma condicion que arma la URL `recorte`).
   const conRecorte = url.searchParams.get('recorte') === '1' ? ` and p.recorte_estado = 'listo' and p.recorte_revision = 'ok'` : '';
+  const busca = coincidenPalabras([CAMPO_BUSQUEDA], q);
   // `base` es todo menos la talla: la lista de tallas (`tallas=1`) se calcula con ella para que el menu no se reduzca a la talla elegida.
-  const base = `${VENDIBLE}${conRecorte}${categoria === null ? '' : ' and p.categoria = ?'}${q ? ` and ${CAMPO_BUSQUEDA} like ? escape '\\'` : ''}`
+  const base = `${VENDIBLE}${conRecorte}${categoria === null ? '' : ' and p.categoria = ?'}${busca.sql ? ` and ${busca.sql}` : ''}`
     + `${precioMin === undefined ? '' : ' and p.precio >= ?'}${precioMax === undefined ? '' : ' and p.precio <= ?'}${dias === undefined ? '' : ' and p.creado_en >= ?'}`;
-  const argsBase: unknown[] = [...(categoria === null ? [] : [categoria]), ...(q ? [`%${normalizarBusqueda(q)}%`] : []),
+  const argsBase: unknown[] = [...(categoria === null ? [] : [categoria]), ...busca.args,
     ...(precioMin === undefined ? [] : [precioMin]), ...(precioMax === undefined ? [] : [precioMax]),
     ...(dias === undefined ? [] : [new Date(Date.now() - dias * 86_400_000).toISOString()])];
   const filtro = `${base}${talla ? ` and ${SQL_TALLA} = ?` : ''}`;
   const args: unknown[] = [...argsBase, ...(talla ? [talla] : [])];
+  // Issue #1095: ?sugerencias=1 (el desplegable del buscador) son las primeras 5, sin total, tallas ni cursor, y nunca cuenta como una búsqueda.
+  if (sugerencias) {
+    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+      where ${filtro} order by p.creado_en desc, p.codigo limit ?`).bind(...args, SUGERENCIAS).all<Record<string, any>>();
+    return json({ piezas: filas.results.map((p) => ({ ...aPieza(p, url), ultima: p.a_la_venta === 1 })) }, 200, { 'cache-control': 'public, max-age=300' });
+  }
   const desde = cursor ? ' and (p.creado_en < ? or (p.creado_en = ? and p.codigo > ?))' : '';
   const [filas, cuenta, tallas] = await Promise.all([
     env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
@@ -196,9 +213,14 @@ async function listar(env: Env, url: URL): Promise<Response> {
   const hayMas = filas.results.length > POR_PAGINA;
   const ultima = filas.results[POR_PAGINA - 1];
   const piezas = filas.results.slice(0, POR_PAGINA).map((p) => ({ ...aPieza(p, url), ultima: p.a_la_venta === 1 })); // solo la marca, nunca stock
+  // Issue #1094: la búsqueda que nace de enviar el formulario (`registrar=1`, solo primera página) deja un punto con el total real.
+  // Sin max-age: una repetición idéntica dentro de 5 minutos no llegaría al Worker y no se contaría.
+  const registrar = url.searchParams.get('registrar') === '1' && !cursor && pagina === 1;
+  if (registrar) registrarBusqueda(env, origen === ORIGEN_SITIO ? 'sitio' : 'portal', q, cuenta?.n ?? 0, true);
   return json({ piezas, pagina, hay_mas: hayMas, siguiente: hayMas ? `${ultima.creado_en}~${ultima.codigo}` : null, total: cuenta?.n ?? 0,
+    bot_grupos_activo: await botGruposActivo(env),
     ...(tallas ? { tallas: tallas.results.map((r) => r.talla).sort(porTalla) } : {}) }, 200,
-    { 'cache-control': 'public, max-age=300' });
+    { 'cache-control': registrar ? 'no-store' : 'public, max-age=300' });
 }
 
 async function foto(env: Env, codigo: string, recorte = false): Promise<Response> {
@@ -216,6 +238,7 @@ async function foto(env: Env, codigo: string, recorte = false): Promise<Response
       'content-type': objeto.httpMetadata?.contentType || (recorte ? 'image/webp' : 'image/jpeg'),
       'cache-control': 'public, max-age=86400',
       'x-content-type-options': 'nosniff',
+      'content-security-policy': 'sandbox',   // #1161 (SEG-05): abierta sola en una pestaña, una foto nunca corre como página
       'access-control-allow-origin': ORIGEN_SITIO,
     },
   });
@@ -223,13 +246,15 @@ async function foto(env: Env, codigo: string, recorte = false): Promise<Response
 
 // Medicion de la ficha (Issue #651, docs/UX-COMPRA.md §6). Solo evento, pieza y origen: nada de IP, agente ni identificadores.
 const EVENTOS = ['ficha_abierta', 'lo_quiero', 'apartar_recoger', 'apartar_envio', 'preguntar', 'whatsapp_abierto', 'compartir', 'apartado_portal',
-  'carrito_agregar', 'comprar_ya', 'carrito_apartar'];
+  'carrito_agregar', 'comprar_ya', 'carrito_apartar', 'pagar_tarjeta'];
 const ORIGENES = ['sitio', 'portal'];
 
 // Clics de /enlaces del sitio (Issue #1024): id de boton fijo + utm de llegada saneados. Sin pieza, IP, agente ni identificadores.
-const TIENDAS_ENLACES = ['soledad', 'romero', 'salk'];
-const BOTONES_ENLACES = ['vitrina_pieza', 'vitrina_catalogo', 'dolarones', 'whatsapp', 'instagram', 'facebook', 'saldo', 'compartir', 'qr',
-  ...TIENDAS_ENLACES.flatMap(t => [`grupo_${t}`, `llegar_${t}`, `calle_${t}`, `tienda_grupo_${t}`])];
+// #1161 (VEN-14): los botones por tienda valen para las claves de TIENDAS (esTienda), no para una lista aparte.
+const BOTONES_ENLACES = ['vitrina_pieza', 'vitrina_catalogo', 'dolarones', 'whatsapp', 'instagram', 'facebook', 'saldo', 'compartir', 'qr'];
+const esBotonEnlace = (b: string) => BOTONES_ENLACES.includes(b) || esTienda(/^(?:grupo|llegar|calle|tienda_grupo)_([a-z]+)$/.exec(b)?.[1] ?? '');
+// Clics al grupo de WhatsApp (Issue #1044): del boton del asistente (bot), de la pagina /grupos (pagina) o de la bienvenida al socio que manda la caja (alta, #1147).
+const ORIGENES_GRUPO = ['bot', 'pagina', 'alta'];
 const utm = (v: unknown) => (typeof v === 'string' ? v.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40) : '');
 
 async function evento(request: Request, env: Env): Promise<Response> {
@@ -242,8 +267,14 @@ async function evento(request: Request, env: Env): Promise<Response> {
   if (!c || typeof c !== 'object') return malo();
   if (c.evento === 'enlace_clic') {
     const { boton } = c;
-    if (typeof boton !== 'string' || !BOTONES_ENLACES.includes(boton)) return malo();
+    if (typeof boton !== 'string' || !esBotonEnlace(boton)) return malo();
     try { env.EVENTOS?.writeDataPoint({ blobs: ['enlace_clic', boton, utm(c.utm_source), utm(c.utm_campaign), utm(c.utm_content)], indexes: ['enlace_clic'] }); } catch { /* medir nunca rompe la pagina */ }
+    return new Response(null, { status: 204, headers: CORS });
+  }
+  if (c.evento === 'grupo_clic') { // Issue #1044: lo manda el Worker del sitio en /g/<tienda>/<origen>; lista cerrada, sin identificadores
+    const { tienda, origen } = c;
+    if (typeof tienda !== 'string' || !esTienda(tienda) || typeof origen !== 'string' || !ORIGENES_GRUPO.includes(origen)) return malo();
+    try { env.EVENTOS?.writeDataPoint({ blobs: ['grupo_clic', tienda, origen, utm(c.utm_source), utm(c.utm_campaign), utm(c.utm_content)], indexes: ['grupo_clic'] }); } catch { /* medir nunca rompe la pagina */ }
     return new Response(null, { status: 204, headers: CORS });
   }
   const { evento: e, codigo, origen } = c;
@@ -271,7 +302,7 @@ export async function catalogoPublico(request: Request, env: Env, url: URL): Pro
   try {
     if (esFoto) return await foto(env, pathname.slice('/api/catalogo/foto/'.length));
     if (esRecorte) return await foto(env, pathname.slice('/api/catalogo/recorte/'.length), true);
-    return esDestacados ? await destacados(env, url) : await listar(env, url);
+    return esDestacados ? await destacados(env, url) : await listar(env, url, request.headers.get('origin'));
   } catch {
     return json({ error: 'Servicio no disponible.' }, 503);
   }

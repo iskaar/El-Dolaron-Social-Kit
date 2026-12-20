@@ -109,6 +109,9 @@ test('existencia en una sucursal, apartados vivos, Mercado Libre y lo que salio 
   const X = pieza(t, 40, 3);
   t.db.prepare('update productos set stock = 2 where id = ?').run(X);   // se perdio una: queda registrada como merma
   t.db.prepare(`insert into conteo_ajustes (id, producto_id, motivo, cantidad, antes, despues, ajustado_por, ajustado_en) values ('aj1', ?, 'merma', 1, 3, 2, 'a@b.mx', ?)`).run(X, hace(30));
+  const N = pieza(t, 40, 3);
+  t.db.prepare('update productos set stock = 2 where id = ?').run(N);   // «No la encuentro» (#1118): una pieza de compra en línea que no apareció
+  t.db.prepare(`insert into conteo_ajustes (id, producto_id, motivo, cantidad, antes, despues, ajustado_por, ajustado_en) values ('aj2', ?, 'no encontrada', 1, 3, 2, 'a@b.mx', ?)`).run(N, hace(30));
   const P = pieza(t, 40, 3);
   t.db.prepare('update productos set stock = 1 where id = ?').run(P);   // dos apartadas
   t.db.prepare(`insert into pedidos (id, folio, cliente, telefono, entrega, vendedora, estado, vence_en, creado_en, actualizado_en, anticipo, forma_pago, saldo, saldo_vence_en)
@@ -117,8 +120,8 @@ test('existencia en una sucursal, apartados vivos, Mercado Libre y lo que salio 
 
   const r = await inventario(t, 'dias=60');
   const s = semanaDe(r, 40);
-  // A: 1 + 2 = 3; M: 2 + 1 de ML = 3; X: 2 (la merma no esta en el denominador); P: 1 + 2 apartadas = 3.
-  assert.deepEqual({ unidades: s.unidades, vendidas: s.vendidas, existencia: s.existencia, apartadas: s.apartadas, sin_venta: s.sin_venta }, { unidades: 11, vendidas: 1, existencia: 8, apartadas: 2, sin_venta: 1 });
+  // A: 1 + 2 = 3; M: 2 + 1 de ML = 3; X: 2 y N: 2 (la merma y la «no encontrada» no estan en el denominador); P: 1 + 2 apartadas = 3.
+  assert.deepEqual({ unidades: s.unidades, vendidas: s.vendidas, existencia: s.existencia, apartadas: s.apartadas, sin_venta: s.sin_venta }, { unidades: 13, vendidas: 1, existencia: 10, apartadas: 2, sin_venta: 2 });
   assert.equal(r.flujo.total.vendidas_ml, 1);
 });
 

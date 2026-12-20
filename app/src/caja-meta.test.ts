@@ -45,8 +45,10 @@ const bloqueMeta = () => entre('const META = {', '/* ---------- fin de la meta s
 
 /* ---------- la barra: pintar, ocultar, conservar, no apilar ---------- */
 
-const metas = (...pcts: number[]) => pcts.map((pct, i) => ({ n: i + 1, pct, lograda: pct > 100 }));   // >100 = lograda (los porcentajes son de ejemplo)
-const datos = (m: { n: number; pct: number; lograda: boolean }[], dia = 3) => ({ tienda: 'Tienda de prueba', metas: m, dia, por_delante: true });
+const metas = (...pcts: number[]) =>
+  pcts.map((pct, i) => ({ n: i + 1, pct, bono: (i + 1) * 50000, ...(i === 0 ? { minima_pct: 67 } : {}), lograda: pct >= 100 }));
+const datos = (m: { n: number; pct: number; bono?: number; minima_pct?: number; ritmo_pct?: number; lograda: boolean }[], dia = 3, bolsa = 0) =>
+  ({ tienda: 'Tienda de prueba', metas: m, bolsa, dia, por_delante: true });
 
 function montarBarra() {
   const { $, mundo } = mundoDom();
@@ -69,56 +71,95 @@ function montarBarra() {
   return { $, api, peticiones, estado, responder, vacio, mundo };
 }
 
-test('#940 pinta la meta más cercana sin lograr, su porcentaje, la marca de ritmo y si va por delante; la lista del «?» marca las logradas', async () => {
+test('#940 pinta la primer barra hasta Meta 1 con marcador de venta mínima, ritmo y el «?» con bonos por meta alcanzada', async () => {
   const b = montarBarra();
   await b.vacio();
   assert.equal(b.peticiones.length, 1, 'al abrir la caja pide una vez');
   assert.equal(b.peticiones[0].url, '/api/caja/meta');
   assert.equal(b.$('franja-meta').hidden, true, 'hasta que llega el dato no se ve');
-  b.responder(0, datos([{ n: 1, pct: 100, lograda: true }, { n: 2, pct: 62, lograda: false }, { n: 3, pct: 31, lograda: false }, { n: 4, pct: 20, lograda: false }, { n: 5, pct: 12, lograda: false }], 3));
+  b.responder(0, datos([
+    { n: 1, pct: 72, bono: 100000, minima_pct: 67, ritmo_pct: 43, lograda: false },
+    { n: 2, pct: 54, bono: 200000, ritmo_pct: 43, lograda: false },
+    { n: 3, pct: 43, bono: 300000, ritmo_pct: 43, lograda: false },
+    { n: 4, pct: 36, bono: 400000, ritmo_pct: 43, lograda: false },
+  ], 3, 0));
   await b.vacio();
   assert.equal(b.$('franja-meta').hidden, false);
-  assert.equal(b.$('meta-nombre').textContent, 'Meta 2');
-  assert.equal(b.$('meta-pct').textContent, '62 %');
-  assert.equal(b.$('meta-relleno').style.width, '62%');
-  assert.equal(b.$('meta-marca').style.left, `${retos.ritmoPct(3)}%`);
+  assert.equal(b.$('meta-barra').hidden, false, 'la barra siempre se muestra desde Meta 1');
+  assert.equal(b.$('meta-nombre').textContent, 'Meta 1');
+  assert.equal(b.$('meta-pct').textContent, '72 %');
+  assert.equal(b.$('meta-bolsa').textContent, 'Bono al llegar: $1,000');
+  assert.equal(b.$('meta-bolsa').clases.has('pendiente'), true);
+  assert.equal(b.$('meta-relleno').style.width, '72%');
+  assert.equal(b.$('meta-minima').hidden, false, 'en Meta 1 se ve el marcador de venta mínima');
+  assert.equal(b.$('meta-minima').style.left, '67%');
+  assert.equal(b.$('meta-marca').hidden, false);
+  assert.equal(b.$('meta-marca').style.left, '43%');
   assert.equal(b.$('meta-ritmo').textContent, '▲ Por delante del ritmo');
-  assert.match(b.$('meta-barra').atributos['aria-label'], /62 por ciento.*ritmo esperado hoy es 43 por ciento/);
+  assert.match(b.$('meta-barra').atributos['aria-label'], /72 por ciento.*Meta 1.*\$1,000.*Venta mínima al 67 por ciento.*ritmo esperado hoy es 43 por ciento/);
   const lista = b.$('panel-meta').innerHTML;
-  assert.match(lista, /✓ Meta 1 · Arranca el bono[\s\S]*Lograda/);
-  for (const nombre of ['Meta 2', 'Meta 3', 'Meta 4', 'La grande']) assert.ok(lista.includes(nombre), nombre);
-  assert.equal((lista.match(/meta-fila/g) ?? []).length, 5);
+  assert.match(lista, /Bono ganado hoy: <b>\$0<\/b>/);
+  for (const nombre of ['Meta 1', 'Meta 2', 'Meta 3', 'La grande']) assert.ok(lista.includes(nombre), nombre);
+  assert.match(lista, /Bono \$1,000/);
+  assert.match(lista, /si no se llega a la meta, no se paga ese bono/);
+  assert.match(lista, /no se suman entre metas/);
+  assert.equal((lista.match(/meta-fila/g) ?? []).length, 4);
 });
 
-test('#940 la primera meta se llama «Arranca el bono»; por detrás del ritmo lo dice sin culpa; con todas logradas, celebración', async () => {
+test('#940 al pasar a Meta 2 oculta marcador de mínima y muestra bono ganado → siguiente; con todas logradas, celebración', async () => {
   const b = montarBarra();
   await b.vacio();
-  b.responder(0, datos(metas(10, 8, 5, 3, 1), 5));
+  b.responder(0, datos(metas(35, 25, 18, 14), 5, 0));
   await b.vacio();
-  assert.equal(b.$('meta-nombre').textContent, 'Meta 1 · Arranca el bono');
+  assert.equal(b.$('meta-barra').hidden, false);
+  assert.equal(b.$('meta-minima').hidden, false);
+  assert.equal(b.$('meta-nombre').textContent, 'Meta 1');
+  assert.equal(b.$('meta-pct').textContent, '35 %');
+  assert.equal(b.$('meta-bolsa').textContent, 'Bono al llegar: $500');
   assert.equal(b.$('meta-ritmo').textContent, '▼ Por detrás del ritmo');
   assert.ok(b.$('meta-ritmo').clases.has('atras'));
-  b.api.recibirMeta(datos(metas(150, 140, 130, 120, 110), 5));   // todas logradas
-  assert.equal(b.$('meta-ritmo').textContent, '¡Lograda: La grande!', 'primero el aviso de lo recién logrado');
+  // Meta 1 alcanzada: pasa a Meta 2, oculta marcador de venta mínima y muestra bono ganado -> siguiente.
+  b.api.recibirMeta(datos(metas(110, 82, 65, 55), 5, 50000));
+  assert.equal(b.$('meta-ritmo').textContent, '¡Lograda: Meta 1 (bono $500)!');
+  assert.equal(b.$('meta-nombre').textContent, 'Meta 2');
+  assert.equal(b.$('meta-minima').hidden, true, 'en Meta 2 ya no se muestra el marcador de venta mínima');
+  assert.equal(b.$('meta-bolsa').textContent, 'Bono $500 → $1,000');
+  assert.equal(b.$('meta-bolsa').clases.has('pendiente'), false);
+  // Todas logradas
+  b.api.recibirMeta(datos(metas(200, 150, 120, 105), 5, 200000));
+  assert.match(b.$('meta-ritmo').textContent, /¡Lograda: La grande \(bono \$2,000\)!/, 'primero el aviso de lo recién logrado');
   b.api.META.avisoHasta = 0;
   b.api.pintarMeta();
   assert.equal(b.$('meta-nombre').textContent, 'Todas las metas');
   assert.equal(b.$('meta-pct').textContent, '100 %');
+  assert.equal(b.$('meta-bolsa').textContent, 'Bono ganado: $2,000');
   assert.match(b.$('meta-ritmo').textContent, /Todas las metas logradas/);
   assert.equal(b.$('meta-marca').hidden, true);
+  assert.equal(b.$('meta-minima').hidden, true);
   // La última se llama «La grande»: es la meta actual cuando solo queda ella.
-  b.api.recibirMeta(datos([...metas(150, 140, 130, 120), { n: 5, pct: 77, lograda: false }], 6));
+  b.api.recibirMeta(datos([
+    { n: 1, pct: 180, bono: 50000, minima_pct: 67, lograda: true },
+    { n: 2, pct: 140, bono: 100000, lograda: true },
+    { n: 3, pct: 110, bono: 150000, lograda: true },
+    { n: 4, pct: 77, bono: 200000, lograda: false },
+  ], 6, 150000));
   assert.equal(b.$('meta-nombre').textContent, 'La grande');
 });
 
-test('#940 meta lograda: aviso breve en la franja y pasa a la siguiente; la primera lectura solo fija el punto de partida', async () => {
+test('#940 meta lograda: al alcanzar cada meta avisa y pasa a la siguiente; al vencer el aviso vuelve el ritmo', async () => {
   const b = montarBarra();
   await b.vacio();
-  b.responder(0, datos([{ n: 1, pct: 130, lograda: true }, { n: 2, pct: 98, lograda: false }, { n: 3, pct: 40, lograda: false }], 4));
+  b.responder(0, datos([
+    { n: 1, pct: 90, bono: 100000, minima_pct: 67, lograda: false },
+    { n: 2, pct: 70, bono: 200000, lograda: false },
+  ], 4, 0));
   await b.vacio();
-  assert.doesNotMatch(b.$('meta-ritmo').textContent, /Lograda/, 'al abrir la caja con una meta ya lograda no se celebra otra vez');
-  b.api.recibirMeta(datos([{ n: 1, pct: 130, lograda: true }, { n: 2, pct: 104, lograda: true }, { n: 3, pct: 41, lograda: false }], 4));
-  assert.equal(b.$('meta-ritmo').textContent, '¡Lograda: Meta 2!');
+  assert.doesNotMatch(b.$('meta-ritmo').textContent, /Lograda/, 'al abrir la caja no se celebra nada previo');
+  b.api.recibirMeta(datos([
+    { n: 1, pct: 104, bono: 100000, minima_pct: 67, lograda: true },
+    { n: 2, pct: 78, bono: 200000, lograda: false },
+  ], 4, 100000));
+  assert.equal(b.$('meta-ritmo').textContent, '¡Lograda: Meta 1 (bono $1,000)!');
   assert.equal(b.$('meta-nombre').textContent, 'La grande', 'ya apunta a la siguiente');
   assert.ok(b.$('meta-ritmo').clases.has('aviso'));
   // Pasado el aviso (el reloj pasó de avisoHasta) vuelve el estado de ritmo.
@@ -216,20 +257,24 @@ test('#940 refrescarMeta jamás lanza ni devuelve nada que esperar: un cobro no 
   assert.equal(api.refrescarMeta(), undefined);
 });
 
-test('#940 solo porcentajes: ningún importe en lo que la barra y el «?» muestran, ni se pide ni se lee nada en pesos', async () => {
+test('#940/#1057 sin ventas ni línea base en pesos: aunque el servidor mandara ventas o línea, la barra no los lee ni los muestra', async () => {
   const b = montarBarra();
   await b.vacio();
-  b.responder(0, { ...datos(metas(100, 62, 31, 20, 12), 3), ventas: 123456, linea: 99999 });   // aunque el servidor mandara importes, la barra no los toca
+  b.responder(0, { ...datos(metas(100, 0, 0, 0, 0), 3, 0), ventas: 123456, linea: 99999 });   // aunque el servidor mandara ventas o línea, la barra no los toca
   await b.vacio();
-  const visible = ['meta-nombre', 'meta-pct', 'meta-ritmo'].map((id) => b.$(id).textContent).join(' ') + b.$('panel-meta').innerHTML + b.$('meta-barra').atributos['aria-label'];
-  assert.doesNotMatch(visible, /\$|peso|MXN|123456|99999/i);
+  const visible = ['meta-nombre', 'meta-pct', 'meta-bolsa', 'meta-ritmo'].map((id) => b.$(id).textContent).join(' ') + b.$('panel-meta').innerHTML + b.$('meta-barra').atributos['aria-label'];
+  assert.doesNotMatch(visible, /123456|99999|1,234|999/);
   const bloque = entre('const META = {', '/* ---------- fin de la meta semanal (#940) ---------- */');
-  assert.doesNotMatch(bloque.replace(/\/\/[^\n]*/g, ''), /pesos\(|ventas|linea|importe|MXN/);
+  assert.doesNotMatch(bloque.replace(/\/\/[^\n]*/g, ''), /\.(ventas|linea|tope|importe)\b/);
 });
 
 test('#940 htmlPanelMetas escapa lo que pinta y limita el porcentaje a 0–100', () => {
   const b = montarBarra();
-  const html = b.api.htmlPanelMetas({ lista: [{ n: 1, etiqueta: 'A', pct: 250, lograda: false }, { n: 2, etiqueta: 'B', pct: -5, lograda: false }] });
+  const panel = retos.panelMetas([
+    { n: 1, pct: 250, bono: 50000, minima_pct: 67, lograda: false },
+    { n: 2, pct: -5, bono: 100000, lograda: false },
+  ]);
+  const html = b.api.htmlPanelMetas(panel, 0);
   assert.match(html, /100 %/);
   assert.match(html, /0 %/);
   assert.doesNotMatch(html, /250|-5/);
@@ -332,8 +377,8 @@ test('#940 retos.js se baja con import() y su falla no tumba la caja; está en l
   assert.doesNotMatch(readFileSync('public/retos.js', 'utf8'), /^\s*import\b/m);
 });
 
-test('#940 estructura: la barra vive dentro de #franja-meta (oculta de inicio), el «?» es un botón y el panel una lista flotante, no un <dialog>', () => {
-  assert.match(fuente, /<div id="franja-meta" hidden>\s*<span id="meta-nombre"><\/span>[\s\S]*?<button id="abrir-meta" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="panel-meta"/);
+test('#940 estructura: la barra con marcador de venta mínima vive dentro de #franja-meta (oculta de inicio), el «?» es un botón y el panel una lista flotante, no un <dialog>', () => {
+  assert.match(fuente, /<div id="franja-meta" hidden>\s*<span id="meta-nombre"><\/span>\s*<div id="meta-barra" role="img"><i id="meta-relleno"><\/i><span id="meta-minima" hidden title="Venta mínima"><\/span><u id="meta-marca" hidden><\/u><\/div>[\s\S]*?<span id="meta-bolsa" hidden><\/span>[\s\S]*?<button id="abrir-meta" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="panel-meta"/);
   assert.match(fuente, /const PANELES = \[\['abrir-mas', 'panel-mas'\], \['abrir-avisos', 'panel-avisos'\], \['abrir-meta', 'panel-meta'\]\]/);
   // Pantalla angosta: solo barra y porcentaje (y el «?», que sigue alcanzable).
   assert.match(fuente, /@media \(max-width: 700px\) \{ #meta-nombre, #meta-ritmo \{ display: none; \} \}/);

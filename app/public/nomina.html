@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>El Dolarón — nómina</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --rojo:#D72B32; --linea:#dfe3ea; --suave:#5b6478; }
   * { box-sizing:border-box; }
@@ -131,6 +134,7 @@
 </main>
 
 <script type="module">
+import { cajaPorOmision } from '/gastos-resumen.js';   // #1161: la caja que propone «Sale de: el cajón»
 const $ = (id) => document.getElementById(id);
 const pesos = (centavos) => (centavos / 100).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
 const centavos = (valor) => Math.round(Number(valor || 0) * 100);
@@ -227,6 +231,7 @@ function abrir(empleado, tipo) {
   ver('.solo-pago', tipo === 'pago');
   ver('.solo-bono', tipo === 'pago' && !!config.checador_activo);
   mostrarCaja();
+  if (tipo === 'pago' || tipo === 'adelanto') cajasPara(empleado);
   resumir();
   $('accion-titulo').textContent = `${TITULOS[tipo]} ${empleado.nombre}`;
   $('accion').hidden = false;
@@ -240,6 +245,22 @@ function abrir(empleado, tipo) {
 }
 
 const cargarPeriodo = (empleado) => api(`/api/nomina/${empleado.id}/periodo`);
+
+// #1161: las cajas que acepta el servidor: las de la tienda de la persona (su cuenta ligada) y las de la tienda de esta cuenta.
+// Sin red, o con un servidor viejo, se quedan las de Soledad del HTML.
+const yo = fetch('/api/yo').then((r) => r.json()).catch(() => null);
+async function cajasPara(empleado) {
+  const datos = await yo;
+  if (!Array.isArray(datos?.tiendas)) return;
+  const grupos = datos.tiendas.filter((t) => t.clave === empleado.tienda || t.clave === datos.tienda);
+  if (!grupos.length) return;
+  // Una cuenta de sucursal paga de su cajón: su tienda va primero y su caja queda puesta. Gerencia o sin tienda: primero la de la persona.
+  const propia = cajaPorOmision(datos);
+  const primero = propia ? datos.tienda : empleado.tienda;
+  grupos.sort((a, b) => (b.clave === primero) - (a.clave === primero));
+  $('accion-form').elements.caja.innerHTML = grupos.map((t) => `<optgroup label="${escapar(t.nombre)}">${t.cajas.map((c) => `<option>${escapar(c)}</option>`).join('')}</optgroup>`).join('');
+  if (propia) $('accion-form').elements.caja.value = propia;
+}
 
 function mostrarCaja() {
   const f = $('accion-form');
@@ -407,5 +428,6 @@ $('alta').addEventListener('submit', async (ev) => {
 
 cargar().catch((error) => avisar(error.message));
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 import {
   conectarEtiquetera, reconectarEtiquetera, noImprime, etiqueteraLista, imprimirEtiquetas, historialTexto, detenerEnvio, envioDetenido,
-  errorEnvio, etiquetaVigente, precioImpreso, gradoImpreso, esPropia,
+  errorEnvio, etiquetaVigente, precioImpreso, gradoImpreso, esPropia, existenciaDe,
 } from '/etiquetera.js';
 
 import { estadoEnvio, prepararYReclamar, liberarEnvio, noSalio, reclamarSinImprimir, sincronizarMarcas, seImprime, reclamarDeudas, soltarDeudas, mandarAPC, avisoPC } from './envio-etiquetas.js';
@@ -36,7 +36,7 @@ function coincideCodigo(codigo, filtro) {
   return /^\d+$/.test(texto) && codigo.startsWith('ED-') && Number(codigo.slice(3)) === Number(texto);
 }
 const verBoton = document.getElementById('ver-impresas');
-const copiasDe = (p) => Math.min(99, Math.max(1, p.stock ?? 1));
+const copiasDe = (p) => Math.min(99, Math.max(1, existenciaDe(p) ?? 1));   // #1161: todas las tiendas, no solo Soledad
 const hora = (iso) => new Date(iso).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
 
 /**
@@ -52,7 +52,7 @@ async function cargar() {
   const delTipo = (await respuesta.json())
     .filter((p) => p.destino === 'etiqueta' && p.precio > 0);
   // Lo vendido (existencia 0) no tiene etiqueta que sacar: no estorba en la lista ni frena el lote.
-  piezas = delTipo.filter((p) => p.stock > 0);
+  piezas = delTipo.filter((p) => existenciaDe(p) > 0);   // #1161: también lo que está en una sucursal o en camino
   // Lo que ya salio desde otro dispositivo (#440) sale de la lista; lo soltado ahi regresa; las marcas
   // de antes del registro se suben en segundo plano.
   void sincronizarMarcas(delTipo, pedida);
@@ -136,7 +136,7 @@ function pintar() {
             : `«${marca.nombre}${marca.talla ? ` · ${marca.talla}` : ''}»`)}: reimprime y cámbiala.</span>`
           : ''}</span>
       <span class="precio">${pesos(p.precio)}${p.precio_lista > p.precio ? ` <s style="font-weight:400;color:#777">${pesos(p.precio_lista)}</s>` : ''}</span>
-      <span>${p.stock} ${p.stock === 1 ? 'pieza' : 'piezas'}</span>
+      <span>${existenciaDe(p)} ${existenciaDe(p) === 1 ? 'pieza' : 'piezas'}${p.existencia_donde ? `<small style="display:block;color:#5b6478">${escapar(p.existencia_donde)}</small>` : ''}</span>
       <input type="number" class="copias" data-id="${p.id}" min="1" max="99" value="${copiasDe(p)}" aria-label="Etiquetas a imprimir">
     </label>`;
     }).join('');
@@ -312,15 +312,17 @@ document.getElementById('imprimir').addEventListener('click', () => {
  */
 const folios = new Map();   // pieza|existencia|total -> folio del ajuste: repetir «Hay N» tras una falla de red no suma dos veces
 async function copiasContadas(p, pedida) {
+  // #1161: se compara contra la existencia de todas las tiendas; «Hay N» suma la diferencia en Soledad (donde nace la existencia, R3 de #793).
+  const existencia = existenciaDe(p);
   const salieron = parciales.get(p.id) ?? 0, total = salieron + pedida;
-  if (total <= p.stock) return pedida;
-  const contadas = Math.max(0, p.stock - salieron);
+  if (total <= existencia) return pedida;
+  const contadas = Math.max(0, existencia - salieron);
   const piezas = (n) => `${n} ${n === 1 ? 'pieza' : 'piezas'}`;
   const respuesta = await (vista?.preguntarExistencia ?? preguntarEnPagina)({
     pieza: p, pedida, contadas,
-    texto: `Vas a imprimir ${pedida} ${pedida === 1 ? 'etiqueta' : 'etiquetas'}${salieron ? ` (ya salieron ${salieron})` : ''} y el sistema tiene ${piezas(p.stock)} de ${p.nombre || 'esta pieza'}. ¿Cuántas piezas hay?`,
-    sumar: `Hay ${total}: sumar ${total - p.stock} a la existencia e imprimir`,
-    imprimir: contadas ? `Hay ${p.stock}: imprimir ${contadas}` : `Hay ${p.stock}: no imprimir más`,
+    texto: `Vas a imprimir ${pedida} ${pedida === 1 ? 'etiqueta' : 'etiquetas'}${salieron ? ` (ya salieron ${salieron})` : ''} y el sistema tiene ${piezas(existencia)}${p.existencia_donde ? ` (${p.existencia_donde})` : ''} de ${p.nombre || 'esta pieza'}. ¿Cuántas piezas hay?`,
+    sumar: `Hay ${total}: sumar ${total - existencia} ${p.existencia_donde ? 'en Soledad' : 'a la existencia'} e imprimir`,
+    imprimir: contadas ? `Hay ${existencia}: imprimir ${contadas}` : `Hay ${existencia}: no imprimir más`,
   });
   if (respuesta === 'contadas') return contadas;
   if (respuesta !== 'sumar') {
@@ -331,11 +333,13 @@ async function copiasContadas(p, pedida) {
   folios.set(llave, folio);
   try {
     const r = await fetch(`/api/piezas/${p.id}/existencia`, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: folio, fijar_a: total, esperado: p.stock, motivo: 'entrada' }), signal: AbortSignal.timeout(15000) });
+      body: JSON.stringify({ id: folio, fijar_a: p.stock + total - existencia, esperado: p.stock, motivo: 'entrada' }), signal: AbortSignal.timeout(15000) });
     const cuerpo = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(cuerpo.error ?? `Error HTTP ${r.status}. Revisa la red y la sesión.`);
     folios.delete(llave);
-    p.stock = cuerpo.despues ?? total;
+    const antes = p.stock;
+    p.stock = cuerpo.despues ?? p.stock + total - existencia;
+    if (p.existencia) p.existencia = { ...p.existencia, soledad: p.stock, total: p.existencia.total + p.stock - antes };
     return pedida;
   } catch (error) {
     resumen.textContent = `No se imprimió: no se pudo sumar a la existencia (${error.message}). Revisa la pieza y vuelve a intentar.`;
@@ -373,7 +377,7 @@ async function imprimir(ids, pedidas = new Map(), automatico = false, opciones =
   imprimiendo = true;
   pintarControles();
   if (!automatico) detenerEnvio(false);
-  let terminadas = 0, omitidas = 0, rechazadas = 0, sinContar = 0, sinSoltar = false;
+  let terminadas = 0, omitidas = 0, rechazadas = 0, retenidas = 0, sinContar = 0, sinSoltar = false;
   const sinEnviar = new Map();   // id -> hora del reclamo propio, de lo reclamado y aun sin mandar
   const soltarCandado = retenerCandado();
   try {
@@ -418,12 +422,12 @@ async function imprimir(ids, pedidas = new Map(), automatico = false, opciones =
 
       for (const p of preparadas) {
         if (envioDetenido()) return false;
-        if (automatico && (!p.nombre?.trim() || p.precio <= 0 || p.stock <= 0 || p.destino !== 'etiqueta')) {
+        if (automatico && (!p.nombre?.trim() || p.precio <= 0 || existenciaDe(p) <= 0 || p.destino !== 'etiqueta')) {
           resumen.textContent = 'La pieza cambió antes de imprimir. Revisa la cola y retoma la sesión.';
           return false;
         }
         const reclamo = reclamos.get(p.id);
-        if (reclamo.rechazada) { rechazadas += 1; continue; }   // vendida o cambiada: se salta, no aborta el lote
+        if (reclamo.rechazada) { rechazadas += 1; if (reclamo.retenida) retenidas += 1; continue; }   // vendida o cambiada: se salta, no aborta el lote
         if (!reclamo.reclamada) {
           if (reclamo.cambio) {
             resumen.textContent = automatico ? 'La pieza cambió antes de imprimir. Revisa la cola y retoma la sesión.' : 'La pieza cambió antes de imprimir. Revisa la lista e intenta otra vez.';
@@ -433,7 +437,7 @@ async function imprimir(ids, pedidas = new Map(), automatico = false, opciones =
           continue;
         }
         // Las que se pidieron en la columna Etiquetas (de inicio, una por pieza en existencia), topadas a lo contado (#825).
-        const copias = automatico ? p.stock : copiasPor.get(p.id);
+        const copias = automatico ? existenciaDe(p) : copiasPor.get(p.id);
         if (copias === 0) { sinContar += 1; continue; }   // «Hay M» con las M ya impresas: nada que sacar; el `finally` suelta el reclamo
         // Desde aqui lo que pase con esta pieza lo decide su envio, no el cierre del lote.
         sinEnviar.delete(p.id);
@@ -474,7 +478,9 @@ async function imprimir(ids, pedidas = new Map(), automatico = false, opciones =
       }
     }
     // Nada salió y no fue por falla de la impresora: se dice por qué, sin presentarlo como envío (#713).
-    resumen.textContent = terminadas + omitidas === 0 && rechazadas > 0
+    resumen.textContent = terminadas + omitidas === 0 && rechazadas > 0 && retenidas === rechazadas
+      ? `No se imprimió: ${retenidas === 1 ? 'la pieza está' : 'las piezas están'} por aprobar: gerencia la${retenidas === 1 ? '' : 's'} aprueba en Revisar → «Por aprobar».`   // #1075: lo capturado en entrenamiento no sale hasta aprobarlo
+      : terminadas + omitidas === 0 && rechazadas > 0
       ? `No se imprimió: ${rechazadas === 1 ? 'la pieza ya no se puede imprimir' : 'las piezas ya no se pueden imprimir'} (vendidas o cambiaron).`
       : `${terminadas} piezas enviadas${omitidas ? `; ${omitidas} ya las había enviado otro dispositivo y no se repitieron` : ''}${rechazadas ? `; ${rechazadas} ${rechazadas === 1 ? 'pieza ya no se puede imprimir' : 'piezas ya no se pueden imprimir'} (vendidas o cambiaron)` : ''}${sinContar ? `; ${sinContar} sin etiquetas nuevas: ya salieron todas las piezas contadas` : ''}. Si alguna no salió, usa «Mostrar impresas» y «No salió desde aquí».`;
     // true solo si salió alguna etiqueta o ya la había sacado otro dispositivo; si todo se rechazó (vendidas o cambiaron), nada salió.
@@ -643,10 +649,11 @@ async function imprimirNuevas() {
         // se imprime a mano y nunca detiene la cola (#335).
         // Del escáner: `upc` con código, o vacío si se dio de alta solo con foto (#379). Las fotos de /captura lo traen nulo.
         const delEscaner = p.upc != null;
-        if ((p.categoria !== 'ropa' && !delEscaner) || estadoEnvio(p).vigente || p.stock <= 0 || p.destino !== 'etiqueta') continue;
+        if ((p.categoria !== 'ropa' && !delEscaner) || estadoEnvio(p).vigente || existenciaDe(p) <= 0 || p.destino !== 'etiqueta') continue;
         if (bloqueados.has(p.capturado_por)) continue;
         const quien = `${p.nombre?.trim() || 'pieza sin nombre'} (capturada ${hora(p.creado_en)})`;
         // Una pieza nueva solo sale de aquí después de «Guardar» en su tarjeta de revisión (#573); mientras, no detiene la cola.
+        if (p.por_aprobar || p.suma_por_aprobar) { esperando ||= `Falta que gerencia apruebe en Revisar → «Por aprobar»: ${quien}. La cola sigue.`; continue; }   // #1075
         if (p.por_revisar) { esperando ||= `Por revisar en la tarjeta (precio, cantidad y grado): ${quien}. La cola sigue.`; continue; }
         const lista = p.estado_analisis === 'listo' && p.nombre?.trim() && p.precio > 0;
         // Lo escaneado sale en cuanto se guarda: su cantidad se cierra en el escáner (otro código
@@ -718,7 +725,7 @@ async function imprimirDeudas() {
       const respuesta = await fetch('/api/etiquetas', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [d.producto_id] }), signal: AbortSignal.timeout(15000) });
       if (!respuesta.ok) throw new Error(`No se pudo preparar la etiqueta de una suma (error HTTP ${respuesta.status}).`);
       const [p] = await respuesta.json();
-      const copias = Math.min(d.copias, p?.stock ?? 0);
+      const copias = Math.min(d.copias, existenciaDe(p) ?? 0);
       if (!p || !seImprime(p) || copias <= 0) { delete sinEnviar[d.id]; continue; }   // vendida o cambiada: nada que imprimir, la deuda queda saldada
       const de = d.reimpresion ? 'mandadas desde otro aparato' : 'de una suma';
       resumen.textContent = `Imprimiendo ${copias} ${copias === 1 ? 'etiqueta' : 'etiquetas'} ${de}: ${p.nombre}…`;

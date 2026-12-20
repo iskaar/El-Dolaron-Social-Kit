@@ -16,7 +16,7 @@ Documentos hermanos: [REVENDEDORAS-UX.md](REVENDEDORAS-UX.md) (principios P1–P
 4. **Lo que hacen los grandes se resume en cinco cosas:** la foto se agranda con el dedo; el precio va con el costo de entrega y la fecha; la disponibilidad está junto al botón; el botón de compra siempre está a la vista (barra fija abajo); y el camino al pago no pide hablar con nadie. Mercado Libre, Amazon y TikTok Shop coinciden en las cinco [OBSERVADO]; Baymard y NN/g lo respaldan [LEÍDO].
 5. **Lo que no aplica:** carrito de varias unidades (nuestras piezas son únicas), reseñas por producto, meses sin intereses en tickets de $50–$300, «llega mañana» (enviamos los viernes) y contadores falsos de urgencia.
 6. **Fase «Ahora» (una semana, sin API nueva ni migración):** una sola **ficha de pieza** compartida por sitio y portal: foto con zoom (doble toque y pellizco), precio con ahorro, «Disponible hoy», cómo se compra en una línea (apartado con $100, recoger o envío del viernes) y un botón rojo **«Lo quiero»** de 56 px que abre WhatsApp con el mensaje ya escrito y la intención elegida (recoger / envío / solo preguntar). El portal muestra el catálogo completo sin salir y, debajo del inicio de sesión, lo nuevo sin pedir SMS.
-7. **Fase «Después» (2–4 semanas):** «Apartar» de verdad desde el celular con lo que ya existe: pedidos de #269 (apartado $100 / 7 días, decisión D8), identidad del portal (SMS), transferencia con clave de rastreo (#593) y comprobante (#609). El link de Mercado Pago queda fuera por ahora (D4, 31/10): el pago es transferencia + comprobante.
+7. **Fase «Después» (2–4 semanas):** «Apartar» de verdad desde el celular con lo que ya existe: pedidos de #269 (apartado $100 / 7 días, decisión D8), identidad del portal (SMS), transferencia con clave de rastreo (#593) y comprobante (#609). El link de Mercado Pago queda fuera por ahora (D4, 31/10): el pago es transferencia + comprobante. *(D4 se reabrió el 13/12/2026: ver `PAGO-EN-LINEA-MERCADO-PAGO.md`.)*
 8. **Medir desde el día uno.** Hoy no sabemos cuántas personas abren una foto ni cuántas tocan WhatsApp. Decisión D1 (31/10): Workers Analytics Engine, sin cookies ni datos personales.
 9. **Probar con tres clientes reales** las cinco tareas de la sección 7 antes y después de la fase «Ahora». Una captura en el navegador no sustituye a una persona con su teléfono.
 10. **Decisiones de negocio pendientes** (sección 8): texto «Lo quiero» vs «Apartar», compromiso de «lo que ves está en tienda», Mercado Pago, apartar sin ser socio, mostrar condición A/B/C, catálogo sin sesión en el portal, y cómo medir.
@@ -250,7 +250,7 @@ Validación de la fase: `npm test`, `npm run typecheck`, `python tools/validate_
 | B1 | **HECHO (#668, `POST /api/portal/apartar` + «Apartar aquí» en la ficha; 24 h sin pago, tope 3, `PORTAL_DATOS_PAGO`; contrato en `CONTRATO-PORTAL.md`).** **Apartar desde el portal.** `POST /api/portal/apartar {codigo, entrega}` crea un pedido de #269 (apartado $100 por D8, 7 días, `vendedora` = «portal», `cliente_id` del socio) y baja la existencia en el mismo batch. Responde el importe a pagar, la CLABE y la clave que debe traer la transferencia. | `pedidos.ts`, `portal.ts`, `transferencias.ts`, `venta.js` (`anticipoMinimoDe` → $100) | D5 resuelta: el socio aparta en línea; el invitado va a WhatsApp con el aviso de beneficios |
 | B2 | **HECHO (#670: comprobante y reporte desde el portal; la tienda lo acepta con el abono).** **Pagar el apartado:** el cliente transfiere y sube el comprobante o la clave de rastreo desde el portal; la tienda lo acepta en `/pedidos` como hoy con las revendedoras. Aviso push al equipo. | `pagos-reportados.ts` (#609), `avisos.ts` | Ninguna |
 | B3 | **HECHO (#669: `GET /api/portal/apartados`, cancelar, sección en el monedero).** **«Mis apartados» en el portal:** vence en N días (cuenta regresiva, P9 de REVENDEDORAS), cuánto falta por pagar, «listo para recoger», envío del viernes con guía. | `pedidos.ts` lectura filtrada por `cliente_id` | Ninguna |
-| B4 | **Link de pago de Mercado Pago por pedido** (tarjeta, SPEI, efectivo en OXXO): el Worker crea el link y la notificación de pago cierra el anticipo solo. | Credenciales nuevas en el Worker, webhook | **D4 (31/10): no por ahora.** Reabrir con el número de apartados del primer mes |
+| B4 | **Link de pago de Mercado Pago por pedido** (tarjeta, SPEI, efectivo en OXXO): el Worker crea el link y la notificación de pago cierra el anticipo solo. | Credenciales nuevas en el Worker, webhook | **D4 (31/10): no por ahora; reabierta el 13/12/2026 (#1118).** **EN CURSO, no hecho:** el servidor (pedido en línea, notificación, reembolsos, ticket) y el botón «Pagar con tarjeta» con el formulario del invitado ya están en la rama; faltan la prueba de las llamadas a Mercado Pago con credenciales de prueba (Tarea 12), la migración 099 y el despliegue, y la prueba en un celular. Ojo: no es «link por pedido» con SPEI/OXXO; solo tarjeta y saldo de Mercado Pago, por el total |
 | B5 | **Vista previa por pieza al compartir** (`og:image` con la foto, título con nombre y precio): requiere que `eldolaron.com/?pieza=` pase por un Worker que sirva el HTML con las etiquetas correctas. «Compartir» en la ficha con `navigator.share`. | `site/wrangler.jsonc` + script nuevo | Cambio estructural del sitio: anotar en Issue |
 | B6 | **Filtros que sirven:** talla (ropa y calzado) y bandas de precio ($50 / $80 / $100 / $150 / $200+); «Llegó esta semana». **Hecho en el PR de #672 (sin desplegar):** `GET /api/catalogo` acepta `talla` (igualdad normalizada), `precio_min`/`precio_max` (centavos, inclusivos), `dias` (1–30) y `tallas=1` (devuelve `tallas`, las distintas de la categoría y búsqueda actuales con los demás filtros, en el orden de `tallas.js`); el sitio y el portal muestran chips de precio, «Llegó esta semana» y un menú de talla, y guardan los filtros en la URL (`?categoria=&talla=&precio_max=&dias=`). Los filtros solo aparecen si la API responde `tallas`: desplegar el Worker antes que el sitio. «Llegó hoy» quedó como «esta semana» (7 días) por decisión del Issue. | `catalogo.ts` ya filtraba por `q` y categoría | Ninguna |
 | B7 | **El asistente manda la ficha:** permitirle pegar `https://eldolaron.com/?pieza=ED-…` cuando el cliente pregunta por una pieza concreta, y ofrecer «Lo quiero» desde ahí. | `whatsapp/asistente.mjs` (regla de enlaces) | Revisar con #499 |
@@ -259,7 +259,7 @@ Validación de la fase: `npm test`, `npm run typecheck`, `python tools/validate_
 
 | # | Qué | Por qué espera |
 | --- | --- | --- |
-| C1 | Pago con tarjeta directo en la ficha (Checkout Pro o similar) | Comisión ≈ 3.5 % + $4 + IVA por operación en tickets de $50–$300; conciliación con corte de caja. |
+| C1 | Pago con tarjeta directo en la ficha (Checkout Pro o similar). **EN CURSO (#1118, reabierta el 13/12/2026):** «Comprar ya» abre el resumen y de ahí «Pagar $TOTAL con tarjeta» lleva a Mercado Pago (Checkout Pro, no un formulario dentro de la ficha). Queda lo mismo que en B4: Tarea 12, migración, despliegue y prueba en celular. | Comisión ≈ 3.5 % + $4 + IVA por operación en tickets de $50–$300; el dinero entra a una caja virtual `en-linea`, fuera del corte de las cajas físicas. |
 | C2 | **HECHO (#681: portal en el PR #682, sitio en el siguiente).** Apartar varias piezas en un pedido (los pedidos ya tienen líneas): carrito, «Comprar ya» y resumen de un paso, ver 4.2. | Isaac lo pidió el 1/11, sin esperar la medición. |
 | C3 | Reseñas de la tienda (Google) y foto del local en la ficha | Necesita reseñas reales acumuladas. |
 | C4 | Entrega local el mismo día en Soledad («Llega hoy») | Costo y logística; hoy envíos solo los viernes. |
@@ -314,6 +314,58 @@ GROUP BY boton, utm_content
 ORDER BY clics DESC
 ```
 
+**Clics al grupo de WhatsApp (Issue #1044).** Ruta medible `https://eldolaron.com/g/<tienda>/<origen>` en el Worker del sitio (`site/src/worker.mjs`): registra el clic y responde 302 al grupo de esa tienda. `tienda` ∈ `soledad`, `romero`, `salk`; `origen` ∈ `pagina` (los tres botones de `https://eldolaron.com/grupos`) o `bot` (el botón «Unirme al grupo» del asistente de WhatsApp) o `alta` (el mensaje de bienvenida que la caja manda al socio recién registrado, con el grupo de la tienda de la cuenta que lo registró; Issue #1147). El destino sale de la lista `site/src/grupos.mjs`, nunca de un parámetro; una tienda u origen desconocidos redirigen a `https://eldolaron.com/grupos` y no registran nada. Acepta `utm_source`, `utm_campaign` y `utm_content` (por ejemplo `https://eldolaron.com/grupos?utm_source=facebook&utm_campaign=dic-26&utm_content=video1`; la página los reenvía a los botones). El Worker del sitio no tiene el dataset: manda `{"evento":"grupo_clic","tienda":"…","origen":"…","utm_source":"…","utm_campaign":"…","utm_content":"…"}` a `POST /api/catalogo/evento` (sin esperarlo; si falla, la persona llega al grupo igual) y la app guarda `blob1` = `grupo_clic`, `blob2` = tienda, `blob3` = origen, `blob4` = `utm_source`, `blob5` = `utm_campaign`, `blob6` = `utm_content` (mismo saneo que `enlace_clic`). No se cuentan las vistas previas ni los rastreadores (User-Agent de WhatsApp, `facebookexternalhit` y bots comunes, peticiones sin User-Agent, `HEAD` y `Sec-Purpose: prefetch`): se redirigen sin registrar. Nada de IP, teléfono, cookies ni identificadores. **Límite:** se mide el clic, no la entrada al grupo (WhatsApp no informa quién se unió; la entrada real solo se ve en el número de integrantes de cada grupo) y un robot desconocido o una persona que toca dos veces suman clics. El evento pasa por el tope por IP del host público (100 por minuto): el Worker del sitio comparte esa llave, así que un pico enorme puede dejar clics sin contar, pero nunca sin redirigir.
+
+```sql
+-- Clics por día, tienda, origen y variante del anuncio (utm_content), últimos 14 días
+SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) AS dia, blob2 AS tienda, blob3 AS origen, blob6 AS variante, count() AS clics
+FROM el_dolaron_eventos
+WHERE blob1 = 'grupo_clic' AND timestamp > NOW() - INTERVAL '14' DAY
+GROUP BY dia, tienda, origen, variante
+ORDER BY dia DESC, clics DESC
+```
+
+**Búsquedas (Issue #1094).** Cada búsqueda de producto deja un punto en el mismo dataset: `blob1` = `busqueda`, `blob2` = superficie, `blob3` = tipo (`texto` o `codigo`), `blob4` = término, `blob5` = cubeta de resultados, `double1` = cuántos resultados, `index1` = `busqueda`. Nada de IP, agente, cuenta, cajero ni identificador de sesión.
+
+- **Superficie** (lista cerrada): `sitio` y `portal` (`/api/catalogo`, según el `Origin` de la petición: `https://eldolaron.com` es `sitio`, lo demás `portal`), `vender`, `inventario` (modo Buscar), `pieza`, `mercadolibre` y `asistente` (`buscarProductos`: el `q` que recibe la herramienta, no el mensaje de la persona). La caja busca en el navegador sobre su copia local y no registra.
+- **Término**: minúsculas, sin acentos, espacios colapsados, 40 caracteres como máximo. Una consulta que es código (`ED-…`, solo dígitos con o sin espacios y `. - ( ) +`, o con una corrida de 7 o más dígitos dentro del texto, p. ej. un teléfono dentro de un nombre) se guarda con `blob3` = `codigo` y `blob4` vacío: el valor nunca se guarda. Una consulta con `@` o vacía no deja nada.
+- **Cubeta** (`blob5`): `0` (cero de verdad: se revisó todo el catálogo), `0_parcial` (cero, pero quedaban piezas por revisar: `/api/vender` e inventario leen el catálogo por tramos), `1-5` y `6+`. En `0_parcial` el término **no** se puede dar por «no lo tenemos». El asistente nunca pasa de 5 (devuelve 5 como máximo), así que su cubeta más alta es `1-5`.
+- **Una por intención, no por tecla.** `sitio`, `portal` y `vender` registran en el servidor solo cuando la petición trae `registrar=1`, que el navegador añade a la petición que nace de **enviar** el formulario (no al cambiar un filtro, paginar, recargar, volver atrás ni pedir sugerencias), y solo en la primera página (en `vender`, la pantalla encadena hasta 5 tramos vacíos (#1095): los intermedios llevan `encadenar=1` y no cuentan; se registra una vez, con el último); en `/api/catalogo` el número es el `total` real. `inventario`, `pieza` y `mercadolibre` consultan mientras se escribe, así que el navegador avisa con `POST /api/busqueda {superficie, q, encontrados, agotada}` (204; `registro-busqueda.js`): cuando la consulta lleva 1.5 s sin cambiar tras pintar resultados, o antes si se pulsa Enter, se escanea o se abre un resultado, y nunca dos veces seguidas por la misma consulta. En `inventario` y `mercadolibre` solo cuenta la primera página de resultados (`encontrados` = lo que trajo, no el total). Lo que sigue sin registrarse: el buscador de «Mis ventas» y los canjes por código de `/vender`, que no buscan producto.
+- **Antes de desplegar**, revisar con Isaac si la política de privacidad del sitio debe decir que se guardan los términos de búsqueda de forma anónima.
+
+Se cuenta con `SUM(_sample_interval)`, no con `count()`: con mucho tráfico Analytics Engine guarda una muestra y `_sample_interval` dice a cuántos puntos reales representa cada fila guardada. Analytics Engine no tiene funciones de ventana, así que «los 50 de cada superficie en cada semana» son estas consultas, una por superficie y semana (cambia la superficie y las dos fechas, que van explícitas para que la semana empiece donde se quiera); la última las junta para ver cuántas búsquedas hubo.
+
+```sql
+-- Las 50 búsquedas más frecuentes de una superficie en una semana (texto; los códigos no tienen término)
+SELECT blob4 AS termino, SUM(_sample_interval) AS busquedas
+FROM el_dolaron_eventos
+WHERE blob1 = 'busqueda' AND blob2 = 'sitio' AND blob3 = 'texto'
+  AND timestamp >= toDateTime('2026-12-14 00:00:00') AND timestamp < toDateTime('2026-12-21 00:00:00')
+GROUP BY termino
+ORDER BY busquedas DESC
+LIMIT 50
+
+-- Las 50 que dieron cero de verdad (para sinónimos, errores frecuentes y mercancía que se pide y no hay);
+-- con blob5 = '0_parcial' salen las que dieron cero pero quedaban piezas por revisar
+SELECT blob4 AS termino, SUM(_sample_interval) AS busquedas
+FROM el_dolaron_eventos
+WHERE blob1 = 'busqueda' AND blob2 = 'sitio' AND blob3 = 'texto' AND blob5 = '0'
+  AND timestamp >= toDateTime('2026-12-14 00:00:00') AND timestamp < toDateTime('2026-12-21 00:00:00')
+GROUP BY termino
+ORDER BY busquedas DESC
+LIMIT 50
+
+-- Resumen por semana (bloques de 7 días, no lunes a domingo) y superficie: búsquedas, con cero y cuántas fueron códigos (sin valor)
+SELECT toStartOfInterval(timestamp, INTERVAL '7' DAY) AS semana, blob2 AS superficie,
+  SUM(_sample_interval) AS busquedas,
+  SUM(IF(blob5 = '0', _sample_interval, 0)) AS con_cero,
+  SUM(IF(blob3 = 'codigo', _sample_interval, 0)) AS codigos
+FROM el_dolaron_eventos
+WHERE blob1 = 'busqueda' AND timestamp > NOW() - INTERVAL '28' DAY
+GROUP BY semana, superficie
+ORDER BY semana DESC, busquedas DESC
+```
+
 ---
 
 ## 7. Prueba con personas reales (antes y después de «Ahora»)
@@ -340,7 +392,7 @@ Resultado esperado tras «Ahora»: T1–T4 y T6 en 3 de 3; T5 depende de B5.
 | D1 | Cómo medir | **Workers Analytics Engine autorizado** («let's set it up») | A6: binding nuevo en `wrangler.jsonc` + `POST /api/catalogo/evento` |
 | D2 | Verbo del botón | **«Lo quiero»** | Tarjeta y ficha; «Apartarla» dentro de la hoja |
 | D3 | «Disponible hoy» con caché de 5 min | **Sí** | Con «Actualizado hace N min» chiquito |
-| D4 | Mercado Pago | **No por ahora; sin servicios nuevos** | B4 sale del plan; el pago es transferencia + comprobante (B2) |
+| D4 | Mercado Pago | **No por ahora; sin servicios nuevos.** **REABIERTA el 13/12/2026 (#1118):** Isaac autorizó el pago con tarjeta por Mercado Pago, diseño en [PAGO-EN-LINEA-MERCADO-PAGO.md](PAGO-EN-LINEA-MERCADO-PAGO.md). Los apartados de $100 siguen siendo solo transferencia + comprobante. | B4 vuelve al plan y C1 se adelanta; la tarjeta paga el total del pedido (no hay apartado con tarjeta) |
 | D5 | Apartar sin registrarse | **Se puede «continuar como invitado», avisando lo que gana al registrarse** | Invitado → WhatsApp prellenado; socio → apartado en línea (B1); sección 4.1 S3 |
 | D6 | Condición A/B/C pública | **Sí** | Hoy el catálogo público solo incluye piezas A (`PUBLICABLE` en `mercadolibre.ts` excluye `danado` y `liquidacion`): la ficha dice «Condición A · Como nueva». Publicar B/C sería otra decisión |
 | D7 | Catálogo sin sesión en el portal | **Sí** | A3 |

@@ -5,6 +5,7 @@ import { blobsDeResumen } from '../app/public/resumen-whatsapp.js';
 
 /** 'ambas' | nombre | '' a partir de los nombres de herramienta que usó el modelo. */
 export const herramientaUsada = (usadas) => {
+  if (usadas.includes('apartar_pieza')) return 'apartar_pieza';   // #1154: el mensaje terminó en un apartado
   const unicas = new Set(usadas.filter((n) => n === 'buscar_productos' || n === 'horario_y_ubicacion'));   // un nombre inventado por el modelo no se registra
   return unicas.size > 1 ? 'ambas' : ([...unicas][0] ?? '');
 };

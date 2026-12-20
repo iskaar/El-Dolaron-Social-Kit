@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>El Dolarón — calibrar etiqueta</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --linea:#dfe3ea; }
   * { box-sizing: border-box; }
@@ -208,5 +211,6 @@ mm.value = corrimiento() / PUNTOS_POR_MM;
 pts.value = modulo();
 avisar(`Guardado en la base: corrimiento ${corrimiento() / PUNTOS_POR_MM} mm, barra ${modulo()} puntos.`);
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

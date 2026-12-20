@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>El Dolarón — plano del local</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --rojo:#D72B32; --verde:#1f7a4d; --amarillo:#FFD447; --linea:#dfe3ea; --tinta:#1B2430; --gris:#5b6478; }
   * { box-sizing: border-box; }
@@ -68,7 +71,7 @@
 <script src="/cajero.js"></script>
 </head>
 <body>
-<header><h1>Plano del local</h1><a href="/caja">Caja</a><a href="/">Inicio</a></header>
+<header><h1>Plano del local</h1><a href="/caja" data-roles="cajero computadora">Caja</a><a href="/">Inicio</a></header>
 <main>
   <div class="error" id="error" role="alert"></div>
   <section class="tarjeta">
@@ -360,5 +363,6 @@ try {
 } catch (x) { error(`No se pudo cargar: ${x.message}.`); }
 pintar();
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

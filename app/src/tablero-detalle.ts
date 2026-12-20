@@ -10,7 +10,7 @@ import { ANTICIPO } from '../public/venta.js';
 import { ESCALONES } from '../public/vender.js';
 import {
   apertura, canalML, canalesDelMes, comisionDelMes, desdeComparacion, gastosDelMes, mercadoLibre, personasVisibles, quedaML, SQL_ML, resumenDeVentas,
-  ventasPorDia, type Calendario, type FilaCanal,
+  ventasPorDia, NOMBRES_LUGAR, SOCIOS_Y_REGRESARON, type Calendario, type FilaCanal,
 } from './tablero-comun.ts';
 
 type Vista = (env: Env, cal: Calendario) => Promise<unknown>;
@@ -45,11 +45,16 @@ export function repartirCanales(filas: FilaCanal[], periodo: 'mes' | 'semana') {
   };
 }
 
-/** Cuantos socios distintos pagaron con Dolarones en [desde, hasta) (solo se cuentan, nunca se nombran). */
+/**
+ * Cuantos socios distintos pagaron con Dolarones de SU CUENTA en [desde, hasta) (solo se cuentan, nunca se nombran).
+ * `ventas.dolarones` suma cuenta y papel (#927): el papel que un socio presenta junto a su cuenta se resta con la bitacora de vales.
+ */
 const sociosConDolarones = (env: Env, desde: string, hasta: string, soloCaja: boolean) => env.DB.prepare(
-  `select count(distinct cliente_id) as n, coalesce(sum(dolarones - dolarones_devueltos), 0) as importe
-   from ventas where cancelada = 0 and dolarones > 0 and cliente_id is not null and creado_en >= ? and creado_en < ?
-     ${soloCaja ? 'and pedido_id is null' : ''}`,
+  `select count(distinct cliente_id) as n, coalesce(sum(dolarones - dolarones_devueltos - papel), 0) as importe
+   from (select v.cliente_id, v.dolarones, v.dolarones_devueltos,
+       coalesce((select -sum(m.importe) from vales_movimientos m where m.venta_id = v.id and m.tipo = 'canje'), 0) as papel
+     from ventas v where v.cancelada = 0 and v.dolarones > 0 and v.cliente_id is not null and v.creado_en >= ? and v.creado_en < ?
+       ${soloCaja ? 'and v.pedido_id is null' : ''}) where dolarones - papel > 0`,
 ).bind(desde, hasta).first<{ n: number; importe: number }>();
 
 // --- Ventas
@@ -154,6 +159,7 @@ async function mercancia(env: Env, cal: Calendario) {
       piezas: inventario.unidades,
       valor: inventario.valor,
       por_tienda: inventario.por_tienda,   // #798
+      lugares: NOMBRES_LUGAR,               // #1161
       por_categoria: inventario.por_categoria.map(({ categoria, unidades, valor }) => ({ categoria, piezas: unidades, valor })),
       por_antiguedad: porTramo,
       // Piezas con existencia pero sin fecha de captura valida: no se adivina su edad.
@@ -187,9 +193,7 @@ async function clientes(env: Env, cal: Calendario) {
   const [filasDia, socios, nuevos, dolarones, referidos] = await Promise.all([
     ventasPorDia(env, cal.primero, cal),
     env.DB.prepare(
-      `select (select count(*) from clientes where registrado_por <> 'retos') as socios,
-         (select count(*) from (select cliente_id from ventas where cliente_id is not null and cancelada = 0
-            group by cliente_id having count(*) >= 2)) as regresaron`,
+      SOCIOS_Y_REGRESARON,   // misma definicion que Clientes de /reportes (#1161)
     ).first<{ socios: number; regresaron: number }>(),
     // Altas del mes por dia de la tienda; por semana se suman abajo y las de menos de 5 no se muestran.
     env.DB.prepare(

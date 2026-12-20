@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from './worker.mjs';
 import { respuestaFijaConClave } from './respuestas.mjs';
-import { SUCURSALES } from './sucursales.mjs';
+import { horaDeTienda, SUCURSALES } from './sucursales.mjs';
 import { herramientaUsada } from './resumen.mjs';
 import { CLAVES_FIJAS, RESOLUCIONES, TIPOS, blobsDeResumen } from '../app/public/resumen-whatsapp.js';
 
@@ -59,7 +59,7 @@ function tienda(resumen = () => new Response(null, { status: 204 })) {
 const pendientes = [];
 const ctx = { waitUntil: (p) => pendientes.push(p) };
 const entorno = (datos, extra) => ({
-  WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p',
+  WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, ESPERA_RAFAGA_MS: 0, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p',
   ANTHROPIC_API_KEY: 'clave', ASISTENTE_TOKEN: 'token-enlace', EVENTS: kv(datos), ...extra,
 });
 const correr = async (env, mensajes) => {
@@ -116,7 +116,7 @@ test('cada mensaje atendido deja un resumen con su categoría y sin teléfono, t
     // Un mismo número solo puede mandar 5 por minuto (#503): lo demás va con otros números.
     await correr(env, [{ id: 'wamid.ID6', from: TEL3, type: 'audio', audio: { id: 'MEDIA-AUDIO' } }]);     // solo_texto, primero
     await correr(env, [texto('wamid.ID7', TEL2, 'horario')]);
-    await correr(env, [texto('wamid.ID8', TEL2, '👍')]);                                                  // fin_conversacion
+    await correr(env, [texto('wamid.ID8', TEL2, 'gracias')]);                                             // fin_conversacion (👍 tras una pregunta es un «sí», #1161)
     await correr(env, [texto('wamid.ID9', TEL4, `${largo} ahora con otra frase larga distinta`)]);          // modelo que escala
     await correr(env, [texto('wamid.ID10', TEL5, `${largo} y ahora el modelo falla, qué hacemos`)]);        // respaldo
 
@@ -150,7 +150,7 @@ test('con la cuota del número agotada el resumen dice sin_cuota', async () => {
   const r = red([]);
   const t = tienda();
   try {
-    const hoy = new Date().toISOString().slice(0, 10);
+    const hoy = horaDeTienda().fecha;   // #1161: día de tienda
     const env = entorno({ [`cuota:${hoy}:${TEL}`]: '25' }, { TIENDA: t });
     await correr(env, [texto('wamid.Q1', TEL, 'quiero saber si tienen una chamarra de piel color vino en talla grande')]);
     assert.deepEqual(t.resumenes.map((x) => x.resolucion), ['sin_cuota']);

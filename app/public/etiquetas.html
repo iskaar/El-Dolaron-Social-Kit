@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>El Dolarón — etiquetas</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --linea:#dfe3ea; }
   * { box-sizing: border-box; }
@@ -47,7 +50,7 @@
 <header>
   <h1>Etiquetas</h1>
   <a href="/pieza">Buscar pieza →</a>
-  <a href="/admin">← Cola de revisión</a>
+  <a href="/admin">← Ajustes</a>
   <a href="/captura">Capturar →</a>
 </header>
 
@@ -128,5 +131,6 @@
 import { iniciarEtiquetas } from '/imprimir-lote.js';
 await iniciarEtiquetas();
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

@@ -73,7 +73,7 @@ export interface Ficha {
   confianza: number;
 }
 
-interface Ejemplo {
+export interface Ejemplo {
   nombre: string;
   categoria: string;
   precio_lista: number;
@@ -84,14 +84,29 @@ interface Ejemplo {
  * Las piezas donde Isaac corrigio el precio propuesto. No es una regla por
  * categoria — dos articulos de `hogar` pueden ir a 57 % y a 29 % — sino el
  * criterio con el que cobra, que ningun porcentaje alcanza a describir.
+ * Con categoria o marca, prioriza ejemplos parecidos (#1067).
  */
-async function ejemplosDeIsaac(env: Env): Promise<Ejemplo[]> {
+export async function ejemplosDeIsaac(env: Env, categoria?: string, marca?: string): Promise<Ejemplo[]> {
+  const marcaLimpia = marca?.trim().toLowerCase() || '';
+  const catLimpia = categoria?.trim() || '';
+  if (!catLimpia && !marcaLimpia) {
+    const { results } = await env.DB.prepare(
+      `select nombre, categoria, precio_lista, precio from productos
+       where precio > 0 and precio_lista > 0 and precio_sugerido > 0 and precio <> precio_sugerido and nombre <> ''
+       order by actualizado_en desc limit ?`,
+    )
+      .bind(EJEMPLOS_MAXIMOS)
+      .all<Ejemplo>();
+    return results;
+  }
   const { results } = await env.DB.prepare(
     `select nombre, categoria, precio_lista, precio from productos
      where precio > 0 and precio_lista > 0 and precio_sugerido > 0 and precio <> precio_sugerido and nombre <> ''
-     order by actualizado_en desc limit ?`,
+     order by (case when ? <> '' and lower(marca) = ? then 2 when ? <> '' and categoria = ? then 1 else 0 end) desc,
+              actualizado_en desc
+     limit ?`,
   )
-    .bind(EJEMPLOS_MAXIMOS)
+    .bind(marcaLimpia, marcaLimpia, catLimpia, catLimpia, EJEMPLOS_MAXIMOS)
     .all<Ejemplo>();
   return results;
 }
@@ -123,7 +138,7 @@ function bloqueNombres(nombres: string[]): string {
   ].join('\n');
 }
 
-function bloqueEjemplos(ejemplos: Ejemplo[]): string {
+export function bloqueEjemplos(ejemplos: Ejemplo[]): string {
   if (ejemplos.length < EJEMPLOS_MINIMOS) {
     return '';
   }
@@ -181,12 +196,18 @@ function extraerJson(texto: string): Partial<Ficha> {
 }
 
 const PIDE_JSON = [
-  '\n\nAntes de responder, busca el precio actual de este articulo en tiendas mexicanas',
-  '(Amazon Mexico, Mercado Libre, Walmart Mexico, Liverpool). Usa el precio que encuentres,',
-  'no una estimacion de memoria. Si no lo encuentras, deja `precio_lista_mxn` en 0.',
+  '\n\nAntes de responder, busca el precio REAL DE VENTA ACTUAL de este articulo nuevo en tiendas mexicanas',
+  '(Amazon Mexico, Mercado Libre, Walmart Mexico, Liverpool, Coppel). Usa el precio vigente al que hoy se vende',
+  '(no el precio de lista inflado ni el precio tachado/MSRP, ni una estimacion de memoria).',
+  'Si no se vende en Mexico, busca su precio actual en tiendas de Estados Unidos (Target, Walmart, Amazon) y ponlo en `precio_usd`',
+  'dejando `precio_lista_mxn` en 0 (no conviertas monedas). Si no encuentras precio, deja ambos en 0.',
   '\nResponde SOLO con este JSON, sin texto alrededor:',
-  `{"nombre":"","marca":"","categoria":"${CATEGORIAS.join('|')}","precio_lista_mxn":0,"precio_venta_mxn":0,"confianza":0}`,
+  `{"nombre":"","marca":"","categoria":"${CATEGORIAS.join('|')}","precio_lista_mxn":0,"precio_usd":0,"precio_venta_mxn":0,"confianza":0}`,
 ].join(' ');
+
+export function tieneLlaveGemini(env: Env): boolean {
+  return !!(env.VERTEX_API_KEY || env.GEMINI_API_KEY || env.GEMINI2_API_KEY);
+}
 
 function normalizar(cruda: Partial<Ficha>): Ficha {
   const categoria = String(cruda.categoria ?? '');
@@ -378,9 +399,10 @@ const INSTRUCCION_UPC = [
   'Te dan solo un codigo de barras (UPC o EAN). Buscalo en Google como "upc <codigo>".',
   'Responde con un producto SOLO si una pagina muestra ese mismo codigo; si no, deja el nombre vacio',
   'y la confianza en 0. Un producto equivocado cuesta mas que pedir una foto.',
-  'Sirve cualquier tienda o anuncio que muestre ese codigo: eBay, Amazon, Walmart, Target, tiendas de',
-  'Estados Unidos o de Mexico (Issue #397). Usa el precio de esa misma pagina; si muestra MSRP o precio de',
-  'lista, usa ese en lugar del precio de oferta o de reventa. En pesos va en',
+  'Prefiere tiendas de Mexico (Amazon Mexico, Mercado Libre, Walmart Mexico, Liverpool) si muestran el mismo articulo;',
+  'si no, sirve cualquier tienda o anuncio que muestre ese codigo: Target, Walmart, Amazon, eBay, tiendas de',
+  'Estados Unidos o de Mexico (Issue #397). Usa el precio REAL DE VENTA ACTUAL al que se vende nuevo hoy',
+  '(no uses MSRP, precio original inflado ni precio tachado; #1067). En pesos va en',
   '`precio_lista_mxn`; en dolares va en `precio_usd` y deja `precio_lista_mxn` en 0. No conviertas monedas.',
   // Mismas reglas de nombre, marca y categoría que la foto: el mismo producto da el mismo nombre.
   INSTRUCCION.slice(INSTRUCCION.indexOf('COMO SE ESCRIBE')),
@@ -392,13 +414,19 @@ const INSTRUCCION_UPC = [
  */
 const PIDE_JSON_UPC = [
   '\n\nResponde SOLO con este JSON, sin texto alrededor:',
-  `{"nombre":"","marca":"","categoria":"${CATEGORIAS.join('|')}","precio_lista_mxn":0,"precio_usd":0,"fuente":"","confianza":0}`,
+  `{"nombre":"","marca":"","categoria":"${CATEGORIAS.join('|')}","precio_lista_mxn":0,"precio_usd":0,"precio_venta_mxn":0,"fuente":"","confianza":0}`,
 ].join(' ');
 
 export type HallazgoUpc = Ficha & { precio_usd: number; fuente: string; fuentes?: string[] };
 
-export async function identificarUpc(upc: string, env: Env, limiteMs = LIMITES_MS.gemini): Promise<HallazgoUpc> {
-  const cruda = await conAviso(env, 'busqueda_upc', () => conGemini(null, env, INSTRUCCION_UPC, true, ESQUEMA_GEMINI, `upc ${upc}`, limiteMs, PIDE_JSON_UPC)) as
+export async function identificarUpc(
+  upc: string,
+  env: Env,
+  limiteMs = LIMITES_MS.gemini,
+  ejemplos: Ejemplo[] = [],
+): Promise<HallazgoUpc> {
+  const instruccion = INSTRUCCION_UPC + bloqueEjemplos(ejemplos);
+  const cruda = await conAviso(env, 'busqueda_upc', () => conGemini(null, env, instruccion, true, ESQUEMA_GEMINI, `upc ${upc}`, limiteMs, PIDE_JSON_UPC)) as
     Partial<Ficha> & { precio_usd?: unknown; fuente?: unknown; fuentes?: string[] };
   const usd = Number(cruda.precio_usd);
   return { ...normalizar(cruda), precio_usd: Number.isFinite(usd) && usd > 0 ? Math.round(usd * 100) / 100 : 0,
@@ -414,8 +442,10 @@ export function pesosDeLista(hallazgo: { precio_lista_mxn: number; precio_usd?: 
 
 const INSTRUCCION_PRECIO = [
   'Eres el inspector de una tienda de mercancia americana de liquidacion en San Luis Potosi, Mexico.',
-  'Te dan el nombre de un articulo que ya se identifico en una foto. Solo busca cuanto cuesta nuevo en Mexico;',
-  'copia el nombre, la marca y la categoria tal como te los dan. Confianza baja si no hallas ese mismo articulo.',
+  'Te dan el nombre y marca de un articulo que ya se identifico. Busca cuanto cuesta comprarlo nuevo HOY en tiendas de Mexico',
+  '(Amazon Mexico, Mercado Libre, Walmart Mexico, Liverpool, Coppel); si no existe en Mexico, busca su precio actual en EE.UU. (Target, Walmart, Amazon) en dolares.',
+  'Usa el precio vigente real de venta, nunca MSRP ni precios inflados o tachados; si no hallas ese mismo articulo, deja confianza baja y precios en 0.',
+  'Copia el nombre, la marca y la categoria tal como te los dan.',
 ].join(' ');
 // El análisis corre en waitUntil (30 s): la búsqueda del precio usa lo que dejó Haiku, con margen
 // para escribir la fila. 15 s fijos no le alcanzaron a Vertex en producción (#389).
@@ -423,15 +453,48 @@ const PRESUPUESTO_ANALISIS_MS = 27_000;
 const MINIMO_PRECIO_MS = 8_000;
 
 /**
- * Haiku nombra la pieza pero no inventa precio (#387): con nombre y sin precio, Gemini con búsqueda
- * de Google busca ese nombre en tiendas mexicanas. Lanza si no hay llave o no responde a tiempo.
+ * Busca el precio actual de venta por nombre y marca usando Gemini con Google Search (#387, #1067).
+ * Devuelve pesos en México o dólares vigentes (convertidos luego con `pesosDeLista`), además de sugerencia si hay ejemplos.
  */
-async function precioPorNombre(ficha: Ficha, env: Env, limiteMs: number): Promise<{ precio_lista_mxn: number; confianza: number; fuentes?: string[] }> {
-  const cruda = await conAviso(env, 'precio_por_nombre', () => conGemini(null, env, INSTRUCCION_PRECIO, true, ESQUEMA_GEMINI,
+export async function precioPorNombre(
+  ficha: Pick<Ficha, 'nombre' | 'marca' | 'categoria'>,
+  env: Env,
+  limiteMs = LIMITES_MS.gemini,
+  ejemplos: Ejemplo[] = [],
+): Promise<{ precio_lista_mxn: number; precio_usd: number; precio_venta_mxn: number; confianza: number; fuentes?: string[] }> {
+  const instruccion = INSTRUCCION_PRECIO + bloqueEjemplos(ejemplos);
+  const cruda = await conAviso(env, 'precio_por_nombre', () => conGemini(null, env, instruccion, true, ESQUEMA_GEMINI,
     `Articulo: ${ficha.nombre}${ficha.marca ? `, marca ${ficha.marca}` : ''}. Categoria: ${ficha.categoria}.`, limiteMs,
-  )) as Partial<Ficha> & { fuentes?: string[] };
-  const { precio_lista_mxn, confianza } = normalizar(cruda);
-  return { precio_lista_mxn, confianza, fuentes: cruda.fuentes };
+  )) as Partial<Ficha> & { precio_usd?: unknown; fuentes?: string[] };
+  const { precio_lista_mxn, precio_venta_mxn, confianza } = normalizar(cruda);
+  const usd = Number(cruda.precio_usd);
+  return {
+    precio_lista_mxn,
+    precio_usd: Number.isFinite(usd) && usd > 0 ? Math.round(usd * 100) / 100 : 0,
+    precio_venta_mxn,
+    confianza,
+    fuentes: cruda.fuentes,
+  };
+}
+
+/** Calcula el precio de venta respetando ejemplos de Isaac cuando hay suficiente respaldo (#393, #1067). */
+export function resolverPrecioConEjemplos(params: {
+  precioLista: number;
+  categoria: string;
+  precioVentaMxn: number;
+  confianza: number;
+  estadoFisico: string;
+  config: Record<string, string>;
+  ejemplos: Ejemplo[];
+}) {
+  const { precioLista, categoria, precioVentaMxn, confianza, estadoFisico, config, ejemplos } = params;
+  const segunEjemplos = ejemplos.length >= EJEMPLOS_MINIMOS && precioVentaMxn > 0
+    && estadoFisico !== 'liquidacion' && estadoFisico !== 'caducado'
+    && confianza >= CONFIANZA_SUGERENCIA;
+  const resultado = segunEjemplos
+    ? precioDesdeSugerencia({ precioLista, sugerido: precioVentaMxn * 100 })
+    : calcularPrecio({ precioLista, categoria, estadoFisico, config });
+  return { ...resultado, segunEjemplos };
 }
 
 const ESQUEMA_ROPA = {
@@ -500,7 +563,7 @@ export async function sugerirAtributos(
  * humana): no escribe nada de la pieza (#479). Deja `precio_sugerido` y, si el precio sugerido difiere del actual,
  * una solicitud de precio (#451) que el dueño ve en «Precios por revisar». `pedidoPor`: quien reanalizó, o 'ia'.
  */
-async function sugerirSobreListo(env: Env, id: string, nuevo: { nombre: string; precio: number; destino: string; completa: boolean }, pedidoPor: string): Promise<void> {
+export async function sugerirSobreListo(env: Env, id: string, nuevo: { nombre: string; precio: number; destino: string; completa: boolean }, pedidoPor: string): Promise<void> {
   if (!nuevo.completa) return;   // un análisis incompleto no sugiere nada
   const pieza = await env.DB.prepare("select nombre, precio, destino, propietario from productos where id = ? and estado_analisis = 'listo'")
     .bind(id).first<{ nombre: string; precio: number; destino: string; propietario: string }>();
@@ -544,6 +607,7 @@ export async function analizarBorrador(
       throw new Error('El borrador no existe.');
     }
 
+    const quiereWeb = (buscarPedido ?? env.BUSQUEDA_WEB === 'si') && buscarPedido !== false;
     const [ejemplos, nombres] = await Promise.all([ejemplosDeIsaac(env), nombresExistentes(env)]);
     const instruccion = INSTRUCCION + bloqueNombres(nombres) + bloqueEjemplos(ejemplos);
 
@@ -555,21 +619,42 @@ export async function analizarBorrador(
     const { results } = await env.DB.prepare('select clave, valor from config').all<{ clave: string; valor: string }>();
     const config = Object.fromEntries(results.map((c) => [c.clave, c.valor]));
 
+    if (buscar && ficha.precio_lista_mxn <= 0) {
+      const usd = Number((fichaCruda as { precio_usd?: unknown }).precio_usd);
+      if (Number.isFinite(usd) && usd > 0) {
+        ficha.precio_lista_mxn = pesosDeLista({ precio_lista_mxn: 0, precio_usd: usd }, config);
+      }
+    }
+
     let busquedaPrecio: { precio_lista_mxn: number; precio_usd?: number; confianza: number; fuente?: string } | undefined;
-    // Sin precio pero con nombre se busca (#387). Con código, el código exacto en cualquier tienda (eBay,
-    // Amazon, EE.UU.; #397): un nombre genérico como "peluche gato" no encuentra el artículo. Sin código,
-    // el nombre. Si no hay llave o no aparece con confianza, queda aparte.
-    // Con código se espera su búsqueda aunque la foto no diera nombre: el código sí lo trae (#402).
-    // Con código, la búsqueda del código va a la cola (#406): Vertex con Google tarda más que los 30 s
-    // de waitUntil. Sin código, se busca el nombre aquí mismo.
-    if (!buscar && !fila.upc && ficha.nombre.trim() && ficha.precio_lista_mxn <= 0) {
+    const necesitaWebSoloFoto = !buscar && !fila.upc && ficha.nombre.trim() !== '' && fila.estado_fisico !== 'caducado';
+    const busquedaPorCola = modelo === 'claude' && tieneLlaveGemini(env) && quiereWeb && necesitaWebSoloFoto;
+    let usarColaPrecio = false;
+    let ejemplosParaPrecio = ejemplos;
+
+    // Sin código: con Claude y web activa, se busca el precio actual en Google vía cola (sin tope de 30 s)
+    // o inline si no hay cola; la estimación de memoria de Claude no reemplaza a la web (#1067).
+    if (busquedaPorCola && env.BUSQUEDAS) {
+      usarColaPrecio = true;
+      ficha.precio_lista_mxn = 0;
+      ficha.precio_venta_mxn = 0;
+    } else if ((busquedaPorCola && !env.BUSQUEDAS) || (necesitaWebSoloFoto && ficha.precio_lista_mxn <= 0)) {
       const limite = Math.max(MINIMO_PRECIO_MS, PRESUPUESTO_ANALISIS_MS - (Date.now() - inicio));
+      ejemplosParaPrecio = ficha.categoria || ficha.marca ? await ejemplosDeIsaac(env, ficha.categoria, ficha.marca) : ejemplos;
+      if (busquedaPorCola) {
+        ficha.precio_lista_mxn = 0;
+        ficha.precio_venta_mxn = 0;
+      }
       try {
-        const hallado = busquedaPrecio = await precioPorNombre(ficha, env, limite);
+        const hallado = busquedaPrecio = await precioPorNombre(ficha, env, limite, ejemplosParaPrecio);
         const pesos = pesosDeLista(hallado, config);
         if (pesos > 0 && hallado.confianza >= 0.5) {
           ficha.precio_lista_mxn = pesos;
           fuentes = hallado.fuentes;
+          if (hallado.precio_venta_mxn > 0) {
+            ficha.precio_venta_mxn = hallado.precio_venta_mxn;
+            ficha.confianza = hallado.confianza;
+          }
         }
       } catch (error) {
         console.warn(JSON.stringify({ mensaje: 'busqueda de precio fallida', id, upc: fila.upc, error: String(error).slice(0, 200) }));
@@ -577,27 +662,20 @@ export async function analizarBorrador(
     }
 
     const precioLista = ficha.precio_lista_mxn * 100; // pesos -> centavos
+    const { precio, destino, segunEjemplos: conEjemplos } = resolverPrecioConEjemplos({
+      precioLista,
+      categoria: ficha.categoria,
+      precioVentaMxn: ficha.precio_venta_mxn,
+      confianza: ficha.confianza,
+      estadoFisico: fila.estado_fisico,
+      config,
+      ejemplos: ejemplosParaPrecio,
+    });
 
-    // Con suficientes ejemplos manda el criterio de Isaac; sin ellos, el
-    // porcentaje de la configuracion. El porcentaje nunca describio como cobra
-    // —dos piezas de `hogar` fueron a 57 % y a 29 %— pero es un arranque honesto.
-    // La liquidación (C) siempre va por su %: la sugerencia de la IA no conoce el grado (#371).
-    const conEjemplos = ejemplos.length >= EJEMPLOS_MINIMOS && ficha.precio_venta_mxn > 0 && fila.estado_fisico !== 'liquidacion' && fila.estado_fisico !== 'caducado'
-      && ficha.confianza >= CONFIANZA_SUGERENCIA;
-    const { precio, destino } = conEjemplos
-      ? precioDesdeSugerencia({ precioLista, sugerido: ficha.precio_venta_mxn * 100 })
-      : calcularPrecio({ precioLista, categoria: ficha.categoria, estadoFisico: fila.estado_fisico, config });
-
-    // `precio_sugerido` queda como testigo de lo que propuso la IA: las
-    // correcciones del admin no lo tocan, y de esa diferencia sale el ajuste
-    // de los porcentajes cuando haya suficientes piezas.
-    // Sin nombre o con precio 0 la pieza no esta lista: queda en `error`
-    // para revisarla, con lo que se encontro. Si no, la cola automatica de /etiquetas
-    // se queda esperando una pieza que nadie va a completar (#335).
-    // La D (caducidad, #733) no tiene precio: con nombre queda lista.
     const completa = ficha.nombre.trim() !== '' && (precio > 0 || fila.estado_fisico === 'caducado');
-    // Sin precio y con código: sigue `pendiente` mientras la cola busca el código; ella la deja lista o aparte.
-    const aLaCola = !completa && !buscar && !!fila.upc && !!env.BUSQUEDAS;
+    // Sin precio y con código o con búsqueda de precio en cola: sigue `pendiente` hasta que la cola termine (#406, #1067).
+    const aLaColaUpc = !completa && !buscar && !usarColaPrecio && !!fila.upc && !!env.BUSQUEDAS;
+    const aLaCola = usarColaPrecio || aLaColaUpc;
     const escrita = await env.DB.prepare(
       `update productos set nombre = ?, marca = ?, categoria = ?, precio_lista = ?, precio = ?,
                             precio_sugerido = ?, destino = ?, estado_analisis = ?, actualizado_en = ?, modificado_por = 'ia'
@@ -607,8 +685,20 @@ export async function analizarBorrador(
       .bind(ficha.nombre, ficha.marca, ficha.categoria, precioLista, precio, precio, destino,
         completa ? 'listo' : aLaCola ? 'pendiente' : 'error', new Date().toISOString(), id)
       .run();
-    if (!escrita.meta.changes) await sugerirSobreListo(env, id, { nombre: ficha.nombre, precio, destino, completa }, pedidoPor);
-    else if (aLaCola) await env.BUSQUEDAS!.send({ id, upc: fila.upc! });
+    if (!escrita.meta.changes) {
+      if (usarColaPrecio) {
+        const actual = await env.DB.prepare('select estado_analisis from productos where id = ?').bind(id).first<{ estado_analisis: string }>();
+        if (actual?.estado_analisis === 'listo') {
+          await env.BUSQUEDAS!.send({ id, tipo: 'precio', nombre: ficha.nombre, marca: ficha.marca, categoria: ficha.categoria, pedidoPor });
+        }
+      } else {
+        await sugerirSobreListo(env, id, { nombre: ficha.nombre, precio, destino, completa }, pedidoPor);
+      }
+    } else if (usarColaPrecio) {
+      await env.BUSQUEDAS!.send({ id, tipo: 'precio', nombre: ficha.nombre, marca: ficha.marca, categoria: ficha.categoria, pedidoPor });
+    } else if (aLaColaUpc) {
+      await env.BUSQUEDAS!.send({ id, upc: fila.upc! });
+    }
 
     console.log(JSON.stringify({
       mensaje: completa ? 'analisis listo' : 'analisis incompleto', id, modelo, buscar, ms: Date.now() - inicio, a_la_cola: aLaCola,

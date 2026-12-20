@@ -108,7 +108,7 @@ test('#991 el host no sirve nada del personal: ni pantallas, ni assets, ni API, 
     assert.equal(r.status, 404, `${metodo} ${ruta} ${tel ? 'con sesión' : 'sin sesión'}`);
   }
   // Lo que sí existe solo se lee por GET/HEAD: un POST a una pantalla o asset es 404.
-  for (const ruta of ['/vender', '/vender.js', '/vender-sms.js', '/categorias.js', '/comprobante.js', '/el-dolaron-logo.png', '/']) assert.equal((await m.llamar(ruta, TEL_ANA, {})).status, 404, `POST ${ruta}`);
+  for (const ruta of ['/vender', '/vender.js', '/vender-sms.js', '/categorias.js', '/comprobante.js', '/el-dolaron-logo.png', '/favicon.svg', '/favicon.png', '/apple-touch-icon.png', '/']) assert.equal((await m.llamar(ruta, TEL_ANA, {})).status, 404, `POST ${ruta}`);
   assert.deepEqual(m.leidos, [], 'ningún asset del personal se leyó');
 });
 
@@ -117,7 +117,7 @@ test('#991 sirve /vender con el acceso por SMS en lugar del PIN de caja, y solo 
   const raiz = await worker.fetch!(new Request(`https://${HOST}/`) as never, m.env, m.ctx as never);
   assert.equal(raiz.status, 302);
   assert.equal(raiz.headers.get('location'), `https://${HOST}/vender`);
-  for (const ruta of ['/vender', '/vender.html', '/vender.js', '/vender-sms.js', '/categorias.js', '/comprobante.js', '/el-dolaron-logo.png']) {
+  for (const ruta of ['/vender', '/vender.html', '/vender.js', '/vender-sms.js', '/categorias.js', '/comprobante.js', '/el-dolaron-logo.png', '/favicon.svg', '/favicon.png', '/apple-touch-icon.png']) {
     const r = await m.llamar(ruta, null);
     assert.equal(r.status, 200, ruta);
     assert.equal(r.headers.get('cache-control'), 'no-store');
@@ -168,11 +168,14 @@ test('#991 toda la API que /vender llama existe en el host y atiende a la revend
     '/api/vender/apartados/1/pago', '/api/vender/apartados/1/comprobante', '/api/vender/apartados/1/cancelar']) assert.ok(rutas.has(esperada), `vender.html ya no llama ${esperada}`);
   for (const ruta of rutas) {
     if (ruta === '/api/cajeros/entrar' || ruta.startsWith('/api/cajeros') || ruta === '/api/transferencias/comprobante') continue;   // de cajero.js y del cobro: no se cargan aquí
+    // #1141: «Pedir a otra tienda» es solo de la caja y las cuentas de tienda; este host no la sirve y la revendedora nunca llega a ella (se comprueba abajo).
+    if (ruta === '/api/traspasos') continue;
     for (const metodo of ['GET', 'POST', 'PATCH']) {
       const r = await m.llamar(ruta, TEL_ANA, metodo === 'GET' ? undefined : {}, metodo);
       assert.notEqual(r.cuerpo.error, 'Ruta no encontrada.', `${metodo} ${ruta}`);
     }
   }
+  for (const metodo of ['POST', 'GET']) assert.equal((await m.llamar('/api/traspasos', TEL_ANA, metodo === 'GET' ? undefined : {}, metodo)).status, 404, `${metodo} /api/traspasos no existe para una revendedora`);
   // Las fotos que arma el servidor (vender.ts) también.
   const p = pieza(m.db);
   await m.env.FOTOS.put(`fotos/${p.id}.jpg`, new Uint8Array([255, 216, 255]), { httpMetadata: { contentType: 'image/jpeg' } });

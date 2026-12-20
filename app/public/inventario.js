@@ -5,40 +5,69 @@ import { montarPrecio, refrescarPrecios } from './inventario-precio.js';
 import { crearEnfocado } from './inventario-enfocado.js';
 import { avisoPC } from './envio-etiquetas.js';
 import { espejoEncendido, fijarEspejo, textoChip } from './espejo-captura.js';
+import { crearRegistroBusqueda } from './registro-busqueda.js';
 
 prepararHoja();
+const registro = crearRegistroBusqueda('inventario');   // #1094: qué se busca en Buscar, una vez por intención
 const pc = () => matchMedia('(min-width:1000px)').matches;
 const identidad = await api('/api/yo');
 const modos = identidad.modos_inventario || [];
 if (!modos.length) location.replace('/sin-acceso');
 const dueno = identidad.usuario?.roles.includes('dueno');
+const nombreCentral = identidad.tiendas?.[0]?.nombre ?? 'Soledad';   // #1161: la tienda central va primero en TIENDAS
+const entrenamiento = identidad.entrenamiento === true;   // #1075: solo captura; nada se imprime hasta que gerencia aprueba
+if (entrenamiento) (await import('./etiquetera.js')).forzarNoImprime();
 let modo, siguiente = null, consulta = '', generacion = 0, cambioModo = 0, apagar = null, piezaActual = null, filtroTimer, cargando = false;
 const modulos = new Map(), activos = new Map();
 // #969: la foto de una pieza sin código (Mercancía) es de gerencia; FEP (`finanzas`) no tiene manifiesto y captura solo con foto.
-const fotoSinCodigo = dueno || identidad.usuario?.roles.includes('finanzas') === true;
+const fotoSinCodigo = dueno || entrenamiento || identidad.usuario?.roles.includes('finanzas') === true;   // entrenamiento (#1075): la foto sin código nace por aprobar
 // Sin red, el celular encola la foto; la PC no encola nada y solo puede esperar (#967).
 const sinRedCaptura = () => pc() || !fotoSinCodigo ? 'Sin red · espera la señal' : 'Sin red · toma foto';
+let audioCtx = null;
+function avisoFisico(tipo) {
+  try {
+    if (localStorage.getItem('inventario-vibracion') !== 'false') {
+      navigator.vibrate?.(tipo === 'ok' ? 40 : [40, 40, 40]);
+    }
+    if (localStorage.getItem('inventario-sonido') !== 'false') {
+      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!Ctx) return;
+      audioCtx ??= new Ctx();
+      if (audioCtx.state === 'suspended') void audioCtx.resume();
+      const ahora = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(tipo === 'ok' ? 880 : 440, ahora);
+      gain.gain.setValueAtTime(0.08, ahora);
+      gain.gain.exponentialRampToValueAtTime(0.001, ahora + (tipo === 'ok' ? 0.12 : 0.18));
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(ahora); osc.stop(ahora + 0.19);
+    }
+  } catch { /* sin audio o vibración en este aparato */ }
+}
 const foco = () => { if (pc()) { $('consulta').focus({ preventScroll:true }); $('consulta').select(); } };
-const ficha = crearFicha({ mensaje, confirmar, integrada:true, antesCamara:apagarCamaras,
+const ficha = crearFicha({ mensaje, confirmar, integrada:true, antesCamara:apagarCamaras, tiendas:identidad.tiendas, tiendaCuenta:identidad.tienda ?? '',   // #1161
   alRepetida:(origen,destino,upc) => resolverRepetida(origen,destino,{...contexto,cerrar:cerrarHoja,upc,alTerminar:id=>ficha.abrir(id)}), elegirMotivo:() => new Promise(resolve => {
   const c=nodo('div',undefined,'chips');
   for(const [valor,texto] of [['correccion','Corrección'],['merma','Merma'],['robo','Robo'],['entrada','Entrada']]) c.append(boton(texto,()=>{ resolve(valor);cerrarHoja(); }));
   hoja('Motivo',c);$('hoja').addEventListener('close',()=>resolve(null),{once:true});
 }), alAbrir(p, datos) {
-  piezaActual = p; document.body.classList.add('con-ficha');
+  piezaActual = p; document.body.classList.add('con-ficha'); registro.enviar();   // abrir un resultado cierra la búsqueda (#1094)
   montarPrecio(contexto, $('bloque-precio'), p, datos?.solicitud_precio ?? null);
   $('solo-consulta').hidden = dueno || identidad.usuario?.editar_inventario === true;
   for (const b of document.querySelectorAll('.resultado')) b.setAttribute('aria-current', String(b.dataset.id === p.id));
   $('acciones-ficha').replaceChildren();
-  // #724: con menos de 3 existencias, Mercado Libre pide que alguien confirme la pieza en piso escaneando su etiqueta.
-  if (p.stock > 0 && p.stock < 3) $('acciones-ficha').append(nodo('p', p.existencia_confirmada_en
+  // #724: con menos de 3 existencias es obligatorio confirmar en piso; desde 3 existencias también se puede marcar como verificada.
+  if (p.stock > 0) $('acciones-ficha').append(nodo('p', p.existencia_confirmada_en
     ? `Existencia confirmada en piso: ${new Date(p.existencia_confirmada_en).toLocaleString('es-MX')} · ${p.existencia_confirmada_por}`
-    : 'Falta confirmar en piso: escanea la etiqueta de esta pieza para poder publicarla en Mercado Libre.', 'ayuda'));
+    : p.stock < 3
+      ? 'Falta confirmar en piso: escanea la etiqueta de esta pieza para poder publicarla en Mercado Libre.'
+      : 'Aún sin confirmar en piso: escanea su etiqueta ED- para marcarla verificada.', 'ayuda'));
   if (dueno || identidad.usuario?.editar_inventario === true) $('acciones-ficha').append(boton('Fijar a…', () => {
     const form=$('fijar');form.hidden=false;hoja('Fijar existencia',form);
     $('hoja').addEventListener('close',()=>{form.hidden=true;$('existencia').prepend(form);},{once:true});
   }));
-  if (etiquetable(p)) {
+  if (etiquetable({ ...p, existencia: p.existencia ?? datos?.existencia })) {   // #1161: la ficha trae el desglose aparte
     const imprimir = async (n) => (await cargar('imprimir')).imprimir([p.id], new Map([[p.id,n]]), { reimprimir:true });
     $('acciones-ficha').append(boton('Reimprimir etiqueta', () => imprimir(1), 'primario'), boton('Varias copias…', () => {
       let n = 1; const c = nodo('div'); c.append(stepper(n, v => n = v, { nombre:'Copias' }), boton('Imprimir', async () => { cerrarHoja(); await imprimir(n); }, 'primario')); hoja('Copias', c);
@@ -57,7 +86,8 @@ export function resultado(p, alElegir = () => ficha.abrir(p.id), reimprimir = fa
   imagen.onerror = () => { foto.textContent = 'Sin foto'; };
   const texto = nodo('span', undefined, 'texto-pieza'), codigo = nodo(p.codigo ? 'code' : 'small', p.codigo || 'Sin código');
   texto.append(codigo, nodo('b', p.nombre || 'Sin nombre'), nodo('small', `${pesos(p.precio)}${p.upc ? ` · ${p.upc}` : ''}${p.talla ? ` · talla ${p.talla}` : ''}${!conFoto ? ' · sin foto' : ''}`));
-  b.append(foto, texto, nodo('span', `×${p.stock}${p.existencia && p.existencia.total !== p.stock ? ` (total ${p.existencia.total})` : ''}`, 'insignia')); li.append(b);
+  // #1161: con unidades fuera de Soledad, el número dice de dónde es («Soledad ×0 · total 3»).
+  b.append(foto, texto, nodo('span', p.existencia && p.existencia.total !== p.stock ? `${nombreCentral} ×${p.stock} · total ${p.existencia.total}` : `×${p.stock}`, 'insignia')); li.append(b);
   if (reimprimir) li.className = 'fila-busqueda';
   if (reimprimir && p.codigo && etiquetable(p)) {
     const imprimir = boton('', async (boton) => {
@@ -72,8 +102,10 @@ export function resultado(p, alElegir = () => ficha.abrir(p.id), reimprimir = fa
   return li;
 }
 // Reimprimir pide quedarse con la etiqueta en la base, que rechaza lo vendido o no listo: ahi el boton no se ofrece.
-function etiquetable(p) { return p.destino === 'etiqueta' && p.stock > 0 && (p.estado_analisis ?? 'listo') === 'listo'; }
+// #1161: con existencia en cualquier tienda o en camino, no solo en Soledad.
+function etiquetable(p) { return p.destino === 'etiqueta' && (p.existencia?.total ?? p.stock) > 0 && (p.estado_analisis ?? 'listo') === 'listo'; }
 const NEUTRO_BUSCAR = 'Busca por código o nombre';
+const TOPE_TRAMOS = 5;   // #1095: peticiones seguidas por búsqueda si el tramo viene vacío pero queda catálogo
 const filtroCorto = (q) => q.length > 0 && q.length < 3 && !/^\d+$/.test(q);
 async function buscar(mas = false, abrir = false) {
   clearTimeout(filtroTimer);
@@ -84,19 +116,27 @@ async function buscar(mas = false, abrir = false) {
   cargando = true; bloquear($('mas'), 'Cargando piezas'); $('resultados').setAttribute('aria-busy', 'true');
   mensaje('Buscando…');
   try {
-    const datos = await api(`/api/piezas?${new URLSearchParams({ q:consulta, ...($('tienda')?.value ? { tienda:$('tienda').value } : {}), ...(mas && siguiente ? { cursor:siguiente } : {}) })}`);
+    const pedir = (cursor) => api(`/api/piezas?${new URLSearchParams({ q:consulta, ...($('tienda')?.value ? { tienda:$('tienda').value } : {}), ...(cursor ? { cursor } : {}) })}`);
+    let datos = await pedir(mas ? siguiente : null);
     if (turno !== generacion) return;
+    // #1095: un tramo vacío con `siguiente` no es «no hay»: seguir solo, hasta TOPE_TRAMOS peticiones; cambiar la búsqueda (turno) lo corta.
+    for (let n = 1; !datos.piezas.length && datos.siguiente && n < TOPE_TRAMOS; n++) {
+      mensaje('Buscando en piezas más antiguas…');
+      datos = await pedir(datos.siguiente);
+      if (turno !== generacion) return;
+    }
     siguiente = datos.siguiente; $('mas').hidden = !siguiente;
     $('resultados').append(...datos.piezas.map((p) => resultado(p, undefined, true)));
     const total = $('resultados').children.length; $('resumen').className = 'ayuda';
     $('resumen').textContent = consulta ? `${total}${siguiente ? '+' : ''} ${total === 1 && !siguiente ? 'resultado' : 'resultados'} para «${consulta}»` : 'Todo el inventario · más recientes primero';
-    mensaje(filtroCorto($('consulta').value.trim()) ? 'Escribe 3 letras o un código' : siguiente && !total ? 'Carga más piezas' : NEUTRO_BUSCAR);
+    mensaje(filtroCorto($('consulta').value.trim()) ? 'Escribe 3 letras o un código' : siguiente && !total ? 'Aún quedan piezas más antiguas por revisar. Toca «Cargar más» para seguir.' : NEUTRO_BUSCAR);
+    if (!mas) registro.anotar(consulta, datos.piezas.length, !siguiente, abrir);   // #1094: Enter, escaneo o ?pieza= (abrir) cuentan ya; escribir, tras 1.5 s quieto
     if (abrir && consulta && !mas && datos.piezas.length === 1 && !siguiente) await ficha.abrir(datos.piezas[0].id);
   } catch(e) { if (turno === generacion) mensaje(e.message, 'error'); }
   finally { if (turno === generacion) { cargando = false; bloquear($('mas'), ''); $('resultados').setAttribute('aria-busy', 'false'); } }
 }
 const problemas = {};
-const contexto = { $, nodo, boton, mensaje, hoja, confirmar, api, pesos, identidad, dueno, fotoSinCodigo, pc, foco, ficha, resultado, problemas,
+const contexto = { $, nodo, boton, mensaje, hoja, confirmar, api, pesos, identidad, dueno, entrenamiento, fotoSinCodigo, pc, foco, ficha, resultado, problemas,
   pieza:() => piezaActual, cambiarModo, imprimir:async (...args) => (await cargar('imprimir')).imprimir(...args) };
 // Modo enfocado (#461): solo celular y Capturar; la navegación se oculta con el mismo [hidden] que ya usa el modo único.
 const enfocado = contexto.enfocado = crearEnfocado({ $, problemas, aplica:() => !pc() && modo === 'capturar',
@@ -117,7 +157,7 @@ async function apagarCamaras() {
 async function cambiarModo(nuevo) {
   if (!modos.includes(nuevo)) return;
   const turno=++cambioModo;
-  await apagarCamaras();if(turno!==cambioModo)return; clearTimeout(filtroTimer); ++generacion; cargando = false; ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
+  await apagarCamaras();if(turno!==cambioModo)return; clearTimeout(filtroTimer); registro.cancelar(); ++generacion; cargando = false; ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
   modo = nuevo; enfocado.aplicar(); if (dueno && nuevo !== 'revisar') actualizarPrecios();
   localStorage.setItem('inventario-modo', modo); history.replaceState(null, '', `${location.pathname}${location.search}#${modo}`);
   $('consulta').value='';
@@ -148,25 +188,43 @@ $('modos').addEventListener('keydown', (e) => {
 });
 // Precios por revisar (#451): el dueño ve cuántas esperan en la pestaña Revisar, con número y no solo con color.
 const insigniaPrecios = nodo('span', '', 'insignia insignia-modo'); insigniaPrecios.hidden = true; insigniaPrecios.setAttribute('aria-hidden', 'true');
-const actualizarPrecios = () => { if (navigator.onLine) refrescarPrecios().catch(() => {}); };
+// La insignia de Revisar suma los precios por revisar (#451) y lo capturado en entrenamiento por aprobar (#1075, GET /api/aprobaciones; Revisar la refresca al cargar).
+let nPrecios = 0, nAprobar = 0;
+const actualizarPrecios = () => {
+  if (!navigator.onLine) return;
+  refrescarPrecios().catch(() => {});
+  api('/api/aprobaciones').then((a) => document.dispatchEvent(new CustomEvent('aprobaciones', { detail:a.conteo }))).catch(() => {});
+};
 if (dueno) {
   $('tab-revisar').append(insigniaPrecios);
   document.addEventListener('precios', (e) => {
-    const n = e.detail; insigniaPrecios.hidden = !n; insigniaPrecios.textContent = n > 99 ? '99+' : String(n);
-    if (n) $('tab-revisar').setAttribute('aria-label', `Revisar, ${n} ${n === 1 ? 'precio' : 'precios'} por revisar`); else $('tab-revisar').removeAttribute('aria-label');
+    nPrecios = e.detail; pintarInsignia();
   });
+  document.addEventListener('aprobaciones', (e) => { nAprobar = e.detail; pintarInsignia(); });
+  function pintarInsignia() {
+    const n = nPrecios + nAprobar; insigniaPrecios.hidden = !n; insigniaPrecios.textContent = n > 99 ? '99+' : String(n);
+    if (n) $('tab-revisar').setAttribute('aria-label', `Revisar, ${n} por atender (${nPrecios} ${nPrecios === 1 ? 'precio' : 'precios'}, ${nAprobar} por aprobar)`); else $('tab-revisar').removeAttribute('aria-label');
+  }
   addEventListener('online', actualizarPrecios);
 }
-// Escanear (lector o cámara; no teclear) la etiqueta de la pieza abierta confirma su existencia en piso (#724).
+// Escanear (lector o cámara; no teclear) la etiqueta ED- de la pieza abierta confirma su existencia en piso (#724).
 async function confirmarEnPiso(codigo, origen) {
   const p = piezaActual;
-  if (origen === 'caja' || !p?.codigo || p.stock < 1 || p.stock >= 3 || p.codigo !== codigo.trim().toUpperCase()) return;
-  if (!(dueno || identidad.usuario?.editar_inventario === true)) return mensaje('Tu cuenta no puede confirmar existencias.', 'aviso');
-  if (p.existencia_confirmada_en) return mensaje(`Ya confirmada en piso · ${p.codigo}`, 'ok');
+  if (origen === 'caja' || !p?.codigo || p.stock < 1) return;
+  if (p.codigo !== codigo.trim().toUpperCase()) {
+    avisoFisico('aviso');
+    return mensaje('Escanea la etiqueta ED- (no el UPC) para confirmar en piso.', 'aviso');
+  }
+  if (!(dueno || identidad.usuario?.editar_inventario === true)) {
+    avisoFisico('aviso');
+    return mensaje('Tu cuenta no puede confirmar existencias.', 'aviso');
+  }
+  if (p.existencia_confirmada_en) { avisoFisico('ok'); return mensaje(`Ya confirmada en piso · ${p.codigo}`, 'ok'); }
   try {
     await api(`/api/piezas/${p.id}/confirmar-existencia`, { codigo:p.codigo, esperado:p.stock });
+    avisoFisico('ok');
     await ficha.abrir(p.id); mensaje(`Existencia confirmada en piso · ${p.codigo}`, 'ok');
-  } catch (e) { mensaje(e.message, 'error'); }
+  } catch (e) { avisoFisico('aviso'); mensaje(e.message, 'error'); }
 }
 async function recibir({ codigo, origen }) {
   if ($('hoja').open) return;
@@ -177,10 +235,13 @@ async function recibir({ codigo, origen }) {
 const lector=escucharLector((lectura) => recibir(lectura).catch(e=>mensaje(e.message,'error')), { caja:$('consulta'), alCortar:() => mensaje('Lectura incompleta: escanea otra vez.','error') });
 contexto.recibir=(codigo,origen)=>lector.recibir(codigo,origen);
 $('busqueda').onsubmit = (e) => { e.preventDefault(); void lector.recibir($('consulta').value,'caja'); };
+// #1161: las tiendas del filtro salen de /api/yo (TIENDAS en el servidor), no de una lista escrita a mano.
+if ($('tienda') && identidad.tiendas?.length) $('tienda').replaceChildren(Object.assign(nodo('option', 'En cualquier tienda'), { value:'' }),
+  ...identidad.tiendas.map((t) => Object.assign(nodo('option', `En ${t.nombre}`), { value:t.clave })), Object.assign(nodo('option', 'En camino (bulto)'), { value:'en_camino' }));
 $('tienda')?.addEventListener('change', () => void buscar());   // #798: filtrar por dónde está la pieza
 $('consulta').addEventListener('input', () => {
   if (modo !== 'buscar') return;
-  clearTimeout(filtroTimer); ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
+  clearTimeout(filtroTimer); registro.cancelar(); ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
   const q = $('consulta').value.trim();
   if (filtroCorto(q) && !consulta) { bloquear($('mas'), cargando ? 'Cargando piezas' : ''); mensaje('Escribe 3 letras o un código'); return; }
   ++generacion; cargando = false;
@@ -211,8 +272,8 @@ $('menu').onclick = () => {
     const e = boton('Modo enfocado', () => { cerrarHoja(); enfocado.poner(!enfocado.activo()); });
     e.setAttribute('role','switch'); e.setAttribute('aria-checked', String(enfocado.activo())); c.append(e);
   }
-  const inicio = nodo('a','Inicio'); inicio.href = '/'; c.append(inicio);
-  if (!identidad.vendedor && (dueno || identidad.usuario?.roles.includes('capturista'))) { const a = nodo('a','Ajustes'); a.href = '/admin'; c.append(a); }
+  const inicio = nodo('a','Inicio'); inicio.href = '/'; if (!entrenamiento) c.append(inicio);   // entrenamiento: «/» y /admin la devuelven a Inventario
+  if (!entrenamiento && !identidad.vendedor && (dueno || identidad.usuario?.roles.includes('capturista'))) { const a = nodo('a','Ajustes'); a.href = '/admin'; c.append(a); }
   c.append(boton('Cerrar sesión', async () => (await import('./cerrar-sesion.js')).cerrarSesion({ confirmar })));
   hoja('Menú', c);
 };

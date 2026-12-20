@@ -4,10 +4,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { PROMPT, UBICACION, contextoHora } from './asistente.mjs';
+import { UBICACION, contextoHora, promptDe } from './asistente.mjs';
 import { BOTONES_TIENDA, ENLACES, SUCURSALES, SITIO, fichaDe, tiendasAbiertas } from './sucursales.mjs';
 import { respuestaPara } from './respuestas.mjs';
+import { GRUPOS, ORIGENES, enlaceMedible } from '../site/src/grupos.mjs';
 
+const PROMPT = promptDe(Date.parse('2026-12-21T18:00:00Z')); // #1125: fecha sin bono; el guion de siempre
 const leer = (ruta) => readFileSync(new URL(`../site/public/${ruta}`, import.meta.url), 'utf8');
 const enlacesJs = leer('enlaces.js');
 const indexHtml = leer('index.html');
@@ -50,7 +52,8 @@ test('el sitio de inicio (index.html) tiene las mismas tiendas, grupos y datos d
   assert.ok(indexHtml.includes('<dd>Efectivo, transferencia y tarjeta</dd>'));
   assert.ok(indexHtml.includes('WhatsApp: 444 543 7754'));
   // Lo mismo, dicho por el asistente.
-  assert.match(respuestaPara('apartar'), /\$100.*7 días.*cualquiera de las 3 tiendas/);
+  // #1161 (WA-08): «en cualquiera de las 3 tiendas» es la regla del mostrador; por el chat se recoge en la tienda donde está la pieza.
+  assert.match(respuestaPara('apartar'), /\$100.*7 días en la tienda donde está/);
   assert.match(respuestaPara('envios'), /viernes.*jueves a las 8 p\. m\..*\$99.*gratis desde \$1,000/s);
   assert.match(PROMPT, /efectivo, transferencia y tarjeta/);
   assert.match(PROMPT, /cuestan \$99 y son gratis desde \$1,000/);
@@ -114,10 +117,37 @@ test('#1034: el guion pide mensajes cortos, no inventa festivos y escala lo que 
   assert.match(PROMPT, /Si saluda y pregunta.*contesta la pregunta sin bienvenida/);
   assert.match(PROMPT, /busca primero con buscar_productos/);
   assert.match(PROMPT, /Si responden con una sola palabra.*no repitas la pregunta/);
-  assert.match(PROMPT, /Promete fotos solo si buscar_productos devolvió piezas con foto/);
+  // #1063: las fotos salen solo si el modelo las pide (FOTOS:) y no se repiten.
+  assert.match(PROMPT, /línea FOTOS: con los códigos.*SOLO de piezas que respondan a lo que pidió.*sin esa línea no sale ninguna foto/);
+  assert.match(PROMPT, /\[Fotos: …\] marca las que ya le llegaron: no las repitas/);
   assert.match(PROMPT, /«Número» de zapato o de talla no es el teléfono/);
 });
 
 test('el guion no confirma pagos hechos: los avisos y comprobantes los revisa el equipo', () => {
   assert.match(PROMPT, /Pagos: solo contestas la PREGUNTA por formas de pago.*NUNCA lo confirmes.*lo revisa el equipo.*ESCALAR/s);
+});
+
+// Issue #1044: una sola lista de grupos (site/src/grupos.mjs) para la ruta medible del sitio y para el asistente; las copias en HTML la vigila esta prueba.
+test('#1044: GRUPOS coincide con enlaces.js e index.html, y la página /grupos tiene exactamente tres botones de tienda por la ruta medible', () => {
+  assert.deepEqual(Object.keys(GRUPOS), Object.keys(SUCURSALES));
+  for (const [clave, grupo] of Object.entries(GRUPOS)) {
+    assert.equal(tienda(clave).group, grupo, `${clave}: enlaces.js`);
+    assert.ok(indexHtml.includes(grupo), `${clave}: index.html`);
+    assert.equal(SUCURSALES[clave].grupo, grupo);
+  }
+  assert.deepEqual(ORIGENES, ['bot', 'pagina', 'alta']);   // alta: bienvenida al socio desde la caja (#1147)
+  const pagina = leer('grupos.html');
+  assert.deepEqual([...pagina.matchAll(/<a class="tienda" data-tienda="(\w+)" href="([^"]+)"/g)].map((m) => [m[1], m[2]]),
+    Object.keys(GRUPOS).map((c) => [c, new URL(enlaceMedible(c, 'pagina')).pathname]));
+  assert.equal(pagina.match(/<a class="tienda"/g).length, 3);
+});
+
+test('#1044: «Unirme al grupo» de la ficha va por la ruta medible con origen bot y conserva el enlace directo para el respaldo', () => {
+  for (const [clave, s] of Object.entries(SUCURSALES)) {
+    const grupo = fichaDe(clave)[1].enlace;
+    assert.equal(grupo.titulo, 'Unirme al grupo');
+    assert.equal(grupo.url, `https://eldolaron.com/g/${clave}/bot`);
+    assert.equal(grupo.directo, s.grupo);
+    assert.equal(fichaDe(clave)[0].enlace.directo, undefined); // «Cómo llegar» no se mide
+  }
 });

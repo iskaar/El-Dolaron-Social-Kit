@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>El Dolarón</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul: #16366B; --rojo: #D72B32; --linea: #dfe3ea; }
   * { box-sizing: border-box; }
@@ -27,7 +30,7 @@
 <body>
 <header><h1>El Dolarón</h1><span id="quien"></span><button id="salir" type="button">Cerrar sesión</button></header>
 <main>
-  <a class="tool" href="/avisos" id="avisos" data-roles="cajero"><b>Avisos</b><span>Ventas de Mercado Libre por atender</span></a>
+  <a class="tool" href="/avisos" id="avisos" data-roles="cajero"><b>Avisos</b><span>Lo que espera a esta tienda: apartados, traspasos, WhatsApp y ventas</span></a>
   <a class="tool" href="/caja" data-roles="cajero"><b>Caja</b><span>Cobrar ventas, cancelar, corte del día</span></a>
   <a class="tool" href="/retos" data-roles="cajero capturista computadora"><b>Mis retos</b><span>Tu semana, tus logros y tus Dolarones ganados</span></a>
   <a class="tool" href="/plano" data-roles="cajero capturista computadora"><b>Plano del local</b><span>Dónde va cada pieza, tus áreas y los letreros del 1 al 36</span></a>
@@ -36,16 +39,19 @@
   <a class="tool" href="/admin" data-roles="capturista"><b>Ajustes</b><span>Configuración, catálogo público, ropa IA y recortes</span></a>
   <a class="tool" href="/cm" data-roles=""><b>Centro de mando</b><span>Tipo de cambio, fondos de caja, precios, bonos, retos, IA e interruptores</span></a>
   <a class="tool" href="/inventario" data-roles="capturista finanzas"><b>Inventario</b><span>Capturar, buscar, revisar e imprimir piezas</span></a>
-  <a class="tool" href="/pieza" data-roles="capturista finanzas"><b>Buscar pieza</b><span>Consultar foto, precio, existencia e historial por código o nombre</span></a>
+  <a class="tool" href="/inventario#buscar" data-roles="capturista finanzas"><b>Buscar pieza</b><span>Consultar foto, precio, existencia e historial por código o nombre</span></a>
   <a class="tool" href="/reportes" data-roles=""><b>Reportes</b><span>Ventas por día y categoría, ticket promedio, exportar datos</span></a>
+  <a class="tool" href="/clientes" data-roles=""><b>Socios y Dolarones</b><span>Directorio de socios, saldos y bitácora completa de movimientos por cliente</span></a>
   <a class="tool" href="/gastos" data-roles="auxiliar"><b>Gastos</b><span>Registrar y consultar gastos del mes</span></a>
-  <a class="tool" href="/dinero" data-roles=""><b>Dinero</b><span>Recoger el efectivo de los cortes por tienda y confirmar lo recibido</span></a>
+  <a class="tool" href="/dinero" data-roles="finanzas"><b>Dinero</b><span>Recoger el efectivo de los cortes por tienda y confirmar lo recibido</span></a>
   <a class="tool" href="/nomina" data-roles="auxiliar"><b>Nómina</b><span>Control interno de sueldos y adelantos</span></a>
   <a class="tool" href="/marketplace" data-roles="capturista"><b>Marketplace</b><span>Descargar fotos y copiar textos de piezas disponibles</span></a>
   <a class="tool" href="/mercadolibre" data-roles=""><b>Mercado Libre</b><span>Publicar piezas con foto y ver el estado de las publicaciones</span></a>
+  <a class="tool" href="/piso" data-roles="cajero capturista computadora auxiliar supervisor"><b>Confirmar vitrina (ML)</b><span>Escanear etiquetas ED- en piso para subir a Mercado Libre</span></a>
+  <a class="tool" href="/conteo" data-roles="cajero capturista computadora"><b>Conteo de alto valor</b><span>Contar cada noche las piezas caras de tu tienda y avisar faltantes</span></a>
   <a class="tool" href="/bultos" data-roles="capturista cajero"><b>Bultos</b><span>Armar, mandar y recibir mercancía entre Soledad y las sucursales</span></a>
-  <a class="tool" href="/etiquetas" data-roles="capturista"><b>Etiquetas</b><span>Imprimir etiquetas individuales por lote (piezas &gt; $200)</span></a>
-  <a class="tool" href="/bandas" data-roles="capturista"><b>Bandas</b><span>Imprimir por lote los códigos de banda ($19–$199, por familia)</span></a>
+  <a class="tool" href="/etiquetas" data-roles="capturista"><b>Etiquetas</b><span>Imprimir por lote las etiquetas de piezas con precio propio</span></a>
+  <a class="tool" href="/bandas" data-roles="capturista"><b>Bandas</b><span>Imprimir por lote los códigos de banda por familia, de $20 a $300</span></a>
   <a class="tool" href="/escanear" data-roles="capturista"><b>Escanear código</b><span>Piezas del manifiesto: escanear, poner cantidad y mandar a Etiquetas</span></a>
   <a class="tool" href="/camara-remota" data-roles="capturista"><b>Cámara para la PC</b><span>Deja el celular escuchando: la PC pide una foto y este la toma</span></a>
   <a class="tool" href="/captura" data-roles="capturista"><b>Captura</b><span>Cámara para subir fotos de piezas nuevas</span></a>
@@ -53,11 +59,15 @@
   <a class="tool" href="/cuentas" data-roles=""><b>Cuentas</b><span>Quién entra y con qué rol; solicitudes por aprobar</span></a>
   <a class="tool" href="/codigos" data-roles=""><b>Códigos de barras</b><span>Etiquetas con códigos de otro sistema (Salumax); no toca el inventario</span></a>
   <a class="tool" href="/prueba-codigo" data-roles="capturista"><b>Prueba de código</b><span>Hoja de anchos para calibrar el lector de barras</span></a>
+  <a class="tool" href="/mensajes" data-roles=""><b>Mensajes de WhatsApp</b><span>Bandeja de clientes que escriben por WhatsApp</span></a>
+  <a class="tool" href="/contactos" data-roles=""><b>Contactos</b><span>Registro de contactos de WhatsApp</span></a>
+  <a class="tool" href="/tablero" data-roles=""><b>Tablero</b><span>Lo que ve el inversionista: cómo va la tienda, solo agregados</span></a>
+  <a class="tool" href="/ayuda" data-roles="cajero computadora capturista"><b>¿Cómo se hace?</b><span>Guía de la caja paso a paso</span></a>
 </main>
 <script type="module">
 // Solo esconde lo que no toca: el permiso de verdad lo cobra el servidor en
 // cada pantalla y cada llamada (src/cuentas.ts). data-roles="" = solo el dueno.
-const { correo, usuario } = await (await fetch('/api/yo')).json();
+const { correo, usuario, tienda, tienda_nombre } = await (await fetch('/api/yo')).json();
 const roles = usuario?.activo ? usuario.roles : [];
 if (roles.length === 0) location.replace('/sin-acceso');
 const dueno = roles.includes('dueno');
@@ -65,16 +75,19 @@ for (const a of document.querySelectorAll('a.tool')) {
   const piden = a.dataset.roles.split(' ').filter(Boolean);
   a.hidden = !dueno && !piden.some((r) => roles.includes(r));
 }
+// #1161: /piso confirma la vitrina de Soledad (de ahí se surte ML); en una sucursal todo le responde 403.
+const piso = document.querySelector('a.tool[href="/piso"]');
+if (!dueno && tienda && tienda !== 'soledad') piso.hidden = true;
 document.getElementById('salir').onclick = async () => (await import('/cerrar-sesion.js')).cerrarSesion();
-document.getElementById('quien').textContent = `${usuario?.nombre || correo} · ${roles.map((r) => (r === 'dueno' ? 'gerencia' : r)).join(', ')}`;
-// Issue #429: cuántas ventas de ML esperan a alguien.
+document.getElementById('quien').textContent = `${usuario?.nombre || correo} · ${roles.map((r) => (r === 'dueno' ? 'gerencia' : r)).join(', ')}${tienda_nombre ? ` · ${tienda_nombre}` : ''}`;   // #1161: con qué tienda está la cuenta
+// Issue #429: cuántas cosas esperan a alguien. #1161: todo lo de /api/avisos, no solo ML (a las sucursales no les llega ML, #921).
 const avisos = document.getElementById('avisos');
 if (!avisos.hidden) {
   const r = await fetch('/api/avisos').catch(() => null);
-  const n = r?.ok ? (await r.json()).ventas_ml.length : 0;
+  const n = r?.ok ? await Promise.all([r.json(), import('/avisos-conteo.js')]).then(([datos, m]) => m.contarAvisos(datos)).catch(() => 0) : 0;
   if (n > 0) {
     avisos.classList.add('urgente');
-    avisos.querySelector('span').textContent = `📦 ${n} venta${n === 1 ? '' : 's'} de Mercado Libre por atender`;
+    avisos.querySelector('span').textContent = `🔔 ${n} aviso${n === 1 ? '' : 's'}${tienda_nombre ? ` de ${tienda_nombre}` : ''} por atender`;
   }
 }
 </script>

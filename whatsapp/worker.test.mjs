@@ -6,6 +6,8 @@ import worker from './worker.mjs';
 const endpoint = 'https://whatsapp.eldolaron.com/webhook';
 const env = { WHATSAPP_VERIFY_TOKEN: 'test-verify', META_APP_SECRET: 'test-app-secret' };
 const payload = JSON.stringify({ object: 'whatsapp_business_account', entry: [] });
+// Solo se guardan los eventos con mensajes de clientes o ecos del equipo (#1063).
+const conMensaje = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: { messages: [{ id: 'w1', type: 'reaction' }] } }] }] });
 const signed = (body = payload, secret = env.META_APP_SECRET) => new Request(endpoint, {
   method: 'POST', body,
   headers: { 'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}` },
@@ -24,12 +26,12 @@ test('Meta verification returns the exact challenge and rejects invalid tokens o
 
 test('signed events are saved privately with expiry before acknowledgement', async () => {
   const writes = [];
-  const response = await worker.fetch(signed(), { ...env, EVENTS: { put: async (...args) => writes.push(args) } });
+  const response = await worker.fetch(signed(conMensaje), { ...env, EVENTS: { put: async (...args) => writes.push(args) } });
   assert.equal(response.status, 200);
   assert.equal(await response.text(), 'EVENT_RECEIVED');
   assert.equal(writes.length, 1);
   assert.match(writes[0][0], /^event:/);
-  assert.equal(new TextDecoder().decode(writes[0][1]), payload);
+  assert.equal(new TextDecoder().decode(writes[0][1]), conMensaje);
   assert.equal(writes[0][2].expirationTtl, 604800);
 });
 
@@ -43,8 +45,15 @@ test('forgeries, malformed payloads and incomplete configuration never save even
   assert.equal((await worker.fetch(signed(), env)).status, 503);
 });
 
+test('#1063: status-only events (sent, delivered, read) are acknowledged without being stored', async () => {
+  const estados = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: { statuses: [{ id: 'w1', status: 'read' }] } }] }] });
+  const response = await worker.fetch(signed(estados), { ...env, EVENTS: { put: async () => assert.fail('must not store') } });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'EVENT_RECEIVED');
+});
+
 test('storage failure returns a retryable error instead of falsely acknowledging delivery', async () => {
-  const response = await worker.fetch(signed(), { ...env, EVENTS: { put: async () => { throw Error('failed'); } } });
+  const response = await worker.fetch(signed(conMensaje), { ...env, EVENTS: { put: async () => { throw Error('failed'); } } });
   assert.equal(response.status, 503);
 });
 

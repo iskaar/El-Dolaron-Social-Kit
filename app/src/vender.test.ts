@@ -11,7 +11,7 @@ import * as venta from '../public/venta.js';
 import { textoWhatsApp, telefonoInteresado, codigoDeRespuesta, enlaceApartar, textoSeguimiento, compartirTarjetas, crearTarjeta, partirNombre,
   fechaLegible, horaLegible, tituloLista, textoAvisoCliente, textoBienvenidaSocio, enlaceCliente, estadoMia, agruparMias,
   GRUPOS_MIAS, grupoMia, tableroMias, urgeMia, pasoMia, historiaMia, avanceEscalon, textoFaltaEscalon, escalonDe, comisionMes, gananciasDe, mesesDe,
-  diaLegible, semanaLegible, nombreMes } from '../public/vender.js';
+  diaLegible, semanaLegible, nombreMes, tiendaSugerida, notaRecoge, otraLaQuiere } from '../public/vender.js';
 
 function pieza(db: DatabaseSync, cambios: Record<string, unknown> = {}) {
   const id = crypto.randomUUID();
@@ -282,7 +282,8 @@ test('cola paginada compartida: excluye más de siete días y descartados; mios 
 test('disponibilidad sale de stock y pedidos; apartar sigue exigiendo anticipo y su API existente', async (t) => {
   const { db, pedir, esperar } = tienda(); t.after(() => db.close());
   const p = pieza(db);
-  await pedir('/api/interesados', registro(p.id));
+  // Otra clienta anotada: la de quien aparta se cierra al apartar (#1161 VEN-04); esta sigue y muestra la disponibilidad.
+  await pedir('/api/interesados', registro(p.id, { cliente: 'Bea', telefono: '4447654321' }));
   const leer = async () => (await pedir('/api/interesados')).cuerpo.interesados[0];
   assert.equal((await leer()).disponibilidad, 'Disponible');
   const pedido = { id: crypto.randomUUID(), lineas: [{ producto_id: p.id, cantidad: 1 }], cliente: 'Ana', telefono: '4441234567',
@@ -540,6 +541,16 @@ test('bienvenida al socio (#739): nombre, número y portal; el mínimo de $1,000
   assert.match(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 5000 }), /compras de \$1,000 MXN o más antes de descontar Dolarones.$/);
   const url = new URL(enlaceCliente('4441234567', sin));
   assert.equal(url.searchParams.get('text'), sin);
+});
+
+test('bienvenida al socio (#1147): cierra con el grupo de WhatsApp de la sucursal del alta; sin grupo sale igual que antes', () => {
+  const grupo = { tienda: 'salk', nombre: 'Avenida Salk', url: 'https://eldolaron.com/g/salk/alta' };
+  const con = textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0, grupo });
+  assert.equal(con, textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0 })
+    + '\n\nNuestro grupo de Avenida Salk: https://eldolaron.com/g/salk/alta');   // neutro, sin invitación (Isaac, 17/12/2026)
+  assert.match(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 5000, grupo }), /antes de descontar Dolarones\.\n\nNuestro grupo de Avenida Salk: /);
+  assert.equal(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0, grupo: null }), textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0 }));
+  assert.equal(new URL(enlaceCliente('4441234567', con)).searchParams.get('text'), con);   // el salto de línea viaja en el enlace
 });
 
 test('chip de Mis ventas: umbrales de 6 h y 1 h, vencido por reloj, pago registrado y estados cerrados', () => {
@@ -900,7 +911,7 @@ test('#882: en una sucursal lo último en llegar va primero, 24 por página con 
     assert.ok(!/count\(|offset /i.test(sql));
     assert.ok(!sql.includes("'salk'"), 'la tienda va ligada, no escrita en el SQL');
     const plan = db.prepare('explain query plan ' + sql).all(...(sql.includes('<= ?') ? ['salk', '2026-11-30', '2026-11-30', 999999, 24] : ['salk', 24]));
-    assert.ok(plan.some((p) => String(p.detail).includes('existencia_tienda_cambios')), JSON.stringify(plan));
+    assert.ok(plan.some((p) => String(p.detail).includes('existencia_tienda_llegada')), JSON.stringify(plan));   // T3-08 (#1161): la llegada (migración 121)
     assert.ok(!plan.some((p) => /SCAN e/.test(String(p.detail))), JSON.stringify(plan));
   }
 });
@@ -1136,8 +1147,8 @@ test('#924: compartida se combina con categoría, nombre y hoy', async (t) => {
   // «Hoy»: en una sucursal es la llegada a esa sucursal; en Soledad, el alta.
   const apertura = `${new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10)}T06:00:00.000Z`;
   db.prepare('update productos set creado_en = ? where id = ?').run('2026-01-01T00:00:00.000Z', SK.id);
-  db.prepare("update existencia_tienda set actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(apertura, SK.id);
-  db.prepare("update existencia_tienda set actualizado_en = '2026-01-01T00:00:00.000Z' where producto_id <> ?").run(SK.id);
+  db.prepare("update existencia_tienda set actualizado_en = ?1, llegada_en = ?1 where producto_id = ?2 and tienda = 'salk'").run(apertura, SK.id);   // T3-08: la llegada
+  db.prepare("update existencia_tienda set actualizado_en = '2026-01-01T00:00:00.000Z', llegada_en = '2026-01-01T00:00:00.000Z' where producto_id <> ?").run(SK.id);
   assert.deepEqual(await lista(pedir, 'tienda=salk&compartida=1&hoy=1'), new Set([SK.id]));
   assert.ok(!(await lista(pedir, 'tienda=soledad&compartida=1&hoy=1')).has(SK.id));
   assert.ok(!(await lista(pedir, 'tienda=salk&compartida=1&hoy=1')).has(KR.id));
@@ -1534,4 +1545,106 @@ test('#987 vender.html pide la frase en paralelo con la tarjeta, con plazo de 10
   assert.match(funcion, /AbortSignal\.timeout\?\.\(10_000\)/);
   assert.match(funcion, /catch \{ \/\* el nombre basta \*\/ \}/);
   assert.ok(!/resultado\(|decir\(/.test(funcion), 'un fallo no muestra aviso');
+});
+
+/* ---------- #1161: arreglos de la auditoría (vender) ---------- */
+
+const TRES = [{ clave: 'soledad', nombre: 'Soledad' }, { clave: 'salk', nombre: 'Avenida Salk' }, { clave: 'romero', nombre: 'Coronel Romero' }];
+
+test('#1161 VEN-01: la tienda donde se recoge por omisión es donde ya está la pieza; repartida, la propia o Soledad', () => {
+  assert.equal(tiendaSugerida([['Avenida Salk']], TRES, ''), 'salk', 'solo en Salk: Salk, aunque la cuenta no tenga tienda');
+  assert.equal(tiendaSugerida([['Avenida Salk']], TRES, 'romero'), 'salk', 'la tienda de la cuenta no gana a donde está la pieza');
+  assert.equal(tiendaSugerida([['Soledad', 'Avenida Salk']], TRES, 'salk'), 'salk', 'en varias: la propia si la tiene');
+  assert.equal(tiendaSugerida([['Soledad', 'Avenida Salk']], TRES, 'romero'), 'soledad', 'en varias sin la propia: la primera (Soledad)');
+  assert.equal(tiendaSugerida([['Soledad'], ['Avenida Salk']], TRES, 'romero'), 'romero', 'repartidas: la propia');
+  assert.equal(tiendaSugerida([['Soledad'], ['Avenida Salk']], TRES, ''), 'soledad', 'repartidas y sin propia: Soledad');
+  assert.equal(tiendaSugerida([undefined], TRES, 'otra'), 'soledad', 'sin datos de la pieza ni tienda válida: Soledad');
+  assert.equal(tiendaSugerida([['Avenida Salk']], [], ''), '', 'sin lista de tiendas no se elige nada');
+  assert.equal(notaRecoge([['Avenida Salk']], 'Avenida Salk'), 'La pieza ya está en Avenida Salk.');
+  assert.equal(notaRecoge([['Avenida Salk']], 'Soledad'), 'La pieza está en Avenida Salk: esa tienda la manda a Soledad y se avisa cuando llegue.');
+  assert.equal(notaRecoge([undefined], 'Soledad'), '');
+});
+
+test('#1161 VEN-01: «Ya la vendí» parte de la tienda donde está la pieza y lo dice en el diálogo', () => {
+  const html = readFileSync('public/vender.html', 'utf8');
+  assert.match(html, /<select id="vendida-recoge"><\/select>/, 'sin lista de tiendas escrita a mano: la llena /api/yo');
+  assert.match(html, /tiendaSugerida\(\[p\.tiendas\], tiendasRecoge, tiendaCuenta\)/);
+  assert.match(html, /abrirVendida\(\{ id: i\.producto_id, codigo: i\.codigo, nombre: i\.nombre, precio: i\.precio, tiendas: i\.tiendas \}, i\)/);
+});
+
+test('#1161 VEN-02: el aviso al cliente dice el envío y el total, o la tienda donde la recoge', () => {
+  const vence = '2025-10-30T20:00:00Z';
+  const pieza = { nombre: 'Blusa de algodón', codigo: 'ED-002335', precio: 20000 };
+  assert.match(textoAvisoCliente(pieza, 'Ana', vence, { entrega: 'envio', envio: 9900 }), /por \$200 \+ envío \$99 = \$299\. La tengo apartada/);
+  assert.match(textoAvisoCliente({ ...pieza, precio: 120000 }, 'Ana', vence, { entrega: 'envio', envio: 0 }), /por \$1,200, con envío gratis\. /);
+  assert.match(textoAvisoCliente(pieza, 'Ana', vence, { entrega: 'tienda', recogeEn: 'Avenida Salk' }), /por \$200\. La recoges en Avenida Salk\. La tengo/);
+  assert.equal(textoAvisoCliente(pieza, 'Ana', vence, {}), textoAvisoCliente(pieza, 'Ana', vence), 'sin datos, el texto de siempre');
+  const html = readFileSync('public/vender.html', 'utf8');
+  assert.match(html, /recogeEn: pedido\.recoge_en_nombre/);
+  assert.match(html, /recogeEn: p\.recoge_en_nombre/);
+});
+
+test('#1161 VEN-03: «Otra persona también la quiere» solo con anotaciones ajenas', () => {
+  const yo = 'rev@prueba.mx';
+  assert.equal(otraLaQuiere([], yo), false);
+  assert.equal(otraLaQuiere([{ vendedora: yo }], yo), false, 'solo la suya');
+  assert.equal(otraLaQuiere([{ vendedora: '' }], yo), true, 'ajena (llega anonimizada)');
+  assert.equal(otraLaQuiere([{ vendedora: yo }, { vendedora: '' }], yo), true, 'mixta');
+  assert.match(readFileSync('public/vender.html', 'utf8'), /if \(otraLaQuiere\(p\.cola, correo\)\) marcar/);
+});
+
+test('#1161 VEN-03 (API): la revendedora recibe su anotación con su correo y las ajenas sin él', async (t) => {
+  const tt = tienda(); t.after(() => tt.db.close());
+  const p = pieza(tt.db);
+  usuario(tt.db, 'marta@prueba.mx', 'cajero');
+  tt.env.DEV_USUARIO = 'marta@prueba.mx';
+  assert.equal((await tt.pedir('/api/interesados', registro(p.id, { cliente: 'Luis' }))).status, 201);
+  comoRevendedora(tt);
+  assert.equal((await tt.pedir('/api/interesados', registro(p.id))).status, 201);
+  const cola = (await tt.pedir('/api/vender')).cuerpo.piezas[0].cola;
+  assert.equal(otraLaQuiere(cola, 'rev@prueba.mx'), true);
+  assert.equal(otraLaQuiere(cola.filter((i: any) => i.vendedora === 'rev@prueba.mx'), 'rev@prueba.mx'), false);
+});
+
+test('#1161 VEN-12: cada interesado dice en qué tiendas está la pieza y se puede pedir solo lo de una tienda', async (t) => {
+  const { db, env, pedir } = tienda(); t.after(() => db.close());
+  usuario(db, 'marta@prueba.mx', 'cajero');
+  env.DEV_USUARIO = 'marta@prueba.mx';
+  const enSoledad = pieza(db);
+  const enSalk = pieza(db, { stock: 0 }); enSucursal(db, enSalk.id, 'salk', 1);
+  for (const p of [enSoledad, enSalk]) assert.equal((await pedir('/api/interesados', registro(p.id))).status, 201);
+  const todos = (await pedir('/api/interesados')).cuerpo.interesados;
+  assert.deepEqual(todos.map((i: any) => [i.producto_id, i.tiendas]), [[enSoledad.id, ['Soledad']], [enSalk.id, ['Avenida Salk']]]);
+  assert.ok(!('sucursales' in todos[0]) && !('en_soledad' in todos[0]), 'solo nombres, nunca cuántas hay');
+  assert.deepEqual((await pedir('/api/interesados?tienda=salk')).cuerpo.interesados.map((i: any) => i.producto_id), [enSalk.id]);
+  assert.deepEqual((await pedir('/api/interesados?tienda=soledad')).cuerpo.interesados.map((i: any) => i.producto_id), [enSoledad.id]);
+  assert.equal((await pedir('/api/interesados?tienda=otra')).status, 400);
+});
+
+test('T3-08 (#1161): «Lo nuevo» de una sucursal va por la llegada (0 → unidades); vender no la sube y sin la migración 121 sigue como antes', async (t) => {
+  const { db, pedir } = tienda(); t.after(() => db.close());
+  const dia = (n: number) => new Date(Date.parse('2026-11-01T12:00:00.000Z') + 86_400_000 * n).toISOString();
+  const vieja = pieza(db, { stock: 0 }); enSucursal(db, vieja.id, 'salk', 3, dia(1));
+  const nueva = pieza(db, { stock: 0 }); enSucursal(db, nueva.id, 'salk', 1, dia(2));
+  const orden = async () => ids(await pedir('/api/vender?tienda=salk'));
+  assert.deepEqual(await orden(), [nueva.id, vieja.id]);
+  // Se vende una unidad de la vieja después: actualizado_en sube, la llegada no.
+  db.prepare("update existencia_tienda set unidades = unidades - 1, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(3), vieja.id);
+  assert.deepEqual(await orden(), [nueva.id, vieja.id]);
+  // Se agota y vuelve a llegar (bulto o traspaso): ahora sí es lo último en llegar.
+  db.prepare("update existencia_tienda set unidades = 0, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(4), vieja.id);
+  db.prepare("update existencia_tienda set unidades = 2, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(5), vieja.id);
+  assert.deepEqual(await orden(), [vieja.id, nueva.id]);
+  assert.equal((db.prepare("select llegada_en from existencia_tienda where producto_id = ? and tienda = 'salk'").get(nueva.id) as { llegada_en: string }).llegada_en, dia(2));
+});
+
+test('T3-08 (#1161): sin la migración 121 «Lo nuevo» de una sucursal ordena por actualizado_en, como antes', async (t) => {
+  const { db, pedir } = tienda(); t.after(() => db.close());
+  db.exec('drop trigger existencia_tienda_llega_insert; drop trigger existencia_tienda_llega_update; drop index existencia_tienda_llegada; alter table existencia_tienda drop column llegada_en');
+  const dia = (n: number) => new Date(Date.parse('2026-11-01T12:00:00.000Z') + 86_400_000 * n).toISOString();
+  const a = pieza(db, { stock: 0 }); enSucursal(db, a.id, 'salk', 3, dia(1));
+  const b = pieza(db, { stock: 0 }); enSucursal(db, b.id, 'salk', 1, dia(2));
+  assert.deepEqual(ids(await pedir('/api/vender?tienda=salk')), [b.id, a.id]);
+  db.prepare("update existencia_tienda set unidades = unidades - 1, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(3), a.id);
+  assert.deepEqual(ids(await pedir('/api/vender?tienda=salk')), [a.id, b.id]);
 });
