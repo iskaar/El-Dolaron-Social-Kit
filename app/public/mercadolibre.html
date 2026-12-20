@@ -140,10 +140,10 @@
   <section class="panel" id="panel-lote" aria-labelledby="h-lote" hidden>
     <h2 id="h-lote">Publicar en lote</h2>
     <p class="nota" style="margin:-4px 0 10px">
-      Publica mercancía general nueva con 3 o más existencias (o confirmada en piso), sin duplicados ni marcas restringidas, validando cada pieza con Mercado Libre antes de crearla. Con +20 % entre $80 y $99 sube a $100; debajo de $80 no aplica. <strong>No despausa ninguna publicación pausada.</strong>
+      Publica mercancía general nueva con 3 o más existencias (o confirmada en piso), sin duplicados ni marcas restringidas, validando cada pieza con Mercado Libre antes de crearla. Con +<span id="lote-pct">20</span> % entre $80 y $99 sube a $100; debajo de $80 no aplica. <strong>No despausa ninguna publicación pausada.</strong>
     </p>
     <div class="config-form" style="margin-top:0; padding-top:0; border-top:0">
-      <label for="lote-precio">Precio mínimo en ML ($ MXN)
+      <label for="lote-precio">Precio mínimo en Mercado Libre ($ MXN)
         <input id="lote-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100">
       </label>
       <label for="lote-limite">Piezas por lote (1–15)
@@ -175,7 +175,7 @@
       <span id="piso-estado" class="insignia neutro" role="status" style="margin-top:0">Escáner apagado</span>
     </div>
     <div class="config-form" style="margin-top:0; padding-top:10px">
-      <label for="piso-precio">Precio mínimo de tienda ($ MXN)
+      <label for="piso-precio">Precio mínimo en Mercado Libre ($ MXN)
         <input id="piso-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100">
       </label>
       <label style="display:flex; gap:8px; align-items:center; font-weight:500; padding-bottom:8px">
@@ -340,6 +340,7 @@ async function cargarEstado() {
       h('a', { class: 'boton primario', href: '/api/ml/conectar' }, 'Conectar con Mercado Libre'));
   }
   caja.append(linea, formularioConfig());
+  $('lote-pct').textContent = String(estado.config?.ml_pct ?? 20);   // #1161: el recargo configurado, no un 20 fijo
   pintarBanner();
   // Siempre a la vista, conectada o no: una venta en conflicto no puede esconderse
   // porque la sesion de ML vencio. Publicar sin conexion responde con su error.
@@ -383,6 +384,7 @@ function formularioConfig() {
       guardar.disabled = false;
       if (r.ok && r.datos) {
         estado.config = r.datos;
+        $('lote-pct').textContent = String(estado.config?.ml_pct ?? n);
         mensaje.textContent = 'Guardado. Aplica a las publicaciones nuevas; las ya publicadas conservan su precio.';
       } else mensaje.textContent = textoError(r, 'No se pudo guardar.');
     },
@@ -513,7 +515,8 @@ function accionesGuia(orderId) {
 function filaVenta(v, conGuia = false) {
   const [clase, icono, texto] = infoVenta(v);
   const reciente = Date.now() - new Date(v.recibido_en).getTime() < 7 * 86_400_000;
-  const conflicto = v.conflicto && v.estado !== 'cancelada';
+  // #1161: lo que ya se marcó en /avisos no vuelve a pedir empacar ni cancelar.
+  const conflicto = v.conflicto && v.estado !== 'cancelada' && !v.atendida_en;
   return h('div', { class: 'venta' },
     h('div', {},
       h('div', { class: 'nombre' }, [v.producto.codigo, v.producto.nombre].filter(Boolean).join(' · ')),
@@ -521,7 +524,9 @@ function filaVenta(v, conGuia = false) {
       h('span', { class: `insignia ${clase}` }, `${icono} ${texto}`),
       conflicto
         ? h('div', { class: 'error-texto' }, '⚠ Ya no había esta pieza en tienda: cancela la venta en Mercado Libre y avisa al comprador.')
-        : (v.estado === 'descontada' && reciente
+        : v.atendida_en && v.estado !== 'cancelada'
+          ? h('div', { class: 'nota', style: 'margin-top:4px' }, `✔ Atendida en Avisos: ${fechaLegible(v.atendida_en)}`)
+        : (v.estado === 'descontada' && !v.conflicto && reciente
           ? h('div', { class: 'nota', style: 'margin-top:4px' }, '📦 Saca la pieza del piso de venta y empácala.') : null),
       conGuia && v.estado === 'descontada' ? accionesGuia(v.order_id) : null),
     v.permalink ? h('a', { class: 'boton', href: v.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null);
@@ -530,7 +535,7 @@ function filaVenta(v, conGuia = false) {
 function pintarVentas() {
   const n = estado?.ventas_sin_despachar ?? 0;
   $('recordatorio').replaceChildren(...(n > 0 ? [h('div', { class: 'aviso', style: 'margin-bottom:12px' },
-    `📦 ${n} venta${n === 1 ? '' : 's'} de los últimos 7 días. Saca la pieza del piso de venta y empácala.`)] : []));
+    `📦 ${n} venta${n === 1 ? '' : 's'} de los últimos 7 días sin marcar en Avisos. Saca la pieza del piso de venta y empácala.`)] : []));
   $('lista-ventas').replaceChildren(...(ventas.length ? ventas.map((v, i) => filaVenta(v, ventas.findIndex((x) => x.order_id === v.order_id) === i))
     : [h('div', { class: 'vacio' }, 'Todavía no hay ventas en Mercado Libre.')]));
   $('ver-mas-ventas').hidden = !hayMasVentas;
@@ -600,7 +605,8 @@ function filaPieza(item) {
   if (sinPiso) info.append(h('span', { class: 'insignia mal' }, '⚠ Falta confirmar en piso'));
   else if (item.existencia_confirmada_en) info.append(h('div', { class: 'meta' }, `Confirmada en piso: ${new Date(item.existencia_confirmada_en).toLocaleString('es-MX')}`));
   const acciones = h('div', { class: 'acciones' });
-  const publicable = !pub || (pub.estado === 'error' && !pub.ml_item_id);
+  // #1161: una cerrada (venció o la cerró ML) se vuelve a publicar desde aquí, como ya lo permite el servidor.
+  const publicable = !pub || pub.estado === 'cerrada' || (pub.estado === 'error' && !pub.ml_item_id);
   if (pub) {
     const [clase, icono, texto] = infoEstado(pub.estado);
     info.append(h('span', { class: `insignia ${clase}` }, `${icono} ${texto}`));
@@ -619,7 +625,7 @@ function filaPieza(item) {
   }
   if (publicable) {
     acciones.append(h('button', { type: 'button', class: 'primario', onclick: () => abrirPublicar(p), disabled: sinPiso, title: sinPiso ? motivoPiso : null },
-      pub ? 'Reintentar publicar…' : 'Publicar…'));
+      !pub ? 'Publicar…' : pub.estado === 'cerrada' ? 'Volver a publicar…' : 'Reintentar publicar…'));
     if (sinPiso && p.codigo) {
       acciones.append(h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(p.codigo)}` }, 'Confirmar en Inventario'));
     }
@@ -1151,7 +1157,7 @@ function opcionesLote() {
   const precioPesos = Number($('lote-precio').value);
   const limite = Number($('lote-limite').value);
   if (!Number.isInteger(precioPesos) || precioPesos < 35 || precioPesos > 100000) {
-    return { error: 'El precio mínimo de tienda debe ser un entero entre $35 y $100,000.' };
+    return { error: 'El precio mínimo en Mercado Libre debe ser un entero entre $35 y $100,000.' };
   }
   if (!Number.isInteger(limite) || limite < 1 || limite > 15) {
     return { error: 'Las piezas por lote deben ser un entero entre 1 y 15.' };
@@ -1320,7 +1326,7 @@ function actualizarEstadoLectorPiso() {
 function opcionesPiso() {
   const precioPesos = Number($('piso-precio').value);
   if (!Number.isInteger(precioPesos) || precioPesos < 35 || precioPesos > 100000) {
-    return { error: 'El precio mínimo de tienda debe ser un entero entre $35 y $100,000.' };
+    return { error: 'El precio mínimo en Mercado Libre debe ser un entero entre $35 y $100,000.' };
   }
   return {
     precio_minimo: precioPesos * 100,
