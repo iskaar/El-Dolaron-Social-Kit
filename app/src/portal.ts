@@ -248,9 +248,12 @@ export async function portal(request: Request, env: Env, url: URL, ctx: Executio
     return json({ ok: true });
   }
   if (url.pathname === '/api/portal/codigo' && request.method === 'POST') {
-    if (!basesListas(env) || socio.bases_version !== env.BASES_APROBADAS_VERSION)
+    const body = await request.json().then((c) => c ?? {}, () => ({})) as { maximo?: unknown; acepta_bases?: unknown; bases_version?: unknown };
+    // #1195: quien aceptó una versión anterior acepta la vigente con este mismo botón («Mostrar mi código y aceptar las bases»).
+    // Lo decide el servidor: solo con acepta_bases y la versión vigente exacta (la que el portal le mostró); si no, 409 como antes.
+    const aceptaAhora = socio.bases_version !== env.BASES_APROBADAS_VERSION;
+    if (!basesListas(env) || (aceptaAhora && (body.acepta_bases !== true || body.bases_version !== env.BASES_APROBADAS_VERSION)))
       return json({ error: 'Acepta las bases vigentes antes de generar tu código.' }, 409);
-    const body = await request.json().then((c) => c ?? {}, () => ({})) as { maximo?: unknown };
     const ahora = new Date();
     const disponible = (await saldo(env, socio.id, ahora.toISOString())).disponible;
     // Sin máximo = todo el saldo: el cliente sólo muestra el código y en caja le preguntan si los usa.
@@ -260,21 +263,28 @@ export async function portal(request: Request, env: Env, url: URL, ctx: Executio
     if (maximo > disponible)
       return json({ error: 'El importe supera tu saldo disponible.' }, 409);
     const codigo = codigoAleatorio('DC');
+    const huella = await hashCodigo(codigo);
     const expira = new Date(ahora.getTime() + 5 * 60_000).toISOString();
-    const { meta } = await env.DB.prepare(`insert into codigos_cliente
+    // Código y aceptación en un solo batch: la versión y la fecha (las mismas columnas que el registro) solo se guardan
+    // si este código quedó emitido; con el 429 de abajo no se acepta nada.
+    const [{ meta }] = await env.DB.batch([env.DB.prepare(`insert into codigos_cliente
       (cliente_id, token_hash, auth_uid, maximo, creado_en, expira_en, venta_id) values (?, ?, ?, ?, ?, ?, '')
       on conflict (cliente_id) do update set token_hash = excluded.token_hash, auth_uid = excluded.auth_uid,
       maximo = excluded.maximo, creado_en = excluded.creado_en, expira_en = excluded.expira_en, venta_id = ''
       where codigos_cliente.creado_en <= ?`)
-      .bind(socio.id, await hashCodigo(codigo), auth.uid, maximo, ahora.toISOString(), expira,
-        new Date(ahora.getTime() - 5_000).toISOString()).run();
+      .bind(socio.id, huella, auth.uid, maximo, ahora.toISOString(), expira,
+        new Date(ahora.getTime() - 5_000).toISOString()),
+    ...(aceptaAhora ? [env.DB.prepare(`update clientes set bases_version = ?, bases_aceptadas_en = ?
+      where id = ? and auth_uid = ? and bases_version is not ?
+      and exists (select 1 from codigos_cliente where cliente_id = ? and token_hash = ?)`)
+      .bind(env.BASES_APROBADAS_VERSION, ahora.toISOString(), socio.id, auth.uid, env.BASES_APROBADAS_VERSION, socio.id, huella)] : [])]);
     if (!meta.changes) return json({ error: 'Espera 5 segundos antes de generar otro código.' }, 429);
     return json({ codigo, maximo, expira_en: expira }, 201);
   }
   // El QR del vale abre el portal; al entrar o registrarse, el portal lo manda aquí (Issue #258).
   if (url.pathname === '/api/portal/vale' && request.method === 'POST') {
     if (!basesListas(env) || socio.bases_version !== env.BASES_APROBADAS_VERSION)
-      return json({ error: 'Acepta las bases vigentes antes de pasar tu vale.' }, 409);
+      return json({ error: 'Acepta las bases vigentes antes de pasar tu vale: en tu monedero, toca «Mostrar mi código y aceptar las bases».' }, 409);
     const body = await request.json().then((c) => c ?? {}, () => ({})) as { codigo?: unknown };
     return reclamarVale(env, socio.id, String(body.codigo ?? ''));
   }
@@ -282,7 +292,7 @@ export async function portal(request: Request, env: Env, url: URL, ctx: Executio
   if (url.pathname === '/api/portal/apartar') {
     if (request.method !== 'POST') return json({ error: 'Método no permitido.' }, 405);
     if (!basesListas(env) || socio.bases_version !== env.BASES_APROBADAS_VERSION)
-      return json({ error: 'Acepta las bases vigentes antes de apartar.' }, 409);
+      return json({ error: 'Acepta las bases vigentes antes de apartar: en tu monedero, toca «Mostrar mi código y aceptar las bases».' }, 409);
     return apartarPortal(request, env, ctx, socio);
   }
   // Mis apartados (#669): por telefono; el socio solo ve y cancela lo suyo.
