@@ -4,8 +4,9 @@
 // etiqueta, que es donde se rompio todo lo anterior.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tsplEtiqueta, tsplBanda, tsplMarco, tsplPruebaCodigo, tsplPruebaLargos, partirNombre, NOMBRE_MAX, NOMBRE_MAX_PIEZA, TSPL_REGLA, TSPL_CALIBRAR, tsplCodigo, tsplBulto, leerCodigos, tsplPrecio,
+import { tsplEtiqueta, tsplBanda, tsplMarco, tsplPruebaCodigo, tsplPruebaLargos, partirNombre, NOMBRE_MAX, NOMBRE_MAX_PIEZA, TSPL_REGLA, TSPL_CALIBRAR, tsplCodigo, tsplBulto, tsplCajaMayoreo, qrDeCaja, leerCodigos, tsplPrecio,
   reconectarEtiquetera, etiqueteraLista, reclamarEtiquetas, soltarEtiquetas, adoptarMarca, adoptarMarcas, olvidarMarca, marcarImpresa, impresas, desmarcarDesde } from '../public/etiquetera.js';
+import qrcode from '../public/vendor/qrcode-generator.js';
 
 // El letrero (#737) es la unica linea que cambia con la categoria: TEXT x,y,"3",0,2,2,"11".
 const LETRERO = /^TEXT \d+,\d+,"3",0,2,2,"\d{1,2}"$/;
@@ -673,6 +674,77 @@ test('etiqueta del bulto (#795): destino, folio en Code 128 y en letras, y pie c
   assert.ok(!/ED-/.test(t));
   assert.match(tsplBulto({ folio: 'BU-K7Q2M', destino: 'Avenida Salk', origen: 'Soledad', piezas: 1, fecha: 'x' }, 0, 4), /"A: AVENIDA SALK"/);
   assert.throws(() => tsplBulto({ folio: 'BU "2', destino: 'x', origen: 'y', piezas: 1, fecha: 'z' }));
+});
+
+test('#1134: la etiqueta del bulto de sucursal no cambia con la de la caja de mayoreo (mismos bytes)', () => {
+  assert.equal(tsplBulto({ folio: 'BU-K7Q2M', destino: 'Coronel Romero', origen: 'Soledad', piezas: 48, fecha: '14/11/2026' }, 0, 4),
+    'SIZE 50.8 mm,25.4 mm\r\nGAP 2 mm,0 mm\r\nDIRECTION 1\r\nCLS\r\nTEXT 67,8,"3",0,1,1,"A: CORONEL ROMERO"\r\nBARCODE 19,44,"128",72,0,0,3,6,"BU-K7Q2M"\r\n'
+    + 'TEXT 75,124,"3",0,2,2,"BU-K7Q2M"\r\nTEXT 47,176,"2",0,1,1,"Soledad 48 pzas 14/11/2026"\r\nPRINT 1,1\r\n');
+});
+
+/** La parte de texto del trabajo (antes del BITMAP), el encabezado del BITMAP y sus bytes. */
+function partirCaja(bytes: Uint8Array) {
+  const crudo = new TextDecoder('latin1').decode(bytes);
+  const inicio = crudo.indexOf('BITMAP ');
+  const encabezado = crudo.slice(inicio).match(/^BITMAP (\d+),(-?\d+),(\d+),(\d+),0,/)!;
+  const [x, y, bytesFila, alto] = encabezado.slice(1).map(Number);
+  const desde = inicio + encabezado[0].length;
+  return { texto: crudo.slice(0, inicio).split('\r\n').filter(Boolean), x, y, bytesFila, alto, datos: bytes.slice(desde, desde + bytesFila * alto), cola: crudo.slice(desde + bytesFila * alto) };
+}
+const URL_CAJA = 'https://eldolaron.com/mayoreo?caja=BU-K7Q2M';
+const CAJA = { folio: 'BU-K7Q2M', destino: 'Mayoreo', origen: 'Soledad', piezas: 30, fecha: '20/12/2026', tamano: 'Caja chica', qr: URL_CAJA };
+
+test('#1134 caja de mayoreo: folio en Code 128 arriba, folio, tamaño y piezas en letras, y el QR como BITMAP a 4 puntos por módulo', () => {
+  const { texto, x, y, bytesFila, alto, datos, cola } = partirCaja(tsplCajaMayoreo(CAJA, qrcode, 0, 4));
+  assert.deepEqual(texto, ['SIZE 50.8 mm,25.4 mm', 'GAP 2 mm,0 mm', 'DIRECTION 1', 'CLS',
+    'BARCODE 19,8,"128",40,0,0,3,6,"BU-K7Q2M"',   // la misma barra (3) y el mismo x que el bulto: la caja lo cobra igual
+    'TEXT 16,64,"4",0,1,1,"BU-K7Q2M"', 'TEXT 16,106,"2",0,1,1,"CAJA CHICA 30 PZAS"', 'TEXT 16,140,"2",0,1,1,"ESCANEA EL QR"', 'TEXT 16,162,"2",0,1,1,"Y VE LO QUE TRAE"']);
+  assert.deepEqual([x, y, bytesFila, alto], [272, 64, 15, 116]);   // versión 3: 29 módulos × 4 puntos
+  assert.equal(datos.length, 15 * 116);
+  assert.equal(cola, '\r\nPRINT 1,1\r\n');
+  assert.ok(!/\$|precio/i.test(texto.join('\n')), 'la etiqueta no lleva precio');
+  // Cada punto del BITMAP es el módulo del QR que le toca (0 = negro), y el relleno de la fila (4 bits) queda en blanco.
+  const qr = qrDeCaja(qrcode, URL_CAJA, 'BU-K7Q2M');
+  assert.equal(qr.getModuleCount(), 29);   // versión 3 gracias al folio alfanumérico
+  const soloBytes = qrcode(0, 'M'); soloBytes.addData(URL_CAJA); soloBytes.make();
+  assert.equal(soloBytes.getModuleCount(), 33, 'la URL entera en modo byte pediría versión 4: no cabría a 4 puntos');
+  for (let f = 0; f < 116; f++) {
+    for (let c = 0; c < 120; c++) {
+      const negro = (datos[f * 15 + (c >> 3)] & (0x80 >> (c & 7))) === 0;
+      assert.equal(negro, c < 116 && qr.isDark(Math.floor(f / 4), Math.floor(c / 4)), `punto ${c},${f}`);
+    }
+  }
+  // Otra caja, otro QR.
+  assert.notDeepEqual(partirCaja(tsplCajaMayoreo({ ...CAJA, folio: 'BU-AAAAA', qr: 'https://eldolaron.com/mayoreo?caja=BU-AAAAA' }, qrcode, 0, 4)).datos, datos);
+});
+
+test('#1134 caja de mayoreo: todo cabe en 406 × 203 con cualquier corrimiento, y el QR conserva 4 módulos de blanco', () => {
+  for (const y0 of [-50, -16, -8, 0, 7, 24, 80]) {
+    const { texto, x, y, alto } = partirCaja(tsplCajaMayoreo(CAJA, qrcode, y0, 4));
+    const ys = texto.filter((l) => /^(TEXT|BARCODE)/.test(l)).map((l) => Number(l.split(',')[1]));
+    assert.ok(Math.min(...ys) >= 0, `y0=${y0}`);
+    assert.ok(y + alto + 16 <= 203, `y0=${y0}: el QR termina en ${y + alto}`);
+    assert.ok(x + 116 + 16 <= 406 && x - 16 >= 16 + 20 * 12, 'blanco a la derecha y contra la columna de texto');
+    const barras = Number(texto.find((l) => l.startsWith('BARCODE'))!.split(',')[1]);
+    assert.ok(y - (barras + 40) >= 16, 'blanco entre las barras y el QR');
+  }
+  const y = (y0: number) => partirCaja(tsplCajaMayoreo(CAJA, qrcode, y0, 4)).y;
+  assert.deepEqual([y(-16), y(0), y(5), y(24)], [56, 64, 69, 71]);   // topado arriba (-8) como las demás, y abajo (+7) por el QR
+});
+
+test('#1134 caja de mayoreo: renglón de tamaño dentro de la columna, folio que no se imprime y QR que no cabe', () => {
+  for (const [tamano, piezas, renglon] of [['Caja mediana', 60, 'CAJA MEDIANA 60 PZAS'], ['Caja grande', 100, 'CAJA GRANDE 100 PZAS']] as const) {
+    const texto = partirCaja(tsplCajaMayoreo({ ...CAJA, tamano, piezas }, qrcode, 0, 4)).texto;
+    assert.ok(texto.includes(`TEXT 16,106,"2",0,1,1,"${renglon}"`), renglon);
+    for (const l of texto.filter((t) => t.startsWith('TEXT 16,'))) {
+      const [, fuente, contenido] = l.match(/"(\d)",0,1,1,"(.*)"$/)!;
+      assert.ok(16 + contenido.length * (fuente === '4' ? 24 : 12) <= 272 - 16, l);
+    }
+  }
+  assert.throws(() => tsplCajaMayoreo({ ...CAJA, folio: 'BU "2' }, qrcode, 0, 4));
+  assert.throws(() => tsplCajaMayoreo({ ...CAJA, qr: `https://eldolaron.com/${'x'.repeat(200)}` }, qrcode, 0, 4), /no cabe/);
+  // Una URL que no termina en el folio va entera en modo byte (no se parte a ciegas).
+  assert.equal(qrDeCaja(qrcode, 'https://eldolaron.com/mayoreo', 'BU-K7Q2M').getModuleCount(), 29);
 });
 
 test('leerCodigos: una tercera columna opcional es el precio en pesos (con o sin $); un precio inválido manda el renglón a malas', () => {

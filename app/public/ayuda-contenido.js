@@ -403,7 +403,7 @@ export const ESCENARIOS = [
     pasos: [
       'Empieza con el ticket vacío: una caja de mayoreo se cobra sola, sin piezas sueltas, descuento ni pedido. Si el cliente lleva algo más, cóbralo en otro ticket.',
       'Va sin socio y sin vale: la caja de mayoreo «no da Dolarones y no se paga con Dolarones». No escanees su código de socio, su código de WhatsApp ni un vale o cupón.',
-      'Escanea la etiqueta de la caja (su folio empieza con BU-). Entra un solo renglón con el tamaño, las piezas y el precio fijo, y dice «Caja de mayoreo: se entrega completa».',
+      'Escanea la etiqueta de la caja: sirven el código de barras de arriba (su folio empieza con BU-) o el cuadro QR. Entra un solo renglón con el tamaño, las piezas y el precio fijo, y dice «Caja de mayoreo: se entrega completa».',
       'Cobra con el botón de la forma de pago, como cualquier venta. Necesita red: sin conexión no se cobra.',
       'Entrega la caja cerrada, con su etiqueta. No se abre para escoger ni se cambian piezas. Solo se recoge aquí, en Soledad: no hay envío ni entrega en otra tienda.',
     ],

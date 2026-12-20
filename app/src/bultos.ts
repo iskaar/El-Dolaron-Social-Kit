@@ -16,6 +16,7 @@ import { conciliarSeguro } from './mercadolibre.ts';
 import { COMPROMISOS_SQL, libreSql } from './venta-en-mano.ts';
 import { DESTINO_MAYOREO, MENSAJE_CONGELADA, esCongelada, esDeTamano, esTamano, estadoDeCaja, despublicar, nombreDestino, publicar, rechazoAlAgregar, rechazoPorTope, sentenciasAbrir } from './mayoreo.ts';
 import { esGenerico } from '../public/venta.js';
+import { ORIGEN_SITIO } from './catalogo.ts';
 import { DIAS_BULTO_ATRASADO, diasDesde } from '../public/bultos-lista.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -96,7 +97,9 @@ async function vista(env: Env, b: Bulto, conLineas: boolean) {
     ...(conLineas ? { lineas: ajustable } : {}),
     ...(conLineas && b.estado === 'recibido' ? { diferencias: await diferenciasDe(env, b) } : {}),
     etiqueta: { folio: b.folio, destino: nombreTienda(b.destino), origen: nombreTienda(b.origen), piezas,
-      fecha: new Date(mayoreo?.publicada_en ?? b.cerrado_en ?? b.creado_en).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: '2-digit', year: 'numeric' }) },
+      fecha: new Date(mayoreo?.publicada_en ?? b.cerrado_en ?? b.creado_en).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: '2-digit', year: 'numeric' }),
+      // #1134: la caja de mayoreo lleva además un QR a su página del sitio (siempre el de producción, también desde el sandbox).
+      ...(mayoreo ? { tamano: mayoreo.nombre, qr: `${ORIGEN_SITIO}/mayoreo?caja=${b.folio}` } : {}) },
   };
 }
 

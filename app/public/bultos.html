@@ -223,9 +223,11 @@
 </dialog>
 <script type="module">
 import { escucharLector } from '/lector.js';
-import { tsplBulto, conectarEtiquetera, etiqueteraLista, mandarTspl, errorEnvio } from '/etiquetera.js';
+import { tsplBulto, tsplCajaMayoreo, conectarEtiquetera, etiqueteraLista, mandarTspl, errorEnvio } from '/etiquetera.js';
 import { agruparLineas, contadores, DIAS_BULTO_ATRASADO, textoDias, recibeCompleto as puedeRecibirCompleto } from '/bultos-lista.js';
 import { TAMANOS, MAX_IGUALES, CONFIRMA_CADUCIDAD } from '/mayoreo-tamanos.js';
+import { folioDeCajaQr } from '/venta.js';
+import qrcode from '/vendor/qrcode-generator.js';
 
 const $ = (id) => document.getElementById(id);
 const escapar = (texto) => String(texto ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
@@ -519,7 +521,8 @@ async function imprimirEtiqueta(b, aviso_) {
   if (!etiqueteraLista()) {
     try { await conectarEtiquetera(); } catch (error) { aviso(aviso_, `No se conectó la impresora: ${error.message}. ${b.mayoreo ? 'La caja quedó publicada; toca «Reimprimir etiqueta».' : 'El bulto quedó cerrado; reimprime desde «En camino».'}`); return false; }
   }
-  const ok = await mandarTspl(tsplBulto(b.etiqueta));
+  // #1134: la caja de mayoreo lleva además un QR a su página del sitio, para que el cliente vea lo que trae.
+  const ok = await mandarTspl(b.etiqueta.qr ? tsplCajaMayoreo(b.etiqueta, qrcode) : tsplBulto(b.etiqueta));
   aviso(aviso_, ok ? `Etiqueta de ${b.folio} impresa. Pégala ${b.mayoreo ? 'a la caja' : 'al bulto'}.` : `No salió la etiqueta (${errorEnvio() || 'sin enlace'}). ${b.mayoreo ? 'Toca «Reimprimir etiqueta».' : 'Reimprime desde «En camino».'}`, ok);
   return ok;
 }
@@ -680,7 +683,7 @@ $('rechazadas').addEventListener('click', async (e) => {
 });
 /** Lo escaneado o escrito en Recibir: un folio abre su bulto; lo demás es una pieza. */
 function entrada(texto) {
-  const t = texto.trim();
+  const t = folioDeCajaQr(texto) ?? texto.trim();   // #1134: el QR de una caja de mayoreo es su folio (y el servidor dice que no se recibe)
   $('folio').value = '';
   if (!t || hayAviso()) return;
   if (/^BU-?[A-HJ-NP-Z2-9]{5}$/i.test(t)) abrirBulto(t); else filaRecibir.meter({ codigo: t });

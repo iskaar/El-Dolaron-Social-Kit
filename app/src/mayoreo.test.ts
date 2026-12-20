@@ -88,6 +88,8 @@ test('abrir: gerencia y capturista, siempre desde Soledad, con tamaño; reintent
   assert.match(folio, /^BU-[A-HJ-NP-Z2-9]{5}$/);
   assert.equal(r.cuerpo.estado, 'abierto');
   assert.deepEqual([r.cuerpo.origen, r.cuerpo.destino, r.cuerpo.destino_nombre, r.cuerpo.etiqueta.destino], ['soledad', 'mayoreo', 'Mayoreo', 'Mayoreo']);
+  // #1134: la etiqueta de la caja trae el tamaño y la URL de su página en el sitio, para el QR.
+  assert.deepEqual([r.cuerpo.etiqueta.tamano, r.cuerpo.etiqueta.qr], ['Caja chica', `https://eldolaron.com/mayoreo?caja=${folio}`]);
   assert.deepEqual(r.cuerpo.mayoreo, { tamano: 'chica', nombre: 'Caja chica', piezas_meta: 30, valor_min: 300_000, valor_max: 330_000, precio: 195_000,
     publicada: false, publicada_en: null, dias: 0, avisar: false, faltas: ['Faltan 30 piezas: lleva 0 de 30.', 'Faltan $3,000.00 de valor en tienda: lleva $0.00 y va de $3,000.00 a $3,300.00.'] });
   const otra = await m.cap('/api/bultos', { id, destino: 'mayoreo', tamano: 'chica' });
@@ -104,7 +106,10 @@ test('abrir: gerencia y capturista, siempre desde Soledad, con tamaño; reintent
 test('las cajas de mayoreo tienen su lista aparte: no salen en bultos abiertos, en camino ni esperados', async () => {
   const m = montar();
   const caja = await m.armar();
-  const bulto = (await m.cap('/api/bultos', { id: uuid(), destino: 'salk' })).cuerpo.folio as string;
+  const deSucursal = (await m.cap('/api/bultos', { id: uuid(), destino: 'salk' })).cuerpo;
+  const bulto = deSucursal.folio as string;
+  // #1134: el bulto de sucursal no lleva QR: su etiqueta sale igual que antes.
+  assert.ok(!('qr' in deSucursal.etiqueta) && !('tamano' in deSucursal.etiqueta));
   const folios = async (ruta: string, quien = m.cap) => ((await quien(ruta, undefined, 'GET')).cuerpo as unknown as { folio: string }[]).map((b) => b.folio);
   assert.deepEqual(await folios('/api/bultos'), [bulto]);
   assert.deepEqual(await folios('/api/bultos?estado=abierto'), [bulto]);
