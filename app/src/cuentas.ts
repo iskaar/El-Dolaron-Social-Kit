@@ -216,6 +216,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/marketplace' || /^\/api\/marketplace\/foto\/[^/]+$/.test(ruta)) return CAPTURA;
   if (ruta === '/api/catalogo') return CAJA;
   if (ruta === '/api/existencia' && metodo === 'GET') return CAJA; // #884: en qué tienda sí hay la pieza que aquí no hay
+  if (ruta === '/api/mayoreo/caja' && metodo === 'GET') return CAJA; // #1134: la caja de mayoreo de un folio escaneado, para cobrarla
   // Bultos (#795): recibir y ver lo que viene en camino lo hace la caja de la sucursal (la computadora con PIN); armar, cerrar y cancelar, dueño y capturista.
   // #1081: abrir un bulto y avisar «terminé de revisar» también es de la caja; recibirlo completo sin escanear lo restringe el handler a gerencia.
   if ((ruta === '/api/bultos/entrantes' && metodo === 'GET') || ((ruta === '/api/bultos/recibir' || ruta === '/api/bultos/recibir-pieza' || ruta === '/api/bultos/revisado') && metodo === 'POST')) return CAJA;

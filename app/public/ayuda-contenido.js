@@ -44,6 +44,7 @@ export const FUENTES = {
   'srv-vales': 'src/vales.ts',
   'srv-push': 'src/push.ts',
   'srv-venta-en-mano': 'src/venta-en-mano.ts',
+  'srv-mayoreo': 'src/mayoreo.ts',
   'dolarones-faltan': 'public/dolarones-faltan.js',   // CRE-01 (#1161)
 };
 
@@ -377,7 +378,8 @@ export const ESCENARIOS = [
       'Si sale «Sin respuesta en», no la escanees otra vez: toca «Reintentar». Si una pieza no viene en el bulto, toca «Avisar a gerencia».',
       'Al terminar, toca «Terminé de revisar»: si falta algo o sobró una pieza, gerencia recibe un aviso.',
     ],
-    ojo: 'Si en el bulto sobra o falta una pieza, no la cobres: apártala y avisa a gerencia con el folio del bulto. Solo gerencia recibe un bulto completo sin escanear y corrige sobrantes y faltantes, en «Sobrantes y faltantes». Una pieza que ya se cobró en caja antes de recibir el bulto sale en la lista como «vendida en caja»: ya no está en él, no la busques ni la escanees.',
+    ojo: 'Si en el bulto sobra o falta una pieza, no la cobres: apártala y avisa a gerencia con el folio del bulto. Solo gerencia recibe un bulto completo sin escanear y corrige sobrantes y faltantes, en «Sobrantes y faltantes». Una pieza que ya se cobró en caja antes de recibir el bulto sale en la lista como «vendida en caja»: ya no está en él, no la busques ni la escanees. La etiqueta de una caja de mayoreo también empieza con BU-, pero esa sí se cobra y no saca este aviso.',
+    ver: ['cobrar-caja-mayoreo'],
     pantalla: 'caja',
     textos: [['bultos', 'Sobrantes y faltantes'], 'Más', 'es un bulto, no una pieza', 'Avisos', 'por recibir', 'Bultos', ['bultos', 'Recibir'], ['bultos', 'Entendido'], ['bultos', 'Sin respuesta en'], ['bultos', 'Reintentar'], ['bultos', 'Avisar a gerencia'], ['bultos', 'Leer código'], ['bultos', 'Terminé de revisar'], ['bultos', 'vendida en caja']],
   },
@@ -394,6 +396,21 @@ export const ESCENARIOS = [
     ojo: 'Si un código sale «no es de alto valor o no es de esta tienda», esa pieza no va en este conteo. Solo gerencia ajusta la existencia.',
     pantalla: 'conteo',
     textos: [['caja', 'Más'], ['caja', 'Conteo de alto valor'], 'Revisar conteo', 'Avisar a gerencia', 'no es de alto valor o no es de esta tienda'],
+  },
+  {
+    id: 'cobrar-caja-mayoreo', categoria: 'cobrar', titulo: 'Cobrar una caja de mayoreo',
+    palabras: ['mayoreo', 'caja de mayoreo', 'caja chica', 'caja mediana', 'caja grande', 'caja completa', 'BU-', 'revendedora', 'lote'],
+    pasos: [
+      'Empieza con el ticket vacío: una caja de mayoreo se cobra sola, sin piezas sueltas, descuento ni pedido. Si el cliente lleva algo más, cóbralo en otro ticket.',
+      'Va sin socio y sin vale: la caja de mayoreo «no da Dolarones y no se paga con Dolarones». No escanees su código de socio, su código de WhatsApp ni un vale o cupón.',
+      'Escanea la etiqueta de la caja (su folio empieza con BU-). Entra un solo renglón con el tamaño, las piezas y el precio fijo, y dice «Caja de mayoreo: se entrega completa».',
+      'Cobra con el botón de la forma de pago, como cualquier venta. Necesita red: sin conexión no se cobra.',
+      'Entrega la caja cerrada, con su etiqueta. No se abre para escoger ni se cambian piezas. Solo se recoge aquí, en Soledad: no hay envío ni entrega en otra tienda.',
+    ],
+    ojo: 'Si sale «todavía no está publicada», falta publicarla en «Bultos». Si sale «ya se vendió» o «se regresó a piso», esa caja ya no se vende completa: no la entregues y avisa al encargado. Si sale «es un bulto, no una pieza», no es de mayoreo: es mercancía para una sucursal.',
+    ver: ['es-un-bulto', 'devolver-caja-mayoreo'],
+    pantalla: 'caja',
+    textos: [['venta', 'no da Dolarones y no se paga con Dolarones'], 'Caja de mayoreo: se entrega completa', ['srv-mayoreo', 'todavía no está publicada'], ['bultos', 'Bultos'], ['srv-mayoreo', 'ya se vendió'], ['srv-mayoreo', 'se regresó a piso'], 'es un bulto, no una pieza'],
   },
   {
     id: 'cliente-se-arrepiente', categoria: 'cobrar', titulo: 'El cliente se arrepiente antes de pagar',
@@ -791,6 +808,21 @@ export const ESCENARIOS = [
     textos: ['Devolución', 'Escanea la pieza o el ticket, o escribe el nombre', 'Buscar', ['ticket', 'Pieza buscada'], ['ticket', 'Cancelar'], ['ticket', 'Motivo de la cancelación'], ['ticket', 'Devolver dinero'], ['ticket', 'Cuántas'], ['ticket', '¿Cómo se devuelve el dinero?'],
       'No hay ventas de los últimos 90 días con eso', 'Comprobante impreso: que lo firme el cliente y guárdalo con el corte.', 'para cancelar una venta hace falta conexión', ['ticket', 'Devolver en cupón'],
       ['srv-devoluciones', 'Esta compra tiene más de 7 días: devolverla en cupón necesita la aprobación del supervisor o de gerencia']],
+  },
+  {
+    id: 'devolver-caja-mayoreo', categoria: 'devoluciones', titulo: 'El cliente quiere devolver o cambiar una caja de mayoreo',
+    palabras: ['mayoreo', 'caja de mayoreo', 'devolver caja', 'cambiar caja', 'no coincide', 'lista', 'manifiesto', 'reembolso'],
+    pasos: [
+      'Una caja de mayoreo se vende como dice su lista: no se devuelven piezas sueltas. Solo si lo que trae no coincide con su lista, se cambia o se reembolsa la caja completa.',
+      'Revisa la fecha: dentro de 7 días de la compra y aquí, en Soledad.',
+      'Busca el ticket en «Devolución» y toca «Devolver la caja completa». Escribe el motivo y toca «Confirmar cancelación»: pasados 5 minutos lo aprueba tu supervisor o gerencia.',
+      'Regresa el dinero como dice la caja y deja las piezas en piso: la caja ya no se vuelve a vender completa.',
+      'Si es un cambio, cobra otra caja publicada en un ticket nuevo.',
+    ],
+    ojo: 'No hay cupón ni Dolarones en una caja de mayoreo. Si pasaron más de 7 días la caja dice «Pasaron más de 7 días: la caja de mayoreo ya no se cambia ni se reembolsa.»',
+    ver: ['cobrar-caja-mayoreo', 'cancelar-despues-de-5-minutos', 'como-se-regresa-el-dinero'],
+    pantalla: 'caja',
+    textos: ['Devolución', ['ticket', 'Devolver la caja completa'], ['ticket', 'Confirmar cancelación'], ['srv-mayoreo', 'Pasaron más de 7 días: la caja de mayoreo ya no se cambia ni se reembolsa.']],
   },
   {
     id: 'devolver-sin-ticket', categoria: 'devoluciones', titulo: 'El cliente quiere devolver y no trae ticket',

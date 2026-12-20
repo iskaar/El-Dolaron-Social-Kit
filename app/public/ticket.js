@@ -53,6 +53,8 @@ export function pintarDetalle(t, { editable = false, resaltar = [], fechas = { f
   const quedan = t.lineas.reduce((n, l) => n + l.cantidad - l.cancelada_cantidad, 0);
   const pendiente = t.devolucion_pendiente;   // #837: una devolución de dinero espera a gerencia; mientras tanto el ticket no se toca
   const puedeCancelar = editable && !t.cancelada && quedan > 0 && !pendiente;
+  // #1134 (regla de Isaac, 20/12/2026): una caja de mayoreo no se devuelve por pieza; solo completa, dentro de 7 días (lo valida el servidor).
+  const cajas = t.mayoreo ?? [];
   const socio = t.socio ? ` · Socio #${t.socio.numero} ${escapar(t.socio.nombre)}` : '';
 
   const renglones = t.lineas.map((l) => {
@@ -63,7 +65,7 @@ export function pintarDetalle(t, { editable = false, resaltar = [], fechas = { f
         <td class="num">${resto}${l.cancelada_cantidad ? `<div class="menos">${l.cancelada_cantidad} cancelada${l.cancelada_cantidad > 1 ? 's' : ''}</div>` : ''}</td>
         <td class="num">${pesos(l.precio)}</td>
         <td class="num">${pesos(l.precio * resto)}</td>
-        <td>${puedeCancelar && resto > 0 ? `<button type="button" class="quitar" data-cancelar-linea="${l.id}" data-quedan="${resto}">Cancelar</button>` : ''}</td>
+        <td>${puedeCancelar && resto > 0 && !cajas.length ? `<button type="button" class="quitar" data-cancelar-linea="${l.id}" data-quedan="${resto}">Cancelar</button>` : ''}</td>
       </tr>
       <tr class="form-linea" id="form-linea-${l.id}" hidden><td colspan="5"></td></tr>`;
   }).join('');
@@ -131,13 +133,17 @@ export function pintarDetalle(t, { editable = false, resaltar = [], fechas = { f
     ${corregida}
     ${sinCorregir}
     ${puedeCorregir ? `<div class="corregir-pago"><button type="button" class="secundario" data-corregir-pago>Corregir forma de pago</button><div id="form-pago" hidden></div></div>` : ''}
-    ${editable && !t.cancelada && !t.socio ? '<button type="button" class="secundario" data-imprimir-vale>Imprimir vale</button>' : ''}
+    ${cajas.length ? `<p class="nota">${cajas.map((c) => `${escapar(c.nombre)} de mayoreo ${escapar(c.folio)}`).join(' · ')}: ${CAJA_COMPLETA}</p>` : ''}
+    ${editable && !t.cancelada && !t.socio && !cajas.length ? '<button type="button" class="secundario" data-imprimir-vale>Imprimir vale</button>' : ''}
     ${puedeCancelar ? `
       <div class="cancelar-todo">
-        <button type="button" class="quitar" data-cancelar-todo>Cancelar todo lo que queda (${quedan} pieza${quedan > 1 ? 's' : ''})</button>
+        <button type="button" class="quitar" data-cancelar-todo>${cajas.length ? 'Devolver la caja completa' : `Cancelar todo lo que queda (${quedan} pieza${quedan > 1 ? 's' : ''})`}</button>
         <div id="form-todo" hidden></div>
       </div>` : ''}`;
 }
+
+/** #1134: lo que la ventana del ticket dice de una caja de mayoreo vendida. */
+export const CAJA_COMPLETA = 'no se devuelven piezas sueltas. Si no coincide con su lista, se cambia o se reembolsa la caja completa dentro de 7 días, en Soledad.';
 
 /** Lo que imprime imprimirDevolucion para la devolucion `i` del ticket (piezas sueltas). */
 export function comprobanteDevolucion(t, i) {

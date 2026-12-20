@@ -347,5 +347,5 @@ test('#933 si otra pestaña resolvió el cobro en duda, esta lo suelta recargand
 });
 
 test('#933 con un cobro en duda no se pregunta por el socio: el reintento va con lo que ya se mandó', () => {
-  assert.match(entre('async function cobrar(', 'let sincronizando = false;'), /if \(!previo && debePreguntarSocio\(socio, navigator\.onLine\)\)/);
+  assert.match(entre('async function cobrar(', 'let sincronizando = false;'), /if \(!previo && !hayCajaMayoreo\(lineas\) && debePreguntarSocio\(socio, navigator\.onLine\)\)/);
 });

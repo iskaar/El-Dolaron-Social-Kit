@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { PUERTA } from './prueba-caja.ts';
-import { totales, agregar, leerMultiplicador, efectivoAlcanza, montosRapidos, BILLETES, montoTransferidoRazonable, EXCEDENTE_MAXIMO, saldoCanjeable, pagoConDolarones, conflictoSocioVale, esCupon, saldoPapel, repartoDeCanje, cuentaDe, dolaronesGanados, maximoCanje, desfaseReloj, anticipoDePedido, envioDe, anticipoMinimoDe, ANTICIPO, ANTICIPO_ENVIO, viernesDeEnvio, promoInauguracion, letreroPromo, PROMO_DESCUENTO, PROMO_MINIMO, transferenciaDe, CLAVE_DESDE, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin } from '../public/venta.js';
+import { totales, agregar, leerMultiplicador, efectivoAlcanza, montosRapidos, BILLETES, montoTransferidoRazonable, EXCEDENTE_MAXIMO, saldoCanjeable, pagoConDolarones, conflictoSocioVale, esCupon, saldoPapel, repartoDeCanje, cuentaDe, dolaronesGanados, maximoCanje, desfaseReloj, anticipoDePedido, envioDe, anticipoMinimoDe, ANTICIPO, ANTICIPO_ENVIO, viernesDeEnvio, promoInauguracion, letreroPromo, PROMO_DESCUENTO, PROMO_MINIMO, transferenciaDe, CLAVE_DESDE, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin, hayCajaMayoreo } from '../public/venta.js';
 
 interface Linea { codigo: string; nombre: string; precio: number; cantidad: number }
 const pieza = (codigo: string, precio: number) => ({ codigo, nombre: codigo, precio });
@@ -455,10 +455,10 @@ const buscarConAviso = (inicial: { socio?: any; vales?: any[] }, texto: string, 
     : { numero: 7, nombre: 'Ana', disponible: 500, maximo: 500, expira_en: '2099-01-01T00:00:00Z' };
   const contexto = { $, guiaVale, conflictoSocioVale, dolares: String, escapar: String, idVenta: 'x', pintar() {}, ticketEnDuda: () => false, preguntarDolarones() {}, avisoRojo() {}, setTimeout, Promise, Date, Math,
     fetch: async (ruta: string) => { pedidos.push(ruta); return { ok: true, json: async () => cuerpo }; },
-    codigoDeDigitos: () => null };
+    codigoDeDigitos: () => null, hayCajaMayoreo };   // #1134: buscarSocio rechaza con una caja de mayoreo en el ticket
   const bloque = cajaFuente.slice(cajaFuente.indexOf('function pintarSocio()'), cajaFuente.indexOf("$('buscar-socio').addEventListener"));
   const buscar = runInNewContext(`let socio = ${JSON.stringify(inicial.socio ?? null)}, valesCargados = ${JSON.stringify(inicial.vales ?? [])}, busquedaSocio = 0,
-    cobrando = false, valesPrueba = false, codigoSocio = '', codigoLlegada = '', usarTodos = false, whatsappCodigo = false, whatsappEnviado = null;
+    cobrando = false, valesPrueba = false, codigoSocio = '', codigoLlegada = '', usarTodos = false, whatsappCodigo = false, whatsappEnviado = null, lineas = [];
     ${cajaFuente.slice(cajaFuente.indexOf('function cambiarTicket('), cajaFuente.indexOf('// Pedido por WhatsApp cargado'))}
     ${bloque}; ({ buscarSocio, estado: () => ({ socio, valesCargados }) })`, contexto);
   return { ...buscar, $, pedidos };

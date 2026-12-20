@@ -23,6 +23,7 @@ import { insertarSolicitud, aprobadorConPin, aprobadoresDeDinero, devolucionPend
 import { delDia, hoyTienda } from './reportes.ts';
 import { leerUsuario, apruebaDinero, TIENDA_CENTRAL, TIENDAS, esTienda, tiendaDeCaja } from './cuentas.ts';
 import { avisarDueno } from './avisos.ts';
+import { esVentaDeCajas, cajasDeVenta, MENSAJE_CAJA_SIN_PIEZAS } from './mayoreo.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -104,7 +105,10 @@ export async function detalleVenta(id: string, env: Env, paraImprimir = false, s
     : null;
   // Lo que de `dolarones` salió de vales o cupones (el resto, de la cuenta del socio): #927.
   const dolaronesPapel = venta.dolarones > 0 ? (venta.cliente_id ? await papelDeVenta(env, id) : venta.dolarones) : 0;
-  if (!paraImprimir) return json({ ...venta, cliente_id:undefined, pedido_id:undefined, pedido_folio:folio, socio, lineas, devoluciones,
+  // #1134: las cajas de mayoreo del ticket, solo si las hay: la ventana del ticket no ofrece devolver piezas y el ticket impreso dice sus reglas.
+  const mayoreo = await cajasDeVenta(env, id);
+  const conCajas = mayoreo.length ? { mayoreo } : {};
+  if (!paraImprimir) return json({ ...venta, cliente_id:undefined, pedido_id:undefined, pedido_folio:folio, socio, lineas, devoluciones, ...conCajas,
     dolarones_papel:dolaronesPapel, devolucion_pendiente: await devolucionPendiente(env, id), cancelacion_pendiente: await cancelacionPendiente(env, id), ...(await datosCorreccion(env, id, sesion)) });
   const ganados = socio ? await env.DB.prepare(`select coalesce(sum(importe), 0) as importe
     from dolarones_movimientos where venta_id = ? and tipo = 'compra'`).bind(id).first<{ importe:number }>() : null;
@@ -113,7 +117,7 @@ export async function detalleVenta(id: string, env: Env, paraImprimir = false, s
   const saldoActual = venta.cliente_id ? await saldo(env, venta.cliente_id, new Date().toISOString()) : null;
   const respuesta = json({ ...venta, cliente_id: undefined, pedido_id: undefined, pedido_folio: folio,
     socio:socio && { ...socio, ganados:ganados?.importe ?? 0, bono_promo:bono?.importe ?? 0, bono_reinauguracion:await bonoDeReinauguracion(env, id), saldo:saldoActual?.disponible ?? 0 }, lineas, devoluciones,
-    dolarones_papel:dolaronesPapel, vale_emitido:await valeDeVenta(env, id), ...(await usadosEnVenta(env, id)) });
+    dolarones_papel:dolaronesPapel, vale_emitido:await valeDeVenta(env, id), ...(await usadosEnVenta(env, id)), ...conCajas });
   respuesta.headers.set('cache-control', 'no-store');
   return respuesta;
 }
@@ -135,6 +139,9 @@ async function prepararPieza(env: Env, ventaId: string, lineaId: number, p: Pedi
   if (venta.cancelada) return falla(409, 'El ticket ya estaba cancelado completo.');
   // Devolver dinero de un ticket que uso saldo de pedido descuadra el corte de dos cajas (pedidos.ts).
   if (venta.anticipo > 0) return falla(409, TICKET_CON_ANTICIPO);
+  // #1134 (regla de Isaac, 20/12/2026): una caja de mayoreo se vende como dice su lista; no se devuelven piezas sueltas. La caja completa se
+  // devuelve con la cancelación del ticket (cancelaciones.ts), dentro de 7 días. Cubre también la aprobación a distancia (resolverDevolucion).
+  if (await esVentaDeCajas(env, ventaId)) return falla(409, MENSAJE_CAJA_SIN_PIEZAS);
   // Un ticket que pagó algo con vale o cupón (PR #134) se cancela completo. Con socio (#927) la pieza se devuelve en cupón (devolverEnCupon), y solo
   // por esta ruta se acepta una pieza sin dinero y pagada toda con lo que la CUENTA aún tiene canjeado en el ticket (más abajo): el dinero de una pieza
   // no se reparte entre papel y cuenta.
@@ -475,6 +482,8 @@ export async function devolverEnCupon(ventaId: string, request: Request, env: En
   if (!venta) return json({ error: 'La venta no existe.' }, 404);
   if (venta.cancelada) return json({ error: 'El ticket ya estaba cancelado completo.' }, 409);
   if (venta.anticipo > 0) return json({ error: TICKET_CON_ANTICIPO }, 409);
+  // #1134: ni por pieza ni completa en cupón: la caja de mayoreo no da Dolarones; se reembolsa completa con la cancelación del ticket.
+  if (await esVentaDeCajas(env, ventaId)) return json({ error: MENSAJE_CAJA_SIN_PIEZAS }, 409);
   // Sin socio, un ticket pagado con vale solo se cancela completo. Con socio y cupón (#927) la pieza sí se devuelve en cupón.
   if (venta.dolarones > 0 && !venta.cliente_id) {
     return json({ error: 'Este ticket se pagó con un vale: cancélalo completo, en dinero.' }, 409);

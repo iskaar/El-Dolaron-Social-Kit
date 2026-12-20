@@ -478,3 +478,19 @@ test('#1009 imprimirApartado sale por el USB en pedazos y soltarImpresora cierra
   assert.equal(dev.opened, true);
   await soltarImpresora();
 });
+
+test('#1134: el ticket de una caja de mayoreo dice su folio y las reglas de Isaac (20/12/2026); uno normal no', async () => {
+  const { pedazos } = impresoraFalsa();
+  const { reconectarImpresora, imprimirTicket } = await import('../public/impresora.js');
+  assert.equal(await reconectarImpresora(), true);
+  const venta = { total: 195_000, forma_pago: 'efectivo', efectivo: 200_000, cambio: 5_000, creado_en: '2026-12-20T17:00:00Z',
+    mayoreo: [{ folio: 'BU-ABCDE', nombre: 'Caja chica', piezas: 30 }] };
+  assert.equal(await imprimirTicket(venta, [{ nombre: 'Caja chica de mayoreo · 30 piezas', precio: 195_000, cantidad: 1 }]), true);
+  const texto = new TextDecoder().decode(Uint8Array.from(pedazos.flatMap((p) => [...p]))).replace(/\s+/g, ' ');
+  assert.match(texto, /Caja chica de mayoreo BU-ABCDE \(30 piezas\)/);
+  assert.match(texto, /Se vende como dice su lista\. No da Dolarones y no se paga con Dolarones\. Se recoge en Soledad\. No se devuelven piezas sueltas: si no coincide con su lista, se cambia o se reembolsa la caja completa dentro de 7 dias\./);
+  pedazos.length = 0;
+  const { venta: normal, lineas } = ticketLargo();
+  assert.equal(await imprimirTicket(normal, lineas), true);
+  assert.doesNotMatch(new TextDecoder().decode(Uint8Array.from(pedazos.flatMap((p) => [...p]))), /mayoreo|Soledad/i);
+});
