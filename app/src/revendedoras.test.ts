@@ -958,7 +958,7 @@ test('#1001 /api/vender/mios: cada venta trae su historia (foto, abonos, lo que 
   assert.equal(reporte.status, 201, JSON.stringify(reporte.cuerpo));
   // La cajera Marta registra dos abonos en su caja (el primero acepta el reporte): nada de eso es de la revendedora.
   comoUsuario(t.env, DUENO);
-  assert.equal((await abonar(t, pedido.folio, 15000, { forma_pago: 'transferencia' })).status, 200);
+  assert.equal((await abonar(t, pedido.folio, 15000, { forma_pago: 'transferencia', acepta_reporte: true })).status, 200);   // #1161: desde «Registrar pago»
   assert.equal((await abonar(t, pedido.folio, 5000)).status, 200);
   // Aunque los dos abonos caigan en el mismo milisegundo, salen en el orden en que se registraron (su id es un UUID al azar).
   t.db.prepare('update pedido_movimientos set creado_en = ? where pedido_id = ?').run(new Date().toISOString(), pedido.id);

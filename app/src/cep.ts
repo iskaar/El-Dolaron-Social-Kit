@@ -240,6 +240,13 @@ async function avisarDueno(env: Env, origen: string, monto: number, estado: stri
 }
 
 /**
+ * #1161: las de «Otro banco» (sin banco emisor) nunca van a Banxico (`pendientes` las salta): se validan a mano en Avisos como las que
+ * Banxico no confirmo, una hora despues de cobrarse. Solo las registradas desde este cambio: las anteriores ya pasaron por sus cortes.
+ */
+const sinBanco = (t = 't.') => `(${t}cep_estado = 'pendiente' and ${t}banco_emisor is null and ${t}registrado_en >= '2026-12-17T06:00:00.000Z')`;
+const ESPERA_SIN_BANCO_MIN = 60;
+
+/**
  * Las que Banxico no confirmo y nadie ha validado: /api/avisos (la caja las ve como aviso; el dueno las valida). Sin quien las capturo.
  * #921: `tiendas` = null es gerencia (todas); si no, solo las cobradas en esas tiendas: de una venta, ventas.tienda; de un anticipo
  * o abono, la tienda de la caja que recibio el dinero y, sin caja, donde se recoge el pedido.
@@ -253,10 +260,10 @@ export async function transferenciasPorValidar(env: Env, tiendas: readonly strin
      left join ventas v on v.id = t.venta_id
      left join pedidos p on p.id = t.pedido_id
      left join pedido_movimientos m on m.id = t.movimiento_id
-     where t.cep_estado in ('no_encontrada', 'no_coincide') order by t.registrado_en`,
-  ).all<{ id: number; clave_rastreo: string; monto: number; cep_estado: string; registrado_en: string; venta_id: string | null; con_comprobante: number; folio: number | null; tienda: string | null; caja: string }>();
+     where t.cep_estado in ('no_encontrada', 'no_coincide') or (${sinBanco()} and t.registrado_en <= ?) order by t.registrado_en`,
+  ).bind(new Date(Date.now() - ESPERA_SIN_BANCO_MIN * 60_000).toISOString()).all<{ id: number; clave_rastreo: string; monto: number; cep_estado: string; registrado_en: string; venta_id: string | null; con_comprobante: number; folio: number | null; tienda: string | null; caja: string }>();
   return results.filter((f) => !tiendas || tiendas.includes(f.tienda ?? tiendaDeCaja(f.caja))).map((f) => ({
-    id: f.id, clave: f.clave_rastreo, monto: f.monto, estado: f.cep_estado, registrado_en: f.registrado_en, comprobante: f.con_comprobante === 1,
+    id: f.id, clave: f.clave_rastreo, monto: f.monto, estado: f.cep_estado === 'pendiente' ? 'sin_banco' : f.cep_estado, registrado_en: f.registrado_en, comprobante: f.con_comprobante === 1,
     donde: f.folio != null ? `Pedido P-${f.folio}` : `Ticket ${String(f.venta_id).slice(0, 8).toUpperCase()}`,
   }));
 }
@@ -265,7 +272,7 @@ export async function transferenciasPorValidar(env: Env, tiendas: readonly strin
 export async function validarTransferencia(env: Env, id: number, dueno: string): Promise<Response> {
   const r = await env.DB.prepare(
     `update transferencias_spei set cep_estado = 'validada_manual', validada_por = ?, validada_en = ?
-     where id = ? and cep_estado in ('no_encontrada', 'no_coincide')`,
+     where id = ? and (cep_estado in ('no_encontrada', 'no_coincide') or ${sinBanco('')})`,
   ).bind(dueno, new Date().toISOString(), id).run();
   if (r.meta.changes) return json({ ok: true });
   const f = await env.DB.prepare('select cep_estado from transferencias_spei where id = ?').bind(id).first<{ cep_estado: string }>();
