@@ -26,6 +26,8 @@
   "vars": {
     // Pinta la franja SANDBOX en todas las pantallas (worker.ts).
     "AMBIENTE": "sandbox",
+    // #1150: la bienvenida automatica por WhatsApp se simula (el sandbox no tiene token de WhatsApp; no copiar el de produccion).
+    "WHATSAPP_BIENVENIDA_SIMULAR": "si",
     "CONTEO_UMBRAL": "30000",
     "MODELO_ANALISIS": "gemini",
     "BUSQUEDA_WEB": "si",
@@ -37,7 +39,7 @@
     "HOST_REVENDEDORA": "vender-sandbox.eldolaron.com",
     "FIREBASE_PROJECT_ID": "el-dolaron",
     "FIREBASE_WEB_API_KEY": "AIzaSyBNauTOpaIaRagXrz0mn3yV1n4MrA4cab4",
-    "BASES_APROBADAS_VERSION": "2026-12-v11",
+    "BASES_APROBADAS_VERSION": "2026-12-v12",
     "PROMOCION_INICIO": "2026-10-01T00:00:00Z",
     "VALES_ABIERTOS": "si",
     // Promo de inauguracion: en el sandbox ya esta corriendo y con cupo de 3, para probar

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import worker from './worker.ts';
 import { tienda, codigoPrueba, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { readFileSync } from 'node:fs';
+import { BASES } from './legal.ts';
 import { vencerPedidos } from './pedidos.ts';
 import { viernesDeEnvio } from '../public/venta.js';
 
@@ -1195,4 +1196,90 @@ test('config del portal (#1161, VEN-14/PED-08): las tiendas de recoger salen de 
     assert.match(html, /<select id="apartar-recoge" class="apartar-recoge"><\/select>/);
     assert.match(readFileSync('public/portal.js', 'utf8'), /config\.tiendas\.map\(\(t\) => new Option\(t\.nombre, t\.clave\)\)/);
   } finally { p.cerrar(); }
+});
+
+test('bases nuevas (#1195): quien aceptó una versión anterior las acepta al pedir su código, en la misma operación', async () => {
+  const p = portalDePrueba();
+  try {
+    const auth = token('uid-bases', '+524441119500');
+    assert.equal((await p.registrar('uid-bases', '+524441119500')).status, 200);
+    const fila = () => ({ ...p.db.prepare('select bases_version, bases_aceptadas_en from clientes where auth_uid = ?').get('uid-bases') }) as
+      { bases_version: string; bases_aceptadas_en: string };
+    const codigos = () => (p.db.prepare("select count(*) n from codigos_cliente k join clientes c on c.id = k.cliente_id where c.auth_uid = 'uid-bases' and k.expira_en <> ''").get() as { n: number }).n;
+    p.db.prepare("update clientes set bases_version = '2026-12-v11', bases_aceptadas_en = '2026-12-01T00:00:00.000Z' where auth_uid = 'uid-bases'").run();
+    // Saldo, recibos y referidos ya no dependen de aceptar: la aceptación ocurre al pedir el código.
+    assert.equal((await p.llamar('/api/portal/yo', auth)).body.bases_version, '2026-12-v11');
+    assert.equal((await p.llamar('/api/portal/saldo', auth)).status, 200);
+    assert.equal((await p.llamar('/api/portal/recibos', auth)).status, 200);
+    // Sin la aceptación expresa del botón, o con otra versión que la vigente, no hay código ni aceptación.
+    for (const cuerpo of [{}, { acepta_bases: false, bases_version: 'prueba-1' }, { acepta_bases: true }, { acepta_bases: true, bases_version: '2026-12-v11' }]) {
+      const r = await p.llamar('/api/portal/codigo', auth, cuerpo, 'POST');
+      assert.equal(r.status, 409, JSON.stringify(cuerpo));
+      assert.match(r.body.error, /bases vigentes/);
+    }
+    assert.deepEqual(fila(), { bases_version: '2026-12-v11', bases_aceptadas_en: '2026-12-01T00:00:00.000Z' });
+    assert.equal(codigos(), 0);
+    // «Mostrar mi código y aceptar las bases»: código y aceptación de la versión vigente, con fecha, en una sola petición.
+    const antes = Date.now();
+    const r = await p.llamar('/api/portal/codigo', auth, { acepta_bases: true, bases_version: 'prueba-1' }, 'POST');
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.match(r.body.codigo, /^DC-[A-Za-z0-9_-]{16}$/);
+    assert.equal(fila().bases_version, 'prueba-1');
+    assert.ok(Date.parse(fila().bases_aceptadas_en) >= antes - 1000);
+    assert.equal(codigos(), 1);
+    // El código sirve en caja como cualquier otro.
+    const caja = await p.pedir('/api/socios/codigo', { codigo: r.body.codigo });
+    assert.equal(caja.status, 200, JSON.stringify(caja.cuerpo));
+    // Si el código no se emite (429 por pedir otro antes de 5 s), tampoco se guarda la aceptación.
+    p.db.prepare("update clientes set bases_version = '2026-12-v11', bases_aceptadas_en = '2026-12-01T00:00:00.000Z' where auth_uid = 'uid-bases'").run();
+    assert.equal((await p.llamar('/api/portal/codigo', auth, { acepta_bases: true, bases_version: 'prueba-1' }, 'POST')).status, 429);
+    assert.deepEqual(fila(), { bases_version: '2026-12-v11', bases_aceptadas_en: '2026-12-01T00:00:00.000Z' });
+  } finally { p.cerrar(); }
+});
+
+test('bases nuevas (#1195): el socio al día pide su código como siempre y su aceptación no cambia', async () => {
+  const p = portalDePrueba();
+  try {
+    const auth = token('uid-al-dia', '+524441119501');
+    assert.equal((await p.registrar('uid-al-dia', '+524441119501')).status, 200);
+    const fila = () => p.db.prepare('select bases_version, bases_aceptadas_en from clientes where auth_uid = ?').get('uid-al-dia');
+    const antes = fila();
+    const r = await p.llamar('/api/portal/codigo', auth, undefined, 'POST');
+    assert.equal(r.status, 201);
+    assert.deepEqual(Object.keys(r.body).sort(), ['codigo', 'expira_en', 'maximo']);
+    assert.deepEqual(fila(), antes);
+  } finally { p.cerrar(); }
+});
+
+test('bases nuevas (#1195): la caja plegada muestra el texto vigente literal (config.bases = BASES) y está cerrada', async () => {
+  const p = portalDePrueba();
+  try {
+    delete p.env.PORTAL_BASES_TEXTO;   // como en producción: el Worker sirve legal.ts
+    const config = await p.llamar('/api/portal/config', '');
+    assert.equal(config.body.bases, BASES);
+  } finally { p.cerrar(); }
+  const html = readFileSync('public/portal.html', 'utf8');
+  const js = readFileSync('public/portal.js', 'utf8');
+  const caja = /<div id="bases-nuevas"[^>]*>[\s\S]*?<\/div>/.exec(html)![0];
+  assert.match(caja, /^<div id="bases-nuevas" class="bases-nuevas" hidden>/);
+  assert.match(caja, /<details id="bases-nuevas-detalle">\s*<summary>Actualizamos las bases del programa<\/summary>/);   // sin «open»
+  assert.match(caja, /<p id="texto-bases-nuevas" class="texto-legal" tabindex="0"[^>]*><\/p>/);   // vacío: el texto no se copia a mano
+  assert.ok(html.indexOf('id="bases-nuevas"') < html.indexOf('id="mostrar-codigo"'));
+  assert.match(js, /\$\('texto-bases-nuevas'\)\.textContent = config\.bases;/);
+  assert.match(js, /BOTON_CODIGO = 'Mostrar mi código para caja', BOTON_CODIGO_Y_BASES = 'Mostrar mi código y aceptar las bases'/);
+  assert.match(js, /pintarBasesPendientes\(yo\.bases_version !== config\.bases_version\)/);
+  assert.match(js, /api\('codigo', aceptaBases \? \{ acepta_bases:true, bases_version:config\.bases_version \} : \{\}\)/);
+  // Ya no se detiene al socio con el formulario de aceptación, y el «Código» del dock no acepta sin decirlo.
+  assert.doesNotMatch(js, /Aceptar bases vigentes/);
+  assert.match(js, /\} else if \(basesPendientes\) \{[\s\S]{0,200}\$\('mostrar-codigo'\)\.focus/);
+});
+
+test('bases 2026-12-v12 (#1195): el código del portal o el de WhatsApp gasta la cuenta y es personal', () => {
+  assert.match(BASES, /^Versión 2026-12-v12, /m);
+  assert.ok(!BASES.includes('solo con el código de su portal'));
+  assert.ok(!BASES.includes('No compartas códigos SMS, tu sesión ni el código de barras'));
+  assert.ok(BASES.includes('el socio gasta los Dolarones de su cuenta con un código de un solo uso: el que muestra en caja desde su portal o, si no puede entrar al portal, un código de seis dígitos que en caja se le manda por WhatsApp al teléfono registrado en su cuenta'));
+  assert.ok(BASES.includes('solo con su código (el del portal o el de WhatsApp)'));
+  assert.ok(BASES.includes('solo se lo muestras o lo dices a la persona de caja al momento de pagar, y a nadie más. El Dolarón nunca te lo pide por llamada ni por mensaje.'));
+  assert.ok(BASES.includes('Dar solo el teléfono o número de socio no autoriza gasto.'));
 });

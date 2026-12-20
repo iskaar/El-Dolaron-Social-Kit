@@ -52,6 +52,7 @@ function tienda(resumen = () => new Response(null, { status: 204 })) {
     const cuerpo = await peticion.text();
     crudas.push({ ruta: url.pathname, token: peticion.headers.get('x-asistente-token'), cuerpo });
     if (url.pathname === '/api/asistente/resumen') { resumenes.push(JSON.parse(cuerpo)); return resumen(); }
+    if (url.pathname === '/api/asistente/contacto') return new Response(null, { status: 204 });   // #1045: se prueba en contacto.test.mjs
     if (url.pathname === '/api/asistente/productos') return new Response(JSON.stringify({ productos: [] }), { status: 200 });
     return new Response('{"ok":true}', { status: 200 });
   } };
@@ -175,13 +176,13 @@ test('si el resumen falla, tarda o no hay enlace con la tienda, el cliente recib
     await correr(env2, [texto('wamid.F2', TEL, 'horario')]);
     assert.ok([...env2.EVENTS.guardados.keys()].some((k) => k.startsWith('saliente:')));
 
-    let soltar;
-    const lenta = { fetch: () => new Promise((resolver) => { soltar = () => resolver(new Response(null, { status: 204 })); }) };
+    const sueltan = [];   // el resumen y el registro del contacto (#1045) quedan en camino
+    const lenta = { fetch: () => new Promise((resolver) => { sueltan.push(() => resolver(new Response(null, { status: 204 }))); }) };
     const env3 = entorno({}, { TIENDA: lenta });
     await worker.fetch(firmado(evento([texto('wamid.F3', TEL, 'horario')])), env3, ctx);
     await pendientes[0];
     assert.ok([...env3.EVENTS.guardados.keys()].some((k) => k.startsWith('saliente:')), 'contestó aunque el resumen sigue en camino');
-    soltar();
+    sueltan.forEach((soltar) => soltar());
     while (pendientes.length) await Promise.all(pendientes.splice(0));
 
     const env4 = entorno({}, { TIENDA: undefined, ASISTENTE_TOKEN: undefined });
