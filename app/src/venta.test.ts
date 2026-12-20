@@ -458,7 +458,7 @@ const buscarConAviso = (inicial: { socio?: any; vales?: any[] }, texto: string, 
     codigoDeDigitos: () => null };
   const bloque = cajaFuente.slice(cajaFuente.indexOf('function pintarSocio()'), cajaFuente.indexOf("$('buscar-socio').addEventListener"));
   const buscar = runInNewContext(`let socio = ${JSON.stringify(inicial.socio ?? null)}, valesCargados = ${JSON.stringify(inicial.vales ?? [])}, busquedaSocio = 0,
-    cobrando = false, valesPrueba = false, codigoSocio = '', usarTodos = false;
+    cobrando = false, valesPrueba = false, codigoSocio = '', usarTodos = false, whatsappCodigo = false, whatsappEnviado = null;
     ${cajaFuente.slice(cajaFuente.indexOf('function cambiarTicket('), cajaFuente.indexOf('// Pedido por WhatsApp cargado'))}
     ${bloque}; ({ buscarSocio, estado: () => ({ socio, valesCargados }) })`, contexto);
   return { ...buscar, $, pedidos };

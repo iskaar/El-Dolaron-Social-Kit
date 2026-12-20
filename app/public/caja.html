@@ -254,6 +254,13 @@
   .dlg-botones { display:flex; flex-direction:column; gap:8px; }
   .dlg-botones button { min-height:52px; font-size:18px; border:1px solid var(--azul); background:#fff; color:var(--azul); border-radius:10px; cursor:pointer; }
   .dlg-botones button.primario { background:var(--azul); color:#fff; }
+  /* #1137: código por WhatsApp cuando el cliente no puede entrar a su cuenta. */
+  #mandar-whatsapp { margin-top:6px; border:1px solid var(--azul); background:#fff; color:var(--azul); border-radius:10px; padding:8px 12px; min-height:44px; font-size:14px; cursor:pointer; }
+  #whatsapp-entrada { margin-top:6px; }
+  #whatsapp-entrada[hidden] { display:none; }   /* .socio-fila (display:flex) le gana a [hidden] */
+  #whatsapp-digitos { flex:1; min-width:0; padding:10px 12px; font-size:20px; letter-spacing:4px; border:1px solid var(--linea); border-radius:10px; }
+  #whatsapp-estado { font-size:13px; margin:6px 0 0; }
+  #whatsapp-estado:empty { display:none; }
   #usar-maximo { border:1px solid var(--azul); background:#fff; color:var(--azul); border-radius:10px; padding:8px 12px; min-height:44px; cursor:pointer; }
   #pedido-cargado { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px;
     padding: 8px 10px; border: 1px solid var(--azul); border-radius: 10px; font-size: 14px; color: var(--azul); font-weight: 700; }
@@ -450,6 +457,14 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
       <div class="dolarones-fila"><input id="dolarones" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0">
         <button id="usar-maximo" type="button">Usar máximo</button></div>
       <p id="codigo-autorizacion" aria-live="polite">Para gastar, escanea el código que el cliente genera en su cuenta.</p>
+      <div id="whatsapp-codigo" hidden>
+        <button id="mandar-whatsapp" type="button">Mandar código por WhatsApp</button>
+        <div class="socio-fila" id="whatsapp-entrada" hidden>
+          <input id="whatsapp-digitos" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="6 números" aria-label="Código de 6 números que le llegó por WhatsApp">
+          <button id="validar-whatsapp" type="button">Validar</button>
+        </div>
+        <p id="whatsapp-estado" aria-live="polite"></p>
+      </div>
     </div>
     <p id="nota-vales" style="font-size:12px;color:#5b6478">El teléfono sólo acumula; para gastar hace falta el código.</p>
 
@@ -913,6 +928,10 @@ let valesCargados = [];          // vales impresos juntos en este ticket: { codi
 // (nunca más que maximoCanje, así no se cobra de más). Se apaga al teclear a mano o quitar socio.
 let usarTodos = false;
 let busquedaSocio = 0;
+// #1137: el servidor dice en /api/vales/config si puede mandar el código por WhatsApp. `whatsappEnviado`: a qué socio
+// (id) se le mandó en este ticket; con él aparece la casilla de los 6 números. La caja nunca ve el código.
+let whatsappCodigo = false;
+let whatsappEnviado = null;
 // La configuración cambia en el servidor; sin consulta vigente sigue desconocida.
 let valesHabilitados = null;
 // Sandbox (Issue #279): el servidor acepta vales de prueba de 6 digitos.
@@ -942,6 +961,7 @@ async function cargarConfigVales() {
     valesHabilitados = c && typeof c.habilitado === 'boolean' ? c.habilitado : null;
     valesPrueba = c?.prueba === true;
     cuponPorcentaje = Number.isInteger(c?.cupon_porcentaje) ? c.cupon_porcentaje : null;
+    if (c && whatsappCodigo !== (c.whatsapp_codigo === true)) { whatsappCodigo = c.whatsapp_codigo === true; pintarSocio(); pintar(); }
     if (c && 'buenfin' in c) {
       buenFinConfig = c.buenfin;
       try { localStorage.setItem('buenfin', JSON.stringify(buenFinConfig)); } catch {}
@@ -1483,7 +1503,8 @@ function pintar() {
     : codigoSocio
     ? `El cliente autorizó hasta ${dolares(socio.maximo)}. Su código vence a las ${new Date(socio.expira_en).toLocaleTimeString('es-MX')}.`
       + (!autorizado ? ' Pide otro código o reduce los D solicitados.' : '')
-    : 'Para gastar, escanea el código que el cliente genera en su cuenta.';
+    : 'Para gastar, escanea el código que el cliente genera en su cuenta.'
+      + (whatsappCodigo ? ' Si no puede entrar, mándale uno por WhatsApp.' : '');
   $('regla-regalo').hidden = !socio?.regalo_disponible;
   $('regla-regalo').textContent = socio?.regalo_disponible
     ? `${dolares(socio.regalo_disponible)} de apertura: ticket mínimo de ${pesos(MINIMO_REGALO)} MXN antes de descontar Dolarones. Puedes usar ${dolares(Math.min(canjeable, t.total))} en este ticket.`
@@ -2006,11 +2027,22 @@ function pintarSocio() {
       : `<b>#${socio.numero} · ${escapar(socio.nombre)}</b>`) + ` — ${dolares(socio.disponible)} disponibles`
       + (socio.por_liberar ? ` (+${dolares(socio.por_liberar)} desde mañana)` : '')
     : '';
+  // #1137: socio buscado por teléfono o número (sin código de su cuenta) y con saldo.
+  const porWhatsapp = whatsappCodigo && !!socio && !socio.vale && !codigoSocio && socio.disponible > 0;
+  $('whatsapp-codigo').hidden = !porWhatsapp;
+  $('whatsapp-entrada').hidden = !porWhatsapp || whatsappEnviado !== socio.id;
+  $('mandar-whatsapp').textContent = porWhatsapp && whatsappEnviado === socio.id ? 'Mandar otro código' : 'Mandar código por WhatsApp';
+  if (!porWhatsapp) $('whatsapp-estado').textContent = '';
+}
+function estadoWhatsapp(texto, error = false) {
+  $('whatsapp-estado').textContent = texto;
+  $('whatsapp-estado').style.color = error ? '#D72B32' : '';
 }
 
 function quitarSocio() {
   socio = null;
   codigoSocio = '';
+  whatsappEnviado = null;
   codigoLlegada = '';
   valesCargados = [];
   usarTodos = false;
@@ -2090,6 +2122,7 @@ async function buscarSocio({ silencioso = false } = {}) {   // silencioso (#1009
       socio = sumar ? { ...socio, disponible:socio.disponible + cuerpo.disponible, maximo:socio.maximo + cuerpo.maximo,
         expira_en:Date.parse(cuerpo.expira_en) < Date.parse(socio.expira_en) ? cuerpo.expira_en : socio.expira_en } : cuerpo;
       codigoSocio = sumar ? codigoSocio : esCodigo ? q : '';
+      if (!sumar) whatsappEnviado = null;
       // #839: un código escaneado de un socio con la llegada pendiente ofrece acreditarla en la ventana de alta.
       codigoLlegada = !esVale && esCodigo && cuerpo.llegada_pendiente ? q : '';
       // Vacío con vale: el siguiente vale se escanea aquí mismo.
@@ -2111,6 +2144,64 @@ async function buscarSocio({ silencioso = false } = {}) {   // silencioso (#1009
 }
 
 $('buscar-socio').addEventListener('click', buscarSocio);
+
+/* #1137: el cliente no puede entrar a su cuenta (no le llega el SMS). El servidor manda 6 números al WhatsApp de su teléfono
+   registrado; el cliente se los dice a la cajera y «Validar» deja al socio como si hubiera escaneado el código de su cuenta. */
+$('mandar-whatsapp').addEventListener('click', async () => {
+  if (!socio || socio.vale || codigoSocio || cobrando || ticketEnDuda()) return;
+  const para = socio.id;
+  $('mandar-whatsapp').disabled = true;
+  estadoWhatsapp('Mandando el código…');
+  try {
+    const r = await fetch('/api/socios/whatsapp', { method:'POST', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ cliente_id:para }) });
+    const cuerpo = await r.json().catch(() => ({}));
+    if (socio?.id !== para) return;
+    if (!r.ok) { estadoWhatsapp(cuerpo.error ?? 'No se pudo mandar el código.', true); return; }
+    whatsappEnviado = para;
+    pintarSocio();
+    const vence = new Date(cuerpo.expira_en).toLocaleTimeString('es-MX', { hour:'2-digit', minute:'2-digit' });
+    estadoWhatsapp(`Se mandó un WhatsApp de El Dolarón al número que termina en ${cuerpo.termina}. Pídele los 6 números y escríbelos aquí. Vence a las ${vence}.`);
+    $('whatsapp-digitos').value = '';
+    $('whatsapp-digitos').focus();
+  } catch {
+    if (socio?.id === para) estadoWhatsapp('Sin red: no se pudo mandar el código. Cobra sin Dolarones.', true);
+  } finally {
+    $('mandar-whatsapp').disabled = false;
+  }
+});
+async function validarWhatsapp() {
+  if (!socio || whatsappEnviado !== socio.id || codigoSocio) return;
+  const digitos = $('whatsapp-digitos').value.replace(/\D/g, '');
+  if (digitos.length !== 6) { estadoWhatsapp('Escribe los 6 números que le llegaron por WhatsApp.', true); return; }
+  const para = socio.id;
+  $('validar-whatsapp').disabled = true;
+  try {
+    const r = await fetch('/api/socios/whatsapp/verificar', { method:'POST', headers:{ 'content-type':'application/json' },
+      body:JSON.stringify({ cliente_id:para, codigo:digitos }) });
+    const cuerpo = await r.json().catch(() => ({}));
+    if (socio?.id !== para) return;
+    if (!r.ok) { estadoWhatsapp(cuerpo.error ?? 'No se pudo validar el código.', true); $('whatsapp-digitos').select(); return; }
+    // Mismo socio que /api/socios/codigo (saldo, máximo y vencimiento): de aquí en adelante es el camino del código de su cuenta.
+    if (!cambiarTicket(() => {
+      socio = cuerpo;
+      codigoSocio = cuerpo.codigo;
+      codigoLlegada = '';
+      whatsappEnviado = null;
+      $('whatsapp-digitos').value = '';
+      $('dolarones').value = '';
+      $('socio-info').style.color = '';
+      pintarSocio();
+    })) return;
+    $('codigo').focus();
+    preguntarDolarones();
+  } catch {
+    if (socio?.id === para) estadoWhatsapp('Sin red: no se pudo validar el código.', true);
+  } finally {
+    $('validar-whatsapp').disabled = false;
+  }
+}
+$('validar-whatsapp').addEventListener('click', validarWhatsapp);
+$('whatsapp-digitos').addEventListener('keydown', (e) => { if (e.key === 'Enter') validarWhatsapp(); });
 $('socio').addEventListener('keydown', (e) => { if (e.key === 'Enter') buscarSocio(); });
 $('quitar-socio').addEventListener('click', () => { cambiarTicket(quitarSocio); });
 

@@ -190,7 +190,7 @@ function montar(op: { enDuda?: boolean; lineas?: number; cobrando?: boolean; sin
   const avisoRojo = fuente.slice(fuente.indexOf('const avisoRojo ='), fuente.indexOf('\n', fuente.indexOf('const avisoRojo =')));
   const rutinas = runInNewContext(`let cobrando = ${!!op.cobrando}, idVenta = 'folio-1', creadoEnVenta = '2026-11-25T12:00:00.000Z',
       folioIncierto = ${enDuda ? "'folio-1'" : 'null'}, cobroIncierto = ${enDuda ? `{ id: 'folio-1', boton: 'tarjeta', efectivo: 0${op.sinCuerpo ? '' : ", cuerpo: { id: 'folio-1', promo: 0 }"} }` : 'null'},
-      lineas = L, sinPromo = false, socio = S, codigoSocio = 'DC-x', codigoLlegada = '', valesCargados = [], usarTodos = false, busquedaSocio = 0,
+      lineas = L, sinPromo = false, socio = S, codigoSocio = 'DC-x', codigoLlegada = '', valesCargados = [], usarTodos = false, whatsappCodigo = false, whatsappEnviado = null, busquedaSocio = 0,
       valesPrueba = false, descuento = null, pedidoCargado = null, cancelarArmado = null;
     ${entre('function ticketEnDuda()', '// Pedido por WhatsApp cargado')}
     ${entre("$('quitar-promo').addEventListener('click'", '\nsetInterval(cargarConfigVales')}
