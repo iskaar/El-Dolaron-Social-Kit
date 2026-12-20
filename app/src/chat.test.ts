@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { tienda, DUENO } from './prueba-d1.ts';
 import { limpiarChat } from './chat.ts';
 import { permiso, puede, type Usuario } from './cuentas.ts';
-import { hayNuevo, marcaChat, tituloConversacion } from '../public/chat.js';
+import { hayNuevo, marcaChat, tituloConversacion, mensajesNuevos } from '../public/chat.js';
 
 const CAJERO = { soledad: 'cajerosoledad@prueba.mx', salk: 'cajerosalk@prueba.mx', romero: 'cajeroromero@prueba.mx' };
 
@@ -283,4 +283,15 @@ test('la ventana de la caja: abre, pinta, escribe a las tiendas, contesta un Wha
     Object.assign(g, { document: antes.document, Option: antes.Option, fetch: antes.fetch });
     Object.defineProperty(g, 'localStorage', { configurable: true, writable: true, value: antes.localStorage });
   }
+});
+
+test('#1161 envío y sondeo a la vez no pintan dos veces el mismo mensaje', async () => {
+  const { readFileSync } = await import('node:fs');
+  const lote = [{ id: 7 }, { id: 8 }, { id: 9 }];
+  // Las dos lecturas pidieron desde=6; la primera ya pintó hasta 9: la segunda no agrega nada.
+  assert.deepEqual(mensajesNuevos(lote, 6).map((m) => m.id), [7, 8, 9]);
+  assert.deepEqual(mensajesNuevos(lote, 9), []);
+  assert.deepEqual(mensajesNuevos(lote, 8).map((m) => m.id), [9]);
+  assert.deepEqual(mensajesNuevos(undefined, 0), []);
+  assert.match(readFileSync('public/chat.js', 'utf8'), /for \(const m of mensajesNuevos\(d\.mensajes, ultimoId\)\)/);
 });

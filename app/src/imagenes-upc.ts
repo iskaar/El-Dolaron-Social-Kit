@@ -71,7 +71,8 @@ async function abrirHttps(url: string, accept: string, redirecciones: number) {
 export async function descargarImagen(url: string, redirecciones = 0) {
   const { respuesta } = await abrirHttps(url, 'image/*', redirecciones);
   const tipo = respuesta.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
-  if (respuesta.status !== 200 || !/^image\/[a-z0-9.+-]+$/.test(tipo)
+  // #1161: solo formatos de foto; un SVG trae scripts y se abriría en el origen del personal o del portal.
+  if (respuesta.status !== 200 || !/^image\/(?:jpeg|jpg|png|webp|gif|avif)$/.test(tipo)
       || Number(respuesta.headers.get('content-length')) > FOTO_MAX_BYTES) {
     await respuesta.body?.cancel();
     throw new Error('Respuesta de imagen inválida.');
@@ -99,7 +100,10 @@ async function fotoDeReferencia(r: Referencia, env: Env) {
     });
     if (!reserva) continue;
     try {
-      const { cuerpo, tipo } = await descargarImagen(r.url);
+      // Pide a Scene7 la copia 1200×1200 para no guardar miniaturas de 400×400 que Mercado Libre rechaza.
+      const grande = ampliarUrlTarget(r.url);
+      const { cuerpo, tipo } = await descargarImagen(grande ?? r.url)
+        .catch((e) => (grande && grande !== r.url ? descargarImagen(r.url) : Promise.reject(e)));
       await env.FOTOS.put(key, cuerpo, { onlyIf: { etagMatches: reserva.etag }, httpMetadata: { contentType: tipo } });
     } catch (error) {
       await env.FOTOS.put(key, crypto.randomUUID(), { onlyIf: { etagMatches: reserva.etag }, customMetadata: { pendiente: '0' } });

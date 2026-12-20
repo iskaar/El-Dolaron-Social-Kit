@@ -64,6 +64,9 @@ test('ventas de Mercado Libre: solo Soledad y gerencia las ven y las atienden; u
   assert.equal(await ordenes(DUENO_SALK), 1);
   assert.equal(await ordenes(CAJERO.salk), 0);
   assert.equal(await ordenes(CAJERO.romero), 0);
+  // #1161: la sucursal recibe `ml: false` y la pantalla oculta la sección; Soledad y gerencia, `ml: true`.
+  assert.deepEqual([(await m.leer(CAJERO.salk)).ml, (await m.leer(CAJERO.romero)).ml], [false, false]);
+  assert.deepEqual([(await m.leer(CAJERO.soledad)).ml, (await m.leer(DUENO_SALK)).ml], [true, true]);
   m.como(CAJERO.salk);
   const r = await m.pedir('/api/avisos/ml/O1/I1', {});
   assert.equal(r.status, 403);

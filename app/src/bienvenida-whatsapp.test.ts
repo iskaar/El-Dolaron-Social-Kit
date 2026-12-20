@@ -196,6 +196,28 @@ test('permisos y configuración: la ruta es de caja; la simulación solo en sand
   assert.match(readFileSync('wrangler.sandbox.jsonc', 'utf8'), /"WHATSAPP_BIENVENIDA_SIMULAR": "si"/);
 });
 
+test('producción: con su wrangler.jsonc y el token (secreto) solo se enciende si ahí se define la plantilla', async () => {
+  const prod = readFileSync('wrangler.jsonc', 'utf8');
+  const valor = (nombre: string) => prod.match(new RegExp(`"${nombre}"\\s*:\\s*"([^"]*)"`))?.[1];
+  const numero = valor('WHATSAPP_PHONE_NUMBER_ID');
+  assert.ok(numero, 'producción tiene número de WhatsApp: la plantilla es lo único que apaga la bienvenida');
+  const plantillaProd = valor('WHATSAPP_PLANTILLA_BIENVENIDA');
+  const config: Record<string, string> = { WHATSAPP_ACCESS_TOKEN: 'token-prueba', WHATSAPP_PHONE_NUMBER_ID: numero };
+  if (plantillaProd !== undefined) config.WHATSAPP_PLANTILLA_BIENVENIDA = plantillaProd;
+  const t = abrir(config);
+  const encendida = !!plantillaProd?.trim();
+  assert.deepEqual((await t.pedir('/api/socios/bienvenida')).cuerpo, { activa: encendida, simulada: false });
+  if (!encendida) {
+    const alta = await t.alta({ acepta_whatsapp: true });
+    assert.equal(alta.status, 201);
+    assert.equal(alta.cuerpo.bienvenida, null);
+    assert.equal(t.fila(alta.cuerpo.id), undefined);
+    assert.equal((await t.mandar(alta.cuerpo.id)).status, 503);
+    assert.equal(t.llamadas.length, 0);
+  }
+  t.db.close();
+});
+
 test('pantalla del alta: casilla oculta hasta que el servidor la ofrece, consentimiento en el alta y envío automático con respaldo', () => {
   const socios = readFileSync(new URL('../public/socios.html', import.meta.url), 'utf8');
   assert.match(socios, /<label class="bases" id="fila-whatsapp" hidden>/);

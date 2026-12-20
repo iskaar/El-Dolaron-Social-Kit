@@ -126,7 +126,7 @@ test('#1094 /api/catalogo: solo con registrar=1 y primera página; el total es e
     await t.llamar('/api/catalogo?q=jeans&registrar=1&pagina=2');
     await t.llamar(`/api/catalogo?q=jeans&registrar=1&despues=${encodeURIComponent(p1.siguiente)}`);
     await t.llamar('/api/catalogo?registrar=1');
-    await t.llamar('/api/catalogo?q=ED-000501&registrar=1&sugerencias=1');
+    await t.llamar('/api/catalogo?q=ED-000501&registrar=1');
     assert.equal(puntos.length - antes, 1, 'solo el de ED-… (un código, sin su valor)');
     assert.deepEqual(puntos.at(-1)!.blobs.slice(0, 4), ['busqueda', 'portal', 'codigo', '']);
 
@@ -154,15 +154,28 @@ test('#1094 /api/vender: registra con registrar=1 en la primera página, con «0
       ['busqueda', 'vender', 'texto', 'blusa', '1-5'],
       ['busqueda', 'vender', 'texto', 'nada', '0'],
     ]);
+    // #1095: con resultado cuenta aunque la pantalla diga encadenar=1 (solo se salta el tramo vacío que tiene siguiente).
+    await pedir('q=blusa&registrar=1&encadenar=1');
+    assert.deepEqual(busquedas(puntos).at(-1)!.blobs, ['busqueda', 'vender', 'texto', 'blusa', '1-5']);
+    assert.equal(busquedas(puntos).length, 3);
     // Más de 240 candidatas sin coincidencia: cero encontradas pero quedaba catálogo por revisar.
     for (let i = 0; i < 250; i++) pieza(t, { nombre: `Taza ${i}` });
     const r = await pedir('q=jirafa&registrar=1');
     assert.notEqual(r.cuerpo.siguiente, null);
     assert.deepEqual(busquedas(puntos).at(-1)!.blobs, ['busqueda', 'vender', 'texto', 'jirafa', '0_parcial']);
-    // Con cursor (Ver más) ya no es la búsqueda: no se vuelve a contar.
+    // «Ver más» y «Anterior» no mandan registrar=1 (ver la guarda de fuente más abajo): con cursor y sin él, nada.
     const antes = puntos.length;
-    await pedir(`q=jirafa&registrar=1&cursor=${encodeURIComponent(r.cuerpo.siguiente)}`);
+    await pedir(`q=jirafa&cursor=${encodeURIComponent(r.cuerpo.siguiente)}`);
     assert.equal(puntos.length, antes);
+    // #1095: la pantalla encadena tramos vacíos con registrar=1 en todos y encadenar=1 en los que seguirá pidiendo si vienen vacíos:
+    // esos no cuentan; el último (sin encadenar, o con resultado) sí, una sola vez, con su propio resultado.
+    await pedir('q=jirafa&registrar=1&encadenar=1');
+    assert.equal(puntos.length, antes, 'vacío con siguiente y encadenar=1: la pantalla seguirá, no se cuenta');
+    await pedir('q=jirafa&registrar=1');   // el último de una cadena que llegó al tope: sin encadenar, cuenta lo que haya (arriba: «0_parcial»)
+    assert.equal(puntos.length, antes + 1);
+    await pedir(`q=jirafa&registrar=1&encadenar=1&cursor=${encodeURIComponent(r.cuerpo.siguiente)}`);   // cola del catálogo: sin siguiente, cero de verdad
+    assert.deepEqual(busquedas(puntos).at(-1)!.blobs, ['busqueda', 'vender', 'texto', 'jirafa', '0']);
+    assert.equal(puntos.length, antes + 2);
     // Un código escrito se registra como tipo, sin el valor.
     await pedir('q=ED-000501&registrar=1');
     assert.deepEqual(busquedas(puntos).at(-1)!.blobs.slice(0, 4), ['busqueda', 'vender', 'codigo', '']);
@@ -319,5 +332,221 @@ test('#1094 el portal y /vender mandan registrar=1 solo al enviar el buscador, y
   const vender = readFileSync('public/vender.html', 'utf8');
   assert.equal(vender.match(/registrarEnvio = true/g)!.length, 1);
   assert.match(vender, /\$\('filtros'\)\.addEventListener\('submit'[\s\S]*?registrarEnvio = true;\s*cargarPiezas\(\)/);
-  assert.match(vender, /else if \(registrarEnvio\) params\.set\('registrar', '1'\);\s*registrarEnvio = false;/);   // nunca con cursor y se gasta en la primera carga
+  assert.match(vender, /const registrar = registrarEnvio && !cursores\.at\(-1\);\s*registrarEnvio = false;/);   // solo la primera página, y se gasta en la primera carga
+  assert.equal(vender.match(/params\.set\('registrar'/g)!.length, 1);
+});
+
+/* ---------- #1095: la misma palabra da lo mismo en todas las rutas ---------- */
+
+const TOKEN_ASISTENTE = 'token-de-prueba-largo-0123456789';
+
+test('#1095 «pantalon» y «Pantalón» dan lo mismo en /api/piezas, /api/vender, /api/ml/piezas y el asistente; las palabras van en cualquier orden', async () => {
+  const t = tienda();
+  try {
+    t.env.ASISTENTE_TOKEN = TOKEN_ASISTENTE;
+    const pantalon = pieza(t, { nombre: 'Pantalón de mezclilla', marca: 'Wrangler' });
+    pieza(t, { nombre: 'Camisa', marca: 'Polo' });
+    const codigos = (r: { cuerpo: Record<string, any> }, lista = 'piezas') => (r.cuerpo[lista] as any[]).map((p) => p.codigo ?? p.producto?.codigo);
+    const rutas: [string, (q: string) => Promise<string[]>][] = [
+      ['/api/piezas', async (q) => codigos(await t.pedir(`/api/piezas?q=${encodeURIComponent(q)}`, undefined, 'GET'))],
+      ['/api/vender', async (q) => codigos(await t.pedir(`/api/vender?q=${encodeURIComponent(q)}`, undefined, 'GET'))],
+      ['/api/ml/piezas', async (q) => codigos(await t.pedir(`/api/ml/piezas?q=${encodeURIComponent(q)}&filtro=todas`, undefined, 'GET'))],
+      ['asistente', async (q) => (await t.pedir(`/api/asistente/productos?q=${encodeURIComponent(q)}`, undefined, 'GET', { 'x-asistente-token': TOKEN_ASISTENTE }))
+        .cuerpo.productos.map((p: { nombre: string }) => p.nombre)],
+    ];
+    for (const [ruta, buscar] of rutas) {
+      const esperado = ruta === 'asistente' ? ['Pantalón de mezclilla'] : [pantalon.codigo];
+      for (const q of ['pantalon', 'Pantalón', 'PANTALON', 'mezclilla pantalon', 'pantalón mez']) assert.deepEqual(await buscar(q), esperado, `${ruta} «${q}»`);
+      assert.deepEqual(await buscar('pantalon camisa'), [], `${ruta}: todas las palabras son obligatorias`);
+    }
+    // Solo apóstrofos: cero, no el catálogo entero (en las rutas con consulta de al menos 3 caracteres).
+    for (const q of ["'''", "’’’"]) for (const [ruta, buscar] of rutas) assert.deepEqual(await buscar(q), [], `${ruta} «${q}»`);
+  } finally { t.db.close(); }
+});
+
+test('#1095 /api/vender y el asistente buscan también en la marca', async () => {
+  const t = tienda();
+  try {
+    t.env.ASISTENTE_TOKEN = TOKEN_ASISTENTE;
+    const jeans = pieza(t, { nombre: 'Jeans', marca: "Levi's" });
+    pieza(t, { nombre: 'Jeans', marca: 'Wrangler' });
+    pieza(t, { nombre: 'Camisa', marca: 'Polo' });
+    const vender = async (q: string) => (await t.pedir(`/api/vender?q=${encodeURIComponent(q)}`, undefined, 'GET')).cuerpo.piezas.map((p: any) => p.codigo);
+    const asistente = async (q: string) => (await t.pedir(`/api/asistente/productos?q=${encodeURIComponent(q)}`, undefined, 'GET', { 'x-asistente-token': TOKEN_ASISTENTE }))
+      .cuerpo.productos.length;
+    assert.deepEqual(await vender('levis'), [jeans.codigo]);
+    assert.deepEqual(await vender("jeans LEVI'S"), [jeans.codigo]);
+    assert.deepEqual((await vender('jeans')).length, 2);
+    assert.deepEqual(await vender('polo camisa'), [(await vender('camisa'))[0]]);
+    assert.equal(await asistente('levis'), 1);
+    assert.equal(await asistente('levis jeans'), 1);
+    assert.equal(await asistente('jeans'), 2);
+    assert.equal(await asistente('wrangler camisa'), 0);
+  } finally { t.db.close(); }
+});
+
+test('#1095 asistente: primero donde más palabras coinciden enteras en nombre o marca; actualizado_en solo desempata; sin coincidencias, vacío', async () => {
+  const t = tienda();
+  try {
+    t.env.ASISTENTE_TOKEN = TOKEN_ASISTENTE;
+    const fecha = (p: { id: string }, dia: number) => t.db.prepare('update productos set actualizado_en = ? where id = ?').run(`2026-11-${String(dia).padStart(2, '0')}T10:00:00Z`, p.id);
+    const buscar = async (q: string) => (await t.pedir(`/api/asistente/productos?q=${encodeURIComponent(q)}`, undefined, 'GET', { 'x-asistente-token': TOKEN_ASISTENTE }))
+      .cuerpo.productos.map((p: { nombre: string }) => p.nombre);
+    fecha(pieza(t, { nombre: 'Jeans', marca: "Levi's" }), 1);
+    fecha(pieza(t, { nombre: 'Jeanshorts largos', marca: 'Levis' }), 20);   // «jeans» solo dentro de otra palabra
+    fecha(pieza(t, { nombre: 'Jeans slim', marca: 'Wrangler' }), 10);
+    fecha(pieza(t, { nombre: 'Chamarra de mezclilla', marca: 'Levis' }), 25);
+    // Dos palabras enteras (nombre y marca) antes que una sola, aunque la de una sola sea más nueva.
+    assert.deepEqual(await buscar('levis jeans'), ['Jeans', 'Jeanshorts largos']);
+    // Mismo puntaje: la fecha desempata, más nueva primero; la palabra solo dentro de otra va al final aunque sea más nueva.
+    assert.deepEqual(await buscar('jeans'), ['Jeans slim', 'Jeans', 'Jeanshorts largos']);
+    assert.deepEqual(await buscar('levis'), ['Chamarra de mezclilla', 'Jeanshorts largos', 'Jeans']);
+    // Sin coincidencias de todas las palabras, vacío; nunca parciales.
+    assert.deepEqual(await buscar('levis zapatos'), []);
+    assert.deepEqual(await buscar('chamarra jeans'), []);
+    // Sin q, el orden de siempre: lo más reciente primero.
+    assert.equal((await buscar(''))[0], 'Chamarra de mezclilla');
+  } finally { t.db.close(); }
+});
+
+/* ---------- #1095: tramos vacíos encadenados en inventario (Buscar) y /vender ---------- */
+
+import { runInNewContext } from 'node:vm';
+
+class NodoFalso {
+  value = ''; textContent = ''; hidden = false; disabled = false; className = ''; children: unknown[] = [];
+  classList = { add() {}, remove() {} };
+  append(...n: unknown[]) { this.children.push(...n); }
+  replaceChildren(...n: unknown[]) { this.children = n; }
+  setAttribute() {}
+}
+const nodos = () => { const m = new Map<string, NodoFalso>(); return { $: (id: string) => { if (!m.has(id)) m.set(id, new NodoFalso()); return m.get(id)!; } }; };
+const pieza1 = { id: 'p1', codigo: 'ED-000900', nombre: 'Chamarra' };
+
+function inventarioBuscar(responder: (url: string) => unknown) {
+  const { $ } = nodos(), mensajes: string[] = [], avisos: unknown[][] = [], urls: string[] = [];
+  const fuente = readFileSync('public/inventario.js', 'utf8');
+  const codigo = fuente.slice(fuente.indexOf('const NEUTRO_BUSCAR'), fuente.indexOf('const problemas'));
+  const api = runInNewContext(`let siguiente = null, consulta = '', generacion = 0, piezaActual = null, filtroTimer, cargando = false;
+    ${codigo}\n({ buscar, estado: () => ({ siguiente, consulta, cargando }) })`, {
+    $, URLSearchParams, clearTimeout() {}, navigator: { onLine: true }, document: { body: new NodoFalso() }, bloquear() {},
+    mensaje: (t: string) => mensajes.push(t), resultado: (p: unknown) => p, ficha: { cerrar() {}, abrir: async () => {} },
+    registro: { anotar: (...a: unknown[]) => avisos.push(a) },
+    api: async (url: string) => { urls.push(url); return responder(url); },
+  });
+  return { $, api, mensajes, avisos, urls };
+}
+
+test('#1095 inventario Buscar: un tramo vacío con siguiente sigue solo hasta encontrar, con aviso y un solo registro con el resultado final', async () => {
+  let n = 0;
+  const ui = inventarioBuscar(() => ++n < 3 ? { piezas: [], siguiente: `2026-10-01~${n}` } : { piezas: [pieza1], siguiente: '2026-09-01~9' });
+  ui.$('consulta').value = 'chamarra'; await ui.api.buscar();
+  assert.equal(n, 3);
+  assert.ok(ui.urls[1].includes('cursor=2026-10-01%7E1') && ui.urls[2].includes('cursor=2026-10-01%7E2'), ui.urls.join(' '));
+  assert.deepEqual(ui.mensajes.slice(0, 3), ['Buscando…', 'Buscando en piezas más antiguas…', 'Buscando en piezas más antiguas…']);
+  assert.equal(ui.$('resultados').children.length, 1); assert.equal(ui.$('mas').hidden, false);
+  assert.deepEqual(ui.avisos, [['chamarra', 1, false, false]]);
+});
+
+test('#1095 inventario Buscar: tope de 5 peticiones seguidas, no dice «no hay» si quedan piezas, y «Cargar más» sigue otros 5', async () => {
+  let n = 0;
+  const ui = inventarioBuscar(() => ++n === 8 ? { piezas: [pieza1], siguiente: null } : { piezas: [], siguiente: `2026-10-01~${n}` });
+  ui.$('consulta').value = 'jirafa'; await ui.api.buscar();
+  assert.equal(n, 5);
+  assert.equal(ui.$('mas').hidden, false); assert.equal(ui.$('resultados').children.length, 0);
+  assert.match(ui.mensajes.at(-1)!, /Aún quedan piezas más antiguas por revisar/);
+  assert.deepEqual(ui.avisos, [['jirafa', 0, false, false]], 'el tope se registra como cero parcial, una vez');
+  await ui.api.buscar(true);
+  assert.equal(n, 8, 'otro tramo de hasta 5 peticiones desde el cursor');
+  assert.equal(ui.$('resultados').children.length, 1); assert.equal(ui.$('mas').hidden, true);
+  assert.equal(ui.avisos.length, 1, '«Cargar más» no vuelve a registrar');
+});
+
+test('#1095 inventario Buscar: agotado sin nada dice cero de verdad; una consulta nueva a media cadena corta la vieja', async () => {
+  let n = 0;
+  const vacia = inventarioBuscar(() => ({ piezas: [], siguiente: ++n < 3 ? `2026-10-01~${n}` : null }));
+  vacia.$('consulta').value = 'jirafa'; await vacia.api.buscar();
+  assert.equal(n, 3); assert.equal(vacia.$('mas').hidden, true);
+  assert.deepEqual(vacia.avisos, [['jirafa', 0, true, false]]);
+  // La segunda búsqueda empieza mientras la primera espera su 2.ª respuesta: la primera no pide la 3.ª ni pinta ni registra.
+  n = 0; let soltar: (c: unknown) => void = () => {};
+  const ui = inventarioBuscar((url) => url.includes('q=vieja')
+    ? (++n === 2 ? new Promise((ok) => { soltar = ok; }) : { piezas: [], siguiente: `2026-10-01~${n}` })
+    : { piezas: [pieza1], siguiente: null });
+  ui.$('consulta').value = 'vieja'; const vieja = ui.api.buscar();
+  await new Promise(setImmediate); await new Promise(setImmediate);
+  ui.$('consulta').value = 'nueva'; await ui.api.buscar();
+  soltar({ piezas: [], siguiente: '2026-10-01~2' }); await vieja;
+  assert.equal(n, 2); assert.equal(ui.urls.filter((u) => u.includes('q=vieja')).length, 2);
+  assert.deepEqual(ui.avisos, [['nueva', 1, true, false]]); assert.equal(ui.$('resultados').children.length, 1);
+});
+
+function venderCargar(responder: (url: string) => unknown, { registrarEnvio = false, cursores = [null] as (string | null)[], vistaPendiente = false } = {}) {
+  const { $ } = nodos(), urls: string[] = [], avisosVistos: string[] = [];
+  const fuente = readFileSync('public/vender.html', 'utf8');
+  const codigo = fuente.slice(fuente.indexOf('async function cargarPiezas()'), fuente.indexOf("$('filtros').addEventListener('input'"));
+  const api = runInNewContext(`const TOPE_TRAMOS = 5; let cancelarCadena = false, cargando = false, siguiente = null, piezas = [], baseDe = 'tienda';
+    let consulta = new URLSearchParams({ q: 'jirafa' }), cursores = ${JSON.stringify(cursores)}, registrarEnvio = ${registrarEnvio}, vistaPendiente = ${vistaPendiente};
+    ${codigo}\n({ cargarPiezas, cancelar: () => { cancelarCadena = true; }, estado: () => ({ siguiente, piezas, cursores, registrarEnvio }) })`, {
+    $, URLSearchParams, api: async (url: string) => { urls.push(url); return responder(url); }, pintarTitulo() {}, listaAlDia() {}, sr() {}, cambiarVista() {},
+    pintarPiezas() {}, conVista: () => false, mensaje: (e: Error) => e.message,
+    decir: (id: string, t: string) => { $(id).textContent = t; avisosVistos.push(t); },
+  });
+  return { $, api, urls, avisosVistos };
+}
+const params = (url: string) => new URLSearchParams(url.split('?')[1]);
+
+test('#1095 /vender: encadena tramos vacíos con el cursor de cada uno, sin tocar la pila de Anterior / Ver más', async () => {
+  let n = 0;
+  const ui = venderCargar(() => ++n < 4 ? { piezas: [], siguiente: `c${n}` } : { piezas: [{ id: 'a' }], siguiente: 'c9' });
+  await ui.api.cargarPiezas();
+  assert.equal(n, 4);
+  assert.deepEqual(ui.urls.map((u) => params(u).get('cursor')), [null, 'c1', 'c2', 'c3']);
+  assert.ok(ui.urls.every((u) => !params(u).has('registrar') && !params(u).has('encadenar')), 'sin registrar no se manda nada de medición');
+  const e = ui.api.estado();
+  assert.deepEqual([...e.cursores], [null], 'la pila de páginas no se toca'); assert.equal(e.siguiente, 'c9');
+  assert.equal(ui.$('aviso').textContent, '', 'el aviso de búsqueda se quita al terminar');
+  assert.equal(ui.avisosVistos[0], 'Buscando en piezas más antiguas…');
+  assert.equal(ui.$('siguiente').disabled, false); assert.equal(ui.$('anterior').disabled, true);
+});
+
+test('#1095 /vender: tope de 5 peticiones y deja «Ver más piezas» para seguir; con resultado o agotado no sigue', async () => {
+  let n = 0;
+  const ui = venderCargar(() => { n++; return { piezas: [], siguiente: `c${n}` }; });
+  await ui.api.cargarPiezas();
+  assert.equal(n, 5); assert.equal(ui.api.estado().siguiente, 'c5'); assert.equal(ui.$('siguiente').disabled, false);
+  n = 0; const agotada = venderCargar(() => { n++; return { piezas: [], siguiente: null }; });
+  await agotada.api.cargarPiezas(); assert.equal(n, 1); assert.equal(agotada.$('siguiente').disabled, true);
+  n = 0; const hay = venderCargar(() => { n++; return { piezas: [{ id: 'a' }], siguiente: 'c1' }; });
+  await hay.api.cargarPiezas(); assert.equal(n, 1);
+  // «Ver más piezas» (cursor ya en la pila) también encadena, con cursor propio por tramo.
+  n = 0; const mas = venderCargar(() => ++n < 3 ? { piezas: [], siguiente: `d${n}` } : { piezas: [{ id: 'b' }], siguiente: null }, { cursores: [null, 'c5'] });
+  await mas.api.cargarPiezas();
+  assert.deepEqual(mas.urls.map((u) => params(u).get('cursor')), ['c5', 'd1', 'd2']);
+  assert.deepEqual([...mas.api.estado().cursores], [null, 'c5']);
+});
+
+test('#1095 /vender: cambiar un filtro o la vista a media cadena la corta', async () => {
+  let n = 0; let ui: ReturnType<typeof venderCargar>;
+  ui = venderCargar(() => { if (++n === 2) ui.api.cancelar(); return { piezas: [], siguiente: `c${n}` }; });
+  await ui.api.cargarPiezas();
+  assert.equal(n, 2, 'termina el tramo en vuelo y no pide otro');
+  let m = 0;
+  const vista = venderCargar(() => { m++; return { piezas: [], siguiente: `c${m}` }; }, { vistaPendiente: true });
+  await vista.api.cargarPiezas(); assert.equal(m, 1);
+});
+
+test('#1095 /vender: la búsqueda enviada manda registrar=1 en todos los tramos y encadenar=1 en los 4 primeros; el servidor cuenta solo el último', async () => {
+  let n = 0;
+  const ui = venderCargar(() => { n++; return { piezas: [], siguiente: `c${n}` }; }, { registrarEnvio: true });
+  await ui.api.cargarPiezas();
+  assert.equal(n, 5);
+  assert.deepEqual(ui.urls.map((u) => [params(u).get('registrar'), params(u).get('encadenar')]), [['1', '1'], ['1', '1'], ['1', '1'], ['1', '1'], ['1', null]]);
+  assert.equal(ui.api.estado().registrarEnvio, false, 'se gasta en la primera carga');
+  n = 0; const corta = venderCargar(() => ++n < 2 ? { piezas: [], siguiente: 'c1' } : { piezas: [{ id: 'a' }], siguiente: null }, { registrarEnvio: true });
+  await corta.api.cargarPiezas();
+  assert.deepEqual(corta.urls.map((u) => [params(u).get('registrar'), params(u).get('encadenar')]), [['1', '1'], ['1', '1']]);
+  // Con cursor en la pila («Ver más» / «Anterior») nunca se mide.
+  const ver = venderCargar(() => ({ piezas: [], siguiente: null }), { registrarEnvio: true, cursores: [null, 'c1'] });
+  await ver.api.cargarPiezas(); assert.ok(!params(ver.urls[0]).has('registrar'));
 });

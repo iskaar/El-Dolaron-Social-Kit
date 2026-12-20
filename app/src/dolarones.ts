@@ -187,14 +187,14 @@ export async function saldo(env: Env, clienteId: string, ahora: string): Promise
   return { disponible: fila?.disponible ?? 0, por_liberar: fila?.por_liberar ?? 0, regalo_disponible: fila?.regalo_disponible ?? 0 };
 }
 
-interface FilaCliente {
+export interface FilaCliente {
   id: string;
   numero: number;
   nombre: string;
   telefono: string;
 }
 
-async function socioConSaldo(env: Env, cliente: FilaCliente) {
+export async function socioConSaldo(env: Env, cliente: FilaCliente) {
   return { ...cliente, ...(await saldo(env, cliente.id, new Date().toISOString())) };
 }
 
@@ -326,16 +326,21 @@ type Resultado = { ok: true; sentencias: D1PreparedStatement[]; ganados: number;
 /**
  * Lo que una venta le hace al saldo, como sentencias para el MISMO batch que
  * inserta la venta: o todo o nada. La autorización se consume en ese batch.
+ *
+ * `dolarones` es lo que paga la CUENTA del socio. `papel` (#927) es lo que ya pagaron vales y cupones impresos
+ * (los resuelve sentenciasVale en el mismo batch): no sale de la cuenta ni necesita su código, pero tampoco cuenta
+ * como dinero para lo ganado, la promo ni los referidos.
  */
 export async function sentenciasDeVenta(env: Env, p: {
   ventaId: string; clienteId: string | null; dolarones: number; codigo: string;
-  total: number; autor: string; ahora: Date;
+  total: number; autor: string; ahora: Date; papel?: number;
   /** Hora de la venta en la caja (`creado_en`); decide si cae en el periodo de la promo. Omitida: `ahora`. */
   hora?: Date;
   /** Tienda de la cuenta que cobra (nunca del navegador); decide el bono de reinauguracion (#1069). Omitida: Soledad, como `ventas.tienda`. */
   tienda?: string;
 }): Promise<Resultado> {
-  if (!Number.isSafeInteger(p.dolarones) || p.dolarones < 0 || p.dolarones > p.total) {
+  const papel = p.papel ?? 0;
+  if (!Number.isSafeInteger(p.dolarones) || p.dolarones < 0 || !Number.isSafeInteger(papel) || papel < 0 || p.dolarones + papel > p.total) {
     return { ok: false, status: 400, error: 'Importe de Dolarones invalido.' };
   }
   if (!p.clienteId) {
@@ -350,17 +355,36 @@ export async function sentenciasDeVenta(env: Env, p: {
   const sentencias: D1PreparedStatement[] = [];
 
   if (p.dolarones > 0) {
-    const tokenHash = await hashCodigo(p.codigo);
+    // #1137: el código que le llegó por WhatsApp (DW-######) es del socio que la caja buscó; su huella lleva el id del socio.
+    const porWhatsapp = esCodigoWhatsapp(p.codigo);
+    const tokenHash = porWhatsapp ? await hashCodigoWhatsapp(cliente.id, p.codigo) : await hashCodigo(p.codigo);
     if (!tokenHash) return { ok: false, status: 403, error: 'Escanea un código vigente autorizado por el cliente.' };
-    const autorizado = await env.DB.prepare(`select 1 from codigos_cliente k join clientes c on c.id = k.cliente_id
+    const autorizado = porWhatsapp
+      ? await env.DB.prepare(`select 1 from codigos_cliente k
+        where k.cliente_id = ? and token_hash = ? and venta_id = '' and expira_en > ?
+        and maximo >= ? and k.auth_uid = '${AUTH_WHATSAPP}' and ${WHATSAPP_SIN_AGOTAR}`)
+        .bind(cliente.id, tokenHash, ahoraIso, p.dolarones).first()
+      : await env.DB.prepare(`select 1 from codigos_cliente k join clientes c on c.id = k.cliente_id
       where k.cliente_id = ? and token_hash = ? and venta_id = '' and expira_en > ?
       and maximo >= ? and k.auth_uid = c.auth_uid`)
       .bind(cliente.id, tokenHash, ahoraIso, p.dolarones).first();
-    if (!autorizado) return { ok: false, status: 403, error: 'Código vencido, usado o importe no autorizado. El cliente debe generar otro.' };
+    if (!autorizado) {
+      if (porWhatsapp) await contarFalloWhatsapp(env, cliente.id, tokenHash);
+      return { ok: false, status: 403, error: porWhatsapp
+        ? 'Código de WhatsApp vencido, usado, equivocado o importe no autorizado. Manda otro código.'
+        : 'Código vencido, usado o importe no autorizado. El cliente debe generar otro.' };
+    }
     // Volver a comprobar dentro del batch: otro cajero, un nuevo código o el
     // reloj real pueden invalidar lo leído. NULL dispara el trigger y revierte
     // también venta, existencias y saldo. Cerrar sesión revoca sin borrar la fila.
-    sentencias.push(env.DB.prepare(`update codigos_cliente set venta_id = case
+    sentencias.push(porWhatsapp
+      ? env.DB.prepare(`update codigos_cliente set venta_id = case
+      when token_hash = ? and venta_id = '' and expira_en > ?
+      and expira_en > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') and maximo >= ?
+      and auth_uid = '${AUTH_WHATSAPP}'
+      then ? else null end where cliente_id = ?`)
+      .bind(tokenHash, ahoraIso, p.dolarones, p.ventaId, cliente.id)
+      : env.DB.prepare(`update codigos_cliente set venta_id = case
       when token_hash = ? and venta_id = '' and expira_en > ?
       and expira_en > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') and maximo >= ?
       and auth_uid = (select auth_uid from clientes where id = ?)
@@ -394,7 +418,8 @@ export async function sentenciasDeVenta(env: Env, p: {
     }
   }
 
-  const ganados = promocionIniciada(env, p.ahora) ? dolaronesGanados(p.total - p.dolarones) : 0;
+  const dinero = p.total - p.dolarones - papel;   // lo pagado en efectivo, tarjeta o transferencia
+  const ganados = promocionIniciada(env, p.ahora) ? dolaronesGanados(dinero) : 0;
   if (ganados > 0) {
     const lote = crypto.randomUUID();
     sentencias.push(
@@ -408,12 +433,12 @@ export async function sentenciasDeVenta(env: Env, p: {
       ).bind(cliente.id, lote, p.ventaId, ganados, p.autor, ahoraIso),
     );
   }
-  const bono = await sentenciasDePromo(env, p, cliente.id);
+  const bono = await sentenciasDePromo(env, { ...p, dinero }, cliente.id);
   sentencias.push(...bono.sentencias);
   const reinaug = sentenciasDeReinauguracion(env, p, cliente.id);
   sentencias.push(...reinaug.sentencias);
   // Referidos (#489): la primera compra con $150 en dinero libera 25 D al nuevo y 25 D a quien lo invitó.
-  const referente = p.total - p.dolarones >= MINIMO_COMPRA ? await pendienteDe(env, cliente.id) : null;
+  const referente = dinero >= MINIMO_COMPRA ? await pendienteDe(env, cliente.id) : null;
   if (referente) sentencias.push(...sentenciasDeLiberacion(env, {
     ventaId: p.ventaId, nuevoId: cliente.id, referenteId: referente, autor: p.autor, ahora: p.ahora }));
   return { ok: true, sentencias, ganados, referido: referente ? D_PREMIO : 0, bono_promo: bono.bonos * PROMO_BONO, bono_reinauguracion: reinaug.bono };
@@ -446,10 +471,10 @@ export async function progresoDePromo(env: Env, clienteId: string, ahora: Date) 
   return { acumulado: fila?.acumulado ?? 0, meta: PROMO_META, bono: PROMO_BONO, fin: meta.fin, bonos: fila?.bonos ?? 0 };
 }
 
-async function sentenciasDePromo(env: Env, p: { ventaId: string; total: number; dolarones: number; autor: string; ahora: Date; hora?: Date },
+async function sentenciasDePromo(env: Env, p: { ventaId: string; dinero: number; autor: string; ahora: Date; hora?: Date },
   clienteId: string): Promise<{ sentencias: D1PreparedStatement[]; bonos: number }> {
   const meta = promoMeta(env);
-  const dinero = p.total - p.dolarones;
+  const dinero = p.dinero;   // total menos Dolarones de la cuenta y menos papel
   if (!meta || dinero <= 0 || !enPeriodoDePromo(meta, p.hora ?? p.ahora)) return { sentencias: [], bonos: 0 };
   const previo = await env.DB.prepare(
     `select ${DINERO_DEL_PERIODO} as acumulado, ${BONOS_VIGENTES} as otorgados`,
@@ -490,12 +515,13 @@ const LUGARES_REINAUG = (filtro: string) => `(select count(*) from dolarones_mov
  * decide nada. Si el INSERT no escribe fila (ya lo gano, cupo lleno) el movimiento tampoco; la venta sigue igual.
  * El worker relee lo realmente otorgado para el aviso. Sin red cuenta la hora de la venta (`hora`), como #684.
  */
-function sentenciasDeReinauguracion(env: Env, p: { ventaId: string; total: number; dolarones: number; autor: string; ahora: Date; hora?: Date; tienda?: string },
+function sentenciasDeReinauguracion(env: Env, p: { ventaId: string; total: number; dolarones: number; papel?: number; autor: string; ahora: Date; hora?: Date; tienda?: string },
   clienteId: string): { sentencias: D1PreparedStatement[]; bono: number } {
+  // Solo dinero (punto 7 ter): lo pagado con un cupón impreso (#927, `papel`) tampoco cuenta, igual que lo ganado, la promo y los referidos.
   const r = reinauguracion(env);
   const monto = r?.tiendas[p.tienda ?? 'soledad'] ?? 0;
   const ahoraIso = p.ahora.toISOString(), hora = (p.hora ?? p.ahora).toISOString();
-  if (!r || !monto || p.total - p.dolarones < r.minimo || hora < r.inicio || hora >= r.fin || ahoraIso >= r.vence) return { sentencias: [], bono: 0 };
+  if (!r || !monto || p.total - p.dolarones - (p.papel ?? 0) < r.minimo || hora < r.inicio || hora >= r.fin || ahoraIso >= r.vence) return { sentencias: [], bono: 0 };
   const lote = crypto.randomUUID();
   return { bono: monto, sentencias: [
     env.DB.prepare(
@@ -622,6 +648,11 @@ export async function sentenciasDeDevolucion(env: Env, p: {
   return sentencias;
 }
 
+/** Lo que la CUENTA del socio todavia tiene canjeado en esta venta (lo que aun puede regresar a sus lotes); el resto de `ventas.dolarones` fue papel (#927). */
+export async function canjeDeCuentaPendiente(env: Env, ventaId: string): Promise<number> {
+  return (await canjesPendientes(env, ventaId)).reduce((suma, c) => suma + c.importe, 0);
+}
+
 /** Lo canjeado en una venta que todavia no regresa a su lote, por lote; el que vence al ultimo primero. */
 async function canjesPendientes(env: Env, ventaId: string) {
   const { results } = await env.DB.prepare(
@@ -676,6 +707,47 @@ export const codigoAleatorio =(prefijo: 'DC' | 'DV' | 'DP' | 'DA') => prefijo + 
 export async function hashCodigo(codigo: string): Promise<string | null> {
   if (!/^D[CV]-[A-Za-z0-9_-]{16}$/.test(codigo)) return null;
   return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codigo)));
+}
+
+/* ---------- código por WhatsApp (#1137) ---------- */
+
+/**
+ * La caja manda 6 dígitos al WhatsApp del socio (codigo-whatsapp.ts) y los guarda en `codigos_cliente`, en la misma fila
+ * que el código del portal, con este auth_uid: ningún uid de Firebase se llama así. En la venta viajan como `DW-######`.
+ */
+export const AUTH_WHATSAPP = 'whatsapp';
+/** Tecleos equivocados (en «Validar» o en la venta) que anulan el código. */
+export const INTENTOS_WHATSAPP = 5;
+/** SQL: el último envío al socio de la fila `k` no se ha tecleado mal INTENTOS_WHATSAPP veces. */
+export const WHATSAPP_SIN_AGOTAR = `coalesce((select e.intentos from codigos_whatsapp_envios e
+  where e.cliente_id = k.cliente_id order by e.id desc limit 1), 0) < ${INTENTOS_WHATSAPP}`;
+
+export const esCodigoWhatsapp = (codigo: string) => /^DW-\d{6}$/.test(codigo);
+
+/** Huella del código de WhatsApp: lleva el id del socio, así dos socios con los mismos 6 dígitos no chocan (token_hash es único). */
+export async function hashCodigoWhatsapp(clienteId: string, codigo: string): Promise<string | null> {
+  if (!esCodigoWhatsapp(codigo)) return null;
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${codigo}:${clienteId}`)));
+}
+
+/**
+ * Un tecleo equivocado del código vivo del socio suma un intento a su último envío; al quinto, el código se anula.
+ * Si no hay código vivo (vencido o ya usado) o la huella es la buena (falló otra cosa, p. ej. el importe), no cuenta.
+ * Devuelve los intentos que quedan, o null si no contó.
+ */
+export async function contarFalloWhatsapp(env: Env, clienteId: string, tokenHash: string | null): Promise<number | null> {
+  const vivo = await env.DB.prepare(`select token_hash from codigos_cliente
+    where cliente_id = ? and auth_uid = '${AUTH_WHATSAPP}' and venta_id = '' and expira_en > ?`)
+    .bind(clienteId, new Date().toISOString()).first<{ token_hash: string }>();
+  if (!vivo || vivo.token_hash === tokenHash) return null;
+  const fila = await env.DB.prepare(`update codigos_whatsapp_envios set intentos = intentos + 1
+    where id = (select max(id) from codigos_whatsapp_envios where cliente_id = ?) returning intentos`)
+    .bind(clienteId).first<{ intentos: number }>();
+  const intentos = fila?.intentos ?? INTENTOS_WHATSAPP;
+  if (intentos >= INTENTOS_WHATSAPP)
+    await env.DB.prepare(`update codigos_cliente set expira_en = '' where cliente_id = ? and auth_uid = '${AUTH_WHATSAPP}' and venta_id = ''`)
+      .bind(clienteId).run();
+  return Math.max(0, INTENTOS_WHATSAPP - intentos);
 }
 
 /** Socio dueño de un código DC- vigente y sin usar, o null. No lo consume: sirve para identificar (caja, llegada física #839). */

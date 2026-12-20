@@ -71,7 +71,7 @@
 <script src="/cajero.js"></script>
 </head>
 <body>
-<header><h1>Plano del local</h1><a href="/caja">Caja</a><a href="/">Inicio</a></header>
+<header><h1>Plano del local</h1><a href="/caja" data-roles="cajero computadora">Caja</a><a href="/">Inicio</a></header>
 <main>
   <div class="error" id="error" role="alert"></div>
   <section class="tarjeta">
@@ -363,5 +363,6 @@ try {
 } catch (x) { error(`No se pudo cargar: ${x.message}.`); }
 pintar();
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

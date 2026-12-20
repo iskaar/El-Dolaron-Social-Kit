@@ -104,10 +104,43 @@ export function nombreMes(mes) {
 
 export const enlaceCliente = (telefono, texto) => `https://wa.me/52${telefono}?text=${encodeURIComponent(texto)}`;
 
-/** Mensaje prellenado para el cliente al que se le apartó una pieza. `pieza`: { nombre, codigo, precio, talla? } en centavos. */
-export const textoAvisoCliente = (pieza, cliente, venceEn) => `Hola ${unaLinea(cliente)}, ya te aparté ${unaLinea(pieza.nombre)}`
-  + `${pieza.talla ? ` talla ${unaLinea(pieza.talla)}` : ''} (${pieza.codigo}) por ${pesos(pieza.precio)}. `
+/**
+ * Mensaje prellenado para el cliente al que se le apartó una pieza. `pieza`: { nombre, codigo, precio, talla? } en centavos.
+ * #1161 (VEN-02): con `entrega: 'envio'` dice el costo del envío y el total (`envio` en centavos, como lo calculó el servidor);
+ * al recoger, en qué tienda (`recogeEn`, nombre). Sin esos datos (una venta anterior), el mismo texto de siempre.
+ */
+export const textoAvisoCliente = (pieza, cliente, venceEn, { entrega = '', envio = 0, recogeEn = '' } = {}) => `Hola ${unaLinea(cliente)}, ya te aparté ${unaLinea(pieza.nombre)}`
+  + `${pieza.talla ? ` talla ${unaLinea(pieza.talla)}` : ''} (${pieza.codigo}) por ${pesos(pieza.precio)}`
+  + (entrega === 'envio' ? (envio > 0 ? ` + envío ${pesos(envio)} = ${pesos(pieza.precio + envio)}` : ', con envío gratis')
+    : unaLinea(recogeEn) ? `. La recoges en ${unaLinea(recogeEn)}` : '') + '. '
   + `La tengo apartada hasta el ${fechaLegible(venceEn)} Para pagar, escríbeme y te paso los datos de la tienda.`;
+
+/**
+ * #1161 (VEN-01): la tienda donde se recoge por omisión, para no mandar por traspaso una pieza que ya está donde el cliente la puede recoger.
+ * `tiendasDePiezas`: por pieza, los nombres de las tiendas donde está (`p.tiendas` de /api/vender y /api/catalogo); `tiendas`: [{ clave, nombre }]
+ * (el orden de TIENDAS, Soledad primero); `propia`: la clave preferida (la tienda de la cuenta o la última elegida).
+ * Si hay tiendas donde están todas las piezas: la propia si es una de ellas, si no la primera. Si no: la propia, o la primera de la lista.
+ * Una pieza sin `tiendas` (respuesta anterior) no decide nada.
+ */
+export function tiendaSugerida(tiendasDePiezas, tiendas, propia = '') {
+  const valida = tiendas.some((t) => t.clave === propia) ? propia : '';
+  const conDato = tiendasDePiezas.filter((l) => Array.isArray(l) && l.length);
+  const todas = conDato.length ? tiendas.filter((t) => conDato.every((l) => l.includes(t.nombre))).map((t) => t.clave) : [];
+  if (todas.length) return todas.includes(valida) ? valida : todas[0];
+  return valida || (tiendas[0]?.clave ?? '');
+}
+
+/** #1161 (VEN-01): la nota bajo «¿En qué tienda la recoge?»: si ya está ahí o de dónde la mandan. Solo nombres de tienda. '' sin datos. */
+export function notaRecoge(tiendasDePiezas, recogeEn, varias = false) {
+  const conDato = tiendasDePiezas.filter((l) => Array.isArray(l) && l.length);
+  if (!recogeEn || !conDato.length) return '';
+  if (conDato.every((l) => l.includes(recogeEn))) return `${varias ? 'Las piezas ya están' : 'La pieza ya está'} en ${recogeEn}.`;
+  const fuera = [...new Set(conDato.filter((l) => !l.includes(recogeEn)).flat())].join(' y ');
+  return `${varias ? 'Hay piezas' : 'La pieza está'} en ${fuera}: esa tienda la manda a ${recogeEn} y se avisa cuando llegue.`;
+}
+
+/** #1161 (VEN-03): ¿alguien más anotó a un cliente en la pieza? Las anotaciones ajenas llegan a la revendedora con `vendedora: ''`. */
+export const otraLaQuiere = (cola, correo) => (cola ?? []).some((i) => i.vendedora !== correo);
 
 /**
  * Bienvenida al socio recién dado de alta (#739). El mínimo de $1,000 solo se menciona si el alta trae regalo de apertura (regalo > 0 centavos).

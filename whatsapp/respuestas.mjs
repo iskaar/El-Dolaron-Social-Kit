@@ -7,11 +7,13 @@
 import { BOTONES_TIENDA, fichaDe, sucursalesEn, SUCURSALES } from './sucursales.mjs';
 import { legibleDe } from './interactivos.mjs';
 
-const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+export const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[^\p{L}\p{N}\s]/gu, ' ');
 
 const TIENDAS = (cuerpo) => [{ cuerpo, botones: BOTONES_TIENDA }];
-const APARTADO = ['Sí apartamos 🙌 Dejas $100 (o el total si cuesta menos), te la guardamos 7 días y la recoges en cualquiera de las 3 tiendas.\n¿Qué pieza te interesa? El equipo te confirma.'];
+// #1161 (WA-08): la regla del apartado por chat (24 h para transferir, se guarda 7 días en la tienda donde está la pieza); «en cualquiera de las
+// 3 tiendas» es la del mostrador (index.html) y aquí engañaba a quien aparta por el chat.
+const APARTADO = ['Sí apartamos 🙌 Por aquí: transfieres $100 (o el total si cuesta menos) en 24 h y te la guardamos 7 días en la tienda donde está.\n¿Qué pieza te interesa? Pásame su código (ED-…).'];
 const ENVIO = ['Sí enviamos a todo el país 📦 Salen los viernes (pedidos hasta el jueves a las 8 p. m.): $99, gratis desde $1,000.\n¿Qué pieza te interesa? El equipo te confirma el pedido.'];
 const PAGOS = ['Aceptamos efectivo, transferencia y tarjeta 💳\n¿Qué estás buscando?'];
 // Texto aprobado de que-es-un-saldo.html: «Un saldo es mercancía que se vende por debajo de su precio original» y «Casi todas son únicas».
@@ -37,7 +39,9 @@ const RESPUESTAS = [
   // Issue #583: sin promo vigente. Sigue primero para que «¿a qué hora es la inauguración?» no caiga en horario.
   { clave: 'promo', palabras: ['inauguracion', 'inaguracion', 'promocion', 'promociones', 'promo', 'promos', 'descuento', 'descuentos', 'ofertas', 'cupon', 'cien pesos', '100 pesos', 'oferta', 'primeras'],
     mensajes: PROMO_NO },
-  { clave: 'apartado', palabras: ['apartar', 'aparto', 'apartado', 'apartan', 'separar', 'separan', 'reservar'], mensajes: APARTADO },
+  // #1161 (WA-12): «ya transferí el apartado» o «ya pagué mi apartado» no es la pregunta general: va al modelo (lo pasa al equipo), como en `pagos`.
+  { clave: 'apartado', palabras: ['apartar', 'aparto', 'apartado', 'apartan', 'separar', 'separan', 'reservar'], mensajes: APARTADO,
+    excepto: ['ya', 'hice', 'hicimos', 'pague', 'pagamos', 'pagado', 'transferi', 'deposite', 'comprobante', 'cayo', 'cayeron', 'abone'] },
   { clave: 'envio', palabras: ['envio', 'envios', 'enviar', 'envian', 'domicilio', 'entregan', 'mandan'], mensajes: ENVIO },
   // Issue #1034: formas de pago (index.html: «Efectivo, transferencia y tarjeta»).
   // Solo la PREGUNTA por formas de pago. Quien AVISA de un pago o pregunta por uno hecho («ya hice la transferencia», «¿ya les cayó mi pago?»)

@@ -8,9 +8,10 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { PUERTA } from './prueba-caja.ts';
 import {
-  totales, efectivoAlcanza, mixtoValido, saldoCanjeable, dolaronesGanados, anticipoDePedido, transferenciaDe, CLAVE_DESDE, debePreguntarSocio,
+  totales, efectivoAlcanza, mixtoValido, saldoCanjeable, pagoConDolarones, dolaronesGanados, anticipoDePedido, transferenciaDe, CLAVE_DESDE, debePreguntarSocio,
   descuentoDe, TOPE_DESCUENTO, huellaTicket, promoInauguracion, TICKET_VIGENTE_MS, maximoCanje, montosRapidos, montoTransferidoRazonable, MINIMO_REGALO, SIN_RED_EN_MANO, ordenEnPantalla, botonDeCobro,
 } from '../public/venta.js';
+import { textoFaltaDolarones } from '../public/dolarones-faltan.js';   // CRE-01 (#1161): pintar() lo usa junto al total
 
 const fuente = readFileSync('public/caja.html', 'utf8').replace(/\r\n/g, '\n');
 const entre = (desde: string, hasta: string) => {
@@ -114,9 +115,9 @@ function armar(op: Opciones = {}) {
     ? { id: 's1', numero: 7, disponible: 500000, regalo_disponible: 0, maximo: 500000, expira_en: '2099-01-01T00:00:00Z', vale: false } : null;
   let n = 0;
   const contexto: Record<string, any> = {
-    crypto, Date, JSON, ordenEnPantalla, $, AbortSignal, Object, Math, Number, String, vistos: [] as unknown[], totales, efectivoAlcanza, mixtoValido, saldoCanjeable, dolaronesGanados,
+    crypto, Date, JSON, ordenEnPantalla, $, AbortSignal, Object, Math, Number, String, vistos: [] as unknown[], totales, efectivoAlcanza, mixtoValido, saldoCanjeable, pagoConDolarones, dolaronesGanados,
     anticipoDePedido, transferenciaDe, CLAVE_DESDE, debePreguntarSocio, descuentoDe, TOPE_DESCUENTO, maximoCanje, montosRapidos, montoTransferidoRazonable,
-    MINIMO_REGALO, ...PUERTA, addEventListener() {}, location: { reload() {} }, navigator: { onLine: op.enLinea ?? true }, window: { open() {} }, ocultarEnMano() {}, SIN_RED_EN_MANO,
+    MINIMO_REGALO, textoFaltaDolarones, ...PUERTA, addEventListener() {}, location: { reload() {} }, navigator: { onLine: op.enLinea ?? true }, window: { open() {} }, ocultarEnMano() {}, SIN_RED_EN_MANO,
     localStorage: { getItem: (k: string) => almacen[k] ?? null, setItem: (k: string, v: string) => { almacen[k] = v; } },
     document: { querySelectorAll: (s: string) => (s === '#botones-cobro button' ? BOTONES.map($) : []), createElement: () => ({ style: {}, textContent: '' }) },
     lineas: op.recargar ? [] : op.lineas ?? [{ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: op.precio ?? 30000, cantidad: 1, ...(op.enMano ? { en_mano: { motivo: 'no_se', esperado: 0 } } : {}) }],
@@ -149,7 +150,7 @@ function armar(op: Opciones = {}) {
   const cobro = entre('async function cobrar(', 'let sincronizando = false;');
   const cableado = entre('/* ---------- botones de cobro (#830) ---------- */', '// Para cambiar billetes sin cobrar nada.');
   const rutinas = runInNewContext(`let idVenta = null, creadoEnVenta = null, cobrando = false, folioIncierto = null, cobroIncierto = null,
-      usarTodos = false, sinPromo = ${!!op.sinPromo}, codigoSocio = ${JSON.stringify(op.codigo ?? (op.dolarones ? 'DC-x' : ''))};
+      usarTodos = false, whatsappCodigo = false, whatsappEnviado = null, sinPromo = ${!!op.sinPromo}, codigoSocio = ${JSON.stringify(op.codigo ?? (op.dolarones ? 'DC-x' : ''))};
     ${op.dolaronesReal ? entre('function dolaronesPedidos()', '/* ---------- descuentos con') : ''}
     ${promoReal}
     ${pintar}\n${guardado}\n${avisoRojo}\n${falla}\n${conDolarones}\n${conPedido}\n${errorClave}\n${exigirCaja}\n${cobro}\n${cableado}
@@ -925,7 +926,8 @@ test('#933 recargar con el cobro en duda: Dolarones que cubren todo. El botón s
 });
 
 test('#933 recargar con el cobro en duda: vales juntos en el ticket', async () => {
-  const vales = [{ codigo: 'DP-A', disponible: 10000 }, { codigo: 'DP-B', disponible: 10000 }];
+  // Con su vencimiento, como los manda el servidor: desde #927 la caja no cobra con un vale que no sabe vigente.
+  const vales = [{ codigo: 'DP-A', disponible: 10000, expira_en: '2099-01-01T00:00:00Z' }, { codigo: 'DP-B', disponible: 10000, expira_en: '2099-01-01T00:00:00Z' }];
   const antes = armar({ dolaronesReal: true, socio: SOCIO_VALE, vales, codigo: 'DP-A', valores: { dolarones: '200' }, efectivo: '100', fetch: timeoutUnaVez });
   await antes.clic('cobrar-efectivo');
   assert.deepEqual(antes.enviadas[0].codigo_vale, ['DP-A', 'DP-B']);
@@ -934,6 +936,36 @@ test('#933 recargar con el cobro en duda: vales juntos en el ticket', async () =
   await despues.clic('cobrar-efectivo');
   assert.deepEqual(despues.crudas, [antes.crudas[0]]);
 });
+
+// #927 + #933: un socio que paga con un cupón y con su cuenta. El cobro en duda es ESA venta: los dos códigos, el socio y el cupón.
+for (const [nombre, recarga] of [['sin recargar', false], ['recargando', true]] as const) {
+  test(`#927 cobro en duda de un socio con cupón y cuenta (${nombre}): el reintento manda el mismo cuerpo, con los dos códigos, y el ticket conserva socio y cupón`, async () => {
+    const cupones = [{ codigo: 'DP-C', disponible: 10000, expira_en: '2099-01-01T00:00:00Z', completo: false, origen: 'devolucion' }];
+    const antes = armar({ dolaronesReal: true, socio: SOCIO_D, vales: cupones, codigo: 'DC-x', valores: { dolarones: '200' }, efectivo: '100', fetch: timeoutUnaVez });
+    await antes.clic('cobrar-efectivo');
+    assert.equal(antes.enviadas[0].cliente_id, 's1');
+    assert.equal(antes.enviadas[0].dolarones, 20000, 'el total en Dolarones: cupón + cuenta');
+    assert.equal(antes.enviadas[0].codigo_vale, 'DP-C');
+    assert.equal(antes.enviadas[0].codigo_socio, 'DC-x');
+    assert.equal(antes.estado().cobroIncierto?.id, antes.estado().idVenta, 'quedó en duda');
+    const c = recarga ? recargada(antes) : antes;
+    assert.equal(c.estado().idVenta, antes.estado().idVenta);
+    assert.deepEqual(c.venta().socio, SOCIO_D, 'el socio sigue en el ticket');
+    assert.equal(c.venta().codigoSocio, 'DC-x');
+    assert.deepEqual(c.venta().valesCargados, cupones, 'el cupón sigue en el ticket, con su origen');
+    assert.equal(c.$('dolarones').value, '200');
+    assert.deepEqual(c.habilitados(), ['cobrar-efectivo']);
+    await c.clic('cobrar-efectivo');
+    assert.equal(c.crudas.at(-1), antes.crudas[0], 'mismo cuerpo, byte a byte');
+    assert.equal(antes.crudas.length + (recarga ? c.crudas.length : 0), 2, 'un intento y un reintento');
+    assert.match(c.$('aviso').textContent, /^Cobrado/);
+    assert.equal(c.estado().cobroIncierto, null);
+    // La respuesta de esta prueba no trae el reparto (servidor anterior): el ticket impreso lleva el de la caja, cupón primero, y el saldo del socio solo baja por la cuenta.
+    const impreso = c.impresos[0][0];
+    assert.equal(impreso.dolarones_papel, 10000);
+    assert.equal(impreso.socio.saldo, SOCIO_D.disponible - 10000);
+  });
+}
 
 test('#933 recargar con el cobro en duda: socio con pedido y «ya usó la promo»', async () => {
   const antes = armar({ pedido: PEDIDO_PARCIAL, socio: SOCIO_D, sinPromo: true, efectivo: '200', dolaronesReal: true, fetch: sinRed });
@@ -1008,4 +1040,69 @@ test('#933 con el cobro en duda el reintento no pregunta «¿el cliente es socio
   assert.equal(c.preguntas.length, 1, 'el reintento va directo');
   assert.equal(c.crudas[1], c.crudas[0]);
   assert.match(c.$('aviso').textContent, /^Cobrado/);
+});
+
+/* ---------- #1161 (CAJA-02): sin red, lo que espera al servidor no sale ni deja el folio en duda ---------- */
+
+test('#1161 CAJA-02 sin red: pedido, Dolarones o transferencia con clave no mandan nada, no dejan el cobro en duda y el ticket sigue libre; con red sí cobran', async () => {
+  const transf = { datosVisibles: true, valores: { 'clave-rastreo': 'EJEMPLO123456', 'monto-transferido': '300', 'banco-emisor': '40012' } };
+  const CASOS: [string, Opciones, string][] = [
+    ['pedido', { pedido: { id: 'ped-1', folio: 17, saldo: 10000 } }, 'cobrar-tarjeta'],
+    ['Dolarones', { dolarones: 5000 }, 'cobrar-tarjeta'],
+    ['transferencia con clave', transf, 'cobrar-transferencia'],
+  ];
+  for (const [que, op, boton] of CASOS) {
+    const c = armar({ ...op, enLinea: false, fetch: sinRed });
+    await c.clic(boton);
+    assert.equal(c.enviadas.length, 0, `${que}: no sale ninguna petición`);
+    assert.equal(c.guardadas.length, 0, `${que}: no se encola`);
+    assert.equal(c.estado().cobroIncierto, null, `${que}: no queda en duda`);
+    assert.equal(c.estado().folioIncierto, null, que);
+    assert.match(c.$('aviso').textContent, /^Sin red: esta venta necesita conexión/, que);
+    assert.doesNotMatch(c.$('aviso').textContent, /otra forma|de nuevo|No se supo/, `${que}: no invita a cobrar de otra forma`);
+    assert.deepEqual(DE_DINERO.filter((id) => c.habilitados().includes(id)), DE_DINERO, `${que}: todos los botones siguen`);
+    assert.equal(c.p.activo, 'codigo', que);
+    // Control: con red (aunque el fetch falle) sigue el camino de siempre: un intento y el folio en duda (#933).
+    const conRed = armar({ ...op, fetch: sinRed });
+    await conRed.clic(boton);
+    assert.equal(conRed.enviadas.length, 1, `${que}: con red sí se intenta`);
+    assert.notEqual(conRed.estado().cobroIncierto, null, `${que}: con red y sin respuesta queda en duda, como hoy`);
+  }
+  // Una venta normal sin red se sigue encolando.
+  const normal = armar({ enLinea: false, fetch: sinRed });
+  await normal.clic('cobrar-tarjeta');
+  assert.equal(normal.guardadas.length, 1);
+});
+
+/* ---------- #1161 (CAJA-13): el cambio queda en el número grande ---------- */
+
+test('#1161 CAJA-13 tras cobrar en efectivo el total grande dice el cambio hasta la pieza siguiente; con tarjeta no', async () => {
+  for (const enLinea of [true, false]) {
+    const c = armar({ efectivo: '500', precio: 32000, enLinea, fetch: enLinea ? respuestaOk : sinRed });
+    await c.clic('cobrar-efectivo');
+    assert.match(c.$('aviso').textContent, /^Cobrado\. Cambio 18000/);
+    assert.equal(c.$('total').textContent, 'Cambio 18000', `en línea: ${enLinea}`);
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, 'Cambio 18000', 'otro pintar() con el ticket vacío no lo borra');
+    c.contexto.lineas = [{ producto_id: 'p2', codigo: 'ED-000002', nombre: 'Lámpara', precio: 10000, cantidad: 1 }];
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, '10000', 'el siguiente escaneo lo limpia');
+    c.contexto.lineas = [];
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, '0', 'y no vuelve si el ticket se vacía otra vez');
+  }
+  const tarjeta = armar({ precio: 32000 });
+  await tarjeta.clic('cobrar-tarjeta');
+  assert.equal(tarjeta.$('total').textContent, '0');
+});
+
+test('#1161 CAJA-16 una venta con pieza «en la mano» o de bulto espera 15 s al servidor antes de quedar en duda; la normal (que se encola) sigue en 5 s', async () => {
+  const delBulto = [{ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: 30000, cantidad: 1, del_bulto: { folio: 'BU-K7Q2M', unidades: 1 } }];
+  for (const [que, op, ms] of [['en la mano', { enMano: true }, 15000], ['de bulto', { lineas: delBulto }, 15000], ['normal', {}, 5000]] as [string, Opciones, number][]) {
+    const c = armar(op);
+    const pedidos: number[] = [];
+    c.contexto.AbortSignal = { timeout: (n: number) => { pedidos.push(n); return AbortSignal.timeout(n); } };
+    await c.clic('cobrar-tarjeta');
+    assert.deepEqual(pedidos, [ms], que);
+  }
 });

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { PUERTA } from './prueba-caja.ts';
-import { cobroEnDuda, fotoDeVenta, ventaRecuperada, totales, cancelarPideConfirmar, guiaVale, maximoCanje, leerMensajeAlta, agregar, descuentoDe, huellaTicket } from '../public/venta.js';
+import { cobroEnDuda, fotoDeVenta, ventaRecuperada, totales, cancelarPideConfirmar, guiaVale, maximoCanje, pagoConDolarones, conflictoSocioVale, leerMensajeAlta, agregar, descuentoDe, huellaTicket } from '../public/venta.js';
 import { codigoDeDigitos } from '../public/code128.js';
 
 const fuente = readFileSync('public/caja.html', 'utf8').replace(/\r\n/g, '\n');
@@ -126,8 +126,8 @@ test('#933 el escáner de la prueba entiende el script: la puerta existe y sus l
 });
 
 const VARIABLES: [string, RegExp[], string[], string][] = [
-  ['idVenta', [/\bidVenta\s*=(?!=)/g], ['cambiarTicket', 'cobrar', 'pintar', 'revisarVencimientoDescuento', 'cobrar', 'ticketRecuperado'].sort(),
-    'el folio: la puerta, el cobro (nuevo folio y venta ya cobrada), pintar() y el vencimiento (los dos nunca con duda) y la carga'],
+  ['idVenta', [/\bidVenta\s*=(?!=)/g], ['cambiarTicket', 'cobrar', 'pintar', 'revisarVencimientoDescuento', 'cobrar', 'cobrarEnPoint', 'ticketRecuperado'].sort(),
+    'el folio: la puerta, el cobro (nuevo folio y venta ya cobrada), pintar() y el vencimiento (los dos nunca con duda), la carga y cobrarEnPoint() (#1179: un cobro aprobado sin registrar reusa su folio; solo corre sin cobro en duda)'],
   ['lineas', [/\blineas\s*=(?!=)/g, /\blineas\.(?:push|splice|pop|shift|unshift|sort|reverse)\(/g, /\blinea\.cantidad\s*[-+*]?=(?!=)/g], ['cobrar', 'ticketRecuperado'].sort(),
     'las piezas: solo la venta ya cobrada y la carga del ticket guardado'],
   ['socio', [/\bsocio\s*=(?!=)/g, /\bsocio\.\w+\s*=(?!=)/g, /\}\s*=\s*antes\b/g], ['buscarSocio', 'quitarSocio', 'refrescarSaldoTrasLlegada', 'ticketRecuperado'].sort(),
@@ -178,7 +178,7 @@ function montar(op: { enDuda?: boolean; lineas?: number; cobrando?: boolean; sin
   let pintadas = 0;
   $('dolarones').value = '50';
   const contexto: Record<string, unknown> = {
-    $, totales, cancelarPideConfirmar, codigoDeDigitos, guiaVale, maximoCanje, leerMensajeAlta, ...PUERTA, agregar, descuentoDe, huellaTicket,
+    $, totales, cancelarPideConfirmar, codigoDeDigitos, guiaVale, maximoCanje, pagoConDolarones, conflictoSocioVale, leerMensajeAlta, ...PUERTA, agregar, descuentoDe, huellaTicket,
     dolares: String, escapar: String, pesos: String, Promise, Date, Math, Number, JSON, setTimeout, clearTimeout, Object,
     navigator: { onLine: true }, location: { origin: 'https://caja' },
     document: { addEventListener: (t: string, f: (e: any) => void) => { if (t === 'keydown') teclado = f; }, querySelector: () => null },
@@ -190,7 +190,7 @@ function montar(op: { enDuda?: boolean; lineas?: number; cobrando?: boolean; sin
   const avisoRojo = fuente.slice(fuente.indexOf('const avisoRojo ='), fuente.indexOf('\n', fuente.indexOf('const avisoRojo =')));
   const rutinas = runInNewContext(`let cobrando = ${!!op.cobrando}, idVenta = 'folio-1', creadoEnVenta = '2026-11-25T12:00:00.000Z',
       folioIncierto = ${enDuda ? "'folio-1'" : 'null'}, cobroIncierto = ${enDuda ? `{ id: 'folio-1', boton: 'tarjeta', efectivo: 0${op.sinCuerpo ? '' : ", cuerpo: { id: 'folio-1', promo: 0 }"} }` : 'null'},
-      lineas = L, sinPromo = false, socio = S, codigoSocio = 'DC-x', codigoLlegada = '', valesCargados = [], usarTodos = false, busquedaSocio = 0,
+      lineas = L, sinPromo = false, socio = S, codigoSocio = 'DC-x', codigoLlegada = '', valesCargados = [], usarTodos = false, whatsappCodigo = false, whatsappEnviado = null, busquedaSocio = 0,
       valesPrueba = false, descuento = null, pedidoCargado = null, cancelarArmado = null;
     ${entre('function ticketEnDuda()', '// Pedido por WhatsApp cargado')}
     ${entre("$('quitar-promo').addEventListener('click'", '\nsetInterval(cargarConfigVales')}
