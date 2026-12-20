@@ -19,7 +19,7 @@ const POR_PAGINA = 24;
 const DESTACADOS = 6;
 const SUGERENCIAS = 5;
 const DIAS_DESTACADOS = 14;
-const ORIGEN_SITIO = 'https://eldolaron.com';
+export const ORIGEN_SITIO = 'https://eldolaron.com';
 const CODIGO = /^ED-\d{1,10}$/;
 // Presentable (Issue #220): precio, foto y nombre que se pueda leer. Nombres
 // internos = los que parecen codigo de banda ("DAMA 150 12") o llevan precio

@@ -390,6 +390,86 @@ export function tsplBulto(bulto, y0 = corrimiento(), barra = modulo()) {
   ].join('\r\n')}\r\n`;
 }
 
+/*
+ * La etiqueta de la caja de mayoreo publicada (#1134): el folio en Code 128 arriba (lo que cobra la caja) y abajo, a la derecha, un QR
+ * que abre la página de esa caja en el sitio para que el cliente vea lo que trae. A la izquierda, el folio en letras grandes, el tamaño,
+ * las piezas y la invitación a escanear. No lleva precio: el precio lo dice la página.
+ *
+ * El QR va como BITMAP y no con el comando QRCODE de TSPL: BITMAP ya salió en esta AE240 (la guía de ML, guia-tspl.js) y QRCODE no se
+ * ha probado aquí. La URL de una caja son 43 bytes: en modo byte pide versión 4 (33 módulos, 132 puntos), que no cabe a 4 puntos por
+ * módulo. Con el folio en modo alfanumérico (BU- y mayúsculas, 5.5 bits por letra en vez de 8) cabe en versión 3 con corrección M:
+ * 29 módulos × 4 puntos (0.5 mm) = 116. El celular lee los dos tramos como una sola URL.
+ * El QR necesita 4 módulos en blanco alrededor; por eso las barras miden 40 de alto (no 72 como en el bulto) y el diseño no baja de 180.
+ */
+const CAJA_BARRAS_ALTO = 40;
+const CAJA_QR_X = 272;         // múltiplo de 8 (un byte del BITMAP); a 4 puntos/módulo deja 18 puntos al borde derecho
+const CAJA_QR_Y = 64;          // 16 puntos (4 módulos) debajo de las barras, que terminan en 48
+const CAJA_QR_LADO = ANCHO - MARGEN - CAJA_QR_X;   // 118: lo más que puede medir el QR
+const CAJA_TEXTO = CAJA_QR_X - MARGEN - MARGEN;   // 240: la columna de texto termina 16 puntos (4 módulos) antes del QR
+const CAJA_ABAJO = 203 - 16 - (CAJA_QR_Y + 116);   // 7: lo más que se baja el diseño sin comerse el blanco de abajo del QR
+
+/**
+ * El QR de una URL, con corrección M. Si termina en el folio, el folio va en modo alfanumérico (ver arriba).
+ * `qrcode` es la función de vendor/qrcode-generator.js: la pasa la pantalla porque este módulo también lo carga el celular del
+ * capturista, que no sirve esa librería (RUTAS_VENDEDOR de worker.ts).
+ */
+export function qrDeCaja(qrcode, url, folio) {
+  const qr = qrcode(0, 'M');
+  if (/^[A-Z0-9-]+$/.test(folio) && url.endsWith(folio)) {
+    qr.addData(url.slice(0, -folio.length));
+    qr.addData(folio, 'Alphanumeric');
+  } else {
+    qr.addData(url);
+  }
+  qr.make();
+  return qr;
+}
+
+/**
+ * El trabajo TSPL de la caja de mayoreo, en bytes (el BITMAP del QR no es texto).
+ *
+ * @param caja {{ folio: string, tamano: string, piezas: number, qr: string }} la `etiqueta` que manda el servidor
+ * @param qrcode la función de vendor/qrcode-generator.js
+ */
+export function tsplCajaMayoreo(caja, qrcode, y0 = corrimiento(), barra = modulo()) {
+  const { folio } = caja;
+  if (!codigoImprimible(folio)) throw new Error('El folio de la caja no se puede imprimir.');
+  const qr = qrDeCaja(qrcode, caja.qr, folio);
+  const n = qr.getModuleCount();
+  const punto = [4, 3].find((p) => n * p <= CAJA_QR_LADO);
+  if (!punto) throw new Error('El QR de la caja no cabe en la etiqueta.');
+  // Topado arriba como las demás etiquetas, y abajo para que el QR no pierda su blanco contra el borde de la etiqueta.
+  const desplazamiento = Math.min(Math.max(y0, -PRIMER_RENGLON), CAJA_ABAJO);
+  const y = (base) => base + desplazamiento;
+  const ancho = Math.max(BARRA_MINIMA, barraQueCabe(folio, barra));
+  const renglon = Math.floor(CAJA_TEXTO / ANCHO_NOMBRE);   // 20 letras de fuente "2"
+  const tamano = limpiar(`${caja.tamano} ${caja.piezas} pzas`).toUpperCase().slice(0, renglon);
+  const texto = [
+    ...MEDIDA,
+    'CLS',
+    `BARCODE ${centrarBarras(folio, ancho)},${y(PRIMER_RENGLON)},"128",${CAJA_BARRAS_ALTO},0,0,${ancho},${ancho * 2},"${folio}"`,
+    `TEXT ${MARGEN},${y(CAJA_QR_Y)},"4",0,1,1,"${folio}"`,   // fuente "4": 24 x 32, la del grado
+    `TEXT ${MARGEN},${y(106)},"2",0,1,1,"${tamano}"`,
+    `TEXT ${MARGEN},${y(140)},"2",0,1,1,"ESCANEA EL QR"`,
+    `TEXT ${MARGEN},${y(162)},"2",0,1,1,"Y VE LO QUE TRAE"`,
+  ].join('\r\n');
+  // BITMAP: un bit por punto, 1 = blanco y 0 = negro (guia-tspl.js); cada fila se completa a bytes enteros con blanco.
+  const lado = n * punto;
+  const bytesFila = Math.ceil(lado / 8);
+  const datos = new Uint8Array(bytesFila * lado).fill(0xff);
+  for (let fila = 0; fila < lado; fila++) {
+    for (let x = 0; x < lado; x++) {
+      if (qr.isDark(Math.floor(fila / punto), Math.floor(x / punto))) datos[fila * bytesFila + (x >> 3)] &= ~(0x80 >> (x & 7));
+    }
+  }
+  const codificar = (t) => new TextEncoder().encode(t);
+  const partes = [codificar(`${texto}\r\nBITMAP ${CAJA_QR_X},${y(CAJA_QR_Y)},${bytesFila},${lado},0,`), datos, codificar('\r\nPRINT 1,1\r\n')];
+  const total = new Uint8Array(partes.reduce((suma, p) => suma + p.length, 0));
+  let o = 0;
+  for (const p of partes) { total.set(p, o); o += p.length; }
+  return total;
+}
+
 /**
  * La etiqueta de /codigos con precio: el diseño de la banda sin familia ni semana (precio grande, barras y el código abajo).
  * Para genéricos por precio de una sucursal (SK100 = $100 en Avenida Salk). `copias` en un solo trabajo (PRINT 1,n), como la banda.
