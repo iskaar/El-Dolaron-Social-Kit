@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-ignore: script de Node sin tipos; las pruebas no entran al typecheck.
-import { ASISTENTE, DESTINOS, ciVerde, commitDeMensaje, elegirMigracion, evaluarHumo, leerArgumentos, mensajeDeDespliegue, migracionesPendientes, resumenPruebas, sqlSinComentarios, versionDeSalida } from "../desplegar.mjs";
+import { ASISTENTE, DESTINOS, sinCorreos, ciVerde, commitDeMensaje, elegirMigracion, evaluarHumo, leerArgumentos, mensajeDeDespliegue, migracionesPendientes, resumenPruebas, sqlSinComentarios, versionDeSalida } from "../desplegar.mjs";
 
 const ARCHIVOS = ["migracion-107-apartado-whatsapp.sql", "migracion-108-cobros-point.sql", "migracion-108-cep-pagos-reportados.sql", "migracion-120-rastro.sql"];
 
@@ -107,12 +107,25 @@ test("cada destino apunta a sus propios hosts y base", () => {
   for (const c of ASISTENTE.humo) assert.match(c.url, /^https:\/\/whatsapp\.eldolaron\.com\//);
 });
 
-test("el CI solo cuenta si corrió las pruebas de la app y todo terminó bien", () => {
+test("el CI cuenta si los checks de validación corrieron y terminaron bien; los demás no opinan", () => {
   const bien = [{ name: "validate-assets", status: "completed", conclusion: "success" }, { name: "app", status: "completed", conclusion: "success" }];
   assert.equal(ciVerde(bien), true);
   assert.equal(ciVerde([bien[0]]), false);
+  assert.equal(ciVerde([bien[1]]), false);
   assert.equal(ciVerde([bien[0], { name: "app", status: "in_progress", conclusion: null }]), false);
   assert.equal(ciVerde([bien[0], { name: "app", status: "completed", conclusion: "failure" }]), false);
+  assert.equal(ciVerde([bien[0], { name: "app", status: "completed", conclusion: "skipped" }]), false);
+  // Push y pull_request dejan dos corridas con el mismo nombre: basta una mala.
+  assert.equal(ciVerde([...bien, { name: "app", status: "completed", conclusion: "failure" }]), false);
+  // Desde deploy-app.yml el propio despliegue es un check en curso del mismo commit; el del sitio puede haber fallado.
+  assert.equal(ciVerde([...bien, { name: "desplegar (prod)", status: "in_progress", conclusion: null }, { name: "deploy", status: "completed", conclusion: "failure" }]), true);
   assert.equal(ciVerde([]), false);
   assert.equal(ciVerde(undefined), false);
+});
+
+test("lo que se imprime no lleva direcciones de correo", () => {
+  assert.equal(sinCorreos("You are logged in with an API Token, associated with the email alguien.x+y@ejemplo.com.mx."), "You are logged in with an API Token, associated with the email ‹correo›.");
+  assert.equal(sinCorreos("✓ App: el-dolaron 4933bc24 → 786bfc91 · humo 3/3"), "✓ App: el-dolaron 4933bc24 → 786bfc91 · humo 3/3");
+  assert.equal(sinCorreos("npx wrangler@4 deploy"), "npx wrangler@4 deploy");
+  assert.equal(sinCorreos(undefined), "");
 });
