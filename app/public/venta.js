@@ -537,6 +537,10 @@ export const CAJA_MAYOREO_SOLA = 'Este ticket lleva una caja de mayoreo y se cob
 /** Hay otra cosa en el ticket y se escaneó una caja. */
 export const CAJA_MAYOREO_APARTE = 'La caja de mayoreo se cobra sola, en su propio ticket. Cobra o cancela este ticket y escanéala otra vez.';
 export const SIN_RED_CAJA_MAYOREO = 'Sin red: una caja de mayoreo no se cobra sin conexión.';
+/** Regla de Isaac (20/12/2026): por ahora la caja de mayoreo no da Dolarones y no se paga con Dolarones; su ticket va sin socio, código ni vale. */
+export const CAJA_MAYOREO_SIN_DOLARONES = 'La caja de mayoreo no da Dolarones y no se paga con Dolarones: cóbrala sin socio y sin vale.';
+/** Lo que dice el ticket impreso de una caja de mayoreo (reglas de Isaac del 20/12/2026), sin prometer más. */
+export const REGLAS_CAJA_TICKET = 'Se vende como dice su lista. No da Dolarones y no se paga con Dolarones. Se recoge en Soledad. No se devuelven piezas sueltas: si no coincide con su lista, se cambia o se reembolsa la caja completa dentro de 7 días.';
 /** El renglón de una caja con lo que contestó GET /api/mayoreo/caja. El precio es para mostrarlo: al cobrar, el servidor pone el suyo. */
 export const renglonDeCaja = (c) => ({ codigo: c.folio, nombre: `${c.nombre} de mayoreo · ${c.piezas} piezas`, precio: c.precio, caja_mayoreo: c.folio });
 export const puedeVenderEnMano = (pieza, enTicket, cantidad = 1) =>

@@ -14,6 +14,7 @@ import { sentenciasDeReverso } from './reversos.ts';
 import { TICKET_CON_ANTICIPO } from './pedidos.ts';
 import { avisarDueno } from './avisos.ts';
 import { delDia, hoyTienda } from './reportes.ts';
+import { rechazoDevolverCaja } from './mayoreo.ts';
 
 /** Lo que tiene el cajero para cancelar solo, contado desde la hora de la venta. */
 export const VENTANA_CANCELACION_MS = 5 * 60_000;
@@ -80,6 +81,10 @@ export async function cancelarCore(
     return { status: 409, cuerpo: { error: 'Este ticket ya tiene piezas devueltas en cupón: devuelve lo que queda pieza por pieza.' } };
   }
   if (await devolucionPendiente(env, id)) return { status: 409, cuerpo: { error: HAY_DEVOLUCION } };
+  // #1134 (regla de Isaac, 20/12/2026): la caja de mayoreo se cambia o se reembolsa completa dentro de 7 días de tienda, en Soledad. Aquí, la única
+  // puerta (cajero, PIN y aprobación a distancia): sus piezas regresan a piso como cualquier cancelación, y la caja no revive.
+  const rechazoCaja = await rechazoDevolverCaja(env, id, tienda);
+  if (rechazoCaja) return { status: 409, cuerpo: { error: rechazoCaja } };
 
   const ahora = new Date().toISOString();
   // Solo lo que sigue en el ticket: las piezas ya canceladas sueltas (Issue #138) ya regresaron.
@@ -198,6 +203,9 @@ export async function cancelarVenta(id: string, request: Request, env: Env, corr
   // Antes de pedir aprobacion: no tiene caso mandar al dueno una solicitud que cancelarCore rechazaria.
   if (venta.anticipo > 0) return json({ error: TICKET_CON_ANTICIPO }, 409);
   if (await devolucionPendiente(env, id)) return json({ error: HAY_DEVOLUCION }, 409);
+  // #1134: antes de pedir aprobación, igual que arriba: no se manda a gerencia una caja de mayoreo fuera de plazo o de otra tienda.
+  const cajaMayoreo = await rechazoDevolverCaja(env, id, tienda);
+  if (cajaMayoreo) return json({ error: cajaMayoreo }, 409);
 
   // Una terminal de sucursal debe decir su caja: de ella sale la tienda donde entra la pieza si el dueño aprueba a distancia.
   if (tienda !== TIENDA_CENTRAL && !nombreCaja(cuerpo.caja)) return json({ error: 'Elige arriba qué caja es esta computadora.' }, 400);

@@ -8,6 +8,7 @@
  */
 
 import { codigoEnDigitos } from './code128.js';
+import { REGLAS_CAJA_TICKET } from './venta.js';
 
 // Fabricantes USB de las impresoras de tickets que la caja ofrece y reabre.
 // 0x04b8 Epson TM-T20 II. 0x0416 Kinwodon de 80 mm: se reporta como
@@ -331,6 +332,9 @@ export async function imprimirTicket(venta, lineas) {
     partes.push(linea(venta.forma_pago === 'transferencia' ? 'TRANSFERENCIA' : 'TARJETA'));
   }
   partes.push(separador());
+  // #1134: reglas de Isaac del 20/12/2026 para la caja de mayoreo (sin socio ni Dolarones: no hay más que decir de ellos).
+  for (const c of venta.mayoreo ?? []) partes.push(linea(sinAcentos(`${c.nombre} de mayoreo ${c.folio} (${c.piezas} piezas)`).slice(0, COLUMNAS)));
+  if (venta.mayoreo?.length) partes.push(...parrafoEnPalabras(REGLAS_CAJA_TICKET), separador());
   if (venta.socio) {
     const d = (centavos) => `${centavos / 100} D`;
     partes.push(linea(`Socio #${venta.socio.numero}`));

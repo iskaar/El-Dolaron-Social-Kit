@@ -27,8 +27,8 @@ test('texto para la cajera: con socio dice cuánto gana y cuánto falta; sin soc
   assert.equal(textoFaltaDolarones(-500, true), '');
 });
 
-test('la caja lo muestra junto al total con lo pagado en dinero (sin Dolarones) y lo omite con un pedido cargado', () => {
+test('la caja lo muestra junto al total con lo pagado en dinero (sin Dolarones) y lo omite con un pedido cargado o una caja de mayoreo (#1134)', () => {
   const caja = readFileSync('public/caja.html', 'utf8');
   assert.match(caja, /import \{ textoFaltaDolarones \} from '\/dolarones-faltan\.js';/);
-  assert.match(caja, /anticipo \? '' : textoFaltaDolarones\(t\.total - usados, !!socio && !socio\.vale\)/);
+  assert.match(caja, /anticipo \|\| hayCajaMayoreo\(lineas\) \? '' : textoFaltaDolarones\(t\.total - usados, !!socio && !socio\.vale\)/);
 });

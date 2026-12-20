@@ -9,7 +9,7 @@ import { runInNewContext } from 'node:vm';
 import { PUERTA } from './prueba-caja.ts';
 import { montar as montarCobro, tick } from './prueba-cobro.ts';
 import { agregarYMarcar, leerMultiplicador, avisoExistencia, avisoDondeHay, puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, totales,
-  hayCajaMayoreo, renglonDeCaja, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO } from '../public/venta.js';
+  hayCajaMayoreo, renglonDeCaja, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO, CAJA_MAYOREO_SIN_DOLARONES } from '../public/venta.js';
 import { codigoDeDigitos } from '../public/code128.js';
 import { MENSAJE_CAJA_SOLA } from './mayoreo.ts';
 
@@ -28,7 +28,8 @@ const cola = () => new Promise((r) => setImmediate(r));
 const elemento = () => { const e: any = { hidden: false, hijos: [] as any[], textContent: '', style: {}, value: '', addEventListener() {}, replaceChildren(...h: any[]) { e.hijos = h; }, focus() {} }; return e; };
 
 /** `respuesta`: lo que contesta GET /api/mayoreo/caja ({ status, cuerpo }), o 'falla' si no hay respuesta. */
-function montar({ respuesta = { status: 200, cuerpo: CAJA } as { status: number; cuerpo: unknown } | 'falla', enLinea = true, piezas = [pieza('ED-000001')], pedido = null as unknown } = {}) {
+function montar({ respuesta = { status: 200, cuerpo: CAJA } as { status: number; cuerpo: unknown } | 'falla', enLinea = true, piezas = [pieza('ED-000001')], pedido = null as unknown,
+  socio = null as unknown, vales = [] as unknown[] } = {}) {
   const els = new Map<string, any>();
   const $ = (id: string) => { if (!els.has(id)) els.set(id, elemento()); return els.get(id); };
   const sonidos: string[] = [];
@@ -42,7 +43,7 @@ function montar({ respuesta = { status: 200, cuerpo: CAJA } as { status: number;
       if (respuesta === 'falla') return Promise.reject(new Error('sin red'));
       return Promise.resolve({ ok: respuesta.status < 400, status: respuesta.status, json: async () => respuesta.cuerpo });
     },
-    precioHoy: (p: any) => p.precio, pesos: (c: number) => `$${(c / 100).toLocaleString('en-US')}`, navigator: { onLine: enLinea }, pedidoCargado: pedido,
+    precioHoy: (p: any) => p.precio, pesos: (c: number) => `$${(c / 100).toLocaleString('en-US')}`, navigator: { onLine: enLinea }, pedidoCargado: pedido, socio, valesCargados: vales,
     cargarPedido: () => llamadas.push('pedido'), buscarSocio: () => llamadas.push('socio'), cargarCatalogo: () => new Promise(() => {}), pintar() {},
     sonar: (t: string) => sonidos.push(t), TONO_RECHAZO: 'rechazo', TONO_PIEZA: 'pieza', ofrecerEnMano() {}, ocultarEnMano() {},
   };
@@ -221,4 +222,18 @@ test('la pantalla no ofrece descuento ni promo sobre una caja de mayoreo, y el s
   assert.match(fuente, /ok === 'socio' \|\| ok === 'pedido' \|\| ok === 'caja'/, 'la cámara se cierra para dejar ver el aviso de la caja');
   assert.match(MENSAJE_CAJA_SOLA, /se cobra sola/);
   assert.match(CAJA_MAYOREO_SOLA, /se cobra solo/);
+});
+
+test('regla de Isaac (20/12/2026): con socio o vale en el ticket la caja no entra; el ticket de la caja no pregunta socio ni dice «te faltan» Dolarones', async () => {
+  for (const [que, op] of [['socio', { socio: { id: 'x', numero: 7 } }], ['vale', { vales: [{ codigo: 'DP-ABC', disponible: 1000 }] }]] as const) {
+    const c = montar(op);
+    assert.equal(c.escanear(FOLIO), false, que);
+    assert.equal(c.peticiones.length, 0, `${que}: ni pregunta al servidor`);
+    assert.equal(c.aviso.textContent, `${CAJA_MAYOREO_SIN_DOLARONES} Quita al socio y los vales, y escanéala otra vez.`);
+    assert.equal(c.lineas().length, 0);
+  }
+  // En la pantalla: buscar socio con la caja en el ticket se rechaza; al cobrar no se pregunta socio; CRE-01 no se pinta.
+  assert.match(entre('async function buscarSocio(', 'const esVale ='), /if \(hayCajaMayoreo\(lineas\)\) \{[\s\S]*CAJA_MAYOREO_SIN_DOLARONES/);
+  assert.match(fuente, /if \(!previo && !hayCajaMayoreo\(lineas\) && debePreguntarSocio\(socio, navigator\.onLine\)\)/);
+  assert.match(fuente, /anticipo \|\| hayCajaMayoreo\(lineas\) \? '' : textoFaltaDolarones\(/);
 });

@@ -979,10 +979,10 @@ function montarBuscarSocio(respuesta: { ok: boolean; cuerpo: Record<string, unkn
     return elementos.get(id);
   };
   $('socio').value = '#7';
-  const rutinas = runInNewContext(`let socio = null, valesCargados = [], busquedaSocio = 0, cobrando = false, valesPrueba = false, codigoSocio = '', usarTodos = false, whatsappCodigo = false, whatsappEnviado = null;
+  const rutinas = runInNewContext(`let socio = null, valesCargados = [], busquedaSocio = 0, cobrando = false, valesPrueba = false, codigoSocio = '', usarTodos = false, whatsappCodigo = false, whatsappEnviado = null, lineas = [];
     ${puerta()}
     ${entre('function pintarSocio()', "$('buscar-socio').addEventListener")}; ({ buscarSocio })`, {
-    $, guiaVale, conflictoSocioVale, dolares: String, escapar: String, idVenta: 'x', pintar() {}, avisoRojo() {}, ticketEnDuda: () => false, setTimeout, Promise, Date, Math, codigoDeDigitos,
+    $, guiaVale, conflictoSocioVale, dolares: String, escapar: String, idVenta: 'x', pintar() {}, avisoRojo() {}, ticketEnDuda: () => false, setTimeout, Promise, Date, Math, codigoDeDigitos, ...PUERTA,
     preguntarDolarones() { orden.push('ventana-dolarones'); },
     fetch: async () => ({ ok: respuesta.ok, json: async () => respuesta.cuerpo }),
   });

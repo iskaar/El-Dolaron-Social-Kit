@@ -5,7 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { catalogoPublico } from './catalogo.ts';
-import { cajaParaCobrar, repartir, MENSAJE_CAJA_SOLA } from './mayoreo.ts';
+import { cajaParaCobrar, repartir, MENSAJE_CAJA_SOLA, MENSAJE_CAJA_SIN_DOLARONES, MENSAJE_CAJA_SIN_PIEZAS, MENSAJE_CAJA_FUERA_DE_PLAZO, MENSAJE_CAJA_OTRA_TIENDA,
+  diasDeTiendaDesde, rechazoDevolverCaja } from './mayoreo.ts';
+import { codigoPrueba } from './prueba-d1.ts';
+import { hashCodigoWhatsapp, AUTH_WHATSAPP } from './dolarones.ts';
 import { TAMANOS, MAX_IGUALES } from '../public/mayoreo-tamanos.js';
 
 const CAPTURISTA = 'cap@prueba.mx';
@@ -249,31 +252,187 @@ test('si la caja deja de estar a la venta entre la lectura y el cobro, el batch 
   }
 });
 
-test('después de cobrada: devolver una pieza regresa lo que costó dentro de la caja y la pieza vuelve a piso; cancelar el ticket regresa todo', async () => {
+// ---- Reglas de Isaac del 20/12/2026 ----
+
+/** Socia con 100 D disponibles en su cuenta, para probar el canje. */
+function socia(t: ReturnType<typeof montar>, numero = 7) {
+  const id = uuid();
+  t.db.prepare(`insert into clientes (id, numero, nombre, telefono, bases_version, registrado_por, creado_en) values (?, ?, 'Socia', ?, 'v', 'x', '')`).run(id, numero, `44412345${String(numero).padStart(2, '0')}`);
+  t.db.prepare(`insert into dolarones_lotes (id, cliente_id, origen, venta_id, importe, restante, disponible_desde, vence_en, creado_en)
+    values (?, ?, 'compra', null, 10000, 10000, '2000-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z', '')`).run(uuid(), id);
+  return id;
+}
+/** Lo que una venta puede escribir en Dolarones, vales, códigos y ventas: si no cambia, no se escribió nada. */
+const foto = (t: ReturnType<typeof montar>) => JSON.stringify(['ventas', 'venta_lineas', 'mayoreo_ventas', 'dolarones_lotes', 'dolarones_movimientos', 'vales_dolarones', 'vales_movimientos']
+  .map((tabla) => t.cuenta(tabla)).concat(t.db.prepare(`select coalesce(sum(restante), 0) as n from dolarones_lotes`).get()!.n as number,
+    t.db.prepare(`select count(*) as n from codigos_cliente where venta_id <> ''`).get()!.n as number));
+
+test('regla 2: la caja de mayoreo no da Dolarones: sin socio no sale vale, con socio no se cobra, y el reintento del mismo folio tampoco los da', async () => {
+  const t = montar();
+  t.env.VALES_ABIERTOS = 'si';   // una venta sin socio normal saca su vale de Dolarones impreso
+  const folio = await t.publicada('chica');
+  const cliente = socia(t);
+
+  // Con socio: no se cobra; nada se escribe y la caja sigue a la venta.
+  const antes = foto(t);
+  const conSocio = await t.cobrar([folio], { cliente_id: cliente });
+  assert.deepEqual([conSocio.status, conSocio.cuerpo.error], [400, MENSAJE_CAJA_SIN_DOLARONES]);
+  assert.equal(foto(t), antes);
+  assert.equal(t.bulto(folio).estado, 'abierto');
+
+  // Sin socio: se cobra, pero sin vale emitido ni lote ganado.
+  const v = t.venta([folio], { forma_pago: 'efectivo', efectivo: 195_000 });
+  const r = await t.dueno('/api/ventas', v);
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  assert.deepEqual([r.cuerpo.ganados, r.cuerpo.vale_emitido, r.cuerpo.bono_promo, r.cuerpo.referido_liberado, r.cuerpo.dolarones], [0, null, 0, 0, 0]);
+  assert.deepEqual(r.cuerpo.mayoreo, [{ folio, nombre: 'Caja chica', piezas: 30 }], 'el ticket impreso sabe que es una caja de mayoreo');
+  assert.equal(t.cuenta('vales_dolarones'), 0);
+  assert.equal(t.db.prepare('select count(*) as n from dolarones_movimientos where venta_id = ?').get(v.id)!.n, 0);
+  assert.equal(t.db.prepare('select cliente_id from ventas where id = ?').get(v.id)!.cliente_id, null);
+
+  // Reintento con el mismo folio de venta: la misma respuesta, sin Dolarones ni vale.
+  const otraVez = await t.dueno('/api/ventas', v);
+  assert.deepEqual([otraVez.status, otraVez.cuerpo.duplicada, otraVez.cuerpo.ganados, otraVez.cuerpo.vale_emitido], [200, true, 0, null]);
+  assert.deepEqual(otraVez.cuerpo.mayoreo, r.cuerpo.mayoreo);
+  assert.equal(t.cuenta('vales_dolarones'), 0);
+
+  // Control: el mismo día, una venta normal sin socio sí saca su vale (la regla es solo de la caja).
+  const normal = await t.dueno('/api/ventas', { id: uuid(), lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 25000, caja: 'Caja 1' });
+  assert.equal(normal.status, 201);
+  assert.ok(normal.cuerpo.vale_emitido, 'una venta normal sí emite vale');
+  assert.equal(normal.cuerpo.mayoreo, undefined, 'la respuesta de una venta normal no cambia');
+});
+
+test('regla 2: la caja de mayoreo no se paga con Dolarones: ni código del portal, ni código por WhatsApp, ni cupón impreso', async () => {
+  const t = montar();
+  const folio = await t.publicada('chica');
+  const cliente = socia(t);
+  /** Un cupón impreso nuevo de 50 D (el control de cada pago gasta el anterior). */
+  const cupon = async () => {
+    const c = (await t.dueno('/api/cupones', { id: uuid(), importe: 5000, motivo: 'cortesía' })).cuerpo.cupon as { codigo: string };
+    assert.ok(c?.codigo);
+    return c.codigo;
+  };
+  const whatsapp = 'DW-123456';
+  const codigoWhatsapp = async () => t.db.prepare(`insert into codigos_cliente (cliente_id, token_hash, auth_uid, maximo, creado_en, expira_en, venta_id)
+    values (?, ?, '${AUTH_WHATSAPP}', 10000, ?, ?, '') on conflict(cliente_id) do update set token_hash = excluded.token_hash, auth_uid = excluded.auth_uid,
+    maximo = excluded.maximo, expira_en = excluded.expira_en, venta_id = ''`)
+    .run(cliente, await hashCodigoWhatsapp(cliente, whatsapp), new Date().toISOString(), new Date(Date.now() + 300_000).toISOString());
+  const pagos: [string, () => Promise<Record<string, unknown>>][] = [
+    ['código del portal', async () => ({ cliente_id: cliente, codigo_socio: await codigoPrueba(t.db, cliente), dolarones: 5000 })],
+    ['código por WhatsApp', async () => { await codigoWhatsapp(); return { cliente_id: cliente, codigo_socio: whatsapp, dolarones: 5000 }; }],
+    ['cupón impreso sin socio', async () => ({ codigo_vale: await cupon(), dolarones: 5000 })],
+    ['cupón impreso con socio (#929)', async () => ({ cliente_id: cliente, codigo_vale: [await cupon()], dolarones: 5000 })],
+    ['solo el cupón, sin importe', async () => ({ codigo_vale: await cupon() })],
+  ];
+  for (const [como, pago] of pagos) {
+    const cuerpo = await pago();
+    const antes = foto(t);
+    const r = await t.cobrar([folio], { forma_pago: 'efectivo', efectivo: 195_000, ...cuerpo });
+    assert.deepEqual([r.status, r.cuerpo.error], [400, MENSAJE_CAJA_SIN_DOLARONES], como);
+    assert.equal(foto(t), antes, `${como}: no se escribió nada`);
+    // Control: el mismo pago sí entra en un ticket normal (el código, el cupón y el saldo eran válidos).
+    if (como !== 'solo el cupón, sin importe') {
+      const normal = await t.dueno('/api/ventas', { id: uuid(), lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 25000, caja: 'Caja 1', ...(await pago()) });
+      assert.equal(normal.status, 201, `${como}: ${JSON.stringify(normal.cuerpo)}`);
+    }
+  }
+  assert.equal(t.bulto(folio).estado, 'abierto', 'la caja sigue a la venta');
+  assert.equal(t.cuenta('mayoreo_ventas'), 0);
+});
+
+test('regla 3: no se devuelven piezas sueltas de una caja (ni en dinero, ni en cupón, ni con aprobación a distancia)', async () => {
   const t = montar();
   const folio = await t.publicada('chica');
   const v = t.venta([folio], { forma_pago: 'efectivo', efectivo: 195_000 });
   assert.equal((await t.dueno('/api/ventas', v)).status, 201);
   const [primera] = t.lineasDe(v.id);
-  assert.deepEqual([primera.precio, primera.cantidad], [6500, 3]);
-  const dev = await t.dueno(`/api/ventas/${v.id}/lineas/${primera.id}/cancelar`, { id: uuid(), cantidad: 1, motivo: 'salió rota', caja: 'Caja 1' });
-  assert.equal(dev.status, 201, JSON.stringify(dev.cuerpo));
-  assert.equal((t.db.prepare('select importe from devoluciones where venta_id = ?').get(v.id) as { importe: number }).importe, 6500);
-  assert.equal(t.stock(0), 7, 'la devuelta entra a la existencia de Soledad');
-  const todo = await t.dueno(`/api/ventas/${v.id}/cancelar`, { motivo: 'se arrepintió', caja: 'Caja 1' });
-  assert.equal(todo.status, 200, JSON.stringify(todo.cuerpo));
-  for (let i = 0; i < 10; i += 1) assert.equal(t.stock(i), 9, 'todas las piezas quedan otra vez en piso');
-  assert.equal(t.bulto(folio).estado, 'cancelado', 'la caja no revive: sus piezas se venden sueltas');
-  assert.match((await t.dueno(`/api/mayoreo/caja?folio=${folio}`, undefined, 'GET')).cuerpo.error, /ya se vendió/);
+  const antes = JSON.stringify([t.db.prepare('select devuelto, devuelto_cupon, cancelada, revision from ventas where id = ?').get(v.id), t.cuenta('devoluciones'), t.cuenta('vales_dolarones'), t.stock(0)]);
+  const pieza = await t.dueno(`/api/ventas/${v.id}/lineas/${primera.id}/cancelar`, { id: uuid(), cantidad: 1, motivo: 'salió rota', caja: 'Caja 1' });
+  assert.deepEqual([pieza.status, pieza.cuerpo.error], [409, MENSAJE_CAJA_SIN_PIEZAS]);
+  const cuponPieza = await t.dueno(`/api/ventas/${v.id}/cupon`, { id: uuid(), lineas: [{ linea: primera.id, cantidad: 1 }], motivo: 'no le gustó', caja: 'Caja 1' });
+  assert.deepEqual([cuponPieza.status, cuponPieza.cuerpo.error], [409, MENSAJE_CAJA_SIN_PIEZAS]);
+  const cuponTodo = await t.dueno(`/api/ventas/${v.id}/cupon`, { id: uuid(), lineas: 'todo', motivo: 'no coincide', caja: 'Caja 1' });
+  assert.deepEqual([cuponTodo.status, cuponTodo.cuerpo.error], [409, MENSAJE_CAJA_SIN_PIEZAS], 'tampoco completa en cupón: no da Dolarones');
+  assert.equal(JSON.stringify([t.db.prepare('select devuelto, devuelto_cupon, cancelada, revision from ventas where id = ?').get(v.id), t.cuenta('devoluciones'), t.cuenta('vales_dolarones'), t.stock(0)]), antes);
+  // La ventana del ticket sabe que es una caja (no ofrece «Cancelar» por pieza): el detalle la trae.
+  assert.deepEqual((await t.dueno(`/api/ventas/${v.id}`, undefined, 'GET')).cuerpo.mayoreo, [{ folio, nombre: 'Caja chica', piezas: 30 }]);
 });
 
-test('un socio gana Dolarones sobre lo que pagó, como en cualquier venta (decisión pendiente de Isaac: hoy no hay regla aparte para mayoreo)', async () => {
+test('regla 3: la caja completa se reembolsa dentro de 7 días de tienda (sus piezas vuelven a piso) y no después; el reintento no devuelve dos veces', async () => {
+  for (const [dias, procede] of [[7, true], [8, false]] as const) {
+    const t = montar();
+    const folio = await t.publicada('chica');
+    const v = t.venta([folio], { forma_pago: 'efectivo', efectivo: 195_000 });
+    assert.equal((await t.dueno('/api/ventas', v)).status, 201);
+    const hace = new Date(Date.now() - dias * 86_400_000).toISOString();
+    t.db.prepare('update ventas set creado_en = ?, registrado_en = ? where id = ?').run(hace, hace, v.id);
+    const r = await t.dueno(`/api/ventas/${v.id}/cancelar`, { motivo: 'no coincide con su lista', caja: 'Caja 1' });
+    if (!procede) {
+      assert.deepEqual([r.status, r.cuerpo.error], [409, MENSAJE_CAJA_FUERA_DE_PLAZO], `${dias} días`);
+      assert.equal(t.db.prepare('select cancelada from ventas where id = ?').get(v.id)!.cancelada, 0);
+      assert.equal(t.stock(0), 6, 'las piezas no regresan');
+      // Tampoco se manda a gerencia: la cajera (pasados los 5 minutos) recibe el mismo rechazo, sin solicitud.
+      t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values ('caja@prueba.mx', 'Caja', 'cajero', 1, '', '', '')`).run();
+      (t.env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = 'caja@prueba.mx';
+      const cajera = await t.pedir(`/api/ventas/${v.id}/cancelar`, { motivo: 'no coincide', caja: 'Caja 1', solicitar: true });
+      assert.deepEqual([cajera.status, cajera.cuerpo.error], [409, MENSAJE_CAJA_FUERA_DE_PLAZO]);
+      assert.equal(t.cuenta('solicitudes'), 0);
+      continue;
+    }
+    assert.equal(r.status, 200, `${dias} días: ${JSON.stringify(r.cuerpo)}`);
+    assert.deepEqual([r.cuerpo.cancelada, r.cuerpo.devuelto, r.cuerpo.dolarones], [true, 195_000, 0], 'se reembolsa en dinero lo que se cobró');
+    for (let i = 0; i < 10; i += 1) assert.equal(t.stock(i), 9, 'todas las piezas quedan otra vez en piso, en Soledad');
+    assert.equal(t.bulto(folio).estado, 'cancelado', 'la caja no revive: sus piezas se venden sueltas');
+    assert.match((await t.dueno(`/api/mayoreo/caja?folio=${folio}`, undefined, 'GET')).cuerpo.error, /ya se vendió/);
+    // Reintento de la misma devolución: ya estaba, nada se mueve otra vez.
+    const otraVez = await t.dueno(`/api/ventas/${v.id}/cancelar`, { motivo: 'no coincide con su lista', caja: 'Caja 1' });
+    assert.deepEqual([otraVez.status, otraVez.cuerpo.ya_estaba], [200, true]);
+    assert.equal(t.stock(0), 9);
+    // La venta se cobró sin socio: no hay Dolarones que regresar.
+    assert.equal(t.cuenta('dolarones_movimientos'), 0);
+  }
+});
+
+test('regla 3 y 4: la caja se regresa en Soledad, donde se vendió; los días son de tienda, no bloques de 24 h', async () => {
   const t = montar();
   const folio = await t.publicada('chica');
-  const cliente = uuid();
-  t.db.prepare(`insert into clientes (id, numero, nombre, telefono, bases_version, registrado_por, creado_en) values (?, 7, 'Socia', '4441234567', 'v', 'x', '')`).run(cliente);
-  const r = await t.cobrar([folio], { cliente_id: cliente });
-  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
-  assert.equal(r.cuerpo.total, 195_000);
-  assert.ok(r.cuerpo.ganados > 0, 'gana como en cualquier venta');
+  const v = t.venta([folio]);
+  assert.equal((await t.dueno('/api/ventas', v)).status, 201);
+  assert.equal(await rechazoDevolverCaja(t.env, v.id, 'salk'), MENSAJE_CAJA_OTRA_TIENDA);
+  assert.equal(await rechazoDevolverCaja(t.env, v.id, 'soledad'), null);
+  // Una venta normal no cambia de reglas.
+  const normal = await t.dueno('/api/ventas', { id: uuid(), lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 25000, caja: 'Caja 1' });
+  assert.equal(await rechazoDevolverCaja(t.env, normal.cuerpo.id as string, 'salk'), null);
+  // Día de tienda = UTC−6: vendida el 12/12 a las 23:30 de la tienda (05:30Z del 13) cuenta como del día 12. Hasta las 23:59 del 19 son 7 días
+  // (aunque en horas pasen casi 8 días corridos); desde las 00:00 del 20 de la tienda son 8.
+  const venta = ['2026-12-13T05:30:00Z', '2026-12-13T05:30:05Z'] as const;
+  assert.equal(diasDeTiendaDesde(...venta, Date.parse('2026-12-18T14:00:00Z')), 6);
+  assert.equal(diasDeTiendaDesde(...venta, Date.parse('2026-12-20T05:59:00Z')), 7);
+  assert.equal(diasDeTiendaDesde(...venta, Date.parse('2026-12-20T06:00:00Z')), 8);
+  // La fecha que manda la caja no rejuvenece la venta: cuenta la más antigua entre creado_en y registrado_en.
+  assert.equal(diasDeTiendaDesde('2026-12-19T18:00:00Z', '2026-12-10T18:00:00Z', Date.parse('2026-12-20T14:00:00Z')), 10);
+  assert.equal(diasDeTiendaDesde('', 'basura', Date.now()), Infinity);
+});
+
+test('la ventana del ticket de una caja: sin «Cancelar» por pieza, sin cupón ni «Imprimir vale», con «Devolver la caja completa» y sus reglas', async () => {
+  const previo = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => ({ textContent: '' }), head: { append() {} } } });
+  try {
+    const { pintarDetalle, formularioTodo } = await import('../public/ticket.js');
+    const t = { id: uuid(), creado_en: new Date().toISOString(), forma_pago: 'efectivo', total: 195_000, devuelto: 0, dolarones_devueltos: 0, cancelada: 0,
+      lineas: [{ id: 1, nombre: 'Pieza tipo 0', codigo: 'ED-000100', precio: 6500, cantidad: 3, cancelada_cantidad: 0 }], devoluciones: [] };
+    const normal = pintarDetalle(t, { editable: true });
+    assert.match(normal, /data-cancelar-linea/);
+    assert.match(normal, /Cancelar todo lo que queda/);
+    const caja = pintarDetalle({ ...t, mayoreo: [{ folio: 'BU-ABCDE', nombre: 'Caja chica', piezas: 30 }] }, { editable: true });
+    assert.doesNotMatch(caja, /data-cancelar-linea/);
+    assert.doesNotMatch(caja, /Imprimir vale/);
+    assert.match(caja, /data-cancelar-todo>Devolver la caja completa</);
+    assert.match(caja, /Caja chica de mayoreo BU-ABCDE: no se devuelven piezas sueltas\. Si no coincide con su lista, se cambia o se reembolsa la caja completa dentro de 7 días, en Soledad\./);
+    assert.doesNotMatch(formularioTodo(null, 'efectivo'), /cupón/);
+  } finally {
+    if (previo) Object.defineProperty(globalThis, 'document', previo);
+    else delete (globalThis as any).document;
+  }
 });

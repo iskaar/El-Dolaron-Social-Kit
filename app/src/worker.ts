@@ -44,7 +44,7 @@ import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.t
 import { aplicarOverridesEnv, rutaCm, historialConfig } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
 import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto, leerFolio, bultosPorRecibir } from './bultos.ts';
-import { nombreDestino, cajaParaCobrar, ventaDeCajas, esCajaNoDisponible, MENSAJE_CAJA_SOLA, type VentaDeCajas } from './mayoreo.ts';
+import { nombreDestino, cajaParaCobrar, ventaDeCajas, esCajaNoDisponible, MENSAJE_CAJA_SOLA, MENSAJE_CAJA_SIN_DOLARONES, cajasDeVenta, type VentaDeCajas } from './mayoreo.ts';
 import { rutaTraspasos, avisosDeTraspasos } from './traspasos.ts';
 import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO, conExistencia } from './piezas.ts';
 import { rutaSolicitudesPrecio, crearSolicitud } from './solicitudes-precio.ts';
@@ -2150,6 +2150,9 @@ export function prepararLineas(
   return { ok: true, lineas };
 }
 
+/** #1134: las cajas de mayoreo de la venta, solo si las hay (la respuesta de una venta normal no cambia): el ticket impreso dice sus reglas. */
+const conCajas = async (env: Env, id: string) => { const mayoreo = await cajasDeVenta(env, id); return mayoreo.length ? { mayoreo } : {}; };
+
 /**
  * Registra una venta. Idempotente por `id`: la caja lo genera antes de cobrar,
  * asi que reenviar la cola despues de una red caida no duplica el ticket ni
@@ -2234,7 +2237,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
       referido_liberado:referido?.importe ?? 0, bono_promo:bono?.importe ?? 0, bono_reinauguracion:await bonoDeReinauguracion(env, id),
       anticipo:previo.anticipo, saldo_pedido:previo.pedido_id ? await saldoDe(env, previo.pedido_id) : null,
       excedente_transferencia:await excedenteDe(env, 'venta', id), dolarones_papel:await papelDeVenta(env, id),
-      vale_emitido:await valeDeVenta(env, id), ...(await usadosEnVenta(env, id)) }, 200);
+      vale_emitido:await valeDeVenta(env, id), ...(await usadosEnVenta(env, id)), ...(await conCajas(env, id)) }, 200);
     respuesta.headers.set('cache-control', 'no-store');
     return respuesta;
   };
@@ -2257,6 +2260,12 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   if (conCaja.length) {
     if (conCaja.length !== venta.lineas.length || venta.pedido_id || venta.descuento_id) return json({ error: MENSAJE_CAJA_SOLA }, 400);
     if (venta.sin_red === true) return json({ error: 'Una caja de mayoreo no se cobra sin red: escanéala otra vez con conexión.' }, 409);
+    // Regla de Isaac (20/12/2026): por ahora la caja no da Dolarones y no se paga con Dolarones. El ticket va sin socio (así no hay lote de compra,
+    // bono, promo, reinauguración ni referido calculado sobre ella, ni cuenta para metas futuras), sin canje de cuenta (código del portal o de
+    // WhatsApp) y sin vale ni cupón impreso. Más abajo tampoco se emite el vale de una venta sin socio.
+    const codigos = Array.isArray(venta.codigo_vale) ? venta.codigo_vale.length : String(venta.codigo_vale ?? '') !== '';
+    if (venta.cliente_id || Number(venta.dolarones ?? 0) !== 0 || codigos || String(venta.codigo_socio ?? '') !== '')
+      return json({ error: MENSAJE_CAJA_SIN_DOLARONES }, 400);
     const folios = conCaja.map((l) => leerFolio(l.caja_mayoreo));
     if (folios.some((f) => !f) || conCaja.some((l) => Number(l.cantidad) !== 1)) return json({ error: 'Caja de mayoreo inválida: escanea su etiqueta otra vez.' }, 400);
     const leidas = await ventaDeCajas(env, folios as string[], tienda);
@@ -2383,7 +2392,8 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
 
   // Papel (vales y cupones) y cuenta del socio se pagan en el mismo batch (#927). `dolarones` es el importe TOTAL que manda la caja: el servidor
   // lo reparte, nunca el navegador. Primero el papel (hasta su saldo vigente); lo que sobre lo paga la cuenta, con el código del portal.
-  const vale = await sentenciasVale(env, {
+  // #1134: una venta de cajas de mayoreo no emite vale ni toca Dolarones (ya se rechazó arriba cualquier socio, código o vale): nada que escribir.
+  const vale: Awaited<ReturnType<typeof sentenciasVale>> = cajas ? { ok:true, sentencias:[], emitido:null, papel:0 } : await sentenciasVale(env, {
     ventaId:id, clienteId, codigo:codigoVale, dolarones, total, autor:correo, ahora:momento,
   });
   if (!vale.ok) {
@@ -2392,7 +2402,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     return json({ error:vale.error }, vale.status);
   }
   // Valida socio, código y saldo de la cuenta; consumo y venta se confirman en el mismo batch.
-  const recompensa = await sentenciasDeVenta(env, {
+  const recompensa: Awaited<ReturnType<typeof sentenciasDeVenta>> = cajas ? { ok: true, sentencias: [], ganados: 0 } : await sentenciasDeVenta(env, {
     ventaId: id, clienteId, dolarones:dolarones - vale.papel, papel:vale.papel, codigo: String(venta.codigo_socio ?? ''), total, autor: correo, ahora: momento, hora: new Date(horaVenta), tienda,
   });
   if (!recompensa.ok) {
@@ -2527,6 +2537,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     dolarones_papel: vale.papel,
     vale_emitido:vale.emitido,
     ...(await usadosEnVenta(env, id)),
+    ...(cajas ? await conCajas(env, id) : {}),
   }, 201);
   respuesta.headers.set('cache-control', 'no-store');
   return respuesta;

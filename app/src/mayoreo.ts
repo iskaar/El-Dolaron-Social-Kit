@@ -11,6 +11,7 @@
 import { TIENDAS, TIENDA_CENTRAL, esTienda } from './cuentas.ts';
 import { TAMANOS, MAX_IGUALES, TOPE_POR_TAMANO, DIAS_AVISO, CATEGORIA_FUERA, PALABRAS_SIN_MARCA, CONFIRMA_CADUCIDAD, esTamano as esClaveDeTamano, ahorroDe, faltasDe, dicePoco } from '../public/mayoreo-tamanos.js';
 import { NOMBRE_INTERNO } from './catalogo.ts';
+import { hoyTienda } from './reportes.ts';
 
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
   status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
@@ -319,3 +320,50 @@ export async function ventaDeCajas(env: Env, folios: string[], tienda: string): 
 
 /** El aborto del candado de `ventaDeCajas`: la caja ya no estaba a la venta cuando el batch llegó. */
 export const esCajaNoDisponible = (error: unknown) => String(error).includes('mayoreo_ventas');
+
+// ---- Reglas de Isaac del 20/12/2026 para la venta de cajas de mayoreo ----
+
+/** Regla 2: por ahora una caja de mayoreo no da Dolarones ni se paga con Dolarones (cuenta, código del portal o de WhatsApp, vale o cupón impreso). */
+export const MENSAJE_CAJA_SIN_DOLARONES = 'La caja de mayoreo no da Dolarones y no se paga con Dolarones: cóbrala sin socio, sin código y sin vale.';
+/** Regla 3: se vende como dice su manifiesto; no se devuelven piezas sueltas. */
+export const MENSAJE_CAJA_SIN_PIEZAS = 'Una caja de mayoreo no se devuelve por pieza ni en cupón. Si no coincide con su lista, se cambia o se reembolsa la caja completa dentro de 7 días: usa «Devolver la caja completa».';
+/** Regla 3: el cambio o reembolso de la caja completa vale dentro de 7 días de tienda. */
+export const PLAZO_CAJA_DIAS = 7;
+export const MENSAJE_CAJA_FUERA_DE_PLAZO = 'Pasaron más de 7 días: la caja de mayoreo ya no se cambia ni se reembolsa.';   // = PLAZO_CAJA_DIAS (la guía cita el texto)
+/** Regla 4: se recoge (y por tanto se regresa) donde se armó y se vendió. */
+export const MENSAJE_CAJA_OTRA_TIENDA = 'La caja de mayoreo se cambia o se reembolsa en Soledad, donde se vendió.';
+
+/** Las cajas de mayoreo que se cobraron en la venta `ventaId` (vacío si es una venta normal): para el ticket y la ventana del ticket. */
+export async function cajasDeVenta(env: Env, ventaId: string): Promise<{ folio: string; nombre: string; piezas: number }[]> {
+  const { results } = await env.DB.prepare(`select b.folio, m.tamano, v.piezas from mayoreo_ventas v join bultos b on b.id = v.bulto_id
+    join bulto_mayoreo m on m.bulto_id = b.id where v.venta_id = ? order by b.folio`).bind(ventaId).all<{ folio: string; tamano: string; piezas: number }>();
+  return results.map((f) => ({ folio: f.folio, nombre: esTamano(f.tamano) ? TAMANOS[f.tamano].nombre : 'Caja', piezas: f.piezas }));
+}
+
+/** ¿La venta fue de cajas de mayoreo? */
+export const esVentaDeCajas = async (env: Env, ventaId: string) =>
+  !!(await env.DB.prepare('select 1 as x from mayoreo_ventas where venta_id = ? limit 1').bind(ventaId).first());
+
+/**
+ * Días de tienda entre la venta y hoy (regla 3). Como el plazo de devoluciones (devoluciones.ts `fueraDePlazo`), la fecha de la venta es la más
+ * antigua entre `creado_en` (la manda la caja) y `registrado_en` (la pone el servidor), pero se cuentan días de tienda (`hoyTienda`), no
+ * bloques de 24 h: una caja vendida el lunes se cambia hasta el lunes siguiente. Sin fecha legible se trata como fuera de plazo.
+ */
+export function diasDeTiendaDesde(creadoEn: string, registradoEn: string, ahoraMs: number): number {
+  const fechas = [creadoEn, registradoEn].map((f) => Date.parse(f)).filter(Number.isFinite);
+  if (!fechas.length) return Infinity;
+  return Math.round((Date.parse(hoyTienda(ahoraMs)) - Date.parse(hoyTienda(Math.min(...fechas)))) / 86_400_000);
+}
+
+/**
+ * Regla 3 para devolver la caja completa (cancelaciones.ts): null si procede; si no, por qué. Solo aplica a ventas de cajas de mayoreo.
+ * Fuera de los 7 días de tienda no hay cambio ni reembolso, y se regresa en la tienda donde se vendió (Soledad, regla 4): ahí vuelven sus piezas.
+ */
+export async function rechazoDevolverCaja(env: Env, ventaId: string, tienda: string, ahoraMs = Date.now()): Promise<string | null> {
+  if (!await esVentaDeCajas(env, ventaId)) return null;
+  const v = await env.DB.prepare('select creado_en, registrado_en, tienda from ventas where id = ?').bind(ventaId)
+    .first<{ creado_en: string; registrado_en: string; tienda: string }>();
+  if (!v) return null;
+  if (tienda !== (v.tienda || TIENDA_CENTRAL)) return MENSAJE_CAJA_OTRA_TIENDA;
+  return diasDeTiendaDesde(v.creado_en, v.registrado_en, ahoraMs) > PLAZO_CAJA_DIAS ? MENSAJE_CAJA_FUERA_DE_PLAZO : null;
+}

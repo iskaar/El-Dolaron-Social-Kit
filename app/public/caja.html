@@ -794,7 +794,7 @@ import { CATEGORIAS_GASTO } from '/categorias.js';
 import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAlcanza, mixtoValido, montosRapidos, montoTransferidoRazonable, dolaronesGanados, pagoConDolarones, conflictoSocioVale, MINIMO_REGALO, descuentoDe, TOPE_DESCUENTO, TOPE_DESCUENTO_CAJERO, TICKET_VIGENTE_MS, huellaTicket, DENOMINACIONES, contadoDe, promoInauguracion, letreroPromo, desfaseReloj, anticipoDePedido, transferenciaDe, CLAVE_DESDE, BANCOS, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin,
   esBusquedaPorTexto, avisoExistencia, avisoDondeHay, moverSugerencia, cancelarPideConfirmar, nVentas, avisoCorteSinEnviar, gastoRequiereDueno, pesosExactos, centavosDeTexto, alertaConteo,
   MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada, pedidoPideSocio,
-  hayCajaMayoreo, renglonDeCaja, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO } from '/venta.js';
+  hayCajaMayoreo, renglonDeCaja, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO, CAJA_MAYOREO_SIN_DOLARONES } from '/venta.js';
 import { abrirCamara } from '/camara.js';
 import { textoFaltaDolarones } from '/dolarones-faltan.js';   // CRE-01 (#1161)
 import {
@@ -1468,7 +1468,7 @@ function pintar() {
     usados ? `Antes ${pesos(t.total)} · Dolarones −${pesos(usados)}` : '',
     anticipo ? `Anticipo P-${pedidoCargado.folio} −${pesos(anticipo)}` : '',
     usados || anticipo ? `A pagar ${pesos(t.aPagar)}` : '',
-    anticipo ? '' : textoFaltaDolarones(t.total - usados, !!socio && !socio.vale),   // CRE-01 (#1161): la regla de venta.js, sin cambiarla
+    anticipo || hayCajaMayoreo(lineas) ? '' : textoFaltaDolarones(t.total - usados, !!socio && !socio.vale),   // CRE-01 (#1161): la regla de venta.js, sin cambiarla; #1134: una caja de mayoreo no da Dolarones
   ].filter(Boolean).join(' · ');
   // Con la respuesta de este folio en duda (#817), el código se sigue dando por bueno: el servidor contesta `duplicada` sin validarlo (ahora = 0).
   const pago = pagoConDolarones({ socio, vales: valesCargados, codigoSocio, total: t.total, usados, ahora: folioIncierto && folioIncierto === idVenta ? 0 : Date.now() });
@@ -1691,6 +1691,7 @@ function dondeHay(pieza, avisoInmediato, rechazo, cantidad = 1) {
 function agregarCajaMayoreo(folio, cantidad = 1) {
   const rojo = (texto) => { $('aviso').textContent = texto; $('aviso').style.color = '#D72B32'; return false; };
   if (lineas.some((l) => l.caja_mayoreo === folio)) return rojo(`La caja ${folio} ya está en este ticket.`);
+  if (socio || valesCargados.length) return rojo(`${CAJA_MAYOREO_SIN_DOLARONES} Quita al socio y los vales, y escanéala otra vez.`);   // regla de Isaac del 20/12/2026
   if (!navigator.onLine) return rojo(`${SIN_RED_CAJA_MAYOREO} Si ${folio} es un bulto de sucursal, se recibe en «Bultos».`);
   const ticket = lineas;
   const buscando = `Buscando la caja ${folio}…`;
@@ -1706,6 +1707,7 @@ function agregarCajaMayoreo(folio, cantidad = 1) {
       if (!ok) return rechazar(caja.error || `No se pudo consultar la caja ${folio}. Escanéala otra vez.`);
       if (cantidad !== 1) return rechazar('Una caja de mayoreo se cobra de una en una: escanea su etiqueta sin cantidad.');
       if (lineas.some((l) => !l.caja_mayoreo) || pedidoCargado) return rechazar(CAJA_MAYOREO_APARTE);
+      if (socio || valesCargados.length) return rechazar(`${CAJA_MAYOREO_SIN_DOLARONES} Quita al socio y los vales, y escanéala otra vez.`);
       const entro = cambiarTicket(() => {
         lineas = agregarYMarcar(lineas, renglonDeCaja(caja));
         $('aviso').textContent = `${caja.nombre} ${caja.folio}: ${caja.piezas} piezas por ${pesos(caja.precio)}. Entrégala cerrada, con su etiqueta.`;
@@ -2132,6 +2134,12 @@ async function buscarSocio({ silencioso = false } = {}) {   // silencioso (#1009
   // El lector manda vales y codigos de socio solo en digitos (code128.js).
   const q = codigoDeDigitos($('socio').value) ?? $('socio').value.trim();
   if (!q) return;
+  // #1134 (regla de Isaac, 20/12/2026): con una caja de mayoreo en el ticket no entran socio, código ni vale: no da ni se paga con Dolarones.
+  if (hayCajaMayoreo(lineas)) {
+    $('socio').value = '';
+    if (!silencioso) { $('aviso').textContent = CAJA_MAYOREO_SIN_DOLARONES; $('aviso').style.color = '#D72B32'; }
+    return;
+  }
   const esVale = q.startsWith('DP-') || (valesPrueba && /^\d{6}$/.test(q));
   // Solo los cupones se juntan con un socio (#927): un cupón se SUMA a lo que ya haya y buscar al socio lo conserva. Un vale de compra no:
   // se pregunta antes de quitar uno por otro, y cancelar deja el ticket intacto (#758). Un vale con otros vales siempre se suma (Isaac, 17/10).
@@ -2766,7 +2774,9 @@ async function cobrar(forma) {
 
   // Sin socio real (o solo con vale) y con red, nadie cobra sin preguntar (#730). Todo lo de arriba ya pasó: la ventana es lo último antes de cobrar.
   // Con el cobro en duda no se pregunta: el reintento va con el socio (o sin él) que ya se mandó, y la ventana ofrecería cambiarlo (#933).
-  if (!previo && debePreguntarSocio(socio, navigator.onLine)) {
+  // #1134: el ticket de una caja de mayoreo va sin socio (no da Dolarones): no se pregunta.
+  if (!previo && hayCajaMayoreo(lineas) && (socio || valesCargados.length || usados > 0)) { $('codigo').focus(); return avisoRojo(CAJA_MAYOREO_SIN_DOLARONES); }
+  if (!previo && !hayCajaMayoreo(lineas) && debePreguntarSocio(socio, navigator.onLine)) {
     const r = await preguntarSocio(t.aPagar);
     if (r !== 'cobrar') {
       if (r === 'alta') abrirAlta();
@@ -2905,7 +2915,7 @@ async function cobrar(forma) {
     if (!venta.imprimir_en) {
       if ((forma === 'efectivo' || forma === 'mixto') && efectivo > 0) abrirCajon()?.then((abrio) => { if (!abrio) fallo('cajon'); });
       imprimirTicket({ ...venta, total: cobro.total, descuento: cobro.descuento, cambio: cobro.cambio, socio: socioTicket,
-        ...(pedidoCargado ? { pedido_folio: pedidoCargado.folio } : {}) }, venta.lineas)
+        ...(pedidoCargado ? { pedido_folio: pedidoCargado.folio } : {}), ...(registrada?.mayoreo ? { mayoreo: registrada.mayoreo } : {}) }, venta.lineas)
         .then((impreso) => { pintarImpresora(); if (!impreso) fallo('ticket'); });
     }
 
@@ -3437,7 +3447,7 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     idCancelacion = crypto.randomUUID();
     const destino = d.cancelarLinea ? $(`form-linea-${d.cancelarLinea}`) : $('form-todo');
     const celda = d.cancelarLinea ? destino.firstElementChild : destino;
-    celda.innerHTML = d.cancelarLinea ? formularioPieza(d.cancelarLinea, Number(d.quedan), cuponPorcentaje, ticketAbierto.forma_pago, !!ticketAbierto.socio && ticketAbierto.dolarones_papel > 0) : formularioTodo(cuponPorcentaje, ticketAbierto.forma_pago);
+    celda.innerHTML = d.cancelarLinea ? formularioPieza(d.cancelarLinea, Number(d.quedan), cuponPorcentaje, ticketAbierto.forma_pago, !!ticketAbierto.socio && ticketAbierto.dolarones_papel > 0) : formularioTodo(ticketAbierto.mayoreo ? null : cuponPorcentaje, ticketAbierto.forma_pago);   // #1134: la caja de mayoreo no se devuelve en cupón
     destino.hidden = false;
     celda.querySelector('.motivo-cancelar').focus();
     return;
