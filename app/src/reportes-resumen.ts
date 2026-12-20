@@ -8,7 +8,7 @@
 import { lineasNetas, acreditadaSql } from './netas.ts';
 import { GASTOS_DEL_MES, tiendaDeCajaSql } from './gastos.ts';
 import { diaTienda, rangoDe } from './reportes.ts';
-import { TIENDAS, esTienda, type Tienda } from './cuentas.ts';
+import { TIENDAS, TIENDA_CENTRAL, cajasDe, esTienda, type Tienda } from './cuentas.ts';
 import { SQL_ML, apertura, canalML, type FilaML } from './tablero-comun.ts';
 import { sumarDias } from '../public/graficas.js';
 import {
@@ -115,10 +115,13 @@ export async function reporteResumen(url: URL, env: Env, ahora = Date.now()): Pr
        where r.tipo = 'retiro' and r.creado_en >= ? and r.creado_en < ?
          and not exists (select 1 from gastos g where g.retiro_id = r.id)${tienda ? ` and ${tiendaDeCajaSql('r.caja')} = '${tienda}'` : ''}`,
     ).bind(...ventanaA).first<{ n: number; importe: number }>(),
-    // 8. El dia de la primera venta de cada tienda (la que no sea cancelada), de todo el historial: «Abrió el ...» en el comparativo. Recorre el indice de creado_en
-    //    hasta la primera venta de la tienda y se detiene; no suma nada. Con tienda no hace falta.
+    // 8. El dia de la primera venta de cada tienda (la que no sea cancelada), de todo el historial: «Abrió el ...» en el comparativo. Con tienda no hace falta.
+    //    La central recorre el indice de creado_en y se detiene en su primera venta (la primera del historial). Una sucursal entra por el indice de
+    //    sus cajas (una venta se cobra en una caja de su tienda, #793) y lee solo sus ventas: recorrer por fecha leia la tabla entera si aun no vendia (#1161).
     tienda ? Promise.resolve(null) : env.DB.prepare(
-      `select ${CLAVES_TIENDA.map((t) => `(select ${diaTienda('creado_en')} from ventas where cancelada = 0 and tienda = '${t}' order by creado_en limit 1) as ${t}`).join(', ')}`,
+      `select ${CLAVES_TIENDA.map((t) => (t === TIENDA_CENTRAL
+        ? `(select ${diaTienda('creado_en')} from ventas where cancelada = 0 and tienda = '${t}' order by creado_en limit 1) as ${t}`
+        : `(select ${diaTienda('min(creado_en)')} from ventas indexed by ventas_caja_corte where caja in (${cajasDe(t).map((c) => `'${c}'`).join(', ')}) and cancelada = 0 and tienda = '${t}') as ${t}`)).join(', ')}`,
     ).first<Record<string, string | null>>(),
   ]);
 
