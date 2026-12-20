@@ -373,7 +373,7 @@ test('las bases publicadas traen el 7 ter y wrangler pide aceptar esa misma vers
   const version = /^Versión (\S+),/m.exec(BASES)![1];
   for (const archivo of ['wrangler.jsonc', 'wrangler.sandbox.jsonc'])
     assert.ok(readFileSync(archivo, 'utf8').includes(`"BASES_APROBADAS_VERSION": "${version}"`), archivo);
-  assert.equal(version, '2026-12-v11');   // v11 (#927) aplica cupones con membresía sobre la v10
+  assert.equal(version, '2026-12-v12');   // v12 (#1195): código del portal o de WhatsApp (puntos 8 y 9) sobre la v11
   assert.ok(BASES.includes('al domingo 20 de diciembre de 2026 a las 23:59:59'));
 });
 
