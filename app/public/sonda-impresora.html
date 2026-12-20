@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>El Dolarón — sonda de impresora</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --linea:#dfe3ea; }
   * { box-sizing: border-box; }
@@ -293,5 +296,6 @@ document.getElementById('copiar').addEventListener('click', async () => {
   setTimeout(() => { boton.textContent = 'Copiar todo'; }, 1500);
 });
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

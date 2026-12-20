@@ -23,7 +23,8 @@
  * se puede volver a contar para que cuadre.
  */
 
-import { lineasNetas } from './netas.ts';
+import { lineasNetas, MIXTO_EFECTIVO, MIXTO_TARJETA } from './netas.ts';
+export { MIXTO_EFECTIVO, MIXTO_TARJETA };
 import { contadoDe } from '../public/venta.js';
 import { leerUsuario, cajasDe, apruebaDinero } from './cuentas.ts';
 import { claveFondo } from '../public/fondos.js';
@@ -89,11 +90,11 @@ async function retiroNecesitaAprobacion(env: Env, importe: number): Promise<bool
 export async function registrarRetiro(request: Request, env: Env, correo: string, tienda: string): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
-  const tipo = cuerpo.tipo === 'gasto' || cuerpo.tipo === 'terminal' ? cuerpo.tipo
+  const tipo = cuerpo.tipo === 'gasto' || cuerpo.tipo === 'terminal' || cuerpo.tipo === 'recarga' ? cuerpo.tipo
     : cuerpo.tipo === undefined || cuerpo.tipo === 'retiro' ? 'retiro' : '';
   const caja = await cajaDe(env, correo, cuerpo.caja, tienda);
   const importe = Number(cuerpo.importe);
-  const motivo = texto(cuerpo.motivo, 200) || (tipo === 'terminal' ? 'Pago de la terminal' : '');
+  const motivo = texto(cuerpo.motivo, 200) || (tipo === 'terminal' ? 'Pago de la terminal' : tipo === 'recarga' ? 'Recarga' : '');
   const categoria = tipo === 'gasto' ? String(cuerpo.categoria ?? '') : '';
   if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
   if (!tipo) return json({ error: 'Tipo invalido.' }, 400);
@@ -155,20 +156,25 @@ export interface Corte {
   fondo_siguiente: number; entregado: number; conteo: string; notas: string; creado_en: string;
   fep_por_pagar: number;   // lo cobrado de piezas de FEP en esta caja, a pagarle a FEP (Issue #298)
   entrada_terminal: number;   // efectivo que entrego el titular de la terminal a este cajon (Issue #515)
+  recargas: number; recargas_n: number;   // efectivo de recargas de celular que entro a este cajon y cuantas fueron (Issue #976)
   formas_corregidas: number;   // tickets de este corte cuya forma de pago se corrigio (Issue #831)
 }
 
-// Sin columna en `cortes` (sin migracion): sale de los retiros 'terminal' que marco el corte, y de las correcciones de forma
+// Sin columna en `cortes` (sin migracion): sale de los retiros 'terminal' y 'recarga' (#976) que marco el corte, y de las correcciones de forma
 // de pago (#831): tickets de este corte que terminaron con otra forma que la primera (A a B a A no cuenta) y que no se cancelaron antes
 // del corte. Una correccion solo cabe antes del corte y una cancelacion posterior no cuenta (cancelada_en > hasta): el numero no cambia al reimprimir.
 const CON_TERMINAL = `select c.*, (select coalesce(sum(importe), 0) from retiros
   where corte_id = c.id and tipo = 'terminal') as entrada_terminal,
+  (select coalesce(sum(importe), 0) from retiros where corte_id = c.id and tipo = 'recarga') as recargas,
+  (select count(*) from retiros where corte_id = c.id and tipo = 'recarga') as recargas_n,
   (select count(*) from ventas v where v.corte_id = c.id and (v.cancelada = 0 or v.cancelada_en > c.hasta)
      and exists (select 1 from correcciones_pago p where p.venta_id = v.id)
      and v.forma_pago != (select p.forma_anterior from correcciones_pago p where p.venta_id = v.id order by p.creado_en, p.rowid limit 1)) as formas_corregidas from cortes c`;
 const leerCorte = (env: Env, id: string) =>
   env.DB.prepare(`${CON_TERMINAL} where c.id = ?`).bind(id).first<Corte>();
 
+// Pago mixto (#956): ventas.forma_pago = 'mixto', `efectivo` es solo la parte en efectivo (cambio siempre 0) y la de tarjeta se calcula.
+// Una sola definicion para el corte y los reportes: vive en netas.ts y se re-exporta aqui.
 // Lo cobrado (o devuelto) de una forma de pago, sin la parte pagada con Dolarones.
 const dinero = (forma: string, importe = 'total - dolarones') =>
   `coalesce(sum(case when forma_pago = '${forma}' then ${importe} end), 0)`;
@@ -192,6 +198,8 @@ const devuelto = (forma: string) => `(select ${dinero(forma, 'importe')} from de
 // Pieza de un ticket de este corte, cobrado con tarjeta o transferencia, que se devolvio en efectivo de este cajon:
 // el ticket la resto de su forma (ventas.devuelto) pero el dinero salio del cajon. Sin filtrar `forma` es todo lo
 // que salio en efectivo; con `forma`, lo que hay que regresarle a esa forma.
+// Sin `forma` cuenta tambien los mixtos (#956) A PROPOSITO: una pieza de un ticket mixto siempre se devuelve en efectivo del cajon
+// y su parte en tarjeta no se mueve; por eso el corte no los saca de aqui ni los suma a `forma = 'tarjeta'`.
 const enEfectivo = (forma = '') => `(select coalesce(sum(d.importe), 0) from devoluciones d join ventas v on v.id = d.venta_id
   where v.corte_id = ?1 and d.corte_id = ?1 and d.forma_pago = 'efectivo' and v.forma_pago != 'efectivo'${forma ? ` and v.forma_pago = '${forma}'` : ''})`;
 
@@ -242,21 +250,23 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            efectivo_devoluciones, retiros, gastos, nomina, efectivo_esperado, efectivo_contado, diferencia, tarjeta_sistema,
            tarjeta_terminal, transferencias, dolarones, fondo_siguiente, entregado, conteo, notas, creado_en, fep_por_pagar)
          select ?1, ?2, ?3, desde, ?4, tickets, fondo, ev, ed, re, ga, no,
-                fondo + ev - ed - re - ga - no + te, ?5, ?5 - (fondo + ev - ed - re - ga - no + te), tv - td,
+                fondo + ev - ed - re - ga - no + te + rc, ?5, ?5 - (fondo + ev - ed - re - ga - no + te + rc), tv - td,
                 ?6, xv - xd, dv - dd, min(?5, ?7), ?5 - min(?5, ?7), ?9, ?8, ?4, fp
          from (select
            (select max(hasta) from cortes where caja = ?2) as desde,
            coalesce((select fondo_siguiente from cortes where caja = ?2 order by hasta desc limit 1), ?7) as fondo,
            (select count(*) from ventas where ${VIGENTES}) as tickets,
-           (select ${dinero('efectivo', COBRADO)} from ventas where ${VIGENTES}) + ${anticipos('efectivo')} as ev,
-           (select ${dinero('efectivo', NETO)} from ventas where ${CANCELADAS}) + ${devuelto('efectivo')} + ${enEfectivo()} as ed,
+           (select ${dinero('efectivo', COBRADO)} + ${dinero('mixto', MIXTO_EFECTIVO)} from ventas where ${VIGENTES}) + ${anticipos('efectivo')} as ev,
+           (select ${dinero('efectivo', NETO)} + ${dinero('mixto', MIXTO_EFECTIVO)} from ventas where ${CANCELADAS}) + ${devuelto('efectivo')} + ${enEfectivo()} as ed,
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'retiro') as re,
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'gasto') as ga,
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'nomina') as no,
            -- Entra: el titular de la terminal paga en efectivo lo cobrado con tarjeta (Issue #515).
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'terminal') as te,
-           (select ${dinero('tarjeta', COBRADO)} from ventas where ${VIGENTES}) + ${anticipos('tarjeta')} + ${enEfectivo('tarjeta')} as tv,
-           (select ${dinero('tarjeta', NETO)} from ventas where ${CANCELADAS}) + ${devuelto('tarjeta')} as td,
+           -- Entra: el cliente paga en efectivo una recarga de celular que se hace en la terminal con saldo de la cuenta de la tienda (Issue #976). No es venta.
+           (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'recarga') as rc,
+           (select ${dinero('tarjeta', COBRADO)} + ${dinero('mixto', MIXTO_TARJETA)} from ventas where ${VIGENTES}) + ${anticipos('tarjeta')} + ${enEfectivo('tarjeta')} as tv,
+           (select ${dinero('tarjeta', NETO)} + ${dinero('mixto', MIXTO_TARJETA)} from ventas where ${CANCELADAS}) + ${devuelto('tarjeta')} as td,
            (select ${dinero('transferencia', COBRADO)} from ventas where ${VIGENTES}) + ${anticipos('transferencia')}
              + ${enEfectivo('transferencia')} as xv,
            (select ${dinero('transferencia', NETO)} from ventas where ${CANCELADAS})
@@ -268,7 +278,11 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            -- se descuenta. Un ticket de FEP cancelado despues resta de este corte; el cancelado en el mismo turno no cuenta.
            -- Mismo reparto por pieza que los reportes (netas.ts).
            (${lineasNetas('v.corte_id = ?1')} select coalesce(sum(cobrado), 0) from cobros where propietario = 'fep')
-           - (${lineasNetas('v.corte_cancelacion_id = ?1 and v.corte_id != ?1', true)} select coalesce(sum(cobrado), 0) from cobros where propietario = 'fep') as fp)`,
+           - (${lineasNetas('v.corte_cancelacion_id = ?1 and v.corte_id != ?1', true)} select coalesce(sum(cobrado), 0) from cobros where propietario = 'fep')
+           -- #1161 (DIN-13): una pieza de FEP devuelta aquí de una venta ya contada en un corte anterior también resta (en dinero o en cupón:
+           -- en el mismo turno tampoco se le paga, porque lineasNetas ya no la cuenta).
+           - (select coalesce(sum(d.importe + d.cupon), 0) from devoluciones d join venta_lineas l on l.id = d.linea_id
+              where ${DEVUELTAS} and l.propietario = 'fep') as fp)`,
       ).bind(id, caja, correo, ahora, contado, terminal, fondoConfig, notas, JSON.stringify(conteo ?? {})),
     ]);
   } catch (error) {

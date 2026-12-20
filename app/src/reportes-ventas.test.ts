@@ -310,7 +310,19 @@ test('privacidad: la respuesta no lleva nombres, telefonos ni correos', async ()
 });
 
 test('D1 admite a lo mas 5 terminos por compound SELECT: las consultas de Ventas se quedan en cuatro o menos', () => {
-  const terminos = (sql: string) => (sql.match(/union all/g) ?? []).length + 1;
+  // El límite es de cada compound SELECT: los «union all» de una subconsulta o una CTE (entre paréntesis) son de otro compound. Se cuentan los
+  // de cada nivel de paréntesis por separado y se toma el mayor.
+  const terminos = (sql: string) => {
+    const pila = [0];
+    let mayor = 0;
+    for (const m of sql.matchAll(/\(|\)|union all/g)) {
+      if (m[0] === '(') pila.push(0);
+      else if (m[0] === ')') mayor = Math.max(mayor, pila.pop()!);
+      else pila[pila.length - 1]++;
+    }
+    return Math.max(mayor, ...pila) + 1;
+  };
+  assert.equal(terminos('select 1 union all select 2 union all select (select 3 union all select 4 union all select 5 union all select 6)'), 4);
   for (const conTienda of [false, true]) {
     const deCajas = (c: string) => (conTienda ? ` and ${c} in ('Caja 1')` : '');
     for (const porDia of [false, true]) assert.ok(terminos(consultaFormaPago(conTienda ? " and v.tienda = 'salk'" : '', deCajas, porDia)) <= 5, `pago ${conTienda} ${porDia}`);
@@ -375,7 +387,7 @@ const respuesta = (extra: Record<string, unknown> = {}, extraV: Record<string, u
   const cubetas = ['2026-11-02', '2026-11-03', '2026-11-04'].map((d, i) => ({ desde: d, hasta: d, dias: 1, parcial: false, ventas: 1000 * (i + 1), tickets: i + 1, piezas: 2 * (i + 1), descuento: 100 * i, gastos: 0, anterior: null }));
   const d: any = { periodo: { desde: '2026-11-02', hasta: '2026-11-04', dias: 3 }, comparar: 'anterior', comparacion: { desde: '2026-10-30', hasta: '2026-11-01', dias: 3 }, grano: 'dia',
     totales: { ventas: 6000, tickets: 6, piezas: 12, descuento: 300, gastos: 0 }, anterior: { ventas: 4000, tickets: 4, piezas: 8, descuento: 400, gastos: 0 },
-    cubetas, meta: { solo_negocio: true }, meta_mes: '2026-11', retiros_sin_clasificar: null, ...extra };
+    cubetas, meta: { monto: null }, meta_mes: '2026-11', retiros_sin_clasificar: null, ...extra };
   const v: any = {
     cubetas: cubetas.map((c, i) => ({ ...c, dias_con_venta: i === 1 ? 0 : 1 })),
     dias_con_venta: { periodo: 2, anterior: 3 },

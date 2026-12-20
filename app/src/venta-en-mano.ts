@@ -5,11 +5,13 @@
  * disparadores de existencia no negativa no cambian: si la condición no se cumple no se ajusta nada y la venta se comporta como siempre
  * (vende con la existencia que ya hay, o aborta nombrando la pieza). La existencia nunca se sube fuera de ese batch.
  * El rastro es un renglón de `conteo_ajustes` (motivo `hallada_en_caja`, migración 081) con folio `<venta>:<pieza>`: un reintento no ajusta dos veces.
+ * Un genérico SK/CR (#980) es UNA fila que representa muchas piezas con la misma etiqueta: no lleva los candados de pieza única (apartado, orden de
+ * Mercado Libre, bulto en camino, cancelación o devolución pendiente), porque lo que está comprometido es otra pieza (#993). Ver `libreSql`.
  */
 import { enviarAviso } from './avisos.ts';
 import { TIENDA_CENTRAL, TIENDAS, esTienda } from './cuentas.ts';
 import { unidadesEn, enCaminoSql, folioEnCaminoSql } from './existencias.ts';
-import { MOTIVOS_EN_MANO } from '../public/venta.js';
+import { MOTIVOS_EN_MANO, esGenerico } from '../public/venta.js';
 
 export const MOTIVO_AJUSTE = 'hallada_en_caja';
 const DIAS_LISTA = 7;
@@ -28,14 +30,22 @@ export interface MarcaEnMano {
  * no ajustó esta pieza, ningún apartado vigente la tiene, ninguna orden de Mercado Libre por atender, ninguna unidad va en un bulto sin recibir
  * (`enCaminoSql`, existencias.ts) y ninguna cancelación (o devolución de dinero de esa pieza) pendiente de una venta que la incluye. Binds: folio, pieza, pieza, pieza, pieza.
  */
-export const LIBRE_SQL = `not exists (select 1 from conteo_ajustes where id = ?)
-  and not exists (select 1 from pedido_lineas pl join pedidos pe on pe.id = pl.pedido_id where pl.producto_id = ? and pe.estado = 'apartado')
-  and not exists (select 1 from ml_ventas where producto_id = ? and estado in ('recibida', 'descontada') and atendida_en = '')
-  and ${enCaminoSql('?')} = 0
-  and not exists (select 1 from solicitudes s join venta_lineas l on l.venta_id = json_extract(s.datos, '$.venta_id')
+const SOLO_FOLIO = 'not exists (select 1 from conteo_ajustes where id = ?)';
+// Binds: pieza, pieza (apartado y orden de Mercado Libre) y pieza (cancelación). Las comparte la venta de un bulto sellado (#1082).
+const SIN_APARTADO_NI_ML = `not exists (select 1 from pedido_lineas pl join pedidos pe on pe.id = pl.pedido_id where pl.producto_id = ? and pe.estado = 'apartado')
+  and not exists (select 1 from ml_ventas where producto_id = ? and estado in ('recibida', 'descontada') and atendida_en = '')`;
+const SIN_CANCELACION = `not exists (select 1 from solicitudes s join venta_lineas l on l.venta_id = json_extract(s.datos, '$.venta_id')
     where s.estado = 'pendiente' and l.producto_id = ?
       and (s.tipo = 'cancelacion' or (s.tipo = 'devolucion' and l.id = json_extract(s.datos, '$.linea_id'))))`;
-const libreArgs = (folio: string, pieza: string) => [folio, pieza, pieza, pieza, pieza];
+export const LIBRE_SQL = `${SOLO_FOLIO}
+  and ${SIN_APARTADO_NI_ML}
+  and ${enCaminoSql('?')} = 0
+  and ${SIN_CANCELACION}`;
+/** Lo que compromete una pieza fuera de su bulto: apartado, orden de Mercado Libre por atender y cancelación pendiente. Binds: pieza, pieza, pieza. */
+export const COMPROMISOS_SQL = `${SIN_APARTADO_NI_ML}\n  and ${SIN_CANCELACION}`;
+/** La única definición de la regla (#993): un genérico solo conserva la idempotencia por folio; la pieza única, todos los candados. */
+export const libreSql = (codigo: string | null) => esGenerico(codigo) ? SOLO_FOLIO : LIBRE_SQL;
+export const libreArgs = (codigo: string | null, folio: string, pieza: string) => esGenerico(codigo) ? [folio] : [folio, pieza, pieza, pieza, pieza];
 
 interface PiezaMarcada {
   codigo: string | null; nombre: string; precio: number; sin_inventario: number; estado_fisico: string | null; estado_analisis: string;
@@ -46,7 +56,8 @@ interface PiezaMarcada {
  * mensaje claro. `lineas` son las del cliente y `preparadas` las que armó el servidor, en el mismo orden.
  */
 export async function validarEnMano(
-  env: Env, tienda: string, lineas: { producto_id?: unknown; en_mano?: unknown }[], preparadas: { producto_id: string; cantidad: number; sinInventario: boolean }[],
+  env: Env, tienda: string, lineas: { producto_id?: unknown; en_mano?: unknown }[], preparadas: { producto_id: string; codigo: string; cantidad: number; sinInventario: boolean }[],
+  cubiertas: ReadonlySet<string> = new Set(),
 ): Promise<{ ok: true; marcas: MarcaEnMano[] } | { ok: false; error: string; status: number }> {
   const marcas: MarcaEnMano[] = [];
   for (const [i, l] of lineas.entries()) {
@@ -58,8 +69,11 @@ export async function validarEnMano(
       || typeof esperado !== 'number' || !Number.isInteger(esperado) || esperado < 0 || esperado > 999)
       return { ok: false, status: 400, error: 'La marca «La tengo en la mano» es inválida: escoge uno de los tres motivos.' };
     const p = preparadas[i];
-    // Una pieza a la vez y con la existencia en 0 que vio la caja: es lo único que ofrece la pantalla.
-    if (esperado !== 0 || p.cantidad !== 1)
+    // #1082: la pieza viene en un bulto sellado hacia esta tienda y la venta la recibe sola: la marca se ignora (sin ajuste ni motivo).
+    if (cubiertas.has(p.producto_id)) continue;
+    // Una pieza a la vez y con la existencia en 0 que vio la caja: es lo único que ofrece la pantalla. Un genérico (#980) acepta varias y
+    // existencia parcial, pero debe faltar al menos una.
+    if (esGenerico(p.codigo) ? p.cantidad <= esperado : esperado !== 0 || p.cantidad !== 1)
       return { ok: false, status: 400, error: 'La pieza «en la mano» se vende de una en una y solo cuando la caja la ve con existencia 0.' };
     if (preparadas.filter((x) => x.producto_id === p.producto_id).length > 1)
       return { ok: false, status: 400, error: 'Una pieza marcada «La tengo en la mano» solo puede ir en un renglón.' };
@@ -73,18 +87,21 @@ export async function validarEnMano(
     if (pieza.estado_fisico === 'caducado') return rechazo(`${nombre} está caducada (grado D): no se vende. Apártala y avisa al encargado.`);
     if (pieza.estado_analisis === 'descartado') return rechazo(`${nombre} está descartada: no se vende. Apártala y avisa al encargado.`);
     if (!pieza.codigo || !(pieza.precio > 0)) return rechazo(`${nombre} no tiene etiqueta o precio en el sistema: no se puede vender así. Avisa al encargado.`);
-    const apartada = await env.DB.prepare(`select pe.folio from pedido_lineas pl join pedidos pe on pe.id = pl.pedido_id
-      where pl.producto_id = ? and pe.estado = 'apartado' order by pe.folio limit 1`).bind(p.producto_id).first<{ folio: number }>();
-    if (apartada) return rechazo(`${nombre}: Apartada en P-${apartada.folio}. Cóbrala con ese folio (escribe P-${apartada.folio}) o avisa al encargado.`);
-    if (await env.DB.prepare(`select 1 as x from ml_ventas where producto_id = ? and estado in ('recibida', 'descontada') and atendida_en = '' limit 1`)
-      .bind(p.producto_id).first())
-      return rechazo(`${nombre} tiene una venta de Mercado Libre por atender: no la cobres aquí. Avisa al encargado (Avisos).`);
-    const bulto = await env.DB.prepare(`select ${folioEnCaminoSql('?1')} as folio`).bind(p.producto_id).first<{ folio: string | null }>();
-    if (bulto?.folio) return rechazo(`${nombre}: Va en el bulto ${bulto.folio}: recíbelo primero en «Bultos».`);
-    const pendiente = await env.DB.prepare(`select s.tipo from solicitudes s join venta_lineas l on l.venta_id = json_extract(s.datos, '$.venta_id')
-      where s.estado = 'pendiente' and l.producto_id = ?
-        and (s.tipo = 'cancelacion' or (s.tipo = 'devolucion' and l.id = json_extract(s.datos, '$.linea_id'))) limit 1`).bind(p.producto_id).first<{ tipo: string }>();
-    if (pendiente) return rechazo(`${nombre}: Hay una ${pendiente.tipo === 'devolucion' ? 'devolución de dinero' : 'cancelación'} pendiente de una venta de esta pieza: espera la respuesta de gerencia.`);
+    // Un genérico (#993) no lleva candados de pieza única: sus lecturas previas se saltan, igual que en la guarda del batch.
+    if (!esGenerico(pieza.codigo)) {
+      const apartada = await env.DB.prepare(`select pe.folio from pedido_lineas pl join pedidos pe on pe.id = pl.pedido_id
+        where pl.producto_id = ? and pe.estado = 'apartado' order by pe.folio limit 1`).bind(p.producto_id).first<{ folio: number }>();
+      if (apartada) return rechazo(`${nombre}: Apartada en P-${apartada.folio}. Cóbrala con ese folio (escribe P-${apartada.folio}) o avisa al encargado.`);
+      if (await env.DB.prepare(`select 1 as x from ml_ventas where producto_id = ? and estado in ('recibida', 'descontada') and atendida_en = '' limit 1`)
+        .bind(p.producto_id).first())
+        return rechazo(`${nombre} tiene una venta de Mercado Libre por atender: no la cobres aquí. Avisa al encargado (Avisos).`);
+      const bulto = await env.DB.prepare(`select ${folioEnCaminoSql('?1')} as folio`).bind(p.producto_id).first<{ folio: string | null }>();
+      if (bulto?.folio) return rechazo(`${nombre}: Va en el bulto ${bulto.folio}: recíbelo primero en «Bultos».`);
+      const pendiente = await env.DB.prepare(`select s.tipo from solicitudes s join venta_lineas l on l.venta_id = json_extract(s.datos, '$.venta_id')
+        where s.estado = 'pendiente' and l.producto_id = ?
+          and (s.tipo = 'cancelacion' or (s.tipo = 'devolucion' and l.id = json_extract(s.datos, '$.linea_id'))) limit 1`).bind(p.producto_id).first<{ tipo: string }>();
+      if (pendiente) return rechazo(`${nombre}: Hay una ${pendiente.tipo === 'devolucion' ? 'devolución de dinero' : 'cancelación'} pendiente de una venta de esta pieza: espera la respuesta de gerencia.`);
+    }
     marcas.push({ producto_id: p.producto_id, codigo: pieza.codigo, nombre: pieza.nombre, cantidad: p.cantidad, esperado, faltante: p.cantidad - esperado, motivo,
       otras: await registradaEnOtras(env, tienda, p.producto_id) });
   }
@@ -102,7 +119,7 @@ async function registradaEnOtras(env: Env, tienda: string, productoId: string): 
 /**
  * Las sentencias del batch de la venta, ANTES de la baja normal de esas piezas. Por pieza: (1) sube la existencia de la tienda de la terminal
  * en el faltante SOLO si sigue siendo `esperado`, el folio no existe y la pieza no está apartada ni tiene una orden de Mercado Libre por
- * atender (la misma regla de `validarEnMano`, ahora atómica); (2) deja el renglón del rastro SOLO si (1) cambió una fila (`changes() = 1`).
+ * atender (la misma regla de `validarEnMano`, ahora atómica; un genérico solo lleva el folio, #993); (2) deja el renglón del rastro SOLO si (1) cambió una fila (`changes() = 1`).
  * Sin (1) no hay (2), y la baja normal de la venta decide con la existencia que de verdad hay.
  */
 export function sentenciasEnMano(
@@ -111,8 +128,8 @@ export function sentenciasEnMano(
   const sentencias: D1PreparedStatement[] = [];
   for (const m of a.marcas) {
     const folio = `${a.ventaId}:${m.producto_id}`;
-    const libre = LIBRE_SQL;
-    const args = libreArgs(folio, m.producto_id);
+    const libre = libreSql(m.codigo);
+    const args = libreArgs(m.codigo, folio, m.producto_id);
     if (a.tienda === TIENDA_CENTRAL) {
       sentencias.push(env.DB.prepare(`update productos set stock = stock + ?, actualizado_en = ? where id = ? and stock = ? and ${libre}`)
         .bind(m.faltante, a.ahora, m.producto_id, m.esperado, ...args));
@@ -140,11 +157,11 @@ export function sentenciasEnMano(
  */
 export async function cubiertasPorAjuste(env: Env, tienda: string, ventaId: string, marcas: MarcaEnMano[]): Promise<Set<string>> {
   const cubiertas = new Set<string>();
-  // Cubierta = la existencia sigue siendo la que vio la caja Y la condición del batch (`LIBRE_SQL`) también se cumple: si un apartado, una orden,
+  // Cubierta = la existencia sigue siendo la que vio la caja Y la condición del batch (`libreSql`) también se cumple: si un apartado, una orden,
   // un bulto o una cancelación pendiente bloqueó el ajuste, esa pieza sí es la que falta.
   for (const m of marcas) {
     if (await unidadesEn(env, tienda, m.producto_id) !== m.esperado) continue;
-    if (await env.DB.prepare(`select 1 as x where ${LIBRE_SQL}`).bind(...libreArgs(`${ventaId}:${m.producto_id}`, m.producto_id)).first()) cubiertas.add(m.producto_id);
+    if (await env.DB.prepare(`select 1 as x where ${libreSql(m.codigo)}`).bind(...libreArgs(m.codigo, `${ventaId}:${m.producto_id}`, m.producto_id)).first()) cubiertas.add(m.producto_id);
   }
   return cubiertas;
 }
@@ -153,13 +170,13 @@ const dondeDe = (tienda: string, caja: string) => [caja, esTienda(tienda) ? TIEN
 
 /** Después de responder: si algún ajuste sí se aplicó, aviso al dueño (celular o correo). Una venta sin ajuste (la existencia ya había cambiado) no avisa. */
 export async function avisarEnMano(env: Env, request: Request, ventaId: string): Promise<void> {
-  const { results } = await env.DB.prepare(`select codigo, nombre, antes, razon, caja, tienda, otras from conteo_ajustes
-    where venta_id = ? and motivo = '${MOTIVO_AJUSTE}' order by id`).bind(ventaId).all<{ codigo: string; nombre: string; antes: number; razon: string; caja: string; tienda: string; otras: string }>();
+  const { results } = await env.DB.prepare(`select codigo, nombre, cantidad, antes, razon, caja, tienda, otras from conteo_ajustes
+    where venta_id = ? and motivo = '${MOTIVO_AJUSTE}' order by id`).bind(ventaId).all<{ codigo: string; nombre: string; cantidad: number; antes: number; razon: string; caja: string; tienda: string; otras: string }>();
   if (!results.length) return;
-  const piezas = results.map((r) => `${r.codigo} ${r.nombre} (motivo: ${MOTIVOS_EN_MANO[r.razon as keyof typeof MOTIVOS_EN_MANO] ?? r.razon})${r.otras ? ` ${r.otras}` : ''}`).join('; ');
+  const piezas = results.map((r) => `${r.cantidad > 1 ? `${r.cantidad} × ` : ''}${r.codigo} ${r.nombre} (motivo: ${MOTIVOS_EN_MANO[r.razon as keyof typeof MOTIVOS_EN_MANO] ?? r.razon})${r.otras ? ` ${r.otras}` : ''}`).join('; ');
   const donde = dondeDe(results[0].tienda, results[0].caja);
   await enviarAviso(env, request, 'Pieza vendida sin existencia',
-    `Se vendió${results.length > 1 ? 'eron' : ''} con la existencia en 0 porque el cliente la traía en la mano${donde ? ` (${donde})` : ''}: ${piezas}. Revisa de dónde salió.`,
+    `Se vendió${results.length > 1 ? 'eron' : ''} sin existencia suficiente porque el cliente la traía en la mano${donde ? ` (${donde})` : ''}: ${piezas}. Revisa de dónde salió.`,
     { frase: 'Revísala en', ruta: '/avisos' });
 }
 

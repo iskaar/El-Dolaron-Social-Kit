@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, DUENO } from './prueba-d1.ts';
-import { cifrar, clavePublica } from './push.ts';
+import { cifrar, clavePublica, pushADuenos } from './push.ts';
+import { AVISOS_WHATSAPP } from './asistente.ts';
 
 const b64 = (s: string) => Uint8Array.from(Buffer.from(s, 'base64url'));
 
@@ -35,15 +36,15 @@ async function conPush() {
     p256dh: Buffer.from(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer).toString('base64url'),
     auth: Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'),
   };
-  const llegadas: { url: string; headers: Headers }[] = [];
-  let respuesta = 201;
+  const llegadas: { url: string; headers: Headers; largo: number }[] = [];
+  let respuesta = 201, textoRespuesta = '';
   const original = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: RequestInit) => {
-    llegadas.push({ url, headers: new Headers(init.headers) });
-    return new Response('', { status: respuesta });
+    llegadas.push({ url, headers: new Headers(init.headers), largo: (init.body as Uint8Array).length });
+    return new Response(textoRespuesta, { status: respuesta });
   }) as typeof fetch;
   test.after(() => { globalThis.fetch = original; });
-  return { ...t, jwk, llaves, keys, llegadas, correos, responder: (s: number) => { respuesta = s; } };
+  return { ...t, jwk, llaves, keys, llegadas, correos, responder: (s: number, texto = '') => { respuesta = s; textoRespuesta = texto; } };
 }
 
 test('gerencia activa push: se guarda, recibe una prueba con VAPID válido; la ayuda de caja le llega por push', async () => {
@@ -93,6 +94,39 @@ test('suscripción vencida (410) se borra y la ayuda cae al correo; datos invál
   assert.equal(t.correos[0].text, 'Isaac pide ayuda en Soledad.');
 });
 
+test('#1104: si el servicio rechaza la prueba (403), la alta dice qué contestó y la fila se conserva', async () => {
+  const t = await conPush();
+  const endpoint = 'https://web.push.apple.com/rechazada';
+  t.responder(403, 'x'.repeat(300));
+  const alta = await t.pedir('/api/push/suscripcion', { endpoint, keys: t.keys });
+  assert.equal(alta.status, 200);
+  assert.equal(alta.cuerpo.ok, true);
+  assert.equal(alta.cuerpo.prueba, false);
+  assert.equal(alta.cuerpo.estado, 403);
+  assert.equal(alta.cuerpo.detalle, 'x'.repeat(200));
+  assert.equal((t.db.prepare('select count(*) n from push_suscripciones where endpoint = ?').get(endpoint) as { n: number }).n, 1);
+});
+
+test('#1104: `reemplaza` borra la suscripción vieja de la misma cuenta, nunca la de otra', async () => {
+  const t = await conPush();
+  const hay = (e: string) => (t.db.prepare('select count(*) n from push_suscripciones where endpoint = ?').get(e) as { n: number }).n;
+  t.db.prepare("insert into usuarios(correo, nombre, roles, activo, creado_en, actualizado_en) values ('otra@prueba.mx', 'Otra', 'cajero', 1, '', '')").run();
+  const vieja = 'https://web.push.apple.com/vieja', ajena = 'https://web.push.apple.com/ajena';
+  assert.equal((await t.pedir('/api/push/suscripcion', { endpoint: vieja, keys: t.keys })).status, 200);
+  t.db.prepare("insert into push_suscripciones (endpoint, correo, p256dh, auth, creado_en) values (?, 'otra@prueba.mx', ?, ?, '')").run(ajena, t.keys.p256dh, t.keys.auth);
+
+  // El endpoint de otra cuenta no se toca.
+  assert.equal((await t.pedir('/api/push/suscripcion', { endpoint: 'https://web.push.apple.com/nueva1', reemplaza: ajena, keys: t.keys })).status, 200);
+  assert.equal(hay(ajena), 1);
+  assert.equal(hay(vieja), 1);
+
+  // El de la misma cuenta sí se reemplaza, y la nueva queda guardada.
+  const alta = await t.pedir('/api/push/suscripcion', { endpoint: 'https://web.push.apple.com/nueva2', reemplaza: vieja, keys: t.keys });
+  assert.equal(alta.cuerpo.prueba, true);
+  assert.equal(hay(vieja), 0);
+  assert.equal(hay('https://web.push.apple.com/nueva2'), 1);
+});
+
 test('solicitud de acceso (#607): llega por push sin correo; si el dispositivo ya no sirve, correo con el enlace a /avisos', async () => {
   const t = await conPush();
   assert.equal((await t.pedir('/api/push/suscripcion', { endpoint: 'https://web.push.apple.com/abc', keys: t.keys })).status, 200);
@@ -109,4 +143,187 @@ test('solicitud de acceso (#607): llega por push sin correo; si el dispositivo y
   await t.esperar();
   assert.equal(t.correos.length, 1);
   assert.match(t.correos[0].text, /caja[\s\S]*https:\/\/caja\.prueba\/avisos/);
+});
+
+test('aviso de WhatsApp (#1029, #1041): sin tienda, push solo a gerencia con ruta /mensajes; sin dispositivo, correo; sin datos del cliente', async () => {
+  const t = await conPush();
+  t.env.ASISTENTE_TOKEN = 'token-de-prueba-largo-0123456789';
+  const cab = { 'x-asistente-token': t.env.ASISTENTE_TOKEN };
+  const avisar = (cuerpo: unknown, h: Record<string, string> = cab) => t.pedir('/api/asistente/aviso', cuerpo, 'POST', h);
+  // Una cuenta de gerencia y una de equipo, cada una con un dispositivo.
+  assert.equal((await t.pedir('/api/push/suscripcion', { endpoint: 'https://web.push.apple.com/gerencia', keys: t.keys })).status, 200);
+  t.db.prepare("insert into usuarios(correo, nombre, roles, activo, creado_en, actualizado_en) values ('caja@prueba.mx', 'Caja', 'cajero', 1, '', '')").run();
+  t.db.prepare("insert into push_suscripciones (endpoint, correo, p256dh, auth, creado_en) values ('https://web.push.apple.com/equipo', 'caja@prueba.mx', ?, ?, '')")
+    .run(t.keys.p256dh, t.keys.auth);
+  const antes = t.llegadas.length;
+
+  // Sin token o con motivo desconocido, nada sale.
+  assert.equal((await avisar({ motivo: 'escalada' }, {})).status, 401);
+  assert.equal((await avisar({ motivo: 'otro' })).status, 400);
+  assert.equal((await avisar('basura')).status, 400);
+  assert.equal(t.llegadas.length, antes);
+
+  // #1041: sin tienda el push es solo para gerencia (el equipo ya no lo recibe) y al tocarlo abre /mensajes (carga 19 bytes mayor: `,"ruta":"/mensajes"`).
+  const r = await avisar({ motivo: 'escalada' });
+  assert.deepEqual(r.cuerpo, { ok: true, push: 1, correos: 0, caja: false });
+  assert.deepEqual(t.llegadas.slice(antes).map((l) => l.url), ['https://web.push.apple.com/gerencia']);
+  const conRuta = t.llegadas.at(-1)!.largo, enviadas = t.llegadas.length;
+  assert.equal(await pushADuenos(t.env, 'WhatsApp: una persona espera respuesta', AVISOS_WHATSAPP.escalada), 1);
+  assert.equal(conRuta - t.llegadas[enviadas].largo, ',"ruta":"/mensajes"'.length);
+  assert.equal(t.correos.length, 0);
+
+  // Sin dispositivo que acepte el push: correo a gerencia, con el texto fijo y sin teléfono ni texto del cliente.
+  t.responder(410);
+  const sin = await avisar({ motivo: 'imagen' });
+  assert.deepEqual(sin.cuerpo, { ok: true, push: 0, correos: 1, caja: false });
+  assert.equal(t.correos[0].subject, 'WhatsApp: una persona espera respuesta');
+  assert.match(t.correos[0].text, /imagen/);
+  assert.doesNotMatch(t.correos[0].text, /\d{10}|quiero comprar/);
+  // Sin push ni correo que lleguen, honesto: 503 para que el bot reintente.
+  t.env.CORREO = undefined;
+  assert.equal((await avisar({ motivo: 'escalada' })).status, 503);
+});
+
+/* ---------- #1041: el aviso de WhatsApp sale en /caja y por push de la tienda que la persona eligió ---------- */
+
+/** KV de WhatsApp en memoria: solo lo que usa el aviso (get y put con vencimiento). Sin `list`: el sondeo de la caja no debe listar. */
+function kvEnMemoria() {
+  const datos = new Map<string, { valor: string; ttl?: number }>();
+  return {
+    datos,
+    async get(k: string) { return datos.get(k)?.valor ?? null; },
+    async put(k: string, valor: string, o?: { expirationTtl?: number }) { datos.set(k, { valor, ttl: o?.expirationTtl }); },
+  };
+}
+
+/** Gerencia y una caja con su dispositivo por tienda; cada dispositivo es un endpoint propio para saber a cuál llegó el push. */
+async function conTiendas({ dispositivos = true } = {}) {
+  const t = await conPush();
+  t.env.ASISTENTE_TOKEN = 'token-de-prueba-largo-0123456789';
+  const kv = kvEnMemoria();
+  t.env.WHATSAPP_EVENTOS = kv as never;
+  assert.equal((await t.pedir('/api/push/suscripcion', { endpoint: 'https://web.push.apple.com/gerencia', keys: t.keys })).status, 200);
+  const cajeros: Record<string, string> = {};
+  for (const [clave, tienda] of [['soledad', ''], ['romero', 'romero'], ['salk', 'salk']]) {
+    cajeros[clave] = `cajero-${clave}@prueba.mx`;
+    t.db.prepare("insert into usuarios(correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values (?, 'Caja', 'cajero', 1, ?, '', '')").run(cajeros[clave], tienda);
+    if (dispositivos) t.db.prepare("insert into push_suscripciones (endpoint, correo, p256dh, auth, creado_en) values (?, ?, ?, ?, '')")
+      .run(`https://web.push.apple.com/${clave}`, cajeros[clave], t.keys.p256dh, t.keys.auth);
+  }
+  const cab = { 'x-asistente-token': t.env.ASISTENTE_TOKEN };
+  const avisar = (cuerpo: unknown) => t.pedir('/api/asistente/aviso', cuerpo, 'POST', cab);
+  const destinos = (desde: number) => t.llegadas.slice(desde).map((l) => l.url.split('/').pop()).sort();
+  /** Lo que ve /caja (el número «whatsapp» de /api/avisos) con la sesión de cada cuenta. */
+  const veEn = async (correo: string) => {
+    t.env.DEV_USUARIO = correo;
+    const r = await t.pedir('/api/avisos');
+    assert.equal(r.status, 200, correo);
+    return r.cuerpo.whatsapp as number;
+  };
+  return { ...t, kv, cajeros, avisar, destinos, veEn };
+}
+
+test('#1041: con tienda elegida el aviso se ve en /caja de esa tienda y solo ahí, y el push va a sus dispositivos, no a gerencia ni a las otras', async () => {
+  const t = await conTiendas();
+  const antes = t.llegadas.length;
+  const r = await t.avisar({ motivo: 'escalada', tienda: 'salk' });
+  assert.deepEqual(r.cuerpo, { ok: true, push: 1, correos: 0, caja: true });
+  assert.deepEqual(t.destinos(antes), ['salk']);
+  // En «Avisos» de /caja: la de Salk lo ve; Soledad y Romero no; gerencia (en su terminal de Soledad) tampoco.
+  assert.equal(await t.veEn(t.cajeros.salk), 1);
+  assert.equal(await t.veEn(t.cajeros.soledad), 0);
+  assert.equal(await t.veEn(t.cajeros.romero), 0);
+  assert.equal(await t.veEn(DUENO), 0);
+  assert.equal(t.correos.length, 0);
+  // Un segundo aviso de la misma tienda suma; una sola clave por tienda con las horas de vencimiento (+30 min, la pausa del bot), sin nada de la persona.
+  await t.avisar({ motivo: 'imagen', tienda: 'salk' });
+  assert.equal(await t.veEn(t.cajeros.salk), 2);
+  assert.deepEqual([...t.kv.datos.keys()], ['aviso-caja:salk']);
+  const { valor, ttl } = t.kv.datos.get('aviso-caja:salk')!;
+  assert.equal(ttl, 1800);
+  const marcas = JSON.parse(valor) as number[];
+  assert.equal(marcas.length, 2);
+  assert.ok(marcas.every((m) => m > Date.now() + 29 * 60_000 && m <= Date.now() + 30 * 60_000));
+});
+
+test('#1041: un aviso vencido ya no cuenta aunque la clave siga existiendo, y al avisar de nuevo se descartan las vencidas', async () => {
+  const t = await conTiendas();
+  const ahora = Date.now();
+  t.kv.datos.set('aviso-caja:salk', { valor: JSON.stringify([ahora - 1000, ahora + 60_000]), ttl: 1800 });
+  assert.equal(await t.veEn(t.cajeros.salk), 1);
+  t.kv.datos.set('aviso-caja:salk', { valor: JSON.stringify([ahora - 1000]), ttl: 1800 });
+  assert.equal(await t.veEn(t.cajeros.salk), 0);
+  t.kv.datos.set('aviso-caja:salk', { valor: 'basura' });
+  assert.equal(await t.veEn(t.cajeros.salk), 0, 'lo ilegible cuenta como nada');
+  t.kv.datos.set('aviso-caja:salk', { valor: JSON.stringify([ahora - 1000, ahora - 5]) });
+  await t.avisar({ motivo: 'escalada', tienda: 'salk' });
+  assert.equal(JSON.parse(t.kv.datos.get('aviso-caja:salk')!.valor).length, 1);
+  assert.equal(await t.veEn(t.cajeros.salk), 1);
+});
+
+test('#1041: cada tienda recibe solo lo suyo', async () => {
+  const t = await conTiendas();
+  for (const tienda of ['soledad', 'romero', 'salk']) {
+    t.kv.datos.clear();
+    const antes = t.llegadas.length;
+    assert.equal((await t.avisar({ motivo: 'escalada', tienda })).status, 200);
+    assert.deepEqual(t.destinos(antes), [tienda]);
+    for (const otra of ['soledad', 'romero', 'salk']) assert.equal(await t.veEn(t.cajeros[otra]), otra === tienda ? 1 : 0, `${tienda} -> ${otra}`);
+  }
+});
+
+test('#1041: sin tienda el aviso es solo de gerencia: ningún renglón en /caja ni push a las tiendas', async () => {
+  const t = await conTiendas();
+  const antes = t.llegadas.length;
+  const r = await t.avisar({ motivo: 'escalada' });
+  assert.deepEqual(r.cuerpo, { ok: true, push: 1, correos: 0, caja: false });
+  assert.deepEqual(t.destinos(antes), ['gerencia']);
+  assert.equal(t.kv.datos.size, 0);
+  for (const correo of Object.values(t.cajeros)) assert.equal(await t.veEn(correo), 0);
+});
+
+test('#1041: el cuerpo es una lista cerrada: tienda fuera de la lista, campos extra o forma rara se rechazan enteros y no mandan nada', async () => {
+  const t = await conTiendas();
+  const antes = t.llegadas.length;
+  for (const cuerpo of [
+    { motivo: 'escalada', tienda: 'norte' }, { motivo: 'escalada', tienda: 'SALK' }, { motivo: 'escalada', tienda: '' }, { motivo: 'escalada', tienda: null },
+    { motivo: 'escalada', tienda: 3 }, { motivo: 'escalada', tienda: ['salk'] }, { motivo: 'escalada', tienda: 'toString' },
+    { motivo: 'escalada', tienda: 'salk', texto: 'hola' }, { motivo: 'imagen', telefono: '5210000000000' }, { motivo: 'escalada', nombre: 'x' },
+    { tienda: 'salk' }, { motivo: 'otro', tienda: 'salk' }, ['escalada'], null, 'basura',
+  ]) assert.equal((await t.avisar(cuerpo)).status, 400, JSON.stringify(cuerpo));
+  assert.equal(t.llegadas.length, antes);
+  assert.equal(t.kv.datos.size, 0);
+  // Sin token, ni con tienda válida.
+  assert.equal((await t.pedir('/api/asistente/aviso', { motivo: 'escalada', tienda: 'salk' }, 'POST', {})).status, 401);
+  assert.equal(t.kv.datos.size, 0);
+});
+
+test('#1041: con tienda pero sin ningún dispositivo suyo, el renglón de /caja basta; sin caja ni dispositivo cae a gerencia; sin nadie, 503', async () => {
+  // Solo el renglón en /caja (nadie de Salk activó notificaciones): llegó a su caja, gerencia no se entera.
+  let t = await conTiendas({ dispositivos: false });
+  let antes = t.llegadas.length;
+  assert.deepEqual((await t.avisar({ motivo: 'escalada', tienda: 'salk' })).cuerpo, { ok: true, push: 0, correos: 0, caja: true });
+  assert.equal(t.llegadas.length, antes);
+  assert.equal(await t.veEn(t.cajeros.salk), 1);
+  // Sin el almacén de WhatsApp (sandbox) ni dispositivos de la tienda: va a gerencia, que sí tiene uno.
+  t = await conTiendas({ dispositivos: false });
+  t.env.WHATSAPP_EVENTOS = undefined;
+  antes = t.llegadas.length;
+  assert.deepEqual((await t.avisar({ motivo: 'escalada', tienda: 'salk' })).cuerpo, { ok: true, push: 1, correos: 0, caja: false });
+  assert.deepEqual(t.destinos(antes), ['gerencia']);
+  assert.equal(await t.veEn(t.cajeros.salk), 0, 'sin almacén, /caja no se rompe');
+  // Y si tampoco hay dispositivo de gerencia, el correo de siempre; sin eso, 503 para que el bot reintente.
+  t.responder(410);
+  assert.deepEqual((await t.avisar({ motivo: 'escalada', tienda: 'salk' })).cuerpo, { ok: true, push: 0, correos: 1, caja: false });
+  t.env.CORREO = undefined;
+  assert.equal((await t.avisar({ motivo: 'escalada', tienda: 'salk' })).status, 503);
+});
+
+test('#1041: un almacén que falla al guardar no rompe el aviso: sale por push; si tampoco hay push, gerencia', async () => {
+  const t = await conTiendas();
+  t.env.WHATSAPP_EVENTOS = { async put() { throw new Error('KV caído'); }, async get() { throw new Error('KV caído'); } } as never;
+  const antes = t.llegadas.length;
+  assert.deepEqual((await t.avisar({ motivo: 'escalada', tienda: 'romero' })).cuerpo, { ok: true, push: 1, correos: 0, caja: false });
+  assert.deepEqual(t.destinos(antes), ['romero']);
+  assert.equal(await t.veEn(t.cajeros.romero), 0, 'leer el renglón con el almacén caído tampoco rompe /api/avisos');
 });

@@ -92,7 +92,7 @@ class Falso {
 function montarPaneles() {
   const mundo = { activo: 'codigo' };
   const el = new Map<string, Falso>();
-  const estado = { lineas: [{ codigo: 'A' }, { codigo: 'B' }], aviso: '', cancelados: 0, dialogoAbierto: false };
+  const estado = { lineas: [{ codigo: 'A' }, { codigo: 'B' }], aviso: '', cancelados: 0, dialogoAbierto: false, consultas: 0 };
   const $ = (id: string) => {
     if (!el.has(id)) {
       const f: any = new Falso(id, id.startsWith('panel-'), mundo);
@@ -107,7 +107,7 @@ function montarPaneles() {
   // Los dos trozos reales de caja.html: los paneles y el doble Esc.
   const codigo = `${entre('const PANELES =', '// Estado de lo que pide atención')}
     ${entre('// Doble Esc borra el ticket completo', '// Con descuento aprobado')}`;
-  runInNewContext(codigo, { $, ...PUERTA, idVenta: null, cobroIncierto: null, ticketEnDuda: () => false, document: Object.assign(doc, { querySelector: () => (estado.dialogoAbierto ? {} : null) }), get lineas() { return estado.lineas; } });
+  runInNewContext(codigo, { $, ...PUERTA, contarAvisos: () => { estado.consultas++; }, idVenta: null, cobroIncierto: null, ticketEnDuda: () => false, document: Object.assign(doc, { querySelector: () => (estado.dialogoAbierto ? {} : null) }), get lineas() { return estado.lineas; } });
   const tecla = (key: string, extra: Record<string, unknown> = {}) => { for (const f of doc.oyentes.keydown ?? []) f({ key, repeat: false, timeStamp: 10000, ...extra }); };
   const clic = (id: string) => { const e = { stopPropagation() { this.parado = true; }, parado: false, target: { closest: () => null } }; for (const f of $(id).oyentes.click ?? []) f(e); return e; };
   return { $, doc, mundo, estado, tecla, clic };
@@ -116,7 +116,9 @@ function montarPaneles() {
 test('#931 teclado: «Avisos» y «Más» abren y cierran (clic, mismo botón, Esc), aria-expanded lo dice y al cerrar el foco vuelve a #codigo', () => {
   const p = montarPaneles();
   for (const [boton, panel] of [['abrir-avisos', 'panel-avisos'], ['abrir-mas', 'panel-mas']]) {
+    const antes = p.estado.consultas;
     p.clic(boton);
+    assert.equal(p.estado.consultas - antes, boton === 'abrir-avisos' ? 1 : 0, '#1018: abrir «Avisos» consulta al servidor; «Más» no');
     assert.equal(p.$(panel).hidden, false, `${panel} abre`);
     assert.equal(p.$(boton).atributos['aria-expanded'], 'true');
     p.mundo.activo = boton;   // el clic dejó el foco en el botón
@@ -182,7 +184,7 @@ test('#931 el escaneo vive junto a su aviso: #aviso conserva su nodo y su lugar 
   assert.match(fuente, /<div id="aviso" role="status"><\/div>/);
   assert.ok(fuente.indexOf('id="codigo"') < fuente.indexOf('id="aviso"') && fuente.indexOf('id="aviso"') < fuente.indexOf('id="ticket"'));
   const ids = ['abrir-corte', 'abrir-retiro', 'abrir-guia', 'pedir-ayuda', 'alta-socios', 'marcar-entrada', 'cerrar-sesion', 'pedir-descuento', 'abrir-devolucion', 'abrir-cajon', 'cancelar',
-    'tickets', 'vale-folio', 'vale-por-folio', 'cupon-manual', 'modo-remoto', 'imprimir-en', 'efectivo', 'rapidos', 'cambio', 'cobrar-efectivo', 'cobrar-tarjeta', 'cobrar-transferencia',
+    'tickets', 'vale-folio', 'vale-por-folio', 'cupon-manual', 'modo-remoto', 'imprimir-en', 'efectivo', 'rapidos', 'cambio', 'cobrar-efectivo', 'cobrar-tarjeta', 'cobrar-transferencia', 'cobrar-mixto',
     'cobrar-sin-dinero', 'socio', 'dolarones', 'pedido-cargado', 'datos-transferencia', 'rechazadas', 'impresiones-aviso', 'abrir-impresion-fallida', 'promo-cupo', 'buenfin', 'franja-meta',
     'corte', 'pendientes', 'reloj', 'catalogo-info', 'impresora-estado', 'conectar-impresora', 'impresiones-destino', 'aviso-remoto'];
   for (const id of ids) assert.equal(fuente.split(`id="${id}"`).length - 1, 1, `#${id} está una vez`);
@@ -193,7 +195,7 @@ test('#931 cobro: efectivo, rápidos, cambio y los botones de cobro están junto
   const medio = entre('<div id="cobro-medio">', '<div id="cobro-pago">');
   const pago = entre('<div id="cobro-pago">', '</section>');
   for (const id of ['socio', 'dolarones', 'pedido-cargado', 'datos-transferencia', 'vendedora', 'mas-opciones']) assert.ok(medio.includes(`id="${id}"`), `${id} se desplaza`);
-  for (const id of ['efectivo', 'rapidos', 'cambio', 'cobrar-efectivo', 'cobrar-tarjeta', 'cobrar-transferencia', 'cobrar-sin-dinero', 'aviso-remoto', 'cancelar', 'abrir-cajon', 'abrir-devolucion', 'pedir-descuento'])
+  for (const id of ['efectivo', 'rapidos', 'cambio', 'cobrar-efectivo', 'cobrar-tarjeta', 'cobrar-transferencia', 'cobrar-mixto', 'cobrar-sin-dinero', 'aviso-remoto', 'cancelar', 'abrir-cajon', 'abrir-devolucion', 'pedir-descuento'])
     assert.ok(pago.includes(`id="${id}"`), `${id} no se desplaza`);
   // Si ni así cabe (ventana baja, zoom), la columna entera se desplaza: la parte de en medio tiene su mínimo y #cobro su respaldo.
   assert.match(fuente, /#cobro-medio \{ flex: 1 1 auto; min-height: 130px; overflow-y: auto;/);
@@ -214,6 +216,7 @@ test('#931 «Imprimir en otra caja» vive en «Más opciones», pero con el modo
   assert.equal(el['aviso-remoto'].hidden, false);
   assert.match(el['aviso-remoto'].textContent, /se imprime en otra caja.*no hay «Efectivo»/);
   assert.equal(el['cobrar-efectivo'].hidden, true);
+  assert.equal(el['cobrar-mixto'].hidden, true);
   assert.match(el['mas-opciones-resumen'].textContent, /otra caja/);
   correr(false);
   assert.equal(el['aviso-remoto'].hidden, true);
@@ -277,4 +280,32 @@ test('#931 lo que una acción revela se acerca a la vista dentro de la parte que
   assert.match(bloque, /\['datos-transferencia', 'descuento-form', 'pagar-dolarones'\]/);
   assert.match(bloque, /scrollIntoView\(\{ block: 'nearest' \}\)/);
   assert.doesNotMatch(bloque, /\.focus\(/);
+});
+
+test('#1018 «Avisos»: cada entrega por firmar suma al número y trae su botón; el botón no se queda con el foco del lector', () => {
+  const t = { impresora: '', subir: '', reloj: '', promo: '', buenfin: '', fallaImpresion: false };
+  const s = { servidor: [], impresora: 'ok', subir: 'ok', catalogo: 'ok', reloj: false, rechazadas: 0, recolecciones: [{ id: 'abc', texto: 'Gerencia recogió 2 cortes · $100' }] };
+  const r = resumenAvisos(s, t);
+  assert.equal(r.total, 1);
+  assert.deepEqual(r.rojos, [{ texto: 'Gerencia recogió 2 cortes · $100', entrega: 'abc' }]);
+  assert.equal(resumenAvisos({ ...s, recolecciones: undefined }, t).total, 0, 'una página vieja sin la lista no rompe el contador');
+  // Abrir el panel consulta sin esperar el minuto; confirmar devuelve el foco a #codigo antes de pedir nada y deja el renglón si falla.
+  assert.match(fuente, /else if \(panel === 'panel-avisos'\) contarAvisos\(\);/);
+  const confirmar = entre('async function confirmarEntrega(', '\n}\n');
+  assert.match(confirmar, /\$\('codigo'\)\.focus\(\);[\s\S]*?fetch\(`\/api\/avisos\/recolecciones\/\$\{encodeURIComponent\(id\)\}\/firmar`/);
+  assert.match(confirmar, /Sin conexión: la entrega sigue pendiente/);
+  assert.match(fuente, /b\.textContent = 'Confirmar entrega';/);
+});
+
+test('#1041 «Avisos»: quien espera respuesta de WhatsApp suma al número, sin enlace ni botón, y la caja redacta el renglón con su tienda', () => {
+  const t = { impresora: '', subir: '', reloj: '', promo: '', buenfin: '', fallaImpresion: false };
+  const s = { servidor: [], impresora: 'ok', subir: 'ok', catalogo: 'ok', reloj: false, rechazadas: 0, whatsapp: '💬 WhatsApp: una persona espera respuesta.' };
+  const r = resumenAvisos(s, t);
+  assert.equal(r.total, 1);
+  assert.deepEqual(r.rojos, [{ texto: '💬 WhatsApp: una persona espera respuesta.' }]);
+  assert.equal(resumenAvisos({ ...s, whatsapp: '' }, t).total, 0, 'sin nadie esperando no cuenta; la página vieja sin el campo tampoco');
+  const contar = entre('async function contarAvisos(', '\n}\n');
+  assert.match(contar, /whatsapp = 0 \} = await r\.json\(\)/, 'una respuesta sin el número (servidor viejo) queda en 0');
+  assert.match(contar, /💬 WhatsApp: una persona espera respuesta\. Eligió esta tienda: contéstale desde el WhatsApp de la tienda\./);
+  assert.match(contar, /\$\{whatsapp\} personas esperan respuesta\. Eligieron esta tienda: contéstales desde el WhatsApp de la tienda\./);
 });

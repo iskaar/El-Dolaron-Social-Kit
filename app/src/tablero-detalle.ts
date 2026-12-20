@@ -7,10 +7,10 @@ import { diasEnVentaPorCategoria, inventarioEnPiso } from './reportes.ts';
 import { D_ALTA, D_PREMIO, MINIMO_COMPRA, MAXIMO_REFERIDOS } from './referidos.ts';
 import { DIAS_APARTADO, HORAS_REVENDEDORA } from './pedidos.ts';
 import { ANTICIPO } from '../public/venta.js';
-import { COMISION } from '../public/vender.js';
+import { ESCALONES } from '../public/vender.js';
 import {
   apertura, canalML, canalesDelMes, comisionDelMes, desdeComparacion, gastosDelMes, mercadoLibre, personasVisibles, quedaML, SQL_ML, resumenDeVentas,
-  ventasPorDia, type Calendario, type FilaCanal,
+  ventasPorDia, NOMBRES_LUGAR, SOCIOS_Y_REGRESARON, type Calendario, type FilaCanal,
 } from './tablero-comun.ts';
 
 type Vista = (env: Env, cal: Calendario) => Promise<unknown>;
@@ -110,11 +110,11 @@ async function tienda(env: Env, cal: Calendario) {
        select v.pedido_id is null as es_caja, c.forma_pago, cast(strftime('%w', datetime(c.creado_en, '-6 hours')) as integer) as dia_semana,
          case when cast(strftime('%H', datetime(c.creado_en, '-6 hours')) as integer) < 12 then 'manana'
               when cast(strftime('%H', datetime(c.creado_en, '-6 hours')) as integer) < 16 then 'tarde' else 'noche' end as franja,
-         count(distinct c.venta) as tickets, coalesce(sum(c.neta), 0) as total, coalesce(sum(c.cobrado), 0) as cobrado,
+         count(distinct c.venta) as tickets, coalesce(sum(c.neta), 0) as total, coalesce(sum(c.cobrado), 0) as cobrado, coalesce(sum(c.tarjeta_linea), 0) as tarjeta,
          coalesce(sum(c.neta - c.cobrado - c.anticipo_linea), 0) as dolarones
        from cobros c join ventas v on v.id = c.venta where c.propietario = 'dolaron' group by es_caja, c.forma_pago, dia_semana, franja`,
     ).bind(apertura(cal.primero), apertura(cal.siguiente))
-      .all<{ es_caja: number; forma_pago: string; dia_semana: number; franja: string; tickets: number; total: number; cobrado: number; dolarones: number }>(),
+      .all<{ es_caja: number; forma_pago: string; dia_semana: number; franja: string; tickets: number; total: number; cobrado: number; tarjeta: number; dolarones: number }>(),
     sociosConDolarones(env, apertura(cal.primero), apertura(cal.siguiente), true),
   ]);
   const ventasTotal = filas.results.reduce((s, f) => s + f.total, 0);
@@ -123,8 +123,10 @@ async function tienda(env: Env, cal: Calendario) {
   const cobradoEn = (forma: string) => caja.filter((f) => f.forma_pago === forma).reduce((s, f) => s + f.cobrado, 0);
   const total = suma('total');
   const tickets = suma('tickets');
-  const efectivo = cobradoEn('efectivo');
-  const tarjeta = cobradoEn('tarjeta');
+  // Un ticket mixto (#956) se reparte: su parte en tarjeta a `tarjeta` y el resto a `efectivo`; sus tickets y su total no se duplican.
+  const tarjetaMixto = caja.filter((f) => f.forma_pago === 'mixto').reduce((s, f) => s + f.tarjeta, 0);
+  const efectivo = cobradoEn('efectivo') + cobradoEn('mixto') - tarjetaMixto;
+  const tarjeta = cobradoEn('tarjeta') + tarjetaMixto;
   const transferencia = cobradoEn('transferencia');
   const pagadoConDolarones = caja.reduce((s, f) => s + f.dolarones, 0);
   // Si menos de 5 socios pagaron con Dolarones, restar las otras formas de pago de lo vendido los delataria:
@@ -157,6 +159,7 @@ async function mercancia(env: Env, cal: Calendario) {
       piezas: inventario.unidades,
       valor: inventario.valor,
       por_tienda: inventario.por_tienda,   // #798
+      lugares: NOMBRES_LUGAR,               // #1161
       por_categoria: inventario.por_categoria.map(({ categoria, unidades, valor }) => ({ categoria, piezas: unidades, valor })),
       por_antiguedad: porTramo,
       // Piezas con existencia pero sin fecha de captura valida: no se adivina su edad.
@@ -190,9 +193,7 @@ async function clientes(env: Env, cal: Calendario) {
   const [filasDia, socios, nuevos, dolarones, referidos] = await Promise.all([
     ventasPorDia(env, cal.primero, cal),
     env.DB.prepare(
-      `select (select count(*) from clientes where registrado_por <> 'retos') as socios,
-         (select count(*) from (select cliente_id from ventas where cliente_id is not null and cancelada = 0
-            group by cliente_id having count(*) >= 2)) as regresaron`,
+      SOCIOS_Y_REGRESARON,   // misma definicion que Clientes de /reportes (#1161)
     ).first<{ socios: number; regresaron: number }>(),
     // Altas del mes por dia de la tienda; por semana se suman abajo y las de menos de 5 no se muestran.
     env.DB.prepare(
@@ -322,7 +323,8 @@ async function revendedoras(env: Env, cal: Calendario) {
     total: rev!.total,
     ticket_promedio: rev!.tickets ? Math.round(rev!.total / rev!.tickets) : 0,
     comision,
-    comision_pct: Math.round(COMISION * 100),
+    // #997: los escalones del mes (por persona), de la unica definicion; `hasta` en centavos, null en el ultimo.
+    comision_escalones: ESCALONES.map(({ hasta, pct }) => ({ pct, hasta: Number.isFinite(hasta) ? hasta : null })),
     categorias: categorias.results,
     apartados_abiertos: { n: apartados?.n ?? 0, valor: apartados?.total ?? 0 },
   };

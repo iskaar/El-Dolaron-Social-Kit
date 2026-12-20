@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { PUERTA } from './prueba-caja.ts';
-import { agregarYMarcar, leerMultiplicador, avisoExistencia, avisoDondeHay, puedeVenderEnMano, MOTIVOS_EN_MANO, SIN_RED_EN_MANO } from '../public/venta.js';
+import { agregarYMarcar, leerMultiplicador, avisoExistencia, avisoDondeHay, puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO } from '../public/venta.js';
 import { codigoDeDigitos } from '../public/code128.js';
 
 const fuente = readFileSync('public/caja.html', 'utf8').replace(/\r\n/g, '\n');
@@ -26,7 +26,7 @@ function elemento() {
 }
 
 /** La caja con el catálogo en memoria; `descarga` es la promesa que `cargarCatalogo()` devuelve (se resuelve a mano, cuando "llega la red"). */
-function montar(piezas: any[], { existencia = null as any } = {}) {
+function montar(piezas: any[], { existencia = null as any, apartar = [] as unknown[][] } = {}) {
   const els = new Map<string, any>();
   const $ = (id: string) => { if (!els.has(id)) els.set(id, elemento()); return els.get(id); };
   const catalogo = new Map(piezas.map((p) => [p.codigo, p]));
@@ -34,10 +34,11 @@ function montar(piezas: any[], { existencia = null as any } = {}) {
   let liberar!: () => void;
   const descarga = new Promise<void>((r) => { liberar = r; });
   const contexto: Record<string, unknown> = {
-    $, cerrarPaneles() {}, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, avisoDondeHay, puedeVenderEnMano, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, ...PUERTA,
+    $, cerrarPaneles() {}, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, avisoDondeHay, puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, ...PUERTA,
     fetch: () => Promise.resolve({ ok: true, json: async () => existencia }),
     precioHoy: (p: any) => p.precio, navigator: { onLine: true }, cargarPedido() {}, buscarSocio() {}, cargarCatalogo: () => descarga, pintar() {},
     sonar: (t: string) => sonidos.push(t), TONO_RECHAZO: 'rechazo', TONO_PIEZA: 'pieza', ofrecerEnMano() {}, ocultarEnMano() {},
+    ofrecerApartar: (p: any, tiendas: string[]) => apartar.push([p.codigo, [...tiendas]]),   // #1161 (CAJA-09)
   };
   const rutina = runInNewContext(`let cobrando = false, idVenta = null, lineas = [], cobroIncierto = null;
     ${entre('/** Con el folio en duda el ticket no se toca', '// Pedido por WhatsApp cargado')}
@@ -116,6 +117,39 @@ test('sin existencia: la respuesta de «dónde hay» reescribe el aviso y el rei
   c.llega();
   await cola();
   assert.equal(c.lineas().length, 1);
+});
+
+/* ---------- #1161 (CAJA-09): «Apartar y pedirla» cuando la pieza está en otra tienda ---------- */
+
+test('#1161 CAJA-09 si hay en otra tienda se ofrece apartarla; apartada, en bulto o sin tiendas no', async () => {
+  const casos: [object, unknown[][]][] = [
+    [{ tiendas: ['Soledad'] }, [['ED-000002', ['Soledad']]]],
+    [{ tiendas: ['Soledad', 'Salk'] }, [['ED-000002', ['Soledad', 'Salk']]]],
+    [{ tiendas: ['Soledad'], apartada: 'P-4' }, []],
+    [{ tiendas: ['Soledad'], bulto: { folio: 'BU-1', destino: 'Salk' } }, []],
+    [{ tiendas: [] }, []],
+  ];
+  for (const [existencia, esperado] of casos) {
+    const apartar: unknown[][] = [];
+    const c = montar([pieza('ED-000002', 0)], { existencia, apartar });
+    c.escanear('ED-000002');
+    await cola();
+    assert.deepEqual(apartar, esperado, JSON.stringify(existencia));
+  }
+});
+
+test('#1161 CAJA-09 el enlace abre /pedidos con el código en otra pestaña, sin tomar el foco', () => {
+  const caja: any = { hidden: true, hijos: [] as any[], append(...h: any[]) { caja.hijos.push(...h); } };
+  const contexto = { $: () => caja, document: { createElement: () => ({}) } };
+  const ofrecer = runInNewContext(`${entre('function ofrecerApartar(', 'function agregarEnMano(')}; ofrecerApartar`, contexto);
+  ofrecer({ codigo: 'ED-00 01/2' }, ['Soledad', 'Salk']);
+  assert.equal(caja.hidden, false);
+  const [a] = caja.hijos;
+  assert.equal(a.href, '/pedidos?codigo=ED-00%2001%2F2');
+  assert.equal(a.target, '_blank');
+  assert.equal(a.tabIndex, -1);
+  assert.equal(a.textContent, 'Apartar y pedirla a Soledad o Salk');
+  assert.match(fuente, /#en-mano a\.apartar \{[^}]*min-height: 44px/);
 });
 
 /* ---------- la descarga ---------- */

@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>El Dolarón — vender por WhatsApp</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --rojo:#D72B32; --amarillo:#FFD447; --linea:#dfe3ea; --verde:#1f7a4d;
     --rojo-texto:#B3141B; --gris:#5B6478; --fondo-ok:#E4F3EA; --fondo-error:#FDECEC; --fondo-aviso:#FFF6D9; --aviso-texto:#6B5400; --deshab-fondo:#E9EDF4; }
@@ -86,7 +89,7 @@
   .reglas li::before { content: "✓ "; color: var(--verde); font-weight: 800; }
   .mia { border-top: 1px solid var(--linea); padding: 14px 0; overflow-wrap: anywhere; }
   .mia:first-child { border-top: 0; }
-  .mia h3 { margin: 0 0 4px; font-size: 18px; color: var(--azul); }
+  .mia h3, .mia h4 { margin: 0 0 4px; font-size: 18px; color: var(--azul); }
   .mia p { margin: 4px 0; }
   .acciones-mia { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
   .acciones-mia > * { width: 100%; }
@@ -118,6 +121,79 @@
   .guia li { margin: 8px 0; }
   .guia .cab { flex-wrap: nowrap; justify-content: space-between; }
   .guia h2 { margin: 0; }
+  /* #1001 «Mis ventas» como tablero. Solo la revendedora llega a #mias y a sus dos diálogos (el botón y la API son de su rol): nada de esto cambia lo que ve el personal. */
+  #mias { padding: 12px 10px; }
+  .mes { display: block; width: 100%; padding: 10px 12px; text-align: left; font-weight: 400; color: #1a1f2b; border-radius: 12px; }
+  .mes > span { display: block; }
+  .mes .mes-cab, .mes .mes-cobro { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
+  .mes .etq { flex: 1; font-size: 16px; font-weight: 800; color: var(--azul); }
+  .mes .abre { font-size: 16px; font-weight: 700; color: var(--azul); text-decoration: underline; }
+  .mes .mes-cobro { font-size: 16px; }
+  .mes .cifra { font-size: 28px; font-weight: 800; line-height: 1.15; color: var(--azul); }
+  .riel { height: 12px; margin: 6px 0 4px; border: 1px solid var(--gris); border-radius: 99px; background: var(--deshab-fondo); overflow: hidden; }
+  .riel i { display: block; height: 100%; min-width: 8px; background: var(--verde); }
+  .mes .mes-falta { font-size: 16px; }
+  .mes .lunes { font-weight: 800; color: var(--verde); }
+  #buscar-mias { margin-top: 10px; }
+  #buscar-mias label { margin-top: 0; }
+  #buscar-mias .fila { flex-wrap: nowrap; }
+  #q-mias { min-height: 56px; }
+  #aviso-buscar-mias:empty { min-height: 0; margin: 0; }
+  .meses-nav { display: flex; gap: 8px; margin-top: 8px; }
+  .meses-nav button { flex: 1; min-width: 0; padding: 6px 8px; }
+  #viendo-mias { margin: 10px 0 0; padding: 10px 12px; border: 2px solid var(--azul); border-radius: 12px; background: var(--fondo-aviso); }
+  #viendo-mias h2 { margin: 0 0 4px; font-size: 20px; }
+  #viendo-mias p { margin: 4px 0; }
+  #viendo-mias button { width: 100%; margin-top: 8px; }
+  /* Cada grupo es un renglón que se abre y se cierra: color, ícono, palabra, cuenta y flecha. */
+  .grupo-mias { margin-top: 8px; }
+  .grupo-mias > h3 { margin: 0; }
+  .cab-grupo { width: 100%; justify-content: flex-start; gap: 8px; padding: 6px 10px; border-left-width: 8px; text-align: left; line-height: 1.2; }
+  .cab-grupo .tit { flex: 1; min-width: 0; }
+  .cab-grupo .flecha { font-size: 20px; }
+  .cuenta { flex: none; min-width: 32px; padding: 0 8px; border: 2px solid; border-radius: 99px; background: #fff; font-size: 16px; font-weight: 800; line-height: 26px; text-align: center; }
+  .tono-alerta { color: var(--rojo-texto); border-color: var(--rojo-texto); }
+  .tono-aviso { color: var(--aviso-texto); border-color: var(--aviso-texto); }
+  .tono-ok { color: var(--azul); border-color: var(--verde); }
+  .tono-cerrada { color: var(--gris); border-color: var(--gris); }
+  .cab-grupo.tono-alerta { background: var(--fondo-error); }
+  .cab-grupo.tono-aviso { background: var(--fondo-aviso); }
+  .cab-grupo.tono-ok { background: var(--fondo-ok); }
+  .cab-grupo.tono-cerrada { background: var(--deshab-fondo); }
+  /* Una venta = un renglón: foto chica, cliente, pieza y total, lo que urge y, si hay un siguiente paso obvio, un solo botón. */
+  .mia { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
+  .mia .cabeza { position: relative; flex: 1; min-width: 0; display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 10px; align-items: center; min-height: 64px; }
+  .mini { width: 56px; height: 56px; border: 1px solid var(--linea); border-radius: 8px; background: #fff; object-fit: contain; }
+  span.mini { display: flex; align-items: center; justify-content: center; background: var(--deshab-fondo); font-size: 28px; }
+  .mia h4, .mia .que span, .mia .urge { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mia .que { display: flex; margin: 0; font-size: 16px; }
+  .mia .que span:first-child { min-width: 0; }
+  .mia .que span:last-child { flex: none; white-space: pre; }
+  .mia .urge { font-size: 16px; font-weight: 800; border: 0; }
+  .mia .urge.tono-ok { color: var(--verde); }
+  .ver-venta { display: inline; min-height: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; }
+  .ver-venta::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+  .ver-venta:focus-visible { outline: none; }
+  .ver-venta:focus-visible::after { outline: 3px solid #d08b00; outline-offset: 3px; }
+  .mia .paso { flex: none; width: 96px; padding: 6px; line-height: 1.2; }
+  .mas-mias, .mes-anterior { width: 100%; margin-top: 10px; }
+  #dlg-venta h3, #dlg-mes h3 { margin: 18px 0 4px; font-size: 20px; color: var(--azul); }
+  #dlg-venta h2, #dlg-mes h2 { margin: 0 0 6px; overflow-wrap: anywhere; }
+  .pieza-venta { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: center; margin: 12px 0 0; overflow-wrap: anywhere; }
+  .foto-venta { width: 72px; height: 72px; border: 1px solid var(--linea); border-radius: 8px; background: #fff; object-fit: contain; }
+  span.foto-venta { display: flex; align-items: center; justify-content: center; background: var(--deshab-fondo); font-size: 32px; }
+  .pieza-venta p, #venta-cuerpo > p, #mes-cuerpo p { margin: 4px 0; }
+  .historia, .escalones { margin: 6px 0; padding: 0; list-style: none; }
+  .historia li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 8px; padding: 10px 0; border-top: 1px solid var(--linea); overflow-wrap: anywhere; }
+  .historia b, .historia .nota, .mes-anterior span { display: block; }
+  .escalones li { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; padding: 6px 10px; border: 2px solid transparent; border-radius: 10px; }
+  .escalones b { min-width: 58px; font-size: 20px; color: var(--azul); }
+  .escalones .voy { border-color: var(--verde); background: var(--fondo-ok); }
+  .gana-mes { font-size: 24px; font-weight: 800; color: var(--verde); }
+  .mes-anterior span:first-child::first-letter { text-transform: uppercase; }
+  .semana-mes { padding: 10px 0; border-top: 1px solid var(--linea); }
+  .mes-anterior { flex-direction: column; align-items: flex-start; text-align: left; }
+  .mes-anterior .nota { font-weight: 400; }
   @media (min-width: 700px) { #piezas { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   /* Una columna y tarjeta horizontal en el teléfono, para todos (#579 para revendedoras, #875 para el personal). */
   @media (max-width: 599px) {
@@ -190,11 +266,27 @@
     <div class="fila"><button id="abrir-bienvenida" class="texto" type="button" hidden>¿Cómo funciona?</button></div>
   </section>
   <section id="mias" class="panel" hidden>
-    <p class="nota">Tus ventas de los últimos 60 días. El cliente paga a la tienda: transferencia o en caja al recoger.</p>
+    <button id="mi-mes" class="mes" type="button" hidden>
+      <span class="mes-cab"><span id="mes-etq" class="etq"></span><span class="abre">Ver ›</span></span>
+      <span class="mes-cobro"><span>La tienda ya cobró</span><span id="mes-cobrado" class="cifra"></span></span>
+      <span class="riel" aria-hidden="true"><i id="mes-barra"></i></span>
+      <span id="mes-escalon" class="mes-falta"></span>
+      <span id="mes-lunes" class="lunes"></span>
+    </button>
+    <section id="buscar-mias" aria-label="Buscar una venta y ver otro mes" hidden>
+      <form id="form-buscar-mias" role="search">
+        <label for="q-mias">Busca por cliente, pieza o código</label>
+        <div class="fila"><input id="q-mias" type="search" maxlength="80" autocomplete="off" enterkeyhint="search" aria-describedby="aviso-buscar-mias"><button class="principal" type="submit">Buscar</button></div>
+        <p id="aviso-buscar-mias" class="aviso" role="status" aria-live="polite"></p>
+      </form>
+      <div class="meses-nav"><button id="mes-antes" type="button"></button><button id="mes-despues" type="button" hidden></button></div>
+    </section>
+    <div id="viendo-mias" hidden><h2 id="viendo-titulo"></h2><p id="viendo-texto"></p><button id="viendo-salir" type="button"></button></div>
     <div id="lista-mias"></div>
+    <p class="nota">El cliente paga a la tienda: transferencia o en caja al recoger.</p>
   </section>
   <section id="interesados" class="panel" hidden>
-    <div class="fila"><label class="check"><input id="mios" type="checkbox">Solo los míos</label></div>
+    <div class="fila"><label class="check"><input id="mios" type="checkbox">Solo los míos</label><label class="check" hidden><input id="mi-tienda-interesados" type="checkbox">Solo lo que hay en mi tienda</label></div>
     <p id="nota-interesados" class="nota">Por orden de llegada. Se muestran las anotaciones de los últimos 7 días.</p>
     <div id="lista-interesados"></div>
     <div class="fila"><button id="anteriores-interesados" type="button" disabled>Anterior</button><button id="mas-interesados" type="button" disabled>Ver más interesados</button></div>
@@ -223,7 +315,7 @@
     <p id="linea-envio" class="nota" hidden><strong>Envío $99. Gratis si compra $1,000 o más en piezas.</strong></p>
     <div id="bloque-recoge">
       <label for="vendida-recoge">¿En qué tienda la recoge?</label>
-      <select id="vendida-recoge"><option value="soledad">Soledad</option></select>
+      <select id="vendida-recoge"></select>
       <p id="nota-recoge" class="nota">Si la pieza está en otra tienda, esa tienda la manda y le avisan a tu cliente cuando llegue.</p>
     </div>
     <ul class="reglas"><li>La pieza queda apartada 48 horas.</li><li>Quien la compró paga en la tienda.</li><li>Si no paga a tiempo, la pieza vuelve a la venta.</li></ul>
@@ -242,6 +334,16 @@
 <dialog id="dlg-cancelar-mia" aria-labelledby="titulo-cancelar-mia">
   <h2 id="titulo-cancelar-mia">¿Cancelar la venta?</h2><p id="texto-cancelar-mia">La pieza vuelve a estar en venta.</p>
   <div class="acciones"><button id="cancelar-mia-si" class="peligro" type="button">Sí, cancelar</button><button id="cancelar-mia-no" type="button" autofocus>No, dejarla</button></div>
+</dialog>
+<dialog id="dlg-venta" aria-labelledby="titulo-venta">
+  <h2 id="titulo-venta" tabindex="-1"></h2>
+  <div id="venta-cuerpo"></div>
+  <div class="acciones columna"><button id="cerrar-venta" type="button">Volver</button></div>
+</dialog>
+<dialog id="dlg-mes" aria-labelledby="titulo-mes">
+  <h2 id="titulo-mes" tabindex="-1"></h2>
+  <div id="mes-cuerpo"></div>
+  <div class="acciones columna"><button id="cerrar-mes" type="button">Volver</button></div>
 </dialog>
 <dialog id="dlg-pago" aria-labelledby="titulo-pago">
   <h2 id="titulo-pago" tabindex="-1">Mandar el comprobante</h2><p id="resumen-pago" class="grande"></p>
@@ -269,9 +371,19 @@
     <div class="acciones columna"><button id="descargar" type="button" disabled>Guardar las fotos y abrir WhatsApp</button><a id="abrir-wa" class="boton" target="_blank" rel="noopener">Abrir WhatsApp</a></div>
   </details>
 </dialog>
+<dialog id="dlg-pedir" aria-labelledby="titulo-pedir">
+  <h2 id="titulo-pedir" tabindex="-1">Pedir a otra tienda</h2><p id="pieza-pedir" class="grande"></p>
+  <form id="form-pedir">
+    <p class="nota">Sin apartado y sin dinero. La otra tienda recibe el aviso y te la manda; cuando llegue, márcala «Ya llegó» en Avisos y será de tu tienda.</p>
+    <div id="bloque-pedir-cantidad"><label for="pedir-cantidad">¿Cuántas?</label><input id="pedir-cantidad" type="number" inputmode="numeric" min="1" max="99" value="1"></div>
+    <label for="pedir-nota">Nota (opcional)</label><textarea id="pedir-nota" rows="2" maxlength="200"></textarea>
+    <p id="aviso-pedir" class="aviso" role="status" aria-live="polite"></p>
+    <div class="acciones"><button id="enviar-pedir" class="principal" type="submit">Pedir</button><button id="cerrar-pedir" type="button">Volver</button></div>
+  </form>
+</dialog>
 <template id="tarjeta"><article class="pieza">
   <img width="320" height="320" loading="lazy" decoding="async"><div class="detalle">
-    <h2></h2><div class="precio"></div><div class="codigo"></div><div class="nota talla"></div><div class="nota donde"></div><div class="motivo fuerte" hidden></div><div class="marca"></div>
+    <h2></h2><div class="precio"></div><div class="codigo"></div><div class="nota talla"></div><div class="nota donde"></div><div class="pedir-a"></div><div class="motivo fuerte" hidden></div><div class="marca"></div>
     <label class="check"><input type="checkbox"><span class="txt-elegir">Seleccionar</span></label><div class="cola"></div>
     <button type="button" class="principal compartir-uno">Compartir</button><button type="button" class="vendida" hidden>Ya la vendí</button><button type="button" class="quiere">La quiere</button>
   </div>
@@ -279,7 +391,8 @@
 <script type="module">
 import { CATEGORIAS } from '/categorias.js';
 import { pesos, telefonoInteresado, codigoDeRespuesta, textoWhatsApp, crearTarjeta, compartirTarjetas, descargarTarjetas, enlaceApartar, textoSeguimiento,
-  textoAvisoCliente, enlaceCliente, estadoMia, agruparMias, cobradoMias, gananciaDe, gananciaSemana, fechaLegible, horaLegible, tituloLista } from '/vender.js';
+  textoAvisoCliente, enlaceCliente, estadoMia, tableroMias, urgeMia, pasoMia, historiaMia, ESCALONES, comisionMes, escalonDe, avanceEscalon, textoEscalon,
+  textoFaltaEscalon, fechaLegible, diaLegible, semanaLegible, nombreMes, horaLegible, tituloLista, tiendaSugerida, notaRecoge, otraLaQuiere } from '/vender.js';
 
 const $ = (id) => document.getElementById(id);
 const decir = (id, texto, error = false) => { $(id).textContent = texto; $(id).className = `aviso${error ? ' error' : ''}`; };
@@ -292,6 +405,12 @@ async function api(ruta, opciones) {
   const datos = await r.json();
   if (!r.ok) throw Object.assign(new Error(datos.error || 'No cargó. Revisa tu señal y toca «Actualizar».'), { status: r.status });
   return datos;
+}
+// #991: en vender.eldolaron.com (acceso por SMS) un <img> no puede mandar el token: vender-sms.js baja la foto con fetch y la entrega como
+// blob local (window.fotoSms; crearTarjeta, en vender.js, la usa igual). Con Access (escaner) no existe y la ruta de la foto se usa tal cual.
+function ponerFoto(img, src) {
+  if (!window.fotoSms) { img.src = src; return; }
+  window.fotoSms(src).then((blob) => { img.src = blob; }, () => img.dispatchEvent(new Event('error')));
 }
 // ponytail: #resultado solo lo escribe una acción de la usuaria (guardar, anotar, cancelar, error de una acción)
 // y solo se quita con «Entendido». Las recargas (cargar*) hablan por #aviso y #aviso-sr, nunca por aquí:
@@ -307,8 +426,11 @@ const listaAlDia = () => { decir('aviso', `Actualizado a las ${horaLegible(Date.
 for (const [clave, nombre] of CATEGORIAS) { $('categoria').add(new Option(nombre, clave)); $('vista-categoria').add(new Option(nombre, clave)); }
 let correo = '', compartidas = new Set(), revendedora = false, vista = 'piezas';
 let piezas = [], cola = [], seleccion = new Map();
+const TOPE_TRAMOS = 5;   // #1095: peticiones seguidas por búsqueda si el tramo viene vacío pero queda catálogo
+let cancelarCadena = false;
 let cursores = [null], cursoresInteresados = [null], siguiente = null, siguienteInteresados = null;
 let consulta = new URLSearchParams(), cargando = false, cargandoInteresados = false;
+let registrarEnvio = false;   // #1094: solo la carga que nace de enviar «Buscar» lleva `registrar=1`; paginar, recargar o cambiar la vista no
 let piezaInteresado = null, intento = null, enviando = false;
 // #882, solo personal: qué ve la lista. `buscado` es lo que se mandó con «Buscar», no lo que se está escribiendo. Sin `listaTiendas`
 // (servidor anterior) la lista queda como antes. Nada de esto se guarda entre sesiones: siempre se entra a «Lo nuevo» de la tienda propia.
@@ -364,13 +486,13 @@ function pintarVacio() {
 function pintarPiezas() {
   $('piezas').replaceChildren();
   const explicado = pintarVacio();   // siempre: también esconde la explicación cuando la lista ya trae piezas
-  if (!piezas.length && !explicado) textoEn($('piezas'), 'p', siguiente ? 'No encontré piezas aquí. Toca «Ver más piezas».' : 'No hay más piezas por ahora.', 'vacio');
+  if (!piezas.length && !explicado) textoEn($('piezas'), 'p', siguiente ? 'Aún quedan piezas más antiguas por revisar. Toca «Ver más piezas» para seguir.' : 'No hay más piezas por ahora.', 'vacio');
   for (const p of piezas) {
     const fragmento = $('tarjeta').content.cloneNode(true);
     const tarjeta = fragmento.querySelector('article');
     tarjeta.dataset.id = p.id;
     const img = tarjeta.querySelector('img');
-    img.src = p.foto;
+    ponerFoto(img, p.foto);
     img.alt = p.nombre;
     const marca = tarjeta.querySelector('.marca');
     img.addEventListener('error', () => { marca.replaceChildren(); marcar(marca, 'alerta', 'No cargó la foto. Toca “Actualizar”.'); });
@@ -387,6 +509,16 @@ function pintarPiezas() {
       textoEn(donde, 'span', 'Está en ', 'sr-only');
       for (const nombre of p.tiendas) { textoEn(donde, 'span', nombre === nombreMiTienda ? `${nombre} · aquí` : nombre, `chip ${nombre === nombreMiTienda ? 'ok' : 'cerrada'}`); donde.append(' '); }
     }
+    // #1141: personal de tienda: «Pedir a <tienda>» por cada otra tienda donde está la pieza (el servidor decide el destino: la tienda de esta cuenta).
+    if (conVista() && miTienda) {
+      for (const nombre of p.tiendas ?? []) {
+        const clave = listaTiendas.find((t) => t.nombre === nombre)?.clave;
+        if (!clave || clave === miTienda) continue;
+        const pedir = textoEn(tarjeta.querySelector('.pedir-a'), 'button', `Pedir a ${nombre}`);
+        pedir.type = 'button';
+        pedir.addEventListener('click', () => abrirPedir(p, clave, nombre));
+      }
+    }
     const motivo = tarjeta.querySelector('.motivo');
     motivo.textContent = p.motivo ?? '';
     motivo.hidden = !p.motivo;
@@ -402,7 +534,9 @@ function pintarPiezas() {
       tarjeta.querySelector('.quiere').textContent = 'Anotar a un cliente';
       tarjeta.querySelector('.quiere').classList.add('texto');
       if (compartidas.has(p.id)) marcar(marca, 'ok', '✓ Ya la compartiste');
-      if (p.cola.length) marcar(marca, 'aviso', '⚠ Otra persona también la quiere');
+      // #1161 (VEN-03): su propia anotación no es «otra persona».
+      if (otraLaQuiere(p.cola, correo)) marcar(marca, 'aviso', '⚠ Otra persona también la quiere');
+      else if (p.cola.length) marcar(marca, 'ok', '✓ Ya la anotaste');
     } else {
       tarjeta.querySelector('input').setAttribute('aria-label', `Seleccionar ${p.nombre} ${p.codigo}`);
       if (compartidas.has(p.id)) marcar(marca, 'ok', 'Compartida ✓');
@@ -463,9 +597,21 @@ async function cargarPiezas() {
   siguiente = null;
   $('anterior').disabled = $('siguiente').disabled = true;
   try {
-    const params = new URLSearchParams(consulta);
-    if (cursores.at(-1)) params.set('cursor', cursores.at(-1));
-    const datos = await api(`/api/vender?${params}`);
+    // #1095: un tramo vacío con `siguiente` no es «no hay»: seguir solo, hasta TOPE_TRAMOS peticiones, con un cursor propio por tramo
+    // (`cursores` no se toca: «Anterior» y «Ver más» siguen igual). Teclear en los filtros o cambiar de vista lo corta.
+    const registrar = registrarEnvio && !cursores.at(-1);
+    registrarEnvio = false; cancelarCadena = false;
+    let cursor = cursores.at(-1), datos;
+    for (let n = 1; ; n++) {
+      const params = new URLSearchParams(consulta);
+      if (cursor) params.set('cursor', cursor);
+      if (registrar) { params.set('registrar', '1'); if (n < TOPE_TRAMOS) params.set('encadenar', '1'); }
+      datos = await api(`/api/vender?${params}`);
+      if (datos.piezas.length || !datos.siguiente || n >= TOPE_TRAMOS || cancelarCadena || vistaPendiente) break;
+      decir('aviso', 'Buscando en piezas más antiguas…');
+      cursor = datos.siguiente;
+    }
+    if ($('aviso').textContent === 'Buscando en piezas más antiguas…') decir('aviso', '');
     piezas = datos.piezas;
     siguiente = datos.siguiente;
     baseDe = datos.base ?? 'tienda';
@@ -481,6 +627,8 @@ async function cargarPiezas() {
     if (vistaPendiente) { vistaPendiente = false; cambiarVista(); }
   }
 }
+$('filtros').addEventListener('input', () => { cancelarCadena = true; });
+$('filtros').addEventListener('change', () => { cancelarCadena = true; });
 $('filtros').addEventListener('submit', (e) => {
   e.preventDefault();
   if (cargando) return;
@@ -497,6 +645,7 @@ $('filtros').addEventListener('submit', (e) => {
     consulta = consultaDePersonal();
   }
   cursores = [null];
+  registrarEnvio = true;
   cargarPiezas();
 });
 function recargar() {
@@ -612,6 +761,7 @@ function pintarInteresados() {
       textoEn(fila, 'p', texto, `chip ${clase}`);
     }
     textoEn(fila, 'p', `${i.codigo} · ${i.nombre} · ${pesos(i.precio)}`);
+    if (i.disponibilidad === 'Disponible' && i.tiendas?.length) textoEn(fila, 'p', `Está en ${i.tiendas.join(' y ')}`, 'nota');   // #1161 (VEN-12)
     textoEn(fila, 'p', revendedora ? hora(i.creado_en) : `${i.vendedora_nombre} · ${hora(i.creado_en)}`, 'nota');
     if (i.nota) textoEn(fila, 'p', i.nota);
     const botones = textoEn(fila, 'div', '', 'fila');
@@ -624,7 +774,7 @@ function pintarInteresados() {
       if (revendedora) {
         const vendida = textoEn(botones, 'button', 'Ya la vendí', 'principal');
         vendida.type = 'button';
-        vendida.addEventListener('click', () => abrirVendida({ id: i.producto_id, codigo: i.codigo, nombre: i.nombre, precio: i.precio }, i));
+        vendida.addEventListener('click', () => abrirVendida({ id: i.producto_id, codigo: i.codigo, nombre: i.nombre, precio: i.precio, tiendas: i.tiendas }, i));
       } else textoEn(botones, 'a', 'Apartar', 'boton principal').href = enlaceApartar(i);
     }
     const descartar = textoEn(botones, 'button', 'Descartar');
@@ -650,11 +800,12 @@ async function cargarInteresados() {
   if (cargandoInteresados) return;
   cargandoInteresados = true;
   siguienteInteresados = null;
-  $('mios').disabled = true;
+  $('mios').disabled = $('mi-tienda-interesados').disabled = true;
   $('anteriores-interesados').disabled = $('mas-interesados').disabled = true;
   try {
     const params = new URLSearchParams();
     if ($('mios').checked) params.set('mios', '1');
+    if ($('mi-tienda-interesados').checked && miTienda) params.set('tienda', miTienda);   // #1161 (VEN-12)
     if (cursoresInteresados.at(-1)) params.set('cursor', cursoresInteresados.at(-1));
     const datos = await api(`/api/interesados?${params}`);
     cola = datos.interesados;
@@ -664,7 +815,7 @@ async function cargarInteresados() {
   } catch (e) { decir('aviso', mensaje(e), true); }
   finally {
     cargandoInteresados = false;
-    $('mios').disabled = false;
+    $('mios').disabled = $('mi-tienda-interesados').disabled = false;
     $('anteriores-interesados').disabled = cursoresInteresados.length === 1;
     $('mas-interesados').disabled = !siguienteInteresados;
   }
@@ -681,23 +832,70 @@ function mostrar(nueva) {
 }
 $('ver-piezas').addEventListener('click', () => mostrar('piezas'));
 $('ver-interesados').addEventListener('click', () => mostrar('interesados'));
-$('ver-mias').addEventListener('click', () => mostrar('mias'));
+$('ver-mias').addEventListener('click', () => { vistaMias = { mes: '', q: '' }; $('q-mias').value = ''; mostrar('mias'); });   // la pestaña siempre abre lo de hoy
+
+/* ---------- Pedir una pieza a otra tienda (#1141, solo personal) ---------- */
+let pedido = null;   // { id, producto_id, origen }: el mismo UUID en cada reintento, así un toque repetido no crea otra solicitud
+function abrirPedir(p, clave, nombre) {
+  pedido = { id: crypto.randomUUID(), producto_id: p.id, origen: clave, generica: /^(SK|CR)\d+$/.test(p.codigo ?? '') };
+  $('titulo-pedir').textContent = `Pedir a ${nombre}`;
+  $('pieza-pedir').textContent = `${p.nombre} · ${p.codigo}`;
+  $('bloque-pedir-cantidad').hidden = !pedido.generica;
+  $('pedir-cantidad').value = '1';
+  $('pedir-nota').value = '';
+  decir('aviso-pedir', '');
+  $('dlg-pedir').showModal();
+}
+$('cerrar-pedir').addEventListener('click', () => $('dlg-pedir').close());
+$('form-pedir').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (enviando || !pedido) return;
+  enviando = true;
+  $('enviar-pedir').disabled = true;
+  try {
+    const cuerpo = { ...pedido, nota: $('pedir-nota').value.trim(), ...(pedido.generica ? { cantidad: Number($('pedir-cantidad').value) || 1 } : {}) };
+    delete cuerpo.generica;
+    const r = await api('/api/traspasos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
+    pedido = null;
+    $('dlg-pedir').close();
+    resultado(`✓ Pedida a ${r.origen_nombre}. Cuando te la manden, márcala «Ya llegó» en Avisos.`);
+  } catch (error) {
+    // Sin PIN (401) la computadora de caja abre su ventana de PIN: se vuelve a tocar «Pedir» con el mismo identificador.
+    decir('aviso-pedir', error.status === 401 ? 'Escribe tu PIN de cajero y toca «Pedir» otra vez.' : mensaje(error), true);
+  }
+  enviando = false;
+  $('enviar-pedir').disabled = false;
+});
 
 /* ---------- Ya la vendí (solo revendedoras, #575): aparta 48 h sin anticipo ---------- */
 
 let piezaVendida = null, intentoVendida = null, apartando = false;
+// #1161 (VEN-01): las tiendas donde se puede recoger ({ clave, nombre }, de /api/yo) y la de esta cuenta.
+let tiendasRecoge = [], tiendaCuenta = '';
+const NOTA_RECOGE = 'Si la pieza está en otra tienda, esa tienda la manda y le avisan a tu cliente cuando llegue.';
+const pintarNotaRecoge = () => {
+  const recoge = $('vendida-recoge');
+  const nombre = recoge?.selectedOptions?.[0]?.textContent ?? '';
+  $('nota-recoge').textContent = notaRecoge([piezaVendida?.tiendas], nombre) || NOTA_RECOGE;
+};
 const mostrarEnvio = () => { $('linea-envio').hidden = $('vendida-entrega').value !== 'envio'; const b = $('bloque-recoge'); if (b) b.hidden = $('vendida-entrega').value === 'envio'; };
 $('vendida-entrega').addEventListener('change', mostrarEnvio);
+$('vendida-recoge')?.addEventListener('change', pintarNotaRecoge);
 function abrirVendida(p, interesado = null) {
   if (intentoVendida) {
     decir('aviso-vendida', 'Tu venta anterior aún no se confirma. Toca “Guardar venta” otra vez: no se repite.', true);
   } else {
     piezaVendida = p;
     $('form-vendida').reset();
+    // #1161 (VEN-01): por omisión, la tienda donde ya está la pieza (reset() regresaría a la primera opción).
+    const recoge = $('vendida-recoge');
+    const sugerida = tiendaSugerida([p.tiendas], tiendasRecoge, tiendaCuenta);
+    if (recoge && sugerida) recoge.value = sugerida;
     if (interesado) { $('vendida-cliente').value = interesado.cliente ?? ''; $('vendida-telefono').value = interesado.telefono ?? ''; }
     decir('aviso-vendida', '');
   }
   mostrarEnvio();
+  pintarNotaRecoge();
   $('pieza-vendida').textContent = `${piezaVendida.codigo} · ${piezaVendida.nombre} · ${pesos(piezaVendida.precio)}`;
   $('dlg-vendida').showModal();
 }
@@ -708,7 +906,9 @@ function abrirListo(pieza, cliente, telefono, pedido) {
   $('listo-pieza').textContent = `${pieza.codigo} · ${pieza.nombre} para ${cliente}.`;
   $('listo-plazo').firstChild.textContent = `Tienes hasta el ${fechaLegible(pedido.vence_en)} para que pague.`;
   $('listo-wa').textContent = `Avisarle a ${cliente} por WhatsApp`;
-  $('listo-wa').href = enlaceCliente(telefono, textoAvisoCliente(pieza, cliente, pedido.vence_en));
+  // #1161 (VEN-02): con el envío y el total, o la tienda donde lo recoge, como los guardó el servidor.
+  $('listo-wa').href = enlaceCliente(telefono, textoAvisoCliente(pieza, cliente, pedido.vence_en,
+    { entrega: pedido.entrega, envio: Number(pedido.envio) || 0, recogeEn: pedido.recoge_en_nombre }));
   $('dlg-listo').showModal();
 }
 $('listo-seguir').addEventListener('click', () => $('dlg-listo').close());
@@ -728,7 +928,7 @@ $('form-vendida').addEventListener('submit', async (e) => {
     intentoVendida = null;
     $('dlg-vendida').close();
     abrirListo(piezaVendida, cliente, tel, pedido);
-    if (vista === 'piezas') await cargarPiezas(); else if (vista === 'mias') await cargarMias();
+    if (vista === 'piezas') await cargarPiezas(); else if (vista === 'mias') await cargarMias(); else if (vista === 'interesados') await cargarInteresados();   // #1161 (VEN-04): su anotación ya se cerró
   } catch (e) {
     if (e.status && e.status < 500) intentoVendida = null;
     decir('aviso-vendida', intentoVendida ? 'No sabemos si se guardó. Toca «Guardar venta» otra vez: no se repite.' : mensaje(e), true);
@@ -739,72 +939,288 @@ $('form-vendida').addEventListener('submit', async (e) => {
   }
 });
 
-/* ---------- Mis ventas ---------- */
+/* ---------- Mis ventas (#1001): mi mes, buscar, grupos plegados por urgencia y la venta completa ---------- */
 
-let cargandoMias = false, folioCancelar = null, clienteCancelar = '';
-function tarjetaMia(p, ahora) {
-  const fila = document.createElement('article');
-  fila.className = 'mia';
-  textoEn(fila, 'h3', p.cliente);
-  textoEn(fila, 'p', `${p.lineas.map((l) => l.nombre).join(', ')} · ${pesos(p.subtotal + p.envio)}`);
-  const estado = estadoMia(p, ahora);
-  textoEn(fila, 'p', estado.texto, `chip ${estado.clase}`);
-  if (p.estado === 'apartado' && p.pago_reportado?.estado === 'rechazado')
-    textoEn(fila, 'p', `Si no llega el pago, la pieza vuelve a la venta el ${fechaLegible(p.vence_en)}.`, 'nota');
-  if (p.estado === 'vendido') textoEn(fila, 'p', `Tu ganancia: ${pesos(gananciaDe(p))}`, 'nota');
-  textoEn(fila, 'p', p.entrega === 'envio' ? 'Envío a su casa'
-    : p.recoge_en_nombre ? `Recoge en ${p.recoge_en_nombre}${p.estado === 'apartado' ? (p.lista_para_entregar ? ' · ya está ahí' : ' · la pieza viene de otra tienda; avisan cuando llegue') : ''}` : 'Recoge en la tienda', 'nota');
-  textoEn(fila, 'p', `Folio P-${p.folio} · ${p.lineas.map((l) => l.codigo).join(', ')}`, 'nota');
-  const acciones = textoEn(fila, 'div', '', 'acciones-mia');
-  // Con el plazo ya vencido el mensaje «te la tengo apartada hasta…» sería falso.
-  if (p.estado === 'apartado' && p.telefono && Date.parse(p.vence_en) > ahora) {
-    const aviso = textoEn(acciones, 'a', `Avisarle a ${p.cliente}`, 'boton principal');
-    aviso.href = enlaceCliente(p.telefono, textoAvisoCliente({ nombre: p.lineas.map((l) => l.nombre).join(', '),
-      codigo: p.lineas.map((l) => l.codigo).join(', '), precio: p.subtotal }, p.cliente, p.vence_en));
-    aviso.target = '_blank'; aviso.rel = 'noopener';
-  }
+let cargandoMias = false, otraCargaMias = false, folioCancelar = null, clienteCancelar = '';
+// Lo último que respondió /api/vender/mios y qué se pidió (mes 'AAAA-MM' o búsqueda; vacío = lo de hoy y el mes en curso).
+let datosMias = null, vistaMias = { mes: '', q: '' };
+// Qué grupo tiene abierto (uno a la vez): la clave, '' si los cerró todos, o null = todavía no elige (se abre el más urgente con ventas).
+// En lo de hoy se recuerda mientras dure la pestaña, también si recarga la página; en otro mes o en una búsqueda empieza de nuevo.
+let abiertoHoy = null, abiertoVista = null, completasMias = new Set();
+const CUANTAS_MIAS = 10;
+const llaveAbierto = () => `vender-mias-abierto:${correo}`;
+const esHoy = () => !vistaMias.mes && !vistaMias.q;
+function recordarAbierto(clave) {
+  if (!esHoy()) { abiertoVista = clave; return; }
+  abiertoHoy = clave;
+  try { sessionStorage.setItem(llaveAbierto(), clave); } catch { /* conveniencia: funciona sin memoria */ }
+}
+function grupoAbierto(grupos) {
+  if (esHoy() && abiertoHoy === null) { try { abiertoHoy = sessionStorage.getItem(llaveAbierto()); } catch { /* sin memoria */ } }
+  const elegido = esHoy() ? abiertoHoy : abiertoVista;
+  if (elegido === '') return '';
+  return grupos.some((g) => g.clave === elegido) ? elegido : grupos[0]?.clave ?? '';
+}
+// Las fotos de la lista se piden al acercarse a la pantalla: con el acceso por SMS cada una es una descarga aparte.
+const vigiaFotos = 'IntersectionObserver' in window ? new IntersectionObserver((vistas) => {
+  for (const v of vistas) if (v.isIntersecting) { vigiaFotos.unobserve(v.target); ponerFoto(v.target, v.target.dataset.src); }
+}, { rootMargin: '300px' }) : null;
+function fotoDeVenta(padre, linea, clase, alVer = false) {
+  const sinFoto = () => { const hueco = document.createElement('span'); hueco.className = clase; hueco.setAttribute('aria-hidden', 'true'); hueco.textContent = '🛍️'; return hueco; };
+  if (!linea?.foto) return void padre.append(sinFoto());
+  const img = document.createElement('img');
+  img.className = clase; img.alt = linea.nombre; img.width = 56; img.height = 56; img.decoding = 'async';
+  img.addEventListener('error', () => img.replaceWith(sinFoto()));
+  padre.append(img);
+  if (alVer && vigiaFotos) { img.dataset.src = linea.foto; vigiaFotos.observe(img); } else ponerFoto(img, linea.foto);
+}
+const piezasDe = (p) => p.lineas.map((l) => l.nombre).join(', ');
+const enlaceAviso = (p) => enlaceCliente(p.telefono, textoAvisoCliente({ nombre: piezasDe(p),
+  codigo: p.lineas.map((l) => l.codigo).join(', '), precio: p.subtotal }, p.cliente, p.vence_en,
+  { entrega: p.entrega, envio: Number(p.envio) || 0, recogeEn: p.recoge_en_nombre }));   // #1161 (VEN-02)
+function pedirCancelar(p) {
+  folioCancelar = p.folio;
+  clienteCancelar = p.cliente;
+  $('titulo-cancelar-mia').textContent = `¿Cancelar la venta a ${p.cliente}?`;
+  $('cancelar-mia-si').disabled = false;
+  $('dlg-cancelar-mia').showModal();
+}
+// Todo lo que se puede hacer con una venta, en «la venta completa». `antes` cierra ese diálogo para abrir el siguiente.
+function accionesMia(padre, p, ahora, antes) {
+  const acciones = textoEn(padre, 'div', '', 'acciones-mia');
+  const enlace = (texto, href) => { const a = textoEn(acciones, 'a', texto, 'boton principal'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; };
+  // Con el plazo ya vencido el mensaje «te la tengo apartada hasta…» sería falso: queda el WhatsApp de su cliente, sin ese texto.
+  const vigente = p.estado === 'apartado' && Date.parse(p.vence_en) > ahora;
+  if (p.telefono) enlace(vigente ? `Avisarle a ${p.cliente}` : `Escribirle a ${p.cliente}`, vigente ? enlaceAviso(p) : enlaceCliente(p.telefono, `Hola ${p.cliente}`));
   if (p.estado === 'apartado' && Number(p.saldo) === 0 && p.pago_reportado?.estado !== 'pendiente') {
     const pago = textoEn(acciones, 'button', p.pago_reportado?.estado === 'rechazado' ? 'Mandar otra vez el comprobante' : 'Ya me pagó: mandar comprobante', 'principal');
     pago.type = 'button';
-    pago.addEventListener('click', () => abrirPago(p));
+    pago.addEventListener('click', () => { antes(); abrirPago(p); });
   }
   if (p.cancelable) {
     const cancelar = textoEn(acciones, 'button', 'Cancelar venta', 'peligro');
     cancelar.type = 'button';
-    cancelar.addEventListener('click', () => {
-      folioCancelar = p.folio;
-      clienteCancelar = p.cliente;
-      $('titulo-cancelar-mia').textContent = `¿Cancelar la venta a ${p.cliente}?`;
-      $('cancelar-mia-si').disabled = false;
-      $('dlg-cancelar-mia').showModal();
-    });
+    cancelar.addEventListener('click', () => { antes(); pedirCancelar(p); });
+  }
+  if (!acciones.childElementCount) acciones.remove();
+}
+// Una venta = un renglón: foto chica, cliente, pieza y total, y lo que urge. Tocarlo abre la venta completa.
+// A lo más un botón, y solo cuando hay un siguiente paso obvio (pasoMia): lo demás vive en la venta completa.
+function renglonMia(p, ahora) {
+  const fila = document.createElement('article');
+  fila.className = 'mia';
+  const cabeza = textoEn(fila, 'div', '', 'cabeza');
+  fotoDeVenta(cabeza, p.lineas[0], 'mini', true);
+  const datos = textoEn(cabeza, 'div', '');
+  // El botón es el nombre y su ::after cubre la cabeza: un toque en la foto o en el texto abre la venta.
+  const ver = textoEn(textoEn(datos, 'h4', ''), 'button', p.cliente, 'ver-venta');
+  ver.type = 'button';
+  ver.setAttribute('aria-label', `${p.cliente}: ver la venta completa`);
+  ver.addEventListener('click', () => abrirVenta(p));
+  // Si la pieza no cabe se recorta ella; el total siempre se ve.
+  const que = textoEn(datos, 'p', '', 'que');
+  textoEn(que, 'span', piezasDe(p));
+  textoEn(que, 'span', ` · ${pesos(p.subtotal + p.envio)}`);
+  const urge = urgeMia(p, ahora);
+  textoEn(datos, 'p', `${urge.icono} ${urge.texto}`, `urge tono-${urge.clase}`);
+  const paso = pasoMia(p, ahora);
+  if (paso?.clave === 'avisar') {
+    const aviso = textoEn(fila, 'a', paso.texto, 'boton principal paso');
+    aviso.href = enlaceAviso(p); aviso.target = '_blank'; aviso.rel = 'noopener';
+    aviso.setAttribute('aria-label', `Avisarle a ${p.cliente}`);
+  } else if (paso) {
+    const pago = textoEn(fila, 'button', paso.texto, 'principal paso');
+    pago.type = 'button';
+    pago.setAttribute('aria-label', `${paso.texto}: mandar el comprobante de ${p.cliente}`);
+    pago.addEventListener('click', () => abrirPago(p));
   }
   return fila;
 }
-function pintarMias(pedidos) {
-  const lista = $('lista-mias');
+// «La venta completa»: primero lo que se hace (cliente, estado y sus botones); después la pieza con su foto chica y lo que ha pasado, con fechas.
+function abrirVenta(p) {
+  const ahora = Date.now(), cuerpo = $('venta-cuerpo');
+  $('titulo-venta').textContent = p.cliente;
+  cuerpo.replaceChildren();
+  const estado = estadoMia(p, ahora);
+  textoEn(cuerpo, 'p', estado.texto, `chip ${estado.clase}`);
+  if (p.estado === 'apartado' && p.pago_reportado?.estado === 'rechazado')
+    textoEn(cuerpo, 'p', `Si no llega el pago, la pieza vuelve a la venta el ${fechaLegible(p.vence_en)}`, 'nota');   // la fecha ya termina en «p. m.»
+  accionesMia(cuerpo, p, ahora, () => $('dlg-venta').close());
+  for (const l of p.lineas) {
+    const pieza = textoEn(cuerpo, 'div', '', 'pieza-venta');
+    fotoDeVenta(pieza, l, 'foto-venta');
+    const datos = textoEn(pieza, 'div', '');
+    textoEn(datos, 'p', l.cantidad > 1 ? `${l.cantidad} × ${l.nombre}` : l.nombre, 'fuerte');
+    textoEn(datos, 'p', `${l.codigo} · ${pesos(l.precio)}`, 'codigo');
+  }
+  textoEn(cuerpo, 'p', `Total: ${pesos(p.subtotal + p.envio)}`, 'fuerte');
+  if (p.envio > 0) textoEn(cuerpo, 'p', `Piezas ${pesos(p.subtotal)} + envío ${pesos(p.envio)}`, 'nota');
+  textoEn(cuerpo, 'h3', 'Lo que ha pasado');
+  const historia = textoEn(cuerpo, 'ol', '', 'historia');
+  for (const paso of historiaMia(p, ahora)) {
+    const li = textoEn(historia, 'li', '');
+    textoEn(li, 'span', paso.icono, 'ico').setAttribute('aria-hidden', 'true');
+    const texto = textoEn(li, 'div', '');
+    textoEn(texto, 'b', paso.texto);
+    if (paso.cuando) textoEn(texto, 'span', paso.cuando, 'nota');
+  }
+  textoEn(cuerpo, 'p', `Folio P-${p.folio}`, 'nota');
+  $('dlg-venta').showModal();
+  $('dlg-venta').scrollTop = 0;
+  $('titulo-venta').focus();
+}
+$('cerrar-venta').addEventListener('click', () => $('dlg-venta').close());
+// «Mi mes»: la tarjeta usa las funciones de escalones de vender.js; no repite la cuenta. Se toca completa para ver el detalle.
+function pintarMes({ ganancia, mi_mes }) {
+  $('mi-mes').hidden = false;
+  $('mes-etq').textContent = `Mi mes: ${nombreMes(mi_mes.mes)}`;
+  $('mes-cobrado').textContent = pesos(ganancia.mes);
+  $('mes-barra').style.width = `${avanceEscalon(ganancia.mes).avance}%`;
+  $('mes-escalon').textContent = textoFaltaEscalon(ganancia.mes);
+  $('mes-lunes').textContent = `Te pagamos el lunes: ${pesos(ganancia.semana)}`;
+}
+// Después de cambiar de mes o de buscar, la respuesta queda a la vista: el aviso de qué se está viendo o, en lo de hoy, el inicio.
+const subirMias = () => ($('viendo-mias').hidden ? $('mias') : $('viendo-mias')).scrollIntoView({ block: 'start' });
+function verMes(mes) {
+  vistaMias = { mes, q: '' };
+  abiertoVista = null;
+  completasMias = new Set();
+  $('q-mias').value = '';
+  cargarMias().then(subirMias);
+}
+function abrirMes() {
+  if (!datosMias) return;
+  const { ganancia, mi_mes, meses } = datosMias, cuerpo = $('mes-cuerpo'), ahora = Date.now();
+  $('titulo-mes').textContent = `Mi mes: ${nombreMes(mi_mes.mes)}`;
+  cuerpo.replaceChildren();
+  textoEn(cuerpo, 'p', `La tienda ya cobró: ${pesos(ganancia.mes)}`, 'grande');
+  textoEn(cuerpo, 'p', `Tú ganas: ${pesos(comisionMes(ganancia.mes))}`, 'gana-mes');
+  // La escalera del mes, con los mismos escalones que usa la cuenta.
+  const escalones = textoEn(cuerpo, 'ul', '', 'escalones'), voy = escalonDe(ganancia.mes).pct;
+  ESCALONES.forEach((e, i) => {
+    const li = textoEn(escalones, 'li', '');
+    textoEn(li, 'b', `${e.pct} %`);
+    textoEn(li, 'span', Number.isFinite(e.hasta) ? `hasta ${pesos(e.hasta)}` : `más de ${pesos(ESCALONES[i - 1].hasta)}`);
+    if (e.pct === voy) { li.className = 'voy'; textoEn(li, 'span', '👈 Aquí vas', 'fuerte'); }
+  });
+  textoEn(cuerpo, 'p', textoEscalon(ganancia.mes));
+  textoEn(cuerpo, 'h3', 'Semanas');
+  for (const sem of [...mi_mes.semanas].reverse()) {
+    const fila = textoEn(cuerpo, 'div', '', 'semana-mes');
+    textoEn(fila, 'p', `${semanaLegible(sem.desde, sem.hasta)}${sem.actual ? ' · esta semana' : ''}`, 'fuerte');
+    if (sem.cobrado > 0) {
+      textoEn(fila, 'p', `La tienda cobró: ${pesos(sem.cobrado)}`);
+      textoEn(fila, 'p', `Tu ganancia: ${pesos(sem.ganado)}`);
+      textoEn(fila, 'p', `Se paga el ${diaLegible(sem.pago, ahora)}`, 'nota');
+    } else textoEn(fila, 'p', 'Sin cobros', 'nota');
+  }
+  textoEn(cuerpo, 'h3', 'Meses anteriores');
+  if (!meses.length) textoEn(cuerpo, 'p', 'Todavía no hay meses anteriores.', 'nota');
+  for (const m of meses) {
+    const boton = textoEn(cuerpo, 'button', '', 'mes-anterior');
+    boton.type = 'button';
+    textoEn(boton, 'span', `${nombreMes(m.mes)} ›`);
+    textoEn(boton, 'span', `La tienda cobró ${pesos(m.cobrado)} · ganaste ${pesos(m.ganado)}`, 'nota');
+    boton.addEventListener('click', () => { $('dlg-mes').close(); verMes(m.mes); });
+  }
+  $('dlg-mes').showModal();
+  $('dlg-mes').scrollTop = 0;
+  $('titulo-mes').focus();
+}
+$('mi-mes').addEventListener('click', abrirMes);
+$('cerrar-mes').addEventListener('click', () => $('dlg-mes').close());
+const mesMas = (mes, n) => { const [anio, num] = mes.split('-').map(Number); return new Date(Date.UTC(anio, num - 1 + n, 15)).toISOString().slice(0, 7); };
+// En el botón el mes va corto («noviembre»); con el año solo si no es el de hoy.
+const mesCorto = (mes, hoy) => (mes.slice(0, 4) === hoy.slice(0, 4) ? nombreMes(mes).split(' ')[0] : nombreMes(mes));
+// `enfocar`: la clave del grupo que ella acaba de tocar; su encabezado conserva el foco y queda a la vista.
+function pintarMias(datos, enfocar = '') {
+  const { pedidos, mi_mes, vista } = datos;
+  const lista = $('lista-mias'), ahora = Date.now();
+  vigiaFotos?.disconnect();
   lista.replaceChildren();
-  if (!pedidos.length) return void textoEn(lista, 'p', 'Aquí verás tus ventas. Cuando marques una pieza como vendida, aparece aquí.');
-  const grupos = agruparMias(pedidos), ahora = Date.now();
-  const resumen = textoEn(lista, 'div', '', 'resumen');
-  textoEn(resumen, 'p', `Ventas que la tienda ya cobró: ${pesos(cobradoMias(pedidos))}`, 'fuerte');
-  textoEn(resumen, 'p', `Tu ganancia esta semana: ${pesos(gananciaSemana(pedidos, ahora))} · te pagamos el lunes`, 'fuerte');
-  textoEn(resumen, 'p', `${grupos.esperando.length} esperando pago`);
-  for (const [titulo, lote] of [['Esperando pago', grupos.esperando], ['Ya pagadas', grupos.pagadas], ['Anteriores', grupos.anteriores]]) {
-    if (!lote.length) continue;
-    textoEn(lista, 'h2', titulo, 'grupo');
-    for (const p of lote) lista.append(tarjetaMia(p, ahora));
+  pintarMes(datos);
+  // Buscar y cambiar de mes, justo debajo de «Mi mes».
+  $('buscar-mias').hidden = false;
+  const base = vista.mes ?? mi_mes.mes;
+  $('mes-antes').textContent = `‹ Ver ${mesCorto(mesMas(base, -1), mi_mes.mes)}`;
+  $('mes-antes').dataset.mes = mesMas(base, -1);
+  $('mes-despues').hidden = base >= mi_mes.mes;
+  $('mes-despues').textContent = `Ver ${mesCorto(mesMas(base, 1), mi_mes.mes)} ›`;
+  $('mes-despues').dataset.mes = mesMas(base, 1);
+  // Qué se está viendo cuando no es lo de hoy: otro mes o una búsqueda, con su salida.
+  const otroMes = !vista.q && vista.mes !== mi_mes.mes;
+  $('viendo-mias').hidden = !vista.q && !otroMes;
+  $('viendo-titulo').textContent = vista.q ? `Buscaste «${vista.q}»` : `Ventas de ${nombreMes(vista.mes)}`;
+  $('viendo-texto').textContent = (vista.q ? `${pedidos.length === 1 ? '1 venta' : `${pedidos.length} ventas`}${vista.mes ? ` en ${nombreMes(vista.mes)}` : ''}.`
+    : `La tienda cobró ${pesos(vista.cobrado)} · ganaste ${pesos(vista.ganado)}`)
+    + (vista.hay_mas ? ' Hay más: busca por cliente o código.' : '');
+  $('viendo-salir').textContent = vista.q ? 'Quitar la búsqueda' : 'Volver a este mes';
+  if (!pedidos.length) {
+    return void textoEn(lista, 'p', vista.q ? 'No encontré esa venta. Prueba con otro nombre o código.'
+      : otroMes ? 'No tuviste ventas ese mes.' : 'Aquí verás tus ventas. Cuando marques una pieza como vendida, aparece aquí.');
+  }
+  // Cada grupo con ventas es un renglón plegado con su color, su ícono, su palabra y su cuenta; uno abierto a la vez.
+  const tablero = tableroMias(pedidos, ahora), abierto = grupoAbierto(tablero.grupos);
+  if (!tablero.cuantosPendientes && !vista.q && !otroMes) textoEn(lista, 'p', '✓ No tienes pendientes.', 'nota');
+  for (const g of tablero.grupos) {
+    const seccion = textoEn(lista, 'section', '', 'grupo-mias'), esta = g.clave === abierto;
+    const cab = textoEn(textoEn(seccion, 'h3', ''), 'button', '', `cab-grupo tono-${g.clase}`);
+    cab.type = 'button';
+    cab.id = `cab-${g.clave}`;
+    cab.setAttribute('aria-expanded', String(esta));
+    cab.setAttribute('aria-controls', `grupo-${g.clave}`);
+    textoEn(cab, 'span', g.icono).setAttribute('aria-hidden', 'true');
+    textoEn(cab, 'span', g.titulo, 'tit');
+    textoEn(textoEn(cab, 'span', String(g.pedidos.length), `cuenta tono-${g.clase}`), 'span', g.pedidos.length === 1 ? ' venta' : ' ventas', 'sr-only');
+    textoEn(cab, 'span', esta ? '▴' : '▾', 'flecha').setAttribute('aria-hidden', 'true');
+    cab.addEventListener('click', () => { recordarAbierto(esta ? '' : g.clave); pintarMias(datosMias, g.clave); });
+    const cuerpo = textoEn(seccion, 'div', '');
+    cuerpo.id = `grupo-${g.clave}`;
+    cuerpo.setAttribute('role', 'region');
+    cuerpo.setAttribute('aria-labelledby', cab.id);
+    cuerpo.hidden = !esta;
+    if (!esta) continue;
+    // Un grupo largo (un mes con cien ventas) pinta las primeras y deja el resto detrás de un toque.
+    const todas = completasMias.has(g.clave) || g.pedidos.length <= CUANTAS_MIAS;
+    for (const p of todas ? g.pedidos : g.pedidos.slice(0, CUANTAS_MIAS)) cuerpo.append(renglonMia(p, ahora));
+    if (todas) continue;
+    const mas = textoEn(cuerpo, 'button', `Ver las ${g.pedidos.length}`, 'mas-mias');
+    mas.type = 'button';
+    mas.addEventListener('click', () => { completasMias.add(g.clave); pintarMias(datosMias, g.clave); });
+  }
+  const tocado = enfocar && $(`cab-${enfocar}`);
+  if (tocado) {
+    tocado.focus({ preventScroll: true });
+    // Al cerrarse el grupo de arriba, el que tocó sube: si quedó fuera de la pantalla se trae de vuelta.
+    if (tocado.getBoundingClientRect().top < 0) tocado.scrollIntoView({ block: 'start' });
   }
 }
 async function cargarMias() {
-  if (cargandoMias) return;
+  if (cargandoMias) { otraCargaMias = true; return; }   // cambió lo que se pide mientras cargaba: se vuelve a pedir al terminar
   cargandoMias = true;
   try {
-    pintarMias((await api('/api/vender/mios')).pedidos);
+    const consulta = new URLSearchParams(Object.entries(vistaMias).filter(([, valor]) => valor)).toString();
+    datosMias = await api('/api/vender/mios' + (consulta ? `?${consulta}` : ''));
+    pintarMias(datosMias);
     listaAlDia();
   } catch (e) { decir('aviso', mensaje(e), true); }
-  finally { cargandoMias = false; }
+  finally {
+    cargandoMias = false;
+    if (otraCargaMias) { otraCargaMias = false; cargarMias(); }
+  }
 }
+$('form-buscar-mias').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = $('q-mias').value.replace(/\s+/g, ' ').trim();
+  if (q.length < 2 && !/\d/.test(q)) return decir('aviso-buscar-mias', 'Escribe el nombre de tu cliente, la pieza o el código.', true);
+  decir('aviso-buscar-mias', '');
+  vistaMias = { mes: '', q };
+  abiertoVista = null;
+  completasMias = new Set();
+  cargarMias().then(subirMias);
+});
+$('viendo-salir').addEventListener('click', () => verMes(''));
+for (const id of ['mes-antes', 'mes-despues']) $(id).addEventListener('click', () => verMes($(id).dataset.mes === datosMias?.mi_mes.mes ? '' : $(id).dataset.mes));
 /* ---------- Mandar el pago de un cliente (#609) ---------- */
 
 let pagoFolio = null, pagoCliente = '', intentoPago = null, enviandoPago = false;
@@ -881,16 +1297,27 @@ $('cancelar-mia-si').addEventListener('click', async () => {
   cargarMias();
 });
 $('mios').addEventListener('change', () => { if (cargandoInteresados) return; cursoresInteresados = [null]; cargarInteresados(); });
+$('mi-tienda-interesados').addEventListener('change', () => { if (cargandoInteresados) return; cursoresInteresados = [null]; cargarInteresados(); });
 $('anteriores-interesados').addEventListener('click', () => { cursoresInteresados.pop(); cargarInteresados(); });
 $('mas-interesados').addEventListener('click', () => { cursoresInteresados.push(siguienteInteresados); cargarInteresados(); });
 
 $('preparar').addEventListener('click', () => prepararEnvio([...seleccion.values()]));
+// #987: la frase que abre el texto (la escribe el modelo la primera vez y queda guardada). Compartir nunca depende de ella:
+// sin respuesta, error o más de 10 s, el texto sigue con el nombre y no se muestra nada.
+async function ponerFrase(p) {
+  if (p.descripcion_venta) return;
+  try {
+    const { descripcion } = await api('/api/vender/descripcion', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: p.id }), signal: AbortSignal.timeout?.(10_000) });
+    if (typeof descripcion === 'string') p.descripcion_venta = descripcion;
+  } catch { /* el nombre basta */ }
+}
 async function prepararEnvio(lista) {
   const version = ++preparacion;
   envio = [...lista];
   archivos = [];
   $('vista-previa').replaceChildren();
-  $('texto-compartir').value = textoWhatsApp(envio, revendedora);
+  $('texto-compartir').value = textoWhatsApp(envio);
   $('abrir-wa').href = `https://wa.me/?text=${encodeURIComponent($('texto-compartir').value)}`;
   $('abrir-wa').hidden = true;
   $('mas-compartir').open = false;
@@ -907,7 +1334,7 @@ async function prepararEnvio(lista) {
       if (!p) throw new Error(`La pieza ${seleccionada.codigo} ya no está disponible. Quítala y vuelve a intentar.`);
       envio[n] = p;
       if (seleccion.has(p.id)) seleccion.set(p.id, p);
-      const archivo = await crearTarjeta(p);
+      const [archivo] = await Promise.all([crearTarjeta(p), ponerFrase(p)]);   // #987: la frase se pide mientras se dibuja la foto
       if (version !== preparacion || !$('dlg-compartir').open) return;
       archivos.push(archivo);
       const url = URL.createObjectURL(archivo);
@@ -916,7 +1343,7 @@ async function prepararEnvio(lista) {
       img.src = url; img.alt = `Tarjeta ${p.codigo} · ${pesos(p.precio)}`;
       $('vista-previa').append(img);
     }
-    $('texto-compartir').value = textoWhatsApp(envio, revendedora);
+    $('texto-compartir').value = textoWhatsApp(envio);
     $('abrir-wa').href = `https://wa.me/?text=${encodeURIComponent($('texto-compartir').value)}`;
     $('abrir-wa').hidden = false;
     decir('aviso-compartir', 'Fotos listas. Revisa precio y código antes de enviar.');
@@ -995,6 +1422,7 @@ function prepararVista(yo) {
     new Option('Todas las tiendas', ''));
   $('vista-tienda-sel').value = miTienda;
   $('vista-tienda').hidden = false;
+  if (miTienda) $('mi-tienda-interesados').closest('label').hidden = false;   // #1161 (VEN-12)
   $('categoria').closest('div').hidden = true;   // la categoría ya está arriba, siempre a la vista
   consulta = consultaDePersonal();
 }
@@ -1010,6 +1438,7 @@ try {
     const recoge = $('vendida-recoge');
     recoge?.replaceChildren(...yo.tiendas.map((t) => new Option(t.nombre, t.clave)));
     if (recoge && yo.tiendas.some((t) => t.clave === yo.tienda)) recoge.value = yo.tienda;
+    tiendasRecoge = yo.tiendas; tiendaCuenta = yo.tienda ?? '';   // #1161 (VEN-01): cada venta parte de donde está la pieza (abrirVendida)
   }
   if (revendedora) modoRevendedora(); else { $('acciones-interesado').classList.add('columna'); prepararVista(yo); }
   try { compartidas = new Set(JSON.parse(localStorage.getItem(`vender-compartidas:${correo}`) || '[]')); } catch { /* sin memoria */ }

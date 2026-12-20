@@ -137,6 +137,67 @@ test('dos dueños quitandose el rol a la vez: uno pasa y el otro no; nunca queda
   assert.equal(duenos(), 1);
 });
 
+test('#1161 aprobar una solicitud de acceso pone tienda y caja (R2 incluida) y reactivar a alguien de baja no revive su PIN', async (t) => {
+  const { db, env, pedir } = tienda(); t.after(() => db.close());
+  const como = (correo: string) => { (env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = correo; };
+  const solicitud = (id: string, correo: string, datos = '{}') => db.prepare(
+    `insert into solicitudes (id, tipo, correo, nombre, justificacion, datos, creado_en) values (?, 'acceso', ?, 'Nueva', 'cajera', ?, '')`).run(id, correo, datos);
+  const cuenta = (correo: string) => db.prepare('select roles, activo, tienda, caja, pin_hash from usuarios where correo = ?').get(correo) as Record<string, unknown> | undefined;
+
+  // La persona dice su tienda al pedir acceso; queda en `datos` para que gerencia la vea.
+  como('rosa@prueba.mx');
+  assert.equal((await pedir('/api/solicitudes/acceso', { nombre: 'Rosa', justificacion: 'cajera de Romero', tienda: 'romero' })).status, 201);
+  assert.equal((await pedir('/api/solicitudes/acceso', { nombre: 'Rosa', justificacion: 'otra vez', tienda: 'narnia' })).status, 200);
+  como(DUENO);
+  const { id: idRosa, datos } = db.prepare("select id, datos from solicitudes where correo = 'rosa@prueba.mx'").get() as { id: string; datos: string };
+  assert.deepEqual(JSON.parse(datos), {}, 'lo que no es tienda no se guarda');
+
+  // Computadora sin tienda: 400 (R2) y la solicitud sigue pendiente; caja de otra tienda: 400.
+  solicitud('s-pc', 'pc@prueba.mx');
+  assert.equal((await pedir('/api/solicitudes/s-pc/resolver', { aprobar: true, roles: ['computadora'] })).status, 400);
+  assert.equal((await pedir('/api/solicitudes/s-pc/resolver', { aprobar: true, roles: ['computadora'], tienda: '' })).status, 400);
+  assert.equal(cuenta('pc@prueba.mx'), undefined);
+  assert.equal((await pedir(`/api/solicitudes/${idRosa}/resolver`, { aprobar: true, roles: ['cajero'], tienda: 'romero', caja: 'Caja 1' })).status, 400);
+  const ok = await pedir(`/api/solicitudes/${idRosa}/resolver`, { aprobar: true, roles: ['cajero'], tienda: 'romero', caja: 'Romero 1' });
+  assert.equal(ok.status, 200, JSON.stringify(ok.cuerpo));
+  assert.deepEqual({ ...cuenta('rosa@prueba.mx') }, { roles: 'cajero', activo: 1, tienda: 'romero', caja: 'Romero 1', pin_hash: '' });
+  assert.equal((await pedir('/api/solicitudes/s-pc/resolver', { aprobar: true, roles: ['computadora'], tienda: 'salk' })).status, 200);
+  assert.equal(cuenta('pc@prueba.mx')!.tienda, 'salk');
+  // Cliente viejo (sin tienda ni caja): como antes.
+  solicitud('s-viejo', 'viejo@prueba.mx');
+  assert.equal((await pedir('/api/solicitudes/s-viejo/resolver', { aprobar: true, roles: ['cajero'] })).status, 200);
+  assert.equal(cuenta('viejo@prueba.mx')!.tienda, '');
+
+  // SEG-10: Rosa tiene PIN, se le da de baja, pide acceso otra vez y se aprueba: el PIN viejo ya no abre la caja.
+  assert.equal((await pedir('/api/cuentas/pin', { correo: 'rosa@prueba.mx', pin: '482913' }, 'PUT')).status, 200);
+  assert.notEqual(cuenta('rosa@prueba.mx')!.pin_hash, '');
+  assert.equal((await pedir('/api/cuentas', { correo: 'rosa@prueba.mx', nombre: 'Rosa', roles: ['cajero'], activo: false }, 'PUT')).status, 200);
+  como('rosa@prueba.mx');
+  assert.equal((await pedir('/api/solicitudes/acceso', { nombre: 'Rosa', justificacion: 'regreso' })).status, 201);
+  como(DUENO);
+  const idOtra = (db.prepare("select id from solicitudes where correo = 'rosa@prueba.mx' and estado = 'pendiente'").get() as { id: string }).id;
+  assert.equal((await pedir(`/api/solicitudes/${idOtra}/resolver`, { aprobar: true, roles: ['cajero'] })).status, 200);
+  assert.equal(cuenta('rosa@prueba.mx')!.pin_hash, '', 'sin PIN: gerencia le pone uno nuevo');
+  assert.equal((await pedir('/api/cuentas')).cuerpo.usuarios.find((u: any) => u.correo === 'rosa@prueba.mx').tiene_pin, false);
+  assert.notEqual((await pedir('/api/cajeros/entrar', { correo: 'rosa@prueba.mx', pin: '482913' })).status, 200);
+  // Una cuenta activa que se reaprueba (alta por otra vía) conserva su PIN.
+  assert.equal((await pedir('/api/cuentas/pin', { correo: 'rosa@prueba.mx', pin: '482913' }, 'PUT')).status, 200);
+  solicitud('s-activa', 'rosa@prueba.mx');
+  assert.equal((await pedir('/api/solicitudes/s-activa/resolver', { aprobar: true, roles: ['cajero'] })).status, 200);
+  assert.notEqual(cuenta('rosa@prueba.mx')!.pin_hash, '');
+});
+
+test('#1161 /cuentas: la solicitud de acceso trae tienda y caja, y una primera carga fallida no deja la página en blanco ni sin sondeo', () => {
+  const html = readFileSync('public/cuentas.html', 'utf8');
+  const guion = html.slice(html.indexOf('<script type="module">'));
+  assert.doesNotMatch(guion, /^await cargar\(\);/m, 'un await cargar() suelto rechaza el módulo y el setInterval nunca arranca');
+  assert.ok(guion.indexOf('setInterval(') < guion.indexOf('await Promise.all([arrancar()'), 'el sondeo arranca antes de esperar la carga');
+  assert.match(guion, /textContent: 'Reintentar'/);
+  assert.match(guion, /\$\{selectorTienda\(tiendaPedida\(s\)\)\}/);
+  assert.match(guion, /tienda: nodo\.querySelector\('\[data-campo="tienda"\]'\)\.value, caja:/);
+  assert.match(readFileSync('public/sin-acceso.html', 'utf8'), /¿En qué tienda trabajas\?/);
+});
+
 test('Editar inventario: solo gerencia lo guarda; se lee en cuentas y yo; cliente anterior conserva la casilla', async (t) => {
   const { db, env, pedir } = tienda(); t.after(() => db.close());
   const cuenta = { correo:'cap@prueba.mx', nombre:'Captura', roles:['capturista'] };
@@ -165,6 +226,27 @@ test('Editar inventario: solo gerencia lo guarda; se lee en cuentas y yo; client
   const html = readFileSync('public/cuentas.html', 'utf8');
   assert.match(html, /data-campo="editar_inventario".*Editar inventario/);
   assert.match(html, /editar_inventario: nodo.querySelector\('\[data-campo="editar_inventario"\]'\).checked/);
+});
+
+test('#995 /cuentas: la fila no usa la cuadrícula fija que aplastaba nombre y correo; el alta captura el celular sin borrar uno existente', () => {
+  const html = readFileSync('public/cuentas.html', 'utf8');
+  const estilo = html.slice(html.indexOf('<style>'), html.indexOf('</style>'));
+  // La regla vieja tenía 8 columnas para 9 hijos y las «auto» se comían el ancho del nombre.
+  assert.doesNotMatch(estilo, /\.fila\s*\{[^}]*grid-template-columns:[^;]*auto/);
+  assert.match(estilo, /\.controles\s*\{[^}]*grid-column:\s*1\s*\/\s*-1[^}]*flex-wrap:\s*wrap/);
+  assert.match(estilo, /input\[type=tel\]/, 'la casilla de celular lleva el mismo estilo que las demás');
+  // Cada fila (usuario y alta) son exactamente: quién, permisos y el renglón de controles.
+  const fila = html.slice(html.indexOf('datos.usuarios.map((u) => `'), html.indexOf("`).join('');", html.indexOf('datos.usuarios.map((u) => `')));
+  for (const parte of ['class="quien"', 'class="permisos"', 'class="controles"']) {
+    assert.ok(fila.includes(parte), `fila de usuario: ${parte}`);
+    assert.ok(html.slice(html.indexOf('id="alta"'), html.indexOf('id="aviso-alta"')).includes(parte), `alta: ${parte}`);
+  }
+  const controles = fila.slice(fila.indexOf('class="controles"'));
+  for (const parte of ['${selectorTienda(', '${selectorCaja(', 'data-campo="pin"', 'data-campo="telefono"', 'data-campo="activo"', 'data-accion="guardar"'])
+    assert.ok(controles.includes(parte), `${parte} va en los controles`);
+  assert.match(html.slice(html.indexOf('id="alta"')), /data-campo="telefono"/);
+  assert.match(html, /\.\.\.\(telefono \? \{ telefono \} : \{\}\)/, 'el alta solo manda el teléfono si se escribió');
+  for (const rol of ['Finanzas', 'Auxiliar', 'Revendedora', 'Inversionista']) assert.match(html, new RegExp(`: '${rol}'`));
 });
 
 test('schema + todas las migraciones en prueba-d1 deja el permiso completo y cerrado por omisión', (t) => {
@@ -233,4 +315,39 @@ test('inversionista (#610): solo GET /tablero y GET /api/tablero; todo lo demas 
   assert.equal(puede(usuario(['revendedora']), permiso('/api/tablero', 'GET')), false);
   assert.equal(puede(usuario(['inversionista'], false), permiso('/tablero', 'GET')), false);
   assert.deepEqual(leerRoles('inversionista, socio'), ['inversionista']);   // «socio» no es un rol
+});
+
+test('#1161 la portada abre a todo rol interno (auxiliar, FEP, supervisor); revendedora, inversionista y computadora siguen fuera', () => {
+  for (const rol of ['cajero', 'capturista', 'auxiliar', 'finanzas', 'supervisor', 'dueno'] as const) {
+    assert.equal(puede(usuario([rol]), permiso('/', 'GET')), true, `/ ${rol}`);
+    assert.equal(puede(usuario([rol]), permiso('/index.html', 'GET')), true, `/index ${rol}`);
+  }
+  for (const rol of ['revendedora', 'inversionista', 'computadora', 'entrenamiento'] as const) {
+    assert.equal(puede(usuario([rol]), permiso('/', 'GET')), false, `/ ${rol}`);
+  }
+  assert.equal(puede(usuario(['auxiliar'], false), permiso('/', 'GET')), false, 'cuenta inactiva');
+  // La tarjeta «Dinero» se enseña a FEP (#910), que sí abre /dinero.
+  const portada = readFileSync('public/index.html', 'utf8');
+  assert.match(portada, /href="\/dinero" data-roles="finanzas"/);
+  assert.equal(puede(usuario(['finanzas']), permiso('/dinero', 'GET')), true);
+});
+
+test('#1076 /piso y confirmar-existencia: roles internos autorizados, externos fuera', () => {
+  for (const rol of ['cajero', 'capturista', 'computadora', 'auxiliar', 'supervisor', 'dueno'] as const) {
+    const u = usuario([rol]);
+    assert.equal(puede(u, permiso('/piso', 'GET')), true, `GET /piso ${rol}`);
+    assert.equal(puede(u, permiso('/api/ml/piso/confirmar', 'POST')), true, `POST confirmar ${rol}`);
+    assert.equal(puede(u, permiso('/api/ml/piso/resumen', 'GET')), true, `GET resumen ${rol}`);
+    assert.equal(puede(u, permiso('/api/foto/abc', 'GET')), true, `GET foto ${rol}`);
+  }
+  for (const rol of ['finanzas', 'revendedora', 'inversionista'] as const) {
+    const u = usuario([rol]);
+    assert.equal(puede(u, permiso('/piso', 'GET')), false, `GET /piso ${rol}`);
+    assert.equal(puede(u, permiso('/api/ml/piso/confirmar', 'POST')), false, `POST confirmar ${rol}`);
+    assert.equal(puede(u, permiso('/api/ml/piso/resumen', 'GET')), false, `GET resumen ${rol}`);
+  }
+  // confirmar-existencia sigue la misma regla de inventario (capturista/finanzas/dueno) y /api/foto/x requiere estar activo.
+  assert.equal(puede(usuario(['capturista']), permiso('/api/piezas/uuid/confirmar-existencia', 'POST')), true);
+  assert.equal(puede(usuario(['finanzas']), permiso('/api/piezas/uuid/confirmar-existencia', 'POST')), true);
+  assert.equal(puede(usuario(['cajero']), permiso('/api/piezas/uuid/confirmar-existencia', 'POST')), false);
 });

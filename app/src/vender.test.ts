@@ -5,11 +5,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { runInNewContext } from 'node:vm';
 import { tienda, DUENO, datosTransferencia } from './prueba-d1.ts';
-import { olvidarVentasRecomendadas, olvidarLlamativas } from './vender.ts';
+import { olvidarVentasRecomendadas, olvidarLlamativas, limpiarFrase } from './vender.ts';
 import { permiso, puede, esDeCaja, type Rol } from './cuentas.ts';
 import * as venta from '../public/venta.js';
 import { textoWhatsApp, telefonoInteresado, codigoDeRespuesta, enlaceApartar, textoSeguimiento, compartirTarjetas, crearTarjeta, partirNombre,
-  fechaLegible, horaLegible, tituloLista, textoAvisoCliente, textoBienvenidaSocio, enlaceCliente, estadoMia, agruparMias, cobradoMias } from '../public/vender.js';
+  fechaLegible, horaLegible, tituloLista, textoAvisoCliente, textoBienvenidaSocio, enlaceCliente, estadoMia, agruparMias,
+  GRUPOS_MIAS, grupoMia, tableroMias, urgeMia, pasoMia, historiaMia, avanceEscalon, textoFaltaEscalon, escalonDe, comisionMes, gananciasDe, mesesDe,
+  diaLegible, semanaLegible, nombreMes, tiendaSugerida, notaRecoge, otraLaQuiere } from '../public/vender.js';
 
 function pieza(db: DatabaseSync, cambios: Record<string, unknown> = {}) {
   const id = crypto.randomUUID();
@@ -29,79 +31,52 @@ function usuario(db: DatabaseSync, correo: string, rol: Rol, nombre = 'Marta') {
     .run(correo, nombre, rol, rol === 'computadora' ? 'soledad' : '');   // R2 de #793: la computadora cobra solo con tienda
 }
 
-test('texto de una pieza: centavos, antes, talla, acentos y cierre exactos', () => {
-  assert.equal(textoWhatsApp([{ nombre: 'Blusa de algodón', talla: 'M', precio: 20050, precio_lista: 30000, codigo: 'ED-1234' }]),
-    '🛍️ Blusa de algodón · Talla M\n💵 $200.50 (antes $300)\n🔖 ED-1234\n🔗 https://eldolaron.com/?pieza=ED-1234#catalogo\n'
-    + 'Apártala con $100 por 7 días: responde con el código.\n🚚 Envíos todos los viernes.\n📍 Jardín Hidalgo 129, Soledad · todos los días de 11 a 8');
-  const simple = textoWhatsApp([{ nombre: 'Jarrón\n azul', talla: null, precio: 10000, precio_lista: 10000, codigo: 'ED-1' }]);
-  assert.match(simple, /^🛍️ Jarrón azul\n💵 \$100\n/);
-  assert.ok(!simple.includes('antes') && !simple.includes('Talla'));
-  assert.throws(() => textoWhatsApp([]));
-  assert.throws(() => textoWhatsApp(Array(11).fill({})));
+test('#985 texto de una pieza: nombre, talla (sin marca), remate de emojis, precio con «antes», código; sin enlace ni cierre', () => {
+  assert.equal(textoWhatsApp([{ nombre: 'Blusa de algodón', marca: 'Ejemplo', talla: 'M', precio: 20050, precio_lista: 30000, codigo: 'ED-001234' }]),
+    'Blusa de algodón 🔥🔥🔥\nTalla M\n$200.50 (antes $300)\nED-001234');   // 1234 % 4 = 2
+  // La marca no se comparte (aunque la pieza la tenga). El renglón de la talla solo sale si hay talla; precio de lista igual o menor no lleva «antes».
+  const base = { nombre: 'Jarrón\n azul', precio: 10000, precio_lista: 10000, codigo: 'ED-1' };
+  assert.equal(textoWhatsApp([{ ...base, marca: ' Target ', talla: null }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, marca: '', talla: ' 28 ' }]), 'Jarrón azul 😍😍😍\nTalla 28\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, marca: 'Target', talla: '28' }]), textoWhatsApp([{ ...base, marca: '', talla: '28' }]), 'con o sin marca, el mismo texto');
+  assert.ok(!textoWhatsApp([{ ...base, marca: 'Target', talla: 'M' }]).includes('Target'));
+  assert.equal(textoWhatsApp([{ ...base, marca: '', talla: null }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
+  assert.equal(textoWhatsApp([{ ...base, precio_lista: 5000 }]), 'Jarrón azul 😍😍😍\n$100\nED-1');
+  // Lo retirado a propósito: ni enlace, ni apartado, envíos o dirección (también para la revendedora). Los emojis son solo el remate del nombre.
+  const texto = textoWhatsApp([{ ...base, marca: 'Target', talla: 'M', precio_lista: 30000, tiendas: ['Avenida Salk'] }]);
+  assert.ok(!/https?:|Apártala|Envíos|Hidalgo|7 días|\$100 por/u.test(texto), texto);
+  assert.throws(() => textoWhatsApp([]), /de 1 a 10 piezas/);
+  assert.throws(() => textoWhatsApp(Array(11).fill({})), /de 1 a 10 piezas/);
 });
 
-test('texto para revendedora: sin el apartado con $100 por 7 días y sin prometer anticipo (#575)', () => {
-  const pieza = { nombre: 'Blusa', talla: 'M', precio: 20000, precio_lista: 30000, codigo: 'ED-1234' };
-  const texto = textoWhatsApp([pieza], true);
-  assert.ok(texto.includes('Apártala: responde con el código.'));
-  assert.ok(!/15 %|7 días|\$100/.test(texto));
-  assert.ok(texto.includes('Envíos todos los viernes') && texto.includes('Jardín Hidalgo 129'));
-  assert.ok(!/\$100|7 días/.test(textoWhatsApp([pieza, pieza], true)));
-  assert.match(textoWhatsApp([pieza]), /\$100 por 7 días/);   // la caja no cambia
+test('#985 el remate del nombre rota con los dígitos del código (módulo 4) y sin dígitos es el primero', () => {
+  const con = (codigo: string) => textoWhatsApp([{ codigo, nombre: 'Blusa de algodón', precio: 20000, precio_lista: 20000 }]).split('\n')[0];
+  assert.equal(con('ED-001236'), 'Blusa de algodón 🤩🤩🤩');   // 1236 % 4 = 0
+  assert.equal(con('ED-001237'), 'Blusa de algodón 😍😍😍');   // 1
+  assert.equal(con('ED-001234'), 'Blusa de algodón 🔥🔥🔥');   // 2
+  assert.equal(con('ED-001235'), 'Blusa de algodón ✨✨✨');   // 3
+  assert.equal(con('ED-4'), 'Blusa de algodón 🤩🤩🤩');
+  assert.equal(con('SK'), 'Blusa de algodón 🤩🤩🤩');   // sin dígitos
+  assert.equal(con('ED-001234'), con('ED-001234'), 'la misma pieza siempre lleva el mismo remate');
+});
+
+test('#985 varias piezas: un renglón por pieza con la talla si existe y sin marca, sin cierre, hasta diez', () => {
+  assert.equal(textoWhatsApp([
+    { codigo: 'ED-001234', nombre: 'Blusa de algodón', marca: 'Ejemplo', talla: 'M', precio: 20000, precio_lista: 30000 },
+    { codigo: 'ED-001235', nombre: 'Bolsa  tejida', marca: '', talla: null, precio: 15050, precio_lista: 15050 },
+    { codigo: 'ED-001236', nombre: 'Playera', marca: '', talla: 'L', precio: 12000, precio_lista: 12000 },
+  ]), 'ED-001234 · Blusa de algodón · Talla M · $200\nED-001235 · Bolsa tejida · $150.50\nED-001236 · Playera · Talla L · $120');
+  const diez = textoWhatsApp(Array.from({ length: 10 }, (_, n) => ({ codigo: `ED-${n}`, nombre: 'Blusa', precio: 10001, precio_lista: 20000 })));
+  assert.equal(diez.split('\n').length, 10);
+  assert.ok(diez.startsWith('ED-0 · Blusa · $100.01\nED-1'));
+  assert.ok(!/antes|https?:|Apártala|[\u{1F300}-\u{1FAFF}✨]/u.test(diez), 'varias: renglones sin emojis');
+});
+
+test('el seguimiento a un interesado de la revendedora no promete el anticipo (#575)', () => {
   const i = { cliente: 'Ana', nombre: 'Blusa', codigo: 'ED-1', disponibilidad: 'Disponible' };
   assert.ok(!/\$100|7 días/.test(textoSeguimiento(i, true)));
   assert.match(textoSeguimiento(i), /\$100 por 7 días/);
-});
-
-test('varias piezas: una línea por pieza y un solo cierre, hasta diez', () => {
-  const piezas = Array.from({ length: 10 }, (_, n) => ({ codigo: `ED-${n}`, nombre: 'Blusa', precio: 10001, precio_lista: 20000 }));
-  const texto = textoWhatsApp(piezas);
-  assert.equal(texto.split('\n').length, 13);   // 10 piezas (con su enlace, #590) + apartado + envíos + dirección
-  assert.equal(texto.match(/Apártala/g)?.length, 1);
-  assert.ok(texto.startsWith('ED-0 · Blusa · $100.01 · https://eldolaron.com/?pieza=ED-0#catalogo\nED-1'));
-});
-
-test('#875: la dirección y el horario solo salen para piezas de Soledad; las otras tiendas dicen su nombre y nada más', () => {
-  const base = { nombre: 'Blusa', talla: 'M', precio: 20000, precio_lista: 20000 };
-  const soledad = { ...base, codigo: 'ED-1', tiendas: ['Soledad'] };
-  const salk = { ...base, codigo: 'ED-2', tiendas: ['Avenida Salk'] };
-  const romero = { ...base, codigo: 'ED-3', tiendas: ['Coronel Romero'] };
-  const ambas = { ...base, codigo: 'ED-4', tiendas: ['Soledad', 'Avenida Salk'] };
-  const viejo = { ...base, codigo: 'ED-5' };   // caché o servidor anterior: sin `tiendas`
-  const DIRECCION = /Jardín Hidalgo 129|11 a 8/;
-  const cierre = (t: string) => t.split('\n').at(-1);
-  // Una pieza.
-  assert.equal(cierre(textoWhatsApp([soledad])), '📍 Jardín Hidalgo 129, Soledad · todos los días de 11 a 8');
-  assert.equal(cierre(textoWhatsApp([viejo])), '📍 Jardín Hidalgo 129, Soledad · todos los días de 11 a 8');
-  assert.equal(textoWhatsApp([viejo]), textoWhatsApp([{ ...viejo, tiendas: [] }]));
-  assert.equal(cierre(textoWhatsApp([ambas])), '📍 Jardín Hidalgo 129, Soledad · todos los días de 11 a 8');
-  for (const [pieza, nombre] of [[salk, 'Avenida Salk'], [romero, 'Coronel Romero']] as const) {
-    const texto = textoWhatsApp([pieza]);
-    assert.equal(cierre(texto), `📍 Está en El Dolarón ${nombre}`);
-    assert.ok(!DIRECCION.test(texto), 'no inventa dirección ni horario');
-    assert.match(texto, /Envíos todos los viernes/);
-  }
-  assert.ok(!DIRECCION.test(textoWhatsApp([salk], true)));
-  // Varias de la misma tienda: igual que hoy, sin renglones extra.
-  const dos = textoWhatsApp([soledad, viejo]);
-  assert.equal(dos.split('\n').length, 5);
-  assert.ok(!dos.includes('📍 Soledad'));
-  // Varias solo de otras tiendas: cada renglón dice la suya y no hay dirección.
-  const fuera = textoWhatsApp([salk, romero]);
-  assert.ok(!DIRECCION.test(fuera));
-  assert.match(fuera, /ED-2 · Blusa · \$200 · \S+ · 📍 Avenida Salk\n/);
-  assert.match(fuera, /ED-3 · Blusa · \$200 · \S+ · 📍 Coronel Romero\n/);
-  assert.ok(!cierre(fuera)!.startsWith('📍'));
-  // Mezcla: cada renglón dice dónde está y la dirección se rotula como la de Soledad.
-  const mezcla = textoWhatsApp([soledad, salk, ambas], true);
-  assert.match(mezcla, /ED-1 · Blusa · \$200 · \S+ · 📍 Soledad\n/);
-  assert.match(mezcla, /ED-2 · Blusa · \$200 · \S+ · 📍 Avenida Salk\n/);
-  assert.match(mezcla, /ED-4 · Blusa · \$200 · \S+ · 📍 Soledad\n/);
-  assert.equal(cierre(mezcla), '📍 Soledad: Jardín Hidalgo 129 · todos los días de 11 a 8');
-  assert.equal(mezcla.match(/Jardín Hidalgo 129/g)?.length, 1);
-  assert.equal(mezcla.match(/Apártala/g)?.length, 1);
-  // Sin `tiendas` junto a una pieza de otra tienda: la vieja se cuenta como Soledad.
-  assert.match(textoWhatsApp([viejo, salk]), /ED-5 .* · 📍 Soledad\n/);
 });
 
 test('#875: /vender da Compartir en un toque al personal y «La quiere» termina en «Ya pagó: apartar» o «Solo anotar»', () => {
@@ -307,7 +282,8 @@ test('cola paginada compartida: excluye más de siete días y descartados; mios 
 test('disponibilidad sale de stock y pedidos; apartar sigue exigiendo anticipo y su API existente', async (t) => {
   const { db, pedir, esperar } = tienda(); t.after(() => db.close());
   const p = pieza(db);
-  await pedir('/api/interesados', registro(p.id));
+  // Otra clienta anotada: la de quien aparta se cierra al apartar (#1161 VEN-04); esta sigue y muestra la disponibilidad.
+  await pedir('/api/interesados', registro(p.id, { cliente: 'Bea', telefono: '4447654321' }));
   const leer = async () => (await pedir('/api/interesados')).cuerpo.interesados[0];
   assert.equal((await leer()).disponibilidad, 'Disponible');
   const pedido = { id: crypto.randomUUID(), lineas: [{ producto_id: p.id, cantidad: 1 }], cliente: 'Ana', telefono: '4441234567',
@@ -422,44 +398,93 @@ test('sin Web Share descarga cada imagen y abre WhatsApp con el texto; copiar pu
   assert.equal(new URL(abiertos[0]).searchParams.get('text'), 'Texto & acentos: algodón');
 });
 
-test('tarjeta JPEG 1080 × 1350, foto contain y precio/código/talla/logo sin deformar', async (t) => {
+// #985: la foto completa con su proporción; solo el precio, el código y el logo se dibujan encima.
+async function tarjetaConDobles(t: { after: (fn: () => void) => void }, foto: [number, number], pieza: Record<string, unknown>, medida: (px: number) => number = () => 120) {
   const globals = ['document', 'Image'] as const;
   const previos = globals.map((clave) => [clave, Object.getOwnPropertyDescriptor(globalThis, clave)] as const);
   t.after(() => { for (const [clave, previo] of previos) {
     if (previo) Object.defineProperty(globalThis, clave, previo); else Reflect.deleteProperty(globalThis, clave);
   } });
-  const dibujos: unknown[][] = [], textos: string[] = [];
-  let tachados = 0;
-  const rects: number[][] = [];
-  const ctx = { fillStyle: '', font: '', strokeStyle: '', lineWidth: 0, imageSmoothingQuality: '',
-    fillRect: (...args: number[]) => rects.push(args), drawImage: (...args: unknown[]) => dibujos.push(args), fillText: (texto: string) => textos.push(texto),
-    measureText: () => ({ width: 120 }), beginPath() {}, moveTo() {}, lineTo() {}, stroke() { tachados++; } };
+  const dibujos: number[][] = [], textos: { texto: string; x: number; y: number; font: string; args: number }[] = [], pastillas: { forma: string; args: number[]; relleno: string }[] = [];
+  const rects: number[][] = [], sombras: string[] = [], trazos: string[] = [];
+  let relleno = '', sombra = 'ninguna';
+  const ctx = { font: '', imageSmoothingQuality: '', textBaseline: '', shadowBlur: 0, shadowOffsetY: 0,
+    set fillStyle(v: string) { relleno = v; }, get fillStyle() { return relleno; },
+    set shadowColor(v: string) { sombra = v; }, get shadowColor() { return sombra; },
+    fillRect: (...args: number[]) => rects.push(args), drawImage: (...args: unknown[]) => dibujos.push(args.slice(1) as number[]),
+    fillText: (...args: [string, number, number, number?]) => { textos.push({ texto: args[0], x: args[1], y: args[2], font: ctx.font, args: args.length }); sombras.push(`${sombra}|${ctx.shadowBlur}`); },
+    strokeStyle: '', lineWidth: 0, stroke() { trazos.push(`${ctx.strokeStyle}|${ctx.lineWidth}|${sombra}|${ctx.shadowBlur}`); },
+    measureText: () => ({ width: medida(Number(/(\d+(?:\.\d+)?)px/.exec(ctx.font)?.[1])) }), beginPath() {}, fill() {},
+    roundRect(...args: number[]) { pastillas.push({ forma: 'redonda', args, relleno }); }, rect(...args: number[]) { pastillas.push({ forma: 'recta', args, relleno }); } };
   const canvas = { width: 0, height: 0, getContext: () => ctx,
     toBlob: (fn: (b: Blob) => void, tipo: string, calidad: number) => {
       assert.equal(tipo, 'image/jpeg'); assert.equal(calidad, 0.85); fn(new Blob(['foto'], { type: tipo }));
     } };
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => canvas } });
   Object.defineProperty(globalThis, 'Image', { configurable: true, value: class {
-    naturalWidth = 400; naturalHeight = 800; onload = () => {};
+    naturalWidth = foto[0]; naturalHeight = foto[1]; onload = () => {};
     set src(valor: string) {
       if (valor.includes('logo')) { this.naturalWidth = 600; this.naturalHeight = 156; }
       queueMicrotask(() => this.onload());
     }
   } });
-  const r = await crearTarjeta({ foto: '/api/foto/x', nombre: 'Blusa de algodón', codigo: 'ED-123', precio: 20000, precio_lista: 30000, talla: 'M' });
-  assert.equal(canvas.width, 1080); assert.equal(canvas.height, 1350);
-  assert.equal(r.type, 'image/jpeg'); assert.equal(r.name, 'ED-123.jpg');
-  assert.ok(Math.abs(Number(dibujos[0][3]) - 469) < 1e-9);
-  assert.ok(Math.abs(Number(dibujos[0][4]) - 938) < 1e-9);
+  const archivo = await crearTarjeta(pieza as never);
+  return { archivo, canvas, dibujos, textos, pastillas, rects, sombras, trazos };
+}
+
+test('#985 tarjeta JPEG con la proporción de la foto: foto a lienzo completo, precio en pastilla arriba, código y logo abajo', async (t) => {
+  const pieza = { foto: '/api/foto/x', nombre: 'Blusa de algodón', codigo: 'ED-123', precio: 20000, precio_lista: 30000, talla: 'M', marca: 'Target' };
+  const { archivo, canvas, dibujos, textos, pastillas, rects, sombras, trazos } = await tarjetaConDobles(t, [400, 800], pieza);
+  // 400 × 800: el alto manda (1920 / 800 = 2.4) → 960 × 1920, sin recortar ni dejar barras.
+  assert.equal(canvas.width, 960); assert.equal(canvas.height, 1920);
+  assert.equal(archivo.type, 'image/jpeg'); assert.equal(archivo.name, 'ED-123.jpg');
+  assert.deepEqual(rects, [[0, 0, 960, 1920]]);   // fondo blanco antes de la foto: los recortes traen transparencia
+  const u = 960 / 1080;
+  // Un solo dibujo de foto, a lienzo completo; el segundo es el logo.
   assert.equal(dibujos.length, 2);
-  assert.ok(Math.abs(Number(dibujos[1][3]) / Number(dibujos[1][4]) - 600 / 156) < 0.001);
-  // El logo va directo sobre el azul: ningún rectángulo (solo fondo, franja azul) se pinta tras él.
-  assert.equal(rects.length, 2);
-  assert.deepEqual(rects.map((r) => r[1]), [0, 1000]);
-  assert.equal(Number(dibujos[1][1]) + Number(dibujos[1][3]), 1040);
-  assert.ok(Number(dibujos[1][2]) + Number(dibujos[1][4]) <= 1350);
-  assert.deepEqual(textos, ['Blusa de algodón', '$200', '$300', 'ED-123', 'Talla M']);
-  assert.equal(tachados, 1);
+  assert.deepEqual(dibujos[0], [0, 0, 960, 1920]);
+  const [lx, ly, lw, lh] = dibujos[1];
+  assert.ok(Math.abs(lw / lh - 600 / 156) < 1e-9, 'el logo conserva su proporción');
+  assert.ok(Math.abs(lw - 200 * u) < 1e-9);
+  assert.ok(Math.abs(lx + lw - (960 - 28 * u)) < 1e-9 && Math.abs(ly + lh - (1920 - 28 * u)) < 1e-9, 'pegado abajo a la derecha');
+  // Solo se escriben el precio y el código: ni nombre, ni talla, ni precio anterior tachado.
+  assert.deepEqual(textos.map((x) => x.texto), ['$200', 'ED-123']);
+  assert.ok(textos[0].x < 960 / 2 && textos[0].y < 200, 'el precio va arriba a la izquierda');
+  assert.ok(textos[1].x < 960 / 2 && textos[1].y > 1920 - 200, 'el código va abajo a la izquierda');
+  // #989: precio 900 de 136 px (sobre 1080), pastilla amarilla de la marca redonda, borde blanco y sombra marcada solo en el relleno.
+  assert.equal(textos[0].font, `900 ${136 * u}px system-ui, sans-serif`);
+  assert.equal(pastillas.length, 2);
+  assert.equal(pastillas[0].forma, 'redonda'); assert.equal(pastillas[0].relleno, '#FFD447');
+  const [px, py, pw, ph, pr] = pastillas[0].args;
+  assert.ok(Math.abs(px - 36 * u) < 1e-9 && Math.abs(py - 36 * u) < 1e-9 && Math.abs(pw - (120 + 72 * u)) < 1e-9);
+  assert.ok(Math.abs(ph - 1.45 * 136 * u) < 1e-9 && Math.abs(pr - 0.3 * ph) < 1e-9);
+  assert.ok(Math.abs(textos[0].y - (py + ph / 2)) < 1e-9, 'precio centrado verticalmente en la pastilla');
+  assert.equal(textos[0].args, 3, 'sin maxWidth: no se deforma la letra');
+  assert.deepEqual(trazos, [`#fff|${8 * u}|transparent|0`], 'borde blanco sin sombra');
+  assert.equal(pastillas[1].relleno, 'rgba(255,255,255,.85)');
+  assert.ok(sombras.every((s) => s === 'transparent|0'), sombras.join());   // la sombra se apaga antes de escribir
+});
+
+test('#989 tarjeta: un precio largo reduce la letra para caber en vez de comprimirla con maxWidth', async (t) => {
+  // Con 10 px de ancho por px de letra, $1,250.50 mediría 1360 a 136 px: no cabe en 1080 - 2 × 72.
+  const { textos, pastillas, canvas } = await tarjetaConDobles(t, [1000, 1000], { foto: '/x', nombre: 'Abrigo', codigo: 'ED-3', precio: 125050 }, (px) => px * 10);
+  assert.equal(canvas.width, 1080);
+  assert.equal(textos[0].texto, '$1,250.50');
+  const letra = Number(/(\d+(?:\.\d+)?)px/.exec(textos[0].font)![1]);
+  assert.ok(letra < 136, `la letra bajó: ${letra}`);
+  assert.ok(Math.abs(letra * 10 - (1080 - 144)) < 1e-6, 'ocupa justo el espacio disponible');
+  assert.equal(textos[0].args, 3);
+  const [px, , pw] = pastillas[0].args;
+  assert.ok(px + pw <= 1080 - 36 + 1e-9, 'la pastilla respeta el margen derecho');
+});
+
+test('#985 tarjeta: el lienzo se ajusta a la foto, horizontal o cuadrada, y nunca pasa de 1080 × 1920', async (t) => {
+  const horizontal = await tarjetaConDobles(t, [1600, 900], { foto: '/x', nombre: 'Lámpara', codigo: 'ED-1', precio: 9900 });
+  assert.equal(horizontal.canvas.width, 1080); assert.equal(horizontal.canvas.height, 608);   // 900 × 1080 / 1600 = 607.5
+  assert.deepEqual(horizontal.dibujos[0], [0, 0, 1080, 608]);
+  assert.deepEqual(horizontal.textos.map((x) => x.texto), ['$99', 'ED-1']);
+  const cuadrada = await tarjetaConDobles(t, [500, 500], { foto: '/x', nombre: 'Taza', codigo: 'ED-2', precio: 5000 });
+  assert.equal(cuadrada.canvas.width, 1080); assert.equal(cuadrada.canvas.height, 1080);
 });
 
 test('partirNombre: cabe en una línea, parte por palabras, recorta con «…» y limpia espacios', () => {
@@ -518,6 +543,16 @@ test('bienvenida al socio (#739): nombre, número y portal; el mínimo de $1,000
   assert.equal(url.searchParams.get('text'), sin);
 });
 
+test('bienvenida al socio (#1147): cierra con el grupo de WhatsApp de la sucursal del alta; sin grupo sale igual que antes', () => {
+  const grupo = { tienda: 'salk', nombre: 'Avenida Salk', url: 'https://eldolaron.com/g/salk/alta' };
+  const con = textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0, grupo });
+  assert.equal(con, textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0 })
+    + '\n\nNuestro grupo de Avenida Salk: https://eldolaron.com/g/salk/alta');   // neutro, sin invitación (Isaac, 17/12/2026)
+  assert.match(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 5000, grupo }), /antes de descontar Dolarones\.\n\nNuestro grupo de Avenida Salk: /);
+  assert.equal(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0, grupo: null }), textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0 }));
+  assert.equal(new URL(enlaceCliente('4441234567', con)).searchParams.get('text'), con);   // el salto de línea viaja en el enlace
+});
+
 test('chip de Mis ventas: umbrales de 6 h y 1 h, vencido por reloj, pago registrado y estados cerrados', () => {
   const ahora = Date.parse('2026-10-29T12:00:00.000Z');
   const vence = (ms: number) => new Date(ahora + ms).toISOString();
@@ -538,7 +573,7 @@ test('chip de Mis ventas: umbrales de 6 h y 1 h, vencido por reloj, pago registr
   assert.deepEqual(estadoMia({ estado: 'cancelado' }, ahora), { clase: 'cerrada', texto: '✕ Cancelada' });
 });
 
-test('Mis ventas: grupos por urgencia, cerradas por folio descendente y total cobrado solo de lo vendido', () => {
+test('Mis ventas: grupos por urgencia y cerradas por folio descendente', () => {
   const ahora = Date.parse('2026-10-29T12:00:00.000Z');
   const en = (h: number) => new Date(ahora + h * 3_600_000).toISOString();
   const pedidos = [
@@ -555,8 +590,236 @@ test('Mis ventas: grupos por urgencia, cerradas por folio descendente y total co
   assert.deepEqual(g.pagadas.map((p) => p.folio), [7, 6, 3]);
   assert.deepEqual(g.anteriores.map((p) => p.folio), [8, 4]);
   assert.equal(pedidos[0].folio, 5);   // no reordena la lista original
-  assert.equal(cobradoMias(pedidos), 55050);
-  assert.equal(cobradoMias([]), 0);
+  // #997: lo cobrado ya no se suma de esta lista (60 días, 100 pedidos); llega del servidor por mes: ver revendedoras.test.ts y manual.test.ts.
+});
+
+/* ---------- #1001 «Mis ventas» como tablero: grupos por urgencia, historia de la venta y «Mi mes» ---------- */
+
+const AHORA_1001 = Date.parse('2026-12-03T18:00:00.000Z');   // jueves 3 dic 2026, 12:00 en la tienda
+const en1001 = (h: number) => new Date(AHORA_1001 + h * 3_600_000).toISOString();
+/** Una venta de cada estado que distingue la pantalla, con lo que manda /api/vender/mios. */
+const VENTAS_1001: Record<string, any>[] = [
+  { folio: 1, estado: 'vendido', entrega: 'tienda', guia: '', saldo: 0, vence_en: en1001(-90), cobrado_en: en1001(-30), ganancia: 1400, recoge_en_nombre: 'Soledad' },
+  { folio: 2, estado: 'apartado', saldo: 0, vence_en: en1001(30), recoge_en_nombre: 'Soledad', lista_para_entregar: true },
+  { folio: 3, estado: 'apartado', saldo: 0, vence_en: en1001(40), pago_reportado: { estado: 'pendiente', motivo: '', reportado_en: en1001(-1) } },
+  { folio: 4, estado: 'cancelado', saldo: 0, vence_en: en1001(-5), actualizado_en: en1001(-6) },
+  { folio: 5, estado: 'apartado', saldo: 20000, faltante: 0, vence_en: en1001(100), recoge_en_nombre: 'Avenida Salk', lista_para_entregar: false },
+  { folio: 6, estado: 'apartado', saldo: 0, vence_en: en1001(3) },
+  { folio: 7, estado: 'apartado', saldo: 0, vence_en: en1001(2), pago_reportado: { estado: 'rechazado', motivo: 'La clave no existe', reportado_en: en1001(-2) } },
+  { folio: 8, estado: 'vendido', entrega: 'envio', guia: '', saldo: 0, vence_en: en1001(-20), cobrado_en: en1001(-20), viernes_envio: '2026-12-04', ganancia: 2100 },
+  { folio: 9, estado: 'vendido', entrega: 'envio', guia: 'DHL 123', saldo: 0, vence_en: en1001(-200), cobrado_en: en1001(-50), ganancia: 700 },
+  { folio: 10, estado: 'vendido', entrega: 'tienda', guia: '', saldo: 0, vence_en: en1001(-60), cobrado_en: en1001(-40), ganancia: null, devuelto: { importe: 20000, piezas: 1, fecha: en1001(-10), completa: true } },
+  { folio: 11, estado: 'vencido', saldo: 0, vence_en: en1001(-48), actualizado_en: en1001(-48) },
+  { folio: 12, estado: 'apartado', saldo: 0, vence_en: en1001(6) },      // 6 h exactas: ya es urgente
+  { folio: 13, estado: 'apartado', saldo: 0, vence_en: en1001(-1) },     // ya pasó el plazo y el cron aún no corre: lo más urgente
+];
+
+test('#1001 Mis ventas: los grupos salen de lo más urgente a lo menos, luego las concretadas y las anteriores; solo los que tienen ventas', () => {
+  const t = tableroMias(VENTAS_1001, AHORA_1001);
+  // Se vence pronto → la tienda no encontró el pago → esperando pago → pago enviado → pagada, falta recoger o enviar → concretadas → anteriores.
+  assert.deepEqual(t.grupos.map((g: any) => [g.clave, g.pedidos.map((p: any) => p.folio)]), [['urgente', [13, 6, 12]], ['rechazado', [7]], ['esperando', [2]],
+    ['revision', [3]], ['pagada', [5, 8]], ['cobrada', [1, 9]], ['anterior', [11, 10, 4]]]);   // concretadas: la cobrada más reciente arriba; anteriores: por folio
+  assert.equal(t.cuantosPendientes, 8);
+  // Cada grupo trae su color, su ícono y su palabra para el encabezado plegable.
+  assert.ok(t.grupos.every((g: any) => g.clase && g.icono && g.titulo));
+  assert.equal(VENTAS_1001[0].folio, 1);                                   // no reordena la lista original
+  // Un grupo sin ventas no sale; el primero de la lista es el más urgente que tiene ventas (el que nace abierto).
+  assert.deepEqual(tableroMias([VENTAS_1001[1], VENTAS_1001[0]], AHORA_1001).grupos.map((g: any) => g.clave), ['esperando', 'cobrada']);
+  assert.deepEqual(tableroMias([VENTAS_1001[0]], AHORA_1001), { grupos: [{ ...GRUPOS_MIAS[5], pedidos: [VENTAS_1001[0]] }], cuantosPendientes: 0 });
+  assert.deepEqual(tableroMias([], AHORA_1001), { grupos: [], cuantosPendientes: 0 });
+});
+
+test('#1001 un renglón por venta: lo que urge en pocas palabras, con color e ícono, y a lo más un botón', () => {
+  const de = (folio: number) => VENTAS_1001.find((p) => p.folio === folio)!;
+  const urge = (p: Record<string, unknown>) => { const u = urgeMia(p, AHORA_1001); return `${u.clase} ${u.icono} ${u.texto}`; };
+  assert.equal(urge(de(6)), 'alerta ⚠ Te quedan 3 h');
+  assert.equal(urge(de(13)), 'alerta ⚠ Ya venció');
+  assert.equal(urge({ estado: 'apartado', saldo: 0, vence_en: en1001(0.5) }), 'alerta ⚠ Te queda menos de 1 h');
+  assert.equal(urge(de(7)), 'alerta ⚠ Te quedan 2 h');                  // rechazado: lo que le queda para mandar otro
+  assert.equal(urge(de(2)), 'aviso ⏳ Te quedan 30 h');
+  assert.equal(urge(de(3)), 'aviso 🔎 La tienda lo revisa');
+  assert.equal(urge(de(5)), 'ok 🚚 Viene de otra tienda');
+  assert.equal(urge({ ...de(5), faltante: 40000 }), 'ok 💰 Falta pagar $400');
+  assert.equal(urge({ ...de(5), lista_para_entregar: true }), 'ok 📍 Falta recogerla');
+  assert.equal(urge(de(8)), 'ok 📦 Sale el viernes 4 dic');
+  assert.equal(urge({ ...de(8), viernes_envio: null }), 'ok 📦 Falta enviarla');
+  assert.equal(urge(de(1)), 'ok 💚 Tu ganancia: $14');
+  assert.equal(urge({ ...de(1), ganancia: null }), 'ok 💚 Cobrada');
+  assert.deepEqual([urge(de(11)), urge(de(4)), urge(de(10))], ['cerrada ✕ Se venció', 'cerrada ✕ Cancelada', 'cerrada ✕ Devuelta']);
+  // Las horas son las mismas que dice el chip de la venta completa: una sola cuenta del plazo.
+  assert.equal(estadoMia(de(6), AHORA_1001).texto, '⚠ Se vence pronto · te quedan 3 h');
+  assert.equal(estadoMia(de(2), AHORA_1001).texto, '⏳ Esperando pago · te quedan 30 h');
+  for (const p of VENTAS_1001) {
+    const u = urgeMia(p, AHORA_1001), grupo = GRUPOS_MIAS.find((g) => g.clave === grupoMia(p, AHORA_1001))!;
+    assert.equal(u.clase, grupo.clase, `folio ${p.folio}: el renglón lleva el color de su grupo`);
+    assert.ok(u.icono && u.texto.split(' ').length <= 6, `folio ${p.folio}: ${u.texto}`);
+  }
+  // Un solo botón, y solo con un siguiente paso obvio: avisarle, mandar otro comprobante o «ya me pagó». En los demás grupos, ninguno.
+  const paso = (p: Record<string, unknown>) => pasoMia(p, AHORA_1001);
+  assert.deepEqual(paso({ ...de(6), telefono: '4441234567' }), { clave: 'avisar', texto: 'Avisarle' });
+  assert.equal(paso(de(6)), null);                                         // sin WhatsApp no hay a quién avisarle
+  assert.equal(paso({ ...de(13), telefono: '4441234567' }), null);         // ya venció: «te la tengo apartada hasta…» sería falso
+  assert.deepEqual(paso(de(7)), { clave: 'pago', texto: 'Mandar otro' });
+  assert.deepEqual(paso(de(2)), { clave: 'pago', texto: 'Ya me pagó' });
+  for (const folio of [3, 5, 8, 1, 9, 10, 11, 4]) assert.equal(paso({ ...de(folio), telefono: '4441234567' }), null, `folio ${folio}`);
+  // La tarjeta «Mi mes»: solo cuánto falta, con los escalones del módulo.
+  assert.equal(textoFaltaEscalon(388_000), 'Te faltan $46,120 para ganar 9 %');
+  assert.equal(textoFaltaEscalon(8_800_050), 'Te faltan $61,999.50 para ganar 11 %');
+  assert.equal(textoFaltaEscalon(30_000_000), 'Ya ganas 13 %: el escalón más alto');
+  assert.equal(textoFaltaEscalon(0), `Te faltan $50,000 para ganar ${escalonDe(0).siguiente} %`);
+});
+
+test('#1001 Mis ventas: cada grupo se distingue por color, ícono y palabra, y dice lo mismo que el chip de su venta', () => {
+  assert.deepEqual(GRUPOS_MIAS.map((g) => g.clave), ['urgente', 'rechazado', 'esperando', 'revision', 'pagada', 'cobrada', 'anterior']);
+  for (const g of GRUPOS_MIAS) {
+    assert.ok(['alerta', 'aviso', 'ok', 'cerrada'].includes(g.clase), g.clave);
+    assert.ok(g.icono.trim() && g.titulo.trim().split(' ').length <= 8, `${g.clave}: ícono y hasta 8 palabras`);
+  }
+  assert.equal(new Set(GRUPOS_MIAS.map((g) => g.titulo)).size, GRUPOS_MIAS.length);
+  // El color del grupo es el del chip de cada una de sus ventas: nunca un grupo rojo con un chip verde.
+  for (const p of VENTAS_1001) {
+    const grupo = GRUPOS_MIAS.find((g) => g.clave === grupoMia(p, AHORA_1001))!;
+    assert.equal(estadoMia(p, AHORA_1001).clase, grupo.clase, `folio ${p.folio} en ${grupo.clave}`);
+  }
+  // El ticket cancelado o con todo devuelto ya no dice «Cobrada»; una devolución parcial sigue cobrada.
+  assert.deepEqual(estadoMia(VENTAS_1001[9], AHORA_1001), { clase: 'cerrada', texto: '✕ Devuelta' });
+  assert.equal(estadoMia({ estado: 'vendido', devuelto: { importe: 100, piezas: 1, fecha: null, completa: false } }, AHORA_1001).texto, '✓ Cobrada: la tienda ya cobró');
+  assert.equal(grupoMia({ estado: 'vendido', entrega: 'tienda', devuelto: { completa: false } }, AHORA_1001), 'cobrada');
+});
+
+test('#1001 las fechas de «Mis ventas»: días, semanas y meses como se dicen', () => {
+  // Días y meses como se dicen; el año solo cuando no es el de hoy.
+  assert.equal(diaLegible('2026-12-04'), 'viernes 4 dic');
+  assert.equal(diaLegible('2026-12-04T05:59:59Z'), 'jueves 3 dic');   // todavía es jueves en la tienda
+  assert.equal(diaLegible('2025-12-04', AHORA_1001), 'jueves 4 dic 2025');
+  assert.equal(diaLegible('2026-01-05', AHORA_1001), 'lunes 5 ene');
+  assert.equal(fechaLegible('2025-10-30T20:00:00Z', AHORA_1001), 'jueves 30 oct 2025, 2:00 p. m.');
+  assert.equal(fechaLegible('2026-10-30T20:00:00Z'), 'viernes 30 oct, 2:00 p. m.');
+  assert.equal(semanaLegible('2026-11-30', '2026-12-06'), '30 nov al 6 dic');
+  assert.equal(semanaLegible('2026-12-07', '2026-12-13'), '7 al 13 dic');
+  assert.deepEqual([nombreMes('2026-12'), nombreMes('2027-01')], ['diciembre 2026', 'enero 2027']);
+});
+
+test('#1001 la venta completa: lo que ha pasado, en orden y con fechas, sin datos de caja', () => {
+  const textos = (p: Record<string, unknown>) => historiaMia(p, AHORA_1001).map((x: any) => (x.cuando ? `${x.texto} | ${x.cuando}` : x.texto));
+  // Apartado para recoger, con comprobante rechazado, otro abono registrado y saldo pendiente.
+  assert.deepEqual(textos({ estado: 'apartado', entrega: 'tienda', creado_en: en1001(-20), vence_en: en1001(100), saldo: 15000, faltante: 25000,
+    recoge_en_nombre: 'Soledad', lista_para_entregar: true,
+    pago_reportado: { estado: 'rechazado', motivo: 'La clave no existe', reportado_en: en1001(-10) },
+    abonos: [{ importe: 15000, forma_pago: 'transferencia', creado_en: en1001(-4) }] }), [
+    'La apartaste | miércoles 2 dic, 4:00 p. m.',
+    'Mandaste el comprobante | jueves 3 dic, 2:00 a. m.',
+    'La tienda no encontró el pago: La clave no existe',
+    'La tienda registró $150 por transferencia | jueves 3 dic, 8:00 a. m.',
+    'Falta pagar $250',
+    'Lista para recoger en Soledad | Recoger antes del lunes 7 dic, 4:00 p. m.',
+  ]);
+  // Sin pago todavía: cuánto falta y hasta cuándo; la pieza viene de otra tienda.
+  assert.deepEqual(textos({ estado: 'apartado', entrega: 'tienda', creado_en: en1001(-18), vence_en: en1001(30), saldo: 0, faltante: 20000,
+    recoge_en_nombre: 'Avenida Salk', lista_para_entregar: false, pago_reportado: { estado: 'pendiente', motivo: '', reportado_en: en1001(-1) }, abonos: [] }), [
+    'La apartaste | miércoles 2 dic, 6:00 p. m.',
+    'Mandaste el comprobante | jueves 3 dic, 11:00 a. m.',
+    'La tienda lo está revisando',
+    'Falta pagar $200 | Tiene hasta el viernes 4 dic, 6:00 p. m.',
+    'La pieza viene de otra tienda | Avisan cuando llegue a Avenida Salk',
+  ]);
+  // Envío pagado con dos abonos: cobrada, sale el viernes y aún sin guía; luego con guía.
+  const envio = { estado: 'vendido', entrega: 'envio', creado_en: en1001(-60), vence_en: en1001(100), saldo: 0, faltante: 0, guia: '', viernes_envio: '2026-12-04',
+    cobrado_en: en1001(-20), ganancia: 2100, abonos: [{ importe: 10000, forma_pago: 'efectivo', creado_en: en1001(-40) }, { importe: 29900, forma_pago: 'tarjeta', creado_en: en1001(-20) }] };
+  assert.deepEqual(textos(envio), [
+    'La apartaste | martes 1 dic, 12:00 a. m.',
+    'La tienda registró $100 en efectivo | martes 1 dic, 8:00 p. m.',
+    'La tienda registró $299 con tarjeta | miércoles 2 dic, 4:00 p. m.',
+    'La tienda ya cobró | miércoles 2 dic, 4:00 p. m.',
+    'Sale el viernes 4 dic | Aquí verás su guía',
+    'Tu ganancia: $21 | Se paga el lunes siguiente al cobro',
+  ]);
+  assert.ok(textos({ ...envio, guia: 'DHL 123' }).includes('Enviada. Guía: DHL 123'));
+  // Devolución parcial: se dice cuánto y cuándo, y la ganancia ya viene sin eso. Devuelta completa: ya no hay ganancia.
+  const cobrada = { estado: 'vendido', entrega: 'tienda', creado_en: en1001(-60), cobrado_en: en1001(-30), ganancia: 1400, abonos: [] };
+  assert.deepEqual(textos({ ...cobrada, devuelto: { importe: 30000, piezas: 1, fecha: en1001(-5), completa: false } }).slice(1), [
+    'La tienda ya cobró | miércoles 2 dic, 6:00 a. m.', 'Devolvieron 1 pieza: $300 | jueves 3 dic, 7:00 a. m.', 'Tu ganancia: $14 | Se paga el lunes siguiente al cobro']);
+  assert.deepEqual(textos({ ...cobrada, ganancia: null, devuelto: { importe: 50000, piezas: 2, fecha: en1001(-5), completa: true } }).slice(1), [
+    'La tienda ya cobró | miércoles 2 dic, 6:00 a. m.', 'Se devolvió la venta | jueves 3 dic, 7:00 a. m. · Ya no cuenta para tu ganancia']);
+  // Vencida y cancelada: cuándo. Una fecha de otro año lleva el año.
+  assert.deepEqual(textos({ estado: 'vencido', creado_en: '2025-11-28T18:00:00Z', actualizado_en: '2025-11-30T18:00:00Z' }),
+    ['La apartaste | viernes 28 nov 2025, 12:00 p. m.', 'Se venció. La pieza volvió a la venta | domingo 30 nov 2025, 12:00 p. m.']);
+  assert.deepEqual(textos({ estado: 'cancelado', creado_en: en1001(-30), actualizado_en: en1001(-29) }).at(-1), 'Se canceló. La pieza volvió a la venta | miércoles 2 dic, 7:00 a. m.');
+  // Cada paso lleva ícono y palabra, en frases cortas; y la historia no nombra caja, corte ni personal aunque el pedido los trajera.
+  const todo = historiaMia({ ...envio, caja: 'Caja 1', corte_id: 'c-1', autor: 'marta@prueba.mx', abonos: [{ importe: 100, forma_pago: 'efectivo', creado_en: en1001(-40), caja: 'Caja 1', autor: 'marta@prueba.mx' }] }, AHORA_1001);
+  assert.ok(todo.every((x: any) => x.icono && x.texto && x.texto.split(' ').length <= 8));
+  assert.ok(!/Caja 1|c-1|marta/.test(JSON.stringify(todo)));
+});
+
+test('#1001 «Mi mes»: la barra al siguiente escalón y las semanas salen de las mismas funciones de escalones', () => {
+  // La barra: cuánto del escalón en que va ya recorrió; lo demás es escalonDe tal cual.
+  assert.deepEqual(avanceEscalon(0), { ...escalonDe(0), avance: 0 });
+  assert.deepEqual(avanceEscalon(1_250_000), { pct: 7, siguiente: 9, falta: 3_750_000, avance: 25 });
+  assert.deepEqual(avanceEscalon(5_000_000), { pct: 9, siguiente: 11, falta: 10_000_000, avance: 0 });   // recién cruzó: la barra empieza otra vez
+  assert.deepEqual(avanceEscalon(10_000_000), { pct: 9, siguiente: 11, falta: 5_000_000, avance: 50 });
+  assert.deepEqual(avanceEscalon(22_500_000), { pct: 11, siguiente: 13, falta: 7_500_000, avance: 50 });
+  assert.deepEqual(avanceEscalon(99_000_000), { pct: 13, siguiente: null, falta: 0, avance: 100 });       // el más alto: llena
+  for (const acumulado of [-5, 1, 4_999_999, 123_456_789]) assert.ok(avanceEscalon(acumulado).avance >= 0 && avanceEscalon(acumulado).avance <= 100);
+
+  // Jueves 3 dic 2026 en la tienda. Noviembre: $149,000 y, el lunes 30, $2,000 que cruzan a 11 %. Diciembre: $1,000 el martes 1.
+  const cobro = (folio: number, cobrado_en: string, pesosVendidos: number) => ({ folio, cobrado_en, subtotal: pesosVendidos * 100 });
+  const cobros = [cobro(20, '2026-11-10T18:00:00Z', 149_000), cobro(21, '2026-11-30T20:00:00Z', 2_000), cobro(23, '2026-12-01T18:00:00Z', 1_000),
+    cobro(19, '2026-10-05T18:00:00Z', 500), cobro(24, '2026-10-06T18:00:00Z', 0)];
+  const m = mesesDe(cobros, AHORA_1001), g = gananciasDe(cobros, AHORA_1001);
+  // Lo cobrado y lo ganado del mes en curso son los mismos números que usa la franja.
+  assert.deepEqual([m.actual.mes, m.actual.cobrado, m.actual.ganado, m.actual.ventas], ['2026-12', g.mes, comisionMes(g.mes), 1]);
+  // La semana va de lunes a domingo aunque empiece en el mes pasado: es lo que se paga el lunes, igual que `semana`.
+  assert.deepEqual(m.actual.semanas, [{ desde: '2026-11-30', hasta: '2026-12-06', pago: '2026-12-07', cobrado: 300_000, ganado: 20_000 + 7_000, actual: true }]);
+  assert.equal(m.actual.semanas[0].ganado, g.semana);
+  // Meses anteriores: el más reciente primero, cada uno con la comisión de su propio acumulado. Uno sin cobros no sale.
+  assert.deepEqual(m.anteriores, [{ mes: '2026-11', cobrado: 15_100_000, ganado: comisionMes(15_100_000), ventas: 2 }, { mes: '2026-10', cobrado: 50_000, ganado: 3_500, ventas: 1 }]);
+  // A media semana siguiente hay dos semanas, sin semanas futuras; la pasada conserva lo suyo.
+  const despues = mesesDe(cobros, Date.parse('2026-12-09T18:00:00Z')).actual.semanas;
+  assert.deepEqual(despues.map((s: any) => [s.desde, s.hasta, s.pago, s.ganado, s.actual]), [['2026-11-30', '2026-12-06', '2026-12-07', 27_000, false], ['2026-12-07', '2026-12-13', '2026-12-14', 0, true]]);
+  // Sin ventas: el mes en ceros con su semana, y ningún mes anterior.
+  assert.deepEqual(mesesDe([], AHORA_1001), { actual: { mes: '2026-12', cobrado: 0, ganado: 0, ventas: 0,
+    semanas: [{ desde: '2026-11-30', hasta: '2026-12-06', pago: '2026-12-07', cobrado: 0, ganado: 0, actual: true }] }, anteriores: [] });
+  // Un mes que empieza en lunes no arrastra semana del mes anterior (junio de 2026 empieza en lunes).
+  assert.deepEqual(mesesDe([], Date.parse('2026-06-10T18:00:00Z')).actual.semanas.map((s: any) => s.desde), ['2026-06-01', '2026-06-08']);
+});
+
+test('#1001 vender.html: «Mis ventas» va en orden (mi mes, buscar, lista plegada), con encabezados que dicen si están abiertos, diálogos nativos y sin reglas nuevas en body.rev', () => {
+  const html = readFileSync('public/vender.html', 'utf8').replace(/\r\n/g, '\n');
+  const mias = html.split('<section id="mias"')[1].split('<section id="interesados"')[0];
+  // «Mi mes», luego buscar y el cambio de mes, luego qué se está viendo y la lista: el buscador queda en la primera pantalla.
+  const orden = ['id="mi-mes"', 'id="buscar-mias"', 'id="mes-antes"', 'id="viendo-mias"', 'id="lista-mias"'].map((x) => mias.indexOf(x));
+  assert.ok(orden.every((n, i) => n >= 0 && (i === 0 || n > orden[i - 1])), String(orden));
+  assert.match(mias, /<label for="q-mias">Busca por cliente, pieza o código<\/label>\s*<div class="fila"><input id="q-mias" type="search" maxlength="80"/);
+  assert.match(mias, /<button id="mi-mes" class="mes" type="button" hidden>/);   // la tarjeta «Mi mes» se toca completa
+  for (const [id, titulo] of [['dlg-venta', 'titulo-venta'], ['dlg-mes', 'titulo-mes']])
+    assert.match(html, new RegExp(`<dialog id="${id}" aria-labelledby="${titulo}">\\s*<h2 id="${titulo}" tabindex="-1">`));
+  // Cada grupo es un botón dentro de un encabezado, con aria-expanded y la región que controla; uno abierto a la vez y se recuerda.
+  const pintar = html.match(/function pintarMias\(datos, enfocar = ''\) \{[\s\S]*?\n\}\n/)![0];
+  assert.match(pintar, /tableroMias\(pedidos, ahora\), abierto = grupoAbierto\(tablero\.grupos\)/);
+  assert.match(pintar, /textoEn\(textoEn\(seccion, 'h3', ''\), 'button', '', `cab-grupo tono-\$\{g\.clase\}`\)/);
+  assert.match(pintar, /cab\.setAttribute\('aria-expanded', String\(esta\)\)/);
+  assert.match(pintar, /cab\.setAttribute\('aria-controls', `grupo-\$\{g\.clave\}`\)/);
+  assert.match(pintar, /cuerpo\.hidden = !esta/);
+  assert.match(pintar, /recordarAbierto\(esta \? '' : g\.clave\)/);
+  assert.match(html, /sessionStorage\.setItem\(llaveAbierto\(\), clave\)/);
+  assert.match(html, /api\('\/api\/vender\/mios' \+ \(consulta \? `\?\$\{consulta\}` : ''\)\)/);
+  // Un renglón por venta con a lo más un botón (pasoMia); cancelar y lo demás viven en la venta completa.
+  const renglon = html.match(/function renglonMia\(p, ahora\) \{[\s\S]*?\n\}\n/)![0];
+  assert.match(renglon, /const paso = pasoMia\(p, ahora\);/);
+  assert.equal(renglon.match(/class(?:Name)? ?=|'boton principal paso'|'principal paso'/g)!.filter((x) => x.includes('paso')).length, 2);   // el enlace de avisar o el botón de pago
+  assert.ok(!/Cancelar venta|pedirCancelar/.test(renglon));
+  // La venta completa: estado y botones antes que la pieza y la historia; las fotos pasan por ponerFoto (el acceso por SMS no puede usar <img src>).
+  const venta = html.match(/function abrirVenta\(p\) \{[\s\S]*?\n\}\n/)![0];
+  const partes = ['estadoMia(p, ahora)', 'accionesMia(cuerpo, p, ahora', "'pieza-venta'", 'historiaMia(p, ahora)'].map((x) => venta.indexOf(x));
+  assert.ok(partes.every((n, i) => n >= 0 && (i === 0 || n > partes[i - 1])), String(partes));
+  const acciones = html.match(/function accionesMia\([\s\S]*?\n\}\n/)![0];
+  for (const texto of ['Avisarle a ${p.cliente}', 'Escribirle a ${p.cliente}', 'Ya me pagó: mandar comprobante', 'Mandar otra vez el comprobante', 'Cancelar venta']) assert.ok(acciones.includes(texto), texto);
+  const foto = html.match(/function fotoDeVenta\([\s\S]*?\n\}\n/)![0];
+  assert.match(foto, /ponerFoto\(/);
+  // Nada de <img src> directo ni de innerHTML con datos de las ventas: todo se arma con textContent.
+  const bloque = html.split('/* ---------- Mis ventas (#1001)')[1].split('/* ---------- Mandar el pago de un cliente')[0];
+  assert.ok(!/\bimg\.src\s*=/.test(bloque));
+  assert.ok(!/innerHTML|insertAdjacentHTML/.test(bloque));
 });
 
 test('regresión U6: ninguna recarga escribe en la franja #resultado, que solo cambia por una acción de la usuaria', () => {
@@ -648,7 +911,7 @@ test('#882: en una sucursal lo último en llegar va primero, 24 por página con 
     assert.ok(!/count\(|offset /i.test(sql));
     assert.ok(!sql.includes("'salk'"), 'la tienda va ligada, no escrita en el SQL');
     const plan = db.prepare('explain query plan ' + sql).all(...(sql.includes('<= ?') ? ['salk', '2026-11-30', '2026-11-30', 999999, 24] : ['salk', 24]));
-    assert.ok(plan.some((p) => String(p.detail).includes('existencia_tienda_cambios')), JSON.stringify(plan));
+    assert.ok(plan.some((p) => String(p.detail).includes('existencia_tienda_llegada')), JSON.stringify(plan));   // T3-08 (#1161): la llegada (migración 121)
     assert.ok(!plan.some((p) => /SCAN e/.test(String(p.detail))), JSON.stringify(plan));
   }
 });
@@ -884,8 +1147,8 @@ test('#924: compartida se combina con categoría, nombre y hoy', async (t) => {
   // «Hoy»: en una sucursal es la llegada a esa sucursal; en Soledad, el alta.
   const apertura = `${new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10)}T06:00:00.000Z`;
   db.prepare('update productos set creado_en = ? where id = ?').run('2026-01-01T00:00:00.000Z', SK.id);
-  db.prepare("update existencia_tienda set actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(apertura, SK.id);
-  db.prepare("update existencia_tienda set actualizado_en = '2026-01-01T00:00:00.000Z' where producto_id <> ?").run(SK.id);
+  db.prepare("update existencia_tienda set actualizado_en = ?1, llegada_en = ?1 where producto_id = ?2 and tienda = 'salk'").run(apertura, SK.id);   // T3-08: la llegada
+  db.prepare("update existencia_tienda set actualizado_en = '2026-01-01T00:00:00.000Z', llegada_en = '2026-01-01T00:00:00.000Z' where producto_id <> ?").run(SK.id);
   assert.deepEqual(await lista(pedir, 'tienda=salk&compartida=1&hoy=1'), new Set([SK.id]));
   assert.ok(!(await lista(pedir, 'tienda=soledad&compartida=1&hoy=1')).has(SK.id));
   assert.ok(!(await lista(pedir, 'tienda=salk&compartida=1&hoy=1')).has(KR.id));
@@ -1109,4 +1372,279 @@ test('#924: tres botones de orden con aria-pressed y la casilla «también en ot
   assert.match(html, /Todavía no hay llamativos para \$\{tienda\}/);
   // Nada de esto va a localStorage.
   for (const memoria of html.matchAll(/localStorage\.\w+\([^)]*\)/g)) assert.ok(!/vista-compartida|llamativo/.test(memoria[0]), memoria[0]);
+});
+
+/* ---------- Frase de venta (#987) ---------- */
+
+/** El modelo simulado (API de mensajes de Anthropic): `salida` es lo que devuelve en `descripcion`, o 'falla'. Cuenta y guarda las llamadas. */
+function conModeloDeFrases(t: Tiendas, salida: string | 'falla', alResponder?: () => void) {
+  (t.env as unknown as Record<string, string>).ANTHROPIC_API_KEY = 'prueba';
+  const visto = { llamadas: 0, cuerpos: [] as any[] };
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    visto.llamadas++; visto.cuerpos.push(JSON.parse(String(init.body)));
+    alResponder?.();
+    if (salida === 'falla') return new Response('{"error":{"type":"api_error","message":"x"}}', { status: 500 });
+    return new Response(JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'x', stop_reason: 'end_turn',
+      content: [{ type: 'text', text: JSON.stringify({ descripcion: salida }) }], usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  return { visto, restaurar: () => { globalThis.fetch = original; } };
+}
+const frase = (db: DatabaseSync, id: unknown) => (db.prepare('select descripcion_venta as d from productos where id = ?').get(id as string) as { d: string }).d;
+const pedirFrase = (t: Tiendas, id: unknown) => t.pedir('/api/vender/descripcion', { id });
+
+test('#987 la columna existe en una base vacía con todas las migraciones y /api/vender la entrega', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db);
+  assert.ok((m.db.prepare('pragma table_info(productos)').all() as { name: string }[]).some((c) => c.name === 'descripcion_venta'));
+  assert.equal(frase(m.db, p.id), '');
+  assert.equal((await m.pedir(`/api/vender?q=${p.codigo}`)).cuerpo.piezas[0].descripcion_venta, '');
+  m.db.prepare('update productos set descripcion_venta = ? where id = ?').run('Blusa fresca para el calor', p.id);
+  assert.equal((await m.pedir(`/api/vender?q=${p.codigo}`)).cuerpo.piezas[0].descripcion_venta, 'Blusa fresca para el calor');
+  assert.equal((await m.pedir('/api/vender')).cuerpo.piezas.find((x: any) => x.id === p.id).descripcion_venta, 'Blusa fresca para el calor');
+});
+
+test('#987 la primera petición llama al modelo una vez y guarda; la segunda devuelve lo mismo sin llamarlo', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db, { nombre: 'Peluche oso', categoria: 'juguetes' });
+  const modelo = conModeloDeFrases(m, 'Lindo peluche para abrazar'); t.after(modelo.restaurar);
+  await m.env.FOTOS.put(p.foto_key as string, new Uint8Array([1, 2, 3]));
+  const antes = m.db.prepare('select actualizado_en, modificado_por from productos where id = ?').get(p.id as string);
+  const r1 = await pedirFrase(m, p.id);
+  assert.equal(r1.status, 200);
+  assert.deepEqual(r1.cuerpo, { descripcion: 'Lindo peluche para abrazar' });
+  assert.equal(modelo.visto.llamadas, 1);
+  // La foto viaja como imagen y el texto lleva nombre y categoría; la instrucción prohíbe marca, emojis y promesas.
+  const cuerpo = modelo.visto.cuerpos[0];
+  assert.equal(cuerpo.messages[0].content[0].type, 'image');
+  assert.match(cuerpo.messages[0].content[1].text, /Peluche oso/);
+  assert.match(cuerpo.system, /UNA frase de 4 a 10 palabras/);
+  assert.match(cuerpo.system, /Sin la marca del fabricante/);
+  assert.equal(frase(m.db, p.id), 'Lindo peluche para abrazar');
+  // No es una edición de inventario: ni actualizado_en, ni modificado_por, ni bitácora de productos.
+  assert.deepEqual(m.db.prepare('select actualizado_en, modificado_por from productos where id = ?').get(p.id as string), antes);
+  assert.equal((m.db.prepare('select count(*) as n from productos_cambios where producto_id = ?').get(p.id as string) as { n: number }).n, 0);
+  assert.deepEqual((await pedirFrase(m, p.id)).cuerpo, { descripcion: 'Lindo peluche para abrazar' });
+  assert.equal(modelo.visto.llamadas, 1, 'la segunda vez no llama al modelo');
+});
+
+test('#987 sin foto en R2 el modelo recibe solo texto', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db);   // foto_key escrita, pero el objeto no está en R2
+  const modelo = conModeloDeFrases(m, 'Blusa ligera para el diario'); t.after(modelo.restaurar);
+  assert.equal((await pedirFrase(m, p.id)).cuerpo.descripcion, 'Blusa ligera para el diario');
+  assert.deepEqual(modelo.visto.cuerpos[0].messages[0].content.map((c: any) => c.type), ['text']);
+});
+
+test('#987 modelo caído o sin llave: 200 con descripción vacía, la fila sigue vacía y el aviso no lleva la llave', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db);
+  const errores: string[] = [];
+  const consola = console.error; console.error = (...a: unknown[]) => { errores.push(a.join(' ')); }; t.after(() => { console.error = consola; });
+  const modelo = conModeloDeFrases(m, 'falla'); t.after(modelo.restaurar);
+  const caido = await pedirFrase(m, p.id);
+  assert.equal(caido.status, 200);
+  assert.deepEqual(caido.cuerpo, { descripcion: '' });
+  assert.equal(frase(m.db, p.id), '');
+  assert.ok(errores.some((e) => e.includes('frase de venta fallida')), errores.join('\n'));
+  // Sin llave: el SDK igual intenta y la API contesta 401; da lo mismo que un modelo caído.
+  delete (m.env as unknown as Record<string, string>).ANTHROPIC_API_KEY;
+  assert.deepEqual((await pedirFrase(m, p.id)).cuerpo, { descripcion: '' });
+  assert.equal(frase(m.db, p.id), '');
+  assert.ok(!errores.join('\n').includes('x-api-key'));
+});
+
+test('#987 la respuesta se limpia: una línea, sin comillas, sin punto final y sin emojis; vacía o de más de 80 no se guarda', async () => {
+  assert.equal(limpiarFrase('"Lindo peluche para abrazar."'), 'Lindo peluche para abrazar');
+  assert.equal(limpiarFrase('Adorno de piedra 🪨 para tu mesa ✨'), 'Adorno de piedra para tu mesa');
+  assert.equal(limpiarFrase('Lindo peluche\npara abrazar.\n'), 'Lindo peluche para abrazar');
+  assert.equal(limpiarFrase('  “Taza 3D”  '), 'Taza 3D');
+  assert.equal(limpiarFrase('Juego de mesa… '), 'Juego de mesa');
+  for (const vacia of ['', '   ', null, undefined, '🔥🔥', '""']) assert.equal(limpiarFrase(vacia), '', String(vacia));
+  assert.equal(limpiarFrase('a'.repeat(81)), '');
+  assert.equal(limpiarFrase('a'.repeat(80)), 'a'.repeat(80));
+  // De punta a punta: lo sucio se limpia al guardar; lo inservible responde '' y no guarda nada.
+  const casos: Array<[string, string]> = [['"Lindo peluche para abrazar."', 'Lindo peluche para abrazar'], ['Adorno 🪨 de piedra\npara tu mesa.', 'Adorno de piedra para tu mesa'],
+    ['', ''], ['   ', ''], ['🔥', ''], ['x'.repeat(81), '']];
+  const consola = console.error; console.error = () => {};
+  for (const [bruta, esperada] of casos) {
+    const m = tienda();
+    const p = pieza(m.db);
+    const modelo = conModeloDeFrases(m, bruta);
+    try {
+      const r = await pedirFrase(m, p.id);
+      assert.equal(r.status, 200);
+      assert.equal(r.cuerpo.descripcion, esperada, JSON.stringify(bruta));
+      assert.equal(frase(m.db, p.id), esperada, JSON.stringify(bruta));
+    } finally { console.error = consola; modelo.restaurar(); m.db.close(); }
+    console.error = () => {};
+  }
+  console.error = consola;
+});
+
+test('#987 pieza no vendible, de otro propietario, inexistente o id inválido: sin llamada al modelo', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const modelo = conModeloDeFrases(m, 'Lindo peluche para abrazar'); t.after(modelo.restaurar);
+  const noVendibles = [{ propietario: 'fep' }, { stock: 0 }, { precio: 0 }, { foto_key: '' }, { estado_analisis: 'pendiente' }, { destino: 'banda_r19' }, { sin_inventario: 1 }]
+    .map((cambios) => pieza(m.db, cambios));
+  for (const p of noVendibles) {
+    assert.equal((await pedirFrase(m, p.id)).status, 404, JSON.stringify(p));
+    assert.equal(frase(m.db, p.id), '');
+  }
+  assert.equal((await pedirFrase(m, crypto.randomUUID())).status, 404);
+  for (const id of ['no-es-uuid', 123, null, undefined, '']) assert.equal((await pedirFrase(m, id)).status, 400, String(id));
+  assert.equal((await m.pedir('/api/vender/descripcion', 'no es un objeto')).status, 400);
+  assert.equal(modelo.visto.llamadas, 0);
+});
+
+test('#987 el personal y la revendedora pueden pedirla; GET es 405; una cuenta sin permiso de caja, 403', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db);
+  const modelo = conModeloDeFrases(m, 'Blusa ligera para el diario'); t.after(modelo.restaurar);
+  assert.equal((await m.pedir('/api/vender/descripcion')).status, 405);   // GET
+  assert.equal((await m.pedir('/api/vender/descripcion', {}, 'PUT')).status, 405);
+  assert.equal(modelo.visto.llamadas, 0);
+  comoRevendedora(m);
+  assert.deepEqual((await pedirFrase(m, p.id)).cuerpo, { descripcion: 'Blusa ligera para el diario' });
+  const q = pieza(m.db);
+  (m.env as unknown as Record<string, string>).DEV_USUARIO = DUENO;
+  assert.deepEqual((await pedirFrase(m, q.id)).cuerpo, { descripcion: 'Blusa ligera para el diario' });
+  usuario(m.db, 'foto@prueba.mx', 'capturista');
+  (m.env as unknown as Record<string, string>).DEV_USUARIO = 'foto@prueba.mx';
+  const r = pieza(m.db);
+  assert.equal((await pedirFrase(m, r.id)).status, 403);
+  assert.equal(frase(m.db, r.id), '');
+  assert.equal(modelo.visto.llamadas, 2);
+});
+
+test('#987 carrera: si otra petición guardó mientras el modelo contestaba, se devuelve la frase ya guardada', async (t) => {
+  const m = tienda(); t.after(() => m.db.close());
+  const p = pieza(m.db);
+  const modelo = conModeloDeFrases(m, 'Frase de la segunda petición', () =>
+    m.db.prepare("update productos set descripcion_venta = 'Frase de la primera petición' where id = ?").run(p.id as string));
+  t.after(modelo.restaurar);
+  assert.deepEqual((await pedirFrase(m, p.id)).cuerpo, { descripcion: 'Frase de la primera petición' });
+  assert.equal(frase(m.db, p.id), 'Frase de la primera petición');
+});
+
+test('#987 textoWhatsApp: con descripcion_venta usa la frase (una y varias piezas); sin ella, el nombre', () => {
+  const base = { codigo: 'ED-001234', nombre: 'Peluche oso 30 cm', marca: 'Marca', talla: null, precio: 12000, precio_lista: 30000 };
+  assert.equal(textoWhatsApp([{ ...base, descripcion_venta: ' Lindo peluche\n para abrazar ' }]), 'Lindo peluche para abrazar 🔥🔥🔥\n$120 (antes $300)\nED-001234');
+  assert.equal(textoWhatsApp([{ ...base, descripcion_venta: '' }]), 'Peluche oso 30 cm 🔥🔥🔥\n$120 (antes $300)\nED-001234');
+  assert.equal(textoWhatsApp([{ ...base }]), textoWhatsApp([{ ...base, descripcion_venta: '   ' }]));
+  assert.equal(textoWhatsApp([{ ...base, descripcion_venta: 'Lindo peluche para abrazar' }, { ...base, codigo: 'ED-001235', talla: 'M', descripcion_venta: '' }]),
+    'ED-001234 · Lindo peluche para abrazar · $120\nED-001235 · Peluche oso 30 cm · Talla M · $120');
+});
+
+test('#987 vender.html pide la frase en paralelo con la tarjeta, con plazo de 10 s y sin mostrar error', () => {
+  const html = readFileSync('public/vender.html', 'utf8').replace(/\r\n/g, '\n');
+  assert.match(html, /await Promise\.all\(\[crearTarjeta\(p\), ponerFrase\(p\)\]\)/);
+  const funcion = html.match(/async function ponerFrase\(p\) \{[\s\S]*?\n\}\n/)![0];
+  assert.match(funcion, /if \(p\.descripcion_venta\) return;/);
+  assert.match(funcion, /api\('\/api\/vender\/descripcion', \{ method: 'POST'/);
+  assert.match(funcion, /AbortSignal\.timeout\?\.\(10_000\)/);
+  assert.match(funcion, /catch \{ \/\* el nombre basta \*\/ \}/);
+  assert.ok(!/resultado\(|decir\(/.test(funcion), 'un fallo no muestra aviso');
+});
+
+/* ---------- #1161: arreglos de la auditoría (vender) ---------- */
+
+const TRES = [{ clave: 'soledad', nombre: 'Soledad' }, { clave: 'salk', nombre: 'Avenida Salk' }, { clave: 'romero', nombre: 'Coronel Romero' }];
+
+test('#1161 VEN-01: la tienda donde se recoge por omisión es donde ya está la pieza; repartida, la propia o Soledad', () => {
+  assert.equal(tiendaSugerida([['Avenida Salk']], TRES, ''), 'salk', 'solo en Salk: Salk, aunque la cuenta no tenga tienda');
+  assert.equal(tiendaSugerida([['Avenida Salk']], TRES, 'romero'), 'salk', 'la tienda de la cuenta no gana a donde está la pieza');
+  assert.equal(tiendaSugerida([['Soledad', 'Avenida Salk']], TRES, 'salk'), 'salk', 'en varias: la propia si la tiene');
+  assert.equal(tiendaSugerida([['Soledad', 'Avenida Salk']], TRES, 'romero'), 'soledad', 'en varias sin la propia: la primera (Soledad)');
+  assert.equal(tiendaSugerida([['Soledad'], ['Avenida Salk']], TRES, 'romero'), 'romero', 'repartidas: la propia');
+  assert.equal(tiendaSugerida([['Soledad'], ['Avenida Salk']], TRES, ''), 'soledad', 'repartidas y sin propia: Soledad');
+  assert.equal(tiendaSugerida([undefined], TRES, 'otra'), 'soledad', 'sin datos de la pieza ni tienda válida: Soledad');
+  assert.equal(tiendaSugerida([['Avenida Salk']], [], ''), '', 'sin lista de tiendas no se elige nada');
+  assert.equal(notaRecoge([['Avenida Salk']], 'Avenida Salk'), 'La pieza ya está en Avenida Salk.');
+  assert.equal(notaRecoge([['Avenida Salk']], 'Soledad'), 'La pieza está en Avenida Salk: esa tienda la manda a Soledad y se avisa cuando llegue.');
+  assert.equal(notaRecoge([undefined], 'Soledad'), '');
+});
+
+test('#1161 VEN-01: «Ya la vendí» parte de la tienda donde está la pieza y lo dice en el diálogo', () => {
+  const html = readFileSync('public/vender.html', 'utf8');
+  assert.match(html, /<select id="vendida-recoge"><\/select>/, 'sin lista de tiendas escrita a mano: la llena /api/yo');
+  assert.match(html, /tiendaSugerida\(\[p\.tiendas\], tiendasRecoge, tiendaCuenta\)/);
+  assert.match(html, /abrirVendida\(\{ id: i\.producto_id, codigo: i\.codigo, nombre: i\.nombre, precio: i\.precio, tiendas: i\.tiendas \}, i\)/);
+});
+
+test('#1161 VEN-02: el aviso al cliente dice el envío y el total, o la tienda donde la recoge', () => {
+  const vence = '2025-10-30T20:00:00Z';
+  const pieza = { nombre: 'Blusa de algodón', codigo: 'ED-002335', precio: 20000 };
+  assert.match(textoAvisoCliente(pieza, 'Ana', vence, { entrega: 'envio', envio: 9900 }), /por \$200 \+ envío \$99 = \$299\. La tengo apartada/);
+  assert.match(textoAvisoCliente({ ...pieza, precio: 120000 }, 'Ana', vence, { entrega: 'envio', envio: 0 }), /por \$1,200, con envío gratis\. /);
+  assert.match(textoAvisoCliente(pieza, 'Ana', vence, { entrega: 'tienda', recogeEn: 'Avenida Salk' }), /por \$200\. La recoges en Avenida Salk\. La tengo/);
+  assert.equal(textoAvisoCliente(pieza, 'Ana', vence, {}), textoAvisoCliente(pieza, 'Ana', vence), 'sin datos, el texto de siempre');
+  const html = readFileSync('public/vender.html', 'utf8');
+  assert.match(html, /recogeEn: pedido\.recoge_en_nombre/);
+  assert.match(html, /recogeEn: p\.recoge_en_nombre/);
+});
+
+test('#1161 VEN-03: «Otra persona también la quiere» solo con anotaciones ajenas', () => {
+  const yo = 'rev@prueba.mx';
+  assert.equal(otraLaQuiere([], yo), false);
+  assert.equal(otraLaQuiere([{ vendedora: yo }], yo), false, 'solo la suya');
+  assert.equal(otraLaQuiere([{ vendedora: '' }], yo), true, 'ajena (llega anonimizada)');
+  assert.equal(otraLaQuiere([{ vendedora: yo }, { vendedora: '' }], yo), true, 'mixta');
+  assert.match(readFileSync('public/vender.html', 'utf8'), /if \(otraLaQuiere\(p\.cola, correo\)\) marcar/);
+});
+
+test('#1161 VEN-03 (API): la revendedora recibe su anotación con su correo y las ajenas sin él', async (t) => {
+  const tt = tienda(); t.after(() => tt.db.close());
+  const p = pieza(tt.db);
+  usuario(tt.db, 'marta@prueba.mx', 'cajero');
+  tt.env.DEV_USUARIO = 'marta@prueba.mx';
+  assert.equal((await tt.pedir('/api/interesados', registro(p.id, { cliente: 'Luis' }))).status, 201);
+  comoRevendedora(tt);
+  assert.equal((await tt.pedir('/api/interesados', registro(p.id))).status, 201);
+  const cola = (await tt.pedir('/api/vender')).cuerpo.piezas[0].cola;
+  assert.equal(otraLaQuiere(cola, 'rev@prueba.mx'), true);
+  assert.equal(otraLaQuiere(cola.filter((i: any) => i.vendedora === 'rev@prueba.mx'), 'rev@prueba.mx'), false);
+});
+
+test('#1161 VEN-12: cada interesado dice en qué tiendas está la pieza y se puede pedir solo lo de una tienda', async (t) => {
+  const { db, env, pedir } = tienda(); t.after(() => db.close());
+  usuario(db, 'marta@prueba.mx', 'cajero');
+  env.DEV_USUARIO = 'marta@prueba.mx';
+  const enSoledad = pieza(db);
+  const enSalk = pieza(db, { stock: 0 }); enSucursal(db, enSalk.id, 'salk', 1);
+  for (const p of [enSoledad, enSalk]) assert.equal((await pedir('/api/interesados', registro(p.id))).status, 201);
+  const todos = (await pedir('/api/interesados')).cuerpo.interesados;
+  assert.deepEqual(todos.map((i: any) => [i.producto_id, i.tiendas]), [[enSoledad.id, ['Soledad']], [enSalk.id, ['Avenida Salk']]]);
+  assert.ok(!('sucursales' in todos[0]) && !('en_soledad' in todos[0]), 'solo nombres, nunca cuántas hay');
+  assert.deepEqual((await pedir('/api/interesados?tienda=salk')).cuerpo.interesados.map((i: any) => i.producto_id), [enSalk.id]);
+  assert.deepEqual((await pedir('/api/interesados?tienda=soledad')).cuerpo.interesados.map((i: any) => i.producto_id), [enSoledad.id]);
+  assert.equal((await pedir('/api/interesados?tienda=otra')).status, 400);
+});
+
+test('T3-08 (#1161): «Lo nuevo» de una sucursal va por la llegada (0 → unidades); vender no la sube y sin la migración 121 sigue como antes', async (t) => {
+  const { db, pedir } = tienda(); t.after(() => db.close());
+  const dia = (n: number) => new Date(Date.parse('2026-11-01T12:00:00.000Z') + 86_400_000 * n).toISOString();
+  const vieja = pieza(db, { stock: 0 }); enSucursal(db, vieja.id, 'salk', 3, dia(1));
+  const nueva = pieza(db, { stock: 0 }); enSucursal(db, nueva.id, 'salk', 1, dia(2));
+  const orden = async () => ids(await pedir('/api/vender?tienda=salk'));
+  assert.deepEqual(await orden(), [nueva.id, vieja.id]);
+  // Se vende una unidad de la vieja después: actualizado_en sube, la llegada no.
+  db.prepare("update existencia_tienda set unidades = unidades - 1, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(3), vieja.id);
+  assert.deepEqual(await orden(), [nueva.id, vieja.id]);
+  // Se agota y vuelve a llegar (bulto o traspaso): ahora sí es lo último en llegar.
+  db.prepare("update existencia_tienda set unidades = 0, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(4), vieja.id);
+  db.prepare("update existencia_tienda set unidades = 2, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(5), vieja.id);
+  assert.deepEqual(await orden(), [vieja.id, nueva.id]);
+  assert.equal((db.prepare("select llegada_en from existencia_tienda where producto_id = ? and tienda = 'salk'").get(nueva.id) as { llegada_en: string }).llegada_en, dia(2));
+});
+
+test('T3-08 (#1161): sin la migración 121 «Lo nuevo» de una sucursal ordena por actualizado_en, como antes', async (t) => {
+  const { db, pedir } = tienda(); t.after(() => db.close());
+  db.exec('drop trigger existencia_tienda_llega_insert; drop trigger existencia_tienda_llega_update; drop index existencia_tienda_llegada; alter table existencia_tienda drop column llegada_en');
+  const dia = (n: number) => new Date(Date.parse('2026-11-01T12:00:00.000Z') + 86_400_000 * n).toISOString();
+  const a = pieza(db, { stock: 0 }); enSucursal(db, a.id, 'salk', 3, dia(1));
+  const b = pieza(db, { stock: 0 }); enSucursal(db, b.id, 'salk', 1, dia(2));
+  assert.deepEqual(ids(await pedir('/api/vender?tienda=salk')), [b.id, a.id]);
+  db.prepare("update existencia_tienda set unidades = unidades - 1, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(3), a.id);
+  assert.deepEqual(ids(await pedir('/api/vender?tienda=salk')), [a.id, b.id]);
 });

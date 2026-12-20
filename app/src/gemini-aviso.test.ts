@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { tienda } from './prueba-d1.ts';
 import { analizarBorrador, identificarUpc, paginasParaImagen } from './analisis.ts';
 
-// Con VERTEX_API_KEY nada cambia (el sandbox la sigue usando). La huella es de URL + cuerpo tal como salían antes del cambio.
+// Con VERTEX_API_KEY nada cambia (el sandbox la sigue usando). La huella es de URL + cuerpo (actualizada en #1067 al pedir precio real vigente y ejemplos).
 test('con VERTEX_API_KEY la URL y el cuerpo de la búsqueda por UPC y de «Buscar imagen» no cambian (#904)', async (t) => {
   const { env } = tienda();
   const fetchOriginal = globalThis.fetch;
@@ -21,7 +21,7 @@ test('con VERTEX_API_KEY la URL y el cuerpo de la búsqueda por UPC y de «Busca
   await paginasParaImagen('BARK Flapper Lantern', env);
   const VERTEX = 'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash:generateContent?key=v';
   assert.equal(vistas[0].url, VERTEX);
-  assert.equal(createHash('sha256').update(vistas[0].cuerpo).digest('hex'), '466d0aac6d3a231fb7233539253401a1a2307b0aa3a93d3be709f1d20fdf36b8');
+  assert.equal(createHash('sha256').update(vistas[0].cuerpo).digest('hex'), 'a0c4a9316c7e962614b64f99b0d3a8b0329fa1f69c2b21ba896b95e2ba4fa052');
   assert.equal(vistas[1].url, VERTEX);
   assert.equal(vistas[1].cuerpo, JSON.stringify({
     systemInstruction: { parts: [{ text: 'Busca páginas de producto de tiendas o del fabricante para este artículo. Usa Google con la marca, el nombre y el código si lo hay.' }] },

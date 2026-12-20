@@ -136,6 +136,19 @@ export function impresoraLista() {
   return dispositivo !== null;
 }
 
+/**
+ * Suelta el puerto USB (despues de lo que ya esta en fila) para que otra pestana o la caja lo vuelvan a tomar.
+ * /pedidos solo la usa mientras sale el papel (#1009); /caja la conserva abierta.
+ */
+export function soltarImpresora() {
+  const suelta = cola.then(async () => {
+    try { await dispositivo?.close(); } catch { /* ya estaba cerrada */ }
+    dispositivo = null;
+  });
+  cola = suelta;
+  return suelta;
+}
+
 // Issue #97: el ticket entero (~6 KB con el logo) en un solo transferOut
 // imprimio medio logo y fallo; la TM-T20 II recibe en un bufer de 4 KB. Se
 // manda en pedazos, uno a la vez. Bajado de 512 a 64 (un paquete USB) porque
@@ -260,8 +273,8 @@ export function imprimirVale(vale) {
 }
 
 /**
- * @param venta {{ total: number, forma_pago: 'efectivo'|'tarjeta'|'transferencia', efectivo: number, cambio: number, creado_en: string,
- *   dolarones?: number, dolarones_papel?: number, socio?: { numero: number, ganados: number, bono_promo?: number, saldo: number } | null }}
+ * @param venta {{ total: number, forma_pago: 'efectivo'|'tarjeta'|'transferencia'|'mixto', efectivo: number, cambio: number, creado_en: string,
+ *   dolarones?: number, dolarones_papel?: number, socio?: { numero: number, ganados: number, bono_promo?: number, bono_reinauguracion?: number, saldo: number } | null }}
  * @param lineas {{ nombre: string, precio: number, cantidad: number }[]}
  */
 export async function imprimirTicket(venta, lineas) {
@@ -306,7 +319,12 @@ export async function imprimirTicket(venta, lineas) {
   if (venta.dolarones > 0 || venta.anticipo > 0) {
     partes.push(renglonMonto('A pagar', pesos(venta.total - (venta.dolarones || 0) - (venta.anticipo || 0))));
   }
-  if (venta.forma_pago === 'efectivo') {
+  if (venta.forma_pago === 'mixto') {
+    // #956: `efectivo` es la parte en efectivo (sin cambio) y el resto se cobró en la terminal; no hay renglón «Cambio».
+    const efectivo = venta.efectivo - (venta.cambio || 0);
+    partes.push(renglonMonto('Efectivo', pesos(efectivo)));
+    partes.push(renglonMonto('Tarjeta', pesos(venta.total - (venta.dolarones || 0) - (venta.anticipo || 0) - efectivo)));
+  } else if (venta.forma_pago === 'efectivo') {
     partes.push(renglonMonto('Efectivo', pesos(venta.efectivo)));
     partes.push(renglonMonto('Cambio', pesos(venta.cambio)));
   } else {
@@ -318,6 +336,7 @@ export async function imprimirTicket(venta, lineas) {
     partes.push(linea(`Socio #${venta.socio.numero}`));
     if (venta.socio.ganados) partes.push(renglonMonto('Ganaste (usables desde manana)', d(venta.socio.ganados)));
     if (venta.socio.bono_promo) partes.push(renglonMonto('Bono noviembre (desde manana)', d(venta.socio.bono_promo)));
+    if (venta.socio.bono_reinauguracion) partes.push(renglonMonto('Bono reinauguracion (desde manana)', d(venta.socio.bono_reinauguracion)));
     partes.push(renglonMonto('Saldo disponible', d(venta.socio.saldo)));
     partes.push(separador());
   }
@@ -399,6 +418,7 @@ export function imprimirCorte(corte) {
     renglonMonto('Fondo inicial', importe(corte.fondo_inicial)),
     renglonMonto('+ Ventas en efectivo', importe(corte.efectivo_ventas)),
     ...(corte.entrada_terminal ? [renglonMonto('+ Pago de terminal', importe(corte.entrada_terminal))] : []),
+    ...(corte.recargas ? [renglonMonto(`+ Recargas (${corte.recargas_n})`, importe(corte.recargas))] : []),
     renglonMonto('- Devoluciones', importe(corte.efectivo_devoluciones)),
     renglonMonto('- Retiros', importe(corte.retiros)),
     renglonMonto('- Gastos', importe(corte.gastos ?? 0)),
@@ -461,7 +481,8 @@ export function imprimirRetiro(retiro) {
  * lo recibe; se guarda con el corte.
  * @param d {{ titulo: string, caja: string, cajero: string, creado_en: string, ticket_creado_en: string,
  *   forma_pago: string, piezas: { nombre: string, cantidad: number, importe: number }[],
- *   dinero: number, dolarones: number, motivo: string }}
+ *   dinero: number, dolarones: number, motivo: string, en_efectivo?: number, en_tarjeta?: number }}
+ *   `en_efectivo` y `en_tarjeta` solo vienen al cancelar un ticket mixto (#956): una parte sale del cajón y la otra se cancela en la terminal.
  */
 export function imprimirDevolucion(d) {
   const salida = d.forma_pago === 'efectivo' ? 'EFECTIVO' : d.forma_pago === 'transferencia' ? 'TRANSFERENCIA' : 'TARJETA';
@@ -478,7 +499,9 @@ export function imprimirDevolucion(d) {
     ]),
     separador(),
     negritas(true),
-    ...(d.dinero || !d.cupon ? [renglonMonto(`DEVUELTO EN ${salida}`, importe(d.dinero))] : []),
+    ...(d.en_tarjeta !== undefined
+      ? [renglonMonto('DEVUELTO EN EFECTIVO', importe(d.en_efectivo)), renglonMonto('CANCELAR EN TERMINAL', importe(d.en_tarjeta))]
+      : d.dinero || !d.cupon ? [renglonMonto(`DEVUELTO EN ${salida}`, importe(d.dinero))] : []),
     ...(d.cupon ? [renglonMonto('CAMBIADO POR CUPON', importe(d.cupon))] : []),
     negritas(false),
     ...(d.dolarones ? [renglonMonto('Regresado al saldo (Dolarones)', `${d.dolarones / 100} D`)] : []),
@@ -488,3 +511,57 @@ export function imprimirDevolucion(d) {
   ];
   return enviar(concatenar(partes));
 }
+
+/* ---------- Comprobante de apartado (#1009) ---------- */
+
+// Como `parrafo`, pero corta entre palabras: un comprobante para el cliente no parte «2026» en dos renglones.
+const parrafoEnPalabras = (texto) => (sinAcentos(texto).match(new RegExp(`\\S.{0,${COLUMNAS - 1}}(?!\\S)`, 'g')) ?? []).map((l) => linea(l));
+const fechaDia = (iso) => new Date(iso).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'long', year: 'numeric' });
+
+/**
+ * Los renglones del COMPROBANTE DE APARTADO, sin enviarlos (se prueban sin USB). `p` es el pedido tal como lo responde el servidor
+ * (`/api/pedidos`), en centavos: nada se recalcula salvo lo que ya suma /pedidos (total y pagado). Sin telefono ni codigo de barras.
+ * Las reglas son las que ya dice mensajeConfirmar de /pedidos, con la misma redaccion: aqui no se inventa ninguna politica.
+ */
+export function bytesApartado(p, ahora = new Date()) {
+  const total = p.subtotal + p.envio;
+  const pagado = p.liquidado_en || p.estado !== 'apartado' ? total : p.saldo;   // la misma regla que `pagadoDe` de /pedidos
+  const envio = p.entrega === 'envio';
+  return concatenar([
+    ...encabezado('COMPROBANTE DE APARTADO'),
+    new Uint8Array([ESC, 0x61, 1, ESC, 0x21, 0x30]),
+    linea(`P-${p.folio}`),
+    new Uint8Array([ESC, 0x21, 0x00, ESC, 0x61, 0]),
+    linea(`Fecha: ${fechaHora(ahora)}`),
+    linea(`Cliente: ${sinAcentos(p.cliente)}`.slice(0, COLUMNAS)),
+    separador(),
+    ...p.lineas.flatMap((l) => [
+      linea(sinAcentos(l.nombre).slice(0, COLUMNAS)),
+      renglonMonto(`  ${l.cantidad} x ${importe(l.precio)}`, importe(l.precio * l.cantidad)),
+    ]),
+    ...(p.envio > 0 ? [renglonMonto('Envio', importe(p.envio))] : []),
+    separador(),
+    renglonMonto('TOTAL', importe(total)),
+    renglonMonto('Pagado', importe(pagado)),
+    negritas(true),
+    renglonMonto('FALTA', importe(p.faltante)),
+    negritas(false),
+    separador(),
+    ...(envio
+      ? [
+        ...parrafoEnPalabras(p.liquidado_en ? `Liquidado. Sale el viernes ${fechaDia(`${p.viernes_envio}T12:00:00-06:00`)}.` : `Tu paquete vence el ${fechaDia(p.vence_en)}; cada pieza o abono renueva 7 días. Al vencer, lo pagado queda como saldo a favor por 1 mes.`),
+        ...parrafoEnPalabras('Liquida piezas + envío antes del jueves a las 20:00 para salir ese viernes; desde esa hora sale el viernes siguiente. Envío $99, gratis desde $1,000 en piezas.'),
+      ]
+      : [
+        linea(`Recoge en: ${sinAcentos(p.recoge_en_nombre)}`.slice(0, COLUMNAS)),
+        ...parrafoEnPalabras(`A más tardar el ${fechaDia(p.vence_en)}. Si no lo recoges a tiempo, tu anticipo queda como saldo a favor por 1 mes.`),
+        ...parrafoEnPalabras(p.faltante > 0 ? `Al recogerlo pagas lo que falta: ${importe(p.faltante)}.` : 'Ya está pagado completo.'),
+      ]),
+    separador(),
+    centrado(envio ? 'Presenta este folio en caja' : 'Presenta este folio en caja para recoger'),
+    new Uint8Array([0x0a, 0x0a, 0x0a, GS, 0x56, 0x42, 0x00]),
+  ]);
+}
+
+/** Imprime el comprobante de un apartado o de su abono (mismo papel, con lo pagado y lo que falta al momento). */
+export const imprimirApartado = (pedido) => enviar(bytesApartado(pedido));

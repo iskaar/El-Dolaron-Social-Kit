@@ -8,9 +8,10 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { PUERTA } from './prueba-caja.ts';
 import {
-  totales, efectivoAlcanza, saldoCanjeable, pagoConDolarones, dolaronesGanados, anticipoDePedido, transferenciaDe, CLAVE_DESDE, debePreguntarSocio,
-  descuentoDe, TOPE_DESCUENTO, huellaTicket, promoInauguracion, TICKET_VIGENTE_MS, maximoCanje, montosRapidos, montoTransferidoRazonable, MINIMO_REGALO, SIN_RED_EN_MANO, ordenEnPantalla, 
+  totales, efectivoAlcanza, mixtoValido, saldoCanjeable, pagoConDolarones, dolaronesGanados, anticipoDePedido, transferenciaDe, CLAVE_DESDE, debePreguntarSocio,
+  descuentoDe, TOPE_DESCUENTO, huellaTicket, promoInauguracion, TICKET_VIGENTE_MS, maximoCanje, montosRapidos, montoTransferidoRazonable, MINIMO_REGALO, SIN_RED_EN_MANO, ordenEnPantalla, botonDeCobro,
 } from '../public/venta.js';
+import { textoFaltaDolarones } from '../public/dolarones-faltan.js';   // CRE-01 (#1161): pintar() lo usa junto al total
 
 const fuente = readFileSync('public/caja.html', 'utf8').replace(/\r\n/g, '\n');
 const entre = (desde: string, hasta: string) => {
@@ -22,10 +23,10 @@ const entre = (desde: string, hasta: string) => {
 };
 
 const FORMA: Record<string, string> = {
-  'cobrar-efectivo': 'efectivo', 'cobrar-tarjeta': 'tarjeta', 'cobrar-transferencia': 'transferencia', 'cobrar-sin-dinero': 'sin-dinero',
+  'cobrar-efectivo': 'efectivo', 'cobrar-tarjeta': 'tarjeta', 'cobrar-transferencia': 'transferencia', 'cobrar-mixto': 'mixto', 'cobrar-sin-dinero': 'sin-dinero',
 };
 const BOTONES = Object.keys(FORMA);
-const DE_DINERO = ['cobrar-efectivo', 'cobrar-tarjeta', 'cobrar-transferencia'];
+const DE_DINERO = ['cobrar-efectivo', 'cobrar-tarjeta', 'cobrar-transferencia', 'cobrar-mixto'];
 const CAMPOS = new Set(['codigo', 'efectivo', 'socio', 'clave-rastreo', 'monto-transferido']);
 const ESCANEO = '7501234567890';
 
@@ -114,9 +115,9 @@ function armar(op: Opciones = {}) {
     ? { id: 's1', numero: 7, disponible: 500000, regalo_disponible: 0, maximo: 500000, expira_en: '2099-01-01T00:00:00Z', vale: false } : null;
   let n = 0;
   const contexto: Record<string, any> = {
-    crypto, Date, JSON, ordenEnPantalla, $, AbortSignal, Object, Math, Number, String, vistos: [] as unknown[], totales, efectivoAlcanza, saldoCanjeable, pagoConDolarones, dolaronesGanados,
+    crypto, Date, JSON, ordenEnPantalla, $, AbortSignal, Object, Math, Number, String, vistos: [] as unknown[], totales, efectivoAlcanza, mixtoValido, saldoCanjeable, pagoConDolarones, dolaronesGanados,
     anticipoDePedido, transferenciaDe, CLAVE_DESDE, debePreguntarSocio, descuentoDe, TOPE_DESCUENTO, maximoCanje, montosRapidos, montoTransferidoRazonable,
-    MINIMO_REGALO, ...PUERTA, addEventListener() {}, location: { reload() {} }, navigator: { onLine: op.enLinea ?? true }, window: { open() {} }, ocultarEnMano() {}, SIN_RED_EN_MANO,
+    MINIMO_REGALO, textoFaltaDolarones, ...PUERTA, addEventListener() {}, location: { reload() {} }, navigator: { onLine: op.enLinea ?? true }, window: { open() {} }, ocultarEnMano() {}, SIN_RED_EN_MANO,
     localStorage: { getItem: (k: string) => almacen[k] ?? null, setItem: (k: string, v: string) => { almacen[k] = v; } },
     document: { querySelectorAll: (s: string) => (s === '#botones-cobro button' ? BOTONES.map($) : []), createElement: () => ({ style: {}, textContent: '' }) },
     lineas: op.recargar ? [] : op.lineas ?? [{ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: op.precio ?? 30000, cantidad: 1, ...(op.enMano ? { en_mano: { motivo: 'no_se', esperado: 0 } } : {}) }],
@@ -149,7 +150,7 @@ function armar(op: Opciones = {}) {
   const cobro = entre('async function cobrar(', 'let sincronizando = false;');
   const cableado = entre('/* ---------- botones de cobro (#830) ---------- */', '// Para cambiar billetes sin cobrar nada.');
   const rutinas = runInNewContext(`let idVenta = null, creadoEnVenta = null, cobrando = false, folioIncierto = null, cobroIncierto = null,
-      usarTodos = false, sinPromo = ${!!op.sinPromo}, codigoSocio = ${JSON.stringify(op.codigo ?? (op.dolarones ? 'DC-x' : ''))};
+      usarTodos = false, whatsappCodigo = false, whatsappEnviado = null, sinPromo = ${!!op.sinPromo}, codigoSocio = ${JSON.stringify(op.codigo ?? (op.dolarones ? 'DC-x' : ''))};
     ${op.dolaronesReal ? entre('function dolaronesPedidos()', '/* ---------- descuentos con') : ''}
     ${promoReal}
     ${pintar}\n${guardado}\n${avisoRojo}\n${falla}\n${conDolarones}\n${conPedido}\n${errorClave}\n${exigirCaja}\n${cobro}\n${cableado}
@@ -372,6 +373,93 @@ test('#830 tarjeta: un clic cobra con tarjeta, no manda efectivo y borra lo que 
   assert.equal(pendiente.$('efectivo').value, '');
 });
 
+/* ---------- «Mixto» (#956): parte en efectivo y el resto con tarjeta ---------- */
+
+test('#956 mixto: con menos efectivo que el total manda forma «mixto» y esa parte, abre el cajón y dice las dos partes', async () => {
+  const c = armar({ efectivo: '100' });                    // $300 por cobrar: $100 en efectivo y $200 en la terminal
+  await c.clic('cobrar-mixto');
+  assert.equal(c.enviadas.length, 1);
+  assert.equal(c.enviadas[0].forma_pago, 'mixto');
+  assert.equal(c.enviadas[0].efectivo, 10000);
+  await respiro();
+  assert.equal(c.cajones.length, 1, 'hay efectivo de por medio: el cajón se abre');
+  assert.equal(c.$('aviso').textContent, 'Cobrado. Efectivo 10000 · tarjeta 20000');
+  assert.equal(c.impresos.length, 1);
+  assert.equal(c.impresos[0][0].forma_pago, 'mixto', 'el ticket impreso lleva las dos partes');
+  assert.equal(c.impresos[0][0].efectivo, 10000);
+  assert.equal(c.p.activo, 'codigo');
+  // El anticipo sale del total antes de repartir: con $100 de anticipo quedan $200 por cobrar.
+  const pedido = armar({ efectivo: '50', pedido: PEDIDO_PARCIAL });
+  await pedido.clic('cobrar-mixto');
+  assert.equal(pedido.enviadas[0].efectivo, 5000);
+  assert.match(pedido.$('aviso').textContent, /^Cobrado\. Efectivo 5000 · tarjeta 15000/);
+});
+
+test('#956 mixto: sin efectivo o con efectivo igual o mayor al total no cobra y dice qué escribir', async () => {
+  for (const efectivo of ['', '300', '500']) {
+    const c = armar({ efectivo });
+    await c.clic('cobrar-mixto');
+    assert.equal(c.enviadas.length, 0, `efectivo «${efectivo}»`);
+    assert.equal(c.guardadas.length, 0);
+    assert.equal(c.cajones.length, 0);
+    assert.equal(c.$('aviso').textContent, 'Para «Mixto» escribe en «Efectivo recibido» lo que el cliente da en efectivo (menos que el total) y cobra el resto en la terminal.');
+    assert.equal(c.$('aviso').style.color, '#D72B32');
+    assert.equal(c.p.activo, 'codigo', 'el lector sigue en su campo: un escaneo no cae en el efectivo');
+    assert.equal(c.$('efectivo').value, efectivo, 'no se borra lo escrito');
+    assert.equal(c.estado().idVenta, null, 'un cobro que no sale no gasta el folio');
+  }
+  assert.equal(mixtoValido({ total: 30000, efectivo: 30000 }), false);
+});
+
+test('#956 mixto: conserva «Efectivo recibido» (Tarjeta lo borra)', async () => {
+  const rechazada = armar({ efectivo: '100', fetch: rechazo('No hay existencia suficiente para completar la venta.') });
+  await rechazada.clic('cobrar-mixto');
+  assert.equal(rechazada.enviadas.length, 1);
+  assert.equal(rechazada.$('efectivo').value, '100', 'Mixto no borra el efectivo');
+  const tarjeta = armar({ efectivo: '100', fetch: rechazo('No hay existencia suficiente para completar la venta.') });
+  await tarjeta.clic('cobrar-tarjeta');
+  assert.equal(tarjeta.enviadas[0].forma_pago, 'tarjeta');
+  assert.equal(tarjeta.enviadas[0].efectivo, 0);
+  assert.equal(tarjeta.$('efectivo').value, '', 'Tarjeta sí lo borra');
+});
+
+test('#956 mixto: un rechazo del servidor dice que la parte en tarjeta ya se cobró en la terminal', async () => {
+  const c = armar({ efectivo: '100', fetch: rechazo('No hay existencia suficiente para completar la venta.') });
+  await c.clic('cobrar-mixto');
+  assert.match(c.$('aviso').textContent, /^No hay existencia suficiente.* Si la terminal ya cobró 20000 de la parte en tarjeta, no vuelvas a cobrar en la terminal\. Corrige el ticket/);
+  assert.equal(c.cajones.length, 0);
+});
+
+test('#956 mixto: sin red se encola igual que otra venta, con su forma y su efectivo, y el ticket impreso lleva las dos partes', async () => {
+  const c = armar({ efectivo: '100', fetch: sinRed });
+  await c.clic('cobrar-mixto');
+  assert.equal(c.guardadas.length, 1);
+  assert.equal((c.guardadas[0] as any).forma_pago, 'mixto');
+  assert.equal((c.guardadas[0] as any).efectivo, 10000);
+  assert.equal((c.guardadas[0] as any).sin_red, true);
+  assert.equal(c.cajones.length, 1);
+  assert.equal(c.impresos[0][0].forma_pago, 'mixto');
+  assert.match(c.$('aviso').textContent, /^Cobrado\. Efectivo 10000 · tarjeta 20000/);
+});
+
+test('#956 mixto: en el celular (otra caja) no se cobra y lo dice', async () => {
+  const c = armar({ efectivo: '100', remota: true });
+  await c.$('cobrar-mixto').disparar('click');
+  assert.equal(c.enviadas.length, 0);
+  assert.equal(c.$('aviso').textContent, 'En el celular sólo tarjeta o transferencia');
+});
+
+test('#956 mixto: «Faltan» ofrece «Mixto» y el botón se habilita como los demás', async () => {
+  const c = armar({ efectivo: '100' });
+  assert.match(c.$('cambio').textContent, /^Faltan 20000 · «Mixto» cobra el resto con tarjeta$/);
+  assert.equal(c.$('cobrar-mixto').disabled, false);
+  assert.match(fuente, /<button id="cobrar-mixto" type="button" data-forma="mixto" aria-label="[^"]+" disabled>Mixto<\/button>/);
+  const vacio = armar();
+  vacio.contexto.lineas = [];
+  vacio.rutinas.pintar();
+  assert.equal(vacio.$('cobrar-mixto').disabled, true, 'sin piezas no hay nada que cobrar');
+});
+
 test('#830 efectivo: cobra solo con el monto recibido; el cambio sale de lo escrito y vacío ya no es «exacto»', async () => {
   const vacio = armar({ efectivo: '' });
   await vacio.clic('cobrar-efectivo');
@@ -518,6 +606,27 @@ test('#830 folio en duda: tras un timeout solo se deja tocar el mismo botón y e
   assert.equal(c.estado().cobroIncierto, null);
 });
 
+test('#956 folio en duda con «Mixto»: solo se deja tocar «Mixto» y el reintento manda el mismo reparto aunque cambie el efectivo', async () => {
+  const c = armar({ pedido: PEDIDO_PARCIAL, efectivo: '50', fetch: (n) => (n === 1 ? sinRed() : respuestaOk()) });
+  await c.clic('cobrar-mixto');
+  assert.equal(c.enviadas.length, 1);
+  assert.match(c.$('aviso').textContent, /Toca otra vez el botón «Mixto»: con el mismo folio no se cobra dos veces/);
+  assert.equal(c.estado().cobroIncierto.boton, 'mixto');
+  assert.equal(c.estado().cobroIncierto.efectivo, 5000);
+  assert.equal(botonDeCobro(c.estado().cobroIncierto), 'el botón «Mixto»', 'el aviso de «primero termina el cobro pendiente» nombra el botón');
+  assert.deepEqual(c.habilitados(), ['cobrar-mixto'], 'solo el mismo botón');
+  await c.clic('cobrar-tarjeta');
+  await c.$('cobrar-tarjeta').disparar('click');
+  assert.equal(c.enviadas.length, 1);
+  assert.match(c.$('aviso').textContent, /^El cobro anterior quedó en duda\. Toca otra vez el botón «Mixto»/);
+  c.$('efectivo').value = '150';
+  await c.clic('cobrar-mixto');
+  assert.equal(c.enviadas.length, 2);
+  assert.deepEqual(c.enviadas[1], c.enviadas[0], 'mismo folio, forma y reparto');
+  assert.equal(c.enviadas[1].efectivo, 5000);
+  assert.equal(c.estado().cobroIncierto, null);
+});
+
 test('#830 folio en duda: una respuesta del servidor suelta la duda y vuelven todos los botones', async () => {
   const c = armar({ pedido: PEDIDO_PARCIAL, efectivo: '200', fetch: (n) => (n === 1 ? sinRed() : rechazo('El saldo del pedido cambió o venció. Vuelve a cargarlo.')()) });
   await c.clic('cobrar-efectivo');
@@ -651,6 +760,22 @@ test('#832 en la mano: la marca viaja en su línea (motivo y existencia que vio 
   const normal = armar();
   await normal.clic('cobrar-tarjeta');
   assert.deepEqual(Object.keys(normal.enviadas[0].lineas[0]), ['codigo', 'nombre', 'precio', 'cantidad', 'producto_id']);
+});
+
+test('#1082 pieza de un bulto sin recibir: su nota no viaja al servidor; sin red no se envía ni se encola y con respuesta desconocida queda en duda, como «La tengo en la mano»', async () => {
+  const linea = () => ({ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: 30000, cantidad: 1, del_bulto: { folio: 'BU-K7Q2M', unidades: 1 } });
+  const c = armar({ lineas: [linea()] });
+  await c.clic('cobrar-tarjeta');
+  assert.deepEqual(Object.keys(c.enviadas[0].lineas[0]), ['codigo', 'nombre', 'precio', 'cantidad', 'producto_id']);
+  const sin = armar({ lineas: [linea()], enLinea: false, fetch: sinRed });
+  await sin.clic('cobrar-tarjeta');
+  assert.deepEqual([sin.enviadas.length, sin.guardadas.length, sin.$('aviso').textContent], [0, 0, SIN_RED_EN_MANO]);
+  for (const [que, falla] of RESPUESTAS_DESCONOCIDAS) {
+    const duda = armar({ lineas: [linea()], fetch: falla });
+    await duda.clic('cobrar-tarjeta');
+    assert.equal(duda.guardadas.length, 0, `${que}: no se encola`);
+    assert.equal(duda.estado().cobroIncierto.boton, 'tarjeta', que);
+  }
 });
 
 /* ---------- #931: lo último escaneado arriba, solo en pantalla ---------- */
@@ -915,4 +1040,69 @@ test('#933 con el cobro en duda el reintento no pregunta «¿el cliente es socio
   assert.equal(c.preguntas.length, 1, 'el reintento va directo');
   assert.equal(c.crudas[1], c.crudas[0]);
   assert.match(c.$('aviso').textContent, /^Cobrado/);
+});
+
+/* ---------- #1161 (CAJA-02): sin red, lo que espera al servidor no sale ni deja el folio en duda ---------- */
+
+test('#1161 CAJA-02 sin red: pedido, Dolarones o transferencia con clave no mandan nada, no dejan el cobro en duda y el ticket sigue libre; con red sí cobran', async () => {
+  const transf = { datosVisibles: true, valores: { 'clave-rastreo': 'EJEMPLO123456', 'monto-transferido': '300', 'banco-emisor': '40012' } };
+  const CASOS: [string, Opciones, string][] = [
+    ['pedido', { pedido: { id: 'ped-1', folio: 17, saldo: 10000 } }, 'cobrar-tarjeta'],
+    ['Dolarones', { dolarones: 5000 }, 'cobrar-tarjeta'],
+    ['transferencia con clave', transf, 'cobrar-transferencia'],
+  ];
+  for (const [que, op, boton] of CASOS) {
+    const c = armar({ ...op, enLinea: false, fetch: sinRed });
+    await c.clic(boton);
+    assert.equal(c.enviadas.length, 0, `${que}: no sale ninguna petición`);
+    assert.equal(c.guardadas.length, 0, `${que}: no se encola`);
+    assert.equal(c.estado().cobroIncierto, null, `${que}: no queda en duda`);
+    assert.equal(c.estado().folioIncierto, null, que);
+    assert.match(c.$('aviso').textContent, /^Sin red: esta venta necesita conexión/, que);
+    assert.doesNotMatch(c.$('aviso').textContent, /otra forma|de nuevo|No se supo/, `${que}: no invita a cobrar de otra forma`);
+    assert.deepEqual(DE_DINERO.filter((id) => c.habilitados().includes(id)), DE_DINERO, `${que}: todos los botones siguen`);
+    assert.equal(c.p.activo, 'codigo', que);
+    // Control: con red (aunque el fetch falle) sigue el camino de siempre: un intento y el folio en duda (#933).
+    const conRed = armar({ ...op, fetch: sinRed });
+    await conRed.clic(boton);
+    assert.equal(conRed.enviadas.length, 1, `${que}: con red sí se intenta`);
+    assert.notEqual(conRed.estado().cobroIncierto, null, `${que}: con red y sin respuesta queda en duda, como hoy`);
+  }
+  // Una venta normal sin red se sigue encolando.
+  const normal = armar({ enLinea: false, fetch: sinRed });
+  await normal.clic('cobrar-tarjeta');
+  assert.equal(normal.guardadas.length, 1);
+});
+
+/* ---------- #1161 (CAJA-13): el cambio queda en el número grande ---------- */
+
+test('#1161 CAJA-13 tras cobrar en efectivo el total grande dice el cambio hasta la pieza siguiente; con tarjeta no', async () => {
+  for (const enLinea of [true, false]) {
+    const c = armar({ efectivo: '500', precio: 32000, enLinea, fetch: enLinea ? respuestaOk : sinRed });
+    await c.clic('cobrar-efectivo');
+    assert.match(c.$('aviso').textContent, /^Cobrado\. Cambio 18000/);
+    assert.equal(c.$('total').textContent, 'Cambio 18000', `en línea: ${enLinea}`);
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, 'Cambio 18000', 'otro pintar() con el ticket vacío no lo borra');
+    c.contexto.lineas = [{ producto_id: 'p2', codigo: 'ED-000002', nombre: 'Lámpara', precio: 10000, cantidad: 1 }];
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, '10000', 'el siguiente escaneo lo limpia');
+    c.contexto.lineas = [];
+    c.rutinas.pintar();
+    assert.equal(c.$('total').textContent, '0', 'y no vuelve si el ticket se vacía otra vez');
+  }
+  const tarjeta = armar({ precio: 32000 });
+  await tarjeta.clic('cobrar-tarjeta');
+  assert.equal(tarjeta.$('total').textContent, '0');
+});
+
+test('#1161 CAJA-16 una venta con pieza «en la mano» o de bulto espera 15 s al servidor antes de quedar en duda; la normal (que se encola) sigue en 5 s', async () => {
+  const delBulto = [{ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: 30000, cantidad: 1, del_bulto: { folio: 'BU-K7Q2M', unidades: 1 } }];
+  for (const [que, op, ms] of [['en la mano', { enMano: true }, 15000], ['de bulto', { lineas: delBulto }, 15000], ['normal', {}, 5000]] as [string, Opciones, number][]) {
+    const c = armar(op);
+    const pedidos: number[] = [];
+    c.contexto.AbortSignal = { timeout: (n: number) => { pedidos.push(n); return AbortSignal.timeout(n); } };
+    await c.clic('cobrar-tarjeta');
+    assert.deepEqual(pedidos, [ms], que);
+  }
 });

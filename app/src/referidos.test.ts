@@ -1,11 +1,12 @@
 // node --test src/referidos.test.ts
-// Referidos Dolarones (Issue #489) contra SQLite real y todas las migraciones.
+// Referidos Dolarones (Issues #489, #631, #1145) contra SQLite real y todas las migraciones.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import worker from './worker.ts';
 import { tienda, codigoPrueba, PRODUCTO } from './prueba-d1.ts';
-import { codigoReferido, numeroDeCodigo, CODIGO_PILOTO } from './referidos.ts';
+import { codigoReferido, numeroDeCodigo, CODIGO_PILOTO, MAXIMO_REFERIDOS } from './referidos.ts';
+import { BASES } from './legal.ts';
 
 const codificar = (x: unknown) => Buffer.from(JSON.stringify(x)).toString('base64url');
 const token = (uid: string, phone: string) => {
@@ -39,12 +40,8 @@ function montar(abierto = 'si') {
     nombre: 'Cliente', acepta_bases: true, declara_mayor_edad: true, bases_version: 'prueba-1',
     ...(codigo === undefined ? {} : { referido_codigo: codigo }),
   }, 'POST');
-  // Referente del piloto (#631) sin pasar por el alta con CODIGO_PILOTO: sin sus 50 D, las pruebas de premios quedan igual.
-  const referente = async (n: number) => {
-    const r = (await registrar(n)).body;
-    db.prepare("insert into piloto_socios (cliente_id, creado_en) values (?, '')").run(r.id);
-    return r;
-  };
+  // #1145: cualquier socio es referente; se registra sin código para que las pruebas de premios no carguen 50 D.
+  const referente = async (n: number) => (await registrar(n)).body;
   const lotes = (id: string) => db.prepare('select origen, importe, restante from dolarones_lotes where cliente_id = ? order by creado_en, rowid').all(id) as
     { origen: string; importe: number; restante: number }[];
   const precio = (centavos: number) => db.prepare('update productos set precio = ? where id = ?').run(centavos, PRODUCTO);
@@ -135,18 +132,18 @@ test('alta con código: 50 D a 30 días; sin código, inválido, o propio no dan
 
     // Lo que ve el portal.
     const r = (await p.llamar('/api/portal/referidos', 'u1', tel(1))).body;
-    assert.deepEqual([r.codigo, r.referidos, r.liberados, r.pendientes, r.maximo], [codigo, 1, 0, 1, 10]);
+    assert.deepEqual([r.codigo, r.referidos, r.este_mes, r.liberados, r.pendientes, r.maximo], [codigo, 1, 1, 0, 1, 10]);
     const mio = (await p.llamar('/api/portal/referidos', 'u2', tel(2))).body;
     assert.deepEqual(mio.mi_referido, { estado: 'pendiente' });
 
-    // Piloto (#631): quien se une con un DOL no recibe código propio, y el suyo no sirve.
-    assert.equal(mio.codigo, null);
-    assert.equal(mio.puede_referir, false);
-    assert.equal((await p.registrar(5, codigoReferido(b.body.numero))).status, 400);
+    // #1145: quien se unió con un DOL también tiene código, y el suyo sirve.
+    assert.equal(mio.codigo, codigoReferido(b.body.numero));
+    assert.equal(mio.puede_referir, true);
+    assert.equal((await p.registrar(5, mio.codigo)).body.referido_otorgado, 50_00);
   } finally { p.cerrar(); }
 });
 
-test('piloto familia y amigos (#631): el código da 50 D y código DOL, sin premio por compra; tope de 50', async () => {
+test('código de familia y amigos (#631): da 50 D, sin premio por compra; tope de 50', async () => {
   const p = montar();
   try {
     const a = await p.registrar(1, ` ${CODIGO_PILOTO.toLowerCase().slice(0, 3)}-${CODIGO_PILOTO.slice(3)} `);
@@ -165,10 +162,10 @@ test('piloto familia y amigos (#631): el código da 50 D y código DOL, sin prem
     assert.equal(b.referido_otorgado, 50_00);
     assert.equal((await p.comprar(b.id)).cuerpo.referido_liberado, 25_00);
 
-    // Sin código: sin DOL, y el número de ese socio no sirve como código.
+    // Sin código (#1145): también tiene DOL y sirve; esa alta no gasta un lugar del código de familia y amigos.
     const c = (await p.registrar(3)).body;
-    assert.equal((await p.llamar('/api/portal/referidos', 'u3', tel(3))).body.codigo, null);
-    assert.equal((await p.registrar(4, codigoReferido(c.numero))).status, 400);
+    assert.equal((await p.llamar('/api/portal/referidos', 'u3', tel(3))).body.codigo, codigoReferido(c.numero));
+    assert.equal((await p.registrar(4, codigoReferido(c.numero))).status, 200);
 
     // 50 registros con el código del piloto; el 51 no crea nada y puede registrarse sin él.
     for (let n = 5; n <= 53; n++) assert.equal((await p.registrar(n, CODIGO_PILOTO)).status, 200, String(n));
@@ -182,26 +179,48 @@ test('piloto familia y amigos (#631): el código da 50 D y código DOL, sin prem
   } finally { p.cerrar(); }
 });
 
-test('tope de 10 por número: la persona 11 no recibe nada, ni siquiera el socio', async () => {
+test('tope de 10 por código y por mes (#1145): la persona 11 del mes no recibe nada, ni siquiera el socio; el día 1 vuelve a haber 10', async () => {
   const p = montar();
   try {
     const a = await p.referente(1);
     const codigo = codigoReferido(a.numero);
+    const cuantos = () => p.db.prepare('select count(*) as n from clientes').get()!.n;
+    const resumen = async () => (await p.llamar('/api/portal/referidos', 'u1', tel(1))).body;
     for (let n = 2; n <= 11; n++) assert.equal((await p.registrar(n, codigo)).status, 200, String(n));
-    const clientes = p.db.prepare('select count(*) as n from clientes').get()!.n;
-    const once = await p.registrar(12, codigo);
-    assert.equal(once.status, 409);
-    assert.equal(p.db.prepare('select count(*) as n from clientes').get()!.n, clientes);
-    // Y sin código sí se puede registrar.
-    assert.equal((await p.registrar(12)).status, 200);
+    const clientes = cuantos();
+    assert.equal((await p.registrar(12, codigo)).status, 409);
+    assert.equal(cuantos(), clientes);
     // Aunque la lectura previa se salte (carrera), el trigger deshace el batch.
     const nuevo = crypto.randomUUID();
     p.db.prepare(`insert into clientes (id, numero, nombre, telefono, bases_version, registrado_por, creado_en)
       values (?, 99, 'x', '4449999999', 'v', 'prueba', '')`).run(nuevo);
-    assert.throws(() => p.db.prepare(`insert into referidos (nuevo_id, referente_id, creado_en) values (?, ?, '')`).run(nuevo, a.id), /tope de referidos/);
-    const r = (await p.llamar('/api/portal/referidos', 'u1', tel(1))).body;
-    assert.deepEqual([r.referidos, r.pendientes], [10, 10]);
+    const colarse = () => p.db.prepare('insert into referidos (nuevo_id, referente_id, creado_en) values (?, ?, ?)').run(nuevo, a.id, new Date().toISOString());
+    assert.throws(colarse, /tope de referidos/);
+    let r = await resumen();
+    assert.deepEqual([r.referidos, r.este_mes, r.pendientes], [10, 10, 10]);
+
+    // El mes es el de la tienda (UTC-6). Un milisegundo antes del día 1 a las 00:00 es el mes pasado: el código vuelve a servir.
+    const local = new Date(Date.now() - 6 * 3_600_000);
+    const inicio = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) + 6 * 3_600_000;
+    p.db.prepare('update referidos set creado_en = ?').run(new Date(inicio - 1).toISOString());
+    assert.equal((await p.registrar(12, codigo)).status, 200);
+    r = await resumen();
+    assert.deepEqual([r.referidos, r.este_mes, r.pendientes], [11, 1, 11]);
+    // Las 00:00 en punto ya son de este mes: con esas 10 más la de hoy, el código está lleno otra vez.
+    p.db.prepare('update referidos set creado_en = ? where creado_en < ?').run(new Date(inicio).toISOString(), new Date(inicio).toISOString());
+    assert.equal((await p.registrar(13, codigo)).status, 409);
+    assert.throws(colarse, /tope de referidos/);
+    assert.equal((await resumen()).este_mes, 11);
+    // Y sin código sí se puede registrar.
+    assert.equal((await p.registrar(13)).status, 200);
   } finally { p.cerrar(); }
+});
+
+test('las bases (punto 7) dicen lo que hace el código: todo socio invita y el tope es por mes (#1145)', () => {
+  assert.ok(BASES.includes('Todo socio puede invitar'));
+  assert.ok(BASES.includes('Cada socio tiene en su portal un código de invitación'));
+  assert.ok(BASES.includes(`admite hasta ${MAXIMO_REFERIDOS} personas por mes calendario`));
+  assert.equal(BASES.includes('piloto'), false);
 });
 
 test('libera 25 + 25 con $150 en dinero, una sola vez, y no con $149.99', async () => {

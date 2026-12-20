@@ -6,6 +6,7 @@
     "test": "node --test \"src/**/*.test.ts\"",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "desplegar": "node desplegar.mjs",
     "types": "wrangler types",
     "typecheck": "tsc --noEmit",
     "db:esquema": "node armar-esquema.mjs",

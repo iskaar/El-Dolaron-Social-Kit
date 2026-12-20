@@ -91,7 +91,7 @@ export const fechaCorta = (iso) => { const [, m, d] = iso.split('-'); return `${
 // La línea única de «cómo se compra» de la ficha.
 export function lineaApartado(pieza, ahora = Date.now()) {
   const paga = pieza.precio < APARTADO ? 'Se paga completa al apartar.' : `Apártala con ${precio(APARTADO)} por 7 días.`;
-  return `${paga} Recoge en Soledad (11 a 8) o te la enviamos el viernes ${fechaCorta(viernesDeEnvio(ahora))} (envío nacional gratis desde ${precio(ENVIO_GRATIS_DESDE)}; si no, ${precio(ENVIO_COSTO)}).`;
+  return `${paga} Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes ${fechaCorta(viernesDeEnvio(ahora))} (envío nacional gratis desde ${precio(ENVIO_GRATIS_DESDE)}; si no, ${precio(ENVIO_COSTO)}).`;
 }
 
 // «¿Dudas? Pregunta por WhatsApp» (docs/UX-COMPRA.md §4, #681): un solo mensaje corto; el equipo pregunta recoger o envío en el chat.
@@ -367,21 +367,27 @@ export function iniciarCatalogo(opciones = {}) {
     const boton = el('button', 'pieza');
     boton.type = 'button';
     boton.setAttribute('aria-label', `Ver ${pieza.nombre}, ${precio(pieza.precio)}${pieza.ultima ? ', última pieza' : ''}`);
-    const foto = el('span', 'pieza-foto');
+    const foto = el('span', pieza.recorte ? 'pieza-foto con-recorte' : 'pieza-foto');
     const img = new Image();
     img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
     img.addEventListener('error', () => {
-      if (pieza.recorte && img.src === pieza.recorte) img.src = pieza.foto; else img.remove();
+      if (pieza.recorte && img.src === pieza.recorte) { foto.classList?.remove('con-recorte'); img.src = pieza.foto; }
+      else img.remove();
     });
     img.src = pieza.recorte || pieza.foto;
     foto.append(img);
     if (pieza.ultima) foto.append(el('span', 'pieza-sello', '¡Última pieza!'));
+    if (pieza.precio_lista > pieza.precio) {
+      const pct = Math.round((1 - pieza.precio / pieza.precio_lista) * 100);
+      if (pct >= 5) foto.append(el('span', 'pieza-ahorro', `-${pct}%`));
+    }
     const rubro = rubroDe(pieza);
     const nombre = el('span', 'pieza-nombre', pieza.nombre === 'Ropa' ? 'Ropa americana' : pieza.nombre);
     const detalle = el('span', 'pieza-detalle', [rubro && rubro !== 'Otros' ? rubro : '', pieza.talla ? `Talla ${pieza.talla}` : ''].filter(Boolean).join(' · '));
     const valor = el('strong', 'pieza-precio');
     pintarPrecio(valor, pieza);
-    boton.append(foto, nombre, detalle, valor);
+    const disp = el('span', 'pieza-disp', 'Disponible');
+    boton.append(foto, nombre, detalle, valor, disp);
     boton.addEventListener('click', () => abrirFicha(pieza, boton));
     cargadas.push({ pieza, boton });
     li.append(boton);
@@ -435,7 +441,8 @@ export function iniciarCatalogo(opciones = {}) {
   }
   addEventListener('popstate', () => { Object.assign(elegido, filtrosDeUrl(location.search)); pintar(); cargar(true); });
 
-  async function cargar(reiniciar) {
+  // `registrar` (#1094): solo la carga que nace de enviar el buscador cuenta como una búsqueda; filtros, «Ver más», Atrás y reintentos no.
+  async function cargar(reiniciar, registrar = false) {
     controller?.abort();
     const mio = (controller = new AbortController());
     // 15 s y se da por fallida: una red lenta no deja «Cargando…» para siempre.
@@ -449,6 +456,7 @@ export function iniciarCatalogo(opciones = {}) {
     if (siguiente) params.set('despues', siguiente);
     if (busqueda) params.set('q', busqueda);
     if (reiniciar) params.set('tallas', '1');   // el menú de tallas se arma con la primera página de cada búsqueda
+    if (registrar && busqueda) params.set('registrar', '1');
     try {
       const data = await pedir(params, mio.signal);
       if (mio.signal.aborted) throw new Error('Cancelada');
@@ -485,7 +493,7 @@ export function iniciarCatalogo(opciones = {}) {
     ev.preventDefault();
     busqueda = searchInput.value.trim();
     clearBtn.hidden = !busqueda;
-    cargar(true);
+    cargar(true, true);
   });
   clearBtn.addEventListener('click', () => {
     searchInput.value = ''; busqueda = ''; clearBtn.hidden = true;

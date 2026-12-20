@@ -46,6 +46,11 @@ export const admiteOtraTalla=p=>!!p?.upc&&!!normalizarUpc(p.upc)&&(!!p.talla||pi
  * Una pieza ya registrada (`guardada`/`existente`) no: la foto es de una pieza nueva; reemplazar la suya es «Foto nueva» (#549).
  */
 export function piezaSinRegistrar(a){return a&&(a.tipo==='nueva'||a.tipo==='sin-registro')?a:null;}
+/**
+ * #969: ¿se ofrece la foto de una pieza nueva? Gerencia/FEP (`fotoSinCodigo`) y la Ropa siempre; el resto solo con una tarjeta de pieza CON fuente
+ * abierta (`nueva`: tiene ficha, la foto es de esa pieza). Sin tarjeta (producto sin código) o en «Sin registro» se aparta para gerencia.
+ */
+export const puedeFotoNueva=({fotoSinCodigo,esRopa,actual})=>!!(fotoSinCodigo||esRopa||actual?.tipo==='nueva');
 /** Capturas cuya etiqueta ya salió desde este teléfono: una subida repetida (se perdió la respuesta, recarga) no la reimprime. */
 const CLAVE_AUTOIMPRESAS='inventario-autoimpresas';
 export function capturaImpresa(id){try{return JSON.parse(localStorage.getItem(CLAVE_AUTOIMPRESAS)||'[]').includes(id);}catch{return false;}}
@@ -94,15 +99,27 @@ export function vigilarLectorEnCampo(campo,{alLeer,salir,ahora=()=>performance.n
   });
 }
 
+/** Sin red nada de esto queda en cola (solo las fotos del celular): la persona debe repetirlo cuando vuelva la señal (#967). */
+const SIN_RED_GUARDAR='Sin red: no se guardó. Inténtalo cuando haya señal';
+const SIN_RED_SUMAR='Sin red: no se sumó. Inténtalo cuando haya señal';
+/** «Ya existe · ×N» con lo que sigue: un segundo escaneo suma 1 y el botón «Sumar» suma lo pedido; sin permiso de editar, solo se consulta (#967). */
+export function avisoExistente(existencia,cantidad,permiteSumar){
+  const base=`Ya existe · ×${existencia}`;
+  if(!permiteSumar)return `${base} · solo consulta`;
+  return cantidad>1?`${base} · toca «Sumar ${cantidad}»`:`${base} · escanea otra vez o toca «Sumar»`;
+}
+
 /** Estado de captura: UUID estable al reintentar; precio y existencia confirmados solo por el servidor. */
-export function crearCaptura({ api, imprimir, cambiar=()=>{}, enLinea=()=>navigator.onLine, uuid=()=>crypto.randomUUID(), permiteUpc=true, permiteSumar=true }) {
-  let actual=null, resultados=[], siguiente=null, ajuste=null, fila=Promise.resolve(), grado='nuevo';
+export function crearCaptura({ api, imprimir, cambiar=()=>{}, enLinea=()=>navigator.onLine, uuid=()=>crypto.randomUUID(), permiteUpc=true, permiteSumar=true, textoSinRed='Sin red · toma foto' }) {
+  let actual=null, resultados=[], siguiente=null, ajuste=null, fila=Promise.resolve(), grado='nuevo', guardando=null;
   function pintar(){cambiar({actual,resultados,siguiente,ajuste});}
   async function guardar(){
     if(!actual||actual.tipo!=='nueva')return;
-    if(!enLinea())throw new Error('Sin red: se suma al volver la señal');
+    if(!enLinea())throw new Error(SIN_RED_GUARDAR);
     const abierta=actual;
     if(faltaCalzado(abierta))throw new Error('Falta el número del calzado');
+    guardando=abierta;   // #969: «Cerrar sin guardar» no descarta un guardado en curso
+    try{
     if(abierta.revision){
       // Pieza ya creada (UPC buscado en internet): se ajusta la existencia vista y luego «Guardar» la confirma y libera su etiqueta (#573).
       const cuerpo=cuerpoRevision(abierta),vista=abierta.ficha.stock;
@@ -116,14 +133,15 @@ export function crearCaptura({ api, imprimir, cambiar=()=>{}, enLinea=()=>naviga
     const guardada=await api('/api/borradores/upc',{id:abierta.id,upc:abierta.upc,stock:abierta.cantidad,estado_fisico:abierta.estado,...(abierta.talla?{talla:abierta.talla}:{}),...cambiosTarjeta(abierta)});
     actual={...abierta,tipo:'guardada',pieza:guardada,...(guardada.existente&&{deuda:abierta.id})};pintar();
     const salio=guardada.estado_analisis&&guardada.estado_analisis!=='listo'?false:await imprimir(guardada.id,abierta.cantidad,{reimprimir:!!guardada.existente,...(guardada.existente&&{deuda:abierta.id})});actual.faltaEtiqueta=!salio;pintar();return guardada;
+    }finally{guardando=null;}
   }
   async function leer(texto,mas=false){
-    if(!enLinea())throw new Error('Sin red · toma foto');
+    if(!enLinea())throw new Error(textoSinRed);
     // «12*código» (como la caja, #358): 12 piezas en esta lectura; sin prefijo, 1. El escaneo repetido sigue sumando 1.
     const multiplicado=leerMultiplicador(texto);if(!multiplicado)throw new Error('La cantidad antes del * va de 1 a 99.');
     const n=multiplicado.cantidad;let codigo=multiplicado.codigo.trim();if(!codigo)throw new Error('Escribe o escanea el código después del *');
     // Un solo viaje por lectura (#491): piezas del propietario o, si no hay, la ficha del manifiesto; 404 = ninguna de las dos.
-    const resolver=async c=>{try{return await api('/api/piezas/resolver?'+new URLSearchParams({q:c}));}catch(e){if(e.status!==404)throw e;return {};}};
+    const resolver=async c=>{try{return await api('/api/piezas/resolver?'+new URLSearchParams({q:c}));}catch(e){if(e.status!==404)throw e;return {sinFicha:true};}};
     // La API da prioridad a ED- sobre UPC en números cortos; conservarla antes de acumular o filtrar por grado.
     const etiqueta=!mas&&/^\d{1,6}$/.test(codigo)?await resolver(codigo):null;
     const ed=`ED-${codigo.padStart(6,'0')}`;
@@ -136,8 +154,11 @@ export function crearCaptura({ api, imprimir, cambiar=()=>{}, enLinea=()=>naviga
     resultados=mas?[...resultados,...piezas]:piezas;siguiente=datos.siguiente;
     if(resultados.length||siguiente){actual=resultados.length===1&&!siguiente?{tipo:'existente',pieza:resultados[0],cantidad:n}:null;pintar();return;}
     if(!permiteUpc||!codigoLeido(codigo)){actual=null;pintar();return;}
-    try{const ficha=datos.ficha??await api('/api/manifiesto/'+codigo);actual={tipo:'nueva',id:uuid(),upc:codigo,ficha,enCamino:!!datos.ficha,cantidad:n,estado:piezaRopa(ficha)?'nuevo':grado};actual.estadoInicial=actual.estado;}
-    catch(e){if(e.status!==404)throw e;actual={tipo:'sin-registro',id:uuid(),upc:codigo,cantidad:n,estado:grado};}
+    // `sinFicha`: el resolver ya consultó el manifiesto con este mismo código y no hay ficha (#967); no se repite la consulta. Solo `mas` llega sin ella.
+    let ficha=datos.ficha;
+    if(!ficha&&!datos.sinFicha)try{ficha=await api('/api/manifiesto/'+codigo);}catch(e){if(e.status!==404)throw e;}
+    if(ficha){actual={tipo:'nueva',id:uuid(),upc:codigo,ficha,enCamino:!!datos.ficha,cantidad:n,estado:piezaRopa(ficha)?'nuevo':grado};actual.estadoInicial=actual.estado;}
+    else actual={tipo:'sin-registro',id:uuid(),upc:codigo,cantidad:n,estado:grado};
     pintar();
   }
   /**
@@ -157,7 +178,7 @@ export function crearCaptura({ api, imprimir, cambiar=()=>{}, enLinea=()=>naviga
   }
   // Sumar `n` es un solo ajuste auditado (delta n, mismo folio al reintentar) y n etiquetas; el servidor lo topa en 999.
   async function sumar(p,n=1){
-    if(!enLinea())throw new Error('Sin red: se suma al volver la señal');
+    if(!enLinea())throw new Error(SIN_RED_SUMAR);
     if(ajuste&&ajuste.pieza.id!==p.id)throw new Error('Resuelve primero el ajuste pendiente');
     if(ajuste&&ajuste.cuerpo.delta!==n)throw new Error(`Hay un ajuste pendiente de ${ajuste.cuerpo.delta}: reintenta con esa cantidad`);
     ajuste??={pieza:p,cuerpo:{id:uuid(),delta:n,motivo:'entrada',etiquetas:true},confirmado:false};   // `etiquetas`: el servidor deja debidas las n etiquetas (#783)
@@ -182,7 +203,9 @@ export function crearCaptura({ api, imprimir, cambiar=()=>{}, enLinea=()=>naviga
     },
     cantidad(n){if(actual&&actual.tipo==='nueva'){actual.cantidad=n;if(n===0)actual=null;pintar();}},
     estado(e){grado=e;if(actual?.pieza&&!piezaRopa(actual.pieza)&&actual.pieza.estado_fisico!==grado){actual=null;resultados=[];}else if(actual)actual.estado=piezaRopa(actual.ficha||{})?'nuevo':e;pintar();},
-    limpiar(){actual=null;resultados=[];pintar();}, actual:()=>actual };
+    limpiar(){actual=null;resultados=[];pintar();},
+    // #969: cierra la tarjeta abierta sin guardarla. Con un guardado en curso no hace nada (devuelve false): el guardado termina y su tarjeta «Guardada» queda.
+    cerrar(){if(!actual||actual===guardando)return false;actual=null;resultados=[];pintar();return true;}, actual:()=>actual };
 }
 
 /**
@@ -212,7 +235,9 @@ export function numeroCalzado({nodo,boton},actual,ficha,cambiar){
 }
 
 export async function iniciar(ctx) {
-  const {$,nodo,boton,mensaje,hoja,api,pesos,dueno,pc,foco,resultado}=ctx;
+  const {$,nodo,boton,mensaje,hoja,api,pesos,dueno,fotoSinCodigo,pc,foco,resultado}=ctx;
+  const entrenamiento=ctx.entrenamiento===true;   // #1075: suma sin casilla, nada se imprime ni se cambia el precio; gerencia aprueba
+  const SALE_PC=entrenamiento?'gerencia la aprueba':'la etiqueta sale en la PC';
   const raiz=$('modo-capturar');raiz.replaceChildren();
   const columnas=nodo('div',undefined,'columnas'),entrada=nodo('div'),derecha=nodo('div');columnas.append(entrada,derecha);raiz.append(columnas);
   const tipo=nodo('div',undefined,'segmentado');tipo.setAttribute('role','group');tipo.setAttribute('aria-label','Tipo de pieza');
@@ -220,23 +245,26 @@ export async function iniciar(ctx) {
   const mercancia=boton('Mercancía',()=>elegirTipo(false)),prenda=boton('Ropa',()=>elegirTipo(true));tipo.append(mercancia,prenda);
   const tablero=ropa({pc,mensaje,dueno,cambiar:()=>actualizarDisparo()});
   const grado=opciones(ESTADOS,estado,e=>{estado=e;flujo.estado(e);},'Grado');
-  const contador=stepper(1,n=>cantidad=n,{nombre:'Piezas'});
+  const contador=stepper(1,n=>cantidad=n,{nombre:'Piezas'}),rotuloCantidad=nodo('h3','Cantidad');
   const lista=nodo('ul',undefined,'lista'),pieza=nodo('div'),remota=nodo('div',undefined,'solicitud-celular');
   const disparo=boton('Producto sin código: foto con celular',()=>fotoNueva(),'primario');
   const sinFoto=boton('Pieza sin foto',()=>manual());sinFoto.hidden=!dueno;
   const escribir=boton('⌨ Escribir',()=>{$('busqueda').hidden=false;$('consulta').inputMode='numeric';$('consulta').focus();},'movil');
   const encabezadoLista=nodo('h3','Coincidencias');encabezadoLista.hidden=true;lista.hidden=true;
-  entrada.append(tipo,tablero.raiz,grado,nodo('h3','Cantidad'),contador,escribir,encabezadoLista,lista,sinFoto);
+  entrada.append(tipo,tablero.raiz,grado,rotuloCantidad,contador,escribir,encabezadoLista,lista,sinFoto);
   const historia=nodo('ul',undefined,'lista');
   derecha.append(pieza,disparo,remota,historia);
   const pie=nodo('p','Hoy: 0 piezas', 'ayuda pc');raiz.append(pie);
   let espejo,hoy=0;const textoHoy=()=>{pie.textContent=`Hoy: ${hoy} ${hoy===1?'pieza':'piezas'}`;};
   function elegirTipo(ropa){esRopa=ropa;localStorage.setItem('captura-modo',ropa?'ropa':'mercancia');mercancia.setAttribute('aria-pressed',String(!ropa));prenda.setAttribute('aria-pressed',String(ropa));tablero.raiz.hidden=!ropa;grado.hidden=ropa;if(ropa)tablero.sincronizar();actualizarDisparo();}
   const ayudaDisparo=nodo('span','','solo-lector');ayudaDisparo.id='ayuda-disparo';ayudaDisparo.setAttribute('role','status');disparo.after(ayudaDisparo);disparo.setAttribute('aria-describedby',ayudaDisparo.id);
-  const neutro=()=>mensaje(pc()?'Escanea o escribe':'Escanea o toma foto');
+  const neutro=()=>mensaje(pc()?'Escanea o escribe':fotoSinCodigo||esRopa?'Escanea o toma foto':'Escanea un código');
   function actualizarDisparo(){
     const actual=flujo.actual(),falta=esRopa&&!piezaSinRegistrar(actual)?tablero.faltante():'';
-    const motivo=falta||faltaCalzado(actual)||(pendienteFoto?'Espera la foto':'');bloquear(disparo,motivo);ayudaDisparo.textContent=motivo;
+    // #969: la foto de un producto sin código (Mercancía) es de gerencia; la Ropa sigue igual para todos.
+    const sinEntrada=!puedeFotoNueva({fotoSinCodigo,esRopa,actual});disparo.hidden=sinEntrada;
+    const motivo=sinEntrada?'':falta||faltaCalzado(actual)||(pendienteFoto?'Espera la foto':'');bloquear(disparo,motivo);ayudaDisparo.textContent=motivo;
+    movil?.pintarCamara?.();
     if(!pc()){disparo.textContent=falta?falta.replace('Falta ','Elige '):'';disparo.setAttribute('aria-label',falta?disparo.textContent:'Tomar foto');}
   }
   // Modo enfocado (#461): una etiqueta pedida sin impresora conectada queda como alerta hasta que se conecte.
@@ -245,22 +273,23 @@ export async function iniciar(ctx) {
   async function conDeuda(folio,imprimirYa){let en=null;
     if(folio){try{const r=await reclamarDeudas([folio]);if(r.reclamadas.includes(folio))en={[folio]:r.ahora};else if(r.existen.includes(folio))return true;}catch{/* sin respuesta: imprime como antes */}}
     const salio=await imprimirYa();if(en&&!salio)await soltarDeudas(en);return salio;}
-  async function imprimir(id,n,opciones){if(noImprime())return opciones?.aPC?ctx.imprimir([id],new Map([[id,n]]),{reimprimir:true}):false;/* #781: la etiqueta sale en la PC; ni alerta ni reclamo. #787: `aPC` (corrección de cantidad) la manda a la PC como deuda */if(!etiqueteraLista()){impresionPedida=true;return false;}impresionPedida=false;return conDeuda(opciones?.deuda,()=>ctx.imprimir([id],new Map([[id,n]]),opciones));}
+  async function imprimir(id,n,opciones){if(noImprime())return opciones?.aPC&&!ctx.entrenamiento?ctx.imprimir([id],new Map([[id,n]]),{reimprimir:true}):false;/* #781: la etiqueta sale en la PC; ni alerta ni reclamo. #787: `aPC` (corrección de cantidad) la manda a la PC como deuda */if(!etiqueteraLista()){impresionPedida=true;return false;}impresionPedida=false;return conDeuda(opciones?.deuda,()=>ctx.imprimir([id],new Map([[id,n]]),opciones));}
   // Etiqueta automática de una captura con foto (#464): una a la vez, y nunca dos veces para la misma captura (`llave` = su id de subida).
   let turnoImpresion=Promise.resolve();
   function imprimirCaptura(llave,id,n,opciones){
     const r=turnoImpresion.then(async()=>{if(capturaImpresa(llave))return true;const ok=await imprimir(id,n,opciones);if(ok)anotarCapturaImpresa(llave);return ok;});
     turnoImpresion=r.catch(()=>{});return r;
   }
-  const flujo=crearCaptura({api,imprimir,permiteSumar:dueno||ctx.identidad.usuario?.editar_inventario===true,permiteUpc:!ctx.identidad.usuario?.roles.includes('finanzas'),cambiar:pintar});
+  const flujo=crearCaptura({api,imprimir,textoSinRed:pc()||!fotoSinCodigo?'Sin red · espera la señal':undefined,permiteSumar:dueno||entrenamiento||ctx.identidad.usuario?.editar_inventario===true,permiteUpc:!ctx.identidad.usuario?.roles.includes('finanzas'),cambiar:pintar});
+  const puedeSumar=dueno||entrenamiento||ctx.identidad.usuario?.editar_inventario===true;   // quien puede sumar a una pieza que ya existe
   const altaUpc=!ctx.identidad.usuario?.roles.includes('finanzas');   // misma regla que permiteUpc, para «Otra talla»
   /** «Guardada» tras guardar/sumar: con el interruptor «Este aparato no imprime» (#781) no hay ✓ ni «falta etiqueta», la etiqueta sale en la PC. */
-  function avisoGuardada(){const falta=flujo.actual()?.faltaEtiqueta;if(noImprime())mensaje('Guardada · la etiqueta sale en la PC','aviso');else mensaje(falta?'Guardada · falta etiqueta':'Guardada · etiqueta enviada',falta?'aviso':'etiqueta');}
+  function avisoGuardada(){const falta=flujo.actual()?.faltaEtiqueta;if(entrenamiento)mensaje('Guardada · gerencia la aprueba','aviso');else if(noImprime())mensaje('Guardada · la etiqueta sale en la PC','aviso');else mensaje(falta?'Guardada · falta etiqueta':'Guardada · etiqueta enviada',falta?'aviso':'etiqueta');}
   async function recibirExistente(p,llave){
     const a={tipo:'guardada',pieza:p,cantidad:p.sumadas,faltaEtiqueta:true,...(llave&&{deuda:llave})};flujo.retomar(a);
     // Sin impresora conectada igual se pide: queda «falta etiqueta» y la alerta del modo enfocado.
     if(p.estado_analisis==='listo'){a.faltaEtiqueta=!await(llave?imprimirCaptura(llave,p.id,p.sumadas,{reimprimir:true,deuda:llave}):imprimir(p.id,p.sumadas,{reimprimir:true}));flujo.retomar(a);}
-    mensaje(`Ya existía · +${p.sumadas}${p.codigo?` a ${p.codigo}`:''}${p.estado_analisis==='listo'?(noImprime()?' · la etiqueta sale en la PC':a.faltaEtiqueta?' · falta etiqueta':' · etiqueta enviada'):''}`,'aviso');
+    mensaje(`Ya existía · +${p.sumadas}${p.codigo?` a ${p.codigo}`:''}${p.estado_analisis==='listo'?(noImprime()?` · ${SALE_PC}`:a.faltaEtiqueta?' · falta etiqueta':' · etiqueta enviada'):''}`,'aviso');
   }
 
   const vacioPieza=()=>{if(pc()&&!pieza.children.length)pieza.append(nodo('p','Escanea un código para empezar','vacio'));};
@@ -277,6 +306,8 @@ export async function iniciar(ctx) {
     if(pc())disparo.classList.toggle('primario',!actual);
     else disparo.hidden=false;
     actualizarDisparo();
+    // #967: con una tarjeta sin registrar abierta (UPC o código sin ficha) su cantidad manda; el contador de la barra no se usa y se oculta para no perder la cifra.
+    contador.hidden=rotuloCantidad.hidden=!!piezaSinRegistrar(actual);
     if(!actual){if(!varias)vacioPieza();return;}
     const p=actual.pieza||actual.ficha;
     const carta=nodo('article',undefined,'tarjeta pieza-actual'),foto=nodo('div',undefined,'foto-pieza'),tarjeta=nodo('div');carta.append(foto,tarjeta);pieza.append(carta);
@@ -287,7 +318,7 @@ export async function iniciar(ctx) {
       const nombre=nodo('label','Nombre / descripción'),campoNombre=nodo('input'),precio=nodo('label','Precio ($)'),campoPrecio=nodo('input');
       campoNombre.value=actual.nombre??p.nombre;campoNombre.maxLength=120;campoNombre.readOnly=!(dueno||ctx.identidad.usuario?.editar_inventario===true);
       campoNombre.oninput=()=>{actual.nombre=campoNombre.value;};campoNombre.onchange=()=>espejo?.cambio();nombre.append(campoNombre);
-      campoPrecio.value=actual.precio??String((p.precios?.[actual.estado]??p.precio)/100);campoPrecio.inputMode='decimal';campoPrecio.readOnly=!dueno;
+      campoPrecio.value=actual.precio??String((p.precios?.[actual.estado]??p.precio)/100);campoPrecio.inputMode='decimal';campoPrecio.readOnly=!dueno;   // #974: gerencia lo corrige aquí, antes de imprimir (cambiarlo después desperdicia una etiqueta); el resto lo ve en solo lectura
       campoPrecio.oninput=()=>{actual.precio=campoPrecio.value;};campoPrecio.onchange=()=>espejo?.cambio();precio.append(campoPrecio);tarjeta.append(nombre,precio);
       for(const campo of [campoNombre,campoPrecio])vigilarLectorEnCampo(campo,{salir:()=>{campo.blur();foco();},alLeer:codigo=>ctx.recibir(codigo,'usb').catch(e=>mensaje(e.message,'error'))});
       if(actual.otraTalla)tarjeta.append(nodo('p','Otra talla de este código: se guarda como pieza aparte','ayuda'));
@@ -304,19 +335,21 @@ export async function iniciar(ctx) {
     if(actual.tipo==='existente'){
       tarjeta.append(nodo('p',`Existencia ${p.stock}${p.talla?` · talla ${p.talla}`:''}${!p.tiene_foto?' · sin foto':''}`));
       const maximo=Math.max(1,999-p.stock),rotulo=k=>p.estado_analisis==='listo'&&!noImprime()?`Sumar ${k} e imprimir ${k}`:`Sumar ${k}`;let n=Math.min(actual.cantidad||1,maximo);
-      const sumar=boton(rotulo(n),async()=>{await flujo.sumar(p,n);hoy+=n;textoHoy();avisoGuardada();if(!p.tiene_foto&&!p.foto_key)await fotoPieza(p);foco();},p.tiene_foto?'primario':'');
-      const conPermiso=dueno||ctx.identidad.usuario?.editar_inventario===true;
-      if(conPermiso){bloquear(sumar,!navigator.onLine?'Sin red: se suma al volver la señal':'');const fila=nodo('div',undefined,'acciones');fila.append(stepper(n,v=>{n=v;sumar.textContent=rotulo(n);},{min:1,max:maximo,nombre:'Piezas a sumar'}),sumar,boton(p.tiene_foto?'Foto nueva':'Añadir foto',()=>fotoPieza(p),p.tiene_foto?'':'primario'));carta.append(fila);}else tarjeta.append(nodo('p','Solo consulta','solo-consulta'));
+      const sumar=boton(rotulo(n),async()=>{await flujo.sumar(p,n);hoy+=n;textoHoy();avisoGuardada();if(!entrenamiento&&!p.tiene_foto&&!p.foto_key)await fotoPieza(p);foco();},p.tiene_foto?'primario':'');
+      if(puedeSumar){bloquear(sumar,!navigator.onLine?SIN_RED_SUMAR:'');const fila=nodo('div',undefined,'acciones');fila.append(stepper(n,v=>{n=v;sumar.textContent=rotulo(n);},{min:1,max:maximo,nombre:'Piezas a sumar'}),sumar,...(entrenamiento?[]:[boton(p.tiene_foto?'Foto nueva':'Añadir foto',()=>fotoPieza(p),p.tiene_foto?'':'primario')]));carta.append(fila);}else tarjeta.append(nodo('p','Solo consulta','solo-consulta'));
       if(altaUpc&&admiteOtraTalla(p))carta.append(boton('Otra talla',()=>flujo.otraTalla(p)));
-      const precioPedido=nodo('div',undefined,'bloque-precio');carta.append(precioPedido);montarPrecio(ctx,precioPedido,p);
+      if(!entrenamiento){const precioPedido=nodo('div',undefined,'bloque-precio');carta.append(precioPedido);montarPrecio(ctx,precioPedido,p);}
     }else if(actual.tipo==='nueva'){
       const fila=nodo('div',undefined,'acciones');if(!piezaRopa(p))tarjeta.append(opciones(ESTADOS,actual.estado,e=>flujo.gradoNueva(e),'Grado de esta pieza'));carta.append(fila);
-      botonGuardar=boton(etiqueteraLista()?'Guardar e imprimir':'Guardar',async()=>{await flujo.guardar();hoy+=actual.cantidad;textoHoy();const p=flujo.actual()?.pieza;if(p?.existente)mensaje(`Ya existía · +${p.sumadas}${p.codigo?` a ${p.codigo}`:''}${noImprime()?' · la etiqueta sale en la PC':''}`,'aviso');else avisoGuardada();foco();},'primario');
-      bloquear(botonGuardar,faltaCalzado(actual));fila.append(stepper(actual.cantidad,n=>flujo.cantidad(n),{min:0,max:999,nombre:'Piezas de este código'}),botonGuardar);
+      botonGuardar=boton(etiqueteraLista()?'Guardar e imprimir':'Guardar',async()=>{await flujo.guardar();hoy+=actual.cantidad;textoHoy();const p=flujo.actual()?.pieza;if(p?.existente)mensaje(`Ya existía · +${p.sumadas}${p.codigo?` a ${p.codigo}`:''}${noImprime()?` · ${SALE_PC}`:''}`,'aviso');else avisoGuardada();foco();},'primario');
+      bloquear(botonGuardar,faltaCalzado(actual));fila.append(stepper(actual.cantidad,n=>flujo.cantidad(n),{min:0,max:999,nombre:'Piezas de este código'}),botonGuardar,boton('Cerrar sin guardar',cerrar));
       if(!actual.imagenBuscada){actual.imagenBuscada=true;void imagen(actual,foto);}
       else if(actual.imagen)pintarImagen(actual,foto);
     }else if(actual.tipo==='sin-registro'){
-      mensaje('Sin registro · toma foto','aviso');const fila=nodo('div',undefined,'acciones');fila.append(boton('Buscar en internet',()=>buscarDesconocida(actual),'buscar-internet'),boton('Tomar foto',()=>fotoNueva(actual),'primario'));carta.append(fila);
+      // #969: sin ficha no se captura: se aparta para gerencia y se sigue. Foto y búsqueda en internet son de gerencia.
+      mensaje('Sin registro · apártala para gerencia','aviso');tarjeta.append(nodo('p','Apártala para gerencia y sigue con la siguiente pieza.','ayuda'));
+      const fila=nodo('div',undefined,'acciones');if(dueno)fila.append(boton('Buscar en internet',()=>buscarDesconocida(actual),'buscar-internet'),boton('Tomar foto',()=>fotoNueva(actual),'primario'));
+      fila.append(boton('Cerrar',cerrar));carta.append(fila);
     }else if(actual.tipo==='guardada')tarjeta.append(nodo('p','✓ Guardada'));
     const k=actual.impresas||actual.cantidad||1; // lo que se acaba de sumar (existente) o guardar
     if(actual.faltaEtiqueta&&p.estado_analisis==='listo'&&(!noImprime()||!actual.deuda))tarjeta.append(boton(noImprime()?`Mandar ${k} a la PC`:`Imprimir ${k} ${k===1?'etiqueta':'etiquetas'}`,async()=>{const ok=await conDeuda(actual.deuda,()=>ctx.imprimir([p.id],new Map([[p.id,k]]),{reimprimir:true}));if(ok){actual.faltaEtiqueta=false;if(!avisoPC())mensaje('Etiqueta enviada','etiqueta');ctx.espejoCambio?.();}}));   // el otro aparato ve que ya salió
@@ -335,6 +368,7 @@ export async function iniciar(ctx) {
     const guardada=await api('/api/borradores/upc/buscar',{id:a.id,upc:a.upc,stock:a.cantidad,estado_fisico:a.estado});
     if(guardada.existente){a.tipo='existente';a.pieza=guardada;await recibirExistente(guardada,a.id);if(guardada.estado_analisis==='listo'){retomar.textContent=guardada.nombre;return;}}
     for(let i=0;i<35;i++){await new Promise(r=>setTimeout(r,4000));const datos=await api(`/api/borradores/upc/${a.id}`);if(datos.estado_analisis==='listo'){retomar.textContent=`✓ ${datos.nombre}`;if(guardada.existente){mensaje('Encontrada · lista para etiqueta','ok');a.pieza=datos;await recibirExistente({...datos,existente:true,sumadas:guardada.sumadas},a.id);}else{mensaje('Encontrada · revisa y guarda','ok');abrir=()=>revisarEncontrada(a,datos);if(flujo.actual()===a)await abrir();}return;}if(datos.estado_analisis==='error'){retomar.textContent=`▲ ${a.upc} · toma foto`;mensaje('Sin resultado · toma foto','aviso');return;}}
+    retomar.textContent=`▲ ${a.upc} · toma foto`;mensaje('No hubo respuesta de internet · toma foto','aviso');   // #967: el tiempo se agotó; «Tomar foto» sigue en la tarjeta
   }
   // Una pieza nueva hallada en internet no imprime sola (#573): su tarjeta muestra nombre, precio, cantidad y grado, y «Guardar» la confirma.
   async function revisarEncontrada(a,datos){
@@ -350,7 +384,14 @@ export async function iniciar(ctx) {
     try{const {pedirFoto}=await import('./camara-pc.js');$('chip-celular').textContent='● Esperando foto';const r=await pedirFoto({tipo:'foto_pieza',pieza_id:p.id,contenedor:remota});if(['lista','cancelada'].includes(r.estado))remota.replaceChildren();if(r.estado==='lista'){const d=await api(`/api/piezas/${p.id}`);flujo.elegir(d.pieza);$('chip-celular').textContent='● Celular · Listo';mensaje('Foto recibida','ok');}else mensaje(r.motivo||'No se recibió foto','aviso');}
     finally{pendienteFoto=false;$('chip-celular').textContent=textoChip();actualizarDisparo();foco();}
   }
+  /** #969: cierra la tarjeta sin guardarla y deja el lector listo para el siguiente código. */
+  function cerrar(){
+    const a=flujo.actual();
+    if(!flujo.cerrar())return mensaje('Guardando… espera un momento','aviso');
+    mensaje(a?.revision?'Cerrada · la pieza queda por revisar':'Cerrada sin guardar','aviso');foco();
+  }
   async function fotoNueva(a=null){
+    if(!puedeFotoNueva({fotoSinCodigo,esRopa,actual:a||flujo.actual()}))return mensaje('Apártala para gerencia','aviso');
     if(!pc())return movil.tomar(piezaSinRegistrar(a||flujo.actual()));
     if(esRopa&&!a&&!tablero.validar())return;
     if(faltaCalzado(a))throw new Error(faltaCalzado(a));
@@ -371,9 +412,9 @@ export async function iniciar(ctx) {
   espejo=crearEspejo({api,flujo,cargarPieza:id=>api(`/api/piezas/${id}`),activo:()=>!$('modo-capturar').hidden&&document.visibilityState==='visible'});
   ctx.espejoCambio=()=>espejo.cambio();setInterval(()=>void espejo.sondear(),2000);
   elegirTipo(esRopa);flujo.limpiar();
-  addEventListener('offline',()=>{for(const b of pieza.querySelectorAll('button'))if(b.textContent.startsWith('Sumar'))bloquear(b,'Sin red: se suma al volver la señal');});
+  addEventListener('offline',()=>{for(const b of pieza.querySelectorAll('button'))if(b.textContent.startsWith('Sumar'))bloquear(b,SIN_RED_SUMAR);});
   addEventListener('online',()=>{for(const b of pieza.querySelectorAll('button'))if(b.textContent.startsWith('Sumar'))bloquear(b,'');});
-  const interfaz = { empezar:()=>movil?.empezar?.(),abrir(){neutro();foco();void movil?.abrir();void espejo.sondear();},neutro,leer:async(c)=>{movil?.actividad();consulta=c;await flujo.leer(c);if(flujo.actual()?.tipo==='existente')mensaje(`Ya existe · ×${flujo.actual().pieza.stock}${flujo.actual().cantidad>1?` · sumar ${flujo.actual().cantidad}`:''}`,'aviso');else if(!flujo.actual()){const n=lista.querySelectorAll('.resultado').length;mensaje(n?`${n} coincidencias`:'Sin coincidencias','aviso');}else if(flujo.actual()?.tipo==='nueva')mensaje(`${flujo.actual().ficha.nombre} ×${flujo.actual().cantidad}`,'ok');},pausar(){movil?.pausar();},flujo,espejo,
+  const interfaz = { empezar:()=>movil?.empezar?.(),abrir(){neutro();foco();void movil?.abrir();void espejo.sondear();},neutro,leer:async(c)=>{movil?.actividad();consulta=c;await flujo.leer(c);if(flujo.actual()?.tipo==='existente')mensaje(avisoExistente(flujo.actual().pieza.stock,flujo.actual().cantidad,puedeSumar),'aviso');else if(!flujo.actual()){const n=lista.querySelectorAll('.resultado').length;mensaje(n?`${n} coincidencias`:'Sin coincidencias','aviso');}else if(flujo.actual()?.tipo==='nueva')mensaje(`${flujo.actual().ficha.nombre} ×${flujo.actual().cantidad}`,'ok');},pausar(){movil?.pausar();},flujo,espejo,
     // La fase móvil conecta estas entradas al mismo flujo y conserva los registros de la cola.
     entrada,derecha,tipo,grado,escribir,sinFoto,manual,tablero,recibirExistente,imprimirCaptura,imprimirPieza:imprimir,disparo,remota,lista,pieza,esRopa:()=>esRopa,estado:()=>estado,cantidad:()=>cantidad,contador,fotoNueva,fotoPieza,
   };

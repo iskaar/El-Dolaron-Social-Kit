@@ -43,7 +43,7 @@ test('solo lista piezas nuevas, revisadas y con existencia; el bin sin inventari
     const polo = r.cuerpo.productos.find((p: { nombre: string }) => p.nombre === 'Camisa polo caballero');
     assert.match(polo.precio, /250/);
     // Sin existencias exactas ni campos internos; sin foto la pieza no sale en el catálogo público: ni código ni foto.
-    assert.equal(Object.keys(polo).sort().join(','), 'codigo,disponibilidad,foto,nombre,precio,talla,url');
+    assert.equal(Object.keys(polo).sort().join(','), 'codigo,disponibilidad,foto,nombre,precio,talla,tiendas,url');
     assert.deepEqual([polo.codigo, polo.foto, polo.url], [null, null, null]);
   } finally { t.db.close(); }
 });
@@ -75,6 +75,69 @@ test('#499: filtra por categoría, talla y rango de precio en pesos; disponibili
     assert.equal(de('Blusa L'), 'quedan pocas');
     assert.equal(de('Playera niño'), 'última pieza');
     assert.equal(JSON.stringify(ropa).includes('stock'), false);
+  } finally { t.db.close(); }
+});
+
+test('#1152: busca por código exacto (sin distinguir mayúsculas) y solo si la pieza sigue a la venta', async () => {
+  const t = abrir();
+  try {
+    t.env.HOST_PORTAL = 'dolarones.eldolaron.com';
+    const id = producto(t, { nombre: 'Sudadera gris', precio: 20000, codigo: 'ED-000777', fotoKey: 'fotos/sudadera.jpg' });
+    producto(t, { nombre: 'Sudadera azul', precio: 21000, codigo: 'ED-0007770', fotoKey: 'fotos/azul.jpg' });
+    const porCodigo = async (codigo: string) => {
+      const r = await t.pedir(`/api/asistente/productos?codigo=${encodeURIComponent(codigo)}`, undefined, 'GET', cabecera(TOKEN));
+      assert.equal(r.status, 200, codigo);
+      return r.cuerpo.productos as { nombre: string; codigo: string | null; disponibilidad: string; foto: string | null }[];
+    };
+    for (const codigo of ['ED-000777', 'ed-000777', ' ED-000777 ']) {
+      const lista = await porCodigo(codigo);
+      assert.deepEqual(lista.map((p) => [p.nombre, p.codigo, p.disponibilidad]), [['Sudadera gris', 'ED-000777', 'última pieza']], codigo);
+      assert.equal(lista[0].foto, 'https://dolarones.eldolaron.com/api/catalogo/foto/ED-000777');
+    }
+    // Ni un pedazo del código ni un comodín traen otra pieza.
+    assert.deepEqual(await porCodigo('ED-00077'), []);
+    assert.deepEqual(await porCodigo('ED-%'), []);
+    assert.deepEqual(await porCodigo('ED-999999'), []);
+    // Vendida o apartada (sin existencia a la venta): lista vacía, igual que en la búsqueda por nombre.
+    t.db.prepare('update productos set stock = 0 where id = ?').run(id);
+    assert.deepEqual(await porCodigo('ED-000777'), []);
+  } finally { t.db.close(); }
+});
+
+test('#1161 (WA-07): cada pieza dice en qué tienda está (sin cantidades) y se puede filtrar por tienda', async () => {
+  const t = abrir();
+  try {
+    const salk = producto(t, { nombre: 'Chamarra Salk', precio: 50000, stock: 0, categoria: 'ropa' });
+    t.db.prepare(`insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) values (?, 'salk', 2, '2026-12-01T00:00:00Z')`).run(salk);
+    const ambas = producto(t, { nombre: 'Chamarra ambas', precio: 50000, stock: 1, categoria: 'ropa' });
+    t.db.prepare(`insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) values (?, 'romero', 1, '2026-12-01T00:00:00Z')`).run(ambas);
+    producto(t, { nombre: 'Chamarra Soledad', precio: 50000, stock: 3, categoria: 'ropa' });
+    const buscar = async (consulta: string) => {
+      const r = await t.pedir(`/api/asistente/productos?${consulta}`, undefined, 'GET', cabecera(TOKEN));
+      assert.equal(r.status, 200, consulta);
+      return Object.fromEntries((r.cuerpo.productos as { nombre: string; tiendas: string[] }[]).map((p) => [p.nombre, p.tiendas]));
+    };
+    assert.deepEqual(await buscar('q=chamarra'), { 'Chamarra Salk': ['Avenida Salk'], 'Chamarra ambas': ['Soledad', 'Coronel Romero'], 'Chamarra Soledad': ['Soledad'] });
+    assert.deepEqual(Object.keys(await buscar('q=chamarra&tienda=salk')), ['Chamarra Salk']);
+    assert.deepEqual(Object.keys(await buscar('q=chamarra&tienda=soledad')).sort(), ['Chamarra Soledad', 'Chamarra ambas']);
+    assert.deepEqual(Object.keys(await buscar('q=chamarra&tienda=romero')), ['Chamarra ambas']);
+    assert.equal((await t.pedir('/api/asistente/productos?tienda=centro', undefined, 'GET', cabecera(TOKEN))).status, 400);
+    assert.doesNotMatch(JSON.stringify(await buscar('q=chamarra')), /unidades|"2"|stock/);
+  } finally { t.db.close(); }
+});
+
+test('#1161 (WA-13): el código de una pieza ya vendida devuelve qué era (categoría, talla y precio), sin datos de nadie', async () => {
+  const t = abrir();
+  try {
+    producto(t, { nombre: 'Sudadera gris', precio: 20000, codigo: 'ED-000888', stock: 0, categoria: 'ropa', talla: 'M' });
+    const r = await t.pedir('/api/asistente/productos?codigo=ed-000888', undefined, 'GET', cabecera(TOKEN));
+    assert.deepEqual(r.cuerpo.productos, []);
+    assert.equal(r.cuerpo.vendida.categoria, 'ropa');
+    assert.equal(r.cuerpo.vendida.talla, 'M');
+    assert.match(r.cuerpo.vendida.precio, /200/);
+    assert.deepEqual(Object.keys(r.cuerpo.vendida).sort(), ['categoria', 'precio', 'talla']);
+    // Un código que no existe: solo la lista vacía.
+    assert.deepEqual((await t.pedir('/api/asistente/productos?codigo=ED-999999', undefined, 'GET', cabecera(TOKEN))).cuerpo, { productos: [] });
   } finally { t.db.close(); }
 });
 
@@ -172,6 +235,49 @@ test('sin token correcto o sin configurar, la tienda no responde datos', async (
 test('otras rutas del asistente responden 404 aun con token', async () => {
   const t = abrir();
   try {
-    assert.equal((await t.pedir('/api/asistente/apartar', {}, 'POST', cabecera(TOKEN))).status, 404);
+    // #1154: apartar y comprobante ya existen; cancelar, cobrar o abonar desde el asistente, no.
+    for (const ruta of ['cancelar', 'cobrar', 'abonos', 'pedidos']) assert.equal((await t.pedir(`/api/asistente/${ruta}`, {}, 'POST', cabecera(TOKEN))).status, 404, ruta);
   } finally { t.db.close(); }
+});
+
+test('resumen anónimo (#1030): guarda solo la lista cerrada en Analytics Engine y rechaza todo lo demás', async () => {
+  const t = abrir();
+  try {
+    const puntos: { blobs: string[]; doubles: number[]; indexes: string[] }[] = [];
+    t.env.EVENTOS = { writeDataPoint: (p: never) => { puntos.push(p); } } as never;
+    const bueno = { tipo: 'text', resolucion: 'fija:sucursal:salk', primero: true, anuncio: true, escalo: false, herramienta: 'buscar_productos' };
+    const enviar = (cuerpo: unknown, token: string | null = TOKEN) => t.pedir('/api/asistente/resumen', cuerpo, 'POST', cabecera(token));
+
+    assert.equal((await enviar(bueno)).status, 204);
+    assert.deepEqual(puntos, [{ blobs: ['whatsapp_resumen', 'text', 'fija:sucursal:salk', '1', '1', '0', 'buscar_productos'], doubles: [1], indexes: ['whatsapp_resumen'] }]);
+
+    // Sin token, o con cualquier dato fuera de la lista (teléfono, texto, ids, campos extra), no se guarda nada.
+    assert.equal((await enviar(bueno, null)).status, 401);
+    for (const malo of [{ ...bueno, telefono: '5214421234567' }, { ...bueno, tipo: '5214421234567' }, { ...bueno, resolucion: 'fija:quiero una camisa' },
+      { ...bueno, herramienta: 'camisa roja' }, { ...bueno, escalo: 'no' }, { ...bueno, texto: 'hola' }, { tipo: 'text' }, 'hola', [bueno]]) {
+      assert.equal((await enviar(malo)).status, 400, JSON.stringify(malo));
+    }
+    assert.equal(puntos.length, 1);
+
+    // Sin dataset (local, pruebas) responde igual y no falla; si escribir lanza, tampoco rompe.
+    t.env.EVENTOS = undefined;
+    assert.equal((await enviar(bueno)).status, 204);
+    t.env.EVENTOS = { writeDataPoint: () => { throw new Error('sin cuota'); } } as never;
+    assert.equal((await enviar(bueno)).status, 204);
+    // Solo por POST: no se puede leer nada de vuelta.
+    assert.equal((await t.pedir('/api/asistente/resumen', undefined, 'GET', cabecera(TOKEN))).status, 404);
+  } finally { t.db.close(); }
+});
+
+test('#1161 (WA-09): el «pago confirmado» trae dirección y horario de la tienda de recoger, de la ficha del asistente', async () => {
+  const { textoPagoConfirmado, ubicacionDe } = await import('./whatsapp-cliente.ts');
+  const { TIENDAS } = await import('./cuentas.ts');
+  const { SUCURSALES, horarioDe } = await import('../../whatsapp/sucursales.mjs');
+  for (const [clave, t] of Object.entries(TIENDAS)) {
+    const s = SUCURSALES[clave as keyof typeof SUCURSALES];
+    assert.equal(ubicacionDe(t.nombre), `📍 ${s.direccion}\n🕒 ${horarioDe(s)}`, clave);
+  }
+  assert.equal(ubicacionDe('Tienda nueva'), '');   // sin ficha confirmada no se inventa nada
+  const texto = textoPagoConfirmado({ folio: 7, pagado: 10000, falta: 0, vence_en: '2026-12-24T18:00:00Z', recoge: 'Coronel Romero' });
+  assert.match(texto, /en la tienda Coronel Romero\. Ya quedó pagado: solo pasa a recogerlo\.\n📍 Prol\. Coronel Romero 515-A\n🕒 Lunes a sábado.*Domingos cerrado$/);
 });

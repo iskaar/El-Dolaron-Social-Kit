@@ -353,7 +353,7 @@ export function agregar(lineas, pieza, cantidad = 1) {
   // «Sin etiqueta» (#880): cada una es su propio renglon aunque coincidan codigo y precio (la descripcion distingue la pieza).
   const existente = pieza.libre ? undefined : lineas.find((l) => l.codigo === pieza.codigo && l.precio === pieza.precio);
   if (existente) {
-    return lineas.map((l) => (l === existente ? { ...l, cantidad: l.cantidad + cantidad } : l));
+    return lineas.map((l) => (l === existente ? { ...l, ...(pieza.en_mano ? { en_mano: pieza.en_mano } : {}), cantidad: l.cantidad + cantidad } : l));
   }
   return [...lineas, { ...pieza, cantidad }];
 }
@@ -377,6 +377,8 @@ export function agregarYMarcar(lineas, pieza, cantidad = 1, ahora = Date.now()) 
 export function resumenAvisos(s, t) {
   const rojos = [
     ...(s.servidor ?? []).map((texto) => ({ texto, enlace: '/avisos' })),
+    ...(s.recolecciones ?? []).map(({ id, texto }) => ({ texto, entrega: id })),   // #1018: su botón «Confirmar entrega» firma esa recolección
+    ...(s.whatsapp ? [{ texto: s.whatsapp }] : []),   // #1041: sin enlace ni botón; vence solo cuando el bot vuelve a contestar
     ...(s.impresora === 'rojo' ? [{ texto: t.impresora }] : []),
     ...(s.subir === 'rojo' ? [{ texto: t.subir }] : []),
     ...(s.reloj ? [{ texto: t.reloj }] : []),
@@ -417,6 +419,12 @@ export function leerMultiplicador(texto) {
 export function efectivoAlcanza({ formaPago, total, efectivo }) {
   return formaPago !== 'efectivo' || efectivo >= total;
 }
+
+/**
+ * Pago mixto (#956): `total` es lo que se cobra (sin Dolarones ni anticipo) y `efectivo` la parte en efectivo; el resto va con tarjeta.
+ * Las dos partes llevan algo: más de $0 y menos de lo que se cobra. Sin cambio: quien cobra escribe la parte exacta.
+ */
+export const mixtoValido = ({ total, efectivo }) => Number.isInteger(efectivo) && efectivo > 0 && efectivo < total;
 
 /** Billetes de MXN en centavos: $20, $50, $100, $200, $500 y $1,000. */
 export const BILLETES = [2000, 5000, 10000, 20000, 50000, 100000];
@@ -471,25 +479,36 @@ export function esBusquedaPorTexto(texto) {
 }
 
 /**
+ * Genérico por precio de una sucursal (#980): SK<N> o CR<N>. Muchas piezas llevan la misma etiqueta y su existencia viene de un conteo a
+ * mano, así que escanearlo dos veces son dos piezas, no la misma: «La tengo en la mano» acepta varias y también con existencia parcial.
+ */
+export const esGenerico = (codigo) => /^(SK|CR)\d+$/.test(codigo ?? '');
+
+/**
  * Por qué no entra la pieza al ticket; '' si sí entra. `stock` es la existencia de esta tienda, `enTicket` lo que ya
  * hay de ella en el ticket y `cantidad` lo que se quiere agregar.
  */
-export function avisoExistencia(nombre, stock, enTicket, cantidad) {
+export function avisoExistencia(nombre, stock, enTicket, cantidad, generico = false) {
   if (stock - enTicket >= cantidad) return '';
-  if (enTicket > 0 && stock <= 1) return `${nombre} ya está en este ticket.`;
+  if (enTicket > 0 && stock <= 1 && !generico) return `${nombre} ya está en este ticket.`;
   if (enTicket > 0 || (cantidad > 1 && stock > 0)) return `${nombre}: solo hay ${stock} en existencia.`;
   return `${nombre} ya se vendió, está apartada o no está en esta tienda. Si es de un pedido, escanea su folio (P-…).`;
 }
 
 /**
- * #884: el aviso de «sin existencia aquí» con lo que contesta el servidor (GET /api/existencia): `{ tiendas, bulto, apartada }`, solo nombres de
+ * #884: el aviso de «sin existencia aquí» con lo que contesta el servidor (GET /api/existencia): `{ tiendas, bulto, apartada, del_bulto }`, solo nombres de
  * tienda. El primero que aplique; sin nada, ya no hay en ninguna. Reemplaza el aviso inmediato de `avisoExistencia` cuando llega la respuesta.
  * Una pieza con varias unidades puede estar apartada o en un bulto y además tener otras en una tienda: se dice también.
+ * #1082: `del_bulto` `{ folio, unidades }` = viene en un bulto sellado hacia ESTA tienda y la venta la recibe sola: la caja la agrega al ticket
+ * (`cantidad` ≤ `unidades`) y este es el aviso que se queda; si se piden más de las que vienen, dice cuántas son.
  */
-export function avisoDondeHay(nombre, { tiendas = [], bulto = null, apartada = null } = {}) {
+export function avisoDondeHay(nombre, { tiendas = [], bulto = null, apartada = null, del_bulto = null } = {}, cantidad = 1) {
   const hay = tiendas.join(' y ');
   const tambien = hay ? ` También hay en ${hay}.` : '';
   if (apartada) return `${nombre} está apartada en ${apartada}. Si el cliente viene por ella, escanea ese folio.${tambien}`;
+  if (del_bulto) return cantidad <= del_bulto.unidades
+    ? `${nombre} venía en el bulto ${del_bulto.folio} sin recibir: se cobra y entra a la tienda. Recibe el bulto en «Bultos».`
+    : `${nombre}: del bulto ${del_bulto.folio} sin recibir solo ${del_bulto.unidades === 1 ? 'viene 1' : `vienen ${del_bulto.unidades}`}, no alcanzan para ${cantidad}.`;
   if (bulto?.aqui) return `${nombre} viene en el bulto ${bulto.folio}. Recíbelo en «Bultos» y escanéala otra vez.${tambien}`;
   if (bulto) return `${nombre} va en el bulto ${bulto.folio} a ${bulto.destino}. No está en esta tienda.${tambien}`;
   if (hay) return `${nombre} no está en esta tienda. Hay en ${hay}. Si el cliente la quiere, apártala en «Apartados».`;
@@ -500,6 +519,7 @@ export function avisoDondeHay(nombre, { tiendas = [], bulto = null, apartada = n
  * «La tengo en la mano» (#832): la pieza que el cliente trae y la caja da por vendida. Los tres motivos de un toque (el servidor los
  * guarda tal cual en el rastro) y la regla de cuándo se ofrece: pieza con etiqueta y precio, de inventario, no caducada, sin existencia
  * en esta tienda y que aún no está en el ticket. Es la misma situación del último mensaje de `avisoExistencia`.
+ * Un genérico (#980) se ofrece siempre que falte existencia para lo que se quiere agregar.
  */
 export const MOTIVOS_EN_MANO = {
   otra_etiqueta: 'Tiene otra etiqueta igual',
@@ -507,12 +527,21 @@ export const MOTIVOS_EN_MANO = {
   no_se: 'No sé',
 };
 export const SIN_RED_EN_MANO = 'Sin red: no se puede vender una pieza sin existencia.';
-export const puedeVenderEnMano = (pieza, enTicket) =>
-  !pieza.sin_inventario && pieza.estado_fisico !== 'caducado' && !!pieza.codigo && pieza.precio > 0 && pieza.stock <= 0 && enTicket === 0;
+export const puedeVenderEnMano = (pieza, enTicket, cantidad = 1) =>
+  !pieza.sin_inventario && pieza.estado_fisico !== 'caducado' && !!pieza.codigo && pieza.precio > 0
+  && (esGenerico(pieza.codigo) ? pieza.stock < enTicket + cantidad : pieza.stock <= 0 && enTicket === 0);
 
 /** Sugerencia resaltada tras una flecha (-1 = ninguna). Arriba desde la primera vuelve a «ninguna»: Enter entonces es el del lector. */
 export const moverSugerencia = (actual, total, tecla) =>
   total <= 0 ? -1 : tecla === 'ArrowDown' ? Math.min(actual + 1, total - 1) : Math.max(actual - 1, -1);
+
+/**
+ * #1009: al cargar un pedido, ¿se busca solo al socio por el teléfono del pedido? Solo si el ticket no tiene socio, vales ni nada escrito en el
+ * campo de socio, y el pedido trae su teléfono. Un apartado de revendedora (sin dinero de por medio: no lo levantó una caja ni el portal) queda
+ * fuera hasta que gerencia decida: ahí el teléfono es del cliente de la revendedora. Sin `caja` en el pedido no hay dato confiable: no se busca.
+ */
+export const pedidoPideSocio = ({ pedido, socio, valesCargados, escrito = '' }) =>
+  !socio && !valesCargados.length && !escrito.trim() && /^\d{10}$/.test(pedido.telefono ?? '') && (!!pedido.caja || pedido.vendedora === 'portal');
 
 /* ---------- cobro en duda (#933) ---------- */
 
@@ -524,7 +553,7 @@ export const cobroSinCuerpo = ({ idVenta, cobroIncierto }) => cobroEnDuda({ idVe
 
 /** El botón que hay que volver a tocar, tal como lo nombra la caja. */
 export const botonDeCobro = (cobroIncierto) =>
-  ({ efectivo: 'el botón «Efectivo»', tarjeta: 'el botón «Tarjeta»', transferencia: 'el botón «Transferencia»', 'sin-dinero': 'el botón «Cobrar: ya está pagado»' })[cobroIncierto?.boton] ?? 'el mismo botón';
+  ({ efectivo: 'el botón «Efectivo»', tarjeta: 'el botón «Tarjeta»', transferencia: 'el botón «Transferencia»', mixto: 'el botón «Mixto»', 'sin-dinero': 'el botón «Cobrar: ya está pagado»' })[cobroIncierto?.boton] ?? 'el mismo botón';
 
 /**
  * Los códigos con que se cobra con Dolarones: los de los vales o cupones cargados y, con un socio de verdad, el suyo (#927: un socio puede

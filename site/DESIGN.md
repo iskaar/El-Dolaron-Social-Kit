@@ -34,25 +34,18 @@ Fondo blanco; azul como tinta; amarillo y rojo como acentos. Sin tonos de papel 
 
 ## Logo
 
-Único logo vigente (Isaac, 7/10/2026): `assets/el-dolaron-logo.png` (horizontal, transparente con contorno
-blanco), `assets/el-dolaron-logo-vertical.png` y el ícono «EL» (`assets/favicon.png`). Originales en `01-Logos/`.
-El logo anterior (símbolo D con franjas) y la insignia circular están retirados.
+Sistema oficial en coexistencia:
+- **Logo completo vigente (Isaac, 7/10/2026):** `assets/el-dolaron-logo.png` / `.webp` (horizontal, transparente con contorno blanco) y `assets/el-dolaron-logo-vertical.png` / `.webp` para espacios amplios.
+- **Logo reducido oficial (Isaac, 10/12/2026, Issue #983):** **La Caja del Hallazgo** (caja abierta con estrella roja de 4 puntas y la «D» nivelada del logo oficial) en `assets/favicon.svg`, `assets/favicon.png` (64 px) y `assets/apple-touch-icon.png` (180 px sobre `#16366B`), con maestros SVG/PNG en `01-Logos/el-dolaron-icono-caja*`. Sustituye al ícono «EL» aislado para pestañas, íconos de app, bordados de pecho y medios pequeños.
+El logo anterior (símbolo D con franjas), la insignia circular y el ícono «EL» aislado están retirados.
 Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y usos incorrectos: ver el [manual de marca](../05-Guia-y-textos/Manual-de-marca.html).
 
 ## Piezas
 
-- **Botones** (`.button`): borde azul de 2 px, sombra dura azul de 4 px que se levanta al pasar el cursor y se hunde al pulsar (`:active`, para táctil).
-  Variantes: azul (acción principal), amarillo con filete punteado (`button-ticket`, WhatsApp), blanco.
-- **Portada**: kicker «Calidad americana, precio mexicano.» en Archivo 700 azul, titular «Marcas americanas, *a precio de saldo.*»,
-  subtítulo «Mercancía y ropa americana» en Fraunces 700 azul (ambos texto plano, rectos, sin fondo) y, al lado, una pila semanal de stickers: `assets/pila.webp`
-  se genera con `tools/pila_stickers.py` (13 recortes reales del catálogo con borde troquelado blanco y sombra azul, cuadrada,
-  sin huecos grandes; se regenera cada semana) y `pila.json` lista sus piezas. La pila es la imagen LCP y el respaldo sin
-  JavaScript o sin API. Encima, `stickers.js` pone 5 stickers vivos en lugares fijos y girados (cajas en %, empalmadas entre sí y
-  con la pila; la capa es absoluta, así que la portada no cambia de alto) con borde troquelado, sombra, dorso y aro holográfico horneados una vez en canvas (`troquelar()` en `stickers.js`, sin filtros SVG por cuadro; el aro sigue al puntero, no al dedo). Un toque abre
-  el visor de la pieza; jalar una esquina la despega con un dorso doblado, soltar antes la regresa con rebote y despegarla del
-  todo la manda volando y trae la siguiente del rollo (12 piezas con recorte o 6 páginas del catálogo, sin las de la pila) al
-  mismo lugar. Con `prefers-reduced-motion` los stickers son planos (el toque sigue abriendo el visor). Puerta de rendimiento:
-  probar en iPhone Safari (`clip-path` animado y canvas) antes de sumar más stickers.
+- **Botones** (`.button`): borde azul de 2 px, sombra dura azul de 4 px; en escritorio (`@media (hover: hover)`) se levantan `-2px` con barrido GPU (`.button-sweep`) y flecha direccional; al pulsar o tocar en celular (`:active`) se hunden como sello físico (`translate(3px, 3px) scale(0.985)` en 70 ms).
+  Variantes: azul (acción principal), amarillo (Dolarones), blanco, rojo (comprar/apartar) y verde WhatsApp plano (`--wa` con barrido a `--wa-deep`, sin degradado).
+- **Cabecera y barra de confianza** (Issue #1008): franja azul superior con envío nacional viernes, apartado con $100 y horario; cabecera fija (`.masthead-sticky`) con logo, buscador global con sugerencias en vivo (`#header-search-form`), «Mis Dolarones» y botón de carrito con contador animado (`.cart-bump`).
+- **Portada** (Issue #1008): a la izquierda, titular «Marcas americanas, *a precio de saldo.*», acciones, recuadro de atajos por presupuesto (`Hasta $50` a `$200 o más`) y datos clave; a la derecha, aparador dinámico de 2 carriles (`aparador.js`) con piezas reales del catálogo (`recorte` o `foto`, marca, precio y badge `-XX%`), pausable con `#toggle-motion` y cinta horizontal en celular. Sin JavaScript o sin API, se muestra la pila semanal (`assets/pila.webp`) como respaldo LCP. Debajo, pasillos visuales de los 12 departamentos (`.aisles`) que se actualizan con fotos reales conforme cargan piezas.
 - **Los más buscados** (`.wanted-item`): tarjeta como `.piece` pero más grande: blanca, borde azul de 2 px, sombra dura;
   foto 4:5 sobre `--mist` que abre el visor, marca o categoría, nombre en Fraunces 800 (2 líneas, mismo alto en todas),
   precio en Anton `--red` (`clamp(36px, 4vw, 56px)`), precio de lista tachado y «Ahorras $X», sello rojo inclinado

@@ -356,3 +356,34 @@ test('#515: el pago de la terminal que entra al cajón se suma al esperado; el q
   assert.equal((await pedir('/api/terminal', undefined, 'GET')).status, 403);
   assert.equal((await pedir('/api/terminal', { id: crypto.randomUUID(), importe: 100 })).status, 403);
 });
+
+test('#976: la recarga de celular entra al cajón: sube el esperado, no duplica y no toca ventas ni la cuenta de la terminal', async () => {
+  const { db, pedir } = tienda();
+  const ventasAntes = (db.prepare('select count(*) as n from ventas').get() as { n: number }).n;
+  const id = crypto.randomUUID();
+  const r = await pedir('/api/retiros', { id, tipo: 'recarga', caja: 'Caja 1', importe: 5000, motivo: 'Telcel' });
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  assert.equal(r.cuerpo.tipo, 'recarga');
+  assert.equal(r.cuerpo.motivo, 'Telcel');
+  assert.equal((await pedir('/api/retiros', { id, tipo: 'recarga', caja: 'Caja 1', importe: 5000, motivo: 'Telcel' })).status, 201, 'reintento');
+  assert.equal((await pedir('/api/retiros', { id: crypto.randomUUID(), tipo: 'recarga', caja: 'Caja 1', importe: 2000 })).cuerpo.motivo, 'Recarga', 'sin compañía queda «Recarga»');
+  assert.equal((db.prepare(`select count(*) as n from retiros where tipo = 'recarga'`).get() as { n: number }).n, 2, 'el reintento no duplica');
+  assert.equal((await pedir('/api/retiros', { id: crypto.randomUUID(), tipo: 'recarga', caja: 'Caja 1', importe: 0 })).status, 400);
+
+  // Fondo 500 + 70 que entraron: con 570 en el cajón cuadra. No necesita aprobación ni PIN.
+  const c = (await cortar(pedir, 'Caja 1', 57000)).cuerpo;
+  assert.equal(c.efectivo_esperado, 57000);
+  assert.equal(c.diferencia, 0);
+  assert.equal(c.recargas, 7000);
+  assert.equal(c.recargas_n, 2);
+  assert.equal(c.entrada_terminal, 0);
+  assert.equal(c.retiros, 0);
+  assert.equal((await pedir('/api/cortes?caja=Caja%201', undefined, 'GET')).cuerpo.recargas, 7000, 'reimprimir trae la línea');
+
+  // No es venta ni pago de la terminal; el siguiente corte ya no las espera.
+  assert.equal((db.prepare('select count(*) as n from ventas').get() as { n: number }).n, ventasAntes);
+  assert.equal((await pedir('/api/terminal', undefined, 'GET')).cuerpo.pagado, 0);
+  const siguiente = (await cortar(pedir, 'Caja 1', 57000, { sin_efectivo: false })).cuerpo;
+  assert.equal(siguiente.efectivo_esperado, 50000, 'solo el fondo: las recargas ya quedaron en el corte anterior');
+  assert.equal(siguiente.recargas, 0);
+});

@@ -2,11 +2,15 @@
 // Mismas reglas de privacidad en las dos: SOLO agregados, y un grupo de menos de MIN_PERSONAS personas no se cuenta.
 import { lineasNetas } from './netas.ts';
 import { GASTOS_DEL_MES } from './gastos.ts';
-import { hoyTienda } from './reportes.ts';
+import { diaTienda, hoyTienda } from './reportes.ts';
+import { TIENDAS } from './cuentas.ts';
 import { sumarDias } from '../public/graficas.js';
-import { gananciaDe } from '../public/vender.js';
+import { comisionMes } from '../public/vender.js';
+import { BASE_COMISION, LINEAS_COMISION } from './pedidos.ts';
 
 export const MIN_PERSONAS = 5;
+/** #1161: el nombre de cada lugar de `inventario.por_tienda` (las tiendas de TIENDAS y lo que va en camino), para que la pagina no los escriba a mano. */
+export const NOMBRES_LUGAR: Record<string, string> = { ...Object.fromEntries(Object.entries(TIENDAS).map(([clave, t]) => [clave, t.nombre])), en_camino: 'En camino' };
 export const MIN_VENTAS_COMPARACION = 10;   // con menos tickets en la semana anterior no se muestra porcentaje
 
 export const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -75,6 +79,17 @@ export const desdeMasAntiguo = (cal: Calendario) => (cal.lunes < cal.primero ? c
 
 /** Desde donde se lee para comparar la semana en curso con la anterior: la anterior tambien puede abrir en el mes pasado. */
 export const desdeComparacion = (cal: Calendario) => (cal.lunesAnterior < cal.primero ? cal.lunesAnterior : cal.primero);
+
+/**
+ * Socios (sin cuentas del equipo) y cuantos regresaron, con la definicion de la vista Clientes de /reportes (#1161):
+ * regreso = compro en 2 o mas DIAS de la tienda; dos tickets el mismo dia son una compra, y un ticket cancelado o
+ * devuelto completo no es compra (debe quedarle una pieza de El Dolaron sin devolver). Lo usan el resumen y la vista Clientes.
+ */
+export const SOCIOS_Y_REGRESARON = `select (select count(*) from clientes where registrado_por <> 'retos') as socios,
+  (select count(*) from (select v.cliente_id from ventas v join clientes c on c.id = v.cliente_id
+     where v.cancelada = 0 and v.cliente_id is not null and c.registrado_por <> 'retos'
+       and exists (select 1 from venta_lineas l where l.venta_id = v.id and l.propietario = 'dolaron' and l.cantidad > l.cancelada_cantidad)
+     group by v.cliente_id having count(distinct ${diaTienda('v.creado_en')}) >= 2)) as regresaron`;
 
 export type FilaCanal = {
   canal: string; tickets: number; total: number; personas: number;
@@ -166,14 +181,18 @@ export async function gastosDelMes(env: Env, cal: Calendario) {
   return { porCategoria, total: [...porCategoria.values()].reduce((s, v) => s + v, 0), grupos: agruparGastos(porCategoria) };
 }
 
-/** Comision de las revendedoras en el mes: se redondea por ticket sobre el subtotal sin envio, como en vender.js. Un solo numero, sin nombres. */
+/**
+ * Comision de las revendedoras en el mes (#997): los escalones de vender.js son por persona, asi que se suma lo vendido sin envio
+ * de cada una, se le aplica `comisionMes` y luego se suman. Nunca sobre el total de todas. Un solo numero, sin nombres.
+ * La base (piezas del ticket, sin envio y sin lo devuelto) es la misma de «Mis ventas»: BASE_COMISION en pedidos.ts (#1001).
+ */
 export async function comisionDelMes(env: Env, cal: Calendario) {
   const { results } = await env.DB.prepare(
-    `select coalesce(sum(l.precio * (l.cantidad - l.cancelada_cantidad)), 0) as subtotal
+    `select ${BASE_COMISION} as subtotal
      from ventas v join pedidos p on p.id = v.pedido_id
        join usuarios u on u.correo = p.vendedora and (',' || u.roles || ',') like '%,revendedora,%'
-       left join venta_lineas l on l.venta_id = v.id and l.codigo != 'ENVIO'
-     where v.cancelada = 0 and v.creado_en >= ? and v.creado_en < ? group by v.id`,
+       ${LINEAS_COMISION}
+     where v.cancelada = 0 and v.creado_en >= ? and v.creado_en < ? group by p.vendedora`,
   ).bind(apertura(cal.primero), apertura(cal.siguiente)).all<{ subtotal: number }>();
-  return results.reduce((s, f) => s + gananciaDe({ estado: 'vendido', subtotal: f.subtotal }), 0);
+  return results.reduce((s, f) => s + comisionMes(f.subtotal), 0);
 }

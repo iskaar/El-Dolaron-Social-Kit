@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>El Dolarón — mis retos</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fuentes/anton-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fuentes/archivo-variable.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -44,14 +47,18 @@
   .premio span { font-size: 13px; color: #DCE6F5; }
   .premio button { margin-left: auto; min-height: 44px; background: var(--amarillo); color: var(--azul); border: 0; border-radius: 10px; font: inherit; font-weight: 700; padding: 0 14px; cursor: pointer; }
 
-  /* meta de la tienda */
+  /* meta de la tienda (#760) */
   .gran { font-family: Anton, sans-serif; font-size: 52px; line-height: 1; color: var(--azul); }
   .fila { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; }
-  .barra { position: relative; height: 22px; border-radius: 11px; background: var(--pista); margin: 26px 0 28px; }
-  .barra > .lleno { height: 100%; border-radius: 11px; background: linear-gradient(90deg, var(--azul), var(--azul-3)); animation: crece 1.1s ease-out; }
+  .barra { position: relative; height: 22px; border-radius: 11px; background: var(--pista); margin: 26px 0 32px; }
+  .barra > .lleno { height: 100%; border-radius: 11px; background: linear-gradient(90deg, var(--verde), #259B62); animation: crece 1.1s ease-out; }
   @keyframes crece { from { width: 0; } }
   .marca-t { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #8E9BB1; }
   .marca-t span { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); font-size: 12px; color: var(--suave); white-space: nowrap; }
+  .minima { position: absolute; top: -6px; bottom: -6px; width: 3px; background: var(--azul); border-radius: 2px; }
+  .minima span { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); font-size: 11.5px; font-weight: 800; color: var(--azul); background: #EEF2F8; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
+  .minima.der span { left: auto; right: 0; transform: none; }
+  .minima.izq span { left: 0; transform: none; }
   .ritmo { position: absolute; top: -10px; bottom: -10px; width: 3px; background: var(--rojo); }
   .ritmo span { position: absolute; top: -17px; left: 50%; transform: translateX(-50%); font-size: 12px; font-weight: 700; color: var(--rojo); white-space: nowrap; }
   .ritmo.der span { left: auto; right: 0; transform: none; }
@@ -62,6 +69,7 @@
   .q[aria-expanded="true"] { background: var(--azul); color: #fff; }
   ul.h li.lograda b { color: var(--verde); }
   .bono { background: var(--amarillo); color: var(--azul); font-weight: 700; font-size: 13px; padding: 3px 10px; border-radius: 8px; white-space: nowrap; }
+  .bono.apagado { background: #EEF2F8; color: var(--suave); border: 1px solid var(--linea); }
 
   /* siguiente paso */
   .sig { background: var(--amarillo); border: 2px solid var(--azul); border-radius: 14px; padding: 14px; display: grid; gap: 6px; justify-items: start; }
@@ -124,7 +132,7 @@
 </head>
 <body>
 <header>
-  <div class="cab-fila"><h1>MIS RETOS</h1><a href="/caja">Caja</a><a href="/">Inicio</a></div>
+  <div class="cab-fila"><h1>MIS RETOS</h1><a href="/caja" data-roles="cajero computadora">Caja</a><a href="/">Inicio</a></div>
   <div class="chips" id="chips"></div>
 </header>
 <main>
@@ -150,11 +158,12 @@
       <button type="button" class="q" id="metas-btn" aria-expanded="false" aria-controls="metas-lista" aria-label="Ver todas las metas de la semana">?</button>
     </div>
     <ul class="h" id="metas-lista" hidden></ul>
-    <div class="barra" id="barra" role="img">
+    <div class="barra" id="barra" role="img" hidden>
       <div class="lleno" id="barra-lleno"></div>
-      <div class="marca-t" style="left:25%"><span>25 %</span></div>
-      <div class="marca-t" style="left:50%"><span>50 %</span></div>
-      <div class="marca-t" style="left:75%"><span>75 %</span></div>
+      <div class="marca-t" data-pct="25" style="left:25%"><span>25 %</span></div>
+      <div class="marca-t" data-pct="50" style="left:50%"><span>50 %</span></div>
+      <div class="marca-t" data-pct="75" style="left:75%"><span>75 %</span></div>
+      <div class="minima" id="marca-minima" hidden><span>Venta mínima</span></div>
       <div class="ritmo" id="ritmo"><span>Ritmo de hoy</span></div>
     </div>
     <div class="estado" id="tienda-estado"></div>
@@ -174,6 +183,18 @@
     <small id="t-sig">TU SIGUIENTE PASO</small>
     <b id="sig-texto"></b>
     <a class="btn" id="sig-ver" href="#semana">Verlo</a>
+  </section>
+
+  <section class="card" aria-labelledby="t-bultos" id="bultos" hidden>
+    <div class="card-cab"><h2 id="t-bultos">Reto de bultos</h2><span class="nota" id="bultos-fin"></span></div>
+    <p class="nota" id="bultos-regla"></p>
+    <div class="fila"><span class="gran" id="bultos-avance"></span><span class="nota" id="bultos-falta"></span></div>
+    <div class="barra-s" id="bultos-barra" role="img"><i id="bultos-lleno"></i></div>
+    <div class="cartera">
+      <div class="caja"><span class="num v" id="bultos-validos"></span><span class="nota">Piezas que ya llegaron bien</span></div>
+      <div class="caja"><span class="num" id="bultos-camino"></span><span class="nota">Piezas en camino</span></div>
+    </div>
+    <p class="nota" id="bultos-nota"></p>
   </section>
 
   <section class="panel" id="semana" aria-labelledby="t-sem">
@@ -221,7 +242,7 @@
   </section>
 </main>
 <script type="module">
-import { anillos, ritmoPct, diasQuedan, estadoTienda, panelMetas, metasNuevas, premiosNuevos, estanteria, siguientePaso, PLURAL, pesos, dd } from '/retos.js';
+import { anillos, avanceBultos, ritmoDe, diasQuedan, estadoTienda, panelMetas, metasNuevas, premiosNuevos, estanteria, siguientePaso, PLURAL, pesos, dd } from '/retos.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, texto, clase) => { const e = Object.assign(document.createElement(tag), { textContent: texto }); if (clase) e.className = clase; return e; };
@@ -243,6 +264,7 @@ const GLIFOS = {
   racha: '<path d="M22 8c2 7 10 11 10 20a10 10 0 0 1-20 0c0-4 2-7 4-9 0 3 1 5 3 6 0-6 0-11 3-17z" fill="#FFD447"/>',
   socio: '<circle cx="22" cy="17" r="6" fill="#FFD447"/><path d="M10 34c1-7 6-10 12-10s11 3 12 10z" fill="#FFD447"/>',
   apartado: '<rect x="12" y="16" width="20" height="14" rx="2" fill="#FFD447"/>',
+  bultos: '<path d="M22 10l11 5v14l-11 5-11-5V15z" fill="#FFD447"/>',
 };
 const insignia = (logro, ganado) => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -288,41 +310,74 @@ function pintar(m) {
     $('premio-cerrar').onclick = () => { guardarVisto(m.logros[0].id); $('premio').hidden = true; };
   }
 
-  // 2. Metas de la tienda (solo porcentaje; sin metas, la sección no aparece)
+  // 2. Metas de la tienda (#760): la primer barra va de 0 % a Meta 1 con un marcador de venta mínima adentro; el bono se gana al alcanzar cada meta.
   const panel = panelMetas(m.metas);
   if (!panel.vacio) {
-    const ritmo = ritmoPct(s.dia);
     const est = estadoTienda(m);
     const meta = panel.actual;
+    const bolsa = Number.isFinite(m.tienda_bolsa) ? m.tienda_bolsa : panel.bonoGanado;
+    const mxn = (c) => pesos(c, Math.floor);
+
     $('tienda-nombre').textContent = m.tienda || 'Entre todas';
-    $('meta-etq').textContent = meta ? meta.etiqueta : '¡Todas las metas logradas!';
-    $('tienda-pct').textContent = meta ? `${meta.pct} %` : '★';
-    $('barra').hidden = panel.completa;   // celebración: sin barra vacía
-    $('barra-lleno').style.width = `${Math.min(meta ? meta.pct : 100, 100)}%`;
-    $('ritmo').style.left = `${ritmo}%`;
-    $('ritmo').classList.toggle('der', ritmo > 70);
-    $('barra').setAttribute('aria-label', meta
-      ? `La tienda lleva ${meta.pct} por ciento de la ${meta.etiqueta.toLowerCase()}. El ritmo esperado hoy es ${ritmo} por ciento.`
-      : 'La tienda logró todas las metas de la semana.');
+    $('meta-etq').textContent = meta
+      ? `${meta.etiqueta}${meta.bono > 0 ? ` · bono ${mxn(meta.bono)}` : ''}`
+      : '¡Todas las metas logradas!';
+    $('tienda-pct').textContent = meta ? `${Math.max(0, Math.min(100, meta.pct))} %` : '★';
+    $('barra').hidden = panel.completa;
+    if (meta) {
+      const ritmo = ritmoDe(meta, s.dia);
+      const conMinima = meta.n === 1 && meta.minima_pct > 0;
+      $('barra-lleno').style.width = `${Math.max(0, Math.min(100, meta.pct))}%`;
+      $('marca-minima').hidden = !conMinima;
+      if (conMinima) {
+        $('marca-minima').style.left = `${meta.minima_pct}%`;
+        $('marca-minima').classList.toggle('der', meta.minima_pct > 78);
+        $('marca-minima').classList.toggle('izq', meta.minima_pct < 22);
+      }
+      for (const m25 of $('barra').querySelectorAll('.marca-t')) {
+        const p25 = Number(m25.dataset.pct);
+        m25.hidden = conMinima && Math.abs(p25 - meta.minima_pct) <= 14;
+      }
+      $('ritmo').hidden = ritmo <= 0;
+      $('ritmo').style.left = `${ritmo}%`;
+      $('ritmo').classList.toggle('der', ritmo > 70);
+      $('barra').setAttribute('aria-label',
+        `La tienda lleva ${meta.pct} por ciento de ${meta.etiqueta.toLowerCase()}${meta.bono > 0 ? ` (bono ${mxn(meta.bono)})` : ''}.`
+        + (conMinima ? ` Venta mínima al ${meta.minima_pct} por ciento.` : '')
+        + (ritmo > 0 ? ` El ritmo esperado hoy es ${ritmo} por ciento.` : ''));
+    }
     $('tienda-estado').textContent = `${est.icono} ${est.texto}`;
     $('tienda-estado').className = `estado ${est.icono === '▼' ? 'ojo' : 'ok'}`;
     $('metas-lista').replaceChildren(...panel.lista.map((x) => {
-      const li = el('li'); li.append(el('span', `${x.etiqueta}${x.lograda ? ' · lograda' : ''}`), el('b', x.lograda ? '✓' : `${x.pct} %`));
-      if (x.lograda) li.className = 'lograda';
+      const li = el('li');
+      const desc = `${x.etiqueta}${x.bono > 0 ? ` · bono ${mxn(x.bono)}` : ''}${x.lograda ? ' · lograda' : ''}`;
+      li.append(el('span', desc), el('b', x.lograda ? '✓' : `${Math.max(0, Math.min(100, x.pct))} %`));
+      if (x.lograda) li.classList.add('lograda');
       return li;
     }));
     $('metas-btn').onclick = () => { const abre = $('metas-lista').hidden; $('metas-lista').hidden = !abre; $('metas-btn').setAttribute('aria-expanded', String(abre)); };
-    if (m.bono_pct > 0) {
-      const b = m.bono_pct.toLocaleString('es-MX', { maximumFractionDigits: 2 });
-      $('tienda-bono').textContent = `Bono ${b} %`; $('tienda-bono').hidden = false;
-      $('tienda-nota').textContent = `Con la Meta 1 hay bono en efectivo del ${b} % de lo vendido arriba de la línea, repartido por días trabajados.`;
+    if (bolsa > 0) {
+      $('tienda-bono').textContent = `Bono ganado: ${mxn(bolsa)}`;
+      $('tienda-bono').classList.toggle('apagado', false);
+      $('tienda-bono').hidden = false;
+    } else if (meta?.bono > 0) {
+      $('tienda-bono').textContent = `Sin bono aún · Meta 1: ${mxn(meta.bono)}`;
+      $('tienda-bono').classList.toggle('apagado', true);
+      $('tienda-bono').hidden = false;
+    } else {
+      $('tienda-bono').hidden = true;
     }
+    const sinRevendedoras = 'Las ventas de revendedoras no cuentan para la meta.';
+    $('tienda-nota').textContent = `El bono se gana al alcanzar cada meta: si no se llega a la meta, no se paga ese bono. La marca «Venta mínima» dentro de Meta 1 señala el mínimo de ventas de la tienda. Los montos son la bolsa total de esa meta (no se suman entre metas) y se reparten entre el equipo de la tienda por días trabajados. ${sinRevendedoras}`;
     $('tienda').hidden = false;
     // Meta lograda desde la última visita: aviso breve (la barra ya pasó a la siguiente).
     const nuevas = metasNuevas(m.metas, leerMetas(s.desde));
     if (nuevas.length) {
-      $('meta-aviso-titulo').textContent = `¡Lograron la meta ${nuevas.at(-1).n === panel.lista.length && panel.lista.length > 1 ? 'grande' : nuevas.at(-1).n}!`;
-      $('meta-aviso-texto').textContent = panel.completa ? 'Ya están todas las metas de la semana.' : 'La barra pasa a la siguiente.';
+      const ultima = nuevas.at(-1);
+      $('meta-aviso-titulo').textContent = `¡Lograron ${ultima.etiqueta}${ultima.bono > 0 ? ` (bono ${mxn(ultima.bono)})` : ''}!`;
+      $('meta-aviso-texto').textContent = panel.completa
+        ? 'Alcanzaron La grande: aseguraron el bono tope de la semana.'
+        : 'Ya aseguraron este bono. La barra pasa a la siguiente meta.';
       $('meta-aviso').hidden = false;
       $('meta-aviso-cerrar').onclick = () => { guardarMetas(s.desde, panel.logradas); $('meta-aviso').hidden = true; };
     }
@@ -341,7 +396,7 @@ function pintar(m) {
     }
     $('bono-nota').textContent = bp.registrado
       ? 'Esto es lo que gerencia ya te registró de esa semana.'
-      : 'Si tu tienda llegó a la meta, tu bono aparece aquí cuando gerencia lo registre.';
+      : 'Si tu tienda alcanzó al menos Meta 1, tu bono aparece aquí cuando gerencia lo registre.';
     $('bono-pasado').hidden = false;
   }
 
@@ -352,6 +407,23 @@ function pintar(m) {
     $('sig-ver').href = `#${paso.ancla}`;
     $('sig-ver').textContent = { racha: 'Ver mi racha', semana: 'Ver mi semana', logros: 'Ver mis logros' }[paso.ancla];
     $('sig').hidden = false;
+  }
+
+  // 3b. Reto de bultos (#1059): solo existe para la persona configurada.
+  if (m.bultos) {
+    const b = m.bultos, av = avanceBultos(b, s.hoy);
+    $('bultos-regla').textContent = av.regla;
+    $('bultos-fin').textContent = av.terminado ? `Terminó el ${dia(b.hasta, { day: 'numeric', month: 'short' })}` : `Hasta el ${dia(b.hasta, { day: 'numeric', month: 'short' })}`;
+    $('bultos-avance').textContent = `${av.enTanda} de ${b.piezas} piezas`;
+    $('bultos-falta').textContent = av.repone
+      ? 'Hay un faltante registrado: los siguientes bultos lo reponen antes del próximo premio.'
+      : `${av.falta === 1 ? 'Te falta' : 'Te faltan'} ${PLURAL(av.falta, 'pieza', 'piezas')} para ganar +${b.d} D`;
+    $('bultos-lleno').style.width = `${av.pct}%`;
+    $('bultos-barra').setAttribute('aria-label', `${av.enTanda} de ${b.piezas} piezas para el siguiente premio`);
+    $('bultos-validos').textContent = String(b.validas);
+    $('bultos-camino').textContent = String(b.en_camino);
+    $('bultos-nota').textContent = `Cuentan las piezas de los bultos de todo el equipo que salen de Soledad a una sucursal, sin importar el tamaño de cada bulto. Premios ganados: ${b.tandas}. Un bulto con faltantes o sobrantes sin resolver no aporta piezas.`;
+    $('bultos').hidden = false;
   }
 
   // 4. Mi semana
@@ -416,5 +488,6 @@ try {
   $('error').textContent = `No se pudo cargar: ${error.message}.`;
 }
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

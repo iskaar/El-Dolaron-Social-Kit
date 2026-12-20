@@ -19,19 +19,29 @@
 // hora de la tienda (punto 2); «dinero» incluye transferencia y lo ganado se usa desde las 00:00 del dia siguiente
 // (punto 6, como ya hace el codigo); excepcion del vale pasado a cuenta (punto 6); devolucion parcial «dinero
 // primero» (punto 10, regla de Isaac del 30/09). El aviso sigue en v3. El PR #661 (VIP, en espera) uso
-// «2026-10-v7» y los puntos 6 quinquies y 6 sexies: si se retoma, va despues de v8 y sube a v9.
-// Version 2026-11-v8, 25 de noviembre de 2026 (Issue #927). Isaac informo el 25 de noviembre de 2026 que el abogado aprobo la regla
-// (cupones con membresia). Cambios respecto a v7: un cupon (no un vale de compra) se puede usar en el mismo ticket que una membresia:
-// primero el cupon y despues la cuenta, que sigue pidiendo el codigo del cliente; la compra gana sobre el dinero pagado y no emite vale
-// (puntos 6 quater y 8). Cancelacion completa: cada parte regresa a su origen; con vale o cupon usado el ticket se cancela completo y una
-// pieza de un ticket con cupon se devuelve como cupon nuevo (punto 10). El aviso sigue en v3.
+// «2026-10-v7» y los puntos 6 quinquies y 6 sexies: si se retoma, va despues de esta y sube a v8.
+// Version 2026-12-v8, 9 de diciembre de 2026 (Issues #1069, #1079). Aprobada por el abogado (Isaac lo confirmo el 9/12/2026).
+// Cambio respecto a v7: punto 7 ter nuevo, bono de reinauguracion (11 al 18/12/2026). El aviso sigue en v3. VIP, si se retoma, sube a v9.
+// Version 2026-12-v9, 11 de diciembre de 2026 (Issue #1091). Pendiente del visto bueno del abogado al abrir el PR.
+// Cambio respecto a v8: solo el fin del punto 7 ter, del viernes 18 al domingo 20/12/2026 (la campana se pospuso). El inicio y las demas reglas no cambian.
+// El aviso sigue en v3.
+// Version 2026-12-v10, 16 de diciembre de 2026 (Issue #1145). Pendiente del visto bueno del abogado al abrir el PR.
+// Cambio respecto a v9: solo el punto 7. Todo socio tiene codigo de invitacion (ya no solo las cuentas del codigo de familia y amigos)
+// y cada codigo admite 10 personas por mes en lugar de 10 en total. Los premios (50 D al unirse, 25 + 25 D con la primera compra de $150)
+// y el codigo de familia y amigos no cambian. El aviso sigue en v3.
+// Version 2026-12-v11, 20 de diciembre de 2026 (Issue #927). Es la regla que el PR #929 llamo «2026-11-v8» (cupones con membresia):
+// Isaac informo el 25 de noviembre de 2026 que el abogado aprobo esa regla sobre la v7; se renumera porque main ya publico v8, v9 y v10.
+// Cambios respecto a v10: un cupon (no un vale de compra) se puede usar en el mismo ticket que una membresia: primero el cupon y despues
+// la cuenta, que sigue pidiendo el codigo del cliente; la compra gana sobre el dinero pagado y no emite vale (puntos 6 quater y 8).
+// Cancelacion completa: cada parte regresa a su origen; con vale o cupon usado el ticket se cancela completo y una pieza de un ticket
+// con cupon se devuelve como cupon nuevo (punto 10). El aviso sigue en v3. VIP, si se retoma, sube a v12.
 // OJO: el Worker sirve este texto aunque BASES_APROBADAS_VERSION no cambie (worker.ts: PORTAL_BASES_TEXTO ||= BASES).
 // Esta version se mergea junto con el PR que sube BASES_APROBADAS_VERSION, nunca antes.
 // Viven aqui y no en variables porque Cloudflare limita cada
 // variable a 5 KB. Cambiar este texto exige subir BASES_APROBADAS_VERSION.
 
 export const BASES = `BASES DEL PROGRAMA DOLARONES
-Versión 2026-11-v8, 25 de noviembre de 2026
+Versión 2026-12-v11, 20 de diciembre de 2026
 
 1. Organizador
 María Teresa Ferrusca Pérez, RFC FEPT660329TH4, con nombre comercial El Dolarón, en Jardín Hidalgo 129, Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430.
@@ -92,14 +102,14 @@ Reglas del cupón:
 - La parte de una compra pagada con un cupón no genera Dolarones ni un vale nuevo (punto 6 bis). Si se cancela esa compra, lo usado regresa al mismo cupón (punto 10).
 
 7. Invita a alguien (referidos)
-Mientras dure el piloto con familia y amigos, solo algunos socios pueden invitar a otras personas a unirse a Dolarones. Si se cumplen las condiciones de este punto, las dos personas reciben Dolarones.
-- Código de familia y amigos. El Dolarón comparte un código propio que admite hasta 50 registros en total. Quien se une con él recibe los 50 Dolarones de «Al unirse», pero no el premio por su compra, y nadie recibe premio por esa invitación. Si el código ya llegó a su límite, quien lo recibió puede registrarse sin él.
-- Código de invitación. Solo quien se unió con el código de familia y amigos tiene en su portal un código de invitación: las letras DOL, su número de socio y una letra de verificación. Ejemplo: DOL42K. Quien se une con un código de invitación, o sin código, no recibe uno.
+Todo socio puede invitar a otras personas a unirse a Dolarones. Si se cumplen las condiciones de este punto, las dos personas reciben Dolarones.
+- Código de familia y amigos. El Dolarón comparte además un código propio que admite hasta 50 registros en total. Quien se une con él recibe los 50 Dolarones de «Al unirse», pero no el premio por su compra, y nadie recibe premio por esa invitación. Si el código ya llegó a su límite, quien lo recibió puede registrarse sin él.
+- Código de invitación. Cada socio tiene en su portal un código de invitación: las letras DOL, su número de socio y una letra de verificación. Ejemplo: DOL42K.
 - Quién lo puede usar. Solo una persona que crea su membresía nueva en el portal y escribe el código al registrarse. Quien ya es socio no recibe nada por usar un código, y nadie puede usar el suyo. Cada persona se une con un código una sola vez.
 - Al unirse. La persona nueva recibe 50 Dolarones. Se pueden usar desde ese momento, vencen 30 días después y se gastan como los ganados por compras, sin mínimo de ticket.
 - Premio por su compra. Cuando la persona invitada, identificada como socia, hace una compra en la que paga $150.00 o más en dinero, se liberan 25 Dolarones para ella y 25 para quien la invitó. Lo pagado con Dolarones no cuenta para ese mínimo. Si la compra es de menos, no se libera nada y el premio queda pendiente para la primera compra que sí cumpla. Cada invitación libera su premio una sola vez.
 - Esos 25 Dolarones se pueden usar a partir del día siguiente a la compra, vencen 12 meses después de ella y se gastan como los ganados por compras.
-- Límite. Cada código de invitación admite hasta 10 personas. Si un código ya llegó a su límite, quien lo recibió puede registrarse sin él.
+- Límite. Cada código de invitación admite hasta 10 personas por mes calendario. Si un código ya llegó a su límite del mes, quien lo recibió puede registrarse sin él o usarlo a partir del día 1 del mes siguiente.
 - Si se cancela la compra que liberó un premio, ver el punto 10.
 - El Dolarón puede terminar el programa de referidos. Desde ese momento no se aceptan códigos nuevos. A quien ya se unió con un código se le respetan sus 50 Dolarones y el premio de su primera compra que cumpla.
 La promoción de apertura, con premios de Dolarones para las primeras personas en registrarse o llegar a la tienda, ya terminó. Los premios ya otorgados se respetan hasta su vencimiento, 24 horas después de otorgados, y se siguen gastando en tickets de $1,000 MXN o más, calculados antes de descontar Dolarones.
@@ -114,6 +124,16 @@ Del 1 de noviembre de 2026 a las 00:00 al 30 de noviembre de 2026 a las 23:59:59
 - Bloques completados antes de publicarse esta versión, o al pasar un vale a la cuenta. Ese bono se abona con la siguiente compra del socio en noviembre en la que pague algo en dinero, sea del monto que sea, y se puede usar desde las 00:00 del día siguiente a esa compra. Si el socio no vuelve a comprar en noviembre, ese bono no se abona.
 - Cancelaciones y devoluciones. Lo cancelado o devuelto se resta del dinero juntado, aunque la cancelación o devolución sea después del 30 de noviembre, así que hará falta más dinero para completar el siguiente bloque. Un bono ya abonado solo se retira si se cancela completa la compra con la que se completó su bloque; si ese bono ya se gastó en todo o en parte, esa cancelación no procede sola: se aclara en la tienda (punto 10). Las demás cancelaciones y devoluciones no retiran bonos ya abonados.
 - Esta promoción no se combina con otros niveles o promociones de Dolarones que se publiquen después, salvo que sus bases digan otra cosa.
+
+7 ter. Bono de reinauguración de diciembre de 2026
+Del viernes 11 de diciembre de 2026 a las 00:00 al domingo 20 de diciembre de 2026 a las 23:59:59, el socio que en una sola compra pague $300.00 o más en dinero en la tienda de Avenida Salk o en la de Coronel Romero recibe un bono de 150 Dolarones, y en la tienda de Soledad un bono de 75 Dolarones, además de los Dolarones que gana con esa compra (punto 6). Participan los socios, sin inscribirse.
+- Qué cuenta. El dinero (efectivo, tarjeta o transferencia) de una sola compra cobrada en una de esas tres tiendas a la cuenta del socio, después de descuentos. Lo pagado con Dolarones no cuenta. Las compras no se suman entre sí: el mínimo de $300.00 debe cumplirse en un solo ticket. No cuentan las compras en Mercado Libre ni en otras tiendas, ni las compras sin cuenta de socio. Una compra hecha con vale que el socio pasa a su cuenta después (punto 6 ter) no da este bono.
+- Cuándo. Cuenta la fecha y hora de la compra en la tienda, aunque se registre después por falta de conexión.
+- Una vez por socio. Cada socio recibe este bono una sola vez en toda la promoción, sin importar en cuál tienda compre. Si el bono se retira por una cancelación o devolución, el socio puede recibirlo con otra compra que cumpla las condiciones mientras la promoción siga abierta y haya bonos.
+- Bonos limitados. Cada tienda da los primeros 200 bonos. Cuando se acaban en una tienda, las compras siguientes en ella ya no lo reciben, aunque cumplan las condiciones; las otras tiendas siguen con su propio límite. Un bono que se retira libera su lugar.
+- Uso y vencimiento. El bono se puede usar a partir de las 00:00 del día siguiente a la compra, sin mínimo de compra, y vence el 31 de enero de 2027 a las 23:59:59. Se gasta como los Dolarones ganados por compras (punto 8).
+- Cancelaciones y devoluciones. Si se cancela la compra que dio el bono, el bono se retira. Si se devuelve una parte de la compra y el dinero que sigue pagado queda por debajo de $300.00, el bono también se retira; si queda en $300.00 o más, se conserva. Si el bono ya se gastó, en todo o en parte, la cancelación o devolución no procede sola: se aclara en la tienda (punto 10).
+- Esta promoción se suma a la promoción de noviembre solo mientras ambas estén vigentes y no se combina con otras promociones de Dolarones que se publiquen después, salvo que sus bases digan otra cosa.
 
 8. Cómo se usan
 Al pagar, el socio inicia sesión en el portal y muestra su código en caja. Ahí se le pregunta si quiere usar sus Dolarones: todos los que apliquen a la compra, una parte o ninguno. El código dura cinco minutos y permite un solo canje; generar otro invalida el anterior. Dar solo el teléfono o número de socio no autoriza gasto. El canje requiere conexión. Los Dolarones se descuentan primero de los que vencen antes. El resto de la compra se paga en efectivo, con tarjeta o por transferencia. El saldo aparece en el ticket.

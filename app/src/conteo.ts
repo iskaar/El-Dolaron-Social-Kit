@@ -8,14 +8,17 @@
  */
 
 import { ajusteGuardado, escribirExistencia, ajustarSucursal } from './piezas.ts';
-import { TIENDA_CENTRAL, type Usuario } from './cuentas.ts';
+import { TIENDA_CENTRAL, TIENDAS, esTienda, type Usuario } from './cuentas.ts';
 import { unidadesEn } from './existencias.ts';
+import { pushADuenos } from './push.ts';
 
 /** $300 en centavos, si la configuracion no trae CONTEO_UMBRAL. */
 const UMBRAL_POR_OMISION = 30000;
 export const MOTIVOS = ['robo', 'merma', 'error de captura'] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DIA_MS = 86_400_000;
+/** Renglones que acepta una revisión (#1161): antes 200, menos que la lista misma si se baja el umbral. Se revisan en una sola consulta. */
+export const MAX_CONTEO = 1000;
 
 const json = (cuerpo: unknown, status = 200) =>
   new Response(JSON.stringify(cuerpo), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
@@ -48,24 +51,36 @@ export async function listarAltoValor(env: Env, propietario: string, tienda = TI
   return json(results);
 }
 
-/** Compara lo contado con lo que dice el sistema. No cambia nada: solo devuelve los faltantes. */
-export async function revisarConteo(request: Request, env: Env, propietario: string, tienda = TIENDA_CENTRAL as string): Promise<Response> {
-  const cuerpo = (await request.json().catch(() => ({}))) as { conteos?: unknown };
-  if (!Array.isArray(cuerpo.conteos) || cuerpo.conteos.length > 200) return json({ error: 'Falta el conteo.' }, 400);
+/**
+ * Compara lo contado con lo que dice el sistema. No cambia existencia: solo devuelve los faltantes.
+ * #1161: todo en una sola consulta (antes una por renglón) y hasta MAX_CONTEO renglones. Con `avisar: true` y faltantes, gerencia recibe
+ * un push (quien contó, la tienda y cuántas faltan): es el botón «Avisar a gerencia» de /conteo. `avisados` = dispositivos que lo aceptaron.
+ */
+export async function revisarConteo(request: Request, env: Env, propietario: string, tienda = TIENDA_CENTRAL as string, correo = ''): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => ({}))) as { conteos?: unknown; avisar?: unknown };
+  if (!Array.isArray(cuerpo.conteos)) return json({ error: 'Falta el conteo.' }, 400);
+  if (cuerpo.conteos.length > MAX_CONTEO) return json({ error: `El conteo trae más de ${MAX_CONTEO} piezas. Pide a gerencia que suba el precio mínimo del conteo.` }, 400);
 
-  const faltantes = [];
+  const lineas: { id: string; contado: number }[] = [];
   for (const linea of cuerpo.conteos as { producto_id?: unknown; contado?: unknown }[]) {
     const id = String(linea?.producto_id ?? '');
     const contado = Number(linea?.contado);
     if (!UUID.test(id) || !Number.isInteger(contado) || contado < 0 || contado > 9999) {
       return json({ error: 'Conteo invalido.' }, 400);
     }
-    // Lo que no esta en la lista de alto valor no se cuenta aqui.
-    const pieza = await env.DB.prepare(
-      `select codigo, nombre, ${existenciaDe(tienda)} as stock from productos where id = ? and sin_inventario = 0 and precio >= ? and propietario = ?`,
-    )
-      .bind(...enlazar(tienda), id, umbralConteo(env), propietario)
-      .first<{ codigo: string; nombre: string; stock: number }>();
+    lineas.push({ id, contado });
+  }
+  // Lo que no esta en la lista de alto valor no se cuenta aqui.
+  const { results } = lineas.length ? await env.DB.prepare(
+    `select id, codigo, nombre, ${existenciaDe(tienda)} as stock from productos
+     where id in (select value from json_each(?)) and sin_inventario = 0 and precio >= ? and propietario = ?`,
+  )
+    .bind(...enlazar(tienda), JSON.stringify(lineas.map((l) => l.id)), umbralConteo(env), propietario)
+    .all<{ id: string; codigo: string; nombre: string; stock: number }>() : { results: [] };
+  const porId = new Map(results.map((p) => [p.id, p]));
+  const faltantes = [];
+  for (const { id, contado } of lineas) {
+    const pieza = porId.get(id);
     if (pieza && pieza.stock > contado) {
       faltantes.push({
         producto_id: id, codigo: pieza.codigo, nombre: pieza.nombre,
@@ -73,7 +88,13 @@ export async function revisarConteo(request: Request, env: Env, propietario: str
       });
     }
   }
-  return json({ faltantes });
+  if (cuerpo.avisar !== true || !faltantes.length) return json({ faltantes });
+  const piezas = faltantes.reduce((n, f) => n + f.faltan, 0);
+  const nombre = esTienda(tienda) ? TIENDAS[tienda].nombre : tienda;
+  const avisados = await pushADuenos(env, `Conteo con faltantes en ${nombre}`,
+    `${correo.split('@')[0] || 'Alguien'} contó y faltan ${piezas} ${piezas === 1 ? 'pieza' : 'piezas'} (${faltantes.length} ${faltantes.length === 1 ? 'código' : 'códigos'}). Revisa y ajusta en Conteo.`,
+    `/conteo${tienda === TIENDA_CENTRAL ? '' : `?tienda=${tienda}`}`).catch(() => 0);
+  return json({ faltantes, avisados });
 }
 
 /**

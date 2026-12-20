@@ -4,6 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, DUENO, PRODUCTO } from './prueba-d1.ts';
 import { hoyTienda } from './reportes.ts';
+import { readFileSync } from 'node:fs';
+import { escapar } from '../public/graficas.js';
+import { TIENDAS } from './cuentas.ts';
 
 const INVERSIONISTA = 'socio.capital@prueba.mx';
 const CLIENTE_PRIVADO = 'Carla Privada Sintetica';
@@ -32,6 +35,15 @@ const cliente = (t: T, n: number) => {
     values (?, ?, ?, ?, 'privado@correo.mx', 'v', 'x', '')`).run(id, n, CLIENTE_PRIVADO, `44400000${String(n).padStart(2, '0')}`);
   return id;
 };
+/** Un ticket de otro dia (fuera del mes) con una pieza de El Dolaron: para que «regreso» sea en dos dias distintos (#1161). */
+const ticketViejo = (t: T, clienteId: string, creadoEn = '2025-01-15T18:00:00.000Z') => {
+  const id = crypto.randomUUID();
+  t.db.prepare(`insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en, caja, cajero, cliente_id)
+    values (?, 25000, 'efectivo', 25000, 0, ?, ?, 'Caja 1', 'x@x', ?)`).run(id, creadoEn, creadoEn, clienteId);
+  t.db.prepare(`insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad, propietario, cancelada_cantidad)
+    values (?, ?, 'X', 'x', 25000, 1, 'dolaron', 0)`).run(id, PRODUCTO);
+  return id;
+};
 const comoUsuario = (t: T, correo: string) => { (t.env as unknown as Record<string, string>).DEV_USUARIO = correo; };
 
 test('/api/tablero suma al centavo ventas, canales, gastos y publicidad, y no suelta ningun dato privado', async () => {
@@ -50,7 +62,7 @@ test('/api/tablero suma al centavo ventas, canales, gastos y publicidad, y no su
   assert.equal((await t.pedir(`/api/ventas/${v4}/lineas/${linea}/cancelar`, { id: crypto.randomUUID(), cantidad: 1, motivo: 'talla', caja: 'Caja 1' })).status, 201);
   const v5 = await venta(t);                                   // WhatsApp $250
   pedido(t, 'caja@prueba.mx', v5, 1);
-  const v6 = await venta(t);                                   // revendedora $250 -> comision $25
+  const v6 = await venta(t);                                   // revendedora $250 -> comision $17.50 (7 %, #997)
   pedido(t, REVENDEDORA, v6, 2);
 
   // Mercado Libre: estimado con el precio publicado; la orden cancelada no cuenta.
@@ -74,10 +86,11 @@ test('/api/tablero suma al centavo ventas, canales, gastos y publicidad, y no su
   mov.run('m2', hoy, 'adelanto', 20000, ahoraIso);
   mov.run('m3', hoy, 'pago', -80000, ahoraIso);
 
-  // Clientes: 5 socios; dos compraron dos veces (la cancelada no cuenta).
+  // Clientes: 5 socios; dos compraron en dos dias distintos (la cancelada no cuenta; dos tickets de hoy son una compra, #1161).
   const c = [1, 2, 3, 4, 5].map((n) => cliente(t, n));
   const asignar = t.db.prepare('update ventas set cliente_id = ? where id = ?');
   asignar.run(c[0], v1); asignar.run(c[0], v2); asignar.run(c[1], v4); asignar.run(c[1], v5); asignar.run(c[2], v6); asignar.run(c[2], v3);
+  ticketViejo(t, c[0]); ticketViejo(t, c[1]);
   t.db.prepare("insert into config (clave, valor) values ('meta_ventas_mes', '600000')").run();
 
   const r = await t.pedir('/api/tablero', undefined, 'GET');
@@ -150,7 +163,7 @@ test('grupos de menos de 5 personas no se cuentan y sin meta no hay barra', asyn
   }
   const e = (await t.pedir('/api/tablero', undefined, 'GET')).cuerpo;
   assert.ok(e.canales.revendedoras.personas >= 5);
-  assert.equal(e.canales.revendedoras.comision, e.canales.revendedoras.personas * 2500);
+  assert.equal(e.canales.revendedoras.comision, e.canales.revendedoras.personas * 1750);   // #997: cada una vendio $250, primer escalon (7 %)
   assert.equal(e.canales.whatsapp.incluye_revendedoras, false);
   assert.equal(e.canales.tienda.total + e.canales.whatsapp.total + e.canales.revendedoras.total, e.ventas.total);
   t.db.close();
@@ -172,4 +185,54 @@ test('el navegador nunca guarda /api/tablero y el inversionista entra a /tablero
   assert.equal(new URL(inicio.headers.get('location')!).pathname, '/tablero');
   assert.equal(new URL((await t.enviar('/reportes')).headers.get('location')!).pathname, '/sin-acceso');
   t.db.close();
+});
+
+test('#1161 REP-01: «regresaron» cuenta días de compra, como Clientes: ni dos tickets el mismo día, ni cuentas del equipo, ni un ticket devuelto completo', async () => {
+  const t = tienda();
+  t.db.prepare('update productos set stock = 100 where id = ?').run(PRODUCTO);
+  const c = [1, 2, 3, 4, 5].map((n) => cliente(t, n));
+  const asignar = t.db.prepare('update ventas set cliente_id = ? where id = ?');
+  // Socio 1: dos tickets el mismo dia (cobro en dos partes) = una compra.
+  asignar.run(c[0], await venta(t)); asignar.run(c[0], await venta(t));
+  // Socio 2: un ticket de otro dia, pero devuelto completo = no es compra.
+  asignar.run(c[1], await venta(t));
+  const devuelto = ticketViejo(t, c[1]);
+  t.db.prepare('update venta_lineas set cancelada_cantidad = cantidad where venta_id = ?').run(devuelto);
+  // Una cuenta del equipo con compras en dos dias: no es socio y no cuenta arriba ni abajo.
+  const equipo = cliente(t, 6);
+  t.db.prepare(`update clientes set registrado_por = 'retos' where id = ?`).run(equipo);
+  asignar.run(equipo, await venta(t)); ticketViejo(t, equipo);
+  let d = (await t.pedir('/api/tablero', undefined, 'GET')).cuerpo;
+  assert.deepEqual(d.clientes, { socios: 5, regresaron_pct: 0 });
+  // Socio 3: compro hoy y otro dia: ese si regreso (1 de 5).
+  asignar.run(c[2], await venta(t)); ticketViejo(t, c[2]);
+  d = (await t.pedir('/api/tablero', undefined, 'GET')).cuerpo;
+  assert.deepEqual(d.clientes, { socios: 5, regresaron_pct: 20 });
+  assert.equal((await t.pedir('/api/tablero?vista=clientes', undefined, 'GET')).cuerpo.socios.regresaron_pct, 20, 'la vista Clientes dice lo mismo');
+  t.db.close();
+});
+
+test('#1161 REP-06: el tablero pinta dónde está la mercancía con el `por_tienda` que ya manda el servidor', async () => {
+  const t = tienda();
+  const d = (await t.pedir('/api/tablero', undefined, 'GET')).cuerpo;
+  for (const clave of Object.keys(d.inventario.por_tienda)) assert.ok(d.inventario.lugares[clave], clave);
+  assert.equal(d.inventario.lugares.salk, TIENDAS.salk.nombre);
+  const m = (await t.pedir('/api/tablero?vista=mercancia', undefined, 'GET')).cuerpo;
+  assert.deepEqual(m.inventario.lugares, d.inventario.lugares);
+  t.db.close();
+
+  // La funcion de la pagina, tal cual, con las ayudas que usa.
+  const html = readFileSync('public/tablero.html', 'utf8');
+  const trozo = (desde: string, hasta: string) => html.slice(html.indexOf(desde), html.indexOf(hasta, html.indexOf(desde)));
+  const codigo = `${trozo('function leyenda(items)', '\nfunction resumen(')}\n${trozo('const COLORES_LUGAR', '\nfunction seccionCanales')}\nreturn dondeEsta;`;
+  const dondeEsta = new Function('escapar', 'entero', 'pesos', 'pct', codigo)(
+    escapar, (n: number) => String(n), (c: number) => `$${c / 100}`, (a: number, b: number) => (b > 0 ? Math.round(a * 100 / b) : 0));
+  const lugar = (unidades: number, valor: number) => ({ unidades, valor });
+  const nombres = d.inventario.lugares;
+  assert.equal(dondeEsta({ por_tienda: { soledad: lugar(10, 1000), salk: lugar(0, 0), romero: lugar(0, 0), en_camino: lugar(0, 0) }, lugares: nombres }), '',
+    'todo en la central: no dice nada nuevo');
+  const conSalk = dondeEsta({ por_tienda: { soledad: lugar(10, 1000), salk: lugar(4, 400), romero: lugar(0, 0), en_camino: lugar(1, 100) }, lugares: nombres });
+  assert.match(conSalk, /Dónde está/);
+  assert.ok(conSalk.includes(`${TIENDAS.salk.nombre}</span><span>4 unidades · $4`), conSalk);
+  assert.ok(conSalk.includes('En camino</span><span>1 unidad · $1'), conSalk);
 });

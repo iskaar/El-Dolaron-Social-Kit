@@ -66,8 +66,8 @@ export async function cifrar(
 
 interface Suscripcion { endpoint: string; p256dh: string; auth: string }
 
-/** true si el servicio de push la aceptó. Una suscripción vencida (404/410) se borra. */
-async function enviar(env: Env, jwk: JsonWebKey, s: Suscripcion, titulo: string, cuerpo: string): Promise<boolean> {
+/** Lo que contestó el servicio de push: `estado` 0 si ni llegó (red). Una suscripción vencida (404/410) se borra. */
+async function intentar(env: Env, jwk: JsonWebKey, s: Suscripcion, titulo: string, cuerpo: string, ruta?: string): Promise<{ ok: boolean; estado: number; detalle: string }> {
   try {
     const r = await fetch(s.endpoint, {
       method: 'POST',
@@ -75,19 +75,23 @@ async function enviar(env: Env, jwk: JsonWebKey, s: Suscripcion, titulo: string,
         authorization: await vapid(s.endpoint, jwk), 'content-encoding': 'aes128gcm',
         'content-type': 'application/octet-stream', ttl: '600', urgency: 'high',
       },
-      body: await cifrar(JSON.stringify({ titulo, cuerpo }), s.p256dh, s.auth),
+      body: await cifrar(JSON.stringify({ titulo, cuerpo, ruta }), s.p256dh, s.auth),
     });
     if (r.status === 404 || r.status === 410) await env.DB.prepare('delete from push_suscripciones where endpoint = ?').bind(s.endpoint).run();
-    if (!r.ok) console.error(JSON.stringify({ mensaje: 'push rechazado', status: r.status, servicio: new URL(s.endpoint).host, detalle: (await r.text()).slice(0, 200) }));
-    return r.ok;
+    const detalle = r.ok ? '' : (await r.text()).slice(0, 200);
+    if (!r.ok) console.error(JSON.stringify({ mensaje: 'push rechazado', status: r.status, servicio: new URL(s.endpoint).host, detalle }));
+    return { ok: r.ok, estado: r.status, detalle };
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'push fallido', servicio: new URL(s.endpoint).host, error: String(error) }));
-    return false;
+    return { ok: false, estado: 0, detalle: String(error).slice(0, 200) };
   }
 }
 
-/** Push a cada dispositivo de los dueños activos. Devuelve cuántos lo aceptaron. */
-export async function pushADuenos(env: Env, titulo: string, cuerpo: string): Promise<number> {
+/** true si el servicio de push la aceptó. */
+const enviar = async (...args: Parameters<typeof intentar>) => (await intentar(...args)).ok;
+
+/** Push a cada dispositivo de los dueños activos; al tocarlo abren `ruta` (si hay). Devuelve cuántos lo aceptaron. */
+export async function pushADuenos(env: Env, titulo: string, cuerpo: string, ruta?: string): Promise<number> {
   if (!env.VAPID_JWK) return 0;
   const jwk = JSON.parse(env.VAPID_JWK) as JsonWebKey;
   const { results } = await env.DB.prepare(
@@ -95,15 +99,16 @@ export async function pushADuenos(env: Env, titulo: string, cuerpo: string): Pro
      join usuarios u on u.correo = s.correo where u.activo = 1`,
   ).all<Suscripcion & { roles: string }>();
   const enviados = await Promise.all(results.filter((s) => leerRoles(s.roles).includes('dueno'))
-    .map((s) => enviar(env, jwk, s, titulo, cuerpo)));
+    .map((s) => enviar(env, jwk, s, titulo, cuerpo, ruta)));
   return enviados.filter(Boolean).length;
 }
 
 /**
  * Push a los dispositivos de una tienda (#800): las cuentas de Access de esa tienda que activaron notificaciones y los dueños.
- * La tienda de una cuenta es la de `tiendaDe` (sin tienda = Soledad). Devuelve cuántos lo aceptaron.
+ * La tienda de una cuenta es la de `tiendaDe` (sin tienda = Soledad). Con `gerencia: false` (#1041) solo van las de la tienda, ningún dueño.
+ * `ruta` es lo que abre el toque (sin ella, /avisos). Devuelve cuántos lo aceptaron.
  */
-export async function pushATienda(env: Env, tienda: string, titulo: string, cuerpo: string): Promise<number> {
+export async function pushATienda(env: Env, tienda: string, titulo: string, cuerpo: string, { ruta, gerencia = true }: { ruta?: string; gerencia?: boolean } = {}): Promise<number> {
   if (!env.VAPID_JWK) return 0;
   const jwk = JSON.parse(env.VAPID_JWK) as JsonWebKey;
   const { results } = await env.DB.prepare(
@@ -112,9 +117,9 @@ export async function pushATienda(env: Env, tienda: string, titulo: string, cuer
   ).all<Suscripcion & { roles: string; tienda: string }>();
   const destino = results.filter((s) => {
     const roles = leerRoles(s.roles) as Rol[];
-    return roles.includes('dueno') || tiendaDe({ roles, tienda: s.tienda } as Usuario) === tienda;
+    return roles.includes('dueno') ? gerencia : tiendaDe({ roles, tienda: s.tienda } as Usuario) === tienda;
   });
-  return (await Promise.all(destino.map((s) => enviar(env, jwk, s, titulo, cuerpo)))).filter(Boolean).length;
+  return (await Promise.all(destino.map((s) => enviar(env, jwk, s, titulo, cuerpo, ruta)))).filter(Boolean).length;
 }
 
 /** Push a los dispositivos de una persona (por correo); no mira roles. Devuelve cuántos lo aceptaron. */
@@ -148,7 +153,7 @@ export async function rutaPush(request: Request, env: Env, pathname: string, cor
   }
   if (pathname === '/api/push/suscripcion' && request.method === 'POST') {
     if (!env.VAPID_JWK) return json({ error: 'Falta el secreto VAPID_JWK.' }, 503);
-    const cuerpo = (await request.json().catch(() => ({}))) as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
+    const cuerpo = (await request.json().catch(() => ({}))) as { endpoint?: unknown; reemplaza?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
     const s = { endpoint: String(cuerpo.endpoint ?? ''), p256dh: String(cuerpo.keys?.p256dh ?? ''), auth: String(cuerpo.keys?.auth ?? '') };
     let valida = false;
     try { valida = new URL(s.endpoint).protocol === 'https:' && deB64url(s.p256dh).length === 65 && deB64url(s.auth).length === 16; } catch { /* no es base64url */ }
@@ -158,9 +163,13 @@ export async function rutaPush(request: Request, env: Env, pathname: string, cor
        on conflict(endpoint) do update set correo = excluded.correo, p256dh = excluded.p256dh, auth = excluded.auth`,
     // #800: la suscripción es de la cuenta de Access de la terminal (la que tiene tienda), no del cajero que escribió su PIN.
     ).bind(s.endpoint, acceso, s.p256dh, s.auth, new Date().toISOString()).run();
-    // La prueba llega solo a este dispositivo: así se sabe que este quedó bien.
-    const prueba = await enviar(env, JSON.parse(env.VAPID_JWK), s, 'El Dolarón', 'Notificaciones activadas.');
-    return json({ ok: true, prueba });
+    // #1104: la página renovó la suscripción que el servicio rechazaba; la vieja sobra, pero solo si es de esta misma cuenta.
+    if (typeof cuerpo.reemplaza === 'string' && cuerpo.reemplaza !== s.endpoint) {
+      await env.DB.prepare('delete from push_suscripciones where endpoint = ? and correo = ?').bind(cuerpo.reemplaza, acceso).run();
+    }
+    // La prueba llega solo a este dispositivo: así se sabe que este quedó bien. Si no sale, la página muestra qué contestó el servicio.
+    const { ok: prueba, estado, detalle } = await intentar(env, JSON.parse(env.VAPID_JWK), s, 'El Dolarón', 'Notificaciones activadas.');
+    return json({ ok: true, prueba, estado, detalle });
   }
   return null;
 }

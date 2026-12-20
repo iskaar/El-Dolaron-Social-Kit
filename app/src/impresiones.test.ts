@@ -207,12 +207,14 @@ test('modo remoto sólo sin impresora: esconde «Cobrar en efectivo» y deshabil
     $, cobrando:false, pintar() {}, impresoraLista:() => conectada, ...PUERTA, idVenta:null, cobroIncierto:null,
     localStorage:{ getItem() { throw new Error('sin memoria'); } },
   });
-  assert.equal($('imprimir-en').value, 'Caja 1');
+  // #1161 (CAJA-14): sin lista de cajas ni memoria no se fuerza «Caja 1» (podía ser una caja de otra tienda); pintarCajas elige la primera de la tienda.
+  assert.equal($('imprimir-en').value, '');
   assert.equal(modos.impresionRemota(), false);
   $('modo-remoto').checked = true;
   modos.pintarImpresionRemota();
   assert.equal(modos.impresionRemota(), true);
   assert.equal($('cobrar-efectivo').hidden, true);
+  assert.equal($('cobrar-mixto').hidden, true, '#956: un mixto no se cobra desde el celular');
   assert.equal($('rapidos').hidden, true);
   assert.equal($('efectivo').disabled, true);
   assert.equal($('abrir-cajon').disabled, true);
@@ -222,6 +224,7 @@ test('modo remoto sólo sin impresora: esconde «Cobrar en efectivo» y deshabil
   assert.equal(modos.impresionRemota(), false);
   assert.equal($('opcion-impresion-remota').hidden, true);
   assert.equal($('cobrar-efectivo').hidden, false);
+  assert.equal($('cobrar-mixto').hidden, false);
   assert.equal($('rapidos').hidden, false);
 });
 
@@ -277,10 +280,12 @@ test('#933 con un cobro en duda «Efectivo» y el destino de la impresión son l
   conectada = true;                                         // y ahora hay impresora: el primer intento fue remoto y el reintento también
   modos.pintarImpresionRemota();
   assert.equal($('cobrar-efectivo').hidden, true);
+  assert.equal($('cobrar-mixto').hidden, true);
   assert.equal($('destino-impresion').hidden, false);
   contexto.cobroIncierto = null;                            // sin duda manda lo de ahora
   modos.pintarImpresionRemota();
   assert.equal($('cobrar-efectivo').hidden, false);
+  assert.equal($('cobrar-mixto').hidden, false);
 });
 
 test('sincronizar reenvía el destino remoto y elimina la venta sólo después de aceptarla', async () => {

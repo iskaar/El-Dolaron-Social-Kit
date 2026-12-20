@@ -23,6 +23,10 @@ test('«¿Dudas? Pregunta por WhatsApp» es un solo mensaje corto con el código
   assert.equal(decodeURIComponent(ficha.enlaceLoQuiero([pieza, { codigo: 'ED-000124' }])), 'https://wa.me/524445437754?text=Quiero estos productos: ED-000123, ED-000124');
   assert.match(ficha.lineaApartado(pieza, ahora), /^Apártala con \$100 por 7 días\./);
   assert.match(ficha.lineaApartado({ ...pieza, precio: 60_00 }, ahora), /^Se paga completa al apartar\./);
+  // #1032: se recoge en cualquiera de las 3 tiendas; ni una sola tienda ni un horario único (ficha y portal).
+  assert.match(ficha.lineaApartado(pieza, ahora), /Recógela en cualquiera de las 3 tiendas o te la enviamos/);
+  assert.doesNotMatch(ficha.lineaApartado(pieza, ahora), /11 a 8/);
+  assert.doesNotMatch(readFileSync(new URL('../public/portal.html', import.meta.url), 'utf8'), /Soledad, todos los días de 11 a 8/);
   assert.equal(ficha.codigoDePieza('?pieza=ed-12'), 'ED-12');
   assert.equal(ficha.codigoDePieza('?pieza=x'), '');
 });

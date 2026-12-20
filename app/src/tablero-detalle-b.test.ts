@@ -112,13 +112,41 @@ test('revendedoras: con menos de 5 con ventas la vista no existe; con 5, solo ag
   assert.equal(d.total, 125000);
   assert.equal(d.total, resumen.canales.revendedoras.total);
   assert.equal(d.ticket_promedio, 25000);
-  assert.equal(d.comision, 5 * 2500);                          // 10 % del precio, por pedido
+  assert.equal(d.comision, 5 * 1750);                          // #997: cada una vendio $250, primer escalon (7 %)
   assert.equal(d.comision, resumen.canales.revendedoras.comision);
-  assert.equal(d.comision_pct, 10);
+  // Ya no hay un porcentaje fijo: viajan los escalones de vender.js (centavos; null = sin tope).
+  assert.equal(d.comision_pct, undefined);
+  assert.deepEqual(d.comision_escalones, [{ pct: 7, hasta: 5_000_000 }, { pct: 9, hasta: 15_000_000 }, { pct: 11, hasta: 30_000_000 }, { pct: 13, hasta: null }]);
   assert.deepEqual(d.categorias, [{ categoria: 'sin categoria', total: 125000 }]);
   assert.deepEqual(d.apartados_abiertos, { n: 2, valor: 25000 + 75000 });
   sinDatosPrivados(d, [v5]);
   assert.doesNotMatch(JSON.stringify(d), /rev\d@/);
+  t.db.close();
+});
+
+test('#997 revendedoras: la comision va por escalones POR PERSONA y luego se suma; nunca sobre el total de todas ni por ticket', async () => {
+  const t = tienda();
+  t.db.prepare('update productos set stock = 100, precio = 3000000 where id = ?').run(PRODUCTO);   // $30,000 la pieza
+  const vende = async (correo: string) => {
+    const id = crypto.randomUUID();
+    const r = await t.pedir('/api/ventas', { id, lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 3000000, caja: 'Caja 1' });
+    assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+    pedido(t, correo, id, ++folio);
+  };
+  for (let n = 0; n < 5; n++) {
+    cuenta(t, `rev${n}@revende.mx`, 'revendedora');
+    await vende(`rev${n}@revende.mx`);
+  }
+  await vende('rev0@revende.mx');   // la primera lleva $60,000 en dos tickets: su segundo ticket cruza al 9 %
+
+  const d = (await vista(t, 'revendedoras')).cuerpo;
+  assert.equal(d.total, 6 * 3_000_000);
+  // rev0: $3,500 + 9 % de $10,000 = $4,400. Las otras cuatro: 7 % de $30,000 = $2,100.
+  assert.equal(d.comision, 440_000 + 4 * 210_000);
+  assert.notEqual(d.comision, 1_580_000);      // sobre los $180,000 de todas juntas serian $15,800
+  assert.notEqual(d.comision, 6 * 210_000);    // por ticket, sin acumular el mes de cada una, $12,600
+  assert.notEqual(d.comision, 1_800_000);      // 10 % parejo
+  assert.equal(d.comision, (await t.pedir('/api/tablero', undefined, 'GET')).cuerpo.canales.revendedoras.comision);
   t.db.close();
 });
 

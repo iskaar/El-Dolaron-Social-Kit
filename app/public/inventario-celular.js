@@ -7,7 +7,7 @@ import { ropa, opciones, talla } from './inventario-ropa.js';
 import { stepper, bloquear, cerrarHoja } from './inventario-ui.js';
 import { estadoEnvio, sincronizarMarcas, marcaDeLaBase } from './envio-etiquetas.js';
 import { esRopa } from './ropa.js';
-import { cambiosTarjeta, capturaImpresa, corregirExistencia, etiquetasPorCorreccion, faltaCalzado, piezaSinRegistrar } from './inventario-capturar.js';
+import { cambiosTarjeta, capturaImpresa, puedeFotoNueva as puedeFoto, corregirExistencia, etiquetasPorCorreccion, faltaCalzado, piezaSinRegistrar } from './inventario-capturar.js';
 import { etiqueteraLista, noImprime } from './etiquetera.js';
 import { esCalzado } from './tallas.js';
 import { avisoReimpresion, pesos } from './ficha.js';
@@ -22,6 +22,8 @@ export async function iniciarCelular(ctx,captura) {
   const icono=document.createElementNS('http://www.w3.org/2000/svg','svg'),uso=document.createElementNS('http://www.w3.org/2000/svg','use'),etiquetaCamara=nodo('span');icono.setAttribute('class','icono');icono.setAttribute('aria-hidden','true');uso.setAttribute('href','#i-camara');icono.append(uso);alternar.replaceChildren(icono,etiquetaCamara);reanudar.before(alternar);
   const apagada=nodo('p','Cámara en pausa · toca para encender','camara-apagada');visor.append(apagada);
   visor.addEventListener('click',e=>{if(!e.target.closest('button')&&!camara.pista())void cambiarCamara(true);});
+  // #969: la foto de un producto sin código (Mercancía) es de gerencia; en Ropa, de todos. FEP (`finanzas`) captura solo con foto.
+  const puedeFotoNueva=(actual=captura.flujo.actual())=>puedeFoto({fotoSinCodigo:ctx.fotoSinCodigo,esRopa:captura.esRopa(),actual});
   const contador=nodo('p',''),carrusel=nodo('div',undefined,'carrusel'),tira=nodo('section',undefined,'tira-capturas');tira.append(contador,carrusel);
   const todas=boton('Ver todas',()=>{const c=nodo('div',undefined,'lista-capturas');for(const r of sesion.values())c.append(miniatura(r));hoja('Capturas de 24 h',c);});const revisarBoton=boton('',()=>{const r=porRevisar()[0];if(r)return corregir(r.id);},'revisar-pendientes');revisarBoton.hidden=true;
   const encabezado=nodo('div',undefined,'cabecera-carrusel');encabezado.append(contador,revisarBoton,todas);tira.prepend(encabezado);
@@ -47,7 +49,7 @@ export async function iniciarCelular(ctx,captura) {
     if(localStorage.getItem('inventario-vibracion')!=='false')navigator.vibrate?.(tipo==='error'?[200,100,200]:tipo==='etiqueta'?[150,80,150,80,150]:40);
     visor.dataset.destello=tipo;setTimeout(()=>{delete visor.dataset.destello;},tipo==='etiqueta'?1500:350);
   }
-  function pintarCamara(){const activa=!!camara.pista();alternar.setAttribute('aria-pressed',String(activa));etiquetaCamara.textContent=activa?'Cámara':'Apagada';apagada.hidden=activa;video.hidden=!activa;reanudar.hidden=!usarCamara||activa;subirArchivo.hidden=activa;sincronizarReposo();}
+  function pintarCamara(){const activa=!!camara.pista();alternar.setAttribute('aria-pressed',String(activa));etiquetaCamara.textContent=activa?'Cámara':'Apagada';apagada.hidden=activa;video.hidden=!activa;reanudar.hidden=!usarCamara||activa;subirArchivo.hidden=activa||!puedeFotoNueva();sincronizarReposo();}
   const reposo=crearReposoCamara({apagar:()=>cambiarCamara(false)});
   function sincronizarReposo(){reposo.pausar(!camara.pista()||$('hoja').open||document.hidden||$('modo-capturar').hidden);}
   // Mientras el capturista teclea nombre o precio la cámara no lee: un código ajeno no guarda una tarjeta a medias.
@@ -74,7 +76,9 @@ export async function iniciarCelular(ctx,captura) {
   let avance=Date.now();
   ctx.problemas.cola=()=>{const sin=[...sesion.values()].filter(r=>!r.subida);if(!sin.length)avance=Date.now();return{sinSubir:sin.length,sinAvanceMs:Date.now()-avance,colaError:sin.some(r=>r.estado==='error'||r.estado==='sesion'),sesion:sin.some(r=>r.estado==='sesion')};};
   const subida=crearSubida({pendientes,leer,borrar,pausada:id=>revisando===id,
-    alEstado(estado,r){if(estado==='subiendo')avance=Date.now();const datos=sesion.get(r.id);if(datos)datos.estado=estado;pintar();if(estado==='sesion')mensaje('Tu sesión venció · vuelve a entrar','error');},
+    alEstado(estado,r,motivo){if(estado==='subiendo')avance=Date.now();const datos=sesion.get(r.id);if(datos)datos.estado=estado;pintar();if(estado==='sesion')mensaje('Tu sesión venció · vuelve a entrar','error');
+      // #967: el servidor rechazó la foto (4xx): se dice por qué una sola vez (se reintenta cada 20 s) y cómo salir (miniatura › Descartar).
+      else if(motivo&&datos&&datos.motivo!==motivo){datos.motivo=motivo;mensaje(`La foto no subió: ${motivo.replace(/[.\s]+$/,'')}. Tócala en la lista para descartarla.`,'error');}},
     async alSubir(r,d){if(d.existente){sesion.delete(r.id);sesion.set(d.id,{...d,subida:true,cantidad:r.cantidad,estado:d.estado_analisis==='pendiente'?'analizando':'subida'});pintar();await captura.recibirExistente(d,r.id);return;}if(d.estado_analisis==='descartado'){sesion.delete(r.id);pintar();return;}sesion.set(r.id,{...sesion.get(r.id),...r,subida:true,estado:d.estado_analisis==='pendiente'?'analizando':'subida',...d,cantidad:d.stock??r.cantidad});pintar();if(!captura.flujo.actual())void captura.espejo.pieza(d.id);void prepararRevision(d);}   // #775: la PC ve la pieza ya con foto (si aquí no hay otra tarjeta en curso)
   });
   /**
@@ -116,8 +120,9 @@ export async function iniciarCelular(ctx,captura) {
     if(p.estado_analisis==='sin-seguimiento'){mensaje(`No se pudo seguir el análisis de ${p.nombre||'la pieza'}: revísala en su miniatura.`,'aviso');return;}
     if(p.estado_analisis!=='listo'||!(p.precio>0)){
       if(dato){dato.estado='error';pintar();}
-      mensaje(`Aparte, sin etiqueta: ${p.nombre||'pieza sin nombre'}. Ponle precio en la revisión.`,'aviso');sonar('error');return;
+      mensaje(`Aparte, sin etiqueta: ${p.nombre||'pieza sin nombre'}. ${ctx.dueno||ctx.identidad.usuario?.editar_inventario===true?'Ponle precio en Revisar.':'Avisa a gerencia para que le ponga precio.'}`,'aviso');sonar('error');return;
     }
+    if(ctx.entrenamiento){if(dato){dato.estado='subida';pintar();}mensaje(`Guardada: ${p.nombre} · gerencia la aprueba`,'aviso');return;}   // #1075: nunca «Guardar e imprimir»; la aprueba gerencia
     if(dato){dato.estado='revisar';dato.por_revisar=1;pintar();}
     mensaje(`Por revisar: ${p.nombre}. Toca ✎ para ver precio, cantidad y grado, y guarda para imprimir.`,'aviso');sonar('revisar');
   }
@@ -129,6 +134,14 @@ export async function iniciarCelular(ctx,captura) {
     else if(noImprime())mensaje(`Guardada · la etiqueta de ${nombre} ×${Math.min(99,n)} sale en la PC`,'aviso');   // #781: sin ✓ ni «falta etiqueta»
     else mensaje(`Guardada · falta etiqueta: ${razonSinEtiqueta()}`,'aviso');
     pintar();return ok;
+  }
+  /**
+   * Tras «Guardar e imprimir» (#967): con la hoja ya cerrada y nada más abierto (ni la impresión ni otra revisión), abre la siguiente pieza por revisar.
+   * Solo la dispara un guardado y la que se guardó ya no está por revisar: no se encadena sola y termina cuando no queda ninguna.
+   */
+  async function revisarSiguiente(){
+    if($('hoja').open||revisando)return;
+    const siguiente=porRevisar()[0];if(siguiente)await corregir(siguiente.id);
   }
   /**
    * Si la etiqueta de las unidades anteriores ya salió (en este teléfono, otro dispositivo o la base) y la cantidad sube, salen las que faltan (como +1).
@@ -161,6 +174,7 @@ export async function iniciarCelular(ctx,captura) {
   }
   async function conservar(foto,a){
     reposo.actividad();ctx.problemas.cola();
+    if(!puedeFotoNueva(a))throw new Error('Apártala para gerencia');
     const upc=a?.upc;const ropaSinCodigo=captura.esRopa()&&!upc;
     if(faltaCalzado(a))throw new Error('Elige el número de calzado');
     if(ropaSinCodigo&&!captura.tablero.validar())throw new Error('Completa talla y precio');
@@ -203,7 +217,7 @@ export async function iniciarCelular(ctx,captura) {
     catch(e){revisando=null;throw e;}
     if(actual.estado_analisis==='descartado'){sesion.delete(id);revisando=null;pintar();return;}
     // #573: una pieza nueva `por_revisar` abre su hoja como tarjeta de revisión (nombre, precio, cantidad, grado) y «Guardar e imprimir» la libera.
-    const revisar=!local&&!!actual.por_revisar&&actual.estado_analisis==='listo';
+    const revisar=!ctx.entrenamiento&&!local&&!!actual.por_revisar&&actual.estado_analisis==='listo';
     if(!revisar&&datos.estado==='revisar'){datos.estado='subida';pintar();}   // otro dispositivo ya la confirmó
     const c=nodo('div',undefined,'corregir-captura'),img=nodo('img');img.src=datos.url||`/api/foto/${id}`;img.alt='Foto de '+(datos.nombre||datos.prenda||'la pieza');c.append(img);
     const folioExistencia=crypto.randomUUID();
@@ -226,7 +240,7 @@ export async function iniciarCelular(ctx,captura) {
     const guardarBoton=boton(revisar?(etiqueteraLista()?'Guardar e imprimir':'Guardar'):'Guardar cambios',async()=>{
       if(!cambiado&&!revisar)return mensaje('Sin cambios','aviso');
       let avisoPrecio='';
-      if(!navigator.onLine&&(revisar||!local||cantidad!==actual.stock))return mensaje(revisar?'Sin red: se guarda al volver la señal':'Sin red: se suma al volver la señal','aviso');
+      if(!navigator.onLine&&(revisar||!local||cantidad!==actual.stock))return mensaje('Sin red: no se guardó. Inténtalo cuando haya señal','aviso');
       if(tablero&&!tablero.validar())return;
       if(calzado&&!tallaActual)return mensaje('Falta número de calzado: elige la talla','aviso');
       const r=tablero?.valores();if(r){cambios={...cambios,prenda:r.prenda,marca:r.marca,paquete:r.paquete,precio:r.precio_ropa};tallaActual=r.talla;}
@@ -237,8 +251,11 @@ export async function iniciarCelular(ctx,captura) {
         if(tallaActual&&tallaActual!==actual.talla){await api(`/api/borradores/${id}/talla`,{talla:tallaActual},'PATCH');actual.talla=tallaActual;}
         const guardada=await api(`/api/borradores/${id}/revision`,{confirmar:true,...(cambios.estado_fisico!==actual.estado_fisico?{estado_fisico:cambios.estado_fisico}:{}),...(r?{prenda:r.prenda,marca:r.marca,paquete:r.paquete,precio:r.precio_ropa}:{}),...ed},'PATCH');
         Object.assign(datos,{cantidad,talla:tallaActual,estado_fisico:guardada.estado_fisico,nombre:guardada.nombre,precio:guardada.precio,por_revisar:0});
+        // El evento `close` corre después del que libera `revisando` (se registró al abrir la hoja): recién ahí se puede abrir otra.
+        const cerrada=$('hoja').open?new Promise(r=>$('hoja').addEventListener('close',r,{once:true})):null;
         cerrarHoja();await imprimirRevisada(id,cantidad,guardada.nombre);
         if(guardada.aviso)mensaje(guardada.aviso,'aviso');
+        await cerrada;await revisarSiguiente();
         return;
       }
       if(local){
@@ -276,18 +293,18 @@ export async function iniciarCelular(ctx,captura) {
   }
   function opcionesCamara(){
     const c=nodo('div',undefined,'formulario');
-    c.append(boton('Subir foto',()=>{archivoPara=null;galeria.click();}));
+    if(puedeFotoNueva())c.append(boton('Subir foto',()=>{archivoPara=null;galeria.click();}));
     if(ctx.dueno)c.append(boton('Pieza sin foto',()=>captura.manual()));const pista=camara.pista(),rango=pista?.getCapabilities?.().zoom;
     if(rango&&rango.max>rango.min){const l=nodo('label','Zoom'),input=nodo('input');input.type='range';Object.assign(input,{min:rango.min,max:rango.max,step:rango.step||.1,value:pista.getSettings().zoom||rango.min});input.oninput=()=>{const zoom=Number(input.value);if(pista.getSettings().zoom!==zoom)pista.applyConstraints({advanced:[{zoom}]}).catch(()=>{});localStorage.setItem('captura-zoom',input.value);};l.append(input);c.append(l);}
     c.append(boton('Producto sin código',()=>{captura.flujo.limpiar();cerrarHoja();}),boton('Reanudar cámara',async()=>{cerrarHoja();await cambiarCamara(true);}),boton('Escribir código',()=>{cerrarHoja();$('busqueda').hidden=false;$('consulta').inputMode='numeric';$('consulta').focus();}));hoja('Cámara',c);
   }
   async function recuperar(){
     for(const r of await pendientes())if(!sesion.has(r.id))sesion.set(r.id,{...r,url:URL.createObjectURL(r.foto),subida:false});pintar();
-    if(navigator.onLine)try{const desde=new Date(Date.now()-86400000).toISOString(),d=await api('/api/borradores?'+new URLSearchParams({desde}));for(const p of d){if(p.capturado_por!==(ctx.identidad.correo||ctx.identidad.usuario?.correo)||sesion.has(p.id))continue;sesion.set(p.id,{...p,cantidad:p.stock,creado:Date.parse(p.creado_en),subida:true,estado:p.estado_analisis==='pendiente'?'analizando':p.por_revisar&&p.estado_analisis==='listo'&&p.precio>0?'revisar':'subida'});if(p.estado_analisis==='pendiente')void prepararRevision(p);}sincronizarMarcas(d.filter(p=>p.capturado_por===(ctx.identidad.correo||ctx.identidad.usuario?.correo)));pintar();}catch{}
+    if(navigator.onLine)try{const desde=new Date(Date.now()-86400000).toISOString(),d=await api('/api/borradores?'+new URLSearchParams({desde}));for(const p of d){if(p.capturado_por!==(ctx.identidad.correo||ctx.identidad.usuario?.correo)||sesion.has(p.id))continue;sesion.set(p.id,{...p,cantidad:p.stock,creado:Date.parse(p.creado_en),subida:true,estado:p.estado_analisis==='pendiente'?'analizando':!ctx.entrenamiento&&p.por_revisar&&p.estado_analisis==='listo'&&p.precio>0?'revisar':'subida'});if(p.estado_analisis==='pendiente')void prepararRevision(p);}sincronizarMarcas(d.filter(p=>p.capturado_por===(ctx.identidad.correo||ctx.identidad.usuario?.correo)));pintar();}catch{}
     void subir();
   }
   addEventListener('online',()=>{pintar();void subir();});addEventListener('offline',pintar);setInterval(subir,20000);
   await recuperar();
   if(ctx.enfocado?.encendido())void empezar();
-  return {empezar,tomar,fotoPieza,subir,sonar,actividad:()=>reposo.actividad(),async abrir(){pintar();pintarCamara();if(!inicio.hidden)return;reanudar.textContent='Reanudar';},pausar(){camara.pausar();pintarCamara();reanudar.textContent='Reanudar';},camara,corregir};
+  return {empezar,tomar,fotoPieza,subir,sonar,pintarCamara,actividad:()=>reposo.actividad(),async abrir(){pintar();pintarCamara();if(!inicio.hidden)return;reanudar.textContent='Reanudar';},pausar(){camara.pausar();pintarCamara();reanudar.textContent='Reanudar';},camara,corregir};
 }

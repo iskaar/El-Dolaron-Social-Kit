@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 200" width="180" height="200" role="img" aria-label="Escudo deportivo sucursal Avenida Salk">
+  <defs>
+    <clipPath id="salk-clip">
+      <path d="M36 16 L144 16 L160 40 L154 114 L90 190 L26 114 L20 40 Z"/>
+    </clipPath>
+    <linearGradient id="salk-red" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E83840"/>
+      <stop offset="100%" stop-color="#A8181F"/>
+    </linearGradient>
+    <linearGradient id="salk-bolt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF099"/>
+      <stop offset="50%" stop-color="#FFD447"/>
+      <stop offset="100%" stop-color="#F0AE12"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer dynamic sports silhouette -->
+  <path d="M32 9 L148 9 L167 38 L160 117 L90 197 L20 117 L13 38 Z" fill="#16366B"/>
+  <path d="M34 13 L146 13 L163 39 L157 115 L90 193 L23 115 L17 39 Z" fill="#FFD447"/>
+
+  <!-- Inner shield field -->
+  <g clip-path="url(#salk-clip)">
+    <rect x="16" y="14" width="148" height="180" fill="#16366B"/>
+    <!-- Dynamic diagonal crimson & electric-blue speed bands -->
+    <polygon points="16,144 164,44 164,194 16,194" fill="url(#salk-red)"/>
+    <polygon points="16,134 164,34 164,46 16,146" fill="#3987E5"/>
+    <polygon points="16,128 164,28 164,33 16,133" fill="#FFD447"/>
+
+    <!-- Top header band -->
+    <rect x="16" y="14" width="148" height="24" fill="#102952"/>
+    <text x="90" y="31" text-anchor="middle" fill="#FFD447" font-family="'Archivo', 'Arial Black', 'Segoe UI', sans-serif" font-size="11.5" font-weight="900" letter-spacing="2.2">AVENIDA</text>
+
+    <!-- Central lightning bolt badge -->
+    <g transform="translate(90 83)">
+      <circle r="34" fill="#102952" stroke="#FFD447" stroke-width="3.5"/>
+      <polygon points="6,-27 -16,3 -1,3 -8,27 17,-4 2,-4" fill="url(#salk-bolt)" stroke="#16366B" stroke-width="2" stroke-linejoin="round"/>
+    </g>
+  </g>
+
+  <!-- Inner border -->
+  <path d="M36 16 L144 16 L160 40 L154 114 L90 190 L26 114 L20 40 Z" fill="none" stroke="#16366B" stroke-width="3"/>
+
+  <!-- Name ribbon -->
+  <path d="M12 124 L168 124 L160 152 L90 162 L20 152 Z" fill="#D72B32" stroke="#FFD447" stroke-width="3.2" stroke-linejoin="round"/>
+  <text x="90" y="147" text-anchor="middle" fill="#FFFFFF" font-family="'Archivo', 'Arial Black', 'Segoe UI', sans-serif" font-size="24" font-weight="900" letter-spacing="3">SALK</text>
+</svg>

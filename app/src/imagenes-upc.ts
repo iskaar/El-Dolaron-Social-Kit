@@ -17,7 +17,7 @@ const imagenValida = (valor: unknown): valor is string => {
   } catch { return false; }
 };
 const referencia = (r: Referencia) => ({
-  url: r.url, nombre: r.nombre, origen: 'target', enlace: enlace(r.tcin), tcin: r.tcin,
+  url: r.url, nombre: r.nombre, origen: 'target', enlace: r.tcin ? enlace(r.tcin) : '', tcin: r.tcin,
   codigo_verificado: !!r.upc_fuente, confirmada: !!r.confirmado_en,
 });
 
@@ -41,7 +41,7 @@ const leerJson = async (cuerpo: ReadableStream<Uint8Array> | null, maximo: numbe
 const FOTO_MAX_BYTES = 6 * 1024 * 1024;
 
 // #413: valida también la autoridad original: URL borra el puerto explícito :443.
-const httpsValida = (valor: unknown): valor is string => {
+export const httpsValida = (valor: unknown): valor is string => {
   if (typeof valor !== 'string' || valor.length > 2000 || /[\\\s]/.test(valor) || !/^https:\/\/[^/?#]+/i.test(valor)) return false;
   try {
     const u = new URL(valor);
@@ -68,10 +68,11 @@ async function abrirHttps(url: string, accept: string, redirecciones: number) {
 }
 
 /** #413: comparte los límites de descarga; Target conserva su política sin redirecciones. */
-async function descargarImagen(url: string, redirecciones = 0) {
+export async function descargarImagen(url: string, redirecciones = 0) {
   const { respuesta } = await abrirHttps(url, 'image/*', redirecciones);
   const tipo = respuesta.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
-  if (respuesta.status !== 200 || !/^image\/[a-z0-9.+-]+$/.test(tipo)
+  // #1161: solo formatos de foto; un SVG trae scripts y se abriría en el origen del personal o del portal.
+  if (respuesta.status !== 200 || !/^image\/(?:jpeg|jpg|png|webp|gif|avif)$/.test(tipo)
       || Number(respuesta.headers.get('content-length')) > FOTO_MAX_BYTES) {
     await respuesta.body?.cancel();
     throw new Error('Respuesta de imagen inválida.');
@@ -99,7 +100,10 @@ async function fotoDeReferencia(r: Referencia, env: Env) {
     });
     if (!reserva) continue;
     try {
-      const { cuerpo, tipo } = await descargarImagen(r.url);
+      // Pide a Scene7 la copia 1200×1200 para no guardar miniaturas de 400×400 que Mercado Libre rechaza.
+      const grande = ampliarUrlTarget(r.url);
+      const { cuerpo, tipo } = await descargarImagen(grande ?? r.url)
+        .catch((e) => (grande && grande !== r.url ? descargarImagen(r.url) : Promise.reject(e)));
       await env.FOTOS.put(key, cuerpo, { onlyIf: { etagMatches: reserva.etag }, httpMetadata: { contentType: tipo } });
     } catch (error) {
       await env.FOTOS.put(key, crypto.randomUUID(), { onlyIf: { etagMatches: reserva.etag }, customMetadata: { pendiente: '0' } });
@@ -224,7 +228,7 @@ function productoJsonLd(html: string): { imagen: string; nombre: string } | null
   return null;
 }
 
-async function candidataDePagina(pagina: string) {
+export async function candidataDePagina(pagina: string) {
   const { respuesta, url } = await abrirHttps(pagina, 'text/html', 3);
   if (respuesta.status !== 200) { await respuesta.body?.cancel(); return null; }
   const html = await leerTexto(respuesta.body, 3_000_000);
@@ -319,24 +323,35 @@ async function guardarReferencia(env: Env, upc: string, tcin: string, url: strin
 // #718: UPCitemdb (plan gratuito, sin llave) devuelve la imagen de Target por UPC sin raspar Target.
 // Plan DEV ($99/mes, 20,000/día): llave en /prod/v1/ con la variable UPCITEMDB_KEY (aún no existe ni se usa).
 const UPCITEMDB = 'https://api.upcitemdb.com/prod/trial/lookup';
-const PRESUPUESTO_UPCITEMDB = 80; // de 100/día: el resto queda para el escaneo y las ráfagas
+// El plan de prueba da 100 consultas al día (límite real del proveedor: se calibra aquí). Un solo contador diario en D1:
+//  - el relleno del cron se detiene en 50 y deja el resto al escaneo;
+//  - el escaneo (UPC nuevo #965 y respaldo de imagen #718) llega hasta 95; los 5 últimos son margen del propio proveedor.
+const PRESUPUESTO_RELLENO_UPCITEMDB = 50;
+const PRESUPUESTO_ESCANEO_UPCITEMDB = 95;
 const POR_CORRIDA_UPCITEMDB = 5;
 const REINTENTO_SIN_RESULTADO_DIAS = 30;
+const TIEMPO_ESCANEO_UPCITEMDB_MS = 4_000; // el escaneo no espera más: sin respuesta, el flujo de siempre
 let pausaUpcitemdbMs = 10_000; // el plan gratuito da 429 en ráfagas
 /** Solo para pruebas. */
 export const pausarUpcitemdbPor = (ms: number) => { pausaUpcitemdbMs = ms; };
+/** Solo para pruebas. */
+export const PRESUPUESTOS_UPCITEMDB = { relleno: PRESUPUESTO_RELLENO_UPCITEMDB, escaneo: PRESUPUESTO_ESCANEO_UPCITEMDB };
 const claveConsultas = () => `upcitemdb_consultas_${new Date().toISOString().slice(0, 10)}`;
 
-/** Gasta una consulta del día en D1 (atómico); false si el presupuesto se agotó. */
-async function gastarConsultaUpcitemdb(env: Env): Promise<boolean> {
+/** Gasta una consulta del día en D1 (atómico); false si se llegó al tope de quien pregunta. */
+async function gastarConsultaUpcitemdb(env: Env, tope: number): Promise<boolean> {
   const clave = claveConsultas();
   const { meta } = await env.DB.prepare(`insert into config (clave, valor) values (?, '1')
     on conflict (clave) do update set valor = cast(cast(valor as integer) + 1 as text) where cast(valor as integer) < ?`)
-    .bind(clave, PRESUPUESTO_UPCITEMDB).run();
+    .bind(clave, tope).run();
   if (!meta.changes) return false;
   await env.DB.prepare("delete from config where clave like 'upcitemdb_consultas_%' and clave < ?").bind(clave).run();
   return true;
 }
+
+/** Un 429 o una respuesta que no es 200 no cuenta como consulta usada. */
+const devolverConsultaUpcitemdb = (env: Env) => env.DB.prepare(
+  "update config set valor = cast(max(cast(valor as integer) - 1, 0) as text) where clave = ?").bind(claveConsultas()).run();
 
 /** UPC sin imagen utilizable: no se vuelve a consultar durante 30 días. */
 const marcarSinImagen = (env: Env, upc: string) => env.DB.prepare(`insert into config (clave, valor) values (?, ?)
@@ -348,38 +363,98 @@ const avisarModelo = (upc: string, tcin: string, h: Hallazgo) => {
   if (h.model && h.model !== tcin) console.warn(JSON.stringify({ mensaje: 'upcitemdb: model distinto al TCIN del manifiesto', upc, tcin, model: h.model }));
 };
 
-/** Hallazgo con UPC verificado, null si no hay imagen (queda marcado) o 'alto' si hay que dejar de consultar (límite, error). */
-async function consultarUpcitemdb(upc: string, env: Env): Promise<Hallazgo | null | 'alto'> {
-  if (!await gastarConsultaUpcitemdb(env)) return 'alto';
+type ItemUpcitemdb = Record<string, unknown>;
+
+/** El primer item con UPC/EAN igual al pedido; null si no hay; 'alto' si hay que dejar de consultar (límite, error, sin presupuesto). */
+async function pedirUpcitemdb(upc: string, env: Env, tope: number, ms: number): Promise<ItemUpcitemdb | null | 'alto'> {
+  if (!await gastarConsultaUpcitemdb(env, tope)) return 'alto';
   try {
     // Al normalizar, un UPC-A de 12 dígitos con cero inicial queda en 11.
     const respuesta = await fetch(`${UPCITEMDB}?upc=${upc.padStart(12, '0')}`, {
-      redirect: 'manual', signal: AbortSignal.timeout(10_000),
+      redirect: 'manual', signal: AbortSignal.timeout(ms),
       headers: { 'user-agent': 'ElDolaron-escaner/1.0 (+https://eldolaron.com)', accept: 'application/json' },
     });
     if (respuesta.status !== 200) {
       await respuesta.body?.cancel();
+      await devolverConsultaUpcitemdb(env);
       console.warn(JSON.stringify({ mensaje: 'upcitemdb no respondió', status: respuesta.status }));
       return 'alto';
     }
-    const datos = await leerJson(respuesta.body, 500_000) as { code?: string; items?: Array<Record<string, unknown>> };
-    if (datos.code === 'EXCEED_LIMIT') return 'alto';
+    const datos = await leerJson(respuesta.body, 500_000) as { code?: string; items?: ItemUpcitemdb[] };
+    if (datos.code === 'EXCEED_LIMIT') { await devolverConsultaUpcitemdb(env); return 'alto'; }
     const item = datos.code === 'OK' ? datos.items?.[0] : undefined;
-    const coincide = !!item && [item.upc, item.ean].some((c) => typeof c === 'string' && normalizarUpc(c) === upc);
-    const imagenes = Array.isArray(item?.images) ? item.images.filter(httpsValida) : [];
-    // Regla automática conservadora (#718): solo entra sola la imagen scene7; otras fuentes quedan para «Buscar imagen» en /admin.
-    const imagen = imagenes.find(imagenValida);
-    if (!coincide || !imagen) { await marcarSinImagen(env, upc); return null; }
-    return { imagen, titulo: typeof item!.title === 'string' ? item!.title : '', model: typeof item!.model === 'string' ? item!.model : '' };
+    return item && [item.upc, item.ean].some((c) => typeof c === 'string' && normalizarUpc(c) === upc) ? item : null;
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'upcitemdb fallido', upc, error: error instanceof Error ? error.message.slice(0, 200) : 'error desconocido' }));
     return 'alto';
   }
 }
 
+/** Hallazgo con UPC verificado, null si no hay imagen (queda marcado) o 'alto' si hay que dejar de consultar (límite, error). */
+async function consultarUpcitemdb(upc: string, env: Env, tope: number): Promise<Hallazgo | null | 'alto'> {
+  const item = await pedirUpcitemdb(upc, env, tope, 10_000);
+  if (item === 'alto') return item;
+  const imagenes = Array.isArray(item?.images) ? item.images.filter(httpsValida) : [];
+  // Regla automática conservadora (#718): solo entra sola la imagen scene7; otras fuentes quedan para «Buscar imagen» en /admin.
+  const imagen = imagenes.find(imagenValida);
+  if (!item || !imagen) { await marcarSinImagen(env, upc); return null; }
+  return { imagen, titulo: typeof item.title === 'string' ? item.title : '', model: typeof item.model === 'string' ? item.model : '' };
+}
+
+/**
+ * #965: precio de lista en dólares (centavos) de la oferta de Target, 0 si no hay oferta confiable.
+ * Decisión de gerencia del 27/11 (Issue #965): el precio de lista es el `price` de la oferta de Target (su precio vigente);
+ * no se usa `list_price`. Cambiar la regla es cambiar este único cálculo.
+ */
+export function precioListaUsd(item: ItemUpcitemdb): number {
+  const ofertas = Array.isArray(item.offers) ? item.offers as Array<Record<string, unknown>> : [];
+  const oferta = ofertas.find((o) => typeof o?.merchant === 'string' && /^target\b/i.test(o.merchant.trim()) && Number(o.price) > 0);
+  if (!oferta) return 0;
+  return Math.round(Number(oferta.price) * 100);
+}
+
+/**
+ * #965: lo que UPCitemdb sabe de un UPC que escaneamos y no está en el manifiesto, o null si no es confiable
+ * (sin resultado, otro UPC, sin imagen scene7, sin oferta de Target con precio) o si no se pudo preguntar.
+ * Respeta la marca de 30 días «sin resultado» y el tope del escaneo; espera pocos segundos.
+ */
+async function fichaUpcitemdb(upc: string, env: Env) {
+  if (!/^\d{6,14}$/.test(upc)) return null;
+  const desde = new Date(Date.now() - REINTENTO_SIN_RESULTADO_DIAS * 86_400_000).toISOString().slice(0, 10);
+  if (await env.DB.prepare('select 1 from config where clave = ? and valor > ?').bind(`upcitemdb_sin_${upc}`, desde).first()) return null;
+  const item = await pedirUpcitemdb(upc, env, PRESUPUESTO_ESCANEO_UPCITEMDB, TIEMPO_ESCANEO_UPCITEMDB_MS);
+  if (item === 'alto') return null;
+  const imagen = Array.isArray(item?.images) ? item.images.find(imagenValida) : undefined;
+  const precioUsd = item ? precioListaUsd(item) : 0;
+  const texto = (valor: unknown, largo: number) => typeof valor === 'string' ? valor.trim().slice(0, largo) : '';
+  const titulo = texto(item?.title, 200);
+  if (!item || !imagen || !precioUsd || !titulo) { await marcarSinImagen(env, upc); return null; }
+  const model = texto(item.model, 12);
+  return { titulo, marca: texto(item.brand, 60), categoria: texto(item.category, 80), tcin: /^\d{1,12}$/.test(model) ? model : '', imagen, precioUsd };
+}
+
+/**
+ * #965: guarda en `manifiesto` (origen 'upcitemdb') el UPC que la hoja no trae, con la imagen que la misma consulta devolvió,
+ * para que la captura siga por el camino del manifiesto. No pisa un renglón de la hoja. false = flujo de siempre.
+ */
+export async function registrarUpcDesconocido(upc: string, env: Env): Promise<boolean> {
+  const f = await fichaUpcitemdb(upc, env);
+  if (!f) return false;
+  try {
+    await env.DB.prepare(`insert into manifiesto (upc, descripcion, departamento, precio_usd, tcin, marca, origen, actualizado_en)
+      values (?, ?, ?, ?, ?, ?, 'upcitemdb', ?) on conflict (upc) do nothing`)
+      .bind(upc, f.titulo, f.categoria, f.precioUsd, f.tcin, f.marca, new Date().toISOString()).run();
+    await guardarReferencia(env, upc, f.tcin, f.imagen, f.titulo, upc);
+    return true;
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'upcitemdb sin guardar', upc, error: error instanceof Error ? error.message.slice(0, 200) : 'error desconocido' }));
+    return false;
+  }
+}
+
 /** Escaneo: Target falló; solo una imagen scene7 con UPC coincidente se acepta, con la misma forma de respuesta. */
 async function respaldoUpcitemdb(upc: string, tcin: string, env: Env, ctx: ExecutionContext): Promise<Response | null> {
-  const h = await consultarUpcitemdb(upc, env);
+  const h = await consultarUpcitemdb(upc, env, PRESUPUESTO_ESCANEO_UPCITEMDB);
   if (!h || h === 'alto' || !imagenValida(h.imagen)) return null;
   avisarModelo(upc, tcin, h);
   if (await guardarReferencia(env, upc, tcin, h.imagen, h.titulo || upc, upc)) ctx.waitUntil(guardarImagenComoFoto(upc, env));
@@ -407,7 +482,7 @@ async function guardarHallazgo(upc: string, h: Hallazgo, env: Env): Promise<void
  */
 export async function procesarRellenoUpcitemdb(env: Env): Promise<void> {
   const usadas = await env.DB.prepare('select valor from config where clave = ?').bind(claveConsultas()).first<{ valor: string }>();
-  if (Number(usadas?.valor ?? 0) >= PRESUPUESTO_UPCITEMDB) return;
+  if (Number(usadas?.valor ?? 0) >= PRESUPUESTO_RELLENO_UPCITEMDB) return;
   const desde = new Date(Date.now() - REINTENTO_SIN_RESULTADO_DIAS * 86_400_000).toISOString().slice(0, 10);
   const { results } = await env.DB.prepare(`select ltrim(upc, '0') as codigo, max(stock > 0) as con_stock, max(creado_en) as creado
     from productos where propietario = 'dolaron' and estado_analisis = 'listo' and foto_key = '' and upc <> ''
@@ -422,7 +497,7 @@ export async function procesarRellenoUpcitemdb(env: Env): Promise<void> {
   let consultadas = 0;
   for (const upc of validos.filter((c) => !conReferencia.has(c)).slice(0, POR_CORRIDA_UPCITEMDB)) {
     if (consultadas++) await new Promise((resolve) => setTimeout(resolve, pausaUpcitemdbMs));
-    const h = await consultarUpcitemdb(upc, env);
+    const h = await consultarUpcitemdb(upc, env, PRESUPUESTO_RELLENO_UPCITEMDB);
     if (h === 'alto') return;
     if (!h) continue;
     try {
@@ -536,4 +611,102 @@ async function consultarTarget(upc: string, fuente: { tcin: string }, env: Env, 
     console.error(JSON.stringify({ mensaje: 'búsqueda de imagen fallida', error: error instanceof Error ? error.message.slice(0, 200) : 'error desconocido' }));
     return json({ error: 'La búsqueda no respondió. Toma o sube una foto.' }, 502);
   }
+}
+
+const LADO_MINIMO_ML = 500;
+const LADO_PORTADA = 1200;
+
+/** Ancho y alto de un JPEG, PNG o WebP a partir de su encabezado; null si no se reconoce (#1064). */
+export function dimensionesImagen(b: Uint8Array): { ancho: number; alto: number } | null {
+  if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47
+      && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) {
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    return { ancho: v.getUint32(16), alto: v.getUint32(20) };
+  }
+  if (b.length >= 30 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46
+      && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+    const chunk = String.fromCharCode(b[12], b[13], b[14], b[15]);
+    if (chunk === 'VP8X') return { ancho: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), alto: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) };
+    if (chunk === 'VP8 ' && b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a) {
+      return { ancho: (b[26] | (b[27] << 8)) & 0x3fff, alto: (b[28] | (b[29] << 8)) & 0x3fff };
+    }
+    if (chunk === 'VP8L' && b[20] === 0x2f) {
+      const bits = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24);
+      return { ancho: (bits & 0x3fff) + 1, alto: ((bits >> 14) & 0x3fff) + 1 };
+    }
+  }
+  if (b.length >= 11 && b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const marca = b[i + 1];
+      if (marca === 0xff) { i++; continue; }
+      if (marca >= 0xc0 && marca <= 0xcf && marca !== 0xc4 && marca !== 0xc8 && marca !== 0xcc) {
+        return { alto: (b[i + 5] << 8) | b[i + 6], ancho: (b[i + 7] << 8) | b[i + 8] };
+      }
+      i += marca === 0x01 || (marca >= 0xd0 && marca <= 0xd9) ? 2 : 2 + ((b[i + 2] << 8) | b[i + 3]);
+    }
+  }
+  return null;
+}
+
+/** Pide a Scene7 de Target una copia de 1200×1200 cuando la guardada resultó de 400×400 (#1064). */
+export function ampliarUrlTarget(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:' || u.hostname !== 'target.scene7.com' || !u.pathname.startsWith('/is/image/Target/')) return null;
+    u.searchParams.set('wid', String(LADO_PORTADA));
+    u.searchParams.set('hei', String(LADO_PORTADA));
+    u.searchParams.set('qlt', '90');
+    return u.toString();
+  } catch { return null; }
+}
+
+/**
+ * Si una foto marcada `oficial` (Target) resultó de < 500 px (p. ej. 400×400), intenta bajar la versión 1200×1200 desde Scene7 y
+ * guardarla como `extras/{id}/01.jpg`; si falla o sigue chica, reencola la pieza para que `procesarPortadas` genere una portada nueva
+ * (al dejar `portada_revision` no nula la pasada de «oficial» no vuelve a marcarla). Devuelve true si quedó lista en `extras/`.
+ */
+export async function mejorarFotoOficial(env: Env, id: string, upc: string | null): Promise<boolean> {
+  const ahora = new Date().toISOString();
+  const claveUpc = (upc ?? '').trim().replace(/^0+/, '');
+  if (claveUpc) {
+    const ref = await env.DB.prepare(
+      `select i.url from imagenes_upc i join manifiesto m on m.upc = i.upc and m.tcin = i.tcin
+       where i.upc = ? and i.confirmado_en <> '' limit 1`,
+    ).bind(claveUpc).first<{ url: string }>();
+    const grande = ref?.url ? ampliarUrlTarget(ref.url) : null;
+    if (grande) {
+      try {
+        const { cuerpo } = await descargarImagen(grande, 0);
+        const bytes = await cuerpo.arrayBuffer();
+        const dim = dimensionesImagen(new Uint8Array(bytes));
+        if (!dim || (dim.ancho >= LADO_MINIMO_ML && dim.alto >= LADO_MINIMO_ML)) {
+          let portada = bytes;
+          if (env.IMAGES) {
+            const salida = await (env.IMAGES as any).input(new Response(bytes).body)
+              .transform({ width: LADO_PORTADA, height: LADO_PORTADA, fit: 'pad', background: '#FFFFFF' })
+              .output({ format: 'image/jpeg', quality: 90 });
+            const stream = salida instanceof Response ? salida.body : salida.response().body;
+            if (stream) portada = await new Response(stream).arrayBuffer();
+          }
+          const puesta = await env.FOTOS.put(`extras/${id}/01.jpg`, portada, {
+            onlyIf: { etagDoesNotMatch: '*' }, httpMetadata: { contentType: 'image/jpeg' },
+          });
+          if (puesta) {
+            await env.DB.prepare(
+              `update productos set portada_estado = 'lista', portada_origen = 'ia', portada_fecha = ?, portada_revision = ?
+               where id = ? and portada_estado = 'oficial' and estado_analisis <> 'descartado'`,
+            ).bind(ahora, JSON.stringify({ ok: true, problemas: [], intentos: 0, fuente: 'target_1200' }), id).run();
+            return true;
+          }
+        }
+      } catch { /* cae a regeneración con IA */ }
+    }
+  }
+  await env.DB.prepare(
+    `update productos set portada_estado = null, portada_origen = null, portada_fecha = ?, portada_revision = ?
+     where id = ? and portada_estado = 'oficial' and estado_analisis <> 'descartado'`,
+  ).bind(ahora, JSON.stringify({ ok: false, problemas: ['Foto oficial menor a 500 px: reencolada para portada 1200×1200.'], intentos: 0 }), id).run();
+  return false;
 }

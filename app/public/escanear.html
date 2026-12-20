@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>El Dolarón — escanear</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --rojo:#D72B32; --verde:#1e7a3c; --amarillo:#FFD447; --linea:#dfe3ea; --gris:#5b6478; }
   * { box-sizing: border-box; }
@@ -734,7 +737,7 @@ $('sin-codigo').addEventListener('click', () => {
 
 /* ---------- entradas: lector Bluetooth/USB, teclado y camara ---------- */
 
-escucharLector(({ codigo }) => { if (!piezaParaManual) recibir(codigo); });
+escucharLector(({ codigo }) => { if (!piezaParaManual) recibir(codigo); }, { alCortar: () => { mensaje('Lectura incompleta: escanea otra vez.'); avisar('no'); } });
 
 $('abrir-teclado').addEventListener('click', () => {
   $('teclado').hidden = !$('teclado').hidden;

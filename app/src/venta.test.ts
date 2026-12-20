@@ -458,7 +458,7 @@ const buscarConAviso = (inicial: { socio?: any; vales?: any[] }, texto: string, 
     codigoDeDigitos: () => null };
   const bloque = cajaFuente.slice(cajaFuente.indexOf('function pintarSocio()'), cajaFuente.indexOf("$('buscar-socio').addEventListener"));
   const buscar = runInNewContext(`let socio = ${JSON.stringify(inicial.socio ?? null)}, valesCargados = ${JSON.stringify(inicial.vales ?? [])}, busquedaSocio = 0,
-    cobrando = false, valesPrueba = false, codigoSocio = '', codigoLlegada = '', usarTodos = false;
+    cobrando = false, valesPrueba = false, codigoSocio = '', codigoLlegada = '', usarTodos = false, whatsappCodigo = false, whatsappEnviado = null;
     ${cajaFuente.slice(cajaFuente.indexOf('function cambiarTicket('), cajaFuente.indexOf('// Pedido por WhatsApp cargado'))}
     ${bloque}; ({ buscarSocio, estado: () => ({ socio, valesCargados }) })`, contexto);
   return { ...buscar, $, pedidos };
@@ -615,12 +615,12 @@ test('sumar otro vale a un vale, o un socio a otro socio, no pregunta (no hay me
 });
 
 test('ventana «¿El cliente es socio?» con vale: guía y «Usar el vale sin socio»; sin vale conserva su texto', async () => {
-  const preguntarSocio = cajaFuente.slice(cajaFuente.indexOf('function preguntarSocio()'), cajaFuente.indexOf('/** El error de la clave'));
+  const preguntarSocio = cajaFuente.slice(cajaFuente.indexOf('function preguntarSocio('), cajaFuente.indexOf('/** El error de la clave'));
   const armar = (socio: unknown, valesCargados: unknown[]) => {
     const boton = { textContent: '' }; const texto = { textContent: '' };
     const d: any = { returnValue: 'x', showModal() {}, addEventListener() {}, querySelector: () => boton };
     const $ = (id: string) => (id === 'dlg-socio' ? d : texto);
-    runInNewContext(`${preguntarSocio}; preguntarSocio()`, { $, socio, valesCargados, guiaVale, conflictoSocioVale, Promise });
+    runInNewContext(`${preguntarSocio}; preguntarSocio()`, { $, socio, valesCargados, guiaVale, conflictoSocioVale, Promise, dolaronesGanados, valesHabilitados: null, dolares: String, pesos: String });   // #1161 (CAJA-10)
     return { boton: boton.textContent, texto: texto.textContent };
   };
   const cupon = armar({ vale: true }, [{ codigo: 'DP-1', completo: false, expira_en: '2099-01-01T00:00:00Z' }]);

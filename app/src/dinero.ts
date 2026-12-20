@@ -9,9 +9,9 @@
  * Fase 2 (Issue #910, migración 090): saldo esperado del efectivo de gerencia desde el último arqueo, movimientos manuales y arqueos.
  * Leer /api/dinero y /dinero: gerencia y `finanzas`; escribir: solo gerencia (cuentas.ts).
  */
-import { TIENDAS, tiendaDeCaja, apruebaDinero, leerRoles, leerUsuario, esTienda, type Rol } from './cuentas.ts';
+import { TIENDAS, CAJAS, tiendaDeCaja, apruebaDinero, leerRoles, leerUsuario, esTienda, type Rol } from './cuentas.ts';
 import { atiende, verificarPinAprobacion } from './cajeros.ts';
-import { hoyTienda } from './reportes.ts';
+import { hoyTienda, delDia } from './reportes.ts';
 import { fechaValida } from './gastos.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,6 +46,39 @@ const leerRecoleccion = async (env: Env, id: string) => {
   return conTienda(fila, cortes);
 };
 
+/**
+ * DAT-04 (#1161): cajas con dinero que ningún corte contó. Un corte barre lo de su caja con `corte_id is null` (corte.ts); si una caja deja de
+ * cortar (se dejó de usar, una venta sin red llegó después del último corte de la noche), esas ventas y retiros quedan fuera de toda
+ * recolección sin que nadie se entere. Aquí solo se avisa: no corta nada ni manda mensajes. Una caja sale si lo más viejo sin cortar
+ * tiene más de `HORAS_SIN_CORTE`. Se consulta por las cajas conocidas (CAJAS) para usar los índices (caja, corte_id).
+ */
+export const HORAS_SIN_CORTE = 24;
+export async function cajasSinCorte(env: Env, ahora = Date.now()) {
+  const cajas = JSON.stringify(CAJAS);
+  const de = (tabla: string, extra = '') => `select '${tabla}' as tabla, caja, count(*) as n, min(creado_en) as desde from ${tabla}
+    where caja in (select value from json_each(?1)) and corte_id is null${extra} group by caja`;
+  const { results } = await env.DB.prepare([
+    de('ventas', ' and cancelada = 0'), de('retiros'), de('devoluciones'), de('pedidos'), de('pedido_movimientos', " and tipo = 'abono'"),
+  ].join(' union all ')).bind(cajas).all<{ tabla: string; caja: string; n: number; desde: string }>();
+  const limite = new Date(ahora - HORAS_SIN_CORTE * 3_600_000).toISOString();
+  const { results: ultimos } = await env.DB.prepare('select caja, max(hasta) as hasta from cortes where caja in (select value from json_each(?1)) group by caja')
+    .bind(cajas).all<{ caja: string; hasta: string }>();
+  const porCaja = new Map<string, { caja: string; tienda: string; tienda_nombre: string; desde: string; ultimo_corte: string | null;
+    ventas: number; retiros: number; devoluciones: number; apartados: number }>();
+  for (const f of results) {
+    const t = tiendaDeCaja(f.caja);
+    const c = porCaja.get(f.caja) ?? { caja: f.caja, tienda: t, tienda_nombre: TIENDAS[t].nombre, desde: f.desde,
+      ultimo_corte: ultimos.find((u) => u.caja === f.caja)?.hasta ?? null, ventas: 0, retiros: 0, devoluciones: 0, apartados: 0 };
+    if (f.desde < c.desde) c.desde = f.desde;
+    if (f.tabla === 'ventas') c.ventas += f.n;
+    else if (f.tabla === 'retiros') c.retiros += f.n;
+    else if (f.tabla === 'devoluciones') c.devoluciones += f.n;
+    else c.apartados += f.n;   // anticipos de pedidos y abonos de apartados
+    porCaja.set(f.caja, c);
+  }
+  return [...porCaja.values()].filter((c) => c.desde < limite).sort((a, b) => CAJAS.indexOf(a.caja) - CAJAS.indexOf(b.caja));
+}
+
 async function listar(env: Env, correo: string): Promise<Response> {
   const desde = await desdeConfig(env);
   if (desde === null) return SIN_MIGRAR();
@@ -78,7 +111,8 @@ async function listar(env: Env, correo: string): Promise<Response> {
     conTienda(r, deEllas.filter((c) => c.recoleccion_id === r.id).map(({ id, caja, hasta, entregado }) => ({ id, caja, hasta, entregado }))));
   const extra = await caja(env, correo);
   // Quien solo lee (`finanzas`) no firma entregas: no recibe la lista de personal con PIN.
-  return json({ desde, tiendas: extra.puede_escribir ? tiendas : tiendas.map((t) => ({ ...t, personal: [] })), recolecciones, ...extra });
+  return json({ desde, tiendas: extra.puede_escribir ? tiendas : tiendas.map((t) => ({ ...t, personal: [] })), recolecciones, ...extra,
+    sin_corte: await cajasSinCorte(env) });   // DAT-04 (#1161)
 }
 
 // --- Caja de gerencia (#910) ---
@@ -268,6 +302,51 @@ async function recoger(request: Request, env: Env, correo: string): Promise<Resp
   if (!recoleccion) return json({ error: 'Esos cortes ya los recogió otro dispositivo: abre /dinero otra vez.' }, 409);
   const tomados = recoleccion.cortes.length;
   return json({ ...recoleccion, pedidos: pedidos.length, tomados, parcial: tomados < pedidos.length }, 201);
+}
+
+/**
+ * Las recolecciones de hoy que esperan la firma de la caja (#1018): sin firma (`entrego = ''`), de las tiendas dadas y que `quien` no recibió.
+ * Va en /api/avisos: sin las tablas de la migración 089 (base vieja) responde [] y los demás avisos siguen.
+ */
+export async function recoleccionesSinFirma(env: Env, tiendas: readonly string[], quien: string) {
+  const [desde, hasta] = delDia(hoyTienda());
+  try {
+    const { results } = await env.DB.prepare(
+      `select r.id, r.tienda, r.creado_en, r.esperado, r.contado, r.diferencia, r.nota,
+              (select count(*) from recolecciones_cortes x where x.recoleccion_id = r.id) as cortes
+         from recolecciones r
+        where r.entrego = '' and r.creado_en >= ? and r.creado_en < ? and r.recibio != ? and r.tienda in (select value from json_each(?))
+        order by r.creado_en, r.id`,
+    ).bind(desde, hasta, quien, JSON.stringify(tiendas)).all<{ tienda: string }>();
+    return results.map((r) => ({ ...r, tienda_nombre: esTienda(r.tienda) ? TIENDAS[r.tienda].nombre : r.tienda }));
+  } catch (error) {
+    if (String(error).includes('no such table')) return [];
+    throw error;
+  }
+}
+
+/**
+ * La caja firma la entrega de una recolección (#1018). `firmante` = el correo de quien está en turno (su PIN) o de gerencia; la cuenta
+ * compartida de la computadora nunca llega aquí (worker.ts la sustituye por el cajero del PIN). `tienda` = la de la terminal; '' = gerencia, de cualquiera.
+ * Un solo update con todas las precondiciones: sin firma, de la tienda, de hoy y que no la recibió quien firma. Cero filas: se lee por qué.
+ */
+export async function firmarRecoleccion(env: Env, id: string, firmante: string, tienda: string): Promise<Response> {
+  const [desde, hasta] = delDia(hoyTienda());
+  const resultado = await env.DB.prepare(
+    `update recolecciones set entrego = ?1
+      where id = ?2 and entrego = '' and (?3 = '' or tienda = ?3) and creado_en >= ?4 and creado_en < ?5 and recibio != ?1`,
+  ).bind(firmante, id, tienda, desde, hasta).run();
+  if (resultado.meta.changes) return json({ ok: true, id });
+  const fila = await env.DB.prepare('select tienda, recibio, entrego, creado_en from recolecciones where id = ?')
+    .bind(id).first<{ tienda: string; recibio: string; entrego: string; creado_en: string }>();
+  // Repetir el toque (red lenta, dos toques) no es un error si ya la firmó esta misma persona.
+  if (fila?.entrego === firmante) return json({ ok: true, id, ya: true });
+  const aqui = !!fila && (tienda === '' || fila.tienda === tienda);
+  const motivo = !aqui ? 'Esa entrega no está pendiente en esta caja.'
+    : fila.entrego ? 'Ya la firmó otra persona.'
+    : fila.recibio === firmante ? 'Quien recibió el dinero no puede firmar la entrega.'
+    : 'Solo se firma el mismo día de la recolección; quedó sin firma.';
+  return json({ error: motivo }, 409);
 }
 
 async function cambiarDesde(request: Request, env: Env): Promise<Response> {

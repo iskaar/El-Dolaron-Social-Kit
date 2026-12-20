@@ -5,12 +5,14 @@ import { iniciarApartar } from './apartar.js';
 import { iniciarCarrito, codigosDeUrl, codigosValidos, piezasDe } from './carrito.js';
 import { iniciarApartados } from './apartados.js';
 import { iniciarPagos } from './pagos.js';
+import { iniciarPorPagar } from './pedidos-por-pagar.js';
 
 const $ = (id) => document.getElementById(id);
 const d = (c) => (c / 100).toLocaleString('es-MX', { maximumFractionDigits:2 }) + ' D';
 const pesos = (c) => (c / 100).toLocaleString('es-MX', { style:'currency', currency:'MXN' });
 const fecha = (iso) => new Date(iso).toLocaleDateString('es-MX', { timeZone:'America/Mexico_City' });
-let auth, sdk, config, confirmacion, verificador, siguiente = null, venceCodigo = 0, reenviarDesde = 0, socioListo = false;
+let perfil = null;   // { nombre, telefono } del socio con sesión (de /api/portal/yo): prellena el formulario de pago con tarjeta
+let auth, sdk, config, confirmacion, verificador, siguiente = null, venceCodigo = 0, codigoTotalMs = 5 * 60_000, reenviarDesde = 0, socioListo = false, saldoCentavos = 0;
 
 // Vale de papel (Issue #258): su QR abre /v#<dígitos>. Se guarda en este teléfono hasta
 // entrar o registrarse, y entonces pasa a la cuenta sin volver a escanear. El código va
@@ -45,10 +47,17 @@ function guardarReferido(codigo) {
   }
   $('referido').value = referidoPendiente();
 }
-// Catálogo (#649, D7): una sola sección. Sin sesión va debajo del formulario; con sesión, dentro del monedero.
+// Catálogo (#649, D7, #1016): una sola sección a ancho completo. Sin sesión va debajo de registro; con sesión, debajo del monedero.
 function ubicarCatalogo(dentroDelMonedero) {
-  if (dentroDelMonedero) $('referidos').after($('catalogo'));
+  if (dentroDelMonedero) $('monedero').after($('catalogo'));
   else $('registro').after($('catalogo'));
+}
+function mostrarNavegacionSocio(activa) {
+  $('nav-socio').hidden = !activa;
+  $('mobile-dock').hidden = !activa;
+  $('hdr-saldo').hidden = !activa;
+  document.body.classList.toggle('con-sesion', activa);
+  transferenciaSaldo.sincronizar(activa);
 }
 let enlaceReferido = '';
 async function referidos() {
@@ -63,7 +72,7 @@ async function referidos() {
     if (!r.puede_referir) return;
     enlaceReferido = location.origin + '/?r=' + r.codigo;
     $('ref-codigo').textContent = r.codigo;
-    $('ref-cuenta').textContent = r.referidos + ' de ' + r.maximo + ' invitados · ' + r.liberados + ' con su primera compra' +
+    $('ref-cuenta').textContent = r.este_mes + ' de ' + r.maximo + ' invitados este mes · ' + r.liberados + ' con su primera compra' +
       (r.pendientes ? ' · ' + r.pendientes + ' por comprar' : '');
     $('ref-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent('Únete a Dolarones de El Dolarón con mi código ' + r.codigo + ' y recibe 50 D: ' + enlaceReferido);
   } catch { $('referidos').hidden = true; /* Sin referidos, el monedero sigue igual. */ }
@@ -104,8 +113,12 @@ function ocultarCodigo() {
   $('codigo-panel').hidden = true;
   $('barcode').replaceChildren();
   $('codigo-legible').textContent = '';
+  $('codigo-barra-fill').style.width = '100%';
+  if ($('codigo-dialogo').open) $('codigo-dialogo').close();
 }
 function errorDeAuth(error) {
+  // fetch() e import() sin red lanzan TypeError con el texto del navegador, en inglés (#1192).
+  if (error instanceof TypeError) { console.error(error); return 'No hay conexión. Revisa tu internet o cambia entre Wi-Fi y datos, e intenta otra vez.'; }
   return ({
     'auth/invalid-verification-code':'El código SMS no coincide. Revísalo e intenta otra vez.',
     'auth/code-expired':'El código SMS venció. Solicita otro.',
@@ -158,6 +171,7 @@ async function cargarCuenta() {
     $('registro').hidden = true;
     ubicarCatalogo(false);   // el monedero se oculta mientras recarga: el catálogo no
     $('monedero').hidden = true;
+    mostrarNavegacionSocio(false);
     $('salir').hidden = false;
     if (yo.bases_version !== config.bases_version) {
       $('registro').hidden = false;
@@ -167,12 +181,14 @@ async function cargarCuenta() {
       return;
     }
     guardarReferido(null);
+    perfil = { nombre: yo.nombre, telefono: yo.telefono };
     $('titular').textContent = yo.nombre;
     $('numero').textContent = '#' + yo.numero;
     await actualizarSaldo();
     await recibos();
     if (uid !== auth.currentUser?.uid) return;
     $('monedero').hidden = false;
+    mostrarNavegacionSocio(true);
     estado();
     referidos();
     misApartados.cargar();
@@ -184,6 +200,7 @@ async function cargarCuenta() {
     if (!uid || uid !== auth.currentUser?.uid) return;
     ubicarCatalogo(false);
     $('monedero').hidden = true;
+    mostrarNavegacionSocio(false);
     $('registro').hidden = e.status !== 404 || !config.registro_abierto;
     $('acceso').hidden = true;
     $('salir').hidden = false;
@@ -206,7 +223,11 @@ function pintarPromo(p) {
 }
 async function actualizarSaldo() {
   const s = await api('saldo');
-  $('saldo').textContent = d(s.disponible_total);
+  saldoCentavos = Number(s.disponible_total) || 0;
+  const textoSaldo = d(saldoCentavos);
+  $('saldo').textContent = textoSaldo;
+  $('hdr-saldo-valor').textContent = textoSaldo;
+  $('hdr-saldo').setAttribute('aria-label', 'Saldo disponible: ' + textoSaldo + '. Ir a mi monedero');
   $('saldo-compras').textContent = d(s.disponible_compras);
   $('saldo-regalo').textContent = d(s.regalo_sujeto_minimo);
   $('saldo-pendiente').textContent = d(s.por_liberar);
@@ -214,7 +235,7 @@ async function actualizarSaldo() {
   pintarPromo(s.promo_meta);
   $('vencimientos').replaceChildren(...s.lotes.map((l) => {
     const li = document.createElement('li');
-    li.textContent = d(l.restante) + (l.origen === 'regalo' ? ' de apertura' : l.origen === 'referido' ? ' por referidos' : l.origen === 'promo' ? ' de bono de noviembre' : l.origen === 'reto' ? ' por retos' : ' por compras') +
+    li.textContent = d(l.restante) + (l.origen === 'regalo' ? ' de apertura' : l.origen === 'referido' ? ' por referidos' : l.origen === 'promo' ? ' de bono de noviembre' : l.origen === 'reinauguracion' ? ' de bono de reinauguración' : l.origen === 'reto' ? ' por retos' : ' por compras') +
       ' · vence ' + fecha(l.vence_en) + (Date.parse(l.disponible_desde) > Date.now() ? ' · disponible desde ' + fecha(l.disponible_desde) : '');
     return li;
   }));
@@ -246,7 +267,8 @@ async function abrirRecibo(id) {
       ...r.lineas.map((l) => l.nombre + ' × ' + l.cantidad + ' · ' + pesos(l.precio * l.cantidad)),
       'Total: ' + pesos(r.total), 'Dolarones usados: ' + d(r.d_usados),
       'Pagado en dinero: ' + pesos(r.pago_monetario), 'Forma de pago: ' + r.forma_pago,
-      'Dolarones ganados: ' + d(r.d_ganados) + (r.cancelada ? ' (cancelados)' : '')];
+      'Dolarones ganados: ' + d(r.d_ganados) + (r.cancelada ? ' (cancelados)' : ''),
+      ...(r.d_bonos > 0 ? ['Bonos de esta compra: ' + d(r.d_bonos)] : [])];   // #1161 (VEN-13): promoción, reinauguración o referido
     $('detalle-recibo').replaceChildren(...textos.map((texto) => {
       const p = document.createElement('p'); p.textContent = texto; return p;
     }));
@@ -319,20 +341,33 @@ $('codigo-form').addEventListener('submit', (e) => {
     $('codigo-legible').textContent = r.codigo;
     $('codigo-importe').textContent = r.maximo ? 'Puedes usar hasta ' + d(r.maximo) + '. En caja te preguntan si los usas.' : 'Esta compra acumula Dolarones.';
     venceCodigo = Math.min(Date.parse(r.expira_en), Date.now() + 5 * 60_000);
-    $('codigo-panel').hidden = false; cuentaRegresiva(); estado('Muestra tu código en caja.');
+    codigoTotalMs = Math.max(1000, venceCodigo - Date.now());
+    $('codigo-panel').hidden = false;
+    if (!$('codigo-dialogo').open) $('codigo-dialogo').showModal();
+    cuentaRegresiva(); estado('Muestra tu código en caja.');
   });
+});
+$('codigo-cerrar').addEventListener('click', () => $('codigo-dialogo').close());
+$('codigo-dialogo').addEventListener('click', (ev) => { if (ev.target === $('codigo-dialogo')) $('codigo-dialogo').close(); });
+$('dock-codigo').addEventListener('click', () => {
+  if (venceCodigo > Date.now() && !$('codigo-panel').hidden) {
+    if (!$('codigo-dialogo').open) $('codigo-dialogo').showModal();
+  } else $('codigo-form').requestSubmit();
 });
 function cuentaRegresiva() {
   if (!venceCodigo) return;
-  const segundos = Math.ceil((venceCodigo - Date.now()) / 1000);
+  const restaMs = venceCodigo - Date.now();
+  const segundos = Math.ceil(restaMs / 1000);
   if (segundos <= 0) { ocultarCodigo(); estado('Tu código venció. Genera uno nuevo.'); return; }
   $('codigo-tiempo').textContent = 'Vence en ' + Math.floor(segundos / 60) + ':' + String(segundos % 60).padStart(2, '0');
+  $('codigo-barra-fill').style.width = Math.max(0, Math.min(100, (restaMs / codigoTotalMs) * 100)) + '%';
 }
 setInterval(cuentaRegresiva, 1000);
 $('ref-copiar').addEventListener('click', () => accion($('ref-copiar'), async () => {
   await navigator.clipboard.writeText(enlaceReferido);
   estado('Enlace copiado.');
 }));
+$('reintentar').addEventListener('click', () => location.reload());
 $('actualizar').addEventListener('click', () => accion($('actualizar'), cargarCuenta));
 $('mas-recibos').addEventListener('click', () => accion($('mas-recibos'), async () => { await recibos(); estado(); }));
 $('salir').addEventListener('click', () => accion($('salir'), async () => {
@@ -340,7 +375,128 @@ $('salir').addEventListener('click', () => accion($('salir'), async () => {
   await sdk.signOut(auth);
 }));
 
+// Animación tipo transferencia de dinero al bajar/subir pantalla (#1016):
+// Arco punteado + 3 monedas «D» + odómetro sincronizado hacia la pastilla anclada (GPU-only, respeta reduced-motion).
+const transferenciaSaldo = (() => {
+  const heroNum = $('saldo'), pill = $('hdr-saldo'), pillNum = $('hdr-saldo-valor');
+  const pillCoin = pill?.querySelector('.hdr-saldo-coin'), masthead = document.querySelector('.masthead');
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let anclado = false, activos = [], odoRaf = 0, scrollRaf = 0;
+
+  function limpiar() {
+    if (odoRaf) { cancelAnimationFrame(odoRaf); odoRaf = 0; }
+    for (const item of activos) { try { item.anim?.cancel(); } catch {} item.el?.remove(); }
+    activos = [];
+    pill?.classList.remove('recibido');
+    heroNum?.classList.remove('recibido');
+  }
+  const puntoCurva = (t, p0, cp, p1) => {
+    const u = 1 - t;
+    return { x: u * u * p0.x + 2 * u * t * cp.x + t * t * p1.x, y: u * u * p0.y + 2 * u * t * cp.y + t * t * p1.y };
+  };
+  function lanzarTrazo(p0, cp, p1, dur) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'd-transfer-trail'); svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', `M ${p0.x} ${p0.y} Q ${cp.x} ${cp.y} ${p1.x} ${p1.y}`);
+    path.setAttribute('fill', 'none'); path.setAttribute('stroke', '#16366B');
+    path.setAttribute('stroke-width', '2'); path.setAttribute('stroke-dasharray', '5 6'); path.setAttribute('stroke-linecap', 'round');
+    svg.append(path); document.body.append(svg);
+    const anim = svg.animate([{ opacity:0 }, { opacity:0.42, offset:0.28 }, { opacity:0.35, offset:0.72 }, { opacity:0 }],
+      { duration:dur + 110, easing:'ease-out', fill:'forwards' });
+    activos.push({ el:svg, anim });
+    anim.onfinish = () => svg.remove();
+  }
+  function transferir(haciaBarra) {
+    limpiar();
+    anclado = haciaBarra;
+    const total = saldoCentavos;
+    if (reduceMotion?.matches || !document.body.animate || total <= 0) {
+      pill.classList.toggle('visible', haciaBarra);
+      heroNum.classList.toggle('transferido', haciaBarra);
+      heroNum.textContent = d(total); pillNum.textContent = d(total);
+      return;
+    }
+    const headerBottom = masthead.getBoundingClientRect().bottom;
+    const heroRect = heroNum.getBoundingClientRect();
+    const pillRect = (pillCoin || pillNum).getBoundingClientRect();
+    if (!heroRect.height || !pillRect.height) {
+      pill.classList.toggle('visible', haciaBarra);
+      heroNum.classList.toggle('transferido', haciaBarra);
+      return;
+    }
+    const pHero = { x:heroRect.left + heroRect.width * 0.5, y:Math.max(heroRect.top + heroRect.height * 0.5, headerBottom + 22) };
+    const pPill = { x:pillRect.left + pillRect.width * 0.5, y:pillRect.top + pillRect.height * 0.5 };
+    const p0 = haciaBarra ? pHero : pPill, p1 = haciaBarra ? pPill : pHero;
+    const cp = {
+      x:Math.max(24, Math.min(window.innerWidth - 24, (p0.x + p1.x) / 2 + (haciaBarra ? 48 : -48))),
+      y:Math.max(18, (p0.y + p1.y) / 2 - 36),
+    };
+    pill.classList.toggle('visible', haciaBarra);
+    heroNum.classList.toggle('transferido', haciaBarra);
+    const DUR = 290, STAGGER = 52, MONEDAS = 3, PASOS = 12;
+    lanzarTrazo(p0, cp, p1, DUR + STAGGER * (MONEDAS - 1));
+    for (let i = 0; i < MONEDAS; i++) {
+      const token = document.createElement('span');
+      token.className = 'd-token-fly'; token.setAttribute('aria-hidden', 'true'); token.textContent = 'D';
+      document.body.append(token);
+      const frames = [];
+      for (let s = 0; s <= PASOS; s++) {
+        const t = s / PASOS, pt = puntoCurva(t, p0, cp, p1);
+        const sc = haciaBarra ? 1.06 - 0.34 * t : 0.72 + 0.34 * t;
+        const rot = (haciaBarra ? 1 : -1) * Math.sin(t * Math.PI) * 18;
+        const op = t < 0.12 ? t / 0.12 : t > 0.88 ? (1 - t) / 0.12 : 1;
+        frames.push({ transform:`translate3d(${pt.x}px, ${pt.y}px, 0) scale(${sc.toFixed(3)}) rotate(${rot.toFixed(1)}deg)`, opacity:op });
+      }
+      const anim = token.animate(frames, { duration:DUR, delay:i * STAGGER, easing:'cubic-bezier(.22, .68, .32, 1)', fill:'both' });
+      activos.push({ el:token, anim });
+      anim.onfinish = () => {
+        token.remove();
+        if (i === MONEDAS - 1) {
+          const receptor = haciaBarra ? pill : heroNum;
+          receptor.classList.remove('recibido'); void receptor.offsetWidth; receptor.classList.add('recibido');
+        }
+      };
+    }
+    const inicio = performance.now(), durOdo = DUR + STAGGER * (MONEDAS - 1);
+    const paso = (ahora) => {
+      const raw = Math.min(1, (ahora - inicio) / durOdo), k = 1 - Math.pow(1 - raw, 4);
+      if (haciaBarra) { pillNum.textContent = d(Math.round((total * k) / 100) * 100); heroNum.textContent = d(Math.round((total * (1 - k)) / 100) * 100); }
+      else { heroNum.textContent = d(Math.round((total * k) / 100) * 100); pillNum.textContent = d(Math.round((total * (1 - k)) / 100) * 100); }
+      if (raw < 1) odoRaf = requestAnimationFrame(paso);
+      else { odoRaf = 0; heroNum.textContent = d(total); pillNum.textContent = d(total); }
+    };
+    odoRaf = requestAnimationFrame(paso);
+  }
+  function revisar(silencioso = false) {
+    scrollRaf = 0;
+    if (!heroNum || !pill || !masthead || $('monedero').hidden) {
+      limpiar(); anclado = false;
+      pill?.classList.remove('visible'); heroNum?.classList.remove('transferido');
+      return;
+    }
+    const headerBottom = masthead.getBoundingClientRect().bottom;
+    const rect = heroNum.getBoundingClientRect();
+    const deberiaAnclar = anclado ? rect.top < headerBottom + 20 : rect.top <= headerBottom + 4;
+    if (deberiaAnclar === anclado) return;
+    if (silencioso) {
+      anclado = deberiaAnclar;
+      pill.classList.toggle('visible', anclado);
+      heroNum.classList.toggle('transferido', anclado);
+      heroNum.textContent = d(saldoCentavos); pillNum.textContent = d(saldoCentavos);
+      return;
+    }
+    transferir(deberiaAnclar);
+  }
+  window.addEventListener('scroll', () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(() => revisar(false)); }, { passive:true });
+  window.addEventListener('resize', () => revisar(true), { passive:true });
+  return { sincronizar(activa) { if (!activa) { limpiar(); anclado = false; pill?.classList.remove('visible'); heroNum?.classList.remove('transferido'); } else revisar(true); } };
+})();
+
 // El catálogo es público: arranca aunque el monedero no esté disponible.
+// #1130: los pedidos por pagar de este navegador (con o sin sesión): no dependen de Firebase ni del monedero.
+iniciarPorPagar();
 // «Ya pagué» (#670): la hoja de pago la abren «Mis apartados» y la confirmación de apartar; al mandar, la lista se refresca.
 const pagos = iniciarPagos({ api, token:() => auth.currentUser?.getIdToken(), alReportar:() => misApartados.cargar() });
 const misApartados = iniciarApartados({ api, alPagar:(info) => pagos.abrir(info) });
@@ -348,8 +504,10 @@ const misApartados = iniciarApartados({ api, alPagar:(info) => pagos.abrir(info)
 const apartador = iniciarApartar({ api, estaListo:() => socioListo, irAAcceso, alTerminar:() => { $('ficha-dialogo').close(); $('carrito-dialogo').close(); },
   alApartar:(codigos) => carrito.quitar(codigos), alAgotarse:(codigos) => carrito.quitar(codigos),
   alPagar:(info) => pagos.abrir(info),
+  conTarjeta:() => config?.pago_tarjeta === true, datosSocio:() => perfil,   // #1118: la config llega después de crear la hoja
   alVerApartados: async () => { await misApartados.cargar(); $('apartados').scrollIntoView({ behavior:'smooth', block:'start' }); } });
 const carrito = iniciarCarrito({ alApartar:(piezas) => apartador.abrir(piezas, 'carrito') });
+$('hdr-carrito').addEventListener('click', () => carrito.abrir());
 iniciarCatalogo({ comprar:(pieza) => apartador.abrir([pieza], 'comprar_ya'), carrito });
 // Del sitio llega ?carrito=ED-1,ED-2 («Comprar ya» o «Apartar todo»): se suma al carrito de aquí y, en cuanto se sabe si hay sesión,
 // abre el resumen de esas piezas (con sesión, directo; sin sesión, con el aviso de registro). Se quita de la URL para no repetirlo al recargar.
@@ -368,6 +526,9 @@ try {
   $('texto-aviso').textContent = config.aviso;
   $('legal').hidden = !config.bases || !config.aviso;
   $('referido-campo').hidden = !config.referidos;
+  // #1161 (VEN-14, PED-08): «¿Dónde recoges?» con las tiendas de TIENDAS (una sola fuente: la config del portal).
+  if (Array.isArray(config.tiendas) && config.tiendas.length)
+    $('apartar-recoge').replaceChildren(...config.tiendas.map((t) => new Option(t.nombre, t.clave)));
   if (!config.firebase) throw new Error('Estamos preparando tu monedero. El acceso aún no está disponible.');
   const app = await import('https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js');
   sdk = await import('https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js');
@@ -377,13 +538,20 @@ try {
     ocultarCodigo();
     if (user) { cargarCuenta(); return; }
     socioListo = false;
+    perfil = null;
+    saldoCentavos = 0;
     misApartados.limpiar();
     ubicarCatalogo(false);
     $('monedero').hidden = true; $('registro').hidden = true; $('salir').hidden = true;
+    mostrarNavegacionSocio(false);
     $('acceso').hidden = false; $('telefono-form').hidden = false; $('sms-form').hidden = true;
     $('titular').textContent = ''; $('recibos').replaceChildren();
     $('recibo-dialogo').close(); $('detalle-recibo').replaceChildren();
     estado();
     abrirPendientes();   // sin sesión: el resumen de lo que llegó del sitio, con el aviso de registro
   });
-} catch (e) { estado(errorDeAuth(e), true); }
+} catch (e) {
+  // Sin Firebase no hay formulario de entrada. Recargar, no repetir el import: el navegador puede recordar el módulo fallido (#1192).
+  estado(errorDeAuth(e), true);
+  $('reintentar').hidden = false;
+}

@@ -10,9 +10,13 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 PUBLIC = Path(__file__).resolve().parents[1] / "site" / "public"
 ADDRESS = "Jardín Hidalgo 129, Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, 78430"
+VALID_MAP_DESTINATIONS = {
+    ADDRESS,
+    "Prol. Coronel Romero 515-A, Col. Independencia, San Luis Potosí, S.L.P.",
+    "Av. Salk 1010, Col. Progreso, San Luis Potosí, S.L.P.",
+}
 EXPECTED_LINKS = {
     "https://wa.me/524445437754",
-    "https://eldolaron.com/ropa",
     "https://eldolaron.com/general",
     "https://dolarones.eldolaron.com/",
     "https://www.facebook.com/eldolaronmx/about",
@@ -99,12 +103,71 @@ def check_saldo_page(errors):
         errors.append("sitemap.xml is missing que-es-un-saldo")
 
 
+def check_enlaces_page(errors):
+    html = (PUBLIC / "enlaces.html").read_text(encoding="utf-8")
+    page = Page()
+    page.feed(html)
+    if page.language not in {"es", "es-MX"} or page.h1_count != 1:
+        errors.append("enlaces: expected Spanish lang and exactly one h1")
+    if 'href="https://eldolaron.com/enlaces"' not in html:
+        errors.append("enlaces: wrong canonical")
+    if re.search(r"\[[^\]]+\]", "".join(page.text)):
+        errors.append("enlaces: unfilled bracket placeholder in page text")
+    for reference in page.references:
+        url = urlsplit(reference)
+        if not url.scheme and url.path.lstrip("/") and not (PUBLIC / unquote(url.path.lstrip("/"))).is_file():
+            errors.append(f"enlaces: missing local reference {reference}")
+    css = (PUBLIC / "enlaces.css").read_text(encoding="utf-8")
+    for reference in re.findall(r"url\(['\"]?([^)'\"]+)", css):
+        if not urlsplit(reference).scheme and not reference.startswith("#") and not (PUBLIC / reference).is_file():
+            errors.append(f"enlaces.css: missing reference {reference}")
+    for asset in (
+        "assets/mapa-soledad.webp",
+        "assets/mapa-romero.webp",
+        "assets/mapa-salk.webp",
+        "assets/fachada-soledad.webp",
+        "assets/fachada-romero.webp",
+        "assets/fachada-salk.webp",
+        "assets/fachada-soledad.jpg",
+        "assets/fachada-romero.jpg",
+        "assets/fachada-salk.jpg",
+    ):
+        if not (PUBLIC / asset).is_file():
+            errors.append(f"enlaces: missing store visual {asset}")
+    if "https://eldolaron.com/enlaces" not in (PUBLIC / "sitemap.xml").read_text(encoding="utf-8"):
+        errors.append("sitemap.xml is missing enlaces")
+
+
+def check_grupos_page(errors):
+    """Issue #1044: /grupos es una página de tres botones; cada uno va por la ruta medible del Worker (site/src/worker.mjs)."""
+    html = (PUBLIC / "grupos.html").read_text(encoding="utf-8")
+    page = Page()
+    page.feed(html)
+    if page.language not in {"es", "es-MX"} or page.h1_count != 1:
+        errors.append("grupos: expected Spanish lang and exactly one h1")
+    if 'href="https://eldolaron.com/grupos"' not in html:
+        errors.append("grupos: wrong canonical")
+    if re.search(r"\[[^\]]+\]", "".join(page.text)):
+        errors.append("grupos: unfilled bracket placeholder in page text")
+    stores = re.findall(r'<a class="tienda" data-tienda="(\w+)" href="([^"]+)"', html)
+    if stores != [(key, f"/g/{key}/pagina") for key in ("soledad", "romero", "salk")]:
+        errors.append(f"grupos: expected exactly the 3 store buttons to /g/<tienda>/pagina, found {stores}")
+    if re.search(r"https?://(?!(?:www\.)?eldolaron\.com|www\.w3\.org)", "".join(f'"{r}"' for r in page.references)):
+        errors.append("grupos: unexpected external reference")
+    for reference in page.references + re.findall(r"url\(['\"]?([^)'\"]+)", html):
+        url = urlsplit(reference)
+        if not url.scheme and url.path.lstrip("/") and not url.path.startswith("/g/") and not (PUBLIC / unquote(url.path.lstrip("/"))).is_file():
+            errors.append(f"grupos: missing local reference {reference}")
+
+
 def main():
     page = Page()
     page.feed((PUBLIC / "index.html").read_text(encoding="utf-8"))
     errors = []
     check_json_ld((PUBLIC / "index.html").read_text(encoding="utf-8"), "".join(page.text), errors)
     check_saldo_page(errors)
+    check_enlaces_page(errors)
+    check_grupos_page(errors)
     if page.language not in {"es", "es-MX"} or page.h1_count != 1:
         errors.append("Expected Spanish lang and exactly one h1")
     if re.search(r"\[[^\]]+\]", "".join(page.text)):
@@ -122,7 +185,8 @@ def main():
     for link in EXPECTED_LINKS - set(page.references):
         errors.append(f"Missing expected link: {link}")
     maps = [urlsplit(link) for link in page.references if link.startswith("https://www.google.com/maps/dir/")]
-    if not maps or any(parse_qs(url.query).get("destination") != [ADDRESS] for url in maps):
+    destinations = [parse_qs(url.query).get("destination", [""])[0] for url in maps]
+    if ADDRESS not in destinations or any(dest not in VALID_MAP_DESTINATIONS for dest in destinations):
         errors.append("Missing or incorrect Google Maps destination")
     html = (PUBLIC / "index.html").read_text(encoding="utf-8")
     image = re.search(r'property="og:image" content="https://eldolaron.com/([^"]+)"', html)
@@ -133,6 +197,10 @@ def main():
         # url(#id) apunta a un filtro SVG del propio HTML, no a un archivo.
         if not urlsplit(reference).scheme and not reference.startswith("#") and not (PUBLIC / reference).is_file():
             errors.append(f"Missing CSS reference: {reference}")
+    # Issue #1022: un carrusel sin position deja que un .sr-only (absolute) escape del recorte y ensanche la página.
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        if "overflow-x: auto" in body and "position:" not in body:
+            errors.append(f"styles.css: carrusel sin position (Issue #1022): {' '.join(selector.split())}")
     if errors:
         print("\n".join(f"- {error}" for error in errors))
         return 1

@@ -4,14 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>El Dolarón — WhatsApp</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --azul-claro:#e8eef8; --rojo:#D72B32; --amarillo:#FFD447;
     --fondo:#f4f6f9; --panel:#ffffff; --linea:#dfe3ea; --texto:#1a1f2b; --suave:#5b6478; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--fondo); color:var(--texto); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; height:100vh; display:flex; flex-direction:column; }
-  header { background:var(--azul); color:#fff; padding:12px 20px; display:flex; align-items:center; gap:16px; }
-  header h1 { font-size:17px; margin:0; font-weight:600; flex:1; }
-  header a, header button.ghost { color:var(--amarillo); font-size:14px; text-decoration:none; background:none; border:0; cursor:pointer; padding:6px; }
+  /* #1161 (UX-03): en celular el encabezado se acomoda en dos renglones en vez de desbordar la pantalla. */
+  header { background:var(--azul); color:#fff; padding:12px 20px; display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; }
+  header h1 { font-size:17px; margin:0; font-weight:600; flex:1 1 auto; min-width:0; }
+  header a, header button.ghost { color:var(--amarillo); font-size:14px; text-decoration:none; background:none; border:0; cursor:pointer; padding:6px; min-height:44px; }
+  header a { display:inline-flex; align-items:center; }
   .layout { flex:1; display:grid; grid-template-columns: minmax(260px, 340px) 1fr; min-height:0; }
   aside { background:var(--panel); border-right:1px solid var(--linea); overflow-y:auto; }
   .buscar { padding:12px; border-bottom:1px solid var(--linea); position:sticky; top:0; background:var(--panel); }
@@ -25,6 +30,13 @@
   .chip { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; margin-top:4px; }
   .chip.ok { background:#e5f6ec; color:#17653a; }
   .chip.cerrada { background:#f1f2f5; color:var(--suave); }
+  /* #1161 (WA-15): quién espera respuesta, si el asistente está pausado y de qué tienda es. */
+  .chip.espera { background:#fdecec; color:#9b1c22; font-weight:600; }
+  .chip.pausado { background:#fff4cc; color:#6b5200; }
+  .chip.tienda { background:var(--azul-claro); color:var(--azul); }
+  .chips { display:flex; flex-wrap:wrap; gap:4px; }
+  .solo-espera { display:flex; align-items:center; gap:8px; min-height:44px; margin-top:6px; font-size:14px; color:var(--suave); cursor:pointer; }
+  .solo-espera input { width:20px; height:20px; }
   section.hilo { display:flex; flex-direction:column; min-width:0; min-height:0; }
   .cabecera { padding:14px 20px; background:var(--panel); border-bottom:1px solid var(--linea); }
   .cabecera .nombre { font-weight:600; font-size:16px; }
@@ -45,11 +57,13 @@
   .compositor button:disabled { opacity:.45; cursor:not-allowed; }
   .vacio { margin:auto; color:var(--suave); text-align:center; padding:24px; }
   .atras { display:none; }
+  @media (max-width: 760px) { header { padding:8px 12px; } }
   @media (max-width: 760px) {
     .layout { grid-template-columns: 1fr; }
     body.con-hilo aside { display:none; }
     body:not(.con-hilo) section.hilo { display:none; }
     .atras { display:inline-block; }
+    body:not(.con-hilo) .atras { display:none; }   /* #1161 (UX-03): en la lista no hay a dónde regresar */
     .burbuja { max-width:88%; }
   }
 </style>
@@ -59,11 +73,13 @@
   <button class="ghost atras" id="atras" type="button">← Conversaciones</button>
   <h1>WhatsApp · El Dolarón</h1>
   <button class="ghost" id="actualizar" type="button">Actualizar</button>
+  <a href="/contactos">Contactos</a>
   <a href="/">Inicio</a>
 </header>
 <div class="layout">
   <aside>
-    <div class="buscar"><input id="buscar" type="search" placeholder="Buscar por nombre o número" aria-label="Buscar conversación"></div>
+    <div class="buscar"><input id="buscar" type="search" placeholder="Buscar por nombre o número" aria-label="Buscar conversación">
+      <label class="solo-espera"><input id="solo-espera" type="checkbox"> Solo las que esperan respuesta</label></div>
     <div id="lista"></div>
   </aside>
   <section class="hilo" id="hilo">
@@ -80,7 +96,7 @@
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
-const estado = { conversaciones: [], activa: null, filtro: '' };
+const estado = { conversaciones: [], activa: null, filtro: '', soloEspera: false };
 
 const etiquetaHora = (iso) => {
   const f = new Date(iso);
@@ -89,7 +105,9 @@ const etiquetaHora = (iso) => {
     ? f.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })
     : f.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
 };
-const nombreVisible = (c) => c.nombre || '+' + c.de;
+// Issue #1047: sin teléfono visible (usuario de WhatsApp con nombre de usuario) nunca se muestra el identificador interno.
+const telefono = (c) => c.sin_telefono ? 'Sin teléfono visible' : '+' + c.de;
+const nombreVisible = (c) => c.nombre || telefono(c);
 const ultimoTexto = (c) => {
   const m = c.mensajes[c.mensajes.length - 1];
   const prefijo = m.sentido === 'saliente' ? 'Tú: ' : '';
@@ -107,17 +125,23 @@ function dibujarLista() {
   const lista = $('lista');
   lista.innerHTML = '';
   const q = estado.filtro.trim().toLowerCase();
-  const visibles = estado.conversaciones.filter((c) => !q || nombreVisible(c).toLowerCase().includes(q) || c.de.includes(q));
-  if (!visibles.length) { lista.append(elemento('p', 'vacio', q ? 'Sin resultados.' : 'No hay conversaciones recientes.')); return; }
+  // #1161 (WA-15): «espera» = su último mensaje no tiene respuesta y todavía se le puede contestar.
+  const espera = (c) => c.espera && c.puede_responder;
+  const visibles = estado.conversaciones.filter((c) => (!q || nombreVisible(c).toLowerCase().includes(q) || (!c.sin_telefono && c.de.includes(q)))
+    && (!estado.soloEspera || espera(c)));
+  if (!visibles.length) { lista.append(elemento('p', 'vacio', q ? 'Sin resultados.' : estado.soloEspera ? 'Nadie espera respuesta ahora.' : 'No hay conversaciones recientes.')); return; }
   for (const c of visibles) {
     const b = elemento('button', 'conv' + (c.de === estado.activa ? ' activa' : ''));
     b.type = 'button';
     const f1 = elemento('div', 'fila1');
     f1.append(elemento('span', 'nombre', nombreVisible(c)), elemento('span', 'hora', etiquetaHora(c.ultimo)));
     const vista = elemento('div', 'vista', ultimoTexto(c));
-    const chip = elemento('span', 'chip ' + (c.puede_responder ? 'ok' : 'cerrada'),
-      c.puede_responder ? 'Puedes responder' : 'Fuera de 24 h');
-    b.append(f1, vista, chip);
+    const chips = elemento('div', 'chips');
+    if (espera(c)) chips.append(elemento('span', 'chip espera', 'Espera respuesta'));
+    if (c.pausado) chips.append(elemento('span', 'chip pausado', 'Bot pausado'));
+    if (c.tienda) chips.append(elemento('span', 'chip tienda', c.tienda));
+    chips.append(elemento('span', 'chip ' + (c.puede_responder ? 'ok' : 'cerrada'), c.puede_responder ? 'Puedes responder' : 'Fuera de 24 h'));
+    b.append(f1, vista, chips);
     b.addEventListener('click', () => abrir(c.de));
     lista.append(b);
   }
@@ -134,7 +158,7 @@ function dibujarHilo() {
     $('aviso').className = 'aviso';
     return;
   }
-  cab.append(elemento('div', 'nombre', nombreVisible(c)), elemento('div', 'numero', '+' + c.de));
+  cab.append(elemento('div', 'nombre', nombreVisible(c)), elemento('div', 'numero', telefono(c)));
   for (const m of c.mensajes) {
     const b = elemento('div', 'burbuja ' + m.sentido + (m.tipo !== 'text' ? ' tipo' : ''));
     b.append(document.createTextNode(m.texto));
@@ -204,10 +228,12 @@ $('texto').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('formulario').requestSubmit(); }
 });
 $('buscar').addEventListener('input', (e) => { estado.filtro = e.target.value; dibujarLista(); });
+$('solo-espera').addEventListener('change', (e) => { estado.soloEspera = e.target.checked; dibujarLista(); });
 $('atras').addEventListener('click', () => document.body.classList.remove('con-hilo'));
 $('actualizar').addEventListener('click', cargar);
 cargar();
 setInterval(() => { if (!document.hidden && !$('texto').value) cargar(); }, 60000);
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

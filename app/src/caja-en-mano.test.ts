@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 import { PUERTA } from './prueba-caja.ts';
 import {
   agregarYMarcar, ordenEnPantalla, leerMultiplicador, avisoExistencia, avisoDondeHay, totales, efectivoAlcanza, saldoCanjeable, dolaronesGanados, anticipoDePedido, transferenciaDe, CLAVE_DESDE,
-  debePreguntarSocio, descuentoDe, TOPE_DESCUENTO, puedeVenderEnMano, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, moverSugerencia, esBusquedaPorTexto,
+  debePreguntarSocio, descuentoDe, TOPE_DESCUENTO, puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, moverSugerencia, esBusquedaPorTexto,
 } from '../public/venta.js';
 import { codigoDeDigitos } from '../public/code128.js';
 
@@ -56,7 +56,7 @@ function montar(piezas: any[], { enLinea = true } = {}) {
   const pintados: number[] = [];
   const red = { onLine: enLinea };
   const contexto: Record<string, unknown> = {
-    $, cerrarPaneles() {}, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, avisoDondeHay, fetch: () => new Promise(() => {}), puedeVenderEnMano, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, ...PUERTA,
+    $, cerrarPaneles() {}, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, avisoDondeHay, fetch: () => new Promise(() => {}), puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, ...PUERTA,
     precioHoy: (p: any) => p.precio, navigator: red, cargarPedido() {}, buscarSocio() {}, cargarCatalogo: async () => {},
     pintar: () => pintados.push(1), sonar() {}, TONO_RECHAZO: {}, escapar: String, pesos: String, moverSugerencia, esBusquedaPorTexto, TONO_PIEZA: {}, document: { createElement: () => elemento() },
   };
@@ -294,4 +294,43 @@ test('lector: caracteres + Enter nunca activan «venderla» ni un motivo; lo que
   codigo.value = '';
   enter();
   assert.equal(c.lineas().length, 1);
+});
+
+test('#980: un genérico (SK, CR) en 0 acepta varias piezas y el motivo se pide una sola vez', () => {
+  const c = montar([pieza('CR80', 0)]);
+  assert.equal(c.agregarCodigo('CR80'), false);
+  botones(c.panel)[0].click();
+  botones(c.panel)[2].click();
+  assert.equal(c.agregarCodigo('CR80'), true);
+  assert.equal(c.agregarCodigo('3*CR80'), true);
+  assert.equal(c.lineas().length, 1);
+  assert.equal(c.lineas()[0].cantidad, 5);
+  assert.deepEqual(JSON.parse(JSON.stringify(c.lineas()[0].en_mano)), { motivo: 'no_se', esperado: 0 });
+  assert.equal(c.panel.hidden, true);
+});
+
+test('#980: un genérico con existencia parcial la ofrece al pasarse y marca el renglón que ya estaba', () => {
+  const c = montar([pieza('SK900', 1)]);
+  assert.equal(c.agregarCodigo('SK900'), true);
+  assert.equal(c.agregarCodigo('2*SK900'), false);
+  assert.match(c.aviso.textContent, /solo hay 1 en existencia/);
+  botones(c.panel)[0].click();
+  botones(c.panel)[0].click();
+  assert.equal(c.lineas().length, 1);
+  assert.equal(c.lineas()[0].cantidad, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(c.lineas()[0].en_mano)), { motivo: 'otra_etiqueta', esperado: 1 });
+  // La banda de General (G100) y lo que solo se parece no son genéricos de sucursal.
+  for (const codigo of ['ED-000001', 'G100', 'CRX', 'SK', 'SK10-A', null]) assert.equal(esGenerico(codigo), false, String(codigo));
+});
+
+test('#980: la ✕ quita la marca cuando lo que queda ya alcanza con la existencia', () => {
+  const clic = entre("$('ticket').addEventListener('click'", '/* ---------- botones de cobro (#830)');
+  let alClic: any;
+  const lineas: any[] = [{ codigo: 'SK900', cantidad: 4, en_mano: { motivo: 'no_se', esperado: 2 } }];
+  runInNewContext(clic, { $: () => ({ addEventListener: (_: string, f: any) => { alClic = f; } }), lineas, cambiarTicket: (f: any) => f() });
+  const quitar = () => alClic({ target: { dataset: { quitar: '0' } } });
+  quitar();
+  assert.deepEqual([lineas[0].cantidad, !!lineas[0].en_mano], [3, true]);
+  quitar();
+  assert.deepEqual([lineas[0].cantidad, !!lineas[0].en_mano], [2, false]);
 });

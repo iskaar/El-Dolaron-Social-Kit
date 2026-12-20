@@ -51,7 +51,8 @@ function montar() {
     if (!els.has(id)) els.set(id, id === 'dialogo-ticket' ? dialogo : elemento(id === 'dialogo-devolucion' ? { open: false } : {}));
     return els.get(id);
   };
-  const servidor = { cancelada: false, solicitud: diferida<any>(), peticiones: [] as string[] };
+  const servidor = { cancelada: false, solicitud: diferida<any>(), peticiones: [] as string[], urls: [] as string[], pedidas: [] as unknown[],
+    ticket: ticketServidor as (e: { cancelada: boolean }) => unknown };
   const impresos: any[] = [];
   const vales: any[] = [];
   const contexto: Record<string, unknown> = {
@@ -66,17 +67,19 @@ function montar() {
     cargarTickets: async () => {}, cargarCatalogo: async () => {}, reimprimirValeDeVenta: async () => {},
     fetch: (url: string, init?: { method?: string }) => {
       servidor.peticiones.push(`${init?.method ?? 'GET'} ${url.split('?')[0]}`);
-      if (url.includes('devoluciones-pedidas')) return Promise.resolve(respuesta([]));
-      if (!init?.method) return Promise.resolve(respuesta(ticketServidor(servidor)));
+      servidor.urls.push(url);
+      if (url.includes('devoluciones-pedidas')) return Promise.resolve(respuesta(servidor.pedidas));
+      if (!init?.method) return Promise.resolve(respuesta(servidor.ticket(servidor)));
       return servidor.solicitud.promesa;   // el POST espera a que la prueba responda
     },
   };
   const rutina = runInNewContext(`${entre('let encontradas = new Map();', '/* ---------- eventos ---------- */')}
-    ({ abrirTicket, esperando: () => esperando, aprobacion: () => aprobacionCancelar })`, contexto);
-  const clic = (dataset: Record<string, string | undefined>, { form = {}, panel = {} } = {}) => {
+    ({ abrirTicket, revisarDevoluciones, aprobacion: () => aprobacionCancelar })`, contexto);
+  const clic = (dataset: Record<string, string | undefined>, { form = {}, panel = {}, conFormulario = (_f: any) => {} } = {}) => {
     const boton = elemento({ dataset, closest: (s: string) => (s === 'button' ? boton : s === '.aprobacion' ? panelEl : formEl) });
     const campos: Record<string, any> = { '.motivo-cancelar': elemento({ value: 'motivo' }), '.motivo-pago': elemento({ value: 'motivo' }), ...form };
     const formEl = elemento({ querySelector: (s: string) => campos[s] ?? null, querySelectorAll: () => [], parentElement: elemento() });
+    conFormulario(formEl);
     const camposPanel: Record<string, any> = { '.aviso-aprobacion': elemento(), '.pin-dueno': elemento({ value: '123456' }), '.aprobador': elemento({ value: 'g@x' }), ...panel };
     const panelEl = elemento({ querySelector: (s: string) => camposPanel[s] ?? null, querySelectorAll: () => [] });
     return $('ticket-contenido').oyentes.click({ target: { closest: (s: string) => (s === 'button' ? boton : null) } });
@@ -145,8 +148,8 @@ test('#945 aprobación a distancia: con la ventana cerrada la solicitud queda vi
   c.cerrarVentana();
   c.servidor.solicitud.resolver(respuesta({ solicitud_id: 'SOL-1' }, 202));
   await pendiente;   // sin el arreglo: TypeError en ticketAbierto.id
-  assert.equal(c.esperando().solicitudId, 'SOL-1');
-  assert.equal(c.esperando().ticketId, 'VENTA-0001');
+  // #1161: se vigila con lo que dice el servidor (lista de esta caja con las cancelaciones), no con una variable en memoria.
+  assert.ok(c.servidor.urls.some((u) => u.includes('/api/ventas/devoluciones-pedidas?') && u.includes('cancelaciones=1')));
 });
 
 test('#945 cupón: con la ventana cerrada a media petición el cupón se imprime y el aviso es visible', async () => {
@@ -171,4 +174,160 @@ test('#945 un fallo con la ventana cerrada también se ve en el aviso principal'
   await pendiente;
   assert.match(c.$('aviso').textContent, /Ya no se puede\./);
   assert.equal(c.vales.length, 0);
+});
+
+/* ---------- ticket mixto (#956) ---------- */
+
+const mixtoServidor = (estado: { cancelada: boolean }) => ({ ...ticketServidor(estado), forma_pago: 'mixto', total: 5000, efectivo: 2000, cambio: 0, anticipo: 0 });
+
+test('#956 cancelar un ticket mixto: el aviso dice cuánto devolver en efectivo y cuánto cancelar en la terminal, y el comprobante lleva las dos partes', async () => {
+  const c = montar();
+  c.servidor.ticket = mixtoServidor;
+  await c.abrirTicket('VENTA-0001');
+  const pendiente = c.clic({ confirmarTodo: '' });
+  c.servidor.cancelada = true;
+  c.servidor.solicitud.resolver(respuesta({ id: 'DEV-1', devuelto: 5000, en_efectivo: 2000, en_tarjeta: 3000 }, 200));
+  await pendiente;
+  assert.match(c.$('ticket-aviso').textContent, /^Ticket cancelado\. Devuelve \$20 en efectivo y cancela \$30 en la terminal y regresa las piezas al anaquel\./);
+  assert.equal(c.impresos.length, 1);
+  assert.equal(c.impresos[0].titulo, 'CANCELACION DE TICKET');
+  assert.equal(c.impresos[0].en_efectivo, 2000);
+  assert.equal(c.impresos[0].en_tarjeta, 3000);
+  // Sin esa respuesta (otra forma de pago) el aviso es el de siempre.
+  const normal = montar();
+  await normal.abrirTicket('VENTA-0001');
+  const otra = normal.clic({ confirmarTodo: '' });
+  normal.servidor.cancelada = true;
+  normal.servidor.solicitud.resolver(respuesta({ id: 'DEV-1', devuelto: 5000 }, 200));
+  await otra;
+  assert.match(normal.$('ticket-aviso').textContent, /^Ticket cancelado\. Devuelve \$50 y regresa/);
+  assert.equal(normal.impresos[0].en_tarjeta, undefined);
+});
+
+test('#956 un mixto al que el servidor rechaza cancelar (409 con piezas devueltas) muestra el mensaje del servidor y no imprime', async () => {
+  const c = montar();
+  c.servidor.ticket = mixtoServidor;
+  await c.abrirTicket('VENTA-0001');
+  const pendiente = c.clic({ confirmarTodo: '' });
+  c.servidor.solicitud.resolver(respuesta({ error: 'Este ticket mixto ya tiene piezas devueltas: devuelve lo que queda pieza por pieza.' }, 409));
+  await pendiente;
+  assert.match(c.$('ticket-aviso').textContent, /ya tiene piezas devueltas/);
+  assert.equal(c.impresos.length, 0);
+});
+
+test('#956 el detalle de un ticket mixto: Efectivo y Tarjeta en vez de recibido/cambio, sin corregir y la nota de por qué', async () => {
+  const previo = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => ({ textContent: '' }), head: { append() {} } } });
+  try {
+    const { pintarDetalle, renglonTicket, formularioPieza, partesMixto } = await import('../public/ticket.js');
+    const t = { id: 'VENTA-0001', creado_en: '2026-11-26T10:00:00Z', forma_pago: 'mixto', total: 30000, dolarones: 0, dolarones_devueltos: 0, devuelto: 0, anticipo: 0,
+      efectivo: 10000, cambio: 0, cancelada: 0, corregible: [], correcciones: [],
+      lineas: [{ id: 1, nombre: 'Pieza', codigo: 'ED-1', precio: 30000, cantidad: 1, cancelada_cantidad: 0 }], devoluciones: [] };
+    assert.deepEqual(partesMixto(t), { efectivo: 10000, tarjeta: 20000 });
+    assert.deepEqual(partesMixto({ ...t, dolarones: 5000, anticipo: 5000 }), { efectivo: 10000, tarjeta: 10000 }, 'Dolarones y anticipo salen antes de repartir');
+    const html = pintarDetalle(t, { editable: true });
+    assert.match(html, /Pagado en efectivo<\/td><td class="num">\$100\.00/);
+    assert.match(html, /Pagado con tarjeta<\/td><td class="num">\$200\.00/);
+    assert.doesNotMatch(html, /Efectivo recibido \/ cambio/);
+    assert.match(html, /Un ticket mixto no se corrige: cancélalo y vuelve a cobrar\./);
+    assert.doesNotMatch(html, /data-corregir-pago/);
+    assert.match(renglonTicket(t), /· Mixto/);
+    assert.doesNotMatch(pintarDetalle(t), /Un ticket mixto no se corrige/, 'en reportes (solo consulta) no hay nada que explicar');
+    // Una pieza de un mixto: sin elegir cómo se devuelve (siempre efectivo, del cajón) y con la nota.
+    const mixto = formularioPieza(1, 1, null, 'mixto');
+    assert.doesNotMatch(mixto, /<select/);
+    assert.doesNotMatch(mixto, /devolver-en/);
+    assert.match(mixto, /se devuelve en efectivo, del cajón/);
+    assert.match(formularioPieza(1, 1, null, 'tarjeta'), /<select class="devolver-en"/);
+    assert.doesNotMatch(formularioPieza(1, 1, null, 'efectivo'), /<select/);
+    // El de otra forma conserva «Efectivo recibido / cambio».
+    assert.match(pintarDetalle({ ...t, forma_pago: 'efectivo' }), /Efectivo recibido \/ cambio/);
+  } finally {
+    if (previo) Object.defineProperty(globalThis, 'document', previo); else delete (globalThis as any).document;
+  }
+});
+
+test('#956 el comprobante de una pieza devuelta de un mixto sale en efectivo y el de la cancelación lleva las dos partes', async () => {
+  const { comprobanteDevolucion, comprobanteCancelacion } = await import('../public/ticket.js');
+  const t: any = { creado_en: '2026-11-26T10:00:00Z', forma_pago: 'mixto', total: 30000, dolarones: 0, dolarones_devueltos: 0, devuelto: 0, anticipo: 0, efectivo: 10000, cambio: 0,
+    cancelada_caja: 'Caja 1', cancelada_por: 'cajero', cancelada_en: '2026-11-26T10:05:00Z', motivo_cancelacion: 'motivo',
+    lineas: [{ nombre: 'Pieza', precio: 30000, cantidad: 1, cancelada_cantidad: 0 }],
+    devoluciones: [{ id: 'x', nombre: 'Pieza', cantidad: 1, importe: 10000, dolarones: 0, caja: 'Caja 1', autor: 'cajero', motivo: 'm', creado_en: '2026-11-26T10:01:00Z' }] };
+  assert.equal(comprobanteDevolucion(t, 0).forma_pago, 'efectivo');
+  const cancelacion = comprobanteCancelacion(t);
+  assert.equal(cancelacion.en_efectivo, 10000);
+  assert.equal(cancelacion.en_tarjeta, 20000);
+  assert.equal((comprobanteCancelacion({ ...t, forma_pago: 'tarjeta' }) as any).en_tarjeta, undefined);
+});
+
+/* ---------- #1161: auditoría de posventa ---------- */
+
+test('#1161 DIN-04 dos cancelaciones resueltas a distancia: cada una se avisa, la aprobada imprime su comprobante UNA vez y sobrevive a recargar', async () => {
+  const c = montar();
+  const ahora = new Date().toISOString();
+  c.servidor.cancelada = true;   // el ticket que trae el servidor ya está cancelado (la aprobada)
+  c.servidor.pedidas = [
+    { id: 'SOL-1', tipo: 'cancelacion', estado: 'aprobada', venta_id: 'VENTA-0001', creado_en: ahora, resuelto_en: ahora, hecha: true },
+    { id: 'SOL-2', tipo: 'cancelacion', estado: 'rechazada', venta_id: 'VENTA-0002', creado_en: ahora, resuelto_en: ahora, rechazo: 'Pasó el corte: vuelve a pedirla.', hecha: false },
+  ];
+  const avisos: string[] = [];
+  const aviso = c.$('aviso');
+  Object.defineProperty(aviso, 'textContent', { get: () => avisos.at(-1) ?? '', set: (v: string) => { avisos.push(v); } });
+  await c.revisarDevoluciones();   // lo que hace la caja al cargar: no depende de la memoria de la página
+  assert.equal(c.impresos.length, 1);
+  assert.equal(c.impresos[0].titulo, 'CANCELACION DE TICKET');
+  assert.ok(avisos.some((a) => /Gerencia aprobó la cancelación del ticket\. Devuelve \$50 en efectivo/.test(a)), avisos.join(' | '));
+  assert.ok(avisos.some((a) => /No se canceló el ticket: Pasó el corte/.test(a)), 'la segunda no pisa a la primera');
+  await c.revisarDevoluciones();
+  assert.equal(c.impresos.length, 1, 'no se reimprime');
+});
+
+test('#1161 DIN-04 una cancelación aprobada sin que el ticket quedara cancelado no se da por hecha ni imprime', async () => {
+  const c = montar();
+  const ahora = new Date().toISOString();
+  c.servidor.pedidas = [{ id: 'SOL-1', tipo: 'cancelacion', estado: 'aprobada', venta_id: 'VENTA-0001', creado_en: ahora, resuelto_en: ahora, hecha: false }];
+  await c.revisarDevoluciones();
+  assert.equal(c.impresos.length, 0);
+  assert.doesNotMatch(c.$('aviso').textContent, /aprobó/);
+});
+
+test('#1161 DIN-10 cancelar completo un ticket con tarjeta o transferencia dice por dónde regresa el dinero, no «Devuelve»', async () => {
+  for (const [forma, esperado] of [['tarjeta', /^Ticket cancelado\. Cancela \$50 en la terminal \(no sale del cajón\)/],
+    ['transferencia', /^Ticket cancelado\. Gerencia regresa \$50 por transferencia \(no sale del cajón\)/],
+    ['efectivo', /^Ticket cancelado\. Devuelve \$50 en efectivo y regresa/]] as const) {
+    const c = montar();
+    c.servidor.ticket = (e) => ({ ...ticketServidor(e), forma_pago: forma });
+    await c.abrirTicket('VENTA-0001');
+    const pendiente = c.clic({ confirmarTodo: '' });
+    c.servidor.cancelada = true;
+    c.servidor.solicitud.resolver(respuesta({ id: 'DEV-1', devuelto: 5000, forma_pago: forma }, 200));
+    await pendiente;
+    assert.match(c.$('ticket-aviso').textContent, esperado);
+  }
+  const { formularioTodo, comoRegresa } = await import('../public/ticket.js');
+  assert.match(formularioTodo(null, 'tarjeta'), /se cancela en la terminal, no sale del cajón/);
+  assert.match(formularioTodo(null, 'transferencia'), /gerencia lo regresa por transferencia/);
+  assert.match(formularioTodo(null, 'efectivo'), /sale del cajón, en efectivo/);
+  assert.equal(comoRegresa(undefined), 'El dinero sale del cajón, en efectivo.');
+});
+
+test('#1161 DIN-11 pedir aprobación para devolver dinero de una pieza: sin TypeError y el PIN queda con el foco', async () => {
+  const c = montar();
+  await c.abrirTicket('VENTA-0001');
+  const pin = elemento();
+  let celdaPintada = '';
+  const pide = c.clic({ confirmarLinea: '1' }, {
+    form: { '.devolver-en': elemento({ value: 'efectivo' }) },
+    // Como el DOM real: al reemplazar el contenido de la celda, el formulario queda sin padre.
+    conFormulario: (formEl: any) => {
+      let suelto = false;
+      const celda = elemento({ querySelector: (s: string) => (s === '.pin-dueno' ? pin : null) });
+      Object.defineProperty(celda, 'innerHTML', { get: () => celdaPintada, set: (v: string) => { celdaPintada = v; suelto = true; } });
+      Object.defineProperty(formEl, 'parentElement', { get: () => (suelto ? null : celda) });
+    },
+  });
+  c.servidor.solicitud.resolver(respuesta({ error: 'Pide al supervisor.', requiere_aprobacion: true, duenos: [{ correo: 's@x', nombre: 'Sup' }] }, 403));
+  await pide;   // sin el arreglo: TypeError (form.parentElement es null)
+  assert.match(celdaPintada, /Aprobar con PIN/);
+  assert.equal(pin.enfocado, 1);
 });

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { metaPersonal, anillos, ritmoPct, diasQuedan, estadoTienda, nombreMeta, panelMetas, porDelante, metasNuevas, premiosNuevos, estanteria, siguientePaso, dd } from '../public/retos.js';
+import { metaPersonal, anillos, ritmoPct, diasQuedan, estadoTienda, nombreMeta, panelMetas, porDelante, metasNuevas, premiosNuevos, estanteria, siguientePaso, dd, avanceBultos } from '../public/retos.js';
 
 const REGLAS = [
   { logro: 'antiguedad', etiqueta: 'Pieza con antigüedad', texto: 'Vende una pieza con 90 días', d: 50 },
@@ -38,58 +38,71 @@ test('anillos: porcentaje contra la meta propia; sin promedio no se inventa uno'
   assert.equal(anillos(semana({ tickets: 20 }, { tickets: 10 }))[1].pct, 181);   // pasa de 100: el aro se llena y el texto dice la verdad
 });
 
-// Cinco metas: n, porcentaje y si ya se logro (solo porcentajes, como las manda el servidor).
-const metas = (...pcts: number[]) => pcts.map((pct, i) => ({ n: i + 1, pct, lograda: false }));
-const logradas = (k: number, ...pcts: number[]) => metas(...pcts).map((x, i) => ({ ...x, lograda: i < k }));
+// 4 metas con bono (n = 1..4), con `minima_pct` en Meta 1, como las manda el servidor.
+const metas = (...pcts: number[]) =>
+  pcts.map((pct, i) => ({ n: i + 1, pct, bono: (i + 1) * 50000, ...(i === 0 ? { minima_pct: 67 } : {}), lograda: false }));
+const logradas = (k: number, ...pcts: number[]) =>
+  metas(...pcts).map((x, i) => ({ ...x, lograda: i < k }));
 
 test('ritmo de la tienda: días transcurridos entre 7 y estado sin culpa', () => {
   assert.deepEqual([1, 3, 7].map(ritmoPct), [14, 43, 100]);
   assert.deepEqual([1, 5, 7].map(diasQuedan), [6, 2, 0]);
-  assert.match(estadoTienda(base({ metas: metas(50, 33, 25, 20, 16) })).texto, /delante/);   // dia 3: ritmo 43 %
-  assert.match(estadoTienda(base({ metas: metas(10, 6, 5, 4, 3) })).texto, /detrás/);
+  assert.match(estadoTienda(base({ metas: metas(50, 35, 25, 20) })).texto, /delante.*sin bono hasta alcanzar Meta 1.*\$500/i);   // dia 3: ritmo 43 %
+  assert.match(estadoTienda(base({ metas: metas(10, 8, 5, 4) })).texto, /detrás del ritmo.*\$500/i);
   assert.doesNotMatch(estadoTienda(base({ metas: metas(10) })).texto, /perdi|fall/i);
-  assert.match(estadoTienda(base({ metas: logradas(1, 120) })).texto, /Llegamos a la meta/);   // una sola meta (la linea) lograda
-  assert.match(estadoTienda(base({ metas: logradas(1, 120, 80, 60, 48, 40) })).texto, /Ya hay bono! Vamos por la meta 2/);
-  assert.match(estadoTienda(base({ metas: logradas(4, 300, 200, 150, 120, 90) })).texto, /Vamos por la grande/);
-  assert.match(estadoTienda(base({ metas: logradas(5, 300, 200, 150, 120, 100) })).texto, /meta más grande/);
+  assert.match(estadoTienda(base({ metas: logradas(1, 105, 80, 65, 52), tienda_bolsa: 50000 })).texto, /Bono ganado: \$500.*Meta 2.*\$1,000/);
+  assert.match(estadoTienda(base({ metas: logradas(3, 180, 140, 110, 90), tienda_bolsa: 150000 })).texto, /Bono ganado: \$1,500.*La grande.*\$2,000/);
+  assert.match(estadoTienda(base({ metas: logradas(4, 200, 150, 120, 100), tienda_bolsa: 200000 })).texto, /La grande.*Bono ganado: \$2,000/);
 });
 
-test('metas: nombres, la mas cercana sin lograr y todas logradas', () => {
-  assert.deepEqual([1, 2, 4, 5].map((n) => nombreMeta(n, 5)), ['Meta 1 · Arranca el bono', 'Meta 2', 'Meta 4', 'La grande']);
-  assert.equal(nombreMeta(1, 1), 'Meta 1 · Arranca el bono');   // solo la linea: es la que arranca el bono
-  const p = panelMetas(logradas(2, 300, 200, 90, 70, 56));
-  assert.deepEqual([p.vacio, p.completa, p.actual!.n, p.actual!.pct, p.actual!.etiqueta, p.logradas], [false, false, 3, 90, 'Meta 3', 2]);
-  assert.deepEqual(p.lista.map((x) => [x.etiqueta, x.pct, x.lograda]), [['Meta 1 · Arranca el bono', 300, true], ['Meta 2', 200, true], ['Meta 3', 90, false], ['Meta 4', 70, false], ['La grande', 56, false]]);
-  assert.equal(panelMetas(metas(40, 20, 10, 8, 6)).actual!.etiqueta, 'Meta 1 · Arranca el bono');
-  const todas = panelMetas(logradas(5, 300, 200, 150, 120, 101));
-  assert.deepEqual([todas.completa, todas.actual, todas.logradas], [true, null, 5]);   // celebracion: sin barra
+test('metas: nombres (Meta 1..3 + La grande), la mas cercana sin lograr y todas logradas', () => {
+  assert.deepEqual([1, 2, 3, 4].map((n) => nombreMeta(n, 4)), ['Meta 1', 'Meta 2', 'Meta 3', 'La grande']);
+  const p = panelMetas(logradas(1, 120, 90, 70, 56));
+  assert.deepEqual([p.vacio, p.completa, p.actual!.n, p.actual!.pct, p.actual!.etiqueta, p.logradas, p.total, p.bonoGanado],
+    [false, false, 2, 90, 'Meta 2', 1, 4, 50000]);
+  assert.deepEqual(p.lista.map((x) => [x.etiqueta, x.pct, x.lograda]), [
+    ['Meta 1', 120, true], ['Meta 2', 90, false], ['Meta 3', 70, false], ['La grande', 56, false],
+  ]);
+  assert.equal(p.lista[0].minima_pct, 67);
+  const enMeta1 = panelMetas(metas(40, 30, 20, 15));
+  assert.equal(enMeta1.actual!.etiqueta, 'Meta 1');
+  assert.equal(enMeta1.bonoGanado, 0);
+  const todas = panelMetas(logradas(4, 200, 150, 120, 101));
+  assert.deepEqual([todas.completa, todas.actual, todas.logradas, todas.bonoGanado], [true, null, 4, 200000]);
 });
 
-test('metas: sin metas la seccion no aparece; exactamente en una meta marca 100 % y sigue siendo la actual', () => {
-  for (const sin of [undefined, null, []]) assert.deepEqual(panelMetas(sin as never), { vacio: true, completa: false, actual: null, lista: [], logradas: 0 });
+test('metas: sin metas la seccion no aparece; con Meta 1 alcanzada pasa a Meta 2', () => {
+  for (const sin of [undefined, null, []]) {
+    const p = panelMetas(sin as never);
+    assert.deepEqual([p.vacio, p.completa, p.actual, p.lista, p.logradas, p.bonoGanado], [true, false, null, [], 0, 0]);
+  }
   assert.equal(porDelante([], 7), false);
-  // Se logra al SUPERAR la meta (lo decide el servidor): con justo 100 % la meta 2 aun no esta lograda y sigue en la barra.
-  const justo = panelMetas([{ n: 1, pct: 160, lograda: true }, { n: 2, pct: 100, lograda: false }, { n: 3, pct: 80, lograda: false }]);
-  assert.deepEqual([justo.actual!.n, justo.actual!.pct, justo.completa], [2, 100, false]);
-  assert.equal(porDelante([{ n: 1, pct: 100, lograda: false }], 7), true);   // dia 7, ritmo 100 %: justo en el ritmo cuenta como delante
-  assert.equal(porDelante([{ n: 1, pct: 99, lograda: false }], 7), false);
+  const enMeta1 = panelMetas([
+    { n: 1, pct: 99, bono: 50000, minima_pct: 67, lograda: false },
+    { n: 2, pct: 79, bono: 100000, lograda: false },
+  ]);
+  assert.deepEqual([enMeta1.actual!.n, enMeta1.actual!.pct, enMeta1.completa], [1, 99, false]);
+  assert.equal(porDelante([{ n: 1, pct: 100, bono: 50000, lograda: false }], 7), true);   // dia 7, ritmo 100 %: justo en el ritmo cuenta como delante
+  assert.equal(porDelante([{ n: 1, pct: 99, bono: 50000, lograda: false }], 7), false);
 });
 
-test('metas: por delante del ritmo se mide contra la meta de la barra; con todas logradas, si', () => {
-  assert.equal(porDelante(metas(43, 30, 20, 15, 12), 3), true);
-  assert.equal(porDelante(metas(42, 30, 20, 15, 12), 3), false);
-  assert.equal(porDelante(logradas(1, 200, 40, 30, 20, 10), 3), false);   // la barra va a la meta 2 (40 %)
-  assert.equal(porDelante(logradas(5, 300, 200, 150, 120, 101), 1), true);
+test('metas: por delante del ritmo usa ritmo_pct de la meta activa cuando llega del servidor; con todas logradas, si', () => {
+  assert.equal(porDelante(metas(43, 30, 20, 10), 3), true);
+  assert.equal(porDelante(metas(42, 30, 20, 10), 3), false);
+  assert.equal(porDelante(logradas(1, 120, 40, 30, 20), 3), false);   // sin ritmo_pct cae a ritmoPct(3) = 43 %
+  assert.equal(porDelante([{ n: 1, pct: 110, bono: 50000, ritmo_pct: 43, lograda: true }, { n: 2, pct: 50, bono: 100000, ritmo_pct: 43, lograda: false }], 3), true);
+  assert.equal(porDelante([{ n: 1, pct: 110, bono: 50000, ritmo_pct: 86, lograda: true }, { n: 2, pct: 50, bono: 100000, ritmo_pct: 86, lograda: false }], 6), false);
+  assert.equal(porDelante(logradas(4, 200, 150, 120, 101), 1), true);
 });
 
 test('metas nuevas: las logradas que aun no se celebraron esta semana', () => {
-  const m = logradas(3, 300, 200, 150, 80, 60);
-  assert.deepEqual(metasNuevas(m, 0).map((x) => x.n), [1, 2, 3]);
-  assert.deepEqual(metasNuevas(m, 2).map((x) => x.n), [3]);
-  assert.deepEqual(metasNuevas(m, 3), []);
+  const m = logradas(2, 160, 120, 80, 60);
+  assert.deepEqual(metasNuevas(m, 0).map((x) => x.n), [1, 2]);
+  assert.deepEqual(metasNuevas(m, 1).map((x) => x.n), [2]);
+  assert.deepEqual(metasNuevas(m, 2), []);
   assert.deepEqual(metasNuevas(m, 9), []);
   assert.deepEqual(metasNuevas([], 0), []);
-  assert.deepEqual(metasNuevas(metas(10, 5, 4, 3, 2)), []);
+  assert.deepEqual(metasNuevas(metas(10, 8, 5, 3)), []);
 });
 
 test('premio nuevo: lo que está antes del último visto; sin visto, solo la última semana', () => {
@@ -157,4 +170,17 @@ test('retos.html no pide Google Fonts, guarda lo visto con try/catch y respeta m
   assert.match(html, /try \{ return localStorage\.getItem/);
   assert.match(html, /try \{ localStorage\.setItem/);
   assert.match(html, /prefers-reduced-motion: reduce/);
+});
+
+test('reto de bultos (#1059): regla en una frase, avance hacia la siguiente tanda y hueco por un faltante', () => {
+  const b = { validas: 400, en_camino: 50, piezas: 300, d: 40, desde: '2026-12-01', hasta: '2026-12-31', tandas: 1 };
+  const a = avanceBultos(b, '2026-12-10');
+  assert.equal(a.regla, 'Por cada 300 piezas de mercancía general que lleguen bien a su tienda: +40 Dolarones. Ropa y calzado no cuentan.');
+  assert.deepEqual([a.enTanda, a.falta, a.pct, a.repone, a.terminado], [100, 200, 33, false, false]);
+  assert.equal(avanceBultos({ ...b, validas: 3, tandas: 0, piezas: 1 }, '2026-12-10').regla.startsWith('Por cada 1 pieza de mercancía general que lleguen'), true);
+  // Dos tandas pagadas y luego un faltante deja 500 piezas válidas: faltan 400 para la siguiente (más que una tanda).
+  const hueco = avanceBultos({ ...b, validas: 500, tandas: 2 }, '2026-12-10');
+  assert.deepEqual([hueco.enTanda, hueco.falta, hueco.pct, hueco.repone], [0, 400, 0, true]);
+  assert.equal(avanceBultos(b, '2027-01-01').terminado, true);
+  assert.equal(avanceBultos(b, '2026-12-31').terminado, false, 'el último día todavía cuenta');
 });

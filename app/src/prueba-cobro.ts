@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { totales, efectivoAlcanza, saldoCanjeable, pagoConDolarones, dolaronesGanados, anticipoDePedido, transferenciaDe, CLAVE_DESDE, debePreguntarSocio,
+import { totales, efectivoAlcanza, mixtoValido, saldoCanjeable, pagoConDolarones, dolaronesGanados, anticipoDePedido, transferenciaDe, CLAVE_DESDE, debePreguntarSocio,
   descuentoDe, TOPE_DESCUENTO } from '../public/venta.js';
 import { PUERTA } from './prueba-caja.ts';
 
@@ -36,6 +36,7 @@ export interface Opciones {
   status?: number;
   fetch?: (ruta: string, o: any) => Promise<unknown>;
   contexto?: Record<string, unknown>;
+  point?: boolean;                           // #1179: la caja cobra con terminal Point (pointActivo)
 }
 export const SOCIO = { id: 's1', numero: 7, disponible: 5000, regalo_disponible: 0, maximo: 99999, expira_en: '2099-01-01T00:00:00Z', vale: false };
 export const PRECIO = 30000;
@@ -54,13 +55,15 @@ export function montar(op: Opciones = {}) {
     return elementos.get(id);
   };
   const contexto: Record<string, unknown> = {
-    crypto, Date, $, AbortSignal, Object, Math, Number, JSON, totales, efectivoAlcanza, saldoCanjeable, pagoConDolarones, dolaronesGanados, anticipoDePedido,
+    crypto, Date, $, AbortSignal, Object, Math, Number, JSON, totales, efectivoAlcanza, mixtoValido, saldoCanjeable, pagoConDolarones, dolaronesGanados, anticipoDePedido,
     transferenciaDe, CLAVE_DESDE, debePreguntarSocio, descuentoDe, TOPE_DESCUENTO, ...PUERTA, navigator: { onLine: true },
     document: { createElement: () => ({ style: {}, textContent: '' }) },
     lineas: [{ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: PRECIO, cantidad: 1 }],
     errorImpresora: () => '', socio: ruta === 'dolarones' ? { ...SOCIO } : null, codigoSocio: ruta === 'dolarones' ? 'DC-x' : '', valesCargados: [],
     catalogo: new Map(), pedidoCargado: ruta === 'pedido' ? { id: 'ped-1', folio: 17, saldo: 10000 } : null,
     preguntarSocio: async () => 'cobrar', abrirAlta() {}, promoAgotada() {},
+    // #1179: lo que toca la pantalla del cobro con terminal (la ventana); sin pausas para que el sondeo no tarde. Cada prueba de Point cambia lo que necesita.
+    pausa: async () => {}, pointVentana() {}, pointCerrarVentana() {}, pointCancelaPedida: () => false, pointOpcionManual: async () => 'manual',
     impresionRemota: () => false, exigirCaja: () => true, cajaActual: () => 'Caja 1', dolaronesPedidos: () => (ruta === 'dolarones' ? 1000 : 0),
     descuento: null, descuentoAplicado: () => 0, revisarVencimientoDescuento: () => false, promoActual: () => 0, totalNeto: () => PRECIO, pintarDescuento() {},
     pesos: (c: number) => `$${c / 100}`, dolares: String, avisoReferido: String, quitarSocio() {}, sincronizar() {}, refrescarMeta() {}, cargarCatalogo() {}, pintarImpresora() {}, promoConfig: null,
@@ -81,7 +84,7 @@ export function montar(op: Opciones = {}) {
     ${avisoRojo}\n${entre('function textoFalla(', '/**\n * Escribir o escanear P-17')}
     ${entre('async function cobrarConPedido(', '/* ---------- cobro: primero')}
     ${entre('function errorClave(', "for (const id of ['clave-rastreo'")}
-    ${entre('async function cobrar(', 'let sincronizando = false;')}; cobrar`, contexto);
+    ${entre('async function cobrar(', 'let sincronizando = false;')}; ${op.point ? 'pointActivo = true;' : ''} cobrar`, contexto);
   return { cobrar: () => cobrar(op.forma ?? 'tarjeta') as Promise<unknown>, $, impresos, guardadas, cuerpos, contexto };
 }
 export const rojos = (c: ReturnType<typeof montar>) => c.$('aviso').hijos.map((h: any) => h.textContent as string);
