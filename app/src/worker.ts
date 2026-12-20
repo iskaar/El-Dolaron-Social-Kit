@@ -2024,14 +2024,14 @@ async function catalogo(env: Env, url: URL, tienda: string): Promise<Response> {
     if (!Number.isFinite(Date.parse(desde))) return json({ error: 'Fecha invalida.' }, 400);
     const ahora = new Date().toISOString();
     const { results } = await env.DB.prepare(
-      `select id, codigo, nombre, case when estado_analisis = 'descartado' then 0 else precio end as precio, sin_inventario, ${stock}, propietario, estado_fisico, categoria
+      `select id, codigo, nombre, case when estado_analisis = 'descartado' then 0 else precio end as precio, sin_inventario, ${stock}, propietario, estado_fisico, categoria, marca, talla
        from productos where ${cambio} and codigo is not null and codigo <> ''`,
     ).bind(...(sucursal ? [tienda, new Date(desde).toISOString(), tienda, new Date(desde).toISOString()] : [new Date(desde).toISOString()])).all();
     return json({ ahora, piezas: results });
   }
   const { results } = await env.DB.prepare(
     // Grado D (#733): sin precio, pero la caja la recibe para avisar que no se vende en vez de «código no encontrado».
-    `select id, codigo, nombre, precio, sin_inventario, ${stock}, propietario, estado_fisico, categoria
+    `select id, codigo, nombre, precio, sin_inventario, ${stock}, propietario, estado_fisico, categoria, marca, talla
      from productos where codigo is not null and codigo <> '' and (precio > 0 or estado_fisico = 'caducado') and estado_analisis <> 'descartado'
      order by nombre`,
   ).bind(...(sucursal ? [tienda] : [])).all();
