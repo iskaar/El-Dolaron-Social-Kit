@@ -47,8 +47,10 @@
 
     const cabeza = el("tr", "", null, ...[["Pieza", ""], ["Cant.", "num"], ["Lista", "num lista"], ["Tienda", "num"]].map(([t, clase]) => { const th = el("th", clase, t); th.scope = "col"; return th; }));
     const tabla = el("table", "", null, el("thead", "", null, cabeza), el("tbody", "", null, ...c.manifiesto.map(renglon)));
+    // Reglas de Isaac del 20/12/2026: debajo de la lista, lo que vale de ella.
+    const reglas = el("p", "reglas", "Se vende completa, como dice esta lista. Si no coincide, te cambiamos o te reembolsamos la caja completa dentro de 7 días. Solo se recoge en Soledad. No da ni se paga con Dolarones.");
     const li = el("li", "caja", null, el("div", "caja-resumen", null, info, precios),
-      el("details", "", null, el("summary", "", `Ver todo lo que trae (${piezas(c.piezas)})`), tabla));
+      el("details", "", null, el("summary", "", `Ver todo lo que trae (${piezas(c.piezas)})`), tabla, reglas));
     li.id = `caja-${c.folio}`;
     return li;
   }
@@ -67,6 +69,5 @@
     $("estado").hidden = true;
     $("otra").textContent = yaNo ? `${yaNo}Estas son las que hay hoy.` : "";
     $("otra").hidden = !yaNo;
-    $("notas").hidden = false;
   }).catch(() => aviso("No pudimos cargar las cajas en este momento. Pregúntanos por WhatsApp."));
 })();
