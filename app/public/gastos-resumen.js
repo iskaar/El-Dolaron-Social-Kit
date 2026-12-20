@@ -13,3 +13,15 @@ export function resumirGastos(gastos, filtro = '*') {
     por_categoria: [...porCategoria].map(([categoria, importe]) => ({ categoria, importe })),
   };
 }
+
+/**
+ * La caja que «Del cajón» propone en /gastos y /nomina (#1161) para la respuesta de /api/yo: en una cuenta con tienda propia
+ * (auxiliar o cajera de sucursal), su caja asignada si es de esa tienda o la primera de su tienda. Gerencia y una cuenta sin
+ * tienda: '' (se queda la primera de la lista, como antes). Solo propone: el servidor valida la caja.
+ */
+export function cajaPorOmision(yo) {
+  const usuario = yo?.usuario;
+  if (!usuario?.tienda || usuario.roles?.includes('dueno')) return '';
+  const cajas = Array.isArray(yo.cajas) ? yo.cajas : [];
+  return cajas.includes(usuario.caja) ? usuario.caja : cajas[0] ?? '';
+}

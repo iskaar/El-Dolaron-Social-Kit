@@ -1,5 +1,5 @@
 import { esRopa } from './ropa.js';
-import { impresas, marcarImpresa, etiquetaVigente, gradoImpreso, precioImpreso, textoImpreso, desmarcarDesde, olvidarMarca, adoptarMarca, adoptarMarcas, reclamarEtiquetas, soltarEtiquetas } from './etiquetera.js';
+import { impresas, marcarImpresa, etiquetaVigente, gradoImpreso, precioImpreso, textoImpreso, desmarcarDesde, olvidarMarca, adoptarMarca, adoptarMarcas, reclamarEtiquetas, soltarEtiquetas, existenciaDe } from './etiquetera.js';
 
 /**
  * Que etiquetas ya salieron (Issue #440). La verdad compartida esta en D1 (`etiquetas_enviadas`): la PC y el
@@ -17,7 +17,7 @@ export function estadoEnvio(pieza, accion = 'consultar', hora, base = false, en)
 }
 
 /** Lo que la base aceptaria reclamar: la pieza vendida o sin nombre, precio o etiqueta ya no tiene que imprimirse. */
-export const seImprime = (p) => p.stock > 0 && p.precio > 0 && p.destino === 'etiqueta' && !!p.nombre?.trim();
+export const seImprime = (p) => existenciaDe(p) > 0 && p.precio > 0 && p.destino === 'etiqueta' && !!p.nombre?.trim();
 
 /** Lo que dice la etiqueta enviada segun la base, con la forma de una pieza. */
 const diceLaBase = (marca) => ({ precio: marca.etiqueta_precio, precio_lista: marca.etiqueta_precio_lista, nombre: marca.etiqueta_nombre, talla: marca.etiqueta_talla });
@@ -109,7 +109,7 @@ export function sincronizarMarcas(piezas, desde = null) {
     if (p.etiqueta_en) adoptadas.push([p.id, p, p]);
     else if (!marca || desde === null) continue;
     else if (marca.base) { if (Date.parse(marca.hora) < desde) olvidarMarca(p.id); }
-    else if (p.stock > 0 && p.nombre?.trim() && etiquetaVigente(marca, p)) porSubir.push(p);
+    else if (existenciaDe(p) > 0 && p.nombre?.trim() && etiquetaVigente(marca, p)) porSubir.push(p);
   }
   adoptarMarcas(adoptadas);
   return porSubir.length ? subirMarcas(porSubir, marcas) : Promise.resolve();

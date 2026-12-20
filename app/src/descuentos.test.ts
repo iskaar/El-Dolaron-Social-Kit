@@ -174,7 +174,9 @@ test('PIN equivocado no aprueba y cuenta el fallo; el PIN de un cajero como apro
   const { db, pedirDescuento, solicitudes } = await montar();
   const mal = await pedirDescuento({ aprobador: DUENO, pin: '000000' });
   assert.equal(mal.status, 403);
-  assert.equal((db.prepare('select pin_fallos from usuarios where correo = ?').get(DUENO) as any).pin_fallos, 1);
+  // #1161 (CAJA-03): el fallo se cuenta por aprobador y por caja (#837), no en el PIN de acceso del dueño.
+  assert.equal((db.prepare('select pin_fallos from usuarios where correo = ?').get(DUENO) as any).pin_fallos, 0);
+  assert.equal((db.prepare('select fallos from intentos_aprobacion where correo = ?').get(DUENO) as any).fallos, 1);
   assert.equal((await pedirDescuento({ aprobador: DUENO, pin: '12' })).status, 400);
 
   // Ana (cajero) como aprobador, con su propio PIN correcto: no es dueno.
@@ -182,10 +184,21 @@ test('PIN equivocado no aprueba y cuenta el fallo; el PIN de un cajero como apro
   assert.equal(propio.status, 404);
   assert.equal(solicitudes().length, 0);
 
-  // Cinco malos bloquean al dueno tambien aqui, aun con el correcto.
+  // Cinco malos bloquean al dueno tambien aqui, aun con el correcto (en esta caja).
   for (let i = 0; i < 4; i++) await pedirDescuento({ aprobador: DUENO, pin: '000000' });
   assert.equal((await pedirDescuento({ aprobador: DUENO, pin: PIN_DUENO })).status, 423);
   assert.equal(solicitudes().length, 0);
+});
+
+test('#1161 CAJA-03: cinco PIN malos al aprobar un descuento no bloquean el PIN del dueño para entrar a la caja', async () => {
+  const { db, pedir, pedirDescuento } = await montar();
+  for (let i = 0; i < 6; i++) await pedirDescuento({ aprobador: DUENO, pin: '000000' });
+  assert.equal((await pedirDescuento({ aprobador: DUENO, pin: PIN_DUENO })).status, 423, 'en esta caja sí queda bloqueado para aprobar');
+  const fila = db.prepare('select pin_fallos, pin_bloqueo from usuarios where correo = ?').get(DUENO) as any;
+  assert.equal(fila.pin_fallos, 0);
+  assert.ok(!fila.pin_bloqueo || fila.pin_bloqueo <= new Date().toISOString(), 'su PIN de acceso no se bloqueó');
+  const entrar = await pedir('/api/cajeros/entrar', { correo: DUENO, pin: PIN_DUENO });
+  assert.equal(entrar.status, 201, JSON.stringify(entrar.cuerpo));
 });
 
 test('con PIN o sin el, el tope de 50% y el motivo siguen mandando', async () => {

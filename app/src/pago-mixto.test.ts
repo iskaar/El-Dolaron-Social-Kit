@@ -231,9 +231,9 @@ test('tickets: el filtro «mixto» y tickets.csv con parte_efectivo y parte_tarj
   const filas = filasCsv((await pedirTexto('/api/reportes/tickets.csv?dias=7')).texto);
   assert.deepEqual(filas[0].slice(0, 14), ['fecha', 'ticket', 'caja', 'cajero', 'forma_pago', 'estado', 'piezas', 'cantidad', 'total', 'devuelto',
     'dolarones', 'dolarones_devueltos', 'vendido', 'socio'], 'las columnas de siempre no se mueven');
-  assert.deepEqual(filas[0].slice(14), ['parte_efectivo', 'parte_tarjeta']);
+  assert.deepEqual(filas[0].slice(14, 16), ['parte_efectivo', 'parte_tarjeta']);   // #1161: despues van tienda y tienda_acreditada
   const por = (id: string) => filas.find((f) => f[1] === id)!;
-  assert.deepEqual([por(mixto)[4], ...por(mixto).slice(14)], ['mixto', '100.00', '150.00']);
-  assert.deepEqual([por(efectivo)[4], ...por(efectivo).slice(14)], ['efectivo', '', '']);
-  assert.equal(por(mixto).length, 16);
+  assert.deepEqual([por(mixto)[4], ...por(mixto).slice(14, 16)], ['mixto', '100.00', '150.00']);
+  assert.deepEqual([por(efectivo)[4], ...por(efectivo).slice(14, 16)], ['efectivo', '', '']);
+  assert.equal(por(mixto).length, 18);
 });

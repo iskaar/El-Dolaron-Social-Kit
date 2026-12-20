@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, DUENO, PRODUCTO } from './prueba-d1.ts';
+import { cajasDe } from './cuentas.ts';
 import { hoyTienda } from './reportes.ts';
 import { sumarDias } from '../public/graficas.js';
 import {
@@ -668,7 +669,7 @@ async function tresTiendas(t: T) {
   ] as const;
   for (const [clave, cuando, piezas] of ventas) {
     const id = await vender(t, cuando, {}, piezas);
-    t.db.prepare('update ventas set tienda = ? where id = ?').run(clave, id);
+    t.db.prepare('update ventas set tienda = ?, caja = ? where id = ?').run(clave, cajasDe(clave)[0], id);   // se cobra en una caja de su tienda (#793)
   }
   return { hoy, dia, ventas };
 }
@@ -774,5 +775,21 @@ test('por tienda: la meta del mes de cada tienda sale de su propia clave y no to
   // Un valor basura en config (escrito por fuera de /cm) se ignora como el de la del negocio.
   t.db.prepare('update config set valor = ? where clave = ?').run('mucho', claveMetaTienda('salk'));
   assert.equal((await resumen(t, 'dias=7&tienda=salk')).cuerpo.meta.monto, null);
+  t.db.close();
+});
+
+test('#1161 REP-12: «Abrió el» de una sucursal entra por el índice de sus cajas, no recorre toda la tabla de ventas', async () => {
+  const t = tienda();
+  const { dia } = await tresTiendas(t);
+  const vistas: string[] = [];
+  const prepare = t.env.DB.prepare.bind(t.env.DB);
+  (t.env.DB as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => { vistas.push(sql); return prepare(sql); };
+  const d = (await resumen(t, 'dias=7')).cuerpo;
+  assert.deepEqual(d.tiendas.map((x: any) => x.primera_venta), [dia(30), dia(10), dia(20)], 'mismas fechas que antes');
+  const sql = vistas.find((s) => s.includes('ventas_caja_corte'));
+  assert.ok(sql, 'la consulta de la primera venta usa el indice de cajas');
+  const plan = (t.db.prepare(`explain query plan ${sql}`).all() as { detail: string }[]).map((f) => f.detail);
+  assert.equal(plan.filter((p) => /ventas_caja_corte/.test(p)).length, 2, plan.join('\n'));   // una por sucursal
+  assert.ok(plan.filter((p) => /^SCAN ventas\b/.test(p)).length <= 1, `solo la central recorre por fecha:\n${plan.join('\n')}`);
   t.db.close();
 });

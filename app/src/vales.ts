@@ -1,7 +1,8 @@
 import { dolaronesGanados } from '../public/venta.js';
 import { basesListas, codigoAleatorio, disponibleDesde, promocionIniciada, sumarMeses } from './dolarones.ts';
-import { verificarPin } from './cajeros.ts';
+import { verificarPinAprobacion } from './cajeros.ts';
 import { leerUsuario } from './cuentas.ts';
+import { cajaDe } from './corte.ts';
 
 const CODIGO = /^DP-[A-Za-z0-9_-]{16}$/;
 // ponytail: vale de prueba de 6 digitos (Issue #279), solo en el sandbox; produccion acepta solo DP-.
@@ -255,7 +256,7 @@ const MAXIMO_CUPON = 1_000_000;   // ponytail: $10,000 por cupón manual; subirl
  * Cupón de monto libre (cortesía, aclaración): lo emite la caja con el PIN de un dueño,
  * o sin PIN si quien cobra es dueño. `id` de la caja: un reenvío no emite dos.
  */
-export async function emitirCuponManual(request: Request, env: Env, correo: string): Promise<Response> {
+export async function emitirCuponManual(request: Request, env: Env, correo: string, tienda = ''): Promise<Response> {
   const cuerpo = await request.json().then((c) => c ?? {}, () => ({})) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
   if (!UUID.test(id)) return json({ error:'Identificador inválido.' }, 400);
@@ -270,7 +271,9 @@ export async function emitirCuponManual(request: Request, env: Env, correo: stri
   let aprobo = correo;
   if (!(await leerUsuario(env, correo))?.roles.includes('dueno')) {
     aprobo = String(cuerpo.aprobador ?? '').trim().toLowerCase();
-    const verificado = await verificarPin(env, aprobo, String(cuerpo.pin ?? ''), (roles) => roles.includes('dueno'));
+    // #1161 (CAJA-03): fallos por aprobador y por caja (#837), aparte del acceso: equivocarse aquí no bloquea el PIN del dueño en todas las cajas.
+    const caja = await cajaDe(env, correo, cuerpo.caja, tienda).catch(() => '');
+    const verificado = await verificarPinAprobacion(env, aprobo, String(cuerpo.pin ?? ''), caja, (roles) => roles.includes('dueno'), tienda);
     if ('error' in verificado) return json({ error:verificado.error }, verificado.status);
   }
   const { cupon, sentencia } = nuevoCupon(env, { id, origen:'manual', importe, ahora:new Date(), motivo, autor:correo, aprobadoPor:aprobo });

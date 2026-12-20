@@ -182,3 +182,15 @@ test('la página: enlazada desde /mensajes, estado vacío, errores y textos sin 
   assert.doesNotMatch(html.replace(/<style[\s\S]*?<\/style>/, ''), /dueñ?o/i);
   assert.doesNotMatch(html, /innerHTML\s*=\s*[^'"\s]/);   // los datos entran solo con textContent
 });
+
+test('#1161 (WA-20): las tiendas de la pantalla salen de cuentas.ts por la API, no escritas a mano', async () => {
+  const { TIENDAS } = await import('./cuentas.ts');
+  const t = await abrir(false);
+  try {
+    const cuerpo = await t.lista();
+    assert.deepEqual(cuerpo.tiendas, Object.entries(TIENDAS).map(([clave, x]) => ({ clave, nombre: x.nombre })));
+  } finally { t.db.close(); }
+  const html = readFileSync(new URL('../public/contactos.html', import.meta.url), 'utf8');
+  for (const { nombre } of Object.values(TIENDAS)) assert.ok(!html.includes(nombre), nombre);
+  assert.match(html, /ponerTiendas\(cuerpo\.tiendas\)/);
+});

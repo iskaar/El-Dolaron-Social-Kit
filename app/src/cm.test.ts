@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import worker from './worker.ts';
 import { tienda, DUENO, PRODUCTO } from './prueba-d1.ts';
 import { aplicarOverridesEnv } from './cm.ts';
+import { diasApartadoDe } from './pedidos.ts';
 import {
   pesosDeCentavos, centavosDePesos, pctDeBp, bpDePct,
   isoAMxLocal, mxLocalAIso, isoADiaMx, bonoDesdeAFecha, fechaABonoDesde,
@@ -502,4 +503,33 @@ test('#1161 los cambios de config hechos fuera de /cm (reportes, nómina, plano)
   assert.equal((await t.pedir('/api/nomina/config', { checador_activo: false, bono_centavos: 0, tolerancia_minutos: 0, retardos_permitidos: 0, faltas_permitidas: 0 }, 'PUT')).status, 200);
   assert.equal((await t.pedir('/api/plano', { nombres: { '3': '' } }, 'PUT')).status, 200);
   t.db.close();
+});
+
+test('días de apartado por tienda en /cm: Salk arranca en 15, las demás en 7, envío sigue en 7 y se edita en caliente', async () => {
+  const t = tienda();
+  try {
+    const inicial = await t.pedir('/api/cm', undefined, 'GET');
+    assert.equal(inicial.cuerpo.omisiones.apartado_dias_salk, '15');
+    assert.equal(inicial.cuerpo.omisiones.apartado_dias_soledad, '7');
+    assert.equal(inicial.cuerpo.omisiones.apartado_dias_romero, '7');
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'tienda'), 15);
+    assert.equal(await diasApartadoDe(t.env, 'soledad', 'tienda'), 7);
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'envio'), 7);
+
+    const ok = await t.pedir('/api/cm', { config: { apartado_dias_soledad: 10, apartado_dias_salk: 20 } }, 'PUT');
+    assert.equal(ok.status, 200);
+    assert.equal(await diasApartadoDe(t.env, 'soledad', 'tienda'), 10);
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'tienda'), 20);
+    assert.equal(await diasApartadoDe(t.env, 'romero', 'tienda'), 7);
+
+    for (const malo of [0, -1, 91, 1.5, 'abc', '', null, true]) {
+      const r = await t.pedir('/api/cm', { config: { apartado_dias_salk: malo } }, 'PUT');
+      assert.equal(r.status, 400, `apartado_dias_salk = ${String(malo)} se rechaza`);
+    }
+    assert.equal((await t.pedir('/api/cm', { config: { apartado_dias_narnia: 15 } }, 'PUT')).status, 400);
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'tienda'), 20);
+    assert.match(readFileSync('public/cm.js', 'utf8'), /Días de apartado · \$\{t\.nombre\}/);
+  } finally {
+    t.db.close();
+  }
 });
