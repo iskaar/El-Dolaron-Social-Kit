@@ -92,3 +92,22 @@ test('lo pagado con Dolarones en una pieza de FEP se descuenta de lo que se le d
   const corte = (await pedir('/api/cortes', { id: crypto.randomUUID(), caja: 'Caja 1', efectivo_contado: 0, tarjeta_terminal: 0, sin_efectivo: true })).cuerpo;
   assert.equal(corte.fep_por_pagar, 115000);
 });
+
+test('#1161 DIN-13 una pieza de FEP devuelta después de su corte resta de lo que se le debe en el corte siguiente (dinero o cupón)', async () => {
+  const { db, pedir } = tienda();
+  db.prepare(`insert into productos (id, codigo, nombre, precio, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+              values (?, 'ED-000002', 'Bolsa FEP', 30000, 10, 'S41', '', '', 'fep')`).run(FEP);
+  const venta = crypto.randomUUID();
+  assert.equal((await pedir('/api/ventas', { id: venta, lineas: [{ producto_id: FEP, cantidad: 3 }], forma_pago: 'efectivo', efectivo: 90000, caja: 'Caja 1' })).status, 201);
+  const cortar = async () => (await pedir('/api/cortes', { id: crypto.randomUUID(), caja: 'Caja 1', efectivo_contado: 0, tarjeta_terminal: 0, sin_efectivo: true })).cuerpo;
+  assert.equal((await cortar()).fep_por_pagar, 90000);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const linea = (db.prepare('select id from venta_lineas where venta_id = ?').get(venta) as { id: number }).id;
+  // Gerencia devuelve una en efectivo y otra en cupón, ya en el turno siguiente.
+  const dinero = await pedir(`/api/ventas/${venta}/lineas/${linea}/cancelar`, { id: crypto.randomUUID(), cantidad: 1, motivo: 'no le quedó', caja: 'Caja 1' });
+  assert.equal(dinero.status, 201, JSON.stringify(dinero.cuerpo));
+  const cupon = await pedir(`/api/ventas/${venta}/cupon`, { id: crypto.randomUUID(), lineas: [{ linea, cantidad: 1 }], motivo: 'cambio', caja: 'Caja 1' });
+  assert.equal(cupon.status, 201, JSON.stringify(cupon.cuerpo));
+  const segundo = await cortar();
+  assert.equal(segundo.fep_por_pagar, -60000, 'las dos piezas devueltas se le descuentan a FEP');
+});

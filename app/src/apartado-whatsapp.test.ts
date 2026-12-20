@@ -158,7 +158,7 @@ test('comprobante: la foto queda como pago reportado del apartado más antiguo p
   const b = (await apartar(t, pieza(t.db).codigo)).cuerpo.pedido.folio as number;
   const id = crypto.randomUUID();
   const r = await comprobante(t, TELEFONO, id);
-  assert.deepEqual([r.status, r.cuerpo], [201, { folio: a, monto: 10000, legible: true }]);
+  assert.deepEqual([r.status, r.cuerpo], [201, { folio: a, monto: 10000, legible: true, verificando: false }]);   // sin CEP_REPORTES, a mano
   // Nunca devuelve la clave ni el banco al Worker de WhatsApp.
   assert.doesNotMatch(JSON.stringify(r.cuerpo), /40012|clave/i);
   const rep = fila(t.db, 'select r.*, d.folio from pagos_reportados r join pedidos d on d.id = r.pedido_id');
@@ -194,7 +194,7 @@ test('comprobante: sin apartado por pagar, con uno ya en revisión, foto ilegibl
   t.db.prepare("update pedidos set vendedora = 'whatsapp' where folio = ?").run(a);
   assert.deepEqual(await comprobante(t, TELEFONO, crypto.randomUUID(), 'no soy imagen', 'image/png').then((x) => [x.status, x.cuerpo.motivo]), [415, 'imagen']);
   const r = await comprobante(t);
-  assert.deepEqual([r.status, r.cuerpo], [201, { folio: a, monto: null, legible: false }]);
+  assert.deepEqual([r.status, r.cuerpo], [201, { folio: a, monto: null, legible: false, verificando: false }]);
   const rep = fila(t.db, 'select clave_rastreo, banco_emisor, monto, estado from pagos_reportados');
   assert.deepEqual({ ...rep }, { clave_rastreo: null, banco_emisor: null, monto: null, estado: 'pendiente' });
   assert.deepEqual(await comprobante(t).then((x) => [x.status, x.cuerpo.motivo, x.cuerpo.folio]), [409, 'en_revision', a]);
@@ -219,7 +219,7 @@ test('la tienda acepta el pago con el abono de siempre: la persona recibe «pago
   assert.equal(r.meta[0].url, 'https://graph.facebook.com/v26.0/2222/messages');   // sale del número que recibió el chat
   assert.equal(r.meta[0].cuerpo.to, CHAT);
   const texto = r.meta[0].cuerpo.text.body as string;
-  assert.match(texto, new RegExp(`^✅ Pago confirmado: recibimos \\$100\\.00 de tu apartado P-${folio}\\.\\nTe lo guardamos hasta el \\d{1,2} de [a-z]+ en la tienda Soledad\\. Al recoger pagas \\$180\\.00\\.$`));
+  assert.match(texto, new RegExp(`^✅ Pago confirmado: recibimos \\$100\\.00 de tu apartado P-${folio}\\.\\nTe lo guardamos hasta el \\d{1,2} de [a-z]+ en la tienda Soledad\\. Al recoger pagas \\$180\\.00\\.\\n📍 Jardín Hidalgo 129\\n🕒 Todos los días · 11:00 a\\. m\\. a 8:00 p\\. m\\.$`));   // #1161 (WA-09): con dirección y horario
   const historial = JSON.parse(kv.guardados.get(`historial:${CHAT}`)!);
   assert.equal(historial.length, 2);
   assert.equal(historial[1].content, `Recibí tu comprobante.\n${texto}`);

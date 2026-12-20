@@ -1038,7 +1038,10 @@ test('la tienda acepta el reporte del socio con el abono, o lo rechaza con motiv
     const segundo = await reportarPortal(p, auth, folio);
     assert.equal(segundo.status, 201, JSON.stringify(segundo.body));
     // El abono que registra la tienda acepta el reporte en el mismo batch y el apartado pasa a 7 días.
-    const abono = await p.pedir(`/api/pedidos/${folio}/abonos`, { id: crypto.randomUUID(), importe: 10000, forma_pago: 'efectivo', caja: 'Caja 1' });
+    // #1161: es la transferencia reportada («Registrar pago» llena su clave); un abono en efectivo ya no la da por llegada.
+    const claveReporte = p.db.prepare('select clave_rastreo from pagos_reportados order by id desc limit 1').get()!.clave_rastreo;
+    const abono = await p.pedir(`/api/pedidos/${folio}/abonos`, { id: crypto.randomUUID(), importe: 10000, forma_pago: 'transferencia', caja: 'Caja 1',
+      clave_rastreo: claveReporte, monto_transferido: 10000 });
     assert.equal(abono.status, 200, JSON.stringify(abono.cuerpo));
     const aceptado = p.db.prepare("select estado from pagos_reportados order by id desc limit 1").get()!;
     assert.equal(aceptado.estado, 'aceptado');
@@ -1126,6 +1129,17 @@ test('portal.js crea un solo RecaptchaVerifier por página: un segundo sobre #en
   assert.doesNotMatch(js, /verificador\??\.clear\(/);
 });
 
+test('si Firebase no carga, el portal lo dice en español y ofrece «Reintentar» (#1192)', () => {
+  const js = readFileSync('public/portal.js', 'utf8');
+  const cuerpo = /function errorDeAuth\(error\) \{[\s\S]*?\n\}/.exec(js)![0];
+  const errorDeAuth = new Function('console', `${cuerpo}; return errorDeAuth;`)({ error() {} }) as (e: unknown) => string;
+  assert.match(errorDeAuth(new TypeError('Failed to fetch dynamically imported module: https://www.gstatic.com/firebasejs/x.js')), /^No hay conexión\./);
+  assert.equal(errorDeAuth(new Error('Vuelve a iniciar sesión.')), 'Vuelve a iniciar sesión.');
+  assert.match(errorDeAuth({ code: 'auth/code-expired' }), /venció/);
+  assert.match(js.slice(js.lastIndexOf('} catch (e) {')), /\$\('reintentar'\)\.hidden = false/);
+  assert.match(readFileSync('public/portal.html', 'utf8'), /<button id="reintentar"[^>]*hidden>Reintentar<\/button>/);
+});
+
 test('revamp del portal (#1016): fuentes de marca, viewport accesible, saldo en cabecera, pase en diálogo y barra de envío gratis', () => {
   const html = readFileSync('public/portal.html', 'utf8');
   const css = readFileSync('public/portal.css', 'utf8');
@@ -1141,4 +1155,44 @@ test('revamp del portal (#1016): fuentes de marca, viewport accesible, saldo en 
   }
   assert.ok(html.includes('class="carrito-envio"') && html.includes('class="carrito-envio-barra"'));
   assert.ok(js.includes('transferenciaSaldo') && js.includes('prefers-reduced-motion'));
+});
+
+test('recibo del portal (#1161, VEN-13): lo ganado es neto de una devolución parcial; cancelado conserva lo ganado', async () => {
+  const p = portalDePrueba();
+  try {
+    const a = await p.registrar('uid-a', '+524441112222');
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    const venta = await p.pedir('/api/ventas', { id: crypto.randomUUID(), cliente_id: a.body.id, lineas: [{ producto_id: PRODUCTO, cantidad: 2 }],
+      forma_pago: 'efectivo', efectivo: 50000, caja: 'Caja 1' });
+    assert.equal(venta.status, 201, JSON.stringify(venta.cuerpo));
+    const recibo = async () => (await p.llamar(`/api/portal/recibos/${venta.cuerpo.id}`, token('uid-a', '+524441112222'))).body;
+    const antes = await recibo();
+    assert.ok(antes.d_ganados > 0);
+    assert.equal(antes.d_bonos, 0);
+    const ticket = (await p.pedir(`/api/ventas/${venta.cuerpo.id}`)).cuerpo;
+    const r = await p.pedir(`/api/ventas/${venta.cuerpo.id}/lineas/${ticket.lineas[0].id}/cancelar`,
+      { id: crypto.randomUUID(), cantidad: 1, motivo: 'no le quedo', caja: 'Caja 1' });
+    assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+    const lote = p.db.prepare("select restante from dolarones_lotes where venta_id = ? and origen = 'compra'").get(venta.cuerpo.id) as { restante: number };
+    const despues = await recibo();
+    assert.ok(despues.d_ganados < antes.d_ganados, 'la devolución baja lo ganado');
+    assert.equal(despues.d_ganados, lote.restante, 'el recibo dice lo mismo que el saldo');
+    assert.equal((await p.pedir(`/api/ventas/${venta.cuerpo.id}/cancelar`, { motivo: 'prueba', caja: 'Caja 1' })).status, 200);
+    const cancelado = await recibo();
+    assert.equal(cancelado.cancelada, true);
+    assert.equal(cancelado.d_ganados, antes.d_ganados, 'cancelado: lo que se había ganado, marcado «cancelados»');
+  } finally { p.cerrar(); }
+});
+
+test('config del portal (#1161, VEN-14/PED-08): las tiendas de recoger salen de TIENDAS, en su orden', async () => {
+  const { TIENDAS } = await import('./cuentas.ts');
+  const p = portalDePrueba();
+  try {
+    const config = await p.llamar('/api/portal/config', '');
+    assert.deepEqual(config.body.tiendas, Object.entries(TIENDAS).map(([clave, t]) => ({ clave, nombre: t.nombre })));
+    // portal.html ya no escribe las tiendas: el select lo llena portal.js con esa lista.
+    const html = readFileSync('public/portal.html', 'utf8');
+    assert.match(html, /<select id="apartar-recoge" class="apartar-recoge"><\/select>/);
+    assert.match(readFileSync('public/portal.js', 'utf8'), /config\.tiendas\.map\(\(t\) => new Option\(t\.nombre, t\.clave\)\)/);
+  } finally { p.cerrar(); }
 });

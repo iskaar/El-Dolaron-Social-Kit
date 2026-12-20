@@ -129,7 +129,7 @@ Convención: todo cambio visual cuelga de `document.body.classList.add('rev')` e
 - La casilla «Seleccionar» pasa a un interruptor 28 px con etiqueta **«Elegir varias»** debajo; sin elegir, no estorba.
 - Etiqueta de estado de la tarjeta (chip, 16 px/700, borde 2 px, ícono + palabra):
   - Compartida: **«✓ Ya la compartiste»** (`--fondo-ok`, borde `--verde`).
-  - Otra persona la quiere (si `p.cola.length > 0`): **«⚠ Otra persona también la quiere»** (`--fondo-aviso`, texto `--aviso-texto`). Sin interesados: no se muestra nada (adiós «Sin interesados»).
+  - Otra persona la quiere (si en `p.cola` hay una anotación ajena, `otraLaQuiere`; #1161): **«⚠ Otra persona también la quiere»** (`--fondo-aviso`, texto `--aviso-texto`). Solo la suya: **«✓ Ya la anotaste»**. Sin interesados: no se muestra nada (adiós «Sin interesados»).
 - Error de foto (L185): **«No cargó la foto. Toca “Actualizar”.»**
 
 **A3. Pie de compartir (U2).**

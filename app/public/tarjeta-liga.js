@@ -5,9 +5,11 @@
  * Las funciones de formato (`rangoCorto`, `resumenSucursal`, `mensajeWhatsApp`) son puras (sin DOM) y se prueban en `src/tarjeta-liga.test.ts`.
  */
 import { TEMAS_TIENDA, escudoDataUrl } from './escudos-sucursales.js';
+import { ESCALONES } from './vender.js';
 
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-const ESCALONES_PCT = [7, 9, 11, 13];
+// #1161 (VEN-14): los porcentajes salen de ESCALONES (vender.js, la única definición), no de una copia.
+export const ESCALONES_PCT = ESCALONES.map((e) => e.pct);
 const pesosBolsa = (centavos) => `$${Math.floor((Number(centavos) || 0) / 100).toLocaleString('es-MX')}`;
 export const ANCHO_TARJETA = 1080;
 export const ALTO_TARJETA = 1350;
@@ -637,7 +639,8 @@ function dibujarSucursales(ctx, datos, { logoImg, escudos }) {
   ctx.moveTo(52, 1266);
   ctx.lineTo(ANCHO_TARJETA - 52, 1266);
   ctx.stroke();
-  pintarPie(ctx, 'EL DOLARÓN  ·  Soledad  ·  Avenida Salk  ·  Coronel Romero', 'Bono por meta alcanzada (no es comisión ni se suman) · Sin cifras de venta');
+  // #1161 (VEN-14): los nombres de las tiendas que trae la liga, no escritos a mano.
+  pintarPie(ctx, ['EL DOLARÓN', ...datos.sucursales.map((s) => s.nombre)].join('  ·  '), 'Bono por meta alcanzada (no es comisión ni se suman) · Sin cifras de venta');
 }
 
 /** Tarjeta 4:5 dedicada aparte para el grupo de revendedoras (solo escalones y porcentajes, cero pesos). */
