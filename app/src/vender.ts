@@ -1,6 +1,6 @@
 /** Vender por WhatsApp (#431): lecturas acotadas e interesados sin reservar existencias. */
 import { VENDIBLE, A_LA_VENTA, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
-import { registrarBusqueda } from './busqueda.ts';
+import { registrarBusqueda, coincidenPalabras, palabras } from './busqueda.ts';
 import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
 import { TIENDA_CENTRAL, esTienda, type Tienda } from './cuentas.ts';
 import { hayLlegadaSucursal } from './existencias.ts';   // T3-08 (#1161)
@@ -64,7 +64,9 @@ async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguie
   const llegada = sucursal && await hayLlegadaSucursal(env);   // T3-08 (#1161)
   const colSuc = llegada ? 'e.llegada_en' : 'e.actualizado_en';
   const fecha = sucursal ? colSuc : 'p.creado_en';
-  const filtroElegible = `${VENDIBLE} ${categoria ? 'and p.categoria = ?' : ''} ${q && !codigo ? "and instr(lower(p.nombre), lower(?)) > 0" : ''}`;
+  // #1095: cada palabra de la búsqueda (hasta 8) en el nombre o la marca, sin acentos ni apóstrofos, en cualquier orden.
+  const busca = q && !codigo ? coincidenPalabras(['p.nombre', 'p.marca'], q) : { sql: '', args: [] as string[] };
+  const filtroElegible = `${VENDIBLE} ${categoria ? 'and p.categoria = ?' : ''} ${busca.sql ? `and ${busca.sql}` : ''}`;
   const dia = new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10);
   const apertura = `${dia}T06:00:00.000Z`;
   const cierre = new Date(Date.parse(apertura) + 86_400_000).toISOString();
@@ -90,8 +92,8 @@ async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguie
         ${hoy ? `and ${fecha} >= ? and ${fecha} < ?` : ''}
         ${cursor ? `${sucursal ? `and ${colSuc} <= ?` : ''} and (${fecha}, p.rowid) < (?, ?)` : ''}
       order by ${fecha} desc, p.rowid desc limit ?`)
-      .bind(...(enSoledadCompartida ? [] : [...(categoria ? [categoria] : []), ...(q && !codigo ? [q] : [])]), ...(sucursal ? [f.tienda] : codigo ? [codigo] : []),
-        ...(enSoledadCompartida ? [...(categoria ? [categoria] : []), ...(q && !codigo ? [q] : [])] : []),
+      .bind(...(enSoledadCompartida ? [] : [...(categoria ? [categoria] : []), ...busca.args]), ...(sucursal ? [f.tienda] : codigo ? [codigo] : []),
+        ...(enSoledadCompartida ? [...(categoria ? [categoria] : []), ...busca.args] : []),
         ...(hoy ? [apertura, cierre] : []), ...(cursor ? [...(sucursal ? [cursor.fecha] : []), cursor.fecha, cursor.fila] : []), PAGINA)
       .all<Pieza>();
     hayMas = results.length === PAGINA;
@@ -342,6 +344,7 @@ async function listarPiezas(env: Env, url: URL, correo: string, revendedora: boo
   const compartida = marca === '1';
   if (orden !== null && tienda) return (orden === 'llamativo' ? llamativos : recomendar)(env, tienda, categoria, compartida, correo, revendedora);
   const codigo = /^ED-\d{1,10}$/i.test(q) ? q.toUpperCase() : null;
+  if (q && !codigo && !palabras(q).length) return json({ piezas: [], siguiente: null });   // #1095: solo apóstrofos = cero, no «todo»
   // Un código exacto ignora la tienda: la tarjeta dice dónde está, y prepararEnvio y «Me escribieron con un código» dependen de encontrarla.
   const { piezas, siguiente } = await recorrer(env, { q, codigo, categoria, hoy: hoy !== null, cursor, tienda: codigo ? null : tienda, compartida: compartida && !codigo });
   // Issue #1094: solo la búsqueda que nace de enviar el formulario (`registrar=1`), en su primera página. Con piezas por revisar y ninguna encontrada es «0_parcial».

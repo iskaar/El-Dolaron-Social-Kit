@@ -408,6 +408,71 @@ test('catalogo (Issue #241): busqueda ?q= por nombre, marca, codigo o talla sin 
   } finally { t.db.close(); }
 });
 
+test('catalogo (#1095): palabras sueltas en cualquier orden, sin acentos ni apóstrofos; solo apóstrofos o símbolos no traen todo', async () => {
+  const t = publica();
+  try {
+    const jeans = pieza(t, { nombre: 'Jeans', marca: "Levi's" });
+    const camisa = pieza(t, { nombre: 'Camisa polo', marca: 'Ralph Lauren', talla: 'M' });
+    const pantalon = pieza(t, { nombre: 'Pantalón de mezclilla', marca: 'Wrangler' });
+    pieza(t, { nombre: 'Jugo 100% manzana', marca: 'Tree_Top' });
+    const buscar = async (q: string) => (await leer(await t.llamar(`/api/catalogo?q=${encodeURIComponent(q)}`))).piezas.map((p: any) => p.codigo);
+    // «levis jeans» encuentra nombre «Jeans» marca «Levi's» (la consulta ya no es una sola subcadena)
+    for (const q of ['levis jeans', 'jeans levis', "Levi's jeans", 'LEVI’S  Jeans', 'levis', 'evi jea']) assert.deepEqual(await buscar(q), [jeans], q);
+    // nombre, marca, código y talla a la vez, en cualquier orden
+    assert.deepEqual(await buscar(`polo lauren ${camisa} m`), [camisa]);
+    assert.deepEqual(await buscar('ralph camisa'), [camisa]);
+    // todas son obligatorias
+    assert.deepEqual(await buscar('levis camisa'), []);
+    assert.deepEqual(await buscar('pantalon mezclilla'), [pantalon]);
+    assert.deepEqual(await buscar('PANTALÓN wrangler'), [pantalon]);
+    // % y _ son letras, no comodines; sin LIKE no hay límite de 50 bytes por patrón
+    assert.equal((await buscar('100%')).length, 1);
+    assert.equal((await buscar('tree_top')).length, 1);
+    assert.deepEqual(await buscar('%%'), []);
+    assert.deepEqual(await buscar('a_a'), []);
+    // sin palabras (solo apóstrofos): cero, nunca el catálogo entero
+    for (const q of ["'", "’’'", '` ´']) assert.deepEqual(await buscar(q), [], q);
+    const total = (await leer(await t.llamar("/api/catalogo?q=%27"))).total;
+    assert.equal(total, 0);
+    // más de 8 palabras: solo cuentan las primeras 8
+    assert.deepEqual(await buscar('jeans levis j e n s l v zzz'), [jeans]);
+  } finally { t.db.close(); }
+});
+
+test('catalogo (#1095): ?sugerencias=1 devuelve 5 filas sin total, tallas ni count(*), valida el valor y nunca registra una búsqueda', async () => {
+  const t = publica();
+  try {
+    const puntos: any[] = [];
+    (t.env as any).EVENTOS = { writeDataPoint: (p: unknown) => puntos.push(p) };
+    for (let i = 0; i < 8; i++) pieza(t, { nombre: 'Jeans', marca: "Levi's", talla: 'M' });
+    pieza(t, { nombre: 'Camisa', marca: 'Polo' });
+    const sqls: string[] = [];
+    const preparar = t.env.DB.prepare.bind(t.env.DB);
+    t.env.DB.prepare = (sql: string) => { sqls.push(sql); return preparar(sql); };
+    const r = await t.llamar('/api/catalogo?q=levis+jeans&sugerencias=1&tallas=1&registrar=1&pagina=2');
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('cache-control'), 'public, max-age=300');
+    const c = await leer(r);
+    assert.deepEqual(Object.keys(c), ['piezas']);
+    assert.equal(c.piezas.length, 5);
+    assert.ok(c.piezas.every((p: any) => p.nombre === 'Jeans' && p.marca === "Levi's"));
+    const consulta = sqls.filter((s) => s.includes('from productos p'));
+    assert.equal(consulta.length, 1, 'una sola lectura');
+    assert.ok(!/count\(|distinct/i.test(consulta[0]) && /limit \?/.test(consulta[0]) && !/offset/.test(consulta[0]), consulta[0]);
+    assert.equal(puntos.filter((p) => p.indexes[0] === 'busqueda').length, 0, 'sugerir no es buscar');
+    assert.deepEqual(Object.keys(c.piezas[0]).sort(), Object.keys((await leer(await t.llamar('/api/catalogo?q=levis'))).piezas[0]).sort(), 'la misma forma de pieza');
+    // Sin q, también 5; con pocas coincidencias, las que haya.
+    assert.equal((await leer(await t.llamar('/api/catalogo?sugerencias=1'))).piezas.length, 5);
+    assert.equal((await leer(await t.llamar('/api/catalogo?q=polo&sugerencias=1'))).piezas.length, 1);
+    assert.deepEqual((await leer(await t.llamar("/api/catalogo?q=%27&sugerencias=1"))).piezas, []);
+    for (const v of ['0', '2', 'true', '']) assert.equal((await t.llamar(`/api/catalogo?q=jeans&sugerencias=${v}`)).status, 400, v);
+    // El resto de la ruta sigue igual: total y tallas solo en la búsqueda completa.
+    const completa = await leer(await t.llamar('/api/catalogo?q=jeans&tallas=1'));
+    assert.equal(completa.total, 8);
+    assert.deepEqual(completa.tallas, ['M']);
+  } finally { t.db.close(); }
+});
+
 test('catalogo (Issue #526): ?recorte=1 lista solo piezas con recorte listo y revisado, con total, q y cursor', async () => {
   const t = publica();
   try {
