@@ -2,6 +2,7 @@
 // Issue #946 (H7): el reintento tardío del catálogo no agrega la pieza a otro ticket, la descarga tiene límite de tiempo y candado,
 // y el arranque no la espera. Trozos reales de public/caja.html en un contexto simulado (como caja-en-mano.test.ts).
 import test from 'node:test';
+import { folioDeCajaQr } from '../public/venta.js';   // #1134: agregarCodigo lo usa
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -34,7 +35,7 @@ function montar(piezas: any[], { existencia = null as any, apartar = [] as unkno
   let liberar!: () => void;
   const descarga = new Promise<void>((r) => { liberar = r; });
   const contexto: Record<string, unknown> = {
-    $, cerrarPaneles() {}, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, avisoDondeHay, puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, ...PUERTA,
+    $, cerrarPaneles() {}, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, folioDeCajaQr, avisoExistencia, avisoDondeHay, puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, ...PUERTA,
     fetch: () => Promise.resolve({ ok: true, json: async () => existencia }),
     precioHoy: (p: any) => p.precio, navigator: { onLine: true }, cargarPedido() {}, buscarSocio() {}, cargarCatalogo: () => descarga, pintar() {},
     sonar: (t: string) => sonidos.push(t), TONO_RECHAZO: 'rechazo', TONO_PIEZA: 'pieza', ofrecerEnMano() {}, ocultarEnMano() {},

@@ -1,6 +1,7 @@
 // node --test src/caja-en-mano.test.ts
 // Issue #832: «La tengo en la mano: venderla» en la caja. La regla vive en public/venta.js; el cableado de pantalla se ejecuta aquí con un DOM mínimo.
 import test from 'node:test';
+import { folioDeCajaQr } from '../public/venta.js';   // #1134: agregarCodigo lo usa
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -56,7 +57,7 @@ function montar(piezas: any[], { enLinea = true } = {}) {
   const pintados: number[] = [];
   const red = { onLine: enLinea };
   const contexto: Record<string, unknown> = {
-    $, cerrarPaneles() {}, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, avisoDondeHay, fetch: () => new Promise(() => {}), puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, ...PUERTA,
+    $, cerrarPaneles() {}, catalogo, agregarYMarcar, leerMultiplicador, codigoDeDigitos, folioDeCajaQr, avisoExistencia, avisoDondeHay, fetch: () => new Promise(() => {}), puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, ...PUERTA,
     precioHoy: (p: any) => p.precio, navigator: red, cargarPedido() {}, buscarSocio() {}, cargarCatalogo: async () => {},
     pintar: () => pintados.push(1), sonar() {}, TONO_RECHAZO: {}, escapar: String, pesos: String, moverSugerencia, esBusquedaPorTexto, TONO_PIEZA: {}, document: { createElement: () => elemento() },
   };

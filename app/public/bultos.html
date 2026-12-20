@@ -226,6 +226,7 @@ import { escucharLector } from '/lector.js';
 import { tsplBulto, tsplCajaMayoreo, conectarEtiquetera, etiqueteraLista, mandarTspl, errorEnvio } from '/etiquetera.js';
 import { agruparLineas, contadores, DIAS_BULTO_ATRASADO, textoDias, recibeCompleto as puedeRecibirCompleto } from '/bultos-lista.js';
 import { TAMANOS, MAX_IGUALES, CONFIRMA_CADUCIDAD } from '/mayoreo-tamanos.js';
+import { folioDeCajaQr } from '/venta.js';
 import qrcode from '/vendor/qrcode-generator.js';
 
 const $ = (id) => document.getElementById(id);
@@ -682,7 +683,7 @@ $('rechazadas').addEventListener('click', async (e) => {
 });
 /** Lo escaneado o escrito en Recibir: un folio abre su bulto; lo demás es una pieza. */
 function entrada(texto) {
-  const t = texto.trim();
+  const t = folioDeCajaQr(texto) ?? texto.trim();   // #1134: el QR de una caja de mayoreo es su folio (y el servidor dice que no se recibe)
   $('folio').value = '';
   if (!t || hayAviso()) return;
   if (/^BU-?[A-HJ-NP-Z2-9]{5}$/i.test(t)) abrirBulto(t); else filaRecibir.meter({ codigo: t });

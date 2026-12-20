@@ -794,7 +794,7 @@ import { CATEGORIAS_GASTO } from '/categorias.js';
 import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAlcanza, mixtoValido, montosRapidos, montoTransferidoRazonable, dolaronesGanados, pagoConDolarones, conflictoSocioVale, MINIMO_REGALO, descuentoDe, TOPE_DESCUENTO, TOPE_DESCUENTO_CAJERO, TICKET_VIGENTE_MS, huellaTicket, DENOMINACIONES, contadoDe, promoInauguracion, letreroPromo, desfaseReloj, anticipoDePedido, transferenciaDe, CLAVE_DESDE, BANCOS, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin,
   esBusquedaPorTexto, avisoExistencia, avisoDondeHay, moverSugerencia, cancelarPideConfirmar, nVentas, avisoCorteSinEnviar, gastoRequiereDueno, pesosExactos, centavosDeTexto, alertaConteo,
   MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada, pedidoPideSocio,
-  hayCajaMayoreo, renglonDeCaja, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO, CAJA_MAYOREO_SIN_DOLARONES } from '/venta.js';
+  hayCajaMayoreo, renglonDeCaja, folioDeCajaQr, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO, CAJA_MAYOREO_SIN_DOLARONES } from '/venta.js';
 import { abrirCamara } from '/camara.js';
 import { textoFaltaDolarones } from '/dolarones-faltan.js';   // CRE-01 (#1161)
 import {
@@ -1580,6 +1580,9 @@ function agregarCodigo(leido, reintento = false) {
   // catálogo con esa forma se cobra como siempre; solo un texto sin pieza y con la forma exacta del folio es un bulto.
   // #1134: puede ser una caja de mayoreo (se cobra completa) o un bulto a sucursal (se recibe en /bultos, no se cobra): lo dice el servidor.
   if (!pieza && /^BU-[A-HJ-NP-Z2-9]{5}$/i.test(codigo.trim())) return agregarCajaMayoreo(codigo.trim().toUpperCase(), cantidad);
+  // #1134: el lector es 2D y puede leer el QR de la etiqueta de la caja (la URL de su página) en vez de las barras: entra como su folio.
+  const folioQr = folioDeCajaQr(codigo);
+  if (folioQr) return agregarCajaMayoreo(folioQr, cantidad);
   // #1134: con una caja de mayoreo en el ticket no entra nada más (ni una pieza que no esté en el catálogo: sería buscarla para rechazarla).
   if (hayCajaMayoreo(lineas)) {
     $('aviso').textContent = CAJA_MAYOREO_SOLA;

@@ -9,7 +9,7 @@ import { runInNewContext } from 'node:vm';
 import { PUERTA } from './prueba-caja.ts';
 import { montar as montarCobro, tick } from './prueba-cobro.ts';
 import { agregarYMarcar, leerMultiplicador, avisoExistencia, avisoDondeHay, puedeVenderEnMano, esGenerico, MOTIVOS_EN_MANO, SIN_RED_EN_MANO, totales,
-  hayCajaMayoreo, renglonDeCaja, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO, CAJA_MAYOREO_SIN_DOLARONES } from '../public/venta.js';
+  hayCajaMayoreo, renglonDeCaja, folioDeCajaQr, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO, CAJA_MAYOREO_SIN_DOLARONES } from '../public/venta.js';
 import { codigoDeDigitos } from '../public/code128.js';
 import { MENSAJE_CAJA_SOLA } from './mayoreo.ts';
 
@@ -36,7 +36,7 @@ function montar({ respuesta = { status: 200, cuerpo: CAJA } as { status: number;
   const peticiones: string[] = [];
   const llamadas: string[] = [];
   const contexto: Record<string, unknown> = {
-    $, cerrarPaneles() {}, catalogo: new Map(piezas.map((p) => [p.codigo, p])), agregarYMarcar, leerMultiplicador, codigoDeDigitos, avisoExistencia, avisoDondeHay, puedeVenderEnMano, esGenerico,
+    $, cerrarPaneles() {}, catalogo: new Map(piezas.map((p) => [p.codigo, p])), agregarYMarcar, leerMultiplicador, codigoDeDigitos, folioDeCajaQr, avisoExistencia, avisoDondeHay, puedeVenderEnMano, esGenerico,
     MOTIVOS_EN_MANO, SIN_RED_EN_MANO, Map, Date, Math, encodeURIComponent, ...PUERTA,
     fetch: (url: string) => {
       peticiones.push(url);
@@ -63,6 +63,29 @@ test('venta.js: el renglón de una caja lleva su folio y su precio fijo, y el ti
   assert.equal(hayCajaMayoreo([{ codigo: 'ED-000001', cantidad: 1 }]), false);
   assert.equal(hayCajaMayoreo([{ ...r, cantidad: 1 }]), true);
   assert.equal(totales(agregarYMarcar([], r)).total, 360_000);
+});
+
+test('#1134 folioDeCajaQr: la URL del QR de la etiqueta da el folio; cualquier otra cosa, null', () => {
+  for (const url of [`https://eldolaron.com/mayoreo?caja=${FOLIO}`, `http://eldolaron.com/mayoreo?caja=${FOLIO}`, `https://www.eldolaron.com/mayoreo/?caja=${FOLIO}`,
+    `HTTPS://ELDOLARON.COM/MAYOREO?CAJA=${FOLIO}`, `https://eldolaron.com/mayoreo?caja=${FOLIO.toLowerCase()}`, `  eldolaron.com/mayoreo?caja=${FOLIO}  `,
+    `https://eldolaron.com/mayoreo?utm_source=grupo&caja=${FOLIO}&x=1#caja`]) assert.equal(folioDeCajaQr(url), FOLIO, url);
+  for (const otro of [FOLIO, '', null, undefined, 'https://eldolaron.com/', `https://eldolaron.com.mx/mayoreo?caja=${FOLIO}`, `https://otro.com/eldolaron.com/mayoreo?caja=${FOLIO}`,
+    `https://dolarones.eldolaron.com/mayoreo?caja=${FOLIO}`, `https://eldolaron.com/catalogo?caja=${FOLIO}`, `https://eldolaron.com/mayoreo/x?caja=${FOLIO}`,
+    'https://eldolaron.com/mayoreo?caja=BU-T382O', 'https://eldolaron.com/mayoreo?caja=BU-T382XX', 'https://eldolaron.com/mayoreo?caja=BUT382X',
+    `https://eldolaron.com/mayoreo?xcaja=${FOLIO}`, `https://eldolaron.com/mayoreo#caja=${FOLIO}`]) assert.equal(folioDeCajaQr(otro), null, String(otro));
+});
+
+test('#1134 escanear el QR de la caja (el lector 2D lee la URL): entra igual que el folio, un solo renglón; otra URL sigue como hoy', async () => {
+  const c = montar();
+  assert.equal(c.escanear(`https://eldolaron.com/mayoreo?caja=${FOLIO}`), 'caja');
+  await cola();
+  assert.deepEqual(c.peticiones, [`/api/mayoreo/caja?folio=${FOLIO}`]);
+  assert.deepEqual(resumen(c), [[FOLIO, 1, 360_000, FOLIO]]);
+  assert.deepEqual(c.sonidos, ['pieza']);
+  const otra = montar();
+  assert.equal(otra.escanear(`https://eldolaron.com/catalogo?caja=${FOLIO}`), false);
+  assert.deepEqual([otra.peticiones, otra.lineas().length, otra.sonidos], [[], 0, ['rechazo']]);
+  assert.match(otra.aviso.textContent, /^Código no encontrado: /);
 });
 
 test('escanear la etiqueta de una caja publicada: entra un solo renglón al precio fijo, con su aviso y el sonido de pieza', async () => {
@@ -236,4 +259,18 @@ test('regla de Isaac (20/12/2026): con socio o vale en el ticket la caja no entr
   assert.match(entre('async function buscarSocio(', 'const esVale ='), /if \(hayCajaMayoreo\(lineas\)\) \{[\s\S]*CAJA_MAYOREO_SIN_DOLARONES/);
   assert.match(fuente, /if \(!previo && !hayCajaMayoreo\(lineas\) && debePreguntarSocio\(socio, navigator\.onLine\)\)/);
   assert.match(fuente, /anticipo \|\| hayCajaMayoreo\(lineas\) \? '' : textoFaltaDolarones\(/);
+});
+
+test('#1134 en /bultos (Recibir), el QR de una caja de mayoreo escrito por el lector en el campo abre su folio: el servidor dice lo mismo que con el folio', () => {
+  const html = readFileSync('public/bultos.html', 'utf8').replace(/\r\n/g, '\n');
+  const i = html.indexOf('function entrada(texto) {');
+  const codigo = html.slice(i, html.indexOf('\n}\n', i) + 2);
+  const abiertos: string[] = [], piezas: string[] = [];
+  const campo = { value: 'x' };
+  const entrada = runInNewContext(`${codigo}; entrada`, { folioDeCajaQr, $: () => campo, hayAviso: () => false,
+    abrirBulto: (f: string) => abiertos.push(f), filaRecibir: { meter: ({ codigo: c }: { codigo: string }) => piezas.push(c) } });
+  entrada(`https://eldolaron.com/mayoreo?caja=${FOLIO}`);
+  entrada(FOLIO);
+  entrada('https://eldolaron.com/catalogo');   // otra URL: como hoy, a la fila de piezas
+  assert.deepEqual([abiertos, piezas], [[FOLIO, FOLIO], ['https://eldolaron.com/catalogo']]);
 });

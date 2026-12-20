@@ -479,6 +479,17 @@ export function esBusquedaPorTexto(texto) {
 }
 
 /**
+ * #1134: el folio de una caja de mayoreo leído de su QR (`https://eldolaron.com/mayoreo?caja=BU-XXXXX`, etiqueta de /bultos); null si el
+ * texto no es esa URL. El lector de la caja es 2D y puede tomar el QR en vez de las barras: con esto entra igual que el folio. Estricto en
+ * sitio, ruta y alfabeto del folio; tolera http, www., mayúsculas (un lector con Bloq Mayús) y otros parámetros. El servidor decide lo demás.
+ */
+export function folioDeCajaQr(texto) {
+  const m = String(texto ?? '').trim()
+    .match(/^(?:https?:\/\/)?(?:www\.)?eldolaron\.com\/mayoreo\/?\?(?:[^#]*&)?caja=(BU-[A-HJ-NP-Z2-9]{5})(?:[&#].*)?$/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
+/**
  * Genérico por precio de una sucursal (#980): SK<N> o CR<N>. Muchas piezas llevan la misma etiqueta y su existencia viene de un conteo a
  * mano, así que escanearlo dos veces son dos piezas, no la misma: «La tengo en la mano» acepta varias y también con existencia parcial.
  */
