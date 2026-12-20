@@ -80,8 +80,10 @@ async function armarTicket(env: Env, g: FilaTicket) {
     .bind(g.pedido_id).all<{ nombre: string; importe: number }>();
   // De `reembolsado` (que cuenta desde que se guarda la intención), lo que Mercado Pago aún no devuelve: pendiente o fallido. Un duplicado no
   // cuenta en `reembolsado` (es otro pago), así que tampoco aquí.
-  const pendiente = await env.DB.prepare(`select coalesce(sum(importe), 0) as n from reembolsos_en_linea where pedido_id = ? and motivo <> 'duplicado'
-    and estado <> 'hecho'`).bind(g.pedido_id).first<{ n: number }>();
+  // `aparte`: lo que gerencia marcó como resuelto, que devuelve por su cuenta y no por Mercado Pago.
+  const pendiente = await env.DB.prepare(`select coalesce(sum(case when estado <> 'hecho' then importe end), 0) as n,
+      coalesce(sum(case when id in (select id from reembolsos_resueltos) then importe end), 0) as aparte
+    from reembolsos_en_linea where pedido_id = ? and motivo <> 'duplicado'`).bind(g.pedido_id).first<{ n: number; aparte: number }>();
   const muerto = p.estado === 'cancelado' || p.estado === 'vencido';
   const estado: EstadoTicket = g.pago === 'reembolsado' ? 'cancelado'
     : g.pago === 'creado' ? (p.estado === 'apartado' && p.vence_en > new Date().toISOString() ? 'por_pagar' : 'cancelado')
@@ -98,6 +100,7 @@ async function armarTicket(env: Env, g: FilaTicket) {
     // con el pago aplicado lo conserva); `por_reembolsar`: de `reembolsado`, lo que aún no sale de Mercado Pago. Con esto el ticket no afirma ni
     // «no te cobramos» ni «te devolvimos» sin saberlo.
     cobrado: g.pago !== 'creado', sin_reembolsar: g.pagado - g.reembolsado, por_reembolsar: pendiente?.n ?? 0,
+    ...(pendiente?.aparte ? { devuelto_aparte: pendiente.aparte } : {}),
     entrega: p.entrega, recoge_en_nombre: p.recoge_en_nombre, viernes_envio: p.entrega === 'envio' ? p.viernes_envio : null, guia: p.guia,
     // `codigos` (#1130): las piezas que retiene, para que el navegador sepa si una compra nueva choca con este pedido (no son dato personal).
     ...(estado === 'por_pagar' ? { url_pago: g.url_pago, codigos: p.lineas.map((l) => l.codigo) } : {}),
@@ -422,8 +425,8 @@ const HORAS_REINTENTO_FALLIDO = 6;
  * un `fallido` sigue siendo dinero que se le debe al cliente. Dos corridas pueden cruzarse (cron y `waitUntil`): mandar dos veces es inocuo
  * por la llave, y cada cambio es un update con el estado que se leyó en el SQL, así que cuenta y avisa solo la corrida cuyo update cambió la
  * fila. Nunca lanza; devuelve cuántas quedaron `hecho`.
- * ponytail: un fallido que nunca pasará (pago ya reembolsado a mano por completo) se reintenta cada 6 horas para siempre; es inocuo (Mercado
- * Pago lo rechaza). Mejora: que gerencia lo marque resuelto.
+ * Un fallido que nunca pasará se reintenta cada 6 horas hasta que gerencia lo marca como resuelto (`resolverReembolso`). Si el reintento que ya
+ * iba en camino sí pasa, se avisa a gerencia para que no lo devuelva otra vez.
  */
 export async function ejecutarReembolsos(env: Env): Promise<number> {
   if (!mpActivo(env)) return 0;   // sin secretos `reembolsar` falla siempre: no se gastan intentos
@@ -440,6 +443,9 @@ export async function ejecutarReembolsos(env: Env): Promise<number> {
           const hecho = await env.DB.prepare("update reembolsos_en_linea set estado = 'hecho', actualizado_en = ?2 where id = ?1 and estado = ?3")
             .bind(r.id, ahora, r.estado).run();
           if (hecho.meta.changes) hechos++;
+          else if (await env.DB.prepare('select 1 as x from reembolsos_resueltos where id = ?').bind(r.id).first())
+            await aGerencia(env, 'El reembolso sí pasó', `Mercado Pago sí reembolsó ${pesosExactos(r.importe)} del pedido P-${r.folio} mientras lo marcabas como resuelto. `
+              + 'No se lo devuelvas al cliente otra vez.', '/pedidos');
           continue;
         }
         const fila = await env.DB.prepare(`update reembolsos_en_linea set intentos = intentos + 1, actualizado_en = ?2,
@@ -449,7 +455,7 @@ export async function ejecutarReembolsos(env: Env): Promise<number> {
           // No invita a reembolsar a mano: la app sigue con su llave, y uno a mano más un reintento que pase devolvería dos veces.
           await aGerencia(env, 'Reembolso fallido', `No se pudo reembolsar ${pesosExactos(r.importe)} del pedido P-${r.folio}. `
             + `La app lo vuelve a intentar sola cada ${HORAS_REINTENTO_FALLIDO} horas. No lo reembolses a mano en Mercado Pago: se podría reembolsar dos veces. `
-            + 'Revisa que la cuenta de Mercado Pago tenga saldo disponible.');
+            + 'Revisa que la cuenta de Mercado Pago tenga saldo disponible. Si no va a pasar, márcalo como resuelto en Pedidos y después devuélvelo tú.', '/pedidos');
       } catch (error) {
         console.error(JSON.stringify({ mensaje: 'reembolso en línea fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
       }
@@ -669,6 +675,41 @@ export async function cancelarYReembolsar(folio: number, env: Env, ctx: Executio
     conciliarSeguro(env, { productoIds: piezas.map((x) => x.producto_id) }),
   ]));
   return json({ pedido: await pedidoPor(env, 'id = ?', p.id) });
+}
+
+/**
+ * Los reembolsos que Mercado Pago no aceptó (`fallido`), para que gerencia los vea en Pedidos: los más viejos primero. El pedido suele estar
+ * cancelado o vencido, así que no sale en las demás listas.
+ */
+export async function reembolsosFallidos(env: Env) {
+  const { results } = await env.DB.prepare(`select r.id, r.importe, r.motivo, r.nombre, r.intentos, r.creado_en, p.folio, p.cliente, p.telefono
+    from reembolsos_en_linea r join pedidos p on p.id = r.pedido_id where r.estado = 'fallido' order by r.creado_en, r.id limit 100`).all();
+  return results;
+}
+
+/**
+ * `POST /api/pedidos/:folio/resolver-reembolso { id }` (#1118): gerencia se hace cargo de un reembolso que Mercado Pago no aceptó. La app deja de
+ * intentarlo (queda `hecho`, con quién y cuándo) y DESPUÉS gerencia lo devuelve por su cuenta: en ese orden, un reintento no lo devuelve dos
+ * veces. Solo un `fallido` de ese folio, con la condición en SQL: si el reintento pasó antes, o alguien más ya lo marcó, 409 y nada cambia. No
+ * mueve el saldo, el libro ni `reembolsado` (cuenta desde que se pidió).
+ */
+export async function resolverReembolso(folio: number, request: Request, env: Env, correo: string, gerencia: boolean): Promise<Response> {
+  if (!gerencia) return json({ error: 'Tu cuenta no tiene permiso para esto.' }, 403);
+  const cuerpo = await request.json().catch(() => null) as { id?: unknown } | null;
+  const id = typeof cuerpo?.id === 'string' ? cuerpo.id : '';
+  const r = await env.DB.prepare('select r.estado from reembolsos_en_linea r join pedidos p on p.id = r.pedido_id where r.id = ? and p.folio = ?')
+    .bind(id, folio).first<{ estado: string }>();
+  if (!r) return json({ error: 'Ese reembolso no existe.' }, 404);
+  const ahora = new Date().toISOString();
+  const [marcado] = await env.DB.batch([
+    env.DB.prepare(`insert into reembolsos_resueltos (id, resuelto_en, resuelto_por) select id, ?2, ?3 from reembolsos_en_linea
+      where id = ?1 and estado = 'fallido' on conflict (id) do nothing`).bind(id, ahora, correo),
+    env.DB.prepare(`update reembolsos_en_linea set estado = 'hecho', actualizado_en = ?2 where id = ?1 and estado = 'fallido'`).bind(id, ahora),
+  ]);
+  if (!marcado.meta.changes)
+    return json({ error: r.estado === 'pendiente' ? 'La app todavía está intentando este reembolso. Espera a que termine.'
+      : 'Este reembolso ya se hizo o alguien más ya lo marcó. No lo devuelvas otra vez sin revisarlo.' }, 409);
+  return json({ ok: true });
 }
 
 const APLICAR_POR_CORRIDA = 20;

@@ -24,6 +24,18 @@ import { gananciasDe, mesesDe, inicioMesTienda, codigoDeRespuesta } from '../pub
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FORMAS_PAGO = new Set(['efectivo', 'tarjeta', 'transferencia']);
 export const DIAS_APARTADO = 7;
+/** Días de apartado para recoger por tienda (cuando /cm no ha guardado un valor propio). */
+export const DIAS_APARTADO_TIENDA: Partial<Record<Tienda, number>> = { salk: 15 };
+export const claveDiasApartado = (tienda: Tienda) => `apartado_dias_${tienda}`;
+export const diasApartadoBase = (tienda: Tienda) => DIAS_APARTADO_TIENDA[tienda] ?? DIAS_APARTADO;
+/** Días vigentes para un apartado para recoger en `tienda`; envío y otros modos siguen con `DIAS_APARTADO`. */
+export async function diasApartadoDe(env: Env, tienda: string | null | undefined, entrega: string): Promise<number> {
+  if (entrega !== 'tienda' || !tienda || !esTienda(tienda)) return DIAS_APARTADO;
+  const fila = await env.DB.prepare('select valor from config where clave = ?')
+    .bind(claveDiasApartado(tienda)).first<{ valor: string }>();
+  const n = Number(fila?.valor);
+  return Number.isInteger(n) && n >= 1 && n <= 90 ? n : diasApartadoBase(tienda);
+}
 /**
  * #1010: el plazo en días termina en el ÚLTIMO milisegundo del día de tienda (UTC-6 fijo) `dias` días después del día de `momento`.
  * No es la medianoche siguiente: `vence_en <= ahora` del cron sigue falso todo ese día (hasta su último ms), y la fecha que ven la caja y el cliente (zona
@@ -451,9 +463,10 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
 
   const momento = new Date();
   const ahora = momento.toISOString();
+  const dias = await diasApartadoDe(env, recogeEn, entrega);
   const base = new Date(momento.getTime() + (modo === 'portal' ? HORAS_PORTAL * 3_600_000 : modo === 'revendedora' ? HORAS_REVENDEDORA * 3_600_000
-    : modo === 'en-linea' ? MINUTOS_EN_LINEA * 60_000 : DIAS_APARTADO * 86_400_000));
-  const vence = modo === 'caja' ? finDelDia(momento, DIAS_APARTADO) : base;   // saldo_vence_en sigue contando desde `base`
+    : modo === 'en-linea' ? MINUTOS_EN_LINEA * 60_000 : dias * 86_400_000));
+  const vence = modo === 'caja' ? finDelDia(momento, dias) : base;   // saldo_vence_en sigue contando desde `base`
   try {
     await env.DB.batch([
       env.DB.prepare(
@@ -534,7 +547,9 @@ async function listarPedidos(env: Env, gerencia: boolean, tienda: string): Promi
     `estado != 'apartado', case when estado = 'apartado' then vence_en else '' end, actualizado_en desc`), donde, args);
   // #609: el pago que reporto la revendedora y la tienda aun no revisa, junto a su apartado.
   const reportes = await reportesPendientes(env);
-  return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null })) });
+  return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null })),
+    // #1118: solo gerencia ve (y resuelve) los reembolsos que Mercado Pago no aceptó.
+    ...(gerencia ? { reembolsos: await (await import('./en-linea.ts')).reembolsosFallidos(env) } : {}) });
 }
 
 /** Apartar como revendedora (#575): `POST /api/vender/apartar`. */
@@ -939,7 +954,7 @@ async function cancelarSuyo(folio: number, env: Env, ctx: ExecutionContext, vend
 
 /** Un movimiento tiene ID del navegador y contenido fijo: una respuesta perdida no cobra ni aparta dos veces. */
 async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Request,
-  env: Env, ctx: ExecutionContext, correo: string, terminal: string): Promise<Response> {
+  env: Env, ctx: ExecutionContext, correo: string, terminal: string, cajaFija?: string): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
   if (!UUID.test(id)) return json({ error: 'Identificador inválido.' }, 400);
@@ -947,7 +962,7 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   const cantidad = Number(cuerpo.cantidad);
   const importe = Number(cuerpo.importe);
   const formaPago = String(cuerpo.forma_pago ?? '');
-  const caja = tipo === 'abono' ? await cajaDe(env, correo, cuerpo.caja, terminal) : '';
+  const caja = tipo === 'abono' ? cajaFija ?? await cajaDe(env, correo, cuerpo.caja, terminal) : '';
   if (tipo === 'pieza' && (!UUID.test(productoId) || !Number.isInteger(cantidad) || cantidad < 1 || cantidad > 999))
     return json({ error: 'Pieza o cantidad inválida.' }, 400);
   if (tipo === 'abono' && (!Number.isSafeInteger(importe) || importe <= 0 || !FORMAS_PAGO.has(formaPago) || !caja))
@@ -986,8 +1001,9 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   const reportado = tipo === 'abono' && vencido && !!await env.DB.prepare("select 1 as x from pagos_reportados where pedido_id = ? and estado = 'pendiente'").bind(pedido.id).first();
   if ((pedido.entrega !== 'envio' && !abonoEnTienda) || pedido.estado !== 'apartado' || pedido.liquidado_en || (vencido && !reportado))
     return json({ error: 'El paquete ya no está abierto o venció. Actualiza la lista.' }, 409);
-  const base = new Date(momento.getTime() + DIAS_APARTADO * 86_400_000);   // saldo_vence_en sigue contando desde aquí
-  const vence = finDelDia(momento, DIAS_APARTADO);
+  const dias = await diasApartadoDe(env, pedido.recoge_en, pedido.entrega);
+  const base = new Date(momento.getTime() + dias * 86_400_000);   // saldo_vence_en sigue contando desde aquí
+  const vence = finDelDia(momento, dias);
   let precio = 0;
   let precioCatalogo = 0;
   let origen: string = TIENDA_CENTRAL;
@@ -1068,6 +1084,21 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   if (tipo === 'abono') ctx.waitUntil(confirmarEnChat(env, pedido.id, id, importe));
   return (await reintento())!;
 }
+
+/** #1154: lo que entra por transferencia a un apartado de WhatsApp y confirma Banxico no está en ningún cajón (como CAJA_EN_LINEA). */
+export const CAJA_WHATSAPP = 'whatsapp';
+/** Quién registra ese abono: no es una cuenta. */
+export const AUTOR_BANXICO = 'banxico';
+
+/**
+ * Abono que registra el sistema cuando Banxico confirmó la transferencia de un pago reportado por WhatsApp (#1154, cep.ts).
+ * Es el MISMO movimiento que registra la tienda (`moverPaquete`): mismas guardas, misma clave única, acepta el reporte en su batch y
+ * confirma en el chat. Solo cambian quién (AUTOR_BANXICO) y dónde (CAJA_WHATSAPP). `cuerpo`: { id, importe, clave_rastreo,
+ * monto_transferido, banco_emisor, comprobante_key, fecha_comprobante }.
+ */
+export const abonoVerificado = (folio: number, cuerpo: Record<string, unknown>, env: Env, ctx: ExecutionContext): Promise<Response> =>
+  moverPaquete(folio, 'abono', new Request('https://tienda.interno/abono', { method: 'POST', body: JSON.stringify({ ...cuerpo, forma_pago: 'transferencia' }) }),
+    env, ctx, AUTOR_BANXICO, '', CAJA_WHATSAPP);
 
 /**
  * «Pago confirmado» en el chat (#1154): solo si el movimiento aceptó un pago reportado y el pedido lo hizo el asistente de WhatsApp
@@ -1193,7 +1224,7 @@ const deOtraTienda = (env: Env, folio: number, tienda: string) => env.DB.prepare
 
 /** null = la ruta no es de pedidos. El permiso (CAJA) ya lo cobro cuentas.ts. `gerencia` y `tienda` salen de la cuenta de Access, nunca del navegador. */
 export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionContext, pathname: string, correo: string, tienda: string, gerencia = false): Promise<Response | null> {
-  const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|cancelar-en-linea|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
+  const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|cancelar-en-linea|resolver-reembolso|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
   if (!m) return null;
   const metodo = request.method;
   const folio = m[1] === undefined ? null : Number(m[1]);
@@ -1225,6 +1256,8 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
   } else if (m[2] === 'cancelar-en-linea') {
     // #1118: vive en en-linea.ts, que importa este módulo; la importación al llamar evita el ciclo al cargar (en-linea.ts usa constantes de aquí).
     if (metodo === 'POST') return (await import('./en-linea.ts')).cancelarYReembolsar(folio, env, ctx, correo, gerencia);
+  } else if (m[2] === 'resolver-reembolso') {
+    if (metodo === 'POST') return (await import('./en-linea.ts')).resolverReembolso(folio, request, env, correo, gerencia);   // #1118
   } else if (m[2] === 'rechazar-pago') {
     if (metodo === 'POST') return rechazarPago(folio, request, env, correo, ctx);
   } else if (m[2] === 'validar-entrega') {

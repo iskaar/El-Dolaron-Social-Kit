@@ -972,6 +972,52 @@ test('«Entregado sin validar»: la sección solo aparece con pedidos en línea 
   assert.equal(vacia('lista-sin-validar').innerHTML, '');
 });
 
+/** El bloque de «Reembolsos que no pasaron» (#1118) con su lista, su ventana y lo que se mandó al servidor. */
+function bloqueReembolsos(reembolsos: any[], fetch: (ruta: string, o: any) => Promise<any> = async () => ({ ok: true, json: async () => ({}) }), busca = '') {
+  const bloque = fuente.slice(fuente.indexOf('let reembolsos = [];'), fuente.indexOf('/** «Ver pagos» (#878)'));
+  const el: Record<string, any> = { 'buscar-pedido': { value: busca, addEventListener() {} } };
+  const $ = (id: string) => (el[id] ??= { showModal() {}, close() { this.cerrar?.(); }, addEventListener(tipo: string, fn: any) { this[tipo === 'close' ? 'cerrar' : tipo] = fn; } });
+  const avisos: string[] = [];
+  let alClic: any;
+  let recargas = 0;
+  const { pintar } = runInNewContext(`${bloque}\n({ pintar: (r) => { reembolsos = r; pintarReembolsos(); } })`, {
+    document: { querySelector: () => ({ addEventListener: (_: string, fn: any) => { alClic = fn; } }) }, $, JSON, pesos: (n: number) => `$${n / 100}`, fetch,
+    escapar: (t: string) => String(t).replace(/</g, '&lt;'), fecha: (x: string) => x.slice(0, 10), coincide: (r: any, q: string) => !q || `P-${r.folio}` === q,
+    decir: (_: string, t: string) => avisos.push(t), cargarLista: () => { recargas++; } });
+  pintar(reembolsos);
+  return { $, avisos, recargas: () => recargas, tocar: (id: string) => alClic({ target: { closest: () => ({ dataset: { resolver: id }, focus() {} }) } }) };
+}
+const SIN_PASAR = { id: 'cancelado:a1', folio: 9, cliente: 'Ana <b>', telefono: '4441112222', importe: 25000, intentos: 3, creado_en: '2026-12-14T18:00:00.000Z' };
+
+test('«Reembolsos que no pasaron»: la sección solo sale si hay alguno que coincida, con su cliente escapado y su botón', () => {
+  const { $ } = bloqueReembolsos([SIN_PASAR]);
+  assert.equal($('titulo-reembolsos').hidden, false);
+  const lista = $('lista-reembolsos').innerHTML as string;
+  assert.match(lista, /P-9.*Ana &lt;b>.*Faltan por devolver \$250.*3 intentos desde el 2026-12-14/s);
+  assert.match(lista, /data-resolver="cancelado:a1">Marcar como resuelto</);
+  for (const vacia of [bloqueReembolsos([]), bloqueReembolsos([SIN_PASAR], undefined, 'P-8')])
+    assert.deepEqual([vacia.$('titulo-reembolsos').hidden, vacia.$('lista-reembolsos').innerHTML], [true, '']);
+});
+
+test('«Marcar como resuelto» dice que el dinero se devuelve después, manda el id a su ruta y, sin red, no invita a pagar', async () => {
+  const abrir = async (fetch: (ruta: string, o: any) => Promise<any>) => {
+    const b = bloqueReembolsos([{ ...SIN_PASAR, cliente: 'Ana' }], fetch);
+    b.tocar('cancelado:a1');
+    const texto = b.$('dlg-resolver-texto').textContent as string;
+    await b.$('dlg-resolver-si').click();
+    return { texto, avisos: b.avisos, recargas: b.recargas() };
+  };
+  const llamadas: unknown[] = [];
+  const bien = await abrir(async (ruta, o) => { llamadas.push([ruta, o.method, o.body]); return { ok: true, json: async () => ({ ok: true }) }; });
+  assert.match(bien.texto, /deja de intentar el reembolso de \$250 del pedido P-9.*Después devuélvele el dinero a Ana/s);
+  assert.deepEqual(llamadas, [['/api/pedidos/9/resolver-reembolso', 'POST', '{"id":"cancelado:a1"}']]);
+  assert.deepEqual([bien.avisos, bien.recargas], [['La app ya no intentará este reembolso. Ahora devuélvele $250 a Ana (P-9).'], 1]);
+  const ya = await abrir(async () => ({ ok: false, json: async () => ({ error: 'Este reembolso ya se hizo.' }) }));
+  assert.deepEqual(ya.avisos, ['Este reembolso ya se hizo.']);
+  const sinRed = await abrir(async () => { throw new TypeError('sin red'); });
+  assert.match(sinRed.avisos[0], /Actualiza la lista antes de devolver el dinero/);
+});
+
 test('los mensajes de WhatsApp de un pedido en línea no dicen «a más tardar» ni la fecha del año 9999', () => {
   const bloque = fuente.slice(fuente.indexOf('const enlaceWhatsApp ='), fuente.indexOf('/* ---------- crear'));
   const { mensajeLista, mensajeRecordar, mensajeAbono } = runInNewContext(`${bloque}\n({ mensajeLista, mensajeRecordar, mensajeAbono })`, {

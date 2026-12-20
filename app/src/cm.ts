@@ -12,6 +12,7 @@ import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
 import { claveFondo } from '../public/fondos.js';
 import { CLAVE_COMISION, LIMITE_COMISION_BP } from '../public/reportes-finanzas.js';
 import { claveMetaTienda } from '../public/reportes-resumen.js';
+import { claveDiasApartado, diasApartadoBase } from './pedidos.ts';
 
 const json = (cuerpo: unknown, status = 200, extra: Record<string, string> = {}) =>
   new Response(JSON.stringify(cuerpo), {
@@ -22,6 +23,7 @@ const json = (cuerpo: unknown, status = 200, extra: Record<string, string> = {})
 const FONDOS_CAJA_CLAVES = new Set(CAJAS.map((c) => claveFondo(c)));
 const LINEAS_BONO_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveLinea(t)));
 const METAS_TIENDA_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveMetaTienda(t)));   // meta del mes por tienda (#1108)
+const APARTADO_DIAS_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveDiasApartado(t)));
 const TODOS_MONTOS_BANDA: readonly number[] = [...MONTOS_BANDA, ...MONTOS_BANDA_ANTERIORES];
 
 export const ENV_OVERRIDE_CLAVES = [
@@ -100,6 +102,7 @@ for (const c of CLAVES_CATEGORIA) DEFAULTS_CONFIG[`pct_${c}`] = '50';
 for (const m of TODOS_MONTOS_BANDA) DEFAULTS_CONFIG[`banda_${m}`] = String(m * 100);
 for (const clave of LINEAS_BONO_CLAVES) DEFAULTS_CONFIG[clave] = '0';
 for (const clave of METAS_TIENDA_CLAVES) DEFAULTS_CONFIG[clave] = '0';
+for (const tienda of Object.keys(TIENDAS) as Tienda[]) DEFAULTS_CONFIG[claveDiasApartado(tienda)] = String(diasApartadoBase(tienda));
 
 /**
  * Aplica overrides guardados en D1 (`config.env_<CLAVE>`) sobre una copia superficial de `env`.
@@ -190,6 +193,10 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
   if (clave === 'meta_ventas_mes' || METAS_TIENDA_CLAVES.has(clave)) {
     const n = enteroEnRango(valor, 0, 1_000_000_000);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} inválido.` };
+  }
+  if (APARTADO_DIAS_CLAVES.has(clave)) {
+    const n = enteroEnRango(valor, 1, 90);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe estar entre 1 y 90 días.` };
   }
   if (clave === 'fondo_caja') {
     const n = enteroEnRango(valor, 0, 100_000_000);

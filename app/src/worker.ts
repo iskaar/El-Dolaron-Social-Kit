@@ -33,7 +33,7 @@ import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
 import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
-import { rutaCep, transferenciasPorValidar, validarTransferencia } from './cep.ts';
+import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
@@ -58,7 +58,7 @@ import { reporteDolarones } from './reportes-dolarones.ts';
 import { rutaPlano } from './plano.ts';
 import { misRetos, metaCaja, otorgarLogros, esCorridaDiaria } from './retos.ts';
 import { rutaTablero } from './tablero.ts';
-import { acreditadaSql } from './netas.ts';
+import { acreditadaSql, lineasNetas } from './netas.ts';
 import { diaTienda, hoyTienda, rangoDias, rangoDe, delDia, DIA, reportes, RangoInvalido } from './reportes.ts';
 import { reporteResumen } from './reportes-resumen.ts';
 import { reporteInventario } from './reportes-inventario.ts';
@@ -75,10 +75,12 @@ import { mensajesApi, responderApi } from './mensajes.ts';
 import { rutaChat, ultimoDeChat, limpiarChat } from './chat.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
+import { rutaClientes } from './clientes-admin.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
 import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
+import { rutaPoint, validarOrden, cobroAprobadoDe, pointActivoPara } from './point-rutas.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -2124,7 +2126,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     efectivo?: unknown; creado_en?: unknown;
     cliente_id?: unknown; dolarones?: unknown; codigo_socio?: unknown; codigo_vale?: unknown; caja?: unknown; imprimir_en?: unknown;
     descuento_id?: unknown; promo?: unknown; sin_red?: unknown; pedido_id?: unknown; anticipo?: unknown;
-    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown;
+    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown; point_orden?: unknown;
   };
   const id = String(venta.id ?? '');
   if (!UUID.test(id)) {
@@ -2158,7 +2160,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // cambiado despues de una venta no debe romper un reintento legitimo.
   // imprimir_en es el destino del papel, no el pedido: el primer registro lo
   // fija; reintentar desde otra estación no mueve ni duplica el ticket.
-  const vendedora = typeof venta.vendedora === 'string' ? venta.vendedora : '';
+  let vendedora = typeof venta.vendedora === 'string' ? venta.vendedora : '';
   const pedido = JSON.stringify({
     // La marca «en la mano» (#832) entra al hash solo si la trae: una venta sin ella conserva el suyo.
     // Igual la pieza «sin etiqueta» (#880): su precio y descripcion entran al hash solo en la linea de LIBRE_ID; ninguna otra venta cambia.
@@ -2205,7 +2207,10 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // Quien atendio en piso (#750): opcional ('' = sin atribuir). Va despues del reintento: una venta ya registrada
   // sigue valiendo aunque esa cuenta se desactive despues.
   if (venta.vendedora != null && venta.vendedora !== '' && !(vendedora && await esVendedora(env, vendedora, tienda))) {
-    return json({ error: 'Quien atendió debe ser una cuenta activa de cajero o capturista.' }, 400);
+    // #1161 (CAJA-07): una venta que ya se cobró sin red no se rechaza por la atribución (la cuenta pudo cambiar de tienda o desactivarse
+    // antes de sincronizar): se registra sin «quién atendió». La vendedora sigue en el hash: el reintento idéntico vale.
+    if (venta.sin_red !== true) return json({ error: 'Quien atendió debe ser una cuenta activa de cajero o capturista.' }, 400);
+    vendedora = '';
   }
 
   const idsPedidos = [...new Set((venta.lineas as LineaVenta[]).map((l) => String(l.producto_id ?? '')))];
@@ -2296,6 +2301,16 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   }
   if (!efectivoAlcanza({ formaPago, total: aPagar, efectivo })) {
     return json({ error: 'El efectivo no alcanza para el total.' }, 400);
+  }
+  // Terminal Point (#1179): la orden que trae la caja debe ser de este folio, estar aprobada y ser por lo que ESTE ticket cobra con tarjeta (en «Mixto», solo esa parte).
+  // Sin orden, una venta «a mano» no se registra encima de un cobro que la terminal ya aprobó para este folio: se cobraría dos veces.
+  const tarjeta = formaPago === 'tarjeta' ? aPagar : formaPago === 'mixto' ? aPagar - efectivo : 0;
+  if (venta.point_orden !== undefined) {
+    if (typeof venta.point_orden !== 'string' || !venta.point_orden || tarjeta <= 0) return json({ error: 'Orden de la terminal inválida.' }, 400);
+    const motivo = await validarOrden(env, { ventaId: id, orden: venta.point_orden, tarjeta, caja, tienda });
+    if (motivo) return json({ error: motivo }, 409);
+  } else if (tarjeta > 0 && pointActivoPara(env, caja) && await cobroAprobadoDe(env, id)) {
+    return json({ error: 'La terminal ya aprobó el cobro de este ticket. Toca otra vez el mismo botón de cobro: se registra sin cobrar de nuevo.' }, 409);
   }
   // Transferencia (#593): desde $300 la clave de rastreo y el monto del comprobante son obligatorios; abajo, solo si la trae.
   // Se valida contra lo que se cobra por transferencia (despues de Dolarones y anticipo) y la clave queda «confirmada por cajero».
@@ -2675,13 +2690,14 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
   const { desde, hasta, donde, datos } = filtrosTickets(url);
   const pagina = Math.min(1000, Math.max(0, Math.floor(Number(url.searchParams.get('pagina'))) || 0));
 
+  // #1161: «Vendido» y «Piezas» son solo de El Dolaron (lineasNetas), como las tarjetas de Resumen: un ticket con piezas de otro dueño (FEP) no las suma.
   const resumen = await env.DB.prepare(
-    `select count(*) as tickets,
-            coalesce(sum(case when v.cancelada = 0 then v.total - v.devuelto - v.dolarones_devueltos end), 0) as vendido,
+    `${lineasNetas(donde)}
+     select count(*) as tickets,
+            (select coalesce(sum(neta), 0) from netas where propietario = 'dolaron') as vendido,
             coalesce(sum(case when v.cancelada = 0 then v.dolarones - v.dolarones_devueltos end), 0) as dolarones,
             coalesce(sum(case when v.cancelada = 1 then 1 end), 0) as cancelados,
-            coalesce((select sum(l.cantidad - l.cancelada_cantidad) from venta_lineas l join ventas v on v.id = l.venta_id
-                      where v.cancelada = 0 and ${donde}), 0) as piezas
+            (select coalesce(sum(cant), 0) from netas where propietario = 'dolaron') as piezas
      from ventas v where ${donde}`,
   )
     .bind(...datos, ...datos)
@@ -2692,12 +2708,14 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
   )
     .bind(...datos, TICKETS_POR_PAGINA + 1, pagina * TICKETS_POR_PAGINA)
     .all();
-  // Para los selectores: lo que hubo en el rango, sin importar los filtros.
+  // Para los selectores: lo que hubo en el rango, sin importar los filtros; con tienda, solo lo de sus ventas (acreditadas, como la lista, #1161).
+  const tiendaSel = url.searchParams.get('tienda');
+  const deTienda = esTienda(tiendaSel) ? ` and ${acreditadaSql('ventas')} = '${tiendaSel}'` : '';
   const { results: cajas } = await env.DB.prepare(
-    `select distinct caja as valor from ventas where creado_en >= ? and creado_en < ? and caja != '' order by caja`,
+    `select distinct caja as valor from ventas where creado_en >= ? and creado_en < ? and caja != ''${deTienda} order by caja`,
   ).bind(desde, hasta).all<{ valor: string }>();
   const { results: cajeros } = await env.DB.prepare(
-    `select distinct cajero as valor from ventas where creado_en >= ? and creado_en < ? and cajero != '' order by cajero`,
+    `select distinct cajero as valor from ventas where creado_en >= ? and creado_en < ? and cajero != ''${deTienda} order by cajero`,
   ).bind(desde, hasta).all<{ valor: string }>();
 
   return json({
@@ -2710,6 +2728,8 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
 }
 
 const pesosDe = (centavos: number) => (centavos / 100).toFixed(2);
+/** El nombre de una tienda para los CSV (#1161); una clave desconocida va tal cual. */
+const nombreTienda = (clave: string) => (esTienda(clave) ? TIENDAS[clave].nombre : clave);
 
 // ponytail: tope de filas del CSV de tickets; un rango de 12 meses lo rebasaria solo con mucho volumen. Si
 // pasa, hay que avisarlo en la pantalla o pasar a un export por tramos (hoy el tope ya cubre ~14 tickets al dia).
@@ -2729,6 +2749,7 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
       id: string; total: number; forma_pago: string; cancelada: number; creado_en: string; dolarones: number;
       devuelto: number; dolarones_devueltos: number; caja: string; cajero: string; con_socio: number;
       piezas: string | null; cantidad: number; cancelada_cantidad: number; parte_efectivo: number | null; parte_tarjeta: number | null;
+      tienda: string; tienda_acreditada: string;
     }>();
 
   const filas = results.map((f) => [
@@ -2742,11 +2763,13 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
     f.con_socio ? 'sí' : 'no',
     // Al final para no mover las columnas de siempre (#956): solo un ticket mixto las llena.
     f.parte_efectivo === null ? '' : pesosDe(f.parte_efectivo), f.parte_tarjeta === null ? '' : pesosDe(f.parte_tarjeta),
+    // #1161: la tienda que cobró y la acreditada (#1142), también al final.
+    nombreTienda(f.tienda), nombreTienda(f.tienda_acreditada),
   ]);
   return respuestaCsv(
     'tickets.csv',
     ['fecha', 'ticket', 'caja', 'cajero', 'forma_pago', 'estado', 'piezas', 'cantidad', 'total', 'devuelto',
-      'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta'],
+      'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta', 'tienda', 'tienda_acreditada'],
     filas,
   );
 }
@@ -2773,13 +2796,15 @@ async function exportarContactosCsv(url: URL, env: Env): Promise<Response> {
 async function exportarVentasCsv(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
     `select v.creado_en, v.forma_pago, v.cancelada, v.cancelada_por, v.motivo_cancelacion,
-            l.codigo, coalesce(p.categoria, '') as categoria, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad
+            l.codigo, coalesce(p.categoria, '') as categoria, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad,
+            v.id as ticket, v.caja, v.tienda, ${acreditadaSql('v')} as tienda_acreditada
      from venta_lineas l join ventas v on v.id = l.venta_id left join productos p on p.id = l.producto_id
      order by v.creado_en`,
   ).all<{
     creado_en: string; forma_pago: string; cancelada: number; cancelada_por: string;
     motivo_cancelacion: string; codigo: string; categoria: string; nombre: string;
     precio: number; cantidad: number; cancelada_cantidad: number;
+    ticket: string; caja: string; tienda: string; tienda_acreditada: string;
   }>();
 
   const filas = results.map((f) => [
@@ -2788,11 +2813,13 @@ async function exportarVentasCsv(env: Env): Promise<Response> {
     f.forma_pago, f.cancelada ? 'si' : 'no', f.cancelada_por, f.motivo_cancelacion,
     f.codigo, f.categoria, f.nombre, pesosDe(f.precio), f.cantidad, pesosDe(f.precio * f.cantidad),
     f.cancelada_cantidad,
+    // #1161: al final para no mover columnas: de qué ticket, caja y tienda es cada renglón.
+    f.ticket, f.caja, nombreTienda(f.tienda), nombreTienda(f.tienda_acreditada),
   ]);
   return respuestaCsv(
     'ventas.csv',
     ['fecha', 'forma_pago', 'cancelada', 'cancelada_por', 'motivo_cancelacion',
-      'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas'],
+      'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas', 'ticket', 'caja', 'tienda', 'tienda_acreditada'],
     filas,
   );
 }
@@ -3095,7 +3122,7 @@ export default {
 
       // #603: la PC de la caja verifica transferencias con Banxico. Entra solo con su service token de Access
       // (cep.ts lo verifica); va antes de quienEs porque ese token no trae correo de persona.
-      if (pathname.startsWith('/api/cep/')) return await rutaCep(request, env, url);
+      if (pathname.startsWith('/api/cep/')) return await rutaCep(request, env, url, ctx);
 
       // Quien es (JWT de Access verificado) y si su cuenta le deja entrar aqui.
       const regla = permiso(pathname, request.method);
@@ -3141,8 +3168,8 @@ export default {
         }
       }
 
-      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML y /cm) pagan la consulta a D1.
-      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm)(?:\/|$)/.test(pathname)) {
+      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML, /cm y /clientes) pagan la consulta a D1.
+      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm|clientes)(?:\/|$)/.test(pathname)) {
         env = await aplicarOverridesEnv(env);
       }
 
@@ -3417,6 +3444,8 @@ export default {
         if (respuestaPedidos) return respuestaPedidos;
       }
 
+      if (pathname.startsWith('/api/point/')) return await rutaPoint(request, env, url, correo, tienda);   // #1179: cobrar con la terminal Mercado Pago Point
+
       if (pathname === '/api/ventas') {
         if (request.method === 'POST') {
           return await registrarVenta(request, env, ctx, correo, tienda);
@@ -3431,6 +3460,7 @@ export default {
 
       if (pathname === '/api/contactos.csv' && request.method === 'GET') return await exportarContactosCsv(url, env);
       if (pathname === '/api/contactos' || pathname.startsWith('/api/contactos/')) return await rutaContactos(request, env, url);   // #1045: solo gerencia (cuentas.ts)
+      if (pathname === '/api/clientes' || pathname.startsWith('/api/clientes/')) return await rutaClientes(request, env, url, correo);   // solo gerencia (cuentas.ts)
       if (pathname === '/api/mensajes' && request.method === 'GET') return await mensajesApi(env);
       if (pathname === '/api/mensajes/responder' && request.method === 'POST') return await responderApi(request, env, correo);
       // #1114: chat de la caja. Autor = cajero del PIN; tienda = la de la cuenta de Access.
@@ -3515,7 +3545,7 @@ export default {
       }
       // #837: las devoluciones de dinero que esta caja pidio al dueño (pendientes y de las ultimas 24 h) y retirar la propia; antes de /api/ventas/:id.
       if (pathname === '/api/ventas/devoluciones-pedidas' && request.method === 'GET')
-        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''));
+        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''), url.searchParams.get('cancelaciones') === '1');
       const retiro = pathname.match(/^\/api\/ventas\/([^/]+)\/retirar-solicitud$/);
       if (retiro && request.method === 'POST') return await retirarSolicitud(retiro[1], request, env, correo);
       // Cupones en lugar de devolver dinero (Issue #330).
@@ -3523,7 +3553,7 @@ export default {
       if (cupon && request.method === 'POST') {
         return cupon[2] ? await reimprimirCupon(cupon[1], cupon[2], env) : await conAvisoReverso(await devolverEnCupon(cupon[1], request, env, correo, tienda), cupon[1], 'Devolución en cupón');
       }
-      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo);
+      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo, tienda);
       const ticket = pathname.match(/^\/api\/ventas\/([^/]+)$/);
       if (ticket && request.method === 'GET') {
         return await detalleVenta(ticket[1], env, url.searchParams.get('imprimir') === '1',
@@ -3696,6 +3726,8 @@ export default {
     ctx.waitUntil(sincronizar(env));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
     ctx.waitUntil(vencerPedidos(env));
+    // #1154: pagos reportados por WhatsApp que el script de Banxico no alcanzó a verificar: pasan a revisión de la tienda. No lanza.
+    ctx.waitUntil(vencerVerificaciones(env));
     // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
     if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
     // #1118: pagos en línea con todas sus piezas separadas que no se aplicaron al separar (una falla). Aparte; `aplicarPendientes` no lanza.
