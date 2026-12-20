@@ -126,8 +126,8 @@ test('#933 el escáner de la prueba entiende el script: la puerta existe y sus l
 });
 
 const VARIABLES: [string, RegExp[], string[], string][] = [
-  ['idVenta', [/\bidVenta\s*=(?!=)/g], ['cambiarTicket', 'cobrar', 'pintar', 'revisarVencimientoDescuento', 'cobrar', 'ticketRecuperado'].sort(),
-    'el folio: la puerta, el cobro (nuevo folio y venta ya cobrada), pintar() y el vencimiento (los dos nunca con duda) y la carga'],
+  ['idVenta', [/\bidVenta\s*=(?!=)/g], ['cambiarTicket', 'cobrar', 'pintar', 'revisarVencimientoDescuento', 'cobrar', 'cobrarEnPoint', 'ticketRecuperado'].sort(),
+    'el folio: la puerta, el cobro (nuevo folio y venta ya cobrada), pintar() y el vencimiento (los dos nunca con duda), la carga y cobrarEnPoint() (#1179: un cobro aprobado sin registrar reusa su folio; solo corre sin cobro en duda)'],
   ['lineas', [/\blineas\s*=(?!=)/g, /\blineas\.(?:push|splice|pop|shift|unshift|sort|reverse)\(/g, /\blinea\.cantidad\s*[-+*]?=(?!=)/g], ['cobrar', 'ticketRecuperado'].sort(),
     'las piezas: solo la venta ya cobrada y la carga del ticket guardado'],
   ['socio', [/\bsocio\s*=(?!=)/g, /\bsocio\.\w+\s*=(?!=)/g, /\}\s*=\s*antes\b/g], ['buscarSocio', 'quitarSocio', 'refrescarSaldoTrasLlegada', 'ticketRecuperado'].sort(),

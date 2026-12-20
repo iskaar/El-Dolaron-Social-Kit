@@ -32,8 +32,8 @@ import { rutaPush } from './push.ts';
 import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
-import { avisosDePedidos, marcarRenglon, type Accion } from './avisos-pedidos.ts';
-import { rutaCep, transferenciasPorValidar, validarTransferencia } from './cep.ts';
+import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
+import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
@@ -44,7 +44,7 @@ import { aplicarOverridesEnv, rutaCm } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
 import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto, bultosPorRecibir } from './bultos.ts';
 import { rutaTraspasos, avisosDeTraspasos } from './traspasos.ts';
-import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO } from './piezas.ts';
+import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO, conExistencia } from './piezas.ts';
 import { rutaSolicitudesPrecio, crearSolicitud } from './solicitudes-precio.ts';
 import { UPC_VISIBLE, MISMO_UPC, claveTalla, PIEZA_UPC, CAPTURA_SUMADA, conflictoCapturaSumada, capturaSumada, sumarCaptura, conflictoUpc, corregirUpc, upcValido, type PiezaUpc } from './upc-inventario.ts';
 import { rutaCamaraRemota } from './camara-remota.ts';
@@ -58,7 +58,7 @@ import { reporteDolarones } from './reportes-dolarones.ts';
 import { rutaPlano } from './plano.ts';
 import { misRetos, metaCaja, otorgarLogros, esCorridaDiaria } from './retos.ts';
 import { rutaTablero } from './tablero.ts';
-import { acreditadaSql } from './netas.ts';
+import { acreditadaSql, lineasNetas } from './netas.ts';
 import { diaTienda, hoyTienda, rangoDias, rangoDe, delDia, DIA, reportes, RangoInvalido } from './reportes.ts';
 import { reporteResumen } from './reportes-resumen.ts';
 import { reporteInventario } from './reportes-inventario.ts';
@@ -75,10 +75,12 @@ import { mensajesApi, responderApi } from './mensajes.ts';
 import { rutaChat, ultimoDeChat, limpiarChat } from './chat.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
+import { rutaClientes } from './clientes-admin.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
 import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
+import { rutaPoint, validarOrden, cobroAprobadoDe, pointActivoPara } from './point-rutas.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -222,6 +224,15 @@ const estacionValida = (valor: unknown, tienda: string): valor is string =>
 // R3: captura, «+N», suma por UPC, fusión, descarte y ajustes de Soledad. Una cuenta de sucursal no captura. (`/api/conteo/ajustes` ya no va aquí: #798
 // lo hace actuar sobre la existencia de la tienda de la cuenta.)
 const CAPTURA_SOLEDAD = /^\/api\/(?:borradores|piezas|ropa-ia)(?:\/.*)?$/;
+/**
+ * #1161: gerencia con tienda de sucursal sí ajusta la existencia de una SUCURSAL (`tienda` en POST /api/piezas/:id/existencia, que piezas.ts ya
+ * reserva al dueño; es el ajuste de bultos.html al recibir). Soledad sigue cerrada para toda cuenta de sucursal (R3 de #793).
+ */
+async function ajusteDeSucursal(request: Request, pathname: string, usuario: Usuario | null): Promise<boolean> {
+  if (request.method !== 'POST' || !usuario?.activo || !usuario.roles.includes('dueno') || !/^\/api\/piezas\/[^/]+\/existencia$/.test(pathname)) return false;
+  const cuerpo = (await request.clone().json().catch(() => null)) as { tienda?: unknown } | null;
+  return esTienda(cuerpo?.tienda) && cuerpo.tienda !== TIENDA_CENTRAL;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FOTO_MAX_BYTES = 6 * 1024 * 1024;
 const textoCapturaRopa = (valor: unknown) => typeof valor === 'string' && valor.trim().length <= 40 && !/[\r\n]/.test(valor);
@@ -476,6 +487,12 @@ const LIMITE_PENDIENTES = 200;
 const SIN_SUMA_RETENIDA = (p: string) => `${p}.suma_por_aprobar = 0`;
 
 /**
+ * #1161: la pieza tiene existencia en alguna tienda o en camino, no solo en Soledad. Una pieza que se mandó toda a una sucursal sigue
+ * necesitando su etiqueta (cambio de precio, etiqueta caída): reimprimirla no toca existencia. `p` = alias de productos.
+ */
+const CON_EXISTENCIA = (p: string) => `${existenciaTotalSql(`${p}.stock`, `${p}.id`)} > 0`;
+
+/**
  * Imprimir (#493): solo lo que falta por etiquetar, filtrado aqui y no en el telefono (antes bajaba hasta 2000 filas).
  * Pendiente = la lista de Imprimir (lista, de etiqueta, con precio y existencia) sin marca en `etiquetas_enviadas`, o
  * cuya marca ya no dice lo mismo que la pieza: la misma comparacion (precio, tachado, nombre y talla) que `reclamarEtiquetas`.
@@ -486,13 +503,13 @@ async function listarEtiquetasPendientes(env: Env, propietario: string): Promise
   const { results } = await env.DB.prepare(
     `select * from (select productos.rowid as fila, ${COLUMNAS_LISTA}
        from productos left join etiquetas_enviadas on producto_id = productos.id
-       where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and stock > 0 and por_aprobar = 0
+       where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and ${CON_EXISTENCIA('productos')} and por_aprobar = 0
          and ${SIN_SUMA_RETENIDA('productos')} and (producto_id is null or etiqueta_precio <> precio
            or etiqueta_precio_lista <> case when precio_lista > precio then precio_lista else 0 end
            or etiqueta_nombre <> trim(nombre) or etiqueta_talla <> trim(coalesce(talla, '')))
        order by creado_en desc, productos.rowid desc limit ${LIMITE_PENDIENTES}) order by creado_en asc, fila asc`,
   ).bind(propietario).all<FilaBorrador & { fila: number }>();
-  return json(results.map(({ fila: _, ...pieza }) => pieza));
+  return json(await conExistencia(env, results.map(({ fila: _, ...pieza }) => pieza)));
 }
 
 async function listarBorradores(url: URL, env: Env, propietario: string, soloDe = ''): Promise<Response> {   // soloDe (#1075): una cuenta en entrenamiento solo ve lo que ella capturó
@@ -523,7 +540,7 @@ async function listarBorradores(url: URL, env: Env, propietario: string, soloDe 
   const filtros = [propietario, ...(soloDe ? [soloDe] : []), ...(cambios ? [cambios] : []), ...(estado ? [estado] : []), ...(desde ? [desde] : [])];
   const sentencia = env.DB.prepare(consulta).bind(...filtros);
   const { results } = await sentencia.all<FilaBorrador>();
-  return json(results);
+  return json(await conExistencia(env, results));   // #1161: /etiquetas ve también lo que está en una sucursal o en camino
 }
 
 const CATEGORIAS = new Set(CLAVES_CATEGORIA);
@@ -1503,12 +1520,13 @@ async function prepararEtiquetas(request: Request, env: Env, propietario: string
     .bind(seleccion, propietario)
     .all<{ id: string; etiqueta_version: string }>();
 
-  if (reclamar !== true) return json(results);
+  const piezas = await conExistencia(env, results);   // #1161: la existencia de todas las tiendas, para el tope de copias
+  if (reclamar !== true) return json(piezas);
   // Prepara y reclama en una sola llamada (#492): ahorra un viaje por pieza. Cada reclamo exige la version que se acaba de leer.
   const reclamo = await reclamarLote(env, propietario, results.map((p) => p.id), {
     reimprimir: reimprimir === true, origen: origenDe(origen, hostVendedor), versiones: new Map(results.map((p) => [p.id, p.etiqueta_version])),
   });
-  return json({ piezas: results, ...reclamo });
+  return json({ piezas, ...reclamo });
 }
 
 /**
@@ -1550,7 +1568,7 @@ async function reclamarLote(env: Env, propietario: string, ids: string[], { reim
     `insert into etiquetas_enviadas (producto_id, etiqueta_en, etiqueta_precio, etiqueta_precio_lista, etiqueta_nombre, etiqueta_talla, etiqueta_origen)
      select id, ?, precio, case when precio_lista > precio then precio_lista else 0 end, trim(nombre), trim(coalesce(talla, '')), ?
      from productos where id = ? and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta'
-       and trim(nombre) <> '' and precio > 0 and codigo <> '' and stock > 0 and por_aprobar = 0 and ${SIN_SUMA_RETENIDA('productos')}
+       and trim(nombre) <> '' and precio > 0 and codigo <> '' and ${CON_EXISTENCIA('productos')} and por_aprobar = 0 and ${SIN_SUMA_RETENIDA('productos')}
        and (? is null or ${VERSION_ETIQUETA} = ?)
      on conflict (producto_id) do update set etiqueta_en = excluded.etiqueta_en, etiqueta_precio = excluded.etiqueta_precio,
        etiqueta_precio_lista = excluded.etiqueta_precio_lista, etiqueta_nombre = excluded.etiqueta_nombre,
@@ -1608,7 +1626,7 @@ async function soltarEtiquetas(request: Request, env: Env, propietario: string):
 }
 
 /** Lo que la automática de la PC puede etiquetar de una pieza (alias `p`): lista, de etiqueta, con nombre, precio y existencia. El código (`p.codigo <> ''`) se pide aparte: se asigna al imprimir la primera vez. */
-const PIEZA_ETIQUETABLE = `p.sin_inventario = 0 and p.estado_analisis = 'listo' and p.destino = 'etiqueta' and p.precio > 0 and p.stock > 0
+const PIEZA_ETIQUETABLE = `p.sin_inventario = 0 and p.estado_analisis = 'listo' and p.destino = 'etiqueta' and p.precio > 0 and ${CON_EXISTENCIA('p')}
   and p.por_revisar = 0 and p.por_aprobar = 0 and ${SIN_SUMA_RETENIDA('p')} and trim(p.nombre) <> ''`;
 
 /**
@@ -1635,7 +1653,7 @@ async function crearDeudasEtiquetas(env: Env, propietario: string, crear: unknow
      where p.id = ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> '' and exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id)
      on conflict (id) do nothing`).bind(d.id, d.copias, ahora, d.producto_id, propietario)));
   const piezas = new Map((await env.DB.prepare(
-    `select p.id, p.stock, ${PIEZA_ETIQUETABLE} as ok, exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id) as impresa
+    `select p.id, ${existenciaTotalSql('p.stock', 'p.id')} as stock, ${PIEZA_ETIQUETABLE} as ok, exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id) as impresa
      from productos p where p.propietario = ? and p.id in (select value from json_each(?))`)
     .bind(propietario, JSON.stringify([...new Set(lista.map((d) => d.producto_id))])).all<{ id: string; stock: number; ok: number; impresa: number }>()).results.map((r) => [r.id, r]));
   const existentes = new Set((await env.DB.prepare(
@@ -1666,7 +1684,7 @@ async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario
     const desde = url.searchParams.get('desde');
     if (!desde || !Number.isFinite(Date.parse(desde)) || new Date(desde).toISOString() !== desde) return json({ error: 'Fecha inválida.' }, 400);
     const { results } = await env.DB.prepare(
-      `select d.id, d.producto_id, min(d.copias, p.stock) as copias, d.reimpresion
+      `select d.id, d.producto_id, min(d.copias, ${existenciaTotalSql('p.stock', 'p.id')}) as copias, d.reimpresion
        from etiquetas_deuda d join productos p on p.id = d.producto_id left join etiquetas_enviadas e on e.producto_id = d.producto_id
        where d.reclamada_en = '' and d.por_aprobar = 0 and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
          and (d.reimpresion = 1 or e.etiqueta_en < d.creado_en)
@@ -2124,7 +2142,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     efectivo?: unknown; creado_en?: unknown;
     cliente_id?: unknown; dolarones?: unknown; codigo_socio?: unknown; codigo_vale?: unknown; caja?: unknown; imprimir_en?: unknown;
     descuento_id?: unknown; promo?: unknown; sin_red?: unknown; pedido_id?: unknown; anticipo?: unknown;
-    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown;
+    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown; point_orden?: unknown;
   };
   const id = String(venta.id ?? '');
   if (!UUID.test(id)) {
@@ -2158,7 +2176,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // cambiado despues de una venta no debe romper un reintento legitimo.
   // imprimir_en es el destino del papel, no el pedido: el primer registro lo
   // fija; reintentar desde otra estación no mueve ni duplica el ticket.
-  const vendedora = typeof venta.vendedora === 'string' ? venta.vendedora : '';
+  let vendedora = typeof venta.vendedora === 'string' ? venta.vendedora : '';
   const pedido = JSON.stringify({
     // La marca «en la mano» (#832) entra al hash solo si la trae: una venta sin ella conserva el suyo.
     // Igual la pieza «sin etiqueta» (#880): su precio y descripcion entran al hash solo en la linea de LIBRE_ID; ninguna otra venta cambia.
@@ -2205,7 +2223,10 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // Quien atendio en piso (#750): opcional ('' = sin atribuir). Va despues del reintento: una venta ya registrada
   // sigue valiendo aunque esa cuenta se desactive despues.
   if (venta.vendedora != null && venta.vendedora !== '' && !(vendedora && await esVendedora(env, vendedora, tienda))) {
-    return json({ error: 'Quien atendió debe ser una cuenta activa de cajero o capturista.' }, 400);
+    // #1161 (CAJA-07): una venta que ya se cobró sin red no se rechaza por la atribución (la cuenta pudo cambiar de tienda o desactivarse
+    // antes de sincronizar): se registra sin «quién atendió». La vendedora sigue en el hash: el reintento idéntico vale.
+    if (venta.sin_red !== true) return json({ error: 'Quien atendió debe ser una cuenta activa de cajero o capturista.' }, 400);
+    vendedora = '';
   }
 
   const idsPedidos = [...new Set((venta.lineas as LineaVenta[]).map((l) => String(l.producto_id ?? '')))];
@@ -2296,6 +2317,16 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   }
   if (!efectivoAlcanza({ formaPago, total: aPagar, efectivo })) {
     return json({ error: 'El efectivo no alcanza para el total.' }, 400);
+  }
+  // Terminal Point (#1179): la orden que trae la caja debe ser de este folio, estar aprobada y ser por lo que ESTE ticket cobra con tarjeta (en «Mixto», solo esa parte).
+  // Sin orden, una venta «a mano» no se registra encima de un cobro que la terminal ya aprobó para este folio: se cobraría dos veces.
+  const tarjeta = formaPago === 'tarjeta' ? aPagar : formaPago === 'mixto' ? aPagar - efectivo : 0;
+  if (venta.point_orden !== undefined) {
+    if (typeof venta.point_orden !== 'string' || !venta.point_orden || tarjeta <= 0) return json({ error: 'Orden de la terminal inválida.' }, 400);
+    const motivo = await validarOrden(env, { ventaId: id, orden: venta.point_orden, tarjeta, caja, tienda });
+    if (motivo) return json({ error: motivo }, 409);
+  } else if (tarjeta > 0 && pointActivoPara(env, caja) && await cobroAprobadoDe(env, id)) {
+    return json({ error: 'La terminal ya aprobó el cobro de este ticket. Toca otra vez el mismo botón de cobro: se registra sin cobrar de nuevo.' }, 409);
   }
   // Transferencia (#593): desde $300 la clave de rastreo y el monto del comprobante son obligatorios; abajo, solo si la trae.
   // Se valida contra lo que se cobra por transferencia (despues de Dolarones y anticipo) y la clave queda «confirmada por cajero».
@@ -2675,13 +2706,14 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
   const { desde, hasta, donde, datos } = filtrosTickets(url);
   const pagina = Math.min(1000, Math.max(0, Math.floor(Number(url.searchParams.get('pagina'))) || 0));
 
+  // #1161: «Vendido» y «Piezas» son solo de El Dolaron (lineasNetas), como las tarjetas de Resumen: un ticket con piezas de otro dueño (FEP) no las suma.
   const resumen = await env.DB.prepare(
-    `select count(*) as tickets,
-            coalesce(sum(case when v.cancelada = 0 then v.total - v.devuelto - v.dolarones_devueltos end), 0) as vendido,
+    `${lineasNetas(donde)}
+     select count(*) as tickets,
+            (select coalesce(sum(neta), 0) from netas where propietario = 'dolaron') as vendido,
             coalesce(sum(case when v.cancelada = 0 then v.dolarones - v.dolarones_devueltos end), 0) as dolarones,
             coalesce(sum(case when v.cancelada = 1 then 1 end), 0) as cancelados,
-            coalesce((select sum(l.cantidad - l.cancelada_cantidad) from venta_lineas l join ventas v on v.id = l.venta_id
-                      where v.cancelada = 0 and ${donde}), 0) as piezas
+            (select coalesce(sum(cant), 0) from netas where propietario = 'dolaron') as piezas
      from ventas v where ${donde}`,
   )
     .bind(...datos, ...datos)
@@ -2692,12 +2724,14 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
   )
     .bind(...datos, TICKETS_POR_PAGINA + 1, pagina * TICKETS_POR_PAGINA)
     .all();
-  // Para los selectores: lo que hubo en el rango, sin importar los filtros.
+  // Para los selectores: lo que hubo en el rango, sin importar los filtros; con tienda, solo lo de sus ventas (acreditadas, como la lista, #1161).
+  const tiendaSel = url.searchParams.get('tienda');
+  const deTienda = esTienda(tiendaSel) ? ` and ${acreditadaSql('ventas')} = '${tiendaSel}'` : '';
   const { results: cajas } = await env.DB.prepare(
-    `select distinct caja as valor from ventas where creado_en >= ? and creado_en < ? and caja != '' order by caja`,
+    `select distinct caja as valor from ventas where creado_en >= ? and creado_en < ? and caja != ''${deTienda} order by caja`,
   ).bind(desde, hasta).all<{ valor: string }>();
   const { results: cajeros } = await env.DB.prepare(
-    `select distinct cajero as valor from ventas where creado_en >= ? and creado_en < ? and cajero != '' order by cajero`,
+    `select distinct cajero as valor from ventas where creado_en >= ? and creado_en < ? and cajero != ''${deTienda} order by cajero`,
   ).bind(desde, hasta).all<{ valor: string }>();
 
   return json({
@@ -2710,6 +2744,8 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
 }
 
 const pesosDe = (centavos: number) => (centavos / 100).toFixed(2);
+/** El nombre de una tienda para los CSV (#1161); una clave desconocida va tal cual. */
+const nombreTienda = (clave: string) => (esTienda(clave) ? TIENDAS[clave].nombre : clave);
 
 // ponytail: tope de filas del CSV de tickets; un rango de 12 meses lo rebasaria solo con mucho volumen. Si
 // pasa, hay que avisarlo en la pantalla o pasar a un export por tramos (hoy el tope ya cubre ~14 tickets al dia).
@@ -2729,6 +2765,7 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
       id: string; total: number; forma_pago: string; cancelada: number; creado_en: string; dolarones: number;
       devuelto: number; dolarones_devueltos: number; caja: string; cajero: string; con_socio: number;
       piezas: string | null; cantidad: number; cancelada_cantidad: number; parte_efectivo: number | null; parte_tarjeta: number | null;
+      tienda: string; tienda_acreditada: string;
     }>();
 
   const filas = results.map((f) => [
@@ -2742,11 +2779,13 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
     f.con_socio ? 'sí' : 'no',
     // Al final para no mover las columnas de siempre (#956): solo un ticket mixto las llena.
     f.parte_efectivo === null ? '' : pesosDe(f.parte_efectivo), f.parte_tarjeta === null ? '' : pesosDe(f.parte_tarjeta),
+    // #1161: la tienda que cobró y la acreditada (#1142), también al final.
+    nombreTienda(f.tienda), nombreTienda(f.tienda_acreditada),
   ]);
   return respuestaCsv(
     'tickets.csv',
     ['fecha', 'ticket', 'caja', 'cajero', 'forma_pago', 'estado', 'piezas', 'cantidad', 'total', 'devuelto',
-      'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta'],
+      'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta', 'tienda', 'tienda_acreditada'],
     filas,
   );
 }
@@ -2773,13 +2812,15 @@ async function exportarContactosCsv(url: URL, env: Env): Promise<Response> {
 async function exportarVentasCsv(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
     `select v.creado_en, v.forma_pago, v.cancelada, v.cancelada_por, v.motivo_cancelacion,
-            l.codigo, coalesce(p.categoria, '') as categoria, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad
+            l.codigo, coalesce(p.categoria, '') as categoria, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad,
+            v.id as ticket, v.caja, v.tienda, ${acreditadaSql('v')} as tienda_acreditada
      from venta_lineas l join ventas v on v.id = l.venta_id left join productos p on p.id = l.producto_id
      order by v.creado_en`,
   ).all<{
     creado_en: string; forma_pago: string; cancelada: number; cancelada_por: string;
     motivo_cancelacion: string; codigo: string; categoria: string; nombre: string;
     precio: number; cantidad: number; cancelada_cantidad: number;
+    ticket: string; caja: string; tienda: string; tienda_acreditada: string;
   }>();
 
   const filas = results.map((f) => [
@@ -2788,11 +2829,13 @@ async function exportarVentasCsv(env: Env): Promise<Response> {
     f.forma_pago, f.cancelada ? 'si' : 'no', f.cancelada_por, f.motivo_cancelacion,
     f.codigo, f.categoria, f.nombre, pesosDe(f.precio), f.cantidad, pesosDe(f.precio * f.cantidad),
     f.cancelada_cantidad,
+    // #1161: al final para no mover columnas: de qué ticket, caja y tienda es cada renglón.
+    f.ticket, f.caja, nombreTienda(f.tienda), nombreTienda(f.tienda_acreditada),
   ]);
   return respuestaCsv(
     'ventas.csv',
     ['fecha', 'forma_pago', 'cancelada', 'cancelada_por', 'motivo_cancelacion',
-      'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas'],
+      'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas', 'ticket', 'caja', 'tienda', 'tienda_acreditada'],
     filas,
   );
 }
@@ -3095,7 +3138,7 @@ export default {
 
       // #603: la PC de la caja verifica transferencias con Banxico. Entra solo con su service token de Access
       // (cep.ts lo verifica); va antes de quienEs porque ese token no trae correo de persona.
-      if (pathname.startsWith('/api/cep/')) return await rutaCep(request, env, url);
+      if (pathname.startsWith('/api/cep/')) return await rutaCep(request, env, url, ctx);
 
       // Quien es (JWT de Access verificado) y si su cuenta le deja entrar aqui.
       const regla = permiso(pathname, request.method);
@@ -3136,13 +3179,15 @@ export default {
           // R2: una computadora de caja sin tienda no cobra.
           if (!tienda && pathname.startsWith('/api/')) return json({ error: 'Esta computadora no tiene tienda asignada. Pídele a gerencia que se la asigne en Cuentas.' }, 403);
         }
-        if (tienda !== TIENDA_CENTRAL && request.method !== 'GET' && CAPTURA_SOLEDAD.test(pathname)) {
-          return json({ error: 'Una cuenta de sucursal no captura ni ajusta la existencia de Soledad: la mercancía se captura y etiqueta allá.' }, 403);
+        if (tienda !== TIENDA_CENTRAL && request.method !== 'GET' && CAPTURA_SOLEDAD.test(pathname) && !await ajusteDeSucursal(request, pathname, usuario)) {
+          // #1161: la cola de fotos lee un 403 como sesión vencida y se detiene; el alta por foto recibe 409 con el motivo y sigue con las demás.
+          return json({ error: 'Una cuenta de sucursal no captura ni ajusta la existencia de Soledad: la mercancía se captura y etiqueta allá.' },
+            pathname === '/api/borradores' && request.method === 'POST' ? 409 : 403);
         }
       }
 
-      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML y /cm) pagan la consulta a D1.
-      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm)(?:\/|$)/.test(pathname)) {
+      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML, /cm y /clientes) pagan la consulta a D1.
+      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm|clientes)(?:\/|$)/.test(pathname)) {
         env = await aplicarOverridesEnv(env);
       }
 
@@ -3249,7 +3294,7 @@ export default {
         // #921: las transferencias son de la tienda que cobró; las ventas de ML, de Soledad (solo existencia de Soledad) y gerencia.
         const gerencia = !!usuario?.roles.includes('dueno');
         const tiendas = gerencia ? Object.keys(TIENDAS) : [tienda];
-        const ml = gerencia || tienda === TIENDA_CENTRAL ? await (await avisosPendientes(env)).json() as object : { ventas_ml: [] };
+        const ml = gerencia || tienda === TIENDA_CENTRAL ? { ...await (await avisosPendientes(env)).json() as object, ml: true } : { ventas_ml: [], ml: false };   // #1161: `ml` = ¿se muestra la sección?
         return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas), traspasos: await avisosDeTraspasos(env, tiendas, gerencia),   // #1141: pedir una pieza a otra tienda
           recolecciones: await recoleccionesSinFirma(env, tiendas, correo),   // #1018: entregas de hoy que la caja aún no firma
           bultos: await bultosPorRecibir(env, tienda),   // T3-05 (#1161): bultos cerrados hacia la tienda de esta terminal (sin traspasos)
@@ -3282,6 +3327,7 @@ export default {
             .bind(Number(marcarPedido[1]), VENDEDORA_EN_LINEA).first<{ id: string }>().catch(() => null);
           if (enLinea && accion === 'separar') await aplicarSiCompleto(env, ctx, enLinea.id);
           else if (enLinea) ctx.waitUntil(avisarListo(env, ctx, enLinea.id));
+          else if (accion === 'llego') ctx.waitUntil(avisarCompleto(env, Number(marcarPedido[1])));   // #1161: la tienda que recoge avisa al cliente
         }
         return r === 'ok' ? json({ ok: true }) : r === 'no_existe' ? json({ error: 'Esa pieza no está en ese pedido.' }, 404)
           : json({ error: 'Alguien más ya lo marcó, o ya no aplica. Recarga la lista.' }, 409);
@@ -3302,10 +3348,13 @@ export default {
       }
 
       // Conteo de piezas de alto valor (Issue #219, conteo.ts). Contar: cualquier cuenta de piso; ajustar y el rastro: dueno.
-      if (pathname === '/api/conteo' && request.method === 'GET') return await listarAltoValor(env, propietarioDe(usuario), tienda);
-      if (pathname === '/api/conteo' && request.method === 'POST') return await revisarConteo(request, env, propietarioDe(usuario), tienda);
+      // #1161: gerencia elige la tienda con `?tienda=` (una clave de TIENDAS); las demás cuentas cuentan siempre la de su cuenta de Access.
+      const tiendaConteo = (pathname === '/api/conteo' || pathname === '/api/conteo/ajustes') && usuario?.roles.includes('dueno') && esTienda(url.searchParams.get('tienda'))
+        ? url.searchParams.get('tienda')! : tienda;
+      if (pathname === '/api/conteo' && request.method === 'GET') return await listarAltoValor(env, propietarioDe(usuario), tiendaConteo);
+      if (pathname === '/api/conteo' && request.method === 'POST') return await revisarConteo(request, env, propietarioDe(usuario), tiendaConteo, correo);
       if (pathname === '/api/conteo/ajustes' && request.method === 'GET') return await listarAjustes(env, propietarioDe(usuario));
-      if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tienda, usuario);
+      if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tiendaConteo, usuario);
 
       if (pathname.startsWith('/api/ml/') || pathname === '/ml/callback') {
         const respuestaML = await rutaML(request, env, url, usuario, correo, tienda);
@@ -3417,6 +3466,8 @@ export default {
         if (respuestaPedidos) return respuestaPedidos;
       }
 
+      if (pathname.startsWith('/api/point/')) return await rutaPoint(request, env, url, correo, tienda);   // #1179: cobrar con la terminal Mercado Pago Point
+
       if (pathname === '/api/ventas') {
         if (request.method === 'POST') {
           return await registrarVenta(request, env, ctx, correo, tienda);
@@ -3431,6 +3482,7 @@ export default {
 
       if (pathname === '/api/contactos.csv' && request.method === 'GET') return await exportarContactosCsv(url, env);
       if (pathname === '/api/contactos' || pathname.startsWith('/api/contactos/')) return await rutaContactos(request, env, url);   // #1045: solo gerencia (cuentas.ts)
+      if (pathname === '/api/clientes' || pathname.startsWith('/api/clientes/')) return await rutaClientes(request, env, url, correo);   // solo gerencia (cuentas.ts)
       if (pathname === '/api/mensajes' && request.method === 'GET') return await mensajesApi(env);
       if (pathname === '/api/mensajes/responder' && request.method === 'POST') return await responderApi(request, env, correo);
       // #1114: chat de la caja. Autor = cajero del PIN; tienda = la de la cuenta de Access.
@@ -3515,7 +3567,7 @@ export default {
       }
       // #837: las devoluciones de dinero que esta caja pidio al dueño (pendientes y de las ultimas 24 h) y retirar la propia; antes de /api/ventas/:id.
       if (pathname === '/api/ventas/devoluciones-pedidas' && request.method === 'GET')
-        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''));
+        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''), url.searchParams.get('cancelaciones') === '1');
       const retiro = pathname.match(/^\/api\/ventas\/([^/]+)\/retirar-solicitud$/);
       if (retiro && request.method === 'POST') return await retirarSolicitud(retiro[1], request, env, correo);
       // Cupones en lugar de devolver dinero (Issue #330).
@@ -3523,7 +3575,7 @@ export default {
       if (cupon && request.method === 'POST') {
         return cupon[2] ? await reimprimirCupon(cupon[1], cupon[2], env) : await conAvisoReverso(await devolverEnCupon(cupon[1], request, env, correo, tienda), cupon[1], 'Devolución en cupón');
       }
-      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo);
+      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo, tienda);
       const ticket = pathname.match(/^\/api\/ventas\/([^/]+)$/);
       if (ticket && request.method === 'GET') {
         return await detalleVenta(ticket[1], env, url.searchParams.get('imprimir') === '1',
@@ -3696,6 +3748,8 @@ export default {
     ctx.waitUntil(sincronizar(env));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
     ctx.waitUntil(vencerPedidos(env));
+    // #1154: pagos reportados por WhatsApp que el script de Banxico no alcanzó a verificar: pasan a revisión de la tienda. No lanza.
+    ctx.waitUntil(vencerVerificaciones(env));
     // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
     if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
     // #1118: pagos en línea con todas sus piezas separadas que no se aplicaron al separar (una falla). Aparte; `aplicarPendientes` no lanza.

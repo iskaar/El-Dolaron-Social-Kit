@@ -106,10 +106,14 @@ export function pintarDetalle(t, { editable = false, resaltar = [], fechas = { f
 
   const esperando = !pendiente ? '' : `<p class="ticket-cancelado" role="status">Hay una devolución esperando a gerencia en este ticket${pendiente.resumen ? `: ${escapar(pendiente.resumen)}` : ''}.
       ${editable ? `<button type="button" class="secundario" data-retirar-solicitud="${escapar(pendiente.id)}">Retirar la solicitud</button>` : ''}</p>`;
+  // #1161: la cancelación completa pedida a gerencia también se ve y se retira (el cliente ya se fue o cambió de idea).
+  const cancelacion = t.cancelada || !t.cancelacion_pendiente ? '' : `<p class="ticket-cancelado" role="status">Hay una cancelación del ticket esperando a gerencia.
+      ${editable ? `<button type="button" class="secundario" data-retirar-solicitud="${escapar(t.cancelacion_pendiente.id)}">Retirar la solicitud</button>` : ''}</p>`;
 
   return `
     <h2>Ticket de las ${hora(t.creado_en)}</h2>
     ${esperando}
+    ${cancelacion}
     <p class="nota">${fecha(t.creado_en)} · ${FORMAS[t.forma_pago] ?? escapar(t.forma_pago)} · ${escapar(t.caja || 'sin caja')}
       · cobró ${escapar(t.cajero || '—')}${socio}</p>
     ${t.cancelada ? `<p class="ticket-cancelado">Ticket cancelado completo ${fecha(t.cancelada_en)} ${hora(t.cancelada_en)}
@@ -188,9 +192,18 @@ export function formularioPieza(lineaId, quedan, cupon = null, forma = 'efectivo
     </div>`;
 }
 
-export function formularioTodo(cupon = null) {
+/** Por dónde regresa el dinero de una cancelación completa (#1161): el corte la resta de la forma en que se cobró. */
+export function comoRegresa(forma) {
+  if (forma === 'tarjeta') return 'Se cobró con tarjeta: el dinero se cancela en la terminal, no sale del cajón.';
+  if (forma === 'transferencia') return 'Se cobró por transferencia: gerencia lo regresa por transferencia, no sale del cajón.';
+  if (forma === 'mixto') return 'La parte en efectivo sale del cajón y la de tarjeta se cancela en la terminal.';
+  return 'El dinero sale del cajón, en efectivo.';
+}
+
+export function formularioTodo(cupon = null, forma = 'efectivo') {
   return `
     <div class="form-cancelar">
+      <p class="nota">${comoRegresa(forma)}</p>
       <input type="text" class="motivo-cancelar" maxlength="200" placeholder="Motivo de la cancelación">
       ${botonCupon(cupon, 'data-cupon-todo')}
       <div class="botones">

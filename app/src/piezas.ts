@@ -1,5 +1,5 @@
 /** Consulta y ajuste de inventario con rastro (#441). */
-import { propietarioDe, puedeEditarInventario, esTienda, esEntrenamiento, TIENDA_CENTRAL, type Usuario } from './cuentas.ts';
+import { propietarioDe, puedeEditarInventario, esTienda, esEntrenamiento, TIENDA_CENTRAL, TIENDAS, type Usuario } from './cuentas.ts';
 import { fueraDeSoledad, unidadesEn, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, desglosePieza } from './existencias.ts';
 import { MOTIVOS } from './conteo.ts';
 import { conciliarSeguro } from './mercadolibre.ts';
@@ -49,20 +49,35 @@ function condicionTienda(valor: string | null): string | null {
   return esTienda(valor) ? `${enTiendaSql('p.id', valor)} > 0` : null;
 }
 
-/** #798: agrega `existencia` (Soledad, cada sucursal, en camino y total) a las piezas de una página. Un solo viaje para toda la página. */
-async function conExistencia<T extends { id: string }>(env: Env, piezas: T[]) {
-  if (!piezas.length) return piezas as (T & { existencia: Awaited<ReturnType<typeof desglosePieza>> })[];
+/**
+ * #798: agrega `existencia` (Soledad, cada sucursal, en camino y total) a las piezas de una página. Un solo viaje para toda la página.
+ * #1161: los ids van en un solo parámetro (json_each), así sirve también para las listas de etiquetas (hasta 2000 piezas), y `existencia_donde`
+ * dice en palabras dónde está lo que no está en Soledad («Avenida Salk 3 · en camino 1»; '' si todo está en Soledad).
+ */
+export async function conExistencia<T extends { id: string }>(env: Env, piezas: T[]) {
+  if (!piezas.length) return piezas as (T & { existencia: Awaited<ReturnType<typeof desglosePieza>>; existencia_donde: string })[];
   const { results } = await env.DB.prepare(`select id, stock as soledad, ${enCaminoSql('productos.id')} as en_camino,
       ${sucursales().map((t) => `${enTiendaSql('productos.id', t)} as t_${t}`).join(', ')}
-    from productos where id in (${piezas.map(() => '?').join(',')})`).bind(...piezas.map((p) => p.id)).all<Record<string, number | string>>();
+    from productos where id in (select value from json_each(?))`).bind(JSON.stringify(piezas.map((p) => p.id))).all<Record<string, number | string>>();
   const porId = new Map(results.map((f) => [f.id as string, f]));
   return piezas.map((p) => {
     const f = porId.get(p.id);
-    if (!f) return { ...p, existencia: null };
+    if (!f) return { ...p, existencia: null, existencia_donde: '' };
     const porTienda = Object.fromEntries(sucursales().map((t) => [t, f[`t_${t}`] as number]));
     const soledad = f.soledad as number, en_camino = f.en_camino as number;
-    return { ...p, existencia: { soledad, sucursales: porTienda, en_camino, total: soledad + en_camino + Object.values(porTienda).reduce((a, n) => a + n, 0) } };
+    const existencia = { soledad, sucursales: porTienda, en_camino, total: soledad + en_camino + Object.values(porTienda).reduce((a, n) => a + n, 0) };
+    return { ...p, existencia, existencia_donde: dondeEsta(existencia) };
   });
+}
+
+/** #1161: «Soledad 1 · Avenida Salk 3 · en camino 1»: dónde está una pieza con unidades fuera de Soledad; '' si todo está en Soledad. */
+export function dondeEsta(d: { soledad: number; sucursales: Record<string, number>; en_camino: number; total: number }): string {
+  if (d.total === d.soledad) return '';
+  return [
+    ...(d.soledad > 0 ? [`${TIENDAS[TIENDA_CENTRAL].nombre} ${d.soledad}`] : []),
+    ...Object.entries(d.sucursales).filter(([, n]) => n > 0).map(([t, n]) => `${esTienda(t) ? TIENDAS[t].nombre : t} ${n}`),
+    ...(d.en_camino > 0 ? [`en camino ${d.en_camino}`] : []),
+  ].join(' · ');
 }
 
 /**

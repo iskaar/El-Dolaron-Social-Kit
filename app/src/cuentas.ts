@@ -137,10 +137,11 @@ const PANTALLAS: Record<string, Rol[]> = {
   '/piso': PISO_ML,
   '/cuentas': DUENO,
   '/cm': DUENO,
-  '/conteo': TODOS,
+  '/conteo': RETOS,   // #1161: también la computadora de caja, con el PIN de quien cuenta (como /retos)
   // Issue #287: mensajes de clientes por WhatsApp; datos personales, solo el dueño.
   '/mensajes': DUENO,
   '/contactos': DUENO,   // #1045: registro de contactos de WhatsApp (teléfonos): solo gerencia
+  '/clientes': DUENO,    // Directorio de socios y bitácora completa de Dolarones: solo gerencia
   '/gastos': AUXILIAR,
   '/dinero': ['finanzas'],   // #909: recoger el efectivo de los cortes por tienda (gerencia); #910: `finanzas` la ve sin botones
   '/nomina': AUXILIAR,
@@ -173,6 +174,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/mensajes' || ruta === '/api/mensajes/responder') return DUENO;
   if (ruta === '/api/aprobaciones' || ruta.startsWith('/api/aprobaciones/')) return DUENO;   // #1075: solo gerencia lista, aprueba y deshace lo capturado en entrenamiento
   if (ruta === '/api/contactos' || ruta === '/api/contactos.csv' || ruta.startsWith('/api/contactos/')) return DUENO;   // #1045: lectura, CSV y toda escritura, solo gerencia
+  if (ruta === '/api/clientes' || ruta.startsWith('/api/clientes/')) return DUENO;   // Directorio de socios y sesiones confidenciales: solo gerencia
   // #909: solo gerencia, explícito aunque sea el valor por omisión. #910: `finanzas` solo lee el saldo (GET /api/dinero); toda escritura es de gerencia.
   if (ruta === '/api/dinero' || ruta.startsWith('/api/dinero/')) return ruta === '/api/dinero' && metodo === 'GET' ? ['finanzas'] : DUENO;
   if (ruta === '/api/cm' || ruta.startsWith('/api/cm/')) return DUENO;
@@ -233,13 +235,14 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/vendedoras') return CAJA;
   if (ruta === '/api/cajeros' || ruta === '/api/cajeros/entrar' || ruta === '/api/cajeros/salir') return CAJA;
   // Contar piezas de alto valor (Issue #219): cualquier cuenta de piso. Ajustar y ver el rastro es del dueno (default).
-  if (ruta === '/api/conteo') return TODOS;
+  if (ruta === '/api/conteo') return RETOS;   // #1161: RETOS = cajero, capturista y la computadora con PIN (esDeCaja)
   if (ruta === '/api/descuentos' || ruta === '/api/descuentos/duenos' || (metodo === 'POST' && /^\/api\/descuentos\/[^/]+\/quitar$/.test(ruta))) return CAJA;   // pedir un descuento (Issue #119, descuentos.ts)
   // Cancelar una venta completa: el cajero solo en los primeros minutos; despues
   // pide aprobacion del dueno (Issue #200, cancelaciones.ts).
   if (ruta === '/api/solicitudes/cancelaciones' || ruta === '/api/solicitudes/descuentos') return DUENO;
   if (/^\/api\/solicitudes\/[^/]+$/.test(ruta) && metodo === 'GET') return CAJA;   // la caja ve como va la suya
   if (ruta === '/api/ventas' || ruta.startsWith('/api/ventas/')) return CAJA;
+  if (ruta === '/api/point' || ruta.startsWith('/api/point/')) return CAJA;   // #1179: cobrar con la terminal Point; mismas cuentas que /api/ventas, acotado por tienda en point-rutas.ts
   if (ruta === '/api/pedidos' || ruta.startsWith('/api/pedidos/')) return CAJA;   // pedidos por WhatsApp (Issue #269, pedidos.ts)
   // Subir el comprobante de una transferencia para leerlo (#603): lo hace quien cobra. Verlo (/api/transferencias/:id/comprobante) es solo del dueño, por omisión.
   if (ruta === '/api/transferencias/comprobante' && metodo === 'POST') return CAJA;
@@ -513,7 +516,10 @@ export async function yo(env: Env, correo: string, cajero: Usuario | null = null
   // Tienda y cajas de esta terminal (#793); la caja asignada al cajero solo vale si es de esta tienda.
   const tienda = tiendaDe(usuario);
   const cajas = cajasDe(tienda);
-  return json({ correo, usuario, solicitud, vendedor, revendedora: esRevendedora(usuario), modos_inventario: modos, entrenamiento: esEntrenamiento(usuario),
+  // #1161: una cuenta de sucursal no captura ni ajusta Soledad (R3 de #793, el servidor lo rechaza): no ve Capturar ni Revisar ni los botones de editar.
+  const deSucursal = tienda !== TIENDA_CENTRAL && esTienda(tienda);
+  const modosInventario = deSucursal ? modos.filter((m) => m === 'buscar' || m === 'imprimir') : modos;
+  return json({ correo, usuario: deSucursal && usuario ? { ...usuario, editar_inventario: false } : usuario, solicitud, vendedor, revendedora: esRevendedora(usuario), modos_inventario: modosInventario, entrenamiento: esEntrenamiento(usuario),
     tienda, tienda_nombre: esTienda(tienda) ? TIENDAS[tienda].nombre : '', cajas,
     // #800: dónde puede recoger un cliente; #863: sus cajas, para el fondo de cada una en /reportes.
     tiendas: (Object.keys(TIENDAS) as Tienda[]).map((clave) => ({ clave, nombre: TIENDAS[clave].nombre, cajas: [...TIENDAS[clave].cajas] })),
@@ -645,6 +651,9 @@ export async function guardarCuenta(request: Request, env: Env): Promise<Respons
     ...(cobra && !cambioTienda ? [] : [env.DB.prepare('delete from sesiones_cajero where correo = ?').bind(correo)]),
   ]).then(() => null, sinDueno);
   if (fallo) return fallo;
+  if (!(activo && roles.includes('dueno'))) {
+    try { await env.DB.prepare('delete from sesiones_confidenciales where correo = ?').bind(correo).run(); } catch { /* tabla ausente antes de migracion 109 */ }
+  }
   const guardado = await leerUsuario(env, correo);
   const { telefono: guardadoTel } = (await env.DB.prepare('select telefono from usuarios where correo = ?').bind(correo).first<{ telefono: string }>()) ?? { telefono: '' };
   return json({ correo, nombre, roles, activo, caja: guardado?.caja ?? '', tienda: guardado?.tienda ?? '', editar_inventario: guardado?.editar_inventario ?? false, telefono: guardadoTel });

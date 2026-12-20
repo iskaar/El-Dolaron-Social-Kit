@@ -199,7 +199,7 @@ test('si la venta ya se cancelo mientras tanto, aprobar cierra la solicitud con 
   assert.equal(solicitudes()[0].estado, 'aprobada');
 });
 
-test('si el vale de la compra ya se uso, aprobar da 409 y la solicitud sigue pendiente', async () => {
+test('si el vale de la compra ya se uso, aprobar da 409 y la solicitud queda rechazada con la razon (#1161: ya no vuelve a pendiente para siempre)', async () => {
   const { como, db, vender, cancelar, venta, solicitudes, pedir } = await montar();
   const id = await vender(VIEJA);
   const { cuerpo: { solicitud_id } } = await cancelar(id, { solicitar: true });
@@ -211,7 +211,8 @@ test('si el vale de la compra ya se uso, aprobar da 409 y la solicitud sigue pen
   assert.equal(r.status, 409);
   assert.match(r.cuerpo.error, /vale/);
   assert.equal(venta(id).cancelada, 0);
-  assert.equal(solicitudes()[0].estado, 'pendiente');
+  assert.equal(solicitudes()[0].estado, 'rechazada');
+  assert.match(JSON.parse(solicitudes()[0].datos).rechazo, /vale/);
 });
 
 test('gerencia rechaza: la venta sigue activa y la solicitud queda rechazada', async () => {
@@ -249,4 +250,92 @@ test('solo la cajera que pidio (o gerencia) lee su solicitud', async () => {
   assert.equal((await pedir(`/api/solicitudes/${solicitud_id}`, undefined, 'GET')).status, 404);
   como(DUENO);
   assert.equal((await pedir(`/api/solicitudes/${solicitud_id}`, undefined, 'GET')).status, 200);
+});
+
+/* ---------- #1161: auditoría de posventa (DIN-04, DIN-09, DIN-10) ---------- */
+
+test('#1161 DIN-04 aprobar al día siguiente de la tienda se rechaza (Pasó el día): no se cancela ni regresa la pieza', async () => {
+  const { como, db, vender, cancelar, venta, stock, solicitudes, pedir } = await montar();
+  const id = await vender(VIEJA);
+  const { cuerpo: { solicitud_id } } = await cancelar(id, { solicitar: true });
+  db.prepare('update solicitudes set creado_en = ? where id = ?').run(new Date(Date.now() - 2 * 86_400_000).toISOString(), solicitud_id);
+  const antes = stock();
+  como(DUENO);
+  const r = await pedir(`/api/solicitudes/${solicitud_id}/resolver`, { aprobar: true });
+  assert.equal(r.status, 409);
+  assert.equal(r.cuerpo.error, 'Pasó el día de la tienda: vuelve a pedirla.');
+  assert.equal(venta(id).cancelada, 0);
+  assert.equal(stock(), antes);
+  assert.equal(solicitudes()[0].estado, 'rechazada');
+  assert.equal(JSON.parse(solicitudes()[0].datos).rechazo, 'Pasó el día de la tienda: vuelve a pedirla.');
+});
+
+test('#1161 DIN-04 aprobar después del corte de su caja se rechaza (Pasó el corte)', async () => {
+  const { como, vender, cancelar, venta, solicitudes, pedir, ana } = await montar();
+  const id = await vender(VIEJA);
+  const { cuerpo: { solicitud_id } } = await cancelar(id, { solicitar: true });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const corte = await pedir('/api/cortes', { id: crypto.randomUUID(), caja: 'Caja 2', efectivo_contado: 100000, tarjeta_terminal: 0 }, 'POST', ana);
+  assert.equal(corte.status, 201, JSON.stringify(corte.cuerpo));
+  como(DUENO);
+  const r = await pedir(`/api/solicitudes/${solicitud_id}/resolver`, { aprobar: true });
+  assert.equal(r.status, 409);
+  assert.equal(r.cuerpo.error, 'Pasó el corte: vuelve a pedirla.');
+  assert.equal(venta(id).cancelada, 0);
+  assert.equal(solicitudes()[0].estado, 'rechazada');
+});
+
+test('#1161 DIN-04 la caja recupera sus cancelaciones pedidas (con ?cancelaciones=1), la lista de siempre no cambia, y la cajera la puede retirar', async () => {
+  const { como, vender, cancelar, venta, pedir, ana, solicitudes } = await montar();
+  const a = await vender(VIEJA), b = await vender(VIEJA), c = await vender(VIEJA);
+  const sa = (await cancelar(a, { solicitar: true })).cuerpo.solicitud_id;
+  const sb = (await cancelar(b, { solicitar: true })).cuerpo.solicitud_id;
+  const sc = (await cancelar(c, { solicitar: true })).cuerpo.solicitud_id;
+  const listar = async (q = '&cancelaciones=1') => (await pedir(`/api/ventas/devoluciones-pedidas?caja=Caja%202${q}`, undefined, 'GET', ana)).cuerpo as
+    { id: string; tipo: string; estado: string; venta_id: string; hecha: boolean; rechazo: string | null }[];
+  assert.deepEqual((await listar()).map((x) => [x.id, x.tipo, x.estado, x.hecha]),
+    [[sa, 'cancelacion', 'pendiente', false], [sb, 'cancelacion', 'pendiente', false], [sc, 'cancelacion', 'pendiente', false]]);
+  assert.deepEqual(await listar(''), [], 'sin el parámetro (caja con la página vieja) no llegan cancelaciones');
+
+  // El ticket dice que hay una cancelación esperando, y quien la pidió la retira.
+  const ticket = await pedir(`/api/ventas/${c}`, undefined, 'GET', ana);
+  assert.equal(ticket.cuerpo.cancelacion_pendiente.id, sc);
+  const retiro = await pedir(`/api/ventas/${c}/retirar-solicitud`, { id: sc }, 'POST', ana);
+  assert.equal(retiro.status, 200, JSON.stringify(retiro.cuerpo));
+  assert.equal((await pedir(`/api/ventas/${c}`, undefined, 'GET', ana)).cuerpo.cancelacion_pendiente, null);
+
+  como(DUENO);
+  assert.equal((await pedir(`/api/solicitudes/${sa}/resolver`, { aprobar: true })).status, 200);
+  assert.equal((await pedir(`/api/solicitudes/${sb}/resolver`, { aprobar: false })).status, 200);
+  assert.equal((await pedir(`/api/solicitudes/${sc}/resolver`, { aprobar: true })).status, 409, 'la retirada ya no se aprueba');
+  assert.equal(venta(c).cancelada, 0);
+  como(TIENDA);
+  const lista = await listar();
+  assert.deepEqual(lista.map((x) => [x.id, x.estado, x.hecha]), [[sa, 'aprobada', true], [sb, 'rechazada', false], [sc, 'rechazada', false]]);
+  assert.equal(lista[2].rechazo, 'La retiró quien la pidió.');
+  assert.equal(solicitudes().length, 3);
+});
+
+test('#1161 DIN-09 la lista de aprobaciones dice de qué tienda y caja saldría el dinero y cuánto (lo que queda por devolver)', async () => {
+  const { como, db, vender, cancelar, pedir } = await montar();
+  const id = await vender(VIEJA);
+  await cancelar(id, { solicitar: true });
+  db.prepare('update ventas set devuelto = 5000 where id = ?').run(id);   // una pieza ya devuelta: la cancelación devolvería lo que queda
+  como(DUENO);
+  const [s] = (await pedir('/api/solicitudes/cancelaciones', undefined, 'GET')).cuerpo;
+  assert.deepEqual({ tienda: s.tienda, tienda_nombre: s.tienda_nombre, caja: s.caja, por_devolver: s.por_devolver },
+    { tienda: 'soledad', tienda_nombre: 'Soledad', caja: 'Caja 2', por_devolver: 20000 });
+  // Una solicitud anterior a #837 (sin tienda) la saca de su caja.
+  db.prepare(`update solicitudes set datos = json_set(json_remove(datos, '$.tienda'), '$.caja', 'Salk 1')`).run();
+  const [vieja] = (await pedir('/api/solicitudes/cancelaciones', undefined, 'GET')).cuerpo;
+  assert.equal(vieja.tienda, 'salk');
+  assert.equal(vieja.tienda_nombre, 'Avenida Salk');
+});
+
+test('#1161 DIN-10 la cancelación responde con la forma de pago (la caja dice por dónde regresa el dinero)', async () => {
+  const { vender, cancelar } = await montar();
+  const id = await vender(60_000);
+  const r = await cancelar(id);
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.equal(r.cuerpo.forma_pago, 'efectivo');
 });
