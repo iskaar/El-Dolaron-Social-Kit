@@ -234,6 +234,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/socios/codigo' && metodo === 'POST') return CAJA;
   if ((ruta === '/api/socios/whatsapp' || ruta === '/api/socios/whatsapp/verificar') && metodo === 'POST') return CAJA;   // #1137
   if (ruta === '/api/socios/legal' && metodo === 'GET') return CAJA;
+  if (ruta === '/api/socios/bienvenida') return CAJA;   // #1150: bienvenida automática por WhatsApp tras el alta
   if (ruta === '/api/portal/llegada' && metodo === 'POST') return CAJA;
   if (ruta === '/api/cajon') return CAJA;
   if (ruta === '/api/cortes' || ruta === '/api/retiros') return CAJA;

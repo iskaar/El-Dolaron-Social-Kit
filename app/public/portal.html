@@ -222,6 +222,14 @@
             <div class="tarjeta-accion">
               <form id="codigo-form">
                 <p class="nota">Al pagar, muestra tu código en caja. Ahí te preguntan si quieres usar tus Dolarones.</p>
+                <!-- #1195: solo si el socio aceptó una versión anterior. El texto es config.bases, el mismo de la sección legal. -->
+                <div id="bases-nuevas" class="bases-nuevas" hidden>
+                  <details id="bases-nuevas-detalle">
+                    <summary>Actualizamos las bases del programa</summary>
+                    <p id="texto-bases-nuevas" class="texto-legal" tabindex="0" aria-label="Bases vigentes del programa Dolarones"></p>
+                  </details>
+                  <p id="bases-nuevas-nota" class="nota">Al mostrar tu código aceptas las bases vigentes.</p>
+                </div>
                 <button id="mostrar-codigo" class="button-sweep" type="submit">Mostrar mi código para caja</button>
               </form>
               <p id="minimo" class="minimo-aviso nota" hidden>El regalo de apertura se usa en tickets de $1,000 MXN o más antes de descontar Dolarones. Lo ganado por compras no tiene ese mínimo.</p>
@@ -489,6 +497,8 @@
       <p id="contacto-direccion-ayuda" class="nota">Calle y número, colonia, ciudad y código postal.</p>
       <p id="contacto-direccion-error" class="apartar-error contacto-direccion-error" role="alert"></p>
     </div>
+    <p class="contacto-reembolso nota">Al pagar, la tienda confirma tus piezas. Si alguna no aparece, te reembolsamos su precio a la misma tarjeta; tu banco puede tardar varios días en reflejarlo.</p>
+    <p class="contacto-privacidad nota">Usamos tus datos para cobrar, entregar y avisarte de tu pedido. Lee la <a href="https://eldolaron.com/politica-de-privacidad#compras-en-linea" target="_blank" rel="noopener">política de privacidad</a>.</p>
     <div class="apartar-pie">
       <p class="apartar-error contacto-error" role="alert"></p>
       <a class="contacto-pendiente boton-enlace" href="#por-pagar" hidden>Ver pedidos por pagar</a>
