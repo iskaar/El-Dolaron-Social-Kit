@@ -212,11 +212,12 @@ test('dos altas sin foto simultáneas conservan un solo resultado y una sola can
 test('con más de 2000 piezas, la cola trae las más nuevas en orden de captura (#417)', async () => {
   const { db, pedir } = tienda();
   db.exec('delete from productos');
-  const alta = db.prepare(`insert into productos (id, nombre, categoria, precio, stock, semana_ingreso, capturado_por, creado_en, actualizado_en, estado_analisis, destino, propietario)
-    values (?, ?, 'otros', 100, 1, 'S43', 'dueno@prueba.mx', ?, ?, 'listo', 'etiqueta', 'dolaron')`);
+  // DAT-05 (#1161): con código; las que siguen sin código entran siempre, aunque no estén entre las 2000 (inventario-revisar.test.ts).
+  const alta = db.prepare(`insert into productos (id, codigo, nombre, categoria, precio, stock, semana_ingreso, capturado_por, creado_en, actualizado_en, estado_analisis, destino, propietario)
+    values (?, ?, ?, 'otros', 100, 1, 'S43', 'dueno@prueba.mx', ?, ?, 'listo', 'etiqueta', 'dolaron')`);
   for (let i = 0; i < 2005; i++) {
     const fecha = new Date(Date.UTC(2026, 9, 1) + i * 60_000).toISOString();
-    alta.run(crypto.randomUUID(), `Pieza ${i}`, fecha, fecha);
+    alta.run(crypto.randomUUID(), `ED-${String(500000 + i)}`, `Pieza ${i}`, fecha, fecha);
   }
   const lista = (await pedir('/api/borradores', undefined, 'GET')).cuerpo as Array<{ nombre: string }>;
   assert.equal(lista.length, 2000);

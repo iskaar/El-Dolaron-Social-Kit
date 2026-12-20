@@ -48,6 +48,7 @@ class SimML {
   detalle = new Map<string, unknown>();
   /** #637/#901: lo que contesta GET /items/{id}/visits/time_window segun el id pedido; null = ML no lo contesta (404). */
   visitas: ((id: string, consulta: URLSearchParams) => { status?: number; cuerpo: unknown }) | null = null;
+  bulk: ((ids: string[]) => { status?: number; cuerpo: unknown }) | null = null;   // #1116: respuesta de /items/bulk a la medida
   /** Costos de envio por shipment (GET /shipments/{id}/costs); `fallarEnvios` los hace responder 500; `fallarOrdenes` hace lo mismo con GET /orders/{id}. */
   envios = new Map<string, unknown>();
   fallarEnvios = false;
@@ -135,10 +136,14 @@ class SimML {
       if (item) Object.assign(item, l.cuerpo);
       return { cuerpo: { id: put[1] } };
     }
-    if (metodo === 'GET' && ruta.startsWith('/items?ids=')) {
+    // ML retiró el multiget viejo: quien lo use truena aquí igual que en producción.
+    if (metodo === 'GET' && ruta.startsWith('/items?ids=')) return { status: 403, cuerpo: { message: 'Resource deprecated - client no longer allowed to consume this resource', error: 'ResourceDeprecated', status: 403 } };
+    if (metodo === 'GET' && ruta.startsWith('/items/bulk?ids=')) {
       const ids = new URL(`https://x${ruta}`).searchParams.get('ids')!.split(',');
-      return { cuerpo: ids.map((id) => this.items.has(id) ? { code: 200, body: this.items.get(id) } : { code: 404, body: {} }) };
+      return this.bulk ? this.bulk(ids) : { cuerpo: ids.map((id) => this.items.has(id) ? { body: this.items.get(id) } : {}) };
     }
+    const uno = /^\/items\/(MLM\d+)\?attributes=/.exec(ruta);
+    if (metodo === 'GET' && uno) return this.items.has(uno[1]) ? { cuerpo: this.items.get(uno[1]) } : { status: 404, cuerpo: { message: 'Item not found', error: 'not_found', status: 404 } };
     const visitas = /^\/items\/([^/]+)\/visits\/time_window\?/.exec(ruta);
     if (metodo === 'GET' && visitas && this.visitas) return this.visitas(visitas[1], new URL(`https://x${ruta}`).searchParams);
     if (metodo === 'GET' && ruta.startsWith('/orders/search')) return { cuerpo: { results: [...this.ordenes.values()] } };
@@ -1180,6 +1185,33 @@ test('venta en ML: un correo a los dueños por venta; sin existencias en D1, el 
   });
 });
 
+test('venta en ML (#1161): push a la caja de Soledad una vez por orden y artículo; ni a Salk ni a los dueños (ya tienen el correo)', async () => {
+  await conML(async (t) => {
+    const llaves = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
+    t.env.VAPID_JWK = JSON.stringify(await crypto.subtle.exportKey('jwk', llaves.privateKey));
+    const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
+    const p256dh = Buffer.from(await crypto.subtle.exportKey('raw', ua.publicKey) as ArrayBuffer).toString('base64url');
+    const auth = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url');
+    t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values
+      ('cajera@prueba.mx', 'Cajera', 'cajero', 1, 'soledad', '', ''), ('salk@prueba.mx', 'Salk', 'cajero', 1, 'salk', '', '')`).run();
+    for (const [endpoint, correo] of [['https://push.prueba/soledad', 'cajera@prueba.mx'], ['https://push.prueba/salk', 'salk@prueba.mx'], ['https://push.prueba/dueno', DUENO]]) {
+      t.db.prepare('insert into push_suscripciones (endpoint, correo, p256dh, auth, creado_en) values (?, ?, ?, ?, \'\')').run(endpoint, correo, p256dh, auth);
+    }
+    const llegadas: string[] = [];
+    const delSim = globalThis.fetch;
+    globalThis.fetch = (async (entrada: unknown, init?: RequestInit) => {
+      if (String(entrada).startsWith('https://push.prueba/')) { llegadas.push(String(entrada)); return new Response('', { status: 201 }); }
+      return delSim(entrada as never, init);
+    }) as typeof fetch;
+    const { itemId } = await publicarPieza(t);
+    t.sim.ordenes.set('9151', orden(9151, 'paid', [[itemId, 1]]));
+    await avisar(t, '/orders/9151');
+    await avisar(t, '/orders/9151');
+    await t.esperar();
+    assert.deepEqual(llegadas, ['https://push.prueba/soledad']);
+  });
+});
+
 test('centro de avisos: la venta espera en /avisos hasta que un cajero la marca; si ML la cancela, vuelve (#429)', async () => {
   await conML(async (t) => {
     const { id, itemId } = await publicarPieza(t);
@@ -1208,6 +1240,7 @@ test('centro de avisos: la venta espera en /avisos hasta que un cajero la marca;
     await t.esperar();
     const otra = (await t.pedir('/api/avisos')).cuerpo.ventas_ml;
     assert.deepEqual(otra.map((v: any) => v.estado), ['cancelada']);
+    assert.equal(otra[0].apartada, true, '#1161: la habian apartado, hay que regresarla');
     assert.equal(stockDe(t, id), 3);
   });
 });
@@ -1239,6 +1272,7 @@ test('centro de avisos: la cancelación de un conflicto no vuelve; una venta a m
     await avisar(t, '/orders/9302');
     await t.esperar();
     assert.deepEqual(await pendientes(), [['9302', 'cancelada']]);
+    assert.equal((await t.pedir('/api/avisos')).cuerpo.ventas_ml[0].apartada, false, '#1161: nadie la aparto: no hay que regresar nada');
     assert.equal(stockDe(t, id), 3);
   });
 });
@@ -1314,15 +1348,15 @@ test('ventas en ML: lista (nuevas primero), conflictos y conteos del estado', as
     assert.equal(r.pendientes_conflicto, 1);
     assert.deepEqual(r.ventas.map((v: any) => v.order_id), ['9303', '9302', '9301']);
     const v = r.ventas[1];
-    assert.deepEqual(Object.keys(v).sort(), ['cantidad', 'conflicto', 'descontado', 'estado', 'ml_item_id', 'order_id', 'permalink', 'producto', 'recibido_en']);
+    assert.deepEqual(Object.keys(v).sort(), ['atendida_en', 'cantidad', 'conflicto', 'descontado', 'estado', 'ml_item_id', 'order_id', 'permalink', 'producto', 'recibido_en']);
     assert.deepEqual({ ...v, recibido_en: 'x', producto: { ...v.producto, codigo: 'x' } }, {
-      order_id: '9302', ml_item_id: itemId, cantidad: 1, descontado: 0, estado: 'descontada', conflicto: 1, recibido_en: 'x',
+      order_id: '9302', ml_item_id: itemId, cantidad: 1, descontado: 0, estado: 'descontada', conflicto: 1, recibido_en: 'x', atendida_en: '',
       permalink: `https://articulo.mercadolibre.com.mx/${itemId}`,
       producto: { id, codigo: 'x', nombre: "Jeans Levi's 501 Hombre", marca: "Levi's", precio: 25000 },
     });
     assert.equal(r.ventas[0].descontado, 2);
     const e = (await t.pedir('/api/ml/estado')).cuerpo;
-    assert.equal(e.ventas_sin_despachar, 3);
+    assert.equal(e.ventas_sin_despachar, 2);   // #1161: la del conflicto se cancela, no se empaca
     assert.equal(e.conflictos, 1);
 
     // Las de hace mas de 7 dias ya no estan "sin despachar"; cancelada no es conflicto.
@@ -1342,6 +1376,27 @@ test('ventas en ML: lista (nuevas primero), conflictos y conteos del estado', as
     assert.equal(p1.ventas.length, 50);
     assert.equal(p1.hay_mas, true);
     assert.equal((await t.pedir('/api/ml/ventas?pagina=2')).cuerpo.ventas.length, 3);
+  });
+});
+
+test('estado (#1161): lo marcado en /avisos no cuenta como por empacar ni como conflicto; el conflicto tampoco se empaca', async () => {
+  await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t, pieza(t, { stock: 1 }));
+    const otra = await publicarPieza(t, pieza(t, { stock: 5, nombre: 'Playera azul' }));
+    t.sim.ordenes.set('9401', orden(9401, 'paid', [[itemId, 1]]));
+    t.sim.ordenes.set('9402', orden(9402, 'paid', [[itemId, 1]]));         // ya no habia: conflicto
+    t.sim.ordenes.set('9403', orden(9403, 'paid', [[otra.itemId, 1]]));
+    for (const n of [9401, 9402, 9403]) { await avisar(t, `/orders/${n}`); await t.esperar(); }
+    const cuentas = async () => { const e = (await t.pedir('/api/ml/estado')).cuerpo; return [e.ventas_sin_despachar, e.conflictos]; };
+    assert.deepEqual(await cuentas(), [2, 1]);
+    // Empacada la primera y resuelto el conflicto sin que ML lo cancele (la pieza estaba mal contada).
+    assert.equal((await t.pedir(`/api/avisos/ml/9401/${itemId}`, {})).status, 200);
+    assert.equal((await t.pedir(`/api/avisos/ml/9402/${itemId}`, {})).status, 200);
+    assert.deepEqual(await cuentas(), [1, 0]);
+    const r = (await t.pedir('/api/ml/ventas')).cuerpo;
+    assert.equal(r.pendientes_conflicto, 0);
+    assert.deepEqual(r.ventas.map((v: any) => [v.order_id, Boolean(v.atendida_en)]), [['9403', false], ['9402', true], ['9401', true]]);
+    assert.equal(stockDe(t, id), 0);
   });
 });
 
@@ -1446,6 +1501,25 @@ test('conciliar (#727): con 1 existencia y confirmación vigente al correr el cr
   });
 });
 
+test('conciliar (#1161): fila pausada, pausada_por_venta o vendida sin existencias y reactivada en ML se pausa allá', async () => {
+  await conML(async (t) => {
+    const casos = [];
+    for (const estado of ['pausada', 'pausada_por_venta', 'vendida']) {
+      const p = await publicarPieza(t, pieza(t, { stock: 1 }));
+      t.db.prepare('update ml_publicaciones set estado = ? where producto_id = ?').run(estado, p.id);
+      t.db.prepare('update productos set stock = 0 where id = ?').run(p.id);
+      t.sim.items.get(p.itemId)!.status = 'active';   // alguien la reactivo en la web de ML
+      casos.push({ ...p, estado });
+    }
+    await worker.scheduled!({} as never, t.env, t.ctx as never);
+    await t.esperar();
+    for (const c of casos) {
+      assert.equal(t.sim.items.get(c.itemId)!.status, 'paused', c.estado);
+      assert.equal(estadoDe(t, c.id), c.estado === 'vendida' ? 'vendida' : 'pausada_por_venta', c.estado);
+    }
+  });
+});
+
 /* ---------- cron ---------- */
 
 test('cron: sin cuenta conectada no llama a ML', async () => {
@@ -1514,6 +1588,50 @@ test('cron: reintenta el aviso que fallo, aunque la orden sea vieja (Issue #253)
     await t.esperar();
     assert.equal(stockDe(t, id), 3);
     assert.equal((t.db.prepare(`select count(*) n from ml_notificaciones where error != ''`).get() as any).n, 0);
+  });
+});
+
+test('cron (#1161): una orden creada hace días y pagada hoy, sin aviso, entra por la búsqueda de actualizadas', async () => {
+  await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t);
+    t.sim.ordenes.set('9311', orden(9311, 'paid', [[itemId, 1]]));
+    const buscar = t.sim.responder.bind(t.sim);
+    // ML solo la devuelve al buscar por fecha de actualización: se creó hace 3 días.
+    t.sim.responder = (l) => l.ruta.startsWith('/orders/search') && !l.ruta.includes('order.date_last_updated.from=') ? { cuerpo: { results: [] } } : buscar(l);
+    await worker.scheduled!({} as never, t.env, t.ctx as never);
+    await t.esperar();
+    assert.equal(stockDe(t, id), 2);
+    // Si ML rechaza esa búsqueda, la de siempre sigue y el cron no truena.
+    t.sim.responder = (l) => l.ruta.includes('order.date_last_updated.from=') ? { status: 400, cuerpo: { message: 'bad filter', error: 'bad_request', status: 400 } } : buscar(l);
+    t.sim.ordenes.set('9312', orden(9312, 'paid', [[itemId, 1]]));
+    await worker.scheduled!({} as never, t.env, t.ctx as never);
+    await t.esperar();
+    assert.equal(stockDe(t, id), 1);
+  });
+});
+
+test('cron (#1161): con 25 avisos rotos, uno nuevo que falló se reintenta en la siguiente corrida; lo viejo procesado se borra', async () => {
+  await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t);
+    const hace = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+    // 25 avisos de una orden que ML nunca deja leer, reintentados en la corrida anterior (hace 15 min).
+    for (let i = 0; i < 25; i++) {
+      t.db.prepare(`insert into ml_notificaciones (topic, resource, recibido_en, procesado_en, error) values ('orders_v2', '/orders/1', ?, ?, 'roto')`)
+        .run(hace(3 * 24 * 60), hace(15));
+    }
+    // El nuevo: la venta de hoy, cuyo unico intento fallo hace 20 min.
+    t.db.prepare(`insert into ml_notificaciones (topic, resource, recibido_en, procesado_en, error) values ('orders_v2', '/orders/9321', ?, ?, 'ML caido')`)
+      .run(hace(25), hace(20));
+    // Bitacora vieja: procesada sin error (se borra) y con error (se queda).
+    t.db.prepare(`insert into ml_notificaciones (topic, resource, recibido_en, procesado_en, error) values ('items', '/items/MLM1', ?, ?, ''), ('items', '/items/MLM2', ?, ?, 'x')`)
+      .run(hace(40 * 24 * 60), hace(40 * 24 * 60), hace(40 * 24 * 60), hace(40 * 24 * 60));
+    t.sim.ordenes.set('9321', orden(9321, 'paid', [[itemId, 1]]));
+    const buscar = t.sim.responder.bind(t.sim);
+    t.sim.responder = (l) => l.ruta.startsWith('/orders/search') ? { cuerpo: { results: [] } } : buscar(l);
+    await worker.scheduled!({} as never, t.env, t.ctx as never);
+    await t.esperar();
+    assert.equal(stockDe(t, id), 2);
+    assert.deepEqual(t.db.prepare(`select resource from ml_notificaciones where topic = 'items' order by resource`).all().map((f: any) => f.resource), ['/items/MLM2']);
   });
 });
 
@@ -2230,7 +2348,7 @@ test('tags y sub_status de ML se guardan al conciliar, solo cuando cambian, y si
     Object.assign(t.sim.items.get(itemId)!, { sub_status: ['waiting_for_patch', 'under_review'], tags: ['poor_quality_thumbnail', 'good_quality_picture'] });
     await conciliarPublicaciones(t.env);
     assert.deepEqual(fila(), { s: 'waiting_for_patch,under_review', t: '["poor_quality_thumbnail","good_quality_picture"]' });
-    assert.match(t.sim.de('GET', /^\/items\?ids=/).at(-1)!.ruta, /attributes=id,status,available_quantity,sub_status,tags/);
+    assert.match(t.sim.de('GET', /^\/items\/bulk\?ids=/).at(-1)!.ruta, /attributes=body\.id,body\.status,body\.available_quantity,body\.sub_status,body\.tags$/);
     // ML deja de mandarlos (campo ausente): se conservan. Mandados vacios: se vacian.
     delete t.sim.items.get(itemId)!.sub_status; delete t.sim.items.get(itemId)!.tags;
     await conciliarPublicaciones(t.env);
@@ -2257,5 +2375,59 @@ test('/api/ml/piezas: trae visitas, ventas de 7 días (sin canceladas) y estado 
     const pa = lista[1].publicacion;
     assert.deepEqual([pa.visitas_7d, pa.ventas_7d, pa.sub_status, pa.tags], [5, 2, ['under_review'], ['poor_quality_thumbnail']]);
     assert.deepEqual([lista[2].publicacion.visitas_7d, lista[2].publicacion.ventas_7d, lista[2].publicacion.sub_status], [null, 0, []]);
+  });
+});
+
+/* ---------- #1116: ML retiró /items?ids= ---------- */
+
+const agotar = (t: any, id: string) => t.db.prepare('update productos set stock = 0 where id = ?').run(id);
+const lecturasUnoPorUno = (t: any) => t.sim.de('GET', /^\/items\/MLM\d+\?attributes=/).length;
+
+test('conciliar (#1116): lee por /items/bulk en sus dos formatos y pausa lo agotado, sin leer uno por uno', async () => {
+  for (const conEnvoltura of [false, true]) await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t);
+    agotar(t, id);
+    if (conEnvoltura) t.sim.bulk = (ids: string[]) => ({ cuerpo: ids.map((x) => ({ id: x, status_code: 200, body: t.sim.items.get(x) })) });
+    await conciliarPublicaciones(t.env);
+    assert.equal(estadoDe(t, id), 'pausada_por_venta');
+    assert.equal(t.sim.items.get(itemId)!.status, 'paused');
+    assert.equal(lecturasUnoPorUno(t), 0);
+    assert.equal(t.sim.de('GET', /^\/items\?ids=/).length, 0, 'el multiget retirado ya no se usa');
+  });
+});
+
+test('conciliar (#1116): si el lote falla con 4xx, viene vacío o incompleto, lee el artículo por separado', async () => {
+  const respuestas: ((ids: string[]) => { status?: number; cuerpo: unknown })[] = [
+    () => ({ status: 403, cuerpo: { message: 'Resource deprecated', error: 'ResourceDeprecated', status: 403 } }),
+    () => ({ cuerpo: { results: [] } }),
+    (ids) => ({ cuerpo: ids.map(() => ({})) }),
+    (ids) => ({ cuerpo: ids.map((x) => ({ body: { id: x } })) }),
+  ];
+  for (const bulk of respuestas) await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t);
+    agotar(t, id);
+    t.sim.bulk = bulk;
+    await conciliarPublicaciones(t.env);
+    assert.equal(estadoDe(t, id), 'pausada_por_venta');
+    assert.equal(t.sim.items.get(itemId)!.status, 'paused');
+    assert.equal(lecturasUnoPorUno(t), 1);
+  });
+});
+
+test('conciliar (#1116): un artículo que ML no deja leer no cambia nada; con 429 o 500 la corrida se detiene', async () => {
+  await conML(async (t) => {
+    const { id, itemId } = await publicarPieza(t);
+    agotar(t, id);
+    t.sim.items.delete(itemId);
+    t.sim.bulk = (ids: string[]) => ({ cuerpo: ids.map((x) => ({ id: x, status_code: 404, error: 'not_found' })) });
+    await conciliarPublicaciones(t.env);
+    assert.equal(estadoDe(t, id), 'activa', 'sin leerlo no se marca pausada: en ML podría seguir a la venta');
+    assert.equal(t.sim.de('PUT', /^\/items\//).length, 0);
+    for (const status of [429, 500]) {
+      t.sim.bulk = () => ({ status, cuerpo: { message: 'x', error: 'x', status } });
+      const antes = lecturasUnoPorUno(t);
+      await assert.rejects(conciliarPublicaciones(t.env));
+      assert.equal(lecturasUnoPorUno(t), antes, 'no multiplica las peticiones');
+    }
   });
 });

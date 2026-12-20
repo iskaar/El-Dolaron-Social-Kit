@@ -145,6 +145,25 @@ En El Dolarón, `/mercadolibre`:
 8. **Envío**: el sistema usa **Mercado Envíos, modalidad drop-off** (llevas el paquete a una sucursal de paquetería). Costo: ML te cobra por peso y distancia, no es gratis desde cierta cantidad (a confirmar en tu cuenta).
 9. Haz clic en **«Publicar»**.
 
+### Confirmar vitrina y piso (Lote ML, #1071 / #1076)
+
+- **Para todo el equipo (`/piso`):** pantalla dedicada enlazada desde el inicio (`cajero`, `capturista`, `computadora`, `auxiliar`, `supervisor` y `dueno` en Soledad), sin botones para editar/sumar stock ni publicar.
+  1. Escanea siempre la etiqueta `ED-` de El Dolarón (con escáner Bluetooth o cámara; rechaza códigos UPC).
+  2. Notifica **NO APLICA** al instante (sin confirmar en D1) si la pieza no tiene imagen vinculada en R2 (`foto_key = ''` o archivo ausente), si con el `%` extra de ML (por defecto `+20 %`) queda por debajo de `$100` por más de `$20` (`< $80`), o si queda fuera de política (sin stock, grado B/C/D, ropa, Nike/Adidas/Reebok, prohibidos/genéricos, ya publicada).
+  3. Si con `+ml_pct %` queda entre `$80` y `$99` (a ≤ `$20` de `$100`), sí aplica y se publica en Mercado Libre a **`$100`**.
+  4. Las piezas confirmadas en piso (`existencia_confirmada_en IS NOT NULL`) pasan **primero** en la cola de generación de portadas (`portadas.ts`).
+- **Solo gerencia (`/mercadolibre` → «Confirmar en piso — Lote ML»):** permite además ajustar existencias físicas en D1 o pasar a grado B sobre la marcha.
+- Después, en **«Publicar en lote»**, deja marcada la casilla **«Solo confirmadas en piso»** para subir únicamente lo que verificaste físicamente.
+
+### Publicar en lote (#1064 / #1076)
+
+En `/mercadolibre`, la sección **«Publicar en lote»** (solo gerencia) permite subir varias piezas de mercancía general en una sola corrida sin despausar ninguna publicación pausada:
+
+1. Define **Precio mínimo en ML** (por defecto **$100**, editable; admite piezas que con `+20 %` quedan en `$80–$99` y las ajusta a `$100`) y **Piezas por lote** (1–15).
+2. Deja marcada **«Solo con portada lista / oficial o catálogo por UPC»** para evitar publicaciones sin foto limpia (`poor_quality_thumbnail`) y **«Solo confirmadas en piso»** si acabas de recorrer el lote.
+3. Toca **«Ver candidatas»** para revisar el conteo de elegibles, sin portada y excluidas por política (marcas restringidas, duplicados, prohibidos/genéricos, stock < 3 sin confirmar en piso #724).
+4. Toca **«Publicar lote»**: para cada pieza intenta primero coincidencia exacta en **catálogo ML por UPC** (fotos/ficha oficiales y precio `buy_box − ml_descuento_referencia`); si no hay match, publica por vía tradicional solo con portada lista/oficial ≥ 500 px y atributos completos sin inventar datos, validando antes con `POST /items/validate` (#557). Al terminar muestra el resumen de publicadas, saltadas (con motivo) y errores.
+
 ---
 
 ## 9. Qué pasa cuando se vende
@@ -180,7 +199,7 @@ Si publicas sin acreditación, Mercado Libre te rechaza con error `moderations.s
 - **Clásica**: 8% a 17% del precio de venta, según la categoría (revisa la de cada pieza en tu cuenta).
 - **Premium**: 11% a 21.5% (incluye meses sin intereses para el comprador).
 
-**Cargo fijo** en artículos baratos (< ~$299): es variable según peso y servicio de envío (después de abril 2026, antes había montos fijos como $25-$37). **Consulta en tu cuenta** > Configuración > "Conocer mis costos" para ver el desglose exacto.
+**Costo de los Envíos** (sustituyó al cargo fijo desde abril de 2026): aplica en todos los precios según peso y reputación (tabla oficial `ML-ayuda-40545` en [MERCADOLIBRE-ESTRATEGIA.md](MERCADOLIBRE-ESTRATEGIA.md) §3.2): `$30–$49` bajo `$299`, y `$62.90–$101.40` desde `$299` para `≤ 2 kg`. Evita publicar en las **bandas muertas** `$299–$318` y `$499–$508`: `/mercadolibre` te avisa al editar manualmente y el publicador en lote (#1067) salta directo a `$320` o `$510`, garantizando además un neto estimado ≥ 60 % del precio de tienda. **Consulta en tu cuenta** > Configuración > "Conocer mis costos" para ver el desglose exacto.
 
 **Impuestos**: Mercado Libre retiene ISR e IVA a vendedores en México según su régimen; confirma los porcentajes con tu contador.
 

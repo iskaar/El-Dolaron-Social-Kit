@@ -101,7 +101,7 @@ export function iniciarApartados({ api, alPagar }) {
     cuerpo.append(
       el('p', 'apartado-nombre', p.lineas.length > 1 ? `${p.lineas.length} piezas` : primera?.nombre ?? 'Pieza'),
       ...(p.lineas.length > 1 ? [piezasDe(p)] : []),
-      el('p', 'apartado-datos', `P-${p.folio} · ${pesos(p.subtotal + p.envio)} · ${p.entrega === 'envio' ? 'Envío' : p.recoge_en_nombre && p.recoge_en_nombre !== 'Soledad' ? `Recoger en ${p.recoge_en_nombre}` : 'Recoger en tienda'}`),
+      el('p', 'apartado-datos', `P-${p.folio} · ${pesos(p.subtotal + p.envio)} · ${p.entrega === 'envio' ? 'Envío' : `Recoger en ${p.recoge_en_nombre || 'Soledad'}`}`),   // #1161 (VEN-14): siempre con el nombre; sin él (servidor anterior), Soledad
       el('p', `apartado-chip ${chip.clase}`, chip.texto),
       ...detalleApartado(p, ahora).map((t) => el('p', 'apartado-detalle', t)),
     );

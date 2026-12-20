@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#16366B">
+  <title>Tu pedido · El Dolarón</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="preload" href="/fuentes/fraunces-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fuentes/archivo-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/portal.css">
+  <script type="module" src="/ticket-cliente.js"></script>
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap header-inner">
+    <a class="marca" href="https://eldolaron.com/" aria-label="El Dolarón, ir a la tienda en línea">
+      <img src="/el-dolaron-logo.png" width="600" height="156" alt="El Dolarón">
+    </a>
+  </div>
+</header>
+<main>
+  <div class="wrap ticket-wrap">
+    <p id="estado" role="status" aria-live="polite">Cargando tu pedido…</p>
+    <section id="ticket" class="auth-card ticket-card" hidden aria-labelledby="ticket-titulo">
+      <div class="auth-card-head">
+        <h1 id="ticket-titulo"></h1>
+      </div>
+      <div class="auth-card-body">
+        <div class="ticket-qr" id="ticket-qr" hidden>
+          <div id="qr" role="img" aria-label="Código QR de tu pedido. Enséñalo en caja."></div>
+        </div>
+        <div id="ticket-lineas"></div>
+        <ul id="ticket-piezas" class="ticket-piezas"></ul>
+        <a id="ticket-pagar" class="boton-enlace" href="#" rel="noopener" hidden>Volver a Mercado Pago</a>
+        <a id="ticket-ayuda" class="boton-enlace boton-wa" href="#" rel="noopener" hidden>Escribir por WhatsApp</a>
+        <button id="ticket-cancelar-abrir" class="secundario ticket-cancelar" type="button" hidden>Cancelar pedido</button>
+      </div>
+    </section>
+    <p class="nota">¿Dudas con tu pedido? Escríbenos por WhatsApp al 444 543 7754 y dinos tu folio.</p>
+  </div>
+<dialog id="ticket-cancelar" aria-labelledby="ticket-cancelar-titulo">
+  <h2 id="ticket-cancelar-titulo">Cancelar pedido</h2>
+  <p>¿Cancelar este pedido? Las piezas vuelven a la venta. No se te cobra nada.</p>
+  <p id="ticket-cancelar-error" class="cancelar-error apartar-error" role="alert"></p>
+  <button id="ticket-cancelar-si" class="cancelar-si" type="button">Sí, cancelar</button>
+  <button id="ticket-cancelar-no" class="cancelar-no secundario" type="button">No, regresar</button>
+</dialog>
+</main>
+</body>
+</html>

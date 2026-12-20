@@ -552,7 +552,12 @@ let ultimoError = '';   // lo que dijo el navegador la ultima vez que fallo el e
 const CLAVE_NO_IMPRIME = 'etiqueta-no-imprime';
 export const MENSAJE_NO_IMPRIME = 'Este aparato no imprime: la etiqueta sale en la PC.';
 
+let forzado = false;
+/** Entrenamiento (#1075): la identidad, no el interruptor del aparato, decide que no se imprime; no se guarda ni se puede apagar. */
+export function forzarNoImprime() { forzado = true; }
+
 export function noImprime() {
+  if (forzado) return true;
   try { return globalThis.localStorage?.getItem(CLAVE_NO_IMPRIME) === '1'; } catch { return false; }
 }
 
@@ -781,6 +786,13 @@ export function detenerEnvio(valor = true) {
 export const envioDetenido = () => detenido;
 
 /**
+ * #1161: la existencia que cuenta para las etiquetas: la de todas las tiendas y en camino (`existencia.total`, que el servidor manda en las
+ * listas de etiquetas y en Buscar), no solo Soledad (`stock`). Una pieza que está toda en una sucursal sigue llevando etiqueta.
+ * Sin desglose (pantalla o respuesta vieja) es `stock`, como antes.
+ */
+export const existenciaDe = (pieza) => Number.isInteger(pieza?.existencia?.total) ? pieza.existencia.total : pieza?.stock;
+
+/**
  * Imprime las etiquetas de una pieza. Devuelve false si se cayo el enlace.
  * #825: nunca salen mas etiquetas que la existencia que la pieza trae (cada etiqueta es una unidad contada). Las pantallas lo preguntan
  * antes (imprimir-lote.js); esto es el tope de ultima instancia para quien llame directo (/escanear). No se topa lo que no cuenta
@@ -788,7 +800,8 @@ export const envioDetenido = () => detenido;
  * (eso es «se cayo el enlace» y llevaria a reconectar): lanza «No hay piezas contadas», que los llamadores ya muestran.
  */
 export async function imprimirEtiquetas(pieza, copias = 1, alAvanzar, alEsperar) {
-  const n = Number.isInteger(pieza.stock) && !pieza.sin_inventario ? Math.min(copias, pieza.stock) : copias;
+  const existencia = existenciaDe(pieza);
+  const n = Number.isInteger(existencia) && !pieza.sin_inventario ? Math.min(copias, existencia) : copias;
   if (n < 1) throw new Error(`No hay piezas contadas de ${pieza.nombre || pieza.codigo || 'esta pieza'}: no se imprimió ninguna etiqueta.`);
   return mandarCopias(tsplEtiqueta(pieza, 1), n, alAvanzar, pieza.nombre || pieza.codigo, alEsperar);
 }
@@ -875,7 +888,7 @@ export const gradoImpreso = (p) => p.estado_fisico ?? 'nuevo';
  */
 export function etiquetaVigente(marca, pieza) {
   if (!marca) return false;
-  if (marca.precio === undefined || (pieza.stock ?? 1) <= 0) return true;
+  if (marca.precio === undefined || (existenciaDe(pieza) ?? 1) <= 0) return true;
   return precioImpreso(marca) === precioImpreso(pieza)
     && (marca.nombre === undefined || textoImpreso(marca) === textoImpreso(pieza))
     && (esRopa(pieza) || gradoImpreso(marca) === gradoImpreso(pieza));

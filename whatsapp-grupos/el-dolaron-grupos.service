@@ -1,0 +1,30 @@
+# Servicio del bot de grupos en la VM. Instalar:
+#   sudo cp el-dolaron-grupos.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl enable --now el-dolaron-grupos      (solo después de vincular el número y completar config.json)
+# Ver qué hace: journalctl -u el-dolaron-grupos -f
+[Unit]
+Description=El Dolarón: bot de grupos de WhatsApp
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/El-Dolaron/whatsapp-grupos
+ExecStart=/home/ubuntu/.local/lib/nodejs/bin/node bot.mjs iniciar
+Restart=on-failure
+RestartSec=30
+# Salida 2 = hace falta una persona (vincular, corregir config.json, sesión cerrada por WhatsApp): no reintentar.
+RestartPreventExitStatus=2
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/home/ubuntu/.local/state/el-dolaron-grupos
+
+[Install]
+WantedBy=multi-user.target

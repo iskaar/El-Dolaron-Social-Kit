@@ -34,9 +34,10 @@ Fondo blanco; azul como tinta; amarillo y rojo como acentos. Sin tonos de papel 
 
 ## Logo
 
-Único logo vigente (Isaac, 7/10/2026): `assets/el-dolaron-logo.png` (horizontal, transparente con contorno
-blanco), `assets/el-dolaron-logo-vertical.png` y el ícono «EL» (`assets/favicon.png`). Originales en `01-Logos/`.
-El logo anterior (símbolo D con franjas) y la insignia circular están retirados.
+Sistema oficial en coexistencia:
+- **Logo completo vigente (Isaac, 7/10/2026):** `assets/el-dolaron-logo.png` / `.webp` (horizontal, transparente con contorno blanco) y `assets/el-dolaron-logo-vertical.png` / `.webp` para espacios amplios.
+- **Logo reducido oficial (Isaac, 10/12/2026, Issue #983):** **La Caja del Hallazgo** (caja abierta con estrella roja de 4 puntas y la «D» nivelada del logo oficial) en `assets/favicon.svg`, `assets/favicon.png` (64 px) y `assets/apple-touch-icon.png` (180 px sobre `#16366B`), con maestros SVG/PNG en `01-Logos/el-dolaron-icono-caja*`. Sustituye al ícono «EL» aislado para pestañas, íconos de app, bordados de pecho y medios pequeños.
+El logo anterior (símbolo D con franjas), la insignia circular y el ícono «EL» aislado están retirados.
 Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y usos incorrectos: ver el [manual de marca](../05-Guia-y-textos/Manual-de-marca.html).
 
 ## Piezas

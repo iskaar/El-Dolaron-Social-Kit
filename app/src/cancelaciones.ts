@@ -8,11 +8,12 @@
 import { cajaDe, nombreCaja } from './corte.ts';
 import { estadoVigente } from './descuentos.ts';
 import { sentenciasMover } from './existencias.ts';
-import { leerUsuario, leerRoles, apruebaDinero, TIENDA_CENTRAL, tiendaDeCaja } from './cuentas.ts';
+import { leerUsuario, leerRoles, apruebaDinero, TIENDA_CENTRAL, TIENDAS, esTienda, tiendaDeCaja } from './cuentas.ts';
 import { verificarPinAprobacion, valeEnTienda } from './cajeros.ts';
 import { sentenciasDeReverso } from './reversos.ts';
 import { TICKET_CON_ANTICIPO } from './pedidos.ts';
 import { avisarDueno } from './avisos.ts';
+import { delDia, hoyTienda } from './reportes.ts';
 
 /** Lo que tiene el cajero para cancelar solo, contado desde la hora de la venta. */
 export const VENTANA_CANCELACION_MS = 5 * 60_000;
@@ -23,6 +24,12 @@ export const devolucionPendiente = async (env: Env, ventaId: string): Promise<{ 
   env.DB.prepare(`select id, correo, json_extract(datos, '$.resumen') as resumen from solicitudes
     where tipo = 'devolucion' and estado = 'pendiente' and json_extract(datos, '$.venta_id') = ? limit 1`)
     .bind(ventaId).first<{ id: string; correo: string; resumen: string | null }>();
+
+/** La cancelación completa pedida a gerencia que sigue esperando (#1161, DIN-04): la ventana del ticket la muestra y deja retirarla. No frena el ticket. */
+export const cancelacionPendiente = async (env: Env, ventaId: string): Promise<{ id: string; correo: string } | null> =>
+  env.DB.prepare(`select id, correo from solicitudes
+    where tipo = 'cancelacion' and estado = 'pendiente' and json_extract(datos, '$.venta_id') = ? limit 1`)
+    .bind(ventaId).first<{ id: string; correo: string }>();
 
 const hora = (iso: string) => new Date(iso).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', dateStyle: 'short', timeStyle: 'short' });
 
@@ -67,7 +74,9 @@ export async function cancelarCore(
   }
   // El dinero de un cupón se quedó en el cajón (Issue #330): cancelado completo, el corte del mismo turno
   // ya no contaría la venta y faltaría ese dinero. Lo que queda se devuelve pieza por pieza.
-  if (venta.devuelto_cupon > 0) {
+  // Con papel usado (#927) una pieza devuelta en cupón puede no mover dinero (`devuelto_cupon` en 0) y aun así ya re-emitió lo que pagó un cupón viejo:
+  // cualquier devolución en cupón impide cancelar completo.
+  if (venta.devuelto_cupon > 0 || await env.DB.prepare('select 1 from devoluciones where venta_id = ? and vale_id is not null limit 1').bind(id).first()) {
     return { status: 409, cuerpo: { error: 'Este ticket ya tiene piezas devueltas en cupón: devuelve lo que queda pieza por pieza.' } };
   }
   if (await devolucionPendiente(env, id)) return { status: 409, cuerpo: { error: HAY_DEVOLUCION } };
@@ -117,6 +126,7 @@ export async function cancelarCore(
     status: 200,
     cuerpo: {
       id, cancelada: true,
+      forma_pago: venta.forma_pago,   // #1161: la caja dice por dónde regresa (terminal, transferencia o cajón)
       devuelto: venta.total - venta.dolarones - venta.devuelto,
       dolarones: venta.dolarones - venta.dolarones_devueltos,
       ...mixto,
@@ -225,7 +235,8 @@ export async function cancelarVenta(id: string, request: Request, env: Env, corr
     await insertarSolicitud(env, solicitudId, correo, nombre, motivo, { ...datos, via: 'remoto' },
       new Date().toISOString(), null).run();
     avisarDueno(env, ctx, request, `Cancelación por aprobar: $${(venta.total / 100).toFixed(2)}`,
-      `${nombre || correo} pide cancelar una venta de $${(venta.total / 100).toFixed(2)} del ${hora(venta.creado_en)}.\nMotivo: ${motivo}`);
+      `${nombre || correo} pide cancelar una venta de $${(venta.total / 100).toFixed(2)} del ${hora(venta.creado_en)}.\nMotivo: ${motivo}`
+      + `\nTienda: ${TIENDAS[esTienda(tienda) ? tienda : tiendaDeCaja(caja)].nombre} · ${caja || 'sin caja'}`);   // #1161: de qué tienda y caja (DIN-09)
     return json({ pendiente: true, solicitud_id: solicitudId }, 202);
   }
 
@@ -238,9 +249,9 @@ export async function cancelarVenta(id: string, request: Request, env: Env, corr
 
 /** El dueno aprueba o rechaza una cancelacion pendiente (la llama resolverSolicitud). */
 export async function resolverCancelacion(env: Env, id: string, aprobar: boolean, dueno: string): Promise<Response> {
-  const solicitud = await env.DB.prepare('select correo, justificacion, datos from solicitudes where id = ?')
+  const solicitud = await env.DB.prepare('select correo, justificacion, datos, creado_en from solicitudes where id = ?')
     .bind(id)
-    .first<{ correo: string; justificacion: string; datos: string }>();
+    .first<{ correo: string; justificacion: string; datos: string; creado_en: string }>();
   if (!solicitud) return json({ error: 'La solicitud no existe.' }, 404);
   const marcar = (estado: string, ahora = new Date().toISOString()) => env.DB.prepare(
     `update solicitudes set estado = ?, resuelto_en = ?, resuelto_por = ? where id = ? and estado = 'pendiente'`,
@@ -252,32 +263,54 @@ export async function resolverCancelacion(env: Env, id: string, aprobar: boolean
     return json({ id, estado: 'rechazada' });
   }
   // Se reclama antes de cancelar: si otro dueño la rechaza al mismo tiempo, solo
-  // gana uno. Si la cancelacion falla (409), la solicitud vuelve a pendiente.
+  // gana uno. Si la cancelacion falla con 4xx queda rechazada con la razon; una excepcion la regresa a pendiente.
   // ponytail: entre reclamar y cancelar no hay transaccion; si el Worker muere en
   // ese hueco queda aprobada sin cancelar y se ve en /cuentas como aprobada.
   if (!(await marcar('aprobada').run()).meta.changes) return yaResuelta();
-  const datos = JSON.parse(solicitud.datos) as { venta_id: string; caja?: string; tienda?: string };
-  // La pieza entra a la tienda de la terminal que pidió la cancelación: su caja lo dice (los nombres de caja son únicos entre tiendas); las solicitudes anteriores a #795 son de Soledad.
-  const r = await cancelarCore(env, datos.venta_id, solicitud.justificacion, solicitud.correo, datos.caja, datos.tienda ?? tiendaDeCaja(datos.caja));
-  if (r.status !== 200) {
+  // Misma regla que resolverDevolucion (#837, #1161): un 4xx es definitivo, queda RECHAZADA con la razon (no vuelve a pendiente para siempre)
+  // y la caja la ve rechazada.
+  const rechazar = async (r: Resultado): Promise<Response> => {
+    await env.DB.prepare(
+      `update solicitudes set estado = 'rechazada', datos = json_set(datos, '$.rechazo', ?) where id = ? and estado = 'aprobada' and resuelto_por = ?`,
+    ).bind(String(r.cuerpo.error ?? 'No se pudo cancelar.'), id, dueno).run();
+    return responder(r);
+  };
+  try {
+    const datos = JSON.parse(solicitud.datos) as { venta_id: string; caja?: string; tienda?: string };
+    // Solo vale el mismo dia de la tienda y mientras no se haya cerrado un corte de esa caja (#1161, como resolverDevolucion): aprobada despues,
+    // el siguiente corte esperaria de menos aunque nadie entrego el dinero.
+    if (solicitud.creado_en < delDia(hoyTienda())[0]) return await rechazar({ status: 409, cuerpo: { error: 'Pasó el día de la tienda: vuelve a pedirla.' } });
+    if (datos.caja && await env.DB.prepare('select 1 as x from cortes where caja = ? and hasta > ? limit 1').bind(datos.caja, solicitud.creado_en).first())
+      return await rechazar({ status: 409, cuerpo: { error: 'Pasó el corte: vuelve a pedirla.' } });
+    // La pieza entra a la tienda de la terminal que pidió la cancelación: su caja lo dice (los nombres de caja son únicos entre tiendas); las solicitudes anteriores a #795 son de Soledad.
+    const r = await cancelarCore(env, datos.venta_id, solicitud.justificacion, solicitud.correo, datos.caja, datos.tienda ?? tiendaDeCaja(datos.caja));
+    if (r.status !== 200) return await rechazar(r);
+    return json({ ...r.cuerpo, id: datos.venta_id, solicitud_id: id, estado: 'aprobada' });
+  } catch (error) {
     await env.DB.prepare(
       `update solicitudes set estado = 'pendiente', resuelto_en = null, resuelto_por = null
        where id = ? and estado = 'aprobada' and resuelto_por = ?`,
     ).bind(id, dueno).run();
-    return responder(r);
+    throw error;
   }
-  return json({ ...r.cuerpo, id: datos.venta_id, solicitud_id: id, estado: 'aprobada' });
 }
 
 /** Para /avisos y /cuentas: las cancelaciones y devoluciones de dinero esperando al dueno, con lo que hace falta para decidir. */
 export async function listarCancelaciones(env: Env): Promise<Response> {
+  // #1161 (DIN-09): de qué tienda y caja saldría el dinero y cuánto: la devolución, lo que dice la solicitud; la cancelación, lo que queda por devolver.
   const { results } = await env.DB.prepare(
     `select s.id, s.tipo, s.correo, s.nombre, s.justificacion as motivo, s.creado_en,
-       json_extract(s.datos, '$.resumen') as resumen, json_extract(s.datos, '$.venta_id') as venta_id, v.total, v.creado_en as venta_creado_en
+       json_extract(s.datos, '$.resumen') as resumen, json_extract(s.datos, '$.venta_id') as venta_id, v.total, v.creado_en as venta_creado_en,
+       json_extract(s.datos, '$.caja') as caja, json_extract(s.datos, '$.tienda') as tienda,
+       case when s.tipo = 'devolucion' then json_extract(s.datos, '$.dinero') else v.total - v.dolarones - v.devuelto end as por_devolver
      from solicitudes s left join ventas v on v.id = json_extract(s.datos, '$.venta_id')
      where s.tipo in ('cancelacion', 'devolucion') and s.estado = 'pendiente' order by s.creado_en`,
-  ).all();
-  return json(results);
+  ).all<{ caja: string | null; tienda: string | null }>();
+  // Las anteriores a #837 solo traen la caja: su tienda sale de ella (como al resolverlas).
+  return json(results.map((f) => {
+    const tienda = esTienda(f.tienda) ? f.tienda : tiendaDeCaja(f.caja);
+    return { ...f, tienda, tienda_nombre: TIENDAS[tienda].nombre };
+  }));
 }
 
 /** Para que la caja sepa como va su solicitud: solo la pide quien la hizo, o el dueno. */

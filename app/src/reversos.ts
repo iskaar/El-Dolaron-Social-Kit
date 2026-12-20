@@ -13,9 +13,9 @@
  * (cada reverso lee la bitacora que el anterior no toca, pero el batch es todo o nada).
  */
 
-import { sentenciasDeDevolucion, sentenciasDeCancelacion, sentenciasDeReversoPromo } from './dolarones.ts';
+import { sentenciasDeDevolucion, sentenciasDeCancelacion, sentenciasDeReversoPromo, sentenciasDeReversoReinauguracion } from './dolarones.ts';
 import { sentenciasDeReversoReferido } from './referidos.ts';
-import { reponerValesUsados, retirarVale } from './vales.ts';
+import { reponerValesUsados, retirarVale, sentenciasPapelReemitido } from './vales.ts';
 
 export interface ContextoReverso {
   ventaId: string;
@@ -28,8 +28,10 @@ export interface ContextoReverso {
   clienteId?: string | null;
   /** Solo en parcial: lo que sigue cobrado en dinero tras esta devolucion. */
   pagadoRestante?: number;
-  /** Solo en parcial: Dolarones usados que regresan al saldo en esta devolucion. */
+  /** Solo en parcial: Dolarones usados que regresan al saldo de la CUENTA en esta devolucion. */
   dolarones?: number;
+  /** Solo en parcial (#927): lo que pagó un cupón usado en el ticket y no regresa a él: sale en el cupón nuevo (devolverEnCupon). */
+  papel?: number;
 }
 
 type Sentencias = D1PreparedStatement[] | Promise<D1PreparedStatement[]>;
@@ -80,6 +82,14 @@ export const PROGRAMAS: Programa[] = [
     parcial: { nada: 'Bases punto 7 bis: el bono ya pagado no se retira; el progreso (ventas.devuelto) se lee de la venta y resta lo devuelto, y el bloque no se vuelve a pagar.' },
   },
   {
+    // Bono de reinauguracion (#1069): se retira al cancelar la venta y al devolver hasta quedar bajo el minimo del ticket.
+    nombre: 'reinauguracion',
+    tiposD: ['reinauguracion', 'reverso_reinauguracion'],
+    origenes: ['reinauguracion'],
+    completa: (env, c) => sentenciasDeReversoReinauguracion(env, c.ventaId, c.autor, c.ahora),
+    parcial: (env, c) => c.clienteId ? sentenciasDeReversoReinauguracion(env, c.ventaId, c.autor, c.ahora, c.pagadoRestante ?? 0) : [],
+  },
+  {
     // Vale que emite una compra sin socio (se retira o se recalcula sobre lo que sigue pagado).
     nombre: 'vale-emitido',
     tiposVale: ['emision', 'retiro'],
@@ -91,7 +101,8 @@ export const PROGRAMAS: Programa[] = [
     nombre: 'vales-usados',
     tiposVale: ['canje', 'reverso_canje'],
     completa: (env, c) => reponerValesUsados(env, c.ventaId, c.autor, c.ahora),
-    parcial: { nada: 'Bloqueado antes del batch: un ticket pagado con vale solo se cancela completo (cancelarPieza, devolverEnCupon).' },
+    // Solo devolverEnCupon llega aquí con papel (#927). cancelarPieza y el dinero de una pieza se bloquean antes si el ticket usó papel.
+    parcial: (env, c) => c.papel ? sentenciasPapelReemitido(env, c.ventaId, c.papel, c.autor, c.ahora) : [],
   },
   {
     // Retos individuales (#752): el cron paga a los 8-10 dias y solo cuenta ventas sin devolucion ni cancelacion.

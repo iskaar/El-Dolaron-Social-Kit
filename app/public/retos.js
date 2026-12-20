@@ -28,36 +28,73 @@ export function anillos(m) {
 /** Donde deberia ir la tienda hoy (por ciento): dias transcurridos de la semana, hoy incluido, entre 7. */
 export const ritmoPct = (dia) => Math.round(Math.min(Math.max(dia, 1), 7) * 100 / 7);
 
+/** Donde cae el ritmo esperado de hoy sobre la barra de `meta` (si trae `ritmo_pct` del servidor lo usa directo). */
+export const ritmoDe = (meta, dia) => (meta && Number.isFinite(meta.ritmo_pct) ? meta.ritmo_pct : ritmoPct(dia));
+
 /** Cuanto de los 7 dias queda despues de hoy. */
 export const diasQuedan = (dia) => 7 - Math.min(Math.max(dia, 1), 7);
 
-/** Nombre de una meta: la 1 arranca el bono, la ultima es la grande (si solo hay una, es la que arranca el bono). */
-export const nombreMeta = (n, total) => (n === 1 ? 'Meta 1 · Arranca el bono' : n === total ? 'La grande' : `Meta ${n}`);
+/** Nombre de una meta: Meta 1, Meta 2, Meta 3 y la ultima, «La grande». */
+export const nombreMeta = (n, total) => (total > 1 && n === total ? 'La grande' : `Meta ${n}`);
 
 /**
- * Las metas de la tienda como las pinta /retos y las usa la franja de la caja (#935). Todo sale de `metas` ([{ n, pct, lograda }]; solo porcentajes):
- * `vacio` si no hay metas (la seccion no aparece), `actual` = la primera sin lograr (con su porcentaje tal cual: exactamente en la meta marca 100 y sigue sin lograr,
- * porque se logra al superarla), `completa` si ya estan todas, `lista` con todas para el «?».
+ * Las metas de la tienda como las pinta /retos, /caja (#935) y la tarjeta de liga (#1038).
+ * `metas` trae las metas con bono (`n: 1..N`, con `bono` = bolsa fija en centavos al alcanzar esa meta; no es comision continua ni se suman).
+ * La primer barra va de 0 % a Meta 1 y lleva `minima_pct` (el marcador de la venta minima dentro de esa barra).
  */
 export function panelMetas(metas) {
-  const lista = (metas ?? []).map((x) => ({ ...x, etiqueta: nombreMeta(x.n, metas.length) }));
+  const cruda = (metas ?? []).filter((x) => !x.es_base && x.n > 0);
+  const total = cruda.length;
+  const lista = cruda.map((x) => ({
+    ...x,
+    bono: Number.isFinite(x.bono) ? x.bono : 0,
+    minima_pct: Number.isFinite(x.minima_pct) ? x.minima_pct : null,
+    etiqueta: nombreMeta(x.n, total),
+  }));
   const actual = lista.find((x) => !x.lograda) ?? null;
-  return { vacio: lista.length === 0, completa: lista.length > 0 && !actual, actual, lista, logradas: lista.filter((x) => x.lograda).length };
+  const logradasLista = lista.filter((x) => x.lograda);
+  const ultimaLograda = logradasLista.at(-1) ?? null;
+  return {
+    vacio: lista.length === 0,
+    completa: lista.length > 0 && !actual,
+    actual,
+    ultimaLograda,
+    bonoGanado: ultimaLograda?.bono ?? 0,
+    lista,
+    logradas: logradasLista.length,
+    total,
+  };
 }
 
 /** ¿Va la tienda por delante del ritmo de la semana hacia su meta mas cercana? Con todas logradas, si. Sin metas, no. */
 export function porDelante(metas, dia) {
   const { vacio, actual } = panelMetas(metas);
-  return vacio ? false : !actual || actual.pct >= ritmoPct(dia);
+  return vacio ? false : !actual || actual.pct >= ritmoDe(actual, dia);
 }
 
 /** Texto del estado de la tienda frente al ritmo; sin culpa: lo que falta se puede alcanzar. */
 export function estadoTienda(m) {
-  const { completa, actual, lista } = panelMetas(m.metas);
-  if (completa) return { icono: '★', texto: lista.length === 1 ? '¡Llegamos a la meta de la semana! Hay bono.' : '¡Llegamos a la meta más grande de la semana!' };
-  if (actual?.n > 1) return { icono: '★', texto: `¡Ya hay bono! Vamos por ${actual.n === lista.length ? 'la grande' : `la meta ${actual.n}`}.` };
-  if (porDelante(m.metas, m.semana.dia)) return { icono: '▲', texto: 'Vamos por delante del ritmo.' };
-  return { icono: '▼', texto: 'Vamos por detrás del ritmo, todavía hay días para alcanzarlo.' };
+  const { completa, actual, logradas, total, bonoGanado } = panelMetas(m.metas);
+  const bolsa = Number.isFinite(m.tienda_bolsa) ? m.tienda_bolsa : bonoGanado;
+  if (completa) {
+    return {
+      icono: '★',
+      texto: bolsa > 0
+        ? `¡Llegamos a La grande! Bono ganado: ${pesos(bolsa, Math.floor)}.`
+        : '¡Llegamos a la meta más grande de la semana!',
+    };
+  }
+  if (logradas > 0 && actual) {
+    const destino = actual.n === total && total > 1 ? 'La grande' : actual.etiqueta;
+    const monto = actual.bono > 0 ? ` (bono ${pesos(actual.bono, Math.floor)})` : '';
+    const ganado = bolsa > 0 ? `Bono ganado: ${pesos(bolsa, Math.floor)}. ` : '¡Ya hay bono! ';
+    return { icono: '★', texto: `${ganado}Vamos por ${destino}${monto}.` };
+  }
+  const premio = actual?.bono > 0 ? ` Al alcanzar ${actual.etiqueta} ganan ${pesos(actual.bono, Math.floor)}.` : '';
+  if (porDelante(m.metas, m.semana.dia)) {
+    return { icono: '▲', texto: `Vamos por delante del ritmo (sin bono hasta alcanzar Meta 1).${premio}` };
+  }
+  return { icono: '▼', texto: `Vamos por detrás del ritmo, todavía hay días para alcanzarla.${premio}` };
 }
 
 /** Metas que se lograron desde la ultima visita (`vistas` = cuantas ya se celebraron esta semana); la mas alta va al final. */
@@ -73,6 +110,19 @@ export function premiosNuevos(logros, visto, ahora = Date.now()) {
 export const estanteria = (m) => m.reglas.filter((r) => r.d > 0).map((r) => ({
   logro: r.logro, etiqueta: r.etiqueta, texto: r.texto, d: r.d, veces: m.logros_por_tipo[r.logro] ?? 0, ganado: (m.logros_por_tipo[r.logro] ?? 0) > 0,
 }));
+
+/**
+ * Reto de bultos (#1059): solo lo trae el servidor a la persona configurada (`m.bultos`). La regla en una frase y el avance hacia la siguiente tanda.
+ * Si un faltante registrado le quitó piezas válidas a una tanda ya pagada, `falta` supera `piezas`: los siguientes bultos reponen ese hueco (#1073).
+ */
+export function avanceBultos(b, hoy) {
+  const falta = (b.tandas + 1) * b.piezas - b.validas;
+  const enTanda = Math.max(0, b.piezas - falta);
+  return {
+    regla: `Por cada ${PLURAL(b.piezas, 'pieza', 'piezas')} de mercancía general que lleguen bien a su tienda: +${b.d} Dolarones. Ropa y calzado no cuentan.`,
+    enTanda, falta, pct: Math.floor(enTanda * 100 / b.piezas), repone: falta > b.piezas, terminado: hoy > b.hasta,
+  };
+}
 
 /**
  * «Tu siguiente paso»: una sola accion, la mas cercana a cerrarse entre la racha y los anillos; si no hay nada a medias,

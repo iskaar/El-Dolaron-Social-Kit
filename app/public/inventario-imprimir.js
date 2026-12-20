@@ -81,6 +81,7 @@ export async function iniciar(ctx) {
       const imagen=nodo('img');imagen.alt='';imagen.loading='lazy';imagen.onerror=()=>{imagen.hidden=true;};if(p.foto_key)imagen.src=`/api/foto/${p.id}`;else imagen.hidden=true;   // sin foto no se pide: era un 404 por pieza
       const texto=nodo('div');texto.append(nodo('b',p.nombre),nodo('div',p.codigo||'Sin código','codigo'),nodo('strong',pesos(p.precio),'precio'));
       const estado=nodo('small',p.id===idDudoso?'▲ Envío incierto':vigente?'✓ Salió':marca?`↻ La pegada dice ${precioImpreso(marca)!==precioImpreso(p)?pesos(marca.precio):!esRopa(p)&&gradoImpreso(marca)!==gradoImpreso(p)?`grado ${nombreEstado(gradoImpreso(marca))}`:`«${marca.nombre}${marca.talla?` · ${marca.talla}`:''}»`}`:'Nueva');texto.append(estado);
+      if(p.existencia_donde)texto.append(nodo('small',`Está en ${p.existencia_donde}`,'donde'));   // #1161: la pieza está (también) fuera de Soledad: ahí se pega la etiqueta
       if(vigente&&esPropia(marca))texto.append(boton('No salió desde aquí',async()=>{const ok=await noSalio(p.id);motor.pintar();if(!ok)mensaje('Regresó a la lista, pero no se avisó a la base. Revisa la red y repítelo.','aviso');}));
       const cantidad=restantes.get(p.id)??copiasDe(p);const copia=stepper(cantidad,contar,{nombre:'Copias'});const output=copia.querySelector('output');output.className='copias';output.dataset.id=p.id;output.value=String(cantidad);
       li.append(label,imagen,texto,copia);lista.append(li);

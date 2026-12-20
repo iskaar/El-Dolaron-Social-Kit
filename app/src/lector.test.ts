@@ -54,3 +54,15 @@ test('#982 una pausa a media ráfaga nunca entrega otro código: completo o «es
     assert.deepEqual(corre(codigo, en, 300), { medio: [], cortes: 1 }, `${codigo} pausa larga en ${en}`);
   }
 });
+
+test('lector Bluetooth con Shift en pantallas fuera de caja (sin libre) emite ED- completo', () => {
+  let ahora = 0;
+  const lecturas: Array<{ codigo: string; origen: string }> = [];
+  const lector = crearLector({ emitir: (d) => lecturas.push(d), ahora: () => ahora, esperar: () => 1, cancelar: () => {} });
+  const target = { closest: () => null };
+  for (const key of ['Shift', 'E', 'Shift', 'D', '-', '0', '0', '2', '3', '1', '8', 'Enter']) {
+    ahora += 12;
+    lector.tecla({ key, target, preventDefault() {}, stopImmediatePropagation() {} });
+  }
+  assert.deepEqual(lecturas, [{ codigo: 'ED-002318', origen: 'usb' }]);
+});

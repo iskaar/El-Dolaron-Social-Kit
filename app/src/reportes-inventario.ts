@@ -9,7 +9,7 @@
  *  - Unidades vendidas de una pieza: cantidad - cancelada_cantidad de sus lineas en tickets NO cancelados (una devolucion parcial resta), mas lo que Mercado Libre
  *    descontó (ml_ventas.estado = 'descontada', `descontado`). Un ticket cancelado no cuenta y su existencia regresa.
  *  - La cantidad inicial de una pieza NO se guarda: unidades capturadas = vendidas + existencia total de ahora (Soledad + sucursales + en camino) + apartadas
- *    (un apartado vivo ya descontó la existencia y todavia no es venta). Lo que salió por robo, merma o error de captura ya no está en la existencia: no entra al
+ *    (un apartado vivo ya descontó la existencia y todavia no es venta). Lo que salió por robo, merma, error de captura o «No la encuentro» (#1118) ya no está en la existencia: no entra al
  *    denominador y se cuenta aparte (`sin_venta`) para que se vea cuánto sesga. Una pieza que salió completa y sin venta desaparece de la cohorte.
  *  - Vendido a k semanas: unidades vendidas a menos de 7k dias de la hora de captura / unidades capturadas de la cohorte (semana de captura). Una cohorte solo muestra
  *    un valor si ya pasaron k semanas desde que cerró la semana (la ultima pieza ya tuvo sus k semanas); si no, null (no es 0 %).
@@ -164,7 +164,7 @@ export async function reporteInventario(url: URL, env: Env, ahora = Date.now()):
           from sal s join productos p on p.id = s.pid where p.propietario = 'dolaron' and p.creado_en >= ?1 and p.creado_en < ?2 group by s.pid),
         ${apartadas},
         aj as (select producto_id as pid, sum(case when antes > despues then antes - despues else 0 end) as fuera from conteo_ajustes
-          where ajustado_en >= ?1 and motivo in ('robo', 'merma', 'error de captura') group by producto_id)
+          where ajustado_en >= ?1 and motivo in ('robo', 'merma', 'error de captura', 'no encontrada') group by producto_id)
        select ${dia('p.creado_en')} as dia, count(*) as piezas,
          sum(${existenciaTotalSql('p.stock', 'p.id')}) as existencia, sum(coalesce(pa.apt, 0)) as apartadas, sum(coalesce(vp.vend, 0)) as vendidas,
          sum(coalesce(aj.fuera, 0)) as sin_venta, sum(coalesce(vp.v1, 0)) as v1, sum(coalesce(vp.v2, 0)) as v2, sum(coalesce(vp.v4, 0)) as v4, sum(coalesce(vp.v8, 0)) as v8

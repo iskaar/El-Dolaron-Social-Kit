@@ -14,14 +14,14 @@
 
 import { cajaDe, nombreCaja } from './corte.ts';
 import { sentenciasMover } from './existencias.ts';
-import { leerCupon, nuevoCupon, porcentajeCupon, usadosEnVenta, valeDeVenta } from './vales.ts';
-import { saldo } from './dolarones.ts';
+import { leerCupon, nuevoCupon, porcentajeCupon, usadosEnVenta, valeDeVenta, papelDeVenta, pagoConPapel, papelPorReemitir } from './vales.ts';
+import { saldo, canjeDeCuentaPendiente, bonoDeReinauguracion } from './dolarones.ts';
 import { sentenciasDeReverso } from './reversos.ts';
 import { TICKET_CON_ANTICIPO } from './pedidos.ts';
 import { datosCorreccion } from './correcciones-pago.ts';
-import { insertarSolicitud, aprobadorConPin, aprobadoresDeDinero, devolucionPendiente, HAY_DEVOLUCION } from './cancelaciones.ts';
+import { insertarSolicitud, aprobadorConPin, aprobadoresDeDinero, devolucionPendiente, cancelacionPendiente, HAY_DEVOLUCION } from './cancelaciones.ts';
 import { delDia, hoyTienda } from './reportes.ts';
-import { leerUsuario, apruebaDinero, TIENDA_CENTRAL, tiendaDeCaja } from './cuentas.ts';
+import { leerUsuario, apruebaDinero, TIENDA_CENTRAL, TIENDAS, esTienda, tiendaDeCaja } from './cuentas.ts';
 import { avisarDueno } from './avisos.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -73,6 +73,13 @@ const leerVenta = (env: Env, id: string) =>
      from ventas where id = ?`,
   ).bind(id).first<VentaFila>();
 
+/**
+ * ¿El ticket pagó algo con vale o cupón? Lo dice la bitácora de vales; `dolarones > 0` sin socio cubre también un ticket de vale
+ * que no tenga renglón (datos anteriores a que el canje se registrara así). Antes bastaba mirar `cliente_id`: con socio y papel juntos (#927) ya no.
+ */
+const ticketConPapel = async (env: Env, venta: Pick<VentaFila, 'id' | 'dolarones' | 'cliente_id'>) =>
+  venta.dolarones > 0 && (!venta.cliente_id || await pagoConPapel(env, venta.id));
+
 /** El ticket con sus piezas y lo que ya se devolvio: para la ventana de la caja y de reportes. `sesion`: tienda, rol y caja de quien mira, para saber si aqui se puede corregir su forma de pago (#831). */
 export async function detalleVenta(id: string, env: Env, paraImprimir = false, sesion?: { tienda: string; dueno: boolean; caja: string }): Promise<Response> {
   if (!UUID.test(id)) return json({ error: 'Identificador de venta invalido.' }, 400);
@@ -95,16 +102,18 @@ export async function detalleVenta(id: string, env: Env, paraImprimir = false, s
   const folio = venta.pedido_id
     ? (await env.DB.prepare('select folio from pedidos where id = ?').bind(venta.pedido_id).first<{ folio:number }>())?.folio ?? null
     : null;
+  // Lo que de `dolarones` salió de vales o cupones (el resto, de la cuenta del socio): #927.
+  const dolaronesPapel = venta.dolarones > 0 ? (venta.cliente_id ? await papelDeVenta(env, id) : venta.dolarones) : 0;
   if (!paraImprimir) return json({ ...venta, cliente_id:undefined, pedido_id:undefined, pedido_folio:folio, socio, lineas, devoluciones,
-    devolucion_pendiente: await devolucionPendiente(env, id), ...(await datosCorreccion(env, id, sesion)) });
+    dolarones_papel:dolaronesPapel, devolucion_pendiente: await devolucionPendiente(env, id), cancelacion_pendiente: await cancelacionPendiente(env, id), ...(await datosCorreccion(env, id, sesion)) });
   const ganados = socio ? await env.DB.prepare(`select coalesce(sum(importe), 0) as importe
     from dolarones_movimientos where venta_id = ? and tipo = 'compra'`).bind(id).first<{ importe:number }>() : null;
   const bono = socio ? await env.DB.prepare(`select coalesce(sum(importe), 0) as importe
     from dolarones_movimientos where venta_id = ? and tipo = 'promo'`).bind(id).first<{ importe:number }>() : null;
   const saldoActual = venta.cliente_id ? await saldo(env, venta.cliente_id, new Date().toISOString()) : null;
   const respuesta = json({ ...venta, cliente_id: undefined, pedido_id: undefined, pedido_folio: folio,
-    socio:socio && { ...socio, ganados:ganados?.importe ?? 0, bono_promo:bono?.importe ?? 0, saldo:saldoActual?.disponible ?? 0 }, lineas, devoluciones,
-    vale_emitido:await valeDeVenta(env, id), ...(await usadosEnVenta(env, id)) });
+    socio:socio && { ...socio, ganados:ganados?.importe ?? 0, bono_promo:bono?.importe ?? 0, bono_reinauguracion:await bonoDeReinauguracion(env, id), saldo:saldoActual?.disponible ?? 0 }, lineas, devoluciones,
+    dolarones_papel:dolaronesPapel, vale_emitido:await valeDeVenta(env, id), ...(await usadosEnVenta(env, id)) });
   respuesta.headers.set('cache-control', 'no-store');
   return respuesta;
 }
@@ -126,9 +135,11 @@ async function prepararPieza(env: Env, ventaId: string, lineaId: number, p: Pedi
   if (venta.cancelada) return falla(409, 'El ticket ya estaba cancelado completo.');
   // Devolver dinero de un ticket que uso saldo de pedido descuadra el corte de dos cajas (pedidos.ts).
   if (venta.anticipo > 0) return falla(409, TICKET_CON_ANTICIPO);
-  // Dolarones sin socio son de un vale (PR #134): aqui solo se sabe regresarlos
-  // a los lotes de un socio. Ese ticket se cancela completo, sin restitución parcial al vale.
-  if (venta.dolarones > 0 && !venta.cliente_id) return falla(409, 'Este ticket se pagó con un vale: cancélalo completo.');
+  // Un ticket que pagó algo con vale o cupón (PR #134) se cancela completo. Con socio (#927) la pieza se devuelve en cupón (devolverEnCupon), y solo
+  // por esta ruta se acepta una pieza sin dinero y pagada toda con lo que la CUENTA aún tiene canjeado en el ticket (más abajo): el dinero de una pieza
+  // no se reparte entre papel y cuenta.
+  const conPapel = await ticketConPapel(env, venta);
+  if (conPapel && !venta.cliente_id) return falla(409, 'Este ticket se pagó con un vale: cancélalo completo.');
 
   const linea = await env.DB.prepare(
     `select l.id, l.producto_id, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad
@@ -153,6 +164,10 @@ async function prepararPieza(env: Env, ventaId: string, lineaId: number, p: Pedi
     importe, pagado, devuelto: venta.devuelto,
     dolarones: venta.dolarones, dolaronesDevueltos: venta.dolarones_devueltos,
   });
+  // Ticket con papel: solo pasa una pieza que no mueve dinero y cuyos Dolarones regresan todos a la cuenta (sin tocar un cupón). Es la pieza que
+  // devolverEnCupon no puede dar en cupón («Cancélalas normal») y que de otro modo no tendría salida: cancelar completo ya no se puede tras un cupón.
+  if (conPapel && !(importe > 0 && reparto.dinero === 0 && reparto.dolarones === importe && importe <= await canjeDeCuentaPendiente(env, ventaId)))
+    return falla(409, 'Este ticket se pagó con un vale o cupón: devuelve la pieza en cupón o cancélalo completo.');
   return { venta, linea, devolverEn, pagado, reparto };
 }
 
@@ -206,7 +221,7 @@ async function escribirPieza(
     }
     throw error;
   }
-  return { status: 201, cuerpo: { id: p.id, venta_id: ventaId, cantidad: p.cantidad, devuelto: reparto.dinero, dolarones: reparto.dolarones } };
+  return { status: 201, cuerpo: { id: p.id, venta_id: ventaId, cantidad: p.cantidad, devuelto: reparto.dinero, dolarones: reparto.dolarones, forma_pago: devolverEn } };   // forma_pago: #1161
 }
 
 const pesos = (centavos: number) => `$${(centavos / 100).toFixed(2)}`;
@@ -282,7 +297,8 @@ export async function cancelarPieza(
       return json({ pendiente: true, solicitud_id: id }, 202);   // doble clic: ya quedo pedida
     }
     avisarDueno(env, ctx, request, `Devolución de dinero por aprobar: ${pesos(prep.reparto.dinero)}`,
-      `${nombre || correo} pide devolver ${resumen} de una venta de ${pesos(prep.venta.total)}.\nMotivo: ${motivo}`);
+      `${nombre || correo} pide devolver ${resumen} de una venta de ${pesos(prep.venta.total)}.\nMotivo: ${motivo}`
+      + `\nTienda: ${TIENDAS[esTienda(tienda) ? tienda : tiendaDeCaja(caja)].nombre} · ${caja || 'sin caja'}`);   // #1161: de qué tienda y caja (DIN-09)
     return json({ pendiente: true, solicitud_id: id }, 202);
   }
 
@@ -357,7 +373,8 @@ export async function retirarSolicitud(ventaId: string, request: Request, env: E
   const cuerpo = (await request.json().catch(() => ({}))) as { id?: unknown };
   const id = String(cuerpo.id ?? '');
   if (!UUID.test(ventaId) || !UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
-  const fila = await env.DB.prepare(`select correo, estado, json_extract(datos, '$.venta_id') as venta_id from solicitudes where id = ? and tipo = 'devolucion'`)
+  // #1161: también la cancelación completa pedida a distancia (DIN-04).
+  const fila = await env.DB.prepare(`select correo, estado, json_extract(datos, '$.venta_id') as venta_id from solicitudes where id = ? and tipo in ('devolucion', 'cancelacion')`)
     .bind(id).first<{ correo: string; estado: string; venta_id: string }>();
   if (!fila || fila.venta_id !== ventaId) return json({ error: 'La solicitud no existe.' }, 404);
   const usuario = await leerUsuario(env, correo);
@@ -375,15 +392,18 @@ export async function retirarSolicitud(ventaId: string, request: Request, env: E
  * en las ultimas 24 horas. La caja la pregunta al cargar y mientras espera, asi no depende de una ventana abierta ni de la memoria de la pagina.
  * `hecha`: existe la devolucion con el mismo id; una `aprobada` sin ella NO esta hecha.
  */
-export async function listarSolicitudes(env: Env, correo: string, caja: string): Promise<Response> {
+export async function listarSolicitudes(env: Env, correo: string, caja: string, conCancelaciones = false): Promise<Response> {
   const desde = new Date(Date.now() - 86_400_000).toISOString();
+  // #1161 (DIN-04): con `conCancelaciones` (la caja nueva lo pide con ?cancelaciones=1) vienen tambien las cancelaciones completas, con `tipo`;
+  // una cancelacion `hecha` es la que dejo la venta cancelada. Sin el parametro la respuesta es la de siempre (cajas con la pagina vieja).
   const { results } = await env.DB.prepare(
-    `select s.id, s.estado, s.creado_en, s.resuelto_en, json_extract(s.datos, '$.venta_id') as venta_id, json_extract(s.datos, '$.resumen') as resumen,
-       json_extract(s.datos, '$.rechazo') as rechazo, d.id is not null as hecha, d.importe
-     from solicitudes s left join devoluciones d on d.id = s.id
-     where s.tipo = 'devolucion' and (s.correo = ?1 or (?2 != '' and json_extract(s.datos, '$.caja') = ?2))
+    `select s.id, s.tipo, s.estado, s.creado_en, s.resuelto_en, json_extract(s.datos, '$.venta_id') as venta_id, json_extract(s.datos, '$.resumen') as resumen,
+       json_extract(s.datos, '$.rechazo') as rechazo, (d.id is not null or (s.tipo = 'cancelacion' and v.cancelada = 1)) as hecha, d.importe
+     from solicitudes s left join devoluciones d on d.id = s.id left join ventas v on s.tipo = 'cancelacion' and v.id = json_extract(s.datos, '$.venta_id')
+     where (s.tipo = 'devolucion' or (?4 = 1 and s.tipo = 'cancelacion' and json_extract(s.datos, '$.via') = 'remoto'))
+       and (s.correo = ?1 or (?2 != '' and json_extract(s.datos, '$.caja') = ?2))
        and (s.estado = 'pendiente' or s.creado_en >= ?3) order by s.creado_en`,
-  ).bind(correo, caja, desde).all();
+  ).bind(correo, caja, desde, conCancelaciones ? 1 : 0).all();
   return json(results.map((f) => ({ ...f, hecha: !!f.hecha })));
 }
 
@@ -455,6 +475,7 @@ export async function devolverEnCupon(ventaId: string, request: Request, env: En
   if (!venta) return json({ error: 'La venta no existe.' }, 404);
   if (venta.cancelada) return json({ error: 'El ticket ya estaba cancelado completo.' }, 409);
   if (venta.anticipo > 0) return json({ error: TICKET_CON_ANTICIPO }, 409);
+  // Sin socio, un ticket pagado con vale solo se cancela completo. Con socio y cupón (#927) la pieza sí se devuelve en cupón.
   if (venta.dolarones > 0 && !venta.cliente_id) {
     return json({ error: 'Este ticket se pagó con un vale: cancélalo completo, en dinero.' }, 409);
   }
@@ -507,7 +528,13 @@ export async function devolverEnCupon(ventaId: string, request: Request, env: En
     );
   }
   const porcentaje = await porcentajeCupon(env);
-  const importeCupon = Math.round((base * porcentaje) / 100);
+  // Lo que se pagó con Dolarones (la parte de la pieza que pasa del dinero) regresa primero a la CUENTA, hasta lo que ella aún tiene canjeado en
+  // este ticket; lo demás lo pagó un cupón viejo, que no se restaura: se suma 1:1 (sin el porcentaje) al cupón nuevo (#927). Todo sale de las bitácoras.
+  const dolaronesDelta = dolaronesDevueltos - venta.dolarones_devueltos;
+  const papelPendiente = dolaronesDelta > 0 && venta.cliente_id ? await papelPorReemitir(env, ventaId) : 0;
+  const cuentaPendiente = papelPendiente > 0 ? await canjeDeCuentaPendiente(env, ventaId) : dolaronesDelta;
+  const papel = Math.min(Math.max(0, dolaronesDelta - cuentaPendiente), papelPendiente);
+  const importeCupon = Math.round((base * porcentaje) / 100) + papel;
   if (importeCupon <= 0) {
     return json({ error: 'Esas piezas se pagaron con Dolarones: no hay dinero que pasar a cupón. Cancélalas normal.' }, 409);
   }
@@ -527,7 +554,7 @@ export async function devolverEnCupon(ventaId: string, request: Request, env: En
       ...sentencias,
       ...(await sentenciasDeReverso(env, {
         ventaId, clienteId: venta.cliente_id, autor: correo, ahora: iso, completa: false,
-        dolarones: dolaronesDevueltos - venta.dolarones_devueltos, pagadoRestante: pagado - devuelto,
+        dolarones: dolaronesDelta - papel, papel, pagadoRestante: pagado - devuelto,
       })),
       sentencia,
     ]);
@@ -548,7 +575,7 @@ export async function devolverEnCupon(ventaId: string, request: Request, env: En
     }
     throw error;
   }
-  return json({ id, venta_id: ventaId, cupon, base, porcentaje, dolarones: dolaronesDevueltos - venta.dolarones_devueltos }, 201);
+  return json({ id, venta_id: ventaId, cupon, base, porcentaje, dolarones: dolaronesDelta, dolarones_cuenta: dolaronesDelta - papel, cupon_papel: papel }, 201);
 }
 
 /** Reimprimir el cupón de una devolucion de este ticket: mismo codigo, saldo y vencimiento. */

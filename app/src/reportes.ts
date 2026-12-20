@@ -1,5 +1,5 @@
 // Consultas de /reportes y los helpers de fecha de la tienda. /tablero (Issue #610) reutiliza lo exportado.
-import { lineasNetas } from './netas.ts';
+import { lineasNetas, acreditadaSql } from './netas.ts';
 import { tramoDeDias, TRAMOS_ANTIGUEDAD, sumarDias } from '../public/graficas.js';
 import { TIENDAS, TIENDA_CENTRAL, cajasDe, esTienda, type Tienda } from './cuentas.ts';
 import { sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql } from './existencias.ts';
@@ -94,8 +94,17 @@ export function consultaFormaPago(deTienda: string, deCajas: (columna: string) =
        union all
        select ${dia('creado_en')}forma_pago, 0, coalesce(sum(anticipo), 0) from pedidos where creado_en >= ? and creado_en < ?${deCajas('caja')} group by ${g}forma_pago
        union all
-       select ${dia('creado_en')}forma_pago, 0, coalesce(sum(importe), 0) from pedido_movimientos
-       where tipo = 'abono' and creado_en >= ? and creado_en < ?${deCajas('caja')} group by ${g}forma_pago
+       -- Lo pagado en línea (#1118, R6) es su propia forma, aparte del cobro con terminal: caja virtual 'en-linea' (CAJA_EN_LINEA de en-linea.ts).
+       -- Se agrupa por posición: \`group by forma_pago\` tomaría la columna y no la expresión.
+       -- «Cancelar y reembolsar» de un pedido ya aplicado: su abono se queda y el reembolso 'cancelado' lo resta, en «en línea», el día en que
+       -- se pidió (desde ahí se le debe al cliente). Uno de un pedido que no llegó a aplicarse no resta: nunca entró. Los demás motivos tampoco:
+       -- faltante, tardío y duplicado pasan antes de que exista el abono (o sin él), y el abono ya es el neto.
+       select ${dia('creado_en')}case when caja = 'en-linea' then 'en línea' else forma_pago end as forma_pago, 0, coalesce(sum(importe), 0) from (
+         select creado_en, caja, forma_pago, importe from pedido_movimientos where tipo = 'abono'
+         union all
+         select r.creado_en, 'en-linea', 'tarjeta', -r.importe from reembolsos_en_linea r where r.motivo = 'cancelado'
+           and exists (select 1 from pedido_movimientos m where m.pedido_id = r.pedido_id and m.tipo = 'abono' and m.caja = 'en-linea'))
+       where creado_en >= ? and creado_en < ?${deCajas('caja')} group by ${porDia ? '1, 2' : '1'}
        union all
        select ${g}'dolarones', coalesce(sum(d <> 0), 0), coalesce(sum(d), 0) from (
          select ${dia('creado_en')}sum(neta - cobrado - anticipo_linea) as d from cobros where propietario = 'dolaron' group by venta
@@ -123,13 +132,15 @@ function desgloseDeInventario(filas: ({ precio: number; soledad: number; en_cami
  * Las de grado D (caducidad, #733) NO: es merma que nunca se vende y no entra al inventario vendible ni a su valor.
  * Antiguedad = dias de la tienda (UTC-6) desde `creado_en`, y los tramos van por semanas completas.
  * Una fecha vacia o invalida no se adivina: va aparte, en `sin_fecha`.
+ * `tienda` (#1109): la existencia de cada pieza es la de ESA tienda (Soledad = `stock`; sucursal = `existencia_tienda`) y solo cuentan las piezas
+ * con existencia ahi. Lo que va en camino no es de ninguna tienda y no entra. `por_tienda` es siempre del negocio completo. Sin tienda, igual que siempre.
  */
-export async function inventarioEnPiso(env: Env, ahora = Date.now()) {
+export async function inventarioEnPiso(env: Env, ahora = Date.now(), tienda: Tienda | null = null) {
   // ponytail: se trae toda la lista y se suma en JS; con decenas de miles de piezas en piso conviene agrupar en SQL.
   // #798: la existencia de una pieza es Soledad + sucursales + en camino (bulto abierto o cerrado), para que la mercancía no
   // «desaparezca» del valor al meterla a un bulto. `stock` de cada fila es esa existencia total; el desglose viaja en `soledad`,
   // `en_camino` y `t_<tienda>`. Sin sucursales ni bultos el total es exactamente `productos.stock`, como antes.
-  const { results } = await env.DB.prepare(
+  const { results: filas } = await env.DB.prepare(
     `select id, codigo, nombre, coalesce(nullif(categoria, ''), 'sin categoria') as categoria, precio,
        ${existenciaTotalSql('stock', 'productos.id')} as stock, stock as soledad, ${enCaminoSql('productos.id')} as en_camino,
        ${sucursales().map((t) => `${enTiendaSql('productos.id', t)} as t_${t}`).join(', ')}, creado_en,
@@ -142,6 +153,9 @@ export async function inventarioEnPiso(env: Env, ahora = Date.now()) {
     .bind(hoyTienda(ahora))
     .all<{ id: string; codigo: string; nombre: string; categoria: string; precio: number; stock: number; soledad: number; en_camino: number;
       creado_en: string; dias: number | null } & Record<string, number>>();
+  const todas = filas;   // el negocio completo: de aqui sale `por_tienda`, con o sin tienda elegida
+  const deLaTienda = (f: (typeof todas)[number]) => (tienda === TIENDA_CENTRAL ? f.soledad : f[`t_${tienda}`]);
+  const results = tienda ? todas.filter((f) => deLaTienda(f) > 0).map((f) => ({ ...f, stock: deLaTienda(f) })) : todas;
 
   const valorDe = (f: { precio: number; stock: number }) => f.precio * f.stock;
   const tramos = new Map(TRAMOS_ANTIGUEDAD.map(([clave]) => [clave, { tramo: clave, piezas: 0, unidades: 0, valor: 0 }]));
@@ -165,7 +179,7 @@ export async function inventarioEnPiso(env: Env, ahora = Date.now()) {
     unidades: results.reduce((suma, f) => suma + f.stock, 0),
     valor: results.reduce((suma, f) => suma + valorDe(f), 0),
     // #798: desglose de las mismas unidades y su valor por dónde están (Soledad, cada sucursal, en camino). Suma = unidades y valor de arriba.
-    por_tienda: desgloseDeInventario(results),
+    por_tienda: desgloseDeInventario(todas),
     por_antiguedad: [...tramos.values()],
     sin_fecha: sinFecha,
     por_categoria: [...categorias.values()]
@@ -204,15 +218,15 @@ export async function mermaCaducidad(env: Env, desde: string, hasta: string) {
   };
 }
 
-/** Dias promedio entre capturar una pieza y venderla, por categoria (de siempre, solo El Dolaron). Lo reusa /api/tablero (#610). */
-export async function diasEnVentaPorCategoria(env: Env) {
+/** Dias promedio entre capturar una pieza y venderla, por categoria (de siempre, solo El Dolaron; con `tienda`, solo lo vendido en ella, #1109). Lo reusa /api/tablero (#610). */
+export async function diasEnVentaPorCategoria(env: Env, tienda: Tienda | null = null) {
   // Diferido a proposito en CONTRATO-ESCANER.md hasta que hubiera ventas reales.
   const { results } = await env.DB.prepare(
     `select coalesce(nullif(p.categoria, ''), 'sin categoria') as categoria,
-       avg(julianday(substr(v.creado_en, 1, 10)) - julianday(substr(p.creado_en, 1, 10))) as dias_promedio,
+       avg(julianday(${diaTienda('v.creado_en')}) - julianday(${diaTienda('p.creado_en')})) as dias_promedio,   -- dia de la tienda, no UTC (#1161)
        count(*) as n
      from venta_lineas l join ventas v on v.id = l.venta_id join productos p on p.id = l.producto_id
-     where v.cancelada = 0 and p.sin_inventario = 0 and l.cantidad > l.cancelada_cantidad and l.propietario = 'dolaron'
+     where v.cancelada = 0 and p.sin_inventario = 0 and l.cantidad > l.cancelada_cantidad and l.propietario = 'dolaron'${tienda ? ` and v.tienda = '${tienda}'` : ''}
      group by categoria order by dias_promedio desc`,
   ).all<{ categoria: string; dias_promedio: number; n: number }>();
   return results;
@@ -227,7 +241,7 @@ const CLAVES_REPORTE = Object.values(CLAVES_DE_PARTE).flat().filter((clave) => c
  * ni vive en otra tabla. `dias` acota lo que tiene sentido por rango (ventas del
  * dia, categoria, top de piezas); precio sugerido y dias en venta son de
  * siempre, porque son pocos datos y la pregunta que responden no es "esta
- * semana" sino "en general". `inventario` es la foto de ahora: tampoco depende de `dias`.
+ * semana" sino "en general". `inventario` es la foto de ahora: tampoco depende de `dias` (si de la tienda, #1109).
  *
  * `?partes=a,b` (#802, A6): calcula solo esas secciones (ver PARTES_REPORTE) y devuelve la cabecera (`dias`, `dia_desde`, `dia_hasta`,
  * `tienda`, `tiendas`) mas lo que pidio; sin el parametro devuelve TODO, el mismo JSON de siempre. Cada vista de /reportes pide solo lo
@@ -237,12 +251,16 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
   const rango = rangoDe(url);
   const { dias, desde, hasta } = rango;
   // #798: `?tienda=` acota las VENTAS a una tienda (ventas.tienda, congelada al cobrar); sin él, el negocio completo. La clave se valida contra
-  // TIENDAS, así que es seguro ponerla en el SQL. El inventario es una foto del negocio y no se filtra: trae su propio desglose por tienda.
+  // TIENDAS, así que es seguro ponerla en el SQL. `inventario` y `dias_en_venta` tambien (#1109); `por_tienda` del inventario es siempre del negocio completo.
   const pedida = url.searchParams.get('tienda') ?? '';
   if (pedida && !esTienda(pedida)) return json({ error: 'Tienda invalida.' }, 400);
   const tienda: Tienda | null = esTienda(pedida) ? pedida : null;
-  const deTienda = tienda ? ` and v.tienda = '${tienda}'` : '';          // sobre ventas con alias v
-  const deTiendaSola = tienda ? ` and tienda = '${tienda}'` : '';        // sobre ventas sin alias
+  // #1142: las ventas de una tienda son las que se le ACREDITAN (la que atendió al cliente); lo de la caja (forma de pago, cancelaciones, descuentos,
+  // horas) sigue siendo de la tienda que cobró. La clave sale de TIENDAS: segura en el SQL.
+  const deTienda = tienda ? ` and ${acreditadaSql('v')} = '${tienda}'` : '';          // sobre ventas con alias v
+  const deTiendaSola = tienda ? ` and ${acreditadaSql('ventas')} = '${tienda}'` : '';  // sobre ventas sin alias
+  const deTiendaCaja = tienda ? ` and v.tienda = '${tienda}'` : '';
+  const deTiendaCajaSola = tienda ? ` and tienda = '${tienda}'` : '';
   const deCajas = (columna: string) => tienda ? ` and ${columna} in (${cajasDe(tienda).map((c) => `'${c}'`).join(', ')})` : '';
   const pedidas: string[] = url.searchParams.has('partes') ? (url.searchParams.get('partes') ?? '').split(',').filter(Boolean) : [...PARTES_REPORTE];
   const mala = pedidas.find((x) => !PARTES_REPORTE.includes(x));
@@ -296,7 +314,7 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
 
   // Lo cobrado en dinero por forma de pago, y lo pagado con Dolarones como una forma mas.
   correr('forma_pago', async () => {
-    const { results } = await env.DB.prepare(consultaFormaPago(deTienda, deCajas))
+    const { results } = await env.DB.prepare(consultaFormaPago(deTiendaCaja, deCajas))
       .bind(desde, hasta, desde, hasta, desde, hasta)
       .all<{ forma_pago: string; tickets: number; total: number }>();
     return { por_forma_pago: results };
@@ -326,7 +344,7 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
   // Mapa de calor de /reportes: dia de la semana (0 = domingo, como %w) y hora, ambos de la tienda (UTC-6).
   correr('por_hora', async () => {
     const { results } = await env.DB.prepare(
-      `${lineasNetas(`v.creado_en >= ? and v.creado_en < ?${deTienda}`)}
+      `${lineasNetas(`v.creado_en >= ? and v.creado_en < ?${deTiendaCaja}`)}
        select cast(strftime('%w', datetime(creado_en, '-6 hours')) as integer) as dia_semana,
          cast(strftime('%H', datetime(creado_en, '-6 hours')) as integer) as hora,
          count(distinct venta) as tickets, sum(neta) as total
@@ -376,7 +394,7 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
     return { precio_sugerido: { n: fila?.n ?? 0, promedio_pct: fila?.promedio_pct ?? null } };
   });
 
-  correr('dias_en_venta', async () => ({ dias_en_venta_por_categoria: await diasEnVentaPorCategoria(env) }));
+  correr('dias_en_venta', async () => ({ dias_en_venta_por_categoria: await diasEnVentaPorCategoria(env, tienda) }));
 
   // Devoluciones, de ticket completo o de piezas sueltas (Issue #138): el motivo y quien cancelo son la unica huella de una
   // cancelacion que no fue legitima (cobrar de verdad y "cancelar" para
@@ -387,12 +405,12 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
          v.forma_pago, v.cancelada_en, v.cancelada_por, v.motivo_cancelacion,
          (select group_concat(nombre, ' · ') from venta_lineas
           where venta_id = v.id and cantidad > cancelada_cantidad) as piezas, 'ticket' as tipo
-       from ventas v where v.cancelada = 1 and v.creado_en >= ? and v.creado_en < ?${deTienda}
+       from ventas v where v.cancelada = 1 and v.creado_en >= ? and v.creado_en < ?${deTiendaCaja}
        union all
        select d.venta_id, d.importe, d.dolarones, d.forma_pago, d.creado_en, d.autor, d.motivo,
          d.cantidad || ' × ' || l.nombre, 'pieza'
        from devoluciones d join venta_lineas l on l.id = d.linea_id join ventas v on v.id = d.venta_id
-       where v.creado_en >= ? and v.creado_en < ?${deTienda}
+       where v.creado_en >= ? and v.creado_en < ?${deTiendaCaja}
        order by 5 desc`,
     )
       .bind(desde, hasta, desde, hasta)
@@ -446,7 +464,7 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
          sum(case when coalesce(promo, 0) > 0 then 1 else 0 end) as promo_tickets, coalesce(sum(promo), 0) as promo,
          sum(case when coalesce(descuento, 0) - coalesce(promo, 0) > 0 then 1 else 0 end) as otros_tickets,
          coalesce(sum(coalesce(descuento, 0) - coalesce(promo, 0)), 0) as otros
-       from ventas where cancelada = 0 and coalesce(descuento, 0) > 0 and creado_en >= ? and creado_en < ?${deTiendaSola} group by dia order by dia`,
+       from ventas where cancelada = 0 and coalesce(descuento, 0) > 0 and creado_en >= ? and creado_en < ?${deTiendaCajaSola} group by dia order by dia`,
     )
       .bind(desde, hasta)
       .all<{ dia: string; promo_tickets: number; promo: number; otros_tickets: number; otros: number }>();
@@ -484,7 +502,7 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
     return { primera_venta: primera?.primera ? new Date(Date.parse(primera.primera) - 6 * 3_600_000).toISOString().slice(0, 10) : null };
   });
 
-  correr('inventario', async () => ({ inventario: await inventarioEnPiso(env) }));
+  correr('inventario', async () => ({ inventario: await inventarioEnPiso(env, Date.now(), tienda) }));
   correr('merma', async () => ({ merma_caducidad: await mermaCaducidad(env, desde, hasta) }));
 
   await Promise.all(tareas);

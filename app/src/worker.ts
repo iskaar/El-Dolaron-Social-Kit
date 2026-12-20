@@ -5,7 +5,7 @@
  * (docs/ARQUITECTURA-ESCANER.md).
  */
 
-import { analizarBorrador, identificarUpc, pesosDeLista, modeloPorDefecto, type Modelo } from './analisis.ts';
+import { analizarBorrador, ejemplosDeIsaac, identificarUpc, LIMITES_MS, modeloPorDefecto, pesosDeLista, precioPorNombre, resolverPrecioConEjemplos, sugerirSobreListo, tieneLlaveGemini, type Modelo } from './analisis.ts';
 import { fichaDeManifiesto, normalizarUpc, precioListaMxn, type FichaManifiesto } from './manifiesto.ts';
 import { decodificarNombre } from './nombre.ts';
 import { codigoLeido, SIN_CODIGO } from '../public/upc.js';
@@ -24,24 +24,28 @@ import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { tallaValida, esCalzado } from '../public/tallas.js';
 import {
   permiso, puede, quienEs, leerUsuario, yo, pedirAcceso, listarCuentas, guardarCuenta, resolverSolicitud, propietarioDe,
-  esDeCaja, soloComputadora, esRevendedora, esInversionista, cajasDe, tiendaDe, TIENDAS, esTienda, TIENDA_CENTRAL, puedeEditarInventario, type Usuario,
+  esDeCaja, soloComputadora, esRevendedora, esInversionista, esEntrenamiento, permitidaParaEntrenamiento, cajasDe, tiendaDe, TIENDAS, esTienda, TIENDA_CENTRAL, puedeEditarInventario, type Usuario,
 } from './cuentas.ts';
+import { rutaAprobaciones } from './aprobaciones.ts';
 import { cajeroEnTurno, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
 import { rutaPush } from './push.ts';
+import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
-import { avisosDePedidos, marcarRenglon, type Accion } from './avisos-pedidos.ts';
-import { rutaCep, transferenciasPorValidar, validarTransferencia } from './cep.ts';
+import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
+import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
-import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo } from './dolarones.ts';
+import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
+import { mandarCodigoWhatsapp, verificarCodigoWhatsapp, codigoWhatsappListo } from './codigo-whatsapp.ts';
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
 import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
-import { aplicarOverridesEnv, rutaCm } from './cm.ts';
+import { aplicarOverridesEnv, rutaCm, historialConfig } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
-import { rutaBultos } from './bultos.ts';
-import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO } from './piezas.ts';
+import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto, bultosPorRecibir } from './bultos.ts';
+import { rutaTraspasos, avisosDeTraspasos } from './traspasos.ts';
+import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO, conExistencia } from './piezas.ts';
 import { rutaSolicitudesPrecio, crearSolicitud } from './solicitudes-precio.ts';
 import { UPC_VISIBLE, MISMO_UPC, claveTalla, PIEZA_UPC, CAPTURA_SUMADA, conflictoCapturaSumada, capturaSumada, sumarCaptura, conflictoUpc, corregirUpc, upcValido, type PiezaUpc } from './upc-inventario.ts';
 import { rutaCamaraRemota } from './camara-remota.ts';
@@ -55,9 +59,12 @@ import { reporteDolarones } from './reportes-dolarones.ts';
 import { rutaPlano } from './plano.ts';
 import { misRetos, metaCaja, otorgarLogros, esCorridaDiaria } from './retos.ts';
 import { rutaTablero } from './tablero.ts';
+import { acreditadaSql, lineasNetas } from './netas.ts';
 import { diaTienda, hoyTienda, rangoDias, rangoDe, delDia, DIA, reportes, RangoInvalido } from './reportes.ts';
 import { reporteResumen } from './reportes-resumen.ts';
+import { reporteDia } from './reportes-dia.ts';
 import { reporteInventario } from './reportes-inventario.ts';
+import { reporteFrias } from './reportes-frias.ts';   // CRE-02 (#1161)
 import { reporteVentas } from './reportes-ventas.ts';
 import { reporteClientes } from './reportes-clientes.ts';
 import { reporteFinanzas } from './reportes-finanzas.ts';
@@ -68,10 +75,15 @@ import { esClaveFondoCaja } from '../public/fondos.js';
 export { hoyTienda, rangoDias };
 import { portal, llegada, identidad } from './portal.ts';
 import { mensajesApi, responderApi } from './mensajes.ts';
+import { rutaChat, ultimoDeChat, limpiarChat } from './chat.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
-import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
+import { rutaClientes } from './clientes-admin.ts';
+import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, papelDeVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
+import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
+import { mpActivo } from './mercadopago.ts';
+import { rutaPoint, validarOrden, cobroAprobadoDe, pointActivoPara } from './point-rutas.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -79,9 +91,10 @@ import { rutaPortadasAdmin } from './portadas-admin.ts';
 import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML } from './mercadolibre.ts';
 import { pedirDescuento, quitarDescuento, validarDescuento, listarDescuentos, listarDuenos, promoDe, promoRestantes, buenFinDe } from './descuentos.ts';
 import { listarAltoValor, revisarConteo, ajustarExistencia, listarAjustes } from './conteo.ts';
-import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido } from './pedidos.ts';
+import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { rutaVender } from './vender.ts';
+import { avisoBusqueda } from './busqueda.ts';
 
 interface FilaConfig {
   clave: string;
@@ -122,7 +135,7 @@ const RUTAS_VENDEDOR = new Set(['/captura', '/foto.js', '/tallas.js', '/api/salu
   '/inventario-revisar.js', '/inventario-precio.js', '/sesiones.js', '/precios-ml.js', '/compartir.js',
   '/inventario-capturar.js', '/inventario-ropa.js', '/envio-etiquetas.js', '/semana.js',
   // Imprimir desde el celular (#440, Isaac 23/10): el motor y su pestaña; el permiso se cobra en la API.
-  '/inventario-imprimir.js', '/imprimir-lote.js',
+  '/inventario-imprimir.js', '/imprimir-lote.js', '/registro-busqueda.js',
   '/inventario', '/inventario.css', '/inventario.js', '/inventario-ui.js', '/lector.js', '/ficha.js',
   '/venta.js', '/etiquetera.js', '/letreros.js', '/impresora.js', '/camara.js', '/vendor/html5-qrcode.min.js', '/ropa.js',
   // #459: imports de /inventario que faltaban (code128.js vía impresora.js; camara-pc.js por import() dinámico).
@@ -130,11 +143,17 @@ const RUTAS_VENDEDOR = new Set(['/captura', '/foto.js', '/tallas.js', '/api/salu
   // Espejo de captura (#775): reglas del cliente; la API se permite abajo.
   '/espejo-captura.js',
   // #463: «Cerrar sesión» del menú de /inventario (import dinámico).
-  '/cerrar-sesion.js']);
+  '/cerrar-sesion.js',
+  // #1076: pantalla dedicada para confirmar vitrina ML en piso.
+  '/piso']);
 const CORRECCION_CAPTURA = /^\/api\/borradores\/([^/]+)\/(existencia|talla|revision)$/;
 
 export function permitidaParaVendedor(pathname: string, metodo: string): boolean {
-  if (/^\/(inventario|pieza)(?:\.html)?\/?$/.test(pathname)) return metodo === 'GET';
+  if (/^\/(inventario|pieza|piso)(?:\.html)?\/?$/.test(pathname)) return metodo === 'GET';
+  if (pathname === '/api/ml/piso/confirmar' && metodo === 'POST') return true;
+  if (pathname === '/api/ml/piso/resumen' && metodo === 'GET') return true;
+  if (pathname === '/api/ml/piso/mias' && metodo === 'GET') return true;
+  if (pathname === '/api/ml/piso/quitar' && metodo === 'POST') return true;
   if (pathname === '/api/piezas' || /^\/api\/piezas\/[^/]+$/.test(pathname) || /^\/api\/foto\/[^/]+$/.test(pathname)) return metodo === 'GET';
   if (/^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar|solicitud-precio)$/.test(pathname)) return metodo === 'POST';
   // Precios por revisar (#451): el servidor exige el rol de dueño para listar y resolver.
@@ -148,6 +167,10 @@ export function permitidaParaVendedor(pathname: string, metodo: string): boolean
   if (/^\/api\/borradores\/[^/]+\/(fusionar|analizar|imagen\/buscar)$/.test(pathname)) return metodo === 'POST';
   if (/^\/api\/borradores\/[^/]+\/imagen$/.test(pathname)) return metodo === 'PUT';
   if (pathname === '/api/captura/espejo') return metodo === 'GET' || metodo === 'PUT';   // #775: el celular también publica
+  if (pathname === '/api/busqueda') return metodo === 'POST';   // #1094: el aviso de lo buscado en Buscar; el permiso por rol lo cobra la ruta
+  // Aprobar lo capturado en entrenamiento (#1075): el servidor exige gerencia en cada llamada.
+  if (pathname === '/api/aprobaciones') return metodo === 'GET';
+  if (/^\/api\/aprobaciones\/(?:piezas|sumas)\/[0-9a-f-]{36}\/(?:aprobar|deshacer)$/i.test(pathname)) return metodo === 'POST';
   if (pathname === '/camara-remota' || pathname === '/camara-remota.js') return metodo === 'GET';
   if (pathname === '/api/camara/solicitud') return metodo === 'GET';
   if (/^\/api\/camara\/solicitud\/[^/]+\/(tomar|lista|cancelar)$/.test(pathname)) return metodo === 'POST';
@@ -204,6 +227,15 @@ const estacionValida = (valor: unknown, tienda: string): valor is string =>
 // R3: captura, «+N», suma por UPC, fusión, descarte y ajustes de Soledad. Una cuenta de sucursal no captura. (`/api/conteo/ajustes` ya no va aquí: #798
 // lo hace actuar sobre la existencia de la tienda de la cuenta.)
 const CAPTURA_SOLEDAD = /^\/api\/(?:borradores|piezas|ropa-ia)(?:\/.*)?$/;
+/**
+ * #1161: gerencia con tienda de sucursal sí ajusta la existencia de una SUCURSAL (`tienda` en POST /api/piezas/:id/existencia, que piezas.ts ya
+ * reserva al dueño; es el ajuste de bultos.html al recibir). Soledad sigue cerrada para toda cuenta de sucursal (R3 de #793).
+ */
+async function ajusteDeSucursal(request: Request, pathname: string, usuario: Usuario | null): Promise<boolean> {
+  if (request.method !== 'POST' || !usuario?.activo || !usuario.roles.includes('dueno') || !/^\/api\/piezas\/[^/]+\/existencia$/.test(pathname)) return false;
+  const cuerpo = (await request.clone().json().catch(() => null)) as { tienda?: unknown } | null;
+  return esTienda(cuerpo?.tienda) && cuerpo.tienda !== TIENDA_CENTRAL;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FOTO_MAX_BYTES = 6 * 1024 * 1024;
 const textoCapturaRopa = (valor: unknown) => typeof valor === 'string' && valor.trim().length <= 40 && !/[\r\n]/.test(valor);
@@ -292,6 +324,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
 
   const usuario = await leerUsuario(env, correo);
   const propietario = propietarioDe(usuario);
+  const porAprobar = esEntrenamiento(usuario) ? 1 : 0;   // #1075: lo que captura una cuenta en entrenamiento nace por aprobar
   // 400 y no 403: un 403 detiene la cola de fotos del celular como si hubiera vencido la sesión.
   if (precioRopa !== null && !PRECIOS_ROPA.includes(precioRopa) && !autorizarPrecio(usuario, { codigo: null, preciadaPorSistema: true })) {
     return json({ error: 'Solo gerencia escribe un precio fuera de los escalones de ropa.' }, 400);
@@ -301,6 +334,11 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
   if (existente && existente.propietario !== propietario) return json({ error: 'Pieza no encontrada.' }, 404);
   if (existente?.estado_analisis === 'descartado' || (precioRopa !== null && existente && formulario.get('solo_foto') !== '1')) {
     return json(existente, 201);
+  }
+
+  // #1075: una cuenta en entrenamiento no reescribe (foto, grado, talla) una pieza que no capturó o que gerencia ya aprobó. 400 y no 403 por la cola de fotos.
+  if (porAprobar && existente && !await env.DB.prepare('select 1 as x from productos where id = ? and por_aprobar = 1 and capturado_por = ?').bind(id, correo).first()) {
+    return json({ error: 'En entrenamiento solo se cambia lo que capturaste y gerencia aún no aprueba.' }, 400);
   }
 
   if (upc && !existente) {
@@ -328,7 +366,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
         ...(talla ? { talla } : {}),
         ...(conEdicion && typeof formulario.get('nombre') === 'string' ? { nombre: formulario.get('nombre') } : {}),
         ...(conEdicion && formulario.has('precio') ? { precio: Number(formulario.get('precio')) } : {}) }),
-    }), env, correo, undefined, true);   // #573: una foto no libera la etiqueta; la libera «Guardar» en la tarjeta de revisión
+    }), env, correo, undefined, true);   // #573: una foto no libera la etiqueta; la libera «Guardar» en la tarjeta de revisión (en entrenamiento, gerencia: #1075)
     let respuesta = await alta(true);
     // Una edición no autorizada se descarta y se guarda con los valores del manifiesto: un 403 aquí
     // detendría la cola de fotos con «Tu sesión venció». El 403 va antes de cualquier escritura.
@@ -349,8 +387,10 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
   // lo que el dueno ya corrigio se quedan; para volver a analizar esta "Reintentar
   // analisis". La camara no manda esta marca: su reenvio si actualiza todo.
   if (formulario.get('solo_foto') === '1') {
-    const { meta } = await env.DB.prepare("update productos set foto_key = ?, actualizado_en = ?, recorte_estado=case when recorte_estado='original' then 'original' else null end, recorte_fecha=null, recorte_revision=null where id = ?")
-      .bind(fotoKey, new Date().toISOString(), id)
+    // #1075: una cuenta en entrenamiento solo cambia la foto de lo que ella capturó y gerencia aún no aprueba.
+    const { meta } = await env.DB.prepare(`update productos set foto_key = ?, actualizado_en = ?, recorte_estado=case when recorte_estado='original' then 'original' else null end, recorte_fecha=null, recorte_revision=null where id = ?
+      and (? = 0 or (por_aprobar = 1 and capturado_por = ?))`)
+      .bind(fotoKey, new Date().toISOString(), id, porAprobar, correo)
       .run();
     if (meta.changes) { await subirFoto(); await reiniciarRecorte(env, id); await reiniciarPortada(env, id); }
     if (meta.changes > 0) return json({ id });
@@ -365,11 +405,11 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
     // El reenvío de una foto conserva el precio revisado, el código y el stock ya vendido.
     await env.DB.prepare(
       `insert into productos (id, nombre, marca, categoria, precio, estado_analisis, destino, semana_ingreso,
-                              estado_fisico, stock, talla, foto_key, capturado_por, creado_en, actualizado_en, propietario, por_revisar)
-       values (?, ?, ?, 'ropa', ?, 'listo', 'etiqueta', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                              estado_fisico, stock, talla, foto_key, capturado_por, creado_en, actualizado_en, propietario, por_revisar, por_aprobar)
+       values (?, ?, ?, 'ropa', ?, 'listo', 'etiqueta', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
        on conflict (id) do nothing`,
     ).bind(id, nombreRopa(prenda, marca, paquete), marca, precioRopa, semanaIngreso(ahora), estadoFisico, cantidad, talla, fotoKey,
-      capturadoPor, ahora.toISOString(), ahora.toISOString(), propietario).run();
+      capturadoPor, ahora.toISOString(), ahora.toISOString(), propietario, porAprobar).run();
     await subirFoto();
     const guardada = await env.DB.prepare('select id, nombre, marca, precio, estado_fisico, estado_analisis, stock, talla, codigo, por_revisar from productos where id = ?')
       .bind(id).first<{ estado_analisis: string; nombre: string; marca: string; codigo: string | null }>();
@@ -377,8 +417,8 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
     return json(guardada ? { ...guardada, ...partesDeNombre(guardada.nombre, guardada.marca) } : guardada, 201);
   }
   const fotoGuardada = await env.DB.prepare(
-    `insert into productos (id, semana_ingreso, estado_fisico, stock, talla, foto_key, capturado_por, creado_en, actualizado_en, propietario, upc, por_revisar)
-     select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1
+    `insert into productos (id, semana_ingreso, estado_fisico, stock, talla, foto_key, capturado_por, creado_en, actualizado_en, propietario, upc, por_revisar, por_aprobar)
+     select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?
      where (exists (select 1 from productos where id = ?) or ? = ''
        or not exists (select 1 from productos where ${MISMO_UPC} and id <> ?))
        and not exists (select 1 from conteo_ajustes where id = ?)
@@ -400,7 +440,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
            and propietario = productos.propietario and ltrim(upc, '0') = ltrim(productos.upc, '0')
            and estado_fisico = excluded.estado_fisico and coalesce(talla, '') = coalesce(excluded.talla, '') and id <> productos.id)`,
   )
-    .bind(id, semanaIngreso(ahora), estadoFisico, cantidad, talla, fotoKey, capturadoPor, ahora.toISOString(), ahora.toISOString(), propietario, upc,
+    .bind(id, semanaIngreso(ahora), estadoFisico, cantidad, talla, fotoKey, capturadoPor, ahora.toISOString(), ahora.toISOString(), propietario, upc, porAprobar,
       id, normalizarUpc(upc), propietario, normalizarUpc(upc), estadoFisico, claveTalla(talla), id, id)
     .run();
   if (!fotoGuardada.meta.changes) {
@@ -438,9 +478,22 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
 /** Las columnas de la lista de piezas: la misma forma en `listarBorradores` y en `listarEtiquetasPendientes`. */
 const COLUMNAS_LISTA = `id, codigo, nombre, categoria, marca, talla, precio_lista, precio, estado_fisico,
                            estado_analisis, destino, stock, semana_ingreso, capturado_por, creado_en, upc, foto_key, propietario,
-                           etiqueta_en, etiqueta_precio, etiqueta_precio_lista, etiqueta_nombre, etiqueta_talla, etiqueta_origen, por_revisar`;
+                           etiqueta_en, etiqueta_precio, etiqueta_precio_lista, etiqueta_nombre, etiqueta_talla, etiqueta_origen, por_revisar, por_aprobar, suma_por_aprobar`;
 
 const LIMITE_PENDIENTES = 200;
+
+/**
+ * #1075: la pieza que nunca ha etiquetado y tiene un «+N» de entrenamiento sin aprobar (productos.suma_por_aprobar = 1) espera: su etiqueta normal
+ * saldría con la existencia que incluye esas unidades, y ninguna etiqueta sale de lo capturado en entrenamiento antes de la aprobación. `p` = alias de productos.
+ * Una pieza ya etiquetada no se frena: la deuda retenida es la que no sale, y reimprimir lo anterior sigue como siempre.
+ */
+const SIN_SUMA_RETENIDA = (p: string) => `${p}.suma_por_aprobar = 0`;
+
+/**
+ * #1161: la pieza tiene existencia en alguna tienda o en camino, no solo en Soledad. Una pieza que se mandó toda a una sucursal sigue
+ * necesitando su etiqueta (cambio de precio, etiqueta caída): reimprimirla no toca existencia. `p` = alias de productos.
+ */
+const CON_EXISTENCIA = (p: string) => `${existenciaTotalSql(`${p}.stock`, `${p}.id`)} > 0`;
 
 /**
  * Imprimir (#493): solo lo que falta por etiquetar, filtrado aqui y no en el telefono (antes bajaba hasta 2000 filas).
@@ -453,16 +506,16 @@ async function listarEtiquetasPendientes(env: Env, propietario: string): Promise
   const { results } = await env.DB.prepare(
     `select * from (select productos.rowid as fila, ${COLUMNAS_LISTA}
        from productos left join etiquetas_enviadas on producto_id = productos.id
-       where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and stock > 0
-         and (producto_id is null or etiqueta_precio <> precio
+       where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and ${CON_EXISTENCIA('productos')} and por_aprobar = 0
+         and ${SIN_SUMA_RETENIDA('productos')} and (producto_id is null or etiqueta_precio <> precio
            or etiqueta_precio_lista <> case when precio_lista > precio then precio_lista else 0 end
            or etiqueta_nombre <> trim(nombre) or etiqueta_talla <> trim(coalesce(talla, '')))
        order by creado_en desc, productos.rowid desc limit ${LIMITE_PENDIENTES}) order by creado_en asc, fila asc`,
   ).bind(propietario).all<FilaBorrador & { fila: number }>();
-  return json(results.map(({ fila: _, ...pieza }) => pieza));
+  return json(await conExistencia(env, results.map(({ fila: _, ...pieza }) => pieza)));
 }
 
-async function listarBorradores(url: URL, env: Env, propietario: string): Promise<Response> {
+async function listarBorradores(url: URL, env: Env, propietario: string, soloDe = ''): Promise<Response> {   // soloDe (#1075): una cuenta en entrenamiento solo ve lo que ella capturó
   const estado = url.searchParams.get('estado');
   const desde = url.searchParams.get('desde');
   // `cambios`: solo lo modificado despues (indice de la migracion 038), con las descartadas
@@ -481,16 +534,22 @@ async function listarBorradores(url: URL, env: Env, propietario: string): Promis
   // Las 2000 mas nuevas, en orden de captura (#417): con `asc limit` se quedaban fuera las recien capturadas.
   // Empates de hora: la fila (rowid) desempata igual que antes.
   // etiqueta_*: lo que dice la etiqueta ya enviada, desde la PC o el celular (#440); null si no ha salido.
+  // DAT-05 (#1161): la lista completa (sin filtros) trae además TODA pieza sin código, aunque no esté entre las 2000: una pieza vieja sin
+  // precio o sin etiqueta ya no desaparece de Revisar cuando la tienda pasa de 2000 piezas.
+  const atoradas = !estado && !desde && !cambios;
   const consulta = `select ${COLUMNAS_LISTA}
                     from productos left join etiquetas_enviadas on producto_id = productos.id
                     where productos.rowid in (select rowid from productos
-                    where sin_inventario = 0 and propietario = ? ${cambios ? 'and actualizado_en > ?' : "and estado_analisis <> 'descartado'"}
+                    where sin_inventario = 0 and propietario = ? ${soloDe ? 'and capturado_por = ?' : ''} ${cambios ? 'and actualizado_en > ?' : "and estado_analisis <> 'descartado'"}
                       ${estado ? 'and estado_analisis = ?' : ''} ${desde ? 'and creado_en >= ?' : ''}
-                    order by creado_en desc, rowid desc limit 2000) order by creado_en asc, productos.rowid asc`;
-  const filtros = [propietario, ...(cambios ? [cambios] : []), ...(estado ? [estado] : []), ...(desde ? [desde] : [])];
+                    order by creado_en desc, rowid desc limit 2000)${atoradas ? ` or productos.rowid in (select rowid from productos
+                    where sin_inventario = 0 and propietario = ? ${soloDe ? 'and capturado_por = ?' : ''} and estado_analisis <> 'descartado' and (codigo is null or codigo = ''))` : ''}
+                    order by creado_en asc, productos.rowid asc`;
+  const filtros = [propietario, ...(soloDe ? [soloDe] : []), ...(cambios ? [cambios] : []), ...(estado ? [estado] : []), ...(desde ? [desde] : []),
+    ...(atoradas ? [propietario, ...(soloDe ? [soloDe] : [])] : [])];
   const sentencia = env.DB.prepare(consulta).bind(...filtros);
   const { results } = await sentencia.all<FilaBorrador>();
-  return json(results);
+  return json(await conExistencia(env, results));   // #1161: /etiquetas ve también lo que está en una sucursal o en camino
 }
 
 const CATEGORIAS = new Set(CLAVES_CATEGORIA);
@@ -518,10 +577,10 @@ async function corregirBorrador(id: string, cambios: Record<string, unknown>, en
     return json({ error: 'Identificador invalido.' }, 400);
   }
   const fila = await env.DB.prepare(
-    "select nombre, categoria, marca, talla, precio_lista, precio, estado_fisico, destino, stock, codigo, upc, propietario, estado_analisis from productos where id = ? and estado_analisis <> 'descartado'",
+    "select nombre, categoria, marca, talla, precio_lista, precio, estado_fisico, destino, stock, codigo, upc, propietario, estado_analisis, por_revisar from productos where id = ? and estado_analisis <> 'descartado'",
   )
     .bind(id)
-    .first<FilaBorrador & { codigo: string | null; estado_analisis: string }>();
+    .first<FilaBorrador & { codigo: string | null; estado_analisis: string; por_revisar: number }>();
   if (!fila) {
     return json({ error: 'La pieza no existe.' }, 404);
   }
@@ -579,22 +638,37 @@ async function corregirBorrador(id: string, cambios: Record<string, unknown>, en
   const porGrado = cambios.precio === undefined && estadoFisico !== fila.estado_fisico;
   // #733: grado D = merma sin precio. Pasar a D no pide precio al dueño; la pieza queda en $0 y nunca se vende.
   const esCaducado = estadoFisico === 'caducado';
-  let precioPedido: number | null = null;
+  let precioPedido = null as number | null, notaPedido = 'Por cambio de grado';
+  // #1061: quien no autoriza el precio de una pieza ya preciada guarda lo demás (grado, nombre…) y pide el precio nuevo a gerencia;
+  // el destino también se queda como estaba (la banda llevaría su precio). Una pieza de banda no admite solicitud: solo gerencia la mueve.
+  const pedirPrecio = (nuevo: number, nota: string): Response | null => {
+    if (fila.destino !== 'etiqueta') return json({ error: 'Solo gerencia cambia el precio de una pieza de banda. Avisa a gerencia.' }, 403);
+    precioPedido = nuevo; notaPedido = nota; precio = fila.precio; destino = fila.destino;
+    return null;
+  };
   if (cambios.precio === undefined) {
     const calculado = calcularPrecio({ precioLista, categoria, estadoFisico, config });
     destino = cambios.destino === undefined ? calculado.destino : String(cambios.destino);
     precio = porGrado && (precioLista <= 0 || esDestinoBanda(destino, extrasBanda)) ? fila.precio : calculado.precio;
-    // #479: quien no autoriza el precio de una pieza con etiqueta guarda el grado y pide el precio nuevo al dueño.
-    if (porGrado && !esCaducado && precio !== fila.precio && !autorizarPrecio(usuario, fila)) { precioPedido = precio; precio = fila.precio; }
+    // #479/#1061: grado, «Recalcular» o cambio de banda sin precio escrito: el precio nuevo se pide.
+    if (!esCaducado && precio !== fila.precio && !autorizarPrecio(usuario, fila)) {
+      const error = pedirPrecio(precio, porGrado ? 'Por cambio de grado' : 'Por recálculo');
+      if (error) return error;
+    }
   } else {
     precio = Math.round(Number(cambios.precio));
     destino = cambios.destino === undefined ? fila.destino : String(cambios.destino);
     if (!Number.isSafeInteger(precio) || precio < 0) {
       return json({ error: 'Precio invalido.' }, 400);
     }
-    // #969: un precio escrito solo lo acepta gerencia. Los escalones de ropa sin código siguen para todos; repetir el actual no cuenta.
+    // #969: un precio escrito solo lo acepta gerencia; repetir el actual no cuenta. El escalón de ropa sin código se elige al capturar
+    // (pieza sin precio); cambiarlo después (#1061) es una solicitud.
     const escalonRopa = categoria === 'ropa' && !normalizarUpc(upc) && PRECIOS_ROPA.includes(precio);
     if (!esCaducado && precio !== fila.precio && !escalonRopa && !esGerencia(usuario)) return json({ error: SOLO_GERENCIA_PRECIO }, 403);
+    if (!esCaducado && precio !== fila.precio && escalonRopa && !autorizarPrecio(usuario, fila)) {
+      const error = pedirPrecio(precio, 'Escalón de ropa distinto');
+      if (error) return error;
+    }
     if (esDestinoBanda(destino, extrasBanda)) {
       // Banda: manda el precio de la banda. Etiqueta: el precio tecleado por el dueno se respeta tal cual.
       precio = ajustarManual({ precio, destino: destino as Destino, config });
@@ -615,8 +689,10 @@ async function corregirBorrador(id: string, cambios: Record<string, unknown>, en
   if (destino === 'etiqueta' && (!nombre.trim() || (precio <= 0 && !esCaducado))) {
     return json({ error: 'Una pieza con etiqueta necesita nombre y un precio mayor a cero para quedar lista.' }, 400);
   }
+  // Mismo precio y otro destino: la banda pone el suyo (ajustarManual). Quien no autoriza el precio lo pide en vez de aplicarlo.
   if (precio !== fila.precio && !esCaducado && !autorizarPrecio(usuario, fila)) {
-    return json({ error: 'Esta pieza ya tiene etiqueta: solo gerencia cambia su precio.' }, 403);
+    const error = pedirPrecio(precio, `Pasar a ${esDestinoBanda(destino, extrasBanda) ? 'banda' : 'etiqueta'} $${precio / 100}`);
+    if (error) return error;
   }
 
   const ahora = new Date().toISOString();
@@ -681,10 +757,10 @@ async function corregirBorrador(id: string, cambios: Record<string, unknown>, en
   }
   const salida = { id, nombre, categoria, marca, talla, upc, precio_lista: precioLista, precio, estado_fisico: estadoFisico, destino, stock: guardada.stock };
   if (precioPedido === null) return json(salida);
-  const pedida = await crearSolicitud(env, id, fila.propietario, por, { id: crypto.randomUUID(), sentido: precioPedido > fila.precio ? 'subir' : 'bajar', sugerido: precioPedido, nota: 'Por cambio de grado' });
-  // 409 = ya había una pendiente de esta pieza: el dueño ya la tiene. Otro error: el grado quedó guardado, el precio no.
+  const pedida = await crearSolicitud(env, id, fila.propietario, por, { id: crypto.randomUUID(), sentido: precioPedido > fila.precio ? 'subir' : 'bajar', sugerido: precioPedido, nota: notaPedido });
+  // 409 = ya había una pendiente de esta pieza: el dueño ya la tiene. Otro error: lo demás quedó guardado, el precio no.
   const error = pedida.status === 409 || pedida.ok ? '' : (await pedida.json().catch(() => ({})) as { error?: string }).error ?? 'No se pudo pedir el cambio de precio.';
-  return json({ ...salida, solicitud_precio: !error, aviso: error || 'Grado guardado. El precio nuevo se pidió a gerencia' });
+  return json({ ...salida, solicitud_precio: !error, aviso: error || `${notaPedido === 'Por cambio de grado' ? 'Grado guardado' : 'Cambios guardados'}. El precio nuevo se pidió a gerencia` });
 }
 
 /**
@@ -869,7 +945,8 @@ async function capturaUpcGuardada(id: string, leido: string, env: Env, ctx?: Exe
 
 async function sumarUpc(id: string, upc: string, grado: string, talla: string, cantidad: number, env: Env, correo: string, ctx?: ExecutionContext, propietario = 'dolaron'): Promise<Response | null> {
   try {
-    const sumada = await sumarCaptura(env, id, upc, grado, talla, cantidad, correo, propietario);
+    // #1075: el «+N» de una cuenta en entrenamiento aplica la existencia pero deja su etiqueta retenida hasta que gerencia la apruebe.
+    const sumada = await sumarCaptura(env, id, upc, grado, talla, cantidad, correo, propietario, esEntrenamiento(await leerUsuario(env, correo)));
     if (!sumada) return null;
     if (sumada.propietario !== propietario) return json({ error:'Pieza no encontrada.' }, 404);
     if (propietario !== 'dolaron') {
@@ -899,7 +976,8 @@ async function capturarPorUpc(request: Request, env: Env, correo: string, ctx?: 
   const talla = cuerpo.talla === undefined || cuerpo.talla === '' || cuerpo.talla === null ? null : cuerpo.talla;
   if (talla !== null && (typeof talla !== 'string' || !tallaValida(talla))) return json({ error: 'Talla invalida.' }, 400);
   const editando = nombreEditado !== undefined || cuerpo.precio !== undefined;
-  const usuario = editando ? await leerUsuario(env, correo) : null;
+  const usuario = await leerUsuario(env, correo);
+  const entrenando = esEntrenamiento(usuario);   // #1075: lo que captura nace por aprobar (y por revisar)
   const validarEdicion = (nombre: string, precio: number): Response | null => {
     // El precio de un alta por UPC sale del manifiesto: solo el dueño lo cambia (#479).
     if (cuerpo.precio !== undefined && cuerpo.precio !== precio && !autorizarPrecio(usuario, { codigo: null, preciadaPorSistema: true })) {
@@ -951,8 +1029,8 @@ async function capturarPorUpc(request: Request, env: Env, correo: string, ctx?: 
   // Una sola inserción completa: dos reintentos nunca restauran stock ni ven una pieza a medio llenar.
   await env.DB.prepare(`insert into productos
     (id, upc, nombre, marca, categoria, precio_lista, precio, precio_sugerido, estado_fisico, stock, talla, semana_ingreso,
-     capturado_por, creado_en, actualizado_en, estado_analisis, destino, propietario, por_revisar)
-    select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'listo', 'etiqueta', 'dolaron', ${porRevisar ? 1 : 0}
+     capturado_por, creado_en, actualizado_en, estado_analisis, destino, propietario, por_revisar, por_aprobar)
+    select ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'listo', 'etiqueta', 'dolaron', ${porRevisar || entrenando ? 1 : 0}, ${entrenando ? 1 : 0}
     where not exists (select 1 from productos where ${MISMO_UPC})
       and not exists (select 1 from conteo_ajustes where id = ?) on conflict (id) do nothing`)
     .bind(cuerpo.id, leido, nombre, ficha.marca.trim().slice(0, 60), categoria, precioLista, precio, sugerido, estado, stock, talla,
@@ -978,13 +1056,14 @@ async function capturarDesconocido(request: Request, env: Env, ctx: ExecutionCon
   if (typeof estado !== 'string' || !ESTADOS_FISICOS.has(estado)) return json({ error: 'Estado físico inválido.' }, 400);
   const guardada = await capturaUpcGuardada(cuerpo.id, leido, env, undefined, correo);
   if (guardada) return guardada;
+  const entrenando = esEntrenamiento(await leerUsuario(env, correo));   // #1075
   const sumada = await sumarUpc(cuerpo.id, leido, estado, '', stock, env, correo);
   if (sumada) return sumada;
   if (await fichaDeManifiesto(upc, env)) return json({ error: 'Ese código sí está en la hoja: vuelve a escanearlo.' }, 409);
   const ahora = new Date();
   const { meta } = await env.DB.prepare(`insert into productos
-    (id, upc, nombre, estado_fisico, stock, semana_ingreso, capturado_por, creado_en, actualizado_en, estado_analisis, destino, propietario, por_revisar)
-    select ?, ?, '', ?, ?, ?, ?, ?, ?, 'pendiente', 'etiqueta', 'dolaron', 1
+    (id, upc, nombre, estado_fisico, stock, semana_ingreso, capturado_por, creado_en, actualizado_en, estado_analisis, destino, propietario, por_revisar, por_aprobar)
+    select ?, ?, '', ?, ?, ?, ?, ?, ?, 'pendiente', 'etiqueta', 'dolaron', 1, ${entrenando ? 1 : 0}
     where not exists (select 1 from productos where ${MISMO_UPC})
       and not exists (select 1 from conteo_ajustes where id = ?) on conflict (id) do nothing`)
     .bind(cuerpo.id, leido, estado, stock, semanaIngreso(ahora), correo, ahora.toISOString(), ahora.toISOString(), 'dolaron', upc, estado, '', cuerpo.id).run();
@@ -1011,9 +1090,10 @@ const LIMITE_COLA_MS = 60_000;
  */
 export async function identificarPieza(id: string, upc: string, env: Env, ultimo = true): Promise<void> {
   const inicio = Date.now();
+  const ejemplosBase = await ejemplosDeIsaac(env);
   let ficha: Awaited<ReturnType<typeof identificarUpc>> | null = null;
   try {
-    ficha = await identificarUpc(upc, env, env.BUSQUEDAS ? LIMITE_COLA_MS : undefined);
+    ficha = await identificarUpc(upc, env, env.BUSQUEDAS ? LIMITE_COLA_MS : undefined, ejemplosBase);
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'upc sin identificar', id, upc, ultimo, error: String(error).slice(0, 200) }));
     if (!ultimo) throw error;
@@ -1023,14 +1103,47 @@ export async function identificarPieza(id: string, upc: string, env: Env, ultimo
   if (!fila) return;   // ya está lista (captura manual o análisis) o la descartaron
   const config = await leerConfig(env);
   // Pesos de la página, o sus dólares por el tipo de cambio como la hoja (eBay, tiendas de EE.UU.; #397).
-  const precioLista = ficha ? pesosDeLista(ficha, config) * 100 : 0;
-  const precio = ficha ? calcularPrecio({ precioLista, categoria: ficha.categoria, estadoFisico: fila.estado_fisico, config }).precio : 0;
+  let precioLista = ficha ? pesosDeLista(ficha, config) * 100 : 0;
+  let ejemplosParaPrecio = ejemplosBase;
+  if (ficha && (ficha.categoria || ficha.marca)) {
+    ejemplosParaPrecio = await ejemplosDeIsaac(env, ficha.categoria, ficha.marca);
+  }
+  // Segundo intento por marca + nombre si el UPC dio artículo seguro pero sin precio (#1067).
+  if (ficha && precioLista <= 0 && ficha.nombre.trim() !== '' && ficha.confianza >= 0.7 && fila.estado_fisico !== 'caducado' && tieneLlaveGemini(env)) {
+    try {
+      const hallado = await precioPorNombre(ficha, env, env.BUSQUEDAS ? LIMITE_COLA_MS : LIMITES_MS.gemini, ejemplosParaPrecio);
+      const pesos = pesosDeLista(hallado, config);
+      if (pesos > 0 && hallado.confianza >= 0.5) {
+        precioLista = pesos * 100;
+        ficha.precio_lista_mxn = pesos;
+        if (hallado.precio_venta_mxn > 0) {
+          ficha.precio_venta_mxn = hallado.precio_venta_mxn;
+          ficha.confianza = hallado.confianza;
+        }
+      }
+    } catch (error) {
+      console.warn(JSON.stringify({ mensaje: 'segundo intento precio upc fallido', id, upc, error: String(error).slice(0, 200) }));
+    }
+  }
+  const { precio, destino } = ficha && precioLista > 0
+    ? resolverPrecioConEjemplos({
+        precioLista,
+        categoria: ficha.categoria,
+        precioVentaMxn: ficha.precio_venta_mxn,
+        confianza: ficha.confianza,
+        estadoFisico: fila.estado_fisico,
+        config,
+        ejemplos: ejemplosParaPrecio,
+      })
+    : ficha
+      ? calcularPrecio({ precioLista, categoria: ficha.categoria, estadoFisico: fila.estado_fisico, config })
+      : { precio: 0, destino: 'etiqueta' as Destino };
   // Sin nombre seguro o sin precio no se imprime: queda en `error` (con el nombre que diera la foto).
   const completa = !!ficha && ficha.nombre.trim() !== '' && ficha.confianza >= 0.5 && (precio > 0 || fila.estado_fisico === 'caducado');
   if (completa) {
-    await env.DB.prepare(`update productos set nombre = ?, marca = ?, categoria = ?, precio_lista = ?, precio = ?, precio_sugerido = ?,
+    await env.DB.prepare(`update productos set nombre = ?, marca = ?, categoria = ?, precio_lista = ?, precio = ?, precio_sugerido = ?, destino = ?,
         estado_analisis = 'listo', actualizado_en = ?, modificado_por = 'cola' where id = ? and estado_analisis in ('pendiente', 'error')`)
-      .bind(ficha!.nombre, ficha!.marca, ficha!.categoria, precioLista, precio, precio, new Date().toISOString(), id).run();
+      .bind(ficha!.nombre, ficha!.marca, ficha!.categoria, precioLista, precio, precio, destino, new Date().toISOString(), id).run();
   } else {
     // Sin precio, pero si el código dice con seguridad qué es, ese nombre va aparte en lugar del de la
     // foto: Haiku llamó «Laptop Intel Core» a un peluche de Mickey (#409). El admin solo pone el precio.
@@ -1047,6 +1160,47 @@ export async function identificarPieza(id: string, upc: string, env: Env, ultimo
       .bind(id).run();
   }
   console.log(JSON.stringify({ mensaje: completa ? 'upc identificado' : 'upc necesita foto', id, upc, ms: Date.now() - inicio, ficha }));
+}
+
+/** Busca el precio vigente en Google para una pieza solo-foto ya identificada por Claude (#1067). */
+export async function buscarPrecioPieza(msg: BusquedaPrecio, env: Env, ultimo = true): Promise<void> {
+  const inicio = Date.now();
+  const fila = await env.DB.prepare("select estado_fisico, estado_analisis from productos where id = ? and estado_analisis in ('pendiente', 'error', 'listo')")
+    .bind(msg.id).first<{ estado_fisico: string; estado_analisis: string }>();
+  if (!fila) return;
+  const [config, ejemplos] = await Promise.all([leerConfig(env), ejemplosDeIsaac(env, msg.categoria, msg.marca)]);
+  let hallado: Awaited<ReturnType<typeof precioPorNombre>> | null = null;
+  try {
+    hallado = await precioPorNombre({ nombre: msg.nombre, marca: msg.marca, categoria: msg.categoria }, env, env.BUSQUEDAS ? LIMITE_COLA_MS : LIMITES_MS.gemini, ejemplos);
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'precio por nombre en cola fallido', id: msg.id, ultimo, error: String(error).slice(0, 200) }));
+    if (!ultimo) throw error;
+  }
+  const precioLista = hallado && hallado.confianza >= 0.5 ? pesosDeLista(hallado, config) * 100 : 0;
+  const { precio, destino } = precioLista > 0 && hallado
+    ? resolverPrecioConEjemplos({
+        precioLista,
+        categoria: msg.categoria,
+        precioVentaMxn: hallado.precio_venta_mxn,
+        confianza: hallado.confianza,
+        estadoFisico: fila.estado_fisico,
+        config,
+        ejemplos,
+      })
+    : calcularPrecio({ precioLista: 0, categoria: msg.categoria, estadoFisico: fila.estado_fisico, config });
+  const completa = msg.nombre.trim() !== '' && (precio > 0 || fila.estado_fisico === 'caducado');
+  if (fila.estado_analisis === 'listo') {
+    await sugerirSobreListo(env, msg.id, { nombre: msg.nombre, precio, destino, completa }, msg.pedidoPor ?? 'ia');
+  } else {
+    await env.DB.prepare(
+      `update productos set precio_lista = ?, precio = ?, precio_sugerido = ?, destino = ?,
+          estado_analisis = ?, actualizado_en = ?, modificado_por = 'cola'
+       where id = ? and estado_analisis in ('pendiente', 'error')`,
+    )
+      .bind(precioLista, precio, precio, destino, completa ? 'listo' : 'error', new Date().toISOString(), msg.id)
+      .run();
+  }
+  console.log(JSON.stringify({ mensaje: completa ? 'precio en cola listo' : 'precio en cola incompleto', id: msg.id, ms: Date.now() - inicio, precioLista, precio, hallado }));
 }
 
 /** Lo que el escáner consulta mientras se busca una pieza desconocida. Solo quien la capturó. */
@@ -1074,11 +1228,24 @@ const VENTANA_CAPTURA_MS = 24 * 60 * 60 * 1000;
  * revision), y pasado ese rato la pieza ya pudo venderse y un numero absoluto
  * pisaria la venta.
  */
+/**
+ * #1075: una cuenta en entrenamiento corrige, cancela o descarta lo suyo solo mientras gerencia no lo aprueba. Devuelve el 403 si ya la aprobó; si no, el
+ * fragmento SQL (`and por_aprobar = 1`) que cada escritura suma a su propio alcance, así la precondición no depende de esta lectura.
+ * Una fila `descartado` que solo reserva el UUID nace con por_aprobar = 1 para quien está en entrenamiento y sigue dentro del alcance.
+ */
+async function alcanceEntrenamiento(env: Env, correo: string, id: string): Promise<{ sql: string; rechazo: Response | null }> {
+  if (!esEntrenamiento(await leerUsuario(env, correo))) return { sql: '', rechazo: null };
+  const aprobada = await env.DB.prepare("select 1 as x from productos where id = ? and capturado_por = ? and por_aprobar = 0 and estado_analisis <> 'descartado'").bind(id, correo).first();
+  return { sql: ' and por_aprobar = 1', rechazo: aprobada ? json({ error: 'Gerencia ya la aprobó: pídele el cambio.' }, 403) : null };
+}
+
 async function corregirCaptura(id: string, campo: string, request: Request, env: Env, correo: string, sinFoto = false, ctx?: ExecutionContext): Promise<Response> {
   if (!UUID.test(id)) {
     return json({ error: 'Identificador invalido.' }, 400);
   }
   const cuerpo = (await request.json()) as { stock?: unknown; talla?: unknown; esperado?: unknown };
+  const ent = await alcanceEntrenamiento(env, correo, id);
+  if (ent.rechazo) return ent.rechazo;
   let valor: number | string;
   if (campo === 'existencia') {
     valor = Number(cuerpo.stock);
@@ -1108,7 +1275,7 @@ async function corregirCaptura(id: string, campo: string, request: Request, env:
   // En 0 se cancela y sale de la cola (#377). Una foto se elimina desde su miniatura.
   if (valor === 0) {
     const ahora = new Date().toISOString();
-    const cancelable = `id = ? and capturado_por = ? and upc is not null and creado_en > ? and estado_analisis ${sinFoto ? "<> 'descartado'" : "not in ('listo', 'descartado')"}
+    const cancelable = `id = ? and capturado_por = ? and upc is not null and creado_en > ?${ent.sql} and estado_analisis ${sinFoto ? "<> 'descartado'" : "not in ('listo', 'descartado')"}
         ${sinFoto ? `and ${alcanceSinFoto}` : ''}
         and not ${CAPTURA_SUMADA}
         and not ${fueraDeSoledad('productos.id')}
@@ -1127,7 +1294,7 @@ async function corregirCaptura(id: string, campo: string, request: Request, env:
   }
   if (campo === 'existencia' && !sinFoto) {
     const fila = await env.DB.prepare(`select estado_analisis, stock, propietario from productos
-      where id = ? and capturado_por = ? and creado_en > ? and upc is null and estado_analisis <> 'descartado'`)
+      where id = ? and capturado_por = ? and creado_en > ?${ent.sql} and upc is null and estado_analisis <> 'descartado'`)
       .bind(id, correo, desde).first<{ estado_analisis: string; stock: number; propietario: string }>();
     if (fila?.estado_analisis === 'listo') {
       const vencida = (stock: number) => json({ error: `La existencia cambió desde que la abriste (venta, apartado o ajuste): ahora hay ${stock}. Revísala y vuelve a intentar.`, stock }, 409);
@@ -1136,7 +1303,7 @@ async function corregirCaptura(id: string, campo: string, request: Request, env:
       if (valor === esperado) return json({ id, stock: valor });
       const ajuste = await escribirExistencia(env, ctx!, {
         id, propietario: fila.propietario, folio: crypto.randomUUID(), delta: valor as number - esperado, motivo: 'correccion', correo, esperado,
-        donde: `and capturado_por = ? and creado_en > ? and not ${CAPTURA_SUMADA}`, args: [correo, desde],
+        donde: `and capturado_por = ? and creado_en > ?${ent.sql} and not ${CAPTURA_SUMADA}`, args: [correo, desde],
       });
       if (ajuste) return json({ id, stock: valor });
       const actual = await env.DB.prepare('select stock from productos where id = ?').bind(id).first<{ stock: number }>();
@@ -1149,7 +1316,7 @@ async function corregirCaptura(id: string, campo: string, request: Request, env:
          and estado_fisico = productos.estado_fisico and coalesce(talla, '') = ? and id <> productos.id)` : '';
   // La existencia directa nunca toca una `listo`: si el análisis la terminó después de la lectura de arriba, 0 filas (#468).
   const resultado = await env.DB.prepare(
-    `update productos set ${columna} = ?, actualizado_en = ?, modificado_por = ? where id = ? and capturado_por = ? and creado_en > ?
+    `update productos set ${columna} = ?, actualizado_en = ?, modificado_por = ? where id = ? and capturado_por = ? and creado_en > ?${ent.sql}
        and (${sinFoto ? alcanceSinFoto : campo === 'existencia' ? "estado_analisis <> 'listo'" : "upc is null or estado_analisis <> 'listo' or por_revisar = 1"}) and estado_analisis <> 'descartado'
        ${campo === 'existencia' ? `and not ${CAPTURA_SUMADA}` : ''} ${sinOtraTalla}`,
   )
@@ -1174,14 +1341,16 @@ async function corregirCaptura(id: string, campo: string, request: Request, env:
 async function revisarCaptura(id: string, request: Request, env: Env, correo: string): Promise<Response> {
   if (!capturaRopaDisponible(env)) return json({ error: 'Ruta no encontrada.' }, 404);
   if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
+  const ent = await alcanceEntrenamiento(env, correo, id);
+  if (ent.rechazo && request.method !== 'GET') return ent.rechazo;   // leer la tarjeta de lo ya aprobado no cambia nada
   const ahora = new Date().toISOString();
   const desde = new Date(Date.now() - VENTANA_CAPTURA_MS).toISOString();
-  const alcance = 'id = ? and capturado_por = ? and creado_en > ? and sin_inventario = 0';
+  const alcance = `id = ? and capturado_por = ? and creado_en > ? and sin_inventario = 0${request.method === 'GET' ? '' : ent.sql}`;
   // Conserva el UUID incluso si aún no llegó el POST: una subida retrasada no revive la captura.
   if (request.method === 'DELETE') {
-    await env.DB.prepare(`insert into productos (id, stock, estado_analisis, semana_ingreso, capturado_por, creado_en, actualizado_en)
-      values (?, 0, 'descartado', ?, ?, ?, ?) on conflict(id) do nothing`)
-      .bind(id, semanaIngreso(new Date()), correo, ahora, ahora).run();
+    await env.DB.prepare(`insert into productos (id, stock, estado_analisis, semana_ingreso, capturado_por, creado_en, actualizado_en, por_aprobar)
+      values (?, 0, 'descartado', ?, ?, ?, ?, ?) on conflict(id) do nothing`)
+      .bind(id, semanaIngreso(new Date()), correo, ahora, ahora, ent.sql ? 1 : 0).run();
   }
   const fila = await env.DB.prepare(`select id, precio, precio_lista, estado_fisico, estado_analisis, stock, talla, codigo, nombre, marca, categoria, upc, propietario, por_revisar from productos where ${alcance}`)
     .bind(id, correo, desde).first<{ id: string; nombre: string; marca: string; categoria: string; estado_analisis: string; precio: number; precio_lista: number; estado_fisico: string; stock: number; talla: string | null; codigo: string | null; upc:string | null; propietario:string; por_revisar: number }>();
@@ -1229,6 +1398,8 @@ async function revisarCaptura(id: string, request: Request, env: Env, correo: st
   // #573: en la revisión de una pieza nueva el precio y el nombre se editan como en la tarjeta UPC. Ropa conserva sus precios fijos.
   const libre = conBanda && !!fila.por_revisar;
   const usuario = await leerUsuario(env, correo);
+  // #1075: quien está en entrenamiento no libera la revisión (#573): la aprueba gerencia.
+  if (cambios.confirmar && esEntrenamiento(usuario)) return json({ error: 'En entrenamiento gerencia aprueba la pieza: no se confirma desde aquí.' }, 403);
   // Ropa sin código (#714): escalones para todos; un precio libre solo lo escribe quien fija precios (dueño). Repetir el precio actual no cuenta.
   const fijo = typeof cambios.precio === 'number' && PRECIOS_ROPA.includes(cambios.precio);
   if (cambios.precio !== undefined && (typeof cambios.precio !== 'number' || !Number.isSafeInteger(cambios.precio) || cambios.precio <= 0
@@ -1338,7 +1509,7 @@ async function prepararEtiquetas(request: Request, env: Env, propietario: string
   const seleccion = JSON.stringify(limpios);
   // Una por una y en orden de captura: cada codigo nuevo ve el anterior (CODIGO_NUEVO).
   const { results: porCodificar } = await env.DB.prepare(
-    `select id from productos where id in (select value from json_each(?)) and propietario = ? and estado_analisis = 'listo' and precio > 0 and (codigo is null or codigo = '') order by rowid`,
+    `select id from productos where id in (select value from json_each(?)) and propietario = ? and estado_analisis = 'listo' and precio > 0 and por_aprobar = 0 and (codigo is null or codigo = '') order by rowid`,
   )
     .bind(seleccion, propietario)
     .all<{ id: string }>();
@@ -1346,24 +1517,25 @@ async function prepararEtiquetas(request: Request, env: Env, propietario: string
   if (porCodificar.length) {
     await env.DB.batch(porCodificar.map(({ id }) => env.DB.prepare(
       `update productos set codigo = ${CODIGO_NUEVO}, actualizado_en = ?, modificado_por = ?
-       where id = ? and estado_analisis = 'listo' and precio > 0 and (codigo is null or codigo = '')`,
+       where id = ? and estado_analisis = 'listo' and precio > 0 and por_aprobar = 0 and (codigo is null or codigo = '')`,
     ).bind(ahora, correo, id)));
   }
 
   const { results } = await env.DB.prepare(
-    `select id, codigo, nombre, categoria, marca, talla, precio, precio_lista, semana_ingreso, destino, stock, estado_fisico,
+    `select id, codigo, nombre, categoria, marca, talla, precio, precio_lista, semana_ingreso, destino, stock, estado_fisico, por_aprobar, suma_por_aprobar,
        ${VERSION_ETIQUETA} as etiqueta_version
      from productos where id in (select value from json_each(?)) and propietario = ? and estado_analisis <> 'descartado' order by rowid`,
   )
     .bind(seleccion, propietario)
     .all<{ id: string; etiqueta_version: string }>();
 
-  if (reclamar !== true) return json(results);
+  const piezas = await conExistencia(env, results);   // #1161: la existencia de todas las tiendas, para el tope de copias
+  if (reclamar !== true) return json(piezas);
   // Prepara y reclama en una sola llamada (#492): ahorra un viaje por pieza. Cada reclamo exige la version que se acaba de leer.
   const reclamo = await reclamarLote(env, propietario, results.map((p) => p.id), {
     reimprimir: reimprimir === true, origen: origenDe(origen, hostVendedor), versiones: new Map(results.map((p) => [p.id, p.etiqueta_version])),
   });
-  return json({ piezas: results, ...reclamo });
+  return json({ piezas, ...reclamo });
 }
 
 /**
@@ -1405,7 +1577,7 @@ async function reclamarLote(env: Env, propietario: string, ids: string[], { reim
     `insert into etiquetas_enviadas (producto_id, etiqueta_en, etiqueta_precio, etiqueta_precio_lista, etiqueta_nombre, etiqueta_talla, etiqueta_origen)
      select id, ?, precio, case when precio_lista > precio then precio_lista else 0 end, trim(nombre), trim(coalesce(talla, '')), ?
      from productos where id = ? and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta'
-       and trim(nombre) <> '' and precio > 0 and codigo <> '' and stock > 0
+       and trim(nombre) <> '' and precio > 0 and codigo <> '' and ${CON_EXISTENCIA('productos')} and por_aprobar = 0 and ${SIN_SUMA_RETENIDA('productos')}
        and (? is null or ${VERSION_ETIQUETA} = ?)
      on conflict (producto_id) do update set etiqueta_en = excluded.etiqueta_en, etiqueta_precio = excluded.etiqueta_precio,
        etiqueta_precio_lista = excluded.etiqueta_precio_lista, etiqueta_nombre = excluded.etiqueta_nombre,
@@ -1463,8 +1635,8 @@ async function soltarEtiquetas(request: Request, env: Env, propietario: string):
 }
 
 /** Lo que la automática de la PC puede etiquetar de una pieza (alias `p`): lista, de etiqueta, con nombre, precio y existencia. El código (`p.codigo <> ''`) se pide aparte: se asigna al imprimir la primera vez. */
-const PIEZA_ETIQUETABLE = `p.sin_inventario = 0 and p.estado_analisis = 'listo' and p.destino = 'etiqueta' and p.precio > 0 and p.stock > 0
-  and p.por_revisar = 0 and trim(p.nombre) <> ''`;
+const PIEZA_ETIQUETABLE = `p.sin_inventario = 0 and p.estado_analisis = 'listo' and p.destino = 'etiqueta' and p.precio > 0 and ${CON_EXISTENCIA('p')}
+  and p.por_revisar = 0 and p.por_aprobar = 0 and ${SIN_SUMA_RETENIDA('p')} and trim(p.nombre) <> ''`;
 
 /**
  * POST `{ crear: [{ id, producto_id, copias }] }` (#787): un aparato que no imprime manda una REIMPRESIÓN explícita a la PC.
@@ -1490,7 +1662,7 @@ async function crearDeudasEtiquetas(env: Env, propietario: string, crear: unknow
      where p.id = ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> '' and exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id)
      on conflict (id) do nothing`).bind(d.id, d.copias, ahora, d.producto_id, propietario)));
   const piezas = new Map((await env.DB.prepare(
-    `select p.id, p.stock, ${PIEZA_ETIQUETABLE} as ok, exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id) as impresa
+    `select p.id, ${existenciaTotalSql('p.stock', 'p.id')} as stock, ${PIEZA_ETIQUETABLE} as ok, exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id) as impresa
      from productos p where p.propietario = ? and p.id in (select value from json_each(?))`)
     .bind(propietario, JSON.stringify([...new Set(lista.map((d) => d.producto_id))])).all<{ id: string; stock: number; ok: number; impresa: number }>()).results.map((r) => [r.id, r]));
   const existentes = new Set((await env.DB.prepare(
@@ -1521,9 +1693,9 @@ async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario
     const desde = url.searchParams.get('desde');
     if (!desde || !Number.isFinite(Date.parse(desde)) || new Date(desde).toISOString() !== desde) return json({ error: 'Fecha inválida.' }, 400);
     const { results } = await env.DB.prepare(
-      `select d.id, d.producto_id, min(d.copias, p.stock) as copias, d.reimpresion
+      `select d.id, d.producto_id, min(d.copias, ${existenciaTotalSql('p.stock', 'p.id')}) as copias, d.reimpresion
        from etiquetas_deuda d join productos p on p.id = d.producto_id left join etiquetas_enviadas e on e.producto_id = d.producto_id
-       where d.reclamada_en = '' and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
+       where d.reclamada_en = '' and d.por_aprobar = 0 and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
          and (d.reimpresion = 1 or e.etiqueta_en < d.creado_en)
        order by d.creado_en limit 50`,
     ).bind(desde, propietario).all();
@@ -1549,7 +1721,7 @@ async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario
   }
   const ahora = new Date().toISOString();
   const resultados = await env.DB.batch(ids.map((id) => env.DB.prepare(
-    `update etiquetas_deuda set reclamada_en = ? where id = ? and reclamada_en = '' and ${propia}`).bind(ahora, id, propietario)));
+    `update etiquetas_deuda set reclamada_en = ? where id = ? and reclamada_en = '' and por_aprobar = 0 and ${propia}`).bind(ahora, id, propietario)));
   const { results } = await env.DB.prepare(`select id from etiquetas_deuda where id in (select value from json_each(?)) and ${propia}`)
     .bind(JSON.stringify(ids), propietario).all<{ id: string }>();
   return json({ reclamadas: ids.filter((_, i) => (resultados[i]?.meta?.changes ?? 0) > 0), existen: results.map((r) => r.id), ahora });
@@ -1675,16 +1847,20 @@ async function descartarBorrador(id: string, env: Env, propietario: string, corr
 }
 
 /** Los porcentajes y limites que gobiernan el precio. Solo enteros. */
-async function guardarConfig(request: Request, env: Env): Promise<Response> {
+async function guardarConfig(request: Request, env: Env, correo = ''): Promise<Response> {
   const cambios = (await request.json()) as Record<string, unknown>;
   const entradas = Object.entries(cambios);
   if (entradas.length === 0 || entradas.length > 40) {
     return json({ error: 'Configuracion invalida.' }, 400);
   }
+  // #1161: lo que se cambia aquí (metas, fondos, tope de retiro, comisión) también queda en el historial de /cm.
+  const previos = new Map((await env.DB.prepare('select clave, valor from config').all<{ clave: string; valor: string }>()).results.map((f) => [f.clave, f.valor]));
+  const historial: [string, string | null, string | null][] = [];
   for (const [clave, valor] of entradas) {
     // #863: null quita el fondo propio de una caja y la regresa al centralizado.
     if (valor === null && esClaveFondoCaja(clave)) {
       await env.DB.prepare('delete from config where clave = ?').bind(clave).run();
+      historial.push([clave, previos.get(clave) ?? null, null]);
       continue;
     }
     const numero = Math.round(Number(valor));
@@ -1701,7 +1877,10 @@ async function guardarConfig(request: Request, env: Env): Promise<Response> {
     )
       .bind(clave, String(numero))
       .run();
+    historial.push([clave, previos.get(clave) ?? null, String(numero)]);
   }
+  const filas = await historialConfig(env, correo, 'config', historial);
+  if (filas.length) await env.DB.batch(filas);
   return json(await leerConfig(env));
 }
 
@@ -1814,11 +1993,14 @@ async function existenciaEnOtras(env: Env, url: URL, tienda: string): Promise<Re
   if (!p) return json({ error: 'Codigo no encontrado.' }, 404);
   if (p.sin_inventario) return json({ tiendas: [], bulto: null, apartada: null });
   const propia = esTienda(tienda) ? TIENDAS[tienda].nombre : '';
+  const del_bulto = await delBulto(env, tienda, p.id);
   return json({
     tiendas: tiendasDe(p).filter((n) => n !== propia),
     bulto: p.bulto ? { folio: p.bulto, destino: esTienda(p.destino) ? TIENDAS[p.destino].nombre : String(p.destino), aqui: p.destino === tienda } : null,
     // #993: un apartado de un genérico es de OTRA pieza con la misma etiqueta; no se manda a cobrar su folio.
     apartada: p.apartada && !esGenerico(p.codigo) ? `P-${p.apartada}` : null,
+    // #1082: solo si la caja puede cobrarla de un bulto sellado hacia esta tienda sin recibirlo antes: folio y cuántas unidades vienen.
+    ...(del_bulto ? { del_bulto } : {}),
   });
 }
 
@@ -1844,14 +2026,14 @@ async function catalogo(env: Env, url: URL, tienda: string): Promise<Response> {
     if (!Number.isFinite(Date.parse(desde))) return json({ error: 'Fecha invalida.' }, 400);
     const ahora = new Date().toISOString();
     const { results } = await env.DB.prepare(
-      `select id, codigo, nombre, case when estado_analisis = 'descartado' then 0 else precio end as precio, sin_inventario, ${stock}, propietario, estado_fisico, categoria
+      `select id, codigo, nombre, case when estado_analisis = 'descartado' then 0 else precio end as precio, sin_inventario, ${stock}, propietario, estado_fisico, categoria, marca, talla
        from productos where ${cambio} and codigo is not null and codigo <> ''`,
     ).bind(...(sucursal ? [tienda, new Date(desde).toISOString(), tienda, new Date(desde).toISOString()] : [new Date(desde).toISOString()])).all();
     return json({ ahora, piezas: results });
   }
   const { results } = await env.DB.prepare(
     // Grado D (#733): sin precio, pero la caja la recibe para avisar que no se vende en vez de «código no encontrado».
-    `select id, codigo, nombre, precio, sin_inventario, ${stock}, propietario, estado_fisico, categoria
+    `select id, codigo, nombre, precio, sin_inventario, ${stock}, propietario, estado_fisico, categoria, marca, talla
      from productos where codigo is not null and codigo <> '' and (precio > 0 or estado_fisico = 'caducado') and estado_analisis <> 'descartado'
      order by nombre`,
   ).bind(...(sucursal ? [tienda] : [])).all();
@@ -1976,7 +2158,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     efectivo?: unknown; creado_en?: unknown;
     cliente_id?: unknown; dolarones?: unknown; codigo_socio?: unknown; codigo_vale?: unknown; caja?: unknown; imprimir_en?: unknown;
     descuento_id?: unknown; promo?: unknown; sin_red?: unknown; pedido_id?: unknown; anticipo?: unknown;
-    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown;
+    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown; point_orden?: unknown;
   };
   const id = String(venta.id ?? '');
   if (!UUID.test(id)) {
@@ -2010,7 +2192,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // cambiado despues de una venta no debe romper un reintento legitimo.
   // imprimir_en es el destino del papel, no el pedido: el primer registro lo
   // fija; reintentar desde otra estación no mueve ni duplica el ticket.
-  const vendedora = typeof venta.vendedora === 'string' ? venta.vendedora : '';
+  let vendedora = typeof venta.vendedora === 'string' ? venta.vendedora : '';
   const pedido = JSON.stringify({
     // La marca «en la mano» (#832) entra al hash solo si la trae: una venta sin ella conserva el suyo.
     // Igual la pieza «sin etiqueta» (#880): su precio y descripcion entran al hash solo en la linea de LIBRE_ID; ninguna otra venta cambia.
@@ -2045,9 +2227,9 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
       where venta_id = ? and tipo = 'promo'`).bind(id).first<{ importe:number }>();
     // #943: el total, el descuento y el cambio registrados, como en el 201: la caja los compara con los suyos también en un reintento.
     const respuesta = json({ id, duplicada:true, total:previo.total, descuento:previo.descuento, cambio:previo.cambio, imprimir_en:previo.imprimir_en, ganados:ganado?.importe ?? 0,
-      referido_liberado:referido?.importe ?? 0, bono_promo:bono?.importe ?? 0,
+      referido_liberado:referido?.importe ?? 0, bono_promo:bono?.importe ?? 0, bono_reinauguracion:await bonoDeReinauguracion(env, id),
       anticipo:previo.anticipo, saldo_pedido:previo.pedido_id ? await saldoDe(env, previo.pedido_id) : null,
-      excedente_transferencia:await excedenteDe(env, 'venta', id),
+      excedente_transferencia:await excedenteDe(env, 'venta', id), dolarones_papel:await papelDeVenta(env, id),
       vale_emitido:await valeDeVenta(env, id), ...(await usadosEnVenta(env, id)) }, 200);
     respuesta.headers.set('cache-control', 'no-store');
     return respuesta;
@@ -2057,7 +2239,10 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // Quien atendio en piso (#750): opcional ('' = sin atribuir). Va despues del reintento: una venta ya registrada
   // sigue valiendo aunque esa cuenta se desactive despues.
   if (venta.vendedora != null && venta.vendedora !== '' && !(vendedora && await esVendedora(env, vendedora, tienda))) {
-    return json({ error: 'Quien atendió debe ser una cuenta activa de cajero o capturista.' }, 400);
+    // #1161 (CAJA-07): una venta que ya se cobró sin red no se rechaza por la atribución (la cuenta pudo cambiar de tienda o desactivarse
+    // antes de sincronizar): se registra sin «quién atendió». La vendedora sigue en el hash: el reintento idéntico vale.
+    if (venta.sin_red !== true) return json({ error: 'Quien atendió debe ser una cuenta activa de cajero o capturista.' }, 400);
+    vendedora = '';
   }
 
   const idsPedidos = [...new Set((venta.lineas as LineaVenta[]).map((l) => String(l.producto_id ?? '')))];
@@ -2072,9 +2257,10 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     .all<ProductoVenta>();
   const productos = new Map(filas.map((f) => [f.id, f]));
   if (venta.pedido_id) {
-    // El precio pactado al apartar pertenece a D1, nunca al precio que envíe el navegador.
+    // El precio pactado al apartar pertenece a D1, nunca al precio que envíe el navegador. Lo pagado en línea (#1118, R19) se entrega a
+    // su precio pagado también para recoger; la línea ENVIO sigue siendo solo del envío.
     const { results: pactadas } = await env.DB.prepare(`select l.producto_id, l.precio from pedido_lineas l
-      join pedidos p on p.id = l.pedido_id where p.id = ?1 and p.estado = 'apartado' and p.entrega = 'envio'
+      join pedidos p on p.id = l.pedido_id where p.id = ?1 and p.estado = 'apartado' and (p.entrega = 'envio' or p.vendedora = '${VENDEDORA_EN_LINEA}')
       union all select '00000000-0000-4000-8000-000000000099', envio from pedidos
       where id = ?1 and estado = 'apartado' and entrega = 'envio' and envio > 0`)
       .bind(String(venta.pedido_id)).all<{ producto_id: string; precio: number }>();
@@ -2091,8 +2277,15 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   if (!preparado.ok) {
     return json({ error: preparado.error }, 400);
   }
-  const enMano = await validarEnMano(env, tienda, venta.lineas as LineaVenta[], preparado.lineas);
-  if (!enMano.ok) return json({ error: enMano.error }, enMano.status);
+  // #1082: con existencia 0 en esta tienda, una pieza que viene en un bulto sellado hacia ella se recibe y se vende en este mismo batch.
+  // ponytail: un ticket con pedido queda fuera: sus piezas apartadas vuelven a la existencia dentro del batch y la lectura de 0 no las distingue.
+  const decidirBulto = async () => {
+    const plan = venta.pedido_id ? new Map() : await planDeBulto(env, tienda, preparado.lineas);
+    return { plan, enMano: await validarEnMano(env, tienda, venta.lineas as LineaVenta[], preparado.lineas, new Set(plan.keys())) };
+  };
+  const decidido = await decidirBulto();
+  if (!decidido.enMano.ok) return json({ error: decidido.enMano.error }, decidido.enMano.status);
+  let planBulto = decidido.plan, marcas = decidido.enMano.marcas;
 
   const subtotal = preparado.lineas.reduce((suma, l) => suma + l.precio * l.cantidad, 0);
   // Un descuento solo entra si el dueno lo aprobo (Issue #119); validarDescuento dice para que ticket.
@@ -2141,6 +2334,16 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   if (!efectivoAlcanza({ formaPago, total: aPagar, efectivo })) {
     return json({ error: 'El efectivo no alcanza para el total.' }, 400);
   }
+  // Terminal Point (#1179): la orden que trae la caja debe ser de este folio, estar aprobada y ser por lo que ESTE ticket cobra con tarjeta (en «Mixto», solo esa parte).
+  // Sin orden, una venta «a mano» no se registra encima de un cobro que la terminal ya aprobó para este folio: se cobraría dos veces.
+  const tarjeta = formaPago === 'tarjeta' ? aPagar : formaPago === 'mixto' ? aPagar - efectivo : 0;
+  if (venta.point_orden !== undefined) {
+    if (typeof venta.point_orden !== 'string' || !venta.point_orden || tarjeta <= 0) return json({ error: 'Orden de la terminal inválida.' }, 400);
+    const motivo = await validarOrden(env, { ventaId: id, orden: venta.point_orden, tarjeta, caja, tienda });
+    if (motivo) return json({ error: motivo }, 409);
+  } else if (tarjeta > 0 && pointActivoPara(env, caja) && await cobroAprobadoDe(env, id)) {
+    return json({ error: 'La terminal ya aprobó el cobro de este ticket. Toca otra vez el mismo botón de cobro: se registra sin cobrar de nuevo.' }, 409);
+  }
   // Transferencia (#593): desde $300 la clave de rastreo y el monto del comprobante son obligatorios; abajo, solo si la trae.
   // Se valida contra lo que se cobra por transferencia (despues de Dolarones y anticipo) y la clave queda «confirmada por cajero».
   const transf = formaPago === 'transferencia' && aPagar > 0 && (aPagar >= CLAVE_DESDE || venta.clave_rastreo)
@@ -2155,15 +2358,8 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // dia y fuera de los reportes y de la ventana de cancelacion. Una venta sin red conserva su hora.
   const creadoEn = new Date(horaVenta).toISOString();
 
-  // Valida socio, código y saldo; consumo y venta se confirman en el mismo batch.
-  const recompensa = await sentenciasDeVenta(env, {
-    ventaId: id, clienteId, dolarones:codigoVale.length ? 0 : dolarones, codigo: String(venta.codigo_socio ?? ''), total, autor: correo, ahora: momento, hora: new Date(horaVenta),
-  });
-  if (!recompensa.ok) {
-    const concurrente = await reintento();
-    if (concurrente) return concurrente;
-    return json({ error: recompensa.error }, recompensa.status);
-  }
+  // Papel (vales y cupones) y cuenta del socio se pagan en el mismo batch (#927). `dolarones` es el importe TOTAL que manda la caja: el servidor
+  // lo reparte, nunca el navegador. Primero el papel (hasta su saldo vigente); lo que sobre lo paga la cuenta, con el código del portal.
   const vale = await sentenciasVale(env, {
     ventaId:id, clienteId, codigo:codigoVale, dolarones, total, autor:correo, ahora:momento,
   });
@@ -2171,6 +2367,15 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     const concurrente = await reintento();
     if (concurrente) return concurrente;
     return json({ error:vale.error }, vale.status);
+  }
+  // Valida socio, código y saldo de la cuenta; consumo y venta se confirman en el mismo batch.
+  const recompensa = await sentenciasDeVenta(env, {
+    ventaId: id, clienteId, dolarones:dolarones - vale.papel, papel:vale.papel, codigo: String(venta.codigo_socio ?? ''), total, autor: correo, ahora: momento, hora: new Date(horaVenta), tienda,
+  });
+  if (!recompensa.ok) {
+    const concurrente = await reintento();
+    if (concurrente) return concurrente;
+    return json({ error: recompensa.error }, recompensa.status);
   }
 
   const conPedido = pedidoId ? await sentenciasDePedido(env, { pedidoId, ventaId: id, anticipo, ahora, tienda, total, porPagar, lineas: preparado.lineas }) : null;
@@ -2180,15 +2385,17 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     return json({ error: conPedido.error }, conPedido.status);
   }
 
-  const sentencias = [
+  const sentenciasDe = () => [
     // Primero: si el descuento venció o dejó de ser de este ticket mientras tanto, la venta completa no se escribe (Issue #845).
     ...(guardaDescuento ? [guardaDescuento] : []),
+    // #1142: `tienda` es la de la caja que cobra (corte, existencias, devoluciones); `tienda_acreditada`, la que atendió al cliente (mérito), solo si
+    // es otra: '' = la de la caja (mostrador y casi todo pedido).
     env.DB.prepare(
       `insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en, cliente_id, dolarones,
-                           caja, cajero, pedido_hash, imprimir_en, descuento, descuento_id, promo, anticipo, pedido_id, vendedora, tienda)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                           caja, cajero, pedido_hash, imprimir_en, descuento, descuento_id, promo, anticipo, pedido_id, vendedora, tienda, tienda_acreditada)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(id, total, formaPago, efectivo, Math.max(0, efectivo - aPagar), creadoEn, ahora, clienteId, dolarones,
-      caja, correo, pedidoHash, imprimirEn, descuento, descuentoId, promo, anticipo, pedidoId, vendedora, tienda),
+      caja, correo, pedidoHash, imprimirEn, descuento, descuentoId, promo, anticipo, pedidoId, vendedora, tienda, conPedido?.acreditada === tienda ? '' : conPedido?.acreditada ?? ''),
     ...(transf ? [sentenciaTransferencia(env, transf, correo, ahora, 'venta', { venta: id })] : []),
     ...preparado.lineas.map((l) =>
       env.DB.prepare(
@@ -2199,6 +2406,8 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     // Con pedido: sus piezas apartadas vuelven a la venta y se gasta el saldo ANTES de descontar las de
     // este ticket (si no, el trigger de stock aborta), pero despues del insert de la venta (FK pedidos.venta_id).
     ...(conPedido?.sentencias ?? []),
+    // #1082: las unidades que vienen en un bulto sellado hacia esta tienda se reciben aquí, antes de la baja normal que las descuenta.
+    ...sentenciasDeBulto(env, planBulto, { ventaId: id, correo, tienda, ahora }),
     // Los bins no descuentan: nadie cuenta cuantas piezas quedan en un bote.
     // Sin `max(0, ...)`: si dos ventas concurrentes se pelean la ultima pieza,
     // el trigger `stock_no_negativo` (migracion 006) aborta esta sentencia y
@@ -2206,7 +2415,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     // #795: la existencia que baja es la de la tienda de la terminal (R3 de #793): Soledad = productos.stock, una sucursal = existencia_tienda.
     // Vender en sucursal una pieza que nunca llegó o ya se agotó ahí aborta el ticket completo (trigger existencia_tienda_no_negativa).
     // #832: la pieza «en la mano» sube su faltante justo antes de esta baja, condicionada a la existencia que vio la caja (venta-en-mano.ts).
-    ...sentenciasEnMano(env, { tienda, ventaId: id, correo, caja, ahora, marcas: enMano.marcas }),
+    ...sentenciasEnMano(env, { tienda, ventaId: id, correo, caja, ahora, marcas }),
     ...preparado.lineas
       .filter((l) => !l.sinInventario)
       .flatMap((l) => sentenciasMover(env, tienda, l.producto_id, -l.cantidad, ahora)),
@@ -2217,7 +2426,22 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // Todo junto: un ticket a medias descuadra el corte del dia, y un canje a
   // medias descuadra el saldo del cliente.
   try {
-    await env.DB.batch(sentencias);
+    // #1082: si entre la lectura y el batch alguien se llevó una de las unidades del bulto (la escaneó en /bultos, gerencia recibió el folio u otra
+    // caja la vendió), cerrar su parte vacía aborta TODO el batch (trigger bulto_no_vacio): nada se escribió, ni la venta. Se decide otra vez con lo
+    // que hay ahora y se reintenta, máximo 3 veces. Entre intentos solo se repiten lecturas y este mismo batch (el UUID de la venta es el mismo);
+    // si otra solicitud ya registró esta venta, el error sale al catch y reintento() contesta con lo registrado.
+    for (let intento = 1; ; intento += 1) {
+      try {
+        await env.DB.batch(sentenciasDe());
+        break;
+      } catch (error) {
+        if (!planBulto.size || !/bulto vacio/.test(String(error)) || intento >= 3 || await reintento()) throw error;
+        const otra = await decidirBulto();
+        if (!otra.enMano.ok) return json({ error: otra.enMano.error }, otra.enMano.status);
+        planBulto = otra.plan;
+        marcas = otra.enMano.marcas;
+      }
+    }
   } catch (error) {
     // Un segundo cajero pudo confirmar este folio despues de la lectura inicial.
     // Solo el mismo pedido obtiene respuesta idempotente; otros errores siguen visibles.
@@ -2230,13 +2454,14 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     if (String(error).includes('codigo de socio invalido')) {
       return json({ error: 'Código de socio usado, vencido o actualizado. Pide otro al cliente.' }, 409);
     }
-    if (esExistenciaInsuficiente(error)) {
+    // 'bulto vacio' sin plan que lo explique no llega aquí; con él, tras 3 intentos, es una pieza que ya no está: el 409 de existencia de siempre.
+    if (esExistenciaInsuficiente(error) || (planBulto.size && /bulto vacio/.test(String(error)))) {
       const base = tienda === TIENDA_CENTRAL ? 'No hay existencia suficiente para completar la venta.'
         : 'No hay existencia suficiente en esta sucursal para completar la venta.';
       // #819: qué pieza ya no está (lectura aparte, después del aborto; no cambia si se acepta la venta). Con pedido las apartadas vuelven a la
       // existencia dentro del batch, así que una lectura posterior no distingue cuál faltó: se queda el mensaje general.
       // #832: la pieza «en la mano» con la existencia que vio la caja estaba cubierta por su ajuste: no es la que faltó.
-      const cubiertas = await cubiertasPorAjuste(env, tienda, id, enMano.marcas).catch(() => new Set<string>());
+      const cubiertas = await cubiertasPorAjuste(env, tienda, id, marcas).catch(() => new Set<string>());
       const faltantes = pedidoId ? [] : await piezasSinExistencia(env, tienda, preparado.lineas.filter((l) => !cubiertas.has(l.producto_id))).catch(() => []);
       const quita = faltantes.map((f) => f.nombre || f.codigo).join(', ');
       return json({ error: quita ? `${base} Quita ${quita}: ya no está disponible.` : base, ...faltantes[0], faltantes }, 409);
@@ -2258,12 +2483,15 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // Si una pieza publicada en Mercado Libre se agoto, se pausa alla (D1 manda). Despues de responder.
   // Solo Soledad publica en Mercado Libre: una venta de sucursal no toca su existencia.
   if (tienda === TIENDA_CENTRAL) ctx.waitUntil(conciliarSeguro(env, { productoIds: preparado.lineas.filter((l) => !l.sinInventario).map((l) => l.producto_id) }));
-  if (enMano.marcas.length) ctx.waitUntil(avisarEnMano(env, request, id));
+  if (marcas.length) ctx.waitUntil(avisarEnMano(env, request, id));
   const respuesta = json({
     id, total, descuento, dolarones, imprimir_en:imprimirEn, cambio: Math.max(0, efectivo - aPagar), ganados: recompensa.ganados, referido_liberado: recompensa.referido ?? 0, bono_promo: recompensa.bono_promo ?? 0,
+    // #1069: el bono depende del cupo y de "una vez por socio", que se deciden en el batch: se avisa lo que quedó escrito, no lo esperado.
+    bono_reinauguracion: recompensa.bono_reinauguracion ? await bonoDeReinauguracion(env, id) : 0,
     anticipo, saldo_pedido: pedidoId ? await saldoDe(env, pedidoId) : null,
     excedente_transferencia: transf?.ok ? transf.excedente : 0,
     saldo: clienteId ? await saldo(env, clienteId, ahora) : null,
+    dolarones_papel: vale.papel,
     vale_emitido:vale.emitido,
     ...(await usadosEnVenta(env, id)),
   }, 201);
@@ -2306,7 +2534,7 @@ async function tomarImpresion(id: string, request: Request, env: Env, correo: st
 
 // Lo que lleva un renglon de la lista de tickets (ticket.js `renglonTicket`), del dia o del rango.
 const COLUMNAS_TICKET = `v.id, v.total, v.forma_pago, v.cancelada, v.creado_en, v.dolarones, v.devuelto, v.dolarones_devueltos,
-            v.caja, v.cajero, v.vendedora, v.tienda, v.cliente_id is not null as con_socio,
+            v.caja, v.cajero, v.vendedora, v.tienda, ${acreditadaSql('v')} as tienda_acreditada, v.cliente_id is not null as con_socio,
             (select group_concat(nombre, ' · ') from venta_lineas where venta_id = v.id) as piezas,
             (select coalesce(sum(cantidad), 0) from venta_lineas where venta_id = v.id) as cantidad,
             (select coalesce(sum(cancelada_cantidad), 0) from venta_lineas where venta_id = v.id) as cancelada_cantidad`;
@@ -2396,14 +2624,15 @@ async function corte(url: URL, env: Env, tienda: string): Promise<Response> {
        -- Lo devuelto en cupón (Issue #330) se quedó en el cajón.
        select forma_pago, count(*) as tickets, sum(total - dolarones - anticipo - devuelto + devuelto_cupon) as total,
               sum(dolarones - dolarones_devueltos) as dolarones
-       from ventas where creado_en >= ? and creado_en < ? and cancelada = 0 and tienda = ? group by forma_pago
+       from ventas where creado_en >= ? and creado_en < ? and cancelada = 0 and tienda = ? and caja <> '${CAJA_EN_LINEA}' group by forma_pago
        union all
        -- ponytail: pedidos y pedido_movimientos no guardan la tienda donde entro el dinero (solo caja; recoge_en es donde se recoge):
        -- siguen sumando todas. La caja solo pinta tickets y piezas (actualizarCorte), no estos importes (#912).
        select forma_pago, 0, sum(anticipo), 0 from pedidos where creado_en >= ? and creado_en < ? group by forma_pago
        union all
+       -- #1118 (R6): lo pagado en línea no está en ningún cajón ni en la terminal; tampoco el ticket del envío que liquida.
        select forma_pago, 0, sum(importe), 0 from pedido_movimientos
-       where tipo = 'abono' and creado_en >= ? and creado_en < ? group by forma_pago
+       where tipo = 'abono' and creado_en >= ? and creado_en < ? and caja <> '${CAJA_EN_LINEA}' group by forma_pago
      ) group by forma_pago`,
   )
     .bind(...rango, tienda, ...rango, ...rango)
@@ -2412,7 +2641,7 @@ async function corte(url: URL, env: Env, tienda: string): Promise<Response> {
   const piezas = await env.DB.prepare(
     `select coalesce(sum(l.cantidad - l.cancelada_cantidad), 0) as piezas from venta_lineas l
      join ventas v on v.id = l.venta_id
-     where v.creado_en >= ? and v.creado_en < ? and v.cancelada = 0 and v.tienda = ?`,
+     where v.creado_en >= ? and v.creado_en < ? and v.cancelada = 0 and v.tienda = ? and v.caja <> '${CAJA_EN_LINEA}'`,
   )
     .bind(...rango, tienda)
     .first<{ piezas: number }>();
@@ -2468,9 +2697,10 @@ function filtrosTickets(url: URL) {
     const valor = q.get(campo);
     if (valor) { filtros.push(`v.${campo} = ?`); datos.push(valor); }
   }
-  // #798: la tienda donde se cobró (ventas.tienda). Una clave que no existe no filtra nada: igual que `forma_pago` inválida.
+  // #798 / #1142: la tienda a la que se acredita la venta (la que atendió al cliente; sin pedido o antes de la migración 102, la que cobró), igual que
+  // las tarjetas de /reportes: así la lista cuadra con ellas. Una clave que no existe no filtra nada: igual que `forma_pago` inválida.
   const tienda = q.get('tienda');
-  if (esTienda(tienda)) { filtros.push('v.tienda = ?'); datos.push(tienda); }
+  if (esTienda(tienda)) { filtros.push(`${acreditadaSql('v')} = ?`); datos.push(tienda); }
   const estado = q.get('estado');
   if (estado === 'vigente') filtros.push('v.cancelada = 0');
   if (estado === 'cancelado') filtros.push('v.cancelada = 1');
@@ -2495,13 +2725,14 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
   const { desde, hasta, donde, datos } = filtrosTickets(url);
   const pagina = Math.min(1000, Math.max(0, Math.floor(Number(url.searchParams.get('pagina'))) || 0));
 
+  // #1161: «Vendido» y «Piezas» son solo de El Dolaron (lineasNetas), como las tarjetas de Resumen: un ticket con piezas de otro dueño (FEP) no las suma.
   const resumen = await env.DB.prepare(
-    `select count(*) as tickets,
-            coalesce(sum(case when v.cancelada = 0 then v.total - v.devuelto - v.dolarones_devueltos end), 0) as vendido,
+    `${lineasNetas(donde)}
+     select count(*) as tickets,
+            (select coalesce(sum(neta), 0) from netas where propietario = 'dolaron') as vendido,
             coalesce(sum(case when v.cancelada = 0 then v.dolarones - v.dolarones_devueltos end), 0) as dolarones,
             coalesce(sum(case when v.cancelada = 1 then 1 end), 0) as cancelados,
-            coalesce((select sum(l.cantidad - l.cancelada_cantidad) from venta_lineas l join ventas v on v.id = l.venta_id
-                      where v.cancelada = 0 and ${donde}), 0) as piezas
+            (select coalesce(sum(cant), 0) from netas where propietario = 'dolaron') as piezas
      from ventas v where ${donde}`,
   )
     .bind(...datos, ...datos)
@@ -2512,12 +2743,14 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
   )
     .bind(...datos, TICKETS_POR_PAGINA + 1, pagina * TICKETS_POR_PAGINA)
     .all();
-  // Para los selectores: lo que hubo en el rango, sin importar los filtros.
+  // Para los selectores: lo que hubo en el rango, sin importar los filtros; con tienda, solo lo de sus ventas (acreditadas, como la lista, #1161).
+  const tiendaSel = url.searchParams.get('tienda');
+  const deTienda = esTienda(tiendaSel) ? ` and ${acreditadaSql('ventas')} = '${tiendaSel}'` : '';
   const { results: cajas } = await env.DB.prepare(
-    `select distinct caja as valor from ventas where creado_en >= ? and creado_en < ? and caja != '' order by caja`,
+    `select distinct caja as valor from ventas where creado_en >= ? and creado_en < ? and caja != ''${deTienda} order by caja`,
   ).bind(desde, hasta).all<{ valor: string }>();
   const { results: cajeros } = await env.DB.prepare(
-    `select distinct cajero as valor from ventas where creado_en >= ? and creado_en < ? and cajero != '' order by cajero`,
+    `select distinct cajero as valor from ventas where creado_en >= ? and creado_en < ? and cajero != ''${deTienda} order by cajero`,
   ).bind(desde, hasta).all<{ valor: string }>();
 
   return json({
@@ -2530,6 +2763,8 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
 }
 
 const pesosDe = (centavos: number) => (centavos / 100).toFixed(2);
+/** El nombre de una tienda para los CSV (#1161); una clave desconocida va tal cual. */
+const nombreTienda = (clave: string) => (esTienda(clave) ? TIENDAS[clave].nombre : clave);
 
 // ponytail: tope de filas del CSV de tickets; un rango de 12 meses lo rebasaria solo con mucho volumen. Si
 // pasa, hay que avisarlo en la pantalla o pasar a un export por tramos (hoy el tope ya cubre ~14 tickets al dia).
@@ -2549,6 +2784,7 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
       id: string; total: number; forma_pago: string; cancelada: number; creado_en: string; dolarones: number;
       devuelto: number; dolarones_devueltos: number; caja: string; cajero: string; con_socio: number;
       piezas: string | null; cantidad: number; cancelada_cantidad: number; parte_efectivo: number | null; parte_tarjeta: number | null;
+      tienda: string; tienda_acreditada: string;
     }>();
 
   const filas = results.map((f) => [
@@ -2562,11 +2798,13 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
     f.con_socio ? 'sí' : 'no',
     // Al final para no mover las columnas de siempre (#956): solo un ticket mixto las llena.
     f.parte_efectivo === null ? '' : pesosDe(f.parte_efectivo), f.parte_tarjeta === null ? '' : pesosDe(f.parte_tarjeta),
+    // #1161: la tienda que cobró y la acreditada (#1142), también al final.
+    nombreTienda(f.tienda), nombreTienda(f.tienda_acreditada),
   ]);
   return respuestaCsv(
     'tickets.csv',
     ['fecha', 'ticket', 'caja', 'cajero', 'forma_pago', 'estado', 'piezas', 'cantidad', 'total', 'devuelto',
-      'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta'],
+      'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta', 'tienda', 'tienda_acreditada'],
     filas,
   );
 }
@@ -2593,13 +2831,15 @@ async function exportarContactosCsv(url: URL, env: Env): Promise<Response> {
 async function exportarVentasCsv(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
     `select v.creado_en, v.forma_pago, v.cancelada, v.cancelada_por, v.motivo_cancelacion,
-            l.codigo, coalesce(p.categoria, '') as categoria, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad
+            l.codigo, coalesce(p.categoria, '') as categoria, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad,
+            v.id as ticket, v.caja, v.tienda, ${acreditadaSql('v')} as tienda_acreditada
      from venta_lineas l join ventas v on v.id = l.venta_id left join productos p on p.id = l.producto_id
      order by v.creado_en`,
   ).all<{
     creado_en: string; forma_pago: string; cancelada: number; cancelada_por: string;
     motivo_cancelacion: string; codigo: string; categoria: string; nombre: string;
     precio: number; cantidad: number; cancelada_cantidad: number;
+    ticket: string; caja: string; tienda: string; tienda_acreditada: string;
   }>();
 
   const filas = results.map((f) => [
@@ -2608,11 +2848,13 @@ async function exportarVentasCsv(env: Env): Promise<Response> {
     f.forma_pago, f.cancelada ? 'si' : 'no', f.cancelada_por, f.motivo_cancelacion,
     f.codigo, f.categoria, f.nombre, pesosDe(f.precio), f.cantidad, pesosDe(f.precio * f.cantidad),
     f.cancelada_cantidad,
+    // #1161: al final para no mover columnas: de qué ticket, caja y tienda es cada renglón.
+    f.ticket, f.caja, nombreTienda(f.tienda), nombreTienda(f.tienda_acreditada),
   ]);
   return respuestaCsv(
     'ventas.csv',
     ['fecha', 'forma_pago', 'cancelada', 'cancelada_por', 'motivo_cancelacion',
-      'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas'],
+      'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas', 'ticket', 'caja', 'tienda', 'tienda_acreditada'],
     filas,
   );
 }
@@ -2686,6 +2928,9 @@ async function servirFoto(id: string, env: Env): Promise<Response> {
     headers: {
       'content-type': objeto.httpMetadata?.contentType || 'image/jpeg',
       'cache-control': 'private, max-age=3600',
+      // #1161: abierta sola en una pestaña, una foto nunca corre como página.
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': 'sandbox',
     },
   });
 }
@@ -2704,6 +2949,7 @@ function cspFirebase(env: Env, scripts = '', imagenes = ''): string {
 const ASSETS_REVENDEDORA: Record<string, string> = {
   '/vender': '/vender', '/vender.html': '/vender', '/vender.js': '/vender.js', '/vender-sms.js': '/vender-sms.js',
   '/categorias.js': '/categorias.js', '/comprobante.js': '/comprobante.js', '/el-dolaron-logo.png': '/el-dolaron-logo.png',
+  '/favicon.svg': '/favicon.svg', '/favicon.png': '/favicon.png', '/apple-touch-icon.png': '/apple-touch-icon.png',
 };
 // La API que /vender llama (inventario en el PR). Cualquier otra ruta del Worker responde 404 en este host.
 const API_REVENDEDORA = /^\/api\/(?:yo|vender|vender\/descripcion|vender\/apartar|vender\/mios|vender\/apartados\/\d{1,9}\/(?:cancelar|pago|comprobante)|interesados|interesados\/[^/]+|foto\/[^/]+|recortes\/[^/]+\/imagen)$/;
@@ -2790,7 +3036,9 @@ async function rutaRevendedora(request: Request, env: Env, url: URL, ctx: Execut
     if (!await env.DB.prepare("select id from productos where id = ? and propietario = 'dolaron'").bind(id).first()) return json({ error: 'Foto no encontrada.' }, 404);
     return foto[1] ? await servirFoto(id, env) : (await rutaRecortesAdmin(request, env, pathname)) ?? json({ error: 'Ruta no encontrada.' }, 404);
   }
-  return (await rutaVender(request, env, url, correo, ctx, true)) ?? json({ error: 'Ruta no encontrada.' }, 404);
+  // #1161: la frase de venta usa el modelo de IA elegido en /cm, como en el host del personal.
+  const envVender = pathname === '/api/vender/descripcion' ? await aplicarOverridesEnv(env) : env;
+  return (await rutaVender(request, envVender, url, correo, ctx, true)) ?? json({ error: 'Ruta no encontrada.' }, 404);
 }
 
 /** Todo lo que responde el host del portal (dolarones.eldolaron.com): assets fijos, catálogo público y /api/portal/*. */
@@ -2798,8 +3046,13 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   const { pathname } = url;
   const archivos: Record<string, string> = {
     '/': '/portal', '/portal': '/portal', '/portal.html': '/portal', '/v': '/portal',
-    '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
+    '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/pedidos-por-pagar.js': '/pedidos-por-pagar.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
+    // El script del ticket del cliente (#1118). No es `/ticket.js`: ese es el desglose de tickets de la caja y del personal.
+    '/ticket-cliente.js': '/ticket-cliente.js',
     '/el-dolaron-logo.png': '/el-dolaron-logo.png',
+    '/favicon.svg': '/favicon.svg',
+    '/favicon.png': '/favicon.png',
+    '/apple-touch-icon.png': '/apple-touch-icon.png',
     '/fuentes/anton-400.woff2': '/fuentes/anton-400.woff2',
     '/fuentes/archivo-variable.woff2': '/fuentes/archivo-variable.woff2',
     '/fuentes/fraunces-normal.woff2': '/fuentes/fraunces-normal.woff2',
@@ -2807,8 +3060,11 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
     // Manual de la revendedora (#623): práctica con datos de ejemplo, sin API. Importa vender.js (solo funciones puras de texto y fechas).
     '/manual': '/manual', '/manual.js': '/manual.js', '/vender.js': '/vender.js',
   };
-  if (archivos[pathname] && (request.method === 'GET' || request.method === 'HEAD')) {
-    const asset = new URL(archivos[pathname], url.origin);
+  // #1118: el ticket del cliente. Toda clave bien formada sirve la misma página (ella pide sus datos a la API); no lleva datos del pedido.
+  // La clave va en la URL: con `no-referrer` (abajo) no sale hacia otros sitios.
+  const ruta = /^\/pedido\/[A-Za-z0-9_-]{43}$/.test(pathname) ? '/ticket' : archivos[pathname];
+  if (ruta && (request.method === 'GET' || request.method === 'HEAD')) {
+    const asset = new URL(ruta, url.origin);
     const pantalla = await env.ASSETS.fetch(new Request(asset, { method: request.method }));
     // Assets no hace redirección de HTML hacia el index del personal.
     if (pantalla.status >= 300 && pantalla.status < 400)
@@ -2834,10 +3090,37 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   }
   const publico = await catalogoPublico(request, env, url);
   if (publico) return publico;
+  // Compra con tarjeta del invitado (#1118): sin sesión, detrás del mismo tope por IP; 404 sin los secretos de Mercado Pago.
+  // Como portal(): una falla responde 503 sin detalle; el log lleva solo el tipo de error (nunca teléfono, correo ni dirección).
+  let enLinea: Response | null;
+  try { enLinea = await rutaEnLinea(request, env, url, ctx); }
+  catch (error) {
+    console.error(JSON.stringify({ mensaje: 'compra en línea fallida', tipo: (error as Error)?.name ?? '' }));
+    return json({ error: 'Servicio no disponible.' }, 503);
+  }
+  if (enLinea) return enLinea;
   if (!pathname.startsWith('/api/portal/') || pathname === '/api/portal/llegada')
     return json({ error: 'Ruta no encontrada.' }, 404);
   try { return await portal(request, await aplicarOverridesEnv(env), url, ctx); }
   catch { return json({ error: 'Servicio no disponible.' }, 503); }
+}
+
+/** #1161: un cambio (no GET/HEAD/OPTIONS) con `Origin` de otro sitio u otro host se rechaza; sin `Origin` pasa (no viene de un navegador). */
+export function origenPermitido(request: Request, url: URL): boolean {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return true;
+  const origen = request.headers.get('origin');
+  if (origen !== null) return origen === url.origin;
+  // Sin Origin, un navegador que avisa que viene de otro sitio tampoco entra.
+  const sitio = request.headers.get('sec-fetch-site');
+  return sitio === null || sitio === 'same-origin' || sitio === 'none';
+}
+
+/** #1161: las pantallas del personal solo se muestran dentro de un marco propio (la caja abre /socios así). */
+function sinMarcoAjeno(pantalla: Response): Response {
+  const respuesta = new Response(pantalla.body, pantalla);
+  respuesta.headers.set('x-frame-options', 'SAMEORIGIN');
+  respuesta.headers.append('content-security-policy', "frame-ancestors 'self'");
+  return respuesta;
 }
 
 export default {
@@ -2865,6 +3148,9 @@ export default {
       // llega por el host público del portal (único fuera de Access), por eso va antes.
       const aviso = pathname.match(/^\/api\/ml\/notificaciones\/([^/]+)$/);
       if (aviso && request.method === 'POST') return await recibirNotificacion(aviso[1], request, env, ctx);
+      // Mercado Pago (#1118) igual: ruta secreta, firma y el pago se vuelve a pedir con el token. 404 sin sus secretos.
+      const avisoMP = pathname.match(/^\/api\/mp\/notificaciones\/([^/]+)$/);
+      if (avisoMP && request.method === 'POST') return await recibirAvisoMP(avisoMP[1], request, env, ctx);
       // Puerta pública cerrada por defecto. Nunca comparte rutas ni assets del personal.
       if (env.HOST_PORTAL && url.hostname === env.HOST_PORTAL) {
         const publica = await rutaPortalPublico(request, env, url, ctx);
@@ -2875,6 +3161,9 @@ export default {
       }
       if (pathname.startsWith('/api/portal/') && pathname !== '/api/portal/llegada')
         return json({ error: 'Ruta no encontrada.' }, 404);
+      // #1161: de aquí en adelante es el host del personal (Access). Un cambio que llega desde una página de otro sitio u
+      // otro host (incluido el sandbox) no entra con la sesión de quien la abrió. Sin `Origin` (service token, Worker de WhatsApp, guiones) pasa igual.
+      if (!origenPermitido(request, url)) return json({ error: 'Petición de otro sitio rechazada.' }, 403);
       if (env.HOST_VENDEDOR && url.hostname === env.HOST_VENDEDOR) {
         if (pathname === '/') {
           return Response.redirect(`${url.origin}/captura`, 302);
@@ -2890,11 +3179,11 @@ export default {
 
       // Issue #296: el Worker de WhatsApp consulta la tienda por service binding, sin Access, con token.
       // Va antes de quienEs; cualquier otra ruta /api/asistente/* responde 404 dentro de rutaAsistente.
-      if (pathname.startsWith('/api/asistente/')) return await rutaAsistente(request, await aplicarOverridesEnv(env), url);
+      if (pathname.startsWith('/api/asistente/')) return await rutaAsistente(request, await aplicarOverridesEnv(env), url, ctx);
 
       // #603: la PC de la caja verifica transferencias con Banxico. Entra solo con su service token de Access
       // (cep.ts lo verifica); va antes de quienEs porque ese token no trae correo de persona.
-      if (pathname.startsWith('/api/cep/')) return await rutaCep(request, env, url);
+      if (pathname.startsWith('/api/cep/')) return await rutaCep(request, env, url, ctx);
 
       // Quien es (JWT de Access verificado) y si su cuenta le deja entrar aqui.
       const regla = permiso(pathname, request.method);
@@ -2907,6 +3196,11 @@ export default {
       // La tienda de lo que se cobra es la de esta cuenta de Access (R1 de #793), nunca la que mande el navegador.
       const tienda = tiendaDe(usuario);
       if (regla !== 'cuenta') {
+        // Entrenamiento (#1075): lista cerrada por identidad (aplica además de la del host del celular). Lo que no está: 403 en la API y de vuelta a /inventario en las pantallas.
+        if (esEntrenamiento(usuario) && !permitidaParaEntrenamiento(pathname, request.method)) {
+          if (!pathname.startsWith('/api/') && request.method === 'GET') return Response.redirect(`${url.origin}/inventario`, 302);
+          return json({ error: 'Tu cuenta es de entrenamiento: solo captura en Inventario.' }, 403);
+        }
         if (!puede(usuario, regla)) {
           // Una pantalla lleva a donde se pide acceso; una llamada de la API
           // recibe el error tal cual.
@@ -2930,13 +3224,15 @@ export default {
           // R2: una computadora de caja sin tienda no cobra.
           if (!tienda && pathname.startsWith('/api/')) return json({ error: 'Esta computadora no tiene tienda asignada. Pídele a gerencia que se la asigne en Cuentas.' }, 403);
         }
-        if (tienda !== TIENDA_CENTRAL && request.method !== 'GET' && CAPTURA_SOLEDAD.test(pathname)) {
-          return json({ error: 'Una cuenta de sucursal no captura ni ajusta la existencia de Soledad: la mercancía se captura y etiqueta allá.' }, 403);
+        if (tienda !== TIENDA_CENTRAL && request.method !== 'GET' && CAPTURA_SOLEDAD.test(pathname) && !await ajusteDeSucursal(request, pathname, usuario)) {
+          // #1161: la cola de fotos lee un 403 como sesión vencida y se detiene; el alta por foto recibe 409 con el motivo y sigue con las demás.
+          return json({ error: 'Una cuenta de sucursal no captura ni ajusta la existencia de Soledad: la mercancía se captura y etiqueta allá.' },
+            pathname === '/api/borradores' && request.method === 'POST' ? 409 : 403);
         }
       }
 
-      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML y /cm) pagan la consulta a D1.
-      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm)(?:\/|$)/.test(pathname)) {
+      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML, /cm y /clientes) pagan la consulta a D1.
+      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm|clientes|vender\/descripcion)(?:\/|$)/.test(pathname)) {
         env = await aplicarOverridesEnv(env);
       }
 
@@ -2949,6 +3245,7 @@ export default {
         const cuentaYo = await leerUsuario(env, correo);
         return await yo(env, correo, soloComputadora(cuentaYo) ? await cajeroEnTurno(request, env, tiendaDe(cuentaYo)) : null, !!env.HOST_VENDEDOR && url.hostname === env.HOST_VENDEDOR);
       }
+      if (pathname === '/api/aprobaciones' || pathname.startsWith('/api/aprobaciones/')) return await rutaAprobaciones(request, env, ctx, pathname, correo);   // solo gerencia (cuentas.ts, DUENO)
       if (pathname === '/api/captura/espejo') return await rutaEspejoCaptura(request, env, usuario!);
       if (pathname === '/api/camara/solicitud' || pathname.startsWith('/api/camara/solicitud/')) {
         return await rutaCamaraRemota(request, env, pathname, usuario!);
@@ -2956,6 +3253,10 @@ export default {
       if (pathname === '/api/solicitudes-precio' || pathname.startsWith('/api/solicitudes-precio/') || /^\/api\/piezas\/[^/]+\/solicitud-precio$/.test(pathname)) {
         // Aplicar un precio pasa por corregirBorrador: las mismas reglas que la corrección de la ficha.
         return await rutaSolicitudesPrecio(request, env, url, usuario!, (id, precio, esperado, solicitudId) => corregirBorrador(id, { precio }, env, usuario, undefined, esperado, correo, solicitudId));
+      }
+      // #1094: lo que buscaron las pantallas que consultan mientras se escribe (inventario, pieza, Mercado Libre); el permiso es el de esas pantallas (cuentas.ts).
+      if (pathname === '/api/busqueda') {
+        return request.method === 'POST' ? await avisoBusqueda(request, env, !!usuario?.roles.includes('dueno')) : json({ error: 'Metodo no permitido.' }, 405);
       }
       if (pathname === '/api/piezas/resolver' && request.method === 'GET') {
         return await resolverCodigo(env, url, await leerUsuario(env, correo), correo, ctx);
@@ -2993,6 +3294,10 @@ export default {
         if (request.method === 'GET') return await listarCuentas(env);
         if (request.method === 'PUT') return await guardarCuenta(request, env);
         return json({ error: 'Metodo no permitido.' }, 405);
+      }
+      if (pathname === '/api/correo/prueba' && request.method === 'POST') {
+        const { para } = (await request.json().catch(() => ({}))) as { para?: unknown };
+        return json({ enviado: typeof para === 'string' && await correoACliente(env, para, 'Prueba de correo', 'Si lo lees, el correo a clientes de El Dolarón llega.') });
       }
       if (pathname === '/api/descuentos' && request.method === 'POST') return await pedirDescuento(request, env, correo, ctx, tienda);
       const quitar = pathname.match(/^\/api\/descuentos\/([^/]+)\/quitar$/);
@@ -3034,10 +3339,12 @@ export default {
         // #921: las transferencias son de la tienda que cobró; las ventas de ML, de Soledad (solo existencia de Soledad) y gerencia.
         const gerencia = !!usuario?.roles.includes('dueno');
         const tiendas = gerencia ? Object.keys(TIENDAS) : [tienda];
-        const ml = gerencia || tienda === TIENDA_CENTRAL ? await (await avisosPendientes(env)).json() as object : { ventas_ml: [] };
-        return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas),
+        const ml = gerencia || tienda === TIENDA_CENTRAL ? { ...await (await avisosPendientes(env)).json() as object, ml: true } : { ventas_ml: [], ml: false };   // #1161: `ml` = ¿se muestra la sección?
+        return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas), traspasos: await avisosDeTraspasos(env, tiendas, gerencia),   // #1141: pedir una pieza a otra tienda
           recolecciones: await recoleccionesSinFirma(env, tiendas, correo),   // #1018: entregas de hoy que la caja aún no firma
-          whatsapp: await esperandoWhatsApp(env, [tienda]) });   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
+          bultos: await bultosPorRecibir(env, tienda),   // T3-05 (#1161): bultos cerrados hacia la tienda de esta terminal (sin traspasos)
+          whatsapp: await esperandoWhatsApp(env, [tienda]),
+          chat: await ultimoDeChat(env, tienda, gerencia) });   // #1114: id del último mensaje interno que no escribió esta tienda (0 = nada)   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
       }
       // #1018: la caja firma la entrega que gerencia recogió. Firma el cajero en turno (`correo` ya es el del PIN; la cuenta compartida
       // de la computadora sin PIN no llega: 401 arriba) o gerencia; el resto de reglas van en el update.
@@ -3049,9 +3356,24 @@ export default {
         return await firmarRecoleccion(env, firmar[1].toLowerCase(), correo, gerenciaFirma ? '' : tienda);
       }
       // #800: un toque cierra un aviso de apartado, a nombre de quien lo hace. Quien no es dueño solo marca lo de su tienda.
-      const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso)$/i);
+      // #1118: «No la encuentro» (faltante) va por la misma puerta y la misma regla de tienda; reembolsa y avisa por su cuenta.
+      const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso|faltante)$/i);
       if (marcarPedido && request.method === 'POST') {
-        const r = await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), marcarPedido[3] as Accion, correo, usuario?.roles.includes('dueno') ? '' : tienda);
+        const terminal = usuario?.roles.includes('dueno') ? '' : tienda;
+        const accion = marcarPedido[3].toLowerCase();
+        const r = accion === 'faltante'
+          ? await marcarFaltante(env, ctx, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), correo, terminal)
+          : await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), accion as Accion, correo, terminal);
+        // #1118: separar la última pieza de una compra en línea pagada registra su pago. No cambia la respuesta; se espera para que la
+        // lista que se lee después ya lo traiga (aplicarSiCompleto nunca lanza). Que llegue la última pieza a su tienda avisa al cliente
+        // que su pedido está listo (avisarListo manda un solo correo y tampoco lanza).
+        if (r === 'ok' && (accion === 'separar' || accion === 'llego')) {
+          const enLinea = await env.DB.prepare('select id from pedidos where folio = ? and vendedora = ?')
+            .bind(Number(marcarPedido[1]), VENDEDORA_EN_LINEA).first<{ id: string }>().catch(() => null);
+          if (enLinea && accion === 'separar') await aplicarSiCompleto(env, ctx, enLinea.id);
+          else if (enLinea) ctx.waitUntil(avisarListo(env, ctx, enLinea.id));
+          else if (accion === 'llego') ctx.waitUntil(avisarCompleto(env, Number(marcarPedido[1])));   // #1161: la tienda que recoge avisa al cliente
+        }
         return r === 'ok' ? json({ ok: true }) : r === 'no_existe' ? json({ error: 'Esa pieza no está en ese pedido.' }, 404)
           : json({ error: 'Alguien más ya lo marcó, o ya no aplica. Recarga la lista.' }, 409);
       }
@@ -3071,13 +3393,16 @@ export default {
       }
 
       // Conteo de piezas de alto valor (Issue #219, conteo.ts). Contar: cualquier cuenta de piso; ajustar y el rastro: dueno.
-      if (pathname === '/api/conteo' && request.method === 'GET') return await listarAltoValor(env, propietarioDe(usuario), tienda);
-      if (pathname === '/api/conteo' && request.method === 'POST') return await revisarConteo(request, env, propietarioDe(usuario), tienda);
+      // #1161: gerencia elige la tienda con `?tienda=` (una clave de TIENDAS); las demás cuentas cuentan siempre la de su cuenta de Access.
+      const tiendaConteo = (pathname === '/api/conteo' || pathname === '/api/conteo/ajustes') && usuario?.roles.includes('dueno') && esTienda(url.searchParams.get('tienda'))
+        ? url.searchParams.get('tienda')! : tienda;
+      if (pathname === '/api/conteo' && request.method === 'GET') return await listarAltoValor(env, propietarioDe(usuario), tiendaConteo);
+      if (pathname === '/api/conteo' && request.method === 'POST') return await revisarConteo(request, env, propietarioDe(usuario), tiendaConteo, correo);
       if (pathname === '/api/conteo/ajustes' && request.method === 'GET') return await listarAjustes(env, propietarioDe(usuario));
-      if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tienda, usuario);
+      if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tiendaConteo, usuario);
 
       if (pathname.startsWith('/api/ml/') || pathname === '/ml/callback') {
-        const respuestaML = await rutaML(request, env, url);
+        const respuestaML = await rutaML(request, env, url, usuario, correo, tienda);
         if (respuestaML) return respuestaML;
       }
 
@@ -3087,14 +3412,15 @@ export default {
 
       if (pathname === '/api/config') {
         if (request.method === 'PUT') {
-          return await guardarConfig(request, env);
+          return await guardarConfig(request, env, correo);
         }
         const config = await leerConfig(env);
         // El tope de retiros sin aprobacion (#846) es politica de efectivo: lo ve el dueno, no quien captura ni FEP.
         // Lo mismo la linea de ventas de cada tienda y los valores del bono (#930): con ellas y el porcentaje de /retos se despejaria la venta de la tienda.
+        // Y el reto de bultos (#1059): la persona, el periodo y el premio son solo de gerencia y de esa persona (por /api/retos/mios).
         if (!usuario?.roles.includes('dueno')) {
           delete config[CLAVE_TOPE_RETIRO];
-          for (const clave of Object.keys(config)) if (/^(?:bono_(?:tienda|d)_|env_)/.test(clave)) delete config[clave];
+          for (const clave of Object.keys(config)) if (/^(?:bono_(?:tienda|d)_|reto_bultos_|reto_d_bultos$|env_)/.test(clave)) delete config[clave];
         }
         return json(config);
       }
@@ -3104,7 +3430,8 @@ export default {
           return await crearBorrador(request, env, ctx, url, correo);
         }
         if (request.method === 'GET') {
-          return await listarBorradores(url, env, propietarioDe(await leerUsuario(env, correo)));
+          const lector = await leerUsuario(env, correo);
+          return await listarBorradores(url, env, propietarioDe(lector), esEntrenamiento(lector) ? correo : '');
         }
         return json({ error: 'Metodo no permitido.' }, 405);
       }
@@ -3175,10 +3502,16 @@ export default {
         return await rutaBultos(request, env, ctx, url, usuario, correo, tienda);
       }
 
+      if (pathname === '/api/traspasos' || pathname.startsWith('/api/traspasos/')) {
+        return await rutaTraspasos(request, env, ctx, url, correo, tienda, !!usuario?.roles.includes('dueno'));   // gerencia = la cuenta de Access, como /api/avisos
+      }
+
       if (pathname.startsWith('/api/pedidos')) {
         const respuestaPedidos = await rutaPedidos(request, env, ctx, pathname, correo, tienda, !!usuario?.roles.includes('dueno'));   // #920: gerencia = la cuenta de Access, como /api/avisos
         if (respuestaPedidos) return respuestaPedidos;
       }
+
+      if (pathname.startsWith('/api/point/')) return await rutaPoint(request, env, url, correo, tienda);   // #1179: cobrar con la terminal Mercado Pago Point
 
       if (pathname === '/api/ventas') {
         if (request.method === 'POST') {
@@ -3194,10 +3527,13 @@ export default {
 
       if (pathname === '/api/contactos.csv' && request.method === 'GET') return await exportarContactosCsv(url, env);
       if (pathname === '/api/contactos' || pathname.startsWith('/api/contactos/')) return await rutaContactos(request, env, url);   // #1045: solo gerencia (cuentas.ts)
+      if (pathname === '/api/clientes' || pathname.startsWith('/api/clientes/')) return await rutaClientes(request, env, url, correo);   // solo gerencia (cuentas.ts)
       if (pathname === '/api/mensajes' && request.method === 'GET') return await mensajesApi(env);
       if (pathname === '/api/mensajes/responder' && request.method === 'POST') return await responderApi(request, env, correo);
+      // #1114: chat de la caja. Autor = cajero del PIN; tienda = la de la cuenta de Access.
+      if (pathname === '/api/chat' || pathname.startsWith('/api/chat/')) return await rutaChat(request, env, url, { correo, tienda, gerencia: !!usuario?.roles.includes('dueno') });
       if (pathname === '/api/socios') {
-        if (request.method === 'POST') return await registrarSocio(request, env, correo);
+        if (request.method === 'POST') return await registrarSocio(request, env, correo, tienda);   // #1147: grupo de la sucursal en la bienvenida
         if (request.method === 'GET') return await buscarSocio(url, env);
         return json({ error: 'Metodo no permitido.' }, 405);
       }
@@ -3214,7 +3550,8 @@ export default {
         const promo = promoDe(env), restantes = promo && await promoRestantes(env);
         return json({ habilitado:valesAbiertos(env), prueba:env.AMBIENTE === 'sandbox', promo:promo && (restantes === null ? promo : { ...promo, restantes }),
           buenfin:buenFinDe(env, tienda),
-          cupon_porcentaje:await porcentajeCupon(env) });
+          cupon_porcentaje:await porcentajeCupon(env),
+          whatsapp_codigo:codigoWhatsappListo(env) });
       }
       if (pathname === '/api/vales/buscar' && request.method === 'POST')
         return await buscarVale(request, env);
@@ -3223,6 +3560,11 @@ export default {
 
       if (pathname === '/api/socios/codigo' && request.method === 'POST')
         return await buscarPorCodigo(request, env);
+      // #1137: código para gastar mandado al WhatsApp del socio; la cajera teclea los 6 dígitos que le dicen.
+      if (pathname === '/api/socios/whatsapp' && request.method === 'POST')
+        return await mandarCodigoWhatsapp(request, env, correo, tienda);
+      if (pathname === '/api/socios/whatsapp/verificar' && request.method === 'POST')
+        return await verificarCodigoWhatsapp(request, env);
       if (pathname === '/api/socios/legal' && request.method === 'GET')
         return json({ disponible:basesListas(env), bases:env.PORTAL_BASES_TEXTO || '', aviso:env.PORTAL_AVISO_TEXTO || '' });
 
@@ -3276,7 +3618,7 @@ export default {
       }
       // #837: las devoluciones de dinero que esta caja pidio al dueño (pendientes y de las ultimas 24 h) y retirar la propia; antes de /api/ventas/:id.
       if (pathname === '/api/ventas/devoluciones-pedidas' && request.method === 'GET')
-        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''));
+        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''), url.searchParams.get('cancelaciones') === '1');
       const retiro = pathname.match(/^\/api\/ventas\/([^/]+)\/retirar-solicitud$/);
       if (retiro && request.method === 'POST') return await retirarSolicitud(retiro[1], request, env, correo);
       // Cupones en lugar de devolver dinero (Issue #330).
@@ -3284,7 +3626,7 @@ export default {
       if (cupon && request.method === 'POST') {
         return cupon[2] ? await reimprimirCupon(cupon[1], cupon[2], env) : await conAvisoReverso(await devolverEnCupon(cupon[1], request, env, correo, tienda), cupon[1], 'Devolución en cupón');
       }
-      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo);
+      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo, tienda);
       const ticket = pathname.match(/^\/api\/ventas\/([^/]+)$/);
       if (ticket && request.method === 'GET') {
         return await detalleVenta(ticket[1], env, url.searchParams.get('imprimir') === '1',
@@ -3298,7 +3640,9 @@ export default {
       }
       if (pathname === '/api/reportes/dolarones' && request.method === 'GET') return await reporteDolarones(url, env);
       if (pathname === '/api/reportes/resumen' && request.method === 'GET') return await reporteResumen(url, env);
+      if (pathname === '/api/reportes/dia' && request.method === 'GET') return await reporteDia(url, env);
       if (pathname === '/api/reportes/inventario' && request.method === 'GET') return await reporteInventario(url, env);
+      if (pathname === '/api/reportes/frias' && request.method === 'GET') return await reporteFrias(url, env);   // CRE-02 (#1161): piezas frías por tienda
       if (pathname === '/api/reportes/ventas' && request.method === 'GET') return await reporteVentas(url, env);
       if (pathname === '/api/reportes/clientes' && request.method === 'GET') return await reporteClientes(url, env);
       if (pathname === '/api/reportes/finanzas' && request.method === 'GET') return await reporteFinanzas(url, env);
@@ -3414,18 +3758,19 @@ export default {
       // Los precios llegan del servidor; solo sandbox lleva la franja de pruebas.
       if (pantalla.headers.get('content-type')?.includes('text/html')
           && (env.AMBIENTE === 'sandbox' || (capturaRopaDisponible(env) && /^\/captura(?:\.html)?\/?$/.test(pathname)))) {
-        return new HTMLRewriter()
+        return sinMarcoAjeno(new HTMLRewriter()
           .on('body', { element: (e) => {
             e.setAttribute('data-precios-ropa', JSON.stringify(PRECIOS_ROPA));
             if (env.AMBIENTE === 'sandbox') e.prepend(FRANJA_SANDBOX, { html: true });
           } })
-          .transform(pantalla);
+          .transform(pantalla));
       }
-      return pantalla;
+      return sinMarcoAjeno(pantalla);
     } catch (error) {
       if (error instanceof CajaAjena || error instanceof RangoInvalido) return json({ error: error.message }, 400);
-      // El segmento secreto de /api/ml/notificaciones/<secreto> no va al log.
-      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/ml\/notificaciones\/).+/, '$1<secreto>'), error: String(error),
+      // El segmento secreto de /api/ml|mp/notificaciones/<secreto> y la clave del ticket del cliente (/pedido/<clave>, /api/en-linea/ticket/<clave>) no van al log.
+      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/m[lp]\/notificaciones\/).+/, '$1<secreto>')
+        .replace(/^(\/pedido\/|\/api\/en-linea\/ticket\/).+/, '$1<clave>'), error: String(error),
         pila: error instanceof Error ? error.stack?.slice(0, 2000) : undefined }));
       return json({ error: 'Error interno. Intenta de nuevo.' }, 500);
     }
@@ -3433,12 +3778,17 @@ export default {
 
   // Cron de wrangler.jsonc, cada 15 min: ordenes de Mercado Libre perdidas y
   // conciliacion de existencias. Sin cuenta conectada no hace nada.
-  /** Búsquedas por código (#406): en paralelo, cada una con su reintento. */
+  /** Búsquedas por código (#406) o precio (#1067): en paralelo, cada una con su reintento. */
   async queue(lote, env): Promise<void> {
     env = await aplicarOverridesEnv(env);
     await Promise.all(lote.messages.map(async (mensaje) => {
       try {
-        await identificarPieza(mensaje.body.id, mensaje.body.upc, env, mensaje.attempts >= 2);
+        const ultimo = mensaje.attempts >= 2;
+        if ('tipo' in mensaje.body && mensaje.body.tipo === 'precio') {
+          await buscarPrecioPieza(mensaje.body, env, ultimo);
+        } else {
+          await identificarPieza(mensaje.body.id, (mensaje.body as BusquedaUpc).upc, env, ultimo);
+        }
         mensaje.ack();
       } catch {
         mensaje.retry();
@@ -3448,11 +3798,28 @@ export default {
 
   async scheduled(evento, env, ctx): Promise<void> {
     env = await aplicarOverridesEnv(env);
-    ctx.waitUntil(sincronizar(env));
+    // #1161: cada tarea con su propio catch y su log en JSON: una que falla no se lleva a las demás ni sale sin `mensaje`.
+    const fallo = (mensaje: string) => (error: unknown) => console.error(JSON.stringify({ mensaje, error: String(error).slice(0, 200) }));
+    ctx.waitUntil(sincronizar(env).catch(fallo('sincronización de Mercado Libre fallida')));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
-    ctx.waitUntil(vencerPedidos(env));
-    ctx.waitUntil(procesarColaRopa(env));
-    ctx.waitUntil((async () => { await procesarRecortes(env); await revisarRecortes(env); await ajustarRecortesViejos(env); })());
+    ctx.waitUntil(vencerPedidos(env).catch(fallo('vencimiento de pedidos fallido')));
+    // #1154: pagos reportados por WhatsApp que el script de Banxico no alcanzó a verificar: pasan a revisión de la tienda. No lanza.
+    ctx.waitUntil(vencerVerificaciones(env));
+    // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
+    // #1118: pagos en línea con todas sus piezas separadas que no se aplicaron al separar (una falla). Aparte; `aplicarPendientes` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(aplicarPendientes(env, ctx));
+    // #1118 (R12): pedidos pagados en línea que a los 7 días siguen sin recogerse: un push a gerencia y nada más. Aparte; `avisarNoRecogidos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(avisarNoRecogidos(env));
+    // #1118 (R3): pagos aprobados en Mercado Pago que ni la notificación ni el regreso del cliente registraron. Aparte; `buscarPagosPerdidos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(buscarPagosPerdidos(env, ctx));
+    ctx.waitUntil(procesarColaRopa(env).catch(fallo('cola de ropa fallida')));
+    // En orden, pero un paso que falla no se salta los siguientes (#1161).
+    ctx.waitUntil((async () => {
+      await procesarRecortes(env).catch(fallo('recortes fallidos'));
+      await revisarRecortes(env).catch(fallo('revisión de recortes fallida'));
+      await ajustarRecortesViejos(env).catch(fallo('ajuste de recortes viejos fallido'));
+    })());
     // #888: portadas con IA (apagado por omisión). Aparte de los recortes: tarda más y un fallo no frena al otro.
     ctx.waitUntil(procesarPortadas(env).catch((error) => console.error(JSON.stringify({ mensaje: 'portadas fallidas', error: String(error).slice(0, 200) }))));
     // #718: UPCitemdb va después, para no competir con el relleno de las referencias de Target.
@@ -3464,9 +3831,11 @@ export default {
       ctx.waitUntil(otorgarLogros(env, evento.scheduledTime ?? Date.now()).catch((error) => console.error(JSON.stringify({ mensaje: 'logros de retos fallidos', error: String(error).slice(0, 200) }))));
       // #1045: contactos de WhatsApp con último mensaje de hace más de 12 meses.
       ctx.waitUntil(limpiarContactos(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza de contactos fallida', error: String(error).slice(0, 200) }))));
+      // #1114: mensajes internos del chat de más de 30 días.
+      ctx.waitUntil(limpiarChat(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza del chat fallida', error: String(error).slice(0, 200) }))));
     }
     if (esCorridaSemanal(evento.scheduledTime ?? Date.now())) {
       ctx.waitUntil(reportarHuerfanosR2(env).catch((error) => console.error(JSON.stringify({ mensaje: 'reporte de huerfanos fallido', error: String(error).slice(0, 200) }))));
     }
   },
-} satisfies ExportedHandler<Env, BusquedaUpc>;
+} satisfies ExportedHandler<Env, BusquedaCola>;

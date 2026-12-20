@@ -6,6 +6,8 @@
 <title>El Dolarón — avisos</title>
 <!-- Issue #600: se instala como app para recibir notificaciones push (en iPhone, solo así). -->
 <link rel="manifest" href="/avisos.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/icono-app.png">
 <meta name="theme-color" content="#16366B">
 <style>
@@ -89,13 +91,18 @@
     <div class="nota">Piezas apartadas en línea o por otra tienda que pasan por aquí: sepáralas, mándalas o recíbelas y marca cada paso con un toque.</div>
     <div id="l-apartados" aria-live="polite"></div>
   </section>
+  <section id="traspasos" class="grupo" hidden>
+    <h2 id="t-traspasos">Traspasos entre tiendas</h2>
+    <div class="nota">Piezas que una tienda le pide a otra, sin apartado y sin dinero. «Ya la mandé» saca la unidad de tu tienda; «Ya llegó» la mete a la tuya. Si la vendiste antes de mandarla, se cierra sola.</div>
+    <div id="l-traspasos" aria-live="polite"></div>
+  </section>
   <section id="transferencias" hidden>
     <h2>Transferencias por validar</h2>
-    <div class="nota">Banxico no confirmó estas transferencias (no la encontró o no coincide con lo capturado). El cobro ya se hizo: revisa el dinero en la cuenta de la tienda y, si llegó, márcala como validada. Solo gerencia puede validarlas.</div>
+    <div class="nota">Banxico no confirmó estas transferencias (no la encontró, no coincide con lo capturado o se cobró con «Otro banco», que Banxico no consulta). El cobro ya se hizo: revisa el dinero en la cuenta de la tienda y, si llegó, márcala como validada. Solo gerencia puede validarlas.</div>
     <div id="lista-transferencias" aria-live="polite"></div>
   </section>
-  <h2>Ventas de Mercado Libre por atender</h2>
-  <div class="nota">Cada venta se queda aquí hasta que alguien la marca. Se actualiza sola cada 30 segundos.</div>
+  <h2 id="t-ml">Ventas de Mercado Libre por atender</h2>
+  <div class="nota" id="nota-ml">Cada venta se queda aquí hasta que alguien la marca. Se actualiza sola cada 30 segundos.</div>
   <div class="ok" id="ok" role="status"></div>
   <div class="error" id="error" role="alert"></div>
   <div id="lista" aria-live="polite"></div>
@@ -116,7 +123,9 @@ const fecha = (iso) => new Date(iso).toLocaleString('es-MX', { dateStyle: 'mediu
 /** Qué hacer con la venta y cómo se llama el botón para marcarla. */
 function queHacer(v) {
   if (v.estado === 'cancelada' && v.conflicto) return ['cancelada', 'Mercado Libre ya canceló esta venta. No había pieza que apartar: no hay nada que enviar.', 'Enterado'];
-  if (v.estado === 'cancelada') return ['cancelada', 'Mercado Libre canceló esta venta: no la envíes y regresa la pieza al piso.', 'Ya la regresé'];
+  if (v.estado === 'cancelada' && v.apartada) return ['cancelada', 'Mercado Libre canceló esta venta: no la envíes y regresa la pieza al piso.', 'Ya la regresé'];
+  // #1161: nadie la había marcado como apartada; si alguien la sacó sin marcarla, que la regrese.
+  if (v.estado === 'cancelada') return ['cancelada', 'Mercado Libre la canceló antes de que la apartaran: no hay nada que enviar. Si ya la habías sacado del piso, regrésala.', 'Enterado'];
   if (v.conflicto) return ['mal', 'No había existencia en tienda: cancela la venta en Mercado Libre y avisa al comprador.', 'Ya la cancelé en ML'];
   return ['', 'Sácala del piso de venta y empácala para el envío.', 'Ya la aparté'];
 }
@@ -166,7 +175,8 @@ async function validar(t, boton) {
 }
 
 function filaTransferencia(t) {
-  const motivo = t.estado === 'no_coincide' ? 'El CEP de Banxico existe pero no coincide con el monto o la cuenta capturados.' : 'Banxico no encontró esta transferencia.';
+  const motivo = t.estado === 'no_coincide' ? 'El CEP de Banxico existe pero no coincide con el monto o la cuenta capturados.'
+    : t.estado === 'sin_banco' ? 'Sin banco: se cobró con «Otro banco» y Banxico no la puede consultar.' : 'Banxico no encontró esta transferencia.';   // #1161
   const boton = h('button', { type: 'button', class: 'relleno' }, 'Ya llegó: validar a mano');
   boton.addEventListener('click', () => validar(t, boton));
   return h('div', { class: 'venta mal', style: 'grid-template-columns: 1fr' },
@@ -183,7 +193,7 @@ function filaTransferencia(t) {
 // Cada sección se lee por separado: si una falla, las demás se siguen pintando.
 const erroresFila = {};   // por id de solicitud: sobrevive a un repintado
 const firmas = {};        // JSON de lo último pintado: si nada cambió no se repinta (y no se borra un error a la vista)
-const conteos = { ml: 0, apartados: 0, descuentos: 0, cancelaciones: 0, acceso: 0, precios: 0, rechazadas: 0, sinexistencia: 0 };   // sinexistencia es informativa: nunca suma al título
+const conteos = { ml: 0, apartados: 0, traspasos: 0, descuentos: 0, cancelaciones: 0, acceso: 0, precios: 0, rechazadas: 0, sinexistencia: 0 };   // sinexistencia es informativa: nunca suma al título
 const fallas = {};
 let ultimaFalla = '';
 function mostrarFallas() {
@@ -252,6 +262,9 @@ function filaCancelacion(s) {
     devolucion ? h('div', {}, h('b', {}, s.resumen ?? 'una pieza')) : null,
     h('div', {}, `Ticket ${String(s.venta_id ?? '').slice(0, 8)} · `, h('b', {}, s.total == null ? '—' : pesos(s.total)),
       ` · vendido ${s.venta_creado_en ? fecha(s.venta_creado_en) : '—'}`),
+    // #1161 (DIN-09): de qué tienda y caja saldría el dinero, y cuánto
+    s.tienda_nombre ? h('div', {}, `${s.tienda_nombre} · ${s.caja || 'sin caja'}`, s.por_devolver != null ? ' · devolvería ' : '',
+      s.por_devolver != null ? h('b', {}, pesos(s.por_devolver)) : null) : null,
     h('div', { class: 'motivo' }, s.motivo),
   ], aprobarRechazar(s));
 }
@@ -368,13 +381,24 @@ function filaApartado(clave, a) {
   const [accion, etiqueta, texto] = PASOS[clave];
   const boton = h('button', { type: 'button', class: 'relleno' }, etiqueta);
   boton.addEventListener('click', () => marcarApartado(a, accion, boton));
+  // #1118: compra pagada con tarjeta que espera confirmación en piso. Si la pieza no aparece, «No la encuentro» la quita del pedido y le
+  // reembolsa al cliente (el servidor decide si aplica; aquí solo se pregunta antes).
+  let falta = null;
+  if (a.en_linea) {
+    falta = h('button', { type: 'button' }, 'No la encuentro');
+    falta.addEventListener('click', () => {
+      if (confirm('¿Segura que no está? Se le reembolsará al cliente y se avisará a gerencia.')) marcarApartado(a, 'faltante', falta);
+    });
+  }
   return h('div', { class: 'venta' },
     h('img', { src: `/api/foto/${encodeURIComponent(a.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }),
     h('div', {},
       h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, a.codigo), ' · ', a.nombre),
       h('div', { class: 'nota' }, `${a.cantidad} ${a.cantidad === 1 ? 'pieza' : 'piezas'} · P-${a.folio} · ${a.canal} · ahora en ${a.tienda_nombre}`),
+      a.en_linea ? h('div', { class: 'ok' }, 'Pagado en línea') : null,
+      a.en_linea ? h('div', { class: 'nota' }, `WhatsApp del cliente: ${a.telefono}`) : null,
       h('div', { class: 'accion' }, texto(a)),
-      h('div', { class: 'botones' }, boton)));
+      h('div', { class: 'botones' }, boton, falta)));
 }
 function pintarApartados(listas) {
   const grupos = Object.keys(PASOS).filter((k) => (listas[k] ?? []).length);
@@ -385,6 +409,59 @@ function pintarApartados(listas) {
   $('l-apartados').replaceChildren(...grupos.flatMap((k) => [h('h3', {}, `${titulos[k]} (${listas[k].length})`), ...listas[k].map((a) => filaApartado(k, a))]));
 }
 
+// Traspasos (#1141): una tienda le pide una pieza a otra. Cada paso es un toque; el servidor condiciona la transición en SQL, así que dos cajas a la vez cuentan una.
+const PASOS_TRASPASO = {
+  mandar: ['Ya la mandé', 'relleno'], 'no-encuentro': ['No la encuentro', ''], 'no-mando': ['No la mando', ''],
+  cancelar: ['Cancelar solicitud', ''], llego: ['Ya llegó', 'relleno'], 'no-llego': ['No llegó', ''],
+};
+const MOTIVO_TRASPASO = { ya_no_hay: 'Ya no había: se vendió antes de mandarla.', no_encuentro: 'No la encontraron.', no_mando: 'No la mandan.' };
+function textoTraspaso(t) {
+  const cuando = t.cantidad === 1 ? 'esta pieza' : `${t.cantidad} piezas`;
+  if (t.situacion === 'pedida') return `${t.destino_nombre} te pide ${cuando}: mándala. Hasta que la mandes no se aparta ni se descuenta nada.`;
+  if (t.situacion === 'en_camino') return `Va de ${t.origen_nombre} a ${t.destino_nombre}. Cuando la tengas en la mano, márcala: hasta entonces no es de ninguna tienda.`;
+  if (t.situacion === 'rechazada') return `${t.origen_nombre} no la mandó. ${MOTIVO_TRASPASO[t.motivo] ?? ''}`;
+  return `Gerencia marcó que no llegó: la pieza regresó a ${t.origen_nombre}.`;
+}
+async function marcarTraspaso(t, accion, boton) {
+  if (accion === 'no-llego' && !confirm(`¿Segura que no llegó? La pieza regresa a la existencia de ${t.origen_nombre}.`)) return;
+  boton.disabled = true;
+  $('error').textContent = '';
+  let falla = '';
+  try {
+    const r = await fetch(`/api/traspasos/${encodeURIComponent(t.id)}/${accion}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    if (!r.ok) falla = (await r.json().catch(() => ({}))).error ?? `Error ${r.status}`;
+  } catch (error) {
+    falla = `No se pudo marcar: ${error.message}. Intenta otra vez.`;
+  }
+  await cargar();
+  if (falla) $('error').textContent = falla;
+}
+function filaTraspaso(t) {
+  const botones = t.acciones.map((a) => {
+    const [texto, clase] = PASOS_TRASPASO[a];
+    const b = h('button', { type: 'button', class: clase || null }, texto);
+    b.addEventListener('click', () => marcarTraspaso(t, a, b));
+    return b;
+  });
+  // T3-09 (#1161): cuánto lleva esperando (pedida o en camino); pasado su plazo se resalta y lo dice. Nada vence solo.
+  const espera = t.dias === undefined ? '' : ` · ${t.atrasado ? '⚠ ' : ''}${t.situacion === 'pedida' ? 'pedida hace' : 'en camino hace'} ${t.dias < 1 ? 'menos de un día' : `${t.dias} día${t.dias === 1 ? '' : 's'}`}`;
+  return h('div', { class: `venta${t.situacion === 'rechazada' || t.situacion === 'no_llego' || t.atrasado ? ' mal' : ''}` },
+    h('img', { src: `/api/foto/${encodeURIComponent(t.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }),
+    h('div', {},
+      h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, t.codigo), ' · ', t.nombre),
+      h('div', { class: 'nota' }, `${t.cantidad} ${t.cantidad === 1 ? 'pieza' : 'piezas'} · de ${t.origen_nombre} a ${t.destino_nombre} · pidió ${t.pedido_por_nombre}${espera}`),
+      t.nota ? h('div', { class: 'nota' }, `Nota: ${t.nota}`) : null,
+      h('div', { class: 'accion' }, textoTraspaso(t)),
+      botones.length ? h('div', { class: 'botones' }, ...botones) : null));
+}
+function pintarTraspasos(lista) {
+  // Lo que cuenta en el título es lo que esta cuenta puede resolver ahora: mandar o recibir.
+  conteos.traspasos = lista.filter((t) => t.acciones.includes('mandar') || t.acciones.includes('llego')).length;
+  $('traspasos').hidden = lista.length === 0;
+  $('t-traspasos').textContent = `Traspasos entre tiendas (${lista.length})`;
+  $('l-traspasos').replaceChildren(...lista.map(filaTraspaso));
+}
+
 async function cargarMl() {
   try {
     const r = await fetch('/api/avisos');
@@ -393,8 +470,11 @@ async function cargarMl() {
     const { ventas_ml, transferencias = [] } = cuerpo;
     fallas.ml = '';
     pintarApartados(cuerpo);
+    pintarTraspasos(cuerpo.traspasos ?? []);
     $('transferencias').hidden = transferencias.length === 0;
     $('lista-transferencias').replaceChildren(...transferencias.map(filaTransferencia));
+    // #1161: las sucursales no atienden Mercado Libre (`ml: false`): la sección no se muestra.
+    for (const id of ['t-ml', 'nota-ml', 'lista']) $(id).hidden = cuerpo.ml === false;
     $('lista').replaceChildren(...(ventas_ml.length ? ventas_ml.map(fila)
       : [h('div', { class: 'vacio' }, 'Nada por atender.')]));
     conteos.ml = ventas_ml.length + transferencias.length;
@@ -443,14 +523,24 @@ async function prepararPush() {
       if (await Notification.requestPermission() !== 'granted') throw new Error('sin permiso; actívalas en Ajustes → Notificaciones → Avisos');
       await navigator.serviceWorker.ready;
       const llave = Uint8Array.from(atob(clave.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-      const suscripcion = await registro.pushManager.getSubscription()
-        ?? await registro.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: llave });
-      const g = await fetch('/api/push/suscripcion', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(suscripcion),
-      });
-      const cuerpo = await g.json().catch(() => ({}));
-      if (!g.ok) throw new Error(cuerpo.error ?? `Error ${g.status}`);
-      estado(cuerpo.prueba ? 'Listo: te mandamos una notificación de prueba.' : 'Guardado, pero la prueba no salió. Revisa los logs del Worker.');
+      const suscribir = () => registro.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: llave });
+      const guardar = async (suscripcion, reemplaza) => {
+        const g = await fetch('/api/push/suscripcion', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...suscripcion.toJSON(), reemplaza }),
+        });
+        const cuerpo = await g.json().catch(() => ({}));
+        if (!g.ok) throw new Error(cuerpo.error ?? `Error ${g.status}`);
+        return cuerpo;
+      };
+      const previa = await registro.pushManager.getSubscription();
+      let cuerpo = await guardar(previa ?? await suscribir());
+      // #1104: si el servicio rechaza la suscripción de antes (p. ej. cambió la llave VAPID), se renueva una sola vez.
+      if (!cuerpo.prueba && previa) {
+        await previa.unsubscribe();
+        cuerpo = await guardar(await suscribir(), previa.endpoint);
+      }
+      estado(cuerpo.prueba ? 'Listo: te mandamos una notificación de prueba.'
+        : `Guardado, pero la prueba no salió: el servicio de notificaciones respondió ${cuerpo.estado}${cuerpo.detalle ? ` (${cuerpo.detalle})` : ''}. Avísale a soporte con este mensaje.`);
     } catch (error) {
       estado(`No se pudo: ${error.message}`);
     }

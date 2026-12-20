@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>El Dolarón — dinero</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --rojo:#D72B32; --verde:#1b7a3a; --linea:#dfe3ea; --suave:#5b6478; }
   * { box-sizing:border-box; }
@@ -24,7 +27,7 @@
   button:disabled { opacity:.6; }
   #estado { min-height:20px; color:var(--suave); font-size:14px; }
   #estado:empty { display:none; }
-  #estado.error { color:var(--rojo); }
+  #estado.error, #estado-saldo.error, #estado-desde.error { color:var(--rojo); }
   .tienda { border:1px solid var(--linea); border-radius:10px; padding:12px; display:grid; gap:10px; }
   .tienda + .tienda { margin-top:10px; }
   .resumen { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
@@ -32,7 +35,7 @@
   .total { font-size:24px; font-weight:750; font-variant-numeric:tabular-nums; }
   .suave { color:var(--suave); font-size:13px; }
   .panel { display:grid; gap:10px; border-top:1px solid var(--linea); padding-top:10px; }
-  .corte { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--linea); }
+  .corte { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--linea); min-height:44px; cursor:pointer; }   /* #1161: todo el renglón es el toque */
   .corte input { width:24px; min-height:24px; flex:none; }
   .corte span { flex:1; font-size:14px; }
   .corte b { font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -64,7 +67,7 @@
 <main>
   <section>
     <h2>Efectivo de gerencia</h2>
-    <div id="saldo"></div>
+    <div id="saldo"><p class="suave">Cargando…</p></div>
     <div id="acciones" class="campos" hidden>
       <button type="button" data-forma="deposito">Depósito al banco</button>
       <button type="button" data-forma="otro" class="claro">Otro movimiento</button>
@@ -87,11 +90,15 @@
         <button type="button" class="claro" id="cancelar-forma">Cancelar</button>
       </div>
     </form>
+    <!-- #1161: lo que responden depósito, movimiento y arqueo se ve aquí, junto al botón, no en otra sección -->
+    <p id="estado-saldo" role="status" aria-live="polite"></p>
   </section>
   <section>
     <h2>Pendiente de recoger</h2>
     <p id="estado" role="status" aria-live="polite"></p>
-    <div id="tiendas"></div>
+    <!-- DAT-04 (#1161): cajas con ventas o retiros que ningún corte ha contado en más de un día -->
+    <div id="sin-corte" class="panel" role="status" hidden></div>
+    <div id="tiendas"><p class="suave">Cargando…</p></div>
   </section>
   <section id="seccion-desde">
     <h2>Contar desde</h2>
@@ -100,6 +107,7 @@
       <label>Fecha<input id="desde" type="date"></label>
       <button id="guardar-desde" type="button" style="align-self:end">Guardar fecha</button>
     </div>
+    <p id="estado-desde" role="status" aria-live="polite"></p>
   </section>
   <section>
     <h2>Recolecciones</h2>
@@ -120,7 +128,7 @@ const pesos = (centavos) => (centavos / 100).toLocaleString('es-MX', { style:'cu
 const escapar = (texto) => String(texto).replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 const fechaHora = (iso) => new Date(iso).toLocaleString('es-MX', { timeZone:'America/Mexico_City', dateStyle:'short', timeStyle:'short' });
 const dia = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone:'America/Mexico_City' }).format(new Date(iso));
-const aviso = (texto, error = false) => { $('estado').textContent = texto; $('estado').classList.toggle('error', error); };
+const aviso = (texto, error = false, donde = 'estado') => { $(donde).textContent = texto; $(donde).classList.toggle('error', error); };
 const signo = (n) => (n > 0 ? '+' : '') + pesos(n);
 const clase = (n) => (n < 0 ? 'falta' : n > 0 ? 'sobra' : '');
 let datos = null;
@@ -170,8 +178,25 @@ function pintarHistorial() {
     <td data-label="Nota">${escapar(m.nota || '—')}</td></tr>`).join('') || '<tr><td>Todavía no hay movimientos.</td></tr>';
 }
 
+// DAT-04 (#1161): «Caja 3 (Soledad): 1 venta y 1 retiro sin corte desde el 29/09 10:05 p. m.». Solo avisa; el corte se hace en esa caja.
+const cuantos = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+function textoSinCorte(c) {
+  const partes = [[c.ventas, 'venta', 'ventas'], [c.retiros, 'retiro', 'retiros'], [c.devoluciones, 'devolución', 'devoluciones'], [c.apartados, 'anticipo o abono', 'anticipos o abonos']]
+    .filter(([n]) => n > 0).map(([n, uno, varios]) => cuantos(n, uno, varios));
+  const lista = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : partes[0];
+  return `${c.caja} (${c.tienda_nombre}): ${lista} sin corte desde el ${fechaHora(c.desde)}${c.ultimo_corte ? ` · último corte ${fechaHora(c.ultimo_corte)}` : ' · nunca ha hecho corte'}`;
+}
+function pintarSinCorte() {
+  const cajas = datos.sin_corte ?? [];   // un servidor anterior no lo manda
+  $('sin-corte').hidden = !cajas.length;
+  $('sin-corte').innerHTML = cajas.length ? `<b>Cajas sin corte de más de un día</b>
+    <p class="suave">Ese dinero no está en ningún corte ni en ninguna recolección. Pide que hagan el corte en esa caja.</p>
+    <ul>${cajas.map((c) => `<li>${escapar(textoSinCorte(c))}</li>`).join('')}</ul>` : '';
+}
+
 function pintar() {
   pintarSaldo();
+  pintarSinCorte();
   pintarHistorial();
   $('seccion-desde').hidden = !datos.puede_escribir;
   $('desde').value = dia(datos.desde);
@@ -326,7 +351,7 @@ $('forma').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target, boton = f.querySelector('button[type=submit]'), clave = abierta;
   const tipo = clave === 'otro' ? f.elements.tipo.value : clave;
-  boton.disabled = true; aviso('');
+  boton.disabled = true; aviso('', false, 'estado-saldo');
   try {
     const llave = clave === 'otro' ? `otro:${tipo}` : clave;
     formaIds[llave] ||= crypto.randomUUID();
@@ -339,8 +364,8 @@ $('forma').addEventListener('submit', async (e) => {
     delete formaIds[llave]; cerrarForma();
     await cargar();
     aviso(esArqueo ? 'Arqueo registrado.' : cuerpo.cuenta === false
-      ? 'Quedó registrado. Es anterior al último arqueo, así que no mueve el saldo.' : 'Movimiento registrado.');
-  } catch (error) { aviso(error.message, true); }
+      ? 'Quedó registrado. Es anterior al último arqueo, así que no mueve el saldo.' : 'Movimiento registrado.', false, 'estado-saldo');
+  } catch (error) { aviso(error.message, true, 'estado-saldo'); }
   boton.disabled = false;
 });
 $('guardar-desde').addEventListener('click', async () => {
@@ -349,10 +374,11 @@ $('guardar-desde').addEventListener('click', async () => {
     const r = await fetch('/api/dinero/desde', { method:'PUT', headers:{ 'content-type':'application/json' }, body:JSON.stringify({ desde:$('desde').value }) });
     const cuerpo = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(cuerpo.error || 'No se pudo guardar la fecha.');
-    await cargar(); aviso('Fecha guardada.');
-  } catch (error) { aviso(error.message, true); }
+    await cargar(); aviso('Fecha guardada.', false, 'estado-desde');
+  } catch (error) { aviso(error.message, true, 'estado-desde'); }
 });
-cargar().catch((e) => aviso(e.message, true));
+cargar().catch((e) => { $('saldo').innerHTML = $('tiendas').innerHTML = ''; aviso(e.message, true); });   // #1161: sin «Cargando…» colgado
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

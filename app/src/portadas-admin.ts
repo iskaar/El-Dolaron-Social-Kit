@@ -46,7 +46,9 @@ export async function rutaPortadasAdmin(request: Request, env: Env, pathname: st
       .bind(id).first<{ portada_estado: string | null }>();
     const objeto = pieza && await imagenDePortada(env, id, pieza.portada_estado);
     if (!objeto) return resp({ error: 'Portada no encontrada.' }, 404);
-    return new Response(objeto.body, { headers: { 'content-type': objeto.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'private, no-store' } });
+    // #1161 (SEG-05): abierta sola en una pestaña, una portada nunca corre como página.
+    return new Response(objeto.body, { headers: { 'content-type': objeto.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox' } });
   }
   if (request.method !== 'POST') return null;
   // La pantalla manda lo que mostró: el cambio solo se aplica si la pieza sigue igual (y la portada es la misma).
