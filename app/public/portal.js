@@ -13,6 +13,18 @@ const pesos = (c) => (c / 100).toLocaleString('es-MX', { style:'currency', curre
 const fecha = (iso) => new Date(iso).toLocaleDateString('es-MX', { timeZone:'America/Mexico_City' });
 let perfil = null;   // { nombre, telefono } del socio con sesión (de /api/portal/yo): prellena el formulario de pago con tarjeta
 let auth, sdk, config, confirmacion, verificador, siguiente = null, venceCodigo = 0, codigoTotalMs = 5 * 60_000, reenviarDesde = 0, socioListo = false, saldoCentavos = 0;
+// #1195: el socio aceptó una versión anterior de las bases. Ya no se le detiene: ve las bases vigentes en una caja plegada
+// y las acepta al pedir su código (el servidor registra la aceptación con ese mismo código).
+let basesPendientes = false;
+const BOTON_CODIGO = 'Mostrar mi código para caja', BOTON_CODIGO_Y_BASES = 'Mostrar mi código y aceptar las bases';
+function pintarBasesPendientes(pendientes) {
+  basesPendientes = pendientes;
+  $('bases-nuevas').hidden = !pendientes;
+  if (!pendientes) $('bases-nuevas-detalle').open = false;
+  $('mostrar-codigo').textContent = pendientes ? BOTON_CODIGO_Y_BASES : BOTON_CODIGO;
+  if (pendientes) $('mostrar-codigo').setAttribute('aria-describedby', 'bases-nuevas-nota');
+  else $('mostrar-codigo').removeAttribute('aria-describedby');
+}
 
 // Vale de papel (Issue #258): su QR abre /v#<dígitos>. Se guarda en este teléfono hasta
 // entrar o registrarse, y entonces pasa a la cuenta sin volver a escanear. El código va
@@ -173,13 +185,7 @@ async function cargarCuenta() {
     $('monedero').hidden = true;
     mostrarNavegacionSocio(false);
     $('salir').hidden = false;
-    if (yo.bases_version !== config.bases_version) {
-      $('registro').hidden = false;
-      $('nombre').value = yo.nombre;
-      $('registrar').textContent = 'Aceptar bases vigentes';
-      estado('Lee y acepta las bases vigentes para continuar.');
-      return;
-    }
+    pintarBasesPendientes(yo.bases_version !== config.bases_version);
     guardarReferido(null);
     perfil = { nombre: yo.nombre, telefono: yo.telefono };
     $('titular').textContent = yo.nombre;
@@ -195,7 +201,9 @@ async function cargarCuenta() {
     ubicarCatalogo(true);
     socioListo = true;
     abrirPendientes();
-    await pasarVale();
+    // Pasar un vale sigue pidiendo las bases vigentes: espera en este teléfono hasta que las acepte con su código.
+    if (basesPendientes) { if (valeEnMemoria) estado('Para pasar tu vale a tu cuenta, toca «' + BOTON_CODIGO_Y_BASES + '».'); }
+    else await pasarVale();
   } catch (e) {
     if (!uid || uid !== auth.currentUser?.uid) return;
     ubicarCatalogo(false);
@@ -330,9 +338,11 @@ $('codigo-form').addEventListener('submit', (e) => {
   accion($('mostrar-codigo'), async () => {
     const uid = auth.currentUser?.uid;
     ocultarCodigo();
-    const r = await api('codigo', {});
+    const aceptaBases = basesPendientes;
+    const r = await api('codigo', aceptaBases ? { acepta_bases:true, bases_version:config.bases_version } : {});
     if (!uid || uid !== auth.currentUser?.uid) return;
     if (!/^DC-[A-Za-z0-9_-]{16}$/.test(r.codigo)) throw new Error('No se pudo generar el código. Intenta otra vez.');
+    if (aceptaBases) pintarBasesPendientes(false);   // el servidor ya guardó la aceptación junto con este código
     const digitos = codigoEnDigitos(r.codigo);
     const qr = qrcode(0, 'M'); qr.addData(digitos, 'Numeric'); qr.make();
     // margin 4 = zona muda mínima del estándar; el tamaño lo da el CSS.
@@ -345,6 +355,7 @@ $('codigo-form').addEventListener('submit', (e) => {
     $('codigo-panel').hidden = false;
     if (!$('codigo-dialogo').open) $('codigo-dialogo').showModal();
     cuentaRegresiva(); estado('Muestra tu código en caja.');
+    if (aceptaBases && valeEnMemoria) await pasarVale();
   });
 });
 $('codigo-cerrar').addEventListener('click', () => $('codigo-dialogo').close());
@@ -352,6 +363,10 @@ $('codigo-dialogo').addEventListener('click', (ev) => { if (ev.target === $('cod
 $('dock-codigo').addEventListener('click', () => {
   if (venceCodigo > Date.now() && !$('codigo-panel').hidden) {
     if (!$('codigo-dialogo').open) $('codigo-dialogo').showModal();
+  } else if (basesPendientes) {
+    // El botón «Código» del dock no dice que acepta las bases: lleva al botón que sí lo dice (#1195).
+    $('codigo-form').scrollIntoView({ behavior:'smooth', block:'center' });
+    $('mostrar-codigo').focus({ preventScroll:true });
   } else $('codigo-form').requestSubmit();
 });
 function cuentaRegresiva() {
@@ -523,6 +538,7 @@ try {
   if (!r.ok) throw new Error('El monedero no está disponible. Intenta más tarde.');
   config = await r.json();
   $('texto-bases').textContent = config.bases;
+  $('texto-bases-nuevas').textContent = config.bases;   // #1195: la caja plegada muestra el mismo texto vigente, literal
   $('texto-aviso').textContent = config.aviso;
   $('legal').hidden = !config.bases || !config.aviso;
   $('referido-campo').hidden = !config.referidos;

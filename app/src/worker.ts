@@ -36,6 +36,7 @@ import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './a
 import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
+import { configBienvenida, mandarBienvenida } from './bienvenida-whatsapp.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
 import { mandarCodigoWhatsapp, verificarCodigoWhatsapp, codigoWhatsappListo } from './codigo-whatsapp.ts';
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
@@ -3613,6 +3614,12 @@ export default {
 
       if (pathname === '/api/socios/codigo' && request.method === 'POST')
         return await buscarPorCodigo(request, env);
+      // #1150: bienvenida automática por WhatsApp del socio que esta sesión acaba de registrar.
+      if (pathname === '/api/socios/bienvenida') {
+        if (request.method === 'GET') return configBienvenida(env);
+        if (request.method === 'POST') return await mandarBienvenida(request, env, correo);
+        return json({ error: 'Metodo no permitido.' }, 405);
+      }
       // #1137: código para gastar mandado al WhatsApp del socio; la cajera teclea los 6 dígitos que le dicen.
       if (pathname === '/api/socios/whatsapp' && request.method === 'POST')
         return await mandarCodigoWhatsapp(request, env, correo, tienda);

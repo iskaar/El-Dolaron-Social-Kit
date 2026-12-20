@@ -165,6 +165,9 @@ button.enlace { display:inline; width:auto; min-height:0; margin:0; padding:0; b
 .tarjeta-accion { padding:16px 18px 18px; background:var(--niebla); }
 .tarjeta-accion .nota { margin:0 0 8px; text-align:center; font-size:13px; }
 .tarjeta-accion button { margin-top:4px; }
+.bases-nuevas { margin:0 0 8px; text-align:left; }
+.bases-nuevas summary { cursor:pointer; font-weight:700; min-height:44px; display:flex; align-items:center; }
+.bases-nuevas .texto-legal { max-height:50vh; overflow:auto; margin:8px 0; padding:8px; background:var(--blanco); }
 .minimo-aviso { margin:12px 0 0 !important; padding:9px 11px; background:var(--blanco); border-left:3px solid var(--azul); text-align:left !important; font-size:12.5px !important; line-height:1.4; }
 
 /* Tarjetas de módulo */
