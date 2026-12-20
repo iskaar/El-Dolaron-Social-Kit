@@ -234,5 +234,6 @@ $('actualizar').addEventListener('click', cargar);
 cargar();
 setInterval(() => { if (!document.hidden && !$('texto').value) cargar(); }, 60000);
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

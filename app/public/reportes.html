@@ -335,6 +335,10 @@
     .riel { flex-direction: row; overflow-x: auto; padding-block: 6px; padding-right: max(16px, env(safe-area-inset-right, 0px)); z-index: 6;
       background: var(--pagina); border-bottom: 1px solid var(--borde); scrollbar-width: none; }
     .riel a { white-space: nowrap; padding: 7px 11px; }
+    /* Pista de que hay más pestañas y atajos a la derecha: el borde se desvanece (#1161, UX-09) */
+    .riel, .fila-periodo { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+    .riel { padding-right: max(36px, env(safe-area-inset-right, 0px)); }
+    .fila-periodo .seg { margin-right: 28px; }
     .riel .grupo { display: none; }
     .trabajo { border-left: 0; padding-left: max(16px, env(safe-area-inset-left, 0px)); }
     .filtros { position: static; flex-direction: column; align-items: stretch; gap: 8px; }
@@ -399,7 +403,7 @@
 <header class="barra"><div class="dentro gutter">
   <h1><b>El Dolarón</b> · Reportes</h1>
   <span class="hora" id="actualizado"></span>
-  <a href="/admin">← Cola de revisión</a>
+  <a href="/admin">← Ajustes</a>
   <a href="/cm">Centro de mando</a>
   <a href="/clientes">Socios</a>
   <a href="/caja">Caja →</a>
@@ -2481,5 +2485,6 @@ pintarPeriodo();
 mostrarVista(true);
 cargarBase();
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

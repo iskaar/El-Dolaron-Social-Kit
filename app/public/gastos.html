@@ -24,6 +24,12 @@
   input,select,textarea { width:100%; min-height:44px; padding:10px; border:1px solid var(--linea); border-radius:8px; color:#1a1f2b; background:white; }
   textarea { resize:vertical; }
   .ancho { grid-column:1/-1; }
+  /* Campo de archivo con texto en español (el nativo sale en el idioma del navegador) (#1161, UX-06) */
+  .selector { position:relative; display:flex; align-items:center; gap:10px; min-height:44px; }
+  .selector input[type=file] { position:absolute; inset:0; width:100%; height:100%; min-height:0; opacity:0; cursor:pointer; padding:0; }
+  .elegir { display:inline-flex; align-items:center; min-height:44px; padding:0 14px; border:1px solid var(--azul); border-radius:8px; color:var(--azul); background:white; font-weight:650; font-size:14px; }
+  .nombre-archivo { color:var(--suave); font-size:13px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .selector input[type=file]:focus-visible ~ .elegir { outline:3px solid #FFD447; outline-offset:2px; box-shadow:0 0 0 1px var(--azul); }
   button { min-height:44px; padding:9px 14px; border:0; border-radius:8px; background:var(--azul); color:white; font-weight:650; cursor:pointer; }
   button:disabled { opacity:.6; }
   a.ver { display:inline-block; margin-right:8px; padding:7px 4px; color:var(--azul); font-size:13px; font-weight:650; }
@@ -72,7 +78,7 @@
       <label id="caja-campo" hidden>Caja<select id="caja"><option data-tienda="soledad">Caja 1</option><option data-tienda="soledad">Caja 2</option><option data-tienda="soledad">Caja 3</option></select></label>
       <label>¿De qué tienda es?<select id="tienda" required></select></label>
       <label class="ancho">Nota<textarea id="nota" maxlength="200" rows="2"></textarea></label>
-      <label class="ancho">Comprobante (opcional)<input id="comprobante" type="file" accept="image/*,application/pdf,.xml"></label>
+      <label class="ancho archivo">Comprobante (opcional)<span class="selector"><input id="comprobante" type="file" accept="image/*,application/pdf,.xml"><span class="elegir">Elegir foto o archivo</span><span id="comprobante-nombre" class="nombre-archivo">Ninguno elegido</span></span></label>
       <button class="ancho" id="guardar" type="submit">Registrar gasto</button>
     </form>
     <input id="adjuntar-archivo" type="file" accept="image/*,application/pdf,.xml" hidden aria-label="Elegir comprobante del gasto">
@@ -202,6 +208,7 @@ $('adjuntar-archivo').addEventListener('change', async () => {
 });
 // Mismo id hasta que se guarde: reintentar con mala señal no registra el gasto dos veces.
 let idPendiente = crypto.randomUUID();
+$('comprobante').addEventListener('change', () => { $('comprobante-nombre').textContent = $('comprobante').files[0]?.name || 'Ninguno elegido'; });   // (#1161, UX-06)
 $('formulario').addEventListener('submit', async (e) => {
   e.preventDefault();
   const boton = $('guardar'); boton.disabled = true; $('estado').textContent = '';
@@ -215,7 +222,7 @@ $('formulario').addEventListener('submit', async (e) => {
     if (!r.ok) throw new Error(datos.error || 'No se pudo registrar.');
     const id = idPendiente, archivo = $('comprobante').files[0];
     idPendiente = crypto.randomUUID();
-    $('comprobante').value = '';
+    $('comprobante').value = ''; $('comprobante-nombre').textContent = 'Ninguno elegido';
     $('importe').value = ''; $('nota').value = ''; $('categoria').value = '';
     if (cuerpo.origen === 'fuera') $('tienda').value = '';
     $('estado').textContent = 'Gasto registrado.';

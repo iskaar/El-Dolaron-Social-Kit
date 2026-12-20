@@ -125,5 +125,6 @@
   </section>
 </main>
 <script type="module" src="/pieza.js"></script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>
