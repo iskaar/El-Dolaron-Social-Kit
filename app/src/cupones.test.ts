@@ -1,7 +1,7 @@
 // node --test src/cupones.test.ts: devolver en cupón en lugar de dinero (Issue #330).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { tienda, PRODUCTO } from './prueba-d1.ts';
+import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 
 const FONDO = 50000;
 
@@ -94,5 +94,25 @@ test('cupón manual: gerencia lo emite directo; un reenvío no emite dos', async
     const fila = t.db.prepare('select venta_id, aprobado_por, restante from vales_dolarones where id = ?').get(id)!;
     assert.equal(fila.venta_id, null);
     assert.equal(fila.restante, 15000);
+  } finally { t.db.close(); }
+});
+
+test('#1161 CAJA-03: cupón manual con PIN de gerencia: los fallos cuentan por caja y no bloquean el PIN del dueño para entrar', async () => {
+  const t = tienda();
+  try {
+    t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, caja, tienda, creado_en, actualizado_en) values
+      ('compu@prueba.mx', 'Computadora', 'computadora', 1, '', 'soledad', '', ''), ('ana@prueba.mx', 'Ana', 'cajero', 1, '', 'soledad', '', '')`).run();
+    await t.pedir('/api/cuentas/pin', { correo: DUENO, pin: '111222' }, 'PUT');
+    await t.pedir('/api/cuentas/pin', { correo: 'ana@prueba.mx', pin: '482913' }, 'PUT');
+    (t.env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = 'compu@prueba.mx';
+    const ana = { 'x-cajero': (await t.pedir('/api/cajeros/entrar', { correo: 'ana@prueba.mx', pin: '482913' })).cuerpo.token as string };
+    const cupon = (pin: string) => t.pedir('/api/cupones', { id: crypto.randomUUID(), importe: 15000, motivo: 'cortesía', aprobador: DUENO, pin, caja: 'Caja 1' }, 'POST', ana);
+    for (let i = 0; i < 6; i++) assert.notEqual((await cupon('000000')).status, 201);
+    assert.equal((await cupon('111222')).status, 423, 'en esta caja queda bloqueado para aprobar');
+    const fila = t.db.prepare('select pin_fallos, pin_bloqueo from usuarios where correo = ?').get(DUENO) as any;
+    assert.equal(fila.pin_fallos, 0);
+    assert.ok(!fila.pin_bloqueo || fila.pin_bloqueo <= new Date().toISOString(), 'su PIN de acceso no se bloqueó');
+    assert.equal((await t.pedir('/api/cajeros/entrar', { correo: DUENO, pin: '111222' })).status, 201);
+    assert.equal(t.db.prepare('select caja from intentos_aprobacion where correo = ?').get(DUENO)!.caja, 'Caja 1');
   } finally { t.db.close(); }
 });
