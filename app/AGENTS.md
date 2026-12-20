@@ -20,7 +20,7 @@ Las instrucciones explícitas vigentes del usuario prevalecen. El plan describe 
 - Denegar acceso por defecto; verificar host, identidad, rol y alcance en servidor. Mantener separados usuarios, terminales, portal público y entornos.
 - No leer, mostrar ni confirmar .dev.vars, .env*, credenciales o exportaciones privadas. No copiar sesiones, PINs o tokens de producción al sandbox.
 - Mantener rutas, respuestas API, almacenamiento de navegador y ventas pendientes compatibles. No borrar IndexedDB/caché para ocultar una falla. Respetar instalación/actualización del service worker y uso sin red.
-- Migraciones: archivo nuevo `app/migracion-NNN-*.sql`, aditivo, con la instrucción de ejecución en su encabezado; Isaac lo corre en sandbox y luego en prod ANTES del deploy. `npm run desplegar -- <destino> --migracion NNN` hace migración, deploy y humo en ese orden ([operación](../docs/OPERACION-Y-ENTREGAS.md)); no cambia quién lo autoriza. No hay tabla de registro. No editar SQL ya ejecutado ni renumerar. Las pruebas (`src/prueba-d1.ts`) y `npm run db:local` aplican schema + todas las migraciones: una base vacía debe quedar completa.
+- Migraciones: archivo nuevo `app/migracion-NNN-*.sql`, aditivo, con la instrucción de ejecución en su encabezado; se corre primero en sandbox (el agente puede hacerlo solo) y luego en prod (solo con instrucción de Isaac), siempre ANTES del deploy. `npm run desplegar -- <destino> --migracion NNN` hace migración, deploy y humo en ese orden ([operación](../docs/OPERACION-Y-ENTREGAS.md)); no cambia quién lo autoriza. No hay tabla de registro. No editar SQL ya ejecutado ni renumerar. Las pruebas (`src/prueba-d1.ts`) y `npm run db:local` aplican schema + todas las migraciones: una base vacía debe quedar completa.
 - Conservar manejo de errores, validación, accesibilidad y calibración de hardware al mover código. Reutilizar venta.js y módulos existentes.
 - Quien cambie un flujo, botón o mensaje de la caja actualiza `app/public/ayuda-contenido.js` (guía «¿Cómo se hace?») en el mismo PR; `src/ayuda.test.ts` falla si un texto citado ya no existe en su pantalla.
 - Un PR por arreglo o extracción coherente. No añadir dependencias, servicios, automatización de publicación ni credenciales para implementar este plan; una propuesta de capacidad no es autorización.
@@ -29,6 +29,24 @@ Las instrucciones explícitas vigentes del usuario prevalecen. El plan describe 
 
 Ejecutar siempre python tools/validate_assets.py desde raíz. Para código/configuración de app, ejecutar npm test y npm run typecheck desde app/; añadir la evidencia específica de la tabla del runbook. Una regresión significativa necesita prueba del fallo; no basta probar el nuevo helper aislado. No debilitar assertions, permisos o fixtures para conseguir verde. El doble SQLite no sustituye toda la semántica de D1.
 
-Resolver decisiones rutinarias dentro del Issue sin pedir aprobación repetida. Escalar cuando falte una decisión de negocio, se contradiga un contrato, se requiera infraestructura/costo fuera del alcance o haya una operación remota sin autorización vigente. Preparar primero diagnóstico y propuesta revisables; explicar la regla concreta que exige la decisión. No desplegar, migrar remoto, cambiar Access ni hacer force push sin instrucción explícita vigente de Isaac.
+Resolver decisiones rutinarias dentro del Issue sin pedir aprobación repetida. Escalar cuando falte una decisión de negocio, se contradiga un contrato, se requiera infraestructura/costo fuera del alcance o haya una operación remota sin autorización vigente. Preparar primero diagnóstico y propuesta revisables; explicar la regla concreta que exige la decisión. No desplegar ni migrar en producción, cambiar Access ni hacer force push sin instrucción explícita vigente de Isaac; el sandbox sigue la tabla de «Qué hace el agente sin preguntar».
 
-Si se acerca el límite de sesión, cerrar la unidad y dejar continuidad en GitHub siguiendo el runbook. Informar por separado lo implementado, lo probado y lo pendiente. Abrir PR enlazado al Issue; con CI verde el agente lo mergea (Isaac es el único revisor) y deja el despliegue y las migraciones remotas a Isaac. main queda publicable. No marcar realizado un paso del plan porque solo se escribió documentación.
+Si se acerca el límite de sesión, cerrar la unidad y dejar continuidad en GitHub siguiendo el runbook. Informar por separado lo implementado, lo probado y lo pendiente. Abrir PR enlazado al Issue; con CI verde el agente lo mergea (Isaac es el único revisor), salvo lo que la tabla de «Qué hace el agente sin preguntar» reserva a Isaac, y deja el despliegue y las migraciones de producción a Isaac. main queda publicable. No marcar realizado un paso del plan porque solo se escribió documentación.
+
+## Qué hace el agente sin preguntar
+
+Aprobado por Isaac el 20/12/2026 (Issue #1195).
+
+| El agente lo hace solo | Siempre necesita a Isaac |
+| --- | --- |
+| Mergear con CI verde | Despliegues y migraciones de producción |
+| Desplegar y migrar en sandbox | Cloudflare Access y secretos |
+| Lecturas de producción (lista de despliegues, lecturas de D1) | Reglas de dinero, precios, permisos o bonos |
+| Actualizar PRs con `main` y resolver conflictos | Lo que ve el cliente: anuncios, publicaciones, plantillas de WhatsApp, texto legal |
+| Cerrar PRs sin movimiento en 30 días, con nota y rama conservada | Gasto: presupuesto de anuncios, generaciones de pago |
+
+**Manda la columna derecha.** Un PR que toca reglas de dinero, precios, permisos o bonos, lo que ve el cliente o secretos no lo mergea el agente aunque el CI esté verde: lo deja listo, en sandbox si aplica, y espera a Isaac. Lo mismo si hay duda de en qué columna cae.
+
+- Antes de mergear, actualizar el PR con `main` y esperar su CI.
+- Las lecturas de producción son solo lectura (nada de `INSERT`, `UPDATE` ni `DELETE`) y lo leído no se copia a Issues, PRs ni commits: el repo es público.
+- El sandbox no recibe sesiones, PINs, tokens ni datos de clientes de producción.
