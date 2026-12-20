@@ -1,10 +1,10 @@
 -- Cajas de mayoreo (Issue #1134): una caja con tamaño y precio fijos que se arma en Soledad, se publica con su manifiesto y se vende completa. Aditiva.
 -- Es un bulto con `destino = 'mayoreo'` que se queda ABIERTO: sus piezas ya salieron de la existencia de Soledad (quedan retenidas) y nunca se
 -- cierra ni se recibe. El manifiesto es `bulto_lineas`; esta tabla solo guarda el tamaño y, al publicar, el precio y las piezas anunciadas.
--- Número 102: la 101 la usa el PR #1132.
+-- Número 122 (#1134 la numeró 102; main ocupó la 102 y llega a la 121, y la 106 la usa el PR #1151). Mismo SQL que la antigua 102: el sandbox ya la tiene aplicada con ese número.
 -- Isaac ejecuta ANTES del deploy (la pantalla de bultos y el catálogo público leen esta tabla), primero en sandbox y luego en producción:
--- npx wrangler d1 execute el-dolaron-sandbox --remote --config wrangler.sandbox.jsonc --file=migracion-102-mayoreo.sql
--- npx wrangler d1 execute el-dolaron --remote --file=migracion-102-mayoreo.sql
+-- npx wrangler d1 execute el-dolaron-sandbox --remote --config wrangler.sandbox.jsonc --file=migracion-122-mayoreo.sql
+-- npx wrangler d1 execute el-dolaron --remote --file=migracion-122-mayoreo.sql
 
 create table if not exists bulto_mayoreo (
   bulto_id text primary key references bultos(id),

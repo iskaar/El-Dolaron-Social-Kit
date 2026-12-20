@@ -28,7 +28,7 @@ async function clic(ruta, { method = 'GET', agente = PERSONA, headers = {}, fall
 }
 
 test('cada tienda y origen válidos: 302 al grupo correcto y un evento grupo_clic con tienda, origen y utm saneados', async () => {
-  for (const [tienda, grupo] of Object.entries(GRUPOS)) for (const origen of ['bot', 'pagina']) {
+  for (const [tienda, grupo] of Object.entries(GRUPOS)) for (const origen of ['bot', 'pagina', 'alta']) {
     const { r, eventos } = await clic(`/g/${tienda}/${origen}?utm_source=FaceBook&utm_campaign=dic-26&utm_content=Video%201%3Cx%3E&otro=1`);
     assert.equal(r.status, 302);
     assert.equal(r.headers.get('location'), grupo);

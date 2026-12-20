@@ -1,5 +1,5 @@
 // Consultas de /reportes y los helpers de fecha de la tienda. /tablero (Issue #610) reutiliza lo exportado.
-import { lineasNetas } from './netas.ts';
+import { lineasNetas, acreditadaSql } from './netas.ts';
 import { tramoDeDias, TRAMOS_ANTIGUEDAD, sumarDias } from '../public/graficas.js';
 import { TIENDAS, TIENDA_CENTRAL, cajasDe, esTienda, type Tienda } from './cuentas.ts';
 import { sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql } from './existencias.ts';
@@ -223,7 +223,7 @@ export async function diasEnVentaPorCategoria(env: Env, tienda: Tienda | null = 
   // Diferido a proposito en CONTRATO-ESCANER.md hasta que hubiera ventas reales.
   const { results } = await env.DB.prepare(
     `select coalesce(nullif(p.categoria, ''), 'sin categoria') as categoria,
-       avg(julianday(substr(v.creado_en, 1, 10)) - julianday(substr(p.creado_en, 1, 10))) as dias_promedio,
+       avg(julianday(${diaTienda('v.creado_en')}) - julianday(${diaTienda('p.creado_en')})) as dias_promedio,   -- dia de la tienda, no UTC (#1161)
        count(*) as n
      from venta_lineas l join ventas v on v.id = l.venta_id join productos p on p.id = l.producto_id
      where v.cancelada = 0 and p.sin_inventario = 0 and l.cantidad > l.cancelada_cantidad and l.propietario = 'dolaron'${tienda ? ` and v.tienda = '${tienda}'` : ''}
@@ -255,8 +255,12 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
   const pedida = url.searchParams.get('tienda') ?? '';
   if (pedida && !esTienda(pedida)) return json({ error: 'Tienda invalida.' }, 400);
   const tienda: Tienda | null = esTienda(pedida) ? pedida : null;
-  const deTienda = tienda ? ` and v.tienda = '${tienda}'` : '';          // sobre ventas con alias v
-  const deTiendaSola = tienda ? ` and tienda = '${tienda}'` : '';        // sobre ventas sin alias
+  // #1142: las ventas de una tienda son las que se le ACREDITAN (la que atendió al cliente); lo de la caja (forma de pago, cancelaciones, descuentos,
+  // horas) sigue siendo de la tienda que cobró. La clave sale de TIENDAS: segura en el SQL.
+  const deTienda = tienda ? ` and ${acreditadaSql('v')} = '${tienda}'` : '';          // sobre ventas con alias v
+  const deTiendaSola = tienda ? ` and ${acreditadaSql('ventas')} = '${tienda}'` : '';  // sobre ventas sin alias
+  const deTiendaCaja = tienda ? ` and v.tienda = '${tienda}'` : '';
+  const deTiendaCajaSola = tienda ? ` and tienda = '${tienda}'` : '';
   const deCajas = (columna: string) => tienda ? ` and ${columna} in (${cajasDe(tienda).map((c) => `'${c}'`).join(', ')})` : '';
   const pedidas: string[] = url.searchParams.has('partes') ? (url.searchParams.get('partes') ?? '').split(',').filter(Boolean) : [...PARTES_REPORTE];
   const mala = pedidas.find((x) => !PARTES_REPORTE.includes(x));
@@ -310,7 +314,7 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
 
   // Lo cobrado en dinero por forma de pago, y lo pagado con Dolarones como una forma mas.
   correr('forma_pago', async () => {
-    const { results } = await env.DB.prepare(consultaFormaPago(deTienda, deCajas))
+    const { results } = await env.DB.prepare(consultaFormaPago(deTiendaCaja, deCajas))
       .bind(desde, hasta, desde, hasta, desde, hasta)
       .all<{ forma_pago: string; tickets: number; total: number }>();
     return { por_forma_pago: results };
@@ -340,7 +344,7 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
   // Mapa de calor de /reportes: dia de la semana (0 = domingo, como %w) y hora, ambos de la tienda (UTC-6).
   correr('por_hora', async () => {
     const { results } = await env.DB.prepare(
-      `${lineasNetas(`v.creado_en >= ? and v.creado_en < ?${deTienda}`)}
+      `${lineasNetas(`v.creado_en >= ? and v.creado_en < ?${deTiendaCaja}`)}
        select cast(strftime('%w', datetime(creado_en, '-6 hours')) as integer) as dia_semana,
          cast(strftime('%H', datetime(creado_en, '-6 hours')) as integer) as hora,
          count(distinct venta) as tickets, sum(neta) as total
@@ -401,12 +405,12 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
          v.forma_pago, v.cancelada_en, v.cancelada_por, v.motivo_cancelacion,
          (select group_concat(nombre, ' · ') from venta_lineas
           where venta_id = v.id and cantidad > cancelada_cantidad) as piezas, 'ticket' as tipo
-       from ventas v where v.cancelada = 1 and v.creado_en >= ? and v.creado_en < ?${deTienda}
+       from ventas v where v.cancelada = 1 and v.creado_en >= ? and v.creado_en < ?${deTiendaCaja}
        union all
        select d.venta_id, d.importe, d.dolarones, d.forma_pago, d.creado_en, d.autor, d.motivo,
          d.cantidad || ' × ' || l.nombre, 'pieza'
        from devoluciones d join venta_lineas l on l.id = d.linea_id join ventas v on v.id = d.venta_id
-       where v.creado_en >= ? and v.creado_en < ?${deTienda}
+       where v.creado_en >= ? and v.creado_en < ?${deTiendaCaja}
        order by 5 desc`,
     )
       .bind(desde, hasta, desde, hasta)
@@ -460,7 +464,7 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
          sum(case when coalesce(promo, 0) > 0 then 1 else 0 end) as promo_tickets, coalesce(sum(promo), 0) as promo,
          sum(case when coalesce(descuento, 0) - coalesce(promo, 0) > 0 then 1 else 0 end) as otros_tickets,
          coalesce(sum(coalesce(descuento, 0) - coalesce(promo, 0)), 0) as otros
-       from ventas where cancelada = 0 and coalesce(descuento, 0) > 0 and creado_en >= ? and creado_en < ?${deTiendaSola} group by dia order by dia`,
+       from ventas where cancelada = 0 and coalesce(descuento, 0) > 0 and creado_en >= ? and creado_en < ?${deTiendaCajaSola} group by dia order by dia`,
     )
       .bind(desde, hasta)
       .all<{ dia: string; promo_tickets: number; promo: number; otros_tickets: number; otros: number }>();

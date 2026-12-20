@@ -4,7 +4,7 @@
  *
  * Una caja es un bulto con `destino = 'mayoreo'` que se queda ABIERTO: al escanear cada pieza sale de la existencia de Soledad (queda
  * retenida: no se vende suelta ni se publica en Mercado Libre) y «regresar a piso» es la cancelación de siempre. Nunca se cierra ni se
- * recibe (trigger de la migración 102 y rechazos en bultos.ts), así que no cuenta para el reto de bultos ni llega a una sucursal.
+ * recibe (trigger de la migración 122 y rechazos en bultos.ts), así que no cuenta para el reto de bultos ni llega a una sucursal.
  * Aquí viven las reglas propias: tope por tamaño, publicar (queda congelada y sale en el sitio) y despublicar. El manifiesto es
  * `bulto_lineas`; nada se copia.
  */
@@ -290,7 +290,7 @@ export async function ventaDeCajas(env: Env, folios: string[], tienda: string): 
       from bulto_lineas l join productos p on p.id = l.producto_id where l.bulto_id = ? and l.quitada_en is null
       group by p.id order by p.precio desc, p.codigo`).bind(r.caja.bulto_id)
       .all<{ producto_id: string; codigo: string; nombre: string; precio: number; propietario: string; cantidad: number }>();
-    // Publicada = congelada (triggers de la migración 102): las piezas de hoy son las que se anunciaron. Si no cuadran, no se cobra a ciegas.
+    // Publicada = congelada (triggers de la migración 122): las piezas de hoy son las que se anunciaron. Si no cuadran, no se cobra a ciegas.
     if (results.reduce((n, l) => n + l.cantidad, 0) !== r.caja.piezas)
       return { ok: false, status: 409, error: `La caja ${folio} no trae las ${r.caja.piezas} piezas con que se publicó. Despublícala y revísala en «Bultos».` };
     cajas.push(r.caja);

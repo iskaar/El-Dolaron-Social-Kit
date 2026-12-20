@@ -979,7 +979,7 @@ function montarBuscarSocio(respuesta: { ok: boolean; cuerpo: Record<string, unkn
     return elementos.get(id);
   };
   $('socio').value = '#7';
-  const rutinas = runInNewContext(`let socio = null, valesCargados = [], busquedaSocio = 0, cobrando = false, valesPrueba = false, codigoSocio = '', usarTodos = false;
+  const rutinas = runInNewContext(`let socio = null, valesCargados = [], busquedaSocio = 0, cobrando = false, valesPrueba = false, codigoSocio = '', usarTodos = false, whatsappCodigo = false, whatsappEnviado = null;
     ${puerta()}
     ${entre('function pintarSocio()', "$('buscar-socio').addEventListener")}; ({ buscarSocio })`, {
     $, guiaVale, dolares: String, escapar: String, idVenta: 'x', pintar() {}, avisoRojo() {}, ticketEnDuda: () => false, setTimeout, Promise, Date, Math, codigoDeDigitos,

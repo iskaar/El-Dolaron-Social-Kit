@@ -13,6 +13,9 @@ import { etiqueteraLista, noImprime } from './etiquetera.js';
 
 const normalizar = t => String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim();
 export const diaTienda = iso => new Date(iso).toLocaleDateString('en-CA',{timeZone:'America/Mexico_City'});
+/** DAT-05 (#1161): pieza «lista» que sigue sin etiqueta (sin precio o sin código) desde hace más de `DIAS_ATORADA` días: no se cobra con el escáner ni sale en el catálogo. */
+export const DIAS_ATORADA=7;
+export const atorada=(p,ahora=Date.now())=>p.estado_analisis==='listo'&&!p.codigo&&!p.por_aprobar&&Date.parse(p.creado_en)<ahora-DIAS_ATORADA*86400000;
 /** `sinPorAprobar` (#1097): gerencia aprueba lo de entrenamiento en «Por aprobar», así que no sale también en estos filtros. */
 export function filtrarRevision(piezas, filtro, sesionDe = new Map(), hoy = diaTienda(new Date()), sinPorAprobar = false) {
   return piezas.filter(p=>{
@@ -20,6 +23,7 @@ export function filtrarRevision(piezas, filtro, sesionDe = new Map(), hoy = diaT
     if(filtro.estado==='revisar'&&p.estado_analisis==='listo'&&p.precio>0)return false;
     if(filtro.estado==='hoy'&&diaTienda(p.creado_en)!==hoy)return false;
     if(filtro.estado==='error'&&p.estado_analisis!=='error')return false;
+    if(filtro.estado==='atoradas'&&!atorada(p))return false;   // DAT-05 (#1161)
     if(filtro.busca&&!normalizar([p.nombre,p.codigo,p.upc].join(' ')).includes(normalizar(filtro.busca)))return false;
     if(filtro.dia&&diaTienda(p.creado_en)!==filtro.dia)return false;
     if(filtro.categoria&&p.categoria!==filtro.categoria)return false;
@@ -101,7 +105,7 @@ export async function iniciar(ctx) {
   const estadoTexto=p=>p.estado_analisis==='error'?'■ Con error':p.estado_analisis==='pendiente'?'⏳ Analizando':p.precio<=0?'▲ Sin precio':'✓ Lista';
   const normalizarNombre=p=>normalizar(p.nombre);
   const gemela=p=>piezas.find(o=>o.id!==p.id&&o.estado_fisico===p.estado_fisico&&o.estado_analisis==='listo'&&normalizarNombre(o)===normalizarNombre(p)&&!(p.codigo&&o.codigo));
-  for(const [v,t]of [...(dueno?[['aprobar','Por aprobar'],['precios','Precios por revisar']]:[]),['revisar','Por revisar'],['hoy','Hoy'],['error','Error'],['todas','Todas']]){const b=boton(t,()=>{filtro.estado=v;pintar();});b.dataset.estado=v;chips.append(b);}
+  for(const [v,t]of [...(dueno?[['aprobar','Por aprobar'],['precios','Precios por revisar']]:[]),['revisar','Por revisar'],['hoy','Hoy'],['error','Error'],['atoradas','Sin etiqueta'],['todas','Todas']]){const b=boton(t,()=>{filtro.estado=v;pintar();});b.dataset.estado=v;chips.append(b);}
   if(puedeEditar){const b=boton('Repetidas · 0',()=>{filtro.estado='repetidas';abierta=null;ficha.cerrar();document.body.classList.remove('con-ficha');pintar();b.scrollIntoView({block:'nearest',inline:'nearest'});});b.dataset.estado='repetidas';chips.append(b);}
   const botonFiltros=boton('Filtros',filtros),guardarTodo=boton('Guardar todo',()=>masiva('guardar',visibles),'guardar-todo'),mas=boton('⋯',()=>{
     const c=nodo('div',undefined,'formulario'),errores=cola().filter(p=>p.estado_analisis==='error');
@@ -133,7 +137,7 @@ export async function iniciar(ctx) {
     if(filtro.estado==='aprobar'){if(fichasVistas.size){const r=reponer;void refrescarAprobar().then(()=>{if(filtro.estado==='aprobar'){reponer=r&&{...r,y:globalThis.scrollY};pintar();}},()=>{});}return pintarAprobar();}
     if(filtro.estado==='repetidas'){pintarRepetidas();return;}
     const nFiltros=['dia','categoria','min','max','sesion'].filter(k=>filtro[k]).length;botonFiltros.textContent=nFiltros?`Filtros (${nFiltros})`:'Filtros';guardarTodo.hidden=!visibles.length;
-    nota.hidden=piezas.length!==2000;nota.textContent='Mostrando las 2000 más recientes';
+    nota.hidden=piezas.length<2000;nota.textContent='Mostrando las 2000 más recientes y todas las que siguen sin etiqueta';
     activos.replaceChildren();for(const[k,t]of [['busca','Búsqueda'],['dia','Día'],['categoria','Categoría'],['min','Desde'],['max','Hasta'],['sesion','Sesión']])if(filtro[k])activos.append(boton(`${t}: ${filtro[k]} ✕`,()=>{filtro[k]='';pintar();}));
     lista.replaceChildren();
     if(puedeEditar&&visibles.length){const li=nodo('li'),l=nodo('label',undefined,'casilla'),c=nodo('input');c.type='checkbox';c.checked=visibles.every(p=>seleccion.has(p.id));c.indeterminate=!c.checked&&visibles.some(p=>seleccion.has(p.id));c.onchange=()=>{for(const p of visibles)c.checked?seleccion.add(p.id):seleccion.delete(p.id);pintar();};l.append(c,nodo('span',`Todas (${visibles.length})`));li.append(l);lista.append(li);}
@@ -148,7 +152,9 @@ export async function iniciar(ctx) {
     if(pc()&&!abierta&&visibles[0]){const primera=visibles[0];void abrir(primera).then(()=>{if(abierta===primera)estadoLista();},e=>mensaje(e.message,'error'));}
   }
   function etiquetasFiltro(pendientes=cola().filter(p=>p.estado_analisis!=='listo'||p.precio<=0).length,errores=cola().filter(p=>p.estado_analisis==='error').length){
-    for(const b of chips.children){b.setAttribute('aria-pressed',String(b.dataset.estado===filtro.estado));b.textContent=({aprobar:`Por aprobar · ${aprobaciones.piezas.length+aprobaciones.sumas.length}`,precios:`Precios por revisar · ${precios.n}`,revisar:`Por revisar ${pendientes}`,hoy:'Hoy',error:`Error ${errores}`,todas:'Todas',repetidas:`Repetidas · ${repetidas.size}${siguienteRepetidas?'+':''}`})[b.dataset.estado];}
+    for(const b of chips.children){b.setAttribute('aria-pressed',String(b.dataset.estado===filtro.estado));b.textContent=({aprobar:`Por aprobar · ${aprobaciones.piezas.length+aprobaciones.sumas.length}`,precios:`Precios por revisar · ${precios.n}`,revisar:`Por revisar ${pendientes}`,hoy:'Hoy',error:`Error ${errores}`,atoradas:`Sin etiqueta +${DIAS_ATORADA} días · ${cola().filter(p=>atorada(p)).length}`,todas:'Todas',repetidas:`Repetidas · ${repetidas.size}${siguienteRepetidas?'+':''}`})[b.dataset.estado];}
+    const atoradasChip=chips.querySelector('[data-estado=atoradas]'),nAtoradas=cola().filter(p=>atorada(p)).length;   // DAT-05 (#1161): solo se ve si hay alguna (o está elegida)
+    if(atoradasChip){atoradasChip.hidden=!nAtoradas&&filtro.estado!=='atoradas';atoradasChip.classList.toggle('con-pendientes',nAtoradas>0&&filtro.estado!=='atoradas');}
     chips.querySelector('[data-estado=precios]')?.classList.toggle('con-pendientes',precios.n>0&&filtro.estado!=='precios');
     chips.querySelector('[data-estado=aprobar]')?.classList.toggle('con-pendientes',aprobaciones.conteo>0&&filtro.estado!=='aprobar');
   }

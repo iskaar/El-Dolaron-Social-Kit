@@ -49,7 +49,7 @@ function formulario() {
 }
 
 const contexto = (documento: unknown) => runInNewContext(
-  `${entre('function pedirAprobacionCupon(', '/** Pregunta cada 5 s')}
+  `${entre('function pedirAprobacionCupon(', '/* ---------- devoluciones de dinero')}
    ({ pedirAprobacionCupon, aprobacionCupon })`,
   { document: documento, escapar: (t: string) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`) },
 ) as { pedirAprobacionCupon: (f: any, c: any) => void; aprobacionCupon: (f: any) => Record<string, string> };
@@ -106,5 +106,5 @@ test('el manejador del cupón: manda el aprobador y el PIN con el MISMO id, atie
   const fallo = manejador.slice(manejador.indexOf('    if (!r.ok) {', desde));
   assert.match(fallo.slice(0, fallo.indexOf('return;')), /pin-cupon'\)\.value = ''/);
   // Ningún botón nuevo: el Enter del lector no puede disparar nada.
-  assert.doesNotMatch(entre('function pedirAprobacionCupon(', '/** Pregunta cada 5 s'), /<button/);
+  assert.doesNotMatch(entre('function pedirAprobacionCupon(', '/* ---------- devoluciones de dinero'), /<button/);
 });

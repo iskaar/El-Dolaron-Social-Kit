@@ -1,0 +1,127 @@
+name: Deploy de la app
+
+# Issue #1190. Despliega app/ (Worker el-dolaron o el-dolaron-sandbox) SOLO a mano, con el
+# botón «Run workflow». No corre en push ni con horario. Autorizado por Isaac el 18/12/2026
+# como ampliación de la excepción del Issue #531, con el mismo secreto CLOUDFLARE_API_TOKEN;
+# el repo nunca guarda el token. No ampliar sin nueva autorización.
+#
+# El flujo no tiene reglas propias: llama a app/desplegar.mjs (Issue #1181), que exige el
+# commit de origin/main para prod, valida, aplica solo las migraciones pedidas, despliega,
+# hace el humo HTTP e imprime el comando de regreso. El botón no cambia quién autoriza: cada
+# despliegue y cada migración remota necesitan la instrucción de Isaac, también para un agente.
+#
+# El repo es público: aquí solo se imprime el resumen del script. La bitácora completa se
+# queda en el runner y no se sube como artefacto.
+on:
+  workflow_dispatch:
+    inputs:
+      destino:
+        description: "Destino"
+        type: choice
+        options: [sandbox, prod]
+        default: sandbox
+        required: true
+      ensayo:
+        description: "Ensayo: revisa todo pero NO migra ni despliega. Desmarca para desplegar de verdad."
+        type: boolean
+        default: true
+      migraciones:
+        description: "Migraciones a aplicar antes de desplegar (ej. 109 o 108-cobros-point,109). Vacío = ninguna."
+        type: string
+        default: ""
+      migraciones_aplicadas:
+        description: "Las migraciones nuevas de este commit ya están en el D1 del destino."
+        type: boolean
+        default: false
+      desde:
+        description: "Commit del despliegue anterior (solo si el script lo pide)."
+        type: string
+        default: ""
+      asistente:
+        description: "Desplegar también el asistente de WhatsApp (solo prod)."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  checks: read # el script toma el resultado del CI para este commit
+
+concurrency:
+  group: deploy-app-${{ inputs.destino }}
+  cancel-in-progress: false
+
+jobs:
+  desplegar:
+    name: desplegar (${{ inputs.destino }}${{ inputs.ensayo && ', ensayo' || '' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # El script compara contra el commit del despliegue anterior: necesita la historia.
+          fetch-depth: 0
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          # node:sqlite y los .ts sin compilar de `npm test` necesitan Node 24.
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Verificar el secreto
+        env:
+          # Solo si existe; el valor entra únicamente al paso de despliegue.
+          HAY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          if [ "$HAY_TOKEN" != "true" ]; then
+            echo "::error::Falta el secreto CLOUDFLARE_API_TOKEN (Settings > Secrets and variables > Actions). Ver site/README.md."
+            exit 1
+          fi
+      - name: Install
+        run: npm ci
+      - name: Desplegar
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # app/wrangler.jsonc no fija la cuenta; es la misma de site/ y whatsapp/.
+          CLOUDFLARE_ACCOUNT_ID: "3722419129a69768442e7dd737102387"
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # Las entradas llegan como variables, nunca interpoladas en el script.
+          DESTINO: ${{ inputs.destino }}
+          ENSAYO: ${{ inputs.ensayo }}
+          MIGRACIONES: ${{ inputs.migraciones }}
+          MIGRACIONES_APLICADAS: ${{ inputs.migraciones_aplicadas }}
+          DESDE: ${{ inputs.desde }}
+          ASISTENTE: ${{ inputs.asistente }}
+        run: |
+          set -euo pipefail
+          args=("$DESTINO")
+          if [ "$ENSAYO" = "true" ]; then args+=(--ensayo); fi
+          if [ "$MIGRACIONES_APLICADAS" = "true" ]; then args+=(--migraciones-aplicadas); fi
+          if [ "$ASISTENTE" = "true" ]; then args+=(--asistente); fi
+          MIGRACIONES="${MIGRACIONES// /}"
+          if [ -n "$MIGRACIONES" ]; then
+            if ! [[ "$MIGRACIONES" =~ ^[0-9a-z,-]+$ ]]; then
+              echo "::error::Migraciones: solo números o nombres separados por comas (109 o 108-cobros-point,109)."
+              exit 2
+            fi
+            args+=(--migracion "$MIGRACIONES")
+          fi
+          DESDE="${DESDE// /}"
+          if [ -n "$DESDE" ]; then
+            if ! [[ "$DESDE" =~ ^[0-9a-f]{7,40}$ ]]; then
+              echo "::error::«Commit del despliegue anterior» debe ser un commit (7 a 40 caracteres hexadecimales)."
+              exit 2
+            fi
+            args+=(--desde "$DESDE")
+          fi
+          node desplegar.mjs "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/resumen.txt"
+      - name: Resumen
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/resumen.txt" ]; then
+            { echo '```text'; cat "$RUNNER_TEMP/resumen.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi

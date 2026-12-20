@@ -1,0 +1,110 @@
+/* Vista «Día» de /reportes (#1139): tarjetas, el mismo día de semanas pasadas, ritmo por hora, sucursales y metas. Los tokens de color son los de la pagina. */
+
+/* «El resto de su día» en las columnas de los días pasados: un neutro de contexto (la parte que se compara va en color), con su propio paso en oscuro. */
+:root { --dia-resto: #c3c2b7; }
+@media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) { --dia-resto: #6e6d66; } }
+:root[data-theme="dark"] { --dia-resto: #6e6d66; }
+
+/* Controles propios en la barra de filtros: el dia y contra cuantas semanas. Solo se ven en Dia, donde el periodo no aplica. */
+.fila-dia { display: contents; }
+.fila-dia[hidden], .fila-periodo[hidden] { display: none; }
+@media (max-width: 860px) { .fila-dia { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; } .fila-dia[hidden] { display: none; } }
+
+#dia-contenido > .nota.dia-contexto { margin: -12px 0 0; max-width: 95ch; font-size: 13px; }
+
+/* Tarjetas: cinco en una fila en escritorio (cuatro si no es hoy), dos por fila en celular. */
+#dia-kpis .tarjeta { flex: 1 1 18%; min-width: 180px; display: flex; flex-direction: column; gap: 3px; }
+#dia-kpis .tarjeta .delta { line-height: 1.35; }
+#dia-kpis .tarjeta.estimacion .valor { color: var(--tinta-2); }
+@media (max-width: 860px) { #dia-kpis .tarjeta { flex-basis: 42%; min-width: 0; } #dia-kpis .tarjeta .valor { font-size: 19px; } }
+
+/* Leyendas: caja, linea, punteada y contorno de estimacion; el color viene en --c. */
+.leyenda-linea.dia-leyenda span { white-space: normal; }
+.dia-leyenda i.dia-llave { display: inline-block; vertical-align: middle; margin-right: 6px; border: 0; }
+.dia-leyenda i.dia-llave.caja { width: 10px; height: 10px; border-radius: 2px; background: var(--c); }
+.dia-leyenda i.dia-llave.linea { width: 18px; height: 0; border-top: 2.5px solid var(--c); }
+.dia-leyenda i.dia-llave.punteada { width: 18px; height: 0; border-top: 2px dashed var(--c); }
+.dia-leyenda i.dia-llave.estimacion { width: 10px; height: 10px; border-radius: 2px; border: 1.5px dashed var(--c); background: transparent; }
+.dia-leyenda i.dia-llave.tope { width: 2px; height: 12px; background: var(--tinta-2); }
+.dia-leyenda i.dia-llave.ritmo { font-style: normal; font-size: 11px; color: var(--tinta); width: auto; height: auto; }
+
+/* Graficas propias de la vista (las piezas comunes vienen de .svg-grafica en reportes.html). */
+.svg-grafica .dia-promedio { stroke: var(--tinta); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.svg-grafica .dia-estimado-txt { fill: var(--tinta-2); font-size: 11px; font-weight: 600; }
+.svg-grafica .dia-estimado { fill: var(--serie-2); fill-opacity: .10; stroke: var(--serie-2); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.svg-grafica .dia-sin { fill: var(--tinta-2); font-size: 13px; }
+.svg-grafica .marca.dia-actual { fill: var(--tinta); font-weight: 700; }
+.svg-grafica .dia-l-hoy { fill: none; stroke: var(--serie-2); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.svg-grafica .dia-l-prom { fill: none; stroke: var(--serie-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.svg-grafica .dia-l-semana { fill: none; stroke: var(--tinta-2); stroke-width: 1.6; stroke-dasharray: 5 4; }
+.svg-grafica .dia-fin { fill: var(--serie-2); stroke: var(--superficie); stroke-width: 2; }
+.svg-grafica .dia-fin-txt { fill: var(--tinta); font-size: 11.5px; font-weight: 700; paint-order: stroke; stroke: var(--superficie); stroke-width: 3px; stroke-linejoin: round; }
+.svg-grafica .dia-ahora { stroke: var(--eje); stroke-width: 1; stroke-dasharray: 2 3; }
+.svg-grafica .dia-ahora-txt { fill: var(--tinta-2); font-size: 11px; }
+.svg-grafica .dia-en-curso { fill-opacity: .55; }
+.svg-grafica .col:hover path, .svg-grafica .col:focus-within path { opacity: .82; }
+.dia-lectura { margin: 0 0 8px; font-size: 13.5px; }
+.nota.dia-sub { margin: 14px 0 2px; }
+
+/* Por sucursal: un renglon por tienda con dos barras (el dia y su promedio) y las cifras con el % escrito. */
+.dia-suc { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.dia-suc-fila { display: grid; grid-template-columns: minmax(90px, 150px) minmax(0, 1fr) minmax(170px, auto); gap: 6px 14px; align-items: center; font-size: 13px; padding: 2px 4px; border-radius: 6px; }
+.dia-suc-fila:hover { background: var(--lavado); }
+.dia-suc-nombre { font-weight: 700; }
+.dia-suc-barras { display: grid; gap: 3px; }
+.dia-suc-barras .pista { display: block; height: 10px; }
+.dia-suc-barras i { display: block; height: 100%; border-radius: 0 4px 4px 0; }
+.dia-suc-barras i.hoy { background: var(--serie-2); }
+.dia-suc-barras i.prom { background: var(--serie-1); }
+.dia-suc-cifras { text-align: right; font-variant-numeric: tabular-nums; }
+.dia-suc-cifras b { font-size: 14px; }
+.dia-suc-cifras .chip { margin: 0 0 0 6px; font-size: 12px; }
+.dia-suc-cifras small { display: block; color: var(--tinta-2); font-size: 11.5px; }
+@media (max-width: 600px) {
+  .dia-suc-fila { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+  .dia-suc-nombre { grid-column: 1; grid-row: 1; }
+  .dia-suc-cifras { grid-column: 2; grid-row: 1; }
+  .dia-suc-barras { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* Metas de la semana: una tarjeta por tienda con la barra de 0 a La grande. */
+.dia-metas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 14px; margin-top: 6px; }
+.dia-metas.una { grid-template-columns: minmax(0, 640px); }
+.dia-meta { border: 1px solid var(--borde); border-radius: 6px; padding: 12px 14px 10px; min-width: 0; container-type: inline-size; }
+.dia-meta-cab { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.dia-meta-cab h5 { margin: 0; font-size: 14px; }
+.dia-meta-ventas { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.dia-meta-ventas small { font-size: 12px; font-weight: 500; color: var(--tinta-2); letter-spacing: 0; }
+.dia-meta-barra { position: relative; margin: 22px 0 4px; }
+.dia-meta-barra .pista { position: relative; height: 14px; background: var(--lavado); border-radius: 4px; }
+.dia-meta-barra .avance { position: absolute; left: 0; top: 0; bottom: 0; background: var(--serie-1); border-radius: 4px 0 0 4px; }
+.dia-meta-barra .proy { position: absolute; top: 0; bottom: 0; border: 1.5px dashed var(--serie-1); border-left: 0; background: color-mix(in srgb, var(--serie-1) 14%, transparent); border-radius: 0 4px 4px 0; }
+.dia-meta-barra .tope-meta { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--tinta-2); border-radius: 1px; }
+.dia-meta-barra .tope-meta.minima { background: repeating-linear-gradient(to bottom, var(--tinta-2) 0 3px, transparent 3px 5px); }
+.dia-meta-barra .tope-meta.lograda { background: var(--tinta); }
+.dia-meta-barra .ritmo-meta { position: absolute; top: -17px; transform: translateX(-50%); font-size: 12px; line-height: 1; color: var(--tinta); }
+.dia-meta-barra .etiquetas { position: relative; height: 16px; margin-top: 5px; font-size: 11px; color: var(--tinta-2); }
+.dia-meta-barra .etiquetas > span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.dia-meta-barra .etiquetas > span.ultima { transform: translateX(-100%); }
+.dia-meta-barra .etiquetas > span.lograda { color: var(--tinta); font-weight: 700; }
+.dia-meta-barra .etiquetas .largo { display: none; }
+.dia-meta-txt { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 3px; font-size: 13px; }
+.dia-meta-txt .bien { color: var(--bien); font-weight: 700; }
+.dia-meta-txt .mal { color: var(--mal); font-weight: 700; }
+.dia-meta-txt .lectura { font-weight: 600; }
+.dia-meta-txt .sec { color: var(--tinta-2); font-size: 12.5px; }
+.dia-aviso { margin: 0 0 12px; font-size: 13.5px; color: var(--aviso); font-weight: 600; }
+.dia-aviso a { color: var(--tinta); white-space: nowrap; }
+/* Las etiquetas de las metas van en corto (Mín., M1, M2, M3, LG; la leyenda dice qué es cada una) salvo en una tarjeta ancha (una sola tienda). */
+@container (min-width: 520px) { .dia-meta-barra .etiquetas .largo { display: inline; } .dia-meta-barra .etiquetas .corto { display: none; } }
+
+/* Meta del mes */
+.dia-mes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px 22px; }
+.dia-mes .avance { margin-top: 6px; height: 8px; }
+
+@media print {
+  #dia-kpis .tarjeta { flex: 1 1 18% !important; }
+  .dia-meta, .dia-suc-fila, .dia-mes li { break-inside: avoid; }
+  .dia-metas { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dia-meta-barra .etiquetas .largo { display: none; } .dia-meta-barra .etiquetas .corto { display: inline; }
+}

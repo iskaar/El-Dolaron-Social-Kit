@@ -145,8 +145,10 @@ export function avisoReimpresion(marca, antes, ahora) {
     : `La etiqueta pegada dice «${pegada.nombre ?? ''}${pegada.talla ? ` · ${pegada.talla}` : ''}».`;
 }
 
-export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) => Promise.resolve(confirm(texto)), integrada = false, elegirMotivo = async () => $('motivo').value, alRepetida = () => {}, antesCamara = async () => {} }) {
+// `tiendas` (#1161): [{ clave, nombre }] de /api/yo, en el orden de TIENDAS (la central primero); `tiendaCuenta`: la de quien usa la ficha.
+export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) => Promise.resolve(confirm(texto)), integrada = false, elegirMotivo = async () => $('motivo').value, alRepetida = () => {}, antesCamara = async () => {}, tiendas = null, tiendaCuenta = '' }) {
   let pieza = null, apertura = 0, puedeEditar = false, puedePrecio = false;
+  let desglose = null;   // #1161: la existencia por tienda de la pieza abierta (null con un servidor viejo)
   let pendiente = null, enviando = false, guardando = false, deshacer = null, temporizador;
   let apagarUpc = null, camaraTurno = 0;
   async function cerrarCamaraUpc() { ++camaraTurno; await apagarUpc?.(); apagarUpc = null; if ($('e-upc-visor')) $('e-upc-visor').hidden = true; }
@@ -165,6 +167,11 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
     $('precio').textContent = pesos(pieza.precio);
     $('precio-lista').textContent = pieza.precio_lista > 0 ? `Lista ${pesos(pieza.precio_lista)}` : '';
     $('stock').value = String(pieza.stock);
+    // #1161: con unidades fuera de Soledad, el número (y lo que mueven −, + y «Fijar a…» sin tienda) es solo lo de Soledad: se dice.
+    const fuera = !!desglose && desglose.total !== desglose.soledad;
+    if ($('titulo-existencia')) $('titulo-existencia').textContent = fuera ? `Existencia en ${lugar(CENTRAL)}` : 'Existencia';
+    $('stock').setAttribute?.('aria-label', fuera ? `Existencia en ${lugar(CENTRAL)}` : 'Existencia actual');
+    pintarTiendaFijar();
     $('existencia').hidden = !puedeEditar;
     $('menos').hidden = $('sumar').hidden = !puedeEditar;
     $('menos').disabled = enviando || !!pendiente || pieza.stock <= 0 || $('motivo').value === 'entrada';
@@ -192,15 +199,36 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
 
   const MOTIVOS_TEXTO = { fusion:'Fusión', descarte:'Descarte', hallada_en_caja:'Hallada en caja (venta sin existencia)' };   // el resto ya se lee tal cual
   // #798: dónde está la pieza. Un servidor viejo no manda `existencia`: sin ella no se pinta nada y la ficha queda como antes.
-  const LUGARES = { soledad:'Soledad', salk:'Avenida Salk', romero:'Coronel Romero' };
+  // #1161: los nombres salen de /api/yo (`tiendas`); sin ellos (pantalla vieja), los de siempre.
+  const LUGARES = tiendas?.length ? Object.fromEntries(tiendas.map((t) => [t.clave, t.nombre])) : { soledad:'Soledad', salk:'Avenida Salk', romero:'Coronel Romero' };
+  const CENTRAL = tiendas?.[0]?.clave ?? 'soledad';
   const lugar = (clave) => LUGARES[clave] ?? clave;
+  // «Fijar a…» de gerencia (#1161): en qué tienda. Sin tienda (o la central) es Soledad, como siempre; una cuenta de sucursal no la ve (R3 de #793).
+  function pintarTiendaFijar() {
+    const sel = $('fijar-tienda');
+    if (!sel) return;
+    const opciones = puedePrecio && desglose ? Object.keys(LUGARES).filter((t) => t !== CENTRAL ? t in (desglose.sucursales ?? {}) : !tiendaCuenta || tiendaCuenta === CENTRAL) : [];
+    sel.hidden = opciones.length < 2;
+    if ($('fijar-tienda-etiqueta')) $('fijar-tienda-etiqueta').hidden = sel.hidden;
+    const valor = sel.value;
+    if (sel.dataset.opciones !== opciones.join()) {
+      sel.dataset.opciones = opciones.join();
+      sel.replaceChildren?.(...opciones.map((t) => { const o = document.createElement('option'); o.value = t === CENTRAL ? '' : t; o.textContent = lugar(t); return o; }));
+      sel.value = opciones.some((t) => (t === CENTRAL ? '' : t) === valor) ? valor : opciones[0] === CENTRAL || !opciones.length ? '' : opciones[0];
+    }
+  }
+  /** La tienda elegida en «Fijar a…»: '' = Soledad. */
+  const tiendaFijar = () => { const sel = $('fijar-tienda'); return sel && !sel.hidden ? sel.value ?? '' : opcionUnica(); };
+  // Gerencia de una sucursal con una sola opción (su tienda): el selector no se ve, pero el ajuste es de esa tienda, nunca de Soledad.
+  const opcionUnica = () => { const o = $('fijar-tienda')?.dataset?.opciones; return o && !o.includes(',') && o !== CENTRAL ? o : ''; };
   function pintarDesglose(existencia) {
+    desglose = existencia ?? null;
     const p = $('desglose');
     if (!p) return;   // una página vieja en caché sin el nodo: la ficha queda como antes
     if (!existencia) { p.hidden = true; return; }
-    const partes = [`Soledad ${existencia.soledad}`, ...Object.entries(existencia.sucursales ?? {}).map(([t, n]) => `${lugar(t)} ${n}`), `En camino ${existencia.en_camino}`];
+    const partes = [`${lugar(CENTRAL)} ${existencia.soledad}`, ...Object.entries(existencia.sucursales ?? {}).map(([t, n]) => `${lugar(t)} ${n}`), `En camino ${existencia.en_camino}`];
     p.textContent = `${partes.join(' · ')} · Total ${existencia.total}`;
-    p.hidden = existencia.total === existencia.soledad;   // solo Soledad tiene la pieza: el número de arriba ya lo dice todo
+    p.hidden = existencia.total === existencia.soledad;   // solo Soledad tiene la pieza: el número de arriba ya lo dice todo (si no, se ve siempre: #1161)
   }
   // Salidas y entradas por bulto (#798): con su folio y la tienda de cada movimiento.
   const textoBulto = (m) => {
@@ -268,11 +296,12 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
     try {
       const a = await api(`/api/piezas/${operacion.piezaId}/existencia`, operacion.cuerpo);
       pendiente = null;
-      texto = `${operacion.nombre}: existencia de ${a.antes} a ${a.despues}.`;
+      const tienda = operacion.cuerpo.tienda;   // #1161: ajuste de una sucursal; no toca `stock` (Soledad)
+      texto = `${operacion.nombre}: existencia${tienda || (desglose && desglose.total !== desglose.soledad) ? ` en ${lugar(tienda || CENTRAL)}` : ''} de ${a.antes} a ${a.despues}.`;
       if (pieza?.id === operacion.piezaId && turno === apertura) {
-        pieza.stock = a.despues;
+        if (!tienda) pieza.stock = a.despues;
         if (!operacion.inverso) {
-          deshacer = { delta:a.antes - a.despues, hasta:Date.now() + 5000 };
+          deshacer = { delta:a.antes - a.despues, hasta:Date.now() + 5000, ...(tienda ? { tienda } : {}) };
           $('deshacer').hidden = false;
           temporizador = setTimeout(quitarDeshacer, 5000);
         }
@@ -356,15 +385,17 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
   $('fijar').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!pieza || !puedeEditar || pendiente) return;
-    const n = Number($('fijar-a').value), esperado = pieza.stock;
+    const tienda = tiendaFijar();   // #1161: '' = Soledad
+    const n = Number($('fijar-a').value), esperado = tienda ? desglose?.sucursales?.[tienda] ?? 0 : pieza.stock;
     if ($('fijar-a').value === '' || !Number.isInteger(n) || n < 0 || n > 999 || n === esperado) return mensaje('Escribe una existencia distinta entre 0 y 999.');
     const motivo = integrada ? await elegirMotivo() : $('motivo').value;
     if (!motivo) return;
-    if (!await confirmar(`¿Cambiar existencia de ${esperado} a ${n}?`)) return;
-    void ajustar({ fijar_a:n, esperado, motivo });
+    const donde = tienda || (desglose && desglose.total !== desglose.soledad) ? ` en ${lugar(tienda || CENTRAL)}` : '';
+    if (!await confirmar(`¿Cambiar existencia${donde} de ${esperado} a ${n}?`)) return;
+    void ajustar({ fijar_a:n, esperado, motivo, ...(tienda ? { tienda } : {}) });
   });
   $('deshacer').addEventListener('click', () => {
-    if (deshacer && Date.now() < deshacer.hasta) void ajustar({ delta:deshacer.delta, motivo:'correccion' }, true);
+    if (deshacer && Date.now() < deshacer.hasta) void ajustar({ delta:deshacer.delta, motivo:'correccion', ...(deshacer.tienda ? { tienda:deshacer.tienda } : {}) }, true);
     else quitarDeshacer();
   });
   $('reintentar').addEventListener('click', enviarAjuste);

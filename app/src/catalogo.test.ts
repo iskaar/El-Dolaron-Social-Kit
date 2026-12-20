@@ -203,6 +203,7 @@ test('catalogo: foto solo de piezas vendibles', async () => {
     assert.equal(r.headers.get('content-type'), 'image/jpeg');
     assert.equal(r.headers.get('cache-control'), 'public, max-age=86400');
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(r.headers.get('content-security-policy'), 'sandbox');   // #1161 (SEG-05)
     assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [0xff, 0xd8, 0xff, 0xd9]);
     for (const extra of [{ stock: 0 }, { precio: 0 }, { estado_analisis: 'pendiente' }, { estado_fisico: 'danado' }, { estado_fisico: 'liquidacion' }, { sin_inventario: 1 }]) {
       assert.equal((await t.llamar(`/api/catalogo/foto/${pieza(t, extra)}`)).status, 404, JSON.stringify(extra));
@@ -407,6 +408,71 @@ test('catalogo (Issue #241): busqueda ?q= por nombre, marca, codigo o talla sin 
   } finally { t.db.close(); }
 });
 
+test('catalogo (#1095): palabras sueltas en cualquier orden, sin acentos ni apóstrofos; solo apóstrofos o símbolos no traen todo', async () => {
+  const t = publica();
+  try {
+    const jeans = pieza(t, { nombre: 'Jeans', marca: "Levi's" });
+    const camisa = pieza(t, { nombre: 'Camisa polo', marca: 'Ralph Lauren', talla: 'M' });
+    const pantalon = pieza(t, { nombre: 'Pantalón de mezclilla', marca: 'Wrangler' });
+    pieza(t, { nombre: 'Jugo 100% manzana', marca: 'Tree_Top' });
+    const buscar = async (q: string) => (await leer(await t.llamar(`/api/catalogo?q=${encodeURIComponent(q)}`))).piezas.map((p: any) => p.codigo);
+    // «levis jeans» encuentra nombre «Jeans» marca «Levi's» (la consulta ya no es una sola subcadena)
+    for (const q of ['levis jeans', 'jeans levis', "Levi's jeans", 'LEVI’S  Jeans', 'levis', 'evi jea']) assert.deepEqual(await buscar(q), [jeans], q);
+    // nombre, marca, código y talla a la vez, en cualquier orden
+    assert.deepEqual(await buscar(`polo lauren ${camisa} m`), [camisa]);
+    assert.deepEqual(await buscar('ralph camisa'), [camisa]);
+    // todas son obligatorias
+    assert.deepEqual(await buscar('levis camisa'), []);
+    assert.deepEqual(await buscar('pantalon mezclilla'), [pantalon]);
+    assert.deepEqual(await buscar('PANTALÓN wrangler'), [pantalon]);
+    // % y _ son letras, no comodines; sin LIKE no hay límite de 50 bytes por patrón
+    assert.equal((await buscar('100%')).length, 1);
+    assert.equal((await buscar('tree_top')).length, 1);
+    assert.deepEqual(await buscar('%%'), []);
+    assert.deepEqual(await buscar('a_a'), []);
+    // sin palabras (solo apóstrofos): cero, nunca el catálogo entero
+    for (const q of ["'", "’’'", '` ´']) assert.deepEqual(await buscar(q), [], q);
+    const total = (await leer(await t.llamar("/api/catalogo?q=%27"))).total;
+    assert.equal(total, 0);
+    // más de 8 palabras: solo cuentan las primeras 8
+    assert.deepEqual(await buscar('jeans levis j e n s l v zzz'), [jeans]);
+  } finally { t.db.close(); }
+});
+
+test('catalogo (#1095): ?sugerencias=1 devuelve 5 filas sin total, tallas ni count(*), valida el valor y nunca registra una búsqueda', async () => {
+  const t = publica();
+  try {
+    const puntos: any[] = [];
+    (t.env as any).EVENTOS = { writeDataPoint: (p: unknown) => puntos.push(p) };
+    for (let i = 0; i < 8; i++) pieza(t, { nombre: 'Jeans', marca: "Levi's", talla: 'M' });
+    pieza(t, { nombre: 'Camisa', marca: 'Polo' });
+    const sqls: string[] = [];
+    const preparar = t.env.DB.prepare.bind(t.env.DB);
+    t.env.DB.prepare = (sql: string) => { sqls.push(sql); return preparar(sql); };
+    const r = await t.llamar('/api/catalogo?q=levis+jeans&sugerencias=1&tallas=1&registrar=1&pagina=2');
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('cache-control'), 'public, max-age=300');
+    const c = await leer(r);
+    assert.deepEqual(Object.keys(c), ['piezas']);
+    assert.equal(c.piezas.length, 5);
+    assert.ok(c.piezas.every((p: any) => p.nombre === 'Jeans' && p.marca === "Levi's"));
+    const consulta = sqls.filter((s) => s.includes('from productos p'));
+    assert.equal(consulta.length, 1, 'una sola lectura');
+    assert.ok(!/count\(|distinct/i.test(consulta[0]) && /limit \?/.test(consulta[0]) && !/offset/.test(consulta[0]), consulta[0]);
+    assert.equal(puntos.filter((p) => p.indexes[0] === 'busqueda').length, 0, 'sugerir no es buscar');
+    assert.deepEqual(Object.keys(c.piezas[0]).sort(), Object.keys((await leer(await t.llamar('/api/catalogo?q=levis'))).piezas[0]).sort(), 'la misma forma de pieza');
+    // Sin q, también 5; con pocas coincidencias, las que haya.
+    assert.equal((await leer(await t.llamar('/api/catalogo?sugerencias=1'))).piezas.length, 5);
+    assert.equal((await leer(await t.llamar('/api/catalogo?q=polo&sugerencias=1'))).piezas.length, 1);
+    assert.deepEqual((await leer(await t.llamar("/api/catalogo?q=%27&sugerencias=1"))).piezas, []);
+    for (const v of ['0', '2', 'true', '']) assert.equal((await t.llamar(`/api/catalogo?q=jeans&sugerencias=${v}`)).status, 400, v);
+    // El resto de la ruta sigue igual: total y tallas solo en la búsqueda completa.
+    const completa = await leer(await t.llamar('/api/catalogo?q=jeans&tallas=1'));
+    assert.equal(completa.total, 8);
+    assert.deepEqual(completa.tallas, ['M']);
+  } finally { t.db.close(); }
+});
+
 test('catalogo (Issue #526): ?recorte=1 lista solo piezas con recorte listo y revisado, con total, q y cursor', async () => {
   const t = publica();
   try {
@@ -531,13 +597,13 @@ test('catalogo (Issue #1044): /evento grupo_clic valida tienda y origen y sanea 
     const puntos: any[] = [];
     (t.env as any).EVENTOS = { writeDataPoint: (p: unknown) => puntos.push(p) };
     const enviar = (c: unknown) => worker.fetch!(new Request(`https://${HOST}/api/catalogo/evento`, { method: 'POST', body: JSON.stringify(c) }) as never, t.env, t.ctx as never);
-    for (const tienda of ['soledad', 'romero', 'salk']) for (const origen of ['bot', 'pagina'])
+    for (const tienda of ['soledad', 'romero', 'salk']) for (const origen of ['bot', 'pagina', 'alta'])   // alta: bienvenida al socio (#1147)
       assert.equal((await enviar({ evento: 'grupo_clic', tienda, origen, utm_source: 'FaceBook', utm_campaign: 'dic-26', utm_content: 'Video 1<x>' })).status, 204);
-    assert.equal(puntos.length, 6);
+    assert.equal(puntos.length, 9);
     assert.deepEqual(puntos[0], { blobs: ['grupo_clic', 'soledad', 'bot', 'facebook', 'dic-26', 'video1x'], indexes: ['grupo_clic'] });
-    assert.deepEqual(puntos[5].blobs, ['grupo_clic', 'salk', 'pagina', 'facebook', 'dic-26', 'video1x']);
+    assert.deepEqual(puntos[8].blobs, ['grupo_clic', 'salk', 'alta', 'facebook', 'dic-26', 'video1x']);
     await enviar({ evento: 'grupo_clic', tienda: 'salk', origen: 'bot' });
-    assert.deepEqual(puntos[6].blobs, ['grupo_clic', 'salk', 'bot', '', '', '']);
+    assert.deepEqual(puntos[9].blobs, ['grupo_clic', 'salk', 'bot', '', '', '']);
     const n = puntos.length;
     for (const m of [{ evento: 'grupo_clic' }, { evento: 'grupo_clic', tienda: 'otra', origen: 'bot' }, { evento: 'grupo_clic', tienda: 'salk', origen: 'sitio' },
       { evento: 'grupo_clic', tienda: ['salk'], origen: 'bot' }, { evento: 'grupo_clic', tienda: 'https://x.com', origen: 'bot' }])
@@ -679,5 +745,40 @@ test('catalogo (#672): filtros combinados con cursor; total y pagina siguiente u
     assert.deepEqual([...codigos(p1), ...codigos(p2)].sort(), [...buenas].sort());
     assert.equal(p1.piezas[0].precio, 9000);
     assert.equal(p1.piezas[0].talla, 'M');
+  } finally { t.db.close(); }
+});
+
+test('catalogo (#1159): bot_grupos_activo, apagado por omisión; solo gerencia lo enciende desde /cm y queda en el historial', async () => {
+  const t = publica();
+  try {
+    const codigo = pieza(t);
+    const estado = async () => ({
+      lista: (await leer(await t.llamar('/api/catalogo'))).bot_grupos_activo,
+      una: (await leer(await t.llamar(`/api/catalogo?codigo=${codigo}`))).bot_grupos_activo,
+    });
+    assert.deepEqual(await estado(), { lista: false, una: false }); // sin override: apagado
+
+    // Un cajero no puede cambiarlo.
+    t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values ('cajera@prueba.mx', 'Cajera', 'cajero', 1, 'soledad', '', '')`).run();
+    const gerencia = t.env.DEV_USUARIO;
+    t.env.DEV_USUARIO = 'cajera@prueba.mx';
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'si' } }, 'PUT')).status, 403);
+    assert.deepEqual(await estado(), { lista: false, una: false });
+
+    // Gerencia: valida, enciende y apaga; solo 'si' o ''.
+    t.env.DEV_USUARIO = gerencia;
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'quizá' } }, 'PUT')).status, 400);
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'si' } }, 'PUT')).status, 200);
+    assert.deepEqual(await estado(), { lista: true, una: true });
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: '' } }, 'PUT')).status, 200);
+    assert.deepEqual(await estado(), { lista: false, una: false });
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'si' } }, 'PUT')).status, 200);
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: null } }, 'PUT')).status, 200); // heredar = apagado
+    assert.deepEqual(await estado(), { lista: false, una: false });
+
+    const { cuerpo } = await t.pedir('/api/cm/historial', undefined, 'GET');
+    assert.ok(JSON.stringify(cuerpo).includes('BOT_GRUPOS_ACTIVO'));
+    // Lo demás de la respuesta sigue igual: el interruptor es lo único que se agrega.
+    assert.deepEqual(Object.keys(await leer(await t.llamar('/api/catalogo'))).sort(), ['bot_grupos_activo', 'hay_mas', 'pagina', 'piezas', 'siguiente', 'total']);
   } finally { t.db.close(); }
 });

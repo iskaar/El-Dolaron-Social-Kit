@@ -207,7 +207,8 @@ test('modo remoto sólo sin impresora: esconde «Cobrar en efectivo» y deshabil
     $, cobrando:false, pintar() {}, impresoraLista:() => conectada, ...PUERTA, idVenta:null, cobroIncierto:null,
     localStorage:{ getItem() { throw new Error('sin memoria'); } },
   });
-  assert.equal($('imprimir-en').value, 'Caja 1');
+  // #1161 (CAJA-14): sin lista de cajas ni memoria no se fuerza «Caja 1» (podía ser una caja de otra tienda); pintarCajas elige la primera de la tienda.
+  assert.equal($('imprimir-en').value, '');
   assert.equal(modos.impresionRemota(), false);
   $('modo-remoto').checked = true;
   modos.pintarImpresionRemota();

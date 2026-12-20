@@ -271,3 +271,13 @@ test('#956 el escenario del pago mixto enseña el botón «Mixto» y ya no manda
   // Quien corrige formas de pago sabe que un mixto no se corrige.
   assert.match(escenarios.find((x) => x.id === 'corregir-forma-de-pago')!.ojo!, /Un ticket mixto/);
 });
+
+test('#1161 CAJA-12 la guía del bloqueo no promete que el socio vuelva: guardarTicket() no lo guarda (salvo con un cobro en duda)', () => {
+  const caja = readFileSync('public/caja.html', 'utf8');
+  const guardar = caja.slice(caja.indexOf('function guardarTicket()'), caja.indexOf('// Dos pestañas (#933)'));
+  const ojo = ESCENARIOS.find((e) => e.id === 'cambiar-de-cajero')!.ojo as string;
+  if (!/JSON\.stringify\(\{[^}]*\bsocio\b/.test(guardar.replace(/\.\.\.\(cobroEnDuda[\s\S]*$/, ''))) {
+    assert.doesNotMatch(ojo, /el socio[^.]*se vuelven a poner/);
+    assert.match(ojo, /el socio, sus Dolarones y el efectivo que habías escrito no/);
+  }
+});

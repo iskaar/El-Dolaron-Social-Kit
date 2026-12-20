@@ -6,8 +6,9 @@ export const TIPOS = ['text', 'interactive', 'image', 'audio', 'video', 'documen
 export const CLAVES_FIJAS = ['promo', 'apartado', 'envio', 'sucursal:soledad', 'sucursal:romero', 'sucursal:salk',
   'grupos', 'ubicacion', 'horario', 'telefono', 'pagos', 'que_es', 'saludo'];
 export const RESOLUCIONES = [...CLAVES_FIJAS.map((c) => `fija:${c}`),
-  'modelo', 'respaldo', 'sin_cuota', 'fin_conversacion', 'imagen', 'solo_texto'];
-export const HERRAMIENTAS = ['', 'buscar_productos', 'horario_y_ubicacion', 'ambas'];
+  'modelo', 'respaldo', 'sin_cuota', 'fin_conversacion', 'imagen', 'solo_texto', 'comprobante'];   // 'comprobante' (#1154): foto de pago de un apartado hecho en el chat
+// 'apartar_pieza' (#1154) gana a las demás: el mensaje terminó en un apartado.
+export const HERRAMIENTAS = ['', 'buscar_productos', 'horario_y_ubicacion', 'ambas', 'apartar_pieza'];
 const CAMPOS = ['tipo', 'resolucion', 'primero', 'anuncio', 'escalo', 'herramienta'];
 
 /**
