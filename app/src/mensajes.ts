@@ -2,6 +2,8 @@
 // mensaje entrante en KV (`event:*`, 7 días). Las respuestas del personal se guardan
 // aqui mismo como `saliente:*` (7 días), con quien las envió.
 // Meta solo deja escribir libremente dentro de 24 h del último mensaje del cliente.
+import { esTienda, TIENDAS } from './cuentas.ts';
+
 const VENTANA_MS = 24 * 60 * 60 * 1000;
 const RETENCION = 7 * 86400;
 // #1063: por clase de clave (entrantes y salientes), las más recientes. Con el doble de lecturas cabe en las 1,000 operaciones de KV por petición.
@@ -17,6 +19,7 @@ export interface Mensaje {
 }
 export interface Conversacion {
   de: string; nombre: string; ultimo: string; puede_responder: boolean; sin_telefono: boolean; mensajes: Mensaje[];
+  espera: boolean;   // #1161 (WA-15): el último mensaje es de la persona (nadie le ha contestado después)
 }
 
 // Issue #1047: quien usa nombre de usuario de WhatsApp puede llegar sin teléfono, solo con su BSUID (`from_user_id`). La clave de la
@@ -108,15 +111,30 @@ export async function conversaciones(env: Env, ahora = Date.now()): Promise<Conv
       ultimo: lista[lista.length - 1].hora,
       sin_telefono: esBsuid(de),
       puede_responder: !!ultimoEntrante && ahora - Date.parse(ultimoEntrante.hora) < VENTANA_MS,
+      espera: lista[lista.length - 1].sentido === 'entrante',
       mensajes: lista,
     };
   }).sort((a, b) => b.ultimo.localeCompare(a.ultimo));
 }
 
+// #1161 (WA-15): de cuántas conversaciones que se pueden responder se lee tienda y pausa (2 `get` cada una), para no pasar las 1,000
+// operaciones de KV por petición junto con las lecturas de `conversaciones`.
+const MAX_DETALLE = 60;
+
+/**
+ * #1161 (WA-15): además de las conversaciones, para las que se pueden responder (las más recientes primero): la tienda que eligió la
+ * persona con el asistente (`tienda:<de>`, su nombre) y si el asistente está pausado (`pausado:<de>`: escaló o alguien del equipo contestó).
+ */
 export async function mensajesApi(env: Env): Promise<Response> {
   const lista = await conversaciones(env);
   if (!lista) return json({ error: 'Los mensajes de WhatsApp no están conectados en esta instancia.' }, 503);
-  return json({ conversaciones: lista });
+  const kv = env.WHATSAPP_EVENTOS!;
+  const abiertas = lista.filter((c) => c.puede_responder).slice(0, MAX_DETALLE);
+  const detalle = new Map(await Promise.all(abiertas.map(async (c) => {
+    const [tienda, pausado] = await Promise.all([kv.get(`tienda:${c.de}`).catch(() => null), kv.get(`pausado:${c.de}`).catch(() => null)]);
+    return [c.de, { tienda: esTienda(tienda) ? TIENDAS[tienda].nombre : '', pausado: pausado !== null }] as const;
+  })));
+  return json({ conversaciones: lista.map((c) => ({ ...c, tienda: detalle.get(c.de)?.tienda ?? '', pausado: detalle.get(c.de)?.pausado ?? false })) });
 }
 
 const PAUSA_BOT = 30 * 60;   // la misma pausa del asistente (whatsapp/asistente.mjs)
