@@ -44,6 +44,7 @@ export const FUENTES = {
   'srv-vales': 'src/vales.ts',
   'srv-push': 'src/push.ts',
   'srv-venta-en-mano': 'src/venta-en-mano.ts',
+  'dolarones-faltan': 'public/dolarones-faltan.js',   // CRE-01 (#1161)
 };
 
 export const CATEGORIAS = [
@@ -471,6 +472,19 @@ export const ESCENARIOS = [
     pantalla: 'caja',
     textos: ['Código de la web, vale impreso o teléfono de socio', 'Buscar', 'disponibles', '✕', 'El teléfono sólo acumula; para gastar hace falta el código.',
       ['srv-dolarones', 'No hay socio con ese telefono o numero.'], 'Sin red: no se pueden buscar socios. Cobra sin socio.'],
+  },
+  {
+    id: 'cuanto-falta-dolarones', categoria: 'socios', titulo: 'Cuánto le falta al cliente para ganar más Dolarones',
+    palabras: ['faltan', 'cuánto le falta', 'siguientes dolarones', 'ganar más', 'gana', 'subir el ticket', '100 pesos'],
+    pasos: [
+      'Con el socio en el ticket, mira la línea debajo del total que dice «Gana» o «Con»: cuántos Dolarones gana y cuánto le falta para los siguientes (por ejemplo, con $30.00 más gana 10 D más).',
+      'Díselo al cliente. Si quiere, que agregue otra pieza.',
+      'Sin socio, la línea dice «Si se hace socio hoy, gana» y cuánto: es buen momento para ofrecerle el alta.',
+    ],
+    ojo: 'Gana 10 D por cada $100 completos que paga en dinero; lo que paga con Dolarones no cuenta. La línea solo informa: no cambia el cobro.',
+    ver: ['buscar-socio', 'alta-de-socio', 'pagar-con-dolarones'],
+    pantalla: 'dolarones-faltan',
+    textos: ['Gana', 'Con', 'Si se hace socio hoy, gana'],
   },
   {
     id: 'cliente-es-socio', categoria: 'socios', titulo: 'Aparece «¿El cliente es socio?»',

@@ -62,6 +62,7 @@ import { acreditadaSql, lineasNetas } from './netas.ts';
 import { diaTienda, hoyTienda, rangoDias, rangoDe, delDia, DIA, reportes, RangoInvalido } from './reportes.ts';
 import { reporteResumen } from './reportes-resumen.ts';
 import { reporteInventario } from './reportes-inventario.ts';
+import { reporteFrias } from './reportes-frias.ts';   // CRE-02 (#1161)
 import { reporteVentas } from './reportes-ventas.ts';
 import { reporteClientes } from './reportes-clientes.ts';
 import { reporteFinanzas } from './reportes-finanzas.ts';
@@ -531,13 +532,19 @@ async function listarBorradores(url: URL, env: Env, propietario: string, soloDe 
   // Las 2000 mas nuevas, en orden de captura (#417): con `asc limit` se quedaban fuera las recien capturadas.
   // Empates de hora: la fila (rowid) desempata igual que antes.
   // etiqueta_*: lo que dice la etiqueta ya enviada, desde la PC o el celular (#440); null si no ha salido.
+  // DAT-05 (#1161): la lista completa (sin filtros) trae además TODA pieza sin código, aunque no esté entre las 2000: una pieza vieja sin
+  // precio o sin etiqueta ya no desaparece de Revisar cuando la tienda pasa de 2000 piezas.
+  const atoradas = !estado && !desde && !cambios;
   const consulta = `select ${COLUMNAS_LISTA}
                     from productos left join etiquetas_enviadas on producto_id = productos.id
                     where productos.rowid in (select rowid from productos
                     where sin_inventario = 0 and propietario = ? ${soloDe ? 'and capturado_por = ?' : ''} ${cambios ? 'and actualizado_en > ?' : "and estado_analisis <> 'descartado'"}
                       ${estado ? 'and estado_analisis = ?' : ''} ${desde ? 'and creado_en >= ?' : ''}
-                    order by creado_en desc, rowid desc limit 2000) order by creado_en asc, productos.rowid asc`;
-  const filtros = [propietario, ...(soloDe ? [soloDe] : []), ...(cambios ? [cambios] : []), ...(estado ? [estado] : []), ...(desde ? [desde] : [])];
+                    order by creado_en desc, rowid desc limit 2000)${atoradas ? ` or productos.rowid in (select rowid from productos
+                    where sin_inventario = 0 and propietario = ? ${soloDe ? 'and capturado_por = ?' : ''} and estado_analisis <> 'descartado' and (codigo is null or codigo = ''))` : ''}
+                    order by creado_en asc, productos.rowid asc`;
+  const filtros = [propietario, ...(soloDe ? [soloDe] : []), ...(cambios ? [cambios] : []), ...(estado ? [estado] : []), ...(desde ? [desde] : []),
+    ...(atoradas ? [propietario, ...(soloDe ? [soloDe] : [])] : [])];
   const sentencia = env.DB.prepare(consulta).bind(...filtros);
   const { results } = await sentencia.all<FilaBorrador>();
   return json(await conExistencia(env, results));   // #1161: /etiquetas ve también lo que está en una sucursal o en camino
@@ -3623,6 +3630,7 @@ export default {
       if (pathname === '/api/reportes/dolarones' && request.method === 'GET') return await reporteDolarones(url, env);
       if (pathname === '/api/reportes/resumen' && request.method === 'GET') return await reporteResumen(url, env);
       if (pathname === '/api/reportes/inventario' && request.method === 'GET') return await reporteInventario(url, env);
+      if (pathname === '/api/reportes/frias' && request.method === 'GET') return await reporteFrias(url, env);   // CRE-02 (#1161): piezas frías por tienda
       if (pathname === '/api/reportes/ventas' && request.method === 'GET') return await reporteVentas(url, env);
       if (pathname === '/api/reportes/clientes' && request.method === 'GET') return await reporteClientes(url, env);
       if (pathname === '/api/reportes/finanzas' && request.method === 'GET') return await reporteFinanzas(url, env);

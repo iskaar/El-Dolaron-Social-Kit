@@ -282,7 +282,8 @@ test('cola paginada compartida: excluye más de siete días y descartados; mios 
 test('disponibilidad sale de stock y pedidos; apartar sigue exigiendo anticipo y su API existente', async (t) => {
   const { db, pedir, esperar } = tienda(); t.after(() => db.close());
   const p = pieza(db);
-  await pedir('/api/interesados', registro(p.id));
+  // Otra clienta anotada: la de quien aparta se cierra al apartar (#1161 VEN-04); esta sigue y muestra la disponibilidad.
+  await pedir('/api/interesados', registro(p.id, { cliente: 'Bea', telefono: '4447654321' }));
   const leer = async () => (await pedir('/api/interesados')).cuerpo.interesados[0];
   assert.equal((await leer()).disponibilidad, 'Disponible');
   const pedido = { id: crypto.randomUUID(), lineas: [{ producto_id: p.id, cantidad: 1 }], cliente: 'Ana', telefono: '4441234567',
@@ -910,7 +911,7 @@ test('#882: en una sucursal lo último en llegar va primero, 24 por página con 
     assert.ok(!/count\(|offset /i.test(sql));
     assert.ok(!sql.includes("'salk'"), 'la tienda va ligada, no escrita en el SQL');
     const plan = db.prepare('explain query plan ' + sql).all(...(sql.includes('<= ?') ? ['salk', '2026-11-30', '2026-11-30', 999999, 24] : ['salk', 24]));
-    assert.ok(plan.some((p) => String(p.detail).includes('existencia_tienda_cambios')), JSON.stringify(plan));
+    assert.ok(plan.some((p) => String(p.detail).includes('existencia_tienda_llegada')), JSON.stringify(plan));   // T3-08 (#1161): la llegada (migración 121)
     assert.ok(!plan.some((p) => /SCAN e/.test(String(p.detail))), JSON.stringify(plan));
   }
 });
@@ -1146,8 +1147,8 @@ test('#924: compartida se combina con categoría, nombre y hoy', async (t) => {
   // «Hoy»: en una sucursal es la llegada a esa sucursal; en Soledad, el alta.
   const apertura = `${new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10)}T06:00:00.000Z`;
   db.prepare('update productos set creado_en = ? where id = ?').run('2026-01-01T00:00:00.000Z', SK.id);
-  db.prepare("update existencia_tienda set actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(apertura, SK.id);
-  db.prepare("update existencia_tienda set actualizado_en = '2026-01-01T00:00:00.000Z' where producto_id <> ?").run(SK.id);
+  db.prepare("update existencia_tienda set actualizado_en = ?1, llegada_en = ?1 where producto_id = ?2 and tienda = 'salk'").run(apertura, SK.id);   // T3-08: la llegada
+  db.prepare("update existencia_tienda set actualizado_en = '2026-01-01T00:00:00.000Z', llegada_en = '2026-01-01T00:00:00.000Z' where producto_id <> ?").run(SK.id);
   assert.deepEqual(await lista(pedir, 'tienda=salk&compartida=1&hoy=1'), new Set([SK.id]));
   assert.ok(!(await lista(pedir, 'tienda=soledad&compartida=1&hoy=1')).has(SK.id));
   assert.ok(!(await lista(pedir, 'tienda=salk&compartida=1&hoy=1')).has(KR.id));
@@ -1618,4 +1619,32 @@ test('#1161 VEN-12: cada interesado dice en qué tiendas está la pieza y se pue
   assert.deepEqual((await pedir('/api/interesados?tienda=salk')).cuerpo.interesados.map((i: any) => i.producto_id), [enSalk.id]);
   assert.deepEqual((await pedir('/api/interesados?tienda=soledad')).cuerpo.interesados.map((i: any) => i.producto_id), [enSoledad.id]);
   assert.equal((await pedir('/api/interesados?tienda=otra')).status, 400);
+});
+
+test('T3-08 (#1161): «Lo nuevo» de una sucursal va por la llegada (0 → unidades); vender no la sube y sin la migración 121 sigue como antes', async (t) => {
+  const { db, pedir } = tienda(); t.after(() => db.close());
+  const dia = (n: number) => new Date(Date.parse('2026-11-01T12:00:00.000Z') + 86_400_000 * n).toISOString();
+  const vieja = pieza(db, { stock: 0 }); enSucursal(db, vieja.id, 'salk', 3, dia(1));
+  const nueva = pieza(db, { stock: 0 }); enSucursal(db, nueva.id, 'salk', 1, dia(2));
+  const orden = async () => ids(await pedir('/api/vender?tienda=salk'));
+  assert.deepEqual(await orden(), [nueva.id, vieja.id]);
+  // Se vende una unidad de la vieja después: actualizado_en sube, la llegada no.
+  db.prepare("update existencia_tienda set unidades = unidades - 1, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(3), vieja.id);
+  assert.deepEqual(await orden(), [nueva.id, vieja.id]);
+  // Se agota y vuelve a llegar (bulto o traspaso): ahora sí es lo último en llegar.
+  db.prepare("update existencia_tienda set unidades = 0, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(4), vieja.id);
+  db.prepare("update existencia_tienda set unidades = 2, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(5), vieja.id);
+  assert.deepEqual(await orden(), [vieja.id, nueva.id]);
+  assert.equal((db.prepare("select llegada_en from existencia_tienda where producto_id = ? and tienda = 'salk'").get(nueva.id) as { llegada_en: string }).llegada_en, dia(2));
+});
+
+test('T3-08 (#1161): sin la migración 121 «Lo nuevo» de una sucursal ordena por actualizado_en, como antes', async (t) => {
+  const { db, pedir } = tienda(); t.after(() => db.close());
+  db.exec('drop trigger existencia_tienda_llega_insert; drop trigger existencia_tienda_llega_update; drop index existencia_tienda_llegada; alter table existencia_tienda drop column llegada_en');
+  const dia = (n: number) => new Date(Date.parse('2026-11-01T12:00:00.000Z') + 86_400_000 * n).toISOString();
+  const a = pieza(db, { stock: 0 }); enSucursal(db, a.id, 'salk', 3, dia(1));
+  const b = pieza(db, { stock: 0 }); enSucursal(db, b.id, 'salk', 1, dia(2));
+  assert.deepEqual(ids(await pedir('/api/vender?tienda=salk')), [b.id, a.id]);
+  db.prepare("update existencia_tienda set unidades = unidades - 1, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(3), a.id);
+  assert.deepEqual(ids(await pedir('/api/vender?tienda=salk')), [a.id, b.id]);
 });
