@@ -1,6 +1,6 @@
 /**
- * Tarjetas compartibles de competencia (#1038, #1040, #1057):
- *  - Sucursales (Soledad, Avenida Salk, Coronel Romero): meta base sin bono (palabra BONO), metas con bono, porcentajes y bolsa acumulada/objetivo.
+ * Tarjetas compartibles de competencia (#1038, #1040):
+ *  - Sucursales (Soledad, Avenida Salk, Coronel Romero): barra desde $0 hasta Meta 1 (con marcador de venta minima) y metas siguientes, con bono por meta alcanzada (no es comision continua).
  *  - Revendedoras (aparte): podio semanal con escalon mensual y avance porcentual (cero pesos).
  * GET /api/reportes/equipo/tarjeta[?semana=actual|AAAA-MM-DD]: nunca salen ventas, lineas, topes, correos ni cifras de venta.
  */
@@ -27,7 +27,6 @@ export interface SucursalTarjeta {
   posicion: number;
   tiene_meta: boolean;
   tuvo_ventas: boolean;
-  en_base: boolean;
   pct_meta1: number;
   pct_visible: number;
   alcanzada: boolean;
@@ -36,10 +35,8 @@ export interface SucursalTarjeta {
   record: boolean;
   logradas: number;
   total_metas: number;
-  logradas_bono: number;
-  total_bono: number;
-  metas: { n: number; es_base: boolean; pct: number; bono: number; ritmo_pct?: number; lograda: boolean }[];
-  actual: { n: number; es_base: boolean; pct: number; bono: number; ritmo_pct?: number; etiqueta: string } | null;
+  metas: { n: number; pct: number; bono: number; minima_pct?: number; ritmo_pct?: number; lograda: boolean }[];
+  actual: { n: number; pct: number; bono: number; minima_pct?: number; ritmo_pct?: number; etiqueta: string } | null;
   por_delante: boolean;
 }
 
@@ -166,31 +163,28 @@ export async function tarjetaEquipo(url: URL, env: Env, ahora = Date.now()): Pro
   const sucursales = ordenarSucursales(plan.tiendas.map((t) => {
     const metas = metasDe(t.ventas, t.linea, bono.tope, bono.pb, dia);
     const panel = panelMetas(metas);
-    const pctMeta1 = panel.base?.pct ?? 0;
+    const pctMeta1 = metas[0]?.pct ?? 0;
     const pctVisible = panel.actual ? panel.actual.pct : (metas.at(-1)?.pct ?? 0);
     return {
       tienda: t.tienda,
       nombre: t.nombre,
       tiene_meta: metas.length > 0,
       tuvo_ventas: t.ventas > 0,
-      en_base: panel.enBase,
       pct_meta1: pctMeta1,
       pct_visible: pctVisible,
       alcanzada: t.alcanzada,
       bolsa: t.bolsa,
-      bono_siguiente: panel.siguienteBono?.bono ?? 0,
+      bono_siguiente: panel.actual?.bono ?? 0,
       record: enVivo ? false : t.record,
       logradas: panel.logradas,
       total_metas: metas.length,
-      logradas_bono: panel.logradasBono,
-      total_bono: panel.totalBono,
       metas,
       actual: panel.actual
         ? {
             n: panel.actual.n,
-            es_base: panel.actual.es_base,
             pct: panel.actual.pct,
             bono: panel.actual.bono,
+            ...(panel.actual.minima_pct != null ? { minima_pct: panel.actual.minima_pct } : {}),
             ritmo_pct: panel.actual.ritmo_pct,
             etiqueta: panel.actual.etiqueta,
           }

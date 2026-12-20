@@ -168,11 +168,14 @@ test('#991 toda la API que /vender llama existe en el host y atiende a la revend
     '/api/vender/apartados/1/pago', '/api/vender/apartados/1/comprobante', '/api/vender/apartados/1/cancelar']) assert.ok(rutas.has(esperada), `vender.html ya no llama ${esperada}`);
   for (const ruta of rutas) {
     if (ruta === '/api/cajeros/entrar' || ruta.startsWith('/api/cajeros') || ruta === '/api/transferencias/comprobante') continue;   // de cajero.js y del cobro: no se cargan aquí
+    // #1141: «Pedir a otra tienda» es solo de la caja y las cuentas de tienda; este host no la sirve y la revendedora nunca llega a ella (se comprueba abajo).
+    if (ruta === '/api/traspasos') continue;
     for (const metodo of ['GET', 'POST', 'PATCH']) {
       const r = await m.llamar(ruta, TEL_ANA, metodo === 'GET' ? undefined : {}, metodo);
       assert.notEqual(r.cuerpo.error, 'Ruta no encontrada.', `${metodo} ${ruta}`);
     }
   }
+  for (const metodo of ['POST', 'GET']) assert.equal((await m.llamar('/api/traspasos', TEL_ANA, metodo === 'GET' ? undefined : {}, metodo)).status, 404, `${metodo} /api/traspasos no existe para una revendedora`);
   // Las fotos que arma el servidor (vender.ts) también.
   const p = pieza(m.db);
   await m.env.FOTOS.put(`fotos/${p.id}.jpg`, new Uint8Array([255, 216, 255]), { httpMetadata: { contentType: 'image/jpeg' } });

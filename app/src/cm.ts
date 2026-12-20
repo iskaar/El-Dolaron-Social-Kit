@@ -11,6 +11,8 @@ import { cupoDeReinauguracion } from './dolarones.ts';
 import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
 import { claveFondo } from '../public/fondos.js';
 import { CLAVE_COMISION, LIMITE_COMISION_BP } from '../public/reportes-finanzas.js';
+import { claveMetaTienda } from '../public/reportes-resumen.js';
+import { claveDiasApartado, diasApartadoBase } from './pedidos.ts';
 
 const json = (cuerpo: unknown, status = 200, extra: Record<string, string> = {}) =>
   new Response(JSON.stringify(cuerpo), {
@@ -20,6 +22,8 @@ const json = (cuerpo: unknown, status = 200, extra: Record<string, string> = {})
 
 const FONDOS_CAJA_CLAVES = new Set(CAJAS.map((c) => claveFondo(c)));
 const LINEAS_BONO_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveLinea(t)));
+const METAS_TIENDA_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveMetaTienda(t)));   // meta del mes por tienda (#1108)
+const APARTADO_DIAS_CLAVES = new Set((Object.keys(TIENDAS) as Tienda[]).map((t) => claveDiasApartado(t)));
 const TODOS_MONTOS_BANDA: readonly number[] = [...MONTOS_BANDA, ...MONTOS_BANDA_ANTERIORES];
 
 export const ENV_OVERRIDE_CLAVES = [
@@ -30,6 +34,7 @@ export const ENV_OVERRIDE_CLAVES = [
   'VALES_ABIERTOS',
   'REFERIDOS_ABIERTO',
   'PREMIOS_APERTURA',
+  'BOT_GRUPOS_ACTIVO',
   'PROMO_DESDE',
   'PROMO_HASTA',
   'PROMO_CUPO',
@@ -96,6 +101,8 @@ const DEFAULTS_CONFIG: Record<string, string> = {
 for (const c of CLAVES_CATEGORIA) DEFAULTS_CONFIG[`pct_${c}`] = '50';
 for (const m of TODOS_MONTOS_BANDA) DEFAULTS_CONFIG[`banda_${m}`] = String(m * 100);
 for (const clave of LINEAS_BONO_CLAVES) DEFAULTS_CONFIG[clave] = '0';
+for (const clave of METAS_TIENDA_CLAVES) DEFAULTS_CONFIG[clave] = '0';
+for (const tienda of Object.keys(TIENDAS) as Tienda[]) DEFAULTS_CONFIG[claveDiasApartado(tienda)] = String(diasApartadoBase(tienda));
 
 /**
  * Aplica overrides guardados en D1 (`config.env_<CLAVE>`) sobre una copia superficial de `env`.
@@ -183,9 +190,13 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
     const n = enteroEnRango(valor, 0, 10_000_000);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'limite_banda inválido.' };
   }
-  if (clave === 'meta_ventas_mes') {
+  if (clave === 'meta_ventas_mes' || METAS_TIENDA_CLAVES.has(clave)) {
     const n = enteroEnRango(valor, 0, 1_000_000_000);
-    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'meta_ventas_mes inválido.' };
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} inválido.` };
+  }
+  if (APARTADO_DIAS_CLAVES.has(clave)) {
+    const n = enteroEnRango(valor, 1, 90);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe estar entre 1 y 90 días.` };
   }
   if (clave === 'fondo_caja') {
     const n = enteroEnRango(valor, 0, 100_000_000);
@@ -313,7 +324,7 @@ function validarEnvClave(clave: string, valor: unknown): { ok: true; valor: stri
       ? { ok: true, valor }
       : { ok: false, error: 'MODELO_ANALISIS debe ser claude o gemini.' };
   }
-  if (['BUSQUEDA_WEB', 'PORTAL_REGISTRO_ABIERTO', 'VALES_ABIERTOS', 'REFERIDOS_ABIERTO', 'PREMIOS_APERTURA'].includes(clave)) {
+  if (['BUSQUEDA_WEB', 'PORTAL_REGISTRO_ABIERTO', 'VALES_ABIERTOS', 'REFERIDOS_ABIERTO', 'PREMIOS_APERTURA', 'BOT_GRUPOS_ACTIVO'].includes(clave)) {
     if (valor === 'si' || valor === true) return { ok: true, valor: 'si' };
     if (valor === '' || valor === false) return { ok: true, valor: '' };
     return { ok: false, error: `${clave} debe ser "si" o "".` };
@@ -751,6 +762,23 @@ async function agregarBanda(request: Request, env: Env, envBase: Env, correo: st
 }
 
 /* ---------- Enrutador ---------- */
+
+/**
+ * #1161 (ADM-08): los cambios de configuración hechos fuera de /cm (metas, fondos y tope de retiro desde /reportes, el bono de
+ * asistencia desde /nomina, el plano) quedan en el mismo historial, con quién y cuándo. Devuelve las sentencias para ir en el
+ * batch de quien guarda; solo diferencias reales. Sin la tabla (migración 092 pendiente) no devuelve nada y el guardado sigue.
+ */
+export async function historialConfig(env: Env, correo: string, origen: 'config' | 'nomina_config',
+  cambios: readonly (readonly [clave: string, antes: string | null, despues: string | null])[]): Promise<D1PreparedStatement[]> {
+  const reales = cambios.filter(([, antes, despues]) => antes !== despues);
+  if (!reales.length) return [];
+  const lista = await env.DB.prepare('select 1 from config_historial limit 0').first().then(() => true, () => false);
+  if (!lista) return [];
+  const ahora = new Date().toISOString();
+  return reales.map(([clave, antes, despues]) => env.DB.prepare(
+    `insert into config_historial (id, clave, origen, antes, despues, cambiado_por, cambiado_en) values (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(crypto.randomUUID(), clave, origen, antes, despues, correo, ahora));
+}
 
 export async function rutaCm(
   request: Request,

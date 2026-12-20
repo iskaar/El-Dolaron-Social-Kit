@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { calcularTablero } from './tablero.ts';
-import { inventarioEnPiso } from './reportes.ts';
+import { inventarioEnPiso, diasEnVentaPorCategoria } from './reportes.ts';
 
 const PC_SALK = 'pcsalk@prueba.mx';
 const PC_ROMERO = 'pcromero@prueba.mx';
@@ -151,8 +151,9 @@ test('/reportes filtra las ventas por tienda y el negocio completo es la suma; c
   assert.equal(deSalk.cuadre.vendido + deSoledad.cuadre.vendido, todo.cuadre.vendido);
   assert.deepEqual(deSalk.top_productos.map((x: { codigo: string; cantidad: number }) => [x.codigo, x.cantidad]), [['ED-000001', 2]]);
   assert.equal(deSalk.por_dia.reduce((s: number, d: { total: number }) => s + d.total, 0), 50000);
-  // El inventario es la foto del negocio: no depende del filtro.
-  assert.deepEqual(deSalk.inventario, todo.inventario);
+  // #1109: el inventario sí depende del filtro (Salk recibió 4 y vendió 2); lo que no se separa, «dónde está», es del negocio completo.
+  assert.equal(deSalk.inventario.unidades, 2);
+  assert.deepEqual(deSalk.inventario.por_tienda, todo.inventario.por_tienda);
   assert.equal((await m.reportes('&tienda=narnia')).status, 400);
 
   // La lista de tickets filtra igual, y cada ticket dice su tienda.
@@ -265,4 +266,59 @@ test('inventario.csv: con los datos de hoy `stock` es lo de siempre; con mercanc
   await m.bulto('romero', 'ED-000001', 5, 'cerrado');
   const despues = (await csv()).fila('Ventilador');
   assert.deepEqual([despues.stock, despues.en_soledad, despues.en_salk, despues.en_romero, despues.en_camino], ['50', '35', '10', '0', '5']);
+});
+
+test('#1109: inventarioEnPiso por tienda: Soledad + sucursales + en camino = el negocio, al centavo; una pieza repartida, una agotada en Soledad y una tienda sin existencia', async () => {
+  const m = montar();
+  await m.bulto('salk', 'ED-000001', 10, 'recibido');    // la pieza 1 queda repartida: 35 en Soledad, 10 en Salk
+  await m.bulto('salk', 'ED-000002', 6, 'recibido');     // la Lámpara se agota en Soledad y queda toda en Salk
+  await m.bulto('romero', 'ED-000001', 5, 'cerrado');    // en camino a Romero: Romero sigue sin existencia
+  assert.deepEqual([m.stock(), m.stock(PIEZA2)], [35, 0]);
+  const todo = await inventarioEnPiso(m.env);
+  const de = (tienda: 'soledad' | 'salk' | 'romero') => inventarioEnPiso(m.env, undefined, tienda);
+  const [soledad, salk, romero] = [await de('soledad'), await de('salk'), await de('romero')];
+
+  assert.deepEqual([soledad.piezas, soledad.unidades, soledad.valor], [1, 35, 35 * 25000], 'la Lámpara agotada en Soledad no cuenta ahí');
+  assert.deepEqual([salk.piezas, salk.unidades, salk.valor], [2, 16, 10 * 25000 + 6 * 40000], 'Salk: la pieza repartida solo con sus 10 y la Lámpara completa');
+  assert.deepEqual([romero.piezas, romero.unidades, romero.valor], [0, 0, 0], 'Romero no tiene existencia: lo que va en camino no es de ninguna tienda');
+  assert.deepEqual([romero.por_categoria, romero.mas_viejas, romero.sin_fecha], [[], [], { piezas: 0, valor: 0 }]);
+  assert.equal(romero.por_antiguedad.reduce((s, t) => s + t.valor + t.unidades + t.piezas, 0), 0);
+  // La cuenta del negocio: Soledad + sucursales + en camino, en unidades y al centavo.
+  const enCamino = todo.por_tienda.en_camino;
+  assert.deepEqual(unidades(enCamino), [5, 5 * 25000]);
+  assert.deepEqual([soledad.unidades + salk.unidades + romero.unidades + enCamino.unidades, soledad.valor + salk.valor + romero.valor + enCamino.valor], [todo.unidades, todo.valor]);
+  // La antigüedad y las categorías salen de la existencia de la tienda (las piezas de la prueba no tienen fecha de captura: van en `sin_fecha`).
+  assert.equal(salk.por_categoria.reduce((s, c) => s + c.unidades, 0), 16);
+  assert.equal(salk.por_antiguedad.reduce((s, t) => s + t.valor, 0) + salk.sin_fecha.valor, salk.valor);
+  assert.deepEqual(salk.mas_viejas, [], 'sin fecha de captura no hay «más viejas»');
+  // `por_tienda` es siempre del negocio completo.
+  for (const f of [soledad, salk, romero]) assert.deepEqual(f.por_tienda, todo.por_tienda);
+  // Por la API: `?tienda=` llega a la foto, y sin tienda no cambia.
+  const api = async (consulta: string) => (await m.reportes(`&partes=inventario${consulta}`)).cuerpo.inventario;
+  assert.deepEqual(await api('&tienda=salk'), salk);
+  assert.deepEqual(await api(''), todo);
+});
+
+test('#1109: las más viejas y las categorías de una tienda salen de su existencia y su antigüedad', async () => {
+  const m = montar();
+  m.db.prepare(`update productos set creado_en = '2026-01-05T12:00:00.000Z' where id = ?`).run(PRODUCTO);
+  await m.bulto('salk', 'ED-000001', 10, 'recibido');
+  const salk = await inventarioEnPiso(m.env, Date.parse('2026-06-01T12:00:00.000Z'), 'salk');
+  assert.deepEqual(salk.mas_viejas.map((f) => [f.codigo, f.stock]), [['ED-000001', 10]], 'la existencia de Salk, no el total de la pieza');
+  assert.deepEqual([salk.piezas, salk.unidades, salk.sin_fecha.piezas], [1, 10, 0]);
+  assert.equal(salk.por_antiguedad.find((t) => t.tramo === '9+')?.unidades, 10);
+});
+
+test('#1109: los días en venta por categoría se acotan a lo vendido en la tienda elegida', async () => {
+  const m = montar();
+  await m.bulto('salk', 'ED-000001', 4, 'recibido');
+  const salk = await m.terminal(PC_SALK);
+  assert.equal((await salk('/api/ventas', { id: crypto.randomUUID(), lineas: [{ producto_id: PRODUCTO, cantidad: 2 }], forma_pago: 'efectivo', efectivo: 50000, caja: 'Salk 1' })).status, 201);
+  assert.equal((await m.yo(DUENO)('/api/ventas', { id: crypto.randomUUID(), lineas: [{ producto_id: PRODUCTO, cantidad: 1 }, { producto_id: PIEZA2, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 65000, caja: 'Caja 1' })).status, 201);
+  const lineas = (filas: { n: number }[]) => filas.reduce((s, f) => s + f.n, 0);
+  const [todo, deSalk, deSoledad, deRomero] = await Promise.all([undefined, 'salk' as const, 'soledad' as const, 'romero' as const].map((t) => diasEnVentaPorCategoria(m.env, t)));
+  assert.deepEqual([lineas(todo), lineas(deSalk), lineas(deSoledad), lineas(deRomero)], [3, 1, 2, 0]);
+  const api = async (consulta: string) => (await m.reportes(`&partes=dias_en_venta${consulta}`)).cuerpo.dias_en_venta_por_categoria;
+  assert.deepEqual(await api('&tienda=salk'), JSON.parse(JSON.stringify(deSalk)));
+  assert.deepEqual(await api(''), JSON.parse(JSON.stringify(todo)));
 });

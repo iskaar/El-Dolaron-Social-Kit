@@ -39,6 +39,11 @@
     background: var(--azul); color: #fff; }
   button.claro { background: #eef1f6; color: #1a1f2b; }
   button.peligro { background: #fff; color: var(--rojo); border: 1px solid var(--rojo); }
+  /* Objetivos de toque de 44 px y foco visible (#1161, UX-12) */
+  input[type=text], input[type=email], input[type=password], input[type=tel], select, button { min-height: 44px; }
+  .roles label, .marca { min-height: 44px; }
+  .roles input[type=checkbox], .marca input[type=checkbox] { width: 22px; height: 22px; }
+  :is(a, button, input, select):focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; box-shadow: 0 0 0 1px var(--azul); }
   .solicitud { border-top: 1px solid var(--linea); padding: 12px 0; display: grid; gap: 8px; }
   .solicitud:first-of-type { border-top: 0; }
   .justificacion { background: #f4f6f9; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
@@ -111,11 +116,11 @@ const cajasDeTienda = (clave) => (TIENDAS.find((t) => t.clave === (clave || 'sol
 // Issue #105: la caja del cajero. Sin caja, usa la que se elija en la computadora.
 const opcionesCaja = (actual, tienda) => `<option value="">Caja de la computadora</option>
   ${cajasDeTienda(tienda).map((c) => `<option ${c === actual ? 'selected' : ''}>${escapar(c)}</option>`).join('')}`;
-const selectorCaja = (actual, tienda) => `<select data-campo="caja" title="Caja del cajero (solo las de su tienda)">${opcionesCaja(actual, tienda)}</select>`;
+const selectorCaja = (actual, tienda) => `<select data-campo="caja" aria-label="Caja del cajero" title="Caja del cajero (solo las de su tienda)">${opcionesCaja(actual, tienda)}</select>`;
 // #793: «Sin tienda» cuenta como Soledad, salvo la computadora de caja, que no cobra sin tienda.
-const opcionesTienda = (actual) => `<option value="">Sin tienda</option>
+const opcionesTienda = (actual) => `<option value="">Sin tienda (cuenta como Soledad)</option>
   ${TIENDAS.map((t) => `<option value="${escapar(t.clave)}" ${t.clave === actual ? 'selected' : ''}>${escapar(t.nombre)}</option>`).join('')}`;
-const selectorTienda = (actual) => `<select data-campo="tienda" title="Tienda de la cuenta. La computadora de caja necesita una.">${opcionesTienda(actual)}</select>`;
+const selectorTienda = (actual) => `<select data-campo="tienda" aria-label="Tienda" title="Tienda de la cuenta. La computadora de caja necesita una.">${opcionesTienda(actual)}</select>`;
 
 const casillas = (marcados) => ROLES.map((r) =>
   `<label><input type="checkbox" value="${r}" ${marcados.includes(r) ? 'checked' : ''}>${NOMBRES[r] ?? r}</label>`).join('');
@@ -156,6 +161,7 @@ async function cargarCancelaciones() {
         ${s.tipo === 'devolucion' ? `<div>${escapar(s.resumen ?? '')}</div>` : ''}
         <div>Ticket <span class="correo">${escapar(String(s.venta_id ?? '').slice(0, 8))}</span> · <b>${s.total == null ? '—' : pesos(s.total)}</b>
           · vendido ${s.venta_creado_en ? fecha(s.venta_creado_en) : '—'}</div>
+        ${s.tienda_nombre ? `<div>${escapar(s.tienda_nombre)} · ${escapar(s.caja || 'sin caja')}${s.por_devolver != null ? ` · devolvería <b>${pesos(s.por_devolver)}</b>` : ''}</div>` : ''}
         <div class="justificacion">${escapar(s.motivo)}</div>
         <div class="acciones">
           <button type="button" data-accion="aprobar-cancelacion">Aprobar</button>
@@ -201,8 +207,13 @@ async function cargarDescuentos() {
     }).join('');
 }
 
+// #1161: la tienda que dijo la persona al pedir acceso (sin-acceso.html); gerencia la puede cambiar antes de aprobar.
+const tiendaPedida = (s) => { try { return JSON.parse(s.datos || '{}').tienda ?? ''; } catch { return ''; } };
+
 async function cargar() {
-  const datos = await (await fetch('/api/cuentas')).json();
+  const respuesta = await fetch('/api/cuentas');
+  const datos = await respuesta.json().catch(() => ({}));
+  if (!respuesta.ok) throw new Error(datos.error || `error ${respuesta.status}`);
   ROLES = datos.roles;
   CAJAS = datos.cajas ?? [];
   TIENDAS = datos.tiendas ?? [];
@@ -217,6 +228,8 @@ async function cargar() {
         <div class="justificacion">${escapar(s.justificacion)}</div>
         <div class="acciones">
           <div class="roles">${casillas(['cajero'])}</div>
+          ${selectorTienda(tiendaPedida(s))}
+          ${selectorCaja('', tiendaPedida(s))}
           <button type="button" data-accion="aprobar">Aprobar</button>
           <button type="button" class="peligro" data-accion="rechazar">Rechazar</button>
           <span class="aviso"></span>
@@ -294,7 +307,8 @@ document.body.addEventListener('click', async (evento) => {
   } else if (accion === 'aprobar' || accion === 'rechazar') {
     const nodo = evento.target.closest('.solicitud');
     const aviso = nodo.querySelector('.aviso');
-    const cuerpo = accion === 'aprobar' ? { aprobar: true, roles: rolesDe(nodo) } : { aprobar: false };
+    const cuerpo = accion === 'aprobar' ? { aprobar: true, roles: rolesDe(nodo),
+      tienda: nodo.querySelector('[data-campo="tienda"]').value, caja: nodo.querySelector('[data-campo="caja"]').value } : { aprobar: false };
     const respuesta = await fetch(`/api/solicitudes/${nodo.dataset.id}/resolver`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo),
     });
@@ -346,14 +360,26 @@ document.body.addEventListener('click', async (evento) => {
 // El selector de caja de una fila se limita a la tienda elegida (#793).
 document.addEventListener('change', (evento) => {
   if (evento.target.dataset?.campo !== 'tienda') return;
-  const fila = evento.target.closest('.fila');
+  const fila = evento.target.closest('.fila, .solicitud');   // también la tienda de una solicitud de acceso (#1161)
   const caja = fila?.querySelector('[data-campo="caja"]');
   if (caja) caja.innerHTML = opcionesCaja(cajasDeTienda(evento.target.value).includes(caja.value) ? caja.value : '', evento.target.value);
 });
 
-await cargar();
-await Promise.all([cargarCancelaciones(), cargarDescuentos()]);
+// #1161: si la primera carga falla (sin red, error del servidor) se dice y se puede reintentar; las aprobaciones de la caja se siguen revisando igual.
+async function arrancar() {
+  try {
+    await cargar();
+  } catch (error) {
+    const boton = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Reintentar' });
+    boton.addEventListener('click', arrancar);
+    const aviso = Object.assign(document.createElement('p'), { className: 'aviso', textContent: `No se pudieron cargar las cuentas: ${error.message === 'Failed to fetch' ? 'sin red' : error.message}. ` });
+    aviso.append(boton);
+    document.getElementById('usuarios').replaceChildren(aviso);
+  }
+}
 setInterval(() => { cargarCancelaciones(); cargarDescuentos(); }, 5000);
+await Promise.all([arrancar(), cargarCancelaciones(), cargarDescuentos()]);
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

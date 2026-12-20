@@ -3,7 +3,7 @@
 // lo descontado (promo aparte de lo aprobado); y para el periodo, el tamano de los tickets (importe y piezas, mediana).
 // Las tarjetas y la tendencia salen de /api/reportes/resumen: aqui no se repiten. Cuatro consultas, todas sobre un rango (nada por producto).
 // Las ventas son las de `lineasNetas` (el mismo neto que /api/reportes y Resumen), asi cada serie suma lo vendido de su cubeta al centavo.
-import { lineasNetas } from './netas.ts';
+import { lineasNetas, acreditadaSql } from './netas.ts';
 import { cajasDe, esTienda, type Tienda } from './cuentas.ts';
 import { consultaFormaPago, diaTienda, rangoDe } from './reportes.ts';
 import { CANAL } from './reportes-resumen.ts';
@@ -33,7 +33,9 @@ export async function reporteVentas(url: URL, env: Env, ahora = Date.now()): Pro
   const pedida = url.searchParams.get('tienda') ?? '';
   if (pedida && !esTienda(pedida)) return json({ error: 'Tienda invalida.' }, 400);
   const tienda: Tienda | null = esTienda(pedida) ? pedida : null;
-  const deTienda = tienda ? ` and v.tienda = '${tienda}'` : '';          // la clave sale de TIENDAS: segura en el SQL
+  // #1142: las ventas son de la tienda a la que se acreditan; la forma de pago y los descuentos, de la caja que cobró. La clave sale de TIENDAS: segura en el SQL.
+  const deTienda = tienda ? ` and ${acreditadaSql('v')} = '${tienda}'` : '';
+  const deTiendaCaja = tienda ? ` and v.tienda = '${tienda}'` : '';
   const deTiendaSola = tienda ? ` and tienda = '${tienda}'` : '';
   const deCajas = (columna: string) => tienda ? ` and ${columna} in (${cajasDe(tienda).map((c) => `'${c}'`).join(', ')})` : '';
 
@@ -62,7 +64,7 @@ export async function reporteVentas(url: URL, env: Env, ahora = Date.now()): Pro
        where n.propietario = 'dolaron' group by 1, 2, 3`,   // por posicion: `group by categoria` agruparia por la columna p.categoria y no por la expresion (mezcla las bandas con la ropa)
     ).bind(apertura(lecturaDesde), hasta).all<{ dia: string; canal: string; categoria: string; ventas: number; piezas: number }>(),
     // 2. Lo cobrado por forma de pago y dia: LA MISMA consulta de por_forma_pago de /api/reportes, con el dia (anticipos y Dolarones incluidos).
-    env.DB.prepare(consultaFormaPago(deTienda, deCajas, true))
+    env.DB.prepare(consultaFormaPago(deTiendaCaja, deCajas, true))
       .bind(desde, hasta, desde, hasta, desde, hasta).all<{ dia: string; forma_pago: string; total: number }>(),
     // 3. Tamano de los tickets del periodo: tramos de importe y de piezas y los tickets del centro (mediana).
     env.DB.prepare(consultaTickets(`v.creado_en >= ? and v.creado_en < ?${deTienda}`)).bind(desde, hasta).all<{ k: string; b: number; n: number; total: number }>(),

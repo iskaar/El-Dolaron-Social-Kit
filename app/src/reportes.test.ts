@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, codigoPrueba, PRODUCTO } from './prueba-d1.ts';
 import { verificarCuadre, rellenarDias } from '../public/graficas.js';
-import { rangoDe, rangoDias, hoyTienda, RangoInvalido } from './reportes.ts';
+import { rangoDe, rangoDias, hoyTienda, RangoInvalido, diasEnVentaPorCategoria } from './reportes.ts';
 import { lineasNetas } from './netas.ts';
 import { CLAVES_DE_PARTE, PARTES_REPORTE } from '../public/reportes-partes.js';
 
@@ -365,6 +365,7 @@ async function sembrarParaPartes(t: ReturnType<typeof tienda>) {
   const { db, pedir } = t;
   db.prepare('update productos set stock = 100 where id = ?').run(PRODUCTO);
   pieza(db, 'P1', { dias: 30, precio: 12000, stock: 3 });
+  db.prepare("insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) select id, 'salk', 2, '' from productos where codigo = 'P1'").run();   // #1109: con tienda=salk el inventario tambien trae datos
   pieza(db, 'P2', { dias: 3, estado_fisico: 'caducado', stock: 1 });
   await vender(pedir, 'Caja 1');
   await vender(pedir, 'Caja 1', { forma_pago: 'tarjeta', efectivo: 0 });
@@ -445,4 +446,17 @@ test('A7: los tickets «con Dolarones» se cuentan por ticket: el redondeo por p
   // Lo mismo por dia (Ventas y Finanzas): la suma de los dias es el total y los tickets, los de arriba.
   const porDia = (await pedir(`/api/reportes/ventas?dias=1`)).cuerpo;
   assert.equal(porDia.pago.find((f: { clave: string }) => f.clave === 'dolarones').total, 1000);
+});
+
+test('#1161 REP-11: los días en venta se cuentan por día de la tienda, no por fecha UTC', async () => {
+  const { db, env } = tienda();
+  // Capturada a las 17:00 y vendida a las 19:00 del mismo día de la tienda (en UTC ya es el día siguiente).
+  db.prepare(`update productos set creado_en = '2026-03-10T23:00:00.000Z', categoria = 'ropa' where id = ?`).run(PRODUCTO);
+  const id = crypto.randomUUID();
+  db.prepare(`insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en, caja, cajero)
+              values (?, 25000, 'efectivo', 25000, 0, '2026-03-11T01:00:00.000Z', '2026-03-11T01:00:00.000Z', 'Caja 1', 'x@x')`).run(id);
+  db.prepare(`insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad, propietario, cancelada_cantidad)
+              values (?, ?, 'X', 'x', 25000, 1, 'dolaron', 0)`).run(id, PRODUCTO);
+  const filas = await diasEnVentaPorCategoria(env);
+  assert.deepEqual(filas.map((f) => [f.categoria, f.dias_promedio, f.n]), [['ropa', 0, 1]]);
 });

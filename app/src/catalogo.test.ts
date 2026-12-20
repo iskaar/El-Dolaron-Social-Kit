@@ -203,6 +203,7 @@ test('catalogo: foto solo de piezas vendibles', async () => {
     assert.equal(r.headers.get('content-type'), 'image/jpeg');
     assert.equal(r.headers.get('cache-control'), 'public, max-age=86400');
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(r.headers.get('content-security-policy'), 'sandbox');   // #1161 (SEG-05)
     assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [0xff, 0xd8, 0xff, 0xd9]);
     for (const extra of [{ stock: 0 }, { precio: 0 }, { estado_analisis: 'pendiente' }, { estado_fisico: 'danado' }, { estado_fisico: 'liquidacion' }, { sin_inventario: 1 }]) {
       assert.equal((await t.llamar(`/api/catalogo/foto/${pieza(t, extra)}`)).status, 404, JSON.stringify(extra));
@@ -521,9 +522,9 @@ test('catalogo (Issue #651): POST /evento escribe solo evento, codigo y origen y
     assert.equal(r.status, 204);
     assert.equal(r.headers.get('access-control-allow-origin'), 'https://eldolaron.com');
     assert.deepEqual(puntos, [{ blobs: ['lo_quiero', 'ED-000123', 'sitio'], indexes: ['lo_quiero'] }]);
-    for (const e of ['ficha_abierta', 'apartar_recoger', 'apartar_envio', 'preguntar', 'whatsapp_abierto', 'compartir', 'apartado_portal', 'carrito_agregar', 'comprar_ya', 'carrito_apartar'])
+    for (const e of ['ficha_abierta', 'apartar_recoger', 'apartar_envio', 'preguntar', 'whatsapp_abierto', 'compartir', 'apartado_portal', 'carrito_agregar', 'comprar_ya', 'carrito_apartar', 'pagar_tarjeta'])
       assert.equal((await enviar(JSON.stringify({ evento: e, codigo: 'ED-1', origen: 'portal' }))).status, 204);
-    assert.equal(puntos.length, 11);
+    assert.equal(puntos.length, 12);
 
     const malos = [
       '{"evento":"otro","codigo":"ED-000123","origen":"sitio"}',
@@ -536,7 +537,7 @@ test('catalogo (Issue #651): POST /evento escribe solo evento, codigo y origen y
       JSON.stringify({ evento: 'lo_quiero', codigo: 'ED-1', origen: 'sitio', relleno: 'x'.repeat(400) }),
     ];
     for (const m of malos) assert.equal((await enviar(m)).status, 400, m);
-    assert.equal(puntos.length, 11, 'lo invalido no escribe');
+    assert.equal(puntos.length, 12, 'lo invalido no escribe');
 
     assert.equal((await enviar('', '/api/catalogo/evento', HOST, 'GET')).status, 405);
     const o = await enviar('', '/api/catalogo/evento', HOST, 'OPTIONS');
@@ -596,13 +597,13 @@ test('catalogo (Issue #1044): /evento grupo_clic valida tienda y origen y sanea 
     const puntos: any[] = [];
     (t.env as any).EVENTOS = { writeDataPoint: (p: unknown) => puntos.push(p) };
     const enviar = (c: unknown) => worker.fetch!(new Request(`https://${HOST}/api/catalogo/evento`, { method: 'POST', body: JSON.stringify(c) }) as never, t.env, t.ctx as never);
-    for (const tienda of ['soledad', 'romero', 'salk']) for (const origen of ['bot', 'pagina'])
+    for (const tienda of ['soledad', 'romero', 'salk']) for (const origen of ['bot', 'pagina', 'alta'])   // alta: bienvenida al socio (#1147)
       assert.equal((await enviar({ evento: 'grupo_clic', tienda, origen, utm_source: 'FaceBook', utm_campaign: 'dic-26', utm_content: 'Video 1<x>' })).status, 204);
-    assert.equal(puntos.length, 6);
+    assert.equal(puntos.length, 9);
     assert.deepEqual(puntos[0], { blobs: ['grupo_clic', 'soledad', 'bot', 'facebook', 'dic-26', 'video1x'], indexes: ['grupo_clic'] });
-    assert.deepEqual(puntos[5].blobs, ['grupo_clic', 'salk', 'pagina', 'facebook', 'dic-26', 'video1x']);
+    assert.deepEqual(puntos[8].blobs, ['grupo_clic', 'salk', 'alta', 'facebook', 'dic-26', 'video1x']);
     await enviar({ evento: 'grupo_clic', tienda: 'salk', origen: 'bot' });
-    assert.deepEqual(puntos[6].blobs, ['grupo_clic', 'salk', 'bot', '', '', '']);
+    assert.deepEqual(puntos[9].blobs, ['grupo_clic', 'salk', 'bot', '', '', '']);
     const n = puntos.length;
     for (const m of [{ evento: 'grupo_clic' }, { evento: 'grupo_clic', tienda: 'otra', origen: 'bot' }, { evento: 'grupo_clic', tienda: 'salk', origen: 'sitio' },
       { evento: 'grupo_clic', tienda: ['salk'], origen: 'bot' }, { evento: 'grupo_clic', tienda: 'https://x.com', origen: 'bot' }])
@@ -744,5 +745,40 @@ test('catalogo (#672): filtros combinados con cursor; total y pagina siguiente u
     assert.deepEqual([...codigos(p1), ...codigos(p2)].sort(), [...buenas].sort());
     assert.equal(p1.piezas[0].precio, 9000);
     assert.equal(p1.piezas[0].talla, 'M');
+  } finally { t.db.close(); }
+});
+
+test('catalogo (#1159): bot_grupos_activo, apagado por omisión; solo gerencia lo enciende desde /cm y queda en el historial', async () => {
+  const t = publica();
+  try {
+    const codigo = pieza(t);
+    const estado = async () => ({
+      lista: (await leer(await t.llamar('/api/catalogo'))).bot_grupos_activo,
+      una: (await leer(await t.llamar(`/api/catalogo?codigo=${codigo}`))).bot_grupos_activo,
+    });
+    assert.deepEqual(await estado(), { lista: false, una: false }); // sin override: apagado
+
+    // Un cajero no puede cambiarlo.
+    t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values ('cajera@prueba.mx', 'Cajera', 'cajero', 1, 'soledad', '', '')`).run();
+    const gerencia = t.env.DEV_USUARIO;
+    t.env.DEV_USUARIO = 'cajera@prueba.mx';
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'si' } }, 'PUT')).status, 403);
+    assert.deepEqual(await estado(), { lista: false, una: false });
+
+    // Gerencia: valida, enciende y apaga; solo 'si' o ''.
+    t.env.DEV_USUARIO = gerencia;
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'quizá' } }, 'PUT')).status, 400);
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'si' } }, 'PUT')).status, 200);
+    assert.deepEqual(await estado(), { lista: true, una: true });
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: '' } }, 'PUT')).status, 200);
+    assert.deepEqual(await estado(), { lista: false, una: false });
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: 'si' } }, 'PUT')).status, 200);
+    assert.equal((await t.pedir('/api/cm', { env: { BOT_GRUPOS_ACTIVO: null } }, 'PUT')).status, 200); // heredar = apagado
+    assert.deepEqual(await estado(), { lista: false, una: false });
+
+    const { cuerpo } = await t.pedir('/api/cm/historial', undefined, 'GET');
+    assert.ok(JSON.stringify(cuerpo).includes('BOT_GRUPOS_ACTIVO'));
+    // Lo demás de la respuesta sigue igual: el interruptor es lo único que se agrega.
+    assert.deepEqual(Object.keys(await leer(await t.llamar('/api/catalogo'))).sort(), ['bot_grupos_activo', 'hay_mas', 'pagina', 'piezas', 'siguiente', 'total']);
   } finally { t.db.close(); }
 });

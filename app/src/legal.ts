@@ -22,13 +22,20 @@
 // «2026-10-v7» y los puntos 6 quinquies y 6 sexies: si se retoma, va despues de esta y sube a v8.
 // Version 2026-12-v8, 9 de diciembre de 2026 (Issues #1069, #1079). Aprobada por el abogado (Isaac lo confirmo el 9/12/2026).
 // Cambio respecto a v7: punto 7 ter nuevo, bono de reinauguracion (11 al 18/12/2026). El aviso sigue en v3. VIP, si se retoma, sube a v9.
+// Version 2026-12-v9, 11 de diciembre de 2026 (Issue #1091). Pendiente del visto bueno del abogado al abrir el PR.
+// Cambio respecto a v8: solo el fin del punto 7 ter, del viernes 18 al domingo 20/12/2026 (la campana se pospuso). El inicio y las demas reglas no cambian.
+// El aviso sigue en v3.
+// Version 2026-12-v10, 16 de diciembre de 2026 (Issue #1145). Pendiente del visto bueno del abogado al abrir el PR.
+// Cambio respecto a v9: solo el punto 7. Todo socio tiene codigo de invitacion (ya no solo las cuentas del codigo de familia y amigos)
+// y cada codigo admite 10 personas por mes en lugar de 10 en total. Los premios (50 D al unirse, 25 + 25 D con la primera compra de $150)
+// y el codigo de familia y amigos no cambian. El aviso sigue en v3. VIP, si se retoma, sube a v11 (esta es la regla vigente).
 // OJO: el Worker sirve este texto aunque BASES_APROBADAS_VERSION no cambie (worker.ts: PORTAL_BASES_TEXTO ||= BASES).
 // Esta version se mergea junto con el PR que sube BASES_APROBADAS_VERSION, nunca antes.
 // Viven aqui y no en variables porque Cloudflare limita cada
 // variable a 5 KB. Cambiar este texto exige subir BASES_APROBADAS_VERSION.
 
 export const BASES = `BASES DEL PROGRAMA DOLARONES
-Versión 2026-12-v8, 9 de diciembre de 2026
+Versión 2026-12-v10, 16 de diciembre de 2026
 
 1. Organizador
 María Teresa Ferrusca Pérez, RFC FEPT660329TH4, con nombre comercial El Dolarón, en Jardín Hidalgo 129, Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430.
@@ -89,14 +96,14 @@ Reglas del cupón:
 - La parte de una compra pagada con un cupón no genera Dolarones ni un vale nuevo (punto 6 bis). Si se cancela esa compra, lo usado regresa al mismo cupón (punto 10).
 
 7. Invita a alguien (referidos)
-Mientras dure el piloto con familia y amigos, solo algunos socios pueden invitar a otras personas a unirse a Dolarones. Si se cumplen las condiciones de este punto, las dos personas reciben Dolarones.
-- Código de familia y amigos. El Dolarón comparte un código propio que admite hasta 50 registros en total. Quien se une con él recibe los 50 Dolarones de «Al unirse», pero no el premio por su compra, y nadie recibe premio por esa invitación. Si el código ya llegó a su límite, quien lo recibió puede registrarse sin él.
-- Código de invitación. Solo quien se unió con el código de familia y amigos tiene en su portal un código de invitación: las letras DOL, su número de socio y una letra de verificación. Ejemplo: DOL42K. Quien se une con un código de invitación, o sin código, no recibe uno.
+Todo socio puede invitar a otras personas a unirse a Dolarones. Si se cumplen las condiciones de este punto, las dos personas reciben Dolarones.
+- Código de familia y amigos. El Dolarón comparte además un código propio que admite hasta 50 registros en total. Quien se une con él recibe los 50 Dolarones de «Al unirse», pero no el premio por su compra, y nadie recibe premio por esa invitación. Si el código ya llegó a su límite, quien lo recibió puede registrarse sin él.
+- Código de invitación. Cada socio tiene en su portal un código de invitación: las letras DOL, su número de socio y una letra de verificación. Ejemplo: DOL42K.
 - Quién lo puede usar. Solo una persona que crea su membresía nueva en el portal y escribe el código al registrarse. Quien ya es socio no recibe nada por usar un código, y nadie puede usar el suyo. Cada persona se une con un código una sola vez.
 - Al unirse. La persona nueva recibe 50 Dolarones. Se pueden usar desde ese momento, vencen 30 días después y se gastan como los ganados por compras, sin mínimo de ticket.
 - Premio por su compra. Cuando la persona invitada, identificada como socia, hace una compra en la que paga $150.00 o más en dinero, se liberan 25 Dolarones para ella y 25 para quien la invitó. Lo pagado con Dolarones no cuenta para ese mínimo. Si la compra es de menos, no se libera nada y el premio queda pendiente para la primera compra que sí cumpla. Cada invitación libera su premio una sola vez.
 - Esos 25 Dolarones se pueden usar a partir del día siguiente a la compra, vencen 12 meses después de ella y se gastan como los ganados por compras.
-- Límite. Cada código de invitación admite hasta 10 personas. Si un código ya llegó a su límite, quien lo recibió puede registrarse sin él.
+- Límite. Cada código de invitación admite hasta 10 personas por mes calendario. Si un código ya llegó a su límite del mes, quien lo recibió puede registrarse sin él o usarlo a partir del día 1 del mes siguiente.
 - Si se cancela la compra que liberó un premio, ver el punto 10.
 - El Dolarón puede terminar el programa de referidos. Desde ese momento no se aceptan códigos nuevos. A quien ya se unió con un código se le respetan sus 50 Dolarones y el premio de su primera compra que cumpla.
 La promoción de apertura, con premios de Dolarones para las primeras personas en registrarse o llegar a la tienda, ya terminó. Los premios ya otorgados se respetan hasta su vencimiento, 24 horas después de otorgados, y se siguen gastando en tickets de $1,000 MXN o más, calculados antes de descontar Dolarones.
@@ -113,7 +120,7 @@ Del 1 de noviembre de 2026 a las 00:00 al 30 de noviembre de 2026 a las 23:59:59
 - Esta promoción no se combina con otros niveles o promociones de Dolarones que se publiquen después, salvo que sus bases digan otra cosa.
 
 7 ter. Bono de reinauguración de diciembre de 2026
-Del viernes 11 de diciembre de 2026 a las 00:00 al viernes 18 de diciembre de 2026 a las 23:59:59, el socio que en una sola compra pague $300.00 o más en dinero en la tienda de Avenida Salk o en la de Coronel Romero recibe un bono de 150 Dolarones, y en la tienda de Soledad un bono de 75 Dolarones, además de los Dolarones que gana con esa compra (punto 6). Participan los socios, sin inscribirse.
+Del viernes 11 de diciembre de 2026 a las 00:00 al domingo 20 de diciembre de 2026 a las 23:59:59, el socio que en una sola compra pague $300.00 o más en dinero en la tienda de Avenida Salk o en la de Coronel Romero recibe un bono de 150 Dolarones, y en la tienda de Soledad un bono de 75 Dolarones, además de los Dolarones que gana con esa compra (punto 6). Participan los socios, sin inscribirse.
 - Qué cuenta. El dinero (efectivo, tarjeta o transferencia) de una sola compra cobrada en una de esas tres tiendas a la cuenta del socio, después de descuentos. Lo pagado con Dolarones no cuenta. Las compras no se suman entre sí: el mínimo de $300.00 debe cumplirse en un solo ticket. No cuentan las compras en Mercado Libre ni en otras tiendas, ni las compras sin cuenta de socio. Una compra hecha con vale que el socio pasa a su cuenta después (punto 6 ter) no da este bono.
 - Cuándo. Cuenta la fecha y hora de la compra en la tienda, aunque se registre después por falta de conexión.
 - Una vez por socio. Cada socio recibe este bono una sola vez en toda la promoción, sin importar en cuál tienda compre. Si el bono se retira por una cancelación o devolución, el socio puede recibirlo con otra compra que cumpla las condiciones mientras la promoción siga abierta y haya bonos.

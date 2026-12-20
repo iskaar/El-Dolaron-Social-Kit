@@ -27,7 +27,7 @@ async function listar(env: Env): Promise<Response> {
   // Las sumas sobre una pieza que aún espera su aprobación salen con la pieza (aprobarPieza): aquí solo las de piezas ya aprobadas.
   const { results: sumas } = await env.DB.prepare(
     `select d.id, d.producto_id, d.copias, d.creado_en, d.reclamada_en <> '' as reclamada, a.ajustado_por as capturado_por,
-       p.codigo, p.nombre, p.marca, p.upc, p.talla, p.estado_fisico, p.stock
+       p.codigo, p.nombre, p.marca, p.upc, p.talla, p.categoria, p.estado_fisico, p.stock
      from etiquetas_deuda d join productos p on p.id = d.producto_id join conteo_ajustes a on a.id = d.id
      where d.por_aprobar = 1 and d.reimpresion = 0 and p.por_aprobar = 0 and p.propietario = 'dolaron'
      order by d.creado_en limit ${LIMITE}`).all();

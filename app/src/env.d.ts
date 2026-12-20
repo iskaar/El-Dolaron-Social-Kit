@@ -46,6 +46,8 @@ declare global {
     DEV_USUARIO?: string;
     /** Client ID del service token de Access de la PC de la caja (#603, cep.ts): lo unico que entra a /api/cep/*. Ausente = cerrado. Secreto: wrangler secret put. */
     CEP_CLIENT_ID?: string;
+    /** #1154: 'si' = los pagos reportados por WhatsApp se verifican solos con Banxico (el script de tools/cep_verificar.py ya corre). */
+    CEP_REPORTES?: string;
     /** Solo con ACCESS_EQUIPO:local: el Client ID con el que entra la PC de la caja. */
     DEV_SERVICIO?: string;
     /** Tope por IP a la API del host público (binding ratelimits de wrangler.jsonc). Ausente = sin tope (local, pruebas). */
@@ -84,6 +86,8 @@ declare global {
     REINAUG_TIENDAS?: string;
     /** Referidos (#489, #597): 'si' da código a todo socio del portal. Ausente = apagado. */
     REFERIDOS_ABIERTO?: string;
+    /** Bot de grupos de WhatsApp (#1159): 'si' lo enciende; ausente = apagado. Solo se cambia desde /cm; el catálogo público lo publica como `bot_grupos_activo`. */
+    BOT_GRUPOS_ACTIVO?: string;
     /** Emisión de vales anónimos: ausente = apagada, requiere bases finales. */
     VALES_ABIERTOS?: string;
     /** Promo de inauguracion (ISO, UTC): ambas o ninguna. Quitarlas y desplegar la apaga. */
@@ -109,6 +113,16 @@ declare global {
     ML_REDIRECT_URI?: string;
     /** 'no' = no usar PKCE (solo si la app de ML se creo sin esa casilla). */
     ML_PKCE?: string;
+    /** Pago con tarjeta en línea (Issue #1118, mercadopago.ts): apagado si falta cualquiera de los tres. Secreto: wrangler secret put. */
+    MP_ACCESS_TOKEN?: string;
+    /** Firma de las notificaciones de Mercado Pago (x-signature). Secreto: wrangler secret put. */
+    MP_FIRMA_SECRETA?: string;
+    /** Segmento secreto de la URL de notificaciones: /api/mp/notificaciones/<esto>. Secreto: wrangler secret put. */
+    MP_RUTA_NOTIFICACIONES?: string;
+    /** Cobro con la terminal Mercado Pago Point (Issue #1179, point.ts): apagado si falta cualquiera de los dos. Secretos: wrangler secret put. */
+    POINT_ACCESS_TOKEN?: string;
+    /** JSON `{ "<caja>": "<terminal_id>" }`: la terminal de cada caja. Una caja que no está ahí cobra a mano. */
+    POINT_TERMINALES?: string;
   }
 }
 

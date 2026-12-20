@@ -445,3 +445,27 @@ test('el comprobante se guarda con la transferencia; solo gerencia lo ve y el ca
   t.env.DEV_USUARIO = 'cap@prueba.mx';
   assert.equal((await subir(t)).status, 403);
 });
+
+test('#1161: una transferencia de «Otro banco» (sin banco) sale en Avisos para validarla a mano después de una hora; Banxico sigue sin consultarla', async () => {
+  const t = conServicio();
+  const vieja = await transferencia(t, { banco_emisor: 'otro' }, hace(61));
+  const reciente = await transferencia(t, { banco_emisor: 'otro' }, hace(20));
+  const conBanco = await transferencia(t, { banco_emisor: BBVA }, hace(61));
+  // Las de antes de este cambio (ya pasaron por sus cortes) no se vuelven a pedir.
+  const anterior = await transferencia(t, {}, '2026-12-01T18:00:00.000Z');
+  t.comoServicio(SERVICIO);
+  assert.deepEqual((await t.pedir('/api/cep/pendientes')).cuerpo.transferencias.map((x: any) => x.id), [conBanco]);
+  const lista = (await t.pedir('/api/avisos')).cuerpo.transferencias;
+  assert.deepEqual(lista.map((x: any) => [x.id, x.estado]), [[vieja, 'sin_banco']]);
+  // Quién valida no cambia: el cajero no, gerencia sí.
+  t.db.prepare("insert into usuarios(correo, nombre, roles, activo, creado_en, actualizado_en) values ('cajero@prueba.mx', 'Cajero', 'cajero', 1, '', '')").run();
+  t.env.DEV_USUARIO = 'cajero@prueba.mx';
+  assert.equal((await t.pedir(`/api/avisos/transferencias/${vieja}/validar`, {})).status, 403);
+  t.env.DEV_USUARIO = DUENO;
+  assert.equal((await t.pedir(`/api/avisos/transferencias/${conBanco}/validar`, {})).status, 409);   // con banco espera a Banxico
+  assert.equal((await t.pedir(`/api/avisos/transferencias/${anterior}/validar`, {})).status, 409);
+  assert.equal((await t.pedir(`/api/avisos/transferencias/${vieja}/validar`, {})).status, 200);
+  assert.deepEqual([fila(t.db, vieja).cep_estado, fila(t.db, vieja).validada_por], ['validada_manual', DUENO]);
+  assert.equal(fila(t.db, reciente).cep_estado, 'pendiente');
+  assert.deepEqual((await t.pedir('/api/avisos')).cuerpo.transferencias, []);
+});
