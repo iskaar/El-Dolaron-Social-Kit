@@ -9,7 +9,8 @@ import { hoyTienda } from './reportes.ts';
 import { TIENDAS, type Tienda } from './cuentas.ts';
 import { ordenarSucursales } from './tarjeta-liga.ts';
 import { ESCUDOS_SVG, TEMAS_TIENDA, escudoDataUrl } from '../public/escudos-sucursales.js';
-import { rangoCorto, resumenSucursal, mensajeWhatsApp } from '../public/tarjeta-liga.js';
+import { rangoCorto, resumenSucursal, mensajeWhatsApp, ESCALONES_PCT } from '../public/tarjeta-liga.js';
+import { ESCALONES } from '../public/vender.js';
 
 const HOY = hoyTienda();
 const LUNES_ACTUAL = lunesDe(HOY);
@@ -240,4 +241,11 @@ test('formato puro: rangoCorto y resumenSucursal cubren meses distintos y metas 
   assert.equal(completa.titularPct, '112 %');
   assert.equal(completa.tono, 'oro');
   assert.equal(completa.subEtiqueta, 'de La grande');
+});
+
+test('#1161 VEN-14: los porcentajes de la tarjeta de revendedoras son los de ESCALONES y el pie nombra las tiendas de la liga', () => {
+  assert.deepEqual(ESCALONES_PCT, ESCALONES.map((e) => e.pct));
+  const js = readFileSync('public/tarjeta-liga.js', 'utf8');
+  assert.doesNotMatch(js, /Soledad  ·  Avenida Salk/, 'sin nombres de tienda escritos a mano en el pie');
+  assert.match(js, /datos\.sucursales\.map\(\(s\) => s\.nombre\)/);
 });

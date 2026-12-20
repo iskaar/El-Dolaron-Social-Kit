@@ -146,6 +146,20 @@ test('cupo por tienda: el último lugar lo toma uno solo y la otra tienda tiene 
   t.db.close();
 });
 
+test('#927: lo pagado con un cupón impreso (papel) no cuenta como dinero para el mínimo del bono', async () => {
+  const t = abrir(config());
+  const socio = await t.alta();
+  const preparar = (papel: number) => sentenciasDeVenta(t.env, { ventaId: crypto.randomUUID(), clienteId: socio.id, dolarones: 0, papel, codigo: '',
+    total: MINIMO, autor: 'caja', ahora: new Date(), tienda: 'salk' });
+  const conCupon = await preparar(100);   // $300 de ticket, $1 con cupón: $299 en dinero
+  assert.ok(conCupon.ok);
+  assert.equal(conCupon.bono_reinauguracion, 0);
+  const soloDinero = await preparar(0);
+  assert.ok(soloDinero.ok);
+  assert.equal(soloDinero.bono_reinauguracion, BONO);
+  t.db.close();
+});
+
 test('dos ventas por el último lugar del cupo, o dos del mismo socio, dejan un solo bono (la precondición va en el batch)', async () => {
   const t = abrir(config({ REINAUG_CUPO: '1' }));
   const [a, b] = [await t.alta(), await t.alta()];
@@ -359,7 +373,7 @@ test('las bases publicadas traen el 7 ter y wrangler pide aceptar esa misma vers
   const version = /^Versión (\S+),/m.exec(BASES)![1];
   for (const archivo of ['wrangler.jsonc', 'wrangler.sandbox.jsonc'])
     assert.ok(readFileSync(archivo, 'utf8').includes(`"BASES_APROBADAS_VERSION": "${version}"`), archivo);
-  assert.equal(version, '2026-12-v9');
+  assert.equal(version, '2026-12-v11');   // v11 (#927) aplica cupones con membresía sobre la v10
   assert.ok(BASES.includes('al domingo 20 de diciembre de 2026 a las 23:59:59'));
 });
 

@@ -1,6 +1,6 @@
 """Verifica en el CEP de Banxico las transferencias que capturaron los cajeros (Issue #603, fase 2 de #593).
 
-Corre en la PC de la caja (Windows, Programador de tareas). Solo biblioteca estandar. Banxico exige captcha desde
+Corre en la PC de la caja (Windows, Programador de tareas) o en un servidor Linux (temporizador de systemd, #1154). Solo biblioteca estandar. Banxico exige captcha desde
 Cloudflare, pero no desde una IP residencial si no se encadenan consultas: por eso la consulta se hace aqui y el
 resultado se reporta a la app. La app decide el estado, avisa al dueno y le deja validar a mano.
 
@@ -16,6 +16,8 @@ Dos corridas no se pisan: un candado (cep.lock junto a la configuracion) hace qu
 
 La configuracion (URL de la app, service token de Access, CLABE y banco que reciben) vive FUERA del repositorio:
 %APPDATA%\\ElDolaron\\cep.json (o la ruta de la variable ELD_CEP_CONFIG). Formato y pasos: docs/CEP-BANXICO.md.
+Con "pendientes": "reportes" en la configuracion verifica los pagos reportados por el asistente de WhatsApp (#1154): si Banxico
+confirma, la app registra el abono sola y le avisa a la persona en su chat. "todo" hace ambas cosas; sin la clave, solo las de caja.
 
   python -I tools/cep_verificar.py              # una corrida
   python -I tools/cep_verificar.py --catalogo   # revisa los bancos de la app contra el catalogo de Banxico (1 peticion)
@@ -47,6 +49,8 @@ import cep_probe as sonda  # noqa: E402  (clasifica, Sesion, PAUSA, mask, BASE)
 RAIZ = Path(__file__).resolve().parent.parent
 PAUSA_MINIMA = 30  # segundos entre transferencias: Banxico pide captcha a consultas encadenadas
 MAXIMO_POR_CORRIDA = 10
+# Que le pide a la app (#1154): las transferencias que capturo la caja (lo de siempre), los pagos reportados por WhatsApp, o ambos.
+QUE_PENDIENTES = {"transferencias": "", "reportes": "?tipo=reporte", "todo": "?tipo=todo"}
 
 
 class ConfigError(Exception):
@@ -73,6 +77,9 @@ def lee_config(ruta: Path) -> dict:
     c.setdefault("banco_receptor", "90722")
     c.setdefault("pausa_s", 60)
     c.setdefault("max_por_corrida", 5)
+    c.setdefault("pendientes", "transferencias")
+    if c["pendientes"] not in QUE_PENDIENTES:
+        raise ConfigError("pendientes debe ser transferencias, reportes o todo")
     if not str(c.get("url", "")).startswith("https://"):
         raise ConfigError("url debe ser https://...")
     c["url"] = c["url"].rstrip("/")
@@ -99,6 +106,7 @@ class Api:
 
     def __init__(self, cfg: dict) -> None:
         self.url = cfg["url"]
+        self.que = QUE_PENDIENTES[cfg.get("pendientes", "transferencias")]
         self.op = urllib.request.build_opener(_SinRedireccion)
         self.cabeceras = {"CF-Access-Client-Id": cfg["client_id"], "CF-Access-Client-Secret": cfg["client_secret"],
                           "Content-Type": "application/json", "User-Agent": "ElDolaronCep/1.0"}
@@ -113,7 +121,7 @@ class Api:
             raise RuntimeError(f"la app respondio {e.code} en {ruta.split('?')[0]}") from None
 
     def pendientes(self) -> list[dict]:
-        return self._pide("/api/cep/pendientes")["transferencias"]
+        return self._pide("/api/cep/pendientes" + self.que)["transferencias"]
 
     def resultado(self, cuerpo: dict) -> dict:
         return self._pide("/api/cep/resultado", cuerpo)
@@ -177,7 +185,7 @@ def corre(cfg: dict, api, nueva_sesion, dormir=time.sleep, log=print) -> int:
     for n, item in enumerate(pendientes[: cfg["max_por_corrida"]]):
         if n:
             dormir(cfg["pausa_s"])  # nunca en rafaga
-        etiqueta = f"#{item['id']} (clave ...{item['clave'][-4:]}, intento {item['intento']}, fecha {item['fecha']})"
+        etiqueta = f"{item.get('tipo', 'transferencia')} #{item['id']} (clave ...{item['clave'][-4:]}, intento {item['intento']}, fecha {item['fecha']})"
         try:
             r = verifica(item, cfg, nueva_sesion(), dormir)
             if r[0] == "parar":
@@ -190,6 +198,8 @@ def corre(cfg: dict, api, nueva_sesion, dormir=time.sleep, log=print) -> int:
                 log(f"{etiqueta}: omitida, {r[1]}.")
                 continue
             reporte = {"id": item["id"], "intento": item["intento"], "estado": r[0]}
+            if item.get("tipo"):  # un pago reportado por WhatsApp (#1154): la app necesita saber de que tabla es el id
+                reporte["tipo"] = item["tipo"]
             if r[0] == "encontrada":
                 reporte.update(monto_cep=r[1], cuenta_ok=r[2])
             log(f"{etiqueta}: {r[0]}" + (f", monto {'coincide' if r[1] == item['monto'] else 'distinto'}, cuenta {'ok' if r[2] else 'distinta'}" if r[0] == "encontrada" else ""))
@@ -250,7 +260,10 @@ def autoprueba() -> int:
         ruta.write_text(json.dumps({k: cfg[k] for k in ("url", "client_id", "client_secret", "clabe")}), encoding="utf-8")
         leida = lee_config(ruta)
         assert leida["banco_receptor"] == "90722" and leida["pausa_s"] == 60 and leida["max_por_corrida"] == 5
-        for malo in ({"url": "http://x"}, {"clabe": "123"}, {"client_secret": ""}, {"pausa_s": 5}, {"max_por_corrida": 99}, {"banco_receptor": "x"}):
+        # Sin decir nada pide solo las transferencias de caja (la ruta de siempre); los pagos de WhatsApp se piden a proposito (#1154).
+        assert leida["pendientes"] == "transferencias" and Api(leida).que == ""
+        assert Api({**leida, "pendientes": "reportes"}).que == "?tipo=reporte" and Api({**leida, "pendientes": "todo"}).que == "?tipo=todo"
+        for malo in ({"url": "http://x"}, {"clabe": "123"}, {"client_secret": ""}, {"pausa_s": 5}, {"max_por_corrida": 99}, {"banco_receptor": "x"}, {"pendientes": "otra"}):
             ruta.write_text(json.dumps({**cfg, **malo}), encoding="utf-8")
             try:
                 lee_config(ruta)
@@ -346,6 +359,12 @@ def autoprueba() -> int:
     api = ApiFalsa([item(1, "CLAVEUNO1111")])
     assert corre(cfg, api, lambda: SesionFalsa({"CLAVEUNO1111": "<html>raro</html>"}), lambda s: None, logs.append) == 2
     assert api.reportes == []
+    # Un pago reportado por WhatsApp (#1154) vuelve a la app con su `tipo`; una transferencia de caja, sin el.
+    SesionFalsa.validas.clear()
+    api = ApiFalsa([{**item(7, "CLAVEUNO1111"), "tipo": "reporte"}, item(8, "CLAVEDOS2222")])
+    assert corre(cfg, api, lambda: SesionFalsa(cuerpos), lambda s: None, logs.append) == 0
+    assert api.reportes == [{"id": 7, "intento": 1, "estado": "encontrada", "tipo": "reporte", "monto_cep": 500000, "cuenta_ok": True},
+                            {"id": 8, "intento": 1, "estado": "no_existe"}], api.reportes
     print("autoprueba ok")
     return 0
 

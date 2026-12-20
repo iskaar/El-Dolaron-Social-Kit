@@ -105,9 +105,13 @@ const DUENO: Rol[] = [];
 const AUXILIAR: Rol[] = ['auxiliar'];
 const INVERSIONISTA: Rol[] = ['inversionista'];
 
+// #1161: la portada (sin datos; esconde lo que no toca) es de todo rol interno: sin ella la auxiliar y FEP caían en «sin acceso» sin fin.
+// Quedan fuera revendedora, inversionista (el Worker los manda a su pantalla) y la computadora (a /caja).
+const PORTADA: Rol[] = [...TODOS, 'auxiliar', 'finanzas', 'supervisor'];
+
 const PANTALLAS: Record<string, Rol[]> = {
-  '/': TODOS,
-  '/index': TODOS,
+  '/': PORTADA,
+  '/index': PORTADA,
   '/captura': CAPTURA_FEP,
   '/camara-remota': CAPTURA,
   '/escanear': CAPTURA,
@@ -137,10 +141,11 @@ const PANTALLAS: Record<string, Rol[]> = {
   '/piso': PISO_ML,
   '/cuentas': DUENO,
   '/cm': DUENO,
-  '/conteo': TODOS,
+  '/conteo': RETOS,   // #1161: también la computadora de caja, con el PIN de quien cuenta (como /retos)
   // Issue #287: mensajes de clientes por WhatsApp; datos personales, solo el dueño.
   '/mensajes': DUENO,
   '/contactos': DUENO,   // #1045: registro de contactos de WhatsApp (teléfonos): solo gerencia
+  '/clientes': DUENO,    // Directorio de socios y bitácora completa de Dolarones: solo gerencia
   '/gastos': AUXILIAR,
   '/dinero': ['finanzas'],   // #909: recoger el efectivo de los cortes por tienda (gerencia); #910: `finanzas` la ve sin botones
   '/nomina': AUXILIAR,
@@ -173,6 +178,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/mensajes' || ruta === '/api/mensajes/responder') return DUENO;
   if (ruta === '/api/aprobaciones' || ruta.startsWith('/api/aprobaciones/')) return DUENO;   // #1075: solo gerencia lista, aprueba y deshace lo capturado en entrenamiento
   if (ruta === '/api/contactos' || ruta === '/api/contactos.csv' || ruta.startsWith('/api/contactos/')) return DUENO;   // #1045: lectura, CSV y toda escritura, solo gerencia
+  if (ruta === '/api/clientes' || ruta.startsWith('/api/clientes/')) return DUENO;   // Directorio de socios y sesiones confidenciales: solo gerencia
   // #909: solo gerencia, explícito aunque sea el valor por omisión. #910: `finanzas` solo lee el saldo (GET /api/dinero); toda escritura es de gerencia.
   if (ruta === '/api/dinero' || ruta.startsWith('/api/dinero/')) return ruta === '/api/dinero' && metodo === 'GET' ? ['finanzas'] : DUENO;
   if (ruta === '/api/cm' || ruta.startsWith('/api/cm/')) return DUENO;
@@ -214,6 +220,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   // #1081: abrir un bulto y avisar «terminé de revisar» también es de la caja; recibirlo completo sin escanear lo restringe el handler a gerencia.
   if ((ruta === '/api/bultos/entrantes' && metodo === 'GET') || ((ruta === '/api/bultos/recibir' || ruta === '/api/bultos/recibir-pieza' || ruta === '/api/bultos/revisado') && metodo === 'POST')) return CAJA;
   if (ruta === '/api/bultos' || ruta.startsWith('/api/bultos/')) return CAPTURA;
+  // Traspasos (#1141): pedir una pieza a otra tienda, mandarla y marcar que llegó lo hace la caja (con PIN); ni revendedoras ni el portal. El handler acota por tienda.
+  if (ruta === '/api/traspasos' || ruta.startsWith('/api/traspasos/')) return CAJA;
   if (ruta === '/api/vender' || ruta === '/api/vender/descripcion' || ruta === '/api/interesados' || ruta.startsWith('/api/interesados/')) return VENDER;
   // Revendedora (#575): apartar 48 h sin anticipo, ver y cancelar lo suyo. vender.ts exige ademas que no sea personal de caja.
   // #609: ademas, mandar el pago (foto del comprobante y clave) de uno suyo; ver la foto despues es solo del dueño (/api/pagos-reportados/:id/comprobante, por omisión).
@@ -224,6 +232,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   // Cupón de monto libre (Issue #330): la caja lo emite con el PIN de un dueño (vales.ts).
   if (ruta === '/api/cupones' && metodo === 'POST') return CAJA;
   if (ruta === '/api/socios/codigo' && metodo === 'POST') return CAJA;
+  if ((ruta === '/api/socios/whatsapp' || ruta === '/api/socios/whatsapp/verificar') && metodo === 'POST') return CAJA;   // #1137
   if (ruta === '/api/socios/legal' && metodo === 'GET') return CAJA;
   if (ruta === '/api/portal/llegada' && metodo === 'POST') return CAJA;
   if (ruta === '/api/cajon') return CAJA;
@@ -231,13 +240,14 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/vendedoras') return CAJA;
   if (ruta === '/api/cajeros' || ruta === '/api/cajeros/entrar' || ruta === '/api/cajeros/salir') return CAJA;
   // Contar piezas de alto valor (Issue #219): cualquier cuenta de piso. Ajustar y ver el rastro es del dueno (default).
-  if (ruta === '/api/conteo') return TODOS;
+  if (ruta === '/api/conteo') return RETOS;   // #1161: RETOS = cajero, capturista y la computadora con PIN (esDeCaja)
   if (ruta === '/api/descuentos' || ruta === '/api/descuentos/duenos' || (metodo === 'POST' && /^\/api\/descuentos\/[^/]+\/quitar$/.test(ruta))) return CAJA;   // pedir un descuento (Issue #119, descuentos.ts)
   // Cancelar una venta completa: el cajero solo en los primeros minutos; despues
   // pide aprobacion del dueno (Issue #200, cancelaciones.ts).
   if (ruta === '/api/solicitudes/cancelaciones' || ruta === '/api/solicitudes/descuentos') return DUENO;
   if (/^\/api\/solicitudes\/[^/]+$/.test(ruta) && metodo === 'GET') return CAJA;   // la caja ve como va la suya
   if (ruta === '/api/ventas' || ruta.startsWith('/api/ventas/')) return CAJA;
+  if (ruta === '/api/point' || ruta.startsWith('/api/point/')) return CAJA;   // #1179: cobrar con la terminal Point; mismas cuentas que /api/ventas, acotado por tienda en point-rutas.ts
   if (ruta === '/api/pedidos' || ruta.startsWith('/api/pedidos/')) return CAJA;   // pedidos por WhatsApp (Issue #269, pedidos.ts)
   // Subir el comprobante de una transferencia para leerlo (#603): lo hace quien cobra. Verlo (/api/transferencias/:id/comprobante) es solo del dueño, por omisión.
   if (ruta === '/api/transferencias/comprobante' && metodo === 'POST') return CAJA;
@@ -511,7 +521,10 @@ export async function yo(env: Env, correo: string, cajero: Usuario | null = null
   // Tienda y cajas de esta terminal (#793); la caja asignada al cajero solo vale si es de esta tienda.
   const tienda = tiendaDe(usuario);
   const cajas = cajasDe(tienda);
-  return json({ correo, usuario, solicitud, vendedor, revendedora: esRevendedora(usuario), modos_inventario: modos, entrenamiento: esEntrenamiento(usuario),
+  // #1161: una cuenta de sucursal no captura ni ajusta Soledad (R3 de #793, el servidor lo rechaza): no ve Capturar ni Revisar ni los botones de editar.
+  const deSucursal = tienda !== TIENDA_CENTRAL && esTienda(tienda);
+  const modosInventario = deSucursal ? modos.filter((m) => m === 'buscar' || m === 'imprimir') : modos;
+  return json({ correo, usuario: deSucursal && usuario ? { ...usuario, editar_inventario: false } : usuario, solicitud, vendedor, revendedora: esRevendedora(usuario), modos_inventario: modosInventario, entrenamiento: esEntrenamiento(usuario),
     tienda, tienda_nombre: esTienda(tienda) ? TIENDAS[tienda].nombre : '', cajas,
     // #800: dónde puede recoger un cliente; #863: sus cajas, para el fondo de cada una en /reportes.
     tiendas: (Object.keys(TIENDAS) as Tienda[]).map((clave) => ({ clave, nombre: TIENDAS[clave].nombre, cajas: [...TIENDAS[clave].cajas] })),
@@ -523,12 +536,14 @@ export async function yo(env: Env, correo: string, cajero: Usuario | null = null
 export async function pedirAcceso(request: Request, env: Env, correo: string, ctx?: ExecutionContext): Promise<Response> {
   const usuario = await leerUsuario(env, correo);
   if (usuario?.activo) return json({ error: 'Ya tienes cuenta.' }, 409);
-  const cuerpo = (await request.json().then((c) => c ?? {}, () => ({}))) as { nombre?: unknown; justificacion?: unknown };
+  const cuerpo = (await request.json().then((c) => c ?? {}, () => ({}))) as { nombre?: unknown; justificacion?: unknown; tienda?: unknown };
   const nombre = texto(cuerpo.nombre, 80);
   const justificacion = texto(cuerpo.justificacion, 500);
   if (!nombre || !justificacion) {
     return json({ error: 'Escribe tu nombre y para que necesitas entrar.' }, 400);
   }
+  // #1161: en qué tienda dice trabajar; gerencia la ve ya puesta al aprobar (la decide ella). Lo que no es tienda no se guarda.
+  const datos = JSON.stringify(esTienda(cuerpo.tienda) ? { tienda: cuerpo.tienda } : {});
   const ahora = new Date().toISOString();
   const pendiente = await env.DB.prepare(
     `select id from solicitudes where tipo = 'acceso' and correo = ? and estado = 'pendiente'`,
@@ -536,16 +551,16 @@ export async function pedirAcceso(request: Request, env: Env, correo: string, ct
     .bind(correo)
     .first<{ id: string }>();
   if (pendiente) {
-    await env.DB.prepare('update solicitudes set nombre = ?, justificacion = ?, creado_en = ? where id = ?')
-      .bind(nombre, justificacion, ahora, pendiente.id)
+    await env.DB.prepare('update solicitudes set nombre = ?, justificacion = ?, datos = ?, creado_en = ? where id = ?')
+      .bind(nombre, justificacion, datos, ahora, pendiente.id)
       .run();
     return json({ id: pendiente.id, estado: 'pendiente' });
   }
   const id = crypto.randomUUID();
   await env.DB.prepare(
-    `insert into solicitudes (id, tipo, correo, nombre, justificacion, creado_en) values (?, 'acceso', ?, ?, ?, ?)`,
+    `insert into solicitudes (id, tipo, correo, nombre, justificacion, datos, creado_en) values (?, 'acceso', ?, ?, ?, ?, ?)`,
   )
-    .bind(id, correo, nombre, justificacion, ahora)
+    .bind(id, correo, nombre, justificacion, datos, ahora)
     .run();
   avisarDueno(env, ctx, request, `Solicitud de acceso: ${nombre}`, `${nombre} (${correo}) pide entrar.\nPara qué: ${justificacion}`);
   return json({ id, estado: 'pendiente' }, 201);
@@ -643,6 +658,9 @@ export async function guardarCuenta(request: Request, env: Env): Promise<Respons
     ...(cobra && !cambioTienda ? [] : [env.DB.prepare('delete from sesiones_cajero where correo = ?').bind(correo)]),
   ]).then(() => null, sinDueno);
   if (fallo) return fallo;
+  if (!(activo && roles.includes('dueno'))) {
+    try { await env.DB.prepare('delete from sesiones_confidenciales where correo = ?').bind(correo).run(); } catch { /* tabla ausente antes de migracion 109 */ }
+  }
   const guardado = await leerUsuario(env, correo);
   const { telefono: guardadoTel } = (await env.DB.prepare('select telefono from usuarios where correo = ?').bind(correo).first<{ telefono: string }>()) ?? { telefono: '' };
   return json({ correo, nombre, roles, activo, caja: guardado?.caja ?? '', tienda: guardado?.tienda ?? '', editar_inventario: guardado?.editar_inventario ?? false, telefono: guardadoTel });
@@ -650,7 +668,7 @@ export async function guardarCuenta(request: Request, env: Env): Promise<Respons
 
 /** Aprobar o rechazar una solicitud: de acceso (Issue #75), de cancelacion (Issue #200), de devolucion de dinero (#837) o de descuento (Issue #119). */
 export async function resolverSolicitud(id: string, request: Request, env: Env, dueno: string): Promise<Response> {
-  const cuerpo = (await request.json().then((c) => c ?? {}, () => ({}))) as { aprobar?: unknown; roles?: unknown };
+  const cuerpo = (await request.json().then((c) => c ?? {}, () => ({}))) as { aprobar?: unknown; roles?: unknown; tienda?: unknown; caja?: unknown };
   const solicitud = await env.DB.prepare(
     `select id, tipo, correo, nombre, estado, resuelto_por from solicitudes where id = ?`,
   )
@@ -677,14 +695,31 @@ export async function resolverSolicitud(id: string, request: Request, env: Env, 
   const roles = cuerpo.roles === undefined ? [ROL_POR_OMISION] : validarRoles(cuerpo.roles);
   if (!roles) return json({ error: 'Escoge al menos un rol.' }, 400);
   if (entrenamientoFep(roles)) return json({ error: ERROR_FEP_ENTRENAMIENTO }, 400);
+  // #1161: la tienda y la caja se ponen al aprobar, con las reglas de guardarCuenta (R2 y caja de su tienda). Sin el campo no se tocan.
+  const tienda = cuerpo.tienda === undefined ? null : String(cuerpo.tienda);
+  const caja = cuerpo.caja === undefined ? null : String(cuerpo.caja);
+  if (caja !== null && caja !== '' && !CAJAS.includes(caja)) return json({ error: 'Caja invalida.' }, 400);
+  if (tienda !== null && tienda !== '' && !esTienda(tienda)) return json({ error: 'Tienda invalida.' }, 400);
+  const previa = await leerUsuario(env, solicitud.correo);
+  const queda = { roles, tienda: tienda ?? previa?.tienda ?? '' } as Usuario;
+  const cajaQueda = caja ?? previa?.caja ?? '';
+  if (!tiendaDe(queda)) return json({ error: 'La computadora de caja necesita su tienda.' }, 400);
+  if (cajaQueda && !cajasDe(tiendaDe(queda)).includes(cajaQueda)) return json({ error: 'Esa caja no es de la tienda de la cuenta.' }, 400);
   // La cuenta pudo darse de alta por otra via despues de la solicitud: aprobar la reemplazaria.
   const fallo = await env.DB.batch([
     marcar,
     env.DB.prepare(
-      `insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values (?, ?, ?, 1, ?, ?)
-       on conflict (correo) do update set roles = excluded.roles, activo = 1, actualizado_en = excluded.actualizado_en`,
-    ).bind(solicitud.correo, solicitud.nombre, roles.join(','), ahora, ahora),
+      `insert into usuarios (correo, nombre, roles, activo, caja, tienda, creado_en, actualizado_en) values (?, ?, ?, 1, coalesce(?, ''), coalesce(?, ''), ?, ?)
+       on conflict (correo) do update set roles = excluded.roles, activo = 1, caja = coalesce(?, usuarios.caja), tienda = coalesce(?, usuarios.tienda),
+         -- #1161 (SEG-10): reactivar a alguien dado de baja no le revive el PIN de antes: gerencia le pone uno nuevo en /cuentas.
+         pin_hash = case when usuarios.activo = 0 then '' else usuarios.pin_hash end,
+         pin_sal = case when usuarios.activo = 0 then '' else usuarios.pin_sal end,
+         pin_fallos = case when usuarios.activo = 0 then 0 else usuarios.pin_fallos end,
+         actualizado_en = excluded.actualizado_en`,
+    ).bind(solicitud.correo, solicitud.nombre, roles.join(','), caja, tienda, ahora, ahora, caja, tienda),
+    // #850: si una cuenta que ya existía cambia de tienda, o vuelve de una baja (SEG-10), sus sesiones de PIN se cierran (como en guardarCuenta).
+    ...(previa && (!previa.activo || tiendaDe(previa) !== tiendaDe(queda)) ? [env.DB.prepare('delete from sesiones_cajero where correo = ?').bind(solicitud.correo)] : []),
   ]).then(() => null, sinDueno);
   if (fallo) return fallo;
-  return json({ id, estado: 'aprobada', correo: solicitud.correo, roles });
+  return json({ id, estado: 'aprobada', correo: solicitud.correo, roles, tienda: queda.tienda, caja: cajaQueda });
 }

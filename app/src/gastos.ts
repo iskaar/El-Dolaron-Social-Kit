@@ -1,5 +1,5 @@
-import { CAJAS, TIENDAS, esTienda, tiendaDeCaja } from './cuentas.ts';
-import { cajaDe } from './corte.ts';
+import { CAJAS, TIENDAS, esTienda, tiendaDeCaja, cajasDe } from './cuentas.ts';
+import { cajaDe, nombreCaja } from './corte.ts';
 import { pagadoCon, tienePagadoCon } from './dinero.ts';
 import { CATEGORIAS_GASTO } from '../public/categorias.js';
 
@@ -146,7 +146,9 @@ export async function rutaGastos(request: Request, env: Env, url: URL, correo: s
     let retiroId: string | null = null;
     if (origen === 'caja') {
       if (!cuerpo.caja) return json({ error: 'Falta la caja.' }, 400);
-      const caja = await cajaDe(env, correo, cuerpo.caja, tienda);
+      // #1161: la auxiliar paga del cajón de una sucursal: vale la caja de la tienda del gasto; si no, como antes, una de la tienda de su cuenta (cajaDe).
+      const elegida = nombreCaja(cuerpo.caja);
+      const caja = esTienda(tiendaGasto) && cajasDe(tiendaGasto).includes(elegida) ? elegida : await cajaDe(env, correo, cuerpo.caja, tienda);
       if (!CAJAS.includes(caja)) return json({ error: 'Caja invalida.' }, 400);
       tiendaGasto ||= tiendaDeCaja(caja);
       retiroId = id;   // tablas distintas: el mismo UUID amarra el gasto con su retiro

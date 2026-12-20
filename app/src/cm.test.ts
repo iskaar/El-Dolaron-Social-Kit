@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import worker from './worker.ts';
 import { tienda, DUENO, PRODUCTO } from './prueba-d1.ts';
 import { aplicarOverridesEnv } from './cm.ts';
+import { diasApartadoDe } from './pedidos.ts';
 import {
   pesosDeCentavos, centavosDePesos, pctDeBp, bpDePct,
   isoAMxLocal, mxLocalAIso, isoADiaMx, bonoDesdeAFecha, fechaABonoDesde,
@@ -475,4 +476,60 @@ test('la meta del mes por tienda (#1108): se guarda y se lee en /cm con la misma
   assert.equal((await t.pedir('/api/cm', undefined, 'GET')).cuerpo.config.meta_ventas_mes_salk, '3000000', 'lo rechazado no cambió nada');
   assert.match(readFileSync('public/cm.js', 'utf8'), /Meta de ventas del mes · \$\{t\.nombre\} \(\$\)/, 'la etiqueta es la que cita Resumen');
   t.db.close();
+});
+
+test('#1161 los cambios de config hechos fuera de /cm (reportes, nómina, plano) también quedan en el historial', async () => {
+  const t = tienda();
+  const historial = async (clave: string) => (await t.pedir(`/api/cm/historial?clave=${clave}`, undefined, 'GET')).cuerpo.historial as Record<string, unknown>[];
+  // PUT /api/config (desde /reportes): tope de retiro.
+  assert.equal((await t.pedir('/api/config', { tope_retiro: 150000 }, 'PUT')).status, 200);
+  const [tope] = await historial('tope_retiro');
+  assert.deepEqual([tope.despues, tope.cambiado_por, tope.origen], ['150000', DUENO, 'config']);
+  assert.equal((await t.pedir('/api/config', { tope_retiro: 150000 }, 'PUT')).status, 200);
+  assert.equal((await historial('tope_retiro')).length, 1, 'el mismo valor no deja otra fila');
+  // PUT /api/nomina/config (desde /nomina): solo las claves que cambiaron.
+  const n = await t.pedir('/api/nomina/config', { checador_activo: true, bono_centavos: 5000, tolerancia_minutos: 0, retardos_permitidos: 0, faltas_permitidas: 0 }, 'PUT');
+  assert.equal(n.status, 200, JSON.stringify(n.cuerpo));
+  const [bono] = await historial('bono_centavos');
+  assert.deepEqual([bono.antes, bono.despues, bono.origen, bono.cambiado_por], ['0', '5000', 'nomina_config', DUENO]);
+  assert.equal((await historial('checador_activo')).length, 1);
+  assert.equal((await historial('tolerancia_minutos')).length, 0);
+  // PUT /api/plano: los nombres de los letreros.
+  assert.equal((await t.pedir('/api/plano', { nombres: { '3': 'Juguetes' } }, 'PUT')).status, 200);
+  assert.equal((await historial('plano_nombres'))[0].despues, JSON.stringify({ 3: 'Juguetes' }));
+  // Sin la tabla (migración 092 pendiente) los tres guardan igual.
+  t.db.exec('drop table config_historial');
+  assert.equal((await t.pedir('/api/config', { tope_retiro: 99 }, 'PUT')).status, 200);
+  assert.equal((await t.pedir('/api/nomina/config', { checador_activo: false, bono_centavos: 0, tolerancia_minutos: 0, retardos_permitidos: 0, faltas_permitidas: 0 }, 'PUT')).status, 200);
+  assert.equal((await t.pedir('/api/plano', { nombres: { '3': '' } }, 'PUT')).status, 200);
+  t.db.close();
+});
+
+test('días de apartado por tienda en /cm: Salk arranca en 15, las demás en 7, envío sigue en 7 y se edita en caliente', async () => {
+  const t = tienda();
+  try {
+    const inicial = await t.pedir('/api/cm', undefined, 'GET');
+    assert.equal(inicial.cuerpo.omisiones.apartado_dias_salk, '15');
+    assert.equal(inicial.cuerpo.omisiones.apartado_dias_soledad, '7');
+    assert.equal(inicial.cuerpo.omisiones.apartado_dias_romero, '7');
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'tienda'), 15);
+    assert.equal(await diasApartadoDe(t.env, 'soledad', 'tienda'), 7);
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'envio'), 7);
+
+    const ok = await t.pedir('/api/cm', { config: { apartado_dias_soledad: 10, apartado_dias_salk: 20 } }, 'PUT');
+    assert.equal(ok.status, 200);
+    assert.equal(await diasApartadoDe(t.env, 'soledad', 'tienda'), 10);
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'tienda'), 20);
+    assert.equal(await diasApartadoDe(t.env, 'romero', 'tienda'), 7);
+
+    for (const malo of [0, -1, 91, 1.5, 'abc', '', null, true]) {
+      const r = await t.pedir('/api/cm', { config: { apartado_dias_salk: malo } }, 'PUT');
+      assert.equal(r.status, 400, `apartado_dias_salk = ${String(malo)} se rechaza`);
+    }
+    assert.equal((await t.pedir('/api/cm', { config: { apartado_dias_narnia: 15 } }, 'PUT')).status, 400);
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'tienda'), 20);
+    assert.match(readFileSync('public/cm.js', 'utf8'), /Días de apartado · \$\{t\.nombre\}/);
+  } finally {
+    t.db.close();
+  }
 });

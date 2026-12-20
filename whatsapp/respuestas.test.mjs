@@ -175,7 +175,11 @@ test('sin promocion vigente: las preguntas de promo invitan a los grupos; aparta
   const urls = ['soledad', 'romero', 'salk'].map((k) => respuestaFijaConClave(k).mensajes[1].enlace.directo);
   [/eldolaron\.com\/general/, /chat\.whatsapp\.com\/JL3BmCeiTG605owdTL2IHQ/, /chat\.whatsapp\.com\/JhnVd8oEChs99rUptOUdLJ/].forEach((re, i) => assert.match(urls[i], re));
   assert.equal(respuestaFijaConClave('¿Dónde están?').clave, 'ubicacion');
-  assert.match(respuestaPara('me lo pueden apartar'), /\$100.*7 días.*cualquiera de las 3 tiendas/);
+  assert.match(respuestaPara('me lo pueden apartar'), /\$100.*24 h.*7 días en la tienda donde está/);
+  // #1161 (WA-08): la respuesta fija ya no promete recoger en cualquier tienda; (WA-12) quien avisa que ya pagó su apartado va al modelo.
+  assert.doesNotMatch(respuestaPara('me lo pueden apartar'), /cualquiera de las 3/);
+  for (const aviso of ['ya transferí el apartado', 'ya pagué mi apartado', 'te mando el comprobante del apartado']) assert.equal(respuestaFija(aviso), null, aviso);
+  assert.equal(respuestaFijaConClave('¿apartan?').clave, 'apartado');
   assert.match(respuestaPara('apartar en salk'), /\$100.*7 días/); // la pregunta de apartado gana a la ficha
 });
 

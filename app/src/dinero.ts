@@ -9,7 +9,7 @@
  * Fase 2 (Issue #910, migración 090): saldo esperado del efectivo de gerencia desde el último arqueo, movimientos manuales y arqueos.
  * Leer /api/dinero y /dinero: gerencia y `finanzas`; escribir: solo gerencia (cuentas.ts).
  */
-import { TIENDAS, tiendaDeCaja, apruebaDinero, leerRoles, leerUsuario, esTienda, type Rol } from './cuentas.ts';
+import { TIENDAS, CAJAS, tiendaDeCaja, apruebaDinero, leerRoles, leerUsuario, esTienda, type Rol } from './cuentas.ts';
 import { atiende, verificarPinAprobacion } from './cajeros.ts';
 import { hoyTienda, delDia } from './reportes.ts';
 import { fechaValida } from './gastos.ts';
@@ -46,6 +46,39 @@ const leerRecoleccion = async (env: Env, id: string) => {
   return conTienda(fila, cortes);
 };
 
+/**
+ * DAT-04 (#1161): cajas con dinero que ningún corte contó. Un corte barre lo de su caja con `corte_id is null` (corte.ts); si una caja deja de
+ * cortar (se dejó de usar, una venta sin red llegó después del último corte de la noche), esas ventas y retiros quedan fuera de toda
+ * recolección sin que nadie se entere. Aquí solo se avisa: no corta nada ni manda mensajes. Una caja sale si lo más viejo sin cortar
+ * tiene más de `HORAS_SIN_CORTE`. Se consulta por las cajas conocidas (CAJAS) para usar los índices (caja, corte_id).
+ */
+export const HORAS_SIN_CORTE = 24;
+export async function cajasSinCorte(env: Env, ahora = Date.now()) {
+  const cajas = JSON.stringify(CAJAS);
+  const de = (tabla: string, extra = '') => `select '${tabla}' as tabla, caja, count(*) as n, min(creado_en) as desde from ${tabla}
+    where caja in (select value from json_each(?1)) and corte_id is null${extra} group by caja`;
+  const { results } = await env.DB.prepare([
+    de('ventas', ' and cancelada = 0'), de('retiros'), de('devoluciones'), de('pedidos'), de('pedido_movimientos', " and tipo = 'abono'"),
+  ].join(' union all ')).bind(cajas).all<{ tabla: string; caja: string; n: number; desde: string }>();
+  const limite = new Date(ahora - HORAS_SIN_CORTE * 3_600_000).toISOString();
+  const { results: ultimos } = await env.DB.prepare('select caja, max(hasta) as hasta from cortes where caja in (select value from json_each(?1)) group by caja')
+    .bind(cajas).all<{ caja: string; hasta: string }>();
+  const porCaja = new Map<string, { caja: string; tienda: string; tienda_nombre: string; desde: string; ultimo_corte: string | null;
+    ventas: number; retiros: number; devoluciones: number; apartados: number }>();
+  for (const f of results) {
+    const t = tiendaDeCaja(f.caja);
+    const c = porCaja.get(f.caja) ?? { caja: f.caja, tienda: t, tienda_nombre: TIENDAS[t].nombre, desde: f.desde,
+      ultimo_corte: ultimos.find((u) => u.caja === f.caja)?.hasta ?? null, ventas: 0, retiros: 0, devoluciones: 0, apartados: 0 };
+    if (f.desde < c.desde) c.desde = f.desde;
+    if (f.tabla === 'ventas') c.ventas += f.n;
+    else if (f.tabla === 'retiros') c.retiros += f.n;
+    else if (f.tabla === 'devoluciones') c.devoluciones += f.n;
+    else c.apartados += f.n;   // anticipos de pedidos y abonos de apartados
+    porCaja.set(f.caja, c);
+  }
+  return [...porCaja.values()].filter((c) => c.desde < limite).sort((a, b) => CAJAS.indexOf(a.caja) - CAJAS.indexOf(b.caja));
+}
+
 async function listar(env: Env, correo: string): Promise<Response> {
   const desde = await desdeConfig(env);
   if (desde === null) return SIN_MIGRAR();
@@ -78,7 +111,8 @@ async function listar(env: Env, correo: string): Promise<Response> {
     conTienda(r, deEllas.filter((c) => c.recoleccion_id === r.id).map(({ id, caja, hasta, entregado }) => ({ id, caja, hasta, entregado }))));
   const extra = await caja(env, correo);
   // Quien solo lee (`finanzas`) no firma entregas: no recibe la lista de personal con PIN.
-  return json({ desde, tiendas: extra.puede_escribir ? tiendas : tiendas.map((t) => ({ ...t, personal: [] })), recolecciones, ...extra });
+  return json({ desde, tiendas: extra.puede_escribir ? tiendas : tiendas.map((t) => ({ ...t, personal: [] })), recolecciones, ...extra,
+    sin_corte: await cajasSinCorte(env) });   // DAT-04 (#1161)
 }
 
 // --- Caja de gerencia (#910) ---
