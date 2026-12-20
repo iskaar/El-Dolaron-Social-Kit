@@ -7,6 +7,13 @@ export const MIXTO_TARJETA = 'total - dolarones - anticipo - efectivo + cambio';
 const TARJETA_MIXTO = `case when v.forma_pago = 'mixto' then ${MIXTO_TARJETA.replace(/[a-z_]+/g, 'v.$&')} else 0 end`;
 
 /**
+ * #1142: la tienda a la que se ACREDITA una venta (ventas por tienda, comparativo, meta, bono, retos): la que atendió al cliente. Vacía = la de la
+ * caja que cobró (`ventas.tienda`), que es la de toda venta de mostrador y de las anteriores a la migración 102. Cortes, dinero, existencias y
+ * devoluciones siguen leyendo `ventas.tienda`. `v`: el alias de `ventas` (o `ventas`, si la consulta no usa alias).
+ */
+export const acreditadaSql = (v = 'v') => `coalesce(nullif(${v}.tienda_acreditada, ''), ${v}.tienda)`;
+
+/**
  * CTE `netas`: cada pieza vendida (no cancelada) con lo que de verdad aporta a
  * `resumen.total`. Cada ticket cuenta `total - devuelto - dolarones_devueltos`
  * (ya con descuento y promo restados); ese neto se reparte entre sus lineas en

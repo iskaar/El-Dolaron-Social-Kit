@@ -797,7 +797,9 @@
   }
   if (typeof addEventListener === "function") addEventListener("popstate", () => { Object.assign(elegido, filtrosDeUrl(location.search)); pintar(); cargar(true); });
 
-  async function cargar(reiniciar) {
+  // `registrar` (#1094): solo cuando la persona ENVÍA una búsqueda con texto; nunca en filtros, «ver más», Atrás, Limpiar ni la carga inicial.
+  // Es solo de la petición: no entra a la URL de la página ni a las páginas siguientes.
+  async function cargar(reiniciar, registrar = false) {
     if (controller) controller.abort();
     const mio = (controller = new AbortController());
     // 15 s y se da por fallida: una red lenta no deja «Cargando…» para siempre.
@@ -812,6 +814,7 @@
     if (pedida > 1) params.set("pagina", pedida);
     if (siguiente) params.set("despues", siguiente);
     if (busqueda) params.set("q", busqueda);
+    if (registrar && busqueda) params.set("registrar", "1");
     if (reiniciar) params.set("tallas", "1");   // el menú de tallas se arma con la primera página de cada búsqueda
     try {
       const response = await fetch(`${base}/api/catalogo?${params}`, { signal: mio.signal, headers: { accept: "application/json" } });
@@ -865,7 +868,7 @@
       const hIn = document.getElementById("header-search-input");
       if (hIn) hIn.value = busqueda;
       if (clearBtn) clearBtn.hidden = !busqueda;
-      cargar(true);
+      cargar(true, true);
     });
   }
   if (clearBtn && searchInput) {
@@ -973,7 +976,7 @@
       if (searchInput) searchInput.value = busqueda;
       if (clearBtn) clearBtn.hidden = !busqueda;
       cerrarSug();
-      cargar(true);
+      cargar(true, true);
       irACatalogo();
     };
     hForm.addEventListener("submit", (ev) => {
@@ -992,7 +995,7 @@
           const cats = CATEGORIAS.filter(([k, n]) => k && n.toLowerCase().includes(low)).slice(0, 2);
           let piezas = [];
           try {
-            const r = await fetch(`${base}/api/catalogo?q=${encodeURIComponent(val)}`, { signal: mio.signal, headers: { accept: "application/json" } });
+            const r = await fetch(`${base}/api/catalogo?q=${encodeURIComponent(val)}&sugerencias=1`, { signal: mio.signal, headers: { accept: "application/json" } });
             if (r.ok) { const d = await r.json(); piezas = (Array.isArray(d && d.piezas) ? d.piezas : []).slice(0, 5); }
           } catch { if (mio.signal.aborted) return; }
           if (mio.signal.aborted) return;

@@ -26,7 +26,8 @@ export const MAX_COLUMNAS = 120;
 
 export const CANALES = [['tienda', 'Tienda', 'var(--serie-1)'], ['whatsapp', 'WhatsApp', 'var(--serie-2)'], ['revendedoras', 'Revendedoras', 'var(--serie-3)']];
 export const FORMAS = [['efectivo', 'Efectivo', 'var(--serie-1)'], ['tarjeta', 'Tarjeta', 'var(--serie-2)'],
-  ['transferencia', 'Transferencia', 'var(--serie-3)'], ['dolarones', 'Dolarones', 'var(--serie-4)'], ['otra', 'Otra forma', 'var(--tinta-2)']];
+  ['transferencia', 'Transferencia', 'var(--serie-3)'], ['dolarones', 'Dolarones', 'var(--serie-4)'],
+  ['en línea', 'En línea', 'var(--d-5)'], ['otra', 'Otra forma', 'var(--tinta-2)']];   // «en línea»: tarjeta en Mercado Pago (#1118)
 const COLORES_CATEGORIA = ['var(--serie-1)', 'var(--serie-2)', 'var(--serie-3)', 'var(--serie-4)', 'var(--d-5)', 'var(--d-6)'];
 const COLOR_OTRAS = 'var(--d-gris)';
 

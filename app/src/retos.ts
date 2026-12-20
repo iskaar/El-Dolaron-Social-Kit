@@ -7,7 +7,7 @@
  */
 import { lineasNetas } from './netas.ts';
 import { hoyTienda, delDia } from './reportes.ts';
-import { lunesDe, sumarDias, semanasBono, configBono, notaBono, loteBono } from './equipo.ts';
+import { lunesDe, sumarDias, semanasBono, configBono, notaBono, loteBono, escalonesBono } from './equipo.ts';
 import { porDelante, ritmoPct } from '../public/retos.js';
 import { TIENDA_CENTRAL, esTienda } from './cuentas.ts';
 import { saldo, acreditarReto } from './dolarones.ts';
@@ -232,38 +232,26 @@ const diaSemana = (dia: string) => (new Date(`${dia}T12:00:00Z`).getUTCDay() + 6
 
 /**
  * Metas semanales de una tienda (#760, #935, #1038, #1057):
- * - n = 0 (`es_base: true`): la meta base (línea semanal). NO genera bono (`bono: 0`) y NO mueve barras de bono; llena la palabra BONO de 0 a 100 %.
- * - n = 1..4 (`es_base: false`): Meta 1, Meta 2, Meta 3 y La grande (si hay `tope > linea`). Su `pct` arranca en 0 % al superar la base
- *   (`(ventas - linea) / (meta - linea)`) y `bono` es la bolsa TOTAL acumulada en centavos al llegar a esa meta (no se suman entre metas).
- * - `ritmo_pct`: posición del ritmo esperado del día `dia` sobre la escala de cada meta (0..100).
- * Nunca salen ventas ni la meta base ni el tope en pesos; solo porcentajes y bolsa de bono.
+ * - Sin etapa de "base" aparte: 4 metas iguales entre `linea` (venta minima) y `tope` (La grande): Meta 1, Meta 2, Meta 3 y La grande (n = 1..4).
+ * - Requiere `linea > 0` y `tope > linea`; sin ambos devuelve `[]`.
+ * - Cada barra se mide desde $0 hasta su meta (`floor(ventas * 100 / valor)`) y se logra al alcanzarla (`ventas >= valor`).
+ * - Meta 1 lleva `minima_pct` (`round(linea * 100 / valor_1)`): el marcador de venta minima dentro de la primer barra.
+ * - `bono` es la bolsa fija en centavos al alcanzar esa meta (no es comision continua ni se suman entre metas).
+ * - `ritmo_pct`: posicion del ritmo esperado del dia `dia` sobre la barra (`ritmoPct(dia)`).
+ * Nunca salen ventas ni venta minima ni tope en pesos; solo porcentajes y bolsa de bono.
  */
 export function metasDe(ventas: number, linea: number, tope: number, pb = 0, dia?: number) {
-  if (linea <= 0) return [];
-  const valores = tope > linea ? [0, 1, 2, 3, 4].map((k) => linea + Math.floor((tope - linea) * k / 4)) : [linea];
-  const diaAcotado = dia != null ? Math.min(Math.max(dia, 1), 7) : null;
-  return valores.map((meta, i) => {
-    const es_base = i === 0;
-    const tramo = meta - linea;
-    const pct = es_base
-      ? (meta > 0 ? Math.floor(ventas * 100 / meta) : 0)
-      : (ventas > linea && tramo > 0 ? Math.floor((ventas - linea) * 100 / tramo) : 0);
-    const bono = !es_base && pb > 0 && tramo > 0 ? Math.floor(tramo * pb / 10_000) : 0;
-    const ritmo_pct = diaAcotado == null ? undefined
-      : es_base ? ritmoPct(diaAcotado)
-        : (() => {
-            const esperado = meta * diaAcotado / 7;
-            return esperado <= linea || tramo <= 0 ? 0 : Math.min(100, Math.round((esperado - linea) * 100 / tramo));
-          })();
-    return {
-      n: i,
-      es_base,
-      pct,
-      bono,
-      ...(ritmo_pct !== undefined ? { ritmo_pct } : {}),
-      lograda: ventas > meta,
-    };
-  });
+  const escalones = escalonesBono(linea, tope, pb);
+  if (!escalones.length) return [];
+  const ritmo_pct = dia != null ? ritmoPct(dia) : undefined;
+  return escalones.map((e) => ({
+    n: e.n,
+    pct: e.valor > 0 ? Math.floor(ventas * 100 / e.valor) : 0,
+    bono: e.bono,
+    ...(e.n === 1 ? { minima_pct: Math.min(99, Math.max(1, Math.round(linea * 100 / e.valor))) } : {}),
+    ...(ritmo_pct !== undefined ? { ritmo_pct } : {}),
+    lograda: ventas >= e.valor,
+  }));
 }
 
 export async function avanceTienda(env: Env, tienda: string, lunes: string, dia: number, bono?: Awaited<ReturnType<typeof configBono>>) {

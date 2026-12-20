@@ -3,6 +3,8 @@ import { reclamarVale } from './vales.ts';
 import { programaActivo, revisarCodigo, resumenReferidos, sentenciasDeAlta, D_ALTA } from './referidos.ts';
 import { apartarPortal, apartadosDeSocio, cancelarDeSocio, telefonoDe } from './pedidos.ts';
 import { reportarPago, subirFoto } from './pagos-reportados.ts';
+import { mpActivo } from './mercadopago.ts';
+import { TIENDAS } from './cuentas.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DIA = 86_400_000;
@@ -116,10 +118,10 @@ export async function registro(request: Request, env: Env, auth: Identidad): Pro
     body.bases_version !== env.BASES_APROBADAS_VERSION || body.acepta_bases !== true || body.declara_mayor_edad !== true)
     return json({ error: 'Nombre, declaración de mayoría de edad y aceptación vigente requeridos.' }, 400);
   let socio = await socioDe(env, auth);
-  // Referido (#489) o piloto (#631): solo cuenta una membresía nueva. Quien ya existe ignora el código (reintento idempotente).
+  // Referido (#489, #1145) o código de familia y amigos (#631): solo cuenta una membresía nueva. Quien ya existe ignora el código (reintento idempotente).
   let alta: { referenteId: string | null } | null = null;
   if (!socio && body.referido_codigo) {
-    const revision = await revisarCodigo(env, body.referido_codigo, auth);
+    const revision = await revisarCodigo(env, body.referido_codigo, auth, ahora);
     if (!revision.ok) return json({ error: revision.error }, revision.status);
     alta = { referenteId: revision.referenteId };
   }
@@ -230,7 +232,10 @@ export async function portal(request: Request, env: Env, url: URL, ctx: Executio
       authDomain: env.FIREBASE_AUTH_DOMAIN || `${env.FIREBASE_PROJECT_ID}.firebaseapp.com`,
     } : null, registro_abierto: promocionAbierta(env), referidos: programaActivo(env),
       bases_version: env.BASES_APROBADAS_VERSION || '', bases: env.PORTAL_BASES_TEXTO || '',
-      aviso: env.PORTAL_AVISO_TEXTO || '' });
+      aviso: env.PORTAL_AVISO_TEXTO || '',
+      pago_tarjeta: mpActivo(env),   // #1118: sin los tres secretos de Mercado Pago el portal no ofrece pagar con tarjeta
+      // #1161 (VEN-14): las tiendas donde se recoge, en el orden de TIENDAS (Soledad primero); el portal ya no las escribe a mano.
+      tiendas: Object.entries(TIENDAS).map(([clave, t]) => ({ clave, nombre: t.nombre })) });
   }
   const auth = await identidad(request, env);
   if (!auth) return json({ error: 'Sesión inválida.' }, 401);
@@ -341,10 +346,18 @@ export async function portal(request: Request, env: Env, url: URL, ctx: Executio
     if (!venta) return json({ error: 'Recibo no encontrado.' }, 404);
     const { results: lineas } = await env.DB.prepare('select codigo, nombre, precio, cantidad from venta_lineas where venta_id = ? order by id')
       .bind(venta.id).all();
-    const ganado = await env.DB.prepare(`select coalesce(sum(importe), 0) as importe from dolarones_lotes
-      where venta_id = ? and origen = 'compra'`).bind(venta.id).first<{ importe: number }>();
+    // #1161 (VEN-13): lo ganado neto de devoluciones (el lote 'compra' menos sus 'reverso_compra'). Con el ticket cancelado
+    // se conserva lo que se había ganado (el recibo lo marca «cancelados»). Los bonos de esa venta (promo, reinauguración, referido) van aparte.
+    const ganado = await env.DB.prepare(`select
+        coalesce((select sum(importe) from dolarones_lotes where venta_id = ?1 and origen = 'compra'), 0) as bruto,
+        coalesce((select sum(m.importe) from dolarones_movimientos m join dolarones_lotes l on l.id = m.lote_id
+          where l.venta_id = ?1 and l.origen = 'compra' and m.tipo = 'reverso_compra'), 0) as retirado,
+        coalesce((select sum(importe) from dolarones_movimientos where venta_id = ?1 and cliente_id = ?2
+          and tipo in ('promo', 'reverso_promo', 'reinauguracion', 'reverso_reinauguracion', 'referido', 'referido_nuevo', 'reverso_referido')), 0) as bonos`)
+      .bind(venta.id, socio.id).first<{ bruto: number; retirado: number; bonos: number }>();
     return json({ ...venta, cancelada: Boolean(venta.cancelada), pago_monetario: venta.total - venta.dolarones,
-      d_usados: venta.dolarones, d_ganados: ganado?.importe ?? 0, lineas, tipo: 'recibo_de_compra_no_factura' });
+      d_usados: venta.dolarones, d_ganados: venta.cancelada ? ganado?.bruto ?? 0 : Math.max(0, (ganado?.bruto ?? 0) + (ganado?.retirado ?? 0)), d_bonos: venta.cancelada ? 0 : Math.max(0, ganado?.bonos ?? 0),
+      lineas, tipo: 'recibo_de_compra_no_factura' });
   }
   return json({ error: 'Ruta no encontrada.' }, 404);
 }

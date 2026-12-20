@@ -13,6 +13,9 @@ import { etiqueteraLista, noImprime } from './etiquetera.js';
 
 const normalizar = t => String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim();
 export const diaTienda = iso => new Date(iso).toLocaleDateString('en-CA',{timeZone:'America/Mexico_City'});
+/** DAT-05 (#1161): pieza «lista» que sigue sin etiqueta (sin precio o sin código) desde hace más de `DIAS_ATORADA` días: no se cobra con el escáner ni sale en el catálogo. */
+export const DIAS_ATORADA=7;
+export const atorada=(p,ahora=Date.now())=>p.estado_analisis==='listo'&&!p.codigo&&!p.por_aprobar&&Date.parse(p.creado_en)<ahora-DIAS_ATORADA*86400000;
 /** `sinPorAprobar` (#1097): gerencia aprueba lo de entrenamiento en «Por aprobar», así que no sale también en estos filtros. */
 export function filtrarRevision(piezas, filtro, sesionDe = new Map(), hoy = diaTienda(new Date()), sinPorAprobar = false) {
   return piezas.filter(p=>{
@@ -20,6 +23,7 @@ export function filtrarRevision(piezas, filtro, sesionDe = new Map(), hoy = diaT
     if(filtro.estado==='revisar'&&p.estado_analisis==='listo'&&p.precio>0)return false;
     if(filtro.estado==='hoy'&&diaTienda(p.creado_en)!==hoy)return false;
     if(filtro.estado==='error'&&p.estado_analisis!=='error')return false;
+    if(filtro.estado==='atoradas'&&!atorada(p))return false;   // DAT-05 (#1161)
     if(filtro.busca&&!normalizar([p.nombre,p.codigo,p.upc].join(' ')).includes(normalizar(filtro.busca)))return false;
     if(filtro.dia&&diaTienda(p.creado_en)!==filtro.dia)return false;
     if(filtro.categoria&&p.categoria!==filtro.categoria)return false;
@@ -49,11 +53,12 @@ export function faltaParaAprobar(campos){
   return nombre&&precio?'Falta nombre y precio':nombre?'Falta nombre':precio?'Falta precio':'';
 }
 
-/** #1097: «Por aprobar» = búsqueda (filtrarAprobaciones) + origen del precio + categoría + quién capturó + día de tienda. `sumas` solo muestra las sumas; los demás orígenes, solo piezas. */
+/** #1097: «Por aprobar» = búsqueda (filtrarAprobaciones) + origen del precio + categoría + quién capturó + día de tienda. `todas` (#1106) trae piezas y sumas: lo que se ve cuadra con el chip; `sumas`, solo las sumas; los demás orígenes, solo piezas. */
 export function filtrarPorAprobar(todo,busca,{origen,categoria,quien,dia}={}){
   const v=filtrarAprobaciones(todo,busca);
-  const ok=p=>(!origen||origen==='todas'||origen==='sumas'||origenPrecio(p)===origen)&&(!categoria||p.categoria===categoria)&&(!quien||p.capturado_por===quien)&&(!dia||diaTienda(p.creado_en)===dia);
-  return {piezas:origen==='sumas'?[]:v.piezas.filter(ok),sumas:!origen||origen==='sumas'?v.sumas:[],exacta:v.exacta};
+  const ok=p=>(!categoria||p.categoria===categoria)&&(!quien||p.capturado_por===quien)&&(!dia||diaTienda(p.creado_en)===dia);
+  const todas=!origen||origen==='todas';
+  return {piezas:origen==='sumas'?[]:v.piezas.filter(p=>ok(p)&&(todas||origenPrecio(p)===origen)),sumas:todas||origen==='sumas'?v.sumas.filter(ok):[],exacta:v.exacta};
 }
 
 /** #1097: ¿la pieza de la cola de aprobaciones ya no es la que mostraba la tarjeta (se guardó desde la ficha completa o ya salió)? */
@@ -95,12 +100,12 @@ export async function iniciar(ctx) {
   const seleccion=new Set(),borradores=new Map();
   const filtro={estado:'revisar',busca:'',dia:'',categoria:'',min:'',max:'',sesion:''};
   // #1097 «Por aprobar»: filtros propios, lo escrito en cada tarjeta (como `borradores`), tarjetas en trámite y dónde seguir tras repintar ({y:scroll, foco:índice de tarjeta|id}).
-  const fa={origen:null,categoria:'',quien:'',dia:''},aprobCampos=new Map(),ocupadasAp=new Set(),sincros=new Map(),fichasVistas=new Set(),controlesAp=new Map();let entradasPrecio=[],reponer=null,filtrosAbiertos=false;
+  const fa={origen:'todas',categoria:'',quien:'',dia:''},aprobCampos=new Map(),ocupadasAp=new Set(),sincros=new Map(),fichasVistas=new Set(),controlesAp=new Map();let entradasPrecio=[],reponer=null,filtrosAbiertos=false;
   const cola=()=>dueno?piezas.filter(p=>!p.por_aprobar):piezas;   // #1097: gerencia aprueba lo de entrenamiento solo en «Por aprobar»
   const estadoTexto=p=>p.estado_analisis==='error'?'■ Con error':p.estado_analisis==='pendiente'?'⏳ Analizando':p.precio<=0?'▲ Sin precio':'✓ Lista';
   const normalizarNombre=p=>normalizar(p.nombre);
   const gemela=p=>piezas.find(o=>o.id!==p.id&&o.estado_fisico===p.estado_fisico&&o.estado_analisis==='listo'&&normalizarNombre(o)===normalizarNombre(p)&&!(p.codigo&&o.codigo));
-  for(const [v,t]of [...(dueno?[['aprobar','Por aprobar'],['precios','Precios por revisar']]:[]),['revisar','Por revisar'],['hoy','Hoy'],['error','Error'],['todas','Todas']]){const b=boton(t,()=>{filtro.estado=v;pintar();});b.dataset.estado=v;chips.append(b);}
+  for(const [v,t]of [...(dueno?[['aprobar','Por aprobar'],['precios','Precios por revisar']]:[]),['revisar','Por revisar'],['hoy','Hoy'],['error','Error'],['atoradas','Sin etiqueta'],['todas','Todas']]){const b=boton(t,()=>{filtro.estado=v;pintar();});b.dataset.estado=v;chips.append(b);}
   if(puedeEditar){const b=boton('Repetidas · 0',()=>{filtro.estado='repetidas';abierta=null;ficha.cerrar();document.body.classList.remove('con-ficha');pintar();b.scrollIntoView({block:'nearest',inline:'nearest'});});b.dataset.estado='repetidas';chips.append(b);}
   const botonFiltros=boton('Filtros',filtros),guardarTodo=boton('Guardar todo',()=>masiva('guardar',visibles),'guardar-todo'),mas=boton('⋯',()=>{
     const c=nodo('div',undefined,'formulario'),errores=cola().filter(p=>p.estado_analisis==='error');
@@ -132,7 +137,7 @@ export async function iniciar(ctx) {
     if(filtro.estado==='aprobar'){if(fichasVistas.size){const r=reponer;void refrescarAprobar().then(()=>{if(filtro.estado==='aprobar'){reponer=r&&{...r,y:globalThis.scrollY};pintar();}},()=>{});}return pintarAprobar();}
     if(filtro.estado==='repetidas'){pintarRepetidas();return;}
     const nFiltros=['dia','categoria','min','max','sesion'].filter(k=>filtro[k]).length;botonFiltros.textContent=nFiltros?`Filtros (${nFiltros})`:'Filtros';guardarTodo.hidden=!visibles.length;
-    nota.hidden=piezas.length!==2000;nota.textContent='Mostrando las 2000 más recientes';
+    nota.hidden=piezas.length<2000;nota.textContent='Mostrando las 2000 más recientes y todas las que siguen sin etiqueta';
     activos.replaceChildren();for(const[k,t]of [['busca','Búsqueda'],['dia','Día'],['categoria','Categoría'],['min','Desde'],['max','Hasta'],['sesion','Sesión']])if(filtro[k])activos.append(boton(`${t}: ${filtro[k]} ✕`,()=>{filtro[k]='';pintar();}));
     lista.replaceChildren();
     if(puedeEditar&&visibles.length){const li=nodo('li'),l=nodo('label',undefined,'casilla'),c=nodo('input');c.type='checkbox';c.checked=visibles.every(p=>seleccion.has(p.id));c.indeterminate=!c.checked&&visibles.some(p=>seleccion.has(p.id));c.onchange=()=>{for(const p of visibles)c.checked?seleccion.add(p.id):seleccion.delete(p.id);pintar();};l.append(c,nodo('span',`Todas (${visibles.length})`));li.append(l);lista.append(li);}
@@ -147,7 +152,9 @@ export async function iniciar(ctx) {
     if(pc()&&!abierta&&visibles[0]){const primera=visibles[0];void abrir(primera).then(()=>{if(abierta===primera)estadoLista();},e=>mensaje(e.message,'error'));}
   }
   function etiquetasFiltro(pendientes=cola().filter(p=>p.estado_analisis!=='listo'||p.precio<=0).length,errores=cola().filter(p=>p.estado_analisis==='error').length){
-    for(const b of chips.children){b.setAttribute('aria-pressed',String(b.dataset.estado===filtro.estado));b.textContent=({aprobar:`Por aprobar · ${aprobaciones.piezas.length+aprobaciones.sumas.length}`,precios:`Precios por revisar · ${precios.n}`,revisar:`Por revisar ${pendientes}`,hoy:'Hoy',error:`Error ${errores}`,todas:'Todas',repetidas:`Repetidas · ${repetidas.size}${siguienteRepetidas?'+':''}`})[b.dataset.estado];}
+    for(const b of chips.children){b.setAttribute('aria-pressed',String(b.dataset.estado===filtro.estado));b.textContent=({aprobar:`Por aprobar · ${aprobaciones.piezas.length+aprobaciones.sumas.length}`,precios:`Precios por revisar · ${precios.n}`,revisar:`Por revisar ${pendientes}`,hoy:'Hoy',error:`Error ${errores}`,atoradas:`Sin etiqueta +${DIAS_ATORADA} días · ${cola().filter(p=>atorada(p)).length}`,todas:'Todas',repetidas:`Repetidas · ${repetidas.size}${siguienteRepetidas?'+':''}`})[b.dataset.estado];}
+    const atoradasChip=chips.querySelector('[data-estado=atoradas]'),nAtoradas=cola().filter(p=>atorada(p)).length;   // DAT-05 (#1161): solo se ve si hay alguna (o está elegida)
+    if(atoradasChip){atoradasChip.hidden=!nAtoradas&&filtro.estado!=='atoradas';atoradasChip.classList.toggle('con-pendientes',nAtoradas>0&&filtro.estado!=='atoradas');}
     chips.querySelector('[data-estado=precios]')?.classList.toggle('con-pendientes',precios.n>0&&filtro.estado!=='precios');
     chips.querySelector('[data-estado=aprobar]')?.classList.toggle('con-pendientes',aprobaciones.conteo>0&&filtro.estado!=='aprobar');
   }
@@ -167,14 +174,13 @@ export async function iniciar(ctx) {
   function pintarAprobar(){
     const activoId=String(document.activeElement?.id||'');   // dónde estaba el cursor: la impresión tarda y gerencia puede estar ya escribiendo en otra tarjeta
     lista.replaceChildren();placeholder.hidden=true;barra.hidden=true;nota.hidden=true;entradasPrecio=[];sincros.clear();controlesAp.clear();
-    if(fa.origen===null)fa.origen=aprobaciones.piezas.some(p=>origenPrecio(p)==='sin')?'sin':'todas';
     const quienes=[...new Set(aprobaciones.piezas.map(p=>p.capturado_por))];if(fa.quien&&!quienes.includes(fa.quien))fa.quien='';
     const total=aprobaciones.piezas.length+aprobaciones.sumas.length,base=filtrarAprobaciones(aprobaciones,filtro.busca),vistas=filtrarPorAprobar(aprobaciones,filtro.busca,fa),n=vistas.piezas.length+vistas.sumas.length;
     const filtrando=filtro.busca||fa.categoria||fa.quien||fa.dia||fa.origen!=='todas';
     const cuenta=!total?'Nada por aprobar':filtrando?`${n} de ${total} por aprobar`:`${total} por aprobar`;
     const encabezado=nodo('li',undefined,'acciones');encabezado.append(nodo('b',cuenta),boton('Actualizar',cargar));if(filtro.busca)encabezado.append(boton(`Búsqueda: ${filtro.busca} ✕`,quitarBusqueda));lista.append(encabezado);
     if(total){
-      const sinOrigen=filtrarPorAprobar(aprobaciones,filtro.busca,{...fa,origen:'todas'}).piezas,contar=o=>o==='sumas'?base.sumas.length:o==='todas'?sinOrigen.length:sinOrigen.filter(p=>origenPrecio(p)===o).length;
+      const todas=filtrarPorAprobar(aprobaciones,filtro.busca,{...fa,origen:'todas'}),contar=o=>o==='sumas'?todas.sumas.length:o==='todas'?todas.piezas.length+todas.sumas.length:todas.piezas.filter(p=>origenPrecio(p)===o).length;
       const origenes=nodo('li',undefined,'origenes-aprobar'),chipsOrigen=nodo('div',undefined,'chips');
       for(const[o,t]of ORIGENES){const b=boton(`${t} · ${contar(o)}`,()=>{fa.origen=o;reponer={foco:b.id};pintar();});b.id=`aprobar-origen-${o}`;b.setAttribute('aria-pressed',String(fa.origen===o));chipsOrigen.append(b);}
       origenes.append(chipsOrigen);lista.append(origenes);
@@ -449,5 +455,5 @@ export async function iniciar(ctx) {
     if(codigo&&(espera.exacta||(!visibles.length&&filtro.estado!=='repetidas'&&espera.piezas.length+espera.sumas.length)))return verAprobar();
     if(!visibles.length){mensaje('Fuera de la cola','aviso');lista.append(boton('Abrir en Buscar',()=>abrirEnBuscar(codigo)));}
   }
-  return {cerrar(){abierta=null;derecha.replaceChildren($('ficha'),placeholder);if(filtro.estado==='aprobar')pintar();},abrir:async()=>{abierta=null;filtro.busca='';Object.assign(fa,{origen:null,categoria:'',quien:'',dia:''});derecha.replaceChildren($('ficha'),placeholder);await cargar();},leer,pausar(){++generacion;clearTimeout(temporizador);}};
+  return {cerrar(){abierta=null;derecha.replaceChildren($('ficha'),placeholder);if(filtro.estado==='aprobar')pintar();},abrir:async()=>{abierta=null;filtro.busca='';Object.assign(fa,{origen:'todas',categoria:'',quien:'',dia:''});derecha.replaceChildren($('ficha'),placeholder);await cargar();},leer,pausar(){++generacion;clearTimeout(temporizador);}};
 }

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, PRODUCTO } from './prueba-d1.ts';
-import { repartirBono, lunesDe, semanasCerradas } from './equipo.ts';
+import { repartirBono, lunesDe, semanasCerradas, escalonesBono, bonoAlcanzado } from './equipo.ts';
 import { hoyTienda } from './reportes.ts';
 import { acreditarReto } from './dolarones.ts';
 
@@ -59,14 +59,38 @@ function escenario() {
   const config = (c: Record<string, number>) => t.pedir('/api/config', c, 'PUT');
   const bono = (semana: string) => t.pedir('/api/reportes/equipo/bono', { semana });
   const semana = async (lunes = LUNES) => (await t.pedir('/api/reportes/equipo')).cuerpo.semanas.find((s: { lunes: string }) => s.lunes === lunes) as
-    { tiendas: { tienda: string; ventas: number; linea: number; alcanzada: boolean; bolsa: number; record: boolean; partes: { nombre: string; dias: number; importe: number; d: number; registrado: boolean }[] }[] };
+    { tiendas: { tienda: string; ventas: number; linea: number; alcanzada: boolean; meta_lograda: number; bolsa: number; record: boolean; partes: { nombre: string; dias: number; importe: number; d: number; registrado: boolean }[] }[] };
   const deTienda = (s: Awaited<ReturnType<typeof semana>>, clave: string) => s.tiendas.find((x) => x.tienda === clave)!;
   const movimientos = () => t.db.prepare(`select * from nomina_movimientos where tipo = 'bono' order by empleado_id`).all();
   const lotes = () => t.db.prepare(`select * from dolarones_lotes where id like 'bono-tienda:%' order by id`).all() as { id: string; importe: number; origen: string }[];
   return { t, empleado, dias, vender, config, bono, semana, deTienda, movimientos, lotes };
 }
 
-test('cada tienda tiene su linea: la bolsa es el porcentaje de lo vendido arriba de ella, repartida entre las de ESA tienda', async () => {
+test('escalonesBono y bonoAlcanzado: pago por meta alcanzada (no comision continua), 0 bajo Meta 1 y tope fijo en La grande', () => {
+  // linea = 30,000, tope = 70,000, pb = 200 (2 %): Meta 1 = 40k ($2), Meta 2 = 50k ($4), Meta 3 = 60k ($6), La grande = 70k ($8).
+  assert.deepEqual(escalonesBono(30000, 70000, 200), [
+    { n: 1, valor: 40000, bono: 200 },
+    { n: 2, valor: 50000, bono: 400 },
+    { n: 3, valor: 60000, bono: 600 },
+    { n: 4, valor: 70000, bono: 800 },
+  ]);
+  assert.deepEqual(escalonesBono(30000, 0, 200), []);
+  assert.deepEqual(escalonesBono(30000, 30000, 200), []);
+  // Arriba de la venta minima (35k > 30k) pero debajo de Meta 1 (40k): NO se paga bono.
+  assert.deepEqual(bonoAlcanzado(25000, 30000, 70000, 200), { alcanzada: false, meta_lograda: 0, bolsa: 0 });
+  assert.deepEqual(bonoAlcanzado(35000, 30000, 70000, 200), { alcanzada: false, meta_lograda: 0, bolsa: 0 });
+  assert.deepEqual(bonoAlcanzado(39999, 30000, 70000, 200), { alcanzada: false, meta_lograda: 0, bolsa: 0 });
+  // Al alcanzar Meta 1 exacto se gana su bono, y en medio de Meta 1 y Meta 2 NO sube peso a peso.
+  assert.deepEqual(bonoAlcanzado(40000, 30000, 70000, 200), { alcanzada: true, meta_lograda: 1, bolsa: 200 });
+  assert.deepEqual(bonoAlcanzado(49999, 30000, 70000, 200), { alcanzada: true, meta_lograda: 1, bolsa: 200 });
+  assert.deepEqual(bonoAlcanzado(50000, 30000, 70000, 200), { alcanzada: true, meta_lograda: 2, bolsa: 400 });
+  assert.deepEqual(bonoAlcanzado(60000, 30000, 70000, 200), { alcanzada: true, meta_lograda: 3, bolsa: 600 });
+  // Al llegar a La grande y arriba de ella: se queda topado en el bono de La grande (sin comision extra).
+  assert.deepEqual(bonoAlcanzado(70000, 30000, 70000, 200), { alcanzada: true, meta_lograda: 4, bolsa: 800 });
+  assert.deepEqual(bonoAlcanzado(120000, 30000, 70000, 200), { alcanzada: true, meta_lograda: 4, bolsa: 800 });
+});
+
+test('cada tienda tiene su venta minima y metas: la bolsa sale de la meta alcanzada, repartida entre las de ESA tienda', async () => {
   const { t, empleado, dias, vender, config, bono, semana, deTienda, movimientos } = escenario();
   try {
     const ana = await empleado('Ana', 'ana@prueba.mx');      // cuenta sin tienda: cuenta como la central
@@ -80,16 +104,23 @@ test('cada tienda tiene su linea: la bolsa es el porcentaje de lo vendido arriba
     dias(ana.id, sumar(LUNES, 7), 3);   // dias de OTRA semana no cuentan
     const soledad = await vender(undefined, 'soledad', 3);
     const salk = await vender(undefined, 'salk', 2);
-    // Soledad rebasa su linea por 10,000 centavos; Salk se queda corta; Romero no tiene linea.
-    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: soledad - 10000, bono_tienda_linea_salk: salk + 5000 });
+    // Soledad: linea = soledad - 10000, tope = soledad + 30000 -> Meta 1 = soledad (10000 arriba de linea, bolsa 1000).
+    // Salk: linea = salk - 2000 (supero su venta minima), pero Meta 1 queda arriba de salk -> bolsa 0.
+    // Romero: sin linea = apagada.
+    await config({
+      bono_tienda_pb: 1000,
+      bono_tienda_meta_tope: soledad + 30000,
+      bono_tienda_linea_soledad: soledad - 10000,
+      bono_tienda_linea_salk: salk - 2000,
+    });
 
     const s = await semana();
     const sol = deTienda(s, 'soledad'), sal = deTienda(s, 'salk'), rom = deTienda(s, 'romero');
-    assert.deepEqual([sol.ventas, sol.linea, sol.alcanzada, sol.bolsa], [soledad, soledad - 10000, true, 1000]);
+    assert.deepEqual([sol.ventas, sol.linea, sol.alcanzada, sol.meta_lograda, sol.bolsa], [soledad, soledad - 10000, true, 1, 1000]);
     assert.deepEqual(sol.partes.map((p) => [p.nombre, p.importe]), [['Ana', 1000]]);   // Carla sin cuenta: fuera; Beto es de otra tienda
-    assert.deepEqual([sal.ventas, sal.alcanzada, sal.bolsa], [salk, false, 0]);         // una tienda no arrastra a la otra
+    assert.deepEqual([sal.ventas, sal.alcanzada, sal.meta_lograda, sal.bolsa], [salk, false, 0, 0]);         // paso la venta minima pero no llego a Meta 1: sin bono
     assert.deepEqual(sal.partes.map((p) => [p.nombre, p.importe]), [['Beto', 0]]);
-    assert.deepEqual([rom.linea, rom.alcanzada, rom.bolsa, rom.partes], [0, false, 0, []]);   // sin linea = apagada
+    assert.deepEqual([rom.linea, rom.alcanzada, rom.meta_lograda, rom.bolsa, rom.partes], [0, false, 0, 0, []]);   // sin linea = apagada
 
     const primera = await bono(LUNES);
     assert.equal(primera.status, 201);
@@ -115,14 +146,15 @@ test('reparto por dias dentro de la tienda: piso por dias y el resto a quien mas
     assert.equal(zoe.status, 201);
     const total = await vender();
     dias(ana.id, LUNES, 1); dias(zoe.id, LUNES, 2);
-    await config({ bono_tienda_pb: 757, bono_tienda_linea_soledad: total - 10000 });   // bolsa: floor(10000 x 7.57 %) = 757
+    // Meta 1 = total (10000 arriba de linea); bolsa: floor(10000 x 7.57 %) = 757
+    await config({ bono_tienda_pb: 757, bono_tienda_linea_soledad: total - 10000, bono_tienda_meta_tope: total + 30000 });
     const sol = deTienda(await semana(), 'soledad');
     assert.equal(sol.bolsa, 757);
     assert.deepEqual(sol.partes.map((p) => [p.nombre, p.dias, p.importe]).sort(), [['Ana', 1, 252], ['Zoe', 2, 505]]);
   } finally { t.db.close(); }
 });
 
-test('semana justo en la linea o bajo ella, y tienda sin linea: bolsa 0 y no se registra nada', async () => {
+test('semana sin tope, bajo Meta 1 o sin linea: bolsa 0 y no se registra nada', async () => {
   const { t, empleado, dias, vender, config, bono, semana, deTienda, movimientos } = escenario();
   try {
     const ana = await empleado('Ana', 'ana@prueba.mx');
@@ -130,12 +162,13 @@ test('semana justo en la linea o bajo ella, y tienda sin linea: bolsa 0 y no se 
     const total = await vender();
     // Sin ninguna linea configurada (el estado inicial): apagado.
     assert.ok((await semana()).tiendas.every((x) => x.bolsa === 0 && x.linea === 0 && !x.alcanzada && x.partes.length === 0));
-    await config({ bono_tienda_linea_soledad: total });   // exactamente en la linea: llego, pero no hay excedente
-    const justo = deTienda(await semana(), 'soledad');
-    assert.deepEqual([justo.alcanzada, justo.bolsa], [false, 0]);   // llegar no es pasar: sin excedente no hay bolsa ni «Hay bono»
-    await config({ bono_tienda_linea_soledad: total + 1 });
-    const bajo = deTienda(await semana(), 'soledad');
-    assert.deepEqual([bajo.alcanzada, bajo.bolsa], [false, 0]);
+    // Con linea pero sin meta tope: no hay metas, bolsa 0.
+    await config({ bono_tienda_linea_soledad: total - 10000, bono_tienda_meta_tope: 0 });
+    assert.deepEqual([deTienda(await semana(), 'soledad').alcanzada, deTienda(await semana(), 'soledad').bolsa], [false, 0]);
+    // Arriba de la venta minima pero 1 centavo debajo de Meta 1: sin bono.
+    await config({ bono_tienda_linea_soledad: total - 9999, bono_tienda_meta_tope: total + 30001 });
+    const casi = deTienda(await semana(), 'soledad');
+    assert.deepEqual([casi.alcanzada, casi.meta_lograda, casi.bolsa], [false, 0, 0]);
     const r = await bono(LUNES);
     assert.equal(r.status, 200);
     assert.deepEqual(r.cuerpo.creados, []);
@@ -143,50 +176,42 @@ test('semana justo en la linea o bajo ella, y tienda sin linea: bolsa 0 y no se 
   } finally { t.db.close(); }
 });
 
-test('acelerador (#960): arriba de la meta tope rige bono_tienda_pb_arriba; un solo floor sobre la suma de los dos tramos', async () => {
+test('tope fijo en La grande: al superar La grande se queda en su bono (pb_arriba no suma comision extra)', async () => {
   const { t, empleado, dias, vender, config, semana, deTienda } = escenario();
   try {
     const ana = await empleado('Ana', 'ana@prueba.mx');
     dias(ana.id, LUNES, 2);
     const total = await vender(undefined, 'soledad', 3);
-    await vender(undefined, 'salk', 2);
-    const bolsa = async (c: Record<string, number>, tiendaClave = 'soledad') => {
-      await config({ bono_tienda_pb: 1000, bono_tienda_pb_arriba: 3000, bono_tienda_meta_tope: 0, bono_tienda_linea_soledad: total - 10000, ...c });
-      return deTienda(await semana(), tiendaClave).bolsa;
+    const bolsa = async (c: Record<string, number>) => {
+      await config({ bono_tienda_pb: 1000, bono_tienda_pb_arriba: 3000, bono_tienda_linea_soledad: total - 20000, bono_tienda_meta_tope: total - 4000, ...c });
+      return deTienda(await semana(), 'soledad');
     };
-    assert.equal(await bolsa({ bono_tienda_linea_soledad: total + 100, bono_tienda_meta_tope: total + 20000 }), 0);    // abajo de la linea
-    assert.equal(await bolsa({ bono_tienda_meta_tope: total + 20000 }), 1000);                                      // entre linea y tope: solo pb
-    assert.equal(await bolsa({ bono_tienda_meta_tope: total }), 1000);                                              // justo en el tope: no hay tramo arriba
-    assert.equal(await bolsa({ bono_tienda_meta_tope: total - 4000 }), 600 + 1200);                                 // 6000 a pb y 4000 a pb_arriba
-    assert.equal(await bolsa({ bono_tienda_meta_tope: total - 4000, bono_tienda_pb_arriba: 0 }), 1000);             // arriba en 0 = pb
-    assert.equal(await bolsa({ bono_tienda_meta_tope: total - 4000, bono_tienda_pb_arriba: 1000 }), 1000);          // igual a pb: sin efecto
-    assert.equal(await bolsa({ bono_tienda_meta_tope: 0 }), 1000);                                                  // sin tope: todo a pb
-    assert.equal(await bolsa({ bono_tienda_meta_tope: total - 10000 }), 1000);                                      // tope == linea: sin tramo
-    assert.equal(await bolsa({ bono_tienda_meta_tope: total - 20000 }), 1000);                                      // tope bajo la linea: sin tramo
-    // Un solo floor: 5555 a 10.01 % = 556.05 y 4445 a 30.01 % = 1333.9 -> la suma da 1890 (por tramo darian 556 + 1333).
-    assert.equal(await bolsa({ bono_tienda_pb: 1001, bono_tienda_pb_arriba: 3001, bono_tienda_meta_tope: total - 4445 }), 1890);
-    // Sin la clave en config (instalacion previa): igual que antes.
-    t.db.prepare(`delete from config where clave = 'bono_tienda_pb_arriba'`).run();
-    assert.equal(deTienda(await semana(), 'soledad').bolsa, Math.floor(10000 * 1001 / 10000));
-    // Una tienda no afecta a otra: Salk sin linea sigue en 0 aunque Soledad tenga acelerador.
+    // total supera La grande (total - 4000): se queda en el bono de La grande = floor(16000 * 1000 / 10000) = 1600, sin comision extra.
+    const arriba = await bolsa({});
+    assert.deepEqual([arriba.alcanzada, arriba.meta_lograda, arriba.bolsa], [true, 4, 1600]);
+    // Entre Meta 2 y Meta 3: se queda en el bono exacto de Meta 2 (no crece peso a peso).
+    // linea = total - 25000, tope = total + 15000 -> paso = 10000 -> M1 = -15k, M2 = -5k (lograda), M3 = +5k (no).
+    const medio = await bolsa({ bono_tienda_linea_soledad: total - 25000, bono_tienda_meta_tope: total + 15000 });
+    assert.deepEqual([medio.alcanzada, medio.meta_lograda, medio.bolsa], [true, 2, 2000]);
+    // Una tienda sin linea sigue en 0.
     assert.equal(deTienda(await semana(), 'salk').bolsa, 0);
   } finally { t.db.close(); }
 });
 
-test('acelerador (#960): semana ya asentada no cambia si despues se mueve bono_tienda_pb_arriba', async () => {
+test('semana ya asentada no cambia si despues se mueve la config de metas o porcentaje', async () => {
   const { t, empleado, dias, vender, config, bono, semana, deTienda, movimientos } = escenario();
   try {
     const ana = await empleado('Ana', 'ana@prueba.mx');
     dias(ana.id, LUNES, 2);
     const total = await vender();
-    await config({ bono_tienda_pb: 1000, bono_tienda_pb_arriba: 3000, bono_tienda_linea_soledad: total - 10000, bono_tienda_meta_tope: total - 4000 });
-    assert.equal(deTienda(await semana(), 'soledad').bolsa, 1800);
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 16000, bono_tienda_meta_tope: total });
+    assert.equal(deTienda(await semana(), 'soledad').bolsa, 1600);
     assert.equal((await bono(LUNES)).status, 201);
-    await config({ bono_tienda_pb_arriba: 9000 });
+    await config({ bono_tienda_pb: 9000, bono_tienda_meta_tope: total + 50000 });
     const otra = await bono(LUNES);
     assert.deepEqual([otra.status, otra.cuerpo.creados.length, otra.cuerpo.ya_estaban.length], [200, 0, 1]);
-    assert.equal((movimientos() as { importe: number }[])[0].importe, 1800);
-    assert.equal(deTienda(await semana(), 'soledad').partes[0].importe, 1800);   // se muestra lo pagado
+    assert.equal((movimientos() as { importe: number }[])[0].importe, 1600);
+    assert.equal(deTienda(await semana(), 'soledad').partes[0].importe, 1600);   // se muestra lo pagado
   } finally { t.db.close(); }
 });
 
@@ -196,8 +221,8 @@ test('Dolarones del bono: 1 D por cada tanto de bono con tope semanal, lote de i
     const ana = await empleado('Ana', 'ana@prueba.mx');
     dias(ana.id, LUNES, 2);
     const total = await vender();
-    // Bolsa de 1,000 centavos; 1 D por cada 100 centavos = 10 D, pero el tope semanal es 4.
-    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000, bono_d_cada: 100, bono_d_tope: 4 });
+    // Bolsa de 1,000 centavos (Meta 1 = total); 1 D por cada 100 centavos = 10 D, pero el tope semanal es 4.
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000, bono_tienda_meta_tope: total + 30000, bono_d_cada: 100, bono_d_tope: 4 });
     const parte = deTienda(await semana(), 'soledad').partes[0];
     assert.deepEqual([parte.importe, parte.d, parte.registrado], [1000, 4, false]);
     // Con el tope en 0 no hay Dolarones del bono (antes de asentar: lo asentado ya no se recalcula).
@@ -215,14 +240,14 @@ test('Dolarones del bono: 1 D por cada tanto de bono con tope semanal, lote de i
   } finally { t.db.close(); }
 });
 
-test('semana record: premio fijo solo si fue la mejor de la tienda y no llego a su linea', async () => {
+test('semana record: premio fijo solo si fue la mejor de la tienda y no alcanzo Meta 1', async () => {
   const { t, empleado, dias, vender, config, bono, semana, deTienda, lotes, movimientos } = escenario();
   try {
     const beto = await empleado('Beto', 'beto@prueba.mx');   // Salk
     dias(beto.id, LUNES, 2); dias(beto.id, sumar(LUNES, -7), 1);
     await vender(`${sumar(LUNES, -5)}T18:00:00.000Z`, 'salk', 1);   // la semana anterior: 1 ticket
     const ahora = await vender(undefined, 'salk', 2);                // esta semana: 2 tickets, mejor que la anterior
-    await config({ bono_tienda_linea_salk: ahora + 100000, bono_d_record: 7 });
+    await config({ bono_tienda_linea_salk: ahora + 100000, bono_tienda_meta_tope: ahora + 200000, bono_d_record: 7 });
     let sal = deTienda(await semana(), 'salk');
     assert.deepEqual([sal.alcanzada, sal.record, sal.bolsa], [false, true, 0]);
     assert.deepEqual(sal.partes.map((p) => [p.importe, p.d]), [[0, 7]]);
@@ -233,8 +258,8 @@ test('semana record: premio fijo solo si fue la mejor de la tienda y no llego a 
     assert.deepEqual(lotes().map((l) => l.importe), [700]);
     assert.equal(movimientos().length, 0);   // sin bolsa no hay efectivo
 
-    // Si la tienda llega a su linea ya no es «record»: cobra el bono normal.
-    await config({ bono_tienda_linea_salk: ahora - 1000 });
+    // Si la tienda alcanza Meta 1 ya no es «record»: cobra el bono normal.
+    await config({ bono_tienda_linea_salk: ahora - 10000, bono_tienda_meta_tope: ahora + 30000 });
     sal = deTienda(await semana(), 'salk');
     assert.deepEqual([sal.alcanzada, sal.record], [true, false]);
     // Y una semana peor que la mejor anterior tampoco lo es.
@@ -262,34 +287,35 @@ async function conPedido(t: ReturnType<typeof tienda>, vendedora: string, hacer:
   return total;
 }
 
-test('#998 las ventas de revendedoras no cuentan para la linea ni la bolsa; una venta normal y el pedido de una cajera si, y el Resumen no cambia', async () => {
+test('#998 las ventas de revendedoras no cuentan para las metas ni la bolsa; una venta normal y el pedido de una cajera si, y el Resumen no cambia', async () => {
   const { t, empleado, dias, vender, config, semana, deTienda } = escenario();
   try {
     const ana = await empleado('Ana', 'ana@prueba.mx');
     dias(ana.id, LUNES, 2);
     const normales = await vender(undefined, 'soledad', 3);
-    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: normales - 10000 });
+    // Meta 1 = normales (10k arriba de linea), Meta 2 = normales + 10k, Meta 3 = normales + 20k, La grande = normales + 30k.
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: normales - 10000, bono_tienda_meta_tope: normales + 30000 });
     const antes = deTienda(await semana(), 'soledad');
-    assert.deepEqual([antes.ventas, antes.alcanzada, antes.bolsa], [normales, true, 1000]);
+    assert.deepEqual([antes.ventas, antes.alcanzada, antes.meta_lograda, antes.bolsa], [normales, true, 1, 1000]);
 
-    // Dos apartados de una revendedora cobrados en la caja de Soledad: ni el total, ni la bolsa, ni el reparto se mueven.
+    // Dos apartados de una revendedora cobrados en la caja de Soledad: ni el total, ni la meta, ni la bolsa se mueven.
     const deRevendedora = await conPedido(t, 'rev@prueba.mx', () => vender(undefined, 'soledad', 2));
     assert.ok(deRevendedora > 0);
     const conRevendedora = deTienda(await semana(), 'soledad');
-    assert.deepEqual([conRevendedora.ventas, conRevendedora.alcanzada, conRevendedora.bolsa], [normales, true, 1000]);
+    assert.deepEqual([conRevendedora.ventas, conRevendedora.alcanzada, conRevendedora.meta_lograda, conRevendedora.bolsa], [normales, true, 1, 1000]);
     assert.deepEqual(conRevendedora.partes.map((p) => [p.nombre, p.importe]), [['Ana', 1000]]);
 
-    // Con la linea arriba de lo normal y abajo de lo normal + revendedoras: no llego (antes de #998 si llegaba).
-    await config({ bono_tienda_linea_soledad: normales + 10000 });
+    // Con la venta minima arriba de lo normal y abajo de lo normal + revendedoras: no alcanzo Meta 1.
+    await config({ bono_tienda_linea_soledad: normales + 10000, bono_tienda_meta_tope: normales + 50000 });
     const corta = deTienda(await semana(), 'soledad');
     assert.deepEqual([corta.ventas, corta.alcanzada, corta.bolsa], [normales, false, 0]);
-    await config({ bono_tienda_linea_soledad: normales - 10000 });
+    await config({ bono_tienda_linea_soledad: normales - 10000, bono_tienda_meta_tope: normales + 30000 });
 
-    // El pedido por WhatsApp que levanto una cajera es venta de la tienda: cuenta, igual que una venta normal.
+    // El pedido por WhatsApp que levanto una cajera es venta de la tienda: cuenta y sube a La grande (normales + 50k > tope).
     const deCajera = await conPedido(t, 'ana@prueba.mx', () => vender(undefined, 'soledad', 1));
     const otra = await vender(undefined, 'soledad', 1);
     const conTienda = deTienda(await semana(), 'soledad');
-    assert.deepEqual([conTienda.ventas, conTienda.bolsa], [normales + deCajera + otra, Math.floor((10000 + deCajera + otra) * 1000 / 10_000)]);
+    assert.deepEqual([conTienda.ventas, conTienda.meta_lograda, conTienda.bolsa], [normales + deCajera + otra, 4, 4000]);
 
     // Los reportes de ventas no cambian: el Resumen y la tabla Equipo siguen contando la venta de la revendedora.
     const todo = normales + deRevendedora + deCajera + otra;
@@ -299,7 +325,7 @@ test('#998 las ventas de revendedoras no cuentan para la linea ni la bolsa; una 
   } finally { t.db.close(); }
 });
 
-test('#1053 las piezas de FEP cuentan para la linea, las metas y la bolsa de la tienda; el Resumen sigue mostrando solo lo de El Dolaron', async () => {
+test('#1053 las piezas de FEP cuentan para las metas y la bolsa de la tienda; el Resumen sigue mostrando solo lo de El Dolaron', async () => {
   const { t, empleado, dias, vender, config, semana, deTienda } = escenario();
   try {
     const ana = await empleado('Ana', 'ana@prueba.mx');
@@ -307,10 +333,10 @@ test('#1053 las piezas de FEP cuentan para la linea, las metas y la bolsa de la 
     const propias = await vender(undefined, 'soledad', 3);
     const deFep = await vender(undefined, 'soledad', 2);
     t.db.prepare(`update venta_lineas set propietario = 'fep' where venta_id in (select id from ventas order by rowid desc limit 2)`).run();
-    // La linea esta arriba de lo propio y abajo de propio + FEP: con FEP llega, y la bolsa es el porcentaje de lo que pasa.
-    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: propias + 10000 });
+    // Meta 1 = propias + deFep (linea = propias + deFep - 10000): sin FEP no llegaria; con FEP alcanza Meta 1 y gana 1000.
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: propias + deFep - 10000, bono_tienda_meta_tope: propias + deFep + 30000 });
     const s = deTienda(await semana(), 'soledad');
-    assert.deepEqual([s.ventas, s.alcanzada, s.bolsa], [propias + deFep, true, Math.floor((deFep - 10000) * 1000 / 10_000)]);
+    assert.deepEqual([s.ventas, s.alcanzada, s.meta_lograda, s.bolsa], [propias + deFep, true, 1, 1000]);
     assert.equal((await t.pedir('/api/reportes?dias=30')).cuerpo.resumen.total, propias);   // el Resumen no cambia
   } finally { t.db.close(); }
 });
@@ -343,7 +369,7 @@ test('#998 lo ya asentado manda: un bono pagado no se recalcula aunque el total 
     const ana = await empleado('Ana', 'ana@prueba.mx');
     dias(ana.id, LUNES, 2);
     const total = await vender(undefined, 'soledad', 3);
-    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000 });
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000, bono_tienda_meta_tope: total + 30000 });
     assert.equal((await bono(LUNES)).status, 201);
     assert.deepEqual((movimientos() as { importe: number }[]).map((m) => m.importe), [1000]);
 
@@ -365,7 +391,7 @@ test('cambiar la config despues de asentar no cambia lo pagado, ni se paga otra 
     const ana = await empleado('Ana', 'ana@prueba.mx');
     dias(ana.id, LUNES, 2);
     const total = await vender();
-    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000, bono_d_cada: 100, bono_d_tope: 4 });
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000, bono_tienda_meta_tope: total + 30000, bono_d_cada: 100, bono_d_tope: 4 });
     assert.equal((await bono(LUNES)).status, 201);
     assert.deepEqual([(movimientos() as { importe: number }[])[0].importe, lotes()[0].importe], [1000, 400]);
 
@@ -386,7 +412,7 @@ test('una semana anterior a la fecha de inicio (o sin fecha) no se asienta ni pa
     const ana = await empleado('Ana', 'ana@prueba.mx');
     dias(ana.id, LUNES, 2);
     const total = await vender();
-    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000, bono_d_cada: 100, bono_d_tope: 4 });
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000, bono_tienda_meta_tope: total + 30000, bono_d_cada: 100, bono_d_tope: 4 });
     // Un movimiento del esquema anterior (misma nota y mismo id fijo) de esa semana.
     t.db.prepare(`insert into nomina_movimientos (id, empleado_id, fecha, tipo, importe, nota, creado_por, creado_en)
       values (?, ?, ?, 'bono', 777, ?, 'dueno@prueba.mx', '')`).run(`bono-tienda:${LUNES}:${ana.id}`, ana.id, sumar(LUNES, 6), `bono tienda semana ${LUNES}`);
@@ -413,7 +439,7 @@ test('si el asentado se corto despues de la nomina y antes del lote de Dolarones
     const ana = await empleado('Ana', 'ana@prueba.mx');
     dias(ana.id, LUNES, 2);
     const total = await vender();
-    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000, bono_d_cada: 100, bono_d_tope: 4 });
+    await config({ bono_tienda_pb: 1000, bono_tienda_linea_soledad: total - 10000, bono_tienda_meta_tope: total + 30000, bono_d_cada: 100, bono_d_tope: 4 });
     assert.equal((await bono(LUNES)).status, 201);
     t.db.prepare(`delete from dolarones_movimientos where lote_id like 'bono-tienda:%'`).run();   // como si el corte hubiera sido antes del lote
     t.db.prepare(`delete from dolarones_lotes where id like 'bono-tienda:%'`).run();

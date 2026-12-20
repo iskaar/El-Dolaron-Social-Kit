@@ -5,13 +5,16 @@ import { montarPrecio, refrescarPrecios } from './inventario-precio.js';
 import { crearEnfocado } from './inventario-enfocado.js';
 import { avisoPC } from './envio-etiquetas.js';
 import { espejoEncendido, fijarEspejo, textoChip } from './espejo-captura.js';
+import { crearRegistroBusqueda } from './registro-busqueda.js';
 
 prepararHoja();
+const registro = crearRegistroBusqueda('inventario');   // #1094: qué se busca en Buscar, una vez por intención
 const pc = () => matchMedia('(min-width:1000px)').matches;
 const identidad = await api('/api/yo');
 const modos = identidad.modos_inventario || [];
 if (!modos.length) location.replace('/sin-acceso');
 const dueno = identidad.usuario?.roles.includes('dueno');
+const nombreCentral = identidad.tiendas?.[0]?.nombre ?? 'Soledad';   // #1161: la tienda central va primero en TIENDAS
 const entrenamiento = identidad.entrenamiento === true;   // #1075: solo captura; nada se imprime hasta que gerencia aprueba
 if (entrenamiento) (await import('./etiquetera.js')).forzarNoImprime();
 let modo, siguiente = null, consulta = '', generacion = 0, cambioModo = 0, apagar = null, piezaActual = null, filtroTimer, cargando = false;
@@ -43,13 +46,13 @@ function avisoFisico(tipo) {
   } catch { /* sin audio o vibración en este aparato */ }
 }
 const foco = () => { if (pc()) { $('consulta').focus({ preventScroll:true }); $('consulta').select(); } };
-const ficha = crearFicha({ mensaje, confirmar, integrada:true, antesCamara:apagarCamaras,
+const ficha = crearFicha({ mensaje, confirmar, integrada:true, antesCamara:apagarCamaras, tiendas:identidad.tiendas, tiendaCuenta:identidad.tienda ?? '',   // #1161
   alRepetida:(origen,destino,upc) => resolverRepetida(origen,destino,{...contexto,cerrar:cerrarHoja,upc,alTerminar:id=>ficha.abrir(id)}), elegirMotivo:() => new Promise(resolve => {
   const c=nodo('div',undefined,'chips');
   for(const [valor,texto] of [['correccion','Corrección'],['merma','Merma'],['robo','Robo'],['entrada','Entrada']]) c.append(boton(texto,()=>{ resolve(valor);cerrarHoja(); }));
   hoja('Motivo',c);$('hoja').addEventListener('close',()=>resolve(null),{once:true});
 }), alAbrir(p, datos) {
-  piezaActual = p; document.body.classList.add('con-ficha');
+  piezaActual = p; document.body.classList.add('con-ficha'); registro.enviar();   // abrir un resultado cierra la búsqueda (#1094)
   montarPrecio(contexto, $('bloque-precio'), p, datos?.solicitud_precio ?? null);
   $('solo-consulta').hidden = dueno || identidad.usuario?.editar_inventario === true;
   for (const b of document.querySelectorAll('.resultado')) b.setAttribute('aria-current', String(b.dataset.id === p.id));
@@ -64,7 +67,7 @@ const ficha = crearFicha({ mensaje, confirmar, integrada:true, antesCamara:apaga
     const form=$('fijar');form.hidden=false;hoja('Fijar existencia',form);
     $('hoja').addEventListener('close',()=>{form.hidden=true;$('existencia').prepend(form);},{once:true});
   }));
-  if (etiquetable(p)) {
+  if (etiquetable({ ...p, existencia: p.existencia ?? datos?.existencia })) {   // #1161: la ficha trae el desglose aparte
     const imprimir = async (n) => (await cargar('imprimir')).imprimir([p.id], new Map([[p.id,n]]), { reimprimir:true });
     $('acciones-ficha').append(boton('Reimprimir etiqueta', () => imprimir(1), 'primario'), boton('Varias copias…', () => {
       let n = 1; const c = nodo('div'); c.append(stepper(n, v => n = v, { nombre:'Copias' }), boton('Imprimir', async () => { cerrarHoja(); await imprimir(n); }, 'primario')); hoja('Copias', c);
@@ -83,7 +86,8 @@ export function resultado(p, alElegir = () => ficha.abrir(p.id), reimprimir = fa
   imagen.onerror = () => { foto.textContent = 'Sin foto'; };
   const texto = nodo('span', undefined, 'texto-pieza'), codigo = nodo(p.codigo ? 'code' : 'small', p.codigo || 'Sin código');
   texto.append(codigo, nodo('b', p.nombre || 'Sin nombre'), nodo('small', `${pesos(p.precio)}${p.upc ? ` · ${p.upc}` : ''}${p.talla ? ` · talla ${p.talla}` : ''}${!conFoto ? ' · sin foto' : ''}`));
-  b.append(foto, texto, nodo('span', `×${p.stock}${p.existencia && p.existencia.total !== p.stock ? ` (total ${p.existencia.total})` : ''}`, 'insignia')); li.append(b);
+  // #1161: con unidades fuera de Soledad, el número dice de dónde es («Soledad ×0 · total 3»).
+  b.append(foto, texto, nodo('span', p.existencia && p.existencia.total !== p.stock ? `${nombreCentral} ×${p.stock} · total ${p.existencia.total}` : `×${p.stock}`, 'insignia')); li.append(b);
   if (reimprimir) li.className = 'fila-busqueda';
   if (reimprimir && p.codigo && etiquetable(p)) {
     const imprimir = boton('', async (boton) => {
@@ -98,7 +102,8 @@ export function resultado(p, alElegir = () => ficha.abrir(p.id), reimprimir = fa
   return li;
 }
 // Reimprimir pide quedarse con la etiqueta en la base, que rechaza lo vendido o no listo: ahi el boton no se ofrece.
-function etiquetable(p) { return p.destino === 'etiqueta' && p.stock > 0 && (p.estado_analisis ?? 'listo') === 'listo'; }
+// #1161: con existencia en cualquier tienda o en camino, no solo en Soledad.
+function etiquetable(p) { return p.destino === 'etiqueta' && (p.existencia?.total ?? p.stock) > 0 && (p.estado_analisis ?? 'listo') === 'listo'; }
 const NEUTRO_BUSCAR = 'Busca por código o nombre';
 const filtroCorto = (q) => q.length > 0 && q.length < 3 && !/^\d+$/.test(q);
 async function buscar(mas = false, abrir = false) {
@@ -117,6 +122,7 @@ async function buscar(mas = false, abrir = false) {
     const total = $('resultados').children.length; $('resumen').className = 'ayuda';
     $('resumen').textContent = consulta ? `${total}${siguiente ? '+' : ''} ${total === 1 && !siguiente ? 'resultado' : 'resultados'} para «${consulta}»` : 'Todo el inventario · más recientes primero';
     mensaje(filtroCorto($('consulta').value.trim()) ? 'Escribe 3 letras o un código' : siguiente && !total ? 'Carga más piezas' : NEUTRO_BUSCAR);
+    if (!mas) registro.anotar(consulta, datos.piezas.length, !siguiente, abrir);   // #1094: Enter, escaneo o ?pieza= (abrir) cuentan ya; escribir, tras 1.5 s quieto
     if (abrir && consulta && !mas && datos.piezas.length === 1 && !siguiente) await ficha.abrir(datos.piezas[0].id);
   } catch(e) { if (turno === generacion) mensaje(e.message, 'error'); }
   finally { if (turno === generacion) { cargando = false; bloquear($('mas'), ''); $('resultados').setAttribute('aria-busy', 'false'); } }
@@ -143,7 +149,7 @@ async function apagarCamaras() {
 async function cambiarModo(nuevo) {
   if (!modos.includes(nuevo)) return;
   const turno=++cambioModo;
-  await apagarCamaras();if(turno!==cambioModo)return; clearTimeout(filtroTimer); ++generacion; cargando = false; ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
+  await apagarCamaras();if(turno!==cambioModo)return; clearTimeout(filtroTimer); registro.cancelar(); ++generacion; cargando = false; ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
   modo = nuevo; enfocado.aplicar(); if (dueno && nuevo !== 'revisar') actualizarPrecios();
   localStorage.setItem('inventario-modo', modo); history.replaceState(null, '', `${location.pathname}${location.search}#${modo}`);
   $('consulta').value='';
@@ -221,10 +227,13 @@ async function recibir({ codigo, origen }) {
 const lector=escucharLector((lectura) => recibir(lectura).catch(e=>mensaje(e.message,'error')), { caja:$('consulta'), alCortar:() => mensaje('Lectura incompleta: escanea otra vez.','error') });
 contexto.recibir=(codigo,origen)=>lector.recibir(codigo,origen);
 $('busqueda').onsubmit = (e) => { e.preventDefault(); void lector.recibir($('consulta').value,'caja'); };
+// #1161: las tiendas del filtro salen de /api/yo (TIENDAS en el servidor), no de una lista escrita a mano.
+if ($('tienda') && identidad.tiendas?.length) $('tienda').replaceChildren(Object.assign(nodo('option', 'En cualquier tienda'), { value:'' }),
+  ...identidad.tiendas.map((t) => Object.assign(nodo('option', `En ${t.nombre}`), { value:t.clave })), Object.assign(nodo('option', 'En camino (bulto)'), { value:'en_camino' }));
 $('tienda')?.addEventListener('change', () => void buscar());   // #798: filtrar por dónde está la pieza
 $('consulta').addEventListener('input', () => {
   if (modo !== 'buscar') return;
-  clearTimeout(filtroTimer); ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
+  clearTimeout(filtroTimer); registro.cancelar(); ficha.cerrar(); piezaActual = null; document.body.classList.remove('con-ficha');
   const q = $('consulta').value.trim();
   if (filtroCorto(q) && !consulta) { bloquear($('mas'), cargando ? 'Cargando piezas' : ''); mensaje('Escribe 3 letras o un código'); return; }
   ++generacion; cargando = false;

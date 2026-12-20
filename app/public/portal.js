@@ -5,11 +5,13 @@ import { iniciarApartar } from './apartar.js';
 import { iniciarCarrito, codigosDeUrl, codigosValidos, piezasDe } from './carrito.js';
 import { iniciarApartados } from './apartados.js';
 import { iniciarPagos } from './pagos.js';
+import { iniciarPorPagar } from './pedidos-por-pagar.js';
 
 const $ = (id) => document.getElementById(id);
 const d = (c) => (c / 100).toLocaleString('es-MX', { maximumFractionDigits:2 }) + ' D';
 const pesos = (c) => (c / 100).toLocaleString('es-MX', { style:'currency', currency:'MXN' });
 const fecha = (iso) => new Date(iso).toLocaleDateString('es-MX', { timeZone:'America/Mexico_City' });
+let perfil = null;   // { nombre, telefono } del socio con sesión (de /api/portal/yo): prellena el formulario de pago con tarjeta
 let auth, sdk, config, confirmacion, verificador, siguiente = null, venceCodigo = 0, codigoTotalMs = 5 * 60_000, reenviarDesde = 0, socioListo = false, saldoCentavos = 0;
 
 // Vale de papel (Issue #258): su QR abre /v#<dígitos>. Se guarda en este teléfono hasta
@@ -70,7 +72,7 @@ async function referidos() {
     if (!r.puede_referir) return;
     enlaceReferido = location.origin + '/?r=' + r.codigo;
     $('ref-codigo').textContent = r.codigo;
-    $('ref-cuenta').textContent = r.referidos + ' de ' + r.maximo + ' invitados · ' + r.liberados + ' con su primera compra' +
+    $('ref-cuenta').textContent = r.este_mes + ' de ' + r.maximo + ' invitados este mes · ' + r.liberados + ' con su primera compra' +
       (r.pendientes ? ' · ' + r.pendientes + ' por comprar' : '');
     $('ref-whatsapp').href = 'https://wa.me/?text=' + encodeURIComponent('Únete a Dolarones de El Dolarón con mi código ' + r.codigo + ' y recibe 50 D: ' + enlaceReferido);
   } catch { $('referidos').hidden = true; /* Sin referidos, el monedero sigue igual. */ }
@@ -115,6 +117,8 @@ function ocultarCodigo() {
   if ($('codigo-dialogo').open) $('codigo-dialogo').close();
 }
 function errorDeAuth(error) {
+  // fetch() e import() sin red lanzan TypeError con el texto del navegador, en inglés (#1192).
+  if (error instanceof TypeError) { console.error(error); return 'No hay conexión. Revisa tu internet o cambia entre Wi-Fi y datos, e intenta otra vez.'; }
   return ({
     'auth/invalid-verification-code':'El código SMS no coincide. Revísalo e intenta otra vez.',
     'auth/code-expired':'El código SMS venció. Solicita otro.',
@@ -177,6 +181,7 @@ async function cargarCuenta() {
       return;
     }
     guardarReferido(null);
+    perfil = { nombre: yo.nombre, telefono: yo.telefono };
     $('titular').textContent = yo.nombre;
     $('numero').textContent = '#' + yo.numero;
     await actualizarSaldo();
@@ -262,7 +267,8 @@ async function abrirRecibo(id) {
       ...r.lineas.map((l) => l.nombre + ' × ' + l.cantidad + ' · ' + pesos(l.precio * l.cantidad)),
       'Total: ' + pesos(r.total), 'Dolarones usados: ' + d(r.d_usados),
       'Pagado en dinero: ' + pesos(r.pago_monetario), 'Forma de pago: ' + r.forma_pago,
-      'Dolarones ganados: ' + d(r.d_ganados) + (r.cancelada ? ' (cancelados)' : '')];
+      'Dolarones ganados: ' + d(r.d_ganados) + (r.cancelada ? ' (cancelados)' : ''),
+      ...(r.d_bonos > 0 ? ['Bonos de esta compra: ' + d(r.d_bonos)] : [])];   // #1161 (VEN-13): promoción, reinauguración o referido
     $('detalle-recibo').replaceChildren(...textos.map((texto) => {
       const p = document.createElement('p'); p.textContent = texto; return p;
     }));
@@ -361,6 +367,7 @@ $('ref-copiar').addEventListener('click', () => accion($('ref-copiar'), async ()
   await navigator.clipboard.writeText(enlaceReferido);
   estado('Enlace copiado.');
 }));
+$('reintentar').addEventListener('click', () => location.reload());
 $('actualizar').addEventListener('click', () => accion($('actualizar'), cargarCuenta));
 $('mas-recibos').addEventListener('click', () => accion($('mas-recibos'), async () => { await recibos(); estado(); }));
 $('salir').addEventListener('click', () => accion($('salir'), async () => {
@@ -488,6 +495,8 @@ const transferenciaSaldo = (() => {
 })();
 
 // El catálogo es público: arranca aunque el monedero no esté disponible.
+// #1130: los pedidos por pagar de este navegador (con o sin sesión): no dependen de Firebase ni del monedero.
+iniciarPorPagar();
 // «Ya pagué» (#670): la hoja de pago la abren «Mis apartados» y la confirmación de apartar; al mandar, la lista se refresca.
 const pagos = iniciarPagos({ api, token:() => auth.currentUser?.getIdToken(), alReportar:() => misApartados.cargar() });
 const misApartados = iniciarApartados({ api, alPagar:(info) => pagos.abrir(info) });
@@ -495,6 +504,7 @@ const misApartados = iniciarApartados({ api, alPagar:(info) => pagos.abrir(info)
 const apartador = iniciarApartar({ api, estaListo:() => socioListo, irAAcceso, alTerminar:() => { $('ficha-dialogo').close(); $('carrito-dialogo').close(); },
   alApartar:(codigos) => carrito.quitar(codigos), alAgotarse:(codigos) => carrito.quitar(codigos),
   alPagar:(info) => pagos.abrir(info),
+  conTarjeta:() => config?.pago_tarjeta === true, datosSocio:() => perfil,   // #1118: la config llega después de crear la hoja
   alVerApartados: async () => { await misApartados.cargar(); $('apartados').scrollIntoView({ behavior:'smooth', block:'start' }); } });
 const carrito = iniciarCarrito({ alApartar:(piezas) => apartador.abrir(piezas, 'carrito') });
 $('hdr-carrito').addEventListener('click', () => carrito.abrir());
@@ -516,6 +526,9 @@ try {
   $('texto-aviso').textContent = config.aviso;
   $('legal').hidden = !config.bases || !config.aviso;
   $('referido-campo').hidden = !config.referidos;
+  // #1161 (VEN-14, PED-08): «¿Dónde recoges?» con las tiendas de TIENDAS (una sola fuente: la config del portal).
+  if (Array.isArray(config.tiendas) && config.tiendas.length)
+    $('apartar-recoge').replaceChildren(...config.tiendas.map((t) => new Option(t.nombre, t.clave)));
   if (!config.firebase) throw new Error('Estamos preparando tu monedero. El acceso aún no está disponible.');
   const app = await import('https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js');
   sdk = await import('https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js');
@@ -525,6 +538,7 @@ try {
     ocultarCodigo();
     if (user) { cargarCuenta(); return; }
     socioListo = false;
+    perfil = null;
     saldoCentavos = 0;
     misApartados.limpiar();
     ubicarCatalogo(false);
@@ -536,4 +550,8 @@ try {
     estado();
     abrirPendientes();   // sin sesión: el resumen de lo que llegó del sitio, con el aviso de registro
   });
-} catch (e) { estado(errorDeAuth(e), true); }
+} catch (e) {
+  // Sin Firebase no hay formulario de entrada. Recargar, no repetir el import: el navegador puede recordar el módulo fallido (#1192).
+  estado(errorDeAuth(e), true);
+  $('reintentar').hidden = false;
+}

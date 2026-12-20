@@ -85,7 +85,7 @@ function pagina(fetcher, extra = {}) {
   root.querySelector = (k) => partes[k];
   const relojes = [];
   vm.runInNewContext(fuente, {
-    document: { querySelector: () => null, getElementById: (id) => (id === "catalogo" ? root : id === "buscados" && extra.buscados ? extra.buscados : null), createElement: () => new Nodo(), ...extra.document },
+    document: { querySelector: () => null, getElementById: (id) => (id === "catalogo" ? root : id === "buscados" && extra.buscados ? extra.buscados : (extra.cabecera && extra.cabecera[id]) || null), createElement: () => new Nodo(), ...extra.document },
     location: { search: extra.search || "" }, Image: extra.Image || class extends Nodo {}, matchMedia: extra.matchMedia, fetch: fetcher, ...extra.contexto, AbortController, URL, URLSearchParams, Intl, Number, String, encodeURIComponent,
     setTimeout: (fn) => relojes.push(fn), clearTimeout: () => {},
   });
@@ -502,6 +502,66 @@ const tick = () => new Promise((r) => setImmediate(r));
   const vieja = pagina(async () => ({ ok: true, json: async () => ({ piezas: [{ nombre: "Pieza", codigo: "ED-1", precio: 5000 }], total: 1, hay_mas: false, siguiente: null }) }));
   await tick();
   assert.equal(vieja.partes[".catalog-filters"].hidden, true);
+
+  // Registro de búsquedas (#1094/#1095): `registrar=1` solo al ENVIAR una búsqueda con texto (formulario del catálogo, de la cabecera o «Ver todos»);
+  // las sugerencias piden `sugerencias=1` y nunca registran; filtros, «ver más», Limpiar, ?pieza= y Reintentar no mandan `registrar`.
+  const pedidasReg = [];
+  const nodoCab = {};
+  for (const id of ["header-search-form", "header-search-input", "header-search-suggest"]) nodoCab[id] = new Nodo();
+  nodoCab["header-search-form"].contains = () => true;
+  const reg = pagina(async (url) => {
+    pedidasReg.push(new URL(url).searchParams);
+    return { ok: true, json: async () => ({ piezas: [{ nombre: "Pieza", marca: "Levis", codigo: "ED-1", precio: 5000, foto: "https://x/1.jpg" }], total: 2, hay_mas: true, siguiente: "c1" }) };
+  }, { cabecera: nodoCab });
+  await tick();
+  const sinRegistro = () => pedidasReg.every((u) => !u.has("registrar"));
+  assert.equal(pedidasReg.length, 1);                              // carga inicial
+  assert.equal(pedidasReg[0].has("registrar"), false);
+  reg.partes[".catalog-more"].listeners.click(); await tick();     // «ver más»
+  assert.equal(pedidasReg.at(-1).get("despues"), "c1");
+  assert.equal(pedidasReg.at(-1).has("registrar"), false);
+  // Sugerencias al teclear: `sugerencias=1`, sin `registrar`.
+  nodoCab["header-search-input"].value = "levi";
+  nodoCab["header-search-input"].listeners.input();
+  await reg.relojes.at(-1)(); await tick();
+  assert.equal(pedidasReg.at(-1).get("q"), "levi");
+  assert.equal(pedidasReg.at(-1).get("sugerencias"), "1");
+  assert.equal(pedidasReg.at(-1).has("registrar"), false);
+  assert.ok(sinRegistro());
+  // Enviar el formulario del catálogo: registra; y la URL de la página no lleva `registrar` ni `q`.
+  reg.partes[".search-input"].value = " levis ";
+  reg.partes[".catalog-search"].listeners.submit({ preventDefault() {} }); await tick();
+  assert.equal(pedidasReg.at(-1).get("q"), "levis");
+  assert.equal(pedidasReg.at(-1).get("registrar"), "1");
+  assert.equal(pedidasReg.at(-1).has("sugerencias"), false);
+  // Con la búsqueda puesta: «ver más», filtros y Limpiar no registran.
+  reg.partes[".catalog-more"].listeners.click(); await tick();
+  assert.equal(pedidasReg.at(-1).get("q"), "levis");
+  assert.equal(pedidasReg.at(-1).has("registrar"), false);
+  reg.partes[".chips-filters"].children[1].listeners.click(); await tick();   // «Hasta $50»
+  assert.equal(pedidasReg.at(-1).get("precio_max"), "5000");
+  assert.equal(pedidasReg.at(-1).get("q"), "levis");
+  assert.equal(pedidasReg.at(-1).has("registrar"), false);
+  reg.partes[".chips"].children[1].listeners.click(); await tick();           // una categoría
+  assert.equal(pedidasReg.at(-1).has("registrar"), false);
+  // Formulario de la cabecera y «Ver todos los resultados» (es el submit de ese formulario): registran.
+  nodoCab["header-search-input"].value = "jeans";
+  nodoCab["header-search-form"].listeners.submit({ preventDefault() {} }); await tick();
+  assert.equal(pedidasReg.at(-1).get("q"), "jeans");
+  assert.equal(pedidasReg.at(-1).get("registrar"), "1");
+  // Enviar vacío no registra; Limpiar tampoco.
+  reg.partes[".search-input"].value = "  ";
+  reg.partes[".catalog-search"].listeners.submit({ preventDefault() {} }); await tick();
+  assert.equal(pedidasReg.at(-1).has("q"), false);
+  assert.equal(pedidasReg.at(-1).has("registrar"), false);
+  reg.partes[".catalog-clear"].listeners.click(); await tick();
+  assert.equal(pedidasReg.at(-1).has("registrar"), false);
+  // Entrar con ?pieza=ED-1 busca el código, pero no es una búsqueda tecleada: no registra.
+  const porPieza = [];
+  pagina(async (url) => { porPieza.push(new URL(url).searchParams); return { ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null }) }; }, { search: "?pieza=ED-1" });
+  await tick();
+  assert.equal(porPieza[0].get("q"), "ED-1");
+  assert.equal(porPieza[0].has("registrar"), false);
 
   // El carrito del sitio es copia del del portal (app/public/carrito.js): mismas reglas, mismo tope, misma clave y el mismo ?carrito=.
   const portal = await import(require("node:url").pathToFileURL(join(__dirname, "../app/public/carrito.js")).href);

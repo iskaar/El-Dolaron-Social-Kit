@@ -6,8 +6,9 @@ export const GRUPOS = {
   romero: 'https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ',
   salk: 'https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ',
 };
-// Quién mandó a la persona: el botón del asistente de WhatsApp o la página /grupos.
-export const ORIGENES = ['bot', 'pagina'];
+// Quién mandó a la persona: el botón del asistente de WhatsApp, la página /grupos o la bienvenida al socio que manda la caja (#1147).
+// La app arma el enlace de `alta` en app/src/dolarones.ts (grupoDeAlta) y acepta el clic en app/src/catalogo.ts (ORIGENES_GRUPO).
+export const ORIGENES = ['bot', 'pagina', 'alta'];
 export const SITIO = 'https://eldolaron.com';
 /** Enlace que mide el clic y redirige al grupo (ruta en site/src/worker.mjs). */
 export const enlaceMedible = (tienda, origen) => `${SITIO}/g/${tienda}/${origen}`;

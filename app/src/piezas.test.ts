@@ -241,13 +241,13 @@ function pantalla(responder: (url: string, cuerpo?: any) => unknown | Promise<un
     return nodos.get(id)!;
   };
   const eventos: Record<string, Function> = {};
-  const llamadas: string[] = [];
+  const llamadas: string[] = [], avisos: any[] = [];   // avisos: lo que la pantalla manda a POST /api/busqueda (#1094)
   let camaras = 0, apagadas = 0, alLeer: (s: string) => void = () => {};
   const temporizadores: { fn: Function; ms: number }[] = [];
   // pieza.js importa la ficha de ficha.js: se evalúan juntas, cada módulo en su propio ámbito.
   const modulo = (archivo: string) => readFileSync(archivo, 'utf8').replace(/^import .+;$/gm, '').replace(/^export /gm, '');
   const api = runInNewContext(`${modulo('public/lector.js')}; const { api, crearFicha, pesos } = (() => {${modulo('public/ficha.js')}; return { api, crearFicha, pesos }; })();
-    ${modulo('public/pieza.js')}; ({buscar, abrir})`, {
+    ${modulo('public/registro-busqueda.js')}; ${modulo('public/pieza.js')}; ({buscar, abrir})`, {
     esRopa, estadoEnvio, impresas: etiquetera.impresas, etiquetaVigente: etiquetera.etiquetaVigente, precioImpreso: etiquetera.precioImpreso, TALLAS: ['M', '26'], tallaUs: (t: string) => t === '26' ? 'US 8 H · US 9 M' : '',
     document: { getElementById: $, createElement: (tag: string) => new Nodo(tag),
       querySelectorAll: () => $('resultados').children.map((li) => li.children[0]),
@@ -258,12 +258,13 @@ function pantalla(responder: (url: string, cuerpo?: any) => unknown | Promise<un
     setTimeout: (fn: Function, ms: number) => { temporizadores.push({ fn, ms }); return temporizadores.length; }, clearTimeout: () => {},
     abrirCamara: async (_id: string, fn: (s: string) => void) => { camaras++; alLeer = fn; return async () => { apagadas++; }; },
     fetch: async (url: string, opciones: RequestInit) => {
+      if (url === '/api/busqueda') { avisos.push(JSON.parse(String(opciones.body))); return { ok: true, status: 204, json: () => ({}) }; }
       llamadas.push(url);
       const datos = await responder(url, opciones.body ? JSON.parse(String(opciones.body)) : undefined);
       return { ok: !datos?.error, status: datos?.status ?? 200, json: () => datos };
     },
   });
-  return { $, api, eventos, llamadas, temporizadores, enfocado: () => enfocado, camaras: () => camaras, apagadas: () => apagadas, escanear: (s: string) => alLeer(s) };
+  return { $, api, eventos, llamadas, avisos, temporizadores, enfocado: () => enfocado, camaras: () => camaras, apagadas: () => apagadas, escanear: (s: string) => alLeer(s) };
 }
 
 test('pantalla: texto seguro, Buscar más tras tramo vacío, lector y cámara consultan sin escribir', async () => {
@@ -289,6 +290,9 @@ test('pantalla: texto seguro, Buscar más tras tramo vacío, lector y cámara co
   ui.escanear('ED-002318'); await new Promise(setImmediate);
   assert.ok(ui.llamadas.includes('/api/piezas?q=ED-002318'));
   await $('camara').eventos.click(); assert.equal(ui.apagadas(), 1);
+  // #1094: cada búsqueda con texto avisa una vez; «Buscar más» (cursor) no cuenta, y el aviso lleva si quedaban piezas por revisar.
+  assert.deepEqual(ui.avisos.map((a) => [a.superficie, a.q, a.encontrados, a.agotada]),
+    [['pieza', 'chamarra', 0, false], ['pieza', '2318', 0, false], ['pieza', 'ED-002318', 0, false]]);
   const html = readFileSync('public/pieza.html', 'utf8');
   assert.match(html, /min-width:1000px/);
   assert.equal($('existencia').hidden, true);
@@ -491,6 +495,45 @@ test('pantalla: ajustar, motivos, confirmar fijar, deshacer por delta y refresca
   ui.temporizadores.at(-1)!.fn(); assert.equal(ui.$('deshacer').hidden, true);
   ui.$('motivo').value = 'robo'; ui.$('motivo').eventos.change(); assert.equal(ui.$('sumar').disabled, true);
   ui.$('motivo').value = 'entrada'; ui.$('motivo').eventos.change(); assert.equal(ui.$('menos').disabled, true);
+});
+
+test('INV-03 (#1161): con unidades fuera de Soledad la ficha rotula Soledad, y «Fijar a…» de gerencia ajusta la sucursal elegida sin tocar Soledad', async () => {
+  const p = { id:'pieza', nombre:'Chamarra', stock:2, precio:10000 };
+  let salk = 3;
+  const escritos: any[] = [], confirmaciones: string[] = [];
+  const ui = pantalla((_url, cuerpo) => {
+    if (!cuerpo) return { pieza:{ ...p }, puede_editar:true, puede_precio:true, historial:[],
+      existencia:{ soledad:p.stock, sucursales:{ salk, romero:0 }, en_camino:0, total:p.stock + salk } };
+    escritos.push(cuerpo);
+    if (cuerpo.tienda === 'salk') { const antes = salk; salk = cuerpo.delta === undefined ? cuerpo.fijar_a : salk + cuerpo.delta; return { antes, despues:salk, motivo:cuerpo.motivo, tienda:'salk' }; }
+    const antes = p.stock; p.stock = cuerpo.delta === undefined ? cuerpo.fijar_a : p.stock + cuerpo.delta; return { antes, despues:p.stock, motivo:cuerpo.motivo };
+  }, (s: string) => { confirmaciones.push(s); return true; });
+  await ui.api.abrir(p.id);
+  assert.equal(ui.$('titulo-existencia').textContent, 'Existencia en Soledad');
+  assert.equal(ui.$('stock').value, '2');
+  assert.equal(ui.$('desglose').hidden, false); assert.match(ui.$('desglose').textContent, /Soledad 2 · Avenida Salk 3 · Coronel Romero 0 · En camino 0 · Total 5/);
+  assert.equal(ui.$('fijar-tienda').hidden, false); assert.equal(ui.$('fijar-tienda').dataset.opciones, 'soledad,salk,romero');
+  ui.$('fijar-tienda').value = 'salk'; ui.$('fijar-a').value = '2';
+  ui.$('fijar').eventos.submit({ preventDefault() {} }); await new Promise(setImmediate);
+  assert.match(confirmaciones[0], /en Avenida Salk de 3 a 2/);
+  assert.deepEqual({ ...escritos[0], id:undefined }, { id:undefined, fijar_a:2, esperado:3, motivo:'correccion', tienda:'salk' });
+  assert.equal(p.stock, 2, 'Soledad no se tocó');
+  assert.match(ui.$('estado').textContent, /en Avenida Salk de 3 a 2/);
+  ui.$('deshacer').eventos.click(); await new Promise(setImmediate);
+  assert.equal(escritos[1].tienda, 'salk', 'deshacer regresa la sucursal, no Soledad'); assert.equal(escritos[1].delta, 1); assert.equal(salk, 3);
+  // Sin tienda (Soledad), como siempre; el aviso dice que es Soledad.
+  ui.$('fijar-tienda').value = ''; ui.$('fijar-a').value = '4';
+  ui.$('fijar').eventos.submit({ preventDefault() {} }); await new Promise(setImmediate);
+  assert.match(confirmaciones[1], /en Soledad de 2 a 4/); assert.equal(escritos[2].tienda, undefined); assert.equal(p.stock, 4);
+});
+
+test('INV-03 (#1161): sin unidades fuera de Soledad ni rol de gerencia, la ficha queda como antes', async () => {
+  const ui = pantalla((_url, cuerpo) => cuerpo ? { antes:1, despues:2 } : { pieza:{ id:'p', nombre:'Taza', stock:1, precio:5000 }, puede_editar:true, historial:[],
+    existencia:{ soledad:1, sucursales:{ salk:0, romero:0 }, en_camino:0, total:1 } });
+  await ui.api.abrir('p');
+  assert.equal(ui.$('titulo-existencia').textContent, 'Existencia');
+  assert.equal(ui.$('desglose').hidden, true);
+  assert.equal(ui.$('fijar-tienda').hidden, true);
 });
 
 test('pantalla: respuesta perdida reintenta el mismo UUID; conflicto refresca stock y respuesta atrasada no pisa otra pieza', async () => {

@@ -29,20 +29,22 @@ import {
 import { rutaAprobaciones } from './aprobaciones.ts';
 import { cajeroEnTurno, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
 import { rutaPush } from './push.ts';
+import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
-import { avisosDePedidos, marcarRenglon, type Accion } from './avisos-pedidos.ts';
-import { rutaCep, transferenciasPorValidar, validarTransferencia } from './cep.ts';
+import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
+import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
 import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
-import { aplicarOverridesEnv, rutaCm } from './cm.ts';
+import { aplicarOverridesEnv, rutaCm, historialConfig } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
-import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto } from './bultos.ts';
-import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO } from './piezas.ts';
+import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto, bultosPorRecibir } from './bultos.ts';
+import { rutaTraspasos, avisosDeTraspasos } from './traspasos.ts';
+import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO, conExistencia } from './piezas.ts';
 import { rutaSolicitudesPrecio, crearSolicitud } from './solicitudes-precio.ts';
 import { UPC_VISIBLE, MISMO_UPC, claveTalla, PIEZA_UPC, CAPTURA_SUMADA, conflictoCapturaSumada, capturaSumada, sumarCaptura, conflictoUpc, corregirUpc, upcValido, type PiezaUpc } from './upc-inventario.ts';
 import { rutaCamaraRemota } from './camara-remota.ts';
@@ -56,9 +58,11 @@ import { reporteDolarones } from './reportes-dolarones.ts';
 import { rutaPlano } from './plano.ts';
 import { misRetos, metaCaja, otorgarLogros, esCorridaDiaria } from './retos.ts';
 import { rutaTablero } from './tablero.ts';
+import { acreditadaSql, lineasNetas } from './netas.ts';
 import { diaTienda, hoyTienda, rangoDias, rangoDe, delDia, DIA, reportes, RangoInvalido } from './reportes.ts';
 import { reporteResumen } from './reportes-resumen.ts';
 import { reporteInventario } from './reportes-inventario.ts';
+import { reporteFrias } from './reportes-frias.ts';   // CRE-02 (#1161)
 import { reporteVentas } from './reportes-ventas.ts';
 import { reporteClientes } from './reportes-clientes.ts';
 import { reporteFinanzas } from './reportes-finanzas.ts';
@@ -69,10 +73,15 @@ import { esClaveFondoCaja } from '../public/fondos.js';
 export { hoyTienda, rangoDias };
 import { portal, llegada, identidad } from './portal.ts';
 import { mensajesApi, responderApi } from './mensajes.ts';
+import { rutaChat, ultimoDeChat, limpiarChat } from './chat.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
+import { rutaClientes } from './clientes-admin.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
+import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
+import { mpActivo } from './mercadopago.ts';
+import { rutaPoint, validarOrden, cobroAprobadoDe, pointActivoPara } from './point-rutas.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
@@ -80,9 +89,10 @@ import { rutaPortadasAdmin } from './portadas-admin.ts';
 import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML } from './mercadolibre.ts';
 import { pedirDescuento, quitarDescuento, validarDescuento, listarDescuentos, listarDuenos, promoDe, promoRestantes, buenFinDe } from './descuentos.ts';
 import { listarAltoValor, revisarConteo, ajustarExistencia, listarAjustes } from './conteo.ts';
-import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido } from './pedidos.ts';
+import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { rutaVender } from './vender.ts';
+import { avisoBusqueda } from './busqueda.ts';
 
 interface FilaConfig {
   clave: string;
@@ -123,7 +133,7 @@ const RUTAS_VENDEDOR = new Set(['/captura', '/foto.js', '/tallas.js', '/api/salu
   '/inventario-revisar.js', '/inventario-precio.js', '/sesiones.js', '/precios-ml.js', '/compartir.js',
   '/inventario-capturar.js', '/inventario-ropa.js', '/envio-etiquetas.js', '/semana.js',
   // Imprimir desde el celular (#440, Isaac 23/10): el motor y su pestaña; el permiso se cobra en la API.
-  '/inventario-imprimir.js', '/imprimir-lote.js',
+  '/inventario-imprimir.js', '/imprimir-lote.js', '/registro-busqueda.js',
   '/inventario', '/inventario.css', '/inventario.js', '/inventario-ui.js', '/lector.js', '/ficha.js',
   '/venta.js', '/etiquetera.js', '/letreros.js', '/impresora.js', '/camara.js', '/vendor/html5-qrcode.min.js', '/ropa.js',
   // #459: imports de /inventario que faltaban (code128.js vía impresora.js; camara-pc.js por import() dinámico).
@@ -155,6 +165,7 @@ export function permitidaParaVendedor(pathname: string, metodo: string): boolean
   if (/^\/api\/borradores\/[^/]+\/(fusionar|analizar|imagen\/buscar)$/.test(pathname)) return metodo === 'POST';
   if (/^\/api\/borradores\/[^/]+\/imagen$/.test(pathname)) return metodo === 'PUT';
   if (pathname === '/api/captura/espejo') return metodo === 'GET' || metodo === 'PUT';   // #775: el celular también publica
+  if (pathname === '/api/busqueda') return metodo === 'POST';   // #1094: el aviso de lo buscado en Buscar; el permiso por rol lo cobra la ruta
   // Aprobar lo capturado en entrenamiento (#1075): el servidor exige gerencia en cada llamada.
   if (pathname === '/api/aprobaciones') return metodo === 'GET';
   if (/^\/api\/aprobaciones\/(?:piezas|sumas)\/[0-9a-f-]{36}\/(?:aprobar|deshacer)$/i.test(pathname)) return metodo === 'POST';
@@ -214,6 +225,15 @@ const estacionValida = (valor: unknown, tienda: string): valor is string =>
 // R3: captura, «+N», suma por UPC, fusión, descarte y ajustes de Soledad. Una cuenta de sucursal no captura. (`/api/conteo/ajustes` ya no va aquí: #798
 // lo hace actuar sobre la existencia de la tienda de la cuenta.)
 const CAPTURA_SOLEDAD = /^\/api\/(?:borradores|piezas|ropa-ia)(?:\/.*)?$/;
+/**
+ * #1161: gerencia con tienda de sucursal sí ajusta la existencia de una SUCURSAL (`tienda` en POST /api/piezas/:id/existencia, que piezas.ts ya
+ * reserva al dueño; es el ajuste de bultos.html al recibir). Soledad sigue cerrada para toda cuenta de sucursal (R3 de #793).
+ */
+async function ajusteDeSucursal(request: Request, pathname: string, usuario: Usuario | null): Promise<boolean> {
+  if (request.method !== 'POST' || !usuario?.activo || !usuario.roles.includes('dueno') || !/^\/api\/piezas\/[^/]+\/existencia$/.test(pathname)) return false;
+  const cuerpo = (await request.clone().json().catch(() => null)) as { tienda?: unknown } | null;
+  return esTienda(cuerpo?.tienda) && cuerpo.tienda !== TIENDA_CENTRAL;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FOTO_MAX_BYTES = 6 * 1024 * 1024;
 const textoCapturaRopa = (valor: unknown) => typeof valor === 'string' && valor.trim().length <= 40 && !/[\r\n]/.test(valor);
@@ -468,6 +488,12 @@ const LIMITE_PENDIENTES = 200;
 const SIN_SUMA_RETENIDA = (p: string) => `${p}.suma_por_aprobar = 0`;
 
 /**
+ * #1161: la pieza tiene existencia en alguna tienda o en camino, no solo en Soledad. Una pieza que se mandó toda a una sucursal sigue
+ * necesitando su etiqueta (cambio de precio, etiqueta caída): reimprimirla no toca existencia. `p` = alias de productos.
+ */
+const CON_EXISTENCIA = (p: string) => `${existenciaTotalSql(`${p}.stock`, `${p}.id`)} > 0`;
+
+/**
  * Imprimir (#493): solo lo que falta por etiquetar, filtrado aqui y no en el telefono (antes bajaba hasta 2000 filas).
  * Pendiente = la lista de Imprimir (lista, de etiqueta, con precio y existencia) sin marca en `etiquetas_enviadas`, o
  * cuya marca ya no dice lo mismo que la pieza: la misma comparacion (precio, tachado, nombre y talla) que `reclamarEtiquetas`.
@@ -478,13 +504,13 @@ async function listarEtiquetasPendientes(env: Env, propietario: string): Promise
   const { results } = await env.DB.prepare(
     `select * from (select productos.rowid as fila, ${COLUMNAS_LISTA}
        from productos left join etiquetas_enviadas on producto_id = productos.id
-       where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and stock > 0 and por_aprobar = 0
+       where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and ${CON_EXISTENCIA('productos')} and por_aprobar = 0
          and ${SIN_SUMA_RETENIDA('productos')} and (producto_id is null or etiqueta_precio <> precio
            or etiqueta_precio_lista <> case when precio_lista > precio then precio_lista else 0 end
            or etiqueta_nombre <> trim(nombre) or etiqueta_talla <> trim(coalesce(talla, '')))
        order by creado_en desc, productos.rowid desc limit ${LIMITE_PENDIENTES}) order by creado_en asc, fila asc`,
   ).bind(propietario).all<FilaBorrador & { fila: number }>();
-  return json(results.map(({ fila: _, ...pieza }) => pieza));
+  return json(await conExistencia(env, results.map(({ fila: _, ...pieza }) => pieza)));
 }
 
 async function listarBorradores(url: URL, env: Env, propietario: string, soloDe = ''): Promise<Response> {   // soloDe (#1075): una cuenta en entrenamiento solo ve lo que ella capturó
@@ -506,16 +532,22 @@ async function listarBorradores(url: URL, env: Env, propietario: string, soloDe 
   // Las 2000 mas nuevas, en orden de captura (#417): con `asc limit` se quedaban fuera las recien capturadas.
   // Empates de hora: la fila (rowid) desempata igual que antes.
   // etiqueta_*: lo que dice la etiqueta ya enviada, desde la PC o el celular (#440); null si no ha salido.
+  // DAT-05 (#1161): la lista completa (sin filtros) trae además TODA pieza sin código, aunque no esté entre las 2000: una pieza vieja sin
+  // precio o sin etiqueta ya no desaparece de Revisar cuando la tienda pasa de 2000 piezas.
+  const atoradas = !estado && !desde && !cambios;
   const consulta = `select ${COLUMNAS_LISTA}
                     from productos left join etiquetas_enviadas on producto_id = productos.id
                     where productos.rowid in (select rowid from productos
                     where sin_inventario = 0 and propietario = ? ${soloDe ? 'and capturado_por = ?' : ''} ${cambios ? 'and actualizado_en > ?' : "and estado_analisis <> 'descartado'"}
                       ${estado ? 'and estado_analisis = ?' : ''} ${desde ? 'and creado_en >= ?' : ''}
-                    order by creado_en desc, rowid desc limit 2000) order by creado_en asc, productos.rowid asc`;
-  const filtros = [propietario, ...(soloDe ? [soloDe] : []), ...(cambios ? [cambios] : []), ...(estado ? [estado] : []), ...(desde ? [desde] : [])];
+                    order by creado_en desc, rowid desc limit 2000)${atoradas ? ` or productos.rowid in (select rowid from productos
+                    where sin_inventario = 0 and propietario = ? ${soloDe ? 'and capturado_por = ?' : ''} and estado_analisis <> 'descartado' and (codigo is null or codigo = ''))` : ''}
+                    order by creado_en asc, productos.rowid asc`;
+  const filtros = [propietario, ...(soloDe ? [soloDe] : []), ...(cambios ? [cambios] : []), ...(estado ? [estado] : []), ...(desde ? [desde] : []),
+    ...(atoradas ? [propietario, ...(soloDe ? [soloDe] : [])] : [])];
   const sentencia = env.DB.prepare(consulta).bind(...filtros);
   const { results } = await sentencia.all<FilaBorrador>();
-  return json(results);
+  return json(await conExistencia(env, results));   // #1161: /etiquetas ve también lo que está en una sucursal o en camino
 }
 
 const CATEGORIAS = new Set(CLAVES_CATEGORIA);
@@ -1495,12 +1527,13 @@ async function prepararEtiquetas(request: Request, env: Env, propietario: string
     .bind(seleccion, propietario)
     .all<{ id: string; etiqueta_version: string }>();
 
-  if (reclamar !== true) return json(results);
+  const piezas = await conExistencia(env, results);   // #1161: la existencia de todas las tiendas, para el tope de copias
+  if (reclamar !== true) return json(piezas);
   // Prepara y reclama en una sola llamada (#492): ahorra un viaje por pieza. Cada reclamo exige la version que se acaba de leer.
   const reclamo = await reclamarLote(env, propietario, results.map((p) => p.id), {
     reimprimir: reimprimir === true, origen: origenDe(origen, hostVendedor), versiones: new Map(results.map((p) => [p.id, p.etiqueta_version])),
   });
-  return json({ piezas: results, ...reclamo });
+  return json({ piezas, ...reclamo });
 }
 
 /**
@@ -1542,7 +1575,7 @@ async function reclamarLote(env: Env, propietario: string, ids: string[], { reim
     `insert into etiquetas_enviadas (producto_id, etiqueta_en, etiqueta_precio, etiqueta_precio_lista, etiqueta_nombre, etiqueta_talla, etiqueta_origen)
      select id, ?, precio, case when precio_lista > precio then precio_lista else 0 end, trim(nombre), trim(coalesce(talla, '')), ?
      from productos where id = ? and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta'
-       and trim(nombre) <> '' and precio > 0 and codigo <> '' and stock > 0 and por_aprobar = 0 and ${SIN_SUMA_RETENIDA('productos')}
+       and trim(nombre) <> '' and precio > 0 and codigo <> '' and ${CON_EXISTENCIA('productos')} and por_aprobar = 0 and ${SIN_SUMA_RETENIDA('productos')}
        and (? is null or ${VERSION_ETIQUETA} = ?)
      on conflict (producto_id) do update set etiqueta_en = excluded.etiqueta_en, etiqueta_precio = excluded.etiqueta_precio,
        etiqueta_precio_lista = excluded.etiqueta_precio_lista, etiqueta_nombre = excluded.etiqueta_nombre,
@@ -1600,7 +1633,7 @@ async function soltarEtiquetas(request: Request, env: Env, propietario: string):
 }
 
 /** Lo que la automática de la PC puede etiquetar de una pieza (alias `p`): lista, de etiqueta, con nombre, precio y existencia. El código (`p.codigo <> ''`) se pide aparte: se asigna al imprimir la primera vez. */
-const PIEZA_ETIQUETABLE = `p.sin_inventario = 0 and p.estado_analisis = 'listo' and p.destino = 'etiqueta' and p.precio > 0 and p.stock > 0
+const PIEZA_ETIQUETABLE = `p.sin_inventario = 0 and p.estado_analisis = 'listo' and p.destino = 'etiqueta' and p.precio > 0 and ${CON_EXISTENCIA('p')}
   and p.por_revisar = 0 and p.por_aprobar = 0 and ${SIN_SUMA_RETENIDA('p')} and trim(p.nombre) <> ''`;
 
 /**
@@ -1627,7 +1660,7 @@ async function crearDeudasEtiquetas(env: Env, propietario: string, crear: unknow
      where p.id = ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> '' and exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id)
      on conflict (id) do nothing`).bind(d.id, d.copias, ahora, d.producto_id, propietario)));
   const piezas = new Map((await env.DB.prepare(
-    `select p.id, p.stock, ${PIEZA_ETIQUETABLE} as ok, exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id) as impresa
+    `select p.id, ${existenciaTotalSql('p.stock', 'p.id')} as stock, ${PIEZA_ETIQUETABLE} as ok, exists (select 1 from etiquetas_enviadas e where e.producto_id = p.id) as impresa
      from productos p where p.propietario = ? and p.id in (select value from json_each(?))`)
     .bind(propietario, JSON.stringify([...new Set(lista.map((d) => d.producto_id))])).all<{ id: string; stock: number; ok: number; impresa: number }>()).results.map((r) => [r.id, r]));
   const existentes = new Set((await env.DB.prepare(
@@ -1658,7 +1691,7 @@ async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario
     const desde = url.searchParams.get('desde');
     if (!desde || !Number.isFinite(Date.parse(desde)) || new Date(desde).toISOString() !== desde) return json({ error: 'Fecha inválida.' }, 400);
     const { results } = await env.DB.prepare(
-      `select d.id, d.producto_id, min(d.copias, p.stock) as copias, d.reimpresion
+      `select d.id, d.producto_id, min(d.copias, ${existenciaTotalSql('p.stock', 'p.id')}) as copias, d.reimpresion
        from etiquetas_deuda d join productos p on p.id = d.producto_id left join etiquetas_enviadas e on e.producto_id = d.producto_id
        where d.reclamada_en = '' and d.por_aprobar = 0 and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
          and (d.reimpresion = 1 or e.etiqueta_en < d.creado_en)
@@ -1812,16 +1845,20 @@ async function descartarBorrador(id: string, env: Env, propietario: string, corr
 }
 
 /** Los porcentajes y limites que gobiernan el precio. Solo enteros. */
-async function guardarConfig(request: Request, env: Env): Promise<Response> {
+async function guardarConfig(request: Request, env: Env, correo = ''): Promise<Response> {
   const cambios = (await request.json()) as Record<string, unknown>;
   const entradas = Object.entries(cambios);
   if (entradas.length === 0 || entradas.length > 40) {
     return json({ error: 'Configuracion invalida.' }, 400);
   }
+  // #1161: lo que se cambia aquí (metas, fondos, tope de retiro, comisión) también queda en el historial de /cm.
+  const previos = new Map((await env.DB.prepare('select clave, valor from config').all<{ clave: string; valor: string }>()).results.map((f) => [f.clave, f.valor]));
+  const historial: [string, string | null, string | null][] = [];
   for (const [clave, valor] of entradas) {
     // #863: null quita el fondo propio de una caja y la regresa al centralizado.
     if (valor === null && esClaveFondoCaja(clave)) {
       await env.DB.prepare('delete from config where clave = ?').bind(clave).run();
+      historial.push([clave, previos.get(clave) ?? null, null]);
       continue;
     }
     const numero = Math.round(Number(valor));
@@ -1838,7 +1875,10 @@ async function guardarConfig(request: Request, env: Env): Promise<Response> {
     )
       .bind(clave, String(numero))
       .run();
+    historial.push([clave, previos.get(clave) ?? null, String(numero)]);
   }
+  const filas = await historialConfig(env, correo, 'config', historial);
+  if (filas.length) await env.DB.batch(filas);
   return json(await leerConfig(env));
 }
 
@@ -2116,7 +2156,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     efectivo?: unknown; creado_en?: unknown;
     cliente_id?: unknown; dolarones?: unknown; codigo_socio?: unknown; codigo_vale?: unknown; caja?: unknown; imprimir_en?: unknown;
     descuento_id?: unknown; promo?: unknown; sin_red?: unknown; pedido_id?: unknown; anticipo?: unknown;
-    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown;
+    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown; point_orden?: unknown;
   };
   const id = String(venta.id ?? '');
   if (!UUID.test(id)) {
@@ -2150,7 +2190,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // cambiado despues de una venta no debe romper un reintento legitimo.
   // imprimir_en es el destino del papel, no el pedido: el primer registro lo
   // fija; reintentar desde otra estación no mueve ni duplica el ticket.
-  const vendedora = typeof venta.vendedora === 'string' ? venta.vendedora : '';
+  let vendedora = typeof venta.vendedora === 'string' ? venta.vendedora : '';
   const pedido = JSON.stringify({
     // La marca «en la mano» (#832) entra al hash solo si la trae: una venta sin ella conserva el suyo.
     // Igual la pieza «sin etiqueta» (#880): su precio y descripcion entran al hash solo en la linea de LIBRE_ID; ninguna otra venta cambia.
@@ -2197,7 +2237,10 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // Quien atendio en piso (#750): opcional ('' = sin atribuir). Va despues del reintento: una venta ya registrada
   // sigue valiendo aunque esa cuenta se desactive despues.
   if (venta.vendedora != null && venta.vendedora !== '' && !(vendedora && await esVendedora(env, vendedora, tienda))) {
-    return json({ error: 'Quien atendió debe ser una cuenta activa de cajero o capturista.' }, 400);
+    // #1161 (CAJA-07): una venta que ya se cobró sin red no se rechaza por la atribución (la cuenta pudo cambiar de tienda o desactivarse
+    // antes de sincronizar): se registra sin «quién atendió». La vendedora sigue en el hash: el reintento idéntico vale.
+    if (venta.sin_red !== true) return json({ error: 'Quien atendió debe ser una cuenta activa de cajero o capturista.' }, 400);
+    vendedora = '';
   }
 
   const idsPedidos = [...new Set((venta.lineas as LineaVenta[]).map((l) => String(l.producto_id ?? '')))];
@@ -2212,9 +2255,10 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     .all<ProductoVenta>();
   const productos = new Map(filas.map((f) => [f.id, f]));
   if (venta.pedido_id) {
-    // El precio pactado al apartar pertenece a D1, nunca al precio que envíe el navegador.
+    // El precio pactado al apartar pertenece a D1, nunca al precio que envíe el navegador. Lo pagado en línea (#1118, R19) se entrega a
+    // su precio pagado también para recoger; la línea ENVIO sigue siendo solo del envío.
     const { results: pactadas } = await env.DB.prepare(`select l.producto_id, l.precio from pedido_lineas l
-      join pedidos p on p.id = l.pedido_id where p.id = ?1 and p.estado = 'apartado' and p.entrega = 'envio'
+      join pedidos p on p.id = l.pedido_id where p.id = ?1 and p.estado = 'apartado' and (p.entrega = 'envio' or p.vendedora = '${VENDEDORA_EN_LINEA}')
       union all select '00000000-0000-4000-8000-000000000099', envio from pedidos
       where id = ?1 and estado = 'apartado' and entrega = 'envio' and envio > 0`)
       .bind(String(venta.pedido_id)).all<{ producto_id: string; precio: number }>();
@@ -2288,6 +2332,16 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   if (!efectivoAlcanza({ formaPago, total: aPagar, efectivo })) {
     return json({ error: 'El efectivo no alcanza para el total.' }, 400);
   }
+  // Terminal Point (#1179): la orden que trae la caja debe ser de este folio, estar aprobada y ser por lo que ESTE ticket cobra con tarjeta (en «Mixto», solo esa parte).
+  // Sin orden, una venta «a mano» no se registra encima de un cobro que la terminal ya aprobó para este folio: se cobraría dos veces.
+  const tarjeta = formaPago === 'tarjeta' ? aPagar : formaPago === 'mixto' ? aPagar - efectivo : 0;
+  if (venta.point_orden !== undefined) {
+    if (typeof venta.point_orden !== 'string' || !venta.point_orden || tarjeta <= 0) return json({ error: 'Orden de la terminal inválida.' }, 400);
+    const motivo = await validarOrden(env, { ventaId: id, orden: venta.point_orden, tarjeta, caja, tienda });
+    if (motivo) return json({ error: motivo }, 409);
+  } else if (tarjeta > 0 && pointActivoPara(env, caja) && await cobroAprobadoDe(env, id)) {
+    return json({ error: 'La terminal ya aprobó el cobro de este ticket. Toca otra vez el mismo botón de cobro: se registra sin cobrar de nuevo.' }, 409);
+  }
   // Transferencia (#593): desde $300 la clave de rastreo y el monto del comprobante son obligatorios; abajo, solo si la trae.
   // Se valida contra lo que se cobra por transferencia (despues de Dolarones y anticipo) y la clave queda «confirmada por cajero».
   const transf = formaPago === 'transferencia' && aPagar > 0 && (aPagar >= CLAVE_DESDE || venta.clave_rastreo)
@@ -2330,12 +2384,14 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   const sentenciasDe = () => [
     // Primero: si el descuento venció o dejó de ser de este ticket mientras tanto, la venta completa no se escribe (Issue #845).
     ...(guardaDescuento ? [guardaDescuento] : []),
+    // #1142: `tienda` es la de la caja que cobra (corte, existencias, devoluciones); `tienda_acreditada`, la que atendió al cliente (mérito), solo si
+    // es otra: '' = la de la caja (mostrador y casi todo pedido).
     env.DB.prepare(
       `insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en, cliente_id, dolarones,
-                           caja, cajero, pedido_hash, imprimir_en, descuento, descuento_id, promo, anticipo, pedido_id, vendedora, tienda)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                           caja, cajero, pedido_hash, imprimir_en, descuento, descuento_id, promo, anticipo, pedido_id, vendedora, tienda, tienda_acreditada)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(id, total, formaPago, efectivo, Math.max(0, efectivo - aPagar), creadoEn, ahora, clienteId, dolarones,
-      caja, correo, pedidoHash, imprimirEn, descuento, descuentoId, promo, anticipo, pedidoId, vendedora, tienda),
+      caja, correo, pedidoHash, imprimirEn, descuento, descuentoId, promo, anticipo, pedidoId, vendedora, tienda, conPedido?.acreditada === tienda ? '' : conPedido?.acreditada ?? ''),
     ...(transf ? [sentenciaTransferencia(env, transf, correo, ahora, 'venta', { venta: id })] : []),
     ...preparado.lineas.map((l) =>
       env.DB.prepare(
@@ -2473,7 +2529,7 @@ async function tomarImpresion(id: string, request: Request, env: Env, correo: st
 
 // Lo que lleva un renglon de la lista de tickets (ticket.js `renglonTicket`), del dia o del rango.
 const COLUMNAS_TICKET = `v.id, v.total, v.forma_pago, v.cancelada, v.creado_en, v.dolarones, v.devuelto, v.dolarones_devueltos,
-            v.caja, v.cajero, v.vendedora, v.tienda, v.cliente_id is not null as con_socio,
+            v.caja, v.cajero, v.vendedora, v.tienda, ${acreditadaSql('v')} as tienda_acreditada, v.cliente_id is not null as con_socio,
             (select group_concat(nombre, ' · ') from venta_lineas where venta_id = v.id) as piezas,
             (select coalesce(sum(cantidad), 0) from venta_lineas where venta_id = v.id) as cantidad,
             (select coalesce(sum(cancelada_cantidad), 0) from venta_lineas where venta_id = v.id) as cancelada_cantidad`;
@@ -2563,14 +2619,15 @@ async function corte(url: URL, env: Env, tienda: string): Promise<Response> {
        -- Lo devuelto en cupón (Issue #330) se quedó en el cajón.
        select forma_pago, count(*) as tickets, sum(total - dolarones - anticipo - devuelto + devuelto_cupon) as total,
               sum(dolarones - dolarones_devueltos) as dolarones
-       from ventas where creado_en >= ? and creado_en < ? and cancelada = 0 and tienda = ? group by forma_pago
+       from ventas where creado_en >= ? and creado_en < ? and cancelada = 0 and tienda = ? and caja <> '${CAJA_EN_LINEA}' group by forma_pago
        union all
        -- ponytail: pedidos y pedido_movimientos no guardan la tienda donde entro el dinero (solo caja; recoge_en es donde se recoge):
        -- siguen sumando todas. La caja solo pinta tickets y piezas (actualizarCorte), no estos importes (#912).
        select forma_pago, 0, sum(anticipo), 0 from pedidos where creado_en >= ? and creado_en < ? group by forma_pago
        union all
+       -- #1118 (R6): lo pagado en línea no está en ningún cajón ni en la terminal; tampoco el ticket del envío que liquida.
        select forma_pago, 0, sum(importe), 0 from pedido_movimientos
-       where tipo = 'abono' and creado_en >= ? and creado_en < ? group by forma_pago
+       where tipo = 'abono' and creado_en >= ? and creado_en < ? and caja <> '${CAJA_EN_LINEA}' group by forma_pago
      ) group by forma_pago`,
   )
     .bind(...rango, tienda, ...rango, ...rango)
@@ -2579,7 +2636,7 @@ async function corte(url: URL, env: Env, tienda: string): Promise<Response> {
   const piezas = await env.DB.prepare(
     `select coalesce(sum(l.cantidad - l.cancelada_cantidad), 0) as piezas from venta_lineas l
      join ventas v on v.id = l.venta_id
-     where v.creado_en >= ? and v.creado_en < ? and v.cancelada = 0 and v.tienda = ?`,
+     where v.creado_en >= ? and v.creado_en < ? and v.cancelada = 0 and v.tienda = ? and v.caja <> '${CAJA_EN_LINEA}'`,
   )
     .bind(...rango, tienda)
     .first<{ piezas: number }>();
@@ -2635,9 +2692,10 @@ function filtrosTickets(url: URL) {
     const valor = q.get(campo);
     if (valor) { filtros.push(`v.${campo} = ?`); datos.push(valor); }
   }
-  // #798: la tienda donde se cobró (ventas.tienda). Una clave que no existe no filtra nada: igual que `forma_pago` inválida.
+  // #798 / #1142: la tienda a la que se acredita la venta (la que atendió al cliente; sin pedido o antes de la migración 102, la que cobró), igual que
+  // las tarjetas de /reportes: así la lista cuadra con ellas. Una clave que no existe no filtra nada: igual que `forma_pago` inválida.
   const tienda = q.get('tienda');
-  if (esTienda(tienda)) { filtros.push('v.tienda = ?'); datos.push(tienda); }
+  if (esTienda(tienda)) { filtros.push(`${acreditadaSql('v')} = ?`); datos.push(tienda); }
   const estado = q.get('estado');
   if (estado === 'vigente') filtros.push('v.cancelada = 0');
   if (estado === 'cancelado') filtros.push('v.cancelada = 1');
@@ -2662,13 +2720,14 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
   const { desde, hasta, donde, datos } = filtrosTickets(url);
   const pagina = Math.min(1000, Math.max(0, Math.floor(Number(url.searchParams.get('pagina'))) || 0));
 
+  // #1161: «Vendido» y «Piezas» son solo de El Dolaron (lineasNetas), como las tarjetas de Resumen: un ticket con piezas de otro dueño (FEP) no las suma.
   const resumen = await env.DB.prepare(
-    `select count(*) as tickets,
-            coalesce(sum(case when v.cancelada = 0 then v.total - v.devuelto - v.dolarones_devueltos end), 0) as vendido,
+    `${lineasNetas(donde)}
+     select count(*) as tickets,
+            (select coalesce(sum(neta), 0) from netas where propietario = 'dolaron') as vendido,
             coalesce(sum(case when v.cancelada = 0 then v.dolarones - v.dolarones_devueltos end), 0) as dolarones,
             coalesce(sum(case when v.cancelada = 1 then 1 end), 0) as cancelados,
-            coalesce((select sum(l.cantidad - l.cancelada_cantidad) from venta_lineas l join ventas v on v.id = l.venta_id
-                      where v.cancelada = 0 and ${donde}), 0) as piezas
+            (select coalesce(sum(cant), 0) from netas where propietario = 'dolaron') as piezas
      from ventas v where ${donde}`,
   )
     .bind(...datos, ...datos)
@@ -2679,12 +2738,14 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
   )
     .bind(...datos, TICKETS_POR_PAGINA + 1, pagina * TICKETS_POR_PAGINA)
     .all();
-  // Para los selectores: lo que hubo en el rango, sin importar los filtros.
+  // Para los selectores: lo que hubo en el rango, sin importar los filtros; con tienda, solo lo de sus ventas (acreditadas, como la lista, #1161).
+  const tiendaSel = url.searchParams.get('tienda');
+  const deTienda = esTienda(tiendaSel) ? ` and ${acreditadaSql('ventas')} = '${tiendaSel}'` : '';
   const { results: cajas } = await env.DB.prepare(
-    `select distinct caja as valor from ventas where creado_en >= ? and creado_en < ? and caja != '' order by caja`,
+    `select distinct caja as valor from ventas where creado_en >= ? and creado_en < ? and caja != ''${deTienda} order by caja`,
   ).bind(desde, hasta).all<{ valor: string }>();
   const { results: cajeros } = await env.DB.prepare(
-    `select distinct cajero as valor from ventas where creado_en >= ? and creado_en < ? and cajero != '' order by cajero`,
+    `select distinct cajero as valor from ventas where creado_en >= ? and creado_en < ? and cajero != ''${deTienda} order by cajero`,
   ).bind(desde, hasta).all<{ valor: string }>();
 
   return json({
@@ -2697,6 +2758,8 @@ async function ticketsDelRango(url: URL, env: Env): Promise<Response> {
 }
 
 const pesosDe = (centavos: number) => (centavos / 100).toFixed(2);
+/** El nombre de una tienda para los CSV (#1161); una clave desconocida va tal cual. */
+const nombreTienda = (clave: string) => (esTienda(clave) ? TIENDAS[clave].nombre : clave);
 
 // ponytail: tope de filas del CSV de tickets; un rango de 12 meses lo rebasaria solo con mucho volumen. Si
 // pasa, hay que avisarlo en la pantalla o pasar a un export por tramos (hoy el tope ya cubre ~14 tickets al dia).
@@ -2716,6 +2779,7 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
       id: string; total: number; forma_pago: string; cancelada: number; creado_en: string; dolarones: number;
       devuelto: number; dolarones_devueltos: number; caja: string; cajero: string; con_socio: number;
       piezas: string | null; cantidad: number; cancelada_cantidad: number; parte_efectivo: number | null; parte_tarjeta: number | null;
+      tienda: string; tienda_acreditada: string;
     }>();
 
   const filas = results.map((f) => [
@@ -2729,11 +2793,13 @@ async function exportarTicketsCsv(url: URL, env: Env): Promise<Response> {
     f.con_socio ? 'sí' : 'no',
     // Al final para no mover las columnas de siempre (#956): solo un ticket mixto las llena.
     f.parte_efectivo === null ? '' : pesosDe(f.parte_efectivo), f.parte_tarjeta === null ? '' : pesosDe(f.parte_tarjeta),
+    // #1161: la tienda que cobró y la acreditada (#1142), también al final.
+    nombreTienda(f.tienda), nombreTienda(f.tienda_acreditada),
   ]);
   return respuestaCsv(
     'tickets.csv',
     ['fecha', 'ticket', 'caja', 'cajero', 'forma_pago', 'estado', 'piezas', 'cantidad', 'total', 'devuelto',
-      'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta'],
+      'dolarones', 'dolarones_devueltos', 'vendido', 'socio', 'parte_efectivo', 'parte_tarjeta', 'tienda', 'tienda_acreditada'],
     filas,
   );
 }
@@ -2760,13 +2826,15 @@ async function exportarContactosCsv(url: URL, env: Env): Promise<Response> {
 async function exportarVentasCsv(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
     `select v.creado_en, v.forma_pago, v.cancelada, v.cancelada_por, v.motivo_cancelacion,
-            l.codigo, coalesce(p.categoria, '') as categoria, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad
+            l.codigo, coalesce(p.categoria, '') as categoria, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad,
+            v.id as ticket, v.caja, v.tienda, ${acreditadaSql('v')} as tienda_acreditada
      from venta_lineas l join ventas v on v.id = l.venta_id left join productos p on p.id = l.producto_id
      order by v.creado_en`,
   ).all<{
     creado_en: string; forma_pago: string; cancelada: number; cancelada_por: string;
     motivo_cancelacion: string; codigo: string; categoria: string; nombre: string;
     precio: number; cantidad: number; cancelada_cantidad: number;
+    ticket: string; caja: string; tienda: string; tienda_acreditada: string;
   }>();
 
   const filas = results.map((f) => [
@@ -2775,11 +2843,13 @@ async function exportarVentasCsv(env: Env): Promise<Response> {
     f.forma_pago, f.cancelada ? 'si' : 'no', f.cancelada_por, f.motivo_cancelacion,
     f.codigo, f.categoria, f.nombre, pesosDe(f.precio), f.cantidad, pesosDe(f.precio * f.cantidad),
     f.cancelada_cantidad,
+    // #1161: al final para no mover columnas: de qué ticket, caja y tienda es cada renglón.
+    f.ticket, f.caja, nombreTienda(f.tienda), nombreTienda(f.tienda_acreditada),
   ]);
   return respuestaCsv(
     'ventas.csv',
     ['fecha', 'forma_pago', 'cancelada', 'cancelada_por', 'motivo_cancelacion',
-      'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas'],
+      'codigo', 'categoria', 'nombre', 'precio', 'cantidad', 'importe', 'piezas_canceladas', 'ticket', 'caja', 'tienda', 'tienda_acreditada'],
     filas,
   );
 }
@@ -2853,6 +2923,9 @@ async function servirFoto(id: string, env: Env): Promise<Response> {
     headers: {
       'content-type': objeto.httpMetadata?.contentType || 'image/jpeg',
       'cache-control': 'private, max-age=3600',
+      // #1161: abierta sola en una pestaña, una foto nunca corre como página.
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': 'sandbox',
     },
   });
 }
@@ -2958,7 +3031,9 @@ async function rutaRevendedora(request: Request, env: Env, url: URL, ctx: Execut
     if (!await env.DB.prepare("select id from productos where id = ? and propietario = 'dolaron'").bind(id).first()) return json({ error: 'Foto no encontrada.' }, 404);
     return foto[1] ? await servirFoto(id, env) : (await rutaRecortesAdmin(request, env, pathname)) ?? json({ error: 'Ruta no encontrada.' }, 404);
   }
-  return (await rutaVender(request, env, url, correo, ctx, true)) ?? json({ error: 'Ruta no encontrada.' }, 404);
+  // #1161: la frase de venta usa el modelo de IA elegido en /cm, como en el host del personal.
+  const envVender = pathname === '/api/vender/descripcion' ? await aplicarOverridesEnv(env) : env;
+  return (await rutaVender(request, envVender, url, correo, ctx, true)) ?? json({ error: 'Ruta no encontrada.' }, 404);
 }
 
 /** Todo lo que responde el host del portal (dolarones.eldolaron.com): assets fijos, catálogo público y /api/portal/*. */
@@ -2966,7 +3041,9 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   const { pathname } = url;
   const archivos: Record<string, string> = {
     '/': '/portal', '/portal': '/portal', '/portal.html': '/portal', '/v': '/portal',
-    '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
+    '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/pedidos-por-pagar.js': '/pedidos-por-pagar.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
+    // El script del ticket del cliente (#1118). No es `/ticket.js`: ese es el desglose de tickets de la caja y del personal.
+    '/ticket-cliente.js': '/ticket-cliente.js',
     '/el-dolaron-logo.png': '/el-dolaron-logo.png',
     '/favicon.svg': '/favicon.svg',
     '/favicon.png': '/favicon.png',
@@ -2978,8 +3055,11 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
     // Manual de la revendedora (#623): práctica con datos de ejemplo, sin API. Importa vender.js (solo funciones puras de texto y fechas).
     '/manual': '/manual', '/manual.js': '/manual.js', '/vender.js': '/vender.js',
   };
-  if (archivos[pathname] && (request.method === 'GET' || request.method === 'HEAD')) {
-    const asset = new URL(archivos[pathname], url.origin);
+  // #1118: el ticket del cliente. Toda clave bien formada sirve la misma página (ella pide sus datos a la API); no lleva datos del pedido.
+  // La clave va en la URL: con `no-referrer` (abajo) no sale hacia otros sitios.
+  const ruta = /^\/pedido\/[A-Za-z0-9_-]{43}$/.test(pathname) ? '/ticket' : archivos[pathname];
+  if (ruta && (request.method === 'GET' || request.method === 'HEAD')) {
+    const asset = new URL(ruta, url.origin);
     const pantalla = await env.ASSETS.fetch(new Request(asset, { method: request.method }));
     // Assets no hace redirección de HTML hacia el index del personal.
     if (pantalla.status >= 300 && pantalla.status < 400)
@@ -3005,10 +3085,37 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
   }
   const publico = await catalogoPublico(request, env, url);
   if (publico) return publico;
+  // Compra con tarjeta del invitado (#1118): sin sesión, detrás del mismo tope por IP; 404 sin los secretos de Mercado Pago.
+  // Como portal(): una falla responde 503 sin detalle; el log lleva solo el tipo de error (nunca teléfono, correo ni dirección).
+  let enLinea: Response | null;
+  try { enLinea = await rutaEnLinea(request, env, url, ctx); }
+  catch (error) {
+    console.error(JSON.stringify({ mensaje: 'compra en línea fallida', tipo: (error as Error)?.name ?? '' }));
+    return json({ error: 'Servicio no disponible.' }, 503);
+  }
+  if (enLinea) return enLinea;
   if (!pathname.startsWith('/api/portal/') || pathname === '/api/portal/llegada')
     return json({ error: 'Ruta no encontrada.' }, 404);
   try { return await portal(request, await aplicarOverridesEnv(env), url, ctx); }
   catch { return json({ error: 'Servicio no disponible.' }, 503); }
+}
+
+/** #1161: un cambio (no GET/HEAD/OPTIONS) con `Origin` de otro sitio u otro host se rechaza; sin `Origin` pasa (no viene de un navegador). */
+export function origenPermitido(request: Request, url: URL): boolean {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return true;
+  const origen = request.headers.get('origin');
+  if (origen !== null) return origen === url.origin;
+  // Sin Origin, un navegador que avisa que viene de otro sitio tampoco entra.
+  const sitio = request.headers.get('sec-fetch-site');
+  return sitio === null || sitio === 'same-origin' || sitio === 'none';
+}
+
+/** #1161: las pantallas del personal solo se muestran dentro de un marco propio (la caja abre /socios así). */
+function sinMarcoAjeno(pantalla: Response): Response {
+  const respuesta = new Response(pantalla.body, pantalla);
+  respuesta.headers.set('x-frame-options', 'SAMEORIGIN');
+  respuesta.headers.append('content-security-policy', "frame-ancestors 'self'");
+  return respuesta;
 }
 
 export default {
@@ -3036,6 +3143,9 @@ export default {
       // llega por el host público del portal (único fuera de Access), por eso va antes.
       const aviso = pathname.match(/^\/api\/ml\/notificaciones\/([^/]+)$/);
       if (aviso && request.method === 'POST') return await recibirNotificacion(aviso[1], request, env, ctx);
+      // Mercado Pago (#1118) igual: ruta secreta, firma y el pago se vuelve a pedir con el token. 404 sin sus secretos.
+      const avisoMP = pathname.match(/^\/api\/mp\/notificaciones\/([^/]+)$/);
+      if (avisoMP && request.method === 'POST') return await recibirAvisoMP(avisoMP[1], request, env, ctx);
       // Puerta pública cerrada por defecto. Nunca comparte rutas ni assets del personal.
       if (env.HOST_PORTAL && url.hostname === env.HOST_PORTAL) {
         const publica = await rutaPortalPublico(request, env, url, ctx);
@@ -3046,6 +3156,9 @@ export default {
       }
       if (pathname.startsWith('/api/portal/') && pathname !== '/api/portal/llegada')
         return json({ error: 'Ruta no encontrada.' }, 404);
+      // #1161: de aquí en adelante es el host del personal (Access). Un cambio que llega desde una página de otro sitio u
+      // otro host (incluido el sandbox) no entra con la sesión de quien la abrió. Sin `Origin` (service token, Worker de WhatsApp, guiones) pasa igual.
+      if (!origenPermitido(request, url)) return json({ error: 'Petición de otro sitio rechazada.' }, 403);
       if (env.HOST_VENDEDOR && url.hostname === env.HOST_VENDEDOR) {
         if (pathname === '/') {
           return Response.redirect(`${url.origin}/captura`, 302);
@@ -3061,11 +3174,11 @@ export default {
 
       // Issue #296: el Worker de WhatsApp consulta la tienda por service binding, sin Access, con token.
       // Va antes de quienEs; cualquier otra ruta /api/asistente/* responde 404 dentro de rutaAsistente.
-      if (pathname.startsWith('/api/asistente/')) return await rutaAsistente(request, await aplicarOverridesEnv(env), url);
+      if (pathname.startsWith('/api/asistente/')) return await rutaAsistente(request, await aplicarOverridesEnv(env), url, ctx);
 
       // #603: la PC de la caja verifica transferencias con Banxico. Entra solo con su service token de Access
       // (cep.ts lo verifica); va antes de quienEs porque ese token no trae correo de persona.
-      if (pathname.startsWith('/api/cep/')) return await rutaCep(request, env, url);
+      if (pathname.startsWith('/api/cep/')) return await rutaCep(request, env, url, ctx);
 
       // Quien es (JWT de Access verificado) y si su cuenta le deja entrar aqui.
       const regla = permiso(pathname, request.method);
@@ -3106,13 +3219,15 @@ export default {
           // R2: una computadora de caja sin tienda no cobra.
           if (!tienda && pathname.startsWith('/api/')) return json({ error: 'Esta computadora no tiene tienda asignada. Pídele a gerencia que se la asigne en Cuentas.' }, 403);
         }
-        if (tienda !== TIENDA_CENTRAL && request.method !== 'GET' && CAPTURA_SOLEDAD.test(pathname)) {
-          return json({ error: 'Una cuenta de sucursal no captura ni ajusta la existencia de Soledad: la mercancía se captura y etiqueta allá.' }, 403);
+        if (tienda !== TIENDA_CENTRAL && request.method !== 'GET' && CAPTURA_SOLEDAD.test(pathname) && !await ajusteDeSucursal(request, pathname, usuario)) {
+          // #1161: la cola de fotos lee un 403 como sesión vencida y se detiene; el alta por foto recibe 409 con el motivo y sigue con las demás.
+          return json({ error: 'Una cuenta de sucursal no captura ni ajusta la existencia de Soledad: la mercancía se captura y etiqueta allá.' },
+            pathname === '/api/borradores' && request.method === 'POST' ? 409 : 403);
         }
       }
 
-      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML y /cm) pagan la consulta a D1.
-      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm)(?:\/|$)/.test(pathname)) {
+      // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML, /cm y /clientes) pagan la consulta a D1.
+      if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm|clientes|vender\/descripcion)(?:\/|$)/.test(pathname)) {
         env = await aplicarOverridesEnv(env);
       }
 
@@ -3133,6 +3248,10 @@ export default {
       if (pathname === '/api/solicitudes-precio' || pathname.startsWith('/api/solicitudes-precio/') || /^\/api\/piezas\/[^/]+\/solicitud-precio$/.test(pathname)) {
         // Aplicar un precio pasa por corregirBorrador: las mismas reglas que la corrección de la ficha.
         return await rutaSolicitudesPrecio(request, env, url, usuario!, (id, precio, esperado, solicitudId) => corregirBorrador(id, { precio }, env, usuario, undefined, esperado, correo, solicitudId));
+      }
+      // #1094: lo que buscaron las pantallas que consultan mientras se escribe (inventario, pieza, Mercado Libre); el permiso es el de esas pantallas (cuentas.ts).
+      if (pathname === '/api/busqueda') {
+        return request.method === 'POST' ? await avisoBusqueda(request, env, !!usuario?.roles.includes('dueno')) : json({ error: 'Metodo no permitido.' }, 405);
       }
       if (pathname === '/api/piezas/resolver' && request.method === 'GET') {
         return await resolverCodigo(env, url, await leerUsuario(env, correo), correo, ctx);
@@ -3170,6 +3289,10 @@ export default {
         if (request.method === 'GET') return await listarCuentas(env);
         if (request.method === 'PUT') return await guardarCuenta(request, env);
         return json({ error: 'Metodo no permitido.' }, 405);
+      }
+      if (pathname === '/api/correo/prueba' && request.method === 'POST') {
+        const { para } = (await request.json().catch(() => ({}))) as { para?: unknown };
+        return json({ enviado: typeof para === 'string' && await correoACliente(env, para, 'Prueba de correo', 'Si lo lees, el correo a clientes de El Dolarón llega.') });
       }
       if (pathname === '/api/descuentos' && request.method === 'POST') return await pedirDescuento(request, env, correo, ctx, tienda);
       const quitar = pathname.match(/^\/api\/descuentos\/([^/]+)\/quitar$/);
@@ -3211,10 +3334,12 @@ export default {
         // #921: las transferencias son de la tienda que cobró; las ventas de ML, de Soledad (solo existencia de Soledad) y gerencia.
         const gerencia = !!usuario?.roles.includes('dueno');
         const tiendas = gerencia ? Object.keys(TIENDAS) : [tienda];
-        const ml = gerencia || tienda === TIENDA_CENTRAL ? await (await avisosPendientes(env)).json() as object : { ventas_ml: [] };
-        return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas),
+        const ml = gerencia || tienda === TIENDA_CENTRAL ? { ...await (await avisosPendientes(env)).json() as object, ml: true } : { ventas_ml: [], ml: false };   // #1161: `ml` = ¿se muestra la sección?
+        return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas), traspasos: await avisosDeTraspasos(env, tiendas, gerencia),   // #1141: pedir una pieza a otra tienda
           recolecciones: await recoleccionesSinFirma(env, tiendas, correo),   // #1018: entregas de hoy que la caja aún no firma
-          whatsapp: await esperandoWhatsApp(env, [tienda]) });   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
+          bultos: await bultosPorRecibir(env, tienda),   // T3-05 (#1161): bultos cerrados hacia la tienda de esta terminal (sin traspasos)
+          whatsapp: await esperandoWhatsApp(env, [tienda]),
+          chat: await ultimoDeChat(env, tienda, gerencia) });   // #1114: id del último mensaje interno que no escribió esta tienda (0 = nada)   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
       }
       // #1018: la caja firma la entrega que gerencia recogió. Firma el cajero en turno (`correo` ya es el del PIN; la cuenta compartida
       // de la computadora sin PIN no llega: 401 arriba) o gerencia; el resto de reglas van en el update.
@@ -3226,9 +3351,24 @@ export default {
         return await firmarRecoleccion(env, firmar[1].toLowerCase(), correo, gerenciaFirma ? '' : tienda);
       }
       // #800: un toque cierra un aviso de apartado, a nombre de quien lo hace. Quien no es dueño solo marca lo de su tienda.
-      const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso)$/i);
+      // #1118: «No la encuentro» (faltante) va por la misma puerta y la misma regla de tienda; reembolsa y avisa por su cuenta.
+      const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso|faltante)$/i);
       if (marcarPedido && request.method === 'POST') {
-        const r = await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), marcarPedido[3] as Accion, correo, usuario?.roles.includes('dueno') ? '' : tienda);
+        const terminal = usuario?.roles.includes('dueno') ? '' : tienda;
+        const accion = marcarPedido[3].toLowerCase();
+        const r = accion === 'faltante'
+          ? await marcarFaltante(env, ctx, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), correo, terminal)
+          : await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), accion as Accion, correo, terminal);
+        // #1118: separar la última pieza de una compra en línea pagada registra su pago. No cambia la respuesta; se espera para que la
+        // lista que se lee después ya lo traiga (aplicarSiCompleto nunca lanza). Que llegue la última pieza a su tienda avisa al cliente
+        // que su pedido está listo (avisarListo manda un solo correo y tampoco lanza).
+        if (r === 'ok' && (accion === 'separar' || accion === 'llego')) {
+          const enLinea = await env.DB.prepare('select id from pedidos where folio = ? and vendedora = ?')
+            .bind(Number(marcarPedido[1]), VENDEDORA_EN_LINEA).first<{ id: string }>().catch(() => null);
+          if (enLinea && accion === 'separar') await aplicarSiCompleto(env, ctx, enLinea.id);
+          else if (enLinea) ctx.waitUntil(avisarListo(env, ctx, enLinea.id));
+          else if (accion === 'llego') ctx.waitUntil(avisarCompleto(env, Number(marcarPedido[1])));   // #1161: la tienda que recoge avisa al cliente
+        }
         return r === 'ok' ? json({ ok: true }) : r === 'no_existe' ? json({ error: 'Esa pieza no está en ese pedido.' }, 404)
           : json({ error: 'Alguien más ya lo marcó, o ya no aplica. Recarga la lista.' }, 409);
       }
@@ -3248,10 +3388,13 @@ export default {
       }
 
       // Conteo de piezas de alto valor (Issue #219, conteo.ts). Contar: cualquier cuenta de piso; ajustar y el rastro: dueno.
-      if (pathname === '/api/conteo' && request.method === 'GET') return await listarAltoValor(env, propietarioDe(usuario), tienda);
-      if (pathname === '/api/conteo' && request.method === 'POST') return await revisarConteo(request, env, propietarioDe(usuario), tienda);
+      // #1161: gerencia elige la tienda con `?tienda=` (una clave de TIENDAS); las demás cuentas cuentan siempre la de su cuenta de Access.
+      const tiendaConteo = (pathname === '/api/conteo' || pathname === '/api/conteo/ajustes') && usuario?.roles.includes('dueno') && esTienda(url.searchParams.get('tienda'))
+        ? url.searchParams.get('tienda')! : tienda;
+      if (pathname === '/api/conteo' && request.method === 'GET') return await listarAltoValor(env, propietarioDe(usuario), tiendaConteo);
+      if (pathname === '/api/conteo' && request.method === 'POST') return await revisarConteo(request, env, propietarioDe(usuario), tiendaConteo, correo);
       if (pathname === '/api/conteo/ajustes' && request.method === 'GET') return await listarAjustes(env, propietarioDe(usuario));
-      if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tienda, usuario);
+      if (pathname === '/api/conteo/ajustes' && request.method === 'POST') return await ajustarExistencia(request, env, correo, ctx, propietarioDe(usuario), tiendaConteo, usuario);
 
       if (pathname.startsWith('/api/ml/') || pathname === '/ml/callback') {
         const respuestaML = await rutaML(request, env, url, usuario, correo, tienda);
@@ -3264,7 +3407,7 @@ export default {
 
       if (pathname === '/api/config') {
         if (request.method === 'PUT') {
-          return await guardarConfig(request, env);
+          return await guardarConfig(request, env, correo);
         }
         const config = await leerConfig(env);
         // El tope de retiros sin aprobacion (#846) es politica de efectivo: lo ve el dueno, no quien captura ni FEP.
@@ -3354,10 +3497,16 @@ export default {
         return await rutaBultos(request, env, ctx, url, usuario, correo, tienda);
       }
 
+      if (pathname === '/api/traspasos' || pathname.startsWith('/api/traspasos/')) {
+        return await rutaTraspasos(request, env, ctx, url, correo, tienda, !!usuario?.roles.includes('dueno'));   // gerencia = la cuenta de Access, como /api/avisos
+      }
+
       if (pathname.startsWith('/api/pedidos')) {
         const respuestaPedidos = await rutaPedidos(request, env, ctx, pathname, correo, tienda, !!usuario?.roles.includes('dueno'));   // #920: gerencia = la cuenta de Access, como /api/avisos
         if (respuestaPedidos) return respuestaPedidos;
       }
+
+      if (pathname.startsWith('/api/point/')) return await rutaPoint(request, env, url, correo, tienda);   // #1179: cobrar con la terminal Mercado Pago Point
 
       if (pathname === '/api/ventas') {
         if (request.method === 'POST') {
@@ -3373,10 +3522,13 @@ export default {
 
       if (pathname === '/api/contactos.csv' && request.method === 'GET') return await exportarContactosCsv(url, env);
       if (pathname === '/api/contactos' || pathname.startsWith('/api/contactos/')) return await rutaContactos(request, env, url);   // #1045: solo gerencia (cuentas.ts)
+      if (pathname === '/api/clientes' || pathname.startsWith('/api/clientes/')) return await rutaClientes(request, env, url, correo);   // solo gerencia (cuentas.ts)
       if (pathname === '/api/mensajes' && request.method === 'GET') return await mensajesApi(env);
       if (pathname === '/api/mensajes/responder' && request.method === 'POST') return await responderApi(request, env, correo);
+      // #1114: chat de la caja. Autor = cajero del PIN; tienda = la de la cuenta de Access.
+      if (pathname === '/api/chat' || pathname.startsWith('/api/chat/')) return await rutaChat(request, env, url, { correo, tienda, gerencia: !!usuario?.roles.includes('dueno') });
       if (pathname === '/api/socios') {
-        if (request.method === 'POST') return await registrarSocio(request, env, correo);
+        if (request.method === 'POST') return await registrarSocio(request, env, correo, tienda);   // #1147: grupo de la sucursal en la bienvenida
         if (request.method === 'GET') return await buscarSocio(url, env);
         return json({ error: 'Metodo no permitido.' }, 405);
       }
@@ -3455,7 +3607,7 @@ export default {
       }
       // #837: las devoluciones de dinero que esta caja pidio al dueño (pendientes y de las ultimas 24 h) y retirar la propia; antes de /api/ventas/:id.
       if (pathname === '/api/ventas/devoluciones-pedidas' && request.method === 'GET')
-        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''));
+        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''), url.searchParams.get('cancelaciones') === '1');
       const retiro = pathname.match(/^\/api\/ventas\/([^/]+)\/retirar-solicitud$/);
       if (retiro && request.method === 'POST') return await retirarSolicitud(retiro[1], request, env, correo);
       // Cupones en lugar de devolver dinero (Issue #330).
@@ -3463,7 +3615,7 @@ export default {
       if (cupon && request.method === 'POST') {
         return cupon[2] ? await reimprimirCupon(cupon[1], cupon[2], env) : await conAvisoReverso(await devolverEnCupon(cupon[1], request, env, correo, tienda), cupon[1], 'Devolución en cupón');
       }
-      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo);
+      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo, tienda);
       const ticket = pathname.match(/^\/api\/ventas\/([^/]+)$/);
       if (ticket && request.method === 'GET') {
         return await detalleVenta(ticket[1], env, url.searchParams.get('imprimir') === '1',
@@ -3478,6 +3630,7 @@ export default {
       if (pathname === '/api/reportes/dolarones' && request.method === 'GET') return await reporteDolarones(url, env);
       if (pathname === '/api/reportes/resumen' && request.method === 'GET') return await reporteResumen(url, env);
       if (pathname === '/api/reportes/inventario' && request.method === 'GET') return await reporteInventario(url, env);
+      if (pathname === '/api/reportes/frias' && request.method === 'GET') return await reporteFrias(url, env);   // CRE-02 (#1161): piezas frías por tienda
       if (pathname === '/api/reportes/ventas' && request.method === 'GET') return await reporteVentas(url, env);
       if (pathname === '/api/reportes/clientes' && request.method === 'GET') return await reporteClientes(url, env);
       if (pathname === '/api/reportes/finanzas' && request.method === 'GET') return await reporteFinanzas(url, env);
@@ -3593,18 +3746,19 @@ export default {
       // Los precios llegan del servidor; solo sandbox lleva la franja de pruebas.
       if (pantalla.headers.get('content-type')?.includes('text/html')
           && (env.AMBIENTE === 'sandbox' || (capturaRopaDisponible(env) && /^\/captura(?:\.html)?\/?$/.test(pathname)))) {
-        return new HTMLRewriter()
+        return sinMarcoAjeno(new HTMLRewriter()
           .on('body', { element: (e) => {
             e.setAttribute('data-precios-ropa', JSON.stringify(PRECIOS_ROPA));
             if (env.AMBIENTE === 'sandbox') e.prepend(FRANJA_SANDBOX, { html: true });
           } })
-          .transform(pantalla);
+          .transform(pantalla));
       }
-      return pantalla;
+      return sinMarcoAjeno(pantalla);
     } catch (error) {
       if (error instanceof CajaAjena || error instanceof RangoInvalido) return json({ error: error.message }, 400);
-      // El segmento secreto de /api/ml/notificaciones/<secreto> no va al log.
-      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/ml\/notificaciones\/).+/, '$1<secreto>'), error: String(error),
+      // El segmento secreto de /api/ml|mp/notificaciones/<secreto> y la clave del ticket del cliente (/pedido/<clave>, /api/en-linea/ticket/<clave>) no van al log.
+      console.error(JSON.stringify({ mensaje: 'fallo en la peticion', pathname: pathname.replace(/^(\/api\/m[lp]\/notificaciones\/).+/, '$1<secreto>')
+        .replace(/^(\/pedido\/|\/api\/en-linea\/ticket\/).+/, '$1<clave>'), error: String(error),
         pila: error instanceof Error ? error.stack?.slice(0, 2000) : undefined }));
       return json({ error: 'Error interno. Intenta de nuevo.' }, 500);
     }
@@ -3632,11 +3786,28 @@ export default {
 
   async scheduled(evento, env, ctx): Promise<void> {
     env = await aplicarOverridesEnv(env);
-    ctx.waitUntil(sincronizar(env));
+    // #1161: cada tarea con su propio catch y su log en JSON: una que falla no se lleva a las demás ni sale sin `mensaje`.
+    const fallo = (mensaje: string) => (error: unknown) => console.error(JSON.stringify({ mensaje, error: String(error).slice(0, 200) }));
+    ctx.waitUntil(sincronizar(env).catch(fallo('sincronización de Mercado Libre fallida')));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
-    ctx.waitUntil(vencerPedidos(env));
-    ctx.waitUntil(procesarColaRopa(env));
-    ctx.waitUntil((async () => { await procesarRecortes(env); await revisarRecortes(env); await ajustarRecortesViejos(env); })());
+    ctx.waitUntil(vencerPedidos(env).catch(fallo('vencimiento de pedidos fallido')));
+    // #1154: pagos reportados por WhatsApp que el script de Banxico no alcanzó a verificar: pasan a revisión de la tienda. No lanza.
+    ctx.waitUntil(vencerVerificaciones(env));
+    // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(ejecutarReembolsos(env));
+    // #1118: pagos en línea con todas sus piezas separadas que no se aplicaron al separar (una falla). Aparte; `aplicarPendientes` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(aplicarPendientes(env, ctx));
+    // #1118 (R12): pedidos pagados en línea que a los 7 días siguen sin recogerse: un push a gerencia y nada más. Aparte; `avisarNoRecogidos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(avisarNoRecogidos(env));
+    // #1118 (R3): pagos aprobados en Mercado Pago que ni la notificación ni el regreso del cliente registraron. Aparte; `buscarPagosPerdidos` no lanza.
+    if (mpActivo(env)) ctx.waitUntil(buscarPagosPerdidos(env, ctx));
+    ctx.waitUntil(procesarColaRopa(env).catch(fallo('cola de ropa fallida')));
+    // En orden, pero un paso que falla no se salta los siguientes (#1161).
+    ctx.waitUntil((async () => {
+      await procesarRecortes(env).catch(fallo('recortes fallidos'));
+      await revisarRecortes(env).catch(fallo('revisión de recortes fallida'));
+      await ajustarRecortesViejos(env).catch(fallo('ajuste de recortes viejos fallido'));
+    })());
     // #888: portadas con IA (apagado por omisión). Aparte de los recortes: tarda más y un fallo no frena al otro.
     ctx.waitUntil(procesarPortadas(env).catch((error) => console.error(JSON.stringify({ mensaje: 'portadas fallidas', error: String(error).slice(0, 200) }))));
     // #718: UPCitemdb va después, para no competir con el relleno de las referencias de Target.
@@ -3648,6 +3819,8 @@ export default {
       ctx.waitUntil(otorgarLogros(env, evento.scheduledTime ?? Date.now()).catch((error) => console.error(JSON.stringify({ mensaje: 'logros de retos fallidos', error: String(error).slice(0, 200) }))));
       // #1045: contactos de WhatsApp con último mensaje de hace más de 12 meses.
       ctx.waitUntil(limpiarContactos(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza de contactos fallida', error: String(error).slice(0, 200) }))));
+      // #1114: mensajes internos del chat de más de 30 días.
+      ctx.waitUntil(limpiarChat(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza del chat fallida', error: String(error).slice(0, 200) }))));
     }
     if (esCorridaSemanal(evento.scheduledTime ?? Date.now())) {
       ctx.waitUntil(reportarHuerfanosR2(env).catch((error) => console.error(JSON.stringify({ mensaje: 'reporte de huerfanos fallido', error: String(error).slice(0, 200) }))));
