@@ -44,6 +44,7 @@ export const FUENTES = {
   'srv-vales': 'src/vales.ts',
   'srv-push': 'src/push.ts',
   'srv-venta-en-mano': 'src/venta-en-mano.ts',
+  'dolarones-faltan': 'public/dolarones-faltan.js',   // CRE-01 (#1161)
 };
 
 export const CATEGORIAS = [
@@ -177,15 +178,16 @@ export const ESCENARIOS = [
     palabras: ['tarjeta', 'terminal', 'débito', 'crédito', 'voucher', 'aprobación'],
     pasos: [
       'Escanea las piezas.',
-      'Primero la terminal: escribe en ella el total exacto que dice la caja.',
-      'Cuando la terminal apruebe, toca «Tarjeta» en la caja.',
-      'Si la terminal rechaza, no toques «Tarjeta»: pide otra tarjeta u otra forma de pago.',
+      'Toca «Tarjeta»: la caja le manda el total a la terminal y dice «Cobrando». No escribas el importe en la terminal.',
+      'Pide al cliente que pase o inserte la tarjeta. Si se arrepiente, toca «Cancelar cobro».',
+      'Si la terminal aprueba, la caja registra la venta sola. Si no aprueba (rechaza, vence o se cancela), no registra nada y el ticket sigue abierto: pide otra tarjeta u otra forma de pago.',
+      'Si la caja dice que no pudo hablar con la terminal, revisa que la terminal no muestre ya el cobro aprobado. Si no lo muestra, toca «Cobrar a mano en la terminal», escribe el total exacto en la terminal y, cuando apruebe, toca otra vez «Tarjeta».',
       'Si pregunta «¿El cliente es socio?», contéstale.',
     ],
-    ojo: 'La caja no se conecta con la terminal y no pide número de autorización: tú escribes el importe en la terminal. El botón que tocas es la forma de pago: si habías escrito algo en «Efectivo recibido», «Tarjeta» lo borra y no lo manda.',
+    ojo: 'Si esta caja no tiene terminal conectada, o no hay red, todo sigue como antes: primero escribe en la terminal el total exacto y, cuando apruebe, toca «Tarjeta». El botón que tocas es la forma de pago: si habías escrito algo en «Efectivo recibido», «Tarjeta» lo borra y no lo manda.',
     ver: ['terminal-cobro-no-registro', 'cliente-es-socio', 'corregir-forma-de-pago'],
     pantalla: 'caja',
-    textos: ['Tarjeta', '¿El cliente es socio?', 'Efectivo recibido'],
+    textos: ['Tarjeta', '¿El cliente es socio?', 'Efectivo recibido', 'Cobrando', 'Cancelar cobro', 'Cobrar a mano en la terminal'],
   },
   {
     id: 'transferencia-menos-300', categoria: 'cobrar', titulo: 'El cliente paga con transferencia (menos de $300)',
@@ -412,12 +414,12 @@ export const ESCENARIOS = [
     pasos: [
       'Escanea las piezas.',
       'En «Efectivo recibido» escribe solo lo que el cliente te da en efectivo: tiene que ser menos que el total. La caja avisa «Faltan» y que «Mixto» cobra el resto con tarjeta.',
-      'Primero la terminal: escribe en ella lo que falta (el total menos ese efectivo) y espera a que la apruebe.',
-      'Cuando la terminal apruebe, toca «Mixto».',
+      'Toca «Mixto»: si la caja tiene terminal conectada, le manda solo lo que falta (el total menos ese efectivo) y espera a que apruebe; el efectivo lo cobras tú.',
+      'Sin terminal conectada (o si la caja dice que no pudo hablar con ella): primero la terminal, escribe en ella lo que falta, y cuando la apruebe toca «Mixto».',
       'La caja dice «Cobrado. Efectivo» y las dos partes; el cajón se abre para el efectivo. El ticket impreso trae «Efectivo» y «Tarjeta», sin cambio.',
       'Si pregunta «¿El cliente es socio?», contéstale.',
     ],
-    ojo: 'Sin efectivo, o con efectivo igual o mayor al total, «Mixto» no cobra y te dice qué escribir. Escribe la parte exacta en efectivo: si el cliente da un billete más grande, dale su cambio aparte, que la caja no lo cuenta. Si la terminal rechaza, no toques «Mixto». Con Dolarones, vale o anticipo, el total es lo que queda por pagar en dinero. «Mixto» no aparece en el celular (impresión en otra caja). Un ticket mixto no se corrige: cancélalo y vuelve a cobrar; al cancelarlo la caja dice cuánto devolver en efectivo y cuánto cancelar en la terminal. Si solo devuelves una pieza de un ticket mixto, el dinero sale siempre en efectivo del cajón y la parte pagada con tarjeta no se mueve; un ticket mixto con piezas ya devueltas no se cancela completo, se devuelve pieza por pieza.',
+    ojo: 'Sin efectivo, o con efectivo igual o mayor al total, «Mixto» no cobra y te dice qué escribir. Escribe la parte exacta en efectivo: si el cliente da un billete más grande, dale su cambio aparte, que la caja no lo cuenta. Si la terminal rechaza, la caja no registra nada: pide otra tarjeta u otra forma de pago. Con Dolarones, vale o anticipo, el total es lo que queda por pagar en dinero. «Mixto» no aparece en el celular (impresión en otra caja). Un ticket mixto no se corrige: cancélalo y vuelve a cobrar; al cancelarlo la caja dice cuánto devolver en efectivo y cuánto cancelar en la terminal. Si solo devuelves una pieza de un ticket mixto, el dinero sale siempre en efectivo del cajón y la parte pagada con tarjeta no se mueve; un ticket mixto con piezas ya devueltas no se cancela completo, se devuelve pieza por pieza.',
     ver: ['cobrar-efectivo', 'cobrar-tarjeta', 'pagar-con-dolarones', 'pagar-con-vale', 'entregar-pedido', 'corregir-forma-de-pago'],
     pantalla: 'caja',
     textos: ['Efectivo recibido', 'Faltan', 'Mixto', 'Cobrado. Efectivo', 'Efectivo', 'Tarjeta', '¿El cliente es socio?'],
@@ -470,6 +472,19 @@ export const ESCENARIOS = [
     pantalla: 'caja',
     textos: ['Código de la web, vale impreso o teléfono de socio', 'Buscar', 'disponibles', '✕', 'El teléfono sólo acumula; para gastar hace falta el código.',
       ['srv-dolarones', 'No hay socio con ese telefono o numero.'], 'Sin red: no se pueden buscar socios. Cobra sin socio.'],
+  },
+  {
+    id: 'cuanto-falta-dolarones', categoria: 'socios', titulo: 'Cuánto le falta al cliente para ganar más Dolarones',
+    palabras: ['faltan', 'cuánto le falta', 'siguientes dolarones', 'ganar más', 'gana', 'subir el ticket', '100 pesos'],
+    pasos: [
+      'Con el socio en el ticket, mira la línea debajo del total que dice «Gana» o «Con»: cuántos Dolarones gana y cuánto le falta para los siguientes (por ejemplo, con $30.00 más gana 10 D más).',
+      'Díselo al cliente. Si quiere, que agregue otra pieza.',
+      'Sin socio, la línea dice «Si se hace socio hoy, gana» y cuánto: es buen momento para ofrecerle el alta.',
+    ],
+    ojo: 'Gana 10 D por cada $100 completos que paga en dinero; lo que paga con Dolarones no cuenta. La línea solo informa: no cambia el cobro.',
+    ver: ['buscar-socio', 'alta-de-socio', 'pagar-con-dolarones'],
+    pantalla: 'dolarones-faltan',
+    textos: ['Gana', 'Con', 'Si se hace socio hoy, gana'],
   },
   {
     id: 'cliente-es-socio', categoria: 'socios', titulo: 'Aparece «¿El cliente es socio?»',
@@ -963,6 +978,22 @@ export const ESCENARIOS = [
       'Cancelar apartado', ['srv-en-linea', 'Este pedido ya se entregó o se envió: el reembolso se hace en Mercado Pago.'], 'En línea, sin pagar'],
   },
   {
+    id: 'reembolso-que-no-pasa', categoria: 'apartados', titulo: 'Un reembolso en línea que Mercado Pago no aceptó (gerencia)',
+    palabras: ['reembolso fallido', 'no se pudo reembolsar', 'reembolso rechazado', 'mercado pago no acepta', 'marcar como resuelto', 'devolver por transferencia'],
+    pasos: [
+      'Te llega el aviso «Reembolso fallido». Primero revisa que la cuenta de Mercado Pago tenga saldo disponible: la app lo intenta otra vez cada 6 horas y, si pasa, ya no haces nada.',
+      'Si no va a pasar, toca «Apartados», arriba, y baja a «Reembolsos que no pasaron». Solo lo ve gerencia.',
+      'Toca «Marcar como resuelto», lee la ventana y toca «Sí, yo lo devuelvo». La app deja de intentarlo y queda registrado quién lo marcó y cuándo.',
+      'Ahora sí, devuélvele el dinero al cliente: por transferencia o desde el panel de Mercado Pago.',
+    ],
+    ojo: 'Márcalo primero y devuelve el dinero después. Si lo devuelves antes, un reintento de la app puede devolverlo otra vez. No se puede deshacer, y la app no comprueba que sí lo devolviste.',
+    si_no: 'Si dice «Este reembolso ya se hizo o alguien más ya lo marcó. No lo devuelvas otra vez sin revisarlo.», búscalo en el panel de Mercado Pago antes de dar dinero.',
+    ver: ['cancelar-pedido-en-linea'],
+    pantalla: 'pedidos',
+    textos: [['caja', 'Apartados'], 'Reembolsos que no pasaron', 'Marcar como resuelto', 'Sí, yo lo devuelvo',
+      ['srv-en-linea', 'Reembolso fallido'], ['srv-en-linea', 'Este reembolso ya se hizo o alguien más ya lo marcó. No lo devuelvas otra vez sin revisarlo.']],
+  },
+  {
     id: 'pedido-sin-saldo', categoria: 'apartados', titulo: 'Sale «ya no tiene saldo vigente»',
     palabras: ['pedido vencido', 'apartado vencido', 'saldo vencido', 'perdió su anticipo', 'no tiene saldo a favor'],
     pasos: [
@@ -1393,7 +1424,7 @@ export const ESCENARIOS = [
       'Si sigue sin entrar, anota en papel el folio de la terminal, el importe y las piezas, y entrega la mercancía.',
       'Toca «Ayuda»: gerencia registra la venta.',
     ],
-    ojo: 'Si cambias el ticket antes de reintentar, la caja lo toma como otra venta. No se devuelve en la terminal sin gerencia.',
+    ojo: 'Si cambias el ticket antes de reintentar, la caja lo toma como otra venta. No se devuelve en la terminal sin gerencia. Con la terminal conectada, un cobro aprobado queda ligado al folio del ticket: al tocar otra vez «Tarjeta» la caja no lo cobra de nuevo.',
     ver: ['cobrar-tarjeta', 'folio-de-otra-venta'],
     pantalla: 'caja',
     textos: ['Más opciones', 'Ventas de hoy (toca un ticket para ver el desglose)', 'Tarjeta', 'Ayuda'],
@@ -1420,10 +1451,10 @@ export const ESCENARIOS = [
       'Corrige el ticket y toca otra vez el mismo botón de cobro («Tarjeta» o «Transferencia»), sin cobrar de nuevo.',
       'Si el total ya no es el que se cobró, toca «Ayuda»: gerencia cobra o devuelve la diferencia.',
     ],
-    ojo: 'Solo sale cuando el sistema contesta que no puede registrar la venta. Si dice «No se supo si se cobró», es otro caso: no cambies nada y toca otra vez el mismo botón.',
+    ojo: 'Solo sale cuando el sistema contesta que no puede registrar la venta. Si dice «No se supo si se cobró», es otro caso: no cambies nada y toca otra vez el mismo botón. Con la terminal conectada el aviso dice «ya está aprobado en la terminal y queda ligado a este folio»: es lo mismo, no cobres otra vez; si cambias el total y la caja avisa de un cobro aprobado que no se registró, deja el ticket como estaba o llama a gerencia.',
     ver: ['terminal-cobro-no-registro', 'sistema-registro-otro-total', 'cobrar-tarjeta'],
     pantalla: 'caja',
-    textos: ['Si la terminal ya cobró', 'Tarjeta', 'Transferencia', 'Ayuda', 'No se supo si se cobró'],
+    textos: ['Si la terminal ya cobró', 'Tarjeta', 'Transferencia', 'Ayuda', 'No se supo si se cobró', 'ya está aprobado en la terminal y queda ligado a este folio'],
   },
   {
     id: 'sistema-registro-otro-total', categoria: 'fallas', titulo: 'Después de «Cobrado.» sale en rojo «El sistema registró» otro total',

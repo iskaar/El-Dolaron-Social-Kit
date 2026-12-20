@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cuerpoRevision, existenciaNueva, distintaEnCola, faltaParaAprobar, filtrarAprobaciones, filtrarPorAprobar, filtrarRevision, iniciar, diaTienda, ocultoEnListo, origenPrecio } from '../public/inventario-revisar.js';
+import { cuerpoRevision, existenciaNueva, distintaEnCola, faltaParaAprobar, filtrarAprobaciones, filtrarPorAprobar, filtrarRevision, iniciar, diaTienda, ocultoEnListo, origenPrecio, atorada } from '../public/inventario-revisar.js';
 import worker from './worker.ts';
 import { tienda, PRODUCTO } from './prueba-d1.ts';
 
@@ -342,4 +342,37 @@ test('#1097: los filtros secundarios van plegados en «Más filtros» y se abren
   assert.equal(resumen().texto,'Más filtros (1)');assert.equal(detalle().open,true);
   r.buscar('aprobar-categoria').value='';r.buscar('aprobar-categoria').onchange();
   assert.equal(resumen().texto,'Más filtros');
+});
+
+test('DAT-05 (#1161): una pieza vieja sin precio ni código sigue en Revisar aunque haya más de 2000 piezas más nuevas; el tope sigue para las etiquetadas',async()=>{
+  const t=tienda();
+  try{
+    const alta=(cambios:Record<string,unknown>)=>{const id=crypto.randomUUID();const f={id,nombre:'Camisa',categoria:'ropa',estado_analisis:'listo',precio:7900,stock:1,semana_ingreso:'S41',creado_en:new Date().toISOString(),actualizado_en:new Date().toISOString(),...cambios};
+      t.db.prepare(`insert into productos (${Object.keys(f).join(',')}) values (${Object.keys(f).map(()=>'?').join(',')})`).run(...Object.values(f) as never[]);return id;};
+    const vieja=alta({precio:0,creado_en:'2026-09-20T18:00:00.000Z'});                 // «listo» sin precio ni código desde hace meses
+    const sinCodigo=alta({creado_en:'2026-09-21T18:00:00.000Z'});                       // con precio, sin código
+    const etiquetadaVieja=alta({codigo:'ED-900000',creado_en:'2026-09-22T18:00:00.000Z'});
+    const descartada=alta({precio:0,estado_analisis:'descartado',creado_en:'2026-09-20T18:00:00.000Z'});
+    for(let i=0;i<2001;i++)alta({codigo:`ED-${String(100000+i)}`,creado_en:new Date(Date.parse('2026-11-01T18:00:00.000Z')+i*1000).toISOString()});
+    const ids=(await t.pedir('/api/borradores')).cuerpo.map((p:any)=>p.id);
+    assert.ok(ids.includes(vieja)&&ids.includes(sinCodigo),'las que siguen sin código no desaparecen');
+    assert.ok(!ids.includes(etiquetadaVieja),'el tope de 2000 sigue para las etiquetadas');
+    assert.ok(!ids.includes(descartada),'una descartada no regresa');
+    assert.equal(ids.length,2002);
+    // Solo se ven: listarlas no cambia su estado.
+    assert.equal((t.db.prepare('select estado_analisis as e from productos where id = ?').get(vieja) as {e:string}).e,'listo');
+  }finally{t.db.close();}
+});
+
+test('DAT-05 (#1161): «Sin etiqueta» junta las listas sin código de más de 7 días; no las que esperan aprobación ni las recientes',()=>{
+  const ahora=Date.parse('2026-12-18T18:00:00.000Z'),hace=(d:number)=>new Date(ahora-d*86400000).toISOString();
+  const p=(o:Record<string,unknown>)=>({id:crypto.randomUUID(),nombre:'P',codigo:null,estado_analisis:'listo',precio:0,por_aprobar:0,creado_en:hace(10),...o});
+  assert.equal(atorada(p({}),ahora),true);
+  assert.equal(atorada(p({precio:5000}),ahora),true,'con precio pero sin código también');
+  assert.equal(atorada(p({creado_en:hace(3)}),ahora),false);
+  assert.equal(atorada(p({codigo:'ED-000009'}),ahora),false);
+  assert.equal(atorada(p({estado_analisis:'pendiente'}),ahora),false);
+  assert.equal(atorada(p({por_aprobar:1}),ahora),false);
+  const lista=[p({}),p({creado_en:new Date().toISOString()}),p({codigo:'ED-1'})];
+  assert.equal(filtrarRevision(lista,{estado:'atoradas',busca:'',dia:'',categoria:'',min:'',max:'',sesion:''}).length,1);
 });

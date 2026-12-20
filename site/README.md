@@ -59,4 +59,4 @@ Para actualizar la base commiteada, corre `python tools/pila_stickers.py` en loc
 
 1. Cloudflare dashboard → My Profile → API Tokens → Create Token → plantilla **Edit Cloudflare Workers**, limitada a la cuenta de El Dolarón (Cloudflare no permite limitarlo a un solo Worker).
 2. GitHub → repo → Settings → Secrets and variables → Actions → New repository secret: nombre `CLOUDFLARE_API_TOKEN`, valor el token.
-El repo nunca guarda el token: vive solo como secreto de GitHub. `deploy-sitio.yml` es la única automatización de publicación autorizada; ampliarla requiere permiso nuevo de Isaac.
+El repo nunca guarda el token: vive solo como secreto de GitHub. `deploy-sitio.yml` es la única publicación que corre sola. El mismo secreto lo usa `deploy-app.yml` (Issue #1190), que despliega la app únicamente a mano; ampliar cualquiera de los dos requiere permiso nuevo de Isaac.

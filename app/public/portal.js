@@ -117,6 +117,8 @@ function ocultarCodigo() {
   if ($('codigo-dialogo').open) $('codigo-dialogo').close();
 }
 function errorDeAuth(error) {
+  // fetch() e import() sin red lanzan TypeError con el texto del navegador, en inglés (#1192).
+  if (error instanceof TypeError) { console.error(error); return 'No hay conexión. Revisa tu internet o cambia entre Wi-Fi y datos, e intenta otra vez.'; }
   return ({
     'auth/invalid-verification-code':'El código SMS no coincide. Revísalo e intenta otra vez.',
     'auth/code-expired':'El código SMS venció. Solicita otro.',
@@ -365,6 +367,7 @@ $('ref-copiar').addEventListener('click', () => accion($('ref-copiar'), async ()
   await navigator.clipboard.writeText(enlaceReferido);
   estado('Enlace copiado.');
 }));
+$('reintentar').addEventListener('click', () => location.reload());
 $('actualizar').addEventListener('click', () => accion($('actualizar'), cargarCuenta));
 $('mas-recibos').addEventListener('click', () => accion($('mas-recibos'), async () => { await recibos(); estado(); }));
 $('salir').addEventListener('click', () => accion($('salir'), async () => {
@@ -547,4 +550,8 @@ try {
     estado();
     abrirPendientes();   // sin sesión: el resumen de lo que llegó del sitio, con el aviso de registro
   });
-} catch (e) { estado(errorDeAuth(e), true); }
+} catch (e) {
+  // Sin Firebase no hay formulario de entrada. Recargar, no repetir el import: el navegador puede recordar el módulo fallido (#1192).
+  estado(errorDeAuth(e), true);
+  $('reintentar').hidden = false;
+}

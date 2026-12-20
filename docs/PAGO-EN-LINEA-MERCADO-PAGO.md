@@ -137,6 +137,7 @@ Hoy nadie puede pagarle a El Dolarón sin que una persona revise un comprobante.
 **Reembolsos**
 
 - R13. Antes de llamar a Mercado Pago se guarda la intención de reembolso (pedido, pieza, importe, llave de idempotencia). Si la llamada falla, el cron reintenta; al tercer fallo avisa a gerencia (una vez) y desde ahí reintenta cada 6 horas con la misma llave. La misma llave nunca reembolsa dos veces.
+- R13b. **Reembolso que Mercado Pago nunca acepta** [PROPUESTA, por aprobar]. Gerencia ve en Pedidos «Reembolsos que no pasaron» (los `fallido`) y puede «Marcar como resuelto» (`POST /api/pedidos/<folio>/resolver-reembolso`): la app deja de intentarlo, el renglón queda `hecho` con quién y cuándo (tabla `reembolsos_resueltos`, migración 101) y **después** gerencia devuelve el dinero por su cuenta; en ese orden un reintento no lo devuelve dos veces. Si un reintento que ya iba en camino pasa, se avisa a gerencia. El ticket dice que la tienda lo devuelve directamente, no que volvió a la tarjeta. No mueve saldo, libro ni Reportes.
 - R14. Un reembolso o contracargo que llegue por notificación sin que la app lo haya pedido solo se registra y se avisa: la app no mueve existencias ni saldo por su cuenta.
 
 **Acceso y abuso**
