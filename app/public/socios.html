@@ -22,6 +22,8 @@
   .nota { font-size: 12px; color: #78839a; margin-top: 4px; }
   .bases { display: flex; gap: 10px; align-items: flex-start; margin-top: 16px; font-size: 14px; }
   .bases input { width: 22px; height: 22px; margin-top: 1px; flex: none; }
+  .bases[hidden] { display: none; }
+  #listo-bienvenida { margin-top: 12px; font-weight: 700; white-space: pre-wrap; }
   button { width: 100%; margin-top: 16px; padding: 16px; font-size: 18px; font-weight: 800; border: 0;
     border-radius: 12px; background: var(--verde); color: #fff; cursor: pointer; }
   button:disabled { background: #c8cfda; cursor: not-allowed; }
@@ -68,6 +70,11 @@
       <input id="mayor-edad" type="checkbox" required>
       <span>El cliente declara que es mayor de 18 años.</span>
     </label>
+    <!-- #1150: solo aparece si la bienvenida automática por WhatsApp está configurada (GET /api/socios/bienvenida). -->
+    <label class="bases" id="fila-whatsapp" hidden>
+      <input id="acepta-whatsapp" type="checkbox">
+      <span>El cliente acepta recibir por WhatsApp su número de socio y el grupo de su tienda.</span>
+    </label>
 
     <button id="registrar" type="submit">Registrar socio</button>
     <div id="aviso" role="status"></div>
@@ -80,6 +87,8 @@
     <div class="regalo" id="listo-regalo" hidden></div>
     <p id="listo-vence"></p>
     <p id="listo-saldo"></p>
+    <div id="listo-bienvenida" role="status"></div>
+    <button id="reintentar-bienvenida" type="button" hidden>Reintentar bienvenida</button>
     <a id="listo-wa" class="boton" href="#" target="_blank" rel="noopener">Mandar por WhatsApp</a>
     <button id="acreditar-alta" type="button">Acreditar llegada física</button>
     <div id="listo-llegada" role="status"></div>
@@ -145,8 +154,15 @@ if (incrustado) {
 }
 
 $('telefono-confirma').addEventListener('paste', (e) => e.preventDefault());
+// #1150: la casilla de WhatsApp solo se muestra si el servidor manda la bienvenida (o la simula en sandbox).
+let idBienvenida = '';
+fetch('/api/socios/bienvenida').then((r) => (r.ok ? r.json() : null)).then((c) => {
+  if (!c?.activa) return;
+  $('fila-whatsapp').hidden = false;
+}).catch(() => {});
+
 $('alta').addEventListener('input', (e) => {
-  if (e.target.id !== 'bases' && e.target.id !== 'mayor-edad') idAlta = crypto.randomUUID();
+  if (!['bases', 'mayor-edad', 'acepta-whatsapp'].includes(e.target.id)) idAlta = crypto.randomUUID();
   $('aviso').textContent = '';
 });
 
@@ -170,6 +186,7 @@ $('alta').addEventListener('submit', async (e) => {
       body: JSON.stringify({
         id: idAlta, nombre: $('nombre').value, telefono: $('telefono').value,
         correo: $('correo').value, acepta_bases: true, declara_mayor_edad: true,
+        acepta_whatsapp: !$('fila-whatsapp').hidden && $('acepta-whatsapp').checked,
       }),
     });
     const socio = await r.json();
@@ -190,6 +207,10 @@ $('alta').addEventListener('submit', async (e) => {
     $('listo-wa').href = enlaceCliente(socio.telefono, textoBienvenidaSocio(socio));
     $('alta').hidden = true;
     $('listo').hidden = false;
+    // #1150: aceptó la bienvenida automática: sale sola; «Mandar por WhatsApp» queda de respaldo.
+    idBienvenida = socio.bienvenida ? socio.id : '';
+    if (socio.bienvenida === 'enviada' || socio.bienvenida === 'simulada') $('listo-bienvenida').textContent = '✓ Bienvenida enviada por WhatsApp.';
+    else if (socio.bienvenida) mandarBienvenida();
     if (incrustado) avisarCaja({ tipo: 'alta-socio', numero: socio.numero });
   } catch {
     $('aviso').textContent = 'Sin red: el alta necesita conexión. Intenta de nuevo.';
@@ -198,9 +219,36 @@ $('alta').addEventListener('submit', async (e) => {
   }
 });
 
+// #1150: pide al servidor la bienvenida por WhatsApp del socio recién registrado. Un error deja «Reintentar» y el botón manual.
+async function mandarBienvenida() {
+  const id = idBienvenida;
+  if (!id) return;
+  $('reintentar-bienvenida').hidden = true;
+  $('listo-bienvenida').textContent = 'Mandando la bienvenida por WhatsApp…';
+  let estado = '', texto = '';
+  try {
+    const r = await fetch('/api/socios/bienvenida', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) });
+    const c = await r.json().catch(() => ({}));
+    if (r.ok) estado = c.estado ?? '';
+    else texto = c.error ?? 'No se pudo mandar la bienvenida por WhatsApp.';
+    if (c.vista) texto = c.vista;
+    // Ya se agotaron los intentos o pasó el plazo: solo queda el botón manual.
+    if (r.status === 429 || r.status === 404 || r.status === 409) estado = 'sin-reintento';
+  } catch { texto = 'Sin red: no se pudo mandar la bienvenida.'; }
+  if (idBienvenida !== id) return;   // ya pasaron a otro cliente
+  if (estado === 'enviada') { $('listo-bienvenida').textContent = '✓ Bienvenida enviada por WhatsApp.'; return; }
+  if (estado === 'simulada') { $('listo-bienvenida').textContent = `Sandbox: no salió ningún WhatsApp. Esto le llegaría:\n\n${texto}`; return; }
+  $('listo-bienvenida').textContent = `${texto} Usa «Mandar por WhatsApp».`;
+  $('reintentar-bienvenida').hidden = estado === 'sin-reintento';
+}
+$('reintentar-bienvenida').addEventListener('click', mandarBienvenida);
+
 $('otro').addEventListener('click', () => {
   $('alta').reset();
   idAlta = crypto.randomUUID();
+  idBienvenida = '';
+  $('listo-bienvenida').textContent = '';
+  $('reintentar-bienvenida').hidden = true;
   $('listo').hidden = true;
   pruebaAlta = '';
   $('listo-llegada').textContent = '';

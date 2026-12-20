@@ -26,6 +26,8 @@
   "vars": {
     // Pinta la franja SANDBOX en todas las pantallas (worker.ts).
     "AMBIENTE": "sandbox",
+    // #1150: la bienvenida automatica por WhatsApp se simula (el sandbox no tiene token de WhatsApp; no copiar el de produccion).
+    "WHATSAPP_BIENVENIDA_SIMULAR": "si",
     "CONTEO_UMBRAL": "30000",
     "MODELO_ANALISIS": "gemini",
     "BUSQUEDA_WEB": "si",

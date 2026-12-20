@@ -36,6 +36,12 @@ declare global {
     /** Envio de respuestas desde el sitio de personal (Issue #290). Secreto: wrangler secret put. */
     WHATSAPP_ACCESS_TOKEN?: string;
     WHATSAPP_PHONE_NUMBER_ID?: string;
+    /** #1150: nombre de la plantilla de Meta con la que sale la bienvenida al socio tras el alta en caja. Vacío = no se ofrece. */
+    WHATSAPP_PLANTILLA_BIENVENIDA?: string;
+    /** Idioma de esa plantilla en Meta; vacío = es_MX. */
+    WHATSAPP_PLANTILLA_BIENVENIDA_IDIOMA?: string;
+    /** #1150: 'si' = recorre la bienvenida sin llamar a Meta (solo sandbox, que no tiene token de WhatsApp). */
+    WHATSAPP_BIENVENIDA_SIMULAR?: string;
     /** #1137: nombre de la plantilla de autenticación de Meta («Copiar código») con la que la caja manda el código para gastar Dolarones. Vacío = la caja no ofrece el botón. */
     WHATSAPP_PLANTILLA_CODIGO?: string;
     /** Idioma de esa plantilla en Meta; vacío = es_MX. */
