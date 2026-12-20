@@ -973,7 +973,7 @@ async function contarAvisos() {
   try {
     const r = await fetch('/api/avisos');
     if (!r.ok) return;
-    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], traspasos = [], recolecciones = [], chat = 0, whatsapp = 0 } = await r.json();
+    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], traspasos = [], recolecciones = [], chat = 0, bultos = {}, whatsapp = 0 } = await r.json();
     chatCaja.avisar({ chat, whatsapp });   // #1114: marca del botón «Chat»
     const partes = [];
     // #800: apartados de esta tienda por atender (la página vieja en caché no trae estas listas: quedan vacías).
@@ -986,6 +986,9 @@ async function contarAvisos() {
     const piden = traspasos.filter((t) => t.acciones.includes('mandar')).length, vienen = traspasos.filter((t) => t.acciones.includes('llego')).length;
     if (piden) partes.push(`🔁 ${piden} traspaso${piden === 1 ? '' : 's'} que otra tienda te pide: mándalo${piden === 1 ? '' : 's'}`);
     if (vienen) partes.push(`📥 ${vienen} traspaso${vienen === 1 ? '' : 's'} en camino a tu tienda: marca «Ya llegó»`);
+    // T3-05 (#1161): bultos cerrados hacia esta tienda (sin traspasos). La página vieja en caché no trae el dato: no dice nada.
+    const nb = bultos.por_recibir ?? 0;
+    if (nb) partes.push(`📦 ${nb} bulto${nb === 1 ? '' : 's'} por recibir: ábrelo${nb === 1 ? '' : 's'} en Más → Bultos${bultos.atrasados ? ` (${bultos.atrasados} lleva${bultos.atrasados === 1 ? '' : 'n'} días en camino)` : ''}`);
     if (ml.length) partes.push(`📦 ${ml.length} venta${ml.length === 1 ? '' : 's'} de Mercado Libre por atender`);
     if (transferencias.length) partes.push(`⚠ ${transferencias.length} transferencia${transferencias.length === 1 ? '' : 's'} por validar con gerencia`);
     // #1018: un renglón por entrega que gerencia recogió hoy y la caja aún no firma (la página vieja en caché no trae la lista: queda vacía).

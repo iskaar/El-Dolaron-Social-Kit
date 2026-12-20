@@ -14,6 +14,7 @@ import { avisarDueno } from './avisos.ts';
 import { conciliarSeguro } from './mercadolibre.ts';
 import { COMPROMISOS_SQL, libreSql } from './venta-en-mano.ts';
 import { esGenerico } from '../public/venta.js';
+import { DIAS_BULTO_ATRASADO, diasDesde } from '../public/bultos-lista.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -84,6 +85,8 @@ async function vista(env: Env, b: Bulto, conLineas: boolean) {
     ...publico, origen_nombre: nombreTienda(b.origen), destino_nombre: nombreTienda(b.destino), piezas, valor,
     recibidas: lineas.reduce((n, l) => n + (l.recibida ? l.cantidad : 0), 0),
     vendidas: lineas.reduce((n, l) => n + (l.vendida ? l.cantidad : 0), 0),
+    // T3-05 (#1161): cuánto lleva en camino un bulto cerrado; pasado DIAS_BULTO_ATRASADO, la pantalla lo resalta (no vence solo).
+    ...(b.estado === 'cerrado' ? { dias_en_camino: diasDesde(b.cerrado_en), atrasado: diasDesde(b.cerrado_en) >= DIAS_BULTO_ATRASADO } : {}),
     ...(conLineas ? { lineas: ajustable } : {}),
     ...(conLineas && b.estado === 'recibido' ? { diferencias: await diferenciasDe(env, b) } : {}),
     etiqueta: { folio: b.folio, destino: nombreTienda(b.destino), origen: nombreTienda(b.origen), piezas,
@@ -370,6 +373,18 @@ export async function planDeBulto(
   for (const [id, tomas] of await renglonesSellados(env, tienda, [...pedidas.keys()]))
     if (tomas.length >= pedidas.get(id)! && await aplicaVenderDeBulto(env, tienda, id)) plan.set(id, tomas.slice(0, pedidas.get(id)));
   return plan;
+}
+
+/**
+ * T3-05 (#1161): cuántos bultos cerrados vienen hacia esta tienda y cuántos llevan DIAS_BULTO_ATRASADO o más, para la franja de avisos de la caja.
+ * Sin los traspasos: esos ya salen en la franja como «traspaso en camino» (traspasos.ts). Las partes (`folio/…`) nunca están cerradas.
+ */
+export async function bultosPorRecibir(env: Env, tienda: string): Promise<{ por_recibir: number; atrasados: number }> {
+  if (!esTienda(tienda)) return { por_recibir: 0, atrasados: 0 };
+  const limite = new Date(Date.now() - DIAS_BULTO_ATRASADO * 86_400_000).toISOString();
+  const r = await env.DB.prepare(`select count(*) as por_recibir, coalesce(sum(cerrado_en <= ?), 0) as atrasados from bultos
+    where estado = 'cerrado' and destino = ? and transicion not like 'traspaso:%'`).bind(limite, tienda).first<{ por_recibir: number; atrasados: number }>();
+  return { por_recibir: r?.por_recibir ?? 0, atrasados: r?.atrasados ?? 0 };
 }
 
 /** Las sentencias del plan, para el batch de la venta ANTES de su baja normal: cada unidad es una parte nueva ligada a la venta y a quien cobra. */
