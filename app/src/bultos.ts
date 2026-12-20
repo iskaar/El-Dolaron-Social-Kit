@@ -4,6 +4,7 @@
  *
  * Estados: abierto → cerrado (en camino) → recibido; un bulto abierto se puede cancelar (todo vuelve al origen). Un traspaso (#1141, traspasos.ts)
  * es un bulto de una pieza: gerencia lo cierra «no llegó» y por eso su trigger (migración 101) deja pasar cerrado → cancelado solo a esos bultos.
+ * Una caja de mayoreo (#1134, mayoreo.ts) es un bulto con destino 'mayoreo' que se queda abierto: aquí solo se arma, se publica y se cancela.
  * Cada escritura de existencia va en el mismo batch que su renglón del bulto. Lo que no se puede garantizar con filas modificadas
  * (D1 no aborta con cero filas) lo garantizan los triggers de la migración 077 y las sentencias que comparan el token de la
  * transición (`bultos.transicion`): un reintento no mueve existencia dos veces.
@@ -13,6 +14,7 @@ import { folioEnCaminoSql, sentenciasMover, unidadesEn } from './existencias.ts'
 import { avisarDueno } from './avisos.ts';
 import { conciliarSeguro } from './mercadolibre.ts';
 import { COMPROMISOS_SQL, libreSql } from './venta-en-mano.ts';
+import { DESTINO_MAYOREO, MENSAJE_CONGELADA, esCongelada, esDeTamano, esTamano, estadoDeCaja, despublicar, nombreDestino, publicar, rechazoAlAgregar, rechazoPorTope, sentenciasAbrir } from './mayoreo.ts';
 import { esGenerico } from '../public/venta.js';
 import { DIAS_BULTO_ATRASADO, diasDesde } from '../public/bultos-lista.js';
 
@@ -39,7 +41,9 @@ interface Bulto {
   cancelado_por: string | null; cancelado_en: string | null; transicion: string;
 }
 const COLUMNAS = 'id, folio, origen, destino, estado, creado_por, creado_en, cerrado_por, cerrado_en, recibido_por, recibido_en, cancelado_por, cancelado_en, transicion';
-const nombreTienda = (clave: string) => esTienda(clave) ? TIENDAS[clave].nombre : clave;
+const nombreTienda = nombreDestino;   // una tienda o «Mayoreo» (#1134)
+const esMayoreo = (b: { destino: string }) => b.destino === DESTINO_MAYOREO;
+const NO_SE_RECIBE = 'Ese folio es de una caja de mayoreo: no se recibe en una tienda. Se vende completa en Soledad.';
 const porFolio = (env: Env, folio: string) => env.DB.prepare(`select ${COLUMNAS} from bultos where folio = ?`).bind(folio).first<Bulto>();
 
 interface Linea { id: string; producto_id: string; codigo: string; nombre: string; precio: number; cantidad: number; creado_en: string; vendida?: number }
@@ -81,21 +85,24 @@ async function vista(env: Env, b: Bulto, conLineas: boolean) {
   const piezas = lineas.reduce((n, l) => n + l.cantidad, 0);
   const valor = lineas.reduce((n, l) => n + l.cantidad * l.precio, 0);
   const { transicion: _t, ...publico } = b;
+  const mayoreo = esMayoreo(b) ? await estadoDeCaja(env, b) : null;
   return {
     ...publico, origen_nombre: nombreTienda(b.origen), destino_nombre: nombreTienda(b.destino), piezas, valor,
     recibidas: lineas.reduce((n, l) => n + (l.recibida ? l.cantidad : 0), 0),
     vendidas: lineas.reduce((n, l) => n + (l.vendida ? l.cantidad : 0), 0),
+    ...(mayoreo ? { mayoreo } : {}),   // #1134: solo en una caja de mayoreo
     // T3-05 (#1161): cuánto lleva en camino un bulto cerrado; pasado DIAS_BULTO_ATRASADO, la pantalla lo resalta (no vence solo).
     ...(b.estado === 'cerrado' ? { dias_en_camino: diasDesde(b.cerrado_en), atrasado: diasDesde(b.cerrado_en) >= DIAS_BULTO_ATRASADO } : {}),
     ...(conLineas ? { lineas: ajustable } : {}),
     ...(conLineas && b.estado === 'recibido' ? { diferencias: await diferenciasDe(env, b) } : {}),
     etiqueta: { folio: b.folio, destino: nombreTienda(b.destino), origen: nombreTienda(b.origen), piezas,
-      fecha: new Date(b.cerrado_en ?? b.creado_en).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: '2-digit', year: 'numeric' }) },
+      fecha: new Date(mayoreo?.publicada_en ?? b.cerrado_en ?? b.creado_en).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: '2-digit', year: 'numeric' }) },
   };
 }
 
 /** Lo que impide a esta tienda abrir o recibir el bulto (otra tienda, abierto, cancelado); null si es suyo y está cerrado o recibido. */
 function noEsDeAqui(b: Bulto, tienda: string, esDueno: boolean): Response | null {
+  if (esMayoreo(b)) return json({ error: NO_SE_RECIBE }, 409);
   // Solo la tienda destino o gerencia; una tienda equivocada recibe un rechazo que dice a dónde va.
   if (b.destino !== tienda && !esDueno) return json({ error: `Ese bulto va a ${nombreTienda(b.destino)}, no a esta tienda.`, destino: b.destino }, 409);
   if (b.estado === 'abierto') return json({ error: 'Ese bulto todavía no está cerrado: en Soledad aún lo están armando.' }, 409);
@@ -203,6 +210,7 @@ async function registrarDiferencia(env: Env, ctx: ExecutionContext, b: Bulto, c:
   const id = String(c.id ?? '');
   const { tipo } = c;
   if (!UUID.test(id) || (tipo !== 'sobro' && tipo !== 'falto')) return json({ error: 'Diferencia inválida.' }, 400);
+  if (esMayoreo(b)) return json({ error: 'Una caja de mayoreo no tiene sobrantes ni faltantes: no se recibe en una tienda.' }, 409);
   if (b.estado !== 'recibido' || b.transicion.startsWith(DIFERENCIA)) return json({ error: 'Solo un bulto recibido tiene sobrantes o faltantes.' }, 409);
   const pieza = await piezaQueViaja(env, c.codigo);
   if (pieza instanceof Response) return pieza;
@@ -392,6 +400,32 @@ export const sentenciasDeBulto = (env: Env, plan: PlanDeBulto, a: { ventaId: str
   [...plan].flatMap(([productoId, tomas]) => tomas.flatMap((t) =>
     sentenciasParte(env, t, { id: crypto.randomUUID(), tienda: a.tienda, productoId, correo: a.correo, ahora: a.ahora, transicion: `venta:${a.ventaId}` })));
 
+/**
+ * Abrir una caja de mayoreo (#1134): siempre sale de Soledad y lleva su tamaño. El UUID es su id, así que un reintento devuelve la misma;
+ * el tope por tamaño se decide en la sentencia que la crea (mayoreo.ts).
+ */
+async function abrirCaja(env: Env, id: string, tamano: unknown, correo: string): Promise<Response> {
+  if (!esTamano(tamano)) return json({ error: 'Escoge el tamaño de la caja: chica, mediana o grande.' }, 400);
+  const porId = () => env.DB.prepare(`select ${COLUMNAS} from bultos where id = ?`).bind(id).first<Bulto>();
+  const repetida = async (p: Bulto) => esMayoreo(p) && p.creado_por === correo && await esDeTamano(env, p.id, tamano)
+    ? json(await vista(env, p, true)) : json({ error: 'Ese identificador ya es de otro bulto.' }, 409);
+  const previo = await porId();
+  if (previo) return repetida(previo);
+  for (let intento = 0; intento < 6; intento += 1) {
+    try {
+      await env.DB.batch(sentenciasAbrir(env, { id, folio: nuevoFolio(), tamano, correo, ahora: new Date().toISOString() }));
+    } catch (error) {
+      if (!/UNIQUE|PRIMARY/i.test(String(error))) throw error;
+      const ganado = await porId();   // el mismo id en paralelo; si no, chocó el folio y se sortea otro
+      if (ganado) return repetida(ganado);
+      continue;
+    }
+    const creado = await porId();
+    return creado ? json(await vista(env, creado, true), 201) : rechazoPorTope(env, tamano);
+  }
+  return json({ error: 'No se pudo asignar un folio. Intenta otra vez.' }, 503);
+}
+
 export async function rutaBultos(
   request: Request, env: Env, ctx: ExecutionContext, url: URL, usuario: Usuario | null, correo: string, tienda: string,
 ): Promise<Response> {
@@ -443,8 +477,11 @@ export async function rutaBultos(
   if (!esDueno && tienda !== TIENDA_CENTRAL) return json({ error: 'Los bultos se arman en Soledad.' }, 403);
 
   if (ruta === '/api/bultos' && metodo === 'GET') {
-    const estados = url.searchParams.get('estado') === 'recibido' ? ['recibido'] : url.searchParams.get('estado') === 'abierto' ? ['abierto'] : ['abierto', 'cerrado'];
-    const { results } = await env.DB.prepare(`select ${COLUMNAS} from bultos where estado in (${estados.map(() => '?').join(',')}) and transicion not like '${DIFERENCIA}%' and folio not like '%/%' order by creado_en desc limit 100`)
+    // #1134: las cajas de mayoreo tienen su propia lista (?mayoreo=1, solo las vivas); nunca se mezclan con los bultos a sucursal.
+    const cajas = url.searchParams.get('mayoreo') === '1';
+    const estados = cajas ? ['abierto'] : url.searchParams.get('estado') === 'recibido' ? ['recibido'] : url.searchParams.get('estado') === 'abierto' ? ['abierto'] : ['abierto', 'cerrado'];
+    const { results } = await env.DB.prepare(`select ${COLUMNAS} from bultos where estado in (${estados.map(() => '?').join(',')}) and transicion not like '${DIFERENCIA}%' and folio not like '%/%'
+      and destino ${cajas ? '=' : '<>'} '${DESTINO_MAYOREO}' order by creado_en desc limit 100`)
       .bind(...estados).all<Bulto>();
     return json(await Promise.all(results.map((b) => vista(env, b, false))));
   }
@@ -453,6 +490,7 @@ export async function rutaBultos(
     const c = await cuerpo();
     const id = String(c.id ?? '');
     if (!UUID.test(id)) return json({ error: 'Identificador inválido.' }, 400);
+    if (c.destino === DESTINO_MAYOREO) return abrirCaja(env, id, c.tamano, correo);
     const origen = c.origen === undefined ? TIENDA_CENTRAL : String(c.origen);
     const destino = String(c.destino ?? '');
     if (!esTienda(origen) || !esTienda(destino) || origen === destino) return json({ error: 'Escoge un destino distinto del origen.' }, 400);
@@ -475,7 +513,7 @@ export async function rutaBultos(
     return json({ error: 'No se pudo asignar un folio. Intenta otra vez.' }, 503);
   }
 
-  const dentro = /^\/api\/bultos\/([^/]+)(?:\/(piezas|quitar|cerrar|cancelar|diferencia))?$/.exec(ruta);
+  const dentro = /^\/api\/bultos\/([^/]+)(?:\/(piezas|quitar|cerrar|cancelar|diferencia|publicar|despublicar))?$/.exec(ruta);
   if (!dentro) return json({ error: 'No encontrado.' }, 404);
   const folio = leerFolio(decodeURIComponent(dentro[1]));
   if (!folio) return json({ error: 'Folio inválido.' }, 400);
@@ -493,6 +531,12 @@ export async function rutaBultos(
     return registrarDiferencia(env, ctx, b, c, correo);
   }
 
+  // Cajas de mayoreo (#1134): publica quien arma (el precio es fijo por tamaño, no hay nada que autorizar). No mueve existencia.
+  if (accion === 'publicar' || accion === 'despublicar') {
+    const r = accion === 'publicar' ? await publicar(env, b, correo, c.sin_caducidad === true) : await despublicar(env, b, correo);
+    return r.rechazo ?? json({ ...(await vista(env, (await porFolio(env, folio))!, true)), ya_estaba: r.ya_estaba });
+  }
+
   if (accion === 'piezas') {
     // Cada escaneo lleva su UUID: reintentar no mete dos veces. La línea y la salida de la existencia van en el mismo batch.
     const id = String(c.id ?? '');
@@ -504,6 +548,8 @@ export async function rutaBultos(
     if (b.estado !== 'abierto') return cerradoOCancelado();
     const pieza = await piezaQueViaja(env, c.codigo);
     if (pieza instanceof Response) return pieza;
+    const noEntra = esMayoreo(b) ? await rechazoAlAgregar(env, b, pieza.id, cantidad) : null;
+    if (noEntra) return json({ error: noEntra }, 409);
     const ahora = new Date().toISOString();
     try {
       await env.DB.batch([
@@ -520,6 +566,7 @@ export async function rutaBultos(
       }
       if (/stock insuficiente|existencia insuficiente/.test(texto)) return json({ error: `No hay ${cantidad > 1 ? `${cantidad} piezas` : 'existencia'} de ${pieza.nombre || pieza.codigo} en ${nombreTienda(b.origen)}.` }, 409);
       if (texto.includes('bulto no abierto')) return cerradoOCancelado();
+      if (esCongelada(error)) return json({ error: MENSAJE_CONGELADA }, 409);
       throw error;
     }
     conciliar(env, ctx, [pieza.id], [b.origen]);
@@ -544,6 +591,7 @@ export async function rutaBultos(
       ]);
     } catch (error) {
       if (String(error).includes('bulto no abierto')) return cerradoOCancelado();
+      if (esCongelada(error)) return json({ error: MENSAJE_CONGELADA }, 409);
       throw error;
     }
     conciliar(env, ctx, [linea.producto_id], [b.origen]);
@@ -551,6 +599,7 @@ export async function rutaBultos(
   }
 
   if (accion === 'cerrar') {
+    if (esMayoreo(b)) return json({ error: 'Una caja de mayoreo no se cierra ni viaja: se publica.' }, 409);
     if (b.estado === 'cerrado') return json({ ...(await vista(env, b, true)), ya_estaba: true });
     if (b.estado !== 'abierto') return cerradoOCancelado();
     const token = crypto.randomUUID();

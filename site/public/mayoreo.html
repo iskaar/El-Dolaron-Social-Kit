@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#16366B">
+  <title>Cajas por mayoreo con lista de contenido | El Dolarón</title>
+  <meta name="description" content="Cajas de mercancía americana por mayoreo: chica, mediana y grande. Ves la lista de lo que trae cada caja y su precio antes de comprar.">
+  <link rel="canonical" href="https://eldolaron.com/mayoreo">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="El Dolarón">
+  <meta property="og:title" content="Cajas por mayoreo con lista de contenido | El Dolarón">
+  <meta property="og:description" content="Caja chica, mediana o grande. Ves la lista de lo que trae cada una y su precio antes de comprar.">
+  <meta property="og:url" content="https://eldolaron.com/mayoreo">
+  <meta property="og:image" content="https://eldolaron.com/assets/el-dolaron-compartir-v2.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="es_MX">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .mayoreo { padding-block: var(--section-s) var(--section); }
+    .mayoreo h1 { max-width: 16ch; font-family: var(--display); font-variation-settings: var(--display-axes); font-weight: 900; font-size: clamp(38px, 6vw, 76px); line-height: 1; letter-spacing: -.03em; }
+    .mayoreo h1 em { color: var(--red); }
+    .mayoreo .lede { max-width: 58ch; margin-top: 18px; font-size: 18px; }
+    .estado { margin-top: 32px; padding: 24px; background: var(--mist); border: 2px solid var(--navy); }
+    .estado .button { margin-top: 16px; }
+    .cajas { display: grid; gap: 32px; margin: 36px 0 0; padding: 0; list-style: none; }
+    .caja { background: var(--white); border: 2px solid var(--navy); box-shadow: 4px 4px 0 var(--navy); }
+    .caja-resumen { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px 32px; padding: clamp(18px, 3vw, 28px); }
+    .caja.elegida { box-shadow: 4px 4px 0 var(--navy), 0 0 0 4px var(--yellow, #FFD447); scroll-margin-top: 16px; }
+    .caja h2 { font: 800 clamp(24px, 3vw, 34px)/1.1 var(--display); font-variation-settings: var(--display-axes); letter-spacing: normal; }
+    .caja .datos { margin-top: 6px; color: var(--ink-muted); font-weight: 600; }
+    .fotos { display: flex; gap: 8px; margin-top: 16px; overflow: hidden; }
+    .fotos img { width: 84px; height: 105px; object-fit: cover; background: var(--mist); border: 1px solid #C9D3E3; }
+    .precios { text-align: right; }
+    .precios dl { display: grid; gap: 2px; margin: 0; }
+    .precios dl div { padding: 0; border: 0; display: flex; justify-content: flex-end; gap: 10px; align-items: baseline; }
+    .precios dt { font-size: 14px; font-weight: 600; color: var(--ink-muted); }
+    .precios dd { margin: 0; font-weight: 700; }
+    .precios s { color: var(--red-text); }
+    .precios .final { font: 400 clamp(44px, 6vw, 64px)/1.05 "Anton", sans-serif; color: var(--red); }
+    .precios .ahorro { font-weight: 800; }
+    .caja .button { margin-top: 14px; }
+    .caja details { border-top: 2px solid var(--navy); }
+    .caja summary { padding: 16px clamp(18px, 3vw, 28px); font-weight: 800; cursor: pointer; background: var(--mist); }
+    .caja summary:focus-visible { outline: 3px solid var(--red); outline-offset: -3px; }
+    .caja table { width: 100%; border-collapse: collapse; font-size: 15px; }
+    .caja th, .caja td { padding: 10px 12px; text-align: left; vertical-align: top; border-top: 1px solid #DDE4EF; }
+    .caja th { font-size: 13px; color: var(--ink-muted); }
+    .caja :is(th, td):first-child { padding-left: clamp(18px, 3vw, 28px); }
+    .caja :is(th, td):last-child { padding-right: clamp(18px, 3vw, 28px); }
+    .caja .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .caja td small { display: block; color: var(--ink-muted); }
+    .caja td .condicion { color: var(--red-text); font-weight: 700; }
+    .caja .reglas { margin: 0; padding: 14px clamp(18px, 3vw, 28px); border-top: 1px solid #DDE4EF; font-size: 15px; font-weight: 600; }
+    .notas { margin-top: 36px; max-width: 70ch; color: var(--ink-muted); font-size: 15px; }
+    .notas h2 { font: 800 22px/1.2 var(--display); font-variation-settings: var(--display-axes); color: var(--navy); }
+    .notas ul { margin: 12px 0; padding-left: 1.2em; color: var(--navy); font-weight: 600; }
+    .notas li + li { margin-top: 6px; }
+    @media (max-width: 700px) {
+      .caja-resumen { grid-template-columns: minmax(0, 1fr); }
+      .precios { text-align: left; }
+      .precios dl div { justify-content: flex-start; }
+      .caja .button { width: 100%; }
+      .caja .lista { display: none; }
+    }
+  </style>
+  <script src="mayoreo.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#contenido">Saltar al contenido</a>
+  <div class="masthead"><header class="header wrap">
+    <a class="brand" href="/" aria-label="El Dolarón, inicio"><img src="assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón"></a>
+    <nav aria-label="Principal"><a class="portal-link" href="/">Ir a la tienda</a></nav>
+  </header></div>
+  <main id="contenido" class="wrap mayoreo">
+    <h1>Cajas por mayoreo, <em>sin sorpresas.</em></h1>
+    <p class="lede">Cada caja trae su lista: qué piezas vienen, cuántas son y cuánto cuestan por separado. Hay caja chica, mediana y grande, cada una a precio fijo: te la llevas completa por menos de lo que cuestan sus piezas en tienda y la recoges en nuestra tienda de Soledad.</p>
+    <div class="estado" id="estado" role="status"><p id="estado-texto">Cargando las cajas disponibles…</p>
+      <a class="button button-whatsapp" id="estado-wa" href="https://wa.me/524445437754?text=Hola%2C%20me%20interesan%20las%20cajas%20por%20mayoreo." hidden><span class="wa-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg></span>Preguntar por WhatsApp</a></div>
+    <p class="estado" id="otra" role="status" hidden></p>
+    <ul class="cajas" id="cajas"></ul>
+    <div class="notas" id="notas">
+      <h2>Cómo se vende una caja</h2>
+      <ul>
+        <li>La caja se vende completa, como dice su lista. No se devuelven piezas sueltas.</li>
+        <li>Si lo que trae no coincide con su lista, te cambiamos o te reembolsamos la caja completa dentro de 7 días.</li>
+        <li>Solo se recoge en nuestra tienda de Soledad. No hay envío ni entrega en otras tiendas.</li>
+        <li>Las cajas de mayoreo no dan Dolarones y no se pagan con Dolarones.</li>
+      </ul>
+      <p>La disponibilidad se confirma por WhatsApp antes de pagar. El precio de lista es el de referencia de cada pieza; las que no lo tienen se suman a precio de tienda.</p>
+    </div>
+    <noscript><p class="estado">Para ver las cajas activa JavaScript o pregunta por WhatsApp al 444 543 7754.</p></noscript>
+  </main>
+  <footer class="footer wrap"><a class="footer-brand" href="/" aria-label="El Dolarón, inicio"><img src="assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón" loading="lazy"></a><p>3 tiendas en San Luis Potosí</p><nav aria-label="Pie de página"><a href="/">Inicio</a><a href="politica-de-privacidad.html">Privacidad</a></nav></footer>
+</body>
+</html>

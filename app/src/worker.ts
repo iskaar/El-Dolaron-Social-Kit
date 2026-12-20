@@ -45,6 +45,7 @@ import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.t
 import { aplicarOverridesEnv, rutaCm, historialConfig } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
 import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto, bultosPorRecibir } from './bultos.ts';
+import { nombreDestino } from './mayoreo.ts';
 import { rutaTraspasos, avisosDeTraspasos } from './traspasos.ts';
 import { rutaPiezas, buscarPiezas, escribirExistencia, autorizarPrecio, esGerencia, SOLO_GERENCIA_PRECIO, conExistencia } from './piezas.ts';
 import { rutaSolicitudesPrecio, crearSolicitud } from './solicitudes-precio.ts';
@@ -1997,7 +1998,7 @@ async function existenciaEnOtras(env: Env, url: URL, tienda: string): Promise<Re
   const del_bulto = await delBulto(env, tienda, p.id);
   return json({
     tiendas: tiendasDe(p).filter((n) => n !== propia),
-    bulto: p.bulto ? { folio: p.bulto, destino: esTienda(p.destino) ? TIENDAS[p.destino].nombre : String(p.destino), aqui: p.destino === tienda } : null,
+    bulto: p.bulto ? { folio: p.bulto, destino: nombreDestino(String(p.destino)), aqui: p.destino === tienda } : null,   // una tienda o «Mayoreo» (#1134)
     // #993: un apartado de un genérico es de OTRA pieza con la misma etiqueta; no se manda a cobrar su folio.
     apartada: p.apartada && !esGenerico(p.codigo) ? `P-${p.apartada}` : null,
     // #1082: solo si la caja puede cobrarla de un bulto sellado hacia esta tienda sin recibirlo antes: folio y cuántas unidades vienen.

@@ -160,6 +160,26 @@ def check_grupos_page(errors):
             errors.append(f"grupos: missing local reference {reference}")
 
 
+def check_mayoreo_page(errors):
+    """Issue #1134: /mayoreo (lanzada el 20/12/2026 con las reglas de Isaac). noindex y sitemap.xml cambian juntos."""
+    html = (PUBLIC / "mayoreo.html").read_text(encoding="utf-8")
+    page = Page()
+    page.feed(html)
+    if page.language not in {"es", "es-MX"} or page.h1_count != 1:
+        errors.append("mayoreo: expected Spanish lang and exactly one h1")
+    if 'href="https://eldolaron.com/mayoreo"' not in html:
+        errors.append("mayoreo: wrong canonical")
+    if re.search(r"\[[^\]]+\]", "".join(page.text)):
+        errors.append("mayoreo: unfilled bracket placeholder in page text")
+    for reference in page.references:
+        url = urlsplit(reference)
+        if not url.scheme and url.path.lstrip("/") and not (PUBLIC / unquote(url.path.lstrip("/"))).is_file():
+            errors.append(f"mayoreo: missing local reference {reference}")
+    listed = "https://eldolaron.com/mayoreo" in (PUBLIC / "sitemap.xml").read_text(encoding="utf-8")
+    if listed == ('content="noindex"' in html):
+        errors.append("mayoreo: noindex and sitemap.xml must change together")
+
+
 def main():
     page = Page()
     page.feed((PUBLIC / "index.html").read_text(encoding="utf-8"))
@@ -168,6 +188,7 @@ def main():
     check_saldo_page(errors)
     check_enlaces_page(errors)
     check_grupos_page(errors)
+    check_mayoreo_page(errors)
     if page.language not in {"es", "es-MX"} or page.h1_count != 1:
         errors.append("Expected Spanish lang and exactly one h1")
     if re.search(r"\[[^\]]+\]", "".join(page.text)):

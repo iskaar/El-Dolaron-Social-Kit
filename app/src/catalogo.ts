@@ -12,6 +12,7 @@ import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { TALLAS } from '../public/tallas.js';
 import { PUBLICABLE_SIN_EXISTENCIA } from './mercadolibre.ts';
 import { TIENDAS, TIENDA_CENTRAL, esTienda } from './cuentas.ts';
+import { EN_CAJA_PUBLICADA, cajasPublicas } from './mayoreo.ts';
 import { sinAcentosSql, coincidenPalabras, registrarBusqueda } from './busqueda.ts';
 
 const POR_PAGINA = 24;
@@ -28,7 +29,7 @@ const CODIGO = /^ED-\d{1,10}$/;
 // ponytail: falsos positivos si una pieza real trae mayusculas y numeros ("TV 55 PULGADAS") o es
 // marca + modelo ("Xbox 360"); la revision en /admin la deja corregir. Subir a columna `interna` si pasa seguido.
 const RESTO_NOMBRE = `ltrim(substr(trim(p.nombre), instr(trim(p.nombre), ' ')))`;
-const NOMBRE_INTERNO = `((p.nombre glob '*[0-9]*' and upper(p.nombre) = p.nombre)
+export const NOMBRE_INTERNO = `((p.nombre glob '*[0-9]*' and upper(p.nombre) = p.nombre)
   or (instr(trim(p.nombre), ' ') > 0 and ${RESTO_NOMBRE} glob '[0-9$]*' and not ${RESTO_NOMBRE} glob '*[A-Za-zÁÉÍÓÚÑáéíóúñ]*'))`;
 const PRESENTABLE = `p.precio > 0 and p.foto_key <> '' and trim(p.nombre) <> '' and not ${NOMBRE_INTERNO}`;
 // Lo mismo que se publica en Mercado Libre, mas presentable: el sitio nunca muestra $0, sin foto ni nombre interno.
@@ -229,7 +230,7 @@ async function foto(env: Env, codigo: string, recorte = false): Promise<Response
   // Una pieza apartada (stock 0) sigue enseñando su foto: «Mis apartados» del portal (#669) la pide aqui. No se sirve ninguna otra sin existencia.
   const p = await env.DB.prepare(`select p.id, p.foto_key, p.recorte_estado, p.recorte_revision from productos p
     where (${VENDIBLE} or (p.codigo like 'ED-%' and p.propietario = 'dolaron' and exists (select 1 from pedido_lineas l join pedidos d on d.id = l.pedido_id
-      where l.producto_id = p.id and d.estado = 'apartado'))) and p.codigo = ?`)
+      where l.producto_id = p.id and d.estado = 'apartado')) or ${EN_CAJA_PUBLICADA}) and p.codigo = ?`)   // #1134: y la que va en una caja de mayoreo
     .bind(codigo).first<{ id: string; foto_key: string; recorte_estado: string | null; recorte_revision: string | null }>();
   const objeto = p && (!recorte || (p.recorte_estado === 'listo' && p.recorte_revision === 'ok')) && await env.FOTOS.get(recorte ? `recortes/${p.id}.webp` : p.foto_key);
   if (!objeto) return no();
@@ -291,7 +292,8 @@ export async function catalogoPublico(request: Request, env: Env, url: URL): Pro
   const esRecorte = pathname.startsWith('/api/catalogo/recorte/');
   const esDestacados = pathname === '/api/catalogo/destacados';
   const esEvento = pathname === '/api/catalogo/evento';
-  if (pathname !== '/api/catalogo' && !esFoto && !esRecorte && !esDestacados && !esEvento) return null;
+  const esCajas = pathname === '/api/catalogo/cajas';   // #1134: cajas de mayoreo con su manifiesto
+  if (pathname !== '/api/catalogo' && !esFoto && !esRecorte && !esDestacados && !esEvento && !esCajas) return null;
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   if (esEvento) {
     return request.method === 'POST' ? evento(request, env) : json({ error: 'Método no permitido.' }, 405, { allow: 'POST, OPTIONS' });
@@ -302,6 +304,8 @@ export async function catalogoPublico(request: Request, env: Env, url: URL): Pro
   try {
     if (esFoto) return await foto(env, pathname.slice('/api/catalogo/foto/'.length));
     if (esRecorte) return await foto(env, pathname.slice('/api/catalogo/recorte/'.length), true);
+    // 60 s y no 300: una caja se vende entera, así que no debe seguir anunciada cinco minutos.
+    if (esCajas) return json({ cajas: await cajasPublicas(env, url.origin) }, 200, { 'cache-control': 'public, max-age=60' });
     return esDestacados ? await destacados(env, url) : await listar(env, url, request.headers.get('origin'));
   } catch {
     return json({ error: 'Servicio no disponible.' }, 503);
