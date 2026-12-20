@@ -10,6 +10,10 @@ import { legibleDe } from './interactivos.mjs';
 export const normalizar = (texto) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/[^\p{L}\p{N}\s]/gu, ' ');
 
+// Issue #1045: el aviso de privacidad promete que quien escriba «BAJA DE REGISTRO» es atendido por una persona.
+export const esBaja = (texto) => /\bbaja\s+de\s+registro\b/.test(normalizar(String(texto ?? '')));
+export const BAJA = 'Recibimos tu solicitud de baja de registro 🙌 Gerencia la atenderá y te confirma por este mismo chat.';
+
 const TIENDAS = (cuerpo) => [{ cuerpo, botones: BOTONES_TIENDA }];
 // #1161 (WA-08): la regla del apartado por chat (24 h para transferir, se guarda 7 días en la tienda donde está la pieza); «en cualquiera de las
 // 3 tiendas» es la del mostrador (index.html) y aquí engañaba a quien aparta por el chat.

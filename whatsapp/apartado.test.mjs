@@ -34,6 +34,7 @@ function tienda(respuestas = {}) {
   return { llamadas, fetch: async (peticion) => {
     const url = new URL(peticion.url);
     if (url.pathname === '/api/asistente/resumen') return new Response(null, { status: 204 });
+    if (url.pathname === '/api/asistente/contacto') return new Response(null, { status: 204 });   // #1045: se prueba en contacto.test.mjs
     const tipo = peticion.headers.get('content-type') ?? '';
     const cuerpo = peticion.method !== 'POST' ? null : tipo.includes('json') ? await peticion.json() : new Uint8Array(await peticion.arrayBuffer());
     llamadas.push({ ruta: url.pathname, params: Object.fromEntries(url.searchParams), token: peticion.headers.get('x-asistente-token'), tipo, cuerpo });
