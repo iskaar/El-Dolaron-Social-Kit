@@ -3,10 +3,11 @@
  * Se le debe = devengo + pago + abono + ajuste + bono. Adelantos por descontar = adelanto + abono.
  * Pago y adelanto de caja crean un retiro 'nomina' que el corte resta; fuera no toca el corte.
  */
-import { CAJAS, TIENDA_CENTRAL } from './cuentas.ts';
-import { cajaDe } from './corte.ts';
+import { CAJAS, TIENDA_CENTRAL, cajasDe } from './cuentas.ts';
+import { cajaDe, nombreCaja } from './corte.ts';
 import { pagadoCon, tienePagadoCon } from './dinero.ts';
 import { hashPin } from './dolarones.ts';
+import { historialConfig } from './cm.ts';
 import { vendedoras, esVendedora } from './cajeros.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -49,14 +50,15 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
       `select e.id, e.nombre, e.periodo, e.pago_dia, e.dias, e.hora_entrada, e.activo, e.correo, e.cliente_id,
          (select case when c.telefono like 'retos-%' then '' else c.telefono end from clientes c where c.id = e.cliente_id) as cliente_telefono,
          (select ${DEBE} from nomina_movimientos m where m.empleado_id = e.id) as debe,
-         (select ${ADELANTOS} from nomina_movimientos m where m.empleado_id = e.id) as adelantos
+         (select ${ADELANTOS} from nomina_movimientos m where m.empleado_id = e.id) as adelantos,
+         coalesce((select coalesce(nullif(u.tienda, ''), ?) from usuarios u where u.correo = e.correo and e.correo <> ''), '') as tienda
        from empleados e order by e.activo desc, e.nombre`,
-    ).all();
+    ).bind(TIENDA_CENTRAL).all();   // #1161: `tienda` (la de su cuenta ligada, como el pago) para ofrecer las cajas de esa tienda
     // `cuentas`: a quien se puede ligar un empleado (#751); /api/vendedoras es de caja y la nomina la ve el auxiliar.
     return json({ empleados: results, config: await configNomina(env), cuentas: await vendedoras(env) });
   }
 
-  if (request.method === 'PUT' && url.pathname === '/api/nomina/config') return guardarConfig(request, env);
+  if (request.method === 'PUT' && url.pathname === '/api/nomina/config') return guardarConfig(request, env, correo);
   const edicion = /^\/api\/nomina\/empleados\/([^/]+)$/.exec(url.pathname);
   if (edicion && ['POST', 'PUT', 'DELETE'].includes(request.method)) return guardarEmpleado(request, env, edicion[1]);
   const historial = /^\/api\/nomina\/([^/]+)\/movimientos$/.exec(url.pathname);
@@ -78,7 +80,7 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
   return json({ error: 'Método no permitido.' }, 405);
 }
 
-async function guardarConfig(request: Request, env: Env): Promise<Response> {
+async function guardarConfig(request: Request, env: Env, correo: string): Promise<Response> {
   const c = await request.json().catch(() => ({})) as Record<string, unknown>;
   const checador = c.checador_activo === true;
   const bono = Number(c.bono_centavos);
@@ -89,12 +91,17 @@ async function guardarConfig(request: Request, env: Env): Promise<Response> {
       || tolerancia < 0 || tolerancia > 240 || retardos < 0 || retardos > 31 || faltas < 0 || faltas > 31) {
     return json({ error: 'Configuración del bono inválida.' }, 400);
   }
-  await env.DB.prepare(
+  // #1161: el cambio queda en el historial de /cm, como si se hubiera hecho allá (mismas claves y origen).
+  const antes = await configNomina(env);
+  const despues = { checador_activo: checador ? 1 : 0, bono_centavos: bono, tolerancia_minutos: tolerancia, retardos_permitidos: retardos, faltas_permitidas: faltas };
+  const historial = await historialConfig(env, correo, 'nomina_config',
+    (Object.keys(despues) as (keyof ConfigNomina)[]).map((k) => [k, String(antes[k]), String(despues[k])] as const));
+  await env.DB.batch([env.DB.prepare(
     `insert into nomina_config (id, checador_activo, bono_centavos, tolerancia_minutos, retardos_permitidos, faltas_permitidas)
      values (1, ?, ?, ?, ?, ?) on conflict(id) do update set checador_activo=excluded.checador_activo,
        bono_centavos=excluded.bono_centavos, tolerancia_minutos=excluded.tolerancia_minutos,
        retardos_permitidos=excluded.retardos_permitidos, faltas_permitidas=excluded.faltas_permitidas`,
-  ).bind(checador ? 1 : 0, bono, tolerancia, retardos, faltas).run();
+  ).bind(despues.checador_activo, bono, tolerancia, retardos, faltas), ...historial]);
   return json(await configNomina(env));
 }
 
@@ -313,7 +320,9 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
   const sentencias: D1PreparedStatement[] = [];
   let caja = '';
   if (origen === 'caja') {
-    caja = await cajaDe(env, correo, c.caja, tienda);
+    // #1161: el pago o adelanto de una persona de sucursal puede salir del cajón de su tienda; si no, como antes, de una caja de la tienda de la cuenta (cajaDe).
+    const elegida = nombreCaja(c.caja);
+    caja = cajasDe(empleado.tienda).includes(elegida) ? elegida : await cajaDe(env, correo, c.caja, tienda);
     if (!CAJAS.includes(caja)) return json({ error: 'Caja inválida.' }, 400);
     sentencias.push(env.DB.prepare(`insert into retiros (id,tipo,caja,cajero,importe,motivo,corte_id,creado_en,categoria)
       values (?, 'nomina', ?, ?, ?, ?, null, ?, '') on conflict(id) do nothing`)

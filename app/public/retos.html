@@ -132,7 +132,7 @@
 </head>
 <body>
 <header>
-  <div class="cab-fila"><h1>MIS RETOS</h1><a href="/caja">Caja</a><a href="/">Inicio</a></div>
+  <div class="cab-fila"><h1>MIS RETOS</h1><a href="/caja" data-roles="cajero computadora">Caja</a><a href="/">Inicio</a></div>
   <div class="chips" id="chips"></div>
 </header>
 <main>
@@ -488,5 +488,6 @@ try {
   $('error').textContent = `No se pudo cargar: ${error.message}.`;
 }
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

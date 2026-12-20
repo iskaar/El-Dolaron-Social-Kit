@@ -763,6 +763,23 @@ async function agregarBanda(request: Request, env: Env, envBase: Env, correo: st
 
 /* ---------- Enrutador ---------- */
 
+/**
+ * #1161 (ADM-08): los cambios de configuración hechos fuera de /cm (metas, fondos y tope de retiro desde /reportes, el bono de
+ * asistencia desde /nomina, el plano) quedan en el mismo historial, con quién y cuándo. Devuelve las sentencias para ir en el
+ * batch de quien guarda; solo diferencias reales. Sin la tabla (migración 092 pendiente) no devuelve nada y el guardado sigue.
+ */
+export async function historialConfig(env: Env, correo: string, origen: 'config' | 'nomina_config',
+  cambios: readonly (readonly [clave: string, antes: string | null, despues: string | null])[]): Promise<D1PreparedStatement[]> {
+  const reales = cambios.filter(([, antes, despues]) => antes !== despues);
+  if (!reales.length) return [];
+  const lista = await env.DB.prepare('select 1 from config_historial limit 0').first().then(() => true, () => false);
+  if (!lista) return [];
+  const ahora = new Date().toISOString();
+  return reales.map(([clave, antes, despues]) => env.DB.prepare(
+    `insert into config_historial (id, clave, origen, antes, despues, cambiado_por, cambiado_en) values (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(crypto.randomUUID(), clave, origen, antes, despues, correo, ahora));
+}
+
 export async function rutaCm(
   request: Request,
   env: Env,

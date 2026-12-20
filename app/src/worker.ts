@@ -40,7 +40,7 @@ import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDe
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
 import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
-import { aplicarOverridesEnv, rutaCm } from './cm.ts';
+import { aplicarOverridesEnv, rutaCm, historialConfig } from './cm.ts';
 import { sentenciasMover, esExistenciaInsuficiente, piezasSinExistencia, fueraDeSoledad, tieneUnidadesFuera, MENSAJE_FUERA_DE_SOLEDAD, sucursales, enCaminoSql, enTiendaSql, existenciaTotalSql, folioEnCaminoSql } from './existencias.ts';
 import { rutaBultos, planDeBulto, sentenciasDeBulto, delBulto, bultosPorRecibir } from './bultos.ts';
 import { rutaTraspasos, avisosDeTraspasos } from './traspasos.ts';
@@ -1838,16 +1838,20 @@ async function descartarBorrador(id: string, env: Env, propietario: string, corr
 }
 
 /** Los porcentajes y limites que gobiernan el precio. Solo enteros. */
-async function guardarConfig(request: Request, env: Env): Promise<Response> {
+async function guardarConfig(request: Request, env: Env, correo = ''): Promise<Response> {
   const cambios = (await request.json()) as Record<string, unknown>;
   const entradas = Object.entries(cambios);
   if (entradas.length === 0 || entradas.length > 40) {
     return json({ error: 'Configuracion invalida.' }, 400);
   }
+  // #1161: lo que se cambia aquí (metas, fondos, tope de retiro, comisión) también queda en el historial de /cm.
+  const previos = new Map((await env.DB.prepare('select clave, valor from config').all<{ clave: string; valor: string }>()).results.map((f) => [f.clave, f.valor]));
+  const historial: [string, string | null, string | null][] = [];
   for (const [clave, valor] of entradas) {
     // #863: null quita el fondo propio de una caja y la regresa al centralizado.
     if (valor === null && esClaveFondoCaja(clave)) {
       await env.DB.prepare('delete from config where clave = ?').bind(clave).run();
+      historial.push([clave, previos.get(clave) ?? null, null]);
       continue;
     }
     const numero = Math.round(Number(valor));
@@ -1864,7 +1868,10 @@ async function guardarConfig(request: Request, env: Env): Promise<Response> {
     )
       .bind(clave, String(numero))
       .run();
+    historial.push([clave, previos.get(clave) ?? null, String(numero)]);
   }
+  const filas = await historialConfig(env, correo, 'config', historial);
+  if (filas.length) await env.DB.batch(filas);
   return json(await leerConfig(env));
 }
 
@@ -3393,7 +3400,7 @@ export default {
 
       if (pathname === '/api/config') {
         if (request.method === 'PUT') {
-          return await guardarConfig(request, env);
+          return await guardarConfig(request, env, correo);
         }
         const config = await leerConfig(env);
         // El tope de retiros sin aprobacion (#846) es politica de efectivo: lo ve el dueno, no quien captura ni FEP.
