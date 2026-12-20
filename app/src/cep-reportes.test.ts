@@ -213,7 +213,7 @@ test('Banxico confirma pero no es el apartado (menos del mínimo o más de lo qu
     const r = await reportar(t, { id: c.id, intento: 1, estado: 'encontrada', monto_cep: pesos * 100, cuenta_ok: true });
     assert.equal(r.cuerpo.aplicado, true, String(pesos));
     await t.esperar();
-    assert.match(t.chat[0], /Ya quedó pagado: solo pasa a recogerlo\.$/);
+    assert.match(t.chat[0], /Ya quedó pagado: solo pasa a recogerlo\.\n📍 /);
     t.db.close();
   }
 });
