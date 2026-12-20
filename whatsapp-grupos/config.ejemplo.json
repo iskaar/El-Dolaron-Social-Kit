@@ -7,5 +7,6 @@
   "max_por_dia": 8,
   "horario": { "desde": "11:00", "hasta": "19:30" },
   "minutos_entre_publicaciones": 45,
-  "orden": "precio"
+  "orden": "precio",
+  "whatsapp_asistente": ""
 }

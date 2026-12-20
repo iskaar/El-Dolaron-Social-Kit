@@ -5,7 +5,7 @@
 // POST /api/portal/apartar; precio, existencia, anticipo y envío los decide el servidor (las cuentas de aquí solo se muestran).
 // Con `pago_tarjeta` (#1118) el mismo resumen ofrece también «Pagar con tarjeta»: un formulario de contacto y POST /api/en-linea/comprar (ver abajo).
 // venta.js no se sirve en el host del portal: envioDe se copia aquí y src/apartar.test.ts la ata a venta.js.
-import { pesos, fechaLegible } from './vender.js';
+import { pesos, fechaLegible, tiendaSugerida, notaRecoge } from './vender.js';
 import { APARTADO, ENVIO_COSTO, ENVIO_GRATIS_DESDE, viernesDeEnvio, fechaCorta, WHATSAPP, enlaceLoQuiero } from './catalogo-ficha.js';
 import { TICKET_RUTA, guardarRuta, rutasGuardadas, consultarPendientes } from './pedidos-por-pagar.js';
 
@@ -154,6 +154,11 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   // #800: con el HTML viejo en caché y este script nuevo no existen estos nodos: todo lo de abajo es opcional y sin ellos se aparta como antes.
   const recoge = q('.apartar-recoge'), bloqueRecoge = q('.apartar-recoge-bloque');
   const tiendaElegida = () => recoge?.selectedOptions?.[0]?.textContent ?? 'Soledad';
+  // #1161 (VEN-01, PED-08): las opciones de «¿Dónde recoges?» (las llena portal.js desde /api/portal/config) y la última que eligió este navegador.
+  const notaBloque = bloqueRecoge?.querySelector?.('.nota'), NOTA_BLOQUE = notaBloque?.textContent ?? '';
+  const opcionesRecoge = () => [...(recoge?.options ?? [])].map((o) => ({ clave: o.value, nombre: o.textContent }));
+  const ULTIMA_RECOGE = 'portal-recoge';
+  const ultimaRecoge = () => { try { return localStorage.getItem(ULTIMA_RECOGE) ?? ''; } catch { return ''; } };
   const subtotal = () => piezas.reduce((suma, p) => suma + p.precio, 0);
   function ver(vista, texto) {
     for (const [clave, nodo] of Object.entries(vistas)) nodo.hidden = clave !== vista;
@@ -176,6 +181,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
     q('.apartar-falta').textContent = r.falta > 0 ? `Falta por pagar ${pesos(r.falta)} ${entrega() === 'envio' ? 'antes del envío' : 'al recoger'}.` : 'No falta nada: pagas todo ahora.';
     explica.textContent = explicaEntrega(r.subtotal, entrega(), Date.now(), piezas.length, tiendaElegida());
     if (bloqueRecoge) bloqueRecoge.hidden = entrega() === 'envio';   // un envío sale de Soledad
+    if (notaBloque) notaBloque.textContent = notaRecoge(piezas.map((p) => p.tiendas), tiendaElegida(), piezas.length > 1) || NOTA_BLOQUE;   // #1161: dónde está
     q('.apartar-envio-costo').textContent = textoEnvio(r.subtotal);
     // Con pago en línea la tarjeta es la acción principal; la transferencia (con $100 de anticipo) queda debajo y solo para socios.
     const tarjeta = conPagoEnLinea(), socio = estaListo();
@@ -239,6 +245,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
     try {
       const r = await api('apartar', { id: intento.id, codigos, entrega: eleccion, ...(eleccion === 'tienda' && recoge?.value ? { recoge_en: recoge.value } : {}) });
       intento = null; hecho = true;
+      if (eleccion === 'tienda' && recoge?.value) { try { localStorage.setItem(ULTIMA_RECOGE, recoge.value); } catch { /* conveniencia */ } }
       for (const codigo of codigos) {
         medir('apartado_portal', codigo);
         if (origen === 'carrito') medir('carrito_apartar', codigo);
@@ -363,7 +370,10 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   return {
     abrir(elegidas, desde = 'comprar_ya') {
       if (!elegidas.length) return;
-      piezas = elegidas.map(({ codigo, nombre, precio }) => ({ codigo, nombre, precio })); origen = desde; hecho = false; intento = null; compra = null;
+      piezas = elegidas.map(({ codigo, nombre, precio, tiendas }) => ({ codigo, nombre, precio, tiendas })); origen = desde; hecho = false; intento = null; compra = null;
+      // #1161 (VEN-01, PED-08): se recoge por omisión donde ya están todas las piezas; si están repartidas, la última que eligió (o Soledad).
+      const sugerida = tiendaSugerida(piezas.map((p) => p.tiendas), opcionesRecoge(), ultimaRecoge());
+      if (recoge && sugerida) recoge.value = sugerida;
       error.textContent = ''; q('.apartar-copiado').textContent = '';
       mostrar(q('.apartar-pendiente'), false); mostrar(q('.contacto-pendiente'), false);
       contacto?.reset?.();   // nada de datos de contacto de una compra anterior en una hoja que se vuelve a abrir

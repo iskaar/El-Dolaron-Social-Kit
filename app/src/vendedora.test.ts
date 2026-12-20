@@ -53,3 +53,18 @@ test('sin vendedora el hash no cambia y el reintento vale; la lista de vendedora
     assert.ok(correos.includes('sofia@prueba.mx') && !correos.includes('rev@prueba.mx'));
   } finally { t.db.close(); }
 });
+
+test('#1161 CAJA-07 una venta cobrada sin red con «quién atendió» que ya no vale se registra sin atribuir (y el reintento idéntico vale); en línea sigue el 400', async () => {
+  const t = tienda();
+  try {
+    usuario(t, 'baja@prueba.mx', 'cajero', 0);
+    const enLinea = venta({ vendedora: 'baja@prueba.mx' });
+    assert.equal((await t.pedir('/api/ventas', enLinea)).status, 400);
+    const sinRed = venta({ vendedora: 'baja@prueba.mx', sin_red: true });
+    const r = await t.pedir('/api/ventas', sinRed);
+    assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+    assert.equal(t.db.prepare('select vendedora from ventas where id = ?').get(sinRed.id)!.vendedora, '');
+    assert.equal((await t.pedir('/api/ventas', sinRed)).cuerpo.duplicada, true, 'el reintento de la cola no choca con su propio hash');
+    assert.equal(t.db.prepare('select stock from productos where id=?').get(PRODUCTO)!.stock, 49);
+  } finally { t.db.close(); }
+});
