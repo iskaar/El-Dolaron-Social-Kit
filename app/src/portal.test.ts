@@ -1126,6 +1126,17 @@ test('portal.js crea un solo RecaptchaVerifier por página: un segundo sobre #en
   assert.doesNotMatch(js, /verificador\??\.clear\(/);
 });
 
+test('si Firebase no carga, el portal lo dice en español y ofrece «Reintentar» (#1192)', () => {
+  const js = readFileSync('public/portal.js', 'utf8');
+  const cuerpo = /function errorDeAuth\(error\) \{[\s\S]*?\n\}/.exec(js)![0];
+  const errorDeAuth = new Function('console', `${cuerpo}; return errorDeAuth;`)({ error() {} }) as (e: unknown) => string;
+  assert.match(errorDeAuth(new TypeError('Failed to fetch dynamically imported module: https://www.gstatic.com/firebasejs/x.js')), /^No hay conexión\./);
+  assert.equal(errorDeAuth(new Error('Vuelve a iniciar sesión.')), 'Vuelve a iniciar sesión.');
+  assert.match(errorDeAuth({ code: 'auth/code-expired' }), /venció/);
+  assert.match(js.slice(js.lastIndexOf('} catch (e) {')), /\$\('reintentar'\)\.hidden = false/);
+  assert.match(readFileSync('public/portal.html', 'utf8'), /<button id="reintentar"[^>]*hidden>Reintentar<\/button>/);
+});
+
 test('revamp del portal (#1016): fuentes de marca, viewport accesible, saldo en cabecera, pase en diálogo y barra de envío gratis', () => {
   const html = readFileSync('public/portal.html', 'utf8');
   const css = readFileSync('public/portal.css', 'utf8');
