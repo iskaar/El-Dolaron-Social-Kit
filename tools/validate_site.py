@@ -161,7 +161,7 @@ def check_grupos_page(errors):
 
 
 def check_mayoreo_page(errors):
-    """Issue #1134: /mayoreo no promete condiciones sin confirmar y no se indexa ni se enlaza hasta que Isaac la lance."""
+    """Issue #1134: /mayoreo (lanzada el 20/12/2026 con las reglas de Isaac). noindex y sitemap.xml cambian juntos."""
     html = (PUBLIC / "mayoreo.html").read_text(encoding="utf-8")
     page = Page()
     page.feed(html)

@@ -4,8 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#16366B">
-  <!-- Issue #1134: noindex y sin enlaces desde la portada hasta que Isaac apruebe precios y condiciones de mayoreo. Al lanzar: quitar esta línea, enlazarla y sumarla a sitemap.xml. -->
-  <meta name="robots" content="noindex">
   <title>Cajas por mayoreo con lista de contenido | El Dolarón</title>
   <meta name="description" content="Cajas de mercancía americana por mayoreo: chica, mediana y grande. Ves la lista de lo que trae cada caja y su precio antes de comprar.">
   <link rel="canonical" href="https://eldolaron.com/mayoreo">
@@ -57,7 +55,11 @@
     .caja .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .caja td small { display: block; color: var(--ink-muted); }
     .caja td .condicion { color: var(--red-text); font-weight: 700; }
+    .caja .reglas { margin: 0; padding: 14px clamp(18px, 3vw, 28px); border-top: 1px solid #DDE4EF; font-size: 15px; font-weight: 600; }
     .notas { margin-top: 36px; max-width: 70ch; color: var(--ink-muted); font-size: 15px; }
+    .notas h2 { font: 800 22px/1.2 var(--display); font-variation-settings: var(--display-axes); color: var(--navy); }
+    .notas ul { margin: 12px 0; padding-left: 1.2em; color: var(--navy); font-weight: 600; }
+    .notas li + li { margin-top: 6px; }
     @media (max-width: 700px) {
       .caja-resumen { grid-template-columns: minmax(0, 1fr); }
       .precios { text-align: left; }
@@ -81,9 +83,15 @@
       <a class="button button-whatsapp" id="estado-wa" href="https://wa.me/524445437754?text=Hola%2C%20me%20interesan%20las%20cajas%20por%20mayoreo." hidden><span class="wa-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg></span>Preguntar por WhatsApp</a></div>
     <p class="estado" id="otra" role="status" hidden></p>
     <ul class="cajas" id="cajas"></ul>
-    <div class="notas" id="notas" hidden>
-      <p>La caja se vende completa y se recoge en la tienda de Soledad. La disponibilidad se confirma por WhatsApp antes de pagar.</p>
-      <p>El precio de lista es el de referencia de cada pieza; las que no lo tienen se suman a precio de tienda.</p>
+    <div class="notas" id="notas">
+      <h2>Cómo se vende una caja</h2>
+      <ul>
+        <li>La caja se vende completa, como dice su lista. No se devuelven piezas sueltas.</li>
+        <li>Si lo que trae no coincide con su lista, te cambiamos o te reembolsamos la caja completa dentro de 7 días.</li>
+        <li>Solo se recoge en nuestra tienda de Soledad. No hay envío ni entrega en otras tiendas.</li>
+        <li>Las cajas de mayoreo no dan Dolarones y no se pagan con Dolarones.</li>
+      </ul>
+      <p>La disponibilidad se confirma por WhatsApp antes de pagar. El precio de lista es el de referencia de cada pieza; las que no lo tienen se suman a precio de tienda.</p>
     </div>
     <noscript><p class="estado">Para ver las cajas activa JavaScript o pregunta por WhatsApp al 444 543 7754.</p></noscript>
   </main>
