@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { tienda, DUENO } from './prueba-d1.ts';
 import worker from './worker.ts';
 import { tsplEtiqueta, etiquetaVigente, partirNombre, NOMBRE_MAX, precioImpreso, textoImpreso, gradoImpreso, impresas as marcasReales, marcarImpresa as marcarReal,
-  desmarcarDesde as desmarcarReal, olvidarMarca as olvidarReal, adoptarMarca as adoptarReal, adoptarMarcas as adoptarVarias, esPropia, noImprime as noImprimeReal, conectarEtiquetera as conectarReal } from '../public/etiquetera.js';
+  desmarcarDesde as desmarcarReal, olvidarMarca as olvidarReal, adoptarMarca as adoptarReal, adoptarMarcas as adoptarVarias, esPropia, noImprime as noImprimeReal, conectarEtiquetera as conectarReal, existenciaDe } from '../public/etiquetera.js';
 import { esRopa } from '../public/ropa.js';
 import { nombreEstado } from '../public/estados.js';
 import { reclamarDeudas, soltarDeudas } from '../public/envio-etiquetas.js';
@@ -52,7 +52,7 @@ test('desde filtra en servidor antes del tope de 2000 y combina el estado sin ca
   try {
     for (let i = 0; i < 2001; i++) agregar(t, ANTES);
     const listo = agregar(t), pendiente = agregar(t, DESPUES, 'pendiente');
-    assert.equal((await t.pedir('/api/borradores')).cuerpo.length, 2000);
+    assert.equal((await t.pedir('/api/borradores')).cuerpo.length, 2003);   // DAT-05 (#1161): las que siguen sin código no caen por el tope (aquí ninguna tiene código)
     const nuevas = await t.pedir(`/api/borradores?desde=${DESDE}`);
     assert.equal(nuevas.status, 200);
     assert.deepEqual(nuevas.cuerpo.map((p: any) => p.id), [listo, pendiente]);
@@ -166,7 +166,7 @@ async function pagina(t: ReturnType<typeof tienda>, ambiente = 'sandbox', almace
       return true;
     },
     impresas: marcas, marcarImpresa: (...a: Parameters<typeof marcarReal>) => { if (!estado.falloMarca) conAlmacen(marcarReal)(...a); },
-    etiquetaVigente, precioImpreso, textoImpreso, gradoImpreso, esPropia, esRopa, nombreEstado, historialTexto: () => '',
+    etiquetaVigente, precioImpreso, textoImpreso, gradoImpreso, esPropia, esRopa, nombreEstado, historialTexto: () => '', existenciaDe,
     desmarcarDesde: conAlmacen(desmarcarReal), olvidarMarca: conAlmacen(olvidarReal), adoptarMarca: conAlmacen(adoptarReal), adoptarMarcas: conAlmacen(adoptarVarias),
     // El reclamo y la liberacion de etiquetera.js, contra el Worker real; sin red lanzan / devuelven false como los reales.
     reclamarEtiquetas: async (ids: string[], { preparar, ...opciones }: { reimprimir?: boolean; version?: string; preparar?: boolean } = {}) => {

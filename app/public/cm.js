@@ -446,6 +446,14 @@ function pintarTodo() {
     campoNumeroConfig({ clave: 'tope_retiro', etiqueta: 'Retiro sin aprobación ($)', ayuda: 'Arriba de este monto pide PIN de gerencia/supervisor. Vacío = siempre pedir PIN.', modo: 'pesos', min: 0, max: 100_000_000, step: '1', nullable: true, botonLimpiar: 'Siempre PIN' }),
     campoNumeroConfig({ clave: 'cupon_porcentaje', etiqueta: 'Devolución en cupón (%)', ayuda: '% en Dolarones al devolver (1–200; 100 = igual).', min: 1, max: 200 }),
     campoNumeroConfig({ clave: 'comision_terminal_pct', etiqueta: 'Comisión de terminal (%)', ayuda: 'Estimado sobre cobros con tarjeta (0–20 % con 2 decimales).', modo: 'bp', min: 0, max: 2000, step: '0.01' }),
+    ...catalogo.tiendas.map((t) => campoNumeroConfig({
+      clave: `apartado_dias_${t.clave}`,
+      etiqueta: `Días de apartado · ${t.nombre}`,
+      ayuda: 'Apartados para recoger en esta tienda (1–90 días). Envío sigue en 7 días.',
+      min: 1,
+      max: 90,
+      step: '1',
+    })),
     desdeDiv,
   );
 
@@ -612,6 +620,7 @@ function pintarTodo() {
     campoEnv({ clave: 'VALES_ABIERTOS', etiqueta: 'Emisión de vales impresos en caja', tipo: 'si_no' }),
     campoEnv({ clave: 'REFERIDOS_ABIERTO', etiqueta: 'Programa de referidos en portal', tipo: 'si_no' }),
     campoEnv({ clave: 'PREMIOS_APERTURA', etiqueta: 'Premios de apertura (registro y llegada)', tipo: 'si_no' }),
+    campoEnv({ clave: 'BOT_GRUPOS_ACTIVO', etiqueta: 'Bot de grupos de WhatsApp', ayuda: 'Publica piezas nuevas en los grupos de las tiendas. Un solo interruptor para todos los grupos; tarda hasta 5 minutos en surtir efecto.', tipo: 'si_no' }),
     campoEnv({ clave: 'BUENFIN_DESDE', etiqueta: 'Buen Fin · inicio (hora tienda)', tipo: 'datetime' }),
     campoEnv({ clave: 'BUENFIN_HASTA', etiqueta: 'Buen Fin · fin exclusivo (hora tienda)', tipo: 'datetime' }),
     campoEnv({ clave: 'BUENFIN_TIENDAS', etiqueta: 'Buen Fin · tiendas', ayuda: 'Sin marcar = aplica en todas las tiendas.', tipo: 'tiendas' }),

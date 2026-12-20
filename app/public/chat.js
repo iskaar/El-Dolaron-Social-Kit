@@ -14,6 +14,9 @@ export const marcaChat = (nuevo, whatsapp) => [nuevo ? 'nuevo' : '', whatsapp > 
 export const tituloConversacion = (c) => [`${c.nombre || 'Cliente'}${c.fin ? ` ···${c.fin}` : ''}`, ...(c.apartados?.length ? [`apartado ${c.apartados.join(', ')}`] : []),
   ...(c.espera ? ['espera respuesta'] : [])].join(' · ');
 
+/** #1161: los mensajes que aún no se pintaron. Envío y sondeo pueden leer a la vez el mismo `desde`; sin esto se veían repetidos. */
+export const mensajesNuevos = (mensajes, ultimo) => (mensajes ?? []).filter((m) => m.id > ultimo);
+
 const leerVisto = () => { try { return Number(localStorage.getItem(CLAVE_VISTO)) || 0; } catch { return 0; } };
 const guardarVisto = (id) => { try { if (id > leerVisto()) localStorage.setItem(CLAVE_VISTO, String(id)); } catch { /* sin almacenamiento: solo se pierde la marca */ } };
 
@@ -51,7 +54,7 @@ export function iniciarChat({ alCerrar }) {
       }
       const lista = $('chat-lista');
       if (!ultimoId) lista.replaceChildren();
-      for (const m of d.mensajes) {
+      for (const m of mensajesNuevos(d.mensajes, ultimoId)) {
         const de = m.gerencia ? 'Gerencia' : yo.tiendas[m.tienda] ?? m.tienda;
         lista.append(burbuja(m.tienda === yo.tienda && !!m.gerencia === yo.gerencia,
           `${de} · ${m.nombre}${m.para ? ` → solo ${yo.tiendas[m.para] ?? m.para}` : ''} · ${hora(m.creado_en)}`, m.texto));

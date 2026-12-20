@@ -28,7 +28,7 @@ test('#1009 pedidoPideSocio: solo con teléfono, ticket sin socio, sin vales y s
   assert.equal(pide(DE_CAJA, { escrito: '#9' }), false, 'no pisa lo que la cajera escribió');
 });
 
-function montar(pedido: object, socioRespuesta: { ok: boolean; cuerpo: object } | 'sin-red', inicial: { socio?: object; vales?: object[] } = {}) {
+function montar(pedido: object, socioRespuesta: { ok: boolean; cuerpo: object } | 'sin-red', inicial: { socio?: object; vales?: object[]; tienda?: string | null } = {}) {
   const elementos = new Map<string, any>();
   const $ = (id: string) => {
     if (!elementos.has(id)) elementos.set(id, { value: '', textContent: '', innerHTML: '', hidden: false, style: {}, focus() {} });
@@ -47,12 +47,13 @@ function montar(pedido: object, socioRespuesta: { ok: boolean; cuerpo: object } 
     },
   };
   const caja = runInNewContext(`let socio = ${JSON.stringify(inicial.socio ?? null)}, valesCargados = ${JSON.stringify(inicial.vales ?? [])}, busquedaSocio = 0,
-    cobrando = false, valesPrueba = false, codigoSocio = '', codigoLlegada = '', usarTodos = false, whatsappCodigo = false, whatsappEnviado = null, idVenta = null, lineas = [], pedidoCargado = null, cobroIncierto = null;
+    cobrando = false, valesPrueba = false, codigoSocio = '', codigoLlegada = '', usarTodos = false, whatsappCodigo = false, whatsappEnviado = null, idVenta = null, lineas = [], pedidoCargado = null, cobroIncierto = null,
+    tiendaCaja = ${JSON.stringify(inicial.tienda === undefined ? 'soledad' : inicial.tienda)};
     const ticketEnDuda = () => false;
     ${entre('function cambiarTicket(', '// Pedido por WhatsApp cargado')}
     ${entre('function pintarSocio()', "$('buscar-socio').addEventListener")}
     ${entre('async function cargarPedido(', '/** Quita el pedido')}
-    ({ cargarPedido, estado: () => ({ socio, pedidoCargado, valesCargados }) })`, contexto);
+    ({ cargarPedido, estado: () => ({ socio, pedidoCargado, valesCargados, lineas }) })`, contexto);
   return { ...caja, $, peticiones };
 }
 const PEDIDO = { id: 'ped-1', folio: 17, cliente: 'Ana', telefono: '4441234567', estado: 'apartado', entrega: 'tienda', anticipo: 10000, saldo: 10000, envio: 0,
@@ -96,4 +97,43 @@ test('#1009 no busca con un socio o un vale ya puestos, en un apartado de revend
   const sinTelefono = montar({ ...PEDIDO, telefono: '' }, { ok: true, cuerpo: SOCIO });
   await sinTelefono.cargarPedido(17);
   assert.deepEqual(sinTelefono.peticiones, ['/api/pedidos/17']);
+});
+
+/* ---------- #1161 (CAJA-04): la tienda de recogida y las piezas que faltan se revisan al cargar, antes de cobrar en la terminal ---------- */
+
+const LISTA = { codigo: 'ED-000001', nombre: 'Pieza', precio: 25000, cantidad: 1, producto_id: 'p1', tienda: 'soledad', tienda_nombre: 'Soledad', lista: true, en_camino: false, desde_nombre: null };
+
+test('#1161 CAJA-04 un apartado que se recoge en otra tienda no se carga y dice dónde se recoge', async () => {
+  const c = montar({ ...PEDIDO, recoge_en: 'romero', recoge_en_nombre: 'Romero', lineas: [{ ...LISTA, tienda: 'romero', tienda_nombre: 'Romero' }] }, 'sin-red', { tienda: 'salk' });
+  await c.cargarPedido(17);
+  assert.equal(c.estado().pedidoCargado, null);
+  assert.equal(c.estado().lineas.length, 0);
+  assert.match(c.$('aviso').textContent, /^El pedido P-17 se recoge en Romero\. Cóbralo en una caja de esa tienda\.$/);
+  assert.equal(c.$('aviso').style.color, '#D72B32');
+});
+
+test('#1161 CAJA-04 un apartado con una pieza que todavía no llega no se carga y dice cuál y de dónde viene', async () => {
+  const enCamino = { ...LISTA, nombre: 'Lámpara', codigo: 'ED-000002', lista: false, en_camino: true, desde_nombre: 'Salk' };
+  const c = montar({ ...PEDIDO, recoge_en: 'soledad', recoge_en_nombre: 'Soledad', lista_para_entregar: false, lineas: [LISTA, enCamino] }, 'sin-red');
+  await c.cargarPedido(17);
+  assert.equal(c.estado().pedidoCargado, null);
+  assert.equal(c.estado().lineas.length, 0);
+  assert.match(c.$('aviso').textContent, /^Todavía falta Lámpara \(ED-000002\) del pedido P-17: viene de Salk y falta marcar «Ya llegó» en Avisos\.$/);
+  const enOtra = montar({ ...PEDIDO, recoge_en: 'soledad', lineas: [{ ...LISTA, lista: false, tienda: 'romero', tienda_nombre: 'Romero' }, { ...LISTA, lista: false }] }, 'sin-red');
+  await enOtra.cargarPedido(17);
+  assert.match(enOtra.$('aviso').textContent, /: está en Romero\. Y 1 más\.$/);
+});
+
+test('#1161 CAJA-04 control: el apartado de esta tienda con todo listo se carga; sin saber la tienda de la caja, o un saldo a favor, lo decide el servidor como hoy', async () => {
+  const listo = { ...PEDIDO, recoge_en: 'soledad', recoge_en_nombre: 'Soledad', lista_para_entregar: true, lineas: [LISTA] };
+  const c = montar(listo, 'sin-red');
+  await c.cargarPedido(17);
+  assert.equal(c.estado().pedidoCargado.folio, 17);
+  assert.equal(c.estado().lineas.length, 1);
+  const sinTienda = montar({ ...listo, recoge_en: 'romero' }, 'sin-red', { tienda: null });
+  await sinTienda.cargarPedido(17);
+  assert.equal(sinTienda.estado().pedidoCargado.folio, 17);
+  const saldo = montar({ ...listo, estado: 'cancelado', recoge_en: 'romero', lineas: [] }, 'sin-red', { tienda: 'salk' });
+  await saldo.cargarPedido(17);
+  assert.equal(saldo.estado().pedidoCargado.folio, 17, 'el saldo a favor se gasta en cualquier tienda');
 });

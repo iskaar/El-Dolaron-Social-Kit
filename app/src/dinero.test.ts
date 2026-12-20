@@ -644,3 +644,45 @@ test('#1018 /dinero: «Contado» viene con lo esperado y lo sigue hasta que se e
   assert.match(html, /const TOPE_VIGILAR = 120_000;/, 'el refresco automático tiene tope');
   assert.match(html, /document\.hidden/, 'y no consulta con la pestaña oculta');
 });
+
+test('#1161 DIN-15 /dinero: los mensajes de depósito, movimiento, arqueo y fecha salen junto a su formulario; renglones de 44 px y «Cargando…» al abrir', async () => {
+  const { readFileSync } = await import('node:fs');
+  const html = readFileSync('public/dinero.html', 'utf8').replace(/\r\n/g, '\n');
+  const forma = html.slice(html.indexOf('<form id="forma"'), html.indexOf('<h2>Pendiente de recoger</h2>'));
+  assert.match(forma, /<p id="estado-saldo" role="status"/, 'el estado del formulario de arriba vive en su sección');
+  const envio = html.slice(html.indexOf("$('forma').addEventListener('submit'"), html.indexOf("$('guardar-desde')"));
+  assert.doesNotMatch(envio, /aviso\([^)]*\)(?<!'estado-saldo'\))/, 'ningún mensaje del formulario va a «Pendiente de recoger»');
+  assert.match(envio, /aviso\(error\.message, true, 'estado-saldo'\)/);
+  assert.match(html, /aviso\(error\.message, true, 'estado-desde'\)/);
+  assert.match(html, /\.corte \{[^}]*min-height:44px/, 'todo el renglón del corte es el área de toque');
+  assert.match(html, /<div id="saldo"><p class="suave">Cargando…<\/p><\/div>/);
+  assert.match(html, /<div id="tiendas"><p class="suave">Cargando…<\/p><\/div>/);
+});
+
+test('DAT-04 (#1161): /api/dinero avisa de cajas con ventas o retiros sin corte de más de un día; al cortar esa caja desaparece', async () => {
+  const t = await montar();
+  const hace = (horas: number) => new Date(Date.now() - horas * 3_600_000).toISOString();
+  const venta = (caja: string, horas: number, tiendaVenta = 'soledad') => {
+    const en = hace(horas);
+    t.db.prepare(`insert into ventas (id, total, forma_pago, creado_en, registrado_en, tienda, caja) values (?, 1000, 'efectivo', ?, '', ?, ?)`)
+      .run(crypto.randomUUID(), en, tiendaVenta, caja);
+    return en;
+  };
+  const masVieja = venta('Caja 3', 30); venta('Salk 2', 26, 'salk'); venta('Caja 1', 2);   // la de Caja 1 es de hoy: todavía no avisa
+  t.db.prepare(`insert into retiros (id, caja, cajero, importe, motivo, creado_en) values (?, 'Caja 3', ?, 500, 'cambio', ?)`).run(crypto.randomUUID(), ANA, hace(29));
+  t.db.prepare(`insert into retiros (id, tipo, caja, cajero, importe, motivo, creado_en) values (?, 'terminal', '', ?, 500, 'terminal', ?)`).run(crypto.randomUUID(), DUENO, hace(40));   // de gerencia, sin caja
+  const sinCorte = async () => (await t.pedir('/api/dinero', undefined, 'GET')).cuerpo.sin_corte;
+  const antes = await sinCorte();
+  assert.deepEqual(antes.map((c: any) => [c.caja, c.tienda, c.ventas, c.retiros]), [['Caja 3', 'soledad', 1, 1], ['Salk 2', 'salk', 1, 0]]);
+  assert.equal(antes[0].desde, masVieja, 'desde lo más viejo sin cortar');
+  assert.equal(antes[0].ultimo_corte, null);
+  // Cortar Caja 3 barre su venta y su retiro: ya no avisa. Solo avisa: /api/dinero no cortó ni movió nada.
+  assert.equal(t.cuenta('cortes'), 0);
+  const corte = await t.pedir('/api/cortes', { id: crypto.randomUUID(), caja: 'Caja 3', efectivo_contado: 500, tarjeta_terminal: 0 });
+  assert.equal(corte.status, 201, JSON.stringify(corte.cuerpo));
+  assert.deepEqual((await sinCorte()).map((c: any) => c.caja), ['Salk 2']);
+  // finanzas lee /dinero: también ve el aviso.
+  t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values ('fin@prueba.mx', 'Fin', 'finanzas', 1, '', '', '')`).run();
+  t.como('fin@prueba.mx');
+  assert.deepEqual((await sinCorte()).map((c: any) => c.caja), ['Salk 2']);
+});

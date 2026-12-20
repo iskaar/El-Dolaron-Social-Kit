@@ -145,6 +145,18 @@ let procesando = false;
 let apagarCamara = null;
 const historial = [];
 
+// #1161: en una sucursal todo responde 403; en vez de «revisa la conexión» se dice que es solo de Soledad y se apaga el escáner.
+let soloSoledad = false;
+function avisarSoloSoledad() {
+  if (soloSoledad) return;
+  soloSoledad = true;
+  void detenerCamara();
+  document.querySelector('main').replaceChildren(h('section', { class: 'panel', role: 'alert' },
+    h('h2', {}, 'Esta pantalla es solo para Soledad'),
+    h('p', { class: 'nota' }, 'Mercado Libre se surte de las piezas de Soledad: aquí solo se confirma su vitrina. En tu tienda no hay nada que escanear.')));
+}
+const esDeSucursal = async (r) => r?.status === 403 && (await r.clone().json().catch(() => null))?.motivo_codigo === 'sucursal';
+
 let audioCtx = null;
 function feedback(ok) {
   try {
@@ -173,7 +185,8 @@ function feedback(ok) {
 
 async function cargarResumen() {
   const r = await fetch('/api/ml/piso/resumen').catch(() => null);
-  if (!r?.ok) return;
+  if (await esDeSucursal(r)) return avisarSoloSoledad();
+  if (!r?.ok) { $('regla-precio').textContent = 'No se pudo cargar la regla de precio. Recarga la página.'; return; }
   const d = await r.json().catch(() => null);
   if (!d) return;
   $('c-total').textContent = String(d.confirmadas_total ?? 0);
@@ -227,7 +240,7 @@ function agregarHistorial(ok, codigo, datos) {
 
 async function procesar(raw) {
   const codigo = String(raw ?? '').trim();
-  if (!codigo || procesando) return;
+  if (!codigo || procesando || soloSoledad) return;
   procesando = true;
   $('btn-confirmar').disabled = true;
   try {
@@ -307,6 +320,7 @@ const avisoMias = (texto) => { $('estado-mias').textContent = texto; };
 
 async function cargarMias() {
   const r = await fetch('/api/ml/piso/mias').catch(() => null);
+  if (await esDeSucursal(r)) return avisarSoloSoledad();
   const d = r?.ok ? await r.json().catch(() => null) : null;
   if (!d) return avisoMias('No se pudo cargar tu lista. Revisa la conexión.');
   $('n-mias').textContent = String(d.piezas.length);
@@ -325,7 +339,8 @@ function renglonMio(p, puedeEditar) {
       h('div', { class: 'nota' }, [p.marca || 'Sin marca', pesos(p.precio), `Existencias: ${p.stock}`, fecha].join(' · ')),
       h('div', { class: 'barra' },
         puedeEditar ? [cantidad, guardar] : null,
-        h('a', { class: 'boton', href: `/pieza?q=${encodeURIComponent(p.codigo)}` }, 'Editar'),
+        // #1161: /pieza es de quien edita inventario; a los demás les saldría «sin permiso».
+        puedeEditar ? h('a', { class: 'boton', href: `/pieza?q=${encodeURIComponent(p.codigo)}` }, 'Editar') : null,
         h('button', { type: 'button', class: 'peligro', onclick: () => void quitar(p) }, 'Borrar'))));
 }
 
@@ -370,5 +385,6 @@ async function quitar(p) {
 void cargarResumen();
 void cargarMias();
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

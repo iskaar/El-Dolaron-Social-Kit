@@ -15,11 +15,13 @@
  */
 
 import { correoADuenos } from './avisos.ts';
+import { pushATienda } from './push.ts';
 import { TIENDA_CENTRAL, puedeEditarInventario, type Usuario } from './cuentas.ts';
 import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
 import { tallaUs } from '../public/tallas.js';
 import { delDia, hoyTienda } from './reportes.ts';
 import { dimensionesImagen, mejorarFotoOficial } from './imagenes-upc.ts';
+import { coincidenPalabras } from './busqueda.ts';
 
 const API = 'https://api.mercadolibre.com';
 const AUTORIZACION = 'https://auth.mercadolibre.com.mx/authorization';
@@ -330,7 +332,7 @@ async function perfilML(env: Env): Promise<{ id: string; nickname: string; usaFa
 interface Pieza {
   id: string; codigo: string | null; nombre: string; categoria: string; marca: string; precio: number; precio_lista: number;
   estado_fisico: string; stock: number; destino: string; sin_inventario: number; estado_analisis: string; foto_key: string;
-  talla: string | null; upc: string | null; existencia_confirmada_en: string | null;
+  talla: string | null; upc: string | null; existencia_confirmada_en: string | null; portada_estado: string | null;
 }
 
 const productoDe = (p: Pieza) => ({
@@ -355,7 +357,7 @@ const faltaPiso = (stock: number, confirmada: string | null | undefined, verbo: 
 async function piezaPublicable(env: Env, id: string): Promise<{ ok: true; pieza: Pieza } | { ok: false; status: number; error: string }> {
   if (!ID_PIEZA.test(id)) return { ok: false, status: 404, error: 'La pieza no existe.' };
   const p = await env.DB.prepare(
-    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en
+    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado
      from productos where id = ?`,
   ).bind(id).first<Pieza>();
   if (!p) return { ok: false, status: 404, error: 'La pieza no existe.' };
@@ -567,23 +569,24 @@ async function estado(env: Env): Promise<Response> {
     user_product_seller: tags.includes('user_product_seller'),
     config: await config(env),
     faltan: faltantes(env),
-    // Para avisar al dueno: que empacar y que cancelar en ML.
+    // Para avisar al dueno: que empacar y que cancelar en ML. #1161: sin las ya marcadas en /avisos ni las de conflicto (esas se cancelan).
     ventas_sin_despachar: (await env.DB.prepare(
-      `select count(*) as n from ml_ventas where estado = 'descontada' and recibido_en >= ?`,
+      `select count(*) as n from ml_ventas where estado = 'descontada' and conflicto = 0 and atendida_en = '' and recibido_en >= ?`,
     ).bind(new Date(Date.now() - 7 * 86_400_000).toISOString()).first<{ n: number }>())?.n ?? 0,
     conflictos: await contarConflictos(env),
   });
 }
 
 const contarConflictos = async (env: Env) => (await env.DB.prepare(
-  `select count(*) as n from ml_ventas where conflicto = 1 and estado <> 'cancelada'`,
+  // #1161: la que alguien ya atendió en /avisos (canceló en ML o encontró la pieza) deja de contar.
+  `select count(*) as n from ml_ventas where conflicto = 1 and estado <> 'cancelada' and atendida_en = ''`,
 ).first<{ n: number }>())?.n ?? 0;
 
 /** Las ventas hechas en ML, las mas nuevas primero. `conflicto` = se vendio algo que en tienda ya no habia. */
 async function listarVentas(env: Env, url: URL): Promise<Response> {
   const pagina = Math.max(1, Math.floor(Number(url.searchParams.get('pagina') ?? 1)) || 1);
   const { results } = await env.DB.prepare(
-    `select v.order_id, v.ml_item_id, v.cantidad, v.descontado, v.estado, v.conflicto, v.recibido_en,
+    `select v.order_id, v.ml_item_id, v.cantidad, v.descontado, v.estado, v.conflicto, v.recibido_en, v.atendida_en,
             v.producto_id, p.codigo, p.nombre, p.marca, p.precio, m.permalink
      from ml_ventas v left join productos p on p.id = v.producto_id left join ml_publicaciones m on m.producto_id = v.producto_id
      order by v.recibido_en desc, v.order_id desc, v.ml_item_id
@@ -595,6 +598,7 @@ async function listarVentas(env: Env, url: URL): Promise<Response> {
       producto: { id: f.producto_id, codigo: f.codigo ?? null, nombre: f.nombre ?? '', marca: f.marca ?? '', precio: f.precio ?? 0 },
       cantidad: f.cantidad, descontado: f.descontado, estado: f.estado, conflicto: f.conflicto,
       recibido_en: f.recibido_en, permalink: f.permalink ?? '',
+      atendida_en: f.atendida_en ?? '',   // #1161: ya marcada en /avisos
     })),
     pendientes_conflicto: await contarConflictos(env),
     hay_mas: results.length > 50,
@@ -768,10 +772,9 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
       ? `(${PUBLICABLE} or m.producto_id is not null)`
       // Pendientes: publicables sin publicacion (o con una que fallo/cerro, para reintentar).
       : `${PUBLICABLE} and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')`;
-  // Cada palabra debe aparecer en nombre, codigo, marca o categoria (instr: sin comodines que escapar).
-  const palabras = (url.searchParams.get('q') ?? '').trim().slice(0, 80).split(/\s+/).filter(Boolean).slice(0, 8);
-  const busca = palabras.map(() =>
-    ` and instr(lower(coalesce(p.nombre, '') || ' ' || coalesce(p.codigo, '') || ' ' || coalesce(p.marca, '') || ' ' || coalesce(p.categoria, '')), lower(?)) > 0`).join('');
+  // Cada palabra debe aparecer en nombre, codigo, marca o categoria, sin acentos ni apostrofos (#1095; instr: sin comodines que escapar).
+  const busca = coincidenPalabras([`coalesce(p.nombre, '') || ' ' || coalesce(p.codigo, '') || ' ' || coalesce(p.marca, '') || ' ' || coalesce(p.categoria, '')`],
+    (url.searchParams.get('q') ?? '').trim().slice(0, 80));
   const min = Math.max(0, Math.floor(Number(url.searchParams.get('min') ?? 0)) || 0);
   const pisoFiltro = url.searchParams.get('piso') ?? '';
   const condicionPiso = pisoFiltro === 'pendiente'
@@ -787,10 +790,10 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
             (select coalesce(sum(v.cantidad), 0) from ml_ventas v
               where v.ml_item_id = m.ml_item_id and v.estado <> 'cancelada' and v.recibido_en >= ?) as ventas_7d
      from productos p left join ml_publicaciones m on m.producto_id = p.id
-     where (${donde})${busca}${min ? ' and p.stock >= ?' : ''}${condicionPiso}
+     where (${donde})${busca.sql ? ` and ${busca.sql}` : ''}${min ? ' and p.stock >= ?' : ''}${condicionPiso}
      order by ${orden}, p.id
      limit 51 offset ?`,
-  ).bind(new Date(Date.now() - DIAS_VISITAS * 86_400_000).toISOString(), ...palabras, ...(min ? [min] : []), (pagina - 1) * 50).all<Record<string, any>>();
+  ).bind(new Date(Date.now() - DIAS_VISITAS * 86_400_000).toISOString(), ...busca.args, ...(min ? [min] : []), (pagina - 1) * 50).all<Record<string, any>>();
   return json({
     piezas: results.slice(0, 50).map((f) => ({
       producto: {
@@ -1136,7 +1139,13 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
     const fotoR2 = await env.FOTOS.get(p.foto_key);
     const bytesFoto = fotoR2 ? await fotoR2.arrayBuffer() : null;
     // Medidas y diagnostico van sobre la miniatura: la primera adicional si la hay.
-    const extras = await fotosExtra(env, p.id);
+    let extras = await fotosExtra(env, p.id);
+    if (extras.length === 0 && p.portada_estado === 'oficial' && bytesFoto) {
+      const dim = dimensionesImagen(new Uint8Array(bytesFoto));
+      if (dim && (dim.ancho < 500 || dim.alto < 500) && await mejorarFotoOficial(env, p.id, p.upc)) {
+        extras = await fotosExtra(env, p.id);
+      }
+    }
     const miniaturaR2 = extras.length ? await env.FOTOS.get(extras[0]) : null;
     const bytesMiniatura = miniaturaR2 ? await miniaturaR2.arrayBuffer() : bytesFoto;
 
@@ -1409,12 +1418,26 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
         if (delDominio) categoria = String(delDominio.category_id);
       }
     } else {
-      for (const llave of [...await fotosExtra(env, p.id), p.foto_key]) {
-        const foto = await env.FOTOS.get(llave);
-        if (!foto) throw errorLocal(409, 'sin_foto', 'La foto de la pieza no está en el almacén.');
+      const extras = await fotosExtra(env, p.id);
+      const origFoto = extras.length ? await env.FOTOS.get(p.foto_key) : null;
+      const origBuf = origFoto ? await origFoto.arrayBuffer() : null;
+      const origDim = origBuf ? dimensionesImagen(new Uint8Array(origBuf)) : null;
+      const origChica = Boolean(origDim && (origDim.ancho < 500 || origDim.alto < 500));
+      const llaves = extras.length && origChica ? extras : [...extras, p.foto_key];
+      for (const llave of llaves) {
+        let bytes: ArrayBuffer;
+        let tipo: string;
+        if (llave === p.foto_key && origFoto && origBuf) {
+          bytes = origBuf;
+          tipo = origFoto.httpMetadata?.contentType || 'image/jpeg';
+        } else {
+          const foto = await env.FOTOS.get(llave);
+          if (!foto) throw errorLocal(409, 'sin_foto', 'La foto de la pieza no está en el almacén.');
+          bytes = await foto.arrayBuffer();
+          tipo = foto.httpMetadata?.contentType || 'image/jpeg';
+        }
         const formulario = new FormData();
-        const tipo = foto.httpMetadata?.contentType || 'image/jpeg';
-        formulario.append('file', new Blob([await foto.arrayBuffer()], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
+        formulario.append('file', new Blob([bytes], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
         const subida = await mlFetch(env, '/pictures/items/upload', { method: 'POST', body: formulario });
         pictures.push({ id: String(subida?.id) });
       }
@@ -1607,6 +1630,11 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
           if (f.estado === 'activa' || f.estado === 'error') {
             if (ml.status === 'active') await poner_ml({ status: 'paused' });
             await poner(f.producto_id, 'pausada_por_venta');
+          } else if (ml.status === 'active') {
+            // #1161: pausada, pausada_por_venta o vendida, sin pieza, y alguien la reactivo en ML: se pausa allá
+            // (si no, se vende sin pieza). Queda pausada_por_venta para que vuelva sola con existencias; vendida se queda.
+            await poner_ml({ status: 'paused' });
+            if (f.estado === 'pausada') await poner(f.producto_id, 'pausada_por_venta');
           }
         } else if ((f.estado === 'pausada_por_venta' || f.estado === 'vendida') && piso) {
           // #727: con menos de 3 y sin confirmacion en piso no se reactiva sola (p. ej. al cancelarse la orden); queda pausada y avisa.
@@ -1700,10 +1728,10 @@ export async function procesarOrden(env: Env, orden: any): Promise<string[]> {
         // se pidio cancelar en ML, no sacarla: esa cancelacion es la esperada y no vuelve.
         // 'recibida' (murio antes del batch de pago) nunca desconto: solo se cierra, para que
         // /avisos no la siga pidiendo empacar.
+        // #1161: atendida_por se conserva: dice si alguien la habia apartado (hay que regresarla) o no (no hay nada que hacer).
         env.DB.prepare(
           `update ml_ventas set estado = 'cancelada',
-             atendida_en = case when conflicto then atendida_en else '' end,
-             atendida_por = case when conflicto then atendida_por else '' end
+             atendida_en = case when conflicto then atendida_en else '' end
            where order_id = ? and ml_item_id = ? and estado in ('recibida', 'descontada')`,
         ).bind(...llave),
       ]);
@@ -1905,6 +1933,12 @@ async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: nu
        where v.order_id = ? and v.ml_item_id = ?`,
     ).bind(ordenId, itemId).first<{ nombre: string; codigo: string; cantidad: number; conflicto: number }>();
     if (!v) return;
+    // #1161: quien empaca es la caja de Soledad; push a sus dispositivos con avisos activos (los dueños ya tienen el correo).
+    await pushATienda(env, TIENDA_CENTRAL,
+      `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo}`,
+      v.conflicto ? `${v.nombre}: ya no había en tienda. Cancela la venta en Mercado Libre.` : `${v.nombre}: sácala del piso y empácala.`,
+      { ruta: '/avisos', gerencia: false })
+      .catch((error) => console.error(JSON.stringify({ mensaje: 'push de venta ML fallido', orden: ordenId, error: String(error) })));
     await correoADuenos(env,
       `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo} ${v.nombre}`,
       [
@@ -1925,7 +1959,7 @@ async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: nu
 /** Las ventas de ML que nadie ha atendido, la mas vieja primero. Lo ve la caja. */
 export async function avisosPendientes(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `select v.order_id, v.ml_item_id, v.producto_id, v.cantidad, v.estado, v.conflicto, v.recibido_en, p.codigo, p.nombre
+    `select v.order_id, v.ml_item_id, v.producto_id, v.cantidad, v.estado, v.conflicto, v.recibido_en, v.atendida_por, p.codigo, p.nombre
      from ml_ventas v left join productos p on p.id = v.producto_id
      where v.atendida_en = '' order by v.recibido_en, v.order_id, v.ml_item_id`,
   ).all<Record<string, any>>();
@@ -1934,6 +1968,8 @@ export async function avisosPendientes(env: Env): Promise<Response> {
       order_id: f.order_id, ml_item_id: f.ml_item_id, producto_id: f.producto_id,
       codigo: f.codigo ?? '', nombre: f.nombre ?? '', cantidad: f.cantidad,
       estado: f.estado, conflicto: !!f.conflicto, recibido_en: f.recibido_en,
+      // #1161: cancelada despues de que alguien la marco «Ya la aparté»: hay que regresarla al piso.
+      apartada: f.estado === 'cancelada' && !!f.atendida_por,
     })),
   });
 }
@@ -1946,13 +1982,20 @@ export async function atenderVentaML(env: Env, orden: string, item: string, corr
   return r.meta.changes ? json({ ok: true }) : json({ error: 'Alguien más ya la atendió. Recarga la lista.' }, 409);
 }
 
-/** Respaldo de las notificaciones perdidas: las ordenes del vendedor de las ultimas 24 h. */
+/**
+ * Respaldo de las notificaciones perdidas: las ordenes del vendedor creadas en las ultimas 24 h y (#1161) las
+ * actualizadas en ese lapso, para el pago de OXXO o la cancelacion de una orden vieja cuyo aviso nunca llego.
+ * La segunda busqueda es aparte: si ML la rechaza, la de siempre ya corrio. procesarOrden es idempotente.
+ */
 async function traerOrdenesRecientes(env: Env, vendedor: string): Promise<string[]> {
   const desde = new Date(Date.now() - 24 * 3_600_000).toISOString().replace('Z', '-00:00');
-  // ponytail: una sola pagina (50 ordenes); sobra para una tienda de piezas unicas.
-  const r = await mlFetch(env, `/orders/search?seller=${vendedor}&order.date_created.from=${encodeURIComponent(desde)}&sort=date_desc`);
+  // ponytail: una sola pagina (50 ordenes) por busqueda; sobra para una tienda de piezas unicas.
+  const buscar = (filtro: string) => mlFetch(env, `/orders/search?seller=${vendedor}&${filtro}=${encodeURIComponent(desde)}&sort=date_desc`);
   const tocados: string[] = [];
-  for (const orden of Array.isArray(r?.results) ? r.results : []) tocados.push(...await procesarOrden(env, orden));
+  const procesar = async (r: any) => { for (const orden of Array.isArray(r?.results) ? r.results : []) tocados.push(...await procesarOrden(env, orden)); };
+  await procesar(await buscar('order.date_created.from'));
+  try { await procesar(await buscar('order.date_last_updated.from')); }
+  catch (error) { console.error(JSON.stringify({ mensaje: 'ordenes actualizadas de ML', error: String(error) })); }
   return tocados;
 }
 
@@ -1962,11 +2005,14 @@ async function traerOrdenesRecientes(env: Env, vendedor: string): Promise<string
  */
 async function reintentarAvisos(env: Env): Promise<void> {
   const hace = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-  // ponytail: sin contador de intentos; un aviso roto se repite cada 15 min por 7 dias, 20 por corrida.
+  // ponytail: sin contador de intentos; un aviso roto se repite por 7 dias, 20 por corrida. #1161: primero el que lleva
+  // mas tiempo sin intentarse (cada intento pone procesado_en), asi 20 avisos rotos no tapan a uno nuevo que fallo.
   const { results } = await env.DB.prepare(
-    `select id from ml_notificaciones where (error != '' or procesado_en = '') and recibido_en between ? and ? order by id limit 20`,
+    `select id from ml_notificaciones where (error != '' or procesado_en = '') and recibido_en between ? and ? order by procesado_en, id limit 20`,
   ).bind(hace(7 * 24 * 60), hace(5)).all<{ id: number }>();
   for (const { id } of results) await procesarNotificacion(env, id);
+  // #1161: la bitacora crecia sin fin (un aviso por cada cambio de articulo); lo procesado sin error de mas de 30 dias se borra.
+  await env.DB.prepare(`delete from ml_notificaciones where error = '' and procesado_en <> '' and recibido_en < ?`).bind(hace(30 * 24 * 60)).run();
 }
 
 /** El cron (cada 15 min): avisos fallidos, ordenes perdidas y luego conciliacion. No hace nada sin cuenta conectada. */
@@ -2094,7 +2140,7 @@ interface FilaLote extends Pieza { portada_estado: string | null }
 function leerOpcionesLote(cuerpo: Record<string, unknown> | null, limiteDefecto: number, limiteMax: number) {
   const precioMinimo = cuerpo?.precio_minimo === undefined ? LOTE_PRECIO_DEFECTO : Number(cuerpo.precio_minimo);
   if (!Number.isInteger(precioMinimo) || precioMinimo < PRECIO_MINIMO || precioMinimo > 10_000_000) {
-    return { error: 'El precio mínimo de tienda debe ser un entero en centavos de al menos $35.' as const };
+    return { error: 'El precio mínimo en Mercado Libre debe ser un entero en centavos de al menos $35.' as const };
   }
   const limite = cuerpo?.limite === undefined ? limiteDefecto : Number(cuerpo.limite);
   if (!Number.isInteger(limite) || limite < 1 || limite > limiteMax) {
@@ -2233,7 +2279,7 @@ async function colaPisoLote(env: Env, request: Request): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
   const precioMinimo = cuerpo?.precio_minimo === undefined ? LOTE_PRECIO_DEFECTO : Number(cuerpo.precio_minimo);
   if (!Number.isInteger(precioMinimo) || precioMinimo < PRECIO_MINIMO || precioMinimo > 10_000_000) {
-    return json({ error: 'El precio mínimo de tienda debe ser un entero en centavos de al menos $35.' }, 400);
+    return json({ error: 'El precio mínimo en Mercado Libre debe ser un entero en centavos de al menos $35.' }, 400);
   }
   const limite = cuerpo?.limite === undefined ? 60 : Number(cuerpo.limite);
   if (!Number.isInteger(limite) || limite < 1 || limite > 200) {
@@ -2696,7 +2742,8 @@ async function confirmarEscaneoPisoML(
 /** GET /api/ml/piso/resumen (#1076): conteo de piezas confirmadas en piso (sin publicar) para el equipo. */
 async function resumenPisoML(env: Env, usuario: Usuario | null, tienda: string): Promise<Response> {
   if (!usuario?.roles.includes('dueno') && tienda && tienda !== TIENDA_CENTRAL) {
-    return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.' }, 403);
+    // #1161: motivo_codigo (como en confirmar) para que /piso diga que es solo de Soledad y no «revisa la conexión».
+    return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.', motivo_codigo: 'sucursal' }, 403);
   }
   const [inicioDia, finDia] = delDia(hoyTienda());
   const cfg = await config(env);
@@ -2724,7 +2771,7 @@ async function resumenPisoML(env: Env, usuario: Usuario | null, tienda: string):
  */
 async function misConfirmacionesPiso(env: Env, usuario: Usuario | null, correo: string, tienda: string): Promise<Response> {
   const gerencia = Boolean(usuario?.roles.includes('dueno'));
-  if (!gerencia && tienda && tienda !== TIENDA_CENTRAL) return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.' }, 403);
+  if (!gerencia && tienda && tienda !== TIENDA_CENTRAL) return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.', motivo_codigo: 'sucursal' }, 403);
   // ponytail: tope de 500, paginar si alguien confirma más.
   const { results } = await env.DB.prepare(
     `select id, codigo, nombre, marca, precio, stock, existencia_confirmada_en as confirmada_en, existencia_confirmada_por as confirmada_por

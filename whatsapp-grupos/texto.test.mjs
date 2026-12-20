@@ -12,3 +12,11 @@ test('en producción el texto es el mismo de /vender: nombre con remate, talla, 
 test('en prueba la primera línea dice a qué tienda habría ido', () => {
   assert.match(textoPieza(pieza, { modo: 'prueba', tienda: 'romero' }), /^\[Prueba · Coronel Romero\]\nZapatos/);
 });
+
+test('#1152: con el número del asistente, termina con el enlace «Lo quiero» de ESA pieza; sin él no cambia', () => {
+  const base = textoPieza(pieza, { modo: 'produccion', tienda: 'romero' });
+  assert.equal(textoPieza(pieza, { modo: 'produccion', tienda: 'romero', asistente: '' }), base);
+  assert.equal(textoPieza(pieza, { modo: 'produccion', tienda: 'romero', asistente: '5214440000000' }),
+    `${base}\n\nLo quiero 👉 https://wa.me/5214440000000?text=Quiero%20la%20ED-007243`);
+  assert.match(textoPieza(pieza, { modo: 'prueba', tienda: 'romero', asistente: '5214440000000' }), /^\[Prueba · Coronel Romero\]\nZapatos[^]*\?text=Quiero%20la%20ED-007243$/);
+});

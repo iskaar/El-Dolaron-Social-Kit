@@ -7,6 +7,8 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<!-- #1161: la computadora de caja cuenta con el PIN de quien cuenta (como /retos) -->
+<script src="/cajero.js"></script>
 <style>
   :root { --azul:#16366B; --rojo:#D72B32; --amarillo:#FFD447; --linea:#dfe3ea; }
   * { box-sizing: border-box; }
@@ -35,18 +37,24 @@
   .aviso { font-size: 13px; color: var(--rojo); min-height: 1em; margin-top: 8px; }
   .vacio { color: #5b6478; font-size: 14px; }
   body:not(.dueno) .solo-dueno { display: none; }
+  header .tienda { font-size: 14px; background: rgba(255,255,255,.15); border-radius: 999px; padding: 4px 10px; }
+  tr.leida { background: #fff7d6; }
+  .elegir { display: flex; gap: 8px; align-items: center; margin: 0 0 12px; font-size: 14px; }
+  button, select, input[type=number] { min-height: 44px; }
 </style>
 </head>
 <body>
 <header>
   <h1>Conteo de alto valor</h1>
+  <span class="tienda" id="tienda-conteo" hidden></span>
   <a href="/">← Inicio</a>
-  <a href="/admin">Admin →</a>
+  <a href="/admin" id="admin" hidden>Admin →</a>
 </header>
 <main>
   <section class="panel">
     <h2>Contar</h2>
-    <p class="ayuda">Cuenta cada pieza de alto valor en existencia y escribe la cantidad que hay en el piso. Luego revisa el conteo.</p>
+    <label class="elegir solo-dueno" for="tienda" id="elegir-tienda">Tienda que se cuenta <select id="tienda"></select></label>
+    <p class="ayuda">Cuenta cada pieza de alto valor en existencia y escribe la cantidad que hay en el piso, o escanea su etiqueta: cada lectura suma 1. Lo contado se guarda en este aparato hasta terminar el día. Luego revisa el conteo.</p>
     <div class="tabla" id="piezas"><p class="vacio">Cargando…</p></div>
     <div class="acciones">
       <button id="revisar" type="button">Revisar conteo</button>
@@ -65,7 +73,9 @@
     <div class="tabla" id="ajustes"></div>
   </section>
 </main>
-<script>
+<script type="module">
+import { escucharLector } from '/lector.js';
+import { sumarLectura, llaveConteo, guardarAvance, leerAvance } from '/conteo-lectura.js';
 const $ = (selector) => document.querySelector(selector);
 const esc = (texto) => String(texto ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pesos = (centavos) => (centavos / 100).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
@@ -76,6 +86,11 @@ const MOTIVOS_TEXTO = { fusion: 'Fusión', descarte: 'Descarte', hallada_en_caja
 let piezas = [];
 let faltantesActuales = [];
 let esDueno = false;
+let tiendas = [];
+// #1161: la tienda que se cuenta. Gerencia la elige (`?tienda=`); las demás cuentas cuentan la de su cuenta y el servidor ignora el parámetro.
+let tienda = '';
+const conTienda = (ruta) => (esDueno && tienda ? `${ruta}?tienda=${encodeURIComponent(tienda)}` : ruta);
+const nombreTienda = (clave) => tiendas.find((t) => t.clave === clave)?.nombre ?? clave ?? '';
 // Un folio por intento de ajuste: reintentar con el mismo no descuenta dos veces (#480).
 const folios = new Map();
 
@@ -92,25 +107,34 @@ async function pedir(ruta, metodo = 'GET', cuerpo) {
 
 const aviso = (texto) => { $('#aviso').textContent = texto; };
 
+// #1161: lo contado sobrevive a una recarga o a que se bloquee el teléfono: se guarda por tienda y día de tienda.
+const llave = () => llaveConteo(tienda);
+const contadosEnPantalla = () => Object.fromEntries([...document.querySelectorAll('[data-contado]')].map((c) => [c.dataset.contado, c.value]));
+const guardar = () => guardarAvance(localStorage, llave(), contadosEnPantalla());
+
 function pintarPiezas() {
   if (!piezas.length) {
     $('#piezas').innerHTML = '<p class="vacio">No hay piezas de alto valor en existencia.</p>';
     return;
   }
+  const avance = leerAvance(localStorage, llave(), piezas);
+  // #1161: la miniatura para todas las cuentas (antes solo gerencia, de cuando la caja no veía fotos); sin foto, se quita sola.
   const filas = piezas.map((p) => `
-    <tr>
-      ${esDueno ? `<td><img class="miniatura" src="/api/foto/${esc(p.id)}" alt="" loading="lazy" onerror="this.remove()"></td>` : ''}
+    <tr data-fila="${esc(p.id)}">
+      <td><img class="miniatura" src="/api/foto/${esc(p.id)}" alt="" loading="lazy" onerror="this.remove()"></td>
       <td>${esc(p.codigo)}</td>
       <td>${esc(p.nombre) || '<span class="vacio">sin nombre</span>'}</td>
       <td class="num">${pesos(p.precio)}</td>
       <td class="num" data-sistema="${esc(p.id)}">${esc(p.stock)}</td>
-      <td class="num"><input type="number" min="0" max="9999" inputmode="numeric" data-contado="${esc(p.id)}" aria-label="Contado de ${esc(p.codigo)}"></td>
+      <td class="num"><input type="number" min="0" max="9999" inputmode="numeric" data-contado="${esc(p.id)}" value="${esc(avance[p.id] ?? '')}" aria-label="Contado de ${esc(p.codigo)}"></td>
     </tr>`).join('');
   $('#piezas').innerHTML = `
     <table>
-      <thead><tr>${esDueno ? '<th></th>' : ''}<th>Código</th><th>Pieza</th><th class="num">Precio</th><th class="num">Sistema</th><th class="num">Contado</th></tr></thead>
+      <thead><tr><th></th><th>Código</th><th>Pieza</th><th class="num">Precio</th><th class="num">Sistema</th><th class="num">Contado</th></tr></thead>
       <tbody>${filas}</tbody>
     </table>`;
+  const n = Object.keys(avance).length;
+  if (n) aviso(`Se recuperó lo contado hoy en este aparato: ${n} de ${piezas.length} piezas.`);
 }
 
 function pintarFaltantes() {
@@ -138,7 +162,7 @@ function pintarFaltantes() {
       <thead><tr><th>Código</th><th>Pieza</th><th class="num">Sistema</th><th class="num">Contado</th><th class="num">Faltan</th><th class="solo-dueno"></th></tr></thead>
       <tbody>${filas}</tbody>
     </table></div>
-    ${esDueno ? '' : '<p class="vacio">Avísale a gerencia para aplicar el ajuste.</p>'}`;
+    ${esDueno ? '' : '<div class="acciones"><button type="button" id="avisar">Avisar a gerencia</button><span class="vacio" id="avisado" role="status"></span></div>'}`;
 }
 
 async function cargarAjustes() {
@@ -146,10 +170,11 @@ async function cargarAjustes() {
   const filas = await pedir('/api/conteo/ajustes');
   $('#ajustes').innerHTML = filas.length ? `
     <table>
-      <thead><tr><th>Cuándo</th><th>Pieza</th><th>Motivo</th><th class="num">Antes</th><th class="num">Después</th><th>Quién</th></tr></thead>
+      <thead><tr><th>Cuándo</th><th>Tienda</th><th>Pieza</th><th>Motivo</th><th class="num">Antes</th><th class="num">Después</th><th>Quién</th></tr></thead>
       <tbody>${filas.map((a) => `
         <tr>
           <td>${esc(fecha(a.ajustado_en))}</td>
+          <td>${esc(nombreTienda(a.tienda || tiendas[0]?.clave))}</td>
           <td>${esc(a.codigo)} ${esc(a.nombre)}</td>
           <td>${esc(MOTIVOS_TEXTO[a.motivo] ?? a.motivo)}</td>
           <td class="num">${esc(a.antes)}</td>
@@ -159,16 +184,18 @@ async function cargarAjustes() {
     </table>` : '<p class="vacio">Sin ajustes en los últimos 30 días.</p>';
 }
 
+const conteosEnPantalla = () => [...document.querySelectorAll('[data-contado]')]
+  .filter((c) => c.value !== '').map((c) => ({ producto_id: c.dataset.contado, contado: Number(c.value) }));
+
 $('#revisar').addEventListener('click', async () => {
   aviso('');
-  const campos = [...document.querySelectorAll('[data-contado]')];
-  const conteos = campos.filter((c) => c.value !== '').map((c) => ({ producto_id: c.dataset.contado, contado: Number(c.value) }));
+  const conteos = conteosEnPantalla();
   if (conteos.length < piezas.length) {
     aviso(`Falta contar ${piezas.length - conteos.length} de ${piezas.length} piezas.`);
     return;
   }
   try {
-    const { faltantes } = await pedir('/api/conteo', 'POST', { conteos });
+    const { faltantes } = await pedir(conTienda('/api/conteo'), 'POST', { conteos });
     faltantesActuales = faltantes;
     folios.clear();
     pintarFaltantes();
@@ -177,7 +204,37 @@ $('#revisar').addEventListener('click', async () => {
   }
 });
 
+$('#piezas').addEventListener('input', guardar);
+
+// #1161: escanear la etiqueta ED- suma 1 a su renglón (fuera de los campos: ahí se escribe a mano).
+escucharLector(({ codigo }) => {
+  const r = sumarLectura(piezas, contadosEnPantalla(), codigo);
+  if (!r) { aviso(`${codigo}: no es de alto valor o no es de esta tienda.`); return; }
+  const campo = document.querySelector(`[data-contado="${CSS.escape(r.id)}"]`);
+  campo.value = String(r.contado);
+  guardar();
+  for (const fila of document.querySelectorAll('tr.leida')) fila.classList.remove('leida');
+  const fila = document.querySelector(`[data-fila="${CSS.escape(r.id)}"]`);
+  fila?.classList.add('leida'); fila?.scrollIntoView?.({ block: 'nearest' });
+  const pieza = piezas.find((p) => p.id === r.id);
+  aviso(`${pieza.codigo}: ${r.contado} contadas.`);
+});
+
 $('#faltantes').addEventListener('click', async (evento) => {
+  const avisar = evento.target.closest('#avisar');
+  if (avisar) {
+    // #1161: el aviso a gerencia es explícito (un push con quién contó, la tienda y cuántas faltan); repetirlo solo repite el aviso.
+    avisar.disabled = true;
+    try {
+      const { avisados } = await pedir(conTienda('/api/conteo'), 'POST', { conteos: conteosEnPantalla(), avisar: true });
+      $('#avisado').textContent = avisados ? 'Gerencia ya recibió el aviso.' : 'No se pudo avisar: gerencia no tiene avisos activos. Díselo en persona.';
+    } catch (error) {
+      aviso(error.message);
+    } finally {
+      avisar.disabled = false;
+    }
+    return;
+  }
   const boton = evento.target.closest('[data-ajustar]');
   if (!boton) return;
   const id = boton.dataset.ajustar;
@@ -190,7 +247,7 @@ $('#faltantes').addEventListener('click', async (evento) => {
   boton.disabled = true;
   try {
     if (!folios.has(id)) folios.set(id, crypto.randomUUID());
-    const { antes, despues } = await pedir('/api/conteo/ajustes', 'POST', { id: folios.get(id), producto_id: id, cantidad: faltante.faltan, motivo, esperado: faltante.sistema });
+    const { antes, despues } = await pedir(conTienda('/api/conteo/ajustes'), 'POST', { id: folios.get(id), producto_id: id, cantidad: faltante.faltan, motivo, esperado: faltante.sistema });
     folios.delete(id);
     boton.textContent = `Ajustado: ${antes} → ${despues}`;
     document.querySelector(`[data-sistema="${CSS.escape(id)}"]`).textContent = despues;
@@ -203,13 +260,36 @@ $('#faltantes').addEventListener('click', async (evento) => {
   }
 });
 
+async function cargarPiezas() {
+  $('#tienda-conteo').textContent = tienda ? `Tienda: ${nombreTienda(tienda)}` : '';
+  $('#tienda-conteo').hidden = !tienda;
+  faltantesActuales = [];
+  $('#faltantes').innerHTML = '<p class="vacio">Aún no hay revisión.</p>';
+  piezas = await pedir(conTienda('/api/conteo'));
+  pintarPiezas();
+}
+
+$('#tienda').addEventListener('change', async () => {
+  tienda = $('#tienda').value;
+  history.replaceState(null, '', `${location.pathname}?tienda=${encodeURIComponent(tienda)}`);
+  aviso('');
+  try { await cargarPiezas(); } catch (error) { $('#piezas').innerHTML = ''; aviso(error.message); }
+});
+
 (async () => {
   try {
     const yo = await pedir('/api/yo');
     esDueno = !!yo.usuario?.roles?.includes('dueno');
     document.body.classList.toggle('dueno', esDueno);
-    piezas = await pedir('/api/conteo');
-    pintarPiezas();
+    tiendas = yo.tiendas ?? [];
+    $('#admin').hidden = !(esDueno || yo.usuario?.roles?.includes('capturista'));   // /admin es de captura: a la caja la llevaba a «sin acceso»
+    const pedida = new URLSearchParams(location.search).get('tienda');
+    tienda = esDueno && tiendas.some((t) => t.clave === pedida) ? pedida : yo.tienda || '';
+    if (esDueno) {
+      $('#tienda').innerHTML = tiendas.map((t) => `<option value="${esc(t.clave)}">${esc(t.nombre)}</option>`).join('');
+      $('#tienda').value = tienda;
+    }
+    await cargarPiezas();
     await cargarAjustes();
   } catch (error) {
     $('#piezas').innerHTML = '';
@@ -217,5 +297,6 @@ $('#faltantes').addEventListener('click', async (evento) => {
   }
 })();
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

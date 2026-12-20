@@ -4,8 +4,15 @@ import { textoWhatsApp } from '../app/public/vender.js';
 
 const NOMBRES = { soledad: 'Soledad', romero: 'Coronel Romero', salk: 'Av. Salk' };
 
-/** En modo prueba todo cae en un solo grupo: la primera línea dice a qué tienda habría ido. */
-export function textoPieza(pieza, { modo, tienda }) {
-  const texto = textoWhatsApp([pieza]);
+/** #1152: abre el chat con el asistente oficial con el mensaje ya escrito y el código de la pieza. */
+export const enlaceLoQuiero = (asistente, codigo) => `https://wa.me/${asistente}?text=${encodeURIComponent(`Quiero la ${codigo}`)}`;
+
+/**
+ * En modo prueba todo cae en un solo grupo: la primera línea dice a qué tienda habría ido.
+ * Con `asistente` (config `whatsapp_asistente`) el texto termina con el enlace «Lo quiero»; sin él queda igual que /vender.
+ */
+export function textoPieza(pieza, { modo, tienda, asistente = '' }) {
+  const base = textoWhatsApp([pieza]);
+  const texto = asistente ? `${base}\n\nLo quiero 👉 ${enlaceLoQuiero(asistente, pieza.codigo)}` : base;
   return modo === 'prueba' ? `[Prueba · ${NOMBRES[tienda] ?? tienda}]\n${texto}` : texto;
 }

@@ -8,7 +8,7 @@
  */
 
 import { cajaDe } from './corte.ts';
-import { TIENDA_CENTRAL, TIENDAS, esTienda, tiendaDeCaja, cajasDe, type Tienda } from './cuentas.ts';
+import { TIENDA_CENTRAL, TIENDAS, esTienda, esRevendedora, leerRoles, tiendaDeCaja, cajasDe, type Tienda, type Usuario } from './cuentas.ts';
 import { sentenciasMover, esExistenciaInsuficiente, enTiendaSql } from './existencias.ts';
 import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
 import { sumarMeses } from './dolarones.ts';
@@ -18,11 +18,24 @@ import { sentenciasVale } from './vales.ts';
 import { envioDe, anticipoMinimoDe, ANTICIPO, viernesDeEnvio, claveRastreoDe } from '../public/venta.js';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { hayReportePendiente, reportesDe, reportesPendientes, rechazarPago } from './pagos-reportados.ts';
+import { avisarChat, textoPagoConfirmado } from './whatsapp-cliente.ts';
 import { gananciasDe, mesesDe, inicioMesTienda, codigoDeRespuesta } from '../public/vender.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FORMAS_PAGO = new Set(['efectivo', 'tarjeta', 'transferencia']);
 export const DIAS_APARTADO = 7;
+/** Días de apartado para recoger por tienda (cuando /cm no ha guardado un valor propio). */
+export const DIAS_APARTADO_TIENDA: Partial<Record<Tienda, number>> = { salk: 15 };
+export const claveDiasApartado = (tienda: Tienda) => `apartado_dias_${tienda}`;
+export const diasApartadoBase = (tienda: Tienda) => DIAS_APARTADO_TIENDA[tienda] ?? DIAS_APARTADO;
+/** Días vigentes para un apartado para recoger en `tienda`; envío y otros modos siguen con `DIAS_APARTADO`. */
+export async function diasApartadoDe(env: Env, tienda: string | null | undefined, entrega: string): Promise<number> {
+  if (entrega !== 'tienda' || !tienda || !esTienda(tienda)) return DIAS_APARTADO;
+  const fila = await env.DB.prepare('select valor from config where clave = ?')
+    .bind(claveDiasApartado(tienda)).first<{ valor: string }>();
+  const n = Number(fila?.valor);
+  return Number.isInteger(n) && n >= 1 && n <= 90 ? n : diasApartadoBase(tienda);
+}
 /**
  * #1010: el plazo en días termina en el ÚLTIMO milisegundo del día de tienda (UTC-6 fijo) `dias` días después del día de `momento`.
  * No es la medianoche siguiente: `vence_en <= ahora` del cron sigue falso todo ese día (hasta su último ms), y la fecha que ven la caja y el cliente (zona
@@ -180,7 +193,7 @@ export async function enPedido(env: Env, productoId: string): Promise<boolean> {
 export async function sentenciasDePedido(env: Env, p: {
   pedidoId: string; ventaId: string; anticipo: number; ahora: string; tienda: string;
   total: number; porPagar: number; lineas: { producto_id: string; cantidad: number; precio: number }[];
-}): Promise<{ ok: true; sentencias: D1PreparedStatement[] } | { ok: false; error: string; status: number }> {
+}): Promise<{ ok: true; sentencias: D1PreparedStatement[]; acreditada: string } | { ok: false; error: string; status: number }> {
   const pedido = await env.DB.prepare('select saldo, saldo_vence_en, estado, entrega, revision, liquidado_en, recoge_en, id, vendedora from pedidos where id = ?')
     .bind(p.pedidoId).first<{ id: string; vendedora: string; saldo: number; saldo_vence_en: string; estado: string; entrega: string; revision: number; liquidado_en: string | null; recoge_en: string }>();
   if (!pedido) return { ok: false, status: 409, error: 'El pedido no existe.' };
@@ -222,6 +235,9 @@ export async function sentenciasDePedido(env: Env, p: {
     return { ok: false, status: 409, error: 'El saldo del pedido cambió. Vuelve a cargarlo.' };
   return {
     ok: true,
+    // #1142: el ticket que liquida un apartado se acredita a la tienda que atendió al cliente; el que solo gasta un saldo a favor (pedido cancelado o
+    // vencido, que ya no se entrega) es una venta de mostrador de la caja que cobra.
+    acreditada: pedido.estado === 'apartado' ? await tiendaAtendio(env, p.pedidoId) ?? p.tienda : p.tienda,
     sentencias: [
       ...devolverApartado(env, p.pedidoId, p.ahora),
       env.DB.prepare(
@@ -239,6 +255,26 @@ export async function sentenciasDePedido(env: Env, p: {
   };
 }
 
+/**
+ * #1142: la tienda que ATENDIÓ al cliente de un pedido, y a la que se acredita su venta (ventas.tienda_acreditada). Mismo criterio de #920 (`deTienda`)
+ * pero hacia una sola tienda y sin mirar `recoge_en` salvo al final: (1) la tienda de la caja que lo levantó; (2) sin caja, la tienda de la cuenta de
+ * personal que lo levantó desde /vender (sin tienda = Soledad, como `tiendaDe`); (3) revendedora externa sin tienda, portal y pago en línea: nadie de una
+ * tienda atendió, se acredita a la que entrega (`recoge_en`). Todo sale del pedido en el servidor; el navegador no lo propone.
+ */
+export function tiendaQueAtendio(p: { caja: string; recoge_en: string }, cuenta: { tienda: string; roles: string } | null): string {
+  if (p.caja) return tiendaDeCaja(p.caja);
+  if (esTienda(cuenta?.tienda)) return cuenta!.tienda;
+  if (cuenta && !esRevendedora({ activo: true, roles: leerRoles(cuenta.roles) } as Usuario)) return TIENDA_CENTRAL;
+  return esTienda(p.recoge_en) ? p.recoge_en : TIENDA_CENTRAL;
+}
+
+/** `tiendaQueAtendio` de un pedido guardado; null si el pedido no existe todavía (el que se crea en el mismo batch que su venta). */
+export async function tiendaAtendio(env: Env, pedidoId: string): Promise<string | null> {
+  const f = await env.DB.prepare(`select p.caja, p.recoge_en, u.tienda, u.roles from pedidos p left join usuarios u on u.correo = p.vendedora where p.id = ?`)
+    .bind(pedidoId).first<{ caja: string; recoge_en: string; tienda: string | null; roles: string | null }>();
+  return f ? tiendaQueAtendio(f, f.roles === null ? null : { tienda: f.tienda ?? '', roles: f.roles }) : null;
+}
+
 export const saldoDe = async (env: Env, pedidoId: string) =>
   (await env.DB.prepare('select saldo from pedidos where id = ?').bind(pedidoId).first<{ saldo: number }>())?.saldo ?? 0;
 
@@ -249,13 +285,15 @@ export const saldoDe = async (env: Env, pedidoId: string) =>
  */
 export async function ventaDePaquete(env: Env, pedidoId: string, ventaId: string, total: number, ahora: string,
   correo: string, caja: string, formaPago: string): Promise<D1PreparedStatement[]> {
+  // #1142: la tienda que atendió al cliente; sin pedido guardado aún, es la caja que lo levanta. En la venta va vacía si es la misma que cobra.
+  const acreditada = (await tiendaAtendio(env, pedidoId)) ?? tiendaDeCaja(caja);
   const vale = await sentenciasVale(env, { ventaId, clienteId: null, codigo: '', dolarones: 0,
     total, autor: correo, ahora: new Date(ahora) });
   if (!vale.ok) throw new Error(vale.error);
   return [
     env.DB.prepare(`insert into ventas (id, total, forma_pago, efectivo, cambio, creado_en, registrado_en,
-      caja, cajero, anticipo, pedido_id, tienda) values (?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(ventaId, total, formaPago, ahora, ahora, caja, correo, total, pedidoId, tiendaDeCaja(caja)),
+      caja, cajero, anticipo, pedido_id, tienda, tienda_acreditada) values (?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(ventaId, total, formaPago, ahora, ahora, caja, correo, total, pedidoId, tiendaDeCaja(caja), acreditada === tiendaDeCaja(caja) ? '' : acreditada),
     env.DB.prepare(`insert into venta_lineas (venta_id, producto_id, codigo, nombre, precio, cantidad, propietario)
       select ?1, p.id, p.codigo, p.nombre, l.precio, l.cantidad, 'dolaron'
       from pedido_lineas l join productos p on p.id = l.producto_id where l.pedido_id = ?2
@@ -313,6 +351,16 @@ export function elegirOrigen(unidades: Record<string, number>, necesita: number,
     ?? [...alcanzan].sort((a, b) => unidades[b] - unidades[a])[0] ?? null;
 }
 
+/**
+ * #1161 (PED-08): dónde se recoge si el navegador no lo dijo. La misma regla que `tiendaSugerida` (vender.js) en pantalla: una tienda
+ * que tenga completas todas las piezas, prefiriendo la propia (la de la terminal), luego Soledad, luego el orden de TIENDAS. Si ninguna
+ * las tiene todas, Soledad, como antes.
+ */
+export function recogeSugerida(piezas: [Record<string, number>, number][], propia: string | null = null): string {
+  const todas = (Object.keys(TIENDAS) as string[]).filter((t) => piezas.length > 0 && piezas.every(([unidades, n]) => (unidades[t] ?? 0) >= n));
+  return [propia, TIENDA_CENTRAL, ...todas].find((t) => t && todas.includes(t)) ?? TIENDA_CENTRAL;
+}
+
 const CONTABLE = `propietario = 'dolaron' and sin_inventario = 0 and codigo is not null and codigo != ''`;
 
 /**
@@ -368,9 +416,9 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
   // en un envío es la tienda que envía. El servidor valida la clave: nunca es texto libre.
   const caja = sinDinero ? '' : await cajaDe(env, correo, cuerpo.caja, terminal ?? TIENDA_CENTRAL);
   if (!sinDinero && !caja) return json({ error: 'Falta la caja.' }, 400);
-  const pedidaRecoge = cuerpo.recoge_en === undefined || cuerpo.recoge_en === null || cuerpo.recoge_en === '' ? TIENDA_CENTRAL : cuerpo.recoge_en;
-  if (!esTienda(pedidaRecoge)) return json({ error: 'Esa tienda no existe.' }, 400);
-  const recogeEn: string = entrega === 'envio' ? TIENDA_ENVIO : pedidaRecoge;
+  // #1161 (PED-08): sin `recoge_en` (páginas viejas en caché) ya no es Soledad a ciegas: se decide abajo con la existencia (`recogeSugerida`).
+  const pedidaRecoge = cuerpo.recoge_en === undefined || cuerpo.recoge_en === null || cuerpo.recoge_en === '' ? null : cuerpo.recoge_en;
+  if (pedidaRecoge !== null && !esTienda(pedidaRecoge)) return json({ error: 'Esa tienda no existe.' }, 400);
 
   const ids = [...cantidades.keys()];
   const { results: filas } = await env.DB.prepare(
@@ -416,6 +464,8 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
 
   // #800: cada renglón sale de una sola tienda; si ninguna tiene las unidades completas ya no está disponible.
   const existencias = await existenciasPorTienda(env, ids);
+  const recogeEn: string = entrega === 'envio' ? TIENDA_ENVIO
+    : pedidaRecoge ?? recogeSugerida(ids.map((productoId) => [existencias.get(productoId) ?? {}, cantidades.get(productoId)!]), terminal);
   const origenes = new Map<string, string>();
   for (const productoId of ids) {
     const origen = elegirOrigen(existencias.get(productoId) ?? {}, cantidades.get(productoId)!, recogeEn);
@@ -425,9 +475,10 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
 
   const momento = new Date();
   const ahora = momento.toISOString();
+  const dias = await diasApartadoDe(env, recogeEn, entrega);
   const base = new Date(momento.getTime() + (modo === 'portal' ? HORAS_PORTAL * 3_600_000 : modo === 'revendedora' ? HORAS_REVENDEDORA * 3_600_000
-    : modo === 'en-linea' ? MINUTOS_EN_LINEA * 60_000 : DIAS_APARTADO * 86_400_000));
-  const vence = modo === 'caja' ? finDelDia(momento, DIAS_APARTADO) : base;   // saldo_vence_en sigue contando desde `base`
+    : modo === 'en-linea' ? MINUTOS_EN_LINEA * 60_000 : dias * 86_400_000));
+  const vence = modo === 'caja' ? finDelDia(momento, dias) : base;   // saldo_vence_en sigue contando desde `base`
   try {
     await env.DB.batch([
       env.DB.prepare(
@@ -508,7 +559,9 @@ async function listarPedidos(env: Env, gerencia: boolean, tienda: string): Promi
     `estado != 'apartado', case when estado = 'apartado' then vence_en else '' end, actualizado_en desc`), donde, args);
   // #609: el pago que reporto la revendedora y la tienda aun no revisa, junto a su apartado.
   const reportes = await reportesPendientes(env);
-  return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null })) });
+  return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null })),
+    // #1118: solo gerencia ve (y resuelve) los reembolsos que Mercado Pago no aceptó.
+    ...(gerencia ? { reembolsos: await (await import('./en-linea.ts')).reembolsosFallidos(env) } : {}) });
 }
 
 /** Apartar como revendedora (#575): `POST /api/vender/apartar`. */
@@ -559,6 +612,61 @@ export async function apartarPortal(request: Request, env: Env, ctx: ExecutionCo
     // Banco, CLABE y titular los pone Isaac en el panel de Cloudflare; nunca viven en el repo.
     datos_pago: env.PORTAL_DATOS_PAGO?.trim() || null,
   }), { status: r.status, headers: sinCache });
+}
+
+// Asistente de WhatsApp (#1154): aparta en el chat con las reglas del canal `portal` (sin anticipo, 24 h para pagar, tope de 3 sin pago
+// por teléfono). No es una cuenta: el dueño es el teléfono del chat, que Meta ya verificó.
+export const VENDEDORA_WHATSAPP = 'whatsapp';
+const CHAT_WHATSAPP = /^(\d{8,15}|[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128})$/;
+
+/**
+ * Apartar desde el chat (#1154): `POST /api/asistente/apartar { id, codigo, nombre, telefono, chat, numero_id? }`, solo con el token del
+ * asistente. Una pieza por pedido, para recoger en la tienda donde está (sin traspaso). Del cuerpo solo son de confianza el código, el
+ * nombre y el chat (los pone el Worker de WhatsApp, no la persona); precio, anticipo y plazo salen de `productos` / `venta.js`. Lo demás es
+ * `crearPedidoDe` en modo portal: existencia - 1 en el mismo batch que el pedido, `id` idempotente, 24 h, tope de 3 sin pago.
+ * La respuesta es la del portal (folio, vence, a_pagar, concepto, datos_pago) más `pagado` (lo ya abonado), para que el Worker arme el mensaje fijo de pago.
+ */
+export async function apartarWhatsApp(env: Env, ctx: ExecutionContext,
+  datos: { id: unknown; codigo: unknown; nombre: unknown; telefono: unknown; chat: unknown; numero_id?: unknown; tienda?: unknown }): Promise<Response> {
+  const fallo = (error: string, motivo: string, status = 400) => new Response(JSON.stringify({ error, motivo }),
+    { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  const id = String(datos.id ?? '');
+  if (!UUID.test(id)) return fallo('Identificador invalido.', 'solicitud');
+  const telefono = telefonoDe(datos.telefono);
+  if (!telefono) return fallo('El chat no trae un teléfono de 10 dígitos.', 'telefono');
+  const cliente = texto(datos.nombre, 81);
+  if (cliente.length < 2 || cliente.length > 80) return fallo('Falta el nombre de quien recoge (hasta 80 letras).', 'nombre');
+  const chat = String(datos.chat ?? '');
+  const numeroId = String(datos.numero_id ?? '');
+  if (!CHAT_WHATSAPP.test(chat) || !/^\d{0,20}$/.test(numeroId)) return fallo('Chat inválido.', 'chat');
+  const codigo = String(datos.codigo ?? '').trim().toUpperCase();
+  if (!CODIGO_PIEZA.test(codigo)) return fallo('Código de pieza inválido.', 'codigo');
+  // Se recoge donde está la pieza: la misma tienda que elegiría `crearPedidoDe` como origen, para que no haga falta moverla.
+  // #1161 (WA-05): si la pieza está en la tienda que eligió la persona (`tienda`, la manda el Worker), esa; un valor que no es tienda se ignora.
+  const preferida = esTienda(datos.tienda) ? datos.tienda : TIENDA_CENTRAL;
+  let recogeEn: string = TIENDA_CENTRAL;
+  const pieza = await env.DB.prepare('select id from productos where codigo = ?').bind(codigo).first<{ id: string }>();
+  if (pieza) recogeEn = elegirOrigen((await existenciasPorTienda(env, [pieza.id])).get(pieza.id) ?? {}, 1, preferida) ?? TIENDA_CENTRAL;
+  // La misma persona pide otra vez la pieza que ya tiene apartada (otro mensaje, o el modelo repitió la herramienta): es ese apartado, no
+  // un «ya no está disponible». Así también se reenvían los datos de pago.
+  const suyo = await env.DB.prepare(`select d.id from pedidos d join pedido_lineas l on l.pedido_id = d.id join productos p on p.id = l.producto_id
+    where d.vendedora = ? and d.telefono = ? and d.estado = 'apartado' and d.liquidado_en is null and p.codigo = ? order by d.creado_en desc limit 1`)
+    .bind(VENDEDORA_WHATSAPP, telefono, codigo).first<{ id: string }>();
+  const r = await apartarCodigos(env, ctx, { id: suyo?.id ?? id, codigos: [codigo], cliente, telefono, entrega: 'tienda', recoge_en: recogeEn }, VENDEDORA_WHATSAPP, 'portal');
+  if (r.status !== 200 && r.status !== 201) {
+    const falla = await r.json().catch(() => ({})) as { error?: string; no_disponibles?: unknown };
+    return fallo(String(falla.error ?? 'No se pudo apartar.'), falla.no_disponibles ? 'no_disponible' : /apartados sin pago/.test(String(falla.error)) ? 'tope' : 'otro', r.status);
+  }
+  const { pedido } = await r.json() as { pedido: NonNullable<Awaited<ReturnType<typeof pedidoPor>>> };
+  // A qué chat avisar cuando el pago se confirme o se rechace. Fuera del batch del pedido: si faltara, solo se pierde el aviso.
+  await env.DB.prepare('insert into pedidos_whatsapp (pedido_id, chat, numero_id, creado_en) values (?, ?, ?, ?) on conflict (pedido_id) do nothing')
+    .bind(pedido.id, chat, numeroId, new Date().toISOString()).run();
+  return new Response(JSON.stringify({
+    pedido: { folio: pedido.folio, vence_en: pedido.vence_en, subtotal: pedido.subtotal, recoge_en_nombre: pedido.recoge_en_nombre,
+      lineas: pedido.lineas.map(({ codigo: c, nombre, precio }) => ({ codigo: c, nombre, precio })) },
+    a_pagar: anticipoMinimoDe(pedido.subtotal), concepto: `P-${pedido.folio}`, pagado: Number(pedido.saldo),
+    datos_pago: env.PORTAL_DATOS_PAGO?.trim() || null,
+  }), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
 /**
@@ -860,7 +968,7 @@ async function cancelarSuyo(folio: number, env: Env, ctx: ExecutionContext, vend
 
 /** Un movimiento tiene ID del navegador y contenido fijo: una respuesta perdida no cobra ni aparta dos veces. */
 async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Request,
-  env: Env, ctx: ExecutionContext, correo: string, terminal: string): Promise<Response> {
+  env: Env, ctx: ExecutionContext, correo: string, terminal: string, cajaFija?: string): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
   if (!UUID.test(id)) return json({ error: 'Identificador inválido.' }, 400);
@@ -868,7 +976,7 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   const cantidad = Number(cuerpo.cantidad);
   const importe = Number(cuerpo.importe);
   const formaPago = String(cuerpo.forma_pago ?? '');
-  const caja = tipo === 'abono' ? await cajaDe(env, correo, cuerpo.caja, terminal) : '';
+  const caja = tipo === 'abono' ? cajaFija ?? await cajaDe(env, correo, cuerpo.caja, terminal) : '';
   if (tipo === 'pieza' && (!UUID.test(productoId) || !Number.isInteger(cantidad) || cantidad < 1 || cantidad > 999))
     return json({ error: 'Pieza o cantidad inválida.' }, 400);
   if (tipo === 'abono' && (!Number.isSafeInteger(importe) || importe <= 0 || !FORMAS_PAGO.has(formaPago) || !caja))
@@ -907,8 +1015,9 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   const reportado = tipo === 'abono' && vencido && !!await env.DB.prepare("select 1 as x from pagos_reportados where pedido_id = ? and estado = 'pendiente'").bind(pedido.id).first();
   if ((pedido.entrega !== 'envio' && !abonoEnTienda) || pedido.estado !== 'apartado' || pedido.liquidado_en || (vencido && !reportado))
     return json({ error: 'El paquete ya no está abierto o venció. Actualiza la lista.' }, 409);
-  const base = new Date(momento.getTime() + DIAS_APARTADO * 86_400_000);   // saldo_vence_en sigue contando desde aquí
-  const vence = finDelDia(momento, DIAS_APARTADO);
+  const dias = await diasApartadoDe(env, pedido.recoge_en, pedido.entrega);
+  const base = new Date(momento.getTime() + dias * 86_400_000);   // saldo_vence_en sigue contando desde aquí
+  const vence = finDelDia(momento, dias);
   let precio = 0;
   let precioCatalogo = 0;
   let origen: string = TIENDA_CENTRAL;
@@ -949,8 +1058,10 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
         .bind(id, pedido.id, tipo, solicitud, tipo === 'abono' ? importe : 0, tipo === 'abono' ? formaPago : '', caja, correo, ahora),
       ...(transf ? [sentenciaTransferencia(env, transf, correo, ahora, 'abono', { pedido: pedido.id, movimiento: id })] : []),
       // #609: el abono es el pago que la revendedora reporto: el reporte se acepta en el mismo batch (si el abono falla, sigue pendiente).
-      ...(tipo === 'abono' ? [env.DB.prepare(`update pagos_reportados set estado = 'aceptado', revisado_por = ?, revisado_en = ?, movimiento_id = ?
-        where pedido_id = ? and estado = 'pendiente'`).bind(correo, ahora, id, pedido.id)] : []),
+      // #1161: solo una transferencia con la clave del reporte, o la que se guarda desde «Registrar pago» (`acepta_reporte`). Un abono en
+      // efectivo, con tarjeta o con otra clave no da por llegada la transferencia reportada: el reporte sigue por revisar.
+      ...(transf?.ok ? [env.DB.prepare(`update pagos_reportados set estado = 'aceptado', revisado_por = ?, revisado_en = ?, movimiento_id = ?
+        where pedido_id = ? and estado = 'pendiente' and (? = 1 or clave_rastreo = ?)`).bind(correo, ahora, id, pedido.id, cuerpo.acepta_reporte === true ? 1 : 0, transf.clave)] : []),
       ...(tipo === 'pieza' ? [
         env.DB.prepare(`insert into pedido_lineas (pedido_id, producto_id, cantidad, precio, tienda, separada_en, separada_por) values (?, ?, ?, ?, ?, ?, ?)
           on conflict (pedido_id, producto_id) do update set cantidad = cantidad + excluded.cantidad`)
@@ -983,7 +1094,44 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
     if (origen !== terminal) ctx.waitUntil(avisarTiendas(env, [{ tienda: origen, titulo: 'Pieza por separar',
       cuerpo: `Separa ${cantidad > 1 ? `${cantidad} piezas` : 'una pieza'} del pedido P-${folio}. Se recoge en ${nombreTienda(pedido.recoge_en)}.` }]));
   }
+  // #1154: si este abono aceptó el pago reportado de un apartado hecho por WhatsApp, se le confirma a la persona en su chat.
+  if (tipo === 'abono') ctx.waitUntil(confirmarEnChat(env, pedido.id, id, importe));
   return (await reintento())!;
+}
+
+/** #1154: lo que entra por transferencia a un apartado de WhatsApp y confirma Banxico no está en ningún cajón (como CAJA_EN_LINEA). */
+export const CAJA_WHATSAPP = 'whatsapp';
+/** Quién registra ese abono: no es una cuenta. */
+export const AUTOR_BANXICO = 'banxico';
+
+/**
+ * Abono que registra el sistema cuando Banxico confirmó la transferencia de un pago reportado por WhatsApp (#1154, cep.ts).
+ * Es el MISMO movimiento que registra la tienda (`moverPaquete`): mismas guardas, misma clave única, acepta el reporte en su batch y
+ * confirma en el chat. Solo cambian quién (AUTOR_BANXICO) y dónde (CAJA_WHATSAPP). `cuerpo`: { id, importe, clave_rastreo,
+ * monto_transferido, banco_emisor, comprobante_key, fecha_comprobante }.
+ */
+export const abonoVerificado = (folio: number, cuerpo: Record<string, unknown>, env: Env, ctx: ExecutionContext): Promise<Response> =>
+  moverPaquete(folio, 'abono', new Request('https://tienda.interno/abono', { method: 'POST', body: JSON.stringify({ ...cuerpo, forma_pago: 'transferencia' }) }),
+    env, ctx, AUTOR_BANXICO, '', CAJA_WHATSAPP);
+
+/**
+ * «Pago confirmado» en el chat (#1154): solo si el movimiento aceptó un pago reportado y el pedido lo hizo el asistente de WhatsApp
+ * (tiene renglón en `pedidos_whatsapp`). Lo llaman el abono de la tienda y la verificación automática. Nunca lanza.
+ */
+export async function confirmarEnChat(env: Env, pedidoId: string, movimientoId: string, importe: number): Promise<void> {
+  try {
+    const f = await env.DB.prepare(`select d.folio, d.vence_en, d.saldo, d.envio, d.recoge_en,
+        (select coalesce(sum(precio * cantidad), 0) from pedido_lineas where pedido_id = d.id) as subtotal
+      from pedidos d where d.id = ?1
+        and exists (select 1 from pagos_reportados r where r.pedido_id = d.id and r.movimiento_id = ?2 and r.estado = 'aceptado')
+        and exists (select 1 from pedidos_whatsapp w where w.pedido_id = d.id)`).bind(pedidoId, movimientoId)
+      .first<{ folio: number; vence_en: string; saldo: number; envio: number; recoge_en: string; subtotal: number }>();
+    if (!f) return;
+    await avisarChat(env, pedidoId, textoPagoConfirmado({ folio: f.folio, pagado: importe, falta: Math.max(0, f.subtotal + f.envio - f.saldo),
+      vence_en: f.vence_en, recoge: nombreTienda(f.recoge_en) }));
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'confirmar pago en el chat', tipo: (error as Error)?.name ?? '' }));
+  }
 }
 
 async function cancelarPedido(folio: number, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -994,14 +1142,17 @@ async function cancelarPedido(folio: number, env: Env, ctx: ExecutionContext): P
   if (enLinea) return json({ error: enLinea }, 409);
   // #1118: lo pagado con tarjeta no queda como saldo a favor: vuelve a la tarjeta con «Cancelar y reembolsar» (cancelarYReembolsar, en-linea.ts).
   if (pedido.vendedora === VENDEDORA_EN_LINEA) return json({ error: 'Este pedido se pagó en línea. Gerencia lo cancela con «Cancelar y reembolsar».' }, 409);
+  // #1161: con un pago reportado sin revisar no se cancela (el cliente ya transfirió): primero se registra o se rechaza. También va en el batch.
+  const conReporte = 'Este apartado tiene un pago reportado por revisar: regístralo o recházalo antes de cancelar.';
+  if (await env.DB.prepare(`select 1 as x where ${hayReportePendiente('?')}`).bind(pedido.id).first()) return json({ error: conReporte }, 409);
   const momento = new Date();
   const ahora = momento.toISOString();
   const noEnLinea = `and vendedora <> '${VENDEDORA_EN_LINEA}'`;   // la misma regla en el SQL del batch
   const resultados = await env.DB.batch([
-    ...devolverApartado(env, pedido.id, ahora, `and liquidado_en is null ${noEnLinea}`),
+    ...devolverApartado(env, pedido.id, ahora, `and liquidado_en is null ${noEnLinea} and not ${hayReportePendiente('?1')}`),
     env.DB.prepare(
       `update pedidos set estado = 'cancelado', saldo_vence_en = ?, actualizado_en = ?, revision = revision + 1
-       where id = ? and estado = 'apartado' and liquidado_en is null ${noEnLinea}`,
+       where id = ? and estado = 'apartado' and liquidado_en is null ${noEnLinea} and not ${hayReportePendiente('pedidos.id')}`,
     ).bind(sumarMeses(momento, 1), ahora, pedido.id),
   ]);
   if (!resultados.at(-1)!.meta.changes) return json({ error: 'Alguien más cambió este pedido. Vuelve a abrirlo.' }, 409);
@@ -1040,7 +1191,7 @@ async function pagosDe(env: Env, p: FilaPedido) {
   ).bind(p.id).all<{ importe: number; forma_pago: string; caja: string; creado_en: string; autor: string; nombre: string | null }>();
   const pagos: { tipo: 'anticipo' | 'abono'; importe: number; forma_pago: string; caja: string; quien: string; creado_en: string }[] = results.map((m) => ({ tipo: 'abono', importe: m.importe, forma_pago: m.forma_pago, caja: m.caja, quien: quienDe(m.nombre, m.autor), creado_en: m.creado_en }));
   if (p.anticipo > 0) pagos.push({ tipo: 'anticipo', importe: p.anticipo, forma_pago: p.forma_pago, caja: p.caja,
-    quien: p.vendedora === 'portal' ? 'Portal' : quienDe(p.vendedora_nombre, p.vendedora), creado_en: p.creado_en });
+    quien: p.vendedora === 'portal' ? 'Portal' : p.vendedora === VENDEDORA_WHATSAPP ? 'WhatsApp' : quienDe(p.vendedora_nombre, p.vendedora), creado_en: p.creado_en });
   return pagos.sort((a, b) => a.creado_en.localeCompare(b.creado_en));
 }
 
@@ -1085,14 +1236,36 @@ const deOtraTienda = (env: Env, folio: number, tienda: string) => env.DB.prepare
   `select id, folio, estado, entrega, envio, anticipo, saldo, saldo_vence_en, vence_en, liquidado_en, cliente, recoge_en from pedidos
    where folio = ? and not ${deTienda(tienda)}`).bind(folio).first<FilaPedido>();
 
+/**
+ * #1161 (VEN-04): el pedido que levanta el personal en /pedidos (p. ej. «Apartar» desde Interesados) cierra las anotaciones abiertas de
+ * esas piezas con ese mismo teléfono, como ya pasa cuando aparta la revendedora. Las de revendedoras no se tocan: son suyas.
+ * Si falla, el pedido ya quedó: la anotación se descarta a mano como siempre.
+ */
+async function cerrarAnotacionesDelPersonal(env: Env, respuesta: Response): Promise<Response> {
+  if (!respuesta.ok) return respuesta;
+  try {
+    const { pedido } = await respuesta.clone().json() as { pedido?: { telefono?: string; lineas?: { producto_id?: string }[] } };
+    const piezas = (pedido?.lineas ?? []).map((l) => l.producto_id).filter((id): id is string => typeof id === 'string');
+    if (!pedido?.telefono || !piezas.length) return respuesta;
+    const { results } = await env.DB.prepare(`select i.id, i.vendedora, u.roles, u.activo from interesados i left join usuarios u on u.correo = i.vendedora
+      where i.telefono = ? and i.estado = 'abierto' and i.producto_id in (${piezas.map(() => '?').join(',')})`)
+      .bind(pedido.telefono, ...piezas).all<{ id: string; vendedora: string; roles: string | null; activo: number | null }>();
+    const ids = results.filter((f) => !esRevendedora({ activo: !!f.activo, roles: leerRoles(f.roles ?? '') } as Usuario)).map((f) => f.id);
+    if (ids.length)
+      await env.DB.prepare(`update interesados set estado = 'descartado', actualizado_en = ? where estado = 'abierto' and id in (${ids.map(() => '?').join(',')})`)
+        .bind(new Date().toISOString(), ...ids).run();
+  } catch (e) { console.error('cerrar anotaciones', (e as Error).name); }
+  return respuesta;
+}
+
 /** null = la ruta no es de pedidos. El permiso (CAJA) ya lo cobro cuentas.ts. `gerencia` y `tienda` salen de la cuenta de Access, nunca del navegador. */
 export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionContext, pathname: string, correo: string, tienda: string, gerencia = false): Promise<Response | null> {
-  const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|cancelar-en-linea|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
+  const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|cancelar-en-linea|resolver-reembolso|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
   if (!m) return null;
   const metodo = request.method;
   const folio = m[1] === undefined ? null : Number(m[1]);
   if (folio === null) {
-    if (metodo === 'POST') return crearPedido(request, env, ctx, correo, 'caja', tienda);
+    if (metodo === 'POST') return cerrarAnotacionesDelPersonal(env, await crearPedido(request, env, ctx, correo, 'caja', tienda));
     if (metodo === 'GET') return listarPedidos(env, gerencia, tienda);
     return json({ error: 'Metodo no permitido.' }, 405);
   }
@@ -1119,8 +1292,10 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
   } else if (m[2] === 'cancelar-en-linea') {
     // #1118: vive en en-linea.ts, que importa este módulo; la importación al llamar evita el ciclo al cargar (en-linea.ts usa constantes de aquí).
     if (metodo === 'POST') return (await import('./en-linea.ts')).cancelarYReembolsar(folio, env, ctx, correo, gerencia);
+  } else if (m[2] === 'resolver-reembolso') {
+    if (metodo === 'POST') return (await import('./en-linea.ts')).resolverReembolso(folio, request, env, correo, gerencia);   // #1118
   } else if (m[2] === 'rechazar-pago') {
-    if (metodo === 'POST') return rechazarPago(folio, request, env, correo);
+    if (metodo === 'POST') return rechazarPago(folio, request, env, correo, ctx);
   } else if (m[2] === 'validar-entrega') {
     if (metodo === 'POST') return validarEntrega(folio, request, env, correo);   // #1118
   } else if (m[2] === 'piezas' || m[2] === 'abonos') {

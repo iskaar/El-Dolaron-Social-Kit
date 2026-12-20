@@ -9,6 +9,7 @@
 
 import { dolaronesGanados, MINIMO_REGALO } from '../public/venta.js';
 import { MINIMO_COMPRA, D_PREMIO, pendienteDe, sentenciasDeLiberacion } from './referidos.ts';
+import { TIENDAS, esTienda } from './cuentas.ts';
 
 // America/Mexico_City no tiene horario de verano desde 2022: siempre UTC-6.
 const MX = -6 * 3_600_000;
@@ -196,8 +197,19 @@ export async function socioConSaldo(env: Env, cliente: FilaCliente) {
   return { ...cliente, ...(await saldo(env, cliente.id, new Date().toISOString())) };
 }
 
-/** Alta en la tienda, por alguien con sesion en la caja. Reintentar con el mismo id devuelve el mismo socio. */
-export async function registrarSocio(request: Request, env: Env, autor: string): Promise<Response> {
+/**
+ * #1147: el grupo de WhatsApp de la sucursal donde se registra, para la bienvenida. Enlace medible del sitio (#1044, origen `alta`):
+ * cuenta el clic y redirige al grupo de esa tienda; la lista de grupos vive solo en site/src/grupos.mjs. Sin tienda (computadora
+ * de caja sin asignar) no hay grupo y la bienvenida sale sin él.
+ */
+export const grupoDeAlta = (tienda: string) =>
+  esTienda(tienda) ? { tienda, nombre: TIENDAS[tienda].nombre, url: `https://eldolaron.com/g/${tienda}/alta` } : null;
+
+/**
+ * Alta en la tienda, por alguien con sesion en la caja. Reintentar con el mismo id devuelve el mismo socio.
+ * `tienda` es la de la cuenta de Access (tiendaDe), nunca la del navegador: solo decide el grupo de la bienvenida.
+ */
+export async function registrarSocio(request: Request, env: Env, autor: string, tienda = ''): Promise<Response> {
   const cuerpo = (await request.json().then((c) => c ?? {}, () => ({}))) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
   const nombre = texto(cuerpo.nombre, 80);
@@ -218,8 +230,9 @@ export async function registrarSocio(request: Request, env: Env, autor: string):
 
   const previo = await leer('id', id);
   // Reintento del alta (la respuesta se perdió): quien la hizo recupera su prueba de llegada mientras siga vigente.
+  const grupo = grupoDeAlta(tienda);
   if (previo) return json({ ...await socioConSaldo(env, previo), prueba_llegada: await emitirPruebaAlta(env, id, autor, new Date()),
-    llegada_pendiente: await llegadaPendiente(env, id) });
+    llegada_pendiente: await llegadaPendiente(env, id), grupo });
   const mismoTelefono = await leer('telefono', telefono);
   if (mismoTelefono) return json({ error: `Ese telefono ya es el socio #${mismoTelefono.numero}.` }, 409);
 
@@ -239,7 +252,7 @@ export async function registrarSocio(request: Request, env: Env, autor: string):
 
   const socio = (await leer('id', id))!;
   return json({ ...(await socioConSaldo(env, socio)), regalo: 0, regalo_vence: null,
-    prueba_llegada: await emitirPruebaAlta(env, id, autor, ahora), llegada_pendiente: await llegadaPendiente(env, id) }, 201);
+    prueba_llegada: await emitirPruebaAlta(env, id, autor, ahora), llegada_pendiente: await llegadaPendiente(env, id), grupo }, 201);
 }
 
 const VIGENCIA_PRUEBA_ALTA = 30 * 60_000;

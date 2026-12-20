@@ -6,12 +6,11 @@ import { join } from 'node:path';
 import { bajarFoto, piezasNuevas, piezaVigente } from './catalogo.mjs';
 import { carpetaDatos, destinos, leerConfig, TIENDAS, validarConfig } from './config.mjs';
 import { anotar, guardarEstado, leerEstado, podar, rutaEstado } from './estado.mjs';
-import { candidatas, horaTienda, leToca, resumenTienda } from './plan.mjs';
+import { avisoInterruptor, candidatas, desfaseMaxMs, horaTienda, leToca, resumenTienda } from './plan.mjs';
 import { textoPieza } from './texto.mjs';
 
 const CADA_MS = 60_000;             // cada cuánto revisa si a algún grupo le toca
 const LECTURA_MIN_MS = 5 * 60_000;  // el catálogo se lee como mucho cada 5 minutos (es lo que dura su caché)
-const DESFASE_MAX_MS = 10 * 60_000; // desfase al azar sobre la pausa entre publicaciones
 const FALLOS_MAX = 3;               // tras 3 fallos seguidos una pieza se deja hasta el siguiente arranque
 const NECESITA_PERSONA = 2;         // código de salida: systemd NO reinicia (falta vincular, config mal o sesión cerrada)
 
@@ -35,13 +34,14 @@ async function simular() {
   const config = await configParaSimular(carpeta);
   const estado = await leerEstado(rutaEstado(carpeta, config.modo));
   const ahora = new Date();
-  const piezas = await piezasNuevas(config);
+  const { piezas, activo } = await piezasNuevas(config);
+  decir(`Interruptor de /cm: ${activo ? 'ENCENDIDO (el bot publicaría)' : 'APAGADO (el bot no publica; abajo, lo que saldría si se enciende)'}.`);
   decir(`Modo ${config.modo}. ${piezas.length} piezas llegadas en ${config.dias} día(s). Horario ${hhmm(config.desde)}–${hhmm(config.hasta)}, hasta ${config.maxPorDia} al día por grupo, ${config.minutosEntre} min entre una y otra, orden por ${config.orden}.`);
   for (const tienda of TIENDAS) {
     const lista = candidatas(piezas, estado, tienda, config);
     const { hoyPublicadas } = resumenTienda(estado, tienda, ahora);
     console.log(`\n== ${tienda}: ${lista.length} por publicar · hoy van ${hoyPublicadas}/${config.maxPorDia} · ${leToca(estado, tienda, config, ahora) ? 'le toca ahora' : 'ahora no le toca'}`);
-    for (const p of lista.slice(0, 3)) console.log(`\n${textoPieza(p, { modo: config.modo, tienda })}\n(foto: ${p.foto})`);
+    for (const p of lista.slice(0, 3)) console.log(`\n${textoPieza(p, { modo: config.modo, tienda, asistente: config.asistente })}\n(foto: ${p.foto})`);
   }
 }
 
@@ -116,12 +116,13 @@ async function cmdProbar() {
   const config = await leerConfig();
   if (!config.grupoPrueba) throw new Detener('Falta "grupo_prueba" en config.json.');
   const { enviarFoto } = await import('./whatsapp.mjs');
-  const piezas = await piezasNuevas(config);
+  const { piezas, activo } = await piezasNuevas(config);
+  if (!activo) decir('Aviso: el interruptor de /cm está APAGADO (o no se pudo leer); «probar» manda la pieza de todos modos porque es manual.');
   const tienda = TIENDAS.find((t) => piezas.some((p) => p.tiendas.includes(t)));
   if (!tienda) throw new Detener('El catálogo no trae piezas nuevas para probar.');
   const [pieza] = candidatas(piezas, { publicadas: {} }, tienda, config);
   const foto = await bajarFoto(pieza.foto);
-  await conSocket([config.grupoPrueba], (sock) => enviarFoto(sock, config.grupoPrueba, foto, textoPieza(pieza, { modo: 'prueba', tienda })));
+  await conSocket([config.grupoPrueba], (sock) => enviarFoto(sock, config.grupoPrueba, foto, textoPieza(pieza, { modo: 'prueba', tienda, asistente: config.asistente })));
   decir(`Enviada ${pieza.codigo} al grupo de prueba.`);
 }
 
@@ -136,7 +137,8 @@ async function iniciar() {
   const dest = destinos(config);
   const sock = crearSocket(sesion, dest.map((d) => d.jid));
   const desfase = {}, fallos = new Map(), descartadas = Object.fromEntries(TIENDAS.map((t) => [t, new Set()]));
-  let piezas = [], leidoEn = 0, ultimoCierre, ocupado = false;
+  let piezas = [], leidoEn = 0, ultimoCierre, ocupado = false, activoVisto;
+  const interruptor = (activo) => { const aviso = avisoInterruptor(activoVisto, activo); activoVisto = activo; if (aviso) decir(aviso); return activo; };
 
   sock.ev.on('connection.update', (u) => {
     if (u.connection === 'open') decir('Conectado a WhatsApp.');
@@ -168,20 +170,23 @@ async function iniciar() {
     const tocan = dest.filter((d) => leToca(estado, d.tienda, config, ahora, desfase[d.tienda] ?? 0));
     if (!tocan.length || ahora.getTime() - leidoEn < LECTURA_MIN_MS) return;
     leidoEn = ahora.getTime();
-    piezas = await piezasNuevas(config);
+    const lectura = await piezasNuevas(config);
+    piezas = lectura.piezas;
+    if (!interruptor(lectura.activo)) return; // apagado desde /cm: sigue conectado y vivo, solo no publica
     for (const d of tocan) {
       const [candidata] = candidatas(piezas, estado, d.tienda, config, descartadas[d.tienda]);
       if (!candidata) continue;
       const clave = `${d.tienda}:${candidata.codigo}`;
       try {
         // Entre la lectura y este momento pudo venderse o apartarse: se vuelve a preguntar por ESTA pieza.
-        const pieza = await piezaVigente({ catalogo: config.catalogo, codigo: candidata.codigo });
+        const { pieza, activo } = await piezaVigente({ catalogo: config.catalogo, codigo: candidata.codigo });
+        if (!interruptor(activo)) return; // se apagó desde /cm entre la lectura y este envío
         if (!pieza || !pieza.tiendas.includes(d.tienda)) { descartadas[d.tienda].add(candidata.codigo); decir(`${candidata.codigo} ya no está a la venta en ${d.tienda}; se omite.`); continue; }
         const foto = await bajarFoto(pieza.foto);
-        await enviarFoto(sock, d.jid, foto, textoPieza(pieza, { modo: config.modo, tienda: d.tienda }));
+        await enviarFoto(sock, d.jid, foto, textoPieza(pieza, { modo: config.modo, tienda: d.tienda, asistente: config.asistente }));
         estado = podar(anotar(estado, d.tienda, pieza.codigo, new Date()), ahora);
         await guardarEstado(ruta, estado);
-        desfase[d.tienda] = Math.floor(Math.random() * DESFASE_MAX_MS);
+        desfase[d.tienda] = Math.floor(Math.random() * desfaseMaxMs(config));
         decir(`Publicada ${pieza.codigo} en ${d.tienda} (${resumenTienda(estado, d.tienda, new Date()).hoyPublicadas}/${config.maxPorDia} hoy).`);
       } catch (e) {
         const n = (fallos.get(clave) ?? 0) + 1;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { candidatas, horaTienda, leToca, resumenTienda } from './plan.mjs';
+import { avisoInterruptor, candidatas, desfaseMaxMs, horaTienda, leToca, resumenTienda } from './plan.mjs';
 
 const config = { desde: 11 * 60, hasta: 19 * 60 + 30, maxPorDia: 2, minutosEntre: 45, orden: 'precio' };
 // México no tiene horario de verano: siempre UTC-6. 18:00Z = 12:00 en tienda.
@@ -29,6 +29,11 @@ test('leToca espera la pausa entre publicaciones más el desfase', () => {
   assert.equal(leToca(estado, 'romero', config, new Date('2026-12-11T17:21:00Z')), true, 'la pausa es por tienda');
 });
 
+test('#1157: el desfase al azar llega a 10 minutos pero nunca pasa de la pausa', () => {
+  assert.equal(desfaseMaxMs({ minutosEntre: 45 }), 10 * 60_000);
+  assert.equal(desfaseMaxMs({ minutosEntre: 5 }), 5 * 60_000);
+});
+
 test('leToca no pasa el tope del día y el tope se reinicia al día siguiente de la tienda', () => {
   const estado = { publicadas: { soledad: { 'ED-0001': '2026-12-11T17:00:00.000Z', 'ED-0002': '2026-12-11T18:00:00.000Z' } } };
   assert.equal(resumenTienda(estado, 'soledad', new Date('2026-12-11T23:00:00Z')).hoyPublicadas, 2);
@@ -55,4 +60,13 @@ test('candidatas: orden por precio (mayor primero, empate por código) o el del 
   assert.deepEqual(candidatas(piezas, vacio, 'soledad', config).map((p) => p.codigo), ['ED-0001', 'ED-0002', 'ED-0009']);
   assert.deepEqual(candidatas(piezas, vacio, 'soledad', { ...config, orden: 'reciente' }).map((p) => p.codigo), ['ED-0009', 'ED-0002', 'ED-0001']);
   assert.deepEqual(piezas.map((p) => p.codigo), ['ED-0009', 'ED-0002', 'ED-0001'], 'no reordena la lista recibida');
+});
+
+test('avisoInterruptor (#1159) solo habla cuando el estado cambia, no cada minuto', () => {
+  assert.equal(avisoInterruptor(undefined, false), 'Apagado desde /cm; no publico.');
+  assert.equal(avisoInterruptor(undefined, true), 'Encendido desde /cm; publico.');
+  assert.equal(avisoInterruptor(false, false), null);
+  assert.equal(avisoInterruptor(true, true), null);
+  assert.equal(avisoInterruptor(true, false), 'Apagado desde /cm; no publico.');
+  assert.equal(avisoInterruptor(false, true), 'Encendido desde /cm; publico.');
 });

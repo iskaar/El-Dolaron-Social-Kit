@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, DUENO, PRODUCTO } from './prueba-d1.ts';
 import worker, { permitidaParaVendedor } from './worker.ts';
-import { reiniciarPausaTarget, pausarUpcitemdbPor, precioListaUsd, PRESUPUESTOS_UPCITEMDB } from './imagenes-upc.ts';
+import { reiniciarPausaTarget, pausarUpcitemdbPor, precioListaUsd, PRESUPUESTOS_UPCITEMDB, ampliarUrlTarget, guardarImagenComoFoto } from './imagenes-upc.ts';
 import { codigoLeido, normalizarUpc } from '../public/upc.js';
 import { procesarRecortes } from './recortes.ts';
 import { procesarColaRopa } from './ropa-ia.ts';
@@ -146,12 +146,12 @@ test('el cron procesa hasta 20 confirmaciones en orden y descarga una imagen a l
     activas--; return fotoTarget();
   });
   await worker.scheduled!({} as never, env, ctx as never); await esperar();
-  assert.deepEqual(llamadas, piezas.slice(0, 20).map((p) => p.url));
+  assert.deepEqual(llamadas, piezas.slice(0, 20).map((p) => ampliarUrlTarget(p.url)));
   assert.equal(maximo, 1);
   assert.equal(db.prepare("select count(*) n from productos where foto_key<>''").get()!.n, 20);
   assert.equal(db.prepare("select valor from config where clave='imagenes_relleno_hasta'").get()!.valor, piezas[19].confirmadoEn);
   await worker.scheduled!({} as never, env, ctx as never); await esperar();
-  assert.deepEqual(llamadas, piezas.map((p) => p.url));
+  assert.deepEqual(llamadas, piezas.map((p) => ampliarUrlTarget(p.url)));
   assert.equal(db.prepare('select foto_key from productos where id=?').get(piezas[20].id)!.foto_key, `fotos/${piezas[20].id}.jpg`);
   assert.equal(db.prepare("select valor from config where clave='imagenes_relleno_hasta'").get()!.valor, piezas[20].confirmadoEn);
 });
@@ -161,7 +161,7 @@ test('una descarga fallida se registra y no frena el lote ni el cursor; otro esc
   const fallida = piezaAnterior(db, 1), siguiente = piezaAnterior(db, 2);
   const errores = t.mock.method(console, 'error', () => {});
   const descargar = t.mock.method(globalThis, 'fetch', async (url: string) => {
-    if (String(url) === fallida.url) throw new DOMException('Timeout', 'TimeoutError');
+    if (String(url) === fallida.url || String(url) === ampliarUrlTarget(fallida.url)) throw new DOMException('Timeout', 'TimeoutError');
     return fotoTarget();
   });
   await worker.scheduled!({} as never, env, ctx as never); await esperar();
@@ -170,7 +170,8 @@ test('una descarga fallida se registra y no frena el lote ni el cursor; otro esc
   assert.equal(db.prepare("select valor from config where clave='imagenes_relleno_hasta'").get()!.valor, siguiente.confirmadoEn);
   assert.equal(JSON.parse(errores.mock.calls[0].arguments[0]).upc, fallida.upc);
   await worker.scheduled!({} as never, env, ctx as never); await esperar();
-  assert.equal(descargar.mock.calls.length, 2);
+  // 2 intentos para la fallida (copia 1200 y respaldo a la URL original) + 1 para la siguiente.
+  assert.equal(descargar.mock.calls.length, 3);
   t.mock.method(globalThis, 'fetch', async () => fotoTarget());
   await pedir('/api/borradores/upc', { id: fallida.id, upc: fallida.upc, stock: 2 }); await esperar();
   assert.equal(db.prepare('select foto_key from productos where id=?').get(fallida.id)!.foto_key, `fotos/${fallida.id}.jpg`);
@@ -225,7 +226,7 @@ test('confirmar guarda una sola descarga en R2 y da foto al catálogo y ML sin q
   let llamadas = 0;
   t.mock.method(globalThis, 'fetch', async (url: string, opciones: RequestInit) => {
     llamadas++;
-    assert.equal(String(url), IMAGEN);
+    assert.equal(String(url), ampliarUrlTarget(IMAGEN));
     assert.equal(opciones.redirect, 'manual');
     assert.ok(opciones.signal instanceof AbortSignal);
     assert.deepEqual(Object.keys(opciones.headers as Record<string, string>).sort(), ['accept', 'user-agent']);
@@ -846,4 +847,41 @@ test('#965: el precio de lista en dólares es el price de la oferta de Target, n
   assert.equal(precioListaUsd({ offers: [{ merchant: 'Walmart', price: 5 }] }), 0);
   assert.equal(precioListaUsd({ offers: [{ merchant: 'Target', price: 0 }] }), 0);
   assert.equal(precioListaUsd({}), 0);
+});
+
+test('#1161: al descargar una referencia de Target pide wid=1200&hei=1200&qlt=90 y cae a la URL original si falla', async (t) => {
+  const { db, env } = preparar();
+  const id = pieza(db, UPC);
+  const urlChica = 'https://target.scene7.com/is/image/Target/GUEST_chica?wid=400&hei=400';
+  db.prepare(`insert into imagenes_upc (upc, tcin, url, nombre, upc_fuente, confirmado_por, confirmado_en)
+    values (?, ?, ?, 'Producto', ?, 'sistema', '2026-12-01T00:00:00Z')`).run(UPC, TCIN, urlChica, UPC);
+  const pedidas: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    pedidas.push(String(url));
+    if (String(url).includes('wid=1200')) return fotoTarget();
+    return new Response('no debería pedir 400 si 1200 responde', { status: 500 });
+  });
+  await guardarImagenComoFoto(UPC, env);
+  assert.deepEqual(pedidas, ['https://target.scene7.com/is/image/Target/GUEST_chica?wid=1200&hei=1200&qlt=90']);
+  assert.equal(fotoDe(db, id), `fotos/${id}.jpg`);
+
+  // Si la copia 1200 falla, cae a la URL guardada.
+  const UPC2 = '555555555556';
+  db.prepare("insert into manifiesto (upc, tcin, descripcion, precio_usd, actualizado_en) values (?, '99887766', 'Otro', 500, '')").run(UPC2);
+  const id2 = pieza(db, UPC2);
+  const urlChica2 = 'https://target.scene7.com/is/image/Target/GUEST_respaldo?wid=400&hei=400';
+  db.prepare(`insert into imagenes_upc (upc, tcin, url, nombre, upc_fuente, confirmado_por, confirmado_en)
+    values (?, '99887766', ?, 'Otro', ?, 'sistema', '2026-12-01T00:00:00Z')`).run(UPC2, urlChica2, UPC2);
+  const pedidas2: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    pedidas2.push(String(url));
+    if (String(url).includes('wid=1200')) return new Response('not found', { status: 404 });
+    return fotoTarget();
+  });
+  await guardarImagenComoFoto(UPC2, env);
+  assert.deepEqual(pedidas2, [
+    'https://target.scene7.com/is/image/Target/GUEST_respaldo?wid=1200&hei=1200&qlt=90',
+    urlChica2,
+  ]);
+  assert.equal(fotoDe(db, id2), `fotos/${id2}.jpg`);
 });

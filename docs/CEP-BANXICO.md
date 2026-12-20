@@ -377,6 +377,61 @@ Decidido por Isaac el 29/10/2026: Banxico exige captcha desde Cloudflare (probad
 
 ---
 
+## Paso 3: los pagos reportados por WhatsApp se verifican solos (#1154)
+
+Decidido por Isaac el 17/12/2026: quien aparta una pieza en el chat del asistente manda la foto de su comprobante y, si Banxico confirma que ese dinero llegó a la cuenta de la tienda, el apartado queda firme **sin que nadie lo revise**. Si Banxico no lo confirma, lo revisa la tienda en `/pedidos` como cualquier pago reportado.
+
+Diferencia con el paso 2: allá la transferencia ya está registrada como dinero y Banxico solo la confirma o la marca. Aquí todavía **no hay dinero registrado**: el pago reportado (`pagos_reportados`) espera el resultado, y es la app la que registra el abono cuando Banxico dice que sí.
+
+**Flujo.**
+
+1. El asistente entrega la foto (`POST /api/asistente/comprobante`). Si la lectura trae clave, banco y monto, y `CEP_REPORTES = 'si'`, el reporte nace con `cep_estado = 'pendiente'` (migración 108) y gerencia **no** recibe «Pago reportado». Sin alguno de los tres datos, o con el interruptor apagado, queda `no_aplica` y se revisa a mano como siempre.
+2. El script pide `GET /api/cep/pendientes?tipo=reporte` (configuración `"pendientes": "reportes"`). Cada reporte llega con `tipo: 'reporte'` y el script lo devuelve en el resultado; sin `?tipo`, la ruta entrega solo las transferencias de caja, así que un script viejo nunca recibe un reporte. `"pendientes": "todo"` pide ambos (primero los reportes: hay una persona esperando).
+3. Hasta **tres** consultas por reporte: al minuto, 5 minutos después y 30 minutos después (esta, con un día menos). Las reglas del paso 2 no cambian: una consulta por vez, pausa entre ellas, y si Banxico pide captcha o pone límite el script se detiene sin reportar.
+4. `POST /api/cep/resultado` con `tipo: 'reporte'`. La app decide:
+   - **Encontrada, la cuenta es la de la tienda y el monto es el del comprobante** → `banxico_ok`. Si el monto cubre el apartado (o lo que falta, si es menos) y no pasa de lo que falta, la app registra el abono (`abonoVerificado` en `pedidos.ts`: el mismo movimiento que registra la tienda, con autor `banxico`, caja virtual `whatsapp` y forma `transferencia`), acepta el reporte, deja la transferencia como `verificacion = 'banxico'` y la persona recibe «✅ Pago confirmado» en su chat. La caja virtual no entra en el corte de ningún cajón.
+   - **Encontrada pero con otro monto u otra cuenta** → `no_coincide`. **No existe** las tres veces → `no_encontrada`. **Confirmada pero no es el apartado** (menos del mínimo, o más de lo que falta) → `banxico_ok` sin registrar. En los tres casos el reporte sigue pendiente en `/pedidos` (que muestra lo que dijo Banxico), gerencia recibe «Pago por revisar» (push o correo, con folio y motivo, sin clave ni datos de la persona) y la persona recibe en su chat que el equipo lo revisa.
+5. **Si el script no corre** (el servidor está apagado, o Banxico pide captcha), el cron de la app saca de la cola los reportes con más de una hora y los pasa a revisión con el mismo aviso: ninguno se queda callado.
+6. La tienda puede registrar o rechazar el pago en cualquier momento; al hacerlo el reporte sale de la cola y un resultado tardío de Banxico ya no cambia nada.
+
+**Estados** (`pagos_reportados.cep_estado`, migración 108): `no_aplica`, `pendiente`, `banxico_ok`, `no_encontrada`, `no_coincide`. Más `cep_intentos` (0 a 3) y `cep_ultimo_intento`.
+
+### Instalación en un servidor Linux
+
+La consulta sale de un servidor Linux y no de la PC de la caja: Banxico respondió sin captcha desde ahí (sonda del 17/12: `overrideCaptcha: true`). Si un día empieza a pedir captcha desde ese origen, el script se detiene solo y los pagos pasan a revisión de la tienda (punto 5).
+
+1. **Migración 108**, antes del deploy, primero en sandbox y luego en producción (comando en el encabezado de `app/migracion-108-cep-pagos-reportados.sql`).
+2. **Service token de Access** y secreto `CEP_CLIENT_ID`: los mismos pasos 2 y 3 del paso 2. Si ya existen, se reutilizan.
+3. **Configuración** en `~/.config/ElDolaron/cep.json` (fuera del repositorio, permisos `600`), con los campos del paso 2 más `"pendientes": "reportes"`. Revisa: `python3 -I tools/cep_verificar.py --autoprueba` y `python3 -I tools/cep_verificar.py --catalogo`.
+4. **Temporizador de systemd** del usuario, cada minuto (dos corridas no se pisan: candado `cep.lock`):
+
+   ```ini
+   # ~/.config/systemd/user/el-dolaron-cep.service
+   [Unit]
+   Description=El Dolarón: verificar pagos con el CEP de Banxico
+   [Service]
+   Type=oneshot
+   ExecStart=/usr/bin/python3 -I %h/El-Dolaron/tools/cep_verificar.py
+   SuccessExitStatus=3
+
+   # ~/.config/systemd/user/el-dolaron-cep.timer
+   [Unit]
+   Description=El Dolarón: verificar pagos con Banxico cada minuto
+   [Timer]
+   OnCalendar=minutely
+   AccuracySec=5s
+   [Install]
+   WantedBy=timers.target
+   ```
+
+   `systemctl --user daemon-reload && systemctl --user enable --now el-dolaron-cep.timer`, y `loginctl enable-linger $USER` para que corra sin sesión abierta. El registro queda en `journalctl --user -u el-dolaron-cep` (sin CLABE, nombres ni claves completas).
+5. **Encender**: `"CEP_REPORTES": "si"` en los `vars` de `app/wrangler.jsonc` y deploy. Antes de eso todo se revisa a mano. Para apagar: quitar el valor y desplegar (los reportes en cola pasan a revisión en una hora, o antes si la tienda los atiende).
+6. **Prueba con una transferencia real**: aparta una pieza por el chat, transfiere y manda la captura. En menos de 3 minutos debe llegar «✅ Pago confirmado» y el pedido debe verse en `/pedidos` con su abono (autor `banxico`).
+
+**Pendiente de prueba física.** La lectura de comprobantes con capturas reales de varios bancos (si el modelo lee mal la clave o el monto, Banxico no la encuentra y pasa a revisión), y que Banxico siga sin pedir captcha con el uso diario desde el servidor.
+
+---
+
 ## 11. Fuentes
 
 | Fuente | Qué aporta | Marca |
