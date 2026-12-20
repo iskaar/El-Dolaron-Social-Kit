@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>El Dolarón — tablero</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fuentes/anton-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fuentes/archivo-variable.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -212,7 +215,20 @@ function bloqueInventario(d) {
   const i = d.inventario;
   const semanas = i.semanas_de_inventario ? ` Alcanza para unas ${entero(i.semanas_de_inventario)} semanas al ritmo actual.` : '';
   return tarjeta('Mercancía en el piso', `${entero(i.piezas)} <small>piezas</small>`,
-    `<p class="frase">Valen <strong>${pesos(i.valor)}</strong> a precio de venta.${semanas}</p>`, '', 'mercancia');
+    `<p class="frase">Valen <strong>${pesos(i.valor)}</strong> a precio de venta.${semanas}</p>${dondeEsta(i)}`, '', 'mercancia');
+}
+
+// #1161: dónde está la mercancía, con el reparto `por_tienda` que ya manda el servidor (#798): unidades y valor por tienda y en camino.
+// Solo se muestra si hay algo fuera de la primera tienda (la central); si todo está en ella no dice nada nuevo.
+const COLORES_LUGAR = ['var(--acento)', 'var(--serie-2)', 'var(--serie-3)', 'var(--serie-4)', 'var(--serie-5)'];
+function dondeEsta(i) {
+  const lugares = Object.entries(i.por_tienda ?? {});
+  if (!lugares.slice(1).some(([, x]) => x.unidades > 0)) return '';
+  const items = lugares.map(([clave, x], n) => ({
+    nombre: escapar(i.lugares?.[clave] ?? clave), color: COLORES_LUGAR[n % COLORES_LUGAR.length], valor: x.valor,
+    texto: `${entero(x.unidades)} ${x.unidades === 1 ? 'unidad' : 'unidades'} · ${pesos(x.valor)}`,
+  }));
+  return `<div style="display:flex;flex-direction:column;gap:8px"><p class="etiqueta">Dónde está (valor)</p>${leyenda(items)}</div>`;
 }
 
 function seccionCanales(d) {
@@ -437,6 +453,7 @@ const DETALLE = {
           ? `Hay <strong>${entero(i.piezas)}</strong> piezas en el piso que valen <strong>${pesos(i.valor)}</strong> a precio de venta. ${Math.round(reciente * 10 / i.piezas)} de cada 10 llevan menos de 5 semanas.`
           : 'Todavía no hay mercancía con etiqueta y existencia en el piso.'),
         tarjeta('Piezas en el piso', entero(i.piezas)), tarjeta('Valor a precio de venta', pesos(i.valor)),
+        dondeEsta(i) ? `<article class="tarjeta" style="gap:10px">${dondeEsta(i)}</article>` : '',
         `<article class="tarjeta" style="gap:14px"><p class="etiqueta">Por categoría</p>
           ${visibles.map((c) => filaBarra(c.categoria === null ? 'Otras categorías' : escapar(categoria(c.categoria)), `${entero(c.piezas)} piezas · ${pesos(c.valor)}`, c.valor, maxCat, 'var(--acento)')).join('')}</article>`,
         `<article class="tarjeta" style="gap:10px"><p class="etiqueta">Cuánto lleva en el piso</p>${i.piezas > 0 ? leyenda(tramos) : ''}
@@ -445,6 +462,7 @@ const DETALLE = {
           ${vendidas.map((c) => `<div class="fila"><span>${escapar(categoria(c.categoria))}</span><span>${dias(c.dias_promedio)}</span></div>`).join('')}</article>` : '',
         detalleDe([
           '<strong>Mercancía en el piso:</strong> piezas con existencia y etiqueta, valoradas a su precio de venta. Sin las bandas ni el inventario de otros propietarios.',
+          '<strong>Dónde está:</strong> unidades y su valor en cada tienda y en camino entre tiendas; se muestra cuando hay mercancía fuera de la tienda central.',
           '<strong>Cuánto lleva:</strong> semanas completas desde que la pieza se capturó.',
           '<strong>Días que tardó en venderse:</strong> promedio histórico entre capturar una pieza y venderla, por categoría; solo categorías con 3 o más ventas.',
         ]),
@@ -511,8 +529,8 @@ const DETALLE = {
         `<article class="tarjeta"><p class="etiqueta">Regresaron</p><p class="cifra">${s.regresaron_pct === null ? '—' : `${s.regresaron_pct} %`}</p>
           ${s.regresaron_pct === null ? sinDato : `${barra(s.regresaron_pct)}<p class="frase">${s.regresaron === null ? 'Socios que compraron dos veces o más.' : `${entero(s.regresaron)} de ${entero(s.total)} socios compraron dos veces o más.`}</p>
           ${falta('Solo contamos a quienes tienen cuenta Dolarones; no sabemos cuántos clientes sin cuenta regresan')}`}</article>`,
-        r ? `<article class="tarjeta" style="gap:10px"><p class="etiqueta">Programa de referidos (piloto)</p>
-          <p class="frase">Un socio invita a un conocido con su código. El invitado recibe ${Dn(r.reglas.alta)} al registrarse y, con su primera compra de ${pesos(r.reglas.minimo_compra)} o más en dinero, cada uno recibe ${Dn(r.reglas.premio)} más.</p>
+        r ? `<article class="tarjeta" style="gap:10px"><p class="etiqueta">Programa de referidos</p>
+          <p class="frase">Cada socio invita a conocidos con su código, hasta ${entero(r.reglas.maximo_por_socio)} por mes. El invitado recibe ${Dn(r.reglas.alta)} al registrarse y, con su primera compra de ${pesos(r.reglas.minimo_compra)} o más en dinero, cada uno recibe ${Dn(r.reglas.premio)} más.</p>
           <div class="fila"><span>Socios que llegaron con un código</span><span>${entero(r.total)}</span></div>
           ${r.liberados === null ? '<span class="nota">El desglose se muestra cuando cada grupo tiene 5 o más.</span>'
             : `<div class="fila"><span>Ya hicieron su compra</span><span>${entero(r.liberados)}</span></div><div class="fila"><span>Esperando su primera compra</span><span>${entero(r.pendientes)}</span></div>`}

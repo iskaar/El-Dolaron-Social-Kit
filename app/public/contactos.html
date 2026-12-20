@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>El Dolarón — Contactos de WhatsApp</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --azul-claro:#e8eef8; --rojo:#D72B32; --amarillo:#FFD447;
     --fondo:#f4f6f9; --panel:#ffffff; --linea:#dfe3ea; --texto:#1a1f2b; --suave:#5b6478; }
@@ -71,7 +74,7 @@
     <form id="form-grupo">
       <p class="aviso">Copia la lista de integrantes desde el WhatsApp de un administrador del grupo y pégala aquí tal cual. Se buscan los teléfonos; lo demás se ignora. Los teléfonos que no son contactos se descartan sin guardarse.</p>
       <label>Tienda del grupo
-        <select id="grupo-tienda" required><option value="">Elige la tienda</option><option value="soledad">Soledad</option><option value="salk">Avenida Salk</option><option value="romero">Coronel Romero</option></select>
+        <select id="grupo-tienda" required><option value="">Elige la tienda</option></select>
       </label>
       <label>Lista de integrantes
         <textarea id="grupo-texto" rows="6" required placeholder="Pega aquí la lista"></textarea>
@@ -83,7 +86,7 @@
   <form class="filtros" id="filtros" role="search" aria-label="Filtros">
     <label class="ancho">Teléfono<input id="q" type="search" inputmode="numeric" placeholder="Buscar por teléfono" autocomplete="off"></label>
     <label>Tienda
-      <select id="tienda"><option value="">Todas</option><option value="soledad">Soledad</option><option value="salk">Avenida Salk</option><option value="romero">Coronel Romero</option></select>
+      <select id="tienda"><option value="">Todas</option></select>
     </label>
     <label>Vino de anuncio
       <select id="anuncio"><option value="">Todos</option><option value="si">Sí</option><option value="no">No</option></select>
@@ -108,7 +111,15 @@
 </dialog>
 <script>
 const $ = (id) => document.getElementById(id);
-const TIENDAS = { soledad: 'Soledad', salk: 'Avenida Salk', romero: 'Coronel Romero' };
+// #1161 (WA-20): las tiendas llegan de /api/contactos (cuentas.ts); no se escriben a mano aquí.
+const TIENDAS = {};
+function ponerTiendas(lista) {
+  if (!Array.isArray(lista) || Object.keys(TIENDAS).length) return;
+  for (const { clave, nombre } of lista) {
+    TIENDAS[clave] = nombre;
+    for (const id of ['tienda', 'grupo-tienda']) { const o = elemento('option', '', nombre); o.value = clave; $(id).append(o); }
+  }
+}
 const estado = { pagina: 1, cargando: 0 };
 
 function elemento(tag, clase, texto) {
@@ -184,6 +195,7 @@ async function cargar() {
       return;
     }
     mostrarError('');
+    ponerTiendas(cuerpo.tiendas);
     dibujar(cuerpo);
   } catch {
     if (mia === estado.cargando) mostrarError('Sin conexión: no se pudieron cargar los contactos.');
@@ -260,5 +272,6 @@ $('filtros').addEventListener('input', () => { estado.pagina = 1; clearTimeout(e
 $('filtros').addEventListener('submit', (e) => { e.preventDefault(); estado.pagina = 1; cargar(); });
 cargar();
 </script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

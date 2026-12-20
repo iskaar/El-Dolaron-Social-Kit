@@ -10,7 +10,7 @@
 //  5. los 15 socios con mas compras netas del periodo.
 // El filtro de lineasNetas va como `v.id in (select id from ventas where ...)`: asi SQLite entra por el indice de fecha de ventas y lee solo las
 // lineas de esos tickets; con el rango sobre `v` recorria TODAS las lineas vendidas (EXPLAIN QUERY PLAN: SCAN l). El resultado es el mismo.
-import { lineasNetas } from './netas.ts';
+import { lineasNetas, acreditadaSql } from './netas.ts';
 import { esTienda, type Tienda } from './cuentas.ts';
 import { diaTienda, rangoDe } from './reportes.ts';
 import { apertura } from './tablero-comun.ts';
@@ -35,7 +35,7 @@ export async function reporteClientes(url: URL, env: Env, ahora = Date.now()): P
   const pedida = url.searchParams.get('tienda') ?? '';
   if (pedida && !esTienda(pedida)) return json({ error: 'Tienda invalida.' }, 400);
   const tienda: Tienda | null = esTienda(pedida) ? pedida : null;
-  const deTienda = tienda ? ` and tienda = '${tienda}'` : '';          // la clave sale de TIENDAS: segura en el SQL
+  const deTienda = tienda ? ` and ${acreditadaSql('ventas')} = '${tienda}'` : '';          // #1142: la tienda a la que se acredita la venta. La clave sale de TIENDAS: segura en el SQL
 
   const comparar = url.searchParams.get('comparar') || 'anterior';
   if (!COMPARACIONES.includes(comparar)) return json({ error: 'Comparacion invalida.' }, 400);
@@ -60,7 +60,7 @@ export async function reporteClientes(url: URL, env: Env, ahora = Date.now()): P
     // 2. Dias de compra de cada socio (con la tienda, para filtrar en la pagina): un ticket cuenta si no esta cancelado y le
     //    queda al menos una pieza sin devolver; un ticket devuelto por completo no es una compra.
     env.DB.prepare(
-      `select c.numero as socio, ${diaTienda('v.creado_en')} as dia, v.tienda as tienda, count(*) as tickets
+      `select c.numero as socio, ${diaTienda('v.creado_en')} as dia, ${acreditadaSql('v')} as tienda, count(*) as tickets
        from ventas v indexed by ventas_cliente_historial join clientes c on c.id = v.cliente_id
        where v.cancelada = 0 and v.cliente_id is not null and c.${NO_ES_EQUIPO} and v.creado_en < ?
          and exists (select 1 from venta_lineas l where l.venta_id = v.id and l.propietario = 'dolaron' and l.cantidad > l.cancelada_cantidad)

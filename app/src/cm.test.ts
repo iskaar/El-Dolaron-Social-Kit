@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import worker from './worker.ts';
 import { tienda, DUENO, PRODUCTO } from './prueba-d1.ts';
 import { aplicarOverridesEnv } from './cm.ts';
+import { diasApartadoDe } from './pedidos.ts';
 import {
   pesosDeCentavos, centavosDePesos, pctDeBp, bpDePct,
   isoAMxLocal, mxLocalAIso, isoADiaMx, bonoDesdeAFecha, fechaABonoDesde,
@@ -385,4 +386,150 @@ test('POST /api/cm/bandas crea banda dinámica en config, familias, productos, c
     lineas: [{ producto_id: r350.id, cantidad: 1 }],
   });
   assert.equal(venta.status, 201);
+});
+
+test('#1059 claves del reto de bultos: persona de /nomina, fechas reales AAAAMMDD y cantidades en rango', async () => {
+  const t = tienda();
+  const id = crypto.randomUUID();
+  t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values ('ana@prueba.mx', 'Ana', 'cajero', 1, '', '')`).run();
+  assert.equal((await t.pedir(`/api/nomina/empleados/${id}`, { nombre: 'Ana', periodo: 'diario', pago_dia: 30000, dias: [1], pin: '123456', correo: 'ana@prueba.mx' })).status, 201);
+  const sinCuenta = crypto.randomUUID();
+  assert.equal((await t.pedir(`/api/nomina/empleados/${sinCuenta}`, { nombre: 'Sin cuenta', periodo: 'diario', pago_dia: 30000, dias: [1], pin: '123456' })).status, 201);
+  const poner = (config: Record<string, unknown>) => t.pedir('/api/cm', { config }, 'PUT');
+
+  // Para elegir a la persona, /cm lista solo empleadas activas con cuenta ligada.
+  const estado = (await t.pedir('/api/cm', undefined, 'GET')).cuerpo;
+  assert.deepEqual(estado.catalogo.empleados, [{ id, nombre: 'Ana' }]);
+  assert.deepEqual([estado.omisiones.reto_bultos_empleado, estado.omisiones.reto_bultos_piezas, estado.omisiones.reto_d_bultos], ['', '300', '0']);
+
+  const bien = await poner({ reto_bultos_empleado: id, reto_bultos_desde: 20261201, reto_bultos_hasta: '20261231', reto_bultos_piezas: 300, reto_d_bultos: 40 });
+  assert.equal(bien.status, 200, JSON.stringify(bien.cuerpo));
+  assert.deepEqual([bien.cuerpo.config.reto_bultos_empleado, bien.cuerpo.config.reto_bultos_desde, bien.cuerpo.config.reto_bultos_hasta, bien.cuerpo.config.reto_d_bultos], [id, '20261201', '20261231', '40']);
+
+  for (const malo of [{ reto_bultos_empleado: 'no existe' }, { reto_bultos_empleado: crypto.randomUUID() }, { reto_bultos_empleado: 7 },
+    { reto_bultos_desde: 20261340 }, { reto_bultos_desde: 20260230 }, { reto_bultos_hasta: '2026-12-31' }, { reto_bultos_hasta: -1 },
+    { reto_bultos_piezas: -1 }, { reto_bultos_piezas: 100001 }, { reto_bultos_piezas: 1.5 },
+    { reto_d_bultos: 100001 }, { reto_d_bultos: '' }, { reto_bultos_hasta: 20261130 }]) {
+    assert.equal((await poner(malo)).status, 400, JSON.stringify(malo));   // el último: termina antes de empezar (desde = 20261201)
+  }
+  assert.equal((await t.pedir('/api/cm', undefined, 'GET')).cuerpo.config.reto_bultos_hasta, '20261231', 'un PUT rechazado no cambia nada');
+  assert.equal((await poner({ reto_bultos_desde: 0, reto_bultos_hasta: 0 })).status, 200, 'apagar el periodo siempre se puede');
+  assert.equal((await poner({ reto_bultos_empleado: sinCuenta })).status, 200, 'existir basta: sin cuenta el reto simplemente no paga');
+
+  // «Nadie» (texto vacío) apaga al borrar la clave.
+  const nadie = await poner({ reto_bultos_empleado: '' });
+  assert.equal(nadie.status, 200);
+  assert.equal(nadie.cuerpo.config.reto_bultos_empleado, null);
+});
+
+test('#1067 GET /api/cm reporta calibracion_precios de últimos 30 días por categoría', async () => {
+  const t = tienda();
+  try {
+    const ahora = new Date().toISOString();
+    const viejo = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
+    // 2 piezas recientes en `hogar`: una sin corregir (50%) y una corregida a 40% (promedio 45%)
+    t.db.prepare(
+      `insert into productos (id, nombre, categoria, estado_fisico, estado_analisis, destino, precio_lista, precio, precio_sugerido, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+       values (?, 'Lampara A', 'hogar', 'nuevo', 'listo', 'etiqueta', 100000, 50000, 50000, 1, 'S40', ?, ?, 'dolaron')`,
+    ).run(crypto.randomUUID(), ahora, ahora);
+    t.db.prepare(
+      `insert into productos (id, nombre, categoria, estado_fisico, estado_analisis, destino, precio_lista, precio, precio_sugerido, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+       values (?, 'Lampara B', 'hogar', 'nuevo', 'listo', 'etiqueta', 100000, 40000, 50000, 1, 'S40', ?, ?, 'dolaron')`,
+    ).run(crypto.randomUUID(), ahora, ahora);
+    // Ignorados: liquidación y pieza de hace 45 días
+    t.db.prepare(
+      `insert into productos (id, nombre, categoria, estado_fisico, estado_analisis, destino, precio_lista, precio, precio_sugerido, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+       values (?, 'Liquidación', 'hogar', 'liquidacion', 'listo', 'etiqueta', 100000, 20000, 20000, 1, 'S40', ?, ?, 'dolaron')`,
+    ).run(crypto.randomUUID(), ahora, ahora);
+    t.db.prepare(
+      `insert into productos (id, nombre, categoria, estado_fisico, estado_analisis, destino, precio_lista, precio, precio_sugerido, stock, semana_ingreso, creado_en, actualizado_en, propietario)
+       values (?, 'Vieja', 'hogar', 'nuevo', 'listo', 'etiqueta', 100000, 10000, 50000, 1, 'S40', ?, ?, 'dolaron')`,
+    ).run(crypto.randomUUID(), viejo, viejo);
+
+    const res = await t.pedir('/api/cm', undefined, 'GET');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.cuerpo.salud.calibracion_precios.hogar, {
+      piezas: 2,
+      corregidos: 1,
+      pct_real: 45,
+    });
+  } finally {
+    t.db.close();
+  }
+});
+
+test('la meta del mes por tienda (#1108): se guarda y se lee en /cm con la misma validación, sin tocar la del negocio', async () => {
+  const t = tienda();
+  const inicial = await t.pedir('/api/cm', undefined, 'GET');
+  for (const clave of ['meta_ventas_mes_soledad', 'meta_ventas_mes_salk', 'meta_ventas_mes_romero']) assert.equal(inicial.cuerpo.config[clave], null, `${clave} existe en el GET y empieza sin valor`);
+  const ok = await t.pedir('/api/cm', { config: { meta_ventas_mes: 9_000_000, meta_ventas_mes_salk: 3_000_000, meta_ventas_mes_romero: 0 } }, 'PUT');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.cuerpo.config.meta_ventas_mes, '9000000');
+  assert.equal(ok.cuerpo.config.meta_ventas_mes_salk, '3000000');
+  assert.equal(ok.cuerpo.config.meta_ventas_mes_romero, '0');
+  assert.equal(ok.cuerpo.config.meta_ventas_mes_soledad, null, 'las que no se tocan siguen sin valor');
+  for (const malo of [-1, 1.5, 'abc', '', null, true, 1_000_000_001]) {
+    const r = await t.pedir('/api/cm', { config: { meta_ventas_mes_salk: malo } }, 'PUT');
+    assert.equal(r.status, 400, `meta_ventas_mes_salk = ${String(malo)} se rechaza`);
+  }
+  assert.equal((await t.pedir('/api/cm', { config: { meta_ventas_mes_narnia: 100 } }, 'PUT')).status, 400, 'una tienda que no existe no es una clave');
+  assert.equal((await t.pedir('/api/cm', undefined, 'GET')).cuerpo.config.meta_ventas_mes_salk, '3000000', 'lo rechazado no cambió nada');
+  assert.match(readFileSync('public/cm.js', 'utf8'), /Meta de ventas del mes · \$\{t\.nombre\} \(\$\)/, 'la etiqueta es la que cita Resumen');
+  t.db.close();
+});
+
+test('#1161 los cambios de config hechos fuera de /cm (reportes, nómina, plano) también quedan en el historial', async () => {
+  const t = tienda();
+  const historial = async (clave: string) => (await t.pedir(`/api/cm/historial?clave=${clave}`, undefined, 'GET')).cuerpo.historial as Record<string, unknown>[];
+  // PUT /api/config (desde /reportes): tope de retiro.
+  assert.equal((await t.pedir('/api/config', { tope_retiro: 150000 }, 'PUT')).status, 200);
+  const [tope] = await historial('tope_retiro');
+  assert.deepEqual([tope.despues, tope.cambiado_por, tope.origen], ['150000', DUENO, 'config']);
+  assert.equal((await t.pedir('/api/config', { tope_retiro: 150000 }, 'PUT')).status, 200);
+  assert.equal((await historial('tope_retiro')).length, 1, 'el mismo valor no deja otra fila');
+  // PUT /api/nomina/config (desde /nomina): solo las claves que cambiaron.
+  const n = await t.pedir('/api/nomina/config', { checador_activo: true, bono_centavos: 5000, tolerancia_minutos: 0, retardos_permitidos: 0, faltas_permitidas: 0 }, 'PUT');
+  assert.equal(n.status, 200, JSON.stringify(n.cuerpo));
+  const [bono] = await historial('bono_centavos');
+  assert.deepEqual([bono.antes, bono.despues, bono.origen, bono.cambiado_por], ['0', '5000', 'nomina_config', DUENO]);
+  assert.equal((await historial('checador_activo')).length, 1);
+  assert.equal((await historial('tolerancia_minutos')).length, 0);
+  // PUT /api/plano: los nombres de los letreros.
+  assert.equal((await t.pedir('/api/plano', { nombres: { '3': 'Juguetes' } }, 'PUT')).status, 200);
+  assert.equal((await historial('plano_nombres'))[0].despues, JSON.stringify({ 3: 'Juguetes' }));
+  // Sin la tabla (migración 092 pendiente) los tres guardan igual.
+  t.db.exec('drop table config_historial');
+  assert.equal((await t.pedir('/api/config', { tope_retiro: 99 }, 'PUT')).status, 200);
+  assert.equal((await t.pedir('/api/nomina/config', { checador_activo: false, bono_centavos: 0, tolerancia_minutos: 0, retardos_permitidos: 0, faltas_permitidas: 0 }, 'PUT')).status, 200);
+  assert.equal((await t.pedir('/api/plano', { nombres: { '3': '' } }, 'PUT')).status, 200);
+  t.db.close();
+});
+
+test('días de apartado por tienda en /cm: Salk arranca en 15, las demás en 7, envío sigue en 7 y se edita en caliente', async () => {
+  const t = tienda();
+  try {
+    const inicial = await t.pedir('/api/cm', undefined, 'GET');
+    assert.equal(inicial.cuerpo.omisiones.apartado_dias_salk, '15');
+    assert.equal(inicial.cuerpo.omisiones.apartado_dias_soledad, '7');
+    assert.equal(inicial.cuerpo.omisiones.apartado_dias_romero, '7');
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'tienda'), 15);
+    assert.equal(await diasApartadoDe(t.env, 'soledad', 'tienda'), 7);
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'envio'), 7);
+
+    const ok = await t.pedir('/api/cm', { config: { apartado_dias_soledad: 10, apartado_dias_salk: 20 } }, 'PUT');
+    assert.equal(ok.status, 200);
+    assert.equal(await diasApartadoDe(t.env, 'soledad', 'tienda'), 10);
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'tienda'), 20);
+    assert.equal(await diasApartadoDe(t.env, 'romero', 'tienda'), 7);
+
+    for (const malo of [0, -1, 91, 1.5, 'abc', '', null, true]) {
+      const r = await t.pedir('/api/cm', { config: { apartado_dias_salk: malo } }, 'PUT');
+      assert.equal(r.status, 400, `apartado_dias_salk = ${String(malo)} se rechaza`);
+    }
+    assert.equal((await t.pedir('/api/cm', { config: { apartado_dias_narnia: 15 } }, 'PUT')).status, 400);
+    assert.equal(await diasApartadoDe(t.env, 'salk', 'tienda'), 20);
+    assert.match(readFileSync('public/cm.js', 'utf8'), /Días de apartado · \$\{t\.nombre\}/);
+  } finally {
+    t.db.close();
+  }
 });

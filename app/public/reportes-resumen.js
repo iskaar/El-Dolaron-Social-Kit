@@ -3,7 +3,7 @@
 // src/reportes-resumen.test.ts. Todo el dinero va en centavos enteros; los dias son dias de la tienda (UTC-6).
 import {
   escapar, pesos, pesosConSigno, cambio, flechaCambio, sumarDias, diaCorto, diaLargo, diaSemana, minigrafica, escalaNumero, pesosEje, promedioMovil,
-  barrasHorizontales, apilada, tabla, textoPeriodo,
+  barrasHorizontales, apilada, tabla, textoPeriodo, columnas, leyendaSeries,
 } from './graficas.js';
 
 /* ---------- fechas ---------- */
@@ -126,6 +126,10 @@ export { promedioMovil };   // el de graficas.js: lo usan Resumen (centavos ente
 
 /* ---------- meta del mes ---------- */
 
+/** Las claves de config de la meta del mes (centavos, 0 = apagada): la del negocio (la usa tambien /tablero) y una por tienda (#1108). */
+export const CLAVE_META = 'meta_ventas_mes';
+export const claveMetaTienda = (tienda) => `${CLAVE_META}_${tienda}`;
+
 /**
  * La meta del mes de la tienda contra lo vendido a la fecha. `acumuladoPorDia[i]` = ventas netas acumuladas al dia i+1 del mes; su
  * largo son los dias transcurridos (el ultimo dia del periodo, no hoy). Proyeccion lineal: lo acumulado entre los dias transcurridos
@@ -221,7 +225,8 @@ export function hallazgos(d, { nombreCategoria = (c) => c } = {}) {
 
   const viejo = d.inventario?.por_antiguedad?.find((x) => x.tramo === '9+');
   if (viejo && d.inventario.valor > 0 && viejo.valor >= U.pisoViejoMonto && (viejo.valor * 100) / d.inventario.valor >= U.pisoViejoPct) {
-    hechos.piso_viejo = { tono: 'neu', partes: [[`${entero(viejo.unidades)} piezas`, true], [` llevan 9 semanas o más en piso (${pesos(viejo.valor)}, ${un((viejo.valor * 100) / d.inventario.valor)} % del valor en piso). Son candidatas a rebaja.`]] };
+    const piso = d.tienda ? `el piso de ${d.nombre_tienda || 'la tienda elegida'}` : 'piso';   // #1109: con una tienda elegida, el inventario es el suyo
+    hechos.piso_viejo = { tono: 'neu', partes: [[`${entero(viejo.unidades)} piezas`, true], [` llevan 9 semanas o más en ${piso} (${pesos(viejo.valor)}, ${un((viejo.valor * 100) / d.inventario.valor)} % del valor en ${piso}). Son candidatas a rebaja.`]] };
   }
 
   return ['descuento_sube', 'gastos_suben', 'categoria_cae', 'categoria_crece', 'mejor_dia', 'piso_viejo']
@@ -301,8 +306,8 @@ export function tarjetasKpi(d, inv) {
   const descPct = (x) => (x.ventas + x.descuento > 0 ? (x.descuento * 100) / (x.ventas + x.descuento) : null);
   const serie = (f) => sc.map(f);
   const cierre = d.meta && d.meta.monto ? d.meta : null;
-  const sinGastos = t.gastos == null;
-  const resultado = (x) => (x.gastos == null ? null : x.ventas - x.gastos);
+  const resultado = (x) => x.ventas - x.gastos;
+  const deTienda = !!d.tienda;   // #1110: con una tienda, sus gastos y nomina; falta lo que aun no tiene tienda
   const dias = d.periodo.dias;
   // Retiros de caja sin clasificar (no son gasto conocido): se avisan, no se suman.
   const sinClasificar = d.retiros_sin_clasificar && d.retiros_sin_clasificar.n > 0 ? d.retiros_sin_clasificar : null;
@@ -320,20 +325,21 @@ export function tarjetasKpi(d, inv) {
     { clave: 'descuento', etiqueta: 'Descuento sobre bruto', valor: descPct(t) == null ? '—' : pct1(descPct(t)),
       cambio: hayComp ? cambioKpi(descPct(t), descPct(a), { tipo: 'pp', bueno: 'baja' }) : null, serie: serie(descPct), clase: 's2',
       pie: `${pesos(t.descuento)} en descuentos y promociones` },
-    { clave: 'gastos', etiqueta: 'Gastos', valor: sinGastos ? '—' : pesos(t.gastos),
-      cambio: !sinGastos && a && a.gastos > 0 ? cambioKpi(t.gastos, a.gastos, { bueno: 'baja' }) : null,
-      serie: sinGastos ? [] : serie((c) => c.gastos), clase: 's2',
-      pie: sinGastos ? 'Los gastos no se registran por tienda: elige «Todas las tiendas»' : t.ventas > 0 ? `${pct1((t.gastos * 100) / t.ventas)} de las ventas netas` : 'Sin ventas en el periodo',
-      nota: sinClasificar ? `No incluye ${cuenta(sinClasificar.n, 'retiro', 'retiros')} de caja por ${pesos(sinClasificar.importe)} sin clasificar (nómina u otros)` : null },
-    { clave: 'resultado', etiqueta: 'Resultado operativo', valor: sinGastos ? '—' : pesos(resultado(t)),
-      cambio: !sinGastos && a ? cambioKpi(resultado(t), resultado(a), { tipo: 'abs' }) : null,
-      serie: sinGastos ? [] : serie(resultado), clase: 's3', pie: sinGastos ? 'Necesita los gastos, que no son por tienda' : `Ventas netas − gastos, antes del costo de la mercancía${sinClasificar ? ' y de los retiros sin clasificar' : ''}` },
+    { clave: 'gastos', etiqueta: 'Gastos', valor: pesos(t.gastos),
+      cambio: a && a.gastos > 0 ? cambioKpi(t.gastos, a.gastos, { bueno: 'baja' }) : null,
+      serie: serie((c) => c.gastos), clase: 's2',
+      pie: t.ventas > 0 ? `${pct1((t.gastos * 100) / t.ventas)} de las ventas netas` : 'Sin ventas en el periodo',
+      nota: [sinClasificar ? `No incluye ${cuenta(sinClasificar.n, 'retiro', 'retiros')} de caja por ${pesos(sinClasificar.importe)} sin clasificar (nómina u otros)` : '',
+        d.gastos_sin_asignar > 0 ? `Faltan ${pesos(d.gastos_sin_asignar)} de gastos y nómina sin tienda: asígnalos en Gastos` : ''].filter(Boolean).join(' · ') || null },
+    { clave: 'resultado', etiqueta: 'Resultado operativo', valor: pesos(resultado(t)),
+      cambio: a ? cambioKpi(resultado(t), resultado(a), { tipo: 'abs' }) : null,
+      serie: serie(resultado), clase: 's3', pie: `Ventas netas − gastos, antes ${deTienda ? 'de los gastos generales y ' : ''}del costo de la mercancía${sinClasificar ? ' y de los retiros sin clasificar' : ''}` },
   ];
 
   // Valor en piso: una foto de AHORA (no hay historial de inventario): sin minigrafica ni cambio.
   const edad = inv ? edadPromedio(inv) : null;
   tarjetas.push({ clave: 'piso', etiqueta: 'Valor en piso', valor: inv ? pesos(inv.valor) : '—', cambio: null, serie: [], clase: 's1', foto: true,
-    pie: inv ? `${cuenta(inv.unidades, 'pieza', 'piezas')}${edad == null ? '' : ` · ${entero(edad)} días de antigüedad promedio`} · foto de hoy, todo el negocio` : 'Cargando el inventario…' });
+    pie: inv ? `${cuenta(inv.unidades, 'pieza', 'piezas')}${edad == null ? '' : ` · ${entero(edad)} días de antigüedad promedio`} · foto de hoy, ${d.tienda ? d.nombre_tienda || 'la tienda elegida' : 'todo el negocio'}` : 'Cargando el inventario…' });
   return tarjetas.map((k) => ({ ...k, vs, hayComp, comparando: !!d.comparacion }));
 }
 
@@ -431,14 +437,17 @@ export function tablaTendencia(d) {
 
 /* ---------- meta ---------- */
 
+/** La etiqueta del campo de la meta de una tienda en /cm, y la que cita Resumen para decir donde se fija. */
+export const textoMetaTienda = (nombre) => `Meta de ventas del mes · ${nombre} ($)`;
+
 export function metaHtml(d) {
   const m = d.meta, mes = nombreMes(d.meta_mes);
-  if (m.solo_negocio) {
-    return `<p class="vacio">La meta es de todo el negocio. Elige «Todas las tiendas» para ver cómo va contra la meta de ${escapar(mes.toLowerCase())}.</p>`;
-  }
   if (!m.monto) {
+    const dondeSeFija = d.tienda
+      ? `<a href="/cm">Centro de Mando</a> → Precios, Dólar y Meta → «${escapar(textoMetaTienda(d.nombre_tienda))}»`
+      : '<a href="/admin">Cola de revisión</a> → Configuración → «Meta de ventas del mes $ (tablero)»';
     return `<div class="meta-num">${escapar(pesos(m.acumulado))} <small>vendido en ${escapar(mes.toLowerCase())} al día ${m.transcurridos}</small></div>
-      <p class="vacio">No hay una meta de ventas para ${escapar(mes.toLowerCase())}. Se fija en <a href="/admin">Cola de revisión</a> → Configuración → «Meta de ventas del mes $ (tablero)»; con 0 se apaga.</p>`;
+      <p class="vacio">No hay una meta de ventas${d.tienda ? ` de ${escapar(d.nombre_tienda)}` : ''} para ${escapar(mes.toLowerCase())}. Se fija en ${dondeSeFija}; con 0 se apaga.</p>`;
   }
   const brecha = cambioKpi(m.proyeccion, m.monto);
   const final = m.cerrado;
@@ -453,7 +462,7 @@ export function metaHtml(d) {
 /** Acumulado contra el ritmo de la meta y la proyeccion, por dia del mes. */
 export function graficaMeta(d, { ancho, alto = 190 }) {
   const m = d.meta;
-  if (!m || m.solo_negocio || !m.monto || !m.transcurridos) return '';
+  if (!m || !m.monto || !m.transcurridos) return '';
   const ml = 58, mr = 12, mt = 12, mb = 24;
   const pw = Math.max(40, ancho - ml - mr), ph = alto - mt - mb;
   const maximo = Math.max(m.monto, m.proyeccion, m.acumulado);
@@ -479,7 +488,7 @@ export function graficaMeta(d, { ancho, alto = 190 }) {
 
 export function tablaMeta(d) {
   const m = d.meta;
-  if (!m || m.solo_negocio || !m.monto) return '';
+  if (!m || !m.monto) return '';
   return tabla(['Día del mes', 'Acumulado', 'Ritmo de la meta'], m.acumulado_por_dia.map((v, i) => [String(i + 1), pesos(v), pesos(Math.round((m.monto * (i + 1)) / m.dias_mes))]), [1, 2]);
 }
 
@@ -506,7 +515,7 @@ export function canalesHtml(d) {
   const aparte = ml
     ? `<p class="nota"><b>Mercado Libre, aparte:</b> ${escapar(pesos(ml.total))} · ${escapar(cuenta(ml.piezas, 'pieza', 'piezas'))}${hayComp && ml.anterior > 0 ? ` · ${escapar(`${cambioKpi(ml.total, ml.anterior).flecha} ${cambioKpi(ml.total, ml.anterior).texto}`)}` : ''}.
        No suma a las ventas netas${ml.estimado ? `; es un estimado: ${escapar(cuenta(ml.piezas - ml.piezas_reales, 'pieza', 'piezas'))} con el precio publicado, no el real de la orden` : ''}.</p>`
-    : '<p class="nota">Mercado Libre y los gastos no se registran por tienda.</p>';
+    : '<p class="nota">Mercado Libre no se registra por tienda.</p>';
   return `${apilada(items)}${aparte}`;
 }
 
@@ -542,4 +551,80 @@ export function tablaCategorias(d, nombreCategoria = (c) => c) {
     const camb = hayComp ? cambioKpi(c.total, c.anterior) : null;
     return [nombreCategoria(c.categoria), pesos(c.total), c.piezas, `${un(d.totales.ventas > 0 ? (c.total * 100) / d.totales.ventas : 0)} %`, hayComp ? pesos(c.anterior) : '—', camb ? `${camb.flecha} ${camb.texto}` : '—'];
   }), [1, 2, 3, 4, 5]);
+}
+
+/* ---------- por tienda (#1108) ---------- */
+
+// El orden de TIENDAS en el servidor es el de las tres filas y el de los colores; el nombre siempre va escrito (el color no es lo unico).
+const colorTienda = (i) => `var(--serie-${(i % 3) + 1})`;
+const primeraVenta = (t, d) => (t.primera_venta ? rangoTexto(t.primera_venta, t.primera_venta, d.periodo.hasta.slice(0, 4)) : '—');
+const hayComparacion = (d) => !!(d.comparacion && d.anterior && d.anterior.tickets > 0);
+
+/**
+ * El cambio de una tienda contra la comparacion: { texto, tono } o null si no hay con que comparar. Una tienda que no vendia al empezar la
+ * ventana de comparacion (abrio dentro de ella o dentro del periodo) no tiene un porcentaje honesto: dice cuando abrio.
+ */
+export function cambioTienda(t, d) {
+  if (!d.comparacion) return null;
+  if (t.primera_venta && t.primera_venta > d.comparacion.desde) return { texto: `Abrió el ${primeraVenta(t, d)}`, tono: 'neu' };
+  const c = cambioKpi(t.totales.ventas, t.anterior?.ventas);
+  return c ? { texto: `${c.flecha} ${c.texto}`, tono: c.tono } : null;
+}
+
+const pctDelTotal = (ventas, total) => (total > 0 ? pct1((ventas * 100) / total) : '—');
+const ticketDe = (x) => (x.tickets ? pesos(Math.round(x.ventas / x.tickets)) : '—');
+const textoProyeccion = (m) => `${m.cerrado ? 'Cierre' : 'Proyección'} ${pesos(m.proyeccion)} (${pct1(m.proyeccion_pct)})${m.confiable ? '' : ', poco confiable'}`;
+
+/** La tabla «Por tienda» de la pantalla: el nombre de cada tienda es un boton que la elige en el filtro (`data-tienda`). */
+export function tiendasHtml(d) {
+  const total = d.totales;
+  const celdaCambio = (c) => (c ? `<span class="chip ${c.tono}">${escapar(c.texto)}</span>` : '—');
+  const filas = d.tiendas.map((t) => {
+    const m = t.meta;
+    return `<tr><td><button type="button" class="liga-tienda" data-tienda="${escapar(t.clave)}" title="${escapar(`Ver solo ${t.nombre}`)}">${escapar(t.nombre)}</button></td>
+      <td class="num">${escapar(pesos(t.totales.ventas))}</td><td class="num">${escapar(pctDelTotal(t.totales.ventas, total.ventas))}</td>
+      <td class="num">${escapar(entero(t.totales.tickets))}</td><td class="num">${escapar(ticketDe(t.totales))}</td><td class="num">${escapar(entero(t.totales.piezas))}</td>
+      <td>${celdaCambio(cambioTienda(t, d))}</td><td class="num">${escapar(primeraVenta(t, d))}</td>
+      <td>${m ? `${escapar(pct1(m.avance_pct))} de ${escapar(pesos(m.monto))}<div class="avance" role="img" aria-label="${escapar(`Avance de la meta de ${t.nombre}: ${pct1(m.avance_pct)}`)}"><i style="width:${Math.min(100, Math.max(0, m.avance_pct))}%"></i></div>
+        <div class="pie">${escapar(textoProyeccion(m))}</div>` : '—'}</td></tr>`;
+  }).join('');
+  const cambioTotal = hayComparacion(d) ? cambioKpi(total.ventas, d.anterior.ventas) : null;
+  return `<table class="tabla fija tabla-tiendas"><thead><tr><th>Tienda</th><th class="num">Ventas netas</th><th class="num">% del total</th><th class="num">Tickets</th>
+      <th class="num">Ticket promedio</th><th class="num">Piezas</th><th>Cambio</th><th class="num">Primera venta</th><th>Meta de ${escapar(nombreMes(d.meta_mes).toLowerCase())}</th></tr></thead>
+    <tbody>${filas}<tr class="total"><td>Total</td><td class="num">${escapar(pesos(total.ventas))}</td><td class="num">${escapar(total.ventas > 0 ? pct1(100) : '—')}</td>
+      <td class="num">${escapar(entero(total.tickets))}</td><td class="num">${escapar(ticketDe(total))}</td><td class="num">${escapar(entero(total.piezas))}</td>
+      <td>${celdaCambio(cambioTotal ? { texto: `${cambioTotal.flecha} ${cambioTotal.texto}`, tono: cambioTotal.tono } : null)}</td><td></td><td></td></tr></tbody></table>
+    <p class="nota">Mercado Libre no es de ninguna tienda y no entra aquí. Toca el nombre de una tienda para ver solo esa.</p>`;
+}
+
+/** La misma tabla sin botones (la de «Ver tabla» y el CSV): la meta va en columnas de numeros. */
+export function tablaTiendas(d) {
+  const total = d.totales, hayComp = hayComparacion(d);
+  const filas = d.tiendas.map((t) => {
+    const m = t.meta;
+    return [t.nombre, pesos(t.totales.ventas), pctDelTotal(t.totales.ventas, total.ventas), t.totales.tickets, ticketDe(t.totales), t.totales.piezas,
+      hayComp ? pesos(t.anterior.ventas) : '—', cambioTienda(t, d)?.texto ?? '—', primeraVenta(t, d),
+      m ? pesos(m.monto) : '—', m ? pct1(m.avance_pct) : '—', m ? pesos(m.proyeccion) : '—'];
+  });
+  const c = hayComp ? cambioKpi(total.ventas, d.anterior.ventas) : null;
+  filas.push(['Total', pesos(total.ventas), total.ventas > 0 ? pct1(100) : '—', total.tickets, ticketDe(total), total.piezas,
+    hayComp ? pesos(d.anterior.ventas) : '—', c ? `${c.flecha} ${c.texto}` : '—', '—', '—', '—', '—']);
+  return tabla(['Tienda', 'Ventas netas', '% del total', 'Tickets', 'Ticket promedio', 'Piezas', 'Comparado', 'Cambio', 'Primera venta', `Meta de ${nombreMes(d.meta_mes).toLowerCase()}`, 'Avance de la meta', 'Proyección del mes'],
+    filas, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+}
+
+const seriesTiendas = (d) => d.tiendas.map((t, i) => ({ nombre: t.nombre, color: colorTienda(i), valores: t.serie }));
+export const leyendaTiendas = (d) => leyendaSeries(seriesTiendas(d));
+
+/** La tendencia de las tres, apiladas: la altura es el total de Resumen y cada color, lo que puso su tienda. */
+export function graficaTiendas(d, { ancho, alto = 260 }) {
+  if (d.tiendas.every((t) => t.serie.every((v) => v === 0))) return '<div class="vacio">Sin ventas en este periodo.</div>';
+  return columnas({ categorias: d.cubetas.map((c) => ({ etiqueta: etiquetaCubeta(c, d.grano, d.cubetas.length), titulo: tituloCubeta(c, d.grano) })),
+    series: seriesTiendas(d), ancho, alto, modo: 'apiladas', fmtEje: pesosEje, fmtValor: pesos,
+    descripcion: `Ventas netas de ${d.tiendas.map((t) => t.nombre).join(', ')}, por ${unidadGrano(d.grano, 1)}` });
+}
+
+export function tablaTiendasTiempo(d) {
+  return tabla([mayuscula(unidadGrano(d.grano, 1)), ...d.tiendas.map((t) => t.nombre), 'Total'],
+    d.cubetas.map((c, i) => [tituloCubeta(c, d.grano), ...d.tiendas.map((t) => pesos(t.serie[i])), pesos(c.ventas)]), d.tiendas.map((_, i) => i + 1).concat([d.tiendas.length + 1]));
 }

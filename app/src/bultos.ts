@@ -2,7 +2,8 @@
  * Bultos (Issue #795, R4 de #793): la mercancía se captura y etiqueta en Soledad, se arma un bulto escaneando cada etiqueta, se cierra y
  * se sella con su folio impreso; al llegar, la sucursal escribe o escanea el folio y sus piezas entran a su existencia.
  *
- * Estados: abierto → cerrado (en camino) → recibido; un bulto abierto se puede cancelar (todo vuelve al origen).
+ * Estados: abierto → cerrado (en camino) → recibido; un bulto abierto se puede cancelar (todo vuelve al origen). Un traspaso (#1141, traspasos.ts)
+ * es un bulto de una pieza: gerencia lo cierra «no llegó» y por eso su trigger (migración 101) deja pasar cerrado → cancelado solo a esos bultos.
  * Cada escritura de existencia va en el mismo batch que su renglón del bulto. Lo que no se puede garantizar con filas modificadas
  * (D1 no aborta con cero filas) lo garantizan los triggers de la migración 077 y las sentencias que comparan el token de la
  * transición (`bultos.transicion`): un reintento no mueve existencia dos veces.
@@ -11,7 +12,9 @@ import { TIENDAS, TIENDA_CENTRAL, esTienda, leerUsuario, type Usuario } from './
 import { folioEnCaminoSql, sentenciasMover, unidadesEn } from './existencias.ts';
 import { avisarDueno } from './avisos.ts';
 import { conciliarSeguro } from './mercadolibre.ts';
-import { libreSql } from './venta-en-mano.ts';
+import { COMPROMISOS_SQL, libreSql } from './venta-en-mano.ts';
+import { esGenerico } from '../public/venta.js';
+import { DIAS_BULTO_ATRASADO, diasDesde } from '../public/bultos-lista.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -39,7 +42,7 @@ const COLUMNAS = 'id, folio, origen, destino, estado, creado_por, creado_en, cer
 const nombreTienda = (clave: string) => esTienda(clave) ? TIENDAS[clave].nombre : clave;
 const porFolio = (env: Env, folio: string) => env.DB.prepare(`select ${COLUMNAS} from bultos where folio = ?`).bind(folio).first<Bulto>();
 
-interface Linea { id: string; producto_id: string; codigo: string; nombre: string; precio: number; cantidad: number; creado_en: string }
+interface Linea { id: string; producto_id: string; codigo: string; nombre: string; precio: number; cantidad: number; creado_en: string; vendida?: number }
 const lineasDe = async (env: Env, bultoId: string) => (await env.DB.prepare(
   `select l.id, l.producto_id, p.codigo, p.nombre, p.precio, l.cantidad, l.creado_en from bulto_lineas l join productos p on p.id = l.producto_id
    where l.bulto_id = ? and l.quitada_en is null order by l.creado_en, l.id`).bind(bultoId).all<Linea>()).results;
@@ -59,9 +62,10 @@ const diferenciasDe = async (env: Env, b: Bulto) => (await env.DB.prepare(
  * Recibir pieza por pieza (#982): cada escaneo pasa UN renglón del bulto a una «parte», un bulto de una pieza ya recibido con folio
  * `<folio>/<8 letras>` (leerFolio no lo acepta: no se abre, recibe ni cancela). Al moverse el renglón, «en camino», existencias e historial
  * salen de las mismas sumas de siempre, y recibir el resto por folio solo suma lo que quedó. El rango por folio usa su índice único.
+ * #1082: una parte también la crea una venta en caja (`transicion = 'venta:<id>'`, `vendida`): la unidad entró a la tienda y salió en ese mismo cobro.
  */
 const partesDe = async (env: Env, b: Bulto) => (await env.DB.prepare(
-  `select l.id, l.producto_id, p.codigo, p.nombre, p.precio, l.cantidad, l.creado_en
+  `select l.id, l.producto_id, p.codigo, p.nombre, p.precio, l.cantidad, l.creado_en, d.transicion like 'venta:%' as vendida
    from bultos d join bulto_lineas l on l.bulto_id = d.id join productos p on p.id = l.producto_id
    where d.folio > ? and d.folio < ? and d.estado = 'recibido' order by d.recibido_en desc, d.id`)
   .bind(`${b.folio}/`, `${b.folio}0`).all<Linea>()).results;   // '0' es el carácter que sigue a '/'
@@ -70,7 +74,7 @@ const partesDe = async (env: Env, b: Bulto) => (await env.DB.prepare(
 async function vista(env: Env, b: Bulto, conLineas: boolean) {
   const pendientes = await lineasDe(env, b.id);
   const partes = await partesDe(env, b);
-  const lineas = [...pendientes.map((l) => ({ ...l, recibida: b.estado === 'recibido' })), ...partes.map((l) => ({ ...l, recibida: true }))];
+  const lineas = [...pendientes.map((l) => ({ ...l, recibida: b.estado === 'recibido', vendida: false })), ...partes.map((l) => ({ ...l, recibida: true, vendida: l.vendida === 1 }))];
   // #798: en un bulto recibido, lo que hay AHORA de cada pieza en la tienda destino: es la `esperado` del ajuste de faltante o sobrante.
   const ajustable = conLineas && b.estado === 'recibido'
     ? await Promise.all(lineas.map(async (l) => ({ ...l, existencia_destino: await unidadesEn(env, b.destino, l.producto_id) }))) : lineas;
@@ -80,11 +84,59 @@ async function vista(env: Env, b: Bulto, conLineas: boolean) {
   return {
     ...publico, origen_nombre: nombreTienda(b.origen), destino_nombre: nombreTienda(b.destino), piezas, valor,
     recibidas: lineas.reduce((n, l) => n + (l.recibida ? l.cantidad : 0), 0),
+    vendidas: lineas.reduce((n, l) => n + (l.vendida ? l.cantidad : 0), 0),
+    // T3-05 (#1161): cuánto lleva en camino un bulto cerrado; pasado DIAS_BULTO_ATRASADO, la pantalla lo resalta (no vence solo).
+    ...(b.estado === 'cerrado' ? { dias_en_camino: diasDesde(b.cerrado_en), atrasado: diasDesde(b.cerrado_en) >= DIAS_BULTO_ATRASADO } : {}),
     ...(conLineas ? { lineas: ajustable } : {}),
     ...(conLineas && b.estado === 'recibido' ? { diferencias: await diferenciasDe(env, b) } : {}),
     etiqueta: { folio: b.folio, destino: nombreTienda(b.destino), origen: nombreTienda(b.origen), piezas,
       fecha: new Date(b.cerrado_en ?? b.creado_en).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: '2-digit', year: 'numeric' }) },
   };
+}
+
+/** Lo que impide a esta tienda abrir o recibir el bulto (otra tienda, abierto, cancelado); null si es suyo y está cerrado o recibido. */
+function noEsDeAqui(b: Bulto, tienda: string, esDueno: boolean): Response | null {
+  // Solo la tienda destino o gerencia; una tienda equivocada recibe un rechazo que dice a dónde va.
+  if (b.destino !== tienda && !esDueno) return json({ error: `Ese bulto va a ${nombreTienda(b.destino)}, no a esta tienda.`, destino: b.destino }, 409);
+  if (b.estado === 'abierto') return json({ error: 'Ese bulto todavía no está cerrado: en Soledad aún lo están armando.' }, 409);
+  if (b.estado === 'cancelado') return json({ error: 'Ese bulto se canceló: sus piezas volvieron a la tienda de origen.' }, 409);
+  return null;
+}
+/** El bulto de un folio escrito o escaneado, si esta tienda puede abrirlo; si no, el rechazo que dice por qué. */
+async function bultoDeAqui(env: Env, texto: unknown, tienda: string, esDueno: boolean): Promise<Bulto | Response> {
+  const folio = leerFolio(texto);
+  if (!folio) return json({ error: 'Escribe el folio del bulto (BU- y cinco caracteres).' }, 400);
+  const b = await porFolio(env, folio);
+  if (!b) return json({ error: `No existe el bulto ${folio}. Revisa el folio.` }, 404);
+  return noEsDeAqui(b, tienda, esDueno) ?? b;
+}
+
+/**
+ * «Terminé de revisar» (#1081): un solo aviso a gerencia con lo que falta por recibir (un renglón por pieza) y lo escaneado que no venía en el
+ * bulto. No escribe nada: el bulto no guarda que se revisó (pediría una columna).
+ */
+const CORTE_AVISO = 40;
+const recortar = (items: string[]) => items.length > CORTE_AVISO ? [...items.slice(0, CORTE_AVISO), `y ${items.length - CORTE_AVISO} más`] : items;
+async function revisado(env: Env, ctx: ExecutionContext, request: Request, c: Record<string, unknown>, tienda: string, esDueno: boolean): Promise<Response> {
+  const crudas = c.rechazadas ?? [];
+  const invalida = json({ error: 'Lista de códigos rechazados inválida.' }, 400);
+  if (!Array.isArray(crudas) || crudas.length > 100 || crudas.some((x) => typeof x !== 'string')) return invalida;
+  const rechazadas = [...new Set((crudas as string[]).map((x) => x.toUpperCase().replace(/\s+/g, '')))];
+  if (!rechazadas.every((x) => /^[A-Z0-9-]{1,24}$/.test(x))) return invalida;
+  const b = await bultoDeAqui(env, c.folio, tienda, esDueno);
+  if (b instanceof Response) return b;
+  const faltan = new Map<string, { codigo: string; nombre: string; n: number }>();
+  if (b.estado === 'cerrado') {
+    for (const l of await lineasDe(env, b.id)) faltan.set(l.producto_id, { codigo: l.codigo, nombre: l.nombre, n: (faltan.get(l.producto_id)?.n ?? 0) + l.cantidad });
+  }
+  const piezas = [...faltan.values()].reduce((n, l) => n + l.n, 0);
+  if (!piezas && !rechazadas.length) return json({ avisado: false });
+  const texto = [`Bulto ${b.folio}, de ${nombreTienda(b.origen)} a ${nombreTienda(b.destino)}: la tienda terminó de revisarlo.`];
+  // Por código: dos renglones armados en el mismo milisegundo no tienen un orden propio.
+  if (piezas) texto.push(`Faltan (${piezas}): ${recortar([...faltan.values()].sort((a, b) => a.codigo.localeCompare(b.codigo)).map((l) => `${l.codigo} ${l.nombre} ×${l.n}`)).join('; ')}.`);
+  if (rechazadas.length) texto.push(`No venían (${rechazadas.length}): ${recortar(rechazadas).join(', ')}.`);
+  avisarDueno(env, ctx, request, `Bulto revisado con diferencias: ${nombreTienda(b.destino)}`, texto.join('\n'), { frase: 'Revísalo en', ruta: '/bultos' });
+  return json({ avisado: true, faltan: piezas, rechazadas: rechazadas.length });
 }
 
 /** Piezas que salen de la existencia del origen o vuelven a ella al quitar una línea: lo que dice la línea marcada por este intento. */
@@ -101,7 +153,7 @@ const devolverLinea = (env: Env, origen: string, lineaId: string, token: string,
  * Todas las unidades activas del bulto entran a `tienda` en un solo batch, solo si ESTE intento fue el que cambió el estado del bulto
  * (token de `transicion` y estado esperado). Recibir suma al destino; cancelar regresa al origen.
  */
-function entrarAlBulto(env: Env, b: Bulto, tienda: string, token: string, estado: 'recibido' | 'cancelado', ahora: string): D1PreparedStatement[] {
+export function entrarAlBulto(env: Env, b: Pick<Bulto, 'id'>, tienda: string, token: string, estado: 'recibido' | 'cancelado', ahora: string): D1PreparedStatement[] {
   const propio = `exists (select 1 from bultos where id = ?1 and transicion = ?2 and estado = '${estado}')`;
   const activas = '(select coalesce(sum(l.cantidad), 0) from bulto_lineas l where l.bulto_id = ?1 and l.producto_id = ##.producto_id and l.quitada_en is null)';
   if (tienda === TIENDA_CENTRAL) {
@@ -118,7 +170,7 @@ function entrarAlBulto(env: Env, b: Bulto, tienda: string, token: string, estado
   ];
 }
 
-const conciliar = (env: Env, ctx: ExecutionContext, productoIds: string[], tiendas: string[]) => {
+export const conciliar = (env: Env, ctx: ExecutionContext, productoIds: string[], tiendas: string[]) => {
   // Solo Soledad publica en Mercado Libre: meter la última unidad a un bulto la pausa por la conciliación que ya existe.
   if (tiendas.includes(TIENDA_CENTRAL) && productoIds.length) ctx.waitUntil(conciliarSeguro(env, { productoIds: [...new Set(productoIds)] }));
 };
@@ -128,9 +180,9 @@ const normalizarCodigo = (texto: unknown) => {
   return /^\d+$/.test(limpio) ? `ED-${limpio.padStart(6, '0')}` : limpio;
 };
 
-interface PiezaBulto { id: string; codigo: string; nombre: string }
+export interface PiezaBulto { id: string; codigo: string; nombre: string }
 /** La pieza de un código escaneado, si puede viajar en un bulto; si no, el rechazo que dice por qué. La usan armar y las diferencias. */
-async function piezaQueViaja(env: Env, texto: unknown): Promise<PiezaBulto | Response> {
+export async function piezaQueViaja(env: Env, texto: unknown): Promise<PiezaBulto | Response> {
   const codigo = normalizarCodigo(texto);
   if (leerFolio(codigo)) return json({ error: 'Eso es el folio de un bulto, no una pieza.' }, 400);
   const pieza = await env.DB.prepare(`select id, codigo, nombre, sin_inventario, propietario, estado_analisis from productos where codigo = ?`)
@@ -204,6 +256,32 @@ async function sinExistencia(env: Env, b: Bulto, tipo: 'sobro' | 'falto', pieza:
     agregable: { producto_id: pieza.id, codigo: pieza.codigo, nombre, tienda: b.destino, esperado: await unidadesEn(env, b.destino, pieza.id) } }, 409);
 }
 
+/** Un renglón de una sola unidad de un bulto cerrado, listo para pasar a una «parte». */
+interface TomaBulto { id: string; bulto_id: string; folio: string; origen: string }
+
+/**
+ * Las sentencias que pasan UN renglón (`linea`) de su bulto cerrado a una «parte» recibida (#982) y suman la unidad a la existencia de `tienda`.
+ * `a.id` es el id de la parte (el UUID del escaneo, o uno nuevo por unidad en una venta, #1082) y `a.transicion` dice quién la hizo: 'parte' al
+ * escanear o `venta:<id>` al cobrar. Si el renglón ya no está (otra computadora, el folio completo u otra caja lo ganó) no se mueve nada y cerrar
+ * la parte vacía aborta TODO el batch de quien llama (trigger bulto_no_vacio). La última unidad deja el bulto recibido.
+ */
+function sentenciasParte(
+  env: Env, linea: TomaBulto, a: { id: string; tienda: string; productoId: string; correo: string; ahora: string; transicion: string },
+): D1PreparedStatement[] {
+  return [
+    env.DB.prepare('insert into bultos (id, folio, origen, destino, creado_por, creado_en) values (?, ?, ?, ?, ?, ?)')
+      .bind(a.id, `${linea.folio}/${a.id.slice(0, 8)}`, linea.origen, a.tienda, a.correo, a.ahora),
+    env.DB.prepare(`update bulto_lineas set bulto_id = ? where id = ? and bulto_id = ? and quitada_en is null
+      and exists (select 1 from bultos where id = ? and estado = 'cerrado')`).bind(a.id, linea.id, linea.bulto_id, linea.bulto_id),
+    env.DB.prepare(`update bultos set estado = 'cerrado', cerrado_por = ?, cerrado_en = ? where id = ?`).bind(a.correo, a.ahora, a.id),
+    env.DB.prepare(`update bultos set estado = 'recibido', recibido_por = ?, recibido_en = ?, transicion = ? where id = ?`).bind(a.correo, a.ahora, a.transicion, a.id),
+    ...sentenciasMover(env, a.tienda, a.productoId, 1, a.ahora),
+    // La última pieza recibe el bulto.
+    env.DB.prepare(`update bultos set estado = 'recibido', recibido_por = ?, recibido_en = ?, transicion = ? where id = ? and estado = 'cerrado'
+      and not exists (select 1 from bulto_lineas where bulto_id = ? and quitada_en is null)`).bind(a.correo, a.ahora, a.id, linea.bulto_id, linea.bulto_id),
+  ];
+}
+
 /** Escanear una pieza al recibir (#982): entra a `tienda` si viene en un bulto en camino hacia ella. El UUID del escaneo es el id de su parte. */
 async function recibirPieza(
   request: Request, env: Env, ctx: ExecutionContext, c: Record<string, unknown>, correo: string, tienda: string,
@@ -238,21 +316,9 @@ async function recibirPieza(
       return json({ error, sobra: { codigo: pieza.codigo, nombre } }, 409);
     }
     if (c.avisar === true) return json({ error: 'Esa pieza ya viene en un bulto en camino: escanéala otra vez.' }, 409);
-    const ahora = new Date().toISOString(), parte = `${linea.folio}/${id.slice(0, 8)}`;
+    const ahora = new Date().toISOString();
     try {
-      await env.DB.batch([
-        env.DB.prepare('insert into bultos (id, folio, origen, destino, creado_por, creado_en) values (?, ?, ?, ?, ?, ?)')
-          .bind(id, parte, linea.origen, tienda, correo, ahora),
-        // Si otro la ganó (otra computadora o el folio completo) no se mueve nada, y cerrar la parte vacía aborta todo (trigger bulto_no_vacio).
-        env.DB.prepare(`update bulto_lineas set bulto_id = ? where id = ? and bulto_id = ? and quitada_en is null
-          and exists (select 1 from bultos where id = ? and estado = 'cerrado')`).bind(id, linea.id, linea.bulto_id, linea.bulto_id),
-        env.DB.prepare(`update bultos set estado = 'cerrado', cerrado_por = ?, cerrado_en = ? where id = ?`).bind(correo, ahora, id),
-        env.DB.prepare(`update bultos set estado = 'recibido', recibido_por = ?, recibido_en = ?, transicion = 'parte' where id = ?`).bind(correo, ahora, id),
-        ...sentenciasMover(env, tienda, pieza.id, 1, ahora),
-        // La última pieza recibe el bulto.
-        env.DB.prepare(`update bultos set estado = 'recibido', recibido_por = ?, recibido_en = ?, transicion = ? where id = ? and estado = 'cerrado'
-          and not exists (select 1 from bulto_lineas where bulto_id = ? and quitada_en is null)`).bind(correo, ahora, id, linea.bulto_id, linea.bulto_id),
-      ]);
+      await env.DB.batch(sentenciasParte(env, linea, { id, tienda, productoId: pieza.id, correo, ahora, transicion: 'parte' }));
     } catch (error) {
       if (!/bulto vacio|UNIQUE|PRIMARY/i.test(String(error))) throw error;
       continue;
@@ -262,6 +328,69 @@ async function recibirPieza(
   }
   return json({ error: 'Otra computadora está recibiendo lo mismo. Escanéala otra vez.' }, 409);
 }
+
+/**
+ * Vender sin recibir (#1082): en el cobro de una tienda, una pieza con existencia 0 ahí que viene en bultos SELLADOS hacia esa misma tienda se
+ * recibe y se vende en el mismo batch (cada unidad pasa a una parte con `transicion = 'venta:<id>'`, luego la baja normal de la venta la descuenta).
+ * Solo con existencia exactamente 0 (decisión de Isaac, «por ahora»); con más, la venta no toca el bulto. Un bulto abierto o de otra tienda no cuenta.
+ * Una pieza única comprometida (apartado, orden de Mercado Libre, cancelación pendiente) tampoco: es la misma regla de «La tengo en la mano»; un
+ * genérico SK/CR no lleva esos candados (#993). Lecturas, sin decidir nada: lo que protege es el batch (sentenciasParte).
+ */
+type PlanDeBulto = Map<string, TomaBulto[]>;
+
+/** Los renglones de una unidad en bultos cerrados hacia `tienda`, por pieza, los más viejos primero (como recibirPieza). */
+async function renglonesSellados(env: Env, tienda: string, ids: string[]): Promise<Map<string, TomaBulto[]>> {
+  const porPieza = new Map<string, TomaBulto[]>();
+  if (!ids.length) return porPieza;
+  const { results } = await env.DB.prepare(`select l.id, l.producto_id, b.id as bulto_id, b.folio, b.origen from bulto_lineas l join bultos b on b.id = l.bulto_id
+    where l.producto_id in (${ids.map(() => '?').join(',')}) and l.quitada_en is null and l.cantidad = 1 and b.estado = 'cerrado' and b.destino = ?
+    order by b.cerrado_en, l.creado_en, l.id`).bind(...ids, tienda).all<TomaBulto & { producto_id: string }>();
+  for (const r of results) porPieza.set(r.producto_id, [...(porPieza.get(r.producto_id) ?? []), r]);
+  return porPieza;
+}
+
+/** ¿Aplica la regla a esta pieza? Existencia 0 en la tienda, de inventario y sin compromisos fuera del bulto. */
+async function aplicaVenderDeBulto(env: Env, tienda: string, productoId: string): Promise<boolean> {
+  if (await unidadesEn(env, tienda, productoId) !== 0) return false;
+  const p = await env.DB.prepare('select codigo, sin_inventario from productos where id = ?').bind(productoId).first<{ codigo: string | null; sin_inventario: number }>();
+  if (!p || p.sin_inventario === 1) return false;
+  return esGenerico(p.codigo) || !!(await env.DB.prepare(`select 1 as x where ${COMPROMISOS_SQL}`).bind(productoId, productoId, productoId).first());
+}
+
+/** Para /api/existencia: de qué bulto sellado hacia esta tienda se cobraría la pieza y cuántas unidades vienen (null si la regla no aplica). */
+export async function delBulto(env: Env, tienda: string, productoId: string): Promise<{ folio: string; unidades: number } | null> {
+  const tomas = (await renglonesSellados(env, tienda, [productoId])).get(productoId);
+  return tomas?.length && await aplicaVenderDeBulto(env, tienda, productoId) ? { folio: tomas[0].folio, unidades: tomas.length } : null;
+}
+
+/** Por pieza del ticket (se suma lo pedido en todos los renglones), las unidades que la venta recibiría; solo si alcanzan para todo lo pedido. */
+export async function planDeBulto(
+  env: Env, tienda: string, lineas: { producto_id: string; cantidad: number; sinInventario: boolean }[],
+): Promise<PlanDeBulto> {
+  const pedidas = new Map<string, number>();
+  for (const l of lineas) if (!l.sinInventario) pedidas.set(l.producto_id, (pedidas.get(l.producto_id) ?? 0) + l.cantidad);
+  const plan: PlanDeBulto = new Map();
+  for (const [id, tomas] of await renglonesSellados(env, tienda, [...pedidas.keys()]))
+    if (tomas.length >= pedidas.get(id)! && await aplicaVenderDeBulto(env, tienda, id)) plan.set(id, tomas.slice(0, pedidas.get(id)));
+  return plan;
+}
+
+/**
+ * T3-05 (#1161): cuántos bultos cerrados vienen hacia esta tienda y cuántos llevan DIAS_BULTO_ATRASADO o más, para la franja de avisos de la caja.
+ * Sin los traspasos: esos ya salen en la franja como «traspaso en camino» (traspasos.ts). Las partes (`folio/…`) nunca están cerradas.
+ */
+export async function bultosPorRecibir(env: Env, tienda: string): Promise<{ por_recibir: number; atrasados: number }> {
+  if (!esTienda(tienda)) return { por_recibir: 0, atrasados: 0 };
+  const limite = new Date(Date.now() - DIAS_BULTO_ATRASADO * 86_400_000).toISOString();
+  const r = await env.DB.prepare(`select count(*) as por_recibir, coalesce(sum(cerrado_en <= ?), 0) as atrasados from bultos
+    where estado = 'cerrado' and destino = ? and transicion not like 'traspaso:%'`).bind(limite, tienda).first<{ por_recibir: number; atrasados: number }>();
+  return { por_recibir: r?.por_recibir ?? 0, atrasados: r?.atrasados ?? 0 };
+}
+
+/** Las sentencias del plan, para el batch de la venta ANTES de su baja normal: cada unidad es una parte nueva ligada a la venta y a quien cobra. */
+export const sentenciasDeBulto = (env: Env, plan: PlanDeBulto, a: { ventaId: string; correo: string; tienda: string; ahora: string }): D1PreparedStatement[] =>
+  [...plan].flatMap(([productoId, tomas]) => tomas.flatMap((t) =>
+    sentenciasParte(env, t, { id: crypto.randomUUID(), tienda: a.tienda, productoId, correo: a.correo, ahora: a.ahora, transicion: `venta:${a.ventaId}` })));
 
 export async function rutaBultos(
   request: Request, env: Env, ctx: ExecutionContext, url: URL, usuario: Usuario | null, correo: string, tienda: string,
@@ -274,23 +403,29 @@ export async function rutaBultos(
 
   // ---- Recibir: dueño y cajero con PIN en la computadora de la sucursal (permiso CAJA) ----
   if (ruta === '/api/bultos/entrantes' && metodo === 'GET') {
+    // #1081: abrir un bulto por su folio (solo lectura: se recibe pieza por pieza) y ver lo que esta tienda recibió esta semana.
+    if (url.searchParams.has('folio')) {
+      const b = await bultoDeAqui(env, url.searchParams.get('folio'), tienda, esDueno);
+      return b instanceof Response ? b : json(await vista(env, b, true));
+    }
+    if (url.searchParams.get('recibidos') === '1') {
+      const desde = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+      const { results } = await env.DB.prepare(`select ${COLUMNAS} from bultos where estado = 'recibido' and destino = ? and recibido_en >= ?
+        and folio not like '%/%' and transicion not like '${DIFERENCIA}%' order by recibido_en desc limit 50`).bind(tienda, desde).all<Bulto>();
+      return json(await Promise.all(results.map((b) => vista(env, b, false))));
+    }
     const { results } = await env.DB.prepare(`select ${COLUMNAS} from bultos where estado = 'cerrado' and destino = ? order by cerrado_en`).bind(tienda).all<Bulto>();
     return json(await Promise.all(results.map((b) => vista(env, b, false))));
   }
   if (ruta === '/api/bultos/recibir-pieza' && metodo === 'POST') return recibirPieza(request, env, ctx, await cuerpo(), correo, tienda);
+  if (ruta === '/api/bultos/revisado' && metodo === 'POST') return revisado(env, ctx, request, await cuerpo(), tienda, esDueno);
   if (ruta === '/api/bultos/recibir' && metodo === 'POST') {
-    const folio = leerFolio((await cuerpo()).folio);
-    if (!folio) return json({ error: 'Escribe el folio del bulto (BU- y cinco caracteres).' }, 400);
-    const b = await porFolio(env, folio);
-    if (!b) return json({ error: `No existe el bulto ${folio}. Revisa el folio.` }, 404);
-    // Solo la tienda destino o el dueño; una tienda equivocada recibe un rechazo que dice a dónde va.
-    if (b.destino !== tienda && !esDueno) return json({ error: `Ese bulto va a ${nombreTienda(b.destino)}, no a esta tienda.`, destino: b.destino }, 409);
-    if (b.estado === 'abierto') return json({ error: 'Ese bulto todavía no está cerrado: en Soledad aún lo están armando.' }, 409);
-    if (b.estado === 'cancelado') return json({ error: 'Ese bulto se canceló: sus piezas volvieron a la tienda de origen.' }, 409);
+    const b = await bultoDeAqui(env, (await cuerpo()).folio, tienda, esDueno);
+    if (b instanceof Response) return b;
+    const folio = b.folio;
     if (b.estado === 'cerrado') {
-      // #982: empezado pieza por pieza, lo que no apareció es un faltante y lo resuelve gerencia (#978): el folio ya no lo da por llegado.
-      const recibidas = esDueno ? 0 : (await partesDe(env, b)).length;
-      if (recibidas) return json({ error: `${folio} ya se está recibiendo pieza por pieza: escanea las que faltan. Si una no aparece, avisa a gerencia.` }, 409);
+      // #1081: dar por buena toda la caja sin escanear es de gerencia; la caja abre el bulto y escanea sus piezas. Lo que no aparezca es un faltante (#978).
+      if (!esDueno) return json({ error: 'Solo gerencia recibe un bulto completo sin escanear: escanea sus piezas. Si no puedes, avisa a gerencia.' }, 403);
       const token = crypto.randomUUID(), ahora = new Date().toISOString();
       await env.DB.batch([
         env.DB.prepare(`update bultos set estado = 'recibido', recibido_por = ?, recibido_en = ?, transicion = ? where id = ? and estado = 'cerrado'`)

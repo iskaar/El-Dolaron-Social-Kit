@@ -39,7 +39,7 @@ function red({ rechaza = () => false, modelo = null } = {}) {
 }
 const pendientes = [];
 const ctx = { waitUntil: (p) => pendientes.push(p) };
-const entorno = (extra = {}) => ({ WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p', EVENTS: kv(), ...extra });
+const entorno = (extra = {}) => ({ WHATSAPP_VERIFY_TOKEN: 'v', META_APP_SECRET: secreto, ESPERA_RAFAGA_MS: 0, WHATSAPP_ACCESS_TOKEN: 't', WHATSAPP_PHONE_NUMBER_ID: 'p', EVENTS: kv(), ...extra });
 const correr = async (env, mensajes) => {
   await worker.fetch(firmado(evento(mensajes)), env, ctx);
   while (pendientes.length) await Promise.all(pendientes.splice(0));

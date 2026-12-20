@@ -27,7 +27,7 @@ const computadora = { roles: ['computadora'] };
 
 test('#856 el botón nace oculto y lo decide /api/yo al cargar; sin red, la otra rama', () => {
   assert.match(html, /<button id="cerrar-sesion" type="button" hidden>Cerrar sesión<\/button>/);
-  assert.match(entre("fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda }) => {", '// La tienda y sus cajas'),
+  assert.match(entre("fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda, tienda_nombre }) => {", '// La tienda y sus cajas'),
     /pintarCerrarSesion\(\{ usuario, cajero \}\);/);
   assert.match(html, /\}\)\.catch\(\(\) => \{ pintarCerrarSesion\(null\); \/\* sin red: la de la computadora \*\/ \}\);/);
 });

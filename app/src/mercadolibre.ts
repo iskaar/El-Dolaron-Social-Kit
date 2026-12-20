@@ -15,9 +15,13 @@
  */
 
 import { correoADuenos } from './avisos.ts';
-import { sugerirAtributos, base64 } from './analisis.ts';
+import { pushATienda } from './push.ts';
+import { TIENDA_CENTRAL, puedeEditarInventario, type Usuario } from './cuentas.ts';
+import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
 import { tallaUs } from '../public/tallas.js';
-import { hoyTienda } from './reportes.ts';
+import { delDia, hoyTienda } from './reportes.ts';
+import { dimensionesImagen, mejorarFotoOficial } from './imagenes-upc.ts';
+import { coincidenPalabras } from './busqueda.ts';
 
 const API = 'https://api.mercadolibre.com';
 const AUTORIZACION = 'https://auth.mercadolibre.com.mx/authorization';
@@ -140,7 +144,7 @@ async function descifrar(env: Env, dato: string): Promise<string> {
 }
 
 /** Comparacion en tiempo constante (via SHA-256: ambos del mismo largo). */
-async function iguales(a: string, b: string): Promise<boolean> {
+export async function iguales(a: string, b: string): Promise<boolean> {
   const huella = async (t: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
   const [x, y] = [await huella(a), await huella(b)];
   let diferencia = 0;
@@ -326,9 +330,9 @@ async function perfilML(env: Env): Promise<{ id: string; nickname: string; usaFa
 /* ---------- piezas ---------- */
 
 interface Pieza {
-  id: string; codigo: string | null; nombre: string; categoria: string; marca: string; precio: number;
+  id: string; codigo: string | null; nombre: string; categoria: string; marca: string; precio: number; precio_lista: number;
   estado_fisico: string; stock: number; destino: string; sin_inventario: number; estado_analisis: string; foto_key: string;
-  talla: string | null; upc: string | null; existencia_confirmada_en: string | null;
+  talla: string | null; upc: string | null; existencia_confirmada_en: string | null; portada_estado: string | null;
 }
 
 const productoDe = (p: Pieza) => ({
@@ -353,7 +357,7 @@ const faltaPiso = (stock: number, confirmada: string | null | undefined, verbo: 
 async function piezaPublicable(env: Env, id: string): Promise<{ ok: true; pieza: Pieza } | { ok: false; status: number; error: string }> {
   if (!ID_PIEZA.test(id)) return { ok: false, status: 404, error: 'La pieza no existe.' };
   const p = await env.DB.prepare(
-    `select id, codigo, nombre, categoria, marca, precio, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en
+    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado
      from productos where id = ?`,
   ).bind(id).first<Pieza>();
   if (!p) return { ok: false, status: 404, error: 'La pieza no existe.' };
@@ -381,6 +385,123 @@ export function precioML(precio: number, pct: number): number {
 /** Referencia de ML menos `descuentoPct` %, al peso, nunca menos de $35 (#871). */
 export function precioDesdeReferencia(referencia: number, descuentoPct: number): number {
   return alPeso((referencia * (100 - descuentoPct)) / 100);
+}
+
+/** Evita bandas muertas de envío 2026 ($299–$318 → $320, $499–$508 → $510; #1067). */
+export function esquivarBandaMuerta(centavos: number): number {
+  if (centavos >= 29_900 && centavos <= 31_800) return 32_000;
+  if (centavos >= 49_900 && centavos <= 50_800) return 51_000;
+  return centavos;
+}
+
+/** Peso estimado conservador (kg) por categoría para calcular envío Mercado Envíos (#1067). */
+export function pesoPorCategoria(categoria: string): number {
+  if (categoria === 'accesorios' || categoria === 'belleza' || categoria === 'papeleria') return 0.4;
+  if (categoria === 'mascotas' || categoria === 'despensa' || categoria === 'jardin') return 1.0;
+  if (categoria === 'electronica' || categoria === 'hogar' || categoria === 'deportes') return 0.8;
+  return 0.6;
+}
+
+const TABLA_ENVIO_40545: Array<[maxKg: number, tramos: [number, number, number, number, number]]> = [
+  [0.3, [3000, 3840, 4200, 6290, 7860]],
+  [0.5, [3420, 4080, 4560, 6720, 8400]],
+  [1.0, [3960, 4560, 4680, 7150, 8940]],
+  [2.0, [4200, 4800, 4920, 8110, 10140]],
+  [3.0, [4440, 5520, 5760, 9120, 11400]],
+  [4.0, [4680, 6000, 6480, 9890, 12360]],
+  [Number.POSITIVE_INFINITY, [4800, 6360, 7080, 10560, 13200]],
+];
+
+/** Costo estimado de los Envíos en MLM 2026 (tabla oficial ML-ayuda-40545, producto nuevo sin reputación verde; #1067). */
+export function costoEnvioML(precioCentavos: number, pesoKg = 0.6): number {
+  const col = precioCentavos < 9_900 ? 0 : precioCentavos < 19_900 ? 1 : precioCentavos < 29_900 ? 2 : precioCentavos < 49_900 ? 3 : 4;
+  const fila = TABLA_ENVIO_40545.find(([maxKg]) => pesoKg <= maxKg) ?? TABLA_ENVIO_40545[TABLA_ENVIO_40545.length - 1];
+  return fila[1][col];
+}
+
+export interface EstimacionNetoML {
+  bruto: number;
+  comision: number;
+  envio: number;
+  retenciones: number;
+  neto: number;
+}
+
+/** Estima neto real en Mercado Libre México tras comisión, costo de los envíos y retenciones (2.5 % ISR + 8 % IVA sobre base / 1.16; #1067). */
+export function estimarNetoML(
+  precioCentavos: number,
+  opts: { categoria?: string; tipoPublicacion?: string; pesoKg?: number } = {},
+): EstimacionNetoML {
+  const pctComision = opts.tipoPublicacion === 'gold_pro' ? 0.195 : opts.tipoPublicacion === 'free' ? 0 : 0.15;
+  const comision = Math.round(precioCentavos * pctComision);
+  const envio = opts.tipoPublicacion === 'free' ? 0 : costoEnvioML(precioCentavos, opts.pesoKg ?? pesoPorCategoria(opts.categoria ?? ''));
+  const retenciones = Math.round((precioCentavos * 0.105) / 1.16);
+  return {
+    bruto: precioCentavos,
+    comision,
+    envio,
+    retenciones,
+    neto: precioCentavos - comision - envio - retenciones,
+  };
+}
+
+export const ML_PRECIO_OBJETIVO_MINIMO = 10_000;   // $100 MXN
+export const ML_TOLERANCIA_SUBIDA_MINIMO = 2_000;  // $20 MXN ($80-$99 -> $100)
+
+/**
+ * Regla de precio mínimo para lote ML (#1076): suma `mlPct` % al precio de tienda y valida contra `pisoML` ($100).
+ * Si queda debajo de `pisoML` por más de $20 (< $80), no aplica; si queda hasta $20 abajo ($80–$99), se ajusta a `pisoML`.
+ */
+export function evaluarPrecioLoteML(
+  precioTienda: number,
+  mlPct: number,
+  pisoML = ML_PRECIO_OBJETIVO_MINIMO,
+): { aplica: boolean; conComision: number; precioBase: number; ajustadoAMinimo: boolean } {
+  const conComision = precioML(precioTienda, mlPct);
+  const umbral = Math.max(PRECIO_MINIMO, pisoML - ML_TOLERANCIA_SUBIDA_MINIMO);
+  if (conComision < umbral) return { aplica: false, conComision, precioBase: conComision, ajustadoAMinimo: false };
+  if (conComision < pisoML) return { aplica: true, conComision, precioBase: pisoML, ajustadoAMinimo: true };
+  return { aplica: true, conComision, precioBase: conComision, ajustadoAMinimo: false };
+}
+
+/**
+ * Precio ML para publicación tradicional (#1067, #1076): usa precio real de mercado (`precio_lista - descuento`)
+ * o respaldo (`precio + ml_pct`), ajusta a $100 si queda a ≤ $20 del mínimo, evita bandas muertas y asegura neto ≥ 60 %.
+ */
+export function precioTradicionalReal(
+  params: { precioTienda: number; precioLista: number; categoria: string },
+  cfg: { ml_pct: number; ml_tipo_publicacion: string; ml_descuento_referencia: number },
+): { precio: number; neto: number; origen: 'mercado' | 'respaldo' } {
+  const origen: 'mercado' | 'respaldo' = params.precioLista > 0 ? 'mercado' : 'respaldo';
+  if (params.precioLista <= 0) {
+    const ev = evaluarPrecioLoteML(params.precioTienda, cfg.ml_pct);
+    if (ev.ajustadoAMinimo) {
+      return {
+        precio: ev.precioBase,
+        neto: estimarNetoML(ev.precioBase, { categoria: params.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto,
+        origen,
+      };
+    }
+  }
+  let precio = esquivarBandaMuerta(
+    params.precioLista > 0
+      ? precioDesdeReferencia(params.precioLista, cfg.ml_descuento_referencia)
+      : precioML(params.precioTienda, cfg.ml_pct),
+  );
+  if (params.precioLista > 0
+      && precio >= ML_PRECIO_OBJETIVO_MINIMO - ML_TOLERANCIA_SUBIDA_MINIMO
+      && precio < ML_PRECIO_OBJETIVO_MINIMO) {
+    precio = ML_PRECIO_OBJETIVO_MINIMO;
+  }
+  let neto = estimarNetoML(precio, { categoria: params.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto;
+  const pisoNeto = params.precioTienda > 0 ? Math.round(params.precioTienda * 0.6) : 0;
+  let pasos = 0;
+  while (pasos < 40 && pisoNeto > 0 && neto < pisoNeto && precio < Math.max(params.precioTienda * 4, 1_000_000)) {
+    precio = esquivarBandaMuerta(precio + 1_000);
+    neto = estimarNetoML(precio, { categoria: params.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto;
+    pasos++;
+  }
+  return { precio, neto, origen };
 }
 
 /**
@@ -448,23 +569,24 @@ async function estado(env: Env): Promise<Response> {
     user_product_seller: tags.includes('user_product_seller'),
     config: await config(env),
     faltan: faltantes(env),
-    // Para avisar al dueno: que empacar y que cancelar en ML.
+    // Para avisar al dueno: que empacar y que cancelar en ML. #1161: sin las ya marcadas en /avisos ni las de conflicto (esas se cancelan).
     ventas_sin_despachar: (await env.DB.prepare(
-      `select count(*) as n from ml_ventas where estado = 'descontada' and recibido_en >= ?`,
+      `select count(*) as n from ml_ventas where estado = 'descontada' and conflicto = 0 and atendida_en = '' and recibido_en >= ?`,
     ).bind(new Date(Date.now() - 7 * 86_400_000).toISOString()).first<{ n: number }>())?.n ?? 0,
     conflictos: await contarConflictos(env),
   });
 }
 
 const contarConflictos = async (env: Env) => (await env.DB.prepare(
-  `select count(*) as n from ml_ventas where conflicto = 1 and estado <> 'cancelada'`,
+  // #1161: la que alguien ya atendió en /avisos (canceló en ML o encontró la pieza) deja de contar.
+  `select count(*) as n from ml_ventas where conflicto = 1 and estado <> 'cancelada' and atendida_en = ''`,
 ).first<{ n: number }>())?.n ?? 0;
 
 /** Las ventas hechas en ML, las mas nuevas primero. `conflicto` = se vendio algo que en tienda ya no habia. */
 async function listarVentas(env: Env, url: URL): Promise<Response> {
   const pagina = Math.max(1, Math.floor(Number(url.searchParams.get('pagina') ?? 1)) || 1);
   const { results } = await env.DB.prepare(
-    `select v.order_id, v.ml_item_id, v.cantidad, v.descontado, v.estado, v.conflicto, v.recibido_en,
+    `select v.order_id, v.ml_item_id, v.cantidad, v.descontado, v.estado, v.conflicto, v.recibido_en, v.atendida_en,
             v.producto_id, p.codigo, p.nombre, p.marca, p.precio, m.permalink
      from ml_ventas v left join productos p on p.id = v.producto_id left join ml_publicaciones m on m.producto_id = v.producto_id
      order by v.recibido_en desc, v.order_id desc, v.ml_item_id
@@ -476,6 +598,7 @@ async function listarVentas(env: Env, url: URL): Promise<Response> {
       producto: { id: f.producto_id, codigo: f.codigo ?? null, nombre: f.nombre ?? '', marca: f.marca ?? '', precio: f.precio ?? 0 },
       cantidad: f.cantidad, descontado: f.descontado, estado: f.estado, conflicto: f.conflicto,
       recibido_en: f.recibido_en, permalink: f.permalink ?? '',
+      atendida_en: f.atendida_en ?? '',   // #1161: ya marcada en /avisos
     })),
     pendientes_conflicto: await contarConflictos(env),
     hay_mas: results.length > 50,
@@ -649,11 +772,16 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
       ? `(${PUBLICABLE} or m.producto_id is not null)`
       // Pendientes: publicables sin publicacion (o con una que fallo/cerro, para reintentar).
       : `${PUBLICABLE} and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')`;
-  // Cada palabra debe aparecer en nombre, codigo, marca o categoria (instr: sin comodines que escapar).
-  const palabras = (url.searchParams.get('q') ?? '').trim().slice(0, 80).split(/\s+/).filter(Boolean).slice(0, 8);
-  const busca = palabras.map(() =>
-    ` and instr(lower(coalesce(p.nombre, '') || ' ' || coalesce(p.codigo, '') || ' ' || coalesce(p.marca, '') || ' ' || coalesce(p.categoria, '')), lower(?)) > 0`).join('');
+  // Cada palabra debe aparecer en nombre, codigo, marca o categoria, sin acentos ni apostrofos (#1095; instr: sin comodines que escapar).
+  const busca = coincidenPalabras([`coalesce(p.nombre, '') || ' ' || coalesce(p.codigo, '') || ' ' || coalesce(p.marca, '') || ' ' || coalesce(p.categoria, '')`],
+    (url.searchParams.get('q') ?? '').trim().slice(0, 80));
   const min = Math.max(0, Math.floor(Number(url.searchParams.get('min') ?? 0)) || 0);
+  const pisoFiltro = url.searchParams.get('piso') ?? '';
+  const condicionPiso = pisoFiltro === 'pendiente'
+    ? ' and p.existencia_confirmada_en is null'
+    : pisoFiltro === 'confirmada'
+      ? ' and p.existencia_confirmada_en is not null'
+      : '';
   const orden = ORDENES[url.searchParams.get('orden') ?? ''] ?? ORDENES.recientes;
   const { results } = await env.DB.prepare(
     `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, p.estado_fisico, p.stock, p.existencia_confirmada_en,
@@ -662,10 +790,10 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
             (select coalesce(sum(v.cantidad), 0) from ml_ventas v
               where v.ml_item_id = m.ml_item_id and v.estado <> 'cancelada' and v.recibido_en >= ?) as ventas_7d
      from productos p left join ml_publicaciones m on m.producto_id = p.id
-     where (${donde})${busca}${min ? ' and p.stock >= ?' : ''}
+     where (${donde})${busca.sql ? ` and ${busca.sql}` : ''}${min ? ' and p.stock >= ?' : ''}${condicionPiso}
      order by ${orden}, p.id
      limit 51 offset ?`,
-  ).bind(new Date(Date.now() - DIAS_VISITAS * 86_400_000).toISOString(), ...palabras, ...(min ? [min] : []), (pagina - 1) * 50).all<Record<string, any>>();
+  ).bind(new Date(Date.now() - DIAS_VISITAS * 86_400_000).toISOString(), ...busca.args, ...(min ? [min] : []), (pagina - 1) * 50).all<Record<string, any>>();
   return json({
     piezas: results.slice(0, 50).map((f) => ({
       producto: {
@@ -1011,7 +1139,13 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
     const fotoR2 = await env.FOTOS.get(p.foto_key);
     const bytesFoto = fotoR2 ? await fotoR2.arrayBuffer() : null;
     // Medidas y diagnostico van sobre la miniatura: la primera adicional si la hay.
-    const extras = await fotosExtra(env, p.id);
+    let extras = await fotosExtra(env, p.id);
+    if (extras.length === 0 && p.portada_estado === 'oficial' && bytesFoto) {
+      const dim = dimensionesImagen(new Uint8Array(bytesFoto));
+      if (dim && (dim.ancho < 500 || dim.alto < 500) && await mejorarFotoOficial(env, p.id, p.upc)) {
+        extras = await fotosExtra(env, p.id);
+      }
+    }
     const miniaturaR2 = extras.length ? await env.FOTOS.get(extras[0]) : null;
     const bytesMiniatura = miniaturaR2 ? await miniaturaR2.arrayBuffer() : bytesFoto;
 
@@ -1054,6 +1188,21 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
       avisos.push('El precio queda por debajo del mínimo de Mercado Libre ($35); se subió a $35.');
     }
     if (p.precio > 0 && precio < p.precio) avisos.push(`El precio propuesto (${pesosTexto(precio)}) queda por debajo del de tienda (${pesosTexto(p.precio)}).`);
+    const netoEstimado = estimarNetoML(precio, { categoria: p.categoria, tipoPublicacion: ml_tipo_publicacion });
+    const alertasPrecio: string[] = [];
+    const precioSinBanda = esquivarBandaMuerta(precio);
+    if (precioSinBanda !== precio) {
+      alertasPrecio.push(`El precio ${pesosTexto(precio)} cae en banda muerta de envío ($299–$318 o $499–$508); conviene subir a ${pesosTexto(precioSinBanda)}.`);
+    }
+    if (p.precio > 0 && netoEstimado.neto < Math.round(p.precio * 0.6)) {
+      alertasPrecio.push(`Con este precio el neto estimado sería ${pesosTexto(netoEstimado.neto)}, menor al 60 % de tienda (${pesosTexto(Math.round(p.precio * 0.6))}).`);
+    }
+    const precioMercadoLista = p.precio_lista > 0
+      ? precioTradicionalReal(
+          { precioTienda: p.precio, precioLista: p.precio_lista, categoria: p.categoria },
+          { ml_pct, ml_tipo_publicacion, ml_descuento_referencia },
+        ).precio
+      : null;
     if (!p.marca.trim()) avisos.push('La pieza no tiene marca: casi todas las categorías de ropa la piden.');
     else if (MARCAS_RESTRINGIDAS.includes(p.marca.trim().toLowerCase())) {
       avisos.push(`${p.marca} es una marca restringida en México: solo la venden tiendas oficiales o vendedores acreditados; Mercado Libre puede rechazar o dar de baja la publicación.`);
@@ -1086,6 +1235,9 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
         origen_referencia: referencia?.origen ?? null,
         descuento_referencia: ml_descuento_referencia,
         tipo_publicacion: ml_tipo_publicacion,
+        neto_estimado: netoEstimado,
+        precio_mercado_lista: precioMercadoLista,
+        alertas_precio: alertasPrecio,
         atributos,
         guia_tallas: guia,
         avisos,
@@ -1266,12 +1418,26 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
         if (delDominio) categoria = String(delDominio.category_id);
       }
     } else {
-      for (const llave of [...await fotosExtra(env, p.id), p.foto_key]) {
-        const foto = await env.FOTOS.get(llave);
-        if (!foto) throw errorLocal(409, 'sin_foto', 'La foto de la pieza no está en el almacén.');
+      const extras = await fotosExtra(env, p.id);
+      const origFoto = extras.length ? await env.FOTOS.get(p.foto_key) : null;
+      const origBuf = origFoto ? await origFoto.arrayBuffer() : null;
+      const origDim = origBuf ? dimensionesImagen(new Uint8Array(origBuf)) : null;
+      const origChica = Boolean(origDim && (origDim.ancho < 500 || origDim.alto < 500));
+      const llaves = extras.length && origChica ? extras : [...extras, p.foto_key];
+      for (const llave of llaves) {
+        let bytes: ArrayBuffer;
+        let tipo: string;
+        if (llave === p.foto_key && origFoto && origBuf) {
+          bytes = origBuf;
+          tipo = origFoto.httpMetadata?.contentType || 'image/jpeg';
+        } else {
+          const foto = await env.FOTOS.get(llave);
+          if (!foto) throw errorLocal(409, 'sin_foto', 'La foto de la pieza no está en el almacén.');
+          bytes = await foto.arrayBuffer();
+          tipo = foto.httpMetadata?.contentType || 'image/jpeg';
+        }
         const formulario = new FormData();
-        const tipo = foto.httpMetadata?.contentType || 'image/jpeg';
-        formulario.append('file', new Blob([await foto.arrayBuffer()], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
+        formulario.append('file', new Blob([bytes], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
         const subida = await mlFetch(env, '/pictures/items/upload', { method: 'POST', body: formulario });
         pictures.push({ id: String(subida?.id) });
       }
@@ -1375,6 +1541,46 @@ async function cambiarEstado(env: Env, id: string, accion: 'pausar' | 'reactivar
 
 interface Filtro { productoIds?: string[]; itemIds?: string[] }
 
+interface ArticuloML { id: string; status: string; available_quantity?: number; sub_status?: unknown; tags?: unknown }
+const CAMPOS_ARTICULO = ['id', 'status', 'available_quantity', 'sub_status', 'tags'];
+
+/** El articulo solo si vino completo: sin `id` o `status` no se puede decidir nada con el (conciliar lo salta). */
+const articuloDe = (cuerpo: any): ArticuloML | null => cuerpo?.id && typeof cuerpo.status === 'string' ? cuerpo : null;
+
+/**
+ * Lee hasta 20 articulos de la cuenta (#1116). ML retiro `/items?ids=` (403 «Resource deprecated») y lo cambio por `/items/bulk?ids=`,
+ * con los campos pedidos como `body.<campo>`. Su respuesta se conoce por terceros: `[{ body }]` o `[{ id, status_code, body }]`, y `{}` o
+ * `{ id, status_code: 404, error }` si no lo halla. Lo que no venga completo se lee uno por uno con `/items/{id}`; un articulo
+ * que ML no deja leer se salta sin frenar a los demas. La falta de sesion, el limite de peticiones (429) y los 5xx si se lanzan.
+ */
+async function leerArticulos(env: Env, ids: string[]): Promise<Map<string, ArticuloML>> {
+  const leidos = new Map<string, ArticuloML>();
+  const seLanza = (error: unknown) => !(error instanceof ErrorML) || error.local || error.status === 401 || error.status === 429 || error.status >= 500;
+  try {
+    const respuesta = await mlFetch(env, `/items/bulk?ids=${ids.join(',')}&attributes=${CAMPOS_ARTICULO.map((c) => `body.${c}`).join(',')}`);
+    for (const r of Array.isArray(respuesta) ? respuesta : []) {
+      const articulo = (r?.status_code ?? 200) === 200 ? articuloDe(r?.body) : null;
+      if (articulo) leidos.set(String(articulo.id), articulo);
+    }
+  } catch (error) {
+    if (seLanza(error)) throw error;
+    console.error(JSON.stringify({ mensaje: 'lectura por lote de ML fallida; se lee uno por uno', error: String(error).slice(0, 200) }));
+  }
+  let ilegibles = 0;
+  for (const id of ids) {
+    if (leidos.has(id)) continue;
+    try {
+      const articulo = articuloDe(await mlFetch(env, `/items/${id}?attributes=${CAMPOS_ARTICULO.join(',')}`));
+      if (articulo) leidos.set(id, articulo); else ilegibles++;
+    } catch (error) {
+      if (seLanza(error)) throw error;
+      ilegibles++;
+    }
+  }
+  if (ilegibles) console.warn(JSON.stringify({ mensaje: 'articulos de ML que no se pudieron leer', cuantos: ilegibles }));
+  return leidos;
+}
+
 /**
  * Deja cada articulo de ML como D1 dice (D1 es el maestro): sin existencias se
  * pausa, con existencias se reactiva, y la cantidad se iguala. Tambien copia
@@ -1400,12 +1606,7 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
 
   for (let desde = 0; desde < filas.length; desde += 20) {
     const lote = filas.slice(desde, desde + 20);
-    const respuesta = await mlFetch(env, `/items?ids=${lote.map((f) => f.ml_item_id).join(',')}&attributes=id,status,available_quantity,sub_status,tags`);
-    const enML = new Map<string, { status: string; available_quantity: number; sub_status?: unknown; tags?: unknown }>();
-    for (const r of Array.isArray(respuesta) ? respuesta : []) {
-      const cuerpo = r?.body ?? r;
-      if ((r?.code ?? 200) === 200 && cuerpo?.id) enML.set(String(cuerpo.id), cuerpo);
-    }
+    const enML = await leerArticulos(env, lote.map((f) => f.ml_item_id));
     for (const f of lote) {
       const ml = enML.get(f.ml_item_id);
       if (!ml) continue;
@@ -1429,6 +1630,11 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
           if (f.estado === 'activa' || f.estado === 'error') {
             if (ml.status === 'active') await poner_ml({ status: 'paused' });
             await poner(f.producto_id, 'pausada_por_venta');
+          } else if (ml.status === 'active') {
+            // #1161: pausada, pausada_por_venta o vendida, sin pieza, y alguien la reactivo en ML: se pausa allá
+            // (si no, se vende sin pieza). Queda pausada_por_venta para que vuelva sola con existencias; vendida se queda.
+            await poner_ml({ status: 'paused' });
+            if (f.estado === 'pausada') await poner(f.producto_id, 'pausada_por_venta');
           }
         } else if ((f.estado === 'pausada_por_venta' || f.estado === 'vendida') && piso) {
           // #727: con menos de 3 y sin confirmacion en piso no se reactiva sola (p. ej. al cancelarse la orden); queda pausada y avisa.
@@ -1441,7 +1647,7 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
           if (ml.status === 'paused') await poner(f.producto_id, 'pausada');   // la pauso gerencia en ML
           // Solo baja: ML descuenta al crear la orden y D1 hasta que se paga, subirla ofreceria otra vez la pieza vendida.
           // Subir la cantidad tras un resurtido de varias piezas se hace a mano en ML.
-          else if (ml.available_quantity > f.stock) await poner_ml({ available_quantity: f.stock });
+          else if ((ml.available_quantity ?? 0) > f.stock) await poner_ml({ available_quantity: f.stock });
         } else if ((f.estado === 'pausada' || f.estado === 'error') && ml.status === 'active') {
           await poner(f.producto_id, 'activa');                                // la reactivo gerencia en ML
         }
@@ -1522,10 +1728,10 @@ export async function procesarOrden(env: Env, orden: any): Promise<string[]> {
         // se pidio cancelar en ML, no sacarla: esa cancelacion es la esperada y no vuelve.
         // 'recibida' (murio antes del batch de pago) nunca desconto: solo se cierra, para que
         // /avisos no la siga pidiendo empacar.
+        // #1161: atendida_por se conserva: dice si alguien la habia apartado (hay que regresarla) o no (no hay nada que hacer).
         env.DB.prepare(
           `update ml_ventas set estado = 'cancelada',
-             atendida_en = case when conflicto then atendida_en else '' end,
-             atendida_por = case when conflicto then atendida_por else '' end
+             atendida_en = case when conflicto then atendida_en else '' end
            where order_id = ? and ml_item_id = ? and estado in ('recibida', 'descontada')`,
         ).bind(...llave),
       ]);
@@ -1727,6 +1933,12 @@ async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: nu
        where v.order_id = ? and v.ml_item_id = ?`,
     ).bind(ordenId, itemId).first<{ nombre: string; codigo: string; cantidad: number; conflicto: number }>();
     if (!v) return;
+    // #1161: quien empaca es la caja de Soledad; push a sus dispositivos con avisos activos (los dueños ya tienen el correo).
+    await pushATienda(env, TIENDA_CENTRAL,
+      `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo}`,
+      v.conflicto ? `${v.nombre}: ya no había en tienda. Cancela la venta en Mercado Libre.` : `${v.nombre}: sácala del piso y empácala.`,
+      { ruta: '/avisos', gerencia: false })
+      .catch((error) => console.error(JSON.stringify({ mensaje: 'push de venta ML fallido', orden: ordenId, error: String(error) })));
     await correoADuenos(env,
       `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo} ${v.nombre}`,
       [
@@ -1747,7 +1959,7 @@ async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: nu
 /** Las ventas de ML que nadie ha atendido, la mas vieja primero. Lo ve la caja. */
 export async function avisosPendientes(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `select v.order_id, v.ml_item_id, v.producto_id, v.cantidad, v.estado, v.conflicto, v.recibido_en, p.codigo, p.nombre
+    `select v.order_id, v.ml_item_id, v.producto_id, v.cantidad, v.estado, v.conflicto, v.recibido_en, v.atendida_por, p.codigo, p.nombre
      from ml_ventas v left join productos p on p.id = v.producto_id
      where v.atendida_en = '' order by v.recibido_en, v.order_id, v.ml_item_id`,
   ).all<Record<string, any>>();
@@ -1756,6 +1968,8 @@ export async function avisosPendientes(env: Env): Promise<Response> {
       order_id: f.order_id, ml_item_id: f.ml_item_id, producto_id: f.producto_id,
       codigo: f.codigo ?? '', nombre: f.nombre ?? '', cantidad: f.cantidad,
       estado: f.estado, conflicto: !!f.conflicto, recibido_en: f.recibido_en,
+      // #1161: cancelada despues de que alguien la marco «Ya la aparté»: hay que regresarla al piso.
+      apartada: f.estado === 'cancelada' && !!f.atendida_por,
     })),
   });
 }
@@ -1768,13 +1982,20 @@ export async function atenderVentaML(env: Env, orden: string, item: string, corr
   return r.meta.changes ? json({ ok: true }) : json({ error: 'Alguien más ya la atendió. Recarga la lista.' }, 409);
 }
 
-/** Respaldo de las notificaciones perdidas: las ordenes del vendedor de las ultimas 24 h. */
+/**
+ * Respaldo de las notificaciones perdidas: las ordenes del vendedor creadas en las ultimas 24 h y (#1161) las
+ * actualizadas en ese lapso, para el pago de OXXO o la cancelacion de una orden vieja cuyo aviso nunca llego.
+ * La segunda busqueda es aparte: si ML la rechaza, la de siempre ya corrio. procesarOrden es idempotente.
+ */
 async function traerOrdenesRecientes(env: Env, vendedor: string): Promise<string[]> {
   const desde = new Date(Date.now() - 24 * 3_600_000).toISOString().replace('Z', '-00:00');
-  // ponytail: una sola pagina (50 ordenes); sobra para una tienda de piezas unicas.
-  const r = await mlFetch(env, `/orders/search?seller=${vendedor}&order.date_created.from=${encodeURIComponent(desde)}&sort=date_desc`);
+  // ponytail: una sola pagina (50 ordenes) por busqueda; sobra para una tienda de piezas unicas.
+  const buscar = (filtro: string) => mlFetch(env, `/orders/search?seller=${vendedor}&${filtro}=${encodeURIComponent(desde)}&sort=date_desc`);
   const tocados: string[] = [];
-  for (const orden of Array.isArray(r?.results) ? r.results : []) tocados.push(...await procesarOrden(env, orden));
+  const procesar = async (r: any) => { for (const orden of Array.isArray(r?.results) ? r.results : []) tocados.push(...await procesarOrden(env, orden)); };
+  await procesar(await buscar('order.date_created.from'));
+  try { await procesar(await buscar('order.date_last_updated.from')); }
+  catch (error) { console.error(JSON.stringify({ mensaje: 'ordenes actualizadas de ML', error: String(error) })); }
   return tocados;
 }
 
@@ -1784,11 +2005,14 @@ async function traerOrdenesRecientes(env: Env, vendedor: string): Promise<string
  */
 async function reintentarAvisos(env: Env): Promise<void> {
   const hace = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-  // ponytail: sin contador de intentos; un aviso roto se repite cada 15 min por 7 dias, 20 por corrida.
+  // ponytail: sin contador de intentos; un aviso roto se repite por 7 dias, 20 por corrida. #1161: primero el que lleva
+  // mas tiempo sin intentarse (cada intento pone procesado_en), asi 20 avisos rotos no tapan a uno nuevo que fallo.
   const { results } = await env.DB.prepare(
-    `select id from ml_notificaciones where (error != '' or procesado_en = '') and recibido_en between ? and ? order by id limit 20`,
+    `select id from ml_notificaciones where (error != '' or procesado_en = '') and recibido_en between ? and ? order by procesado_en, id limit 20`,
   ).bind(hace(7 * 24 * 60), hace(5)).all<{ id: number }>();
   for (const { id } of results) await procesarNotificacion(env, id);
+  // #1161: la bitacora crecia sin fin (un aviso por cada cambio de articulo); lo procesado sin error de mas de 30 dias se borra.
+  await env.DB.prepare(`delete from ml_notificaciones where error = '' and procesado_en <> '' and recibido_en < ?`).bind(hace(30 * 24 * 60)).run();
 }
 
 /** El cron (cada 15 min): avisos fallidos, ordenes perdidas y luego conciliacion. No hace nada sin cuenta conectada. */
@@ -1846,17 +2070,753 @@ export async function recibirNotificacion(ruta: string, request: Request, env: E
   return json({ ok: true });
 }
 
+/* ---------- publicador en lote (Issue #1064, parte de #886 Proyecto 3) ---------- */
+
+const EXCLUSIONES_LOTE: [RegExp, string][] = [
+  [/\b(duraflame|combustible|encendedor|gas\s+butano|gasolina|queroseno|thinner)\b/i, 'Combustible o inflamable: excluido por política de ML.'],
+  [/\b(insecticida|pesticida|herbicida|roundup|veneno|raticida|plaguicida)\b/i, 'Pesticida o químico regulado: excluido por política de ML.'],
+  [/\b(medicamento|tabletas|c[aá]psulas|jarabe\s+medicinal|trayenta|insulina|antibi[oó]tico)\b/i, 'Medicamento o producto regulado: excluido por política de ML.'],
+  [/\b(tarjeta\s+de\s+regalo|gift\s*card|playstation\s+store|xbox\s+live\s+card|itunes\s+card)\b/i, 'Tarjeta de regalo o código digital: excluido por política de ML.'],
+  [/\b(incontinencia|pa[ñn]al(?:es)?\s+(?:de\s+)?adulto|toalla\s+sanitaria|tampon(?:es)?|copa\s+menstrual)\b/i, 'Higiene íntima: excluido por política de ML.'],
+  [/\b(caf[eé]\s+(?:molido|en\s+grano|soluble)|cereal|galletas|chocolate(?:s)?\s+comestible|dulces|botana|alimento\s+para)\b/i, 'Alimento perecedero: excluido por política de ML.'],
+];
+const NOMBRE_GENERICO = /^(ropa|bolsa|pants|pantal[oó]n|playera|camisa|blusa|short|vestido|zapatos|tenis|juguete|art[ií]culo|producto|caja|varios|bolsa\s+\p{L}+)$/iu;
+const LOTE_PRECIO_DEFECTO = ML_PRECIO_OBJETIVO_MINIMO;   // $100 MXN objetivo en ML (#628/#1064/#1076)
+const LOTE_VISTA_MAX = 25;
+const LOTE_PUBLICAR_MAX = 15;
+
+/** Reglas de política de publicación en lote (#628/#1064): marcas restringidas, artículos prohibidos/riesgosos y nombres genéricos. */
+export function motivoExclusionPolitica(p: { nombre: string; marca: string }): string | null {
+  const marca = (p.marca ?? '').trim();
+  const nombre = (p.nombre ?? '').trim();
+  if (marca && MARCAS_RESTRINGIDAS.includes(marca.toLowerCase())) {
+    return `${marca} es marca restringida en México (Nike/Adidas/Reebok).`;
+  }
+  const texto = `${marca} ${nombre}`.trim();
+  for (const [patron, motivo] of EXCLUSIONES_LOTE) if (patron.test(texto)) return motivo;
+  if (nombre.length < 4 || (!marca && NOMBRE_GENERICO.test(nombre))) {
+    return 'Nombre demasiado genérico: corrígelo en Inventario antes de publicar.';
+  }
+  return null;
+}
+
+const claveDuplicado = (nombre: string, marca: string) => `${nombre.trim().toLowerCase()}\u0000${marca.trim().toLowerCase()}`;
+const sinCeros = (codigo: string) => codigo.replace(/\D/g, '').replace(/^0+/, '');
+
+/**
+ * Busca coincidencia exacta en el catálogo de ML por código universal (GTIN/UPC) (#886/#1064).
+ * Solo acepta un producto activo cuyo GTIN declarado coincida (o único resultado de `product_identifier` sin GTIN contradictorio).
+ */
+export async function buscarCatalogoExactoPorUpc(env: Env, gtin: string): Promise<{ id: string; nombre: string; dominio: string } | null> {
+  const limpio = sinCeros(gtin);
+  if (!limpio) return null;
+  const r = await mlPublico(env, `/products/search?status=active&site_id=MLM&product_identifier=${encodeURIComponent(gtin)}&limit=5`).catch(() => null);
+  const resultados: any[] = Array.isArray(r?.results) ? r.results : [];
+  if (!resultados.length) return null;
+  for (const cand of resultados.slice(0, 3)) {
+    if (!cand?.id) continue;
+    const prod = await mlPublico(env, `/products/${encodeURIComponent(String(cand.id))}`).catch(() => null);
+    if (!prod || prod.status !== 'active') continue;
+    const attrs: any[] = Array.isArray(prod.attributes) ? prod.attributes : [];
+    const gtins = attrs
+      .filter((a) => a?.id === 'GTIN')
+      .flatMap((a) => [a.value_name, ...(Array.isArray(a.values) ? a.values.map((v: any) => v?.name) : [])])
+      .map((v) => sinCeros(String(v ?? '')))
+      .filter(Boolean);
+    if (gtins.length > 0) {
+      if (!gtins.includes(limpio)) continue;
+      return { id: String(prod.id), nombre: String(prod.name ?? prod.id), dominio: String(prod.domain_id ?? '') };
+    }
+    // Si ML no regresó el atributo GTIN en el producto, solo se acepta si fue el único resultado de `product_identifier`.
+    if (resultados.length === 1) {
+      return { id: String(prod.id), nombre: String(prod.name ?? prod.id), dominio: String(prod.domain_id ?? '') };
+    }
+  }
+  return null;
+}
+
+interface FilaLote extends Pieza { portada_estado: string | null }
+
+function leerOpcionesLote(cuerpo: Record<string, unknown> | null, limiteDefecto: number, limiteMax: number) {
+  const precioMinimo = cuerpo?.precio_minimo === undefined ? LOTE_PRECIO_DEFECTO : Number(cuerpo.precio_minimo);
+  if (!Number.isInteger(precioMinimo) || precioMinimo < PRECIO_MINIMO || precioMinimo > 10_000_000) {
+    return { error: 'El precio mínimo en Mercado Libre debe ser un entero en centavos de al menos $35.' as const };
+  }
+  const limite = cuerpo?.limite === undefined ? limiteDefecto : Number(cuerpo.limite);
+  if (!Number.isInteger(limite) || limite < 1 || limite > limiteMax) {
+    return { error: `El límite por lote debe ser un entero entre 1 y ${limiteMax}.` as const };
+  }
+  const soloConPortada = cuerpo?.solo_con_portada !== false;
+  const soloConfirmadas = cuerpo?.solo_confirmadas === true;
+  return { precioMinimo, limite, soloConPortada, soloConfirmadas };
+}
+
+async function duplicadosVivos(env: Env): Promise<Set<string>> {
+  const { results } = await env.DB.prepare(
+    `select p.nombre, p.marca from ml_publicaciones m join productos p on p.id = m.producto_id
+     where m.ml_item_id is not null and m.estado in ('activa', 'pausada', 'pausada_por_venta')`,
+  ).all<{ nombre: string; marca: string }>();
+  return new Set(results.map((f) => claveDuplicado(f.nombre ?? '', f.marca ?? '')));
+}
+
+async function candidatasLote(
+  env: Env,
+  precioMinimo: number,
+  mlPct: number,
+  { incluirSinPiso = false, soloConfirmadas = false }: { incluirSinPiso?: boolean; soloConfirmadas?: boolean } = {},
+): Promise<FilaLote[]> {
+  const filtroPiso = soloConfirmadas
+    ? ' and p.existencia_confirmada_en is not null'
+    : incluirSinPiso
+      ? ''
+      : ` and (p.stock >= ${PISO_MINIMO} or p.existencia_confirmada_en is not null)`;
+  const umbral = Math.max(PRECIO_MINIMO, precioMinimo - ML_TOLERANCIA_SUBIDA_MINIMO);
+  const minimoTiendaSql = Math.max(0, Math.floor((umbral * 100) / (100 + mlPct)) - 100);
+  const { results } = await env.DB.prepare(
+    `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, coalesce(p.precio_lista, 0) as precio_lista,
+            p.estado_fisico, p.stock, p.destino,
+            p.sin_inventario, p.estado_analisis, p.foto_key, p.talla, p.upc, p.existencia_confirmada_en,
+            p.portada_estado
+     from productos p left join ml_publicaciones m on m.producto_id = p.id
+     where (${PUBLICABLE})${filtroPiso}
+       and p.categoria <> 'ropa'
+       and p.precio >= ?
+       and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')
+     order by case when p.portada_estado in ('lista', 'oficial') then 0
+                   when p.upc is not null and trim(p.upc) <> '' then 1
+                   else 2 end,
+              p.precio desc, p.stock desc, p.id`,
+  ).bind(minimoTiendaSql).all<FilaLote>();
+  return results.filter((p) => evaluarPrecioLoteML(p.precio, mlPct, precioMinimo).aplica);
+}
+
+/** POST /api/ml/lote/vista: simulación de solo lectura de qué entraría al lote y qué se excluye por política (#1064). */
+async function vistaLote(env: Env, request: Request): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const opt = leerOpcionesLote(cuerpo, 15, LOTE_VISTA_MAX);
+  if ('error' in opt) return json({ error: opt.error }, 400);
+
+  const cfg = await config(env);
+  const [filas, existentes] = await Promise.all([
+    candidatasLote(env, opt.precioMinimo, cfg.ml_pct, { incluirSinPiso: opt.soloConfirmadas, soloConfirmadas: false }),
+    duplicadosVivos(env),
+  ]);
+  const vistos = new Set(existentes);
+  const seleccionadas: Array<Record<string, unknown>> = [];
+  const excluidasMuestra: Array<{ codigo: string | null; nombre: string; motivo: string }> = [];
+  let elegiblesTotal = 0, conPortadaLista = 0, conFotoOficial = 0, soloCatalogoUpc = 0, sinPortada = 0, excluidasPolitica = 0, excluidasDuplicado = 0;
+  let confirmadasEnPiso = 0, faltanConfirmarPiso = 0;
+
+  for (const p of filas) {
+    const motivo = motivoExclusionPolitica(p);
+    if (motivo) {
+      excluidasPolitica++;
+      if (excluidasMuestra.length < 10) excluidasMuestra.push({ codigo: p.codigo, nombre: p.nombre, motivo });
+      continue;
+    }
+    const clave = claveDuplicado(p.nombre, p.marca);
+    if (vistos.has(clave)) {
+      excluidasDuplicado++;
+      if (excluidasMuestra.length < 10) excluidasMuestra.push({ codigo: p.codigo, nombre: p.nombre, motivo: 'Posible duplicado de otra pieza ya publicada o en este lote.' });
+      continue;
+    }
+    const tieneUpc = Boolean(gtinDe(p.upc));
+    const lista = p.portada_estado === 'lista';
+    const oficial = p.portada_estado === 'oficial';
+    if (!lista && !oficial && !tieneUpc && opt.soloConPortada) {
+      sinPortada++;
+      continue;
+    }
+    const confirmada = Boolean(p.existencia_confirmada_en);
+    if (confirmada) confirmadasEnPiso++;
+    else faltanConfirmarPiso++;
+    if (opt.soloConfirmadas && !confirmada) continue;
+    vistos.add(clave);
+    elegiblesTotal++;
+    if (lista) conPortadaLista++;
+    else if (oficial) conFotoOficial++;
+    else if (tieneUpc) soloCatalogoUpc++;
+    if (seleccionadas.length < opt.limite) {
+      const extras = await fotosExtra(env, p.id);
+      const trad = precioTradicionalReal({ precioTienda: p.precio, precioLista: p.precio_lista, categoria: p.categoria }, cfg);
+      const evPrecio = evaluarPrecioLoteML(p.precio, cfg.ml_pct, opt.precioMinimo);
+      seleccionadas.push({
+        id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria,
+        precio: p.precio, precio_lista: p.precio_lista, precio_ml_estimado: trad.precio, neto_estimado: trad.neto,
+        origen_precio: trad.origen, ajustada_a_100: evPrecio.ajustadoAMinimo,
+        stock: p.stock, upc: p.upc, portada_estado: p.portada_estado,
+        existencia_confirmada_en: p.existencia_confirmada_en,
+        fotos_extra: extras.length,
+        via_esperada: lista || extras.length ? 'portada_lista' : oficial ? 'foto_oficial' : tieneUpc && opt.soloConPortada ? 'solo_catalogo_upc' : 'foto_propia',
+      });
+    }
+  }
+
+  return json({
+    precio_minimo: opt.precioMinimo,
+    limite: opt.limite,
+    solo_con_portada: opt.soloConPortada,
+    solo_confirmadas: opt.soloConfirmadas,
+    resumen: {
+      elegibles_total: elegiblesTotal,
+      seleccionadas: seleccionadas.length,
+      con_portada_lista: conPortadaLista,
+      con_foto_oficial: conFotoOficial,
+      solo_catalogo_upc: soloCatalogoUpc,
+      sin_portada: sinPortada,
+      excluidas_politica: excluidasPolitica,
+      excluidas_duplicado: excluidasDuplicado,
+      confirmadas_en_piso: confirmadasEnPiso,
+      faltan_confirmar_piso: faltanConfirmarPiso,
+    },
+    piezas: seleccionadas,
+    excluidas_muestra: excluidasMuestra,
+  });
+}
+
+/** POST /api/ml/lote/piso: lista de piezas del lote (stock >= 3 y opcionalmente stock 1-2) para confirmar físicamente en piso (#1071). */
+async function colaPisoLote(env: Env, request: Request): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const precioMinimo = cuerpo?.precio_minimo === undefined ? LOTE_PRECIO_DEFECTO : Number(cuerpo.precio_minimo);
+  if (!Number.isInteger(precioMinimo) || precioMinimo < PRECIO_MINIMO || precioMinimo > 10_000_000) {
+    return json({ error: 'El precio mínimo en Mercado Libre debe ser un entero en centavos de al menos $35.' }, 400);
+  }
+  const limite = cuerpo?.limite === undefined ? 60 : Number(cuerpo.limite);
+  if (!Number.isInteger(limite) || limite < 1 || limite > 200) {
+    return json({ error: 'El límite debe ser un entero entre 1 y 200.' }, 400);
+  }
+  const soloConPortada = cuerpo?.solo_con_portada !== false;
+  const incluirStockBajo = cuerpo?.incluir_stock_bajo !== false;
+
+  const cfg = await config(env);
+  const [filas, existentes] = await Promise.all([
+    candidatasLote(env, precioMinimo, cfg.ml_pct, { incluirSinPiso: incluirStockBajo, soloConfirmadas: false }),
+    duplicadosVivos(env),
+  ]);
+  const vistos = new Set(existentes);
+  const pendientes: FilaLote[] = [];
+  const confirmadas: FilaLote[] = [];
+
+  for (const p of filas) {
+    if (motivoExclusionPolitica(p)) continue;
+    const clave = claveDuplicado(p.nombre, p.marca);
+    if (vistos.has(clave)) continue;
+    const tieneUpc = Boolean(gtinDe(p.upc));
+    const lista = p.portada_estado === 'lista';
+    const oficial = p.portada_estado === 'oficial';
+    if (!lista && !oficial && !tieneUpc && soloConPortada) continue;
+    vistos.add(clave);
+    if (p.existencia_confirmada_en) confirmadas.push(p);
+    else pendientes.push(p);
+  }
+
+  pendientes.sort((a, b) => b.precio - a.precio || b.stock - a.stock || String(a.codigo ?? '').localeCompare(String(b.codigo ?? '')));
+  confirmadas.sort((a, b) => String(b.existencia_confirmada_en ?? '').localeCompare(String(a.existencia_confirmada_en ?? '')));
+
+  return json({
+    precio_minimo: precioMinimo,
+    solo_con_portada: soloConPortada,
+    incluir_stock_bajo: incluirStockBajo,
+    resumen: {
+      total: pendientes.length + confirmadas.length,
+      confirmadas: confirmadas.length,
+      pendientes: pendientes.length,
+      pendientes_stock_alto: pendientes.filter((x) => x.stock >= PISO_MINIMO).length,
+      pendientes_stock_bajo: pendientes.filter((x) => x.stock < PISO_MINIMO).length,
+    },
+    pendientes: pendientes.slice(0, limite).map((p) => ({
+      id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria,
+      precio: p.precio, stock: p.stock, upc: p.upc, portada_estado: p.portada_estado,
+      via_esperada: p.portada_estado === 'lista' ? 'portada_lista'
+        : p.portada_estado === 'oficial' ? 'foto_oficial'
+        : gtinDe(p.upc) && soloConPortada ? 'solo_catalogo_upc' : 'foto_propia',
+      existencia_confirmada_en: null,
+    })),
+    confirmadas_recientes: confirmadas.slice(0, 20).map((p) => ({
+      id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria,
+      precio: p.precio, stock: p.stock, existencia_confirmada_en: p.existencia_confirmada_en,
+    })),
+  });
+}
+
+async function publicarUnaDelLote(
+  env: Env,
+  p: FilaLote,
+  perfil: { id: string; nickname: string; usaFamilyName: boolean },
+  cfg: { ml_pct: number; ml_tipo_publicacion: string; ml_descuento_referencia: number },
+  soloConPortada: boolean,
+): Promise<{ tipo: 'publicada'; ml_item_id: string; permalink: string; precio_ml: number; neto_estimado: number; via: 'catalogo' | 'tradicional' }
+  | { tipo: 'saltada'; motivo: string }
+  | { tipo: 'error'; error: string; detener?: 'rate_limit' | 'sesion' }> {
+  const hallada = await piezaPublicable(env, p.id);
+  if (!hallada.ok) return { tipo: 'saltada', motivo: hallada.error };
+  if (p.categoria === 'ropa') return { tipo: 'saltada', motivo: 'Ropa/calzado no se publica en lote (requiere guía de tallas).' };
+  if (await yaPublicada(env, p.id)) return { tipo: 'saltada', motivo: 'Esta pieza ya está publicada en Mercado Libre.' };
+  const exclusion = motivoExclusionPolitica(p);
+  if (exclusion) return { tipo: 'saltada', motivo: exclusion };
+  const dups = await avisosDuplicado(env, p);
+  if (dups.length) return { tipo: 'saltada', motivo: dups[0] };
+
+  const titulo = tituloML(p.nombre, p.marca);
+  if (!titulo) return { tipo: 'saltada', motivo: 'La pieza no tiene título válido para Mercado Libre.' };
+
+  // 1) Coincidencia exacta en catálogo ML por UPC: fotos y ficha oficiales de ML, precio = buy_box - descuento (#871/#886).
+  const gtin = gtinDe(p.upc);
+  const enCatalogo = gtin ? await buscarCatalogoExactoPorUpc(env, gtin) : null;
+  let catalogoId = '';
+  let categoria = '';
+  let precio = precioML(p.precio, cfg.ml_pct);
+  let atributosML: Array<{ id: string; value_id?: string; value_name?: string }> = [];
+  let llavesFoto: string[] = [];
+
+  if (enCatalogo) {
+    catalogoId = enCatalogo.id;
+    const halladas: any[] = await mlPublico(env, `/sites/MLM/domain_discovery/search?q=${encodeURIComponent(enCatalogo.nombre || titulo)}&limit=8`).catch(() => []);
+    const delDominio = (Array.isArray(halladas) ? halladas : []).find((s) => s.domain_id === enCatalogo.dominio) ?? halladas[0];
+    if (!delDominio?.category_id) return { tipo: 'saltada', motivo: 'No se encontró categoría de Mercado Libre para el producto de catálogo.' };
+    categoria = String(delDominio.category_id);
+    const ref = await referenciaCatalogo(env, catalogoId);
+    precio = ref ? precioDesdeReferencia(ref.centavos, cfg.ml_descuento_referencia) : precioML(p.precio, cfg.ml_pct);
+    if (precio >= ML_PRECIO_OBJETIVO_MINIMO - ML_TOLERANCIA_SUBIDA_MINIMO && precio < ML_PRECIO_OBJETIVO_MINIMO) {
+      precio = ML_PRECIO_OBJETIVO_MINIMO;
+    }
+  } else {
+    // 2) Publicación tradicional: exigir portada limpia (si soloConPortada), medidas ≥ 500 px, atributos completos sin inventar.
+    let precioLista = p.precio_lista;
+    if (precioLista <= 0 && tieneLlaveGemini(env)) {
+      try {
+        const hallado = await precioPorNombre({ nombre: p.nombre, marca: p.marca, categoria: p.categoria }, env);
+        const tc = await env.DB.prepare("select valor from config where clave = 'tipo_cambio'").first<{ valor: string }>();
+        const pesos = pesosDeLista(hallado, { tipo_cambio: tc?.valor ?? '1900' });
+        if (pesos > 0 && hallado.confianza >= 0.5) precioLista = pesos * 100;
+      } catch { /* sin freno si la búsqueda falla: cae al respaldo tienda + % */ }
+    }
+    precio = precioTradicionalReal({ precioTienda: p.precio, precioLista, categoria: p.categoria }, cfg).precio;
+
+    let extras = await fotosExtra(env, p.id);
+    if (extras.length === 0 && p.portada_estado === 'oficial') {
+      const obj = await env.FOTOS.get(p.foto_key);
+      const buf = obj ? await obj.arrayBuffer() : null;
+      const dim = buf ? dimensionesImagen(new Uint8Array(buf)) : null;
+      if (dim && (dim.ancho < 500 || dim.alto < 500)) {
+        const mejorada = await mejorarFotoOficial(env, p.id, p.upc);
+        if (mejorada) extras = await fotosExtra(env, p.id);
+        else return { tipo: 'saltada', motivo: `Foto oficial de ${dim.ancho}×${dim.alto} px (< 500 px): reencolada para generar portada 1200×1200.` };
+      }
+    }
+    if (soloConPortada && extras.length === 0 && p.portada_estado !== 'oficial') {
+      return { tipo: 'saltada', motivo: 'Falta portada aprobada (sin coincidencia exacta en catálogo ML).' };
+    }
+    // Si ya hay portada en extras/ y la foto original mide < 500 px (p. ej. oficial 400x400 mejorada), no se sube la original para evitar rechazo de ML.
+    const origObj = await env.FOTOS.get(p.foto_key);
+    const origBuf = origObj ? await origObj.arrayBuffer() : null;
+    const origDim = origBuf ? dimensionesImagen(new Uint8Array(origBuf)) : null;
+    const origChica = Boolean(origDim && (origDim.ancho < 500 || origDim.alto < 500));
+    llavesFoto = extras.length && origChica ? [...extras] : [...extras, p.foto_key];
+    const principalBytes = llavesFoto[0] === p.foto_key ? origBuf
+      : await (await env.FOTOS.get(llavesFoto[0]))?.arrayBuffer() ?? null;
+    if (!principalBytes) return { tipo: 'saltada', motivo: 'La foto principal no está en el almacén.' };
+    const dim = dimensionesImagen(new Uint8Array(principalBytes));
+    if (dim && (dim.ancho < 500 || dim.alto < 500)) {
+      return { tipo: 'saltada', motivo: `La foto mide ${dim.ancho}×${dim.alto} px (Mercado Libre pide mínimo 500×500).` };
+    }
+
+    const encontradas: any[] = await mlPublico(env, `/sites/MLM/domain_discovery/search?q=${encodeURIComponent(titulo)}&limit=4`).catch(() => []);
+    const sug = Array.isArray(encontradas) ? encontradas[0] : null;
+    if (!sug?.category_id) return { tipo: 'saltada', motivo: 'Mercado Libre no sugirió categoría para esta pieza.' };
+    categoria = String(sug.category_id);
+
+    const attrs: any[] = await mlPublico(env, `/categories/${categoria}/attributes`).catch(() => []);
+    const exigeGuia = attrs.some((a) => (a.id === 'SIZE_GRID_ID' && a.tags?.required) || a.tags?.grid_template_required);
+    if (exigeGuia) return { tipo: 'saltada', motivo: 'La categoría exige guía de tallas (no se publica en lote).' };
+
+    const datos: DatosPieza = { nombre: p.nombre, marca: p.marca.trim(), talla: p.talla?.trim() ?? '', upc: p.upc };
+    let pedidos = atributosPedidos(attrs, datos);
+    const porProponer = pedidos.filter(paraIA);
+    if (porProponer.length) {
+      const bytesFoto = origBuf ?? principalBytes;
+      let propuestos: Record<string, string> = {};
+      let fallo = '';
+      try {
+        propuestos = await sugerirAtributos(bytesFoto, env, { nombre: p.nombre, marca: datos.marca },
+          porProponer.map((a) => ({ id: a.id, nombre: a.nombre, valores: a.valores.map((v: { nombre: string }) => v.nombre) })));
+      } catch { fallo = 'la IA no respondió'; }
+      pedidos = atributosPedidos(attrs, datos, propuestos, fallo);
+    }
+    const faltan = pedidos.filter((a) => a.requerido && !a.valor_sugerido);
+    if (faltan.length) {
+      return { tipo: 'saltada', motivo: `Faltan atributos obligatorios (no se inventan): ${faltan.map((a) => a.nombre).join(', ')}.` };
+    }
+    atributosML = pedidos
+      .filter((a) => a.valor_sugerido)
+      .map((a) => a.valor_sugerido!.id ? { id: a.id, value_id: a.valor_sugerido!.id } : { id: a.id, value_name: a.valor_sugerido!.nombre });
+  }
+
+  // Reclamar la pieza atómicamente antes de llamar a ML (misma guarda que `publicar`).
+  const ahora = new Date().toISOString();
+  const { meta } = await env.DB.prepare(
+    `insert into ml_publicaciones (producto_id, estado, actualizado_en) values (?, 'publicando', ?)
+     on conflict (producto_id) do update set estado = 'publicando', ml_item_id = null, ultimo_error = '', actualizado_en = excluded.actualizado_en
+     where (ml_publicaciones.estado = 'error' and ml_publicaciones.ml_item_id is null)
+        or ml_publicaciones.estado = 'cerrada'
+        or (ml_publicaciones.estado = 'publicando' and ml_publicaciones.actualizado_en < ?)`,
+  ).bind(p.id, ahora, new Date(Date.now() - 120_000).toISOString()).run();
+  if (!meta.changes) return { tipo: 'saltada', motivo: 'Esta pieza ya está publicada (o se está publicando).' };
+
+  let itemId = '';
+  try {
+    const pictures: { id: string }[] = [];
+    if (!catalogoId) {
+      for (const llave of llavesFoto) {
+        const foto = await env.FOTOS.get(llave);
+        if (!foto) throw errorLocal(409, 'sin_foto', 'La foto de la pieza no está en el almacén.');
+        const formulario = new FormData();
+        const tipo = foto.httpMetadata?.contentType || 'image/jpeg';
+        formulario.append('file', new Blob([await foto.arrayBuffer()], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
+        const subida = await mlFetch(env, '/pictures/items/upload', { method: 'POST', body: formulario });
+        pictures.push({ id: String(subida?.id) });
+      }
+    }
+    const attrsCategoria: any[] = await mlPublico(env, `/categories/${categoria}/attributes`).catch(() => []);
+    const propios = attrsCategoria.some((a) => a.id === 'ITEM_CONDITION') && CONDICION_ML[p.estado_fisico]
+      ? [{ id: 'ITEM_CONDITION', value_id: CONDICION_ML[p.estado_fisico] }] : [];
+    const payload = {
+      ...(perfil.usaFamilyName ? { family_name: titulo } : { title: titulo }),
+      category_id: categoria,
+      price: precio / 100,
+      currency_id: 'MXN',
+      available_quantity: p.stock,
+      buying_mode: 'buy_it_now',
+      condition: 'new',
+      listing_type_id: cfg.ml_tipo_publicacion,
+      pictures,
+      attributes: catalogoId ? propios : [...atributosML, ...propios],
+      shipping: { mode: 'me2', local_pick_up: false, free_shipping: false },
+      ...(catalogoId ? { catalog_product_id: catalogoId, catalog_listing: true } : {}),
+    };
+    // #557: validar antes de crear el ítem para evitar publicaciones rotas o moderadas.
+    await mlFetch(env, '/items/validate', { method: 'POST', json: payload });
+    const creado = await mlFetch(env, '/items', { method: 'POST', json: payload });
+    itemId = String(creado?.id ?? '');
+    if (!itemId) throw errorLocal(502, 'sin_id', 'Mercado Libre no devolvió el identificador del artículo.');
+
+    let ultimoError = '';
+    if (!catalogoId) {
+      try {
+        await mlFetch(env, `/items/${itemId}/description`, { method: 'POST', json: { plain_text: descripcionPorDefecto(p).slice(0, 50_000) } });
+      } catch (error) {
+        ultimoError = `Descripción: ${error instanceof ErrorML ? error.detalle : String(error)}`;
+      }
+    }
+    const estadoML = String(creado?.status ?? 'active');
+    const estadoFila = estadoML === 'active' ? 'activa' : estadoML === 'paused' ? 'pausada' : estadoML === 'closed' ? 'cerrada' : 'error';
+    if (estadoFila === 'error') ultimoError = `Mercado Libre dejó el artículo en «${estadoML}» (${creado?.sub_status ?? ''}).`;
+    try {
+      await env.DB.prepare(
+        `update ml_publicaciones set ml_item_id = ?, estado = ?, precio_ml = ?, categoria_id = ?, permalink = ?,
+                ultimo_error = ?, publicado_en = ?, actualizado_en = ? where producto_id = ?`,
+      ).bind(itemId, estadoFila, precio, categoria, String(creado?.permalink ?? ''), ultimoError, ahora, new Date().toISOString(), p.id).run();
+    } catch (error) {
+      await mlFetch(env, `/items/${itemId}`, { method: 'PUT', json: { status: 'closed' } }).catch(() => undefined);
+      itemId = '';
+      throw error;
+    }
+    await conciliarSeguro(env, { productoIds: [p.id] });
+    const neto = estimarNetoML(precio, { categoria: p.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto;
+    return { tipo: 'publicada', ml_item_id: itemId, permalink: String(creado?.permalink ?? ''), precio_ml: precio, neto_estimado: neto, via: catalogoId ? 'catalogo' : 'tradicional' };
+  } catch (error) {
+    const texto = error instanceof ErrorML ? error.detalle : String(error);
+    if (!itemId) {
+      await env.DB.prepare(`update ml_publicaciones set estado = 'error', ml_item_id = null, ultimo_error = ?, actualizado_en = ? where producto_id = ?`)
+        .bind(texto.slice(0, 500), new Date().toISOString(), p.id).run();
+    }
+    const detener = error instanceof ErrorML && error.status === 429 ? 'rate_limit' as const
+      : error instanceof ErrorML && (error.status === 401 || error.codigo === 'no_conectado') ? 'sesion' as const : undefined;
+    return { tipo: 'error', error: texto, detener };
+  }
+}
+
+/** POST /api/ml/lote/publicar: publica hasta `limite` piezas elegibles respetando todas las políticas; nunca despausa nada (#1064). */
+async function publicarLote(env: Env, request: Request): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown> | null;
+  const opt = leerOpcionesLote(cuerpo, 10, LOTE_PUBLICAR_MAX);
+  if ('error' in opt) return json({ error: opt.error }, 400);
+  const idsPedidos = Array.isArray(cuerpo?.ids)
+    ? [...new Set(cuerpo!.ids.map(String).filter((x) => ID_PIEZA.test(x)))].slice(0, opt.limite)
+    : null;
+
+  let perfil: { id: string; nickname: string; usaFamilyName: boolean };
+  try { perfil = await perfilML(env); } catch (error) { return respuestaError(error, 'No se pudo conectar con Mercado Libre.'); }
+  const cfg = await config(env);
+  const [candidatas, existentes] = await Promise.all([
+    candidatasLote(env, opt.precioMinimo, cfg.ml_pct, { soloConfirmadas: opt.soloConfirmadas }),
+    duplicadosVivos(env),
+  ]);
+
+  let objetivo: FilaLote[];
+  if (idsPedidos) {
+    const mapa = new Map(candidatas.map((c) => [c.id, c]));
+    objetivo = [];
+    for (const id of idsPedidos) {
+      const f = mapa.get(id) ?? await env.DB.prepare(
+        `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario,
+                estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado
+         from productos where id = ?`,
+      ).bind(id).first<FilaLote>();
+      if (f) objetivo.push(f);
+    }
+  } else {
+    // Escoger hasta `opt.limite` piezas filtrando primero duplicados y exclusiones para aprovechar todo el cupo del lote.
+    const vistos = new Set(existentes);
+    objetivo = [];
+    for (const p of candidatas) {
+      if (objetivo.length >= opt.limite) break;
+      if (motivoExclusionPolitica(p)) continue;
+      const clave = claveDuplicado(p.nombre, p.marca);
+      if (vistos.has(clave)) continue;
+      const tieneUpc = Boolean(gtinDe(p.upc));
+      if (opt.soloConPortada && p.portada_estado !== 'lista' && p.portada_estado !== 'oficial' && !tieneUpc) continue;
+      vistos.add(clave);
+      objetivo.push(p);
+    }
+  }
+
+  const publicadas: Array<{ id: string; codigo: string | null; nombre: string; ml_item_id: string; permalink: string; precio_ml: number; neto_estimado: number; via: string }> = [];
+  const saltadas: Array<{ id: string; codigo: string | null; nombre: string; motivo: string }> = [];
+  const errores: Array<{ id: string; codigo: string | null; nombre: string; error: string }> = [];
+  let detenidoPor: 'rate_limit' | 'sesion' | null = null;
+  const publicadasClave = new Set<string>();
+
+  for (const p of objetivo) {
+    if (opt.soloConfirmadas && !p.existencia_confirmada_en) {
+      saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: 'Falta confirmar en piso antes de subir en lote.' });
+      continue;
+    }
+    if (!evaluarPrecioLoteML(p.precio, cfg.ml_pct, opt.precioMinimo).aplica) {
+      saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: `Con +${cfg.ml_pct} % queda en ${pesosTexto(precioML(p.precio, cfg.ml_pct))}, por debajo del mínimo (${pesosTexto(opt.precioMinimo)}).` });
+      continue;
+    }
+    const clave = claveDuplicado(p.nombre, p.marca);
+    if (publicadasClave.has(clave)) {
+      saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: 'Duplicado de otra pieza ya publicada en este mismo lote.' });
+      continue;
+    }
+    const r = await publicarUnaDelLote(env, p, perfil, cfg, opt.soloConPortada);
+    if (r.tipo === 'publicada') {
+      publicadasClave.add(clave);
+      publicadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, ml_item_id: r.ml_item_id, permalink: r.permalink, precio_ml: r.precio_ml, neto_estimado: r.neto_estimado, via: r.via });
+    } else if (r.tipo === 'saltada') {
+      saltadas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, motivo: r.motivo });
+    } else {
+      errores.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, error: r.error });
+      if (r.detener) { detenidoPor = r.detener; break; }
+    }
+  }
+
+  return json({ publicadas, saltadas, errores, detenido_por: detenidoPor });
+}
+
+/* ---------- confirmacion en piso para equipo (/piso, #1076) ---------- */
+
+async function tieneImagenEnR2(env: Env, fotoKey: string): Promise<boolean> {
+  const llave = fotoKey.trim();
+  if (!llave) return false;
+  if (typeof env.FOTOS.head === 'function') return (await env.FOTOS.head(llave)) !== null;
+  const obj = await env.FOTOS.get(llave);
+  await obj?.body?.cancel?.();
+  return Boolean(obj);
+}
+
+/**
+ * POST /api/ml/piso/confirmar (#1076): todo el equipo en Soledad escanea la etiqueta `ED-` de vitrina.
+ * Rechaza SIN confirmar en D1 si es UPC, no tiene imagen en R2, queda por debajo de $100 (con +ml_pct %)
+ * por más de $20, o queda fuera de política de ML. Si queda en $80–$99, confirma e indica subida a $100.
+ */
+async function confirmarEscaneoPisoML(
+  request: Request,
+  env: Env,
+  usuario: Usuario | null,
+  correo: string,
+  tienda: string,
+): Promise<Response> {
+  if (!usuario?.roles.includes('dueno') && tienda && tienda !== TIENDA_CENTRAL) {
+    return json({ ok: false, aplica: false, motivo_codigo: 'sucursal', mensaje: 'Solo se confirman existencias de Soledad para Mercado Libre.' }, 403);
+  }
+  const cuerpo = (await request.json().catch(() => null)) as { codigo?: unknown } | null;
+  const limpio = typeof cuerpo?.codigo === 'string' ? cuerpo.codigo.trim() : '';
+  if (!limpio) {
+    return json({ ok: false, aplica: false, motivo_codigo: 'vacio', mensaje: 'Escanea una etiqueta ED- de El Dolarón.' }, 400);
+  }
+  if (/^\d{7,14}$/.test(limpio)) {
+    return json({
+      ok: false, aplica: false, motivo_codigo: 'upc',
+      mensaje: `Escaneaste el código de barras del fabricante (${limpio}). Escanea siempre la etiqueta ED- de El Dolarón.`,
+    }, 422);
+  }
+  const ed = /^ed-?(\d{1,10})$/i.exec(limpio);
+  const codigo = ed ? `ED-${ed[1].padStart(6, '0')}` : /^\d{1,6}$/.test(limpio) ? `ED-${limpio.padStart(6, '0')}` : limpio.toUpperCase();
+  if (!/^ED-\d{1,10}$/.test(codigo)) {
+    return json({
+      ok: false, aplica: false, motivo_codigo: 'codigo_invalido',
+      mensaje: `Código no reconocido (${limpio}). Escanea una etiqueta ED- de El Dolarón.`,
+    }, 422);
+  }
+
+  const p = await env.DB.prepare(
+    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista,
+            estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc,
+            existencia_confirmada_en, portada_estado
+     from productos where codigo = ? and propietario = 'dolaron'`,
+  ).bind(codigo).first<FilaLote>();
+
+  const noAplica = (motivoCodigo: string, mensaje: string, status = 422, pieza?: FilaLote) => json({
+    ok: false, aplica: false, motivo_codigo: motivoCodigo, mensaje,
+    ...(pieza ? {
+      pieza: { id: pieza.id, codigo: pieza.codigo, nombre: pieza.nombre, marca: pieza.marca, categoria: pieza.categoria, precio: pieza.precio, stock: pieza.stock },
+    } : {}),
+  }, status);
+
+  if (!p) return noAplica('no_encontrada', `No aplica: ${codigo} no está registrado en El Dolarón.`, 404);
+  if (p.sin_inventario || p.destino !== 'etiqueta') return noAplica('banda', `No aplica: ${p.codigo} (${p.nombre}) es banda o sin inventario; no va a Mercado Libre.`, 422, p);
+  if (p.estado_analisis === 'descartado') return noAplica('descartada', `No aplica: ${p.codigo} (${p.nombre}) fue descartado.`, 422, p);
+  if (p.estado_analisis !== 'listo') return noAplica('sin_revisar', `No aplica: ${p.codigo} (${p.nombre}) aún falta revisarlo en Ajustes.`, 422, p);
+  if (!await tieneImagenEnR2(env, p.foto_key)) {
+    return noAplica('sin_imagen', `No aplica: ${p.codigo} (${p.nombre}) no tiene imagen vinculada.`, 422, p);
+  }
+  if (p.stock <= 0) return noAplica('sin_stock', `No aplica: ${p.codigo} (${p.nombre}) tiene 0 existencias en Soledad.`, 422, p);
+  if (p.estado_fisico !== 'nuevo') {
+    return noAplica('grado', `No aplica: ${p.codigo} (${p.nombre}) es grado «${p.estado_fisico}» (solo entra nuevo).`, 422, p);
+  }
+  if (p.categoria === 'ropa') {
+    return noAplica('ropa', `No aplica: ${p.codigo} (${p.nombre}) es ropa/calzado (requiere guía de tallas y no entra en este lote).`, 422, p);
+  }
+  const exclusion = motivoExclusionPolitica(p);
+  if (exclusion) return noAplica('politica', `No aplica (${p.codigo} · ${p.nombre}): ${exclusion}`, 422, p);
+  if (await yaPublicada(env, p.id)) {
+    return noAplica('ya_publicada', `No aplica: ${p.codigo} (${p.nombre}) ya está publicada o en curso en Mercado Libre.`, 422, p);
+  }
+
+  const cfg = await config(env);
+  const ev = evaluarPrecioLoteML(p.precio, cfg.ml_pct, LOTE_PRECIO_DEFECTO);
+  if (!ev.aplica) {
+    return noAplica(
+      'precio_bajo',
+      `No aplica: ${p.codigo} (${p.nombre}) vale ${pesosTexto(p.precio)} en tienda y con +${cfg.ml_pct} % sale en ${pesosTexto(ev.conComision)} (por debajo de ${pesosTexto(LOTE_PRECIO_DEFECTO)}).`,
+      422, p,
+    );
+  }
+
+  const ahora = new Date().toISOString();
+  const { meta } = await env.DB.prepare(
+    `update productos set existencia_confirmada_en = ?, existencia_confirmada_por = ?
+     where id = ? and propietario = 'dolaron' and codigo = ? and stock = ? and stock > 0
+       and sin_inventario = 0 and estado_analisis = 'listo' and foto_key <> ''`,
+  ).bind(ahora, correo || usuario?.correo || '', p.id, p.codigo, p.stock).run();
+  if (meta.changes !== 1) {
+    return noAplica('cambio_concurrente', `La pieza ${p.codigo} cambió mientras se confirmaba. Escanea otra vez.`, 409, p);
+  }
+
+  const portadaLista = p.portada_estado === 'lista' || p.portada_estado === 'oficial' || Boolean(gtinDe(p.upc));
+  const mensaje = ev.ajustadoAMinimo
+    ? `✔ Confirmada (${p.codigo}). Tienda ${pesosTexto(p.precio)} (+${cfg.ml_pct} % = ${pesosTexto(ev.conComision)}) → sube a $100 en Mercado Libre.`
+    : `✔ Confirmada (${p.codigo}) para Mercado Libre.`;
+
+  return json({
+    ok: true,
+    aplica: true,
+    ya_confirmada: Boolean(p.existencia_confirmada_en),
+    ajustada_a_100: ev.ajustadoAMinimo,
+    precio_ml_base: ev.precioBase,
+    precio_con_comision: ev.conComision,
+    ml_pct: cfg.ml_pct,
+    portada_lista: portadaLista,
+    existencia_confirmada_en: ahora,
+    mensaje,
+    pieza: {
+      id: p.id, codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria,
+      precio: p.precio, stock: p.stock, portada_estado: p.portada_estado,
+    },
+  });
+}
+
+/** GET /api/ml/piso/resumen (#1076): conteo de piezas confirmadas en piso (sin publicar) para el equipo. */
+async function resumenPisoML(env: Env, usuario: Usuario | null, tienda: string): Promise<Response> {
+  if (!usuario?.roles.includes('dueno') && tienda && tienda !== TIENDA_CENTRAL) {
+    // #1161: motivo_codigo (como en confirmar) para que /piso diga que es solo de Soledad y no «revisa la conexión».
+    return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.', motivo_codigo: 'sucursal' }, 403);
+  }
+  const [inicioDia, finDia] = delDia(hoyTienda());
+  const cfg = await config(env);
+  const totales = await env.DB.prepare(
+    `select count(*) as total,
+            sum(case when p.existencia_confirmada_en >= ? and p.existencia_confirmada_en < ? then 1 else 0 end) as hoy
+     from productos p left join ml_publicaciones m on m.producto_id = p.id
+     where (${PUBLICABLE}) and p.existencia_confirmada_en is not null and p.categoria <> 'ropa'
+       and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')`,
+  ).bind(inicioDia, finDia).first<{ total: number; hoy: number | null }>();
+
+  return json({
+    confirmadas_total: totales?.total ?? 0,
+    confirmadas_hoy: Number(totales?.hoy ?? 0),
+    ml_pct: cfg.ml_pct,
+    precio_minimo: LOTE_PRECIO_DEFECTO,
+    tolerancia_minimo: ML_TOLERANCIA_SUBIDA_MINIMO,
+  });
+}
+
+/**
+ * GET /api/ml/piso/mias (#1086): lo que la cuenta confirmó en piso y sigue confirmado (gerencia ve todo). El rastro vive en
+ * `existencia_confirmada_por`, que el trigger de la migración 068 borra cuando cambia el stock: lo vendido sale de la lista.
+ * `puede_editar` dice si la pantalla ofrece cambiar la existencia (la ruta de existencia vuelve a cobrar el permiso).
+ */
+async function misConfirmacionesPiso(env: Env, usuario: Usuario | null, correo: string, tienda: string): Promise<Response> {
+  const gerencia = Boolean(usuario?.roles.includes('dueno'));
+  if (!gerencia && tienda && tienda !== TIENDA_CENTRAL) return json({ error: 'Solo se consultan existencias de Soledad para Mercado Libre.', motivo_codigo: 'sucursal' }, 403);
+  // ponytail: tope de 500, paginar si alguien confirma más.
+  const { results } = await env.DB.prepare(
+    `select id, codigo, nombre, marca, precio, stock, existencia_confirmada_en as confirmada_en, existencia_confirmada_por as confirmada_por
+     from productos where propietario = 'dolaron' and existencia_confirmada_en is not null and (? or existencia_confirmada_por = ?)
+     order by existencia_confirmada_en desc limit 500`,
+  ).bind(gerencia ? 1 : 0, correo).all();
+  return json({ piezas: results, puede_editar: puedeEditarInventario(usuario) });
+}
+
+/** POST /api/ml/piso/quitar (#1086): borra la confirmación propia (gerencia, cualquiera). No toca existencia. */
+async function quitarConfirmacionPiso(request: Request, env: Env, usuario: Usuario | null, correo: string): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => null)) as { id?: unknown } | null;
+  const id = typeof cuerpo?.id === 'string' ? cuerpo.id : '';
+  if (!id) return json({ error: 'Falta la pieza.' }, 400);
+  const gerencia = usuario?.roles.includes('dueno') ? 1 : 0;
+  const { meta } = await env.DB.prepare(
+    `update productos set existencia_confirmada_en = null, existencia_confirmada_por = null
+     where id = ? and propietario = 'dolaron' and existencia_confirmada_en is not null and (? or existencia_confirmada_por = ?)`,
+  ).bind(id, gerencia, correo).run();
+  return meta.changes === 1 ? json({ ok: true }) : json({ error: 'Esa confirmación ya no está o no es tuya.' }, 404);
+}
+
 /* ---------- enrutador ---------- */
 
 /**
- * Las rutas del dueno: /api/ml/* y el retorno de OAuth. El permiso ya lo cobro
- * worker.ts (todo lo que no esta en cuentas.ts es solo del dueno). Null = no es de aqui.
+ * Las rutas de Mercado Libre. El permiso ya lo cobró cuentas.ts + worker.ts
+ * (`/api/ml/piso/*` abierto al equipo en piso; el resto solo gerencia). Null = no es de aquí.
  */
-export async function rutaML(request: Request, env: Env, url: URL): Promise<Response | null> {
+export async function rutaML(
+  request: Request,
+  env: Env,
+  url: URL,
+  usuario: Usuario | null = null,
+  correo = '',
+  tienda: string = TIENDA_CENTRAL,
+): Promise<Response | null> {
   const { pathname } = url;
   const metodo = request.method;
   if (pathname === '/ml/callback' && metodo === 'GET') return retorno(env, url);
   if (!pathname.startsWith('/api/ml/')) return null;
+
+  if (pathname === '/api/ml/piso/confirmar' && metodo === 'POST') return confirmarEscaneoPisoML(request, env, usuario, correo, tienda);
+  if (pathname === '/api/ml/piso/resumen' && metodo === 'GET') return resumenPisoML(env, usuario, tienda);
+  if (pathname === '/api/ml/piso/mias' && metodo === 'GET') return misConfirmacionesPiso(env, usuario, correo, tienda);
+  if (pathname === '/api/ml/piso/quitar' && metodo === 'POST') return quitarConfirmacionPiso(request, env, usuario, correo);
 
   if (pathname === '/api/ml/estado' && metodo === 'GET') return estado(env);
   if (pathname === '/api/ml/config' && metodo === 'PUT') return guardarConfig(request, env);
@@ -1864,6 +2824,9 @@ export async function rutaML(request: Request, env: Env, url: URL): Promise<Resp
   if (pathname === '/api/ml/piezas' && metodo === 'GET') return listarPiezas(env, url);
   if (pathname === '/api/ml/ventas' && metodo === 'GET') return listarVentas(env, url);
   if (pathname === '/api/ml/referencia' && metodo === 'GET') return referenciaDeProducto(env, url);
+  if (pathname === '/api/ml/lote/vista' && metodo === 'POST') return vistaLote(env, request);
+  if (pathname === '/api/ml/lote/piso' && metodo === 'POST') return colaPisoLote(env, request);
+  if (pathname === '/api/ml/lote/publicar' && metodo === 'POST') return publicarLote(env, request);
   const dePrecio = /^\/api\/ml\/(precio-referencia|precio)\/([^/]+)$/.exec(pathname);
   if (dePrecio && dePrecio[1] === 'precio-referencia' && metodo === 'GET') return precioReferenciaPublicacion(env, dePrecio[2]);
   if (dePrecio && dePrecio[1] === 'precio' && metodo === 'POST') return aplicarPrecio(env, dePrecio[2], request);

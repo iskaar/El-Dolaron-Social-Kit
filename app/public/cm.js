@@ -179,6 +179,27 @@ function campoSelectConfig({ clave, etiqueta, ayuda = '', opciones }) {
   return div;
 }
 
+/** Fecha AAAAMMDD de config (0 = apagada) con su botón «Apagar». */
+function campoFechaConfig({ clave, etiqueta, ayuda = '' }) {
+  const div = crearCampo({
+    seccion: 'config',
+    clave,
+    etiqueta,
+    ayuda,
+    controlHtml: `<div class="fila-input"><input id="${campoId('config', clave)}" type="date" value="${esc(bonoDesdeAFecha(actual.config[clave]))}"><button type="button" class="mini" data-apagar>Apagar</button></div>`,
+  });
+  const input = div.querySelector('input');
+  const validar = () => {
+    const n = fechaABonoDesde(input.value);
+    if (n === null) erroresValidacion.set(`config:${clave}`, `${etiqueta}: fecha inválida.`);
+    else { erroresValidacion.delete(`config:${clave}`); actual.config[clave] = String(n); }
+    marcarSuciedad();
+  };
+  input.addEventListener('input', validar);
+  div.querySelector('[data-apagar]').addEventListener('click', () => { input.value = ''; validar(); });
+  return div;
+}
+
 function campoCheckboxConfig({ clave, etiqueta, ayuda = '', invertir = false }) {
   const id = campoId('config', clave);
   const marcado = invertir ? actual.config[clave] !== '0' : actual.config[clave] === '1';
@@ -242,6 +263,8 @@ function campoEnv({ clave, etiqueta, ayuda = '', tipo, opciones = [] }) {
     control = `<input id="${id}" type="number" min="0" step="0.01" value="${esc(pesosDeCentavos(efectivoInicial))}">`;
   } else if (tipo === 'entero') {
     control = `<input id="${id}" type="number" min="0" step="1" value="${esc(efectivoInicial)}">`;
+  } else if (tipo === 'texto') {
+    control = `<input id="${id}" type="text" value="${esc(efectivoInicial)}" placeholder="salk:15000,romero:15000">`;
   } else if (tipo === 'tiendas') {
     const elegidas = new Set(String(efectivoInicial).split(',').map((s) => s.trim()).filter(Boolean));
     control = `<div class="tiendas-checks" id="${id}">${estadoServidor.catalogo.tiendas.map((t) =>
@@ -268,7 +291,7 @@ function campoEnv({ clave, etiqueta, ayuda = '', tipo, opciones = [] }) {
       div.querySelector('input').value = isoAMxLocal(valEfectivo);
     } else if (tipo === 'pesos') {
       div.querySelector('input').value = pesosDeCentavos(valEfectivo);
-    } else if (tipo === 'entero') {
+    } else if (tipo === 'entero' || tipo === 'texto') {
       div.querySelector('input').value = valEfectivo;
     } else if (tipo === 'tiendas') {
       const set = new Set(String(valEfectivo).split(',').map((s) => s.trim()).filter(Boolean));
@@ -322,6 +345,13 @@ function campoEnv({ clave, etiqueta, ayuda = '', tipo, opciones = [] }) {
       actualizarBadgeEnv(div, clave);
       marcarSuciedad();
     });
+  } else if (tipo === 'texto') {
+    // El servidor valida el formato (tienda:centavos) al guardar; aquí solo se manda lo escrito.
+    div.querySelector('input').addEventListener('input', (e) => {
+      actual.env[clave] = e.target.value.trim();
+      actualizarBadgeEnv(div, clave);
+      marcarSuciedad();
+    });
   } else if (tipo === 'tiendas') {
     for (const cb of div.querySelectorAll('input[type="checkbox"]')) {
       cb.addEventListener('change', () => {
@@ -345,6 +375,16 @@ function campoEnv({ clave, etiqueta, ayuda = '', tipo, opciones = [] }) {
   return div;
 }
 
+/** Cuántos bonos de reinauguración van por tienda contra su cupo (solo lectura). */
+function cupoReinauguracion(cupos, tiendas) {
+  const div = document.createElement('div');
+  div.className = 'campo';
+  const nombre = (clave) => tiendas.find((t) => t.clave === clave)?.nombre ?? clave;
+  div.innerHTML = `<span class="etq">Bono de reinauguración · bonos dados</span><b>${cupos?.length
+    ? cupos.map((c) => `${esc(nombre(c.tienda))} ${esc(c.bonos)} de ${esc(c.cupo)}`).join(' · ') : 'apagado o sin configurar'}</b>`;
+  return div;
+}
+
 /* ---------- Pintado completo ---------- */
 
 function pintarTodo() {
@@ -355,10 +395,17 @@ function pintarTodo() {
   const secPrecios = $('sec-precios');
   secPrecios.replaceChildren(
     campoNumeroConfig({ clave: 'tipo_cambio', etiqueta: 'Tipo de cambio ($ MXN por 1 USD)', ayuda: 'Precio de Target/manifiesto en USD × esto = precio de lista en MXN.', modo: 'pesos', min: 100, max: 20000, step: '0.01' }),
-    ...catalogo.categorias.map(([c, nombre]) => campoNumeroConfig({ clave: `pct_${c}`, etiqueta: `${nombre} (%)`, min: 0, max: 500 })),
+    ...catalogo.categorias.map(([c, nombre]) => {
+      const cal = salud.calibracion_precios?.[c];
+      const ayuda = cal && cal.piezas > 0
+        ? `Real 30d: ${cal.pct_real}% en ${cal.piezas} piezas${cal.corregidos ? ` (${cal.corregidos} corregidas)` : ''}.`
+        : 'Sin capturas en 30 días.';
+      return campoNumeroConfig({ clave: `pct_${c}`, etiqueta: `${nombre} (%)`, ayuda, min: 0, max: 500 });
+    }),
     campoNumeroConfig({ clave: 'pct_danado', etiqueta: 'Dañado grado B (%)', ayuda: 'Multiplica sobre el % de categoría.', min: 0, max: 500 }),
     campoNumeroConfig({ clave: 'pct_liquidacion', etiqueta: 'Liquidación grado C (%)', ayuda: '% directo del precio de lista.', min: 0, max: 500 }),
     campoNumeroConfig({ clave: 'meta_ventas_mes', etiqueta: 'Meta de ventas del mes ($)', ayuda: 'Tablero de inversionistas (0 = oculta la barra).', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
+    ...catalogo.tiendas.map((t) => campoNumeroConfig({ clave: `meta_ventas_mes_${t.clave}`, etiqueta: `Meta de ventas del mes · ${t.nombre} ($)`, ayuda: 'Solo para /reportes, con esa tienda elegida y en el comparativo (0 = sin meta). No suma ni sustituye la del negocio.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' })),
   );
 
   // 2. Bandas
@@ -399,6 +446,14 @@ function pintarTodo() {
     campoNumeroConfig({ clave: 'tope_retiro', etiqueta: 'Retiro sin aprobación ($)', ayuda: 'Arriba de este monto pide PIN de gerencia/supervisor. Vacío = siempre pedir PIN.', modo: 'pesos', min: 0, max: 100_000_000, step: '1', nullable: true, botonLimpiar: 'Siempre PIN' }),
     campoNumeroConfig({ clave: 'cupon_porcentaje', etiqueta: 'Devolución en cupón (%)', ayuda: '% en Dolarones al devolver (1–200; 100 = igual).', min: 1, max: 200 }),
     campoNumeroConfig({ clave: 'comision_terminal_pct', etiqueta: 'Comisión de terminal (%)', ayuda: 'Estimado sobre cobros con tarjeta (0–20 % con 2 decimales).', modo: 'bp', min: 0, max: 2000, step: '0.01' }),
+    ...catalogo.tiendas.map((t) => campoNumeroConfig({
+      clave: `apartado_dias_${t.clave}`,
+      etiqueta: `Días de apartado · ${t.nombre}`,
+      ayuda: 'Apartados para recoger en esta tienda (1–90 días). Envío sigue en 7 días.',
+      min: 1,
+      max: 90,
+      step: '1',
+    })),
     desdeDiv,
   );
 
@@ -458,10 +513,9 @@ function pintarTodo() {
 
   $('sec-bonos').replaceChildren(
     bonoDesdeDiv,
-    ...catalogo.tiendas.map((t) => campoNumeroConfig({ clave: `bono_tienda_linea_${t.clave}`, etiqueta: `Línea semanal ${t.nombre} ($)`, ayuda: '0 = tienda sin bono.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' })),
-    campoNumeroConfig({ clave: 'bono_tienda_pb', etiqueta: 'Bono arriba de la línea (%)', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
-    campoNumeroConfig({ clave: 'bono_tienda_meta_tope', etiqueta: 'Meta tope semanal ($)', ayuda: '0 = todo excedente usa el % normal.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
-    campoNumeroConfig({ clave: 'bono_tienda_pb_arriba', etiqueta: '% arriba de la meta tope', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
+    ...catalogo.tiendas.map((t) => campoNumeroConfig({ clave: `bono_tienda_linea_${t.clave}`, etiqueta: `Venta mínima semanal ${t.nombre} ($)`, ayuda: 'Marca de venta mínima en Meta 1 y punto de partida para calcular el bono de cada meta. 0 = tienda sin bono.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' })),
+    campoNumeroConfig({ clave: 'bono_tienda_pb', etiqueta: 'Porcentaje de bono por meta (%)', ayuda: 'Cada meta paga (meta − venta mínima) × este % solo al alcanzarla (no es comisión continua).', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
+    campoNumeroConfig({ clave: 'bono_tienda_meta_tope', etiqueta: 'Meta tope semanal — La grande ($)', ayuda: 'Debe ser mayor a la venta mínima para activar las 4 metas. Arriba de La grande el bono queda topado aquí.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
     campoNumeroConfig({ clave: 'bono_d_cada', etiqueta: '1 Dolarón por cada ($ de bono)', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
     campoNumeroConfig({ clave: 'bono_d_tope', etiqueta: 'Tope Dolarones / persona / semana', min: 0, max: 100_000 }),
     campoNumeroConfig({ clave: 'bono_d_record', etiqueta: 'Premio semana récord (Dolarones)', min: 0, max: 100_000 }),
@@ -477,6 +531,21 @@ function pintarTodo() {
     campoNumeroConfig({ clave: 'reto_d_socio', etiqueta: 'Socio nuevo con compra (Dolarones)', min: 0, max: 100_000 }),
     campoNumeroConfig({ clave: 'reto_d_apartado', etiqueta: 'Apartado vendido (Dolarones)', min: 0, max: 100_000 }),
     campoNumeroConfig({ clave: 'reto_d_tope_mes', etiqueta: 'Tope mensual de retos (Dolarones)', min: 0, max: 100_000 }),
+    campoSelectConfig({
+      clave: 'reto_bultos_empleado',
+      etiqueta: 'Reto de bultos: persona',
+      ayuda: 'Solo ella lo ve y lo gana. Debe tener cuenta ligada en /nomina. «Nadie» apaga el reto.',
+      opciones: [
+        ['', 'Nadie (apagado)'],
+        ...(catalogo.empleados ?? []).map((e) => [e.id, e.nombre]),
+        ...(actual.config.reto_bultos_empleado && !(catalogo.empleados ?? []).some((e) => e.id === actual.config.reto_bultos_empleado)
+          ? [[actual.config.reto_bultos_empleado, 'Persona configurada (ya no está activa)']] : []),
+      ],
+    }),
+    campoFechaConfig({ clave: 'reto_bultos_desde', etiqueta: 'Reto de bultos: desde', ayuda: 'Día en que se sella el bulto, hora de la tienda; incluye el día.' }),
+    campoFechaConfig({ clave: 'reto_bultos_hasta', etiqueta: 'Reto de bultos: hasta', ayuda: 'Último día que cuenta; incluye el día.' }),
+    campoNumeroConfig({ clave: 'reto_bultos_piezas', etiqueta: 'Reto de bultos: piezas por premio', ayuda: 'Se suman las piezas de todos los bultos que llegan bien en el periodo; sin mínimo por bulto. Solo mercancía general: ropa y calzado no suman.', min: 0, max: 100_000 }),
+    campoNumeroConfig({ clave: 'reto_d_bultos', etiqueta: 'Reto de bultos: premio por tanda (Dolarones)', ayuda: '0 apaga el reto. No cuenta para el tope mensual.', min: 0, max: 100_000 }),
   );
 
   // 5. Mercado Libre
@@ -551,6 +620,7 @@ function pintarTodo() {
     campoEnv({ clave: 'VALES_ABIERTOS', etiqueta: 'Emisión de vales impresos en caja', tipo: 'si_no' }),
     campoEnv({ clave: 'REFERIDOS_ABIERTO', etiqueta: 'Programa de referidos en portal', tipo: 'si_no' }),
     campoEnv({ clave: 'PREMIOS_APERTURA', etiqueta: 'Premios de apertura (registro y llegada)', tipo: 'si_no' }),
+    campoEnv({ clave: 'BOT_GRUPOS_ACTIVO', etiqueta: 'Bot de grupos de WhatsApp', ayuda: 'Publica piezas nuevas en los grupos de las tiendas. Un solo interruptor para todos los grupos; tarda hasta 5 minutos en surtir efecto.', tipo: 'si_no' }),
     campoEnv({ clave: 'BUENFIN_DESDE', etiqueta: 'Buen Fin · inicio (hora tienda)', tipo: 'datetime' }),
     campoEnv({ clave: 'BUENFIN_HASTA', etiqueta: 'Buen Fin · fin exclusivo (hora tienda)', tipo: 'datetime' }),
     campoEnv({ clave: 'BUENFIN_TIENDAS', etiqueta: 'Buen Fin · tiendas', ayuda: 'Sin marcar = aplica en todas las tiendas.', tipo: 'tiendas' }),
@@ -560,6 +630,13 @@ function pintarTodo() {
     campoEnv({ clave: 'PROMO_META_INICIO', etiqueta: 'Promo meta · inicio (hora tienda)', tipo: 'datetime' }),
     campoEnv({ clave: 'PROMO_META_FIN', etiqueta: 'Promo meta · fin (hora tienda)', tipo: 'datetime' }),
     campoEnv({ clave: 'PROMO_META_VENCE', etiqueta: 'Promo meta · vencimiento del bono', tipo: 'datetime' }),
+    campoEnv({ clave: 'REINAUG_INICIO', etiqueta: 'Bono de reinauguración · inicio (hora tienda)', tipo: 'datetime' }),
+    campoEnv({ clave: 'REINAUG_FIN', etiqueta: 'Bono de reinauguración · fin exclusivo (hora tienda)', tipo: 'datetime' }),
+    campoEnv({ clave: 'REINAUG_VENCE', etiqueta: 'Bono de reinauguración · vencimiento del bono', ayuda: 'Debe ser posterior al fin.', tipo: 'datetime' }),
+    campoEnv({ clave: 'REINAUG_MINIMO', etiqueta: 'Bono de reinauguración · compra mínima en dinero ($)', ayuda: 'Dinero pagado en un solo ticket, sin contar lo pagado con Dolarones.', tipo: 'pesos' }),
+    campoEnv({ clave: 'REINAUG_CUPO', etiqueta: 'Bono de reinauguración · bonos por tienda', tipo: 'entero' }),
+    campoEnv({ clave: 'REINAUG_TIENDAS', etiqueta: 'Bono de reinauguración · tiendas y bono', ayuda: 'tienda:centavos de D, separados por comas (15000 = 150 D). Ejemplo: salk:15000,romero:15000. Sin los seis datos, el bono está apagado.', tipo: 'texto' }),
+    cupoReinauguracion(estadoServidor.reinauguracion, catalogo.tiendas),
   );
 
   // 9. Etiquetera

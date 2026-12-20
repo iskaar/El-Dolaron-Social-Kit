@@ -17,11 +17,11 @@ const dias = (n) => `${Number.isInteger(n) ? num(n) : dec1(n)} ${n === 1 ? 'día
 
 /* ---------- aviso de tienda ---------- */
 
-/** Que hace (y que no) la tienda elegida arriba en esta vista. `nombre` vacio = todas. */
+/** Que hace (y que no) la tienda elegida arriba en esta vista (#1109). `nombre` vacio = todas. */
 export function avisoTienda(nombre) {
   const base = 'Esta vista es del negocio completo: las capturas se hacen en Soledad y las ventas de las tres tiendas y de Mercado Libre salen del mismo inventario.';
   return nombre
-    ? `Con ${nombre} elegida esta vista no cambia: la tienda solo acota las demás vistas. ${base} Para ver dónde está lo que hay en piso, mira «Dónde está el inventario», al final.`
+    ? `Con ${nombre} elegida, lo que hay en piso (piezas, unidades, valor, antigüedad, categorías y las más viejas) y los días en venta por categoría son de esa tienda. Lo que va en camino en bultos no es de ninguna tienda y no entra. La antigüedad cuenta desde la captura, no desde que la pieza llegó a ${nombre}. Lo que no se puede separar sigue siendo del negocio completo y cada bloque lo dice; «Dónde está el inventario», al final, muestra siempre todo el negocio.`
     : base;
 }
 
@@ -30,28 +30,30 @@ export function avisoTienda(nombre) {
 /**
  * Las seis tarjetas, con el mismo marcado y vocabulario de comparacion que todas las vistas (`tarjetasHtml`, reportes-resumen.js). `r`:
  * /api/reportes/inventario (null mientras carga); `base`: /api/reportes (la foto de ahora y la merma). Lo de piso es una foto de hoy y no lleva
- * minigrafica ni «vs anterior»; vendido a 4 semanas y dias en venta dependen del periodo.
+ * minigrafica ni «vs anterior»; vendido a 4 semanas y dias en venta dependen del periodo. `nombreTienda` (#1109): con una tienda elegida lo de piso es
+ * suyo y las demas cifras dicen que siguen siendo del negocio completo.
  */
-export function tarjetasInventario(r, base) {
+export function tarjetasInventario(r, base, nombreTienda = '') {
   const inv = base?.inventario, merma = base?.merma_caducidad;
   const edad = inv ? edadPromedio(inv) : null;
   const v4 = r?.cohortes.vendido_4;
   const serie4 = r ? r.cohortes.semanas.filter((s) => s.pct[4] !== null).map((s) => s.pct[4]) : [];
   const dv = r?.dias_en_venta;
   const cargando = 'Cargando…';
+  const negocio = nombreTienda ? ' · todo el negocio' : '';
   const k = (etiqueta, valor, o = {}) => ({ etiqueta, valor, cambio: null, vs: 'vs anterior', pie: '', serie: [], clase: 's1', comparando: true, hayComp: true, ...o });
   return tarjetasHtml([
-    k('Valor en piso', inv ? pesos(inv.valor) : '—', { foto: !!inv, delta: inv ? '' : cargando, pie: inv ? `${cuenta(inv.unidades, 'unidad', 'unidades')} a precio de tienda · todo el negocio` : '' }),
+    k('Valor en piso', inv ? pesos(inv.valor) : '—', { foto: !!inv, delta: inv ? '' : cargando, pie: inv ? `${cuenta(inv.unidades, 'unidad', 'unidades')} a precio de tienda · ${nombreTienda || 'todo el negocio'}` : '' }),
     k('Piezas en piso', inv ? num(inv.piezas) : '—', { foto: !!inv, delta: inv ? '' : cargando, pie: inv ? `${cuenta(inv.sin_fecha.piezas, 'pieza', 'piezas')} sin fecha de captura` : '' }),
     k('Antigüedad promedio', edad == null ? (inv ? 'Sin datos' : '—') : dias(Math.round(edad)), { foto: !!inv, delta: inv ? '' : cargando, pie: 'Días desde la captura, por pieza en piso' }),
     k('Vendido a 4 semanas', !r ? '—' : v4.pct === null ? 'Sin datos' : pct1(v4.pct), { serie: serie4,
       delta: !r ? cargando : v4.pct === null ? 'Ninguna semana de captura tiene aún 4 semanas' : `${cuenta(v4.semanas, 'semana', 'semanas')} de captura con 4 semanas cumplidas`,
-      pie: !r ? '' : v4.pct === null ? 'Unidades vendidas a 4 semanas de capturadas' : `${num(v4.vendidas)} de ${num(v4.unidades)} unidades capturadas se vendieron en 4 semanas` }),
+      pie: !r ? '' : v4.pct === null ? 'Unidades vendidas a 4 semanas de capturadas' : `${num(v4.vendidas)} de ${num(v4.unidades)} unidades capturadas se vendieron en 4 semanas${negocio}` }),
     k('Días en venta', !r ? '—' : dv.mediana === null ? 'Sin datos' : dias(dv.mediana), {
       cambio: !r || dv.mediana === null ? null : cambioKpi(dv.mediana, dv.mediana_antes, { bueno: 'baja' }), hayComp: dv?.mediana_antes != null,
       delta: !r ? cargando : dv.mediana === null ? 'Sin ventas con fecha de captura en el periodo' : '',
-      pie: !r ? '' : dv.mediana === null ? 'Mediana de captura a venta' : `Mediana de captura a venta · ${cuenta(dv.unidades, 'unidad', 'unidades')} vendidas en el periodo` }),
-    k('Merma por caducidad', merma ? pesos(merma.valor_lista) : '—', { delta: merma ? 'Capturada en el periodo' : cargando, pie: merma ? `${cuenta(merma.piezas, 'pieza', 'piezas')}, a precio de lista` : '' }),
+      pie: !r ? '' : dv.mediana === null ? 'Mediana de captura a venta' : `Mediana de captura a venta · ${cuenta(dv.unidades, 'unidad', 'unidades')} vendidas en el periodo${negocio}` }),
+    k('Merma por caducidad', merma ? pesos(merma.valor_lista) : '—', { delta: merma ? `Capturada en el periodo${negocio}` : cargando, pie: merma ? `${cuenta(merma.piezas, 'pieza', 'piezas')}, a precio de lista` : '' }),
   ]);
 }
 
@@ -157,10 +159,10 @@ export function comparacionRebajas(r) {
 
 /* ---------- dias en venta ---------- */
 
-export function textoMediana(r) {
+export function textoMediana(r, nombreTienda = '') {
   const d = r.dias_en_venta;
   if (d.mediana === null) return 'Sin piezas vendidas con fecha de captura en el periodo.';
-  return `Mediana del periodo: ${dias(d.mediana)} de la captura a la venta (${cuenta(d.unidades, 'unidad', 'unidades')}). ${d.tramos.filter((t) => t.unidades > 0).map((t) => `${t.nombre}: ${num(t.unidades)}`).join(' · ')}.`;
+  return `Mediana del periodo${nombreTienda ? ' (todo el negocio)' : ''}: ${dias(d.mediana)} de la captura a la venta (${cuenta(d.unidades, 'unidad', 'unidades')}). ${d.tramos.filter((t) => t.unidades > 0).map((t) => `${t.nombre}: ${num(t.unidades)}`).join(' · ')}.`;
 }
 
 /* ---------- los paneles ---------- */

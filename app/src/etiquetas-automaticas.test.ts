@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { tienda, DUENO } from './prueba-d1.ts';
 import worker from './worker.ts';
 import { tsplEtiqueta, etiquetaVigente, partirNombre, NOMBRE_MAX, precioImpreso, textoImpreso, gradoImpreso, impresas as marcasReales, marcarImpresa as marcarReal,
-  desmarcarDesde as desmarcarReal, olvidarMarca as olvidarReal, adoptarMarca as adoptarReal, adoptarMarcas as adoptarVarias, esPropia, noImprime as noImprimeReal, conectarEtiquetera as conectarReal } from '../public/etiquetera.js';
+  desmarcarDesde as desmarcarReal, olvidarMarca as olvidarReal, adoptarMarca as adoptarReal, adoptarMarcas as adoptarVarias, esPropia, noImprime as noImprimeReal, conectarEtiquetera as conectarReal, existenciaDe } from '../public/etiquetera.js';
 import { esRopa } from '../public/ropa.js';
 import { nombreEstado } from '../public/estados.js';
 import { reclamarDeudas, soltarDeudas } from '../public/envio-etiquetas.js';
@@ -52,7 +52,7 @@ test('desde filtra en servidor antes del tope de 2000 y combina el estado sin ca
   try {
     for (let i = 0; i < 2001; i++) agregar(t, ANTES);
     const listo = agregar(t), pendiente = agregar(t, DESPUES, 'pendiente');
-    assert.equal((await t.pedir('/api/borradores')).cuerpo.length, 2000);
+    assert.equal((await t.pedir('/api/borradores')).cuerpo.length, 2003);   // DAT-05 (#1161): las que siguen sin código no caen por el tope (aquí ninguna tiene código)
     const nuevas = await t.pedir(`/api/borradores?desde=${DESDE}`);
     assert.equal(nuevas.status, 200);
     assert.deepEqual(nuevas.cuerpo.map((p: any) => p.id), [listo, pendiente]);
@@ -166,7 +166,7 @@ async function pagina(t: ReturnType<typeof tienda>, ambiente = 'sandbox', almace
       return true;
     },
     impresas: marcas, marcarImpresa: (...a: Parameters<typeof marcarReal>) => { if (!estado.falloMarca) conAlmacen(marcarReal)(...a); },
-    etiquetaVigente, precioImpreso, textoImpreso, gradoImpreso, esPropia, esRopa, nombreEstado, historialTexto: () => '',
+    etiquetaVigente, precioImpreso, textoImpreso, gradoImpreso, esPropia, esRopa, nombreEstado, historialTexto: () => '', existenciaDe,
     desmarcarDesde: conAlmacen(desmarcarReal), olvidarMarca: conAlmacen(olvidarReal), adoptarMarca: conAlmacen(adoptarReal), adoptarMarcas: conAlmacen(adoptarVarias),
     // El reclamo y la liberacion de etiquetera.js, contra el Worker real; sin red lanzan / devuelven false como los reales.
     reclamarEtiquetas: async (ids: string[], { preparar, ...opciones }: { reimprimir?: boolean; version?: string; preparar?: boolean } = {}) => {
@@ -1927,4 +1927,27 @@ test('#825: las pantallas usan la hoja y la página, no confirm()/prompt() nativ
   assert.match(escanear, /const n = Math\.min\(guardada\.sumadas, datos\[0\]\.stock\);/);
   assert.match(escanear, /if \(n < 1\) throw new Error\(`No hay piezas contadas de \$\{guardada\.codigo\}/);
   assert.match(escanear, /imprimirEtiquetas\(datos\[0\], n\)\) avisarEtiqueta\(guardada\.codigo, n\)/);
+});
+
+test('#1075: lo por aprobar (entrenamiento) no sale ni a mano ni en la automática, y el mensaje dice por qué', async () => {
+  const t = tienda();
+  try {
+    const retenida = agregar(t, DESPUES, 'listo', 2);
+    t.db.prepare("update productos set por_aprobar = 1, por_revisar = 1, upc = '', capturado_por = 'ent@prueba.mx' where id = ?").run(retenida);
+    const sumada = agregar(t, DESPUES, 'listo', 2);
+    t.db.prepare("update productos set suma_por_aprobar = 1, upc = '' where id = ?").run(sumada);
+    const lista = (await t.pedir(`/api/borradores?desde=${encodeURIComponent(DESPUES)}`)).cuerpo as any[];
+    assert.deepEqual(lista.filter((p) => p.id === retenida).map((p) => [p.por_aprobar, p.suma_por_aprobar]), [[1, 0]], 'las listas traen la marca (campo aditivo)');
+    const pc = await pagina(t);
+    await pc.iniciarAutomatica();
+    assert.deepEqual(pc.estado.enviadas, []);
+    assert.match(pc.$('resumen').textContent, /Falta que gerencia apruebe en Revisar → «Por aprobar»/);
+    assert.doesNotMatch(pc.$('resumen').textContent, /Por revisar en la tarjeta/);
+    // A mano (Buscar / Imprimir): no se reclama nada y el aviso no habla de «cambió» ni de «vendidas».
+    assert.equal(await pc.imprimir([retenida, sumada]), false);
+    assert.deepEqual(pc.estado.enviadas, []);
+    assert.match(pc.$('resumen').textContent, /por aprobar: gerencia las aprueba en Revisar → «Por aprobar»/);
+    assert.doesNotMatch(pc.$('resumen').textContent, /cambió|vendidas/);
+    assert.equal(t.db.prepare('select count(*) as n from etiquetas_enviadas').get()!.n, 0);
+  } finally { t.db.close(); }
 });

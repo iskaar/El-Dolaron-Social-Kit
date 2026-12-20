@@ -116,3 +116,16 @@ export async function desglosePieza(env: Env, productoId: string): Promise<Desgl
     total: fila.soledad + fila.en_camino + Object.values(porTienda).reduce((s, n) => s + n, 0),
   };
 }
+
+/**
+ * T3-08 (#1161): ¿ya corrió la migración 121 (`existencia_tienda.llegada_en`)? Mientras no, quien lee la llegada a una sucursal usa
+ * `actualizado_en` como antes. Se recuerda por base solo cuando ya existe (antes de correrla se pregunta cada vez: una consulta mínima).
+ */
+const conLlegada = new WeakSet<object>();
+export async function hayLlegadaSucursal(env: Env): Promise<boolean> {
+  if (conLlegada.has(env.DB)) return true;
+  const fila = await env.DB.prepare(`select count(*) as n from pragma_table_info('existencia_tienda') where name = 'llegada_en'`)
+    .first<{ n: number }>().catch(() => null);
+  if (fila?.n) conLlegada.add(env.DB);
+  return !!fila?.n;
+}

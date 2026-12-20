@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>El Dolarón — vender por WhatsApp</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --azul:#16366B; --rojo:#D72B32; --amarillo:#FFD447; --linea:#dfe3ea; --verde:#1f7a4d;
     --rojo-texto:#B3141B; --gris:#5B6478; --fondo-ok:#E4F3EA; --fondo-error:#FDECEC; --fondo-aviso:#FFF6D9; --aviso-texto:#6B5400; --deshab-fondo:#E9EDF4; }
@@ -283,7 +286,7 @@
     <p class="nota">El cliente paga a la tienda: transferencia o en caja al recoger.</p>
   </section>
   <section id="interesados" class="panel" hidden>
-    <div class="fila"><label class="check"><input id="mios" type="checkbox">Solo los míos</label></div>
+    <div class="fila"><label class="check"><input id="mios" type="checkbox">Solo los míos</label><label class="check" hidden><input id="mi-tienda-interesados" type="checkbox">Solo lo que hay en mi tienda</label></div>
     <p id="nota-interesados" class="nota">Por orden de llegada. Se muestran las anotaciones de los últimos 7 días.</p>
     <div id="lista-interesados"></div>
     <div class="fila"><button id="anteriores-interesados" type="button" disabled>Anterior</button><button id="mas-interesados" type="button" disabled>Ver más interesados</button></div>
@@ -312,7 +315,7 @@
     <p id="linea-envio" class="nota" hidden><strong>Envío $99. Gratis si compra $1,000 o más en piezas.</strong></p>
     <div id="bloque-recoge">
       <label for="vendida-recoge">¿En qué tienda la recoge?</label>
-      <select id="vendida-recoge"><option value="soledad">Soledad</option></select>
+      <select id="vendida-recoge"></select>
       <p id="nota-recoge" class="nota">Si la pieza está en otra tienda, esa tienda la manda y le avisan a tu cliente cuando llegue.</p>
     </div>
     <ul class="reglas"><li>La pieza queda apartada 48 horas.</li><li>Quien la compró paga en la tienda.</li><li>Si no paga a tiempo, la pieza vuelve a la venta.</li></ul>
@@ -368,9 +371,19 @@
     <div class="acciones columna"><button id="descargar" type="button" disabled>Guardar las fotos y abrir WhatsApp</button><a id="abrir-wa" class="boton" target="_blank" rel="noopener">Abrir WhatsApp</a></div>
   </details>
 </dialog>
+<dialog id="dlg-pedir" aria-labelledby="titulo-pedir">
+  <h2 id="titulo-pedir" tabindex="-1">Pedir a otra tienda</h2><p id="pieza-pedir" class="grande"></p>
+  <form id="form-pedir">
+    <p class="nota">Sin apartado y sin dinero. La otra tienda recibe el aviso y te la manda; cuando llegue, márcala «Ya llegó» en Avisos y será de tu tienda.</p>
+    <div id="bloque-pedir-cantidad"><label for="pedir-cantidad">¿Cuántas?</label><input id="pedir-cantidad" type="number" inputmode="numeric" min="1" max="99" value="1"></div>
+    <label for="pedir-nota">Nota (opcional)</label><textarea id="pedir-nota" rows="2" maxlength="200"></textarea>
+    <p id="aviso-pedir" class="aviso" role="status" aria-live="polite"></p>
+    <div class="acciones"><button id="enviar-pedir" class="principal" type="submit">Pedir</button><button id="cerrar-pedir" type="button">Volver</button></div>
+  </form>
+</dialog>
 <template id="tarjeta"><article class="pieza">
   <img width="320" height="320" loading="lazy" decoding="async"><div class="detalle">
-    <h2></h2><div class="precio"></div><div class="codigo"></div><div class="nota talla"></div><div class="nota donde"></div><div class="motivo fuerte" hidden></div><div class="marca"></div>
+    <h2></h2><div class="precio"></div><div class="codigo"></div><div class="nota talla"></div><div class="nota donde"></div><div class="pedir-a"></div><div class="motivo fuerte" hidden></div><div class="marca"></div>
     <label class="check"><input type="checkbox"><span class="txt-elegir">Seleccionar</span></label><div class="cola"></div>
     <button type="button" class="principal compartir-uno">Compartir</button><button type="button" class="vendida" hidden>Ya la vendí</button><button type="button" class="quiere">La quiere</button>
   </div>
@@ -379,7 +392,7 @@
 import { CATEGORIAS } from '/categorias.js';
 import { pesos, telefonoInteresado, codigoDeRespuesta, textoWhatsApp, crearTarjeta, compartirTarjetas, descargarTarjetas, enlaceApartar, textoSeguimiento,
   textoAvisoCliente, enlaceCliente, estadoMia, tableroMias, urgeMia, pasoMia, historiaMia, ESCALONES, comisionMes, escalonDe, avanceEscalon, textoEscalon,
-  textoFaltaEscalon, fechaLegible, diaLegible, semanaLegible, nombreMes, horaLegible, tituloLista } from '/vender.js';
+  textoFaltaEscalon, fechaLegible, diaLegible, semanaLegible, nombreMes, horaLegible, tituloLista, tiendaSugerida, notaRecoge, otraLaQuiere } from '/vender.js';
 
 const $ = (id) => document.getElementById(id);
 const decir = (id, texto, error = false) => { $(id).textContent = texto; $(id).className = `aviso${error ? ' error' : ''}`; };
@@ -413,8 +426,11 @@ const listaAlDia = () => { decir('aviso', `Actualizado a las ${horaLegible(Date.
 for (const [clave, nombre] of CATEGORIAS) { $('categoria').add(new Option(nombre, clave)); $('vista-categoria').add(new Option(nombre, clave)); }
 let correo = '', compartidas = new Set(), revendedora = false, vista = 'piezas';
 let piezas = [], cola = [], seleccion = new Map();
+const TOPE_TRAMOS = 5;   // #1095: peticiones seguidas por búsqueda si el tramo viene vacío pero queda catálogo
+let cancelarCadena = false;
 let cursores = [null], cursoresInteresados = [null], siguiente = null, siguienteInteresados = null;
 let consulta = new URLSearchParams(), cargando = false, cargandoInteresados = false;
+let registrarEnvio = false;   // #1094: solo la carga que nace de enviar «Buscar» lleva `registrar=1`; paginar, recargar o cambiar la vista no
 let piezaInteresado = null, intento = null, enviando = false;
 // #882, solo personal: qué ve la lista. `buscado` es lo que se mandó con «Buscar», no lo que se está escribiendo. Sin `listaTiendas`
 // (servidor anterior) la lista queda como antes. Nada de esto se guarda entre sesiones: siempre se entra a «Lo nuevo» de la tienda propia.
@@ -470,7 +486,7 @@ function pintarVacio() {
 function pintarPiezas() {
   $('piezas').replaceChildren();
   const explicado = pintarVacio();   // siempre: también esconde la explicación cuando la lista ya trae piezas
-  if (!piezas.length && !explicado) textoEn($('piezas'), 'p', siguiente ? 'No encontré piezas aquí. Toca «Ver más piezas».' : 'No hay más piezas por ahora.', 'vacio');
+  if (!piezas.length && !explicado) textoEn($('piezas'), 'p', siguiente ? 'Aún quedan piezas más antiguas por revisar. Toca «Ver más piezas» para seguir.' : 'No hay más piezas por ahora.', 'vacio');
   for (const p of piezas) {
     const fragmento = $('tarjeta').content.cloneNode(true);
     const tarjeta = fragmento.querySelector('article');
@@ -493,6 +509,16 @@ function pintarPiezas() {
       textoEn(donde, 'span', 'Está en ', 'sr-only');
       for (const nombre of p.tiendas) { textoEn(donde, 'span', nombre === nombreMiTienda ? `${nombre} · aquí` : nombre, `chip ${nombre === nombreMiTienda ? 'ok' : 'cerrada'}`); donde.append(' '); }
     }
+    // #1141: personal de tienda: «Pedir a <tienda>» por cada otra tienda donde está la pieza (el servidor decide el destino: la tienda de esta cuenta).
+    if (conVista() && miTienda) {
+      for (const nombre of p.tiendas ?? []) {
+        const clave = listaTiendas.find((t) => t.nombre === nombre)?.clave;
+        if (!clave || clave === miTienda) continue;
+        const pedir = textoEn(tarjeta.querySelector('.pedir-a'), 'button', `Pedir a ${nombre}`);
+        pedir.type = 'button';
+        pedir.addEventListener('click', () => abrirPedir(p, clave, nombre));
+      }
+    }
     const motivo = tarjeta.querySelector('.motivo');
     motivo.textContent = p.motivo ?? '';
     motivo.hidden = !p.motivo;
@@ -508,7 +534,9 @@ function pintarPiezas() {
       tarjeta.querySelector('.quiere').textContent = 'Anotar a un cliente';
       tarjeta.querySelector('.quiere').classList.add('texto');
       if (compartidas.has(p.id)) marcar(marca, 'ok', '✓ Ya la compartiste');
-      if (p.cola.length) marcar(marca, 'aviso', '⚠ Otra persona también la quiere');
+      // #1161 (VEN-03): su propia anotación no es «otra persona».
+      if (otraLaQuiere(p.cola, correo)) marcar(marca, 'aviso', '⚠ Otra persona también la quiere');
+      else if (p.cola.length) marcar(marca, 'ok', '✓ Ya la anotaste');
     } else {
       tarjeta.querySelector('input').setAttribute('aria-label', `Seleccionar ${p.nombre} ${p.codigo}`);
       if (compartidas.has(p.id)) marcar(marca, 'ok', 'Compartida ✓');
@@ -569,9 +597,21 @@ async function cargarPiezas() {
   siguiente = null;
   $('anterior').disabled = $('siguiente').disabled = true;
   try {
-    const params = new URLSearchParams(consulta);
-    if (cursores.at(-1)) params.set('cursor', cursores.at(-1));
-    const datos = await api(`/api/vender?${params}`);
+    // #1095: un tramo vacío con `siguiente` no es «no hay»: seguir solo, hasta TOPE_TRAMOS peticiones, con un cursor propio por tramo
+    // (`cursores` no se toca: «Anterior» y «Ver más» siguen igual). Teclear en los filtros o cambiar de vista lo corta.
+    const registrar = registrarEnvio && !cursores.at(-1);
+    registrarEnvio = false; cancelarCadena = false;
+    let cursor = cursores.at(-1), datos;
+    for (let n = 1; ; n++) {
+      const params = new URLSearchParams(consulta);
+      if (cursor) params.set('cursor', cursor);
+      if (registrar) { params.set('registrar', '1'); if (n < TOPE_TRAMOS) params.set('encadenar', '1'); }
+      datos = await api(`/api/vender?${params}`);
+      if (datos.piezas.length || !datos.siguiente || n >= TOPE_TRAMOS || cancelarCadena || vistaPendiente) break;
+      decir('aviso', 'Buscando en piezas más antiguas…');
+      cursor = datos.siguiente;
+    }
+    if ($('aviso').textContent === 'Buscando en piezas más antiguas…') decir('aviso', '');
     piezas = datos.piezas;
     siguiente = datos.siguiente;
     baseDe = datos.base ?? 'tienda';
@@ -587,6 +627,8 @@ async function cargarPiezas() {
     if (vistaPendiente) { vistaPendiente = false; cambiarVista(); }
   }
 }
+$('filtros').addEventListener('input', () => { cancelarCadena = true; });
+$('filtros').addEventListener('change', () => { cancelarCadena = true; });
 $('filtros').addEventListener('submit', (e) => {
   e.preventDefault();
   if (cargando) return;
@@ -603,6 +645,7 @@ $('filtros').addEventListener('submit', (e) => {
     consulta = consultaDePersonal();
   }
   cursores = [null];
+  registrarEnvio = true;
   cargarPiezas();
 });
 function recargar() {
@@ -718,6 +761,7 @@ function pintarInteresados() {
       textoEn(fila, 'p', texto, `chip ${clase}`);
     }
     textoEn(fila, 'p', `${i.codigo} · ${i.nombre} · ${pesos(i.precio)}`);
+    if (i.disponibilidad === 'Disponible' && i.tiendas?.length) textoEn(fila, 'p', `Está en ${i.tiendas.join(' y ')}`, 'nota');   // #1161 (VEN-12)
     textoEn(fila, 'p', revendedora ? hora(i.creado_en) : `${i.vendedora_nombre} · ${hora(i.creado_en)}`, 'nota');
     if (i.nota) textoEn(fila, 'p', i.nota);
     const botones = textoEn(fila, 'div', '', 'fila');
@@ -730,7 +774,7 @@ function pintarInteresados() {
       if (revendedora) {
         const vendida = textoEn(botones, 'button', 'Ya la vendí', 'principal');
         vendida.type = 'button';
-        vendida.addEventListener('click', () => abrirVendida({ id: i.producto_id, codigo: i.codigo, nombre: i.nombre, precio: i.precio }, i));
+        vendida.addEventListener('click', () => abrirVendida({ id: i.producto_id, codigo: i.codigo, nombre: i.nombre, precio: i.precio, tiendas: i.tiendas }, i));
       } else textoEn(botones, 'a', 'Apartar', 'boton principal').href = enlaceApartar(i);
     }
     const descartar = textoEn(botones, 'button', 'Descartar');
@@ -756,11 +800,12 @@ async function cargarInteresados() {
   if (cargandoInteresados) return;
   cargandoInteresados = true;
   siguienteInteresados = null;
-  $('mios').disabled = true;
+  $('mios').disabled = $('mi-tienda-interesados').disabled = true;
   $('anteriores-interesados').disabled = $('mas-interesados').disabled = true;
   try {
     const params = new URLSearchParams();
     if ($('mios').checked) params.set('mios', '1');
+    if ($('mi-tienda-interesados').checked && miTienda) params.set('tienda', miTienda);   // #1161 (VEN-12)
     if (cursoresInteresados.at(-1)) params.set('cursor', cursoresInteresados.at(-1));
     const datos = await api(`/api/interesados?${params}`);
     cola = datos.interesados;
@@ -770,7 +815,7 @@ async function cargarInteresados() {
   } catch (e) { decir('aviso', mensaje(e), true); }
   finally {
     cargandoInteresados = false;
-    $('mios').disabled = false;
+    $('mios').disabled = $('mi-tienda-interesados').disabled = false;
     $('anteriores-interesados').disabled = cursoresInteresados.length === 1;
     $('mas-interesados').disabled = !siguienteInteresados;
   }
@@ -789,21 +834,68 @@ $('ver-piezas').addEventListener('click', () => mostrar('piezas'));
 $('ver-interesados').addEventListener('click', () => mostrar('interesados'));
 $('ver-mias').addEventListener('click', () => { vistaMias = { mes: '', q: '' }; $('q-mias').value = ''; mostrar('mias'); });   // la pestaña siempre abre lo de hoy
 
+/* ---------- Pedir una pieza a otra tienda (#1141, solo personal) ---------- */
+let pedido = null;   // { id, producto_id, origen }: el mismo UUID en cada reintento, así un toque repetido no crea otra solicitud
+function abrirPedir(p, clave, nombre) {
+  pedido = { id: crypto.randomUUID(), producto_id: p.id, origen: clave, generica: /^(SK|CR)\d+$/.test(p.codigo ?? '') };
+  $('titulo-pedir').textContent = `Pedir a ${nombre}`;
+  $('pieza-pedir').textContent = `${p.nombre} · ${p.codigo}`;
+  $('bloque-pedir-cantidad').hidden = !pedido.generica;
+  $('pedir-cantidad').value = '1';
+  $('pedir-nota').value = '';
+  decir('aviso-pedir', '');
+  $('dlg-pedir').showModal();
+}
+$('cerrar-pedir').addEventListener('click', () => $('dlg-pedir').close());
+$('form-pedir').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (enviando || !pedido) return;
+  enviando = true;
+  $('enviar-pedir').disabled = true;
+  try {
+    const cuerpo = { ...pedido, nota: $('pedir-nota').value.trim(), ...(pedido.generica ? { cantidad: Number($('pedir-cantidad').value) || 1 } : {}) };
+    delete cuerpo.generica;
+    const r = await api('/api/traspasos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
+    pedido = null;
+    $('dlg-pedir').close();
+    resultado(`✓ Pedida a ${r.origen_nombre}. Cuando te la manden, márcala «Ya llegó» en Avisos.`);
+  } catch (error) {
+    // Sin PIN (401) la computadora de caja abre su ventana de PIN: se vuelve a tocar «Pedir» con el mismo identificador.
+    decir('aviso-pedir', error.status === 401 ? 'Escribe tu PIN de cajero y toca «Pedir» otra vez.' : mensaje(error), true);
+  }
+  enviando = false;
+  $('enviar-pedir').disabled = false;
+});
+
 /* ---------- Ya la vendí (solo revendedoras, #575): aparta 48 h sin anticipo ---------- */
 
 let piezaVendida = null, intentoVendida = null, apartando = false;
+// #1161 (VEN-01): las tiendas donde se puede recoger ({ clave, nombre }, de /api/yo) y la de esta cuenta.
+let tiendasRecoge = [], tiendaCuenta = '';
+const NOTA_RECOGE = 'Si la pieza está en otra tienda, esa tienda la manda y le avisan a tu cliente cuando llegue.';
+const pintarNotaRecoge = () => {
+  const recoge = $('vendida-recoge');
+  const nombre = recoge?.selectedOptions?.[0]?.textContent ?? '';
+  $('nota-recoge').textContent = notaRecoge([piezaVendida?.tiendas], nombre) || NOTA_RECOGE;
+};
 const mostrarEnvio = () => { $('linea-envio').hidden = $('vendida-entrega').value !== 'envio'; const b = $('bloque-recoge'); if (b) b.hidden = $('vendida-entrega').value === 'envio'; };
 $('vendida-entrega').addEventListener('change', mostrarEnvio);
+$('vendida-recoge')?.addEventListener('change', pintarNotaRecoge);
 function abrirVendida(p, interesado = null) {
   if (intentoVendida) {
     decir('aviso-vendida', 'Tu venta anterior aún no se confirma. Toca “Guardar venta” otra vez: no se repite.', true);
   } else {
     piezaVendida = p;
     $('form-vendida').reset();
+    // #1161 (VEN-01): por omisión, la tienda donde ya está la pieza (reset() regresaría a la primera opción).
+    const recoge = $('vendida-recoge');
+    const sugerida = tiendaSugerida([p.tiendas], tiendasRecoge, tiendaCuenta);
+    if (recoge && sugerida) recoge.value = sugerida;
     if (interesado) { $('vendida-cliente').value = interesado.cliente ?? ''; $('vendida-telefono').value = interesado.telefono ?? ''; }
     decir('aviso-vendida', '');
   }
   mostrarEnvio();
+  pintarNotaRecoge();
   $('pieza-vendida').textContent = `${piezaVendida.codigo} · ${piezaVendida.nombre} · ${pesos(piezaVendida.precio)}`;
   $('dlg-vendida').showModal();
 }
@@ -814,7 +906,9 @@ function abrirListo(pieza, cliente, telefono, pedido) {
   $('listo-pieza').textContent = `${pieza.codigo} · ${pieza.nombre} para ${cliente}.`;
   $('listo-plazo').firstChild.textContent = `Tienes hasta el ${fechaLegible(pedido.vence_en)} para que pague.`;
   $('listo-wa').textContent = `Avisarle a ${cliente} por WhatsApp`;
-  $('listo-wa').href = enlaceCliente(telefono, textoAvisoCliente(pieza, cliente, pedido.vence_en));
+  // #1161 (VEN-02): con el envío y el total, o la tienda donde lo recoge, como los guardó el servidor.
+  $('listo-wa').href = enlaceCliente(telefono, textoAvisoCliente(pieza, cliente, pedido.vence_en,
+    { entrega: pedido.entrega, envio: Number(pedido.envio) || 0, recogeEn: pedido.recoge_en_nombre }));
   $('dlg-listo').showModal();
 }
 $('listo-seguir').addEventListener('click', () => $('dlg-listo').close());
@@ -834,7 +928,7 @@ $('form-vendida').addEventListener('submit', async (e) => {
     intentoVendida = null;
     $('dlg-vendida').close();
     abrirListo(piezaVendida, cliente, tel, pedido);
-    if (vista === 'piezas') await cargarPiezas(); else if (vista === 'mias') await cargarMias();
+    if (vista === 'piezas') await cargarPiezas(); else if (vista === 'mias') await cargarMias(); else if (vista === 'interesados') await cargarInteresados();   // #1161 (VEN-04): su anotación ya se cerró
   } catch (e) {
     if (e.status && e.status < 500) intentoVendida = null;
     decir('aviso-vendida', intentoVendida ? 'No sabemos si se guardó. Toca «Guardar venta» otra vez: no se repite.' : mensaje(e), true);
@@ -882,7 +976,8 @@ function fotoDeVenta(padre, linea, clase, alVer = false) {
 }
 const piezasDe = (p) => p.lineas.map((l) => l.nombre).join(', ');
 const enlaceAviso = (p) => enlaceCliente(p.telefono, textoAvisoCliente({ nombre: piezasDe(p),
-  codigo: p.lineas.map((l) => l.codigo).join(', '), precio: p.subtotal }, p.cliente, p.vence_en));
+  codigo: p.lineas.map((l) => l.codigo).join(', '), precio: p.subtotal }, p.cliente, p.vence_en,
+  { entrega: p.entrega, envio: Number(p.envio) || 0, recogeEn: p.recoge_en_nombre }));   // #1161 (VEN-02)
 function pedirCancelar(p) {
   folioCancelar = p.folio;
   clienteCancelar = p.cliente;
@@ -1202,6 +1297,7 @@ $('cancelar-mia-si').addEventListener('click', async () => {
   cargarMias();
 });
 $('mios').addEventListener('change', () => { if (cargandoInteresados) return; cursoresInteresados = [null]; cargarInteresados(); });
+$('mi-tienda-interesados').addEventListener('change', () => { if (cargandoInteresados) return; cursoresInteresados = [null]; cargarInteresados(); });
 $('anteriores-interesados').addEventListener('click', () => { cursoresInteresados.pop(); cargarInteresados(); });
 $('mas-interesados').addEventListener('click', () => { cursoresInteresados.push(siguienteInteresados); cargarInteresados(); });
 
@@ -1326,6 +1422,7 @@ function prepararVista(yo) {
     new Option('Todas las tiendas', ''));
   $('vista-tienda-sel').value = miTienda;
   $('vista-tienda').hidden = false;
+  if (miTienda) $('mi-tienda-interesados').closest('label').hidden = false;   // #1161 (VEN-12)
   $('categoria').closest('div').hidden = true;   // la categoría ya está arriba, siempre a la vista
   consulta = consultaDePersonal();
 }
@@ -1341,6 +1438,7 @@ try {
     const recoge = $('vendida-recoge');
     recoge?.replaceChildren(...yo.tiendas.map((t) => new Option(t.nombre, t.clave)));
     if (recoge && yo.tiendas.some((t) => t.clave === yo.tienda)) recoge.value = yo.tienda;
+    tiendasRecoge = yo.tiendas; tiendaCuenta = yo.tienda ?? '';   // #1161 (VEN-01): cada venta parte de donde está la pieza (abrirVendida)
   }
   if (revendedora) modoRevendedora(); else { $('acciones-interesado').classList.add('columna'); prepararVista(yo); }
   try { compartidas = new Set(JSON.parse(localStorage.getItem(`vender-compartidas:${correo}`) || '[]')); } catch { /* sin memoria */ }

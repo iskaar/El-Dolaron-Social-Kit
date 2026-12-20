@@ -1,0 +1,21 @@
+{
+  "name": "el-dolaron-whatsapp-grupos",
+  "private": true,
+  "type": "module",
+  "description": "Publica las piezas nuevas del catálogo público en el grupo de WhatsApp de cada tienda.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test",
+    "simular": "node bot.mjs simular",
+    "vincular": "node bot.mjs vincular",
+    "grupos": "node bot.mjs grupos",
+    "iniciar": "node bot.mjs iniciar"
+  },
+  "dependencies": {
+    "baileys": "7.2.1",
+    "qrcode-terminal": "0.12.0",
+    "sharp": "0.35.6"
+  }
+}
