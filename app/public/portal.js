@@ -267,7 +267,8 @@ async function abrirRecibo(id) {
       ...r.lineas.map((l) => l.nombre + ' × ' + l.cantidad + ' · ' + pesos(l.precio * l.cantidad)),
       'Total: ' + pesos(r.total), 'Dolarones usados: ' + d(r.d_usados),
       'Pagado en dinero: ' + pesos(r.pago_monetario), 'Forma de pago: ' + r.forma_pago,
-      'Dolarones ganados: ' + d(r.d_ganados) + (r.cancelada ? ' (cancelados)' : '')];
+      'Dolarones ganados: ' + d(r.d_ganados) + (r.cancelada ? ' (cancelados)' : ''),
+      ...(r.d_bonos > 0 ? ['Bonos de esta compra: ' + d(r.d_bonos)] : [])];   // #1161 (VEN-13): promoción, reinauguración o referido
     $('detalle-recibo').replaceChildren(...textos.map((texto) => {
       const p = document.createElement('p'); p.textContent = texto; return p;
     }));
@@ -525,6 +526,9 @@ try {
   $('texto-aviso').textContent = config.aviso;
   $('legal').hidden = !config.bases || !config.aviso;
   $('referido-campo').hidden = !config.referidos;
+  // #1161 (VEN-14, PED-08): «¿Dónde recoges?» con las tiendas de TIENDAS (una sola fuente: la config del portal).
+  if (Array.isArray(config.tiendas) && config.tiendas.length)
+    $('apartar-recoge').replaceChildren(...config.tiendas.map((t) => new Option(t.nombre, t.clave)));
   if (!config.firebase) throw new Error('Estamos preparando tu monedero. El acceso aún no está disponible.');
   const app = await import('https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js');
   sdk = await import('https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js');
