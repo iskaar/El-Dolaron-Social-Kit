@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { agregarYMarcar, guiaVale, pedidoPideSocio } from '../public/venta.js';
+import { agregarYMarcar, guiaVale, conflictoSocioVale, pedidoPideSocio } from '../public/venta.js';
 import { PUERTA } from './prueba-caja.ts';
 
 const fuente = readFileSync('public/caja.html', 'utf8').replace(/\r\n/g, '\n');
@@ -36,7 +36,7 @@ function montar(pedido: object, socioRespuesta: { ok: boolean; cuerpo: object } 
   };
   const peticiones: string[] = [];
   const contexto = {
-    $, ...PUERTA, agregarYMarcar, guiaVale, dolares: String, escapar: String, pesos: String, Promise, Date, Math, Number, JSON, Object,
+    $, ...PUERTA, agregarYMarcar, guiaVale, conflictoSocioVale, dolares: String, escapar: String, pesos: String, Promise, Date, Math, Number, JSON, Object,
     pintar() {}, preguntarDolarones() {}, catalogo: new Map(), codigoDeDigitos: () => null, confirmarReemplazo: async () => true,
     avisoRojo: (t: string) => { $('aviso').textContent = t; $('aviso').style.color = '#D72B32'; },
     fetch: async (ruta: string) => {
