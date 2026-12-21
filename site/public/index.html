@@ -27,7 +27,9 @@
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="preconnect" href="https://dolarones.eldolaron.com">
   <link rel="preload" href="assets/fonts/fraunces-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/fraunces-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/archivo-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/anton-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <script type="application/ld+json">
 {
@@ -64,295 +66,653 @@
   </script>
   <script src="motion.js" defer></script>
   <script src="catalogo.js" defer></script>
-  <script src="aparador.js" defer></script>
+  <script src="demo-socio.js" defer></script>
 </head>
 <body class="home-page">
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute">
+    <defs>
+      <symbol id="ico-wa" viewBox="0 0 24 24">
+        <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/>
+      </symbol>
+      <symbol id="ico-cart" viewBox="0 0 24 24">
+        <path d="M6 8h12l1.2 12H4.8L6 8Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/>
+        <path d="M9 8V6a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="ico-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2.1"/>
+        <path d="m16 16 4.5 4.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="ico-explore" viewBox="0 0 24 24">
+        <rect x="4" y="4" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="2"/>
+        <rect x="13" y="4" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="2"/>
+        <rect x="4" y="13" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="2"/>
+        <rect x="13" y="13" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="2"/>
+      </symbol>
+      <symbol id="ico-heart" viewBox="0 0 24 24">
+        <path d="M12 20s-7-4.4-9-8.8C1.5 7.9 3.6 4.5 7 4.5c2 0 3.6 1 5 2.7 1.4-1.7 3-2.7 5-2.7 3.4 0 5.5 3.4 4 6.7C19 15.6 12 20 12 20Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" style="fill:var(--heart-fill,none)"/>
+      </symbol>
+      <symbol id="ico-pin" viewBox="0 0 24 24">
+        <path d="M12 21s7-7.5 7-12.5a7 7 0 1 0-14 0C5 13.5 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="12" cy="8.5" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/>
+      </symbol>
+      <symbol id="ico-help" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path d="M9.6 9.4a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.2v.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="12" cy="17.2" r="1" fill="currentColor" stroke="none"/>
+      </symbol>
+    </defs>
+  </svg>
+
   <a class="skip-link" href="#contenido">Saltar al contenido</a>
 
-  <div class="trust-bar">
-    <ul class="trust-list">
-      <li><strong>Aparta con $100</strong> (7 días)</li>
-      <li><strong>Envío nacional los viernes</strong> · Gratis desde $1,000</li>
-      <li class="trust-desktop"><strong>3 tiendas en S.L.P.</strong> · Soledad, Cnel. Romero y Av. Salk</li>
-    </ul>
+  <!-- 1. FRANJA SUPERIOR INTERACTIVA: ENVÍO NACIONAL -->
+  <div class="top-strip">
+    <button type="button" class="strip-btn" data-open-sheet="sheet-envio">
+      <span><strong>Envío nacional los viernes</strong> · Gratis desde $1,000</span>
+      <span class="strip-info" aria-hidden="true">Ver condiciones ⓘ</span>
+    </button>
   </div>
 
-  <div class="masthead masthead-sticky"><header class="header header-eshop wrap">
-    <a class="brand" href="#" aria-label="El Dolarón, inicio"><img src="assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón"></a>
-    <form class="global-search" id="header-search-form" role="search">
-      <label class="sr-only" for="header-search-input">Buscar en el catálogo</label>
-      <div class="global-search-row">
-        <input id="header-search-input" class="global-search-input" type="search" name="q" maxlength="80" enterkeyhint="search" placeholder="Nombre, marca o código" autocomplete="off">
-        <button class="global-search-btn" type="submit">Buscar</button>
+  <!-- 2. CABECERA STICKY CRISTAL (LOGO | BUSCADOR ÚNICO | CHIP SALDO + BOLSA) -->
+  <div class="masthead-wrap" id="masthead">
+    <header class="masthead wrap">
+      <a class="brand" href="#contenido" aria-label="El Dolarón, inicio">
+        <img src="assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón">
+      </a>
+
+      <form class="search-box" id="header-search-form" role="search">
+        <label class="sr-only" for="header-search-input">Buscar en el catálogo</label>
+        <div class="search-pill">
+          <svg width="17" height="17" aria-hidden="true"><use href="#ico-search"/></svg>
+          <input id="header-search-input" type="search" name="q" maxlength="80" enterkeyhint="search" placeholder="Nombre, marca o código" autocomplete="off">
+          <button type="submit" class="search-go">Buscar</button>
+        </div>
+        <div class="search-suggest" id="header-search-suggest" hidden></div>
+      </form>
+
+      <div class="header-right">
+        <button type="button" class="saldo-chip" id="saldo-chip" hidden aria-haspopup="dialog" aria-label="Mis Dolarones: 145 disponibles. Mostrar mi código">145 D</button>
+        <button type="button" class="cart-bag-btn" data-open-cart aria-haspopup="dialog" aria-label="Abrir tu carrito">
+          <svg width="20" height="20" aria-hidden="true"><use href="#ico-cart"/></svg>
+          <span class="cart-badge" data-cart-count>0</span>
+        </button>
       </div>
-      <div class="search-suggest" id="header-search-suggest" hidden></div>
-    </form>
-    <div class="header-actions">
-      <a class="portal-link" href="https://dolarones.eldolaron.com/">Mis Dolarones <span aria-hidden="true">↗</span></a>
-      <button class="hdr-cart" type="button" data-open-cart aria-haspopup="dialog" aria-label="Abrir tu carrito">
-        <svg class="cart-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2.5 4h2.5l2.2 11h11.3l2-8H6.2"/></svg>
-        <span class="hdr-cart-label">Carrito</span>
-        <span class="hdr-cart-badge" data-cart-count>0</span>
-      </button>
-    </div>
-  </header></div>
+    </header>
+  </div>
 
   <main id="contenido">
-    <section class="hero-showcase" aria-labelledby="titulo">
-      <div class="wrap showcase-stack">
-        <div class="hero-head">
-          <p class="hero-eyebrow"><span class="live-dot" aria-hidden="true"></span> 3 tiendas en San Luis Potosí · Envío nacional</p>
-          <h1 id="titulo" class="hero-title">Marcas americanas, <em>a precio de saldo.</em></h1>
-          <p class="intro">Piezas únicas revisadas una por una. Lo nuevo cambia todos los días.</p>
+    <!-- 3. PRIMER BANNER COMPACTO: MERCANCÍA AMERICANA, A PRECIO MEXICANO -->
+    <section class="hero-banner" aria-labelledby="hero-title">
+      <div class="wrap hero-compact">
+        <div class="hero-copy">
+          <p class="hero-kicker">3 tiendas en San Luis Potosí</p>
+          <h1 id="hero-title" class="hero-title">Mercancía americana, <em>a precio mexicano.</em></h1>
+          <p class="hero-sub">Piezas únicas revisadas una por una. Pasa por ellas hoy o apártalas en línea.</p>
         </div>
-
-        <div class="showcase-stage" id="showcase-stage" aria-label="Lo nuevo en tienda, carrusel interactivo">
-          <div class="showcase-bar">
-            <span class="showcase-hint"><span class="live-dot" aria-hidden="true"></span> Lo nuevo en tienda · Desliza</span>
-            <div class="showcase-controls">
-              <button type="button" class="stage-arrow" id="showcase-prev" aria-label="Pieza anterior">‹</button>
-              <button type="button" class="stage-arrow" id="showcase-next" aria-label="Pieza siguiente">›</button>
-              <button type="button" class="pause-btn" id="toggle-motion" aria-pressed="false">❚❚ Pausar</button>
-            </div>
-          </div>
-          <figure class="showcase-fallback">
-            <img src="assets/pila.webp" srcset="assets/pila-640.webp 640w, assets/pila.webp 1200w" sizes="(max-width: 960px) min(100vw - 40px, 360px), 46vw" width="1200" height="1200" alt="Productos reales disponibles en El Dolarón" fetchpriority="high">
-          </figure>
-          <div class="lanes" aria-label="Piezas reales del catálogo">
-            <div class="lane lane-up" id="lane-up"><div class="lane-track" id="lane-track-1"></div></div>
-            <div class="lane lane-down" id="lane-down"><div class="lane-track" id="lane-track-2"></div></div>
-          </div>
-        </div>
-
-        <div class="hero-bottom">
-          <div class="budget-quick">
-            <p class="budget-quick-label">Compra directo por presupuesto</p>
-            <div class="budget-pills" role="group" aria-label="Filtrar catálogo por presupuesto">
-              <button type="button" class="budget-pill" data-budget-jump="0" aria-pressed="false">Hasta $50</button>
-              <button type="button" class="budget-pill" data-budget-jump="1" aria-pressed="false">Hasta $80</button>
-              <button type="button" class="budget-pill" data-budget-jump="2" aria-pressed="false">Hasta $100</button>
-              <button type="button" class="budget-pill" data-budget-jump="3" aria-pressed="false">Hasta $150</button>
-              <button type="button" class="budget-pill" data-budget-jump="4" aria-pressed="false">$200 o más</button>
-            </div>
-          </div>
-
-          <div class="actions">
-            <a class="button button-yellow button-sweep" href="#catalogo">Ver catálogo <span class="btn-icon btn-arrow-d" aria-hidden="true">↓</span></a>
-            <a class="button button-whatsapp button-sweep" href="https://wa.me/524445437754" aria-label="Escríbenos por WhatsApp"><span class="wa-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path id="wa-path" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg></span>WhatsApp <span class="btn-icon btn-arrow-r" aria-hidden="true">→</span></a>
+        <div class="hero-right">
+          <ul class="hero-facts" aria-label="Condiciones de compra">
+            <li>Apartado con $100 por 7 días</li>
+            <li>Envío viernes ($99 · gratis +$1,000)</li>
+          </ul>
+          <div class="hero-actions">
+            <a class="btn btn-yellow" href="#catalogo">Ver catálogo ↓</a>
+            <button type="button" class="btn btn-glass-dark" data-open-sheet="sheet-como">Cómo comprar</button>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="aisles" aria-labelledby="pasillos-titulo">
-      <div class="wrap">
-        <div class="aisles-head">
-          <h2 id="pasillos-titulo">Explora por departamento</h2>
-          <button type="button" class="button button-paper button-sweep aisles-all" data-cat-jump="" aria-pressed="true">Ver los 12 pasillos <span class="btn-icon btn-arrow-r" aria-hidden="true">→</span></button>
-        </div>
-        <div class="aisles-scroll" id="aisles-scroll" role="group" aria-label="Departamentos de El Dolarón"></div>
+    <!-- 4. MONEDERO DE SOCIO (TARJETA DE DOS CARAS + BENEFICIOS COLAPSADOS) -->
+    <div class="top-highlight" id="top-highlight">
+      <div class="wrap dolarones-wrap">
+        <section id="dolarones" class="dolarones-panel" aria-labelledby="dolarones-title">
+          <div class="dolarones-head">
+            <h2 id="dolarones-title" class="section-title-sm">Tu monedero de socio</h2>
+          </div>
+
+          <!-- Solo del demo (lo muestra demo-socio.js) -->
+          <div class="proto-bar" data-prototype-only hidden>
+            <span class="proto-label">Demo (Dolarones simulados):</span>
+            <div class="proto-controls">
+              <div class="card-role-switch" role="group" aria-label="Vista previa de tarjeta">
+                <button type="button" class="role-pill" data-card-role="guest" aria-pressed="true">No socio</button>
+                <button type="button" class="role-pill" data-card-role="member" aria-pressed="false">Recién entró</button>
+                <button type="button" class="role-pill" data-card-role="returning" aria-pressed="false">Socio que regresa</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="flip-scene">
+            <div class="flip-card" id="member-card">
+              <!-- FRENTE: NO SOCIO CON CAMPO DE CELULAR DENTRO -->
+              <div class="flip-face flip-front" id="card-face-front">
+                <div class="member-sheen" aria-hidden="true"></div>
+                <div class="member-top">
+                  <span class="card-logo-slot"><img class="card-brand-logo" src="assets/el-dolaron-logo.webp" width="124" height="32" alt="El Dolarón"></span>
+                  <span class="member-chip">1 D = $1.00 MXN</span>
+                </div>
+                <div class="member-mid">
+                  <strong class="member-big">Gana 10 Dolarones</strong>
+                  <span class="member-desc"><span class="md-part">por cada $100 completos</span><span class="md-sep" aria-hidden="true"> · </span><span class="md-part">entra o regístrate con tu celular</span></span>
+                </div>
+
+                <form class="card-sms-form" id="acc-sms-form" novalidate>
+                  <label class="sr-only" for="acc-phone">Tu número celular a 10 dígitos</label>
+                  <input id="acc-phone" type="tel" inputmode="numeric" autocomplete="tel-national" pattern="[0-9]{10}" maxlength="10" placeholder="Tu celular (10 dígitos)" aria-describedby="phone-msg">
+                  <button type="submit" class="card-sms-submit">Entrar</button>
+                </form>
+              </div>
+
+              <!-- REVERSO: SOCIO REGISTRADO (CÓDIGO DE BARRAS + QR + SALDO) -->
+              <div class="flip-face flip-back" id="card-face-back" inert>
+                <div class="member-sheen" aria-hidden="true"></div>
+                <div class="member-top">
+                  <span class="card-logo-slot"><img class="card-brand-logo" src="assets/el-dolaron-logo.webp" width="124" height="32" alt="El Dolarón"></span>
+                  <span class="member-tag">SOCIO</span>
+                </div>
+
+                <div class="pass-codes-box">
+                  <div class="pass-barcode-col">
+                    <svg class="barcode-svg" viewBox="0 0 220 46" preserveAspectRatio="none" role="img" aria-label="Código de barras DOL-842-915">
+                      <rect width="220" height="46" fill="#FFFFFF"/>
+                      <g fill="#16366B">
+                        <rect x="6" y="3" width="4" height="40"/><rect x="13" y="3" width="2" height="40"/><rect x="18" y="3" width="6" height="40"/>
+                        <rect x="28" y="3" width="2" height="40"/><rect x="33" y="3" width="5" height="40"/><rect x="42" y="3" width="3" height="40"/>
+                        <rect x="49" y="3" width="6" height="40"/><rect x="59" y="3" width="2" height="40"/><rect x="64" y="3" width="4" height="40"/>
+                        <rect x="72" y="3" width="2" height="40"/><rect x="78" y="3" width="6" height="40"/><rect x="88" y="3" width="3" height="40"/>
+                        <rect x="95" y="3" width="5" height="40"/><rect x="104" y="3" width="2" height="40"/><rect x="110" y="3" width="4" height="40"/>
+                        <rect x="118" y="3" width="6" height="40"/><rect x="128" y="3" width="2" height="40"/><rect x="133" y="3" width="5" height="40"/>
+                        <rect x="142" y="3" width="3" height="40"/><rect x="149" y="3" width="6" height="40"/><rect x="159" y="3" width="2" height="40"/>
+                        <rect x="165" y="3" width="4" height="40"/><rect x="173" y="3" width="6" height="40"/><rect x="183" y="3" width="2" height="40"/>
+                        <rect x="189" y="3" width="5" height="40"/><rect x="198" y="3" width="3" height="40"/><rect x="205" y="3" width="6" height="40"/>
+                      </g>
+                    </svg>
+                    <div class="pass-code-line">
+                      <strong id="cash-code">DOL-842-915</strong>
+                      <span id="cash-timer">05:00 min</span>
+                    </div>
+                  </div>
+                  <div class="pass-qr-col" aria-label="Código QR para caja">
+                    <svg class="qr-svg" viewBox="0 0 36 36" role="img" aria-label="QR DOL-842-915">
+                      <rect width="36" height="36" fill="#FFFFFF"/>
+                      <g fill="#16366B">
+                        <path d="M2 2h10v10H2V2zm2 2v6h6V4H4zm2 2h2v2H6V6z"/>
+                        <path d="M24 2h10v10H24V2zm2 2v6h6V4h-6zm2 2h2v2h-2V6z"/>
+                        <path d="M2 24h10v10H2V24zm2 2v6h6v-6H4zm2 2h2v2H6v-2z"/>
+                        <rect x="14" y="2" width="2" height="2"/><rect x="18" y="2" width="4" height="2"/><rect x="14" y="6" width="4" height="2"/><rect x="20" y="8" width="2" height="4"/>
+                        <rect x="2" y="14" width="2" height="4"/><rect x="6" y="14" width="4" height="2"/><rect x="12" y="14" width="4" height="4"/><rect x="18" y="14" width="2" height="2"/><rect x="22" y="14" width="4" height="2"/><rect x="28" y="14" width="6" height="2"/>
+                        <rect x="4" y="18" width="2" height="4"/><rect x="8" y="18" width="2" height="4"/><rect x="14" y="20" width="4" height="2"/><rect x="20" y="18" width="4" height="4"/><rect x="26" y="18" width="4" height="2"/><rect x="32" y="18" width="2" height="4"/>
+                        <rect x="14" y="24" width="2" height="6"/><rect x="18" y="24" width="6" height="2"/><rect x="26" y="22" width="4" height="4"/><rect x="32" y="24" width="2" height="4"/>
+                        <rect x="18" y="28" width="2" height="6"/><rect x="22" y="28" width="4" height="2"/><rect x="28" y="28" width="6" height="4"/><rect x="22" y="32" width="4" height="2"/>
+                      </g>
+                    </svg>
+                  </div>
+                </div>
+
+                <div class="member-foot-actions">
+                  <div class="card-balance">
+                    <span class="card-balance-lbl">Saldo</span>
+                    <span class="card-balance-row"><strong class="card-balance-val">145 D</strong><span class="card-balance-eq">= $145 MXN</span></span>
+                  </div>
+                  <button type="button" class="card-saldo-btn is-back-btn" data-card-saldo-btn aria-expanded="false" aria-controls="dolarones-accordion">
+                    <span>Movimientos</span>
+                    <span class="acc-arrow" aria-hidden="true">▾</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card-under" id="card-under">
+            <p class="card-msg" id="phone-msg" aria-live="polite"></p>
+            <a class="card-privacy-link" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Ir al portal Dolarones ↗</a>
+          </div>
+
+          <!-- DISPARADOR COLAPSADO DE BENEFICIOS Y PROMOS AL REGISTRARTE (SOLO EN NO SOCIO) -->
+          <button type="button" class="benefits-toggle" id="guest-benefits-toggle" data-card-saldo-btn aria-expanded="false" aria-controls="dolarones-accordion">
+            <span>Ver beneficios y promos por registrarte</span>
+            <span class="acc-arrow" aria-hidden="true">▾</span>
+          </button>
+
+          <!-- ACORDEÓN DESPLEGABLE EN LA MISMA PANTALLA -->
+          <div class="dolarones-accordion" id="dolarones-accordion" aria-hidden="true">
+            <div class="accordion-inner">
+              <div class="accordion-panel">
+                <!-- Estado con sesión (Socio) -->
+                <div class="acc-pane" id="acc-pane-auth" hidden>
+                  <dl class="acc-specs">
+                    <div><dt>Acumulación</dt><dd class="spec-fig">10 D</dd><dd class="spec-detail">por cada $100 completos en efectivo o con tarjeta</dd></div>
+                    <div><dt>Vigencia</dt><dd class="spec-fig"><b>12</b> <span>meses</span></dd><dd class="spec-detail">como socio registrado</dd></div>
+                  </dl>
+                  <div class="acc-actions">
+                    <button type="button" class="btn btn-ghost" id="btn-regen-code" data-regen>Renovar código</button>
+                    <a class="acc-portal-link" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Ver recibos y apartados en el portal ↗</a>
+                  </div>
+                </div>
+
+                <!-- Estado sin sesión (Beneficios reales del sitio) -->
+                <div class="acc-pane" id="acc-pane-guest">
+                  <p class="acc-guest-copy">Cada Dolarón vale $1.00 en tus compras en la tienda. Registrarte es gratis y compras a los mismos precios.</p>
+                  <dl class="acc-specs">
+                    <div><dt>Dolarones por cada $100</dt><dd class="spec-fig">10 D</dd><dd class="spec-detail">Como socio ganas 10 Dolarones por cada $100 completos que pagas en efectivo o con tarjeta en una misma compra. Vencen 12 meses después.</dd></div>
+                    <div><dt>Sin registro, en un vale</dt><dd class="spec-fig">5 D</dd><dd class="spec-detail">Si compras sin registrarte, te damos un vale impreso con 5 Dolarones por cada $100. Úsalo desde tu siguiente compra; vence a los 30 días.</dd></div>
+                    <div><dt>Invita a alguien</dt><dd class="spec-fig">+50 D</dd><dd class="spec-detail">Si te registras con el código de un socio recibes 50 Dolarones por 30 días. Con tu primera compra de $150 o más en dinero, tú y quien te invitó reciben 25 Dolarones más.</dd></div>
+                  </dl>
+                  <p class="acc-consent">Mayores de 18 años · Consulta las bases completas en el <a href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">portal Dolarones ↗</a></p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
-    </section>
+    </div>
 
-    <section id="buscados" class="wanted wrap" aria-labelledby="buscados-titulo" hidden>
-      <header class="section-head"><p class="section-label">Selección destacada · Piezas únicas</p><h2 id="buscados-titulo">Los más buscados hoy</h2><p class="section-lede">Lo de más valor que hay hoy en tienda: marcas americanas a precio de saldo. Apártalo con $100 antes de que alguien se lo lleve.</p></header>
-      <p class="wanted-hint" aria-hidden="true">Desliza para ver más piezas →</p>
-      <ul class="wanted-grid"></ul>
-    </section>
-
-    <section id="catalogo" class="catalog" aria-labelledby="catalogo-titulo">
-      <div class="wrap">
-        <div class="catalog-bar"><button class="button button-paper cart-button" type="button" aria-haspopup="dialog"><span class="cart-n">Carrito (0)</span></button></div>
-        <header class="section-head"><p class="section-label">Inventario actualizado diario</p><h2 id="catalogo-titulo">Lo nuevo en tienda</h2><p class="section-lede">Lo que ves aquí está en la tienda hoy. Cambia todos los días.</p></header>
-        <form class="catalog-search" role="search">
-          <label class="search-label" for="catalogo-buscar">Buscar en el catálogo</label>
-          <div class="search-row">
-            <input id="catalogo-buscar" class="search-input" type="search" name="q" maxlength="80" enterkeyhint="search" placeholder="Nombre, marca o código (ej. Levi's, ED-001850)" autocomplete="off">
-            <button class="button button-navy button-sweep search-submit" type="submit">Buscar</button>
-            <button class="button button-paper catalog-clear" type="button" hidden>Limpiar</button>
-          </div>
-        </form>
-        <div class="chips-wrap"><div class="chips" role="group" aria-label="Filtrar por categoría"></div></div>
-        <div class="catalog-filters" hidden>
-          <div class="filter-size" hidden><label class="search-label" for="filtro-talla">Talla</label><select id="filtro-talla" class="filter-size-select"><option value="">Todas las tallas</option></select></div>
-          <div class="chips-wrap"><div class="chips chips-filters" role="group" aria-label="Filtrar por precio y novedad"></div></div>
+    <!-- 5. CATÁLOGO PRINCIPAL REAL -->
+    <section id="catalogo" class="catalog-section wrap" aria-labelledby="catalogo-title">
+      <header class="catalog-head">
+        <div>
+          <p class="eyebrow">Inventario actualizado diario</p>
+          <h2 id="catalogo-title">Lo nuevo en tienda</h2>
         </div>
-        <p class="catalog-status" role="status" aria-live="polite"></p>
-        <ul class="catalog-grid"></ul>
-        <button class="button button-navy button-sweep catalog-more" type="button" hidden>Ver más</button>
-        <div class="catalog-fallback" hidden><h3>El catálogo no está disponible por ahora.</h3><p>Súmate a nuestros grupos de WhatsApp para ver lo que llega, o escríbenos y te decimos qué hay.</p><div class="actions"><button class="button button-navy button-sweep catalog-retry" type="button">Reintentar</button><a class="button button-navy button-sweep" href="#grupos">Ver los grupos</a><a class="button button-whatsapp button-sweep" href="https://wa.me/524445437754"><span class="wa-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#wa-path"/></svg></span>WhatsApp</a></div></div>
-        <dialog class="piece-dialog" aria-labelledby="visor-titulo">
-          <div class="piece-dialog-box">
-            <div class="piece-dialog-head">
-              <button class="button button-paper piece-dialog-close" type="button">Cerrar</button>
-              <div class="ficha-nav">
-                <button class="button button-paper ficha-anterior" type="button" aria-label="Pieza anterior">&lsaquo; Anterior</button>
-                <span class="ficha-contador" aria-live="polite"></span>
-                <button class="button button-paper ficha-siguiente" type="button" aria-label="Pieza siguiente">Siguiente &rsaquo;</button>
-              </div>
-            </div>
-            <div class="piece-dialog-scroll">
-              <div class="piece-dialog-photo">
-                <img class="piece-dialog-img" alt="" draggable="false">
-                <span class="wanted-stamp piece-dialog-stamp" hidden>¡Última pieza!</span>
-                <button class="ficha-zoom" type="button" aria-pressed="false">Acercar</button>
-                <p class="ficha-pista" aria-hidden="true" hidden>Toca dos veces para acercar</p>
-              </div>
-              <div class="ficha-datos">
-                <p class="piece-dialog-meta"></p>
-                <h3 id="visor-titulo" class="piece-dialog-title"></h3>
-                <p class="piece-price piece-dialog-price"></p>
-                <p class="ficha-disp">Disponible hoy en tienda</p>
-                <p class="ficha-cond">Condición A · Como nueva</p>
-                <p class="ficha-compra"></p>
-              </div>
-            </div>
-            <div class="piece-dialog-bar">
-              <div class="ficha-principal"><span class="ficha-barprecio"></span><a class="button button-sweep ficha-comprar" href="https://dolarones.eldolaron.com/">Comprar ya <span class="btn-icon btn-arrow-r" aria-hidden="true">→</span></a></div>
-              <button class="button button-paper ficha-carrito" type="button">Agregar al carrito</button>
-              <div class="ficha-secundarios"><a class="ficha-sec ficha-dudas" href="https://wa.me/524445437754" target="_blank" rel="noopener">¿Dudas? Pregunta por WhatsApp</a><button class="ficha-sec ficha-compartir" type="button">Compartir</button></div>
-              <p class="ficha-aviso" role="status" aria-live="polite"></p>
+        <p class="catalog-status catalog-count" id="catalog-count" role="status" aria-live="polite"></p>
+      </header>
+
+      <!-- Formulario oculto para conservar compatibilidad de pruebas con el buscador único de cabecera -->
+      <form class="catalog-search" role="search" hidden>
+        <label class="sr-only" for="catalogo-buscar">Buscar en el catálogo</label>
+        <input id="catalogo-buscar" class="search-input" type="search" name="q" maxlength="80" autocomplete="off">
+        <button class="catalog-clear" type="button" hidden>Limpiar</button>
+      </form>
+
+      <!-- Barra de filtros -->
+      <div class="filter-glass" id="filter-glass">
+        <div class="chips-row chips" id="cat-chips" role="group" aria-label="Filtrar por categoría"></div>
+
+        <div class="sub-filters-row catalog-filters" hidden>
+          <div class="chips-row chips-filters" id="budget-chips" role="group" aria-label="Filtrar por precio y novedad"></div>
+
+          <div class="sub-selects">
+            <div class="size-filter filter-size" id="size-filter" hidden>
+              <label for="filtro-talla">Talla</label>
+              <select id="filtro-talla" class="filter-size-select">
+                <option value="">Todas las tallas</option>
+              </select>
             </div>
           </div>
-        </dialog>
-        <dialog class="cart-dialog" aria-labelledby="carrito-titulo">
-          <h3 id="carrito-titulo" class="cart-title" tabindex="-1">Tu carrito</h3>
-          <div class="cart-ship-box">
-            <p class="cart-ship-text">Envío nacional gratis desde $1,000 (si no, $99).</p>
-            <div class="cart-ship-track" aria-hidden="true"><div class="cart-ship-fill"></div></div>
+        </div>
+
+        <div class="active-filters" id="active-filters" hidden></div>
+      </div>
+
+      <ul class="catalog-grid" id="catalog-grid"></ul>
+      <div class="catalog-more-wrap">
+        <button class="btn btn-navy catalog-more" type="button" hidden>Ver más</button>
+      </div>
+
+      <div class="catalog-fallback empty-state" hidden>
+        <h3>El catálogo no está disponible por ahora.</h3>
+        <p>Súmate a nuestros grupos de WhatsApp para ver lo que llega, o escríbenos y te decimos qué hay.</p>
+        <div class="fallback-actions">
+          <button class="btn btn-navy catalog-retry" type="button">Reintentar</button>
+          <button class="btn btn-ghost" type="button" data-open-sheet="sheet-tiendas">Ver tiendas y grupos</button>
+          <a class="btn btn-wa-solid" href="https://wa.me/524445437754" target="_blank" rel="noopener"><svg width="16" height="16" aria-hidden="true"><use href="#ico-wa"/></svg>WhatsApp</a>
+        </div>
+      </div>
+      <noscript><p class="sheet-note">Activa JavaScript para ver el catálogo, o <a href="grupos.html">únete a nuestros grupos de WhatsApp</a>.</p></noscript>
+
+      <!-- Modal: Ficha de Pieza -->
+      <dialog class="piece-dialog" id="piece-dialog" aria-labelledby="visor-titulo">
+        <div class="piece-box piece-dialog-box">
+          <header class="piece-head piece-dialog-head">
+            <button type="button" class="sheet-close piece-dialog-close" id="piece-close">Cerrar</button>
+            <div class="piece-nav ficha-nav">
+              <button type="button" class="oval-ctrl-btn ficha-anterior" id="piece-prev" aria-label="Pieza anterior">‹</button>
+              <span class="ficha-contador" id="piece-counter" aria-live="polite"></span>
+              <button type="button" class="oval-ctrl-btn ficha-siguiente" id="piece-next" aria-label="Pieza siguiente">›</button>
+            </div>
+            <button type="button" class="sheet-close piece-save-btn" id="piece-save-btn" aria-label="Guardar pieza">
+              <svg width="20" height="20" aria-hidden="true"><use href="#ico-heart"/></svg>
+            </button>
+          </header>
+          <div class="piece-split piece-dialog-scroll">
+            <div class="piece-photo piece-dialog-photo">
+              <img class="piece-dialog-img" alt="" draggable="false">
+              <span class="stamp-last wanted-stamp piece-dialog-stamp" id="piece-ultima" hidden>¡Última pieza!</span>
+              <button type="button" class="zoom-btn ficha-zoom" id="piece-zoom" aria-pressed="false">Acercar</button>
+              <p class="ficha-pista" aria-hidden="true" hidden>Toca dos veces para acercar</p>
+            </div>
+            <div class="piece-side">
+              <div class="piece-info ficha-datos">
+                <p class="piece-meta piece-dialog-meta" id="piece-meta"></p>
+                <h3 id="visor-titulo" class="piece-title piece-dialog-title"></h3>
+                <div class="piece-prices piece-price piece-dialog-price" id="piece-price"></div>
+                <p class="piece-disp ficha-disp">Disponible hoy en tienda</p>
+                <p class="piece-cond ficha-cond">Condición A · Como nueva</p>
+                <p class="piece-rule ficha-compra" id="piece-rule"></p>
+              </div>
+              <div class="piece-dock piece-dialog-bar">
+                <div class="ficha-principal">
+                  <span class="ficha-barprecio"></span>
+                  <a class="btn btn-red ficha-comprar" id="piece-buy" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Comprar ya →</a>
+                </div>
+                <button type="button" class="btn btn-ghost ficha-carrito" id="piece-add-cart">Agregar al carrito</button>
+                <div class="ficha-secundarios">
+                  <a class="piece-wa-quiet ficha-sec ficha-dudas" id="piece-wa" href="https://wa.me/524445437754" target="_blank" rel="noopener">¿Dudas? Pregunta por WhatsApp</a>
+                  <button type="button" class="piece-share-quiet ficha-sec ficha-compartir">Compartir</button>
+                </div>
+                <p class="ficha-aviso" role="status" aria-live="polite"></p>
+              </div>
+            </div>
           </div>
-          <p class="cart-notice" role="status" aria-live="polite"></p>
-          <p class="cart-empty" hidden>Tu carrito está vacío. Abre una pieza y toca «Agregar al carrito».</p>
-          <ul class="cart-list"></ul>
-          <div class="cart-summary" hidden>
-            <p class="cart-total"></p>
+        </div>
+      </dialog>
+
+      <!-- Drawer/Sheet: Carrito único -->
+      <dialog class="sheet-dialog is-cart cart-dialog" id="cart-dialog" aria-labelledby="carrito-titulo">
+        <div class="sheet-box">
+          <div class="sheet-head">
+            <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="carrito-titulo" class="cart-title" tabindex="-1">Tu carrito (<span data-cart-count>0</span>)</h3></div>
+            <button type="button" class="sheet-close cart-close" data-close-sheet>Cerrar</button>
+          </div>
+          <div class="cart-ship">
+            <p class="cart-ship-text" id="cart-ship-text">Envío nacional gratis desde $1,000 (si no, $99).</p>
+            <div class="ship-track" aria-hidden="true"><div class="ship-fill cart-ship-fill" id="cart-ship-fill"></div></div>
+          </div>
+          <div class="sheet-body">
+            <p class="cart-notice" role="status" aria-live="polite"></p>
+            <p class="sheet-empty cart-empty" id="cart-empty" hidden>Tu carrito está vacío. Abre una pieza y toca «Agregar al carrito».</p>
+            <ul class="saved-list cart-list" id="cart-list"></ul>
+          </div>
+          <div class="cart-foot cart-summary" id="cart-foot" hidden>
+            <div class="cart-total-row"><span>Total de las piezas</span><strong class="cart-total" id="cart-total">$0</strong></div>
             <p class="cart-hint">El envío y lo que pagas hoy los ves en el siguiente paso, en tu cuenta de Dolarones.</p>
-            <a class="button button-navy button-sweep cart-apartar" href="https://dolarones.eldolaron.com/" hidden>Apartar todo <span class="btn-icon btn-arrow-r" aria-hidden="true">→</span></a>
+            <a class="btn btn-red sheet-full-btn cart-apartar" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener" hidden>Apartar todo →</a>
           </div>
-          <button class="button button-paper cart-close" type="button">Seguir viendo piezas</button>
-        </dialog>
-        <noscript><p>Activa JavaScript para ver el catálogo, o <a href="#grupos">únete a nuestros grupos de WhatsApp</a>.</p></noscript>
-      </div>
-    </section>
-
-    <section id="ropa" class="ropa wrap" aria-labelledby="ropa-titulo">
-      <header class="section-head"><p class="section-label">Precio en la etiqueta · Compra por presupuesto</p><h2 id="ropa-titulo">Ropa a precio claro</h2><p class="section-lede">Cada prenda trae su precio en etiqueta: $50, $80, $100, $150… y mucho más en piezas de marca. Toca un rango para filtrar el catálogo.</p></header>
-      <ul class="price-ladder">
-        <li><button type="button" class="ladder-btn" data-budget-jump="0"><span class="ladder-num">$50</span><span class="ladder-note">por prenda</span></button></li>
-        <li><button type="button" class="ladder-btn" data-budget-jump="1"><span class="ladder-num">$80</span><span class="ladder-note">por prenda</span></button></li>
-        <li><button type="button" class="ladder-btn" data-budget-jump="2"><span class="ladder-num">$100</span><span class="ladder-note">por prenda</span></button></li>
-        <li><button type="button" class="ladder-btn" data-budget-jump="3"><span class="ladder-num">$150</span><span class="ladder-note">por prenda</span></button></li>
-        <li><button type="button" class="ladder-btn" data-budget-jump="4"><span class="ladder-num">$200</span><span class="ladder-note">y mucho más</span></button></li>
-      </ul>
-      <a class="text-link" href="https://wa.me/524445437754?text=Hola%2C%20busco%20ropa%20americana%3A%20%C2%BFqu%C3%A9%20les%20lleg%C3%B3%20esta%20semana%3F">Preguntar por ropa por WhatsApp <span aria-hidden="true">↗</span></a>
-    </section>
-
-    <section id="grupos" class="groups" aria-labelledby="grupos-titulo">
-      <div class="wrap groups-layout">
-        <div class="groups-copy"><header class="section-head"><p class="section-label">Grupos de WhatsApp</p><h2 id="grupos-titulo">Entérate primero</h2></header><p class="section-lede">Un grupo por tienda con todo lo nuevo que llega (ropa y mercancía). Únete al de la tuya y entérate antes que nadie.</p></div>
-        <div class="groups-cards">
-          <div class="group-card"><h3>Soledad</h3><p>Jardín Hidalgo 129</p><a class="button button-whatsapp button-sweep" href="https://eldolaron.com/general" aria-label="Unirme al grupo de Soledad por WhatsApp"><span class="wa-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#wa-path"/></svg></span>Unirme por WhatsApp <span class="btn-icon btn-arrow-r" aria-hidden="true">→</span></a></div>
-          <div class="group-card"><h3>Coronel Romero</h3><p>Col. Independencia</p><a class="button button-whatsapp button-sweep" href="https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ" aria-label="Unirme al grupo de Coronel Romero por WhatsApp"><span class="wa-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#wa-path"/></svg></span>Unirme por WhatsApp <span class="btn-icon btn-arrow-r" aria-hidden="true">→</span></a></div>
-          <div class="group-card"><h3>Av. Salk</h3><p>Col. Progreso</p><a class="button button-whatsapp button-sweep" href="https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ" aria-label="Unirme al grupo de Av. Salk por WhatsApp"><span class="wa-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#wa-path"/></svg></span>Unirme por WhatsApp <span class="btn-icon btn-arrow-r" aria-hidden="true">→</span></a></div>
         </div>
-      </div>
+      </dialog>
     </section>
 
-    <section class="dolarones" id="dolarones" aria-labelledby="dolarones-titulo">
-      <div class="wrap">
-        <div class="dolarones-layout"><div class="dolarones-copy"><header class="section-head"><p class="section-label">Programa Dolarones</p><h2 id="dolarones-titulo">Compra y gana Dolarones</h2></header><p>Cada Dolarón vale $1.00 en tus compras en la tienda. Registrarte es gratis y compras a los mismos precios.</p><a class="button button-paper button-sweep" href="https://dolarones.eldolaron.com/">Registrarme gratis <span class="btn-icon btn-arrow-r" aria-hidden="true">↗</span></a></div><img data-motion class="dolarones-symbol" src="assets/el-dolaron-logo-vertical.webp" width="400" height="233" alt="" loading="lazy" aria-hidden="true"></div>
-        <ul class="dolarones-pasos"><li><span class="dolarones-cifra">10</span><h3>Dolarones por cada $100</h3><p>Como socio ganas 10 Dolarones por cada $100 completos que pagas en efectivo o con tarjeta en una misma compra. Vencen 12 meses después.</p></li><li><span class="dolarones-cifra">5</span><h3>Sin registro, en un vale</h3><p>Si compras sin registrarte, te damos un vale impreso con 5 Dolarones por cada $100. Úsalo desde tu siguiente compra; vence a los 30 días.</p></li><li><span class="dolarones-cifra">50</span><h3>Invita a alguien</h3><p>Si te registras con el código de un socio recibes 50 Dolarones por 30 días. Con tu primera compra de $150 o más en dinero, tú y quien te invitó reciben 25 Dolarones más.</p></li></ul>
-        <p class="dolarones-nota">Para pagar con Dolarones, entra al portal y muestra tu código en caja. Mayores de 18 años. Consulta las bases completas en el portal. <a href="https://dolarones.eldolaron.com/">Entrar a mis Dolarones <span aria-hidden="true">↗</span></a></p>
-      </div>
-    </section>
-
-    <section class="how wrap" aria-labelledby="como-comprar">
-      <header class="section-head"><p class="section-label">Cómo comprar</p><h2 id="como-comprar">¿Ya tienes algo en mente?</h2><p class="section-lede">Tres pasos, sin vueltas.</p></header>
-      <ol class="steps"><li><h3>Elige tu pieza</h3><p>Búscala en el catálogo y toca «Comprar ya», o agrégala al carrito si quieres llevar varias.</p></li><li><h3>Apártala con $100</h3><p>Paga por transferencia o en la tienda. Te la guardamos 7 días.</p></li><li><h3>Recógela o te la enviamos</h3><p>Recógela en cualquiera de las 3 tiendas, cada una con su horario (abajo). O te la enviamos el viernes: envío nacional gratis desde $1,000, si no $99. Pedidos hasta el jueves 8 p. m.</p></li></ol>
-    </section>
-
-    <section id="visitanos" class="visit" aria-labelledby="visita-titulo">
-      <div class="wrap">
-        <header class="section-head">
-          <p class="section-label">3 sucursales en San Luis Potosí</p>
-          <h2 id="visita-titulo">Visítanos en la que te quede más cerca</h2>
-          <p class="section-lede">Recoge tus apartados o pasa a explorar lo nuevo en cualquiera de nuestras 3 tiendas.</p>
-        </header>
-
-        <div class="branches-grid">
-          <article class="branch-card">
-            <div class="branch-photo">
-              <img src="assets/fachada-soledad.webp" width="760" height="380" alt="Fachada de El Dolarón Soledad en Jardín Hidalgo 129" loading="lazy">
-              <span class="branch-tag">Sucursal 1 · Centro de Soledad</span>
-            </div>
-            <div class="branch-body">
-              <h3>Soledad · Jardín Hidalgo 129</h3>
-              <address class="branch-addr">Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430</address>
-              <p class="branch-ref">Frente al jardín, entre Farmacia Salumax y Coppel.</p>
-              <p class="branch-hours"><strong>Todos los días</strong> · 11:00 a. m. a 8:00 p. m.</p>
-              <div class="branch-actions">
-                <a class="button button-navy button-sweep" href="https://www.google.com/maps/dir/?api=1&amp;destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430">Cómo llegar <span class="btn-icon btn-arrow-r" aria-hidden="true">↗</span></a>
-                <a class="button button-whatsapp button-sweep" href="https://eldolaron.com/general">Grupo <span class="btn-icon btn-arrow-r" aria-hidden="true">→</span></a>
-              </div>
-            </div>
-          </article>
-
-          <article class="branch-card">
-            <div class="branch-photo">
-              <img src="assets/fachada-romero.webp" width="760" height="380" alt="Fachada de El Dolarón Coronel Romero 515-A" loading="lazy">
-              <span class="branch-tag">Sucursal 2 · Col. Independencia</span>
-            </div>
-            <div class="branch-body">
-              <h3>Coronel Romero · Prol. Coronel Romero 515-A</h3>
-              <address class="branch-addr">Col. Independencia, San Luis Potosí, S.L.P.</address>
-              <p class="branch-ref">Frente a Ciudad Judicial, a una cuadra del Mercado San Luis 400.</p>
-              <p class="branch-hours"><strong>Lunes a sábado</strong> · 9:00 a. m. a 7:00 p. m. <small>(Domingos cerrado)</small></p>
-              <div class="branch-actions">
-                <a class="button button-navy button-sweep" href="https://www.google.com/maps/dir/?api=1&amp;destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P.">Cómo llegar <span class="btn-icon btn-arrow-r" aria-hidden="true">↗</span></a>
-                <a class="button button-whatsapp button-sweep" href="https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ">Grupo <span class="btn-icon btn-arrow-r" aria-hidden="true">→</span></a>
-              </div>
-            </div>
-          </article>
-
-          <article class="branch-card">
-            <div class="branch-photo">
-              <img src="assets/fachada-salk.webp" width="760" height="380" alt="Fachada de El Dolarón Av. Salk 1010" loading="lazy">
-              <span class="branch-tag">Sucursal 3 · Col. Progreso</span>
-            </div>
-            <div class="branch-body">
-              <h3>Av. Salk · Av. Salk 1010</h3>
-              <address class="branch-addr">Col. Progreso, San Luis Potosí, S.L.P.</address>
-              <p class="branch-ref">Esquina con La Place, junto a la Primaria Carlos A. Carrillo y frente a la Parroquia Ntra. Sra. de la Paz.</p>
-              <p class="branch-hours"><strong>Lunes a sábado</strong> · 10:00 a. m. a 8:00 p. m. <small>· Dom 10:00 a. m. a 3:00 p. m.</small></p>
-              <div class="branch-actions">
-                <a class="button button-navy button-sweep" href="https://www.google.com/maps/dir/?api=1&amp;destination=Av.+Salk+1010%2C+Col.+Progreso%2C+San+Luis+Potos%C3%AD%2C+S.L.P.">Cómo llegar <span class="btn-icon btn-arrow-r" aria-hidden="true">↗</span></a>
-                <a class="button button-whatsapp button-sweep" href="https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ">Grupo <span class="btn-icon btn-arrow-r" aria-hidden="true">→</span></a>
-              </div>
-            </div>
-          </article>
+    <!-- 6. UBICACIONES Y HORARIOS -->
+    <section id="visitanos" class="stores-section wrap" aria-labelledby="visitanos-title">
+      <header class="section-head-compact">
+        <h2 id="visitanos-title">Ubicaciones y horarios</h2>
+        <div class="inline-store-tabs" role="tablist" aria-label="Elegir sucursal en móvil">
+          <button type="button" class="store-tab" role="tab" aria-selected="true" data-inline-branch="soledad"><span class="dot" data-dot="soledad"></span> Soledad</button>
+          <button type="button" class="store-tab" role="tab" aria-selected="false" data-inline-branch="romero"><span class="dot" data-dot="romero"></span> Cnel. Romero</button>
+          <button type="button" class="store-tab" role="tab" aria-selected="false" data-inline-branch="salk"><span class="dot" data-dot="salk"></span> Av. Salk</button>
         </div>
+      </header>
+      <div class="branches-grid" id="inline-branches-grid">
+        <article class="inline-branch-card" data-branch-card="soledad">
+          <div class="store-photo-wrap">
+            <img src="assets/fachada-soledad.webp" width="760" height="380" alt="Fachada de El Dolarón Soledad en Jardín Hidalgo 129" loading="lazy">
+            <span class="store-status-pill" data-branch-status="soledad">Sucursal 1 · Centro de Soledad</span>
+          </div>
+          <div class="store-info">
+            <h3>Soledad · Jardín Hidalgo 129</h3>
+            <p class="store-addr">Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430</p>
+            <p class="store-ref">Frente al jardín, entre Farmacia Salumax y Coppel.</p>
+            <p class="store-hours">Todos los días · 11:00 a. m. a 8:00 p. m.</p>
+            <div class="store-actions">
+              <a class="btn btn-navy" href="https://www.google.com/maps/dir/?api=1&amp;destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430" target="_blank" rel="noopener">Cómo llegar ↗</a>
+              <a class="btn btn-ghost" href="https://eldolaron.com/general" target="_blank" rel="noopener">Grupo WhatsApp ↗</a>
+            </div>
+          </div>
+        </article>
 
-        <div class="visit-details visit-summary" data-motion>
-          <dl>
-            <div><dt>Pagos</dt><dd>Efectivo, transferencia y tarjeta</dd></div>
-            <div><dt>Apartado</dt><dd>$100 · te la guardamos 7 días y puedes recoger en cualquiera de las 3 tiendas</dd></div>
-            <div><dt>Envío nacional</dt><dd>Los viernes · gratis desde $1,000, si no $99 · pedidos hasta el jueves 8 p. m.</dd></div>
-            <div><dt>Atención</dt><dd><a class="text-link" href="https://wa.me/524445437754">WhatsApp: 444 543 7754 <span aria-hidden="true">↗</span></a></dd></div>
-          </dl>
-        </div>
+        <article class="inline-branch-card" data-branch-card="romero">
+          <div class="store-photo-wrap">
+            <img src="assets/fachada-romero.webp" width="760" height="380" alt="Fachada de El Dolarón Coronel Romero 515-A" loading="lazy">
+            <span class="store-status-pill" data-branch-status="romero">Sucursal 2 · Col. Independencia</span>
+          </div>
+          <div class="store-info">
+            <h3>Coronel Romero · Prol. Coronel Romero 515-A</h3>
+            <p class="store-addr">Col. Independencia, San Luis Potosí, S.L.P.</p>
+            <p class="store-ref">Frente a Ciudad Judicial, a una cuadra del Mercado San Luis 400.</p>
+            <p class="store-hours">Lunes a sábado · 9:00 a. m. a 7:00 p. m. (Domingos cerrado)</p>
+            <div class="store-actions">
+              <a class="btn btn-navy" href="https://www.google.com/maps/dir/?api=1&amp;destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P." target="_blank" rel="noopener">Cómo llegar ↗</a>
+              <a class="btn btn-ghost" href="https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ" target="_blank" rel="noopener">Grupo WhatsApp ↗</a>
+            </div>
+          </div>
+        </article>
+
+        <article class="inline-branch-card" data-branch-card="salk">
+          <div class="store-photo-wrap">
+            <img src="assets/fachada-salk.webp" width="760" height="380" alt="Fachada de El Dolarón Av. Salk 1010" loading="lazy">
+            <span class="store-status-pill" data-branch-status="salk">Sucursal 3 · Col. Progreso</span>
+          </div>
+          <div class="store-info">
+            <h3>Av. Salk · Av. Salk 1010</h3>
+            <p class="store-addr">Col. Progreso, San Luis Potosí, S.L.P.</p>
+            <p class="store-ref">Esquina con La Place, junto a la Primaria Carlos A. Carrillo y frente a la Parroquia Ntra. Sra. de la Paz.</p>
+            <p class="store-hours">Lunes a sábado · 10:00 a. m. a 8:00 p. m. · Dom 10:00 a. m. a 3:00 p. m.</p>
+            <div class="store-actions">
+              <a class="btn btn-navy" href="https://www.google.com/maps/dir/?api=1&amp;destination=Av.+Salk+1010%2C+Col.+Progreso%2C+San+Luis+Potos%C3%AD%2C+S.L.P." target="_blank" rel="noopener">Cómo llegar ↗</a>
+              <a class="btn btn-ghost" href="https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ" target="_blank" rel="noopener">Grupo WhatsApp ↗</a>
+            </div>
+          </div>
+        </article>
       </div>
+
+      <dl class="visit-meta" data-motion>
+        <div><dt>Pagos</dt><dd>Efectivo, transferencia y tarjeta</dd></div>
+        <div><dt>Apartado</dt><dd>$100 · te la guardamos 7 días y puedes recoger en cualquiera de las 3 tiendas</dd></div>
+        <div><dt>Envío nacional</dt><dd>Los viernes · gratis desde $1,000, si no $99 · pedidos hasta el jueves 8 p. m.</dd></div>
+        <div><dt>Atención</dt><dd><a href="https://wa.me/524445437754" target="_blank" rel="noopener">WhatsApp: 444 543 7754 ↗</a></dd></div>
+      </dl>
     </section>
   </main>
 
-  <nav class="sticky-bar" aria-label="Acciones rápidas">
-    <a class="button button-whatsapp" href="https://wa.me/524445437754?text=Hola%2C%20vi%20su%20sitio%20y%20quiero%20preguntar%20por%20una%20pieza."><span class="wa-logo" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#wa-path"/></svg></span>WhatsApp</a>
-    <a class="button button-paper" href="#catalogo">Catálogo</a>
-    <button class="button button-navy sticky-cart" type="button" data-open-cart aria-haspopup="dialog" aria-label="Abrir tu carrito">
-      <svg class="cart-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2.5 4h2.5l2.2 11h11.3l2-8H6.2"/></svg>
-      <span class="hdr-cart-badge" data-cart-count>0</span>
+  <footer class="footer wrap">
+    <div class="footer-left">
+      <a class="footer-brand" href="#contenido" aria-label="El Dolarón, inicio"><img src="assets/el-dolaron-logo.webp" width="136" height="36" alt="El Dolarón" loading="lazy"></a>
+      <p>Soledad (Jardín Hidalgo 129) · Coronel Romero (515-A) · Av. Salk (1010)</p>
+    </div>
+    <nav class="footer-links" aria-label="Información y contacto">
+      <button type="button" class="foot-btn" data-open-sheet="sheet-tiendas">Tiendas y grupos</button>
+      <a href="que-es-un-saldo.html">¿Qué es un saldo?</a>
+      <a href="mayoreo.html">Cajas por mayoreo</a>
+      <a href="https://wa.me/524445437754" target="_blank" rel="noopener">WhatsApp 444 543 7754</a>
+      <a href="https://www.facebook.com/eldolaronmx/about" target="_blank" rel="noopener">Facebook</a>
+      <a href="https://www.instagram.com/el_dolaron/" target="_blank" rel="noopener">Instagram</a>
+      <a href="politica-de-privacidad.html">Privacidad</a>
+    </nav>
+  </footer>
+
+  <!-- 7. BARRA INFERIOR FIJA MÓVIL: EXPLORAR · GUARDADOS · TIENDAS · AYUDA -->
+  <nav class="bottom-nav" aria-label="Navegación móvil">
+    <button type="button" class="bottom-tab is-active" data-bottom="explorar">
+      <svg width="21" height="21" aria-hidden="true"><use href="#ico-explore"/></svg>
+      <span>Explorar</span>
+    </button>
+    <button type="button" class="bottom-tab" data-bottom="guardados">
+      <span class="tab-ico-wrap">
+        <svg width="21" height="21" aria-hidden="true"><use href="#ico-heart"/></svg>
+        <span class="tab-dot" id="saved-dot" hidden>0</span>
+      </span>
+      <span>Guardados</span>
+    </button>
+    <button type="button" class="bottom-tab" data-bottom="tiendas">
+      <svg width="21" height="21" aria-hidden="true"><use href="#ico-pin"/></svg>
+      <span>Tiendas</span>
+    </button>
+    <button type="button" class="bottom-tab" data-bottom="ayuda">
+      <svg width="21" height="21" aria-hidden="true"><use href="#ico-help"/></svg>
+      <span>Ayuda</span>
     </button>
   </nav>
 
-  <footer class="footer wrap"><a class="footer-brand" href="#" aria-label="El Dolarón, inicio"><img src="assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón" loading="lazy"></a><p>3 tiendas en San Luis Potosí: Soledad (Jardín Hidalgo 129), Coronel Romero (515-A) y Av. Salk (1010) · <a href="https://wa.me/524445437754">WhatsApp 444 543 7754</a></p><nav aria-label="Redes sociales"><a href="https://www.facebook.com/eldolaronmx/about">Facebook <span aria-hidden="true">↗</span></a><a href="https://www.instagram.com/el_dolaron/">Instagram <span aria-hidden="true">↗</span></a><a href="que-es-un-saldo.html">¿Qué es un saldo?</a><a href="mayoreo.html">Cajas por mayoreo</a><a href="politica-de-privacidad.html">Privacidad</a></nav></footer>
+  <!-- 8. HOJAS MODALES -->
+
+  <!-- Sheet: Envío Nacional -->
+  <dialog class="sheet-dialog" id="sheet-envio" aria-labelledby="envio-title">
+    <div class="sheet-box">
+      <div class="sheet-head">
+        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="envio-title">Envío nacional</h3></div>
+        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+      </div>
+      <div class="sheet-body">
+        <div class="info-card-grid">
+          <div class="info-kv"><span>Costo de envío</span><strong>$99 MXN</strong></div>
+          <div class="info-kv"><span>Envío gratis</span><strong>Desde $1,000 MXN</strong></div>
+          <div class="info-kv"><span>Día de salida</span><strong>Todos los viernes</strong></div>
+          <div class="info-kv"><span>Corte semanal</span><strong>Jueves 8:00 p. m.</strong></div>
+        </div>
+        <p class="sheet-note">También puedes apartar con $100 por 7 días y recoger sin costo en cualquiera de nuestras 3 tiendas en San Luis Potosí.</p>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Sheet: Cómo comprar -->
+  <dialog class="sheet-dialog" id="sheet-como" aria-labelledby="como-title">
+    <div class="sheet-box">
+      <div class="sheet-head">
+        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="como-title">Cómo comprar</h3></div>
+        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+      </div>
+      <div class="sheet-body">
+        <ol class="steps-sheet">
+          <li><strong>1. Elige tu pieza</strong><span>Búscala en el catálogo y toca «Comprar ya», o agrégala al carrito si quieres llevar varias.</span></li>
+          <li><strong>2. Apártala con $100</strong><span>Paga por transferencia o en la tienda. Te la guardamos 7 días. Si la pieza cuesta menos de $100, se paga completa al apartar.</span></li>
+          <li><strong>3. Recógela o te la enviamos</strong><span>Recoge en Soledad, Coronel Romero o Av. Salk, cada una con su horario. O te la enviamos el viernes: envío nacional gratis desde $1,000, si no $99. Pedidos hasta el jueves 8 p. m.</span></li>
+        </ol>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Sheet: Guardados -->
+  <dialog class="sheet-dialog" id="sheet-guardados" aria-labelledby="guardados-title">
+    <div class="sheet-box">
+      <div class="sheet-head">
+        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="guardados-title">Guardados (<span id="saved-count">0</span>)</h3></div>
+        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+      </div>
+      <div class="sheet-body">
+        <p class="sheet-notice" id="saved-notice" role="status" aria-live="polite"></p>
+        <p class="sheet-empty" id="saved-empty">Todavía no guardas piezas. Toca el corazón ♡ en cualquier producto para tenerlo a la mano.</p>
+        <ul class="saved-list" id="saved-list"></ul>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Sheet: Tiendas y ubicación -->
+  <dialog class="sheet-dialog" id="sheet-tiendas" aria-labelledby="tiendas-title">
+    <div class="sheet-box">
+      <div class="sheet-head">
+        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="tiendas-title">Tiendas y ubicación</h3></div>
+        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+      </div>
+      <div class="sheet-body">
+        <div class="store-tabs" role="tablist" aria-label="Sucursales">
+          <button type="button" class="store-tab" role="tab" aria-selected="true" data-branch="soledad"><span class="dot" data-dot="soledad"></span> Soledad</button>
+          <button type="button" class="store-tab" role="tab" aria-selected="false" data-branch="romero"><span class="dot" data-dot="romero"></span> Cnel. Romero</button>
+          <button type="button" class="store-tab" role="tab" aria-selected="false" data-branch="salk"><span class="dot" data-dot="salk"></span> Av. Salk</button>
+        </div>
+
+        <article class="store-card" role="tabpanel">
+          <div class="store-photo-wrap">
+            <img id="store-img" src="assets/fachada-soledad.webp" width="760" height="380" alt="Fachada El Dolarón Soledad">
+            <span class="store-status-pill" id="store-status-pill">● Abierto ahora</span>
+          </div>
+          <div class="store-info">
+            <h4 id="store-name">Soledad · Jardín Hidalgo 129</h4>
+            <p class="store-addr" id="store-addr">Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430</p>
+            <p class="store-ref" id="store-ref">Frente al jardín, entre Farmacia Salumax y Coppel.</p>
+            <p class="store-hours" id="store-hours">Todos los días · 11:00 a. m. a 8:00 p. m.</p>
+            <div class="store-actions">
+              <a class="btn btn-navy" id="store-maps" href="https://www.google.com/maps/dir/?api=1&amp;destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430" target="_blank" rel="noopener">Cómo llegar ↗</a>
+              <a class="btn btn-ghost" id="store-group" href="https://eldolaron.com/general" target="_blank" rel="noopener">Grupo WhatsApp ↗</a>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Sheet: Ayuda (WhatsApp oficial 444 543 7754) -->
+  <dialog class="sheet-dialog" id="sheet-ayuda" aria-labelledby="ayuda-title">
+    <div class="sheet-box">
+      <div class="sheet-head">
+        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="ayuda-title">Ayuda</h3></div>
+        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+      </div>
+      <div class="sheet-body ayuda-body">
+        <button type="button" class="ayuda-row" data-open-sheet="sheet-como"><strong>Cómo comprar y apartar</strong><span>Pasos, apartado de $100 y piezas menores →</span></button>
+        <button type="button" class="ayuda-row" data-open-sheet="sheet-envio"><strong>Envío nacional los viernes</strong><span>$99 o gratis desde $1,000 · corte jueves 8 p. m. →</span></button>
+        <a class="ayuda-row" href="que-es-un-saldo.html"><strong>¿Qué es un saldo americano?</strong><span>Por qué son marcas originales a menor precio →</span></a>
+        <a class="ayuda-row" href="mayoreo.html"><strong>Cajas por mayoreo</strong><span>Chica, mediana y grande con lista de contenido →</span></a>
+        <div class="ayuda-wa-quiet">
+          <span>¿Necesitas ayuda con una pieza o pedido?</span>
+          <a class="btn-wa-quiet" href="https://wa.me/524445437754" target="_blank" rel="noopener">
+            <svg width="16" height="16" aria-hidden="true"><use href="#ico-wa"/></svg>
+            Escribir por WhatsApp (444 543 7754)
+          </a>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Sheet: Mis Dolarones (socio que regresa; llenado por demo-socio.js) -->
+  <dialog class="sheet-dialog" id="sheet-dolarones" aria-labelledby="dol-sheet-title">
+    <div class="sheet-box">
+      <div class="sheet-head">
+        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="dol-sheet-title">Mis Dolarones</h3></div>
+        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+      </div>
+      <div class="sheet-body">
+        <div class="sheet-card" id="sheet-card-slot"></div>
+        <div class="sheet-detail" id="sheet-detail"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- PESTAÑA ROJA DERECHA CON LETRAS AMARILLAS EN VERTICAL + CAJÓN DESLIZABLE PROMOS -->
+  <button type="button" class="promos-pull-tab" id="promos-tab" aria-expanded="false" aria-controls="promos-drawer" aria-label="Jalar o pulsar para ver promociones vigentes">
+    <span class="promos-tab-chevron" aria-hidden="true">‹</span>
+    <span class="promos-tab-text">PROMOS</span>
+  </button>
+
+  <div class="promos-scrim" id="promos-scrim" hidden></div>
+  <aside class="promos-drawer" id="promos-drawer" role="dialog" aria-modal="true" aria-labelledby="promos-title" aria-hidden="true" inert>
+    <div class="promos-drawer-head">
+      <h2 id="promos-title" class="section-title-sm">PROMOS</h2>
+      <button type="button" class="sheet-close" id="promos-close">Cerrar</button>
+    </div>
+    <div class="promos-drawer-body">
+      <article class="promo-feature">
+        <h3>Aparta con $100</h3>
+        <p>Te la guardamos 7 días y puedes recoger en cualquiera de las 3 tiendas.</p>
+        <a class="promo-link" id="promo-explore-link" href="#catalogo">Explorar piezas disponibles →</a>
+      </article>
+
+      <ul class="promo-ledger">
+        <li class="promo-row">
+          <div class="promo-stamp">
+            <strong class="promo-metric">$0 <span class="promo-unit">envío</span></strong>
+            <span>Desde $1,000</span>
+          </div>
+          <div class="promo-copy">
+            <h3>Envío nacional gratis los viernes</h3>
+            <p>Pedidos hasta el jueves 8:00 p. m.; si no llega a $1,000, el envío cuesta $99.</p>
+            <button type="button" class="promo-link" data-open-sheet="sheet-envio">Ver condiciones →</button>
+          </div>
+        </li>
+        <li class="promo-row">
+          <div class="promo-stamp">
+            <strong class="promo-metric">+50 D</strong>
+            <span>30 días</span>
+          </div>
+          <div class="promo-copy">
+            <h3>Invita a alguien a Dolarones</h3>
+            <p>Si te registras con el código de un socio recibes 50 Dolarones por 30 días. Con tu primera compra de $150 o más en dinero, tú y quien te invitó reciben 25 Dolarones más.</p>
+            <button type="button" class="promo-link" id="promo-open-saldo">Abrir mi monedero →</button>
+          </div>
+        </li>
+      </ul>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>
