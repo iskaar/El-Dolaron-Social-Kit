@@ -87,9 +87,19 @@
   const ENVIO_GRATIS_DESDE = 1000_00;
   const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
+  // Reloj de la tienda (SLP, UTC-6 fijo): se lee con los métodos getUTC*.
+  const enTienda = (instante) => new Date(new Date(instante).getTime() - 6 * 3_600_000);
+
+  // Una promo de la portada (#1200) vale del día `desde` (opcional) al día `hasta` inclusive; sin `hasta` bien escrito no se muestra.
+  const DIA = /^\d{4}-\d{2}-\d{2}$/;
+  function promoVigente(desde, hasta, ahora = Date.now()) {
+    const hoy = enTienda(ahora).toISOString().slice(0, 10);
+    return DIA.test(hasta || "") && hoy <= hasta && (!desde || (DIA.test(desde) && hoy >= desde));
+  }
+
   // Copia de viernesDeEnvio (app/public/venta.js): viernes en fecha de tienda; el jueves a las 20:00 ya pasó el corte. UTC-6 fijo.
   function viernesDeEnvio(instante) {
-    const local = new Date(new Date(instante).getTime() - 6 * 3_600_000);
+    const local = enTienda(instante);
     const dia = local.getUTCDay();
     let dias = (5 - dia + 7) % 7;
     if (dia === 5 || (dia === 4 && local.getUTCHours() >= 20)) dias += 7;
@@ -109,7 +119,7 @@
   const DIAS_SEMANA = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
   const horaTexto = (h) => `${h % 12 || 12}:00 ${h < 12 ? "a. m." : "p. m."}`;
   function estadoSucursal(horario, ahora = Date.now()) {
-    const local = new Date(ahora - 6 * 3_600_000);
+    const local = enTienda(ahora);
     const dia = local.getUTCDay(), hora = local.getUTCHours();
     const hoy = horario[dia];
     if (hoy && hora >= hoy[0] && hora < hoy[1]) return { abierta: true, texto: `Abierto ahora · cierra ${horaTexto(hoy[1])}` };
@@ -190,7 +200,7 @@
   }
 
   if (typeof module !== "undefined") module.exports = { precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
-    TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe, estadoSucursal, SUCURSALES };
+    TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe, estadoSucursal, SUCURSALES, promoVigente };
 
   // Los precios con su precio de lista tachado, igual en tarjetas y visor.
   function pintarPrecio(nodo, pieza) {
@@ -1483,24 +1493,12 @@
     const promosTab = document.getElementById("promos-tab");
     const promosDrawer = document.getElementById("promos-drawer");
     if (promosTab && promosDrawer) {
+      for (const fila of docAll(".promo-row")) if (!promoVigente(fila.getAttribute("data-desde"), fila.getAttribute("data-hasta"))) fila.remove();
+      promosTab.hidden = !promosDrawer.querySelector(".promo-row");
       promosTab.addEventListener("click", () => { promosDrawer.showModal(); promosTab.setAttribute("aria-expanded", "true"); });
       promosDrawer.addEventListener("close", () => promosTab.setAttribute("aria-expanded", "false"));
       promosDrawer.addEventListener("click", (ev) => { if (ev.target === promosDrawer) promosDrawer.close(); });
       document.getElementById("promos-close")?.addEventListener("click", () => promosDrawer.close());
-      document.getElementById("promo-explore-link")?.addEventListener("click", () => promosDrawer.close());
-      const openSaldoBtn = document.getElementById("promo-open-saldo");
-      if (openSaldoBtn) openSaldoBtn.addEventListener("click", () => {
-        promosDrawer.close();
-        const topHighlight = document.getElementById("top-highlight");
-        const saldoChip = document.getElementById("saldo-chip");
-        if (topHighlight && topHighlight.hidden && saldoChip && !saldoChip.hidden) {
-          saldoChip.click();
-          return;
-        }
-        const dol = document.getElementById("dolarones");
-        if (dol) dol.scrollIntoView({ behavior: "smooth" });
-        setAccordion(true);
-      });
     }
 
     // Acordeón de beneficios de Dolarones + brillo de la tarjeta (entrar y el saldo viven en socio.js)

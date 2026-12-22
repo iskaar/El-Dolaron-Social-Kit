@@ -59,6 +59,15 @@ assert.equal(estadoSucursal(SUCURSALES.salk.horario, enSlp(21, 19)).texto, "Abie
 assert.equal(estadoSucursal(SUCURSALES.romero.horario, enSlp(19, 20)).texto, "Cerrado · abre el lunes a las 9:00 a. m.");
 assert.equal(estadoSucursal(SUCURSALES.soledad.horario, enSlp(21, 8)).texto, "Cerrado · abre hoy a las 11:00 a. m.");
 
+// Promos de la portada (#1200): vigentes del día `desde` al día `hasta` inclusive, en hora de tienda; sin `hasta` no salen.
+const { promoVigente } = require("../site/public/catalogo.js");
+const NOCHE_21 = enSlp(21, 23);   // en UTC ya es 22
+assert.equal(promoVigente(null, "2026-12-21", NOCHE_21), true);
+assert.equal(promoVigente(null, "2026-12-20", NOCHE_21), false);
+assert.equal(promoVigente("2026-12-21", "2026-12-31", NOCHE_21), true);
+assert.equal(promoVigente("2026-12-22", "2026-12-31", NOCHE_21), false);
+for (const mala of [null, "", "31/12/2026"]) assert.equal(promoVigente(null, mala, NOCHE_21), false);
+
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");

@@ -713,7 +713,7 @@
   </dialog>
 
   <!-- PESTAÑA ROJA DERECHA CON LETRAS AMARILLAS EN VERTICAL + CAJÓN PROMOS -->
-  <button type="button" class="promos-pull-tab" id="promos-tab" aria-expanded="false" aria-haspopup="dialog" aria-controls="promos-drawer" aria-label="PROMOS: ver promociones vigentes">
+  <button type="button" class="promos-pull-tab" id="promos-tab" aria-expanded="false" aria-haspopup="dialog" aria-controls="promos-drawer" aria-label="PROMOS: ver promociones vigentes" hidden>
     <span class="promos-tab-chevron" aria-hidden="true">‹</span>
     <span class="promos-tab-text">PROMOS</span>
   </button>
@@ -724,35 +724,14 @@
       <button type="button" class="sheet-close" id="promos-close">Cerrar</button>
     </div>
     <div class="promos-drawer-body">
-      <article class="promo-feature">
-        <h3>Aparta con $100</h3>
-        <p>Te la guardamos 7 días y puedes recoger en cualquiera de las 3 tiendas.</p>
-        <a class="promo-link" id="promo-explore-link" href="#catalogo">Explorar piezas disponibles →</a>
-      </article>
-
+      <!-- Sin promos, la pestaña no aparece. Cada promo es una fila con data-hasta="AAAA-MM-DD" (obligatorio, inclusive,
+           hora de tienda) y data-desde opcional; las vencidas o futuras se quitan solas (catalogo.js). Formato:
+        <li class="promo-row" data-desde="AAAA-MM-DD" data-hasta="AAAA-MM-DD">
+          <div class="promo-stamp"><strong class="promo-metric">Cifra <span class="promo-unit">unidad</span></strong><span>Dato corto</span></div>
+          <div class="promo-copy"><h3>Título</h3><p>Condiciones.</p><button type="button" class="promo-link" data-open-sheet="sheet-envio">Ver condiciones →</button></div>
+        </li>
+      -->
       <ul class="promo-ledger">
-        <li class="promo-row">
-          <div class="promo-stamp">
-            <strong class="promo-metric">$0 <span class="promo-unit">envío</span></strong>
-            <span>Desde $1,000</span>
-          </div>
-          <div class="promo-copy">
-            <h3>Envío nacional gratis los viernes</h3>
-            <p>Pedidos hasta el jueves 8:00 p. m.; si no llega a $1,000, el envío cuesta $99.</p>
-            <button type="button" class="promo-link" data-open-sheet="sheet-envio">Ver condiciones →</button>
-          </div>
-        </li>
-        <li class="promo-row">
-          <div class="promo-stamp">
-            <strong class="promo-metric">+50 D</strong>
-            <span>30 días</span>
-          </div>
-          <div class="promo-copy">
-            <h3>Invita a alguien a Dolarones</h3>
-            <p>Si te registras con el código de un socio recibes 50 Dolarones por 30 días. Con tu primera compra de $150 o más en dinero, tú y quien te invitó reciben 25 Dolarones más.</p>
-            <button type="button" class="promo-link" id="promo-open-saldo">Abrir mi monedero →</button>
-          </div>
-        </li>
       </ul>
     </div>
   </dialog>
