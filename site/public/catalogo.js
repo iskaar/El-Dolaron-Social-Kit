@@ -105,6 +105,55 @@
     return `${paga} Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes ${fechaCorta(viernesDeEnvio(ahora))} (envío nacional gratis desde ${precio(ENVIO_GRATIS_DESDE)}; si no, ${precio(ENVIO_COSTO)}).`;
   }
 
+  // Horario por día (0 = domingo): [abre, cierra] en horas de tienda (SLP, UTC-6 fijo); sin par, cerrado ese día.
+  const DIAS_SEMANA = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+  const horaTexto = (h) => `${h % 12 || 12}:00 ${h < 12 ? "a. m." : "p. m."}`;
+  function estadoSucursal(horario, ahora = Date.now()) {
+    const local = new Date(ahora - 6 * 3_600_000);
+    const dia = local.getUTCDay(), hora = local.getUTCHours();
+    const hoy = horario[dia];
+    if (hoy && hora >= hoy[0] && hora < hoy[1]) return { abierta: true, texto: `Abierto ahora · cierra ${horaTexto(hoy[1])}` };
+    for (let i = 0; i <= 7; i++) {
+      const par = horario[(dia + i) % 7];
+      if (!par || (i === 0 && hora >= par[0])) continue;
+      const cuando = i === 0 ? "hoy" : i === 1 ? "mañana" : `el ${DIAS_SEMANA[(dia + i) % 7]}`;
+      return { abierta: false, texto: `Cerrado · abre ${cuando} a las ${horaTexto(par[0])}` };
+    }
+    return { abierta: false, texto: "Cerrado ahora" };
+  }
+  const SUCURSALES = {
+    soledad: {
+      name: "Soledad · Jardín Hidalgo 129", logo: "El Dolarón Soledad",
+      addr: "Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430",
+      ref: "Frente al jardín, entre Farmacia Salumax y Coppel.",
+      hours: "Todos los días · 11:00 a. m. a 8:00 p. m.",
+      img: "assets/sucursal-soledad.webp",
+      maps: "https://www.google.com/maps/dir/?api=1&destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430",
+      wa: "https://eldolaron.com/general",
+      horario: Array(7).fill([11, 20]),
+    },
+    romero: {
+      name: "Coronel Romero 515-A", logo: "El Dolarón Coronel",
+      addr: "Col. Independencia, San Luis Potosí, S.L.P.",
+      ref: "Frente a Ciudad Judicial, a una cuadra del Mercado San Luis 400.",
+      hours: "Lunes a sábado · 9:00 a. m. a 7:00 p. m. (Domingos cerrado)",
+      img: "assets/sucursal-romero.webp",
+      maps: "https://www.google.com/maps/dir/?api=1&destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P.",
+      wa: "https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ",
+      horario: [null, ...Array(6).fill([9, 19])],
+    },
+    salk: {
+      name: "Av. Salk 1010", logo: "El Dolarón Salk",
+      addr: "Col. Progreso, San Luis Potosí, S.L.P.",
+      ref: "Esquina con La Place, junto a la Primaria Carlos A. Carrillo y frente a la Parroquia Ntra. Sra. de la Paz.",
+      hours: "Lunes a sábado · 10:00 a. m. a 8:00 p. m. · Dom 10:00 a. m. a 3:00 p. m.",
+      img: "assets/sucursal-salk.webp",
+      maps: "https://www.google.com/maps/dir/?api=1&destination=Av.+Salk+1010%2C+Col.+Progreso%2C+San+Luis+Potos%C3%AD%2C+S.L.P.",
+      wa: "https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ",
+      horario: [[10, 15], ...Array(6).fill([10, 20])],
+    },
+  };
+
   // «¿Dudas? Pregunta por WhatsApp» (docs/UX-COMPRA.md §4, #681): un solo mensaje corto; el equipo pregunta recoger o envío en el chat.
   const enlaceLoQuiero = (pieza) => `${WHATSAPP}?text=${encodeURIComponent(`Quiero producto ${pieza.codigo}`)}`;
 
@@ -141,7 +190,7 @@
   }
 
   if (typeof module !== "undefined") module.exports = { precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
-    TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe };
+    TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe, estadoSucursal, SUCURSALES };
 
   // Los precios con su precio de lista tachado, igual en tarjetas y visor.
   function pintarPrecio(nodo, pieza) {
@@ -631,7 +680,7 @@
     else {
       if (guardados.length >= TOPE_GUARDADOS) { showToast(`Máximo ${TOPE_GUARDADOS} piezas en Guardados`); return; }
       guardados.push(codigo);
-      showToast("Guardado en tus favoritos");
+      showToast("Agregado a Guardados");
     }
     guardarFavoritos();
   }
@@ -753,7 +802,7 @@
       if (!dialog.open || indiceActual() !== i) return;
     }
     if (j < 0 || j >= cargadas.length) { pintarNav(); return; }
-    focoAnterior = cargadas[j].boton;
+    if (!focoAnterior?.classList?.contains("recien-item")) focoAnterior = cargadas[j].boton;   // desde el banner no se salta al catálogo
     fotoOrigen = null;   // el cierre ya no vuelve a la miniatura que abrió la ficha
     reiniciarZoom();
     pintarVisor(cargadas[j].pieza);
@@ -902,6 +951,55 @@
     );
   }
 
+  // El título dice lo que de verdad se está viendo: búsqueda, o categoría y filtros.
+  const titulo = root.querySelector("#catalogo-title");
+  function pintarTitulo() {
+    if (!titulo) return;
+    const partes = [
+      elegido.categoria && (CATEGORIAS.find(([k]) => k === elegido.categoria) || [])[1],
+      elegido.banda >= 0 && BANDAS[elegido.banda][2],
+      elegido.talla && `Talla ${elegido.talla}`,
+      elegido.dias && "Llegó esta semana",
+    ].filter(Boolean);
+    titulo.textContent = busqueda ? `Resultados para «${busqueda}»` : partes.join(" · ") || "Lo nuevo en tienda";
+  }
+
+  // «Recién llegado» del banner: piezas de la primera carga sin filtros, sin otra petición.
+  const recien = typeof document.getElementById === "function" ? document.getElementById("recien") : null;
+  let recienPendiente = Boolean(recien);
+  const sinFiltrar = () => !busqueda && !elegido.categoria && !hayFiltros();
+  function pintarRecien(piezas) {
+    if (!recienPendiente) return;
+    recienPendiente = false;
+    const lista = recien.querySelector("ul");
+    const vistas = new Set();
+    for (const pieza of sinFiltrar() ? piezas : []) {
+      const nombre = pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre;
+      const clave = `${nombre}|${pieza.precio}`;
+      if (vistas.has(clave) || !/^https?:\/\//.test(pieza.foto || "")) continue;
+      vistas.add(clave);
+      const li = el("li");
+      const boton = el("button", "recien-item");
+      boton.type = "button";
+      boton.setAttribute("aria-label", `${nombre}, ${precio(pieza.precio)}`);
+      const img = new Image();
+      img.alt = "";
+      img.decoding = "async";
+      if (pieza.recorte) img.className = "con-recorte";
+      img.addEventListener("error", () => {
+        if (pieza.recorte && img.src === pieza.recorte) { img.className = ""; img.src = pieza.foto; return; }
+        li.remove(); recien.hidden = !lista.children.length;
+      });
+      img.src = pieza.recorte || pieza.foto;
+      boton.append(img, el("span", "", precio(pieza.precio)));
+      boton.addEventListener("click", () => abrirVisor(pieza, boton, img));
+      li.append(boton);
+      lista.append(li);
+      if (vistas.size === 12) break;
+    }
+    recien.hidden = !vistas.size;
+  }
+
   function pintar() {
     for (const [clave, chip] of chipsCategoria) chip.setAttribute("aria-pressed", String(clave === elegido.categoria));
     for (const [activo, chip] of chipsExtra) chip.setAttribute("aria-pressed", String(activo()));
@@ -943,7 +1041,7 @@
     const mio = (controller = new AbortController());
     // 15 s y se da por fallida: una red lenta no deja «Cargando…» para siempre.
     const reloj = setTimeout(() => mio.abort(TIEMPO), 15000);
-    if (reiniciar) { siguiente = null; proxima = 1; grid.replaceChildren(); cargadas.length = 0; pintarFiltrosActivos(); }
+    if (reiniciar) { siguiente = null; proxima = 1; grid.replaceChildren(); cargadas.length = 0; pintarFiltrosActivos(); pintarTitulo(); }
     const pedida = proxima;
     fallback.hidden = true;
     more.hidden = true;
@@ -970,6 +1068,7 @@
       siguiente = data.siguiente || null;
       grid.append(...data.piezas.map(tarjeta));
       registrarMiniaturas(data.piezas);
+      pintarRecien(data.piezas);
       if (deseada) {   // Issue #590: solo coincidencia exacta; si no está, queda el mensaje de búsqueda vacía
         const pieza = data.piezas.find((x) => x.codigo === deseada);
         deseada = "";
@@ -988,6 +1087,7 @@
     } catch (error) {
       if (mio.signal.aborted && mio.signal.reason !== TIEMPO) return;   // otra búsqueda la reemplazó
       status.textContent = "";
+      pintarRecien([]);
       if (!cargado) {
         chips.hidden = true;
         if (searchForm) searchForm.hidden = true;
@@ -1206,6 +1306,7 @@
     searchInput.value = deseada;
     if (clearBtn) clearBtn.hidden = false;
   } else deseada = "";
+  if (recien && !sinFiltrar()) recien.hidden = true;   // con filtros en la URL no hay fila: se quita antes de pintar
   cargar(true);
 
   // ---- Interfaz de portada (hojas, Guardados, sucursales, PROMOS y tarjeta de socio) ----
@@ -1269,6 +1370,7 @@
     }
 
     function openSheet(id, trigger) {
+      if (trigger && trigger.closest && trigger.closest("dialog")) trigger = null;   // al cerrar esa hoja el foco vuelve a quien la abrió
       for (const d of docAll("dialog[open]")) {
         if (typeof d.close === "function") d.close();
       }
@@ -1277,6 +1379,7 @@
       sheetTrigger = trigger && typeof trigger.focus === "function" ? trigger : (document.activeElement && typeof document.activeElement.focus === "function" ? document.activeElement : null);
       d.showModal();
       if (id === "sheet-guardados") cargarGuardados();
+      if (id === "sheet-tiendas") pintarEstados();
     }
     for (const d of docAll(".sheet-dialog")) {
       if (d === cartDialog) continue;
@@ -1299,10 +1402,17 @@
     }
 
     // Barra inferior móvil
+    const marcarPestana = (btn) => {
+      for (const t of docAll(".bottom-tab")) t.classList.remove("is-active");
+      if (btn) btn.classList.add("is-active");
+    };
+    // «close» no burbujea: en captura se oye el de cualquier hoja, y sin ninguna abierta se vuelve a «Explorar».
+    if (typeof document.addEventListener === "function") document.addEventListener("close", () => {
+      if (!document.querySelector("dialog[open]")) marcarPestana(document.querySelector('[data-bottom="explorar"]'));
+    }, true);
     for (const btn of docAll("[data-bottom]")) {
       btn.addEventListener("click", () => {
-        for (const t of docAll(".bottom-tab")) t.classList.remove("is-active");
-        btn.classList.add("is-active");
+        marcarPestana(btn);
         const act = btn.getAttribute("data-bottom");
         if (act === "explorar") {
           for (const d of docAll("dialog[open]")) d.close();
@@ -1313,52 +1423,24 @@
       });
     }
 
-    // Sucursales: estado en vivo (hora SLP UTC-6) y pestañas móviles
-    const SUCURSALES = {
-      soledad: {
-        name: "Soledad · Jardín Hidalgo 129",
-        addr: "Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430",
-        ref: "Frente al jardín, entre Farmacia Salumax y Coppel.",
-        hours: "Todos los días · 11:00 a. m. a 8:00 p. m.",
-        img: "assets/fachada-soledad.webp",
-        maps: "https://www.google.com/maps/dir/?api=1&destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430",
-        wa: "https://eldolaron.com/general",
-        checkOpen: (d, h) => h >= 11 && h < 20,
-        closeLabel: "8:00 p. m.",
-      },
-      romero: {
-        name: "Coronel Romero · Prol. Coronel Romero 515-A",
-        addr: "Col. Independencia, San Luis Potosí, S.L.P.",
-        ref: "Frente a Ciudad Judicial, a una cuadra del Mercado San Luis 400.",
-        hours: "Lunes a sábado · 9:00 a. m. a 7:00 p. m. (Domingos cerrado)",
-        img: "assets/fachada-romero.webp",
-        maps: "https://www.google.com/maps/dir/?api=1&destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P.",
-        wa: "https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ",
-        checkOpen: (d, h) => d >= 1 && d <= 6 && h >= 9 && h < 19,
-        closeLabel: "7:00 p. m.",
-      },
-      salk: {
-        name: "Av. Salk · Av. Salk 1010",
-        addr: "Col. Progreso, San Luis Potosí, S.L.P.",
-        ref: "Esquina con La Place, junto a la Primaria Carlos A. Carrillo y frente a la Parroquia Ntra. Sra. de la Paz.",
-        hours: "Lunes a sábado · 10:00 a. m. a 8:00 p. m. · Dom 10:00 a. m. a 3:00 p. m.",
-        img: "assets/fachada-salk.webp",
-        maps: "https://www.google.com/maps/dir/?api=1&destination=Av.+Salk+1010%2C+Col.+Progreso%2C+San+Luis+Potos%C3%AD%2C+S.L.P.",
-        wa: "https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ",
-        checkOpen: (d, h) => (d === 0 ? h >= 10 && h < 15 : h >= 10 && h < 20),
-        closeLabel: "8:00 p. m.",
-      },
-    };
-    const slpNow = new Date(Date.now() - 6 * 3_600_000);
-    for (const [k, s] of Object.entries(SUCURSALES)) {
-      const open = s.checkOpen(slpNow.getUTCDay(), slpNow.getUTCHours());
-      for (const dot of docAll(`[data-dot="${k}"]`)) dot.classList.toggle("closed", !open);
-      const pill = document.querySelector(`[data-branch-status="${k}"]`);
-      if (pill) {
-        pill.textContent = open ? `● Abierto ahora · cierra ${s.closeLabel}` : "● Cerrado ahora";
-        pill.classList.toggle("closed", !open);
-      }
+    // Sucursales: estado según la hora de la tienda (se recalcula cada vez que se pinta) y pestañas móviles
+    let hojaSucursal = "soledad";
+    function pintarEstado(pill, key) {
+      if (!pill) return;
+      const { abierta, texto } = estadoSucursal(SUCURSALES[key].horario);
+      pill.textContent = `● ${texto}`;
+      pill.classList.toggle("closed", !abierta);
     }
+    function pintarEstados() {
+      for (const [k, s] of Object.entries(SUCURSALES)) {
+        const { abierta } = estadoSucursal(s.horario);
+        for (const dot of docAll(`[data-dot="${k}"]`)) dot.classList.toggle("closed", !abierta);
+        pintarEstado(document.querySelector(`[data-branch-status="${k}"]`), k);
+      }
+      pintarEstado(document.getElementById("store-status-pill"), hojaSucursal);
+    }
+    if (typeof setInterval === "function") setInterval(pintarEstados, 60_000);
+    if (typeof document.addEventListener === "function") document.addEventListener("visibilitychange", pintarEstados);
     let inlineActive = "soledad";
     const mobileStoreMQ = typeof matchMedia === "function" ? matchMedia("(max-width: 820px)") : null;
     function syncInlineBranches() {
@@ -1381,7 +1463,7 @@
       if (!s) return;
       for (const tab of docAll("[data-branch]")) tab.setAttribute("aria-selected", String(tab.getAttribute("data-branch") === key));
       const img = document.getElementById("store-img");
-      if (img) { img.src = s.img; img.alt = `Fachada ${s.name}`; }
+      if (img) { img.src = s.img; img.alt = s.logo; }
       const setTxt = (id, v) => { const n = document.getElementById(id); if (n) n.textContent = v; };
       setTxt("store-name", s.name);
       setTxt("store-addr", s.addr);
@@ -1391,53 +1473,24 @@
       if (maps) maps.href = s.maps;
       const grp = document.getElementById("store-group");
       if (grp) grp.href = s.wa;
-      const open = s.checkOpen(slpNow.getUTCDay(), slpNow.getUTCHours());
-      const pill = document.getElementById("store-status-pill");
-      if (pill) {
-        pill.textContent = open ? `● Abierto ahora · cierra ${s.closeLabel}` : "● Cerrado ahora";
-        pill.classList.toggle("closed", !open);
-      }
+      hojaSucursal = key;
+      pintarEstados();
     }
     for (const tab of docAll("[data-branch]")) tab.addEventListener("click", () => renderSheetBranch(tab.getAttribute("data-branch")));
     renderSheetBranch("soledad");
 
-    // Cajón PROMOS
+    // Cajón PROMOS: <dialog> nativo (foco atrapado, Escape y fondo)
     const promosTab = document.getElementById("promos-tab");
     const promosDrawer = document.getElementById("promos-drawer");
-    const promosScrim = document.getElementById("promos-scrim");
-    const promosClose = document.getElementById("promos-close");
-    function setPromosDrawer(open, restoreFocus = true) {
-      if (!promosDrawer || !promosTab || !promosScrim) return;
-      promosDrawer.classList.toggle("is-open", open);
-      promosDrawer.setAttribute("aria-hidden", String(!open));
-      promosDrawer.inert = !open;
-      promosTab.setAttribute("aria-expanded", String(open));
-      promosScrim.hidden = !open;
-      if (open && promosClose) promosClose.focus({ preventScroll: true });
-      else if (!open && restoreFocus) promosTab.focus({ preventScroll: true });
-    }
     if (promosTab && promosDrawer) {
-      promosTab.addEventListener("click", () => setPromosDrawer(true));
-      if (promosClose) promosClose.addEventListener("click", () => setPromosDrawer(false));
-      if (promosScrim) promosScrim.addEventListener("click", () => setPromosDrawer(false));
-      document.addEventListener("keydown", (ev) => {
-        if (ev.key === "Escape" && promosDrawer.classList.contains("is-open")) setPromosDrawer(false);
-      });
-      let dragStartX = null;
-      promosTab.addEventListener("pointerdown", (ev) => { dragStartX = ev.clientX; });
-      promosTab.addEventListener("pointermove", (ev) => {
-        if (dragStartX !== null && ev.clientX - dragStartX < -24) { dragStartX = null; setPromosDrawer(true); }
-      });
-      promosTab.addEventListener("pointerup", () => { dragStartX = null; });
-      promosTab.addEventListener("pointercancel", () => { dragStartX = null; });
-      for (const b of promosDrawer.querySelectorAll("[data-open-sheet]")) {
-        b.addEventListener("click", () => setPromosDrawer(false, false));
-      }
-      const expLink = document.getElementById("promo-explore-link");
-      if (expLink) expLink.addEventListener("click", () => setPromosDrawer(false, false));
+      promosTab.addEventListener("click", () => { promosDrawer.showModal(); promosTab.setAttribute("aria-expanded", "true"); });
+      promosDrawer.addEventListener("close", () => promosTab.setAttribute("aria-expanded", "false"));
+      promosDrawer.addEventListener("click", (ev) => { if (ev.target === promosDrawer) promosDrawer.close(); });
+      document.getElementById("promos-close")?.addEventListener("click", () => promosDrawer.close());
+      document.getElementById("promo-explore-link")?.addEventListener("click", () => promosDrawer.close());
       const openSaldoBtn = document.getElementById("promo-open-saldo");
       if (openSaldoBtn) openSaldoBtn.addEventListener("click", () => {
-        setPromosDrawer(false, false);
+        promosDrawer.close();
         const topHighlight = document.getElementById("top-highlight");
         const saldoChip = document.getElementById("saldo-chip");
         if (topHighlight && topHighlight.hidden && saldoChip && !saldoChip.hidden) {

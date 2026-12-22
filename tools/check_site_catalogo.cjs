@@ -50,6 +50,15 @@ assert.equal(busquedaConFiltros("?pieza=ED-9&api=http%3A%2F%2F127.0.0.1%3A8787&d
 assert.equal(busquedaConFiltros("?categoria=ropa&talla=M", { categoria: "", talla: "", banda: -1, dias: false }), "");
 
 // Catálogo en una página falsa (Issue #241): reintento, talla, tiempo agotado y botón Reintentar.
+// Horario de las tiendas (#1200): el cierre depende del día (Salk cierra a las 3 el domingo). Hora SLP = UTC-6.
+const { estadoSucursal, SUCURSALES } = require("../site/public/catalogo.js");
+const enSlp = (dia, hora) => Date.UTC(2026, 11, dia, hora + 6);   // 20/12/2026 es domingo
+assert.deepEqual(estadoSucursal(SUCURSALES.salk.horario, enSlp(20, 14)), { abierta: true, texto: "Abierto ahora · cierra 3:00 p. m." });
+assert.equal(estadoSucursal(SUCURSALES.salk.horario, enSlp(20, 15)).texto, "Cerrado · abre mañana a las 10:00 a. m.");
+assert.equal(estadoSucursal(SUCURSALES.salk.horario, enSlp(21, 19)).texto, "Abierto ahora · cierra 8:00 p. m.");
+assert.equal(estadoSucursal(SUCURSALES.romero.horario, enSlp(19, 20)).texto, "Cerrado · abre el lunes a las 9:00 a. m.");
+assert.equal(estadoSucursal(SUCURSALES.soledad.horario, enSlp(21, 8)).texto, "Cerrado · abre hoy a las 11:00 a. m.");
+
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");

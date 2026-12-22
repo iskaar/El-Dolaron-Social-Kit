@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#16366B">
-  <title>El Dolarón | Mercancía y ropa americana en Soledad de Graciano Sánchez</title>
-  <meta name="description" content="Marcas americanas a precio de saldo: mercancía y ropa americana (hogar, belleza, juguetes y más) en el centro de Soledad de Graciano Sánchez. Mira lo más buscado y lo nuevo, y visítanos.">
+  <title>El Dolarón | Mercancía americana, a precio mexicano</title>
+  <meta name="description" content="Mercancía americana, a precio mexicano: ropa, hogar, belleza, juguetes y más en 3 tiendas de San Luis Potosí. Mira lo nuevo, apártalo y visítanos.">
   <link rel="canonical" href="https://eldolaron.com/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="El Dolarón">
-  <meta property="og:title" content="El Dolarón | Mercancía y ropa americana en Soledad">
-  <meta property="og:description" content="Marcas americanas a precio de saldo en Soledad: mercancía y ropa americana. Mira lo más buscado y lo nuevo en tienda.">
+  <meta property="og:title" content="El Dolarón | Mercancía americana, a precio mexicano">
+  <meta property="og:description" content="Mercancía y ropa americana en 3 tiendas de San Luis Potosí. Mira lo nuevo y apártalo.">
   <meta property="og:url" content="https://eldolaron.com/">
   <meta property="og:image" content="https://eldolaron.com/assets/el-dolaron-compartir-v2.jpg">
   <meta property="og:image:width" content="1200">
@@ -18,8 +18,8 @@
   <meta property="og:image:alt" content="El Dolarón: «Marcas americanas, a precio de saldo», collage de ropa y mercancía americana y cartel de «Se busca»; Jardín Hidalgo 129, Soledad, abierto todos los días de 11 a 8">
   <meta property="og:locale" content="es_MX">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="El Dolarón | Mercancía y ropa americana en Soledad">
-  <meta name="twitter:description" content="Marcas americanas a precio de saldo en Soledad: mercancía y ropa americana. Mira lo más buscado y lo nuevo en tienda.">
+  <meta name="twitter:title" content="El Dolarón | Mercancía americana, a precio mexicano">
+  <meta name="twitter:description" content="Mercancía y ropa americana en 3 tiendas de San Luis Potosí. Mira lo nuevo y apártalo.">
   <meta name="twitter:image" content="https://eldolaron.com/assets/el-dolaron-compartir-v2.jpg">
   <meta name="twitter:image:alt" content="El Dolarón: «Marcas americanas, a precio de saldo», collage de ropa y mercancía americana y cartel de «Se busca»; Jardín Hidalgo 129, Soledad, abierto todos los días de 11 a 8">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -31,6 +31,7 @@
   <link rel="preload" href="assets/fonts/archivo-variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/anton-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
+  <noscript><style>.recien { display: none; }</style></noscript>
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -145,19 +146,17 @@
     <section class="hero-banner" aria-labelledby="hero-title">
       <div class="wrap hero-compact">
         <div class="hero-copy">
-          <p class="hero-kicker">3 tiendas en San Luis Potosí</p>
           <h1 id="hero-title" class="hero-title">Mercancía americana, <em>a precio mexicano.</em></h1>
-          <p class="hero-sub">Piezas únicas revisadas una por una. Pasa por ellas hoy o apártalas en línea.</p>
-        </div>
-        <div class="hero-right">
-          <ul class="hero-facts" aria-label="Condiciones de compra">
-            <li>Apartado con $100 por 7 días</li>
-            <li>Envío viernes ($99 · gratis +$1,000)</li>
-          </ul>
+          <p class="hero-sub">Piezas únicas revisadas una por una, en 3 tiendas de San Luis Potosí. Pasa por ellas hoy o apártalas en línea.</p>
           <div class="hero-actions">
             <a class="btn btn-yellow" href="#catalogo">Ver catálogo ↓</a>
             <button type="button" class="btn btn-glass-dark" data-open-sheet="sheet-como">Cómo comprar</button>
           </div>
+          <p class="hero-facts">Apartado con $100 por 7 días</p>
+        </div>
+        <div class="recien" id="recien">
+          <h2 class="recien-title">Recién llegado</h2>
+          <ul class="recien-list"></ul>
         </div>
       </div>
     </section>
@@ -311,8 +310,8 @@
     <section id="catalogo" class="catalog-section wrap" aria-labelledby="catalogo-title">
       <header class="catalog-head">
         <div>
-          <p class="eyebrow">Inventario actualizado diario</p>
           <h2 id="catalogo-title">Lo nuevo en tienda</h2>
+          <p class="catalog-note">El inventario se actualiza todos los días.</p>
         </div>
         <p class="catalog-status catalog-count" id="catalog-count" role="status" aria-live="polite"></p>
       </header>
@@ -424,7 +423,7 @@
             <ul class="saved-list cart-list" id="cart-list"></ul>
           </div>
           <div class="cart-foot cart-summary" id="cart-foot" hidden>
-            <div class="cart-total-row"><span>Total de las piezas</span><strong class="cart-total" id="cart-total">$0</strong></div>
+            <strong class="cart-total" id="cart-total">Total de las piezas: $0</strong>
             <p class="cart-hint">El envío y lo que pagas hoy los ves en el siguiente paso, en tu cuenta de Dolarones.</p>
             <a class="btn btn-red sheet-full-btn cart-apartar" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener" hidden>Apartar todo →</a>
           </div>
@@ -445,7 +444,7 @@
       <div class="branches-grid" id="inline-branches-grid">
         <article class="inline-branch-card" data-branch-card="soledad">
           <div class="store-photo-wrap">
-            <img src="assets/fachada-soledad.webp" width="760" height="380" alt="Fachada de El Dolarón Soledad en Jardín Hidalgo 129" loading="lazy">
+            <img src="assets/sucursal-soledad.webp" width="720" height="318" alt="El Dolarón Soledad" loading="lazy">
             <span class="store-status-pill" data-branch-status="soledad">Sucursal 1 · Centro de Soledad</span>
           </div>
           <div class="store-info">
@@ -462,11 +461,11 @@
 
         <article class="inline-branch-card" data-branch-card="romero">
           <div class="store-photo-wrap">
-            <img src="assets/fachada-romero.webp" width="760" height="380" alt="Fachada de El Dolarón Coronel Romero 515-A" loading="lazy">
+            <img src="assets/sucursal-romero.webp" width="720" height="318" alt="El Dolarón Coronel" loading="lazy">
             <span class="store-status-pill" data-branch-status="romero">Sucursal 2 · Col. Independencia</span>
           </div>
           <div class="store-info">
-            <h3>Coronel Romero · Prol. Coronel Romero 515-A</h3>
+            <h3>Coronel Romero 515-A</h3>
             <p class="store-addr">Col. Independencia, San Luis Potosí, S.L.P.</p>
             <p class="store-ref">Frente a Ciudad Judicial, a una cuadra del Mercado San Luis 400.</p>
             <p class="store-hours">Lunes a sábado · 9:00 a. m. a 7:00 p. m. (Domingos cerrado)</p>
@@ -479,11 +478,11 @@
 
         <article class="inline-branch-card" data-branch-card="salk">
           <div class="store-photo-wrap">
-            <img src="assets/fachada-salk.webp" width="760" height="380" alt="Fachada de El Dolarón Av. Salk 1010" loading="lazy">
+            <img src="assets/sucursal-salk.webp" width="720" height="311" alt="El Dolarón Salk" loading="lazy">
             <span class="store-status-pill" data-branch-status="salk">Sucursal 3 · Col. Progreso</span>
           </div>
           <div class="store-info">
-            <h3>Av. Salk · Av. Salk 1010</h3>
+            <h3>Av. Salk 1010</h3>
             <p class="store-addr">Col. Progreso, San Luis Potosí, S.L.P.</p>
             <p class="store-ref">Esquina con La Place, junto a la Primaria Carlos A. Carrillo y frente a la Parroquia Ntra. Sra. de la Paz.</p>
             <p class="store-hours">Lunes a sábado · 10:00 a. m. a 8:00 p. m. · Dom 10:00 a. m. a 3:00 p. m.</p>
@@ -520,7 +519,7 @@
     </nav>
   </footer>
 
-  <!-- 7. BARRA INFERIOR FIJA MÓVIL: EXPLORAR · GUARDADOS · TIENDAS · AYUDA -->
+  <!-- 7. BARRA INFERIOR FIJA MÓVIL: EXPLORAR · GUARDADOS · WHATSAPP · TIENDAS · AYUDA -->
   <nav class="bottom-nav" aria-label="Navegación móvil">
     <button type="button" class="bottom-tab is-active" data-bottom="explorar">
       <svg width="21" height="21" aria-hidden="true"><use href="#ico-explore"/></svg>
@@ -533,6 +532,10 @@
       </span>
       <span>Guardados</span>
     </button>
+    <a class="bottom-tab" href="https://wa.me/524445437754?text=Hola%2C%20vi%20su%20sitio%20y%20quiero%20preguntar%20por%20una%20pieza." target="_blank" rel="noopener">
+      <svg width="21" height="21" aria-hidden="true" fill="currentColor"><use href="#ico-wa"/></svg>
+      <span>WhatsApp</span>
+    </a>
     <button type="button" class="bottom-tab" data-bottom="tiendas">
       <svg width="21" height="21" aria-hidden="true"><use href="#ico-pin"/></svg>
       <span>Tiendas</span>
@@ -612,7 +615,7 @@
 
         <article class="store-card" role="tabpanel">
           <div class="store-photo-wrap">
-            <img id="store-img" src="assets/fachada-soledad.webp" width="760" height="380" alt="Fachada El Dolarón Soledad">
+            <img id="store-img" src="assets/sucursal-soledad.webp" width="720" height="318" alt="El Dolarón Soledad">
             <span class="store-status-pill" id="store-status-pill">● Abierto ahora</span>
           </div>
           <div class="store-info">
@@ -667,14 +670,13 @@
     </div>
   </dialog>
 
-  <!-- PESTAÑA ROJA DERECHA CON LETRAS AMARILLAS EN VERTICAL + CAJÓN DESLIZABLE PROMOS -->
-  <button type="button" class="promos-pull-tab" id="promos-tab" aria-expanded="false" aria-controls="promos-drawer" aria-label="Jalar o pulsar para ver promociones vigentes">
+  <!-- PESTAÑA ROJA DERECHA CON LETRAS AMARILLAS EN VERTICAL + CAJÓN PROMOS -->
+  <button type="button" class="promos-pull-tab" id="promos-tab" aria-expanded="false" aria-haspopup="dialog" aria-controls="promos-drawer" aria-label="PROMOS: ver promociones vigentes">
     <span class="promos-tab-chevron" aria-hidden="true">‹</span>
     <span class="promos-tab-text">PROMOS</span>
   </button>
 
-  <div class="promos-scrim" id="promos-scrim" hidden></div>
-  <aside class="promos-drawer" id="promos-drawer" role="dialog" aria-modal="true" aria-labelledby="promos-title" aria-hidden="true" inert>
+  <dialog class="promos-drawer" id="promos-drawer" aria-labelledby="promos-title">
     <div class="promos-drawer-head">
       <h2 id="promos-title" class="section-title-sm">PROMOS</h2>
       <button type="button" class="sheet-close" id="promos-close">Cerrar</button>
@@ -711,7 +713,7 @@
         </li>
       </ul>
     </div>
-  </aside>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </body>
