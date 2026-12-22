@@ -101,7 +101,7 @@ test('#1034: «¿está abierto?» usa la hora de tienda; sin horario confirmado 
   assert.deepEqual(a('2026-12-07T16:59:00Z'), ['Coronel Romero', 'Av. Salk']); // 10:59: Soledad abre a las 11:00
   assert.deepEqual(a('2026-12-13T18:00:00Z'), ['Soledad', 'Av. Salk']);   // domingo 12:00: Romero cerrada
   assert.deepEqual(a('2026-12-13T22:00:00Z'), ['Soledad']);               // domingo 16:00: Salk cerró a las 15:00
-  for (const fecha of ['2026-12-24T18:00:00Z', '2026-12-25T18:00:00Z', '2026-12-31T18:00:00Z', '2027-01-01T18:00:00Z']) {
+  for (const fecha of ['2027-12-24T18:00:00Z', '2027-12-25T18:00:00Z', '2027-12-31T18:00:00Z', '2028-01-01T18:00:00Z']) {
     assert.equal(a(fecha), null, fecha);
     assert.match(contextoHora(Date.parse(fecha)), /día festivo sin horario confirmado.*ESCALAR/);
   }
@@ -110,9 +110,24 @@ test('#1034: «¿está abierto?» usa la hora de tienda; sin horario confirmado 
   assert.match(contextoHora(Date.parse('2026-12-08T02:00:00Z')), /Todas las tiendas están cerradas/);
 });
 
+test('#1209: Navidad y Año Nuevo 2026 con el horario confirmado; pasadas las fiestas deja de decirse', () => {
+  const a = (iso) => tiendasAbiertas(Date.parse(iso));
+  for (const dia of ['2026-12-24', '2026-12-31']) {
+    assert.deepEqual(a(`${dia}T17:30:00Z`), ['Coronel Romero', 'Av. Salk']);   // 11:30: Soledad abre a las 12:00
+    assert.deepEqual(a(`${dia}T18:00:00Z`), ['Soledad', 'Coronel Romero', 'Av. Salk']);
+  }
+  assert.deepEqual(a('2026-12-25T02:30:00Z'), ['Soledad']);                    // 24 a las 20:30: Salk cerró a las 19:00
+  assert.deepEqual(a('2026-12-25T18:00:00Z'), []);
+  assert.deepEqual(a('2027-01-01T18:00:00Z'), []);
+  const antes = Date.parse('2026-12-22T18:00:00Z'), despues = Date.parse('2027-01-02T18:00:00Z');
+  assert.match(fichaDe('salk', antes)[0].cuerpo, /24 y 31 de diciembre: 11:00 a\. m\. a 7:00 p\. m\.; 25 de diciembre y 1 de enero: cerrado$/);
+  assert.doesNotMatch(fichaDe('salk', despues)[0].cuerpo, /diciembre/);
+  assert.match(promptDe(antes), /Soledad: 24 y 31 de diciembre: 12:00 p\. m\. a 9:00 p\. m\..*Coronel Romero: 24 y 31 de diciembre: 9:00 a\. m\. a 7:00 p\. m\..*viernes 8 de enero/);
+});
+
 test('#1034: el guion pide mensajes cortos, no inventa festivos y escala lo que gerencia no ha dicho', () => {
   assert.match(PROMPT, /dos o tres líneas como máximo, uno o dos emojis, una sola pregunta por mensaje y sin listas largas/);
-  assert.match(PROMPT, /24, 25 y 31 de diciembre ni el 1 de enero.*NUNCA afirmes que abren en horario normal.*ESCALAR/s);
+  assert.match(promptDe(Date.parse('2027-01-02T18:00:00Z')), /24, 25 y 31 de diciembre ni el 1 de enero.*NUNCA afirmes que abren en horario normal.*ESCALAR/s);
   assert.match(PROMPT, /Mayoreo, factura, crédito y cada cuánto llega mercancía nueva.*ESCALAR/);
   assert.match(PROMPT, /Si saluda y pregunta.*contesta la pregunta sin bienvenida/);
   assert.match(PROMPT, /busca primero con buscar_productos/);
