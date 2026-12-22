@@ -1283,3 +1283,102 @@ test('bases 2026-12-v12 (#1195): el código del portal o el de WhatsApp gasta la
   assert.ok(BASES.includes('solo se lo muestras o lo dices a la persona de caja al momento de pagar, y a nadie más. El Dolarón nunca te lo pide por llamada ni por mensaje.'));
   assert.ok(BASES.includes('Dar solo el teléfono o número de socio no autoriza gasto.'));
 });
+
+// #1201: CORS del monedero para eldolaron.com.
+const SITIO = 'https://eldolaron.com';
+const RUTAS_SITIO = [
+  ['/api/portal/config', 'GET'], ['/api/portal/yo', 'GET'], ['/api/portal/saldo', 'GET'],
+  ['/api/portal/registro', 'POST'], ['/api/portal/codigo', 'POST'], ['/api/portal/codigo', 'DELETE'],
+] as const;
+
+function desdeSitio() {
+  const p = portalDePrueba();
+  const pedirComo = (ruta: string, method: string, { origen = SITIO, auth = '', body }: { origen?: string | null; auth?: string; body?: unknown } = {}) =>
+    worker.fetch!(new Request(`https://portal.prueba${ruta}`, {
+      method,
+      headers: { ...(origen === null ? {} : { origin: origen }), ...(auth && { authorization: `Bearer ${auth}` }), 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }) as never, p.env, { waitUntil() {} } as never) as Promise<Response>;
+  return { ...p, pedirComo };
+}
+
+const conCors = (r: Response, donde: string) => {
+  assert.equal(r.headers.get('access-control-allow-origin'), SITIO, donde);
+  assert.match(r.headers.get('vary') ?? '', /Origin/, donde);
+  assert.equal(r.headers.get('access-control-allow-credentials'), null, donde);
+};
+const sinCors = (r: Response, donde: string) =>
+  assert.deepEqual([...r.headers.keys()].filter((k) => k.startsWith('access-control-') || k === 'vary'), [], donde);
+
+test('#1201 el sitio consulta y usa las rutas permitidas con CORS', async () => {
+  const p = desdeSitio();
+  try {
+    // La consulta previa no toca D1, Firebase ni el tope por IP.
+    const { DB } = p.env;
+    const conFirebase = globalThis.fetch;
+    let topes = 0;
+    p.env.DB = null as never;
+    globalThis.fetch = async () => { throw new Error('la consulta previa no llama fuera'); };
+    p.env.LIMITE_PORTAL = { limit: async () => { topes++; return { success: false }; } };
+    for (const [ruta, metodo] of RUTAS_SITIO) {
+      const r = await p.pedirComo(ruta, 'OPTIONS');
+      assert.equal(r.status, 204, ruta);
+      conCors(r, ruta);
+      assert.ok(r.headers.get('access-control-allow-methods')!.split(', ').includes(metodo), ruta);
+      assert.equal(r.headers.get('access-control-allow-headers'), 'authorization, content-type');
+      assert.equal(r.headers.get('access-control-max-age'), '600');
+    }
+    assert.equal(topes, 0);
+    // El 429 del tope por IP también se puede leer.
+    const tope = await p.pedirComo('/api/portal/saldo', 'GET');
+    assert.equal(tope.status, 429);
+    conCors(tope, '429');
+    assert.equal(tope.headers.get('retry-after'), '60');
+    assert.equal(tope.headers.get('access-control-expose-headers'), 'retry-after');
+    p.env.DB = DB; globalThis.fetch = conFirebase; delete (p.env as { LIMITE_PORTAL?: unknown }).LIMITE_PORTAL;
+
+    const auth = token('uid-sitio', '+524441112222');
+    const ver = async (ruta: string, metodo: string, status: number, opciones: { auth?: string; body?: unknown } = { auth }) => {
+      const r = await p.pedirComo(ruta, metodo, opciones);
+      assert.equal(r.status, status, `${metodo} ${ruta}`);
+      conCors(r, `${metodo} ${ruta} ${status}`);
+    };
+    const alta = { nombre: 'Cliente', acepta_bases: true, declara_mayor_edad: true, bases_version: 'prueba-1' };
+    await ver('/api/portal/config', 'GET', 200, {});
+    await ver('/api/portal/yo', 'GET', 401, {});
+    await ver('/api/portal/yo', 'GET', 404);
+    await ver('/api/portal/registro', 'POST', 400, { auth, body: {} });
+    await ver('/api/portal/registro', 'POST', 200, { auth, body: alta });
+    await ver('/api/portal/registro', 'POST', 409, { auth: token('otro', '+524441112222'), body: alta });
+    await ver('/api/portal/yo', 'GET', 200);
+    await ver('/api/portal/saldo', 'GET', 200);
+    await ver('/api/portal/codigo', 'POST', 201, { auth, body: {} });
+    await ver('/api/portal/codigo', 'POST', 429, { auth, body: {} });
+    await ver('/api/portal/codigo', 'DELETE', 200);
+    p.env.PORTAL_REGISTRO_ABIERTO = '';
+    await ver('/api/portal/registro', 'POST', 503, { auth, body: alta });
+  } finally { p.cerrar(); }
+});
+
+test('#1201 sin CORS fuera de la lista: otra ruta, método, origen o sin Origin', async () => {
+  const p = desdeSitio();
+  try {
+    const auth = token('uid-sitio', '+524441112222');
+    for (const [ruta, metodo] of [['/api/portal/apartar', 'POST'], ['/api/portal/recibos', 'GET'], ['/api/portal/referidos', 'GET'],
+      ['/api/portal/vale', 'POST'], ['/api/portal/yo/', 'GET'], ['/api/portal/llegada', 'POST']]) {
+      sinCors(await p.pedirComo(ruta, 'OPTIONS'), `OPTIONS ${ruta}`);
+      sinCors(await p.pedirComo(ruta, metodo, { auth }), `${metodo} ${ruta}`);
+    }
+    sinCors(await p.pedirComo('/api/portal/yo', 'DELETE', { auth }), 'método no listado');
+    for (const origen of ['https://www.eldolaron.com', 'http://eldolaron.com', 'https://eldolaron.com.ejemplo.mx', 'http://localhost:8790', 'null', null]) {
+      for (const [ruta, metodo] of RUTAS_SITIO) {
+        const previa = await p.pedirComo(ruta, 'OPTIONS', { origen });
+        assert.notEqual(previa.status, 204, `${origen} ${ruta}`);
+        sinCors(previa, `OPTIONS ${origen} ${ruta}`);
+        if (metodo === 'GET') sinCors(await p.pedirComo(ruta, metodo, { origen, auth }), `${origen} ${ruta}`);
+      }
+    }
+    // El portal en su propio origen sigue funcionando igual.
+    assert.equal((await p.pedirComo('/api/portal/config', 'GET', { origen: 'https://portal.prueba' })).status, 200);
+  } finally { p.cerrar(); }
+});

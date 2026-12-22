@@ -136,7 +136,7 @@ export function notaRecoge(tiendasDePiezas, recogeEn, varias = false) {
   if (!recogeEn || !conDato.length) return '';
   if (conDato.every((l) => l.includes(recogeEn))) return `${varias ? 'Las piezas ya están' : 'La pieza ya está'} en ${recogeEn}.`;
   const fuera = [...new Set(conDato.filter((l) => !l.includes(recogeEn)).flat())].join(' y ');
-  return `${varias ? 'Hay piezas' : 'La pieza está'} en ${fuera}: esa tienda la manda a ${recogeEn} y se avisa cuando llegue.`;
+  return `${varias ? 'Hay piezas' : 'La pieza está'} en ${fuera}: llega${varias ? 'n' : ''} a ${recogeEn} en 24 horas desde la compra y se avisa.`;
 }
 
 /** #1161 (VEN-03): ¿alguien más anotó a un cliente en la pieza? Las anotaciones ajenas llegan a la revendedora con `vendedora: ''`. */
