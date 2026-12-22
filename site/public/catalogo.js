@@ -140,14 +140,20 @@
   // Horario por día (0 = domingo): [abre, cierra] en horas de tienda (SLP, UTC-6 fijo); sin par, cerrado ese día.
   const DIAS_SEMANA = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
   const horaTexto = (h) => `${h % 12 || 12}:00 ${h < 12 ? "a. m." : "p. m."}`;
+  // Gerencia no ha dado horario para estos días (#1034): no se afirma si abren. Misma lista que enlaces.js.
+  const FESTIVOS_SIN_HORARIO = ["12/24", "12/25", "12/31", "1/1"];
+  const sinHorario = (local) => FESTIVOS_SIN_HORARIO.includes(`${local.getUTCMonth() + 1}/${local.getUTCDate()}`);
+  // null = festivo sin horario confirmado: no se pinta el estado.
   function estadoSucursal(horario, ahora = Date.now()) {
     const local = enTienda(ahora);
+    if (sinHorario(local)) return null;
     const dia = local.getUTCDay(), hora = local.getUTCHours();
     const hoy = horario[dia];
     if (hoy && hora >= hoy[0] && hora < hoy[1]) return { abierta: true, texto: `Abierto ahora · cierra ${horaTexto(hoy[1])}` };
     for (let i = 0; i <= 7; i++) {
       const par = horario[(dia + i) % 7];
       if (!par || (i === 0 && hora >= par[0])) continue;
+      if (sinHorario(new Date(local.getTime() + i * 86_400_000))) break;   // la próxima apertura cae en festivo: tampoco se promete
       const cuando = i === 0 ? "hoy" : i === 1 ? "mañana" : `el ${DIAS_SEMANA[(dia + i) % 7]}`;
       return { abierta: false, texto: `Cerrado · abre ${cuando} a las ${horaTexto(par[0])}` };
     }
@@ -1585,14 +1591,19 @@
     let hojaSucursal = "soledad";
     function pintarEstado(pill, key) {
       if (!pill) return;
-      const { abierta, texto } = estadoSucursal(SUCURSALES[key].horario);
-      pill.textContent = `● ${texto}`;
-      pill.classList.toggle("closed", !abierta);
+      const estado = estadoSucursal(SUCURSALES[key].horario);
+      pill.hidden = !estado;
+      if (!estado) return;
+      pill.textContent = `● ${estado.texto}`;
+      pill.classList.toggle("closed", !estado.abierta);
     }
     function pintarEstados() {
       for (const [k, s] of Object.entries(SUCURSALES)) {
-        const { abierta } = estadoSucursal(s.horario);
-        for (const dot of docAll(`[data-dot="${k}"]`)) dot.classList.toggle("closed", !abierta);
+        const estado = estadoSucursal(s.horario);
+        for (const dot of docAll(`[data-dot="${k}"]`)) {
+          dot.hidden = !estado;
+          dot.classList.toggle("closed", Boolean(estado) && !estado.abierta);
+        }
         pintarEstado(document.querySelector(`[data-branch-status="${k}"]`), k);
       }
       pintarEstado(document.getElementById("store-status-pill"), hojaSucursal);

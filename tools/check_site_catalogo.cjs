@@ -81,6 +81,12 @@ assert.equal(estadoSucursal(SUCURSALES.salk.horario, enSlp(20, 15)).texto, "Cerr
 assert.equal(estadoSucursal(SUCURSALES.salk.horario, enSlp(21, 19)).texto, "Abierto ahora · cierra 8:00 p. m.");
 assert.equal(estadoSucursal(SUCURSALES.romero.horario, enSlp(19, 20)).texto, "Cerrado · abre el lunes a las 9:00 a. m.");
 assert.equal(estadoSucursal(SUCURSALES.soledad.horario, enSlp(21, 8)).texto, "Cerrado · abre hoy a las 11:00 a. m.");
+// Festivos sin horario confirmado (#1034): ni el día mismo ni la víspera se afirma que abren.
+for (const dia of ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01"]) assert.equal(estadoSucursal(SUCURSALES.soledad.horario, `${dia}T18:00:00Z`), null);
+assert.equal(estadoSucursal(SUCURSALES.soledad.horario, "2026-12-24T03:00:00Z").texto, "Cerrado ahora");   // 23 de diciembre, 9 p. m.
+assert.equal(estadoSucursal(SUCURSALES.soledad.horario, "2026-12-23T18:00:00Z").texto, "Abierto ahora · cierra 8:00 p. m.");
+const listaFestivos = (archivo) => require("node:fs").readFileSync(`${__dirname}/../site/public/${archivo}`, "utf8").match(/FESTIVOS_SIN_HORARIO = (\[.*?\])/)[1];
+assert.equal(listaFestivos("catalogo.js"), listaFestivos("enlaces.js"));
 
 // Promos de la portada (#1200): vigentes del día `desde` al día `hasta` inclusive, en hora de tienda; sin `hasta` no salen.
 const { promoVigente } = require("../site/public/catalogo.js");
