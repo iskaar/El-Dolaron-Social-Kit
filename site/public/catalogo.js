@@ -1503,7 +1503,7 @@
       });
     }
 
-    // Acordeón de beneficios de Dolarones + brillo + validación de 10 dígitos
+    // Acordeón de beneficios de Dolarones + brillo de la tarjeta (entrar y el saldo viven en socio.js)
     const dolAcc = document.getElementById("dolarones-accordion");
     const saldoBtns = docAll("[data-card-saldo-btn]");
     const desktopMQ = typeof matchMedia === "function" ? matchMedia("(min-width: 900px)") : null;
@@ -1544,10 +1544,6 @@
     }
     bindSheen(faceFront);
     bindSheen(faceBack);
-    if (typeof document.addEventListener === "function") {
-      document.addEventListener("dolaron:bind-sheen", (ev) => bindSheen(ev.detail && ev.detail.node));
-    }
-
     const mdesc = document.querySelector(".member-desc");
     if (mdesc && faceFront && typeof ResizeObserver === "function") {
       const parts = mdesc.querySelectorAll(".md-part");
@@ -1561,29 +1557,6 @@
         new ResizeObserver(fitMemberDesc).observe(faceFront);
         if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitMemberDesc);
       }
-    }
-
-    const phoneForm = document.getElementById("acc-sms-form");
-    const phoneIn = document.getElementById("acc-phone");
-    const phoneMsg = document.getElementById("phone-msg");
-    if (phoneForm && phoneIn && phoneMsg) {
-      phoneIn.addEventListener("input", () => { phoneMsg.textContent = ""; phoneIn.removeAttribute("aria-invalid"); });
-      phoneForm.addEventListener("submit", (ev) => {
-        ev.preventDefault();
-        const digits = String(phoneIn.value || "").trim();
-        if (!/^[0-9]{10}$/.test(digits)) {
-          phoneMsg.textContent = "Escribe los 10 dígitos de tu celular.";
-          phoneIn.setAttribute("aria-invalid", "true");
-          phoneIn.focus();
-          return;
-        }
-        phoneMsg.textContent = "";
-        const loginEv = new CustomEvent("dolaron:demo-login", { cancelable: true, detail: { phone: digits } });
-        document.dispatchEvent(loginEv);
-        if (!loginEv.defaultPrevented) {
-          phoneMsg.textContent = "Para entrar a tu monedero real, visita dolarones.eldolaron.com.";
-        }
-      });
     }
   }
 })();

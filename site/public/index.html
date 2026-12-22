@@ -67,7 +67,7 @@
   </script>
   <script src="motion.js" defer></script>
   <script src="catalogo.js" defer></script>
-  <script src="demo-socio.js" defer></script>
+  <script src="socio.js" defer></script>
 </head>
 <body class="home-page">
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">
@@ -132,7 +132,7 @@
       </form>
 
       <div class="header-right">
-        <button type="button" class="saldo-chip" id="saldo-chip" hidden aria-haspopup="dialog" aria-label="Mis Dolarones: 145 disponibles. Mostrar mi código">145 D</button>
+        <button type="button" class="saldo-chip" id="saldo-chip" hidden aria-haspopup="dialog">···</button>
         <button type="button" class="cart-bag-btn" data-open-cart aria-haspopup="dialog" aria-label="Abrir tu carrito">
           <svg width="20" height="20" aria-hidden="true"><use href="#ico-cart"/></svg>
           <span class="cart-badge" data-cart-count>0</span>
@@ -161,100 +161,67 @@
       </div>
     </section>
 
-    <!-- 4. MONEDERO DE SOCIO (TARJETA DE DOS CARAS + BENEFICIOS COLAPSADOS) -->
+    <!-- 4. MONEDERO DE SOCIO (#1201: monedero real; lo maneja socio.js) -->
     <div class="top-highlight" id="top-highlight">
+      <!-- Antes de pintar: si este navegador ya entró, la tarjeta no aparece y no hay brinco al cargar. -->
+      <script>try{if(localStorage.getItem("socio-dolaron")||sessionStorage.getItem("socio-dolaron"))document.documentElement.classList.add("socio-conocido")}catch(e){}</script>
       <div class="wrap dolarones-wrap">
         <section id="dolarones" class="dolarones-panel" aria-labelledby="dolarones-title">
           <div class="dolarones-head">
-            <h2 id="dolarones-title" class="section-title-sm">Tu monedero de socio</h2>
-          </div>
-
-          <!-- Solo del demo (lo muestra demo-socio.js) -->
-          <div class="proto-bar" data-prototype-only hidden>
-            <span class="proto-label">Demo (Dolarones simulados):</span>
-            <div class="proto-controls">
-              <div class="card-role-switch" role="group" aria-label="Vista previa de tarjeta">
-                <button type="button" class="role-pill" data-card-role="guest" aria-pressed="true">No socio</button>
-                <button type="button" class="role-pill" data-card-role="member" aria-pressed="false">Recién entró</button>
-                <button type="button" class="role-pill" data-card-role="returning" aria-pressed="false">Socio que regresa</button>
-              </div>
-            </div>
+            <h2 id="dolarones-title" class="section-title-sm" tabindex="-1">Tu monedero de socio</h2>
           </div>
 
           <div class="flip-scene">
             <div class="flip-card" id="member-card">
-              <!-- FRENTE: NO SOCIO CON CAMPO DE CELULAR DENTRO -->
+              <!-- FRENTE: ENTRAR CON CELULAR Y CÓDIGO SMS -->
               <div class="flip-face flip-front" id="card-face-front">
                 <div class="member-sheen" aria-hidden="true"></div>
                 <div class="member-top">
                   <span class="card-logo-slot"><img class="card-brand-logo" src="assets/el-dolaron-logo.webp" width="124" height="32" alt="El Dolarón"></span>
                   <span class="member-chip">1 D = $1.00 MXN</span>
                 </div>
-                <div class="member-mid">
+                <div class="member-mid" id="front-mid">
                   <strong class="member-big">Gana 10 Dolarones</strong>
                   <span class="member-desc"><span class="md-part">por cada $100 completos</span><span class="md-sep" aria-hidden="true"> · </span><span class="md-part">entra o regístrate con tu celular</span></span>
+                </div>
+                <div class="member-mid" id="front-alt" hidden>
+                  <strong class="member-big" id="front-alt-title"></strong>
+                  <span class="member-desc-alt" id="front-alt-text"></span>
                 </div>
 
                 <form class="card-sms-form" id="acc-sms-form" novalidate>
                   <label class="sr-only" for="acc-phone">Tu número celular a 10 dígitos</label>
-                  <input id="acc-phone" type="tel" inputmode="numeric" autocomplete="tel-national" pattern="[0-9]{10}" maxlength="10" placeholder="Tu celular (10 dígitos)" aria-describedby="phone-msg">
-                  <button type="submit" class="card-sms-submit">Entrar</button>
+                  <input id="acc-phone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="10" placeholder="Tu celular (10 dígitos)" aria-describedby="phone-msg sms-consent">
+                  <button type="submit" class="card-sms-submit" id="acc-enviar">Entrar</button>
+                </form>
+                <form class="card-sms-form" id="acc-code-form" novalidate hidden>
+                  <label class="sr-only" for="acc-otp">Código de 6 dígitos que llegó por SMS</label>
+                  <input id="acc-otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Código de 6 dígitos" aria-describedby="phone-msg">
+                  <button type="submit" class="card-sms-submit" id="acc-verificar">Confirmar</button>
                 </form>
               </div>
 
-              <!-- REVERSO: SOCIO REGISTRADO (CÓDIGO DE BARRAS + QR + SALDO) -->
+              <!-- REVERSO: SOCIO (SALDO Y CÓDIGO PARA CAJA) -->
               <div class="flip-face flip-back" id="card-face-back" inert>
                 <div class="member-sheen" aria-hidden="true"></div>
                 <div class="member-top">
                   <span class="card-logo-slot"><img class="card-brand-logo" src="assets/el-dolaron-logo.webp" width="124" height="32" alt="El Dolarón"></span>
-                  <span class="member-tag">SOCIO</span>
+                  <span class="member-tag">SOCIO&nbsp;<span id="socio-numero"></span></span>
                 </div>
 
-                <div class="pass-codes-box">
-                  <div class="pass-barcode-col">
-                    <svg class="barcode-svg" viewBox="0 0 220 46" preserveAspectRatio="none" role="img" aria-label="Código de barras DOL-842-915">
-                      <rect width="220" height="46" fill="#FFFFFF"/>
-                      <g fill="#16366B">
-                        <rect x="6" y="3" width="4" height="40"/><rect x="13" y="3" width="2" height="40"/><rect x="18" y="3" width="6" height="40"/>
-                        <rect x="28" y="3" width="2" height="40"/><rect x="33" y="3" width="5" height="40"/><rect x="42" y="3" width="3" height="40"/>
-                        <rect x="49" y="3" width="6" height="40"/><rect x="59" y="3" width="2" height="40"/><rect x="64" y="3" width="4" height="40"/>
-                        <rect x="72" y="3" width="2" height="40"/><rect x="78" y="3" width="6" height="40"/><rect x="88" y="3" width="3" height="40"/>
-                        <rect x="95" y="3" width="5" height="40"/><rect x="104" y="3" width="2" height="40"/><rect x="110" y="3" width="4" height="40"/>
-                        <rect x="118" y="3" width="6" height="40"/><rect x="128" y="3" width="2" height="40"/><rect x="133" y="3" width="5" height="40"/>
-                        <rect x="142" y="3" width="3" height="40"/><rect x="149" y="3" width="6" height="40"/><rect x="159" y="3" width="2" height="40"/>
-                        <rect x="165" y="3" width="4" height="40"/><rect x="173" y="3" width="6" height="40"/><rect x="183" y="3" width="2" height="40"/>
-                        <rect x="189" y="3" width="5" height="40"/><rect x="198" y="3" width="3" height="40"/><rect x="205" y="3" width="6" height="40"/>
-                      </g>
-                    </svg>
-                    <div class="pass-code-line">
-                      <strong id="cash-code">DOL-842-915</strong>
-                      <span id="cash-timer">05:00 min</span>
-                    </div>
-                  </div>
-                  <div class="pass-qr-col" aria-label="Código QR para caja">
-                    <svg class="qr-svg" viewBox="0 0 36 36" role="img" aria-label="QR DOL-842-915">
-                      <rect width="36" height="36" fill="#FFFFFF"/>
-                      <g fill="#16366B">
-                        <path d="M2 2h10v10H2V2zm2 2v6h6V4H4zm2 2h2v2H6V6z"/>
-                        <path d="M24 2h10v10H24V2zm2 2v6h6V4h-6zm2 2h2v2h-2V6z"/>
-                        <path d="M2 24h10v10H2V24zm2 2v6h6v-6H4zm2 2h2v2H6v-2z"/>
-                        <rect x="14" y="2" width="2" height="2"/><rect x="18" y="2" width="4" height="2"/><rect x="14" y="6" width="4" height="2"/><rect x="20" y="8" width="2" height="4"/>
-                        <rect x="2" y="14" width="2" height="4"/><rect x="6" y="14" width="4" height="2"/><rect x="12" y="14" width="4" height="4"/><rect x="18" y="14" width="2" height="2"/><rect x="22" y="14" width="4" height="2"/><rect x="28" y="14" width="6" height="2"/>
-                        <rect x="4" y="18" width="2" height="4"/><rect x="8" y="18" width="2" height="4"/><rect x="14" y="20" width="4" height="2"/><rect x="20" y="18" width="4" height="4"/><rect x="26" y="18" width="4" height="2"/><rect x="32" y="18" width="2" height="4"/>
-                        <rect x="14" y="24" width="2" height="6"/><rect x="18" y="24" width="6" height="2"/><rect x="26" y="22" width="4" height="4"/><rect x="32" y="24" width="2" height="4"/>
-                        <rect x="18" y="28" width="2" height="6"/><rect x="22" y="28" width="4" height="2"/><rect x="28" y="28" width="6" height="4"/><rect x="22" y="32" width="4" height="2"/>
-                      </g>
-                    </svg>
-                  </div>
+                <div class="pass-cta">
+                  <span class="pass-name" id="socio-nombre"></span>
+                  <button type="button" class="btn btn-yellow" id="mostrar-codigo">Mostrar mi código para caja</button>
                 </div>
 
                 <div class="member-foot-actions">
                   <div class="card-balance">
-                    <span class="card-balance-lbl">Saldo</span>
-                    <span class="card-balance-row"><strong class="card-balance-val">145 D</strong><span class="card-balance-eq">= $145 MXN</span></span>
+                    <span class="card-balance-lbl">Saldo disponible</span>
+                    <span class="card-balance-row"><strong class="card-balance-val" id="saldo-valor"></strong><span class="card-balance-eq" id="saldo-pesos"></span></span>
+                    <span class="card-balance-pend" id="saldo-pendiente" hidden></span>
                   </div>
                   <button type="button" class="card-saldo-btn is-back-btn" data-card-saldo-btn aria-expanded="false" aria-controls="dolarones-accordion">
-                    <span>Movimientos</span>
+                    <span>Detalle de tu saldo</span>
                     <span class="acc-arrow" aria-hidden="true">▾</span>
                   </button>
                 </div>
@@ -263,8 +230,49 @@
           </div>
 
           <div class="card-under" id="card-under">
-            <p class="card-msg" id="phone-msg" aria-live="polite"></p>
-            <a class="card-privacy-link" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Ir al portal Dolarones ↗</a>
+            <p class="card-msg" id="phone-msg" role="status" aria-live="polite"></p>
+
+            <div class="under-block" id="under-phone">
+              <p class="card-consent" id="sms-consent">Al continuar aceptas recibir un SMS de verificación y el tratamiento de tu número según el <button type="button" class="link-btn" data-legal="aviso">aviso de privacidad</button>.</p>
+              <label class="card-check"><input type="checkbox" id="acc-recordar" checked><span>Mantener mi sesión (desmárcalo en un equipo compartido)</span></label>
+            </div>
+
+            <div class="under-block under-actions" id="under-code" hidden>
+              <button type="button" class="btn btn-ghost" id="acc-reenviar">Reenviar código</button>
+              <button type="button" class="btn btn-ghost" id="acc-cambiar">Cambiar número</button>
+            </div>
+
+            <form class="under-block registro-form" id="registro-form" hidden>
+              <p class="card-consent">Completa tu membresía. El registro es gratuito y voluntario.</p>
+              <label for="reg-nombre">Tu nombre</label>
+              <input id="reg-nombre" autocomplete="name" minlength="2" maxlength="80" required>
+              <div class="under-block" id="reg-referido-campo" hidden>
+                <label for="reg-referido">Código de quien te invitó (opcional)</label>
+                <input id="reg-referido" autocomplete="off" autocapitalize="characters" maxlength="20" placeholder="Ej. DOL42K">
+                <p class="card-consent">Con su código recibes 50 D al unirte.</p>
+              </div>
+              <label class="card-check"><input type="checkbox" id="reg-acepta" required><span>Tengo 18 años o más y acepto las bases de Dolarones y el aviso de privacidad que aparecen abajo.</span></label>
+              <p class="card-consent"><button type="button" class="link-btn" data-legal="bases">Leer las bases</button> · <button type="button" class="link-btn" data-legal="aviso">Leer el aviso de privacidad</button></p>
+              <button type="submit" class="btn btn-navy" id="reg-enviar">Crear mi membresía</button>
+              <button type="button" class="link-btn" data-salir>Cerrar sesión</button>
+            </form>
+
+            <div class="under-block under-actions" id="under-falla" hidden>
+              <button type="button" class="btn btn-navy" id="acc-reintentar">Reintentar</button>
+              <a class="btn btn-ghost" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Abrir el portal Dolarones ↗</a>
+            </div>
+
+            <div class="under-block" id="socio-extra" hidden>
+              <!-- #1195: solo si el socio aceptó una versión anterior de las bases. -->
+              <div class="bases-nuevas" id="bases-nuevas" hidden>
+                <details id="bases-nuevas-detalle">
+                  <summary>Actualizamos las bases del programa</summary>
+                  <p id="texto-bases-nuevas" class="texto-legal" tabindex="0" aria-label="Bases vigentes del programa Dolarones"></p>
+                </details>
+                <p id="bases-nuevas-nota" class="card-consent">Al mostrar tu código aceptas las bases vigentes.</p>
+              </div>
+              <p class="card-msg is-info" id="socio-msg" role="status" aria-live="polite"></p>
+            </div>
           </div>
 
           <!-- DISPARADOR COLAPSADO DE BENEFICIOS Y PROMOS AL REGISTRARTE (SOLO EN NO SOCIO) -->
@@ -279,13 +287,16 @@
               <div class="accordion-panel">
                 <!-- Estado con sesión (Socio) -->
                 <div class="acc-pane" id="acc-pane-auth" hidden>
+                  <h3 class="acc-title">Detalle de tu saldo</h3>
+                  <ul class="lotes" id="saldo-lotes"></ul>
+                  <p class="acc-consent" id="saldo-minimo" hidden>El regalo de apertura se usa en tickets de $1,000 MXN o más antes de descontar Dolarones. Lo ganado por compras no tiene ese mínimo.</p>
                   <dl class="acc-specs">
                     <div><dt>Acumulación</dt><dd class="spec-fig">10 D</dd><dd class="spec-detail">por cada $100 completos en efectivo o con tarjeta</dd></div>
                     <div><dt>Vigencia</dt><dd class="spec-fig"><b>12</b> <span>meses</span></dd><dd class="spec-detail">como socio registrado</dd></div>
                   </dl>
                   <div class="acc-actions">
-                    <button type="button" class="btn btn-ghost" id="btn-regen-code" data-regen>Renovar código</button>
                     <a class="acc-portal-link" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Ver recibos y apartados en el portal ↗</a>
+                    <button type="button" class="btn btn-ghost" data-salir>Cerrar sesión</button>
                   </div>
                 </div>
 
@@ -297,7 +308,7 @@
                     <div><dt>Sin registro, en un vale</dt><dd class="spec-fig">5 D</dd><dd class="spec-detail">Si compras sin registrarte, te damos un vale impreso con 5 Dolarones por cada $100. Úsalo desde tu siguiente compra; vence a los 30 días.</dd></div>
                     <div><dt>Invita a alguien</dt><dd class="spec-fig">+50 D</dd><dd class="spec-detail">Si te registras con el código de un socio recibes 50 Dolarones por 30 días. Con tu primera compra de $150 o más en dinero, tú y quien te invitó reciben 25 Dolarones más.</dd></div>
                   </dl>
-                  <p class="acc-consent">Mayores de 18 años · Consulta las bases completas en el <a href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">portal Dolarones ↗</a></p>
+                  <p class="acc-consent">Mayores de 18 años · <button type="button" class="link-btn" data-legal="bases">Consulta las bases completas</button></p>
                 </div>
               </div>
             </div>
@@ -656,7 +667,7 @@
     </div>
   </dialog>
 
-  <!-- Sheet: Mis Dolarones (socio que regresa; llenado por demo-socio.js) -->
+  <!-- Sheet: Mis Dolarones (socio que regresa; socio.js mueve aquí el reverso y el detalle) -->
   <dialog class="sheet-dialog" id="sheet-dolarones" aria-labelledby="dol-sheet-title">
     <div class="sheet-box">
       <div class="sheet-head">
@@ -667,6 +678,40 @@
         <div class="sheet-card" id="sheet-card-slot"></div>
         <div class="sheet-detail" id="sheet-detail"></div>
       </div>
+    </div>
+  </dialog>
+
+  <!-- Pase para caja: mismo dibujo que el del portal (app/public/portal.js) para que la caja lo lea. -->
+  <dialog class="sheet-dialog" id="codigo-dialogo" aria-labelledby="codigo-title">
+    <div class="sheet-box">
+      <div class="sheet-head">
+        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="codigo-title">Tu pase para caja</h3></div>
+        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+      </div>
+      <div class="sheet-body codigo-body">
+        <p class="codigo-msg" id="codigo-msg" role="status" aria-live="polite"></p>
+        <section id="codigo-panel" hidden aria-label="Código para escanear">
+          <div id="codigo-qr" role="img" aria-label="Código QR de tu membresía"></div>
+          <div id="codigo-barras" role="img" aria-label="Código de barras de tu membresía"></div>
+          <p id="codigo-legible"></p>
+          <p id="codigo-importe"></p>
+          <div class="codigo-barra-pista" aria-hidden="true"><div id="codigo-barra-fill"></div></div>
+          <p id="codigo-tiempo"></p>
+          <p class="sheet-note">Un solo uso para gastar. No compartas este código. Si vence, genera otro.</p>
+        </section>
+        <button type="button" class="btn btn-navy" id="codigo-renovar">Renovar código</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Bases y aviso de privacidad (textos de /api/portal/config) -->
+  <dialog class="sheet-dialog" id="legal-dialogo" aria-labelledby="legal-title">
+    <div class="sheet-box">
+      <div class="sheet-head">
+        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="legal-title"></h3></div>
+        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+      </div>
+      <div class="sheet-body"><p class="texto-legal" id="legal-texto"></p></div>
     </div>
   </dialog>
 
