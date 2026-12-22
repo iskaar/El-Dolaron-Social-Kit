@@ -993,7 +993,16 @@
   function pintarRecien(piezas) {
     if (!recienPendiente) return;
     recienPendiente = false;
-    const lista = recien.querySelector("ul");
+    const lista = recien.querySelector(".recien-list");
+    const grande = recien.querySelector(".recien-grande");
+    // La grande es la primera con recorte; si ninguna tiene, la primera. Las demás quedan en su orden.
+    const acomodar = () => {
+      if (!grande.firstElementChild) {
+        const li = lista.querySelector(".con-recorte")?.closest("li") || lista.firstElementChild;
+        if (li) grande.append(li);
+      }
+      recien.hidden = !grande.firstElementChild;
+    };
     const vistas = new Set();
     for (const pieza of sinFiltrar() ? piezas : []) {
       const nombre = pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre;
@@ -1010,7 +1019,7 @@
       if (pieza.recorte) img.className = "con-recorte";
       img.addEventListener("error", () => {
         if (pieza.recorte && img.src === pieza.recorte) { img.className = ""; img.src = pieza.foto; return; }
-        li.remove(); recien.hidden = !lista.children.length;
+        li.remove(); acomodar();
       });
       img.src = pieza.recorte || pieza.foto;
       boton.append(img, el("b", "", nombre), el("span", "", precio(pieza.precio)));   // el nombre solo se ve en la pieza grande
@@ -1019,7 +1028,7 @@
       lista.append(li);
       if (vistas.size === 5) break;
     }
-    recien.hidden = !vistas.size;
+    acomodar();
   }
 
   function pintar() {

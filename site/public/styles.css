@@ -244,7 +244,7 @@ section[id] { scroll-margin-top: 88px; }
 .hero-copy { min-width: 0; }
 .hero-title {
   font-family: var(--display); font-variation-settings: var(--display-axes);
-  font-weight: 900; font-size: clamp(30px, 3.6vw, 46px); line-height: 1.04; letter-spacing: -.02em;
+  font-weight: 900; font-size: clamp(38px, 4.3vw, 62px); line-height: 1.04; letter-spacing: -.02em;
 }
 .hero-title em { display: block; color: var(--yellow); font-style: normal; }
 .hero-sub { margin-top: 10px; font-size: 16px; color: rgb(255 255 255 / .9); max-width: 52ch; }
@@ -253,17 +253,15 @@ section[id] { scroll-margin-top: 88px; }
 /* «Recién llegado»: la pieza más nueva en grande y cuatro chicas; las alturas son fijas para que nada brinque al cargar. */
 .recien { min-width: 0; }
 .home-page .recien-title { font-size: 20px; line-height: 24px; color: var(--yellow); margin-bottom: 6px; }
-.recien-list {
-  display: grid; grid-template-columns: minmax(0, 2.2fr) repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, 195px);
-  gap: 10px; padding: 4px; margin-inline: -4px;
-}
-.recien-list:empty { background: rgb(255 255 255 / .07); border-radius: var(--r-md); margin-inline: 0; }
-.recien-list li { min-width: 0; min-height: 0; animation: recien-entra 260ms var(--ease-out-quart) both; }
-.recien-list li:first-child { grid-row: 1 / span 2; }
-.recien-list li:nth-child(2) { animation-delay: 35ms; }
-.recien-list li:nth-child(3) { animation-delay: 70ms; }
-.recien-list li:nth-child(4) { animation-delay: 105ms; }
-.recien-list li:nth-child(5) { animation-delay: 140ms; }
+.recien-escena { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 10px; padding: 4px; margin-inline: -4px; }
+.recien-grande { display: grid; grid-template-rows: 400px; }
+.recien-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, 195px); gap: 10px; }
+.recien-grande:empty, .recien-list:empty { background: rgb(255 255 255 / .07); border-radius: var(--r-md); }
+.recien-escena li { min-width: 0; min-height: 0; animation: recien-entra 260ms var(--ease-out-quart) both; }
+.recien-list li:nth-child(1) { animation-delay: 35ms; }
+.recien-list li:nth-child(2) { animation-delay: 70ms; }
+.recien-list li:nth-child(3) { animation-delay: 105ms; }
+.recien-list li:nth-child(4) { animation-delay: 140ms; }
 @keyframes recien-entra { from { opacity: 0; transform: translateY(12px); } }
 .recien-item {
   width: 100%; height: 100%; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden;
@@ -275,31 +273,33 @@ section[id] { scroll-margin-top: 88px; }
 .recien-item img.con-recorte { object-fit: contain; padding: 8px; background: var(--white); filter: drop-shadow(0 6px 10px rgb(13 34 71 / .18)); }
 .recien-item b { display: none; }
 .recien-item span { grid-area: 2 / 1 / 3 / -1; font-family: var(--stamp); font-size: 19px; line-height: 28px; }
-.recien-list li:first-child .recien-item { border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
-.recien-list li:first-child img.con-recorte { padding: 28px; }
-.recien-list li:first-child span {
+.recien-grande .recien-item { border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
+.recien-grande img, .recien-grande img.con-recorte { object-fit: contain; padding: 24px; background: var(--mist); }
+.recien-grande span {
   grid-area: 2 / 1; padding: 8px 18px; border-radius: 0 var(--r-lg) 0 0;
   background: var(--yellow); font-size: clamp(38px, 4vw, 52px); line-height: 1;
 }
-.recien-list li:first-child b {
-  display: block; grid-area: 2 / 2; align-self: center; padding: 0 14px; text-align: left;
-  font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.recien-grande b {
+  grid-area: 2 / 2; align-self: center; padding: 0 12px; text-align: left; font-size: 14px; line-height: 1.25; font-weight: 700;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
 
+/* En dos columnas el titular va en cuatro renglones a propósito, nunca en tres. */
+@media (min-width: 900px) { .hero-title { max-width: 7em; } }
 @media (max-width: 899.98px) { .hero-compact { grid-template-columns: minmax(0, 1fr); gap: 14px; } }
 @media (max-width: 760px) {
   .hero-title { font-size: clamp(25px, 7.4vw, 30px); }
   .hero-sub { font-size: 15px; }
   .hero-sub-extra { display: none; }
   .hero-actions .btn { flex: 1 1 120px; padding-inline: 12px; font-size: 14.5px; }
+  .recien-escena { grid-template-columns: minmax(0, 1fr); padding: 0; margin-inline: 0; }
+  .recien-grande { grid-template-rows: 290px; }
+  .recien-grande span { font-size: 38px; padding: 8px 14px; }
+  .recien-grande img, .recien-grande img.con-recorte { padding: 16px; }
   .recien-list {
-    grid-template-columns: repeat(4, 92px); grid-template-rows: 290px 120px;
+    grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 92px; grid-template-rows: 120px; padding: 4px; margin-inline: -4px;
     position: relative; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / .4) transparent;
   }
-  /* La grande ocupa el ancho de la pantalla y se queda quieta mientras las chicas se deslizan. */
-  .recien-list li:first-child { grid-area: 1 / 1 / 2 / -1; position: sticky; left: 0; width: calc(100vw - 32px); }
-  .recien-list li:first-child span { font-size: 38px; padding: 8px 14px; }
-  .recien-list li:first-child img.con-recorte { padding: 20px; }
 }
 
 /* =========================================================
