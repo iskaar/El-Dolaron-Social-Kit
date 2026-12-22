@@ -119,9 +119,20 @@
   const fechaCorta = (iso) => { const [, m, d] = iso.split("-"); return `${Number(d)} de ${MESES[Number(m) - 1]}`; };
 
   // La línea única de «cómo se compra» de la ficha.
-  function lineaApartado(pieza, ahora = Date.now()) {
-    const paga = pieza.precio < APARTADO ? "Se paga completa al apartar." : `Apártala con ${precio(APARTADO)} por 7 días.`;
-    return `${paga} Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes ${fechaCorta(viernesDeEnvio(ahora))} (envío nacional gratis desde ${precio(ENVIO_GRATIS_DESDE)}; si no, ${precio(ENVIO_COSTO)}).`;
+  function lineaApartado(pieza) {
+    return pieza.precio < APARTADO ? "Se paga completa al apartar." : `Apártala con ${precio(APARTADO)} y te la guardamos 7 días.`;
+  }
+
+  // Entrega estimada (Isaac, 22/12/2026): donde ya está, se recoge; en otra tienda llega 24 horas después de la compra; por envío, el viernes.
+  const TIENDAS = ["Soledad", "Coronel Romero", "Avenida Salk"];
+  function entregas(pieza, ahora = Date.now()) {
+    const aqui = TIENDAS.filter((t) => (pieza.tiendas || []).includes(t));
+    const otras = aqui.length ? TIENDAS.filter((t) => !aqui.includes(t)) : [];
+    return [
+      [aqui.length ? `Recoger en ${aqui.join(" o ")}` : "Recoger donde está la pieza", "Ya está en la tienda"],
+      ...(aqui.length === TIENDAS.length ? [] : [[otras.length ? `Recoger en ${otras.join(" o ")}` : "Recoger en otra tienda", "24 horas después de tu compra"]]),
+      ["Envío nacional", `Sale el viernes ${fechaCorta(viernesDeEnvio(ahora))}. ${precio(ENVIO_COSTO)}, gratis desde ${precio(ENVIO_GRATIS_DESDE)}`],
+    ];
   }
 
   // Horario por día (0 = domingo): [abre, cierra] en horas de tienda (SLP, UTC-6 fijo); sin par, cerrado ese día.
@@ -210,12 +221,34 @@
 
   const textoPiezas = (n) => `${n} ${n === 1 ? "pieza" : "piezas"}`;
 
-  if (typeof module !== "undefined") module.exports = { textoPiezas, precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
+  // Anaquel de la portada: una pieza por departamento y vuelta a empezar, para que se vea qué vende la tienda.
+  // Dentro de cada uno van antes las que traen marca y precio de lista; sin nombres repetidos.
+  const EN_ANAQUEL = 7;
+  function surtido(piezas) {
+    const nombres = new Set();
+    const departamentos = new Map();
+    for (const p of Array.isArray(piezas) ? piezas : []) {
+      if (!/^https?:\/\//.test(p.recorte || "") || nombres.has(p.nombre)) continue;
+      nombres.add(p.nombre);
+      if (!departamentos.has(p.categoria)) departamentos.set(p.categoria, []);
+      departamentos.get(p.categoria).push(p);
+    }
+    const peso = (p) => Number(Boolean(p.marca)) + Number(p.precio_lista > p.precio);
+    const filas = [...departamentos.values()].map((f) => f.sort((a, b) => peso(b) - peso(a)));
+    const mezcla = [];
+    for (let i = 0; filas.some((f) => f[i]); i++) for (const f of filas) if (f[i]) mezcla.push(f[i]);
+    return mezcla;
+  }
+
+  if (typeof module !== "undefined") module.exports = { surtido, textoPiezas, precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, entregas, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
     TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe, estadoSucursal, SUCURSALES, promoVigente };
 
   // Los precios con su precio de lista tachado, igual en tarjetas y visor.
   function pintarPrecio(nodo, pieza) {
-    nodo.textContent = precio(pieza.precio);
+    const etiqueta = document.createElement("strong");   // la etiqueta amarilla: siempre y solo el precio
+    etiqueta.className = "etiqueta";
+    etiqueta.textContent = precio(pieza.precio);
+    nodo.replaceChildren(etiqueta);
     if (pieza.precio_lista > pieza.precio) {
       const lista = document.createElement("s");
       const aviso = document.createElement("span");
@@ -329,7 +362,6 @@
         lista.append(li);
       }
       seccion.hidden = false;
-      if (typeof registrarMiniaturas === "function") registrarMiniaturas(conFoto);
     } catch {}
   }
   const destacados = typeof document !== "undefined" && document.getElementById("buscados");
@@ -373,6 +405,7 @@
   const selloUltima = root.querySelector(".piece-dialog-stamp");
   const botonZoom = root.querySelector(".ficha-zoom");
   const pista = root.querySelector(".ficha-pista");
+  const entrega = root.querySelector(".ficha-entrega");
   const compra = root.querySelector(".ficha-compra");
   const precioBarra = root.querySelector(".ficha-barprecio");
   const botonComprar = root.querySelector(".ficha-comprar");
@@ -552,7 +585,10 @@
   function guardarCarrito() {
     try { localStorage.setItem(CLAVE_CARRITO, JSON.stringify(carrito)); } catch {}
     if (carritoN) carritoN.textContent = `Carrito (${carrito.length})`;
-    for (const badge of docAll("[data-cart-count]")) badge.textContent = String(carrito.length);
+    for (const badge of docAll("[data-cart-count]")) {
+      badge.textContent = String(carrito.length);
+      if (badge.classList.contains("cart-badge")) badge.hidden = !carrito.length;   // el cero no se anuncia
+    }
   }
   function pulsarCarrito() {
     for (const badge of docAll("[data-cart-count]")) {
@@ -797,6 +833,12 @@
     }
     if (precioBarra) precioBarra.textContent = precio(pieza.precio);
     if (selloUltima) selloUltima.hidden = pieza.ultima !== true;   // lo decide el servidor; sin el campo no se muestra nada
+    if (entrega) entrega.replaceChildren(...entregas(pieza).map(([donde, cuando]) => {
+      const fila = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = donde; dd.textContent = cuando;
+      fila.append(dt, dd);
+      return fila;
+    }));
     if (compra) compra.textContent = lineaApartado(pieza);
     if (avisoFicha) avisoFicha.textContent = "";
     if (botonDudas) botonDudas.href = enlaceLoQuiero(pieza);
@@ -862,7 +904,7 @@
       if (!dialog.open || indiceActual() !== i) return;
     }
     if (j < 0 || j >= cargadas.length) { pintarNav(); return; }
-    if (!focoAnterior?.classList?.contains("recien-item")) focoAnterior = cargadas[j].boton;   // desde el banner no se salta al catálogo
+    if (!focoAnterior?.classList?.contains("anaquel-pieza")) focoAnterior = cargadas[j].boton;   // desde el anaquel no se salta al catálogo
     fotoOrigen = null;   // el cierre ya no vuelve a la miniatura que abrió la ficha
     reiniciarZoom();
     pintarVisor(cargadas[j].pieza);
@@ -938,7 +980,8 @@
     const body = el("div", "piece-body");
     // ponytail: la ropa se captura sin nombre propio; hasta tener marca/equipo dice «Ropa americana».
     body.append(el("h3", "", pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre));
-    if (pieza.marca) body.append(el("p", "piece-brand", pieza.marca));
+    // La marca va aparte solo si el nombre no la dice ya («Agenda Moleskine»).
+    if (pieza.marca && !String(pieza.nombre).toLowerCase().includes(pieza.marca.toLowerCase())) body.append(el("p", "piece-brand", pieza.marca));
     if (pieza.talla) body.append(el("p", "piece-size", `Talla ${pieza.talla}`));
     const price = el("p", "piece-price");
     pintarPrecio(price, pieza);
@@ -1043,56 +1086,50 @@
     titulo.textContent = busqueda ? `Resultados para «${busqueda}»` : partes.join(" · ") || "Lo nuevo en tienda";
   }
 
-  // «Recién llegado» del banner: piezas de la primera carga sin filtros, sin otra petición.
-  const recien = typeof document.getElementById === "function" ? document.getElementById("recien") : null;
-  let recienPendiente = Boolean(recien);
+  // El anaquel de la portada: lo más nuevo con recorte, de varios departamentos. Va aparte del catálogo: si falla, solo se oculta.
+  const anaquel = typeof document.getElementById === "function" ? document.getElementById("anaquel") : null;
   const sinFiltrar = () => !busqueda && !elegido.categoria && !hayFiltros();
-  function pintarRecien(piezas) {
-    if (!recienPendiente) return;
-    recienPendiente = false;
-    const lista = recien.querySelector(".recien-list");
-    const grande = recien.querySelector(".recien-grande");
-    // La grande es la primera con recorte; si ninguna tiene, la primera. Las demás quedan en su orden.
-    const acomodar = () => {
-      if (!grande.firstElementChild) {
-        const li = lista.querySelector(".con-recorte")?.closest("li") || lista.firstElementChild;
-        if (li) grande.append(li);
-      }
-      recien.hidden = !grande.firstElementChild;
-      lista.hidden = !lista.firstElementChild;   // con una sola pieza, la grande ocupa la fila
-    };
-    const vistas = new Set();
-    const elegibles = (sinFiltrar() ? piezas : []).filter((pieza) => {
-      const clave = `${pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre}|${pieza.precio}`;
-      if (vistas.has(clave) || !/^https?:\/\//.test(pieza.foto || "")) return false;
-      vistas.add(clave);
-      return true;
-    });
-    // Caben cinco; las demás esperan para tapar el hueco de una foto rota.
+  const pedirPiezas = async (consulta) => {
+    const r = await fetch(`${base}/api/catalogo?${consulta}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  };
+  async function pintarAnaquel() {
+    const lista = anaquel.querySelector(".anaquel-lista");
+    let fila = [];
+    try { fila = surtido((await pedirPiezas("recorte=1&dias=7")).piezas); } catch {}
     const agregar = () => {
-      const pieza = elegibles.shift();
+      const pieza = fila.shift();
       if (!pieza) return;
       const nombre = pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre;
       const li = el("li");
-      const boton = el("button", "recien-item");
+      const boton = el("button", "anaquel-pieza");
       boton.type = "button";
-      boton.setAttribute("aria-label", `${nombre}, ${precio(pieza.precio)}`);
       const img = new Image();
       img.alt = "";
       img.decoding = "async";
-      if (pieza.recorte) img.className = "con-recorte";
-      img.addEventListener("error", () => {
-        if (pieza.recorte && img.src === pieza.recorte) { img.className = ""; img.src = pieza.foto; return; }
-        li.remove(); agregar(); acomodar();
-      });
-      img.src = pieza.recorte || pieza.foto;
-      boton.append(img, el("b", "", nombre), el("span", "", precio(pieza.precio)));   // el nombre solo se ve en la pieza grande
+      // Los recortes traen 24 px de aire abajo: se bajan para que la pieza se apoye en el anaquel.
+      img.addEventListener("load", () => { img.style.translate = `0 ${(2400 / img.naturalHeight).toFixed(2)}%`; li.classList.add("is-puesta"); });
+      img.addEventListener("error", () => { li.remove(); agregar(); if (!lista.firstElementChild) anaquel.hidden = true; });   // la siguiente tapa el hueco
+      const foto = el("span", "anaquel-foto");
+      foto.append(img);
+      const rotulo = el("span", "anaquel-rotulo");
+      rotulo.append(el("b", "etiqueta", precio(pieza.precio)), el("span", "anaquel-nombre", nombre));
+      boton.append(foto, rotulo);
       boton.addEventListener("click", () => abrirVisor(pieza, boton, img));
       li.append(boton);
       lista.append(li);
+      img.src = pieza.recorte;
     };
-    for (let i = 0; i < 5; i++) agregar();
-    acomodar();
+    for (let i = 0; i < EN_ANAQUEL; i++) agregar();
+    anaquel.hidden = !lista.firstElementChild;
+  }
+  // «96 piezas nuevas desde ayer»: el total real de las últimas 24 horas; sin dato (o con muy pocas) queda la frase fija.
+  async function pintarNuevas(nodo) {
+    try {
+      const n = Number((await pedirPiezas("dias=1")).total);
+      if (n >= 10) nodo.textContent = `${n} piezas nuevas desde ayer`;
+    } catch {}
   }
 
   function pintar() {
@@ -1100,13 +1137,10 @@
     for (const [clave, chip, calzado] of chipsCategoria) chip.setAttribute("aria-pressed", String(esCategoria(clave, calzado)));
     for (const [talla, chip] of chipsDeTalla) chip.setAttribute("aria-pressed", String(talla === elegido.talla));
     for (const [activo, chip] of chipsExtra) chip.setAttribute("aria-pressed", String(activo()));
-    for (const btn of docAll("[data-cat-jump]")) {
-      const k = btn.getAttribute("data-cat-jump") || "";
-      btn.setAttribute("aria-pressed", String(k === elegido.categoria));
-    }
-    for (const btn of docAll("[data-budget-jump]")) {
-      const idx = Number(btn.getAttribute("data-budget-jump"));
-      btn.setAttribute("aria-pressed", String(idx === elegido.banda));
+    for (const a of docAll("[data-cat-jump]")) {
+      const calzado = a.hasAttribute("data-calzado");
+      if (calzado) a.hidden = !clasifica;
+      a.setAttribute("aria-current", String(esCategoria(a.getAttribute("data-cat-jump"), calzado)));
     }
     if (tallaSelect) tallaSelect.value = elegido.talla;
     verFiltros();
@@ -1245,9 +1279,9 @@
       siguiente = data.siguiente || null;
       if (fantasma) grid.replaceChildren();
       if (filtros) { filtros.inert = false; filtros.classList.remove("is-reserved"); }
-      grid.append(...data.piezas.map(tarjeta));
-      registrarMiniaturas(data.piezas);
-      pintarRecien(data.piezas);
+      // Sin filtros, la primera página abre con las piezas que ya tienen recorte: son las mismas 24, solo cambia su orden.
+      const piezas = reiniciar && sinFiltrar() ? [...data.piezas].sort((a, b) => Boolean(b.recorte) - Boolean(a.recorte)) : data.piezas;
+      grid.append(...piezas.map(tarjeta));
       if (deseada) {   // Issue #590: solo coincidencia exacta; si no está, queda el mensaje de búsqueda vacía
         const pieza = data.piezas.find((x) => x.codigo === deseada);
         deseada = "";
@@ -1268,7 +1302,6 @@
       if (mio.signal.aborted && mio.signal.reason !== TIEMPO) return;   // otra búsqueda la reemplazó
       if (fantasma) { grid.replaceChildren(); if (filtros) filtros.hidden = true; }
       decirEstado("");
-      pintarRecien([]);
       if (!cargado) {
         chips.hidden = true;
         if (searchForm) searchForm.hidden = true;
@@ -1302,85 +1335,16 @@
     });
   }
 
-  // ---- Pasillos visuales por departamento y atajos de presupuesto (Issue #1008) ----
-  const miniaturasCat = new Map();   // categoria -> nodo .aisle-thumb
-  const conFotoCat = new Set();
-  const ICONOS_CAT = {
-    ropa: "M7 4l5 3 5-3 4 4-3 5-2-1v9H8v-9l-2 1-3-5 4-4Z",
-    accesorios: "M8 8V6a4 4 0 0 1 8 0v2h3v12H5V8h3Zm2 0h4V6a2 2 0 1 0-4 0v2Z",
-    belleza: "M10 3h4v3h2v15H8V6h2V3Zm0 7h4",
-    hogar: "M3 11l9-7 9 7v9h-6v-6H9v6H3v-9Z",
-    jardin: "M12 20v-7m0 0c0-4 3-7 7-7 0 4-3 7-7 7Zm0 0c0-4-3-7-7-7 0 4 3 7 7 7Z",
-    electronica: "M4 13a8 8 0 0 1 16 0v5a2 2 0 0 1-2 2h-2v-6h4m-16 0h4v6H6a2 2 0 0 1-2-2v-5Z",
-    juguetes: "M5 9h14v10H5V9Zm3-4h3v4H8V5Zm5 0h3v4h-3V5Z",
-    mascotas: "M7 15c0-3 2-5 5-5s5 2 5 5c0 2-1.5 4-5 4s-5-2-5-4Zm-2-5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm4-3a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm6 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm4 3a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z",
-    papeleria: "M5 4h11a3 3 0 0 1 3 3v13H7a2 2 0 0 1-2-2V4Zm3 4h7M8 12h7",
-    despensa: "M6 5h12l-1 15H7L6 5Zm3 5h6",
-    deportes: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm-7.5 8h15M12 4.5a11 11 0 0 1 0 15M12 4.5a11 11 0 0 0 0 15",
-    otros: "M4 8l8-4 8 4-8 4-8-4Zm0 4l8 4 8-4M4 16l8 4 8-4",
-  };
-  const NOMBRES_CORTOS = {
-    ropa: "Ropa y calzado", accesorios: "Bolsas", belleza: "Belleza", hogar: "Hogar",
-    jardin: "Jardín", electronica: "Electrónica", juguetes: "Juguetes", mascotas: "Mascotas",
-    papeleria: "Papelería", despensa: "Despensa", deportes: "Deportes", otros: "Otros",
-  };
+  // ---- Atajos por departamento (Issue #1008): son enlaces reales; aquí filtran sin recargar ----
   const irACatalogo = () => {
     if (root && typeof root.scrollIntoView === "function") root.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  function registrarMiniaturas(piezas) {
-    if (!miniaturasCat.size || !Array.isArray(piezas)) return;
-    for (const p of piezas) {
-      if (!p || !p.categoria || conFotoCat.has(p.categoria)) continue;
-      const thumb = miniaturasCat.get(p.categoria);
-      const src = /^https?:\/\//.test(p.recorte || "") ? p.recorte : /^https?:\/\//.test(p.foto || "") ? p.foto : "";
-      if (!thumb || !src) continue;
-      conFotoCat.add(p.categoria);
-      const img = new Image();
-      img.alt = "";
-      img.loading = "lazy";
-      img.decoding = "async";
-      img.addEventListener("load", () => {
-        if (p.recorte && src === p.recorte && thumb.classList) thumb.classList.add("con-recorte");
-        thumb.replaceChildren(img);
-      });
-      img.src = src;
-    }
-  }
-  const aislesWrap = document.getElementById("aisles-scroll");
-  if (aislesWrap) {
-    for (const [clave, nombre] of CATEGORIAS) {
-      if (!clave) continue;
-      const btn = el("button", "aisle-card");
-      btn.type = "button";
-      btn.setAttribute("data-cat-jump", clave);
-      btn.setAttribute("aria-pressed", String(clave === elegido.categoria));
-      const thumb = el("span", "aisle-thumb");
-      thumb.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONOS_CAT[clave] || ICONOS_CAT.otros}"/></svg>`;
-      const label = el("span", "aisle-name", NOMBRES_CORTOS[clave] || nombre);
-      btn.append(thumb, label);
-      miniaturasCat.set(clave, thumb);
-      aislesWrap.append(btn);
-    }
-  }
-  if (typeof document.addEventListener === "function") {
-    document.addEventListener("dolaron:piezas-cargadas", (ev) => { registrarMiniaturas(ev.detail && ev.detail.piezas); });
-  }
-  for (const btn of docAll("[data-cat-jump]")) {
-    btn.addEventListener("click", () => {
-      const clave = btn.getAttribute("data-cat-jump") || "";
-      aplicar(() => irACategoria(clave));
-      irACatalogo();
-    });
-  }
-  for (const btn of docAll("[data-budget-jump]")) {
-    btn.addEventListener("click", () => {
-      const idx = Number(btn.getAttribute("data-budget-jump"));
-      if (Number.isInteger(idx) && idx >= 0 && idx < BANDAS.length) {
-        aplicar(() => { elegido.banda = elegido.banda === idx ? -1 : idx; });
-        irACatalogo();
-      }
-    });
-  }
+  for (const a of docAll("[data-cat-jump]")) a.addEventListener("click", (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return;   // abrir en otra pestaña sigue funcionando
+    ev.preventDefault();
+    aplicar(() => irACategoria(a.getAttribute("data-cat-jump"), a.hasAttribute("data-calzado")));
+    irACatalogo();
+  });
 
   // ---- Buscador global en cabecera con sugerencias en vivo (Issue #1008) ----
   const hForm = document.getElementById("header-search-form");
@@ -1442,7 +1406,7 @@
           if (!nodos.length) {
             nodos.push(el("p", "suggest-empty", `Sin sugerencias para «${val}». Pulsa Buscar para ver todo.`));
           } else {
-            const ver = el("button", "suggest-all", `Ver todos los resultados para «${val}» →`);
+            const ver = el("button", "suggest-all", `Ver todos los resultados para «${val}»`);
             ver.type = "submit";
             nodos.push(ver);
           }
@@ -1477,8 +1441,8 @@
     chipsCategoria.find(([k, , calzado]) => k === "ropa" && !calzado)[1].textContent = filaClasificada ? "Ropa" : "Ropa y calzado";
   }
   // Un filtro de precio a la vez; tocar el activo lo quita. «Llegó esta semana» se combina con todo.
-  function chipFiltro(texto, activo, cambio, fila = chipsFiltros) {
-    const chip = el("button", "chip", texto);
+  function chipFiltro(texto, activo, cambio, fila = chipsFiltros, clase = "chip") {
+    const chip = el("button", clase, texto);
     chip.type = "button";
     chip.setAttribute("aria-pressed", String(activo()));
     chip.addEventListener("click", () => aplicar(cambio));
@@ -1486,7 +1450,7 @@
     if (fila) fila.append(chip);
   }
   chipFiltro("Llegó esta semana", () => elegido.dias, () => { elegido.dias = !elegido.dias; });
-  BANDAS.forEach(([, , rotulo], i) => chipFiltro(rotulo, () => elegido.banda === i, () => { elegido.banda = elegido.banda === i ? -1 : i; }));
+  BANDAS.forEach(([, , rotulo], i) => chipFiltro(rotulo, () => elegido.banda === i, () => { elegido.banda = elegido.banda === i ? -1 : i; }, chipsFiltros, "chip chip-precio"));
   // Para quién: una sola; tocar la elegida la quita.
   for (const [clave, nombre] of PARA) chipFiltro(nombre, () => elegido.para === clave, () => { elegido.para = elegido.para === clave ? "" : clave; elegido.talla = ""; }, chipsPara);
   if (tallaSelect) tallaSelect.addEventListener("change", () => aplicar(() => { elegido.talla = tallaSelect.value; }));
@@ -1500,8 +1464,10 @@
     searchInput.value = deseada;
     if (clearBtn) clearBtn.hidden = false;
   } else deseada = "";
-  if (recien && !sinFiltrar()) recien.hidden = true;   // con filtros en la URL no hay fila: se quita antes de pintar
   cargar(true);
+  if (anaquel) pintarAnaquel();
+  const nuevas = typeof document.getElementById === "function" ? document.getElementById("piezas-nuevas") : null;
+  if (nuevas) pintarNuevas(nuevas);
 
   // ---- Interfaz de portada (hojas, Guardados, sucursales, PROMOS y tarjeta de socio) ----
   if (typeof document !== "undefined" && typeof document.getElementById === "function") {

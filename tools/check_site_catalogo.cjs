@@ -1,12 +1,21 @@
 // Run: node tools/check_site_catalogo.cjs
 const assert = require("node:assert/strict");
-const { precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
+const { precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, entregas, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
   TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe } = require("../site/public/catalogo.js");
 
 assert.equal(precio(15000), "$150");
 assert.equal(precio(24950), "$249.50");
 assert.equal(precio(5), "$0.05");
-const { textoPiezas } = require("../site/public/catalogo.js");
+const { textoPiezas, surtido } = require("../site/public/catalogo.js");
+
+// Anaquel de la portada: solo recortes, sin nombres repetidos, un departamento por vuelta y antes lo que trae marca y precio de lista.
+{
+  const p = (nombre, categoria, mas = {}) => ({ nombre, categoria, precio: 100, recorte: "https://x/r.webp", ...mas });
+  const fila = surtido([p("Taza", "hogar"), p("Vela", "hogar", { marca: "Threshold", precio_lista: 300 }), p("Vela", "hogar"),
+    p("Bolsa", "accesorios"), p("Sin recorte", "ropa", { recorte: null })]);
+  assert.deepEqual(fila.map((x) => x.nombre), ["Vela", "Bolsa", "Taza"]);
+  assert.deepEqual(surtido(undefined), []);
+}
 assert.deepEqual([0, 1, 34].map(textoPiezas), ["0 piezas", "1 pieza", "34 piezas"]);
 assert.equal(apiBase(""), "https://dolarones.eldolaron.com");
 assert.equal(apiBase("?api=http://127.0.0.1:8787"), "http://127.0.0.1:8787");
@@ -27,8 +36,13 @@ assert.equal(viernesDeEnvio("2026-11-06T16:00:00Z"), "2026-11-13");   // viernes
 assert.equal(fechaCorta("2026-11-06"), "6 de noviembre");
 assert.equal(fechaCorta("2026-12-18"), "18 de diciembre");
 const SABADO = Date.parse("2026-10-31T18:00:00Z");
-assert.equal(lineaApartado({ precio: 15000 }, SABADO), "Apártala con $100 por 7 días. Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes 6 de noviembre (envío nacional gratis desde $1,000; si no, $99).");
-assert.equal(lineaApartado({ precio: 5000 }, SABADO), "Se paga completa al apartar. Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes 6 de noviembre (envío nacional gratis desde $1,000; si no, $99).");
+assert.equal(lineaApartado({ precio: 15000 }), "Apártala con $100 y te la guardamos 7 días.");
+assert.equal(lineaApartado({ precio: 5000 }), "Se paga completa al apartar.");
+// Entrega estimada: ya está ahí, 24 horas en otra tienda, viernes por envío.
+assert.deepEqual(entregas({ tiendas: ["Avenida Salk"] }, SABADO), [["Recoger en Avenida Salk", "Ya está en la tienda"],
+  ["Recoger en Soledad o Coronel Romero", "24 horas después de tu compra"], ["Envío nacional", "Sale el viernes 6 de noviembre. $99, gratis desde $1,000"]]);
+assert.equal(entregas({ tiendas: ["Soledad", "Coronel Romero", "Avenida Salk"] }, SABADO).length, 2);   // está en las tres: nada que trasladar
+assert.deepEqual(entregas({}, SABADO).slice(0, 2).map(([d]) => d), ["Recoger donde está la pieza", "Recoger en otra tienda"]);
 const sudadera = { nombre: "Sudadera Nike", talla: "M", codigo: "ED-001850", precio: 15000 };
 assert.equal(enlaceLoQuiero(sudadera), "https://wa.me/524445437754?text=Quiero%20producto%20ED-001850");   // solo el código, nada más
 
@@ -230,11 +244,11 @@ const tick = () => new Promise((r) => setImmediate(r));
   abre(0);
   assert.equal(f[".piece-dialog-img"].src, "https://x/f.jpg");   // la foto completa, no el recorte
   assert.equal(f[".piece-dialog-meta"].textContent, "Levis · Talla L · ED-5");
-  assert.equal(f[".piece-dialog-price"].textContent, "$300");   // precio; la lista tachada y el ahorro son nodos hijos
+  assert.equal(f[".piece-dialog-price"].children[0].textContent, "$300");   // la etiqueta amarilla; siguen la lista tachada y el ahorro
   assert.equal(f[".piece-dialog-price"].children.at(-1).textContent, "Ahorras $600");
   assert.equal(f[".ficha-barprecio"].textContent, "$300");
   assert.equal(f[".piece-dialog-stamp"].hidden, false);
-  assert.match(f[".ficha-compra"].textContent, /^Apártala con \$100 por 7 días\. Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes \d+ de \w+ \(envío nacional gratis desde \$1,000; si no, \$99\)\.$/);
+  assert.equal(f[".ficha-compra"].textContent, "Apártala con $100 y te la guardamos 7 días.");
   assert.equal(f[".ficha-pista"].hidden, false);   // primera vez, sin sessionStorage: se muestra
   abre(1);
   assert.equal(f[".piece-dialog-meta"].textContent, "Hogar y cocina · ED-6");   // sin marca, la categoría
