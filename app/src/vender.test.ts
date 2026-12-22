@@ -1561,7 +1561,7 @@ test('#1161 VEN-01: la tienda donde se recoge por omisión es donde ya está la 
   assert.equal(tiendaSugerida([undefined], TRES, 'otra'), 'soledad', 'sin datos de la pieza ni tienda válida: Soledad');
   assert.equal(tiendaSugerida([['Avenida Salk']], [], ''), '', 'sin lista de tiendas no se elige nada');
   assert.equal(notaRecoge([['Avenida Salk']], 'Avenida Salk'), 'La pieza ya está en Avenida Salk.');
-  assert.equal(notaRecoge([['Avenida Salk']], 'Soledad'), 'La pieza está en Avenida Salk: esa tienda la manda a Soledad y se avisa cuando llegue.');
+  assert.equal(notaRecoge([['Avenida Salk']], 'Soledad'), 'La pieza está en Avenida Salk: llega a Soledad en 24 horas desde la compra y se avisa.');
   assert.equal(notaRecoge([undefined], 'Soledad'), '');
 });
 

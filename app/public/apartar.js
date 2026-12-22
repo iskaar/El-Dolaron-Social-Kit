@@ -48,7 +48,7 @@ export function textoUbicacion(pedido) {
   const donde = [...new Set(fuera.map((l) => l.tienda_nombre))].join(' y ');
   return pedido.entrega === 'envio'
     ? `${fuera.length > 1 ? 'Algunas piezas están' : 'Una pieza está'} en ${donde}: la mandan a ${pedido.recoge_en_nombre} antes de enviar tu paquete.`
-    : `${fuera.length > 1 ? 'Algunas piezas están' : 'Tu pieza está'} en ${donde}: la mandan a ${pedido.recoge_en_nombre} cuando pagues y te avisamos al llegar.`;
+    : `${fuera.length > 1 ? 'Algunas piezas están' : 'Tu pieza está'} en ${donde}: llega${fuera.length > 1 ? 'n' : ''} a ${pedido.recoge_en_nombre} en 24 horas desde tu pago y te avisamos.`;
 }
 
 /** «$99 (gratis desde $1,000) · sale el viernes 6 de noviembre»; con subtotal desde $1,000, «Gratis · sale…». */

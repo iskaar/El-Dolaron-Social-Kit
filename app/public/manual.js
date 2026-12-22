@@ -254,7 +254,7 @@ const DEFS = {
           ${est.entrega === 'envio' ? '<p class="nota"><strong data-etiqueta="Envío $99. Gratis si compra $1,000 o más en piezas.">Envío $99. Gratis si compra $1,000 o más en piezas.</strong></p>'
             : `<label for="v-recoge" data-etiqueta="¿En qué tienda la recoge?">¿En qué tienda la recoge?</label>
           <select id="v-recoge" name="recoge">${TIENDAS.map(([clave, nombre]) => `<option value="${clave}"${est.recoge === clave ? ' selected' : ''}>${nombre}</option>`).join('')}</select>
-          <p class="nota" data-etiqueta="Si la pieza está en otra tienda, esa tienda la manda y le avisan a tu cliente cuando llegue.">Si la pieza está en otra tienda, esa tienda la manda y le avisan a tu cliente cuando llegue.</p>`}
+          <p class="nota" data-etiqueta="Si la pieza está en otra tienda, llega en 24 horas desde la compra y le avisan a tu cliente.">Si la pieza está en otra tienda, llega en 24 horas desde la compra y le avisan a tu cliente.</p>`}
           <button type="button" class="ayuda-practica" data-acc="llenar">Llenar con ejemplo</button>
           <ul class="reglas"><li>La pieza queda apartada 48 horas.</li><li>Quien la compró paga en la tienda.</li><li>Si no paga a tiempo, la pieza vuelve a la venta.</li></ul>
           <p class="aviso error" role="status">${est.err ? `<span data-etiqueta="Escribe los 10 números del WhatsApp de quien la compró.">${esc(est.err)}</span>` : ''}</p>

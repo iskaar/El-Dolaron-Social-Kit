@@ -292,7 +292,7 @@ test('¿Dónde recoges? (#800): manda recoge_en, el resumen nombra la tienda, el
   const base = { entrega: 'tienda', recoge_en_nombre: 'Coronel Romero' };
   assert.equal(apartar.textoUbicacion({ ...base, lineas: [{ lista: true, tienda_nombre: 'Coronel Romero' }] }), 'Tu pieza ya está en Coronel Romero.');
   assert.equal(apartar.textoUbicacion({ ...base, lineas: [{ lista: false, tienda_nombre: 'Avenida Salk' }] }),
-    'Tu pieza está en Avenida Salk: la mandan a Coronel Romero cuando pagues y te avisamos al llegar.');
+    'Tu pieza está en Avenida Salk: llega a Coronel Romero en 24 horas desde tu pago y te avisamos.');
 });
 
 test('los textos de apartados usan la tienda del pedido (las opciones de «¿Dónde recoges?» salen de /api/portal/config: portal.test.ts)', async () => {
@@ -300,7 +300,7 @@ test('los textos de apartados usan la tienda del pedido (las opciones de «¿Dó
   const ahora = Date.parse('2026-11-14T18:00:00Z');
   const pedido = { estado: 'apartado', entrega: 'tienda', saldo: 10000, subtotal: 25000, envio: 0, faltante: 15000, vence_en: '2026-11-20T18:00:00Z',
     recoge_en_nombre: 'Coronel Romero', lista_para_entregar: false, lineas: [{ lista: false, tienda_nombre: 'Avenida Salk' }] };
-  assert.match(estadoApartado(pedido, ahora).texto, /Pago recibido · tu pieza viene a Coronel Romero; te avisamos cuando llegue/);
+  assert.match(estadoApartado(pedido, ahora).texto, /Pago recibido · tu pieza llega a Coronel Romero en 24 horas desde tu pago; te avisamos/);
   assert.match(estadoApartado({ ...pedido, lista_para_entregar: true }, ahora).texto, /Listo para recoger/);
   assert.match(estadoApartado({ ...pedido, lista_para_entregar: undefined }, ahora).texto, /Listo para recoger/, 'un servidor anterior no manda el campo');
   assert.match(detalleApartado(pedido, ahora).join(' '), /Recógela en Coronel Romero antes del/);

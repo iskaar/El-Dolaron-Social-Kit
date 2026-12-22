@@ -24,7 +24,7 @@ export function estadoApartado(p, ahora = Date.now()) {
   if (reporte?.estado === 'pendiente') return { clase: 'aviso', texto: '⏳ Pago en revisión · la tienda lo está revisando' };
   if (p.saldo > 0) {
     return p.entrega === 'envio' ? { clase: 'aviso', texto: `✓ Pago recibido (${pesos(p.saldo)}) · completa el pago para el envío` }
-      : p.lista_para_entregar === false ? { clase: 'aviso', texto: `✓ Pago recibido · tu pieza viene a ${p.recoge_en_nombre}; te avisamos cuando llegue` }
+      : p.lista_para_entregar === false ? { clase: 'aviso', texto: `✓ Pago recibido · tu pieza llega a ${p.recoge_en_nombre} en 24 horas desde tu pago; te avisamos` }
       : { clase: 'ok', texto: '✓ Pago recibido · Listo para recoger' };
   }
   // Un reporte rechazado no quita el plazo: el motivo va primero y la cuenta regresiva en el detalle.
