@@ -1013,11 +1013,11 @@
         li.remove(); recien.hidden = !lista.children.length;
       });
       img.src = pieza.recorte || pieza.foto;
-      boton.append(img, el("span", "", precio(pieza.precio)));
+      boton.append(img, el("b", "", nombre), el("span", "", precio(pieza.precio)));   // el nombre solo se ve en la pieza grande
       boton.addEventListener("click", () => abrirVisor(pieza, boton, img));
       li.append(boton);
       lista.append(li);
-      if (vistas.size === 12) break;
+      if (vistas.size === 5) break;
     }
     recien.hidden = !vistas.size;
   }
