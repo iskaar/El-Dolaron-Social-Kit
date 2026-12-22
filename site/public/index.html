@@ -324,7 +324,7 @@
     <section id="catalogo" class="catalog-section wrap" aria-labelledby="catalogo-title">
       <header class="catalog-head">
         <div>
-          <h2 id="catalogo-title">Lo nuevo en tienda</h2>
+          <h2 id="catalogo-title" tabindex="-1">Lo nuevo en tienda</h2>
           <p class="catalog-note">El inventario se actualiza todos los días.</p>
         </div>
         <p class="catalog-status catalog-count" id="catalog-count" role="status" aria-live="polite"></p>
@@ -342,6 +342,11 @@
         <div class="chips-row chips" id="cat-chips" role="group" aria-label="Filtrar por categoría"></div>
 
         <div class="sub-filters-row catalog-filters" hidden>
+          <div class="chips-row chips-para" role="group" aria-label="Para quién" hidden></div>
+          <div class="size-chips" role="group" aria-label="Talla" hidden>
+            <span aria-hidden="true">Talla</span>
+            <div class="chips-row chips-talla"></div>
+          </div>
           <div class="chips-row chips-filters" id="budget-chips" role="group" aria-label="Filtrar por precio y novedad"></div>
 
           <div class="sub-selects">

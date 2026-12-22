@@ -41,15 +41,22 @@ assert.equal(pasoDeslizar(0, -200), 0);
 
 // Filtros (Issue #672): la URL y la consulta a la API usan los mismos nombres; lo malformado se ignora y ?pieza=/?api= se conservan.
 assert.deepEqual(BANDAS.map(([k, v]) => `${k}=${v}`), ["precio_max=5000", "precio_max=8000", "precio_max=10000", "precio_max=15000", "precio_min=20000"]);
-assert.deepEqual(filtrosDeUrl(""), { categoria: "", talla: "", banda: -1, dias: false });
-assert.deepEqual(filtrosDeUrl("?categoria=ropa&talla=%20Ni%C3%B1o%206%20a%C3%B1os%20/%20S&precio_max=8000&dias=7"), { categoria: "ropa", talla: "Niño 6 años / S", banda: 1, dias: true });
-assert.deepEqual(filtrosDeUrl("?precio_min=20000"), { categoria: "", talla: "", banda: 4, dias: false });
-assert.deepEqual(filtrosDeUrl("?categoria=armas&precio_max=123&dias=99&talla=" + "x".repeat(40)), { categoria: "", talla: "x".repeat(30), banda: -1, dias: false });
+assert.deepEqual(filtrosDeUrl(""), { categoria: "", calzado: false, para: "", talla: "", banda: -1, dias: false });
+assert.deepEqual(filtrosDeUrl("?categoria=ropa&talla=%20Ni%C3%B1o%206%20a%C3%B1os%20/%20S&precio_max=8000&dias=7"), { categoria: "ropa", calzado: false, para: "", talla: "Niño 6 años / S", banda: 1, dias: true });
+assert.deepEqual(filtrosDeUrl("?precio_min=20000"), { categoria: "", calzado: false, para: "", talla: "", banda: 4, dias: false });
+assert.deepEqual(filtrosDeUrl("?categoria=armas&precio_max=123&dias=99&talla=" + "x".repeat(40)), { categoria: "", calzado: false, para: "", talla: "x".repeat(30), banda: -1, dias: false });
 assert.equal(paramsDeFiltros({ categoria: "ropa", talla: "M", banda: 4, dias: true }).toString(), "categoria=ropa&talla=M&precio_min=20000&dias=7");
 assert.equal(paramsDeFiltros({ categoria: "", talla: "", banda: -1, dias: false }).toString(), "");
 assert.equal(busquedaConFiltros("?pieza=ED-9&api=http%3A%2F%2F127.0.0.1%3A8787&dias=7&precio_max=5000", { categoria: "ropa", talla: "", banda: 4, dias: false }),
   "?pieza=ED-9&api=http%3A%2F%2F127.0.0.1%3A8787&categoria=ropa&precio_min=20000");
 assert.equal(busquedaConFiltros("?categoria=ropa&talla=M", { categoria: "", talla: "", banda: -1, dias: false }), "");
+
+// Ropa y calzado (#1204): `calzado` y `para` solo valen en ropa y van en la URL.
+const deRopa = filtrosDeUrl("?categoria=ropa&calzado=1&para=nino");
+assert.deepEqual([deRopa.calzado, deRopa.para], [true, "nino"]);
+assert.equal(paramsDeFiltros(deRopa).toString(), "categoria=ropa&calzado=1&para=nino");
+assert.deepEqual([filtrosDeUrl("?categoria=hogar&calzado=1&para=nino"), filtrosDeUrl("?categoria=ropa&para=adulto")].map((f) => [f.calzado, f.para]), [[false, ""], [false, ""]]);
+assert.equal(busquedaConFiltros("?categoria=ropa&calzado=1&para=nino", filtrosDeUrl("")), "");
 
 // Catálogo en una página falsa (Issue #241): reintento, talla, tiempo agotado y botón Reintentar.
 // Horario de las tiendas (#1200): el cierre depende del día (Salk cierra a las 3 el domingo). Hora SLP = UTC-6.
@@ -96,7 +103,7 @@ function pagina(fetcher, extra = {}) {
     ".piece-dialog-photo", ".piece-dialog-stamp", ".ficha-zoom", ".ficha-pista", ".ficha-compra", ".ficha-barprecio", ".ficha-comprar", ".ficha-carrito", ".ficha-dudas",
     ".cart-button", ".cart-n", ".cart-dialog", ".cart-title", ".cart-notice", ".cart-empty", ".cart-list", ".cart-summary", ".cart-total", ".cart-apartar", ".cart-close",
     ".ficha-compartir", ".ficha-aviso", ".piece-dialog-head", ".piece-dialog-scroll", ".piece-dialog-bar",
-    ".catalog-filters", ".filter-size", ".filter-size-select", ".chips-filters",
+    ".catalog-filters", ".filter-size", ".filter-size-select", ".chips-filters", ".chips-para", ".size-chips", ".chips-talla", "#catalogo-title",
   ];
   const partes = Object.fromEntries(selectores.map((k) => [k, new Nodo()]));
   partes[".catalog-clear"].hidden = true;
@@ -520,6 +527,65 @@ const tick = () => new Promise((r) => setImmediate(r));
   const enTodo = pagina(async () => ({ ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: ["S", "M"] }) }), { search: "" });
   await tick();
   assert.equal(enTodo.partes[".filter-size"].hidden, true);      // en «Todo» no hay menú de talla aunque haya tallas
+
+  // Ropa y calzado (#1204) con una API que clasifica.
+  const deClasifica = [];
+  let caido = false;
+  const sitioRopa = { search: "?categoria=ropa", pathname: "/", hash: "" };
+  const conClasifica = pagina(async (url) => {
+    if (caido) throw new Error("red");
+    deClasifica.push(new URL(url).searchParams);
+    return { ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: ["M", "Niño 6 años"], clasifica_ropa: true }) };
+  }, { contexto: { location: sitioRopa, history: { pushState: (_, __, destino) => { sitioRopa.search = destino.slice(1); } } } });
+  await tick();
+  const r = conClasifica.partes;
+  const rotulosDe = (caja) => r[caja].children.map((c) => c.textContent);
+  const pedida = () => ["categoria", "calzado", "para", "talla"].map((k) => deClasifica.at(-1).get(k));
+  assert.deepEqual(pedida(), ["ropa", "0", null, null]);
+  assert.deepEqual(rotulosDe(".chips").slice(0, 3), ["Todo", "Ropa", "Calzado"]);
+  assert.deepEqual(rotulosDe(".chips-para"), ["Mujer", "Hombre", "Niña", "Niño", "Bebé"]);
+  assert.equal(r[".chips-para"].hidden, false);
+  assert.equal(r[".size-chips"].hidden, true);      // sin «para quién» no hay control de talla
+  assert.equal(r[".filter-size"].hidden, true);
+  r[".chips-para"].children[3].listeners.click(); await tick();   // Niño
+  assert.deepEqual(pedida(), ["ropa", "0", "nino", null]);
+  assert.equal(r[".size-chips"].hidden, false);
+  assert.deepEqual(rotulosDe(".chips-talla"), ["M", "6 años"]);
+  r[".chips-talla"].children[1].listeners.click(); await tick();
+  assert.deepEqual(pedida(), ["ropa", "0", "nino", "Niño 6 años"]);   // la talla viaja completa
+  assert.equal(r["#catalogo-title"].textContent, "Ropa · Niño · Talla 6 años");
+  r[".chips"].children[2].listeners.click(); await tick();            // Calzado: conserva «para quién», suelta la talla
+  assert.deepEqual(pedida(), ["ropa", "1", "nino", null]);
+  assert.equal(sitioRopa.search, "?categoria=ropa&calzado=1&para=nino");
+  r[".chips-talla"].children[0].listeners.click(); await tick();
+  r[".chips-para"].children[0].listeners.click(); await tick();       // otro «para quién» suelta la talla
+  assert.deepEqual(pedida(), ["ropa", "1", "mujer", null]);
+  r[".chips-para"].children[0].listeners.click(); await tick();       // tocar la elegida la quita
+  assert.deepEqual(pedida(), ["ropa", "1", null, null]);
+  r[".chips"].children[5].listeners.click(); await tick();            // otra categoría: menú de talla de siempre
+  assert.deepEqual(pedida(), ["hogar", null, null, null]);
+  assert.equal(r[".chips-para"].hidden, true);
+  assert.equal(r[".filter-size"].hidden, false);
+  caido = true;
+  r[".chips"].children[0].listeners.click(); await tick();            // «Todo» sin red: el menú de talla no se queda
+  assert.equal(r[".filter-size"].hidden, true);
+  caido = false;
+  r[".catalog-retry"].listeners.click(); await tick();
+  assert.equal(r["#catalogo-title"].focused, true);                   // Reintentar se esconde: el foco va al título
+
+  // La API de hoy no manda `clasifica_ropa`: todo como antes.
+  const deVieja = [];
+  const sinClasifica = pagina(async (url) => { deVieja.push(new URL(url).searchParams); return { ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: ["M"] }) }; },
+    { search: "?categoria=ropa&calzado=1&para=nino" });
+  await tick();
+  const s = sinClasifica.partes;
+  assert.deepEqual(s[".chips"].children.slice(0, 3).map((c) => c.textContent), ["Todo", "Ropa y calzado", "Bolsas y accesorios"]);
+  assert.equal(s[".chips-para"].hidden, true);
+  assert.equal(s[".size-chips"].hidden, true);
+  assert.equal(s[".filter-size"].hidden, false);
+  assert.equal(s["#catalogo-title"].textContent, "Ropa y calzado");
+  s[".chips-filters"].children[0].listeners.click(); await tick();
+  assert.deepEqual([deVieja.at(-1).get("calzado"), deVieja.at(-1).get("para")], [null, null]);
 
   // Una API anterior a #672 no manda `tallas`: los filtros no se muestran.
   const vieja = pagina(async () => ({ ok: true, json: async () => ({ piezas: [{ nombre: "Pieza", codigo: "ED-1", precio: 5000 }], total: 1, hay_mas: false, siguiente: null }) }));

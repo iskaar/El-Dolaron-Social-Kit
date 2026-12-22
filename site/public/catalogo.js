@@ -49,14 +49,21 @@
   ];
   const DIAS_NUEVO = 7;   // «Llegó esta semana»
   const TALLA_MAX = 30;   // mismo tope que la API
-  const PARAMS_FILTRO = ["categoria", "talla", "precio_min", "precio_max", "dias"];
+  // Para quién es la prenda (#1204): solo con `categoria=ropa` y una API que clasifica (`clasifica_ropa`).
+  const PARA = [["mujer", "Mujer"], ["hombre", "Hombre"], ["nina", "Niña"], ["nino", "Niño"], ["bebe", "Bebé"]];
+  const PARAMS_FILTRO = ["categoria", "calzado", "para", "talla", "precio_min", "precio_max", "dias"];
+  // En pantalla, «Niño 6 años» se lee «6 años» (ya se eligió para quién); a la API va completa.
+  const tallaCorta = (t) => t.replace(/^Niño /, "");
 
-  // Estado de los filtros desde la URL (?categoria=&talla=&precio_max=&dias=); lo desconocido o malformado se ignora.
+  // Estado de los filtros desde la URL (?categoria=&calzado=&para=&talla=&precio_max=&dias=); lo desconocido o malformado se ignora.
   function filtrosDeUrl(search) {
     const u = new URLSearchParams(search);
     const categoria = u.get("categoria") || "";
+    const para = categoria === "ropa" ? u.get("para") : "";
     return {
       categoria: CATEGORIAS.some(([clave]) => clave === categoria) ? categoria : "",
+      calzado: categoria === "ropa" && u.get("calzado") === "1",   // sin él, `ropa` es «Ropa»
+      para: PARA.some(([clave]) => clave === para) ? para : "",
       talla: (u.get("talla") || "").trim().replace(/\s+/g, " ").slice(0, TALLA_MAX),
       banda: BANDAS.findIndex(([k, v]) => u.get(k) === String(v)),   // -1 = ninguna
       dias: u.get("dias") === String(DIAS_NUEVO),
@@ -66,6 +73,8 @@
   function paramsDeFiltros(elegido) {
     const p = new URLSearchParams();
     if (elegido.categoria) p.set("categoria", elegido.categoria);
+    if (elegido.calzado) p.set("calzado", "1");
+    if (elegido.para) p.set("para", elegido.para);
     if (elegido.talla) p.set("talla", elegido.talla);
     if (elegido.banda >= 0) p.set(BANDAS[elegido.banda][0], String(BANDAS[elegido.banda][1]));
     if (elegido.dias) p.set("dias", String(DIAS_NUEVO));
@@ -350,6 +359,9 @@
   const filtros = root.querySelector(".catalog-filters");
   const tallaBox = root.querySelector(".filter-size");
   const tallaSelect = root.querySelector(".filter-size-select");
+  const chipsPara = root.querySelector(".chips-para");
+  const tallaFila = root.querySelector(".size-chips");
+  const chipsTalla = root.querySelector(".chips-talla");
   const chipsFiltros = root.querySelector(".chips-filters");
   const dialog = root.querySelector(".piece-dialog");
   const dialogClose = root.querySelector(".piece-dialog-close");
@@ -386,6 +398,7 @@
   const cargadas = [];   // [{ pieza, boton }] en el orden de las tarjetas: por aquí se desliza la ficha (#690)
   let total = 0;
   const elegido = filtrosDeUrl(location.search);   // categoría, talla, banda de precio y «Llegó esta semana» (Issue #672)
+  let clasifica = null;   // ¿la API separa ropa, calzado y para quién? (#1204); null hasta la primera respuesta
   let busqueda = "";
   let deseada = codigoDePieza(location.search);   // pieza a abrir tras la primera carga (#590)
   let focoAnterior = null;
@@ -943,18 +956,31 @@
   }
 
   // ---- Filtros (Issue #672): chips de categoría, de precio y «Llegó esta semana», más el menú de talla ----
-  const hayFiltros = () => Boolean(elegido.talla) || elegido.banda >= 0 || elegido.dias;
-  const chipsCategoria = [];   // [clave, chip]
+  const hayFiltros = () => Boolean(elegido.para || elegido.talla) || elegido.banda >= 0 || elegido.dias;
+  const chipsCategoria = [];   // [clave, chip, ¿es «Calzado»?]
   const chipsExtra = [];       // [() => ¿activo?, chip]
+  const ropaClasificada = () => clasifica === true && elegido.categoria === "ropa";
+  // Con una API que clasifica, «Ropa y calzado» se parte en dos.
+  const opcionesCategoria = () => CATEGORIAS.flatMap(([clave, nombre]) =>
+    (clave === "ropa" && clasifica ? [[clave, "Ropa", false], [clave, "Calzado", true]] : [[clave, nombre, false]]));
+  const nombreCategoria = () => (opcionesCategoria().find(([k, , c]) => k === elegido.categoria && c === elegido.calzado) || [])[1];
+  const nombrePara = () => (PARA.find(([k]) => k === elegido.para) || [])[1];
+  const textoTalla = () => `Talla ${elegido.para ? tallaCorta(elegido.talla) : elegido.talla}`;
+  const esCategoria = (clave, calzado) => clave === elegido.categoria && calzado === elegido.calzado;
+  // Cambiar de categoría o entre «Ropa» y «Calzado» suelta la talla; «para quién» se conserva mientras siga en ropa.
+  function irACategoria(clave, calzado = false) {
+    elegido.categoria = clave; elegido.calzado = calzado; elegido.talla = "";
+    if (clave !== "ropa") elegido.para = "";
+  }
+  // El control que se usó ya no está: el foco del teclado pasa al título del catálogo, no a <body>.
+  const enfocarTitulo = () => titulo?.focus?.();
 
   const activeFiltersBox = typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById("active-filters") : null;
   function pintarFiltrosActivos() {
     if (!activeFiltersBox) return;
     const pills = [];
-    if (elegido.categoria) {
-      const catNombre = (CATEGORIAS.find(([k]) => k === elegido.categoria) || [])[1] || elegido.categoria;
-      pills.push({ label: `${catNombre} ×`, fn: () => aplicar(() => { elegido.categoria = ""; elegido.talla = ""; }) });
-    }
+    if (elegido.categoria) pills.push({ label: `${nombreCategoria()} ×`, fn: () => aplicar(() => irACategoria("")) });
+    if (elegido.para) pills.push({ label: `${nombrePara()} ×`, fn: () => aplicar(() => { elegido.para = ""; elegido.talla = ""; }) });
     if (elegido.banda >= 0 && BANDAS[elegido.banda]) {
       pills.push({ label: `${BANDAS[elegido.banda][2]} ×`, fn: () => aplicar(() => { elegido.banda = -1; }) });
     }
@@ -962,7 +988,7 @@
       pills.push({ label: "Esta semana ×", fn: () => aplicar(() => { elegido.dias = false; }) });
     }
     if (elegido.talla) {
-      pills.push({ label: `Talla ${elegido.talla} ×`, fn: () => aplicar(() => { elegido.talla = ""; }) });
+      pills.push({ label: `${textoTalla()} ×`, fn: () => aplicar(() => { elegido.talla = ""; }) });
     }
     if (busqueda) {
       pills.push({
@@ -981,12 +1007,12 @@
     if (!pills.length) { activeFiltersBox.replaceChildren(); return; }
     const clr = el("button", "active-clear", "Limpiar todo");
     clr.type = "button";
-    clr.addEventListener("click", limpiarTodo);
+    clr.addEventListener("click", () => { limpiarTodo(); enfocarTitulo(); });
     activeFiltersBox.replaceChildren(
       ...pills.map((x) => {
         const b = el("button", "active-pill", x.label);
         b.type = "button";
-        b.addEventListener("click", x.fn);
+        b.addEventListener("click", () => { x.fn(); enfocarTitulo(); });
         return b;
       }),
       clr
@@ -1000,7 +1026,7 @@
     const hIn = document.getElementById("header-search-input");
     if (hIn) hIn.value = "";
     if (clearBtn) clearBtn.hidden = true;
-    aplicar(() => { elegido.categoria = ""; elegido.talla = ""; elegido.banda = -1; elegido.dias = false; });
+    aplicar(() => { irACategoria(""); elegido.banda = -1; elegido.dias = false; });
   }
 
   // El título dice lo que de verdad se está viendo: búsqueda, o categoría y filtros.
@@ -1008,9 +1034,10 @@
   function pintarTitulo() {
     if (!titulo) return;
     const partes = [
-      elegido.categoria && (CATEGORIAS.find(([k]) => k === elegido.categoria) || [])[1],
+      elegido.categoria && nombreCategoria(),
+      nombrePara(),
       elegido.banda >= 0 && BANDAS[elegido.banda][2],
-      elegido.talla && `Talla ${elegido.talla}`,
+      elegido.talla && textoTalla(),
       elegido.dias && "Llegó esta semana",
     ].filter(Boolean);
     titulo.textContent = busqueda ? `Resultados para «${busqueda}»` : partes.join(" · ") || "Lo nuevo en tienda";
@@ -1032,13 +1059,20 @@
         if (li) grande.append(li);
       }
       recien.hidden = !grande.firstElementChild;
+      lista.hidden = !lista.firstElementChild;   // con una sola pieza, la grande ocupa la fila
     };
     const vistas = new Set();
-    for (const pieza of sinFiltrar() ? piezas : []) {
-      const nombre = pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre;
-      const clave = `${nombre}|${pieza.precio}`;
-      if (vistas.has(clave) || !/^https?:\/\//.test(pieza.foto || "")) continue;
+    const elegibles = (sinFiltrar() ? piezas : []).filter((pieza) => {
+      const clave = `${pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre}|${pieza.precio}`;
+      if (vistas.has(clave) || !/^https?:\/\//.test(pieza.foto || "")) return false;
       vistas.add(clave);
+      return true;
+    });
+    // Caben cinco; las demás esperan para tapar el hueco de una foto rota.
+    const agregar = () => {
+      const pieza = elegibles.shift();
+      if (!pieza) return;
+      const nombre = pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre;
       const li = el("li");
       const boton = el("button", "recien-item");
       boton.type = "button";
@@ -1049,20 +1083,22 @@
       if (pieza.recorte) img.className = "con-recorte";
       img.addEventListener("error", () => {
         if (pieza.recorte && img.src === pieza.recorte) { img.className = ""; img.src = pieza.foto; return; }
-        li.remove(); acomodar();
+        li.remove(); agregar(); acomodar();
       });
       img.src = pieza.recorte || pieza.foto;
       boton.append(img, el("b", "", nombre), el("span", "", precio(pieza.precio)));   // el nombre solo se ve en la pieza grande
       boton.addEventListener("click", () => abrirVisor(pieza, boton, img));
       li.append(boton);
       lista.append(li);
-      if (vistas.size === 5) break;
-    }
+    };
+    for (let i = 0; i < 5; i++) agregar();
     acomodar();
   }
 
   function pintar() {
-    for (const [clave, chip] of chipsCategoria) chip.setAttribute("aria-pressed", String(clave === elegido.categoria));
+    ponerCategorias();
+    for (const [clave, chip, calzado] of chipsCategoria) chip.setAttribute("aria-pressed", String(esCategoria(clave, calzado)));
+    for (const [talla, chip] of chipsDeTalla) chip.setAttribute("aria-pressed", String(talla === elegido.talla));
     for (const [activo, chip] of chipsExtra) chip.setAttribute("aria-pressed", String(activo()));
     for (const btn of docAll("[data-cat-jump]")) {
       const k = btn.getAttribute("data-cat-jump") || "";
@@ -1073,7 +1109,39 @@
       btn.setAttribute("aria-pressed", String(idx === elegido.banda));
     }
     if (tallaSelect) tallaSelect.value = elegido.talla;
+    verFiltros();
     pintarFiltrosActivos();
+  }
+  // Qué filas se ven según lo elegido; las tallas solo si son de la categoría y «para quién» de ahora (una carga fallida no deja las de antes).
+  const claveTallas = () => `${elegido.categoria}|${elegido.calzado}|${elegido.para}`;
+  let tallasDe = null;      // clave de las tallas pintadas
+  let hayTallas = false;
+  let chipsDeTalla = [];    // [talla, chip]
+  let listaDeTalla = "";
+  function verFiltros() {
+    const ropa = ropaClasificada();
+    const alDia = hayTallas && tallasDe === claveTallas();
+    if (chipsPara) chipsPara.hidden = !ropa;
+    if (tallaFila) tallaFila.hidden = !(ropa && elegido.para && alDia);
+    // En «Todo» no hay menú de talla: la mayoría de las piezas no lleva talla. Sale al elegir una categoría que sí tiene.
+    if (tallaBox) tallaBox.hidden = !(!ropa && alDia && (elegido.categoria || elegido.talla));
+  }
+  // En ropa las tallas son botones; se rehacen solo si cambia la lista, para no perder el foco del que se acaba de tocar.
+  function pintarChipsTalla(lista) {
+    if (!chipsTalla || JSON.stringify(lista) === listaDeTalla) return;
+    listaDeTalla = JSON.stringify(lista);
+    const enfocada = chipsDeTalla.find(([, chip]) => chip === document.activeElement)?.[0];
+    chipsDeTalla = lista.map((talla) => {
+      const chip = el("button", "chip", lista.includes(tallaCorta(talla)) ? talla : tallaCorta(talla));   // «22» y «Niño 22» no se confunden
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", String(talla === elegido.talla));
+      chip.addEventListener("click", () => aplicar(() => { elegido.talla = elegido.talla === talla ? "" : talla; }));
+      return [talla, chip];
+    });
+    chipsTalla.replaceChildren(...chipsDeTalla.map(([, chip]) => chip));
+    if (enfocada !== undefined) (chipsDeTalla.find(([talla]) => talla === enfocada)?.[1] || titulo)?.focus();
+    const puesta = chipsDeTalla.find(([talla]) => talla === elegido.talla)?.[1];
+    if (puesta) chipsTalla.scrollLeft = puesta.offsetLeft - 8;   // en celular la fila se desliza
   }
   // Menú de tallas con las que hay en la categoría y búsqueda actuales; si la elegida ya no está, se conserva para no esconder el filtro.
   function pintarTallas(tallas) {
@@ -1081,8 +1149,9 @@
     const lista = elegido.talla && !tallas.includes(elegido.talla) ? [elegido.talla, ...tallas] : tallas;
     tallaSelect.replaceChildren(...[["", "Todas las tallas"], ...lista.map((t) => [t, t])].map(([valor, texto]) => { const o = el("option", "", texto); o.value = valor; return o; }));
     tallaSelect.value = elegido.talla;
-    // En «Todo» no hay menú de talla: la mayoría de las piezas no lleva talla. Sale al elegir una categoría que sí tiene.
-    if (tallaBox) tallaBox.hidden = lista.length === 0 || !(elegido.categoria || elegido.talla);
+    tallasDe = claveTallas();
+    hayTallas = lista.length > 0;
+    pintarChipsTalla(ropaClasificada() && elegido.para ? lista : []);
   }
   // Cada cambio de filtro vuelve a la página 1, queda en la URL (compartir y botón Atrás) y recarga; la búsqueda `q` no se toca.
   function aplicar(cambio) {
@@ -1133,11 +1202,21 @@
     const fantasma = !cargado && reiniciar;
     if (fantasma) grid.replaceChildren(...Array.from({ length: 8 }, esqueleto));
     // Las filas de filtros salen como pastillas fantasma, con su altura real, para que la rejilla no salte al llegar la respuesta.
-    if (fantasma && filtros) { filtros.hidden = false; filtros.inert = true; if (tallaBox) tallaBox.hidden = !(elegido.categoria || elegido.talla); filtros.classList.add("is-reserved"); }
+    if (fantasma && filtros) {
+      filtros.hidden = false; filtros.inert = true; filtros.classList.add("is-reserved");
+      // Solo se aparta lo que va a salir: el menú con una talla puesta; en ropa, «para quién» y, ya elegido, las tallas.
+      if (tallaBox) tallaBox.hidden = !elegido.talla || Boolean(elegido.para);
+      if (chipsPara) chipsPara.hidden = elegido.categoria !== "ropa";
+      if (tallaFila) {
+        tallaFila.hidden = !elegido.para;
+        if (elegido.para && chipsTalla) { listaDeTalla = ""; chipsTalla.replaceChildren(...["XS", "S", "M", "L", "XL"].map((t) => el("span", "chip", t))); }
+      }
+    }
     pintarVacio("");
     decirEstado("Cargando piezas…", fantasma ? "is-quiet" : "");
     root.setAttribute("aria-busy", "true");
     const params = paramsDeFiltros(elegido);
+    if (elegido.categoria === "ropa" && !elegido.calzado && clasifica !== false) params.set("calzado", "0");   // una API anterior lo ignora
     if (pedida > 1) params.set("pagina", pedida);
     if (siguiente) params.set("despues", siguiente);
     if (busqueda) params.set("q", busqueda);
@@ -1153,8 +1232,13 @@
       proxima = pedida + 1;
       chips.hidden = false;
       if (searchForm) searchForm.hidden = false;
+      if (reiniciar) {
+        clasifica = data.clasifica_ropa === true;
+        if (!clasifica) { elegido.calzado = false; elegido.para = ""; }
+      }
       // Una API anterior a #672 no manda `tallas` ni filtra: sin ella no se muestran filtros que no hacen nada.
       if (reiniciar && filtros) { filtros.hidden = !Array.isArray(data.tallas); if (!filtros.hidden) pintarTallas(data.tallas); }
+      if (reiniciar) { pintar(); pintarTitulo(); }
       siguiente = data.siguiente || null;
       if (fantasma) grid.replaceChildren();
       if (filtros) { filtros.inert = false; filtros.classList.remove("is-reserved"); }
@@ -1281,7 +1365,7 @@
   for (const btn of docAll("[data-cat-jump]")) {
     btn.addEventListener("click", () => {
       const clave = btn.getAttribute("data-cat-jump") || "";
-      aplicar(() => { elegido.categoria = clave; elegido.talla = ""; });
+      aplicar(() => irACategoria(clave));
       irACatalogo();
     });
   }
@@ -1325,7 +1409,7 @@
           if (sugCtrl) sugCtrl.abort();
           const mio = (sugCtrl = new AbortController());
           const low = val.toLowerCase();
-          const cats = CATEGORIAS.filter(([k, n]) => k && n.toLowerCase().includes(low)).slice(0, 2);
+          const cats = opcionesCategoria().filter(([k, n]) => k && n.toLowerCase().includes(low)).slice(0, 2);
           let piezas = [];
           try {
             const r = await fetch(`${base}/api/catalogo?q=${encodeURIComponent(val)}&sugerencias=1`, { signal: mio.signal, headers: { accept: "application/json" } });
@@ -1333,11 +1417,11 @@
           } catch { if (mio.signal.aborted) return; }
           if (mio.signal.aborted) return;
           const nodos = [];
-          for (const [clave, nombre] of cats) {
+          for (const [clave, nombre, calzado] of cats) {
             const b = el("button", "suggest-cat");
             b.type = "button";
             b.append(el("span", "", `Ir a ${nombre}`), el("span", "", "→"));
-            b.addEventListener("click", () => { cerrarSug(); aplicar(() => { elegido.categoria = clave; elegido.talla = ""; }); irACatalogo(); });
+            b.addEventListener("click", () => { cerrarSug(); aplicar(() => irACategoria(clave, calzado)); irACatalogo(); });
             nodos.push(b);
           }
           for (const p of piezas) {
@@ -1369,35 +1453,45 @@
     }
   }
 
-  for (const [clave, nombre] of CATEGORIAS) {
+  // «Calzado» solo entra a la fila cuando la API clasifica; con una anterior la fila queda como siempre.
+  for (const [clave, nombre, calzado] of CATEGORIAS.flatMap(([k, n]) => (k === "ropa" ? [[k, n, false], [k, "Calzado", true]] : [[k, n, false]]))) {
     const chip = el("button", "chip", nombre);
     chip.type = "button";
-    chip.setAttribute("aria-pressed", String(clave === elegido.categoria));
+    chip.setAttribute("aria-pressed", String(esCategoria(clave, calzado)));
     chip.addEventListener("click", () => {
-      if (clave === elegido.categoria) return;
-      const cambiar = () => aplicar(() => { elegido.categoria = clave; elegido.talla = ""; });   // las tallas dependen de la categoría
+      if (esCategoria(clave, calzado)) return;
+      const cambiar = () => aplicar(() => irACategoria(clave, calzado));   // las tallas dependen de la categoría
       if (conMorph) document.startViewTransition(cambiar); else cambiar();
     });
-    chipsCategoria.push([clave, chip]);
-    chips.append(chip);
+    chipsCategoria.push([clave, chip, calzado]);
+    if (!calzado) chips.append(chip);
+  }
+  let filaClasificada = false;
+  function ponerCategorias() {
+    if (filaClasificada === Boolean(clasifica)) return;
+    filaClasificada = Boolean(clasifica);
+    chips.replaceChildren(...chipsCategoria.filter(([, , calzado]) => filaClasificada || !calzado).map(([, chip]) => chip));
+    chipsCategoria.find(([k, , calzado]) => k === "ropa" && !calzado)[1].textContent = filaClasificada ? "Ropa" : "Ropa y calzado";
   }
   // Un filtro de precio a la vez; tocar el activo lo quita. «Llegó esta semana» se combina con todo.
-  function chipFiltro(texto, activo, cambio) {
+  function chipFiltro(texto, activo, cambio, fila = chipsFiltros) {
     const chip = el("button", "chip", texto);
     chip.type = "button";
     chip.setAttribute("aria-pressed", String(activo()));
     chip.addEventListener("click", () => aplicar(cambio));
     chipsExtra.push([activo, chip]);
-    if (chipsFiltros) chipsFiltros.append(chip);
+    if (fila) fila.append(chip);
   }
   chipFiltro("Llegó esta semana", () => elegido.dias, () => { elegido.dias = !elegido.dias; });
   BANDAS.forEach(([, , rotulo], i) => chipFiltro(rotulo, () => elegido.banda === i, () => { elegido.banda = elegido.banda === i ? -1 : i; }));
+  // Para quién: una sola; tocar la elegida la quita.
+  for (const [clave, nombre] of PARA) chipFiltro(nombre, () => elegido.para === clave, () => { elegido.para = elegido.para === clave ? "" : clave; elegido.talla = ""; }, chipsPara);
   if (tallaSelect) tallaSelect.addEventListener("change", () => aplicar(() => { elegido.talla = tallaSelect.value; }));
   more.addEventListener("click", () => cargar(false));
-  if (vacio) vacio.querySelector(".catalog-empty-all").addEventListener("click", limpiarTodo);
+  if (vacio) vacio.querySelector(".catalog-empty-all").addEventListener("click", () => { limpiarTodo(); enfocarTitulo(); });
   // Safari de iPhone solo pinta :active si hay un oyente de toque.
   if (typeof document.addEventListener === "function") document.addEventListener("touchstart", () => {}, { passive: true });
-  retry.addEventListener("click", () => cargar(true));
+  retry.addEventListener("click", () => { cargar(true); enfocarTitulo(); });
   if (deseada && searchInput) {   // la búsqueda del servidor ya incluye `codigo`
     busqueda = deseada;
     searchInput.value = deseada;

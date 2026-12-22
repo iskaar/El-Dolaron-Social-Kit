@@ -256,6 +256,7 @@ section[id] { scroll-margin-top: 88px; }
 .recien-escena { --alto: clamp(320px, 28vw, 400px); display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 10px; padding: 4px; margin-inline: -4px; }
 .recien-grande { display: grid; grid-template-rows: var(--alto); }
 .recien-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, calc((var(--alto) - 10px) / 2)); gap: 10px; }
+.recien-escena:has(> .recien-list[hidden]) > .recien-grande { grid-column: 1 / -1; }
 .recien-grande:empty, .recien-list:empty { background: rgb(255 255 255 / .07); border-radius: var(--r-md); }
 .recien-escena li { min-width: 0; min-height: 0; animation: recien-entra 260ms var(--ease-out-quart) both; }
 .recien-list li:nth-child(1) { animation-delay: 35ms; }
@@ -604,7 +605,7 @@ body:has(dialog[open]) .promos-pull-tab,
 .catalog-filters.is-reserved .chip, .catalog-filters.is-reserved select {
   background: var(--mist) !important; border-color: transparent !important; color: transparent; appearance: none;
 }
-.catalog-filters.is-reserved label { color: transparent; background: var(--mist); border-radius: var(--r-pill); line-height: 14px; }
+.catalog-filters.is-reserved :is(label, .size-chips > span) { color: transparent; background: var(--mist); border-radius: var(--r-pill); line-height: 14px; }
 .catalog-count.is-quiet { color: transparent; user-select: none; max-width: 9ch; overflow: hidden; white-space: nowrap; }
 
 /* Buscador oculto del formulario secundario (mantiene compatibilidad de catálogo sin duplicar buscador visible) */
@@ -618,6 +619,13 @@ body:has(dialog[open]) .promos-pull-tab,
   .chips-row::-webkit-scrollbar { display: none; }
 }
 .sub-filters-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; max-width: 100%; }
+/* Ropa y calzado (#1204): «para quién» y las tallas van en su propio renglón. */
+.chips-para, .size-chips { width: 100%; }
+.size-chips { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; font-weight: 600; }
+.size-chips .chips-row { flex: 1; }
+.size-chips .chip { min-width: 44px; }
+/* En celular las cinco caben sin deslizar. */
+@media (max-width: 760px) { .chips-para { gap: 6px; } .chips-para .chip { flex: 1 0 auto; padding-inline: 6px; } }
 .sub-selects { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-left: auto; }
 @media (max-width: 760px) { .sub-selects { margin-left: 0; width: 100%; justify-content: flex-start; } }
 .chip {
@@ -683,7 +691,7 @@ body:has(dialog[open]) .promos-pull-tab,
   font: 700 12.5px/1.3 var(--sans); rotate: -4deg;
 }
 /* A 320px la tarjeta mide ~137px: arriba no caben el sello y el corazón. */
-@media (max-width: 359.98px) { .piece .wanted-stamp { top: auto; bottom: 8px; } }
+@media (max-width: 389.98px) { .piece .wanted-stamp { top: auto; bottom: 8px; } }
 .save-badge {
   position: absolute; bottom: 8px; left: 8px; z-index: 2;
   padding: 2px 8px; border-radius: var(--r-pill);
