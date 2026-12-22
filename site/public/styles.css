@@ -197,7 +197,7 @@ section[id] { scroll-margin-top: 88px; }
 @keyframes bump { 0% { transform: scale(1); } 45% { transform: scale(1.25); } 100% { transform: scale(1); } }
 .bump, .cart-bump { animation: bump 240ms var(--ease-out-quart); }
 
-/* Chip de saldo (solo en estados con sesión simulada) */
+/* Chip de saldo (solo con sesión de socio) */
 .saldo-chip {
   position: relative; display: inline-flex; align-items: center; flex: none;
   min-height: 40px; padding: 0 14px; border: 0; border-radius: var(--r-pill);
@@ -206,6 +206,9 @@ section[id] { scroll-margin-top: 88px; }
   animation: chip-in 380ms var(--ease-out-quart) both;
 }
 .saldo-chip::before { content: ""; position: absolute; inset: -2px -4px; }
+.saldo-chip:disabled { opacity: .7; cursor: progress; }
+/* Este navegador ya entró: la tarjeta no se pinta mientras se recupera la sesión. */
+.socio-conocido #top-highlight { display: none; }
 @keyframes chip-in { from { opacity: 0; transform: translateY(-6px) scale(.94); } to { opacity: 1; transform: none; } }
 
 @media (max-width: 760px) {
@@ -263,20 +266,6 @@ section[id] { scroll-margin-top: 88px; }
   display: grid; gap: 12px; min-width: 0;
   grid-template-columns: minmax(0, 1fr);
 }
-
-/* Barra solo del demo */
-.proto-bar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px;
-  padding: 4px 8px 6px; border: 1px dashed #9AA6BD; border-radius: var(--r-md);
-  font-size: 12.5px; font-weight: 600; color: var(--ink-muted);
-}
-.proto-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.card-role-switch { display: inline-flex; flex-wrap: wrap; padding: 2px; border-radius: var(--r-sm); background: rgb(22 54 107 / .07); }
-.role-pill {
-  min-height: 44px; border: 0; border-radius: 6px; padding: 0 12px;
-  background: transparent; color: var(--navy); font-size: 12.5px; font-weight: 600;
-}
-.role-pill[aria-pressed="true"] { background: var(--navy); color: var(--white); }
 
 /* ---------- La tarjeta como objeto ---------- */
 .flip-scene { perspective: 1100px; width: 100%; max-width: 400px; min-width: 0; }
@@ -375,24 +364,44 @@ section[id] { scroll-margin-top: 88px; }
 }
 .card-sms-submit::before { content: ""; position: absolute; inset: -4px; }
 
-.card-under { display: grid; gap: 4px; padding-inline: 2px; max-width: 400px; }
+.card-under { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-inline: 2px; max-width: 400px; min-width: 0; }
 .card-msg { font-size: 14px; font-weight: 600; color: var(--red-text); }
-.card-msg:empty { display: none; }
-.card-privacy-link { display: inline-flex; align-items: center; min-height: 44px; justify-self: start; font-size: 13px; font-weight: 500; color: var(--ink-muted); }
+.card-msg.is-info { color: var(--navy); }
+/* Vacío sigue en el árbol de accesibilidad: así anuncia lo que se escriba después. */
+.card-msg:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.member-desc-alt { font-size: 14px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+.under-block { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.under-actions { display: flex; flex-wrap: wrap; }
+.card-consent { font-size: 13px; font-weight: 500; line-height: 1.45; color: var(--ink-muted); }
+.link-btn { display: inline; padding: 4px 0; border: 0; background: transparent; font: inherit; font-weight: 700; color: var(--navy); text-decoration: underline; text-underline-offset: .22em; }
+.under-block > .link-btn { min-height: 44px; justify-self: start; }
+.card-check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; font-weight: 500; color: var(--navy); }
+.card-check input { width: 20px; height: 20px; margin: 0; flex: none; }
+.registro-form > label:not(.card-check), .registro-form .under-block > label { font-size: 14px; font-weight: 700; }
+.registro-form input:not([type="checkbox"]) { min-height: 48px; width: 100%; padding: 0 12px; border: 1px solid var(--line-control); border-radius: var(--r-sm); background: var(--white); color: var(--navy); font: 500 16px/1.2 var(--sans); }
+.bases-nuevas { padding: 4px 12px 8px; border-radius: var(--r-md); border: 1px solid var(--line-control); background: var(--white); }
+.bases-nuevas summary { min-height: 44px; display: list-item; align-content: center; cursor: pointer; font-size: 14px; font-weight: 700; }
+.bases-nuevas .texto-legal { max-height: 220px; overflow-y: auto; }
+.texto-legal { white-space: pre-line; font-size: 14px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
 
-/* Reverso: código de barras + QR sobre panel blanco */
-.pass-codes-box {
-  display: grid; grid-template-columns: minmax(0, 1fr) 64px; align-items: center; gap: 12px;
-  padding: 10px 12px; border-radius: var(--r-sm);
-  background: var(--white); color: var(--navy);
-}
-.pass-barcode-col { min-width: 0; display: grid; gap: 4px; }
-.barcode-svg { width: 100%; height: 48px; display: block; }
-.pass-code-line { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
-.pass-code-line strong { font-family: var(--stamp); font-weight: 400; font-size: 16px; letter-spacing: .08em; color: var(--navy); line-height: 1.2; }
-.pass-code-line span { font-size: 12.5px; font-weight: 600; color: var(--red-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.pass-qr-col { width: 64px; height: 64px; }
-.qr-svg { width: 100%; height: 100%; display: block; }
+/* Reverso: nombre y botón del código */
+.pass-cta { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.pass-name { font-size: 14px; font-weight: 600; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pass-cta .btn { width: 100%; }
+.card-balance-pend { font-size: 12.5px; font-weight: 600; color: var(--white); }
+
+/* Pase para caja: mismas medidas que en el portal */
+.codigo-body { text-align: center; grid-template-columns: minmax(0, 1fr); }
+.codigo-msg { font-size: 14px; font-weight: 700; }
+.codigo-msg:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#codigo-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#codigo-qr svg { width: min(72vw, 240px); min-width: 190px; height: auto; aspect-ratio: 1; display: block; margin: 0 auto; background: var(--white); }
+#codigo-barras svg { width: 100%; height: 82px; display: block; }
+#codigo-legible { font-family: monospace; font-size: 13.5px; font-weight: 700; letter-spacing: .06em; overflow-wrap: anywhere; color: var(--ink-muted); }
+#codigo-importe { font-weight: 800; }
+.codigo-barra-pista { height: 8px; background: var(--mist); border: 1px solid var(--navy); overflow: hidden; }
+#codigo-barra-fill { height: 100%; width: 100%; background: var(--red); transition: width 1s linear; }
+#codigo-tiempo { font-family: var(--stamp); font-size: 20px; color: var(--red-text); }
 
 .member-foot-actions { margin-top: auto; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .card-balance { display: grid; gap: 0; min-width: 0; }
@@ -440,6 +449,9 @@ section[id] { scroll-margin-top: 88px; }
 .spec-fig span { display: block; margin-top: 2px; font: 600 12.5px/1.2 var(--sans); letter-spacing: 0; color: var(--ink-muted); }
 .spec-detail { grid-column: 2; grid-row: 2; font-size: 13.5px; font-weight: 500; line-height: 1.4; color: var(--ink-muted); }
 @media (max-width: 899.98px) { .accordion-panel #acc-pane-auth > .acc-specs:first-child { border-top: 0; margin-top: 0; } }
+.acc-title { font-size: 15px; font-weight: 700; padding-top: 8px; }
+.lotes { display: grid; gap: 6px; margin-block: 6px; font-size: 14px; font-weight: 500; }
+.lotes li { padding: 8px 10px; border-radius: var(--r-sm); background: var(--mist); }
 .acc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .acc-portal-link { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; font-weight: 600; }
 .acc-guest-copy { font-size: 14px; font-weight: 500; color: var(--navy); padding-top: 8px; }
@@ -449,11 +461,10 @@ section[id] { scroll-margin-top: 88px; }
 @media (min-width: 900px) {
   .dolarones-panel {
     grid-template-columns: 400px minmax(0, 1fr); column-gap: 64px; row-gap: 14px; align-content: start;
-    grid-template-areas: "proto head" "card acc" "under acc";
+    grid-template-areas: "head head" "card acc" "under acc";
     grid-template-rows: auto auto 1fr;
   }
   .dolarones-head { grid-area: head; align-self: end; }
-  .proto-bar { grid-area: proto; max-width: 400px; align-self: end; }
   .flip-scene { grid-area: card; }
   .card-under { grid-area: under; }
   .dolarones-accordion { grid-area: acc; grid-template-rows: 1fr; opacity: 1; margin-top: 0; max-width: 620px; align-self: start; }
@@ -471,6 +482,9 @@ section[id] { scroll-margin-top: 88px; }
   transform: none; backface-visibility: visible; -webkit-backface-visibility: visible;
 }
 .sheet-detail { padding-top: 4px; display: grid; gap: 10px; }
+#sheet-dolarones .card-saldo-btn { display: none; }
+.sheet-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.sheet-card #socio-extra { width: 100%; max-width: 400px; margin-inline: auto; }
 
 /* =========================================================
    4B. PESTAÑA «PROMOS» + CAJÓN
