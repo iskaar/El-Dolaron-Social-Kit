@@ -4,8 +4,6 @@ HTML y assets estáticos en `public/`, servidos por el Worker `el-dolaron-web` m
 
 Para datos de contacto y condiciones vigentes, prioriza `app/src/legal.ts` sobre el plan histórico de marketing. WhatsApp: **444 543 7754**; teléfono fijo: **444 854 5980**. El monedero existente está en https://dolarones.eldolaron.com/.
 
-Para probar el sitio con el monedero en la computadora y en el celular (#1201): `node tools/sitio-local.mjs site/public [--port 8790]` desde la raíz, con `npm ci` hecho en `app/`. Catálogo real de solo lectura, Worker real con base en memoria y SMS simulado (código `123456`); imprime las direcciones y los datos de prueba. Autoprueba: `node tools/sitio-local.mjs --prueba`.
-
 ## Secciones
 
 - **Cabecera e-shop, portada dinámica y pasillos** (Issue #1008, `aparador.js` + `catalogo.js`): franja de confianza arriba, cabecera fija con buscador global con sugerencias en vivo y botón de carrito (con barra de progreso hacia envío gratis de $1,000 en el modal). La portada incluye atajos directos por presupuesto (`Hasta $50` a `$200 o más`) y un aparador de 2 carriles (`aparador.js`, cinta horizontal en celular, pausable y con `assets/pila.webp` como respaldo sin JS) que abre la ficha vía `dolaron:ver-pieza`. Debajo, pasillos visuales de los 12 departamentos conectados al filtro del catálogo. Prueba del aparador: `node tools/check_site_aparador.cjs`.
