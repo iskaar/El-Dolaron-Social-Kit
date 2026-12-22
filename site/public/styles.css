@@ -93,7 +93,7 @@ input { caret-color: var(--navy); accent-color: var(--navy); }
 .wrap { width: min(1240px, calc(100% - 48px)); margin-inline: auto; min-width: 0; }
 main, section { min-width: 0; max-width: 100%; }
 section[id] { scroll-margin-top: 88px; }
-@media (max-width: 760px) { .wrap { width: calc(100% - 32px); } section[id] { scroll-margin-top: 124px; } }
+@media (max-width: 760px) { .wrap { width: calc(100% - 32px); } section[id] { scroll-margin-top: 68px; } }
 
 /* Botones: 12px de radio, 1px de borde, peso 700 */
 .btn {
@@ -214,11 +214,24 @@ section[id] { scroll-margin-top: 88px; }
 @keyframes chip-in { from { opacity: 0; transform: translateY(-6px) scale(.94); } to { opacity: 1; transform: none; } }
 
 @media (max-width: 760px) {
-  .home-page .masthead { grid-template-columns: 116px minmax(0, 1fr); gap: 8px; padding-block: 8px; }
-  .home-page .brand { width: 116px; }
-  .header-right { grid-column: 2; grid-row: 1; }
-  .search-box { grid-column: 1 / -1; grid-row: 2; max-width: none; }
+  /* Al bajar queda fija solo la fila del buscador y la bolsa (#1200): la del logo (relleno + 44 px) sale con el desplazamiento. */
+  .home-page .masthead-wrap { --fila-logo: 52px; top: calc(-1 * var(--fila-logo)); }
+  .home-page .masthead-wrap:has(.brand:focus-visible) { top: 0; }
+  .home-page .masthead { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding-block: 8px; }
+  .home-page .brand { grid-column: 1 / -1; width: 116px; }
+  .header-right { grid-column: 2; grid-row: 2; }
+  .search-box { grid-column: 1; grid-row: 2; max-width: none; }
   .search-pill input, .search-go { min-height: 44px; }
+}
+@media (max-width: 389px) {
+  /* Con el chip de saldo en la fila, «Buscar» escrito no deja espacio para teclear: pasa a lupa y conserva su nombre accesible. */
+  .home-page .masthead:has(.saldo-chip:not([hidden])) { column-gap: 6px; }
+  .home-page .masthead:has(.saldo-chip:not([hidden])) .header-right { gap: 6px; }
+  .home-page .masthead:has(.saldo-chip:not([hidden])) .saldo-chip { padding-inline: 10px; }
+  .home-page .masthead:has(.saldo-chip:not([hidden])) .search-pill { gap: 0; padding-left: 8px; }
+  .home-page .masthead:has(.saldo-chip:not([hidden])) .search-pill svg { display: none; }
+  .home-page .masthead:has(.saldo-chip:not([hidden])) .search-go { width: 44px; padding: 0; font-size: 0; }
+  .home-page .masthead:has(.saldo-chip:not([hidden])) .search-go::before { content: ""; display: block; width: 19px; height: 19px; margin: auto; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m16 16 4.5 4.5'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m16 16 4.5 4.5'/%3E%3C/svg%3E") center / contain no-repeat; }
 }
 
 /* =========================================================
@@ -872,8 +885,11 @@ body:has(dialog[open]) .promos-pull-tab,
 .piece-cond { font-size: 14px; color: var(--ink-muted); font-weight: 500; }
 .piece-rule { padding: 10px 12px; border-radius: var(--r-sm); background: var(--mist); font-size: 14px; }
 .piece-dock { padding: 12px 18px; border-top: 1px solid var(--line); background: var(--white); display: grid; gap: 8px; }
-.ficha-principal { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; }
+.ficha-principal { display: flex; align-items: center; gap: 10px; }
+.ficha-comprar { flex: 1; }
 .ficha-barprecio { font-family: var(--stamp); font-size: 26px; line-height: 1; color: var(--navy); }
+/* A dos columnas el precio principal siempre está a la vista (#1200). */
+@media (min-width: 761px) { .ficha-barprecio { display: none; } }
 .ficha-carrito.is-added { background: var(--mist); border-color: var(--navy); }
 .ficha-secundarios { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .piece-wa-quiet, .piece-share-quiet {

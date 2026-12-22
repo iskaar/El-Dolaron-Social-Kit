@@ -507,6 +507,7 @@
   function mostrarPista() {
     if (!pista) return;
     try { if (sessionStorage.getItem("ficha-pista")) return; sessionStorage.setItem("ficha-pista", "1"); } catch {}
+    if (typeof matchMedia === "function" && matchMedia("(pointer: fine)")?.matches) pista.textContent = "Haz doble clic para acercar";
     pista.hidden = false;
     setTimeout(() => { pista.hidden = true; }, 3000);
   }
@@ -767,6 +768,16 @@
     pintarNav();
     syncGuardadosUI();
   }
+  // El precio de la barra solo sale cuando el principal no se ve: fuera del desplazamiento o tapado por la barra fija (#1200).
+  let ojoPrecio = null;
+  function vigilarPrecio() {
+    if (!precioBarra || !dialogPrice || typeof IntersectionObserver !== "function") return;
+    ojoPrecio?.disconnect();
+    const barra = root.querySelector(".piece-dialog-bar");
+    ojoPrecio = new IntersectionObserver((vistas) => { precioBarra.hidden = vistas.at(-1).intersectionRatio >= 0.6; },
+      { root: fichaScroll, rootMargin: `0px 0px -${barra.offsetHeight}px 0px`, threshold: 0.6 });
+    ojoPrecio.observe(dialogPrice);
+  }
   function abrirVisor(pieza, disparador, img) {
     if (!dialog) return;
     focoAnterior = disparador;
@@ -777,6 +788,7 @@
       else dialog.open = true;
       if (dialogClose && typeof dialogClose.focus === "function") dialogClose.focus();
       mostrarPista();
+      vigilarPrecio();
     };
     if (!conMorph || !fotoOrigen || !fotoOrigen.style) { abrir(); return; }
     // El nombre debe ser único en pantalla: la miniatura lo lleva solo en la captura «antes»;
