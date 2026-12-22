@@ -573,6 +573,15 @@ const tick = () => new Promise((r) => setImmediate(r));
   r[".catalog-retry"].listeners.click(); await tick();
   assert.equal(r["#catalogo-title"].focused, true);                   // Reintentar se esconde: el foco va al título
 
+  // En «Calzado» las tallas van por el número que se ve; en «Ropa», como las manda el servidor.
+  const revueltas = ["22", "23", "Niño 10", "Niño 11-12", "Niño 11", "Niño 10.5"];
+  for (const [calzado, orden] of [["&calzado=1", ["10", "10.5", "11", "11-12", "22", "23"]], ["", ["22", "23", "10", "11-12", "11", "10.5"]]]) {
+    const zapatos = pagina(async () => ({ ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: revueltas, clasifica_ropa: true }) }),
+      { search: `?categoria=ropa&para=nino${calzado}` });
+    await tick();
+    assert.deepEqual(zapatos.partes[".chips-talla"].children.map((c) => c.textContent), orden);
+  }
+
   // La API de hoy no manda `clasifica_ropa`: todo como antes.
   const deVieja = [];
   const sinClasifica = pagina(async (url) => { deVieja.push(new URL(url).searchParams); return { ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: ["M"] }) }; },

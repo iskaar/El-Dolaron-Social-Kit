@@ -1151,7 +1151,10 @@
     tallaSelect.value = elegido.talla;
     tallasDe = claveTallas();
     hayTallas = lista.length > 0;
-    pintarChipsTalla(ropaClasificada() && elegido.para ? lista : []);
+    // En calzado, sin el «Niño » el orden del servidor (adulto primero) se ve al azar: van por número, «11» antes de «11-12».
+    const numero = (t) => parseFloat(tallaCorta(t)) || Infinity;
+    const enOrden = elegido.calzado ? [...lista].sort((a, b) => numero(a) - numero(b) || tallaCorta(a).length - tallaCorta(b).length) : lista;
+    pintarChipsTalla(ropaClasificada() && elegido.para ? enOrden : []);
   }
   // Cada cambio de filtro vuelve a la página 1, queda en la URL (compartir y botón Atrás) y recarga; la búsqueda `q` no se toca.
   function aplicar(cambio) {
