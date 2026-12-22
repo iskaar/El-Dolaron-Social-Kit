@@ -1,5 +1,5 @@
 // Fuente única de los enlaces de grupo de WhatsApp para el Worker del sitio (/g/<tienda>/<origen>, Issue #1044) y para el asistente
-// (whatsapp/sucursales.mjs la importa). Los mismos enlaces están en site/public/enlaces.js (STORES) e index.html (#grupos), que son HTML
+// (whatsapp/sucursales.mjs la importa). Los mismos enlaces están en site/public/enlaces.html e index.html (#grupos), que son HTML
 // estático: whatsapp/sucursales.test.mjs falla si algo de lo anterior diverge de esta lista.
 export const GRUPOS = {
   soledad: 'https://eldolaron.com/general',

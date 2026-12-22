@@ -1,6 +1,6 @@
 // Las 3 sucursales para el asistente (Issue #1025). Un solo lugar dentro del Worker: respuestas fijas,
 // PROMPT y herramienta horario_y_ubicacion salen de aquí. La fuente es el sitio público:
-// site/public/enlaces.js (STORES: dirección, referencia, horario, mapa y grupo) e index.html.
+// site/public/enlaces.html (dirección, horario, mapa y grupo), enlaces.js (HORARIOS) e index.html.
 // Un solo grupo por tienda (Soledad: el general, #1028); el bot no ofrece el de ropa.
 // `whatsapp/sucursales.test.mjs` falla si algún dato deja de coincidir con esa fuente.
 import { GRUPOS, enlaceMedible } from '../site/src/grupos.mjs'; // fuente única de los enlaces de grupo (Issue #1044)

@@ -86,10 +86,13 @@
     romero: [null, ...Array(6).fill([9, 19])],
     salk: [[10, 15], ...Array(6).fill([10, 20])],
   };
+  // Gerencia no ha dado horario para estos días (#1034): no se afirma si abren.
+  const FESTIVOS_SIN_HORARIO = ["12/24", "12/25", "12/31", "1/1"];
   const horaTexto = (h) => `${h % 12 || 12}:00 ${h < 12 ? "a" : "p"}. m.`;
   function pintarEstados() {
-    const partes = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Mexico_City", weekday: "short", hour: "numeric", hour12: false })
+    const partes = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Mexico_City", weekday: "short", month: "numeric", day: "numeric", hour: "numeric", hour12: false })
       .formatToParts(new Date()).map((p) => [p.type, p.value]));
+    if (FESTIVOS_SIN_HORARIO.includes(`${partes.month}/${partes.day}`)) return;
     const dia = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(partes.weekday);
     const hora = Number(partes.hour) % 24;
     for (const nodo of document.querySelectorAll("[data-estado]")) {
