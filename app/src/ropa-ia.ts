@@ -1,4 +1,4 @@
-import { analizarFotoRopa, analizarParaQuien, type SugerenciaRopa } from './analisis.ts';
+import { analizarFotoRopa, analizarParaQuien, fallaDelProveedor, sinLlave, type SugerenciaRopa } from './analisis.ts';
 import { HAY_EN_SUCURSAL } from './catalogo.ts';
 import { MARCAS_ROPA, PRECIO_PRENDA } from '../public/ropa.js';
 
@@ -66,7 +66,8 @@ export async function procesarColaParaQuien(env: EnvRopa, analizar = analizarPar
       await env.DB.prepare("update productos set para=?, calzado=coalesce(calzado, ?) where id=? and para is null and categoria='ropa'")
         .bind(para, calzado, fila.id).run();
     } catch (error) {
-      console.warn(JSON.stringify({ mensaje: 'para quién fallido', id: fila.id, error: String(error).slice(0, 200) }));
+      console.warn(JSON.stringify({ mensaje: 'para quién fallido', id: fila.id, error: sinLlave(String(error)).slice(0, 200) }));
+      if (fallaDelProveedor(error)) return;
       await env.DB.prepare('update productos set para_intentos = para_intentos + 1 where id=? and para is null').bind(fila.id).run();
     }
   }

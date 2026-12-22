@@ -348,3 +348,24 @@ test('#1204: la corrección a mano de para quién y calzado viaja solo si cambia
   const igual = cuerpoCorreccion({ ...p, para: 'nina', calzado: 0 }, { ...campos, para: 'nina', calzado: '0' }, false).cuerpo;
   assert.ok(!('para' in igual) && !('calzado' in igual));
 });
+
+test('#1204: PATCH valida para quién y calzado, los pide juntos y conserva lo que no viaja', async (t0) => {
+  const t = tienda(); t0.after(() => t.db.close());
+  const id = pieza(t, { categoria: 'ropa' });
+  const patch = (cuerpo: Record<string, unknown>) => t.pedir(`/api/borradores/${id}`, cuerpo, 'PATCH');
+  const quien = () => { const f = fila(t, id) as any; return [f.para, f.calzado]; };
+  for (const malo of [{ para: 'señora', calzado: 1 }, { para: 'mujer', calzado: null }, { para: 'mujer', calzado: '' }, { para: 'mujer', calzado: '1' },
+    { para: 'mujer', calzado: 2 }, { para: 'mujer' }, { calzado: 1 }, { para: '', calzado: 1 }]) {
+    assert.equal((await patch(malo)).status, 400, JSON.stringify(malo));
+  }
+  assert.deepEqual(quien(), [null, null]);
+  assert.match((await patch({ para: 'mujer' })).cuerpo.error, /las dos cosas/);
+  assert.equal((await patch({ nombre: 'Otra' })).status, 200);   // sin tocar los dos datos se guarda como siempre
+  assert.equal((await patch({ para: 'mujer', calzado: 0 })).status, 200);
+  assert.deepEqual(quien(), ['mujer', 0]);
+  assert.equal((await patch({ nombre: 'Tercera' })).status, 200);
+  assert.deepEqual(quien(), ['mujer', 0]);
+  assert.equal((await patch({ calzado: 1 })).status, 200);   // ya estaban los dos: cambiar uno conserva el otro
+  assert.deepEqual(quien(), ['mujer', 1]);
+  assert.match(cuerpoCorreccion({ precio: 1, precio_lista: 0, destino: 'etiqueta' }, { nombre: 'x', para: 'mujer', calzado: '' }, false).error!, /las dos cosas/);
+});

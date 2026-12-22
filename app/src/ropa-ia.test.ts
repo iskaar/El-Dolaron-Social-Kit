@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import Anthropic from '@anthropic-ai/sdk';
 import { tienda } from './prueba-d1.ts';
 import { procesarColaParaQuien, procesarColaRopa } from './ropa-ia.ts';
 import { analizarFotoRopa, analizarParaQuien } from './analisis.ts';
@@ -147,7 +148,7 @@ test('#1204: un fallo del modelo se reintenta hasta tres veces y deja la pieza s
   db.prepare("insert into config (clave,valor) values ('para_ia_activo','1')").run();
   await env.FOTOS.put(`fotos/${id}.jpg`, new Uint8Array([1]));
   let llamadas = 0;
-  for (let i = 0; i < 5; i++) await procesarColaParaQuien(env, async () => { llamadas++; throw new Error('529'); });
+  for (let i = 0; i < 5; i++) await procesarColaParaQuien(env, async () => { llamadas++; throw new Error('respuesta sin JSON'); });
   assert.equal(llamadas, 3);
   assert.equal((db.prepare('select para from productos where id=?').get(id) as any).para, null);
 });
@@ -164,4 +165,19 @@ test('#1204: pide los dos datos con la talla y el departamento, y entiende «no 
   }) as typeof fetch;
   t.after(() => { globalThis.fetch = original; });
   assert.deepEqual(await analizarParaQuien(new Uint8Array([1]).buffer, env, { nombre: 'Tenis', talla: 'Niño 4-5', departamento: 'KIDS' }), { para: '', calzado: 1 });
+});
+
+test('#1204: un fallo del proveedor corta la corrida y no gasta intentos', async () => {
+  const { db, env } = tienda();
+  const ids = [pieza(db), pieza(db)];
+  db.prepare("update productos set estado_analisis='listo'").run();
+  db.prepare("insert into config (clave,valor) values ('para_ia_activo','1')").run();
+  await Promise.all(ids.map((id) => env.FOTOS.put(`fotos/${id}.jpg`, new Uint8Array([1]))));
+  for (const error of [new Error('Gemini 429: tope'), new Error('Gemini 529: saturado'), new Anthropic.APIConnectionError({ message: 'sin red' }),
+    Anthropic.APIError.generate(401, {}, 'llave mala', new Headers()), new TypeError('fetch failed')]) {
+    let llamadas = 0;
+    await procesarColaParaQuien(env, async () => { llamadas++; throw error; });
+    assert.equal(llamadas, 1, String(error));
+  }
+  assert.deepEqual(db.prepare('select distinct para_intentos i from productos').all().map((f: any) => f.i), [0]);
 });

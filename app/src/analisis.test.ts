@@ -527,3 +527,30 @@ test('#1067 UPC con nombre seguro sin precio lanza 2do intento por marca+nombre 
   assert.equal(res.precio_lista, 80000);
   assert.equal(res.precio, 36000);
 });
+
+test('#1204: el análisis guarda para quién y calzado solo en ropa y con valores válidos', async (t) => {
+  const { db, env } = tienda();
+  const fetchOriginal = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetchOriginal; db.close(); });
+  Object.assign(env, { ANTHROPIC_API_KEY: 'prueba', MODELO_ANALISIS: 'claude' });
+  const casos = [
+    { categoria: 'ropa', para: 'nina', calzado: 'si', queda: ['nina', 1] },
+    { categoria: 'ropa', para: 'no_se', calzado: 'no', queda: ['', 0] },
+    { categoria: 'ropa', para: 'señora', calzado: 'quizá', queda: [null, null] },
+    { categoria: 'hogar', para: 'mujer', calzado: 'si', queda: [null, null] },
+  ];
+  for (const { categoria, para, calzado, queda } of casos) {
+    const id = crypto.randomUUID();
+    db.prepare(`insert into productos (id, estado_fisico, estado_analisis, talla, foto_key, semana_ingreso, creado_en, actualizado_en)
+      values (?, 'nuevo', 'pendiente', 'Niño 4', ?, 'S40', '', '')`).run(id, `fotos/${id}.jpg`);
+    await env.FOTOS.put(`fotos/${id}.jpg`, new Uint8Array([1]));
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      assert.match(String(init?.body), /Pistas SOLO para.*Niño 4/);
+      return Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(
+        { nombre: 'Tenis', marca: '', categoria, precio_lista_mxn: 500, precio_venta_mxn: 0, confianza: 0.9, para, calzado }) }] });
+    }) as typeof fetch;
+    await analizarBorrador(id, env);
+    const fila = db.prepare('select nombre, para, calzado from productos where id = ?').get(id) as any;
+    assert.deepEqual([fila.nombre, fila.para, fila.calzado], ['Tenis', ...queda], `${categoria} ${para}`);
+  }
+});

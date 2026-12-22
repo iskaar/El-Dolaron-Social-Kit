@@ -11,7 +11,7 @@ import { decodificarNombre } from './nombre.ts';
 import { codigoLeido, SIN_CODIGO } from '../public/upc.js';
 import { ESTADOS } from '../public/estados.js';
 import { guardarImagenComoFoto, imagenGuardada, procesarRellenoImagenes, procesarRellenoUpcitemdb, registrarUpcDesconocido, rutaImagenUpc, rutaImagenPieza } from './imagenes-upc.ts';
-import { PARA_QUIEN, PRENDAS_ROPA, PRECIOS_ROPA, nombreRopa, partesDeNombre, paqueteValido } from '../public/ropa.js';
+import { PARA_QUIEN, PARA_Y_CALZADO, PRENDAS_ROPA, PRECIOS_ROPA, nombreRopa, partesDeNombre, paqueteValido } from '../public/ropa.js';
 import { procesarColaParaQuien, procesarColaRopa, rutaRopaAdmin } from './ropa-ia.ts';
 import { calcularPrecio, ajustarManual, esDestinoBanda, prefijoParaFamilia, MONTOS_BANDA, montosBandaActivos, parsearMontosExtra, type Destino } from './precio.ts';
 import { efectivoAlcanza, mixtoValido, promoInauguracion, CLAVE_DESDE, claveRastreoDe, precioBuenFin, ENVIO_ID, huellaTicket, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, esGenerico } from '../public/venta.js';
@@ -429,6 +429,10 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
        estado_fisico = excluded.estado_fisico,
        talla = excluded.talla,
        foto_key = excluded.foto_key,
+       -- #1204: foto nueva, pieza que se vuelve a mirar: también se borra lo puesto a mano.
+       para = null,
+       calzado = null,
+       para_intentos = 0,
        recorte_estado = case when productos.recorte_estado='original' then 'original' else null end,
        recorte_revision = null,
        recorte_fecha = null,
@@ -579,10 +583,10 @@ async function corregirBorrador(id: string, cambios: Record<string, unknown>, en
     return json({ error: 'Identificador invalido.' }, 400);
   }
   const fila = await env.DB.prepare(
-    "select nombre, categoria, marca, talla, precio_lista, precio, estado_fisico, destino, stock, codigo, upc, propietario, estado_analisis, por_revisar from productos where id = ? and estado_analisis <> 'descartado'",
+    "select nombre, categoria, marca, talla, precio_lista, precio, estado_fisico, destino, stock, codigo, upc, propietario, estado_analisis, por_revisar, para, calzado from productos where id = ? and estado_analisis <> 'descartado'",
   )
     .bind(id)
-    .first<FilaBorrador & { codigo: string | null; estado_analisis: string; por_revisar: number }>();
+    .first<FilaBorrador & { codigo: string | null; estado_analisis: string; por_revisar: number; para: string | null; calzado: number | null }>();
   if (!fila) {
     return json({ error: 'La pieza no existe.' }, 404);
   }
@@ -601,9 +605,13 @@ async function corregirBorrador(id: string, cambios: Record<string, unknown>, en
   const stock = cambios.stock === undefined ? fila.stock : Math.round(Number(cambios.stock));
   // #1204: corrección a mano de para quién / calzado; sin el campo no se toca (null en el coalesce).
   const para = cambios.para === undefined ? null : String(cambios.para);
+  if (cambios.calzado !== undefined && cambios.calzado !== 0 && cambios.calzado !== 1) return json({ error: 'Calzado inválido.' }, 400);
   const calzado = cambios.calzado === undefined ? null : Number(cambios.calzado);
   if (para !== null && !PARA_QUIEN.includes(para)) return json({ error: 'Para quién inválido.' }, 400);
-  if (calzado !== null && calzado !== 0 && calzado !== 1) return json({ error: 'Calzado inválido.' }, 400);
+  // Juntos: el relleno solo mira `para`, así que un `calzado` en blanco se quedaría así para siempre.
+  if ((para !== null || calzado !== null) && (!(para ?? fila.para) || (calzado ?? fila.calzado) === null)) {
+    return json({ error: PARA_Y_CALZADO }, 400);
+  }
 
   if (categoria && !CATEGORIAS.has(categoria)) {
     return json({ error: 'Categoria invalida.' }, 400);

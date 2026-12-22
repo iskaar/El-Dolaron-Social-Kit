@@ -7,7 +7,7 @@ import { TALLAS, tallaUs } from './tallas.js';
 import { etiquetaVigente, precioImpreso } from './etiquetera.js';
 import { estadoEnvio } from './envio-etiquetas.js';
 import { normalizarUpc } from './upc.js';
-import { esRopa } from './ropa.js';
+import { esRopa, PARA_Y_CALZADO } from './ropa.js';
 
 const $ = (id) => document.getElementById(id);
 export const pesos = (centavos) => new Intl.NumberFormat('es-MX', { style:'currency', currency:'MXN', maximumFractionDigits:2 }).format(centavos / 100);
@@ -69,6 +69,7 @@ export function cuerpoCorreccion(pieza, campos, puedePrecio) {
   // #1204: solo viaja lo que se cambió; «Sin clasificar» no borra nada.
   if (campos.para && campos.para !== (pieza.para ?? '')) cuerpo.para = campos.para;
   if (campos.calzado && campos.calzado !== String(pieza.calzado ?? '')) cuerpo.calzado = Number(campos.calzado);
+  if ((cuerpo.para !== undefined || cuerpo.calzado !== undefined) && !(campos.para && campos.calzado)) return { error:PARA_Y_CALZADO };
   if (campos.estado_fisico && campos.estado_fisico !== (pieza.estado_fisico ?? 'nuevo')) {
     cuerpo.estado_fisico = campos.estado_fisico;
     if (precio === pieza.precio && pieza.destino === 'etiqueta') delete cuerpo.precio;

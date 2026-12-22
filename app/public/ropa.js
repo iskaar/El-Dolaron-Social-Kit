@@ -44,3 +44,4 @@ export function partesDeNombre(nombre, marca) {
 
 /** #1204: para quién es la prenda (productos.para); las etiquetas visibles van en el <select> de /pieza e /inventario. */
 export const PARA_QUIEN = ['mujer', 'hombre', 'nina', 'nino', 'bebe', 'adulto', 'infantil'];
+export const PARA_Y_CALZADO = 'Elige las dos cosas: para quién es y si es calzado.';

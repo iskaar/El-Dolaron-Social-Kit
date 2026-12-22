@@ -218,7 +218,20 @@ const INSTRUCCION_PARA = [
 
 /** Lo que ya se sabe de la pieza y ayuda a decidir para quién es (#1204). */
 function pistasRopa(talla?: string | null, departamento?: string | null): string {
-  return [talla && `Talla capturada: ${talla}.`, departamento && `Departamento en el manifiesto: ${departamento}.`].filter(Boolean).join(' ');
+  const pistas = [talla && `Talla capturada: ${talla}.`, departamento && `Departamento en el manifiesto: ${departamento}.`].filter(Boolean).join(' ');
+  // Van en el mensaje de cualquier categoría: que no muevan nombre ni precio.
+  return pistas && `Pistas SOLO para \`para\` y \`calzado\` (no cambian nombre, marca, categoria ni precio): ${pistas}`;
+}
+
+/**
+ * #1204: fallo del proveedor (tope, saturación, llave, saldo, modelo o red), no de la pieza: el relleno corta la corrida sin contarlo.
+ */
+export function fallaDelProveedor(error: unknown): boolean {
+  const mensaje = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  if (error instanceof Anthropic.APIConnectionError) return true;
+  const status = error instanceof Anthropic.APIError ? error.status : Number(/Gemini (\d{3})\b/.exec(mensaje)?.[1]);
+  if (status && ([401, 403, 404, 429].includes(status) || status >= 500)) return true;
+  return /api.?key|llave|authentication|credit balance|network|fetch failed|failed to fetch|TimeoutError|AbortError/i.test(mensaje);
 }
 
 /** Lo contestado por el modelo, como se guarda: `para` '' = no pudo decidir; null = no contestó. */
