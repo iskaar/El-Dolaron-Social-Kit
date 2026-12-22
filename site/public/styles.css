@@ -62,6 +62,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-behavior: smooth; max-width: 100%; overflow-x: clip; }
+/* La barra inferior fija no debe tapar lo que recibe el foco. */
+@media (max-width: 760px) { html { scroll-padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); } }
 @view-transition { navigation: auto; }
 .masthead-wrap, body:not(.home-page) .masthead { view-transition-name: masthead; }
 .brand img { view-transition-name: logo; }
