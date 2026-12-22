@@ -1081,7 +1081,8 @@
     const lista = elegido.talla && !tallas.includes(elegido.talla) ? [elegido.talla, ...tallas] : tallas;
     tallaSelect.replaceChildren(...[["", "Todas las tallas"], ...lista.map((t) => [t, t])].map(([valor, texto]) => { const o = el("option", "", texto); o.value = valor; return o; }));
     tallaSelect.value = elegido.talla;
-    if (tallaBox) tallaBox.hidden = lista.length === 0;
+    // En «Todo» no hay menú de talla: la mayoría de las piezas no lleva talla. Sale al elegir una categoría que sí tiene.
+    if (tallaBox) tallaBox.hidden = lista.length === 0 || !(elegido.categoria || elegido.talla);
   }
   // Cada cambio de filtro vuelve a la página 1, queda en la URL (compartir y botón Atrás) y recarga; la búsqueda `q` no se toca.
   function aplicar(cambio) {
@@ -1132,7 +1133,7 @@
     const fantasma = !cargado && reiniciar;
     if (fantasma) grid.replaceChildren(...Array.from({ length: 8 }, esqueleto));
     // Las filas de filtros salen como pastillas fantasma, con su altura real, para que la rejilla no salte al llegar la respuesta.
-    if (fantasma && filtros) { filtros.hidden = false; filtros.inert = true; if (tallaBox) tallaBox.hidden = false; filtros.classList.add("is-reserved"); }
+    if (fantasma && filtros) { filtros.hidden = false; filtros.inert = true; if (tallaBox) tallaBox.hidden = !(elegido.categoria || elegido.talla); filtros.classList.add("is-reserved"); }
     pintarVacio("");
     decirEstado("Cargando piezas…", fantasma ? "is-quiet" : "");
     root.setAttribute("aria-busy", "true");

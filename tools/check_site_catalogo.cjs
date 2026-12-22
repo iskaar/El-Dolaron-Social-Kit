@@ -517,6 +517,9 @@ const tick = () => new Promise((r) => setImmediate(r));
   await tick();
   assert.equal(sinPiezas.partes[".catalog-status"].textContent, "No hay piezas con esos filtros. Quita alguno para ver más.");
   assert.equal(sinPiezas.partes[".filter-size"].hidden, true);   // sin tallas, sin menú
+  const enTodo = pagina(async () => ({ ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: ["S", "M"] }) }), { search: "" });
+  await tick();
+  assert.equal(enTodo.partes[".filter-size"].hidden, true);      // en «Todo» no hay menú de talla aunque haya tallas
 
   // Una API anterior a #672 no manda `tallas`: los filtros no se muestran.
   const vieja = pagina(async () => ({ ok: true, json: async () => ({ piezas: [{ nombre: "Pieza", codigo: "ED-1", precio: 5000 }], total: 1, hay_mas: false, siguiente: null }) }));
