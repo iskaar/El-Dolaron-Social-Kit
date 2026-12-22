@@ -13,6 +13,7 @@ body:not(.home-page) .anaquel-pieza { color: inherit; text-decoration: none; }
 .tienda h3 { font-size: 1.25rem; line-height: 1.2; letter-spacing: -.02em; }
 .tienda p { margin-top: 4px; line-height: 1.4; }
 .tienda .horario { color: var(--ink-muted); font-size: .9375rem; }
+.tienda .fiestas { color: var(--red-text); font-size: .9375rem; font-weight: 600; }
 .tienda .estado { font-size: .9375rem; font-weight: 700; color: var(--green); }
 .tienda .estado.cerrada { color: var(--red-text); }
 .tienda-acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-self: end; }

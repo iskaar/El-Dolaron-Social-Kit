@@ -86,17 +86,25 @@
     romero: [null, ...Array(6).fill([9, 19])],
     salk: [[10, 15], ...Array(6).fill([10, 20])],
   };
-  // Gerencia no ha dado horario para estos días (#1034): no se afirma si abren.
-  const FESTIVOS_SIN_HORARIO = ["12/24", "12/25", "12/31", "1/1"];
+  // Navidad y Año Nuevo 2026 (Isaac, 22/12/2026): null = las 3 cerradas; la tienda que no aparece abre en su horario normal. Misma línea que catalogo.js.
+  const HORARIO_ESPECIAL = { "2026-12-24": { soledad: [12, 21], salk: [11, 19] }, "2026-12-25": null, "2026-12-31": { soledad: [12, 21], salk: [11, 19] }, "2027-01-01": null };
+  // Otros años, esos días no se afirma si abren hasta tener el dato (#1034).
+  const FESTIVOS_SIN_HORARIO = ["12-24", "12-25", "12-31", "01-01"];
   const horaTexto = (h) => `${h % 12 || 12}:00 ${h < 12 ? "a" : "p"}. m.`;
   function pintarEstados() {
-    const partes = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Mexico_City", weekday: "short", month: "numeric", day: "numeric", hour: "numeric", hour12: false })
+    const partes = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Mexico_City", weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "numeric", hour12: false })
       .formatToParts(new Date()).map((p) => [p.type, p.value]));
-    if (FESTIVOS_SIN_HORARIO.includes(`${partes.month}/${partes.day}`)) return;
+    const fecha = `${partes.year}-${partes.month}-${partes.day}`, especial = HORARIO_ESPECIAL[fecha];
+    if (fecha <= "2027-01-01") for (const nodo of document.querySelectorAll("[data-fiestas]")) {
+      const [abre, cierra] = HORARIO_ESPECIAL["2026-12-24"][nodo.dataset.fiestas] || HORARIOS[nodo.dataset.fiestas][4];
+      nodo.textContent = `24 y 31 de diciembre: ${horaTexto(abre)} a ${horaTexto(cierra)} Cerrado el 25 de diciembre y el 1 de enero.`;
+      nodo.hidden = false;
+    }
+    if (especial === undefined && FESTIVOS_SIN_HORARIO.includes(fecha.slice(5))) return;
     const dia = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(partes.weekday);
     const hora = Number(partes.hour) % 24;
     for (const nodo of document.querySelectorAll("[data-estado]")) {
-      const hoy = HORARIOS[nodo.dataset.estado][dia];
+      const hoy = especial === null ? null : especial?.[nodo.dataset.estado] || HORARIOS[nodo.dataset.estado][dia];
       const abierta = Boolean(hoy) && hora >= hoy[0] && hora < hoy[1];
       nodo.textContent = abierta ? `Abierto ahora, cierra ${horaTexto(hoy[1])}` : "Cerrado ahora";
       nodo.classList.toggle("cerrada", !abierta);

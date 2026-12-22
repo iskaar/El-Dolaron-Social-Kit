@@ -40,7 +40,7 @@ assert.equal(lineaApartado({ precio: 15000 }), "Apártala con $100 y te la guard
 assert.equal(lineaApartado({ precio: 5000 }), "Se paga completa al apartar.");
 // Entrega estimada: ya está ahí, 24 horas en otra tienda, viernes por envío.
 assert.deepEqual(entregas({ tiendas: ["Avenida Salk"] }, SABADO), [["Recoger en Avenida Salk", "Ya está en la tienda"],
-  ["Recoger en Soledad o Coronel Romero", "En 24 horas desde tu compra"], ["Envío nacional", "Sale el viernes 6 de noviembre. $99, gratis desde $1,000"]]);
+  ["Recoger en Soledad", "En 24 horas desde tu compra"], ["Recoger en Coronel Romero", "Desde el lunes 2 de noviembre"], ["Envío nacional", "Sale el viernes 6 de noviembre. $99, gratis desde $1,000"]]);
 assert.equal(entregas({ tiendas: ["Soledad", "Coronel Romero", "Avenida Salk"] }, SABADO).length, 2);   // está en las tres: nada que trasladar
 assert.deepEqual(entregas({}, SABADO).slice(0, 2).map(([d]) => d), ["Recoger donde está la pieza", "Recoger en otra tienda"]);
 const sudadera = { nombre: "Sudadera Nike", talla: "M", codigo: "ED-001850", precio: 15000 };
@@ -76,17 +76,35 @@ assert.equal(busquedaConFiltros("?categoria=ropa&calzado=1&para=nino", filtrosDe
 // Horario de las tiendas (#1200): el cierre depende del día (Salk cierra a las 3 el domingo). Hora SLP = UTC-6.
 const { estadoSucursal, SUCURSALES } = require("../site/public/catalogo.js");
 const enSlp = (dia, hora) => Date.UTC(2026, 11, dia, hora + 6);   // 20/12/2026 es domingo
-assert.deepEqual(estadoSucursal(SUCURSALES.salk.horario, enSlp(20, 14)), { abierta: true, texto: "Abierto ahora · cierra 3:00 p. m." });
-assert.equal(estadoSucursal(SUCURSALES.salk.horario, enSlp(20, 15)).texto, "Cerrado · abre mañana a las 10:00 a. m.");
-assert.equal(estadoSucursal(SUCURSALES.salk.horario, enSlp(21, 19)).texto, "Abierto ahora · cierra 8:00 p. m.");
-assert.equal(estadoSucursal(SUCURSALES.romero.horario, enSlp(19, 20)).texto, "Cerrado · abre el lunes a las 9:00 a. m.");
-assert.equal(estadoSucursal(SUCURSALES.soledad.horario, enSlp(21, 8)).texto, "Cerrado · abre hoy a las 11:00 a. m.");
-// Festivos sin horario confirmado (#1034): ni el día mismo ni la víspera se afirma que abren.
-for (const dia of ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01"]) assert.equal(estadoSucursal(SUCURSALES.soledad.horario, `${dia}T18:00:00Z`), null);
-assert.equal(estadoSucursal(SUCURSALES.soledad.horario, "2026-12-24T03:00:00Z").texto, "Cerrado ahora");   // 23 de diciembre, 9 p. m.
-assert.equal(estadoSucursal(SUCURSALES.soledad.horario, "2026-12-23T18:00:00Z").texto, "Abierto ahora · cierra 8:00 p. m.");
-const listaFestivos = (archivo) => require("node:fs").readFileSync(`${__dirname}/../site/public/${archivo}`, "utf8").match(/FESTIVOS_SIN_HORARIO = (\[.*?\])/)[1];
-assert.equal(listaFestivos("catalogo.js"), listaFestivos("enlaces.js"));
+assert.deepEqual(estadoSucursal("salk", enSlp(20, 14)), { abierta: true, texto: "Abierto ahora · cierra 3:00 p. m." });
+assert.equal(estadoSucursal("salk", enSlp(20, 15)).texto, "Cerrado · abre mañana a las 10:00 a. m.");
+assert.equal(estadoSucursal("salk", enSlp(21, 19)).texto, "Abierto ahora · cierra 8:00 p. m.");
+assert.equal(estadoSucursal("romero", enSlp(19, 20)).texto, "Cerrado · abre el lunes a las 9:00 a. m.");
+assert.equal(estadoSucursal("soledad", enSlp(21, 8)).texto, "Cerrado · abre hoy a las 11:00 a. m.");
+// Navidad y Año Nuevo 2026 (Isaac, 22/12/2026): 24 y 31 con horario propio, 25 y 1 cerrado; otros años no se afirma nada (#1034).
+const { avisoFiestas, lineaDolarones } = require("../site/public/catalogo.js");
+const texto = (clave, iso) => estadoSucursal(clave, iso)?.texto;
+for (const dia of ["2026-12-24", "2026-12-31"]) {
+  assert.equal(texto("soledad", `${dia}T17:30:00Z`), "Cerrado · abre hoy a las 12:00 p. m.");
+  assert.equal(texto("soledad", `${dia}T18:00:00Z`), "Abierto ahora · cierra 9:00 p. m.");
+  assert.equal(texto("romero", `${dia}T18:00:00Z`), "Abierto ahora · cierra 7:00 p. m.");
+  assert.equal(texto("salk", `${dia}T18:00:00Z`), "Abierto ahora · cierra 7:00 p. m.");
+}
+assert.equal(texto("soledad", "2026-12-24T03:00:00Z"), "Cerrado · abre mañana a las 12:00 p. m.");   // 23, 9 p. m.
+assert.equal(texto("soledad", "2026-12-25T18:00:00Z"), "Cerrado · abre mañana a las 11:00 a. m.");
+assert.equal(texto("romero", "2027-01-01T18:00:00Z"), "Cerrado · abre mañana a las 9:00 a. m.");
+assert.equal(estadoSucursal("soledad", "2027-12-24T18:00:00Z"), null);
+assert.equal(avisoFiestas("salk", "2026-12-26T18:00:00Z"), "24 y 31 de diciembre: 11:00 a. m. a 7:00 p. m. Cerrado el 25 de diciembre y el 1 de enero.");
+assert.equal(avisoFiestas("salk", "2027-01-02T18:00:00Z"), "");
+const especial = (archivo) => require("node:fs").readFileSync(`${__dirname}/../site/public/${archivo}`, "utf8").match(/HORARIO_ESPECIAL = (.*)/)[1];
+assert.equal(especial("catalogo.js"), especial("enlaces.js"));
+// Sin salida los viernes 25 de diciembre y 1 de enero; lo que llegaría con la tienda cerrada se recoge el siguiente día que abre.
+assert.equal(viernesDeEnvio("2026-12-22T18:00:00Z"), "2027-01-08");
+assert.equal(viernesDeEnvio("2027-01-02T18:00:00Z"), "2027-01-08");
+assert.deepEqual(entregas({ tiendas: ["Soledad"] }, "2026-12-24T18:00:00Z")[1], ["Recoger en Coronel Romero o Avenida Salk", "Desde el sábado 26 de diciembre"]);
+// Dolarones: 10 por cada $100 completos, igual que dolaronesGanados de la app.
+assert.equal(lineaDolarones(25000, "esta pieza"), "Con esta pieza ganas 20 Dolarones como socio");
+assert.equal(lineaDolarones(9900, "esta pieza"), "Suma $100 en tu compra y ganas 10 Dolarones como socio");
 
 // Promos de la portada (#1200): vigentes del día `desde` al día `hasta` inclusive, en hora de tienda; sin `hasta` no salen.
 const { promoVigente } = require("../site/public/catalogo.js");

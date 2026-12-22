@@ -15,7 +15,7 @@ Todo lo demás se hace a un lado. Si algo compite con la foto o con el precio, s
 | --- | --- | --- |
 | `--navy` | `#16366B` | Leer y actuar: texto, botón principal, canto del anaquel |
 | `--navy-deep` | `#0D2247` | Franja superior y texto sobre amarillo |
-| `--yellow` | `#FFD447` | Dinero: etiqueta de precio, monedero de Dolarones. Nunca un botón ni un fondo decorativo |
+| `--yellow` | `#FFD447` | Dinero: etiqueta de precio y todo lo de Dolarones (acceso de la cabecera, franja, monedero). Nunca otro botón ni un fondo decorativo |
 | `--red-text` | `#B3141B` | Ahorro y avisos, en texto. Nunca sobre azul (contraste 2.4:1) |
 | `--red` | `#D72B32` | Corazón de una pieza guardada. Los contadores van en azul |
 | `--white` / `--mist` | `#FFFFFF` / `#F2F5FA` | Página / fondo de foto y paneles |
@@ -42,6 +42,8 @@ Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y u
   La marca sale aparte solo si el nombre no la dice. Toda la tarjeta abre la ficha; el corazón es el único control aparte.
 - **Portada** (`.portada` + `#anaquel`): titular de una idea y piezas reales con recorte paradas sobre el canto azul, una por departamento.
   Sin recortes o sin catálogo, el anaquel se oculta y la portada queda completa.
+- **Dolarones** (Isaac, 22/12/2026: más presentes): acceso amarillo en la cabecera, franja bajo el anaquel (`.franja-dolarones`), lo que gana cada pieza
+  en la ficha y el carrito (`.gana-dolarones`) y el monedero justo después del catálogo. Con sesión, el saldo sustituye al acceso y a la franja.
 - **Departamentos** (`.depto`): los 12 a la vista, con foto; nada de carrusel.
 - **Filtros**: cada uno se ve y se quita en su propio chip (×). «Quitar filtros» va en el renglón del conteo; no se repiten en otra fila.
 - **Ficha**: foto entera, precio, apartado y «Entrega estimada» (`entregas()`): ya está en la tienda, 24 horas desde la compra en otra tienda, viernes por envío.

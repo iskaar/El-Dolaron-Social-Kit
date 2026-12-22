@@ -101,6 +101,24 @@
   // Reloj de la tienda (SLP, UTC-6 fijo): se lee con los métodos getUTC*.
   const enTienda = (instante) => new Date(new Date(instante).getTime() - 6 * 3_600_000);
 
+  // Navidad y Año Nuevo 2026 (Isaac, 22/12/2026): null = las 3 cerradas; la tienda que no aparece abre en su horario normal. Misma línea que enlaces.js.
+  const HORARIO_ESPECIAL = { "2026-12-24": { soledad: [12, 21], salk: [11, 19] }, "2026-12-25": null, "2026-12-31": { soledad: [12, 21], salk: [11, 19] }, "2027-01-01": null };
+  // Otros años, esos días no se afirma si abren hasta tener el dato (#1034).
+  const FESTIVOS_SIN_HORARIO = ["12-24", "12-25", "12-31", "01-01"];
+  const masDias = (local, n) => new Date(local.getTime() + n * 86_400_000);
+  // [abre, cierra] de esa tienda ese día; null = cerrada; undefined = festivo sin horario confirmado.
+  function horarioDelDia(clave, local) {
+    const iso = local.toISOString().slice(0, 10), normal = SUCURSALES[clave].horario[local.getUTCDay()];
+    if (iso in HORARIO_ESPECIAL) return HORARIO_ESPECIAL[iso] && (HORARIO_ESPECIAL[iso][clave] || normal);
+    return FESTIVOS_SIN_HORARIO.includes(iso.slice(5)) ? undefined : normal;
+  }
+  // Los días de fiesta, para decirlos junto al horario de siempre; "" cuando ya pasaron.
+  const enFiestas = (ahora = Date.now()) => enTienda(ahora).toISOString().slice(0, 10) <= "2027-01-01";
+  function avisoFiestas(clave, ahora) {
+    const [abre, cierra] = horarioDelDia(clave, new Date("2026-12-24T00:00:00Z"));
+    return enFiestas(ahora) ? `24 y 31 de diciembre: ${horaTexto(abre)} a ${horaTexto(cierra)} Cerrado el 25 de diciembre y el 1 de enero.` : "";
+  }
+
   // Una promo de la portada (#1200) vale del día `desde` (opcional) al día `hasta` inclusive; sin `hasta` bien escrito no se muestra.
   const DIA = /^\d{4}-\d{2}-\d{2}$/;
   function promoVigente(desde, hasta, ahora = Date.now()) {
@@ -109,12 +127,15 @@
   }
 
   // Copia de viernesDeEnvio (app/public/venta.js): viernes en fecha de tienda; el jueves a las 20:00 ya pasó el corte. UTC-6 fijo.
+  // El viernes que la tienda cierra no hay salida: se pasa al siguiente.
+  const SIN_SALIDA = ["2026-12-25", "2027-01-01"];
   function viernesDeEnvio(instante) {
     const local = enTienda(instante);
     const dia = local.getUTCDay();
     let dias = (5 - dia + 7) % 7;
     if (dia === 5 || (dia === 4 && local.getUTCHours() >= 20)) dias += 7;
     local.setUTCDate(local.getUTCDate() + dias);
+    while (SIN_SALIDA.includes(local.toISOString().slice(0, 10))) local.setUTCDate(local.getUTCDate() + 7);
     return local.toISOString().slice(0, 10);
   }
   // «2026-11-06» → «6 de noviembre»
@@ -125,14 +146,30 @@
     return pieza.precio < APARTADO ? "Se paga completa al apartar." : `Apártala con ${precio(APARTADO)} y te la guardamos 7 días.`;
   }
 
+  // Lo que gana un socio (app/public/venta.js, dolaronesGanados): 10 D por cada $100 completos.
+  const dolaronesDe = (centavos) => Math.floor(Math.max(0, centavos) / 100_00) * 10;
+  const lineaDolarones = (centavos, que) => dolaronesDe(centavos)
+    ? `Con ${que} ganas ${dolaronesDe(centavos).toLocaleString("es-MX")} Dolarones como socio`
+    : "Suma $100 en tu compra y ganas 10 Dolarones como socio";
+
   // Entrega estimada (Isaac, 22/12/2026): donde ya está, se recoge; en otra tienda llega en 24 horas desde la compra; por envío, el viernes.
-  const TIENDAS = ["Soledad", "Coronel Romero", "Avenida Salk"];
+  // Si a las 24 horas esa tienda no abre, se dice el siguiente día que abre.
+  const CLAVE_TIENDA = { "Soledad": "soledad", "Coronel Romero": "romero", "Avenida Salk": "salk" };
+  const TIENDAS = Object.keys(CLAVE_TIENDA);
+  function llegaATienda(clave, ahora) {
+    let dias = 1;
+    while (!horarioDelDia(clave, masDias(enTienda(ahora), dias))) dias++;
+    const dia = masDias(enTienda(ahora), dias);
+    return dias === 1 ? "En 24 horas desde tu compra" : `Desde el ${DIAS_SEMANA[dia.getUTCDay()]} ${fechaCorta(dia.toISOString().slice(0, 10))}`;
+  }
   function entregas(pieza, ahora = Date.now()) {
     const aqui = TIENDAS.filter((t) => (pieza.tiendas || []).includes(t));
     const otras = aqui.length ? TIENDAS.filter((t) => !aqui.includes(t)) : [];
+    const llegadas = new Map();   // «cuándo» → tiendas: las que coinciden van en un solo renglón
+    for (const t of otras) { const cuando = llegaATienda(CLAVE_TIENDA[t], ahora); llegadas.set(cuando, [...(llegadas.get(cuando) || []), t]); }
     return [
       [aqui.length ? `Recoger en ${aqui.join(" o ")}` : "Recoger donde está la pieza", "Ya está en la tienda"],
-      ...(aqui.length === TIENDAS.length ? [] : [[otras.length ? `Recoger en ${otras.join(" o ")}` : "Recoger en otra tienda", "En 24 horas desde tu compra"]]),
+      ...(aqui.length ? [...llegadas].map(([cuando, t]) => [`Recoger en ${t.join(" o ")}`, cuando]) : [["Recoger en otra tienda", llegaATienda("soledad", ahora)]]),
       ["Envío nacional", `Sale el viernes ${fechaCorta(viernesDeEnvio(ahora))}. ${precio(ENVIO_COSTO)}, gratis desde ${precio(ENVIO_GRATIS_DESDE)}`],
     ];
   }
@@ -140,20 +177,17 @@
   // Horario por día (0 = domingo): [abre, cierra] en horas de tienda (SLP, UTC-6 fijo); sin par, cerrado ese día.
   const DIAS_SEMANA = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
   const horaTexto = (h) => `${h % 12 || 12}:00 ${h < 12 ? "a. m." : "p. m."}`;
-  // Gerencia no ha dado horario para estos días (#1034): no se afirma si abren. Misma lista que enlaces.js.
-  const FESTIVOS_SIN_HORARIO = ["12/24", "12/25", "12/31", "1/1"];
-  const sinHorario = (local) => FESTIVOS_SIN_HORARIO.includes(`${local.getUTCMonth() + 1}/${local.getUTCDate()}`);
   // null = festivo sin horario confirmado: no se pinta el estado.
-  function estadoSucursal(horario, ahora = Date.now()) {
+  function estadoSucursal(clave, ahora = Date.now()) {
     const local = enTienda(ahora);
-    if (sinHorario(local)) return null;
     const dia = local.getUTCDay(), hora = local.getUTCHours();
-    const hoy = horario[dia];
+    const hoy = horarioDelDia(clave, local);
+    if (hoy === undefined) return null;
     if (hoy && hora >= hoy[0] && hora < hoy[1]) return { abierta: true, texto: `Abierto ahora · cierra ${horaTexto(hoy[1])}` };
     for (let i = 0; i <= 7; i++) {
-      const par = horario[(dia + i) % 7];
+      const par = horarioDelDia(clave, masDias(local, i));
+      if (par === undefined) break;   // la próxima apertura cae en festivo sin dato: tampoco se promete
       if (!par || (i === 0 && hora >= par[0])) continue;
-      if (sinHorario(new Date(local.getTime() + i * 86_400_000))) break;   // la próxima apertura cae en festivo: tampoco se promete
       const cuando = i === 0 ? "hoy" : i === 1 ? "mañana" : `el ${DIAS_SEMANA[(dia + i) % 7]}`;
       return { abierta: false, texto: `Cerrado · abre ${cuando} a las ${horaTexto(par[0])}` };
     }
@@ -248,7 +282,7 @@
     return mezcla;
   }
 
-  if (typeof module !== "undefined") module.exports = { surtido, textoPiezas, precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, entregas, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
+  if (typeof module !== "undefined") module.exports = { surtido, textoPiezas, precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, lineaDolarones, avisoFiestas, entregas, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
     TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe, estadoSucursal, SUCURSALES, promoVigente };
 
   // Los precios con su precio de lista tachado, igual en tarjetas y visor.
@@ -678,6 +712,8 @@
     cartEmpty.hidden = carrito.length > 0;
     cartSummary.hidden = carrito.length === 0;
     cartTotal.textContent = `Total de las piezas: ${precio(suma)}`;
+    const gana = document.getElementById("cart-dolarones");
+    if (gana) gana.textContent = lineaDolarones(suma, "estas piezas");
     // Barra de progreso de envío nacional gratis ($1,000) si existe en la hoja del carrito.
     const shipText = cartDialog && cartDialog.querySelector ? cartDialog.querySelector(".cart-ship-text") : null;
     const shipFill = cartDialog && cartDialog.querySelector ? cartDialog.querySelector(".cart-ship-fill") : null;
@@ -686,8 +722,8 @@
       shipText.textContent = suma === 0
         ? `Envío nacional gratis desde ${precio(ENVIO_GRATIS_DESDE)} (si no, ${precio(ENVIO_COSTO)}).`
         : suma < ENVIO_GRATIS_DESDE
-          ? `Te faltan ${precio(ENVIO_GRATIS_DESDE - suma)} para envío nacional gratis el viernes.`
-          : "¡Tienes envío nacional gratis el viernes!";
+          ? `Te faltan ${precio(ENVIO_GRATIS_DESDE - suma)} para envío nacional gratis.`
+          : "¡Tienes envío nacional gratis!";
     }
     // «Apartar todo» lleva al portal solo las piezas que siguen disponibles, y no sin haberlas podido revisar.
     const puede = disponibles.length > 0 && fallaron.length === 0;
@@ -846,6 +882,8 @@
       return fila;
     }));
     if (compra) compra.textContent = lineaApartado(pieza);
+    const gana = document.getElementById("piece-dolarones");
+    if (gana) gana.textContent = lineaDolarones(pieza.precio, "esta pieza");
     if (avisoFicha) avisoFicha.textContent = "";
     if (botonDudas) botonDudas.href = enlaceLoQuiero(pieza);
     if (botonComprar) botonComprar.href = urlPortal([pieza.codigo]);
@@ -1591,22 +1629,30 @@
     let hojaSucursal = "soledad";
     function pintarEstado(pill, key) {
       if (!pill) return;
-      const estado = estadoSucursal(SUCURSALES[key].horario);
+      const estado = estadoSucursal(key);
       pill.hidden = !estado;
       if (!estado) return;
       pill.textContent = `● ${estado.texto}`;
       pill.classList.toggle("closed", !estado.abierta);
     }
+    function pintarFiestas(nodo, texto) {
+      if (!nodo) return;
+      nodo.textContent = texto;
+      nodo.hidden = !texto;
+    }
     function pintarEstados() {
-      for (const [k, s] of Object.entries(SUCURSALES)) {
-        const estado = estadoSucursal(s.horario);
+      for (const k of Object.keys(SUCURSALES)) {
+        const estado = estadoSucursal(k);
         for (const dot of docAll(`[data-dot="${k}"]`)) {
           dot.hidden = !estado;
           dot.classList.toggle("closed", Boolean(estado) && !estado.abierta);
         }
         pintarEstado(document.querySelector(`[data-branch-status="${k}"]`), k);
+        pintarFiestas(document.querySelector(`[data-fiestas="${k}"]`), avisoFiestas(k));
       }
       pintarEstado(document.getElementById("store-status-pill"), hojaSucursal);
+      pintarFiestas(document.getElementById("store-fiestas"), avisoFiestas(hojaSucursal));
+      pintarFiestas(document.getElementById("envio-fiestas"), enFiestas() ? "No hay salida el 25 de diciembre ni el 1 de enero." : "");
     }
     if (typeof setInterval === "function") setInterval(pintarEstados, 60_000);
     if (typeof document.addEventListener === "function") document.addEventListener("visibilitychange", pintarEstados);

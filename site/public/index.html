@@ -185,6 +185,15 @@
       </div>
     </section>
 
+    <!-- DOLARONES: qué se gana, junto a la mercancía. Quien ya es socio trae su saldo en la cabecera y no la ve. -->
+    <a class="franja-dolarones" href="#dolarones">
+      <span class="wrap">
+        <svg width="40" height="40" aria-hidden="true"><use href="#ico-coin"/></svg>
+        <span class="franja-texto"><strong>Gana 10 Dolarones por cada $100</strong> <span>Cada Dolarón vale $1 en tus compras. Registrarte es gratis.</span></span>
+        <span class="franja-accion">Entrar o registrarme</span>
+      </span>
+    </a>
+
     <!-- 4. DEPARTAMENTOS: todos a la vista, sin deslizar -->
     <section class="entradas wrap" aria-labelledby="deptos-title">
       <h2 id="deptos-title">Compra por departamento</h2>
@@ -297,6 +306,7 @@
                 <h3 id="visor-titulo" class="piece-title piece-dialog-title"></h3>
                 <div class="piece-prices piece-price piece-dialog-price" id="piece-price"></div>
                 <p class="piece-cond ficha-cond">Condición A · Como nueva</p>
+                <p class="gana-dolarones"><svg width="22" height="22" aria-hidden="true"><use href="#ico-coin"/></svg><span id="piece-dolarones"></span></p>
                 <p class="piece-rule ficha-compra" id="piece-rule"></p>
                 <h4 class="ficha-entrega-titulo">Entrega estimada</h4>
                 <dl class="ficha-entrega"></dl>
@@ -335,6 +345,7 @@
           </div>
           <div class="cart-foot cart-summary" id="cart-foot" hidden>
             <strong class="cart-total" id="cart-total">Total de las piezas: $0</strong>
+            <p class="gana-dolarones"><svg width="22" height="22" aria-hidden="true"><use href="#ico-coin"/></svg><span id="cart-dolarones"></span></p>
             <p class="cart-hint">Lo que ya está en la tienda que elijas se recoge ahí; lo demás llega en 24 horas desde tu compra. El envío y lo que pagas hoy los ves en el siguiente paso.</p>
             <a class="btn btn-navy sheet-full-btn cart-apartar" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener" hidden>Apartar todo</a>
           </div>
@@ -342,24 +353,7 @@
       </dialog>
     </section>
 
-    <!-- 6. CONDICIONES: una sola vez en la página -->
-    <section class="condiciones" aria-labelledby="condiciones-title">
-      <div class="wrap">
-        <header>
-          <h2 id="condiciones-title">Cómo pagar, apartar y recoger</h2>
-          <button type="button" class="link-btn" data-open-sheet="sheet-como">Ver los 3 pasos para comprar</button>
-        </header>
-      <dl class="visit-meta">
-        <div><dt>Pagos</dt><dd>Efectivo, transferencia y tarjeta</dd></div>
-        <div><dt>Apartado</dt><dd>$100 · te la guardamos 7 días y puedes recoger en cualquiera de las 3 tiendas</dd></div>
-        <div><dt>Recoger en tienda</dt><dd>Si la pieza ya está en la tienda que elijas, pasas por ella. Si está en otra, llega en 24 horas desde tu compra</dd></div>
-        <div><dt>Envío nacional</dt><dd>Los viernes · gratis desde $1,000, si no $99 · pedidos hasta el jueves 8 p. m.</dd></div>
-        <div><dt>Atención</dt><dd><a href="https://wa.me/524445437754" target="_blank" rel="noopener">WhatsApp: 444 543 7754</a></dd></div>
-      </dl>
-      </div>
-    </section>
-
-    <!-- 7. MONEDERO DE SOCIO (#1201: monedero real; lo maneja socio.js) -->
+    <!-- 6. MONEDERO DE SOCIO (#1201: monedero real; lo maneja socio.js) -->
     <div class="top-highlight" id="top-highlight">
       <!-- Antes de pintar: si este navegador ya entró, la tarjeta no aparece y no hay brinco al cargar. -->
       <script>try{if(localStorage.getItem("socio-dolaron")||sessionStorage.getItem("socio-dolaron"))document.documentElement.classList.add("socio-conocido")}catch(e){}</script>
@@ -515,6 +509,23 @@
       </div>
     </div>
 
+    <!-- 7. CONDICIONES: una sola vez en la página -->
+    <section class="condiciones" aria-labelledby="condiciones-title">
+      <div class="wrap">
+        <header>
+          <h2 id="condiciones-title">Cómo pagar, apartar y recoger</h2>
+          <button type="button" class="link-btn" data-open-sheet="sheet-como">Ver los 3 pasos para comprar</button>
+        </header>
+      <dl class="visit-meta">
+        <div><dt>Pagos</dt><dd>Efectivo, transferencia y tarjeta</dd></div>
+        <div><dt>Apartado</dt><dd>$100 · te la guardamos 7 días y puedes recoger en cualquiera de las 3 tiendas</dd></div>
+        <div><dt>Recoger en tienda</dt><dd>Si la pieza ya está en la tienda que elijas, pasas por ella. Si está en otra, llega en 24 horas desde tu compra o el siguiente día que abra la tienda</dd></div>
+        <div><dt>Envío nacional</dt><dd>Los viernes · gratis desde $1,000, si no $99 · pedidos hasta el jueves 8 p. m.</dd></div>
+        <div><dt>Atención</dt><dd><a href="https://wa.me/524445437754" target="_blank" rel="noopener">WhatsApp: 444 543 7754</a></dd></div>
+      </dl>
+      </div>
+    </section>
+
     <!-- 8. UBICACIONES Y HORARIOS -->
     <section id="visitanos" class="stores-section wrap" aria-labelledby="visitanos-title">
       <header class="section-head-compact">
@@ -536,6 +547,7 @@
             <p class="store-addr">Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430</p>
             <p class="store-ref">Frente al jardín, entre Farmacia Salumax y Coppel.</p>
             <p class="store-hours">Todos los días · 11:00 a. m. a 8:00 p. m.</p>
+            <p class="store-fiestas" data-fiestas="soledad" hidden></p>
             <div class="store-actions">
               <a class="btn btn-navy" href="https://www.google.com/maps/dir/?api=1&amp;destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430" target="_blank" rel="noopener">Cómo llegar</a>
               <a class="btn btn-ghost" href="https://eldolaron.com/general" target="_blank" rel="noopener">Grupo WhatsApp</a>
@@ -553,6 +565,7 @@
             <p class="store-addr">Col. Independencia, San Luis Potosí, S.L.P.</p>
             <p class="store-ref">Frente a Ciudad Judicial, a una cuadra del Mercado San Luis 400.</p>
             <p class="store-hours">Lunes a sábado · 9:00 a. m. a 7:00 p. m. (Domingos cerrado)</p>
+            <p class="store-fiestas" data-fiestas="romero" hidden></p>
             <div class="store-actions">
               <a class="btn btn-navy" href="https://www.google.com/maps/dir/?api=1&amp;destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P." target="_blank" rel="noopener">Cómo llegar</a>
               <a class="btn btn-ghost" href="https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ" target="_blank" rel="noopener">Grupo WhatsApp</a>
@@ -570,6 +583,7 @@
             <p class="store-addr">Col. Progreso, San Luis Potosí, S.L.P.</p>
             <p class="store-ref">Esquina con La Place, junto a la Primaria Carlos A. Carrillo y frente a la Parroquia Ntra. Sra. de la Paz.</p>
             <p class="store-hours">Lunes a sábado · 10:00 a. m. a 8:00 p. m. · Dom 10:00 a. m. a 3:00 p. m.</p>
+            <p class="store-fiestas" data-fiestas="salk" hidden></p>
             <div class="store-actions">
               <a class="btn btn-navy" href="https://www.google.com/maps/dir/?api=1&amp;destination=Av.+Salk+1010%2C+Col.+Progreso%2C+San+Luis+Potos%C3%AD%2C+S.L.P." target="_blank" rel="noopener">Cómo llegar</a>
               <a class="btn btn-ghost" href="https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ" target="_blank" rel="noopener">Grupo WhatsApp</a>
@@ -652,7 +666,8 @@
           <div class="info-kv"><span>Día de salida</span><strong>Todos los viernes</strong></div>
           <div class="info-kv"><span>Corte semanal</span><strong>Jueves 8:00 p. m.</strong></div>
         </div>
-        <p class="sheet-note">También puedes apartar con $100 por 7 días y recoger sin costo en cualquiera de nuestras 3 tiendas en San Luis Potosí. Si la pieza está en otra tienda, llega a la que elijas en 24 horas desde tu compra.</p>
+        <p class="sheet-note">También puedes apartar con $100 por 7 días y recoger sin costo en cualquiera de nuestras 3 tiendas en San Luis Potosí. Si la pieza está en otra tienda, llega a la que elijas en 24 horas desde tu compra o el siguiente día que abra.</p>
+        <p class="store-fiestas" id="envio-fiestas" hidden></p>
       </div>
     </div>
   </dialog>
@@ -713,6 +728,7 @@
             <p class="store-addr" id="store-addr">Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430</p>
             <p class="store-ref" id="store-ref">Frente al jardín, entre Farmacia Salumax y Coppel.</p>
             <p class="store-hours" id="store-hours">Todos los días · 11:00 a. m. a 8:00 p. m.</p>
+            <p class="store-fiestas" id="store-fiestas" hidden></p>
             <div class="store-actions">
               <a class="btn btn-navy" id="store-maps" href="https://www.google.com/maps/dir/?api=1&amp;destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430" target="_blank" rel="noopener">Cómo llegar</a>
               <a class="btn btn-ghost" id="store-group" href="https://eldolaron.com/general" target="_blank" rel="noopener">Grupo WhatsApp</a>
