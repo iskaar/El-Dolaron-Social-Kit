@@ -130,7 +130,7 @@
         <label class="sr-only" for="header-search-input">Buscar en el catálogo</label>
         <div class="search-pill">
           <svg width="17" height="17" aria-hidden="true"><use href="#ico-search"/></svg>
-          <input id="header-search-input" type="search" name="q" maxlength="80" enterkeyhint="search" placeholder="Nombre, marca o código" autocomplete="off">
+          <input id="header-search-input" type="search" name="q" maxlength="80" enterkeyhint="search" placeholder="Busca pieza o marca" autocomplete="off">
           <button type="submit" class="search-go">Buscar</button>
         </div>
         <div class="search-suggest" id="header-search-suggest" hidden></div>
@@ -209,7 +209,8 @@
       <header class="catalog-head">
         <div>
           <h2 id="catalogo-title" tabindex="-1">Lo nuevo en tienda</h2>
-          <p class="catalog-note">Casi todo es pieza única.</p>
+          <p class="catalog-note" id="catalog-note">Casi todo es pieza única.</p>
+          <button type="button" class="active-clear" id="quitar-filtros" hidden>Quitar filtros</button>
         </div>
         <p class="catalog-status catalog-count" id="catalog-count" role="status" aria-live="polite"></p>
       </header>
@@ -306,7 +307,6 @@
               </div>
               <div class="piece-dock piece-dialog-bar">
                 <div class="ficha-principal">
-                  <span class="ficha-barprecio" hidden></span>
                   <a class="btn btn-navy ficha-comprar" id="piece-buy" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Comprar ya</a>
                 </div>
                 <button type="button" class="btn btn-ghost ficha-carrito" id="piece-add-cart">Agregar al carrito</button>
@@ -335,7 +335,7 @@
           </div>
           <div class="cart-foot cart-summary" id="cart-foot" hidden>
             <strong class="cart-total" id="cart-total">Total de las piezas: $0</strong>
-            <p class="cart-hint">Lo que ya está en la tienda que elijas se recoge ahí; lo demás llega 24 horas después de tu compra. El envío y lo que pagas hoy los ves en el siguiente paso.</p>
+            <p class="cart-hint">Lo que ya está en la tienda que elijas se recoge ahí; lo demás llega en 24 horas desde tu compra. El envío y lo que pagas hoy los ves en el siguiente paso.</p>
             <a class="btn btn-navy sheet-full-btn cart-apartar" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener" hidden>Apartar todo</a>
           </div>
         </div>
@@ -352,7 +352,7 @@
       <dl class="visit-meta">
         <div><dt>Pagos</dt><dd>Efectivo, transferencia y tarjeta</dd></div>
         <div><dt>Apartado</dt><dd>$100 · te la guardamos 7 días y puedes recoger en cualquiera de las 3 tiendas</dd></div>
-        <div><dt>Recoger en tienda</dt><dd>Si la pieza ya está en la tienda que elijas, pasas por ella. Si está en otra, llega 24 horas después de tu compra</dd></div>
+        <div><dt>Recoger en tienda</dt><dd>Si la pieza ya está en la tienda que elijas, pasas por ella. Si está en otra, llega en 24 horas desde tu compra</dd></div>
         <div><dt>Envío nacional</dt><dd>Los viernes · gratis desde $1,000, si no $99 · pedidos hasta el jueves 8 p. m.</dd></div>
         <div><dt>Atención</dt><dd><a href="https://wa.me/524445437754" target="_blank" rel="noopener">WhatsApp: 444 543 7754</a></dd></div>
       </dl>
@@ -652,7 +652,7 @@
           <div class="info-kv"><span>Día de salida</span><strong>Todos los viernes</strong></div>
           <div class="info-kv"><span>Corte semanal</span><strong>Jueves 8:00 p. m.</strong></div>
         </div>
-        <p class="sheet-note">También puedes apartar con $100 por 7 días y recoger sin costo en cualquiera de nuestras 3 tiendas en San Luis Potosí. Si la pieza está en otra tienda, llega a la que elijas 24 horas después de tu compra.</p>
+        <p class="sheet-note">También puedes apartar con $100 por 7 días y recoger sin costo en cualquiera de nuestras 3 tiendas en San Luis Potosí. Si la pieza está en otra tienda, llega a la que elijas en 24 horas desde tu compra.</p>
       </div>
     </div>
   </dialog>
@@ -668,7 +668,7 @@
         <ol class="steps-sheet">
           <li><strong>1. Elige tu pieza</strong><span>Búscala en el catálogo y toca «Comprar ya», o agrégala al carrito si quieres llevar varias.</span></li>
           <li><strong>2. Apártala con $100</strong><span>Paga por transferencia o en la tienda. Te la guardamos 7 días. Si la pieza cuesta menos de $100, se paga completa al apartar.</span></li>
-          <li><strong>3. Recógela o te la enviamos</strong><span>Recoge en Soledad, Coronel Romero o Av. Salk, cada una con su horario. Si la pieza está en otra tienda, llega a la tuya 24 horas después de tu compra. O te la enviamos el viernes: envío nacional gratis desde $1,000, si no $99. Pedidos hasta el jueves 8 p. m.</span></li>
+          <li><strong>3. Recógela o te la enviamos</strong><span>Recoge en Soledad, Coronel Romero o Av. Salk, cada una con su horario. Si la pieza está en otra tienda, llega a la tuya en 24 horas desde tu compra. O te la enviamos el viernes: envío nacional gratis desde $1,000, si no $99. Pedidos hasta el jueves 8 p. m.</span></li>
         </ol>
       </div>
     </div>

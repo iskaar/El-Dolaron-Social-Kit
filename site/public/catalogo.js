@@ -9,6 +9,8 @@
     ["mascotas", "Mascotas"], ["papeleria", "Papelería y libros"], ["despensa", "Despensa"],
     ["deportes", "Deportes"], ["otros", "Otros"],
   ];
+  // Nombre corto, igual que en la cabecera y en los departamentos con foto.
+  const CORTOS = { accesorios: "Bolsas", belleza: "Belleza", hogar: "Hogar", jardin: "Jardín", papeleria: "Papelería" };
 
   // Deslizar horizontal sobre la foto (#690, igual que el portal #688): +1 = siguiente (dedo hacia la izquierda), -1 = anterior, 0 = no fue un deslizar.
   // Pide 60 px y que el gesto sea claramente horizontal para no robar el scroll vertical de la ficha.
@@ -123,14 +125,14 @@
     return pieza.precio < APARTADO ? "Se paga completa al apartar." : `Apártala con ${precio(APARTADO)} y te la guardamos 7 días.`;
   }
 
-  // Entrega estimada (Isaac, 22/12/2026): donde ya está, se recoge; en otra tienda llega 24 horas después de la compra; por envío, el viernes.
+  // Entrega estimada (Isaac, 22/12/2026): donde ya está, se recoge; en otra tienda llega en 24 horas desde la compra; por envío, el viernes.
   const TIENDAS = ["Soledad", "Coronel Romero", "Avenida Salk"];
   function entregas(pieza, ahora = Date.now()) {
     const aqui = TIENDAS.filter((t) => (pieza.tiendas || []).includes(t));
     const otras = aqui.length ? TIENDAS.filter((t) => !aqui.includes(t)) : [];
     return [
       [aqui.length ? `Recoger en ${aqui.join(" o ")}` : "Recoger donde está la pieza", "Ya está en la tienda"],
-      ...(aqui.length === TIENDAS.length ? [] : [[otras.length ? `Recoger en ${otras.join(" o ")}` : "Recoger en otra tienda", "24 horas después de tu compra"]]),
+      ...(aqui.length === TIENDAS.length ? [] : [[otras.length ? `Recoger en ${otras.join(" o ")}` : "Recoger en otra tienda", "En 24 horas desde tu compra"]]),
       ["Envío nacional", `Sale el viernes ${fechaCorta(viernesDeEnvio(ahora))}. ${precio(ENVIO_COSTO)}, gratis desde ${precio(ENVIO_GRATIS_DESDE)}`],
     ];
   }
@@ -219,7 +221,7 @@
       fallaron: lecturas.filter((l) => l.fallo).map((l) => l.codigo) };
   }
 
-  const textoPiezas = (n) => `${n} ${n === 1 ? "pieza" : "piezas"}`;
+  const textoPiezas = (n) => `${n.toLocaleString("es-MX")} ${n === 1 ? "pieza" : "piezas"}`;
 
   // Anaquel de la portada: una pieza por departamento y vuelta a empezar, para que se vea qué vende la tienda.
   // Dentro de cada uno van antes las que traen marca y precio de lista; sin nombres repetidos.
@@ -407,7 +409,6 @@
   const pista = root.querySelector(".ficha-pista");
   const entrega = root.querySelector(".ficha-entrega");
   const compra = root.querySelector(".ficha-compra");
-  const precioBarra = root.querySelector(".ficha-barprecio");
   const botonComprar = root.querySelector(".ficha-comprar");
   const botonCarrito = root.querySelector(".ficha-carrito");
   const botonDudas = root.querySelector(".ficha-dudas");
@@ -831,7 +832,6 @@
         dialogPrice.append(ahorro);
       }
     }
-    if (precioBarra) precioBarra.textContent = precio(pieza.precio);
     if (selloUltima) selloUltima.hidden = pieza.ultima !== true;   // lo decide el servidor; sin el campo no se muestra nada
     if (entrega) entrega.replaceChildren(...entregas(pieza).map(([donde, cuando]) => {
       const fila = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
@@ -847,16 +847,6 @@
     pintarNav();
     syncGuardadosUI();
   }
-  // El precio de la barra solo sale cuando el principal no se ve: fuera del desplazamiento o tapado por la barra fija (#1200).
-  let ojoPrecio = null;
-  function vigilarPrecio() {
-    if (!precioBarra || !dialogPrice || typeof IntersectionObserver !== "function") return;
-    ojoPrecio?.disconnect();
-    const barra = root.querySelector(".piece-dialog-bar");
-    ojoPrecio = new IntersectionObserver((vistas) => { precioBarra.hidden = vistas.at(-1).intersectionRatio >= 0.6; },
-      { root: fichaScroll, rootMargin: `0px 0px -${barra.offsetHeight}px 0px`, threshold: 0.6 });
-    ojoPrecio.observe(dialogPrice);
-  }
   function abrirVisor(pieza, disparador, img) {
     if (!dialog) return;
     focoAnterior = disparador;
@@ -867,7 +857,6 @@
       else dialog.open = true;
       if (dialogClose && typeof dialogClose.focus === "function") dialogClose.focus();
       mostrarPista();
-      vigilarPrecio();
     };
     if (!conMorph || !fotoOrigen || !fotoOrigen.style) { abrir(); return; }
     // El nombre debe ser único en pantalla: la miniatura lo lleva solo en la captura «antes»;
@@ -890,7 +879,7 @@
     const i = indiceActual();
     botonAnterior.disabled = i <= 0;
     botonSiguiente.disabled = i < 0 || (i >= cargadas.length - 1 && more.hidden);
-    contador.textContent = i < 0 ? "" : `${i + 1} de ${Math.max(total, cargadas.length)}`;
+    contador.textContent = i < 0 ? "" : `${i + 1} de ${Math.max(total, cargadas.length).toLocaleString("es-MX")}`;
   }
   let moviendo = false;
   async function moverFicha(paso) {
@@ -1018,51 +1007,30 @@
   // El control que se usó ya no está: el foco del teclado pasa al título del catálogo, no a <body>.
   const enfocarTitulo = () => titulo?.focus?.();
 
-  const activeFiltersBox = typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById("active-filters") : null;
+  // Cada filtro se ve y se quita en su propio chip (×); aquí solo va lo que no tiene chip: la búsqueda. «Quitar filtros» toma el lugar de la nota.
+  const porId = (id) => (typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(id) : null);
+  const activeFiltersBox = porId("active-filters"), quitarFiltros = porId("quitar-filtros"), notaCatalogo = porId("catalog-note");
+  if (quitarFiltros) quitarFiltros.addEventListener("click", () => { limpiarTodo(); enfocarTitulo(); });
   function pintarFiltrosActivos() {
+    if (quitarFiltros) quitarFiltros.hidden = sinFiltrar();
+    if (notaCatalogo) notaCatalogo.hidden = !sinFiltrar();
     if (!activeFiltersBox) return;
-    const pills = [];
-    if (elegido.categoria) pills.push({ label: `${nombreCategoria()} ×`, fn: () => aplicar(() => irACategoria("")) });
-    if (elegido.para) pills.push({ label: `${nombrePara()} ×`, fn: () => aplicar(() => { elegido.para = ""; elegido.talla = ""; }) });
-    if (elegido.banda >= 0 && BANDAS[elegido.banda]) {
-      pills.push({ label: `${BANDAS[elegido.banda][2]} ×`, fn: () => aplicar(() => { elegido.banda = -1; }) });
-    }
-    if (elegido.dias) {
-      pills.push({ label: "Esta semana ×", fn: () => aplicar(() => { elegido.dias = false; }) });
-    }
-    if (elegido.talla) {
-      pills.push({ label: `${textoTalla()} ×`, fn: () => aplicar(() => { elegido.talla = ""; }) });
-    }
-    if (busqueda) {
-      pills.push({
-        label: `“${busqueda}” ×`,
-        fn: () => {
-          busqueda = "";
-          if (searchInput) searchInput.value = "";
-          const hIn = document.getElementById("header-search-input");
-          if (hIn) hIn.value = "";
-          if (clearBtn) clearBtn.hidden = true;
-          cargar(true);
-        },
-      });
-    }
-    activeFiltersBox.hidden = pills.length === 0;
-    if (!pills.length) { activeFiltersBox.replaceChildren(); return; }
-    const clr = el("button", "active-clear", "Limpiar todo");
-    clr.type = "button";
-    clr.addEventListener("click", () => { limpiarTodo(); enfocarTitulo(); });
-    activeFiltersBox.replaceChildren(
-      ...pills.map((x) => {
-        const b = el("button", "active-pill", x.label);
-        b.type = "button";
-        b.addEventListener("click", () => { x.fn(); enfocarTitulo(); });
-        return b;
-      }),
-      clr
-    );
+    activeFiltersBox.hidden = !(busqueda && (elegido.categoria || hayFiltros()));   // sin otros filtros, «Quitar filtros» ya la quita
+    if (activeFiltersBox.hidden) { activeFiltersBox.replaceChildren(); return; }
+    const pill = el("button", "active-pill", `«${busqueda}» ×`);
+    pill.type = "button";
+    pill.setAttribute("aria-label", `Quitar la búsqueda ${busqueda}`);
+    pill.addEventListener("click", () => {
+      busqueda = "";
+      for (const i of [searchInput, porId("header-search-input")]) if (i) i.value = "";
+      if (clearBtn) clearBtn.hidden = true;
+      cargar(true);
+      enfocarTitulo();
+    });
+    activeFiltersBox.replaceChildren(pill);
   }
 
-  // Sin búsqueda ni filtros: lo usan «Limpiar todo» y «Ver todo».
+  // Sin búsqueda ni filtros: lo usan «Quitar filtros» y «Ver todo».
   function limpiarTodo() {
     busqueda = "";
     if (searchInput) searchInput.value = "";
@@ -1089,6 +1057,8 @@
   // El anaquel de la portada: lo más nuevo con recorte, de varios departamentos. Va aparte del catálogo: si falla, solo se oculta.
   const anaquel = typeof document.getElementById === "function" ? document.getElementById("anaquel") : null;
   const sinFiltrar = () => !busqueda && !elegido.categoria && !hayFiltros();
+  const enPortada = new Set();   // códigos del anaquel: en la rejilla van al final, para no verlos dos veces seguidas
+  let anaquelListo = null;
   const pedirPiezas = async (consulta) => {
     const r = await fetch(`${base}/api/catalogo?${consulta}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -1098,6 +1068,7 @@
     const lista = anaquel.querySelector(".anaquel-lista");
     let fila = [];
     try { fila = surtido((await pedirPiezas("recorte=1&dias=7")).piezas); } catch {}
+    for (const p of fila.slice(0, EN_ANAQUEL)) enPortada.add(p.codigo);
     const agregar = () => {
       const pieza = fila.shift();
       if (!pieza) return;
@@ -1145,6 +1116,14 @@
     if (tallaSelect) tallaSelect.value = elegido.talla;
     verFiltros();
     pintarFiltrosActivos();
+    aLaVista(chips, chipsCategoria.find(([clave, , calzado]) => esCategoria(clave, calzado))?.[1]);
+    aLaVista(chipsFiltros, chipsExtra.find(([activo, chip]) => activo() && chip.parentElement === chipsFiltros)?.[1]);
+  }
+  // En celular la fila se desliza: el chip elegido no puede quedar fuera de la pantalla.
+  function aLaVista(fila, chip) {
+    if (!fila?.clientWidth || !chip) return;
+    const x = chip.offsetLeft;
+    if (x < fila.scrollLeft || x + chip.offsetWidth > fila.scrollLeft + fila.clientWidth) fila.scrollLeft = x - 16;
   }
   // Qué filas se ven según lo elegido; las tallas solo si son de la categoría y «para quién» de ahora (una carga fallida no deja las de antes).
   const claveTallas = () => `${elegido.categoria}|${elegido.calzado}|${elegido.para}`;
@@ -1200,7 +1179,12 @@
     pintar();
     cargar(true);
   }
-  if (typeof addEventListener === "function") addEventListener("popstate", () => { Object.assign(elegido, filtrosDeUrl(location.search)); pintar(); cargar(true); });
+  // Un enlace a una sección (#dolarones, #visitanos) también dispara popstate: si los filtros no cambiaron, no se recarga la rejilla.
+  if (typeof addEventListener === "function") addEventListener("popstate", () => {
+    const nuevos = filtrosDeUrl(location.search);
+    if (Object.keys(nuevos).every((k) => nuevos[k] === elegido[k])) return;
+    Object.assign(elegido, nuevos); pintar(); cargar(true);
+  });
 
   // Tarjetas fantasma de la primera carga, con la forma de las reales; el texto de estado sigue para lector de pantalla.
   function esqueleto() {
@@ -1264,6 +1248,7 @@
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       if (!data || !Array.isArray(data.piezas)) throw new Error("Respuesta inesperada");
+      if (!cargado && anaquelListo) await Promise.race([anaquelListo, new Promise((r) => setTimeout(r, 1200))]);
       if (mio.signal.aborted) throw new Error("Cancelada");
       cargado = true;
       proxima = pedida + 1;
@@ -1279,8 +1264,9 @@
       siguiente = data.siguiente || null;
       if (fantasma) grid.replaceChildren();
       if (filtros) { filtros.inert = false; filtros.classList.remove("is-reserved"); }
-      // Sin filtros, la primera página abre con las piezas que ya tienen recorte: son las mismas 24, solo cambia su orden.
-      const piezas = reiniciar && sinFiltrar() ? [...data.piezas].sort((a, b) => Boolean(b.recorte) - Boolean(a.recorte)) : data.piezas;
+      // Sin filtros, la primera página abre con las que tienen recorte y cierra con las del anaquel: son las mismas 24, solo cambia su orden.
+      const lugar = (p) => (enPortada.has(p.codigo) ? 2 : p.recorte ? 0 : 1);
+      const piezas = reiniciar && sinFiltrar() ? [...data.piezas].sort((a, b) => lugar(a) - lugar(b)) : data.piezas;
       grid.append(...piezas.map(tarjeta));
       if (deseada) {   // Issue #590: solo coincidencia exacta; si no está, queda el mensaje de búsqueda vacía
         const pieza = data.piezas.find((x) => x.codigo === deseada);
@@ -1355,6 +1341,8 @@
     let sugCtrl = null;
     const cerrarSug = () => { if (hSuggest) hSuggest.hidden = true; };
     const ejecutarBusquedaGlobal = (texto) => {
+      clearTimeout(sugTimer);   // una sugerencia en camino no se abre encima de los resultados
+      if (sugCtrl) sugCtrl.abort();
       busqueda = String(texto || "").trim();
       hInput.value = busqueda;
       if (searchInput) searchInput.value = busqueda;
@@ -1387,7 +1375,7 @@
           for (const [clave, nombre, calzado] of cats) {
             const b = el("button", "suggest-cat");
             b.type = "button";
-            b.append(el("span", "", `Ir a ${nombre}`), el("span", "", "→"));
+            b.append(el("span", "", `Ir a ${nombre}`));
             b.addEventListener("click", () => { cerrarSug(); aplicar(() => irACategoria(clave, calzado)); irACatalogo(); });
             nodos.push(b);
           }
@@ -1422,7 +1410,7 @@
 
   // «Calzado» solo entra a la fila cuando la API clasifica; con una anterior la fila queda como siempre.
   for (const [clave, nombre, calzado] of CATEGORIAS.flatMap(([k, n]) => (k === "ropa" ? [[k, n, false], [k, "Calzado", true]] : [[k, n, false]]))) {
-    const chip = el("button", "chip", nombre);
+    const chip = el("button", "chip", CORTOS[clave] || nombre);
     chip.type = "button";
     chip.setAttribute("aria-pressed", String(esCategoria(clave, calzado)));
     chip.addEventListener("click", () => {
@@ -1464,8 +1452,10 @@
     searchInput.value = deseada;
     if (clearBtn) clearBtn.hidden = false;
   } else deseada = "";
+  if (anaquel) anaquelListo = pintarAnaquel();
   cargar(true);
-  if (anaquel) pintarAnaquel();
+  // Quien llega por un enlace con filtros ve sus resultados, no la portada.
+  if ((elegido.categoria || hayFiltros()) && !location.hash && typeof root.scrollIntoView === "function") root.scrollIntoView({ block: "start", behavior: "instant" });
   const nuevas = typeof document.getElementById === "function" ? document.getElementById("piezas-nuevas") : null;
   if (nuevas) pintarNuevas(nuevas);
 

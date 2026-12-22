@@ -16,7 +16,7 @@ const { textoPiezas, surtido } = require("../site/public/catalogo.js");
   assert.deepEqual(fila.map((x) => x.nombre), ["Vela", "Bolsa", "Taza"]);
   assert.deepEqual(surtido(undefined), []);
 }
-assert.deepEqual([0, 1, 34].map(textoPiezas), ["0 piezas", "1 pieza", "34 piezas"]);
+assert.deepEqual([0, 1, 34, 4694].map(textoPiezas), ["0 piezas", "1 pieza", "34 piezas", "4,694 piezas"]);
 assert.equal(apiBase(""), "https://dolarones.eldolaron.com");
 assert.equal(apiBase("?api=http://127.0.0.1:8787"), "http://127.0.0.1:8787");
 for (const bad of ["javascript:alert(1)", "https://evil.example", "ftp://127.0.0.1", "no-es-url"]) {
@@ -40,7 +40,7 @@ assert.equal(lineaApartado({ precio: 15000 }), "Apártala con $100 y te la guard
 assert.equal(lineaApartado({ precio: 5000 }), "Se paga completa al apartar.");
 // Entrega estimada: ya está ahí, 24 horas en otra tienda, viernes por envío.
 assert.deepEqual(entregas({ tiendas: ["Avenida Salk"] }, SABADO), [["Recoger en Avenida Salk", "Ya está en la tienda"],
-  ["Recoger en Soledad o Coronel Romero", "24 horas después de tu compra"], ["Envío nacional", "Sale el viernes 6 de noviembre. $99, gratis desde $1,000"]]);
+  ["Recoger en Soledad o Coronel Romero", "En 24 horas desde tu compra"], ["Envío nacional", "Sale el viernes 6 de noviembre. $99, gratis desde $1,000"]]);
 assert.equal(entregas({ tiendas: ["Soledad", "Coronel Romero", "Avenida Salk"] }, SABADO).length, 2);   // está en las tres: nada que trasladar
 assert.deepEqual(entregas({}, SABADO).slice(0, 2).map(([d]) => d), ["Recoger donde está la pieza", "Recoger en otra tienda"]);
 const sudadera = { nombre: "Sudadera Nike", talla: "M", codigo: "ED-001850", precio: 15000 };
@@ -114,7 +114,7 @@ function pagina(fetcher, extra = {}) {
     ".chips", ".catalog-grid", ".catalog-status", ".catalog-more", ".catalog-fallback", ".catalog-retry",
     ".catalog-search", ".search-input", ".catalog-clear", ".piece-dialog", ".piece-dialog-close",
     ".piece-dialog-img", ".piece-dialog-title", ".piece-dialog-meta", ".piece-dialog-price",
-    ".piece-dialog-photo", ".piece-dialog-stamp", ".ficha-zoom", ".ficha-pista", ".ficha-compra", ".ficha-barprecio", ".ficha-comprar", ".ficha-carrito", ".ficha-dudas",
+    ".piece-dialog-photo", ".piece-dialog-stamp", ".ficha-zoom", ".ficha-pista", ".ficha-compra", ".ficha-comprar", ".ficha-carrito", ".ficha-dudas",
     ".cart-button", ".cart-n", ".cart-dialog", ".cart-title", ".cart-notice", ".cart-empty", ".cart-list", ".cart-summary", ".cart-total", ".cart-apartar", ".cart-close",
     ".ficha-compartir", ".ficha-aviso", ".piece-dialog-head", ".piece-dialog-scroll", ".piece-dialog-bar",
     ".catalog-filters", ".filter-size", ".filter-size-select", ".chips-filters", ".chips-para", ".size-chips", ".chips-talla", "#catalogo-title",
@@ -246,7 +246,6 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.equal(f[".piece-dialog-meta"].textContent, "Levis · Talla L · ED-5");
   assert.equal(f[".piece-dialog-price"].children[0].textContent, "$300");   // la etiqueta amarilla; siguen la lista tachada y el ahorro
   assert.equal(f[".piece-dialog-price"].children.at(-1).textContent, "Ahorras $600");
-  assert.equal(f[".ficha-barprecio"].textContent, "$300");
   assert.equal(f[".piece-dialog-stamp"].hidden, false);
   assert.equal(f[".ficha-compra"].textContent, "Apártala con $100 y te la guardamos 7 días.");
   assert.equal(f[".ficha-pista"].hidden, false);   // primera vez, sin sessionStorage: se muestra
@@ -602,13 +601,25 @@ const tick = () => new Promise((r) => setImmediate(r));
     { search: "?categoria=ropa&calzado=1&para=nino" });
   await tick();
   const s = sinClasifica.partes;
-  assert.deepEqual(s[".chips"].children.slice(0, 3).map((c) => c.textContent), ["Todo", "Ropa y calzado", "Bolsas y accesorios"]);
+  assert.deepEqual(s[".chips"].children.slice(0, 3).map((c) => c.textContent), ["Todo", "Ropa y calzado", "Bolsas"]);
   assert.equal(s[".chips-para"].hidden, true);
   assert.equal(s[".size-chips"].hidden, true);
   assert.equal(s[".filter-size"].hidden, false);
   assert.equal(s["#catalogo-title"].textContent, "Ropa y calzado");
   s[".chips-filters"].children[0].listeners.click(); await tick();
   assert.deepEqual([deVieja.at(-1).get("calzado"), deVieja.at(-1).get("para")], [null, null]);
+
+  // Un enlace a una sección dispara popstate con los mismos filtros: no se recarga la rejilla (#1200). Si cambian, sí.
+  const deHistorial = [];
+  const lugar = { search: "?categoria=hogar" };
+  let alVolver;
+  pagina(async (url) => { deHistorial.push(new URL(url).searchParams.get("categoria")); return { ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null }) }; },
+    { contexto: { location: lugar, addEventListener: (k, fn) => { if (k === "popstate") alVolver = fn; } } });
+  await tick();
+  alVolver(); await tick();
+  assert.deepEqual(deHistorial, ["hogar"]);
+  lugar.search = ""; alVolver(); await tick();
+  assert.deepEqual(deHistorial, ["hogar", null]);
 
   // Una API anterior a #672 no manda `tallas`: los filtros no se muestran.
   const vieja = pagina(async () => ({ ok: true, json: async () => ({ piezas: [{ nombre: "Pieza", codigo: "ED-1", precio: 5000 }], total: 1, hay_mas: false, siguiente: null }) }));
