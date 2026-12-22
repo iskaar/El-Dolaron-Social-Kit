@@ -137,7 +137,7 @@
       addr: "Col. Independencia, San Luis Potosí, S.L.P.",
       ref: "Frente a Ciudad Judicial, a una cuadra del Mercado San Luis 400.",
       hours: "Lunes a sábado · 9:00 a. m. a 7:00 p. m. (Domingos cerrado)",
-      img: "assets/sucursal-romero.webp",
+      img: "assets/fachada-romero.webp", foto: true,   // foto propia de la fachada; las otras dos siguen con la placa del logo
       maps: "https://www.google.com/maps/dir/?api=1&destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P.",
       wa: "https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ",
       horario: [null, ...Array(6).fill([9, 19])],
@@ -1463,7 +1463,7 @@
       if (!s) return;
       for (const tab of docAll("[data-branch]")) tab.setAttribute("aria-selected", String(tab.getAttribute("data-branch") === key));
       const img = document.getElementById("store-img");
-      if (img) { img.src = s.img; img.alt = s.logo; }
+      if (img) { img.src = s.img; img.alt = s.logo; img.parentElement.classList.toggle("con-foto", !!s.foto); }
       const setTxt = (id, v) => { const n = document.getElementById(id); if (n) n.textContent = v; };
       setTxt("store-name", s.name);
       setTxt("store-addr", s.addr);
