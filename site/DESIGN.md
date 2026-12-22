@@ -2,7 +2,7 @@
 
 **«El anaquel»** (22/12/2026, Issue #1200). Isaac dejó libre todo menos el logo y los colores. Sustituye a la dirección del
 6 y 15/10/2026 (Fraunces, Anton, sombras duras). Está en propuesta: rige cuando se publique la rama del rediseño.
-`grupos.html`, `enlaces.html` y `politica-de-privacidad.html` conservan el estilo anterior hasta la segunda fase.
+Todas las páginas de `site/public` ya usan esta dirección.
 
 ## Idea
 

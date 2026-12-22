@@ -233,6 +233,7 @@ section[id] { scroll-margin-top: 116px; }
    3. PORTADA: TITULAR + ANAQUEL
    ========================================================= */
 .portada { background: var(--pared); overflow: clip; }
+.portada:has(.anaquel[hidden]) { padding-bottom: clamp(24px, 3.6vw, 52px); }
 .portada-texto { display: grid; grid-template-columns: auto minmax(0, 420px); align-items: end; justify-content: space-between; gap: 20px 48px; padding-block: clamp(24px, 3.6vw, 52px) 0; }
 .portada h1 { font-weight: 800; font-size: clamp(2.125rem, 5.1vw, 4.5rem); line-height: 1; letter-spacing: -.045em; }
 .portada h1 span { display: block; }
@@ -273,7 +274,7 @@ section[id] { scroll-margin-top: 116px; }
   .portada-acciones { margin-top: 14px; }
   .portada-acciones .btn { flex: 1 1 130px; padding-inline: 12px; }
   .anaquel { --alto-pieza: 132px; margin-top: 16px; }
-  .home-page .anaquel-lista {
+  .anaquel-lista {
     width: 100%; margin: 0; padding-inline: 16px; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: calc((100vw - 52px) / 3.3); gap: 0 12px;
     position: relative; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-left: 16px; scrollbar-width: none;
   }
@@ -957,7 +958,7 @@ div.sheet-empty { display: grid; gap: 12px; justify-items: start; }
 @media (max-width: 760px) { .toast { top: calc(8px + env(safe-area-inset-top, 0px)); bottom: auto; } }
 
 /* =========================================================
-   11. PÁGINAS INTERNAS (que-es-un-saldo.html, mayoreo.html)
+   11. PÁGINAS INTERNAS (que-es-un-saldo.html, mayoreo.html, enlaces.html)
    ========================================================= */
 body:not(.home-page) .masthead { background: var(--white); border-bottom: 1px solid var(--line); }
 body:not(.home-page) .header { display: flex; align-items: center; justify-content: space-between; min-height: 72px; gap: 24px; padding-block: 8px; }
@@ -966,7 +967,7 @@ body:not(.home-page) :is(.button, .portal-link) {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 10px 20px;
   border: 1px solid var(--line-control); border-radius: var(--r-md); font: 700 1rem/1.2 var(--sans); letter-spacing: -.01em; text-decoration: none;
 }
-body:not(.home-page) .portal-link { min-height: 44px; }
+body:not(.home-page) .portal-link { min-height: 44px; white-space: nowrap; }
 body:not(.home-page) .button-navy { background: var(--navy); border-color: var(--navy); color: var(--white); }
 body:not(.home-page) .button-paper { background: var(--white); color: var(--navy); }
 body:not(.home-page) .button-whatsapp { background: var(--wa); border-color: var(--wa); color: var(--wa-ink); }

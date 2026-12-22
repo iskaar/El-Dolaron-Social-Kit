@@ -20,31 +20,31 @@
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="assets/favicon.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-  <link rel="preload" href="assets/fonts/fraunces-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <style>
-    @font-face { font-family: "Fraunces"; src: url("assets/fonts/fraunces-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-    @font-face { font-family: "Archivo"; src: url("assets/fonts/archivo-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-    :root { --navy: #16366B; --red: #D72B32; --wa: #25D366; --wa-ink: #0A3B26; --mist: #F2F5FA; color: var(--navy); font: 16px/1.4 "Archivo", "Trebuchet MS", sans-serif; }
+    /* Sin styles.css a propósito: llega de anuncios y debe abrir de inmediato. Mismos valores que site/DESIGN.md. */
+    @font-face { font-family: "Schibsted Grotesk"; src: url("assets/fonts/schibsted-grotesk.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+    :root { --navy: #16366B; --wa: #25D366; --wa-ink: #0A3B26; color: var(--navy); font: 1rem/1.4 "Schibsted Grotesk", system-ui, sans-serif; }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: var(--mist); }
-    main { width: 100%; max-width: 440px; padding: 20px 18px; display: grid; gap: 16px; text-align: center; }
-    img { display: block; margin: 0 auto; width: min(260px, 70%); height: auto; }
-    h1 { margin: 0; font: 800 clamp(1.7rem, 8vw, 2.2rem)/1.1 "Fraunces", Georgia, serif; font-variation-settings: "SOFT" 100, "WONK" 1; }
-    p { margin: 0; }
-    .lede { font-size: 1.05rem; font-weight: 600; }
-    ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
-    .tienda { display: flex; align-items: center; gap: 14px; min-height: 76px; padding: 12px 16px; text-align: left; text-decoration: none;
-      background: var(--wa); color: var(--wa-ink); border: 2px solid var(--navy); border-radius: 6px; box-shadow: 0 4px 0 var(--navy); }
-    .tienda:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--navy); }
-    .tienda svg { width: 34px; height: 34px; flex: none; fill: currentColor; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; background: #fff; }
+    main { width: 100%; max-width: 440px; padding: 24px 16px; display: grid; gap: 16px; }
+    img { display: block; width: 168px; height: auto; }
+    h1 { margin: 8px 0 0; font-size: clamp(1.75rem, 8.6vw, 2.25rem); font-weight: 800; line-height: 1.05; letter-spacing: -.035em; text-wrap: balance; }
+    p { margin: 0; font-size: 1.0625rem; }
+    ul { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+    .tienda { display: flex; align-items: center; gap: 14px; min-height: 76px; padding: 12px 16px; text-decoration: none;
+      background: var(--wa); color: var(--wa-ink); border-radius: 12px; transition: transform 120ms ease, background-color 150ms ease; }
+    .tienda:active { transform: scale(.98); }
+    @media (hover: hover) { .tienda:hover { background: #1FC45E; } }
+    .tienda svg { width: 32px; height: 32px; flex: none; fill: currentColor; }
     .tienda span { display: grid; flex: 1; }
-    .tienda strong { font: 800 1.35rem/1.15 "Fraunces", Georgia, serif; }
-    .tienda small { font-size: .95rem; font-weight: 600; }
-    .tienda i { font-style: normal; font-size: 1.6rem; font-weight: 800; }
-    a:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; }
-    .sitio { color: var(--navy); font-weight: 700; text-underline-offset: 3px; padding: 8px; }
+    .tienda strong { font-size: 1.25rem; font-weight: 800; line-height: 1.2; letter-spacing: -.02em; }
+    .tienda small { font-size: .9375rem; }
+    .tienda i { font-style: normal; font-weight: 700; }
+    a:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+    .sitio { justify-self: start; padding-block: 12px; color: var(--navy); font-weight: 600; text-underline-offset: .22em; }
     @media (max-height: 640px) { main { gap: 10px; padding-block: 12px; } .tienda { min-height: 68px; } }
-    @media (prefers-reduced-motion: reduce) { .tienda:active { transform: none; } }
+    @media (prefers-reduced-motion: reduce) { .tienda { transition: none; } .tienda:active { transform: none; } }
   </style>
   <script src="grupos.js" defer></script>
 </head>
@@ -53,11 +53,11 @@
   <main>
     <img src="assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón">
     <h1>Entérate primero de lo que llega</h1>
-    <p class="lede">Elige tu tienda y únete a su grupo de WhatsApp:</p>
+    <p class="lede">Elige tu tienda y únete a su grupo de WhatsApp.</p>
     <ul>
-      <li><a class="tienda" data-tienda="soledad" href="/g/soledad/pagina" aria-label="Unirme al grupo de WhatsApp de Soledad, Jardín Hidalgo"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wa"/></svg><span><strong>Soledad</strong><small>Jardín Hidalgo</small></span><i aria-hidden="true">→</i></a></li>
-      <li><a class="tienda" data-tienda="romero" href="/g/romero/pagina" aria-label="Unirme al grupo de WhatsApp de Coronel Romero, Col. Independencia"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wa"/></svg><span><strong>Coronel Romero</strong><small>Col. Independencia</small></span><i aria-hidden="true">→</i></a></li>
-      <li><a class="tienda" data-tienda="salk" href="/g/salk/pagina" aria-label="Unirme al grupo de WhatsApp de Av. Salk, Col. Progreso"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wa"/></svg><span><strong>Av. Salk</strong><small>Col. Progreso</small></span><i aria-hidden="true">→</i></a></li>
+      <li><a class="tienda" data-tienda="soledad" href="/g/soledad/pagina" aria-label="Unirme al grupo de WhatsApp de Soledad, Jardín Hidalgo"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wa"/></svg><span><strong>Soledad</strong><small>Jardín Hidalgo</small></span><i aria-hidden="true">Unirme</i></a></li>
+      <li><a class="tienda" data-tienda="romero" href="/g/romero/pagina" aria-label="Unirme al grupo de WhatsApp de Coronel Romero, Col. Independencia"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wa"/></svg><span><strong>Coronel Romero</strong><small>Col. Independencia</small></span><i aria-hidden="true">Unirme</i></a></li>
+      <li><a class="tienda" data-tienda="salk" href="/g/salk/pagina" aria-label="Unirme al grupo de WhatsApp de Av. Salk, Col. Progreso"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wa"/></svg><span><strong>Av. Salk</strong><small>Col. Progreso</small></span><i aria-hidden="true">Unirme</i></a></li>
     </ul>
     <a class="sitio" href="/">Ver el sitio de El Dolarón</a>
   </main>
