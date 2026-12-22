@@ -17,7 +17,7 @@ Todo lo demás se hace a un lado. Si algo compite con la foto o con el precio, s
 | `--navy-deep` | `#0D2247` | Franja superior y texto sobre amarillo |
 | `--yellow` | `#FFD447` | Dinero: etiqueta de precio, monedero de Dolarones. Nunca un botón ni un fondo decorativo |
 | `--red-text` | `#B3141B` | Ahorro y avisos, en texto. Nunca sobre azul (contraste 2.4:1) |
-| `--red` | `#D72B32` | Corazón guardado y contador de guardados |
+| `--red` | `#D72B32` | Corazón de una pieza guardada. Los contadores van en azul |
 | `--white` / `--mist` | `#FFFFFF` / `#F2F5FA` | Página / fondo de foto y paneles |
 | `--line` / `--line-control` | — | Separadores / borde de campos y controles (≥ 3:1) |
 
@@ -43,6 +43,7 @@ Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y u
 - **Portada** (`.portada` + `#anaquel`): titular de una idea y piezas reales con recorte paradas sobre el canto azul, una por departamento.
   Sin recortes o sin catálogo, el anaquel se oculta y la portada queda completa.
 - **Departamentos** (`.depto`): los 12 a la vista, con foto; nada de carrusel.
+- **Filtros**: cada uno se ve y se quita en su propio chip (×). «Quitar filtros» va en el renglón del conteo; no se repiten en otra fila.
 - **Ficha**: foto entera, precio, apartado y «Entrega estimada» (`entregas()`): ya está en la tienda, 24 horas desde la compra en otra tienda, viernes por envío.
 - **Botones**: azul lleno para la acción principal (una por vista), contorno para la segunda, verde solo para escribir por WhatsApp.
 - **Condiciones** (`.visit-meta`): pago, apartado, recoger, envío y atención se dicen una sola vez en la página.
