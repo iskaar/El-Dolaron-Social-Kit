@@ -6,6 +6,8 @@ const { precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartad
 assert.equal(precio(15000), "$150");
 assert.equal(precio(24950), "$249.50");
 assert.equal(precio(5), "$0.05");
+const { textoPiezas } = require("../site/public/catalogo.js");
+assert.deepEqual([0, 1, 34].map(textoPiezas), ["0 piezas", "1 pieza", "34 piezas"]);
 assert.equal(apiBase(""), "https://dolarones.eldolaron.com");
 assert.equal(apiBase("?api=http://127.0.0.1:8787"), "http://127.0.0.1:8787");
 for (const bad of ["javascript:alert(1)", "https://evil.example", "ftp://127.0.0.1", "no-es-url"]) {
@@ -502,7 +504,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.equal(consultas2.at(-1).get("talla"), null);
   assert.equal(consultas2.at(-1).get("precio_max"), "5000");
   // Sin resultados con filtros, el aviso lo dice.
-  assert.equal(g[".catalog-status"].textContent, "1 de 1 piezas");   // el total se anuncia en el aria-live
+  assert.equal(g[".catalog-status"].textContent, "1 pieza");   // el total se anuncia en el aria-live
   doscientos.listeners.click(); await tick();
   assert.equal(consultas2.at(-1).get("precio_min"), "20000");
   g[".search-input"].value = "ninguna";

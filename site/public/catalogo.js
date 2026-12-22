@@ -199,7 +199,9 @@
       fallaron: lecturas.filter((l) => l.fallo).map((l) => l.codigo) };
   }
 
-  if (typeof module !== "undefined") module.exports = { precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
+  const textoPiezas = (n) => `${n} ${n === 1 ? "pieza" : "piezas"}`;
+
+  if (typeof module !== "undefined") module.exports = { textoPiezas, precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
     TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe, estadoSucursal, SUCURSALES, promoVigente };
 
   // Los precios con su precio de lista tachado, igual en tarjetas y visor.
@@ -341,6 +343,7 @@
   const more = root.querySelector(".catalog-more");
   const fallback = root.querySelector(".catalog-fallback");
   const retry = root.querySelector(".catalog-retry");
+  const vacio = root.querySelector(".catalog-empty");
   const searchForm = root.querySelector(".catalog-search");
   const searchInput = root.querySelector(".search-input");
   const clearBtn = root.querySelector(".catalog-clear");
@@ -739,12 +742,33 @@
     });
   }
 
+  // La foto de la ficha espera sobre el marcador y aparece al llegar; si ya estaba lista, sin animación.
+  let esperandoFoto = false;
+  function fotoLista(animada) {
+    if (!esperandoFoto) return;
+    esperandoFoto = false;
+    fotoBox.classList.remove("is-loading");
+    if (animada) fotoBox.classList.add("is-loaded");
+  }
+  const fotoYaLlego = () => dialogImg.complete && dialogImg.naturalWidth > 0;
+  function esperarFoto(hayFoto) {
+    fotoBox.classList.remove("is-loaded");
+    fotoBox.classList[hayFoto ? "add" : "remove"]("is-loading");
+    esperandoFoto = hayFoto;
+    if (hayFoto && fotoYaLlego()) fotoLista(false);
+  }
+  if (dialogImg && fotoBox) {
+    dialogImg.addEventListener("load", () => fotoLista(true));
+    dialogImg.addEventListener("error", () => fotoLista(false));
+  }
+
   function pintarVisor(pieza) {
     if (dialogTitle) dialogTitle.textContent = pieza.nombre;
     actual = pieza;
     evento("ficha_abierta", pieza.codigo);
     reiniciarZoom();
     if (dialogImg) { if (pieza.foto) dialogImg.src = pieza.foto; else dialogImg.removeAttribute("src"); dialogImg.alt = pieza.nombre; }   // siempre la foto completa, no el recorte
+    if (dialogImg && fotoBox) esperarFoto(Boolean(pieza.foto));
     if (dialogMeta) {
       // Marca (o categoría si no hay) · talla · código
       const rubro = pieza.marca || (CATEGORIAS.find(([k]) => k === pieza.categoria) || [])[1];
@@ -799,6 +823,7 @@
       abrir();
       // La foto grande necesita tamaño antes de la captura «después»; tope de 250 ms para no congelar la página.
       await Promise.race([dialogImg && typeof dialogImg.decode === "function" ? dialogImg.decode().catch(() => {}) : null, new Promise((r) => setTimeout(r, 250))]);
+      if (dialogImg && fotoYaLlego()) fotoLista(false);   // que el morph no termine sobre el marcador
     });
   }
 
@@ -873,9 +898,11 @@
       img.alt = "";
       img.loading = "lazy";
       img.decoding = "async";
+      photo.classList.add("is-loading");
+      img.addEventListener("load", () => { photo.classList.remove("is-loading"); photo.classList.add("is-loaded"); });
       img.addEventListener("error", () => {
         if (pieza.recorte && img.src === pieza.recorte) { photo.classList.remove("con-recorte"); img.src = pieza.foto; }
-        else img.remove();
+        else { img.remove(); photo.classList.remove("is-loading"); }
       });
       img.src = pieza.recorte || pieza.foto;
       photo.append(img);
@@ -952,16 +979,9 @@
     }
     activeFiltersBox.hidden = pills.length === 0;
     if (!pills.length) { activeFiltersBox.replaceChildren(); return; }
-    const clr = el("button", "active-clear", "Limpiar");
+    const clr = el("button", "active-clear", "Limpiar todo");
     clr.type = "button";
-    clr.addEventListener("click", () => {
-      busqueda = "";
-      if (searchInput) searchInput.value = "";
-      const hIn = document.getElementById("header-search-input");
-      if (hIn) hIn.value = "";
-      if (clearBtn) clearBtn.hidden = true;
-      aplicar(() => { elegido.categoria = ""; elegido.talla = ""; elegido.banda = -1; elegido.dias = false; });
-    });
+    clr.addEventListener("click", limpiarTodo);
     activeFiltersBox.replaceChildren(
       ...pills.map((x) => {
         const b = el("button", "active-pill", x.label);
@@ -971,6 +991,16 @@
       }),
       clr
     );
+  }
+
+  // Sin búsqueda ni filtros: lo usan «Limpiar todo» y «Ver todo».
+  function limpiarTodo() {
+    busqueda = "";
+    if (searchInput) searchInput.value = "";
+    const hIn = document.getElementById("header-search-input");
+    if (hIn) hIn.value = "";
+    if (clearBtn) clearBtn.hidden = true;
+    aplicar(() => { elegido.categoria = ""; elegido.talla = ""; elegido.banda = -1; elegido.dias = false; });
   }
 
   // El título dice lo que de verdad se está viendo: búsqueda, o categoría y filtros.
@@ -1056,6 +1086,29 @@
   }
   if (typeof addEventListener === "function") addEventListener("popstate", () => { Object.assign(elegido, filtrosDeUrl(location.search)); pintar(); cargar(true); });
 
+  // Tarjetas fantasma de la primera carga, con la forma de las reales; el texto de estado sigue para lector de pantalla.
+  function esqueleto() {
+    const li = el("li", "piece piece-skeleton");
+    li.setAttribute("aria-hidden", "true");
+    const body = el("div", "piece-body");
+    body.append(el("span", "sk-line"), el("span", "sk-line sk-short"), el("span", "sk-line sk-price"), el("span", "sk-line sk-button"));
+    li.append(el("div", "piece-photo is-loading"), body);
+    return li;
+  }
+  // El conteo se ve; mientras hay tarjetas fantasma o la salida «sin resultados», solo lo oye el lector de pantalla.
+  function decirEstado(texto, clase = "") {
+    status.textContent = texto;
+    for (const c of ["is-quiet", "sr-only"]) status.classList[c === clase ? "add" : "remove"](c);
+  }
+  // Sin resultados: el mensaje con «Ver todo» y la pregunta por WhatsApp.
+  function pintarVacio(mensaje) {
+    if (!vacio) return;
+    vacio.hidden = !mensaje;
+    if (!mensaje) return;
+    vacio.querySelector(".catalog-empty-text").textContent = mensaje;
+    vacio.querySelector(".catalog-empty-wa").href = `${WHATSAPP}?text=${encodeURIComponent(busqueda ? `Hola, busco «${busqueda}»` : "Hola, ¿qué piezas tienen disponibles?")}`;
+  }
+
   // `registrar` (#1094): solo cuando la persona ENVÍA una búsqueda con texto; nunca en filtros, «ver más», Atrás, Limpiar ni la carga inicial.
   // Es solo de la petición: no entra a la URL de la página ni a las páginas siguientes.
   async function cargar(reiniciar, registrar = false) {
@@ -1067,7 +1120,12 @@
     const pedida = proxima;
     fallback.hidden = true;
     more.hidden = true;
-    status.textContent = "Cargando piezas…";
+    const fantasma = !cargado && reiniciar;
+    if (fantasma) grid.replaceChildren(...Array.from({ length: 8 }, esqueleto));
+    // Los filtros guardan su sitio (invisibles) para que la rejilla no salte al llegar la respuesta.
+    if (fantasma && filtros) { filtros.hidden = false; if (tallaBox) tallaBox.hidden = false; filtros.classList.add("is-reserved"); }
+    pintarVacio("");
+    decirEstado("Cargando piezas…", fantasma ? "is-quiet" : "");
     root.setAttribute("aria-busy", "true");
     const params = paramsDeFiltros(elegido);
     if (pedida > 1) params.set("pagina", pedida);
@@ -1088,6 +1146,8 @@
       // Una API anterior a #672 no manda `tallas` ni filtra: sin ella no se muestran filtros que no hacen nada.
       if (reiniciar && filtros) { filtros.hidden = !Array.isArray(data.tallas); if (!filtros.hidden) pintarTallas(data.tallas); }
       siguiente = data.siguiente || null;
+      if (fantasma) grid.replaceChildren();
+      filtros?.classList.remove("is-reserved");
       grid.append(...data.piezas.map(tarjeta));
       registrarMiniaturas(data.piezas);
       pintarRecien(data.piezas);
@@ -1099,16 +1159,18 @@
       more.hidden = !data.hay_mas;
       total = Number(data.total) || 0;
       if (dialog && dialog.open) pintarNav();
-      status.textContent = grid.children.length
-        ? `${grid.children.length} de ${Number(data.total) || grid.children.length} piezas`
+      const mensaje = grid.children.length ? ""
         : busqueda
           ? `No encontramos piezas para «${busqueda}»${hayFiltros() ? " con esos filtros" : ""}. Prueba otra palabra o pregunta por WhatsApp.`
           : hayFiltros()
             ? "No hay piezas con esos filtros. Quita alguno para ver más."
             : "Por ahora no hay piezas en esta categoría. Prueba otra o pregunta por WhatsApp.";
+      decirEstado(mensaje || textoPiezas(total || grid.children.length), mensaje && vacio ? "sr-only" : "");
+      pintarVacio(mensaje);
     } catch (error) {
       if (mio.signal.aborted && mio.signal.reason !== TIEMPO) return;   // otra búsqueda la reemplazó
-      status.textContent = "";
+      if (fantasma) { grid.replaceChildren(); if (filtros) filtros.hidden = true; }
+      decirEstado("");
       pintarRecien([]);
       if (!cargado) {
         chips.hidden = true;
@@ -1322,6 +1384,9 @@
   BANDAS.forEach(([, , rotulo], i) => chipFiltro(rotulo, () => elegido.banda === i, () => { elegido.banda = elegido.banda === i ? -1 : i; }));
   if (tallaSelect) tallaSelect.addEventListener("change", () => aplicar(() => { elegido.talla = tallaSelect.value; }));
   more.addEventListener("click", () => cargar(false));
+  if (vacio) vacio.querySelector(".catalog-empty-all").addEventListener("click", limpiarTodo);
+  // Safari de iPhone solo pinta :active si hay un oyente de toque.
+  if (typeof document.addEventListener === "function") document.addEventListener("touchstart", () => {}, { passive: true });
   retry.addEventListener("click", () => cargar(true));
   if (deseada && searchInput) {   // la búsqueda del servidor ya incluye `codigo`
     busqueda = deseada;
@@ -1420,6 +1485,14 @@
       btn.addEventListener("click", () => {
         const dlg = btn.closest && btn.closest("dialog");
         if (dlg && typeof dlg.close === "function") dlg.close();
+      });
+    }
+
+    // Carrito o Guardados vacíos: «Ver catálogo» cierra lo abierto y baja; el desplazamiento va después de que cada hoja devuelva el foco.
+    for (const btn of docAll("[data-go-catalog]")) {
+      btn.addEventListener("click", () => {
+        for (const d of docAll("dialog[open]")) d.close();
+        setTimeout(irACatalogo, 0);
       });
     }
 

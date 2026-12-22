@@ -358,6 +358,13 @@
       </div>
 
       <ul class="catalog-grid" id="catalog-grid"></ul>
+      <div class="catalog-empty empty-state" hidden>
+        <p class="catalog-empty-text"></p>
+        <div class="fallback-actions">
+          <button class="btn btn-navy catalog-empty-all" type="button">Ver todo</button>
+          <a class="btn btn-wa-solid catalog-empty-wa" href="https://wa.me/524445437754" target="_blank" rel="noopener"><svg width="16" height="16" aria-hidden="true"><use href="#ico-wa"/></svg>Preguntar por WhatsApp</a>
+        </div>
+      </div>
       <div class="catalog-more-wrap">
         <button class="btn btn-navy catalog-more" type="button" hidden>Ver más</button>
       </div>
@@ -433,7 +440,7 @@
           </div>
           <div class="sheet-body">
             <p class="cart-notice" role="status" aria-live="polite"></p>
-            <p class="sheet-empty cart-empty" id="cart-empty" hidden>Tu carrito está vacío. Abre una pieza y toca «Agregar al carrito».</p>
+            <div class="sheet-empty cart-empty" id="cart-empty" hidden><p>Tu carrito está vacío. Abre una pieza y toca «Agregar al carrito».</p><button class="btn btn-navy" type="button" data-go-catalog>Ver catálogo</button></div>
             <ul class="saved-list cart-list" id="cart-list"></ul>
           </div>
           <div class="cart-foot cart-summary" id="cart-foot" hidden>
@@ -607,7 +614,7 @@
       </div>
       <div class="sheet-body">
         <p class="sheet-notice" id="saved-notice" role="status" aria-live="polite"></p>
-        <p class="sheet-empty" id="saved-empty">Todavía no guardas piezas. Toca el corazón ♡ en cualquier producto para tenerlo a la mano.</p>
+        <div class="sheet-empty" id="saved-empty"><p>Todavía no guardas piezas. Toca el corazón ♡ en cualquier producto para tenerlo a la mano.</p><button class="btn btn-navy" type="button" data-go-catalog>Ver catálogo</button></div>
         <ul class="saved-list" id="saved-list"></ul>
       </div>
     </div>

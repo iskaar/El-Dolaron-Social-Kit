@@ -574,6 +574,8 @@ body:has(dialog[open]) .promos-pull-tab,
 .catalog-note { font-size: 14px; color: var(--ink-muted); margin-top: 4px; }
 .home-page h2 { font-family: var(--display); font-variation-settings: var(--display-axes); font-weight: 900; font-size: clamp(28px, 3.6vw, 42px); line-height: 1.04; letter-spacing: -.02em; }
 .catalog-count { font-size: 14px; font-weight: 600; color: var(--ink-muted); }
+.catalog-filters.is-reserved { visibility: hidden; }
+.catalog-count.is-quiet { color: transparent; user-select: none; max-width: 9ch; overflow: hidden; white-space: nowrap; }
 
 /* Buscador oculto del formulario secundario (mantiene compatibilidad de catálogo sin duplicar buscador visible) */
 .catalog-search { display: none; }
@@ -620,7 +622,6 @@ body:has(dialog[open]) .promos-pull-tab,
   display: flex; flex-direction: column; cursor: pointer;
 }
 @media (hover: hover) and (pointer: fine) {
-  .piece { transition: transform 150ms var(--ease-out-quart), box-shadow 150ms var(--ease-out-quart), border-color 150ms; }
   .piece:hover { transform: translateY(-2px); box-shadow: var(--shadow-float); border-color: transparent; }
 }
 .piece-photo {
@@ -628,6 +629,23 @@ body:has(dialog[open]) .promos-pull-tab,
   overflow: hidden; display: grid; place-items: center;
 }
 .piece-photo > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Mientras llega la foto: superficie niebla con un brillo lento; al llegar, aparece en 200ms. */
+.piece-photo.is-loading > img { opacity: 0; }
+.piece-photo.is-loading::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .75) 50%, transparent 70%);
+  translate: -100% 0; animation: shimmer 1.6s linear infinite;
+}
+@keyframes shimmer { to { translate: 100% 0; } }
+.piece-photo.is-loaded > img { animation: foto-in 200ms ease-out; }
+@keyframes foto-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .piece-photo.is-loading::before { content: none; } }
+.piece-skeleton { cursor: default; }
+.sk-line { display: block; height: 14px; border-radius: var(--r-sm); background: var(--mist); }
+.piece-skeleton .sk-line { margin-bottom: 4px; }
+.sk-short { width: 55%; }
+.piece-skeleton .sk-price { width: 40%; height: 26px; margin-top: 8px; }
+.piece-skeleton .sk-button { height: 44px; margin-top: 8px; border-radius: var(--r-md); }
 .piece-photo.con-recorte { padding: 11%; }
 .piece-photo.con-recorte > img { object-fit: contain; filter: drop-shadow(0 8px 14px rgb(13 34 71 / .14)); }
 
@@ -670,6 +688,16 @@ body:has(dialog[open]) .promos-pull-tab,
   transition: transform var(--dur-1) var(--ease-out-quart), background-color 150ms ease;
 }
 .piece-quiero:active { transform: scale(.97); }
+
+/* Respuesta al toque en tarjetas, chips y botones (.btn y .piece-quiero traen la suya). */
+.piece, .chip, .active-pill, .active-clear, .save-heart-btn, .oval-ctrl-btn, .zoom-btn, .sheet-close, .cart-remove, .bottom-tab {
+  transition: transform var(--dur-1) var(--ease-out-quart), background-color var(--dur-1) ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  .piece { transition: transform var(--dur-1) var(--ease-out-quart), box-shadow var(--dur-2) var(--ease-out-quart), border-color var(--dur-2); }
+}
+.chip:active, .active-pill:active, .active-clear:active, .save-heart-btn:active, .oval-ctrl-btn:not(:disabled):active, .zoom-btn:active, .sheet-close:active, .cart-remove:active, .bottom-tab:active { transform: scale(.97); }
+.piece:not(.piece-skeleton):active { transform: scale(.98); }
 
 .catalog-more-wrap { margin-top: 22px; display: flex; justify-content: center; }
 .empty-state { margin-top: 18px; padding: 24px; border-radius: var(--r-lg); background: var(--mist); display: grid; gap: 10px; justify-items: start; }
@@ -758,7 +786,22 @@ body:has(dialog[open]) .promos-pull-tab,
 }
 @media (max-width: 760px) { #sheet-dolarones { max-width: none; } }
 .sheet-dialog::backdrop { background: rgb(12 31 66 / .48); }
+/* Entra y sale igual: desde abajo en celular; en escritorio aparece en su sitio y el carrito entra por la derecha. */
+.sheet-dialog:not([open]) { transform: translateY(100%); }
 @starting-style { .sheet-dialog[open] { transform: translateY(100%); } }
+@media (min-width: 761px) {
+  .sheet-dialog { transition: transform var(--dur-3) var(--ease-out-quart), opacity var(--dur-3) ease, display var(--dur-3) allow-discrete, overlay var(--dur-3) allow-discrete; }
+  .sheet-dialog:not([open]) { transform: translateY(12px); opacity: 0; }
+  .sheet-dialog.is-cart:not([open]) { transform: translateX(100%); opacity: 1; }
+  @starting-style {
+    .sheet-dialog[open] { transform: translateY(12px); opacity: 0; }
+    .sheet-dialog.is-cart[open] { transform: translateX(100%); opacity: 1; }
+  }
+}
+.sheet-dialog::backdrop, .promos-drawer::backdrop { transition: opacity var(--dur-3) ease, display var(--dur-3) allow-discrete, overlay var(--dur-3) allow-discrete; }
+.sheet-dialog:not([open])::backdrop, .promos-drawer:not([open])::backdrop { opacity: 0; }
+@starting-style { .sheet-dialog[open]::backdrop, .promos-drawer[open]::backdrop { opacity: 0; } }
+div.sheet-empty { display: grid; gap: 12px; justify-items: start; }
 .sheet-box { display: flex; flex-direction: column; max-height: inherit; height: 100%; }
 .sheet-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); }
 .sheet-handle { display: block; width: 38px; height: 4px; border-radius: var(--r-pill); background: rgb(22 54 107 / .24); margin-bottom: 8px; }
@@ -945,7 +988,7 @@ body:not(.home-page) .wa-logo { display: inline-flex; width: 18px; height: 18px;
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
