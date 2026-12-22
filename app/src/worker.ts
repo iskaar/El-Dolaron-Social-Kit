@@ -82,7 +82,7 @@ import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { rutaClientes } from './clientes-admin.ts';
 import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, papelDeVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
-import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
+import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe, ORIGEN_SITIO } from './catalogo.ts';
 import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
 import { rutaPoint, validarOrden, cobroAprobadoDe, pointActivoPara } from './point-rutas.ts';
@@ -3086,6 +3086,18 @@ async function rutaRevendedora(request: Request, env: Env, url: URL, ctx: Execut
   return (await rutaVender(request, envVender, url, correo, ctx, true)) ?? json({ error: 'Ruta no encontrada.' }, 404);
 }
 
+/**
+ * #1201: el monedero también funciona desde la portada (eldolaron.com). Lista cerrada por ruta exacta y método; fuera de
+ * ella, o desde otro origen, no hay CORS. Sin credenciales: la identidad va en `Authorization: Bearer`.
+ */
+const CORS_SITIO = new Map([
+  ['/api/portal/config', ['GET']],
+  ['/api/portal/yo', ['GET']],
+  ['/api/portal/saldo', ['GET']],
+  ['/api/portal/codigo', ['POST', 'DELETE']],
+  ['/api/portal/registro', ['POST']],
+]);
+
 /** Todo lo que responde el host del portal (dolarones.eldolaron.com): assets fijos, catálogo público y /api/portal/*. */
 async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const { pathname } = url;
@@ -3198,10 +3210,22 @@ export default {
       if (avisoMP && request.method === 'POST') return await recibirAvisoMP(avisoMP[1], request, env, ctx);
       // Puerta pública cerrada por defecto. Nunca comparte rutas ni assets del personal.
       if (env.HOST_PORTAL && url.hostname === env.HOST_PORTAL) {
-        const publica = await rutaPortalPublico(request, env, url, ctx);
+        const metodos = request.headers.get('origin') === ORIGEN_SITIO ? CORS_SITIO.get(pathname) : undefined;
+        const consulta = !!metodos && request.method === 'OPTIONS';
+        // La consulta previa (preflight) se contesta aquí: no gasta el tope por IP ni toca D1 o Firebase.
+        const publica = consulta
+          ? new Response(null, { status: 204, headers: { 'access-control-allow-methods': metodos!.join(', '),
+              'access-control-allow-headers': 'authorization, content-type', 'access-control-max-age': '600' } })
+          : await rutaPortalPublico(request, env, url, ctx);
         // Sin Access (como el de revendedoras): el navegador no vuelve a entrar por http.
         const respuesta = new Response(publica.body, publica);
         respuesta.headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
+        // También en los errores (401, 409, 429, 503…): sin esto el sitio no puede leer el mensaje.
+        if (consulta || metodos?.includes(request.method)) {
+          respuesta.headers.set('access-control-allow-origin', ORIGEN_SITIO);
+          respuesta.headers.set('access-control-expose-headers', 'retry-after');
+          respuesta.headers.append('vary', 'Origin');
+        }
         return respuesta;
       }
       if (pathname.startsWith('/api/portal/') && pathname !== '/api/portal/llegada')
