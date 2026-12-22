@@ -41,3 +41,6 @@ export function partesDeNombre(nombre, marca) {
   if (paquete && paqueteValido(Number(paquete[1]))) return { prenda: PRENDA_DE_PLURAL.get(paquete[2]) ?? '', paquete: Number(paquete[1]) };
   return { prenda: base === 'Ropa' ? '' : base, paquete: 0 };
 }
+
+/** #1204: para quién es la prenda (productos.para); las etiquetas visibles van en el <select> de /pieza e /inventario. */
+export const PARA_QUIEN = ['mujer', 'hombre', 'nina', 'nino', 'bebe', 'adulto', 'infantil'];

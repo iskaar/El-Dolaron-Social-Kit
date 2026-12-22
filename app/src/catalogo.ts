@@ -78,6 +78,9 @@ function json(cuerpo: unknown, status = 200, extra: Record<string, string> = {})
 function aPieza(p: Record<string, any>, url: URL) {
   return {
     codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria, talla: p.talla ?? null,
+    // #1204: solo en ropa; '' (la IA no pudo decidir) sale como sin clasificar.
+    para: (p.categoria === 'ropa' && p.para) || null,
+    calzado: p.categoria === 'ropa' && p.calzado !== null ? p.calzado === 1 : null,
     precio: p.precio, precio_lista: p.precio_lista > p.precio ? p.precio_lista : 0,
     foto: `${url.origin}/api/catalogo/foto/${p.codigo}`,
     recorte: p.recorte_estado === 'listo' && p.recorte_revision === 'ok' ? `${url.origin}/api/catalogo/recorte/${p.codigo}` : null,
@@ -93,12 +96,12 @@ function aPieza(p: Record<string, any>, url: URL) {
  */
 async function destacados(env: Env, url: URL): Promise<Response> {
   if (url.searchParams.get('orden') === 'precio') {
-    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
       where ${VENDIBLE} order by p.precio desc, p.creado_en desc, p.codigo limit ?`).bind(DESTACADOS).all<Record<string, any>>();
     return json({ piezas: filas.results.map((p) => ({ ...aPieza(p, url), ultima: p.a_la_venta === 1 })) }, 200, { 'cache-control': 'public, max-age=300' });
   }
   const desde = new Date(Date.now() - DIAS_DESTACADOS * 86_400_000).toISOString();
-  const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+  const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
     left join (select l.codigo, sum(l.cantidad) as n from venta_lineas l join ventas v on v.id = l.venta_id
       where v.cancelada = 0 and v.creado_en >= ? group by l.codigo) s on s.codigo = p.codigo
     where ${VENDIBLE} order by coalesce(s.n, 0) desc, p.creado_en desc, p.codigo limit ?`)
@@ -142,6 +145,10 @@ const normalizarTalla = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, ''
 const SQL_TALLA = sinAcentosSql(`trim(coalesce(p.talla, ''))`);
 const TALLA_MAX = 30; // la talla guardada mas larga mide 21 («Niño 12-18 meses / XL»); el campo admite 30
 const DIAS_MAX = 30;
+// #1204: lo que acepta ?para= y los valores guardados que cubre cada uno.
+const PARA_FILTRO: Record<string, string[]> = {
+  mujer: ['mujer', 'adulto'], hombre: ['hombre', 'adulto'], nina: ['nina', 'infantil'], nino: ['nino', 'infantil'], bebe: ['bebe'],
+};
 // Parametro entero >= 0: undefined si falta, NaN si no es un entero (de hasta 9 digitos).
 const entero = (texto: string | null) => (texto === null ? undefined : /^\d{1,9}$/.test(texto) ? Number(texto) : NaN);
 // Orden conocido de tallas (tallas.js); lo que no este en la lista va al final, alfabetico.
@@ -153,7 +160,7 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   const codigo = url.searchParams.get('codigo');
   if (codigo !== null) {
     if (!CODIGO.test(codigo)) return json({ error: 'Código no válido.' }, 400);
-    const p = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+    const p = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
       where ${VENDIBLE} and p.codigo = ?`).bind(codigo).first<Record<string, any>>();
     return json({ piezas: p ? [{ ...aPieza(p, url), ultima: p.a_la_venta === 1 }] : [], bot_grupos_activo: await botGruposActivo(env) }, 200, { 'cache-control': 'public, max-age=300' });
   }
@@ -184,11 +191,20 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   const sugerencias = url.searchParams.get('sugerencias');
   if (sugerencias !== null && sugerencias !== '1') return json({ error: 'Parámetro sugerencias no válido.' }, 400);
 
+  // Issue #1204: para quién y calzado. `calzado=0` es todo lo que no está marcado como calzado, también lo sin clasificar.
+  const para = url.searchParams.get('para');
+  if (para !== null && !Object.hasOwn(PARA_FILTRO, para)) return json({ error: 'Parámetro para no válido.' }, 400);
+  const calzado = url.searchParams.get('calzado');
+  if (calzado !== null && calzado !== '1' && calzado !== '0') return json({ error: 'Parámetro calzado no válido.' }, 400);
+  // Los valores de PARA_FILTRO son constantes de este archivo: van escritos en el SQL.
+  const conPara = para === null ? '' : ` and p.categoria = 'ropa' and p.para in (${PARA_FILTRO[para].map((v) => `'${v}'`).join(', ')})`;
+  const conCalzado = calzado === null ? '' : ` and ${calzado === '1' ? '' : 'not '}(p.categoria = 'ropa' and coalesce(p.calzado, 0) = 1)`;
+
   // Issue #526: ?recorte=1 = solo piezas con recorte listo y revisado (la misma condicion que arma la URL `recorte`).
   const conRecorte = url.searchParams.get('recorte') === '1' ? ` and p.recorte_estado = 'listo' and p.recorte_revision = 'ok'` : '';
   const busca = coincidenPalabras([CAMPO_BUSQUEDA], q);
   // `base` es todo menos la talla: la lista de tallas (`tallas=1`) se calcula con ella para que el menu no se reduzca a la talla elegida.
-  const base = `${VENDIBLE}${conRecorte}${categoria === null ? '' : ' and p.categoria = ?'}${busca.sql ? ` and ${busca.sql}` : ''}`
+  const base = `${VENDIBLE}${conRecorte}${conPara}${conCalzado}${categoria === null ? '' : ' and p.categoria = ?'}${busca.sql ? ` and ${busca.sql}` : ''}`
     + `${precioMin === undefined ? '' : ' and p.precio >= ?'}${precioMax === undefined ? '' : ' and p.precio <= ?'}${dias === undefined ? '' : ' and p.creado_en >= ?'}`;
   const argsBase: unknown[] = [...(categoria === null ? [] : [categoria]), ...busca.args,
     ...(precioMin === undefined ? [] : [precioMin]), ...(precioMax === undefined ? [] : [precioMax]),
@@ -197,13 +213,13 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   const args: unknown[] = [...argsBase, ...(talla ? [talla] : [])];
   // Issue #1095: ?sugerencias=1 (el desplegable del buscador) son las primeras 5, sin total, tallas ni cursor, y nunca cuenta como una búsqueda.
   if (sugerencias) {
-    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
       where ${filtro} order by p.creado_en desc, p.codigo limit ?`).bind(...args, SUGERENCIAS).all<Record<string, any>>();
     return json({ piezas: filas.results.map((p) => ({ ...aPieza(p, url), ultima: p.a_la_venta === 1 })) }, 200, { 'cache-control': 'public, max-age=300' });
   }
   const desde = cursor ? ' and (p.creado_en < ? or (p.creado_en = ? and p.codigo > ?))' : '';
   const [filas, cuenta, tallas] = await Promise.all([
-    env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+    env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
       where ${filtro}${desde} order by p.creado_en desc, p.codigo limit ? offset ?`)
       .bind(...args, ...(cursor ? [cursor[1], cursor[1], cursor[2]] : []), POR_PAGINA + 1, cursor ? 0 : (pagina - 1) * POR_PAGINA)
       .all<Record<string, any>>(),
@@ -218,7 +234,7 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   // Sin max-age: una repetición idéntica dentro de 5 minutos no llegaría al Worker y no se contaría.
   const registrar = url.searchParams.get('registrar') === '1' && !cursor && pagina === 1;
   if (registrar) registrarBusqueda(env, origen === ORIGEN_SITIO ? 'sitio' : 'portal', q, cuenta?.n ?? 0, true);
-  return json({ piezas, pagina, hay_mas: hayMas, siguiente: hayMas ? `${ultima.creado_en}~${ultima.codigo}` : null, total: cuenta?.n ?? 0,
+  return json({ piezas, clasifica_ropa: true, pagina, hay_mas: hayMas, siguiente: hayMas ? `${ultima.creado_en}~${ultima.codigo}` : null, total: cuenta?.n ?? 0,
     bot_grupos_activo: await botGruposActivo(env),
     ...(tallas ? { tallas: tallas.results.map((r) => r.talla).sort(porTalla) } : {}) }, 200,
     { 'cache-control': registrar ? 'no-store' : 'public, max-age=300' });

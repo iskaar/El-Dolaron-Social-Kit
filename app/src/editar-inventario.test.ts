@@ -339,3 +339,12 @@ test('/admin: ropa IA y recortes deshabilitan las seis acciones y muestran Solo 
     ] : []);
   }
 });
+
+test('#1204: la corrección a mano de para quién y calzado viaja solo si cambia', () => {
+  const p = { precio: 45000, precio_lista: 0, destino: 'etiqueta', nombre: 'Tenis', para: null, calzado: null };
+  const campos = { nombre: 'Tenis', precio: '450', precio_lista: '' };
+  const { cuerpo } = cuerpoCorreccion(p, { ...campos, para: 'nina', calzado: '1' }, false);
+  assert.deepEqual([cuerpo.para, cuerpo.calzado], ['nina', 1]);
+  const igual = cuerpoCorreccion({ ...p, para: 'nina', calzado: 0 }, { ...campos, para: 'nina', calzado: '0' }, false).cuerpo;
+  assert.ok(!('para' in igual) && !('calzado' in igual));
+});

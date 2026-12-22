@@ -10,7 +10,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { decodificarNombre } from './nombre.ts';
 import { calcularPrecio, precioDesdeSugerencia } from './precio.ts';
 import { CATEGORIAS as LISTA_CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
-import { PRENDAS_ROPA } from '../public/ropa.js';
+import { PARA_QUIEN, PRENDAS_ROPA } from '../public/ropa.js';
 import { crearSolicitud } from './solicitudes-precio.ts';
 
 export type Modelo = 'claude' | 'gemini';
@@ -162,8 +162,11 @@ const ESQUEMA = {
     precio_lista_mxn: { type: 'number', description: 'Precio nuevo en Mexico, en pesos. 0 si no lo reconoces.' },
     precio_venta_mxn: { type: 'number', description: 'Lo que cobraria Isaac segun sus ejemplos. 0 si no hay ejemplos parecidos.' },
     confianza: { type: 'number', description: 'De 0 a 1.' },
+    // #1204: 'no_se' y no '': Gemini rechaza una cadena vacía dentro de un enum.
+    para: { type: 'string', enum: [...PARA_QUIEN, 'no_se'] },
+    calzado: { type: 'string', enum: ['si', 'no', 'no_se'] },
   },
-  required: ['nombre', 'marca', 'categoria', 'precio_lista_mxn', 'precio_venta_mxn', 'confianza'],
+  required: ['nombre', 'marca', 'categoria', 'precio_lista_mxn', 'precio_venta_mxn', 'confianza', 'para', 'calzado'],
   additionalProperties: false,
 } as const;
 
@@ -202,8 +205,46 @@ const PIDE_JSON = [
   'Si no se vende en Mexico, busca su precio actual en tiendas de Estados Unidos (Target, Walmart, Amazon) y ponlo en `precio_usd`',
   'dejando `precio_lista_mxn` en 0 (no conviertas monedas). Si no encuentras precio, deja ambos en 0.',
   '\nResponde SOLO con este JSON, sin texto alrededor:',
-  `{"nombre":"","marca":"","categoria":"${CATEGORIAS.join('|')}","precio_lista_mxn":0,"precio_usd":0,"precio_venta_mxn":0,"confianza":0}`,
+  `{"nombre":"","marca":"","categoria":"${CATEGORIAS.join('|')}","precio_lista_mxn":0,"precio_usd":0,"precio_venta_mxn":0,"confianza":0,"para":"","calzado":""}`,
 ].join(' ');
+
+const INSTRUCCION_PARA = [
+  '\n\nPARA QUIEN (solo ropa y calzado; en otra categoria responde "no_se" en los dos):',
+  `\n- \`para\`: ${PARA_QUIEN.join(', ')} o no_se, segun el corte, la etiqueta y la talla. "adulto" = de adulto sin genero claro;`,
+  '"infantil" = de nino o nina sin genero claro. Una talla que empieza con "Niño" es de nino o nina (infantil si la prenda no',
+  'muestra cual; la palabra no implica masculino); una talla en meses es bebe. Si no se puede decidir, no_se.',
+  '\n- `calzado`: "si" para zapato, tenis, bota, sandalia o pantufla; "no" para lo demas; "no_se" si no se distingue.',
+].join(' ');
+
+/** Lo que ya se sabe de la pieza y ayuda a decidir para quién es (#1204). */
+function pistasRopa(talla?: string | null, departamento?: string | null): string {
+  return [talla && `Talla capturada: ${talla}.`, departamento && `Departamento en el manifiesto: ${departamento}.`].filter(Boolean).join(' ');
+}
+
+/** Lo contestado por el modelo, como se guarda: `para` '' = no pudo decidir; null = no contestó. */
+export function leerParaCalzado(cruda: unknown): { para: string | null; calzado: 0 | 1 | null } {
+  const { para, calzado } = (cruda ?? {}) as { para?: unknown; calzado?: unknown };
+  return {
+    para: para === 'no_se' ? '' : PARA_QUIEN.includes(String(para)) ? String(para) : null,
+    calzado: calzado === 'si' ? 1 : calzado === 'no' ? 0 : null,
+  };
+}
+
+const ESQUEMA_PARA = {
+  type: 'object', properties: { para: ESQUEMA.properties.para, calzado: ESQUEMA.properties.calzado },
+  required: ['para', 'calzado'], additionalProperties: false,
+} as const;
+
+/** #1204: solo los dos datos, para la ropa que ya existe (src/ropa-ia.ts). */
+export async function analizarParaQuien(datos: ArrayBuffer, env: Env, pieza: { nombre: string; talla?: string | null; departamento?: string | null }) {
+  const instruccion = `Eres el inspector de una tienda de mercancia americana en San Luis Potosi, Mexico. La pieza de la foto es de la categoria ropa (incluye calzado). Responde solo con el JSON pedido.${INSTRUCCION_PARA}`;
+  const texto = `Pieza: ${pieza.nombre}. ${pistasRopa(pieza.talla, pieza.departamento)}`.trim();
+  const foto = base64(datos);
+  const { additionalProperties: _omit, ...esquemaGemini } = ESQUEMA_PARA;
+  return leerParaCalzado(modeloPorDefecto(env) === 'gemini'
+    ? await conGemini(foto, env, instruccion, false, esquemaGemini, texto)
+    : await conClaude(foto, env, instruccion, ESQUEMA_PARA, texto));
+}
 
 export function tieneLlaveGemini(env: Env): boolean {
   return !!(env.VERTEX_API_KEY || env.GEMINI_API_KEY || env.GEMINI2_API_KEY);
@@ -600,20 +641,22 @@ export async function analizarBorrador(
     }
     const foto = base64(await objeto.arrayBuffer());
 
-    const fila = await env.DB.prepare('select estado_fisico, upc from productos where id = ?')
+    const fila = await env.DB.prepare(`select estado_fisico, upc, talla,
+        (select departamento from manifiesto m where m.upc = productos.upc) as departamento from productos where id = ?`)
       .bind(id)
-      .first<{ estado_fisico: string; upc: string | null }>();
+      .first<{ estado_fisico: string; upc: string | null; talla: string | null; departamento: string | null }>();
     if (!fila) {
       throw new Error('El borrador no existe.');
     }
 
     const quiereWeb = (buscarPedido ?? env.BUSQUEDA_WEB === 'si') && buscarPedido !== false;
     const [ejemplos, nombres] = await Promise.all([ejemplosDeIsaac(env), nombresExistentes(env)]);
-    const instruccion = INSTRUCCION + bloqueNombres(nombres) + bloqueEjemplos(ejemplos);
+    const instruccion = INSTRUCCION + INSTRUCCION_PARA + bloqueNombres(nombres) + bloqueEjemplos(ejemplos);
+    const pedido = `Identifica este articulo. ${pistasRopa(fila.talla, fila.departamento)}`.trim();
 
     const fichaCruda = modelo === 'gemini'
-      ? await conGemini(foto, env, instruccion, buscar)
-      : await conClaude(foto, env, instruccion);
+      ? await conGemini(foto, env, instruccion, buscar, ESQUEMA_GEMINI, pedido)
+      : await conClaude(foto, env, instruccion, ESQUEMA, pedido);
     const ficha = normalizar(fichaCruda as Partial<Ficha>);
     let fuentes = (fichaCruda as { fuentes?: string[] }).fuentes;
     const { results } = await env.DB.prepare('select clave, valor from config').all<{ clave: string; valor: string }>();
@@ -676,13 +719,16 @@ export async function analizarBorrador(
     // Sin precio y con código o con búsqueda de precio en cola: sigue `pendiente` hasta que la cola termine (#406, #1067).
     const aLaColaUpc = !completa && !buscar && !usarColaPrecio && !!fila.upc && !!env.BUSQUEDAS;
     const aLaCola = usarColaPrecio || aLaColaUpc;
+    // #1204: solo en ropa; lo que ya tenga valor (p. ej. puesto por una persona) no se pisa.
+    const quien = ficha.categoria === 'ropa' ? leerParaCalzado(fichaCruda) : { para: null, calzado: null };
     const escrita = await env.DB.prepare(
       `update productos set nombre = ?, marca = ?, categoria = ?, precio_lista = ?, precio = ?,
+                            para = coalesce(para, ?), calzado = coalesce(calzado, ?),
                             precio_sugerido = ?, destino = ?, estado_analisis = ?, actualizado_en = ?, modificado_por = 'ia'
        -- Una pieza revisada (listo) manda sobre un análisis tardío o repetido (#399, #479).
        where id = ? and estado_analisis not in ('descartado', 'listo')`,
     )
-      .bind(ficha.nombre, ficha.marca, ficha.categoria, precioLista, precio, precio, destino,
+      .bind(ficha.nombre, ficha.marca, ficha.categoria, precioLista, precio, quien.para, quien.calzado, precio, destino,
         completa ? 'listo' : aLaCola ? 'pendiente' : 'error', new Date().toISOString(), id)
       .run();
     if (!escrita.meta.changes) {

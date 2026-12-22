@@ -605,6 +605,7 @@ function pintarTodo() {
     campoEnv({ clave: 'MODELO_ANALISIS', etiqueta: 'Proveedor de análisis por foto', tipo: 'select', opciones: [['claude', 'Claude (Haiku)'], ['gemini', 'Gemini']] }),
     campoEnv({ clave: 'BUSQUEDA_WEB', etiqueta: 'Búsqueda web en Gemini', ayuda: 'Solo aplica cuando el proveedor es Gemini.', tipo: 'si_no' }),
     campoCheckboxConfig({ clave: 'ropa_ia_activo', etiqueta: 'Ropa IA (cron cada 15 min)', ayuda: 'Clasifica prenda y marca en capturas de ropa.' }),
+    campoCheckboxConfig({ clave: 'para_ia_activo', etiqueta: 'Ropa: para quién y calzado (cron cada 15 min)', ayuda: 'Llena en la ropa a la venta los filtros del catálogo (10 piezas por corrida).' }),
     campoCheckboxConfig({ clave: 'recortes_activo', etiqueta: 'Recortes de fondo (cron)', ayuda: 'Genera y revisa recortes WebP de piezas.' }),
     campoCheckboxConfig({ clave: 'portadas_activo', etiqueta: 'Portadas con IA (cron)', ayuda: 'Genera fotos de portada para catálogo/ML.' }),
     campoCheckboxConfig({ clave: 'portadas_aprobacion', etiqueta: 'Exigir aprobación manual de portadas', ayuda: 'Desactivado (0) publica automático las portadas aprobadas por IA.', invertir: true }),

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda } from './prueba-d1.ts';
-import { procesarColaRopa } from './ropa-ia.ts';
-import { analizarFotoRopa } from './analisis.ts';
+import { procesarColaParaQuien, procesarColaRopa } from './ropa-ia.ts';
+import { analizarFotoRopa, analizarParaQuien } from './analisis.ts';
 
 const sugerencia = (prenda_confianza: 'alta'|'media'|'baja' = 'alta', marca = '', marca_confianza: 'alta'|'media'|'baja' = 'baja') =>
   ({ prenda: 'Playera', prenda_confianza, marca, marca_confianza, motivo: 'Etiqueta visible.' });
@@ -117,4 +117,51 @@ test('rutas admin enumeran, aceptan, corrigen y descartan sin cambiar precio', a
     ['Blusa Cat & Jack', 'Cat & Jack', 10000, 'pendiente', 'aceptado'],
     ['Playera', '', 10000, 'pendiente', 'descartado'],
   ]);
+});
+
+test('#1204: el relleno de para quién está apagado por omisión, va por tandas de 10 y no pisa lo ya decidido', async () => {
+  const { db, env } = tienda();
+  const ids = Array.from({ length: 12 }, () => pieza(db));
+  db.prepare("update productos set estado_analisis='listo'").run();
+  await Promise.all(ids.map((id) => env.FOTOS.put(`fotos/${id}.jpg`, new Uint8Array([1]))));
+  db.prepare("update productos set para='mujer' where id=?").run(ids[0]);
+  db.prepare('update productos set calzado=1 where id=?').run(ids[1]);
+  let llamadas = 0;
+  const analizar = async () => { llamadas++; return { para: '', calzado: 0 as const }; };
+  await procesarColaParaQuien(env, analizar);
+  assert.equal(llamadas, 0);
+  db.prepare("insert into config (clave,valor) values ('para_ia_activo','1')").run();
+  await procesarColaParaQuien(env, analizar);
+  assert.equal(llamadas, 10);
+  await procesarColaParaQuien(env, analizar);
+  await procesarColaParaQuien(env, analizar);
+  assert.equal(llamadas, 11);   // '' no se reintenta y la puesta a mano nunca entró
+  const de = (id: string) => db.prepare('select para, calzado from productos where id=?').get(id) as any;
+  assert.deepEqual([de(ids[0]).para, de(ids[0]).calzado], ['mujer', null]);
+  assert.deepEqual([de(ids[1]).para, de(ids[1]).calzado], ['', 1]);
+});
+
+test('#1204: un fallo del modelo se reintenta hasta tres veces y deja la pieza sin clasificar', async () => {
+  const { db, env } = tienda(); const id = pieza(db);
+  db.prepare("update productos set estado_analisis='listo'").run();
+  db.prepare("insert into config (clave,valor) values ('para_ia_activo','1')").run();
+  await env.FOTOS.put(`fotos/${id}.jpg`, new Uint8Array([1]));
+  let llamadas = 0;
+  for (let i = 0; i < 5; i++) await procesarColaParaQuien(env, async () => { llamadas++; throw new Error('529'); });
+  assert.equal(llamadas, 3);
+  assert.equal((db.prepare('select para from productos where id=?').get(id) as any).para, null);
+});
+
+test('#1204: pide los dos datos con la talla y el departamento, y entiende «no sé»', async (t) => {
+  const { env } = tienda();
+  (env as any).MODELO_ANALISIS = 'gemini'; (env as any).GEMINI_API_KEY = 'simulada';
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url, init) => {
+    const payload = JSON.parse(String(init?.body));
+    assert.match(payload.contents[0].parts[1].text, /Niño 4-5.*Departamento en el manifiesto: KIDS/);
+    assert.ok(!payload.generationConfig.responseSchema.properties.para.enum.includes(''));
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"para":"no_se","calzado":"si"}' }] } }] }));
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+  assert.deepEqual(await analizarParaQuien(new Uint8Array([1]).buffer, env, { nombre: 'Tenis', talla: 'Niño 4-5', departamento: 'KIDS' }), { para: '', calzado: 1 });
 });
