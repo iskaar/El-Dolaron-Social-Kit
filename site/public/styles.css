@@ -222,6 +222,8 @@ section[id] { scroll-margin-top: 88px; }
   .header-right { grid-column: 2; grid-row: 2; }
   .search-box { grid-column: 1; grid-row: 2; max-width: none; }
   .search-pill input, .search-go { min-height: 44px; }
+  /* La bolsa comparte la fila: sin la lupa decorativa cabe completo «Nombre, marca o código». */
+  .home-page .search-pill svg { display: none; }
 }
 @media (max-width: 389px) {
   /* Con el chip de saldo en la fila, «Buscar» escrito no deja espacio para teclear: pasa a lupa y conserva su nombre accesible. */
@@ -862,7 +864,8 @@ body:has(dialog[open]) .promos-pull-tab,
   display: grid; place-items: center; overflow: hidden; touch-action: none; cursor: zoom-in;
 }
 .piece-dialog-photo.acercada { cursor: grab; }
-.piece-dialog-img {
+/* Dos clases: le gana a «.piece-photo > img» (cover), que recortaba la foto de la ficha. */
+.piece-dialog-photo > .piece-dialog-img {
   width: 100%; height: 100%; object-fit: contain;
   view-transition-name: pieza-foto;
   transition: transform var(--dur-2) var(--ease-out-quart);
