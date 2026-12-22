@@ -133,7 +133,7 @@
       horario: Array(7).fill([11, 20]),
     },
     romero: {
-      name: "Coronel Romero 515-A", logo: "El Dolarón Coronel",
+      name: "Prol. Coronel Romero 515-A", logo: "El Dolarón Coronel",
       addr: "Col. Independencia, San Luis Potosí, S.L.P.",
       ref: "Frente a Ciudad Judicial, a una cuadra del Mercado San Luis 400.",
       hours: "Lunes a sábado · 9:00 a. m. a 7:00 p. m. (Domingos cerrado)",
