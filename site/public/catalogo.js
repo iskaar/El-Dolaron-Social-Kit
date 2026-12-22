@@ -137,7 +137,7 @@
       addr: "Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430",
       ref: "Frente al jardín, entre Farmacia Salumax y Coppel.",
       hours: "Todos los días · 11:00 a. m. a 8:00 p. m.",
-      img: "assets/sucursal-soledad.webp",
+      img: "assets/fachada-soledad.webp", foto: true,   // foto propia de la fachada; Salk sigue con la placa del logo
       maps: "https://www.google.com/maps/dir/?api=1&destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430",
       wa: "https://eldolaron.com/general",
       horario: Array(7).fill([11, 20]),
@@ -147,7 +147,7 @@
       addr: "Col. Independencia, San Luis Potosí, S.L.P.",
       ref: "Frente a Ciudad Judicial, a una cuadra del Mercado San Luis 400.",
       hours: "Lunes a sábado · 9:00 a. m. a 7:00 p. m. (Domingos cerrado)",
-      img: "assets/fachada-romero.webp", foto: true,   // foto propia de la fachada; las otras dos siguen con la placa del logo
+      img: "assets/fachada-romero.webp", foto: true,
       maps: "https://www.google.com/maps/dir/?api=1&destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P.",
       wa: "https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ",
       horario: [null, ...Array(6).fill([9, 19])],
@@ -1506,8 +1506,20 @@
     const promosDrawer = document.getElementById("promos-drawer");
     if (promosTab && promosDrawer) {
       for (const fila of docAll(".promo-row")) if (!promoVigente(fila.getAttribute("data-desde"), fila.getAttribute("data-hasta"))) fila.remove();
-      promosTab.hidden = !promosDrawer.querySelector(".promo-row");
-      promosTab.addEventListener("click", () => { promosDrawer.showModal(); promosTab.setAttribute("aria-expanded", "true"); });
+      const promo = promosDrawer.querySelector(".promo-row");
+      const abrirPromos = () => { promosDrawer.showModal(); promosTab.setAttribute("aria-expanded", "true"); };
+      promosTab.hidden = !promo;
+      promosTab.addEventListener("click", abrirPromos);
+      // Con una promo vigente, la franja superior deja el envío y la anuncia: título y último día («27 dic», corto para que quepa en celular); al tocarla abre el cajón.
+      const franjaPromo = document.getElementById("strip-promo");
+      if (promo && franjaPromo) {
+        const [, mes, dia] = promo.getAttribute("data-hasta").split("-");
+        document.getElementById("strip-promo-titulo").textContent = promo.querySelector("h3")?.textContent || "Promo";
+        document.getElementById("strip-promo-hasta").textContent = `hasta el ${Number(dia)} ${MESES[Number(mes) - 1].slice(0, 3)}`;
+        franjaPromo.addEventListener("click", abrirPromos);
+        franjaPromo.hidden = false;
+        document.getElementById("strip-envio").hidden = true;
+      }
       promosDrawer.addEventListener("close", () => promosTab.setAttribute("aria-expanded", "false"));
       promosDrawer.addEventListener("click", (ev) => { if (ev.target === promosDrawer) promosDrawer.close(); });
       document.getElementById("promos-close")?.addEventListener("click", () => promosDrawer.close());

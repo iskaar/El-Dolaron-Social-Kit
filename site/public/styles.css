@@ -791,14 +791,14 @@ body:has(dialog[open]) .promos-pull-tab,
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wa); }
 .dot.closed { background: var(--red); }
 .store-card { border-radius: var(--r-lg); overflow: hidden; background: var(--white); border: 1px solid var(--line); }
-/* Logo de cada sucursal sobre azul de marca; el hueco de arriba es de la etiqueta de horario. */
-.store-photo-wrap { position: relative; aspect-ratio: 16 / 9; background: var(--navy); padding: 44px 18px 14px; }
+/* Logo de cada sucursal sobre azul de marca; el hueco de abajo es de la etiqueta de horario (abajo para no tapar el letrero de la foto). */
+.store-photo-wrap { position: relative; aspect-ratio: 16 / 9; background: var(--navy); padding: 14px 18px 44px; }
 .store-photo-wrap img { width: 100%; height: 100%; object-fit: contain; }
 /* Con foto propia de la fachada: llena el marco, sin el hueco de la placa. */
 .store-photo-wrap.con-foto { padding: 0; }
 .store-photo-wrap.con-foto img { position: absolute; inset: 0; object-fit: cover; }
 .store-status-pill {
-  position: absolute; top: 10px; left: 10px; padding: 4px 12px; border-radius: var(--r-pill);
+  position: absolute; bottom: 10px; left: 10px; padding: 4px 12px; border-radius: var(--r-pill);
   background: rgb(255 255 255 / .94); font-size: 12.5px; font-weight: 600; color: var(--green);
 }
 .store-status-pill.closed { color: var(--red-text); }

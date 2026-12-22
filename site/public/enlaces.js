@@ -394,7 +394,7 @@
       elImg.alt = s.facadeAlt;
       elImg.classList.remove("is-map");
       elPinAnchor.hidden = true;
-      elCredit.textContent = activeStoreKey === "soledad" ? "Foto real · Fachada" : "Referencia Street View";
+      elCredit.textContent = activeStoreKey === "salk" ? "Referencia Street View" : "Foto real · Fachada";
       elCredit.hidden = false;
     } else {
       elImg.src = s.mapImg;

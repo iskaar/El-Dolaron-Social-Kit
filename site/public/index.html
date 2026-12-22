@@ -106,11 +106,15 @@
 
   <a class="skip-link" href="#contenido">Saltar al contenido</a>
 
-  <!-- 1. FRANJA SUPERIOR INTERACTIVA: ENVÍO NACIONAL -->
+  <!-- 1. FRANJA SUPERIOR INTERACTIVA: ENVÍO NACIONAL; con una promo vigente la anuncia y abre el cajón PROMOS (catalogo.js) -->
   <div class="top-strip">
-    <button type="button" class="strip-btn" data-open-sheet="sheet-envio">
+    <button type="button" class="strip-btn" id="strip-envio" data-open-sheet="sheet-envio">
       <span><strong>Envío nacional los viernes</strong> · Gratis desde $1,000</span>
       <span class="strip-info" aria-hidden="true">Ver condiciones ⓘ</span>
+    </button>
+    <button type="button" class="strip-btn" id="strip-promo" aria-haspopup="dialog" aria-controls="promos-drawer" hidden>
+      <span><strong id="strip-promo-titulo"></strong> · <span id="strip-promo-hasta"></span></span>
+      <span class="strip-info" aria-hidden="true">Ver promo</span>
     </button>
   </div>
 
@@ -453,8 +457,8 @@
       </header>
       <div class="branches-grid" id="inline-branches-grid">
         <article class="inline-branch-card" data-branch-card="soledad">
-          <div class="store-photo-wrap">
-            <img src="assets/sucursal-soledad.webp" width="720" height="318" alt="El Dolarón Soledad" loading="lazy">
+          <div class="store-photo-wrap con-foto">
+            <img src="assets/fachada-soledad.webp" width="800" height="480" alt="Fachada de El Dolarón Soledad en Jardín Hidalgo 129" loading="lazy">
             <span class="store-status-pill" data-branch-status="soledad">Sucursal 1 · Centro de Soledad</span>
           </div>
           <div class="store-info">
@@ -624,8 +628,8 @@
         </div>
 
         <article class="store-card" role="tabpanel">
-          <div class="store-photo-wrap">
-            <img id="store-img" src="assets/sucursal-soledad.webp" width="720" height="318" alt="El Dolarón Soledad">
+          <div class="store-photo-wrap con-foto">
+            <img id="store-img" src="assets/fachada-soledad.webp" width="800" height="480" alt="El Dolarón Soledad">
             <span class="store-status-pill" id="store-status-pill">● Abierto ahora</span>
           </div>
           <div class="store-info">
@@ -727,7 +731,8 @@
     </div>
     <div class="promos-drawer-body">
       <!-- Sin promos, la pestaña no aparece. Cada promo es una fila con data-hasta="AAAA-MM-DD" (obligatorio, inclusive,
-           hora de tienda) y data-desde opcional; las vencidas o futuras se quitan solas (catalogo.js). Formato:
+           hora de tienda) y data-desde opcional; las vencidas o futuras se quitan solas (catalogo.js). La primera fila
+           vigente también sale en la franja superior con su título (el h3) y su último día. Formato:
         <li class="promo-row" data-desde="AAAA-MM-DD" data-hasta="AAAA-MM-DD">
           <div class="promo-stamp"><strong class="promo-metric">Cifra <span class="promo-unit">unidad</span></strong><span>Dato corto</span></div>
           <div class="promo-copy"><h3>Título</h3><p>Condiciones.</p><button type="button" class="promo-link" data-open-sheet="sheet-envio">Ver condiciones →</button></div>
