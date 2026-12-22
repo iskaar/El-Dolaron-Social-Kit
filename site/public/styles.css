@@ -234,7 +234,6 @@ section[id] { scroll-margin-top: 88px; }
 .hero-title em { color: var(--yellow); font-style: italic; }
 .hero-sub { margin-top: 10px; font-size: 16px; color: rgb(255 255 255 / .9); max-width: 52ch; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.hero-facts { margin-top: 10px; font-size: 14px; font-weight: 600; color: rgb(255 255 255 / .92); }
 
 /* «Recién llegado»: fila quieta con scroll nativo; las alturas son fijas para que nada brinque al cargar. */
 .recien { min-width: 0; --recien-w: 128px; --recien-foto: 140px; }
@@ -690,12 +689,11 @@ body:has(dialog[open]) .promos-pull-tab,
 .visit-meta {
   margin-top: 16px; padding: 16px 18px; border-radius: var(--r-lg);
   background: var(--mist); border: 1px solid var(--line);
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 20px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px;
 }
 .visit-meta > div { display: grid; gap: 3px; align-content: start; }
 .visit-meta dt { font-size: 12.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-muted); }
 .visit-meta dd { font-size: 14px; font-weight: 600; color: var(--navy); }
-@media (max-width: 900px) { .visit-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 540px) { .visit-meta { grid-template-columns: 1fr; } }
 
 /* Footer */
