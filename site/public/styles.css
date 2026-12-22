@@ -574,7 +574,10 @@ body:has(dialog[open]) .promos-pull-tab,
 .catalog-note { font-size: 14px; color: var(--ink-muted); margin-top: 4px; }
 .home-page h2 { font-family: var(--display); font-variation-settings: var(--display-axes); font-weight: 900; font-size: clamp(28px, 3.6vw, 42px); line-height: 1.04; letter-spacing: -.02em; }
 .catalog-count { font-size: 14px; font-weight: 600; color: var(--ink-muted); }
-.catalog-filters.is-reserved { visibility: hidden; }
+.catalog-filters.is-reserved .chip, .catalog-filters.is-reserved select {
+  background: var(--mist) !important; border-color: transparent !important; color: transparent; appearance: none;
+}
+.catalog-filters.is-reserved label { color: transparent; background: var(--mist); border-radius: var(--r-pill); line-height: 14px; }
 .catalog-count.is-quiet { color: transparent; user-select: none; max-width: 9ch; overflow: hidden; white-space: nowrap; }
 
 /* Buscador oculto del formulario secundario (mantiene compatibilidad de catálogo sin duplicar buscador visible) */
@@ -596,8 +599,6 @@ body:has(dialog[open]) .promos-pull-tab,
   font-size: 14px; font-weight: 600; color: var(--navy);
 }
 .chip[aria-pressed="true"] { background: var(--navy); color: var(--white); border-color: var(--navy); }
-.chips-filters .chip[aria-pressed="true"] { background: var(--red); border-color: var(--red); }
-.chips-filters .chip:first-child[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); }
 @media (max-width: 760px) { .chip { min-height: 44px; } }
 
 .size-filter { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
@@ -608,8 +609,8 @@ body:has(dialog[open]) .promos-pull-tab,
 @media (max-width: 760px) { .size-filter select { min-height: 44px; } }
 
 .active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
-.active-pill { min-height: 36px; padding: 0 12px; border-radius: var(--r-pill); border: 0; background: var(--red); color: var(--white); font-size: 13px; font-weight: 600; }
-.active-clear { margin-left: auto; min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--red-text); font-size: 14px; font-weight: 600; text-decoration: underline; }
+.active-pill { min-height: 36px; padding: 0 12px; border-radius: var(--r-pill); border: 0; background: var(--mist); color: var(--navy); font-size: 13px; font-weight: 600; }
+.active-clear { margin-left: auto; min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--navy); font-size: 14px; font-weight: 600; text-decoration: underline; }
 @media (min-width: 761px) { .active-pill { min-height: 32px; } .active-clear { min-height: 36px; } }
 
 .catalog-grid { margin-top: 18px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 16px; }
@@ -628,7 +629,8 @@ body:has(dialog[open]) .promos-pull-tab,
   position: relative; aspect-ratio: 4 / 5; background: var(--mist);
   overflow: hidden; display: grid; place-items: center;
 }
-.piece-photo > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Absoluta: la caja manda la proporción y la foto nunca la estira ni se sale. */
+.piece-photo > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 /* Mientras llega la foto: superficie niebla con un brillo lento; al llegar, aparece en 200ms. */
 .piece-photo.is-loading > img { opacity: 0; }
 .piece-photo.is-loading::before {
@@ -646,8 +648,7 @@ body:has(dialog[open]) .promos-pull-tab,
 .sk-short { width: 55%; }
 .piece-skeleton .sk-price { width: 40%; height: 26px; margin-top: 8px; }
 .piece-skeleton .sk-button { height: 44px; margin-top: 8px; border-radius: var(--r-md); }
-.piece-photo.con-recorte { padding: 11%; }
-.piece-photo.con-recorte > img { object-fit: contain; filter: drop-shadow(0 8px 14px rgb(13 34 71 / .14)); }
+.piece-photo.con-recorte > img { padding: 11%; object-fit: contain; filter: drop-shadow(0 8px 14px rgb(13 34 71 / .14)); }
 
 .stamp-last, .wanted-stamp {
   position: absolute; top: 8px; left: 8px; z-index: 2; padding: 3px 10px; border-radius: var(--r-pill);

@@ -1122,8 +1122,8 @@
     more.hidden = true;
     const fantasma = !cargado && reiniciar;
     if (fantasma) grid.replaceChildren(...Array.from({ length: 8 }, esqueleto));
-    // Los filtros guardan su sitio (invisibles) para que la rejilla no salte al llegar la respuesta.
-    if (fantasma && filtros) { filtros.hidden = false; if (tallaBox) tallaBox.hidden = false; filtros.classList.add("is-reserved"); }
+    // Las filas de filtros salen como pastillas fantasma, con su altura real, para que la rejilla no salte al llegar la respuesta.
+    if (fantasma && filtros) { filtros.hidden = false; filtros.inert = true; if (tallaBox) tallaBox.hidden = false; filtros.classList.add("is-reserved"); }
     pintarVacio("");
     decirEstado("Cargando piezas…", fantasma ? "is-quiet" : "");
     root.setAttribute("aria-busy", "true");
@@ -1147,7 +1147,7 @@
       if (reiniciar && filtros) { filtros.hidden = !Array.isArray(data.tallas); if (!filtros.hidden) pintarTallas(data.tallas); }
       siguiente = data.siguiente || null;
       if (fantasma) grid.replaceChildren();
-      filtros?.classList.remove("is-reserved");
+      if (filtros) { filtros.inert = false; filtros.classList.remove("is-reserved"); }
       grid.append(...data.piezas.map(tarjeta));
       registrarMiniaturas(data.piezas);
       pintarRecien(data.piezas);
