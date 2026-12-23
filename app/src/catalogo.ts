@@ -155,6 +155,13 @@ const entero = (texto: string | null) => (texto === null ? undefined : /^\d{1,9}
 const ORDEN_TALLA = new Map<string, number>(TALLAS.map((t: string, i: number) => [t, i]));
 const porTalla = (a: string, b: string) => (ORDEN_TALLA.get(a) ?? Infinity) - (ORDEN_TALLA.get(b) ?? Infinity) || a.localeCompare(b, 'es');
 
+/** #1204: los filtros se anuncian cuando al menos 9 de cada 10 prendas a la venta ya pasaron por la clasificación; antes, «Mujer» saldría casi vacío. */
+async function ropaClasificada(env: Env): Promise<boolean> {
+  const f = await env.DB.prepare(`select count(*) as n, coalesce(sum(p.para is null), 0) as faltan from productos p where ${VENDIBLE} and p.categoria = 'ropa'`)
+    .first<{ n: number; faltan: number }>();
+  return !!f && f.n > 0 && f.faltan * 10 <= f.n;
+}
+
 async function listar(env: Env, url: URL, origen: string | null): Promise<Response> {
   // Issue #671: ?codigo=ED-… = exactamente esa pieza (la vista previa del sitio); q= también coincidiría con ED-0001234.
   const codigo = url.searchParams.get('codigo');
@@ -218,7 +225,7 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
     return json({ piezas: filas.results.map((p) => ({ ...aPieza(p, url), ultima: p.a_la_venta === 1 })) }, 200, { 'cache-control': 'public, max-age=300' });
   }
   const desde = cursor ? ' and (p.creado_en < ? or (p.creado_en = ? and p.codigo > ?))' : '';
-  const [filas, cuenta, tallas] = await Promise.all([
+  const [filas, cuenta, tallas, clasificaRopa] = await Promise.all([
     env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
       where ${filtro}${desde} order by p.creado_en desc, p.codigo limit ? offset ?`)
       .bind(...args, ...(cursor ? [cursor[1], cursor[1], cursor[2]] : []), POR_PAGINA + 1, cursor ? 0 : (pagina - 1) * POR_PAGINA)
@@ -226,6 +233,7 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
     env.DB.prepare(`select count(*) as n from productos p where ${filtro}`).bind(...args).first<{ n: number }>(),
     tallasTexto === null ? null : env.DB.prepare(`select distinct p.talla from productos p where ${base} and trim(coalesce(p.talla, '')) <> ''`)
       .bind(...argsBase).all<{ talla: string }>(),
+    ropaClasificada(env),
   ]);
   const hayMas = filas.results.length > POR_PAGINA;
   const ultima = filas.results[POR_PAGINA - 1];
@@ -234,7 +242,7 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   // Sin max-age: una repetición idéntica dentro de 5 minutos no llegaría al Worker y no se contaría.
   const registrar = url.searchParams.get('registrar') === '1' && !cursor && pagina === 1;
   if (registrar) registrarBusqueda(env, origen === ORIGEN_SITIO ? 'sitio' : 'portal', q, cuenta?.n ?? 0, true);
-  return json({ piezas, clasifica_ropa: true, pagina, hay_mas: hayMas, siguiente: hayMas ? `${ultima.creado_en}~${ultima.codigo}` : null, total: cuenta?.n ?? 0,
+  return json({ piezas, clasifica_ropa: clasificaRopa, pagina, hay_mas: hayMas, siguiente: hayMas ? `${ultima.creado_en}~${ultima.codigo}` : null, total: cuenta?.n ?? 0,
     bot_grupos_activo: await botGruposActivo(env),
     ...(tallas ? { tallas: tallas.results.map((r) => r.talla).sort(porTalla) } : {}) }, 200,
     { 'cache-control': registrar ? 'no-store' : 'public, max-age=300' });

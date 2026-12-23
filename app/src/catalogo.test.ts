@@ -806,7 +806,11 @@ test('catalogo (Issue #1204): para quién y calzado, con sus filtros y la lista 
     const son = (...c: string[]) => c.sort();
 
     const todo = await ver('');
-    assert.equal(todo.clasifica_ropa, true);
+    // Falta 1 de 9 prendas (más del 10 %): todavía no se anuncian los filtros; ya clasificada, sí.
+    assert.equal(todo.clasifica_ropa, false);
+    t.db.prepare("update productos set para = '' where codigo = ?").run(sinClasificar);
+    assert.equal((await ver('')).clasifica_ropa, true);
+    t.db.prepare('update productos set para = null where codigo = ?').run(sinClasificar);
     const de = (c: string) => todo.piezas.find((p: any) => p.codigo === c);
     assert.deepEqual([de(adulto).para, de(adulto).calzado, de(mujer).calzado], ['adulto', true, false]);
     for (const c of [sinClasificar, noSupo, otra]) assert.deepEqual([de(c).para, de(c).calzado], [null, null]);
