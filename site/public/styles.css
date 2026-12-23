@@ -148,14 +148,14 @@ section[id] { scroll-margin-top: 116px; }
 .brand { width: 168px; display: flex; align-items: center; min-height: 44px; }
 .brand img { width: 100%; }
 
-.search-box { position: relative; width: 100%; max-width: 640px; }
+.search-box { position: relative; width: 100%; max-width: 520px; }
 .search-pill { display: flex; align-items: center; gap: 8px; padding-left: 14px; border-radius: var(--r-md); background: var(--white); border: 1px solid var(--line-control); overflow: hidden; }
 .search-pill:focus-within { border-color: var(--navy); outline: 2px solid var(--navy); outline-offset: 1px; }
-.search-pill svg { color: var(--ink-muted); }
-.search-pill input { flex: 1; min-width: 0; min-height: 46px; padding: 0; border: 0; background: transparent; font: 400 1rem/1.2 var(--sans); color: var(--navy); }
-.search-pill input::placeholder { color: #5F6E8A; opacity: 1; }
+.search-pill input { flex: 1; min-width: 0; min-height: 46px; padding: 0; border: 0; background: transparent; font: 400 1rem/1.2 var(--sans); color: var(--navy); text-overflow: ellipsis; }
+.search-pill input::placeholder { color: #5F6E8A; opacity: 1; text-overflow: ellipsis; }
 .search-pill input:focus, .search-pill input:focus-visible { outline: none; }
-.search-go { align-self: stretch; min-height: 46px; padding: 0 20px; border: 0; background: var(--navy); color: var(--white); font-size: .9375rem; font-weight: 700; }
+/* Solo la lupa: el ancho que ocupaba la palabra es para el saldo. */
+.search-go { flex: none; align-self: stretch; display: grid; place-items: center; width: 52px; min-height: 46px; padding: 0; border: 0; background: var(--navy); color: var(--white); }
 .search-suggest { position: absolute; inset: calc(100% + 8px) 0 auto; z-index: 45; padding: 8px; border-radius: var(--r-lg); background: var(--white); box-shadow: var(--shadow-float); display: grid; gap: 4px; }
 .suggest-cat, .suggest-all { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border: 0; border-radius: var(--r-sm); background: var(--mist); text-align: left; font-size: .9375rem; font-weight: 600; color: var(--navy); }
 .suggest-all { background: var(--navy); color: var(--white); justify-content: center; margin-top: 4px; }
@@ -177,7 +177,7 @@ section[id] { scroll-margin-top: 116px; }
 .bump, .cart-bump { animation: bump 240ms var(--ease-out-quart); }
 
 /* Chip de saldo (solo con sesión de socio): ocupa el lugar del acceso a Dolarones */
-.saldo-chip { position: relative; flex: none; min-height: 40px; margin-right: 8px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: var(--yellow); color: var(--navy-deep); font-weight: 800; font-size: 1rem; letter-spacing: -.02em; line-height: 1; white-space: nowrap; animation: chip-in 380ms var(--ease-out-quart) both; }
+.saldo-chip { position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; margin-right: 8px; padding: 0 12px; border: 0; border-radius: var(--r-md); background: var(--yellow); color: var(--navy-deep); font-weight: 800; font-size: 1rem; letter-spacing: -.02em; line-height: 1; white-space: nowrap; animation: chip-in 380ms var(--ease-out-quart) both; }
 .saldo-chip::before { content: ""; position: absolute; inset: -4px; }
 .saldo-chip:disabled { opacity: .7; cursor: progress; }
 /* El acceso a Dolarones lleva el amarillo del monedero: es lo único de la cabecera que se gana. */
@@ -206,8 +206,7 @@ section[id] { scroll-margin-top: 116px; }
   .brand { width: 136px; }
 }
 @media (min-width: 761px) and (max-width: 1020px) {
-  .search-pill svg { display: none; }
-  .search-go { padding-inline: 14px; }
+  .saldo-chip-nombre { display: none; }
   .head-link span:not(.cart-badge) { font-size: .875rem; }
   .link-guardados { min-width: 44px; justify-content: center; }
   .link-guardados span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -216,20 +215,21 @@ section[id] { scroll-margin-top: 116px; }
 @media (max-width: 760px) {
   /* Al bajar queda fija solo la fila del buscador y el carrito (#1200): la del logo sale con el desplazamiento. */
   .home-page .masthead-wrap { --fila-logo: 52px; top: calc(-1 * var(--fila-logo)); }
-  .home-page .masthead-wrap:has(.brand:focus-visible, .link-dolarones:focus-visible, .saldo-chip:focus-visible) { top: 0; }
-  .home-page .masthead { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 4px; padding-block: 8px; }
+  .home-page .masthead-wrap:has(.brand:focus-visible, .link-dolarones:focus-visible) { top: 0; }
+  .home-page .masthead { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 4px; padding-block: 8px; }
   .home-page .brand { grid-area: 1 / 1; width: 124px; }
   .search-box { grid-area: 2 / 1; max-width: none; }
   .header-right { display: contents; }
-  .saldo-chip, .link-dolarones { grid-area: 1 / 1 / 2 / 3; justify-self: end; }
-  .saldo-chip { margin-right: 0; }
+  .link-dolarones { grid-area: 1 / 1 / 2 / 4; justify-self: end; }
+  /* El saldo va junto al buscador: es la fila que queda fija al bajar. */
+  .saldo-chip { grid-area: 2 / 2; margin: 0 0 0 4px; padding: 0 10px; gap: 6px; }
+  .saldo-chip-nombre { display: none; }
   .link-dolarones { min-height: 44px; margin-right: 0; }
-  .cart-bag-btn { grid-area: 2 / 2; width: 48px; padding: 0; justify-content: center; margin-right: -8px !important; }
+  .cart-bag-btn { grid-area: 2 / 3; width: 48px; padding: 0; justify-content: center; margin-right: -8px !important; }
   .cart-bag-btn > span:not(.cart-badge) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .cart-badge { position: absolute; top: 3px; right: 1px; min-width: 20px; height: 20px; padding: 0 5px; box-shadow: 0 0 0 2px var(--white); }
   .search-pill { padding-left: 12px; }
-  .search-pill svg { display: none; }
-  .search-go { padding-inline: 14px; }
+  .search-go { width: 48px; }
 }
 
 /* =========================================================
