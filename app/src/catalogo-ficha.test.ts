@@ -10,7 +10,7 @@ test('las constantes y viernesDeEnvio copiados coinciden con venta.js y categori
   assert.equal(ficha.APARTADO, ANTICIPO);
   assert.equal(ficha.ENVIO_COSTO, ENVIO_COSTO);
   assert.equal(ficha.ENVIO_GRATIS_DESDE, ENVIO_GRATIS_DESDE);
-  for (const iso of ['2026-10-29T13:00:00Z', '2026-10-30T05:00:00Z', '2026-11-01T18:00:00Z', '2026-11-06T02:00:00Z'])
+  for (const iso of ['2026-10-29T13:00:00Z', '2026-10-30T05:00:00Z', '2026-11-01T18:00:00Z', '2026-11-06T02:00:00Z', '2026-12-22T18:00:00Z', '2026-12-31T18:00:00Z'])
     assert.equal(ficha.viernesDeEnvio(new Date(iso)), viernesDeEnvio(new Date(iso)), iso);
   assert.deepEqual(ficha.CATEGORIAS, [['', 'Todo'], ...CATEGORIAS]);
 });
