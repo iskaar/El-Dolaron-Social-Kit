@@ -1,11 +1,22 @@
 // Run: node tools/check_site_catalogo.cjs
 const assert = require("node:assert/strict");
-const { precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
+const { precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, entregas, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
   TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe } = require("../site/public/catalogo.js");
 
 assert.equal(precio(15000), "$150");
 assert.equal(precio(24950), "$249.50");
 assert.equal(precio(5), "$0.05");
+const { textoPiezas, surtido } = require("../site/public/catalogo.js");
+
+// Anaquel de la portada: solo recortes, sin nombres repetidos, un departamento por vuelta y antes lo que trae marca y precio de lista.
+{
+  const p = (nombre, categoria, mas = {}) => ({ nombre, categoria, precio: 100, recorte: "https://x/r.webp", ...mas });
+  const fila = surtido([p("Taza", "hogar"), p("Vela", "hogar", { marca: "Threshold", precio_lista: 300 }), p("Vela", "hogar"),
+    p("Bolsa", "accesorios"), p("Sin recorte", "ropa", { recorte: null })]);
+  assert.deepEqual(fila.map((x) => x.nombre), ["Vela", "Bolsa", "Taza"]);
+  assert.deepEqual(surtido(undefined), []);
+}
+assert.deepEqual([0, 1, 34, 4694].map(textoPiezas), ["0 piezas", "1 pieza", "34 piezas", "4,694 piezas"]);
 assert.equal(apiBase(""), "https://dolarones.eldolaron.com");
 assert.equal(apiBase("?api=http://127.0.0.1:8787"), "http://127.0.0.1:8787");
 for (const bad of ["javascript:alert(1)", "https://evil.example", "ftp://127.0.0.1", "no-es-url"]) {
@@ -25,8 +36,13 @@ assert.equal(viernesDeEnvio("2026-11-06T16:00:00Z"), "2026-11-13");   // viernes
 assert.equal(fechaCorta("2026-11-06"), "6 de noviembre");
 assert.equal(fechaCorta("2026-12-18"), "18 de diciembre");
 const SABADO = Date.parse("2026-10-31T18:00:00Z");
-assert.equal(lineaApartado({ precio: 15000 }, SABADO), "Apártala con $100 por 7 días. Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes 6 de noviembre (envío nacional gratis desde $1,000; si no, $99).");
-assert.equal(lineaApartado({ precio: 5000 }, SABADO), "Se paga completa al apartar. Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes 6 de noviembre (envío nacional gratis desde $1,000; si no, $99).");
+assert.equal(lineaApartado({ precio: 15000 }), "Apártala con $100 y te la guardamos 7 días.");
+assert.equal(lineaApartado({ precio: 5000 }), "Se paga completa al apartar.");
+// Entrega estimada: ya está ahí, 24 horas en otra tienda, viernes por envío.
+assert.deepEqual(entregas({ tiendas: ["Avenida Salk"] }, SABADO), [["Recoger en Avenida Salk", "Ya está en la tienda"],
+  ["Recoger en Soledad", "En 24 horas desde tu compra"], ["Recoger en Coronel Romero", "Desde el lunes 2 de noviembre"], ["Envío nacional", "Sale el viernes 6 de noviembre. $99, gratis desde $1,000"]]);
+assert.equal(entregas({ tiendas: ["Soledad", "Coronel Romero", "Avenida Salk"] }, SABADO).length, 2);   // está en las tres: nada que trasladar
+assert.deepEqual(entregas({}, SABADO).slice(0, 2).map(([d]) => d), ["Recoger donde está la pieza", "Recoger en otra tienda"]);
 const sudadera = { nombre: "Sudadera Nike", talla: "M", codigo: "ED-001850", precio: 15000 };
 assert.equal(enlaceLoQuiero(sudadera), "https://wa.me/524445437754?text=Quiero%20producto%20ED-001850");   // solo el código, nada más
 
@@ -39,17 +55,66 @@ assert.equal(pasoDeslizar(0, -200), 0);
 
 // Filtros (Issue #672): la URL y la consulta a la API usan los mismos nombres; lo malformado se ignora y ?pieza=/?api= se conservan.
 assert.deepEqual(BANDAS.map(([k, v]) => `${k}=${v}`), ["precio_max=5000", "precio_max=8000", "precio_max=10000", "precio_max=15000", "precio_min=20000"]);
-assert.deepEqual(filtrosDeUrl(""), { categoria: "", talla: "", banda: -1, dias: false });
-assert.deepEqual(filtrosDeUrl("?categoria=ropa&talla=%20Ni%C3%B1o%206%20a%C3%B1os%20/%20S&precio_max=8000&dias=7"), { categoria: "ropa", talla: "Niño 6 años / S", banda: 1, dias: true });
-assert.deepEqual(filtrosDeUrl("?precio_min=20000"), { categoria: "", talla: "", banda: 4, dias: false });
-assert.deepEqual(filtrosDeUrl("?categoria=armas&precio_max=123&dias=99&talla=" + "x".repeat(40)), { categoria: "", talla: "x".repeat(30), banda: -1, dias: false });
+assert.deepEqual(filtrosDeUrl(""), { categoria: "", calzado: false, para: "", talla: "", banda: -1, dias: false });
+assert.deepEqual(filtrosDeUrl("?categoria=ropa&talla=%20Ni%C3%B1o%206%20a%C3%B1os%20/%20S&precio_max=8000&dias=7"), { categoria: "ropa", calzado: false, para: "", talla: "Niño 6 años / S", banda: 1, dias: true });
+assert.deepEqual(filtrosDeUrl("?precio_min=20000"), { categoria: "", calzado: false, para: "", talla: "", banda: 4, dias: false });
+assert.deepEqual(filtrosDeUrl("?categoria=armas&precio_max=123&dias=99&talla=" + "x".repeat(40)), { categoria: "", calzado: false, para: "", talla: "x".repeat(30), banda: -1, dias: false });
 assert.equal(paramsDeFiltros({ categoria: "ropa", talla: "M", banda: 4, dias: true }).toString(), "categoria=ropa&talla=M&precio_min=20000&dias=7");
 assert.equal(paramsDeFiltros({ categoria: "", talla: "", banda: -1, dias: false }).toString(), "");
 assert.equal(busquedaConFiltros("?pieza=ED-9&api=http%3A%2F%2F127.0.0.1%3A8787&dias=7&precio_max=5000", { categoria: "ropa", talla: "", banda: 4, dias: false }),
   "?pieza=ED-9&api=http%3A%2F%2F127.0.0.1%3A8787&categoria=ropa&precio_min=20000");
 assert.equal(busquedaConFiltros("?categoria=ropa&talla=M", { categoria: "", talla: "", banda: -1, dias: false }), "");
 
+// Ropa y calzado (#1204): `calzado` y `para` solo valen en ropa y van en la URL.
+const deRopa = filtrosDeUrl("?categoria=ropa&calzado=1&para=nino");
+assert.deepEqual([deRopa.calzado, deRopa.para], [true, "nino"]);
+assert.equal(paramsDeFiltros(deRopa).toString(), "categoria=ropa&calzado=1&para=nino");
+assert.deepEqual([filtrosDeUrl("?categoria=hogar&calzado=1&para=nino"), filtrosDeUrl("?categoria=ropa&para=adulto")].map((f) => [f.calzado, f.para]), [[false, ""], [false, ""]]);
+assert.equal(busquedaConFiltros("?categoria=ropa&calzado=1&para=nino", filtrosDeUrl("")), "");
+
 // Catálogo en una página falsa (Issue #241): reintento, talla, tiempo agotado y botón Reintentar.
+// Horario de las tiendas (#1200): el cierre depende del día (Salk cierra a las 3 el domingo). Hora SLP = UTC-6.
+const { estadoSucursal, SUCURSALES } = require("../site/public/catalogo.js");
+const enSlp = (dia, hora) => Date.UTC(2026, 11, dia, hora + 6);   // 20/12/2026 es domingo
+assert.deepEqual(estadoSucursal("salk", enSlp(20, 14)), { abierta: true, texto: "Abierto ahora · cierra 3:00 p. m." });
+assert.equal(estadoSucursal("salk", enSlp(20, 15)).texto, "Cerrado · abre mañana a las 10:00 a. m.");
+assert.equal(estadoSucursal("salk", enSlp(21, 19)).texto, "Abierto ahora · cierra 8:00 p. m.");
+assert.equal(estadoSucursal("romero", enSlp(19, 20)).texto, "Cerrado · abre el lunes a las 9:00 a. m.");
+assert.equal(estadoSucursal("soledad", enSlp(21, 8)).texto, "Cerrado · abre hoy a las 11:00 a. m.");
+// Navidad y Año Nuevo 2026 (Isaac, 22/12/2026): 24 y 31 con horario propio, 25 y 1 cerrado; otros años no se afirma nada (#1034).
+const { avisoFiestas, lineaDolarones } = require("../site/public/catalogo.js");
+const texto = (clave, iso) => estadoSucursal(clave, iso)?.texto;
+for (const dia of ["2026-12-24", "2026-12-31"]) {
+  assert.equal(texto("soledad", `${dia}T17:30:00Z`), "Cerrado · abre hoy a las 12:00 p. m.");
+  assert.equal(texto("soledad", `${dia}T18:00:00Z`), "Abierto ahora · cierra 9:00 p. m.");
+  assert.equal(texto("romero", `${dia}T18:00:00Z`), "Abierto ahora · cierra 7:00 p. m.");
+  assert.equal(texto("salk", `${dia}T18:00:00Z`), "Abierto ahora · cierra 7:00 p. m.");
+}
+assert.equal(texto("soledad", "2026-12-24T03:00:00Z"), "Cerrado · abre mañana a las 12:00 p. m.");   // 23, 9 p. m.
+assert.equal(texto("soledad", "2026-12-25T18:00:00Z"), "Cerrado · abre mañana a las 11:00 a. m.");
+assert.equal(texto("romero", "2027-01-01T18:00:00Z"), "Cerrado · abre mañana a las 9:00 a. m.");
+assert.equal(estadoSucursal("soledad", "2027-12-24T18:00:00Z"), null);
+assert.equal(avisoFiestas("salk", "2026-12-26T18:00:00Z"), "24 y 31 de diciembre: 11:00 a. m. a 7:00 p. m. Cerrado el 25 de diciembre y el 1 de enero.");
+assert.equal(avisoFiestas("salk", "2027-01-02T18:00:00Z"), "");
+const especial = (archivo) => require("node:fs").readFileSync(`${__dirname}/../site/public/${archivo}`, "utf8").match(/HORARIO_ESPECIAL = (.*)/)[1];
+assert.equal(especial("catalogo.js"), especial("enlaces.js"));
+// Sin salida los viernes 25 de diciembre y 1 de enero; lo que llegaría con la tienda cerrada se recoge el siguiente día que abre.
+assert.equal(viernesDeEnvio("2026-12-22T18:00:00Z"), "2027-01-08");
+assert.equal(viernesDeEnvio("2027-01-02T18:00:00Z"), "2027-01-08");
+assert.deepEqual(entregas({ tiendas: ["Soledad"] }, "2026-12-24T18:00:00Z")[1], ["Recoger en Coronel Romero o Avenida Salk", "Desde el sábado 26 de diciembre"]);
+// Dolarones: 10 por cada $100 completos, igual que dolaronesGanados de la app.
+assert.equal(lineaDolarones(25000, "esta pieza"), "Con esta pieza ganas 20 Dolarones como socio");
+assert.equal(lineaDolarones(9900, "esta pieza"), "Suma $100 en tu compra y ganas 10 Dolarones como socio");
+
+// Promos de la portada (#1200): vigentes del día `desde` al día `hasta` inclusive, en hora de tienda; sin `hasta` no salen.
+const { promoVigente } = require("../site/public/catalogo.js");
+const NOCHE_21 = enSlp(21, 23);   // en UTC ya es 22
+assert.equal(promoVigente(null, "2026-12-21", NOCHE_21), true);
+assert.equal(promoVigente(null, "2026-12-20", NOCHE_21), false);
+assert.equal(promoVigente("2026-12-21", "2026-12-31", NOCHE_21), true);
+assert.equal(promoVigente("2026-12-22", "2026-12-31", NOCHE_21), false);
+for (const mala of [null, "", "31/12/2026"]) assert.equal(promoVigente(null, mala, NOCHE_21), false);
+
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
@@ -73,10 +138,10 @@ function pagina(fetcher, extra = {}) {
     ".chips", ".catalog-grid", ".catalog-status", ".catalog-more", ".catalog-fallback", ".catalog-retry",
     ".catalog-search", ".search-input", ".catalog-clear", ".piece-dialog", ".piece-dialog-close",
     ".piece-dialog-img", ".piece-dialog-title", ".piece-dialog-meta", ".piece-dialog-price",
-    ".piece-dialog-photo", ".piece-dialog-stamp", ".ficha-zoom", ".ficha-pista", ".ficha-compra", ".ficha-barprecio", ".ficha-comprar", ".ficha-carrito", ".ficha-dudas",
+    ".piece-dialog-photo", ".piece-dialog-stamp", ".ficha-zoom", ".ficha-pista", ".ficha-compra", ".ficha-comprar", ".ficha-carrito", ".ficha-dudas",
     ".cart-button", ".cart-n", ".cart-dialog", ".cart-title", ".cart-notice", ".cart-empty", ".cart-list", ".cart-summary", ".cart-total", ".cart-apartar", ".cart-close",
     ".ficha-compartir", ".ficha-aviso", ".piece-dialog-head", ".piece-dialog-scroll", ".piece-dialog-bar",
-    ".catalog-filters", ".filter-size", ".filter-size-select", ".chips-filters",
+    ".catalog-filters", ".filter-size", ".filter-size-select", ".chips-filters", ".chips-para", ".size-chips", ".chips-talla", "#catalogo-title",
   ];
   const partes = Object.fromEntries(selectores.map((k) => [k, new Nodo()]));
   partes[".catalog-clear"].hidden = true;
@@ -203,11 +268,10 @@ const tick = () => new Promise((r) => setImmediate(r));
   abre(0);
   assert.equal(f[".piece-dialog-img"].src, "https://x/f.jpg");   // la foto completa, no el recorte
   assert.equal(f[".piece-dialog-meta"].textContent, "Levis · Talla L · ED-5");
-  assert.equal(f[".piece-dialog-price"].textContent, "$300");   // precio; la lista tachada y el ahorro son nodos hijos
+  assert.equal(f[".piece-dialog-price"].children[0].textContent, "$300");   // la etiqueta amarilla; siguen la lista tachada y el ahorro
   assert.equal(f[".piece-dialog-price"].children.at(-1).textContent, "Ahorras $600");
-  assert.equal(f[".ficha-barprecio"].textContent, "$300");
   assert.equal(f[".piece-dialog-stamp"].hidden, false);
-  assert.match(f[".ficha-compra"].textContent, /^Apártala con \$100 por 7 días\. Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes \d+ de \w+ \(envío nacional gratis desde \$1,000; si no, \$99\)\.$/);
+  assert.equal(f[".ficha-compra"].textContent, "Apártala con $100 y te la guardamos 7 días.");
   assert.equal(f[".ficha-pista"].hidden, false);   // primera vez, sin sessionStorage: se muestra
   abre(1);
   assert.equal(f[".piece-dialog-meta"].textContent, "Hogar y cocina · ED-6");   // sin marca, la categoría
@@ -484,7 +548,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.equal(consultas2.at(-1).get("talla"), null);
   assert.equal(consultas2.at(-1).get("precio_max"), "5000");
   // Sin resultados con filtros, el aviso lo dice.
-  assert.equal(g[".catalog-status"].textContent, "1 de 1 piezas");   // el total se anuncia en el aria-live
+  assert.equal(g[".catalog-status"].textContent, "1 pieza");   // el total se anuncia en el aria-live
   doscientos.listeners.click(); await tick();
   assert.equal(consultas2.at(-1).get("precio_min"), "20000");
   g[".search-input"].value = "ninguna";
@@ -497,6 +561,89 @@ const tick = () => new Promise((r) => setImmediate(r));
   await tick();
   assert.equal(sinPiezas.partes[".catalog-status"].textContent, "No hay piezas con esos filtros. Quita alguno para ver más.");
   assert.equal(sinPiezas.partes[".filter-size"].hidden, true);   // sin tallas, sin menú
+  const enTodo = pagina(async () => ({ ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: ["S", "M"] }) }), { search: "" });
+  await tick();
+  assert.equal(enTodo.partes[".filter-size"].hidden, true);      // en «Todo» no hay menú de talla aunque haya tallas
+
+  // Ropa y calzado (#1204) con una API que clasifica.
+  const deClasifica = [];
+  let caido = false;
+  const sitioRopa = { search: "?categoria=ropa", pathname: "/", hash: "" };
+  const conClasifica = pagina(async (url) => {
+    if (caido) throw new Error("red");
+    deClasifica.push(new URL(url).searchParams);
+    return { ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: ["M", "Niño 6 años"], clasifica_ropa: true }) };
+  }, { contexto: { location: sitioRopa, history: { pushState: (_, __, destino) => { sitioRopa.search = destino.slice(1); } } } });
+  await tick();
+  const r = conClasifica.partes;
+  const rotulosDe = (caja) => r[caja].children.map((c) => c.textContent);
+  const pedida = () => ["categoria", "calzado", "para", "talla"].map((k) => deClasifica.at(-1).get(k));
+  assert.deepEqual(pedida(), ["ropa", "0", null, null]);
+  assert.deepEqual(rotulosDe(".chips").slice(0, 3), ["Todo", "Ropa", "Calzado"]);
+  assert.deepEqual(rotulosDe(".chips-para"), ["Mujer", "Hombre", "Niña", "Niño", "Bebé"]);
+  assert.equal(r[".chips-para"].hidden, false);
+  assert.equal(r[".size-chips"].hidden, true);      // sin «para quién» no hay control de talla
+  assert.equal(r[".filter-size"].hidden, true);
+  r[".chips-para"].children[3].listeners.click(); await tick();   // Niño
+  assert.deepEqual(pedida(), ["ropa", "0", "nino", null]);
+  assert.equal(r[".size-chips"].hidden, false);
+  assert.deepEqual(rotulosDe(".chips-talla"), ["M", "6 años"]);
+  r[".chips-talla"].children[1].listeners.click(); await tick();
+  assert.deepEqual(pedida(), ["ropa", "0", "nino", "Niño 6 años"]);   // la talla viaja completa
+  assert.equal(r["#catalogo-title"].textContent, "Ropa · Niño · Talla 6 años");
+  r[".chips"].children[2].listeners.click(); await tick();            // Calzado: conserva «para quién», suelta la talla
+  assert.deepEqual(pedida(), ["ropa", "1", "nino", null]);
+  assert.equal(sitioRopa.search, "?categoria=ropa&calzado=1&para=nino");
+  r[".chips-talla"].children[0].listeners.click(); await tick();
+  r[".chips-para"].children[0].listeners.click(); await tick();       // otro «para quién» suelta la talla
+  assert.deepEqual(pedida(), ["ropa", "1", "mujer", null]);
+  r[".chips-para"].children[0].listeners.click(); await tick();       // tocar la elegida la quita
+  assert.deepEqual(pedida(), ["ropa", "1", null, null]);
+  r[".chips"].children[5].listeners.click(); await tick();            // otra categoría: menú de talla de siempre
+  assert.deepEqual(pedida(), ["hogar", null, null, null]);
+  assert.equal(r[".chips-para"].hidden, true);
+  assert.equal(r[".filter-size"].hidden, false);
+  caido = true;
+  r[".chips"].children[0].listeners.click(); await tick();            // «Todo» sin red: el menú de talla no se queda
+  assert.equal(r[".filter-size"].hidden, true);
+  caido = false;
+  r[".catalog-retry"].listeners.click(); await tick();
+  assert.equal(r["#catalogo-title"].focused, true);                   // Reintentar se esconde: el foco va al título
+
+  // En «Calzado» las tallas van por el número que se ve; en «Ropa», como las manda el servidor.
+  const revueltas = ["22", "23", "Niño 10", "Niño 11-12", "Niño 11", "Niño 10.5"];
+  for (const [calzado, orden] of [["&calzado=1", ["10", "10.5", "11", "11-12", "22", "23"]], ["", ["22", "23", "10", "11-12", "11", "10.5"]]]) {
+    const zapatos = pagina(async () => ({ ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: revueltas, clasifica_ropa: true }) }),
+      { search: `?categoria=ropa&para=nino${calzado}` });
+    await tick();
+    assert.deepEqual(zapatos.partes[".chips-talla"].children.map((c) => c.textContent), orden);
+  }
+
+  // La API de hoy no manda `clasifica_ropa`: todo como antes.
+  const deVieja = [];
+  const sinClasifica = pagina(async (url) => { deVieja.push(new URL(url).searchParams); return { ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: ["M"] }) }; },
+    { search: "?categoria=ropa&calzado=1&para=nino" });
+  await tick();
+  const s = sinClasifica.partes;
+  assert.deepEqual(s[".chips"].children.slice(0, 3).map((c) => c.textContent), ["Todo", "Ropa y calzado", "Bolsas"]);
+  assert.equal(s[".chips-para"].hidden, true);
+  assert.equal(s[".size-chips"].hidden, true);
+  assert.equal(s[".filter-size"].hidden, false);
+  assert.equal(s["#catalogo-title"].textContent, "Ropa y calzado");
+  s[".chips-filters"].children[0].listeners.click(); await tick();
+  assert.deepEqual([deVieja.at(-1).get("calzado"), deVieja.at(-1).get("para")], [null, null]);
+
+  // Un enlace a una sección dispara popstate con los mismos filtros: no se recarga la rejilla (#1200). Si cambian, sí.
+  const deHistorial = [];
+  const lugar = { search: "?categoria=hogar" };
+  let alVolver;
+  pagina(async (url) => { deHistorial.push(new URL(url).searchParams.get("categoria")); return { ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null }) }; },
+    { contexto: { location: lugar, addEventListener: (k, fn) => { if (k === "popstate") alVolver = fn; } } });
+  await tick();
+  alVolver(); await tick();
+  assert.deepEqual(deHistorial, ["hogar"]);
+  lugar.search = ""; alVolver(); await tick();
+  assert.deepEqual(deHistorial, ["hogar", null]);
 
   // Una API anterior a #672 no manda `tallas`: los filtros no se muestran.
   const vieja = pagina(async () => ({ ok: true, json: async () => ({ piezas: [{ nombre: "Pieza", codigo: "ED-1", precio: 5000 }], total: 1, hay_mas: false, siguiente: null }) }));
