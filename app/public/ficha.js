@@ -7,7 +7,7 @@ import { TALLAS, tallaUs } from './tallas.js';
 import { etiquetaVigente, precioImpreso } from './etiquetera.js';
 import { estadoEnvio } from './envio-etiquetas.js';
 import { normalizarUpc } from './upc.js';
-import { esRopa } from './ropa.js';
+import { esRopa, PARA_Y_CALZADO } from './ropa.js';
 
 const $ = (id) => document.getElementById(id);
 export const pesos = (centavos) => new Intl.NumberFormat('es-MX', { style:'currency', currency:'MXN', maximumFractionDigits:2 }).format(centavos / 100);
@@ -66,6 +66,10 @@ export function cuerpoCorreccion(pieza, campos, puedePrecio) {
   if (upc && !normalizarUpc(upc)) return { error:'Código de barras inválido.' };
   const cuerpo = { nombre, marca:String(campos.marca ?? '').trim(), talla:String(campos.talla ?? '').trim(),
     precio_lista:lista, precio, destino:pieza.destino, ...(upc !== undefined && upc !== (pieza.upc ?? '') ? {upc} : {}) };
+  // #1204: solo viaja lo que se cambió; «Sin clasificar» no borra nada.
+  if (campos.para && campos.para !== (pieza.para ?? '')) cuerpo.para = campos.para;
+  if (campos.calzado && campos.calzado !== String(pieza.calzado ?? '')) cuerpo.calzado = Number(campos.calzado);
+  if ((cuerpo.para !== undefined || cuerpo.calzado !== undefined) && !(campos.para && campos.calzado)) return { error:PARA_Y_CALZADO };
   if (campos.estado_fisico && campos.estado_fisico !== (pieza.estado_fisico ?? 'nuevo')) {
     cuerpo.estado_fisico = campos.estado_fisico;
     if (precio === pieza.precio && pieza.destino === 'etiqueta') delete cuerpo.precio;
@@ -88,6 +92,8 @@ export function resumenCorreccion(pieza, cuerpo, marca) {
   if (cuerpo.precio_lista !== pieza.precio_lista) lineas.push(`Precio de lista ${pesos(pieza.precio_lista)} → ${pesos(cuerpo.precio_lista)}.`);
   for (const [campo, rotulo] of [['nombre', 'Nombre'], ['marca', 'Marca'], ['talla', 'Talla']])
     if (cuerpo[campo] !== (pieza[campo] ?? '')) lineas.push(`${rotulo} «${pieza[campo] ?? ''}» → «${cuerpo[campo]}».`);
+  if (cuerpo.para !== undefined) lineas.push(`Para quién → ${cuerpo.para}.`);
+  if (cuerpo.calzado !== undefined) lineas.push(`¿Es calzado? → ${cuerpo.calzado ? 'sí' : 'no'}.`);
   if (cuerpo.upc !== undefined && cuerpo.upc !== (pieza.upc ?? '')) lineas.push(`UPC «${pieza.upc || 'sin UPC'}» → «${cuerpo.upc || 'sin UPC'}».`);
   return lineas;
 }
@@ -335,6 +341,7 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
       : pieza.destino !== 'etiqueta' ? 'El precio de una banda lo cambia solo gerencia.'
       : 'El precio lo cambia solo gerencia. Si crees que está mal, sugiérelo con «Pedir cambio de precio»: gerencia lo aprueba o lo deja igual.';   // #1061
     if ($('campo-estado')) { $('campo-estado').hidden = esRopa(pieza); $('e-estado').value = pieza.estado_fisico ?? 'nuevo'; }
+    if ($('campo-para')) { $('campo-para').hidden = !esRopa(pieza); $('e-para').value = pieza.para ?? ''; $('e-calzado').value = String(pieza.calzado ?? ''); }
     $('reimprimir').hidden = true;
     $('corregir').hidden = false; pintar();
     $('e-nombre').focus();
@@ -344,7 +351,8 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
     if (!pieza || !puedeEditar || guardando) return;
     const r = cuerpoCorreccion(pieza, { nombre:$('e-nombre').value, marca:$('e-marca').value, talla:$('e-talla').value,
       precio:$('e-precio').value, precio_lista:$('e-lista').value, upc:$('e-upc')?.value,
-      estado_fisico:esRopa(pieza) ? undefined : $('e-estado')?.value }, puedePrecio);
+      estado_fisico:esRopa(pieza) ? undefined : $('e-estado')?.value,
+      para:esRopa(pieza) ? $('e-para')?.value : undefined, calzado:esRopa(pieza) ? $('e-calzado')?.value : undefined }, puedePrecio);
     if (r.error) return mensaje(r.error);
     const lineas = resumenCorreccion(pieza, r.cuerpo, estadoEnvio(pieza).marca);
     if (!lineas.length) return mensaje('No hay cambios que guardar.');
@@ -358,7 +366,7 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
         + (g.aviso ? ` ${g.aviso}.` : '');
       if (pieza?.id === antes.id && turno === apertura) {
         Object.assign(pieza, { nombre:g.nombre, marca:g.marca, talla:g.talla, precio:g.precio, precio_lista:g.precio_lista,
-          destino:g.destino, stock:g.stock, upc:g.upc ?? pieza.upc, estado_fisico:g.estado_fisico ?? pieza.estado_fisico, estado_analisis:'listo' });
+          destino:g.destino, stock:g.stock, para:g.para ?? pieza.para, calzado:g.calzado ?? pieza.calzado, upc:g.upc ?? pieza.upc, estado_fisico:g.estado_fisico ?? pieza.estado_fisico, estado_analisis:'listo' });
         await cerrarCamaraUpc();
         $('corregir').hidden = true;
         const aviso = avisoReimpresion(estadoEnvio(antes).marca, antes, pieza);

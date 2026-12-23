@@ -58,7 +58,7 @@ test('catalogo: lista solo piezas vendibles, sin campos internos', async () => {
     assert.equal(c.pagina, 1);
     assert.equal(c.hay_mas, false);
     assert.deepEqual(c.piezas, [{
-      codigo: buena, nombre: 'Buena', marca: 'Levis', categoria: 'ropa', talla: null, precio: 25000, precio_lista: 0,
+      codigo: buena, nombre: 'Buena', marca: 'Levis', categoria: 'ropa', talla: null, para: null, calzado: null, precio: 25000, precio_lista: 0,
       foto: `https://${HOST}/api/catalogo/foto/${buena}`,
       recorte: null,
       llegado_en: '2026-10-01', tiendas: ['Soledad'], ultima: false,
@@ -779,6 +779,54 @@ test('catalogo (#1159): bot_grupos_activo, apagado por omisión; solo gerencia l
     const { cuerpo } = await t.pedir('/api/cm/historial', undefined, 'GET');
     assert.ok(JSON.stringify(cuerpo).includes('BOT_GRUPOS_ACTIVO'));
     // Lo demás de la respuesta sigue igual: el interruptor es lo único que se agrega.
-    assert.deepEqual(Object.keys(await leer(await t.llamar('/api/catalogo'))).sort(), ['bot_grupos_activo', 'hay_mas', 'pagina', 'piezas', 'siguiente', 'total']);
+    assert.deepEqual(Object.keys(await leer(await t.llamar('/api/catalogo'))).sort(), ['bot_grupos_activo', 'clasifica_ropa', 'hay_mas', 'pagina', 'piezas', 'siguiente', 'total']);
+  } finally { t.db.close(); }
+});
+
+test('catalogo (Issue #1204): para quién y calzado, con sus filtros y la lista de tallas del conjunto filtrado', async () => {
+  const t = publica();
+  try {
+    const marcar = (extra: Record<string, unknown>, para: string | null, calzado: number | null) => {
+      const codigo = pieza(t, extra);
+      t.db.prepare('update productos set para = ?, calzado = ? where codigo = ?').run(para, calzado, codigo);
+      return codigo;
+    };
+    const mujer = marcar({ talla: 'M' }, 'mujer', 0);
+    const hombre = marcar({ talla: 'L' }, 'hombre', 0);
+    const adulto = marcar({ talla: '26' }, 'adulto', 1);
+    const nina = marcar({ talla: 'S' }, 'nina', 0);
+    const nino = marcar({ talla: 'XS' }, 'nino', null);
+    const infantil = marcar({ talla: '15' }, 'infantil', 1);
+    const bebe = marcar({ talla: 'XL' }, 'bebe', 0);
+    const sinClasificar = marcar({ talla: 'XXL' }, null, null);
+    const noSupo = marcar({ talla: null }, '', null);
+    const otra = marcar({ categoria: 'juguetes' }, 'mujer', 1);   // fuera de ropa los datos no cuentan
+    const ver = async (q: string) => leer(await t.llamar(`/api/catalogo?${q}`));
+    const codigos = async (q: string) => (await ver(q)).piezas.map((p: any) => p.codigo).sort();
+    const son = (...c: string[]) => c.sort();
+
+    const todo = await ver('');
+    // Falta 1 de 9 prendas (más del 10 %): todavía no se anuncian los filtros; ya clasificada, sí.
+    assert.equal(todo.clasifica_ropa, false);
+    t.db.prepare("update productos set para = '' where codigo = ?").run(sinClasificar);
+    assert.equal((await ver('')).clasifica_ropa, true);
+    t.db.prepare('update productos set para = null where codigo = ?').run(sinClasificar);
+    const de = (c: string) => todo.piezas.find((p: any) => p.codigo === c);
+    assert.deepEqual([de(adulto).para, de(adulto).calzado, de(mujer).calzado], ['adulto', true, false]);
+    for (const c of [sinClasificar, noSupo, otra]) assert.deepEqual([de(c).para, de(c).calzado], [null, null]);
+
+    assert.deepEqual(await codigos('para=mujer'), son(mujer, adulto));
+    assert.deepEqual(await codigos('para=hombre'), son(hombre, adulto));
+    assert.deepEqual(await codigos('para=nina'), son(nina, infantil));
+    assert.deepEqual(await codigos('para=nino'), son(nino, infantil));
+    assert.deepEqual(await codigos('para=bebe'), son(bebe));
+    assert.deepEqual(await codigos('calzado=1'), son(adulto, infantil));
+    assert.deepEqual(await codigos('calzado=0'), son(mujer, hombre, nina, nino, bebe, sinClasificar, noSupo, otra));
+    assert.deepEqual(await codigos('para=mujer&calzado=0&categoria=ropa'), son(mujer));
+    assert.deepEqual((await ver('para=mujer&tallas=1&talla=M')).tallas.sort(), ['26', 'M']);
+    assert.deepEqual((await ver('calzado=1&tallas=1')).tallas.sort(), ['15', '26']);
+    for (const q of ['para=adulto', 'para=infantil', 'para=', 'para=toString', 'calzado=si', 'calzado=']) {
+      assert.equal((await t.llamar(`/api/catalogo?${q}`)).status, 400, q);
+    }
   } finally { t.db.close(); }
 });

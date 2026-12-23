@@ -1,4 +1,5 @@
-import { analizarFotoRopa, type SugerenciaRopa } from './analisis.ts';
+import { analizarFotoRopa, analizarParaQuien, fallaDelProveedor, sinLlave, type SugerenciaRopa } from './analisis.ts';
+import { HAY_EN_SUCURSAL } from './catalogo.ts';
 import { MARCAS_ROPA, PRECIO_PRENDA } from '../public/ropa.js';
 
 const ahora = () => new Date().toISOString();
@@ -39,6 +40,35 @@ export async function procesarColaRopa(env: EnvRopa, analizar = analizarFotoRopa
       const sugerencia = JSON.stringify({ ...anterior, banderas: anterior.banderas || [], motivo: String(error).slice(0, 120), intentos: nuevoIntento });
       await env.DB.prepare(`update productos set ropa_ia_estado=?, ropa_ia_sugerencia=?, ropa_ia_fecha=? where id=? and ropa_ia_estado is null`)
         .bind(nuevoIntento >= 3 ? 'error' : null, sugerencia, ahora(), fila.id).run();
+    }
+  }
+}
+
+/**
+ * #1204: llena `para` y `calzado` en la ropa que ya existe y sigue a la venta, lo más nuevo primero, 10 por corrida.
+ * Solo toca piezas con `para` nulo: lo decidido (por la IA o por una persona) no se vuelve a escribir.
+ */
+export async function procesarColaParaQuien(env: EnvRopa, analizar = analizarParaQuien): Promise<void> {
+  const activa = await env.DB.prepare("select valor from config where clave='para_ia_activo'").first<{ valor: string }>();
+  if (activa?.valor !== '1') return;
+  const { results } = await env.DB.prepare(`select p.id, p.foto_key, p.nombre, p.talla,
+      (select departamento from manifiesto m where m.upc = p.upc) as departamento
+    from productos p indexed by productos_para_pendiente
+    where p.para is null and p.categoria='ropa' and p.estado_analisis='listo' and p.foto_key<>'' and p.para_intentos<3
+      and p.propietario='dolaron' and (p.stock>0 or ${HAY_EN_SUCURSAL})
+    order by p.creado_en desc limit 10`).all<{ id: string; foto_key: string; nombre: string; talla: string | null; departamento: string | null }>();
+  for (const fila of results) {
+    try {
+      const foto = await env.FOTOS.get(fila.foto_key);
+      if (!foto) throw new Error('Foto no encontrada en R2.');
+      const { para, calzado } = await analizar(await foto.arrayBuffer(), env, fila);
+      if (para === null) throw new Error('El modelo no contestó para quién.');
+      await env.DB.prepare("update productos set para=?, calzado=coalesce(calzado, ?) where id=? and para is null and categoria='ropa'")
+        .bind(para, calzado, fila.id).run();
+    } catch (error) {
+      console.warn(JSON.stringify({ mensaje: 'para quién fallido', id: fila.id, error: sinLlave(String(error)).slice(0, 200) }));
+      if (fallaDelProveedor(error)) return;
+      await env.DB.prepare('update productos set para_intentos = para_intentos + 1 where id=? and para is null').bind(fila.id).run();
     }
   }
 }

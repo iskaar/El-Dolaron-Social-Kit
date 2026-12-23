@@ -33,7 +33,7 @@ interface Pieza {
   creado_en: string; actualizado_en: string;
 }
 type Candidata = Pieza & { fila: number; elegible: number };
-const COLUMNAS = `p.id, p.codigo, p.nombre, p.marca, p.talla, p.categoria, p.precio, p.precio_lista,
+const COLUMNAS = `p.id, p.codigo, p.nombre, p.marca, p.talla, p.para, p.calzado, p.categoria, p.precio, p.precio_lista,
   p.stock, p.destino, p.estado_fisico, p.estado_analisis, p.upc, p.foto_key <> '' as tiene_foto,
   p.creado_en, p.actualizado_en`;
 const VISIBLE = "p.sin_inventario = 0 and p.estado_analisis <> 'descartado'";

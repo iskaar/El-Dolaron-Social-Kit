@@ -35,6 +35,10 @@
         <label for="e-nombre">Nombre</label><input id="e-nombre" maxlength="120" required>
         <label for="e-marca">Marca</label><input id="e-marca" maxlength="60">
         <label for="e-talla">Talla</label><input id="e-talla" list="tallas" maxlength="30"><datalist id="tallas"></datalist>
+        <div id="campo-para" hidden>
+          <label for="e-para">Para quién</label><select id="e-para"><option value="">Sin clasificar</option><option value="mujer">Mujer</option><option value="hombre">Hombre</option><option value="nina">Niña</option><option value="nino">Niño</option><option value="bebe">Bebé</option><option value="adulto">Adulto (sin género)</option><option value="infantil">Niña o niño</option></select>
+          <label for="e-calzado">¿Es calzado?</label><select id="e-calzado"><option value="">Sin clasificar</option><option value="1">Sí</option><option value="0">No</option></select>
+        </div>
         <div id="campo-estado"><label for="e-estado">Grado</label><select id="e-estado"></select></div>
         <label for="e-upc">Código del producto (UPC)</label><input id="e-upc" inputmode="numeric" maxlength="14" autocomplete="off">
         <button id="leer-upc" type="button">Leer con cámara</button><div id="e-upc-visor" hidden></div>
