@@ -14,29 +14,31 @@ const leer = (ruta) => readFileSync(new URL(`../site/public/${ruta}`, import.met
 const enlacesJs = leer('enlaces.js');
 const indexHtml = leer('index.html');
 
-/** Los campos `clave: "valor"` de una tienda dentro de STORES (enlaces.js). */
+const enlacesHtml = leer('enlaces.html');
+
+/** La tienda tal como la enseña enlaces.html: su renglón `<li class="tienda">`. */
 function tienda(clave) {
-  const inicio = enlacesJs.indexOf(`    ${clave}: {`);
-  assert.ok(inicio > 0, `STORES.${clave} no está en enlaces.js`);
-  const bloque = enlacesJs.slice(inicio, enlacesJs.indexOf('\n    },', inicio));
-  const campo = (nombre) => bloque.match(new RegExp(`\\b${nombre}: "([^"]*)"`))?.[1];
-  return { address: campo('address'), ref: campo('ref'), hoursMain: campo('hoursMain'), hoursSub: campo('hoursSub'), maps: campo('maps'), group: campo('group') };
+  const bloque = enlacesHtml.match(/<li class="tienda">[^]*?<\/li>/g)?.find((li) => li.includes(`data-estado="${clave}"`));
+  assert.ok(bloque, `${clave} no está en enlaces.html`);
+  const href = (ev) => bloque.match(new RegExp(`href="([^"]*)"[^>]*data-ev="${ev}_${clave}"`))?.[1].replaceAll('&amp;', '&');
+  const horario = bloque.match(/<p class="horario">([^]*?)<\/p>/)[1].replaceAll('\u00a0', ' ').split('<br>');
+  return { bloque, horario: horario[0], horarioExtra: horario[1] ?? '', maps: href('llegar'), group: href('grupo') };
 }
 
-test('las 3 sucursales del asistente coinciden con STORES de site/public/enlaces.js', () => {
+test('las 3 sucursales del asistente coinciden con las de site/public/enlaces.html y enlaces.js', () => {
   assert.deepEqual(Object.keys(SUCURSALES), ['soledad', 'romero', 'salk']);
+  const abre = new Function(`${enlacesJs.match(/const HORARIOS = \{[^]*?\n  \};/)[0]} return HORARIOS;`)();
+  assert.deepEqual(Object.keys(abre), Object.keys(SUCURSALES));
   for (const [clave, bot] of Object.entries(SUCURSALES)) {
     const sitio = tienda(clave);
-    assert.equal(bot.direccion, sitio.address, `${clave}: dirección`);
-    assert.equal(bot.referencia, sitio.ref, `${clave}: referencia`);
-    assert.equal(bot.horario, sitio.hoursMain, `${clave}: horario`);
+    assert.ok(sitio.bloque.includes(bot.direccion), `${clave}: dirección`);
+    assert.equal(bot.horario, sitio.horario, `${clave}: horario`);
+    assert.equal(bot.horarioExtra, sitio.horarioExtra, `${clave}: horario extra`);
+    assert.deepEqual(abre[clave], [bot.abre.domingo, ...Array(6).fill(bot.abre.semana)], `${clave}: abierto o cerrado`);
     assert.equal(bot.grupo, sitio.group, `${clave}: grupo de WhatsApp`);
     // Soledad usa el enlace corto aprobado (#583); debe apuntar a la misma dirección que el mapa del sitio.
     if (clave === 'soledad') assert.ok(decodeURIComponent(sitio.maps).includes('Jardín Hidalgo 129'));
     else assert.equal(bot.mapa, sitio.maps, `${clave}: cómo llegar`);
-    // Soledad abre todos los días: su hoursSub («Lunes a domingo») solo repite el horario.
-    if (bot.horarioExtra) assert.equal(bot.horarioExtra, sitio.hoursSub, `${clave}: horario extra`);
-    else assert.equal(clave, 'soledad');
   }
 });
 
@@ -101,7 +103,7 @@ test('#1034: «¿está abierto?» usa la hora de tienda; sin horario confirmado 
   assert.deepEqual(a('2026-12-07T16:59:00Z'), ['Coronel Romero', 'Av. Salk']); // 10:59: Soledad abre a las 11:00
   assert.deepEqual(a('2026-12-13T18:00:00Z'), ['Soledad', 'Av. Salk']);   // domingo 12:00: Romero cerrada
   assert.deepEqual(a('2026-12-13T22:00:00Z'), ['Soledad']);               // domingo 16:00: Salk cerró a las 15:00
-  for (const fecha of ['2026-12-24T18:00:00Z', '2026-12-25T18:00:00Z', '2026-12-31T18:00:00Z', '2027-01-01T18:00:00Z']) {
+  for (const fecha of ['2027-12-24T18:00:00Z', '2027-12-25T18:00:00Z', '2027-12-31T18:00:00Z', '2028-01-01T18:00:00Z']) {
     assert.equal(a(fecha), null, fecha);
     assert.match(contextoHora(Date.parse(fecha)), /día festivo sin horario confirmado.*ESCALAR/);
   }
@@ -110,9 +112,24 @@ test('#1034: «¿está abierto?» usa la hora de tienda; sin horario confirmado 
   assert.match(contextoHora(Date.parse('2026-12-08T02:00:00Z')), /Todas las tiendas están cerradas/);
 });
 
+test('#1209: Navidad y Año Nuevo 2026 con el horario confirmado; pasadas las fiestas deja de decirse', () => {
+  const a = (iso) => tiendasAbiertas(Date.parse(iso));
+  for (const dia of ['2026-12-24', '2026-12-31']) {
+    assert.deepEqual(a(`${dia}T17:30:00Z`), ['Coronel Romero', 'Av. Salk']);   // 11:30: Soledad abre a las 12:00
+    assert.deepEqual(a(`${dia}T18:00:00Z`), ['Soledad', 'Coronel Romero', 'Av. Salk']);
+  }
+  assert.deepEqual(a('2026-12-25T02:30:00Z'), ['Soledad']);                    // 24 a las 20:30: Salk cerró a las 19:00
+  assert.deepEqual(a('2026-12-25T18:00:00Z'), []);
+  assert.deepEqual(a('2027-01-01T18:00:00Z'), []);
+  const antes = Date.parse('2026-12-22T18:00:00Z'), despues = Date.parse('2027-01-02T18:00:00Z');
+  assert.match(fichaDe('salk', antes)[0].cuerpo, /24 y 31 de diciembre: 11:00 a\. m\. a 7:00 p\. m\.; 25 de diciembre y 1 de enero: cerrado$/);
+  assert.doesNotMatch(fichaDe('salk', despues)[0].cuerpo, /diciembre/);
+  assert.match(promptDe(antes), /Soledad: 24 y 31 de diciembre: 12:00 p\. m\. a 9:00 p\. m\..*Coronel Romero: 24 y 31 de diciembre: 9:00 a\. m\. a 7:00 p\. m\..*viernes 8 de enero/);
+});
+
 test('#1034: el guion pide mensajes cortos, no inventa festivos y escala lo que gerencia no ha dicho', () => {
   assert.match(PROMPT, /dos o tres líneas como máximo, uno o dos emojis, una sola pregunta por mensaje y sin listas largas/);
-  assert.match(PROMPT, /24, 25 y 31 de diciembre ni el 1 de enero.*NUNCA afirmes que abren en horario normal.*ESCALAR/s);
+  assert.match(promptDe(Date.parse('2027-01-02T18:00:00Z')), /24, 25 y 31 de diciembre ni el 1 de enero.*NUNCA afirmes que abren en horario normal.*ESCALAR/s);
   assert.match(PROMPT, /Mayoreo, factura, crédito y cada cuánto llega mercancía nueva.*ESCALAR/);
   assert.match(PROMPT, /Si saluda y pregunta.*contesta la pregunta sin bienvenida/);
   assert.match(PROMPT, /busca primero con buscar_productos/);
@@ -128,10 +145,10 @@ test('el guion no confirma pagos hechos: los avisos y comprobantes los revisa el
 });
 
 // Issue #1044: una sola lista de grupos (site/src/grupos.mjs) para la ruta medible del sitio y para el asistente; las copias en HTML la vigila esta prueba.
-test('#1044: GRUPOS coincide con enlaces.js e index.html, y la página /grupos tiene exactamente tres botones de tienda por la ruta medible', () => {
+test('#1044: GRUPOS coincide con enlaces.html e index.html, y la página /grupos tiene exactamente tres botones de tienda por la ruta medible', () => {
   assert.deepEqual(Object.keys(GRUPOS), Object.keys(SUCURSALES));
   for (const [clave, grupo] of Object.entries(GRUPOS)) {
-    assert.equal(tienda(clave).group, grupo, `${clave}: enlaces.js`);
+    assert.equal(tienda(clave).group, grupo, `${clave}: enlaces.html`);
     assert.ok(indexHtml.includes(grupo), `${clave}: index.html`);
     assert.equal(SUCURSALES[clave].grupo, grupo);
   }

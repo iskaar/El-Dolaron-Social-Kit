@@ -1,36 +1,31 @@
 # eldolaron.com — Dirección visual
 
-Aprobada por Isaac (opción A, 6/10/2026) y reorientada el 15/10/2026 (Issue #339): fondo blanco y marcas
-americanas a precio de saldo, no «oferta barata». Toda sección nueva o rediseñada sigue esta guía.
+**«El anaquel»** (22/12/2026, Issue #1200). Isaac dejó libre todo menos el logo y los colores. Sustituye a la dirección del
+6 y 15/10/2026 (Fraunces, Anton, sombras duras). Está en propuesta: rige cuando se publique la rama del rediseño.
+Todas las páginas de `site/public` ya usan esta dirección.
 
 ## Idea
 
-Tienda de barrio con calidad americana: página blanca y limpia, tinta azul, botones y tarjetas con sombra
-dura. Nada de degradados, vidrio esmerilado ni tarjetas redondeadas genéricas, y nada de utilería de papel
-(cintas, carteles, cupones, marquesina, etiquetas de cartón; retiradas por Isaac el 30/10/2026, Issue #630).
-El carácter lo dan la tipografía, los precios grandes, los sellos y la pila de stickers.
+La página es un anaquel de tienda: fondo blanco, la mercancía al frente y una etiqueta amarilla con el precio.
+Todo lo demás se hace a un lado. Si algo compite con la foto o con el precio, sobra.
 
-## Color
+## Color: cada uno tiene un solo trabajo
 
-| Token | Valor | Uso |
+| Token | Valor | Trabajo |
 | --- | --- | --- |
-| `--navy` | `#16366B` | Texto, bordes, sombras duras, botón principal |
-| `--red` | `#D72B32` | Acentos, precios tachados, chips activos, ícono de ubicación |
-| `--red-text` | `#B3141B` | Rojo para texto chico, precios tachados y sellos |
-| `--yellow` | `#FFD447` | Botón principal de acción, sombra dura de las tarjetas sobre azul, fondo de Dolarones |
-| `--white` | `#FFFFFF` | Fondo de la página y de las tarjetas |
-| `--mist` | `#F2F5FA` | Fondo del catálogo |
+| `--navy` | `#16366B` | Leer y actuar: texto, botón principal, canto del anaquel |
+| `--navy-deep` | `#0D2247` | Franja superior y texto sobre amarillo |
+| `--yellow` | `#FFD447` | Dinero: etiqueta de precio y todo lo de Dolarones (acceso de la cabecera, franja, monedero). Nunca otro botón ni un fondo decorativo |
+| `--red-text` | `#B3141B` | Ahorro y avisos, en texto. Nunca sobre azul (contraste 2.4:1) |
+| `--red` | `#D72B32` | Corazón de una pieza guardada. Los contadores van en azul |
+| `--white` / `--mist` | `#FFFFFF` / `#F2F5FA` | Página / fondo de foto y paneles |
+| `--line` / `--line-control` | — | Separadores / borde de campos y controles (≥ 3:1) |
 
-Fondo blanco; azul como tinta; amarillo y rojo como acentos. Sin tonos de papel envejecido en el sitio.
+## Tipografía
 
-## Tipografía (autohospedada en `assets/fonts/`, solo latin)
-
-- **Fraunces** variable (`"SOFT" 100, "WONK" 1`, peso 700–900): titulares, subtítulo de la portada, nombres de pieza, grupos, pasos.
-  Cursiva para la parte roja del titular. Usar `var(--display)` y `var(--display-axes)`.
-- **Anton**: precios (incluida la escalera de Ropa), sellos, chips y categorías.
-- **Archivo** (variable): texto corrido, kicker de la portada, etiquetas de sección y botones.
-- **Rye**: ya no se usa en el sitio (Issue #630). `rye-400.woff2` sigue en `assets/fonts/` solo para el manual de marca y `site/compartir-fuente.html`.
-- Prohibido: Inter, Roboto, Arial como tipografía de diseño, Space Grotesk.
+**Schibsted Grotesk** variable (SIL OFL, `assets/fonts/schibsted-grotesk.woff2`, 47 KB, 400–900). Una familia para todo:
+titulares 800 con `letter-spacing` de −.035em, precios 800, nombres 600, texto 400. Mínimo 13 px.
+No usar `font-variant-numeric: tabular-nums`: en esta letra ensancha comas y puntos.
 
 ## Logo
 
@@ -42,53 +37,28 @@ Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y u
 
 ## Piezas
 
-- **Botones** (`.button`): borde azul de 2 px, sombra dura azul de 4 px; en escritorio (`@media (hover: hover)`) se levantan `-2px` con barrido GPU (`.button-sweep`) y flecha direccional; al pulsar o tocar en celular (`:active`) se hunden como sello físico (`translate(3px, 3px) scale(0.985)` en 70 ms).
-  Variantes: azul (acción principal), amarillo (Dolarones), blanco, rojo (comprar/apartar) y verde WhatsApp plano (`--wa` con barrido a `--wa-deep`, sin degradado).
-- **Cabecera y barra de confianza** (Issue #1008): franja azul superior con envío nacional viernes, apartado con $100 y horario; cabecera fija (`.masthead-sticky`) con logo, buscador global con sugerencias en vivo (`#header-search-form`), «Mis Dolarones» y botón de carrito con contador animado (`.cart-bump`).
-- **Portada** (Issue #1008): a la izquierda, titular «Marcas americanas, *a precio de saldo.*», acciones, recuadro de atajos por presupuesto (`Hasta $50` a `$200 o más`) y datos clave; a la derecha, aparador dinámico de 2 carriles (`aparador.js`) con piezas reales del catálogo (`recorte` o `foto`, marca, precio y badge `-XX%`), pausable con `#toggle-motion` y cinta horizontal en celular. Sin JavaScript o sin API, se muestra la pila semanal (`assets/pila.webp`) como respaldo LCP. Debajo, pasillos visuales de los 12 departamentos (`.aisles`) que se actualizan con fotos reales conforme cargan piezas.
-- **Los más buscados** (`.wanted-item`): tarjeta como `.piece` pero más grande: blanca, borde azul de 2 px, sombra dura;
-  foto 4:5 sobre `--mist` que abre el visor, marca o categoría, nombre en Fraunces 800 (2 líneas, mismo alto en todas),
-  precio en Anton `--red` (`clamp(36px, 4vw, 56px)`), precio de lista tachado y «Ahorras $X», sello rojo inclinado
-  «¡Última pieza!» sobre la foto cuando el servidor lo manda y «Apartar por WhatsApp». Aparece solo con 3 o más; tres por
-  fila (dos de 761 a 1000 px) y las filas incompletas quedan centradas. En celular es una fila deslizable con la siguiente asomando.
-- **Tarjetas de catálogo** (`.piece`): rectas, borde azul y sombra dura; foto 4:5, precio en Anton, precio de lista tachado.
-- Las fotos con recorte transparente se contienen sobre fondo claro (`con-recorte`) en catálogo y en «Los más buscados».
-- **Escalera de precios** (`.price-ladder`, sección de ropa): «$50 $80 $100 $150 $200» en Anton `--red`
-  (`clamp(56px, 9vw, 128px)`), cada uno con «por prenda» («y mucho más» en el último) en Archivo 14 px; fila con `flex-wrap`.
-  Solo precios confirmados.
-- **Tarjetas de grupo** (`.group-card`): blancas, borde azul de 2 px y sombra dura amarilla (la azul se pierde sobre el fondo),
-  nombre en Fraunces 800, una línea y «Unirme por WhatsApp». El fondo azul de Grupos conserva su textura de puntos.
+- **Etiqueta de precio** (`.etiqueta`): amarilla, radio de 4 px, cifra en `--navy-deep`. Es la firma del sitio: anaquel, tarjeta, ficha y sugerencias.
+- **Tarjeta** (`.piece`): sin borde, sombra ni botón. Foto cuadrada, etiqueta, precio de lista tachado, `−%` en rojo, nombre y tienda.
+  La marca sale aparte solo si el nombre no la dice. Toda la tarjeta abre la ficha; el corazón es el único control aparte.
+- **Portada** (`.portada` + `#anaquel`): titular de una idea y piezas reales con recorte paradas sobre el canto azul, una por departamento.
+  Sin recortes o sin catálogo, el anaquel se oculta y la portada queda completa.
+- **Dolarones** (Isaac, 22/12/2026: más presentes): acceso amarillo en la cabecera, franja bajo el anaquel (`.franja-dolarones`), lo que gana cada pieza
+  en la ficha y el carrito (`.gana-dolarones`) y el monedero justo después del catálogo. Con sesión, el saldo sustituye al acceso y a la franja.
+- **Departamentos** (`.depto`): los 12 a la vista, con foto; nada de carrusel.
+- **Filtros**: cada uno se ve y se quita en su propio chip (×). «Quitar filtros» va en el renglón del conteo; no se repiten en otra fila.
+- **Ficha**: foto entera, precio, apartado y «Entrega estimada» (`entregas()`): ya está en la tienda, 24 horas desde la compra en otra tienda, viernes por envío.
+- **Botones**: azul lleno para la acción principal (una por vista), contorno para la segunda, verde solo para escribir por WhatsApp.
+- **Condiciones** (`.visit-meta`): pago, apartado, recoger, envío y atención se dicen una sola vez en la página.
 
 ## Movimiento
 
-Sin librerías: CSS y un poco de JS. Una sola animación por gesto, la interfaz nunca pasa de 300 ms y no hay bucles.
-
-- **Entre páginas**: transiciones de documento (`@view-transition`). La cabecera (`masthead`) y el logo de la cabecera
-  persisten y el resto hace crossfade de 200 ms; el logo del pie no lleva nombre. Firefox navega normal.
-- **Tarjeta → visor**: la foto de la miniatura (catálogo o «Los más buscados») se transforma en la del visor (300 ms, `pieza-foto`), y vuelve al
-  cerrar, también con Esc o tocando el fondo. Sin View Transitions el visor abre de golpe.
-- **Chips**: el chip activo se desliza al nuevo (`chip-activo`, 200 ms).
-- **Tarjetas**: las nuevas se asientan en 320 ms, escalonadas 35 ms donde existe `sibling-index()`.
-- **Revelado**: los recuadros `data-motion` se asientan con una línea de tiempo de scroll (`animation-timeline: view()`) y
-  vuelven si se sube; sin ella, `motion.js` los asienta una sola vez al entrar. No se aplica dentro de `.wanted-grid`
-  (scroller horizontal en celular).
-- Todo se apaga con `prefers-reduced-motion`, incluidos los pseudoelementos `::view-transition-*`.
+Sin librerías ni bucles. Un solo momento propio: las piezas se asientan en el anaquel al cargar. Lo demás es respuesta a un gesto
+(tarjeta → ficha con `pieza-foto`, hojas, chips) en menos de 300 ms. Todo se apaga con `prefers-reduced-motion`.
 
 ## Reglas
 
-- Inclinaciones solo en sellos (horario de la portada con `--tilt-l`, «¡Última pieza!») y en la pila de stickers. Los párrafos
-  y las tarjetas van rectos. Las sombras son duras y azules (`4px 4px 0 var(--navy)`; amarillas sobre el fondo azul de Grupos);
-  las suaves con desenfoque solo en recortes y stickers.
-- Ritmo vertical: cada sección usa `--section` (o `--section-s` arriba del catálogo); no se inventan paddings por sección.
-- Jerarquía: el `h1` manda; los `h2` quedan un paso abajo (`clamp(36px, 4.6vw, 68px)`).
-- Celular: barra fija abajo con WhatsApp y Catálogo (`.sticky-bar`, solo ≤ 760 px; se oculta con el visor abierto); el collage
-  va después del titular, chico; «Cómo llegar» es enlace de texto bajo el sello.
-- Logo en cabecera y pie: `assets/el-dolaron-logo.webp` (600 px); el PNG se conserva para JSON-LD y vistas previas.
-
-- Celular primero: sin desplazamiento horizontal de la página de 320 a 1440 px.
-- Contraste AA en todo texto; el rojo chico va en `--red-text`.
-- Orden de títulos: un `h1`, `h2` por sección, `h3` dentro de ellas (el nombre de cada pieza y de cada grupo es `h3`).
-- Nombres largos: se cortan con `overflow-wrap: anywhere` y, en «Los más buscados», a 2 líneas.
+- Celular primero: sin desplazamiento horizontal de la página de 320 a 1440 px; zonas de toque de 44 px o más.
+- Contraste AA en todo texto. Un `h1`; `h2` por sección; `h3` dentro.
+- No: antetítulos, sombras duras, degradados, fondos con textura, inclinaciones, íconos de emoji ni tarjetas dentro de tarjetas.
 - No inventar precios, horarios ni promociones: solo datos ya publicados en el sitio o en las bases.
-- Imágenes generadas solo a partir de fotos reales de la tienda; nada de bodegones ilustrativos.
-- Las páginas internas (`que-es-un-saldo.html`, `politica-de-privacidad.html`) usan el mismo fondo blanco, tinta azul y sombra dura.
+- Las fotos son de la mercancía real. La foto de Av. Salk está pendiente: mientras, su placa con el logo.

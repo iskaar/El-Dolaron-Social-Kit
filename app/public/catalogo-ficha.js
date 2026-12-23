@@ -76,6 +76,8 @@ export function busquedaConFiltros(search, elegido) {
   return s ? `?${s}` : '';
 }
 
+// Viernes que la tienda cierra (Isaac, 22/12/2026, #1209): no hay salida y se pasa al siguiente.
+const SIN_SALIDA = ['2026-12-25', '2027-01-01'];
 // Copia de viernesDeEnvio (app/public/venta.js): viernes en fecha de tienda; el jueves a las 20:00 ya pasó el corte. UTC-6 fijo.
 export function viernesDeEnvio(instante) {
   const local = new Date(new Date(instante).getTime() - 6 * 3_600_000);
@@ -83,6 +85,7 @@ export function viernesDeEnvio(instante) {
   let dias = (5 - dia + 7) % 7;
   if (dia === 5 || (dia === 4 && local.getUTCHours() >= 20)) dias += 7;
   local.setUTCDate(local.getUTCDate() + dias);
+  while (SIN_SALIDA.includes(local.toISOString().slice(0, 10))) local.setUTCDate(local.getUTCDate() + 7);
   return local.toISOString().slice(0, 10);
 }
 // «2026-11-06» → «6 de noviembre»
@@ -91,7 +94,7 @@ export const fechaCorta = (iso) => { const [, m, d] = iso.split('-'); return `${
 // La línea única de «cómo se compra» de la ficha.
 export function lineaApartado(pieza, ahora = Date.now()) {
   const paga = pieza.precio < APARTADO ? 'Se paga completa al apartar.' : `Apártala con ${precio(APARTADO)} por 7 días.`;
-  return `${paga} Recógela en cualquiera de las 3 tiendas o te la enviamos el viernes ${fechaCorta(viernesDeEnvio(ahora))} (envío nacional gratis desde ${precio(ENVIO_GRATIS_DESDE)}; si no, ${precio(ENVIO_COSTO)}).`;
+  return `${paga} Recógela en cualquiera de las 3 tiendas (si está en otra, llega en 24 horas desde tu compra) o te la enviamos el viernes ${fechaCorta(viernesDeEnvio(ahora))} (envío nacional gratis desde ${precio(ENVIO_GRATIS_DESDE)}; si no, ${precio(ENVIO_COSTO)}).`;
 }
 
 // «¿Dudas? Pregunta por WhatsApp» (docs/UX-COMPRA.md §4, #681): un solo mensaje corto; el equipo pregunta recoger o envío en el chat.

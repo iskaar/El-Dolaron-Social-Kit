@@ -1615,10 +1615,10 @@ export const ESCENARIOS = [
       'Si el cliente la quiere, toca «Apartar y pedirla a» y el nombre de la tienda, abajo del mensaje: se abre «Apartados» en otra pestaña con la pieza ya puesta. Apártala para que la manden a esta tienda (mira abajo, en Ver también). Si el botón no aparece, toca «Apartados», arriba.',
       'Dile al cliente que llega en 2 días y que le avisan por WhatsApp; no prometas un día exacto sin confirmar.',
     ],
-    ojo: 'En «Pedidos por WhatsApp» (toca «Apartados», arriba), al apartar, la pantalla dice: «Si la pieza está en otra tienda, esa tienda la manda y se avisa al llegar.»',
+    ojo: 'En «Pedidos por WhatsApp» (toca «Apartados», arriba), al apartar, la pantalla dice: «Si la pieza está en otra tienda, esa tienda la manda: llega en 24 horas desde la compra y se avisa.»',
     ver: ['ya-se-vendio', 'apartar-una-pieza', 'avisos-de-apartados'],
     pantalla: 'caja',
-    textos: [['venta', 'no está en esta tienda'], ['venta', 'Hay en'], ['caja', 'Apartados'], ['caja', 'Apartar y pedirla a'], ['pedidos', 'Pedidos por WhatsApp'], ['pedidos', 'Si la pieza está en otra tienda, esa tienda la manda y se avisa al llegar.']],
+    textos: [['venta', 'no está en esta tienda'], ['venta', 'Hay en'], ['caja', 'Apartados'], ['caja', 'Apartar y pedirla a'], ['pedidos', 'Pedidos por WhatsApp'], ['pedidos', 'Si la pieza está en otra tienda, esa tienda la manda: llega en 24 horas desde la compra y se avisa.']],
   },
   {
     id: 'compartir-en-whatsapp', categoria: 'clientes', titulo: 'Quiero compartir una pieza en mis grupos de WhatsApp',

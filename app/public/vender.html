@@ -316,7 +316,7 @@
     <div id="bloque-recoge">
       <label for="vendida-recoge">¿En qué tienda la recoge?</label>
       <select id="vendida-recoge"></select>
-      <p id="nota-recoge" class="nota">Si la pieza está en otra tienda, esa tienda la manda y le avisan a tu cliente cuando llegue.</p>
+      <p id="nota-recoge" class="nota">Si la pieza está en otra tienda, llega en 24 horas desde la compra y le avisan a tu cliente.</p>
     </div>
     <ul class="reglas"><li>La pieza queda apartada 48 horas.</li><li>Quien la compró paga en la tienda.</li><li>Si no paga a tiempo, la pieza vuelve a la venta.</li></ul>
     <p id="aviso-vendida" class="aviso" role="status" aria-live="polite"></p>
@@ -872,7 +872,7 @@ $('form-pedir').addEventListener('submit', async (e) => {
 let piezaVendida = null, intentoVendida = null, apartando = false;
 // #1161 (VEN-01): las tiendas donde se puede recoger ({ clave, nombre }, de /api/yo) y la de esta cuenta.
 let tiendasRecoge = [], tiendaCuenta = '';
-const NOTA_RECOGE = 'Si la pieza está en otra tienda, esa tienda la manda y le avisan a tu cliente cuando llegue.';
+const NOTA_RECOGE = 'Si la pieza está en otra tienda, llega en 24 horas desde la compra y le avisan a tu cliente.';
 const pintarNotaRecoge = () => {
   const recoge = $('vendida-recoge');
   const nombre = recoge?.selectedOptions?.[0]?.textContent ?? '';

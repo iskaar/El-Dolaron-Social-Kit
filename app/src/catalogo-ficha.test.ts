@@ -10,7 +10,7 @@ test('las constantes y viernesDeEnvio copiados coinciden con venta.js y categori
   assert.equal(ficha.APARTADO, ANTICIPO);
   assert.equal(ficha.ENVIO_COSTO, ENVIO_COSTO);
   assert.equal(ficha.ENVIO_GRATIS_DESDE, ENVIO_GRATIS_DESDE);
-  for (const iso of ['2026-10-29T13:00:00Z', '2026-10-30T05:00:00Z', '2026-11-01T18:00:00Z', '2026-11-06T02:00:00Z'])
+  for (const iso of ['2026-10-29T13:00:00Z', '2026-10-30T05:00:00Z', '2026-11-01T18:00:00Z', '2026-11-06T02:00:00Z', '2026-12-22T18:00:00Z', '2026-12-31T18:00:00Z'])
     assert.equal(ficha.viernesDeEnvio(new Date(iso)), viernesDeEnvio(new Date(iso)), iso);
   assert.deepEqual(ficha.CATEGORIAS, [['', 'Todo'], ...CATEGORIAS]);
 });
@@ -24,7 +24,7 @@ test('«¿Dudas? Pregunta por WhatsApp» es un solo mensaje corto con el código
   assert.match(ficha.lineaApartado(pieza, ahora), /^Apártala con \$100 por 7 días\./);
   assert.match(ficha.lineaApartado({ ...pieza, precio: 60_00 }, ahora), /^Se paga completa al apartar\./);
   // #1032: se recoge en cualquiera de las 3 tiendas; ni una sola tienda ni un horario único (ficha y portal).
-  assert.match(ficha.lineaApartado(pieza, ahora), /Recógela en cualquiera de las 3 tiendas o te la enviamos/);
+  assert.match(ficha.lineaApartado(pieza, ahora), /Recógela en cualquiera de las 3 tiendas \(si está en otra, llega en 24 horas desde tu compra\) o te la enviamos/);
   assert.doesNotMatch(ficha.lineaApartado(pieza, ahora), /11 a 8/);
   assert.doesNotMatch(readFileSync(new URL('../public/portal.html', import.meta.url), 'utf8'), /Soledad, todos los días de 11 a 8/);
   assert.equal(ficha.codigoDePieza('?pieza=ed-12'), 'ED-12');
