@@ -102,6 +102,15 @@
         <button type="button" id="crear">Abrir bulto</button>
       </div>
       <p class="vacio">Cada bulto sale de Soledad; escanea la etiqueta de cada pieza, ciérralo e imprime su etiqueta. Las bandas y los botes viajan sin escanear.</p>
+      <div id="contado" hidden>
+        <h3>Mandarlo solo con las piezas contadas</h3>
+        <div class="fila">
+          <label>Piezas <input type="text" id="contadas" inputmode="numeric" autocomplete="off" maxlength="3" size="4"></label>
+          <button type="button" id="crear-contado">Cerrar e imprimir sin escanear</button>
+        </div>
+        <p class="vacio">Solo gerencia. La sucursal escanea cada pieza al recibir; hasta entonces sigue en la existencia de Soledad y se puede vender en línea. Si falta alguna, sabrás cuántas faltan, no cuáles.</p>
+        <p class="aviso" id="aviso-contado" role="status"></p>
+      </div>
     </div>
     <div class="panel" id="nuevo-caja">
       <h2>Armar una caja de mayoreo</h2>
@@ -432,6 +441,26 @@ async function cargarAbiertos() {
   cargarCajas();   // #1134: su lista va aparte, pero se refresca en los mismos momentos
 }
 $('abiertos').addEventListener('click', (e) => { const b = e.target.closest('[data-abrir]'); if (b) abrir(b.dataset.abrir); });
+// #1217: gerencia manda un bulto con solo el número de piezas. El mismo UUID mientras no haya respuesta: repetir no crea dos bultos.
+$('contado').hidden = !dueno;
+let idContado = null;
+$('crear-contado').addEventListener('click', async () => {
+  const piezas = $('contadas').value.trim(), destino = $('destino').value, origen = $('origen').value;
+  if (!/^[1-9]\d{0,2}$/.test(piezas)) return aviso('aviso-contado', 'Escribe cuántas piezas contaste.');
+  if (!confirm(`¿Mandar ${piezas} pieza${piezas === '1' ? '' : 's'} de ${TIENDAS[origen]} a ${TIENDAS[destino]} sin escanearlas?`)) return;
+  const clave = `${origen}|${destino}|${piezas}`;
+  if (idContado?.clave !== clave) idContado = { clave, id: crypto.randomUUID() };
+  $('crear-contado').disabled = true;
+  // Pedir la impresora gasta el permiso del clic: antes de esperar al servidor. Si no conecta, el bulto se crea igual y se reimprime.
+  if (!etiqueteraLista()) await conectarEtiquetera().catch(() => {});
+  const r = await pedir('/api/bultos', { id: idContado.id, destino, origen, piezas_contadas: Number(piezas) }).catch(() => null);
+  $('crear-contado').disabled = false;
+  if (!r) return aviso('aviso-contado', 'Sin respuesta: toca el botón otra vez.');
+  if (!r.ok) return aviso('aviso-contado', r.cuerpo.error ?? 'No se pudo crear el bulto.');
+  idContado = null; $('contadas').value = '';
+  if (etiqueteraLista()) await imprimirEtiqueta(r.cuerpo, 'aviso-contado');
+  else aviso('aviso-contado', `Bulto ${r.cuerpo.folio} listo. No se conectó la impresora: reimprime la etiqueta desde «En camino».`);
+});
 $('crear').addEventListener('click', async () => {
   const r = await pedir('/api/bultos', { id: crypto.randomUUID(), destino: $('destino').value, ...(dueno ? { origen: $('origen').value } : {}) });
   if (!r.ok) return aviso('aviso-armar', r.cuerpo.error ?? 'No se pudo abrir el bulto.');
@@ -587,7 +616,7 @@ async function cargarCamino() {
   $('camino').innerHTML = !r.ok || cerrados.length === 0 ? '<p class="vacio">No hay bultos en camino.</p>' : (atrasados
     ? `<p class="aviso">${atrasados} bulto${atrasados === 1 ? ' lleva' : 's llevan'} ${DIAS_BULTO_ATRASADO} días o más en camino: pregunta a la tienda si ya llegó${atrasados === 1 ? '' : 'n'}.</p>` : '') + cerrados.map((b) => `
     <div class="fila${b.atrasado ? ' atrasado' : ''}"><span class="folio">${b.folio}</span>
-      <span class="grande">${escapar(b.origen_nombre)} → ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}${b.recibidas ? ` · ${b.recibidas} ya recibidas` : ''}${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''} · ${pesos(b.valor)}${enCamino(b)}</small></span>
+      <span class="grande">${escapar(b.origen_nombre)} → ${escapar(b.destino_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'}${b.recibidas ? ` · ${b.recibidas} ya recibidas` : ''}${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''}${b.valor === null ? '' : ` · ${pesos(b.valor)}`}${enCamino(b)}</small></span>
       <button type="button" class="claro" data-imprimir="${b.folio}">Reimprimir etiqueta</button></div>`).join('') + '<p class="aviso" id="aviso-camino" role="status"></p>';
 }
 $('camino').addEventListener('click', async (e) => {
@@ -615,8 +644,8 @@ function pintarRecibiendo() {
   $('folio-recibiendo').textContent = b.folio;
   $('de-recibiendo').textContent = `de ${b.origen_nombre} a ${b.destino_nombre}`;
   $('nota-recibiendo').hidden = !soloLectura && b.estado !== 'recibido';
-  $('nota-recibiendo').textContent = soloLectura ? 'Solo lectura: este bulto ya se recibió.' : 'Este bulto ya está recibido completo.';
-  $('c-piezas').textContent = `${c.recibidas} de ${c.piezas}`;
+  $('nota-recibiendo').textContent = soloLectura ? 'Solo lectura: este bulto ya se recibió.' : b.recibidas < b.piezas ? 'Este bulto ya se cerró.' : 'Este bulto ya está recibido completo.';
+  $('c-piezas').textContent = `${b.recibidas} de ${b.piezas}`;
   $('c-articulos').textContent = `${c.completos} de ${c.articulos}`;
   $('lista-recibir').innerHTML = lista.map(renglon).join('');
   const otras = leer('de-otro') ?? [];
@@ -648,7 +677,7 @@ async function cargarEntrantes() {
     ? '<p class="vacio">No hay bultos en camino hacia esta tienda.</p>' : r.cuerpo.map((b) => `
     <div class="fila${b.atrasado ? ' atrasado' : ''}"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.recibidas} de ${b.piezas} recibidas${b.vendidas ? ` (${b.vendidas} vendidas en caja)` : ''}${enCamino(b)}</small></span>
       <button type="button" class="claro" data-abrir-recibir="${b.folio}">Abrir</button>
-      ${recibeCompleto ? `<button type="button" class="claro" data-recibir="${b.folio}">${b.recibidas ? 'Dar por llegado lo que falta' : 'Recibir completo'}</button>` : ''}</div>`).join('');
+      ${recibeCompleto ? `<button type="button" class="claro" data-recibir="${b.folio}"${b.contado ? ` data-contado="${b.recibidas} de ${b.piezas}"` : ''}>${b.contado ? 'Cerrar con lo recibido' : b.recibidas ? 'Dar por llegado lo que falta' : 'Recibir completo'}</button>` : ''}</div>`).join('');
   $('recibidos-semana').innerHTML = !semana.ok ? `<p class="vacio">${escapar(semana.cuerpo.error ?? 'Sin conexión.')}</p>` : semana.cuerpo.length === 0
     ? '<p class="vacio">Esta tienda no ha recibido bultos en los últimos 7 días.</p>' : semana.cuerpo.map((b) => `
     <div class="fila"><span class="folio">${b.folio}</span><span class="grande">de ${escapar(b.origen_nombre)} <small>${b.piezas} pieza${b.piezas === 1 ? '' : 's'} · ${escapar(new Date(b.recibido_en).toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City', day: '2-digit', month: '2-digit' }))}</small></span>
@@ -692,7 +721,7 @@ function entrada(texto) {
 async function recibir(folio) {
   const r = await pedir('/api/bultos/recibir', { folio });
   if (!r.ok) return rechazar('recibir', { codigo: folio, texto: r.cuerpo.error ?? 'No se pudo recibir.' });
-  aviso('aviso-recibir', r.cuerpo.ya_estaba ? `El bulto ${r.cuerpo.folio} ya se había recibido: no se sumó otra vez.` : `Recibido ${r.cuerpo.folio}: ${r.cuerpo.piezas} piezas entraron a la existencia de ${r.cuerpo.destino_nombre}.`, true);
+  aviso('aviso-recibir', r.cuerpo.ya_estaba ? `El bulto ${r.cuerpo.folio} ya se había recibido: no se sumó otra vez.` : `Recibido ${r.cuerpo.folio}: ${r.cuerpo.recibidas} piezas entraron a la existencia de ${r.cuerpo.destino_nombre}.`, true);
   fijarBulto(r.cuerpo);
   cargarEntrantes();
 }
@@ -701,6 +730,7 @@ $('folio').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preve
 $('entrantes').addEventListener('click', (e) => {
   const abre = e.target.closest('[data-abrir-recibir]'), b = e.target.closest('[data-recibir]');
   if (abre && !hayAviso()) abrirBulto(abre.dataset.abrirRecibir);
+  else if (b?.dataset.contado) { if (confirm(`¿Cerrar ${b.dataset.recibir} con ${b.dataset.contado} piezas recibidas? Las que falten se quedan en la existencia del origen y ya no se podrán escanear en este bulto.`)) recibir(b.dataset.recibir); }
   else if (b && confirm(`¿Recibir ${b.dataset.recibir} completo, sin escanear sus piezas?`)) recibir(b.dataset.recibir);
 });
 $('recibidos-semana').addEventListener('click', (e) => { const b = e.target.closest('[data-ver]'); if (b && !hayAviso()) abrirBulto(b.dataset.ver, true); });
