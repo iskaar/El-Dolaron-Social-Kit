@@ -8,7 +8,7 @@
  */
 
 import { codigoEnDigitos } from './code128.js';
-import { REGLAS_CAJA_TICKET } from './venta.js';
+import { REGLAS_CAJA_TICKET, POLITICA_CAMBIOS_TICKET } from './venta.js';
 
 // Fabricantes USB de las impresoras de tickets que la caja ofrece y reabre.
 // 0x04b8 Epson TM-T20 II. 0x0416 Kinwodon de 80 mm: se reporta como
@@ -351,6 +351,8 @@ export async function imprimirTicket(venta, lineas) {
     linea('Consulta en caja con este ticket tras sincronizar.'));
   if (venta.recompensa_pendiente) partes.push(linea('Dolarones de compra sin confirmar.'),
     linea('Consulta el saldo tras sincronizar.'));
+  // #1215: la caja de mayoreo se cobra sola y ya imprimió sus propias reglas de devolución.
+  if (!venta.mayoreo?.length) partes.push(negritas(true), ...POLITICA_CAMBIOS_TICKET.flatMap(parrafoEnPalabras), negritas(false), separador());
   partes.push(centrado('Gracias por tu compra'));
   partes.push(new Uint8Array([0x0a, 0x0a, 0x0a]));
   partes.push(new Uint8Array([GS, 0x56, 0x42, 0x00]));   // corte con avance de papel
