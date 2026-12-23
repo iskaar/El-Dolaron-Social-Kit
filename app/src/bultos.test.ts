@@ -844,3 +844,69 @@ test('#1081 terminé de revisar: valida la lista de rechazadas (hasta 100, solo 
   await m.esperar();
   assert.match(correos[0].text, /Faltan \(45\): ED-900000 Pieza 0 ×1;.*ED-900039 Pieza 39 ×1; y 5 más\./);
 });
+
+test('#1217 bulto contado: gerencia lo manda sin escanear; cada pieza sale de Soledad al escanearla en la sucursal y la última lo recibe', async () => {
+  const m = montar();
+  const jefa = m.yo(DUENO);
+  const id = crypto.randomUUID();
+  const cuerpo = { id, destino: 'salk', piezas_contadas: 2 };
+  const antes = [m.total(), m.stock(), m.stock(PIEZA2)];
+  assert.equal((await m.yo(CAPTURISTA)('/api/bultos', { ...cuerpo, id: crypto.randomUUID() })).status, 403);
+  for (const malo of [0, -1, 1.5, 1000, 'x']) assert.equal((await jefa('/api/bultos', { ...cuerpo, id: crypto.randomUUID(), piezas_contadas: malo })).status, 400, String(malo));
+  const nuevo = await jefa('/api/bultos', cuerpo);
+  assert.equal(nuevo.status, 201, JSON.stringify(nuevo.cuerpo));
+  const { folio } = nuevo.cuerpo;
+  assert.deepEqual([nuevo.cuerpo.estado, nuevo.cuerpo.piezas, nuevo.cuerpo.recibidas, nuevo.cuerpo.etiqueta.piezas], ['cerrado', 2, 0, 2]);
+  assert.equal((await jefa('/api/bultos', cuerpo)).cuerpo.folio, folio);   // reintento: el mismo bulto
+  assert.equal((await jefa('/api/bultos', { ...cuerpo, piezas_contadas: 3 })).status, 409);
+  assert.deepEqual([m.total(), m.stock(), m.stock(PIEZA2)], antes);
+
+  const salk = await m.terminal(PC_SALK), romero = await m.terminal(PC_ROMERO);
+  const visto = await salk(`/api/bultos/entrantes?folio=${folio}`, undefined, 'GET');
+  assert.deepEqual([visto.cuerpo.piezas, visto.cuerpo.recibidas, visto.cuerpo.lineas.length, 'contado' in visto.cuerpo], [2, 0, 0, false]);
+  assert.equal((await jefa('/api/bultos', undefined, 'GET')).cuerpo.find((b: any) => b.folio === folio).piezas, 2);
+
+  const recibir = (quien: typeof salk, codigo: string, escaneo = crypto.randomUUID()) => quien('/api/bultos/recibir-pieza', { id: escaneo, codigo, folio });
+  assert.equal((await recibir(romero, 'ED-000002')).status, 409);   // otra tienda
+  const uno = crypto.randomUUID();
+  const primera = await recibir(salk, 'ED-000002', uno);
+  assert.equal(primera.status, 201, JSON.stringify(primera.cuerpo));
+  assert.deepEqual([primera.cuerpo.folio, primera.cuerpo.recibidas, primera.cuerpo.piezas, primera.cuerpo.estado], [folio, 1, 2, 'cerrado']);
+  assert.equal((await recibir(salk, 'ED-000002', uno)).cuerpo.repetido, true);
+  assert.deepEqual([m.stock(PIEZA2), m.enSucursal('salk', PIEZA2)], [antes[2] - 1, 1]);
+  assert.deepEqual((await salk('/api/bultos/revisado', { folio })).cuerpo, { avisado: true, faltan: 1, rechazadas: 0 });
+
+  // Sin existencia en Soledad no entra ni cuenta.
+  m.db.prepare('update productos set stock = 0 where id = ?').run(PIEZA2);
+  const sin = await recibir(salk, 'ED-000002');
+  assert.equal(sin.status, 409);
+  assert.ok(sin.cuerpo.sobra);
+
+  const segunda = await recibir(salk, 'ED-000001');
+  assert.deepEqual([segunda.status, segunda.cuerpo.recibidas, segunda.cuerpo.piezas, segunda.cuerpo.estado], [201, 2, 2, 'recibido']);
+  assert.equal(m.total(), antes[0]);
+  assert.equal((await recibir(salk, 'ED-000001')).status, 409);   // ya entraron las contadas
+  assert.deepEqual([m.stock(), m.enSucursal('salk')], [antes[1] - 1, 1]);
+});
+
+test('#1217 bulto contado: al último lugar solo entra una de dos piezas a la vez, y gerencia lo cierra con lo recibido sin mover nada', async () => {
+  const m = montar();
+  const jefa = m.yo(DUENO);
+  const mandar = async (n: number) => (await jefa('/api/bultos', { id: crypto.randomUUID(), destino: 'salk', piezas_contadas: n })).cuerpo.folio as string;
+  const uno = await mandar(1);
+  const salk = await m.terminal(PC_SALK);
+  const dos = await Promise.all(['ED-000001', 'ED-000002'].map((codigo) => salk('/api/bultos/recibir-pieza', { id: crypto.randomUUID(), codigo, folio: uno })));
+  assert.deepEqual(dos.map((r) => r.status).sort(), [201, 409]);
+  assert.equal(m.enSucursal('salk') + m.enSucursal('salk', PIEZA2), 1);
+
+  const folio = await mandar(5);
+  await salk('/api/bultos/recibir-pieza', { id: crypto.randomUUID(), codigo: 'ED-000002', folio });
+  const foto = () => [m.stock(), m.stock(PIEZA2), m.enSucursal('salk'), m.enSucursal('salk', PIEZA2)];
+  const antes = foto();
+  assert.equal((await salk('/api/bultos/recibir', { folio })).status, 403);
+  const cerrado = await m.recibirCompleto(folio);
+  assert.deepEqual([cerrado.status, cerrado.cuerpo.estado, cerrado.cuerpo.recibidas, cerrado.cuerpo.piezas, cerrado.cuerpo.ya_estaba], [200, 'recibido', 1, 5, false]);
+  assert.equal((await m.recibirCompleto(folio)).cuerpo.ya_estaba, true);
+  assert.deepEqual(foto(), antes);
+  assert.equal((await salk('/api/bultos/recibir-pieza', { id: crypto.randomUUID(), codigo: 'ED-000001', folio })).status, 409);
+});
