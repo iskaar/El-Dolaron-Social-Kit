@@ -319,7 +319,7 @@ function ir(vista) {
   // Sin bulto abierto el foco va al botón, no al selector: un campo ajeno se come la ráfaga del lector y la pieza se perdería sin avisar.
   (vista === 'armar' ? ($('abierto').hidden ? $('crear') : $('codigo')) : vista === 'recibir' ? $('folio') : document.body).focus?.();
 }
-document.querySelector('nav').addEventListener('click', (e) => { const b = e.target.closest('[data-vista]'); if (b) ir(b.dataset.vista); });
+document.querySelector('nav[role="tablist"]').addEventListener('click', (e) => { const b = e.target.closest('[data-vista]'); if (b) ir(b.dataset.vista); });
 
 /* ---------- armar ---------- */
 const nombresDeTiendas = Object.entries(TIENDAS);

@@ -24,3 +24,7 @@ test('#1161 UX-06: el comprobante de /gastos no usa el texto nativo del navegado
   assert.match(html, /id="comprobante-nombre"/);
   assert.match(html, /Elegir foto o archivo/);
 });
+
+test('#1212: ninguna pantalla con barra busca «el primer <nav>»: la barra agrega otro antes y se queda con los clics', () => {
+  for (const f of CON_BARRA) assert.ok(!/querySelector\(\s*['"`]nav['"`]\s*\)/.test(leer(f)), f);
+});
