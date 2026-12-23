@@ -1436,7 +1436,7 @@
             nodos.push(b);
           }
           if (!nodos.length) {
-            nodos.push(el("p", "suggest-empty", `Sin sugerencias para «${val}». Pulsa Buscar para ver todo.`));
+            nodos.push(el("p", "suggest-empty", `Sin sugerencias para «${val}». Toca la lupa para ver todo.`));
           } else {
             const ver = el("button", "suggest-all", `Ver todos los resultados para «${val}»`);
             ver.type = "submit";

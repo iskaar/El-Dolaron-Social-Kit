@@ -129,15 +129,14 @@
       <form class="search-box" id="header-search-form" role="search">
         <label class="sr-only" for="header-search-input">Buscar en el catálogo</label>
         <div class="search-pill">
-          <svg width="17" height="17" aria-hidden="true"><use href="#ico-search"/></svg>
           <input id="header-search-input" type="search" name="q" maxlength="80" enterkeyhint="search" placeholder="Busca pieza o marca" autocomplete="off">
-          <button type="submit" class="search-go">Buscar</button>
+          <button type="submit" class="search-go" aria-label="Buscar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-search"/></svg></button>
         </div>
         <div class="search-suggest" id="header-search-suggest" hidden></div>
       </form>
 
       <div class="header-right">
-        <button type="button" class="saldo-chip" id="saldo-chip" hidden aria-haspopup="dialog">···</button>
+        <button type="button" class="saldo-chip" id="saldo-chip" hidden aria-haspopup="dialog"><svg width="22" height="22" aria-hidden="true"><use href="#ico-coin"/></svg><span class="saldo-chip-nombre">Mis Dolarones</span><span id="saldo-chip-valor">···</span></button>
         <a class="head-link link-dolarones" href="#dolarones"><svg width="22" height="22" aria-hidden="true"><use href="#ico-coin"/></svg><span>Dolarones</span></a>
         <button type="button" class="head-link link-guardados" data-open-sheet="sheet-guardados"><svg width="22" height="22" aria-hidden="true"><use href="#ico-heart"/></svg><span>Guardados</span></button>
         <button type="button" class="head-link cart-bag-btn" data-open-cart aria-haspopup="dialog">

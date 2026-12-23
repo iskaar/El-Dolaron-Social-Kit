@@ -156,6 +156,11 @@
   async function cargarSocio() {
     const mio = ++turno;
     if (!marcado()) marcar($("acc-recordar").checked);   // en la misma clase de almacenamiento que la sesión
+    // El código ya se aceptó: fuera el formulario, o tocar «Confirmar» mientras carga pide otra vez los 6 dígitos.
+    if (!$("acc-code-form").hidden) {
+      $("acc-code-form").hidden = $("under-code").hidden = true;
+      altFrente("Código correcto", "Estamos abriendo tu monedero.");
+    }
     if (!seccion.hidden) mensaje("Cargando tu monedero…", true);
     $("under-falla").hidden = true;
     try {
@@ -212,7 +217,7 @@
     $("saldo-pendiente").hidden = !s.por_liberar;
     $("saldo-pendiente").textContent = s.por_liberar ? "Por liberar: " + d(s.por_liberar) : "";
     $("saldo-minimo").hidden = !s.regalo_sujeto_minimo;
-    chip.textContent = d(total);
+    $("saldo-chip-valor").textContent = d(total);
     chip.setAttribute("aria-label", "Mis Dolarones: " + d(total) + " disponibles. Abrir mi monedero");
     const lotes = s.lotes.map((l) => {
       const li = document.createElement("li");

@@ -43,7 +43,8 @@ Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y u
 - **Portada** (`.portada` + `#anaquel`): titular de una idea y piezas reales con recorte paradas sobre el canto azul, una por departamento.
   Sin recortes o sin catálogo, el anaquel se oculta y la portada queda completa.
 - **Dolarones** (Isaac, 22/12/2026: más presentes): acceso amarillo en la cabecera, franja bajo el anaquel (`.franja-dolarones`), lo que gana cada pieza
-  en la ficha y el carrito (`.gana-dolarones`) y el monedero justo después del catálogo. Con sesión, el saldo sustituye al acceso y a la franja.
+  en la ficha y el carrito (`.gana-dolarones`) y el monedero justo después del catálogo. Con sesión, el saldo sustituye al acceso y a la franja; en celular va junto al buscador, en la fila que queda fija al bajar.
+- **Buscador**: el botón es solo la lupa, en azul (Isaac, 22/12/2026).
 - **Departamentos** (`.depto`): los 12 a la vista, con foto; nada de carrusel.
 - **Filtros**: cada uno se ve y se quita en su propio chip (×). «Quitar filtros» va en el renglón del conteo; no se repiten en otra fila.
 - **Ficha**: foto entera, precio, apartado y «Entrega estimada» (`entregas()`): ya está en la tienda, 24 horas desde la compra en otra tienda, viernes por envío.
