@@ -210,10 +210,13 @@ const PIDE_JSON = [
 
 const INSTRUCCION_PARA = [
   '\n\nPARA QUIEN (solo ropa y calzado; en otra categoria responde "no_se" en los dos):',
-  `\n- \`para\`: ${PARA_QUIEN.join(', ')} o no_se, segun el corte, la etiqueta y la talla. "adulto" = de adulto sin genero claro;`,
+  `\n- \`para\`: ${PARA_QUIEN.join(', ')} o no_se, segun el corte, la etiqueta y la talla. "adulto" = de adulto sin genero claro:`,
+  'una camiseta estampada, sudadera, pants o gorra de tamano de adulto que no distingue dama de caballero es adulto, no no_se;',
   '"infantil" = de nino o nina sin genero claro. Una talla que empieza con "Niño" es de nino o nina (infantil si la prenda no',
-  'muestra cual; la palabra no implica masculino); una talla en meses es bebe. Si no se puede decidir, no_se.',
+  'muestra cual; la palabra no implica masculino); una talla en meses es bebe. Una talla de calzado de 22.5 o mas sin "Niño" es de adulto. Un personaje infantil no hace infantil una',
+  'prenda de tamano de adulto. no_se solo si tampoco se distingue si es de adulto o de nino, o si no es una prenda.',
   '\n- `calzado`: "si" para zapato, tenis, bota, sandalia o pantufla; "no" para lo demas; "no_se" si no se distingue.',
+  'Cuenta el articulo que nombra la pieza, no lo que ademas trae puesto el modelo: unos shorts en una persona con sandalias no son calzado.',
 ].join(' ');
 
 /** Lo que ya se sabe de la pieza y ayuda a decidir para quién es (#1204). */
