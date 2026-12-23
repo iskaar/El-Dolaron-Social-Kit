@@ -214,6 +214,8 @@ export const bancoDe = (valor) => {
   return BANCOS.some(([codigo]) => codigo === texto) ? texto : undefined;
 };
 
+// Viernes que la tienda cierra (Isaac, 22/12/2026, #1209): no hay salida y se pasa al siguiente.
+const SIN_SALIDA = ['2026-12-25', '2027-01-01'];
 /** Viernes en fecha de tienda (YYYY-MM-DD); el jueves a las 20:00 ya pasó el corte. UTC-6 fijo. */
 export function viernesDeEnvio(instante) {
   const local = new Date(new Date(instante).getTime() - 6 * 3_600_000);
@@ -221,6 +223,7 @@ export function viernesDeEnvio(instante) {
   let dias = (5 - dia + 7) % 7;
   if (dia === 5 || (dia === 4 && local.getUTCHours() >= 20)) dias += 7;
   local.setUTCDate(local.getUTCDate() + dias);
+  while (SIN_SALIDA.includes(local.toISOString().slice(0, 10))) local.setUTCDate(local.getUTCDate() + 7);
   return local.toISOString().slice(0, 10);
 }
 
