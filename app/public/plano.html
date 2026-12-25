@@ -36,6 +36,7 @@
   .estado { position: relative; background: #fff; border: 1px solid var(--linea); border-radius: 12px; overflow: hidden; touch-action: none; height: 64vh; min-height: 380px; }
   .estado svg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; -webkit-user-select: none; }
   .estado svg.drag { cursor: grabbing; }
+  .estado canvas { width: 100%; height: 100%; display: block; cursor: grab; }
   .zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; }
   .zoom button { width: 40px; height: 40px; padding: 0; font-size: 20px; line-height: 1; }
   .pista { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: var(--gris); background: rgba(255,255,255,.85); padding: 3px 7px; border-radius: 6px; pointer-events: none; }
@@ -87,13 +88,15 @@
     <button id="mias" type="button" aria-pressed="false">Mis áreas</button>
     <button id="asignar" type="button" hidden>Asignar áreas</button>
     <button id="renombrar" type="button" hidden>Editar nombres</button>
+    <button id="vista3d" type="button" aria-pressed="false">Vista 3D</button>
     <button id="ajustar" type="button">Ajustar plano</button>
     <span class="nota" id="aviso" role="status"></span>
   </div>
   <div class="estado" id="estado">
     <svg id="svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Plano del local con los letreros del 1 al 36"></svg>
+    <canvas id="lienzo3d" role="img" aria-label="Vista 3D del local con los letreros del 1 al 36" hidden></canvas>
     <div class="zoom"><button type="button" data-zoom="in" aria-label="Acercar">+</button><button type="button" data-zoom="out" aria-label="Alejar">−</button></div>
-    <div class="pista">Arrastra · pellizca para acercar · toca un mueble</div>
+    <div class="pista" id="pista">Arrastra · pellizca para acercar · toca un mueble</div>
   </div>
   <section class="tarjeta" id="sel"><span class="nota">Toca cualquier mueble del plano para ver qué va ahí y quién lo tiene a cargo.</span></section>
   <section class="tarjeta" id="modo-asignar" hidden>
@@ -148,7 +151,14 @@ const nombreBase = (n) => { const m = muebleDe(n); return m ? categoriasDe(m.f, 
 const nombreVisto = (n) => nombres[n] || nombreBase(n);
 const error = (t = '') => { $('error').textContent = t; };
 
-const plano = crearPlano($('estado'), $('svg'), (f, cara) => elegir(f, cara));
+const plano2d = crearPlano($('estado'), $('svg'), (f, cara) => elegir(f, cara));
+// Vista 3D (#1222): se carga al pedirla. Las dos vistas reciben el mismo estado; mover el encuadre solo le toca a la que se ve.
+let plano3d = null, en3d = false;
+const plano = {
+  ...Object.fromEntries(['resaltar', 'colorear', 'marcar', 'rotular'].map((m) => [m, (...a) => { plano2d[m](...a); plano3d?.[m](...a); }])),
+  enfocar: (n) => (en3d ? plano3d : plano2d).enfocar(n),
+  ajustar: () => (en3d ? plano3d : plano2d).ajustar(),
+};
 
 for (const [clave, texto] of CATEGORIAS) $('cat').append(nodo('option', texto, { value: clave }));
 
@@ -286,6 +296,27 @@ $('mias').onclick = () => {
   resaltar(mios, mios.length ? `Tus letreros: ${mios.join(', ')}.` : 'Todavía no tienes letreros asignados.');
 };
 $('ajustar').onclick = () => plano.ajustar();
+$('vista3d').onclick = async () => {
+  if (!plano3d) {
+    $('aviso').textContent = 'Abriendo la vista 3D…';
+    try {
+      const { crearPlano3D } = await import('/plano3d.js');
+      plano3d = crearPlano3D($('estado'), $('lienzo3d'), (f, cara) => elegir(f, cara));
+    } catch {
+      $('aviso').textContent = 'Este dispositivo no pudo abrir la vista 3D. El plano sigue en 2D.';
+      return;
+    }
+    $('aviso').textContent = '';
+    pintar();   // la vista nueva recibe nombres, colores y resaltado vigentes
+    plano3d.marcar(seleccion?.[0] ?? null);
+  }
+  en3d = !en3d;
+  $('svg').toggleAttribute('hidden', en3d);
+  $('lienzo3d').hidden = !en3d;
+  $('vista3d').setAttribute('aria-pressed', String(en3d));
+  $('pista').textContent = en3d ? 'Arrastra para girar · pellizca para acercar · toca un mueble' : 'Arrastra · pellizca para acercar · toca un mueble';
+  if (en3d) plano3d.ajustar();
+};
 
 /* ---------- Asignar áreas (solo dueño; el servidor lo vuelve a verificar) ---------- */
 function modoAsignar(on) {

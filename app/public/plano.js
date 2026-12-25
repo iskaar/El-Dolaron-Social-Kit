@@ -83,6 +83,41 @@ export const PUERTAS = [[1.23, 3.26, 'ENTRADA'], [5.18, 6.84, 'ACCESO']];
 /** El salón: pared izquierda, inicio del piso, línea de columnas, muro del fondo y la pared derecha a cada profundidad. */
 export const SALON = { x0: SAL_X0, y0: SAL_Y0, columnas: COL_Y, y1: SAL_Y1, der: rw };
 
+const TRAS = SAL_Y1 + 2.0, XD = rw(SAL_Y1);   // trastienda (almacén y oficina): sin medir, se dibuja de 2 m
+const caja = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+/** Pisos del local como polígonos [[x, y], …]. Los comparten el dibujo 2D y la vista 3D (#1222). */
+export const PISOS = {
+  cuarto: caja(0, 0, 4.64, 3.21),
+  muro: caja(4.64, 0, 0.52, 3.21),
+  acceso: [[5.16, 0], [6.86, 0], [rw(2.57), 2.57], [5.16, 2.57]],
+  escalon: [[0, 3.21], [5.16, 3.21], [5.16, 2.57], [rw(2.57), 2.57], [rw(SAL_Y0), SAL_Y0], [0, SAL_Y0]],
+  salon: [[SAL_X0, SAL_Y0], [rw(SAL_Y0), SAL_Y0], [XD, SAL_Y1], [SAL_X0, SAL_Y1]],
+  almacen: caja(SAL_X0, SAL_Y1, 3.4, 2.0),
+  oficina: caja(SAL_X0 + 3.4, SAL_Y1, SAL_W1 - 3.4, 2.0),
+  probador: caja(SAL_X0 - 1.2, COL_Y + 5.47, 1.2, 1.3),
+};
+/** Muros como tramos [[x, y], …]: el contorno, el muro del fondo del salón y la fachada entre las entradas. */
+export const MUROS = [
+  [[0, 0], [0, SAL_Y0], [SAL_X0, SAL_Y0], [SAL_X0, TRAS], [XD, TRAS], [XD, SAL_Y1], [6.86, 0]],
+  [[SAL_X0, SAL_Y1], [XD, SAL_Y1]],
+  [[0, 0], [PUERTAS[0][0], 0]],
+  [[PUERTAS[0][1], 0], [PUERTAS[1][0], 0]],
+];
+/** Puerta del probador sobre la pared izquierda: 1.045 de ancho (cinta), a 5.6 de la línea de columnas (foto). */
+export const PROBADOR = [COL_Y + 5.6, COL_Y + 6.645];
+/** Rótulos de zona: [texto, x, y, tamaño de letra en el dibujo 2D]. */
+export const ROTULOS = [['ACCESO', 6.01, 1.3, 6], ['ESCALÓN (piso · peldaño · piso)', 2.6, 3.36, 4.2], ['ALMACÉN', SAL_X0 + 1.7, SAL_Y1 + 0.97, 6],
+  ['OFICINA', SAL_X0 + 5.1, SAL_Y1 + 0.97, 6], ['PROBADOR', SAL_X0 - 0.6, COL_Y + 6.07, 4.4]];
+
+// Solo para la vista 3D (#1222). La góndola mide 1.36 (foto); las demás alturas y los niveles son ESTIMADO.
+const ALTO = { 'vit-izq': 2.0, bot1: 0.9, 'r-dama': 1.5, 'r-cab': 1.5, 'vit-der': 2.0, caja: 1.05, bot2: 0.9, 'w-joy': 1.85, '1I': 0.9, mueb: 0.75, colch: 1.4 };
+/** Altura de un mueble en metros: la suya, 1.36 si es góndola o 2.2 si va en pared. */
+export const altoDe = (f) => ALTO[f.id] ?? (f.faces ? 1.36 : 2.2);
+/** Nivel de cada piso sobre la banqueta: falta contar los peraltes de cada entrada y del escalón. */
+export const NIVEL = { cuarto: 0.15, muro: 0.15, acceso: 0.2, escalon: 0.32, salon: 0.48, almacen: 0.48, oficina: 0.48, probador: 0.48 };
+/** El piso sobre el que está un mueble. */
+export const pisoDe = (f) => (f.zone === 'Cuarto de entrada' ? 'cuarto' : f.zone === 'Acceso' ? 'acceso' : 'salon');
+
 /** Los letreros de un mueble, en orden de cara. */
 export const numerosDe = (f) => [].concat(NUM[f.id] ?? []);
 /** Las categorías de un letrero del mueble (la cara `cara` si es góndola). */
@@ -127,21 +162,16 @@ export function crearPlano(escenario, svg, alTocar) {
 
   // Calle, cuarto de entrada, acceso, escalón (sin muebles; la clase CSS se sigue llamando `ramp`) y salón
   rect(piso, LEFT, BOTTOM, RIGHT - LEFT, -BOTTOM, { fill: '#E4E8EE' }); texto(piso, 3.4, -1.75, 'BANQUETA · CALLE', 'zone');
-  rect(piso, 0, 0, 4.64, 3.21, { class: 'floor' });
-  rect(piso, 4.64, 0, 0.52, 3.21, { class: 'ghost' });
   const ruta = (puntos) => `M${puntos.map(([x, y]) => `${X(x)} ${Y(y)}`).join(' L')}`;
-  const TRAS = SAL_Y1 + 2.0, XD = rw(SAL_Y1);   // trastienda (almacén y oficina): sin medir, se dibuja de 2 m
-  path(piso, 'floor', `${ruta([[5.16, 0], [6.86, 0], [rw(2.57), 2.57], [5.16, 2.57]])} Z`); texto(piso, 6.01, 1.3, 'ACCESO', 'zone');
-  path(piso, 'ramp', `${ruta([[0, 3.21], [5.16, 3.21], [5.16, 2.57], [rw(2.57), 2.57], [rw(SAL_Y0), SAL_Y0], [0, SAL_Y0]])} Z`);
-  texto(piso, 2.6, 3.36, 'ESCALÓN (piso · peldaño · piso)', 'zone', { style: 'font-size:4.2px' });
-  path(piso, 'floor', `${ruta([[SAL_X0, SAL_Y0], [rw(SAL_Y0), SAL_Y0], [XD, SAL_Y1], [SAL_X0, SAL_Y1]])} Z`);
-  rect(piso, SAL_X0, SAL_Y1, 3.4, 2.0, { class: 'ghost' }); texto(piso, SAL_X0 + 1.7, SAL_Y1 + 0.97, 'ALMACÉN', 'zone');
-  rect(piso, SAL_X0 + 3.4, SAL_Y1, SAL_W1 - 3.4, 2.0, { class: 'ghost' }); texto(piso, SAL_X0 + 5.1, SAL_Y1 + 0.97, 'OFICINA', 'zone');
-  // Probador: puerta de 1.045 (cinta) a 5.6 de la línea de columnas (foto).
-  rect(piso, SAL_X0 - 1.2, COL_Y + 5.47, 1.2, 1.3, { class: 'ghost' }); texto(piso, SAL_X0 - 0.6, COL_Y + 6.07, 'PROBADOR', 'zone', { style: 'font-size:4.4px' });
-  piso.appendChild(el('line', { x1: X(SAL_X0), y1: Y(COL_Y + 5.6), x2: X(SAL_X0), y2: Y(COL_Y + 6.645), class: 'door' }));
-  path(piso, 'wall', `${ruta([[0, 0], [0, SAL_Y0], [SAL_X0, SAL_Y0], [SAL_X0, TRAS], [XD, TRAS], [XD, SAL_Y1], [6.86, 0]])} ${ruta([[SAL_X0, SAL_Y1], [XD, SAL_Y1]])}`
-    + ` ${ruta([[0, 0], [PUERTAS[0][0], 0]])} ${ruta([[PUERTAS[0][1], 0], [PUERTAS[1][0], 0]])}`);
+  for (const [zona, clase] of [['cuarto', 'floor'], ['muro', 'ghost'], ['acceso', 'floor'], ['escalon', 'ramp'], ['salon', 'floor'], ['almacen', 'ghost'], ['oficina', 'ghost'], ['probador', 'ghost']]) {
+    const p = PISOS[zona];
+    // Los pisos rectangulares siguen siendo <rect>: el punteado de su contorno arranca donde siempre.
+    if (p.length === 4 && p[0][1] === p[1][1] && p[1][0] === p[2][0] && p[2][1] === p[3][1] && p[3][0] === p[0][0]) rect(piso, p[0][0], p[0][1], p[1][0] - p[0][0], p[2][1] - p[1][1], { class: clase });
+    else path(piso, clase, `${ruta(p)} Z`);
+  }
+  for (const [t, x, y, letra] of ROTULOS) texto(piso, x, y, t, 'zone', letra === 6 ? {} : { style: `font-size:${letra}px` });
+  piso.appendChild(el('line', { x1: X(SAL_X0), y1: Y(PROBADOR[0]), x2: X(SAL_X0), y2: Y(PROBADOR[1]), class: 'door' }));
+  path(piso, 'wall', MUROS.map(ruta).join(' '));
   for (const [a, b, t] of PUERTAS) {
     piso.appendChild(el('line', { x1: X(a), y1: Y(0), x2: X(b), y2: Y(0), class: 'door' }));
     texto(piso, (a + b) / 2, -0.32, t, 'zone', { style: 'font-size:4.2px;fill:#16366B' });
@@ -225,6 +255,7 @@ export function crearPlano(escenario, svg, alTocar) {
   };
   const acercar = (k, cx, cy) => {
     const r = svg.getBoundingClientRect();
+    if (!r.width) return;   // oculto por la vista 3D (#1222)
     const px = view.x + (cx - r.left) / r.width * view.w, py = view.y + (cy - r.top) / r.height * view.h;
     const nw = Math.max(W / 8, Math.min(W * 2.5, view.w / k)), nh = nw * (view.h / view.w);
     view = { x: px - (px - view.x) * (nw / view.w), y: py - (py - view.y) * (nh / view.h), w: nw, h: nh }; ver();
@@ -233,6 +264,7 @@ export function crearPlano(escenario, svg, alTocar) {
     const m = muebleDe(n);
     if (!m) return;
     const r = svg.getBoundingClientRect(), w = W / 2.2, h = w * (r.height / r.width);
+    if (!r.width) return;
     view = { x: X(m.f.x + m.f.w / 2) - w / 2, y: Y(m.f.y + m.f.h / 2) - h / 2, w, h }; ver();
   };
   const centro = () => { const r = svg.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
