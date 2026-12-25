@@ -3,6 +3,8 @@
  * Sale del plano del 6/11 (#737). Los numeros de NUM son los de public/letreros.js, que sigue siendo el UNICO
  * que decide a que letrero va cada pieza; aqui solo se dibujan. Si el plano cambia, se editan NUM, FX y letreros.js.
  * Geometria en metros: origen en la esquina izquierda de la fachada, y crece hacia el fondo.
+ * Muros, columnas, entradas y posicion de los muebles se corrigieron con el levantamiento del 25/12 (#1220): cinta del
+ * 23-24/09, foto calibrada del 23/10 y foto de fachada. Lo marcado ESTIMADO falta confirmarlo con cinta.
  */
 
 export const FAM = {
@@ -24,49 +26,62 @@ const cat = (t, f) => ({ t, f });
 export const NUM = { 'vit-izq': 1, bot1: 2, 'r-dama': 3, 'r-cab': 4, caja: 5, bot2: 6, 'w-joy': 7, w1: 8, '1I': 9, '1C': [10, 11], '1D': [12, 13], wr1: 14, w2: 15, '2I': [16, 17], '2C': [18, 19], '2D': [20, 21], wr2: 22, w3: 23, '3I': [24, 25], '3C': [26, 27], '3D': [28, 29], wr3: 30, mueb: 31, colch: 32, p3a: 33, p3b: 34, p3c: 35, p3d: 36 };
 export const LETREROS = 36;
 
-const SAL_Y0 = 3.88, SAL_Y1 = 16.98, SAL_W0 = 6.42, SAL_W1 = 6.83;
-const rw = (y) => SAL_W0 + (SAL_W1 - SAL_W0) * (y - SAL_Y0) / (SAL_Y1 - SAL_Y0);   // pared derecha del salón
-const F1 = [5.1, 7.96], F2 = [8.6, 11.46], F3 = [12.1, 14.96];
+const SAL_Y0 = 3.88;                    // fin del escalón: empieza el piso del salón
+const COL_Y = 5.5;                      // línea de columnas C1-C2. ESTIMADO: medida en un clip, entre 5.0 y 6.3
+const SAL_L = 13.1;                     // de la línea de columnas al muro del fondo (cinta y foto)
+const SAL_Y1 = COL_Y + SAL_L;
+const SAL_W0 = 6.42, SAL_W1 = 6.83;     // ancho en la línea de columnas y en el fondo (cinta)
+const rw = (y) => 6.86 + (SAL_W1 - SAL_W0) * y / SAL_L;   // pared derecha: recta desde la fachada, se abre hacia el fondo (foto)
+const SAL_X0 = rw(COL_Y) - SAL_W0;      // pared izquierda del salón (0.61). ESTIMADO: sale de los anchos de cinta
+const F1 = COL_Y + 1.3, F2 = COL_Y + 5, F3 = COL_Y + 8.65;       // inicio de cada fila: 1 y 2 por foto; la 3, ESTIMADO
+const GI = SAL_X0 + 1.2, GC = SAL_X0 + 2.9, GD = SAL_X0 + 4.59;   // góndolas izquierda, centro y derecha (C y D por foto)
+const FONDO = SAL_Y1 - 1.35;            // exhibiciones del fondo, delante de la pared y de la columna C6. ESTIMADO
 
 // Muebles: x, y, w, h en metros. `faces` = góndola de dos caras. `right` = pegado a la pared derecha.
 export const FX = [
-  { id: 'vit-izq', zone: 'Cuarto de entrada', name: 'Vitrina mural + panel ranurado (pared izq.)', x: 0, y: 0.3, w: 0.35, h: 1.9, fam: 'acc', label: 'VITRINA + PANEL', cats: [cat('Vitrina (artículos pequeños de valor)', 'acc'), cat('Panel ranurado con ganchos', 'acc')] },
-  { id: 'bot1', zone: 'Cuarto de entrada', name: 'Botadero 1', x: 1.1, y: 0.3, w: 0.69, h: 2.86, fam: 'bot', label: 'BOTADERO 1', cats: [cat('Botadero / hallazgos', 'bot')] },
-  { id: 'r-dama', zone: 'Cuarto de entrada', name: 'Rack Ropa dama', x: 2.5, y: 0.4, w: 0.6, h: 2.6, fam: 'ropa', label: 'ROPA DAMA', cats: [cat('Ropa dama', 'ropa')] },
-  { id: 'r-cab', zone: 'Cuarto de entrada', name: 'Rack Ropa caballero', x: 3.8, y: 0.4, w: 0.6, h: 2.6, fam: 'ropa', label: 'ROPA CABALLERO', cats: [cat('Ropa caballero', 'ropa')] },
+  { id: 'vit-izq', zone: 'Cuarto de entrada', name: 'Vitrina mural + panel ranurado (pared izq.)', x: 0, y: 0.6, w: 0.35, h: 1.6, fam: 'acc', label: 'VITRINA + PANEL', cats: [cat('Vitrina (artículos pequeños de valor)', 'acc'), cat('Panel ranurado con ganchos', 'acc')] },
+  { id: 'bot1', zone: 'Cuarto de entrada', name: 'Botadero 1', x: 2.45, y: 0.25, w: 0.69, h: 2.86, fam: 'bot', label: 'BOTADERO 1', cats: [cat('Botadero / hallazgos', 'bot')] },
+  { id: 'r-dama', zone: 'Cuarto de entrada', name: 'Rack Ropa dama', x: 3.32, y: 0.4, w: 0.6, h: 2.6, fam: 'ropa', label: 'ROPA DAMA', cats: [cat('Ropa dama', 'ropa')] },
+  { id: 'r-cab', zone: 'Cuarto de entrada', name: 'Rack Ropa caballero', x: 4.0, y: 0.4, w: 0.6, h: 2.6, fam: 'ropa', label: 'ROPA CABALLERO', cats: [cat('Ropa caballero', 'ropa')] },
   { id: 'vit-der', zone: 'Acceso', name: 'Vitrina (pared derecha · por definir)', x: 6.5, y: 0.3, w: 0.36, h: 2.0, fam: 'acc', ghost: true, cats: [cat('Vitrina', 'acc')] },
 
   // La caja está en el frente izquierdo del salón (subiendo el escalón), con el exhibidor de maquillaje arriba: letrero 5.
-  { id: 'caja', zone: 'Salón · frente', name: 'CAJA · exhibidor de maquillaje arriba', x: 0, y: 3.95, w: 0.5, h: 1.05, fam: 'caja', label: 'CAJA', cats: [cat('Cobro · registro de socios Dolarones', 'caja'), cat('Exhibidor de maquillaje (arriba)', 'bell')] },
+  { id: 'caja', zone: 'Salón · frente', name: 'CAJA · exhibidor de maquillaje arriba', x: SAL_X0, y: 3.95, w: 0.5, h: 1.05, fam: 'caja', label: 'CAJA', cats: [cat('Cobro · registro de socios Dolarones', 'caja'), cat('Exhibidor de maquillaje (arriba)', 'bell')] },
   { id: 'bot2', zone: 'Salón · frente', name: 'Botadero 2 · Varios', x: 2.3, y: 3.98, w: 2.86, h: 0.69, fam: 'bot', label: 'BOTADERO 2 · VARIOS', cats: [cat('Botadero', 'bot'), cat('Varios', 'bot')] },
-  { id: 'w-joy', zone: 'Salón · frente', name: 'Pared der. · Juguetería y joyería', x: null, y: 3.95, w: 0.4, h: 1.05, fam: 'acc', right: true, cats: [cat('Juguetería · peluches', 'jug'), cat('Joyería', 'acc')] },
+  { id: 'w-joy', zone: 'Salón · frente', name: 'Pared der. · Juguetería y joyería', x: null, y: COL_Y - 1.15, w: 0.37, h: 1.85, fam: 'acc', right: true, cats: [cat('Juguetería · peluches', 'jug'), cat('Joyería', 'acc')] },
 
-  { id: 'w1', zone: 'Fila 1', name: 'Pared izq. · fila 1', x: 0, y: F1[0], w: 0.4, h: 2.86, fam: 'ropa', label: 'Ropa interior · Vitrina uñas', cats: [cat('Ropa interior', 'ropa'), cat('Caja/vitrina uñas', 'bell')] },
-  { id: '1I', zone: 'Fila 1', name: '1I · Botadero corto', x: 1.2, y: F1[0], w: 0.9, h: 1.43, fam: 'bot', label: '1I', cats: [cat('Botadero', 'bot')] },
-  { id: '1C', zone: 'Fila 1', name: 'Góndola 1C', x: 3.0, y: F1[0], w: 0.9, h: 2.86, fam: 'bell', label: '1C', faces: { izq: [cat('Belleza', 'bell'), cat('Salud', 'bell')], der: [cat('Trastes', 'hogar')] } },
-  { id: '1D', zone: 'Fila 1', name: 'Góndola 1D', x: 4.8, y: F1[0], w: 0.9, h: 2.86, fam: 'hogar', label: '1D', faces: { izq: [cat('Decoración hogar', 'hogar')], der: [cat('Electrónico', 'tec')] } },
-  { id: 'wr1', zone: 'Fila 1', name: 'Pared der. · fila 1', x: null, y: F1[0], w: 0.4, h: 2.86, fam: 'acc', right: true, cats: [cat('Lentes', 'acc'), cat('Llaveros', 'acc'), cat('Bolsas', 'acc')] },
+  { id: 'w1', zone: 'Fila 1', name: 'Pared izq. · fila 1', x: SAL_X0, y: F1, w: 0.4, h: 2.86, fam: 'ropa', label: 'Ropa interior · Vitrina uñas', cats: [cat('Ropa interior', 'ropa'), cat('Caja/vitrina uñas', 'bell')] },
+  { id: '1I', zone: 'Fila 1', name: '1I · Botadero corto', x: GI, y: F1, w: 0.69, h: 1.43, fam: 'bot', label: '1I', cats: [cat('Botadero', 'bot')] },
+  { id: '1C', zone: 'Fila 1', name: 'Góndola 1C', x: GC, y: F1, w: 0.73, h: 2.86, fam: 'bell', label: '1C', faces: { izq: [cat('Belleza', 'bell'), cat('Salud', 'bell')], der: [cat('Trastes', 'hogar')] } },
+  { id: '1D', zone: 'Fila 1', name: 'Góndola 1D', x: GD, y: F1, w: 0.69, h: 2.86, fam: 'hogar', label: '1D', faces: { izq: [cat('Decoración hogar', 'hogar')], der: [cat('Electrónico', 'tec')] } },
+  { id: 'wr1', zone: 'Fila 1', name: 'Pared der. · fila 1', x: null, y: F1, w: 0.4, h: 2.86, fam: 'acc', right: true, cats: [cat('Lentes', 'acc'), cat('Llaveros', 'acc'), cat('Bolsas', 'acc')] },
 
-  { id: 'w2', zone: 'Fila 2', name: 'Pared izq. · fila 2', x: 0, y: F2[0], w: 0.4, h: 2.86, fam: 'ropa', cats: [cat('Ropa dama', 'ropa'), cat('Ropa niño', 'ropa')] },
-  { id: '2I', zone: 'Fila 2', name: 'Góndola 2I', x: 1.2, y: F2[0], w: 0.9, h: 2.86, fam: 'jug', label: '2I', faces: { izq: [cat('Manualidades', 'jug'), cat('Agua / burbujas', 'jug')], der: [cat('Papelería', 'jug')] } },
-  { id: '2C', zone: 'Fila 2', name: 'Góndola 2C', x: 3.0, y: F2[0], w: 0.9, h: 2.86, fam: 'hogar', label: '2C', faces: { izq: [cat('Decoración fiesta', 'jug')], der: [cat('Blancos', 'hogar')] } },
-  { id: '2D', zone: 'Fila 2', name: 'Góndola 2D', x: 4.8, y: F2[0], w: 0.9, h: 2.86, fam: 'limp', label: '2D', faces: { izq: [cat('Limpieza', 'limp'), cat('Almacenamiento', 'hogar')], der: [cat('Zapatería', 'ropa')] } },
-  { id: 'wr2', zone: 'Fila 2', name: 'Pared der. · fila 2', x: null, y: F2[0], w: 0.4, h: 2.86, fam: 'bell', right: true, cats: [cat('Cabello', 'bell')] },
+  { id: 'w2', zone: 'Fila 2', name: 'Pared izq. · fila 2', x: SAL_X0, y: F2, w: 0.4, h: 2.86, fam: 'ropa', cats: [cat('Ropa dama', 'ropa'), cat('Ropa niño', 'ropa')] },
+  { id: '2I', zone: 'Fila 2', name: 'Góndola 2I', x: GI, y: F2, w: 0.69, h: 2.86, fam: 'jug', label: '2I', faces: { izq: [cat('Manualidades', 'jug'), cat('Agua / burbujas', 'jug')], der: [cat('Papelería', 'jug')] } },
+  { id: '2C', zone: 'Fila 2', name: 'Góndola 2C', x: GC, y: F2, w: 0.73, h: 2.86, fam: 'hogar', label: '2C', faces: { izq: [cat('Decoración fiesta', 'jug')], der: [cat('Blancos', 'hogar')] } },
+  { id: '2D', zone: 'Fila 2', name: 'Góndola 2D', x: GD, y: F2, w: 0.69, h: 2.86, fam: 'limp', label: '2D', faces: { izq: [cat('Limpieza', 'limp'), cat('Almacenamiento', 'hogar')], der: [cat('Zapatería', 'ropa')] } },
+  { id: 'wr2', zone: 'Fila 2', name: 'Pared der. · fila 2', x: null, y: F2, w: 0.4, h: 2.86, fam: 'bell', right: true, cats: [cat('Cabello', 'bell')] },
 
-  { id: 'w3', zone: 'Fila 3', name: 'Pared izq. · fila 3', x: 0, y: F3[0], w: 0.4, h: 2.86, fam: 'ropa', cats: [cat('Ropa niño / niña', 'ropa')] },
-  { id: '3I', zone: 'Fila 3', name: 'Góndola 3I', x: 1.2, y: F3[0], w: 0.9, h: 2.86, fam: 'jug', label: '3I', faces: { izq: [cat('Juguetes', 'jug')], der: [cat('Sobrantes varios / familia', 'bot')] } },
-  { id: '3C', zone: 'Fila 3', name: 'Góndola 3C', x: 3.0, y: F3[0], w: 0.9, h: 2.86, fam: 'limp', label: '3C', faces: { izq: [cat('Comida', 'limp')], der: [cat('Desechables', 'limp')] } },
-  { id: '3D', zone: 'Fila 3', name: 'Góndola 3D', x: 4.8, y: F3[0], w: 0.9, h: 2.86, fam: 'masc', label: '3D', faces: { izq: [cat('Artículos de parrilla', 'hogar'), cat('Jardinería', 'masc')], der: [cat('Herramienta', 'tec'), cat('Autos', 'tec'), cat('Mascotas', 'masc')] } },
-  { id: 'wr3', zone: 'Fila 3', name: 'Pared der. · fila 3', x: null, y: F3[0], w: 0.4, h: 2.86, fam: 'masc', right: true, cats: [cat('Jardinería', 'masc'), cat('Mascotas', 'masc')] },
+  { id: 'w3', zone: 'Fila 3', name: 'Pared izq. · fila 3', x: SAL_X0, y: F3, w: 0.4, h: 2.86, fam: 'ropa', cats: [cat('Ropa niño / niña', 'ropa')] },
+  { id: '3I', zone: 'Fila 3', name: 'Góndola 3I', x: GI, y: F3, w: 0.69, h: 2.86, fam: 'jug', label: '3I', faces: { izq: [cat('Juguetes', 'jug')], der: [cat('Sobrantes varios / familia', 'bot')] } },
+  { id: '3C', zone: 'Fila 3', name: 'Góndola 3C', x: GC, y: F3, w: 0.73, h: 2.86, fam: 'limp', label: '3C', faces: { izq: [cat('Comida', 'limp')], der: [cat('Desechables', 'limp')] } },
+  { id: '3D', zone: 'Fila 3', name: 'Góndola 3D', x: GD, y: F3, w: 0.69, h: 2.86, fam: 'masc', label: '3D', faces: { izq: [cat('Artículos de parrilla', 'hogar'), cat('Jardinería', 'masc')], der: [cat('Herramienta', 'tec'), cat('Autos', 'tec'), cat('Mascotas', 'masc')] } },
+  { id: 'wr3', zone: 'Fila 3', name: 'Pared der. · fila 3', x: null, y: F3, w: 0.4, h: 2.86, fam: 'masc', right: true, cats: [cat('Jardinería', 'masc'), cat('Mascotas', 'masc')] },
 
-  { id: 'mueb', zone: 'Fondo', name: 'Exhibición Muebles', x: 0.5, y: 15.25, w: 2.1, h: 1.2, fam: 'muebles', label: 'MUEBLES', cats: [cat('Muebles', 'muebles')] },
-  { id: 'colch', zone: 'Fondo', name: 'Exhibición Colchones', x: 3.0, y: 15.25, w: 2.3, h: 1.2, fam: 'muebles', label: 'COLCHONES', cats: [cat('Colchones', 'muebles')] },
-  { id: 'p3a', zone: 'Fondo', name: 'Pared fondo · tramo 1', x: 0.1, y: 16.58, w: 1.7, h: 0.4, fam: 'hogar', fs: 3.3, cats: [cat('Toallas baño', 'hogar'), cat('Cobijas', 'hogar')] },
-  { id: 'p3b', zone: 'Fondo', name: 'Pared fondo · tramo 2', x: 1.85, y: 16.58, w: 1.65, h: 0.4, fam: 'hogar', fs: 3.3, cats: [cat('Almohadas', 'hogar'), cat('Fundas', 'hogar')] },
-  { id: 'p3c', zone: 'Fondo', name: 'Pared fondo · tramo 3', x: 3.55, y: 16.58, w: 1.45, h: 0.4, fam: 'hogar', fs: 3.3, cats: [cat('Toallas playa', 'hogar')] },
-  { id: 'p3d', zone: 'Fondo', name: 'Pared fondo · tramo 4', x: 5.05, y: 16.58, w: 1.7, h: 0.4, fam: 'tec', fs: 3.3, cats: [cat('Letreros neón', 'tec'), cat('Pizarrón', 'jug')] },
+  { id: 'mueb', zone: 'Fondo', name: 'Exhibición Muebles', x: SAL_X0 + 0.5, y: FONDO, w: 2.1, h: 0.75, fam: 'muebles', label: 'MUEBLES', cats: [cat('Muebles', 'muebles')] },
+  { id: 'colch', zone: 'Fondo', name: 'Exhibición Colchones', x: SAL_X0 + 3.0, y: FONDO, w: 2.3, h: 0.75, fam: 'muebles', label: 'COLCHONES', cats: [cat('Colchones', 'muebles')] },
+  { id: 'p3a', zone: 'Fondo', name: 'Pared fondo · tramo 1', x: SAL_X0 + 0.1, y: SAL_Y1 - 0.4, w: 1.7, h: 0.4, fam: 'hogar', fs: 3.3, cats: [cat('Toallas baño', 'hogar'), cat('Cobijas', 'hogar')] },
+  { id: 'p3b', zone: 'Fondo', name: 'Pared fondo · tramo 2', x: SAL_X0 + 1.85, y: SAL_Y1 - 0.4, w: 1.65, h: 0.4, fam: 'hogar', fs: 3.3, cats: [cat('Almohadas', 'hogar'), cat('Fundas', 'hogar')] },
+  { id: 'p3c', zone: 'Fondo', name: 'Pared fondo · tramo 3', x: SAL_X0 + 3.55, y: SAL_Y1 - 0.4, w: 1.45, h: 0.4, fam: 'hogar', fs: 3.3, cats: [cat('Toallas playa', 'hogar')] },
+  { id: 'p3d', zone: 'Fondo', name: 'Pared fondo · tramo 4', x: SAL_X0 + 5.05, y: SAL_Y1 - 0.4, w: 1.7, h: 0.4, fam: 'tec', fs: 3.3, cats: [cat('Letreros neón', 'tec'), cat('Pizarrón', 'jug')] },
 ];
-const COLS = [{ n: 'C2', x: 2.6, y: 4.9, w: .40, h: .44 }, { n: 'C1', x: 3.5, y: 4.9, w: .23, h: .25 }, { n: 'C3', x: 2.25, y: 8.3, w: .14, h: .44 }, { n: 'C4', x: 2.25, y: 11.8, w: .38, h: .45 }, { n: 'C5', x: 2.2, y: 15.23, w: .19, h: .18 }, { n: 'C6', x: 3.7, y: 15.23, w: .18, h: .18 }];
+for (const f of FX) if (f.right) f.x = rw(f.y + f.h / 2) - f.w;   // pegado a la pared derecha, que va inclinada
+// Columnas por su centro (cinta, verificadas en la foto); `izq` = su nombre va a la izquierda, donde hay pasillo. C6: a 2.81 de la pared izquierda y 1.50 de C5; su posición a lo largo, ESTIMADO.
+export const COLS = [{ n: 'C2', x: SAL_X0 + 2.4, y: COL_Y - 0.2, w: .44, h: .40 }, { n: 'C1', x: SAL_X0 + 3.65, y: COL_Y - 0.15, w: .23, h: .30 }, { n: 'C3', x: SAL_X0 + 2.3, y: COL_Y + 3.74, w: .44, h: .44, izq: true }, { n: 'C4', x: SAL_X0 + 2.32, y: COL_Y + 8.26, w: .45, h: .38 }, { n: 'C5', x: SAL_X0 + 2.26, y: COL_Y + 11.23, w: .19, h: .18 }, { n: 'C6', x: SAL_X0 + 2.9, y: COL_Y + 12.59, w: .18, h: .18 }];
+/** Entradas de la fachada: [de, a, rótulo]. El cuarto (núm. 125) tiene una sola, de 2.03 m (foto de fachada, ±0.15). */
+export const PUERTAS = [[1.23, 3.26, 'ENTRADA'], [5.18, 6.84, 'ACCESO']];
+/** El salón: pared izquierda, inicio del piso, línea de columnas, muro del fondo y la pared derecha a cada profundidad. */
+export const SALON = { x0: SAL_X0, y0: SAL_Y0, columnas: COL_Y, y1: SAL_Y1, der: rw };
 
 /** Los letreros de un mueble, en orden de cara. */
 export const numerosDe = (f) => [].concat(NUM[f.id] ?? []);
@@ -79,7 +94,7 @@ export const muebleDe = (n) => {
 };
 
 const S = 20;   // unidades del svg por metro
-const TOP = 19.6, LEFT = -2.4, RIGHT = 8.1, BOTTOM = -2.0;
+const TOP = 21.2, LEFT = -1.85, RIGHT = 8.65, BOTTOM = -2.0;
 const X = (x) => (x - LEFT) * S, Y = (y) => (TOP - y) * S;
 const W = (RIGHT - LEFT) * S, H = (TOP - BOTTOM) * S;
 const NS = 'http://www.w3.org/2000/svg';
@@ -111,20 +126,23 @@ export function crearPlano(escenario, svg, alTocar) {
   const path = (L, cls, d) => L.appendChild(el('path', { class: cls, d }));
 
   // Calle, cuarto de entrada, acceso, escalón (sin muebles; la clase CSS se sigue llamando `ramp`) y salón
-  rect(piso, -2.4, -2.0, 10.5, 2.0, { fill: '#E4E8EE' }); texto(piso, 3.4, -1.75, 'BANQUETA · CALLE', 'zone');
+  rect(piso, LEFT, BOTTOM, RIGHT - LEFT, -BOTTOM, { fill: '#E4E8EE' }); texto(piso, 3.4, -1.75, 'BANQUETA · CALLE', 'zone');
   rect(piso, 0, 0, 4.64, 3.21, { class: 'floor' });
   rect(piso, 4.64, 0, 0.52, 3.21, { class: 'ghost' });
-  rect(piso, 5.16, 0, 1.70, 2.57, { class: 'floor' }); texto(piso, 6.01, 1.3, 'ACCESO', 'zone');
-  path(piso, 'ramp', `M${X(0)} ${Y(3.21)} L${X(5.16)} ${Y(3.21)} L${X(5.16)} ${Y(2.57)} L${X(6.86)} ${Y(2.57)} L${X(6.86)} ${Y(3.88)} L${X(0)} ${Y(3.88)} Z`);
+  const ruta = (puntos) => `M${puntos.map(([x, y]) => `${X(x)} ${Y(y)}`).join(' L')}`;
+  const TRAS = SAL_Y1 + 2.0, XD = rw(SAL_Y1);   // trastienda (almacén y oficina): sin medir, se dibuja de 2 m
+  path(piso, 'floor', `${ruta([[5.16, 0], [6.86, 0], [rw(2.57), 2.57], [5.16, 2.57]])} Z`); texto(piso, 6.01, 1.3, 'ACCESO', 'zone');
+  path(piso, 'ramp', `${ruta([[0, 3.21], [5.16, 3.21], [5.16, 2.57], [rw(2.57), 2.57], [rw(SAL_Y0), SAL_Y0], [0, SAL_Y0]])} Z`);
   texto(piso, 2.6, 3.36, 'ESCALÓN (piso · peldaño · piso)', 'zone', { style: 'font-size:4.2px' });
-  path(piso, 'floor', `M${X(0)} ${Y(SAL_Y0)} L${X(SAL_W0)} ${Y(SAL_Y0)} L${X(SAL_W1)} ${Y(SAL_Y1)} L${X(0)} ${Y(SAL_Y1)} Z`);
-  rect(piso, 0, 16.98, 3.4, 2.0, { class: 'ghost' }); texto(piso, 1.7, 17.95, 'ALMACÉN', 'zone');
-  rect(piso, 3.4, 16.98, 3.43, 2.0, { class: 'ghost' }); texto(piso, 5.1, 17.95, 'OFICINA', 'zone');
-  rect(piso, -1.2, 9.3, 1.2, 1.3, { class: 'ghost' }); texto(piso, -0.6, 9.9, 'PROBADOR', 'zone', { style: 'font-size:4.4px' });
-  piso.appendChild(el('line', { x1: X(0), y1: Y(9.45), x2: X(0), y2: Y(10.5), class: 'door' }));
-  path(piso, 'wall', `M${X(0)} ${Y(0)} L${X(0)} ${Y(19.0)} L${X(SAL_W1)} ${Y(19.0)} L${X(SAL_W1)} ${Y(SAL_Y1)} L${X(SAL_W0)} ${Y(SAL_Y0)} L${X(6.86)} ${Y(3.88)} L${X(6.86)} ${Y(0)}`
-    + ` M${X(0)} ${Y(SAL_Y1)} L${X(SAL_W1)} ${Y(SAL_Y1)} M${X(0)} ${Y(0)} L${X(0.4)} ${Y(0)} M${X(2.1)} ${Y(0)} L${X(2.6)} ${Y(0)} M${X(4.3)} ${Y(0)} L${X(5.16)} ${Y(0)}`);
-  for (const [a, b, t] of [[0.4, 2.1, 'ENTRADA A'], [2.6, 4.3, 'ENTRADA B'], [5.16, 6.86, 'ACCESO']]) {
+  path(piso, 'floor', `${ruta([[SAL_X0, SAL_Y0], [rw(SAL_Y0), SAL_Y0], [XD, SAL_Y1], [SAL_X0, SAL_Y1]])} Z`);
+  rect(piso, SAL_X0, SAL_Y1, 3.4, 2.0, { class: 'ghost' }); texto(piso, SAL_X0 + 1.7, SAL_Y1 + 0.97, 'ALMACÉN', 'zone');
+  rect(piso, SAL_X0 + 3.4, SAL_Y1, SAL_W1 - 3.4, 2.0, { class: 'ghost' }); texto(piso, SAL_X0 + 5.1, SAL_Y1 + 0.97, 'OFICINA', 'zone');
+  // Probador: puerta de 1.045 (cinta) a 5.6 de la línea de columnas (foto).
+  rect(piso, SAL_X0 - 1.2, COL_Y + 5.47, 1.2, 1.3, { class: 'ghost' }); texto(piso, SAL_X0 - 0.6, COL_Y + 6.07, 'PROBADOR', 'zone', { style: 'font-size:4.4px' });
+  piso.appendChild(el('line', { x1: X(SAL_X0), y1: Y(COL_Y + 5.6), x2: X(SAL_X0), y2: Y(COL_Y + 6.645), class: 'door' }));
+  path(piso, 'wall', `${ruta([[0, 0], [0, SAL_Y0], [SAL_X0, SAL_Y0], [SAL_X0, TRAS], [XD, TRAS], [XD, SAL_Y1], [6.86, 0]])} ${ruta([[SAL_X0, SAL_Y1], [XD, SAL_Y1]])}`
+    + ` ${ruta([[0, 0], [PUERTAS[0][0], 0]])} ${ruta([[PUERTAS[0][1], 0], [PUERTAS[1][0], 0]])}`);
+  for (const [a, b, t] of PUERTAS) {
     piso.appendChild(el('line', { x1: X(a), y1: Y(0), x2: X(b), y2: Y(0), class: 'door' }));
     texto(piso, (a + b) / 2, -0.32, t, 'zone', { style: 'font-size:4.2px;fill:#16366B' });
   }
@@ -132,7 +150,6 @@ export function crearPlano(escenario, svg, alTocar) {
   // Muebles
   const nodos = {}, rotulos = {};   // rotulos[n] = { e: texto del plano, t: el que trae plano.js }
   for (const f of FX) {
-    if (f.right) f.x = rw(f.y + f.h / 2) - f.w;
     const r = rect(fx, f.x, f.y, f.w, f.h, { class: 'fx' + (f.ghost ? ' ghost' : ''), fill: f.ghost ? 'none' : FAM[f.fam].c, rx: 0.8, 'data-id': f.id });
     nodos[f.id] = { r, extra: [] };
     const cy = f.y + f.h / 2;
@@ -167,7 +184,7 @@ export function crearPlano(escenario, svg, alTocar) {
     if (Array.isArray(n)) { insignia(f.x + f.w * 0.14, f.y + 0.3, n[0]); insignia(f.x + f.w * 0.86, f.y + 0.3, n[1]); }
     else insignia(alto ? f.x + f.w / 2 : f.x + 0.25, alto ? f.y + 0.3 : f.y + f.h / 2, n);
   }
-  for (const c of COLS) { rect(cols, c.x - c.w / 2, c.y - c.h / 2, c.w, c.h, { class: 'col' }); texto(cols, c.x + c.w / 2 + 0.1, c.y - 0.1, c.n, 'coltxt'); }
+  for (const c of COLS) { rect(cols, c.x - c.w / 2, c.y - c.h / 2, c.w, c.h, { class: 'col' }); texto(cols, c.x + (c.izq ? -1 : 1) * (c.w / 2 + 0.1), c.y - 0.1, c.n, 'coltxt', c.izq ? { 'text-anchor': 'end' } : {}); }
 
   /* ---------- lo que la pantalla pide ---------- */
   const opaco = (f, on) => {

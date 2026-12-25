@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, DUENO } from './prueba-d1.ts';
-import { NUM, LETREROS } from '../public/plano.js';
+import { NUM, LETREROS, FX, COLS, PUERTAS, SALON } from '../public/plano.js';
 import { letrero } from '../public/letreros.js';
 
 function escenario() {
@@ -23,6 +23,31 @@ test('el plano tiene los letreros 1-36 una sola vez y letreros.js solo da letrer
   assert.deepEqual(nums, Array.from({ length: LETREROS }, (_, i) => i + 1));
   for (const categoria of ['ropa', 'hogar', 'juguetes', 'despensa', 'otros', ''])
     for (const nombre of ['', 'Vestido', 'Toalla de playa', 'Peluche', 'Detergente']) assert.ok(nums.includes(letrero({ categoria, nombre })));
+});
+
+// #1220: el dibujo sale del levantamiento del 25/12. Un mueble mal puesto se ve encimado o fuera del local.
+test('la geometría del plano: una entrada en el cuarto, 13.10 m de columnas a fondo y muebles que caben sin encimarse', () => {
+  type Caja = { x: number; y: number; w: number; h: number };
+  const seEnciman = (a: Caja, b: Caja) => a.x < b.x + b.w - 1e-6 && b.x < a.x + a.w - 1e-6 && a.y < b.y + b.h - 1e-6 && b.y < a.y + a.h - 1e-6;
+  const muebles = FX as (Caja & { id: string; zone: string })[];
+  const columnas = (COLS as (Caja & { n: string })[]).map((c) => ({ id: c.n, x: c.x - c.w / 2, y: c.y - c.h / 2, w: c.w, h: c.h }));
+
+  assert.deepEqual(PUERTAS.map(([a, b]) => [a, b]), [[1.23, 3.26], [5.18, 6.84]]);   // una sola entrada en el cuarto (núm. 125) y el acceso (núm. 129)
+  assert.ok(Math.abs(SALON.y1 - SALON.columnas - 13.1) < 1e-9);
+  assert.ok(Math.abs(SALON.der(SALON.columnas) - SALON.x0 - 6.42) < 1e-9 && Math.abs(SALON.der(SALON.y1) - SALON.x0 - 6.83) < 1e-9);
+
+  for (const f of muebles) {
+    const donde = `${f.id} (${f.zone})`;
+    assert.ok([f.x, f.y, f.w, f.h].every(Number.isFinite) && f.w > 0 && f.h > 0, donde);
+    // Cuarto de entrada 4.64 × 3.21 y acceso de 1.70 × 2.57 (cinta); lo demás va dentro del salón.
+    if (f.zone === 'Cuarto de entrada') assert.ok(f.x >= 0 && f.x + f.w <= 4.64 && f.y >= 0 && f.y + f.h <= 3.21, donde);
+    else if (f.zone === 'Acceso') assert.ok(f.x >= 5.16 && f.x + f.w <= SALON.der(f.y + f.h) && f.y >= 0 && f.y + f.h <= 2.57, donde);
+    else assert.ok(f.x >= SALON.x0 - 1e-9 && f.x + f.w <= SALON.der(f.y + f.h / 2) + 1e-9 && f.y >= SALON.y0 && f.y + f.h <= SALON.y1 + 1e-9, donde);
+  }
+  for (const [i, a] of muebles.entries()) {
+    for (const b of muebles.slice(i + 1)) assert.ok(!seEnciman(a, b), `${a.id} se encima con ${b.id}`);
+    for (const c of columnas) assert.ok(!seEnciman(a, c), `${a.id} se encima con la columna ${c.id}`);
+  }
 });
 
 test('GET /api/plano: forma, quién soy y solo empleados activos', async () => {
