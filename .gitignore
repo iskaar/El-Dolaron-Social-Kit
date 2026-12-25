@@ -9,6 +9,9 @@ __pycache__/
 # Material privado y multimedia (no versionar)
 recursos/
 videos/
+# Plano 3D: salidas, fotos reales y tomas van en la carpeta de datos, fuera del repo (plano3d/README.md)
+plano3d/datos/
+plano3d/salida/
 
 # Secretos y estado local de Wrangler, en cualquier carpeta
 .env*

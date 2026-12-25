@@ -53,3 +53,6 @@ jobs:
       # Bot de grupos: sus pruebas no usan red ni dependencias (la conexión a WhatsApp no se prueba en CI).
       - name: WhatsApp grupos
         run: node --test ../whatsapp-grupos/*.test.mjs
+      # Plano 3D: arma las indicaciones sin Blender y comprueba que el modelo y app/public/plano.js sigan coincidiendo.
+      - name: Plano 3D
+        run: python3 -m unittest discover -s ../plano3d -p "test_*.py"
