@@ -26,6 +26,7 @@ Consulta [el contexto, investigación y plan de 30 días](docs/MARKETING-30-DIAS
 | `tools/` | Validaciones sin dependencias externas |
 | `app/` | Caja, inventario y portal Dolarones (Worker + D1) |
 | `site/public/` | Sitio público de la tienda, contacto y ubicación |
+| `plano3d/` | Modelo 3D a escala de la tienda de Soledad y comando de tomas para generar contenido con IA ([guía](plano3d/README.md)) |
 | `.github/` | Flujo de Issues, PRs, ownership y CI |
 
 ## Trabajo entre agentes

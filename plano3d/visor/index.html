@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plano 3D Soledad</title>
+<meta name="claude:search" content="Visor 3D interactivo del plano base de una tienda: se gira, se acerca y se cambia entre vistas de maqueta, planta, pasillos y fachada. Permite ocultar el techo y la mercancía de relleno, y colorear cada mueble y muro según si su medida se tomó con cinta, se midió en foto o es estimada. También se le puede llamar maqueta 3D, modelo de tienda o plano de planta en 3D.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Disposición: panel de control a la izquierda, lienzo 3D a sangre; en teléfono el lienzo va arriba y el panel debajo. */
+  --navy: #16366B;
+  --navy-profundo: #0D2247;
+  --amarillo: #FFD447;
+  --papel: #F2F5FA;
+  --tinta: #12203A;
+  --tinta-suave: #4A5B7A;
+  --linea: #D5DDEA;
+  --medido: #1B7F3B;
+  --mixto: #7B55B8;
+  --plano: #1F5FA8;
+  --estimado: #D9730D;
+  --sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--papel); color: var(--tinta); font-family: var(--sans); font-size: 15px; line-height: 1.45; }
+.app { display: grid; grid-template-columns: 330px 1fr; height: 100%; }
+.panel { background: #fff; border-right: 1px solid var(--linea); overflow-y: auto; display: flex; flex-direction: column; gap: 20px; padding: 20px 18px 24px; }
+.marca { display: flex; flex-direction: column; gap: 2px; border-left: 6px solid var(--amarillo); padding-left: 12px; }
+.marca h1 { font-size: 21px; line-height: 1.15; margin: 0; color: var(--navy); font-weight: 700; text-wrap: balance; }
+.marca p { margin: 0; color: var(--tinta-suave); font-size: 13px; }
+.grupo { display: flex; flex-direction: column; gap: 8px; }
+.grupo h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--tinta-suave); margin: 0; font-weight: 700; }
+.fichas { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; cursor: pointer; }
+.ficha { border: 1px solid var(--linea); background: #fff; color: var(--tinta); padding: 7px 11px; border-radius: 8px; font-size: 14px; font-weight: 500; }
+.ficha:hover { border-color: var(--navy); }
+.ficha[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: #fff; }
+button:focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; }
+.capa { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid var(--linea); background: #fff; color: var(--tinta); padding: 8px 11px; border-radius: 8px; font-size: 14px; }
+.capa .luz { width: 30px; height: 18px; border-radius: 9px; background: var(--linea); position: relative; flex: none; transition: background .15s; }
+.capa .luz::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.capa[aria-pressed="true"] .luz { background: var(--navy); }
+.capa[aria-pressed="true"] .luz::after { transform: translateX(12px); }
+.seleccion { border: 1px solid var(--linea); border-radius: 10px; padding: 11px 12px; background: var(--papel); min-height: 74px; display: flex; flex-direction: column; gap: 4px; }
+.seleccion strong { font-size: 15px; color: var(--navy-profundo); }
+.seleccion span { font-size: 13px; color: var(--tinta-suave); overflow-wrap: anywhere; }
+.seleccion .pastilla { align-self: flex-start; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: #fff; }
+.pastilla.mixto { background: var(--mixto); }
+.pastilla.medido { background: var(--medido); } .pastilla.plano { background: var(--plano); } .pastilla.estimado { background: var(--estimado); }
+.medidas { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.medidas td { padding: 5px 0; border-bottom: 1px solid var(--linea); vertical-align: top; }
+.medidas td:last-child { text-align: right; font-weight: 700; color: var(--navy-profundo); white-space: nowrap; padding-left: 10px; }
+.leyenda { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--tinta-suave); }
+.leyenda i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; }
+.nota { font-size: 12.5px; color: var(--tinta-suave); margin: 0; }
+.lienzo { position: relative; min-width: 0; min-height: 0; background: linear-gradient(#E8EEF8, var(--papel)); }
+#c { display: block; width: 100%; height: 100%; touch-action: none; }
+.estado { position: absolute; inset: 0; display: grid; place-items: center; color: var(--navy); font-weight: 700; font-size: 17px; pointer-events: none; text-align: center; padding: 16px; }
+.estado[hidden] { display: none; }
+.pista { position: absolute; left: 12px; bottom: 10px; right: 12px; font-size: 12.5px; color: var(--tinta-suave); pointer-events: none; }
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: 56% 44%; }
+  .lienzo { order: -1; }
+  .panel { border-right: 0; border-top: 1px solid var(--linea); padding: 14px 16px 20px; gap: 16px; }
+  .pista { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .capa .luz, .capa .luz::after { transition: none; } }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div class="app">
+  <aside class="panel">
+    <header class="marca">
+      <h1>El Dolarón Soledad</h1>
+      <p>Plano 3D base · versión 1 · 25 de diciembre de 2026</p>
+    </header>
+
+    <section class="grupo" aria-label="Vistas">
+      <h2>Vistas</h2>
+      <div class="fichas" id="vistas"></div>
+    </section>
+
+    <section class="grupo" aria-label="Capas">
+      <h2>Capas</h2>
+      <button class="capa" id="capa-techo" aria-pressed="false"><span class="luz"></span>Techo y luminarias</button>
+      <button class="capa" id="capa-mercancia" aria-pressed="true"><span class="luz"></span>Mercancía de relleno</button>
+      <button class="capa" id="capa-contexto" aria-pressed="false"><span class="luz"></span>Banqueta y vecinos</button>
+      <button class="capa" id="capa-confianza" aria-pressed="false"><span class="luz"></span>Colorear por confianza de la medida</button>
+    </section>
+
+    <section class="grupo" aria-label="Elemento seleccionado">
+      <h2>Elemento</h2>
+      <div class="seleccion" id="seleccion"><span>Toca un mueble, columna o muro para ver de dónde sale su medida.</span></div>
+      <div class="leyenda">
+        <div><i style="background:var(--medido)"></i>Medido: cinta del 23–24 de septiembre o foto calibrada del 23 de octubre</div>
+        <div><i style="background:var(--mixto)"></i>Parte medida y parte estimada: toca el elemento para ver cuál</div>
+        <div><i style="background:var(--plano)"></i>Tomado del plano 2D o visto en video, sin medir</div>
+        <div><i style="background:var(--estimado)"></i>Estimado: falta confirmarlo con el recorrido en video</div>
+      </div>
+    </section>
+
+    <section class="grupo" aria-label="Medidas clave">
+      <h2>Medidas clave, en metros</h2>
+      <table class="medidas">
+        <tr><td>Fachada, ancho × alto</td><td>6.86 × 5.30</td></tr>
+        <tr><td>De la cortina a la línea de columnas</td><td>≈ 5.5</td></tr>
+        <tr><td>De la cortina al muro del fondo</td><td>≈ 18.6</td></tr>
+        <tr><td>De la línea de columnas al fondo</td><td>13.10</td></tr>
+        <tr><td>Ancho del salón, frente → fondo</td><td>6.42 → 6.83</td></tr>
+        <tr><td>Altura del salón</td><td>2.57</td></tr>
+        <tr><td>Cuarto de entrada (núm. 125)</td><td>4.64 × 3.21</td></tr>
+        <tr><td>Plafón del cuarto de entrada</td><td>≈ 2.90</td></tr>
+        <tr><td>Entradas 125 y 129, ancho</td><td>2.03 · 1.66</td></tr>
+        <tr><td>Acceso (núm. 129) y rampa</td><td>1.70 · 2.57 + 1.31</td></tr>
+        <tr><td>Góndola: largo × ancho × alto</td><td>2.86 × 0.69 × 1.36</td></tr>
+        <tr><td>Loseta del salón</td><td>0.306</td></tr>
+      </table>
+      <p class="nota">Es una base geométrica para generar imágenes. Las cajas de colores marcan dónde hay mercancía; no son producto real.</p>
+    </section>
+  </aside>
+  <main class="lienzo">
+    <canvas id="c" aria-label="Modelo 3D de la tienda"></canvas>
+    <div class="estado" id="estado">Cargando el modelo…</div>
+    <div class="pista">Arrastra para girar · rueda o pellizco para acercar · clic derecho o dos dedos para mover</div>
+  </main>
+</div>
+<script type="module" src="visor.js"></script>
+</body>
+</html>
