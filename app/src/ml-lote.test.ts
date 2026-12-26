@@ -422,6 +422,16 @@ test('#1071 solo_confirmadas en vista y publicar salta piezas sin confirmar aunq
   } finally { t.db.close(); }
 });
 
+test('#561 el lote no publica grado B ni pidiéndola por id: saldría como nueva y sin su defecto', async (t0) => {
+  const { sim, pedir, alta } = await prepararTienda();
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  const id = await alta(71, { codigo: 'ED-710071', nombre: 'Lámpara De Mesa', precio: 30_000, stock: 3, estado_fisico: 'danado', portada_estado: 'lista', confirmada: '2026-12-01T12:00:00.000Z', extra: png(1200, 1200) });
+  const r = await (await pedir('/api/ml/lote/publicar', { ids: [id], solo_con_portada: false })).json() as any;
+  assert.deepEqual([r.publicadas.length, r.saltadas.length], [0, 1], JSON.stringify(r));
+  assert.match(r.saltadas[0].motivo, /grado B: se publica de una en una como «Usado»/);
+  assert.equal(sim.llamadas.filter((l) => l.metodo === 'POST' && l.ruta.startsWith('/items')).length, 0);
+});
+
 test('#1071 confirmar stock >= 3, ajustar existencia (trigger limpia) y reconfirmar; filtro piso en GET /api/ml/piezas', async (t0) => {
   t0.after(() => { globalThis.fetch = fetchReal; });
   const { t, pedir, leer, alta } = await prepararTienda();

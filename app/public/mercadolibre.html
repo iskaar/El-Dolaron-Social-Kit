@@ -590,7 +590,7 @@ function filaPieza(item) {
   const { producto: p, publicacion: pub } = item;
   const info = h('div', {},
     h('div', { class: 'nombre' }, p.nombre),
-    h('div', { class: 'meta' }, [p.codigo, p.marca, p.categoria].filter(Boolean).join(' · ')),
+    h('div', { class: 'meta' }, [p.codigo, p.marca, p.categoria, p.estado_fisico === 'danado' && 'grado B, va como «Usado»'].filter(Boolean).join(' · ')),
     h('div', { class: 'precios' },
       h('span', {}, `Tienda ${pesos(p.precio)}`),
       h('span', {}, `Existencias: ${p.stock}`),
@@ -774,6 +774,7 @@ function cargarPropuesta(respuesta, conservar) {
     ref: toma ? refDe : f.ref,
     avisoRef: toma ? '' : f.avisoRef,
     descripcion: conservar ? f.descripcion : '',
+    defecto: conservar ? f.defecto : '',
     categoria_id: prop.categoria_id,
     attr: Object.fromEntries((prop.atributos ?? []).map((a) => [a.id, antes[a.id] ?? prellenar(a)])),
     guia: '', fila: '',
@@ -883,6 +884,7 @@ function faltante() {
   if (!f.categoria_id) falta.push('categoría');
   const c = aCentavos(f.precio);
   if (!c) falta.push('precio válido');
+  if (prop.usado && f.defecto.trim().length < 5) falta.push('estado real de la pieza');
   // En catalogo la ficha tecnica la pone ML.
   if (!f.catalogo_id) {
     for (const a of prop.atributos ?? []) if (a.requerido && !valorAtributo(a)) falta.push(a.nombre || a.id);
@@ -915,7 +917,8 @@ const TABLA_ENVIO_40545 = [
   [Number.POSITIVE_INFINITY, [4800, 6360, 7080, 10560, 13200]],
 ];
 
-function estimarNetoCliente(centavos, tipoPublicacion = 'gold_special', categoria = '') {
+// `envioUsado` (#561): los tres tramos que manda el servidor para una pieza usada; en usados ML no retiene impuestos.
+function estimarNetoCliente(centavos, tipoPublicacion = 'gold_special', categoria = '', envioUsado = null) {
   if (!centavos) return null;
   const pct = tipoPublicacion === 'gold_pro' ? 0.195 : tipoPublicacion === 'free' ? 0 : 0.15;
   const comision = Math.round(centavos * pct);
@@ -924,8 +927,8 @@ function estimarNetoCliente(centavos, tipoPublicacion = 'gold_special', categori
     : (categoria === 'electronica' || categoria === 'hogar' || categoria === 'deportes') ? 0.8 : 0.6;
   const col = centavos < 9900 ? 0 : centavos < 19900 ? 1 : centavos < 29900 ? 2 : centavos < 49900 ? 3 : 4;
   const fila = TABLA_ENVIO_40545.find(([maxKg]) => peso <= maxKg) ?? TABLA_ENVIO_40545[TABLA_ENVIO_40545.length - 1];
-  const envio = tipoPublicacion === 'free' ? 0 : fila[1][col];
-  const ret = Math.round((centavos * 0.105) / 1.16);
+  const envio = tipoPublicacion === 'free' ? 0 : envioUsado ? envioUsado[Math.min(col, 2)] : fila[1][col];
+  const ret = envioUsado ? 0 : Math.round((centavos * 0.105) / 1.16);
   return centavos - comision - envio - ret;
 }
 
@@ -934,8 +937,8 @@ function revisar() {
   pintarPendientes();
   ref.contador.textContent = `${f.titulo.length}/60`;
   const c = aCentavos(f.precio);
-  const neto = estimarNetoCliente(c, prop?.tipo_publicacion, p?.categoria);
-  const bandaMuerta = (c >= 29900 && c <= 31800) || (c >= 49900 && c <= 50800);
+  const neto = estimarNetoCliente(c, prop?.tipo_publicacion, p?.categoria, prop?.usado?.envio);
+  const bandaMuerta = !prop?.usado && ((c >= 29900 && c <= 31800) || (c >= 49900 && c <= 50800));
   const bajoPiso = p.precio > 0 && neto != null && neto < Math.round(p.precio * 0.6);
   const mercadoTxt = prop?.precio_mercado_lista ? ` · Mercado est. ${pesos(prop.precio_mercado_lista)}` : '';
   ref.precioNota.textContent = c
@@ -1042,6 +1045,11 @@ function pintarFormulario() {
       ayuda: prop.usa_family_name
         ? 'Mercado Libre arma el título final con este nombre y los atributos.' : null }),
     h('div', { class: 'nota', style: 'margin:-8px 0 12px' }, 'Caracteres: ', ref.contador),
+    // #561: el defecto lo escribe una persona con la pieza a la vista; sale al inicio de la descripción.
+    prop.usado ? campo('Estado real de la pieza (uso o defecto)', h('textarea', { value: f.defecto, maxLength: 500, required: true,
+      placeholder: 'p. ej. Devolución con uso: suela marcada. Empaque dañado. Le falta un tornillo.',
+      oninput: (e) => { f.defecto = e.target.value; revisar(); } }),
+    { requerido: true, ayuda: 'El comprador lo lee al inicio de la descripción, después de «Condición: usado». No lo pongas en el título.' }) : null,
     campo('Categoría', ref.categoria, { ayuda: 'Si la categoría no es la correcta, cámbiala: se recargan los atributos.' }),
     h('div', { class: 'campo' }, h('label', { htmlFor: 'buscar-categoria' }, 'Buscar categoría'), filaBusqueda,
       h('div', { class: 'nota' }, 'Describe la pieza con otras palabras y Mercado Libre sugiere categorías.')),
@@ -1121,6 +1129,7 @@ async function enviar(e) {
   if (prop.guia_tallas?.requerida && !f.catalogo_id) cuerpo.guia_fila_id = f.fila;
   if (f.catalogo_id) cuerpo.catalogo_id = f.catalogo_id;
   if (f.descripcion.trim()) cuerpo.descripcion = f.descripcion.trim();
+  if (prop.usado) cuerpo.defecto = f.defecto.trim();
   const r = await api(`/api/ml/publicar/${encodeURIComponent(p.id)}`, { metodo: 'POST', cuerpo });
   if (r.status === 201 && r.datos?.publicacion) {
     actualizarFila(p.id, r.datos.publicacion);
@@ -1464,7 +1473,7 @@ function pintarTarjetaPiso(pieza, notaAviso = null) {
   } }, 'Guardar y confirmar');
 
   const btnDanada = h('button', { type: 'button', onclick: async () => {
-    if (!confirm(`¿Pasar ${pieza.codigo} (${pieza.nombre}) a grado B (dañado) y sacarla de Mercado Libre?`)) return;
+    if (!confirm(`¿Pasar ${pieza.codigo} (${pieza.nombre}) a grado B (dañado) y sacarla de este lote? Después se puede publicar como «Usado» desde Piezas.`)) return;
     btnDanada.disabled = true;
     const r = await api(`/api/borradores/${encodeURIComponent(pieza.id)}`, {
       metodo: 'PATCH', cuerpo: { estado_fisico: 'danado', destino: 'etiqueta' },
@@ -1476,7 +1485,7 @@ function pintarTarjetaPiso(pieza, notaAviso = null) {
       return;
     }
     avisoFisico('aviso');
-    $('piso-actual').replaceChildren(h('div', { class: 'aviso', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} pasó a grado B (dañado) y salió de la cola de Mercado Libre.`));
+    $('piso-actual').replaceChildren(h('div', { class: 'aviso', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} pasó a grado B (dañado) y salió de este lote.`));
     await cargarPiso();
     $('piso-activar').focus();
   } }, 'Dañada → grado B');
@@ -1553,7 +1562,7 @@ async function procesarEscaneoPiso(raw) {
     if (pieza.estado_fisico !== 'nuevo') {
       avisoFisico('aviso');
       $('piso-actual').replaceChildren(h('div', { class: 'aviso' },
-        `▲ ${pieza.codigo} · ${pieza.nombre} es grado ${pieza.estado_fisico}: no entra a Mercado Libre.`));
+        `▲ ${pieza.codigo} · ${pieza.nombre} es grado ${pieza.estado_fisico}: no entra en este lote.${pieza.estado_fisico === 'danado' ? ' Publícala como «Usado» desde Piezas.' : ''}`));
       return;
     }
     const conf = await api(`/api/piezas/${encodeURIComponent(pieza.id)}/confirmar-existencia`, {
