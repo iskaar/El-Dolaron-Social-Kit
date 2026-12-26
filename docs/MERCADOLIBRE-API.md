@@ -139,6 +139,8 @@ Fuente: https://developers.mercadolibre.com.mx/es_ar/descripcion-de-articulos (a
 
 Observaciones: una misma `domain_id` puede traer varias `category_id`; ML advierte que elegir una categoría distinta a la recomendada puede causar moderación. Recomendación práctica: mapear una vez cada una de las ~12 categorías internas del negocio a una categoría hoja de ML y usar el predictor solo como sugerencia/validación.
 
+**Ropa de menores (#558, probado sin sesión el 26/12/2026):** hay dos «Pantalones» del dominio `MLM-PANTS`. `MLM82390` cuelga de Bebés y su `GENDER` es fijo («Bebés»); `MLM194175` es la general y su `GENDER` distingue Niñas, Niños, Bebés y Sin género infantil. «Pantalon Carters» y «Pantalon Carters niño» dan primero `MLM194175`; «Pantalon Carters bebé», `MLM82390`. Por eso la app agrega «bebé» a la consulta de una talla en meses y «niño»/«niña» a las demás tallas «Niño …», y siempre ofrece también las sugerencias del título solo, con su ruta (`path_from_root`). Para calzado la palabra sirve más: «Zuecos Joybees» da Dulces; con «niño», `MLM192717` Sandalias y Chanclas.
+
 ### Atributos requeridos [OFICIAL + probado]
 `GET /categories/{id}/attributes` (**funciona sin token**, probado). Tags relevantes (doc: https://developers.mercadolibre.com.mx/es_ar/atributos, act. 08/06/2026):
 - `required`: obligatorio para publicar.

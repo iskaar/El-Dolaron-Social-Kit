@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './worker.ts';
 import { tienda, DUENO } from './prueba-d1.ts';
-import { guardarTokens, mlFetch, rellenarPrecios, parsearVisitas, actualizarVisitas, conciliarPublicaciones, centavos, precioML, tituloML, dimensionesJpeg, idProductoML, gtinDe, modeloDe, descripcionPorDefecto, precioDesdeReferencia } from './mercadolibre.ts';
+import { guardarTokens, mlFetch, rellenarPrecios, parsearVisitas, actualizarVisitas, conciliarPublicaciones, centavos, precioML, tituloML, dimensionesJpeg, idProductoML, gtinDe, modeloDe, descripcionPorDefecto, precioDesdeReferencia, paraQuien, consultaCategoria } from './mercadolibre.ts';
 
 const LLAVE = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
 const RUTA = 'ruta-secreta-de-prueba';
@@ -433,6 +433,97 @@ test('preparar: la talla de la pieza va en producto y llena SIZE (adulto y de ni
 /* ---------- atributos propuestos (#555) ---------- */
 
 const atributo = (r: any, id: string) => r.cuerpo.propuesta.atributos.find((a: any) => a.id === id);
+
+/* ---------- categoria segun la talla de niño (#558) ---------- */
+
+test('para quién (#558): manda la talla «Niño»; en meses es bebé; sin talla de niño, la clasificación', () => {
+  assert.equal(paraQuien('Niño 12-18 meses / S', null), 'bebe');
+  assert.equal(paraQuien('Niño 6 años / S', null), 'menor');
+  assert.equal(paraQuien('Niño 6 años', 'nina'), 'nina');
+  assert.equal(paraQuien('Niño 19', 'mujer'), 'menor', 'una talla de niño nunca es de adulto');
+  assert.equal(paraQuien('Niño Unitalla', ''), 'menor');
+  assert.equal(paraQuien('M', 'hombre'), 'hombre');
+  assert.equal(paraQuien(null, 'bebe'), 'bebe');
+  assert.equal(paraQuien('M', null), '');
+});
+
+test('consulta de categoría (#558): agrega la palabra solo a lo de menores y solo si el título no la dice', () => {
+  assert.equal(consultaCategoria('Pantalon Carters', 'bebe'), 'Pantalon Carters bebé');
+  assert.equal(consultaCategoria('Pantalon Carters', 'menor'), 'Pantalon Carters niño');
+  assert.equal(consultaCategoria('Vestido flores', 'nina'), 'Vestido flores niña');
+  assert.equal(consultaCategoria('Vestido para Niña flores', 'nina'), 'Vestido para Niña flores');
+  assert.equal(consultaCategoria('Pantalon femenino', 'menor'), 'Pantalon femenino niño', '«femenino» no es «niño»');
+  assert.equal(consultaCategoria('Jeans Levis 501', 'hombre'), 'Jeans Levis 501');
+  assert.equal(consultaCategoria('Jeans Levis 501', ''), 'Jeans Levis 501');
+});
+
+/** El predictor y las categorias como contesta la API publica de ML (leidas sin sesion el 26/12/2026). */
+const conRamaBebes = (t: Tienda) => {
+  const PANTALON = { domain_id: 'MLM-PANTS', category_id: 'MLM194175', category_name: 'Pantalones' };
+  const BEBE = { domain_id: 'MLM-PANTS', category_id: 'MLM82390', category_name: 'Pantalones' };
+  const DEPORTE = { domain_id: 'MLM-SPORT_PANTS', category_id: 'MLM194184', category_name: 'Pants' };
+  const rutas: Record<string, string[]> = { MLM194175: ['Ropa, Bolsas y Calzado', 'Pantalones'], MLM82390: ['Bebés', 'Ropa y Calzado para Bebés', 'Pantalones'], MLM194184: ['Ropa, Bolsas y Calzado', 'Ropa Deportiva', 'Pants'] };
+  const genero = ATRIBUTOS.map((a) => a.id !== 'GENDER' ? a : { ...a, values: [['339665', 'Mujer'], ['339666', 'Hombre'], ['339668', 'Niñas'], ['339667', 'Niños'], ['371795', 'Bebés'], ['19159491', 'Sin género infantil'], ['110461', 'Sin género']].map(([id, name]) => ({ id, name })) });
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => {
+    if (l.ruta.startsWith('/sites/MLM/domain_discovery/search')) {
+      const q = new URL(`https://x${l.ruta}`).searchParams.get('q')!;
+      return { cuerpo: /bebé/.test(q) ? [BEBE] : /niñ[oa]/.test(q) ? [PANTALON, BEBE] : [PANTALON, DEPORTE] };
+    }
+    const c = /^\/categories\/(MLM\d+)(\/attributes)?$/.exec(l.ruta);
+    if (c) return { cuerpo: c[2] ? genero : { id: c[1], path_from_root: rutas[c[1]].map((name) => ({ id: name, name })), settings: { catalog_domain: 'MLM-PANTS' } } };
+    return responder(l);
+  };
+};
+const ninio = (t: Tienda, talla: string | null, para: string | null = null) => {
+  const id = pieza(t, { nombre: 'Pantalon Carters', marca: 'Carters', talla });
+  t.db.prepare('update productos set para = ? where id = ?').run(para, id);
+  return id;
+};
+const buscadas = (t: Tienda) => t.sim.de('GET', /domain_discovery/).map((l) => new URL(`https://x${l.ruta}`).searchParams.get('q'));
+
+test('preparar (#558): talla en meses -> la categoría de Bebés va primero y las del título siguen a la vista, con su ruta', () => conML(async (t) => {
+  conRamaBebes(t);
+  const { propuesta: p } = (await t.pedir(`/api/ml/preparar/${ninio(t, 'Niño 12-18 meses')}`, {})).cuerpo;
+  assert.deepEqual(buscadas(t).sort(), ['Pantalon Carters', 'Pantalon Carters bebé']);
+  assert.equal(p.consulta, 'Pantalon Carters bebé');
+  assert.equal(p.categoria_id, 'MLM82390');
+  assert.deepEqual(p.sugerencias.map((s: any) => [s.categoria_id, s.ruta]), [
+    ['MLM82390', 'Bebés › Ropa y Calzado para Bebés'], ['MLM194175', 'Ropa, Bolsas y Calzado'], ['MLM194184', 'Ropa, Bolsas y Calzado › Ropa Deportiva']]);
+}));
+
+test('preparar (#558): talla de niño en años -> la categoría general, y la IA no puede elegir un género de adulto', () => conML(async (t) => {
+  conRamaBebes(t);
+  t.sim.ia = () => ({ GENDER: 'Niñas' });
+  const id = ninio(t, 'Niño 6 años / S');
+  const r = await t.pedir(`/api/ml/preparar/${id}`, {});
+  assert.equal(r.cuerpo.propuesta.categoria_id, 'MLM194175');
+  assert.equal(r.cuerpo.propuesta.consulta, 'Pantalon Carters niño');
+  assert.deepEqual(t.sim.pedidosIA[0].generationConfig.responseSchema.properties.GENDER.enum, ['Niñas', 'Niños', 'Bebés', 'Sin género infantil', '']);
+  assert.equal(atributo(r, 'GENDER').valor_sugerido.nombre, 'Niñas');
+
+  // Cambiar a otra sugerencia (la pantalla devuelve la misma consulta) no pierde las demás.
+  const otra = (await t.pedir(`/api/ml/preparar/${id}`, { categoria_id: 'MLM82390', consulta: 'Pantalon Carters niño' })).cuerpo.propuesta;
+  assert.equal(otra.categoria_id, 'MLM82390');
+  assert.deepEqual(otra.sugerencias.map((s: any) => s.categoria_id), ['MLM194175', 'MLM82390', 'MLM194184']);
+
+  // Lo que gerencia escribe se busca tal cual.
+  t.sim.llamadas = [];
+  await t.pedir(`/api/ml/preparar/${id}`, { consulta: 'overol' });
+  assert.deepEqual(buscadas(t), ['overol']);
+}));
+
+test('preparar (#558): el «para quién» de la pieza llena el género; la ropa de adulto se busca igual que antes', () => conML(async (t) => {
+  conRamaBebes(t);
+  for (const [para, genero] of [['nina', 'Niñas'], ['nino', 'Niños'], ['infantil', 'Sin género infantil'], ['mujer', 'Mujer'], ['adulto', 'Sin género']]) {
+    const g = atributo(await t.pedir(`/api/ml/preparar/${ninio(t, null, para)}`, {}), 'GENDER');
+    assert.deepEqual([g.valor_sugerido.nombre, g.origen], [genero, 'pieza']);
+  }
+  t.sim.llamadas = [];
+  const { propuesta: p } = (await t.pedir(`/api/ml/preparar/${ninio(t, 'M', 'hombre')}`, {})).cuerpo;
+  assert.deepEqual(buscadas(t), ['Pantalon Carters']);
+  assert.equal(p.sugerencias[0].ruta, undefined, 'sin nombres repetidos no se piden rutas');
+}));
 
 test('GTIN desde el UPC: solo con dígito verificador; se completa el cero perdido', () => {
   assert.equal(gtinDe('012345678905'), '012345678905');   // UPC-A
