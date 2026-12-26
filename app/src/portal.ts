@@ -107,6 +107,14 @@ async function hayRegalosLegados(env: Env): Promise<boolean> {
     and not exists (select 1 from dolarones_movimientos m where m.lote_id = l.id and m.tipo = 'reemplazo') limit 1`).first();
 }
 
+// Registros por red de origen (#748): el portal manda el utm_source con que llegó la persona. Lista cerrada: solo se guarda evento y red.
+const REDES: Record<string, string> = { meta: 'meta', facebook: 'meta', instagram: 'meta', fb: 'meta', ig: 'meta', tiktok: 'tiktok', whatsapp: 'whatsapp' };
+export function redDeOrigen(v: unknown): string {
+  const limpio = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  if (!limpio) return 'directo';
+  return Object.hasOwn(REDES, limpio) ? REDES[limpio] : 'otro';
+}
+
 export async function registro(request: Request, env: Env, auth: Identidad): Promise<Response> {
   const ahora = new Date();
   if (!promocionAbierta(env)) return json({ error: 'Registro no disponible.' }, 503);
@@ -120,6 +128,7 @@ export async function registro(request: Request, env: Env, auth: Identidad): Pro
   let socio = await socioDe(env, auth);
   // Referido (#489, #1145) o código de familia y amigos (#631): solo cuenta una membresía nueva. Quien ya existe ignora el código (reintento idempotente).
   let alta: { referenteId: string | null } | null = null;
+  let nuevo = false;
   if (!socio && body.referido_codigo) {
     const revision = await revisarCodigo(env, body.referido_codigo, auth, ahora);
     if (!revision.ok) return json({ error: revision.error }, revision.status);
@@ -146,6 +155,7 @@ export async function registro(request: Request, env: Env, auth: Identidad): Pro
         .bind(id, nombre, auth.telefono,
           env.BASES_APROBADAS_VERSION, ahora.toISOString(), ahora.toISOString(), auth.uid),
         ...(alta ? sentenciasDeAlta(env, { nuevoId: id, referenteId: alta.referenteId, ahora }) : [])]);
+      nuevo = true;
     } catch (error) {
       socio = await cliente(env, auth.uid);
       if (!socio) {
@@ -157,6 +167,8 @@ export async function registro(request: Request, env: Env, auth: Identidad): Pro
       alta = null;
     }
   }
+  // #748: una membresía nueva cuenta una vez; un reintento o quien ya era socio, no. Medir nunca rompe el registro.
+  if (nuevo) try { env.EVENTOS?.writeDataPoint({ blobs: ['registro_portal', redDeOrigen(body.origen)], indexes: ['registro_portal'] }); } catch { /* sin medición */ }
   socio = (await cliente(env, auth.uid))!;
   // #611: sin PREMIOS_APERTURA=si no se otorgan premios nuevos (los ya otorgados se respetan).
   if (env.PREMIOS_APERTURA === 'si' && !await premioActual(env, socio.id)) await premio(env, 'online', socio.id, ahora);
