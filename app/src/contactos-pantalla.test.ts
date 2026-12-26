@@ -194,3 +194,9 @@ test('#1161 (WA-20): las tiendas de la pantalla salen de cuentas.ts por la API, 
   for (const { nombre } of Object.values(TIENDAS)) assert.ok(!html.includes(nombre), nombre);
   assert.match(html, /ponerTiendas\(cuerpo\.tiendas\)/);
 });
+
+test('#1045: la recuperación de una sola vez ya se retiró: ni botón en la pantalla ni ruta en el servidor', async () => {
+  const t = await abrir(false);
+  try { assert.equal((await t.pedir('/api/contactos/importar', {})).status, 404); } finally { t.db.close(); }
+  assert.doesNotMatch(readFileSync(new URL('../public/contactos.html', import.meta.url), 'utf8'), /recuperar|contactos\/importar/i);
+});
