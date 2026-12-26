@@ -4773,7 +4773,7 @@ function vigilarError(el) {
 }
 for (const id of ['estado-red', 'aviso', 'socio-info', 'whatsapp-estado', 'descuento-estado', 'descuento-tope', 'comprobante-aviso', 'clave-error', 'lista-tickets', 'cupon-aviso', 'libre-error',
   'pendientes', 'reloj', 'impresora-estado', 'impresiones-aviso', 'rechazadas', 'avisos-msg', 'camara-info', 'retiro-aviso', 'corte-aviso-cajon', 'corte-aviso', 'corte-aviso-resultado',
-  'dev-aviso', 'ticket-aviso', 'entrada-estado', 'dlg-alta-sinred']) vigilarError(document.getElementById(id));
+  'dev-aviso', 'ticket-aviso', 'entrada-estado', 'dlg-alta-sinred', 'point-texto']) vigilarError(document.getElementById(id));
 // Dos avisos no están desde el principio: el de la aprobación con PIN (se arma con el ticket) y el del cuadro «¿Quién cobra?» (lo arma cajero.js).
 new MutationObserver(() => document.querySelectorAll('#ticket-contenido .aviso-aprobacion').forEach(vigilarError)).observe(document.getElementById('ticket-contenido'), { childList: true, subtree: true });
 new MutationObserver(() => vigilarError(document.getElementById('cajero-aviso'))).observe(document.body, { childList: true });

@@ -1845,9 +1845,11 @@ export const MENSAJES = [
   ['devolver-dinero-con-el-dueno', 'srv-devoluciones', 'Devolver dinero necesita la aprobación', 'El ticket cambió desde que se pidió la devolución'],
   ['devolver-dinero-con-el-dueno', 'caja', 'no se devolvió nada. Ofrece el cupón.'],
   ['devolver-una-pieza', 'srv-devoluciones', 'Esta compra tiene más de 7 días'],
+  ['devolver-una-pieza', 'srv-cancelaciones', 'devuelve lo que queda pieza por pieza'],
   ['cancelar-despues-de-5-minutos', 'srv-cancelaciones', 'necesita aprobación del supervisor o de gerencia', 'Pasó el corte: vuelve a pedirla.', 'Pasó el día de la tienda: vuelve a pedirla.'],
   ['cancelar-despues-de-5-minutos', 'caja', 'Gerencia rechazó la cancelación'],
-  ['corregir-forma-de-pago', 'srv-correcciones', 'ya entró a un corte de caja', 'Solo se corrigen ventas de hoy.', 'Cancela la venta y vuelve a cobrarla.', 'cancela la venta y vuelve a cobrarla por transferencia', 'lo hace gerencia', 'Ese ticket es de otra tienda: corrígelo'],
+  ['corregir-forma-de-pago', 'srv-correcciones', 'ya entró a un corte de caja', 'Solo se corrigen ventas de hoy.', 'Cancela la venta y vuelve a cobrarla.', 'cancela la venta y vuelve a cobrarla por transferencia', 'lo hace gerencia', 'Ese ticket es de otra tienda: corrígelo',
+    'corrígelo desde esa caja', 'Un ticket mixto no se corrige', 'no hay forma de pago que corregir', 'su forma de pago ya no se puede corregir'],
   ['corregir-forma-de-pago', 'caja', 'Sin red: no se pudo confirmar la corrección.', 'No se pudo corregir la forma de pago.'],
 
   // Dinero del cajón y corte
