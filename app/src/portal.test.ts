@@ -1436,3 +1436,50 @@ test('#1201 sin CORS fuera de la lista: otra ruta, método, origen o sin Origin'
     assert.equal((await p.pedirComo('/api/portal/config', 'GET', { origen: 'https://portal.prueba' })).status, 200);
   } finally { p.cerrar(); }
 });
+
+// #748: registros por red de origen. Solo evento y red; una membresía nueva cuenta una vez.
+test('#748 un registro nuevo deja un punto con su red; el reintento y quien ya era socio no cuentan', async () => {
+  const p = portalDePrueba();
+  const puntos: { blobs: string[]; indexes: string[] }[] = [];
+  (p.env as any).EVENTOS = { writeDataPoint: (x: never) => { puntos.push(x); } };
+  const alta = (n: number, origen?: unknown) => p.llamar('/api/portal/registro', token(`u${n}`, `+52444111${1000 + n}`), {
+    nombre: 'Cliente', acepta_bases: true, declara_mayor_edad: true, bases_version: 'prueba-1', ...(origen === undefined ? {} : { origen }) }, 'POST');
+  try {
+    const casos: [unknown, string][] = [['tiktok', 'tiktok'], ['Meta ', 'meta'], ['facebook', 'meta'], ['ig', 'meta'], ['whatsapp', 'whatsapp'],
+      ['google', 'otro'], ['constructor', 'otro'], [undefined, 'directo'], ['', 'directo'], [7, 'directo']];
+    for (const [i, [origen]] of casos.entries()) assert.equal((await alta(i, origen)).status, 200, String(origen));
+    assert.deepEqual(puntos, casos.map(([, red]) => ({ blobs: ['registro_portal', red], indexes: ['registro_portal'] })));
+    // Reintento de la misma cuenta: idempotente y sin otro punto.
+    assert.equal((await alta(0, 'tiktok')).status, 200);
+    // Un registro rechazado tampoco cuenta.
+    assert.equal((await p.llamar('/api/portal/registro', token('x', '+524441119999'), { nombre: 'X', origen: 'tiktok' }, 'POST')).status, 400);
+    assert.equal(puntos.length, casos.length);
+  } finally { p.cerrar(); }
+});
+
+test('#748 si la medición falla o no existe, el registro se completa igual', async () => {
+  const p = portalDePrueba();
+  try {
+    (p.env as any).EVENTOS = { writeDataPoint: () => { throw new Error('sin cuota'); } };
+    assert.equal((await p.registrar('a', '+524441112222')).status, 200);
+    (p.env as any).EVENTOS = undefined;
+    assert.equal((await p.registrar('b', '+524441113333')).status, 200);
+    assert.equal(p.db.prepare('select count(*) n from clientes where auth_uid is not null').get()!.n, 2);
+  } finally { p.cerrar(); }
+});
+
+test('#748 el portal recuerda el utm_source en la pestaña y lo manda al registrarse', () => {
+  const js = readFileSync(new URL('../public/portal.js', import.meta.url), 'utf8');
+  const trozo = js.slice(js.indexOf("const ORIGEN = 'origen-visita';"), js.indexOf('// Catálogo (#649, D7, #1016)'));
+  const abrir = (search: string, almacen: unknown) => new Function('location', 'sessionStorage', `${trozo}; return origenVisita;`)({ search }, almacen);
+  const guardado = new Map<string, string>();
+  const pestana = { getItem: (k: string) => guardado.get(k) ?? null, setItem: (k: string, v: string) => { guardado.set(k, v); } };
+  assert.equal(abrir('', pestana), '');
+  assert.equal(abrir('?utm_source=tiktok&utm_medium=paid', pestana), 'tiktok');
+  assert.equal(abrir('', pestana), 'tiktok');   // recargó o volvió sin la etiqueta
+  assert.equal(abrir('?utm_source=meta', pestana), 'meta');
+  const sinAlmacen = { getItem: () => { throw new Error('bloqueado'); }, setItem: () => { throw new Error('bloqueado'); } };
+  assert.equal(abrir('?utm_source=tiktok', sinAlmacen), 'tiktok');
+  assert.equal(abrir('', sinAlmacen), '');
+  assert.match(js, /\(origenVisita \? \{ origen:origenVisita \} : \{\}\)/);
+});

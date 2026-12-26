@@ -59,6 +59,13 @@ function guardarReferido(codigo) {
   }
   $('referido').value = referidoPendiente();
 }
+// Red de origen (#748): el utm_source del anuncio se recuerda en esta pestaña hasta registrarse. Solo dice de qué red llegó la visita.
+const ORIGEN = 'origen-visita';
+let origenVisita = new URLSearchParams(location.search).get('utm_source')?.slice(0, 40) ?? '';
+try {
+  if (origenVisita) sessionStorage.setItem(ORIGEN, origenVisita);
+  else origenVisita = sessionStorage.getItem(ORIGEN) ?? '';
+} catch { /* sin almacenamiento: vale lo que trae la URL */ }
 // Catálogo (#649, D7, #1016): una sola sección a ancho completo. Sin sesión va debajo de registro; con sesión, debajo del monedero.
 function ubicarCatalogo(dentroDelMonedero) {
   if (dentroDelMonedero) $('monedero').after($('catalogo'));
@@ -324,7 +331,7 @@ $('registro-form').addEventListener('submit', (e) => {
     const codigo = config.referidos ? $('referido').value.trim() : '';
     const r = await api('registro', { nombre:$('nombre').value, acepta_bases:$('acepta').checked,
       declara_mayor_edad:$('acepta').checked, bases_version:config.bases_version,
-      ...(codigo ? { referido_codigo:codigo } : {}) });
+      ...(codigo ? { referido_codigo:codigo } : {}), ...(origenVisita ? { origen:origenVisita } : {}) });
     guardarReferido(null);
     await cargarCuenta();
     if (r.referido_otorgado) estado('¡Listo! Recibiste ' + d(r.referido_otorgado) + ' por unirte con un código.');

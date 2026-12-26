@@ -325,6 +325,17 @@ GROUP BY dia, tienda, origen, variante
 ORDER BY dia DESC, clics DESC
 ```
 
+**Registros del portal por red (Issue #748).** Cada membresía nueva creada desde el portal deja un punto en el mismo dataset: `blob1` = `registro_portal`, `blob2` = red de origen, `index1` = `registro_portal`. Nada más: ni teléfono, ni cuenta, ni campaña. La red sale del `utm_source` con que se abrió el portal (se recuerda en la pestaña con `sessionStorage`) y el servidor la reduce a una lista cerrada: `meta` (también `facebook`, `instagram`, `fb`, `ig`), `tiktok`, `whatsapp`, `otro` (cualquier otro valor) y `directo` (sin `utm_source`). No cuentan el reintento, quien ya era socio ni el alta hecha en la caja. Un anuncio que no lleva directo al portal, o cuyo enlace no trae `utm_source`, sale como `directo`.
+
+```sql
+-- Registros por día y red, últimos 30 días
+SELECT toStartOfInterval(timestamp, INTERVAL '1' DAY) AS dia, blob2 AS red, SUM(_sample_interval) AS registros
+FROM el_dolaron_eventos
+WHERE blob1 = 'registro_portal' AND timestamp > NOW() - INTERVAL '30' DAY
+GROUP BY dia, red
+ORDER BY dia DESC, registros DESC
+```
+
 **Búsquedas (Issue #1094).** Cada búsqueda de producto deja un punto en el mismo dataset: `blob1` = `busqueda`, `blob2` = superficie, `blob3` = tipo (`texto` o `codigo`), `blob4` = término, `blob5` = cubeta de resultados, `double1` = cuántos resultados, `index1` = `busqueda`. Nada de IP, agente, cuenta, cajero ni identificador de sesión.
 
 - **Superficie** (lista cerrada): `sitio` y `portal` (`/api/catalogo`, según el `Origin` de la petición: `https://eldolaron.com` es `sitio`, lo demás `portal`), `vender`, `inventario` (modo Buscar), `pieza`, `mercadolibre` y `asistente` (`buscarProductos`: el `q` que recibe la herramienta, no el mensaje de la persona). La caja busca en el navegador sobre su copia local y no registra.
