@@ -41,13 +41,17 @@
 // codigo es personal y solo se le dice a la persona de caja al pagar (antes: «no compartas codigos»). Las demas reglas no cambian.
 // Desde esta version, el socio que ya acepto una version anterior acepta la vigente al tocar «Mostrar mi codigo y aceptar las
 // bases» en el portal (portal.ts, POST /api/portal/codigo); el alta nueva sigue con su casilla. El aviso sigue en v3.
+// Version 2026-12-v13, 26 de diciembre de 2026 (Issue #731). Decision de Isaac del 26/12/2026; pendiente del visto bueno del abogado.
+// Cambio respecto a v12: solo el punto 6 ter. Un vale de una compra pagada en parte con Dolarones ya se puede pasar a la cuenta; lo abonado
+// se calcula solo sobre lo pagado en dinero. Vale completo, sin usar, vigente y 2 cada 7 dias no cambian. El aviso sigue en v3.
+// NO SE MERGEA sin la aprobacion del abogado; ajustar entonces la fecha de la linea «Version».
 // OJO: el Worker sirve este texto aunque BASES_APROBADAS_VERSION no cambie (worker.ts: PORTAL_BASES_TEXTO ||= BASES).
 // Esta version se mergea junto con el PR que sube BASES_APROBADAS_VERSION, nunca antes.
 // Viven aqui y no en variables porque Cloudflare limita cada
 // variable a 5 KB. Cambiar este texto exige subir BASES_APROBADAS_VERSION.
 
 export const BASES = `BASES DEL PROGRAMA DOLARONES
-Versión 2026-12-v12, 20 de diciembre de 2026
+Versión 2026-12-v13, 26 de diciembre de 2026
 
 1. Organizador
 María Teresa Ferrusca Pérez, RFC FEPT660329TH4, con nombre comercial El Dolarón, en Jardín Hidalgo 129, Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430.
@@ -91,7 +95,8 @@ Una compra sin socio genera un vale impreso con código de barras por 5 Dolarone
 
 6 ter. Pasar un vale a tu cuenta
 El vale impreso trae un código QR. Al escanearlo con el celular se abre el portal. Si la persona entra o se registra, el vale se cierra y su compra se abona a la cuenta con la tarifa de socio: 10 Dolarones por cada $100 completos pagados en dinero, en lugar de 5. Ejemplo: un vale de 10 Dolarones por una compra de $250 se vuelve 20 Dolarones en la cuenta.
-- Solo se puede pasar un vale completo, sin usar, dentro de sus 30 días de vigencia, y de una compra que no se haya pagado en parte con Dolarones.
+- Solo se puede pasar un vale completo, sin usar y dentro de sus 30 días de vigencia.
+- Si la compra se pagó en parte con Dolarones, solo cuenta la parte pagada en dinero. Ejemplo: una compra de $500 pagada con 50 Dolarones y $450 en dinero abona 40 Dolarones.
 - Lo abonado sigue las reglas del punto 6: se usa a partir del día siguiente a la compra y vence 12 meses después de ella. El vale impreso deja de servir.
 - Cada cuenta puede pasar hasta 2 vales en un periodo de 7 días.
 - El vale es al portador: si otra persona pasa el código a su cuenta primero, el vale ya no se puede usar ni pasar.

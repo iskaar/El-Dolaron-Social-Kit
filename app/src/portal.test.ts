@@ -703,6 +703,61 @@ test('vale de papel a la cuenta (Issue #258): doble, una vez, tope semanal y reg
   } finally { p.cerrar(); }
 });
 
+test('#731 vale de una compra pagada en parte con Dolarones: se pasa y abona solo por lo pagado en dinero; cancelar regresa cada parte', async () => {
+  const p = portalDePrueba();
+  p.env.VALES_ABIERTOS = 'si';
+  try {
+    const vender = async (extra: Record<string, unknown> = {}) => { const r = await p.pedir('/api/ventas', { id: crypto.randomUUID(),
+      lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 25000, caja: 'Caja 1', ...extra });
+      assert.equal(r.status, 201, JSON.stringify(r.cuerpo)); return { id: r.cuerpo.id as string, vale: r.cuerpo.vale_emitido }; };
+    const ta = token('uid-a', '+524441112222');
+    await p.registrar('uid-a', '+524441112222');
+    const restante = (id: string) => (p.db.prepare('select restante from vales_dolarones where id = ?').get(id) as any).restante;
+    // $250: 10 D salen de un vale anterior y $240 en dinero. El vale nuevo es de 10 D; en la cuenta, 20 D por esos $240.
+    const viejo = await vender();
+    const mixta = await vender({ codigo_vale: viejo.vale.codigo, dolarones: 1000, efectivo: 24000 });
+    assert.equal(mixta.vale.importe, 1000);
+    assert.equal((await p.pedir('/api/vales/buscar', { codigo: mixta.vale.codigo })).cuerpo.completo, true);   // la caja ya lo sugiere
+    const r = await p.llamar('/api/portal/vale', ta, { codigo: mixta.vale.codigo }, 'POST');
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(r.body.importe, 2000);
+    // El vale con que se pagó quedó gastado: no se puede pasar.
+    assert.equal(restante(viejo.vale.id), 0);
+    assert.equal((await p.llamar('/api/portal/vale', ta, { codigo: viejo.vale.codigo }, 'POST')).status, 409);
+    // Cancelar: lo abonado sale de la cuenta, el vale viejo recupera lo suyo y el vale pasado no revive.
+    assert.equal((await p.pedir(`/api/ventas/${mixta.id}/cancelar`, { motivo: 'prueba', caja: 'Caja 1' })).status, 200);
+    assert.equal((p.db.prepare('select restante from dolarones_lotes where venta_id = ?').get(mixta.id) as any).restante, 0);
+    assert.deepEqual([restante(viejo.vale.id), restante(mixta.vale.id)], [1000, 0]);
+    assert.equal((await p.llamar('/api/portal/saldo', ta)).body.por_liberar, 0);
+  } finally { p.cerrar(); }
+});
+
+test('#731 lo abonado cuenta solo el dinero: con más Dolarones en el pago, menos centenas completas', async () => {
+  const p = portalDePrueba();
+  p.env.VALES_ABIERTOS = 'si';
+  try {
+    const vender = async (extra: Record<string, unknown> = {}) => { const r = await p.pedir('/api/ventas', { id: crypto.randomUUID(),
+      lineas: [{ producto_id: PRODUCTO, cantidad: 4 }], forma_pago: 'efectivo', efectivo: 100000, caja: 'Caja 1', ...extra });
+      assert.equal(r.status, 201, JSON.stringify(r.cuerpo)); return r.cuerpo.vale_emitido; };
+    const ta = token('uid-a', '+524441112222');
+    await p.registrar('uid-a', '+524441112222');
+    const grande = await vender();   // $1,000: vale de 50 D
+    assert.equal(grande.importe, 5000);
+    // El ejemplo de las bases: $500 pagados con 50 D y $450 en dinero abonan 40 D, no 50.
+    const chico = await vender({ lineas: [{ producto_id: PRODUCTO, cantidad: 2 }], codigo_vale: grande.codigo, dolarones: 5000, efectivo: 45000 });
+    assert.equal((await p.llamar('/api/portal/vale', ta, { codigo: chico.codigo }, 'POST')).body.importe, 4000);
+    // $1,000 pagados con 30 D y $970: 90 D, no 100.
+    const otro = await vender();
+    const mil = await vender({ codigo_vale: otro.codigo, dolarones: 3000, efectivo: 97000 });
+    assert.equal((await p.llamar('/api/portal/vale', ta, { codigo: mil.codigo }, 'POST')).body.importe, 9000);
+  } finally { p.cerrar(); }
+});
+
+test('bases 2026-12-v13 (#731): el vale de una compra pagada en parte con Dolarones sí se pasa', () => {
+  assert.ok(!BASES.includes('de una compra que no se haya pagado en parte con Dolarones'));
+  assert.ok(BASES.includes('Si la compra se pagó en parte con Dolarones, solo cuenta la parte pagada en dinero.'));
+});
+
 test('host público: tope por IP en la API, fotos del catálogo fuera, y HSTS en toda respuesta', async () => {
   const p = portalDePrueba();
   try {
@@ -1274,8 +1329,7 @@ test('bases nuevas (#1195): la caja plegada muestra el texto vigente literal (co
   assert.match(js, /\} else if \(basesPendientes\) \{[\s\S]{0,200}\$\('mostrar-codigo'\)\.focus/);
 });
 
-test('bases 2026-12-v12 (#1195): el código del portal o el de WhatsApp gasta la cuenta y es personal', () => {
-  assert.match(BASES, /^Versión 2026-12-v12, /m);
+test('bases desde la v12 (#1195): el código del portal o el de WhatsApp gasta la cuenta y es personal', () => {
   assert.ok(!BASES.includes('solo con el código de su portal'));
   assert.ok(!BASES.includes('No compartas códigos SMS, tu sesión ni el código de barras'));
   assert.ok(BASES.includes('el socio gasta los Dolarones de su cuenta con un código de un solo uso: el que muestra en caja desde su portal o, si no puede entrar al portal, un código de seis dígitos que en caja se le manda por WhatsApp al teléfono registrado en su cuenta'));
