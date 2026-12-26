@@ -144,8 +144,8 @@
   #ticket { flex: 1; overflow-y: auto; margin-top: 4px; }
   .renglon { display: grid; grid-template-columns: 64px 1fr 52px 90px 32px; gap: 8px; align-items: center;
     padding: 9px 4px; border-bottom: 1px solid var(--linea); }
-  /* El cajero compara la foto con lo que tiene en la mano: etiqueta en la prenda equivocada (Issue #358). */
-  .renglon .foto { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; background: #eef1f6; display: block; }
+  /* El cajero compara la foto con lo que tiene en la mano: etiqueta en la prenda equivocada (Issue #358). Tocarla alterna la oficial y la de la tienda (#513). */
+  .renglon .foto { cursor: pointer; width: 64px; height: 64px; object-fit: cover; border-radius: 6px; background: #eef1f6; display: block; }
   .renglon .nombre { font-size: 15px; }
   .renglon .codigo { font-size: 11px; color: #78839a; font-family: ui-monospace, monospace; }
   .renglon .importe { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -1453,7 +1453,7 @@ function pintar() {
   const reciente = (l) => l.tocada && edad(l) >= 0 && edad(l) < 1600;
   $('ticket').innerHTML = ordenEnPantalla(lineas).map((i) => { const l = lineas[i]; return `
     <div class="renglon${l.sin_existencia ? ' sin-existencia' : ''}${reciente(l) ? ' nuevo' : ''}"${reciente(l) ? ` style="animation-delay:-${edad(l)}ms"` : ''}>
-      ${l.producto_id ? `<img class="foto" src="/api/foto/${encodeURIComponent(l.producto_id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div></div>'}
+      ${l.producto_id ? `<img class="foto" src="/api/foto/${encodeURIComponent(l.producto_id)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'" onclick="this.src=this.src.endsWith('?propia=1')?this.src.slice(0,-9):this.src+'?propia=1'" title="Toca para ver la foto de la tienda o la oficial">` : '<div></div>'}
       <div><div class="nombre">${escapar(l.nombre)}</div><div class="codigo">${escapar(l.codigo)}${l.precio_lista > l.precio ? ` · Descuento, antes <s>${pesos(l.precio_lista)}</s>` : ''}${l.en_mano ? ' · <b class="en-mano">Sin existencia en el sistema</b>' : ''}${l.del_bulto ? ` · <b class="en-mano">Viene del bulto ${escapar(l.del_bulto.folio)} sin recibir</b>` : ''}${l.caja_mayoreo ? ' · Caja de mayoreo: se entrega completa' : ''}</div></div>
       <div>x${l.cantidad}</div>
       <div class="importe">${pesos(l.precio * l.cantidad)}</div>

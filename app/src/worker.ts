@@ -10,7 +10,8 @@ import { fichaDeManifiesto, normalizarUpc, precioListaMxn, type FichaManifiesto 
 import { decodificarNombre } from './nombre.ts';
 import { codigoLeido, SIN_CODIGO } from '../public/upc.js';
 import { ESTADOS } from '../public/estados.js';
-import { guardarImagenComoFoto, imagenGuardada, procesarRellenoImagenes, procesarRellenoUpcitemdb, registrarUpcDesconocido, rutaImagenUpc, rutaImagenPieza } from './imagenes-upc.ts';
+import { guardarImagenComoFoto, imagenGuardada, procesarFotosOficiales, procesarRellenoImagenes, procesarRellenoUpcitemdb, registrarUpcDesconocido, rutaImagenUpc, rutaImagenPieza } from './imagenes-upc.ts';
+import { COLUMNAS_FOTO, TIENE_OFICIAL, abrirFoto, reevaluarFotoOficial, type FotosDePieza } from './foto-oficial.ts';
 import { PARA_QUIEN, PARA_Y_CALZADO, PRENDAS_ROPA, PRECIOS_ROPA, nombreRopa, partesDeNombre, paqueteValido } from '../public/ropa.js';
 import { procesarColaParaQuien, procesarColaRopa, rutaRopaAdmin } from './ropa-ia.ts';
 import { calcularPrecio, ajustarManual, esDestinoBanda, prefijoParaFamilia, MONTOS_BANDA, montosBandaActivos, parsearMontosExtra, type Destino } from './precio.ts';
@@ -158,7 +159,7 @@ export function permitidaParaVendedor(pathname: string, metodo: string): boolean
   if (pathname === '/api/ml/piso/mias' && metodo === 'GET') return true;
   if (pathname === '/api/ml/piso/quitar' && metodo === 'POST') return true;
   if (pathname === '/api/piezas' || /^\/api\/piezas\/[^/]+$/.test(pathname) || /^\/api\/foto\/[^/]+$/.test(pathname)) return metodo === 'GET';
-  if (/^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar|solicitud-precio)$/.test(pathname)) return metodo === 'POST';
+  if (/^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar|solicitud-precio|foto-principal)$/.test(pathname)) return metodo === 'POST';
   // Precios por revisar (#451): el servidor exige el rol de dueño para listar y resolver.
   if (pathname === '/api/solicitudes-precio') return metodo === 'GET';
   if (/^\/api\/solicitudes-precio\/[^/]+$/.test(pathname)) return metodo === 'POST';
@@ -381,6 +382,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
       if (!guardada.existente && !existente?.foto_key) {
         await subirFoto();
         await env.DB.prepare("update productos set foto_key = ? where id = ? and foto_key = ''").bind(fotoKey, guardada.id).run();
+        await reevaluarFotoOficial(env, guardada.id);
       }
     }
     return respuesta;
@@ -395,7 +397,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
       and (? = 0 or (por_aprobar = 1 and capturado_por = ?))`)
       .bind(fotoKey, new Date().toISOString(), id, porAprobar, correo)
       .run();
-    if (meta.changes) { await subirFoto(); await reiniciarRecorte(env, id); await reiniciarPortada(env, id); }
+    if (meta.changes) { await subirFoto(); await reevaluarFotoOficial(env, id); await reiniciarRecorte(env, id); await reiniciarPortada(env, id); }
     if (meta.changes > 0) return json({ id });
   }
 
@@ -468,6 +470,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
 
   // Si descartaron la pieza mientras tanto, la foto recién subida no se queda sin fila.
   await subirFoto();
+  await reevaluarFotoOficial(env, id);
   // Después de subir la foto: una portada que se esté generando ya ve la foto nueva y se descarta sola.
   await reiniciarPortada(env, id);
   const descartada = await env.DB.prepare("select id, estado_analisis, stock, codigo from productos where id = ? and estado_analisis = 'descartado'").bind(id).first<{ codigo: string | null }>();
@@ -2960,32 +2963,36 @@ const ELEGIBLE_MARKETPLACE = `stock >= 1 and sin_inventario = 0 and precio > 0 a
   and foto_key = 'fotos/' || id || '.jpg' and estado_analisis = 'listo' and id != ? and propietario = 'dolaron'`;
 
 async function marketplace(env: Env): Promise<Response> {
+  // #513: `foto_tienda` = hay una imagen oficial y además la foto de la tienda; la pantalla ofrece las dos.
   const { results } = await env.DB.prepare(`select id, codigo, nombre, categoria, marca, precio,
-    estado_fisico, estado_analisis, destino, stock, sin_inventario, foto_key from productos
+    estado_fisico, estado_analisis, destino, stock, sin_inventario, foto_key, ${TIENE_OFICIAL} as foto_tienda from productos p
     where ${ELEGIBLE_MARKETPLACE} order by nombre`).bind(RETENIDO_MARKETPLACE).all();
   const respuesta = json({ products: results, updated_at: new Date().toISOString() });
   respuesta.headers.set('cache-control', 'no-store');
   return respuesta;
 }
 
-async function fotoMarketplace(id: string, env: Env): Promise<Response> {
+async function fotoMarketplace(id: string, env: Env, propia: boolean): Promise<Response> {
   if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
   const producto = await env.DB.prepare(`select id from productos where ${ELEGIBLE_MARKETPLACE} and id = ?`)
     .bind(RETENIDO_MARKETPLACE, id).first();
   if (!producto) return json({ error: 'Pieza no disponible para Marketplace.' }, 404);
-  const respuesta = await servirFoto(id, env);
+  const respuesta = await servirFoto(id, env, propia);
   respuesta.headers.set('cache-control', 'no-store');
   return respuesta;
 }
 
-async function servirFoto(id: string, env: Env): Promise<Response> {
+/** #513: la oficial si la pieza la enseña primero; `propia` (?propia=1) pide siempre la de la tienda (Mercado Libre, recortes y comparar con la pieza en la mano). */
+async function servirFoto(id: string, env: Env, propia: boolean): Promise<Response> {
   if (!UUID.test(id)) {
     return json({ error: 'Identificador invalido.' }, 400);
   }
-  if (await env.DB.prepare("select id from productos where id = ? and estado_analisis = 'descartado'").bind(id).first()) {
+  const p = await env.DB.prepare(`select p.estado_analisis, ${COLUMNAS_FOTO} from productos p where p.id = ?`).bind(id).first<FotosDePieza & { estado_analisis: string }>();
+  if (p?.estado_analisis === 'descartado') {
     return json({ error: 'Foto no encontrada.' }, 404);
   }
-  const objeto = await env.FOTOS.get(`fotos/${id}.jpg`);
+  const fotoKey = `fotos/${id}.jpg`;   // y no `p.foto_key`: durante un alta la foto puede estar en R2 antes que en la fila
+  const objeto = p ? await abrirFoto(env, { ...p, foto_key: fotoKey }, propia) : await env.FOTOS.get(fotoKey);
   if (!objeto) {
     return json({ error: 'Foto no encontrada.' }, 404);
   }
@@ -3099,7 +3106,7 @@ async function rutaRevendedora(request: Request, env: Env, url: URL, ctx: Execut
     const id = foto[1] ?? foto[2];
     if (!lectura) return json({ error: 'Método no permitido.' }, 405);
     if (!await env.DB.prepare("select id from productos where id = ? and propietario = 'dolaron'").bind(id).first()) return json({ error: 'Foto no encontrada.' }, 404);
-    return foto[1] ? await servirFoto(id, env) : (await rutaRecortesAdmin(request, env, pathname)) ?? json({ error: 'Ruta no encontrada.' }, 404);
+    return foto[1] ? await servirFoto(id, env, new URL(request.url).searchParams.get('propia') === '1') : (await rutaRecortesAdmin(request, env, pathname)) ?? json({ error: 'Ruta no encontrada.' }, 404);
   }
   // #1161: la frase de venta usa el modelo de IA elegido en /cm, como en el host del personal.
   const envVender = pathname === '/api/vender/descripcion' ? await aplicarOverridesEnv(env) : env;
@@ -3556,12 +3563,12 @@ export default {
       const fotoMarket = pathname.match(/^\/api\/marketplace\/foto\/([^/]+)$/);
       if (pathname === '/api/marketplace' || fotoMarket) {
         if (request.method !== 'GET') return json({ error: 'Metodo no permitido.' }, 405);
-        return fotoMarket ? await fotoMarketplace(fotoMarket[1], env) : await marketplace(env);
+        return fotoMarket ? await fotoMarketplace(fotoMarket[1], env, url.searchParams.get('propia') === '1') : await marketplace(env);
       }
 
       const foto = pathname.match(/^\/api\/foto\/([^/]+)$/);
       if (foto) {
-        return await servirFoto(foto[1], env);
+        return await servirFoto(foto[1], env, url.searchParams.get('propia') === '1');
       }
 
       if (pathname === '/api/calibracion' && request.method === 'PUT') {
@@ -3930,6 +3937,8 @@ export default {
     ctx.waitUntil(procesarPortadas(env).catch((error) => console.error(JSON.stringify({ mensaje: 'portadas fallidas', error: String(error).slice(0, 200) }))));
     // #718: UPCitemdb va después, para no competir con el relleno de las referencias de Target.
     ctx.waitUntil(procesarRellenoImagenes(env).then(() => procesarRellenoUpcitemdb(env)).catch((error) => console.error(JSON.stringify({ mensaje: 'relleno de imágenes fallido', error: String(error).slice(0, 200) }))));
+    // #513: imagen oficial primero (apagado por omisión). Aparte: puede descargar de Target y un fallo no frena al relleno.
+    ctx.waitUntil(procesarFotosOficiales(env).catch(fallo('fotos oficiales fallidas')));
     // Piezas que se quedaron en `pendiente` y fotos/recortes de R2 sin pieza (#481).
     ctx.waitUntil(rescatarPendientes(env).catch((error) => console.error(JSON.stringify({ mensaje: 'rescate de pendientes fallido', error: String(error).slice(0, 200) }))));
     // Logros de las empleadas (#752): una vez al dia, 03:00 de la tienda. Idempotente.

@@ -91,6 +91,7 @@ const DEFAULTS_CONFIG: Record<string, string> = {
   ropa_ia_activo: '0',
   para_ia_activo: '0',
   recortes_activo: '0',
+  foto_oficial_activo: '0',
   portadas_activo: '0',
   portadas_aprobacion: '1',
   portadas_tope_diario: '100',
@@ -286,7 +287,7 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
       ? { ok: true, valor }
       : { ok: false, error: 'ml_tipo_publicacion inválido.' };
   }
-  if (['ropa_ia_activo', 'para_ia_activo', 'recortes_activo', 'portadas_activo', 'portadas_aprobacion'].includes(clave)) {
+  if (['ropa_ia_activo', 'para_ia_activo', 'recortes_activo', 'foto_oficial_activo', 'portadas_activo', 'portadas_aprobacion'].includes(clave)) {
     const b = bandera01(valor);
     return b ? { ok: true, valor: b } : { ok: false, error: `${clave} debe ser 0 o 1.` };
   }
