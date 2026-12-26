@@ -780,7 +780,7 @@ export const ESCENARIOS = [
     palabras: ['cupón', 'cortesía', 'regalo', 'vale manual', 'dolarones de regalo', 'emitir cupón'],
     pasos: [
       'Abajo en el cobro abre «Más opciones» y luego «Cupón de Dolarones (lo autoriza gerencia)».',
-      'Escribe cuántos Dolarones (hasta 200 D por cliente; más que eso, solo gerencia en persona) y el «Motivo (obligatorio)».',
+      'Escribe cuántos Dolarones (hasta 200 D por cliente; más que eso, solo si gerencia lo aprueba) y el «Motivo (obligatorio)».',
       'Toca «Pedir cupón a gerencia». Puedes seguir cobrando mientras contesta.',
       'Cuando gerencia lo aprueba, el cupón se imprime solo en tu caja: entrégalo. Vence en 30 días.',
       'Si gerencia está ahí, abre «O emitirlo aquí con PIN de gerencia»: que elija su nombre, escriba su «PIN de gerencia» y toque «Emitir e imprimir cupón».',
