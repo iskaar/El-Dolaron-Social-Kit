@@ -3260,6 +3260,7 @@ $('vale-por-folio').addEventListener('click', () => reimprimirValeDeVenta($('val
 let idCuponManual = null;
 $('cupon-manual').addEventListener('toggle', async () => {
   if (!$('cupon-manual').open) return;
+  revisarDevoluciones();   // los pedidos de esta caja, con «Quitar solicitud» o «Imprimir cupón»
   try {
     const r = await fetch('/api/descuentos/duenos');
     const duenos = r.ok ? await r.json() : [];
@@ -4806,6 +4807,7 @@ await sincronizar();
 await reconectarImpresora();
 pintarImpresora();
 revisarDevoluciones();   // #837: las devoluciones de dinero que esta caja pidio y siguen esperando (o ya respondieron) tras recargar
+$('caja-nombre').addEventListener('change', () => revisarDevoluciones());   // #1241: los cupones pedidos son de cada caja
 $('codigo').focus();
 </script>
 <dialog id="dialogo-guia" aria-labelledby="guia-titulo" style="width:min(760px,96vw);height:min(90vh,900px)">
