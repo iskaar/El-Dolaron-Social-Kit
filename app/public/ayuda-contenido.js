@@ -273,7 +273,7 @@ export const ESCENARIOS = [
       'Toca «Agregar al ticket»: sale un renglón que empieza con Sin etiqueta (por ejemplo, Sin etiqueta: Bocina) y lleva ese precio.',
       'Cobra como siempre: efectivo, tarjeta o transferencia.',
     ],
-    ojo: 'El precio lo escribes tú: de $1 a $20,000, y no lleva descuento de Buen Fin. Cada vez que tocas el botón sale un renglón nuevo, aunque sean dos piezas iguales. Si la pieza sí está en el sistema o es de banda, cóbrala por su código.',
+    ojo: 'El precio lo escribes tú: de $1 a $20,000, y no lleva descuento de Buen Fin. Cada vez que tocas el botón sale un renglón nuevo, aunque sean dos piezas iguales. Cada venta así le avisa a gerencia. Si la pieza sí está en el sistema o es de banda, cóbrala por su código.',
     si_no: 'Si no sabes cuánto cuesta, no inventes un precio: llama al encargado.',
     ver: ['pieza-sin-etiqueta', 'bandas-de-precio'],
     pantalla: 'caja',

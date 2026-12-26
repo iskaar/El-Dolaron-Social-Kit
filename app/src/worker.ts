@@ -32,6 +32,7 @@ import { rutaPush } from './push.ts';
 import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
+import { avisarSinEtiqueta, listarSinEtiqueta } from './venta-sin-etiqueta.ts';
 import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
 import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
@@ -2542,6 +2543,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // #1134: una venta de cajas de mayoreo no mueve existencia: no hay nada que conciliar.
   if (tienda === TIENDA_CENTRAL && !cajas) ctx.waitUntil(conciliarSeguro(env, { productoIds: preparado.lineas.filter((l) => !l.sinInventario).map((l) => l.producto_id) }));
   if (marcas.length) ctx.waitUntil(avisarEnMano(env, request, id));
+  if (idsPedidos.includes(LIBRE_ID)) ctx.waitUntil(avisarSinEtiqueta(env, request, id));   // #947
   const respuesta = json({
     id, total, descuento, dolarones, imprimir_en:imprimirEn, cambio: Math.max(0, efectivo - aPagar), ganados: recompensa.ganados, referido_liberado: recompensa.referido ?? 0, bono_promo: recompensa.bono_promo ?? 0,
     // #1069: el bono depende del cupo y de "una vez por socio", que se deciden en el batch: se avisa lo que quedó escrito, no lo esperado.
@@ -3693,6 +3695,7 @@ export default {
       if (pathname === '/api/ventas-rechazadas' && request.method === 'GET') return await listarRechazadas(env);
       // #832: lo vendido con la pieza «en la mano»; solo lectura y solo el dueño (permiso() por omisión).
       if (pathname === '/api/ventas-sin-existencia' && request.method === 'GET') return await listarEnMano(env);
+      if (pathname === '/api/ventas-sin-etiqueta' && request.method === 'GET') return await listarSinEtiqueta(env);   // #947: igual, solo gerencia
       const resolverRechazo = pathname.match(/^\/api\/ventas-rechazadas\/([^/]+)\/resolver$/);
       if (resolverRechazo && request.method === 'POST') return await resolverRechazada(resolverRechazo[1], request, env, correo);
 
