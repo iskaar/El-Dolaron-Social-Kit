@@ -19,7 +19,8 @@ import { saldo, canjeDeCuentaPendiente, bonoDeReinauguracion } from './dolarones
 import { sentenciasDeReverso } from './reversos.ts';
 import { TICKET_CON_ANTICIPO } from './pedidos.ts';
 import { datosCorreccion } from './correcciones-pago.ts';
-import { insertarSolicitud, aprobadorConPin, aprobadoresDeDinero, devolucionPendiente, cancelacionPendiente, HAY_DEVOLUCION } from './cancelaciones.ts';
+import { insertarSolicitud, aprobadorConPin, aprobadoresDeDinero, devolucionPendiente, cancelacionPendiente, HAY_DEVOLUCION,
+  vencerCupones, aprobarEnLote, yaResuelta, rechazarSolicitud, CUPON_VENCIDO } from './cancelaciones.ts';
 import { delDia, hoyTienda } from './reportes.ts';
 import { leerUsuario, apruebaDinero, TIENDA_CENTRAL, TIENDAS, esTienda, tiendaDeCaja } from './cuentas.ts';
 import { avisarDueno } from './avisos.ts';
@@ -329,17 +330,18 @@ export async function resolverDevolucion(env: Env, id: string, aprobar: boolean,
   const solicitud = await env.DB.prepare('select correo, justificacion, datos, creado_en from solicitudes where id = ?')
     .bind(id).first<{ correo: string; justificacion: string; datos: string; creado_en: string }>();
   if (!solicitud) return json({ error: 'La solicitud no existe.' }, 404);
+  if (JSON.parse(solicitud.datos).en_cupon) return resolverDevolucionEnCupon(env, id, aprobar, dueno, solicitud);
   const marcar = (estado: string) => env.DB.prepare(
     `update solicitudes set estado = ?, resuelto_en = ?, resuelto_por = ? where id = ? and estado = 'pendiente'`,
   ).bind(estado, new Date().toISOString(), dueno, id);
-  const yaResuelta = () => json({ error: 'Otra persona ya la resolvió.' }, 409);
+  const otraLaResolvio = () => json({ error: 'Otra persona ya la resolvió.' }, 409);
   if (!aprobar) {
-    if (!(await marcar('rechazada').run()).meta.changes) return yaResuelta();
+    if (!(await marcar('rechazada').run()).meta.changes) return otraLaResolvio();
     return json({ id, estado: 'rechazada' });
   }
   // ponytail: entre reclamar y escribir no hay transaccion (igual que resolverCancelacion); si el Worker muere en ese
   // hueco queda aprobada sin devolver y se ve en /cuentas como aprobada (la caja no la da por hecha sin su devolucion: listarSolicitudes).
-  if (!(await marcar('aprobada').run()).meta.changes) return yaResuelta();
+  if (!(await marcar('aprobada').run()).meta.changes) return otraLaResolvio();
   // Un 4xx al aprobar es definitivo (el ticket ya no es el que se pidio): queda RECHAZADA con la razon, no pendiente, para que deje de
   // frenar el ticket y la venta «en la mano»; la caja la ve rechazada y la vuelve a pedir. Una excepcion (D1 caido) si la regresa a pendiente.
   const rechazar = async (r: Resultado): Promise<Response> => {
@@ -378,11 +380,16 @@ export async function resolverDevolucion(env: Env, id: string, aprobar: boolean,
  */
 export async function retirarSolicitud(ventaId: string, request: Request, env: Env, correo: string): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as { id?: unknown };
-  const id = String(cuerpo.id ?? '');
-  if (!UUID.test(ventaId) || !UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
+  if (!UUID.test(ventaId)) return json({ error: 'Identificador invalido.' }, 400);
+  return retirar(ventaId, String(cuerpo.id ?? ''), env, correo);
+}
+
+/** `ventaId` null: un cupón de monto libre (#1241), que no es de ningún ticket. */
+export async function retirar(ventaId: string | null, id: string, env: Env, correo: string): Promise<Response> {
+  if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
   // #1161: también la cancelación completa pedida a distancia (DIN-04).
-  const fila = await env.DB.prepare(`select correo, estado, json_extract(datos, '$.venta_id') as venta_id from solicitudes where id = ? and tipo in ('devolucion', 'cancelacion')`)
-    .bind(id).first<{ correo: string; estado: string; venta_id: string }>();
+  const fila = await env.DB.prepare(`select correo, estado, json_extract(datos, '$.venta_id') as venta_id from solicitudes where id = ? and tipo in ('devolucion', 'cancelacion', 'cupon')`)
+    .bind(id).first<{ correo: string; estado: string; venta_id: string | null }>();
   if (!fila || fila.venta_id !== ventaId) return json({ error: 'La solicitud no existe.' }, 404);
   const usuario = await leerUsuario(env, correo);
   if (fila.correo !== correo && !(usuario && apruebaDinero(usuario.roles))) return json({ error: 'Solo quien la pidió la puede retirar.' }, 403);
@@ -398,19 +405,23 @@ export async function retirarSolicitud(ventaId: string, request: Request, env: E
  * Las solicitudes de devolucion de dinero de esta caja (pedidas por quien tiene la sesion o desde esta caja): las pendientes y las resueltas
  * en las ultimas 24 horas. La caja la pregunta al cargar y mientras espera, asi no depende de una ventana abierta ni de la memoria de la pagina.
  * `hecha`: existe la devolucion con el mismo id; una `aprobada` sin ella NO esta hecha.
+ * `conCupones` (?cupones=1, la caja de #1241): además los cupones pedidos a gerencia, solo los de ESTA caja, que es donde se imprimen; `hecha` = ya existe el cupón.
  */
-export async function listarSolicitudes(env: Env, correo: string, caja: string, conCancelaciones = false): Promise<Response> {
+export async function listarSolicitudes(env: Env, correo: string, caja: string, conCancelaciones = false, conCupones = false): Promise<Response> {
+  if (conCupones) await vencerCupones(env);
   const desde = new Date(Date.now() - 86_400_000).toISOString();
   // #1161 (DIN-04): con `conCancelaciones` (la caja nueva lo pide con ?cancelaciones=1) vienen tambien las cancelaciones completas, con `tipo`;
   // una cancelacion `hecha` es la que dejo la venta cancelada. Sin el parametro la respuesta es la de siempre (cajas con la pagina vieja).
   const { results } = await env.DB.prepare(
     `select s.id, s.tipo, s.estado, s.creado_en, s.resuelto_en, json_extract(s.datos, '$.venta_id') as venta_id, json_extract(s.datos, '$.resumen') as resumen,
-       json_extract(s.datos, '$.rechazo') as rechazo, (d.id is not null or (s.tipo = 'cancelacion' and v.cancelada = 1)) as hecha, d.importe
-     from solicitudes s left join devoluciones d on d.id = s.id left join ventas v on s.tipo = 'cancelacion' and v.id = json_extract(s.datos, '$.venta_id')
-     where (s.tipo = 'devolucion' or (?4 = 1 and s.tipo = 'cancelacion' and json_extract(s.datos, '$.via') = 'remoto'))
-       and (s.correo = ?1 or (?2 != '' and json_extract(s.datos, '$.caja') = ?2))
+       json_extract(s.datos, '$.rechazo') as rechazo, (d.id is not null or c.id is not null or (s.tipo = 'cancelacion' and v.cancelada = 1)) as hecha, d.importe,
+       json_extract(s.datos, '$.en_cupon') as en_cupon, case when s.tipo = 'cupon' then json_extract(s.datos, '$.importe') else json_extract(s.datos, '$.importe_cupon') end as importe_cupon
+     from solicitudes s left join devoluciones d on d.id = s.id left join vales_dolarones c on c.id = s.id left join ventas v on s.tipo = 'cancelacion' and v.id = json_extract(s.datos, '$.venta_id')
+     where (((s.tipo = 'devolucion' and json_extract(s.datos, '$.en_cupon') is null) or (?4 = 1 and s.tipo = 'cancelacion' and json_extract(s.datos, '$.via') = 'remoto'))
+         and (s.correo = ?1 or (?2 != '' and json_extract(s.datos, '$.caja') = ?2))
+       or ?5 = 1 and ?2 != '' and json_extract(s.datos, '$.caja') = ?2 and (s.tipo = 'cupon' or (s.tipo = 'devolucion' and json_extract(s.datos, '$.en_cupon') = 1)))
        and (s.estado = 'pendiente' or s.creado_en >= ?3) order by s.creado_en`,
-  ).bind(correo, caja, desde, conCancelaciones ? 1 : 0).all();
+  ).bind(correo, caja, desde, conCancelaciones ? 1 : 0, conCupones ? 1 : 0).all();
   return json(results.map((f) => ({ ...f, hecha: !!f.hecha })));
 }
 
@@ -432,16 +443,18 @@ export function fueraDePlazo(creadoEn: string, registradoEn: string, ahoraMs: nu
 
 /**
  * Cupon de una venta fuera de plazo: lo aprueba el supervisor o gerencia, igual que devolver dinero (#837): ellos mismos con su sesion, o el cajero con el
- * PIN de uno de ellos en esta caja (aprobadorConPin: mismo contador de intentos). Sin solicitud a distancia: esa resuelve UNA pieza de dinero (resolverDevolucion).
+ * PIN de uno de ellos en esta caja (aprobadorConPin: mismo contador de intentos), o a distancia con `solicitar` (#1241, solicitarDevolucionEnCupon).
  * `por`: quien aprobo (queda en el cupon, `aprobado_por`), o null dentro del plazo. Se llama ya validado el pedido: nada se escribe aqui.
  */
 async function aprobacionFueraDePlazo(
-  env: Env, venta: Pick<VentaFila, 'id' | 'creado_en'>, cuerpo: { aprobador?: unknown; pin?: unknown }, correo: string, caja: string, tienda: string,
+  env: Env, venta: Pick<VentaFila, 'id' | 'creado_en'>, cuerpo: { aprobador?: unknown; pin?: unknown; solicitar?: unknown }, correo: string, caja: string, tienda: string,
+  solicitar: () => Promise<Response>,
 ): Promise<{ por: string | null } | { res: Response }> {
   const registrada = await env.DB.prepare('select registrado_en from ventas where id = ?').bind(venta.id).first<{ registrado_en: string }>();
   if (!fueraDePlazo(venta.creado_en, registrada?.registrado_en ?? '', Date.now())) return { por: null };
   const usuario = await leerUsuario(env, correo);
   if (usuario && apruebaDinero(usuario.roles)) return { por: correo };
+  if (cuerpo.solicitar === true) return { res: await solicitar() };
   if (cuerpo.aprobador) {
     const aprobo = await aprobadorConPin(env, correo, cuerpo.aprobador, cuerpo.pin, caja, tienda);
     return 'error' in aprobo ? { res: json({ error: aprobo.error }, aprobo.status) } : { por: aprobo.por };
@@ -449,7 +462,7 @@ async function aprobacionFueraDePlazo(
   return { res: json({
     requiere_aprobacion: true, fuera_de_plazo: true,
     error: 'Esta compra tiene más de 7 días: devolverla en cupón necesita la aprobación del supervisor o de gerencia. '
-      + 'Aprueba con el PIN del supervisor o de gerencia (si esta pantalla no lo ofrece, recarga la caja).',
+      + 'Envía la solicitud a gerencia o aprueba aquí con PIN (si esta pantalla no lo ofrece, recarga la caja).',
     duenos: await aprobadoresDeDinero(env, tienda),
   }, 403) };
 }
@@ -467,13 +480,31 @@ const piezasQueQuedan = async (env: Env, ventaId: string) => (await env.DB.prepa
  * Fuera del plazo de devoluciones (PLAZO_DEVOLUCION_MS) pide la aprobacion del supervisor o de gerencia (#948).
  * `lineas`: [{ linea, cantidad }] o 'todo' (lo que queda del ticket).
  */
-export async function devolverEnCupon(ventaId: string, request: Request, env: Env, correo: string, tienda: string): Promise<Response> {
+export async function devolverEnCupon(ventaId: string, request: Request, env: Env, correo: string, tienda: string, ctx?: ExecutionContext): Promise<Response> {
   if (!UUID.test(ventaId)) return json({ error: 'Identificador de venta invalido.' }, 400);
-  const cuerpo = (await request.json().catch(() => ({}))) as { id?: unknown; lineas?: unknown; motivo?: unknown; caja?: unknown; aprobador?: unknown; pin?: unknown };
+  const cuerpo = (await request.json().catch(() => ({}))) as { id?: unknown; lineas?: unknown; motivo?: unknown; caja?: unknown; aprobador?: unknown; pin?: unknown; solicitar?: unknown };
   const id = String(cuerpo.id ?? '');
   if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
   const motivo = String(cuerpo.motivo ?? '').trim().slice(0, 200);
   if (!motivo) return json({ error: 'Escribe el motivo de la devolucion.' }, 400);
+  await vencerCupones(env);
+  // Un reintento de la solicitud a distancia (#1241): la misma sigue pendiente, o ya la resolvieron.
+  const pedida = await env.DB.prepare('select estado from solicitudes where id = ?').bind(id).first<{ estado: string }>();
+  if (pedida?.estado === 'pendiente') return json({ pendiente: true, solicitud_id: id }, 202);
+  if (pedida && pedida.estado !== 'aprobada') return json({ error: `Esa solicitud ya estaba ${pedida.estado}: abre el ticket otra vez.` }, 409);
+
+  return cuponDeVenta(ventaId, { id, motivo, lineas: cuerpo.lineas, caja: cuerpo.caja }, env, correo, tienda, (p) =>
+    aprobacionFueraDePlazo(env, p.venta, cuerpo, correo, p.caja, tienda, () => solicitarDevolucionEnCupon(request, env, ctx, { id, motivo, correo, tienda, ...p })));
+}
+
+interface CuponPreparado { venta: VentaFila; caja: string; pedidas: { linea: number; cantidad: number }[]; importeCupon: number; piezas: string }
+
+/** La devolución en cupón en sí. `autorizar` corre con todo validado y calculado, antes de escribir; `extra` va en el mismo lote (la aprobación a distancia). */
+async function cuponDeVenta(
+  ventaId: string, cuerpo: { id: string; motivo: string; lineas: unknown; caja: unknown }, env: Env, correo: string, tienda: string,
+  autorizar: (p: CuponPreparado) => Promise<{ por: string | null } | { res: Response }>, extra: (ahora: string) => D1PreparedStatement[] = () => [],
+): Promise<Response> {
+  const { id, motivo } = cuerpo;
 
   const previo = await leerCupon(env, id);
   if (previo) return json({ id, venta_id: ventaId, cupon: previo, duplicada: true });
@@ -488,11 +519,13 @@ export async function devolverEnCupon(ventaId: string, request: Request, env: En
   if (venta.dolarones > 0 && !venta.cliente_id) {
     return json({ error: 'Este ticket se pagó con un vale: cancélalo completo, en dinero.' }, 409);
   }
-  if (await devolucionPendiente(env, ventaId)) return json({ error: HAY_DEVOLUCION }, 409);
+  // La que se está aprobando (mismo id, #1241) no se frena a sí misma.
+  const enEspera = await devolucionPendiente(env, ventaId);
+  if (enEspera && enEspera.id !== id) return json({ error: HAY_DEVOLUCION }, 409);
 
   const { results: todas } = await env.DB.prepare(
-    'select id, producto_id, precio, cantidad, cancelada_cantidad from venta_lineas where venta_id = ? order by id',
-  ).bind(ventaId).all<{ id: number; producto_id: string | null; precio: number; cantidad: number; cancelada_cantidad: number }>();
+    'select id, producto_id, nombre, precio, cantidad, cancelada_cantidad from venta_lineas where venta_id = ? order by id',
+  ).bind(ventaId).all<{ id: number; producto_id: string | null; nombre: string; precio: number; cantidad: number; cancelada_cantidad: number }>();
   const pedidas = cuerpo.lineas === 'todo'
     ? todas.filter((l) => l.cantidad > l.cancelada_cantidad).map((l) => ({ linea: l.id, cantidad: l.cantidad - l.cancelada_cantidad }))
     : Array.isArray(cuerpo.lineas)
@@ -547,7 +580,8 @@ export async function devolverEnCupon(ventaId: string, request: Request, env: En
   if (importeCupon <= 0) {
     return json({ error: 'Esas piezas se pagaron con Dolarones: no hay dinero que pasar a cupón. Cancélalas normal.' }, 409);
   }
-  const plazo = await aprobacionFueraDePlazo(env, venta, cuerpo, correo, caja, tienda);   // #948
+  const piezas = pedidas.map((p) => `${p.cantidad} × ${todas.find((l) => l.id === p.linea)!.nombre}`).join(', ');
+  const plazo = await autorizar({ venta, caja, pedidas, importeCupon, piezas });   // #948
   if ('res' in plazo) return plazo.res;
   const { cupon, sentencia } = nuevoCupon(env, {
     id, origen: 'devolucion', importe: importeCupon, ahora, ventaOrigen: ventaId, motivo, autor: correo, aprobadoPor: plazo.por ?? undefined,
@@ -566,8 +600,10 @@ export async function devolverEnCupon(ventaId: string, request: Request, env: En
         dolarones: dolaronesDelta - papel, papel, pagadoRestante: pagado - devuelto,
       })),
       sentencia,
+      ...extra(iso),
     ]);
   } catch (error) {
+    if (yaResuelta(error)) return json({ error: 'Otra persona ya la resolvió.' }, 409);
     const texto = String(error);
     if (texto.includes('UNIQUE') && texto.includes('vales_dolarones')) {
       const ya = await leerCupon(env, id);
@@ -585,6 +621,50 @@ export async function devolverEnCupon(ventaId: string, request: Request, env: En
     throw error;
   }
   return json({ id, venta_id: ventaId, cupon, base, porcentaje, dolarones: dolaronesDelta, dolarones_cuenta: dolaronesDelta - papel, cupon_papel: papel }, 201);
+}
+
+/** La devolución en cupón fuera de plazo queda pendiente para gerencia (#1241), atada a cómo está el ticket. Nada se mueve hasta que la aprueben. */
+async function solicitarDevolucionEnCupon(
+  request: Request, env: Env, ctx: ExecutionContext | undefined, p: CuponPreparado & { id: string; motivo: string; correo: string; tienda: string },
+): Promise<Response> {
+  // El cupón aprobado sale en la caja que lo pidió: sin caja no saldría en ninguna.
+  if (!p.caja) return json({ error: 'Elige arriba qué caja es esta computadora.' }, 400);
+  const nombre = (await leerUsuario(env, p.correo))?.nombre ?? '';
+  const resumen = `${p.piezas} por un cupón de ${p.importeCupon / 100} D`;
+  try {
+    await insertarSolicitud(env, p.id, p.correo, nombre, p.motivo, { venta_id: p.venta.id, en_cupon: 1, lineas: p.pedidas, importe_cupon: p.importeCupon,
+      revision: p.venta.revision, caja: p.caja, tienda: p.tienda, resumen, via: 'remoto' }, new Date().toISOString(), null, 'devolucion').run();
+  } catch (error) {
+    if (!String(error).includes('UNIQUE')) throw error;
+    return json({ pendiente: true, solicitud_id: p.id }, 202);   // doble clic: ya quedó pedida
+  }
+  avisarDueno(env, ctx, request, `Devolución en cupón por aprobar: ${p.importeCupon / 100} D`,
+    `${nombre || p.correo} pide devolver ${resumen}. La compra tiene más de 7 días y fue de ${pesos(p.venta.total)}.\nMotivo: ${p.motivo}`
+    + `\nTienda: ${TIENDAS[esTienda(p.tienda) ? p.tienda : tiendaDeCaja(p.caja)].nombre} · ${p.caja}`);
+  return json({ pendiente: true, solicitud_id: p.id }, 202);
+}
+
+/**
+ * Gerencia resuelve una devolución en cupón (la llama resolverDevolucion). Vale el mismo día de la tienda y para el ticket como estaba (misma `revision` e importe);
+ * si no, queda rechazada con la razón. No mira el corte, a diferencia de devolver dinero: aquí no sale nada del cajón.
+ */
+async function resolverDevolucionEnCupon(
+  env: Env, id: string, aprobar: boolean, dueno: string, solicitud: { correo: string; justificacion: string; datos: string; creado_en: string },
+): Promise<Response> {
+  if (!aprobar) return await rechazarSolicitud(env, id, dueno, null) ? json({ id, estado: 'rechazada' }) : json({ error: 'Otra persona ya la resolvió.' }, 409);
+  if (solicitud.creado_en < delDia(hoyTienda())[0]) {
+    await rechazarSolicitud(env, id, 'vencida', CUPON_VENCIDO);
+    return json({ error: CUPON_VENCIDO }, 409);
+  }
+  const datos = JSON.parse(solicitud.datos) as { venta_id: string; lineas: unknown; importe_cupon: number; revision: number; caja: string; tienda: string };
+  const r = await cuponDeVenta(datos.venta_id, { id, motivo: solicitud.justificacion, lineas: datos.lineas, caja: datos.caja }, env, solicitud.correo, datos.tienda,
+    async (p) => p.venta.revision === datos.revision && p.importeCupon === datos.importe_cupon ? { por: dueno }
+      : { res: json({ error: 'El ticket cambió desde que se pidió la devolución: vuelve a pedirla.' }, 409) },
+    (ahora) => [aprobarEnLote(env, id, dueno, ahora)]);
+  if (r.ok) return json({ id, venta_id: datos.venta_id, en_cupon: true, estado: 'aprobada' });
+  // Un 4xx es definitivo: rechazada con su razón (si otra persona ya la resolvió, no está pendiente y esto no cambia nada).
+  await rechazarSolicitud(env, id, dueno, ((await r.clone().json()) as { error?: string }).error ?? 'No se pudo devolver.');
+  return r;
 }
 
 /** Reimprimir el cupón de una devolucion de este ticket: mismo codigo, saldo y vencimiento. */

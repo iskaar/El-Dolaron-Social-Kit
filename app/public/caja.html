@@ -513,11 +513,16 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
         <div class="socio-fila">
           <input id="cupon-importe" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="Dolarones (1 D = $1)" style="min-width:0;flex:1">
           <input id="cupon-motivo" maxlength="200" placeholder="Motivo (obligatorio)" autocomplete="off" style="min-width:0;flex:2"></div>
-        <div class="socio-fila">
-          <select id="cupon-aprobador" aria-label="Gerencia que autoriza" style="min-width:0;flex:1"></select>
-          <input id="cupon-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN de gerencia" style="min-width:0;flex:1"></div>
-        <button id="emitir-cupon" type="button">Emitir e imprimir cupón</button>
+        <button id="pedir-cupon" type="button">Pedir cupón a gerencia</button>
+        <details style="margin-top:6px">
+          <summary>O emitirlo aquí con PIN de gerencia</summary>
+          <div class="socio-fila">
+            <select id="cupon-aprobador" aria-label="Gerencia que autoriza" style="min-width:0;flex:1"></select>
+            <input id="cupon-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN de gerencia" style="min-width:0;flex:1"></div>
+          <button id="emitir-cupon" type="button">Emitir e imprimir cupón</button>
+        </details>
         <div id="cupon-aviso" role="status"></div>
+        <div id="cupon-pedidos"></div>
       </details>
     </details>
     </div>
@@ -3251,10 +3256,11 @@ async function reimprimirValeDeVenta(id, boton, aviso = $('aviso')) {
 }
 $('vale-por-folio').addEventListener('click', () => reimprimirValeDeVenta($('vale-folio').value.trim(), $('vale-por-folio')));
 
-// Cupón de monto libre (Issue #330): cortesía o aclaración, con PIN del dueño. Mismo id hasta que salga: reenviar no emite dos.
+// Cupón de monto libre (Issue #330): cortesía o aclaración. Se pide a gerencia (#1241) o se emite aquí con su PIN. Mismo id hasta que salga: reenviar no emite dos.
 let idCuponManual = null;
 $('cupon-manual').addEventListener('toggle', async () => {
   if (!$('cupon-manual').open) return;
+  revisarDevoluciones();   // los pedidos de esta caja, con «Quitar solicitud» o «Imprimir cupón»
   try {
     const r = await fetch('/api/descuentos/duenos');
     const duenos = r.ok ? await r.json() : [];
@@ -3262,22 +3268,32 @@ $('cupon-manual').addEventListener('toggle', async () => {
   } catch { $('cupon-aviso').textContent = 'Sin red: el cupón necesita conexión.'; }
 });
 for (const id of ['cupon-importe', 'cupon-motivo']) $(id).addEventListener('input', () => { idCuponManual = null; });
-$('emitir-cupon').addEventListener('click', async () => {
+async function enviarCupon(solicitar) {
   const aviso = $('cupon-aviso');
   aviso.style.color = '#D72B32';
   const importe = Number($('cupon-importe').value);
   const motivo = $('cupon-motivo').value.trim();
   if (!Number.isInteger(importe) || importe < 1 || importe > 10000) { aviso.textContent = 'Escribe de 1 a 10,000 Dolarones, sin centavos.'; return; }
   if (!motivo) { aviso.textContent = 'Escribe el motivo.'; $('cupon-motivo').focus(); return; }
-  const pin = $('cupon-pin').value;
+  const pin = solicitar ? '' : $('cupon-pin').value;
   if (pin && !/^\d{6}$/.test(pin)) { aviso.textContent = 'El PIN es de 6 dígitos.'; return; }
   idCuponManual ??= crypto.randomUUID();
-  $('emitir-cupon').disabled = true;
+  $('emitir-cupon').disabled = $('pedir-cupon').disabled = true;
   aviso.textContent = '';
   try {
     const r = await fetch('/api/cupones', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: idCuponManual, importe: importe * 100, motivo, aprobador: $('cupon-aprobador').value, pin, caja: cajaActual() }) });
+      body: JSON.stringify({ id: idCuponManual, importe: importe * 100, motivo, caja: cajaActual(), ...(solicitar ? { solicitar: true } : { aprobador: $('cupon-aprobador').value, pin }) }) });
     const cuerpo = await r.json();
+    if (r.status === 202) {   // #1241: pedido; al aprobarse se imprime solo (revisarDevoluciones)
+      idCuponManual = null;
+      $('cupon-importe').value = '';
+      $('cupon-motivo').value = '';
+      aviso.style.color = '#1f7a4d';
+      aviso.textContent = 'Cupón pedido a gerencia. Puedes seguir cobrando: se imprime aquí cuando lo aprueben.';
+      await revisarDevoluciones();
+      return;
+    }
+    if (r.status === 409) idCuponManual = null;   // esa solicitud ya se resolvió: la siguiente es otra
     if (!r.ok) throw new Error(cuerpo.error || 'No se pudo emitir el cupón.');
     $('cupon-pin').value = '';
     const impreso = await imprimirVale(cuerpo.cupon);
@@ -3291,7 +3307,30 @@ $('emitir-cupon').addEventListener('click', async () => {
   } catch (error) {
     $('cupon-pin').value = '';
     aviso.textContent = error.message || 'Sin red: no se pudo emitir el cupón.';
-  } finally { $('emitir-cupon').disabled = false; }
+  } finally { $('emitir-cupon').disabled = $('pedir-cupon').disabled = false; }
+}
+$('pedir-cupon').addEventListener('click', () => enviarCupon(true));
+$('emitir-cupon').addEventListener('click', () => enviarCupon(false));
+$('cupon-pedidos').addEventListener('click', async (e) => {
+  const boton = e.target.closest('button');
+  if (!boton) return;
+  const { quitarCupon, imprimirCupon } = boton.dataset;
+  const aviso = $('cupon-aviso');
+  aviso.style.color = '#D72B32';
+  boton.disabled = true;
+  try {
+    if (quitarCupon) {
+      const r = await fetch(`/api/cupones/${encodeURIComponent(quitarCupon)}/retirar`, { method: 'POST' });
+      if (r.ok) guardarMostrada(quitarCupon);   // lo quitó esta caja: no hace falta avisarle
+      aviso.textContent = r.ok ? 'Solicitud quitada: no se emitió ningún cupón.' : ((await r.json()).error ?? 'No se pudo quitar la solicitud.');
+      await revisarDevoluciones();
+    } else {
+      const cupon = await traerCupon({ id: imprimirCupon, tipo: 'cupon' });
+      aviso.textContent = cupon && await imprimirVale(cupon) ? 'Cupón impreso.' : 'Revisa la impresora e intenta otra vez.';
+      pintarImpresora();
+    }
+  } catch { aviso.textContent = 'Sin red: intenta otra vez.'; }
+  finally { boton.disabled = false; }
 });
 
 /** Devoluciones y errores de cobro. Necesita red: deshacer no puede quedar encolado. */
@@ -3620,7 +3659,7 @@ $('ticket-contenido').addEventListener('click', async (e) => {
       r = await fetch(`/api/ventas/${ticketId}/cupon`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: idCancelacion, motivo, caja: cajaActual(),
-          lineas: d.cuponLinea ? [{ linea: Number(d.cuponLinea), cantidad }] : 'todo', ...aprobacionCupon(form) }),
+          lineas: d.cuponLinea ? [{ linea: Number(d.cuponLinea), cantidad }] : 'todo', solicitar: d.solicitarCupon !== undefined, ...aprobacionCupon(form) }),
       });
       cuerpo = await r.json();
     } catch {
@@ -3628,11 +3667,18 @@ $('ticket-contenido').addEventListener('click', async (e) => {
       avisoTicket(ticketId, 'Sin red: no se pudo dar el cupón. Reabre el ticket antes de entregar nada.', '#D72B32');
       return;
     }
+    if (r.status === 202) {   // #1241: espera a gerencia; el ticket ya lo dice y ofrece retirarla
+      if (ticketVisible(ticketId)) idCancelacion = null;
+      await ticketAlDia(ticketId);
+      avisoTicket(ticketId, 'Solicitud enviada a gerencia: no entregues nada todavía. El cupón se imprime en esta caja cuando la aprueben.', '#1f7a4d');
+      revisarDevoluciones();
+      return;
+    }
     if (r.status === 403 && cuerpo.requiere_aprobacion) {   // #948: compra fuera del plazo de devoluciones
       for (const b of form.querySelectorAll('button')) b.disabled = false;
       if (!ticketVisible(ticketId)) { avisoTicket(ticketId, `${cuerpo.error ?? 'Hace falta aprobación.'} No se devolvió nada: reabre el ticket.`, '#D72B32'); return; }   // ventana cerrada a media petición (#945)
       $('ticket-aviso').textContent = '';
-      pedirAprobacionCupon(form, cuerpo);
+      pedirAprobacionCupon(form, cuerpo, d);
       return;
     }
     if (!r.ok) {
@@ -3774,14 +3820,16 @@ function panelAprobacion({ error, duenos = [] }, conVolver = false) {
 
 /**
  * Cupón de una compra fuera del plazo de devoluciones (#948): el servidor pide al supervisor o a gerencia. Sus campos salen en el mismo formulario
- * (sin ventana nueva) y la cajera toca «Devolver en cupón» otra vez con el PIN escrito; `aprobacionCupon` lo agrega al pedido, con el mismo id.
+ * (sin ventana nueva): «Enviar a gerencia» lo pide a distancia (#1241), o la cajera toca «Devolver en cupón» otra vez con el PIN escrito;
+ * `aprobacionCupon` lo agrega al pedido, con el mismo id. `d`: los datos del botón que se tocó (qué pieza, o todo).
  */
-function pedirAprobacionCupon(form, { error, duenos = [] }) {
+function pedirAprobacionCupon(form, { error, duenos = [] }, d) {
   form.querySelector('.aprobacion-cupon')?.remove();
   const bloque = document.createElement('div');
   bloque.className = 'aprobacion-cupon';
-  bloque.innerHTML = `<p class="nota" style="color:#D72B32;margin:0">${escapar(error)}</p>${duenos.length === 0
-    ? '<p class="nota">Nadie con permiso tiene PIN: pide a gerencia que entre a esta caja.</p>'
+  bloque.innerHTML = `<p class="nota" style="color:#D72B32;margin:0">${escapar(error)}</p>
+    <div class="botones"><button type="button" class="secundario" data-solicitar-cupon ${d.cuponLinea ? `data-cupon-linea="${escapar(d.cuponLinea)}"` : 'data-cupon-todo'}>Enviar a gerencia</button></div>${duenos.length === 0
+    ? '<p class="nota">Nadie con permiso tiene PIN: usa «Enviar a gerencia».</p>'
     : `<select class="aprobador-cupon" aria-label="Quién aprueba">${duenos.map((u) => `<option value="${escapar(u.correo)}">${escapar(u.nombre || u.correo)}</option>`).join('')}</select>
        <input type="password" class="pin-cupon" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN de quien aprueba (6 dígitos)">
        <small>Escribe el PIN y toca «Devolver en cupón» otra vez.</small>`}`;
@@ -3810,7 +3858,57 @@ const guardarMostrada = (id) => {
   try { localStorage.setItem('devoluciones-mostradas', JSON.stringify([...mostradasEnMemoria].slice(-200))); } catch { /* idem */ }
 };
 
+/** El cupón ya aprobado, para imprimirlo; null si ya no sirve (usado o vencido). Lanza sin red o si el servidor falla: se intenta de nuevo. */
+async function traerCupon(s) {
+  const r = s.tipo === 'cupon'
+    ? await fetch('/api/cupones', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: s.id }) })
+    : await fetch(`/api/ventas/${s.venta_id}/cupon/${encodeURIComponent(s.id)}`, { method: 'POST' });
+  if (r.status >= 500) throw new Error('servidor');
+  if (!r.ok) return null;
+  const cuerpo = await r.json();
+  return s.tipo === 'cupon' ? cuerpo.cupon : cuerpo;
+}
+
+/** Un cupón pedido a gerencia (#1241), de monto libre o de una devolución fuera de plazo: si se aprobó se imprime una vez en la caja que lo pidió. */
+async function mostrarCuponResuelto(s) {
+  const reciente = Date.now() - Date.parse(s.resuelto_en ?? s.creado_en) < 30 * 60_000;
+  const cual = `cupón de ${dolares(s.importe_cupon)}`;
+  const devolucion = s.tipo === 'devolucion';
+  const reimprimir = devolucion ? 'imprímelo desde el ticket con «Reimprimir cupón»' : 'imprímelo en «Más opciones», «Cupón de Dolarones»';
+  let texto;
+  let color = '#D72B32';
+  if (s.estado === 'aprobada') {
+    let impreso = false;
+    if (reciente && impresoraLista()) {
+      try { const cupon = await traerCupon(s); impreso = !!cupon && await imprimirVale(cupon); } catch { return false; }
+      pintarImpresora();
+    }
+    texto = `Gerencia aprobó el ${cual}: ${impreso ? 'ya se imprimió' : reimprimir}.${devolucion ? ' No sale dinero del cajón: regresa la pieza al anaquel y entrega el cupón.' : ''}`;
+    if (impreso) color = '#1f7a4d';
+    if (devolucion) { await cargarTickets(); await actualizarCorte(); await cargarCatalogo(); }
+  } else {
+    texto = s.rechazo ? `No salió el ${cual}: ${s.rechazo}` : `Gerencia rechazó el ${cual}${devolucion ? ': no se devolvió nada' : ''}.`;
+  }
+  if (devolucion && ticketVisible(s.venta_id)) await abrirTicket(s.venta_id);
+  if (devolucion) avisoTicket(s.venta_id, texto, color);
+  else {
+    $('aviso').textContent = texto;
+    $('cupon-aviso').textContent = texto;
+    $('cupon-aviso').style.color = color;
+  }
+  return true;
+}
+
+/** Los cupones de monto libre pedidos desde esta caja: el que espera se puede quitar; el aprobado, volver a imprimir (mismo código). */
+function pintarCuponesPedidos(lista) {
+  $('cupon-pedidos').innerHTML = lista.filter((s) => s.tipo === 'cupon' && s.estado !== 'rechazada').map((s) => `<div class="socio-fila" style="align-items:center;margin-top:6px">
+    <span style="flex:1">${escapar(dolares(s.importe_cupon))} · ${s.estado === 'pendiente' ? 'esperando a gerencia' : 'aprobado'}</span>
+    ${s.estado === 'pendiente' ? `<button type="button" data-quitar-cupon="${escapar(s.id)}">Quitar solicitud</button>`
+      : `<button type="button" data-imprimir-cupon="${escapar(s.id)}">Imprimir cupón</button>`}</div>`).join('');
+}
+
 async function mostrarSolicitudResuelta(s) {
+  if (s.tipo === 'cupon' || s.en_cupon) return mostrarCuponResuelto(s);
   const reciente = Date.now() - Date.parse(s.resuelto_en ?? s.creado_en) < 30 * 60_000;
   const abierto = $('dialogo-ticket').open && ticketAbierto?.id === s.venta_id;
   let texto;
@@ -3867,16 +3965,19 @@ async function revisarDevoluciones() {
   try {
     let lista;
     try {
-      const r = await fetch(`/api/ventas/devoluciones-pedidas?caja=${encodeURIComponent(cajaActual())}&cancelaciones=1`);
+      const r = await fetch(`/api/ventas/devoluciones-pedidas?caja=${encodeURIComponent(cajaActual())}&cancelaciones=1&cupones=1`);
       if (!r.ok) return;
       lista = await r.json();
     } catch { return; }   // sin red: se vuelve a preguntar
+    pintarCuponesPedidos(lista);
     const mostradas = leerMostradas();
+    let cuponSinMostrar = false;   // aprobado pero sin red para traerlo: se sigue preguntando
     for (const s of lista) {
       if (s.estado === 'pendiente' || mostradas.has(s.id)) continue;
       if (await mostrarSolicitudResuelta(s)) guardarMostrada(s.id);
+      else if (s.tipo === 'cupon' || s.en_cupon) cuponSinMostrar = true;
     }
-    const hayPendientes = lista.some((s) => s.estado === 'pendiente');
+    const hayPendientes = cuponSinMostrar || lista.some((s) => s.estado === 'pendiente');
     if (hayPendientes && !vigilanteDevoluciones) vigilanteDevoluciones = setInterval(revisarDevoluciones, 5000);
     if (!hayPendientes && vigilanteDevoluciones) { clearInterval(vigilanteDevoluciones); vigilanteDevoluciones = null; }
   } finally { revisandoDevoluciones = false; }
@@ -4706,6 +4807,7 @@ await sincronizar();
 await reconectarImpresora();
 pintarImpresora();
 revisarDevoluciones();   // #837: las devoluciones de dinero que esta caja pidio y siguen esperando (o ya respondieron) tras recargar
+$('caja-nombre').addEventListener('change', () => revisarDevoluciones());   // #1241: los cupones pedidos son de cada caja
 $('codigo').focus();
 </script>
 <dialog id="dialogo-guia" aria-labelledby="guia-titulo" style="width:min(760px,96vw);height:min(90vh,900px)">

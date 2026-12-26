@@ -331,3 +331,64 @@ test('#1161 DIN-11 pedir aprobación para devolver dinero de una pieza: sin Type
   assert.match(celdaPintada, /Aprobar con PIN/);
   assert.equal(pin.enfocado, 1);
 });
+
+const solicitud = (extra: Record<string, unknown> = {}) => ({ id: 'CUP-1', tipo: 'cupon', estado: 'aprobada', venta_id: null, en_cupon: null, importe_cupon: 20000,
+  rechazo: null, creado_en: new Date().toISOString(), resuelto_en: new Date().toISOString(), ...extra });
+
+test('#1241 cupón aprobado a distancia: se imprime solo, una vez, y queda para reimprimir; pendiente se puede quitar', async () => {
+  const c = montar();
+  c.servidor.pedidas = [solicitud({ estado: 'pendiente', resuelto_en: null })];
+  await c.revisarDevoluciones();
+  assert.equal(c.vales.length, 0);
+  assert.match(c.$('cupon-pedidos').innerHTML, /D200 · esperando a gerencia[\s\S]*data-quitar-cupon="CUP-1"/);
+  c.servidor.pedidas = [solicitud()];
+  c.servidor.solicitud.resolver(respuesta({ cupon: { codigo: 'DP-X' }, duplicada: true }));
+  await c.revisarDevoluciones();
+  await c.revisarDevoluciones();
+  assert.deepEqual(c.vales, [{ codigo: 'DP-X' }]);
+  assert.match(c.$('aviso').textContent, /Gerencia aprobó el cupón de D200: ya se imprimió/);
+  assert.match(c.$('cupon-pedidos').innerHTML, /data-imprimir-cupon="CUP-1"/);
+});
+
+test('#1241 si el servidor falla al traer el cupón aprobado no se da por mostrado: la siguiente vuelta lo imprime', async () => {
+  const c = montar();
+  c.servidor.pedidas = [solicitud()];
+  c.servidor.solicitud.resolver(respuesta({}, 500));
+  await c.revisarDevoluciones();
+  assert.equal(c.vales.length, 0);
+  assert.equal(c.$('aviso').textContent, '');
+  c.servidor.solicitud = diferida();
+  c.servidor.solicitud.resolver(respuesta({ cupon: { codigo: 'DP-X' } }));
+  await c.revisarDevoluciones();
+  assert.equal(c.vales.length, 1);
+});
+
+test('#1241 rechazado o resuelto hace rato no imprime nada y lo dice', async () => {
+  const c = montar();
+  c.servidor.pedidas = [solicitud({ estado: 'rechazada' })];
+  await c.revisarDevoluciones();
+  assert.match(c.$('aviso').textContent, /Gerencia rechazó el cupón de D200\./);
+  const viejo = new Date(Date.now() - 45 * 60_000).toISOString();
+  c.servidor.pedidas = [solicitud({ id: 'CUP-2', creado_en: viejo, resuelto_en: viejo })];
+  await c.revisarDevoluciones();
+  assert.match(c.$('aviso').textContent, /imprímelo en «Más opciones»/);
+  assert.equal(c.vales.length, 0);
+});
+
+test('#1241 devolución en cupón fuera de plazo: pedirla avisa que no se entregue nada; aprobada imprime el cupón y manda la pieza al anaquel', async () => {
+  const c = montar();
+  await c.abrirTicket('VENTA-0001');
+  const pide = c.clic({ cuponLinea: '1', solicitarCupon: '' });
+  c.servidor.solicitud.resolver(respuesta({ pendiente: true, solicitud_id: 'UUID-1' }, 202));
+  await pide;
+  await new Promise((ok) => setImmediate(ok));   // la vuelta que dispara la solicitud termina antes de la siguiente
+  assert.equal(c.vales.length, 0);
+  assert.match(c.$('ticket-aviso').textContent, /Solicitud enviada a gerencia: no entregues nada todavía/);
+  c.servidor.solicitud = diferida();
+  c.servidor.solicitud.resolver(respuesta({ codigo: 'DP-Y' }));
+  c.servidor.pedidas = [solicitud({ id: 'UUID-1', tipo: 'devolucion', en_cupon: 1, venta_id: 'VENTA-0001' })];
+  await c.revisarDevoluciones();
+  assert.deepEqual(c.vales, [{ codigo: 'DP-Y' }]);
+  assert.ok(c.servidor.peticiones.includes('POST /api/ventas/VENTA-0001/cupon/UUID-1'));
+  assert.match(c.$('ticket-aviso').textContent, /ya se imprimió\. No sale dinero del cajón: regresa la pieza al anaquel/);
+});

@@ -1,5 +1,6 @@
 import { resolverCancelacion } from './cancelaciones.ts';
 import { resolverDevolucion } from './devoluciones.ts';
+import { resolverCupon } from './vales.ts';
 import { resolverDescuento, limiteVigencia, AVISO_QUITADA } from './descuentos.ts';
 import { avisarDueno } from './avisos.ts';
 
@@ -230,8 +231,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/socios') return CAJA;
   if (ruta === '/api/vales/config' && metodo === 'GET') return CAJA;
   if (ruta === '/api/vales/buscar' && metodo === 'POST') return CAJA;
-  // Cupón de monto libre (Issue #330): la caja lo emite con el PIN de un dueño (vales.ts).
-  if (ruta === '/api/cupones' && metodo === 'POST') return CAJA;
+  // Cupón de monto libre (Issue #330): la caja lo pide a gerencia (#1241) o lo emite con el PIN de un dueño (vales.ts).
+  if ((ruta === '/api/cupones' || /^\/api\/cupones\/[^/]+\/retirar$/.test(ruta)) && metodo === 'POST') return CAJA;
   if (ruta === '/api/socios/codigo' && metodo === 'POST') return CAJA;
   if ((ruta === '/api/socios/whatsapp' || ruta === '/api/socios/whatsapp/verificar') && metodo === 'POST') return CAJA;   // #1137
   if (ruta === '/api/socios/legal' && metodo === 'GET') return CAJA;
@@ -246,7 +247,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/descuentos' || ruta === '/api/descuentos/duenos' || (metodo === 'POST' && /^\/api\/descuentos\/[^/]+\/quitar$/.test(ruta))) return CAJA;   // pedir un descuento (Issue #119, descuentos.ts)
   // Cancelar una venta completa: el cajero solo en los primeros minutos; despues
   // pide aprobacion del dueno (Issue #200, cancelaciones.ts).
-  if (ruta === '/api/solicitudes/cancelaciones' || ruta === '/api/solicitudes/descuentos') return DUENO;
+  if (ruta === '/api/solicitudes/cancelaciones' || ruta === '/api/solicitudes/descuentos' || ruta === '/api/solicitudes/cupones') return DUENO;
   if (/^\/api\/solicitudes\/[^/]+$/.test(ruta) && metodo === 'GET') return CAJA;   // la caja ve como va la suya
   if (ruta === '/api/ventas' || ruta.startsWith('/api/ventas/')) return CAJA;
   if (ruta === '/api/point' || ruta.startsWith('/api/point/')) return CAJA;   // #1179: cobrar con la terminal Point; mismas cuentas que /api/ventas, acotado por tienda en point-rutas.ts
@@ -668,7 +669,7 @@ export async function guardarCuenta(request: Request, env: Env): Promise<Respons
   return json({ correo, nombre, roles, activo, caja: guardado?.caja ?? '', tienda: guardado?.tienda ?? '', editar_inventario: guardado?.editar_inventario ?? false, telefono: guardadoTel });
 }
 
-/** Aprobar o rechazar una solicitud: de acceso (Issue #75), de cancelacion (Issue #200), de devolucion de dinero (#837) o de descuento (Issue #119). */
+/** Aprobar o rechazar una solicitud: de acceso (Issue #75), de cancelacion (Issue #200), de devolucion (#837), de cupón (#1241) o de descuento (Issue #119). */
 export async function resolverSolicitud(id: string, request: Request, env: Env, dueno: string): Promise<Response> {
   const cuerpo = (await request.json().then((c) => c ?? {}, () => ({}))) as { aprobar?: unknown; roles?: unknown; tienda?: unknown; caja?: unknown };
   const solicitud = await env.DB.prepare(
@@ -681,6 +682,7 @@ export async function resolverSolicitud(id: string, request: Request, env: Env, 
   if (solicitud.estado !== 'pendiente') return json({ error: `Ya estaba ${solicitud.estado}.` }, 409);
   if (solicitud.tipo === 'cancelacion') return resolverCancelacion(env, id, cuerpo.aprobar === true, dueno);
   if (solicitud.tipo === 'devolucion') return resolverDevolucion(env, id, cuerpo.aprobar === true, dueno);
+  if (solicitud.tipo === 'cupon') return resolverCupon(env, id, cuerpo.aprobar === true, dueno);
   if (solicitud.tipo === 'descuento') return resolverDescuento(env, id, cuerpo.aprobar === true, dueno);
   if (solicitud.tipo !== 'acceso') return json({ error: 'Tipo de solicitud desconocido.' }, 400);
 
