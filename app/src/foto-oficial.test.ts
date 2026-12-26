@@ -110,6 +110,23 @@ test('la oficial va primero y la de la tienda después en el catálogo, las pant
   assert.ok(!('oficial_primero' in vender));
 });
 
+test('una pieza dañada, de liquidación o caducada conserva la foto de la tienda; al volver a grado A enseña la oficial sin otra corrida', async (t) => {
+  const p = preparar(); await p.listo;
+  descarga(t);
+  await p.correr();
+  const grado = (g: string) => p.db.prepare('update productos set estado_fisico = ? where id = ?').run(g, PRODUCTO);
+  for (const g of ['danado', 'liquidacion', 'caducado']) {
+    grado(g);
+    assert.deepEqual(await p.personal(`/api/foto/${PRODUCTO}`), PROPIA, g);
+    const ficha = await (await p.enviar(`/api/piezas/${PRODUCTO}`, undefined, 'GET')).json() as { pieza?: any } & Record<string, any>;
+    const x = ficha.pieza ?? ficha;
+    assert.deepEqual([x.tiene_oficial, x.oficial_primero], [0, 0], g);
+    assert.equal((await p.enviar(`/api/piezas/${PRODUCTO}/foto-principal`, { principal: 'oficial' })).status, 409, g);
+  }
+  grado('nuevo');
+  assert.deepEqual(await p.personal(`/api/foto/${PRODUCTO}`), OFICIAL);
+});
+
 test('una pieza cuya foto ya es la copia de la oficial, o una imagen elegida en la web, sigue con una sola foto', async (t) => {
   const p = preparar({ conFoto: false });
   descarga(t);

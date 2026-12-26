@@ -8,8 +8,11 @@ import { puedeEditarInventario, type Usuario } from './cuentas.ts';
 
 const FOTO_OFICIAL_ACTIVA = `coalesce((select valor from config where clave = 'foto_oficial_activo'), '0') = '1'`;
 
-/** La pieza `p` tiene dos fotos: la suya y una oficial preparada cuya referencia sigue confirmada y sigue siendo la misma imagen. */
-export const TIENE_OFICIAL = `coalesce(p.foto_oficial like 'https:%' and ${FOTO_OFICIAL_ACTIVA}
+/**
+ * La pieza `p` tiene dos fotos: la suya y una oficial preparada cuya referencia sigue confirmada y sigue siendo la misma imagen.
+ * Solo grado A: en una dañada o de liquidación la oficial no enseña el defecto, así que se queda con la foto de la tienda.
+ */
+export const TIENE_OFICIAL = `coalesce(p.foto_oficial like 'https:%' and p.estado_fisico = 'nuevo' and ${FOTO_OFICIAL_ACTIVA}
   and exists (select 1 from imagenes_upc i join manifiesto m on m.upc = i.upc and m.tcin = i.tcin
     where i.upc = ltrim(p.upc, '0') and i.url = p.foto_oficial and i.confirmado_en <> ''), 0)`;
 /** Lo mismo, y nadie pidió enseñar primero la foto de la tienda. */

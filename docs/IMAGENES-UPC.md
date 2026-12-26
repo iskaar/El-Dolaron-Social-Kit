@@ -74,6 +74,8 @@ tradicional con la imagen del fabricante se expone a denuncias de propiedad inte
 - **Nada se borra ni se mueve.** `productos.foto_key` y `fotos/<id>.jpg` siguen siendo la foto propia, y todo lo que ya la usaba
   (Mercado Libre, portadas, recortes, ropa con IA, frase de venta, cámara remota) queda igual. La oficial se elige al leer, con
   `OFICIAL_PRIMERO` de `app/src/foto-oficial.ts`.
+- **Solo grado A**: una pieza con grado B, C o D enseña siempre la foto de la tienda, porque la oficial no muestra el defecto. Si cambia de
+  grado, la foto cambia en ese momento, sin otra corrida.
 - **Interruptor**: `/cm` › IA y Automatización › «Imagen oficial primero» (`config.foto_oficial_activo`, apagado por omisión). Apagado
   no evalúa piezas ni enseña la oficial; apagarlo después regresa todo a la foto propia sin otra corrida.
 - **Cron**: `procesarFotosOficiales` revisa hasta 20 piezas cada 15 minutos y solo escribe `productos.foto_oficial` (migración 126): la URL de la
