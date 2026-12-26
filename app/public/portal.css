@@ -298,7 +298,8 @@ dialog::backdrop { background:rgb(22 54 107 / .72); }
 .ficha-foto.acercada { cursor:grab; }
 .ficha-img { display:block; width:100%; height:100%; object-fit:contain; transform-origin:center; -webkit-user-drag:none; }
 .ficha-sello { position:absolute; top:12px; left:10px; padding:5px 10px 4px; border:2.5px solid var(--rojo); outline:1.5px solid var(--rojo); outline-offset:2px; border-radius:3px; background:rgb(255 255 255 / .94); color:var(--rojo-texto); font-family:"Anton", sans-serif; font-size:16px; text-transform:uppercase; rotate:-7deg; }
-.ficha-zoom { position:absolute; right:8px; bottom:8px; width:auto; min-height:44px; margin:0; padding:6px 12px; border:1.5px solid var(--azul); box-shadow:none; background:rgb(255 255 255 / .94); color:var(--azul); font-size:12px; letter-spacing:.04em; text-transform:uppercase; }
+.ficha-zoom, .ficha-otra-foto { position:absolute; right:8px; bottom:8px; width:auto; min-height:44px; margin:0; padding:6px 12px; border:1.5px solid var(--azul); box-shadow:none; background:rgb(255 255 255 / .94); color:var(--azul); font-size:12px; letter-spacing:.04em; text-transform:uppercase; }
+.ficha-otra-foto { bottom:60px; }   /* arriba choca con «¡Última pieza!» en un celular angosto */
 .ficha-pista { position:absolute; left:50%; top:50%; translate:-50% -50%; margin:0; padding:8px 14px; background:rgb(22 54 107 / .9); color:var(--blanco); font-weight:700; font-size:14px; white-space:nowrap; pointer-events:none; }
 .ficha-datos { display:grid; gap:6px; padding:14px 16px 22px; }
 .ficha-datos p { margin:0; }

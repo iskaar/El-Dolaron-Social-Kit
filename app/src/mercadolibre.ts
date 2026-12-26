@@ -15,7 +15,7 @@
  */
 
 import { correoADuenos } from './avisos.ts';
-import { pushATienda } from './push.ts';
+import { pushADuenos, pushATienda } from './push.ts';
 import { TIENDA_CENTRAL, puedeEditarInventario, type Usuario } from './cuentas.ts';
 import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
 import { tallaUs } from '../public/tallas.js';
@@ -91,7 +91,9 @@ function traducir(c: { codigo: string; mensaje: string }): string {
 }
 
 function errorDe(status: number, cuerpo: any, texto: string): ErrorML {
-  const causas: Causa[] = (Array.isArray(cuerpo?.cause) ? cuerpo.cause : [])
+  // Las guias de tallas (/catalog/charts) traen el detalle en `errors`, no en `cause` (#629).
+  const crudas = Array.isArray(cuerpo?.cause) && cuerpo.cause.length ? cuerpo.cause : cuerpo?.errors;
+  const causas: Causa[] = (Array.isArray(crudas) ? crudas : [])
     .filter((c: any) => c && c.type !== 'warning')
     .map((c: any) => {
       const causa = { codigo: String(c.code ?? c.cause_id ?? ''), mensaje: String(c.message ?? '') };
@@ -333,6 +335,7 @@ interface Pieza {
   id: string; codigo: string | null; nombre: string; categoria: string; marca: string; precio: number; precio_lista: number;
   estado_fisico: string; stock: number; destino: string; sin_inventario: number; estado_analisis: string; foto_key: string;
   talla: string | null; upc: string | null; existencia_confirmada_en: string | null; portada_estado: string | null;
+  para?: string | null;   // para quien es la prenda (#1204); el lote no lo lee: no publica ropa
 }
 
 const productoDe = (p: Pieza) => ({
@@ -344,10 +347,16 @@ const productoDe = (p: Pieza) => ({
 // ni liquidación (C, solo en tienda, #371) ni caducidad (D, merma que nunca se vende, #733). `<> 'danado'` se queda literal: lo exige el índice parcial de recortes.
 // #800: la existencia va aparte para que el catálogo en línea (VENDIBLE) cuente también las sucursales; Mercado Libre sigue publicando
 // y descontando solo `p.stock` (lo que hay en Soledad), así que PUBLICABLE conserva `p.stock > 0`.
-export const PUBLICABLE_SIN_EXISTENCIA = `p.destino = 'etiqueta' and p.sin_inventario = 0 and p.estado_analisis = 'listo'
-  and p.foto_key <> '' and p.codigo like 'ED-%' and p.estado_fisico <> 'danado' and p.estado_fisico <> 'liquidacion'
+const REVISADA_SIN_C_NI_D = `p.destino = 'etiqueta' and p.sin_inventario = 0 and p.estado_analisis = 'listo'
+  and p.foto_key <> '' and p.codigo like 'ED-%' and p.estado_fisico <> 'liquidacion'
   and p.estado_fisico <> 'caducado' and p.propietario = 'dolaron'`;
+export const PUBLICABLE_SIN_EXISTENCIA = `${REVISADA_SIN_C_NI_D} and p.estado_fisico <> 'danado'`;
 export const PUBLICABLE = `${PUBLICABLE_SIN_EXISTENCIA} and p.stock > 0`;
+// #561: la lista de /mercadolibre también trae el grado B, que se publica de una en una como «Usado» y con su defecto descrito.
+// No se usa en el lote (nadie describe el defecto ahí) ni en el catálogo en línea, donde la B sigue fuera.
+const PUBLICABLE_UNA_A_UNA = `${REVISADA_SIN_C_NI_D} and p.stock > 0`;
+/** Existencias que se ofrecen: de una pieza usada, siempre 1 (ML lo exige en moda y deportes, y al venderse cierra el artículo, #561). */
+const cantidadML = (estadoFisico: string, stock: number) => (estadoFisico === 'danado' ? Math.min(stock, 1) : stock);
 
 // Menos de este stock exige confirmacion fisica en piso (#724); la migracion 068 la borra si el stock cambia.
 export const PISO_MINIMO = 3;
@@ -357,7 +366,7 @@ const faltaPiso = (stock: number, confirmada: string | null | undefined, verbo: 
 async function piezaPublicable(env: Env, id: string): Promise<{ ok: true; pieza: Pieza } | { ok: false; status: number; error: string }> {
   if (!ID_PIEZA.test(id)) return { ok: false, status: 404, error: 'La pieza no existe.' };
   const p = await env.DB.prepare(
-    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado
+    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado, para
      from productos where id = ?`,
   ).bind(id).first<Pieza>();
   if (!p) return { ok: false, status: 404, error: 'La pieza no existe.' };
@@ -365,7 +374,7 @@ async function piezaPublicable(env: Env, id: string): Promise<{ ok: true; pieza:
   if (p.sin_inventario || p.destino !== 'etiqueta' || !/^ED-/.test(p.codigo ?? '')) {
     return no('Solo se publican piezas individuales con etiqueta ED-; las bandas no.');
   }
-  if (p.estado_fisico !== 'nuevo') return no('Mercado Libre no tiene la condición «dañado», «liquidación» ni «caducidad»: esta pieza no se puede publicar.');
+  if (!CONDICION_ML[p.estado_fisico]) return no('El grado C (liquidación) y el D (caducidad) no se publican en Mercado Libre.');
   if (p.estado_analisis !== 'listo') return no('Primero revisa la pieza en el admin.');
   if (!p.foto_key) return no('La pieza no tiene foto.');
   if (p.stock <= 0) return no('La pieza no tiene existencias.');
@@ -412,6 +421,21 @@ const TABLA_ENVIO_40545: Array<[maxKg: number, tramos: [number, number, number, 
   [Number.POSITIVE_INFINITY, [4800, 6360, 7080, 10560, 13200]],
 ];
 
+// Producto usado, sin descuento por reputación (tabla oficial ML-ayuda-49978, docs/MERCADOLIBRE-ESTRATEGIA.md 3.2): $0–98.99, $99–198.99, $199–298.99.
+const TABLA_ENVIO_49978: Array<[maxKg: number, tramos: [number, number, number]]> = [
+  [0.3, [5000, 6400, 7000]],
+  [0.5, [5700, 6800, 7600]],
+  [1.0, [6600, 7600, 7800]],
+  [2.0, [7000, 8000, 8200]],
+  [3.0, [7400, 9200, 9600]],
+  [4.0, [7800, 10000, 10800]],
+  [Number.POSITIVE_INFINITY, [8000, 10600, 11800]],
+];
+
+/** Envío de un usado por tramo de precio (#561). La tabla no dice cuánto cuesta desde $299 (sin confirmar): se usa el último tramo. */
+export const envioUsadoML = (pesoKg: number): [number, number, number] =>
+  (TABLA_ENVIO_49978.find(([maxKg]) => pesoKg <= maxKg) ?? TABLA_ENVIO_49978[TABLA_ENVIO_49978.length - 1])[1];
+
 /** Costo estimado de los Envíos en MLM 2026 (tabla oficial ML-ayuda-40545, producto nuevo sin reputación verde; #1067). */
 export function costoEnvioML(precioCentavos: number, pesoKg = 0.6): number {
   const col = precioCentavos < 9_900 ? 0 : precioCentavos < 19_900 ? 1 : precioCentavos < 29_900 ? 2 : precioCentavos < 49_900 ? 3 : 4;
@@ -427,15 +451,20 @@ export interface EstimacionNetoML {
   neto: number;
 }
 
-/** Estima neto real en Mercado Libre México tras comisión, costo de los envíos y retenciones (2.5 % ISR + 8 % IVA sobre base / 1.16; #1067). */
+/**
+ * Estima neto real en Mercado Libre México tras comisión, costo de los envíos y retenciones (2.5 % ISR + 8 % IVA sobre base / 1.16; #1067).
+ * `usado` (#561): ML no retiene a persona física con RFC y el envío sale de su propia tabla.
+ */
 export function estimarNetoML(
   precioCentavos: number,
-  opts: { categoria?: string; tipoPublicacion?: string; pesoKg?: number } = {},
+  opts: { categoria?: string; tipoPublicacion?: string; pesoKg?: number; usado?: boolean } = {},
 ): EstimacionNetoML {
   const pctComision = opts.tipoPublicacion === 'gold_pro' ? 0.195 : opts.tipoPublicacion === 'free' ? 0 : 0.15;
   const comision = Math.round(precioCentavos * pctComision);
-  const envio = opts.tipoPublicacion === 'free' ? 0 : costoEnvioML(precioCentavos, opts.pesoKg ?? pesoPorCategoria(opts.categoria ?? ''));
-  const retenciones = Math.round((precioCentavos * 0.105) / 1.16);
+  const peso = opts.pesoKg ?? pesoPorCategoria(opts.categoria ?? '');
+  const envio = opts.tipoPublicacion === 'free' ? 0
+    : opts.usado ? envioUsadoML(peso)[precioCentavos < 9_900 ? 0 : precioCentavos < 19_900 ? 1 : 2] : costoEnvioML(precioCentavos, peso);
+  const retenciones = opts.usado ? 0 : Math.round((precioCentavos * 0.105) / 1.16);
   return {
     bruto: precioCentavos,
     comision,
@@ -769,9 +798,9 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
   const donde = filtro === 'publicadas'
     ? 'm.ml_item_id is not null'
     : filtro === 'todas'
-      ? `(${PUBLICABLE} or m.producto_id is not null)`
+      ? `(${PUBLICABLE_UNA_A_UNA} or m.producto_id is not null)`
       // Pendientes: publicables sin publicacion (o con una que fallo/cerro, para reintentar).
-      : `${PUBLICABLE} and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')`;
+      : `${PUBLICABLE_UNA_A_UNA} and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')`;
   // Cada palabra debe aparecer en nombre, codigo, marca o categoria, sin acentos ni apostrofos (#1095; instr: sin comodines que escapar).
   const busca = coincidenPalabras([`coalesce(p.nombre, '') || ' ' || coalesce(p.codigo, '') || ' ' || coalesce(p.marca, '') || ' ' || coalesce(p.categoria, '')`],
     (url.searchParams.get('q') ?? '').trim().slice(0, 80));
@@ -816,12 +845,40 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
 
 /* ---------- preparar la publicacion ---------- */
 
-interface Sugerencia { categoria_id: string; categoria_nombre: string; dominio: string }
+/** `ruta`: donde cuelga la categoria («Bebés › Ropa y Calzado para Bebés»), si hace falta para distinguirla. */
+interface Sugerencia { categoria_id: string; categoria_nombre: string; dominio: string; ruta?: string }
+
+const DE_MENOR = ['nina', 'nino', 'bebe', 'infantil'];
+/**
+ * Para quien es la prenda (#558). Manda la talla que capturo la tienda: «Niño …» nunca es de adulto y en meses es de bebe; luego,
+ * la clasificacion de #1204. 'menor' = de niño o niña y no se sabe cual («Niño» en la talla no implica masculino).
+ */
+export function paraQuien(talla: string | null, para: string | null | undefined): string {
+  const t = (talla ?? '').trim();
+  if (/^Niño .*meses/.test(t)) return 'bebe';
+  return t.startsWith('Niño ') && !DE_MENOR.includes(para ?? '') ? 'menor' : para ?? '';
+}
+
+// Con «bebé» el predictor de ML sugiere primero la rama Bebés; con «niño», la general, donde el género distingue Niñas y Niños
+// (comprobado sin sesion en domain_discovery, 26/12/2026). La ropa de adulto no cambia de categoria: no se toca su consulta.
+const PALABRA_CATEGORIA: Record<string, string> = { bebe: 'bebé', nina: 'niña', nino: 'niño', infantil: 'niño', menor: 'niño' };
+const GENERO_ML: Record<string, string> = {
+  mujer: 'Mujer', hombre: 'Hombre', adulto: 'Sin género', nina: 'Niñas', nino: 'Niños', bebe: 'Bebés', infantil: 'Sin género infantil',
+};
+const GENEROS_ADULTO = ['Mujer', 'Hombre', 'Sin género'];
+
+/** El texto para pedir categorias: el titulo, con «bebé», «niña» o «niño» si la prenda es de menor y el titulo no lo dice. */
+export function consultaCategoria(titulo: string, quien: string): string {
+  const palabra = PALABRA_CATEGORIA[quien];
+  if (!palabra) return titulo;
+  const dicho = quien === 'bebe' ? /beb[eé]/i : /(^|\s)ni[ñn][oa]s?(\s|$)|infantil|beb[eé]/i;
+  return dicho.test(titulo) ? titulo : `${titulo} ${palabra}`;
+}
 
 // Los pone el sistema (o la guia de tallas), no el dueno.
 const ATRIBUTOS_PROPIOS = new Set(['ITEM_CONDITION', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID']);
-// ITEM_CONDITION de ML por estado fisico; solo `nuevo` es publicable (piezaPublicable).
-const CONDICION_ML: Record<string, string> = { nuevo: '2230284' };
+// ITEM_CONDITION de ML por estado fisico: «Nuevo» (A) y «Usado» (B, #561). Lo que no esta aqui no se publica (piezaPublicable).
+const CONDICION_ML: Record<string, string> = { nuevo: '2230284', danado: '2230581' };
 // Datos que la pieza ya trae o que una regla fija resuelve: no se le piden a la IA.
 const SIN_IA = new Set(['BRAND', 'SIZE', 'GTIN', 'EMPTY_GTIN_REASON', 'UNITS_PER_PACK']);
 const RAZON_SIN_CODIGO = '17055160';   // EMPTY_GTIN_REASON: «El producto no tiene código registrado»
@@ -846,7 +903,8 @@ export function modeloDe(nombre: string, marca: string): string {
   return sin.replace(/\s+/g, ' ').trim().slice(0, 255);
 }
 
-export interface DatosPieza { nombre: string; marca: string; talla: string; upc: string | null }
+/** `quien`: lo que dice `paraQuien`; sin el, el genero lo propone la IA. */
+export interface DatosPieza { nombre: string; marca: string; talla: string; upc: string | null; quien?: string }
 type Origen = 'pieza' | 'ia' | 'defecto';
 
 /**
@@ -886,6 +944,8 @@ export function atributosPedidos(attrs: any[], d: DatosPieza, ia: Record<string,
       } else if (a.id === 'SIZE' && d.talla) {
         // Talla de niño «Niño 6 años / S» -> «6 años»; la de adulto va tal cual.
         [sugerido, origen] = [delTexto(d.talla.replace(/^Niño /, '').split(' / ')[0]), 'pieza'];
+      } else if (a.id === 'GENDER' && delTexto(GENERO_ML[d.quien ?? ''] ?? '').id) {
+        [sugerido, origen] = [delTexto(GENERO_ML[d.quien ?? '']), 'pieza'];   // solo si la categoria tiene ese valor
       } else if (a.id === 'MODEL' && modelo) {
         [sugerido, origen] = [{ id: null, nombre: modelo }, 'pieza'];
       } else if (a.id === 'UNITS_PER_PACK') {
@@ -914,26 +974,93 @@ const puedeIA = (id: string, tipo: string) => !SIN_IA.has(id) && ['string', 'lis
 /** Obligatorios sin valor que el analisis de la foto puede intentar (color, genero, material...). */
 const paraIA = (a: ReturnType<typeof atributosPedidos>[number]) => a.requerido && !a.valor_sugerido && puedeIA(a.id, a.tipo);
 
-// ponytail: el endpoint de busqueda de guias del vendedor NO esta confirmado en la doc
-// (docs/MERCADOLIBRE-API.md, seccion 3); si falla, se avisa y el dueno la elige en ML.
-async function guiasDelVendedor(env: Env, vendedor: string, dominio: string): Promise<{ guias: any[]; aviso?: string }> {
+/** Lo que el formulario necesita de la guia de tallas. `filtros`: atributos que, al cambiar, obligan a buscar otra vez. */
+interface GuiaTallas {
+  requerida: true; filtros: string[]; aviso?: string;
+  guias: { id: string; nombre: string; filas: { id: string; talla: string }[] }[];
+}
+
+/**
+ * Lo que ML exige para buscar guias (#629): los atributos de la categoria con el tag `grid_template_required` (en moda, GENDER).
+ * El valor sale de lo elegido en el formulario, si no de lo propuesto, si no del unico valor posible (la categoria de bebes lo trae fijo).
+ */
+function filtrosDeGuia(attrs: any[], elegidos: unknown, propuestos: ReturnType<typeof atributosPedidos> = []) {
+  const dichos: any[] = Array.isArray(elegidos) ? elegidos : [];
+  return attrs.filter((a) => a.tags?.grid_template_required).map((a) => {
+    const valores: any[] = Array.isArray(a.values) ? a.values : [];
+    const dicho = dichos.find((x) => x?.id === a.id);
+    const elegido = valores.find((v) => dicho?.value_id && String(v.id) === String(dicho.value_id))?.name
+      ?? (a.value_type === 'list' ? '' : dicho?.value_name);
+    const valor = elegido || propuestos.find((x) => x.id === a.id)?.valor_sugerido?.nombre || (valores.length === 1 ? valores[0].name : '');
+    return { id: String(a.id), nombre: String(a.name ?? a.id), valor: String(valor ?? '').trim().slice(0, 255) };
+  });
+}
+
+const exigeGuia = (attrs: any[]) => attrs.some((a) => (a.id === 'SIZE_GRID_ID' && a.tags?.required) || a.tags?.grid_template_required);
+
+const LECTURAS_GUIA = 10;   // ponytail: tope de guias que se leen una por una; si hay mas de 10 por genero y dominio, leer sus tallas al elegirla
+const ORDEN_GUIA = ['SPECIFIC', 'STANDARD', 'BRAND'];
+const TIPO_GUIA: Record<string, string> = { STANDARD: ' (estándar de Mercado Libre)', BRAND: ' (de marca)' };
+
+/**
+ * Las guias que ML ofrece al vendedor para la categoria (POST /catalog/charts/search). Son obligatorios sitio, vendedor, dominio y los
+ * atributos de `filtrosDeGuia`: sin GENDER contestaba 400 «Filters validation errors found» (#629). Sin `type` trae las propias, las
+ * estandar y las de marca. Null = el dominio no usa guias. Nunca lanza: `aviso` dice que falta y que hacer.
+ */
+async function guiasDelVendedor(env: Env, vendedor: string, categoria: Pick<Sugerencia, 'categoria_id' | 'dominio'>, filtros: ReturnType<typeof filtrosDeGuia>): Promise<GuiaTallas | null> {
+  const con = (guias: GuiaTallas['guias'], aviso?: string): GuiaTallas => ({ requerida: true, filtros: filtros.map((f) => f.id), guias, ...(aviso ? { aviso } : {}) });
+  const vacios = filtros.filter((f) => !f.valor).map((f) => `«${f.nombre}»`);
+  if (vacios.length) return con([], `Elige ${vacios.join(' y ')} en los atributos: Mercado Libre lo pide para buscar tus guías de tallas.`);
+  // Una categoria elegida fuera de las sugerencias llega sin dominio.
+  const dominio = (categoria.dominio || await dominioDe(env, categoria.categoria_id)).replace(/^MLM-/, '');
+  if (!dominio) return con([], 'Mercado Libre no dijo a qué tipo de producto pertenece esta categoría y sin eso no se pueden buscar tus guías de tallas. Toca «Volver a buscar guías» o elige otra categoría.');
+  const paraQue = filtros.length ? ` con ${filtros.map((f) => `${f.nombre} «${f.valor}»`).join(' y ')}` : '';
+  const crear = `créala una sola vez en Mercado Libre (Mi cuenta → Guía de tallas)${paraQue} y toca «Volver a buscar guías».`;
   try {
     const r = await mlFetch(env, '/catalog/charts/search', {
       method: 'POST',
-      json: { site_id: 'MLM', seller_id: Number(vendedor), ...(dominio ? { domain_id: dominio } : {}) },
+      json: {
+        site_id: 'MLM', seller_id: Number(vendedor), domain_id: dominio,
+        ...(filtros.length ? { attributes: filtros.map((f) => ({ id: f.id, values: [{ name: f.valor }] })) } : {}),
+      },
     });
-    const lista: any[] = Array.isArray(r) ? r : r?.charts ?? r?.results ?? [];
+    const lugar = (g: any) => (ORDEN_GUIA.indexOf(g.type) + 1) || 1;
+    const halladas: any[] = (Array.isArray(r?.charts) ? r.charts : []).filter((g: any) => g?.id).sort((a: any, b: any) => lugar(a) - lugar(b));
+    if (!halladas.length) return con([], `No tienes guía de tallas para esta categoría: ${crear}`);
+    // La busqueda puede traer las guias sin filas (asi vienen en la doc): esas se leen por separado.
+    const sinFilas = halladas.filter((g) => !g.rows?.length).slice(0, LECTURAS_GUIA);
+    const leidas = new Map(await Promise.all(sinFilas.map(async (g) =>
+      [g.id, await mlFetch(env, `/catalog/charts/${encodeURIComponent(String(g.id))}`).catch(() => null)] as const)));
     const talla = (fila: any) => String(
       fila.attributes?.find((a: any) => a.id === 'SIZE')?.values?.[0]?.name ?? fila.attributes?.[0]?.values?.[0]?.name ?? '',
     );
-    return {
-      guias: lista.map((g) => ({
-        id: String(g.id), nombre: String(g.names?.MLM ?? g.name ?? g.id),
-        filas: (Array.isArray(g.rows) ? g.rows : []).map((f: any) => ({ id: String(f.id), talla: talla(f) })),
-      })),
-    };
+    const guias = halladas.map((g) => ({
+      id: String(g.id), nombre: `${g.names?.MLM ?? g.name ?? g.id}${TIPO_GUIA[g.type] ?? ''}`,
+      filas: ((g.rows?.length ? g : leidas.get(g.id))?.rows ?? []).map((f: any) => ({ id: String(f.id), talla: talla(f) })),
+    })).filter((g) => g.filas.length);
+    return guias.length ? con(guias) : con([], 'Mercado Libre encontró tus guías de tallas pero no entregó sus tallas. Toca «Volver a buscar guías» en un momento.');
   } catch (error) {
-    return { guias: [], aviso: `No se pudieron leer tus guías de tallas (${error instanceof ErrorML ? error.detalle : String(error)}). Créalas en Mercado Libre.` };
+    if (error instanceof ErrorML && error.codigo === 'domain_not_active') return null;
+    if (error instanceof ErrorML && error.local) return con([], error.detalle);
+    if (error instanceof ErrorML && error.status >= 400 && error.status < 500 && error.status !== 429) {
+      return con([], `Mercado Libre no aceptó la búsqueda de guías${paraQue} en esta categoría (${error.detalle}). Revisa esos datos y la categoría; si están bien y no tienes la guía, ${crear}`);
+    }
+    return con([], 'Mercado Libre no contestó al buscar tus guías de tallas. Toca «Volver a buscar guías» en un momento.');
+  }
+}
+
+/** POST /api/ml/guias {categoria_id, atributos}: busca otra vez las guias con lo que el dueno lleva elegido, sin rehacer la propuesta (#629). */
+async function buscarGuias(env: Env, request: Request): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => null)) as { categoria_id?: unknown; atributos?: unknown } | null;
+  const id = String(cuerpo?.categoria_id ?? '');
+  if (!/^MLM\d+$/.test(id)) return json({ error: 'Categoría inválida.' }, 400);
+  try {
+    const attrs: any[] = await mlPublico(env, `/categories/${id}/attributes`);
+    const guia = exigeGuia(attrs)
+      ? await guiasDelVendedor(env, (await perfilML(env)).id, { categoria_id: id, dominio: '' }, filtrosDeGuia(attrs, cuerpo?.atributos)) : null;
+    return json({ guia_tallas: guia });
+  } catch (error) {
+    return respuestaError(error, 'No se pudieron buscar tus guías de tallas.');
   }
 }
 
@@ -983,10 +1110,15 @@ async function candidatosCatalogo(env: Env, texto: string): Promise<{ candidatos
   }
 }
 
-/** Si la categoria pertenece al dominio de catalogo del producto (GET /categories/:id es publico). */
-async function categoriaEnDominio(env: Env, categoriaId: string, dominio: string): Promise<boolean> {
+/** El dominio de una categoria, con prefijo de sitio (`MLM-PANTS`); '' si ML no lo dice (GET /categories/:id es publico). */
+async function dominioDe(env: Env, categoriaId: string): Promise<string> {
   const c = await mlPublico(env, `/categories/${categoriaId}`).catch(() => null);
-  const enCategoria = String(c?.settings?.catalog_domain ?? '');
+  return String(c?.settings?.catalog_domain ?? '');
+}
+
+/** Si la categoria pertenece al dominio de catalogo del producto. */
+async function categoriaEnDominio(env: Env, categoriaId: string, dominio: string): Promise<boolean> {
+  const enCategoria = await dominioDe(env, categoriaId);
   return !!enCategoria && enCategoria === dominio;
 }
 
@@ -1092,7 +1224,7 @@ async function fotosExtra(env: Env, id: string): Promise<string[]> {
 }
 
 async function preparar(env: Env, id: string, request: Request): Promise<Response> {
-  const cuerpo = (await request.json().catch(() => ({}))) as { categoria_id?: unknown; consulta?: unknown; consulta_catalogo?: unknown; sin_ia?: unknown } | null;
+  const cuerpo = (await request.json().catch(() => ({}))) as { categoria_id?: unknown; consulta?: unknown; consulta_catalogo?: unknown; sin_ia?: unknown; atributos?: unknown } | null;
   const elegida = cuerpo?.categoria_id === undefined || cuerpo.categoria_id === '' ? '' : String(cuerpo.categoria_id);
   // Texto para pedir categorias; sin el, el nombre de la pieza.
   const buscada = typeof cuerpo?.consulta === 'string' ? cuerpo.consulta.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
@@ -1103,6 +1235,7 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
   const hallada = await piezaPublicable(env, id);
   if (!hallada.ok) return json({ error: hallada.error }, hallada.status);
   const p = hallada.pieza;
+  const usado = p.estado_fisico === 'danado';   // grado B: va como «Usado» (#561)
   if (await yaPublicada(env, id)) return json({ error: 'Esta pieza ya está publicada en Mercado Libre.' }, 409);
 
   try {
@@ -1110,30 +1243,33 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
     const { ml_pct, ml_tipo_publicacion, ml_descuento_referencia } = await config(env);
     const avisos: string[] = await avisosDuplicado(env, p);
 
-    const consulta =buscada || tituloML(p.nombre, p.marca) || p.nombre;
-    let encontradas: any[] = [];
-    try {
-      encontradas = await mlPublico(env, `/sites/MLM/domain_discovery/search?q=${encodeURIComponent(consulta)}&limit=4`);
-    } catch (error) {
-      avisos.push(`No se pudieron pedir categorías a Mercado Libre (${error instanceof ErrorML ? error.detalle : String(error)}).`);
+    const quien = p.categoria === 'ropa' ? paraQuien(p.talla, p.para) : '';
+    const titulo = tituloML(p.nombre, p.marca) || p.nombre;
+    const automatica = consultaCategoria(titulo, quien);
+    const consulta = buscada || automatica;
+    // #558: si la busqueda llevo «niño» o «bebé», tambien se ofrecen las del titulo solo: la de antes no desaparece.
+    const consultas = consulta === automatica && automatica !== titulo ? [automatica, titulo] : [consulta];
+    const respuestas = await Promise.allSettled(consultas.map((q) => mlPublico(env, `/sites/MLM/domain_discovery/search?q=${encodeURIComponent(q)}&limit=4`)));
+    const encontradas: any[] = respuestas.flatMap((r) => r.status === 'fulfilled' && Array.isArray(r.value) ? r.value : []);
+    const fallida = respuestas.find((r) => r.status === 'rejected');
+    if (fallida && !encontradas.length) avisos.push(`No se pudieron pedir categorías a Mercado Libre (${fallida.reason instanceof ErrorML ? fallida.reason.detalle : String(fallida.reason)}).`);
+    const sugerencias: Sugerencia[] = encontradas
+      .filter((s, i) => encontradas.findIndex((x) => x.category_id === s.category_id) === i)
+      .map((s) => ({ categoria_id: String(s.category_id), categoria_nombre: String(s.category_name ?? ''), dominio: String(s.domain_id ?? '') }));
+    // «Pantalones» de adulto y de bebe se llaman igual y son del mismo dominio: se distinguen por su ruta.
+    if (PALABRA_CATEGORIA[quien] || new Set(sugerencias.map((s) => s.categoria_nombre)).size < sugerencias.length) {
+      await Promise.all(sugerencias.map(async (s) => {
+        const c = await mlPublico(env, `/categories/${s.categoria_id}`).catch(() => null);
+        const ruta = (Array.isArray(c?.path_from_root) ? c.path_from_root : []).slice(0, -1).map((x: any) => String(x?.name ?? '')).filter(Boolean).join(' › ');
+        if (ruta) s.ruta = ruta;
+      }));
     }
-    const sugerencias: Sugerencia[] = (Array.isArray(encontradas) ? encontradas : []).map((s) => ({
-      categoria_id: String(s.category_id), categoria_nombre: String(s.category_name ?? ''), dominio: String(s.domain_id ?? ''),
-    }));
     const categoria = elegida
       ? sugerencias.find((s) => s.categoria_id === elegida) ?? { categoria_id: elegida, categoria_nombre: '', dominio: '' }
       : sugerencias[0];
     if (!categoria) avisos.push('Mercado Libre no sugirió ninguna categoría; búscala con otras palabras en «Buscar categoría».');
 
     const attrs: any[] = categoria ? await mlPublico(env, `/categories/${categoria.categoria_id}/attributes`) : [];
-    const exigeGuia = attrs.some((a) => (a.id === 'SIZE_GRID_ID' && a.tags?.required) || a.tags?.grid_template_required);
-    let guia: { requerida: boolean; guias: any[] } | null = null;
-    if (exigeGuia) {
-      const { guias, aviso } = await guiasDelVendedor(env, perfil.id, categoria!.dominio.replace(/^MLM-/, ''));
-      guia = { requerida: true, guias };
-      if (aviso) avisos.push(aviso);
-      else if (guias.length === 0) avisos.push('Esta categoría exige guía de tallas y no tienes ninguna: créala en Mercado Libre antes de publicar.');
-    }
 
     // La foto se lee una vez: sirve para las medidas y para que la IA proponga atributos.
     const fotoR2 = await env.FOTOS.get(p.foto_key);
@@ -1151,7 +1287,7 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
 
     // Atributos: lo que la pieza trae, y lo que falta lo propone el analisis de la foto (#555).
     // `sin_ia`: buscar en el catalogo no cambia la categoria; el formulario conserva lo propuesto.
-    const datos: DatosPieza = { nombre: p.nombre, marca: p.marca.trim(), talla: p.talla?.trim() ?? '', upc: p.upc };
+    const datos: DatosPieza = { nombre: p.nombre, marca: p.marca.trim(), talla: p.talla?.trim() ?? '', upc: p.upc, quien };
     let atributos = atributosPedidos(attrs, datos);
     const porProponer = cuerpo?.sin_ia === true ? [] : atributos.filter(paraIA);
     if (porProponer.length) {
@@ -1160,8 +1296,10 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
       if (!bytesFoto) fallo = 'la foto no está en el almacén';
       else {
         try {
+          // La IA solo ve la foto: a una prenda de menor no se le ofrecen los generos de adulto (#558).
+          const cabe = (atributo: string, valor: string) => atributo !== 'GENDER' || !PALABRA_CATEGORIA[quien] || !GENEROS_ADULTO.includes(valor);
           propuestos = await sugerirAtributos(bytesFoto, env, { nombre: p.nombre, marca: datos.marca },
-            porProponer.map((a) => ({ id: a.id, nombre: a.nombre, valores: a.valores.map((v: { nombre: string }) => v.nombre) })));
+            porProponer.map((a) => ({ id: a.id, nombre: a.nombre, valores: a.valores.map((v: { nombre: string }) => v.nombre).filter((v: string) => cabe(a.id, v)) })));
         } catch (error) {
           fallo = 'la IA no respondió';
           console.warn(JSON.stringify({ mensaje: 'atributos con IA fallidos', id, error: String(error).slice(0, 200) }));
@@ -1169,9 +1307,12 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
       }
       atributos = atributosPedidos(attrs, datos, propuestos, fallo);
     }
+    // La guia va despues de los atributos: ML la busca por genero (#629).
+    const guia = categoria && exigeGuia(attrs)
+      ? await guiasDelVendedor(env, perfil.id, categoria, filtrosDeGuia(attrs, cuerpo?.atributos, atributos)) : null;
 
-    // Lo que no es ropa puede ir al catalogo con fotos oficiales; la ropa, con fotos propias.
-    const catalogo = p.categoria !== 'ropa' ? await candidatosCatalogo(env, enCatalogo || consulta) : null;
+    // Lo que no es ropa puede ir al catalogo con fotos oficiales; la ropa, con fotos propias. ML no admite usados en catalogo.
+    const catalogo = p.categoria !== 'ropa' && !usado ? await candidatosCatalogo(env, enCatalogo || consulta) : null;
 
     // #871: con un producto de catalogo seguro (el unico candidato) el precio sale de la referencia de ML;
     // con varios, el cliente la pide al elegir uno (GET /api/ml/referencia). Sin referencia: tienda + ml_pct, al peso.
@@ -1188,16 +1329,20 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
       avisos.push('El precio queda por debajo del mínimo de Mercado Libre ($35); se subió a $35.');
     }
     if (p.precio > 0 && precio < p.precio) avisos.push(`El precio propuesto (${pesosTexto(precio)}) queda por debajo del de tienda (${pesosTexto(p.precio)}).`);
-    const netoEstimado = estimarNetoML(precio, { categoria: p.categoria, tipoPublicacion: ml_tipo_publicacion });
+    if (usado) {
+      avisos.push('Grado B: se publica como «Usado», una sola pieza, sin catálogo y con su defecto al inicio de la descripción. En la tienda no cambia nada.');
+      avisos.push('En usados el neto cambia: Mercado Libre no retiene impuestos (con tu RFC registrado), pero el envío te cuesta más. Desde $299 no publica ese costo: el neto de abajo usa el de $199 a $298.99, sin confirmar.');
+    }
+    const netoEstimado = estimarNetoML(precio, { categoria: p.categoria, tipoPublicacion: ml_tipo_publicacion, usado });
     const alertasPrecio: string[] = [];
-    const precioSinBanda = esquivarBandaMuerta(precio);
+    const precioSinBanda = usado ? precio : esquivarBandaMuerta(precio);   // la banda muerta sale de la tabla de envío de nuevos
     if (precioSinBanda !== precio) {
       alertasPrecio.push(`El precio ${pesosTexto(precio)} cae en banda muerta de envío ($299–$318 o $499–$508); conviene subir a ${pesosTexto(precioSinBanda)}.`);
     }
     if (p.precio > 0 && netoEstimado.neto < Math.round(p.precio * 0.6)) {
       alertasPrecio.push(`Con este precio el neto estimado sería ${pesosTexto(netoEstimado.neto)}, menor al 60 % de tienda (${pesosTexto(Math.round(p.precio * 0.6))}).`);
     }
-    const precioMercadoLista = p.precio_lista > 0
+    const precioMercadoLista = p.precio_lista > 0 && !usado   // el de lista es de una pieza nueva
       ? precioTradicionalReal(
           { precioTienda: p.precio, precioLista: p.precio_lista, categoria: p.categoria },
           { ml_pct, ml_tipo_publicacion, ml_descuento_referencia },
@@ -1238,7 +1383,10 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
         neto_estimado: netoEstimado,
         precio_mercado_lista: precioMercadoLista,
         alertas_precio: alertasPrecio,
-        atributos,
+        // La categoria dice que no aplica a usados (`used_hidden`, p. ej. el GTIN).
+        atributos: usado ? atributos.filter((a) => !attrs.find((x) => x.id === a.id)?.tags?.used_hidden) : atributos,
+        // Lo que la pantalla necesita para pedir el defecto y recalcular el neto mientras se escribe el precio.
+        usado: usado ? { envio: envioUsadoML(pesoPorCategoria(p.categoria)) } : null,
         guia_tallas: guia,
         avisos,
         fotos_extra: extras.length,
@@ -1343,7 +1491,7 @@ const TALLA_MX: Record<string, string> = {
  * trae: sin talla no hay lineas de talla. ponytail: no hay medidas ni descripcion de la ficha IA guardadas en
  * D1; cuando existan, se agregan aqui.
  */
-export function descripcionPorDefecto(p: { nombre: string; marca: string; categoria: string; talla: string | null }): string {
+export function descripcionPorDefecto(p: { nombre: string; marca: string; categoria: string; talla: string | null; estado_fisico?: string }): string {
   const talla = p.talla?.trim() ?? '';
   const us = talla && p.categoria === 'ropa' ? tallaUs(talla) : '';   // '' si no es calzado
   const lineasTalla = !talla || p.categoria !== 'ropa' ? []
@@ -1352,7 +1500,7 @@ export function descripcionPorDefecto(p: { nombre: string; marca: string; catego
     : [`Talla: ${talla.replace(' / ', ' (talla ')}${talla.includes(' / ') ? ')' : ''}`];   // niño: «Niño 6 años (talla S)»
   return sinEmojis([
     p.nombre, p.marca && `Marca: ${p.marca}`, ...lineasTalla,
-    'Condición: nuevo.', 'Mercancía americana, pieza única.', 'Incluye solo lo que se ve en las fotos.',
+    p.estado_fisico !== 'danado' && 'Condición: nuevo.', 'Mercancía americana, pieza única.', 'Incluye solo lo que se ve en las fotos.',
   ].filter(Boolean).join('\n'))
     .replace(/\S*(?:https?:\/\/|www\.|@)\S*/gi, '')   // un enlace o correo en el nombre no llega a ML
     .replace(/[ \t]+\n/g, '\n').trim();
@@ -1387,6 +1535,14 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
   const hallada = await piezaPublicable(env, id);
   if (!hallada.ok) return json({ error: hallada.error }, hallada.status);
   const p = hallada.pieza;
+  // #561: el grado B va como «Usado», fuera del catalogo y con su defecto escrito por una persona (D1 no lo guarda).
+  const usado = p.estado_fisico === 'danado';
+  const defecto = sinEmojis(String(cuerpo?.defecto ?? '')).replace(/\s+/g, ' ').trim().slice(0, 500);
+  if (usado && defecto.length < 5) return json({ error: 'Describe el estado real de la pieza (qué uso o defecto tiene): se publica como «Usado».' }, 400);
+  if (usado && catalogoId) return json({ error: 'Una pieza usada no entra al catálogo de Mercado Libre: publícala con sus propias fotos.' }, 400);
+  if (usado && /(^|\s)(usad|dañad|nuev|seminuev)[oa]s?(\s|$)/i.test(titulo)) {
+    return json({ error: 'Quita del título la condición («usado», «nuevo», «dañado»): va en la ficha y Mercado Libre modera los títulos que la mencionan.' }, 400);
+  }
 
   // Reclamar la pieza: dos clics no publican dos veces. Un intento que se quedo a
   // medias (publicando hace mas de 2 min) y uno sin articulo en ML pueden repetirse.
@@ -1457,9 +1613,9 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
         category_id: categoria,
         price: precio / 100,
         currency_id: 'MXN',
-        available_quantity: p.stock,
+        available_quantity: cantidadML(p.estado_fisico, p.stock),
         buying_mode: 'buy_it_now',
-        condition: 'new',
+        condition: usado ? 'used' : 'new',
         listing_type_id: ml_tipo_publicacion,
         pictures,
         // En catalogo la ficha tecnica es la del producto: solo va la condicion.
@@ -1474,17 +1630,24 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
     // La descripcion va despues de crear el articulo; si falla, el articulo ya existe y se avisa.
     // En catalogo la pone ML.
     let ultimoError = '';
+    let estadoML = String(creado?.status ?? 'active');
     if (!catalogoId) {
-      const descripcion = sinEmojis(String(cuerpo?.descripcion ?? '')).trim()
-        || descripcionPorDefecto(p);
+      const descripcion = (usado ? `Condición: usado. ${defecto}\n\n` : '')
+        + (sinEmojis(String(cuerpo?.descripcion ?? '')).trim() || descripcionPorDefecto(p));
       try {
         await mlFetch(env, `/items/${itemId}/description`, { method: 'POST', json: { plain_text: descripcion.slice(0, 50_000) } });
       } catch (error) {
         ultimoError = `Descripción: ${error instanceof ErrorML ? error.detalle : String(error)}`;
+        // Una usada no se queda a la venta sin su defecto a la vista: se pausa hasta que alguien lo escriba en ML.
+        if (usado && estadoML === 'active') {
+          await mlFetch(env, `/items/${itemId}`, { method: 'PUT', json: { status: 'paused' } }).then(() => {
+            estadoML = 'paused';
+            ultimoError = `Quedó pausada porque no se guardó la descripción con su defecto; escríbela en Mercado Libre y reactívala. ${ultimoError}`;
+          }).catch(() => undefined);
+        }
       }
     }
 
-    const estadoML = String(creado?.status ?? 'active');
     const estado = estadoML === 'active' ? 'activa' : estadoML === 'paused' ? 'pausada' : estadoML === 'closed' ? 'cerrada' : 'error';
     if (estado === 'error') ultimoError = `Mercado Libre dejó el artículo en «${estadoML}» (${creado?.sub_status ?? ''}). Revísalo en su sitio.`;
     try {
@@ -1527,7 +1690,7 @@ async function cambiarEstado(env: Env, id: string, accion: 'pausar' | 'reactivar
   try {
     await mlFetch(env, `/items/${pub.ml_item_id}`, {
       method: 'PUT',
-      json: accion === 'pausar' ? { status: 'paused' } : { status: 'active', available_quantity: pieza!.stock },
+      json: accion === 'pausar' ? { status: 'paused' } : { status: 'active', available_quantity: cantidadML(pieza!.estado_fisico, pieza!.stock) },
     });
   } catch (error) {
     return respuestaError(error, `Mercado Libre no dejó ${accion} la publicación.`);
@@ -1621,7 +1784,8 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
             .bind(sub, etiquetas, f.producto_id).run();
         }
         if (ml.status === 'closed') {
-          if (f.estado !== 'vendida') await poner(f.producto_id, 'cerrada');
+          // Con existencias ya no esta vendida (la orden se cancelo): una usada se cierra al venderse y no revive, asi que se vuelve a publicar (#561).
+          if (f.estado !== 'vendida' || f.stock > 0) await poner(f.producto_id, 'cerrada');
         } else if (f.estado_fisico === 'caducado') {
           // #733: la D nunca se ofrece ni se reactiva sola; si ML la tenía activa (o el dueño la reactivó allá), se pausa.
           if (ml.status === 'active') await poner_ml({ status: 'paused' });
@@ -1641,7 +1805,7 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
           if (ml.status === 'active') await poner_ml({ status: 'paused' });
           await poner(f.producto_id, 'pausada', piso);
         } else if (f.estado === 'pausada_por_venta' || f.estado === 'vendida') {
-          await poner_ml({ status: 'active', available_quantity: f.stock });
+          await poner_ml({ status: 'active', available_quantity: cantidadML(f.estado_fisico, f.stock) });
           await poner(f.producto_id, 'activa');
         } else if (f.estado === 'activa') {
           if (ml.status === 'paused') await poner(f.producto_id, 'pausada');   // la pauso gerencia en ML
@@ -1982,6 +2146,121 @@ export async function atenderVentaML(env: Env, orden: string, item: string, corr
   return r.meta.changes ? json({ ok: true }) : json({ error: 'Alguien más ya la atendió. Recarga la lista.' }, 409);
 }
 
+/* ---------- preguntas de compradores (Issue #566) ---------- */
+
+const MAX_RESPUESTA = 2000;   // tope de ML para una respuesta
+
+/**
+ * Guarda lo que ML dice de una pregunta. Idempotente: la notificacion repetida o el cron solo actualizan el estado, y el aviso sale una vez.
+ * De quien pregunta no se guarda nada (ML puede mandar nombre, telefono o correo). Una que llega ya contestada no se guarda.
+ */
+async function guardarPregunta(env: Env, vendedor: string, q: any): Promise<void> {
+  const id = String(q?.id ?? '');
+  const estado = String(q?.status ?? '').slice(0, 40);
+  if (!/^\d+$/.test(id) || !estado || String(q?.seller_id ?? '') !== vendedor) return;
+  const fecha = (v: unknown) => { const d = new Date(String(v ?? '')); return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString(); };
+  if (estado === 'UNANSWERED') {
+    const item = String(q.item_id ?? '').slice(0, 40), preguntada = fecha(q.date_created);
+    const { meta } = await env.DB.prepare(
+      `insert or ignore into ml_preguntas (pregunta_id, ml_item_id, producto_id, texto, estado, preguntada_en, recibida_en)
+       values (?, ?, (select producto_id from ml_publicaciones where ml_item_id = ?), ?, 'UNANSWERED', ?, ?)`,
+    ).bind(id, item, item, String(q.text ?? '').slice(0, 4000), preguntada, new Date().toISOString()).run();
+    // Las viejas que el cron encuentra la primera vez se ven en /avisos sin mandar un correo por cada una.
+    if (meta.changes && preguntada > new Date(Date.now() - 24 * 3_600_000).toISOString()) await avisarPregunta(env, id);
+    // Salio de revision: vuelve a la lista. Con respuesta guardada no: seria una lectura vieja de ML.
+    if (!meta.changes) await env.DB.prepare(`update ml_preguntas set estado = 'UNANSWERED' where pregunta_id = ? and respuesta = '' and estado <> 'ANSWERED'`).bind(id).run();
+    return;
+  }
+  // La respuesta que ya guardo la app no se pisa: ahi consta quien la escribio.
+  const contestada = estado === 'ANSWERED' && !!q.answer;
+  await env.DB.prepare(
+    `update ml_preguntas set estado = ?1, respuesta = case when respuesta = '' then ?2 else respuesta end,
+            respondida_en = case when respondida_en = '' then ?3 else respondida_en end where pregunta_id = ?4`,
+  ).bind(estado, contestada ? String(q.answer.text ?? '').slice(0, 4000) : '', contestada ? fecha(q.answer.date_created) : '', id).run();
+}
+
+/** Vuelve a pedir una pregunta a ML y guarda lo que diga; si ya no existe, deja de estar pendiente. */
+async function traerPregunta(env: Env, vendedor: string, id: string): Promise<void> {
+  try {
+    await guardarPregunta(env, vendedor, await mlFetch(env, `/questions/${id}?api_version=4`));
+  } catch (error) {
+    if (!(error instanceof ErrorML) || error.local || error.status !== 404) throw error;
+    await env.DB.prepare(`update ml_preguntas set estado = 'DELETED' where pregunta_id = ? and estado = 'UNANSWERED'`).bind(id).run();
+  }
+}
+
+/** Correo y push a gerencia, que es quien contesta. Un aviso que falla solo queda en el log: la pregunta ya esta en /avisos. */
+async function avisarPregunta(env: Env, id: string): Promise<void> {
+  try {
+    const q = await env.DB.prepare(
+      `select q.texto, q.ml_item_id, p.codigo, p.nombre from ml_preguntas q left join productos p on p.id = q.producto_id where q.pregunta_id = ?`,
+    ).bind(id).first<{ texto: string; ml_item_id: string; codigo: string | null; nombre: string | null }>();
+    if (!q) return;
+    await pushADuenos(env, `Pregunta en Mercado Libre: ${q.codigo ?? q.ml_item_id}`, q.texto.slice(0, 200), '/avisos')
+      .catch((error) => console.error(JSON.stringify({ mensaje: 'push de pregunta ML fallido', pregunta: id, error: String(error) })));
+    await correoADuenos(env, `Pregunta en Mercado Libre: ${q.codigo ? `${q.codigo} ${q.nombre}` : q.ml_item_id}`, [
+      q.texto,
+      `Contéstala en ${env.ML_REDIRECT_URI ? `${new URL(env.ML_REDIRECT_URI).origin}/avisos` : 'Avisos'} o en Mercado Libre. Nadie la contesta en automático.`,
+    ].join('\n\n'));
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'aviso de pregunta ML fallido', pregunta: id, error: String(error) }));
+  }
+}
+
+/** Respaldo del cron: las preguntas sin contestar cuyo aviso nunca llego, y las que aqui siguen pendientes pero en ML ya no. */
+async function traerPreguntas(env: Env, vendedor: string): Promise<void> {
+  // ponytail: una pagina (50, las mas nuevas); sobra para una tienda de piezas unicas.
+  const r = await mlFetch(env, `/questions/search?seller_id=${vendedor}&status=UNANSWERED&sort_fields=date_created&sort_types=DESC&limit=50&api_version=4`);
+  const abiertas: any[] = Array.isArray(r?.questions) ? r.questions : [];
+  for (const q of abiertas) await guardarPregunta(env, vendedor, q);
+  const enML = new Set(abiertas.map((q) => String(q?.id)));
+  const { results } = await env.DB.prepare(`select pregunta_id from ml_preguntas where estado = 'UNANSWERED' order by preguntada_en`).all<{ pregunta_id: string }>();
+  for (const { pregunta_id } of results.filter((f) => !enML.has(f.pregunta_id)).slice(0, 20)) await traerPregunta(env, vendedor, pregunta_id);
+}
+
+/** Las preguntas sin contestar, la mas vieja primero. Solo gerencia. */
+export async function preguntasPendientes(env: Env) {
+  const { results } = await env.DB.prepare(
+    `select q.pregunta_id, q.ml_item_id, q.texto, q.preguntada_en, q.producto_id, p.codigo, p.nombre, p.stock, m.permalink
+     from ml_preguntas q left join productos p on p.id = q.producto_id left join ml_publicaciones m on m.ml_item_id = q.ml_item_id
+     where q.estado = 'UNANSWERED' order by q.preguntada_en, q.pregunta_id`,
+  ).all<{ pregunta_id: string; ml_item_id: string; texto: string; preguntada_en: string; producto_id: string | null; codigo: string | null; nombre: string | null; stock: number | null; permalink: string | null }>();
+  return results;
+}
+
+/** POST /api/avisos/preguntas/:id {texto}: publica en ML la respuesta que escribio gerencia, a su nombre. Dos a la vez: gana una. */
+export async function responderPregunta(env: Env, id: string, request: Request, correo: string): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => null)) as { texto?: unknown } | null;
+  const texto = typeof cuerpo?.texto === 'string' ? cuerpo.texto.trim() : '';
+  if (!texto) return json({ error: 'Escribe la respuesta.' }, 400);
+  if (texto.length > MAX_RESPUESTA) return json({ error: `La respuesta lleva ${texto.length} caracteres; Mercado Libre acepta hasta ${MAX_RESPUESTA}.` }, 400);
+  // El reclamo vence a los 2 min por si la peticion murio a medias; ML no acepta dos respuestas a la misma pregunta.
+  const { meta } = await env.DB.prepare(
+    `update ml_preguntas set respondiendo_en = ? where pregunta_id = ? and estado = 'UNANSWERED' and respondiendo_en < ?`,
+  ).bind(new Date().toISOString(), id, new Date(Date.now() - 120_000).toISOString()).run();
+  const leer = () => env.DB.prepare('select estado, respuesta from ml_preguntas where pregunta_id = ?').bind(id).first<{ estado: string; respuesta: string }>();
+  if (!meta.changes) {
+    const q = await leer();
+    if (!q) return json({ error: 'Esa pregunta no existe.' }, 404);
+    return json({ error: q.estado === 'UNANSWERED' ? 'Alguien más la está contestando. Espera un momento.' : 'Esa pregunta ya se contestó o se cerró en Mercado Libre.' }, 409);
+  }
+  try {
+    await mlFetch(env, '/answers', { method: 'POST', json: { question_id: Number(id), text: texto } });
+  } catch (error) {
+    // Rechazada, o ML no contesto y no se sabe si la guardo: se le pregunta como quedo antes de permitir otro intento.
+    const cuenta = await leerCuenta(env);
+    if (conectada(cuenta)) await traerPregunta(env, cuenta.ml_user_id, id).catch(() => undefined);
+    await env.DB.prepare(`update ml_preguntas set respondiendo_en = '' where pregunta_id = ?`).bind(id).run();
+    const q = await leer();
+    if (q?.estado === 'UNANSWERED') return respuestaError(error, `Mercado Libre no aceptó la respuesta${error instanceof ErrorML ? `: ${error.detalle}` : '.'}`);
+    if (q?.respuesta !== texto) return json({ error: 'Mercado Libre dice que esa pregunta ya se contestó o se cerró. Revísala allá.' }, 409);
+    // La guardo aunque su contestacion se perdio: es esta respuesta.
+  }
+  await env.DB.prepare(`update ml_preguntas set estado = 'ANSWERED', respuesta = ?, respondida_en = ?, respondida_por = ? where pregunta_id = ?`)
+    .bind(texto, new Date().toISOString(), correo, id).run();
+  return json({ ok: true });
+}
+
 /**
  * Respaldo de las notificaciones perdidas: las ordenes del vendedor creadas en las ultimas 24 h y (#1161) las
  * actualizadas en ese lapso, para el pago de OXXO o la cancelacion de una orden vieja cuyo aviso nunca llego.
@@ -2022,6 +2301,7 @@ export async function sincronizar(env: Env): Promise<void> {
   await reintentarAvisos(env);
   try { await traerOrdenesRecientes(env, cuenta.ml_user_id); }
   catch (error) { console.error(JSON.stringify({ mensaje: 'ordenes recientes de ML', error: String(error) })); }
+  await traerPreguntas(env, cuenta.ml_user_id).catch((error) => console.error(JSON.stringify({ mensaje: 'preguntas de ML', error: String(error).slice(0, 200) })));
   await rellenarPrecios(env).catch((error) => console.error(JSON.stringify({ mensaje: 'relleno de precios ML', error: String(error) })));
   await conciliarSeguro(env);
   await actualizarVisitas(env);   // una vez al dia por publicacion; no lanza
@@ -2043,6 +2323,10 @@ async function procesarNotificacion(env: Env, id: number): Promise<void> {
     } else if (aviso.topic === 'items') {
       const m = /^\/items\/(MLM\d+)/.exec(aviso.resource);
       if (m) await conciliarPublicaciones(env, { itemIds: [m[1]] });
+    } else if (aviso.topic === 'questions') {
+      const m = /^\/questions\/(\d+)/.exec(aviso.resource);
+      const cuenta = await leerCuenta(env);
+      if (m && conectada(cuenta)) await traerPregunta(env, cuenta.ml_user_id, m[1]);   // #566: ni el texto ni el estado se toman del aviso
     }
   } catch (e) {
     error = (e instanceof ErrorML ? e.detalle : String(e)).slice(0, 300);
@@ -2350,6 +2634,8 @@ async function publicarUnaDelLote(
   | { tipo: 'error'; error: string; detener?: 'rate_limit' | 'sesion' }> {
   const hallada = await piezaPublicable(env, p.id);
   if (!hallada.ok) return { tipo: 'saltada', motivo: hallada.error };
+  // #561: el lote publica como nuevo y nadie describe el defecto; la B va sola desde su formulario.
+  if (hallada.pieza.estado_fisico !== 'nuevo') return { tipo: 'saltada', motivo: 'Es grado B: se publica de una en una como «Usado», con su defecto descrito.' };
   if (p.categoria === 'ropa') return { tipo: 'saltada', motivo: 'Ropa/calzado no se publica en lote (requiere guía de tallas).' };
   if (await yaPublicada(env, p.id)) return { tipo: 'saltada', motivo: 'Esta pieza ya está publicada en Mercado Libre.' };
   const exclusion = motivoExclusionPolitica(p);
@@ -2427,8 +2713,7 @@ async function publicarUnaDelLote(
     categoria = String(sug.category_id);
 
     const attrs: any[] = await mlPublico(env, `/categories/${categoria}/attributes`).catch(() => []);
-    const exigeGuia = attrs.some((a) => (a.id === 'SIZE_GRID_ID' && a.tags?.required) || a.tags?.grid_template_required);
-    if (exigeGuia) return { tipo: 'saltada', motivo: 'La categoría exige guía de tallas (no se publica en lote).' };
+    if (exigeGuia(attrs)) return { tipo: 'saltada', motivo: 'La categoría exige guía de tallas (no se publica en lote).' };
 
     const datos: DatosPieza = { nombre: p.nombre, marca: p.marca.trim(), talla: p.talla?.trim() ?? '', upc: p.upc };
     let pedidos = atributosPedidos(attrs, datos);
@@ -2823,6 +3108,7 @@ export async function rutaML(
   if (pathname === '/api/ml/conectar' && metodo === 'GET') return conectar(env, url);
   if (pathname === '/api/ml/piezas' && metodo === 'GET') return listarPiezas(env, url);
   if (pathname === '/api/ml/ventas' && metodo === 'GET') return listarVentas(env, url);
+  if (pathname === '/api/ml/guias' && metodo === 'POST') return buscarGuias(env, request);
   if (pathname === '/api/ml/referencia' && metodo === 'GET') return referenciaDeProducto(env, url);
   if (pathname === '/api/ml/lote/vista' && metodo === 'POST') return vistaLote(env, request);
   if (pathname === '/api/ml/lote/piso' && metodo === 'POST') return colaPisoLote(env, request);

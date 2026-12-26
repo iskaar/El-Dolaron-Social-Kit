@@ -27,7 +27,7 @@
   td.num, th.num { text-align: right; }
   input[type=number] { width: 90px; padding: 7px 8px; border: 1px solid var(--linea); border-radius: 8px; font-size: 14px; }
   select { padding: 7px 8px; border: 1px solid var(--linea); border-radius: 8px; font-size: 14px; }
-  img.miniatura { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; background: #eef1f6; display: block; }
+  img.miniatura { cursor: pointer; width: 44px; height: 44px; object-fit: cover; border-radius: 6px; background: #eef1f6; display: block; }
   button { border: 0; border-radius: 8px; padding: 9px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
     background: var(--azul); color: #fff; }
   button:disabled { opacity: .5; cursor: default; }
@@ -118,10 +118,10 @@ function pintarPiezas() {
     return;
   }
   const avance = leerAvance(localStorage, llave(), piezas);
-  // #1161: la miniatura para todas las cuentas (antes solo gerencia, de cuando la caja no veía fotos); sin foto, se quita sola.
+  // #1161: la miniatura para todas las cuentas (antes solo gerencia, de cuando la caja no veía fotos); sin foto, se quita sola. Tocarla alterna la oficial y la de la tienda (#513).
   const filas = piezas.map((p) => `
     <tr data-fila="${esc(p.id)}">
-      <td><img class="miniatura" src="/api/foto/${esc(p.id)}" alt="" loading="lazy" onerror="this.remove()"></td>
+      <td><img class="miniatura" src="/api/foto/${esc(p.id)}" alt="" loading="lazy" onerror="this.remove()" onclick="this.src=this.src.endsWith('?propia=1')?this.src.slice(0,-9):this.src+'?propia=1'" title="Toca para ver la foto de la tienda o la oficial"></td>
       <td>${esc(p.codigo)}</td>
       <td>${esc(p.nombre) || '<span class="vacio">sin nombre</span>'}</td>
       <td class="num">${pesos(p.precio)}</td>

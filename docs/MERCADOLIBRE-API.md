@@ -139,6 +139,8 @@ Fuente: https://developers.mercadolibre.com.mx/es_ar/descripcion-de-articulos (a
 
 Observaciones: una misma `domain_id` puede traer varias `category_id`; ML advierte que elegir una categoría distinta a la recomendada puede causar moderación. Recomendación práctica: mapear una vez cada una de las ~12 categorías internas del negocio a una categoría hoja de ML y usar el predictor solo como sugerencia/validación.
 
+**Ropa de menores (#558, probado sin sesión el 26/12/2026):** hay dos «Pantalones» del dominio `MLM-PANTS`. `MLM82390` cuelga de Bebés y su `GENDER` es fijo («Bebés»); `MLM194175` es la general y su `GENDER` distingue Niñas, Niños, Bebés y Sin género infantil. «Pantalon Carters» y «Pantalon Carters niño» dan primero `MLM194175`; «Pantalon Carters bebé», `MLM82390`. Por eso la app agrega «bebé» a la consulta de una talla en meses y «niño»/«niña» a las demás tallas «Niño …», y siempre ofrece también las sugerencias del título solo, con su ruta (`path_from_root`). Para calzado la palabra sirve más: «Zuecos Joybees» da Dulces; con «niño», `MLM192717` Sandalias y Chanclas.
+
 ### Atributos requeridos [OFICIAL + probado]
 `GET /categories/{id}/attributes` (**funciona sin token**, probado). Tags relevantes (doc: https://developers.mercadolibre.com.mx/es_ar/atributos, act. 08/06/2026):
 - `required`: obligatorio para publicar.
@@ -185,7 +187,8 @@ Fuentes: https://developers.mercadolibre.com.mx/es_ar/guias-de-talles (act. 09/0
 - Tipos de guía: `BRAND` (de marca), `STANDARD` (estándar ML), `SPECIFIC` (propia del vendedor). **En dominios TOPS and BOTTOMS (pantalones, camisas, vestidos, etc.) solo se puede usar `SPECIFIC`**. Calzado puede usar las tres.
 - Crear: `POST /catalog/charts` (token del mismo site; `domain_id` **sin prefijo de sitio**, p. ej. `SHIRTS`, no `MLM-SHIRTS`; `names` máx. 60 caracteres sin `,` ni `-`; `GENDER` y `BRAND` van a nivel de guía, no por fila; cada fila necesita el atributo principal (`main_attribute_candidate`) y sus `required`). Para atributos tipo `number_unit` incluir `struct`. Primero consultar la ficha técnica de grids: `GET /domains/$DOMAIN/technical_specs?section=grids`.
 - Una guía creada **no se puede borrar**; solo se edita el nombre y se pueden añadir filas (no editar el talle principal ni las filas existentes salvo datos extra). Si hay error en talle principal o género, hay que crear otra.
-- Consultar: `GET /catalog/charts/$CHART_ID`. **[NO CONFIRMADO]** endpoint para listar/buscar guías del vendedor (no aparece en las páginas leídas; revisar la doc antes de asumir). Guardar en D1 el `chart_id` por (dominio, género).
+- Consultar una: `GET /catalog/charts/$CHART_ID` (trae `rows`).
+- Buscar (#629, https://developers.mercadolibre.com.mx/es_ar/primeros-pasos-es, sección «Búsqueda de guía de talles»): `POST /catalog/charts/search` con `site_id`, `seller_id`, `domain_id` (sin prefijo) y `attributes` con **cada atributo que la categoría marque `grid_template_required`** (en moda, `GENDER`): `{"id":"GENDER","values":[{"name":"Mujer"}]}`. «En todos los casos dominio, site, seller son obligatorios.» Sin el género, producción contestó 400 «Filters validation errors found». `type` (`SPECIFIC`, `STANDARD`, `BRAND`) es opcional: sin él vienen todas. En el ejemplo de la doc `rows` llega vacío, así que las filas se leen con el `GET`. Dominio sin guías: 400 `domain_not_active`. El detalle de estos errores viene en `errors[]`, no en `cause[]`.
 - Implicación: el dueño debe definir la guía (tallas y medidas) por tipo de prenda y género, o aceptar guías mínimas. Para pieza única con stock 1, la talla de la pieza se mapea a la fila de la guía.
 
 ---
@@ -236,6 +239,14 @@ En el DevCenter: "Notificaciones callbacks URL" y tópicos. Tópicos pertinentes
 - Notificaciones perdidas: `GET /missed_feeds?app_id=$APP_ID[&topic=...&offset=..&limit=..]` (por defecto 10). Útil como reconciliación.
 - Recomiendan responder de inmediato y procesar en cola. En Workers: `return new Response("ok")` y mandar el trabajo a `ctx.waitUntil` o Cloudflare Queues; el handler no debe llamar a ML antes de responder.
 - Requisitos de URL: pública, accesible, que reciba POST. La doc de ejemplo usa `http://`, pero la app exige HTTPS para redirect; usar HTTPS. **[NO CONFIRMADO]** si la callback URL exige HTTPS.
+
+### Preguntas y respuestas (#566)
+Fuentes: https://developers.mercadolibre.com.mx/es_ar/gestiona-preguntas-respuestas (act. 29/09/2023) y https://developers.mercadolibre.com.mx/es_ar/permisos-funcionales (act. 04/03/2026)
+- Aviso `questions` con `resource: "/questions/{id}"`; también llega al contestarla.
+- Leer: `GET /questions/{id}?api_version=4`. Buscar: `GET /questions/search?seller_id=…&status=UNANSWERED&api_version=4` (la doc vigente ya no nombra `/my/received_questions/search`). Estados: `UNANSWERED`, `ANSWERED`, `CLOSED_UNANSWERED`, `UNDER_REVIEW`, `BANNED`, `DELETED`, `DISABLED`.
+- Contestar: `POST /answers {"question_id": <entero>, "text": "…"}`, máximo 2,000 caracteres.
+- Requiere el permiso funcional «Comunicación pre y postventa»; sin él, 403 `PA_UNAUTHORIZED_RESULT_FROM_POLICIES`.
+- `from` puede traer nombre, teléfono y correo: la app no los guarda.
 
 ### Verificación y seguridad [NO CONFIRMADO / diseño propio]
 No se encontró firma, HMAC ni secret compartido en la doc de notificaciones. Medidas defendibles:
@@ -494,7 +505,7 @@ Cosas que solo el dueño puede hacer o decidir:
 1. **Cuenta y app**: crear/validar la cuenta de vendedor con datos fiscales completos (en MX la app solo se crea tras validar los datos del titular) y crear la app en el DevCenter con la **misma cuenta propietaria** (si es persona moral, mejor a nombre de la entidad). Hacerlo él mismo; el ingeniero no debe recibir contraseñas, solo el `Client ID`, `Client Secret` y autorizar vía el flujo OAuth con la cuenta **principal**, no un colaborador.
 2. **Una sola app solo para Mercado Libre** (la separación ML/Mercado Pago ya venció el 30/08/2026).
 3. **Marcas restringidas**: Nike, Adidas y Reebok en México solo las venden Tiendas Oficiales y vendedores acreditados; publicar sin acreditación puede dar `moderations.seller.not_authorized` o bajas. Revisar qué marcas americanas del inventario caen en esto (Brand Protection Program de ML).
-4. **Piezas "dañadas"**: ML solo maneja `Nuevo`, `Usado` y `Reacondicionado`; no hay "dañado". Decidir si esas piezas se publican como usadas con descripción honesta, o no se publican. Reacondicionado exige garantía >= 90 días.
+4. **Piezas "dañadas"**: ML solo maneja `Nuevo`, `Usado` y `Reacondicionado`; no hay "dañado". Decidido por Isaac el 26/12/2026 (#561): el grado B se publica como «Usado», con su defecto descrito; C y D no se publican. Reacondicionado exige garantía >= 90 días.
 5. **Modo de envío**: elegir ME2 `drop_off` (llevar a sucursal) como base realista en San Luis Potosí; confirmar en su cuenta si le ofrecen Colecta/Places. Flex no cubre SLP. Decidir si acepta que el envío gratis sea obligatorio sobre ~$299 (a validar) y quién absorbe ese costo. Retiro en persona y `custom`/`not_specified` requieren verificación con la cuenta real.
 6. **Precios y comisiones**: Clásica 8%-17% o Premium 11%-21.5% (+ cargo fijo/costo de envío en piezas baratas, + retención de ISR). Definir si sube el precio en ML respecto a la tienda física, y qué piso de precio acepta (mínimo 35 MXN). Revisar sus costos reales con "Conocer todos mis costos" en su cuenta (la sección de costos requiere sesión).
 7. **Guías de tallas**: aprobar y alimentar las medidas por tipo de prenda y género (obligatorias en moda; no se pueden borrar). Alguien debe medir/definir una guía base por categoría de ropa.
@@ -553,7 +564,7 @@ Terceros (usar solo como referencia, no como fuente de decisión):
 - Lista exacta de `listing_type_id` de MLM y cuál es la configuración de envío por defecto de un vendedor nuevo.
 - Cobertura de Colecta/Places en San Luis Potosí; si se permite `local_pick_up` con ME2.
 - Regla de foto de portada con fondo blanco específica para moda en MLM.
-- Cómo buscar o listar guías de tallas existentes del vendedor (solo se confirmó `GET /catalog/charts/$ID`).
+- El cuerpo exacto del 400 «Filters validation errors found» de `POST /catalog/charts/search` (la doc solo muestra el formato `errors[]` al crear guías).
 - Si `MODEL`/`GTIN` aceptan N/A o la razón de GTIN vacío en todas las marcas de ropa.
 - Si el vendedor del dueño ya tiene el tag `user_product_seller`.
 - Rate limit numérico (no se publica).

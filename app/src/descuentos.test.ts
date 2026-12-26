@@ -715,7 +715,11 @@ test('#845 una venta cobrada sin red y sincronizada con la sesión de otro cajer
   assert.equal((await venta({ descuento_id: id }, 1, deBea)).status, 409);                       // en línea, otra sesión no lo usa
   assert.equal((await venta({ descuento_id: id, sin_red: true }, 2, deBea)).status, 409);        // sin red, pero otro ticket
   assert.equal((await venta({ descuento_id: id, sin_red: true }, 1, deBea)).status, 201);        // el suyo, ya pagado: se registra
-  assert.equal(db.prepare('select cajero from ventas').get()!.cajero, BEA);
+  assert.equal(db.prepare('select cajero from ventas').get()!.cajero, BEA);                      // encolada antes de #942, sin el dato: firma la sesión
+  const otro = (await pedirDescuento({ aprobador: DUENO, pin: PIN_DUENO })).cuerpo.id as string;
+  const deAna = await venta({ descuento_id: otro, sin_red: true, cajero: ANA }, 1, deBea);       // #942: con el dato, firma quien la cobró
+  assert.equal(deAna.status, 201, JSON.stringify(deAna.cuerpo));
+  assert.equal(db.prepare('select cajero from ventas where id = ?').get(deAna.cuerpo.id)!.cajero, ANA);
 });
 
 test('#845 una venta sin red se mide a su hora solo dentro de los límites: ni anterior a la solicitud, ni de hace más de 4 h', async () => {

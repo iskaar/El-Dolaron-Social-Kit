@@ -10,7 +10,8 @@ import { fichaDeManifiesto, normalizarUpc, precioListaMxn, type FichaManifiesto 
 import { decodificarNombre } from './nombre.ts';
 import { codigoLeido, SIN_CODIGO } from '../public/upc.js';
 import { ESTADOS } from '../public/estados.js';
-import { guardarImagenComoFoto, imagenGuardada, procesarRellenoImagenes, procesarRellenoUpcitemdb, registrarUpcDesconocido, rutaImagenUpc, rutaImagenPieza } from './imagenes-upc.ts';
+import { guardarImagenComoFoto, imagenGuardada, procesarFotosOficiales, procesarRellenoImagenes, procesarRellenoUpcitemdb, registrarUpcDesconocido, rutaImagenUpc, rutaImagenPieza } from './imagenes-upc.ts';
+import { COLUMNAS_FOTO, TIENE_OFICIAL, abrirFoto, reevaluarFotoOficial, type FotosDePieza } from './foto-oficial.ts';
 import { PARA_QUIEN, PARA_Y_CALZADO, PRENDAS_ROPA, PRECIOS_ROPA, nombreRopa, partesDeNombre, paqueteValido } from '../public/ropa.js';
 import { procesarColaParaQuien, procesarColaRopa, rutaRopaAdmin } from './ropa-ia.ts';
 import { calcularPrecio, ajustarManual, esDestinoBanda, prefijoParaFamilia, MONTOS_BANDA, montosBandaActivos, parsearMontosExtra, type Destino } from './precio.ts';
@@ -27,11 +28,12 @@ import {
   esDeCaja, soloComputadora, esRevendedora, esInversionista, esEntrenamiento, permitidaParaEntrenamiento, cajasDe, tiendaDe, TIENDAS, esTienda, TIENDA_CENTRAL, puedeEditarInventario, type Usuario,
 } from './cuentas.ts';
 import { rutaAprobaciones } from './aprobaciones.ts';
-import { cajeroEnTurno, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
+import { cajeroEnTurno, cajeroQueCobro, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
 import { rutaPush } from './push.ts';
 import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
+import { avisarSinEtiqueta, listarSinEtiqueta } from './venta-sin-etiqueta.ts';
 import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
 import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
@@ -39,7 +41,7 @@ import { verFotoReportada } from './pagos-reportados.ts';
 import { configBienvenida, mandarBienvenida } from './bienvenida-whatsapp.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
 import { mandarCodigoWhatsapp, verificarCodigoWhatsapp, codigoWhatsappListo } from './codigo-whatsapp.ts';
-import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
+import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, cajaDeCobro, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
 import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
 import { aplicarOverridesEnv, rutaCm, historialConfig } from './cm.ts';
@@ -90,7 +92,7 @@ import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './hue
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
 import { rutaPortadasAdmin } from './portadas-admin.ts';
-import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML } from './mercadolibre.ts';
+import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML, preguntasPendientes, responderPregunta } from './mercadolibre.ts';
 import { pedirDescuento, quitarDescuento, validarDescuento, listarDescuentos, listarDuenos, promoDe, promoRestantes, buenFinDe } from './descuentos.ts';
 import { listarAltoValor, revisarConteo, ajustarExistencia, listarAjustes } from './conteo.ts';
 import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido, VENDEDORA_EN_LINEA } from './pedidos.ts';
@@ -157,7 +159,7 @@ export function permitidaParaVendedor(pathname: string, metodo: string): boolean
   if (pathname === '/api/ml/piso/mias' && metodo === 'GET') return true;
   if (pathname === '/api/ml/piso/quitar' && metodo === 'POST') return true;
   if (pathname === '/api/piezas' || /^\/api\/piezas\/[^/]+$/.test(pathname) || /^\/api\/foto\/[^/]+$/.test(pathname)) return metodo === 'GET';
-  if (/^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar|solicitud-precio)$/.test(pathname)) return metodo === 'POST';
+  if (/^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar|solicitud-precio|foto-principal)$/.test(pathname)) return metodo === 'POST';
   // Precios por revisar (#451): el servidor exige el rol de dueño para listar y resolver.
   if (pathname === '/api/solicitudes-precio') return metodo === 'GET';
   if (/^\/api\/solicitudes-precio\/[^/]+$/.test(pathname)) return metodo === 'POST';
@@ -380,6 +382,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
       if (!guardada.existente && !existente?.foto_key) {
         await subirFoto();
         await env.DB.prepare("update productos set foto_key = ? where id = ? and foto_key = ''").bind(fotoKey, guardada.id).run();
+        await reevaluarFotoOficial(env, guardada.id);
       }
     }
     return respuesta;
@@ -394,7 +397,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
       and (? = 0 or (por_aprobar = 1 and capturado_por = ?))`)
       .bind(fotoKey, new Date().toISOString(), id, porAprobar, correo)
       .run();
-    if (meta.changes) { await subirFoto(); await reiniciarRecorte(env, id); await reiniciarPortada(env, id); }
+    if (meta.changes) { await subirFoto(); await reevaluarFotoOficial(env, id); await reiniciarRecorte(env, id); await reiniciarPortada(env, id); }
     if (meta.changes > 0) return json({ id });
   }
 
@@ -467,6 +470,7 @@ async function crearBorrador(request: Request, env: Env, ctx: ExecutionContext, 
 
   // Si descartaron la pieza mientras tanto, la foto recién subida no se queda sin fila.
   await subirFoto();
+  await reevaluarFotoOficial(env, id);
   // Después de subir la foto: una portada que se esté generando ya ve la foto nueva y se descarta sola.
   await reiniciarPortada(env, id);
   const descartada = await env.DB.prepare("select id, estado_analisis, stock, codigo from productos where id = ? and estado_analisis = 'descartado'").bind(id).first<{ codigo: string | null }>();
@@ -2179,7 +2183,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     efectivo?: unknown; creado_en?: unknown;
     cliente_id?: unknown; dolarones?: unknown; codigo_socio?: unknown; codigo_vale?: unknown; caja?: unknown; imprimir_en?: unknown;
     descuento_id?: unknown; promo?: unknown; sin_red?: unknown; pedido_id?: unknown; anticipo?: unknown;
-    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown; point_orden?: unknown;
+    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown; point_orden?: unknown; cajero?: unknown;
   };
   const id = String(venta.id ?? '');
   if (!UUID.test(id)) {
@@ -2207,7 +2211,11 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   }
   // Quien cobro sale de Access; la caja es la suya (Issue #105) o la de la computadora, y debe ser de esta tienda (#793).
   // Se resuelve antes de escribir nada: una caja ajena rechaza la venta completa. Una venta encolada antes del corte de caja llega sin caja: ''.
-  const caja = await cajaDe(env, correo, venta.caja, tienda);
+  // #942: una venta sin red queda a nombre de quien la cobró y en la caja donde se cobró, no de quien tenga la sesión al sincronizar. `cajero` no entra
+  // al hash: el primer envío (con red, sin respuesta) no lo llevaba y su reintento debe valer.
+  const cobro = venta.sin_red === true ? await cajeroQueCobro(env, venta.cajero, tienda) : null;
+  if (cobro) correo = cobro;
+  const caja = cobro ? await cajaDeCobro(env, correo, venta.caja, tienda) : await cajaDe(env, correo, venta.caja, tienda);
 
   // Se compara el pedido que mando la caja, no el catalogo actual: un precio
   // cambiado despues de una venta no debe romper un reintento legitimo.
@@ -2542,6 +2550,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // #1134: una venta de cajas de mayoreo no mueve existencia: no hay nada que conciliar.
   if (tienda === TIENDA_CENTRAL && !cajas) ctx.waitUntil(conciliarSeguro(env, { productoIds: preparado.lineas.filter((l) => !l.sinInventario).map((l) => l.producto_id) }));
   if (marcas.length) ctx.waitUntil(avisarEnMano(env, request, id));
+  if (idsPedidos.includes(LIBRE_ID)) ctx.waitUntil(avisarSinEtiqueta(env, request, id));   // #947
   const respuesta = json({
     id, total, descuento, dolarones, imprimir_en:imprimirEn, cambio: Math.max(0, efectivo - aPagar), ganados: recompensa.ganados, referido_liberado: recompensa.referido ?? 0, bono_promo: recompensa.bono_promo ?? 0,
     // #1069: el bono depende del cupo y de "una vez por socio", que se deciden en el batch: se avisa lo que quedó escrito, no lo esperado.
@@ -2954,32 +2963,36 @@ const ELEGIBLE_MARKETPLACE = `stock >= 1 and sin_inventario = 0 and precio > 0 a
   and foto_key = 'fotos/' || id || '.jpg' and estado_analisis = 'listo' and id != ? and propietario = 'dolaron'`;
 
 async function marketplace(env: Env): Promise<Response> {
+  // #513: `foto_tienda` = hay una imagen oficial y además la foto de la tienda; la pantalla ofrece las dos.
   const { results } = await env.DB.prepare(`select id, codigo, nombre, categoria, marca, precio,
-    estado_fisico, estado_analisis, destino, stock, sin_inventario, foto_key from productos
+    estado_fisico, estado_analisis, destino, stock, sin_inventario, foto_key, ${TIENE_OFICIAL} as foto_tienda from productos p
     where ${ELEGIBLE_MARKETPLACE} order by nombre`).bind(RETENIDO_MARKETPLACE).all();
   const respuesta = json({ products: results, updated_at: new Date().toISOString() });
   respuesta.headers.set('cache-control', 'no-store');
   return respuesta;
 }
 
-async function fotoMarketplace(id: string, env: Env): Promise<Response> {
+async function fotoMarketplace(id: string, env: Env, propia: boolean): Promise<Response> {
   if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
   const producto = await env.DB.prepare(`select id from productos where ${ELEGIBLE_MARKETPLACE} and id = ?`)
     .bind(RETENIDO_MARKETPLACE, id).first();
   if (!producto) return json({ error: 'Pieza no disponible para Marketplace.' }, 404);
-  const respuesta = await servirFoto(id, env);
+  const respuesta = await servirFoto(id, env, propia);
   respuesta.headers.set('cache-control', 'no-store');
   return respuesta;
 }
 
-async function servirFoto(id: string, env: Env): Promise<Response> {
+/** #513: la oficial si la pieza la enseña primero; `propia` (?propia=1) pide siempre la de la tienda (Mercado Libre, recortes y comparar con la pieza en la mano). */
+async function servirFoto(id: string, env: Env, propia: boolean): Promise<Response> {
   if (!UUID.test(id)) {
     return json({ error: 'Identificador invalido.' }, 400);
   }
-  if (await env.DB.prepare("select id from productos where id = ? and estado_analisis = 'descartado'").bind(id).first()) {
+  const p = await env.DB.prepare(`select p.estado_analisis, ${COLUMNAS_FOTO} from productos p where p.id = ?`).bind(id).first<FotosDePieza & { estado_analisis: string }>();
+  if (p?.estado_analisis === 'descartado') {
     return json({ error: 'Foto no encontrada.' }, 404);
   }
-  const objeto = await env.FOTOS.get(`fotos/${id}.jpg`);
+  const fotoKey = `fotos/${id}.jpg`;   // y no `p.foto_key`: durante un alta la foto puede estar en R2 antes que en la fila
+  const objeto = p ? await abrirFoto(env, { ...p, foto_key: fotoKey }, propia) : await env.FOTOS.get(fotoKey);
   if (!objeto) {
     return json({ error: 'Foto no encontrada.' }, 404);
   }
@@ -3093,7 +3106,7 @@ async function rutaRevendedora(request: Request, env: Env, url: URL, ctx: Execut
     const id = foto[1] ?? foto[2];
     if (!lectura) return json({ error: 'Método no permitido.' }, 405);
     if (!await env.DB.prepare("select id from productos where id = ? and propietario = 'dolaron'").bind(id).first()) return json({ error: 'Foto no encontrada.' }, 404);
-    return foto[1] ? await servirFoto(id, env) : (await rutaRecortesAdmin(request, env, pathname)) ?? json({ error: 'Ruta no encontrada.' }, 404);
+    return foto[1] ? await servirFoto(id, env, new URL(request.url).searchParams.get('propia') === '1') : (await rutaRecortesAdmin(request, env, pathname)) ?? json({ error: 'Ruta no encontrada.' }, 404);
   }
   // #1161: la frase de venta usa el modelo de IA elegido en /cm, como en el host del personal.
   const envVender = pathname === '/api/vender/descripcion' ? await aplicarOverridesEnv(env) : env;
@@ -3423,7 +3436,8 @@ export default {
         const gerencia = !!usuario?.roles.includes('dueno');
         const tiendas = gerencia ? Object.keys(TIENDAS) : [tienda];
         const ml = gerencia || tienda === TIENDA_CENTRAL ? { ...await (await avisosPendientes(env)).json() as object, ml: true } : { ventas_ml: [], ml: false };   // #1161: `ml` = ¿se muestra la sección?
-        return json({ ...ml, transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas), traspasos: await avisosDeTraspasos(env, tiendas, gerencia),   // #1141: pedir una pieza a otra tienda
+        return json({ ...ml, preguntas_ml: gerencia ? await preguntasPendientes(env) : [],   // #566: las contesta gerencia
+          transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas), traspasos: await avisosDeTraspasos(env, tiendas, gerencia),   // #1141: pedir una pieza a otra tienda
           recolecciones: await recoleccionesSinFirma(env, tiendas, correo),   // #1018: entregas de hoy que la caja aún no firma
           bultos: await bultosPorRecibir(env, tienda),   // T3-05 (#1161): bultos cerrados hacia la tienda de esta terminal (sin traspasos)
           whatsapp: await esperandoWhatsApp(env, [tienda]),
@@ -3473,6 +3487,11 @@ export default {
         // #921: Mercado Libre vende solo existencia de Soledad; una sucursal no las atiende.
         if (!usuario?.roles.includes('dueno') && tienda !== TIENDA_CENTRAL) return json({ error: 'Las ventas de Mercado Libre se atienden en Soledad.' }, 403);
         return await atenderVentaML(env, decodeURIComponent(atender[1]), decodeURIComponent(atender[2]), correo);
+      }
+      const preguntaML = pathname.match(/^\/api\/avisos\/preguntas\/(\d{1,20})$/);
+      if (preguntaML && request.method === 'POST') {
+        if (!usuario?.roles.includes('dueno')) return json({ error: 'Las preguntas de Mercado Libre las contesta gerencia.' }, 403);
+        return await responderPregunta(env, preguntaML[1], request, correo);
       }
 
       // Conteo de piezas de alto valor (Issue #219, conteo.ts). Contar: cualquier cuenta de piso; ajustar y el rastro: dueno.
@@ -3550,12 +3569,12 @@ export default {
       const fotoMarket = pathname.match(/^\/api\/marketplace\/foto\/([^/]+)$/);
       if (pathname === '/api/marketplace' || fotoMarket) {
         if (request.method !== 'GET') return json({ error: 'Metodo no permitido.' }, 405);
-        return fotoMarket ? await fotoMarketplace(fotoMarket[1], env) : await marketplace(env);
+        return fotoMarket ? await fotoMarketplace(fotoMarket[1], env, url.searchParams.get('propia') === '1') : await marketplace(env);
       }
 
       const foto = pathname.match(/^\/api\/foto\/([^/]+)$/);
       if (foto) {
-        return await servirFoto(foto[1], env);
+        return await servirFoto(foto[1], env, url.searchParams.get('propia') === '1');
       }
 
       if (pathname === '/api/calibracion' && request.method === 'PUT') {
@@ -3693,6 +3712,7 @@ export default {
       if (pathname === '/api/ventas-rechazadas' && request.method === 'GET') return await listarRechazadas(env);
       // #832: lo vendido con la pieza «en la mano»; solo lectura y solo el dueño (permiso() por omisión).
       if (pathname === '/api/ventas-sin-existencia' && request.method === 'GET') return await listarEnMano(env);
+      if (pathname === '/api/ventas-sin-etiqueta' && request.method === 'GET') return await listarSinEtiqueta(env);   // #947: igual, solo gerencia
       const resolverRechazo = pathname.match(/^\/api\/ventas-rechazadas\/([^/]+)\/resolver$/);
       if (resolverRechazo && request.method === 'POST') return await resolverRechazada(resolverRechazo[1], request, env, correo);
 
@@ -3923,6 +3943,8 @@ export default {
     ctx.waitUntil(procesarPortadas(env).catch((error) => console.error(JSON.stringify({ mensaje: 'portadas fallidas', error: String(error).slice(0, 200) }))));
     // #718: UPCitemdb va después, para no competir con el relleno de las referencias de Target.
     ctx.waitUntil(procesarRellenoImagenes(env).then(() => procesarRellenoUpcitemdb(env)).catch((error) => console.error(JSON.stringify({ mensaje: 'relleno de imágenes fallido', error: String(error).slice(0, 200) }))));
+    // #513: imagen oficial primero (apagado por omisión). Aparte: puede descargar de Target y un fallo no frena al relleno.
+    ctx.waitUntil(procesarFotosOficiales(env).catch(fallo('fotos oficiales fallidas')));
     // Piezas que se quedaron en `pendiente` y fotos/recortes de R2 sin pieza (#481).
     ctx.waitUntil(rescatarPendientes(env).catch((error) => console.error(JSON.stringify({ mensaje: 'rescate de pendientes fallido', error: String(error).slice(0, 200) }))));
     // Logros de las empleadas (#752): una vez al dia, 03:00 de la tienda. Idempotente.
