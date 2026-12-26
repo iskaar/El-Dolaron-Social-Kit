@@ -283,6 +283,10 @@
   dialog .acciones button:disabled { background: #c8cfda; cursor: not-allowed; }
   .abrir-para-contar { width: 100%; padding: 12px; font-size: 16px; border: 1px solid var(--azul); background: #fff;
     color: var(--azul); border-radius: 10px; cursor: pointer; margin: 4px 0; }
+  /* #821: «¿Qué hago?» junto a un error; abre la guía en su respuesta. */
+  .que-hago { display: inline-block; align-self: flex-start; justify-self: start; width: auto; margin: 6px 0 0; padding: 6px 14px; font-size: 14px; font-weight: 600; border: 1px solid var(--azul); border-radius: 999px; background: #fff; color: var(--azul); cursor: pointer; }
+  .que-hago[hidden] { display: none; }
+  #pie .que-hago, header .que-hago { margin: 0; padding: 3px 10px; font-size: 13px; }
   .aviso-dialogo { min-height: 18px; font-size: 14px; color: var(--rojo); margin-top: 8px; }
   #corte-denominaciones { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   #corte-denominaciones td { padding: 3px 4px; font-size: 15px; }
@@ -4740,6 +4744,40 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();   // F1 es la ayuda del navegador; aquí es la de la caja
   if (!document.querySelector('dialog[open]')) abrirGuia();
 });
+
+// #821: «¿Qué hago?» debajo de cada error que la guía sabe contestar (MENSAJES, en ayuda-contenido.js); abre la guía en esa respuesta, también sin red.
+// Va DESPUÉS del mensaje y no dentro: la caja compara el texto de sus avisos. Si la guía no tiene respuesta, no sale nada.
+const vigilados = new WeakSet();
+function vigilarError(el) {
+  if (!el || vigilados.has(el)) return;
+  vigilados.add(el);
+  const liga = document.createElement('button');
+  liga.type = 'button';
+  liga.className = 'que-hago';
+  liga.textContent = '¿Qué hago?';
+  liga.hidden = true;
+  liga.addEventListener('mousedown', (e) => e.preventDefault());   // el foco se queda donde estaba: en #codigo o en el campo de la ventana
+  liga.addEventListener('click', () => abrirGuia(liga.dataset.ancla));
+  el.after(liga);
+  const dice = () => (el.hidden ? '' : el.textContent.trim());
+  const revisar = async () => {
+    if (!dice()) { liga.hidden = true; return; }
+    try {
+      const { queHago } = await import('/ayuda.js');
+      liga.dataset.ancla = queHago(dice());   // se vuelve a leer: el mensaje pudo cambiar mientras bajaba la guía
+      liga.hidden = !liga.dataset.ancla;
+    } catch { liga.hidden = true; }   // sin la guía no hay a dónde mandar
+  };
+  new MutationObserver(revisar).observe(el, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  revisar();
+}
+for (const id of ['estado-red', 'aviso', 'socio-info', 'whatsapp-estado', 'descuento-estado', 'descuento-tope', 'comprobante-aviso', 'clave-error', 'lista-tickets', 'cupon-aviso', 'libre-error',
+  'pendientes', 'reloj', 'impresora-estado', 'impresiones-aviso', 'rechazadas', 'avisos-msg', 'camara-info', 'retiro-aviso', 'corte-aviso-cajon', 'corte-aviso', 'corte-aviso-resultado',
+  'dev-aviso', 'ticket-aviso', 'entrada-estado', 'dlg-alta-sinred']) vigilarError(document.getElementById(id));
+// Dos avisos no están desde el principio: el de la aprobación con PIN (se arma con el ticket) y el del cuadro «¿Quién cobra?» (lo arma cajero.js).
+new MutationObserver(() => document.querySelectorAll('#ticket-contenido .aviso-aprobacion').forEach(vigilarError)).observe(document.getElementById('ticket-contenido'), { childList: true, subtree: true });
+new MutationObserver(() => vigilarError(document.getElementById('cajero-aviso'))).observe(document.body, { childList: true });
+vigilarError(document.getElementById('cajero-aviso'));
 </script>
 </body>
 </html>
