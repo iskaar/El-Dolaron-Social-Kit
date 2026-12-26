@@ -1001,7 +1001,7 @@ async function contarAvisos() {
   try {
     const r = await fetch('/api/avisos');
     if (!r.ok) return;
-    const { ventas_ml: ml, transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], traspasos = [], recolecciones = [], chat = 0, bultos = {}, whatsapp = 0 } = await r.json();
+    const { ventas_ml: ml, preguntas_ml: preguntas = [], transferencias = [], por_separar = [], por_mandar = [], por_llegar = [], por_regresar = [], traspasos = [], recolecciones = [], chat = 0, bultos = {}, whatsapp = 0 } = await r.json();
     chatCaja.avisar({ chat, whatsapp });   // #1114: marca del botón «Chat»
     const partes = [];
     // #800: apartados de esta tienda por atender (la página vieja en caché no trae estas listas: quedan vacías).
@@ -1018,6 +1018,7 @@ async function contarAvisos() {
     const nb = bultos.por_recibir ?? 0;
     if (nb) partes.push(`📦 ${nb} bulto${nb === 1 ? '' : 's'} por recibir: ábrelo${nb === 1 ? '' : 's'} en Más → Bultos${bultos.atrasados ? ` (${bultos.atrasados} lleva${bultos.atrasados === 1 ? '' : 'n'} días en camino)` : ''}`);
     if (ml.length) partes.push(`📦 ${ml.length} venta${ml.length === 1 ? '' : 's'} de Mercado Libre por atender`);
+    if (preguntas.length) partes.push(`❓ ${preguntas.length} pregunta${preguntas.length === 1 ? '' : 's'} de Mercado Libre por contestar`);   // #566: solo le llegan a gerencia
     if (transferencias.length) partes.push(`⚠ ${transferencias.length} transferencia${transferencias.length === 1 ? '' : 's'} por validar con gerencia`);
     // #1018: un renglón por entrega que gerencia recogió hoy y la caja aún no firma (la página vieja en caché no trae la lista: queda vacía).
     const entregas = recolecciones.map((x) => {

@@ -49,6 +49,7 @@
   button.peligro { border-color: var(--rojo); color: var(--rojo); }
   .motivo { margin-top: 6px; white-space: pre-wrap; }
   .grupo { display: grid; gap: 8px; }
+  #preguntas[hidden] { display: none; }   /* .grupo le gana a hidden, y a la caja no le toca esta sección (#566) */
   h3 { margin: 10px 0 6px; font-size: 15px; color: var(--azul); }
 </style>
 <script src="/cajero.js"></script>
@@ -100,6 +101,11 @@
     <h2>Transferencias por validar</h2>
     <div class="nota">Banxico no confirmó estas transferencias (no la encontró, no coincide con lo capturado o se cobró con «Otro banco», que Banxico no consulta). El cobro ya se hizo: revisa el dinero en la cuenta de la tienda y, si llegó, márcala como validada. Solo gerencia puede validarlas.</div>
     <div id="lista-transferencias" aria-live="polite"></div>
+  </section>
+  <section id="preguntas" class="grupo" hidden>
+    <h2 id="t-preguntas"></h2>
+    <div class="nota">Tu respuesta se publica en Mercado Libre y la ve cualquiera. No pongas teléfono, correo ni enlaces. Nada se contesta en automático.</div>
+    <div id="l-preguntas" aria-live="polite"></div>
   </section>
   <h2 id="t-ml">Ventas de Mercado Libre por atender</h2>
   <div class="nota" id="nota-ml">Cada venta se queda aquí hasta que alguien la marca. Se actualiza sola cada 30 segundos.</div>
@@ -340,20 +346,46 @@ const SECCIONES = {
   sinexistencia: { url: '/api/ventas-sin-existencia', titulo: 'Vendidas con la pieza en la mano', fila: filaSinExistencia, informativa: true },
 };
 
+// Preguntas de compradores de Mercado Libre (#566): solo llegan a gerencia, que es quien contesta.
+const borradores = {};   // por id: lo escrito sobrevive a un repintado
+function filaPregunta(q) {
+  const respuesta = h('textarea', { rows: '3', maxlength: '2000', placeholder: 'Escribe la respuesta', 'aria-label': `Respuesta a: ${q.texto}`,
+    style: 'width:100%;font:inherit;padding:10px;margin-top:8px' });
+  respuesta.value = borradores[q.pregunta_id] ?? '';
+  respuesta.addEventListener('input', () => { borradores[q.pregunta_id] = respuesta.value; });
+  return tarjeta(q.pregunta_id,
+    q.producto_id ? h('img', { src: `/api/foto/${encodeURIComponent(q.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }) : null, [
+      q.codigo ? h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, q.codigo), ' · ', q.nombre)
+        : h('div', { class: 'nombre' }, `Publicación ${q.ml_item_id} (no salió de esta app)`),
+      h('div', { class: 'nota' }, [fecha(q.preguntada_en), q.stock == null ? null : `existencias: ${q.stock}`].filter(Boolean).join(' · ')),
+      h('div', { class: 'motivo' }, h('b', {}, q.texto)),
+      respuesta,
+    ], [boton('Responder en Mercado Libre', 'relleno', (f) => {
+      if (!respuesta.value.trim()) { f.querySelector('.aviso-fila').textContent = 'Escribe la respuesta.'; return; }
+      enviar(q.pregunta_id, f, `/api/avisos/preguntas/${encodeURIComponent(q.pregunta_id)}`, { texto: respuesta.value }, 'Respuesta publicada en Mercado Libre.');
+    }), q.permalink ? h('a', { class: 'boton', href: q.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null].filter(Boolean));
+}
+
+function pintarSeccion(clave, { titulo, fila, informativa = false }, filas) {
+  conteos[clave] = informativa ? 0 : filas.length;
+  const firma = JSON.stringify(filas);
+  if (firma === firmas[clave]) return;
+  // Alguien está escribiendo en esta sección: se repinta en la siguiente vuelta, para no quitarle el cursor.
+  if ($(`l-${clave}`).contains(document.activeElement) && document.activeElement.value) return;
+  firmas[clave] = firma;
+  $(clave).hidden = filas.length === 0;
+  $(`t-${clave}`).textContent = `${titulo} (${filas.length})`;
+  $(`l-${clave}`).replaceChildren(...filas.map(fila));
+}
+
 async function cargarSeccion(clave) {
-  const { url, titulo, fila, lista = (d) => d, informativa = false } = SECCIONES[clave];
+  const { url, titulo, lista = (d) => d } = SECCIONES[clave];
   try {
     const r = await fetch(url);
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
     const filas = lista(await r.json());
     fallas[clave] = '';
-    conteos[clave] = informativa ? 0 : filas.length;
-    const firma = JSON.stringify(filas);
-    if (firma === firmas[clave]) return;
-    firmas[clave] = firma;
-    $(clave).hidden = filas.length === 0;
-    $(`t-${clave}`).textContent = `${titulo} (${filas.length})`;
-    $(`l-${clave}`).replaceChildren(...filas.map(fila));
+    pintarSeccion(clave, SECCIONES[clave], filas);
   } catch (error) {
     fallas[clave] = `No se pudo leer «${titulo}» (${error.message}). Se reintenta sola.`;
   }
@@ -471,6 +503,7 @@ async function cargarMl() {
     fallas.ml = '';
     pintarApartados(cuerpo);
     pintarTraspasos(cuerpo.traspasos ?? []);
+    pintarSeccion('preguntas', { titulo: 'Preguntas de Mercado Libre por contestar', fila: filaPregunta }, cuerpo.preguntas_ml ?? []);
     $('transferencias').hidden = transferencias.length === 0;
     $('lista-transferencias').replaceChildren(...transferencias.map(filaTransferencia));
     // #1161: las sucursales no atienden Mercado Libre (`ml: false`): la sección no se muestra.
