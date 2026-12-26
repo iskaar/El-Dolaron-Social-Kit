@@ -197,7 +197,7 @@ function filaTransferencia(t) {
 // Cada sección se lee por separado: si una falla, las demás se siguen pintando.
 const erroresFila = {};   // por id de solicitud: sobrevive a un repintado
 const firmas = {};        // JSON de lo último pintado: si nada cambió no se repinta (y no se borra un error a la vista)
-const conteos = { ml: 0, apartados: 0, traspasos: 0, cupones: 0, descuentos: 0, cancelaciones: 0, acceso: 0, precios: 0, rechazadas: 0, sinexistencia: 0 };   // sinexistencia es informativa: nunca suma al título
+const conteos = { ml: 0, apartados: 0, traspasos: 0, descuentos: 0, cancelaciones: 0, acceso: 0, precios: 0, rechazadas: 0, sinexistencia: 0 };   // sinexistencia es informativa: nunca suma al título
 const fallas = {};
 let ultimaFalla = '';
 function mostrarFallas() {
