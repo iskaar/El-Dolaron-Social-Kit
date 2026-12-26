@@ -1,8 +1,11 @@
 import { dolaronesGanados } from '../public/venta.js';
 import { basesListas, codigoAleatorio, disponibleDesde, promocionIniciada, sumarMeses } from './dolarones.ts';
 import { verificarPinAprobacion } from './cajeros.ts';
-import { leerUsuario } from './cuentas.ts';
-import { cajaDe } from './corte.ts';
+import { leerUsuario, TIENDAS, esTienda } from './cuentas.ts';
+import { cajaDe, CajaAjena } from './corte.ts';
+import { avisarDueno } from './avisos.ts';
+import { delDia, hoyTienda } from './reportes.ts';
+import { insertarSolicitud, vencerCupones, aprobarEnLote, yaResuelta, rechazarSolicitud, CUPON_VENCIDO } from './cancelaciones.ts';
 
 const CODIGO = /^DP-[A-Za-z0-9_-]{16}$/;
 // ponytail: vale de prueba de 6 digitos (Issue #279), solo en el sandbox; produccion acepta solo DP-.
@@ -322,23 +325,29 @@ export const leerCupon = (env: Env, id: string) => env.DB.prepare(`select id, co
 const MAXIMO_CUPON = 1_000_000;   // ponytail: $10,000 por cupón manual; subirlo si Isaac lo pide
 
 /**
- * Cupón de monto libre (cortesía, aclaración): lo emite la caja con el PIN de un dueño,
- * o sin PIN si quien cobra es dueño. `id` de la caja: un reenvío no emite dos.
+ * Cupón de monto libre (cortesía, aclaración): la caja lo pide a gerencia con `solicitar` (#1241, resolverCupon), o lo emite
+ * ahí mismo con el PIN de un dueño, o sin PIN si quien cobra es dueño. `id` de la caja: un reenvío no emite dos; ya emitido, basta el `id` para reimprimirlo.
  */
-export async function emitirCuponManual(request: Request, env: Env, correo: string, tienda = ''): Promise<Response> {
+export async function emitirCuponManual(request: Request, env: Env, correo: string, tienda = '', ctx?: ExecutionContext): Promise<Response> {
   const cuerpo = await request.json().then((c) => c ?? {}, () => ({})) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
   if (!UUID.test(id)) return json({ error:'Identificador inválido.' }, 400);
+  const emitido = await leerCupon(env, id);
+  if (emitido) return json({ cupon:emitido, duplicada:true });
   const importe = Number(cuerpo.importe);
   if (!Number.isInteger(importe) || importe < 100 || importe > MAXIMO_CUPON)
     return json({ error:'El cupón va de 1 a 10,000 Dolarones.' }, 400);
   const motivo = String(cuerpo.motivo ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if (!motivo) return json({ error:'Escribe el motivo del cupón.' }, 400);
-  const previo = await leerCupon(env, id);
-  if (previo) return json({ cupon:previo, duplicada:true });
+  // Ya pedido a gerencia con este id: no se emite por otro camino (quien quiera usar el PIN, primero lo quita).
+  const pedido = await env.DB.prepare('select estado from solicitudes where id = ?').bind(id).first<{ estado:string }>();
+  if (pedido) return pedido.estado === 'pendiente' ? json({ pendiente:true, solicitud_id:id }, 202)
+    : json({ error:`Esa solicitud ya estaba ${pedido.estado}: vuelve a pedir el cupón.` }, 409);
 
   let aprobo = correo;
-  if (!(await leerUsuario(env, correo))?.roles.includes('dueno')) {
+  const usuario = await leerUsuario(env, correo);
+  if (!usuario?.roles.includes('dueno')) {
+    if (cuerpo.solicitar === true) return await solicitarCupon(request, env, ctx, { id, importe, motivo, correo, nombre:usuario?.nombre ?? '', caja:cuerpo.caja, tienda });
     aprobo = String(cuerpo.aprobador ?? '').trim().toLowerCase();
     // #1161 (CAJA-03): fallos por aprobador y por caja (#837), aparte del acceso: equivocarse aquí no bloquea el PIN del dueño en todas las cajas.
     const caja = await cajaDe(env, correo, cuerpo.caja, tienda).catch(() => '');
@@ -353,4 +362,55 @@ export async function emitirCuponManual(request: Request, env: Env, correo: stri
     throw error;
   }
   return json({ cupon }, 201);
+}
+
+/** El cupón queda pendiente en `solicitudes` (tipo `cupon`, con el id del cupón) y se avisa a gerencia. No se emite nada hasta que lo aprueben. */
+async function solicitarCupon(request: Request, env: Env, ctx: ExecutionContext | undefined, p: {
+  id:string; importe:number; motivo:string; correo:string; nombre:string; caja:unknown; tienda:string;
+}): Promise<Response> {
+  let caja = '';
+  try { caja = await cajaDe(env, p.correo, p.caja, p.tienda); } catch (error) { if (!(error instanceof CajaAjena)) throw error; }
+  // El cupón aprobado sale en la caja que lo pidió: sin caja no saldría en ninguna.
+  if (!caja) return json({ error:'Elige arriba qué caja es esta computadora.' }, 400);
+  try {
+    await insertarSolicitud(env, p.id, p.correo, p.nombre, p.motivo, { importe:p.importe, caja, tienda:p.tienda, via:'remoto' },
+      new Date().toISOString(), null, 'cupon').run();
+  } catch (error) {
+    if (!String(error).includes('UNIQUE')) throw error;
+    return json({ pendiente:true, solicitud_id:p.id }, 202);   // doble clic: ya quedó pedido
+  }
+  avisarDueno(env, ctx, request, `Cupón por aprobar: ${p.importe / 100} D`,
+    `${p.nombre || p.correo} pide un cupón de ${p.importe / 100} Dolarones.\nMotivo: ${p.motivo}`
+    + `\nTienda: ${esTienda(p.tienda) ? TIENDAS[p.tienda].nombre : p.tienda} · ${caja}`);
+  return json({ pendiente:true, solicitud_id:p.id }, 202);
+}
+
+/** Gerencia aprueba o rechaza un cupón pedido (la llama resolverSolicitud). La aprobación y el cupón van en un solo lote; sus 30 días cuentan desde aquí. */
+export async function resolverCupon(env: Env, id: string, aprobar: boolean, dueno: string): Promise<Response> {
+  const s = await env.DB.prepare('select correo, justificacion, datos, creado_en from solicitudes where id = ?').bind(id)
+    .first<{ correo:string; justificacion:string; datos:string; creado_en:string }>();
+  if (!s) return json({ error:'La solicitud no existe.' }, 404);
+  const otra = () => json({ error:'Otra persona ya la resolvió.' }, 409);
+  if (!aprobar) return await rechazarSolicitud(env, id, dueno, null) ? json({ id, estado:'rechazada' }) : otra();
+  if (s.creado_en < delDia(hoyTienda())[0]) {
+    await rechazarSolicitud(env, id, 'vencida', CUPON_VENCIDO);
+    return json({ error:CUPON_VENCIDO }, 409);
+  }
+  const ahora = new Date();
+  const { sentencia } = nuevoCupon(env, { id, origen:'manual', importe:(JSON.parse(s.datos) as { importe:number }).importe, ahora,
+    motivo:s.justificacion, autor:s.correo, aprobadoPor:dueno });
+  try { await env.DB.batch([aprobarEnLote(env, id, dueno, ahora.toISOString()), sentencia]); }
+  catch (error) { if (yaResuelta(error)) return otra(); throw error; }
+  return json({ id, estado:'aprobada' });
+}
+
+/** Para /avisos y /cuentas: los cupones de monto libre que esperan a gerencia. Los de una devolución van con las devoluciones (listarCancelaciones). */
+export async function listarCupones(env: Env): Promise<Response> {
+  await vencerCupones(env);
+  const { results } = await env.DB.prepare(
+    `select id, correo, nombre, justificacion as motivo, creado_en, json_extract(datos, '$.importe') as importe,
+       json_extract(datos, '$.caja') as caja, json_extract(datos, '$.tienda') as tienda
+     from solicitudes where tipo = 'cupon' and estado = 'pendiente' order by creado_en`,
+  ).all<{ tienda:string }>();
+  return json(results.map((f) => ({ ...f, tienda_nombre:esTienda(f.tienda) ? TIENDAS[f.tienda].nombre : '' })));
 }

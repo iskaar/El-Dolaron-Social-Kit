@@ -16,7 +16,7 @@ import { procesarColaParaQuien, procesarColaRopa, rutaRopaAdmin } from './ropa-i
 import { calcularPrecio, ajustarManual, esDestinoBanda, prefijoParaFamilia, MONTOS_BANDA, montosBandaActivos, parsearMontosExtra, type Destino } from './precio.ts';
 import { efectivoAlcanza, mixtoValido, promoInauguracion, CLAVE_DESDE, claveRastreoDe, precioBuenFin, ENVIO_ID, huellaTicket, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, esGenerico } from '../public/venta.js';
 import { semanaIngreso } from '../public/semana.js';
-import { detalleVenta, cancelarPieza, devolverEnCupon, reimprimirCupon, retirarSolicitud, listarSolicitudes } from './devoluciones.ts';
+import { detalleVenta, cancelarPieza, devolverEnCupon, reimprimirCupon, retirarSolicitud, retirar, listarSolicitudes } from './devoluciones.ts';
 import { cancelarVenta, listarCancelaciones, estadoSolicitud } from './cancelaciones.ts';
 import { corregirFormaPago } from './correcciones-pago.ts';
 import { BASES, AVISO } from './legal.ts';
@@ -81,7 +81,7 @@ import { rutaChat, ultimoDeChat, limpiarChat } from './chat.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { rutaClientes } from './clientes-admin.ts';
-import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, papelDeVenta, reimprimirVale, valesAbiertos, emitirCuponManual, porcentajeCupon } from './vales.ts';
+import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, papelDeVenta, reimprimirVale, valesAbiertos, emitirCuponManual, listarCupones, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe, ORIGEN_SITIO } from './catalogo.ts';
 import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
@@ -3388,6 +3388,7 @@ export default {
       if (pathname === '/api/descuentos/duenos' && request.method === 'GET') return await listarDuenos(env);
       if (pathname === '/api/solicitudes/descuentos' && request.method === 'GET') return await listarDescuentos(env);
       if (pathname === '/api/solicitudes/cancelaciones' && request.method === 'GET') return await listarCancelaciones(env);
+      if (pathname === '/api/solicitudes/cupones' && request.method === 'GET') return await listarCupones(env);
       const solicitud = pathname.match(/^\/api\/solicitudes\/([^/]+)$/);
       if (solicitud && request.method === 'GET') return await estadoSolicitud(env, solicitud[1], correo);
       const resolver = pathname.match(/^\/api\/solicitudes\/([^/]+)\/resolver$/);
@@ -3400,6 +3401,9 @@ export default {
         // #837: la devolución de dinero de una pieza aprobada a distancia también regresa una unidad (solo la primera vez: sin `duplicada`).
         if (cuerpoResuelta?.estado === 'aprobada' && typeof cuerpoResuelta.linea_id === 'number' && typeof cuerpoResuelta.venta_id === 'string' && !cuerpoResuelta.duplicada)
           ctx.waitUntil(avisarReverso(env, request, cuerpoResuelta.venta_id, 'Devolución aprobada de una pieza', cuerpoResuelta.linea_id));
+        // #1241: la devolución en cupón aprobada a distancia también regresa piezas.
+        if (cuerpoResuelta?.en_cupon && typeof cuerpoResuelta.venta_id === 'string')
+          ctx.waitUntil(avisarReverso(env, request, cuerpoResuelta.venta_id, 'Devolución en cupón aprobada'));
         return resuelta;
       }
 
@@ -3716,15 +3720,18 @@ export default {
       }
       // #837: las devoluciones de dinero que esta caja pidio al dueño (pendientes y de las ultimas 24 h) y retirar la propia; antes de /api/ventas/:id.
       if (pathname === '/api/ventas/devoluciones-pedidas' && request.method === 'GET')
-        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''), url.searchParams.get('cancelaciones') === '1');
+        return await listarSolicitudes(env, correo, await cajaDe(env, correo, url.searchParams.get('caja'), tienda).catch(() => ''), url.searchParams.get('cancelaciones') === '1',
+          url.searchParams.get('cupones') === '1');
       const retiro = pathname.match(/^\/api\/ventas\/([^/]+)\/retirar-solicitud$/);
       if (retiro && request.method === 'POST') return await retirarSolicitud(retiro[1], request, env, correo);
       // Cupones en lugar de devolver dinero (Issue #330).
       const cupon = pathname.match(/^\/api\/ventas\/([^/]+)\/cupon(?:\/([^/]+))?$/);
       if (cupon && request.method === 'POST') {
-        return cupon[2] ? await reimprimirCupon(cupon[1], cupon[2], env) : await conAvisoReverso(await devolverEnCupon(cupon[1], request, env, correo, tienda), cupon[1], 'Devolución en cupón');
+        return cupon[2] ? await reimprimirCupon(cupon[1], cupon[2], env) : await conAvisoReverso(await devolverEnCupon(cupon[1], request, env, correo, tienda, ctx), cupon[1], 'Devolución en cupón');
       }
-      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo, tienda);
+      if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo, tienda, ctx);
+      const retiroCupon = pathname.match(/^\/api\/cupones\/([^/]+)\/retirar$/);   // #1241
+      if (retiroCupon && request.method === 'POST') return await retirar(null, retiroCupon[1], env, correo);
       const ticket = pathname.match(/^\/api\/ventas\/([^/]+)$/);
       if (ticket && request.method === 'GET') {
         return await detalleVenta(ticket[1], env, url.searchParams.get('imprimir') === '1',
