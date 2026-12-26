@@ -137,6 +137,7 @@ test('#943 una venta encolada guarda el total de la caja; al sincronizar, si el 
   assert.equal(c.guardadas.length, 1);
   assert.equal(c.guardadas[0].total_caja, PRECIO);
   assert.equal(JSON.parse(c.cuerpos[0]).total_caja, undefined, 'el primer intento no cambia');
+  assert.deepEqual([c.guardadas[0].cajero, JSON.parse(c.cuerpos[0]).cajero], ['ana@prueba.mx', undefined], '#942: solo la cola guarda quién cobró');
 
   const sincronizar = (cola: any[], cuerpo: (v: any) => Record<string, unknown>) => {
     const aviso = avisoFalso();

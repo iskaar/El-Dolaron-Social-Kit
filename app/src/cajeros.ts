@@ -44,6 +44,17 @@ export async function cajeroEnTurno(request: Request, env: Env, tienda: string):
   return usuario?.activo && puedeCobrar(usuario.roles) && valeEnTienda(usuario, tienda) ? usuario : null;
 }
 
+/**
+ * Quién firma una venta cobrada sin red (#942, regla de Isaac del 26/12/2026): la cuenta que la cobró, aunque la sincronice otra sesión. Solo vale una
+ * cuenta activa que pueda cobrar en esta tienda; si no (o si la venta se encoló antes de este cambio y no trae el dato), null y firma la sesión, como
+ * antes: el dinero ya se cobró y la venta no se rechaza por la atribución. Solo atribuye: los permisos siguen siendo los de la sesión.
+ */
+export async function cajeroQueCobro(env: Env, correo: unknown, tienda: string): Promise<string | null> {
+  if (typeof correo !== 'string' || !correo) return null;
+  const usuario = await leerUsuario(env, correo);
+  return usuario?.activo && puedeCobrar(usuario.roles) && valeEnTienda(usuario, tienda) ? usuario.correo : null;
+}
+
 /** Los nombres para la pantalla de bloqueo: quien puede cobrar y ya tiene PIN. */
 export async function listarCajeros(env: Env, tienda: string): Promise<Response> {
   const { results } = await env.DB.prepare(

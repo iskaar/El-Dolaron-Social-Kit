@@ -27,7 +27,7 @@ import {
   esDeCaja, soloComputadora, esRevendedora, esInversionista, esEntrenamiento, permitidaParaEntrenamiento, cajasDe, tiendaDe, TIENDAS, esTienda, TIENDA_CENTRAL, puedeEditarInventario, type Usuario,
 } from './cuentas.ts';
 import { rutaAprobaciones } from './aprobaciones.ts';
-import { cajeroEnTurno, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
+import { cajeroEnTurno, cajeroQueCobro, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
 import { rutaPush } from './push.ts';
 import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
@@ -39,7 +39,7 @@ import { verFotoReportada } from './pagos-reportados.ts';
 import { configBienvenida, mandarBienvenida } from './bienvenida-whatsapp.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
 import { mandarCodigoWhatsapp, verificarCodigoWhatsapp, codigoWhatsappListo } from './codigo-whatsapp.ts';
-import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
+import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, cajaDeCobro, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
 import { rutaDinero, recoleccionesSinFirma, firmarRecoleccion } from './dinero.ts';
 import { aplicarOverridesEnv, rutaCm, historialConfig } from './cm.ts';
@@ -2179,7 +2179,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
     efectivo?: unknown; creado_en?: unknown;
     cliente_id?: unknown; dolarones?: unknown; codigo_socio?: unknown; codigo_vale?: unknown; caja?: unknown; imprimir_en?: unknown;
     descuento_id?: unknown; promo?: unknown; sin_red?: unknown; pedido_id?: unknown; anticipo?: unknown;
-    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown; point_orden?: unknown;
+    clave_rastreo?: unknown; monto_transferido?: unknown; vendedora?: unknown; point_orden?: unknown; cajero?: unknown;
   };
   const id = String(venta.id ?? '');
   if (!UUID.test(id)) {
@@ -2207,7 +2207,11 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   }
   // Quien cobro sale de Access; la caja es la suya (Issue #105) o la de la computadora, y debe ser de esta tienda (#793).
   // Se resuelve antes de escribir nada: una caja ajena rechaza la venta completa. Una venta encolada antes del corte de caja llega sin caja: ''.
-  const caja = await cajaDe(env, correo, venta.caja, tienda);
+  // #942: una venta sin red queda a nombre de quien la cobró y en la caja donde se cobró, no de quien tenga la sesión al sincronizar. `cajero` no entra
+  // al hash: el primer envío (con red, sin respuesta) no lo llevaba y su reintento debe valer.
+  const cobro = venta.sin_red === true ? await cajeroQueCobro(env, venta.cajero, tienda) : null;
+  if (cobro) correo = cobro;
+  const caja = cobro ? await cajaDeCobro(env, correo, venta.caja, tienda) : await cajaDe(env, correo, venta.caja, tienda);
 
   // Se compara el pedido que mando la caja, no el catalogo actual: un precio
   // cambiado despues de una venta no debe romper un reintento legitimo.
