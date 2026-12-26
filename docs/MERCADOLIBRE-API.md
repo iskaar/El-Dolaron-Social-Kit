@@ -185,7 +185,8 @@ Fuentes: https://developers.mercadolibre.com.mx/es_ar/guias-de-talles (act. 09/0
 - Tipos de guía: `BRAND` (de marca), `STANDARD` (estándar ML), `SPECIFIC` (propia del vendedor). **En dominios TOPS and BOTTOMS (pantalones, camisas, vestidos, etc.) solo se puede usar `SPECIFIC`**. Calzado puede usar las tres.
 - Crear: `POST /catalog/charts` (token del mismo site; `domain_id` **sin prefijo de sitio**, p. ej. `SHIRTS`, no `MLM-SHIRTS`; `names` máx. 60 caracteres sin `,` ni `-`; `GENDER` y `BRAND` van a nivel de guía, no por fila; cada fila necesita el atributo principal (`main_attribute_candidate`) y sus `required`). Para atributos tipo `number_unit` incluir `struct`. Primero consultar la ficha técnica de grids: `GET /domains/$DOMAIN/technical_specs?section=grids`.
 - Una guía creada **no se puede borrar**; solo se edita el nombre y se pueden añadir filas (no editar el talle principal ni las filas existentes salvo datos extra). Si hay error en talle principal o género, hay que crear otra.
-- Consultar: `GET /catalog/charts/$CHART_ID`. **[NO CONFIRMADO]** endpoint para listar/buscar guías del vendedor (no aparece en las páginas leídas; revisar la doc antes de asumir). Guardar en D1 el `chart_id` por (dominio, género).
+- Consultar una: `GET /catalog/charts/$CHART_ID` (trae `rows`).
+- Buscar (#629, https://developers.mercadolibre.com.mx/es_ar/primeros-pasos-es, sección «Búsqueda de guía de talles»): `POST /catalog/charts/search` con `site_id`, `seller_id`, `domain_id` (sin prefijo) y `attributes` con **cada atributo que la categoría marque `grid_template_required`** (en moda, `GENDER`): `{"id":"GENDER","values":[{"name":"Mujer"}]}`. «En todos los casos dominio, site, seller son obligatorios.» Sin el género, producción contestó 400 «Filters validation errors found». `type` (`SPECIFIC`, `STANDARD`, `BRAND`) es opcional: sin él vienen todas. En el ejemplo de la doc `rows` llega vacío, así que las filas se leen con el `GET`. Dominio sin guías: 400 `domain_not_active`. El detalle de estos errores viene en `errors[]`, no en `cause[]`.
 - Implicación: el dueño debe definir la guía (tallas y medidas) por tipo de prenda y género, o aceptar guías mínimas. Para pieza única con stock 1, la talla de la pieza se mapea a la fila de la guía.
 
 ---
@@ -553,7 +554,7 @@ Terceros (usar solo como referencia, no como fuente de decisión):
 - Lista exacta de `listing_type_id` de MLM y cuál es la configuración de envío por defecto de un vendedor nuevo.
 - Cobertura de Colecta/Places en San Luis Potosí; si se permite `local_pick_up` con ME2.
 - Regla de foto de portada con fondo blanco específica para moda en MLM.
-- Cómo buscar o listar guías de tallas existentes del vendedor (solo se confirmó `GET /catalog/charts/$ID`).
+- El cuerpo exacto del 400 «Filters validation errors found» de `POST /catalog/charts/search` (la doc solo muestra el formato `errors[]` al crear guías).
 - Si `MODEL`/`GTIN` aceptan N/A o la razón de GTIN vacío en todas las marcas de ropa.
 - Si el vendedor del dueño ya tiene el tag `user_product_seller`.
 - Rate limit numérico (no se publica).
