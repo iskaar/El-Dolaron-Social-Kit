@@ -776,7 +776,11 @@ function cargarPropuesta(respuesta, conservar) {
     descripcion: conservar ? f.descripcion : '',
     defecto: conservar ? f.defecto : '',
     categoria_id: prop.categoria_id,
-    attr: Object.fromEntries((prop.atributos ?? []).map((a) => [a.id, antes[a.id] ?? prellenar(a)])),
+    // Lo ya elegido se conserva, salvo que la categoría nueva no tenga ese valor («Bebés» no existe en calzado, #558).
+    attr: Object.fromEntries((prop.atributos ?? []).map((a) => {
+      const sel = antes[a.id]?.sel;
+      return [a.id, antes[a.id] && (!sel || sel === OTRO || a.valores?.some((v) => String(v.id) === sel)) ? antes[a.id] : prellenar(a)];
+    })),
     guia: '', fila: '',
     catalogo_id: conservar ? f.catalogo_id ?? '' : '',
   };
@@ -1009,6 +1013,8 @@ function pintarCatalogo() {
         h('div', { class: 'nota' }, [x.marca, x.id, x.catalogo_obligatorio ? 'debe publicarse en catálogo' : ''].filter(Boolean).join(' · '))))));
 }
 
+const nombreCategoria = (s) => s.ruta ? `${s.ruta} › ${s.categoria_nombre}` : `${s.categoria_nombre}${s.dominio ? ` (${s.dominio})` : ''}`;
+
 function pintarFormulario() {
   ref = { enviando: false };
   const cuerpo = $('dialogo-cuerpo');
@@ -1016,14 +1022,19 @@ function pintarFormulario() {
     oninput: (e) => { f.titulo = e.target.value; revisar(); } });
   ref.contador = h('span', {});
   // Sin categoria, la primera opcion pide elegir (antes se pintaba "null").
+  const otras = (prop.sugerencias ?? []).filter((s) => s.categoria_id !== prop.categoria_id);
   const sugerencias = [
     prop.categoria_id
-      ? { categoria_id: prop.categoria_id, categoria_nombre: prop.categoria_nombre || prop.categoria_id, dominio: prop.dominio }
+      ? { ...(prop.sugerencias ?? []).find((s) => s.categoria_id === prop.categoria_id), categoria_id: prop.categoria_id, categoria_nombre: prop.categoria_nombre || prop.categoria_id, dominio: prop.dominio }
       : { categoria_id: '', categoria_nombre: 'Elige una categoría', dominio: '' },
-    ...(prop.sugerencias ?? []).filter((s) => s.categoria_id !== prop.categoria_id)];
+    ...otras];
   ref.categoria = h('select', { onchange: (e) => e.target.value && cambiarCategoria(e.target.value) },
     sugerencias.map((s) => h('option', { value: s.categoria_id, selected: s.categoria_id === (prop.categoria_id ?? ''), disabled: !s.categoria_id },
-      `${s.categoria_nombre}${s.dominio ? ` (${s.dominio})` : ''}`)));
+      nombreCategoria(s))));
+  // #558: las otras sugerencias a la vista, con su ruta: «Pantalones» de adulto y de bebé se llaman igual.
+  const otrasSugerencias = otras.length ? h('div', { class: 'campo' }, h('div', { class: 'nota', style: 'margin-bottom:6px' }, 'Otras categorías que sugiere Mercado Libre:'),
+    h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px' }, otras.map((s) =>
+      h('button', { type: 'button', style: 'text-align:left', onclick: () => ref.categoria.disabled || cambiarCategoria(s.categoria_id) }, nombreCategoria(s))))) : null;
   const buscar = () => { const texto = ref.busqueda.value.trim(); if (texto.length >= 2) cambiarCategoria('', texto); };
   ref.busqueda = h('input', { id: 'buscar-categoria', type: 'search', maxLength: 80, value: prop.consulta ?? '', autocomplete: 'off',
     placeholder: 'p. ej. lanzador de hidrogel',
@@ -1072,6 +1083,7 @@ function pintarFormulario() {
       oninput: (e) => { f.defecto = e.target.value; revisar(); } }),
     { requerido: true, ayuda: 'El comprador lo lee al inicio de la descripción, después de «Condición: usado». No lo pongas en el título.' }) : null,
     campo('Categoría', ref.categoria, { ayuda: 'Si la categoría no es la correcta, cámbiala: se recargan los atributos.' }),
+    otrasSugerencias,
     h('div', { class: 'campo' }, h('label', { htmlFor: 'buscar-categoria' }, 'Buscar categoría'), filaBusqueda,
       h('div', { class: 'nota' }, 'Describe la pieza con otras palabras y Mercado Libre sugiere categorías.')),
     notaReferencia,

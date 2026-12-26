@@ -335,6 +335,7 @@ interface Pieza {
   id: string; codigo: string | null; nombre: string; categoria: string; marca: string; precio: number; precio_lista: number;
   estado_fisico: string; stock: number; destino: string; sin_inventario: number; estado_analisis: string; foto_key: string;
   talla: string | null; upc: string | null; existencia_confirmada_en: string | null; portada_estado: string | null;
+  para?: string | null;   // para quien es la prenda (#1204); el lote no lo lee: no publica ropa
 }
 
 const productoDe = (p: Pieza) => ({
@@ -365,7 +366,7 @@ const faltaPiso = (stock: number, confirmada: string | null | undefined, verbo: 
 async function piezaPublicable(env: Env, id: string): Promise<{ ok: true; pieza: Pieza } | { ok: false; status: number; error: string }> {
   if (!ID_PIEZA.test(id)) return { ok: false, status: 404, error: 'La pieza no existe.' };
   const p = await env.DB.prepare(
-    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado
+    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado, para
      from productos where id = ?`,
   ).bind(id).first<Pieza>();
   if (!p) return { ok: false, status: 404, error: 'La pieza no existe.' };
@@ -844,7 +845,35 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
 
 /* ---------- preparar la publicacion ---------- */
 
-interface Sugerencia { categoria_id: string; categoria_nombre: string; dominio: string }
+/** `ruta`: donde cuelga la categoria («Bebés › Ropa y Calzado para Bebés»), si hace falta para distinguirla. */
+interface Sugerencia { categoria_id: string; categoria_nombre: string; dominio: string; ruta?: string }
+
+const DE_MENOR = ['nina', 'nino', 'bebe', 'infantil'];
+/**
+ * Para quien es la prenda (#558). Manda la talla que capturo la tienda: «Niño …» nunca es de adulto y en meses es de bebe; luego,
+ * la clasificacion de #1204. 'menor' = de niño o niña y no se sabe cual («Niño» en la talla no implica masculino).
+ */
+export function paraQuien(talla: string | null, para: string | null | undefined): string {
+  const t = (talla ?? '').trim();
+  if (/^Niño .*meses/.test(t)) return 'bebe';
+  return t.startsWith('Niño ') && !DE_MENOR.includes(para ?? '') ? 'menor' : para ?? '';
+}
+
+// Con «bebé» el predictor de ML sugiere primero la rama Bebés; con «niño», la general, donde el género distingue Niñas y Niños
+// (comprobado sin sesion en domain_discovery, 26/12/2026). La ropa de adulto no cambia de categoria: no se toca su consulta.
+const PALABRA_CATEGORIA: Record<string, string> = { bebe: 'bebé', nina: 'niña', nino: 'niño', infantil: 'niño', menor: 'niño' };
+const GENERO_ML: Record<string, string> = {
+  mujer: 'Mujer', hombre: 'Hombre', adulto: 'Sin género', nina: 'Niñas', nino: 'Niños', bebe: 'Bebés', infantil: 'Sin género infantil',
+};
+const GENEROS_ADULTO = ['Mujer', 'Hombre', 'Sin género'];
+
+/** El texto para pedir categorias: el titulo, con «bebé», «niña» o «niño» si la prenda es de menor y el titulo no lo dice. */
+export function consultaCategoria(titulo: string, quien: string): string {
+  const palabra = PALABRA_CATEGORIA[quien];
+  if (!palabra) return titulo;
+  const dicho = quien === 'bebe' ? /beb[eé]/i : /(^|\s)ni[ñn][oa]s?(\s|$)|infantil|beb[eé]/i;
+  return dicho.test(titulo) ? titulo : `${titulo} ${palabra}`;
+}
 
 // Los pone el sistema (o la guia de tallas), no el dueno.
 const ATRIBUTOS_PROPIOS = new Set(['ITEM_CONDITION', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID']);
@@ -874,7 +903,8 @@ export function modeloDe(nombre: string, marca: string): string {
   return sin.replace(/\s+/g, ' ').trim().slice(0, 255);
 }
 
-export interface DatosPieza { nombre: string; marca: string; talla: string; upc: string | null }
+/** `quien`: lo que dice `paraQuien`; sin el, el genero lo propone la IA. */
+export interface DatosPieza { nombre: string; marca: string; talla: string; upc: string | null; quien?: string }
 type Origen = 'pieza' | 'ia' | 'defecto';
 
 /**
@@ -914,6 +944,8 @@ export function atributosPedidos(attrs: any[], d: DatosPieza, ia: Record<string,
       } else if (a.id === 'SIZE' && d.talla) {
         // Talla de niño «Niño 6 años / S» -> «6 años»; la de adulto va tal cual.
         [sugerido, origen] = [delTexto(d.talla.replace(/^Niño /, '').split(' / ')[0]), 'pieza'];
+      } else if (a.id === 'GENDER' && delTexto(GENERO_ML[d.quien ?? ''] ?? '').id) {
+        [sugerido, origen] = [delTexto(GENERO_ML[d.quien ?? '']), 'pieza'];   // solo si la categoria tiene ese valor
       } else if (a.id === 'MODEL' && modelo) {
         [sugerido, origen] = [{ id: null, nombre: modelo }, 'pieza'];
       } else if (a.id === 'UNITS_PER_PACK') {
@@ -1211,16 +1243,27 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
     const { ml_pct, ml_tipo_publicacion, ml_descuento_referencia } = await config(env);
     const avisos: string[] = await avisosDuplicado(env, p);
 
-    const consulta =buscada || tituloML(p.nombre, p.marca) || p.nombre;
-    let encontradas: any[] = [];
-    try {
-      encontradas = await mlPublico(env, `/sites/MLM/domain_discovery/search?q=${encodeURIComponent(consulta)}&limit=4`);
-    } catch (error) {
-      avisos.push(`No se pudieron pedir categorías a Mercado Libre (${error instanceof ErrorML ? error.detalle : String(error)}).`);
+    const quien = p.categoria === 'ropa' ? paraQuien(p.talla, p.para) : '';
+    const titulo = tituloML(p.nombre, p.marca) || p.nombre;
+    const automatica = consultaCategoria(titulo, quien);
+    const consulta = buscada || automatica;
+    // #558: si la busqueda llevo «niño» o «bebé», tambien se ofrecen las del titulo solo: la de antes no desaparece.
+    const consultas = consulta === automatica && automatica !== titulo ? [automatica, titulo] : [consulta];
+    const respuestas = await Promise.allSettled(consultas.map((q) => mlPublico(env, `/sites/MLM/domain_discovery/search?q=${encodeURIComponent(q)}&limit=4`)));
+    const encontradas: any[] = respuestas.flatMap((r) => r.status === 'fulfilled' && Array.isArray(r.value) ? r.value : []);
+    const fallida = respuestas.find((r) => r.status === 'rejected');
+    if (fallida && !encontradas.length) avisos.push(`No se pudieron pedir categorías a Mercado Libre (${fallida.reason instanceof ErrorML ? fallida.reason.detalle : String(fallida.reason)}).`);
+    const sugerencias: Sugerencia[] = encontradas
+      .filter((s, i) => encontradas.findIndex((x) => x.category_id === s.category_id) === i)
+      .map((s) => ({ categoria_id: String(s.category_id), categoria_nombre: String(s.category_name ?? ''), dominio: String(s.domain_id ?? '') }));
+    // «Pantalones» de adulto y de bebe se llaman igual y son del mismo dominio: se distinguen por su ruta.
+    if (PALABRA_CATEGORIA[quien] || new Set(sugerencias.map((s) => s.categoria_nombre)).size < sugerencias.length) {
+      await Promise.all(sugerencias.map(async (s) => {
+        const c = await mlPublico(env, `/categories/${s.categoria_id}`).catch(() => null);
+        const ruta = (Array.isArray(c?.path_from_root) ? c.path_from_root : []).slice(0, -1).map((x: any) => String(x?.name ?? '')).filter(Boolean).join(' › ');
+        if (ruta) s.ruta = ruta;
+      }));
     }
-    const sugerencias: Sugerencia[] = (Array.isArray(encontradas) ? encontradas : []).map((s) => ({
-      categoria_id: String(s.category_id), categoria_nombre: String(s.category_name ?? ''), dominio: String(s.domain_id ?? ''),
-    }));
     const categoria = elegida
       ? sugerencias.find((s) => s.categoria_id === elegida) ?? { categoria_id: elegida, categoria_nombre: '', dominio: '' }
       : sugerencias[0];
@@ -1244,7 +1287,7 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
 
     // Atributos: lo que la pieza trae, y lo que falta lo propone el analisis de la foto (#555).
     // `sin_ia`: buscar en el catalogo no cambia la categoria; el formulario conserva lo propuesto.
-    const datos: DatosPieza = { nombre: p.nombre, marca: p.marca.trim(), talla: p.talla?.trim() ?? '', upc: p.upc };
+    const datos: DatosPieza = { nombre: p.nombre, marca: p.marca.trim(), talla: p.talla?.trim() ?? '', upc: p.upc, quien };
     let atributos = atributosPedidos(attrs, datos);
     const porProponer = cuerpo?.sin_ia === true ? [] : atributos.filter(paraIA);
     if (porProponer.length) {
@@ -1253,8 +1296,10 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
       if (!bytesFoto) fallo = 'la foto no está en el almacén';
       else {
         try {
+          // La IA solo ve la foto: a una prenda de menor no se le ofrecen los generos de adulto (#558).
+          const cabe = (atributo: string, valor: string) => atributo !== 'GENDER' || !PALABRA_CATEGORIA[quien] || !GENEROS_ADULTO.includes(valor);
           propuestos = await sugerirAtributos(bytesFoto, env, { nombre: p.nombre, marca: datos.marca },
-            porProponer.map((a) => ({ id: a.id, nombre: a.nombre, valores: a.valores.map((v: { nombre: string }) => v.nombre) })));
+            porProponer.map((a) => ({ id: a.id, nombre: a.nombre, valores: a.valores.map((v: { nombre: string }) => v.nombre).filter((v: string) => cabe(a.id, v)) })));
         } catch (error) {
           fallo = 'la IA no respondió';
           console.warn(JSON.stringify({ mensaje: 'atributos con IA fallidos', id, error: String(error).slice(0, 200) }));

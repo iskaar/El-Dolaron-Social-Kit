@@ -133,7 +133,7 @@ En El Dolarón, `/mercadolibre`:
 3. **Completa los campos**:
    - **Marca**: p. ej., "Levi's", "Nike" (requiere acreditación si es marca restringida, ver sección 9).
    - **Modelo**: p. ej., "501", "Air Max 90" (o "N/A" si no tiene).
-   - **Género**: Mujer, Hombre, Niña, Niño, Bebé.
+   - **Género**: Mujer, Hombre, Niña, Niño, Bebé. Sale de «Para quién» de la pieza cuando está clasificada; si la talla es de niño, no se propone un género de adulto (#558).
    - **Color**: Azul, Rojo, etc.
    - **Talla**: XS, S, M, L, XL (debe coincidir con una fila de tu guía de tallas).
    - **Material principal**: Algodón, Poliéster, Mezcla, etc.
