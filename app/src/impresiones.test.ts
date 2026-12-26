@@ -241,7 +241,7 @@ test('celular sin red guarda imprimir_en; no imprime localmente ni abre el cajó
     crypto, Date, $, AbortSignal, Object, debePreguntarSocio, ...PUERTA, navigator:{ onLine:false },   // sin red no se pregunta por el socio (#730)
     lineas:[{ producto_id:PRODUCTO, codigo:'ED-000001', nombre:'Ventilador', precio:25000, cantidad:1 }],
     socio:null, valesCargados:[], catalogo:new Map(), pedidoCargado:null,
-    impresionRemota:() => true, exigirCaja:() => true, cajaActual:() => 'Caja 1', dolaronesPedidos:() => 0,
+    impresionRemota:() => true, exigirCaja:() => true, cajaActual:() => 'Caja 1', quienCobra: () => '', dolaronesPedidos:() => 0,
     totales, efectivoAlcanza, saldoCanjeable, pagoConDolarones, dolaronesGanados,
     descuento:null, descuentoAplicado:() => 0, promoActual:() => 0, pintarDescuento() {}, revisarVencimientoDescuento: () => false,
     pesos:String, dolares:String, pintar() {}, quitarSocio() {}, sincronizar() {}, refrescarMeta() {},
@@ -320,7 +320,7 @@ function consumidor() {
   const bloque = fuente.slice(fuente.indexOf('let imprimiendoRemotas = false;'), fuente.indexOf('function pintarImpresora()'));
   const imprimir = runInNewContext(`${bloque}; imprimirPendientes`, {
     document:{ get visibilityState() { return estado.visible; }, addEventListener() {} },
-    impresoraLista:() => estado.conectada, cajaActual:() => estado.caja,
+    impresoraLista:() => estado.conectada, cajaActual:() => estado.caja, quienCobra: () => '',
     setInterval(_fn: any, ms: number) { assert.equal(ms, 4000); }, AbortSignal, encodeURIComponent,
     $:() => ({ dataset:{}, addEventListener() {}, set textContent(v: string) { estado.aviso = v; } }),
     errorImpresora:() => 'USB falló', pintarImpresora() {},

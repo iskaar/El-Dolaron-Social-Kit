@@ -1178,6 +1178,13 @@ $('caja-nombre').addEventListener('change', () => {
   $('codigo').focus();
 });
 const cajaActual = () => $('caja-nombre').value;
+// #942: quién está cobrando, para que una venta sin red conserve su nombre aunque la sincronice otra persona. Lo dice /api/yo; si la pantalla se abrió
+// sin red, el turno guardado en esta computadora (cajero.js). Sin dato, la venta va sin él y firma quien sincronice, como antes.
+let cuentaQueCobra = null;
+const quienCobra = () => {
+  if (cuentaQueCobra !== null) return cuentaQueCobra;
+  try { return JSON.parse(localStorage.getItem('cajero-en-turno'))?.correo || ''; } catch { return ''; }
+};
 
 // #1161 (CAJA-08): la tienda de esta computadora junto a «Caja» (la decide el servidor por la cuenta, #793). Se recuerda para abrir sin red.
 // `tiendaCaja` es su clave (soledad, salk…): cargarPedido la compara con la tienda de recogida (CAJA-04). null mientras no se sepa.
@@ -1212,6 +1219,7 @@ const pintarCerrarSesion = (yo) => {
 // la del cajero que entro con su PIN (Issue #112).
 fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda, tienda_nombre }) => {
   pintarCerrarSesion({ usuario, cajero });
+  cuentaQueCobra = (cajero ?? usuario)?.correo ?? '';
   $('cola-revision').hidden = !['capturista', 'dueno'].some((r) => usuario?.roles?.includes(r));   // #1161: /admin es de captura; a la caja la regresaba aquí
   // La tienda y sus cajas las decide el servidor por la cuenta de esta computadora (#793). Una respuesta de una version
   // anterior del servidor no trae `cajas`: se queda la lista conocida.
@@ -2897,6 +2905,7 @@ async function cobrar(forma) {
       } else {
         // Ya se cobro asi: el servidor respeta la promo que vio el cliente aunque el cupo se haya acabado.
         venta.sin_red = true;
+        if (quienCobra()) venta.cajero = quienCobra();   // #942
         venta.vale_pendiente = !socioTicket && dolaronesGanados(t.aPagar, 5) > 0;
         venta.recompensa_pendiente = !!socioTicket && dolaronesGanados(t.aPagar) > 0;
         venta.total_caja = t.total;   // #943: al sincronizar se compara con el que registre el servidor
@@ -3175,7 +3184,7 @@ async function reportarRechazadas() {
     try {
       const r = await fetch(`/api/ventas/${encodeURIComponent(v.id)}/rechazo`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10000),
-        body: JSON.stringify({ motivo: v.motivo, forma_pago: v.forma_pago, efectivo: v.efectivo, creado_en: v.creado_en, caja: v.caja,
+        body: JSON.stringify({ motivo: v.motivo, forma_pago: v.forma_pago, efectivo: v.efectivo, creado_en: v.creado_en, caja: v.caja, cajero: v.cajero,
           lineas: v.lineas.map(({ codigo, nombre, precio, cantidad }) => ({ codigo, nombre, precio, cantidad })) }),
       });
       // 400/404: el servidor nunca lo va a aceptar (registro raro o servidor sin la ruta): no se reintenta y se puede descartar tras avisar en persona.

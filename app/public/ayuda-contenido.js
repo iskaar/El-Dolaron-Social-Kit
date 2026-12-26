@@ -1418,7 +1418,7 @@ export const ESCENARIOS = [
       'Cuando vuelve la red, las ventas se mandan solas; abajo dice cuántas faltan («por sincronizar»).',
       'Avisa al encargado si pasan 30 minutos sin red o si abajo aparece el aviso rojo de ventas sin enviar.',
     ],
-    ojo: 'Sin internet NO se puede: cobrar con Dolarones o vales, entregar un pedido (P-N), cobrar una transferencia de $300 o más, pedir descuento, registrar un gasto o retiro, devolver, ver «Ventas de hoy», buscar o dar de alta socios, ni hacer el corte. Si tocas cobrar con alguna de esas cosas en el ticket, la caja dice «Sin red: esta venta necesita conexión» y no cobra: el ticket sigue igual y puedes atender al siguiente cliente; cóbralo cuando vuelva la red. El ticket se imprime y el cajón se abre igual. No borres datos del navegador y no hagas el corte hasta que las ventas se envíen.',
+    ojo: 'Sin internet NO se puede: cobrar con Dolarones o vales, entregar un pedido (P-N), cobrar una transferencia de $300 o más, pedir descuento, registrar un gasto o retiro, devolver, ver «Ventas de hoy», buscar o dar de alta socios, ni hacer el corte. Si tocas cobrar con alguna de esas cosas en el ticket, la caja dice «Sin red: esta venta necesita conexión» y no cobra: el ticket sigue igual y puedes atender al siguiente cliente; cóbralo cuando vuelva la red. El ticket se imprime y el cajón se abre igual. Si cambia el cajero antes de que vuelva la red, cada venta queda a nombre de quien la cobró. No borres datos del navegador y no hagas el corte hasta que las ventas se envíen.',
     si_no: 'Si abajo se pone en rojo, mira abajo, en Ver también.',
     ver: ['ventas-sin-enviar'],
     pantalla: 'caja',
