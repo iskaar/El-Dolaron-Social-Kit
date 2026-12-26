@@ -801,7 +801,7 @@ function errorEnDialogo(texto) {
 async function buscarCatalogo(texto) {
   if (texto.trim().length < 2) return;
   const r = await api(`/api/ml/preparar/${encodeURIComponent(p.id)}`,
-    { metodo: 'POST', cuerpo: { categoria_id: f.categoria_id ?? '', consulta: prop.consulta, consulta_catalogo: texto.trim(), sin_ia: true } });
+    { metodo: 'POST', cuerpo: { categoria_id: f.categoria_id ?? '', consulta: prop.consulta, consulta_catalogo: texto.trim(), sin_ia: true, atributos: elegidos() } });
   if (!dialogo.open || !f) return;
   if (!r.ok || !r.datos?.propuesta) {
     ref.error.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, textoError(r, 'No se pudo buscar en el catálogo.')));
@@ -817,7 +817,7 @@ async function cambiarCategoria(id, consulta = prop.consulta) {
   const anterior = f.categoria_id ?? '';
   ref.categoria.disabled = true;
   const r = await api(`/api/ml/preparar/${encodeURIComponent(p.id)}`,
-    { metodo: 'POST', cuerpo: { categoria_id: id, consulta, consulta_catalogo: prop.catalogo?.consulta } });
+    { metodo: 'POST', cuerpo: { categoria_id: id, consulta, consulta_catalogo: prop.catalogo?.consulta, atributos: elegidos() } });
   if (!dialogo.open || !f) return;
   if (!r.ok || !r.datos?.propuesta) {
     ref.categoria.disabled = false;
@@ -859,7 +859,8 @@ function campoAtributo(a) {
     'aria-label': `${etiqueta}: otro valor`, placeholder: 'Escribe el valor',
     oninput: (e) => { st.txt = e.target.value; insignia.editado(); revisar(); } });
   const sel = h('select', { required: a.requerido,
-    onchange: (e) => { st.sel = e.target.value; otro.hidden = st.sel !== OTRO; insignia.editado(); if (!otro.hidden) otro.focus(); revisar(); } },
+    onchange: (e) => { st.sel = e.target.value; otro.hidden = st.sel !== OTRO; insignia.editado(); if (!otro.hidden) otro.focus(); revisar();
+      if (prop.guia_tallas?.filtros?.includes(a.id)) buscarGuias(); } },   // #629: ML busca las guías por género
     h('option', { value: '' }, 'Elige…'),
     a.valores.map((v) => h('option', { value: String(v.id), selected: st.sel === String(v.id) }, v.nombre)),
     // «Otro…» solo si el atributo no es una lista cerrada: ML rechaza texto libre en las listas.
@@ -875,7 +876,27 @@ function valorAtributo(a) {
   return st.sel ? { id: a.id, value_id: st.sel } : null;
 }
 
+const elegidos = () => (prop.atributos ?? []).map(valorAtributo).filter(Boolean);
+
 function guias() { return prop.guia_tallas?.guias ?? []; }
+
+// #629: otra búsqueda de guías con lo que ya está elegido, sin perder lo escrito en el formulario.
+let turnoGuias = 0;
+async function buscarGuias() {
+  const turno = ++turnoGuias, categoria = f.categoria_id, propuesta = prop;
+  f.guia = f.fila = '';
+  prop.guia_tallas = { ...prop.guia_tallas, guias: [], aviso: 'Buscando tus guías de tallas…' };
+  ponerGuia();
+  const r = await api('/api/ml/guias', { metodo: 'POST', cuerpo: { categoria_id: categoria, atributos: elegidos() } });
+  if (!dialogo.open || !f || turno !== turnoGuias || prop !== propuesta) return;   // cambió el género o la categoría mientras tanto
+  prop.guia_tallas = r.ok && r.datos ? r.datos.guia_tallas
+    : { ...prop.guia_tallas, aviso: textoError(r, 'No se pudieron buscar tus guías de tallas. Toca «Volver a buscar guías».') };
+  ponerGuia();
+}
+function ponerGuia() {
+  ref.guia?.replaceChildren(...(prop.guia_tallas?.requerida ? [pintarGuia()] : []));   // sin nodo: eligió catálogo mientras se buscaba
+  revisar();
+}
 
 function faltante() {
   const falta = [];
@@ -1057,7 +1078,8 @@ function pintarFormulario() {
   if (!f.catalogo_id) {   // en catálogo la ficha es la oficial: sin atributos ni guía propios
     if (requeridos.length) hijos.push(h('fieldset', {}, h('legend', {}, 'Atributos obligatorios'), requeridos.map(campoAtributo)));
     if (opcionales.length) hijos.push(h('fieldset', {}, h('legend', {}, 'Atributos opcionales'), opcionales.map(campoAtributo)));
-    if (prop.guia_tallas?.requerida) hijos.push(pintarGuia());
+    ref.guia = h('div', { 'aria-live': 'polite' }, prop.guia_tallas?.requerida ? pintarGuia() : null);
+    hijos.push(ref.guia);
   }
   hijos.push(campo('Descripción (opcional)', descripcion), ref.error,
     h('div', { class: 'pie-dialogo' }, ref.falta,
@@ -1083,9 +1105,11 @@ function filaDeTalla(g) {
 function pintarGuia() {
   const lista = guias();
   if (!lista.length) {
-    return h('div', { class: 'aviso', role: 'alert', style: 'margin-bottom:12px' },
-      'Esta categoría exige guía de tallas y todavía no hay ninguna. Créala una sola vez en Mercado Libre ' +
-      '(Mi cuenta → Guía de tallas); después no se puede borrar. Luego vuelve a abrir esta ventana.');
+    return h('fieldset', {}, h('legend', {}, 'Guía de tallas (obligatoria)'),
+      h('div', { class: 'aviso', style: 'margin-bottom:12px' },
+        prop.guia_tallas.aviso || 'Esta categoría exige guía de tallas y todavía no hay ninguna.'),
+      h('div', { class: 'nota', style: 'margin-bottom:8px' }, 'Una guía creada en Mercado Libre ya no se puede borrar: revisa el género antes de guardarla.'),
+      h('button', { type: 'button', onclick: buscarGuias }, 'Volver a buscar guías'));
   }
   const filas = h('select', { onchange: (e) => { f.fila = e.target.value; revisar(); } });
   const llenar = () => {

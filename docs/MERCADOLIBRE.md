@@ -218,7 +218,7 @@ Si publicas sin acreditación, Mercado Libre te rechaza con error `moderations.s
 | Publicación rechazada por foto | Imagen < 500×500 px, con logo/texto, o fondo no blanco | Retomar foto con luz natural, fondo blanco, sin marcas |
 | No puedo cambiar el `family_name` (nombre genérico de la pieza) | Ya hay ventas de ese grupo de prendas | Crear un nuevo grupo (`family_name` distinto) para prendas futuras |
 | Pieza vendida en ML pero stock no bajó en tienda | Sincronización tardía (segundos) | Verificar en D1; si falla, avisar a desarrolladores |
-| Me pide guía de tallas y no tengo | Categoría de moda sin guía | Ir a Seller Center > Guías de tallas; crear una por tipo/género |
+| Me pide guía de tallas y no tengo | Categoría de moda sin guía, o falta elegir **Género** (Mercado Libre busca las guías por género) | Elige Género en el formulario; si no aparece ninguna, créala en Seller Center > Guías de tallas (una por tipo/género) y toca **«Volver a buscar guías»** |
 | Token expiró / "unauthorized" | 3 horas sin usar, o cambió Client Secret | Ir a `/mercadolibre` y autorizar de nuevo (botón "Conectar") |
 
 ---

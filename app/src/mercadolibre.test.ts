@@ -73,6 +73,13 @@ class SimML {
   }] } };
   /** Lo que contesta el diagnostico de fotos (#564): por omision, foto valida. */
   diagnostico: { status?: number; cuerpo: unknown } = { cuerpo: { pictures: [{ id: 'pieza', results: { thumbnail: { action: 'empty', detections: [] } } }] } };
+  /** Guias de tallas por genero (#629): lo que contesta POST /catalog/charts/search; `guiaCompleta`, GET /catalog/charts/{id}. */
+  guiasDeTallas: Record<string, any[]> = {
+    Hombre: [{ id: '26008', names: { MLM: 'Jeans hombre' }, rows: [{ id: '26008:1', attributes: [{ id: 'SIZE', values: [{ name: '32' }] }] }] }],
+  };
+  guiaCompleta = new Map<string, unknown>();
+  /** Respuesta forzada de la busqueda de guias (dominio sin guias, ML caido...). */
+  guiasForzadas: { status: number; cuerpo: unknown } | null = null;
   /** Categorias que con el token de la app responden 403 y sin token si (#186). 'todo' = tambien sin token. */
   publicasSoloSinToken: false | true | 'todo' = false;
 
@@ -120,8 +127,18 @@ class SimML {
     if (metodo === 'GET' && ruta === '/categories/MLM194175/attributes') return { cuerpo: ATRIBUTOS };
     if (metodo === 'GET' && /^\/categories\/MLM\d+\/attributes$/.test(ruta)) return { cuerpo: [{ id: 'BRAND', name: 'Marca', value_type: 'string', tags: { required: true } }] };
     if (metodo === 'POST' && ruta === '/catalog/charts/search') {
-      return { cuerpo: { charts: [{ id: '26008', names: { MLM: 'Jeans hombre' }, rows: [{ id: '26008:1', attributes: [{ id: 'SIZE', values: [{ name: '32' }] }] }] }] } };
+      if (this.guiasForzadas) return this.guiasForzadas;
+      // Como ML: sitio, vendedor, dominio y los atributos `grid_template_required` son obligatorios.
+      const genero = l.cuerpo.attributes?.find((a: any) => a.id === 'GENDER')?.values?.[0]?.name;
+      if (!l.cuerpo.domain_id || !l.cuerpo.seller_id || l.cuerpo.site_id !== 'MLM' || !genero) {
+        return { status: 400, cuerpo: { error: 'filters_validation_error', message: 'Filters validation errors found', status: 400,
+          errors: [{ code: 'missing_filter', message: 'GENDER filter is missing' }] } };
+      }
+      const charts = this.guiasDeTallas[genero] ?? [];
+      return { cuerpo: { paging: { total: charts.length, offset: 0, limit: 50 }, charts } };
     }
+    const guiaTallas = /^\/catalog\/charts\/(\d+)$/.exec(ruta);
+    if (metodo === 'GET' && guiaTallas && this.guiaCompleta.has(guiaTallas[1])) return { cuerpo: this.guiaCompleta.get(guiaTallas[1]) };
     if (metodo === 'POST' && ruta === '/pictures/items/upload') return { cuerpo: { id: 'PIC-1' } };
     if (metodo === 'POST' && ruta === '/moderations/pictures/diagnostic') return this.diagnostico;
     if (metodo === 'POST' && ruta === '/items') {
@@ -387,6 +404,7 @@ test('un 401 de ML renueva el token una vez y reintenta', async () => {
 
 test('preparar: categoría, atributos pedidos, precio con ml_pct, guía de tallas', async () => {
   await conML(async (t) => {
+    t.sim.ia = () => ({ GENDER: 'Hombre' });   // #629: sin género ML no deja buscar guías
     const id = pieza(t);
     const r = await t.pedir(`/api/ml/preparar/${id}`, {});
     assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
@@ -406,7 +424,7 @@ test('preparar: categoría, atributos pedidos, precio con ml_pct, guía de talla
     assert.deepEqual(p.atributos.find((a: any) => a.id === 'BRAND').valor_sugerido, { id: null, nombre: "Levi's" });
     assert.equal(p.atributos.find((a: any) => a.id === 'EMPTY_GTIN_REASON').valor_sugerido.id, '17055160');
     assert.deepEqual(p.atributos.find((a: any) => a.id === 'GENDER').valores[0], { id: '339666', nombre: 'Hombre' });
-    assert.deepEqual(p.guia_tallas, { requerida: true, guias: [{ id: '26008', nombre: 'Jeans hombre', filas: [{ id: '26008:1', talla: '32' }] }] });
+    assert.deepEqual(p.guia_tallas, { requerida: true, filtros: ['GENDER'], guias: [{ id: '26008', nombre: 'Jeans hombre', filas: [{ id: '26008:1', talla: '32' }] }] });
     // La ropa no va al catálogo: sin referencia de ML, solo el aviso del respaldo (#871).
     assert.deepEqual(p.avisos, ['Mercado Libre no dio precio de referencia; el precio sale del de tienda + 20 %. Revísalo con «Ver precios».']);
     assert.equal(t.sim.de('POST', /^\/catalog\/charts\/search$/)[0].cuerpo.domain_id, 'PANTS');
@@ -429,6 +447,74 @@ test('preparar: la talla de la pieza va en producto y llena SIZE (adulto y de ni
   assert.equal(nino.producto.talla, 'Niño 6 años / S');
   assert.deepEqual(nino.propuesta.atributos.find((a: any) => a.id === 'SIZE').valor_sugerido, { id: null, nombre: '6 años' });
   assert.equal((await t.pedir(`/api/ml/preparar/${pieza(t)}`, {})).cuerpo.producto.talla, null);
+}));
+
+/* ---------- guias de tallas (#629) ---------- */
+
+const buscarGuias = (t: Tienda, cuerpo: unknown) => t.pedir('/api/ml/guias', cuerpo as any);
+const busquedas = (t: Tienda) => t.sim.de('POST', /^\/catalog\/charts\/search$/);
+
+test('guías (#629): la búsqueda lleva sitio, vendedor, dominio sin prefijo y el género; sin eso ML la rechaza', () => conML(async (t) => {
+  t.sim.ia = () => ({ GENDER: 'Hombre' });
+  const g = (await t.pedir(`/api/ml/preparar/${pieza(t)}`, {})).cuerpo.propuesta.guia_tallas;
+  assert.equal(g.aviso, undefined);
+  assert.equal(g.guias.length, 1);
+  assert.deepEqual(busquedas(t)[0].cuerpo, { site_id: 'MLM', seller_id: 555, domain_id: 'PANTS', attributes: [{ id: 'GENDER', values: [{ name: 'Hombre' }] }] });
+}));
+
+test('guías (#629): sin género no se pregunta a ML; se pide elegirlo, y al elegirlo aparecen sin rehacer la propuesta', () => conML(async (t) => {
+  const p = (await t.pedir(`/api/ml/preparar/${pieza(t)}`, {})).cuerpo.propuesta;
+  assert.deepEqual(p.guia_tallas.guias, []);
+  assert.match(p.guia_tallas.aviso, /Elige «Género»/);
+  assert.equal(busquedas(t).length, 0);
+
+  // El formulario manda el valor como lo publica: value_id para una lista.
+  const r = await buscarGuias(t, { categoria_id: 'MLM194175', atributos: [{ id: 'GENDER', value_id: '339666' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.deepEqual(r.cuerpo.guia_tallas.guias, [{ id: '26008', nombre: 'Jeans hombre', filas: [{ id: '26008:1', talla: '32' }] }]);
+  assert.equal(busquedas(t)[0].cuerpo.domain_id, 'PANTS', 'el dominio sale de la categoría');
+}));
+
+test('guías (#629): al cambiar de categoría manda el género elegido en el formulario, no el que propuso la IA; y el dominio sale de la categoría', () => conML(async (t) => {
+  t.sim.ia = () => ({ GENDER: 'Mujer' });
+  // Categoría elegida fuera de las sugerencias: antes se buscaba sin domain_id.
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => l.ruta === '/categories/MLM777/attributes' ? { cuerpo: ATRIBUTOS } : responder(l);
+  const r = await t.pedir(`/api/ml/preparar/${pieza(t)}`, { categoria_id: 'MLM777', atributos: [{ id: 'GENDER', value_id: '339666' }] });
+  assert.equal(r.cuerpo.propuesta.guia_tallas.guias.length, 1, JSON.stringify(r.cuerpo.propuesta.guia_tallas));
+  assert.deepEqual([busquedas(t)[0].cuerpo.domain_id, busquedas(t)[0].cuerpo.attributes[0].values[0].name], ['PANTS', 'Hombre']);
+}));
+
+test('guías (#629): las que llegan sin filas se leen una por una; las propias van primero y se dice de qué tipo son', () => conML(async (t) => {
+  const filas = (id: string) => [{ id: `${id}:1`, attributes: [{ id: 'FOOT_LENGTH', values: [{ name: '24 cm' }] }, { id: 'SIZE', values: [{ name: '24' }] }] }];
+  t.sim.guiasDeTallas.Mujer = [
+    { id: '1', names: { MLM: 'Marca X' }, type: 'BRAND', rows: [] }, {},
+    { id: '2', names: { MLM: 'Calzado mujer' }, type: 'STANDARD', rows: [] },
+    { id: '3', names: { MLM: 'Mis sandalias' }, type: 'SPECIFIC', rows: [] },
+  ];
+  for (const id of ['2', '3']) t.sim.guiaCompleta.set(id, { id, rows: filas(id) });   // la 1 no se deja leer: no se ofrece vacía
+  const { guias } = (await buscarGuias(t, { categoria_id: 'MLM194175', atributos: [{ id: 'GENDER', value_id: '339665' }] })).cuerpo.guia_tallas;
+  assert.deepEqual(guias, [
+    { id: '3', nombre: 'Mis sandalias', filas: [{ id: '3:1', talla: '24' }] },
+    { id: '2', nombre: 'Calzado mujer (estándar de Mercado Libre)', filas: [{ id: '2:1', talla: '24' }] },
+  ]);
+}));
+
+test('guías (#629): cada falla dice qué hacer; si el dominio no usa guías, no se exige', () => conML(async (t) => {
+  const pedir = async () => (await buscarGuias(t, { categoria_id: 'MLM194175', atributos: [{ id: 'GENDER', value_id: '339665' }] })).cuerpo.guia_tallas;
+  assert.match((await pedir()).aviso, /No tienes guía de tallas.*Mi cuenta → Guía de tallas\) con Género «Mujer».*Volver a buscar guías/);
+
+  t.sim.guiasForzadas = { status: 400, cuerpo: { error: 'x', message: 'Filters validation errors found', status: 400, errors: [{ code: 'invalid', message: 'GENDER filter has an invalid value' }] } };
+  const rechazo = await pedir();
+  assert.equal(rechazo.requerida, true);
+  assert.match(rechazo.aviso, /no aceptó la búsqueda de guías con Género «Mujer».*GENDER filter has an invalid value.*Revisa esos datos/);
+
+  t.sim.guiasForzadas = { status: 500, cuerpo: { message: 'internal' } };
+  assert.match((await pedir()).aviso, /no contestó.*Volver a buscar guías/);
+
+  t.sim.guiasForzadas = { status: 400, cuerpo: { error: 'domain_not_active', message: 'Domain MLM-PANTS is not active to be used in charts.', status: 400 } };
+  assert.equal(await pedir(), null);
+  assert.equal((await buscarGuias(t, { categoria_id: '../x' })).status, 400);
 }));
 
 /* ---------- atributos propuestos (#555) ---------- */
