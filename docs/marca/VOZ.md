@@ -55,7 +55,7 @@ Tienda de barrio con calidad americana (`site/DESIGN.md`): cercana, directa y si
 | **WhatsApp grupos** | Lista corta `código · nombre · precio` con un solo cierre al final. | Mínimos. | Pedidos por privado, no en el grupo (`docs/MARKETING-30-DIAS.md`). |
 | **Facebook / Instagram** | Una pieza o cuatro novedades; nombre, precio y un detalle. | 🇺🇸 como sello de marca; etiquetas `#ElDolarón #MercancíaAmericana`. | «Escríbenos para consultar disponibilidad»; «¿Cuál te interesa?». |
 | **Sitio** (`site/public/`) | Frases cortas; titular y una línea. | Ninguno. | «Ver catálogo», «Lo quiero», «Cómo llegar»; «Preguntar por WhatsApp» solo dentro de la ficha. |
-| **Ticket impreso** (`app/public/impresora.js`) | Solo datos de venta y «Gracias por su compra». | Ninguno. | Ninguna. La impresora térmica imprime sin acentos («EL DOLARON»): limitación de hardware, no regla de marca. |
+| **Ticket impreso** (`app/public/impresora.js`) | Datos de venta, política de cambios en negritas (#1215) y «Gracias por tu compra». | Ninguno. | Ninguna. La impresora térmica imprime sin acentos («EL DOLARON»): limitación de hardware, no regla de marca. |
 | **Mercado Libre** (`docs/MERCADOLIBRE.md`, `app/src/mercadolibre.ts`) | Título y descripción factuales: nombre, marca, condición. | Ninguno (el código los elimina con `sinEmojis`). | Ninguna promocional. Fotos sin logos ni textos. |
 
 Siempre: saludo breve, tuteo, una sola pregunta o acción por mensaje, y precio con símbolo y moneda en piezas sueltas («$250 MXN»).
