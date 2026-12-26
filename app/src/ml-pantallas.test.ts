@@ -15,6 +15,21 @@ const funcion = (codigo: string, nombre: string) => {
   return codigo.slice(i, j + 2);
 };
 
+test('/mercadolibre (#558): las otras categorías se ven con su ruta, y al cambiar de categoría no se queda un valor que la nueva no tiene', () => {
+  const html = fuente('mercadolibre.html');
+  assert.match(html, /otras\.map\(\(s\) =>\s+h\('button'/, 'las otras sugerencias son botones, no solo opciones del menú');
+  const nombre = /const nombreCategoria = [^\n]+/.exec(html)![0];
+  const ctx: Record<string, any> = {};
+  const genero = (valores: [string, string][]) => ({ id: 'GENDER', tipo: 'list', valores: valores.map(([id, nombre]) => ({ id, nombre })), valor_sugerido: null });
+  runInNewContext(`let prop, p = {}, f = { attr: { GENDER: { sel: '371795', txt: '', origen: 'editado' } } }; const OTRO = '__otro__', centavosATexto = String, prellenar = () => ({ sel: '', txt: '', origen: null });
+    ${nombre} ${funcion(html, 'cargarPropuesta')}
+    this.nombreCategoria = nombreCategoria; this.cargar = (r) => { cargarPropuesta(r, true); return f.attr.GENDER.sel; };`, ctx);
+  assert.equal(ctx.nombreCategoria({ ruta: 'Bebés › Ropa y Calzado para Bebés', categoria_nombre: 'Pantalones', dominio: 'MLM-PANTS' }), 'Bebés › Ropa y Calzado para Bebés › Pantalones');
+  assert.equal(ctx.nombreCategoria({ categoria_nombre: 'Tenis', dominio: 'MLM-SNEAKERS' }), 'Tenis (MLM-SNEAKERS)');
+  assert.equal(ctx.cargar({ propuesta: { atributos: [genero([['371795', 'Bebés'], ['339667', 'Niños']])] } }), '371795', 'la nueva categoría lo tiene: se conserva');
+  assert.equal(ctx.cargar({ propuesta: { atributos: [genero([['339667', 'Niños'], ['339668', 'Niñas']])] } }), '', 'el calzado no tiene «Bebés»');
+});
+
 test('/avisos (#1161): cancelada que nadie apartó dice que no hay nada que enviar; apartada pide regresarla', () => {
   const ctx: Record<string, any> = {};
   runInNewContext(`${funcion(fuente('avisos.html'), 'queHacer')}; this.queHacer = queHacer;`, ctx);
