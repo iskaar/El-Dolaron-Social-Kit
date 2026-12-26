@@ -86,6 +86,11 @@
     <div class="nota">Piezas que el cliente traía en la mano y la caja cobró con la existencia en 0 (últimos 7 días). El ajuste y la venta ya quedaron hechos; esta lista es solo para revisar de dónde salió la pieza (otra etiqueta igual, una devolución, un apartado). No requiere acción.</div>
     <div id="l-sinexistencia" aria-live="polite"></div>
   </section>
+  <section id="sinetiqueta" class="grupo" hidden>
+    <h2 id="t-sinetiqueta"></h2>
+    <div class="nota">Piezas cobradas con el botón «Sin etiqueta» (últimos 7 días): qué era y cuánto costaba lo escribió quien cobró. La venta ya quedó hecha; esta lista es solo para revisar el precio. No requiere acción.</div>
+    <div id="l-sinetiqueta" aria-live="polite"></div>
+  </section>
   <section id="apartados" class="grupo" hidden>
     <h2 id="t-apartados">Apartados de tu tienda</h2>
     <div class="nota">Piezas apartadas en línea o por otra tienda que pasan por aquí: sepáralas, mándalas o recíbelas y marca cada paso con un toque.</div>
@@ -193,7 +198,7 @@ function filaTransferencia(t) {
 // Cada sección se lee por separado: si una falla, las demás se siguen pintando.
 const erroresFila = {};   // por id de solicitud: sobrevive a un repintado
 const firmas = {};        // JSON de lo último pintado: si nada cambió no se repinta (y no se borra un error a la vista)
-const conteos = { ml: 0, apartados: 0, traspasos: 0, descuentos: 0, cancelaciones: 0, acceso: 0, precios: 0, rechazadas: 0, sinexistencia: 0 };   // sinexistencia es informativa: nunca suma al título
+const conteos = { ml: 0, apartados: 0, traspasos: 0, descuentos: 0, cancelaciones: 0, acceso: 0, precios: 0, rechazadas: 0, sinexistencia: 0, sinetiqueta: 0 };   // sinexistencia y sinetiqueta son informativas: nunca suman al título
 const fallas = {};
 let ultimaFalla = '';
 function mostrarFallas() {
@@ -330,6 +335,15 @@ function filaSinExistencia(s) {
     ], [h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(s.codigo)}` }, 'Abrir en Inventario ↗')]);
 }
 
+// Cobradas con «Sin etiqueta» (#947): solo lectura, sin botón que resuelva.
+function filaSinEtiqueta(s) {
+  return tarjeta(`sinetiqueta-${s.id}`, null, [
+    h('div', { class: 'nombre' }, `${s.cantidad > 1 ? `${s.cantidad} × ` : ''}${s.nombre} · ${pesos(s.precio)}`),
+    h('div', { class: 'nota' }, `${[s.caja, s.tienda_nombre].filter(Boolean).join(', ')} · cajero ${s.cajero} · ${fecha(s.creado_en)}`),
+    s.cancelada ? h('div', { class: 'accion' }, 'La venta se canceló después.') : s.devueltas ? h('div', { class: 'accion' }, 'Se devolvió después.') : null,
+  ], []);
+}
+
 const SECCIONES = {
   descuentos: { url: '/api/solicitudes/descuentos', titulo: 'Descuentos por aprobar', fila: filaDescuento },
   cancelaciones: { url: '/api/solicitudes/cancelaciones', titulo: 'Cancelaciones y devoluciones por aprobar', fila: filaCancelacion },
@@ -338,6 +352,7 @@ const SECCIONES = {
   precios: { url: '/api/solicitudes-precio?estado=pendiente', titulo: 'Precios por revisar', fila: filaPrecio, lista: (d) => d.solicitudes },
   rechazadas: { url: '/api/ventas-rechazadas', titulo: 'Ventas cobradas y rechazadas', fila: filaRechazada },
   sinexistencia: { url: '/api/ventas-sin-existencia', titulo: 'Vendidas con la pieza en la mano', fila: filaSinExistencia, informativa: true },
+  sinetiqueta: { url: '/api/ventas-sin-etiqueta', titulo: 'Cobradas sin etiqueta', fila: filaSinEtiqueta, informativa: true },
 };
 
 async function cargarSeccion(clave) {
