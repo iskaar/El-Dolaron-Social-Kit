@@ -494,3 +494,20 @@ test('#1134: el ticket de una caja de mayoreo dice su folio y las reglas de Isaa
   assert.equal(await imprimirTicket(normal, lineas), true);
   assert.doesNotMatch(new TextDecoder().decode(Uint8Array.from(pedazos.flatMap((p) => [...p]))), /mayoreo|Soledad/i);
 });
+
+test('#1215: el ticket de venta trae la política de cambios en negritas; el de una caja de mayoreo solo sus reglas', async () => {
+  const { pedazos } = impresoraFalsa();
+  const { reconectarImpresora, imprimirTicket } = await import('../public/impresora.js');
+  assert.equal(await reconectarImpresora(), true);
+  const { venta, lineas } = ticketLargo();
+  const impreso = () => new TextDecoder().decode(Uint8Array.from(pedazos.flatMap((p) => [...p])));
+  assert.equal(await imprimirTicket(venta, lineas), true);
+  const politica = impreso().match(/\x1bE\x01([\s\S]*?)\x1bE\x00/)?.[1] ?? '';
+  assert.ok(politica.split('\n').every((l) => l.length <= COLUMNAS), politica);
+  assert.equal(politica.replace(/\s+/g, ' ').trim(), 'No contamos con cambios ni devoluciones. Ropa: sin devoluciones. '
+    + 'Mercancia: nos reservamos el derecho. Tienes hasta 7 dias para presentar tu reclamacion. '
+    + 'Consulta las bases y condiciones en eldolaron.com/devoluciones');
+  pedazos.length = 0;
+  assert.equal(await imprimirTicket({ ...venta, mayoreo: [{ folio: 'BU-ABCDE', nombre: 'Caja chica', piezas: 30 }] }, lineas), true);
+  assert.doesNotMatch(impreso(), /No contamos con cambios/);
+});
