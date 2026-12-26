@@ -26,8 +26,8 @@ En https://developers.mercadolibre.com.mx, sección "Mis aplicaciones":
    Sustituye `<RUTA_SECRETA>` con el valor del paso 3.b. ML solo acepta minúsculas y rechaza la URL si lleva espacios (cuidado con un espacio al pegar).
    Los dos dominios son a propósito: el Redirect URI vive en `escaner.viste.com.mx` porque ahí está tu sesión de dueño; las notificaciones llegan a `dolarones.eldolaron.com` porque es el único host público, sin Access.
 6. **Flujos OAuth**: `Authorization Code` y `Refresh Token` (renueva el token, que dura unas horas, sin volver a autorizar). `Client Credentials` no hace falta.
-   **Unidad de negocio**: Mercado Libre. **Permisos**: Usuarios (lectura y escritura), Publicación y sincronización (lectura y escritura), Venta y envíos (lectura); los demás, sin acceso.
-7. **Tópicos de notificaciones**: marca `orders_v2` (cuando se vende en ML) y `items` (cambios en tus publicaciones).
+   **Unidad de negocio**: Mercado Libre. **Permisos**: Usuarios (lectura y escritura), Publicación y sincronización (lectura y escritura), Venta y envíos (lectura), Comunicación pre y postventa (lectura y escritura: sin él no se leen ni se contestan las preguntas, #566); los demás, sin acceso.
+7. **Tópicos de notificaciones**: marca `orders_v2` (cuando se vende en ML), `items` (cambios en tus publicaciones) y `questions` (preguntas de compradores, #566).
 8. **PKCE**: actívalo (la app lo usa por defecto). Si lo dejas apagado y la conexión falla, avísale a Claude para poner `ML_PKCE=no`.
 
 Guarda tu `Client ID` y `Client Secret`. **No** los compartas públicamente.
@@ -177,6 +177,9 @@ Un cliente compra en ML. Mercado Libre te notifica por email. El Dolarón **baja
 2. Empacarla (con las dimensiones y peso que definiste).
 3. Llevarla a una sucursal de Mercado Envíos (correos, etc.) con la etiqueta que imprime ML.
 
+**Preguntas de compradores (#566)**:  
+Cada pregunta sin contestar aparece en `/avisos` de gerencia, en «Preguntas de Mercado Libre por contestar», y llega por correo y notificación a los dueños. La respuesta se escribe ahí mismo (hasta 2,000 caracteres) y se publica en Mercado Libre; nada se contesta en automático. Si la contestas en Mercado Libre, se quita sola de la lista. El cron recoge cada 15 minutos las que se hayan perdido; de las que ya tenían más de 24 horas no manda correo. No se guardan datos de quien pregunta.
+
 **Riesgo de sobreventa**: si alguien compra en tienda y casi al mismo tiempo en ML, hay una ventana de segundos donde el stock no se sincroniza. Mitígalo pausando publicaciones de piezas únicas si sabes que hay tráfico en tienda.
 
 ---
@@ -219,6 +222,7 @@ Si publicas sin acreditación, Mercado Libre te rechaza con error `moderations.s
 | No puedo cambiar el `family_name` (nombre genérico de la pieza) | Ya hay ventas de ese grupo de prendas | Crear un nuevo grupo (`family_name` distinto) para prendas futuras |
 | Pieza vendida en ML pero stock no bajó en tienda | Sincronización tardía (segundos) | Verificar en D1; si falla, avisar a desarrolladores |
 | Me pide guía de tallas y no tengo | Categoría de moda sin guía | Ir a Seller Center > Guías de tallas; crear una por tipo/género |
+| No llegan preguntas a `/avisos` | Falta el tópico `questions` o el permiso «Comunicación pre y postventa» en el DevCenter | Actívalos (sección 2) y vuelve a conectar la cuenta en `/mercadolibre` |
 | Token expiró / "unauthorized" | 3 horas sin usar, o cambió Client Secret | Ir a `/mercadolibre` y autorizar de nuevo (botón "Conectar") |
 
 ---

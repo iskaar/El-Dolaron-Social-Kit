@@ -237,6 +237,14 @@ En el DevCenter: "Notificaciones callbacks URL" y tópicos. Tópicos pertinentes
 - Recomiendan responder de inmediato y procesar en cola. En Workers: `return new Response("ok")` y mandar el trabajo a `ctx.waitUntil` o Cloudflare Queues; el handler no debe llamar a ML antes de responder.
 - Requisitos de URL: pública, accesible, que reciba POST. La doc de ejemplo usa `http://`, pero la app exige HTTPS para redirect; usar HTTPS. **[NO CONFIRMADO]** si la callback URL exige HTTPS.
 
+### Preguntas y respuestas (#566)
+Fuentes: https://developers.mercadolibre.com.mx/es_ar/gestiona-preguntas-respuestas (act. 29/09/2023) y https://developers.mercadolibre.com.mx/es_ar/permisos-funcionales (act. 04/03/2026)
+- Aviso `questions` con `resource: "/questions/{id}"`; también llega al contestarla.
+- Leer: `GET /questions/{id}?api_version=4`. Buscar: `GET /questions/search?seller_id=…&status=UNANSWERED&api_version=4` (la doc vigente ya no nombra `/my/received_questions/search`). Estados: `UNANSWERED`, `ANSWERED`, `CLOSED_UNANSWERED`, `UNDER_REVIEW`, `BANNED`, `DELETED`, `DISABLED`.
+- Contestar: `POST /answers {"question_id": <entero>, "text": "…"}`, máximo 2,000 caracteres.
+- Requiere el permiso funcional «Comunicación pre y postventa»; sin él, 403 `PA_UNAUTHORIZED_RESULT_FROM_POLICIES`.
+- `from` puede traer nombre, teléfono y correo: la app no los guarda.
+
 ### Verificación y seguridad [NO CONFIRMADO / diseño propio]
 No se encontró firma, HMAC ni secret compartido en la doc de notificaciones. Medidas defendibles:
 1. Aceptar solo el POST desde las IPs que publica ML en esa misma página (lista de IPs; ejemplos: `50.16.251.125`, `98.82.195.215`, `13.223.236.125`, `100.24.130.185`, `35.172.55.95`, `52.7.171.45`, `52.200.170.172`, `54.88.119.105`, `52.200.84.58`, `35.221.39.135`; revisar la lista completa y vigente en la doc). En Cloudflare se lee `CF-Connecting-IP`.

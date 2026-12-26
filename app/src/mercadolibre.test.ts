@@ -146,6 +146,7 @@ class SimML {
     if (metodo === 'GET' && uno) return this.items.has(uno[1]) ? { cuerpo: this.items.get(uno[1]) } : { status: 404, cuerpo: { message: 'Item not found', error: 'not_found', status: 404 } };
     const visitas = /^\/items\/([^/]+)\/visits\/time_window\?/.exec(ruta);
     if (metodo === 'GET' && visitas && this.visitas) return this.visitas(visitas[1], new URL(`https://x${ruta}`).searchParams);
+    if (metodo === 'GET' && ruta.startsWith('/questions/search?')) return { cuerpo: { total: 0, limit: 50, questions: [] } };   // #566
     if (metodo === 'GET' && ruta.startsWith('/orders/search')) return { cuerpo: { results: [...this.ordenes.values()] } };
     const envio = /^\/shipments\/([^/]+)\/costs$/.exec(ruta);
     if (metodo === 'GET' && envio) {
@@ -1244,6 +1245,160 @@ test('centro de avisos: la venta espera en /avisos hasta que un cajero la marca;
     assert.equal(stockDe(t, id), 3);
   });
 });
+
+/* ---------- preguntas de compradores (#566) ---------- */
+
+/** ML con preguntas: GET /questions/{id}, GET /questions/search y POST /answers. Los correos y el push a gerencia se anotan. */
+const conPreguntas = async (t: Tienda) => {
+  const preguntas = new Map<string, any>();
+  const correos: { to: string; subject: string; text: string }[] = [];
+  const estado: { fallarRespuesta: { status: number; cuerpo: unknown; guardar?: boolean } | null } = { fallarRespuesta: null };
+  t.env.CORREO = { async send(m: any) { correos.push(m); return { messageId: 'x' }; } } as never;
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => {
+    const una = /^\/questions\/(\d+)\?api_version=4$/.exec(l.ruta);
+    if (l.metodo === 'GET' && una) return preguntas.has(una[1]) ? { cuerpo: preguntas.get(una[1]) } : { status: 404, cuerpo: { message: 'not found', error: 'not_found', status: 404 } };
+    if (l.metodo === 'GET' && l.ruta.startsWith('/questions/search?')) {
+      const q = new URL(`https://x${l.ruta}`).searchParams;
+      assert.deepEqual([q.get('seller_id'), q.get('status'), q.get('api_version')], ['555', 'UNANSWERED', '4']);
+      return { cuerpo: { total: preguntas.size, limit: 50, questions: [...preguntas.values()].filter((x) => x.status === 'UNANSWERED') } };
+    }
+    if (l.metodo === 'POST' && l.ruta === '/answers') {
+      const q = preguntas.get(String(l.cuerpo.question_id));
+      const contestar = () => Object.assign(q, { status: 'ANSWERED', answer: { text: l.cuerpo.text, status: 'ACTIVE', date_created: '2026-12-26T12:00:00.000-06:00' } });
+      if (estado.fallarRespuesta) { if (estado.fallarRespuesta.guardar) contestar(); return estado.fallarRespuesta; }
+      if (q?.status !== 'UNANSWERED') return { status: 400, cuerpo: { message: 'Question already answered', error: 'invalid_question', status: 400 } };
+      return { cuerpo: contestar() };
+    }
+    return responder(l);
+  };
+  const preguntar = (id: number, itemId: string, extra: Record<string, unknown> = {}) => {
+    preguntas.set(String(id), { id, seller_id: 555, item_id: itemId, status: 'UNANSWERED', text: '¿Es talla 32 americana?', date_created: new Date().toISOString(), answer: null,
+      from: { id: 77, first_name: 'Persona', phone: { number: '5550001' }, email: 'persona@ejemplo.mx' }, ...extra });
+    return id;
+  };
+  const enAvisos = async () => (await t.pedir('/api/avisos')).cuerpo.preguntas_ml.map((q: any) => q.pregunta_id);
+  const fila = (id: number) => t.db.prepare('select * from ml_preguntas where pregunta_id = ?').get(String(id)) as Record<string, string>;
+  const notificar = async (id: number) => { const r = await avisar(t, `/questions/${id}`, { topic: 'questions', text: 'texto falso del aviso', status: 'ANSWERED' }); await t.esperar(); return r; };
+  return { preguntas, correos, estado, preguntar, enAvisos, fila, notificar };
+};
+
+test('preguntas (#566): la notificación la deja en /avisos con lo que dice ML; repetida no duplica ni manda otro correo; contestarla la marca en ML y en D1', () => conML(async (t) => {
+  const m = await conPreguntas(t);
+  const { id, itemId } = await publicarPieza(t);
+  m.preguntar(8001, itemId);
+  assert.equal((await m.notificar(8001)).status, 200);
+  await m.notificar(8001);
+  const [q] = (await t.pedir('/api/avisos')).cuerpo.preguntas_ml;
+  assert.deepEqual([q.pregunta_id, q.producto_id, q.texto, q.stock], ['8001', id, '¿Es talla 32 americana?', 3]);
+  assert.deepEqual(await m.enAvisos(), ['8001']);
+  assert.equal(m.correos.length, 1, 'un correo por pregunta');
+  assert.match(m.correos[0].subject, /^Pregunta en Mercado Libre: ED-/);
+  assert.ok(m.correos[0].text.includes('¿Es talla 32 americana?') && m.correos[0].text.includes('https://escaner.prueba/avisos'));
+  assert.doesNotMatch(JSON.stringify(m.fila(8001)), /Persona|5550001|persona@/, 'nada del comprador');
+  assert.equal(t.sim.de('POST', /^\/answers$/).length, 0, 'nadie contesta en automático');
+
+  const r = await t.pedir('/api/avisos/preguntas/8001', { texto: '  Sí, es 32 de Estados Unidos.  ' });
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.deepEqual(t.sim.de('POST', /^\/answers$/).map((l) => l.cuerpo), [{ question_id: 8001, text: 'Sí, es 32 de Estados Unidos.' }]);
+  assert.deepEqual([m.fila(8001).estado, m.fila(8001).respuesta, m.fila(8001).respondida_por], ['ANSWERED', 'Sí, es 32 de Estados Unidos.', DUENO]);
+  assert.deepEqual(await m.enAvisos(), []);
+  // El aviso que ML manda al contestarla no la reabre ni borra quién contestó; una segunda respuesta no llega a ML.
+  await m.notificar(8001);
+  assert.deepEqual([m.fila(8001).estado, m.fila(8001).respondida_por], ['ANSWERED', DUENO]);
+  assert.equal((await t.pedir('/api/avisos/preguntas/8001', { texto: 'Otra' })).status, 409);
+  assert.equal(t.sim.de('POST', /^\/answers$/).length, 1);
+}));
+
+test('preguntas (#566): ajena, inexistente o ya contestada no entra; solo gerencia las ve y las contesta', () => conML(async (t) => {
+  const m = await conPreguntas(t);
+  const { itemId } = await publicarPieza(t);
+  m.preguntar(8101, itemId, { seller_id: 999 });
+  m.preguntar(8102, itemId, { status: 'ANSWERED', answer: { text: 'Sí', status: 'ACTIVE' } });
+  for (const id of [8101, 8102, 8103]) await m.notificar(id);
+  assert.equal((t.db.prepare('select count(*) n from ml_preguntas').get() as { n: number }).n, 0);
+  assert.equal(m.correos.length, 0);
+
+  m.preguntar(8104, itemId);
+  await m.notificar(8104);
+  t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values ('cajera@prueba.mx', 'Cajera', 'cajero', 1, '', '')`).run();
+  t.env.DEV_USUARIO = 'cajera@prueba.mx';
+  assert.deepEqual(await m.enAvisos(), []);
+  assert.equal((await t.pedir('/api/avisos/preguntas/8104', { texto: 'Sí' })).status, 403);
+  t.env.DEV_USUARIO = DUENO;
+  assert.deepEqual(await m.enAvisos(), ['8104']);
+  assert.equal((await t.pedir('/api/avisos/preguntas/8104', { texto: '   ' })).status, 400);
+  assert.equal((await t.pedir('/api/avisos/preguntas/8104', { texto: 'a'.repeat(2001) })).status, 400);
+  assert.equal((await t.pedir('/api/avisos/preguntas/8199', { texto: 'Sí' })).status, 404);
+  assert.equal(t.sim.de('POST', /^\/answers$/).length, 0);
+}));
+
+test('preguntas (#566): dos a la vez mandan una sola respuesta; un rechazo la deja pendiente con el motivo; una respuesta sin confirmación no se repite', () => conML(async (t) => {
+  const m = await conPreguntas(t);
+  const { itemId } = await publicarPieza(t);
+  for (const id of [8201, 8202, 8203, 8204]) { m.preguntar(id, itemId); await m.notificar(id); }
+
+  const dos = await Promise.all([t.pedir('/api/avisos/preguntas/8201', { texto: 'Uno' }), t.pedir('/api/avisos/preguntas/8201', { texto: 'Dos' })]);
+  assert.deepEqual(dos.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(t.sim.de('POST', /^\/answers$/).length, 1);
+
+  m.estado.fallarRespuesta = { status: 400, cuerpo: { message: 'text contains forbidden words', error: 'bad_request', status: 400 } };
+  const no = await t.pedir('/api/avisos/preguntas/8202', { texto: 'Llámame' });
+  assert.equal(no.status, 422);
+  assert.match(no.cuerpo.error, /no aceptó la respuesta: .*forbidden words/);
+  assert.equal(m.fila(8202).estado, 'UNANSWERED');
+  m.estado.fallarRespuesta = null;
+  assert.equal((await t.pedir('/api/avisos/preguntas/8202', { texto: 'Sí, es 32.' })).status, 200, 'se puede corregir y volver a mandar enseguida');
+
+  // ML la guardó pero contestó 500: se le pregunta cómo quedó y consta quién la escribió.
+  m.estado.fallarRespuesta = { status: 500, cuerpo: { message: 'internal', error: 'internal_error', status: 500 }, guardar: true };
+  assert.equal((await t.pedir('/api/avisos/preguntas/8203', { texto: 'Sí hay.' })).status, 200);
+  assert.deepEqual([m.fila(8203).estado, m.fila(8203).respondida_por], ['ANSWERED', DUENO]);
+
+  // La contestaron en ML mientras alguien escribía aquí: no se encima ni se la apropia.
+  m.estado.fallarRespuesta = null;
+  Object.assign(m.preguntas.get('8204'), { status: 'ANSWERED', answer: { text: 'Desde ML', status: 'ACTIVE', date_created: '2026-12-26T12:00:00.000-06:00' } });
+  const tarde = await t.pedir('/api/avisos/preguntas/8204', { texto: 'Desde aquí' });
+  assert.equal(tarde.status, 409);
+  assert.deepEqual([m.fila(8204).estado, m.fila(8204).respuesta, m.fila(8204).respondida_por], ['ANSWERED', 'Desde ML', '']);
+}));
+
+test('preguntas (#566): el cron recoge las perdidas, quita las que ya se cerraron en ML y no manda correo por las viejas; si ML falla, lo demás sigue', () => conML(async (t) => {
+  const m = await conPreguntas(t);
+  const { itemId } = await publicarPieza(t);
+  const cron = async () => { await worker.scheduled!({ cron: '*/15 * * * *' } as never, t.env, t.ctx as never); await t.esperar(); };
+  m.preguntar(8301, itemId);
+  m.preguntar(8302, 'MLM555', { date_created: '2026-12-01T10:00:00.000-06:00' });   // vieja y de una publicación que no salió de la app
+  await cron();
+  await cron();
+  assert.deepEqual(await m.enAvisos(), ['8302', '8301'], 'la más vieja primero');
+  assert.equal(m.fila(8302).producto_id, null);
+  assert.equal(m.correos.length, 1, 'solo la de las últimas 24 h');
+
+  Object.assign(m.preguntas.get('8301'), { status: 'ANSWERED', answer: { text: 'Contestada en ML', status: 'ACTIVE', date_created: '2026-12-26T12:00:00.000-06:00' } });
+  m.preguntas.delete('8302');
+  await cron();
+  assert.deepEqual(await m.enAvisos(), []);
+  assert.deepEqual([m.fila(8301).estado, m.fila(8301).respuesta, m.fila(8301).respondida_por, m.fila(8302).estado], ['ANSWERED', 'Contestada en ML', '', 'DELETED']);
+
+  // En revisión y luego abierta otra vez: vuelve a la lista sin otro correo.
+  m.preguntar(8303, itemId);
+  await m.notificar(8303);
+  m.preguntas.get('8303').status = 'UNDER_REVIEW';
+  await m.notificar(8303);
+  assert.deepEqual(await m.enAvisos(), []);
+  m.preguntas.get('8303').status = 'UNANSWERED';
+  await m.notificar(8303);
+  assert.deepEqual(await m.enAvisos(), ['8303']);
+  assert.equal(m.correos.length, 2);
+
+  // Sin permiso de comunicación en la app (403) el cron sigue con las órdenes y la conciliación.
+  const responder = t.sim.responder;
+  t.sim.responder = (l) => l.ruta.startsWith('/questions') ? { status: 403, cuerpo: { code: 'PA_UNAUTHORIZED_RESULT_FROM_POLICIES', message: 'At least one policy returned UNAUTHORIZED.', status: 403 } } : responder(l);
+  t.db.prepare('update productos set stock = 0').run();
+  await cron();
+  assert.equal(t.sim.items.get(itemId)!.status, 'paused');
+}));
 
 test('centro de avisos: la cancelación de un conflicto no vuelve; una venta a medias que ML cancela deja de pedir empacarla (#429)', async () => {
   await conML(async (t) => {

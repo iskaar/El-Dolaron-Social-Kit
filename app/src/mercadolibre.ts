@@ -15,7 +15,7 @@
  */
 
 import { correoADuenos } from './avisos.ts';
-import { pushATienda } from './push.ts';
+import { pushADuenos, pushATienda } from './push.ts';
 import { TIENDA_CENTRAL, puedeEditarInventario, type Usuario } from './cuentas.ts';
 import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
 import { tallaUs } from '../public/tallas.js';
@@ -1982,6 +1982,121 @@ export async function atenderVentaML(env: Env, orden: string, item: string, corr
   return r.meta.changes ? json({ ok: true }) : json({ error: 'Alguien más ya la atendió. Recarga la lista.' }, 409);
 }
 
+/* ---------- preguntas de compradores (Issue #566) ---------- */
+
+const MAX_RESPUESTA = 2000;   // tope de ML para una respuesta
+
+/**
+ * Guarda lo que ML dice de una pregunta. Idempotente: la notificacion repetida o el cron solo actualizan el estado, y el aviso sale una vez.
+ * De quien pregunta no se guarda nada (ML puede mandar nombre, telefono o correo). Una que llega ya contestada no se guarda.
+ */
+async function guardarPregunta(env: Env, vendedor: string, q: any): Promise<void> {
+  const id = String(q?.id ?? '');
+  const estado = String(q?.status ?? '').slice(0, 40);
+  if (!/^\d+$/.test(id) || !estado || String(q?.seller_id ?? '') !== vendedor) return;
+  const fecha = (v: unknown) => { const d = new Date(String(v ?? '')); return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString(); };
+  if (estado === 'UNANSWERED') {
+    const item = String(q.item_id ?? '').slice(0, 40), preguntada = fecha(q.date_created);
+    const { meta } = await env.DB.prepare(
+      `insert or ignore into ml_preguntas (pregunta_id, ml_item_id, producto_id, texto, estado, preguntada_en, recibida_en)
+       values (?, ?, (select producto_id from ml_publicaciones where ml_item_id = ?), ?, 'UNANSWERED', ?, ?)`,
+    ).bind(id, item, item, String(q.text ?? '').slice(0, 4000), preguntada, new Date().toISOString()).run();
+    // Las viejas que el cron encuentra la primera vez se ven en /avisos sin mandar un correo por cada una.
+    if (meta.changes && preguntada > new Date(Date.now() - 24 * 3_600_000).toISOString()) await avisarPregunta(env, id);
+    // Salio de revision: vuelve a la lista. Con respuesta guardada no: seria una lectura vieja de ML.
+    if (!meta.changes) await env.DB.prepare(`update ml_preguntas set estado = 'UNANSWERED' where pregunta_id = ? and respuesta = '' and estado <> 'ANSWERED'`).bind(id).run();
+    return;
+  }
+  // La respuesta que ya guardo la app no se pisa: ahi consta quien la escribio.
+  const contestada = estado === 'ANSWERED' && !!q.answer;
+  await env.DB.prepare(
+    `update ml_preguntas set estado = ?1, respuesta = case when respuesta = '' then ?2 else respuesta end,
+            respondida_en = case when respondida_en = '' then ?3 else respondida_en end where pregunta_id = ?4`,
+  ).bind(estado, contestada ? String(q.answer.text ?? '').slice(0, 4000) : '', contestada ? fecha(q.answer.date_created) : '', id).run();
+}
+
+/** Vuelve a pedir una pregunta a ML y guarda lo que diga; si ya no existe, deja de estar pendiente. */
+async function traerPregunta(env: Env, vendedor: string, id: string): Promise<void> {
+  try {
+    await guardarPregunta(env, vendedor, await mlFetch(env, `/questions/${id}?api_version=4`));
+  } catch (error) {
+    if (!(error instanceof ErrorML) || error.local || error.status !== 404) throw error;
+    await env.DB.prepare(`update ml_preguntas set estado = 'DELETED' where pregunta_id = ? and estado = 'UNANSWERED'`).bind(id).run();
+  }
+}
+
+/** Correo y push a gerencia, que es quien contesta. Un aviso que falla solo queda en el log: la pregunta ya esta en /avisos. */
+async function avisarPregunta(env: Env, id: string): Promise<void> {
+  try {
+    const q = await env.DB.prepare(
+      `select q.texto, q.ml_item_id, p.codigo, p.nombre from ml_preguntas q left join productos p on p.id = q.producto_id where q.pregunta_id = ?`,
+    ).bind(id).first<{ texto: string; ml_item_id: string; codigo: string | null; nombre: string | null }>();
+    if (!q) return;
+    await pushADuenos(env, `Pregunta en Mercado Libre: ${q.codigo ?? q.ml_item_id}`, q.texto.slice(0, 200), '/avisos')
+      .catch((error) => console.error(JSON.stringify({ mensaje: 'push de pregunta ML fallido', pregunta: id, error: String(error) })));
+    await correoADuenos(env, `Pregunta en Mercado Libre: ${q.codigo ? `${q.codigo} ${q.nombre}` : q.ml_item_id}`, [
+      q.texto,
+      `Contéstala en ${env.ML_REDIRECT_URI ? `${new URL(env.ML_REDIRECT_URI).origin}/avisos` : 'Avisos'} o en Mercado Libre. Nadie la contesta en automático.`,
+    ].join('\n\n'));
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'aviso de pregunta ML fallido', pregunta: id, error: String(error) }));
+  }
+}
+
+/** Respaldo del cron: las preguntas sin contestar cuyo aviso nunca llego, y las que aqui siguen pendientes pero en ML ya no. */
+async function traerPreguntas(env: Env, vendedor: string): Promise<void> {
+  // ponytail: una pagina (50, las mas nuevas); sobra para una tienda de piezas unicas.
+  const r = await mlFetch(env, `/questions/search?seller_id=${vendedor}&status=UNANSWERED&sort_fields=date_created&sort_types=DESC&limit=50&api_version=4`);
+  const abiertas: any[] = Array.isArray(r?.questions) ? r.questions : [];
+  for (const q of abiertas) await guardarPregunta(env, vendedor, q);
+  const enML = new Set(abiertas.map((q) => String(q?.id)));
+  const { results } = await env.DB.prepare(`select pregunta_id from ml_preguntas where estado = 'UNANSWERED' order by preguntada_en`).all<{ pregunta_id: string }>();
+  for (const { pregunta_id } of results.filter((f) => !enML.has(f.pregunta_id)).slice(0, 20)) await traerPregunta(env, vendedor, pregunta_id);
+}
+
+/** Las preguntas sin contestar, la mas vieja primero. Solo gerencia. */
+export async function preguntasPendientes(env: Env) {
+  const { results } = await env.DB.prepare(
+    `select q.pregunta_id, q.ml_item_id, q.texto, q.preguntada_en, q.producto_id, p.codigo, p.nombre, p.stock, m.permalink
+     from ml_preguntas q left join productos p on p.id = q.producto_id left join ml_publicaciones m on m.ml_item_id = q.ml_item_id
+     where q.estado = 'UNANSWERED' order by q.preguntada_en, q.pregunta_id`,
+  ).all<{ pregunta_id: string; ml_item_id: string; texto: string; preguntada_en: string; producto_id: string | null; codigo: string | null; nombre: string | null; stock: number | null; permalink: string | null }>();
+  return results;
+}
+
+/** POST /api/avisos/preguntas/:id {texto}: publica en ML la respuesta que escribio gerencia, a su nombre. Dos a la vez: gana una. */
+export async function responderPregunta(env: Env, id: string, request: Request, correo: string): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => null)) as { texto?: unknown } | null;
+  const texto = typeof cuerpo?.texto === 'string' ? cuerpo.texto.trim() : '';
+  if (!texto) return json({ error: 'Escribe la respuesta.' }, 400);
+  if (texto.length > MAX_RESPUESTA) return json({ error: `La respuesta lleva ${texto.length} caracteres; Mercado Libre acepta hasta ${MAX_RESPUESTA}.` }, 400);
+  // El reclamo vence a los 2 min por si la peticion murio a medias; ML no acepta dos respuestas a la misma pregunta.
+  const { meta } = await env.DB.prepare(
+    `update ml_preguntas set respondiendo_en = ? where pregunta_id = ? and estado = 'UNANSWERED' and respondiendo_en < ?`,
+  ).bind(new Date().toISOString(), id, new Date(Date.now() - 120_000).toISOString()).run();
+  const leer = () => env.DB.prepare('select estado, respuesta from ml_preguntas where pregunta_id = ?').bind(id).first<{ estado: string; respuesta: string }>();
+  if (!meta.changes) {
+    const q = await leer();
+    if (!q) return json({ error: 'Esa pregunta no existe.' }, 404);
+    return json({ error: q.estado === 'UNANSWERED' ? 'Alguien más la está contestando. Espera un momento.' : 'Esa pregunta ya se contestó o se cerró en Mercado Libre.' }, 409);
+  }
+  try {
+    await mlFetch(env, '/answers', { method: 'POST', json: { question_id: Number(id), text: texto } });
+  } catch (error) {
+    // Rechazada, o ML no contesto y no se sabe si la guardo: se le pregunta como quedo antes de permitir otro intento.
+    const cuenta = await leerCuenta(env);
+    if (conectada(cuenta)) await traerPregunta(env, cuenta.ml_user_id, id).catch(() => undefined);
+    await env.DB.prepare(`update ml_preguntas set respondiendo_en = '' where pregunta_id = ?`).bind(id).run();
+    const q = await leer();
+    if (q?.estado === 'UNANSWERED') return respuestaError(error, `Mercado Libre no aceptó la respuesta${error instanceof ErrorML ? `: ${error.detalle}` : '.'}`);
+    if (q?.respuesta !== texto) return json({ error: 'Mercado Libre dice que esa pregunta ya se contestó o se cerró. Revísala allá.' }, 409);
+    // La guardo aunque su contestacion se perdio: es esta respuesta.
+  }
+  await env.DB.prepare(`update ml_preguntas set estado = 'ANSWERED', respuesta = ?, respondida_en = ?, respondida_por = ? where pregunta_id = ?`)
+    .bind(texto, new Date().toISOString(), correo, id).run();
+  return json({ ok: true });
+}
+
 /**
  * Respaldo de las notificaciones perdidas: las ordenes del vendedor creadas en las ultimas 24 h y (#1161) las
  * actualizadas en ese lapso, para el pago de OXXO o la cancelacion de una orden vieja cuyo aviso nunca llego.
@@ -2022,6 +2137,7 @@ export async function sincronizar(env: Env): Promise<void> {
   await reintentarAvisos(env);
   try { await traerOrdenesRecientes(env, cuenta.ml_user_id); }
   catch (error) { console.error(JSON.stringify({ mensaje: 'ordenes recientes de ML', error: String(error) })); }
+  await traerPreguntas(env, cuenta.ml_user_id).catch((error) => console.error(JSON.stringify({ mensaje: 'preguntas de ML', error: String(error).slice(0, 200) })));
   await rellenarPrecios(env).catch((error) => console.error(JSON.stringify({ mensaje: 'relleno de precios ML', error: String(error) })));
   await conciliarSeguro(env);
   await actualizarVisitas(env);   // una vez al dia por publicacion; no lanza
@@ -2043,6 +2159,10 @@ async function procesarNotificacion(env: Env, id: number): Promise<void> {
     } else if (aviso.topic === 'items') {
       const m = /^\/items\/(MLM\d+)/.exec(aviso.resource);
       if (m) await conciliarPublicaciones(env, { itemIds: [m[1]] });
+    } else if (aviso.topic === 'questions') {
+      const m = /^\/questions\/(\d+)/.exec(aviso.resource);
+      const cuenta = await leerCuenta(env);
+      if (m && conectada(cuenta)) await traerPregunta(env, cuenta.ml_user_id, m[1]);   // #566: ni el texto ni el estado se toman del aviso
     }
   } catch (e) {
     error = (e instanceof ErrorML ? e.detalle : String(e)).slice(0, 300);
