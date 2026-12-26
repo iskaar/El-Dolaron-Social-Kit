@@ -211,6 +211,8 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/busqueda') return CAPTURA_FEP;
   if (metodo === 'GET' && (ruta === '/api/piezas' || /^\/api\/piezas\/[^/]+$/.test(ruta))) return CAPTURA_FEP;
   if (metodo === 'POST' && /^\/api\/piezas\/[^/]+\/(existencia|confirmar-existencia|juntar)$/.test(ruta)) return CAPTURA_FEP;
+  // #513: qué foto se enseña primero. Solo El Dolarón: las piezas de FEP no tienen imagen oficial.
+  if (metodo === 'POST' && /^\/api\/piezas\/[^/]+\/foto-principal$/.test(ruta)) return CAPTURA;
   // Pedir un cambio de precio (#451): capturista o dueño. Listar y resolver (/api/solicitudes-precio) son del dueño, por omisión.
   if (metodo === 'POST' && /^\/api\/piezas\/[^/]+\/solicitud-precio$/.test(ruta)) return CAPTURA;
   if (ruta === '/api/marketplace' || /^\/api\/marketplace\/foto\/[^/]+$/.test(ruta)) return CAPTURA;

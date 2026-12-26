@@ -267,6 +267,37 @@ function pantalla(responder: (url: string, cuerpo?: any) => unknown | Promise<un
   return { $, api, eventos, llamadas, avisos, temporizadores, enfocado: () => enfocado, camaras: () => camaras, apagadas: () => apagadas, escanear: (s: string) => alLeer(s) };
 }
 
+test('ficha (#513): con dos fotos dice cuál se ve, deja ver la de la tienda y ponerla primero; con una, no ofrece nada', async () => {
+  const p = { id: 'pieza', codigo: 'ED-002318', nombre: 'Estuche', marca: 'Yoobi', talla: '', categoria: 'ropa', precio: 12345, precio_lista: 0, stock: 1, tiene_foto: 1,
+    actualizado_en: 'a', tiene_oficial: 1, oficial_primero: 1 };
+  const enviados: any[] = [];
+  let edita = true;
+  const ui = pantalla((url, cuerpo) => {
+    if (url.endsWith('/foto-principal')) { enviados.push(cuerpo); return { id: p.id, principal: cuerpo.principal, actualizado_en: 'b' }; }
+    return { pieza: { ...p }, historial: [], puede_editar: edita };
+  });
+  const { $, api } = ui;
+  await api.abrir(p.id);
+  assert.equal($('dos-fotos').hidden, false);
+  assert.equal($('foto').src, '/api/foto/pieza?v=a');
+  assert.match($('cual-foto').textContent, /^Imagen oficial\..*menos en Mercado Libre/);
+  $('ver-foto').eventos.click();
+  assert.equal($('foto').src, '/api/foto/pieza?v=a&propia=1');
+  assert.match($('cual-foto').textContent, /^Foto de la tienda\./);
+  assert.equal($('ver-foto').textContent, 'Ver imagen oficial');
+  await $('foto-primero').eventos.click();
+  assert.deepEqual(enviados, [{ principal: 'propia' }]);
+  assert.equal($('foto').src, '/api/foto/pieza?v=b');
+  assert.equal($('ver-foto').hidden, true);
+  assert.equal($('foto-primero').textContent, 'Poner primero la imagen oficial');
+  await $('foto-primero').eventos.click();
+  assert.deepEqual(enviados[1], { principal: 'oficial' });
+  edita = false; await api.abrir(p.id);
+  assert.equal($('foto-primero').hidden, true); assert.equal($('ver-foto').hidden, false);
+  p.tiene_oficial = p.oficial_primero = 0; await api.abrir(p.id);
+  assert.equal($('dos-fotos').hidden, true);
+});
+
 test('pantalla: texto seguro, tope de tramos vacíos y Buscar más, lector y cámara consultan sin escribir', async () => {
   const p = { id: 'pieza', codigo: 'ED-002318', nombre: '<img src=x onerror=alert(1)> & algodón',
     marca: 'Levis', talla: 'M', categoria: 'ropa', precio: 12345, precio_lista: 20000, stock: 0, tiene_foto: 0 };

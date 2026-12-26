@@ -13,6 +13,7 @@ import { TALLAS } from '../public/tallas.js';
 import { PUBLICABLE_SIN_EXISTENCIA } from './mercadolibre.ts';
 import { TIENDAS, TIENDA_CENTRAL, esTienda } from './cuentas.ts';
 import { EN_CAJA_PUBLICADA, cajasPublicas } from './mayoreo.ts';
+import { COLUMNAS_FOTO, OFICIAL_PRIMERO, abrirFoto, type FotosDePieza } from './foto-oficial.ts';
 import { sinAcentosSql, coincidenPalabras, registrarBusqueda } from './busqueda.ts';
 
 const POR_PAGINA = 24;
@@ -76,14 +77,17 @@ function json(cuerpo: unknown, status = 200, extra: Record<string, string> = {})
 }
 
 function aPieza(p: Record<string, any>, url: URL) {
+  const foto = `${url.origin}/api/catalogo/foto/${p.codigo}`;
   return {
     codigo: p.codigo, nombre: p.nombre, marca: p.marca, categoria: p.categoria, talla: p.talla ?? null,
     // #1204: solo en ropa; '' (la IA no pudo decidir) sale como sin clasificar.
     para: (p.categoria === 'ropa' && p.para) || null,
     calzado: p.categoria === 'ropa' && p.calzado !== null ? p.calzado === 1 : null,
     precio: p.precio, precio_lista: p.precio_lista > p.precio ? p.precio_lista : 0,
-    foto: `${url.origin}/api/catalogo/foto/${p.codigo}`,
-    recorte: p.recorte_estado === 'listo' && p.recorte_revision === 'ok' ? `${url.origin}/api/catalogo/recorte/${p.codigo}` : null,
+    // #513: la oficial va primero y la de la tienda después (`foto_tienda`). Con otra URL, porque el navegador guarda cada foto un día. El recorte es
+    // de la foto propia: no sale.
+    foto: p.oficial_primero ? `${foto}?v=oficial` : foto, ...(p.oficial_primero ? { foto_tienda: `${foto}?propia=1` } : {}),
+    recorte: !p.oficial_primero && p.recorte_estado === 'listo' && p.recorte_revision === 'ok' ? `${url.origin}/api/catalogo/recorte/${p.codigo}` : null,
     llegado_en: String(p.creado_en).slice(0, 10), // solo el dia (Issue #646): "Llego esta semana", sin hora
     tiendas: tiendasDe(p), // #800: en qué tienda está (nombre), nunca cuántas hay
   };
@@ -96,12 +100,12 @@ function aPieza(p: Record<string, any>, url: URL) {
  */
 async function destacados(env: Env, url: URL): Promise<Response> {
   if (url.searchParams.get('orden') === 'precio') {
-    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision, ${OFICIAL_PRIMERO} as oficial_primero from productos p
       where ${VENDIBLE} order by p.precio desc, p.creado_en desc, p.codigo limit ?`).bind(DESTACADOS).all<Record<string, any>>();
     return json({ piezas: filas.results.map((p) => ({ ...aPieza(p, url), ultima: p.a_la_venta === 1 })) }, 200, { 'cache-control': 'public, max-age=300' });
   }
   const desde = new Date(Date.now() - DIAS_DESTACADOS * 86_400_000).toISOString();
-  const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+  const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision, ${OFICIAL_PRIMERO} as oficial_primero from productos p
     left join (select l.codigo, sum(l.cantidad) as n from venta_lineas l join ventas v on v.id = l.venta_id
       where v.cancelada = 0 and v.creado_en >= ? group by l.codigo) s on s.codigo = p.codigo
     where ${VENDIBLE} order by coalesce(s.n, 0) desc, p.creado_en desc, p.codigo limit ?`)
@@ -167,7 +171,7 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   const codigo = url.searchParams.get('codigo');
   if (codigo !== null) {
     if (!CODIGO.test(codigo)) return json({ error: 'Código no válido.' }, 400);
-    const p = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+    const p = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision, ${OFICIAL_PRIMERO} as oficial_primero from productos p
       where ${VENDIBLE} and p.codigo = ?`).bind(codigo).first<Record<string, any>>();
     return json({ piezas: p ? [{ ...aPieza(p, url), ultima: p.a_la_venta === 1 }] : [], bot_grupos_activo: await botGruposActivo(env) }, 200, { 'cache-control': 'public, max-age=300' });
   }
@@ -208,7 +212,7 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   const conCalzado = calzado === null ? '' : ` and ${calzado === '1' ? '' : 'not '}(p.categoria = 'ropa' and coalesce(p.calzado, 0) = 1)`;
 
   // Issue #526: ?recorte=1 = solo piezas con recorte listo y revisado (la misma condicion que arma la URL `recorte`).
-  const conRecorte = url.searchParams.get('recorte') === '1' ? ` and p.recorte_estado = 'listo' and p.recorte_revision = 'ok'` : '';
+  const conRecorte = url.searchParams.get('recorte') === '1' ? ` and p.recorte_estado = 'listo' and p.recorte_revision = 'ok' and not ${OFICIAL_PRIMERO}` : '';
   const busca = coincidenPalabras([CAMPO_BUSQUEDA], q);
   // `base` es todo menos la talla: la lista de tallas (`tallas=1`) se calcula con ella para que el menu no se reduzca a la talla elegida.
   const base = `${VENDIBLE}${conRecorte}${conPara}${conCalzado}${categoria === null ? '' : ' and p.categoria = ?'}${busca.sql ? ` and ${busca.sql}` : ''}`
@@ -220,13 +224,13 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
   const args: unknown[] = [...argsBase, ...(talla ? [talla] : [])];
   // Issue #1095: ?sugerencias=1 (el desplegable del buscador) son las primeras 5, sin total, tallas ni cursor, y nunca cuenta como una búsqueda.
   if (sugerencias) {
-    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+    const filas = await env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision, ${OFICIAL_PRIMERO} as oficial_primero from productos p
       where ${filtro} order by p.creado_en desc, p.codigo limit ?`).bind(...args, SUGERENCIAS).all<Record<string, any>>();
     return json({ piezas: filas.results.map((p) => ({ ...aPieza(p, url), ultima: p.a_la_venta === 1 })) }, 200, { 'cache-control': 'public, max-age=300' });
   }
   const desde = cursor ? ' and (p.creado_en < ? or (p.creado_en = ? and p.codigo > ?))' : '';
   const [filas, cuenta, tallas, clasificaRopa] = await Promise.all([
-    env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision from productos p
+    env.DB.prepare(`select p.codigo, p.nombre, p.marca, p.categoria, p.talla, p.para, p.calzado, p.precio, p.precio_lista, ${COLUMNAS_UBICACION}, p.creado_en, p.recorte_estado, p.recorte_revision, ${OFICIAL_PRIMERO} as oficial_primero from productos p
       where ${filtro}${desde} order by p.creado_en desc, p.codigo limit ? offset ?`)
       .bind(...args, ...(cursor ? [cursor[1], cursor[1], cursor[2]] : []), POR_PAGINA + 1, cursor ? 0 : (pagina - 1) * POR_PAGINA)
       .all<Record<string, any>>(),
@@ -248,15 +252,18 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
     { 'cache-control': registrar ? 'no-store' : 'public, max-age=300' });
 }
 
-async function foto(env: Env, codigo: string, recorte = false): Promise<Response> {
+/** `cual`: null = la que va primero (#513); 'propia' = la de la tienda; 'recorte' = la propia sin fondo. */
+async function foto(env: Env, codigo: string, cual: 'propia' | 'recorte' | null = null): Promise<Response> {
+  const recorte = cual === 'recorte';
   const no = () => json({ error: 'Foto no encontrada.' }, 404);
   if (!CODIGO.test(codigo)) return no();
   // Una pieza apartada (stock 0) sigue enseñando su foto: «Mis apartados» del portal (#669) la pide aqui. No se sirve ninguna otra sin existencia.
-  const p = await env.DB.prepare(`select p.id, p.foto_key, p.recorte_estado, p.recorte_revision from productos p
+  const p = await env.DB.prepare(`select p.id, ${COLUMNAS_FOTO}, p.recorte_estado, p.recorte_revision from productos p
     where (${VENDIBLE} or (p.codigo like 'ED-%' and p.propietario = 'dolaron' and exists (select 1 from pedido_lineas l join pedidos d on d.id = l.pedido_id
       where l.producto_id = p.id and d.estado = 'apartado')) or ${EN_CAJA_PUBLICADA}) and p.codigo = ?`)   // #1134: y la que va en una caja de mayoreo
-    .bind(codigo).first<{ id: string; foto_key: string; recorte_estado: string | null; recorte_revision: string | null }>();
-  const objeto = p && (!recorte || (p.recorte_estado === 'listo' && p.recorte_revision === 'ok')) && await env.FOTOS.get(recorte ? `recortes/${p.id}.webp` : p.foto_key);
+    .bind(codigo).first<FotosDePieza & { id: string; recorte_estado: string | null; recorte_revision: string | null }>();
+  const objeto = p && (!recorte ? await abrirFoto(env, p, cual === 'propia')
+    : p.recorte_estado === 'listo' && p.recorte_revision === 'ok' && await env.FOTOS.get(`recortes/${p.id}.webp`));
   if (!objeto) return no();
   return new Response(objeto.body, {
     headers: {
@@ -326,8 +333,8 @@ export async function catalogoPublico(request: Request, env: Env, url: URL): Pro
     return json({ error: 'Método no permitido.' }, 405, { allow: 'GET, HEAD, OPTIONS' });
   }
   try {
-    if (esFoto) return await foto(env, pathname.slice('/api/catalogo/foto/'.length));
-    if (esRecorte) return await foto(env, pathname.slice('/api/catalogo/recorte/'.length), true);
+    if (esFoto) return await foto(env, pathname.slice('/api/catalogo/foto/'.length), url.searchParams.get('propia') === '1' ? 'propia' : null);
+    if (esRecorte) return await foto(env, pathname.slice('/api/catalogo/recorte/'.length), 'recorte');
     // 60 s y no 300: una caja se vende entera, así que no debe seguir anunciada cinco minutos.
     if (esCajas) return json({ cajas: await cajasPublicas(env, url.origin) }, 200, { 'cache-control': 'public, max-age=60' });
     return esDestacados ? await destacados(env, url) : await listar(env, url, request.headers.get('origin'));
