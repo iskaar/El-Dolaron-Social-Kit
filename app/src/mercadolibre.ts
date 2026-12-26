@@ -346,10 +346,16 @@ const productoDe = (p: Pieza) => ({
 // ni liquidación (C, solo en tienda, #371) ni caducidad (D, merma que nunca se vende, #733). `<> 'danado'` se queda literal: lo exige el índice parcial de recortes.
 // #800: la existencia va aparte para que el catálogo en línea (VENDIBLE) cuente también las sucursales; Mercado Libre sigue publicando
 // y descontando solo `p.stock` (lo que hay en Soledad), así que PUBLICABLE conserva `p.stock > 0`.
-export const PUBLICABLE_SIN_EXISTENCIA = `p.destino = 'etiqueta' and p.sin_inventario = 0 and p.estado_analisis = 'listo'
-  and p.foto_key <> '' and p.codigo like 'ED-%' and p.estado_fisico <> 'danado' and p.estado_fisico <> 'liquidacion'
+const REVISADA_SIN_C_NI_D = `p.destino = 'etiqueta' and p.sin_inventario = 0 and p.estado_analisis = 'listo'
+  and p.foto_key <> '' and p.codigo like 'ED-%' and p.estado_fisico <> 'liquidacion'
   and p.estado_fisico <> 'caducado' and p.propietario = 'dolaron'`;
+export const PUBLICABLE_SIN_EXISTENCIA = `${REVISADA_SIN_C_NI_D} and p.estado_fisico <> 'danado'`;
 export const PUBLICABLE = `${PUBLICABLE_SIN_EXISTENCIA} and p.stock > 0`;
+// #561: la lista de /mercadolibre también trae el grado B, que se publica de una en una como «Usado» y con su defecto descrito.
+// No se usa en el lote (nadie describe el defecto ahí) ni en el catálogo en línea, donde la B sigue fuera.
+const PUBLICABLE_UNA_A_UNA = `${REVISADA_SIN_C_NI_D} and p.stock > 0`;
+/** Existencias que se ofrecen: de una pieza usada, siempre 1 (ML lo exige en moda y deportes, y al venderse cierra el artículo, #561). */
+const cantidadML = (estadoFisico: string, stock: number) => (estadoFisico === 'danado' ? Math.min(stock, 1) : stock);
 
 // Menos de este stock exige confirmacion fisica en piso (#724); la migracion 068 la borra si el stock cambia.
 export const PISO_MINIMO = 3;
@@ -367,7 +373,7 @@ async function piezaPublicable(env: Env, id: string): Promise<{ ok: true; pieza:
   if (p.sin_inventario || p.destino !== 'etiqueta' || !/^ED-/.test(p.codigo ?? '')) {
     return no('Solo se publican piezas individuales con etiqueta ED-; las bandas no.');
   }
-  if (p.estado_fisico !== 'nuevo') return no('Mercado Libre no tiene la condición «dañado», «liquidación» ni «caducidad»: esta pieza no se puede publicar.');
+  if (!CONDICION_ML[p.estado_fisico]) return no('El grado C (liquidación) y el D (caducidad) no se publican en Mercado Libre.');
   if (p.estado_analisis !== 'listo') return no('Primero revisa la pieza en el admin.');
   if (!p.foto_key) return no('La pieza no tiene foto.');
   if (p.stock <= 0) return no('La pieza no tiene existencias.');
@@ -414,6 +420,21 @@ const TABLA_ENVIO_40545: Array<[maxKg: number, tramos: [number, number, number, 
   [Number.POSITIVE_INFINITY, [4800, 6360, 7080, 10560, 13200]],
 ];
 
+// Producto usado, sin descuento por reputación (tabla oficial ML-ayuda-49978, docs/MERCADOLIBRE-ESTRATEGIA.md 3.2): $0–98.99, $99–198.99, $199–298.99.
+const TABLA_ENVIO_49978: Array<[maxKg: number, tramos: [number, number, number]]> = [
+  [0.3, [5000, 6400, 7000]],
+  [0.5, [5700, 6800, 7600]],
+  [1.0, [6600, 7600, 7800]],
+  [2.0, [7000, 8000, 8200]],
+  [3.0, [7400, 9200, 9600]],
+  [4.0, [7800, 10000, 10800]],
+  [Number.POSITIVE_INFINITY, [8000, 10600, 11800]],
+];
+
+/** Envío de un usado por tramo de precio (#561). La tabla no dice cuánto cuesta desde $299 (sin confirmar): se usa el último tramo. */
+export const envioUsadoML = (pesoKg: number): [number, number, number] =>
+  (TABLA_ENVIO_49978.find(([maxKg]) => pesoKg <= maxKg) ?? TABLA_ENVIO_49978[TABLA_ENVIO_49978.length - 1])[1];
+
 /** Costo estimado de los Envíos en MLM 2026 (tabla oficial ML-ayuda-40545, producto nuevo sin reputación verde; #1067). */
 export function costoEnvioML(precioCentavos: number, pesoKg = 0.6): number {
   const col = precioCentavos < 9_900 ? 0 : precioCentavos < 19_900 ? 1 : precioCentavos < 29_900 ? 2 : precioCentavos < 49_900 ? 3 : 4;
@@ -429,15 +450,20 @@ export interface EstimacionNetoML {
   neto: number;
 }
 
-/** Estima neto real en Mercado Libre México tras comisión, costo de los envíos y retenciones (2.5 % ISR + 8 % IVA sobre base / 1.16; #1067). */
+/**
+ * Estima neto real en Mercado Libre México tras comisión, costo de los envíos y retenciones (2.5 % ISR + 8 % IVA sobre base / 1.16; #1067).
+ * `usado` (#561): ML no retiene a persona física con RFC y el envío sale de su propia tabla.
+ */
 export function estimarNetoML(
   precioCentavos: number,
-  opts: { categoria?: string; tipoPublicacion?: string; pesoKg?: number } = {},
+  opts: { categoria?: string; tipoPublicacion?: string; pesoKg?: number; usado?: boolean } = {},
 ): EstimacionNetoML {
   const pctComision = opts.tipoPublicacion === 'gold_pro' ? 0.195 : opts.tipoPublicacion === 'free' ? 0 : 0.15;
   const comision = Math.round(precioCentavos * pctComision);
-  const envio = opts.tipoPublicacion === 'free' ? 0 : costoEnvioML(precioCentavos, opts.pesoKg ?? pesoPorCategoria(opts.categoria ?? ''));
-  const retenciones = Math.round((precioCentavos * 0.105) / 1.16);
+  const peso = opts.pesoKg ?? pesoPorCategoria(opts.categoria ?? '');
+  const envio = opts.tipoPublicacion === 'free' ? 0
+    : opts.usado ? envioUsadoML(peso)[precioCentavos < 9_900 ? 0 : precioCentavos < 19_900 ? 1 : 2] : costoEnvioML(precioCentavos, peso);
+  const retenciones = opts.usado ? 0 : Math.round((precioCentavos * 0.105) / 1.16);
   return {
     bruto: precioCentavos,
     comision,
@@ -771,9 +797,9 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
   const donde = filtro === 'publicadas'
     ? 'm.ml_item_id is not null'
     : filtro === 'todas'
-      ? `(${PUBLICABLE} or m.producto_id is not null)`
+      ? `(${PUBLICABLE_UNA_A_UNA} or m.producto_id is not null)`
       // Pendientes: publicables sin publicacion (o con una que fallo/cerro, para reintentar).
-      : `${PUBLICABLE} and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')`;
+      : `${PUBLICABLE_UNA_A_UNA} and (m.producto_id is null or (m.estado = 'error' and m.ml_item_id is null) or m.estado = 'cerrada')`;
   // Cada palabra debe aparecer en nombre, codigo, marca o categoria, sin acentos ni apostrofos (#1095; instr: sin comodines que escapar).
   const busca = coincidenPalabras([`coalesce(p.nombre, '') || ' ' || coalesce(p.codigo, '') || ' ' || coalesce(p.marca, '') || ' ' || coalesce(p.categoria, '')`],
     (url.searchParams.get('q') ?? '').trim().slice(0, 80));
@@ -822,8 +848,8 @@ interface Sugerencia { categoria_id: string; categoria_nombre: string; dominio: 
 
 // Los pone el sistema (o la guia de tallas), no el dueno.
 const ATRIBUTOS_PROPIOS = new Set(['ITEM_CONDITION', 'SIZE_GRID_ID', 'SIZE_GRID_ROW_ID']);
-// ITEM_CONDITION de ML por estado fisico; solo `nuevo` es publicable (piezaPublicable).
-const CONDICION_ML: Record<string, string> = { nuevo: '2230284' };
+// ITEM_CONDITION de ML por estado fisico: «Nuevo» (A) y «Usado» (B, #561). Lo que no esta aqui no se publica (piezaPublicable).
+const CONDICION_ML: Record<string, string> = { nuevo: '2230284', danado: '2230581' };
 // Datos que la pieza ya trae o que una regla fija resuelve: no se le piden a la IA.
 const SIN_IA = new Set(['BRAND', 'SIZE', 'GTIN', 'EMPTY_GTIN_REASON', 'UNITS_PER_PACK']);
 const RAZON_SIN_CODIGO = '17055160';   // EMPTY_GTIN_REASON: «El producto no tiene código registrado»
@@ -1177,6 +1203,7 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
   const hallada = await piezaPublicable(env, id);
   if (!hallada.ok) return json({ error: hallada.error }, hallada.status);
   const p = hallada.pieza;
+  const usado = p.estado_fisico === 'danado';   // grado B: va como «Usado» (#561)
   if (await yaPublicada(env, id)) return json({ error: 'Esta pieza ya está publicada en Mercado Libre.' }, 409);
 
   try {
@@ -1239,8 +1266,8 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
     const guia = categoria && exigeGuia(attrs)
       ? await guiasDelVendedor(env, perfil.id, categoria, filtrosDeGuia(attrs, cuerpo?.atributos, atributos)) : null;
 
-    // Lo que no es ropa puede ir al catalogo con fotos oficiales; la ropa, con fotos propias.
-    const catalogo = p.categoria !== 'ropa' ? await candidatosCatalogo(env, enCatalogo || consulta) : null;
+    // Lo que no es ropa puede ir al catalogo con fotos oficiales; la ropa, con fotos propias. ML no admite usados en catalogo.
+    const catalogo = p.categoria !== 'ropa' && !usado ? await candidatosCatalogo(env, enCatalogo || consulta) : null;
 
     // #871: con un producto de catalogo seguro (el unico candidato) el precio sale de la referencia de ML;
     // con varios, el cliente la pide al elegir uno (GET /api/ml/referencia). Sin referencia: tienda + ml_pct, al peso.
@@ -1257,16 +1284,20 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
       avisos.push('El precio queda por debajo del mínimo de Mercado Libre ($35); se subió a $35.');
     }
     if (p.precio > 0 && precio < p.precio) avisos.push(`El precio propuesto (${pesosTexto(precio)}) queda por debajo del de tienda (${pesosTexto(p.precio)}).`);
-    const netoEstimado = estimarNetoML(precio, { categoria: p.categoria, tipoPublicacion: ml_tipo_publicacion });
+    if (usado) {
+      avisos.push('Grado B: se publica como «Usado», una sola pieza, sin catálogo y con su defecto al inicio de la descripción. En la tienda no cambia nada.');
+      avisos.push('En usados el neto cambia: Mercado Libre no retiene impuestos (con tu RFC registrado), pero el envío te cuesta más. Desde $299 no publica ese costo: el neto de abajo usa el de $199 a $298.99, sin confirmar.');
+    }
+    const netoEstimado = estimarNetoML(precio, { categoria: p.categoria, tipoPublicacion: ml_tipo_publicacion, usado });
     const alertasPrecio: string[] = [];
-    const precioSinBanda = esquivarBandaMuerta(precio);
+    const precioSinBanda = usado ? precio : esquivarBandaMuerta(precio);   // la banda muerta sale de la tabla de envío de nuevos
     if (precioSinBanda !== precio) {
       alertasPrecio.push(`El precio ${pesosTexto(precio)} cae en banda muerta de envío ($299–$318 o $499–$508); conviene subir a ${pesosTexto(precioSinBanda)}.`);
     }
     if (p.precio > 0 && netoEstimado.neto < Math.round(p.precio * 0.6)) {
       alertasPrecio.push(`Con este precio el neto estimado sería ${pesosTexto(netoEstimado.neto)}, menor al 60 % de tienda (${pesosTexto(Math.round(p.precio * 0.6))}).`);
     }
-    const precioMercadoLista = p.precio_lista > 0
+    const precioMercadoLista = p.precio_lista > 0 && !usado   // el de lista es de una pieza nueva
       ? precioTradicionalReal(
           { precioTienda: p.precio, precioLista: p.precio_lista, categoria: p.categoria },
           { ml_pct, ml_tipo_publicacion, ml_descuento_referencia },
@@ -1307,7 +1338,10 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
         neto_estimado: netoEstimado,
         precio_mercado_lista: precioMercadoLista,
         alertas_precio: alertasPrecio,
-        atributos,
+        // La categoria dice que no aplica a usados (`used_hidden`, p. ej. el GTIN).
+        atributos: usado ? atributos.filter((a) => !attrs.find((x) => x.id === a.id)?.tags?.used_hidden) : atributos,
+        // Lo que la pantalla necesita para pedir el defecto y recalcular el neto mientras se escribe el precio.
+        usado: usado ? { envio: envioUsadoML(pesoPorCategoria(p.categoria)) } : null,
         guia_tallas: guia,
         avisos,
         fotos_extra: extras.length,
@@ -1412,7 +1446,7 @@ const TALLA_MX: Record<string, string> = {
  * trae: sin talla no hay lineas de talla. ponytail: no hay medidas ni descripcion de la ficha IA guardadas en
  * D1; cuando existan, se agregan aqui.
  */
-export function descripcionPorDefecto(p: { nombre: string; marca: string; categoria: string; talla: string | null }): string {
+export function descripcionPorDefecto(p: { nombre: string; marca: string; categoria: string; talla: string | null; estado_fisico?: string }): string {
   const talla = p.talla?.trim() ?? '';
   const us = talla && p.categoria === 'ropa' ? tallaUs(talla) : '';   // '' si no es calzado
   const lineasTalla = !talla || p.categoria !== 'ropa' ? []
@@ -1421,7 +1455,7 @@ export function descripcionPorDefecto(p: { nombre: string; marca: string; catego
     : [`Talla: ${talla.replace(' / ', ' (talla ')}${talla.includes(' / ') ? ')' : ''}`];   // niño: «Niño 6 años (talla S)»
   return sinEmojis([
     p.nombre, p.marca && `Marca: ${p.marca}`, ...lineasTalla,
-    'Condición: nuevo.', 'Mercancía americana, pieza única.', 'Incluye solo lo que se ve en las fotos.',
+    p.estado_fisico !== 'danado' && 'Condición: nuevo.', 'Mercancía americana, pieza única.', 'Incluye solo lo que se ve en las fotos.',
   ].filter(Boolean).join('\n'))
     .replace(/\S*(?:https?:\/\/|www\.|@)\S*/gi, '')   // un enlace o correo en el nombre no llega a ML
     .replace(/[ \t]+\n/g, '\n').trim();
@@ -1456,6 +1490,14 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
   const hallada = await piezaPublicable(env, id);
   if (!hallada.ok) return json({ error: hallada.error }, hallada.status);
   const p = hallada.pieza;
+  // #561: el grado B va como «Usado», fuera del catalogo y con su defecto escrito por una persona (D1 no lo guarda).
+  const usado = p.estado_fisico === 'danado';
+  const defecto = sinEmojis(String(cuerpo?.defecto ?? '')).replace(/\s+/g, ' ').trim().slice(0, 500);
+  if (usado && defecto.length < 5) return json({ error: 'Describe el estado real de la pieza (qué uso o defecto tiene): se publica como «Usado».' }, 400);
+  if (usado && catalogoId) return json({ error: 'Una pieza usada no entra al catálogo de Mercado Libre: publícala con sus propias fotos.' }, 400);
+  if (usado && /(^|\s)(usad|dañad|nuev|seminuev)[oa]s?(\s|$)/i.test(titulo)) {
+    return json({ error: 'Quita del título la condición («usado», «nuevo», «dañado»): va en la ficha y Mercado Libre modera los títulos que la mencionan.' }, 400);
+  }
 
   // Reclamar la pieza: dos clics no publican dos veces. Un intento que se quedo a
   // medias (publicando hace mas de 2 min) y uno sin articulo en ML pueden repetirse.
@@ -1526,9 +1568,9 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
         category_id: categoria,
         price: precio / 100,
         currency_id: 'MXN',
-        available_quantity: p.stock,
+        available_quantity: cantidadML(p.estado_fisico, p.stock),
         buying_mode: 'buy_it_now',
-        condition: 'new',
+        condition: usado ? 'used' : 'new',
         listing_type_id: ml_tipo_publicacion,
         pictures,
         // En catalogo la ficha tecnica es la del producto: solo va la condicion.
@@ -1543,17 +1585,24 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
     // La descripcion va despues de crear el articulo; si falla, el articulo ya existe y se avisa.
     // En catalogo la pone ML.
     let ultimoError = '';
+    let estadoML = String(creado?.status ?? 'active');
     if (!catalogoId) {
-      const descripcion = sinEmojis(String(cuerpo?.descripcion ?? '')).trim()
-        || descripcionPorDefecto(p);
+      const descripcion = (usado ? `Condición: usado. ${defecto}\n\n` : '')
+        + (sinEmojis(String(cuerpo?.descripcion ?? '')).trim() || descripcionPorDefecto(p));
       try {
         await mlFetch(env, `/items/${itemId}/description`, { method: 'POST', json: { plain_text: descripcion.slice(0, 50_000) } });
       } catch (error) {
         ultimoError = `Descripción: ${error instanceof ErrorML ? error.detalle : String(error)}`;
+        // Una usada no se queda a la venta sin su defecto a la vista: se pausa hasta que alguien lo escriba en ML.
+        if (usado && estadoML === 'active') {
+          await mlFetch(env, `/items/${itemId}`, { method: 'PUT', json: { status: 'paused' } }).then(() => {
+            estadoML = 'paused';
+            ultimoError = `Quedó pausada porque no se guardó la descripción con su defecto; escríbela en Mercado Libre y reactívala. ${ultimoError}`;
+          }).catch(() => undefined);
+        }
       }
     }
 
-    const estadoML = String(creado?.status ?? 'active');
     const estado = estadoML === 'active' ? 'activa' : estadoML === 'paused' ? 'pausada' : estadoML === 'closed' ? 'cerrada' : 'error';
     if (estado === 'error') ultimoError = `Mercado Libre dejó el artículo en «${estadoML}» (${creado?.sub_status ?? ''}). Revísalo en su sitio.`;
     try {
@@ -1596,7 +1645,7 @@ async function cambiarEstado(env: Env, id: string, accion: 'pausar' | 'reactivar
   try {
     await mlFetch(env, `/items/${pub.ml_item_id}`, {
       method: 'PUT',
-      json: accion === 'pausar' ? { status: 'paused' } : { status: 'active', available_quantity: pieza!.stock },
+      json: accion === 'pausar' ? { status: 'paused' } : { status: 'active', available_quantity: cantidadML(pieza!.estado_fisico, pieza!.stock) },
     });
   } catch (error) {
     return respuestaError(error, `Mercado Libre no dejó ${accion} la publicación.`);
@@ -1690,7 +1739,8 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
             .bind(sub, etiquetas, f.producto_id).run();
         }
         if (ml.status === 'closed') {
-          if (f.estado !== 'vendida') await poner(f.producto_id, 'cerrada');
+          // Con existencias ya no esta vendida (la orden se cancelo): una usada se cierra al venderse y no revive, asi que se vuelve a publicar (#561).
+          if (f.estado !== 'vendida' || f.stock > 0) await poner(f.producto_id, 'cerrada');
         } else if (f.estado_fisico === 'caducado') {
           // #733: la D nunca se ofrece ni se reactiva sola; si ML la tenía activa (o el dueño la reactivó allá), se pausa.
           if (ml.status === 'active') await poner_ml({ status: 'paused' });
@@ -1710,7 +1760,7 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
           if (ml.status === 'active') await poner_ml({ status: 'paused' });
           await poner(f.producto_id, 'pausada', piso);
         } else if (f.estado === 'pausada_por_venta' || f.estado === 'vendida') {
-          await poner_ml({ status: 'active', available_quantity: f.stock });
+          await poner_ml({ status: 'active', available_quantity: cantidadML(f.estado_fisico, f.stock) });
           await poner(f.producto_id, 'activa');
         } else if (f.estado === 'activa') {
           if (ml.status === 'paused') await poner(f.producto_id, 'pausada');   // la pauso gerencia en ML
@@ -2419,6 +2469,8 @@ async function publicarUnaDelLote(
   | { tipo: 'error'; error: string; detener?: 'rate_limit' | 'sesion' }> {
   const hallada = await piezaPublicable(env, p.id);
   if (!hallada.ok) return { tipo: 'saltada', motivo: hallada.error };
+  // #561: el lote publica como nuevo y nadie describe el defecto; la B va sola desde su formulario.
+  if (hallada.pieza.estado_fisico !== 'nuevo') return { tipo: 'saltada', motivo: 'Es grado B: se publica de una en una como «Usado», con su defecto descrito.' };
   if (p.categoria === 'ropa') return { tipo: 'saltada', motivo: 'Ropa/calzado no se publica en lote (requiere guía de tallas).' };
   if (await yaPublicada(env, p.id)) return { tipo: 'saltada', motivo: 'Esta pieza ya está publicada en Mercado Libre.' };
   const exclusion = motivoExclusionPolitica(p);

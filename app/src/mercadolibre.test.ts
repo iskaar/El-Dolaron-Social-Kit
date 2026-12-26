@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './worker.ts';
+import { procesarOrden, PUBLICABLE, PUBLICABLE_SIN_EXISTENCIA } from './mercadolibre.ts';
 import { tienda, DUENO } from './prueba-d1.ts';
 import { llaveOficial } from './foto-oficial.ts';
 import { guardarTokens, mlFetch, rellenarPrecios, parsearVisitas, actualizarVisitas, conciliarPublicaciones, centavos, precioML, tituloML, dimensionesJpeg, idProductoML, gtinDe, modeloDe, descripcionPorDefecto, precioDesdeReferencia } from './mercadolibre.ts';
@@ -881,11 +882,11 @@ test('publicar: error de validación de ML -> 422 en español, estado error, y s
   });
 });
 
-test('publicar: dañadas, bandas, sin revisar, sin existencias o inexistentes no se publican (409/404)', async () => {
+test('publicar: grados C y D, bandas, sin revisar, sin existencias o inexistentes no se publican (409/404)', async () => {
   await conML(async (t) => {
     const casos: [string, string, number][] = [
-      [pieza(t, { estado_fisico: 'danado' }), 'dañado', 409],
       [pieza(t, { estado_fisico: 'liquidacion' }), 'liquidación', 409],
+      [pieza(t, { estado_fisico: 'caducado' }), 'caducidad', 409],
       [pieza(t, { destino: 'banda_ju49', sin_inventario: 1, codigo: 'XX49', stock: 0 }), 'bandas', 409],
       [pieza(t, { estado_analisis: 'pendiente' }), 'revisa', 409],
       [pieza(t, { stock: 0 }), 'existencias', 409],
@@ -907,6 +908,112 @@ test('publicar: dañadas, bandas, sin revisar, sin existencias o inexistentes no
     assert.equal((await t.pedir(`/api/ml/publicar/${buena}`, cuerpoPublicar({ categoria_id: 'x' }))).status, 400);
   });
 });
+
+/* ---------- grado B como «Usado» (#561) ---------- */
+
+const DEFECTO = 'Devolución con uso: suela marcada y caja rota.';
+/** Publica una pieza B (ya confirmada en piso) y devuelve lo que se mandó a ML. */
+const publicarUsada = async (t: Tienda, extra: Record<string, unknown> = {}, cuerpo: Record<string, unknown> = {}) => {
+  const id = pieza(t, { estado_fisico: 'danado', ...extra });
+  confirmarEnPiso(t, id);
+  const r = await t.pedir(`/api/ml/publicar/${id}`, cuerpoPublicar({ defecto: DEFECTO, ...cuerpo }));
+  return { id, r, itemId: r.cuerpo.publicacion?.ml_item_id as string, item: t.sim.de('POST', /^\/items$/).at(-1)?.cuerpo };
+};
+const condicion = (item: any) => item.attributes.find((a: any) => a.id === 'ITEM_CONDITION')?.value_id;
+
+test('usado (#561): la pieza B sale como «Usado», con cantidad 1 y su defecto al inicio; la A sigue como nuevo con todas sus existencias', () => conML(async (t) => {
+  const { r, item } = await publicarUsada(t, { stock: 4 }, { descripcion: '' });
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  assert.deepEqual([item.condition, condicion(item), item.available_quantity, item.catalog_product_id], ['used', '2230581', 1, undefined]);
+  const texto = t.sim.de('POST', /\/description$/)[0].cuerpo.plain_text as string;
+  assert.ok(texto.startsWith(`Condición: usado. ${DEFECTO}\n\n`), texto);
+  assert.doesNotMatch(texto, /nuevo/i);
+
+  // Con descripción propia, el defecto también va primero.
+  await publicarUsada(t, { nombre: 'Falda' }, { descripcion: 'Falda de mezclilla.' });
+  assert.equal(t.sim.de('POST', /\/description$/)[1].cuerpo.plain_text, `Condición: usado. ${DEFECTO}\n\nFalda de mezclilla.`);
+
+  await publicarPieza(t, pieza(t, { stock: 4 }));
+  const nueva = t.sim.de('POST', /^\/items$/).at(-1)!.cuerpo;
+  assert.deepEqual([nueva.condition, condicion(nueva), nueva.available_quantity], ['new', '2230284', 4]);
+  assert.equal(t.sim.de('POST', /\/description$/)[2].cuerpo.plain_text, 'Jeans nuevos');
+}));
+
+test('usado (#561): sin defecto descrito, con catálogo o con la condición en el título no se publica', () => conML(async (t) => {
+  for (const [cuerpo, texto] of [[{ defecto: '' }, /Describe el estado real/], [{ defecto: ' x ' }, /Describe el estado real/], [{ catalogo_id: 'MLM2001' }, /catálogo/],
+    [{ titulo: 'Jeans Levis 501 usado' }, /título/], [{ titulo: 'Jeans dañados Levis' }, /título/]] as const) {
+    const { r } = await publicarUsada(t, {}, cuerpo);
+    assert.equal(r.status, 400, JSON.stringify(cuerpo));
+    assert.match(r.cuerpo.error, texto);
+  }
+  assert.equal(t.sim.de('POST', /^\/items$/).length, 0);
+  assert.equal((t.db.prepare('select count(*) n from ml_publicaciones').get() as { n: number }).n, 0, 'no queda reclamada');
+}));
+
+test('usado (#561): si ML no guarda la descripción con el defecto, la publicación queda pausada', () => conML(async (t) => {
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => /\/description$/.test(l.ruta) ? { status: 500, cuerpo: { message: 'internal', error: 'internal_error', status: 500 } } : responder(l);
+  const { r, itemId } = await publicarUsada(t);
+  assert.equal(r.status, 201);
+  assert.equal(r.cuerpo.publicacion.estado, 'pausada');
+  assert.match(r.cuerpo.publicacion.ultimo_error, /Quedó pausada porque no se guardó la descripción con su defecto/);
+  assert.equal(t.sim.items.get(itemId)!.status, 'paused');
+}));
+
+test('usado (#561): preparar avisa del neto y del catálogo, no busca en catálogo y calcula sin retención', () => conML(async (t) => {
+  const id = pieza(t, { estado_fisico: 'danado', categoria: 'juguetes', nombre: 'Lanzador de agua', marca: 'Splat', precio: 15000, upc: '012345678905' });
+  confirmarEnPiso(t, id);
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => /^\/categories\/MLM194175\/attributes$/.test(l.ruta)
+    ? { cuerpo: [...ATRIBUTOS.filter((a) => a.id !== 'GTIN'), { id: 'GTIN', name: 'Código universal de producto', value_type: 'string', tags: { used_hidden: true, conditional_required: true } }] } : responder(l);
+  const { propuesta: p } = (await t.pedir(`/api/ml/preparar/${id}`, {})).cuerpo;
+  assert.equal(p.catalogo, null);
+  assert.equal(t.sim.de('GET', /^\/products/).length, 0);
+  assert.ok(p.avisos.some((x: string) => /«Usado», una sola pieza, sin catálogo/.test(x)));
+  assert.ok(p.avisos.some((x: string) => /no retiene impuestos.*el envío te cuesta más/.test(x)));
+  assert.deepEqual(p.usado, { envio: [6600, 7600, 7800] });
+  // $180: comisión 15 % ($27) y envío de usado de 0.5 a 1 kg ($76), sin retención.
+  assert.deepEqual(p.neto_estimado, { bruto: 18000, comision: 2700, envio: 7600, retenciones: 0, neto: 7700 });
+  assert.ok(!p.atributos.some((a: any) => a.id === 'GTIN'), 'la categoría dice que el GTIN no aplica a usados');
+
+  const nueva = pieza(t, { categoria: 'juguetes', nombre: 'Lanzador de agua', marca: 'Splat', precio: 15000, upc: '012345678905' });
+  const n = (await t.pedir(`/api/ml/preparar/${nueva}`, {})).cuerpo.propuesta;
+  assert.equal(n.usado, null);
+  assert.ok(n.catalogo && n.neto_estimado.retenciones > 0 && n.atributos.some((a: any) => a.id === 'GTIN'));
+}));
+
+test('usado (#561): la venta cierra el artículo en ML y D1 lo refleja; si la orden se cancela, la pieza se puede volver a publicar', () => conML(async (t) => {
+  const { id, itemId } = await publicarUsada(t, { stock: 1 });
+  t.sim.items.get(itemId)!.status = 'closed';   // ML cierra solo el usado que se vende
+  t.sim.ordenes.set('7001', orden(7001, 'paid', [[itemId, 1]]));
+  assert.equal((await avisar(t, '/orders/7001')).status, 200);
+  await t.esperar();
+  assert.deepEqual([stockDe(t, id), estadoDe(t, id)], [0, 'vendida']);
+  await conciliarPublicaciones(t.env);
+  assert.equal(estadoDe(t, id), 'vendida');
+
+  await procesarOrden(t.env, orden(7001, 'cancelled', [[itemId, 1]]));
+  await conciliarPublicaciones(t.env);
+  assert.deepEqual([stockDe(t, id), estadoDe(t, id)], [1, 'cerrada'], 'un artículo cerrado no revive: se publica otra vez');
+  confirmarEnPiso(t, id);
+  assert.equal((await t.pedir(`/api/ml/publicar/${id}`, cuerpoPublicar({ defecto: DEFECTO }))).status, 201);
+}));
+
+test('usado (#561): al reactivarla se ofrece 1 aunque haya más; la lista de /mercadolibre trae la B y el catálogo en línea no', () => conML(async (t) => {
+  const { id, itemId } = await publicarUsada(t, { stock: 5 });
+  await t.pedir(`/api/ml/pausar/${id}`, {});
+  assert.equal((await t.pedir(`/api/ml/reactivar/${id}`, {})).status, 200);
+  assert.equal(t.sim.items.get(itemId)!.available_quantity, 1);
+  t.db.prepare("update ml_publicaciones set estado = 'pausada_por_venta' where producto_id = ?").run(id);
+  t.sim.items.get(itemId)!.available_quantity = 0;
+  await conciliarPublicaciones(t.env);
+  assert.deepEqual([estadoDe(t, id), t.sim.items.get(itemId)!.available_quantity], ['activa', 1]);
+
+  const otra = pieza(t, { estado_fisico: 'danado' });
+  assert.deepEqual((await t.pedir('/api/ml/piezas?filtro=pendientes')).cuerpo.piezas.map((x: any) => x.producto.id), [otra]);
+  const cuantas = (criterio: string) => (t.db.prepare(`select count(*) n from productos p where p.id = ? and ${criterio}`).get(otra) as { n: number }).n;
+  assert.deepEqual([cuantas(PUBLICABLE), cuantas(PUBLICABLE_SIN_EXISTENCIA)], [0, 0]);
+}));
 
 test('pausar y reactivar: cambian ML y la fila; sin existencias no se reactiva', async () => {
   await conML(async (t) => {
@@ -986,7 +1093,7 @@ test('piso (#724): reactivar con menos de 3 existencias exige confirmación vige
 test('piezas: pendientes, publicadas y todas; 50 por página', async () => {
   await conML(async (t) => {
     const a = pieza(t);
-    const dañada = pieza(t, { estado_fisico: 'danado' });
+    const deLiquidacion = pieza(t, { estado_fisico: 'liquidacion' });
     pieza(t, { destino: 'banda_ju49', sin_inventario: 1, codigo: 'XX49' });
     let r = (await t.pedir('/api/ml/piezas?filtro=pendientes')).cuerpo;
     assert.deepEqual(r.piezas.map((x: any) => x.producto.id), [a]);
@@ -1001,7 +1108,7 @@ test('piezas: pendientes, publicadas y todas; 50 por página', async () => {
     assert.deepEqual(Object.keys(r.piezas[0].publicacion).sort(), ['actualizado_en', 'estado', 'ml_item_id', 'permalink', 'precio_ml', 'sub_status', 'tags', 'ultimo_error', 'ventas_7d', 'visitas_7d', 'visitas_actualizado_en']);   // #637: visitas, ventas de 7 dias y estado de ML
     assert.equal(r.piezas[0].publicacion.estado, 'activa');
     assert.deepEqual((await t.pedir('/api/ml/piezas?filtro=todas')).cuerpo.piezas.map((x: any) => x.producto.id), [a]);
-    assert.ok(!(await t.pedir('/api/ml/piezas?filtro=todas')).cuerpo.piezas.some((x: any) => x.producto.id === dañada));
+    assert.ok(!(await t.pedir('/api/ml/piezas?filtro=todas')).cuerpo.piezas.some((x: any) => x.producto.id === deLiquidacion));
 
     // Busqueda: cada palabra en nombre, codigo, marca o categoria, sin importar mayusculas.
     const nike = pieza(t, { nombre: 'Tenis Air Max', marca: 'Nike', categoria: 'calzado' });
