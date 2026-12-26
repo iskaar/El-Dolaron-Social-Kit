@@ -1485,6 +1485,20 @@ export const ESCENARIOS = [
     textos: ['Cámara', 'Efectivo recibido', ['camara', 'El navegador no dejó usar la cámara. Permítela en el candado de la barra de direcciones.']],
   },
   {
+    id: 'cobro-en-duda', categoria: 'fallas', titulo: 'Sale «No se supo si se cobró»',
+    palabras: ['cobro en duda', 'cobro pendiente', 'no contestó', 'se quedó cobrando', 'no deja cambiar el ticket', 'cobrar dos veces', 'recuperó un cobro'],
+    pasos: [
+      'No cambies nada del ticket y no cobres otra vez en la terminal.',
+      'Toca otra vez el único botón de cobro que sigue activo: con el mismo folio no se cobra dos veces.',
+      'Si no avanza, abre «Más opciones» y luego «Ventas de hoy» para ver si la venta ya quedó registrada.',
+      'Si no sabes qué pasó con el cobro, toca «Ayuda» antes de entregar o cobrar otra cosa.',
+    ],
+    ojo: 'Mientras no se sepa, la caja no deja agregar, quitar ni cancelar: dice «Primero termina el cobro pendiente». Si se recarga la página dice «Se recuperó un cobro que quedó en duda.» y se hace lo mismo.',
+    ver: ['terminal-cobro-no-registro', 'recargue-la-pagina', 'sin-red'],
+    pantalla: 'caja',
+    textos: ['No se supo si se cobró', 'Más opciones', 'Ventas de hoy', 'Ayuda', 'Primero termina el cobro pendiente', 'Se recuperó un cobro que quedó en duda.'],
+  },
+  {
     id: 'terminal-cobro-no-registro', categoria: 'fallas', titulo: 'La terminal ya cobró pero la caja no registró la venta',
     palabras: ['terminal cobró', 'cobró doble', 'aprobada en la terminal', 'no se registró', 'pagó con tarjeta y falló', 'error al cobrar'],
     pasos: [
@@ -1690,6 +1704,7 @@ export const ESCENARIOS = [
     id: 'cuando-llamar-al-encargado', categoria: 'clientes', titulo: '¿Cuándo llamo al encargado?',
     palabras: ['ayuda', 'encargado', 'gerencia', 'avisar', 'llamar', 'emergencia', 'botón rojo'],
     pasos: [
+      'Si junto al error sale «¿Qué hago?», tócalo primero: abre esta guía en la respuesta de ese error.',
       'Toca el botón rojo «Ayuda», arriba: le llega un aviso al celular de gerencia, con el nombre de la caja y de la tienda.',
       'Dice «Ayuda avisada ✓». Hay que esperar 30 segundos para volver a tocarlo.',
       'Llama sin esperar a «Ayuda» cuando haya un billete falso, la terminal haya cobrado y la caja no registrara la venta, el corte tenga más de $50 de diferencia, no haya red por más de 30 minutos o un cliente se ponga agresivo.',
@@ -1699,7 +1714,7 @@ export const ESCENARIOS = [
     ojo: 'Si dice «No hay celulares con avisos activos: llama al encargado.» o «Sin red: no se pudo avisar», nadie recibió el aviso: llámale. Después de un fallo puedes volver a tocar «Ayuda» enseguida.',
     ver: ['dueno-no-contesta', 'cancelar-despues-de-5-minutos'],
     pantalla: 'caja',
-    textos: ['Ayuda', 'Ayuda avisada ✓', ['srv-push', 'No hay celulares con avisos activos: llama al encargado.'], 'Sin red: no se pudo avisar'],
+    textos: ['¿Qué hago?', 'Ayuda', 'Ayuda avisada ✓', ['srv-push', 'No hay celulares con avisos activos: llama al encargado.'], 'Sin red: no se pudo avisar'],
   },
   {
     id: 'chat-entre-tiendas', categoria: 'clientes', titulo: 'Quiero escribirle a otra tienda',
@@ -1731,4 +1746,136 @@ export const ESCENARIOS = [
     textos: ['Avisos', 'WhatsApp: una persona espera respuesta', 'Chat', 'WhatsApp de clientes', ['chat', 'espera respuesta'], 'Enviar por WhatsApp', '← Conversaciones', 'Actualizar',
       ['chat', 'Sin red: no se sabe si el mensaje salió. Actualiza la lista antes de reenviarlo.']],
   },
+];
+
+/* ---------------------------------------------------------------- «¿Qué hago?» (#821) */
+// Qué escenario contesta cada error que sale en la caja: [id del escenario, fuente, ...pedazos del mensaje].
+// - Gana el PRIMERO que aparezca en el mensaje: arriba van los de dinero que ya se pudo cobrar, porque la caja los agrega al final de otro error.
+// - Cada pedazo se copia tal cual del archivo de su fuente (con sus ${…}, que aquí valen por cualquier texto); src/caja-que-hago.test.ts falla si ya no existe.
+// - Un error sin respuesta en la guía no va aquí: la caja no enseña el botón.
+
+/** Archivos de los que salen los mensajes: los de la guía y los que solo dan errores. */
+export const FUENTES_DE_MENSAJES = { ...FUENTES,
+  comprobante: 'public/comprobante.js',
+  'srv-descuentos': 'src/descuentos.ts',
+  'srv-point': 'src/point-rutas.ts',
+  'srv-transferencias': 'src/transferencias.ts',
+};
+
+export const MENSAJES = [
+  // El dinero ya se cobró fuera de la caja, o no se sabe
+  ['caja-rechaza-tras-terminal', 'caja', 'Si la terminal ya cobró ', 'Si el cliente ya transfirió ', 'ya está aprobado en la terminal y queda ligado a este folio', 'en la terminal que no se registró. No cobres otra vez en la terminal'],
+  ['caja-rechaza-tras-terminal', 'srv-point', 'por otro monto. No cobres otra vez'],
+  ['terminal-cobro-no-registro', 'srv-worker', 'La terminal ya aprobó el cobro de este ticket.'],
+  ['cobro-en-duda', 'caja', 'No se supo si se cobró', 'Primero termina el cobro pendiente', 'El cobro anterior quedó en duda', 'Se recuperó un cobro que quedó en duda.', 'no se cobra sin conexión. Toca otra vez'],
+  ['ventas-rechazadas', 'caja', 'rechazada — ', 'ventas rechazadas'],
+  ['sistema-registro-otro-total', 'caja', 'El sistema registró ', 'El total cambió mientras la ventana estaba abierta'],
+  ['folio-de-otra-venta', 'srv-worker', 'El folio ya pertenece a otra venta'],
+  ['folio-de-otra-venta', 'srv-point', 'Esta venta ya está registrada.'],
+  ['cobrar-tarjeta', 'caja', 'La terminal no aprobó el cobro', 'El cobro venció sin que se pasara la tarjeta', 'Cobro cancelado. No se registró nada', 'Cobra a mano: escribe', 'No se pudo hablar con la terminal.',
+    'La terminal no contestó a tiempo.', 'Se perdió la conexión con la terminal.', 'No se pudo cancelar el cobro. Revisa la terminal', 'No se pudo cobrar en la terminal.'],
+  ['cobrar-tarjeta', 'srv-point', 'La terminal tiene otro cobro en curso.'],
+
+  // Caja de mayoreo (antes que las piezas: «ya se vendió» y «ya está en este ticket» también salen ahí)
+  ['devolver-caja-mayoreo', 'srv-mayoreo', 'Pasaron más de 7 días: la caja de mayoreo'],
+  ['cobrar-caja-mayoreo', 'venta', 'Este ticket lleva una caja de mayoreo', 'La caja de mayoreo se cobra sola', 'una caja de mayoreo no se cobra sin conexión', 'La caja de mayoreo no da Dolarones'],
+  ['cobrar-caja-mayoreo', 'caja', 'La caja ${folio} ya está en este ticket.', 'o se pudo consultar la caja ${folio}.', 'Una caja de mayoreo se cobra de una en una'],
+  ['cobrar-caja-mayoreo', 'srv-mayoreo', 'La caja ${folio} ya se vendió.', 'La caja ${folio} se regresó a piso', 'La caja ${folio} todavía no está publicada'],
+  ['cobrar-caja-mayoreo', 'srv-worker', 'La caja de mayoreo cambió mientras se cobraba'],
+  ['es-un-bulto', 'caja', 'es un bulto, no una pieza'],
+
+  // Pedidos
+  ['entregar-pedido', 'caja', 'ya está en este ticket. Cóbralo o quítalo', 'Sin red: no se puede cargar un pedido.', 'No se encontró el pedido P-', 'recibe piezas y abonos en /pedidos', 'El pedido P-${p.folio} se recoge en ', 'Todavía falta '],
+  ['entregar-pedido', 'srv-pedidos', 'es de otra tienda: se recoge en', 'Este pedido se recoge en ', 'El pedido no existe.', 'Vuelve a cargarlo.', 'Liquida el paquete completo desde Pedidos'],
+  ['pedido-sin-saldo', 'caja', 'ya no tiene saldo vigente', 'no tiene saldo a favor'],
+  ['entregar-pedido-en-linea', 'srv-pedidos', 'Este pedido se pagó en línea y aún no se confirma.', 'Este pedido en línea aún no está pagado.'],
+
+  // Piezas
+  ['elegir-caja', 'caja', 'Elige arriba qué caja es esta computadora.', 'Esta computadora no tiene tienda asignada.'],
+  ['elegir-caja', 'srv-corte', 'Esa caja no es de esta tienda.'],
+  ['codigo-no-encontrado', 'caja', 'Código no encontrado:', 'El catálogo no ha cargado.'],
+  ['varias-iguales', 'caja', 'La cantidad antes del * va de 1 a 99.'],
+  ['pieza-caducada', 'caja', 'CADUCADA (grado D)'],
+  ['pieza-caducada', 'srv-worker', 'está caducada (grado D)'],
+  ['dos-cajas-misma-pieza', 'srv-worker', 'No hay existencia suficiente para completar la venta.', 'ya no está disponible.'],
+  ['etiqueta-de-mas', 'venta', 'Sin red: no se puede vender una pieza sin existencia.'],
+  ['venta-mercado-libre', 'srv-venta-en-mano', 'tiene una venta de Mercado Libre por atender'],
+  ['pieza-de-otra-tienda', 'venta', 'no está en esta tienda. Hay en '],
+  ['ya-se-vendio', 'venta', 'ya se vendió, está apartada o no está en esta tienda', 'está apartada en ', 'viene en el bulto ', 'No está en esta tienda.', 'ya no hay en ninguna tienda', ': solo hay ', ' ya está en este ticket.'],
+  ['ya-se-vendio', 'srv-venta-en-mano', 'Apartada en P-', 'Está en la caja de Mayoreo ', 'Va en el bulto '],
+  ['cobrar-sin-etiqueta', 'caja', 'Escribe qué es la pieza (hasta 40 letras).', 'Escribe el precio en pesos, por ejemplo 600 o 600.50.', 'El precio va de $1 a $20,000.'],
+  ['cobrar-sin-etiqueta', 'srv-worker', 'Pieza sin etiqueta: '],
+
+  // Formas de pago
+  ['pago-mixto', 'caja', 'Para «Mixto» escribe en «Efectivo recibido»'],
+  ['pago-mixto', 'srv-worker', 'En «Mixto» el efectivo debe ser más de $0'],
+  ['cobrar-efectivo', 'caja', 'Escribe cuánto te dio el cliente', 'Faltan ${pesos(t.falta)}'],
+  ['cobrar-efectivo', 'srv-worker', 'El efectivo no alcanza para el total.'],
+  ['transferencia-desde-300', 'caja', 'Llena la clave, el monto y el banco del comprobante', 'Revisa el monto del comprobante.', 'Elige el banco de donde salió la transferencia', 'Sin red: escribe la clave, el monto y el banco a mano.', 'El excedente se resuelve a mano con gerencia'],
+  ['transferencia-desde-300', 'venta', 'Escribe la clave de rastreo que viene en el comprobante', 'La clave de rastreo lleva de 6 a 30 letras y números', 'Escribe el monto que dice el comprobante', 'Pídele al cliente que transfiera lo que falta'],
+  ['transferencia-desde-300', 'srv-transferencias', 'Esa clave de rastreo ya se usó', 'Ese banco no está en la lista.'],
+  ['transferencia-desde-300', 'comprobante', 'No pude leer el comprobante', 'No se pudo subir el comprobante'],
+
+  // Descuentos
+  ['dueno-no-contesta', 'caja', 'El descuento sigue esperando a gerencia.', 'Gerencia rechazó el descuento.'],
+  ['ticket-cambio-descuento', 'caja', 'El ticket cambió: el descuento ya no aplica', 'El descuento venció'],
+  ['ticket-cambio-descuento', 'srv-descuentos', 'El ticket cambio despues de aprobar el descuento', 'Ese descuento lo pidió otra caja u otro cajero', 'Ese descuento ya se uso en otra venta', 'El descuento esta ${fila.estado}: pide otro.'],
+  ['pedir-descuento', 'caja', 'Sin red: no se pueden pedir descuentos.', 'Más de 10 %: lo aprueba gerencia con su PIN', 'El descuento pasa del '],
+  ['pedir-descuento', 'venta', 'El descuento no puede pasar de '],
+  ['pedir-descuento', 'srv-descuentos', 'Escribe el motivo del descuento.', ' %: lo aprueba gerencia con su PIN.'],
+
+  // Socios, códigos y vales
+  ['dolarones-por-whatsapp', 'srv-codigo-whatsapp', 'No se pudo mandar el WhatsApp.', 'No hay un código de WhatsApp vigente', 'códigos a este socio en 15 minutos.', 'Código equivocado.', 'Escribe los 6 números que le llegaron por WhatsApp.'],
+  ['dolarones-por-whatsapp', 'srv-dolarones', 'Código de WhatsApp vencido, usado, equivocado'],
+  ['dolarones-por-whatsapp', 'caja', 'Sin red: no se pudo mandar el código.', 'Sin red: no se pudo validar el código.'],
+  ['codigo-socio-usado', 'srv-worker', 'Código de socio usado, vencido o actualizado', 'Vuelve a buscar al socio'],
+  ['codigo-socio-usado', 'srv-dolarones', 'Código vencido o usado.'],
+  ['pagar-con-dolarones', 'caja', 'Los regalos de apertura requieren un ticket', 'El cliente debe autorizar este importe y mostrar un código vigente'],
+  ['pagar-con-dolarones', 'srv-dolarones', 'Los regalos de apertura requieren un ticket', 'Escanea un código vigente autorizado por el cliente.'],
+  ['pagar-con-vale', 'srv-worker', 'El vale cambió, venció o se agotó.'],
+  ['pagar-con-vale', 'srv-vales', 'Vale no disponible', 'Cada vale una sola vez'],
+  ['pagar-con-vale', 'caja', 'Ese vale ya está en el ticket.', 'No se sumó el vale:'],
+  ['alta-de-socio', 'caja', 'Sin red: el alta necesita conexión.'],
+  ['buscar-socio', 'caja', 'No se encontró el socio.', 'Sin red: no se pueden buscar socios.', 'registrado, pero no se pudo poner en el ticket.'],
+  ['buscar-socio', 'srv-dolarones', 'No hay socio con ese telefono o numero.', 'Escribe el telefono o el numero de socio.'],
+  ['cupon-de-dolarones', 'caja', 'Sin red: el cupón necesita conexión.', 'Sin red: no se pudo emitir el cupón.', 'El cupón quedó emitido pero no se imprimió', 'Escribe de 1 a 10,000 Dolarones, sin centavos.'],
+
+  // Devoluciones, cancelaciones y correcciones
+  ['devolver-sin-ticket', 'caja', 'No hay ventas de los últimos 90 días con eso'],
+  ['dolarones-ya-usados', 'srv-devoluciones', 'Los Dolarones ganados con esta compra ya se usaron.', 'El vale de esta compra ya se usó.'],
+  ['ticket-con-vale-o-anticipo', 'srv-devoluciones', 'Este ticket se pagó con un vale', 'Cancélalas normal.'],
+  ['ticket-con-vale-o-anticipo', 'srv-pedidos', 'Este ticket usó saldo de un pedido'],
+  ['devolver-dinero-con-el-dueno', 'srv-devoluciones', 'Devolver dinero necesita la aprobación', 'El ticket cambió desde que se pidió la devolución'],
+  ['devolver-dinero-con-el-dueno', 'caja', 'no se devolvió nada. Ofrece el cupón.'],
+  ['devolver-una-pieza', 'srv-devoluciones', 'Esta compra tiene más de 7 días'],
+  ['devolver-una-pieza', 'srv-cancelaciones', 'devuelve lo que queda pieza por pieza'],
+  ['cancelar-despues-de-5-minutos', 'srv-cancelaciones', 'necesita aprobación del supervisor o de gerencia', 'Pasó el corte: vuelve a pedirla.', 'Pasó el día de la tienda: vuelve a pedirla.'],
+  ['cancelar-despues-de-5-minutos', 'caja', 'Gerencia rechazó la cancelación'],
+  ['corregir-forma-de-pago', 'srv-correcciones', 'ya entró a un corte de caja', 'Solo se corrigen ventas de hoy.', 'Cancela la venta y vuelve a cobrarla.', 'cancela la venta y vuelve a cobrarla por transferencia', 'lo hace gerencia', 'Ese ticket es de otra tienda: corrígelo',
+    'corrígelo desde esa caja', 'Un ticket mixto no se corrige', 'no hay forma de pago que corregir', 'su forma de pago ya no se puede corregir'],
+  ['corregir-forma-de-pago', 'caja', 'Sin red: no se pudo confirmar la corrección.', 'No se pudo corregir la forma de pago.'],
+
+  // Dinero del cajón y corte
+  ['retiro-a-caja-fuerte', 'srv-corte', 'Este retiro necesita la aprobación'],
+  ['retiro-a-caja-fuerte', 'caja', 'Este retiro necesita aprobación', 'Escribe el PIN de 6 dígitos de quien aprueba.'],
+  ['gasto-del-cajon', 'caja', 'Más de $100: lo registra gerencia.', 'Elige una categoría.', 'Escribe en qué se gastó.'],
+  ['gasto-del-cajon', 'srv-corte', 'Los gastos de mas de $'],
+  ['entra-recarga-de-celular', 'caja', 'Elige la compañía.'],
+  ['confirmar-entrega-de-efectivo', 'caja', 'Sin conexión: la entrega sigue pendiente.', 'No se pudo confirmar la entrega.'],
+  ['corte-ventas-sin-sincronizar', 'venta', 'sin sincronizar. Espera a tener red antes del corte.', 'Sin red: el corte necesita conexión.'],
+  ['reimprimir-el-corte', 'caja', 'usa «Imprimir otra vez»', 'Sin red: no se pudo traer el último corte.'],
+  ['hacer-el-corte', 'caja', 'No contaste efectivo:', 'El último corte de esta caja fue hace', 'Escribe el total contado en pesos', 'Revisa las piezas: solo números enteros.', 'Revisa el total de la terminal.', 'Escribe el total que dice la terminal de tarjetas'],
+
+  // Aparatos, red y acceso
+  ['cajon-no-abre', 'caja', 'No se abrió el cajón', 'El cajón no abrió:', 'Sin impresora: abre el cajón con la llave.'],
+  ['abrir-cajon', 'caja', 'El servidor no registró una apertura del cajón.'],
+  ['impresora-no-conectada', 'impresora', 'Otra pestaña o programa la tiene abierta'],
+  ['impresora-no-conectada', 'caja', 'Impresora no conectada'],
+  ['impresora-no-imprime', 'caja', 'El ticket no se imprimió:', 'Conecta la impresora para reimprimir.', 'No se imprimió la venta', 'No se imprimió el comprobante', 'No se imprimió: revisa la impresora', 'Revisa la impresora e intenta otra vez.', 'listo, pero no se imprimió', 'Impresora: ${error}'],
+  ['reloj-mal', 'caja', 'El reloj de esta computadora está'],
+  ['ventas-sin-enviar', 'caja', 'sin enviar desde las'],
+  ['lector-no-lee', 'camara', 'El navegador no dejó usar la cámara.'],
+  // Solo los del PIN propio: «PIN incorrecto.» y «…en esta caja» también salen al aprobar con el PIN de otra persona.
+  ['entrar-con-pin', 'srv-cajeros', 'PIN bloqueado por intentos fallidos. Espera 15 minutos', 'PIN incorrecto. Se bloqueo 15 minutos.'],
+  ['sin-red', 'caja', 'sin red · cobrando local', 'Sin red: '],
 ];
