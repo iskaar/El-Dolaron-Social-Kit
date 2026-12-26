@@ -666,3 +666,67 @@ export function alertaConteo(denominacion, piezas) {
   return Number.isInteger(piezas) && piezas > PIEZAS_IMPROBABLES
     ? `¿Seguro? ${piezas} × ${dinero(denominacion)} = ${dinero(piezas * denominacion)}` : '';
 }
+
+/* ---------- venta en espera (#821) ---------- */
+export const CLAVE_ESPERA = 'caja-ticket-espera';
+
+/**
+ * Lo único que se guarda de un ticket que se pone en espera: qué piezas son y cuántas. No se guarda nada que solo valga ahora o que sea de una persona: ni
+ * folio, ni socio, ni códigos, ni vales, ni Dolarones, ni descuento, ni efectivo, ni datos de transferencia. Del pedido solo su folio: al retomarla se vuelve a
+ * pedir al servidor. `precio` sirve para avisar si cambió (se cobra el de hoy), salvo en «Sin etiqueta», donde lo escribió quien cobra.
+ * No vende ni aparta existencias: es una nota de esta computadora.
+ */
+export function ventaEnEspera({ lineas, pedidoCargado = null, sinPromo = false, conSocio = false }, ahora = Date.now()) {
+  return {
+    guardado: ahora,
+    piezas: totales(lineas).piezas,
+    pedido: pedidoCargado?.folio ?? null,
+    sinPromo: !!sinPromo,   // «ya usó la promo» es de este cliente: al retomarla no se le vuelve a dar
+    conSocio: !!conSocio,   // solo para recordar que hay que buscarlo otra vez
+    lineas: lineas.filter((l) => !l.dePedido).map((l) => ({
+      codigo: l.codigo, nombre: l.nombre, cantidad: l.cantidad, precio: l.precio,
+      ...(l.libre ? { descripcion: l.descripcion } : {}),
+      ...(l.en_mano || l.del_bulto ? { confirmar: true } : {}),   // entraron con un permiso de ese momento («en la mano», bulto por recibir): se escanean otra vez
+    })),
+  };
+}
+
+/** La venta en espera guardada, o null si no hay o no se entiende. */
+export function leerEspera(texto) {
+  try {
+    const e = JSON.parse(texto);
+    return e && Number.isFinite(e.guardado) && Array.isArray(e.lineas) && (e.lineas.length || Number.isInteger(e.pedido)) ? e : null;
+  } catch { return null; }
+}
+
+/**
+ * Qué regresa al ticket, revisado contra el catálogo de AHORA: `entran` ({ pieza, cantidad }, listas para agregarYMarcar, al precio de hoy), `fuera` (nombres de
+ * lo que hay que escanear otra vez: se vendió, caducó, no alcanza la existencia, ya no está en el catálogo o entró con un permiso de ese momento) y
+ * `cambiaron` ({ nombre, precio } de lo que hoy cuesta distinto). `enTicket`: lo que ya hay en el ticket (las piezas del pedido).
+ */
+export function revisarEspera(espera, catalogo, precioHoy, enTicket = []) {
+  const entran = [], fuera = [], cambiaron = [];
+  const van = new Map();
+  for (const l of enTicket) van.set(l.codigo, (van.get(l.codigo) ?? 0) + l.cantidad);
+  for (const l of espera.lineas) {
+    const cantidad = Number.isInteger(l.cantidad) && l.cantidad > 0 ? l.cantidad : 0;
+    if (l.codigo === 'LIBRE') {
+      const descripcion = descripcionLibre(l.descripcion);
+      if (!descripcion || !cantidad || !Number.isInteger(l.precio) || l.precio < LIBRE_PRECIO_MIN || l.precio > LIBRE_PRECIO_MAX) { fuera.push(l.nombre || 'Sin etiqueta'); continue; }
+      entran.push({ cantidad, pieza: { codigo: 'LIBRE', nombre: `Sin etiqueta: ${descripcion}`, precio: l.precio, producto_id: LIBRE_ID, descripcion, libre: true } });
+      continue;
+    }
+    const pieza = catalogo.get(l.codigo);
+    const antes = van.get(l.codigo) ?? 0;
+    if (!pieza || !cantidad || l.confirmar || pieza.estado_fisico === 'caducado'
+      || (!pieza.sin_inventario && avisoExistencia(pieza.nombre, pieza.stock, antes, cantidad, esGenerico(pieza.codigo)))) {
+      fuera.push(pieza?.nombre || l.nombre || l.codigo);
+      continue;
+    }
+    van.set(l.codigo, antes + cantidad);
+    const precio = precioHoy(pieza);
+    if (precio !== l.precio && !cambiaron.some((c) => c.codigo === pieza.codigo)) cambiaron.push({ codigo: pieza.codigo, nombre: pieza.nombre, precio });
+    entran.push({ cantidad, pieza: { codigo: pieza.codigo, nombre: pieza.nombre, precio, precio_lista: pieza.precio, producto_id: pieza.id } });
+  }
+  return { entran, fuera, cambiaron };
+}

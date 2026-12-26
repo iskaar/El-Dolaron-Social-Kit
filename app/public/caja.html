@@ -217,6 +217,12 @@
   #en-mano { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; font-size: 14px; }
   #en-mano[hidden] { display: none; }
   #en-mano button { padding: 10px 14px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px; background: #fff; color: var(--azul); cursor: pointer; }
+  /* #821: la venta en espera. Color propio para que no se confunda con el ticket en curso ni con un aviso rojo. */
+  #venta-espera { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 8px; padding: 8px 12px; border: 1px solid #d9a441; border-radius: 10px; background: #fff7e0; font-size: 15px; }
+  #venta-espera[hidden] { display: none; }
+  #espera-texto { flex: 1 1 200px; font-weight: 600; }
+  #venta-espera button { min-height: 44px; padding: 0 14px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px; background: #fff; color: var(--azul); cursor: pointer; }
+  #venta-espera #espera-borrar { border-color: #ecc2c4; color: var(--rojo); }
   #en-mano a.apartar { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px; background: #fff; color: var(--azul); text-decoration: none; box-sizing: border-box; }
   .en-mano { color: var(--rojo); }
   /* Pie con señales (#931): verde, nada que atender; ámbar, ojo; rojo, también sube a «Avisos». */
@@ -401,6 +407,12 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
     </div>
     <div id="aviso" role="status"></div>
     <div id="en-mano" hidden></div>
+    <!-- #821: el ticket que se apartó para atender a otro cliente. Se ve siempre que haya uno, también después de recargar o de cambiar de cajero. -->
+    <div id="venta-espera" role="group" aria-label="Venta en espera" hidden>
+      <span id="espera-texto"></span>
+      <button id="espera-retomar" type="button">Retomar venta</button>
+      <button id="espera-borrar" type="button">Borrarla</button>
+    </div>
     <div id="sugerencias"></div>
     <div id="ticket"></div>
   </section>
@@ -549,6 +561,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
         <button id="pedir-descuento" type="button" hidden>Pedir descuento</button>
         <button id="abrir-devolucion" type="button">Devolución</button>
         <button id="abrir-cajon" type="button">Abrir cajón</button>
+        <button id="poner-espera" type="button" title="Guarda este ticket para atender a otro cliente y retomarlo después. No aparta las piezas.">En espera</button>
         <button id="cancelar" type="button">Cancelar venta</button>
       </div>
     </div>
@@ -794,7 +807,8 @@ import { CATEGORIAS_GASTO } from '/categorias.js';
 import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAlcanza, mixtoValido, montosRapidos, montoTransferidoRazonable, dolaronesGanados, pagoConDolarones, conflictoSocioVale, MINIMO_REGALO, descuentoDe, TOPE_DESCUENTO, TOPE_DESCUENTO_CAJERO, TICKET_VIGENTE_MS, huellaTicket, DENOMINACIONES, contadoDe, promoInauguracion, letreroPromo, desfaseReloj, anticipoDePedido, transferenciaDe, CLAVE_DESDE, BANCOS, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin,
   esBusquedaPorTexto, avisoExistencia, avisoDondeHay, moverSugerencia, cancelarPideConfirmar, nVentas, avisoCorteSinEnviar, gastoRequiereDueno, pesosExactos, centavosDeTexto, alertaConteo,
   MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada, pedidoPideSocio,
-  hayCajaMayoreo, renglonDeCaja, folioDeCajaQr, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO, CAJA_MAYOREO_SIN_DOLARONES } from '/venta.js';
+  hayCajaMayoreo, renglonDeCaja, folioDeCajaQr, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO, CAJA_MAYOREO_SIN_DOLARONES,
+  CLAVE_ESPERA, ventaEnEspera, leerEspera, revisarEspera } from '/venta.js';
 import { abrirCamara } from '/camara.js';
 import { textoFaltaDolarones } from '/dolarones-faltan.js';   // CRE-01 (#1161)
 import {
@@ -4475,6 +4489,105 @@ setInterval(sincronizar, 30000);
 // 7/10: cada 60 s para que un precio nuevo llegue pronto (el servidor honra el precio anterior 10 min).
 // Solo los cambios; el completo cada 15 min (ver cargarCatalogo).
 setInterval(() => { if (navigator.onLine) cargarCatalogo(); }, 60_000);
+
+/* ---------- venta en espera (#821): un solo ticket apartado por computadora ---------- */
+// Vive en su propia llave de localStorage: sobrevive a recargar y nunca se carga solo. No vende, no aparta existencias y no guarda socio, vales, Dolarones,
+// descuento ni folio (ver ventaEnEspera): al regresar, cada pieza se revisa contra el catálogo de ese momento y el pedido se vuelve a pedir al servidor.
+const enEspera = () => { try { return leerEspera(localStorage.getItem(CLAVE_ESPERA)); } catch { return null; } };
+let esperaConCobro = null;     // folio con el que ya se intentó cobrar y se avisó: el segundo toque sí lo pone en espera
+let borrarEsperaArmado = null; // temporizador del segundo toque de «Borrarla»
+const nPiezas = (n) => `${n} ${n === 1 ? 'pieza' : 'piezas'}`;
+const avisoGris = (texto) => { $('aviso').textContent = texto; $('aviso').style.color = '#5b6478'; };
+function desarmarBorrarEspera() {
+  clearTimeout(borrarEsperaArmado);
+  borrarEsperaArmado = null;
+  $('espera-borrar').textContent = 'Borrarla';
+}
+function pintarEspera() {
+  const e = enEspera();
+  desarmarBorrarEspera();
+  $('venta-espera').hidden = !e;
+  if (!e) return;
+  const desde = new Date(e.guardado);
+  const dia = desde.toDateString() === new Date().toDateString() ? 'las' : `el ${desde.toLocaleDateString('es-MX', { day: 'numeric', month: 'long' })} a las`;
+  const trae = [e.piezas ? nPiezas(e.piezas) : '', e.pedido ? `pedido P-${e.pedido}` : ''].filter(Boolean).join(' y ');
+  $('espera-texto').textContent = `Venta en espera desde ${dia} ${horaDe(desde)}: ${trae}`;
+}
+
+function ponerEnEspera() {
+  if (cobrando || ticketEnDuda()) return;
+  if (!lineas.length && !pedidoCargado) return avisoRojo('El ticket está vacío: no hay nada que poner en espera.');
+  if (enEspera()) return avisoRojo('Ya hay una venta en espera. Retómala o bórrala antes de poner otra.');
+  if (hayCajaMayoreo(lineas)) return avisoRojo('Una caja de mayoreo no se pone en espera: toca «Cancelar venta» y escanéala otra vez cuando regrese el cliente.');
+  // Un descuento es de este ticket y vence: se quita a propósito, no de paso (#845).
+  if (descuento && !descuentoCerrado()) return avisoRojo('Este ticket tiene un descuento y no se puede guardar en espera. Cóbralo, o toca «Quitar descuento» y pídelo otra vez cuando regrese el cliente.');
+  // Con folio ya se intentó cobrar: el dinero pudo salir de la tarjeta o de la cuenta del cliente aunque la caja lo haya rechazado (#944).
+  if (idVenta && esperaConCobro !== idVenta) {
+    esperaConCobro = idVenta;
+    return avisoRojo('Este ticket ya se intentó cobrar. Si la terminal ya cobró o el cliente ya transfirió, no lo pongas en espera: termina el cobro. Si no ha pagado nada, toca «En espera» otra vez.');
+  }
+  // Primero se guarda y se comprueba; solo entonces se vacía el ticket.
+  try {
+    const texto = JSON.stringify(ventaEnEspera({ lineas, pedidoCargado, sinPromo, conSocio: !!socio || valesCargados.length > 0 }));
+    localStorage.setItem(CLAVE_ESPERA, texto);
+    if (localStorage.getItem(CLAVE_ESPERA) !== texto) throw new Error('no se guardó');
+  } catch { return avisoRojo('Esta computadora no pudo guardar la venta en espera. El ticket sigue aquí.'); }
+  ocultarEnMano();
+  cambiarTicket(() => {
+    lineas = []; pedidoCargado = null; descuento = null; sinPromo = false;
+    pintarDescuento(); quitarSocio(); $('efectivo').value = ''; limpiarDatosTransferencia();
+  });
+  pintarEspera();
+  avisoGris('Venta en espera. Las piezas no quedan apartadas: déjalas junto a la caja.');
+}
+
+async function retomarEspera() {
+  if (cobrando || ticketEnDuda()) return;
+  const e = enEspera();
+  if (!e) return pintarEspera();   // otra pestaña ya la retomó o la borró
+  if (lineas.length || pedidoCargado || socio || valesCargados.length || descuento)
+    return avisoRojo('Primero cobra o cancela la venta que está en pantalla: la venta en espera no se junta con otra.');
+  if (e.lineas.length && catalogo.size === 0) return avisoRojo('El catálogo no ha cargado. Recarga la página con red (F5).');
+  // El pedido primero, porque depende del servidor: si no entra, no entra nada y la venta sigue en espera.
+  if (e.pedido) {
+    await cargarPedido(e.pedido);
+    if (pedidoCargado?.folio !== e.pedido) { $('aviso').textContent += ' La venta sigue en espera.'; return; }
+    if (cobrando || enEspera()?.guardado !== e.guardado) return pintarEspera();
+  }
+  const { entran, fuera, cambiaron } = revisarEspera(e, catalogo, precioHoy, lineas);
+  if (!entran.length && !pedidoCargado) return avisoRojo(`No se pudo retomar la venta en espera. Escanea otra vez: ${fuera.join(', ')}.`);
+  const regreso = cambiarTicket(() => {
+    for (const { pieza, cantidad } of entran) lineas = agregarYMarcar(lineas, pieza, cantidad);
+    sinPromo = e.sinPromo;
+  });
+  if (!regreso) return;
+  localStorage.removeItem(CLAVE_ESPERA);
+  pintarEspera();
+  $('aviso').textContent = `Se retomó la venta en espera: ${nPiezas(totales(lineas).piezas)}${e.pedido ? ` con el pedido P-${e.pedido}` : ''}.`
+    + (fuera.length ? ` Falta: ${fuera.join(', ')}. Escanea otra vez lo que falta y la caja dice por qué.` : '')
+    + (cambiaron.length ? ` Cambió el precio: ${cambiaron.map((c) => `${c.nombre}, ahora ${pesos(c.precio)}`).join('; ')}.` : '')
+    + (e.conSocio && !socio ? ' Busca otra vez al socio o escanea su vale.' : '');
+  $('aviso').style.color = fuera.length || cambiaron.length ? '#D72B32' : '#1f7a4d';
+}
+
+function borrarEspera() {
+  if (!borrarEsperaArmado) {
+    $('espera-borrar').textContent = 'Toca otra vez para borrarla';
+    borrarEsperaArmado = setTimeout(desarmarBorrarEspera, 4000);
+    return;
+  }
+  localStorage.removeItem(CLAVE_ESPERA);
+  pintarEspera();
+  avisoGris('Se borró la venta en espera.');
+}
+// Ninguno de los tres se queda con el foco: el Enter del lector lo pulsaría otra vez (#817).
+for (const [id, accion] of [['poner-espera', ponerEnEspera], ['espera-retomar', retomarEspera], ['espera-borrar', borrarEspera]]) {
+  $(id).addEventListener('mousedown', (ev) => ev.preventDefault());
+  $(id).addEventListener('click', () => { $('codigo').focus(); return accion(); });
+}
+addEventListener('storage', (ev) => { if (ev.key === CLAVE_ESPERA) pintarEspera(); });   // dos pestañas de la misma caja ven la misma
+pintarEspera();
+/* ---------- fin de la venta en espera (#821) ---------- */
 
 /* ---------- impresión remota: consumidor de esta estación (cajaActual) ---------- */
 let imprimiendoRemotas = false;
