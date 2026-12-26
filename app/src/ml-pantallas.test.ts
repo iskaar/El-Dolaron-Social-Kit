@@ -52,3 +52,22 @@ test('/piso (#1161): en sucursal dice «solo para Soledad» y no escanea; «Edit
   assert.match(menu, /const \{ correo, usuario, tienda, tienda_nombre \} = await/);
   assert.match(menu, /if \(!dueno && tienda && tienda !== 'soledad'\) piso\.hidden = true;/);
 });
+
+test('/mercadolibre (#629): cambiar el género vuelve a buscar las guías sin perder el formulario; una respuesta tardía no pisa a la nueva', async () => {
+  const html = fuente('mercadolibre.html');
+  assert.match(html, /if \(prop\.guia_tallas\?\.filtros\?\.includes\(a\.id\)\) buscarGuias\(\)/);
+  const pendientes: ((r: unknown) => void)[] = [];
+  const ctx: Record<string, any> = {
+    dialogo: { open: true }, ref: { guia: { replaceChildren() {} } }, pintarGuia: () => null, revisar() {}, textoError: (_r: unknown, t: string) => t, elegidos: () => [],
+    api: () => new Promise((ok) => { pendientes.push(ok); }),
+    f: { categoria_id: 'MLM1', titulo: 'Lo que ya escribí', guia: '7', fila: '7:1' }, prop: { guia_tallas: { requerida: true, filtros: ['GENDER'], guias: [{ id: '7' }] } },
+  };
+  runInNewContext(`let turnoGuias = 0; async ${funcion(html, 'buscarGuias')}; ${funcion(html, 'ponerGuia')}; this.buscarGuias = buscarGuias;`, ctx);
+  const primera = ctx.buscarGuias(), segunda = ctx.buscarGuias();
+  assert.deepEqual([ctx.f.guia, ctx.f.fila, ctx.f.titulo], ['', '', 'Lo que ya escribí'], 'la guía del género anterior ya no vale');
+  pendientes[1]({ ok: true, datos: { guia_tallas: { requerida: true, filtros: ['GENDER'], guias: [{ id: 'nueva' }] } } });
+  await segunda;
+  pendientes[0]({ ok: true, datos: { guia_tallas: { requerida: true, filtros: ['GENDER'], guias: [{ id: 'vieja' }] } } });
+  await primera;
+  assert.equal(ctx.prop.guia_tallas.guias[0].id, 'nueva');
+});
