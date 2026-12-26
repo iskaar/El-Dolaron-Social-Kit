@@ -2,8 +2,10 @@
 // Plano del local (#756): lectura para piso, asignar áreas solo el dueño, validación del letrero y del empleado.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { tienda, DUENO } from './prueba-d1.ts';
-import { NUM, LETREROS } from '../public/plano.js';
+import { NUM, LETREROS, FX, COLS, PUERTAS, SALON, PISOS, NIVEL, altoDe, pisoDe } from '../public/plano.js';
+import * as planoJs from '../public/plano.js';
 import { letrero } from '../public/letreros.js';
 
 function escenario() {
@@ -23,6 +25,64 @@ test('el plano tiene los letreros 1-36 una sola vez y letreros.js solo da letrer
   assert.deepEqual(nums, Array.from({ length: LETREROS }, (_, i) => i + 1));
   for (const categoria of ['ropa', 'hogar', 'juguetes', 'despensa', 'otros', ''])
     for (const nombre of ['', 'Vestido', 'Toalla de playa', 'Peluche', 'Detergente']) assert.ok(nums.includes(letrero({ categoria, nombre })));
+});
+
+// #1220: el dibujo sale del levantamiento del 25/12. Un mueble mal puesto se ve encimado o fuera del local.
+test('la geometría del plano: una entrada en el cuarto, 13.10 m de columnas a fondo y muebles que caben sin encimarse', () => {
+  type Caja = { x: number; y: number; w: number; h: number };
+  const seEnciman = (a: Caja, b: Caja) => a.x < b.x + b.w - 1e-6 && b.x < a.x + a.w - 1e-6 && a.y < b.y + b.h - 1e-6 && b.y < a.y + a.h - 1e-6;
+  const muebles = FX as (Caja & { id: string; zone: string })[];
+  const columnas = (COLS as (Caja & { n: string })[]).map((c) => ({ id: c.n, x: c.x - c.w / 2, y: c.y - c.h / 2, w: c.w, h: c.h }));
+
+  assert.deepEqual(PUERTAS.map(([a, b]) => [a, b]), [[1.23, 3.26], [5.18, 6.84]]);   // una sola entrada en el cuarto (núm. 125) y el acceso (núm. 129)
+  assert.ok(Math.abs(SALON.y1 - SALON.columnas - 13.1) < 1e-9);
+  assert.ok(Math.abs(SALON.der(SALON.columnas) - SALON.x0 - 6.42) < 1e-9 && Math.abs(SALON.der(SALON.y1) - SALON.x0 - 6.83) < 1e-9);
+
+  for (const f of muebles) {
+    const donde = `${f.id} (${f.zone})`;
+    assert.ok([f.x, f.y, f.w, f.h].every(Number.isFinite) && f.w > 0 && f.h > 0, donde);
+    // Cuarto de entrada 4.64 × 3.21 y acceso de 1.70 × 2.57 (cinta); lo demás va dentro del salón.
+    if (f.zone === 'Cuarto de entrada') assert.ok(f.x >= 0 && f.x + f.w <= 4.64 && f.y >= 0 && f.y + f.h <= 3.21, donde);
+    else if (f.zone === 'Acceso') assert.ok(f.x >= 5.16 && f.x + f.w <= SALON.der(f.y + f.h) && f.y >= 0 && f.y + f.h <= 2.57, donde);
+    else assert.ok(f.x >= SALON.x0 - 1e-9 && f.x + f.w <= SALON.der(f.y + f.h / 2) + 1e-9 && f.y >= SALON.y0 && f.y + f.h <= SALON.y1 + 1e-9, donde);
+  }
+  for (const [i, a] of muebles.entries()) {
+    for (const b of muebles.slice(i + 1)) assert.ok(!seEnciman(a, b), `${a.id} se encima con ${b.id}`);
+    for (const c of columnas) assert.ok(!seEnciman(a, c), `${a.id} se encima con la columna ${c.id}`);
+  }
+});
+
+// #1222: la vista 3D no trae medidas propias; sale de plano.js. Aquí no hay WebGL, así que se prueba lo que la sostiene.
+test('la vista 3D sale de plano.js: cada mueble tiene altura y piso, y plano3d.js solo pide lo que plano.js exporta', () => {
+  for (const f of FX as { id: string; faces?: unknown }[]) {
+    const alto = altoDe(f);
+    assert.ok(alto > 0 && alto <= 2.57, `${f.id}: altura ${alto}`);   // cabe bajo el techo del salón (2.57, cinta)
+    if (f.faces) assert.equal(alto, 1.36, f.id);                      // góndola, medida en foto
+    assert.ok(NIVEL[pisoDe(f) as keyof typeof NIVEL] >= 0, f.id);
+  }
+  assert.deepEqual(Object.keys(PISOS).sort(), Object.keys(NIVEL).sort());   // cada piso tiene su nivel
+  const fuente = readFileSync(new URL('../public/plano3d.js', import.meta.url), 'utf8');
+  const pedido = fuente.match(/import \{([^}]+)\} from '\/plano\.js';/);
+  assert.ok(pedido, 'plano3d.js importa de /plano.js');
+  for (const nombre of pedido[1].split(',').map((n) => n.trim())) assert.ok(nombre in planoJs, `plano.js no exporta ${nombre}`);
+});
+
+test('la vista 3D se carga solo al pedirla y la librería sale de vendor/, nunca de un servidor ajeno', () => {
+  const leer = (ruta: string) => readFileSync(new URL(`../public/${ruta}`, import.meta.url), 'utf8');
+  // De dónde importa un archivo: sentencias import/export … from '…' e import('…').
+  const origenes = (codigo: string) => [...codigo.matchAll(/(?:(?:import|export)\s*(?:\*\s*as\s+\w+|\{[^}]*\})\s*from|\bimport\s*\()\s*["']([^"']+)["']/g)].map((m) => m[1]);
+  const vista = leer('plano3d.js');
+  assert.deepEqual(origenes(vista), ['/vendor/three.module.min.js', '/vendor/three-OrbitControls.js', '/plano.js']);
+  assert.doesNotMatch(vista, /https?:\/\//);
+  // La librería copiada solo se pide a sí misma.
+  const sinComentarios = (codigo: string) => codigo.replace(/\/\*[\s\S]*?\*\//g, '');   // su documentación trae un import de ejemplo
+  assert.deepEqual(origenes(sinComentarios(leer('vendor/three-OrbitControls.js'))), ['./three.module.min.js']);
+  assert.deepEqual([...new Set(origenes(leer('vendor/three.module.min.js')))], ['./three.core.min.js']);
+  assert.match(leer('vendor/three.core.min.js'), /^\/\*\*\n \* @license\n \* Copyright 2010-2026 Three\.js Authors\n \* SPDX-License-Identifier: MIT\n \*\/\nconst t="185"/);
+  // /plano abre en 2D: la vista 3D y la librería solo entran con import() al tocar «Vista 3D».
+  const pantalla = leer('plano.html');
+  assert.match(pantalla, /await import\('\/plano3d\.js'\)/);
+  assert.doesNotMatch(pantalla, /from '\/plano3d\.js'|src="[^"]*three|vendor\/three/);
 });
 
 test('GET /api/plano: forma, quién soy y solo empleados activos', async () => {
