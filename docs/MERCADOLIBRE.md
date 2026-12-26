@@ -139,11 +139,21 @@ En El Dolarón, `/mercadolibre`:
    - **Material principal**: Algodón, Poliéster, Mezcla, etc.
    - **Tipo de prenda**: Jeans, Playera, Sudadera, Vestido, Pantalón, etc.
 4. **Foto**: la app sube sola la foto que se tomó en la captura (una por pieza; mínimo 500×500 px).
-5. **Descripción** (opcional): texto libre (p. ej., "Jeans Levi's 501 nuevo con etiqueta, talla M"). Solo se publican piezas nuevas.
+5. **Descripción** (opcional): texto libre (p. ej., "Jeans Levi's 501 nuevo con etiqueta, talla M"). El grado A sale como nuevo y el B como «Usado» (ver abajo); C y D no se publican.
 6. **Precio** (#871): con un producto de catálogo, la app toma el precio de referencia de Mercado Libre (el de la publicación que gana la página del producto, `buy_box_winner.price`; si no hay ganador, la publicación activa más barata del producto) y propone esa referencia menos el descuento configurado en /mercadolibre (`ml_descuento_referencia`, por defecto 20 %, el servidor no acepta menos de 20 %), redondeado al peso, sin terminar en 9 y nunca menos de $35. Si el producto no da referencia, o no usa catálogo (ropa), el respaldo es el precio de tienda + el % de Mercado Libre (por defecto 20 %), redondeado al peso, y la pantalla avisa que no hubo referencia. Avisa también si el precio propuesto queda por debajo del de tienda (no bloquea). Puedes cambiarlo antes de publicar. En una publicación activa, el botón «Precio de referencia» consulta la sugerencia de Mercado Libre (`/suggestions/items/{id}/details`) y «Aplicar» cambia el precio de esa publicación; nada se reprecia solo ni en lote. La comisión la descuenta Mercado Libre al vender.
 7. **Publicación**: elige **«Clásica»** (8%-17% comisión) o **«Premium»** (11%-21.5%; incluye meses sin intereses para el comprador). Recomendado: **Clásica**.
 8. **Envío**: el sistema usa **Mercado Envíos, modalidad drop-off** (llevas el paquete a una sucursal de paquetería). Costo: ML te cobra por peso y distancia, no es gratis desde cierta cantidad (a confirmar en tu cuenta).
 9. Haz clic en **«Publicar»**.
+
+### Grado B: se publica como «Usado» (#561)
+
+Decisión de Isaac del 26/12/2026; en la tienda no cambia nada.
+
+- Aparece en «Piezas» y se publica **de una en una**: el lote y la confirmación en piso siguen siendo solo de grado A.
+- El formulario pide **«Estado real de la pieza (uso o defecto)»** y sin eso no publica. Sale al inicio de la descripción («Condición: usado. …»). El sistema no guarda el defecto: si la vuelves a publicar, se escribe otra vez. Si Mercado Libre no acepta la descripción, la publicación queda pausada.
+- Se ofrece **una sola pieza** aunque haya más, sin catálogo, y el título no puede decir «usado», «nuevo» ni «dañado». Al venderse, Mercado Libre cierra la publicación; si quedan existencias o la orden se cancela, la pieza regresa a «Por publicar».
+- El neto estimado no lleva retención (con RFC registrado) y usa la tabla de envío de usados. Desde $299 esa tabla no da costo: se estima con el tramo anterior, **sin confirmar**.
+- Una pieza ya publicada como nueva que pasa a grado B **no cambia sola** en Mercado Libre: ciérrala allá y publícala otra vez.
 
 ### Confirmar vitrina y piso (Lote ML, #1071 / #1076)
 

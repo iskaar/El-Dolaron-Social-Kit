@@ -32,6 +32,24 @@ test('/mercadolibre (#1161): una publicación cerrada ofrece «Volver a publicar
   assert.match(html, /pub\.estado === 'cerrada' \? 'Volver a publicar…'/);
 });
 
+test('/mercadolibre (#561): una pieza usada pide su defecto antes de publicar y calcula el neto con su envío y sin retención', () => {
+  const html = fuente('mercadolibre.html');
+  const ctx: Record<string, any> = {};
+  const tabla = html.slice(html.indexOf('const TABLA_ENVIO_40545'), html.indexOf('];', html.indexOf('const TABLA_ENVIO_40545')) + 2);
+  runInNewContext(`${tabla} let prop, f; const aCentavos = Number, valorAtributo = () => true; ${funcion(html, 'estimarNetoCliente')} ${funcion(html, 'faltante')}
+    this.neto = estimarNetoCliente; this.falta = (usado, defecto) => { prop = { usado, atributos: [] }; f = { titulo: 'x', precio: '30000', categoria_id: 'MLM1', attr: {}, defecto }; return faltante(); };`, ctx);
+  const envio = [6600, 7600, 7800];
+  for (const [centavos, tramo] of [[9_800, 0], [18_000, 1], [29_800, 2], [60_000, 2]]) {
+    assert.equal(ctx.neto(centavos, 'gold_special', 'ropa', envio), centavos - Math.round(centavos * 0.15) - envio[tramo]);
+  }
+  assert.equal(ctx.neto(18_000, 'gold_special', 'ropa', envio), 7_700, 'el mismo neto que da el servidor (mercadolibre.test.ts)');
+  assert.equal(ctx.neto(18_000, 'gold_special', 'ropa'), 18_000 - 2_700 - 4_560 - 1_629, 'la pieza nueva no cambia');
+  assert.ok(ctx.falta({ envio }, '').includes('estado real de la pieza'));
+  assert.ok(!ctx.falta({ envio }, 'Caja rota').includes('estado real de la pieza'));
+  assert.ok(!ctx.falta(null, '').includes('estado real de la pieza'), 'la pieza A no lo pide');
+  assert.match(html, /if \(prop\.usado\) cuerpo\.defecto = f\.defecto\.trim\(\);/);
+});
+
 test('/mercadolibre (#1161): lo atendido en Avisos no pide empacar ni cancelar; el lote muestra el recargo configurado', () => {
   const html = fuente('mercadolibre.html');
   assert.match(html, /const conflicto = v\.conflicto && v\.estado !== 'cancelada' && !v\.atendida_en;/);
