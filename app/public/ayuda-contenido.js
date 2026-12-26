@@ -460,17 +460,20 @@ export const ESCENARIOS = [
       ['srv-correcciones', 'Cancela la venta y vuelve a cobrarla.'], 'Formas de pago corregidas', 'Mixto', 'Ayuda'],
   },
   {
-    id: 'cliente-va-por-mas', categoria: 'cobrar', titulo: 'El cliente va por más cosas y hay fila',
-    palabras: ['en espera', 'fila', 'pausar', 'guardar el ticket', 'ticket pendiente', 'ahorita regreso', 'vuelve en un momento'],
+    id: 'cliente-va-por-mas', categoria: 'cobrar', titulo: 'El cliente va por más cosas y hay fila (venta en espera)',
+    palabras: ['en espera', 'fila', 'pausar', 'guardar el ticket', 'ticket pendiente', 'ahorita regreso', 'vuelve en un momento', 'fue por dinero', 'apartar el ticket'],
     pasos: [
-      'Cobra lo que el cliente ya trae.',
-      'Atiende al siguiente cliente.',
-      'Lo que el primer cliente traiga después se cobra en otro ticket.',
+      'Toca «En espera», abajo del cobro. El ticket se guarda y la pantalla queda vacía.',
+      'Deja sus piezas juntas, junto a la caja, y atiende al siguiente cliente en un ticket nuevo.',
+      'Cuando termines de cobrar al otro, toca «Retomar venta» en el letrero amarillo.',
+      'Revisa las piezas y los precios: si algo ya no se puede vender o cambió de precio, la caja lo dice.',
+      'Busca otra vez al socio o escanea su vale, y cobra como siempre.',
     ],
-    ojo: 'La caja guarda un solo ticket por computadora y no tiene un botón para poner una venta en espera: cobra primero lo que ya trae. No escanees piezas de otro cliente en un ticket abierto: se sumarían a ese ticket. «Cancelar venta» borra todo el ticket, también el socio y el descuento aprobado.',
-    ver: ['quitar-pieza'],
+    ojo: 'Solo cabe una venta en espera por computadora y las piezas no quedan apartadas: otra caja las puede vender. No se guardan el socio, los vales, los Dolarones ni el efectivo. Con un descuento, una caja de mayoreo o un cobro sin terminar no se puede poner en espera; la caja dice qué hacer. No escanees piezas de otro cliente en un ticket abierto: se sumarían a ese ticket.',
+    si_no: 'Si el cliente ya no regresa, toca «Borrarla» dos veces. Si sale «Primero cobra o cancela la venta que está en pantalla», termina ese ticket y toca «Retomar venta» otra vez: dos ventas nunca se juntan.',
+    ver: ['quitar-pieza', 'recargue-la-pagina'],
     pantalla: 'caja',
-    textos: ['Cancelar venta'],
+    textos: ['En espera', 'Retomar venta', 'Borrarla', 'Primero cobra o cancela la venta que está en pantalla'],
   },
 
   /* ---------------------------------------------------------------- Socios y Dolarones */
