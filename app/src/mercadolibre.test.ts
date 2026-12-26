@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './worker.ts';
 import { tienda, DUENO } from './prueba-d1.ts';
+import { llaveOficial } from './foto-oficial.ts';
 import { guardarTokens, mlFetch, rellenarPrecios, parsearVisitas, actualizarVisitas, conciliarPublicaciones, centavos, precioML, tituloML, dimensionesJpeg, idProductoML, gtinDe, modeloDe, descripcionPorDefecto, precioDesdeReferencia } from './mercadolibre.ts';
 
 const LLAVE = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -670,6 +671,21 @@ test('fotos adicionales (#589): van primero en orden y la foto propia al final; 
   await publicarPieza(t, id);
   assert.deepEqual(t.sim.de('POST', /^\/pictures\/items\/upload$/).map((l) => l.cuerpo.archivo), [3, 5, jpeg(1200, 1200).length]);
   assert.equal(t.sim.de('POST', /^\/items$/)[0].cuerpo.pictures.length, 3);
+}));
+
+test('con la imagen oficial primero en lo demás, Mercado Libre sigue publicando y mostrando la foto de la tienda (#513)', () => conML(async (t) => {
+  const url = 'https://target.scene7.com/is/image/Target/GUEST_x', upc = '8438051051054';
+  const id = pieza(t, { upc });
+  t.db.prepare(`insert into manifiesto (upc, descripcion, precio_usd, tcin, nombre, actualizado_en) values (?, 'Jeans', 999, '1', 'Jeans', '')`).run(upc);
+  t.db.prepare(`insert into imagenes_upc (upc, tcin, url, nombre, confirmado_en) values (?, '1', ?, 'Jeans', '2026-12-01')`).run(upc, url);
+  t.db.prepare(`insert into config (clave, valor) values ('foto_oficial_activo', '1')`).run();
+  t.db.prepare('update productos set foto_oficial = ? where id = ?').run(url, id);
+  await t.env.FOTOS.put(await llaveOficial(upc, url), new Uint8Array(9), { httpMetadata: { contentType: 'image/jpeg' } });
+  const servida = async (ruta: string) => (await (await t.enviar(ruta, undefined, 'GET')).arrayBuffer()).byteLength;
+  assert.equal(await servida(`/api/foto/${id}`), 9, 'en las demás pantallas va primero la oficial');
+  assert.equal(await servida(`/api/foto/${id}?propia=1`), jpeg(1200, 1200).length, 'la que pide /mercadolibre');
+  await publicarPieza(t, id);
+  assert.deepEqual(t.sim.de('POST', /^\/pictures\/items\/upload$/).map((l) => l.cuerpo.archivo), [jpeg(1200, 1200).length], 'solo sube la de la tienda');
 }));
 
 test('publicar (modelo clásico): foto de R2, título, precio en pesos, guía y descripción', async () => {

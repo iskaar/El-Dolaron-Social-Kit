@@ -138,7 +138,7 @@ function pagina(fetcher, extra = {}) {
     ".chips", ".catalog-grid", ".catalog-status", ".catalog-more", ".catalog-fallback", ".catalog-retry",
     ".catalog-search", ".search-input", ".catalog-clear", ".piece-dialog", ".piece-dialog-close",
     ".piece-dialog-img", ".piece-dialog-title", ".piece-dialog-meta", ".piece-dialog-price",
-    ".piece-dialog-photo", ".piece-dialog-stamp", ".ficha-zoom", ".ficha-pista", ".ficha-compra", ".ficha-comprar", ".ficha-carrito", ".ficha-dudas",
+    ".piece-dialog-photo", ".piece-dialog-stamp", ".ficha-zoom", ".ficha-otra-foto", ".ficha-pista", ".ficha-compra", ".ficha-comprar", ".ficha-carrito", ".ficha-dudas",
     ".cart-button", ".cart-n", ".cart-dialog", ".cart-title", ".cart-notice", ".cart-empty", ".cart-list", ".cart-summary", ".cart-total", ".cart-apartar", ".cart-close",
     ".ficha-compartir", ".ficha-aviso", ".piece-dialog-head", ".piece-dialog-scroll", ".piece-dialog-bar",
     ".catalog-filters", ".filter-size", ".filter-size-select", ".chips-filters", ".chips-para", ".size-chips", ".chips-talla", "#catalogo-title",
@@ -200,9 +200,22 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.equal(p.partes[".piece-dialog-title"].textContent, "Pieza 1");
   assert.equal(p.partes[".piece-dialog-meta"].textContent, "Levis · Talla M · ED-1");
   assert.equal(p.partes[".piece-dialog-close"].focused, true);
+  assert.equal(p.partes[".ficha-otra-foto"].hidden, true);   // una sola foto: sin botón
   p.partes[".piece-dialog-close"].listeners.click();
   assert.equal(p.partes[".piece-dialog"].open, false);
   assert.equal(fotoBtn.focused, true);
+
+  // #513: con imagen oficial, la ficha abre con ella y el botón enseña la foto de la tienda, de ida y vuelta.
+  const oficial = "https://dolarones.eldolaron.com/api/catalogo/foto/ED-1?v=oficial", deTienda = "https://dolarones.eldolaron.com/api/catalogo/foto/ED-1?propia=1";
+  const dos = pagina(async () => ({ ok: true, json: async () => ({ piezas: [{ nombre: "Pieza 1", codigo: "ED-1", precio: 10000, foto: oficial, foto_tienda: deTienda, recorte: null }], total: 1, hay_mas: false, siguiente: null }) }));
+  await tick();
+  dos.partes[".catalog-grid"].children[0].listeners.click();
+  const otra = dos.partes[".ficha-otra-foto"], grande = dos.partes[".piece-dialog-img"];
+  assert.deepEqual([grande.src, otra.hidden, otra.textContent], [oficial, false, "Ver foto de la tienda"]);
+  otra.listeners.click();
+  assert.deepEqual([grande.src, otra.textContent], [deTienda, "Ver foto oficial"]);
+  otra.listeners.click();
+  assert.deepEqual([grande.src, otra.textContent], [oficial, "Ver foto de la tienda"]);
 
   // Morph del visor (View Transitions): la miniatura suelta su nombre, el visor abre y Esc cierra devolviendo el foco.
   const sinMovimiento = { matches: false };

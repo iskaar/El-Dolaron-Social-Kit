@@ -631,7 +631,7 @@ function filaPieza(item) {
     }
   }
   return h('div', { class: 'pieza' },
-    h('img', { src: `/api/foto/${encodeURIComponent(p.id)}`, alt: `Foto de ${p.nombre}`, loading: 'lazy', width: 72, height: 72 }),
+    h('img', { src: `/api/foto/${encodeURIComponent(p.id)}?propia=1`, alt: `Foto de ${p.nombre}`, loading: 'lazy', width: 72, height: 72 }),
     info, acciones);
 }
 
@@ -1029,7 +1029,7 @@ function pintarFormulario() {
 
   const hijos = [
     h('div', { class: 'cabeza-dialogo' },
-      h('img', { class: 'foto-dialogo', src: `/api/foto/${encodeURIComponent(p.id)}`, alt: `Foto de ${p.nombre}`, width: 88, height: 88 }),
+      h('img', { class: 'foto-dialogo', src: `/api/foto/${encodeURIComponent(p.id)}?propia=1`, alt: `Foto de ${p.nombre}`, width: 88, height: 88 }),
       h('div', {}, h('div', { style: 'font-weight:700;overflow-wrap:anywhere' }, p.nombre),
         h('div', { class: 'nota' }, [p.codigo, p.marca].filter(Boolean).join(' · ')))),
     ...[...avisosPropuesta, ...(prop.alertas_precio ?? [])].map((t) => h('div', { class: 'aviso', role: 'alert', style: 'margin-bottom:12px' }, t)),
@@ -1355,7 +1355,7 @@ function pintarPiso() {
     nodos.push(h('div', {}, lista.map((x) =>
       h('div', { class: 'venta' },
         h('div', { style: 'display:flex; gap:10px; align-items:center' },
-          h('img', { src: `/api/foto/${encodeURIComponent(x.id)}`, alt: '', loading: 'lazy', width: 56, height: 56,
+          h('img', { src: `/api/foto/${encodeURIComponent(x.id)}?propia=1`, alt: '', loading: 'lazy', width: 56, height: 56,
             style: 'width:56px; height:56px; object-fit:cover; border-radius:8px; background:var(--linea); flex:none' }),
           h('div', {},
             h('div', { class: 'nombre' },
@@ -1502,7 +1502,7 @@ function pintarTarjetaPiso(pieza, notaAviso = null) {
   $('piso-actual').replaceChildren(
     notaAviso,
     h('div', { class: 'piso-actual' },
-      h('img', { src: `/api/foto/${encodeURIComponent(pieza.id)}`, alt: '' }),
+      h('img', { src: `/api/foto/${encodeURIComponent(pieza.id)}?propia=1`, alt: '' }),
       h('div', {},
         h('div', { class: 'nombre' }, h('code', { style: 'margin-right:6px' }, pieza.codigo), pieza.nombre),
         h('div', { class: 'meta' }, [pieza.marca || 'Sin marca', `Tienda ${pesos(pieza.precio)}`, `Existencias en D1: ${pieza.stock}`].join(' · ')),
