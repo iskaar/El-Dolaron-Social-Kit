@@ -199,7 +199,7 @@ function filaTransferencia(t) {
 // Cada sección se lee por separado: si una falla, las demás se siguen pintando.
 const erroresFila = {};   // por id de solicitud: sobrevive a un repintado
 const firmas = {};        // JSON de lo último pintado: si nada cambió no se repinta (y no se borra un error a la vista)
-const conteos = { ml: 0, preguntas: 0, apartados: 0, traspasos: 0, descuentos: 0, cancelaciones: 0, acceso: 0, precios: 0, rechazadas: 0, sinexistencia: 0 };   // sinexistencia es informativa: nunca suma al título
+const conteos = { ml: 0, apartados: 0, traspasos: 0, descuentos: 0, cancelaciones: 0, acceso: 0, precios: 0, rechazadas: 0, sinexistencia: 0 };   // sinexistencia es informativa: nunca suma al título
 const fallas = {};
 let ultimaFalla = '';
 function mostrarFallas() {
@@ -336,6 +336,16 @@ function filaSinExistencia(s) {
     ], [h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(s.codigo)}` }, 'Abrir en Inventario ↗')]);
 }
 
+const SECCIONES = {
+  descuentos: { url: '/api/solicitudes/descuentos', titulo: 'Descuentos por aprobar', fila: filaDescuento },
+  cancelaciones: { url: '/api/solicitudes/cancelaciones', titulo: 'Cancelaciones y devoluciones por aprobar', fila: filaCancelacion },
+  // acceso viene dentro de /api/cuentas (ahí también están los usuarios; aquí solo importan las solicitudes)
+  acceso: { url: '/api/cuentas', titulo: 'Solicitudes de acceso', fila: filaAcceso, lista: (d) => d.solicitudes.filter((x) => x.tipo === 'acceso') },
+  precios: { url: '/api/solicitudes-precio?estado=pendiente', titulo: 'Precios por revisar', fila: filaPrecio, lista: (d) => d.solicitudes },
+  rechazadas: { url: '/api/ventas-rechazadas', titulo: 'Ventas cobradas y rechazadas', fila: filaRechazada },
+  sinexistencia: { url: '/api/ventas-sin-existencia', titulo: 'Vendidas con la pieza en la mano', fila: filaSinExistencia, informativa: true },
+};
+
 // Preguntas de compradores de Mercado Libre (#566): solo llegan a gerencia, que es quien contesta.
 const borradores = {};   // por id: lo escrito sobrevive a un repintado
 function filaPregunta(q) {
@@ -355,16 +365,6 @@ function filaPregunta(q) {
       enviar(q.pregunta_id, f, `/api/avisos/preguntas/${encodeURIComponent(q.pregunta_id)}`, { texto: respuesta.value }, 'Respuesta publicada en Mercado Libre.');
     }), q.permalink ? h('a', { class: 'boton', href: q.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null].filter(Boolean));
 }
-
-const SECCIONES = {
-  descuentos: { url: '/api/solicitudes/descuentos', titulo: 'Descuentos por aprobar', fila: filaDescuento },
-  cancelaciones: { url: '/api/solicitudes/cancelaciones', titulo: 'Cancelaciones y devoluciones por aprobar', fila: filaCancelacion },
-  // acceso viene dentro de /api/cuentas (ahí también están los usuarios; aquí solo importan las solicitudes)
-  acceso: { url: '/api/cuentas', titulo: 'Solicitudes de acceso', fila: filaAcceso, lista: (d) => d.solicitudes.filter((x) => x.tipo === 'acceso') },
-  precios: { url: '/api/solicitudes-precio?estado=pendiente', titulo: 'Precios por revisar', fila: filaPrecio, lista: (d) => d.solicitudes },
-  rechazadas: { url: '/api/ventas-rechazadas', titulo: 'Ventas cobradas y rechazadas', fila: filaRechazada },
-  sinexistencia: { url: '/api/ventas-sin-existencia', titulo: 'Vendidas con la pieza en la mano', fila: filaSinExistencia, informativa: true },
-};
 
 function pintarSeccion(clave, { titulo, fila, informativa = false }, filas) {
   conteos[clave] = informativa ? 0 : filas.length;

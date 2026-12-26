@@ -222,8 +222,8 @@ Si publicas sin acreditación, Mercado Libre te rechaza con error `moderations.s
 | No puedo cambiar el `family_name` (nombre genérico de la pieza) | Ya hay ventas de ese grupo de prendas | Crear un nuevo grupo (`family_name` distinto) para prendas futuras |
 | Pieza vendida en ML pero stock no bajó en tienda | Sincronización tardía (segundos) | Verificar en D1; si falla, avisar a desarrolladores |
 | Me pide guía de tallas y no tengo | Categoría de moda sin guía | Ir a Seller Center > Guías de tallas; crear una por tipo/género |
-| No llegan preguntas a `/avisos` | Falta el tópico `questions` o el permiso «Comunicación pre y postventa» en el DevCenter | Actívalos (sección 2) y vuelve a conectar la cuenta en `/mercadolibre` |
 | Token expiró / "unauthorized" | 3 horas sin usar, o cambió Client Secret | Ir a `/mercadolibre` y autorizar de nuevo (botón "Conectar") |
+| No llegan preguntas a `/avisos` | Falta el tópico `questions` o el permiso «Comunicación pre y postventa» en el DevCenter | Actívalos (sección 2) y vuelve a conectar la cuenta en `/mercadolibre` |
 
 ---
 
