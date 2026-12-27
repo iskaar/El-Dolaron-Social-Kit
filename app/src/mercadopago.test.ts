@@ -189,6 +189,23 @@ test('pagosAprobados: busca por external_reference y devuelve solo los ids aprob
   } finally { restaurar(); }
 });
 
+test('un pago rechazado deja en el log su motivo, y nada del cliente; uno aprobado no deja nada', async (t) => {
+  const avisos: string[] = [];
+  t.mock.method(console, 'warn', (x: unknown) => { avisos.push(String(x)); });
+  const rechazado = { id: 778, status: 'rejected', status_detail: 'cc_rejected_other_reason', payment_method_id: 'master', live_mode: false,
+    transaction_amount: 150, payer: { email: 'cliente@ejemplo.mx' }, card: { last_four_digits: '0366' } };
+  simular((l) => l.url.includes('search') ? json({ results: [rechazado, null, { id: 779, status: 'approved', status_detail: 'accredited' }] })
+    : json({ ...rechazado, status_detail: 'Rechazado para cliente@ejemplo.mx' }));
+  try {
+    assert.deepEqual(await pagosAprobados(env, 'p1'), ['779']);
+    assert.equal(avisos.length, 1);
+    assert.deepEqual(JSON.parse(avisos[0]), { mensaje: 'Mercado Pago: pago no aprobado', estado: 'rejected', motivo: 'cc_rejected_other_reason', medio: 'master', real: false });
+    await leerPago(env, '778');
+    assert.equal(JSON.parse(avisos[1]).motivo, '', 'un texto libre no llega al log');
+    for (const a of avisos) assert.doesNotMatch(a, /cliente@|0366|778|150|token-de-prueba/);
+  } finally { restaurar(); }
+});
+
 /** La firma que calcularía Mercado Pago, con el mismo manifiesto de su documentación. */
 async function firmar(secreto: string, dataId: string, requestId: string, ts: string): Promise<string> {
   const llave = await crypto.subtle.importKey('raw', new TextEncoder().encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
