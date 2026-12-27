@@ -1028,6 +1028,57 @@ test('«Marcar como resuelto» dice que el dinero se devuelve después, manda el
   assert.match(sinRed.avisos[0], /Actualiza la lista antes de devolver el dinero/);
 });
 
+/** El bloque de «Reembolsos» (#1118, R13c): se abre, se pide al servidor y se filtra con el buscador. */
+function bloqueHistorial(fetch: (ruta: string) => Promise<any>) {
+  const bloque = fuente.slice(fuente.indexOf('let historial = null;'), fuente.indexOf('/* ---------- un reembolso que Mercado Pago no aceptó'));
+  const el: Record<string, any> = {};
+  const $ = (id: string) => (el[id] ??= { value: '', innerHTML: '', addEventListener(tipo: string, fn: any) { this[tipo] = fn; } });
+  const { cargar } = runInNewContext(`${bloque}\n({ cargar: cargarHistorial })`, { $, fetch, pesos: (n: number) => `$${n / 100}`, fecha: (x: string) => x.slice(0, 10),
+    escapar: (t: string) => String(t).replace(/</g, '&lt;'), coincide: (r: any, q: string) => !q || `P-${r.folio}` === q });
+  return { $, cargar, lista: () => $('lista-historial').innerHTML as string };
+}
+const REEMBOLSOS = [
+  { folio: 14, cliente: 'Ana <b>', telefono: '4441112222', pago_id: '1002', nombre: 'Perro <i>', importe: 179900, motivo: 'faltante', estado: 'hecho', creado_en: '2026-12-27T19:59:43.535Z' },
+  { folio: 11, cliente: 'Luis', telefono: '4443334444', pago_id: '1001', nombre: 'Pedido P-11', importe: 15000, motivo: 'cancelado', estado: 'resuelto', creado_en: '2026-12-27T19:55:31.346Z' },
+];
+
+test('«Reembolsos» se pide al abrirlo, trae el número de pago y el motivo, escapa lo del cliente y se filtra con el buscador', async () => {
+  const rutas: string[] = [];
+  const b = bloqueHistorial(async (ruta) => { rutas.push(ruta); return { ok: true, json: async () => ({ reembolsos: REEMBOLSOS, tope: 200 }) }; });
+  b.$('historial-reembolsos').toggle();   // al cerrarse no se pide nada
+  assert.deepEqual(rutas, []);
+  b.$('historial-reembolsos').open = true;
+  b.$('historial-reembolsos').toggle();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(rutas, ['/api/pedidos/reembolsos']);
+  assert.match(b.lista(), /P-14.*Ana &lt;b>.*\$1799<.*Mercado Pago lo aceptó ✓.*Perro &lt;i> · Pieza no encontrada.*2026-12-27 · Pago de Mercado Pago 1002/s);
+  // Lo que marcó gerencia no se presenta como devuelto por Mercado Pago.
+  assert.match(b.lista().slice(b.lista().indexOf('P-11')), /\$150<.*Marcado como resuelto.*Gerencia canceló el pedido.*1001/s);
+  assert.doesNotMatch(b.lista(), /más recientes/);
+  b.$('buscar-pedido').value = 'P-11';
+  b.$('buscar-pedido').input();
+  assert.doesNotMatch(b.lista(), /P-14/);
+  b.$('buscar-pedido').value = 'P-99';
+  b.$('buscar-pedido').input();
+  assert.match(b.lista(), /Ningún reembolso coincide/);
+});
+
+test('«Reembolsos» sin ninguno, con el tope lleno y sin red: lo dice, y sin red no borra lo que ya se veía', async () => {
+  let responder: () => Promise<any> = async () => { throw new TypeError('sin red'); };
+  const b = bloqueHistorial(() => responder());
+  await b.cargar();
+  assert.match(b.lista(), /No se pudieron cargar los reembolsos/);
+  responder = async () => ({ ok: true, json: async () => ({ reembolsos: [], tope: 200 }) });
+  await b.cargar();
+  assert.match(b.lista(), /Todavía no hay reembolsos/);
+  responder = async () => ({ ok: true, json: async () => ({ reembolsos: REEMBOLSOS, tope: 2 }) });
+  await b.cargar();
+  assert.match(b.lista(), /Solo se ven los 2 más recientes/);
+  responder = async () => ({ ok: false, json: async () => ({ error: 'x' }) });
+  await b.cargar();
+  assert.match(b.lista(), /P-14/);
+});
+
 test('los mensajes de WhatsApp de un pedido en línea no dicen «a más tardar» ni la fecha del año 9999', () => {
   const bloque = fuente.slice(fuente.indexOf('const enlaceWhatsApp ='), fuente.indexOf('/* ---------- crear'));
   const { mensajeLista, mensajeRecordar, mensajeAbono } = runInNewContext(`${bloque}\n({ mensajeLista, mensajeRecordar, mensajeAbono })`, {

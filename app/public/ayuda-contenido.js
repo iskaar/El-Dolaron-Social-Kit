@@ -1066,6 +1066,21 @@ export const ESCENARIOS = [
       'Cancelar apartado', ['srv-en-linea', 'Este pedido ya se entregó o se envió: el reembolso se hace en Mercado Pago.'], 'En línea, sin pagar'],
   },
   {
+    id: 'ver-reembolsos-en-linea', categoria: 'apartados', titulo: 'Ver los reembolsos de pedidos en línea (gerencia)',
+    palabras: ['ver reembolsos', 'lista de reembolsos', 'comprobar reembolso', 'ya se reembolsó', 'no le ha llegado su reembolso', 'número de pago', 'mercado pago'],
+    pasos: [
+      'Toca «Apartados», arriba, y baja hasta «Reembolsos». Solo lo ve gerencia.',
+      'Tócalo para abrirlo: salen los más recientes primero, con el pedido, el importe, el motivo, la fecha y cómo va.',
+      'Para encontrar uno, escribe el folio, el nombre o el teléfono en «Buscar pedido».',
+      'Para comprobarlo, busca en Mercado Pago el número que sale en «Pago de Mercado Pago».',
+    ],
+    ojo: '«Mercado Pago lo aceptó ✓» quiere decir que el dinero ya va a la tarjeta del cliente, pero su banco puede tardar unos días en reflejarlo: no lo devuelvas otra vez. Un reembolso hecho directamente en el panel de Mercado Pago no sale aquí.',
+    si_no: 'Si dice «No ha pasado: la app lo sigue intentando», mira «Reembolsos que no pasaron».',
+    ver: ['cancelar-pedido-en-linea', 'reembolso-que-no-pasa'],
+    pantalla: 'pedidos',
+    textos: [['caja', 'Apartados'], 'Reembolsos', 'Buscar pedido', 'Pago de Mercado Pago', 'Mercado Pago lo aceptó ✓', 'No ha pasado: la app lo sigue intentando', 'Reembolsos que no pasaron'],
+  },
+  {
     id: 'reembolso-que-no-pasa', categoria: 'apartados', titulo: 'Un reembolso en línea que Mercado Pago no aceptó (gerencia)',
     palabras: ['reembolso fallido', 'no se pudo reembolsar', 'reembolso rechazado', 'mercado pago no acepta', 'marcar como resuelto', 'devolver por transferencia'],
     pasos: [
