@@ -10,6 +10,7 @@ import { hashPin } from './dolarones.ts';
 import { historialConfig } from './cm.ts';
 import { vendedoras, esVendedora } from './cajeros.ts';
 import { anotarDia, configReloj } from './nomina-reloj.ts';
+import { calendarioNomina } from './nomina-calendario.ts';
 import { festivoDe, marcaCerrada, MARCAS } from '../public/nomina-reglas.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -76,6 +77,7 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
   }
   const periodo = /^\/api\/nomina\/([^/]+)\/periodo$/.exec(url.pathname);
   if (periodo && UUID.test(periodo[1]) && request.method === 'GET') return resumenPeriodo(env, periodo[1]);
+  if (request.method === 'GET' && url.pathname === '/api/nomina/calendario') return calendarioNomina(url, env);   // #816
   if (request.method === 'PUT' && url.pathname === '/api/nomina/dias') return anotarDia(request, env, correo);   // #816: marca de un día del calendario
   if (request.method === 'POST' && url.pathname === '/api/nomina/movimientos') {
     return registrarMovimiento(request, env, correo, tienda);
