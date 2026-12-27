@@ -1261,6 +1261,8 @@ async function cerrarAnotacionesDelPersonal(env: Env, respuesta: Response): Prom
 
 /** null = la ruta no es de pedidos. El permiso (CAJA) ya lo cobro cuentas.ts. `gerencia` y `tienda` salen de la cuenta de Access, nunca del navegador. */
 export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionContext, pathname: string, correo: string, tienda: string, gerencia = false): Promise<Response | null> {
+  if (pathname === '/api/pedidos/reembolsos')   // #1118, R13c
+    return request.method === 'GET' ? (await import('./en-linea.ts')).listarReembolsos(env, gerencia) : json({ error: 'Metodo no permitido.' }, 405);
   const m = /^\/api\/pedidos(?:\/(\d{1,9})(?:\/(cancelar|cancelar-en-linea|resolver-reembolso|guia|piezas|abonos|rechazar-pago|validar-entrega))?)?$/.exec(pathname);
   if (!m) return null;
   const metodo = request.method;

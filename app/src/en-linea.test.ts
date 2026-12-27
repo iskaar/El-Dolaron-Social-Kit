@@ -7,7 +7,7 @@ import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
 import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
-import { procesarPago, ejecutarReembolsos, resolverReembolso, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, avisarNoRecogidos, buscarPagosPerdidos, CAJA_EN_LINEA } from './en-linea.ts';
+import { procesarPago, ejecutarReembolsos, listarReembolsos, resolverReembolso, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, avisarNoRecogidos, buscarPagosPerdidos, CAJA_EN_LINEA } from './en-linea.ts';
 import { vistaDe } from '../public/ticket-cliente.js';
 import { TIENDAS } from './cuentas.ts';
 import worker from './worker.ts';
@@ -1954,6 +1954,28 @@ test('un reintento que pasa mientras gerencia lo marca: queda marcado y avisa qu
   assert.equal(await ejecutarReembolsos(t.env), 0);
   assert.deepEqual(pushes.map((p) => p.titulo), ['El reembolso sí pasó']);
   assert.match(pushes[0].cuerpo, /No se lo devuelvas al cliente otra vez/);
+});
+
+/* ---------- «Reembolsos»: la lista de gerencia (R13c) ---------- */
+
+test('lista de reembolsos: en cualquier estado y con su número de pago, el más reciente primero; solo gerencia y solo GET', async () => {
+  const t = await conReembolsoFallido();
+  const lista = async () => (await t.pedir('/api/pedidos/reembolsos', undefined, 'GET')).cuerpo.reembolsos as Record<string, any>[];
+  const { creado_en, cliente, telefono, ...uno } = (await lista())[0];
+  assert.deepEqual(uno, { pago_id: '1001', nombre: `Pedido P-${t.folio}`, importe: 25000, motivo: 'tardio', folio: t.folio, estado: 'fallido' });
+  assert.ok(creado_en && cliente && telefono);
+  for (const estado of ['pendiente', 'hecho', 'fallido']) {
+    db.prepare("update reembolsos_en_linea set estado = ? where id = 'tardio:1001'").run(estado);
+    assert.equal((await lista())[0].estado, estado);
+  }
+  // Lo que gerencia marcó queda «hecho» en la tabla, pero Mercado Pago no lo devolvió: la lista no puede decir que sí.
+  assert.equal((await resolver(t, t.folio, 'tardio:1001')).status, 200);
+  assert.equal((await lista())[0].estado, 'resuelto');
+  db.prepare(`insert into reembolsos_en_linea (id, pedido_id, pago_id, producto_id, nombre, importe, motivo, estado, pedido_por, creado_en, actualizado_en)
+    values ('otro', ?, '1002', null, 'Lentes', 1900, 'faltante', 'hecho', 'x', '2099-01-01T00:00:00.000Z', '')`).run(ID);
+  assert.deepEqual((await lista()).map((r) => r.pago_id), ['1002', '1001']);
+  assert.equal((await t.pedir('/api/pedidos/reembolsos', {})).status, 405);
+  assert.equal((await listarReembolsos(t.env, false)).status, 403);
 });
 
 /* ---------- «Cancelar y reembolsar» (gerencia, I2 de la revisión final) ---------- */

@@ -687,6 +687,22 @@ export async function reembolsosFallidos(env: Env) {
   return results;
 }
 
+const TOPE_REEMBOLSOS = 200;
+/**
+ * `GET /api/pedidos/reembolsos` (R13c): todos los reembolsos que la app ha pedido, los más recientes primero, para que gerencia los compruebe en
+ * Mercado Pago con su número de pago. Solo lectura. Va aparte de la lista de Pedidos, que cada pantalla abierta pide cada minuto.
+ * `estado`: el del reembolso, o `resuelto` si gerencia lo marcó («hecho» solo quiere decir que Mercado Pago lo aceptó).
+ * ponytail: los 200 más recientes; si algún día se busca uno más viejo, paginar por `creado_en`.
+ */
+export async function listarReembolsos(env: Env, gerencia: boolean): Promise<Response> {
+  if (!gerencia) return json({ error: 'Tu cuenta no tiene permiso para esto.' }, 403);
+  const { results } = await env.DB.prepare(`select r.pago_id, r.nombre, r.importe, r.motivo, r.creado_en, p.folio, p.cliente, p.telefono,
+      case when s.id is null then r.estado else 'resuelto' end as estado
+    from reembolsos_en_linea r join pedidos p on p.id = r.pedido_id left join reembolsos_resueltos s on s.id = r.id
+    order by r.creado_en desc, r.id limit ${TOPE_REEMBOLSOS}`).all();
+  return json({ reembolsos: results, tope: TOPE_REEMBOLSOS });
+}
+
 /**
  * `POST /api/pedidos/:folio/resolver-reembolso { id }` (#1118): gerencia se hace cargo de un reembolso que Mercado Pago no aceptó. La app deja de
  * intentarlo (queda `hecho`, con quién y cuándo) y DESPUÉS gerencia lo devuelve por su cuenta: en ese orden, un reintento no lo devuelve dos
