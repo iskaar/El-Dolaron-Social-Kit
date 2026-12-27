@@ -26,6 +26,15 @@ export const COLUMNAS = 48;
 const ESC = 0x1b;
 const GS = 0x1d;
 
+/**
+ * Caja de práctica (#821). En el sandbox el Worker marca el <html> de cada pantalla con `data-ambiente="sandbox"` (la misma variable
+ * AMBIENTE de la franja «SANDBOX»); en la tienda la marca no existe. Con ella, ni este módulo ni etiquetera.js tocan USB o Bluetooth, aunque
+ * el navegador recuerde el permiso: un ticket o un cajón de verdad en plena práctica se confunde con una venta. El Worker manda además
+ * `Permissions-Policy`, que cierra esos aparatos en el navegador para cualquier otro código de la página.
+ */
+export const enPractica = () => globalThis.document?.documentElement?.dataset?.ambiente === 'sandbox';
+export const MENSAJE_PRACTICA = 'Práctica: aquí no se imprime nada ni se abre el cajón.';
+
 let dispositivo = null;
 let numeroInterfaz = null;
 let numeroEndpointSalida = null;
@@ -101,7 +110,7 @@ async function abrir(dev) {
 
 /** Reconecta sin pedir permiso, a lo que ya se autorizo antes. Llamar al cargar la pagina. */
 export async function reconectarImpresora() {
-  if (!('usb' in navigator)) return false;
+  if (enPractica() || !('usb' in navigator)) return false;
   try {
     const previo = (await navigator.usb.getDevices()).find(esImpresoraDeTickets);
     if (!previo) return false;
@@ -114,6 +123,7 @@ export async function reconectarImpresora() {
 
 /** Pide el permiso de WebUSB. Solo funciona disparado por un clic real del usuario. */
 export async function conectarImpresora() {
+  if (enPractica()) throw Object.assign(new Error(MENSAJE_PRACTICA), { practica: true });   // antes de pedir el permiso
   const dev = await navigator.usb.requestDevice({ filters: FABRICANTES_IMPRESORA.map((vendorId) => ({ vendorId })) });
   await abrir(dev);
 }
@@ -123,6 +133,7 @@ export async function conectarImpresora() {
  * impresora salio en la lista); lo que falla despues es abrir el puerto USB.
  */
 export function explicarErrorUsb(error) {
+  if (error?.practica) return error.message;
   const texto = `${error?.name}: ${error?.message}`;
   if (error?.name === 'SecurityError' || /access denied/i.test(error?.message ?? '')) {
     return `${texto}. Probablemente Windows tiene su propio controlador en la impresora y el navegador no puede abrirla: hay que cambiarlo a WinUSB.`;
@@ -170,6 +181,7 @@ function enviar(bytes) {
 }
 
 async function enviarAhora(bytes) {
+  if (enPractica()) { ultimoError = MENSAJE_PRACTICA; return false; }   // por aquí pasa todo: ticket, vale, corte, retiro, apartado y cajón
   // Tras una falla el puerto queda cerrado: se reabre aqui, sin pedir permiso.
   // Antes se quedaba en null y ni el cajon volvia a abrir hasta recargar.
   if (!dispositivo && !(await reconectarImpresora())) {

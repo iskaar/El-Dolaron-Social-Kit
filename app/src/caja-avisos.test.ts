@@ -15,6 +15,7 @@ import { LIMITE_GASTO_CAJERO } from './corte.ts';
 import { codigoDeDigitos, codigoEnDigitos } from '../public/code128.js';
 import { agregarYMarcar, guiaVale, descuentoDe, TOPE_DESCUENTO } from '../public/venta.js';
 import { puedeVenderEnMano, esGenerico } from '../public/venta.js';
+import { MENSAJE_PRACTICA } from '../public/impresora.js';
 import { PUERTA } from './prueba-caja.ts';
 import { tienda, codigoPrueba, PRODUCTO } from './prueba-d1.ts';
 
@@ -114,6 +115,7 @@ const avisoFalso = () => {
 
 interface Opciones {
   errorImpresora?: string;
+  practica?: boolean;   // la caja del sandbox (#821)
   descuento?: unknown;
   remota?: boolean;
   fetch?: (ruta: string, opciones: any) => Promise<unknown>;
@@ -139,7 +141,7 @@ function montarCobro(op: Opciones = {}) {
     transferenciaDe, CLAVE_DESDE, debePreguntarSocio, ...PUERTA, navigator: { onLine: true }, window: { open() {} },
     document: { createElement: () => ({ style: {}, textContent: '' }) },
     lineas: [{ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: 30000, cantidad: 1 }],
-    errorImpresora: () => op.errorImpresora ?? 'USB falló',
+    errorImpresora: () => op.errorImpresora ?? 'USB falló', enPractica: () => !!op.practica, MENSAJE_PRACTICA,
     socio: null, valesCargados: [], catalogo: new Map(), pedidoCargado: op.pedido ? { id: 'ped-1', folio: 17, saldo: 10000 } : null,
     preguntarSocio: async () => 'cobrar',
     impresionRemota: () => !!op.remota, exigirCaja: () => true, cajaActual: () => 'Caja 1', quienCobra: () => '', dolaronesPedidos: () => 0,
@@ -230,6 +232,14 @@ test('#817 cajón e impresora: sin impresora conectada es una sola línea tranqu
   const tarjeta = montarCobro({ forma: 'tarjeta', errorImpresora: 'no conectada', imprimirTicket: async () => false });
   await tarjeta.cobrar(); await tick();
   assert.equal(tarjeta.$('aviso').hijos.length, 0, 'con tarjeta y sin impresora no hay nada que decir aparte del pie');
+});
+
+test('#821 en la caja de práctica un cobro en efectivo no manda a abrir el cajón con la llave ni a reimprimir: dos líneas tranquilas', async () => {
+  const c = montarCobro({ practica: true, errorImpresora: MENSAJE_PRACTICA, abrirCajon: async () => false, imprimirTicket: async () => false });
+  await c.cobrar(); await tick();
+  assert.match(c.$('aviso').textContent, /^Cobrado/);
+  assert.deepEqual(c.$('aviso').hijos.map((h: any) => h.textContent), ['Práctica: aquí se abriría el cajón.', 'Práctica: aquí saldría el ticket.']);
+  assert.ok(c.$('aviso').hijos.every((h: any) => !h.style.cssText.includes('#D72B32')));
 });
 
 test('#817 cobrar: los retornos antes del cobro dejan el foco en #codigo, no en «Cobrar» (el Enter del lector lo pulsaría otra vez)', async () => {

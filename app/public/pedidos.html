@@ -316,7 +316,7 @@
 <script type="module">
 import { envioDe, anticipoMinimoDe, transferenciaDe, importeDeComprobante, BANCOS } from '/venta.js';
 import { codigoDeDigitos } from '/code128.js';
-import { reconectarImpresora, conectarImpresora, impresoraLista, imprimirApartado, abrirCajon, soltarImpresora, explicarErrorUsb, errorImpresora } from '/impresora.js';
+import { reconectarImpresora, conectarImpresora, impresoraLista, imprimirApartado, abrirCajon, soltarImpresora, explicarErrorUsb, errorImpresora, enPractica, MENSAJE_PRACTICA } from '/impresora.js';
 
 const $ = (id) => document.getElementById(id);
 // Nombres, clientes y guías los escribe una persona: texto, nunca HTML.
@@ -694,6 +694,7 @@ let imprimiendo = false;
  */
 async function imprimirComprobante(c, { imprimir = true, desdeClic = false } = {}) {
   if (imprimiendo) return;
+  if (enPractica()) { if (imprimir) decir(c.aviso, MENSAJE_PRACTICA); return; }   // #821
   imprimiendo = true;
   let motivo = '';
   if (imprimir) decir(c.aviso, 'Imprimiendo comprobante…');

@@ -118,6 +118,24 @@ export const ESCENARIOS = [
     textos: ['Más', 'Marcar entrada', 'Empleado', 'Marcar', 'Entrada marcada.', 'La entrada ya estaba marcada hoy.'],
   },
   {
+    id: 'practicar-en-la-caja', categoria: 'dia', titulo: 'Quiero practicar en la caja sin hacer ventas de verdad',
+    palabras: ['práctica', 'practicar', 'aprender', 'ensayar', 'entrenar', 'capacitación', 'prueba', 'sandbox', 'simular', 'caja de práctica'],
+    pasos: [
+      'Pídele a gerencia la dirección de la caja de práctica y un PIN para entrar ahí.',
+      'Antes de tocar nada, mira arriba: debe decir «PRÁCTICA» entre rayas amarillas y negras, con el fondo amarillo. Si arriba está azul, es la caja de la tienda.',
+      'Cobra, cancela, devuelve o haz el corte como siempre: son las mismas pantallas y las mismas reglas.',
+      'Al cobrar en efectivo dice «Práctica: aquí se abriría el cajón.» y «Práctica: aquí saldría el ticket.»: no abras el cajón con la llave.',
+      'Para volver a empezar un ticket toca «Cancelar venta».',
+      'Al terminar, cierra esa pestaña y regresa a la caja de la tienda.',
+    ],
+    ojo: 'Nunca le cobres ahí a un cliente: esa venta no queda registrada en la tienda. La impresora y el cajón están bloqueados: si tocas «Abrir cajón» o «Reimprimir ticket», dice «Práctica: aquí no se imprime nada ni se abre el cajón.» Las ventas de práctica no se borran solas: se quedan ahí hasta que gerencia vuelva a cargar los datos. Si pides un descuento o tocas «Ayuda», a gerencia sí le llega un correo, marcado como de prueba: avísale antes.',
+    si_no: 'Si por error le cobraste a un cliente en la caja de práctica, avisa a gerencia antes de que el cliente se vaya.',
+    ver: ['entrar-con-pin', 'cobrar-efectivo', 'hacer-el-corte'],
+    pantalla: 'caja',
+    textos: [['srv-worker', 'PRÁCTICA'], 'Práctica: aquí se abriría el cajón.', 'Práctica: aquí saldría el ticket.', 'Cancelar venta', 'Abrir cajón', 'Reimprimir ticket',
+      ['impresora', 'Práctica: aquí no se imprime nada ni se abre el cajón.'], 'Ayuda'],
+  },
+  {
     id: 'impresora-no-conectada', categoria: 'dia', titulo: 'Abajo dice «Impresora no conectada»',
     palabras: ['impresora', 'usb', 'conectar', 'ticket no sale', 'sin impresora', 'epson', 'kinwodon', 'pos80'],
     pasos: [
@@ -1867,6 +1885,7 @@ export const MENSAJES = [
   ['hacer-el-corte', 'caja', 'No contaste efectivo:', 'El último corte de esta caja fue hace', 'Escribe el total contado en pesos', 'Revisa las piezas: solo números enteros.', 'Revisa el total de la terminal.', 'Escribe el total que dice la terminal de tarjetas'],
 
   // Aparatos, red y acceso
+  ['practicar-en-la-caja', 'impresora', 'Práctica: aquí no se imprime nada ni se abre el cajón.'],
   ['cajon-no-abre', 'caja', 'No se abrió el cajón', 'El cajón no abrió:', 'Sin impresora: abre el cajón con la llave.'],
   ['abrir-cajon', 'caja', 'El servidor no registró una apertura del cajón.'],
   ['impresora-no-conectada', 'impresora', 'Otra pestaña o programa la tiene abierta'],

@@ -822,7 +822,7 @@ import { abrirCamara } from '/camara.js';
 import { textoFaltaDolarones } from '/dolarones-faltan.js';   // CRE-01 (#1161)
 import {
   reconectarImpresora, conectarImpresora, impresoraLista, imprimirTicket, abrirCajon, explicarErrorUsb, errorImpresora,
-  imprimirCorte, imprimirRetiro, imprimirVale,
+  imprimirCorte, imprimirRetiro, imprimirVale, enPractica, MENSAJE_PRACTICA,
 } from '/impresora.js';
 import {
   renglonTicket, pintarDetalle, formularioPieza, formularioTodo, formularioCorreccion, comprobanteDevolucion, comprobanteCancelacion,
@@ -1301,7 +1301,7 @@ fetch('/api/yo').then((r) => r.json()).then(async ({ usuario, cajero }) => {
 }).catch(() => { /* sin red ni lista: se cobra sin atribuir */ });
 
 /* ---------- impresión remota: destino recordado y sin efectivo ---------- */
-const impresionRemota = () => !impresoraLista() && $('modo-remoto').checked;
+const impresionRemota = () => !enPractica() && !impresoraLista() && $('modo-remoto').checked;   // #821: en práctica ninguna caja imprime
 // Las estaciones son las cajas de la tienda (pintarCajas, mas arriba), sin otra lista.
 try { const g = localStorage.getItem('imprimir-en'); if (g && cajasConocidas().includes(g)) $('imprimir-en').value = g; } catch { /* se elige cada vez */ }
 $('imprimir-en').addEventListener('change', () => {
@@ -1310,7 +1310,7 @@ $('imprimir-en').addEventListener('change', () => {
 $('modo-remoto').addEventListener('change', pintar);
 function pintarImpresionRemota() {
   const remota = cobroIncierto?.cuerpo && cobroEnDuda({ idVenta, cobroIncierto }) ? !!cobroIncierto.cuerpo.imprimir_en : impresionRemota();   // en duda, lo del primer intento (#933)
-  $('opcion-impresion-remota').hidden = impresoraLista();
+  $('opcion-impresion-remota').hidden = enPractica() || impresoraLista();
   $('destino-impresion').hidden = !remota;
   $('modo-remoto').disabled = cobrando;
   $('imprimir-en').disabled = cobrando;
@@ -2505,10 +2505,14 @@ const avisoRojo = (texto) => { $('aviso').textContent = texto; $('aviso').style.
  * «Impresora no conectada»): una sola línea tranquila, y solo para el cajón. Con impresora que falló, cada cosa en rojo.
  */
 function textoFalla(clave) {
+  // #821: en práctica no se manda a nadie a abrir el cajón con la llave ni a reimprimir.
+  if (enPractica()) return { texto: clave === 'cajon' ? 'Práctica: aquí se abriría el cajón.' : 'Práctica: aquí saldría el ticket.', calmo: true };
   const sinImpresora = !errorImpresora() || errorImpresora() === 'no conectada';
   if (clave === 'cajon') return sinImpresora ? { texto: 'Sin impresora: abre el cajón con la llave.', calmo: true } : { texto: 'El cajón no abrió: ábrelo con la llave.' };
   return sinImpresora ? null : { texto: 'El ticket no se imprimió: reimprímelo desde Ventas de hoy.' };
 }
+/** Lo que se dice cuando algo no se imprimió; en práctica (#821), que ahí no se imprime, en vez de mandar a revisar la impresora. */
+const sinPapel = (texto) => (enPractica() ? MENSAJE_PRACTICA : texto);
 /** Agrega una falla al aviso del cobro `nodo`; si ya salió otro aviso, no se pega a ese (#817). */
 function pintarFalla({ texto, calmo }, nodo) {
   if ($('aviso').firstChild !== nodo) return;
@@ -3278,7 +3282,7 @@ async function reimprimirValeDeVenta(id, boton, aviso = $('aviso')) {
     if (!r.ok) throw new Error(vale.error || 'No se encontró el vale.');
     const impreso = await imprimirVale(vale);
     pintarImpresora();
-    aviso.textContent = impreso ? 'Vale reimpreso: mismo saldo y vencimiento.' : 'Revisa la impresora e intenta otra vez.';
+    aviso.textContent = impreso ? 'Vale reimpreso: mismo saldo y vencimiento.' : sinPapel('Revisa la impresora e intenta otra vez.');
   } catch (error) { aviso.textContent = error.message || 'Sin red: no se pudo traer el vale.'; }
   finally { boton.disabled = false; }
 }
@@ -3326,12 +3330,12 @@ async function enviarCupon(solicitar) {
     $('cupon-pin').value = '';
     const impreso = await imprimirVale(cuerpo.cupon);
     pintarImpresora();
-    if (!impreso) { aviso.textContent = 'El cupón quedó emitido pero no se imprimió: revisa la impresora y vuelve a tocar el botón (no se emite otro).'; return; }
+    if (!impreso && !enPractica()) { aviso.textContent = 'El cupón quedó emitido pero no se imprimió: revisa la impresora y vuelve a tocar el botón (no se emite otro).'; return; }
     idCuponManual = null;
     $('cupon-importe').value = '';
     $('cupon-motivo').value = '';
     aviso.style.color = '#1f7a4d';
-    aviso.textContent = `Cupón de ${dolares(cuerpo.cupon.importe)} impreso. Vence en 30 días.`;
+    aviso.textContent = impreso ? `Cupón de ${dolares(cuerpo.cupon.importe)} impreso. Vence en 30 días.` : `Cupón de ${dolares(cuerpo.cupon.importe)} emitido. ${MENSAJE_PRACTICA}`;
   } catch (error) {
     $('cupon-pin').value = '';
     aviso.textContent = error.message || 'Sin red: no se pudo emitir el cupón.';
@@ -3354,7 +3358,7 @@ $('cupon-pedidos').addEventListener('click', async (e) => {
       await revisarDevoluciones();
     } else {
       const cupon = await traerCupon({ id: imprimirCupon, tipo: 'cupon' });
-      aviso.textContent = cupon && await imprimirVale(cupon) ? 'Cupón impreso.' : 'Revisa la impresora e intenta otra vez.';
+      aviso.textContent = cupon && await imprimirVale(cupon) ? 'Cupón impreso.' : sinPapel('Revisa la impresora e intenta otra vez.');
       pintarImpresora();
     }
   } catch { aviso.textContent = 'Sin red: intenta otra vez.'; }
@@ -3485,7 +3489,7 @@ $('ticket-contenido').addEventListener('click', async (e) => {
 
   // Recuperación manual del papel original, incluido su vale, tras fallar el USB.
   if (d.imprimirTicket !== undefined) {
-    if (!impresoraLista()) { $('ticket-aviso').textContent = 'Conecta la impresora para reimprimir.'; return; }
+    if (!impresoraLista()) { $('ticket-aviso').textContent = sinPapel('Conecta la impresora para reimprimir.'); return; }
     boton.disabled = true;
     try {
       const r = await fetch(`/api/ventas/${ticketAbierto.id}?imprimir=1`);
@@ -3658,7 +3662,7 @@ $('ticket-contenido').addEventListener('click', async (e) => {
       const r = await fetch(`/api/ventas/${ticketAbierto.id}/cupon/${encodeURIComponent(d.reimprimirCupon)}`, { method: 'POST' });
       const cupon = await r.json();
       if (!r.ok) throw new Error(cupon.error || 'No se encontró el cupón.');
-      $('ticket-aviso').textContent = (await imprimirVale(cupon)) ? 'Cupón reimpreso: mismo código, saldo y vencimiento.' : 'Revisa la impresora e intenta otra vez.';
+      $('ticket-aviso').textContent = (await imprimirVale(cupon)) ? 'Cupón reimpreso: mismo código, saldo y vencimiento.' : sinPapel('Revisa la impresora e intenta otra vez.');
     } catch (error) { $('ticket-aviso').textContent = error.message || 'Sin red: no se pudo traer el cupón.'; }
     finally { boton.disabled = false; pintarImpresora(); }
     return;
@@ -3721,10 +3725,10 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     await ticketAlDia(ticketId);
     const impreso = await imprimirVale(cuerpo.cupon);
     pintarImpresora();
-    avisoTicket(ticketId, `Cupón de ${dolares(cuerpo.cupon.importe)} ${impreso ? 'impreso' : 'listo, pero no se imprimió: usa «Reimprimir cupón»'}.`
+    avisoTicket(ticketId, `Cupón de ${dolares(cuerpo.cupon.importe)} ${impreso ? 'impreso' : enPractica() ? 'listo' : 'listo, pero no se imprimió: usa «Reimprimir cupón»'}.`
       + ' No sale dinero del cajón: regresa la pieza al anaquel y entrega el cupón.'
       + ((cuerpo.dolarones_cuenta ?? cuerpo.dolarones) ? ` Los ${dolares(cuerpo.dolarones_cuenta ?? cuerpo.dolarones)} pagados con Dolarones regresaron al socio.` : '')
-      + (cuerpo.cupon_papel ? ` Los ${dolares(cuerpo.cupon_papel)} que pagó el cupón anterior van en este cupón nuevo.` : ''), impreso ? '#1f7a4d' : '#D72B32');
+      + (cuerpo.cupon_papel ? ` Los ${dolares(cuerpo.cupon_papel)} que pagó el cupón anterior van en este cupón nuevo.` : '') + (enPractica() ? ` ${MENSAJE_PRACTICA}` : ''), enPractica() || impreso ? '#1f7a4d' : '#D72B32');
     await cargarTickets();
     await actualizarCorte();
     await cargarCatalogo();
@@ -4016,8 +4020,8 @@ async function imprimirComprobante(datos, aviso = $('ticket-aviso')) {
   const ok = await imprimirDevolucion(datos);
   aviso.textContent = `${aviso.textContent} ${ok
     ? 'Comprobante impreso: que lo firme el cliente y guárdalo con el corte.'
-    : `No se imprimió el comprobante (${errorImpresora() || 'impresora no conectada'}). Conéctala y usa «Imprimir comprobante».`}`.trim();
-  if (!ok) aviso.style.color = '#D72B32';
+    : sinPapel(`No se imprimió el comprobante (${errorImpresora() || 'impresora no conectada'}). Conéctala y usa «Imprimir comprobante».`)}`.trim();
+  if (!ok && !enPractica()) aviso.style.color = '#D72B32';
   pintarImpresora();
 }
 
@@ -4134,6 +4138,7 @@ for (const boton of document.querySelectorAll('#botones-cobro button')) {
 // que abrir aunque no haya red) y deja quien y cuando en /reportes: se encola
 // como una venta y sincronizar() la manda.
 async function abrirCajonRegistrado(aviso) {
+  if (enPractica()) { aviso.textContent = MENSAJE_PRACTICA; aviso.style.color = '#5b6478'; return; }   // #821
   if (impresionRemota()) { aviso.textContent = 'El cajón no se abre a distancia.'; return; }
   const abierto = await abrirCajon();
   aviso.textContent = abierto ? 'Cajón abierto.' : `No se abrió el cajón: ${errorImpresora() || 'la impresora no está conectada'}.`;
@@ -4518,7 +4523,7 @@ $('corte-registrar').addEventListener('click', async () => {
     $('corte-paso-resultado').hidden = false;
     const impreso = await imprimirCorte(corte);
     pintarImpresora();
-    $('corte-aviso-resultado').textContent = impreso ? '' : 'No se imprimió: revisa la impresora y usa «Imprimir otra vez».';
+    $('corte-aviso-resultado').textContent = impreso ? '' : sinPapel('No se imprimió: revisa la impresora y usa «Imprimir otra vez».');
     actualizarCorte();
   } catch {
     // El id se conserva: reintentar manda el mismo corte, no uno nuevo.
@@ -4531,7 +4536,7 @@ $('corte-imprimir').addEventListener('click', async () => {
   if (!ultimoCorte) return;
   const impreso = await imprimirCorte(ultimoCorte);
   pintarImpresora();
-  $('corte-aviso-resultado').textContent = impreso ? '' : 'No se imprimió: revisa la impresora.';
+  $('corte-aviso-resultado').textContent = impreso ? '' : sinPapel('No se imprimió: revisa la impresora.');
 });
 
 $('corte-reimprimir').addEventListener('click', async () => {
@@ -4543,7 +4548,7 @@ $('corte-reimprimir').addEventListener('click', async () => {
     pintarImpresora();
     $('corte-aviso').textContent = impreso
       ? `Reimpreso el corte de ${new Date(corte.hasta).toLocaleString('es-MX')}.`
-      : 'No se imprimió: revisa la impresora.';
+      : sinPapel('No se imprimió: revisa la impresora.');
   } catch {
     $('corte-aviso').textContent = 'Sin red: no se pudo traer el último corte.';
   }
@@ -4739,6 +4744,11 @@ document.addEventListener('visibilitychange', imprimirPendientes);
 $('abrir-impresion-fallida').addEventListener('click', () => abrirTicket($('abrir-impresion-fallida').dataset.folio));
 
 function pintarImpresora() {
+  if (enPractica()) {   // #821: sin «Conectar impresora» y sin error que atender
+    $('impresora-estado').textContent = 'Práctica: sin impresora';
+    pintarImpresionRemota();
+    return pintarAvisos({ impresora: 'aviso' });
+  }
   const lista = impresoraLista();
   const error = errorImpresora();
   // El error se queda a la vista hasta el siguiente ticket bueno: sin esto la
