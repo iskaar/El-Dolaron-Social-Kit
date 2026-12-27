@@ -133,6 +133,22 @@ Punto de partida: `claude-haiku-4-5`, decidido con la prueba del paso 3. Desde e
 
 Un análisis fallido deja la fila en `error` con su foto intacta. Nunca se borra una foto por un fallo de análisis.
 
+### Descripción de cada pieza (Issue #723): por ahora, solo muestras
+
+Decisión de Isaac (26/12/2026): qué es la pieza y para qué sirve, en 2 a 4 líneas, con el mismo modelo que lee las fotos, y primero 20
+muestras para revisar la redacción y el costo real.
+
+- **Dónde**: `/cm` › Descripciones › «Generar 20 muestras», solo gerencia. `POST /api/cm/descripciones` con `{"corrida": "<uuid>"}` genera hasta
+  20 por toque y `GET` devuelve la última corrida. El mismo `corrida` repetido no genera ni cobra otra vez; con una corrida en curso, otro id
+  recibe 409. Siempre usa Claude, aunque `/cm` tenga elegido Gemini para el análisis.
+- **De dónde sale el texto**: nombre, marca, categoría y talla de la pieza, el texto del `manifiesto` por UPC si lo hay y la foto propia. El
+  precio no se manda. `app/src/descripciones.ts` descarta lo que hable de precio, contacto, condición de la pieza (en cualquier grado, porque
+  el grado puede bajar después) o salud.
+- **Dónde queda**: `productos.descripcion` y `productos.descripcion_estado` (migración 127): `borrador`, `ia` (aprobada) o `persona`, que la
+  IA no pisa. Los tokens de la última corrida quedan en `config.descripciones_muestra`.
+- **Nadie más la lee**: ni el catálogo público, ni el portal, ni Mercado Libre, y la captura no la genera. Eso espera a que Isaac apruebe las
+  muestras.
+
 ## La impresora manda en la etiqueta
 
 > Reemplazada el 2026-09-20: **AIYIN AE240 BT**, térmica, Bluetooth, rollo de **2 × 1 in

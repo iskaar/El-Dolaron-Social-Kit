@@ -3524,9 +3524,10 @@ export default {
         // El tope de retiros sin aprobacion (#846) es politica de efectivo: lo ve el dueno, no quien captura ni FEP.
         // Lo mismo la linea de ventas de cada tienda y los valores del bono (#930): con ellas y el porcentaje de /retos se despejaria la venta de la tienda.
         // Y el reto de bultos (#1059): la persona, el periodo y el premio son solo de gerencia y de esa persona (por /api/retos/mios).
+        // Las muestras de descripciones (#723) se ven solo en /cm.
         if (!usuario?.roles.includes('dueno')) {
           delete config[CLAVE_TOPE_RETIRO];
-          for (const clave of Object.keys(config)) if (/^(?:bono_(?:tienda|d)_|reto_bultos_|reto_d_bultos$|env_)/.test(clave)) delete config[clave];
+          for (const clave of Object.keys(config)) if (/^(?:bono_(?:tienda|d)_|reto_bultos_|reto_d_bultos$|descripciones_|env_)/.test(clave)) delete config[clave];
         }
         return json(config);
       }
