@@ -209,8 +209,29 @@ export function permitidaParaVendedor(pathname: string, metodo: string): boolean
   return (pathname === '/api/borradores' || pathname === '/api/borradores/upc') && metodo === 'POST';
 }
 
-const FRANJA_SANDBOX = `<div style="background:#D72B32;color:#fff;text-align:center;font:700 14px system-ui,sans-serif;padding:6px">
+/** Todo ticket que se abre en una pantalla del sandbox (la caja, /reportes) dice que es de práctica (#821). */
+const TICKET_PRACTICA = `.ventana-ticket::before { content: 'TICKET DE PRÁCTICA (SANDBOX) · no es una venta real'; display: block;
+    background: #FFC400; color: #1a1f2b; font: 800 15px system-ui, sans-serif; text-align: center; padding: 6px 20px; }`;
+const FRANJA_SANDBOX = `<style>${TICKET_PRACTICA}</style><div style="background:#D72B32;color:#fff;text-align:center;font:700 14px system-ui,sans-serif;padding:6px">
   SANDBOX · solo pruebas: aquí no se cobra de verdad ni se registran socios reales</div>`;
+/**
+ * Caja de práctica (#821): la caja del sandbox se distingue de la real a simple vista. La marca no se va al desplazarse, y cada ventana lleva la
+ * suya porque un <dialog> modal tapa la página. Los botones conservan su color: lo que se practica es lo mismo que en la tienda.
+ */
+const RUTA_CAJA = /^\/caja(?:\.html)?\/?$/;
+const FRANJA_PRACTICA = `<style>
+  ${TICKET_PRACTICA}
+  body { background: #FFE9A8; }
+  #practica, body header { background: #5C3A00; }
+  #practica { position: sticky; top: 0; z-index: 30; flex: none; text-align: center; padding: 3px 0;
+    background: repeating-linear-gradient(-45deg, #1a1f2b 0 14px, #FFC400 14px 28px); }
+  #practica span { display: inline-block; background: #FFC400; color: #1a1f2b; font: 700 14px/1.3 system-ui, sans-serif; padding: 1px 14px; }
+  #practica b { font-size: 17px; letter-spacing: .08em; }
+  dialog::before { content: 'PRÁCTICA (SANDBOX) · nada de esto es una venta real'; display: block; position: sticky; top: -18px; z-index: 2;
+    margin: -18px -20px 12px; background: #FFC400; color: #1a1f2b; font: 800 15px system-ui, sans-serif; text-align: center; padding: 6px 20px; }
+  dialog::backdrop, #dlg-dolarones::backdrop { background: #5C3A00B3; }
+  #dialogo-cajero::backdrop { background: #5C3A00 !important; }
+</style><div id="practica" role="note"><span><b>PRÁCTICA</b> · SANDBOX: ninguna venta es real; sin impresora ni cajón</span></div>`;
 
 const ESTADOS_FISICOS = new Set(ESTADOS.map(([estado]) => estado));
 
@@ -3200,6 +3221,13 @@ export function origenPermitido(request: Request, url: URL): boolean {
   return sitio === null || sitio === 'same-origin' || sitio === 'none';
 }
 
+function sinCondicion(request: Request): Request {
+  const headers = new Headers(request.headers);
+  headers.delete('if-none-match');
+  headers.delete('if-modified-since');
+  return new Request(request, { headers });
+}
+
 /** #1161: las pantallas del personal solo se muestran dentro de un marco propio (la caja abre /socios así). */
 function sinMarcoAjeno(pantalla: Response): Response {
   const respuesta = new Response(pantalla.body, pantalla);
@@ -3876,18 +3904,31 @@ export default {
 
       // Todo lo demas son las pantallas, servidas por el Worker para que el
       // filtro de arriba alcance tambien a los HTML.
-      let pantalla = await env.ASSETS.fetch(request);
+      const sandbox = env.AMBIENTE === 'sandbox';
+      // En el sandbox se pide siempre la pantalla completa: con un 304 el navegador usaría su copia, escrita con las marcas de un despliegue anterior (#821).
+      let pantalla = await env.ASSETS.fetch(sandbox ? sinCondicion(request) : request);
+      if (sandbox) {
+        // #821: ninguna pantalla del sandbox alcanza la impresora, el cajón ni la etiquetera, aunque el navegador recuerde el permiso.
+        pantalla = new Response(pantalla.body, pantalla);
+        pantalla.headers.set('permissions-policy', 'usb=(), serial=(), bluetooth=(), hid=()');
+      }
       if (/^\/marketplace(?:\.html)?\/?$/.test(pathname)) {
         pantalla = new Response(pantalla.body, pantalla);
         pantalla.headers.set('cache-control', 'no-store');
       }
       // Los precios llegan del servidor; solo sandbox lleva la franja de pruebas.
       if (pantalla.headers.get('content-type')?.includes('text/html')
-          && (env.AMBIENTE === 'sandbox' || (capturaRopaDisponible(env) && /^\/captura(?:\.html)?\/?$/.test(pathname)))) {
-        return sinMarcoAjeno(new HTMLRewriter()
+          && (sandbox || (capturaRopaDisponible(env) && /^\/captura(?:\.html)?\/?$/.test(pathname)))) {
+        const enCaja = RUTA_CAJA.test(pathname);
+        const cambios = new HTMLRewriter();
+        if (sandbox) {
+          cambios.on('html', { element: (e) => { e.setAttribute('data-ambiente', 'sandbox'); } });   // lo lee enPractica() en impresora.js
+          if (enCaja) cambios.on('head > title', { element: (e) => { e.prepend('PRÁCTICA · '); } });
+        }
+        return sinMarcoAjeno(cambios
           .on('body', { element: (e) => {
             e.setAttribute('data-precios-ropa', JSON.stringify(PRECIOS_ROPA));
-            if (env.AMBIENTE === 'sandbox') e.prepend(FRANJA_SANDBOX, { html: true });
+            if (sandbox) e.prepend(enCaja ? FRANJA_PRACTICA : FRANJA_SANDBOX, { html: true });
           } })
           .transform(pantalla));
       }
