@@ -163,10 +163,32 @@ export async function aprobadorConPin(env: Env, solicitante: string, aprobador: 
   return { por };
 }
 
-/** Una fila de aprobacion del dueno; tipo 'devolucion' es la de devolver dinero de una pieza (devoluciones.ts, #837). */
+/**
+ * Los cupones pedidos a gerencia (#1241) valen solo el día de la tienda en que se pidieron: los de días anteriores que nadie resolvió se cierran aquí,
+ * y su ticket deja de estar frenado. Lo llaman las listas (caja y gerencia) y quien vuelve a pedir uno; usa el índice (estado, creado_en).
+ */
+export const CUPON_VENCIDO = 'Pasó el día y gerencia no respondió: vuelve a pedirlo.';
+export const vencerCupones = (env: Env) => env.DB.prepare(
+  `update solicitudes set estado = 'rechazada', resuelto_en = ?, resuelto_por = 'vencida', datos = json_set(datos, '$.rechazo', ?)
+   where estado = 'pendiente' and creado_en < ? and (tipo = 'cupon' or (tipo = 'devolucion' and json_extract(datos, '$.en_cupon') = 1))`,
+).bind(new Date().toISOString(), CUPON_VENCIDO, delDia(hoyTienda())[0]).run();
+
+/**
+ * Aprueba la solicitud DENTRO del lote que emite el cupón (#1241): si ya no está pendiente, `estado` queda en null, viola el NOT NULL y el lote entero
+ * revierte. Así nunca hay un cupón sin su aprobación ni una aprobada sin su cupón. `yaResuelta` reconoce ese error.
+ */
+export const aprobarEnLote = (env: Env, id: string, por: string, ahora: string) => env.DB.prepare(
+  `update solicitudes set estado = case when estado = 'pendiente' then 'aprobada' else null end, resuelto_en = ?, resuelto_por = ? where id = ?`,
+).bind(ahora, por, id);
+export const yaResuelta = (error: unknown) => String(error).includes('solicitudes.estado');
+export const rechazarSolicitud = async (env: Env, id: string, por: string, rechazo: string | null): Promise<boolean> => (await env.DB.prepare(
+  `update solicitudes set estado = 'rechazada', resuelto_en = ?, resuelto_por = ?, datos = json_set(datos, '$.rechazo', ?) where id = ? and estado = 'pendiente'`,
+).bind(new Date().toISOString(), por, rechazo, id).run()).meta.changes > 0;
+
+/** Una fila de aprobacion del dueno; tipo 'devolucion' es la de devolver dinero de una pieza (devoluciones.ts, #837) o, con `en_cupon`, piezas en cupón fuera de plazo (#1241). */
 export const insertarSolicitud = (
   env: Env, id: string, correo: string, nombre: string, motivo: string, datos: object, ahora: string,
-  resuelta: string | null, tipo: 'cancelacion' | 'devolucion' = 'cancelacion',
+  resuelta: string | null, tipo: 'cancelacion' | 'devolucion' | 'cupon' = 'cancelacion',
 ) =>
   env.DB.prepare(
     `insert into solicitudes (id, tipo, correo, nombre, justificacion, datos, estado, creado_en, resuelto_en, resuelto_por)
@@ -305,11 +327,12 @@ export async function resolverCancelacion(env: Env, id: string, aprobar: boolean
 
 /** Para /avisos y /cuentas: las cancelaciones y devoluciones de dinero esperando al dueno, con lo que hace falta para decidir. */
 export async function listarCancelaciones(env: Env): Promise<Response> {
+  await vencerCupones(env);
   // #1161 (DIN-09): de qué tienda y caja saldría el dinero y cuánto: la devolución, lo que dice la solicitud; la cancelación, lo que queda por devolver.
   const { results } = await env.DB.prepare(
     `select s.id, s.tipo, s.correo, s.nombre, s.justificacion as motivo, s.creado_en,
        json_extract(s.datos, '$.resumen') as resumen, json_extract(s.datos, '$.venta_id') as venta_id, v.total, v.creado_en as venta_creado_en,
-       json_extract(s.datos, '$.caja') as caja, json_extract(s.datos, '$.tienda') as tienda,
+       json_extract(s.datos, '$.caja') as caja, json_extract(s.datos, '$.tienda') as tienda, json_extract(s.datos, '$.en_cupon') as en_cupon,
        case when s.tipo = 'devolucion' then json_extract(s.datos, '$.dinero') else v.total - v.dolarones - v.devuelto end as por_devolver
      from solicitudes s left join ventas v on v.id = json_extract(s.datos, '$.venta_id')
      where s.tipo in ('cancelacion', 'devolucion') and s.estado = 'pendiente' order by s.creado_en`,

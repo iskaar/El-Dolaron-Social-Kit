@@ -61,6 +61,10 @@
     <button id="activar-push" type="button" class="relleno">Activar notificaciones</button>
     <div id="push-estado" role="status"></div>
   </div>
+  <section id="cupones" class="grupo" hidden>
+    <h2 id="t-cupones"></h2>
+    <div id="l-cupones" aria-live="polite"></div>
+  </section>
   <section id="descuentos" class="grupo" hidden>
     <h2 id="t-descuentos"></h2>
     <div id="l-descuentos" aria-live="polite"></div>
@@ -265,10 +269,21 @@ function filaDescuento(s) {
   ], aprobarRechazar(s));
 }
 
+// Cupón de Dolarones de monto libre (#1241): al aprobar se emite y se imprime en la caja que lo pidió.
+function filaCupon(s) {
+  return tarjeta(s.id, null, [
+    h('div', { class: 'nombre' }, `${s.nombre || s.correo} pide un cupón de ${(s.importe / 100).toLocaleString('es-MX')} D`),
+    h('div', { class: 'nota' }, `${s.correo} · pidió ${fecha(s.creado_en)}`),
+    h('div', {}, `${s.tienda_nombre} · ${s.caja}`),
+    h('div', { class: 'motivo' }, s.motivo),
+  ], aprobarRechazar(s));
+}
+
 function filaCancelacion(s) {
   const devolucion = s.tipo === 'devolucion';   // #837: devolver dinero de una pieza; al aprobar se devuelve exactamente lo que dice la solicitud
   return tarjeta(s.id, null, [
-    h('div', { class: 'nombre' }, devolucion ? `${s.nombre || s.correo} pide devolver dinero de una pieza` : `${s.nombre || s.correo} pide cancelar una venta`),
+    h('div', { class: 'nombre' }, s.en_cupon ? `${s.nombre || s.correo} pide devolver en cupón una compra de más de 7 días`
+      : devolucion ? `${s.nombre || s.correo} pide devolver dinero de una pieza` : `${s.nombre || s.correo} pide cancelar una venta`),
     h('div', { class: 'nota' }, `${s.correo} · pidió ${fecha(s.creado_en)}`),
     devolucion ? h('div', {}, h('b', {}, s.resumen ?? 'una pieza')) : null,
     h('div', {}, `Ticket ${String(s.venta_id ?? '').slice(0, 8)} · `, h('b', {}, s.total == null ? '—' : pesos(s.total)),
@@ -351,6 +366,7 @@ function filaSinEtiqueta(s) {
 }
 
 const SECCIONES = {
+  cupones: { url: '/api/solicitudes/cupones', titulo: 'Cupones por aprobar', fila: filaCupon },
   descuentos: { url: '/api/solicitudes/descuentos', titulo: 'Descuentos por aprobar', fila: filaDescuento },
   cancelaciones: { url: '/api/solicitudes/cancelaciones', titulo: 'Cancelaciones y devoluciones por aprobar', fila: filaCancelacion },
   // acceso viene dentro de /api/cuentas (ahí también están los usuarios; aquí solo importan las solicitudes)

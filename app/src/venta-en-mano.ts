@@ -35,9 +35,12 @@ const SOLO_FOLIO = 'not exists (select 1 from conteo_ajustes where id = ?)';
 // Binds: pieza, pieza (apartado y orden de Mercado Libre) y pieza (cancelación). Las comparte la venta de un bulto sellado (#1082).
 const SIN_APARTADO_NI_ML = `not exists (select 1 from pedido_lineas pl join pedidos pe on pe.id = pl.pedido_id where pl.producto_id = ? and pe.estado = 'apartado')
   and not exists (select 1 from ml_ventas where producto_id = ? and estado in ('recibida', 'descontada') and atendida_en = '')`;
+// Una devolución dice su pieza en `linea_id` (dinero) o en `lineas` (en cupón, #1241).
+const SOBRE_LA_LINEA = `(s.tipo = 'cancelacion' or (s.tipo = 'devolucion' and (l.id = json_extract(s.datos, '$.linea_id')
+        or exists (select 1 from json_each(s.datos, '$.lineas') where json_extract(json_each.value, '$.linea') = l.id))))`;
 const SIN_CANCELACION = `not exists (select 1 from solicitudes s join venta_lineas l on l.venta_id = json_extract(s.datos, '$.venta_id')
     where s.estado = 'pendiente' and l.producto_id = ?
-      and (s.tipo = 'cancelacion' or (s.tipo = 'devolucion' and l.id = json_extract(s.datos, '$.linea_id'))))`;
+      and ${SOBRE_LA_LINEA})`;
 export const LIBRE_SQL = `${SOLO_FOLIO}
   and ${SIN_APARTADO_NI_ML}
   and ${enCaminoSql('?')} = 0
@@ -101,10 +104,10 @@ export async function validarEnMano(
       // #1134: una caja de mayoreo no se recibe; sus piezas están retenidas hasta que la caja se venda o regrese a piso.
       if (bulto?.destino === DESTINO_MAYOREO) return rechazo(`${nombre}: Está en la caja de Mayoreo ${bulto.folio} y se vende con ella, no suelta. Avisa al encargado.`);
       if (bulto?.folio) return rechazo(`${nombre}: Va en el bulto ${bulto.folio}: recíbelo primero en «Bultos».`);
-      const pendiente = await env.DB.prepare(`select s.tipo from solicitudes s join venta_lineas l on l.venta_id = json_extract(s.datos, '$.venta_id')
+      const pendiente = await env.DB.prepare(`select s.tipo, json_extract(s.datos, '$.en_cupon') as en_cupon from solicitudes s join venta_lineas l on l.venta_id = json_extract(s.datos, '$.venta_id')
         where s.estado = 'pendiente' and l.producto_id = ?
-          and (s.tipo = 'cancelacion' or (s.tipo = 'devolucion' and l.id = json_extract(s.datos, '$.linea_id'))) limit 1`).bind(p.producto_id).first<{ tipo: string }>();
-      if (pendiente) return rechazo(`${nombre}: Hay una ${pendiente.tipo === 'devolucion' ? 'devolución de dinero' : 'cancelación'} pendiente de una venta de esta pieza: espera la respuesta de gerencia.`);
+          and ${SOBRE_LA_LINEA} limit 1`).bind(p.producto_id).first<{ tipo: string; en_cupon: number | null }>();
+      if (pendiente) return rechazo(`${nombre}: Hay una ${pendiente.tipo === 'devolucion' ? (pendiente.en_cupon ? 'devolución en cupón' : 'devolución de dinero') : 'cancelación'} pendiente de una venta de esta pieza: espera la respuesta de gerencia.`);
     }
     marcas.push({ producto_id: p.producto_id, codigo: pieza.codigo, nombre: pieza.nombre, cantidad: p.cantidad, esperado, faltante: p.cantidad - esperado, motivo,
       otras: await registradaEnOtras(env, tienda, p.producto_id) });

@@ -52,7 +52,7 @@ const contexto = (documento: unknown) => runInNewContext(
   `${entre('function pedirAprobacionCupon(', '/* ---------- devoluciones de dinero')}
    ({ pedirAprobacionCupon, aprobacionCupon })`,
   { document: documento, escapar: (t: string) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`) },
-) as { pedirAprobacionCupon: (f: any, c: any) => void; aprobacionCupon: (f: any) => Record<string, string> };
+) as { pedirAprobacionCupon: (f: any, c: any, d: any) => void; aprobacionCupon: (f: any) => Record<string, string> };
 
 test('sin aprobación pedida el cupón se manda exactamente como antes: sin aprobador ni PIN', () => {
   const { form, documento } = formulario();
@@ -65,7 +65,7 @@ test('el servidor pide aprobación: salen quién aprueba y el PIN con el aviso, 
   pedirAprobacionCupon(form, {
     error: 'Esta compra tiene más de 7 días: devolverla en cupón necesita la aprobación del supervisor o de gerencia.',
     duenos: [{ correo: 'sup@prueba.mx', nombre: 'Sara' }, { correo: 'otro@prueba.mx', nombre: '' }],
-  });
+  }, { cuponLinea: '7' });
   assert.equal(form.hijos.length, 1);
   const html = form.hijos[0].innerHTML;
   assert.match(html, /más de 7 días/);
@@ -73,21 +73,23 @@ test('el servidor pide aprobación: salen quién aprueba y el PIN con el aviso, 
   assert.match(html, /<option value="otro@prueba.mx">otro@prueba.mx<\/option>/);
   assert.match(html, /type="password"[^>]*maxlength="6"|maxlength="6"[^>]*type="password"/);
   assert.match(html, /toca «Devolver en cupón» otra vez/);
+  assert.match(html, /<button type="button"[^>]*data-solicitar-cupon data-cupon-linea="7">Enviar a gerencia</);   // #1241: a distancia, para la misma pieza
   assert.equal(form.querySelector('.pin-cupon').enfocado, 1);
   form.querySelector('.pin-cupon').value = '735190';
   form.querySelector('.aprobador-cupon').value = 'sup@prueba.mx';
   assert.deepEqual({ ...aprobacionCupon(form) }, { aprobador: 'sup@prueba.mx', pin: '735190' });
   // Un segundo rechazo reemplaza el bloque, no lo duplica.
-  pedirAprobacionCupon(form, { error: 'x', duenos: [{ correo: 'sup@prueba.mx', nombre: 'Sara' }] });
+  pedirAprobacionCupon(form, { error: 'x', duenos: [{ correo: 'sup@prueba.mx', nombre: 'Sara' }] }, { cuponLinea: '7' });
   assert.equal(form.hijos.length, 1);
 });
 
 test('sin nadie con PIN lo dice y no ofrece campos que no sirven; el error del servidor sale escapado', () => {
   const { form, documento } = formulario();
   const { pedirAprobacionCupon, aprobacionCupon } = contexto(documento);
-  pedirAprobacionCupon(form, { error: '<b>x</b>', duenos: [] });
+  pedirAprobacionCupon(form, { error: '<b>x</b>', duenos: [] }, { cuponTodo: '' });
   const html = form.hijos[0].innerHTML;
   assert.match(html, /Nadie con permiso tiene PIN/);
+  assert.match(html, /data-solicitar-cupon data-cupon-todo>Enviar a gerencia</);   // sin PIN todavía se puede pedir a distancia
   assert.doesNotMatch(html, /<b>x/);
   assert.equal(form.querySelector('.pin-cupon'), null);
   assert.deepEqual({ ...aprobacionCupon(form) }, {});
@@ -99,12 +101,12 @@ test('el manejador del cupón: manda el aprobador y el PIN con el MISMO id, atie
   const desde = manejador.indexOf('r.status === 403 && cuerpo.requiere_aprobacion');
   assert.ok(desde > 0, 'falta el caso 403 en el manejador del cupón');
   const caso403 = manejador.slice(desde, manejador.indexOf('    if (!r.ok) {', desde));
-  assert.match(caso403, /pedirAprobacionCupon\(form, cuerpo\);\s+return;/);
+  assert.match(caso403, /pedirAprobacionCupon\(form, cuerpo, d\);\s+return;/);
   assert.match(caso403, /b\.disabled = false/);                                   // los botones se liberan para tocar «Devolver en cupón» otra vez
   assert.doesNotMatch(caso403, /idCancelacion = null|abrirTicket|cambiarTicket/);   // el id sigue vivo: el reintento es el mismo cupón
   // El PIN equivocado se borra y el campo vuelve a tener el foco.
   const fallo = manejador.slice(manejador.indexOf('    if (!r.ok) {', desde));
   assert.match(fallo.slice(0, fallo.indexOf('return;')), /pin-cupon'\)\.value = ''/);
-  // Ningún botón nuevo: el Enter del lector no puede disparar nada.
-  assert.doesNotMatch(entre('function pedirAprobacionCupon(', '/* ---------- devoluciones de dinero'), /<button/);
+  // El único botón nuevo es «Enviar a gerencia» (#1241) y es type="button": el Enter del lector, con el foco en el PIN, no lo dispara.
+  assert.deepEqual(entre('function pedirAprobacionCupon(', '/* ---------- devoluciones de dinero').match(/<button[^>]{0,40}/g)?.map((b) => b.startsWith('<button type="button"')), [true]);
 });
