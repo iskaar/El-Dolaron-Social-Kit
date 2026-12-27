@@ -26,6 +26,7 @@ test('ADM-10: la tarjeta «Avisos» cuenta todo lo de /api/avisos, también en u
     traspasos: [{ acciones: ['mandar'] }, { acciones: [] }, { acciones: ['llego'] }], recolecciones: [{}], whatsapp: 3, chat: 812 };
   assert.equal(contarAvisos(sucursal), 1 + 2 + 2 + 1 + 3, 'el id del chat no es un conteo; el traspaso sin acción no cuenta');
   assert.equal(contarAvisos({ ventas_ml: [{}, {}] }), 2, 'servidor viejo: solo ML');
+  assert.equal(contarAvisos({ ventas_ml: [{}], preguntas_ml: [{}, {}] }), 3, '#566: también las preguntas de ML por contestar');
   assert.equal(contarAvisos({}), 0);
   assert.equal(contarAvisos(), 0);
   assert.match(portada, /import\('\/avisos-conteo\.js'\)/);

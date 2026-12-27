@@ -428,7 +428,7 @@ export async function iniciar(ctx) {
   }
   async function recorte(p,contenedor){
     try{const d=await api('/api/recortes');if(abierta!==p)return;const r=d.find(x=>x.id===p.id);if(!r)return;
-      const c=nodo('div'),par=nodo('div',undefined,'recorte-par');for(const[src,t]of [[`/api/foto/${p.id}`,'Foto original'],[`/api/recortes/${p.id}/imagen`,'Recorte']]){const img=nodo('img');img.src=src;img.alt=t;par.append(img);}c.append(nodo('h3','Recorte'),par,nodo('p',r.recorte_estado==='error'?'■ Con error':r.recorte_revision==='ok'?'✓ Aprobado':'▲ Revisa el recorte'));
+      const c=nodo('div'),par=nodo('div',undefined,'recorte-par');for(const[src,t]of [[`/api/foto/${p.id}?propia=1`,'Foto original'],[`/api/recortes/${p.id}/imagen`,'Recorte']]){const img=nodo('img');img.src=src;img.alt=t;par.append(img);}c.append(nodo('h3','Recorte'),par,nodo('p',r.recorte_estado==='error'?'■ Con error':r.recorte_revision==='ok'?'✓ Aprobado':'▲ Revisa el recorte'));
       if(puedeEditar)for(const[accion,t]of [['aprobar','El recorte está bien'],['reintentar','Reintentar recorte'],['original','Usar foto original']])c.append(boton(t,async()=>{await api(`/api/recortes/${p.id}/${accion}`,{});await abrir(p);mensaje('Recorte actualizado','ok');}));contenedor.append(c);
     }catch(e){if(e.status!==403&&e.status!==404)mensaje(e.message,'aviso');}
   }

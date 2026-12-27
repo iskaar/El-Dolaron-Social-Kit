@@ -14,6 +14,7 @@ import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
 import { sumarMeses } from './dolarones.ts';
 import { conciliarSeguro, iguales } from './mercadolibre.ts';
 import { VENDIBLE } from './catalogo.ts';
+import { OFICIAL_PRIMERO } from './foto-oficial.ts';
 import { sentenciasVale } from './vales.ts';
 import { envioDe, anticipoMinimoDe, ANTICIPO, viernesDeEnvio, claveRastreoDe } from '../public/venta.js';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
@@ -110,7 +111,7 @@ interface LineaPedido {
 
 /**
  * El paquete conserva el precio pactado; recoger mantiene el precio de catálogo de #269, salvo lo pagado en línea (#1118, R19: se entrega al precio pagado).
- * `conFoto` (#1001, «Mis ventas»): cada línea trae además la ruta de su foto, la misma que arma /api/vender (recorte aprobado o foto original).
+ * `conFoto` (#1001, «Mis ventas»): cada línea trae además la ruta de su foto, la misma que arma /api/vender (imagen oficial, recorte aprobado o foto original).
  */
 async function leerPedidos(env: Env, donde: string, args: unknown[], orden = 'folio desc', limite = LIMITE_LISTA, conFoto = false) {
   const { results } = await env.DB.prepare(
@@ -121,7 +122,7 @@ async function leerPedidos(env: Env, donde: string, args: unknown[], orden = 'fo
     `select l.pedido_id, p.id as producto_id, p.codigo, p.nombre,
        case when pe.entrega = 'envio' or pe.vendedora = '${VENDEDORA_EN_LINEA}' then l.precio else p.precio end as precio, l.cantidad,
        l.tienda, l.separada_en, l.enviada_en, l.enviada_desde, l.llego_en,
-       (p.recorte_estado = 'listo' and p.recorte_revision = 'ok') as recorte
+       (p.recorte_estado = 'listo' and p.recorte_revision = 'ok' and not ${OFICIAL_PRIMERO}) as recorte
      from pedido_lineas l join productos p on p.id = l.producto_id join pedidos pe on pe.id = l.pedido_id
      where l.pedido_id in (select id from pedidos where ${donde}) order by p.nombre`,
   ).bind(...args).all<LineaPedido>();

@@ -447,6 +447,7 @@
   const selloUltima = root.querySelector(".piece-dialog-stamp");
   const botonZoom = root.querySelector(".ficha-zoom");
   const pista = root.querySelector(".ficha-pista");
+  const otraFoto = root.querySelector(".ficha-otra-foto");
   const entrega = root.querySelector(".ficha-entrega");
   const compra = root.querySelector(".ficha-compra");
   const botonComprar = root.querySelector(".ficha-comprar");
@@ -590,6 +591,14 @@
     fotoBox.addEventListener("pointerup", soltar);
     fotoBox.addEventListener("pointercancel", soltar);
   }
+  // #513: alterna la imagen oficial y la foto que tomó la tienda.
+  if (otraFoto) otraFoto.addEventListener("click", () => {
+    const tienda = dialogImg.src !== actual.foto_tienda;
+    reiniciarZoom();
+    dialogImg.src = tienda ? actual.foto_tienda : actual.foto;
+    esperarFoto(true);
+    otraFoto.textContent = tienda ? "Ver foto oficial" : "Ver foto de la tienda";
+  });
   // Sin gestos (teclado, lector de pantalla): el mismo cambio 1× ↔ 2.5× con un botón.
   if (botonZoom) botonZoom.addEventListener("click", () => { const c = centroDe(); alternarZoom(c.x, c.y); });
 
@@ -861,6 +870,8 @@
     reiniciarZoom();
     if (dialogImg) { if (pieza.foto) dialogImg.src = pieza.foto; else dialogImg.removeAttribute("src"); dialogImg.alt = pieza.nombre; }   // siempre la foto completa, no el recorte
     if (dialogImg && fotoBox) esperarFoto(Boolean(pieza.foto));
+    // #513: con imagen oficial primero, el servidor manda además la foto que tomó la tienda. Sin el campo, el botón no sale.
+    if (otraFoto) { otraFoto.hidden = !/^https?:\/\//.test(pieza.foto_tienda || ""); otraFoto.textContent = "Ver foto de la tienda"; }
     if (dialogMeta) {
       // Marca (o categoría si no hay) · talla · código
       const rubro = pieza.marca || (CATEGORIAS.find(([k]) => k === pieza.categoria) || [])[1];

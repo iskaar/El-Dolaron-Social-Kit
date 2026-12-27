@@ -125,7 +125,7 @@ function armar(op: Opciones = {}) {
     descuento: op.descuento ? { huella: huellaTicket([{ producto_id: 'p1', cantidad: 1 }], op.precio ?? 30000), ...op.descuento } : null,
     huellaTicket, TICKET_VIGENTE_MS, quitarDescuentoEnServidor() {}, descuentoCerrado: () => false, revisarVencimientoDescuento: () => false,
     preguntarSocio: async () => { preguntas.push(1); return op.respuestaSocio ?? 'cobrar'; }, abrirAlta() {},
-    impresionRemota: () => vivo.remota, cajaActual: () => vivo.caja, ...(op.dolaronesReal ? {} : { dolaronesPedidos: () => op.dolarones ?? 0 }),
+    impresionRemota: () => vivo.remota, cajaActual: () => vivo.caja, quienCobra: () => 'ana@prueba.mx', ...(op.dolaronesReal ? {} : { dolaronesPedidos: () => op.dolarones ?? 0 }),
     descuentoAplicado: () => 0, promoActual: () => 0, totalNeto: () => op.precio ?? 30000, pintarDescuento() {}, promoAgotada() {},
     pintarPromoCupo() {}, revisarCancelarArmado() {}, pintarTopeDescuento() {}, pintarImpresionRemota() {}, escapar: String, pesos: String, dolares: String,
     quitarSocio() {}, sincronizar() {}, refrescarMeta() {}, cargarCatalogo() {}, pintarImpresora() {}, promoConfig: null,
@@ -437,6 +437,7 @@ test('#956 mixto: sin red se encola igual que otra venta, con su forma y su efec
   assert.equal((c.guardadas[0] as any).forma_pago, 'mixto');
   assert.equal((c.guardadas[0] as any).efectivo, 10000);
   assert.equal((c.guardadas[0] as any).sin_red, true);
+  assert.equal((c.guardadas[0] as any).cajero, 'ana@prueba.mx');   // #942: la cola guarda quién cobró
   assert.equal(c.cajones.length, 1);
   assert.equal(c.impresos[0][0].forma_pago, 'mixto');
   assert.match(c.$('aviso').textContent, /^Cobrado\. Efectivo 10000 · tarjeta 20000/);

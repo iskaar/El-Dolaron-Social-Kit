@@ -138,7 +138,7 @@ export function iniciarCatalogo(opciones = {}) {
   const filtros = q('.catalogo-filtros'), tallaBox = q('.catalogo-talla'), tallaSelect = q('.catalogo-talla-select'), chipsFiltros = q('.chips-filtros');
   const dialogClose = f('.ficha-cerrar'), dialogImg = f('.ficha-img'), dialogTitle = f('.ficha-titulo');
   const dialogMeta = f('.ficha-meta'), dialogPrice = f('.ficha-precio');
-  const fotoBox = f('.ficha-foto'), selloUltima = f('.ficha-sello'), botonZoom = f('.ficha-zoom'), pista = f('.ficha-pista');
+  const fotoBox = f('.ficha-foto'), selloUltima = f('.ficha-sello'), botonZoom = f('.ficha-zoom'), pista = f('.ficha-pista'), otraFoto = f('.ficha-otra-foto');
   const compra = f('.ficha-compra'), precioBarra = f('.ficha-barprecio'), botonDudas = f('.ficha-dudas');
   const botonCompartir = f('.ficha-compartir'), avisoFicha = f('.ficha-aviso'), botonComprar = f('.ficha-comprar'), botonCarrito = f('.ficha-carrito');
   const botonAnterior = f('.ficha-anterior'), botonSiguiente = f('.ficha-siguiente'), contador = f('.ficha-contador'), fichaScroll = f('.ficha-scroll');
@@ -236,6 +236,13 @@ export function iniciarCatalogo(opciones = {}) {
   };
   fotoBox.addEventListener('pointerup', soltar);
   fotoBox.addEventListener('pointercancel', soltar);
+  // #513: alterna la imagen oficial y la foto que tomó la tienda.
+  otraFoto.addEventListener('click', () => {
+    const tienda = dialogImg.src !== actual.foto_tienda;
+    reiniciarZoom();
+    dialogImg.src = tienda ? actual.foto_tienda : actual.foto;
+    otraFoto.textContent = tienda ? 'Ver foto oficial' : 'Ver foto de la tienda';
+  });
   // Sin gestos (teclado, lector de pantalla): el mismo cambio 1× ↔ 2.5× con un botón.
   botonZoom.addEventListener('click', () => { const c = centroDe(); alternarZoom(c.x, c.y); });
 
@@ -293,6 +300,7 @@ export function iniciarCatalogo(opciones = {}) {
     reiniciarZoom();
     dialogTitle.textContent = pieza.nombre;
     dialogImg.src = pieza.foto; dialogImg.alt = pieza.nombre;   // siempre la foto completa, no el recorte
+    otraFoto.hidden = !pieza.foto_tienda; otraFoto.textContent = 'Ver foto de la tienda';   // #513: con imagen oficial primero, la que tomó la tienda
     const rubro = rubroDe(pieza);
     dialogMeta.textContent = [rubro && rubro !== 'Otros' ? rubro : '', pieza.talla ? `Talla ${pieza.talla}` : '', pieza.codigo,
       // #800: en qué tienda está (nombre; nunca cuántas hay). Sin el campo (servidor anterior) no se dice nada.

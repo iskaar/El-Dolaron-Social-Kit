@@ -1,6 +1,6 @@
 // Guía «¿Cómo se hace?» de la caja (Issue #818): un solo render para la página /ayuda y para el cuadro de /caja.
 // Sin red: nada de fetch. Todo el texto entra con textContent (nunca como HTML).
-import { CATEGORIAS, ESCENARIOS } from './ayuda-contenido.js';
+import { CATEGORIAS, ESCENARIOS, MENSAJES } from './ayuda-contenido.js';
 
 /** Minúsculas y sin acentos: «Devolución» y «devolucion» son lo mismo para el buscador. */
 export const sinAcentos = (texto) => String(texto ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -46,6 +46,12 @@ export function partesDe(entrada) {
   if (desde < texto.length) partes.push({ texto: texto.slice(desde), ui: false });
   return partes;
 }
+
+// Un ${…} de la plantilla vale por cualquier texto; lo demás se compara tal cual.
+const patronDe = (pedazo) => new RegExp(pedazo.split(/\$\{[^}]*\}/).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+?'), 's');
+const PATRONES = MENSAJES.flatMap(([id, , ...pedazos]) => pedazos.map((p) => [id, patronDe(p)]));
+/** «¿Qué hago?» (#821): el escenario que contesta un error de la caja, o '' si la guía no tiene respuesta. */
+export const queHago = (mensaje) => PATRONES.find(([, patron]) => patron.test(String(mensaje ?? '')))?.[0] ?? '';
 
 const ESTILOS = `
 .guia-ayuda { font: 18px/1.5 system-ui, -apple-system, sans-serif; color: #1a1f2b; text-align: left; }

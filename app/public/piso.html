@@ -217,7 +217,7 @@ function pintarResultado(ok, datos, codigoIngresado) {
     h('div', { class: `resultado ${ok ? 'ok' : 'no-aplica'}` },
       mostrarFoto
         ? h('div', { class: 'ficha' },
-            h('img', { src: `/api/foto/${encodeURIComponent(p.id)}`, alt: '' }),
+            h('img', { src: `/api/foto/${encodeURIComponent(p.id)}?propia=1`, alt: '' }),
             cuerpo)
         : cuerpo));
 }
@@ -331,7 +331,7 @@ function renglonMio(p, puedeEditar) {
   const fecha = new Date(p.confirmada_en).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' });
   const cantidad = h('input', { type: 'number', min: 0, max: 999, step: 1, value: p.stock, 'aria-label': `Existencia de ${p.codigo}` });
   const guardar = h('button', { type: 'button', onclick: () => void cambiarExistencia(p, cantidad, guardar) }, 'Guardar existencia');
-  const foto = h('img', { src: `/api/foto/${encodeURIComponent(p.id)}`, alt: '', loading: 'lazy' });
+  const foto = h('img', { src: `/api/foto/${encodeURIComponent(p.id)}?propia=1`, alt: '', loading: 'lazy' });
   foto.addEventListener('error', () => { foto.style.visibility = 'hidden'; });
   return h('div', { class: 'mia' }, foto,
     h('div', { style: 'min-width:0' },

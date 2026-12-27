@@ -14,13 +14,15 @@ export const pesos = (centavos) => new Intl.NumberFormat('es-MX', { style:'curre
 
 // Bitácora de campos (#485, migración 054): «Precio $450.00 → $400.00 · ana@… · 23/10 14:05». Los valores llegan como texto.
 const CAMPOS = { nombre:'Nombre', marca:'Marca', talla:'Talla', categoria:'Categoría', precio:'Precio', precio_lista:'Precio de lista',
-  destino:'Destino', estado_fisico:'Grado', upc:'UPC', codigo:'Código', estado_analisis:'Estado' };
+  destino:'Destino', estado_fisico:'Grado', upc:'UPC', codigo:'Código', estado_analisis:'Estado', foto_primero:'Foto que va primero' };
+const FOTOS = { propia:'la de la tienda', oficial:'la oficial' };
 const ESTADOS_ANALISIS = { pendiente:'en análisis', listo:'lista', error:'por revisar', descartado:'descartada' };
 const AUTORES = { ia:'IA', cola:'búsqueda por código', cron:'proceso automático', sistema:'sistema', manifiesto:'manifiesto' };
 function valorCambio(campo, v) {
   if (v === null || v === undefined || v === '') return '(vacío)';
   if (campo === 'precio' || campo === 'precio_lista') return pesos(Number(v));
   if (campo === 'estado_fisico') return nombreEstado(v);
+  if (campo === 'foto_primero') return FOTOS[v] ?? v;
   if (campo === 'estado_analisis') return ESTADOS_ANALISIS[v] ?? v;
   if (campo === 'categoria') return CATEGORIAS.find(([c]) => c === v)?.[1] ?? v;
   return v;
@@ -156,6 +158,7 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
   let pieza = null, apertura = 0, puedeEditar = false, puedePrecio = false;
   let desglose = null;   // #1161: la existencia por tienda de la pieza abierta (null con un servidor viejo)
   let pendiente = null, enviando = false, guardando = false, deshacer = null, temporizador;
+  let verTienda = false;   // #513: con imagen oficial primero, si se pidió ver la foto de la tienda
   let apagarUpc = null, camaraTurno = 0;
   async function cerrarCamaraUpc() { ++camaraTurno; await apagarUpc?.(); apagarUpc = null; if ($('e-upc-visor')) $('e-upc-visor').hidden = true; }
   // Calzado: el valor es el cm que se guarda y el rotulo, la talla US de la caja (#546).
@@ -200,7 +203,21 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
     $('guardar-correccion').disabled = $('cancelar-correccion').disabled = guardando;
     $('foto').hidden = !pieza.tiene_foto;
     $('sin-foto').hidden = !!pieza.tiene_foto;
-    if (pieza.tiene_foto) { $('foto').src = `/api/foto/${pieza.id}?v=${encodeURIComponent(pieza.actualizado_en)}`; $('foto').alt = pieza.nombre; }
+    if (pieza.tiene_foto) { $('foto').src = `/api/foto/${pieza.id}?v=${encodeURIComponent(pieza.actualizado_en)}${verTienda ? '&propia=1' : ''}`; $('foto').alt = pieza.nombre; }
+    pintarDosFotos();
+  }
+
+  /** #513: la pieza tiene la foto de la tienda y una oficial. Una página vieja en caché no trae los nodos: queda como antes. */
+  function pintarDosFotos() {
+    if (!$('dos-fotos')) return;
+    $('dos-fotos').hidden = !pieza.tiene_oficial;
+    if (!pieza.tiene_oficial) return;
+    const oficial = !!pieza.oficial_primero;
+    $('cual-foto').textContent = !oficial ? 'Foto de la tienda. Es la que se enseña primero.' : verTienda ? 'Foto de la tienda. Se enseña después de la oficial.' : 'Imagen oficial. Se enseña primero, menos en Mercado Libre.';
+    $('ver-foto').hidden = !oficial;
+    $('ver-foto').textContent = verTienda ? 'Ver imagen oficial' : 'Ver foto de la tienda';
+    $('foto-primero').hidden = !puedeEditar;
+    $('foto-primero').textContent = oficial ? 'Poner primero la foto de la tienda' : 'Poner primero la imagen oficial';
   }
 
   const MOTIVOS_TEXTO = { fusion:'Fusión', descarte:'Descarte', hallada_en_caja:'Hallada en caja (venta sin existencia)' };   // el resto ya se lee tal cual
@@ -271,7 +288,7 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
     const turno = ++apertura;
     quitarDeshacer(); cerrarFormulario();
     $('motivo').value = 'correccion'; $('fijar-a').value = '';
-    pieza = null; pintarDesglose(null); pintar();
+    pieza = null; verTienda = false; pintarDesglose(null); pintar();
     try {
       const datos = await api(`/api/piezas/${id}`);
       if (turno !== apertura) return;
@@ -408,6 +425,17 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
   });
   $('reintentar').addEventListener('click', enviarAjuste);
   $('editar').addEventListener('click', abrirFormulario);
+  $('ver-foto')?.addEventListener('click', () => { if (pieza) { verTienda = !verTienda; pintar(); } });
+  $('foto-primero')?.addEventListener('click', async () => {
+    if (!pieza || !puedeEditar) return;
+    const { id, oficial_primero } = pieza;
+    $('foto-primero').disabled = true;
+    try {
+      const r = await api(`/api/piezas/${id}/foto-principal`, { principal:oficial_primero ? 'propia' : 'oficial' });
+      if (pieza?.id === id) { Object.assign(pieza, { oficial_primero:r.principal === 'oficial' ? 1 : 0, actualizado_en:r.actualizado_en }); verTienda = false; pintar(); }
+      mensaje(r.principal === 'propia' ? 'Ahora va primero la foto de la tienda.' : 'Ahora va primero la imagen oficial.');
+    } catch (e) { mensaje(e.message, 'error'); } finally { $('foto-primero').disabled = false; }
+  });
   $('cancelar-correccion').addEventListener('click', () => { void cerrarCamaraUpc(); $('corregir').hidden = true; pintar(); });
   $('e-upc')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } });
   $('leer-upc')?.addEventListener('click', async () => {

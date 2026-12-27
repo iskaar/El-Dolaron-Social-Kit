@@ -64,7 +64,7 @@ export function montar(op: Opciones = {}) {
     preguntarSocio: async () => 'cobrar', abrirAlta() {}, promoAgotada() {},
     // #1179: lo que toca la pantalla del cobro con terminal (la ventana); sin pausas para que el sondeo no tarde. Cada prueba de Point cambia lo que necesita.
     pausa: async () => {}, pointVentana() {}, pointCerrarVentana() {}, pointCancelaPedida: () => false, pointOpcionManual: async () => 'manual',
-    impresionRemota: () => false, exigirCaja: () => true, cajaActual: () => 'Caja 1', dolaronesPedidos: () => (ruta === 'dolarones' ? 1000 : 0),
+    impresionRemota: () => false, exigirCaja: () => true, cajaActual: () => 'Caja 1', quienCobra: () => 'ana@prueba.mx', dolaronesPedidos: () => (ruta === 'dolarones' ? 1000 : 0),
     descuento: null, descuentoAplicado: () => 0, revisarVencimientoDescuento: () => false, promoActual: () => 0, totalNeto: () => PRECIO, pintarDescuento() {},
     pesos: (c: number) => `$${c / 100}`, dolares: String, avisoReferido: String, quitarSocio() {}, sincronizar() {}, refrescarMeta() {}, cargarCatalogo() {}, pintarImpresora() {}, promoConfig: null,
     abrirCajon: async () => true, imprimirTicket: async (venta: unknown) => { impresos.push(venta); return true; },

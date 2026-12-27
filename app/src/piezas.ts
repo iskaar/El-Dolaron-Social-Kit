@@ -7,6 +7,7 @@ import { pendienteDe } from './solicitudes-precio.ts';
 import { UPC_VISIBLE, claveTalla, repetidaUpc, deudaEtiquetas } from './upc-inventario.ts';
 import { normalizarUpc } from '../public/upc.js';
 import { coincidenPalabras } from './busqueda.ts';
+import { OFICIAL_PRIMERO, TIENE_OFICIAL, cambiarFotoPrincipal } from './foto-oficial.ts';
 
 const PAGINA = 25;
 const TRAMO = 200;
@@ -217,7 +218,8 @@ export async function buscarPiezas(env: Env, url: URL, propietario: string): Pro
 async function fichaPieza(env: Env, id: string, usuario: Usuario | null): Promise<Response> {
   if (!UUID.test(id)) return json({ error: 'Identificador inválido.' }, 400);
   // #724: la confirmación física en piso viaja solo en la ficha (migración 068); las listas no la traen.
-  const pieza = await env.DB.prepare(`select ${COLUMNAS}, p.existencia_confirmada_en, p.existencia_confirmada_por, p.por_aprobar from productos p
+  const pieza = await env.DB.prepare(`select ${COLUMNAS}, p.existencia_confirmada_en, p.existencia_confirmada_por, p.por_aprobar,
+    ${TIENE_OFICIAL} as tiene_oficial, ${OFICIAL_PRIMERO} as oficial_primero from productos p
     where p.id = ? and p.propietario = ? and ${VISIBLE}`).bind(id, propietarioDe(usuario)).first<Pieza>();
   if (!pieza) return json({ error: 'Pieza no encontrada.' }, 404);
   // shortcut: índice por fecha existente; añadir (producto_id, ajustado_en) si el historial supera 10 mil filas.
@@ -453,6 +455,9 @@ export async function rutaPiezas(request: Request, env: Env, url: URL, usuario: 
     : json({ error:'Método no permitido.' }, 405);
   const confirmar = /^\/api\/piezas\/([^/]+)\/confirmar-existencia$/.exec(url.pathname);
   if (confirmar) return request.method === 'POST' ? confirmarExistencia(request, env, confirmar[1], usuario)
+    : json({ error:'Método no permitido.' }, 405);
+  const principal = /^\/api\/piezas\/([^/]+)\/foto-principal$/.exec(url.pathname);
+  if (principal) return request.method === 'POST' ? cambiarFotoPrincipal(request, env, principal[1], usuario)
     : json({ error:'Método no permitido.' }, 405);
   const existencia = /^\/api\/piezas\/([^/]+)\/existencia$/.exec(url.pathname);
   if (existencia) return request.method === 'POST' ? cambiarExistencia(request, env, existencia[1], usuario, ctx)

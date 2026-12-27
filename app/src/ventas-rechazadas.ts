@@ -5,7 +5,8 @@
  * Tienda y cajero salen de la sesión del servidor, nunca del cuerpo. Reportar es de caja; listar y resolver, del dueño (permiso()).
  */
 import { avisarDueno } from './avisos.ts';
-import { cajaDe } from './corte.ts';
+import { cajaDe, cajaDeCobro } from './corte.ts';
+import { cajeroQueCobro } from './cajeros.ts';
 import { TIENDAS, esTienda } from './cuentas.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,7 +38,10 @@ export async function reportarRechazo(id: string, request: Request, env: Env, ct
   const total = lineas.reduce((n, l) => n + l.precio! * l.cantidad!, 0);
   const hora = Date.parse(String(cuerpo.creado_en ?? ''));
   const ahora = new Date().toISOString();
-  const caja = await cajaDe(env, correo, cuerpo.caja, tienda).catch(() => '');
+  // #942: también el aviso nombra a quien la cobró, no a quien la sincronizó.
+  const cobro = await cajeroQueCobro(env, cuerpo.cajero, tienda);
+  if (cobro) correo = cobro;
+  const caja = await (cobro ? cajaDeCobro : cajaDe)(env, correo, cuerpo.caja, tienda).catch(() => '');
   const { meta } = await env.DB.prepare(
     `insert into ventas_rechazadas (id, tienda, caja, cajero, creado_en, reportada_en, forma_pago, efectivo, total, piezas, lineas, motivo)
      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) on conflict (id) do nothing`,

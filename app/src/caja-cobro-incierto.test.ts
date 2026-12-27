@@ -183,7 +183,7 @@ function montar(op: { enDuda?: boolean; lineas?: number; cobrando?: boolean; sin
     navigator: { onLine: true }, location: { origin: 'https://caja' },
     document: { addEventListener: (t: string, f: (e: any) => void) => { if (t === 'keydown') teclado = f; }, querySelector: () => null },
     addEventListener: (t: string, f: (e: any) => unknown) => { if (t === 'message') mensaje = f; },
-    pintar() { pintadas++; }, cerrarPaneles: () => false, pintarDescuento() {}, quitarDescuentoEnServidor() {}, limpiarDatosTransferencia() {}, totalNeto: () => 30000, cajaActual: () => 'Caja 1',
+    pintar() { pintadas++; }, cerrarPaneles: () => false, pintarDescuento() {}, quitarDescuentoEnServidor() {}, limpiarDatosTransferencia() {}, totalNeto: () => 30000, cajaActual: () => 'Caja 1', quienCobra: () => '',
     pasaDelTopeSinDueno: () => false, AVISO_TOPE: '', catalogo: new Map(), L: lineasDe(op.lineas ?? 3), S: SOCIO,
     fetch: async (ruta: string) => { peticiones.push(ruta); return puesto.responder(ruta); },
   };

@@ -350,7 +350,7 @@ function ficha(p) {
 
   // Compartido por Retomar foto y Pedir foto al celular: la foto ya esta en R2 con la misma llave.
   function fotoReemplazada() {
-    nodo.querySelector('img').src = `/api/foto/${p.id}?v=${Date.now()}`;  // la foto vieja esta en cache
+    nodo.querySelector('img').src = `/api/foto/${p.id}?propia=1&v=${Date.now()}`;  // la foto vieja esta en cache; #513: la recién tomada, aunque la oficial vaya primero
     p.foto_key = `fotos/${p.id}.jpg`;
     nodo.querySelector('[data-accion="buscar-imagen"]')?.remove();
     nodo.querySelector('.candidatas').replaceChildren();
@@ -741,7 +741,7 @@ async function cargarRopaIA() {
   for (const p of piezas) {
     const s = JSON.parse(p.ropa_ia_sugerencia || '{}');
     const ficha = document.createElement('article'); ficha.className = 'ficha';
-    const img = document.createElement('img'); img.src = `/api/foto/${p.id}`; img.alt = 'Foto de la prenda';
+    const img = document.createElement('img'); img.src = `/api/foto/${p.id}?propia=1`; img.alt = 'Foto de la prenda';
     const cuerpo = document.createElement('div');
     const detalle = document.createElement('p');
     detalle.textContent = `${s.prenda || 'Sin prenda'} (${s.prenda_confianza || 'baja'}) · ${s.marca || 'Sin marca'} (${s.marca_confianza || 'baja'}) · Banderas: ${(s.banderas || []).join(', ') || 'ninguna'} · ${s.motivo || ''}`;
@@ -777,7 +777,7 @@ async function cargarRecortes() {
   for (const p of piezas) {
     const ficha = document.createElement('article'); ficha.className = 'ficha';
     const imagenes = document.createElement('div'); imagenes.className = 'recorte-par';
-    for (const [src, alt] of [[`/api/recortes/${p.id}/imagen`, 'Recorte'], [`/api/foto/${p.id}`, 'Foto original']]) {
+    for (const [src, alt] of [[`/api/recortes/${p.id}/imagen`, 'Recorte'], [`/api/foto/${p.id}?propia=1`, 'Foto original']]) {
       const img = document.createElement('img'); img.src = src; img.alt = alt; img.style.objectFit = 'contain'; imagenes.append(img);
     }
     const cuerpo = document.createElement('div'); const titulo = document.createElement('p'); titulo.textContent = `${p.codigo} · ${p.nombre} · ${p.recorte_estado}`;
@@ -834,9 +834,9 @@ async function cargarPortadas(mensaje = '') {
     for (const p of piezas) {
       const ficha = document.createElement('article'); ficha.className = 'ficha portada';
       const imagenes = document.createElement('div'); imagenes.className = 'recorte-par';
-      const fuentes = estado === 'revisar' ? [[`/api/foto/${p.id}`, 'Foto original'], [`/api/portadas/${p.id}/imagen`, 'Portada']]
-        : estado === 'lista' ? [[`/api/portadas/${p.id}/imagen`, 'Portada publicada'], [`/api/foto/${p.id}`, 'Foto original']]
-        : [[`/api/foto/${p.id}`, 'Foto original']];
+      const fuentes = estado === 'revisar' ? [[`/api/foto/${p.id}?propia=1`, 'Foto original'], [`/api/portadas/${p.id}/imagen`, 'Portada']]
+        : estado === 'lista' ? [[`/api/portadas/${p.id}/imagen`, 'Portada publicada'], [`/api/foto/${p.id}?propia=1`, 'Foto original']]
+        : [[`/api/foto/${p.id}?propia=1`, 'Foto original']];
       for (const [src, alt] of fuentes) {
         const img = document.createElement('img'); img.src = src; img.alt = alt; img.style.objectFit = 'contain'; imagenes.append(img);
       }

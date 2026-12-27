@@ -14,7 +14,7 @@
 <div class="buttons"><button type="reset">Limpiar filtros</button></div></form>
 <p id="counter" role="status" aria-live="polite">Cargando…</p>
 <p id="empty" hidden>No hay productos con estos filtros. Prueba otros valores o limpia los filtros.</p><div id="products"></div><div id="sentinel" aria-hidden="true"></div><div class="navigation"><button id="more" type="button" hidden>Mostrar más</button></div></main>
-<template id="card"><article><a class="photo" download><img width="640" height="480" decoding="async" loading="lazy"></a><div class="details"><h2></h2><p class="inventory"></p><p class="price"></p><a class="download" download>Descargar foto</a><label>Título<input class="title"></label><label>Precio (MXN)<input class="amount" inputmode="decimal"></label><details><summary>Ver o editar descripción</summary><label>Descripción<textarea class="description" rows="6"></textarea></label></details><div class="buttons"><button type="button" data-copy="title">Copiar título</button><button type="button" data-copy="amount">Copiar precio</button><button type="button" data-copy="description">Copiar descripción</button></div><p class="status" role="status" aria-live="polite"></p></div></article></template>
+<template id="card"><article><a class="photo" download><img width="640" height="480" decoding="async" loading="lazy"></a><div class="details"><h2></h2><p class="inventory"></p><p class="price"></p><a class="download" download>Descargar foto</a><a class="download foto-tienda" download hidden>Descargar foto de la tienda</a><label>Título<input class="title"></label><label>Precio (MXN)<input class="amount" inputmode="decimal"></label><details><summary>Ver o editar descripción</summary><label>Descripción<textarea class="description" rows="6"></textarea></label></details><div class="buttons"><button type="button" data-copy="title">Copiar título</button><button type="button" data-copy="amount">Copiar precio</button><button type="button" data-copy="description">Copiar descripción</button></div><p class="status" role="status" aria-live="polite"></p></div></article></template>
 <script id="catalog-logic">
 globalThis.CatalogLogic = {
  normalize: value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es'),
@@ -63,6 +63,8 @@ function appendBatch() {
   card.querySelector('.price').textContent=priceLabel(product);
   const photo='/api/marketplace/foto/'+encodeURIComponent(product.id);
   for(const link of card.querySelectorAll('a')){link.href=photo;link.download=product.id+'.jpg';}
+  // #513: con imagen oficial, la foto de la tienda se baja aparte para anunciar las dos.
+  const tienda=card.querySelector('.foto-tienda');tienda.hidden=!product.foto_tienda;tienda.href=photo+'?propia=1';tienda.download=product.id+'-tienda.jpg';
   const img=card.querySelector('img');img.alt=title;img.dataset.src=photo;
   img.addEventListener('error',()=>{article.querySelector('.status').textContent='No se pudo cargar la foto. Intenta descargarla.';});
   card.querySelector('.title').value=saved?.title ?? title;

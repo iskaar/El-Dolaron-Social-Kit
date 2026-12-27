@@ -345,7 +345,7 @@ test('/admin: la sección de portadas pinta las cuatro listas y manda estado y f
     assert.ok(botones.every((b) => b.disabled === !puedeEditarInventario));
     assert.equal(raiz.querySelectorAll('span').some((n) => /Solo consulta/.test(n.textContent)), !puedeEditarInventario);
     const imagenes = raiz.querySelectorAll('img').map((i) => i.src);
-    assert.ok(imagenes.includes('/api/portadas/a/imagen') && imagenes.includes('/api/foto/a') && imagenes.includes('/api/portadas/c/imagen'));
+    assert.ok(imagenes.includes('/api/portadas/a/imagen') && imagenes.includes('/api/foto/a?propia=1') && imagenes.includes('/api/portadas/c/imagen'));
     assert.ok(!imagenes.includes('/api/portadas/b/imagen'));
     if (puedeEditarInventario) {
       for (const b of botones) await b.click!();

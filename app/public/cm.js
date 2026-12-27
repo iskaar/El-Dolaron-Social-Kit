@@ -607,6 +607,7 @@ function pintarTodo() {
     campoCheckboxConfig({ clave: 'ropa_ia_activo', etiqueta: 'Ropa IA (cron cada 15 min)', ayuda: 'Clasifica prenda y marca en capturas de ropa.' }),
     campoCheckboxConfig({ clave: 'para_ia_activo', etiqueta: 'Ropa: para quién y calzado (cron cada 15 min)', ayuda: 'Llena en la ropa a la venta los filtros del catálogo (10 piezas por corrida).' }),
     campoCheckboxConfig({ clave: 'recortes_activo', etiqueta: 'Recortes de fondo (cron)', ayuda: 'Genera y revisa recortes WebP de piezas.' }),
+    campoCheckboxConfig({ clave: 'foto_oficial_activo', etiqueta: 'Imagen oficial primero (cron cada 15 min)', ayuda: 'Sitio, portal y pantallas de la tienda enseñan primero la imagen oficial confirmada y después la foto propia. Las piezas con grado B, C o D conservan la foto propia y Mercado Libre no cambia. Al apagarlo vuelve la foto propia.' }),
     campoCheckboxConfig({ clave: 'portadas_activo', etiqueta: 'Portadas con IA (cron)', ayuda: 'Genera fotos de portada para catálogo/ML.' }),
     campoCheckboxConfig({ clave: 'portadas_aprobacion', etiqueta: 'Exigir aprobación manual de portadas', ayuda: 'Desactivado (0) publica automático las portadas aprobadas por IA.', invertir: true }),
     campoNumeroConfig({ clave: 'portadas_tope_diario', etiqueta: 'Tope diario de portadas', ayuda: 'Límite de generaciones por día de tienda.', min: 0, max: 10_000 }),

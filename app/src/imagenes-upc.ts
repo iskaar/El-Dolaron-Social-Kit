@@ -1,5 +1,6 @@
 import { normalizarUpc } from '../public/upc.js';
 import { paginasParaImagen } from './analisis.ts';
+import { COLUMNAS_FOTO, abrirFoto, fotoOficialActiva, llaveOficial, type FotosDePieza } from './foto-oficial.ts';
 
 interface Referencia {
   upc: string; tcin: string; url: string; nombre: string; upc_fuente: string;
@@ -82,8 +83,7 @@ export async function descargarImagen(url: string, redirecciones = 0) {
 
 /** Caché por referencia; la reserva condicional en R2 evita dos descargas simultáneas. */
 async function fotoDeReferencia(r: Referencia, env: Env) {
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(r.url));
-  const key = `imagenes-upc/${r.upc}/${Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  const key = await llaveOficial(r.upc, r.url);
   const hasta = Date.now() + 15_000;
   while (Date.now() < hasta) {
     const foto = await env.FOTOS.get(key);
@@ -173,6 +173,58 @@ export async function procesarRellenoImagenes(env: Env): Promise<void> {
     // El helper registra el fallo; el siguiente escaneo o confirmación reintentará esa pieza.
     await env.DB.prepare(`insert into config (clave, valor) values ('imagenes_relleno_hasta', ?)
       on conflict (clave) do update set valor = excluded.valor`).bind(fila.confirmado_en).run();
+  }
+}
+
+const PIEZAS_OFICIALES_POR_CORRIDA = 20;
+const FORMATO_UNIVERSAL = /^image\/(?:jpeg|jpg|png)$/;   // WhatsApp y las vistas previas de los enlaces no muestran WebP
+
+/** #513: deja la imagen oficial en R2 lista para ir primero: en JPEG o PNG y, si la guardada es una miniatura, la copia grande. Lanza si no se puede. */
+async function prepararOficial(r: Referencia, env: Env): Promise<void> {
+  const { key, foto } = await fotoDeReferencia(r, env);
+  const dim = dimensionesImagen(new Uint8Array(await foto.arrayBuffer()));
+  const sirve = FORMATO_UNIVERSAL.test(foto.httpMetadata?.contentType ?? '');
+  if (sirve && (!dim || Math.min(dim.ancho, dim.alto) >= LADO_MINIMO_ML)) return;
+  const grande = new URL(ampliarUrlTarget(r.url)!);
+  grande.searchParams.set('fmt', 'jpeg');
+  const nueva = await descargarImagen(grande.href).catch(() => null);
+  if (nueva && FORMATO_UNIVERSAL.test(nueva.tipo)) {
+    await env.FOTOS.put(key, nueva.cuerpo, { onlyIf: { etagMatches: foto.etag }, httpMetadata: { contentType: nueva.tipo } });
+  } else if (!sirve) throw new Error('La imagen oficial no está en JPEG ni PNG.');
+}
+
+/**
+ * #513: por cada pieza con foto y una imagen oficial confirmada anota si tiene dos fotos (`foto_oficial` = URL de la oficial) o si su foto ya es
+ * esa imagen (''). Solo escribe esa columna: no toca `foto_key`, la foto propia ni lo que usa Mercado Libre. Apagado por omisión
+ * (`foto_oficial_activo` en /cm). Repetible: una pieza ya evaluada no vuelve a salir hasta que cambie su referencia o se retome su foto.
+ */
+export async function procesarFotosOficiales(env: Env): Promise<void> {
+  if (!await fotoOficialActiva(env)) return;
+  const fallida = `error:${new Date().toISOString().slice(0, 10)}`;   // lo que falló hoy se reintenta mañana y no ocupa el lote
+  const { results } = await env.DB.prepare(`select p.id, p.foto_key, p.actualizado_en, i.* from imagenes_upc i
+    join manifiesto m on m.upc = i.upc and m.tcin = i.tcin join productos p on ltrim(p.upc, '0') = i.upc
+    where i.confirmado_en <> '' and p.propietario = 'dolaron' and p.foto_key <> '' and p.estado_analisis <> 'descartado'
+      and (p.foto_oficial is null or p.foto_oficial not in ('', i.url, ?))
+    order by i.confirmado_en desc, p.id limit ?`).bind(fallida, PIEZAS_OFICIALES_POR_CORRIDA)
+    .all<Referencia & { id: string; foto_key: string; actualizado_en: string }>();
+  const listas = new Map<string, boolean>();
+  for (const p of results) {
+    if (!listas.has(p.upc)) {
+      listas.set(p.upc, imagenValida(p.url) && await prepararOficial(p, env).then(() => true, (error) => {
+        console.error(JSON.stringify({ mensaje: 'imagen oficial sin preparar', upc: p.upc, error: error instanceof Error ? error.message.slice(0, 200) : 'error desconocido' }));
+        return false;
+      }));
+    }
+    let valor = fallida;
+    if (listas.get(p.upc)) {
+      const actual = await env.FOTOS.get(p.foto_key);
+      await actual?.body.cancel();
+      const deFuera = actual?.customMetadata?.imagen_upc || actual?.customMetadata?.imagen_busqueda;
+      valor = !actual ? fallida : deFuera ? '' : p.url;
+    }
+    // `actualizado_en`: si retomaron la foto mientras tanto, no se anota nada y la siguiente corrida la vuelve a mirar.
+    await env.DB.prepare('update productos set foto_oficial = ? where id = ? and foto_key = ? and actualizado_en = ?')
+      .bind(valor, p.id, p.foto_key, p.actualizado_en).run();
   }
 }
 
@@ -539,10 +591,10 @@ export async function rutaImagenUpc(request: Request, env: Env, pathname: string
   if (!upc) return json({ error: 'Código de barras inválido.' }, 400);
   if (ruta[2]) {
     if (request.method !== 'GET') return json({ error: 'Método no permitido.' }, 405);
-    const pieza = await env.DB.prepare(`select foto_key from productos
+    const pieza = await env.DB.prepare(`select ${COLUMNAS_FOTO} from productos p
       where ltrim(upc, '0') = ? and propietario = 'dolaron' and foto_key <> '' and estado_analisis <> 'descartado'
-      order by actualizado_en desc limit 1`).bind(upc).first<{ foto_key: string }>();
-    const foto = pieza && await env.FOTOS.get(pieza.foto_key);
+      order by actualizado_en desc limit 1`).bind(upc).first<FotosDePieza>();
+    const foto = pieza && await abrirFoto(env, pieza);
     return foto ? new Response(foto.body, { headers: { 'content-type': foto.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' } })
       : json({ error: 'Foto no encontrada.' }, 404);
   }

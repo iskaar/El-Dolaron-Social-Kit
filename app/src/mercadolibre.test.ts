@@ -4,8 +4,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './worker.ts';
+import { procesarOrden, PUBLICABLE, PUBLICABLE_SIN_EXISTENCIA } from './mercadolibre.ts';
 import { tienda, DUENO } from './prueba-d1.ts';
-import { guardarTokens, mlFetch, rellenarPrecios, parsearVisitas, actualizarVisitas, conciliarPublicaciones, centavos, precioML, tituloML, dimensionesJpeg, idProductoML, gtinDe, modeloDe, descripcionPorDefecto, precioDesdeReferencia } from './mercadolibre.ts';
+import { llaveOficial } from './foto-oficial.ts';
+import { guardarTokens, mlFetch, rellenarPrecios, parsearVisitas, actualizarVisitas, conciliarPublicaciones, centavos, precioML, tituloML, dimensionesJpeg, idProductoML, gtinDe, modeloDe, descripcionPorDefecto, precioDesdeReferencia, paraQuien, consultaCategoria } from './mercadolibre.ts';
 
 const LLAVE = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
 const RUTA = 'ruta-secreta-de-prueba';
@@ -72,6 +74,13 @@ class SimML {
   }] } };
   /** Lo que contesta el diagnostico de fotos (#564): por omision, foto valida. */
   diagnostico: { status?: number; cuerpo: unknown } = { cuerpo: { pictures: [{ id: 'pieza', results: { thumbnail: { action: 'empty', detections: [] } } }] } };
+  /** Guias de tallas por genero (#629): lo que contesta POST /catalog/charts/search; `guiaCompleta`, GET /catalog/charts/{id}. */
+  guiasDeTallas: Record<string, any[]> = {
+    Hombre: [{ id: '26008', names: { MLM: 'Jeans hombre' }, rows: [{ id: '26008:1', attributes: [{ id: 'SIZE', values: [{ name: '32' }] }] }] }],
+  };
+  guiaCompleta = new Map<string, unknown>();
+  /** Respuesta forzada de la busqueda de guias (dominio sin guias, ML caido...). */
+  guiasForzadas: { status: number; cuerpo: unknown } | null = null;
   /** Categorias que con el token de la app responden 403 y sin token si (#186). 'todo' = tambien sin token. */
   publicasSoloSinToken: false | true | 'todo' = false;
 
@@ -119,8 +128,18 @@ class SimML {
     if (metodo === 'GET' && ruta === '/categories/MLM194175/attributes') return { cuerpo: ATRIBUTOS };
     if (metodo === 'GET' && /^\/categories\/MLM\d+\/attributes$/.test(ruta)) return { cuerpo: [{ id: 'BRAND', name: 'Marca', value_type: 'string', tags: { required: true } }] };
     if (metodo === 'POST' && ruta === '/catalog/charts/search') {
-      return { cuerpo: { charts: [{ id: '26008', names: { MLM: 'Jeans hombre' }, rows: [{ id: '26008:1', attributes: [{ id: 'SIZE', values: [{ name: '32' }] }] }] }] } };
+      if (this.guiasForzadas) return this.guiasForzadas;
+      // Como ML: sitio, vendedor, dominio y los atributos `grid_template_required` son obligatorios.
+      const genero = l.cuerpo.attributes?.find((a: any) => a.id === 'GENDER')?.values?.[0]?.name;
+      if (!l.cuerpo.domain_id || !l.cuerpo.seller_id || l.cuerpo.site_id !== 'MLM' || !genero) {
+        return { status: 400, cuerpo: { error: 'filters_validation_error', message: 'Filters validation errors found', status: 400,
+          errors: [{ code: 'missing_filter', message: 'GENDER filter is missing' }] } };
+      }
+      const charts = this.guiasDeTallas[genero] ?? [];
+      return { cuerpo: { paging: { total: charts.length, offset: 0, limit: 50 }, charts } };
     }
+    const guiaTallas = /^\/catalog\/charts\/(\d+)$/.exec(ruta);
+    if (metodo === 'GET' && guiaTallas && this.guiaCompleta.has(guiaTallas[1])) return { cuerpo: this.guiaCompleta.get(guiaTallas[1]) };
     if (metodo === 'POST' && ruta === '/pictures/items/upload') return { cuerpo: { id: 'PIC-1' } };
     if (metodo === 'POST' && ruta === '/moderations/pictures/diagnostic') return this.diagnostico;
     if (metodo === 'POST' && ruta === '/items') {
@@ -146,6 +165,7 @@ class SimML {
     if (metodo === 'GET' && uno) return this.items.has(uno[1]) ? { cuerpo: this.items.get(uno[1]) } : { status: 404, cuerpo: { message: 'Item not found', error: 'not_found', status: 404 } };
     const visitas = /^\/items\/([^/]+)\/visits\/time_window\?/.exec(ruta);
     if (metodo === 'GET' && visitas && this.visitas) return this.visitas(visitas[1], new URL(`https://x${ruta}`).searchParams);
+    if (metodo === 'GET' && ruta.startsWith('/questions/search?')) return { cuerpo: { total: 0, limit: 50, questions: [] } };   // #566
     if (metodo === 'GET' && ruta.startsWith('/orders/search')) return { cuerpo: { results: [...this.ordenes.values()] } };
     const envio = /^\/shipments\/([^/]+)\/costs$/.exec(ruta);
     if (metodo === 'GET' && envio) {
@@ -386,6 +406,7 @@ test('un 401 de ML renueva el token una vez y reintenta', async () => {
 
 test('preparar: categoría, atributos pedidos, precio con ml_pct, guía de tallas', async () => {
   await conML(async (t) => {
+    t.sim.ia = () => ({ GENDER: 'Hombre' });   // #629: sin género ML no deja buscar guías
     const id = pieza(t);
     const r = await t.pedir(`/api/ml/preparar/${id}`, {});
     assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
@@ -405,7 +426,7 @@ test('preparar: categoría, atributos pedidos, precio con ml_pct, guía de talla
     assert.deepEqual(p.atributos.find((a: any) => a.id === 'BRAND').valor_sugerido, { id: null, nombre: "Levi's" });
     assert.equal(p.atributos.find((a: any) => a.id === 'EMPTY_GTIN_REASON').valor_sugerido.id, '17055160');
     assert.deepEqual(p.atributos.find((a: any) => a.id === 'GENDER').valores[0], { id: '339666', nombre: 'Hombre' });
-    assert.deepEqual(p.guia_tallas, { requerida: true, guias: [{ id: '26008', nombre: 'Jeans hombre', filas: [{ id: '26008:1', talla: '32' }] }] });
+    assert.deepEqual(p.guia_tallas, { requerida: true, filtros: ['GENDER'], guias: [{ id: '26008', nombre: 'Jeans hombre', filas: [{ id: '26008:1', talla: '32' }] }] });
     // La ropa no va al catálogo: sin referencia de ML, solo el aviso del respaldo (#871).
     assert.deepEqual(p.avisos, ['Mercado Libre no dio precio de referencia; el precio sale del de tienda + 20 %. Revísalo con «Ver precios».']);
     assert.equal(t.sim.de('POST', /^\/catalog\/charts\/search$/)[0].cuerpo.domain_id, 'PANTS');
@@ -430,9 +451,168 @@ test('preparar: la talla de la pieza va en producto y llena SIZE (adulto y de ni
   assert.equal((await t.pedir(`/api/ml/preparar/${pieza(t)}`, {})).cuerpo.producto.talla, null);
 }));
 
+/* ---------- guias de tallas (#629) ---------- */
+
+const buscarGuias = (t: Tienda, cuerpo: unknown) => t.pedir('/api/ml/guias', cuerpo as any);
+const busquedas = (t: Tienda) => t.sim.de('POST', /^\/catalog\/charts\/search$/);
+
+test('guías (#629): la búsqueda lleva sitio, vendedor, dominio sin prefijo y el género; sin eso ML la rechaza', () => conML(async (t) => {
+  t.sim.ia = () => ({ GENDER: 'Hombre' });
+  const g = (await t.pedir(`/api/ml/preparar/${pieza(t)}`, {})).cuerpo.propuesta.guia_tallas;
+  assert.equal(g.aviso, undefined);
+  assert.equal(g.guias.length, 1);
+  assert.deepEqual(busquedas(t)[0].cuerpo, { site_id: 'MLM', seller_id: 555, domain_id: 'PANTS', attributes: [{ id: 'GENDER', values: [{ name: 'Hombre' }] }] });
+}));
+
+test('guías (#629): sin género no se pregunta a ML; se pide elegirlo, y al elegirlo aparecen sin rehacer la propuesta', () => conML(async (t) => {
+  const p = (await t.pedir(`/api/ml/preparar/${pieza(t)}`, {})).cuerpo.propuesta;
+  assert.deepEqual(p.guia_tallas.guias, []);
+  assert.match(p.guia_tallas.aviso, /Elige «Género»/);
+  assert.equal(busquedas(t).length, 0);
+
+  // El formulario manda el valor como lo publica: value_id para una lista.
+  const r = await buscarGuias(t, { categoria_id: 'MLM194175', atributos: [{ id: 'GENDER', value_id: '339666' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.deepEqual(r.cuerpo.guia_tallas.guias, [{ id: '26008', nombre: 'Jeans hombre', filas: [{ id: '26008:1', talla: '32' }] }]);
+  assert.equal(busquedas(t)[0].cuerpo.domain_id, 'PANTS', 'el dominio sale de la categoría');
+}));
+
+test('guías (#629): al cambiar de categoría manda el género elegido en el formulario, no el que propuso la IA; y el dominio sale de la categoría', () => conML(async (t) => {
+  t.sim.ia = () => ({ GENDER: 'Mujer' });
+  // Categoría elegida fuera de las sugerencias: antes se buscaba sin domain_id.
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => l.ruta === '/categories/MLM777/attributes' ? { cuerpo: ATRIBUTOS } : responder(l);
+  const r = await t.pedir(`/api/ml/preparar/${pieza(t)}`, { categoria_id: 'MLM777', atributos: [{ id: 'GENDER', value_id: '339666' }] });
+  assert.equal(r.cuerpo.propuesta.guia_tallas.guias.length, 1, JSON.stringify(r.cuerpo.propuesta.guia_tallas));
+  assert.deepEqual([busquedas(t)[0].cuerpo.domain_id, busquedas(t)[0].cuerpo.attributes[0].values[0].name], ['PANTS', 'Hombre']);
+}));
+
+test('guías (#629): las que llegan sin filas se leen una por una; las propias van primero y se dice de qué tipo son', () => conML(async (t) => {
+  const filas = (id: string) => [{ id: `${id}:1`, attributes: [{ id: 'FOOT_LENGTH', values: [{ name: '24 cm' }] }, { id: 'SIZE', values: [{ name: '24' }] }] }];
+  t.sim.guiasDeTallas.Mujer = [
+    { id: '1', names: { MLM: 'Marca X' }, type: 'BRAND', rows: [] }, {},
+    { id: '2', names: { MLM: 'Calzado mujer' }, type: 'STANDARD', rows: [] },
+    { id: '3', names: { MLM: 'Mis sandalias' }, type: 'SPECIFIC', rows: [] },
+  ];
+  for (const id of ['2', '3']) t.sim.guiaCompleta.set(id, { id, rows: filas(id) });   // la 1 no se deja leer: no se ofrece vacía
+  const { guias } = (await buscarGuias(t, { categoria_id: 'MLM194175', atributos: [{ id: 'GENDER', value_id: '339665' }] })).cuerpo.guia_tallas;
+  assert.deepEqual(guias, [
+    { id: '3', nombre: 'Mis sandalias', filas: [{ id: '3:1', talla: '24' }] },
+    { id: '2', nombre: 'Calzado mujer (estándar de Mercado Libre)', filas: [{ id: '2:1', talla: '24' }] },
+  ]);
+}));
+
+test('guías (#629): cada falla dice qué hacer; si el dominio no usa guías, no se exige', () => conML(async (t) => {
+  const pedir = async () => (await buscarGuias(t, { categoria_id: 'MLM194175', atributos: [{ id: 'GENDER', value_id: '339665' }] })).cuerpo.guia_tallas;
+  assert.match((await pedir()).aviso, /No tienes guía de tallas.*Mi cuenta → Guía de tallas\) con Género «Mujer».*Volver a buscar guías/);
+
+  t.sim.guiasForzadas = { status: 400, cuerpo: { error: 'x', message: 'Filters validation errors found', status: 400, errors: [{ code: 'invalid', message: 'GENDER filter has an invalid value' }] } };
+  const rechazo = await pedir();
+  assert.equal(rechazo.requerida, true);
+  assert.match(rechazo.aviso, /no aceptó la búsqueda de guías con Género «Mujer».*GENDER filter has an invalid value.*Revisa esos datos/);
+
+  t.sim.guiasForzadas = { status: 500, cuerpo: { message: 'internal' } };
+  assert.match((await pedir()).aviso, /no contestó.*Volver a buscar guías/);
+
+  t.sim.guiasForzadas = { status: 400, cuerpo: { error: 'domain_not_active', message: 'Domain MLM-PANTS is not active to be used in charts.', status: 400 } };
+  assert.equal(await pedir(), null);
+  assert.equal((await buscarGuias(t, { categoria_id: '../x' })).status, 400);
+}));
+
 /* ---------- atributos propuestos (#555) ---------- */
 
 const atributo = (r: any, id: string) => r.cuerpo.propuesta.atributos.find((a: any) => a.id === id);
+
+/* ---------- categoria segun la talla de niño (#558) ---------- */
+
+test('para quién (#558): manda la talla «Niño»; en meses es bebé; sin talla de niño, la clasificación', () => {
+  assert.equal(paraQuien('Niño 12-18 meses / S', null), 'bebe');
+  assert.equal(paraQuien('Niño 6 años / S', null), 'menor');
+  assert.equal(paraQuien('Niño 6 años', 'nina'), 'nina');
+  assert.equal(paraQuien('Niño 19', 'mujer'), 'menor', 'una talla de niño nunca es de adulto');
+  assert.equal(paraQuien('Niño Unitalla', ''), 'menor');
+  assert.equal(paraQuien('M', 'hombre'), 'hombre');
+  assert.equal(paraQuien(null, 'bebe'), 'bebe');
+  assert.equal(paraQuien('M', null), '');
+});
+
+test('consulta de categoría (#558): agrega la palabra solo a lo de menores y solo si el título no la dice', () => {
+  assert.equal(consultaCategoria('Pantalon Carters', 'bebe'), 'Pantalon Carters bebé');
+  assert.equal(consultaCategoria('Pantalon Carters', 'menor'), 'Pantalon Carters niño');
+  assert.equal(consultaCategoria('Vestido flores', 'nina'), 'Vestido flores niña');
+  assert.equal(consultaCategoria('Vestido para Niña flores', 'nina'), 'Vestido para Niña flores');
+  assert.equal(consultaCategoria('Pantalon femenino', 'menor'), 'Pantalon femenino niño', '«femenino» no es «niño»');
+  assert.equal(consultaCategoria('Jeans Levis 501', 'hombre'), 'Jeans Levis 501');
+  assert.equal(consultaCategoria('Jeans Levis 501', ''), 'Jeans Levis 501');
+});
+
+/** El predictor y las categorias como contesta la API publica de ML (leidas sin sesion el 26/12/2026). */
+const conRamaBebes = (t: Tienda) => {
+  const PANTALON = { domain_id: 'MLM-PANTS', category_id: 'MLM194175', category_name: 'Pantalones' };
+  const BEBE = { domain_id: 'MLM-PANTS', category_id: 'MLM82390', category_name: 'Pantalones' };
+  const DEPORTE = { domain_id: 'MLM-SPORT_PANTS', category_id: 'MLM194184', category_name: 'Pants' };
+  const rutas: Record<string, string[]> = { MLM194175: ['Ropa, Bolsas y Calzado', 'Pantalones'], MLM82390: ['Bebés', 'Ropa y Calzado para Bebés', 'Pantalones'], MLM194184: ['Ropa, Bolsas y Calzado', 'Ropa Deportiva', 'Pants'] };
+  const genero = ATRIBUTOS.map((a) => a.id !== 'GENDER' ? a : { ...a, values: [['339665', 'Mujer'], ['339666', 'Hombre'], ['339668', 'Niñas'], ['339667', 'Niños'], ['371795', 'Bebés'], ['19159491', 'Sin género infantil'], ['110461', 'Sin género']].map(([id, name]) => ({ id, name })) });
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => {
+    if (l.ruta.startsWith('/sites/MLM/domain_discovery/search')) {
+      const q = new URL(`https://x${l.ruta}`).searchParams.get('q')!;
+      return { cuerpo: /bebé/.test(q) ? [BEBE] : /niñ[oa]/.test(q) ? [PANTALON, BEBE] : [PANTALON, DEPORTE] };
+    }
+    const c = /^\/categories\/(MLM\d+)(\/attributes)?$/.exec(l.ruta);
+    if (c) return { cuerpo: c[2] ? genero : { id: c[1], path_from_root: rutas[c[1]].map((name) => ({ id: name, name })), settings: { catalog_domain: 'MLM-PANTS' } } };
+    return responder(l);
+  };
+};
+const ninio = (t: Tienda, talla: string | null, para: string | null = null) => {
+  const id = pieza(t, { nombre: 'Pantalon Carters', marca: 'Carters', talla });
+  t.db.prepare('update productos set para = ? where id = ?').run(para, id);
+  return id;
+};
+const buscadas = (t: Tienda) => t.sim.de('GET', /domain_discovery/).map((l) => new URL(`https://x${l.ruta}`).searchParams.get('q'));
+
+test('preparar (#558): talla en meses -> la categoría de Bebés va primero y las del título siguen a la vista, con su ruta', () => conML(async (t) => {
+  conRamaBebes(t);
+  const { propuesta: p } = (await t.pedir(`/api/ml/preparar/${ninio(t, 'Niño 12-18 meses')}`, {})).cuerpo;
+  assert.deepEqual(buscadas(t).sort(), ['Pantalon Carters', 'Pantalon Carters bebé']);
+  assert.equal(p.consulta, 'Pantalon Carters bebé');
+  assert.equal(p.categoria_id, 'MLM82390');
+  assert.deepEqual(p.sugerencias.map((s: any) => [s.categoria_id, s.ruta]), [
+    ['MLM82390', 'Bebés › Ropa y Calzado para Bebés'], ['MLM194175', 'Ropa, Bolsas y Calzado'], ['MLM194184', 'Ropa, Bolsas y Calzado › Ropa Deportiva']]);
+}));
+
+test('preparar (#558): talla de niño en años -> la categoría general, y la IA no puede elegir un género de adulto', () => conML(async (t) => {
+  conRamaBebes(t);
+  t.sim.ia = () => ({ GENDER: 'Niñas' });
+  const id = ninio(t, 'Niño 6 años / S');
+  const r = await t.pedir(`/api/ml/preparar/${id}`, {});
+  assert.equal(r.cuerpo.propuesta.categoria_id, 'MLM194175');
+  assert.equal(r.cuerpo.propuesta.consulta, 'Pantalon Carters niño');
+  assert.deepEqual(t.sim.pedidosIA[0].generationConfig.responseSchema.properties.GENDER.enum, ['Niñas', 'Niños', 'Bebés', 'Sin género infantil', '']);
+  assert.equal(atributo(r, 'GENDER').valor_sugerido.nombre, 'Niñas');
+
+  // Cambiar a otra sugerencia (la pantalla devuelve la misma consulta) no pierde las demás.
+  const otra = (await t.pedir(`/api/ml/preparar/${id}`, { categoria_id: 'MLM82390', consulta: 'Pantalon Carters niño' })).cuerpo.propuesta;
+  assert.equal(otra.categoria_id, 'MLM82390');
+  assert.deepEqual(otra.sugerencias.map((s: any) => s.categoria_id), ['MLM194175', 'MLM82390', 'MLM194184']);
+
+  // Lo que gerencia escribe se busca tal cual.
+  t.sim.llamadas = [];
+  await t.pedir(`/api/ml/preparar/${id}`, { consulta: 'overol' });
+  assert.deepEqual(buscadas(t), ['overol']);
+}));
+
+test('preparar (#558): el «para quién» de la pieza llena el género; la ropa de adulto se busca igual que antes', () => conML(async (t) => {
+  conRamaBebes(t);
+  for (const [para, genero] of [['nina', 'Niñas'], ['nino', 'Niños'], ['infantil', 'Sin género infantil'], ['mujer', 'Mujer'], ['adulto', 'Sin género']]) {
+    const g = atributo(await t.pedir(`/api/ml/preparar/${ninio(t, null, para)}`, {}), 'GENDER');
+    assert.deepEqual([g.valor_sugerido.nombre, g.origen], [genero, 'pieza']);
+  }
+  t.sim.llamadas = [];
+  const { propuesta: p } = (await t.pedir(`/api/ml/preparar/${ninio(t, 'M', 'hombre')}`, {})).cuerpo;
+  assert.deepEqual(buscadas(t), ['Pantalon Carters']);
+  assert.equal(p.sugerencias[0].ruta, undefined, 'sin nombres repetidos no se piden rutas');
+}));
 
 test('GTIN desde el UPC: solo con dígito verificador; se completa el cero perdido', () => {
   assert.equal(gtinDe('012345678905'), '012345678905');   // UPC-A
@@ -672,6 +852,21 @@ test('fotos adicionales (#589): van primero en orden y la foto propia al final; 
   assert.equal(t.sim.de('POST', /^\/items$/)[0].cuerpo.pictures.length, 3);
 }));
 
+test('con la imagen oficial primero en lo demás, Mercado Libre sigue publicando y mostrando la foto de la tienda (#513)', () => conML(async (t) => {
+  const url = 'https://target.scene7.com/is/image/Target/GUEST_x', upc = '8438051051054';
+  const id = pieza(t, { upc });
+  t.db.prepare(`insert into manifiesto (upc, descripcion, precio_usd, tcin, nombre, actualizado_en) values (?, 'Jeans', 999, '1', 'Jeans', '')`).run(upc);
+  t.db.prepare(`insert into imagenes_upc (upc, tcin, url, nombre, confirmado_en) values (?, '1', ?, 'Jeans', '2026-12-01')`).run(upc, url);
+  t.db.prepare(`insert into config (clave, valor) values ('foto_oficial_activo', '1')`).run();
+  t.db.prepare('update productos set foto_oficial = ? where id = ?').run(url, id);
+  await t.env.FOTOS.put(await llaveOficial(upc, url), new Uint8Array(9), { httpMetadata: { contentType: 'image/jpeg' } });
+  const servida = async (ruta: string) => (await (await t.enviar(ruta, undefined, 'GET')).arrayBuffer()).byteLength;
+  assert.equal(await servida(`/api/foto/${id}`), 9, 'en las demás pantallas va primero la oficial');
+  assert.equal(await servida(`/api/foto/${id}?propia=1`), jpeg(1200, 1200).length, 'la que pide /mercadolibre');
+  await publicarPieza(t, id);
+  assert.deepEqual(t.sim.de('POST', /^\/pictures\/items\/upload$/).map((l) => l.cuerpo.archivo), [jpeg(1200, 1200).length], 'solo sube la de la tienda');
+}));
+
 test('publicar (modelo clásico): foto de R2, título, precio en pesos, guía y descripción', async () => {
   await conML(async (t) => {
     const id = pieza(t);
@@ -779,11 +974,11 @@ test('publicar: error de validación de ML -> 422 en español, estado error, y s
   });
 });
 
-test('publicar: dañadas, bandas, sin revisar, sin existencias o inexistentes no se publican (409/404)', async () => {
+test('publicar: grados C y D, bandas, sin revisar, sin existencias o inexistentes no se publican (409/404)', async () => {
   await conML(async (t) => {
     const casos: [string, string, number][] = [
-      [pieza(t, { estado_fisico: 'danado' }), 'dañado', 409],
       [pieza(t, { estado_fisico: 'liquidacion' }), 'liquidación', 409],
+      [pieza(t, { estado_fisico: 'caducado' }), 'caducidad', 409],
       [pieza(t, { destino: 'banda_ju49', sin_inventario: 1, codigo: 'XX49', stock: 0 }), 'bandas', 409],
       [pieza(t, { estado_analisis: 'pendiente' }), 'revisa', 409],
       [pieza(t, { stock: 0 }), 'existencias', 409],
@@ -805,6 +1000,112 @@ test('publicar: dañadas, bandas, sin revisar, sin existencias o inexistentes no
     assert.equal((await t.pedir(`/api/ml/publicar/${buena}`, cuerpoPublicar({ categoria_id: 'x' }))).status, 400);
   });
 });
+
+/* ---------- grado B como «Usado» (#561) ---------- */
+
+const DEFECTO = 'Devolución con uso: suela marcada y caja rota.';
+/** Publica una pieza B (ya confirmada en piso) y devuelve lo que se mandó a ML. */
+const publicarUsada = async (t: Tienda, extra: Record<string, unknown> = {}, cuerpo: Record<string, unknown> = {}) => {
+  const id = pieza(t, { estado_fisico: 'danado', ...extra });
+  confirmarEnPiso(t, id);
+  const r = await t.pedir(`/api/ml/publicar/${id}`, cuerpoPublicar({ defecto: DEFECTO, ...cuerpo }));
+  return { id, r, itemId: r.cuerpo.publicacion?.ml_item_id as string, item: t.sim.de('POST', /^\/items$/).at(-1)?.cuerpo };
+};
+const condicion = (item: any) => item.attributes.find((a: any) => a.id === 'ITEM_CONDITION')?.value_id;
+
+test('usado (#561): la pieza B sale como «Usado», con cantidad 1 y su defecto al inicio; la A sigue como nuevo con todas sus existencias', () => conML(async (t) => {
+  const { r, item } = await publicarUsada(t, { stock: 4 }, { descripcion: '' });
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  assert.deepEqual([item.condition, condicion(item), item.available_quantity, item.catalog_product_id], ['used', '2230581', 1, undefined]);
+  const texto = t.sim.de('POST', /\/description$/)[0].cuerpo.plain_text as string;
+  assert.ok(texto.startsWith(`Condición: usado. ${DEFECTO}\n\n`), texto);
+  assert.doesNotMatch(texto, /nuevo/i);
+
+  // Con descripción propia, el defecto también va primero.
+  await publicarUsada(t, { nombre: 'Falda' }, { descripcion: 'Falda de mezclilla.' });
+  assert.equal(t.sim.de('POST', /\/description$/)[1].cuerpo.plain_text, `Condición: usado. ${DEFECTO}\n\nFalda de mezclilla.`);
+
+  await publicarPieza(t, pieza(t, { stock: 4 }));
+  const nueva = t.sim.de('POST', /^\/items$/).at(-1)!.cuerpo;
+  assert.deepEqual([nueva.condition, condicion(nueva), nueva.available_quantity], ['new', '2230284', 4]);
+  assert.equal(t.sim.de('POST', /\/description$/)[2].cuerpo.plain_text, 'Jeans nuevos');
+}));
+
+test('usado (#561): sin defecto descrito, con catálogo o con la condición en el título no se publica', () => conML(async (t) => {
+  for (const [cuerpo, texto] of [[{ defecto: '' }, /Describe el estado real/], [{ defecto: ' x ' }, /Describe el estado real/], [{ catalogo_id: 'MLM2001' }, /catálogo/],
+    [{ titulo: 'Jeans Levis 501 usado' }, /título/], [{ titulo: 'Jeans dañados Levis' }, /título/]] as const) {
+    const { r } = await publicarUsada(t, {}, cuerpo);
+    assert.equal(r.status, 400, JSON.stringify(cuerpo));
+    assert.match(r.cuerpo.error, texto);
+  }
+  assert.equal(t.sim.de('POST', /^\/items$/).length, 0);
+  assert.equal((t.db.prepare('select count(*) n from ml_publicaciones').get() as { n: number }).n, 0, 'no queda reclamada');
+}));
+
+test('usado (#561): si ML no guarda la descripción con el defecto, la publicación queda pausada', () => conML(async (t) => {
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => /\/description$/.test(l.ruta) ? { status: 500, cuerpo: { message: 'internal', error: 'internal_error', status: 500 } } : responder(l);
+  const { r, itemId } = await publicarUsada(t);
+  assert.equal(r.status, 201);
+  assert.equal(r.cuerpo.publicacion.estado, 'pausada');
+  assert.match(r.cuerpo.publicacion.ultimo_error, /Quedó pausada porque no se guardó la descripción con su defecto/);
+  assert.equal(t.sim.items.get(itemId)!.status, 'paused');
+}));
+
+test('usado (#561): preparar avisa del neto y del catálogo, no busca en catálogo y calcula sin retención', () => conML(async (t) => {
+  const id = pieza(t, { estado_fisico: 'danado', categoria: 'juguetes', nombre: 'Lanzador de agua', marca: 'Splat', precio: 15000, upc: '012345678905' });
+  confirmarEnPiso(t, id);
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => /^\/categories\/MLM194175\/attributes$/.test(l.ruta)
+    ? { cuerpo: [...ATRIBUTOS.filter((a) => a.id !== 'GTIN'), { id: 'GTIN', name: 'Código universal de producto', value_type: 'string', tags: { used_hidden: true, conditional_required: true } }] } : responder(l);
+  const { propuesta: p } = (await t.pedir(`/api/ml/preparar/${id}`, {})).cuerpo;
+  assert.equal(p.catalogo, null);
+  assert.equal(t.sim.de('GET', /^\/products/).length, 0);
+  assert.ok(p.avisos.some((x: string) => /«Usado», una sola pieza, sin catálogo/.test(x)));
+  assert.ok(p.avisos.some((x: string) => /no retiene impuestos.*el envío te cuesta más/.test(x)));
+  assert.deepEqual(p.usado, { envio: [6600, 7600, 7800] });
+  // $180: comisión 15 % ($27) y envío de usado de 0.5 a 1 kg ($76), sin retención.
+  assert.deepEqual(p.neto_estimado, { bruto: 18000, comision: 2700, envio: 7600, retenciones: 0, neto: 7700 });
+  assert.ok(!p.atributos.some((a: any) => a.id === 'GTIN'), 'la categoría dice que el GTIN no aplica a usados');
+
+  const nueva = pieza(t, { categoria: 'juguetes', nombre: 'Lanzador de agua', marca: 'Splat', precio: 15000, upc: '012345678905' });
+  const n = (await t.pedir(`/api/ml/preparar/${nueva}`, {})).cuerpo.propuesta;
+  assert.equal(n.usado, null);
+  assert.ok(n.catalogo && n.neto_estimado.retenciones > 0 && n.atributos.some((a: any) => a.id === 'GTIN'));
+}));
+
+test('usado (#561): la venta cierra el artículo en ML y D1 lo refleja; si la orden se cancela, la pieza se puede volver a publicar', () => conML(async (t) => {
+  const { id, itemId } = await publicarUsada(t, { stock: 1 });
+  t.sim.items.get(itemId)!.status = 'closed';   // ML cierra solo el usado que se vende
+  t.sim.ordenes.set('7001', orden(7001, 'paid', [[itemId, 1]]));
+  assert.equal((await avisar(t, '/orders/7001')).status, 200);
+  await t.esperar();
+  assert.deepEqual([stockDe(t, id), estadoDe(t, id)], [0, 'vendida']);
+  await conciliarPublicaciones(t.env);
+  assert.equal(estadoDe(t, id), 'vendida');
+
+  await procesarOrden(t.env, orden(7001, 'cancelled', [[itemId, 1]]));
+  await conciliarPublicaciones(t.env);
+  assert.deepEqual([stockDe(t, id), estadoDe(t, id)], [1, 'cerrada'], 'un artículo cerrado no revive: se publica otra vez');
+  confirmarEnPiso(t, id);
+  assert.equal((await t.pedir(`/api/ml/publicar/${id}`, cuerpoPublicar({ defecto: DEFECTO }))).status, 201);
+}));
+
+test('usado (#561): al reactivarla se ofrece 1 aunque haya más; la lista de /mercadolibre trae la B y el catálogo en línea no', () => conML(async (t) => {
+  const { id, itemId } = await publicarUsada(t, { stock: 5 });
+  await t.pedir(`/api/ml/pausar/${id}`, {});
+  assert.equal((await t.pedir(`/api/ml/reactivar/${id}`, {})).status, 200);
+  assert.equal(t.sim.items.get(itemId)!.available_quantity, 1);
+  t.db.prepare("update ml_publicaciones set estado = 'pausada_por_venta' where producto_id = ?").run(id);
+  t.sim.items.get(itemId)!.available_quantity = 0;
+  await conciliarPublicaciones(t.env);
+  assert.deepEqual([estadoDe(t, id), t.sim.items.get(itemId)!.available_quantity], ['activa', 1]);
+
+  const otra = pieza(t, { estado_fisico: 'danado' });
+  assert.deepEqual((await t.pedir('/api/ml/piezas?filtro=pendientes')).cuerpo.piezas.map((x: any) => x.producto.id), [otra]);
+  const cuantas = (criterio: string) => (t.db.prepare(`select count(*) n from productos p where p.id = ? and ${criterio}`).get(otra) as { n: number }).n;
+  assert.deepEqual([cuantas(PUBLICABLE), cuantas(PUBLICABLE_SIN_EXISTENCIA)], [0, 0]);
+}));
 
 test('pausar y reactivar: cambian ML y la fila; sin existencias no se reactiva', async () => {
   await conML(async (t) => {
@@ -884,7 +1185,7 @@ test('piso (#724): reactivar con menos de 3 existencias exige confirmación vige
 test('piezas: pendientes, publicadas y todas; 50 por página', async () => {
   await conML(async (t) => {
     const a = pieza(t);
-    const dañada = pieza(t, { estado_fisico: 'danado' });
+    const deLiquidacion = pieza(t, { estado_fisico: 'liquidacion' });
     pieza(t, { destino: 'banda_ju49', sin_inventario: 1, codigo: 'XX49' });
     let r = (await t.pedir('/api/ml/piezas?filtro=pendientes')).cuerpo;
     assert.deepEqual(r.piezas.map((x: any) => x.producto.id), [a]);
@@ -899,7 +1200,7 @@ test('piezas: pendientes, publicadas y todas; 50 por página', async () => {
     assert.deepEqual(Object.keys(r.piezas[0].publicacion).sort(), ['actualizado_en', 'estado', 'ml_item_id', 'permalink', 'precio_ml', 'sub_status', 'tags', 'ultimo_error', 'ventas_7d', 'visitas_7d', 'visitas_actualizado_en']);   // #637: visitas, ventas de 7 dias y estado de ML
     assert.equal(r.piezas[0].publicacion.estado, 'activa');
     assert.deepEqual((await t.pedir('/api/ml/piezas?filtro=todas')).cuerpo.piezas.map((x: any) => x.producto.id), [a]);
-    assert.ok(!(await t.pedir('/api/ml/piezas?filtro=todas')).cuerpo.piezas.some((x: any) => x.producto.id === dañada));
+    assert.ok(!(await t.pedir('/api/ml/piezas?filtro=todas')).cuerpo.piezas.some((x: any) => x.producto.id === deLiquidacion));
 
     // Busqueda: cada palabra en nombre, codigo, marca o categoria, sin importar mayusculas.
     const nike = pieza(t, { nombre: 'Tenis Air Max', marca: 'Nike', categoria: 'calzado' });
@@ -1244,6 +1545,160 @@ test('centro de avisos: la venta espera en /avisos hasta que un cajero la marca;
     assert.equal(stockDe(t, id), 3);
   });
 });
+
+/* ---------- preguntas de compradores (#566) ---------- */
+
+/** ML con preguntas: GET /questions/{id}, GET /questions/search y POST /answers. Los correos y el push a gerencia se anotan. */
+const conPreguntas = async (t: Tienda) => {
+  const preguntas = new Map<string, any>();
+  const correos: { to: string; subject: string; text: string }[] = [];
+  const estado: { fallarRespuesta: { status: number; cuerpo: unknown; guardar?: boolean } | null } = { fallarRespuesta: null };
+  t.env.CORREO = { async send(m: any) { correos.push(m); return { messageId: 'x' }; } } as never;
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => {
+    const una = /^\/questions\/(\d+)\?api_version=4$/.exec(l.ruta);
+    if (l.metodo === 'GET' && una) return preguntas.has(una[1]) ? { cuerpo: preguntas.get(una[1]) } : { status: 404, cuerpo: { message: 'not found', error: 'not_found', status: 404 } };
+    if (l.metodo === 'GET' && l.ruta.startsWith('/questions/search?')) {
+      const q = new URL(`https://x${l.ruta}`).searchParams;
+      assert.deepEqual([q.get('seller_id'), q.get('status'), q.get('api_version')], ['555', 'UNANSWERED', '4']);
+      return { cuerpo: { total: preguntas.size, limit: 50, questions: [...preguntas.values()].filter((x) => x.status === 'UNANSWERED') } };
+    }
+    if (l.metodo === 'POST' && l.ruta === '/answers') {
+      const q = preguntas.get(String(l.cuerpo.question_id));
+      const contestar = () => Object.assign(q, { status: 'ANSWERED', answer: { text: l.cuerpo.text, status: 'ACTIVE', date_created: '2026-12-26T12:00:00.000-06:00' } });
+      if (estado.fallarRespuesta) { if (estado.fallarRespuesta.guardar) contestar(); return estado.fallarRespuesta; }
+      if (q?.status !== 'UNANSWERED') return { status: 400, cuerpo: { message: 'Question already answered', error: 'invalid_question', status: 400 } };
+      return { cuerpo: contestar() };
+    }
+    return responder(l);
+  };
+  const preguntar = (id: number, itemId: string, extra: Record<string, unknown> = {}) => {
+    preguntas.set(String(id), { id, seller_id: 555, item_id: itemId, status: 'UNANSWERED', text: '¿Es talla 32 americana?', date_created: new Date().toISOString(), answer: null,
+      from: { id: 77, first_name: 'Persona', phone: { number: '5550001' }, email: 'persona@ejemplo.mx' }, ...extra });
+    return id;
+  };
+  const enAvisos = async () => (await t.pedir('/api/avisos')).cuerpo.preguntas_ml.map((q: any) => q.pregunta_id);
+  const fila = (id: number) => t.db.prepare('select * from ml_preguntas where pregunta_id = ?').get(String(id)) as Record<string, string>;
+  const notificar = async (id: number) => { const r = await avisar(t, `/questions/${id}`, { topic: 'questions', text: 'texto falso del aviso', status: 'ANSWERED' }); await t.esperar(); return r; };
+  return { preguntas, correos, estado, preguntar, enAvisos, fila, notificar };
+};
+
+test('preguntas (#566): la notificación la deja en /avisos con lo que dice ML; repetida no duplica ni manda otro correo; contestarla la marca en ML y en D1', () => conML(async (t) => {
+  const m = await conPreguntas(t);
+  const { id, itemId } = await publicarPieza(t);
+  m.preguntar(8001, itemId);
+  assert.equal((await m.notificar(8001)).status, 200);
+  await m.notificar(8001);
+  const [q] = (await t.pedir('/api/avisos')).cuerpo.preguntas_ml;
+  assert.deepEqual([q.pregunta_id, q.producto_id, q.texto, q.stock], ['8001', id, '¿Es talla 32 americana?', 3]);
+  assert.deepEqual(await m.enAvisos(), ['8001']);
+  assert.equal(m.correos.length, 1, 'un correo por pregunta');
+  assert.match(m.correos[0].subject, /^Pregunta en Mercado Libre: ED-/);
+  assert.ok(m.correos[0].text.includes('¿Es talla 32 americana?') && m.correos[0].text.includes('https://escaner.prueba/avisos'));
+  assert.doesNotMatch(JSON.stringify(m.fila(8001)), /Persona|5550001|persona@/, 'nada del comprador');
+  assert.equal(t.sim.de('POST', /^\/answers$/).length, 0, 'nadie contesta en automático');
+
+  const r = await t.pedir('/api/avisos/preguntas/8001', { texto: '  Sí, es 32 de Estados Unidos.  ' });
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.deepEqual(t.sim.de('POST', /^\/answers$/).map((l) => l.cuerpo), [{ question_id: 8001, text: 'Sí, es 32 de Estados Unidos.' }]);
+  assert.deepEqual([m.fila(8001).estado, m.fila(8001).respuesta, m.fila(8001).respondida_por], ['ANSWERED', 'Sí, es 32 de Estados Unidos.', DUENO]);
+  assert.deepEqual(await m.enAvisos(), []);
+  // El aviso que ML manda al contestarla no la reabre ni borra quién contestó; una segunda respuesta no llega a ML.
+  await m.notificar(8001);
+  assert.deepEqual([m.fila(8001).estado, m.fila(8001).respondida_por], ['ANSWERED', DUENO]);
+  assert.equal((await t.pedir('/api/avisos/preguntas/8001', { texto: 'Otra' })).status, 409);
+  assert.equal(t.sim.de('POST', /^\/answers$/).length, 1);
+}));
+
+test('preguntas (#566): ajena, inexistente o ya contestada no entra; solo gerencia las ve y las contesta', () => conML(async (t) => {
+  const m = await conPreguntas(t);
+  const { itemId } = await publicarPieza(t);
+  m.preguntar(8101, itemId, { seller_id: 999 });
+  m.preguntar(8102, itemId, { status: 'ANSWERED', answer: { text: 'Sí', status: 'ACTIVE' } });
+  for (const id of [8101, 8102, 8103]) await m.notificar(id);
+  assert.equal((t.db.prepare('select count(*) n from ml_preguntas').get() as { n: number }).n, 0);
+  assert.equal(m.correos.length, 0);
+
+  m.preguntar(8104, itemId);
+  await m.notificar(8104);
+  t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values ('cajera@prueba.mx', 'Cajera', 'cajero', 1, '', '')`).run();
+  t.env.DEV_USUARIO = 'cajera@prueba.mx';
+  assert.deepEqual(await m.enAvisos(), []);
+  assert.equal((await t.pedir('/api/avisos/preguntas/8104', { texto: 'Sí' })).status, 403);
+  t.env.DEV_USUARIO = DUENO;
+  assert.deepEqual(await m.enAvisos(), ['8104']);
+  assert.equal((await t.pedir('/api/avisos/preguntas/8104', { texto: '   ' })).status, 400);
+  assert.equal((await t.pedir('/api/avisos/preguntas/8104', { texto: 'a'.repeat(2001) })).status, 400);
+  assert.equal((await t.pedir('/api/avisos/preguntas/8199', { texto: 'Sí' })).status, 404);
+  assert.equal(t.sim.de('POST', /^\/answers$/).length, 0);
+}));
+
+test('preguntas (#566): dos a la vez mandan una sola respuesta; un rechazo la deja pendiente con el motivo; una respuesta sin confirmación no se repite', () => conML(async (t) => {
+  const m = await conPreguntas(t);
+  const { itemId } = await publicarPieza(t);
+  for (const id of [8201, 8202, 8203, 8204]) { m.preguntar(id, itemId); await m.notificar(id); }
+
+  const dos = await Promise.all([t.pedir('/api/avisos/preguntas/8201', { texto: 'Uno' }), t.pedir('/api/avisos/preguntas/8201', { texto: 'Dos' })]);
+  assert.deepEqual(dos.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(t.sim.de('POST', /^\/answers$/).length, 1);
+
+  m.estado.fallarRespuesta = { status: 400, cuerpo: { message: 'text contains forbidden words', error: 'bad_request', status: 400 } };
+  const no = await t.pedir('/api/avisos/preguntas/8202', { texto: 'Llámame' });
+  assert.equal(no.status, 422);
+  assert.match(no.cuerpo.error, /no aceptó la respuesta: .*forbidden words/);
+  assert.equal(m.fila(8202).estado, 'UNANSWERED');
+  m.estado.fallarRespuesta = null;
+  assert.equal((await t.pedir('/api/avisos/preguntas/8202', { texto: 'Sí, es 32.' })).status, 200, 'se puede corregir y volver a mandar enseguida');
+
+  // ML la guardó pero contestó 500: se le pregunta cómo quedó y consta quién la escribió.
+  m.estado.fallarRespuesta = { status: 500, cuerpo: { message: 'internal', error: 'internal_error', status: 500 }, guardar: true };
+  assert.equal((await t.pedir('/api/avisos/preguntas/8203', { texto: 'Sí hay.' })).status, 200);
+  assert.deepEqual([m.fila(8203).estado, m.fila(8203).respondida_por], ['ANSWERED', DUENO]);
+
+  // La contestaron en ML mientras alguien escribía aquí: no se encima ni se la apropia.
+  m.estado.fallarRespuesta = null;
+  Object.assign(m.preguntas.get('8204'), { status: 'ANSWERED', answer: { text: 'Desde ML', status: 'ACTIVE', date_created: '2026-12-26T12:00:00.000-06:00' } });
+  const tarde = await t.pedir('/api/avisos/preguntas/8204', { texto: 'Desde aquí' });
+  assert.equal(tarde.status, 409);
+  assert.deepEqual([m.fila(8204).estado, m.fila(8204).respuesta, m.fila(8204).respondida_por], ['ANSWERED', 'Desde ML', '']);
+}));
+
+test('preguntas (#566): el cron recoge las perdidas, quita las que ya se cerraron en ML y no manda correo por las viejas; si ML falla, lo demás sigue', () => conML(async (t) => {
+  const m = await conPreguntas(t);
+  const { itemId } = await publicarPieza(t);
+  const cron = async () => { await worker.scheduled!({ cron: '*/15 * * * *' } as never, t.env, t.ctx as never); await t.esperar(); };
+  m.preguntar(8301, itemId);
+  m.preguntar(8302, 'MLM555', { date_created: '2026-12-01T10:00:00.000-06:00' });   // vieja y de una publicación que no salió de la app
+  await cron();
+  await cron();
+  assert.deepEqual(await m.enAvisos(), ['8302', '8301'], 'la más vieja primero');
+  assert.equal(m.fila(8302).producto_id, null);
+  assert.equal(m.correos.length, 1, 'solo la de las últimas 24 h');
+
+  Object.assign(m.preguntas.get('8301'), { status: 'ANSWERED', answer: { text: 'Contestada en ML', status: 'ACTIVE', date_created: '2026-12-26T12:00:00.000-06:00' } });
+  m.preguntas.delete('8302');
+  await cron();
+  assert.deepEqual(await m.enAvisos(), []);
+  assert.deepEqual([m.fila(8301).estado, m.fila(8301).respuesta, m.fila(8301).respondida_por, m.fila(8302).estado], ['ANSWERED', 'Contestada en ML', '', 'DELETED']);
+
+  // En revisión y luego abierta otra vez: vuelve a la lista sin otro correo.
+  m.preguntar(8303, itemId);
+  await m.notificar(8303);
+  m.preguntas.get('8303').status = 'UNDER_REVIEW';
+  await m.notificar(8303);
+  assert.deepEqual(await m.enAvisos(), []);
+  m.preguntas.get('8303').status = 'UNANSWERED';
+  await m.notificar(8303);
+  assert.deepEqual(await m.enAvisos(), ['8303']);
+  assert.equal(m.correos.length, 2);
+
+  // Sin permiso de comunicación en la app (403) el cron sigue con las órdenes y la conciliación.
+  const responder = t.sim.responder;
+  t.sim.responder = (l) => l.ruta.startsWith('/questions') ? { status: 403, cuerpo: { code: 'PA_UNAUTHORIZED_RESULT_FROM_POLICIES', message: 'At least one policy returned UNAUTHORIZED.', status: 403 } } : responder(l);
+  t.db.prepare('update productos set stock = 0').run();
+  await cron();
+  assert.equal(t.sim.items.get(itemId)!.status, 'paused');
+}));
 
 test('centro de avisos: la cancelación de un conflicto no vuelve; una venta a medias que ML cancela deja de pedir empacarla (#429)', async () => {
   await conML(async (t) => {

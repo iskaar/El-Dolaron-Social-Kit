@@ -9,7 +9,7 @@ la hoja de Google: `manifiesto.tcin` ya identifica el enlace
 1. `/escanear` conserva el texto leído, incluidos ceros iniciales. Solo la clave para
    buscar en el manifiesto ignora esos ceros, porque así se importó la hoja. La nueva
    captura guarda el texto original en `productos.upc`; no se reescriben filas antiguas.
-2. Busca primero una foto propia en el catálogo de El Dolarón, aunque su stock sea cero.
+2. Busca primero una pieza con foto en el catálogo de El Dolarón, aunque su stock sea cero (#513: enseña la que va primero).
    No consulta fotos de FEP ni modifica existencias.
    Si un UPC ya identificado y listo no está en la hoja, su identidad y precio de lista
    salen del catálogo del servidor. Una pieza con precio manual sin precio de lista
@@ -64,6 +64,36 @@ Las rutas `/api/manifiesto/:upc/imagen` (GET/POST/PUT) y
 `/api/manifiesto/:upc/imagen/catalogo` (GET) pasan por Access y el rol de captura existente.
 El portal público no las sirve.
 Los enlaces salen del TCIN guardado en servidor; no se aceptan URLs arbitrarias del cliente.
+
+## Imagen oficial primero, foto de la tienda después (#513)
+
+Decisión de Isaac del 26/12/2026: cuando la pieza tiene foto propia y además una imagen oficial confirmada, la oficial se enseña
+primero y la de la tienda de segunda en todos lados, **menos en Mercado Libre**, donde sigue primero la propia (una publicación
+tradicional con la imagen del fabricante se expone a denuncias de propiedad intelectual).
+
+- **Nada se borra ni se mueve.** `productos.foto_key` y `fotos/<id>.jpg` siguen siendo la foto propia, y todo lo que ya la usaba
+  (Mercado Libre, portadas, recortes, ropa con IA, frase de venta, cámara remota) queda igual. La oficial se elige al leer, con
+  `OFICIAL_PRIMERO` de `app/src/foto-oficial.ts`.
+- **Solo grado A**: una pieza con grado B, C o D enseña siempre la foto de la tienda, porque la oficial no muestra el defecto. Si cambia de
+  grado, la foto cambia en ese momento, sin otra corrida.
+- **Interruptor**: `/cm` › IA y Automatización › «Imagen oficial primero» (`config.foto_oficial_activo`, apagado por omisión). Apagado
+  no evalúa piezas ni enseña la oficial; apagarlo después regresa todo a la foto propia sin otra corrida.
+- **Cron**: `procesarFotosOficiales` revisa hasta 20 piezas cada 15 minutos y solo escribe `productos.foto_oficial` (migración 126): la URL de la
+  imagen oficial si hay dos fotos; vacío si la foto de la pieza ya es la copia de la oficial o una imagen elegida en la web;
+  `error:<fecha>` si no se pudo preparar, y se reintenta otro día. Lo confirmado después entra solo en la siguiente corrida. Si la
+  imagen guardada es una miniatura (menos de 500 px) o no es JPEG ni PNG, la pide otra vez en JPEG de 1200 px; sin JPEG ni PNG, sigue
+  primero la propia (WhatsApp y las vistas previas no aceptan WebP).
+- **Cambios de referencia**: si el UPC, el TCIN, la URL o la confirmación cambian, la oficial deja de enseñarse en ese momento y la
+  pieza se evalúa de nuevo. Retomar la foto cambia la segunda y no la primera.
+- **Regresar a la propia**: en la ficha de la pieza, «Poner primero la foto de la tienda» (y de vuelta). Lo guarda `productos.foto_primero`, el cron
+  no lo deshace y queda en el historial. Pide permiso de editar inventario.
+- **Direcciones**: `/api/foto/<id>`, `/api/catalogo/foto/<código>` y `/api/marketplace/foto/<id>` dan la que va primero; con `?propia=1`,
+  siempre la de la tienda. El catálogo agrega `foto_tienda` solo cuando hay dos y no manda el recorte (es de la foto propia).
+- **Comparar con la pieza en la mano**: en la caja y en el conteo, tocar la foto cambia entre la oficial y la de la tienda; `/piso`,
+  `/mercadolibre` y las secciones de recortes, portadas y ropa de `/admin` enseñan siempre la propia.
+- **Caché**: el navegador guarda las fotos públicas un día y las del personal una hora. El catálogo usa otra dirección para la oficial y
+  cambia luego; donde la dirección se arma a mano (carrito, apartados, mayoreo, WhatsApp) el cambio puede tardar ese tiempo.
+- **Fuera de alcance**: buscar imágenes para más UPC (fase 2) y las piezas sin UPC.
 
 ## Buscar imagen en /admin (Fase 2, #413)
 

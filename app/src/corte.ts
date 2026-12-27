@@ -64,6 +64,12 @@ export async function cajaDe(env: Env, correo: string, pedida: unknown, tienda: 
   return elegida;
 }
 
+/** La caja de una venta cobrada sin red (#942): la que trae la venta, si es de la tienda, aunque al cajero le hayan asignado otra después; si no, cajaDe. */
+export async function cajaDeCobro(env: Env, correo: string, cobrada: unknown, tienda: string): Promise<string> {
+  const caja = nombreCaja(cobrada);
+  return cajasDe(tienda).includes(caja) ? caja : cajaDe(env, correo, cobrada, tienda);
+}
+
 const texto = (valor: unknown, max: number) => String(valor ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
 /**
