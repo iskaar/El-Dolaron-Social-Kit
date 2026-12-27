@@ -121,7 +121,7 @@ function armar(op: Opciones = {}) {
     localStorage: { getItem: (k: string) => almacen[k] ?? null, setItem: (k: string, v: string) => { almacen[k] = v; } },
     document: { querySelectorAll: (s: string) => (s === '#botones-cobro button' ? BOTONES.map($) : []), createElement: () => ({ style: {}, textContent: '' }) },
     lineas: op.recargar ? [] : op.lineas ?? [{ producto_id: 'p1', codigo: 'ED-000001', nombre: 'Ventilador', precio: op.precio ?? 30000, cantidad: 1, ...(op.enMano ? { en_mano: { motivo: 'no_se', esperado: 0 } } : {}) }],
-    errorImpresora: () => 'no conectada', socio, valesCargados: op.vales ?? [], catalogo: new Map(), pedidoCargado: op.recargar ? null : op.pedido ?? null,
+    errorImpresora: () => 'no conectada', enPractica: () => false, socio, valesCargados: op.vales ?? [], catalogo: new Map(), pedidoCargado: op.recargar ? null : op.pedido ?? null,
     descuento: op.descuento ? { huella: huellaTicket([{ producto_id: 'p1', cantidad: 1 }], op.precio ?? 30000), ...op.descuento } : null,
     huellaTicket, TICKET_VIGENTE_MS, quitarDescuentoEnServidor() {}, descuentoCerrado: () => false, revisarVencimientoDescuento: () => false,
     preguntarSocio: async () => { preguntas.push(1); return op.respuestaSocio ?? 'cobrar'; }, abrirAlta() {},

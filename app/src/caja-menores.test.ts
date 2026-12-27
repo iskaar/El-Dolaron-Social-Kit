@@ -53,7 +53,7 @@ async function retiro(abre: boolean, errorDeImpresora: string) {
   const ctx: Record<string, unknown> = {
     $, Math, Number, JSON, crypto: { randomUUID: () => 'u1' }, pesos: (c: number) => `$${(c / 100).toFixed(2)}`, cajaActual: () => 'Caja 1',
     tipoSalida: () => 'gasto', pintarImpresora() {}, escapar: String, ocultarAprobacionRetiro() {},
-    errorImpresora: () => errorDeImpresora,
+    errorImpresora: () => errorDeImpresora, enPractica: () => false,
     abrirCajon: async () => { llamadas.cajon++; return abre; },
     imprimirRetiro: async () => { llamadas.impresion++; },
     fetch: async () => { llamadas.fetch++; return { ok: true, status: 201, json: async () => ({ tipo: 'gasto', importe: 2000 }) }; },
@@ -79,13 +79,14 @@ test('#949 un retiro con el cajón que no abrió lo dice en el aviso, y el retir
 });
 
 test('#949 «Abrir cajón» exige caja elegida y no abre ni registra nada sin ella', async () => {
-  const correr = async (caja: string) => {
+  const correr = async (caja: string, practica = false) => {
     const { $, alClic } = pantalla();
     const guardado: unknown[] = [];
     let abierto = 0;
     const exigir = entre('function exigirCaja() {', '/* ---------- almacen local');
     const ctx: Record<string, unknown> = {
       $, cajaActual: () => caja, impresionRemota: () => false, abrirCajon: async () => { abierto++; return true; }, errorImpresora: () => '', pintarImpresora() {},
+      enPractica: () => practica, MENSAJE_PRACTICA: 'Práctica',
       store: async (_n: string, _m: string, f: (s: unknown) => unknown) => { f({ put: (v: unknown) => guardado.push(v) }); },
       crypto: { randomUUID: () => 'u1' }, Date, sincronizar() {},
     };
@@ -101,6 +102,11 @@ test('#949 «Abrir cajón» exige caja elegida y no abre ni registra nada sin el
   const conCaja = await correr('Caja 1');
   assert.equal(conCaja.abierto, 1);
   assert.equal((conCaja.guardado[0] as { caja: string }).caja, 'Caja 1');
+  // #821: en la caja de práctica no se abre ni queda registrada una apertura que no hubo.
+  const practica = await correr('Caja 1', true);
+  assert.equal(practica.abierto, 0);
+  assert.deepEqual(practica.guardado, []);
+  assert.equal(practica.aviso.textContent, 'Práctica');
 });
 
 test('#949 si el servidor rechaza el registro de la apertura, la pantalla lo avisa; una sesión caducada se reintenta', async () => {

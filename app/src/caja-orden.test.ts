@@ -210,7 +210,7 @@ test('#931 «Imprimir en otra caja» vive en «Más opciones», pero con el modo
   const el: Record<string, any> = {};
   const $ = (id: string) => (el[id] ??= { hidden: false, textContent: '', value: '' });
   const correr = (remota: boolean) => {
-    runInNewContext(`${bloque}; pintarImpresionRemota()`, { $, ...PUERTA, idVenta: null, cobroIncierto: null, impresionRemota: () => remota, impresoraLista: () => false, cobrando: false });
+    runInNewContext(`${bloque}; pintarImpresionRemota()`, { $, ...PUERTA, idVenta: null, cobroIncierto: null, impresionRemota: () => remota, impresoraLista: () => false, enPractica: () => false, cobrando: false });
   };
   correr(true);
   assert.equal(el['aviso-remoto'].hidden, false);
