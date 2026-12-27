@@ -41,10 +41,9 @@
 // codigo es personal y solo se le dice a la persona de caja al pagar (antes: «no compartas codigos»). Las demas reglas no cambian.
 // Desde esta version, el socio que ya acepto una version anterior acepta la vigente al tocar «Mostrar mi codigo y aceptar las
 // bases» en el portal (portal.ts, POST /api/portal/codigo); el alta nueva sigue con su casilla. El aviso sigue en v3.
-// Version 2026-12-v13, 26 de diciembre de 2026 (Issue #731). Decision de Isaac del 26/12/2026; pendiente del visto bueno del abogado.
+// Version 2026-12-v13, 26 de diciembre de 2026 (Issue #731). Decision de Isaac del 26/12/2026; el mismo dia informo que el abogado la aprobo.
 // Cambio respecto a v12: solo el punto 6 ter. Un vale de una compra pagada en parte con Dolarones ya se puede pasar a la cuenta; lo abonado
 // se calcula solo sobre lo pagado en dinero. Vale completo, sin usar, vigente y 2 cada 7 dias no cambian. El aviso sigue en v3.
-// NO SE MERGEA sin la aprobacion del abogado; ajustar entonces la fecha de la linea «Version».
 // OJO: el Worker sirve este texto aunque BASES_APROBADAS_VERSION no cambie (worker.ts: PORTAL_BASES_TEXTO ||= BASES).
 // Esta version se mergea junto con el PR que sube BASES_APROBADAS_VERSION, nunca antes.
 // Viven aqui y no en variables porque Cloudflare limita cada
