@@ -60,7 +60,7 @@ function montar() {
     cajaActual: () => 'caja-1', crypto: { randomUUID: () => 'UUID-1' }, localStorage: { getItem: () => null, setItem() {} },
     setInterval: () => 1, clearInterval() {}, document: {},
     pintarDetalle: () => '', formularioPieza: () => '', formularioTodo: () => '', formularioCorreccion: () => '',
-    impresoraLista: () => true, errorImpresora: () => '', pintarImpresora() {},
+    impresoraLista: () => true, errorImpresora: () => '', enPractica: () => false, sinPapel: String, pintarImpresora() {},
     imprimirTicket: async () => true, imprimirVale: async (v: unknown) => { vales.push(v); return true; },
     imprimirDevolucion: async (d: unknown) => { impresos.push(d); return true; },
     comprobanteCancelacion, comprobanteDevolucion,
