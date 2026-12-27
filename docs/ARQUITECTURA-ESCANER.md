@@ -193,17 +193,18 @@ unidad (u otra) hay que volver a interrogarla, `/sonda-impresora` sigue desplega
 
 ## Sandbox (Issue #83)
 
-`https://sandbox.viste.com.mx`: el mismo código con su propia D1 (`el-dolaron-sandbox`) y su propio R2 (`el-dolaron-sandbox-fotos`), configurado en `app/wrangler.sandbox.jsonc`. Cada pantalla lleva una franja roja «SANDBOX». Se entra con el mismo login de Access que el escáner (el dominio está agregado a esa aplicación) y con los mismos usuarios y roles.
+`https://sandbox.viste.com.mx`: el mismo código con su propia D1 (`el-dolaron-sandbox`) y su propio R2 (`el-dolaron-sandbox-fotos`), configurado en `app/wrangler.sandbox.jsonc`. Cada pantalla lleva una franja roja «SANDBOX»; la caja, una de rayas «PRÁCTICA» (abajo). Se entra con el mismo login de Access que el escáner (el dominio está agregado a esa aplicación) y con los mismos usuarios y roles.
 
 - **Desplegar:** `npx wrangler deploy --config wrangler.sandbox.jsonc`, desde `app/`. Probar ahí primero y luego desplegar producción.
 - **Refrescar datos:** `python tools/refrescar_sandbox.py` borra el sandbox y copia desde producción el esquema completo y los datos de catálogo, configuración, familias, usuarios, solicitudes y ventas. **Nunca copia socios ni Dolarones** (datos personales). Producción solo se lee.
 - **Migraciones:** una migración nueva se corre primero en el sandbox (`--config wrangler.sandbox.jsonc`), se prueba y después en producción.
+- **Caja de práctica (Issue #821):** el sandbox es donde se practica, así que nada alcanza la impresora, el cajón ni la etiquetera. Lo decide `AMBIENTE: "sandbox"` de `wrangler.sandbox.jsonc`, el mismo dato de la franja: el Worker pone `data-ambiente="sandbox"` en cada pantalla, `enPractica()` (`public/impresora.js`) lo lee y corta antes de tocar WebUSB o Web Bluetooth, y la cabecera `Permissions-Policy` cierra USB, serial, Bluetooth y HID en el navegador aunque recuerde un permiso. Producción no recibe ni la marca ni la cabecera. Probar hardware (ticket, cajón, etiqueta, `/sonda-impresora`) ya no es posible en el sandbox.
 - **Qué no tiene:** fotos (R2 no se copia) y llaves de IA, así que el análisis de fotos falla ahí sin gastar. Las altas de socios y los números de socio del sandbox no afectan el regalo de producción.
 
 ## Foto → etiqueta de ropa (Issues #273 y #302)
 
 1. En la computadora, abrir `/etiquetas` del **mismo entorno** en Chrome/Edge,
-   conectar la AE240-bt y pulsar «Iniciar / retomar impresión automática».
+   conectar la AE240-bt y pulsar «Iniciar / retomar impresión automática». (En el sandbox no imprime: #821.)
 2. En el teléfono, abrir `/captura` del **mismo entorno**. Modo Ropa ofrece
    $300/$200/$150/$120/$100/$80/$50 MXN y las tallas existentes; escoger ambos antes de disparar.
    El precio se conserva entre fotos, no entre recargas. La foto y el precio se

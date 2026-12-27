@@ -720,7 +720,7 @@ test('#1009 tras un abono en efectivo se intenta abrir el cajón (sin imprimir);
   assert.equal(sin.$('recibo-imprimir').hidden, true);
 });
 
-function comprobante(op: { usb?: boolean; permiso?: boolean; imprime?: boolean; cajon?: boolean } = {}) {
+function comprobante(op: { practica?: boolean; usb?: boolean; permiso?: boolean; imprime?: boolean; cajon?: boolean } = {}) {
   const elementos = new Map<string, any>();
   const $ = (id: string) => {
     if (!elementos.has(id)) elementos.set(id, { value: '', textContent: '', className: '', hidden: false, checked: true, dataset: {},
@@ -736,7 +736,7 @@ function comprobante(op: { usb?: boolean; permiso?: boolean; imprime?: boolean; 
     pintar() {}, cargarLista() {}, cargarCatalogo() {}, mostrarTransferencia() {}, limpiarAdjunto() {},
     piezasDe: () => 'Pieza', totalDe: () => 25000, pesos: (n: number) => `$${n / 100}`, fecha: (s: string) => s.slice(0, 10), enlaceWhatsApp: () => '#',
     mensajeConfirmar: () => '', avisoExcedente: () => '', Promise, String,
-    impresoraLista: () => lista,
+    impresoraLista: () => lista, enPractica: () => !!op.practica, MENSAJE_PRACTICA: 'Práctica',
     reconectarImpresora: async () => { llamadas.push('reconectar'); lista = op.permiso ?? true; return lista; },
     conectarImpresora: async () => { llamadas.push('conectar'); lista = true; },
     abrirCajon: async () => { llamadas.push('cajon'); return op.cajon ?? true; },
@@ -803,6 +803,16 @@ test('#1009 sin permiso previo no se pide solo (no hay clic); el botón sí lo p
   await celular.esperar();
   assert.ok(!celular.llamadas.includes('imprimir'));
   assert.match(celular.$('listo-impresion').textContent, /este navegador no puede usar la impresora/);
+});
+
+test('#821 en el sandbox el apartado queda registrado, pero ni solo ni con el botón se toca la impresora o el cajón', async () => {
+  const p = comprobante({ practica: true });
+  p.mostrarListo(apartado, 'efectivo', 0, true);
+  await p.esperar();
+  p.$('listo-imprimir').click();
+  await p.esperar();
+  assert.deepEqual(p.llamadas, []);
+  assert.equal(p.$('listo-impresion').textContent, 'Práctica');
 });
 
 test('#1009 las reglas del comprobante son las del mensaje de WhatsApp: la misma redacción está en mensajeConfirmar', async () => {

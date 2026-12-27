@@ -204,7 +204,7 @@ test('modo remoto sólo sin impresora: esconde «Cobrar en efectivo» y deshabil
   $('caja-nombre').options = ['', 'Caja 1', 'Caja 2', 'Caja 3'].map((value) => ({ value, cloneNode:() => ({ value }) }));
   const bloque = fuente.slice(fuente.indexOf('const impresionRemota ='), fuente.indexOf('function exigirCaja()'));
   const modos = runInNewContext(`${bloque}; ({ pintarImpresionRemota, impresionRemota })`, {
-    $, cobrando:false, pintar() {}, impresoraLista:() => conectada, ...PUERTA, idVenta:null, cobroIncierto:null,
+    $, cobrando:false, pintar() {}, impresoraLista:() => conectada, enPractica:() => false, ...PUERTA, idVenta:null, cobroIncierto:null,
     localStorage:{ getItem() { throw new Error('sin memoria'); } },
   });
   // #1161 (CAJA-14): sin lista de cajas ni memoria no se fuerza «Caja 1» (podía ser una caja de otra tienda); pintarCajas elige la primera de la tienda.
@@ -268,7 +268,7 @@ test('#933 con un cobro en duda «Efectivo» y el destino de la impresión son l
   };
   $('caja-nombre').options = ['', 'Caja 1', 'Caja 2'].map((value) => ({ value, cloneNode:() => ({ value }) }));
   const bloque = fuente.slice(fuente.indexOf('const impresionRemota ='), fuente.indexOf('function exigirCaja()'));
-  const contexto: Record<string, unknown> = { $, cobrando:false, pintar() {}, impresoraLista:() => conectada, ...PUERTA, idVenta:'f1',
+  const contexto: Record<string, unknown> = { $, cobrando:false, pintar() {}, impresoraLista:() => conectada, enPractica:() => false, ...PUERTA, idVenta:'f1',
     cobroIncierto:{ id:'f1', boton:'efectivo', cuerpo:{ forma_pago:'efectivo' } }, localStorage:{ getItem() { throw new Error('sin memoria'); } } };
   const modos = runInNewContext(`${bloque}; ({ pintarImpresionRemota })`, contexto);
   $('modo-remoto').checked = true;                          // el modo remoto está marcado, pero el primer intento fue en esta caja

@@ -113,6 +113,7 @@
 </main>
 
 <script type="module">
+import { enPractica, MENSAJE_PRACTICA } from '/impresora.js';
 /**
  * Sonda de transporte y lenguaje de la impresora de etiquetas.
  *
@@ -157,6 +158,7 @@ function registrarDestino(etiqueta, escribir) {
 /* ---------- 1. Bluetooth ---------- */
 
 document.getElementById('buscar-bt').addEventListener('click', async () => {
+  if (enPractica()) { anotar(MENSAJE_PRACTICA); return; }   // #821
   if (!navigator.bluetooth) {
     anotar('BLUETOOTH: este navegador no tiene Web Bluetooth.');
     return;
@@ -209,6 +211,7 @@ document.getElementById('buscar-bt').addEventListener('click', async () => {
 /* ---------- 2. USB ---------- */
 
 document.getElementById('buscar-usb').addEventListener('click', async () => {
+  if (enPractica()) { anotar(MENSAJE_PRACTICA); return; }   // #821
   if (!navigator.usb) {
     anotar('USB: este navegador no tiene WebUSB.');
     return;

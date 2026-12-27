@@ -1,6 +1,7 @@
 import { iniciarEtiquetas } from './imprimir-lote.js';
 import { estadoEnvio, noSalio, avisoPC } from './envio-etiquetas.js';
 import { conectarEtiquetera, etiqueteraLista, imprimirBanda, detenerEnvio, historialTexto, precioImpreso, gradoImpreso, esPropia, noImprime, ponerNoImprime, MENSAJE_NO_IMPRIME } from './etiquetera.js';
+import { enPractica, MENSAJE_PRACTICA } from './impresora.js';
 import { nombreEstado } from './estados.js';
 import { esRopa } from './ropa.js';
 import { semanaIngreso } from './semana.js';
@@ -94,6 +95,7 @@ export async function iniciar(ctx) {
   lista.addEventListener('change',contar);lista.addEventListener('click',()=>queueMicrotask(contar));
   async function conexion(){
     const c=nodo('div',undefined,'formulario');
+    if(enPractica()){c.append(nodo('p',MENSAJE_PRACTICA));hoja('Impresora',c);return;}   // #821: en el sandbox no hay interruptor que mover
     // «Este aparato no imprime» (#781): por aparato; encendido no conecta, no aparta etiquetas y la PC saca todo.
     const apagado=boton('Este aparato no imprime',()=>{const on=ponerNoImprime(!noImprime());if(on){motor.pausarAutomatica();detenerEnvio();}actualizarConexion();contar();mensaje(on?MENSAJE_NO_IMPRIME:'Este aparato vuelve a imprimir. Conecta la impresora.',on?'aviso':'neutro');conexion();});
     apagado.setAttribute('role','switch');apagado.setAttribute('aria-checked',String(noImprime()));c.append(apagado);
