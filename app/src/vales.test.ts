@@ -81,12 +81,12 @@ test('buscar vale dice origen y si está completo (#758): solo el de compra inta
     assert.equal(intacto.disponible, 1000, 'lo que ya devolvía no cambia');
     const delCupon = await buscar(cupon.codigo);
     assert.deepEqual([delCupon.origen, delCupon.completo], ['manual', false]);
-    // Usado en parte, y el vale que sale de una compra pagada con vale: ninguno se puede pasar.
+    // Usado en parte: no se puede pasar. El que sale de una compra pagada en parte con vale, sí (#731).
     const canje = await t.canjear(vale.codigo, 500);
     assert.equal(canje.status, 201);
     assert.equal((await buscar(vale.codigo)).completo, false);
     const nuevo = await buscar(canje.cuerpo.vale_emitido.codigo);
-    assert.deepEqual([nuevo.origen, nuevo.completo], ['compra', false]);
+    assert.deepEqual([nuevo.origen, nuevo.completo], ['compra', true]);
   } finally { t.db.close(); }
 });
 
