@@ -61,6 +61,7 @@ boton.addEventListener('click', async () => {
     if (!datos.en_curso) corrida = crypto.randomUUID();
     pintar(datos);
   } catch (e) {
+    if (!(e instanceof TypeError)) corrida = crypto.randomUUID();   // el servidor contestó que no: el siguiente toque es otra corrida
     avisar(e instanceof TypeError ? 'Se perdió la conexión. Vuelve a tocar el botón: lo ya generado no se cobra otra vez.' : e.message, true);
   } finally {
     boton.disabled = false;
