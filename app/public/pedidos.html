@@ -385,6 +385,7 @@ function pintarCajas(lista) {
 try { const g = JSON.parse(localStorage.getItem('cajas-tienda')); if (Array.isArray(g) && g.length && g.every((c) => typeof c === 'string')) pintarCajas(g); } catch { /* sin lista guardada: las de Soledad */ }
 fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda, tiendas }) => {
   esDueno = !!usuario?.roles?.includes('dueno');
+  miTienda = tienda;
   $('historial-reembolsos').hidden = !esDueno;
   if (Array.isArray(cajas) && cajas.length) pintarCajas(cajas);
   // ¿Dónde recoge el cliente?: por omisión, la tienda de esta terminal. Una respuesta sin `tiendas` (servidor anterior) deja solo Soledad.
@@ -895,6 +896,11 @@ async function buscarFolio(busca, hayResultados) {
     : `<p class="aviso error">${escapar(r.status === 404 ? `No existe el pedido P-${folio}.` : cuerpo.error ?? `No se pudo leer P-${folio}.`)}</p>`;
 }
 
+var miTienda;   // la tienda de esta terminal; la pone /api/yo
+// #1259: un botón por pieza que está en esta tienda (gerencia: todas). La compra en línea usa el de Avisos y reembolsa.
+const botonesFalta = (p) => (!miTienda || p.en_linea || p.liquidado_en ? [] : p.lineas.filter((l) => !l.en_camino && (esDueno || l.tienda === miTienda)))
+  .map((l) => `<button class="boton chico" type="button" data-falta="${p.folio}" data-producto="${escapar(l.producto_id)}">No la encuentro${p.lineas.length > 1 ? `: ${escapar(l.nombre)}` : ''}</button>`).join('');
+
 function pintarLista() {
   const ahora = Date.now();
   const hoy = dia(ahora);
@@ -919,7 +925,7 @@ function pintarLista() {
         + (p.en_linea ? `<button class="boton chico relleno" type="button" data-validar="${p.folio}">Validar entrega</button>` : '')
         + ((vencido && !p.reporte) || p.faltante <= 0 ? '' : `<button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>`)
         + (puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''))
-        + botonReembolsar(p),
+        + botonReembolsar(p) + botonesFalta(p),
     });
   }).join('') || vacio('No hay apartados.');
   const sinAviso = [...apartados, ...enviosVistos].filter((p) => p.avisos?.length).map((p) => `P-${p.folio}`);
@@ -936,7 +942,7 @@ function pintarLista() {
         ? '<span>Cierra el pedido en /caja con su folio P-… para guardar la guía.</span>'
         : `<button class="boton chico" type="button" data-mover="${p.folio}" data-tipo="pieza">Agregar pieza</button>
            <button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>
-           ${puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''}`)
+           ${puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''}`) + botonesFalta(p)
         + (pagoSinAplicar(p) ? '' : botonWa(p, mensajeConfirmar(p), 'WhatsApp: confirmar'))
       : `<form class="guia" data-guia="${p.folio}">
            <input aria-label="Número de guía de P-${p.folio}" maxlength="60" placeholder="Número de guía" required>
@@ -1210,6 +1216,14 @@ let folioACancelar = null;
 let cancelarEnLinea = false;
 let cancelarConSaldo = false;
 let botonOrigen = null;
+document.querySelector('main').addEventListener('click', async (e) => {
+  const falta = e.target.closest('button[data-falta]');
+  if (!falta) return;
+  const { abrirNoEncontrada } = await import('/no-encontrada.js');
+  abrirNoEncontrada({ folio: Number(falta.dataset.falta), productoId: falta.dataset.producto,
+    alFallar: (texto) => decir('aviso-lista', texto, 'error'),
+    alTerminar: async (texto) => { await cargarLista(); decir('aviso-lista', texto, 'ok'); await cargarCatalogo(); } });
+});
 document.querySelector('main').addEventListener('click', (e) => {
   const boton = e.target.closest('button[data-cancelar]');
   if (!boton) return;

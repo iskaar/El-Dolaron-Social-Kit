@@ -1260,6 +1260,99 @@ async function paraAbonar(env: Env, folio: number): Promise<Response> {
 }
 
 /**
+ * #1259: «No la encuentro» en un apartado que no es en línea (ese reembolsa: `marcarFaltante`). Lo hace la tienda que tiene la pieza
+ * (`tienda` '' = gerencia), con la respuesta del cliente: `sustituto` (código de otra pieza, en el mismo apartado) o `sin_otra`. Sin otra, si
+ * era la única pieza el apartado se cancela y lo pagado queda como saldo a favor; si hay más, sale solo esa y el dinero se queda. Nunca sale
+ * efectivo ni se reescribe existencia: la faltante ya estaba descontada y queda en `conteo_ajustes` como «no encontrada».
+ * `GET` da a quién llamar para ofrecer la otra pieza. null = compra en línea: sigue el flujo de siempre.
+ */
+export async function noLaEncuentro(request: Request, env: Env, ctx: ExecutionContext, folio: number, productoId: string,
+  quien: string, tienda: string): Promise<Response | null> {
+  const pedido = await pedidoPor(env, 'folio = ?', folio);
+  if (pedido?.vendedora === VENDEDORA_EN_LINEA) return null;
+  const cuerpo = request.method === 'POST' ? (await request.json().catch(() => ({}))) as Record<string, unknown> : {};
+  const id = String(cuerpo.id ?? '');
+  if (request.method === 'POST' && !UUID.test(id)) return json({ error: 'Identificador inválido.' }, 400);
+  const hecho = async () => {
+    const previo = id && await env.DB.prepare('select producto_id from conteo_ajustes where id = ?').bind(id).first<{ producto_id: string }>();
+    if (!previo) return null;
+    if (previo.producto_id !== productoId) return json({ error: 'Este identificador ya pertenece a otro movimiento. Revisa el original.' }, 409);
+    const p = (await pedidoPor(env, 'folio = ?', folio))!;
+    return json({ ok: true, cancelado: p.estado === 'cancelado', saldo: p.saldo, faltante: p.faltante });
+  };
+  const repetido = await hecho();
+  if (repetido) return repetido;
+  const linea = pedido?.lineas.find((l) => l.producto_id === productoId);
+  if (!pedido || !linea) return json({ error: 'Esa pieza no está en ese pedido.' }, 404);
+  if (tienda && linea.tienda !== tienda) return json({ error: `Esa pieza es de ${linea.tienda_nombre}: la marca esa tienda.` }, 403);
+  if (pedido.estado !== 'apartado' || pedido.liquidado_en)
+    return json({ error: pedido.liquidado_en ? 'Este paquete ya está liquidado con ticket: avisa a gerencia.' : 'Este apartado ya no está abierto. Actualiza la lista.' }, 409);
+  if (linea.en_camino) return json({ error: 'Esa pieza va en camino: márcalo cuando llegue.' }, 409);
+  if (request.method === 'GET')
+    return json({ cliente: pedido.cliente, telefono: pedido.telefono, nombre: linea.nombre, codigo: linea.codigo, otras: pedido.lineas.length - 1 });
+
+  const codigo = String(cuerpo.sustituto ?? '').trim().toUpperCase();
+  if (!codigo && cuerpo.sin_otra !== true) return json({ error: 'Ofrece primero otra pieza: escribe su código, o elige «No quiere otra».' }, 400);
+  let nueva: { id: string; precio: number; origen: string } | null = null;
+  if (codigo) {
+    const p = await env.DB.prepare('select id, precio, propietario, sin_inventario, estado_fisico from productos where codigo = ?')
+      .bind(codigo).first<{ id: string; precio: number; propietario: string; sin_inventario: number; estado_fisico: string }>();
+    if (!p || p.propietario !== 'dolaron' || p.sin_inventario || !Number.isSafeInteger(p.precio) || p.precio <= 0 || p.estado_fisico === 'caducado')
+      return json({ error: 'Solo piezas con etiqueta de El Dolarón.' }, 400);
+    if (pedido.lineas.some((l) => l.producto_id === p.id)) return json({ error: 'Esa pieza ya está en el apartado: ofrece otra.' }, 400);
+    const origen = elegirOrigen((await existenciasPorTienda(env, [p.id])).get(p.id) ?? {}, linea.cantidad, pedido.recoge_en);
+    if (!origen) return json({ error: 'Esa pieza ya no está disponible.' }, 409);
+    nueva = { id: p.id, precio: p.precio, origen };
+  }
+  const cancela = !nueva && pedido.lineas.length === 1;
+  // #1161: igual que «Cancelar apartado»: con un pago reportado por revisar primero se registra o se rechaza.
+  const conReporte = 'Este apartado tiene un pago reportado por revisar: regístralo o recházalo en Pedidos.';
+  if (cancela && await env.DB.prepare(`select 1 as x where ${hayReportePendiente('?')}`).bind(pedido.id).first()) return json({ error: conReporte }, 409);
+  const subtotal = pedido.subtotal - linea.precio * linea.cantidad + (nueva ? nueva.precio * linea.cantidad : 0);
+  // El envío nunca sube por una falta de la tienda.
+  const envio = cancela ? Number(pedido.envio) : Math.min(Number(pedido.envio), envioDe(subtotal));
+  // Un paquete que con el cambio queda pagado se liquida aquí: ya no recibe abonos. Lo que sobre queda como saldo a favor.
+  const liquida = !cancela && pedido.entrega === 'envio' && Number(pedido.saldo) >= subtotal + envio;
+  const momento = new Date();
+  const ahora = momento.toISOString();
+  const { aGerencia, EXISTENCIA_RENGLON } = await import('./en-linea.ts');
+  try {
+    await env.DB.batch([
+      env.DB.prepare(`update pedidos set saldo = case when revision = ?2 and estado = 'apartado' and liquidado_en is null
+        ${cancela ? `and not ${hayReportePendiente('pedidos.id')}` : ''} then saldo else -1 end where id = ?1`).bind(pedido.id, pedido.revision),
+      env.DB.prepare(`insert into conteo_ajustes (id, producto_id, codigo, nombre, motivo, cantidad, antes, despues, ajustado_por, ajustado_en, tienda)
+        select ?3, pr.id, coalesce(pr.codigo, ''), pr.nombre, 'no encontrada', l.cantidad, ${EXISTENCIA_RENGLON} + l.cantidad, ${EXISTENCIA_RENGLON}, ?4, ?5, l.tienda
+        from pedido_lineas l join productos pr on pr.id = l.producto_id where l.pedido_id = ?1 and l.producto_id = ?2`)
+        .bind(pedido.id, productoId, id, quien, ahora),
+      env.DB.prepare('delete from pedido_lineas where pedido_id = ? and producto_id = ?').bind(pedido.id, productoId),
+      ...(nueva ? [
+        env.DB.prepare('insert into pedido_lineas (pedido_id, producto_id, cantidad, precio, tienda, separada_en, separada_por) values (?, ?, ?, ?, ?, ?, ?)')
+          .bind(pedido.id, nueva.id, linea.cantidad, nueva.precio, nueva.origen, nueva.origen === tienda ? ahora : null, nueva.origen === tienda ? quien : null),
+        ...sentenciasApartar(env, nueva.origen, nueva.id, linea.cantidad, nueva.precio, ahora),
+      ] : []),
+      env.DB.prepare(`update pedidos set envio = ?2, estado = ?3, saldo_vence_en = coalesce(?4, saldo_vence_en), actualizado_en = ?5,
+        revision = revision + 1 where id = ?1`).bind(pedido.id, envio, cancela ? 'cancelado' : 'apartado',
+        cancela || liquida ? sumarMeses(momento, 1) : null, ahora),
+      ...(liquida ? await ventaDePaquete(env, pedido.id, id, subtotal + envio, ahora, quien,
+        pedido.caja || cajasDe(pedido.recoge_en)[0], String(pedido.forma_pago)) : []),
+    ]);
+  } catch (error) {
+    const yaHecho = await hecho();
+    if (yaHecho) return yaHecho;
+    if (esExistenciaInsuficiente(error)) return json({ error: 'Esa pieza ya no está disponible.' }, 409);
+    if (String(error).includes('saldo de pedido invalido')) return json({ error: 'Alguien más cambió este pedido. Vuelve a abrirlo.' }, 409);
+    throw error;
+  }
+  ctx.waitUntil(Promise.all([
+    aGerencia(env, 'Pieza no encontrada', `P-${folio}: ${linea.nombre} (${linea.codigo}) no se encontró. La reportó ${quien}.`),
+    conciliarSeguro(env, { productoIds: nueva ? [productoId, nueva.id] : [productoId] }),
+    ...(nueva && nueva.origen !== tienda ? [avisarTiendas(env, [{ tienda: nueva.origen, titulo: 'Pieza por separar',
+      cuerpo: `Separa una pieza del pedido P-${folio}. Se recoge en ${nombreTienda(pedido.recoge_en)}.` }])] : []),
+  ]));
+  return (await hecho())!;
+}
+
+/**
  * #1161 (VEN-04): el pedido que levanta el personal en /pedidos (p. ej. «Apartar» desde Interesados) cierra las anotaciones abiertas de
  * esas piezas con ese mismo teléfono, como ya pasa cuando aparta la revendedora. Las de revendedoras no se tocan: son suyas.
  * Si falla, el pedido ya quedó: la anotación se descarta a mano como siempre.

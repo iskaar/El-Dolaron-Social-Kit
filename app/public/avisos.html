@@ -446,7 +446,17 @@ function filaApartado(clave, a) {
   boton.addEventListener('click', () => marcarApartado(a, accion, boton));
   // #1118: compra pagada con tarjeta que espera confirmación en piso. Si la pieza no aparece, «No la encuentro» la quita del pedido y le
   // reembolsa al cliente (el servidor decide si aplica; aquí solo se pregunta antes).
+  // #1259: en los demás apartados se ofrece primero otra pieza y, si no, el dinero queda como saldo a favor.
   let falta = null;
+  if (!a.en_linea && (clave === 'por_separar' || clave === 'por_mandar')) {
+    falta = h('button', { type: 'button' }, 'No la encuentro');
+    falta.addEventListener('click', async () => {
+      $('ok').textContent = $('error').textContent = '';
+      const { abrirNoEncontrada } = await import('/no-encontrada.js');
+      abrirNoEncontrada({ folio: a.folio, productoId: a.producto_id, alFallar: (texto) => { $('error').textContent = texto; },
+        alTerminar: async (texto) => { $('ok').textContent = texto; await cargar(); } });
+    });
+  }
   if (a.en_linea) {
     falta = h('button', { type: 'button' }, 'No la encuentro');
     falta.addEventListener('click', () => {
