@@ -961,6 +961,9 @@ export const textoImpreso = (p) => `${(p.nombre ?? '').trim()}/${(p.talla ?? '')
  */
 export const gradoImpreso = (p) => p.estado_fisico ?? 'nuevo';
 
+/** #1260: el precio de hoy ya no es el de la etiqueta que Soledad mandó (campos etiqueta_* de la lista). En Soledad solo se reimprime lo que está en Soledad. */
+export const precioCambiado = (p) => !!p.etiqueta_en && precioImpreso(p) !== `${p.etiqueta_precio}/${p.etiqueta_precio_lista}`;
+
 /**
  * Si la etiqueta pegada sigue diciendo el precio, el nombre, la talla y el
  * grado de hoy. Una marca sin precio o sin nombre (de antes de guardarlos) se

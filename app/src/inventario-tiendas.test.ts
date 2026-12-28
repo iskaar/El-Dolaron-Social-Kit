@@ -26,7 +26,7 @@ function montar() {
   return { ...t, pieza, como, yo };
 }
 
-test('INV-01: una pieza que está toda en una sucursal regresa a Imprimir tras un cambio de precio, dice dónde está y se puede reimprimir', async () => {
+test('INV-01: una pieza que está toda en una sucursal tras un cambio de precio pasa a la lista de su sucursal, y se puede reimprimir a propósito', async () => {
   const m = montar();
   const cap = m.yo(CAPTURISTA);
   const id = m.pieza(0, { salk: 2 });
@@ -37,14 +37,13 @@ test('INV-01: una pieza que está toda en una sucursal regresa a Imprimir tras u
 
   const pendientes = await cap('/api/etiquetas/pendientes', undefined, 'GET');
   assert.equal(pendientes.status, 200);
-  const fila = (pendientes.cuerpo as unknown as Array<Record<string, any>>).find((p) => p.id === id);
-  assert.ok(fila, 'la pieza con Soledad en 0 y unidades en Salk sale en la lista de reimpresión');
-  assert.equal(fila.stock, 0, '`stock` sigue siendo Soledad');
-  assert.equal(fila.existencia.total, 2);
-  assert.equal(fila.existencia_donde, 'Avenida Salk 2');
+  // #1260: ya no es de la cola de Soledad; quien la imprime es Salk.
+  assert.equal((pendientes.cuerpo as unknown as Array<Record<string, any>>).find((p) => p.id === id), undefined);
+  assert.equal(m.db.prepare("select count(*) as n from etiquetas_deuda where producto_id = ? and tienda = 'salk'").get(id)!.n, 1);
 
   const lista = await cap('/api/borradores?estado=listo', undefined, 'GET');
-  assert.equal((lista.cuerpo as unknown as Array<Record<string, any>>).find((p) => p.id === id)?.existencia?.total, 2, '/etiquetas también la ve');
+  const fila = (lista.cuerpo as unknown as Array<Record<string, any>>).find((p) => p.id === id)!;
+  assert.deepEqual([fila.stock, fila.existencia.total, fila.existencia_donde], [0, 2, 'Avenida Salk 2']);
 
   const preparada = await cap('/api/etiquetas', { ids: [id] });
   assert.equal(preparada.status, 200);

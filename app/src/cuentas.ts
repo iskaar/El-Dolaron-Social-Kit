@@ -122,7 +122,8 @@ const PANTALLAS: Record<string, Rol[]> = {
   '/pieza': CAPTURA_FEP,
   '/inventario': CAPTURA_FEP,
   '/bandas': CAPTURA,
-  '/calibrar-etiqueta': CAPTURA,
+  '/calibrar-etiqueta': RETOS,   // #1260: también la caja de una sucursal (su impresora); en Soledad el Worker la sigue dejando solo a quien captura
+  '/etiquetas-tienda': RETOS,   // #1260: cada sucursal reimprime sus etiquetas (la computadora de caja, con PIN)
   '/prueba-codigo': CAPTURA,
   '/sonda-impresora': CAPTURA,
   '/caja': CAJA,
@@ -208,8 +209,10 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta.startsWith('/api/foto/')) return metodo === 'GET' ? [...CAPTURA_FEP, ...VENDER, 'auxiliar', 'supervisor'] : [...CAPTURA_FEP, ...CAJA];
   // Etiquetas y su registro de enviadas (#440): lo usan la PC y el celular; el cajero no imprime.
   if (ruta === '/api/etiquetas' || ruta === '/api/etiquetas/enviadas' || ruta === '/api/etiquetas/pendientes' || ruta === '/api/etiquetas/deudas') return CAPTURA_FEP;
-  // Leer la calibracion lo hacen tambien FEP y el celular; cambiarla, solo quien captura.
-  if (ruta === '/api/calibracion') return metodo === 'GET' ? CAPTURA_FEP : CAPTURA;
+  // Leer la calibracion lo hacen tambien FEP, el celular y la caja (#1260; sin PIN: la pantalla la pide al abrir).
+  // Cambiarla: quien captura, y la caja solo la de SU sucursal (RETOS pide el PIN y el Worker acota por tienda).
+  if (ruta === '/api/calibracion') return metodo === 'GET' ? [...CAPTURA_FEP, ...RETOS] : RETOS;
+  if (ruta === '/api/etiquetas-tienda') return RETOS;   // #1260: el Worker la acota a la sucursal de la cuenta
   // #1094: aviso de lo que se buscó en Buscar (/inventario, /pieza): quien abre esas pantallas. La superficie «mercadolibre» la limita el handler a gerencia, como su pantalla.
   if (ruta === '/api/busqueda') return CAPTURA_FEP;
   if (metodo === 'GET' && (ruta === '/api/piezas' || /^\/api\/piezas\/[^/]+$/.test(ruta))) return CAPTURA_FEP;
@@ -311,6 +314,9 @@ export function permitidaParaEntrenamiento(pathname: string, metodo: string): bo
   const lista = metodo === 'GET' ? ENTRENAMIENTO_GET : metodo === 'POST' ? ENTRENAMIENTO_POST : ENTRENAMIENTO_OTROS[metodo] ?? [];
   return lista.some((r) => r.test(ruta));
 }
+
+/** #1260: quien puede calibrar la impresora de Soledad (las sucursales calibran la suya desde su caja). */
+export const calibraSoledad = (usuario: Usuario | null) => puede(usuario, CAPTURA);
 
 /** Lo de caja: lo unico que abre el PIN del cajero. */
 export const esDeCaja = (regla: Regla) => regla === CAJA || regla === VENDER || regla === RETOS;

@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>El Dolarón — etiquetas de la sucursal</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<!-- #1260: la computadora de caja imprime con el PIN de quien cobra (como /conteo) -->
+<script src="/cajero.js"></script>
+<style>
+  :root { --azul:#16366B; --linea:#dfe3ea; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4f6f9; color: #1a1f2b; font-family: system-ui, -apple-system, sans-serif; }
+  header { background: var(--azul); color: #fff; padding: 14px 20px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  header a { color: #FFD447; font-size: 14px; }
+  main { padding: 20px; max-width: 860px; margin: 0 auto; }
+  button, input { min-height: 44px; font-size: 15px; }
+  button { border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 600; cursor: pointer; background: var(--azul); color: #fff; }
+  button.claro { background: #fff; color: #1a1f2b; border: 1px solid var(--linea); }
+  button:disabled { opacity: .5; cursor: default; }
+  .barra { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .lista { background: #fff; border: 1px solid var(--linea); border-radius: 12px; }
+  .renglon { display: grid; grid-template-columns: 1fr auto auto auto; gap: 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--linea); }
+  .renglon:first-child { border-top: 0; }
+  .renglon small { display: block; color: #5b6478; }
+  .renglon input { width: 76px; padding: 6px; border: 1px solid var(--linea); border-radius: 8px; }
+  .precio { font-weight: 700; }
+  .ayuda { font-size: 13px; color: #5b6478; line-height: 1.45; }
+  .vacio { padding: 24px; text-align: center; color: #5b6478; }
+  #estado { font-weight: 600; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Etiquetas <span id="tienda"></span></h1>
+  <a href="/caja">← Caja</a>
+  <a href="/calibrar-etiqueta">Calibrar impresora</a>
+</header>
+<main>
+  <div class="barra">
+    <button id="conectar" type="button">Conectar impresora</button>
+    <button id="todas" type="button">Imprimir todas</button>
+    <button id="detener" type="button" class="claro">Detener</button>
+    <button id="actualizar" type="button" class="claro">Actualizar lista</button>
+  </div>
+  <p id="estado" role="status" aria-live="polite"></p>
+  <div class="lista" id="lista"><div class="vacio">Cargando…</div></div>
+  <p class="ayuda">
+    Aquí salen las piezas de tu tienda que cambiaron de precio. Imprime, quita la etiqueta vieja y pega la nueva.
+    El número es cuántas hay en tu tienda según el sistema. Si no tienes impresora de etiquetas, la lista se queda pendiente.
+  </p>
+</main>
+<script type="module">
+import {
+  conectarEtiquetera, etiqueteraLista, noImprime, imprimirEtiquetas, imprimirPrecio, detenerEnvio, envioDetenido, errorEnvio, cargarCalibracion,
+} from '/etiquetera.js';
+import { imprimirUna, soltar } from '/etiquetas-tienda.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pesos = (centavos) => `$${Math.round(centavos / 100)}`;
+const estado = (texto) => { $('estado').textContent = texto; };
+const SIN_IMPRESORA = 'Este aparato no imprime etiquetas. Quedan pendientes: ábrelas en la computadora con la impresora de tu tienda.';
+let piezas = [], ocupado = false;
+
+async function api(metodo = 'GET', cuerpo) {
+  const r = await fetch('/api/etiquetas-tienda', {
+    method: metodo, cache: 'no-store', signal: AbortSignal.timeout(15000),
+    headers: cuerpo ? { 'content-type': 'application/json' } : {}, body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+  });
+  const datos = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(datos.error || 'No se pudo. Revisa la red e intenta otra vez.');
+  return datos;
+}
+
+// El reclamo en curso, por si la página se cierra a media impresión. Con candado: otra pestaña imprimiendo no se toca.
+const CLAVE = 'etiqueta-tienda-en-curso';
+const recordar = (reclamo) => {
+  try { if (reclamo) localStorage.setItem(CLAVE, JSON.stringify(reclamo)); else localStorage.removeItem(CLAVE); } catch { /* solo se pierde esta recuperación */ }
+};
+const conCandado = (hacer, opciones = {}) => (navigator.locks ? navigator.locks.request('etiqueta-tienda', opciones, hacer) : hacer(true));
+
+async function cargar() {
+  const { tienda, piezas: lista } = await api();
+  piezas = lista;
+  $('tienda').textContent = `· ${tienda}`;
+  $('todas').disabled = ocupado || !piezas.length;
+  $('lista').innerHTML = piezas.length ? piezas.map((p) => `
+    <div class="renglon">
+      <span>${esc(p.nombre || 'Sin nombre')}${p.talla ? ` · ${esc(p.talla)}` : ''}<small>${esc(p.codigo)}</small></span>
+      <span class="precio">${pesos(p.precio)}</span>
+      <input type="number" min="1" max="${esc(p.stock)}" value="${esc(p.stock)}" data-copias="${esc(p.id)}" aria-label="Etiquetas de ${esc(p.codigo)}">
+      <button type="button" data-imprimir="${esc(p.id)}">Imprimir</button>
+    </div>`).join('') : '<div class="vacio">No hay etiquetas pendientes.</div>';
+}
+
+// Cada pieza lleva la etiqueta de siempre; los genéricos por precio (sin código ED-) la de precio con su código.
+async function mandar(p, copias) {
+  const avance = (n) => estado(`Imprimiendo ${p.nombre}: etiqueta ${n} de ${copias}…`);
+  return p.codigo.startsWith('ED-')
+    ? imprimirEtiquetas(p, copias, avance)
+    : await imprimirPrecio(p.codigo, Math.round(p.precio / 100), copias, avance) === copias;
+}
+
+async function conectar() {
+  if (noImprime()) { estado(SIN_IMPRESORA); return false; }
+  try {
+    if (!etiqueteraLista()) await conectarEtiquetera();
+    return true;
+  } catch (error) {
+    estado(`No se pudo conectar la impresora (${error.message}). Las etiquetas siguen pendientes.`);
+    return false;
+  }
+}
+
+async function imprimir(ids) {
+  if (ocupado) return;
+  // La impresora primero: sin ella no se reclama nada y la lista no se pierde.
+  if (!await conectar()) return;
+  const copias = new Map([...document.querySelectorAll('[data-copias]')].map((c) => [c.dataset.copias, Math.round(Number(c.value))]));
+  ocupado = true;
+  $('todas').disabled = true;
+  detenerEnvio(false);
+  let impresas = 0, otras = 0, aviso = '';
+  try {
+    await cargarCalibracion();   // la de esta sucursal (#1260); sin red queda la copia de este navegador
+    await conCandado(async () => {
+      for (const id of ids) {
+        if (envioDetenido()) break;
+        const p = piezas.find((x) => x.id === id);
+        if (!p) continue;
+        const n = Math.min(p.stock, Math.max(1, copias.get(id) || p.stock));
+        const resultado = await imprimirUna(id, { api, recordar, imprimir: () => mandar(p, n) });
+        if (resultado === 'impresa') impresas += 1;
+        else if (resultado === 'otra') otras += 1;
+        else {
+          aviso = `No salió completa «${p.nombre}» (${envioDetenido() ? 'detenido' : errorEnvio()}). `
+            + (resultado === 'pendiente' ? 'Sigue pendiente.' : 'Vuelve a abrir esta página con red para que regrese a la lista.');
+          break;
+        }
+      }
+    });
+  } catch (error) {
+    aviso = error.message;
+  } finally {
+    ocupado = false;
+    await cargar().catch(() => {});
+    estado(`${impresas} ${impresas === 1 ? 'pieza impresa' : 'piezas impresas'}.`
+      + (otras ? ` ${otras} ya no estaban pendientes (otra computadora o un cambio nuevo).` : '') + (aviso ? ` ${aviso}` : ''));
+  }
+}
+
+$('conectar').addEventListener('click', async () => { if (await conectar()) estado('Impresora conectada.'); });
+$('todas').addEventListener('click', () => imprimir(piezas.map((p) => p.id)));
+$('detener').addEventListener('click', () => detenerEnvio());
+$('actualizar').addEventListener('click', () => cargar().catch((error) => estado(error.message)));
+$('lista').addEventListener('click', (e) => { const b = e.target.closest('[data-imprimir]'); if (b) imprimir([b.dataset.imprimir]); });
+
+try {
+  // Lo que quedó reclamado al cerrarse la página regresa a la lista.
+  await conCandado(async (candado) => {
+    let previo = null;
+    try { previo = JSON.parse(localStorage.getItem(CLAVE)); } catch { /* nada que recuperar */ }
+    if (candado && previo) await soltar(api, previo, recordar);
+  }, { ifAvailable: true });
+  await cargar();
+  if (noImprime()) estado(SIN_IMPRESORA);
+} catch (error) {
+  $('lista').innerHTML = '';
+  estado(error.message);
+}
+</script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});</script>
+</body>
+</html>
