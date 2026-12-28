@@ -335,6 +335,7 @@ async function perfilML(env: Env): Promise<{ id: string; nickname: string; usaFa
 interface Pieza {
   id: string; codigo: string | null; nombre: string; categoria: string; marca: string; precio: number; precio_lista: number;
   estado_fisico: string; stock: number; destino: string; sin_inventario: number; estado_analisis: string; foto_key: string;
+  descripcion?: string; descripcion_estado?: string | null;
   talla: string | null; upc: string | null; existencia_confirmada_en: string | null; portada_estado: string | null;
   para?: string | null;   // para quien es la prenda (#1204); el lote no lo lee: no publica ropa
 }
@@ -367,7 +368,7 @@ const faltaPiso = (stock: number, confirmada: string | null | undefined, verbo: 
 async function piezaPublicable(env: Env, id: string): Promise<{ ok: true; pieza: Pieza } | { ok: false; status: number; error: string }> {
   if (!ID_PIEZA.test(id)) return { ok: false, status: 404, error: 'La pieza no existe.' };
   const p = await env.DB.prepare(
-    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado, para
+    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado, para, descripcion, descripcion_estado
      from productos where id = ?`,
   ).bind(id).first<Pieza>();
   if (!p) return { ok: false, status: 404, error: 'La pieza no existe.' };
@@ -1657,7 +1658,8 @@ const TALLA_MX: Record<string, string> = {
  * trae: sin talla no hay lineas de talla. ponytail: no hay medidas ni descripcion de la ficha IA guardadas en
  * D1; cuando existan, se agregan aqui.
  */
-export function descripcionPorDefecto(p: { nombre: string; marca: string; categoria: string; talla: string | null; estado_fisico?: string }): string {
+export function descripcionPorDefecto(p: { nombre: string; marca: string; categoria: string; talla: string | null; estado_fisico?: string;
+  descripcion?: string; descripcion_estado?: string | null }): string {
   const talla = p.talla?.trim() ?? '';
   const us = talla && p.categoria === 'ropa' ? tallaUs(talla) : '';   // '' si no es calzado
   const lineasTalla = !talla || p.categoria !== 'ropa' ? []
@@ -1665,6 +1667,8 @@ export function descripcionPorDefecto(p: { nombre: string; marca: string; catego
     : TALLA_MX[talla] ? [`Talla US: ${talla}`, `Talla MX: ${talla} (${TALLA_MX[talla]})`]
     : [`Talla: ${talla.replace(' / ', ' (talla ')}${talla.includes(' / ') ? ')' : ''}`];   // niño: «Niño 6 años (talla S)»
   return sinEmojis([
+    // #723: la descripción aprobada va primero; un borrador no llega a Mercado Libre.
+    (p.descripcion_estado === 'ia' || p.descripcion_estado === 'persona') && p.descripcion,
     p.nombre, p.marca && `Marca: ${p.marca}`, ...lineasTalla,
     p.estado_fisico !== 'danado' && 'Condición: nuevo.', 'Mercancía americana, pieza única.', 'Incluye solo lo que se ve en las fotos.',
   ].filter(Boolean).join('\n'))

@@ -16,6 +16,8 @@
 
 ## API JSON
 
+`GET /api/catalogo` puede traer `descripcion` por pieza (#723): solo si gerencia la aprobó o la escribió. Un borrador nunca sale.
+
 Todas las respuestas privadas usan `Cache-Control: no-store`. No se manda teléfono, UID ni token como parámetro URL.
 
 | Método y ruta | Cuerpo o parámetros | Respuesta principal |

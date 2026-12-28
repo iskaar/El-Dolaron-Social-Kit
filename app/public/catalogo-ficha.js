@@ -139,7 +139,7 @@ export function iniciarCatalogo(opciones = {}) {
   const dialogClose = f('.ficha-cerrar'), dialogImg = f('.ficha-img'), dialogTitle = f('.ficha-titulo');
   const dialogMeta = f('.ficha-meta'), dialogPrice = f('.ficha-precio');
   const fotoBox = f('.ficha-foto'), selloUltima = f('.ficha-sello'), botonZoom = f('.ficha-zoom'), pista = f('.ficha-pista'), otraFoto = f('.ficha-otra-foto');
-  const compra = f('.ficha-compra'), precioBarra = f('.ficha-barprecio'), botonDudas = f('.ficha-dudas');
+  const textoPieza = f('.ficha-descripcion'), compra = f('.ficha-compra'), precioBarra = f('.ficha-barprecio'), botonDudas = f('.ficha-dudas');
   const botonCompartir = f('.ficha-compartir'), avisoFicha = f('.ficha-aviso'), botonComprar = f('.ficha-comprar'), botonCarrito = f('.ficha-carrito');
   const botonAnterior = f('.ficha-anterior'), botonSiguiente = f('.ficha-siguiente'), contador = f('.ficha-contador'), fichaScroll = f('.ficha-scroll');
   const elegido = filtrosDeUrl(location.search);   // categoría, talla, banda de precio y «Llegó esta semana» (#672)
@@ -309,6 +309,8 @@ export function iniciarCatalogo(opciones = {}) {
     if (pieza.precio_lista > pieza.precio) dialogPrice.append(el('b', '', `Ahorras ${precio(pieza.precio_lista - pieza.precio)}`));
     precioBarra.textContent = precio(pieza.precio);
     selloUltima.hidden = pieza.ultima !== true;   // lo decide el servidor; sin el campo no se muestra nada
+    textoPieza.textContent = pieza.descripcion || '';   // #723: solo llega si gerencia la aprobó
+    textoPieza.hidden = !pieza.descripcion;
     compra.textContent = lineaApartado(pieza);
     avisoFicha.textContent = '';
     botonDudas.href = enlaceLoQuiero(pieza);

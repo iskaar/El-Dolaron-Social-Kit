@@ -106,6 +106,12 @@
   .muestra p { margin: 6px 0; font-size: 14px; overflow-wrap: anywhere; }
   .muestra p.error { color: var(--rojo); font-weight: 600; }
   .muestra small { color: var(--suave); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .panel h3.sub { margin: 18px 0 0; }
+  .fila-botones { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+  .fila-botones input { width: 110px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--linea); border-radius: 8px; }
+  .btn-claro { min-height: 44px; padding: 10px 18px; border: 1px solid var(--linea); border-radius: 8px; background: #fff; color: var(--azul); font-weight: 700; cursor: pointer; }
+  .muestra textarea { width: 100%; min-height: 120px; margin: 6px 0; padding: 8px; border: 1px solid var(--linea); border-radius: 8px; font: inherit; font-size: 14px; resize: vertical; }
+  .muestra label.quitar { display: flex; gap: 8px; align-items: center; min-height: 44px; font-size: 13px; }
 
   .barra-guardar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 30; background: #fff;
     border-top: 2px solid var(--azul); box-shadow: 0 -4px 16px rgba(0,0,0,.1); padding: 10px 20px; }
@@ -218,9 +224,27 @@
     </section>
 
     <section class="panel" id="descripciones" data-seccion="descripciones">
-      <h2>Descripciones de piezas (muestras)</h2>
-      <p class="desc">La IA escribe qué es la pieza y para qué sirve, con su foto y sus datos. Cada toque hace hasta 20 borradores de piezas distintas,
-        con foto y existencia. Se ven solo aquí: no salen en el sitio, en el portal ni en Mercado Libre.</p>
+      <h2>Descripciones de piezas</h2>
+      <p class="desc">La IA escribe qué es la pieza y para qué sirve, con su foto y sus datos. Lo que escribe es un borrador: el sitio, el portal
+        y Mercado Libre solo enseñan lo que apruebes. Las piezas nuevas reciben su borrador solas, unos minutos después de capturarlas.</p>
+
+      <h3 class="sub">Por aprobar</h3>
+      <p id="aviso-borradores" class="desc aviso-muestras" role="status" aria-live="polite"></p>
+      <div id="borradores" class="muestras"></div>
+      <div class="fila-botones">
+        <button id="btn-aprobar" class="btn-primario" type="button" hidden>Aprobar esta página</button>
+        <button id="btn-otros" class="btn-claro" type="button" hidden>Ver otros sin aprobar estos</button>
+      </div>
+
+      <h3 class="sub">Llenar lo que ya existe</h3>
+      <p id="aviso-llenar" class="desc aviso-muestras" role="status" aria-live="polite"></p>
+      <div class="fila-botones">
+        <label for="cuantas">Cuántas piezas (máximo 500 por vez)</label>
+        <input id="cuantas" type="number" min="1" max="500" step="1" value="100" inputmode="numeric">
+        <button id="btn-llenar" class="btn-primario" type="button" disabled>Llenar</button>
+      </div>
+
+      <h3 class="sub">Muestras</h3>
       <button id="btn-muestras" class="btn-primario" type="button">Generar 20 muestras</button>
       <p id="aviso-muestras" class="desc aviso-muestras" role="status" aria-live="polite"></p>
       <div id="muestras" class="muestras"></div>

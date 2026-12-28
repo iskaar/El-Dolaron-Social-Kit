@@ -815,7 +815,7 @@ export async function rutaCm(
   if (url.pathname === '/api/cm/bandas' && request.method === 'POST') {
     return await agregarBanda(request, env, envBase, correo);
   }
-  if (url.pathname === '/api/cm/descripciones') return await rutaDescripciones(request, env, correo);   // #723: muestras de descripción por pieza
+  if (/^\/api\/cm\/descripciones(?:\/|$)/.test(url.pathname)) return await rutaDescripciones(request, env, correo);   // #723: descripción por pieza
   if (url.pathname === '/api/cm/historial' && request.method === 'GET') {
     const historialListo = await env.DB.prepare('select 1 from config_historial limit 0').first().then(() => true, () => false);
     if (!historialListo) return json({ historial_listo: false, historial: [] });
