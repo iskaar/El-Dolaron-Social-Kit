@@ -96,7 +96,7 @@ import { rutaPortadasAdmin } from './portadas-admin.ts';
 import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML, preguntasPendientes, responderPregunta } from './mercadolibre.ts';
 import { pedirDescuento, quitarDescuento, validarDescuento, listarDescuentos, listarDuenos, promoDe, promoRestantes, buenFinDe } from './descuentos.ts';
 import { listarAltoValor, revisarConteo, ajustarExistencia, listarAjustes } from './conteo.ts';
-import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido, VENDEDORA_EN_LINEA } from './pedidos.ts';
+import { rutaPedidos, noLaEncuentro, vencerPedidos, sentenciasDePedido, saldoDe, enPedido, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { rutaVender } from './vender.ts';
 import { avisoBusqueda } from './busqueda.ts';
@@ -3488,9 +3488,15 @@ export default {
       // #800: un toque cierra un aviso de apartado, a nombre de quien lo hace. Quien no es dueño solo marca lo de su tienda.
       // #1118: «No la encuentro» (faltante) va por la misma puerta y la misma regla de tienda; reembolsa y avisa por su cuenta.
       const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso|faltante)$/i);
-      if (marcarPedido && request.method === 'POST') {
+      if (marcarPedido && (request.method === 'POST' || /faltante/i.test(marcarPedido[3]))) {
         const terminal = usuario?.roles.includes('dueno') ? '' : tienda;
         const accion = marcarPedido[3].toLowerCase();
+        // #1259: en un apartado que no es en línea no hay reembolso: otra pieza o saldo a favor. null = compra en línea.
+        if (accion === 'faltante') {
+          const enTienda = await noLaEncuentro(request, env, ctx, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), correo, terminal);
+          if (enTienda) return enTienda;
+          if (request.method !== 'POST') return json({ error: 'Metodo no permitido.' }, 405);
+        }
         const r = accion === 'faltante'
           ? await marcarFaltante(env, ctx, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), correo, terminal)
           : await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), accion as Accion, correo, terminal);

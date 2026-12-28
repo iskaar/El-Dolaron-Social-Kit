@@ -1618,7 +1618,7 @@ test('separar y faltante a la vez sobre el mismo renglón: gana una sola; nunca 
   }
 });
 
-test('faltante en un apartado normal (portal o caja) → «ya», sin tocar nada', async () => {
+test('faltante en un apartado normal (portal o caja): sin la respuesta del cliente no toca nada (#1259)', async () => {
   const t = await pagado(ANA, segundaPieza);
   const portal = await apartarPortal(new Request('https://dolarones.prueba/api/portal/apartar', { method: 'POST',
     body: JSON.stringify({ id: crypto.randomUUID(), codigo: 'ED-000002', entrega: 'tienda', recoge_en: 'salk' }) }) as never, t.env, t.ctx as never, SOCIA);
@@ -1629,11 +1629,11 @@ test('faltante en un apartado normal (portal o caja) → «ya», sin tocar nada'
     db.prepare('select * from pagos_en_linea').all(), db.prepare('select id, stock from productos order by id').all(),
     db.prepare('select count(*) as n from conteo_ajustes').get(), db.prepare('select count(*) as n from reembolsos_en_linea').get()]);
   const antes = foto();
-  const r = await t.pedir(`/api/avisos/pedidos/${folioPortal}/${ED2}/faltante`, {});
-  assert.deepEqual([r.status, r.cuerpo.error], [409, YA]);
+  const r = await t.pedir(`/api/avisos/pedidos/${folioPortal}/${ED2}/faltante`, { id: crypto.randomUUID() });
+  assert.equal(r.status, 400, JSON.stringify(r.cuerpo));
   // Una pieza que no está en el pedido: 404, como separar.
-  assert.equal((await t.pedir(`/api/avisos/pedidos/${folioPortal}/${PRODUCTO}/faltante`, {})).status, 404);
-  assert.equal((await t.pedir(`/api/avisos/pedidos/99999/${PRODUCTO}/faltante`, {})).status, 404);
+  assert.equal((await t.pedir(`/api/avisos/pedidos/${folioPortal}/${PRODUCTO}/faltante`, { id: crypto.randomUUID() })).status, 404);
+  assert.equal((await t.pedir(`/api/avisos/pedidos/99999/${PRODUCTO}/faltante`, { id: crypto.randomUUID() })).status, 404);
   // En línea sin pagar o ya aplicado tampoco (R11: solo pagado y por confirmar).
   db.prepare("update pagos_en_linea set estado = 'creado' where pedido_id = ?").run(ID);
   assert.equal((await t.faltante()).status, 409);
