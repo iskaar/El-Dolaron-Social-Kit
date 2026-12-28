@@ -193,7 +193,8 @@ async function rechazar(env: Env, ctx: ExecutionContext, request: Request, t: Tr
   if (!r.meta.changes) return despues.estado === 'rechazada' ? json({ ...vista(despues), ya_estaba: true }) : json({ error: 'Esa solicitud ya no está pedida: recarga la lista.' }, 409);
   const quien = motivo === 'no_encuentro' ? 'no la encuentra' : 'no la manda';
   avisarDueno(env, ctx, request, `Traspaso sin pieza: ${nombreTienda(t.origen)}`,
-    `${t.codigo} · ${t.nombre}: ${nombreTienda(t.origen)} ${quien}; la pedía ${nombreTienda(t.destino)}. No se movió existencia.`, { frase: 'Revísalo en', ruta: '/avisos?ver=traslados' });
+    `${t.codigo} · ${t.nombre}: ${nombreTienda(t.origen)} ${quien}; la pedía ${nombreTienda(t.destino)}. No se movió existencia.`,
+    { frase: 'Revísalo en', ruta: `/avisos?ver=${motivo === 'no_encuentro' ? 'faltantes' : 'hacer'}` });
   ctx.waitUntil(avisarTiendas(env, [{ tienda: t.destino, titulo: 'No te mandan la pieza', ruta: '/avisos?ver=traslados', cuerpo: `${t.nombre || t.codigo}: ${nombreTienda(t.origen)} ${quien}.` }]));
   return json(vista(despues));
 }

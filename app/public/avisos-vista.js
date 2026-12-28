@@ -1,7 +1,7 @@
 // Lógica de la pantalla /avisos (Issue #1291), sin red ni DOM propio para poder probarla: a qué lleva `?ver=`, en qué paso va cada pieza
-// de un apartado, qué sigue, las rutas de los traslados, los grupos de «Para enterarte» y el repintado que no estorba.
+// de un apartado, qué sigue, las rutas de los traslados, los grupos de lo informativo y el repintado que no estorba.
 
-export const PESTANAS = ['hacer', 'apartados', 'traslados', 'pagos', 'enterarse'];
+export const PESTANAS = ['hacer', 'apartados', 'traslados', 'pagos', 'sinexistencia', 'faltantes', 'sinetiqueta'];
 
 /** `?ver=` → { tab } o { folio }; null si no es ninguna de las dos. */
 export function leerVer(valor) {

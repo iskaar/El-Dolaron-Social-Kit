@@ -21,7 +21,7 @@
   h2 { margin: 0; font-size: 18px; color: var(--azul); }
   .nota { font-size: 13px; color: #5b6478; }
   .venta { background: #fff; border: 1px solid var(--linea); border-left: 6px solid var(--azul); border-radius: 12px;
-    padding: 10px 12px; display: grid; gap: 10px; align-items: start; scroll-margin-top: 72px; }
+    padding: 10px 12px; display: grid; gap: 10px; align-items: start; scroll-margin-top: 104px; }
   .venta.mal { border-left-color: var(--rojo); }
   .venta.cancelada { border-left-color: #78839a; }
   .venta img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; background: #eef1f6; }
@@ -53,9 +53,9 @@
   .panel, .grupo, .lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; }
   .panel { gap: 16px; }
   .lista:empty { display: none; }
-  #pestanas { position: sticky; top: 0; z-index: 3; display: flex; overflow-x: auto; background: #fff; border-bottom: 1px solid var(--linea);
-    scrollbar-width: none; justify-content: safe center; }
-  #pestanas button { flex: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 0 8px; min-height: 48px; gap: 4px; font-size: 14px; color: #5b6478; }
+  #pestanas { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; background: #fff; border-bottom: 1px solid var(--linea); justify-content: center; }
+  #pestanas button { flex: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 0 8px; min-height: 44px; gap: 4px; font-size: 14px; color: #5b6478; }
+  @media (max-width: 600px) { #pestanas button { padding: 0 6px; font-size: 13px; } }   /* las siete en dos renglones */
   #pestanas button[aria-selected="true"] { color: var(--azul); border-bottom-color: var(--azul); }
   #pestanas button:focus-visible { outline-offset: -3px; }
   .cuenta { min-width: 20px; padding: 0 6px; border-radius: 999px; background: #e7ebf3; color: var(--azul); font-size: 12px; line-height: 20px; text-align: center; }
@@ -175,17 +175,30 @@
       <div id="l-historial" class="lista"></div>
     </section>
   </div>
-  <div id="p-enterarse" class="panel" hidden>
-    <div id="nada-enterarse" class="vacio" hidden>Nada nuevo.</div>
-    <button id="ver-todo" type="button" hidden>Marcar todo como visto</button>
+  <div id="p-sinexistencia" class="panel" hidden>
+    <div id="nada-sinexistencia" class="vacio" hidden>Ninguna venta sin existencia por revisar.</div>
     <section id="sinexistencia" class="grupo" hidden>
       <h2 id="t-sinexistencia"></h2>
       <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Piezas que el cliente traía en la mano y la caja cobró con la existencia en 0 (últimos 7 días). El ajuste y la venta ya quedaron hechos; esta lista es solo para revisar de dónde salió la pieza (otra etiqueta igual, una devolución, un apartado). No requiere acción.</div></details>
+      <div class="botones"><button id="todo-sinexistencia" type="button">Marcar todo como visto</button></div>
       <div id="l-sinexistencia" class="lista" aria-live="polite"></div>
     </section>
+  </div>
+  <div id="p-faltantes" class="panel" hidden>
+    <div id="nada-faltantes" class="vacio" hidden>Ninguna pieza faltante.</div>
+    <section id="faltantes" class="grupo" hidden>
+      <h2 id="t-faltantes"></h2>
+      <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Piezas que no aparecieron (últimos 30 días): para un pedido, para mandarlas a otra tienda, en el camino, o dadas de baja por robo o merma. Lo que faltó en un bulto está en Bultos.</div></details>
+      <div class="botones"><button id="todo-faltantes" type="button">Marcar todo como visto</button></div>
+      <div id="l-faltantes" class="lista" aria-live="polite"></div>
+    </section>
+  </div>
+  <div id="p-sinetiqueta" class="panel" hidden>
+    <div id="nada-sinetiqueta" class="vacio" hidden>Ninguna venta sin etiqueta por revisar.</div>
     <section id="sinetiqueta" class="grupo" hidden>
       <h2 id="t-sinetiqueta"></h2>
       <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Piezas cobradas con el botón «Sin etiqueta» (últimos 7 días): qué era y cuánto costaba lo escribió quien cobró. La venta ya quedó hecha; esta lista es solo para revisar el precio. No requiere acción.</div></details>
+      <div class="botones"><button id="todo-sinetiqueta" type="button">Marcar todo como visto</button></div>
       <div id="l-sinetiqueta" class="lista" aria-live="polite"></div>
     </section>
   </div>
@@ -486,16 +499,26 @@ const detalleSinExistencia = (s) => h('li', {}, `${fecha(s.ajustado_en)} · ${de
   h('b', {}, s.razon_texto), s.otras ? `. ${s.otras}` : '', s.cancelada ? '. La venta se canceló después: la pieza volvió a la existencia.' : '');
 const detalleSinEtiqueta = (s) => h('li', {}, `${fecha(s.creado_en)} · ${s.cantidad > 1 ? `${s.cantidad} × ` : ''}${pesos(s.precio)} · ${deQuien(s)}`,
   s.cancelada ? '. La venta se canceló después.' : s.devueltas ? '. Se devolvió después.' : '');
-function filaGrupo(g, detalle) {
+const QUE_FALTO = {
+  no_encontrada: () => 'No la encontraron para un pedido.',
+  robo: () => 'Se dio de baja por robo.',
+  merma: () => 'Se dio de baja por merma.',
+  no_encuentro: (s) => `No la encontraron para mandarla a ${s.destino_nombre}. La existencia no se movió.`,
+  no_llego: (s) => `Salió a ${s.destino_nombre} y no llegó. La existencia regresó a ${s.tienda_nombre}.`,
+};
+const quePaso = (s) => QUE_FALTO[s.que]?.(s) ?? '';
+const detalleFaltante = (s) => h('li', {}, `${fecha(s.ajustado_en)} · ${s.cantidad} ${s.cantidad === 1 ? 'pieza' : 'piezas'} · ${String(s.quien).split('@')[0]}. ${quePaso(s)}`);
+function filaGrupo(g, detalle, resumen) {
   const s = g.filas[0];
   return tarjeta(g.k, s.producto_id ? foto(s.producto_id) : null, [
     chips(s.tienda_nombre, `${g.filas.length} ${g.filas.length === 1 ? 'vez' : 'veces'}`, cuando(g.ultima, 'última ')),
     h('div', { class: 'nombre' }, s.codigo ? [h('span', { class: 'codigo' }, s.codigo), ' · '] : null, s.nombre),
+    resumen ? h('div', { class: 'accion' }, resumen(s)) : null,
     h('details', {}, h('summary', {}, 'Ver cada una'), h('ul', {}, g.filas.map(detalle)),
       s.codigo ? enlace('Abrir en Inventario ↗', `/inventario?pieza=${encodeURIComponent(s.codigo)}`) : null),
   ], g.claves.length ? [boton('Visto', 'relleno', () => marcarVistos(g.claves))] : []);
 }
-$('ver-todo').addEventListener('click', () => marcarVistos(['sinexistencia', 'sinetiqueta'].flatMap((k) => sinVer(k).flatMap((g) => g.claves))));
+for (const id of ['sinexistencia', 'faltantes', 'sinetiqueta']) $(`todo-${id}`).addEventListener('click', () => marcarVistos(sinVer(id).flatMap((g) => g.claves)));
 
 // Pagos (#1291): el abono se registra en Pedidos (necesita caja); aquí se ve la foto y se rechaza.
 const bancoNombre = (codigo) => BANCOS.find(([c]) => c === codigo)?.[1] ?? '';
@@ -572,8 +595,10 @@ const SECCIONES = {
   acceso: { url: '/api/cuentas', titulo: 'Solicitudes de acceso', fila: filaAcceso, lista: (d) => d.solicitudes.filter((x) => x.tipo === 'acceso') },
   precios: { url: '/api/solicitudes-precio?estado=pendiente', titulo: 'Precios por revisar', fila: filaPrecio, lista: (d) => d.solicitudes },
   rechazadas: { url: '/api/ventas-rechazadas', titulo: 'Ventas cobradas y rechazadas', fila: filaRechazada },
-  sinexistencia: { url: '/api/ventas-sin-existencia', titulo: 'Vendidas con la pieza en la mano', informativa: true },
-  sinetiqueta: { url: '/api/ventas-sin-etiqueta', titulo: 'Cobradas sin etiqueta', informativa: true },
+  // Informativas: cada una en su pestaña, con el mismo nombre.
+  sinexistencia: { url: '/api/ventas-sin-existencia', titulo: 'Vendidas sin existencia', detalle: detalleSinExistencia },
+  faltantes: { url: '/api/avisos/faltantes', titulo: 'Piezas faltantes', detalle: detalleFaltante, resumen: quePaso },
+  sinetiqueta: { url: '/api/ventas-sin-etiqueta', titulo: 'Cobradas sin etiqueta', detalle: detalleSinEtiqueta },
 };
 
 // Preguntas de compradores de Mercado Libre (#566): solo llegan a gerencia, que es quien contesta.
@@ -807,7 +832,7 @@ function pintarApartadosYTraslados() {
   return { apartados: enLinea.length, traslados: rutas.reduce((n, r) => n + r.piezas.length, 0) };
 }
 
-function pintarPagosYEnterarse() {
+function pintarPagos() {
   const porRevisar = datos.avisos?.pagos_por_revisar ?? [];
   pintarLista('porrevisar', items(porRevisar, clavePago, filaPago));
   $('nada-pagos').hidden = !datos.avisos || porRevisar.length > 0;
@@ -816,13 +841,17 @@ function pintarPagosYEnterarse() {
   seccion('verificando', 'Banxico la está verificando', resto.filter(enBanxico), clavePago, filaHistorial);
   pintarLista('historial', items(resto.filter((p) => !enBanxico(p)), clavePago, filaHistorial));
   $('l-historial').parentElement.hidden = !$('l-historial').children.length;
-  let grupos = 0;
-  for (const [id, detalle] of [['sinexistencia', detalleSinExistencia], ['sinetiqueta', detalleSinEtiqueta]]) {
-    grupos += seccion(id, SECCIONES[id].titulo, sinVer(id), (g) => g.k, (g) => filaGrupo(g, detalle));
+  return { pagos: porRevisar.length };
+}
+
+function pintarInformativas() {
+  const numeros = {};
+  for (const [id, { titulo, detalle, resumen }] of Object.entries(SECCIONES)) {
+    if (!detalle) continue;
+    numeros[id] = seccion(id, titulo, sinVer(id), (g) => g.k, (g) => filaGrupo(g, detalle, resumen));
+    $(`nada-${id}`).hidden = !datos[id] || numeros[id] > 0;
   }
-  $('nada-enterarse').hidden = !datos.sinexistencia || !datos.sinetiqueta || grupos > 0;
-  $('ver-todo').hidden = grupos === 0;
-  return { pagos: porRevisar.length, enterarse: grupos };
+  return numeros;
 }
 
 function actualizarHoras() {
@@ -839,7 +868,7 @@ function pintar() {
     ? [...document.querySelectorAll('.venta')].find((e) => e.offsetParent && e.getBoundingClientRect().top >= 0) : null;
   const antes = ancla?.getBoundingClientRect().top;
   const hacer = pintarPorHacer();
-  const numeros = esDueno ? { hacer, ...pintarApartadosYTraslados(), ...pintarPagosYEnterarse() } : {};
+  const numeros = esDueno ? { hacer, ...pintarApartadosYTraslados(), ...pintarPagos(), ...pintarInformativas() } : {};
   for (const [id, n] of Object.entries(numeros)) $(`n-${id}`).textContent = n || '';
   document.title = hacer ? `(${hacer}) El Dolarón — avisos` : 'El Dolarón — avisos';
   actualizarHoras();
@@ -870,8 +899,8 @@ async function cargar() {
   if (esDueno) {
     // Lo pesado se lee en cada vuelta solo con su pestaña a la vista; si no, una vez por minuto (para el número de la pestaña).
     const toca = (clave, ...pestanas) => pestanas.includes(pestana) || !(Date.now() - leidoEn[clave] < 60_000);
-    for (const [id, { url, titulo, lista, informativa }] of Object.entries(SECCIONES)) {
-      if (!informativa || toca(id, 'enterarse')) lecturas.push(leer(id, url, titulo, lista));
+    for (const [id, { url, titulo, lista, detalle }] of Object.entries(SECCIONES)) {
+      if (!detalle || toca(id, id)) lecturas.push(leer(id, url, titulo, lista));
     }
     if (toca('pedidos', 'apartados', 'traslados')) lecturas.push(leer('pedidos', '/api/pedidos', 'Apartados', (d) => d.pedidos));
     if (pestana === 'pagos') lecturas.push(leer('pagos', '/api/avisos/pagos', 'Pagos', (d) => d.pagos));
@@ -881,7 +910,8 @@ async function cargar() {
 
 /* ---------- pestañas y enlaces (#1291) ---------- */
 
-const NOMBRES = { hacer: 'Por hacer', apartados: 'Apartados', traslados: 'Traslados', pagos: 'Pagos', enterarse: 'Para enterarse' };
+const NOMBRES = { hacer: 'Por hacer', apartados: 'Apartados', traslados: 'Traslados', pagos: 'Pagos',
+  sinexistencia: 'Sin existencia', faltantes: 'Faltantes', sinetiqueta: 'Sin etiqueta' };
 let pestana = 'hacer';
 let resaltado = null;   // folio al que llevó un enlace o una notificación
 
@@ -891,7 +921,6 @@ function elegir(id, conUrl = true) {
     const activa = t.id === `tab-${id}`;
     t.setAttribute('aria-selected', String(activa));
     t.tabIndex = activa ? 0 : -1;
-    if (activa) $('pestanas').scrollLeft = t.offsetLeft - ($('pestanas').clientWidth - t.offsetWidth) / 2;
   }
   for (const p of PESTANAS) $(`p-${p}`).hidden = p !== id;
   if (conUrl) history.replaceState(null, '', `?ver=${id}`);

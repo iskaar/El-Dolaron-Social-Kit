@@ -80,7 +80,7 @@ test('cada push abre lo suyo dentro de /avisos', async () => {
   await reportar(t, a.folio);
   assert.deepEqual(await t.rutas(), { 'Pago reportado': `/avisos?ver=P-${a.folio}` });
   assert.equal((await vender(t, [libre])).status, 201);
-  assert.deepEqual(await t.rutas(), { 'Venta sin etiqueta': '/avisos?ver=enterarse' });
+  assert.deepEqual(await t.rutas(), { 'Venta sin etiqueta': '/avisos?ver=sinetiqueta' });
   t.como('nueva@prueba.mx');
   assert.equal((await t.pedir('/api/solicitudes/acceso', { nombre: 'Rosa', justificacion: 'capturar ropa' })).status, 201);
   assert.deepEqual(await t.rutas(), { 'Solicitud de acceso: Rosa': '/avisos?ver=hacer' });
@@ -107,6 +107,39 @@ test('«Visto»: el renglón trae su clave, se quita para todos, repetirlo no ca
   assert.deepEqual(await lista('/api/ventas-sin-existencia'), []);
   assert.deepEqual(await lista('/api/ventas-sin-etiqueta'), []);
   assert.equal((t.db.prepare('select count(*) n from avisos_vistos where visto_por = ?').get(DUENO) as { n: number }).n, 2);
+});
+
+test('faltantes: lo que no apareció en pedidos, conteos y traspasos; «Visto» lo quita y solo gerencia lo ve', async () => {
+  const t = await montar();
+  const hoy = new Date().toISOString();
+  const ajuste = (motivo: string, antes: number, despues: number, en = hoy) => {
+    const id = crypto.randomUUID();
+    t.db.prepare(`insert into conteo_ajustes (id, producto_id, codigo, nombre, motivo, cantidad, antes, despues, ajustado_por, ajustado_en, tienda)
+      values (?, ?, 'ED-000001', 'Ventilador', ?, 1, ?, ?, ?, ?, 'salk')`).run(id, PRODUCTO, motivo, antes, despues, CAJERO, en);
+    return id;
+  };
+  const noEncontrada = ajuste('no encontrada', 1, 0), robo = ajuste('robo', 2, 1);
+  ajuste('correccion', 3, 2); ajuste('hallada_en_caja', 0, 1); ajuste('robo', 2, 1, '2020-01-01T00:00:00.000Z');   // nada de esto es un faltante de ahora
+  const traspaso = (estado: string, motivo: string, bulto: string | null = null) => {
+    const id = crypto.randomUUID();
+    t.db.prepare(`insert into traspasos (id, producto_id, origen, destino, cantidad, estado, motivo, pedido_por, pedido_en, respondida_por, respondida_en, bulto_id)
+      values (?, ?, 'salk', 'romero', 1, ?, ?, ?, ?, ?, ?, ?)`).run(id, PRODUCTO, estado, motivo, CAJERO, hoy, CAJERO, hoy, bulto);
+    return id;
+  };
+  const noEncuentro = traspaso('rechazada', 'no_encuentro');
+  traspaso('rechazada', 'ya_no_hay'); traspaso('rechazada', 'no_mando');   // se vendió o no la quisieron mandar: no falta
+  const lista = async () => (await t.pedir('/api/avisos/faltantes')).cuerpo as Record<string, any>[];
+  const primera = await lista();
+  assert.deepEqual(primera.map((f) => [f.clave, f.que, f.tienda_nombre, f.destino_nombre]).sort(), [
+    [`faltante:${noEncontrada}`, 'no_encontrada', 'Avenida Salk', null], [`faltante:${robo}`, 'robo', 'Avenida Salk', null],
+    [`faltante:${noEncuentro}`, 'no_encuentro', 'Avenida Salk', 'Coronel Romero'],
+  ].sort());
+  assert.ok(primera.every((f) => f.codigo && f.nombre && f.ajustado_en === hoy && f.quien === CAJERO));
+
+  assert.equal((await t.pedir('/api/avisos/vistos', { claves: [`faltante:${robo}`] })).status, 200);
+  assert.deepEqual((await lista()).map((f) => f.que).sort(), ['no_encontrada', 'no_encuentro']);
+  t.como(CAJERO);
+  assert.equal((await t.pedir('/api/avisos/faltantes')).status, 403);
 });
 
 test('pagos: transferencias y tarjetas para gerencia; en cola de Banxico todavía no pide revisión; la tienda no ve nada', async () => {
