@@ -125,7 +125,7 @@ const SALDO = `select
   ${suma('importe', 'retiros', "tipo = 'terminal' and caja = '' and creado_en > ?1")} as terminal,
   ${suma('importe', 'dinero_movimientos', `tipo = 'entrada' and ${POSTERIOR}`)} as entradas,
   ${suma('importe', 'gastos', `origen = 'fuera' and pagado_con = 'efectivo' and ${POSTERIOR}`)} as gastos,
-  ${suma('abs(importe)', 'nomina_movimientos', `origen = 'fuera' and pagado_con = 'efectivo' and tipo in ('pago', 'adelanto') and ${POSTERIOR}`)} as nomina,
+  ${suma("case tipo when 'adelanto' then importe else -importe end", 'nomina_movimientos', `origen = 'fuera' and pagado_con = 'efectivo' and tipo in ('pago', 'adelanto') and ${POSTERIOR}`)} as nomina,
   ${suma('importe', 'dinero_movimientos', `tipo = 'deposito' and ${POSTERIOR}`)} as depositos,
   ${suma('importe', 'dinero_movimientos', `tipo = 'a_tienda' and ${POSTERIOR}`)} as a_tienda,
   ${suma('importe', 'dinero_movimientos', `tipo = 'salida' and ${POSTERIOR}`)} as salidas`;

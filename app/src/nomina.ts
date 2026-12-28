@@ -41,7 +41,12 @@ async function configNomina(env: Env): Promise<ConfigNomina> {
   };
 }
 
-export async function rutaNomina(request: Request, env: Env, url: URL, correo: string, tienda: string): Promise<Response> {
+/** #1264: lo de una persona dada de baja es solo de gerencia; para las demás cuentas no existe. */
+const oculta = async (env: Env, id: string, gerencia: boolean) =>
+  !gerencia && !!await env.DB.prepare('select 1 from empleados where id = ? and activo = 0').bind(id).first();
+const NO_ESTA = () => json({ error: 'Empleado no encontrado.' }, 404);
+
+export async function rutaNomina(request: Request, env: Env, url: URL, correo: string, tienda: string, gerencia = false): Promise<Response> {
   if (request.method === 'GET' && url.pathname === '/api/nomina/checador') {
     if (!(await configNomina(env)).checador_activo) return json({ error: 'Checador apagado.' }, 404);
     const { results } = await env.DB.prepare('select id, nombre from empleados where activo=1 order by nombre').all();
@@ -55,10 +60,10 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
          (select ${DEBE} from nomina_movimientos m where m.empleado_id = e.id) as debe,
          (select ${ADELANTOS} from nomina_movimientos m where m.empleado_id = e.id) as adelantos,
          coalesce((select coalesce(nullif(u.tienda, ''), ?) from usuarios u where u.correo = e.correo and e.correo <> ''), '') as tienda
-       from empleados e order by e.activo desc, e.nombre`,
-    ).bind(TIENDA_CENTRAL).all();   // #1161: `tienda` (la de su cuenta ligada, como el pago) para ofrecer las cajas de esa tienda
+       from empleados e where e.activo = 1 or ? order by e.activo desc, e.nombre`,
+    ).bind(TIENDA_CENTRAL, gerencia ? 1 : 0).all();   // #1161: `tienda` (la de su cuenta ligada, como el pago) para ofrecer las cajas de esa tienda
     // `cuentas`: a quien se puede ligar un empleado (#751); /api/vendedoras es de caja y la nomina la ve el auxiliar.
-    return json({ empleados: results, config: await configNomina(env), cuentas: await vendedoras(env) });
+    return json({ empleados: results, config: await configNomina(env), cuentas: await vendedoras(env), gerencia });
   }
 
   if (request.method === 'PUT' && url.pathname === '/api/nomina/config') return guardarConfig(request, env, correo);
@@ -69,6 +74,7 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
     const desde = url.searchParams.get('desde') || '0000-01-01';
     const hasta = url.searchParams.get('hasta') || '9999-12-31';
     if (!fechaValida(desde) || !fechaValida(hasta) || desde > hasta) return json({ error: 'Rango inválido.' }, 400);
+    if (await oculta(env, historial[1], gerencia)) return NO_ESTA();
     const { results } = await env.DB.prepare(
       `select * from nomina_movimientos where empleado_id = ? and fecha between ? and ?
        order by fecha desc, creado_en desc`,
@@ -77,10 +83,13 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
   }
   const periodo = /^\/api\/nomina\/([^/]+)\/periodo$/.exec(url.pathname);
   if (periodo && UUID.test(periodo[1]) && request.method === 'GET') return resumenPeriodo(env, periodo[1]);
-  if (request.method === 'GET' && url.pathname === '/api/nomina/calendario') return calendarioNomina(url, env);   // #816
-  if (request.method === 'PUT' && url.pathname === '/api/nomina/dias') return anotarDia(request, env, correo);   // #816: marca de un día del calendario
+  if (request.method === 'GET' && url.pathname === '/api/nomina/calendario') return calendarioNomina(url, env, Date.now(), gerencia);   // #816
+  if (request.method === 'PUT' && url.pathname === '/api/nomina/dias') {   // #816: marca de un día del calendario
+    const c = await request.clone().json().catch(() => ({})) as Record<string, unknown>;
+    return await oculta(env, String(c.empleado_id ?? ''), gerencia) ? NO_ESTA() : anotarDia(request, env, correo);
+  }
   if (request.method === 'POST' && url.pathname === '/api/nomina/movimientos') {
-    return registrarMovimiento(request, env, correo, tienda);
+    return registrarMovimiento(request, env, correo, tienda, gerencia);
   }
   return json({ error: 'Método no permitido.' }, 405);
 }
@@ -274,7 +283,7 @@ async function resumenPeriodo(env: Env, empleadoId: string): Promise<Response> {
   return json({ desde, hasta, faltas, retardos, bono_sugerido: bonoSugerido });
 }
 
-async function registrarMovimiento(request: Request, env: Env, correo: string, tienda: string): Promise<Response> {
+async function registrarMovimiento(request: Request, env: Env, correo: string, tienda: string, gerencia: boolean): Promise<Response> {
   const c = await request.json().catch(() => ({})) as Record<string, unknown>;
   const id = typeof c.id === 'string' && UUID.test(c.id) ? c.id : '';
   const empleadoId = typeof c.empleado_id === 'string' ? c.empleado_id : '';
@@ -282,15 +291,19 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
   const fecha = c.fecha ?? hoyTienda();
   const nota = texto(c.nota, 200);
   if (!id || !UUID.test(empleadoId) || !fechaValida(fecha)) return json({ error: 'Identificador, empleado o fecha inválido.' }, 400);
-  if (!['devengo', 'ajuste', 'adelanto', 'pago'].includes(tipo)) return json({ error: 'Tipo inválido.' }, 400);
+  if (!['devengo', 'ajuste', 'adelanto', 'pago', 'cobro'].includes(tipo)) return json({ error: 'Tipo inválido.' }, 400);
   if (tipo === 'devengo' && c.origen !== 'manual') return json({ error: 'El día trabajado requiere registro manual.' }, 400);
   const repetido = await env.DB.prepare('select * from nomina_movimientos where id = ?').bind(id).first();
   if (repetido) return json(repetido, 201);
   // #1110: la tienda de la persona al registrar, congelada como `ventas.tienda`: la de su cuenta ligada (sin tienda = Soledad, como el bono); sin cuenta, sin asignar.
-  const empleado = await env.DB.prepare(`select pago_dia, coalesce((select coalesce(nullif(u.tienda, ''), ?) from usuarios u
-      where u.correo = empleados.correo and empleados.correo <> ''), '') as tienda from empleados where id=? and activo=1`)
-    .bind(TIENDA_CENTRAL, empleadoId).first<{ pago_dia: number; tienda: string }>();
-  if (!empleado) return json({ error: 'Empleado no encontrado.' }, 404);
+  const empleado = await env.DB.prepare(`select pago_dia, activo, coalesce((select coalesce(nullif(u.tienda, ''), ?) from usuarios u
+      where u.correo = empleados.correo and empleados.correo <> ''), '') as tienda from empleados where id=?`)
+    .bind(TIENDA_CENTRAL, empleadoId).first<{ pago_dia: number; activo: number; tienda: string }>();
+  if (!empleado || (!empleado.activo && !gerencia)) return NO_ESTA();
+  // #1264: con la baja solo se liquida el saldo: pagarle lo que se le debe y anotar lo que devuelve.
+  const deBaja = !empleado.activo;
+  if (deBaja && tipo !== 'pago' && tipo !== 'cobro') return json({ error: 'Está dada de baja: solo se le paga lo que se le debe y se anota lo que devuelve.' }, 409);
+  if (!deBaja && tipo === 'cobro') return json({ error: '«Cobrar» es para quien ya está de baja; a los demás se les descuenta del pago.' }, 400);
   const monto = tipo === 'devengo' ? empleado.pago_dia : Number(c.importe);
   if (!Number.isInteger(monto) || monto <= 0 || monto > IMPORTE_MAXIMO) return json({ error: 'Importe inválido.' }, 400);
   if (tipo === 'devengo') {
@@ -313,9 +326,16 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
   if (['pago', 'adelanto'].includes(tipo) && origen !== 'caja' && origen !== 'fuera') return json({ error: 'Origen inválido.' }, 400);
   const pagado = pagadoCon(origen, c.pagado_con);   // '¿Con qué se pagó?' (#910): solo el pago o adelanto de origen fuera
   if (pagado === null) return json({ error: 'Forma de pago inválida.' }, 400);
+  if (tipo === 'cobro') {
+    // El corte no tiene entradas de dinero: lo que devuelve lo recibe gerencia fuera del cajón.
+    const forma = pagadoCon('fuera', c.pagado_con);
+    if (c.origen !== 'fuera' || forma === null) return json({ error: 'Lo que devuelve se recibe fuera de caja, en efectivo o transferencia.' }, 400);
+    return registrarCobro(env, { id, empleadoId, fecha, monto, nota, pagado: forma, correo, tienda: empleado.tienda });
+  }
   let bono = 0;
   let resumen: Record<string, number> = { faltas: 0, retardos: 0 };
-  if (tipo === 'pago') {
+  if (deBaja && Number(c.bono ?? 0) !== 0) return json({ error: 'A una baja no se le agrega bono.' }, 400);
+  if (tipo === 'pago' && !deBaja) {
     const config = await configNomina(env);
     const periodo = await resumenPeriodo(env, empleadoId);
     const calculado = await periodo.json() as Record<string, number>;
@@ -382,4 +402,37 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
   await env.DB.batch(sentencias);
   return json({ id, empleado_id: empleadoId, fecha, tipo, importe: importeLibro, neto: tipo === 'pago' ? monto : null,
     abono, bono, origen, pagado_con: pagado, retiro_id: caja ? id : null, ...resumen }, 201);
+}
+
+/**
+ * #1264: lo que devuelve alguien dado de baja: sus adelantos sin descontar y, después, lo que se le pagó de más. No hay tipo nuevo en el libro:
+ * es un adelanto en negativo y un pago en positivo, así que el gasto de nómina (reportes) y la caja de gerencia (dinero.ts) lo suman solos.
+ * El tope va en la misma escritura: dos a la vez no cobran de más, y repetir el id no duplica.
+ */
+async function registrarCobro(env: Env, c: { id: string; empleadoId: string; fecha: string; monto: number; nota: string; pagado: string; correo: string; tienda: string }): Promise<Response> {
+  const saldos = await env.DB.prepare(`select ${DEBE} as debe, ${ADELANTOS} as adelantos from nomina_movimientos where empleado_id=?`)
+    .bind(c.empleadoId).first<{ debe: number; adelantos: number }>();
+  const adelantos = Math.max(0, saldos?.adelantos ?? 0), deMas = Math.max(0, -(saldos?.debe ?? 0));
+  if (c.monto > adelantos + deMas) return json({ error: 'Es más de lo que debe.' }, 400);
+  const deAdelanto = Math.min(c.monto, adelantos), dePago = c.monto - deAdelanto;
+  const ahora = new Date().toISOString();
+  const conPagado = await tienePagadoCon(env, 'nomina_movimientos');
+  const asentar = (id: string, tipo: 'adelanto' | 'pago', importe: number, nota: string, condicion: string, ...valores: (string | number)[]) =>
+    env.DB.prepare(`insert into nomina_movimientos (id,empleado_id,fecha,tipo,importe,nota,origen,creado_por,creado_en,tienda${conPagado ? ',pagado_con' : ''})
+      select ?, ?, ?, ?, ?, ?, 'fuera', ?, ?, ?${conPagado ? ', ?' : ''} where ${condicion} on conflict(id) do nothing`)
+      .bind(id, c.empleadoId, c.fecha, tipo, importe, c.nota || nota, c.correo, ahora, c.tienda, ...(conPagado ? [c.pagado] : []), ...valores);
+  const alcanza = `(select ${ADELANTOS} from nomina_movimientos where empleado_id = ?) >= ? and (select ${DEBE} from nomina_movimientos where empleado_id = ?) <= ?`;
+  const tope = [c.empleadoId, deAdelanto, c.empleadoId, dePago ? -dePago : Number.MAX_SAFE_INTEGER];
+  const sentencias: D1PreparedStatement[] = [];
+  if (deAdelanto) sentencias.push(asentar(c.id, 'adelanto', -deAdelanto, 'Devolución de adelanto', alcanza, ...tope));
+  if (dePago) {
+    sentencias.push(deAdelanto
+      ? asentar(`${c.id}:pago`, 'pago', dePago, 'Devolución de pago de más', 'exists (select 1 from nomina_movimientos where id = ? and creado_en = ?)', c.id, ahora)
+      : asentar(c.id, 'pago', dePago, 'Devolución de pago de más', alcanza, ...tope));
+  }
+  const [primero] = await env.DB.batch(sentencias);
+  if (!primero.meta.changes && !await env.DB.prepare('select 1 from nomina_movimientos where id = ?').bind(c.id).first()) {
+    return json({ error: 'El saldo cambió en otra pantalla. Vuelve a intentar.' }, 409);
+  }
+  return json({ id: c.id, empleado_id: c.empleadoId, fecha: c.fecha, tipo: 'cobro', importe: c.monto, origen: 'fuera', pagado_con: c.pagado }, 201);
 }

@@ -3733,7 +3733,7 @@ export default {
       }
       if (pathname === '/api/dinero' || pathname.startsWith('/api/dinero/')) return await rutaDinero(request, env, url, correo);   // solo gerencia (cuentas.ts)
       if (pathname === '/api/nomina' || pathname.startsWith('/api/nomina/')) {
-        return await rutaNomina(request, env, url, correo, tienda);
+        return await rutaNomina(request, env, url, correo, tienda, !!usuario?.roles.includes('dueno'));
       }
 
       if (pathname === '/api/cajon' && request.method === 'POST') {
