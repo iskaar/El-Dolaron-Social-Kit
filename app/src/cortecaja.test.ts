@@ -245,21 +245,19 @@ test('el cajero con caja asignada cobra, gasta y corta en su caja, entre en la c
   assert.equal((db.prepare('select caja from ventas where id = ?').get(suya.id) as { caja: string }).caja, 'Caja 2');
 });
 
-test('#123: cobrada en una caja y cancelada en otra antes de cualquier corte no sale en ninguna, corte quien corte primero', async () => {
+test('#1251 (antes #123): cobrada en una caja y cancelada en otra antes de cualquier corte: la resta quien entregó el dinero, una sola vez', async () => {
   const { pedir } = tienda();
   const venta = await vender(pedir, 'Caja 1');
   assert.equal((await cancelar(pedir, venta.id, 'Caja 3')).status, 200);
 
-  // Caja 3 corta antes que Caja 1: la venta todavia no se contaba, no es devolucion.
-  const caja3 = (await cortar(pedir, 'Caja 3', 50000)).cuerpo;
-  assert.equal(caja3.efectivo_devoluciones, 0);
-  const caja1 = (await cortar(pedir, 'Caja 1', 50000)).cuerpo;
-  assert.equal(caja1.tickets, 0);
-  assert.equal(caja1.efectivo_ventas, 0);
-  // Y un corte posterior de Caja 3 tampoco la resta despues.
-  const otra = (await cortar(pedir, 'Caja 3', 50000)).cuerpo;
-  assert.equal(otra.efectivo_devoluciones, 0);
-  assert.equal(otra.diferencia, 0);
+  // Caja 3 corta antes que Caja 1 y ya la resta: de su cajon salieron los $250.
+  const caja3 = (await cortar(pedir, 'Caja 3', 25000)).cuerpo;
+  assert.deepEqual([caja3.efectivo_devoluciones, caja3.diferencia], [25000, 0]);
+  const caja1 = (await cortar(pedir, 'Caja 1', 75000)).cuerpo;
+  assert.deepEqual([caja1.tickets, caja1.efectivo_ventas, caja1.diferencia], [0, 25000, 0]);
+  // Y un corte posterior de Caja 3 no la resta otra vez.
+  const otra = (await cortar(pedir, 'Caja 3', 25000)).cuerpo;
+  assert.deepEqual([otra.efectivo_devoluciones, otra.diferencia], [0, 0]);
 });
 
 test('#123: una pieza devuelta despues del corte de su venta resta en la caja donde se devolvio', async () => {
@@ -386,4 +384,65 @@ test('#976: la recarga de celular entra al cajón: sube el esperado, no duplica 
   const siguiente = (await cortar(pedir, 'Caja 1', 57000, { sin_efectivo: false })).cuerpo;
   assert.equal(siguiente.efectivo_esperado, 50000, 'solo el fondo: las recargas ya quedaron en el corte anterior');
   assert.equal(siguiente.recargas, 0);
+});
+
+// #1251 (regla de Isaac, 27/12): la caja que entrega el efectivo es la que lo resta, aunque la venta todavía no haya entrado a ningún corte.
+const devolver = async (t: ReturnType<typeof tienda>, id: string, caja: string, extra: Record<string, unknown> = {}) => {
+  const linea = (t.db.prepare('select id from venta_lineas where venta_id = ?').get(id) as { id: number }).id;
+  const r = await t.pedir(`/api/ventas/${id}/lineas/${linea}/cancelar`, { id: crypto.randomUUID(), cantidad: 1, motivo: 'no le quedo', caja, ...extra });
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+};
+const dos = { lineas: [{ producto_id: PRODUCTO, cantidad: 2 }], efectivo: 50000 };
+/** Corta las dos cajas en el orden dado; los conteos son lo que hay físicamente, así que ambas deben cuadrar. */
+const cortarAmbas = async (pedir: Pedir, orden: string[], contado: Record<string, number>, extra: Record<string, Record<string, unknown>> = {}) => {
+  const salida: Record<string, any> = {};
+  for (const caja of orden) salida[caja] = (await cortar(pedir, caja, contado[caja], extra[caja])).cuerpo;
+  return salida;
+};
+
+for (const orden of [['Caja 1', 'Caja 2'], ['Caja 2', 'Caja 1']]) {
+  test(`#1251: pieza de una venta sin cortar, devuelta en otra caja: la resta quien entrega el dinero (corta primero ${orden[0]})`, async () => {
+    const t = tienda();
+    const v = await vender(t.pedir, 'Caja 1', dos);
+    await devolver(t, v.id, 'Caja 2');
+    const c = await cortarAmbas(t.pedir, orden, { 'Caja 1': 100000, 'Caja 2': 25000 });
+    assert.deepEqual([c['Caja 1'].efectivo_ventas, c['Caja 1'].efectivo_devoluciones, c['Caja 1'].diferencia], [50000, 0, 0]);
+    assert.deepEqual([c['Caja 2'].efectivo_ventas, c['Caja 2'].efectivo_devoluciones, c['Caja 2'].diferencia], [0, 25000, 0]);
+  });
+
+  test(`#1251: venta sin cortar cancelada completa en otra caja (corta primero ${orden[0]})`, async () => {
+    const t = tienda();
+    const v = await vender(t.pedir, 'Caja 1', dos);
+    assert.equal((await cancelar(t.pedir, v.id, 'Caja 2')).status, 200);
+    const c = await cortarAmbas(t.pedir, orden, { 'Caja 1': 100000, 'Caja 2': 0 }, { 'Caja 2': { sin_efectivo: true } });
+    assert.deepEqual([c['Caja 1'].efectivo_ventas, c['Caja 1'].diferencia], [50000, 0]);
+    assert.deepEqual([c['Caja 2'].efectivo_devoluciones, c['Caja 2'].efectivo_esperado, c['Caja 2'].diferencia], [50000, 0, 0]);
+  });
+}
+
+test('#1251: una pieza devuelta en otra caja y el resto cancelado: cada cajón cuadra con lo que entró y salió', async () => {
+  for (const cancelaEn of ['Caja 1', 'Caja 3']) {
+    const t = tienda();
+    const v = await vender(t.pedir, 'Caja 1', dos);
+    await devolver(t, v.id, 'Caja 2');
+    assert.equal((await cancelar(t.pedir, v.id, cancelaEn)).status, 200);
+    // Caja 1 cobró 500; quien cancela entrega 250; la Caja 2 entregó 250.
+    const uno = (await cortar(t.pedir, 'Caja 1', cancelaEn === 'Caja 1' ? 75000 : 100000)).cuerpo;
+    assert.equal(uno.diferencia, 0, cancelaEn);
+    assert.equal((await cortar(t.pedir, 'Caja 2', 25000)).cuerpo.diferencia, 0);
+    if (cancelaEn === 'Caja 3') assert.equal((await cortar(t.pedir, 'Caja 3', 25000)).cuerpo.diferencia, 0);
+  }
+});
+
+test('#1251: venta con tarjeta devuelta en efectivo en otra caja: la tarjeta de quien cobró no baja; mixto cancelado en otra caja: su efectivo se queda', async () => {
+  const t = tienda();
+  const tarjeta = await vender(t.pedir, 'Caja 1', { ...dos, forma_pago: 'tarjeta', efectivo: 0 });
+  await devolver(t, tarjeta.id, 'Caja 2', { devolver_en: 'efectivo' });
+  const mixto = await vender(t.pedir, 'Caja 1', { ...dos, forma_pago: 'mixto', efectivo: 20000 });
+  assert.equal(mixto.status, 201, JSON.stringify(mixto.cuerpo));
+  assert.equal((await cancelar(t.pedir, mixto.id, 'Caja 2')).status, 200);
+  const uno = (await cortar(t.pedir, 'Caja 1', 70000)).cuerpo;   // 500 de fondo + 200 del mixto
+  assert.deepEqual([uno.diferencia, uno.tarjeta_sistema], [0, 50000]);
+  const dosC = (await cortar(t.pedir, 'Caja 2', 5000)).cuerpo;   // 500 - 250 - 200
+  assert.deepEqual([dosC.efectivo_devoluciones, dosC.diferencia], [45000, 0]);
 });

@@ -2651,8 +2651,8 @@ const DEVOLUCION_MAX = 30;
  * Buscar la venta de una devolucion (#764): por la pieza escaneada (etiqueta ED-… o numero suelto, como
  * en la caja; o su UPC con o sin ceros, como buscarPiezas), por palabras del nombre o por el inicio del
  * folio. Misma forma de renglon que `ventasDelDia` mas `lineas`: los ids de las lineas que coinciden.
- * #912: por pieza o nombre solo la tienda de la sesion; por folio (lo que trae impreso el cliente) cualquier tienda,
- * porque se devuelve en una tienda lo comprado en otra (R3 de #793).
+ * Por la etiqueta (el codigo) o el folio (lo que trae impreso el cliente), cualquier tienda: se devuelve en una tienda lo comprado en otra
+ * (R3 de #793, #1251). Por nombre o codigo de barras de fabrica, solo la tienda de la sesion (#912).
  */
 async function buscarVentas(url: URL, env: Env, tienda: string): Promise<Response> {
   const q = (url.searchParams.get('buscar') ?? '').trim();
@@ -2665,6 +2665,7 @@ async function buscarVentas(url: URL, env: Env, tienda: string): Promise<Respons
   // Un numero suelto es una etiqueta o un UPC, no un nombre ("banda 119" si busca por nombre).
   const palabras = digitos ? [] : q.split(/\s+/).filter(Boolean).slice(0, 5);
   // shortcut: lower() de SQLite no pliega acentos, como en buscarPiezas.
+  const etiqueta = '(l.codigo = ? or l.producto_id in (select id from productos where codigo = ?))';
   const cond = `(l.codigo = ? or l.producto_id in (select id from productos where codigo = ?
       ${upc ? `union select id from productos where upc in (${variantes.map(() => '?').join(',')})` : ''})
     ${palabras.length ? `or (${palabras.map(() => 'instr(lower(l.nombre), lower(?)) > 0').join(' and ')})` : ''})`;
@@ -2675,10 +2676,11 @@ async function buscarVentas(url: URL, env: Env, tienda: string): Promise<Respons
     `select ${COLUMNAS_TICKET},
             (select group_concat(l.id) from venta_lineas l where l.venta_id = v.id and ${cond}) as lineas
      from ventas v where v.creado_en >= ?
-       and (${folio ? 'v.id like ? or ' : ''}(v.tienda = ? and exists (select 1 from venta_lineas l where l.venta_id = v.id and ${cond})))
+       and (${folio ? 'v.id like ? or ' : ''}exists (select 1 from venta_lineas l where l.venta_id = v.id and ${etiqueta})
+         or (v.tienda = ? and exists (select 1 from venta_lineas l where l.venta_id = v.id and ${cond})))
      order by v.creado_en desc, v.id desc limit ?`,
   )
-    .bind(...datos, desde, ...(folio ? [folio] : []), tienda, ...datos, DEVOLUCION_MAX)
+    .bind(...datos, desde, ...(folio ? [folio] : []), codigo, codigo, tienda, ...datos, DEVOLUCION_MAX)
     .all();
   return json(results);
 }
