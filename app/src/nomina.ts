@@ -3,7 +3,8 @@
  * Se le debe = devengo + pago + abono + ajuste + bono. Adelantos por descontar = adelanto + abono.
  * Pago y adelanto de caja crean un retiro 'nomina' que el corte resta; fuera no toca el corte.
  */
-import { CAJAS, TIENDA_CENTRAL, cajasDe } from './cuentas.ts';
+import { CAJAS, TIENDA_CENTRAL, cajasDe, esTienda } from './cuentas.ts';
+import { CLAVE_DIA_TIENDA_DESDE, fechaDeNumero, lunesDe, notaBono, loteBono } from './equipo.ts';
 import { cajaDe, nombreCaja } from './corte.ts';
 import { pagadoCon, tienePagadoCon } from './dinero.ts';
 import { hashPin } from './dolarones.ts';
@@ -46,13 +47,13 @@ const oculta = async (env: Env, id: string, gerencia: boolean) =>
   !gerencia && !!await env.DB.prepare('select 1 from empleados where id = ? and activo = 0').bind(id).first();
 const NO_ESTA = () => json({ error: 'Empleado no encontrado.' }, 404);
 
-export async function rutaNomina(request: Request, env: Env, url: URL, correo: string, tienda: string, gerencia = false): Promise<Response> {
+export async function rutaNomina(request: Request, env: Env, url: URL, correo: string, tienda: string, gerencia = false, tiendaPropia = ''): Promise<Response> {
   if (request.method === 'GET' && url.pathname === '/api/nomina/checador') {
     if (!(await configNomina(env)).checador_activo) return json({ error: 'Checador apagado.' }, 404);
     const { results } = await env.DB.prepare('select id, nombre from empleados where activo=1 order by nombre').all();
     return json({ empleados: results });
   }
-  if (request.method === 'POST' && url.pathname === '/api/nomina/entrada') return marcarEntrada(request, env);
+  if (request.method === 'POST' && url.pathname === '/api/nomina/entrada') return marcarEntrada(request, env, tiendaPropia);
   if (request.method === 'GET' && url.pathname === '/api/nomina') {
     const { results } = await env.DB.prepare(
       `select e.id, e.nombre, e.periodo, e.pago_dia, e.dias, e.hora_entrada, e.activo, e.correo, e.cliente_id,
@@ -84,6 +85,7 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
   const periodo = /^\/api\/nomina\/([^/]+)\/periodo$/.exec(url.pathname);
   if (periodo && UUID.test(periodo[1]) && request.method === 'GET') return resumenPeriodo(env, periodo[1]);
   if (request.method === 'GET' && url.pathname === '/api/nomina/calendario') return calendarioNomina(url, env, Date.now(), gerencia);   // #816
+  if (request.method === 'PUT' && url.pathname === '/api/nomina/dias/tienda') return anotarTienda(request, env, correo);   // #1263: solo gerencia (cuentas.ts)
   if (request.method === 'PUT' && url.pathname === '/api/nomina/dias') {   // #816: marca de un día del calendario
     const c = await request.clone().json().catch(() => ({})) as Record<string, unknown>;
     return await oculta(env, String(c.empleado_id ?? ''), gerencia) ? NO_ESTA() : anotarDia(request, env, correo);
@@ -119,7 +121,7 @@ async function guardarConfig(request: Request, env: Env, correo: string): Promis
   return json(await configNomina(env));
 }
 
-async function marcarEntrada(request: Request, env: Env): Promise<Response> {
+async function marcarEntrada(request: Request, env: Env, tiendaPropia: string): Promise<Response> {
   const config = await configNomina(env);
   if (!config.checador_activo) return json({ error: 'Checador apagado.' }, 404);
   const c = await request.json().catch(() => ({})) as Record<string, unknown>;
@@ -171,8 +173,39 @@ async function marcarEntrada(request: Request, env: Env): Promise<Response> {
     env.DB.prepare(`insert into nomina_movimientos (id, empleado_id, fecha, tipo, importe, nota, creado_por, creado_en)
       values (?, ?, ?, 'devengo', (select pago_dia from empleados where id = ?), 'Entrada marcada', 'checador', ?)
       on conflict(id) do nothing`).bind(id, empleadoId, fecha, empleadoId, ahora),
+    // #1263: dónde se marcó, si la cuenta de ese equipo tiene tienda propia. Sin ella no se supone nada: cuenta como siempre.
+    ...(esTienda(tiendaPropia) ? [env.DB.prepare(`insert into nomina_dia_tienda (empleado_id, fecha, tienda, anotado_por, anotado_en) values (?, ?, ?, 'checador', ?)
+      on conflict(empleado_id, fecha) do nothing`).bind(empleadoId, fecha, tiendaPropia, ahora)] : []),
   ]);
   return json({ fecha, repetida: false }, 201);
+}
+
+/**
+ * PUT /api/nomina/dias/tienda { empleado_id, fecha, tienda } (#1263): gerencia dice dónde se trabajó un día; `tienda: ''` lo regresa a la de la persona.
+ * No aplica antes de `bono_dia_tienda_desde` ni en una semana con el bono ya asentado: lo pasado no se mueve.
+ */
+async function anotarTienda(request: Request, env: Env, correo: string): Promise<Response> {
+  const c = await request.json().catch(() => ({})) as Record<string, unknown>;
+  const persona = typeof c.empleado_id === 'string' ? c.empleado_id : '';
+  const { fecha } = c;
+  const donde = String(c.tienda ?? '');
+  if (!persona || !fechaValida(fecha) || (donde !== '' && !esTienda(donde))) return json({ error: 'Persona, fecha o tienda inválida.' }, 400);
+  const llave = await env.DB.prepare('select valor from config where clave = ?').bind(CLAVE_DIA_TIENDA_DESDE).first<{ valor: string }>();
+  const desde = fechaDeNumero(Number(llave?.valor ?? 0));
+  if (!desde || fecha < desde) return json({ error: 'La tienda donde se trabajó todavía no aplica para ese día.' }, 400);
+  if (!await env.DB.prepare('select 1 from empleados where id = ?').bind(persona).first()) return json({ error: 'Empleado no encontrado.' }, 404);
+  const semana = lunesDe(fecha);
+  if (await env.DB.prepare(`select 1 from nomina_movimientos where tipo = 'bono' and nota = ?1
+      union all select 1 from dolarones_lotes where id >= ?2 and id < ?3 limit 1`)
+    .bind(notaBono(semana), loteBono(semana, ''), `bono-tienda:${semana};`).first()) {
+    return json({ error: 'El bono de esa semana ya se asentó: el día ya no cambia de tienda.' }, 409);
+  }
+  if (donde) {
+    await env.DB.prepare(`insert into nomina_dia_tienda (empleado_id, fecha, tienda, anotado_por, anotado_en) values (?, ?, ?, ?, ?)
+      on conflict(empleado_id, fecha) do update set tienda = excluded.tienda, anotado_por = excluded.anotado_por, anotado_en = excluded.anotado_en`)
+      .bind(persona, fecha, donde, correo, new Date().toISOString()).run();
+  } else await env.DB.prepare('delete from nomina_dia_tienda where empleado_id = ? and fecha = ?').bind(persona, fecha).run();
+  return json({ empleado_id: persona, fecha, tienda: donde });
 }
 
 async function guardarEmpleado(request: Request, env: Env, id: string): Promise<Response> {

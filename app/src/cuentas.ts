@@ -187,6 +187,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/gastos' || /^\/api\/gastos\/[^/]+(\/comprobante|\/tienda)?$/.test(ruta)) return AUXILIAR;   // #1110: PUT .../tienda cambia solo la tienda del gasto
   if (ruta === '/api/nomina/entrada' || ruta === '/api/nomina/checador') return CAJA;
   if (ruta === '/api/nomina/config') return DUENO;   // #1264: las reglas del bono de asistencia solo las cambia gerencia
+  if (ruta === '/api/nomina/dias/tienda') return DUENO;   // #1263: en qué tienda se trabajó mueve el bono: solo gerencia
   if (ruta === '/api/nomina' || ruta.startsWith('/api/nomina/')) return AUXILIAR;
   if (ruta === '/api/config') return metodo === 'GET' ? CAPTURA_FEP : DUENO;
   // Ropa de El Dolarón: FEP (finanzas) no ve ni renombra piezas ajenas (Issue #318).

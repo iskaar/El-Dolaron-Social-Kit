@@ -425,6 +425,9 @@ async function guardarDia(marca) {
   $('dia-guardar').disabled = $('dia-quitar').disabled = true;
   $('dia-error').textContent = '';
   try {
+    // #1263: la tienda primero; si no se puede cambiar, no se guarda nada a medias.
+    const donde = $('dia-form').elements.tienda;
+    if (donde && donde.value !== donde.dataset.antes) await api('/api/nomina/dias/tienda', { empleado_id: persona.id, fecha, tienda: donde.value }, 'PUT');
     const r = await api('/api/nomina/dias', { empleado_id: persona.id, fecha, marca, nota: $('dia-form').elements.nota.value }, 'PUT');
     $('dia').close();
     avisar(r.diferencia ? `Guardado. El libro de ${persona.nombre} recibió ${r.diferencia > 0 ? '+' : ''}${pesos(r.diferencia)}.` : 'Guardado.');

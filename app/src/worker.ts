@@ -1911,6 +1911,7 @@ async function guardarConfig(request: Request, env: Env, correo = ''): Promise<R
     // El tope de retiros (#846) son centavos enteros; un monto con decimales o vacio no se redondea en silencio.
     const topeMalo = clave === CLAVE_TOPE_RETIRO && (valor === '' || valor === null || typeof valor === 'boolean' || !Number.isInteger(Number(valor)) || numero > 100_000_000);
     // La primera semana del bono por tienda (#930) es un lunes real como AAAAMMDD; 0 la apaga.
+    if (clave === 'bono_dia_tienda_desde') return json({ error: 'Esa fecha se cambia en el Centro de Mando.' }, 400);   // #1263: allá se niega una fecha pasada
     const desdeMalo = clave === CLAVE_BONO_DESDE && (valor === '' || valor === null || typeof valor === 'boolean' || !Number.isInteger(Number(valor)) || (Number(valor) !== 0 && !fechaBono(Number(valor))));
     if (!/^[a-z_0-9]{1,40}$/.test(clave) || !Number.isFinite(numero) || numero < 0 || topeMalo || desdeMalo || configInvalida(clave, valor)) {
       return json({ error: `Valor invalido para ${clave}.` }, 400);
@@ -3750,7 +3751,7 @@ export default {
       }
       if (pathname === '/api/dinero' || pathname.startsWith('/api/dinero/')) return await rutaDinero(request, env, url, correo);   // solo gerencia (cuentas.ts)
       if (pathname === '/api/nomina' || pathname.startsWith('/api/nomina/')) {
-        return await rutaNomina(request, env, url, correo, tienda, !!usuario?.roles.includes('dueno'));
+        return await rutaNomina(request, env, url, correo, tienda, !!usuario?.roles.includes('dueno'), usuario?.tienda ?? '');
       }
 
       if (pathname === '/api/cajon' && request.method === 'POST') {

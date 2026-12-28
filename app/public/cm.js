@@ -513,6 +513,7 @@ function pintarTodo() {
 
   $('sec-bonos').replaceChildren(
     bonoDesdeDiv,
+    campoFechaConfig({ clave: 'bono_dia_tienda_desde', etiqueta: 'El día cuenta para la tienda donde se trabajó, desde', ayuda: 'De hoy en adelante. Vacío = cada día cuenta para la tienda de la persona.' }),
     ...catalogo.tiendas.map((t) => campoNumeroConfig({ clave: `bono_tienda_linea_${t.clave}`, etiqueta: `Venta mínima semanal ${t.nombre} ($)`, ayuda: 'Marca de venta mínima en Meta 1 y punto de partida para calcular el bono de cada meta. 0 = tienda sin bono.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' })),
     campoNumeroConfig({ clave: 'bono_tienda_pb', etiqueta: 'Porcentaje de bono por meta (%)', ayuda: 'Cada meta paga (meta − venta mínima) × este % solo al alcanzarla (no es comisión continua).', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
     campoNumeroConfig({ clave: 'bono_tienda_meta_tope', etiqueta: 'Meta tope semanal — La grande ($)', ayuda: 'Debe ser mayor a la venta mínima para activar las 4 metas. Arriba de La grande el bono queda topado aquí.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
