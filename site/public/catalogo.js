@@ -892,6 +892,8 @@
       fila.append(dt, dd);
       return fila;
     }));
+    const textoPieza = root.querySelector(".ficha-descripcion");   // #723: solo llega si gerencia la aprobó
+    if (textoPieza) { textoPieza.textContent = pieza.descripcion || ""; textoPieza.hidden = !pieza.descripcion; }
     if (compra) compra.textContent = lineaApartado(pieza);
     const gana = document.getElementById("piece-dolarones");
     if (gana) gana.textContent = lineaDolarones(pieza.precio, "esta pieza");

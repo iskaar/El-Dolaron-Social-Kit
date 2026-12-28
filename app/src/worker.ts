@@ -90,6 +90,7 @@ import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avi
 import { mpActivo } from './mercadopago.ts';
 import { rutaPoint, validarOrden, cobroAprobadoDe, pointActivoPara } from './point-rutas.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
+import { procesarDescripciones } from './descripciones.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
 import { rutaPortadasAdmin } from './portadas-admin.ts';
@@ -3982,6 +3983,7 @@ export default {
     // #1118 (R3): pagos aprobados en Mercado Pago que ni la notificación ni el regreso del cliente registraron. Aparte; `buscarPagosPerdidos` no lanza.
     if (mpActivo(env)) ctx.waitUntil(buscarPagosPerdidos(env, ctx));
     ctx.waitUntil(procesarColaRopa(env).catch(fallo('cola de ropa fallida')));
+    ctx.waitUntil(procesarDescripciones(env).catch(fallo('descripciones fallidas')));
     ctx.waitUntil(procesarColaParaQuien(env).catch(fallo('cola de para quién fallida')));
     // En orden, pero un paso que falla no se salta los siguientes (#1161).
     ctx.waitUntil((async () => {

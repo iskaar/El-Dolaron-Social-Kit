@@ -16,6 +16,16 @@
         <h3 id="titulo-existencia">Existencia</h3><button id="solo-consulta" class="solo-consulta" type="button" hidden>Solo consulta</button>
         <div class="acciones"><button id="menos" type="button" aria-label="Bajar existencia en uno" hidden>−</button><output id="stock" aria-label="Existencia actual"></output><button id="sumar" type="button" aria-label="Subir existencia en uno" hidden>+</button></div>
         <p id="desglose" class="ayuda" hidden></p>
+        <div id="texto-pieza" hidden>
+          <h3>Descripción</h3>
+          <p id="texto-estado" class="ayuda" role="status"></p>
+          <p id="texto-lectura"></p>
+          <form id="texto-form">
+            <label for="texto-descripcion">Qué es la pieza y para qué sirve</label>
+            <textarea id="texto-descripcion" rows="6" maxlength="500"></textarea>
+            <div class="acciones"><button id="texto-guardar" type="submit" class="secundario">Aprobar</button></div>
+          </form>
+        </div>
         <div id="existencia" hidden>
           <label for="motivo">Motivo</label>
           <select id="motivo">

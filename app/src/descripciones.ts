@@ -1,10 +1,10 @@
 /**
  * Descripción de cada pieza: qué es y para qué sirve (Issue #723). Decisión de Isaac (26/12/2026): con el modelo que ya lee las fotos
- * (Claude Haiku 5.5) y primero 20 muestras, para revisar la redacción y el costo real.
- * Aquí solo están las muestras, en /cm y solo para gerencia. Todo se guarda como 'borrador': ni el sitio, ni el portal, ni Mercado Libre
- * leen `productos.descripcion`, y la captura todavía no la genera.
+ * (Claude Haiku 5.5). Aprobó las muestras el 27/12/2026.
+ * La IA siempre guarda 'borrador'. Lo ven el cliente y Mercado Libre solo cuando gerencia lo aprueba ('ia') o lo escribe ('persona').
+ * Gasta en la API: una vez por pieza nueva (cron) y, en lo que ya existía, solo cuando gerencia toca «Llenar» en /cm.
  */
-import { base64, conClaude, MODELO_CLAUDE } from './analisis.ts';
+import { base64, conClaude, fallaDelProveedor, MODELO_CLAUDE } from './analisis.ts';
 import { HAY_EN_SUCURSAL } from './catalogo.ts';
 import { CATEGORIAS } from '../public/categorias.js';
 import { nombreEstado } from '../public/estados.js';
@@ -20,6 +20,11 @@ const A_LA_VEZ = 5;
 /** Lo más que puede durar una corrida (4 tandas de 23 s y margen). Pasado esto sin terminar, se da por interrumpida y se puede empezar otra. */
 const LIMITE_CORRIDA_MS = 3 * 60_000;
 const MAX_LETRAS = 500;
+/** Lo que se estima por pieza mientras no haya una corrida medida en esta instancia (cuenta del plan de #891). */
+const COSTO_ESTIMADO_USD = 0.0003;
+const BORRADORES_POR_PAGINA = 20;
+// ponytail: 20 por corrida de 15 min (≈ 1,900 piezas nuevas al día); subirlo si la captura se atrasa.
+const LOTE_CRON = 20;
 
 /* ---------- Un texto ---------- */
 
@@ -47,12 +52,12 @@ const PROHIBIDO: [RegExp, string][] = [
   [/\b(?:cura[rn]?|curativ[oa]s?|alivia[rn]?|medicinal(?:es)?|terap[eé]utic[oa]s?|enfermedad(?:es)?|cl[ií]nicamente)\b/i, 'hace una afirmación médica'],
 ];
 
-/** El texto listo para guardar. Lanza con el motivo si está vacío, es muy largo o rompe una regla. */
-export function revisarDescripcion(bruta: unknown): string {
-  const texto = String(bruta ?? '').replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\u{200d}\u{fe0f}]/gu, '').replace(/\s+/g, ' ').trim();
+/** El texto listo para guardar. Lanza con el motivo si está vacío, es muy largo o rompe una regla. A una persona solo se le exige no poner precio ni contacto. */
+export function revisarDescripcion(bruta: unknown, persona = false): string {
+  const texto = String(bruta ?? '').replace(/[<>\p{Extended_Pictographic}\p{Regional_Indicator}\u{200d}\u{fe0f}]/gu, '').replace(/\s+/g, ' ').trim();
   if (!texto) throw new Error('El modelo no reconoció la pieza.');
   if (texto.length > MAX_LETRAS) throw new Error(`Se descartó: pasa de ${MAX_LETRAS} letras.`);
-  const falla = PROHIBIDO.find(([regla]) => regla.test(texto));
+  const falla = PROHIBIDO.slice(0, persona ? 2 : PROHIBIDO.length).find(([regla]) => regla.test(texto));
   if (falla) throw new Error(`Se descartó: ${falla[1]}.`);
   return texto;
 }
@@ -104,7 +109,8 @@ const costoUsd = (uso: Uso) => Math.round((uso.entrada * PRECIO_MILLON_USD.entra
 
 async function leerMuestras(env: Env) {
   const fila = await env.DB.prepare('select valor from config where clave = ?').bind(CLAVE).first<{ valor: string }>();
-  const base = { maximo: MAXIMO_MUESTRAS, precio_millon_usd: PRECIO_MILLON_USD };
+  const pendientes = (await env.DB.prepare(`select count(*) as n from productos p where ${PENDIENTE}`).first<{ n: number }>())?.n ?? 0;
+  const base = { maximo: MAXIMO_MUESTRAS, precio_millon_usd: PRECIO_MILLON_USD, pendientes, costo_pieza_usd: COSTO_ESTIMADO_USD };
   if (!fila) return { ...base, corrida: null, en_curso: false, piezas: [], total: { con_texto: 0, tokens_entrada: 0, tokens_salida: 0, costo_usd: 0 } };
   const c = JSON.parse(fila.valor) as Corrida;
   const { results } = await env.DB.prepare(`select id, codigo, nombre, estado_fisico, descripcion from productos
@@ -117,6 +123,8 @@ async function leerMuestras(env: Env) {
     return { id: p.id, codigo: pieza?.codigo ?? '', nombre: pieza?.nombre ?? 'Pieza eliminada', grado: nombreEstado(pieza?.estado_fisico ?? 'nuevo'),
       descripcion: p.error ? '' : pieza?.descripcion ?? '', error: p.error, tokens_entrada: p.entrada, tokens_salida: p.salida, costo_usd: costoUsd(p) };
   });
+  const cobradas = c.piezas.filter((p) => p.entrada > 0).length;
+  if (cobradas) base.costo_pieza_usd = costoUsd({ entrada: suma.entrada / cobradas, salida: suma.salida / cobradas });
   return {
     ...base, corrida: c.corrida, por: c.por, modelo: c.modelo, inicio: c.inicio, fin: c.fin,
     en_curso: !c.fin && Date.parse(c.inicio) > Date.now() - LIMITE_CORRIDA_MS,
@@ -125,47 +133,103 @@ async function leerMuestras(env: Env) {
   };
 }
 
-/** Hasta 20 piezas con foto y existencia, sin descripción: una de cada categoría en grado A y una de B y otra de C, y así hasta completar. */
-async function elegirPiezas(env: Env): Promise<Pieza[]> {
-  // Grado D fuera: es merma, nunca se ofrece.
+/** Una pieza a la que todavía se le puede pedir descripción. Grado D fuera: es merma, nunca se ofrece. */
+const PENDIENTE = `p.descripcion = '' and p.descripcion_intentos = 0 and p.foto_key <> '' and trim(p.nombre) <> '' and p.estado_analisis = 'listo'
+  and p.estado_fisico <> 'caducado' and p.propietario = 'dolaron' and p.sin_inventario = 0 and p.por_aprobar = 0 and (p.stock > 0 or ${HAY_EN_SUCURSAL})`;
+const COLUMNAS_PIEZA = 'p.id, p.nombre, p.marca, p.categoria, p.talla, p.estado_fisico, p.foto_key, m.descripcion as proveedor, m.departamento';
+const DE_PIEZAS = "from productos p left join manifiesto m on m.upc = ltrim(p.upc, '0')";
+
+/** Hasta 20 muestras: una de cada categoría en grado A y una de B y otra de C, y así hasta completar. */
+async function elegirMuestras(env: Env): Promise<Pieza[]> {
   return (await env.DB.prepare(`select id, nombre, marca, categoria, talla, estado_fisico, foto_key, proveedor, departamento from (
-      select p.id, p.nombre, p.marca, p.categoria, p.talla, p.estado_fisico, p.foto_key, m.descripcion as proveedor, m.departamento,
+      select ${COLUMNAS_PIEZA},
         row_number() over (partition by case when p.estado_fisico = 'nuevo' then p.categoria else p.estado_fisico end order by random()) as turno
-      from productos p left join manifiesto m on m.upc = ltrim(p.upc, '0')
-      where p.descripcion = '' and p.foto_key <> '' and trim(p.nombre) <> '' and p.estado_analisis = 'listo' and p.estado_fisico <> 'caducado'
-        and p.propietario = 'dolaron' and p.sin_inventario = 0 and p.por_aprobar = 0 and (p.stock > 0 or ${HAY_EN_SUCURSAL}))
+      ${DE_PIEZAS} where ${PENDIENTE})
     order by turno, random() limit ?`).bind(MAXIMO_MUESTRAS).all<Pieza>()).results;
 }
 
-/** Genera y guarda una muestra. Nunca lanza: el fallo de una pieza queda anotado en su renglón y las demás siguen. */
-async function hacerMuestra(env: Env, corrida: string, p: Pieza): Promise<void> {
-  const uso: Uso = { entrada: 0, salida: 0 };
-  let texto = '';
-  let error: string | null = null;
+/** Lo pendiente, lo más nuevo primero. `desde` = solo lo capturado a partir de ese momento. */
+async function elegirPendientes(env: Env, limite: number, desde = ''): Promise<Pieza[]> {
+  return (await env.DB.prepare(`select ${COLUMNAS_PIEZA} ${DE_PIEZAS} where ${PENDIENTE} and p.creado_en >= ? order by p.creado_en desc limit ?`)
+    .bind(desde, limite).all<Pieza>()).results;
+}
+
+interface Resultado { uso: Uso; texto: string; error: string | null; proveedor: boolean }
+
+/**
+ * Pide el texto de una pieza. Antes de llamar la marca como pedida: el cron, el botón y un doble toque no la cobran dos veces.
+ * Si el que falla es el proveedor (saturado, sin red) se le quita la marca para otra corrida. Devuelve null si otro ya la tomó.
+ */
+async function pedirDescripcion(env: Env, p: Pieza): Promise<Resultado | null> {
+  const { meta } = await env.DB.prepare("update productos set descripcion_intentos = 1 where id = ? and descripcion_intentos = 0 and descripcion = ''").bind(p.id).run();
+  if (!meta.changes) return null;
+  const r: Resultado = { uso: { entrada: 0, salida: 0 }, texto: '', error: null, proveedor: false };
   try {
-    texto = await escribirDescripcion(env, p, uso);
+    r.texto = await escribirDescripcion(env, p, r.uso);
   } catch (e) {
-    error = (e instanceof Error ? e.message : String(e)).slice(0, 200);
-    console.warn(JSON.stringify({ mensaje: 'muestra de descripción fallida', id: p.id, error }));
+    r.error = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+    r.proveedor = fallaDelProveedor(e);
+    console.warn(JSON.stringify({ mensaje: 'descripción fallida', id: p.id, error: r.error }));
   }
+  return r;
+}
+
+/** Lo que se guarda del resultado. Lo que ya tenga texto (de una persona o de otra corrida) no se pisa, ni cuenta como edición de inventario. */
+function guardado(env: Env, id: string, r: Resultado) {
+  if (r.texto) return [env.DB.prepare("update productos set descripcion = ?, descripcion_estado = 'borrador' where id = ? and descripcion = ''").bind(r.texto, id)];
+  return r.proveedor ? [env.DB.prepare('update productos set descripcion_intentos = 0 where id = ?').bind(id)] : [];
+}
+
+/** Genera y guarda una pieza de una corrida de /cm. Nunca lanza: el fallo queda anotado en su renglón y las demás siguen. */
+async function hacerEnCorrida(env: Env, corrida: string, p: Pieza): Promise<void> {
   try {
-    // Juntos: un borrador nunca queda sin su consumo. Lo que ya tenga texto (de una persona o de otra corrida) no se pisa.
-    // No toca actualizado_en ni modificado_por: no es una edición de inventario.
+    const r = await pedirDescripcion(env, p);
+    if (!r) return;
+    // Juntos: un borrador nunca queda sin su consumo.
     await env.DB.batch([
-      ...(texto ? [env.DB.prepare("update productos set descripcion = ?, descripcion_estado = 'borrador' where id = ? and descripcion = ''").bind(texto, p.id)] : []),
+      ...guardado(env, p.id, r),
       env.DB.prepare("update config set valor = json_insert(valor, '$.piezas[#]', json(?)) where clave = ? and json_extract(valor, '$.corrida') = ?")
-        .bind(JSON.stringify({ id: p.id, ...uso, error }), CLAVE, corrida),
+        .bind(JSON.stringify({ id: p.id, ...r.uso, error: r.error }), CLAVE, corrida),
     ]);
   } catch (e) {
-    console.error(JSON.stringify({ mensaje: 'muestra de descripción sin guardar', id: p.id, ...uso, error: String(e).slice(0, 200) }));
+    console.error(JSON.stringify({ mensaje: 'descripción sin guardar', id: p.id, error: String(e).slice(0, 200) }));
   }
 }
 
+/** Hasta `A_LA_VEZ` piezas a la vez. */
+async function enParalelo(cola: Pieza[], hacer: (p: Pieza) => Promise<void>): Promise<void> {
+  await Promise.all(Array.from({ length: A_LA_VEZ }, async () => {
+    for (let p = cola.shift(); p; p = cola.shift()) await hacer(p);
+  }));
+}
+
+/**
+ * Cron de cada 15 min: borrador para las piezas capturadas desde la migración 135, una llamada por pieza. Va después de la captura,
+ * así que no la frena y un fallo solo deja la pieza sin descripción.
+ */
+export async function procesarDescripciones(env: Env): Promise<void> {
+  if (!env.ANTHROPIC_API_KEY) return;
+  const desde = await env.DB.prepare("select valor from config where clave = 'descripciones_desde'").first<{ valor: string }>();
+  if (!desde) return;
+  const cola = await elegirPendientes(env, LOTE_CRON, desde.valor);
+  await enParalelo(cola, async (p) => {
+    const r = await pedirDescripcion(env, p);
+    if (!r) return;
+    const cambios = guardado(env, p.id, r);
+    if (cambios.length) await env.DB.batch(cambios);
+    if (r.proveedor) cola.length = 0;   // proveedor caído: el resto espera a la siguiente corrida
+  });
+}
+
 async function generarMuestras(request: Request, env: Env, correo: string): Promise<Response> {
-  const cuerpo = await request.json().catch(() => null) as { corrida?: unknown } | null;
+  const cuerpo = await request.json().catch(() => null) as { corrida?: unknown; llenar?: unknown } | null;
   const corrida = cuerpo?.corrida;
+  const llenar = cuerpo?.llenar;   // cuántas piezas de lo que ya existe; sin él, son las muestras
+  if (llenar !== undefined && !(Number.isInteger(llenar) && (llenar as number) >= 1 && (llenar as number) <= MAXIMO_MUESTRAS)) {
+    return json({ error: `Cada tanda es de 1 a ${MAXIMO_MUESTRAS} piezas.` }, 400);
+  }
   if (typeof corrida !== 'string' || !UUID.test(corrida)) return json({ error: 'Falta el identificador de la corrida.' }, 400);
-  if (!env.ANTHROPIC_API_KEY) return json({ error: 'Esta instancia no tiene llave de Claude: no se pueden generar muestras.' }, 409);
+  if (!env.ANTHROPIC_API_KEY) return json({ error: 'Esta instancia no tiene llave de Claude: no se pueden generar descripciones.' }, 409);
 
   // El candado: gana un solo toque. El mismo id repetido (doble toque, reintento sin red) no vuelve a generar: recibe lo que ya hay.
   const nueva: Corrida = { corrida, por: correo, modelo: MODELO_CLAUDE, inicio: new Date().toISOString(), fin: null, piezas: [] };
@@ -174,14 +238,12 @@ async function generarMuestras(request: Request, env: Env, correo: string): Prom
     .bind(CLAVE, JSON.stringify(nueva), corrida, new Date(Date.now() - LIMITE_CORRIDA_MS).toISOString()).run();
   if (!tomada.meta.changes) {
     const actual = await leerMuestras(env);
-    return actual.corrida === corrida ? json(actual) : json({ error: 'Ya se están generando muestras. Espera a que terminen.' }, 409);
+    return actual.corrida === corrida ? json(actual) : json({ error: 'Ya se están generando descripciones. Espera a que terminen.' }, 409);
   }
 
   try {
-    const cola = await elegirPiezas(env);
-    await Promise.all(Array.from({ length: A_LA_VEZ }, async () => {
-      for (let p = cola.shift(); p; p = cola.shift()) await hacerMuestra(env, corrida, p);
-    }));
+    const cola = llenar === undefined ? await elegirMuestras(env) : await elegirPendientes(env, llenar as number);
+    await enParalelo(cola, (p) => hacerEnCorrida(env, corrida, p));
   } finally {
     await env.DB.prepare("update config set valor = json_set(valor, '$.fin', ?) where clave = ? and json_extract(valor, '$.corrida') = ?")
       .bind(new Date().toISOString(), CLAVE, corrida).run();
@@ -189,9 +251,61 @@ async function generarMuestras(request: Request, env: Env, correo: string): Prom
   return json(await leerMuestras(env));
 }
 
-/** /api/cm/descripciones, solo gerencia (rutaCm ya lo revisó). GET: la última corrida. POST {corrida: uuid}: genera hasta 20 muestras. */
+/* ---------- Revisar y aprobar ---------- */
+
+/** Una página de borradores, lo más nuevo primero. `despues` = `fila` de la última que ya se vio. */
+async function leerBorradores(env: Env, url: URL): Promise<Response> {
+  const despues = Number(url.searchParams.get('despues')) || Number.MAX_SAFE_INTEGER;
+  const [cuenta, pagina] = await Promise.all([
+    env.DB.prepare("select count(*) as n from productos where descripcion_estado = 'borrador' and estado_analisis <> 'descartado'").first<{ n: number }>(),
+    env.DB.prepare(`select rowid as fila, id, codigo, nombre, descripcion from productos
+      where descripcion_estado = 'borrador' and estado_analisis <> 'descartado' and rowid < ? order by rowid desc limit ?`)
+      .bind(despues, BORRADORES_POR_PAGINA).all(),
+  ]);
+  return json({ total: cuenta?.n ?? 0, piezas: pagina.results });
+}
+
+/** Una decisión de gerencia sobre lo que vio: aprobar (igual), corregir (otro texto) o quitar (texto vacío). Devuelve el motivo si no se pudo. */
+async function decidir(env: Env, id: string, visto: string, texto: string): Promise<string | null> {
+  let nuevo = texto.trim();
+  if (nuevo && nuevo !== visto) {
+    try { nuevo = revisarDescripcion(nuevo, true); } catch (e) { return (e as Error).message; }
+  }
+  // `descripcion = visto`: nadie aprueba un texto que no alcanzó a leer. Sin cambios sigue siendo de la IA ('ia'); corregido, de la persona.
+  const cambio = nuevo
+    ? env.DB.prepare(`update productos set descripcion_estado = case when descripcion <> ?1 then 'persona' when descripcion_estado = 'borrador' then 'ia' else descripcion_estado end,
+        descripcion = ?1, descripcion_intentos = 1 where id = ?2 and descripcion = ?3`).bind(nuevo, id, visto)
+    : env.DB.prepare("update productos set descripcion = '', descripcion_estado = null, descripcion_intentos = 1 where id = ? and descripcion = ?").bind(id, visto);
+  return (await cambio.run()).meta.changes ? null : 'La descripción cambió mientras la revisabas. Vuelve a abrirla.';
+}
+
+async function revisar(request: Request, env: Env): Promise<Response> {
+  const cuerpo = await request.json().catch(() => null) as { piezas?: unknown } | null;
+  const piezas = Array.isArray(cuerpo?.piezas) ? cuerpo.piezas as { id?: unknown; visto?: unknown; texto?: unknown }[] : [];
+  if (!piezas.length || piezas.length > BORRADORES_POR_PAGINA
+    || !piezas.every((p) => typeof p?.id === 'string' && UUID.test(p.id) && typeof p.visto === 'string' && typeof p.texto === 'string')) {
+    return json({ error: `Manda de 1 a ${BORRADORES_POR_PAGINA} piezas con su texto.` }, 400);
+  }
+  let hechas = 0;
+  const fallas: { id: string; error: string }[] = [];
+  for (const p of piezas as { id: string; visto: string; texto: string }[]) {
+    const error = await decidir(env, p.id, p.visto, p.texto);
+    if (error) fallas.push({ id: p.id, error }); else hechas += 1;
+  }
+  return json({ hechas, fallas });
+}
+
+/**
+ * /api/cm/descripciones, solo gerencia (rutaCm ya lo revisó).
+ * GET: la última corrida, cuántas piezas faltan y el costo por pieza. POST {corrida: uuid}: 20 muestras; con `llenar: n`, n de lo que ya existe.
+ * GET /borradores: lo que falta aprobar. POST /revisar {piezas: [{id, visto, texto}]}: aprobar, corregir o quitar.
+ */
 export async function rutaDescripciones(request: Request, env: Env, correo: string): Promise<Response> {
-  if (request.method === 'GET') return json(await leerMuestras(env));
-  if (request.method === 'POST') return generarMuestras(request, env, correo);
+  const url = new URL(request.url);
+  const sub = url.pathname.slice('/api/cm/descripciones'.length);
+  if (sub === '' && request.method === 'GET') return json(await leerMuestras(env));
+  if (sub === '' && request.method === 'POST') return generarMuestras(request, env, correo);
+  if (sub === '/borradores' && request.method === 'GET') return leerBorradores(env, url);
+  if (sub === '/revisar' && request.method === 'POST') return revisar(request, env);
   return json({ error: 'Método no permitido.' }, 405);
 }
