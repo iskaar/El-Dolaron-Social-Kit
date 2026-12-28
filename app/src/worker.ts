@@ -35,6 +35,7 @@ import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-r
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
 import { marcarVistos } from './avisos.ts';
 import { avisarSinEtiqueta, listarSinEtiqueta } from './venta-sin-etiqueta.ts';
+import { listarFaltantes } from './faltantes.ts';
 import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
 import { avisarApartados } from './whatsapp-cliente.ts';
 import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
@@ -3512,10 +3513,11 @@ export default {
           whatsapp: await esperandoWhatsApp(env, [tienda]),
           chat: await ultimoDeChat(env, tienda, gerencia) });   // #1114: id del último mensaje interno que no escribió esta tienda (0 = nada)   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
       }
-      // #1291: pagos desde el sitio y «Visto» de lo informativo. Las rutas /api/avisos/* son de CAJA: aquí se exige gerencia (la cuenta de Access).
-      if ((pathname === '/api/avisos/pagos' && request.method === 'GET') || (pathname === '/api/avisos/vistos' && request.method === 'POST')) {
+      // #1291: pagos desde el sitio, piezas que no aparecen y «Visto» de lo informativo. Las rutas /api/avisos/* son de CAJA: aquí se exige gerencia (la cuenta de Access).
+      if ((['/api/avisos/pagos', '/api/avisos/faltantes'].includes(pathname) && request.method === 'GET') || (pathname === '/api/avisos/vistos' && request.method === 'POST')) {
         if (!usuario?.roles.includes('dueno')) return json({ error: 'Tu cuenta no tiene permiso para esto.' }, 403);
         if (pathname === '/api/avisos/vistos') return await marcarVistos(request, env, correo);
+        if (pathname === '/api/avisos/faltantes') return json(await listarFaltantes(env));
         return json({ pagos: (await pagosDelSitio(env)).map(({ por_revisar, ...p }) => p) });
       }
       // #1018: la caja firma la entrega que gerencia recogió. Firma el cajero en turno (`correo` ya es el del PIN; la cuenta compartida

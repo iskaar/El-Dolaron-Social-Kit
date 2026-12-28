@@ -24,7 +24,7 @@ test('#947 cada venta con «Sin etiqueta» avisa una vez, sin monto mínimo, con
   const [uno] = await t.avisos();
   assert.equal(uno.to, DUENO);
   assert.match(uno.text, /\(Caja 1, Soledad\): Llavero \$1\.00\. El precio lo escribió quien cobró\./);
-  assert.match(uno.text, /\/avisos\?ver=enterarse$/);
+  assert.match(uno.text, /\/avisos\?ver=sinetiqueta$/);
   // Dos renglones en el mismo ticket: un solo aviso con los dos; la pieza normal no aparece.
   assert.equal((await t.vender([libre(60000, 'Bocina'), libre(35050, 'Cable'), { producto_id: PRODUCTO, cantidad: 1 }])).status, 201);
   const todos = await t.avisos();
@@ -72,5 +72,5 @@ test('#947 la lista de /avisos es solo de gerencia, de los últimos 7 días, y d
 test('#947 /avisos trae la sección, informativa: no suma al número de pendientes', () => {
   const html = readFileSync(new URL('../public/avisos.html', import.meta.url), 'utf8');
   for (const id of ['id="sinetiqueta"', 'id="t-sinetiqueta"', 'id="l-sinetiqueta"']) assert.ok(html.includes(id), id);
-  assert.match(html, /sinetiqueta: \{ url: '\/api\/ventas-sin-etiqueta',[^}]*informativa: true \}/);
+  assert.match(html, /sinetiqueta: \{ url: '\/api\/ventas-sin-etiqueta',[^}]*detalle: detalleSinEtiqueta \}/);
 });

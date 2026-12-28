@@ -10,7 +10,7 @@ const pedido = (folio: number, extra: Record<string, unknown> = {}) => ({ folio,
 
 test('?ver= y la ruta de la notificación: solo un folio o una pestaña, y solo de /avisos', () => {
   assert.deepEqual(leerVer('P-35'), { folio: 35 });
-  assert.deepEqual(leerVer('pagos'), { tab: 'pagos' });
+  for (const tab of ['pagos', 'sinexistencia', 'faltantes', 'sinetiqueta']) assert.deepEqual(leerVer(tab), { tab });
   for (const malo of [null, '', 'P-', 'otra', 'P-35x']) assert.equal(leerVer(malo), null, String(malo));
   assert.deepEqual(leerRuta('/avisos?ver=P-7'), { folio: 7 });
   for (const malo of [undefined, '/avisos', '/pedidos?ver=P-7', 'https://otro.mx/avisos?ver=P-7', '/avisos?ver=P-7&x=1']) assert.equal(leerRuta(malo), null, String(malo));
