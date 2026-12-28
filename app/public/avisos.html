@@ -17,14 +17,14 @@
   header { background: var(--azul); color: #fff; padding: 10px 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
   header h1 { font-size: 17px; margin: 0; flex: 1; }
   header a { color: var(--amarillo); font-size: 13px; }
-  main { max-width: 720px; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
+  main { max-width: 720px; margin: 0 auto; padding: 12px 12px 96px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
   h2 { margin: 0; font-size: 18px; color: var(--azul); }
   .nota { font-size: 13px; color: #5b6478; }
   .venta { background: #fff; border: 1px solid var(--linea); border-left: 6px solid var(--azul); border-radius: 12px;
-    padding: 12px; display: grid; grid-template-columns: 72px 1fr; gap: 12px; align-items: start; }
+    padding: 10px 12px; display: grid; gap: 10px; align-items: start; scroll-margin-top: 72px; }
   .venta.mal { border-left-color: var(--rojo); }
   .venta.cancelada { border-left-color: #78839a; }
-  .venta img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; background: #eef1f6; }
+  .venta img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; background: #eef1f6; }
   .nombre { font-weight: 700; font-size: 16px; }
   .codigo { font-family: ui-monospace, monospace; }
   .accion { margin-top: 6px; font-weight: 700; color: var(--azul); }
@@ -33,98 +33,172 @@
   button, a.boton { font: inherit; cursor: pointer; border: 1px solid var(--azul); background: #fff; color: var(--azul);
     border-radius: 10px; padding: 0 14px; min-height: 44px; font-size: 15px; font-weight: 700;
     display: inline-flex; align-items: center; text-decoration: none; }
-  button.relleno { background: var(--azul); color: #fff; }
+  button.relleno, a.boton.relleno { background: var(--azul); color: #fff; }
   button:disabled { opacity: .5; cursor: wait; }
   button:focus-visible, a:focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; }
   .vacio { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 24px; text-align: center; color: #5b6478; }
   .error { color: var(--rojo); font-size: 14px; min-height: 18px; }
   .ok { color: var(--verde); font-size: 14px; font-weight: 700; }
   .ok:empty { display: none; }
-  .venta { grid-template-columns: 72px minmax(0, 1fr); }
+  .venta { grid-template-columns: 56px minmax(0, 1fr); }
   .venta.sola { grid-template-columns: minmax(0, 1fr); }
   .venta > div { min-width: 0; overflow-wrap: anywhere; }
-  .venta + .venta { margin-top: 10px; }
   .aviso-fila { color: var(--rojo); font-size: 14px; margin-top: 6px; }
   .aviso-fila:empty { display: none; }
-  button.peligro { border-color: var(--rojo); color: var(--rojo); }
   .motivo { margin-top: 6px; white-space: pre-wrap; }
-  .grupo { display: grid; gap: 8px; }
-  #preguntas[hidden] { display: none; }   /* .grupo le gana a hidden, y a la caja no le toca esta sección (#566) */
-  h3 { margin: 10px 0 6px; font-size: 15px; color: var(--azul); }
+  h2 { font-size: 16px; }
+  h3 { margin: 6px 0 0; font-size: 15px; color: var(--azul); }
+  [hidden] { display: none !important; }   /* .grupo y .panel le ganan a hidden, y a la caja no le toca cada sección (#566) */
+  .botones > details[open] { flex-basis: 100%; }
+  .panel, .grupo, .lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; }
+  .panel { gap: 16px; }
+  .lista:empty { display: none; }
+  #pestanas { position: sticky; top: 0; z-index: 3; display: flex; overflow-x: auto; background: #fff; border-bottom: 1px solid var(--linea);
+    scrollbar-width: none; justify-content: safe center; }
+  #pestanas button { flex: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 0 8px; min-height: 48px; gap: 4px; font-size: 14px; color: #5b6478; }
+  #pestanas button[aria-selected="true"] { color: var(--azul); border-bottom-color: var(--azul); }
+  #pestanas button:focus-visible { outline-offset: -3px; }
+  .cuenta { min-width: 20px; padding: 0 6px; border-radius: 999px; background: #e7ebf3; color: var(--azul); font-size: 12px; line-height: 20px; text-align: center; }
+  .cuenta:empty { display: none; }
+  #n-hacer:not(:empty) { background: var(--rojo); color: #fff; }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: #5b6478; margin-bottom: 2px; }
+  .chip { background: #e7ebf3; color: var(--azul); border-radius: 6px; padding: 1px 8px; font-weight: 700; }
+  .accion { margin-top: 4px; font-weight: 600; font-size: 14px; }
+  .nombre { font-size: 15px; }
+  .botones { margin-top: 8px; }
+  details > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--azul); font-size: 14px; font-weight: 700; }
+  details.ayuda > summary { font-weight: 400; font-size: 13px; }
+  details.ayuda { margin: -8px 0; }
+  details.ayuda[open] { margin-bottom: 0; }
+  input[type="text"], textarea { width: 100%; min-height: 44px; font: inherit; font-size: 16px; padding: 8px 10px; margin-top: 6px; border: 1px solid #9aa3b8; border-radius: 8px; }
+  ul { margin: 4px 0 0; padding-left: 18px; font-size: 14px; }
+  .pieza { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 6px; font-size: 14px; }
+  .venta .pieza img { width: 40px; height: 40px; }
+  .dinero { font-size: 14px; margin-top: 6px; }
+  .resaltada { outline: 4px solid var(--amarillo); outline-offset: 1px; background: #fffbe8; }
+  .flotante { position: fixed; z-index: 4; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); max-width: 696px; margin: 0 auto; display: grid; gap: 6px; }
+  .flotante > div { background: #fff; border: 2px solid currentColor; border-radius: 10px; padding: 12px; box-shadow: 0 4px 16px #0003; }
+  .flotante > div:empty { display: none; }
+  #fallas:empty { display: none; }
+  #push.discreto { font-size: 12px; text-align: center; }
+  #push.discreto button { border: 0; background: none; text-decoration: underline; font-size: 12px; font-weight: 400; }
 </style>
 <script src="/cajero.js"></script>
 </head>
 <body>
 <header><h1>Avisos</h1><a href="/caja">Caja</a><a href="/">Inicio</a></header>
+<nav id="pestanas" role="tablist" aria-label="Avisos" hidden></nav>
 <main>
   <div id="push" class="nota" hidden>
     <button id="activar-push" type="button" class="relleno">Activar notificaciones</button>
     <div id="push-estado" role="status"></div>
   </div>
-  <section id="cupones" class="grupo" hidden>
-    <h2 id="t-cupones"></h2>
-    <div id="l-cupones" aria-live="polite"></div>
-  </section>
-  <section id="descuentos" class="grupo" hidden>
-    <h2 id="t-descuentos"></h2>
-    <div id="l-descuentos" aria-live="polite"></div>
-  </section>
-  <section id="cancelaciones" class="grupo" hidden>
-    <h2 id="t-cancelaciones"></h2>
-    <div id="l-cancelaciones" aria-live="polite"></div>
-  </section>
-  <section id="acceso" class="grupo" hidden>
-    <h2 id="t-acceso"></h2>
-    <div id="l-acceso" aria-live="polite"></div>
-  </section>
-  <section id="precios" class="grupo" hidden>
-    <h2 id="t-precios"></h2>
-    <div id="l-precios" aria-live="polite"></div>
-  </section>
-  <section id="rechazadas" class="grupo" hidden>
-    <h2 id="t-rechazadas"></h2>
-    <div class="nota">Ventas que la caja cobró sin red y el servidor rechazó al sincronizar: el dinero ya está cobrado y no hay venta. Aquí no se mueve nada solo; resuélvela a mano y deja una nota.</div>
-    <div id="l-rechazadas" aria-live="polite"></div>
-  </section>
-  <section id="sinexistencia" class="grupo" hidden>
-    <h2 id="t-sinexistencia"></h2>
-    <div class="nota">Piezas que el cliente traía en la mano y la caja cobró con la existencia en 0 (últimos 7 días). El ajuste y la venta ya quedaron hechos; esta lista es solo para revisar de dónde salió la pieza (otra etiqueta igual, una devolución, un apartado). No requiere acción.</div>
-    <div id="l-sinexistencia" aria-live="polite"></div>
-  </section>
-  <section id="sinetiqueta" class="grupo" hidden>
-    <h2 id="t-sinetiqueta"></h2>
-    <div class="nota">Piezas cobradas con el botón «Sin etiqueta» (últimos 7 días): qué era y cuánto costaba lo escribió quien cobró. La venta ya quedó hecha; esta lista es solo para revisar el precio. No requiere acción.</div>
-    <div id="l-sinetiqueta" aria-live="polite"></div>
-  </section>
-  <section id="apartados" class="grupo" hidden>
-    <h2 id="t-apartados">Apartados de tu tienda</h2>
-    <div class="nota">Piezas apartadas en línea o por otra tienda que pasan por aquí: sepáralas, mándalas o recíbelas y marca cada paso con un toque.</div>
-    <div id="l-apartados" aria-live="polite"></div>
-  </section>
-  <section id="traspasos" class="grupo" hidden>
-    <h2 id="t-traspasos">Traspasos entre tiendas</h2>
-    <div class="nota">Piezas que una tienda le pide a otra, sin apartado y sin dinero. «Ya la mandé» saca la unidad de tu tienda; «Ya llegó» la mete a la tuya. Si la vendiste antes de mandarla, se cierra sola.</div>
-    <div id="l-traspasos" aria-live="polite"></div>
-  </section>
-  <section id="transferencias" hidden>
-    <h2>Transferencias por validar</h2>
-    <div class="nota">Banxico no confirmó estas transferencias (no la encontró, no coincide con lo capturado o se cobró con «Otro banco», que Banxico no consulta). El cobro ya se hizo: revisa el dinero en la cuenta de la tienda y, si llegó, márcala como validada. Solo gerencia puede validarlas.</div>
-    <div id="lista-transferencias" aria-live="polite"></div>
-  </section>
-  <section id="preguntas" class="grupo" hidden>
-    <h2 id="t-preguntas"></h2>
-    <div class="nota">Tu respuesta se publica en Mercado Libre y la ve cualquiera. No pongas teléfono, correo ni enlaces. Nada se contesta en automático.</div>
-    <div id="l-preguntas" aria-live="polite"></div>
-  </section>
-  <h2 id="t-ml">Ventas de Mercado Libre por atender</h2>
-  <div class="nota" id="nota-ml">Cada venta se queda aquí hasta que alguien la marca. Se actualiza sola cada 30 segundos.</div>
+  <div id="fallas" class="error" role="alert"></div>
+  <div id="aviso-folio" class="lista" aria-live="polite"></div>
+  <div id="p-hacer" class="panel">
+    <section id="cupones" class="grupo" hidden>
+      <h2 id="t-cupones"></h2>
+      <div id="l-cupones" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="descuentos" class="grupo" hidden>
+      <h2 id="t-descuentos"></h2>
+      <div id="l-descuentos" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="cancelaciones" class="grupo" hidden>
+      <h2 id="t-cancelaciones"></h2>
+      <div id="l-cancelaciones" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="pagosrev" class="grupo" hidden>
+      <h2 id="t-pagosrev"></h2>
+      <div id="l-pagosrev" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="apartados" class="grupo" hidden>
+      <h2 id="t-apartados">Apartados de tu tienda</h2>
+      <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Piezas apartadas en línea o por otra tienda que pasan por aquí: sepáralas, mándalas o recíbelas y marca cada paso con un toque.</div></details>
+      <div id="l-apartados" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="ml" class="grupo" hidden>
+      <h2 id="t-ml">Ventas de Mercado Libre por atender</h2>
+      <div id="l-ml" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="preguntas" class="grupo" hidden>
+      <h2 id="t-preguntas"></h2>
+      <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Tu respuesta se publica en Mercado Libre y la ve cualquiera. No pongas teléfono, correo ni enlaces. Nada se contesta en automático.</div></details>
+      <div id="l-preguntas" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="transferencias" class="grupo" hidden>
+      <h2 id="t-transferencias">Transferencias por validar</h2>
+      <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Banxico no confirmó estas transferencias (no la encontró, no coincide con lo capturado o se cobró con «Otro banco», que Banxico no consulta). El cobro ya se hizo: revisa el dinero en la cuenta de la tienda y, si llegó, márcala como validada. Solo gerencia puede validarlas.</div></details>
+      <div id="l-transferencias" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="rechazadas" class="grupo" hidden>
+      <h2 id="t-rechazadas"></h2>
+      <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Ventas que la caja cobró sin red y el servidor rechazó al sincronizar: el dinero ya está cobrado y no hay venta. Aquí no se mueve nada solo; resuélvela a mano y deja una nota.</div></details>
+      <div id="l-rechazadas" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="traspasos" class="grupo" hidden>
+      <h2 id="t-traspasos">Traspasos entre tiendas</h2>
+      <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Piezas que una tienda le pide a otra, sin apartado y sin dinero. «Ya la mandé» saca la unidad de tu tienda; «Ya llegó» la mete a la tuya. Si la vendiste antes de mandarla, se cierra sola.</div></details>
+      <div id="l-traspasos" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="acceso" class="grupo" hidden>
+      <h2 id="t-acceso"></h2>
+      <div id="l-acceso" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="precios" class="grupo" hidden>
+      <h2 id="t-precios"></h2>
+      <div id="l-precios" class="lista" aria-live="polite"></div>
+    </section>
+    <div id="nada" class="vacio" hidden>Nada pendiente.</div>
+  </div>
+  <div id="p-apartados" class="panel" hidden>
+    <div id="nada-apartados" class="vacio" hidden>No hay apartados en línea.</div>
+    <div id="l-enlinea" class="lista"></div>
+    <details id="d-otros" hidden><summary id="t-otros"></summary><div id="l-otros" class="lista"></div></details>
+  </div>
+  <div id="p-traslados" class="panel" hidden>
+    <div id="nada-traslados" class="vacio" hidden>Nada tiene que viajar.</div>
+    <div id="l-traslados" class="lista"></div>
+  </div>
+  <div id="p-pagos" class="panel" hidden>
+    <section class="grupo">
+      <h2>Por revisar</h2>
+      <div id="nada-pagos" class="vacio" hidden>Ningún pago por revisar.</div>
+      <div id="l-porrevisar" class="lista"></div>
+    </section>
+    <section id="verificando" class="grupo" hidden>
+      <h2 id="t-verificando"></h2>
+      <div id="l-verificando" class="lista"></div>
+    </section>
+    <section class="grupo">
+      <h2>Historial (90 días)</h2>
+      <div id="l-historial" class="lista"></div>
+    </section>
+  </div>
+  <div id="p-enterarse" class="panel" hidden>
+    <div id="nada-enterarse" class="vacio" hidden>Nada nuevo.</div>
+    <button id="ver-todo" type="button" hidden>Marcar todo como visto</button>
+    <section id="sinexistencia" class="grupo" hidden>
+      <h2 id="t-sinexistencia"></h2>
+      <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Piezas que el cliente traía en la mano y la caja cobró con la existencia en 0 (últimos 7 días). El ajuste y la venta ya quedaron hechos; esta lista es solo para revisar de dónde salió la pieza (otra etiqueta igual, una devolución, un apartado). No requiere acción.</div></details>
+      <div id="l-sinexistencia" class="lista" aria-live="polite"></div>
+    </section>
+    <section id="sinetiqueta" class="grupo" hidden>
+      <h2 id="t-sinetiqueta"></h2>
+      <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Piezas cobradas con el botón «Sin etiqueta» (últimos 7 días): qué era y cuánto costaba lo escribió quien cobró. La venta ya quedó hecha; esta lista es solo para revisar el precio. No requiere acción.</div></details>
+      <div id="l-sinetiqueta" class="lista" aria-live="polite"></div>
+    </section>
+  </div>
+</main>
+<div class="flotante">
   <div class="ok" id="ok" role="status"></div>
   <div class="error" id="error" role="alert"></div>
-  <div id="lista" aria-live="polite"></div>
-</main>
+</div>
 <script type="module">
 // Centro de avisos (Issue #429). Ninguna venta de ML se pierde: queda a la
 // vista hasta que un cajero la marca, y el servidor guarda quien y cuando.
+import { PESTANAS, PASOS_PIEZA, leerVer, leerRuta, canalDe, queSigue, apartadosDe, rutasDeTraslado, agrupar, enTandas, hace, sincronizar } from '/avisos-vista.js';
+import { BANCOS } from '/venta.js';
 const $ = (id) => document.getElementById(id);
 const h = (tag, attrs = {}, ...hijos) => {
   const el = document.createElement(tag);
@@ -134,6 +208,15 @@ const h = (tag, attrs = {}, ...hijos) => {
 };
 const pesos = (centavos) => `$${(centavos / 100).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fecha = (iso) => new Date(iso).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
+const dia = (iso) => new Date(iso).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short' });
+// «hace 3 h» se actualiza aparte (actualizarHoras): el paso del tiempo no repinta tarjetas.
+const cuando = (iso, antes = '') => h('time', { datetime: iso, title: fecha(iso), 'data-antes': antes }, `${antes}${hace(iso)}`);
+const chips = (tienda, ...resto) => h('div', { class: 'chips' }, tienda ? h('span', { class: 'chip' }, tienda) : null, ...resto.filter(Boolean).map((x) => h('span', {}, x)));
+const foto = (id) => h('img', { src: `/api/foto/${encodeURIComponent(id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" });
+const enlace = (texto, href, clase = '') => h('a', { class: `boton ${clase}`.trim(), href }, texto);
+const nueva = (texto, href) => h('a', { class: 'boton', href, target: '_blank', rel: 'noopener noreferrer' }, texto);
+/** La tarjeta de la que salió el toque se vuelve a pintar en la siguiente lectura (sus botones quedaron desactivados). */
+const rehacer = (nodo) => { const t = nodo.closest('[data-k]'); if (t) t.dataset.firma = ''; };
 
 /** Qué hacer con la venta y cómo se llama el botón para marcarla. */
 function queHacer(v) {
@@ -160,6 +243,7 @@ async function atender(v, boton) {
   } catch (error) {
     $('error').textContent = `No se pudo marcar: ${error.message}. Intenta otra vez.`;
   }
+  rehacer(boton);
   await cargar();
 }
 
@@ -174,6 +258,7 @@ async function pedirPieza(v, origen, boton) {
   } catch (error) {
     $('error').textContent = `No se pudo pedir: ${error.message}`;
   }
+  rehacer(boton);
   await cargar();
 }
 
@@ -187,10 +272,11 @@ function fila(v) {
   const boton = h('button', { type: 'button', class: 'relleno' }, etiqueta);
   boton.addEventListener('click', () => atender(v, boton));
   return h('div', { class: `venta ${clase}` },
-    h('img', { src: `/api/foto/${encodeURIComponent(v.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }),
+    foto(v.producto_id),
     h('div', {},
+      chips('Mercado Libre', cuando(v.recibido_en)),
       h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, v.codigo), ' · ', v.nombre),
-      h('div', { class: 'nota' }, `${v.cantidad} ${v.cantidad === 1 ? 'pieza' : 'piezas'} · ${fecha(v.recibido_en)} · Orden ${v.order_id}`),
+      h('div', { class: 'nota' }, `${v.cantidad} ${v.cantidad === 1 ? 'pieza' : 'piezas'} · Orden ${v.order_id}`),
       h('div', { class: 'accion' }, texto),
       h('div', { class: 'botones' }, ...pedir, boton,
         h('a', { class: 'boton', href: `https://www.mercadolibre.com.mx/ventas/${encodeURIComponent(v.order_id)}/detalle`,
@@ -210,6 +296,7 @@ async function validar(t, boton) {
   } catch (error) {
     $('error').textContent = `No se pudo validar: ${error.message}. Intenta otra vez.`;
   }
+  rehacer(boton);
   await cargar();
 }
 
@@ -218,32 +305,30 @@ function filaTransferencia(t) {
     : t.estado === 'sin_banco' ? 'Sin banco: se cobró con «Otro banco» y Banxico no la puede consultar.' : 'Banxico no encontró esta transferencia.';   // #1161
   const boton = h('button', { type: 'button', class: 'relleno' }, 'Ya llegó: validar a mano');
   boton.addEventListener('click', () => validar(t, boton));
-  return h('div', { class: 'venta mal', style: 'grid-template-columns: 1fr' },
+  return h('div', { class: 'venta sola mal' },
     h('div', {},
-      h('div', { class: 'nombre' }, pesos(t.monto), ' · ', t.donde),
-      h('div', { class: 'nota' }, `Clave ${t.clave} · ${fecha(t.registrado_en)}`),
+      chips(t.donde, cuando(t.registrado_en)),
+      h('div', { class: 'nombre' }, pesos(t.monto)),
+      h('div', { class: 'nota' }, `Clave ${t.clave}`),
       h('div', { class: 'accion' }, motivo),
       esDueno ? h('div', { class: 'botones' }, boton,
         t.comprobante ? h('a', { class: 'boton', href: `/api/transferencias/${t.id}/comprobante`, target: '_blank', rel: 'noopener noreferrer' }, 'Ver comprobante ↗') : null)
         : h('div', { class: 'nota' }, 'Lo valida gerencia.')));
 }
 
-// Aprobaciones del dueño desde el celular (Issue #607): mismas APIs que /cuentas e /inventario.
-// Cada sección se lee por separado: si una falla, las demás se siguen pintando.
+// Aprobaciones de gerencia desde el celular (Issue #607): mismas APIs que /cuentas e /inventario.
+// Cada lista se lee por separado: si una falla, las demás se siguen pintando.
 const erroresFila = {};   // por id de solicitud: sobrevive a un repintado
-const firmas = {};        // JSON de lo último pintado: si nada cambió no se repinta (y no se borra un error a la vista)
-const conteos = { ml: 0, apartados: 0, traspasos: 0, descuentos: 0, cancelaciones: 0, acceso: 0, precios: 0, rechazadas: 0, sinexistencia: 0, sinetiqueta: 0 };   // sinexistencia y sinetiqueta son informativas: nunca suman al título
+const borradores = {};   // lo escrito sobrevive a un repintado
+const datos = {};   // lo último leído de cada lista
 const fallas = {};
 let ultimaFalla = '';
 function mostrarFallas() {
   const texto = Object.values(fallas).filter(Boolean).join(' ');
-  if (texto !== ultimaFalla) { ultimaFalla = texto; $('error').textContent = texto; }
+  if (texto !== ultimaFalla) { ultimaFalla = texto; $('fallas').textContent = texto; }
 }
-function limpiarError() { ultimaFalla = ''; $('error').textContent = ''; $('ok').textContent = ''; }
-function pintarTitulo() {
-  const por = Object.values(conteos).reduce((a, b) => a + b, 0);
-  document.title = por ? `(${por}) El Dolarón — avisos` : 'El Dolarón — avisos';
-}
+function limpiarError() { $('error').textContent = ''; $('ok').textContent = ''; }
+for (const id of ['ok', 'error']) $(id).addEventListener('click', () => { $(id).textContent = ''; });
 
 const boton = (texto, clase, alClic) => {
   const b = h('button', { type: 'button', class: clase }, texto);
@@ -252,7 +337,7 @@ const boton = (texto, clase, alClic) => {
 };
 const tarjeta = (id, img, hijos, botones) => h('div', { class: `venta${img ? '' : ' sola'}` },
   img,
-  h('div', {}, ...hijos, h('div', { class: 'botones' }, ...botones), h('div', { class: 'aviso-fila', role: 'alert' }, erroresFila[id] ?? '')));
+  h('div', {}, ...hijos, botones.length ? h('div', { class: 'botones' }, ...botones) : null, h('div', { class: 'aviso-fila', role: 'alert' }, erroresFila[id] ?? '')));
 
 /** POST de una resolución. Error: se reactivan los botones y se ve el del servidor. 409: otra persona ya la resolvió, se recarga. */
 async function enviar(id, fila, url, cuerpo, exito) {
@@ -273,21 +358,23 @@ async function enviar(id, fila, url, cuerpo, exito) {
     return;
   }
   delete erroresFila[id];
-  for (const k of Object.keys(firmas)) delete firmas[k];
+  delete borradores[id];
+  rehacer(fila);
   await cargar();
 }
 
 const resolverUrl = (s) => `/api/solicitudes/${encodeURIComponent(s.id)}/resolver`;
 const aprobarRechazar = (s, aprobar = 'Aprobar') => [
   boton(aprobar, 'relleno', (f) => enviar(s.id, f, resolverUrl(s), { aprobar: true })),
-  boton('Rechazar', 'peligro', (f) => enviar(s.id, f, resolverUrl(s), { aprobar: false })),
+  boton('Rechazar', '', (f) => enviar(s.id, f, resolverUrl(s), { aprobar: false })),
 ];
 
 function filaDescuento(s) {
   const cuanto = s.tipo === 'porcentaje' ? `${s.valor}% (${pesos(s.monto)})` : pesos(s.monto);
   return tarjeta(s.id, null, [
+    chips(s.tienda_nombre, cuando(s.creado_en)),
     h('div', { class: 'nombre' }, `${s.nombre || s.correo} pide ${cuanto} de descuento`),
-    h('div', { class: 'nota' }, `${s.correo} · pidió ${fecha(s.creado_en)}`),
+    h('div', { class: 'nota' }, s.correo),
     h('div', {}, `Ticket ${pesos(s.subtotal)} → `, h('b', {}, pesos(s.subtotal - s.monto))),
     h('div', { class: 'motivo' }, s.motivo),
   ], aprobarRechazar(s));
@@ -296,9 +383,9 @@ function filaDescuento(s) {
 // Cupón de Dolarones de monto libre (#1241): al aprobar se emite y se imprime en la caja que lo pidió.
 function filaCupon(s) {
   return tarjeta(s.id, null, [
+    chips(s.tienda_nombre, s.caja, cuando(s.creado_en)),
     h('div', { class: 'nombre' }, `${s.nombre || s.correo} pide un cupón de ${(s.importe / 100).toLocaleString('es-MX')} D`),
-    h('div', { class: 'nota' }, `${s.correo} · pidió ${fecha(s.creado_en)}`),
-    h('div', {}, `${s.tienda_nombre} · ${s.caja}`),
+    h('div', { class: 'nota' }, s.correo),
     h('div', { class: 'motivo' }, s.motivo),
   ], aprobarRechazar(s));
 }
@@ -306,23 +393,24 @@ function filaCupon(s) {
 function filaCancelacion(s) {
   const devolucion = s.tipo === 'devolucion';   // #837: devolver dinero de una pieza; al aprobar se devuelve exactamente lo que dice la solicitud
   return tarjeta(s.id, null, [
+    chips(s.tienda_nombre, s.tienda_nombre ? s.caja || 'sin caja' : null, cuando(s.creado_en)),
     h('div', { class: 'nombre' }, s.en_cupon ? `${s.nombre || s.correo} pide devolver en cupón una compra de más de 7 días`
       : devolucion ? `${s.nombre || s.correo} pide devolver dinero de una pieza` : `${s.nombre || s.correo} pide cancelar una venta`),
-    h('div', { class: 'nota' }, `${s.correo} · pidió ${fecha(s.creado_en)}`),
+    h('div', { class: 'nota' }, s.correo),
     devolucion ? h('div', {}, h('b', {}, s.resumen ?? 'una pieza')) : null,
     h('div', {}, `Ticket ${String(s.venta_id ?? '').slice(0, 8)} · `, h('b', {}, s.total == null ? '—' : pesos(s.total)),
       ` · vendido ${s.venta_creado_en ? fecha(s.venta_creado_en) : '—'}`),
     // #1161 (DIN-09): de qué tienda y caja saldría el dinero, y cuánto
-    s.tienda_nombre ? h('div', {}, `${s.tienda_nombre} · ${s.caja || 'sin caja'}`, s.por_devolver != null ? ' · devolvería ' : '',
-      s.por_devolver != null ? h('b', {}, pesos(s.por_devolver)) : null) : null,
+    s.tienda_nombre && s.por_devolver != null ? h('div', {}, 'Devolvería ', h('b', {}, pesos(s.por_devolver))) : null,
     h('div', { class: 'motivo' }, s.motivo),
   ], aprobarRechazar(s));
 }
 
 function filaAcceso(s) {
   return tarjeta(s.id, null, [
+    chips(null, cuando(s.creado_en)),
     h('div', { class: 'nombre' }, `${s.nombre} pide entrar`),
-    h('div', { class: 'nota' }, `${s.correo} · ${fecha(s.creado_en)}`),
+    h('div', { class: 'nota' }, s.correo),
     h('div', { class: 'motivo' }, s.justificacion),
   ], [...aprobarRechazar(s, 'Aprobar como cajero'), h('a', { class: 'boton', href: '/cuentas' }, 'Otro rol en Cuentas ↗')]);
 }
@@ -343,22 +431,25 @@ function filaPrecio(s) {
   }
   botones.push(boton('Dejar igual', '', (f) => enviar(s.id, f, url, { accion: 'rechazar' })));
   botones.push(h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(s.codigo)}` }, 'Abrir en Inventario ↗'));
-  return tarjeta(s.id,
-    h('img', { src: `/api/foto/${encodeURIComponent(s.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }), [
+  return tarjeta(s.id, foto(s.producto_id), [
+      chips(null, cuando(s.pedido_en)),
       h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, s.codigo), ' · ', s.nombre),
       h('div', {}, `Ahora ${pesos(s.precio)} · `, h('b', {}, s.sentido === 'subir' ? '▲ Está barato' : '▼ Está caro'),
         s.precio_sugerido != null ? ` · sugerido ${pesos(s.precio_sugerido)}` : ' · sin precio sugerido'),
       s.nota ? h('div', { class: 'motivo' }, s.nota) : null,
-      h('div', { class: 'nota' }, `${s.pedido_por} · ${fecha(s.pedido_en)}`),
+      h('div', { class: 'nota' }, s.pedido_por),
     ], botones);
 }
 
 // Ventas cobradas sin red que el servidor rechazó (#819): se resuelven con una nota; no mueven existencias ni dinero.
 function filaRechazada(s) {
-  const nota = h('input', { type: 'text', maxlength: '300', placeholder: 'Cómo se resolvió (obligatorio)', 'aria-label': 'Nota de resolución', style: 'width:100%;min-height:44px;font:inherit;padding:0 10px' });
-  return tarjeta(s.id, null, [
+  const nota = h('input', { type: 'text', maxlength: '300', placeholder: 'Cómo se resolvió (obligatorio)', 'aria-label': 'Nota de resolución' });
+  nota.value = borradores[s.id] ?? '';
+  nota.addEventListener('input', () => { borradores[s.id] = nota.value; });
+  const el = tarjeta(s.id, null, [
+    chips(s.tienda_nombre, s.caja, cuando(s.creado_en)),
     h('div', { class: 'nombre' }, `${pesos(s.total)} · ${s.forma_pago} · ${s.piezas} ${s.piezas === 1 ? 'pieza' : 'piezas'}`),
-    h('div', { class: 'nota' }, `${[s.caja, s.tienda_nombre].filter(Boolean).join(', ')} · cajero ${s.cajero} · vendida ${fecha(s.creado_en)} · reportada ${fecha(s.reportada_en)}`),
+    h('div', { class: 'nota' }, `cajero ${s.cajero} · vendida ${fecha(s.creado_en)} · reportada ${fecha(s.reportada_en)}`),
     h('div', { class: 'accion' }, s.registrada ? 'Ya quedó registrada al reintentarla: solo falta cerrar este aviso.' : s.motivo),
     h('ul', {}, s.lineas.map((l) => h('li', {}, `${l.cantidad} × ${l.nombre || l.codigo} · ${pesos(l.precio)}`))),
     nota,
@@ -366,27 +457,105 @@ function filaRechazada(s) {
     if (!nota.value.trim()) { f.querySelector('.aviso-fila').textContent = 'Escribe una nota de cómo se resolvió.'; return; }
     enviar(s.id, f, `/api/ventas-rechazadas/${encodeURIComponent(s.id)}/resolver`, { nota: nota.value }, 'Venta rechazada marcada como resuelta.');
   })]);
+  el.classList.add('mal');
+  return el;
 }
 
-// Piezas vendidas con la existencia en 0 porque el cliente las traía en la mano (#832): solo lectura, sin botón que resuelva.
-function filaSinExistencia(s) {
-  return tarjeta(s.id,
-    h('img', { src: `/api/foto/${encodeURIComponent(s.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }), [
-      h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, s.codigo), ' · ', s.nombre),
-      h('div', { class: 'nota' }, `${[s.caja, s.tienda_nombre].filter(Boolean).join(', ')} · cajero ${s.cajero} · ${fecha(s.ajustado_en)}`),
-      h('div', {}, `Existencia ${s.antes} → ${s.despues} y luego la venta la bajó. Motivo que escogió: `, h('b', {}, s.razon_texto)),
-      s.otras ? h('div', { class: 'accion' }, s.otras) : null,
-      s.cancelada ? h('div', { class: 'accion' }, 'La venta se canceló después: la pieza volvió a la existencia.') : null,
-    ], [h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(s.codigo)}` }, 'Abrir en Inventario ↗')]);
+// Informativas (#832, #947), agrupadas por pieza y tienda (#1291): nada que resolver, solo «Visto».
+const vistos = new Set();   // marcadas aquí: no regresan aunque una lectura que venía en camino todavía las traiga
+const sinVer = (clave) => agrupar((datos[clave] ?? []).filter((x) => !vistos.has(x.clave)));
+async function marcarVistos(claves) {
+  claves.forEach((c) => vistos.add(c));
+  limpiarError();
+  pintar();
+  let hechas = 0;
+  try {
+    for (const tanda of enTandas(claves)) {
+      const r = await fetch('/api/avisos/vistos', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ claves: tanda }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
+      hechas += tanda.length;
+    }
+  } catch (error) {
+    claves.slice(hechas).forEach((c) => vistos.delete(c));
+    pintar();
+    $('error').textContent = `No se pudo marcar como visto: ${error.message.replace(/\.$/, '')}. Intenta otra vez.`;
+  }
 }
+const deQuien = (s) => `${s.caja ? `${s.caja} · ` : ''}cajero ${s.cajero}`;
+const detalleSinExistencia = (s) => h('li', {}, `${fecha(s.ajustado_en)} · ${deQuien(s)}. Existencia ${s.antes} → ${s.despues} y luego la venta la bajó. Motivo que escogió: `,
+  h('b', {}, s.razon_texto), s.otras ? `. ${s.otras}` : '', s.cancelada ? '. La venta se canceló después: la pieza volvió a la existencia.' : '');
+const detalleSinEtiqueta = (s) => h('li', {}, `${fecha(s.creado_en)} · ${s.cantidad > 1 ? `${s.cantidad} × ` : ''}${pesos(s.precio)} · ${deQuien(s)}`,
+  s.cancelada ? '. La venta se canceló después.' : s.devueltas ? '. Se devolvió después.' : '');
+function filaGrupo(g, detalle) {
+  const s = g.filas[0];
+  return tarjeta(g.k, s.producto_id ? foto(s.producto_id) : null, [
+    chips(s.tienda_nombre, `${g.filas.length} ${g.filas.length === 1 ? 'vez' : 'veces'}`, cuando(g.ultima, 'última ')),
+    h('div', { class: 'nombre' }, s.codigo ? [h('span', { class: 'codigo' }, s.codigo), ' · '] : null, s.nombre),
+    h('details', {}, h('summary', {}, 'Ver cada una'), h('ul', {}, g.filas.map(detalle)),
+      s.codigo ? enlace('Abrir en Inventario ↗', `/inventario?pieza=${encodeURIComponent(s.codigo)}`) : null),
+  ], g.claves.length ? [boton('Visto', 'relleno', () => marcarVistos(g.claves))] : []);
+}
+$('ver-todo').addEventListener('click', () => marcarVistos(['sinexistencia', 'sinetiqueta'].flatMap((k) => sinVer(k).flatMap((g) => g.claves))));
 
-// Cobradas con «Sin etiqueta» (#947): solo lectura, sin botón que resuelva.
-function filaSinEtiqueta(s) {
-  return tarjeta(`sinetiqueta-${s.id}`, null, [
-    h('div', { class: 'nombre' }, `${s.cantidad > 1 ? `${s.cantidad} × ` : ''}${s.nombre} · ${pesos(s.precio)}`),
-    h('div', { class: 'nota' }, `${[s.caja, s.tienda_nombre].filter(Boolean).join(', ')} · cajero ${s.cajero} · ${fecha(s.creado_en)}`),
-    s.cancelada ? h('div', { class: 'accion' }, 'La venta se canceló después.') : s.devueltas ? h('div', { class: 'accion' }, 'Se devolvió después.') : null,
-  ], []);
+// Pagos (#1291): el abono se registra en Pedidos (necesita caja); aquí se ve la foto y se rechaza.
+const bancoNombre = (codigo) => BANCOS.find(([c]) => c === codigo)?.[1] ?? '';
+const BANXICO = {
+  pendiente: 'Se está verificando con Banxico: si se confirma, se registra solo.',
+  banxico_ok: 'Banxico confirmó que el dinero llegó, pero no se pudo registrar sola (monto distinto o pedido cerrado).',
+  no_encontrada: 'Banxico no encontró esta transferencia. Revisa en el banco que el dinero haya llegado.',
+  no_coincide: 'El comprobante no coincide con lo que registró Banxico. Revisa en el banco.',
+};
+const ESTADOS_PEDIDO = { apartado: 'Apartado', vendido: 'Vendido', cancelado: 'Cancelado', vencido: 'Vencido' };
+const tipoPago = (p) => (p.tipo === 'tarjeta' ? 'Tarjeta' : 'Transferencia');
+const clavePago = (p) => `${p.tipo}-${p.id}`;
+const fotoDePago = (p) => (p.tipo === 'transferencia' && p.foto ? nueva('Ver foto ↗', `/api/pagos-reportados/${p.id}/comprobante`) : null);
+function filaPago(p) {
+  const id = `pago-${clavePago(p)}`;
+  const transferencia = p.tipo === 'transferencia';
+  const cerrado = p.pedido_estado !== 'apartado';
+  let rechazar = null;
+  if (transferencia) {
+    const motivo = h('input', { type: 'text', maxlength: '140', 'data-borrador': id, placeholder: 'Motivo (lo ve el cliente)', 'aria-label': `Motivo para rechazar el pago de P-${p.folio}` });
+    motivo.value = borradores[id] ?? '';
+    // La misma tarjeta sale en «Por hacer» y en «Pagos»: lo escrito se ve en las dos.
+    motivo.addEventListener('input', () => {
+      borradores[id] = motivo.value;
+      for (const otro of document.querySelectorAll(`[data-borrador="${id}"]`)) if (otro !== motivo) otro.value = motivo.value;
+    });
+    rechazar = h('details', {}, h('summary', {}, 'Rechazar'), h('div', { class: 'nota' }, 'El cliente ve el motivo que escribas.'), motivo,
+      h('div', { class: 'botones' }, boton('Rechazar pago', '', (f) => {
+        if (!motivo.value.trim()) { f.querySelector('.aviso-fila').textContent = 'Escribe por qué lo rechazas.'; return; }
+        enviar(id, f, `/api/pedidos/${p.folio}/rechazar-pago`, { motivo: motivo.value }, `Pago de P-${p.folio} rechazado.`);
+      })));
+  }
+  const pedidos = `/pedidos?folio=${p.folio}`;
+  const el = tarjeta(id, null, [
+    chips(p.recoge_en_nombre, tipoPago(p), p.canal, cuando(p.reportado_en)),
+    h('div', { class: 'nombre' }, `P-${p.folio} · ${p.cliente}`),
+    h('div', {}, h('b', {}, p.monto == null ? 'Sin monto' : pesos(p.monto)), ` reportado · total ${pesos(p.total)}${cerrado ? '' : ` · falta ${pesos(p.faltante)}`}`),
+    transferencia ? h('div', { class: 'nota' }, [p.clave ? `Clave ${p.clave}` : 'Sin clave', bancoNombre(p.banco_emisor)].filter(Boolean).join(' · ')) : null,
+    h('div', { class: 'accion' }, !transferencia ? p.motivo || 'Confirmar en Pedidos'
+      : cerrado ? `El pedido está ${(ESTADOS_PEDIDO[p.pedido_estado] ?? String(p.pedido_estado)).toLowerCase()}: no se puede registrar. Revisa si llegó el dinero; si llegó, acuerda primero la devolución con el cliente. Se cierra con «Rechazar».`
+      : BANXICO[p.cep_estado] ?? 'Revisa que el dinero haya llegado, luego regístralo o recházalo.'),
+  ], [
+    !transferencia ? enlace('Confirmar en Pedidos', pedidos, 'relleno') : cerrado ? enlace('Abrir en Pedidos', pedidos) : enlace('Registrar en Pedidos', pedidos, 'relleno'),
+    fotoDePago(p), rechazar,
+  ].filter(Boolean));
+  el.dataset.folio = p.folio;
+  if (cerrado) el.classList.add('mal');
+  return el;
+}
+const PAGO = { pendiente: 'Pendiente', aceptado: 'Aceptado', rechazado: 'Rechazado', reembolsado: 'Reembolsado' };
+/** Lo pendiente que todavía no le toca a nadie (no está en «Por revisar») dice qué está esperando. */
+const estadoPago = (p) => (p.estado === 'pendiente' && p.tipo === 'tarjeta' ? 'Falta separar sus piezas' : PAGO[p.estado] ?? p.estado);
+const enBanxico = (p) => p.tipo === 'transferencia' && p.estado === 'pendiente' && p.cep_estado === 'pendiente';
+function filaHistorial(p) {
+  const verFoto = fotoDePago(p);
+  return h('div', { class: 'venta sola' }, h('div', {},
+    chips(tipoPago(p), p.canal, cuando(p.revisado_en ?? p.reportado_en)),
+    h('div', {}, h('b', {}, `P-${p.folio}`), ` · ${p.cliente} · ${p.monto == null ? 'sin monto' : pesos(p.monto)}`),
+    h('div', { class: 'nota' }, `${estadoPago(p)}${p.motivo ? `: ${p.motivo}` : ''}${p.revisado_por ? ` · ${String(p.revisado_por).split('@')[0]}` : ''}`),
+    verFoto ? h('div', { class: 'botones' }, verFoto) : null));
 }
 
 const SECCIONES = {
@@ -397,53 +566,27 @@ const SECCIONES = {
   acceso: { url: '/api/cuentas', titulo: 'Solicitudes de acceso', fila: filaAcceso, lista: (d) => d.solicitudes.filter((x) => x.tipo === 'acceso') },
   precios: { url: '/api/solicitudes-precio?estado=pendiente', titulo: 'Precios por revisar', fila: filaPrecio, lista: (d) => d.solicitudes },
   rechazadas: { url: '/api/ventas-rechazadas', titulo: 'Ventas cobradas y rechazadas', fila: filaRechazada },
-  sinexistencia: { url: '/api/ventas-sin-existencia', titulo: 'Vendidas con la pieza en la mano', fila: filaSinExistencia, informativa: true },
-  sinetiqueta: { url: '/api/ventas-sin-etiqueta', titulo: 'Cobradas sin etiqueta', fila: filaSinEtiqueta, informativa: true },
+  sinexistencia: { url: '/api/ventas-sin-existencia', titulo: 'Vendidas con la pieza en la mano', informativa: true },
+  sinetiqueta: { url: '/api/ventas-sin-etiqueta', titulo: 'Cobradas sin etiqueta', informativa: true },
 };
 
 // Preguntas de compradores de Mercado Libre (#566): solo llegan a gerencia, que es quien contesta.
-const borradores = {};   // por id: lo escrito sobrevive a un repintado
 function filaPregunta(q) {
-  const respuesta = h('textarea', { rows: '3', maxlength: '2000', placeholder: 'Escribe la respuesta', 'aria-label': `Respuesta a: ${q.texto}`,
-    style: 'width:100%;font:inherit;padding:10px;margin-top:8px' });
+  const respuesta = h('textarea', { rows: '3', maxlength: '2000', placeholder: 'Escribe la respuesta', 'aria-label': `Respuesta a: ${q.texto}` });
   respuesta.value = borradores[q.pregunta_id] ?? '';
   respuesta.addEventListener('input', () => { borradores[q.pregunta_id] = respuesta.value; });
   return tarjeta(q.pregunta_id,
-    q.producto_id ? h('img', { src: `/api/foto/${encodeURIComponent(q.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }) : null, [
+    q.producto_id ? foto(q.producto_id) : null, [
+      chips('Mercado Libre', cuando(q.preguntada_en)),
       q.codigo ? h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, q.codigo), ' · ', q.nombre)
         : h('div', { class: 'nombre' }, `Publicación ${q.ml_item_id} (no salió de esta app)`),
-      h('div', { class: 'nota' }, [fecha(q.preguntada_en), q.stock == null ? null : `existencias: ${q.stock}`].filter(Boolean).join(' · ')),
+      q.stock == null ? null : h('div', { class: 'nota' }, `existencias: ${q.stock}`),
       h('div', { class: 'motivo' }, h('b', {}, q.texto)),
       respuesta,
     ], [boton('Responder en Mercado Libre', 'relleno', (f) => {
       if (!respuesta.value.trim()) { f.querySelector('.aviso-fila').textContent = 'Escribe la respuesta.'; return; }
       enviar(q.pregunta_id, f, `/api/avisos/preguntas/${encodeURIComponent(q.pregunta_id)}`, { texto: respuesta.value }, 'Respuesta publicada en Mercado Libre.');
     }), q.permalink ? h('a', { class: 'boton', href: q.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null].filter(Boolean));
-}
-
-function pintarSeccion(clave, { titulo, fila, informativa = false }, filas) {
-  conteos[clave] = informativa ? 0 : filas.length;
-  const firma = JSON.stringify(filas);
-  if (firma === firmas[clave]) return;
-  // Alguien está escribiendo en esta sección: se repinta en la siguiente vuelta, para no quitarle el cursor.
-  if ($(`l-${clave}`).contains(document.activeElement) && document.activeElement.value) return;
-  firmas[clave] = firma;
-  $(clave).hidden = filas.length === 0;
-  $(`t-${clave}`).textContent = `${titulo} (${filas.length})`;
-  $(`l-${clave}`).replaceChildren(...filas.map(fila));
-}
-
-async function cargarSeccion(clave) {
-  const { url, titulo, lista = (d) => d } = SECCIONES[clave];
-  try {
-    const r = await fetch(url);
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
-    const filas = lista(await r.json());
-    fallas[clave] = '';
-    pintarSeccion(clave, SECCIONES[clave], filas);
-  } catch (error) {
-    fallas[clave] = `No se pudo leer «${titulo}» (${error.message}). Se reintenta sola.`;
-  }
 }
 
 // Apartados de la tienda (#800): cada aviso se cierra con un toque; el servidor condiciona el paso en SQL, así que dos cajas a la vez cuentan una.
@@ -462,6 +605,7 @@ async function marcarApartado(a, accion, boton) {
   } catch (error) {
     $('error').textContent = `No se pudo marcar: ${error.message}. Intenta otra vez.`;
   }
+  rehacer(boton);
   await cargar();
 }
 function filaApartado(clave, a) {
@@ -487,25 +631,17 @@ function filaApartado(clave, a) {
       if (confirm('¿Segura que no está? Se le reembolsará al cliente y se avisará a gerencia.')) marcarApartado(a, 'faltante', falta);
     });
   }
-  return h('div', { class: 'venta' },
-    h('img', { src: `/api/foto/${encodeURIComponent(a.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }),
+  const desde = datos.pedidos?.find((p) => p.folio === a.folio)?.creado_en;   // las listas de la tienda no traen fecha; gerencia sí la tiene
+  return h('div', { class: 'venta', 'data-folio': a.folio },
+    foto(a.producto_id),
     h('div', {},
-      h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, a.codigo), ' · ', a.nombre),
-      h('div', { class: 'nota' }, `${a.cantidad} ${a.cantidad === 1 ? 'pieza' : 'piezas'} · P-${a.folio} · ${a.canal} · ahora en ${a.tienda_nombre}`),
+      chips(a.tienda_nombre, `P-${a.folio}`, a.canal, desde ? cuando(desde, 'pedido ') : null),
+      h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, a.codigo), ' · ', a.nombre, a.cantidad > 1 ? ` (${a.cantidad} piezas)` : ''),
       a.en_linea ? h('div', { class: 'ok' }, 'Pagado en línea') : null,
       a.en_linea ? h('div', { class: 'nota' }, `WhatsApp del cliente: ${a.telefono}`) : null,
       h('div', { class: 'accion' }, texto(a)),
       h('div', { class: 'botones' }, boton, falta)));
 }
-function pintarApartados(listas) {
-  const grupos = Object.keys(PASOS).filter((k) => (listas[k] ?? []).length);
-  conteos.apartados = grupos.reduce((n, k) => n + listas[k].length, 0);
-  $('apartados').hidden = grupos.length === 0;
-  $('t-apartados').textContent = `Apartados de tu tienda (${conteos.apartados})`;
-  const titulos = { por_separar: 'Por separar', por_mandar: 'Por mandar a otra tienda', por_llegar: 'Por llegar', por_regresar: 'Por regresar al piso' };
-  $('l-apartados').replaceChildren(...grupos.flatMap((k) => [h('h3', {}, `${titulos[k]} (${listas[k].length})`), ...listas[k].map((a) => filaApartado(k, a))]));
-}
-
 // Traspasos (#1141): una tienda le pide una pieza a otra. Cada paso es un toque; el servidor condiciona la transición en SQL, así que dos cajas a la vez cuentan una.
 const PASOS_TRASPASO = {
   mandar: ['Ya la mandé', 'relleno'], 'no-encuentro': ['No la encuentro', ''], 'no-mando': ['No la mando', ''],
@@ -530,6 +666,7 @@ async function marcarTraspaso(t, accion, boton) {
   } catch (error) {
     falla = `No se pudo marcar: ${error.message}. Intenta otra vez.`;
   }
+  rehacer(boton);
   await cargar();
   if (falla) $('error').textContent = falla;
 }
@@ -543,54 +680,328 @@ function filaTraspaso(t) {
   // T3-09 (#1161): cuánto lleva esperando (pedida o en camino); pasado su plazo se resalta y lo dice. Nada vence solo.
   const espera = t.dias === undefined ? '' : ` · ${t.atrasado ? '⚠ ' : ''}${t.situacion === 'pedida' ? 'pedida hace' : 'en camino hace'} ${t.dias < 1 ? 'menos de un día' : `${t.dias} día${t.dias === 1 ? '' : 's'}`}`;
   return h('div', { class: `venta${t.situacion === 'rechazada' || t.situacion === 'no_llego' || t.atrasado ? ' mal' : ''}` },
-    h('img', { src: `/api/foto/${encodeURIComponent(t.producto_id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" }),
+    foto(t.producto_id),
     h('div', {},
+      chips(`${t.origen_nombre} → ${t.destino_nombre}`),
       h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, t.codigo), ' · ', t.nombre),
-      h('div', { class: 'nota' }, `${t.cantidad} ${t.cantidad === 1 ? 'pieza' : 'piezas'} · de ${t.origen_nombre} a ${t.destino_nombre} · pidió ${t.pedido_por_nombre}${espera}`),
+      h('div', { class: 'nota' }, `${t.cantidad} ${t.cantidad === 1 ? 'pieza' : 'piezas'} · pidió ${t.pedido_por_nombre}${espera}`),
       t.nota ? h('div', { class: 'nota' }, `Nota: ${t.nota}`) : null,
       h('div', { class: 'accion' }, textoTraspaso(t)),
       botones.length ? h('div', { class: 'botones' }, ...botones) : null));
 }
-function pintarTraspasos(lista) {
-  // Lo que cuenta en el título es lo que esta cuenta puede resolver ahora: mandar o recibir.
-  conteos.traspasos = lista.filter((t) => t.acciones.includes('mandar') || t.acciones.includes('llego')).length;
-  $('traspasos').hidden = lista.length === 0;
-  $('t-traspasos').textContent = `Traspasos entre tiendas (${lista.length})`;
-  $('l-traspasos').replaceChildren(...lista.map(filaTraspaso));
+// Apartados y traslados (#1291): salen de GET /api/pedidos, solo gerencia.
+function filaPedido(p) {
+  const vencido = p.estado === 'apartado' && Date.parse(p.vence_en) < Date.now();
+  const total = p.subtotal + Number(p.envio);
+  return h('div', { class: `venta sola${vencido ? ' mal' : ''}`, 'data-folio': p.folio }, h('div', {},
+    chips(`${p.entrega === 'envio' ? 'Envío desde' : 'Recoge en'} ${p.recoge_en_nombre}`, canalDe(p),
+      p.estado === 'apartado' ? `${vencido ? 'venció' : 'vence'} ${dia(p.vence_en)}` : 'pagado, sin guía'),
+    h('div', { class: 'nombre' }, `P-${p.folio} · ${p.cliente}`),
+    p.lineas.map((l) => h('div', { class: 'pieza' }, foto(l.producto_id), h('div', {},
+      h('span', { class: 'codigo' }, l.codigo), ` · ${l.nombre}${l.cantidad > 1 ? ` (${l.cantidad})` : ''}`,
+      h('div', { class: 'nota' }, l.en_camino ? `En camino de ${l.desde_nombre}` : `En ${l.tienda_nombre}`)))),
+    h('div', { class: 'dinero' }, `Pagado ${pesos(p.estado === 'apartado' ? p.saldo : total)} · Falta ${pesos(p.estado === 'apartado' ? p.faltante : 0)}`),
+    h('div', { class: 'accion' }, `Qué sigue: ${queSigue(p)}`),
+    h('div', { class: 'botones' }, enlace('Abrir en Pedidos', `/pedidos?folio=${p.folio}`, 'relleno'),
+      p.telefono ? nueva('WhatsApp', `https://wa.me/52${p.telefono}`) : null)));
 }
 
-async function cargarMl() {
+// Un traslado solo trae el botón del paso si el servidor lo acepta hoy: si no está en las listas de /api/avisos, no hay botón.
+const BOTON_PASO = { por_separar: 'por_separar', por_mandar: 'por_mandar', en_camino: 'por_llegar' };
+function accionDeTraslado(x) {
+  if (x.traspaso) return x.traspaso.acciones.find((a) => a === 'mandar' || a === 'llego') ?? null;
+  const lista = datos.avisos?.[BOTON_PASO[x.paso]] ?? [];
+  return lista.some((a) => a.folio === x.pedido.folio && a.producto_id === x.linea.producto_id) ? BOTON_PASO[x.paso] : null;
+}
+function filaTraslado(x, accion) {
+  const t = x.traspaso, pieza = t ?? x.linea;
+  let b = null;
+  if (accion && t) {
+    b = h('button', { type: 'button', class: 'relleno' }, PASOS_TRASPASO[accion][0]);
+    b.addEventListener('click', () => marcarTraspaso(t, accion, b));
+  } else if (accion) {
+    const [paso, etiqueta] = PASOS[accion];
+    b = h('button', { type: 'button', class: 'relleno' }, etiqueta);
+    b.addEventListener('click', () => marcarApartado({ folio: x.pedido.folio, producto_id: pieza.producto_id }, paso, b));
+  }
+  return h('div', { class: `venta${t?.atrasado ? ' mal' : ''}`, 'data-folio': t ? null : x.pedido.folio }, foto(pieza.producto_id), h('div', {},
+    chips(PASOS_PIEZA[x.paso], ...(t ? ['Traspaso', cuando(t.pedido_en, 'pedido ')] : [`P-${x.pedido.folio}`, x.pedido.cliente])),
+    h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, pieza.codigo), ' · ', pieza.nombre, pieza.cantidad > 1 ? ` (${pieza.cantidad})` : ''),
+    b ? h('div', { class: 'botones' }, b) : null));
+}
+
+/* ---------- pintar ---------- */
+
+const item = (k, dato, crear) => ({ k: String(k), firma: JSON.stringify(dato), crear });
+const items = (filas, clave, crear) => filas.map((x) => item(clave(x), x, () => crear(x)));
+const pintarLista = (id, lista) => sincronizar($(`l-${id}`), lista);
+/** Sección con título y número; vacía no aparece. */
+function seccion(id, titulo, filas, clave, crear) {
+  $(`t-${id}`).textContent = `${titulo} (${filas.length})`;
+  $(id).hidden = filas.length === 0;
+  pintarLista(id, items(filas, clave, crear));
+  return filas.length;
+}
+
+const TITULOS_PASO = { por_separar: 'Por separar', por_mandar: 'Por mandar a otra tienda', por_llegar: 'Por llegar', por_regresar: 'Por regresar al piso' };
+/** Devuelve cuántas cosas puede resolver esta cuenta ahora: es el número del título y de «Por hacer». */
+function pintarPorHacer() {
+  const a = datos.avisos ?? {};
+  let pendientes = 0, visibles = 0;
+  const poner = (n, cuentan = n) => { visibles += n; pendientes += cuentan; };
+  const solicitudes = (id) => {
+    const { titulo, fila } = SECCIONES[id];
+    poner(seccion(id, titulo, datos[id] ?? [], (s) => s.id, fila));
+  };
+  // Alguien espera en la caja.
+  for (const id of ['cupones', 'descuentos', 'cancelaciones']) solicitudes(id);
+  poner(seccion('pagosrev', 'Pagos por revisar', (esDueno && a.pagos_por_revisar) || [], clavePago, filaPago));
+  // Apartados: los cuatro pasos, cada uno con su subtítulo.
+  const nPiezas = Object.keys(PASOS).reduce((n, k) => n + (a[k]?.length ?? 0), 0);
+  $('t-apartados').textContent = `${esDueno ? 'Piezas de apartados' : 'Apartados de tu tienda'} (${nPiezas})`;
+  $('apartados').hidden = nPiezas === 0;
+  pintarLista('apartados', Object.keys(PASOS).filter((k) => a[k]?.length).flatMap((k) => [
+    item(`h-${k}`, a[k].length, () => h('h3', {}, `${TITULOS_PASO[k]} (${a[k].length})`)),
+    ...a[k].map((x) => item(`${k}-${x.folio}-${x.producto_id}`, [x, !!datos.pedidos], () => filaApartado(k, x))),
+  ]));
+  poner(nPiezas);
+  // #1161: las sucursales no atienden Mercado Libre (`ml: false`): la sección no se muestra.
+  poner(seccion('ml', 'Ventas de Mercado Libre por atender', a.ml === false ? [] : a.ventas_ml ?? [], (v) => `${v.order_id}-${v.ml_item_id}`, fila));
+  poner(seccion('preguntas', 'Preguntas de Mercado Libre por contestar', a.preguntas_ml ?? [], (q) => q.pregunta_id, filaPregunta));
+  poner(seccion('transferencias', 'Transferencias por validar', a.transferencias ?? [], (t) => t.id, filaTransferencia));
+  solicitudes('rechazadas');
+  // Lo que cuenta en el título es lo que esta cuenta puede resolver ahora: mandar o recibir.
+  const traspasos = a.traspasos ?? [];
+  poner(seccion('traspasos', 'Traspasos entre tiendas', traspasos, (t) => t.id, filaTraspaso),
+    traspasos.filter((t) => t.acciones.includes('mandar') || t.acciones.includes('llego')).length);
+  solicitudes('acceso');
+  solicitudes('precios');
+  $('nada').hidden = !datos.avisos || visibles > 0 || Object.values(fallas).some(Boolean);
+  return pendientes;
+}
+
+function pintarApartadosYTraslados() {
+  const pedidos = datos.pedidos;
+  if (!pedidos) return {};
+  const { enLinea, otros } = apartadosDe(pedidos);
+  const folio = (p) => p.folio;
+  pintarLista('enlinea', items(enLinea, folio, filaPedido));
+  pintarLista('otros', items(otros, folio, filaPedido));
+  $('nada-apartados').hidden = enLinea.length > 0;
+  $('d-otros').hidden = otros.length === 0;
+  $('t-otros').textContent = `En tienda o revendedora (${otros.length})`;
+  const rutas = rutasDeTraslado(pedidos, datos.avisos?.traspasos);
+  pintarLista('traslados', rutas.flatMap((r) => [
+    item(`r-${r.k}`, r.piezas.length, () => h('h3', {}, `De ${r.de} → a ${r.a} (${r.piezas.length})`)),
+    ...r.piezas.map((x) => {
+      const accion = accionDeTraslado(x);
+      const k = x.traspaso ? `t-${x.traspaso.id}` : `p-${x.pedido.folio}-${x.linea.producto_id}`;
+      return item(k, [x.paso, accion, x.traspaso ?? [x.linea, x.pedido.cliente]], () => filaTraslado(x, accion));
+    }),
+  ]));
+  $('nada-traslados').hidden = rutas.length > 0;
+  return { apartados: enLinea.length, traslados: rutas.reduce((n, r) => n + r.piezas.length, 0) };
+}
+
+function pintarPagosYEnterarse() {
+  const porRevisar = datos.avisos?.pagos_por_revisar ?? [];
+  pintarLista('porrevisar', items(porRevisar, clavePago, filaPago));
+  $('nada-pagos').hidden = !datos.avisos || porRevisar.length > 0;
+  const enRevision = new Set(porRevisar.map(clavePago));
+  const resto = (datos.pagos ?? []).filter((p) => !enRevision.has(clavePago(p)));
+  seccion('verificando', 'Banxico la está verificando', resto.filter(enBanxico), clavePago, filaHistorial);
+  pintarLista('historial', items(resto.filter((p) => !enBanxico(p)), clavePago, filaHistorial));
+  $('l-historial').parentElement.hidden = !$('l-historial').children.length;
+  let grupos = 0;
+  for (const [id, detalle] of [['sinexistencia', detalleSinExistencia], ['sinetiqueta', detalleSinEtiqueta]]) {
+    grupos += seccion(id, SECCIONES[id].titulo, sinVer(id), (g) => g.k, (g) => filaGrupo(g, detalle));
+  }
+  $('nada-enterarse').hidden = !datos.sinexistencia || !datos.sinetiqueta || grupos > 0;
+  $('ver-todo').hidden = grupos === 0;
+  return { pagos: porRevisar.length, enterarse: grupos };
+}
+
+function actualizarHoras() {
+  for (const t of document.querySelectorAll('time[datetime]')) {
+    const texto = `${t.dataset.antes}${hace(t.getAttribute('datetime'))}`;
+    if (t.textContent !== texto) t.textContent = texto;
+  }
+}
+
+/** Pinta todo con lo último leído. Lo que no cambió no se toca. */
+function pintar() {
+  // Safari no sostiene el scroll cuando algo cambia arriba de lo que se está leyendo: se mide una tarjeta a la vista y se compensa.
+  const ancla = window.scrollY > 0 && !CSS.supports('overflow-anchor', 'auto')
+    ? [...document.querySelectorAll('.venta')].find((e) => e.offsetParent && e.getBoundingClientRect().top >= 0) : null;
+  const antes = ancla?.getBoundingClientRect().top;
+  const hacer = pintarPorHacer();
+  const numeros = esDueno ? { hacer, ...pintarApartadosYTraslados(), ...pintarPagosYEnterarse() } : {};
+  for (const [id, n] of Object.entries(numeros)) $(`n-${id}`).textContent = n || '';
+  document.title = hacer ? `(${hacer}) El Dolarón — avisos` : 'El Dolarón — avisos';
+  actualizarHoras();
+  marcarResaltado();
+  mostrarFallas();
+  if (ancla?.isConnected) window.scrollBy(0, ancla.getBoundingClientRect().top - antes);
+}
+
+/* ---------- lectura ---------- */
+
+const leidoEn = {};
+async function leer(clave, url, nombre, sacar = (d) => d) {
   try {
-    const r = await fetch('/api/avisos');
+    const r = await fetch(url);
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
-    const cuerpo = await r.json();
-    const { ventas_ml, transferencias = [] } = cuerpo;
-    fallas.ml = '';
-    pintarApartados(cuerpo);
-    pintarTraspasos(cuerpo.traspasos ?? []);
-    pintarSeccion('preguntas', { titulo: 'Preguntas de Mercado Libre por contestar', fila: filaPregunta }, cuerpo.preguntas_ml ?? []);
-    $('transferencias').hidden = transferencias.length === 0;
-    $('lista-transferencias').replaceChildren(...transferencias.map(filaTransferencia));
-    // #1161: las sucursales no atienden Mercado Libre (`ml: false`): la sección no se muestra.
-    for (const id of ['t-ml', 'nota-ml', 'lista']) $(id).hidden = cuerpo.ml === false;
-    $('lista').replaceChildren(...(ventas_ml.length ? ventas_ml.map(fila)
-      : [h('div', { class: 'vacio' }, 'Nada por atender.')]));
-    conteos.ml = ventas_ml.length + transferencias.length;
+    datos[clave] = sacar(await r.json());
+    leidoEn[clave] = Date.now();
+    fallas[clave] = '';
   } catch (error) {
-    fallas.ml = `No se pudo leer la lista (${error.message}). Se reintenta sola.`;
+    fallas[clave] = `No se pudo leer «${nombre}» (${error.message}). Se reintenta sola.`;
   }
 }
 
 async function cargar() {
   await yoListo;
-  // La caja no llama a las rutas del dueño (darían 403): ve lo mismo de siempre.
-  await Promise.all([cargarMl(), ...(esDueno ? Object.keys(SECCIONES).map(cargarSeccion) : [])]);
-  mostrarFallas();
-  pintarTitulo();
+  // La caja no llama a las rutas de gerencia (darían 403): ve lo suyo, que viene en /api/avisos.
+  const lecturas = [leer('avisos', '/api/avisos', 'la lista de avisos')];
+  if (esDueno) {
+    // Lo pesado se lee en cada vuelta solo con su pestaña a la vista; si no, una vez por minuto (para el número de la pestaña).
+    const toca = (clave, ...pestanas) => pestanas.includes(pestana) || !(Date.now() - leidoEn[clave] < 60_000);
+    for (const [id, { url, titulo, lista, informativa }] of Object.entries(SECCIONES)) {
+      if (!informativa || toca(id, 'enterarse')) lecturas.push(leer(id, url, titulo, lista));
+    }
+    if (toca('pedidos', 'apartados', 'traslados')) lecturas.push(leer('pedidos', '/api/pedidos', 'Apartados', (d) => d.pedidos));
+    if (pestana === 'pagos') lecturas.push(leer('pagos', '/api/avisos/pagos', 'Pagos', (d) => d.pagos));
+  }
+  await Promise.all(lecturas.map((p) => p.then(pintar)));
 }
+
+/* ---------- pestañas y enlaces (#1291) ---------- */
+
+const NOMBRES = { hacer: 'Por hacer', apartados: 'Apartados', traslados: 'Traslados', pagos: 'Pagos', enterarse: 'Para enterarse' };
+let pestana = 'hacer';
+let resaltado = null;   // folio al que llevó un enlace o una notificación
+
+function elegir(id, conUrl = true) {
+  pestana = id;
+  for (const t of $('pestanas').children) {
+    const activa = t.id === `tab-${id}`;
+    t.setAttribute('aria-selected', String(activa));
+    t.tabIndex = activa ? 0 : -1;
+    if (activa) $('pestanas').scrollLeft = t.offsetLeft - ($('pestanas').clientWidth - t.offsetWidth) / 2;
+  }
+  for (const p of PESTANAS) $(`p-${p}`).hidden = p !== id;
+  if (conUrl) history.replaceState(null, '', `?ver=${id}`);
+}
+function cambiar(id) {
+  resaltado = null;
+  $('aviso-folio').replaceChildren();
+  elegir(id);
+  window.scrollTo(0, 0);
+  pintar();
+  cargar();
+}
+function montarPestanas() {
+  $('pestanas').hidden = false;
+  $('pestanas').replaceChildren(...PESTANAS.map((id) => {
+    const t = h('button', { type: 'button', role: 'tab', id: `tab-${id}`, 'aria-controls': `p-${id}` }, NOMBRES[id], h('span', { class: 'cuenta', id: `n-${id}` }));
+    t.addEventListener('click', () => cambiar(id));
+    $(`p-${id}`).setAttribute('role', 'tabpanel');
+    $(`p-${id}`).setAttribute('aria-labelledby', `tab-${id}`);
+    return t;
+  }));
+  $('pestanas').addEventListener('keydown', (e) => {
+    const i = PESTANAS.indexOf(pestana);
+    const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: PESTANAS.length - 1 }[e.key];
+    if (j === undefined) return;
+    e.preventDefault();
+    const id = PESTANAS[(j + PESTANAS.length) % PESTANAS.length];
+    cambiar(id);
+    $(`tab-${id}`).focus();
+  });
+  elegir('hacer', false);
+}
+
+function marcarResaltado() {
+  for (const t of document.querySelectorAll('[data-folio]')) t.classList.toggle('resaltada', Number(t.dataset.folio) === resaltado);
+}
+
+/** Lleva a `{ tab }` o `{ folio }`. El folio se busca en lo que está a la vista; si ya no está en ninguna lista, se pide de solo lectura. */
+async function ir(ver) {
+  if (!ver) return;
+  if (ver.tab) { if (esDueno) cambiar(ver.tab); return; }
+  resaltado = null;
+  $('aviso-folio').replaceChildren();
+  history.replaceState(null, '', `?ver=P-${ver.folio}`);
+  delete leidoEn.pedidos;   // el pedido puede ser de hace un momento: la lista se lee otra vez
+  await cargar();
+  resaltado = ver.folio;
+  let tarjeta = null, donde = 'hacer';
+  for (const id of esDueno ? ['hacer', 'apartados', 'traslados'] : ['hacer']) {
+    tarjeta = $(`p-${id}`).querySelector(`[data-folio="${ver.folio}"]`);
+    if (tarjeta) { donde = id; break; }
+  }
+  if (esDueno) elegir(donde, false);
+  if (tarjeta) for (let d = tarjeta.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+  // La tienda puede no ser la que recoge (403): con su renglón a la vista ese error no se enseña.
+  if (!tarjeta || !esDueno) {
+    const buscada = await filaBuscada(ver.folio);
+    if (resaltado !== ver.folio) return;   // mientras tanto se pidió otra cosa
+    if (!tarjeta || buscada.lista) {
+      $('aviso-folio').replaceChildren(buscada.el);
+      tarjeta = buscada.el;
+    }
+  }
+  marcarResaltado();
+  tarjeta.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+
+// El mismo texto que «WhatsApp: ya llegó a la tienda» de Pedidos.
+const mensajeLista = (p) => `Hola ${p.cliente.trim().split(/\s+/)[0]}, tu pedido P-${p.folio} ya está en ${p.recoge_en === 'soledad' ? 'Soledad (Jardín Hidalgo #129)' : p.recoge_en_nombre}. Recógelo${p.en_linea ? '' : ` a más tardar el ${new Date(p.vence_en).toLocaleDateString('es-MX', { dateStyle: 'medium' })}`}; menciona P-${p.folio} en caja.`;
+
+/** El pedido pedido por folio: `{ el, lista }`; `lista` = apartado para recoger con todo en su tienda (se le puede avisar al cliente). */
+async function filaBuscada(folio) {
+  const caja = (botones, ...hijos) => {
+    const cerrar = h('button', { type: 'button' }, 'Cerrar');
+    const el = h('div', { class: 'venta sola', 'data-folio': folio }, h('div', {}, ...hijos, h('div', { class: 'botones' },
+      ...botones, enlace('Abrir en Pedidos', `/pedidos?folio=${folio}`), cerrar)));
+    cerrar.addEventListener('click', () => el.remove());
+    return el;
+  };
+  const error = (texto) => ({ el: caja([], h('div', { class: 'accion' }, texto)), lista: false });
+  try {
+    const r = await fetch(`/api/pedidos/${folio}`);
+    const cuerpo = await r.json().catch(() => ({}));
+    if (!r.ok || !cuerpo.pedido) {
+      return error(r.status === 404 ? `No existe el pedido P-${folio}.` : cuerpo.error ?? `No se pudo leer P-${folio}.`);
+    }
+    const p = cuerpo.pedido;
+    const estado = [ESTADOS_PEDIDO[p.estado] ?? p.estado, p.estado === 'apartado' ? `vence ${dia(p.vence_en)}` : null,
+      p.estado !== 'vendido' && p.saldo > 0 ? `pagado ${pesos(p.saldo)}` : null].filter(Boolean).join(' · ');
+    const lista = p.estado === 'apartado' && p.entrega === 'tienda' && !!p.lista_para_entregar && !!p.telefono;
+    const avisar = lista ? [h('a', { class: 'boton relleno', href: `https://wa.me/52${p.telefono}?text=${encodeURIComponent(mensajeLista(p))}`, target: '_blank', rel: 'noopener noreferrer' },
+      'WhatsApp: ya llegó a la tienda')] : [];
+    return { lista, el: caja(avisar,
+      chips(p.recoge_en_nombre, 'Solo lectura'),
+      h('div', { class: 'nombre' }, `P-${p.folio} · ${p.cliente}`),
+      h('div', { class: 'accion' }, estado),
+      p.lineas?.length ? h('ul', {}, p.lineas.map((l) => h('li', {}, `${l.cantidad} × ${l.nombre}`))) : null) };
+  } catch {
+    return error(`Sin red: no se pudo buscar P-${folio}.`);
+  }
+}
+
 await yoListo;
-cargar();
-// El dueño revisa cada 10 s: en la caja hay alguien esperando su descuento o cancelación.
+if (esDueno) montarPestanas();
+const inicial = leerVer(new URLSearchParams(location.search).get('ver'));
+if (inicial?.folio) ir(inicial);
+else {
+  if (inicial && esDueno) elegir(inicial.tab, false);
+  cargar();
+}
+// Con la app abierta, al tocar una notificación el service worker manda la ruta (#1291).
+navigator.serviceWorker?.addEventListener('message', (e) => ir(leerRuta(e.data?.ruta)));
+navigator.serviceWorker?.startMessages();
+// Gerencia revisa cada 10 s: en la caja hay alguien esperando su descuento o cancelación.
 setInterval(cargar, esDueno ? 10_000 : 30_000);
 
 // Notificaciones push (Issue #600): el botón «Ayuda» de la caja llega al dueño. #800: también las cuentas de cada tienda las activan para sus avisos de apartados.
@@ -606,13 +1017,21 @@ async function prepararPush() {
     $('activar-push').hidden = true;
     return estado(`Notificaciones no disponibles: ${error ?? `error ${r.status}`}`);
   }
+  // Ya activas, son una línea discreta al final de la página.
+  function activas(texto) {
+    $('push').classList.add('discreto');
+    $('activar-push').classList.remove('relleno');
+    $('activar-push').textContent = 'Mandar prueba';
+    document.querySelector('main').append($('push'));
+    estado(texto);
+  }
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
     $('activar-push').hidden = true;
     return estado('En iPhone: en Safari toca Compartir → «Agregar a inicio» y abre Avisos desde ese ícono para activarlas.');
   }
   const registro = await navigator.serviceWorker.register('/sw-avisos.js', { scope: '/avisos' });
   if (Notification.permission === 'granted' && await registro.pushManager.getSubscription()) {
-    estado('Activas en este dispositivo. Tócalo otra vez para mandarte una prueba.');
+    activas('Notificaciones activas en este dispositivo.');
   }
   $('activar-push').addEventListener('click', async () => {
     $('activar-push').disabled = true;
@@ -637,8 +1056,8 @@ async function prepararPush() {
         await previa.unsubscribe();
         cuerpo = await guardar(await suscribir(), previa.endpoint);
       }
-      estado(cuerpo.prueba ? 'Listo: te mandamos una notificación de prueba.'
-        : `Guardado, pero la prueba no salió: el servicio de notificaciones respondió ${cuerpo.estado}${cuerpo.detalle ? ` (${cuerpo.detalle})` : ''}. Avísale a soporte con este mensaje.`);
+      if (cuerpo.prueba) activas('Listo: te mandamos una notificación de prueba.');
+      else estado(`Guardado, pero la prueba no salió: el servicio de notificaciones respondió ${cuerpo.estado}${cuerpo.detalle ? ` (${cuerpo.detalle})` : ''}. Avísale a soporte con este mensaje.`);
     } catch (error) {
       estado(`No se pudo: ${error.message}`);
     }

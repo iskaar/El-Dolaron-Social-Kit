@@ -41,22 +41,12 @@ test('/avisos (#1161): cancelada que nadie apartó dice que no hay nada que envi
   assert.equal(botonB, 'Enterado');
 });
 
-test('/avisos (#566): mientras se escribe una respuesta la lista no se repinta; al soltar el campo sí, y lo escrito se conserva', () => {
+test('/avisos (#566): las preguntas solo salen con datos (gerencia) y lo escrito sobrevive a un repintado', () => {
   const html = fuente('avisos.html');
-  const pintadas: unknown[][] = [];
-  const lista = { contains: (x: unknown) => x === ctx.document.activeElement && ctx.document.activeElement.dentro, replaceChildren: (...f: unknown[]) => { pintadas.push(f); } };
-  const ctx: Record<string, any> = { document: { activeElement: { value: '' } }, conteos: {}, firmas: {}, $: (id: string) => id.startsWith('l-') ? lista : {} };
-  runInNewContext(`${funcion(html, 'pintarSeccion')}; this.pintar = (filas) => pintarSeccion('preguntas', { titulo: 'Preguntas', fila: (x) => x }, filas);`, ctx);
-  ctx.pintar(['a']);
-  ctx.document.activeElement = { value: 'Sí, es', dentro: true };
-  ctx.pintar(['a', 'b']);
-  assert.deepEqual([pintadas.length, ctx.conteos.preguntas], [1, 2], 'cuenta la nueva sin quitar el cursor');
-  ctx.document.activeElement = { value: undefined, dentro: false };
-  ctx.pintar(['a', 'b']);
-  assert.deepEqual(JSON.parse(JSON.stringify(pintadas[1])), ['a', 'b']);
-  assert.match(html, /#preguntas\[hidden\] \{ display: none; \}/, 'sin preguntas (o sin ser gerencia) la sección no se ve');
+  assert.match(html, /\[hidden\] \{ display: none !important; \}/, 'sin preguntas (o sin ser gerencia) la sección no se ve');
   assert.match(html, /respuesta\.value = borradores\[q\.pregunta_id\] \?\? ''/);
-  assert.match(html, /pintarSeccion\('preguntas', .*cuerpo\.preguntas_ml \?\? \[\]\)/);
+  assert.match(html, /seccion\('preguntas', .*a\.preguntas_ml \?\? \[\]/);
+  // Que la tarjeta donde se escribe no se repinte lo prueba avisos-vista.test.ts (sincronizar).
 });
 
 test('/mercadolibre (#1161): una publicación cerrada ofrece «Volver a publicar…»', () => {
