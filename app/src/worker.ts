@@ -55,6 +55,7 @@ import { UPC_VISIBLE, MISMO_UPC, claveTalla, PIEZA_UPC, CAPTURA_SUMADA, conflict
 import { rutaCamaraRemota } from './camara-remota.ts';
 import { rutaEspejoCaptura } from './espejo-captura.ts';
 import { rutaNomina } from './nomina.ts';
+import { cerrarDias } from './nomina-reloj.ts';
 import { reporteEquipo, registrarBonoSemana, CLAVE_BONO_DESDE, fechaBono } from './equipo.ts';
 import { tarjetaEquipo } from './tarjeta-liga.ts';
 import { reporteCapturas } from './reportes-capturas.ts';
@@ -3997,7 +3998,9 @@ export default {
     ctx.waitUntil(rescatarPendientes(env).catch((error) => console.error(JSON.stringify({ mensaje: 'rescate de pendientes fallido', error: String(error).slice(0, 200) }))));
     // Logros de las empleadas (#752): una vez al dia, 03:00 de la tienda. Idempotente.
     if (esCorridaDiaria(evento.scheduledTime ?? Date.now())) {
-      ctx.waitUntil(otorgarLogros(env, evento.scheduledTime ?? Date.now()).catch((error) => console.error(JSON.stringify({ mensaje: 'logros de retos fallidos', error: String(error).slice(0, 200) }))));
+      // #816: antes, el reloj de nómina cierra los días pendientes hasta ayer (apagado sin `nomina_reloj_desde`): la racha lee los días trabajados. Si falla, los logros siguen.
+      ctx.waitUntil(cerrarDias(env, evento.scheduledTime ?? Date.now()).catch(fallo('cierre de nómina fallido'))
+        .then(() => otorgarLogros(env, evento.scheduledTime ?? Date.now())).catch((error) => console.error(JSON.stringify({ mensaje: 'logros de retos fallidos', error: String(error).slice(0, 200) }))));
       // #1045: contactos de WhatsApp con último mensaje de hace más de 12 meses.
       ctx.waitUntil(limpiarContactos(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza de contactos fallida', error: String(error).slice(0, 200) }))));
       // #1114: mensajes internos del chat de más de 30 días.
