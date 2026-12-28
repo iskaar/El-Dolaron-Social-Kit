@@ -116,6 +116,7 @@ Convención: todo cambio visual cuelga de `document.body.classList.add('rev')` e
   - Línea 16 px `--gris`: «El pago se hace en la tienda. Si no paga a tiempo, la pieza vuelve a la venta.»
   - Botón principal 56 px, ancho completo, `<a>` a `wa.me/52{teléfono}?text=`: **«Avisarle a {cliente} por WhatsApp»**. Texto prellenado (función nueva en `vender.js`):
     «Hola {cliente}, ya te aparté {nombre} ({código}) por {precio}. La tengo apartada hasta el {jueves 30 oct, 2:00 p. m.}. Para pagar, escríbeme y te paso los datos de la tienda.»
+    Desde #1261, con los datos de pago configurados, la última frase es: «Para pagar, transfiere con el concepto P-{folio} a: {datos de pago de la tienda} Cuando pagues, mándame tu comprobante.»
   - Botón secundario 56 px: **«Seguir con otras piezas»** (cierra y recarga).
 - Los avisos de **resultado** («Interesado anotado», «Venta cancelada», errores) dejan de escribirse en `#aviso`: van a una franja fija `#resultado` justo debajo del encabezado (`position: sticky; top: 0`), 18 px, fondo `--fondo-ok` o `--fondo-error`, con ✓ o ⚠, **que se cierra con un botón «Entendido» y no se sobreescribe** por recargas.
 - Las frases informativas de carga («N piezas disponibles en esta página.» L212, «Cola actualizada por orden de llegada.» L354, «Tus ventas, actualizadas.» L454) se eliminan o van a una región `aria-live` visualmente oculta. Se conservan solo los mensajes de lista vacía (ver A9).

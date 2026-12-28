@@ -1658,3 +1658,14 @@ test('T3-08 (#1161): sin la migración 121 «Lo nuevo» de una sucursal ordena p
   db.prepare("update existencia_tienda set unidades = unidades - 1, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(3), a.id);
   assert.deepEqual(ids(await pedir('/api/vender?tienda=salk')), [a.id, b.id]);
 });
+
+test('#1261: con datos de pago y folio, el mensaje dice dónde pagar y con qué concepto; sin ellos queda igual', () => {
+  const pieza = { nombre: 'Blusa', codigo: 'ED-1', precio: 20000 };
+  const vence = '2026-12-30T20:00:00.000Z';
+  const antes = textoAvisoCliente(pieza, 'Ana', vence);
+  const con = textoAvisoCliente(pieza, 'Ana', vence, { folio: 12, datosPago: ' Banco de prueba\nCLABE 000000000000000000\nTitular de prueba ' });
+  assert.equal(con, antes.replace('Para pagar, escríbeme y te paso los datos de la tienda.',
+    'Para pagar, transfiere con el concepto P-12 a:\nBanco de prueba\nCLABE 000000000000000000\nTitular de prueba\nCuando pagues, mándame tu comprobante.'));
+  for (const datos of [{ folio: 12 }, { folio: 12, datosPago: null }, { folio: 12, datosPago: '  ' }, { datosPago: 'Banco de prueba' }])
+    assert.equal(textoAvisoCliente(pieza, 'Ana', vence, datos), antes);
+});

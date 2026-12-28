@@ -902,13 +902,13 @@ function abrirVendida(p, interesado = null) {
 $('cerrar-vendida').addEventListener('click', () => $('dlg-vendida').close());
 $('dlg-vendida').addEventListener('cancel', (e) => { if (apartando) e.preventDefault(); });
 // La pantalla que se queda: plazo, aviso al cliente y siguiente paso (U6, U20).
-function abrirListo(pieza, cliente, telefono, pedido) {
+function abrirListo(pieza, cliente, telefono, pedido, datosPago) {
   $('listo-pieza').textContent = `${pieza.codigo} · ${pieza.nombre} para ${cliente}.`;
   $('listo-plazo').firstChild.textContent = `Tienes hasta el ${fechaLegible(pedido.vence_en)} para que pague.`;
   $('listo-wa').textContent = `Avisarle a ${cliente} por WhatsApp`;
   // #1161 (VEN-02): con el envío y el total, o la tienda donde lo recoge, como los guardó el servidor.
   $('listo-wa').href = enlaceCliente(telefono, textoAvisoCliente(pieza, cliente, pedido.vence_en,
-    { entrega: pedido.entrega, envio: Number(pedido.envio) || 0, recogeEn: pedido.recoge_en_nombre }));
+    { entrega: pedido.entrega, envio: Number(pedido.envio) || 0, recogeEn: pedido.recoge_en_nombre, folio: pedido.folio, datosPago }));
   $('dlg-listo').showModal();
 }
 $('listo-seguir').addEventListener('click', () => $('dlg-listo').close());
@@ -923,11 +923,11 @@ $('form-vendida').addEventListener('submit', async (e) => {
   apartando = true;
   for (const id of ['guardar-vendida', 'cerrar-vendida', 'vendida-cliente', 'vendida-telefono', 'vendida-entrega', 'vendida-recoge']) { const n = $(id); if (n) n.disabled = true; }
   try {
-    const { pedido } = await api('/api/vender/apartar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(intentoVendida) });
+    const { pedido, datos_pago } = await api('/api/vender/apartar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(intentoVendida) });
     const { cliente, telefono: tel } = intentoVendida;
     intentoVendida = null;
     $('dlg-vendida').close();
-    abrirListo(piezaVendida, cliente, tel, pedido);
+    abrirListo(piezaVendida, cliente, tel, pedido, datos_pago);
     if (vista === 'piezas') await cargarPiezas(); else if (vista === 'mias') await cargarMias(); else if (vista === 'interesados') await cargarInteresados();   // #1161 (VEN-04): su anotación ya se cerró
   } catch (e) {
     if (e.status && e.status < 500) intentoVendida = null;
@@ -977,7 +977,9 @@ function fotoDeVenta(padre, linea, clase, alVer = false) {
 const piezasDe = (p) => p.lineas.map((l) => l.nombre).join(', ');
 const enlaceAviso = (p) => enlaceCliente(p.telefono, textoAvisoCliente({ nombre: piezasDe(p),
   codigo: p.lineas.map((l) => l.codigo).join(', '), precio: p.subtotal }, p.cliente, p.vence_en,
-  { entrega: p.entrega, envio: Number(p.envio) || 0, recogeEn: p.recoge_en_nombre }));   // #1161 (VEN-02)
+  { entrega: p.entrega, envio: Number(p.envio) || 0, recogeEn: p.recoge_en_nombre,   // #1161 (VEN-02)
+    // #1261: con dinero ya registrado o un pago en revisión no se repiten los datos: invitaría a pagar dos veces.
+    folio: p.folio, datosPago: Number(p.saldo) === 0 && p.pago_reportado?.estado !== 'pendiente' ? datosMias?.datos_pago : '' }));
 function pedirCancelar(p) {
   folioCancelar = p.folio;
   clienteCancelar = p.cliente;
