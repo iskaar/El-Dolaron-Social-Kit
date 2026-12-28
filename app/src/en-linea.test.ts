@@ -5,7 +5,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, PRODUCTO, DUENO } from './prueba-d1.ts';
 import { apartarPortal, apartadosDeSocio, cancelarEnLinea, vencerPedidos, APARTADOS_PORTAL } from './pedidos.ts';
-import { avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
+import { avisarSeparar, avisosDePedidos, marcarRenglon } from './avisos-pedidos.ts';
 import { reportarPago } from './pagos-reportados.ts';
 import { procesarPago, ejecutarReembolsos, listarReembolsos, resolverReembolso, textoCorreo, aplicarSiCompleto, aplicarPendientes, marcarFaltante, avisarNoRecogidos, buscarPagosPerdidos, CAJA_EN_LINEA } from './en-linea.ts';
 import { vistaDe } from '../public/ticket-cliente.js';
@@ -540,6 +540,24 @@ async function conPedido() {
   return { ...t, folio: r.cuerpo.folio as number };
 }
 
+const nombreDe = (codigo: string) => (db.prepare('select nombre from productos where codigo = ?').get(codigo) as { nombre: string }).nombre;
+
+test('#1291: «Pieza por separar» dice qué piezas son: un push por tienda, con las tres primeras y cuántas más', async () => {
+  const t = await conPedido();
+  const piezas = ['A', 'B', 'C', 'D'].map((letra, i) => {
+    const producto_id = crypto.randomUUID();
+    db.prepare(`insert into productos (id, codigo, nombre, precio, stock, semana_ingreso, estado_analisis, creado_en, actualizado_en)
+      values (?, ?, ?, 20000, 1, 'S40', 'listo', '', '')`).run(producto_id, `ED-90000${i}`, `Pieza ${letra}`);
+    return { tienda: 'soledad', producto_id, cantidad: i === 1 ? 2 : 1 };
+  });
+  await avisarSeparar(t.env, 7, 'salk', [...piezas, { ...piezas[0]!, tienda: 'romero' }]);
+  assert.deepEqual(pushes.map((p) => p.cuerpo).sort(), [
+    'Separa ED-900000 · Pieza A para el pedido P-7. Se recoge en Avenida Salk.',
+    'Separa ED-900000 · Pieza A, ED-900001 · Pieza B (2 piezas), ED-900002 · Pieza C y 1 más para el pedido P-7. Se recoge en Avenida Salk.',
+  ].sort());
+  assert.deepEqual([...new Set(pushes.map((p) => `${p.titulo} ${p.ruta}`))], ['Pieza por separar /avisos?ver=P-7']);
+});
+
 test('pago aprobado: por_confirmar, saldo del pedido sigue en 0, la tienda recibe el aviso y el cliente el correo', async () => {
   const t = await conPedido();
   enMP('1001');
@@ -552,7 +570,7 @@ test('pago aprobado: por_confirmar, saldo del pedido sigue en 0, la tienda recib
   assert.equal(contar('select count(*) as n from pedido_movimientos'), 0);
   assert.equal(stock(), 49);
   assert.deepEqual(pushes, [{ titulo: 'Pieza por separar · Pagado en línea',
-    cuerpo: `Separa una pieza del pedido P-${t.folio}. Se recoge en Soledad. WhatsApp del cliente: 4441112222.`, ruta: `/avisos?ver=P-${t.folio}` }]);
+    cuerpo: `Separa ED-000001 · ${nombreDe('ED-000001')} para el pedido P-${t.folio}. Se recoge en Soledad. WhatsApp del cliente: 4441112222.`, ruta: `/avisos?ver=P-${t.folio}` }]);
   assert.equal((await avisosDePedidos(t.env, ['soledad'])).por_separar.length, 1);
   assert.equal(correos.length, 1);
   assert.equal(correos[0].to, 'ana@ejemplo.mx');

@@ -110,6 +110,23 @@ export async function avisarTiendas(env: Env, avisos: { tienda: string; titulo: 
   }
 }
 
+/** «Pieza por separar» a cada tienda que tiene piezas del pedido, con cuáles son (#1291): un push por tienda, con las tres primeras. Nunca lanza. */
+export async function avisarSeparar(env: Env, folio: number, recogeEn: string, piezas: { tienda: string; producto_id: string; cantidad: number }[],
+  { titulo = 'Pieza por separar', extra = '' } = {}): Promise<void> {
+  if (!piezas.length) return;
+  try {
+    const { results } = await env.DB.prepare('select id, codigo, nombre from productos where id in (select value from json_each(?))')
+      .bind(JSON.stringify(piezas.map((p) => p.producto_id))).all<{ id: string; codigo: string; nombre: string }>();
+    const datos = new Map(results.map((p) => [p.id, `${p.codigo} · ${p.nombre}`]));
+    await avisarTiendas(env, [...new Set(piezas.map((p) => p.tienda))].map((tienda) => {
+      const suyas = piezas.filter((p) => p.tienda === tienda).map((p) => `${datos.get(p.producto_id)}${p.cantidad > 1 ? ` (${p.cantidad} piezas)` : ''}`);
+      const cuales = suyas.slice(0, 3).join(', ') + (suyas.length > 3 ? ` y ${suyas.length - 3} más` : '');
+      return { tienda, titulo, ruta: `/avisos?ver=P-${folio}`, cuerpo: `Separa ${cuales} para el pedido P-${folio}. Se recoge en ${nombreTienda(recogeEn)}.${extra}` };
+    }));
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'aviso de pieza por separar fallido', error: String(error) }));
+  }
+}
 
 /**
  * #1161: al marcar «Ya llegó» la última pieza que faltaba de un apartado para recoger (no en línea: ese avisa al cliente por su cuenta),

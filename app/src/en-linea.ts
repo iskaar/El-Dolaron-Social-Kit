@@ -7,7 +7,7 @@
 import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida, pagosAprobados } from './mercadopago.ts';
 import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
 import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, pedidoPor, devolverApartado, VENDEDORA_EN_LINEA } from './pedidos.ts';
-import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
+import { avisarSeparar, nombreTienda } from './avisos-pedidos.ts';
 import { pushADuenos } from './push.ts';
 import { correoADuenos } from './avisos.ts';
 import { iguales, conciliarSeguro } from './mercadolibre.ts';
@@ -372,12 +372,11 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
       .bind(pago.id, pago.monto, ahora, g.pedido_id).run();
     if (aprobado.meta.changes) {
       // Un aviso por tienda con piezas, como el de un apartado nuevo (crearPedidoDe), con el WhatsApp del cliente por si el correo no llega.
-      const { results } = await env.DB.prepare('select tienda, sum(cantidad) as n from pedido_lineas where pedido_id = ? group by tienda')
-        .bind(g.pedido_id).all<{ tienda: string; n: number }>();
+      const { results } = await env.DB.prepare('select tienda, producto_id, cantidad from pedido_lineas where pedido_id = ?')
+        .bind(g.pedido_id).all<{ tienda: string; producto_id: string; cantidad: number }>();
       const correo = textoCorreo('pago', { folio: g.folio, total: pago.monto, enlace });
       ctx.waitUntil(Promise.all([
-        avisarTiendas(env, results.map(({ tienda, n }) => ({ tienda, titulo: 'Pieza por separar · Pagado en línea', ruta: `/avisos?ver=P-${g.folio}`,
-          cuerpo: `Separa ${n > 1 ? `${n} piezas` : 'una pieza'} del pedido ${folio}. Se recoge en ${nombreTienda(g.recoge_en)}. WhatsApp del cliente: ${g.telefono}.` }))),
+        avisarSeparar(env, g.folio, g.recoge_en, results, { titulo: 'Pieza por separar · Pagado en línea', extra: ` WhatsApp del cliente: ${g.telefono}.` }),
         correoACliente(env, g.correo, correo.asunto, correo.texto),
       ]));
       return 'por_confirmar';

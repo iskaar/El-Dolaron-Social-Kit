@@ -126,9 +126,11 @@ test('pagos: transferencias y tarjetas para gerencia; en cola de Banxico todaví
   assert.equal(pagos.length, 3);
   const deA = pagos.find((p) => p.folio === a.folio)!;
   assert.deepEqual({ ...deA, reportado_en: '' }, { id: idA, tipo: 'transferencia', estado: 'pendiente', folio: a.folio, cliente: 'Carla Cliente', telefono: '4441234567',
-    canal: 'Ana R.', pedido_estado: 'apartado', recoge_en_nombre: deA.recoge_en_nombre, monto: 20000, total: 20000, faltante: 20000, clave: deA.clave, banco_emisor: null,
+    canal: 'Ana R.', pedido_estado: 'apartado', recoge_en_nombre: deA.recoge_en_nombre, monto: 20000, total: 20000, faltante: 20000, piezas: deA.piezas, clave: deA.clave, banco_emisor: null,
     foto: true, cep_estado: 'no_aplica', motivo: '', reportado_en: '', revisado_en: null, revisado_por: null });
   assert.ok(deA.recoge_en_nombre && deA.clave);
+  assert.deepEqual(deA.piezas.map((l: Record<string, unknown>) => [l.nombre, l.cantidad]), [['Blusa', 1]], 'dice qué pieza se está pagando');
+  assert.match(deA.piezas[0].codigo, /^ED-\d{6}$/);
   const deC = pagos.find((p) => p.folio === c.folio)!;
   assert.deepEqual([deC.tipo, deC.estado, deC.monto, deC.clave, deC.foto], ['tarjeta', 'pendiente', 20000, null, false]);
   assert.doesNotMatch(JSON.stringify(pagos), /comprobantes\/|secreta-/);

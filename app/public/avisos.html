@@ -506,6 +506,10 @@ const BANXICO = {
   no_coincide: 'El comprobante no coincide con lo que registró Banxico. Revisa en el banco.',
 };
 const ESTADOS_PEDIDO = { apartado: 'Apartado', vendido: 'Vendido', cancelado: 'Cancelado', vencido: 'Vencido' };
+/** Qué piezas son, con miniatura y código; `nota` es lo que se dice de cada una. La usan los apartados y los pagos. */
+const nombrePieza = (l) => `${l.nombre}${l.cantidad > 1 ? ` (${l.cantidad})` : ''}`;
+const piezasDe = (lineas, nota) => lineas.map((l) => h('div', { class: 'pieza' }, foto(l.producto_id), h('div', {},
+  h('span', { class: 'codigo' }, l.codigo), ` · ${nombrePieza(l)}`, nota ? h('div', { class: 'nota' }, nota(l)) : null)));
 const tipoPago = (p) => (p.tipo === 'tarjeta' ? 'Tarjeta' : 'Transferencia');
 const clavePago = (p) => `${p.tipo}-${p.id}`;
 const fotoDePago = (p) => (p.tipo === 'transferencia' && p.foto ? nueva('Ver foto ↗', `/api/pagos-reportados/${p.id}/comprobante`) : null);
@@ -533,6 +537,7 @@ function filaPago(p) {
     chips(p.recoge_en_nombre, tipoPago(p), p.canal, cuando(p.reportado_en)),
     h('div', { class: 'nombre' }, `P-${p.folio} · ${p.cliente}`),
     h('div', {}, h('b', {}, p.monto == null ? 'Sin monto' : pesos(p.monto)), ` reportado · total ${pesos(p.total)}${cerrado ? '' : ` · falta ${pesos(p.faltante)}`}`),
+    piezasDe(p.piezas),
     transferencia ? h('div', { class: 'nota' }, [p.clave ? `Clave ${p.clave}` : 'Sin clave', bancoNombre(p.banco_emisor)].filter(Boolean).join(' · ')) : null,
     h('div', { class: 'accion' }, !transferencia ? p.motivo || 'Confirmar en Pedidos'
       : cerrado ? `El pedido está ${(ESTADOS_PEDIDO[p.pedido_estado] ?? String(p.pedido_estado)).toLowerCase()}: no se puede registrar. Revisa si llegó el dinero; si llegó, acuerda primero la devolución con el cliente. Se cierra con «Rechazar».`
@@ -554,6 +559,7 @@ function filaHistorial(p) {
   return h('div', { class: 'venta sola' }, h('div', {},
     chips(tipoPago(p), p.canal, cuando(p.revisado_en ?? p.reportado_en)),
     h('div', {}, h('b', {}, `P-${p.folio}`), ` · ${p.cliente} · ${p.monto == null ? 'sin monto' : pesos(p.monto)}`),
+    h('div', { class: 'nota' }, p.piezas.map((l) => `${l.codigo} · ${nombrePieza(l)}`).join(', ')),
     h('div', { class: 'nota' }, `${estadoPago(p)}${p.motivo ? `: ${p.motivo}` : ''}${p.revisado_por ? ` · ${String(p.revisado_por).split('@')[0]}` : ''}`),
     verFoto ? h('div', { class: 'botones' }, verFoto) : null));
 }
@@ -697,9 +703,7 @@ function filaPedido(p) {
     chips(`${p.entrega === 'envio' ? 'Envío desde' : 'Recoge en'} ${p.recoge_en_nombre}`, canalDe(p),
       p.estado === 'apartado' ? `${vencido ? 'venció' : 'vence'} ${dia(p.vence_en)}` : 'pagado, sin guía'),
     h('div', { class: 'nombre' }, `P-${p.folio} · ${p.cliente}`),
-    p.lineas.map((l) => h('div', { class: 'pieza' }, foto(l.producto_id), h('div', {},
-      h('span', { class: 'codigo' }, l.codigo), ` · ${l.nombre}${l.cantidad > 1 ? ` (${l.cantidad})` : ''}`,
-      h('div', { class: 'nota' }, l.en_camino ? `En camino de ${l.desde_nombre}` : `En ${l.tienda_nombre}`)))),
+    piezasDe(p.lineas, (l) => (l.en_camino ? `En camino de ${l.desde_nombre}` : `En ${l.tienda_nombre}`)),
     h('div', { class: 'dinero' }, `Pagado ${pesos(p.estado === 'apartado' ? p.saldo : total)} · Falta ${pesos(p.estado === 'apartado' ? p.faltante : 0)}`),
     h('div', { class: 'accion' }, `Qué sigue: ${queSigue(p)}`),
     h('div', { class: 'botones' }, enlace('Abrir en Pedidos', `/pedidos?folio=${p.folio}`, 'relleno'),
