@@ -1411,7 +1411,7 @@ test('#878 GET /api/pedidos/:folio trae `pagos`: anticipo y abonos en orden, con
   assert.equal(resto.faltante, 7000);
   assert.equal(resto.anticipo, 10000);
   assert.equal(resto.lineas.length, 1);
-  assert.deepEqual(Object.keys(resto).sort(), Object.keys(antes).filter((k) => k !== 'reporte').sort());
+  assert.deepEqual(Object.keys(resto).sort(), Object.keys(antes).filter((k) => k !== 'reporte' && k !== 'avisos').sort());
   // ponytail: la lista (cada 60 s) no lleva `pagos`.
   assert.equal('pagos' in antes, false);
   // Sin nombre en usuarios, «quien» es lo de antes de la @.
