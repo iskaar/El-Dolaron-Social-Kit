@@ -21,7 +21,7 @@ const tel = (n: number) => `+52444000${String(n).padStart(4, '0')}`;
 function montar(abierto = 'si') {
   const { db, env, pedir } = tienda();
   Object.assign(env, { HOST_PORTAL: 'portal.prueba', FIREBASE_PROJECT_ID: 'prueba-firebase',
-    FIREBASE_WEB_API_KEY: 'clave', REFERIDOS_ABIERTO: abierto });
+    FIREBASE_WEB_API_KEY: 'clave', REFERIDOS_ABIERTO: abierto, REFERIDOS_EN_TIENDA: 'si' });
   const fetchOriginal = globalThis.fetch;
   globalThis.fetch = async (_url, options) => {
     const t = JSON.parse(String(options?.body ?? '{}')).idToken as string;
@@ -413,6 +413,10 @@ test('con los referidos cerrados la caja no ofrece el campo, rechaza el código 
     assert.equal((await altaTienda(p, 2)).cuerpo.invitacion, null);
     Object.assign(p.env, { REFERIDOS_ABIERTO: 'si' });
     assert.equal((await p.pedir('/api/socios/legal')).cuerpo.referidos, true);
+    // El portal abierto no basta: sin REFERIDOS_EN_TIENDA la tienda sigue sin código (bases, punto 7).
+    Object.assign(p.env, { REFERIDOS_EN_TIENDA: '' });
+    assert.equal((await p.pedir('/api/socios/legal')).cuerpo.referidos, false);
+    assert.equal((await altaTienda(p, 3, codigoReferido(1))).status, 400);
   } finally { p.cerrar(); }
 });
 
