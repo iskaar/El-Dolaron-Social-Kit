@@ -166,6 +166,7 @@
     <h2 id="h-pagos" tabindex="-1">Pagos</h2>
     <p class="bajada">Lo que se le debe a cada quien. Nadie recibe dinero hasta que alguien confirma el pago.</p>
     <div class="rejilla" id="pagos"></div>
+    <section class="panel" id="p-bajas" hidden><h3>Bajas</h3><p class="nota">Solo gerencia. Págales lo que se les debe o anota lo que devuelvan; el historial se queda.</p><div class="rejilla" id="bajas"></div></section>
     <section class="panel" id="p-historial"><h3>Historial</h3><div id="historial" class="vacio">Toca «Historial» en una persona.</div></section>
   </section>
 
@@ -198,6 +199,7 @@
         <button class="btn pri">Guardar configuración</button>
       </form>
       <p class="nota">Apagado por omisión. El día trabajado manual sigue disponible.</p>
+      <p class="nota" id="solo-gerencia" hidden>Solo gerencia cambia el checador y las reglas del bono.</p>
     </section>
   </section>
 </main>
@@ -316,7 +318,7 @@ function pintarFiltros() {
 /** La tienda con la que sale en el calendario (la suya o la de su cuenta); antes de que llegue, la de su cuenta. */
 const tiendaDe = (e) => calendario?.personas.find((p) => p.id === e.id)?.tienda ?? e.tienda;
 const elegidos = () => empleados.filter((e) => e.activo && (!filtro.tienda || tiendaDe(e) === filtro.tienda) && (!filtro.persona || e.id === filtro.persona));
-const pintarTodo = () => { pintarFiltros(); guardarUrl(); pintarTarjetas(); pintarCalendario(); };
+const pintarTodo = () => { pintarFiltros(); guardarUrl(); pintarTarjetas(); pintarBajas(); pintarCalendario(); };
 
 $('f-tienda').addEventListener('change', (ev) => { filtro = { tienda: ev.target.value, persona: '' }; pintarTodo(); });
 $('f-persona').addEventListener('change', (ev) => { filtro.persona = ev.target.value; pintarTodo(); });
@@ -458,6 +460,9 @@ async function cargar() {
   $('config-bono').elements.tolerancia.value = config.tolerancia_minutos;
   $('config-bono').elements.retardos.value = config.retardos_permitidos;
   $('config-bono').elements.faltas.value = config.faltas_permitidas;
+  // #1264: el servidor es quien lo niega; aquí solo se enseña.
+  for (const n of [$('checador-activo'), ...$('config-bono').elements]) n.disabled = !datos.gerencia;
+  $('solo-gerencia').hidden = datos.gerencia;
   pintarTodo();
 }
 /** Después de guardar algo que cambia días, dinero o personas. */
@@ -483,7 +488,19 @@ function pintarTarjetas() {
       <div class="acciones"><button type="button" class="btn" data-tipo="editar">Editar</button><button type="button" class="btn peligro" data-tipo="baja">Baja</button></div></article>`;
   }).join('') || nadie;
 }
-for (const id of ['pagos', 'personas']) $(id).addEventListener('click', (ev) => {
+/** #1264: las bajas solo llegan del servidor a gerencia. */
+function pintarBajas() {
+  const lista = empleados.filter((e) => !e.activo && (!filtro.tienda || tiendaDe(e) === filtro.tienda));
+  $('p-bajas').hidden = !lista.length;
+  $('bajas').innerHTML = lista.map((e) => {
+    const porCobrar = e.adelantos > 0 || e.debe < 0;
+    return `<article class="panel persona" data-id="${e.id}"><div class="cab"><b>${escapar(e.nombre)}</b><small>Baja${e.debe || e.adelantos ? '' : ' · saldo en cero'}</small></div>
+      <dl class="pares"><dt class="fuerte">Se le debe</dt><dd class="fuerte">${pesos(Math.max(0, e.debe))}</dd><dt>Debe devolver</dt><dd>${pesos(Math.max(0, e.adelantos) + Math.max(0, -e.debe))}</dd></dl>
+      <div class="acciones">${e.debe > 0 ? '<button type="button" class="btn pri" data-tipo="pago">Pagar</button>' : ''}${porCobrar ? '<button type="button" class="btn" data-tipo="cobro">Cobrar</button>' : ''}
+        <button type="button" class="btn" data-tipo="historial">Historial</button></div></article>`;
+  }).join('');
+}
+for (const id of ['pagos', 'personas', 'bajas']) $(id).addEventListener('click', (ev) => {
   const boton = ev.target.closest('[data-tipo]'), empleado = empleados.find((e) => e.id === boton?.closest('[data-id]').dataset.id);
   if (!empleado) return;
   const { tipo } = boton.dataset;
@@ -494,7 +511,7 @@ for (const id of ['pagos', 'personas']) $(id).addEventListener('click', (ev) => 
 
 /* ---------- Acciones: pago, adelanto, día trabajado, quitar día, editar ---------- */
 
-const TITULOS = { pago: 'Pagar a', adelanto: 'Adelanto a', devengo: 'Día trabajado de', ajuste: 'Quitar día de', editar: 'Editar a' };
+const TITULOS = { pago: 'Pagar a', adelanto: 'Adelanto a', devengo: 'Día trabajado de', ajuste: 'Quitar día de', editar: 'Editar a', cobro: 'Lo que devuelve' };
 
 function abrir(empleado, tipo) {
   const esta = actual = { empleado, tipo };
@@ -510,21 +527,24 @@ function abrir(empleado, tipo) {
   f.elements.correo.value = empleado.correo || '';
   f.elements.telefono_socia.placeholder = empleado.cliente_telefono ? `Ligada a ${empleado.cliente_telefono}; vacío = sin cambio` : 'Vacío = sin cambio';
   if (tipo === 'pago') f.elements.importe.value = Math.max(0, empleado.debe) / 100 || '';
-  $('etiqueta-importe').firstChild.textContent = tipo === 'adelanto' ? 'Importe del adelanto ($)' : 'Efectivo que se entrega ($)';
+  if (tipo === 'cobro') f.elements.importe.value = (Math.max(0, empleado.adelantos) + Math.max(0, -empleado.debe)) / 100;
+  $('etiqueta-importe').firstChild.textContent = tipo === 'adelanto' ? 'Importe del adelanto ($)' : tipo === 'cobro' ? 'Lo que devuelve ($)' : 'Efectivo que se entrega ($)';
   const ver = (clase, visible) => f.querySelectorAll(clase).forEach((n) => { n.hidden = !visible; });
   ver('.solo-editar', tipo === 'editar');
   ver('.sin-editar', tipo !== 'editar');
   ver('.solo-devengo', tipo === 'devengo' || tipo === 'ajuste');
-  ver('.con-dinero', tipo === 'pago' || tipo === 'adelanto');
+  ver('.con-dinero', tipo === 'pago' || tipo === 'adelanto' || tipo === 'cobro');
   ver('.solo-pago', tipo === 'pago');
-  ver('.solo-bono', tipo === 'pago' && !!config.checador_activo);
+  ver('.solo-bono', tipo === 'pago' && !!config.checador_activo && !!empleado.activo);
+  // Lo que devuelve no entra al cajón: siempre «Fuera de caja».
+  if (tipo === 'cobro') { f.elements.origen.value = 'fuera'; f.elements.origen.closest('label').hidden = true; }
   mostrarCaja();
   if (tipo === 'pago' || tipo === 'adelanto') cajasPara(empleado);
   resumir();
   $('accion-titulo').textContent = `${TITULOS[tipo]} ${empleado.nombre}`;
   $('accion-error').textContent = '';
   $('accion').showModal();
-  if (tipo === 'pago') api(`/api/nomina/${empleado.id}/periodo`).then((p) => {
+  if (tipo === 'pago' && empleado.activo) api(`/api/nomina/${empleado.id}/periodo`).then((p) => {
     if (actual !== esta) return;   // ya se abrió otra cosa
     f.elements.bono.value = (p.bono_sugerido || 0) / 100;
     f.elements.importe.value = (empleado.debe + (p.bono_sugerido || 0)) / 100;
@@ -553,7 +573,8 @@ function mostrarCaja() {
   const f = $('accion-form');
   $('campo-caja').hidden = f.elements.origen.value !== 'caja' || f.elements.origen.closest('label').hidden;
   // «¿Con qué se pagó?» solo si el pago o adelanto sale de fuera del cajón (#910).
-  $('campo-pagado').hidden = f.elements.origen.value !== 'fuera' || f.elements.origen.closest('label').hidden;
+  $('campo-pagado').hidden = f.elements.origen.value !== 'fuera' || (f.elements.origen.closest('label').hidden && actual?.tipo !== 'cobro');
+  $('campo-pagado').firstChild.textContent = actual?.tipo === 'cobro' ? '¿Con qué lo devolvió?' : '¿Con qué se pagó?';
 }
 
 /** Antes de confirmar un pago: cuánto se le debe, cuánto se abona y cuánto efectivo sale. */

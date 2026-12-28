@@ -17,7 +17,7 @@ const MAX_DIAS = 62;
 interface Persona { id: string; nombre: string; puesto: string; dias: string; pago_dia: number; fecha_ingreso: string; activo: number; tienda: string; ultimo: string | null }
 interface Apunte { empleado_id: string; fecha: string }
 
-export async function calendarioNomina(url: URL, env: Env, ahora = Date.now()): Promise<Response> {
+export async function calendarioNomina(url: URL, env: Env, ahora = Date.now(), verBajas = false): Promise<Response> {
   const desde = url.searchParams.get('desde'), hasta = url.searchParams.get('hasta');
   if (!fechaReal(desde) || !fechaReal(hasta) || desde > hasta || sumarDias(desde, MAX_DIAS) <= hasta) return json({ error: 'Rango inválido.' }, 400);
   const hoy = hoyTienda(ahora);
@@ -32,9 +32,9 @@ export async function calendarioNomina(url: URL, env: Env, ahora = Date.now()): 
       `select e.id, e.nombre, e.puesto, e.dias, e.pago_dia, e.fecha_ingreso, e.activo,
          coalesce(nullif(e.tienda, ''), (select coalesce(nullif(u.tienda, ''), ?3) from usuarios u where u.correo = e.correo and e.correo <> ''), '') as tienda,
          (select max(c.fecha) from nomina_cierres c where c.empleado_id = e.id) as ultimo
-       from empleados e where e.activo = 1 or exists (select 1 from nomina_cierres c where c.empleado_id = e.id and c.fecha between ?1 and ?2)
+       from empleados e where e.activo = 1 or (?4 and exists (select 1 from nomina_cierres c where c.empleado_id = e.id and c.fecha between ?1 and ?2))
        order by e.nombre, e.id`,
-    ).bind(desde, hasta, TIENDA_CENTRAL).all<Persona>(),
+    ).bind(desde, hasta, TIENDA_CENTRAL, verBajas ? 1 : 0).all<Persona>(),
     delRango<{ marca: string; asignado: number; pago_dia: number }>(', x.marca, x.asignado, x.pago_dia', 'nomina_cierres'),
     delRango<{ marca: string; nota: string; por: string; anotado_en: string }>(
       `, x.marca, x.nota, x.anotado_en, coalesce(nullif(u.nombre, ''), x.anotado_por) as por`, 'nomina_dias', 'left join usuarios u on u.correo = x.anotado_por'),
