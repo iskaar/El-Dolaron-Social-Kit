@@ -196,9 +196,10 @@ async function aplicarReporte(env: Env, ctx: ExecutionContext, f: Reporte, monto
 /** Banxico no lo resolvió: el reporte sigue pendiente en /pedidos. Aviso a gerencia (sin clave ni datos del cliente) y a la persona en su chat. Nunca lanza. */
 async function pedirRevision(env: Env, f: { pedido_id: string; folio: number }, estado: keyof typeof NO_CONFIRMADO, origen?: string) {
   const titulo = 'Pago por revisar';
-  const cuerpo = `P-${f.folio} (WhatsApp): ${NO_CONFIRMADO[estado]}. Revísalo en Pedidos: regístralo o recházalo.`;
+  const cuerpo = `P-${f.folio} (WhatsApp): ${NO_CONFIRMADO[estado]}. Revísalo en Avisos: regístralo o recházalo.`;
+  const ruta = `/avisos?ver=P-${f.folio}`;
   try {
-    if (!await pushADuenos(env, titulo, cuerpo, '/pedidos')) await correoADuenos(env, titulo, origen ? `${cuerpo}\n\n${origen}/pedidos` : cuerpo);
+    if (!await pushADuenos(env, titulo, cuerpo, ruta)) await correoADuenos(env, titulo, origen ? `${cuerpo}\n\n${origen}${ruta}` : cuerpo);
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'aviso de pago por revisar fallido', error: String(error) }));
   }
@@ -232,8 +233,9 @@ export async function vencerVerificaciones(env: Env, ahora = Date.now()): Promis
 async function avisarDueno(env: Env, origen: string, monto: number, estado: string) {
   const titulo = 'Transferencia por validar';
   const cuerpo = `${pesos(monto)}: ${estado === 'no_coincide' ? 'el CEP de Banxico no coincide con lo capturado' : 'Banxico no la encontró'}. Valídala a mano en Avisos.`;
+  const ruta = '/avisos?ver=hacer';
   try {
-    if (!await pushADuenos(env, titulo, cuerpo)) await correoADuenos(env, titulo, `${cuerpo}\n\n${origen}/avisos`);
+    if (!await pushADuenos(env, titulo, cuerpo, ruta)) await correoADuenos(env, titulo, `${cuerpo}\n\n${origen}${ruta}`);
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'aviso de transferencia fallido', error: String(error) }));
   }

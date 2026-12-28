@@ -184,7 +184,7 @@ export async function avisarEnMano(env: Env, request: Request, ventaId: string):
   const donde = dondeDe(results[0].tienda, results[0].caja);
   await enviarAviso(env, request, 'Pieza vendida sin existencia',
     `Se vendió${results.length > 1 ? 'eron' : ''} sin existencia suficiente porque el cliente la traía en la mano${donde ? ` (${donde})` : ''}: ${piezas}. Revisa de dónde salió.`,
-    { frase: 'Revísala en', ruta: '/avisos' });
+    { frase: 'Revísala en', ruta: '/avisos?ver=enterarse' });
 }
 
 /** GET /api/ventas-sin-existencia — lo vendido así en los últimos días, para /avisos (solo el dueño por la regla de `permiso()`). Solo lectura. */
@@ -194,9 +194,10 @@ export async function listarEnMano(env: Env): Promise<Response> {
     `select a.id, a.venta_id, a.producto_id, a.codigo, a.nombre, a.cantidad as faltante, a.antes, a.despues, a.razon, a.caja, a.tienda,
        a.ajustado_por as cajero, a.ajustado_en, a.otras, coalesce(v.cancelada, 0) as cancelada
      from conteo_ajustes a left join ventas v on v.id = a.venta_id
-     where a.motivo = '${MOTIVO_AJUSTE}' and a.ajustado_en >= ? order by a.ajustado_en desc limit 200`,
+     where a.motivo = '${MOTIVO_AJUSTE}' and a.ajustado_en >= ?
+       and not exists (select 1 from avisos_vistos s where s.clave = 'en-mano:' || a.id) order by a.ajustado_en desc limit 200`,
   ).bind(desde).all<Record<string, unknown> & { tienda: string; razon: string; cancelada: number }>();
-  return json(results.map((f) => ({ ...f, cancelada: f.cancelada === 1,
+  return json(results.map((f) => ({ ...f, clave: `en-mano:${f.id}`, cancelada: f.cancelada === 1,
     tienda_nombre: esTienda(f.tienda) ? TIENDAS[f.tienda].nombre : f.tienda, razon_texto: MOTIVOS_EN_MANO[f.razon as keyof typeof MOTIVOS_EN_MANO] ?? f.razon })));
 }
 
@@ -213,5 +214,5 @@ export async function avisarReverso(env: Env, request: Request, ventaId: string,
   if (!results.length) return;
   await enviarAviso(env, request, `Revisa la existencia: ${que}`,
     `${que} de una venta que regresa una unidad de ${results.map((r) => `${r.codigo} ${r.nombre}`).join(', ')}. Esta pieza se vendió después con «La tengo en la mano»: revisa la existencia.`,
-    { frase: 'Revísala en', ruta: '/avisos' });
+    { frase: 'Revísala en', ruta: '/avisos?ver=enterarse' });
 }

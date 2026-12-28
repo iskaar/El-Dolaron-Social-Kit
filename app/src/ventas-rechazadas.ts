@@ -51,7 +51,7 @@ export async function reportarRechazo(id: string, request: Request, env: Env, ct
   if (meta.changes) {
     const donde = [caja, esTienda(tienda) ? TIENDAS[tienda].nombre : ''].filter(Boolean).join(', ');
     avisarDueno(env, ctx, request, 'Venta rechazada', `Una venta de ${pesos(total)} (${formaPago}) ya cobrada${donde ? ` en ${donde}` : ''} fue rechazada al sincronizar: ${motivo}`,
-      { frase: 'Revísala en', ruta: '/avisos' });
+      { frase: 'Revísala en', ruta: '/avisos?ver=hacer' });
   }
   return json({ ok: true, registrada: false }, meta.changes ? 201 : 200);
 }

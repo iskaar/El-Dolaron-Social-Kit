@@ -350,9 +350,9 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
       // ponytail: sin marca de «ya avisado», cada notificación repetida de este estado vuelve a avisar. Mejora: columna en la tabla.
       const pedido = await env.DB.prepare('select 1 as x from reembolsos_en_linea where pago_id = ? limit 1').bind(pago.id).first();
       if (pago.estado === 'charged_back' && (pedido || g.pago_id === pago.id))
-        ctx.waitUntil(aGerencia(env, 'Contracargo en Mercado Pago', `El pago ${pago.id} del pedido ${folio} tiene un contracargo. La app no movió existencias ni saldo: revísalo en Mercado Pago.`));
+        ctx.waitUntil(aGerencia(env, 'Contracargo en Mercado Pago', `El pago ${pago.id} del pedido ${folio} tiene un contracargo. La app no movió existencias ni saldo: revísalo en Mercado Pago.`, `/avisos?ver=P-${g.folio}`));
       else if (pago.estado === 'refunded' && !pedido && g.pago_id === pago.id)
-        ctx.waitUntil(aGerencia(env, 'Reembolso hecho en Mercado Pago', `Mercado Pago reembolsó el pago ${pago.id} del pedido ${folio} y la app no lo pidió. No se movieron existencias ni saldo: revisa el pedido.`));
+        ctx.waitUntil(aGerencia(env, 'Reembolso hecho en Mercado Pago', `Mercado Pago reembolsó el pago ${pago.id} del pedido ${folio} y la app no lo pidió. No se movieron existencias ni saldo: revisa el pedido.`, `/avisos?ver=P-${g.folio}`));
       return 'ignorado';
     }
     if (pago.estado !== 'approved') return 'ignorado';
@@ -362,7 +362,7 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
       const marca = await env.DB.prepare(`update pagos_en_linea set avisos_monto = coalesce(avisos_monto, ',') || ?2 || ','
         where pedido_id = ?1 and instr(coalesce(avisos_monto, ','), ',' || ?2 || ',') = 0`).bind(g.pedido_id, pago.id).run();
       if (marca.meta.changes)
-        ctx.waitUntil(aGerencia(env, 'Pago en línea que no cuadra', `El pago ${pago.id} del pedido ${folio} es de ${pesos} ${pago.moneda} y el pedido es de ${pesosExactos(g.esperado)} MXN. No se aplicó: revísalo en Mercado Pago.`));
+        ctx.waitUntil(aGerencia(env, 'Pago en línea que no cuadra', `El pago ${pago.id} del pedido ${folio} es de ${pesos} ${pago.moneda} y el pedido es de ${pesosExactos(g.esperado)} MXN. No se aplicó: revísalo en Mercado Pago.`, `/avisos?ver=P-${g.folio}`));
       return 'ignorado';
     }
 
@@ -376,7 +376,7 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
         .bind(g.pedido_id).all<{ tienda: string; n: number }>();
       const correo = textoCorreo('pago', { folio: g.folio, total: pago.monto, enlace });
       ctx.waitUntil(Promise.all([
-        avisarTiendas(env, results.map(({ tienda, n }) => ({ tienda, titulo: 'Pieza por separar · Pagado en línea',
+        avisarTiendas(env, results.map(({ tienda, n }) => ({ tienda, titulo: 'Pieza por separar · Pagado en línea', ruta: `/avisos?ver=P-${g.folio}`,
           cuerpo: `Separa ${n > 1 ? `${n} piezas` : 'una pieza'} del pedido ${folio}. Se recoge en ${nombreTienda(g.recoge_en)}. WhatsApp del cliente: ${g.telefono}.` }))),
         correoACliente(env, g.correo, correo.asunto, correo.texto),
       ]));
@@ -402,11 +402,11 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
     if (tarde) {
       const correo = textoCorreo('tardio', { folio: g.folio, total: pago.monto, importe: pago.monto, enlace });
       ctx.waitUntil(Promise.all([
-        aGerencia(env, 'Pago tardío: se reembolsa', `Llegó un pago de ${pesos} (pago ${pago.id}) para el pedido ${folio}, que ya había vencido o se canceló. Se reembolsa completo.`),
+        aGerencia(env, 'Pago tardío: se reembolsa', `Llegó un pago de ${pesos} (pago ${pago.id}) para el pedido ${folio}, que ya había vencido o se canceló. Se reembolsa completo.`, `/avisos?ver=P-${g.folio}`),
         correoACliente(env, g.correo, correo.asunto, correo.texto),
       ]));
     } else {
-      ctx.waitUntil(aGerencia(env, 'Pago duplicado: se reembolsa', `El pedido ${folio} recibió un segundo pago de ${pesos} (pago ${pago.id}). Se reembolsa completo; el primero sigue en pie.`));
+      ctx.waitUntil(aGerencia(env, 'Pago duplicado: se reembolsa', `El pedido ${folio} recibió un segundo pago de ${pesos} (pago ${pago.id}). Se reembolsa completo; el primero sigue en pie.`, `/avisos?ver=P-${g.folio}`));
     }
     return 'reembolsado';
   } catch (error) {
@@ -448,7 +448,7 @@ export async function ejecutarReembolsos(env: Env): Promise<number> {
           if (hecho.meta.changes) hechos++;
           else if (await env.DB.prepare('select 1 as x from reembolsos_resueltos where id = ?').bind(r.id).first())
             await aGerencia(env, 'El reembolso sí pasó', `Mercado Pago sí reembolsó ${pesosExactos(r.importe)} del pedido P-${r.folio} mientras lo marcabas como resuelto. `
-              + 'No se lo devuelvas al cliente otra vez.', '/pedidos');
+              + 'No se lo devuelvas al cliente otra vez.', `/avisos?ver=P-${r.folio}`);
           continue;
         }
         const fila = await env.DB.prepare(`update reembolsos_en_linea set intentos = intentos + 1, actualizado_en = ?2,
@@ -458,7 +458,7 @@ export async function ejecutarReembolsos(env: Env): Promise<number> {
           // No invita a reembolsar a mano: la app sigue con su llave, y uno a mano más un reintento que pase devolvería dos veces.
           await aGerencia(env, 'Reembolso fallido', `No se pudo reembolsar ${pesosExactos(r.importe)} del pedido P-${r.folio}. `
             + `La app lo vuelve a intentar sola cada ${HORAS_REINTENTO_FALLIDO} horas. No lo reembolses a mano en Mercado Pago: se podría reembolsar dos veces. `
-            + 'Revisa que la cuenta de Mercado Pago tenga saldo disponible. Si no va a pasar, márcalo como resuelto en Pedidos y después devuélvelo tú.', '/pedidos');
+            + 'Revisa que la cuenta de Mercado Pago tenga saldo disponible. Si no va a pasar, márcalo como resuelto en Pedidos y después devuélvelo tú.', `/avisos?ver=P-${r.folio}`);
       } catch (error) {
         console.error(JSON.stringify({ mensaje: 'reembolso en línea fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
       }
@@ -509,7 +509,7 @@ export async function aplicarSiCompleto(env: Env, ctx: ExecutionContext, pedidoI
     const total = p.subtotal + p.envio;
     if (p.neto !== total) {
       ctx.waitUntil(aGerencia(env, 'Pago en línea que no cuadra',
-        `El pedido P-${p.folio} tiene ${pesosExactos(p.neto)} pagados en línea y suma ${pesosExactos(total)}. No se aplicó: revísalo.`));
+        `El pedido P-${p.folio} tiene ${pesosExactos(p.neto)} pagados en línea y suma ${pesosExactos(total)}. No se aplicó: revísalo.`, `/avisos?ver=P-${p.folio}`));
       return false;
     }
     // El abono, como los de moverPaquete (mismas columnas y mismo JSON); en un envío el ticket lleva su mismo id.
@@ -544,7 +544,7 @@ export async function aplicarSiCompleto(env: Env, ctx: ExecutionContext, pedidoI
     console.error(JSON.stringify({ mensaje: 'aplicar pago en línea fallido', tipo: (error as Error)?.name ?? '' }));
     // ponytail: una falla que se repite avisa en cada corrida del cron (cada 15 min). Mejora: marca de «ya avisado» en pagos_en_linea.
     ctx.waitUntil(aGerencia(env, 'Pago en línea sin registrar', `No se pudo registrar el pago del pedido ${folio === null ? 'en línea' : `P-${folio}`} con sus piezas separadas. `
-      + 'Se reintenta solo cada 15 minutos; si sigue, revísalo.'));
+      + 'Se reintenta solo cada 15 minutos; si sigue, revísalo.', folio === null ? '/avisos?ver=hacer' : `/avisos?ver=P-${folio}`));
     return false;
   }
 }
@@ -620,7 +620,7 @@ export async function marcarFaltante(env: Env, ctx: ExecutionContext, folio: num
       pieza: f.nombre, importe: f.importe });
     ctx.waitUntil(Promise.all([
       ejecutarReembolsos(env),
-      aGerencia(env, 'Pieza no encontrada', `P-${f.folio}: ${f.nombre} (${f.codigo}) no se encontró. La reportó ${quien}.`),
+      aGerencia(env, 'Pieza no encontrada', `P-${f.folio}: ${f.nombre} (${f.codigo}) no se encontró. La reportó ${quien}.`, `/avisos?ver=P-${f.folio}`),
       correoACliente(env, f.correo, correo.asunto, correo.texto),
     ]));
     await aplicarSiCompleto(env, ctx, f.pedido_id);   // nunca lanza
@@ -809,7 +809,7 @@ export async function avisarNoRecogidos(env: Env): Promise<number> {
         if (!marca.meta.changes) continue;
         avisados++;
         await aGerencia(env, 'Pedido pagado sin recoger', `El pedido P-${p.folio} se pagó en línea hace ${DIAS_SIN_RECOGER} días o más y sigue sin recogerse en ${nombreTienda(p.recoge_en)}. `
-          + 'Sus piezas siguen apartadas: no se liberan solas. Decide con el cliente.', '/pedidos');
+          + 'Sus piezas siguen apartadas: no se liberan solas. Decide con el cliente.', `/avisos?ver=P-${p.folio}`);
       } catch (error) {
         console.error(JSON.stringify({ mensaje: 'aviso de pedido sin recoger fallido', tipo: (error as Error)?.name ?? '', error: String(error).slice(0, 200) }));
       }

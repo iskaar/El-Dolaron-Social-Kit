@@ -172,8 +172,8 @@ test('Banxico no la encuentra: tres consultas (al minuto, a los 5 y a los 30 con
   assert.equal(fila(t.db, 'select saldo from pedidos where folio = ?', c.folio).saldo, 0);
   assert.equal(t.correos.length, 1);
   assert.deepEqual([t.correos[0].to, t.correos[0].subject.includes('Pago por revisar')], [DUENO, true]);
-  assert.match(t.correos[0].text, new RegExp(`P-${c.folio} \\(WhatsApp\\): Banxico no encontró la transferencia\\. Revísalo en Pedidos`));
-  assert.match(t.correos[0].text, /https:\/\/caja\.prueba\/pedidos/);
+  assert.match(t.correos[0].text, new RegExp(`P-${c.folio} \\(WhatsApp\\): Banxico no encontró la transferencia\\. Revísalo en Avisos`));
+  assert.match(t.correos[0].text, new RegExp(`https://caja\\.prueba/avisos\\?ver=P-${c.folio}`));
   assert.doesNotMatch(t.correos[0].text, /PRUEBA\d|Carla|442/);   // sin clave, nombre ni teléfono
   assert.deepEqual(t.chat, [`Todavía no pude confirmar con el banco tu pago de P-${c.folio}. El equipo lo revisa y te avisa por este chat.`]);
   assert.deepEqual(await pendientes(t), []);
