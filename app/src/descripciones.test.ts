@@ -4,7 +4,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, DUENO } from './prueba-d1.ts';
 import { conClaude, tipoDeFoto } from './analisis.ts';
-import { MAXIMO_MUESTRAS, procesarDescripciones, revisarDescripcion } from './descripciones.ts';
+import { MAXIMO_MUESTRAS, procesarDescripciones, revisarCaracteristicas, revisarDescripcion } from './descripciones.ts';
 import { descripcionPorDefecto } from './mercadolibre.ts';
 
 const RUTA = '/api/cm/descripciones';
@@ -313,4 +313,64 @@ test('el cliente y Mercado Libre ven solo lo aprobado; una persona no puede pone
   t.db.prepare("insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values ('c@prueba.mx', 'c', 'capturista', 1, 'soledad', '', '')").run();
   t.env.DEV_USUARIO = 'c@prueba.mx';
   assert.equal((await decidir(t, id, '', 'Texto.')).status, 403);
+});
+
+/* ---------- Tarjeta de características (#891) ---------- */
+
+test('revisarCaracteristicas: hasta 5, sin precio ni contacto; de la IA se cae el dato malo, a una persona se le dice', () => {
+  assert.equal(revisarCaracteristicas(['Usa 2 pilas AA.', 'Cuesta $99', '', 'x'.repeat(61), 'Figura nueva', 'a', 'b', 'c', 'd', 'e']), JSON.stringify(['Usa 2 pilas AA', 'a', 'b', 'c', 'd']));
+  assert.equal(revisarCaracteristicas(undefined), '');
+  assert.equal(revisarCaracteristicas(['Figura nueva'], true), '["Figura nueva"]');
+  for (const malos of [['Solo $99'], ['x'.repeat(61)], ['a', 'b', 'c', 'd', 'e', 'f']]) assert.throws(() => revisarCaracteristicas(malos, true), undefined, malos[0]);
+});
+
+test('una llamada escribe texto y datos; la tarjeta solo sale aprobada y con portada, y nunca va a Mercado Libre', async (ctx) => {
+  const t = tienda();
+  const datos = ['Usa dos pilas AA', 'Habla al apretarla'];
+  const cuerpos = claude(ctx, t, () => Response.json({ stop_reason: 'end_turn', usage: { input_tokens: 1000, output_tokens: 250 },
+    content: [{ type: 'text', text: JSON.stringify({ descripcion: TEXTO, caracteristicas: datos }) }] }));
+  const id = await alta(t, 1, { nombre: 'Figura Bluey' });
+  const corrida = (await generar(t)).cuerpo;
+  assert.equal(cuerpos.length, 1);
+  assert.deepEqual(corrida.piezas[0].caracteristicas, datos);
+  assert.deepEqual((await borradores(t)).piezas[0].caracteristicas, datos);
+  const guardado = () => t.db.prepare('select caracteristicas, caracteristicas_estado from productos where id = ?').get(id) as { caracteristicas: string; caracteristicas_estado: string };
+  assert.equal(guardado().caracteristicas_estado, 'borrador');
+  const publico = async (ruta = '/api/catalogo?codigo=ED-900001') => {
+    t.env.HOST_PORTAL = 'caja.prueba';
+    const r = await t.pedirTexto(ruta);
+    t.env.HOST_PORTAL = undefined as never;
+    return r;
+  };
+  const pieza = async () => JSON.parse((await publico()).texto).piezas[0];
+  await t.env.FOTOS.put(`extras/${id}/01.jpg`, new Uint8Array([255, 216, 255, 1]));
+  t.db.prepare("update productos set portada_estado = 'lista' where id = ?").run(id);
+  assert.equal((await pieza()).caracteristicas, undefined, 'un borrador no sale');
+
+  const aprobar = (visto: string[], nuevo: string[]) => t.pedir(`${RUTA}/revisar`, { piezas: [{ id, visto: TEXTO, texto: TEXTO, datos_visto: visto, datos: nuevo }] });
+  assert.equal((await aprobar(['otro'], datos)).cuerpo.fallas.length, 1);
+  assert.equal((await aprobar(datos, ['Solo $99'])).cuerpo.fallas.length, 1);
+  assert.equal((await aprobar(datos, datos)).cuerpo.hechas, 1);
+  assert.equal(guardado().caracteristicas_estado, 'ia');
+  assert.equal((await borradores(t)).total, 0);
+  assert.deepEqual((await pieza()).caracteristicas, datos);
+  assert.match((await pieza()).tarjeta_foto, /\/api\/catalogo\/portada\/ED-900001$/);
+  assert.equal((await publico('/api/catalogo/portada/ED-900001')).status, 200);
+  assert.equal((await t.pedirTexto(`/api/foto/${id}?portada=1`)).status, 200);
+  assert.ok(!descripcionPorDefecto(t.db.prepare('select * from productos where id = ?').get(id) as never).includes('pilas'));
+  assert.deepEqual([...t.env.FOTOS.objetos.keys()].filter((k) => k.startsWith(`extras/${id}/`)), [`extras/${id}/01.jpg`], 'nada nuevo en extras/');
+
+  // Sin portada aprobada no hay tarjeta ni foto de portada.
+  t.db.prepare("update productos set portada_estado = 'revisar' where id = ?").run(id);
+  assert.equal((await pieza()).caracteristicas, undefined);
+  assert.equal((await publico('/api/catalogo/portada/ED-900001')).status, 404);
+  assert.equal((await t.pedirTexto(`/api/foto/${id}?portada=1`)).status, 404);
+
+  // Una persona los corrige; una pantalla vieja que no manda datos no los borra.
+  assert.equal((await aprobar(datos, ['Figura nueva'])).cuerpo.hechas, 1);
+  assert.deepEqual({ ...guardado() }, { caracteristicas: '["Figura nueva"]', caracteristicas_estado: 'persona' });
+  assert.equal((await decidir(t, id, TEXTO, TEXTO)).cuerpo.hechas, 1);
+  assert.equal(guardado().caracteristicas, '["Figura nueva"]');
+  assert.equal((await aprobar(['Figura nueva'], [])).cuerpo.hechas, 1);
+  assert.deepEqual({ ...guardado() }, { caracteristicas: '', caracteristicas_estado: null });
 });

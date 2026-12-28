@@ -421,6 +421,56 @@ export function mesesDe(cobros, ahoraMs) {
     anteriores: [...porMes.values()].filter((m) => m.mes < hoy && m.cobrado > 0).sort((a, b) => (a.mes < b.mes ? 1 : -1)) };
 }
 
+/**
+ * #891: tarjeta de características, cuadrada: la portada a un lado y los datos al otro, tal como están guardados. La dibuja el navegador
+ * (no se guarda ni va a Mercado Libre). COPIA DELIBERADA en site/public/catalogo.js: cambia los dos lados.
+ */
+export function dibujarTarjetaDatos(canvas, foto, logo, datos) {
+  const LADO = 1080, CORTE = 520, MARGEN = 44, VINETA = 36;
+  canvas.width = canvas.height = LADO;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, LADO, LADO);
+  ctx.fillStyle = '#16366B';
+  ctx.fillRect(CORTE, 0, LADO - CORTE, LADO);
+  ctx.imageSmoothingQuality = 'high';
+  const cabe = Math.min((CORTE - 40) / foto.naturalWidth, (LADO - 300) / foto.naturalHeight);
+  const ancho = foto.naturalWidth * cabe, alto = foto.naturalHeight * cabe;
+  ctx.drawImage(foto, (CORTE - ancho) / 2, (LADO - alto) / 2, ancho, alto);
+  ctx.drawImage(logo, 28, LADO - 28 - 240 * logo.naturalHeight / logo.naturalWidth, 240, 240 * logo.naturalHeight / logo.naturalWidth);
+  // La letra se achica hasta que los datos caben enteros.
+  let letra = 46, bloques, total;
+  do {
+    letra -= 2;
+    ctx.font = `700 ${letra}px system-ui, sans-serif`;
+    bloques = datos.map((dato) => partirNombre(ctx, dato, LADO - CORTE - 2 * MARGEN - VINETA, 5));
+    total = bloques.reduce((suma, b) => suma + b.length * letra * 1.25, 0) + (bloques.length - 1) * letra;
+  } while (total > LADO - 2 * MARGEN && letra > 24);
+  ctx.textBaseline = 'top';
+  let y = (LADO - total) / 2;
+  for (const lineas of bloques) {
+    ctx.fillStyle = '#FFD447';
+    ctx.fillRect(CORTE + MARGEN, y + letra * 0.3, letra * 0.4, letra * 0.4);
+    ctx.fillStyle = '#fff';
+    for (const linea of lineas) { ctx.fillText(linea, CORTE + MARGEN + VINETA, y); y += letra * 1.25; }
+    y += letra;
+  }
+  return canvas;
+}
+
+/** La tarjeta de características de una pieza, con la foto de `ruta` (su portada aprobada). */
+export async function lienzoDeDatos(ruta, datos) {
+  const [foto, logo] = await Promise.all([cargarImagen(globalThis.fotoSms ? await globalThis.fotoSms(ruta) : ruta), cargarImagen('/el-dolaron-logo.png')]);
+  return dibujarTarjetaDatos(document.createElement('canvas'), foto, logo, datos);
+}
+
+export async function crearTarjetaDatos(pieza) {
+  const canvas = await lienzoDeDatos(`/api/foto/${pieza.id}?portada=1`, pieza.caracteristicas);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  if (!blob) throw new Error('No se pudo preparar la tarjeta. Intenta otra vez.');
+  return new File([blob], `${pieza.codigo}-datos.jpg`, { type: 'image/jpeg' });
+}
+
 /** Parte el nombre en hasta `lineasMax` líneas que caben en `anchoMax`; recorta con «…». `ctx`: cualquier objeto con measureText. */
 export function partirNombre(ctx, texto, anchoMax, lineasMax) {
   const cabe = (t) => ctx.measureText(t).width <= anchoMax;

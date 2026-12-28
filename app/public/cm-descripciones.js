@@ -38,6 +38,7 @@ function pintar(datos) {
       <h3>${esc(p.nombre)}</h3>
       <small>${esc([p.codigo, p.grado].filter(Boolean).join(' · '))}</small>
       <p${p.error ? ' class="error"' : ''}>${esc(p.error || p.descripcion || 'Sin texto.')}</p>
+      ${p.caracteristicas?.length ? `<ul>${p.caracteristicas.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : ''}
       <small>${miles(p.tokens_entrada)} + ${miles(p.tokens_salida)} tokens · ${dolares(p.costo_usd)}</small>
     </div>
   </article>`).join('');
@@ -107,7 +108,8 @@ async function cargarBorradores(despues = '') {
       <div>
         <h3>${esc(p.nombre)}</h3><small>${esc(p.codigo)}</small>
         <textarea data-i="${i}" maxlength="500" aria-label="Descripción de ${esc(p.nombre)}">${esc(p.descripcion)}</textarea>
-        <label class="quitar"><input type="checkbox" data-quitar="${i}"> Quitar esta descripción</label>
+        <textarea data-datos="${i}" aria-label="Datos de la tarjeta de ${esc(p.nombre)}, uno por renglón" placeholder="Datos de la tarjeta, uno por renglón (hasta 5)">${esc(p.caracteristicas.join('\n'))}</textarea>
+        <label class="quitar"><input type="checkbox" data-quitar="${i}"> Quitar descripción y datos</label>
         <small class="error" id="falla-${esc(p.id)}"></small>
       </div>
     </article>`).join('');
@@ -120,8 +122,12 @@ async function cargarBorradores(despues = '') {
 }
 
 async function aprobar() {
-  const piezas = borradores.map((p, i) => ({ id: p.id, visto: p.descripcion,
-    texto: document.querySelector(`[data-quitar="${i}"]`).checked ? '' : document.querySelector(`textarea[data-i="${i}"]`).value }));
+  const piezas = borradores.map((p, i) => {
+    const quitar = document.querySelector(`[data-quitar="${i}"]`).checked;
+    return { id: p.id, visto: p.descripcion, datos_visto: p.caracteristicas,
+      texto: quitar ? '' : document.querySelector(`textarea[data-i="${i}"]`).value,
+      datos: quitar ? [] : document.querySelector(`textarea[data-datos="${i}"]`).value.split('\n').map((d) => d.trim()).filter(Boolean) };
+  });
   $('btn-aprobar').disabled = true;
   try {
     const r = await pedir({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ piezas }) }, '/revisar');
@@ -141,6 +147,7 @@ async function aprobar() {
       }
       [...$('borradores').children].forEach((tarjeta, i) => {
         tarjeta.querySelector('textarea').dataset.i = i;
+        tarjeta.querySelector('textarea[data-datos]').dataset.datos = i;
         tarjeta.querySelector('input').dataset.quitar = i;
       });
     }

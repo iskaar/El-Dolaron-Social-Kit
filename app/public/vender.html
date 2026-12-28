@@ -390,7 +390,7 @@
 </article></template>
 <script type="module">
 import { CATEGORIAS } from '/categorias.js';
-import { pesos, telefonoInteresado, codigoDeRespuesta, textoWhatsApp, crearTarjeta, compartirTarjetas, descargarTarjetas, enlaceApartar, textoSeguimiento,
+import { pesos, telefonoInteresado, codigoDeRespuesta, textoWhatsApp, crearTarjeta, crearTarjetaDatos, compartirTarjetas, descargarTarjetas, enlaceApartar, textoSeguimiento,
   textoAvisoCliente, enlaceCliente, estadoMia, tableroMias, urgeMia, pasoMia, historiaMia, ESCALONES, comisionMes, escalonDe, avanceEscalon, textoEscalon,
   textoFaltaEscalon, fechaLegible, diaLegible, semanaLegible, nombreMes, horaLegible, tituloLista, tiendaSugerida, notaRecoge, otraLaQuiere } from '/vender.js';
 
@@ -1342,6 +1342,18 @@ async function prepararEnvio(lista) {
       const img = document.createElement('img');
       img.src = url; img.alt = `Tarjeta ${p.codigo} · ${pesos(p.precio)}`;
       $('vista-previa').append(img);
+      // #891: la de características va después de la del precio, nunca primero. WhatsApp admite 10 imágenes: si ya no cabe, se omite.
+      // Si no se puede dibujar, se comparte sin ella.
+      const caben = archivos.length + (envio.length - n - 1) < 10;
+      const datosTarjeta = caben && p.caracteristicas ? await crearTarjetaDatos(p).catch(() => null) : null;
+      if (version !== preparacion || !$('dlg-compartir').open) return;
+      if (datosTarjeta) {
+        archivos.push(datosTarjeta);
+        urls.push(URL.createObjectURL(datosTarjeta));
+        const otra = document.createElement('img');
+        otra.src = urls.at(-1); otra.alt = `Características de ${p.codigo}: ${p.caracteristicas.join('. ')}`;
+        $('vista-previa').append(otra);
+      }
     }
     $('texto-compartir').value = textoWhatsApp(envio);
     $('abrir-wa').href = `https://wa.me/?text=${encodeURIComponent($('texto-compartir').value)}`;

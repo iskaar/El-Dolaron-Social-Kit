@@ -147,6 +147,10 @@ Claude, aunque `/cm` tenga elegido Gemini para el análisis). `app/src/descripci
   pieza se queda sin descripción. Una llamada por pieza (`productos.descripcion_intentos`); si Claude está caído, se reintenta.
 - **Lo que ya existía**: solo con «Llenar» en `/cm`, con el costo estimado antes (medido en la última corrida), máximo 500 por vez y de 20 en 20.
 - **Mercado Libre**: la descripción aprobada va primero en la descripción de las publicaciones nuevas. Las ya publicadas no se reescriben.
+- **Tarjeta de características (#891, migración 136)**: la misma llamada devuelve hasta 5 datos (`productos.caracteristicas`, mismos estados y
+  misma aprobación). La tarjeta (portada a un lado, datos al otro) **la dibuja el navegador** (`dibujarTarjetaDatos`, copiada en el sitio); no
+  se guarda, así que nunca llega a Mercado Libre. Solo con datos aprobados y `portada_estado = 'lista'`. Se ve en la ficha del portal y del
+  sitio debajo de la foto, y en `/vender` se comparte como segunda imagen (hasta 10 imágenes en total).
 
 ## La impresora manda en la etiqueta
 

@@ -20,6 +20,9 @@ const A_LA_VEZ = 5;
 /** Lo más que puede durar una corrida (4 tandas de 23 s y margen). Pasado esto sin terminar, se da por interrumpida y se puede empezar otra. */
 const LIMITE_CORRIDA_MS = 3 * 60_000;
 const MAX_LETRAS = 500;
+/** #891: los datos de la tarjeta de características. */
+const MAX_DATOS = 5;
+const MAX_LETRAS_DATO = 60;
 /** Lo que se estima por pieza mientras no haya una corrida medida en esta instancia (cuenta del plan de #891). */
 const COSTO_ESTIMADO_USD = 0.0003;
 const BORRADORES_POR_PAGINA = 20;
@@ -39,9 +42,12 @@ const INSTRUCCION = [
   'No hables de la condición de la pieza (si es nueva, usada, abierta o en buen estado): eso va aparte.',
   'Sin afirmaciones médicas ni de salud, aunque el empaque las traiga: di solo qué es y cómo se usa.',
   'Sin frases de venta, emojis, signos de exclamación, listas ni comillas.',
-  '\n\nSi no reconoces la pieza, responde con la descripción vacía.',
+  '\n\nAparte, en "caracteristicas", da de 0 a 5 datos concretos de la pieza, cada uno de 40 letras o menos y sin punto final.',
+  'Valen las mismas reglas: lo que no conste en los datos o no se vea en la foto no se escribe. Si no hay ninguno, lista vacía.',
+  '\n\nSi no reconoces la pieza, responde con la descripción vacía y la lista vacía.',
 ].join(' ');
-const ESQUEMA = { type: 'object', properties: { descripcion: { type: 'string' } }, required: ['descripcion'], additionalProperties: false } as const;
+const ESQUEMA = { type: 'object', properties: { descripcion: { type: 'string' }, caracteristicas: { type: 'array', items: { type: 'string' } } },
+  required: ['descripcion', 'caracteristicas'], additionalProperties: false } as const;
 
 /** Lo que el texto nunca lleva (Issue #723). El modelo ya tiene la instrucción; esto lo asegura, y un texto que cae aquí no se guarda. */
 // La condición se revisa en todos los grados, también en A: el grado puede bajar después y el texto ya estaría escrito.
@@ -61,6 +67,28 @@ export function revisarDescripcion(bruta: unknown, persona = false): string {
   if (falla) throw new Error(`Se descartó: ${falla[1]}.`);
   return texto;
 }
+
+/**
+ * Los datos como se guardan: lista JSON de hasta 5, o '' si no hay. De la IA se descarta el dato que rompa una regla y se queda lo demás;
+ * a una persona se le dice cuál no pasa.
+ */
+export function revisarCaracteristicas(bruta: unknown, persona = false): string {
+  const datos: string[] = [];
+  for (const uno of Array.isArray(bruta) ? bruta : []) {
+    if (!String(uno ?? '').trim()) continue;
+    try {
+      const texto = revisarDescripcion(uno, persona).replace(/\.+$/, '');
+      if (texto.length > MAX_LETRAS_DATO) throw new Error(`Cada dato lleva hasta ${MAX_LETRAS_DATO} letras.`);
+      datos.push(texto);
+    } catch (e) {
+      if (persona) throw e;
+    }
+  }
+  if (persona && datos.length > MAX_DATOS) throw new Error(`Son ${MAX_DATOS} datos como máximo.`);
+  return datos.length ? JSON.stringify(datos.slice(0, MAX_DATOS)) : '';
+}
+/** Lo guardado, como lista. */
+export const listaDeDatos = (guardado: unknown): string[] => (guardado ? JSON.parse(String(guardado)) as string[] : []);
 
 interface Pieza {
   id: string; nombre: string; marca: string; categoria: string; talla: string | null; estado_fisico: string; foto_key: string;
@@ -82,14 +110,15 @@ function datosDePieza(p: Pieza): string {
 }
 
 /** Una llamada al modelo con la foto propia de la pieza. `uso` se llena aunque el texto no sirva: esos tokens también se cobran. */
-async function escribirDescripcion(env: Env, p: Pieza, uso: Uso): Promise<string> {
+async function escribirDescripcion(env: Env, p: Pieza, uso: Uso): Promise<{ texto: string; datos: string }> {
   const foto = await env.FOTOS.get(p.foto_key);
   if (!foto) throw new Error('No se encontró la foto.');
   const bruto = await conClaude(base64(await foto.arrayBuffer()), env, INSTRUCCION, ESQUEMA, datosDePieza(p), (u) => {
     uso.entrada = u.input_tokens;
     uso.salida = u.output_tokens;
   });
-  return revisarDescripcion((bruto as { descripcion?: unknown } | null)?.descripcion);
+  const r = bruto as { descripcion?: unknown; caracteristicas?: unknown } | null;
+  return { texto: revisarDescripcion(r?.descripcion), datos: revisarCaracteristicas(r?.caracteristicas) };
 }
 
 /* ---------- Las muestras ---------- */
@@ -113,15 +142,15 @@ async function leerMuestras(env: Env) {
   const base = { maximo: MAXIMO_MUESTRAS, precio_millon_usd: PRECIO_MILLON_USD, pendientes, costo_pieza_usd: COSTO_ESTIMADO_USD };
   if (!fila) return { ...base, corrida: null, en_curso: false, piezas: [], total: { con_texto: 0, tokens_entrada: 0, tokens_salida: 0, costo_usd: 0 } };
   const c = JSON.parse(fila.valor) as Corrida;
-  const { results } = await env.DB.prepare(`select id, codigo, nombre, estado_fisico, descripcion from productos
+  const { results } = await env.DB.prepare(`select id, codigo, nombre, estado_fisico, descripcion, caracteristicas from productos
     where id in (select json_extract(value, '$.id') from json_each(?))`).bind(JSON.stringify(c.piezas))
-    .all<{ id: string; codigo: string | null; nombre: string; estado_fisico: string; descripcion: string }>();
+    .all<{ id: string; codigo: string | null; nombre: string; estado_fisico: string; descripcion: string; caracteristicas: string }>();
   const porId = new Map(results.map((p) => [p.id, p]));
   const suma = c.piezas.reduce((t, p) => ({ entrada: t.entrada + p.entrada, salida: t.salida + p.salida }), { entrada: 0, salida: 0 });
   const piezas = c.piezas.map((p) => {
     const pieza = porId.get(p.id);
     return { id: p.id, codigo: pieza?.codigo ?? '', nombre: pieza?.nombre ?? 'Pieza eliminada', grado: nombreEstado(pieza?.estado_fisico ?? 'nuevo'),
-      descripcion: p.error ? '' : pieza?.descripcion ?? '', error: p.error, tokens_entrada: p.entrada, tokens_salida: p.salida, costo_usd: costoUsd(p) };
+      descripcion: p.error ? '' : pieza?.descripcion ?? '', caracteristicas: p.error ? [] : listaDeDatos(pieza?.caracteristicas), error: p.error, tokens_entrada: p.entrada, tokens_salida: p.salida, costo_usd: costoUsd(p) };
   });
   const cobradas = c.piezas.filter((p) => p.entrada > 0).length;
   if (cobradas) base.costo_pieza_usd = costoUsd({ entrada: suma.entrada / cobradas, salida: suma.salida / cobradas });
@@ -154,7 +183,7 @@ async function elegirPendientes(env: Env, limite: number, desde = ''): Promise<P
     .bind(desde, limite).all<Pieza>()).results;
 }
 
-interface Resultado { uso: Uso; texto: string; error: string | null; proveedor: boolean }
+interface Resultado { uso: Uso; texto: string; datos: string; error: string | null; proveedor: boolean }
 
 /**
  * Pide el texto de una pieza. Antes de llamar la marca como pedida: el cron, el botón y un doble toque no la cobran dos veces.
@@ -163,9 +192,9 @@ interface Resultado { uso: Uso; texto: string; error: string | null; proveedor: 
 async function pedirDescripcion(env: Env, p: Pieza): Promise<Resultado | null> {
   const { meta } = await env.DB.prepare("update productos set descripcion_intentos = 1 where id = ? and descripcion_intentos = 0 and descripcion = ''").bind(p.id).run();
   if (!meta.changes) return null;
-  const r: Resultado = { uso: { entrada: 0, salida: 0 }, texto: '', error: null, proveedor: false };
+  const r: Resultado = { uso: { entrada: 0, salida: 0 }, texto: '', datos: '', error: null, proveedor: false };
   try {
-    r.texto = await escribirDescripcion(env, p, r.uso);
+    Object.assign(r, await escribirDescripcion(env, p, r.uso));
   } catch (e) {
     r.error = (e instanceof Error ? e.message : String(e)).slice(0, 200);
     r.proveedor = fallaDelProveedor(e);
@@ -176,7 +205,10 @@ async function pedirDescripcion(env: Env, p: Pieza): Promise<Resultado | null> {
 
 /** Lo que se guarda del resultado. Lo que ya tenga texto (de una persona o de otra corrida) no se pisa, ni cuenta como edición de inventario. */
 function guardado(env: Env, id: string, r: Resultado) {
-  if (r.texto) return [env.DB.prepare("update productos set descripcion = ?, descripcion_estado = 'borrador' where id = ? and descripcion = ''").bind(r.texto, id)];
+  if (r.texto) return [
+    env.DB.prepare("update productos set descripcion = ?, descripcion_estado = 'borrador' where id = ? and descripcion = ''").bind(r.texto, id),
+    ...(r.datos ? [env.DB.prepare("update productos set caracteristicas = ?, caracteristicas_estado = 'borrador' where id = ? and caracteristicas = ''").bind(r.datos, id)] : []),
+  ];
   return r.proveedor ? [env.DB.prepare('update productos set descripcion_intentos = 0 where id = ?').bind(id)] : [];
 }
 
@@ -256,40 +288,50 @@ async function generarMuestras(request: Request, env: Env, correo: string): Prom
 /** Una página de borradores, lo más nuevo primero. `despues` = `fila` de la última que ya se vio. */
 async function leerBorradores(env: Env, url: URL): Promise<Response> {
   const despues = Number(url.searchParams.get('despues')) || Number.MAX_SAFE_INTEGER;
+  const porAprobar = "(descripcion_estado = 'borrador' or caracteristicas_estado = 'borrador') and estado_analisis <> 'descartado'";
   const [cuenta, pagina] = await Promise.all([
-    env.DB.prepare("select count(*) as n from productos where descripcion_estado = 'borrador' and estado_analisis <> 'descartado'").first<{ n: number }>(),
-    env.DB.prepare(`select rowid as fila, id, codigo, nombre, descripcion from productos
-      where descripcion_estado = 'borrador' and estado_analisis <> 'descartado' and rowid < ? order by rowid desc limit ?`)
-      .bind(despues, BORRADORES_POR_PAGINA).all(),
+    env.DB.prepare(`select count(*) as n from productos where ${porAprobar}`).first<{ n: number }>(),
+    env.DB.prepare(`select rowid as fila, id, codigo, nombre, descripcion, caracteristicas from productos
+      where ${porAprobar} and rowid < ? order by rowid desc limit ?`).bind(despues, BORRADORES_POR_PAGINA).all<Record<string, unknown>>(),
   ]);
-  return json({ total: cuenta?.n ?? 0, piezas: pagina.results });
+  return json({ total: cuenta?.n ?? 0, piezas: pagina.results.map((p) => ({ ...p, caracteristicas: listaDeDatos(p.caracteristicas) })) });
 }
 
-/** Una decisión de gerencia sobre lo que vio: aprobar (igual), corregir (otro texto) o quitar (texto vacío). Devuelve el motivo si no se pudo. */
-async function decidir(env: Env, id: string, visto: string, texto: string): Promise<string | null> {
-  let nuevo = texto.trim();
-  if (nuevo && nuevo !== visto) {
-    try { nuevo = revisarDescripcion(nuevo, true); } catch (e) { return (e as Error).message; }
-  }
-  // `descripcion = visto`: nadie aprueba un texto que no alcanzó a leer. Sin cambios sigue siendo de la IA ('ia'); corregido, de la persona.
-  const cambio = nuevo
-    ? env.DB.prepare(`update productos set descripcion_estado = case when descripcion <> ?1 then 'persona' when descripcion_estado = 'borrador' then 'ia' else descripcion_estado end,
-        descripcion = ?1, descripcion_intentos = 1 where id = ?2 and descripcion = ?3`).bind(nuevo, id, visto)
-    : env.DB.prepare("update productos set descripcion = '', descripcion_estado = null, descripcion_intentos = 1 where id = ? and descripcion = ?").bind(id, visto);
-  return (await cambio.run()).meta.changes ? null : 'La descripción cambió mientras la revisabas. Vuelve a abrirla.';
+interface Decision { id: string; visto: string; texto: string; datos_visto?: string[]; datos?: string[] }
+
+/** El estado de una columna según su valor nuevo (`?n`): sin cambios sigue siendo de la IA ('ia'); corregido, de la persona. */
+const estadoDe = (columna: string, n: string) => `case when ${n} is null then ${columna}_estado when ${n} = '' then null when ${columna} <> ${n} then 'persona'
+  when ${columna}_estado = 'borrador' then 'ia' else ${columna}_estado end`;
+
+/** Una decisión de gerencia sobre lo que vio: aprobar (igual), corregir (otro texto) o quitar (vacío). Devuelve el motivo si no se pudo. */
+async function decidir(env: Env, d: Decision): Promise<string | null> {
+  let texto = d.texto.trim();
+  // Sin `datos` (una pantalla vieja en caché) los datos se quedan como están.
+  const vistos = d.datos_visto?.length ? JSON.stringify(d.datos_visto) : '';
+  let datos: string | null = d.datos === undefined ? null : d.datos.length ? JSON.stringify(d.datos) : '';
+  try {
+    if (texto && texto !== d.visto) texto = revisarDescripcion(texto, true);
+    if (datos && datos !== vistos) datos = revisarCaracteristicas(d.datos, true);
+  } catch (e) { return (e as Error).message; }
+  // `= visto`: nadie aprueba algo que no alcanzó a leer. Las expresiones del `set` ven la fila de antes.
+  const { meta } = await env.DB.prepare(`update productos set descripcion_estado = ${estadoDe('descripcion', '?1')}, descripcion = ?1,
+      caracteristicas_estado = ${estadoDe('caracteristicas', '?2')}, caracteristicas = coalesce(?2, caracteristicas), descripcion_intentos = 1
+    where id = ?3 and descripcion = ?4 and (?2 is null or caracteristicas = ?5)`).bind(texto, datos, d.id, d.visto, vistos).run();
+  return meta.changes ? null : 'La descripción cambió mientras la revisabas. Vuelve a abrirla.';
 }
 
 async function revisar(request: Request, env: Env): Promise<Response> {
   const cuerpo = await request.json().catch(() => null) as { piezas?: unknown } | null;
-  const piezas = Array.isArray(cuerpo?.piezas) ? cuerpo.piezas as { id?: unknown; visto?: unknown; texto?: unknown }[] : [];
+  const piezas = Array.isArray(cuerpo?.piezas) ? cuerpo.piezas as Partial<Record<keyof Decision, unknown>>[] : [];
+  const lista = (v: unknown) => v === undefined || (Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string'));
   if (!piezas.length || piezas.length > BORRADORES_POR_PAGINA
-    || !piezas.every((p) => typeof p?.id === 'string' && UUID.test(p.id) && typeof p.visto === 'string' && typeof p.texto === 'string')) {
+    || !piezas.every((p) => typeof p?.id === 'string' && UUID.test(p.id) && typeof p.visto === 'string' && typeof p.texto === 'string' && lista(p.datos) && lista(p.datos_visto))) {
     return json({ error: `Manda de 1 a ${BORRADORES_POR_PAGINA} piezas con su texto.` }, 400);
   }
   let hechas = 0;
   const fallas: { id: string; error: string }[] = [];
-  for (const p of piezas as { id: string; visto: string; texto: string }[]) {
-    const error = await decidir(env, p.id, p.visto, p.texto);
+  for (const p of piezas as Decision[]) {
+    const error = await decidir(env, p);
     if (error) fallas.push({ id: p.id, error }); else hechas += 1;
   }
   return json({ hechas, fallas });
@@ -298,7 +340,7 @@ async function revisar(request: Request, env: Env): Promise<Response> {
 /**
  * /api/cm/descripciones, solo gerencia (rutaCm ya lo revisó).
  * GET: la última corrida, cuántas piezas faltan y el costo por pieza. POST {corrida: uuid}: 20 muestras; con `llenar: n`, n de lo que ya existe.
- * GET /borradores: lo que falta aprobar. POST /revisar {piezas: [{id, visto, texto}]}: aprobar, corregir o quitar.
+ * GET /borradores: lo que falta aprobar. POST /revisar {piezas: [{id, visto, texto, datos_visto, datos}]}: aprobar, corregir o quitar.
  */
 export async function rutaDescripciones(request: Request, env: Env, correo: string): Promise<Response> {
   const url = new URL(request.url);
