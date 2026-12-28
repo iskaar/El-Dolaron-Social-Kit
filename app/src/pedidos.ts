@@ -974,7 +974,7 @@ async function cancelarSuyo(folio: number, env: Env, ctx: ExecutionContext, vend
 
 /** Un movimiento tiene ID del navegador y contenido fijo: una respuesta perdida no cobra ni aparta dos veces. */
 async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Request,
-  env: Env, ctx: ExecutionContext, correo: string, terminal: string, cajaFija?: string): Promise<Response> {
+  env: Env, ctx: ExecutionContext, correo: string, terminal: string, cajaFija?: string, deOtra = false): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
   if (!UUID.test(id)) return json({ error: 'Identificador inválido.' }, 400);
@@ -1067,7 +1067,7 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
       // #1161: solo una transferencia con la clave del reporte, o la que se guarda desde «Registrar pago» (`acepta_reporte`). Un abono en
       // efectivo, con tarjeta o con otra clave no da por llegada la transferencia reportada: el reporte sigue por revisar.
       ...(transf?.ok ? [env.DB.prepare(`update pagos_reportados set estado = 'aceptado', revisado_por = ?, revisado_en = ?, movimiento_id = ?
-        where pedido_id = ? and estado = 'pendiente' and (? = 1 or clave_rastreo = ?)`).bind(correo, ahora, id, pedido.id, cuerpo.acepta_reporte === true ? 1 : 0, transf.clave)] : []),
+        where pedido_id = ? and estado = 'pendiente' and (? = 1 or clave_rastreo = ?)`).bind(correo, ahora, id, pedido.id, cuerpo.acepta_reporte === true && !deOtra ? 1 : 0, transf.clave)] : []),
       ...(tipo === 'pieza' ? [
         env.DB.prepare(`insert into pedido_lineas (pedido_id, producto_id, cantidad, precio, tienda, separada_en, separada_por) values (?, ?, ?, ?, ?, ?, ?)
           on conflict (pedido_id, producto_id) do update set cantidad = cantidad + excluded.cantidad`)
@@ -1243,6 +1243,23 @@ const deOtraTienda = (env: Env, folio: number, tienda: string) => env.DB.prepare
    where folio = ? and not ${deTienda(tienda)}`).bind(folio).first<FilaPedido>();
 
 /**
+ * #1258: cualquier tienda recibe un abono. Lo mínimo del apartado para cobrarlo e imprimir su comprobante: sin teléfono, sin pagos
+ * anteriores, sin caja ni quién lo levantó. Con las mismas condiciones que el abono (`moverPaquete`).
+ */
+async function paraAbonar(env: Env, folio: number): Promise<Response> {
+  const p = await pedidoPor(env, 'folio = ?', folio);
+  if (!p) return json({ error: 'El pedido no existe.' }, 404);
+  const enLinea = await sinPagoAplicado(env, p);
+  if (enLinea) return json({ error: enLinea }, 409);
+  if (p.estado !== 'apartado' || p.liquidado_en || (String(p.vence_en) <= new Date().toISOString()
+    && !await env.DB.prepare(`select 1 as x where ${hayReportePendiente('?')}`).bind(p.id).first()))
+    return json({ error: 'El paquete ya no está abierto o venció. Actualiza la lista.' }, 409);
+  const { folio: f, estado, entrega, envio, cliente, saldo, faltante, subtotal, vence_en, liquidado_en, recoge_en_nombre, viernes_envio } = p;
+  return json({ pedido: { folio: f, estado, entrega, envio, cliente, telefono: '', saldo, faltante, subtotal, vence_en, liquidado_en, recoge_en_nombre,
+    viernes_envio, lineas: p.lineas.map(({ codigo, nombre, precio, cantidad }) => ({ codigo, nombre, precio, cantidad })) } });
+}
+
+/**
  * #1161 (VEN-04): el pedido que levanta el personal en /pedidos (p. ej. «Apartar» desde Interesados) cierra las anotaciones abiertas de
  * esas piezas con ese mismo teléfono, como ya pasa cuando aparta la revendedora. Las de revendedoras no se tocan: son suyas.
  * Si falla, el pedido ya quedó: la anotación se descarta a mano como siempre.
@@ -1277,9 +1294,11 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
     if (metodo === 'GET') return listarPedidos(env, gerencia, tienda);
     return json({ error: 'Metodo no permitido.' }, 405);
   }
-  // #920: la tienda se comprueba antes de leer o escribir nada.
+  // #1258: consultar para abonar y abonar no dependen de la tienda del pedido; el dinero entra a la caja de la sesión (`cajaDe`).
+  if (m[2] === 'abonos' && metodo === 'GET') return paraAbonar(env, folio);
+  // #920: lo demás comprueba la tienda antes de leer o escribir nada.
   const ajeno = gerencia ? null : await deOtraTienda(env, folio, tienda);
-  if (ajeno) {
+  if (ajeno && !(m[2] === 'abonos' && metodo === 'POST')) {
     const vigente = ajeno.estado !== 'apartado' && ajeno.saldo > 0 && ajeno.saldo_vence_en > new Date().toISOString();
     if (m[2] === undefined && metodo === 'GET' && vigente) {
       // Saldo a favor de un pedido cancelado o vencido: solo lo que la caja necesita para cobrarlo y el nombre para confirmar quien lo gasta.
@@ -1307,7 +1326,7 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
   } else if (m[2] === 'validar-entrega') {
     if (metodo === 'POST') return validarEntrega(folio, request, env, correo);   // #1118
   } else if (m[2] === 'piezas' || m[2] === 'abonos') {
-    if (metodo === 'POST') return moverPaquete(folio, m[2] === 'piezas' ? 'pieza' : 'abono', request, env, ctx, correo, tienda);
+    if (metodo === 'POST') return moverPaquete(folio, m[2] === 'piezas' ? 'pieza' : 'abono', request, env, ctx, correo, tienda, undefined, !!ajeno);
   } else if (metodo === 'PUT') {
     return guardarGuia(folio, request, env);
   }

@@ -852,6 +852,15 @@ const botonWa = (p, texto, etiqueta) => `<a class="boton chico wa" target="_blan
 /* #1161: un folio que ya no está en la lista (vendido, vencido o cancelado sin saldo) se pide al servidor y se ve de solo lectura. */
 const ESTADOS = { apartado: 'Apartado', vendido: 'Vendido', cancelado: 'Cancelado', vencido: 'Vencido' };
 let folioBuscado = null;
+function ajenoHtml(p) {
+  return `<div class="pedido">
+    <div class="cabeza"><span class="folio">P-${p.folio}</span><span><b>${escapar(p.cliente)}</b></span></div>
+    <div class="piezas">${escapar(piezasDe(p))}</div>
+    <div><b>Apartado de otra tienda: se recoge en ${escapar(p.recoge_en_nombre)}.</b> Aquí solo se recibe el abono, en tu caja.</div>
+    <div>Pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))} · Falta ${pesos(p.faltante)} · Vence el ${fecha(p.vence_en)}</div>
+    ${p.faltante > 0 ? `<div class="botones"><button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button></div>` : ''}
+  </div>`;
+}
 function pedidoBuscadoHtml(p) {
   const nombre = escapar(ESTADOS[p.estado] ?? p.estado);
   const cuando = p.estado === 'apartado' ? `vence el ${fecha(p.vence_en)}` : p.actualizado_en ? `desde el ${fecha(p.actualizado_en)}` : '';
@@ -870,15 +879,18 @@ async function buscarFolio(busca, hayResultados) {
   folioBuscado = folio;
   if (folio === null) { $('buscado').innerHTML = ''; return; }
   $('buscado').innerHTML = `<p class="nota">Buscando P-${folio}…</p>`;
-  let r, cuerpo;
+  let r, cuerpo, otro = null;
   try {
     r = await fetch(`/api/pedidos/${folio}`);
     cuerpo = await r.json().catch(() => ({}));
+    if (r.status === 403) otro = await paraAbonar(folio);
   } catch {
     r = null;
   }
   if (folioBuscado !== folio) return;   // ya se busca otra cosa
+  ajeno = otro;
   $('buscado').innerHTML = !r ? `<p class="aviso error">Sin red: no se pudo buscar P-${folio}.</p>`
+    : otro ? ajenoHtml(otro)
     : r.ok && cuerpo.pedido ? pedidoBuscadoHtml(cuerpo.pedido)
     : `<p class="aviso error">${escapar(r.status === 404 ? `No existe el pedido P-${folio}.` : cuerpo.error ?? `No se pudo leer P-${folio}.`)}</p>`;
 }
@@ -1245,12 +1257,18 @@ $('dlg-cancelar-si').addEventListener('click', async () => {
 const CLAVE_MOVIMIENTO = 'pedido-movimiento-pendiente';
 let movimiento = null;
 let moviendo = false;
+let ajeno = null;   // #1258: el apartado de otra tienda que está a la vista, para recibirle un abono
+const pedidoDe = (folio) => pedidos.find((x) => x.folio === folio) ?? (ajeno?.folio === folio ? ajeno : undefined);
+const paraAbonar = async (folio) => {
+  const r = await fetch(`/api/pedidos/${folio}/abonos`);
+  return r.ok ? (await r.json()).pedido : null;
+};
 try {
   movimiento = JSON.parse(localStorage.getItem(CLAVE_MOVIMIENTO) ?? 'null');
 } catch { decir('aviso-lista', 'No se pudo leer el movimiento pendiente. Revisa la memoria del navegador antes de cobrar.', 'error'); }
 $('recuperar-movimiento').hidden = !movimiento;
 
-const faltanteDe = () => pedidos.find((x) => x.folio === movimiento?.folio)?.faltante;
+const faltanteDe = () => pedidoDe(movimiento?.folio)?.faltante;
 /** Lo que dice el botón de guardar (#878): el importe cuando es válido, para ver qué se va a registrar antes de tocarlo. */
 function etiquetaGuardar() {
   if (movimiento?.cuerpo) return 'Reintentar el mismo movimiento';
@@ -1273,7 +1291,7 @@ function resumenMover() {
 
 function abrirMovimiento(folio, tipo, reporte = null) {
   if (moviendo) return;
-  const p = pedidos.find((x) => x.folio === folio);
+  const p = pedidoDe(folio);
   if (!movimiento && !p) return;
   $('recibo').hidden = true;
   // #1161: `reporte` = se abrió con «Registrar pago»: solo ese abono (por transferencia) da por llegado el pago reportado.
@@ -1336,7 +1354,7 @@ $('mover-todo').addEventListener('click', () => {
   pintarGuardar();
   $('mover-importe').focus();
 });
-for (const lista of ['lista-envios', 'lista-apartados']) $(lista).addEventListener('click', (e) => {
+for (const lista of ['lista-envios', 'lista-apartados', 'buscado']) $(lista).addEventListener('click', (e) => {
   const boton = e.target.closest('button[data-mover]');
   if (boton) abrirMovimiento(Number(boton.dataset.mover), boton.dataset.tipo);
   const registrar = e.target.closest('button[data-registrar]');
@@ -1419,16 +1437,23 @@ $('form-mover').addEventListener('submit', async (e) => {
   if (r.ok) pagosVistos.delete(intento.folio);   // la lista de «Ver pagos» de ese folio ya cambió: se vuelve a pedir al abrirla
   decir('aviso-lista', r.ok ? `Movimiento de P-${intento.folio} registrado.${datos.viernes_envio ? ` Liquidado: viernes ${fecha(datos.viernes_envio + 'T12:00:00-06:00')}.` : ''} ${avisoExcedente(datos.excedente_transferencia)}`.trim() : datos.error, r.ok ? 'ok' : 'error');
   await cargarLista();
+  // #1258: el de otra tienda no está en la lista; se vuelve a pedir (ya liquidado, se completa con lo que respondió el abono) y se repinta.
+  if (r.ok && intento.tipo === 'abono' && !pedidos.some((x) => x.folio === intento.folio)) {
+    const alDia = await paraAbonar(intento.folio).catch(() => null);
+    const antes = ajeno?.folio === intento.folio ? ajeno : null;
+    ajeno = alDia ?? (antes && { ...antes, saldo: datos.liquidado_en ? totalDe(antes) : datos.saldo, faltante: datos.faltante, liquidado_en: datos.liquidado_en, viernes_envio: datos.viernes_envio });
+    if (antes) $('buscado').innerHTML = alDia ? ajenoHtml(alDia) : '';
+  }
   if (r.ok && intento.tipo === 'abono') mostrarRecibo(intento.folio, intento.cuerpo.importe, intento.cuerpo.forma_pago);
   await cargarCatalogo();
 });
 /** Tras guardar un abono (#878): lo que lleva pagado el cliente y el recibo por WhatsApp, con el pedido ya refrescado. */
 function mostrarRecibo(folio, importe, forma) {
-  const p = pedidos.find((x) => x.folio === folio);
+  const p = pedidoDe(folio);
   $('recibo-texto').textContent = textoRecibo(folio, p, importe);
-  $('recibo-wa').hidden = !p;
+  $('recibo-wa').hidden = !p?.telefono;   // #1258: de otra tienda no se ve el teléfono
   // Sin pedido no queda enlace: el href del recibo anterior sería de otro cliente.
-  if (p) $('recibo-wa').href = enlaceWhatsApp(p.telefono, mensajeAbono(p, importe));
+  if (p?.telefono) $('recibo-wa').href = enlaceWhatsApp(p.telefono, mensajeAbono(p, importe));
   else $('recibo-wa').removeAttribute('href');
   const nota = 'En efectivo: guarda el abono en el cajón; ábrelo con «Abrir cajón» en la caja.';
   $('recibo-cajon').textContent = forma === 'efectivo' ? nota : '';

@@ -1002,7 +1002,7 @@ export const ESCENARIOS = [
     palabras: ['abono', 'pago parcial', 'pagar poco a poco', 'anticipo adicional', 'envío', 'paquete'],
     pasos: [
       'Toca «Apartados», arriba: se abre «Pedidos por WhatsApp».',
-      'Busca el pedido por su folio P-N en «Apartados» (para recoger) o en «Por enviar». Si hay muchos, escribe el folio, el nombre o el teléfono en el buscador «Busca por folio, nombre o teléfono».',
+      'Busca el pedido por su folio P-N en «Apartados» (para recoger) o en «Por enviar». Si hay muchos, escribe el folio, el nombre o el teléfono en el buscador «Busca por folio, nombre o teléfono». Si el apartado es de otra tienda no sale en tu lista: escribe su folio (P-N) en «Busca por folio, nombre o teléfono». Sale «Apartado de otra tienda: se recoge en» y la tienda; confirma el nombre con el cliente. Aquí solo se recibe el abono, en tu caja: la pieza se entrega donde dice.',
       'Toca «Recibir abono».',
       'Elige la «Forma de pago». Con transferencia no se escribe el abono: sube la «Foto del comprobante (llena la clave, el monto y el banco)», compara «Clave de rastreo», «Monto transferido ($)» y «Banco de donde sale», y lee el renglón «Se registra un abono de». Con efectivo o tarjeta, escribe el «Abono recibido ($)»: abre vacío a propósito; si el cliente paga todo lo que falta, toca «Todo lo que falta».',
       'Revisa el botón de guardar: dice el importe que se va a registrar («Guardar abono de»). Tócalo.',
@@ -1013,7 +1013,7 @@ export const ESCENARIOS = [
     pantalla: 'pedidos',
     textos: [['caja', 'Apartados'], 'Pedidos por WhatsApp', 'WhatsApp: recordar', 'WhatsApp: escribirle', 'Sin aviso automático, escríbeles:', 'No le llegó', 'Apartados', 'Por enviar', 'Recibir abono', 'Abono recibido ($)', 'Forma de pago', 'Foto del comprobante (llena la clave, el monto y el banco)', 'Clave de rastreo', 'Monto transferido ($)', 'Banco de donde sale', 'Se registra un abono de',
       'El excedente se resuelve a mano con gerencia', 'Guardar', 'En efectivo, el cajón se abre solo si la impresora está lista; si no, ábrelo desde /caja.', 'los abonos no lo alargan',
-      'Busca por folio, nombre o teléfono', 'Todo lo que falta', 'Guardar abono de', 'WhatsApp: mandar recibo', 'Imprimir comprobante', 'Ver pagos', 'Pagado completo: entrégalo en la caja con P-'],
+      'Busca por folio, nombre o teléfono', 'Todo lo que falta', 'Guardar abono de', 'WhatsApp: mandar recibo', 'Imprimir comprobante', 'Ver pagos', 'Pagado completo: entrégalo en la caja con P-', 'Apartado de otra tienda: se recoge en', 'Aquí solo se recibe el abono, en tu caja.'],
   },
   {
     id: 'entregar-pedido', categoria: 'apartados', titulo: 'Entregar un pedido apartado (P-17)',
