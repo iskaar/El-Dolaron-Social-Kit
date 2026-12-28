@@ -3,7 +3,7 @@
  * describen; las reglas son estas:
  *
  * - Todo socio tiene codigo DOL para invitar (#1145).
- * - Quien se une al portal con el codigo de un referente recibe 50 D (30 dias).
+ * - Quien se une (portal, o alta en la tienda desde #1265) con el codigo de un referente recibe 50 D (30 dias).
  * - Al cobrarle una compra con al menos $150 en dinero, el nuevo y el referente
  *   reciben 25 D cada uno (12 meses, desde la medianoche siguiente).
  * - Cada referente admite hasta 10 personas por mes, hora de la tienda (tambien en SQL:
@@ -60,7 +60,7 @@ type Sentencia = D1PreparedStatement;
  * Registro con codigo, para el mismo batch que crea el socio: la fila de referidos (o del
  * piloto, sin referente) y los 50 D.
  */
-export function sentenciasDeAlta(env: Env, p: { nuevoId: string; referenteId: string | null; ahora: Date }): Sentencia[] {
+export function sentenciasDeAlta(env: Env, p: { nuevoId: string; referenteId: string | null; ahora: Date; autor?: string }): Sentencia[] {
   const iso = p.ahora.toISOString();
   const lote = crypto.randomUUID();
   return [
@@ -72,7 +72,7 @@ export function sentenciasDeAlta(env: Env, p: { nuevoId: string; referenteId: st
       values (?, ?, 'referido', null, ?, ?, ?, ?, ?)`)
       .bind(lote, p.nuevoId, D_ALTA, D_ALTA, iso, new Date(p.ahora.getTime() + DIAS_ALTA * 86_400_000).toISOString(), iso),
     env.DB.prepare(`insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
-      values (?, ?, null, 'alta_referido', ?, 'portal', ?)`).bind(p.nuevoId, lote, D_ALTA, iso),
+      values (?, ?, null, 'alta_referido', ?, ?, ?)`).bind(p.nuevoId, lote, D_ALTA, p.autor ?? 'portal', iso),
   ];
 }
 
