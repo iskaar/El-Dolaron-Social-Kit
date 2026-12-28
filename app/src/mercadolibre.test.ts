@@ -2993,3 +2993,59 @@ test('conciliar (#1116): un artículo que ML no deja leer no cambia nada; con 42
     }
   });
 });
+
+/* ---------- grado B después de publicada como «nuevo» (#1266) ---------- */
+
+const pubDe = (t: Tienda, id: string) => t.db.prepare('select estado, ultimo_error from ml_publicaciones where producto_id = ?').get(id) as { estado: string; ultimo_error: string };
+const aGradoB = (t: Tienda, id: string) => t.db.prepare("update productos set estado_fisico = 'danado' where id = ?").run(id);
+const enLista = async (t: Tienda) => (await t.pedir('/api/ml/piezas?filtro=publicadas')).cuerpo.piezas[0].publicacion;
+
+test('#1266 «nuevo» que pasa a grado B: se pausa sola, dice por qué y no se reactiva ni se vuelve a publicar sola', () => conML(async (t) => {
+  const id = pieza(t);
+  await publicarPieza(t, id);
+  const item = [...t.sim.items.values()][0];
+  aGradoB(t, id);
+  assert.match((await enLista(t)).ultimo_error, /grado B.*sigue publicada como nueva/, 'visible antes de conciliar');
+
+  await conciliarPublicaciones(t.env);
+  assert.equal(item.status, 'paused');
+  assert.equal(pubDe(t, id).estado, 'pausada');
+  assert.match(pubDe(t, id).ultimo_error, /grado B y estaba publicada como nueva.*finaliza/);
+
+  assert.equal((await t.pedir(`/api/ml/reactivar/${id}`, {})).status, 409);
+  item.status = 'active';   // alguien la reactiva en ML
+  await conciliarPublicaciones(t.env);
+  assert.equal(item.status, 'paused');
+  assert.equal(t.sim.de('POST', /^\/items$/).length, 1, 'no se vuelve a publicar sola');
+}));
+
+test('#1266 si la pausa falla se dice en pantalla y se reintenta', () => conML(async (t) => {
+  const id = pieza(t);
+  await publicarPieza(t, id);
+  const item = [...t.sim.items.values()][0];
+  aGradoB(t, id);
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => l.metodo === 'PUT' ? { status: 500, cuerpo: { message: 'internal', error: 'internal_error', status: 500 } } : responder(l);
+  await conciliarPublicaciones(t.env);
+  assert.equal(pubDe(t, id).estado, 'activa');
+  assert.match(pubDe(t, id).ultimo_error, /no se pudo pausar.*se reintenta/i);
+  t.sim.responder = responder;
+  await conciliarPublicaciones(t.env);
+  assert.deepEqual([item.status, pubDe(t, id).estado], ['paused', 'pausada']);
+}));
+
+test('#1266 la publicada como «Usado» no se toca; la pausada por venta de una «nuevo» ya no vuelve sola con existencias', () => conML(async (t) => {
+  const { id: usada } = await publicarUsada(t);
+  await conciliarPublicaciones(t.env);
+  assert.deepEqual([pubDe(t, usada).estado, pubDe(t, usada).ultimo_error], ['activa', '']);
+
+  const id = pieza(t, { nombre: 'Falda' });
+  await publicarPieza(t, id);
+  t.db.prepare('update productos set stock = 0 where id = ?').run(id);
+  await conciliarPublicaciones(t.env);
+  aGradoB(t, id);
+  t.db.prepare('update productos set stock = 3 where id = ?').run(id);
+  await confirmarEnPiso(t, id);
+  await conciliarPublicaciones(t.env);
+  assert.equal(pubDe(t, id).estado, 'pausada');
+}));

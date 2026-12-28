@@ -603,6 +603,11 @@ interface FilaPublicacion {
   permalink: string; ultimo_error: string; publicado_en: string; actualizado_en: string;
 }
 
+// #1266: la pieza pasó a grado B pero su publicación salió como «nuevo» (usada = 0).
+const AVISO_POR_PAUSAR = 'La pieza pasó a grado B y sigue publicada como nueva: se pausa sola. Si no cambia, páusala en Mercado Libre.';
+const AVISO_PAUSADA_B = 'Pausada: la pieza pasó a grado B y estaba publicada como nueva. Para venderla como «Usado», finaliza esta publicación en Mercado Libre y usa «Volver a publicar».';
+const nuevaDeGradoB = (f: { estado_fisico?: string; usada?: number | null }) => f.estado_fisico === 'danado' && !f.usada;
+
 const leerPublicacion = (env: Env, productoId: string) => env.DB.prepare(
   `select producto_id, ml_item_id, estado, precio_ml, categoria_id, permalink, ultimo_error, publicado_en, actualizado_en
    from ml_publicaciones where producto_id = ?`,
@@ -837,7 +842,7 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
   const { results } = await env.DB.prepare(
     `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, p.estado_fisico, p.stock, p.existencia_confirmada_en,
             m.producto_id as m_id, m.ml_item_id, m.estado, m.precio_ml, m.permalink, m.ultimo_error, m.actualizado_en,
-            m.visitas_7d, m.visitas_actualizado_en, m.sub_status, m.tags,
+            m.visitas_7d, m.visitas_actualizado_en, m.sub_status, m.tags, m.usada,
             (select coalesce(sum(v.cantidad), 0) from ml_ventas v
               where v.ml_item_id = m.ml_item_id and v.estado <> 'cancelada' and v.recibido_en >= ?) as ventas_7d
      from productos p left join ml_publicaciones m on m.producto_id = p.id
@@ -855,7 +860,7 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
       existencia_confirmada_en: f.existencia_confirmada_en,
       publicacion: f.m_id === null ? null : {
         ml_item_id: f.ml_item_id, estado: f.estado, precio_ml: f.precio_ml, permalink: f.permalink,
-        ultimo_error: f.ultimo_error, actualizado_en: f.actualizado_en,
+        ultimo_error: f.ultimo_error || (f.estado === 'activa' && nuevaDeGradoB(f) ? AVISO_POR_PAUSAR : ''), actualizado_en: f.actualizado_en,
         // #637: null = aun sin lectura de ML (distinto de 0 visitas).
         visitas_7d: f.visitas_7d, visitas_actualizado_en: f.visitas_actualizado_en, ventas_7d: f.ventas_7d,
         sub_status: f.sub_status ? String(f.sub_status).split(',') : [], tags: tagsDe(f.tags),
@@ -1707,12 +1712,12 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
   // medias (publicando hace mas de 2 min) y uno sin articulo en ML pueden repetirse.
   const ahora = new Date().toISOString();
   const { meta } = await env.DB.prepare(
-    `insert into ml_publicaciones (producto_id, estado, actualizado_en) values (?, 'publicando', ?)
-     on conflict (producto_id) do update set estado = 'publicando', ml_item_id = null, ultimo_error = '', actualizado_en = excluded.actualizado_en
+    `insert into ml_publicaciones (producto_id, estado, actualizado_en, usada) values (?, 'publicando', ?, ?)
+     on conflict (producto_id) do update set estado = 'publicando', ml_item_id = null, ultimo_error = '', actualizado_en = excluded.actualizado_en, usada = excluded.usada
      where (ml_publicaciones.estado = 'error' and ml_publicaciones.ml_item_id is null)
         or ml_publicaciones.estado = 'cerrada'
         or (ml_publicaciones.estado = 'publicando' and ml_publicaciones.actualizado_en < ?)`,
-  ).bind(id, ahora, new Date(Date.now() - 120_000).toISOString()).run();
+  ).bind(id, ahora, usado ? 1 : 0, new Date(Date.now() - 120_000).toISOString()).run();
   if (!meta.changes) return json({ error: 'Esta pieza ya está publicada (o se está publicando).' }, 409);
 
   let itemId = '';
@@ -1838,11 +1843,14 @@ async function cambiarEstado(env: Env, id: string, accion: 'pausar' | 'reactivar
   if (!ID_PIEZA.test(id)) return json({ error: 'La pieza no existe.' }, 404);
   const pub = await leerPublicacion(env, id);
   if (!pub?.ml_item_id) return json({ error: 'Esta pieza no está publicada en Mercado Libre.' }, 404);
-  const pieza = await env.DB.prepare('select stock, existencia_confirmada_en, estado_fisico from productos where id = ?').bind(id).first<{ stock: number; existencia_confirmada_en: string | null; estado_fisico: string }>();
+  const pieza = await env.DB.prepare(`select stock, existencia_confirmada_en, estado_fisico,
+    (select usada from ml_publicaciones where producto_id = productos.id) as usada from productos where id = ?`)
+    .bind(id).first<{ stock: number; existencia_confirmada_en: string | null; estado_fisico: string; usada: number | null }>();
   const validos = accion === 'pausar' ? ['activa'] : ['pausada', 'pausada_por_venta', 'vendida'];
   if (!validos.includes(pub.estado)) return json({ error: `No se puede ${accion} una publicación en estado «${pub.estado}».` }, 409);
   // #733: la caducada (D) nunca se vuelve a ofrecer.
   if (accion === 'reactivar' && pieza?.estado_fisico === 'caducado') return json({ error: 'La pieza está caducada (grado D): no se reactiva en Mercado Libre.' }, 409);
+  if (accion === 'reactivar' && pieza && nuevaDeGradoB(pieza)) return json({ error: AVISO_PAUSADA_B }, 409);
   if (accion === 'reactivar' && !((pieza?.stock ?? 0) > 0)) return json({ error: 'La pieza no tiene existencias.' }, 409);
   const piso = accion === 'reactivar' ? faltaPiso(pieza!.stock, pieza!.existencia_confirmada_en, 'reactivarla') : null;
   if (piso) return json({ error: piso }, 409);
@@ -1917,9 +1925,9 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
   if (filtro.itemIds) { condiciones.push(`m.ml_item_id in (${unidos(filtro.itemIds)})`); valores.push(...filtro.itemIds); }
   if ((filtro.productoIds && !filtro.productoIds.length) || (filtro.itemIds && !filtro.itemIds.length)) return;
   const { results: filas } = await env.DB.prepare(
-    `select m.producto_id, m.ml_item_id, m.estado, m.sub_status, m.tags, p.stock, p.existencia_confirmada_en, p.estado_fisico
+    `select m.producto_id, m.ml_item_id, m.estado, m.sub_status, m.tags, m.usada, m.ultimo_error, p.stock, p.existencia_confirmada_en, p.estado_fisico
      from ml_publicaciones m join productos p on p.id = m.producto_id where ${condiciones.join(' and ')}`,
-  ).bind(...valores).all<{ producto_id: string; ml_item_id: string; estado: string; sub_status: string | null; tags: string | null; stock: number; existencia_confirmada_en: string | null; estado_fisico: string }>();
+  ).bind(...valores).all<{ producto_id: string; ml_item_id: string; estado: string; sub_status: string | null; tags: string | null; usada: number; ultimo_error: string; stock: number; existencia_confirmada_en: string | null; estado_fisico: string }>();
   if (filas.length === 0) return;   // nada publicado: ni siquiera se pide token
 
   const poner = (productoId: string, estado: string, error = '') => env.DB.prepare(
@@ -1949,6 +1957,13 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
           // #733: la D nunca se ofrece ni se reactiva sola; si ML la tenía activa (o el dueño la reactivó allá), se pausa.
           if (ml.status === 'active') await poner_ml({ status: 'paused' });
           if (f.estado !== 'pausada' && f.estado !== 'vendida') await poner(f.producto_id, 'pausada', 'Pieza caducada (grado D): no se reactiva.');
+        } else if (nuevaDeGradoB(f)) {
+          // #1266: publicada como «nuevo» y ya es grado B: se pausa (también si alguien la reactiva allá). No se vuelve a publicar sola.
+          // D1 guarda la intención (grado y `usada`): si ML falla, la siguiente corrida reintenta.
+          if (ml.status === 'active') await poner_ml({ status: 'paused' });
+          if (!(f.estado === 'vendida' && f.stock <= 0) && !(f.estado === 'pausada' && f.ultimo_error === AVISO_PAUSADA_B)) {
+            await poner(f.producto_id, 'pausada', AVISO_PAUSADA_B);
+          }
         } else if (f.stock <= 0) {
           if (f.estado === 'activa' || f.estado === 'error') {
             if (ml.status === 'active') await poner_ml({ status: 'paused' });
@@ -1976,7 +1991,8 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
         }
       } catch (error) {
         await env.DB.prepare('update ml_publicaciones set ultimo_error = ? where producto_id = ?')
-          .bind((error instanceof ErrorML ? error.detalle : String(error)).slice(0, 500), f.producto_id).run();
+          .bind(((nuevaDeGradoB(f) ? 'Pasó a grado B y no se pudo pausar; se reintenta sola. ' : '')
+            + (error instanceof ErrorML ? error.detalle : String(error))).slice(0, 500), f.producto_id).run();
       }
     }
   }
@@ -2886,7 +2902,7 @@ async function publicarUnaDelLote(
   const ahora = new Date().toISOString();
   const { meta } = await env.DB.prepare(
     `insert into ml_publicaciones (producto_id, estado, actualizado_en) values (?, 'publicando', ?)
-     on conflict (producto_id) do update set estado = 'publicando', ml_item_id = null, ultimo_error = '', actualizado_en = excluded.actualizado_en
+     on conflict (producto_id) do update set estado = 'publicando', ml_item_id = null, ultimo_error = '', actualizado_en = excluded.actualizado_en, usada = 0
      where (ml_publicaciones.estado = 'error' and ml_publicaciones.ml_item_id is null)
         or ml_publicaciones.estado = 'cerrada'
         or (ml_publicaciones.estado = 'publicando' and ml_publicaciones.actualizado_en < ?)`,
