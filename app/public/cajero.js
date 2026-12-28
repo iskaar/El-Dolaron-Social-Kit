@@ -5,18 +5,27 @@
 // bloquea hasta que un cajero elige su nombre y escribe su PIN; cada llamada a
 // /api/ lleva su token en `x-cajero`. Una hora sin tocar teclado ni pantalla
 // (el lector de codigos cuenta como teclado) la vuelve a bloquear.
+//
+// #1255 (Isaac, 27/12): sin servidor no se bloquea, porque el PIN lo revisa el
+// servidor y la caja se quedaria sin vender. El bloqueo queda pendiente y entra
+// en cuanto conteste; esas ventas quedan a nombre del ultimo que firmo.
 (() => {
   const LLAVE = 'cajero-en-turno';
   const ACTIVIDAD = 'cajero-actividad';   // compartida entre pestañas: usar /socios mantiene viva /caja
   const INACTIVIDAD = 60 * 60_000;        // Isaac, 28/09: una hora
+  const ANTERIOR = 'cajero-anterior';     // el turno que habia al bloquear: es el que sigue si no hay servidor
+  const PENDIENTE = 'cajero-bloqueo-pendiente';
 
   const leer = () => { try { return JSON.parse(localStorage.getItem(LLAVE)); } catch { return null; } };
   const guardar = (s) => { try { s ? localStorage.setItem(LLAVE, JSON.stringify(s)) : localStorage.removeItem(LLAVE); } catch { /* sin memoria */ } };
   const tocar = () => { try { localStorage.setItem(ACTIVIDAD, String(Date.now())); } catch { /* idem */ } };
   const ultima = () => { try { return Number(localStorage.getItem(ACTIVIDAD)) || Date.now(); } catch { return Date.now(); } };
+  const anterior = () => { try { return JSON.parse(localStorage.getItem(ANTERIOR)); } catch { return null; } };
+  const pendiente = () => { try { return !!localStorage.getItem(PENDIENTE); } catch { return false; } };
+  const marcarPendiente = (si) => { try { si ? localStorage.setItem(PENDIENTE, '1') : localStorage.removeItem(PENDIENTE); } catch { /* idem */ } };
   const escapar = (t) => String(t ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
-  let requiere = false;
+  let requiere = null;   // null: /api/yo no ha contestado (pantalla abierta sin red)
   const original = window.fetch.bind(window);
   window.fetch = async (recurso, opciones = {}) => {
     const s = leer();
@@ -29,6 +38,34 @@
     if (r.status === 401 && (await r.clone().json().catch(() => ({}))).pin) { requiere = true; bloquear(); }
     return r;
   };
+
+  // La misma regla con la que caja.html manda una venta a la cola sin red: no contesta, 5xx o una respuesta que no es de la tienda.
+  // navigator.onLine no sirve: dice que hay red aunque el servidor no llegue.
+  async function hayServidor() {
+    try {
+      const r = await original('/api/cajeros', { signal: AbortSignal.timeout(5000) });
+      await r.json();
+      return r.status < 500;
+    } catch { return false; }
+  }
+
+  let revisando = false;
+  async function revisar() {
+    if (revisando || requiere === false || !leer() || (!pendiente() && Date.now() - ultima() <= INACTIVIDAD)) return;
+    revisando = true;
+    marcarPendiente(true);   // se apunta antes de preguntar: usar la caja mientras tanto no lo borra
+    if (await hayServidor()) await salir();
+    revisando = false;
+  }
+
+  // El bloqueo ya estaba puesto cuando se fue el servidor: sigue el ultimo cajero, con el bloqueo pendiente.
+  function seguirSinRed() {
+    guardar(anterior());
+    marcarPendiente(true);
+    tocar();
+    dialogo.close();
+    document.getElementById('codigo')?.focus();
+  }
 
   let dialogo;
   function armar() {
@@ -45,6 +82,9 @@
         border: 1px solid #d5dbe5; border-radius: 10px; }
       #cajero-otro { margin-top: 10px; background: none; border: 0; color: #16366B; text-decoration: underline; cursor: pointer; font-size: 15px; }
       #cajero-aviso { min-height: 20px; color: #D72B32; margin-top: 8px; font-size: 15px; }
+      #cajero-sin-red { width: 100%; margin-top: 10px; padding: 14px; font-size: 17px; font-weight: 700; border-radius: 12px;
+        border: 2px solid #D72B32; background: #fff; color: #D72B32; cursor: pointer; }
+      #cajero-sin-red[hidden] { display: none; }
       .cajero-turno { border: 1px solid #FFD447; background: transparent; color: #FFD447; border-radius: 8px; padding: 5px 12px;
         font-size: 13px; cursor: pointer; }`;
     document.head.append(estilo);
@@ -56,7 +96,8 @@
         <input id="cajero-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN de 6 dígitos">
         <button type="button" id="cajero-otro">← Otro cajero</button>
       </form>
-      <div id="cajero-aviso" role="alert"></div>`;
+      <div id="cajero-aviso" role="alert"></div>
+      <button type="button" id="cajero-sin-red" hidden></button>`;
     dialogo.addEventListener('cancel', (e) => e.preventDefault());   // Esc no la quita
     document.body.append(dialogo);
 
@@ -69,6 +110,16 @@
       $('cajero-lista').hidden = false;
     };
     $('cajero-otro').addEventListener('click', lista);
+    $('cajero-sin-red').addEventListener('click', async () => {
+      if (await hayServidor()) return dialogo.mostrarLista();   // ya volvio: se entra con PIN
+      seguirSinRed();
+    });
+    dialogo.ofrecerSinRed = async () => {
+      const a = anterior();
+      if (!a || await hayServidor()) return;
+      $('cajero-sin-red').textContent = `Sin internet: seguir como ${a.nombre || a.correo}`;
+      $('cajero-sin-red').hidden = false;
+    };
     $('cajero-lista').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-correo]');
       if (!b) return;
@@ -96,8 +147,9 @@
         tocar();
         location.reload();   // la pantalla arranca de cero a nombre de quien entro (su caja, sus datos)
       } catch (error) {
-        $('cajero-aviso').textContent = error.message || 'Sin conexión.';
+        $('cajero-aviso').textContent = error instanceof TypeError ? 'Sin conexión.' : error.message || 'Sin conexión.';
         $('cajero-pin').value = '';
+        await dialogo.ofrecerSinRed();
       } finally {
         $('cajero-pin').disabled = false;
         $('cajero-pin').focus();
@@ -106,19 +158,26 @@
     dialogo.mostrarLista = async () => {
       lista();
       $('cajero-aviso').textContent = '';
+      $('cajero-sin-red').hidden = true;
       try {
-        const cajeros = await (await original('/api/cajeros')).json();
+        const r = await original('/api/cajeros', { signal: AbortSignal.timeout(5000) });
+        if (!r.ok) throw new Error();
+        const cajeros = await r.json();
         $('cajero-lista').innerHTML = cajeros.length
           ? cajeros.map((c) => `<button type="button" data-correo="${escapar(c.correo)}">${escapar(c.nombre || c.correo)}</button>`).join('')
           : '<p>Nadie tiene PIN todavía. Gerencia lo pone en Cuentas.</p>';
       } catch {
         $('cajero-aviso').textContent = 'Sin conexión: no se puede entrar.';
+        await dialogo.ofrecerSinRed();
       }
     };
   }
 
   function bloquear() {
+    const s = leer();
+    if (s) { try { localStorage.setItem(ANTERIOR, JSON.stringify(s)); } catch { /* idem */ } }
     guardar(null);
+    marcarPendiente(false);
     armar();
     if (!dialogo.open) { dialogo.showModal(); dialogo.mostrarLista(); }
   }
@@ -136,7 +195,7 @@
   Promise.all([window.fetch('/api/yo').then((r) => r.json()), listo]).then(([{ usuario, cajero }]) => {
     const roles = usuario?.roles ?? [];
     requiere = roles.includes('computadora') && !roles.includes('cajero') && !roles.includes('dueno');
-    if (!requiere) return;
+    if (!requiere) return marcarPendiente(false);
     if (!cajero) return bloquear();
     guardar({ ...leer(), ...cajero });
     const boton = document.createElement('button');
@@ -145,10 +204,17 @@
     boton.textContent = `${cajero.nombre} · Cambiar cajero`;
     boton.addEventListener('click', salir);
     document.querySelector('header')?.append(boton);
-  }).catch(() => { /* sin red: sigue quien estaba; al volver la red, un 401 bloquea */ });
+    revisar();   // se recargo con un bloqueo pendiente
+  }).catch(() => {
+    // Sin red: sigue quien estaba. Si la pantalla se habia bloqueado, el ultimo cajero, con el bloqueo pendiente.
+    if (!leer() && anterior()) { guardar(anterior()); marcarPendiente(true); }
+  });
 
-  for (const evento of ['keydown', 'pointerdown']) addEventListener(evento, tocar, true);
+  // Con un bloqueo pendiente, el primer toque o escaneo ya pregunta si volvio el servidor: no hay que esperar al reloj.
+  for (const evento of ['keydown', 'pointerdown']) addEventListener(evento, () => { if (pendiente()) revisar(); tocar(); }, true);
+  addEventListener('online', () => { if (dialogo?.open) dialogo.mostrarLista(); else if (pendiente()) revisar(); });
+  addEventListener('offline', () => { if (dialogo?.open) dialogo.ofrecerSinRed(); });
   tocar();
   // Dentro de un marco (alta de socio en la caja, #820) el reloj lo lleva la pantalla de arriba: dos relojes mostrarian dos PIN.
-  if (window === window.top) setInterval(() => { if (requiere && leer() && Date.now() - ultima() > INACTIVIDAD) salir(); }, 60_000);
+  if (window === window.top) setInterval(revisar, 60_000);
 })();
