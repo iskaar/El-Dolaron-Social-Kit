@@ -1247,7 +1247,8 @@ const pintarCerrarSesion = (yo) => {
 // la del cajero que entro con su PIN (Issue #112).
 fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda, tienda_nombre }) => {
   pintarCerrarSesion({ usuario, cajero });
-  cuentaQueCobra = (cajero ?? usuario)?.correo ?? '';
+  // #1255: la computadora de caja sin cajero (bloqueada) no firma; si se sigue sin internet, manda el turno guardado.
+  if (cajero || !usuario?.roles?.includes('computadora')) cuentaQueCobra = (cajero ?? usuario)?.correo ?? '';
   $('cola-revision').hidden = !['capturista', 'dueno'].some((r) => usuario?.roles?.includes(r));   // #1161: /admin es de captura; a la caja la regresaba aquí
   // La tienda y sus cajas las decide el servidor por la cuenta de esta computadora (#793). Una respuesta de una version
   // anterior del servidor no trae `cajas`: se queda la lista conocida.
