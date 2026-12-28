@@ -96,6 +96,7 @@ declare global {
     REINAUG_TIENDAS?: string;
     /** Referidos (#489, #597): 'si' da código a todo socio del portal. Ausente = apagado. */
     REFERIDOS_ABIERTO?: string;
+    REFERIDOS_EN_TIENDA?: string;
     /** Bot de grupos de WhatsApp (#1159): 'si' lo enciende; ausente = apagado. Solo se cambia desde /cm; el catálogo público lo publica como `bot_grupos_activo`. */
     BOT_GRUPOS_ACTIVO?: string;
     /** Emisión de vales anónimos: ausente = apagada, requiere bases finales. */

@@ -206,8 +206,12 @@ export async function socioConSaldo(env: Env, cliente: FilaCliente) {
 export const grupoDeAlta = (tienda: string) =>
   esTienda(tienda) ? { tienda, nombre: TIENDAS[tienda].nombre, url: `https://eldolaron.com/g/${tienda}/alta` } : null;
 
-/** #1265: el alta de la tienda acepta y muestra códigos de referido con el programa abierto y la promoción iniciada, como el portal. */
-export const referidosEnCaja = (env: Env) => programaActivo(env) && promocionIniciada(env, new Date());
+/**
+ * #1265: el alta de la tienda acepta y muestra códigos de referido con el programa abierto y la promoción iniciada, como el portal.
+ * Además pide REFERIDOS_EN_TIENDA='si': las bases publicadas (punto 7) todavía dicen que el código solo vale en el portal, así que
+ * en producción queda apagado hasta que el abogado apruebe la línea nueva (decisión de Isaac, 28/12/2026).
+ */
+export const referidosEnCaja = (env: Env) => env.REFERIDOS_EN_TIENDA === 'si' && programaActivo(env) && promocionIniciada(env, new Date());
 
 /** Lo que la bienvenida dice del código del socio nuevo; null con el programa cerrado. */
 const invitacionDe = (env: Env, numero: number) => referidosEnCaja(env)
