@@ -297,6 +297,9 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
 export async function recibirAvisoMP(ruta: string, request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   if (!mpActivo(env) || !(await iguales(ruta, env.MP_RUTA_NOTIFICACIONES!))) return json({ error: 'Ruta no encontrada.' }, 404);
   const { searchParams } = new URL(request.url);
+  // Cada aviso llega también en el formato viejo (IPN: `?topic=payment|merchant_order&id=…`), con una firma que no se valida con la clave de
+  // Webhooks. El que cuenta es el de Webhooks: este se acusa sin leerlo ni hacer nada, para que Mercado Pago no lo reenvíe durante días.
+  if (searchParams.has('topic') && !searchParams.has('data.id')) return json({ ok: true });
   const cuerpo = await request.json().catch(() => null) as { type?: unknown; data?: { id?: unknown } } | null;
   const id = searchParams.get('data.id') ?? String(cuerpo?.data?.id ?? '');
   if (!await firmaValida(env, request, id)) return json({ error: 'Firma inválida.' }, 401);
