@@ -356,3 +356,69 @@ test('portal: el consentimiento SMS es texto (sin casilla) y el registro usa una
   assert.match(html, /Acumulas 10 Dolarones por cada \$100 de compra/);
   assert.match(js, /acepta_bases:\$\('acepta'\)\.checked,\s*declara_mayor_edad:\$\('acepta'\)\.checked/);
 });
+
+// #1265: el alta de la tienda acepta el mismo código, con las mismas reglas del portal.
+const altaTienda = (p: ReturnType<typeof montar>, n: number, codigo?: string, id = crypto.randomUUID()) =>
+  p.pedir('/api/socios', { id, nombre: 'Cliente', telefono: tel(n).slice(3), acepta_bases: true, declara_mayor_edad: true,
+    ...(codigo === undefined ? {} : { referido_codigo: codigo }) });
+
+test('alta en la tienda con código: mismos 50 D y premio por compra; reintentar no paga dos veces', async () => {
+  const p = montar();
+  try {
+    const quien = await p.referente(1);
+    const id = crypto.randomUUID();
+    const nuevo = await altaTienda(p, 2, codigoReferido(quien.numero).toLowerCase(), id);
+    assert.equal(nuevo.status, 201);
+    assert.equal(nuevo.cuerpo.referido_otorgado, 50_00);
+    assert.equal(nuevo.cuerpo.disponible, 50_00);
+    assert.deepEqual(nuevo.cuerpo.invitacion, { codigo: codigoReferido(nuevo.cuerpo.numero), alta: 50_00, premio: 25_00, minimo_compra: 150_00 });
+    const reintento = await altaTienda(p, 2, codigoReferido(quien.numero), id);
+    assert.equal(reintento.status, 200);
+    assert.equal(p.lotes(id).length, 1);
+    assert.equal(p.estado(id).estado, 'pendiente');
+    const autor = p.db.prepare(`select autor from dolarones_movimientos where cliente_id = ? and tipo = 'alta_referido'`).get(id)!.autor;
+    assert.notEqual(autor, 'portal');
+    p.precio(150_00);
+    assert.equal((await p.comprar(id)).cuerpo.referido_liberado, 25_00);
+    assert.equal(p.lotes(quien.id).filter((l) => l.origen === 'referido').length, 1);
+  } finally { p.cerrar(); }
+});
+
+test('alta en la tienda con código malo, propio o lleno: avisa, no crea nada y sin código sí registra', async () => {
+  const p = montar();
+  try {
+    const quien = await p.referente(1);
+    const codigo = codigoReferido(quien.numero);
+    for (const malo of ['XYZ', codigoReferido(999)]) {
+      const r = await altaTienda(p, 2, malo);
+      assert.equal(r.status, 400);
+      assert.match(r.cuerpo.error, /no es válido/);
+    }
+    assert.equal((await altaTienda(p, 1, codigo)).status, 409, 'su mismo teléfono ya es socio');
+    for (let n = 10; n < 10 + MAXIMO_REFERIDOS; n++) assert.equal((await altaTienda(p, n, codigo)).status, 201);
+    assert.equal((await altaTienda(p, 2, codigo)).status, 409);
+    assert.equal(p.db.prepare('select count(*) as n from clientes').get()!.n, 1 + MAXIMO_REFERIDOS);
+    const sin = await altaTienda(p, 2, '  ');
+    assert.equal(sin.status, 201);
+    assert.equal(sin.cuerpo.referido_otorgado, 0);
+    assert.equal(sin.cuerpo.disponible, 0);
+  } finally { p.cerrar(); }
+});
+
+test('con los referidos cerrados la caja no ofrece el campo, rechaza el código y no da código para invitar', async () => {
+  const p = montar('');
+  try {
+    assert.equal((await p.pedir('/api/socios/legal')).cuerpo.referidos, false);
+    assert.equal((await altaTienda(p, 2, codigoReferido(1))).status, 400);
+    assert.equal((await altaTienda(p, 2)).cuerpo.invitacion, null);
+    Object.assign(p.env, { REFERIDOS_ABIERTO: 'si' });
+    assert.equal((await p.pedir('/api/socios/legal')).cuerpo.referidos, true);
+  } finally { p.cerrar(); }
+});
+
+test('pantalla del alta: campo de código oculto hasta que el servidor lo ofrece', () => {
+  const socios = readFileSync(new URL('../public/socios.html', import.meta.url), 'utf8');
+  assert.match(socios, /<div id="fila-referido" hidden>/);
+  assert.match(socios, /\$\('fila-referido'\)\.hidden = !legal\.referidos;/);
+  assert.match(socios, /referido_codigo: \$\('fila-referido'\)\.hidden \? '' : \$\('referido'\)\.value\.trim\(\)/);
+});

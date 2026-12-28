@@ -39,7 +39,7 @@ import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerifica
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
 import { configBienvenida, mandarBienvenida } from './bienvenida-whatsapp.ts';
-import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
+import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion, referidosEnCaja } from './dolarones.ts';
 import { mandarCodigoWhatsapp, verificarCodigoWhatsapp, codigoWhatsappListo } from './codigo-whatsapp.ts';
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, cajaDeCobro, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
@@ -3717,7 +3717,8 @@ export default {
       if (pathname === '/api/socios/whatsapp/verificar' && request.method === 'POST')
         return await verificarCodigoWhatsapp(request, env);
       if (pathname === '/api/socios/legal' && request.method === 'GET')
-        return json({ disponible:basesListas(env), bases:env.PORTAL_BASES_TEXTO || '', aviso:env.PORTAL_AVISO_TEXTO || '' });
+        return json({ disponible:basesListas(env), bases:env.PORTAL_BASES_TEXTO || '', aviso:env.PORTAL_AVISO_TEXTO || '',
+          referidos:referidosEnCaja(env) });   // #1265: con referidos cerrados el alta no ofrece el campo
 
       if (pathname === '/api/cortes') {
         if (request.method === 'POST') return await registrarCorte(request, env, correo, tienda);

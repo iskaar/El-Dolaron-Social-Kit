@@ -144,11 +144,15 @@ export const otraLaQuiere = (cola, correo) => (cola ?? []).some((i) => i.vendedo
 
 /**
  * Bienvenida al socio recién dado de alta (#739). El mínimo de $1,000 solo se menciona si el alta trae regalo de apertura (regalo > 0 centavos).
+ * #1265: si trae `invitacion`, dice su código para invitar.
  * #1147: si el alta trae `grupo` (la tienda de la cuenta que registró, decidida en el servidor), cierra con el enlace al grupo de esa sucursal.
  */
 export const textoBienvenidaSocio = (socio) => `Hola ${unaLinea(socio.nombre)}, te damos la bienvenida a Dolarones de El Dolarón. `
   + `Tu número de socio es el ${socio.numero}. Para ver tu saldo de Dolarones, entra con tu celular a https://dolarones.eldolaron.com`
   + (socio.regalo > 0 ? ' Tu regalo de apertura se usa en compras de $1,000 MXN o más antes de descontar Dolarones.' : '')
+  // #1265: su código para invitar; código e importes los manda el servidor (solo con los referidos abiertos).
+  + (socio.invitacion ? `\n\nTu código para invitar es ${socio.invitacion.codigo}. Quien se una con él recibe ${socio.invitacion.alta / 100} Dolarones, `
+    + `y con su primera compra de ${pesos(socio.invitacion.minimo_compra)} o más en dinero ustedes dos reciben ${socio.invitacion.premio / 100} Dolarones cada uno.` : '')
   + (socio.grupo?.url ? `\n\nNuestro grupo de ${unaLinea(socio.grupo.nombre)}: ${socio.grupo.url}` : '');
 
 const HORA = 3_600_000;

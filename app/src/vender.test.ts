@@ -553,6 +553,16 @@ test('bienvenida al socio (#1147): cierra con el grupo de WhatsApp de la sucursa
   assert.equal(new URL(enlaceCliente('4441234567', con)).searchParams.get('text'), con);   // el salto de línea viaja en el enlace
 });
 
+test('bienvenida al socio (#1265): dice su código para invitar, antes del grupo; con referidos cerrados no lo menciona', () => {
+  const invitacion = { codigo: 'DOL42K', alta: 5000, premio: 2500, minimo_compra: 15000 };
+  const grupo = { tienda: 'salk', nombre: 'Avenida Salk', url: 'https://eldolaron.com/g/salk/alta' };
+  const base = textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0 });
+  assert.equal(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0, invitacion, grupo }), base
+    + '\n\nTu código para invitar es DOL42K. Quien se una con él recibe 50 Dolarones, y con su primera compra de $150 o más en dinero ustedes dos reciben 25 Dolarones cada uno.'
+    + '\n\nNuestro grupo de Avenida Salk: https://eldolaron.com/g/salk/alta');
+  assert.equal(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0, invitacion: null }), base);
+});
+
 test('chip de Mis ventas: umbrales de 6 h y 1 h, vencido por reloj, pago registrado y estados cerrados', () => {
   const ahora = Date.parse('2026-10-29T12:00:00.000Z');
   const vence = (ms: number) => new Date(ahora + ms).toISOString();
