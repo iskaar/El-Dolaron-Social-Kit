@@ -305,6 +305,9 @@
   .tipo-salida label, .forma-conteo label { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 12px; font-size: 15px;
     color: #1a1f2b; border: 1px solid var(--linea); border-radius: 10px; cursor: pointer; }
   .tipo-salida input, .forma-conteo input { width: auto; }
+  .tipo-salida { flex-wrap: wrap; }   /* #1256: son seis; en una sola fila la última quedaba fuera de la ventana */
+  .tipo-salida label { flex-basis: 40%; }
+  #dialogo-retiro [hidden] { display: none; }   /* dialog label (display:block) le gana a [hidden]: salían «Categoría» y «Compañía» sin su campo */
   #corte-resumen table { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
   #corte-resumen td { padding: 4px 2px; border-bottom: 1px solid var(--linea); }
   #corte-resumen td:last-child { text-align: right; }
