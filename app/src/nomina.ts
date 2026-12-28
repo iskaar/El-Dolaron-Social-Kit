@@ -9,6 +9,9 @@ import { pagadoCon, tienePagadoCon } from './dinero.ts';
 import { hashPin } from './dolarones.ts';
 import { historialConfig } from './cm.ts';
 import { vendedoras, esVendedora } from './cajeros.ts';
+import { anotarDia, configReloj } from './nomina-reloj.ts';
+import { calendarioNomina } from './nomina-calendario.ts';
+import { festivoDe, marcaCerrada, MARCAS } from '../public/nomina-reglas.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PIN_INTENTOS = 5;
@@ -74,6 +77,8 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
   }
   const periodo = /^\/api\/nomina\/([^/]+)\/periodo$/.exec(url.pathname);
   if (periodo && UUID.test(periodo[1]) && request.method === 'GET') return resumenPeriodo(env, periodo[1]);
+  if (request.method === 'GET' && url.pathname === '/api/nomina/calendario') return calendarioNomina(url, env);   // #816
+  if (request.method === 'PUT' && url.pathname === '/api/nomina/dias') return anotarDia(request, env, correo);   // #816: marca de un día del calendario
   if (request.method === 'POST' && url.pathname === '/api/nomina/movimientos') {
     return registrarMovimiento(request, env, correo, tienda);
   }
@@ -234,15 +239,29 @@ async function resumenPeriodo(env: Env, empleadoId: string): Promise<Response> {
   ).bind(empleadoId, pago?.fecha ?? new Date(inicio.getTime() - 86400_000).toISOString().slice(0, 10), hasta)
     .all<{ fecha: string; entrada: string }>();
   const marcadas = new Map(asistencias.map((a) => [a.fecha, a.entrada]));
+  // #816: lo anotado en el calendario y lo que cerró el reloj. Sin nada de eso (reloj apagado), un día asignado sin entrada es falta, como siempre.
+  const reloj = await configReloj(env);
+  const { results: anotados } = await env.DB.prepare(
+    `select fecha, marca, asignado, 1 as cerrado from nomina_cierres where empleado_id = ?1 and fecha between ?2 and ?3
+     union all select fecha, marca, 0, 0 from nomina_dias d where empleado_id = ?1 and fecha between ?2 and ?3
+       and not exists (select 1 from nomina_cierres c where c.empleado_id = d.empleado_id and c.fecha = d.fecha)`,
+  ).bind(empleadoId, inicio.toISOString().slice(0, 10), hasta).all<{ fecha: string; marca: keyof typeof MARCAS; asignado: number; cerrado: number }>();
+  const calendario = new Map(anotados.map((a) => [a.fecha, a]));
+  const esFalta = (dia: string, asignado: boolean) => {
+    const a = calendario.get(dia);
+    if (a) return MARCAS[a.cerrado ? marcaCerrada({ marca: a.marca, asignado: a.asignado === 1, festivo: !!festivoDe(dia), entrada: false }) as keyof typeof MARCAS : a.marca].falta;
+    return asignado && !(reloj.desde && !reloj.checador && dia >= reloj.desde);   // el reloj encendido todavía no lo cierra: no es falta
+  };
   let faltas = 0;
   let retardos = 0;
   for (let fecha = inicio; ; fecha.setUTCDate(fecha.getUTCDate() + 1)) {
     const dia = fecha.toISOString().slice(0, 10);
     if (dia > hasta) break;
-    if (dias.includes(fecha.getUTCDay())) {
-      const entrada = marcadas.get(dia);
-      if (!entrada) faltas++;
-      else if (empleado.hora_entrada) {
+    const asignado = dias.includes(fecha.getUTCDay());
+    const entrada = marcadas.get(dia);
+    if (!entrada) { if (esFalta(dia, asignado)) faltas++; }
+    else if (asignado) {
+      if (empleado.hora_entrada) {
         const hora = new Date(Date.parse(entrada) - 6 * 3600_000).toISOString().slice(11, 16);
         const minutos = (Number(hora.slice(0, 2)) * 60) + Number(hora.slice(3));
         const esperada = Number(empleado.hora_entrada.slice(0, 2)) * 60 + Number(empleado.hora_entrada.slice(3));
@@ -347,11 +366,10 @@ async function registrarMovimiento(request: Request, env: Env, correo: string, t
       .bind(empleadoId, fecha, new Date(`${fecha}T12:00:00-06:00`).toISOString()));
   }
   if (tipo === 'ajuste') {
-    const devengo = await env.DB.prepare('select importe from nomina_movimientos where id=?').bind(`devengo:${empleadoId}:${fecha}`)
-      .first<{ importe: number }>();
-    const ajustes = await env.DB.prepare(`select coalesce(sum(importe), 0) as importe from nomina_movimientos
-      where empleado_id=? and fecha=? and tipo='ajuste'`).bind(empleadoId, fecha).first<{ importe: number }>();
-    if (!devengo || monto > devengo.importe + (ajustes?.importe ?? 0)) {
+    // Lo que vale el día: su devengo menos lo ya ajustado, más lo que haya sumado una corrección del calendario (#816).
+    const dia = await env.DB.prepare(`select coalesce(sum(importe), 0) as importe from nomina_movimientos
+      where empleado_id=? and fecha=? and tipo in ('devengo', 'ajuste')`).bind(empleadoId, fecha).first<{ importe: number }>();
+    if (monto > (dia?.importe ?? 0)) {
       return json({ error: 'El ajuste excede el día trabajado.' }, 400);
     }
     sentencias.push(env.DB.prepare('delete from asistencias where empleado_id=? and fecha=?').bind(empleadoId, fecha));

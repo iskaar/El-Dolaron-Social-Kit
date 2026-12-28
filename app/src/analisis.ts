@@ -24,7 +24,7 @@ export function modeloPorDefecto(env: Env): Modelo {
   return env.MODELO_ANALISIS === 'gemini' ? 'gemini' : 'claude';
 }
 
-const MODELO_CLAUDE = 'claude-haiku-5-5';
+export const MODELO_CLAUDE = 'claude-haiku-5-5';
 const MODELO_GEMINI = 'gemini-flash-latest';
 // Vertex no publica alias `-latest`: version fija (GA 2026-09-02, retiro >= 2027-09).
 const MODELO_VERTEX = 'gemini-3.8-flash';
@@ -278,7 +278,13 @@ function normalizar(cruda: Partial<Ficha>): Ficha {
   };
 }
 
-export async function conClaude(foto: string | string[], env: Env, instruccion: string, esquema: any = ESQUEMA, textoUsuario = 'Identifica este articulo.'): Promise<unknown> {
+/** El formato real de la foto, por sus primeros bytes: las que vienen de la web (#413) pueden ser WebP o PNG y Claude rechaza un tipo que no coincide. */
+export const tipoDeFoto = (data: string) =>
+  data.startsWith('iVBOR') ? 'image/png' as const : data.startsWith('UklGR') ? 'image/webp' as const : data.startsWith('R0lGOD') ? 'image/gif' as const : 'image/jpeg' as const;
+
+/** `alUsar` recibe los tokens cobrados, tambien si la respuesta despues no sirve (#723). */
+export async function conClaude(foto: string | string[], env: Env, instruccion: string, esquema: any = ESQUEMA, textoUsuario = 'Identifica este articulo.',
+  alUsar?: (uso: Anthropic.Usage) => void): Promise<unknown> {
   // Un reintento (no los 2 de fabrica) cubre un 429/529 en la captura por lotes.
   const cliente = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: LIMITES_MS.claude, maxRetries: 1 });
   const respuesta = await cliente.messages.create({
@@ -292,12 +298,13 @@ export async function conClaude(foto: string | string[], env: Env, instruccion: 
       {
         role: 'user',
         content: [
-          ...(Array.isArray(foto) ? foto : [foto]).map((data) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data } })),
+          ...(Array.isArray(foto) ? foto : [foto]).map((data) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: tipoDeFoto(data), data } })),
           { type: 'text', text: textoUsuario },
         ],
       },
     ],
   });
+  alUsar?.(respuesta.usage);
   const texto = respuesta.content.map((bloque) => (bloque.type === 'text' ? bloque.text : '')).join('');
   // Un rechazo (filtros de seguridad) o el tope de tokens llegan sin JSON: que
   // el error en la fila lo diga en vez de un "Unexpected end of JSON input".
