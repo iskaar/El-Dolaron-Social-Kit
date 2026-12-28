@@ -18,7 +18,7 @@ import { correoADuenos } from './avisos.ts';
 import { pushADuenos, pushATienda } from './push.ts';
 import { TIENDA_CENTRAL, puedeEditarInventario, type Usuario } from './cuentas.ts';
 import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
-import { tallaUs } from '../public/tallas.js';
+import { tallaUs, TALLAS_ADULTO, TALLAS_CALZADO_ADULTO, TALLAS_CALZADO_NINO } from '../public/tallas.js';
 import { delDia, hoyTienda } from './reportes.ts';
 import { dimensionesImagen, mejorarFotoOficial } from './imagenes-upc.ts';
 import { coincidenPalabras } from './busqueda.ts';
@@ -978,6 +978,8 @@ const paraIA = (a: ReturnType<typeof atributosPedidos>[number]) => a.requerido &
 interface GuiaTallas {
   requerida: true; filtros: string[]; aviso?: string;
   guias: { id: string; nombre: string; filas: { id: string; talla: string }[] }[];
+  /** #556: sin ninguna guia, la tabla que la app puede crear; se muestra antes de crearla. */
+  nueva?: { nombre: string; columnas: string[]; filas: string[][] };
 }
 
 /**
@@ -999,6 +1001,104 @@ function filtrosDeGuia(attrs: any[], elegidos: unknown, propuestos: ReturnType<t
 const exigeGuia = (attrs: any[]) => attrs.some((a) => (a.id === 'SIZE_GRID_ID' && a.tags?.required) || a.tags?.grid_template_required);
 
 const LECTURAS_GUIA = 10;   // ponytail: tope de guias que se leen una por una; si hay mas de 10 por genero y dominio, leer sus tallas al elegirla
+/** La marca para la guia nueva: la elegida en el formulario o la propuesta. */
+function marcaDeGuia(elegidos: unknown, propuestos: ReturnType<typeof atributosPedidos> = []) {
+  const dicha = (Array.isArray(elegidos) ? elegidos : []).find((x: any) => x?.id === 'BRAND')?.value_name;
+  return String(dicha || propuestos.find((x) => x.id === 'BRAND')?.valor_sugerido?.nombre || '').trim().slice(0, 255);
+}
+
+// #556: medidas corporales aproximadas en cm, de la XXS a la 3XL. NO son de Mercado Libre ni de cada marca: son una tabla generica
+// que gerencia ve antes de crear la guia (en ML ya no se pueden editar). Cambiar aqui solo afecta a las guias que se creen despues.
+const TALLAS_LETRA: string[] = TALLAS_ADULTO.filter((t: string) => t !== 'Unitalla');
+const MEDIDAS: Record<string, Record<string, number[]>> = {
+  Mujer: {
+    CHEST: [76, 82, 88, 94, 100, 108, 116, 124],
+    WAIST: [58, 64, 70, 76, 82, 90, 98, 106],
+    HIP: [84, 90, 96, 102, 108, 116, 124, 132],
+  },
+  Hombre: {
+    CHEST: [82, 88, 94, 100, 106, 114, 122, 130],
+    WAIST: [66, 72, 78, 84, 90, 98, 106, 114],
+    HIP: [86, 92, 98, 104, 110, 116, 122, 128],
+  },
+};
+const MEDIDA_CUERPO = /^(CHEST|WAIST|HIP)_CIRCUMFERENCE(_FROM)?$/;
+const enCm = (id: string) => id === 'FOOT_LENGTH' || MEDIDA_CUERPO.test(id);
+
+/** Los atributos de la ficha tecnica de guias, vengan en el nivel de componentes que vengan. */
+function atributosDeFicha(nodo: any): any[] {
+  if (Array.isArray(nodo)) return nodo.flatMap(atributosDeFicha);
+  if (!nodo || typeof nodo !== 'object') return [];
+  return [...(Array.isArray(nodo.attributes) ? nodo.attributes : []), ...atributosDeFicha(nodo.input), ...atributosDeFicha(nodo.groups), ...atributosDeFicha(nodo.components)];
+}
+
+/**
+ * La guia que la app puede crear (#556): pide la ficha tecnica del dominio (POST /domains/:id/technical_specs?section=grids) y llena
+ * solo lo que Mercado Libre marca obligatorio, con la tabla fija. `falta`: por que no se puede.
+ */
+async function planGuia(env: Env, dominio: string, filtros: ReturnType<typeof filtrosDeGuia>, marca: string) {
+  const generales = [...filtros.map((f) => ({ id: f.id, valor: f.valor })), ...(marca ? [{ id: 'BRAND', valor: marca }] : [])];
+  const ficha = await mlFetch(env, `/domains/MLM-${encodeURIComponent(dominio)}/technical_specs?section=grids`, {
+    method: 'POST', json: { attributes: generales.map((g) => ({ id: g.id, value_name: g.valor, values: [{ name: g.valor }] })) },
+  });
+  const todos = atributosDeFicha(ficha).map((a) => ({ ...a, id: String(a.id), tags: (Array.isArray(a.tags) ? a.tags : Object.keys(a.tags ?? {})) as string[] }));
+  const principal = ['SIZE', 'MANUFACTURER_SIZE'].find((id) => todos.some((a) => a.id === id && a.tags.includes('main_attribute_candidate')));
+  if (!principal) return { falta: 'no dice cuál es la talla principal de este tipo de producto' };
+  // Sin `measure_type` la guia es de medidas corporales: las de prenda no se mandan.
+  const obligatorios = todos.filter((a) => a.tags.includes('required') && !a.tags.includes('CLOTHING_MEASURE'));
+  const pideMarca = obligatorios.some((a) => a.id === 'BRAND');
+  if (pideMarca && !marca) return { falta: 'pide la marca (escríbela en los atributos y toca «Volver a buscar guías»)' };
+  const enFila = obligatorios.filter((a) => a.id !== 'BRAND' && a.id !== principal && !filtros.some((f) => f.id === a.id));
+
+  const genero = filtros.find((f) => f.id === 'GENDER')?.valor ?? '';
+  const calzado = enFila.some((a) => a.id === 'FOOT_LENGTH');
+  const tallas: string[] = calzado
+    ? (GENEROS_ADULTO.includes(genero) ? TALLAS_CALZADO_ADULTO : TALLAS_CALZADO_NINO).filter((t: string) => Number(t) > 0)
+    : MEDIDAS[genero] ? TALLAS_LETRA : [];
+  if (!tallas.length) return { falta: `pide medidas que la app no tiene para «${genero}»` };
+
+  const celda = (a: any, talla: string, i: number) => {
+    if (a.id === 'SIZE' || a.id === 'MANUFACTURER_SIZE') return { name: talla };
+    if (a.value_type === 'list' && /FILTRABLE_SIZE/.test(a.id)) {
+      const v = (a.values ?? []).find((x: any) => String(x.name) === talla);
+      return v ? { id: String(v.id), name: talla } : null;
+    }
+    const cm = a.id === 'FOOT_LENGTH' ? Number(talla) : MEDIDAS[genero]?.[MEDIDA_CUERPO.exec(a.id)?.[1] ?? '']?.[i];
+    return cm ? { name: `${cm} cm`, struct: { number: cm, unit: 'cm' } } : null;
+  };
+  const columnas: any[] = [{ id: principal, name: 'Talla' }, ...enFila];
+  const filas: any[][] = tallas.map((t, i) => columnas.map((a) => celda(a, t, i)));
+  const sinDato = columnas.filter((_, c) => filas.some((f) => !f[c]));
+  if (sinDato.length) return { falta: `pide ${sinDato.map((a) => `«${a.name ?? a.id}»`).join(' y ')} y la app no tiene ese dato` };
+
+  // El nombre admite 60 caracteres, solo letras, numeros y espacios.
+  const nombre = ['Dolaron', dominio, genero, marca].join(' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 60).trim();
+  return {
+    vista: {
+      nombre,
+      columnas: columnas.map((a) => `${a.name ?? a.id}${enCm(a.id) ? ' (cm)' : ''}`),
+      filas: filas.map((f) => f.map((x) => String(x.struct?.number ?? x.name))),
+    },
+    cuerpo: {
+      names: { MLM: nombre }, domain_id: dominio, site_id: 'MLM',
+      main_attribute: { attributes: [{ site_id: 'MLM', id: principal }] },
+      attributes: generales.filter((g) => g.id !== 'BRAND' || pideMarca).map((g) => ({ id: g.id, values: [{ name: g.valor }] })),
+      rows: filas.map((f) => ({ attributes: columnas.map((a, c) => ({ id: a.id, values: [f[c]] })) })),
+    },
+  };
+}
+
+/** Una guia de ML como la usa el formulario: su id, nombre y la talla de cada fila. */
+function guiaDe(g: any, conFilas: any = g): GuiaTallas['guias'][number] {
+  const talla = (fila: any) => String(
+    fila.attributes?.find((a: any) => a.id === 'SIZE')?.values?.[0]?.name ?? fila.attributes?.[0]?.values?.[0]?.name ?? '',
+  );
+  return {
+    id: String(g.id), nombre: `${g.names?.MLM ?? g.name ?? g.id}${TIPO_GUIA[g.type] ?? ''}`,
+    filas: (conFilas?.rows ?? []).map((f: any) => ({ id: String(f.id), talla: talla(f) })),
+  };
+}
+
 const ORDEN_GUIA = ['SPECIFIC', 'STANDARD', 'BRAND'];
 const TIPO_GUIA: Record<string, string> = { STANDARD: ' (estándar de Mercado Libre)', BRAND: ' (de marca)' };
 
@@ -1007,7 +1107,7 @@ const TIPO_GUIA: Record<string, string> = { STANDARD: ' (estándar de Mercado Li
  * atributos de `filtrosDeGuia`: sin GENDER contestaba 400 «Filters validation errors found» (#629). Sin `type` trae las propias, las
  * estandar y las de marca. Null = el dominio no usa guias. Nunca lanza: `aviso` dice que falta y que hacer.
  */
-async function guiasDelVendedor(env: Env, vendedor: string, categoria: Pick<Sugerencia, 'categoria_id' | 'dominio'>, filtros: ReturnType<typeof filtrosDeGuia>): Promise<GuiaTallas | null> {
+async function guiasDelVendedor(env: Env, vendedor: string, categoria: Pick<Sugerencia, 'categoria_id' | 'dominio'>, filtros: ReturnType<typeof filtrosDeGuia>, marca: string): Promise<GuiaTallas | null> {
   const con = (guias: GuiaTallas['guias'], aviso?: string): GuiaTallas => ({ requerida: true, filtros: filtros.map((f) => f.id), guias, ...(aviso ? { aviso } : {}) });
   const vacios = filtros.filter((f) => !f.valor).map((f) => `«${f.nombre}»`);
   if (vacios.length) return con([], `Elige ${vacios.join(' y ')} en los atributos: Mercado Libre lo pide para buscar tus guías de tallas.`);
@@ -1026,18 +1126,21 @@ async function guiasDelVendedor(env: Env, vendedor: string, categoria: Pick<Suge
     });
     const lugar = (g: any) => (ORDEN_GUIA.indexOf(g.type) + 1) || 1;
     const halladas: any[] = (Array.isArray(r?.charts) ? r.charts : []).filter((g: any) => g?.id).sort((a: any, b: any) => lugar(a) - lugar(b));
-    if (!halladas.length) return con([], `No tienes guía de tallas para esta categoría: ${crear}`);
+    if (!halladas.length) {
+      const sinGuia = `No tienes guía de tallas para esta categoría: ${crear}`;
+      try {
+        const plan = await planGuia(env, dominio, filtros, marca);
+        return plan.vista ? { ...con([], sinGuia), nueva: plan.vista } : con([], `${sinGuia} La app no la puede crear porque Mercado Libre ${plan.falta}.`);
+      } catch (error) {
+        console.warn(JSON.stringify({ mensaje: 'ficha de guia de tallas no leida', dominio, error: String(error).slice(0, 200) }));
+        return con([], sinGuia);
+      }
+    }
     // La busqueda puede traer las guias sin filas (asi vienen en la doc): esas se leen por separado.
     const sinFilas = halladas.filter((g) => !g.rows?.length).slice(0, LECTURAS_GUIA);
     const leidas = new Map(await Promise.all(sinFilas.map(async (g) =>
       [g.id, await mlFetch(env, `/catalog/charts/${encodeURIComponent(String(g.id))}`).catch(() => null)] as const)));
-    const talla = (fila: any) => String(
-      fila.attributes?.find((a: any) => a.id === 'SIZE')?.values?.[0]?.name ?? fila.attributes?.[0]?.values?.[0]?.name ?? '',
-    );
-    const guias = halladas.map((g) => ({
-      id: String(g.id), nombre: `${g.names?.MLM ?? g.name ?? g.id}${TIPO_GUIA[g.type] ?? ''}`,
-      filas: ((g.rows?.length ? g : leidas.get(g.id))?.rows ?? []).map((f: any) => ({ id: String(f.id), talla: talla(f) })),
-    })).filter((g) => g.filas.length);
+    const guias = halladas.map((g) => guiaDe(g, g.rows?.length ? g : leidas.get(g.id))).filter((g) => g.filas.length);
     return guias.length ? con(guias) : con([], 'Mercado Libre encontró tus guías de tallas pero no entregó sus tallas. Toca «Volver a buscar guías» en un momento.');
   } catch (error) {
     if (error instanceof ErrorML && error.codigo === 'domain_not_active') return null;
@@ -1057,10 +1160,40 @@ async function buscarGuias(env: Env, request: Request): Promise<Response> {
   try {
     const attrs: any[] = await mlPublico(env, `/categories/${id}/attributes`);
     const guia = exigeGuia(attrs)
-      ? await guiasDelVendedor(env, (await perfilML(env)).id, { categoria_id: id, dominio: '' }, filtrosDeGuia(attrs, cuerpo?.atributos)) : null;
+      ? await guiasDelVendedor(env, (await perfilML(env)).id, { categoria_id: id, dominio: '' }, filtrosDeGuia(attrs, cuerpo?.atributos), marcaDeGuia(cuerpo?.atributos)) : null;
     return json({ guia_tallas: guia });
   } catch (error) {
     return respuestaError(error, 'No se pudieron buscar tus guías de tallas.');
+  }
+}
+
+/**
+ * POST /api/ml/guias/crear {categoria_id, atributos} (#556): crea en ML la guia de la tabla fija. Antes vuelve a buscar:
+ * si ya hay alguna, la devuelve y no crea otra. ponytail: dos pestañas a la vez podrian crear dos; no estorban al publicar.
+ */
+async function crearGuia(env: Env, request: Request): Promise<Response> {
+  const cuerpo = (await request.json().catch(() => null)) as { categoria_id?: unknown; atributos?: unknown } | null;
+  const id = String(cuerpo?.categoria_id ?? '');
+  if (!/^MLM\d+$/.test(id)) return json({ error: 'Categoría inválida.' }, 400);
+  try {
+    const attrs: any[] = await mlPublico(env, `/categories/${id}/attributes`);
+    if (!exigeGuia(attrs)) return json({ error: 'Esta categoría no usa guía de tallas.' }, 409);
+    const filtros = filtrosDeGuia(attrs, cuerpo?.atributos);
+    const marca = marcaDeGuia(cuerpo?.atributos);
+    const dominio = (await dominioDe(env, id)).replace(/^MLM-/, '');
+    const guia = await guiasDelVendedor(env, (await perfilML(env)).id, { categoria_id: id, dominio }, filtros, marca);
+    if (guia?.guias.length) return json({ guia_tallas: guia });
+    // Sin tabla que ofrecer (falta el genero, la busqueda fallo, ML pide un dato que no hay): no se crea nada.
+    if (!guia?.nueva) return json({ error: guia?.aviso ?? 'Esta categoría no usa guía de tallas.' }, 409);
+    const plan = await planGuia(env, dominio, filtros, marca);
+    if (!plan.cuerpo) return json({ error: `La app no puede crear la guía porque Mercado Libre ${plan.falta}.` }, 409);
+    const creada = guiaDe(await mlFetch(env, '/catalog/charts', { method: 'POST', json: plan.cuerpo }));
+    return json({ guia_tallas: {
+      requerida: true, filtros: guia.filtros, guias: creada.filas.length ? [creada] : [],
+      ...(creada.filas.length ? {} : { aviso: 'La guía se creó pero Mercado Libre no entregó sus tallas. Toca «Volver a buscar guías» en un momento.' }),
+    } }, 201);
+  } catch (error) {
+    return respuestaError(error, 'Mercado Libre no aceptó la guía de tallas.');
   }
 }
 
@@ -1309,7 +1442,7 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
     }
     // La guia va despues de los atributos: ML la busca por genero (#629).
     const guia = categoria && exigeGuia(attrs)
-      ? await guiasDelVendedor(env, perfil.id, categoria, filtrosDeGuia(attrs, cuerpo?.atributos, atributos)) : null;
+      ? await guiasDelVendedor(env, perfil.id, categoria, filtrosDeGuia(attrs, cuerpo?.atributos, atributos), marcaDeGuia(cuerpo?.atributos, atributos)) : null;
 
     // Lo que no es ropa puede ir al catalogo con fotos oficiales; la ropa, con fotos propias. ML no admite usados en catalogo.
     const catalogo = p.categoria !== 'ropa' && !usado ? await candidatosCatalogo(env, enCatalogo || consulta) : null;
@@ -3109,6 +3242,7 @@ export async function rutaML(
   if (pathname === '/api/ml/piezas' && metodo === 'GET') return listarPiezas(env, url);
   if (pathname === '/api/ml/ventas' && metodo === 'GET') return listarVentas(env, url);
   if (pathname === '/api/ml/guias' && metodo === 'POST') return buscarGuias(env, request);
+  if (pathname === '/api/ml/guias/crear' && metodo === 'POST') return crearGuia(env, request);
   if (pathname === '/api/ml/referencia' && metodo === 'GET') return referenciaDeProducto(env, url);
   if (pathname === '/api/ml/lote/vista' && metodo === 'POST') return vistaLote(env, request);
   if (pathname === '/api/ml/lote/piso' && metodo === 'POST') return colaPisoLote(env, request);
