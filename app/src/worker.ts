@@ -35,6 +35,7 @@ import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-r
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
 import { avisarSinEtiqueta, listarSinEtiqueta } from './venta-sin-etiqueta.ts';
 import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
+import { avisarApartados } from './whatsapp-cliente.ts';
 import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
@@ -3969,6 +3970,8 @@ export default {
     ctx.waitUntil(sincronizar(env).catch(fallo('sincronización de Mercado Libre fallida')));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
     ctx.waitUntil(vencerPedidos(env).catch(fallo('vencimiento de pedidos fallido')));
+    // #1253: «ya está listo» y recordatorio antes de vencer, por WhatsApp (solo gratis, dentro de la ventana de 24 h).
+    ctx.waitUntil(avisarApartados(env, new Date(evento.scheduledTime ?? Date.now())).catch(fallo('avisos a clientes fallidos')));
     // #1154: pagos reportados por WhatsApp que el script de Banxico no alcanzó a verificar: pasan a revisión de la tienda. No lanza.
     ctx.waitUntil(vencerVerificaciones(env));
     // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.

@@ -837,10 +837,16 @@ function filaPedido(p, { botones, vence, saldo = false }) {
     <div>${saldo ? `Saldo ${pesos(p.saldo)}` : p.estado === 'apartado' ? `Pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))} · Falta ${pesos(p.faltante)}` : p.estado === 'vendido' && p.entrega === 'envio' ? `Liquidado · Falta $0 · Total ${pesos(totalDe(p))}` : `Saldo ${pesos(p.saldo)}`} · ${p.entrega === 'envio' ? 'Envío' : 'Tienda'} · ${vendedoraDe(p)}</div>
     ${vence}
     ${reporteHtml(p)}
+    ${avisosHtml(p)}
     ${pagosAbiertos(p)}
     <div class="botones">${botonesReporte(p)}${botones}</div>
   </div>`;
 }
+// #1253: lo que no salió solo al cliente (pasaron 24 h desde que escribió, o Meta lo rechazó): la tienda le escribe.
+const AVISOS = { recordatorio: 'el recordatorio', listo: '«ya está listo»', pago_confirmado: '«pago confirmado»', pago_rechazado: 'el rechazo de su pago', pago_revision: 'que su pago está en revisión' };
+const avisosHtml = (p) => (p.avisos ?? []).map((a) => `<div class="aviso error">No le llegó ${AVISOS[a.tipo] ?? 'un aviso'}: escríbele. `
+  // El recordatorio de un apartado para recoger ya tiene su botón «WhatsApp: recordar», con las cifras al día.
+  + `${a.tipo === 'recordatorio' && p.entrega === 'tienda' ? '' : botonWa(p, a.texto, 'WhatsApp: escribirle')}</div>`).join('');
 const botonWa = (p, texto, etiqueta) => `<a class="boton chico wa" target="_blank" rel="noopener" href="${enlaceWhatsApp(p.telefono, texto)}">${etiqueta}</a>`;
 
 /* #1161: un folio que ya no está en la lista (vendido, vencido o cancelado sin saldo) se pide al servidor y se ve de solo lectura. */
@@ -904,6 +910,8 @@ function pintarLista() {
         + botonReembolsar(p),
     });
   }).join('') || vacio('No hay apartados.');
+  const sinAviso = [...apartados, ...enviosVistos].filter((p) => p.avisos?.length).map((p) => `P-${p.folio}`);
+  if (sinAviso.length) $('lista-apartados').insertAdjacentHTML('afterbegin', `<p class="aviso error">Sin aviso automático, escríbeles: ${sinAviso.join(', ')}.</p>`);
 
   const grupos = [...new Set(enviosVistos.map((p) => p.viernes_envio ?? ''))].sort();
   $('lista-envios').innerHTML = grupos.map((viernes) => `<h3>${viernes ? `Viernes ${fecha(viernes + 'T12:00:00-06:00')}` : 'Por liquidar · viernes pendiente'}</h3>`

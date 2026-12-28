@@ -94,6 +94,10 @@ const DEFAULTS_CONFIG: Record<string, string> = {
   foto_oficial_activo: '0',
   portadas_activo: '0',
   portadas_aprobacion: '1',
+  // #1253: mensajes a clientes de apartados.
+  wa_pago_plantilla_activo: '0',
+  recordatorio_dias_antes: '1',
+  avisos_cliente_hora: '10',
   portadas_tope_diario: '100',
   portadas_modelo: 'gemini-3.1-flash-image',
   portadas_tamano: '1K',
@@ -287,9 +291,17 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
       ? { ok: true, valor }
       : { ok: false, error: 'ml_tipo_publicacion inválido.' };
   }
-  if (['ropa_ia_activo', 'para_ia_activo', 'recortes_activo', 'foto_oficial_activo', 'portadas_activo', 'portadas_aprobacion'].includes(clave)) {
+  if (['ropa_ia_activo', 'para_ia_activo', 'recortes_activo', 'foto_oficial_activo', 'portadas_activo', 'portadas_aprobacion', 'wa_pago_plantilla_activo'].includes(clave)) {
     const b = bandera01(valor);
     return b ? { ok: true, valor: b } : { ok: false, error: `${clave} debe ser 0 o 1.` };
+  }
+  if (clave === 'recordatorio_dias_antes') {
+    const n = enteroEnRango(valor, 0, 7);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'recordatorio_dias_antes debe estar entre 0 y 7.' };
+  }
+  if (clave === 'avisos_cliente_hora') {
+    const n = enteroEnRango(valor, 8, 19);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'avisos_cliente_hora debe estar entre 8 y 19.' };
   }
   if (clave === 'portadas_tope_diario') {
     const n = enteroEnRango(valor, 0, 10_000);

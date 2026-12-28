@@ -9,7 +9,7 @@ import { guardarYLeer } from './comprobante.ts';
 import { dondeSeUso } from './transferencias.ts';
 import { avisarDueno } from './avisos.ts';
 import { VENDEDORA_EN_LINEA, VENDEDORA_WHATSAPP, telefonoDe } from './pedidos.ts';
-import { avisarChat, textoPagoRechazado } from './whatsapp-cliente.ts';
+import { avisarChat, textoPagoRechazado, plantillaPagoRechazado } from './whatsapp-cliente.ts';
 import { bancoDe, claveRastreoDe, CLAVE_RASTREO } from '../public/venta.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -232,7 +232,7 @@ export async function rechazarPago(folio: number, request: Request, env: Env, co
   ]);
   if (!marca.meta.changes) return json({ error: 'Ya no hay un pago por revisar en este pedido. Actualiza la lista.' }, 409);
   // #1154: a quien apartó por WhatsApp se le dice en su chat (solo si el pedido salió de ahí; nunca lanza).
-  const aviso = avisarChat(env, pedido.id, textoPagoRechazado(folio, motivo));
+  const aviso = avisarChat(env, pedido.id, 'pago_rechazado', ahora, textoPagoRechazado(folio, motivo), plantillaPagoRechazado(folio, motivo));
   if (ctx) ctx.waitUntil(aviso); else await aviso;
   return json({ ok: true, folio });
 }
