@@ -78,11 +78,14 @@ const ENVIO_ID = '00000000-0000-4000-8000-000000000099';
 /** La tienda que despacha los envíos (R7 de #793). Hoy solo Soledad envía; una constante para abrirlo después por tienda. */
 export const TIENDA_ENVIO = 'soledad';   // literal: cuentas.ts y este módulo se importan en cadena y TIENDA_CENTRAL aún no existe al cargar
 
-/** Lo que dice el 409 de cancelar un ticket que uso saldo de pedido (devoluciones.ts y cancelaciones.ts). */
-export const TICKET_CON_ANTICIPO =
-  'Este ticket usó saldo de un pedido; por ahora no se cancela en la caja. Avisa a gerencia.';
-// ponytail: cancelar un ticket con anticipo pide devolver el saldo al pedido (o dinero) y ajustar el corte
-// de dos cajas; hasta que se necesite lo resuelve el dueno a mano. Mejora: reponer `saldo` en el mismo batch.
+/**
+ * #1252: un ticket que usó anticipo se cancela o devuelve (el anticipo regresa como cupón), menos el que cierra un envío que todavía no sale:
+ * el pedido seguiría en la lista de «por enviar».
+ */
+export const ENVIO_SIN_SALIR = 'Este envío todavía no sale (no tiene guía): avisa a gerencia antes de cancelarlo o devolverlo.';
+export const envioSinSalir = async (env: Env, ventaId: string) =>
+  !!await env.DB.prepare(`select 1 from pedidos p join ventas v on v.id = p.venta_id
+    where p.venta_id = ? and p.entrega = 'envio' and p.guia = '' and v.anticipo > 0`).bind(ventaId).first();
 
 function json(cuerpo: unknown, status = 200): Response {
   return new Response(JSON.stringify(cuerpo), {

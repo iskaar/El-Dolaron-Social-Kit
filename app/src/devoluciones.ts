@@ -17,7 +17,7 @@ import { sentenciasMover } from './existencias.ts';
 import { leerCupon, nuevoCupon, porcentajeCupon, usadosEnVenta, valeDeVenta, papelDeVenta, pagoConPapel, papelPorReemitir } from './vales.ts';
 import { saldo, canjeDeCuentaPendiente, bonoDeReinauguracion } from './dolarones.ts';
 import { sentenciasDeReverso } from './reversos.ts';
-import { TICKET_CON_ANTICIPO } from './pedidos.ts';
+import { ENVIO_SIN_SALIR, envioSinSalir } from './pedidos.ts';
 import { datosCorreccion } from './correcciones-pago.ts';
 import { insertarSolicitud, aprobadorConPin, aprobadoresDeDinero, devolucionPendiente, cancelacionPendiente, HAY_DEVOLUCION,
   vencerCupones, aprobarEnLote, yaResuelta, rechazarSolicitud, CUPON_VENCIDO } from './cancelaciones.ts';
@@ -63,7 +63,7 @@ export function importePiezas(p: {
 interface VentaFila {
   id: string; total: number; descuento: number; forma_pago: string; efectivo: number; cambio: number; dolarones: number;
   cancelada: number; cancelada_en: string; cancelada_por: string; cancelada_caja: string; motivo_cancelacion: string;
-  creado_en: string; caja: string; cajero: string; cliente_id: string | null; anticipo: number; pedido_id: string | null;
+  creado_en: string; caja: string; cajero: string; cliente_id: string | null; anticipo: number; anticipo_devuelto: number; pedido_id: string | null;
   devuelto: number; devuelto_cupon: number; dolarones_devueltos: number; revision: number;
   imprimir_en: string | null; impreso_en: string | null;
 }
@@ -71,7 +71,7 @@ interface VentaFila {
 const leerVenta = (env: Env, id: string) =>
   env.DB.prepare(
     `select id, total, descuento, forma_pago, efectivo, cambio, dolarones, cancelada, cancelada_en, cancelada_por, cancelada_caja,
-            motivo_cancelacion, creado_en, caja, cajero, cliente_id, anticipo, pedido_id, devuelto, devuelto_cupon, dolarones_devueltos, revision, imprimir_en, impreso_en
+            motivo_cancelacion, creado_en, caja, cajero, cliente_id, anticipo, anticipo_devuelto, pedido_id, devuelto, devuelto_cupon, dolarones_devueltos, revision, imprimir_en, impreso_en
      from ventas where id = ?`,
   ).bind(id).first<VentaFila>();
 
@@ -109,6 +109,8 @@ export async function detalleVenta(id: string, env: Env, paraImprimir = false, s
   // #1134: las cajas de mayoreo del ticket, solo si las hay: la ventana del ticket no ofrece devolver piezas y el ticket impreso dice sus reglas.
   const mayoreo = await cajasDeVenta(env, id);
   const conCajas = mayoreo.length ? { mayoreo } : {};
+  // #1252: el cupón del anticipo de una cancelación completa (su id es el de la venta), para reimprimirlo desde el ticket.
+  if (venta.cancelada && venta.anticipo > 0) Object.assign(conCajas, { cupon_cancelacion: await leerCupon(env, id) });
   if (!paraImprimir) return json({ ...venta, cliente_id:undefined, pedido_id:undefined, pedido_folio:folio, socio, lineas, devoluciones, ...conCajas,
     dolarones_papel:dolaronesPapel, devolucion_pendiente: await devolucionPendiente(env, id), cancelacion_pendiente: await cancelacionPendiente(env, id), ...(await datosCorreccion(env, id, sesion)) });
   const ganados = socio ? await env.DB.prepare(`select coalesce(sum(importe), 0) as importe
@@ -126,6 +128,8 @@ export async function detalleVenta(id: string, env: Env, paraImprimir = false, s
 type Resultado = { status: number; cuerpo: Record<string, unknown> };
 const responder = (r: Resultado) => json(r.cuerpo, r.status);
 
+const ANTICIPO_EN_CUPON = 'Esta pieza se pagó con anticipo, que no regresa en dinero: usa «Devolver en cupón» o cancela el ticket completo.';
+
 interface PedidoPieza { id: string; cantidad: number; motivo: string; devolverEn: unknown; caja: unknown }
 
 /**
@@ -138,8 +142,10 @@ async function prepararPieza(env: Env, ventaId: string, lineaId: number, p: Pedi
   const venta = await leerVenta(env, ventaId);
   if (!venta) return falla(404, 'La venta no existe.');
   if (venta.cancelada) return falla(409, 'El ticket ya estaba cancelado completo.');
-  // Devolver dinero de un ticket que uso saldo de pedido descuadra el corte de dos cajas (pedidos.ts).
-  if (venta.anticipo > 0) return falla(409, TICKET_CON_ANTICIPO);
+  // #1252: mientras quede anticipo en el ticket, lo que se devuelve sale primero de él y va en cupón (devolverEnCupon). Ya agotado,
+  // `devuelto` incluye esa parte y las cuentas de abajo son las de cualquier ticket: solo sale lo pagado ese día.
+  if (await envioSinSalir(env, ventaId)) return falla(409, ENVIO_SIN_SALIR);
+  if (venta.anticipo > venta.anticipo_devuelto) return falla(409, ANTICIPO_EN_CUPON);
   // #1134 (regla de Isaac, 20/12/2026): una caja de mayoreo se vende como dice su lista; no se devuelven piezas sueltas. La caja completa se
   // devuelve con la cancelación del ticket (cancelaciones.ts), dentro de 7 días. Cubre también la aprobación a distancia (resolverDevolucion).
   if (await esVentaDeCajas(env, ventaId)) return falla(409, MENSAJE_CAJA_SIN_PIEZAS);
@@ -447,11 +453,13 @@ export function fueraDePlazo(creadoEn: string, registradoEn: string, ahoraMs: nu
  * `por`: quien aprobo (queda en el cupon, `aprobado_por`), o null dentro del plazo. Se llama ya validado el pedido: nada se escribe aqui.
  */
 async function aprobacionFueraDePlazo(
-  env: Env, venta: Pick<VentaFila, 'id' | 'creado_en'>, cuerpo: { aprobador?: unknown; pin?: unknown; solicitar?: unknown }, correo: string, caja: string, tienda: string,
+  env: Env, venta: Pick<VentaFila, 'id' | 'creado_en' | 'anticipo'>, cuerpo: { aprobador?: unknown; pin?: unknown; solicitar?: unknown }, correo: string, caja: string, tienda: string,
   solicitar: () => Promise<Response>,
 ): Promise<{ por: string | null } | { res: Response }> {
   const registrada = await env.DB.prepare('select registrado_en from ventas where id = ?').bind(venta.id).first<{ registrado_en: string }>();
-  if (!fueraDePlazo(venta.creado_en, registrada?.registrado_en ?? '', Date.now())) return { por: null };
+  // #1252: con anticipo la aprobación se pide siempre, dentro o fuera del plazo.
+  const vieja = fueraDePlazo(venta.creado_en, registrada?.registrado_en ?? '', Date.now());
+  if (!vieja && venta.anticipo <= 0) return { por: null };
   const usuario = await leerUsuario(env, correo);
   if (usuario && apruebaDinero(usuario.roles)) return { por: correo };
   if (cuerpo.solicitar === true) return { res: await solicitar() };
@@ -460,8 +468,9 @@ async function aprobacionFueraDePlazo(
     return 'error' in aprobo ? { res: json({ error: aprobo.error }, aprobo.status) } : { por: aprobo.por };
   }
   return { res: json({
-    requiere_aprobacion: true, fuera_de_plazo: true,
-    error: 'Esta compra tiene más de 7 días: devolverla en cupón necesita la aprobación del supervisor o de gerencia. '
+    requiere_aprobacion: true, fuera_de_plazo: vieja,
+    error: (vieja ? 'Esta compra tiene más de 7 días: devolverla en cupón necesita la aprobación del supervisor o de gerencia. '
+      : 'Esta venta usó anticipo: devolverla en cupón necesita la aprobación del supervisor o de gerencia. ')
       + 'Envía la solicitud a gerencia o aprueba aquí con PIN (si esta pantalla no lo ofrece, recarga la caja).',
     duenos: await aprobadoresDeDinero(env, tienda),
   }, 403) };
@@ -512,7 +521,7 @@ async function cuponDeVenta(
   const venta = await leerVenta(env, ventaId);
   if (!venta) return json({ error: 'La venta no existe.' }, 404);
   if (venta.cancelada) return json({ error: 'El ticket ya estaba cancelado completo.' }, 409);
-  if (venta.anticipo > 0) return json({ error: TICKET_CON_ANTICIPO }, 409);
+  if (await envioSinSalir(env, ventaId)) return json({ error: ENVIO_SIN_SALIR }, 409);
   // #1134: ni por pieza ni completa en cupón: la caja de mayoreo no da Dolarones; se reembolsa completa con la cancelación del ticket.
   if (await esVentaDeCajas(env, ventaId)) return json({ error: MENSAJE_CAJA_SIN_PIEZAS }, 409);
   // Sin socio, un ticket pagado con vale solo se cancela completo. Con socio y cupón (#927) la pieza sí se devuelve en cupón.
@@ -576,7 +585,9 @@ async function cuponDeVenta(
   const papelPendiente = dolaronesDelta > 0 && venta.cliente_id ? await papelPorReemitir(env, ventaId) : 0;
   const cuentaPendiente = papelPendiente > 0 ? await canjeDeCuentaPendiente(env, ventaId) : dolaronesDelta;
   const papel = Math.min(Math.max(0, dolaronesDelta - cuentaPendiente), papelPendiente);
-  const importeCupon = Math.round((base * porcentaje) / 100) + papel;
+  // #1252: de lo que regresa, primero el anticipo (1:1, sin el porcentaje); el resto es lo pagado ese día, como siempre.
+  const delAnticipo = Math.min(base, venta.anticipo - venta.anticipo_devuelto);
+  const importeCupon = delAnticipo + Math.round(((base - delAnticipo) * porcentaje) / 100) + papel;
   if (importeCupon <= 0) {
     return json({ error: 'Esas piezas se pagaron con Dolarones: no hay dinero que pasar a cupón. Cancélalas normal.' }, 409);
   }
@@ -592,8 +603,8 @@ async function cuponDeVenta(
       // Primero el candado: si otra cancelacion de este ticket se adelanto, aborta todo.
       env.DB.prepare(
         `update ventas set revision = ?, devuelto = devuelto + ?, devuelto_cupon = devuelto_cupon + ?,
-           dolarones_devueltos = dolarones_devueltos + ? where id = ?`,
-      ).bind(venta.revision + 1, base, base, dolaronesDevueltos - venta.dolarones_devueltos, ventaId),
+           dolarones_devueltos = dolarones_devueltos + ?, anticipo_devuelto = anticipo_devuelto + ? where id = ?`,
+      ).bind(venta.revision + 1, base, base, dolaronesDevueltos - venta.dolarones_devueltos, delAnticipo, ventaId),
       ...sentencias,
       ...(await sentenciasDeReverso(env, {
         ventaId, clienteId: venta.cliente_id, autor: correo, ahora: iso, completa: false,
@@ -631,6 +642,7 @@ async function solicitarDevolucionEnCupon(
   if (!p.caja) return json({ error: 'Elige arriba qué caja es esta computadora.' }, 400);
   const nombre = (await leerUsuario(env, p.correo))?.nombre ?? '';
   const resumen = `${p.piezas} por un cupón de ${p.importeCupon / 100} D`;
+  const razon = p.venta.anticipo > 0 ? 'usó anticipo' : 'tiene más de 7 días';
   try {
     await insertarSolicitud(env, p.id, p.correo, nombre, p.motivo, { venta_id: p.venta.id, en_cupon: 1, lineas: p.pedidas, importe_cupon: p.importeCupon,
       revision: p.venta.revision, caja: p.caja, tienda: p.tienda, resumen, via: 'remoto' }, new Date().toISOString(), null, 'devolucion').run();
@@ -639,7 +651,7 @@ async function solicitarDevolucionEnCupon(
     return json({ pendiente: true, solicitud_id: p.id }, 202);   // doble clic: ya quedó pedida
   }
   avisarDueno(env, ctx, request, `Devolución en cupón por aprobar: ${p.importeCupon / 100} D`,
-    `${nombre || p.correo} pide devolver ${resumen}. La compra tiene más de 7 días y fue de ${pesos(p.venta.total)}.\nMotivo: ${p.motivo}`
+    `${nombre || p.correo} pide devolver ${resumen}. La compra ${razon} y fue de ${pesos(p.venta.total)}.\nMotivo: ${p.motivo}`
     + `\nTienda: ${TIENDAS[esTienda(p.tienda) ? p.tienda : tiendaDeCaja(p.caja)].nombre} · ${p.caja}`);
   return json({ pendiente: true, solicitud_id: p.id }, 202);
 }
