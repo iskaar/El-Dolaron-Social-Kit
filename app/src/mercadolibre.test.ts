@@ -36,6 +36,7 @@ const ATRIBUTOS = [
 
 /** La API de ML en memoria: responde lo justo y anota cada llamada. */
 class SimML {
+  paquetes = new Map<string, unknown>();   // #1262
   llamadas: Llamada[] = [];
   tags: string[] = [];
   refrescos = 0;
@@ -184,6 +185,9 @@ class SimML {
     if (metodo === 'GET' && visitas && this.visitas) return this.visitas(visitas[1], new URL(`https://x${ruta}`).searchParams);
     if (metodo === 'GET' && ruta.startsWith('/questions/search?')) return { cuerpo: { total: 0, limit: 50, questions: [] } };   // #566
     if (metodo === 'GET' && ruta.startsWith('/orders/search')) return { cuerpo: { results: [...this.ordenes.values()] } };
+    // #1262: el estado del envío; si la prueba no dice otra cosa, el paquete no ha salido.
+    const paquete = /^\/shipments\/([^/]+)$/.exec(ruta);
+    if (metodo === 'GET' && paquete) return { cuerpo: this.paquetes.get(paquete[1]) ?? { status: 'ready_to_ship', substatus: 'printed' } };
     const envio = /^\/shipments\/([^/]+)\/costs$/.exec(ruta);
     if (metodo === 'GET' && envio) {
       if (this.fallarEnvios) return { status: 500, cuerpo: { message: 'internal', error: 'internal_error', status: 500 } };
@@ -292,7 +296,7 @@ const publicarPieza = async (t: Tienda, id = pieza(t)) => {
 const stockDe = (t: Tienda, id: string) => (t.db.prepare('select stock from productos where id = ?').get(id) as { stock: number }).stock;
 const estadoDe = (t: Tienda, id: string) => (t.db.prepare('select estado from ml_publicaciones where producto_id = ?').get(id) as { estado: string }).estado;
 const orden = (id: number, estado: string, items: [string, number][], vendedor = 555) =>
-  ({ id, status: estado, seller: { id: vendedor }, order_items: items.map(([item, quantity]) => ({ item: { id: item }, quantity })) });
+  ({ id, status: estado, seller: { id: vendedor }, shipping: { id: `E${id}` }, order_items: items.map(([item, quantity]) => ({ item: { id: item }, quantity })) });
 const avisar = (t: Tienda, recurso: string, extra: Record<string, unknown> = {}) =>
   t.pedir(`/api/ml/notificaciones/${RUTA}`, { topic: 'orders_v2', resource: recurso, user_id: 555, application_id: 123, ...extra });
 
@@ -1648,7 +1652,9 @@ test('centro de avisos: la venta espera en /avisos hasta que un cajero la marca;
     await t.esperar();
     const otra = (await t.pedir('/api/avisos')).cuerpo.ventas_ml;
     assert.deepEqual(otra.map((v: any) => v.estado), ['cancelada']);
-    assert.equal(otra[0].apartada, true, '#1161: la habian apartado, hay que regresarla');
+    assert.equal(otra[0].regreso, 'pendiente', '#1262: la habían apartado; vuelve a la existencia al confirmar que está aquí');
+    assert.equal(stockDe(t, id), 2);
+    assert.equal((await t.pedir(`/api/avisos/ml/9201/${itemId}/regreso`, {})).status, 200);
     assert.equal(stockDe(t, id), 3);
   });
 });
@@ -1910,9 +1916,9 @@ test('ventas en ML: lista (nuevas primero), conflictos y conteos del estado', as
     assert.equal(r.pendientes_conflicto, 1);
     assert.deepEqual(r.ventas.map((v: any) => v.order_id), ['9303', '9302', '9301']);
     const v = r.ventas[1];
-    assert.deepEqual(Object.keys(v).sort(), ['atendida_en', 'cantidad', 'conflicto', 'descontado', 'estado', 'ml_item_id', 'order_id', 'permalink', 'producto', 'recibido_en']);
+    assert.deepEqual(Object.keys(v).sort(), ['atendida_en', 'cantidad', 'conflicto', 'descontado', 'estado', 'ml_item_id', 'order_id', 'permalink', 'producto', 'recibido_en', 'regreso']);
     assert.deepEqual({ ...v, recibido_en: 'x', producto: { ...v.producto, codigo: 'x' } }, {
-      order_id: '9302', ml_item_id: itemId, cantidad: 1, descontado: 0, estado: 'descontada', conflicto: 1, recibido_en: 'x', atendida_en: '',
+      order_id: '9302', ml_item_id: itemId, cantidad: 1, descontado: 0, estado: 'descontada', conflicto: 1, recibido_en: 'x', atendida_en: '', regreso: '',
       permalink: `https://articulo.mercadolibre.com.mx/${itemId}`,
       producto: { id, codigo: 'x', nombre: "Jeans Levi's 501 Hombre", marca: "Levi's", precio: 25000 },
     });
@@ -3048,4 +3054,100 @@ test('#1266 la publicada como «Usado» no se toca; la pausada por venta de una 
   await confirmarEnPiso(t, id);
   await conciliarPublicaciones(t.env);
   assert.equal(pubDe(t, id).estado, 'pausada');
+}));
+
+/* ---------- pedidos con problema (#1262): cancelados, devueltos y sin pieza ---------- */
+
+const EN_CAMINO = { status: 'shipped', substatus: null, status_history: { date_shipped: '2026-12-01T10:00:00.000-06:00' } };
+const pagar = async (t: Tienda, id: number, itemId: string, estado = 'paid') => {
+  t.sim.ordenes.set(String(id), orden(id, estado, [[itemId, 1]]));
+  await avisar(t, `/orders/${id}`);
+  await t.esperar();
+};
+const venta = (t: Tienda, id: number) => t.db.prepare('select * from ml_ventas where order_id = ?').get(String(id)) as any;
+const regresar = async (t: Tienda, id: number, itemId: string) => {
+  const r = await t.pedir(`/api/avisos/ml/${id}/${itemId}/regreso`, {});
+  await t.esperar();
+  return r;
+};
+const movimientos = (t: Tienda, id: string) => (t.db.prepare('select coalesce(sum(cantidad), 0) as n from movimientos_existencia where producto_id = ?').get(id) as { n: number }).n;
+
+test('#1262: cancelada con el paquete ya enviado, la existencia espera a que alguien confirme que volvió, y entra una sola vez', () => conML(async (t) => {
+  const { id, itemId } = await publicarPieza(t);
+  await pagar(t, 9601, itemId);
+  t.sim.paquetes.set('E9601', EN_CAMINO);
+  await pagar(t, 9601, itemId, 'cancelled');
+  await pagar(t, 9601, itemId, 'cancelled');
+  assert.equal(stockDe(t, id), 2);
+  assert.equal(movimientos(t, id), -1);
+  const lista = (await t.pedir('/api/avisos')).cuerpo.ventas_ml;
+  assert.deepEqual(lista.map((v: any) => [v.order_id, v.regreso]), [['9601', 'pendiente']]);
+  // El botón de «ya la aparté» no la cierra ni mueve nada.
+  assert.equal((await t.pedir(`/api/avisos/ml/9601/${itemId}`, {})).status, 409);
+  assert.equal((await regresar(t, 9601, itemId)).status, 200);
+  assert.equal((await regresar(t, 9601, itemId)).status, 409);
+  assert.equal(stockDe(t, id), 3);
+  assert.equal(movimientos(t, id), 0);
+  const v = venta(t, 9601);
+  assert.deepEqual([v.estado, v.regreso, v.regreso_por], ['cancelada', 'confirmado', DUENO]);
+  assert.ok(v.regreso_en);
+  assert.equal((t.db.prepare("select count(*) as n from conteo_ajustes where motivo = 'regreso_ml'").get() as any).n, 1);
+  assert.equal((await t.pedir('/api/avisos')).cuerpo.ventas_ml.length, 0);
+}));
+
+test('#1262: antes de salir regresa sola; si ya la apartaron o Mercado Libre no lo dice claro, espera confirmación', () => conML(async (t) => {
+  const { id, itemId } = await publicarPieza(t);
+  await pagar(t, 9602, itemId);
+  await pagar(t, 9602, itemId, 'cancelled');
+  assert.deepEqual([stockDe(t, id), venta(t, 9602).regreso], [3, '']);
+  const dudas: [number, unknown][] = [
+    [9603, { status: 'ready_to_ship', substatus: 'dropped_off' }], [9604, { status: 'delivered' }], [9605, { status: 'cancelled' }],
+    [9606, { status: 'not_delivered' }],
+  ];
+  for (const [n, paquete] of dudas) {
+    await pagar(t, n, itemId);
+    t.sim.paquetes.set(`E${n}`, paquete);
+    await pagar(t, n, itemId, 'cancelled');
+    assert.equal(venta(t, n).regreso, 'pendiente', JSON.stringify(paquete));
+    await regresar(t, n, itemId);
+    assert.equal(stockDe(t, id), 3);
+  }
+  // Apartada por alguien: puede estar en la caja o ya entregada a la paquetería.
+  await pagar(t, 9607, itemId);
+  assert.equal((await t.pedir(`/api/avisos/ml/9607/${itemId}`, {})).status, 200);
+  await pagar(t, 9607, itemId, 'cancelled');
+  assert.deepEqual([stockDe(t, id), venta(t, 9607).regreso], [2, 'pendiente']);
+}));
+
+test('#1262: devolución de una venta que sigue pagada: solo gerencia la registra, una vez, y la cancelación posterior no suma otra', () => conML(async (t) => {
+  const { id, itemId } = await publicarPieza(t);
+  t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values ('cajera@prueba.mx', 'Cajera', 'cajero', 1, '', '')`).run();
+  await pagar(t, 9608, itemId);
+  t.env.DEV_USUARIO = 'cajera@prueba.mx';
+  assert.equal((await regresar(t, 9608, itemId)).status, 403);
+  t.env.DEV_USUARIO = DUENO;
+  assert.equal((await regresar(t, 9608, itemId)).status, 200);
+  await pagar(t, 9608, itemId, 'cancelled');
+  await pagar(t, 9608, itemId);
+  assert.deepEqual([stockDe(t, id), venta(t, 9608).estado, venta(t, 9608).regreso], [3, 'cancelada', 'confirmado']);
+}));
+
+test('#1262: sin pieza en Soledad se pide a la tienda que la tiene; al llegar queda para ese envío y no se vuelve a ofrecer', () => conML(async (t) => {
+  const { id, itemId } = await publicarPieza(t);
+  t.db.prepare('update productos set stock = 0 where id = ?').run(id);
+  t.db.prepare(`insert into existencia_tienda (producto_id, tienda, unidades, actualizado_en) values (?, 'salk', 1, '')`).run(id);
+  await pagar(t, 9609, itemId);
+  const fila = async () => (await t.pedir('/api/avisos')).cuerpo.ventas_ml[0];
+  const antes = await fila();
+  assert.deepEqual([antes.conflicto, antes.otras, antes.pedida], [true, [{ tienda: 'salk', nombre: 'Avenida Salk', unidades: 1 }], null]);
+  const pedido = await t.pedir('/api/traspasos', { id: crypto.randomUUID(), producto_id: id, origen: 'salk', destino: 'soledad' });
+  assert.equal(pedido.status, 201, JSON.stringify(pedido.cuerpo));
+  assert.equal((await fila()).pedida.origen_nombre, 'Avenida Salk');
+  assert.equal((await t.pedir(`/api/traspasos/${pedido.cuerpo.id}/mandar`, {})).status, 200);
+  assert.equal((await t.pedir(`/api/traspasos/${pedido.cuerpo.id}/llego`, {})).status, 200);
+  await t.esperar();
+  assert.deepEqual([stockDe(t, id), venta(t, 9609).conflicto, venta(t, 9609).descontado], [0, 0, 1]);
+  const despues = await fila();
+  assert.deepEqual([despues.conflicto, despues.estado], [false, 'descontada']);
+  assert.notEqual(estadoDe(t, id), 'activa');
 }));

@@ -1231,11 +1231,11 @@ export const ESCENARIOS = [
       'Saca la pieza del piso de venta y empácala el mismo día, antes de que pase la paquetería.',
       'Toca «Ya la aparté».',
     ],
-    ojo: 'Si Mercado Libre canceló la venta, dice «no la envíes y regresa la pieza al piso»: toca «Ya la regresé». Si la canceló antes de que alguien la apartara, dice «no hay nada que enviar»: si no la sacaste del piso no hagas nada y toca «Enterado». Si no había existencia, dice «cancela la venta en Mercado Libre y avisa al comprador»: toca «Ya la cancelé en ML». Las preguntas y mensajes del comprador no los contestas tú: los contesta gerencia (a ella le salen las preguntas en su página de Avisos, en «Preguntas de Mercado Libre por contestar»).',
+    ojo: 'Si Mercado Libre canceló la venta, dice «no la envíes». Si el botón es «La pieza ya está aquí» (ya la habían apartado o el paquete pudo salir), tócalo solo cuando la tengas en la mano; si llegó dañada, cambia antes su grado en Inventario. Hasta entonces no regresa a la existencia. Si dice «no hay nada que enviar», la existencia ya regresó sola: si no la sacaste del piso no hagas nada y toca «Enterado». Si no hay en Soledad y otra tienda la tiene, toca «Pedirla a» y el nombre de la tienda, y márcala como recibida en «Traspasos entre tiendas» cuando llegue. Si ninguna la tiene, dice «cancela la venta en Mercado Libre y avisa al comprador»: toca «Ya la cancelé en ML». Las preguntas y mensajes del comprador no los contestas tú: los contesta gerencia (a ella le salen las preguntas en su página de Avisos, en «Preguntas de Mercado Libre por contestar»).',
     ver: ['avisos-de-apartados'],
     pantalla: 'caja',
     textos: ['Ver', 'Avisos', 'de Mercado Libre por atender', ['avisos', 'Ventas de Mercado Libre por atender'], ['avisos', 'Sácala del piso de venta y empácala para el envío.'], ['avisos', 'Ya la aparté'],
-      ['avisos', 'no la envíes y regresa la pieza al piso'], ['avisos', 'Ya la regresé'], ['avisos', 'no hay nada que enviar'], ['avisos', 'Enterado'], ['avisos', 'cancela la venta en Mercado Libre y avisa al comprador'], ['avisos', 'Ya la cancelé en ML'], ['avisos', 'Preguntas de Mercado Libre por contestar']],
+      ['avisos', 'no la envíes'], ['avisos', 'no hay nada que enviar'], ['avisos', 'Enterado'], ['avisos', 'cancela la venta en Mercado Libre y avisa al comprador'], ['avisos', 'Ya la cancelé en ML'], ['avisos', 'La pieza ya está aquí'], ['avisos', 'Pedirla a'], ['avisos', 'Traspasos entre tiendas'], ['avisos', 'Preguntas de Mercado Libre por contestar']],
   },
   {
     id: 'transferencia-por-validar', categoria: 'apartados', titulo: 'Arriba dice «por validar con gerencia»',

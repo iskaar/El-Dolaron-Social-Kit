@@ -94,7 +94,7 @@ import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './hue
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
 import { rutaPortadasAdmin } from './portadas-admin.ts';
-import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML, preguntasPendientes, responderPregunta } from './mercadolibre.ts';
+import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML, regresarVentaML, preguntasPendientes, responderPregunta } from './mercadolibre.ts';
 import { pedirDescuento, quitarDescuento, validarDescuento, listarDescuentos, listarDuenos, promoDe, promoRestantes, buenFinDe } from './descuentos.ts';
 import { listarAltoValor, revisarConteo, ajustarExistencia, listarAjustes } from './conteo.ts';
 import { rutaPedidos, noLaEncuentro, vencerPedidos, sentenciasDePedido, saldoDe, enPedido, VENDEDORA_EN_LINEA } from './pedidos.ts';
@@ -3524,10 +3524,13 @@ export default {
       if (verFotoRep && request.method === 'GET') return await verFotoReportada(env, Number(verFotoRep[1]));
       const validarTransf = pathname.match(/^\/api\/avisos\/transferencias\/(\d+)\/validar$/);
       if (validarTransf && request.method === 'POST') return await validarTransferencia(env, Number(validarTransf[1]), correo);
-      const atender = pathname.match(/^\/api\/avisos\/ml\/([^/]+)\/([^/]+)$/);
+      // #1262: `/regreso` = el paquete volvió y la unidad entra otra vez a la existencia.
+      const atender = pathname.match(/^\/api\/avisos\/ml\/([^/]+)\/([^/]+?)(\/regreso)?$/);
       if (atender && request.method === 'POST') {
         // #921: Mercado Libre vende solo existencia de Soledad; una sucursal no las atiende.
-        if (!usuario?.roles.includes('dueno') && tienda !== TIENDA_CENTRAL) return json({ error: 'Las ventas de Mercado Libre se atienden en Soledad.' }, 403);
+        const gerencia = !!usuario?.roles.includes('dueno');
+        if (!gerencia && tienda !== TIENDA_CENTRAL) return json({ error: 'Las ventas de Mercado Libre se atienden en Soledad.' }, 403);
+        if (atender[3]) return await regresarVentaML(env, ctx, decodeURIComponent(atender[1]), decodeURIComponent(atender[2]), correo, gerencia);
         return await atenderVentaML(env, decodeURIComponent(atender[1]), decodeURIComponent(atender[2]), correo);
       }
       const preguntaML = pathname.match(/^\/api\/avisos\/preguntas\/(\d{1,20})$/);
