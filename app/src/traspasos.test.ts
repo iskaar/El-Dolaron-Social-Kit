@@ -169,6 +169,8 @@ test('gerencia marca «no llegó»: la unidad vuelve a Salk una vez; solo gerenc
   assert.deepEqual([otra.status, otra.cuerpo.ya_estaba], [200, true]);
   assert.deepEqual([m.existencia('salk', LAMPARA), m.existencia('romero', LAMPARA), m.enCamino(LAMPARA), m.suma(LAMPARA)], [1, 0, 0, base]);
   assert.equal(m.bultoDe(id).estado, 'cancelado');
+  const faltantes = (await m.dueno('/api/avisos/faltantes', undefined, 'GET')).cuerpo as any[];   // #1291: queda en «Faltantes»
+  assert.deepEqual(faltantes.map((f) => [f.que, f.codigo, f.quien, f.destino_nombre]), [['no_llego', 'ED-000002', DUENO, 'Coronel Romero']]);
   assert.equal((await m.accion(m.romero, id, 'llego')).status, 409, 'ya no está en camino');
   // Una pieza que sí llegó no se puede dar por perdida.
   const sig = await m.pedir(m.romero, LAMPARA, 'salk');

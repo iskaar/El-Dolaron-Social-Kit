@@ -24,7 +24,7 @@ export async function avisarSinEtiqueta(env: Env, request: Request, ventaId: str
   const piezas = results.map((r) => `${r.cantidad > 1 ? `${r.cantidad} × ` : ''}${queEs(r.nombre)} ${pesos(r.precio)}`).join('; ');
   const donde = [results[0].caja, nombreDe(results[0].tienda)].filter(Boolean).join(', ');
   await enviarAviso(env, request, 'Venta sin etiqueta', `Se cobró sin etiqueta${donde ? ` (${donde})` : ''}: ${piezas}. El precio lo escribió quien cobró.`,
-    { frase: 'Revísala en', ruta: '/avisos?ver=enterarse' });
+    { frase: 'Revísala en', ruta: '/avisos?ver=sinetiqueta' });
 }
 
 /** GET /api/ventas-sin-etiqueta — lo cobrado así en los últimos días, para /avisos (solo gerencia por la regla de `permiso()`). Solo lectura. */

@@ -253,6 +253,7 @@ export async function pagosDelSitio(env: Env): Promise<(Record<string, unknown> 
     return { id, tipo, estado, folio: p.folio, cliente: p.cliente, telefono: p.telefono,
       canal: por.startsWith('portal:') ? 'Portal' : por === QUIEN_WHATSAPP ? 'WhatsApp' : canal,
       pedido_estado: p.estado, recoge_en_nombre: p.recoge_en_nombre, total: p.subtotal + Number(p.envio), faltante: p.faltante,
+      piezas: p.lineas.map(({ producto_id, codigo, nombre, cantidad }) => ({ producto_id, codigo, nombre, cantidad })),
       ...resto, foto: !!foto, por_revisar: !!por_revisar };
   });
 }

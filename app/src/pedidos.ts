@@ -10,7 +10,7 @@
 import { cajaDe } from './corte.ts';
 import { TIENDA_CENTRAL, TIENDAS, esTienda, esRevendedora, leerRoles, tiendaDeCaja, cajasDe, type Tienda, type Usuario } from './cuentas.ts';
 import { sentenciasMover, esExistenciaInsuficiente, enTiendaSql } from './existencias.ts';
-import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
+import { avisarSeparar, nombreTienda } from './avisos-pedidos.ts';
 import { sumarMeses } from './dolarones.ts';
 import { conciliarSeguro, iguales } from './mercadolibre.ts';
 import { VENDIBLE } from './catalogo.ts';
@@ -519,10 +519,8 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
   const creado = await pedidoPor(env, 'id = ?', id);
   // R7 de #793: la tienda donde está la pieza recibe el aviso cuando la aparta alguien que no es su propio mostrador.
   // En línea (#1118) no: sin pago puede desaparecer en 30 minutos; avisa el pago aprobado.
-  if (modo !== 'en-linea') ctx.waitUntil(avisarTiendas(env, [...origenes.entries()].filter(([, origen]) => origen !== terminal).map(([productoId, origen]) => ({
-    tienda: origen, titulo: 'Pieza por separar', ruta: `/avisos?ver=P-${creado!.folio}`,
-    cuerpo: `Separa ${cantidades.get(productoId)! > 1 ? `${cantidades.get(productoId)} piezas` : 'una pieza'} del pedido P-${creado!.folio}. Se recoge en ${nombreTienda(recogeEn)}.`,
-  }))));
+  if (modo !== 'en-linea') ctx.waitUntil(avisarSeparar(env, Number(creado!.folio), recogeEn, [...origenes.entries()].filter(([, origen]) => origen !== terminal)
+    .map(([productoId, origen]) => ({ tienda: origen, producto_id: productoId, cantidad: cantidades.get(productoId)! }))));
   return json({ pedido: creado, excedente_transferencia: transf?.ok ? transf.excedente : 0 }, 201);
 }
 
@@ -1106,8 +1104,7 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   }
   if (tipo === 'pieza') {
     ctx.waitUntil(conciliarSeguro(env, { productoIds: [productoId] }));
-    if (origen !== terminal) ctx.waitUntil(avisarTiendas(env, [{ tienda: origen, titulo: 'Pieza por separar', ruta: `/avisos?ver=P-${folio}`,
-      cuerpo: `Separa ${cantidad > 1 ? `${cantidad} piezas` : 'una pieza'} del pedido P-${folio}. Se recoge en ${nombreTienda(pedido.recoge_en)}.` }]));
+    if (origen !== terminal) ctx.waitUntil(avisarSeparar(env, folio, pedido.recoge_en, [{ tienda: origen, producto_id: productoId, cantidad }]));
   }
   // #1154: si este abono aceptó el pago reportado de un apartado hecho por WhatsApp, se le confirma a la persona en su chat.
   if (tipo === 'abono') ctx.waitUntil(confirmarEnChat(env, pedido.id, id, importe));
@@ -1355,8 +1352,7 @@ export async function noLaEncuentro(request: Request, env: Env, ctx: ExecutionCo
   ctx.waitUntil(Promise.all([
     aGerencia(env, 'Pieza no encontrada', `P-${folio}: ${linea.nombre} (${linea.codigo}) no se encontró. La reportó ${quien}.`, `/avisos?ver=P-${folio}`),
     conciliarSeguro(env, { productoIds: nueva ? [productoId, nueva.id] : [productoId] }),
-    ...(nueva && nueva.origen !== tienda ? [avisarTiendas(env, [{ tienda: nueva.origen, titulo: 'Pieza por separar', ruta: `/avisos?ver=P-${folio}`,
-      cuerpo: `Separa una pieza del pedido P-${folio}. Se recoge en ${nombreTienda(pedido.recoge_en)}.` }])] : []),
+    ...(nueva && nueva.origen !== tienda ? [avisarSeparar(env, folio, pedido.recoge_en, [{ tienda: nueva.origen, producto_id: nueva.id, cantidad: linea.cantidad }])] : []),
   ]));
   return (await hecho())!;
 }

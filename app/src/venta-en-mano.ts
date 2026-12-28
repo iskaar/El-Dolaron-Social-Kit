@@ -184,7 +184,7 @@ export async function avisarEnMano(env: Env, request: Request, ventaId: string):
   const donde = dondeDe(results[0].tienda, results[0].caja);
   await enviarAviso(env, request, 'Pieza vendida sin existencia',
     `Se vendió${results.length > 1 ? 'eron' : ''} sin existencia suficiente porque el cliente la traía en la mano${donde ? ` (${donde})` : ''}: ${piezas}. Revisa de dónde salió.`,
-    { frase: 'Revísala en', ruta: '/avisos?ver=enterarse' });
+    { frase: 'Revísala en', ruta: '/avisos?ver=sinexistencia' });
 }
 
 /** GET /api/ventas-sin-existencia — lo vendido así en los últimos días, para /avisos (solo el dueño por la regla de `permiso()`). Solo lectura. */
@@ -214,5 +214,5 @@ export async function avisarReverso(env: Env, request: Request, ventaId: string,
   if (!results.length) return;
   await enviarAviso(env, request, `Revisa la existencia: ${que}`,
     `${que} de una venta que regresa una unidad de ${results.map((r) => `${r.codigo} ${r.nombre}`).join(', ')}. Esta pieza se vendió después con «La tengo en la mano»: revisa la existencia.`,
-    { frase: 'Revísala en', ruta: '/avisos?ver=enterarse' });
+    { frase: 'Revísala en', ruta: '/avisos?ver=sinexistencia' });
 }

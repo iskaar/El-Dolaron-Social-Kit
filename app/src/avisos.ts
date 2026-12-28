@@ -57,14 +57,14 @@ export function avisarDueno(env: Env, ctx: ExecutionContext | undefined, request
 }
 
 /**
- * #1291: «Visto» de lo informativo de /avisos (vendido sin existencia, cobrado sin etiqueta): deja de salir en todos los dispositivos.
+ * #1291: «Visto» de lo informativo de /avisos (vendido sin existencia, faltantes, cobrado sin etiqueta): deja de salir en todos los dispositivos.
  * La clave es la que trae cada renglón. Una sola sentencia, así que entra completa o no entra; repetirla no cambia nada.
  */
 export async function marcarVistos(request: Request, env: Env, correo: string): Promise<Response> {
   const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
   const { claves } = (await request.json().catch(() => null) ?? {}) as { claves?: unknown };
   if (!Array.isArray(claves) || !claves.length || claves.length > 200
-    || !claves.every((c) => typeof c === 'string' && /^(en-mano|sin-etiqueta):[\w:-]{1,80}$/.test(c))) return json({ error: 'Lista de avisos inválida.' }, 400);
+    || !claves.every((c) => typeof c === 'string' && /^(en-mano|sin-etiqueta|faltante):[\w:-]{1,80}$/.test(c))) return json({ error: 'Lista de avisos inválida.' }, 400);
   await env.DB.prepare('insert or ignore into avisos_vistos (clave, visto_por, visto_en) select value, ?, ? from json_each(?)')
     .bind(correo, new Date().toISOString(), JSON.stringify(claves)).run();
   return json({ ok: true });
