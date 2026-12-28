@@ -14,6 +14,7 @@
  * - Dinero en centavos MXN; a ML se manda en pesos.
  */
 
+import { nombreTienda } from './avisos-pedidos.ts';
 import { correoADuenos } from './avisos.ts';
 import { pushADuenos, pushATienda } from './push.ts';
 import { TIENDA_CENTRAL, puedeEditarInventario, type Usuario } from './cuentas.ts';
@@ -615,7 +616,7 @@ const contarConflictos = async (env: Env) => (await env.DB.prepare(
 async function listarVentas(env: Env, url: URL): Promise<Response> {
   const pagina = Math.max(1, Math.floor(Number(url.searchParams.get('pagina') ?? 1)) || 1);
   const { results } = await env.DB.prepare(
-    `select v.order_id, v.ml_item_id, v.cantidad, v.descontado, v.estado, v.conflicto, v.recibido_en, v.atendida_en,
+    `select v.order_id, v.ml_item_id, v.cantidad, v.descontado, v.estado, v.conflicto, v.recibido_en, v.atendida_en, v.regreso,
             v.producto_id, p.codigo, p.nombre, p.marca, p.precio, m.permalink
      from ml_ventas v left join productos p on p.id = v.producto_id left join ml_publicaciones m on m.producto_id = v.producto_id
      order by v.recibido_en desc, v.order_id desc, v.ml_item_id
@@ -628,6 +629,7 @@ async function listarVentas(env: Env, url: URL): Promise<Response> {
       cantidad: f.cantidad, descontado: f.descontado, estado: f.estado, conflicto: f.conflicto,
       recibido_en: f.recibido_en, permalink: f.permalink ?? '',
       atendida_en: f.atendida_en ?? '',   // #1161: ya marcada en /avisos
+      regreso: f.regreso,   // #1262
     })),
     pendientes_conflicto: await contarConflictos(env),
     hay_mas: results.length > 50,
@@ -1884,6 +1886,7 @@ async function leerArticulos(env: Env, ids: string[]): Promise<Map<string, Artic
  * decidio (cerrar). Una pausa manual NO se reactiva sola.
  */
 export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Promise<void> {
+  await surtirVentasML(env);   // #1262: antes de leer existencias, lo que ya se vendió y llegó no se ofrece otra vez
   const unidos = (ids: string[]) => ids.map(() => '?').join(',');
   const condiciones = [`m.ml_item_id is not null`, `m.estado in ('activa', 'pausada', 'pausada_por_venta', 'vendida', 'error')`];
   const valores: string[] = [];
@@ -1962,9 +1965,33 @@ export async function conciliarSeguro(env: Env, filtro: Filtro = {}): Promise<vo
   catch (error) { console.error(JSON.stringify({ mensaje: 'conciliacion con ML', error: String(error) })); }
 }
 
+/** Subestados de `ready_to_ship` en los que el paquete sigue en la tienda. Lista cerrada: uno desconocido cuenta como que ya salió. */
+const SIN_SALIR = new Set(['', 'ready_to_print', 'printed', 'invoice_pending', 'regenerating', 'waiting_for_label_generation']);
+
+/**
+ * #1262: ¿Mercado Libre dice claro que el paquete de esta orden no ha salido? Ante cualquier duda (sin envío, falla la consulta, estado
+ * desconocido, cancelado sin historial) responde que no, y la existencia espera a que alguien confirme.
+ */
+async function paqueteNoHaSalido(env: Env, orden: any): Promise<boolean> {
+  const envio = String(orden?.shipping?.id ?? '');
+  if (!envio) return false;
+  try {
+    const e = await mlFetch(env, `/shipments/${encodeURIComponent(envio)}`);
+    const historia = e?.status_history;
+    if (historia?.date_shipped || historia?.date_delivered) return false;
+    if (e?.status === 'pending' || e?.status === 'handling') return true;
+    if (e?.status === 'ready_to_ship') return SIN_SALIR.has(String(e?.substatus ?? ''));
+    return e?.status === 'cancelled' && !!historia;
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'envio de ML sin leer', error: String(error).slice(0, 200) }));
+    return false;
+  }
+}
+
 /**
  * Una orden de ML. `paid` descuenta en D1 (una sola vez por orden y articulo);
- * `cancelled` devuelve lo que se habia descontado. Lo demas no mueve existencias.
+ * `cancelled` devuelve lo que se habia descontado solo si el paquete no ha salido y nadie lo aparto; si no, queda
+ * `regreso = 'pendiente'` hasta que alguien confirme que volvio (#1262). Lo demas no mueve existencias.
  * Devuelve los productos tocados.
  */
 export async function procesarOrden(env: Env, orden: any): Promise<string[]> {
@@ -1978,6 +2005,7 @@ export async function procesarOrden(env: Env, orden: any): Promise<string[]> {
   if (!ordenId) return [];
 
   const tocados: string[] = [];
+  let enTienda: boolean | undefined;   // #1262: se pregunta una vez por orden, y solo si hay algo descontado que cancelar
   for (const linea of Array.isArray(orden.order_items) ? orden.order_items : []) {
     const itemId = String(linea?.item?.id ?? '');
     const cantidad = Math.max(1, Math.floor(Number(linea?.quantity)) || 1);
@@ -2015,7 +2043,17 @@ export async function procesarOrden(env: Env, orden: any): Promise<string[]> {
       // La orden pasa de 'recibida' a 'descontada' una sola vez: un solo correo por venta.
       if (hechos[2].meta.changes) await avisarVenta(env, ordenId, itemId, Number(linea?.unit_price));
     } else {
+      const descontada = await env.DB.prepare(
+        `select 1 as x from ml_ventas where order_id = ? and ml_item_id = ? and estado = 'descontada' and descontado > 0`,
+      ).bind(...llave).first();
+      if (descontada) enTienda ??= await paqueteNoHaSalido(env, orden);   // antes del batch: sin transaccion abierta sobre HTTP
       await env.DB.batch([
+        // #1262: con el paquete posiblemente fuera (o ya apartado) la existencia no vuelve sola. Va primero: lo que quede
+        // 'descontada' despues de esto es lo que si regresa de inmediato.
+        env.DB.prepare(
+          `update ml_ventas set estado = 'cancelada', regreso = 'pendiente', atendida_en = ''
+           where order_id = ? and ml_item_id = ? and estado = 'descontada' and descontado > 0 and (? = 0 or (conflicto = 0 and atendida_por <> ''))`,
+        ).bind(...llave, enTienda ? 1 : 0),
         env.DB.prepare(
           `update productos set stock = stock + (select descontado from ml_ventas where order_id = ? and ml_item_id = ? and estado = 'descontada'),
                   actualizado_en = ?
@@ -2226,21 +2264,24 @@ export async function actualizarVisitas(env: Env, ahora = Date.now()): Promise<n
 async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: number): Promise<void> {
   try {
     const v = await env.DB.prepare(
-      `select p.nombre, p.codigo, v.cantidad, v.conflicto from ml_ventas v join productos p on p.id = v.producto_id
+      `select p.nombre, p.codigo, v.cantidad, v.conflicto, v.producto_id from ml_ventas v join productos p on p.id = v.producto_id
        where v.order_id = ? and v.ml_item_id = ?`,
-    ).bind(ordenId, itemId).first<{ nombre: string; codigo: string; cantidad: number; conflicto: number }>();
+    ).bind(ordenId, itemId).first<{ nombre: string; codigo: string; cantidad: number; conflicto: number; producto_id: string }>();
     if (!v) return;
+    const otras = v.conflicto ? (await otrasTiendas(env, v.producto_id)).map((o) => o.nombre).join(', ') : '';   // #1262
     // #1161: quien empaca es la caja de Soledad; push a sus dispositivos con avisos activos (los dueños ya tienen el correo).
     await pushATienda(env, TIENDA_CENTRAL,
       `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo}`,
-      v.conflicto ? `${v.nombre}: ya no había en tienda. Cancela la venta en Mercado Libre.` : `${v.nombre}: sácala del piso y empácala.`,
+      otras ? `${v.nombre}: no hay en Soledad, hay en ${otras}. Pídela en Avisos.`
+        : v.conflicto ? `${v.nombre}: ya no había en tienda. Cancela la venta en Mercado Libre.` : `${v.nombre}: sácala del piso y empácala.`,
       { ruta: '/avisos', gerencia: false })
       .catch((error) => console.error(JSON.stringify({ mensaje: 'push de venta ML fallido', orden: ordenId, error: String(error) })));
     await correoADuenos(env,
       `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo} ${v.nombre}`,
       [
         `${v.cantidad} × ${v.nombre} (${v.codigo})${precio > 0 ? ` a $${precio.toFixed(2)}` : ''}.`,
-        v.conflicto
+        otras ? `Soledad ya no la tiene, pero hay en ${otras}: pídela en Avisos antes de cancelar la venta.`
+          : v.conflicto
           ? 'D1 ya no tenía existencias: probablemente se vendió en tienda. Cancela la venta en Mercado Libre.'
           : 'Sácala del piso y empácala para el envío.',
         `Venta en ML: https://www.mercadolibre.com.mx/ventas/${ordenId}/detalle`,
@@ -2253,15 +2294,98 @@ async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: nu
 
 /* ---------- centro de avisos (Issue #429) ---------- */
 
+/* ---------- pedidos con problema (Issue #1262) ---------- */
+
+/** Las sucursales que tienen la pieza. */
+async function otrasTiendas(env: Env, productoId: string) {
+  const { results } = await env.DB.prepare('select tienda, unidades from existencia_tienda where producto_id = ? and unidades > 0 order by tienda')
+    .bind(productoId).all<{ tienda: string; unidades: number }>();
+  return results.map((f) => ({ tienda: f.tienda, nombre: nombreTienda(f.tienda), unidades: f.unidades }));
+}
+
+/** El traspaso hacia Soledad que sigue abierto (pedido o en camino) de una pieza. */
+async function traspasoAbierto(env: Env, productoId: string) {
+  const t = await env.DB.prepare(`select t.origen from traspasos t left join bultos b on b.id = t.bulto_id
+    where t.producto_id = ? and t.destino = ? and (t.estado = 'pedida' or (t.estado = 'mandada' and b.estado = 'cerrado')) limit 1`)
+    .bind(productoId, TIENDA_CENTRAL).first<{ origen: string }>();
+  return t ? { origen_nombre: nombreTienda(t.origen) } : null;
+}
+
+/**
+ * La pieza que llego por traspaso despues de una venta sin existencia queda para ese envio: sale de Soledad y el conflicto se quita.
+ * Corre antes de conciliar con ML, para que la publicacion no la vuelva a ofrecer. Solo ventas que nadie ha atendido (quien ya cancelo en
+ * ML marco «Ya la cancelé»). Repetirla no descuenta dos veces.
+ */
+async function surtirVentasML(env: Env): Promise<void> {
+  const { results } = await env.DB.prepare(
+    `select v.order_id, v.ml_item_id, v.producto_id from ml_ventas v
+     where v.conflicto = 1 and v.estado = 'descontada' and v.atendida_en = ''
+       and exists (select 1 from traspasos t join bultos b on b.id = t.bulto_id
+         where t.producto_id = v.producto_id and t.destino = ? and t.estado = 'mandada' and b.estado = 'recibido' and b.recibido_en >= v.recibido_en)
+     order by v.recibido_en`,
+  ).bind(TIENDA_CENTRAL).all<{ order_id: string; ml_item_id: string; producto_id: string }>();
+  for (const v of results) {
+    await env.DB.batch([
+      env.DB.prepare(
+        `update productos set stock = stock - (select cantidad - descontado from ml_ventas where order_id = ?1 and ml_item_id = ?2), actualizado_en = ?3
+         where id = ?4 and stock >= (select cantidad - descontado from ml_ventas
+           where order_id = ?1 and ml_item_id = ?2 and conflicto = 1 and estado = 'descontada' and atendida_en = '')`,
+      ).bind(v.order_id, v.ml_item_id, new Date().toISOString(), v.producto_id),
+      env.DB.prepare('update ml_ventas set descontado = cantidad, conflicto = 0 where order_id = ? and ml_item_id = ? and changes() = 1')
+        .bind(v.order_id, v.ml_item_id),
+    ]);
+  }
+}
+
+/**
+ * El paquete volvió: la unidad regresa a Soledad, queda el renglón 'regreso_ml' en `conteo_ajustes` y la venta, cancelada y confirmada.
+ * Lo pendiente lo confirma quien atiende Soledad; una venta que sigue pagada (devolución que ML no canceló) solo la registra gerencia.
+ * Las tres sentencias van encadenadas y con la venta como condición: repetirla no suma otra vez.
+ */
+export async function regresarVentaML(env: Env, ctx: ExecutionContext, orden: string, item: string, correo: string, gerencia: boolean): Promise<Response> {
+  const v = await env.DB.prepare('select estado, regreso, descontado, producto_id from ml_ventas where order_id = ? and ml_item_id = ?')
+    .bind(orden, item).first<{ estado: string; regreso: string; descontado: number; producto_id: string }>();
+  if (!v) return json({ error: 'Esa venta no existe.' }, 404);
+  const pendiente = v.regreso === 'pendiente';
+  if (!pendiente && !(v.estado === 'descontada' && v.descontado > 0)) return json({ error: 'Esa venta ya no espera ningún paquete. Recarga la lista.' }, 409);
+  if (!pendiente && !gerencia) return json({ error: 'Solo gerencia registra la devolución de una venta que sigue pagada.' }, 403);
+  const ahora = new Date().toISOString();
+  try {
+    const hechos = await env.DB.batch([
+      env.DB.prepare(
+        `insert into conteo_ajustes (id, producto_id, codigo, nombre, motivo, cantidad, antes, despues, ajustado_por, ajustado_en, tienda)
+         select 'ml:' || m.order_id || ':' || m.ml_item_id, p.id, coalesce(p.codigo, ''), p.nombre, 'regreso_ml', m.descontado, p.stock, p.stock + m.descontado, ?, ?, ?
+         from ml_ventas m join productos p on p.id = m.producto_id
+         where m.order_id = ? and m.ml_item_id = ? and m.descontado > 0 and ${gerencia ? "(m.regreso = 'pendiente' or m.estado = 'descontada')" : "m.regreso = 'pendiente'"}`,
+      ).bind(correo, ahora, TIENDA_CENTRAL, orden, item),
+      env.DB.prepare(`update productos set stock = stock + (select descontado from ml_ventas where order_id = ? and ml_item_id = ?), actualizado_en = ?
+        where id = ? and changes() = 1`).bind(orden, item, ahora, v.producto_id),
+      env.DB.prepare(`update ml_ventas set estado = 'cancelada', regreso = 'confirmado', regreso_en = ?, regreso_por = ?, atendida_en = ?
+        where order_id = ? and ml_item_id = ? and changes() = 1`).bind(ahora, correo, ahora, orden, item),
+    ]);
+    if (!hechos[2].meta.changes) return json({ error: 'No se registró: recarga la lista. Si la pieza ya no está en Inventario, avisa a gerencia.' }, 409);
+  } catch (error) {
+    if (!/pieza sin existencia contable/.test(String(error))) throw error;
+    return json({ error: 'Esa pieza se descartó y ya no cuenta existencia. Avisa a gerencia.' }, 409);
+  }
+  ctx.waitUntil(conciliarSeguro(env, { productoIds: [v.producto_id] }));
+  return json({ ok: true });
+}
+
 /** Las ventas de ML que nadie ha atendido, la mas vieja primero. Lo ve la caja. */
 export async function avisosPendientes(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `select v.order_id, v.ml_item_id, v.producto_id, v.cantidad, v.estado, v.conflicto, v.recibido_en, v.atendida_por, p.codigo, p.nombre
+    `select v.order_id, v.ml_item_id, v.producto_id, v.cantidad, v.estado, v.conflicto, v.recibido_en, v.atendida_por, v.regreso, p.codigo, p.nombre
      from ml_ventas v left join productos p on p.id = v.producto_id
      where v.atendida_en = '' order by v.recibido_en, v.order_id, v.ml_item_id`,
   ).all<Record<string, any>>();
+  // #1262: sin pieza en Soledad, de qué tienda se puede pedir o si ya se pidió.
+  const surtir = new Map<string, { otras: Awaited<ReturnType<typeof otrasTiendas>>; pedida: Awaited<ReturnType<typeof traspasoAbierto>> }>();
+  for (const f of results) if (f.conflicto && f.estado === 'descontada')
+    surtir.set(f.producto_id, { otras: await otrasTiendas(env, f.producto_id), pedida: await traspasoAbierto(env, f.producto_id) });
   return json({
     ventas_ml: results.map((f) => ({
+      regreso: f.regreso, ...(f.conflicto && f.estado === 'descontada' ? surtir.get(f.producto_id) : {}),
       order_id: f.order_id, ml_item_id: f.ml_item_id, producto_id: f.producto_id,
       codigo: f.codigo ?? '', nombre: f.nombre ?? '', cantidad: f.cantidad,
       estado: f.estado, conflicto: !!f.conflicto, recibido_en: f.recibido_en,
@@ -2274,7 +2398,8 @@ export async function avisosPendientes(env: Env): Promise<Response> {
 /** Marca una venta como atendida, con quien y cuando. Solo una vez: dos cajas a la vez, gana una. */
 export async function atenderVentaML(env: Env, orden: string, item: string, correo: string): Promise<Response> {
   const r = await env.DB.prepare(
-    `update ml_ventas set atendida_en = ?, atendida_por = ? where order_id = ? and ml_item_id = ? and atendida_en = ''`,
+    // #1262: la que espera el paquete solo se cierra confirmando que volvió (regresarVentaML).
+    `update ml_ventas set atendida_en = ?, atendida_por = ? where order_id = ? and ml_item_id = ? and atendida_en = '' and regreso <> 'pendiente'`,
   ).bind(new Date().toISOString(), correo, orden, item).run();
   return r.meta.changes ? json({ ok: true }) : json({ error: 'Alguien más ya la atendió. Recarga la lista.' }, 409);
 }
