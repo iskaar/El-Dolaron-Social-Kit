@@ -26,7 +26,7 @@ export const acreditadaSql = (v = 'v') => `coalesce(nullif(${v}.tienda_acreditad
 export const lineasNetas = (filtro: string, canceladas = false) => `with base as (
     select v.id as venta, l.id, l.producto_id, l.codigo, l.nombre, l.cantidad - l.cancelada_cantidad as cant,
       l.precio * (l.cantidad - l.cancelada_cantidad) as importe, v.total - v.devuelto - v.dolarones_devueltos as neto,
-      l.propietario, v.forma_pago, v.creado_en, v.total - v.dolarones - v.anticipo - v.devuelto as pago, v.anticipo as antic,
+      l.propietario, v.forma_pago, v.creado_en, v.total - v.dolarones - v.anticipo - v.devuelto + v.anticipo_devuelto as pago, v.anticipo - v.anticipo_devuelto as antic,
       ${TARJETA_MIXTO} as tarjeta_v
     from venta_lineas l join ventas v on v.id = l.venta_id where v.cancelada = ${canceladas ? 1 : 0} and ${filtro}),
   piso as (

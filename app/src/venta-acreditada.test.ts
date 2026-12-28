@@ -95,9 +95,10 @@ test('levantado en Salk con anticipo, recoge y se liquida en Romero: el dinero y
   // El bono de la tienda (línea, metas, bolsa) lee la acreditada.
   const [semana] = await semanasBono(m.env, [lunesDe(hoyTienda())], undefined, true);
   assert.deepEqual(semana.tiendas.map((x) => [x.tienda, x.ventas]), [['soledad', 0], ['salk', 25000], ['romero', 0]]);
-  // Un ticket con anticipo no se cancela en la caja (regla de #269, sin cambio); si gerencia lo cancela a mano, resta a Salk lo que le sumó.
-  assert.equal((await m.pedir(CAJERA.romero, `/api/ventas/${id}/cancelar`, { motivo: 'prueba' })).status, 409);
-  m.db.prepare('update ventas set cancelada = 1 where id = ?').run(id);
+  // #1252: con anticipo la cancelación la aprueba gerencia; el anticipo regresa en cupón y a Salk se le resta lo que le sumó.
+  const pedida = await m.pedir(CAJERA.romero, `/api/ventas/${id}/cancelar`, { motivo: 'prueba', caja: 'Romero 1', solicitar: true });
+  assert.equal(pedida.status, 202, JSON.stringify(pedida.cuerpo));
+  assert.equal((await m.pedir(DUENO, `/api/solicitudes/${(pedida.cuerpo as { solicitud_id: string }).solicitud_id}/resolver`, { aprobar: true })).status, 200);
   assert.deepEqual([(await m.ventasDe('salk')).totales.ventas, (await m.ventasDe()).totales.ventas], [0, 0]);
 });
 
