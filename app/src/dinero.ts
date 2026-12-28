@@ -8,6 +8,9 @@
  *
  * Fase 2 (Issue #910, migración 090): saldo esperado del efectivo de gerencia desde el último arqueo, movimientos manuales y arqueos.
  * Leer /api/dinero y /dinero: gerencia y `finanzas`; escribir: solo gerencia (cuentas.ts).
+ *
+ * #1256: un retiro de caja (y el cambio que regresa) se recoge igual que un corte, en las mismas tablas:
+ * `recolecciones_cortes.corte_id` es el id del corte o el del retiro (ver ENTREGAS).
  */
 import { TIENDAS, CAJAS, tiendaDeCaja, apruebaDinero, leerRoles, leerUsuario, esTienda, type Rol } from './cuentas.ts';
 import { atiende, verificarPinAprobacion } from './cajeros.ts';
@@ -26,7 +29,15 @@ const HISTORIAL = 30;
 /** Quien puede entregar el efectivo de una tienda: su personal con PIN (cajero, capturista, supervisor) o gerencia. */
 const puedeEntregar = (roles: Rol[]) => atiende(roles) || apruebaDinero(roles);
 
-interface Pendiente { id: string; caja: string; cajero: string; cajero_nombre: string | null; hasta: string; entregado: number; diferencia: number }
+interface Pendiente { id: string; caja: string; cajero: string; cajero_nombre: string | null; hasta: string; entregado: number; diferencia: number; tipo: string; motivo: string }
+
+/** Todo lo que sale de una caja y gerencia recoge: la entrega de cada corte y cada retiro o cambio que regresa. */
+const ENTREGAS = `(select id, caja, cajero, hasta, entregado, diferencia, 'corte' as tipo, '' as motivo from cortes
+  union all select id, caja, cajero, creado_en, importe, 0, tipo, motivo from retiros where tipo in ('retiro', 'cambio_sale'))`;
+// Pendiente desde «Contar desde»; los retiros, además, solo desde la migración 140 (sin ella no hay fecha y ninguno cuenta).
+const porRecoger = (desde: string) => `c.entregado > 0 and c.hasta >= ${desde}
+  and (c.tipo = 'corte' or c.hasta >= (select valor from config where clave = 'retiros_custodia_desde'))
+  and not exists (select 1 from recolecciones_cortes x where x.corte_id = c.id)`;
 
 const desdeConfig = async (env: Env) =>
   (await env.DB.prepare('select valor from config where clave = ?').bind(CLAVE_DESDE).first<{ valor: string }>())?.valor ?? null;
@@ -34,14 +45,14 @@ const SIN_MIGRAR = () => json({ error: 'Falta actualizar el sistema (migración 
 
 const CON_NOMBRES = `select r.*, (select nombre from usuarios where correo = r.recibio) as recibio_nombre,
             (select nombre from usuarios where correo = r.entrego) as entrego_nombre from recolecciones r`;
-const CORTES_DE = `select x.recoleccion_id, c.id, c.caja, c.hasta, c.entregado from recolecciones_cortes x join cortes c on c.id = x.corte_id`;
+const CORTES_DE = `select x.recoleccion_id, c.id, c.caja, c.hasta, c.entregado, c.tipo from recolecciones_cortes x join ${ENTREGAS} c on c.id = x.corte_id`;
 const conTienda = <T extends { tienda: string }>(fila: T, cortes: unknown[]) =>
   ({ ...fila, tienda_nombre: esTienda(fila.tienda) ? TIENDAS[fila.tienda].nombre : fila.tienda, cortes });
 
 const leerRecoleccion = async (env: Env, id: string) => {
   const fila = await env.DB.prepare(`${CON_NOMBRES} where r.id = ?`).bind(id).first<Record<string, unknown> & { tienda: string }>();
   if (!fila) return null;
-  const { results: cortes } = await env.DB.prepare(`select c.id, c.caja, c.hasta, c.entregado from recolecciones_cortes x join cortes c on c.id = x.corte_id
+  const { results: cortes } = await env.DB.prepare(`select c.id, c.caja, c.hasta, c.entregado, c.tipo from recolecciones_cortes x join ${ENTREGAS} c on c.id = x.corte_id
      where x.recoleccion_id = ? order by c.hasta`).bind(id).all();
   return conTienda(fila, cortes);
 };
@@ -83,9 +94,9 @@ async function listar(env: Env, correo: string): Promise<Response> {
   const desde = await desdeConfig(env);
   if (desde === null) return SIN_MIGRAR();
   const { results: pendientes } = await env.DB.prepare(
-    `select c.id, c.caja, c.cajero, u.nombre as cajero_nombre, c.hasta, c.entregado, c.diferencia from cortes c
+    `select c.id, c.caja, c.cajero, u.nombre as cajero_nombre, c.hasta, c.entregado, c.diferencia, c.tipo, c.motivo from ${ENTREGAS} c
        left join usuarios u on u.correo = c.cajero
-      where c.entregado > 0 and c.hasta >= ? and not exists (select 1 from recolecciones_cortes x where x.corte_id = c.id)
+      where ${porRecoger('?')}
       order by c.hasta`,
   ).bind(desde).all<Pendiente>();
   const { results: usuarios } = await env.DB.prepare(
@@ -106,9 +117,9 @@ async function listar(env: Env, correo: string): Promise<Response> {
   const { results: ultimas } = await env.DB.prepare(`${CON_NOMBRES} order by r.creado_en desc, r.id limit ?`)
     .bind(HISTORIAL).all<Record<string, unknown> & { id: string; tienda: string }>();
   const { results: deEllas } = await env.DB.prepare(`${CORTES_DE} where x.recoleccion_id in (select value from json_each(?)) order by c.hasta`)
-    .bind(JSON.stringify(ultimas.map((r) => r.id))).all<{ recoleccion_id: string; id: string; caja: string; hasta: string; entregado: number }>();
+    .bind(JSON.stringify(ultimas.map((r) => r.id))).all<{ recoleccion_id: string; id: string; caja: string; hasta: string; entregado: number; tipo: string }>();
   const recolecciones = ultimas.map((r) =>
-    conTienda(r, deEllas.filter((c) => c.recoleccion_id === r.id).map(({ id, caja, hasta, entregado }) => ({ id, caja, hasta, entregado }))));
+    conTienda(r, deEllas.filter((c) => c.recoleccion_id === r.id).map(({ id, caja, hasta, entregado, tipo }) => ({ id, caja, hasta, entregado, tipo }))));
   const extra = await caja(env, correo);
   // Quien solo lee (`finanzas`) no firma entregas: no recibe la lista de personal con PIN.
   return json({ desde, tiendas: extra.puede_escribir ? tiendas : tiendas.map((t) => ({ ...t, personal: [] })), recolecciones, ...extra,
@@ -261,9 +272,8 @@ async function recoger(request: Request, env: Env, correo: string): Promise<Resp
 
   // Candidatos: de lo pedido, de esta tienda, aún sin recolección y desde la fecha de arranque.
   const { results: candidatos } = await env.DB.prepare(
-    `select c.id, c.caja, c.entregado from cortes c
-      where c.id in (select value from json_each(?)) and c.entregado > 0 and c.hasta >= ?
-        and not exists (select 1 from recolecciones_cortes x where x.corte_id = c.id)`,
+    `select c.id, c.caja, c.entregado from ${ENTREGAS} c
+      where c.id in (select value from json_each(?)) and ${porRecoger('?')}`,
   ).bind(JSON.stringify(pedidos), desde).all<{ id: string; caja: string; entregado: number }>();
   const propios = candidatos.filter((c) => tiendaDeCaja(c.caja) === tienda);
   if (propios.length === 0) return json({ error: 'Esos cortes ya no están pendientes en esta tienda: abre /dinero otra vez.' }, 409);
@@ -277,15 +287,14 @@ async function recoger(request: Request, env: Env, correo: string): Promise<Resp
     await env.DB.batch([
       env.DB.prepare(
         `insert into recolecciones_cortes (corte_id, recoleccion_id)
-         select c.id, ?1 from cortes c
-          where c.id in (select value from json_each(?2)) and c.entregado > 0 and c.hasta >= ?3
-            and not exists (select 1 from recolecciones_cortes x where x.corte_id = c.id)`,
+         select c.id, ?1 from ${ENTREGAS} c
+          where c.id in (select value from json_each(?2)) and ${porRecoger('?3')}`,
       ).bind(id, JSON.stringify(propios.map((c) => c.id)), desde),
       env.DB.prepare(
         `insert into recolecciones (id, tienda, recibio, entrego, esperado, contado, diferencia, nota, creado_en)
          select ?1, ?2, ?3, ?4, suma, ?5, ?5 - suma, ?6, ?7
            from (select coalesce(sum(c.entregado), 0) as suma, count(*) as n
-                   from recolecciones_cortes x join cortes c on c.id = x.corte_id where x.recoleccion_id = ?1)
+                   from recolecciones_cortes x join ${ENTREGAS} c on c.id = x.corte_id where x.recoleccion_id = ?1)
           where n > 0`,
       ).bind(id, tienda, correo, entrego, contado, nota, ahora),
     ]);
@@ -313,7 +322,9 @@ export async function recoleccionesSinFirma(env: Env, tiendas: readonly string[]
   try {
     const { results } = await env.DB.prepare(
       `select r.id, r.tienda, r.creado_en, r.esperado, r.contado, r.diferencia, r.nota,
-              (select count(*) from recolecciones_cortes x where x.recoleccion_id = r.id) as cortes
+              (select count(*) from recolecciones_cortes x join cortes c on c.id = x.corte_id where x.recoleccion_id = r.id) as cortes,
+              (select count(*) from recolecciones_cortes x join retiros t on t.id = x.corte_id where x.recoleccion_id = r.id and t.tipo = 'retiro') as retiros,
+              (select count(*) from recolecciones_cortes x join retiros t on t.id = x.corte_id where x.recoleccion_id = r.id and t.tipo = 'cambio_sale') as cambios
          from recolecciones r
         where r.entrego = '' and r.creado_en >= ? and r.creado_en < ? and r.recibio != ? and r.tienda in (select value from json_each(?))
         order by r.creado_en, r.id`,
