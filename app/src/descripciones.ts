@@ -43,6 +43,7 @@ const INSTRUCCION = [
   '\n\nNo escribas nunca: precios, ofertas ni descuentos; teléfonos, redes sociales, correos, direcciones ni enlaces; existencias, envíos ni garantía.',
   'No hables de la condición de la pieza (si es nueva, usada, abierta o en buen estado): eso va aparte.',
   'Sin afirmaciones médicas ni de salud, aunque el empaque las traiga: di solo qué es y cómo se usa.',
+  'El texto lo lee el cliente: escribe directo de la pieza, sin mencionar la foto, la imagen ni los datos que recibes.',
   'Sin frases de venta, emojis, signos de exclamación, listas ni comillas.',
   '\n\nAparte, en "caracteristicas", da de 0 a 5 datos concretos de la pieza, cada uno de 40 letras o menos y sin punto final,',
   'primero lo que un cliente preguntaría: material, medidas, qué incluye y compatibilidad.',
@@ -59,6 +60,8 @@ const PROHIBIDO: [RegExp, string][] = [
   [/https?:|www\.|\.(?:com|mx|net)\b|@|\b(?:whatsapp|instagram|facebook|tiktok)\b|(?:\d[\s.-]?){10}/i, 'trae un contacto o un enlace'],
   [/(?<!año )\bnuev[oa]s?\b|\b(?:sin (?:usar|abrir)|por estrenar|(?:buen|perfecto|excelente) estado)\b/i, 'habla de la condición de la pieza'],
   [/\b(?:cura[rn]?|curativ[oa]s?|alivia[rn]?|medicinal(?:es)?|terap[eé]utic[oa]s?|enfermedad(?:es)?|cl[ií]nicamente)\b/i, 'hace una afirmación médica'],
+  // «marco para poner la foto» sí pasa: solo cae el texto que habla de la foto o de los datos que recibió el modelo.
+  [/\b(?:en (?:la|esta) (?:foto(?:graf[ií]a)?|imagen)|(?:la|esta) (?:foto(?:graf[ií]a)?|imagen) (?:es|est[aá]|no|se|muestra)|seg[uú]n (?:los|sus) datos|los datos (?:dicen|indican|no))(?![\p{L}])/iu, 'habla de la foto o de los datos'],
 ];
 
 /** El texto listo para guardar. Lanza con el motivo si está vacío, es muy largo o rompe una regla. A una persona solo se le exige no poner precio ni contacto. */

@@ -4,8 +4,8 @@
 // Hace la receta completa (precondiciones, validación, migraciones pedidas, wrangler deploy, humo HTTP)
 // e imprime un renglón por paso. La salida completa de cada comando queda en .wrangler/desplegar/*.log.
 //
-// No es automatización de publicación: no corre solo. Cada despliegue y cada migración remota
-// siguen necesitando la instrucción explícita de Isaac (AGENTS.md). No lee ni guarda credenciales:
+// No es automatización de publicación: no corre solo. En producción, cada migración y cada despliegue
+// crítico necesitan la instrucción explícita de Isaac (app/AGENTS.md). No lee ni guarda credenciales:
 // usa la sesión de Wrangler y de gh de la máquina.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';

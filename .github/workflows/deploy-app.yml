@@ -7,8 +7,8 @@ name: Deploy de la app
 #
 # El flujo no tiene reglas propias: llama a app/desplegar.mjs (Issue #1181), que exige el
 # commit de origin/main para prod, valida, aplica solo las migraciones pedidas, despliega,
-# hace el humo HTTP e imprime el comando de regreso. El botón no cambia quién autoriza: cada
-# despliegue y cada migración remota necesitan la instrucción de Isaac, también para un agente.
+# hace el humo HTTP e imprime el comando de regreso. El botón no cambia quién autoriza: en
+# producción, cada migración y cada despliegue crítico necesitan la instrucción de Isaac (app/AGENTS.md).
 #
 # El repo es público: aquí solo se imprime el resumen del script. La bitácora completa se
 # queda en el runner y no se sube como artefacto.

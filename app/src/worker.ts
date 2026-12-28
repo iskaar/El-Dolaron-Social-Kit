@@ -33,12 +33,14 @@ import { rutaPush } from './push.ts';
 import { correoACliente } from './correo-cliente.ts';
 import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-rechazadas.ts';
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
+import { marcarVistos } from './avisos.ts';
 import { avisarSinEtiqueta, listarSinEtiqueta } from './venta-sin-etiqueta.ts';
+import { listarFaltantes } from './faltantes.ts';
 import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
 import { avisarApartados } from './whatsapp-cliente.ts';
 import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
-import { verFotoReportada } from './pagos-reportados.ts';
+import { verFotoReportada, pagosDelSitio } from './pagos-reportados.ts';
 import { configBienvenida, mandarBienvenida } from './bienvenida-whatsapp.ts';
 import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion, referidosEnCaja } from './dolarones.ts';
 import { mandarCodigoWhatsapp, verificarCodigoWhatsapp, codigoWhatsappListo } from './codigo-whatsapp.ts';
@@ -3504,11 +3506,19 @@ export default {
         const tiendas = gerencia ? Object.keys(TIENDAS) : [tienda];
         const ml = gerencia || tienda === TIENDA_CENTRAL ? { ...await (await avisosPendientes(env)).json() as object, ml: true } : { ventas_ml: [], ml: false };   // #1161: `ml` = ¿se muestra la sección?
         return json({ ...ml, preguntas_ml: gerencia ? await preguntasPendientes(env) : [],   // #566: las contesta gerencia
+          pagos_por_revisar: gerencia ? (await pagosDelSitio(env)).filter((p) => p.por_revisar).map(({ por_revisar, ...p }) => p) : [],   // #1291
           transferencias: await transferenciasPorValidar(env, gerencia ? null : tiendas), ...await avisosDePedidos(env, tiendas), traspasos: await avisosDeTraspasos(env, tiendas, gerencia),   // #1141: pedir una pieza a otra tienda
           recolecciones: await recoleccionesSinFirma(env, tiendas, correo),   // #1018: entregas de hoy que la caja aún no firma
           bultos: await bultosPorRecibir(env, tienda),   // T3-05 (#1161): bultos cerrados hacia la tienda de esta terminal (sin traspasos)
           whatsapp: await esperandoWhatsApp(env, [tienda]),
           chat: await ultimoDeChat(env, tienda, gerencia) });   // #1114: id del último mensaje interno que no escribió esta tienda (0 = nada)   // #1041: personas que eligieron esta tienda y esperan respuesta (solo la de esta terminal, también para gerencia)
+      }
+      // #1291: pagos desde el sitio, piezas que no aparecen y «Visto» de lo informativo. Las rutas /api/avisos/* son de CAJA: aquí se exige gerencia (la cuenta de Access).
+      if ((['/api/avisos/pagos', '/api/avisos/faltantes'].includes(pathname) && request.method === 'GET') || (pathname === '/api/avisos/vistos' && request.method === 'POST')) {
+        if (!usuario?.roles.includes('dueno')) return json({ error: 'Tu cuenta no tiene permiso para esto.' }, 403);
+        if (pathname === '/api/avisos/vistos') return await marcarVistos(request, env, correo);
+        if (pathname === '/api/avisos/faltantes') return json(await listarFaltantes(env));
+        return json({ pagos: (await pagosDelSitio(env)).map(({ por_revisar, ...p }) => p) });
       }
       // #1018: la caja firma la entrega que gerencia recogió. Firma el cajero en turno (`correo` ya es el del PIN; la cuenta compartida
       // de la computadora sin PIN no llega: 401 arriba) o gerencia; el resto de reglas van en el update.

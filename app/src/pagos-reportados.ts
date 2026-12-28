@@ -8,7 +8,7 @@
 import { guardarYLeer } from './comprobante.ts';
 import { dondeSeUso } from './transferencias.ts';
 import { avisarDueno } from './avisos.ts';
-import { VENDEDORA_EN_LINEA, VENDEDORA_WHATSAPP, telefonoDe } from './pedidos.ts';
+import { VENDEDORA_EN_LINEA, VENDEDORA_WHATSAPP, pedidosPorId, telefonoDe } from './pedidos.ts';
 import { avisarChat, textoPagoRechazado, plantillaPagoRechazado } from './whatsapp-cliente.ts';
 import { bancoDe, claveRastreoDe, CLAVE_RASTREO } from '../public/venta.js';
 
@@ -136,7 +136,7 @@ async function reportarPagoCon(folio: number, c: Record<string, unknown> | null,
   // #1154: el que va a verificarse solo con Banxico no pide revisión todavía; si Banxico no lo confirma, avisa cep.ts.
   const enCola = verificar && !!await env.DB.prepare("select 1 as x from pagos_reportados where solicitud_id = ? and cep_estado = 'pendiente'").bind(c.id).first();
   if (!enCola) avisarDueno(env, ctx, request, 'Pago reportado', `${nombre} mandó el pago de P-${folio}${dueno.quien === QUIEN_WHATSAPP ? ' por WhatsApp' : dueno.telefono !== undefined ? ' desde el portal' : ''}.`,
-    { frase: 'Revísalo y regístralo o recházalo en', ruta: '/pedidos' });
+    { frase: 'Revísalo y regístralo o recházalo en', ruta: `/avisos?ver=P-${folio}` });
   return json({ reporte: reporteDe(creado) }, 201);
 }
 
@@ -210,6 +210,52 @@ export async function reportesPendientes(env: Env) {
     from pagos_reportados r join pedidos d on d.id = r.pedido_id left join usuarios u on u.correo = r.reportado_por where r.estado = 'pendiente'`)
     .all<{ id: number; pedido_id: string; [campo: string]: unknown }>();
   return new Map(results.map(({ pedido_id, ...resto }) => [pedido_id, resto]));
+}
+
+interface FilaPago {
+  id: number | string; tipo: 'transferencia' | 'tarjeta'; estado: string; pedido_id: string; por: string; canal: string; monto: number | null;
+  clave: string | null; banco_emisor: string | null; foto: number; cep_estado: string | null; motivo: string; reportado_en: string;
+  revisado_en: string | null; revisado_por: string | null; por_revisar: number;
+}
+const DIAS_PAGOS = 90;
+const TOPE_PAGOS = 200;
+
+/**
+ * #1291: los pagos que llegan desde el sitio, el portal y WhatsApp: lo pendiente siempre; lo demás, de los últimos 90 días. `por_revisar` es
+ * lo que espera a una persona. Tarjeta (solo con dinero pagado): `por_confirmar` = pendiente (se revisa si ya no falta separar y no se
+ * aplicó), `aplicado` = aceptado, `reembolsado` = reembolsado, salvo que el reembolso haya fallado, que vuelve a pendiente. Nunca salen
+ * la llave de la foto ni la clave del ticket en línea.
+ */
+export async function pagosDelSitio(env: Env): Promise<(Record<string, unknown> & { por_revisar: boolean })[]> {
+  const desde = new Date(Date.now() - DIAS_PAGOS * 86_400_000).toISOString();
+  const transferencias = env.DB.prepare(`select r.id, 'transferencia' as tipo, r.estado, r.pedido_id, r.reportado_por as por,
+      coalesce(nullif(u.nombre, ''), r.reportado_por) as canal, r.monto, r.clave_rastreo as clave, r.banco_emisor, r.comprobante_key is not null as foto,
+      r.cep_estado, r.motivo, r.reportado_en, r.revisado_en, coalesce(nullif(v.nombre, ''), r.revisado_por) as revisado_por,
+      r.estado = 'pendiente' and r.cep_estado <> 'pendiente' as por_revisar
+    from pagos_reportados r left join usuarios u on u.correo = r.reportado_por left join usuarios v on v.correo = r.revisado_por
+    where r.estado = 'pendiente' or r.reportado_en >= ? order by r.estado <> 'pendiente', r.reportado_en desc limit ${TOPE_PAGOS}`).bind(desde);
+  const fallido = `(g.estado = 'reembolsado' and exists (select 1 from reembolsos_en_linea x where x.pedido_id = g.pedido_id and x.estado = 'fallido'))`;
+  const tarjetas = env.DB.prepare(`select g.pago_id as id, 'tarjeta' as tipo,
+      case when g.estado = 'por_confirmar' or ${fallido} then 'pendiente' when g.estado = 'aplicado' then 'aceptado' else 'reembolsado' end as estado,
+      g.pedido_id, '' as por, 'En línea' as canal, g.pagado as monto, null as clave, null as banco_emisor, 0 as foto, null as cep_estado,
+      case when ${fallido} then 'El reembolso falló' else '' end as motivo, coalesce(g.aprobado_en, g.creado_en) as reportado_en,
+      g.aplicado_en as revisado_en, null as revisado_por,
+      ${fallido} or (g.estado = 'por_confirmar' and not exists (select 1 from pedido_lineas l where l.pedido_id = g.pedido_id and l.separada_en is null)) as por_revisar
+    from pagos_en_linea g
+    where g.pagado > 0 and (g.estado = 'por_confirmar' or ${fallido} or coalesce(g.aprobado_en, g.creado_en) >= ?)
+    order by (g.estado = 'por_confirmar' or ${fallido}) desc, reportado_en desc limit ${TOPE_PAGOS}`).bind(desde);
+  const filas = (await Promise.all([transferencias.all<FilaPago>(), tarjetas.all<FilaPago>()])).flatMap((r) => r.results)
+    .sort((a, b) => Number(a.estado !== 'pendiente') - Number(b.estado !== 'pendiente') || b.reportado_en.localeCompare(a.reportado_en))
+    .slice(0, TOPE_PAGOS).sort((a, b) => b.reportado_en.localeCompare(a.reportado_en));
+  const pedidos = new Map((await pedidosPorId(env, filas.map((f) => f.pedido_id))).map((p) => [p.id, p]));
+  return filas.map(({ pedido_id, por, canal, foto, por_revisar, id, tipo, estado, ...resto }) => {
+    const p = pedidos.get(pedido_id)!;
+    return { id, tipo, estado, folio: p.folio, cliente: p.cliente, telefono: p.telefono,
+      canal: por.startsWith('portal:') ? 'Portal' : por === QUIEN_WHATSAPP ? 'WhatsApp' : canal,
+      pedido_estado: p.estado, recoge_en_nombre: p.recoge_en_nombre, total: p.subtotal + Number(p.envio), faltante: p.faltante,
+      piezas: p.lineas.map(({ producto_id, codigo, nombre, cantidad }) => ({ producto_id, codigo, nombre, cantidad })),
+      ...resto, foto: !!foto, por_revisar: !!por_revisar };
+  });
 }
 
 /** POST /api/pedidos/:folio/rechazar-pago { motivo }: quien puede recibir abonos. */

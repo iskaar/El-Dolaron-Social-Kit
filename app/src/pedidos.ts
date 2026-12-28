@@ -10,7 +10,7 @@
 import { cajaDe } from './corte.ts';
 import { TIENDA_CENTRAL, TIENDAS, esTienda, esRevendedora, leerRoles, tiendaDeCaja, cajasDe, type Tienda, type Usuario } from './cuentas.ts';
 import { sentenciasMover, esExistenciaInsuficiente, enTiendaSql } from './existencias.ts';
-import { avisarTiendas, nombreTienda } from './avisos-pedidos.ts';
+import { avisarSeparar, nombreTienda } from './avisos-pedidos.ts';
 import { sumarMeses } from './dolarones.ts';
 import { conciliarSeguro, iguales } from './mercadolibre.ts';
 import { VENDIBLE } from './catalogo.ts';
@@ -143,6 +143,10 @@ async function leerPedidos(env: Env, donde: string, args: unknown[], orden = 'fo
       viernes_envio: fila.liquidado_en ? viernesDeEnvio(String(fila.liquidado_en)) : null };
   });
 }
+
+/** #1291: varios pedidos con su total y su faltante, para «Pagos» de /avisos. Un solo parámetro: D1 topa los enlazados en 100. */
+export const pedidosPorId = (env: Env, ids: string[]) =>
+  leerPedidos(env, 'id in (select value from json_each(?))', [JSON.stringify(ids)], 'folio', ids.length);
 
 export const pedidoPor = async (env: Env, donde: string, valor: unknown) => (await leerPedidos(env, donde, [valor], 'folio', 1))[0] ?? null;
 
@@ -515,10 +519,8 @@ async function crearPedidoDe(cuerpo: Record<string, unknown>, env: Env, ctx: Exe
   const creado = await pedidoPor(env, 'id = ?', id);
   // R7 de #793: la tienda donde está la pieza recibe el aviso cuando la aparta alguien que no es su propio mostrador.
   // En línea (#1118) no: sin pago puede desaparecer en 30 minutos; avisa el pago aprobado.
-  if (modo !== 'en-linea') ctx.waitUntil(avisarTiendas(env, [...origenes.entries()].filter(([, origen]) => origen !== terminal).map(([productoId, origen]) => ({
-    tienda: origen, titulo: 'Pieza por separar',
-    cuerpo: `Separa ${cantidades.get(productoId)! > 1 ? `${cantidades.get(productoId)} piezas` : 'una pieza'} del pedido P-${creado!.folio}. Se recoge en ${nombreTienda(recogeEn)}.`,
-  }))));
+  if (modo !== 'en-linea') ctx.waitUntil(avisarSeparar(env, Number(creado!.folio), recogeEn, [...origenes.entries()].filter(([, origen]) => origen !== terminal)
+    .map(([productoId, origen]) => ({ tienda: origen, producto_id: productoId, cantidad: cantidades.get(productoId)! }))));
   return json({ pedido: creado, excedente_transferencia: transf?.ok ? transf.excedente : 0 }, 201);
 }
 
@@ -1102,8 +1104,7 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
   }
   if (tipo === 'pieza') {
     ctx.waitUntil(conciliarSeguro(env, { productoIds: [productoId] }));
-    if (origen !== terminal) ctx.waitUntil(avisarTiendas(env, [{ tienda: origen, titulo: 'Pieza por separar',
-      cuerpo: `Separa ${cantidad > 1 ? `${cantidad} piezas` : 'una pieza'} del pedido P-${folio}. Se recoge en ${nombreTienda(pedido.recoge_en)}.` }]));
+    if (origen !== terminal) ctx.waitUntil(avisarSeparar(env, folio, pedido.recoge_en, [{ tienda: origen, producto_id: productoId, cantidad }]));
   }
   // #1154: si este abono aceptó el pago reportado de un apartado hecho por WhatsApp, se le confirma a la persona en su chat.
   if (tipo === 'abono') ctx.waitUntil(confirmarEnChat(env, pedido.id, id, importe));
@@ -1349,10 +1350,9 @@ export async function noLaEncuentro(request: Request, env: Env, ctx: ExecutionCo
     throw error;
   }
   ctx.waitUntil(Promise.all([
-    aGerencia(env, 'Pieza no encontrada', `P-${folio}: ${linea.nombre} (${linea.codigo}) no se encontró. La reportó ${quien}.`),
+    aGerencia(env, 'Pieza no encontrada', `P-${folio}: ${linea.nombre} (${linea.codigo}) no se encontró. La reportó ${quien}.`, `/avisos?ver=P-${folio}`),
     conciliarSeguro(env, { productoIds: nueva ? [productoId, nueva.id] : [productoId] }),
-    ...(nueva && nueva.origen !== tienda ? [avisarTiendas(env, [{ tienda: nueva.origen, titulo: 'Pieza por separar',
-      cuerpo: `Separa una pieza del pedido P-${folio}. Se recoge en ${nombreTienda(pedido.recoge_en)}.` }])] : []),
+    ...(nueva && nueva.origen !== tienda ? [avisarSeparar(env, folio, pedido.recoge_en, [{ tienda: nueva.origen, producto_id: nueva.id, cantidad: linea.cantidad }])] : []),
   ]));
   return (await hecho())!;
 }

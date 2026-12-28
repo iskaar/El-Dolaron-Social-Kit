@@ -24,7 +24,7 @@ export async function avisarSinEtiqueta(env: Env, request: Request, ventaId: str
   const piezas = results.map((r) => `${r.cantidad > 1 ? `${r.cantidad} × ` : ''}${queEs(r.nombre)} ${pesos(r.precio)}`).join('; ');
   const donde = [results[0].caja, nombreDe(results[0].tienda)].filter(Boolean).join(', ');
   await enviarAviso(env, request, 'Venta sin etiqueta', `Se cobró sin etiqueta${donde ? ` (${donde})` : ''}: ${piezas}. El precio lo escribió quien cobró.`,
-    { frase: 'Revísala en', ruta: '/avisos' });
+    { frase: 'Revísala en', ruta: '/avisos?ver=sinetiqueta' });
 }
 
 /** GET /api/ventas-sin-etiqueta — lo cobrado así en los últimos días, para /avisos (solo gerencia por la regla de `permiso()`). Solo lectura. */
@@ -33,7 +33,8 @@ export async function listarSinEtiqueta(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
     `select l.id, l.venta_id, l.nombre, l.precio, l.cantidad, l.cancelada_cantidad as devueltas, v.caja, v.tienda, v.cajero, v.creado_en, coalesce(v.cancelada, 0) as cancelada
      from ventas v join venta_lineas l on l.venta_id = v.id
-     where v.creado_en >= ? and l.producto_id = ? order by v.creado_en desc, l.id limit 200`,
+     where v.creado_en >= ? and l.producto_id = ?
+       and not exists (select 1 from avisos_vistos s where s.clave = 'sin-etiqueta:' || l.id) order by v.creado_en desc, l.id limit 200`,
   ).bind(desde, LIBRE_ID).all<{ nombre: string; tienda: string; cancelada: number; [k: string]: unknown }>();
-  return json(results.map((f) => ({ ...f, nombre: queEs(f.nombre), cancelada: f.cancelada === 1, tienda_nombre: nombreDe(f.tienda) })));
+  return json(results.map((f) => ({ ...f, clave: `sin-etiqueta:${f.id}`, nombre: queEs(f.nombre), cancelada: f.cancelada === 1, tienda_nombre: nombreDe(f.tienda) })));
 }
