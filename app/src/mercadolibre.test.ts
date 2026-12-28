@@ -433,7 +433,7 @@ test('preparar: categoría, atributos pedidos, precio con ml_pct, guía de talla
     assert.equal(p.usa_family_name, false);
     assert.deepEqual([p.categoria_id, p.categoria_nombre, p.dominio], ['MLM194175', 'Pantalones', 'MLM-PANTS']);
     assert.equal(p.sugerencias.length, 2);
-    assert.equal(p.precio_ml, 30000);
+    assert.equal(p.precio_ml, 32000);   // #1254: $300 cae en banda muerta y sube a $320, como ya hacía el lote
     assert.equal(p.precio_referencia, null);
     assert.equal(p.tipo_publicacion, 'gold_special');
     const ids = p.atributos.map((a: any) => a.id);
@@ -445,7 +445,7 @@ test('preparar: categoría, atributos pedidos, precio con ml_pct, guía de talla
     assert.deepEqual(p.atributos.find((a: any) => a.id === 'GENDER').valores[0], { id: '339666', nombre: 'Hombre' });
     assert.deepEqual(p.guia_tallas, { requerida: true, filtros: ['GENDER'], guias: [{ id: '26008', nombre: 'Jeans hombre', filas: [{ id: '26008:1', talla: '32' }] }] });
     // La ropa no va al catálogo: sin referencia de ML, solo el aviso del respaldo (#871).
-    assert.deepEqual(p.avisos, ['Mercado Libre no dio precio de referencia; el precio sale del de tienda + 20 %. Revísalo con «Ver precios».']);
+    assert.deepEqual(p.avisos, [AVISO_SIN_REF]);
     assert.equal(t.sim.de('POST', /^\/catalog\/charts\/search$/)[0].cuerpo.domain_id, 'PANTS');
     assert.equal(t.sim.de('POST', /^\/items$/).length, 0, 'preparar no publica nada');
 
@@ -853,7 +853,7 @@ test('preparar: avisos de marca restringida, sin marca, precio mínimo y foto ch
     (t.env.FOTOS as any).objetos.set('fotos/chica.jpg', jpeg(400, 300).buffer);
     const avisos: string[] = (await t.pedir(`/api/ml/preparar/${nike}`, {})).cuerpo.propuesta.avisos;
     assert.ok(avisos.some((a) => /Nike.*restringida/.test(a)), avisos.join('|'));
-    assert.ok(avisos.some((a) => /\$35/.test(a)));
+    assert.ok(avisos.some((a) => /ajustado por el mínimo/.test(a)), avisos.join('|'));
     assert.ok(avisos.some((a) => /400 x 300/.test(a)));
     const sinMarca = pieza(t, { marca: '' });
     assert.ok((await t.pedir(`/api/ml/preparar/${sinMarca}`, {})).cuerpo.propuesta.avisos.some((a: string) => /no tiene marca/.test(a)));
@@ -2317,7 +2317,7 @@ test('preparar: si ML niega el catálogo, lo dice sin romper la propuesta', () =
 
 /* ---------- precio de referencia (#871) ---------- */
 
-const AVISO_SIN_REF = 'Mercado Libre no dio precio de referencia; el precio sale del de tienda + 20 %. Revísalo con «Ver precios».';
+const AVISO_SIN_REF = 'Mercado Libre no dio precio de referencia; el precio sale del de tienda + 20 %, ajustado por el mínimo de $100, la banda de envío o el neto mínimo. Revísalo con «Ver precios».';
 
 test('preparar: con ganador de la buy box, precio = referencia − 20 % al peso, sin X9', () => conML(async (t) => {
   t.sim.buyBox = 499.5;   // $499.50 -> 399.60 -> $400
@@ -2326,7 +2326,7 @@ test('preparar: con ganador de la buy box, precio = referencia − 20 % al peso,
   const p = r.cuerpo.propuesta;
   assert.deepEqual([p.precio_referencia, p.origen_referencia, p.producto_referencia, p.descuento_referencia], [49950, 'buy_box', 'MLM2001', 20]);
   assert.equal(p.precio_ml, 40000);
-  assert.equal(p.precio_respaldo, 30000);
+  assert.equal(p.precio_respaldo, 32000);
   assert.deepEqual(p.avisos, []);
   assert.equal(t.sim.de('POST', /^\/items$/).length, 0);
 }));
@@ -2340,7 +2340,7 @@ test('preparar: el descuento configurado manda; sin ganador se usa la publicaci�
 
 test('preparar: sin referencia (ML no la da) cae a tienda + ml_pct con aviso; la ropa también', () => conML(async (t) => {
   const p = (await t.pedir(`/api/ml/preparar/${juguete(t)}`, {})).cuerpo.propuesta;   // el simulado no tiene buy box ni /items
-  assert.deepEqual([p.precio_referencia, p.precio_ml], [null, 30000]);
+  assert.deepEqual([p.precio_referencia, p.precio_ml], [null, 32000]);
   assert.deepEqual(p.avisos, [AVISO_SIN_REF]);
   assert.ok(t.sim.de('GET', /^\/products\/MLM2001\/items$/).length > 0, 'probó la segunda fuente');
   assert.deepEqual((await t.pedir(`/api/ml/preparar/${pieza(t)}`, {})).cuerpo.propuesta.avisos, [AVISO_SIN_REF]);
@@ -2366,10 +2366,10 @@ test('GET /api/ml/referencia: la referencia del producto que eligió el dueño y
   t.sim.buyBox = 500;
   const r = await t.pedir(`/api/ml/referencia?producto=MLM2002&pieza=${id}`, undefined, 'GET');
   assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
-  assert.deepEqual([r.cuerpo.referencia, r.cuerpo.origen, r.cuerpo.precio_propuesto, r.cuerpo.precio_respaldo, r.cuerpo.aviso], [50000, 'buy_box', 40000, 30000, null]);
+  assert.deepEqual([r.cuerpo.referencia, r.cuerpo.origen, r.cuerpo.precio_propuesto, r.cuerpo.precio_respaldo, r.cuerpo.aviso], [50000, 'buy_box', 40000, 32000, null]);
   t.sim.buyBox = null;
   const sin = await t.pedir(`/api/ml/referencia?producto=MLM2002&pieza=${id}`, undefined, 'GET');
-  assert.deepEqual([sin.cuerpo.referencia, sin.cuerpo.precio_propuesto], [null, 30000]);
+  assert.deepEqual([sin.cuerpo.referencia, sin.cuerpo.precio_propuesto], [null, 32000]);
   assert.match(sin.cuerpo.aviso, /no dio precio de referencia de ese producto/);
   assert.equal((await t.pedir(`/api/ml/referencia?producto=abc&pieza=${id}`, undefined, 'GET')).status, 400);
   assert.equal((await t.pedir('/api/ml/referencia?producto=MLM2002&pieza=no-es-id', undefined, 'GET')).status, 404);

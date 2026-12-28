@@ -630,3 +630,26 @@ test('#1086 /api/ml/piso/mias y /quitar: cada quien ve y borra lo suyo, gerencia
     assert.equal((await mias(DUENO)).piezas.length, 0);
   } finally { t.db.close(); }
 });
+
+test('#1254 una pieza y el lote proponen el mismo precio: lista − %, y tienda + % solo sin precio de lista', async (t0) => {
+  t0.after(() => { globalThis.fetch = fetchReal; });
+  // Con producto de catálogo sin precio de referencia: la pieza 3.
+  const { t, pedir, alta } = await prepararTienda({
+    catalogoPorUpc: { '093539020564': { id: 'MLM777111', name: 'Muñeco Stitch', domain_id: 'MLM-TOYS', gtin: '093539020564', buy_box: null } },
+  });
+  try {
+    const casos = [
+      { n: 1, nombre: 'Cafetera Hamilton Beach', lista: 60_000, esperado: 48_000 },
+      { n: 2, nombre: 'Lámpara Mainstays', lista: 0, esperado: 32_000 },   // tienda + 20 % = $300: banda muerta, sube a $320
+      { n: 3, nombre: 'Muñeco Stitch', lista: 60_000, esperado: 48_000, upc: '093539020564' },
+    ];
+    for (const c of casos) {
+      const id = await alta(c.n, { nombre: c.nombre, precio: 25_000, stock: 4, upc: c.upc, portada_estado: 'lista', extra: png(1200, 1200) });
+      t.db.prepare('update productos set precio_lista = ? where id = ?').run(c.lista, id);
+      const una = await (await pedir(`/api/ml/preparar/${id}`, { sin_ia: true })).json() as any;
+      const lote = await (await pedir('/api/ml/lote/publicar', { ids: [id] })).json() as any;
+      assert.equal(lote.publicadas.length, 1, JSON.stringify(lote));
+      assert.deepEqual([una.propuesta.precio_ml, lote.publicadas[0].precio_ml], [c.esperado, c.esperado], c.nombre);
+    }
+  } finally { t.db.close(); }
+});
