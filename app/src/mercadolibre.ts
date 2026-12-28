@@ -17,7 +17,7 @@
 import { correoADuenos } from './avisos.ts';
 import { pushADuenos, pushATienda } from './push.ts';
 import { TIENDA_CENTRAL, puedeEditarInventario, type Usuario } from './cuentas.ts';
-import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
+import { sugerirAtributos, base64 } from './analisis.ts';
 import { tallaUs, TALLAS_ADULTO, TALLAS_CALZADO_ADULTO, TALLAS_CALZADO_NINO } from '../public/tallas.js';
 import { delDia, hoyTienda } from './reportes.ts';
 import { dimensionesImagen, mejorarFotoOficial } from './imagenes-upc.ts';
@@ -493,6 +493,10 @@ export function evaluarPrecioLoteML(
   return { aplica: true, conComision, precioBase: conComision, ajustadoAMinimo: false };
 }
 
+/** $80–$99 sube a $100 (#1076). */
+const subirAlObjetivo = (precio: number) =>
+  (precio >= ML_PRECIO_OBJETIVO_MINIMO - ML_TOLERANCIA_SUBIDA_MINIMO && precio < ML_PRECIO_OBJETIVO_MINIMO ? ML_PRECIO_OBJETIVO_MINIMO : precio);
+
 /**
  * Precio ML para publicación tradicional (#1067, #1076): usa precio real de mercado (`precio_lista - descuento`)
  * o respaldo (`precio + ml_pct`), ajusta a $100 si queda a ≤ $20 del mínimo, evita bandas muertas y asegura neto ≥ 60 %.
@@ -517,11 +521,7 @@ export function precioTradicionalReal(
       ? precioDesdeReferencia(params.precioLista, cfg.ml_descuento_referencia)
       : precioML(params.precioTienda, cfg.ml_pct),
   );
-  if (params.precioLista > 0
-      && precio >= ML_PRECIO_OBJETIVO_MINIMO - ML_TOLERANCIA_SUBIDA_MINIMO
-      && precio < ML_PRECIO_OBJETIVO_MINIMO) {
-    precio = ML_PRECIO_OBJETIVO_MINIMO;
-  }
+  if (params.precioLista > 0) precio = subirAlObjetivo(precio);
   let neto = estimarNetoML(precio, { categoria: params.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto;
   const pisoNeto = params.precioTienda > 0 ? Math.round(params.precioTienda * 0.6) : 0;
   let pasos = 0;
@@ -531,6 +531,28 @@ export function precioTradicionalReal(
     pasos++;
   }
   return { precio, neto, origen };
+}
+
+type PiezaConPrecio = { precio: number; precio_lista: number; categoria: string; estado_fisico: string };
+type ConfigPrecio = { ml_pct: number; ml_tipo_publicacion: string; ml_descuento_referencia: number };
+
+/**
+ * El precio que se propone al publicar, el mismo para una pieza y para el lote (#1254). Con referencia de catálogo (#871) manda ella;
+ * sin referencia, `precioTradicionalReal`: lista − %, y tienda + % solo si no hay precio de lista.
+ * El de lista es de una pieza nueva: una usada (#561) sale de tienda + %.
+ */
+export function precioPropuesto(p: PiezaConPrecio, cfg: ConfigPrecio, referencia?: number | null): number {
+  if (p.estado_fisico === 'danado') return precioML(p.precio, cfg.ml_pct);
+  if (referencia) return subirAlObjetivo(precioDesdeReferencia(referencia, cfg.ml_descuento_referencia));
+  return precioTradicionalReal({ precioTienda: p.precio, precioLista: p.precio_lista, categoria: p.categoria }, cfg).precio;
+}
+
+/** De dónde sale el precio propuesto cuando no hay referencia de catálogo, para decírselo a gerencia. */
+function origenSinReferencia(p: PiezaConPrecio, cfg: ConfigPrecio): string {
+  const deLista = p.precio_lista > 0 && p.estado_fisico !== 'danado';
+  const simple = deLista ? precioDesdeReferencia(p.precio_lista, cfg.ml_descuento_referencia) : precioML(p.precio, cfg.ml_pct);
+  return (deLista ? `del de lista − ${cfg.ml_descuento_referencia} %` : `del de tienda + ${cfg.ml_pct} %`)
+    + (precioPropuesto(p, cfg) !== simple ? ', ajustado por el mínimo de $100, la banda de envío o el neto mínimo' : '');
 }
 
 /**
@@ -1448,17 +1470,20 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
     const catalogo = p.categoria !== 'ropa' && !usado ? await candidatosCatalogo(env, enCatalogo || consulta) : null;
 
     // #871: con un producto de catalogo seguro (el unico candidato) el precio sale de la referencia de ML;
-    // con varios, el cliente la pide al elegir uno (GET /api/ml/referencia). Sin referencia: tienda + ml_pct, al peso.
-    const respaldo = precioML(p.precio, ml_pct);
+    // con varios, el cliente la pide al elegir uno (GET /api/ml/referencia). Sin referencia: la regla de `precioPropuesto` (#1254).
+    const cfg = { ml_pct, ml_tipo_publicacion, ml_descuento_referencia };
+    const respaldo = precioPropuesto(p, cfg);
     const unico = catalogo?.candidatos.length === 1 ? catalogo.candidatos[0].id : '';
     const referencia = unico ? await referenciaCatalogo(env, unico) : null;
-    const precio = referencia ? precioDesdeReferencia(referencia.centavos, ml_descuento_referencia) : respaldo;
+    const precio = referencia ? precioPropuesto(p, cfg, referencia.centavos) : respaldo;
     if (!referencia) {
       avisos.push(catalogo && catalogo.candidatos.length > 1
-        ? `Elige el producto del catálogo para tomar su precio de referencia; mientras, el precio sale del de tienda + ${ml_pct} %.`
-        : `Mercado Libre no dio precio de referencia; el precio sale del de tienda + ${ml_pct} %. Revísalo con «Ver precios».`);
+        ? `Elige el producto del catálogo para tomar su precio de referencia; mientras, el precio sale ${origenSinReferencia(p, cfg)}.`
+        : `Mercado Libre no dio precio de referencia; el precio sale ${origenSinReferencia(p, cfg)}. Revísalo con «Ver precios».`);
     }
-    if (p.precio > 0 && Math.round(referencia ? (referencia.centavos * (100 - ml_descuento_referencia)) / 100 : (p.precio * (100 + ml_pct)) / 100) < PRECIO_MINIMO) {
+    const conDescuento = referencia?.centavos ?? (usado ? 0 : p.precio_lista);
+    if (p.precio > 0 && precio === PRECIO_MINIMO
+        && Math.round(conDescuento ? (conDescuento * (100 - ml_descuento_referencia)) / 100 : (p.precio * (100 + ml_pct)) / 100) < PRECIO_MINIMO) {
       avisos.push('El precio queda por debajo del mínimo de Mercado Libre ($35); se subió a $35.');
     }
     if (p.precio > 0 && precio < p.precio) avisos.push(`El precio propuesto (${pesosTexto(precio)}) queda por debajo del de tienda (${pesosTexto(p.precio)}).`);
@@ -1541,17 +1566,18 @@ async function referenciaDeProducto(env: Env, url: URL): Promise<Response> {
   const id = url.searchParams.get('pieza') ?? '';
   if (!/^MLM\d+$/.test(producto)) return json({ error: 'Producto de catálogo inválido.' }, 400);
   if (!ID_PIEZA.test(id)) return json({ error: 'La pieza no existe.' }, 404);
-  const fila = await env.DB.prepare('select precio from productos where id = ?').bind(id).first<{ precio: number }>();
+  const fila = await env.DB.prepare('select precio, coalesce(precio_lista, 0) as precio_lista, categoria, estado_fisico from productos where id = ?')
+    .bind(id).first<PiezaConPrecio>();
   if (!fila) return json({ error: 'La pieza no existe.' }, 404);
-  const { ml_pct, ml_descuento_referencia } = await config(env);
-  const respaldo = precioML(fila.precio, ml_pct);
+  const cfg = await config(env);
+  const respaldo = precioPropuesto(fila, cfg);
   const ref = await referenciaCatalogo(env, producto);
-  const propuesto = ref ? precioDesdeReferencia(ref.centavos, ml_descuento_referencia) : respaldo;
+  const propuesto = ref ? precioPropuesto(fila, cfg, ref.centavos) : respaldo;
   return json({
-    producto, referencia: ref?.centavos ?? null, origen: ref?.origen ?? null, descuento: ml_descuento_referencia,
+    producto, referencia: ref?.centavos ?? null, origen: ref?.origen ?? null, descuento: cfg.ml_descuento_referencia,
     precio_propuesto: propuesto, precio_respaldo: respaldo,
     aviso: ref ? (fila.precio > 0 && propuesto < fila.precio ? `El precio propuesto (${pesosTexto(propuesto)}) queda por debajo del de tienda (${pesosTexto(fila.precio)}).` : null)
-      : `Mercado Libre no dio precio de referencia de ese producto; el precio sale del de tienda + ${ml_pct} %. Revísalo con «Ver precios».`,
+      : `Mercado Libre no dio precio de referencia de ese producto; el precio sale ${origenSinReferencia(fila, cfg)}. Revísalo con «Ver precios».`,
   });
 }
 
@@ -2784,7 +2810,7 @@ async function publicarUnaDelLote(
   const enCatalogo = gtin ? await buscarCatalogoExactoPorUpc(env, gtin) : null;
   let catalogoId = '';
   let categoria = '';
-  let precio = precioML(p.precio, cfg.ml_pct);
+  let precio = precioPropuesto(p, cfg);   // #1254: la misma regla que al publicar una sola pieza
   let atributosML: Array<{ id: string; value_id?: string; value_name?: string }> = [];
   let llavesFoto: string[] = [];
 
@@ -2795,23 +2821,9 @@ async function publicarUnaDelLote(
     if (!delDominio?.category_id) return { tipo: 'saltada', motivo: 'No se encontró categoría de Mercado Libre para el producto de catálogo.' };
     categoria = String(delDominio.category_id);
     const ref = await referenciaCatalogo(env, catalogoId);
-    precio = ref ? precioDesdeReferencia(ref.centavos, cfg.ml_descuento_referencia) : precioML(p.precio, cfg.ml_pct);
-    if (precio >= ML_PRECIO_OBJETIVO_MINIMO - ML_TOLERANCIA_SUBIDA_MINIMO && precio < ML_PRECIO_OBJETIVO_MINIMO) {
-      precio = ML_PRECIO_OBJETIVO_MINIMO;
-    }
+    precio = precioPropuesto(p, cfg, ref?.centavos);
   } else {
     // 2) Publicación tradicional: exigir portada limpia (si soloConPortada), medidas ≥ 500 px, atributos completos sin inventar.
-    let precioLista = p.precio_lista;
-    if (precioLista <= 0 && tieneLlaveGemini(env)) {
-      try {
-        const hallado = await precioPorNombre({ nombre: p.nombre, marca: p.marca, categoria: p.categoria }, env);
-        const tc = await env.DB.prepare("select valor from config where clave = 'tipo_cambio'").first<{ valor: string }>();
-        const pesos = pesosDeLista(hallado, { tipo_cambio: tc?.valor ?? '1900' });
-        if (pesos > 0 && hallado.confianza >= 0.5) precioLista = pesos * 100;
-      } catch { /* sin freno si la búsqueda falla: cae al respaldo tienda + % */ }
-    }
-    precio = precioTradicionalReal({ precioTienda: p.precio, precioLista, categoria: p.categoria }, cfg).precio;
-
     let extras = await fotosExtra(env, p.id);
     if (extras.length === 0 && p.portada_estado === 'oficial') {
       const obj = await env.FOTOS.get(p.foto_key);

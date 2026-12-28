@@ -389,8 +389,8 @@ function formularioConfig() {
       } else mensaje.textContent = textoError(r, 'No se pudo guardar.');
     },
   },
-  h('label', { htmlFor: 'cfg-descuento' }, 'Descuento bajo el precio de referencia de ML (%, mínimo 20)', descuento),
-  h('label', { htmlFor: 'cfg-pct' }, 'Recargo sobre el precio de tienda, si ML no da referencia (%)', pct),
+  h('label', { htmlFor: 'cfg-descuento' }, 'Descuento bajo la referencia de ML o, sin ella, bajo el precio de lista (%, mínimo 20)', descuento),
+  h('label', { htmlFor: 'cfg-pct' }, 'Recargo sobre el precio de tienda, solo si no hay precio de lista (%)', pct),
   h('label', { htmlFor: 'cfg-tipo' }, 'Tipo de publicación', tipo),
   guardar, mensaje);
 }
