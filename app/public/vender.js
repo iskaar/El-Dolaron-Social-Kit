@@ -108,12 +108,15 @@ export const enlaceCliente = (telefono, texto) => `https://wa.me/52${telefono}?t
  * Mensaje prellenado para el cliente al que se le apartó una pieza. `pieza`: { nombre, codigo, precio, talla? } en centavos.
  * #1161 (VEN-02): con `entrega: 'envio'` dice el costo del envío y el total (`envio` en centavos, como lo calculó el servidor);
  * al recoger, en qué tienda (`recogeEn`, nombre). Sin esos datos (una venta anterior), el mismo texto de siempre.
+ * #1261: con `folio` y `datosPago` (los del portal, texto libre del servidor) dice dónde transferir y con qué concepto.
  */
-export const textoAvisoCliente = (pieza, cliente, venceEn, { entrega = '', envio = 0, recogeEn = '' } = {}) => `Hola ${unaLinea(cliente)}, ya te aparté ${unaLinea(pieza.nombre)}`
+export const textoAvisoCliente = (pieza, cliente, venceEn, { entrega = '', envio = 0, recogeEn = '', folio = 0, datosPago = '' } = {}) => `Hola ${unaLinea(cliente)}, ya te aparté ${unaLinea(pieza.nombre)}`
   + `${pieza.talla ? ` talla ${unaLinea(pieza.talla)}` : ''} (${pieza.codigo}) por ${pesos(pieza.precio)}`
   + (entrega === 'envio' ? (envio > 0 ? ` + envío ${pesos(envio)} = ${pesos(pieza.precio + envio)}` : ', con envío gratis')
     : unaLinea(recogeEn) ? `. La recoges en ${unaLinea(recogeEn)}` : '') + '. '
-  + `La tengo apartada hasta el ${fechaLegible(venceEn)} Para pagar, escríbeme y te paso los datos de la tienda.`;
+  + `La tengo apartada hasta el ${fechaLegible(venceEn)} `
+  + (folio && datosPago?.trim() ? `Para pagar, transfiere con el concepto P-${folio} a:\n${datosPago.trim()}\nCuando pagues, mándame tu comprobante.`
+    : 'Para pagar, escríbeme y te paso los datos de la tienda.');
 
 /**
  * #1161 (VEN-01): la tienda donde se recoge por omisión, para no mandar por traspaso una pieza que ya está donde el cliente la puede recoger.

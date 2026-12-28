@@ -566,8 +566,12 @@ async function listarPedidos(env: Env, gerencia: boolean, tienda: string): Promi
 }
 
 /** Apartar como revendedora (#575): `POST /api/vender/apartar`. */
-export const apartarRevendedora = (request: Request, env: Env, ctx: ExecutionContext, correo: string) =>
-  crearPedido(request, env, ctx, correo, 'revendedora');
+export async function apartarRevendedora(request: Request, env: Env, ctx: ExecutionContext, correo: string): Promise<Response> {
+  const r = await crearPedido(request, env, ctx, correo, 'revendedora');
+  if (r.status !== 200 && r.status !== 201) return r;
+  // #1261: la misma fuente que el portal, para el mensaje que ella le manda a su cliente.
+  return json({ ...await r.json() as object, datos_pago: env.PORTAL_DATOS_PAGO?.trim() || null }, r.status);
+}
 
 /** `vendedora` de todo apartado que levanta el portal: no es un correo, es el canal. /pedidos lo muestra como «Portal». */
 export const VENDEDORA_PORTAL = 'portal';
@@ -913,6 +917,7 @@ export async function pedidosDeRevendedora(env: Env, correo: string, params: URL
   const delMesVisto = mes === null ? null : mes === actual.mes ? actual : anteriores.find((m) => m.mes === mes) ?? { mes, cobrado: 0, ganado: 0, ventas: 0 };
   return json({
     pedidos,
+    datos_pago: env.PORTAL_DATOS_PAGO?.trim() || null,   // #1261
     // `mes`: lo cobrado en el mes en curso (sin envio). `semana`: lo que se le paga el lunes.
     ganancia: { mes: cobradoMes, semana },
     // El mes en curso con sus semanas (lo cobrado y lo ganado en cada una) y los meses anteriores con algo cobrado, el más reciente primero.
