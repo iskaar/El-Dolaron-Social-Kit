@@ -123,7 +123,7 @@ export async function avisarCompleto(env: Env, folio: number): Promise<void> {
         and not exists (select 1 from pedido_lineas l where l.pedido_id = p.id and (l.tienda <> p.recoge_en or (l.enviada_en is not null and l.llego_en is null)))`)
       .bind(folio).first<{ recoge_en: string }>();
     if (!p) return;
-    await pushATienda(env, p.recoge_en, 'Apartado completo', `P-${folio} ya tiene todas sus piezas en ${nombreTienda(p.recoge_en)}: avísale al cliente desde Pedidos.`,
+    await pushATienda(env, p.recoge_en, 'Apartado completo', `P-${folio} ya tiene todas sus piezas en ${nombreTienda(p.recoge_en)}: avísale al cliente.`,
       { ruta: `/avisos?ver=P-${folio}`, gerencia: false });
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'aviso de apartado completo fallido', error: String(error) }));

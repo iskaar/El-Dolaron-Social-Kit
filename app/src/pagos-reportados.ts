@@ -243,7 +243,7 @@ export async function pagosDelSitio(env: Env): Promise<(Record<string, unknown> 
       ${fallido} or (g.estado = 'por_confirmar' and not exists (select 1 from pedido_lineas l where l.pedido_id = g.pedido_id and l.separada_en is null)) as por_revisar
     from pagos_en_linea g
     where g.pagado > 0 and (g.estado = 'por_confirmar' or ${fallido} or coalesce(g.aprobado_en, g.creado_en) >= ?)
-    order by 3 <> 'pendiente', reportado_en desc limit ${TOPE_PAGOS}`).bind(desde);
+    order by (g.estado = 'por_confirmar' or ${fallido}) desc, reportado_en desc limit ${TOPE_PAGOS}`).bind(desde);
   const filas = (await Promise.all([transferencias.all<FilaPago>(), tarjetas.all<FilaPago>()])).flatMap((r) => r.results)
     .sort((a, b) => Number(a.estado !== 'pendiente') - Number(b.estado !== 'pendiente') || b.reportado_en.localeCompare(a.reportado_en))
     .slice(0, TOPE_PAGOS).sort((a, b) => b.reportado_en.localeCompare(a.reportado_en));
