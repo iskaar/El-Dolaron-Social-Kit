@@ -29,24 +29,47 @@ Las instrucciones explícitas vigentes del usuario prevalecen. El plan describe 
 
 Ejecutar siempre python tools/validate_assets.py desde raíz. Para código/configuración de app, ejecutar npm test y npm run typecheck desde app/; añadir la evidencia específica de la tabla del runbook. Una regresión significativa necesita prueba del fallo; no basta probar el nuevo helper aislado. No debilitar assertions, permisos o fixtures para conseguir verde. El doble SQLite no sustituye toda la semántica de D1.
 
-Resolver decisiones rutinarias dentro del Issue sin pedir aprobación repetida. Escalar cuando falte una decisión de negocio, se contradiga un contrato, se requiera infraestructura/costo fuera del alcance o haya una operación remota sin autorización vigente. Preparar primero diagnóstico y propuesta revisables; explicar la regla concreta que exige la decisión. No desplegar ni migrar en producción, cambiar Access ni hacer force push sin instrucción explícita vigente de Isaac; el sandbox sigue la tabla de «Qué hace el agente sin preguntar».
+Resolver decisiones rutinarias dentro del Issue sin pedir aprobación repetida. Escalar cuando falte una decisión de negocio, se contradiga un contrato, se requiera infraestructura/costo fuera del alcance o haya una operación remota sin autorización vigente. Preparar primero diagnóstico y propuesta revisables; explicar la regla concreta que exige la decisión. No migrar en producción, publicar ahí un despliegue crítico, cambiar Access ni hacer force push sin instrucción explícita vigente de Isaac; el sandbox y los despliegues no críticos siguen «Qué hace el agente sin preguntar».
 
-Si se acerca el límite de sesión, cerrar la unidad y dejar continuidad en GitHub siguiendo el runbook. Informar por separado lo implementado, lo probado y lo pendiente. Abrir PR enlazado al Issue; con CI verde el agente lo mergea (Isaac es el único revisor), salvo lo que la tabla de «Qué hace el agente sin preguntar» reserva a Isaac, y deja el despliegue y las migraciones de producción a Isaac. main queda publicable. No marcar realizado un paso del plan porque solo se escribió documentación.
+Si se acerca el límite de sesión, cerrar la unidad y dejar continuidad en GitHub siguiendo el runbook. Informar por separado lo implementado, lo probado y lo pendiente. Abrir PR enlazado al Issue; con CI verde el agente lo mergea (Isaac es el único revisor), salvo lo que la tabla de «Qué hace el agente sin preguntar» reserva a Isaac, y deja a Isaac las migraciones y los despliegues críticos de producción. main queda publicable. No marcar realizado un paso del plan porque solo se escribió documentación.
 
 ## Qué hace el agente sin preguntar
 
-Aprobado por Isaac el 20/12/2026 (Issue #1195).
+Aprobado por Isaac el 20/12/2026 (Issue #1195). La criticidad de los despliegues, el 28/12/2026 (Issue #1295).
 
 | El agente lo hace solo | Siempre necesita a Isaac |
 | --- | --- |
-| Mergear con CI verde | Despliegues y migraciones de producción |
-| Desplegar y migrar en sandbox | Cloudflare Access y secretos |
+| Mergear con CI verde | Migraciones de producción y despliegues críticos |
+| Desplegar y migrar en sandbox, siempre | Cloudflare Access y secretos |
 | Lecturas de producción (lista de despliegues, lecturas de D1) | Reglas de dinero, precios, permisos o bonos |
 | Actualizar PRs con `main` y resolver conflictos | Lo que ve el cliente: anuncios, publicaciones, plantillas de WhatsApp, texto legal |
 | Cerrar PRs sin movimiento en 30 días, con nota y rama conservada | Gasto: presupuesto de anuncios, generaciones de pago |
+| Desplegar en producción lo no crítico (ver «Criticidad») | |
 
 **Manda la columna derecha.** Un PR que toca reglas de dinero, precios, permisos o bonos, lo que ve el cliente o secretos no lo mergea el agente aunque el CI esté verde: lo deja listo, en sandbox si aplica, y espera a Isaac. Lo mismo si hay duda de en qué columna cae.
 
 - Antes de mergear, actualizar el PR con `main` y esperar su CI.
 - Las lecturas de producción son solo lectura (nada de `INSERT`, `UPDATE` ni `DELETE`) y lo leído no se copia a Issues, PRs ni commits: el repo es público.
 - El sandbox no recibe sesiones, PINs, tokens ni datos de clientes de producción.
+
+### Criticidad de un despliegue de producción
+
+Aprobado por Isaac el 28/12/2026 (Issue #1295): no puede probar cada cambio y pide publicar más rápido.
+
+- **Sandbox:** siempre permitido, con sus migraciones. Después de cada merge a `main` que toque `app/`, el agente deja el sandbox al día y revisa ahí el cambio. No espera a que Isaac lo pruebe.
+- **Producción:** antes de publicar, el agente califica todo lo que hay entre el commit desplegado y el que va a publicar, y anota la calificación con su motivo en el Issue de la actualización.
+
+Es **crítico**, y sigue el camino de siempre (instrucción de Isaac para ese despliegue), si incluye cualquiera de estos:
+
+1. Una migración o cualquier otra escritura a la base de datos de producción.
+2. Vender y cobrar: caja, venta, corte, devoluciones, apartados y pedidos, pagos, cupones, Dolarones, precios y descuentos.
+3. Existencias: captura, inventario, fusión, traspasos, bultos y lo que Mercado Libre publica o descuenta.
+4. Nómina, bonos y comisiones.
+5. Quién entra y qué puede hacer: identidad, roles, PIN, Access, secretos, bindings y configuración de Wrangler.
+6. Uso sin red: service worker, almacenamiento del navegador y ventas pendientes.
+7. Algo que al publicarse empieza a mandar mensajes al cliente, a gastar o a escribir en un servicio externo.
+8. Lo que la columna derecha reserva a Isaac.
+
+Lo demás es **no crítico** (reportes y pantallas de consulta, ayuda, textos internos, arreglos de presentación, herramientas que no mueven dinero ni existencias) y el agente lo publica solo con estas condiciones: CI verde en ese commit; el mismo commit ya publicado y revisado en sandbox; `npm run desplegar -- prod` sin migraciones; humo en verde; y en el Issue quedan el commit, la versión anterior y el comando de regreso. Si el humo falla, regresa a la versión anterior y avisa.
+
+**Ante la duda, crítico.** Un despliegue lleva todo lo que hay en `main`: si un solo cambio del conjunto es crítico, el despliegue completo lo es. La calificación no cambia quién fusiona ni el resto de la columna derecha.
