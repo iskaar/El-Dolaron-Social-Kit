@@ -26,9 +26,12 @@ function mundo(verificar = true) {
     WHATSAPP_ACCESS_TOKEN: 'token-meta', WHATSAPP_PHONE_NUMBER_ID: '1111', ...(verificar ? { CEP_REPORTES: 'si' } : {}) });
   const correos: any[] = [];
   e.CORREO = { async send(m: any) { correos.push(m); return { messageId: 'x' }; } };
-  const guardados = new Map<string, string>();
+  // La persona acaba de escribir (#1253: fuera de la ventana de 24 h no sale texto libre).
+  const guardados = new Map<string, string>([['event:entrante', JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: {
+    messages: [{ id: 'wamid.entrante', from: CHAT, type: 'text', text: { body: 'hola' }, timestamp: String(Math.floor(Date.now() / 1000)) }] } }] }] })]]);
   e.WHATSAPP_EVENTOS = { get: async (k: string, tipo?: string) => { const v = guardados.get(k) ?? null; return v !== null && tipo === 'json' ? JSON.parse(v) : v; },
-    put: async (k: string, v: string) => { guardados.set(k, v); } };
+    put: async (k: string, v: string) => { guardados.set(k, v); },
+    list: async ({ prefix }: { prefix: string }) => ({ keys: [...guardados.keys()].filter((name) => name.startsWith(prefix)).map((name) => ({ name })), list_complete: true }) };
   // Claude lee el comprobante (lo que diga `lectura`); Meta recibe los avisos al chat.
   const estado = { lectura: null as Record<string, unknown> | null };
   const chat: string[] = [];

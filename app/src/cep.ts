@@ -202,7 +202,7 @@ async function pedirRevision(env: Env, f: { pedido_id: string; folio: number }, 
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'aviso de pago por revisar fallido', error: String(error) }));
   }
-  await avisarChat(env, f.pedido_id, `Todavía no pude confirmar con el banco tu pago de P-${f.folio}. El equipo lo revisa y te avisa por este chat.`);
+  await avisarChat(env, f.pedido_id, 'pago_revision', new Date().toISOString(), `Todavía no pude confirmar con el banco tu pago de P-${f.folio}. El equipo lo revisa y te avisa por este chat.`);
 }
 
 /**

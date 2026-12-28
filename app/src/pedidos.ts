@@ -19,7 +19,7 @@ import { sentenciasVale } from './vales.ts';
 import { envioDe, anticipoMinimoDe, ANTICIPO, viernesDeEnvio, claveRastreoDe } from '../public/venta.js';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { hayReportePendiente, reportesDe, reportesPendientes, rechazarPago } from './pagos-reportados.ts';
-import { avisarChat, textoPagoConfirmado } from './whatsapp-cliente.ts';
+import { avisarChat, textoPagoConfirmado, plantillaPagoConfirmado, avisosSinEnviar } from './whatsapp-cliente.ts';
 import { gananciasDe, mesesDe, inicioMesTienda, codigoDeRespuesta } from '../public/vender.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -563,7 +563,9 @@ async function listarPedidos(env: Env, gerencia: boolean, tienda: string): Promi
     `estado != 'apartado', case when estado = 'apartado' then vence_en else '' end, actualizado_en desc`), donde, args);
   // #609: el pago que reporto la revendedora y la tienda aun no revisa, junto a su apartado.
   const reportes = await reportesPendientes(env);
-  return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null })),
+  // #1253: lo que no se le pudo mandar al cliente. Sin la migración 131 la lista sigue saliendo.
+  const avisos = await avisosSinEnviar(env).catch(() => new Map<string, never[]>());
+  return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null, avisos: avisos.get(String(p.id)) ?? [] })),
     // #1118: solo gerencia ve (y resuelve) los reembolsos que Mercado Pago no aceptó.
     ...(gerencia ? { reembolsos: await (await import('./en-linea.ts')).reembolsosFallidos(env) } : {}) });
 }
@@ -1131,8 +1133,8 @@ export async function confirmarEnChat(env: Env, pedidoId: string, movimientoId: 
         and exists (select 1 from pedidos_whatsapp w where w.pedido_id = d.id)`).bind(pedidoId, movimientoId)
       .first<{ folio: number; vence_en: string; saldo: number; envio: number; recoge_en: string; subtotal: number }>();
     if (!f) return;
-    await avisarChat(env, pedidoId, textoPagoConfirmado({ folio: f.folio, pagado: importe, falta: Math.max(0, f.subtotal + f.envio - f.saldo),
-      vence_en: f.vence_en, recoge: nombreTienda(f.recoge_en) }));
+    const d = { folio: f.folio, pagado: importe, falta: Math.max(0, f.subtotal + f.envio - f.saldo), vence_en: f.vence_en, recoge: nombreTienda(f.recoge_en) };
+    await avisarChat(env, pedidoId, 'pago_confirmado', movimientoId, textoPagoConfirmado(d), plantillaPagoConfirmado(d));
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'confirmar pago en el chat', tipo: (error as Error)?.name ?? '' }));
   }
