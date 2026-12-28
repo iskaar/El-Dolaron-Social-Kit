@@ -166,6 +166,10 @@
       <div id="nada-pagos" class="vacio" hidden>Ningún pago por revisar.</div>
       <div id="l-porrevisar" class="lista"></div>
     </section>
+    <section id="verificando" class="grupo" hidden>
+      <h2 id="t-verificando"></h2>
+      <div id="l-verificando" class="lista"></div>
+    </section>
     <section class="grupo">
       <h2>Historial (90 días)</h2>
       <div id="l-historial" class="lista"></div>
@@ -528,13 +532,13 @@ function filaPago(p) {
   const el = tarjeta(id, null, [
     chips(p.recoge_en_nombre, tipoPago(p), p.canal, cuando(p.reportado_en)),
     h('div', { class: 'nombre' }, `P-${p.folio} · ${p.cliente}`),
-    h('div', {}, h('b', {}, p.monto == null ? 'Sin monto' : pesos(p.monto)), ` reportado · total ${pesos(p.total)} · falta ${pesos(p.faltante)}`),
+    h('div', {}, h('b', {}, p.monto == null ? 'Sin monto' : pesos(p.monto)), ` reportado · total ${pesos(p.total)}${cerrado ? '' : ` · falta ${pesos(p.faltante)}`}`),
     transferencia ? h('div', { class: 'nota' }, [p.clave ? `Clave ${p.clave}` : 'Sin clave', bancoNombre(p.banco_emisor)].filter(Boolean).join(' · ')) : null,
-    h('div', { class: 'accion' }, !transferencia && p.motivo ? `${p.motivo}: revísalo en Pedidos.`
-      : cerrado ? `El pedido está ${(ESTADOS_PEDIDO[p.pedido_estado] ?? String(p.pedido_estado)).toLowerCase()}: no se puede registrar. Revisa si llegó el dinero${transferencia ? ' y ciérralo con «Rechazar»' : ''}.`
-      : transferencia ? BANXICO[p.cep_estado] ?? 'Revisa que el dinero haya llegado, luego regístralo o recházalo.' : 'El pago con tarjeta no se ha aplicado al pedido: revísalo en Pedidos.'),
+    h('div', { class: 'accion' }, !transferencia ? p.motivo || 'Confirmar en Pedidos'
+      : cerrado ? `El pedido está ${(ESTADOS_PEDIDO[p.pedido_estado] ?? String(p.pedido_estado)).toLowerCase()}: no se puede registrar. Revisa si llegó el dinero y ciérralo con «Rechazar».`
+      : BANXICO[p.cep_estado] ?? 'Revisa que el dinero haya llegado, luego regístralo o recházalo.'),
   ], [
-    !cerrado && transferencia ? enlace('Registrar en Pedidos', pedidos, 'relleno') : enlace('Abrir en Pedidos', pedidos),
+    !transferencia ? enlace('Confirmar en Pedidos', pedidos, 'relleno') : cerrado ? enlace('Abrir en Pedidos', pedidos) : enlace('Registrar en Pedidos', pedidos, 'relleno'),
     fotoDePago(p), rechazar,
   ].filter(Boolean));
   el.dataset.folio = p.folio;
@@ -543,8 +547,8 @@ function filaPago(p) {
 }
 const PAGO = { pendiente: 'Pendiente', aceptado: 'Aceptado', rechazado: 'Rechazado', reembolsado: 'Reembolsado' };
 /** Lo pendiente que todavía no le toca a nadie (no está en «Por revisar») dice qué está esperando. */
-const estadoPago = (p) => (p.estado !== 'pendiente' ? PAGO[p.estado] ?? p.estado
-  : p.cep_estado === 'pendiente' ? 'Verificando con Banxico' : p.tipo === 'tarjeta' ? 'Falta separar sus piezas' : PAGO.pendiente);
+const estadoPago = (p) => (p.estado === 'pendiente' && p.tipo === 'tarjeta' ? 'Falta separar sus piezas' : PAGO[p.estado] ?? p.estado);
+const enBanxico = (p) => p.tipo === 'transferencia' && p.estado === 'pendiente' && p.cep_estado === 'pendiente';
 function filaHistorial(p) {
   const verFoto = fotoDePago(p);
   return h('div', { class: 'venta sola' }, h('div', {},
@@ -804,7 +808,10 @@ function pintarPagosYEnterarse() {
   pintarLista('porrevisar', items(porRevisar, clavePago, filaPago));
   $('nada-pagos').hidden = !datos.avisos || porRevisar.length > 0;
   const enRevision = new Set(porRevisar.map(clavePago));
-  pintarLista('historial', items((datos.pagos ?? []).filter((p) => !enRevision.has(clavePago(p))), clavePago, filaHistorial));
+  const resto = (datos.pagos ?? []).filter((p) => !enRevision.has(clavePago(p)));
+  seccion('verificando', 'Banxico la está verificando', resto.filter(enBanxico), clavePago, filaHistorial);
+  pintarLista('historial', items(resto.filter((p) => !enBanxico(p)), clavePago, filaHistorial));
+  $('l-historial').parentElement.hidden = !$('l-historial').children.length;
   let grupos = 0;
   for (const [id, detalle] of [['sinexistencia', detalleSinExistencia], ['sinetiqueta', detalleSinEtiqueta]]) {
     grupos += seccion(id, SECCIONES[id].titulo, sinVer(id), (g) => g.k, (g) => filaGrupo(g, detalle));
@@ -933,41 +940,52 @@ async function ir(ver) {
     if (tarjeta) { donde = id; break; }
   }
   if (esDueno) elegir(donde, false);
-  if (tarjeta) {
-    for (let d = tarjeta.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
-  } else {
-    tarjeta = await filaBuscada(ver.folio);
+  if (tarjeta) for (let d = tarjeta.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+  // La tienda puede no ser la que recoge (403): con su renglón a la vista ese error no se enseña.
+  if (!tarjeta || !esDueno) {
+    const buscada = await filaBuscada(ver.folio);
     if (resaltado !== ver.folio) return;   // mientras tanto se pidió otra cosa
-    $('aviso-folio').replaceChildren(tarjeta);
+    if (!tarjeta || buscada.lista) {
+      $('aviso-folio').replaceChildren(buscada.el);
+      tarjeta = buscada.el;
+    }
   }
   marcarResaltado();
   tarjeta.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
+// El mismo texto que «WhatsApp: ya llegó a la tienda» de Pedidos.
+const mensajeLista = (p) => `Hola ${p.cliente.trim().split(/\s+/)[0]}, tu pedido P-${p.folio} ya está en ${p.recoge_en === 'soledad' ? 'Soledad (Jardín Hidalgo #129)' : p.recoge_en_nombre}. Recógelo${p.en_linea ? '' : ` a más tardar el ${new Date(p.vence_en).toLocaleDateString('es-MX', { dateStyle: 'medium' })}`}; menciona P-${p.folio} en caja.`;
+
+/** El pedido pedido por folio: `{ el, lista }`; `lista` = apartado para recoger con todo en su tienda (se le puede avisar al cliente). */
 async function filaBuscada(folio) {
-  const caja = (...hijos) => {
+  const caja = (botones, ...hijos) => {
     const cerrar = h('button', { type: 'button' }, 'Cerrar');
     const el = h('div', { class: 'venta sola', 'data-folio': folio }, h('div', {}, ...hijos, h('div', { class: 'botones' },
-      enlace('Abrir en Pedidos', `/pedidos?folio=${folio}`), cerrar)));
+      ...botones, enlace('Abrir en Pedidos', `/pedidos?folio=${folio}`), cerrar)));
     cerrar.addEventListener('click', () => el.remove());
     return el;
   };
+  const error = (texto) => ({ el: caja([], h('div', { class: 'accion' }, texto)), lista: false });
   try {
     const r = await fetch(`/api/pedidos/${folio}`);
     const cuerpo = await r.json().catch(() => ({}));
     if (!r.ok || !cuerpo.pedido) {
-      return caja(h('div', { class: 'accion' }, r.status === 404 ? `No existe el pedido P-${folio}.` : cuerpo.error ?? `No se pudo leer P-${folio}.`));
+      return error(r.status === 404 ? `No existe el pedido P-${folio}.` : cuerpo.error ?? `No se pudo leer P-${folio}.`);
     }
     const p = cuerpo.pedido;
     const estado = [ESTADOS_PEDIDO[p.estado] ?? p.estado, p.estado === 'apartado' ? `vence ${dia(p.vence_en)}` : null,
       p.estado !== 'vendido' && p.saldo > 0 ? `pagado ${pesos(p.saldo)}` : null].filter(Boolean).join(' · ');
-    return caja(
+    const lista = p.estado === 'apartado' && p.entrega === 'tienda' && !!p.lista_para_entregar && !!p.telefono;
+    const avisar = lista ? [h('a', { class: 'boton relleno', href: `https://wa.me/52${p.telefono}?text=${encodeURIComponent(mensajeLista(p))}`, target: '_blank', rel: 'noopener noreferrer' },
+      'WhatsApp: ya llegó a la tienda')] : [];
+    return { lista, el: caja(avisar,
       chips(p.recoge_en_nombre, 'Solo lectura'),
       h('div', { class: 'nombre' }, `P-${p.folio} · ${p.cliente}`),
       h('div', { class: 'accion' }, estado),
-      p.lineas?.length ? h('ul', {}, p.lineas.map((l) => h('li', {}, `${l.cantidad} × ${l.nombre}`))) : null);
+      p.lineas?.length ? h('ul', {}, p.lineas.map((l) => h('li', {}, `${l.cantidad} × ${l.nombre}`))) : null) };
   } catch {
-    return caja(h('div', { class: 'accion' }, `Sin red: no se pudo buscar P-${folio}.`));
+    return error(`Sin red: no se pudo buscar P-${folio}.`);
   }
 }
 
