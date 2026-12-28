@@ -119,6 +119,14 @@ declare global {
     ML_LLAVE_TOKENS?: string;
     /** Segmento secreto de la URL de notificaciones: /api/ml/notificaciones/<esto>. */
     ML_RUTA_NOTIFICACIONES?: string;
+    /** Copia semanal de D1 (#1275, respaldo.ts). Almacén R2 aparte: ninguna ruta HTTP lo usa. Ausente = no configurado. */
+    RESPALDOS?: R2Bucket;
+    /** Token de API con permiso D1: Edit, para exportar. Secreto: wrangler secret put. */
+    RESPALDO_TOKEN?: string;
+    /** ID de la cuenta de Cloudflare. Secreto: wrangler secret put. */
+    RESPALDO_CUENTA?: string;
+    /** El database_id de la base a exportar (var de wrangler.jsonc). */
+    RESPALDO_D1_ID?: string;
     /** Debe ser identica a la registrada en la app de ML. */
     ML_REDIRECT_URI?: string;
     /** 'no' = no usar PKCE (solo si la app de ML se creo sin esa casilla). */

@@ -64,6 +64,7 @@ import { reporteDolarones } from './reportes-dolarones.ts';
 import { rutaPlano } from './plano.ts';
 import { misRetos, metaCaja, otorgarLogros, esCorridaDiaria } from './retos.ts';
 import { rutaTablero } from './tablero.ts';
+import { respaldar, esHoraDeRespaldo } from './respaldo.ts';
 import { acreditadaSql, lineasNetas } from './netas.ts';
 import { diaTienda, hoyTienda, rangoDias, rangoDe, delDia, DIA, reportes, RangoInvalido } from './reportes.ts';
 import { reporteResumen } from './reportes-resumen.ts';
@@ -4006,6 +4007,10 @@ export default {
       ctx.waitUntil(limpiarContactos(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza de contactos fallida', error: String(error).slice(0, 200) }))));
       // #1114: mensajes internos del chat de más de 30 días.
       ctx.waitUntil(limpiarChat(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza del chat fallida', error: String(error).slice(0, 200) }))));
+    }
+    // #1275: copia semanal de la base (se revisa a diario a las 04:00 de la tienda). Sola avisa si falla.
+    if (esHoraDeRespaldo(evento.scheduledTime ?? Date.now())) {
+      ctx.waitUntil(respaldar(env, evento.scheduledTime ?? Date.now()).catch(fallo('respaldo semanal fallido')));
     }
     if (esCorridaSemanal(evento.scheduledTime ?? Date.now())) {
       ctx.waitUntil(reportarHuerfanosR2(env).catch((error) => console.error(JSON.stringify({ mensaje: 'reporte de huerfanos fallido', error: String(error).slice(0, 200) }))));
