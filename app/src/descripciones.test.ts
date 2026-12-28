@@ -204,10 +204,10 @@ test('solo gerencia; sin llave no arranca; el cliente y quien captura no ven nad
   assert.equal(fila(t, id).descripcion, TEXTO);
 });
 
-test('revisarDescripcion: limpia y descarta precio, contacto, condición y afirmaciones médicas', () => {
+test('revisarDescripcion: limpia y descarta precio, contacto, condición, afirmaciones médicas y lo que habla de la foto', () => {
   assert.equal(revisarDescripcion('  Sartén de hierro 🍳\n para   freír. '), 'Sartén de hierro para freír.');
   // Frases normales que no deben caer.
-  for (const bien of ['Funda para teléfono con soporte.', 'Es usada para medir harina; pesa 2 kg.', 'Bote con cierre sellado de 1.5 L y 24 x 30 cm.', 'Adorno de Año Nuevo para la mesa.']) {
+  for (const bien of ['Funda para teléfono con soporte.', 'Es usada para medir harina; pesa 2 kg.', 'Bote con cierre sellado de 1.5 L y 24 x 30 cm.', 'Adorno de Año Nuevo para la mesa.', 'Marco de madera para poner la foto de la familia.', 'Impresora: la imagen sale en papel adhesivo.']) {
     assert.equal(revisarDescripcion(bien), bien);
   }
   const malos: [string, RegExp][] = [
@@ -216,6 +216,9 @@ test('revisarDescripcion: limpia y descarta precio, contacto, condición y afirm
     ['Más en https://ejemplo.mx', /contacto/], ['Visita ejemplo.com', /contacto/], ['Llama al 444 123 4567.', /contacto/], ['Síguenos: @tienda', /contacto/],
     ['Licuadora nueva.', /condición/], ['Está sin usar.', /condición/], ['En excelente estado.', /condición/],
     ['Crema que alivia el dolor.', /médica/], ['Té con efecto terapéutico.', /médica/],
+    // Los dos borradores que salieron así en el sandbox.
+    ['La foto está muy borrosa y no permite distinguir la prenda.', /de la foto/], ['La pieza que se ve en la foto es un frasco de sal de mesa.', /de la foto/],
+    ['Según los datos, es una playera talla M.', /de la foto/],
   ];
   for (const [texto, motivo] of malos) assert.throws(() => revisarDescripcion(texto), motivo, texto);
 });
