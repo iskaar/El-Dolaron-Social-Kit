@@ -9,7 +9,8 @@
  * - lo devuelto en esa caja, de ticket completo o de piezas sueltas (Issue
  *   #138), solo de ventas que ya se contaron en un corte ANTERIOR a la
  *   devolucion: dinero de otro turno que sale de este cajon;
- * - los retiros y gastos de efectivo de esa caja.
+ * - los retiros y gastos de efectivo de esa caja;
+ * - el dinero para cambio que entro y el que regreso (#1256): no es venta ni retiro.
  * El orden de los cortes de cada caja no importa: se compara la hora del
  * corte que conto la venta con la hora de la devolucion.
  * ponytail: una venta cobrada en una caja y devuelta en otra antes de
@@ -88,19 +89,25 @@ async function retiroNecesitaAprobacion(env: Env, importe: number): Promise<bool
   return !/^\d+$/.test(fila?.valor ?? '') || importe > Number(fila!.valor);
 }
 
+// 'cambio' entra (dinero que se trae para cambio) y 'cambio_sale' es ese mismo dinero que regresa (#1256): ni venta ni retiro.
+const TIPOS_MOVIMIENTO = ['retiro', 'gasto', 'terminal', 'recarga', 'cambio', 'cambio_sale'];
+const MOTIVO_POR_OMISION: Record<string, string> = { terminal: 'Pago de la terminal', recarga: 'Recarga', cambio: 'Dinero para cambio', cambio_sale: 'Regresa el cambio' };
+// Lo que queda en la caja (?3) del cambio que entro y sigue sin cortar: solo eso puede regresar, lo demas que salga es un retiro.
+const CAMBIO_EN_CAJA = `(select coalesce(sum(case tipo when 'cambio' then importe else -importe end), 0) from retiros
+  where caja = ?3 and corte_id is null and tipo in ('cambio', 'cambio_sale'))`;
+
 /**
  * Efectivo que sale del cajon a media jornada: un retiro (a la caja fuerte, al
  * banco) o un gasto. Se registra antes de abrir el cajon: nunca sale dinero sin
- * rastro.
+ * rastro. Tambien lo que entra sin ser venta (terminal, recarga, cambio).
  */
 export async function registrarRetiro(request: Request, env: Env, correo: string, tienda: string): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
-  const tipo = cuerpo.tipo === 'gasto' || cuerpo.tipo === 'terminal' || cuerpo.tipo === 'recarga' ? cuerpo.tipo
-    : cuerpo.tipo === undefined || cuerpo.tipo === 'retiro' ? 'retiro' : '';
+  const tipo = cuerpo.tipo === undefined ? 'retiro' : TIPOS_MOVIMIENTO.includes(cuerpo.tipo as string) ? cuerpo.tipo as string : '';
   const caja = await cajaDe(env, correo, cuerpo.caja, tienda);
   const importe = Number(cuerpo.importe);
-  const motivo = texto(cuerpo.motivo, 200) || (tipo === 'terminal' ? 'Pago de la terminal' : tipo === 'recarga' ? 'Recarga' : '');
+  const motivo = texto(cuerpo.motivo, 200) || MOTIVO_POR_OMISION[tipo] || '';
   const categoria = tipo === 'gasto' ? String(cuerpo.categoria ?? '') : '';
   if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
   if (!tipo) return json({ error: 'Tipo invalido.' }, 400);
@@ -126,10 +133,15 @@ export async function registrarRetiro(request: Request, env: Env, correo: string
       return json({ error: 'Ese retiro ya se registró con otros datos. Cierra la ventana y vuelve a empezar.' }, 409);
     return json(previo, 201);
   }
-  // Retiro arriba del tope (#846): lo aprueba el dueno o un supervisor, con su PIN en la caja o registrandolo el en su propia sesion.
+  const sinCambio = () => json({ error: 'No hay tanto dinero para cambio registrado en esta caja desde su último corte. Lo demás se registra como retiro.' }, 409);
+  if (tipo === 'cambio_sale') {
+    const fila = await env.DB.prepare(`select ${CAMBIO_EN_CAJA.replace('?3', '?')} as hay`).bind(caja).first<{ hay: number }>();
+    if (importe > (fila?.hay ?? 0)) return sinCambio();
+  }
+  // Retiro (o cambio que regresa, #1256) arriba del tope (#846): lo aprueba el dueno o un supervisor, con su PIN en la caja o registrandolo el en su propia sesion.
   // Sin aprobacion no se registra nada y la caja no abre el cajon. Lo decide el servidor: la caja solo se entera de que hace falta, no del tope.
   let aprobo: string | null = null;
-  if (tipo === 'retiro' && await retiroNecesitaAprobacion(env, importe)) {
+  if ((tipo === 'retiro' || tipo === 'cambio_sale') && await retiroNecesitaAprobacion(env, importe)) {
     if (!tieneAprobo) return json({ error: 'Falta actualizar el sistema: avisa a gerencia.' }, 503);   // antes de pedir PIN: no gasta intentos
     const usuario = await leerUsuario(env, correo);
     if (usuario && apruebaDinero(usuario.roles)) aprobo = correo;
@@ -145,13 +157,15 @@ export async function registrarRetiro(request: Request, env: Env, correo: string
       }, 403);
     }
   }
+  // El tope del cambio se vuelve a comprobar dentro del insert: dos envios a la vez no regresan mas de lo que entro.
   await env.DB.prepare(
     `insert into retiros (id, tipo, caja, cajero, importe, motivo, creado_en, categoria${tieneAprobo ? ', aprobo_por' : ''})
-     values (?, ?, ?, ?, ?, ?, ?, ?${tieneAprobo ? ', ?' : ''}) on conflict (id) do nothing`,
+     select ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8${tieneAprobo ? ', ?9' : ''} where ?2 != 'cambio_sale' or ?5 <= ${CAMBIO_EN_CAJA} on conflict (id) do nothing`,
   )
     .bind(...[id, tipo, caja, correo, importe, motivo, new Date().toISOString(), categoria, ...(tieneAprobo ? [aprobo] : [])])
     .run();
-  return json(await leer(), 201);
+  const guardado = await leer();
+  return guardado ? json(guardado, 201) : sinCambio();
 }
 
 export interface Corte {
@@ -164,6 +178,7 @@ export interface Corte {
   entrada_terminal: number;   // efectivo que entrego el titular de la terminal a este cajon (Issue #515)
   recargas: number; recargas_n: number;   // efectivo de recargas de celular que entro a este cajon y cuantas fueron (Issue #976)
   formas_corregidas: number;   // tickets de este corte cuya forma de pago se corrigio (Issue #831)
+  cambio_entra: number; cambio_sale: number;   // dinero para cambio que entro y que regreso (Issue #1256)
 }
 
 // Sin columna en `cortes` (sin migracion): sale de los retiros 'terminal' y 'recarga' (#976) que marco el corte, y de las correcciones de forma
@@ -173,6 +188,8 @@ const CON_TERMINAL = `select c.*, (select coalesce(sum(importe), 0) from retiros
   where corte_id = c.id and tipo = 'terminal') as entrada_terminal,
   (select coalesce(sum(importe), 0) from retiros where corte_id = c.id and tipo = 'recarga') as recargas,
   (select count(*) from retiros where corte_id = c.id and tipo = 'recarga') as recargas_n,
+  (select coalesce(sum(importe), 0) from retiros where corte_id = c.id and tipo = 'cambio') as cambio_entra,
+  (select coalesce(sum(importe), 0) from retiros where corte_id = c.id and tipo = 'cambio_sale') as cambio_sale,
   (select count(*) from ventas v where v.corte_id = c.id and (v.cancelada = 0 or v.cancelada_en > c.hasta)
      and exists (select 1 from correcciones_pago p where p.venta_id = v.id)
      and v.forma_pago != (select p.forma_anterior from correcciones_pago p where p.venta_id = v.id order by p.creado_en, p.rowid limit 1)) as formas_corregidas from cortes c`;
@@ -256,7 +273,7 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            efectivo_devoluciones, retiros, gastos, nomina, efectivo_esperado, efectivo_contado, diferencia, tarjeta_sistema,
            tarjeta_terminal, transferencias, dolarones, fondo_siguiente, entregado, conteo, notas, creado_en, fep_por_pagar)
          select ?1, ?2, ?3, desde, ?4, tickets, fondo, ev, ed, re, ga, no,
-                fondo + ev - ed - re - ga - no + te + rc, ?5, ?5 - (fondo + ev - ed - re - ga - no + te + rc), tv - td,
+                fondo + ev - ed - re - ga - no + te + rc + cb, ?5, ?5 - (fondo + ev - ed - re - ga - no + te + rc + cb), tv - td,
                 ?6, xv - xd, dv - dd, min(?5, ?7), ?5 - min(?5, ?7), ?9, ?8, ?4, fp
          from (select
            (select max(hasta) from cortes where caja = ?2) as desde,
@@ -271,6 +288,8 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'terminal') as te,
            -- Entra: el cliente paga en efectivo una recarga de celular que se hace en la terminal con saldo de la cuenta de la tienda (Issue #976). No es venta.
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'recarga') as rc,
+           -- Dinero para cambio (#1256): lo que entro menos lo que ya regreso.
+           (select coalesce(sum(case tipo when 'cambio' then importe else -importe end), 0) from retiros where corte_id = ?1 and tipo in ('cambio', 'cambio_sale')) as cb,
            (select ${dinero('tarjeta', COBRADO)} + ${dinero('mixto', MIXTO_TARJETA)} from ventas where ${VIGENTES}) + ${anticipos('tarjeta')} + ${enEfectivo('tarjeta')} as tv,
            (select ${dinero('tarjeta', NETO)} + ${dinero('mixto', MIXTO_TARJETA)} from ventas where ${CANCELADAS}) + ${devuelto('tarjeta')} as td,
            (select ${dinero('transferencia', COBRADO)} from ventas where ${VIGENTES}) + ${anticipos('transferencia')}

@@ -540,7 +540,7 @@ test('#1018 /api/avisos: la caja de la tienda ve la recolección sin firma de ho
   for (const llave of ['ventas_ml', 'transferencias', 'por_separar', 'por_mandar', 'por_llegar', 'por_regresar']) assert.ok(Array.isArray(deSoledad.cuerpo[llave]), llave);
   assert.equal(deSoledad.cuerpo.recolecciones.length, 1);
   const [r] = deSoledad.cuerpo.recolecciones;
-  assert.deepEqual(Object.keys(r).sort(), ['contado', 'cortes', 'creado_en', 'diferencia', 'esperado', 'id', 'nota', 'tienda', 'tienda_nombre']);
+  assert.deepEqual(Object.keys(r).sort(), ['cambios', 'contado', 'cortes', 'creado_en', 'diferencia', 'esperado', 'id', 'nota', 'retiros', 'tienda', 'tienda_nombre']);
   assert.deepEqual([r.id, r.tienda, r.cortes, r.esperado, r.contado, r.diferencia, r.nota], [idSoledad, 'soledad', 1, 10000, 9500, -500, 'prueba']);
   const deSalk = (await salk('/api/avisos', undefined, 'GET')).cuerpo.recolecciones;
   assert.deepEqual(deSalk.map((x: any) => x.tienda), ['salk'], 'cada caja ve solo lo de su tienda');

@@ -138,14 +138,21 @@ const abiertas = new Set();
 
 // Cómo se nombra cada renglón del saldo; el signo dice si suma o resta.
 const RENGLONES = [
-  ['recolecciones', '+', 'Recolecciones de los cortes'], ['terminal', '+', 'Pagos de la terminal entregados a gerencia'], ['entradas', '+', 'Otras entradas'],
+  ['recolecciones', '+', 'Recolecciones de cortes y retiros'], ['terminal', '+', 'Pagos de la terminal entregados a gerencia'], ['entradas', '+', 'Otras entradas'],
   ['gastos', '−', 'Gastos pagados en efectivo'], ['nomina', '−', 'Nómina pagada en efectivo'], ['depositos', '−', 'Depósitos al banco'],
   ['a_tienda', '−', 'Entregas a la tienda (cambio o fondo)'], ['salidas', '−', 'Otras salidas'],
 ];
+// Qué es cada renglón pendiente (#1256): un corte, un retiro o cambio que regresa.
+const QUE = { retiro:'Retiro', cambio_sale:'Cambio que regresa' };
+function cuantasEntregas(filas) {
+  const de = (tipo) => filas.filter((c) => (c.tipo ?? 'corte') === tipo).length;
+  return [[de('corte'), 'corte', 'cortes'], [de('retiro'), 'retiro', 'retiros'], [de('cambio_sale'), 'cambio que regresa', 'cambios que regresan']]
+    .filter(([n]) => n).map(([n, uno, varios]) => `${n} ${n === 1 ? uno : varios}`).join(' · ');
+}
 const TIPOS = { deposito:'Depósito al banco', a_tienda:'Entrega a la tienda', entrada:'Entra efectivo', salida:'Sale efectivo' };
 const FORMAS = {
   deposito: { titulo:'Depósito al banco', ayuda:'El efectivo que gerencia lleva al banco.' },
-  otro: { titulo:'Otro movimiento', ayuda:'Escribe la nota si entra o sale efectivo por otra razón.' },
+  otro: { titulo:'Otro movimiento', ayuda:'Escribe la nota si entra o sale efectivo por otra razón. El cambio que llevas a una tienda, además, se registra en la caja que lo recibe: «Entra: dinero para cambio».' },
   arqueo: { titulo:'Arqueo', ayuda:'Cuenta el efectivo de gerencia y escribe el total.' },
 };
 
@@ -203,7 +210,7 @@ function pintar() {
   $('tiendas').innerHTML = datos.tiendas.map((t) => {
     const viejo = t.cortes[0] ? Math.max(0, Math.floor((Date.now() - new Date(t.cortes[0].hasta)) / 86400000)) : 0;
     return `<div class="tienda" data-tienda="${t.clave}">
-      <div class="resumen"><div><b>${escapar(t.nombre)}</b><div class="suave">${t.cortes.length ? `${t.cortes.length} corte${t.cortes.length === 1 ? '' : 's'} · el más viejo, hace ${viejo} día${viejo === 1 ? '' : 's'}` : 'Nada por recoger'}</div></div>
+      <div class="resumen"><div><b>${escapar(t.nombre)}</b><div class="suave">${t.cortes.length ? `${cuantasEntregas(t.cortes)} · el más viejo, hace ${viejo} día${viejo === 1 ? '' : 's'}` : 'Nada por recoger'}</div></div>
       <div class="total">${pesos(t.total)}</div></div>
       ${t.cortes.length && datos.puede_escribir ? `<button type="button" data-recoger="${t.clave}">${abiertas.has(t.clave) ? 'Cerrar' : 'Recoger'}</button>` : ''}
       ${abiertas.has(t.clave) ? panel(t) : ''}</div>`;
@@ -225,7 +232,7 @@ function pintarRecolecciones() {
 function panel(t) {
   return `<form class="panel" data-form="${t.clave}">
     <div>${t.cortes.map((c) => `<label class="corte"><input type="checkbox" value="${c.id}" data-monto="${c.entregado}" checked>
-      <span>${escapar(fechaHora(c.hasta))} · ${escapar(c.caja)} · ${escapar(c.cajero_nombre || c.cajero)}${c.diferencia ? `<br><span class="suave ${clase(c.diferencia)}">diferencia del corte ${signo(c.diferencia)}</span>` : ''}</span>
+      <span>${escapar(fechaHora(c.hasta))} · ${escapar(c.caja)} · ${escapar(c.cajero_nombre || c.cajero)}${QUE[c.tipo] ? `<br><span class="suave">${QUE[c.tipo]}: ${escapar(c.motivo)}</span>` : ''}${c.diferencia ? `<br><span class="suave ${clase(c.diferencia)}">diferencia del corte ${signo(c.diferencia)}</span>` : ''}</span>
       <b>${pesos(c.entregado)}</b></label>`).join('')}</div>
     <div class="resumen"><span>Esperado</span><b class="total" data-esperado>${pesos(t.total)}</b></div>
     <div class="campos">
@@ -275,7 +282,7 @@ $('tiendas').addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = e.target, clave = form.dataset.form, boton = form.querySelector('button[type=submit]');
   const cortes = [...form.querySelectorAll('input[type=checkbox]:checked')].map((c) => c.value);
-  if (!cortes.length) { aviso('Marca al menos un corte.', true); return; }
+  if (!cortes.length) { aviso('Marca al menos un renglón.', true); return; }
   boton.disabled = true; aviso('');
   try {
     ids[clave] ||= crypto.randomUUID();
@@ -289,7 +296,7 @@ $('tiendas').addEventListener('submit', async (e) => {
     delete ids[clave]; abiertas.delete(clave);
     await cargar();
     aviso(cuerpo.parcial
-      ? `Recolección registrada con ${cuerpo.tomados} de ${cuerpo.pedidos} cortes: otro dispositivo ya había recogido el resto. Esperado ${pesos(cuerpo.esperado)}.`
+      ? `Recolección registrada con ${cuerpo.tomados} de ${cuerpo.pedidos} renglones: otro dispositivo ya había recogido el resto. Esperado ${pesos(cuerpo.esperado)}.`
       : entrego ? 'Recolección registrada.' : 'Recolección registrada. Falta la firma de la caja: se verá aquí en cuanto la confirmen.');
     if (!entrego) vigilar();
   } catch (error) { aviso(error.message, true); boton.disabled = false; }
