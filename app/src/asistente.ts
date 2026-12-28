@@ -7,7 +7,7 @@
 import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { PROMO_DESCUENTO, PROMO_MINIMO } from '../public/venta.js';
 import { blobsDeResumen } from '../public/resumen-whatsapp.js';
-import { VENDIBLE, A_LA_VENTA, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
+import { VENDIBLE, A_LA_VENTA, COLUMNAS_UBICACION, tiendasDe, TEXTOS_APROBADOS } from './catalogo.ts';
 import { promoDe, promoRestantes } from './descuentos.ts';
 import { correoADuenos } from './avisos.ts';
 import { pushADuenos, pushATienda } from './push.ts';
@@ -48,9 +48,11 @@ const disponibilidad = (stock: number, sinInventario: number) =>
 export async function buscarProductos(db: D1Database, filtros: Filtros, hostFoto?: string) {
   const condiciones: string[] = [], args: unknown[] = [];
   // #1095: cada palabra en el nombre o la marca, sin acentos ni apóstrofos y en cualquier orden. Sin LIKE: «%» busca el signo, no todo el catálogo.
-  const busca = coincidenPalabras(['p.nombre', 'p.marca'], filtros.q ?? '');
+  // #1289: o en la descripción y los datos aprobados.
+  const busca = coincidenPalabras(['p.nombre', 'p.marca'], filtros.q ?? '', TEXTOS_APROBADOS);
   if (busca.sql) { condiciones.push(busca.sql); args.push(...busca.args); }
   const orden = puntajePalabras(['p.nombre', 'p.marca'], filtros.q ?? '');   // primero donde más palabras coinciden enteras; la fecha solo desempata
+  const porNombre = coincidenPalabras(['p.nombre', 'p.marca'], filtros.q ?? '');   // #1289: caben 5: antes lo que coincide por nombre que solo por descripción
   // #1152: quien llega del enlace «Lo quiero» de un grupo manda el código; coincidencia exacta, sin distinguir mayúsculas.
   if (filtros.codigo) { condiciones.push('upper(p.codigo) = upper(?)'); args.push(filtros.codigo); }
   if (filtros.categoria) { condiciones.push('p.categoria = ?'); args.push(filtros.categoria); }
@@ -63,13 +65,15 @@ export async function buscarProductos(db: D1Database, filtros: Filtros, hostFoto
     if (filtros.tienda === TIENDA_CENTRAL) condiciones.push('p.stock > 0');
     else { condiciones.push('exists (select 1 from existencia_tienda e where e.producto_id = p.id and e.tienda = ? and e.unidades > 0)'); args.push(filtros.tienda); }
   }
-  const { results } = await db.prepare(`select p.nombre, p.precio, p.codigo, p.talla, ${A_LA_VENTA} as stock, p.sin_inventario, (${VENDIBLE}) as vendible, ${COLUMNAS_UBICACION}
+  const { results } = await db.prepare(`select p.nombre, p.precio, p.codigo, p.talla, ${A_LA_VENTA} as stock, p.sin_inventario, (${VENDIBLE}) as vendible, ${COLUMNAS_UBICACION},
+      ${TEXTOS_APROBADOS[0]} as descripcion, ${TEXTOS_APROBADOS[1]} as caracteristicas
     from productos p
     where p.estado_fisico = 'nuevo' and p.estado_analisis = 'listo' and p.nombre <> ''
       and substr(p.destino, 1, 6) <> 'banda_'
       and (${A_LA_VENTA} > 0 or p.sin_inventario = 1)${condiciones.map((c) => ` and ${c}`).join('')}
-    order by ${orden.sql ? `${orden.sql} desc, ` : ''}p.actualizado_en desc limit 5`).bind(...args, ...orden.args)
-    .all<{ nombre: string; precio: number; codigo: string; talla: string | null; stock: number; sin_inventario: number; vendible: number; en_soledad: number; sucursales: string | null }>();
+    order by ${porNombre.args.length ? `(${porNombre.sql}) desc, ` : ''}${orden.sql ? `${orden.sql} desc, ` : ''}p.actualizado_en desc limit 5`).bind(...args, ...porNombre.args, ...orden.args)
+    .all<{ nombre: string; precio: number; codigo: string; talla: string | null; stock: number; sin_inventario: number; vendible: number; en_soledad: number; sucursales: string | null;
+      descripcion: string; caracteristicas: string }>();
   return results.map((p) => {
     const publica = p.vendible === 1 && !!hostFoto;
     return {
@@ -79,6 +83,9 @@ export async function buscarProductos(db: D1Database, filtros: Filtros, hostFoto
       foto: publica ? `https://${hostFoto}/api/catalogo/foto/${p.codigo}` : null,
       // Issue #590: el sitio abre el visor del catálogo sobre esta pieza (catalogo.js lee ?pieza=).
       url: publica ? `https://eldolaron.com/?pieza=${encodeURIComponent(p.codigo)}#catalogo` : null,
+      // #1289: con esto contesta el modelo las preguntas de la pieza. Solo lo aprobado, y solo si hay (son hasta 5 piezas).
+      ...(p.descripcion ? { descripcion: p.descripcion } : {}),
+      ...(p.caracteristicas ? { datos: JSON.parse(p.caracteristicas) as string[] } : {}),
     };
   });
 }

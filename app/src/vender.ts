@@ -1,5 +1,5 @@
 /** Vender por WhatsApp (#431): lecturas acotadas e interesados sin reservar existencias. */
-import { VENDIBLE, A_LA_VENTA, COLUMNAS_UBICACION, tiendasDe } from './catalogo.ts';
+import { VENDIBLE, A_LA_VENTA, COLUMNAS_UBICACION, TEXTOS_APROBADOS, tiendasDe } from './catalogo.ts';
 import { OFICIAL_PRIMERO } from './foto-oficial.ts';
 import { registrarBusqueda, coincidenPalabras, palabras } from './busqueda.ts';
 import { CATEGORIAS, CLAVES_CATEGORIA } from '../public/categorias.js';
@@ -69,7 +69,8 @@ async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguie
   const colSuc = llegada ? 'e.llegada_en' : 'e.actualizado_en';
   const fecha = sucursal ? colSuc : 'p.creado_en';
   // #1095: cada palabra de la búsqueda (hasta 8) en el nombre o la marca, sin acentos ni apóstrofos, en cualquier orden.
-  const busca = q && !codigo ? coincidenPalabras(['p.nombre', 'p.marca'], q) : { sql: '', args: [] as string[] };
+  // #1289: o en la descripción y los datos aprobados: aquí se busca lo que pide un cliente («algo para freír»).
+  const busca = q && !codigo ? coincidenPalabras(['p.nombre', 'p.marca'], q, TEXTOS_APROBADOS) : { sql: '', args: [] as string[] };
   const filtroElegible = `${VENDIBLE} ${categoria ? 'and p.categoria = ?' : ''} ${busca.sql ? `and ${busca.sql}` : ''}`;
   const dia = new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10);
   const apertura = `${dia}T06:00:00.000Z`;
