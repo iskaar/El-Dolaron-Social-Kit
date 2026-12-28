@@ -97,6 +97,16 @@
     padding: 10px 12px; border: 1px solid var(--linea); border-radius: 10px; margin-bottom: 10px; }
   .caja-estado b { color: var(--azul); }
 
+  .panel .aviso-muestras { margin: 10px 0 0; }
+  .panel .aviso-muestras.error { color: var(--rojo); font-weight: 600; }
+  .muestras { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; margin-top: 12px; }
+  .muestra { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; padding: 10px; border: 1px solid var(--linea); border-radius: 10px; background: #fff; }
+  .muestra img { width: 104px; height: 104px; object-fit: cover; border-radius: 8px; background: var(--lavado); }
+  .muestra h3 { margin: 0; padding: 0; border: 0; font-size: 14px; overflow-wrap: anywhere; }
+  .muestra p { margin: 6px 0; font-size: 14px; overflow-wrap: anywhere; }
+  .muestra p.error { color: var(--rojo); font-weight: 600; }
+  .muestra small { color: var(--suave); font-size: 12px; font-variant-numeric: tabular-nums; }
+
   .barra-guardar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 30; background: #fff;
     border-top: 2px solid var(--azul); box-shadow: 0 -4px 16px rgba(0,0,0,.1); padding: 10px 20px; }
   .barra-guardar .dentro { max-width: 1280px; margin: 0 auto; display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; }
@@ -136,6 +146,7 @@
     <a href="#mercadolibre">Mercado Libre</a>
     <a href="#nomina">Nómina</a>
     <a href="#ia">IA y Automatización</a>
+    <a href="#descripciones">Descripciones</a>
     <a href="#promos">Promos e Interruptores</a>
     <a href="#etiquetera">Etiquetera</a>
     <a href="#salud">Salud del Sistema</a>
@@ -206,6 +217,15 @@
       <div class="malla" id="sec-ia"></div>
     </section>
 
+    <section class="panel" id="descripciones" data-seccion="descripciones">
+      <h2>Descripciones de piezas (muestras)</h2>
+      <p class="desc">La IA escribe qué es la pieza y para qué sirve, con su foto y sus datos. Cada toque hace hasta 20 borradores de piezas distintas,
+        con foto y existencia. Se ven solo aquí: no salen en el sitio, en el portal ni en Mercado Libre.</p>
+      <button id="btn-muestras" class="btn-primario" type="button">Generar 20 muestras</button>
+      <p id="aviso-muestras" class="desc aviso-muestras" role="status" aria-live="polite"></p>
+      <div id="muestras" class="muestras"></div>
+    </section>
+
     <section class="panel" id="promos" data-seccion="promos">
       <h2>Promociones, Conteo e Interruptores</h2>
       <p class="desc">Overrides en vivo sobre las variables operativas de <code>wrangler.jsonc</code>. «Heredar» elimina el override y regresa al valor del despliegue.</p>
@@ -242,6 +262,7 @@
 </div>
 
 <script type="module" src="/cm.js"></script>
+<script type="module" src="/cm-descripciones.js"></script>
 <script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>
