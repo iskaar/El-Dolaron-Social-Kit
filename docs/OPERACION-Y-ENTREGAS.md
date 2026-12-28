@@ -78,6 +78,48 @@ Un [rollback de Worker](https://developers.cloudflare.com/workers/versions-and-d
 
 Restauración de datos: [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) restaura la base a un minuto anterior (`npx wrangler d1 time-travel restore el-dolaron --timestamp=<ISO>`). Restaura en sitio: todo lo escrito después se pierde, así que antes se exportan las ventas posteriores para reconciliarlas. Solo Isaac la ejecuta, y nunca como ejercicio en producción. Las fotos en R2 no tienen esa red: no se borran objetos de R2 que alguna fila referencie.
 
+### Copia semanal de la base (Issue #1275)
+
+Hay dos copias independientes. Las dos llevan **datos de clientes**: no van a GitHub, a un runner ni a un artefacto, y la carpeta del Drive no se comparte.
+
+| Copia | Quién la hace | Dónde queda | Cuántas |
+| --- | --- | --- | --- |
+| Cloudflare | El Worker (`app/src/respaldo.ts`): revisa a diario a las 04:00 de la tienda y exporta si la última tiene más de 6½ días | Almacén R2 `el-dolaron-respaldos`, `d1/el-dolaron-<fecha UTC>.sql` | 8 |
+| Drive | `tools/respaldo_drive.py`, tarea semanal de Windows en la PC de gerencia | `G:\My Drive\Claude\El-Dolaron\respaldos\el-dolaron-d1-<fecha>.sql.gz` | 8 |
+
+- Mientras dura el export, la base no atiende consultas (segundos con el tamaño actual).
+- Si la copia de Cloudflare falla, gerencia recibe un aviso (push; sin dispositivo, correo), una sola vez hasta que salga una buena. Se reintenta cada día. El motivo queda en los logs del Worker («respaldo fallido»).
+- Sin el almacén o sin los dos secretos, el log dice «respaldo no configurado» y no pasa nada más (así está el sandbox).
+- La copia del Drive no la vigila el Worker: con `--aviso` abre una ventana si falla. Si la PC estuvo apagada, la tarea corre al encenderla.
+- Límites: la subida a R2 de una pieza admite ~5 GiB y el código espera el export hasta ~10 minutos. Más allá falla y avisa.
+
+**Configuración (una vez, la hace Isaac; en `app/`):**
+
+1. `npx wrangler r2 bucket create el-dolaron-respaldos` — antes del primer despliegue: sin el almacén, `wrangler deploy` falla. No activarle dominio público ni `r2.dev`.
+2. En Cloudflare, My Profile → API Tokens → Create Token → Custom token: permiso Account · D1 · Edit, solo la cuenta de la tienda. La API de export exige ese permiso, que alcanza **todas** las bases D1 de la cuenta: el token solo se guarda como secreto.
+3. Después de desplegar: `npx wrangler secret put RESPALDO_TOKEN` (pegar el token) y `npx wrangler secret put RESPALDO_CUENTA` (pegar el Account ID que muestra `npx wrangler whoami`). La primera copia sale a las 04:00 siguientes.
+4. Tarea semanal del Drive, en PowerShell, con el repo al día en `main` y `npm ci` hecho en `app/`:
+
+```powershell
+Register-ScheduledTask -TaskName 'El Dolaron respaldo al Drive' `
+  -Action (New-ScheduledTaskAction -Execute (Get-Command python).Source -Argument '"C:\Users\isaac\Claude\Projects\El-Dolaron\tools\respaldo_drive.py" --aviso') `
+  -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At 8am) `
+  -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
+```
+
+#### Restaurar desde una copia
+
+Para un error reciente (menos de 30 días) usar Time Travel. La copia sirve cuando eso no alcanza. Se restaura en una base **nueva**, nunca encima de la de producción; lo escrito después de la copia se reconcilia a mano. Solo Isaac, en `app/`:
+
+1. Traer la copia: la `.sql.gz` del Drive, o desde Cloudflare (el nombre se ve en el panel de R2): `npx wrangler r2 object get el-dolaron-respaldos/d1/<nombre>.sql --remote --file=copia.sql`.
+2. Prepararla: `python ../tools/respaldo_drive.py --preparar copia.sql preparada.sql` (acepta `.sql.gz`). **Sin este paso la importación falla** con `no such table: main.pedidos`: el export trae filas antes de crear tablas a las que apuntan.
+3. `npx wrangler d1 create el-dolaron-restaurada` y `npx wrangler d1 execute el-dolaron-restaurada --remote --file=preparada.sql`.
+4. Comparar conteos de `productos`, `ventas`, `venta_lineas`, `clientes`, `dolarones_movimientos` y `existencia_tienda` contra lo esperado.
+5. En `app/wrangler.jsonc`, poner el nombre y el `database_id` nuevos (y el mismo id en `RESPALDO_D1_ID`), PR y despliegue.
+6. Borrar `copia.sql` y `preparada.sql`.
+
+Para ensayar sin tocar nada remoto, en el paso 3 usar `npx wrangler d1 execute DB --local --persist-to <carpeta vacía> --file=preparada.sql`. D1 no importa sentencias de más de 100 KB: si una fila las rebasa, el script de Drive lo avisa; esa copia se abre con `sqlite3` y la fila se carga aparte.
+
 ## Medición y capacidad
 
 Escala actual: una tienda, dos cajas, una cuenta dueño. No se mide por medir: se mide cuando hay un síntoma (caja lenta, errores, pendientes que no bajan) o antes de una segunda tienda, empezando con los logs y métricas de Cloudflare que ya existen, sin comprar observabilidad. En logs, nunca payloads de clientes, fotos, PINs ni tokens.

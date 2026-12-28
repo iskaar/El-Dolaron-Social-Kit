@@ -16,6 +16,8 @@
     "run_worker_first": true
   },
   "vars": {
+    // Copia semanal de la base (#1275): el mismo database_id de abajo (respaldo.test.ts lo compara).
+    "RESPALDO_D1_ID": "26435b29-79ae-44bf-942d-3bac138c5805",
     // Numero de WhatsApp para responder desde /mensajes (Issue #290). Publico, no secreto.
     "WHATSAPP_PHONE_NUMBER_ID": "1433484303171531",
     // Plantilla de autenticacion de Meta del codigo por WhatsApp para gastar Dolarones (#1137).
@@ -145,6 +147,12 @@
     {
       "binding": "FOTOS",
       "bucket_name": "el-dolaron-fotos"
+    },
+    // #1275: copias de la base, con datos de clientes. Sin dominio público ni r2.dev. Crear ANTES del deploy:
+    //   npx wrangler r2 bucket create el-dolaron-respaldos
+    {
+      "binding": "RESPALDOS",
+      "bucket_name": "el-dolaron-respaldos"
     }
   ],
   // Búsquedas de códigos fuera de la hoja (#406): sin el tope de 30 s de waitUntil.
