@@ -90,3 +90,16 @@ test('solo la tienda que tiene la pieza; la consulta da el WhatsApp para ofrecer
     assert.notEqual((await m.falta(DUENO, p.folio, a.id, cuerpo)).status, 200);
   assert.deepEqual([m.pedido(p.id).estado, m.lineas(p.id), m.ajustes().length], ['apartado', [a.id], 0]);
 });
+
+test('envío que con el cambio queda pagado: se liquida una vez y lo que sobra queda como saldo a favor', async () => {
+  const m = montar();
+  const a = m.pieza(25000, 1);
+  const b = m.pieza(30000, 1);
+  const p = await m.apartar([a.id, b.id], { entrega: 'envio' });
+  assert.equal((await m.pedir(DUENO, `/api/pedidos/${p.folio}/abonos`, { id: crypto.randomUUID(), importe: 30000, forma_pago: 'efectivo', caja: 'Caja 1' })).status, 200);
+  const cuerpo = { id: crypto.randomUUID(), sin_otra: true };
+  assert.equal((await m.falta(DUENO, p.folio, b.id, cuerpo)).status, 200);
+  assert.equal((await m.falta(DUENO, p.folio, b.id, cuerpo)).status, 200);
+  assert.deepEqual(m.pedido(p.id), { estado: 'vendido', saldo: 5100, envio: 9900 });
+  assert.deepEqual(m.db.prepare('select total, anticipo, efectivo from ventas').all().map((f) => ({ ...f })), [{ total: 34900, anticipo: 34900, efectivo: 0 }]);
+});

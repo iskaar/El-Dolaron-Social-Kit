@@ -29,7 +29,7 @@ export async function abrirNoEncontrada({ folio, productoId, alTerminar, alFalla
       const d = await r.json();
       if (r.ok) {
         dialogo.close();
-        return alTerminar(d.cancelado ? `P-${folio} cancelado. Lo pagado quedó como saldo a favor por 1 mes: se usa en caja con P-${folio}. No entregues efectivo.`
+        return alTerminar(d.cancelado ? (d.saldo ? `P-${folio} cancelado. Lo pagado quedó como saldo a favor por 1 mes: se usa en caja con P-${folio}. No entregues efectivo.` : `P-${folio} cancelado: no tenía pagos.`)
           : `P-${folio} actualizado. Falta por pagar $${(d.faltante / 100).toFixed(2)}.`);
       }
       aviso.textContent = d.error ?? `Error ${r.status}`;
