@@ -55,7 +55,7 @@
   .lista:empty { display: none; }
   #pestanas { position: sticky; top: 0; z-index: 3; display: flex; overflow-x: auto; background: #fff; border-bottom: 1px solid var(--linea);
     scrollbar-width: none; justify-content: safe center; }
-  #pestanas button { flex: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 0 12px; min-height: 48px; gap: 6px; color: #5b6478; }
+  #pestanas button { flex: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 0 8px; min-height: 48px; gap: 4px; font-size: 14px; color: #5b6478; }
   #pestanas button[aria-selected="true"] { color: var(--azul); border-bottom-color: var(--azul); }
   #pestanas button:focus-visible { outline-offset: -3px; }
   .cuenta { min-width: 20px; padding: 0 6px; border-radius: 999px; background: #e7ebf3; color: var(--azul); font-size: 12px; line-height: 20px; text-align: center; }
@@ -535,7 +535,7 @@ function filaPago(p) {
     h('div', {}, h('b', {}, p.monto == null ? 'Sin monto' : pesos(p.monto)), ` reportado · total ${pesos(p.total)}${cerrado ? '' : ` · falta ${pesos(p.faltante)}`}`),
     transferencia ? h('div', { class: 'nota' }, [p.clave ? `Clave ${p.clave}` : 'Sin clave', bancoNombre(p.banco_emisor)].filter(Boolean).join(' · ')) : null,
     h('div', { class: 'accion' }, !transferencia ? p.motivo || 'Confirmar en Pedidos'
-      : cerrado ? `El pedido está ${(ESTADOS_PEDIDO[p.pedido_estado] ?? String(p.pedido_estado)).toLowerCase()}: no se puede registrar. Revisa si llegó el dinero y ciérralo con «Rechazar».`
+      : cerrado ? `El pedido está ${(ESTADOS_PEDIDO[p.pedido_estado] ?? String(p.pedido_estado)).toLowerCase()}: no se puede registrar. Revisa si llegó el dinero; si llegó, acuerda primero la devolución con el cliente. Se cierra con «Rechazar».`
       : BANXICO[p.cep_estado] ?? 'Revisa que el dinero haya llegado, luego regístralo o recházalo.'),
   ], [
     !transferencia ? enlace('Confirmar en Pedidos', pedidos, 'relleno') : cerrado ? enlace('Abrir en Pedidos', pedidos) : enlace('Registrar en Pedidos', pedidos, 'relleno'),
@@ -932,6 +932,7 @@ async function ir(ver) {
   resaltado = null;
   $('aviso-folio').replaceChildren();
   history.replaceState(null, '', `?ver=P-${ver.folio}`);
+  delete leidoEn.pedidos;   // el pedido puede ser de hace un momento: la lista se lee otra vez
   await cargar();
   resaltado = ver.folio;
   let tarjeta = null, donde = 'hacer';
