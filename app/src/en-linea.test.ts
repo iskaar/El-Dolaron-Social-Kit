@@ -637,6 +637,23 @@ test('firma inválida → 401; ruta secreta equivocada → 404; tipo que no es p
   assert.equal(pagoDe().estado, 'por_confirmar');
 });
 
+test('el mismo aviso en formato IPN (?topic=…&id=…) se acusa con 200 y no hace nada; con la ruta equivocada, 404; un aviso de Webhooks sin firma, 401', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  const mandar = async (cola: string, ruta = SECRETOS.MP_RUTA_NOTIFICACIONES) => {
+    const r = await worker.fetch!(new Request(`https://dolarones.prueba/api/mp/notificaciones/${ruta}?${cola}`, { method: 'POST',
+      headers: { 'x-request-id': 'r', 'x-signature': 'ts=1,v1=ff' }, body: JSON.stringify({ topic: 'payment', type: 'payment', data: { id: '1001' } }) }) as never, t.env, t.ctx as never);
+    await t.esperar();
+    return r.status;
+  };
+  assert.deepEqual([await mandar('id=1001&topic=payment'), await mandar('id=55&topic=merchant_order')], [200, 200]);
+  assert.equal(await mandar('id=1001&topic=payment', 'otra'), 404);
+  // `topic` no sirve para saltarse la firma de un aviso que sí trae `data.id`.
+  assert.deepEqual([await mandar('data.id=1001&type=payment'), await mandar('data.id=1001&type=payment&topic=payment')], [401, 401]);
+  assert.equal(llamadas.filter((u) => u.includes('/v1/payments/')).length, 0);
+  assert.equal(pagoDe().estado, 'creado');
+});
+
 test('Mercado Pago no responde al leer el pago: 500 para que reintente, nada cambia; el reintento ya sano deja por_confirmar con un aviso y un correo', async () => {
   const t = await conPedido();
   enMP('1001');

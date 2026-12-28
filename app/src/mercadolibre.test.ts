@@ -81,6 +81,9 @@ class SimML {
   guiaCompleta = new Map<string, unknown>();
   /** Respuesta forzada de la busqueda de guias (dominio sin guias, ML caido...). */
   guiasForzadas: { status: number; cuerpo: unknown } | null = null;
+  /** #556: atributos de la ficha tecnica de guias (POST /domains/:id/technical_specs?section=grids); null = no se deja leer. */
+  fichaGuia: any[] | null = null;
+  rechazarGuia: unknown = null;
   /** Categorias que con el token de la app responden 403 y sin token si (#186). 'todo' = tambien sin token. */
   publicasSoloSinToken: false | true | 'todo' = false;
 
@@ -137,6 +140,20 @@ class SimML {
       }
       const charts = this.guiasDeTallas[genero] ?? [];
       return { cuerpo: { paging: { total: charts.length, offset: 0, limit: 50 }, charts } };
+    }
+    if (metodo === 'POST' && ruta === '/domains/MLM-PANTS/technical_specs?section=grids') {
+      // Como en la doc: los atributos vienen anidados en componentes.
+      return this.fichaGuia ? { cuerpo: { input: { groups: [{ id: 'SIZE_CHART', components: [{ component: 'GRID', components: this.fichaGuia.map((a) => ({ attributes: [a] })) }] }] } } }
+        : { status: 403, cuerpo: { message: 'forbidden', error: 'forbidden', status: 403 } };
+    }
+    if (metodo === 'POST' && ruta === '/catalog/charts') {
+      if (this.rechazarGuia) return { status: 400, cuerpo: this.rechazarGuia };
+      const genero = l.cuerpo.attributes.find((a: any) => a.id === 'GENDER').values[0].name;
+      const principal = l.cuerpo.main_attribute.attributes[0].id;
+      const guia = { id: '900', names: l.cuerpo.names, type: 'SPECIFIC', rows: l.cuerpo.rows.map((f: any, i: number) => ({ id: `900:${i + 1}`,
+        attributes: [{ id: 'SIZE', values: f.attributes.find((a: any) => a.id === principal).values }, ...f.attributes] })) };
+      this.guiasDeTallas[genero] = [guia];
+      return { status: 201, cuerpo: guia };
     }
     const guiaTallas = /^\/catalog\/charts\/(\d+)$/.exec(ruta);
     if (metodo === 'GET' && guiaTallas && this.guiaCompleta.has(guiaTallas[1])) return { cuerpo: this.guiaCompleta.get(guiaTallas[1]) };
@@ -517,6 +534,96 @@ test('guías (#629): cada falla dice qué hacer; si el dominio no usa guías, no
   t.sim.guiasForzadas = { status: 400, cuerpo: { error: 'domain_not_active', message: 'Domain MLM-PANTS is not active to be used in charts.', status: 400 } };
   assert.equal(await pedir(), null);
   assert.equal((await buscarGuias(t, { categoria_id: '../x' })).status, 400);
+}));
+
+/* ---------- crear la guia de tallas desde la app (#556) ---------- */
+
+const FICHA_PANTALON = [
+  { id: 'GENDER', name: 'Género', value_type: 'string', tags: ['fixed', 'required'] },
+  { id: 'BRAND', name: 'Marca', value_type: 'string', tags: ['required'] },
+  { id: 'SIZE', name: 'Talla', value_type: 'string', tags: ['main_attribute_candidate'] },
+  { id: 'FILTRABLE_SIZE', name: 'Talla estándar', value_type: 'list', tags: ['hidden', 'read_only', 'required'],
+    values: ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL'].map((name, i) => ({ id: `F${i}`, name })) },
+  { id: 'WAIST_CIRCUMFERENCE_FROM', name: 'Cintura desde', value_type: 'number_unit', tags: ['BODY_MEASURE', 'required'] },
+  { id: 'HIP_CIRCUMFERENCE_FROM', name: 'Cadera desde', value_type: 'number_unit', tags: ['BODY_MEASURE', 'required'] },
+  { id: 'GARMENT_LENGTH_FROM', name: 'Largo de la prenda', value_type: 'number_unit', tags: ['CLOTHING_MEASURE', 'required'] },
+];
+const DE_HOMBRE = { categoria_id: 'MLM194175', atributos: [{ id: 'GENDER', value_id: '339666' }, { id: 'BRAND', value_name: "Levi's" }] };
+const crearGuia = (t: Tienda, cuerpo: unknown = DE_HOMBRE) => t.pedir('/api/ml/guias/crear', cuerpo as any);
+const creadas = (t: Tienda) => t.sim.de('POST', /^\/catalog\/charts$/);
+const sinGuias = (t: Tienda, ficha: any[] | null = FICHA_PANTALON) => { t.sim.guiasDeTallas = {}; t.sim.fichaGuia = ficha; };
+
+test('guías (#556): sin guía se enseña la tabla y no se crea nada hasta pedirlo; al pedirlo se crea y queda lista para publicar', () => conML(async (t) => {
+  sinGuias(t);
+  const antes = (await buscarGuias(t, DE_HOMBRE)).cuerpo.guia_tallas;
+  assert.deepEqual(antes.nueva.columnas, ['Talla', 'Talla estándar', 'Cintura desde (cm)', 'Cadera desde (cm)']);
+  assert.deepEqual(antes.nueva.filas[2], ['S', 'S', '78', '98']);
+  assert.equal(creadas(t).length, 0);
+
+  const r = await crearGuia(t);
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  assert.equal(r.cuerpo.guia_tallas.guias[0].id, '900');
+  assert.deepEqual(r.cuerpo.guia_tallas.guias[0].filas[2], { id: '900:3', talla: 'S' });
+  const enviado = creadas(t)[0].cuerpo;
+  assert.deepEqual([enviado.domain_id, enviado.site_id, enviado.main_attribute], ['PANTS', 'MLM', { attributes: [{ site_id: 'MLM', id: 'SIZE' }] }]);
+  assert.match(enviado.names.MLM, /^[\p{L}\p{N} ]{1,60}$/u);
+  assert.deepEqual(enviado.attributes, [{ id: 'GENDER', values: [{ name: 'Hombre' }] }, { id: 'BRAND', values: [{ name: "Levi's" }] }]);
+  assert.deepEqual(enviado.rows[2].attributes, [
+    { id: 'SIZE', values: [{ name: 'S' }] }, { id: 'FILTRABLE_SIZE', values: [{ id: 'F2', name: 'S' }] },
+    { id: 'WAIST_CIRCUMFERENCE_FROM', values: [{ name: '78 cm', struct: { number: 78, unit: 'cm' } }] },
+    { id: 'HIP_CIRCUMFERENCE_FROM', values: [{ name: '98 cm', struct: { number: 98, unit: 'cm' } }] },
+  ]);
+}));
+
+test('guías (#556): si ya hay una guía no se crea otra', () => conML(async (t) => {
+  t.sim.fichaGuia = FICHA_PANTALON;
+  const r = await crearGuia(t);
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.equal(r.cuerpo.guia_tallas.guias[0].id, '26008');
+  assert.equal(creadas(t).length, 0);
+}));
+
+test('guías (#556): si ML rechaza la guía se dice el motivo', () => conML(async (t) => {
+  sinGuias(t);
+  t.sim.rechazarGuia = { error: 'chart_validation_error', message: 'Chart validation errors found', status: 400,
+    errors: [{ code: 'value_out_of_range', message: 'The value 500 cm is out of range' }] };
+  const r = await crearGuia(t);
+  assert.equal(r.status, 422, JSON.stringify(r.cuerpo));
+  assert.match(r.cuerpo.error, /no aceptó la guía/);
+  assert.match(r.cuerpo.detalle, /out of range/);
+}));
+
+test('guías (#556): sin tabla para ese género, con un dato que la app no tiene, sin marca o sin ficha, no se ofrece ni se crea', () => conML(async (t) => {
+  const revisar = async (motivo: RegExp, cuerpo: unknown = DE_HOMBRE) => {
+    const g = (await buscarGuias(t, cuerpo)).cuerpo.guia_tallas;
+    assert.equal(g.nueva, undefined);
+    assert.match(g.aviso, motivo);
+    assert.match(g.aviso, /Mi cuenta → Guía de tallas/, 'queda el camino de siempre');
+    assert.equal((await crearGuia(t, cuerpo)).status, 409);
+  };
+  sinGuias(t, [...FICHA_PANTALON, { id: 'INSEAM', name: 'Entrepierna', value_type: 'number_unit', tags: ['required'] }]);
+  await revisar(/«Entrepierna» y la app no tiene ese dato/);
+  sinGuias(t);
+  await revisar(/pide la marca/, { ...DE_HOMBRE, atributos: [{ id: 'GENDER', value_id: '339666' }] });
+  const ninos = [...ATRIBUTOS.filter((a) => a.id !== 'GENDER'), { ...ATRIBUTOS.find((a) => a.id === 'GENDER'), values: [{ id: '339667', name: 'Niños' }] }];
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => l.ruta === '/categories/MLM194175/attributes' ? { cuerpo: ninos } : responder(l);
+  await revisar(/no tiene para «Niños»/, { ...DE_HOMBRE, atributos: [{ id: 'BRAND', value_name: "Levi's" }] });
+  t.sim.responder = responder;
+  sinGuias(t, null);
+  await revisar(/No tienes guía/);
+  assert.equal(creadas(t).length, 0);
+}));
+
+test('guías (#556): en calzado el largo del pie es la talla en cm de la pieza', () => conML(async (t) => {
+  sinGuias(t, [
+    { id: 'MANUFACTURER_SIZE', name: 'Talla de marca', value_type: 'string', tags: ['main_attribute_candidate'] },
+    { id: 'FOOT_LENGTH', name: 'Largo del pie', value_type: 'number_unit', tags: ['required'] },
+  ]);
+  const r = await crearGuia(t);
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  const fila = creadas(t)[0].cuerpo.rows.find((f: any) => f.attributes[0].values[0].name === '26.5');
+  assert.deepEqual(fila.attributes[1], { id: 'FOOT_LENGTH', values: [{ name: '26.5 cm', struct: { number: 26.5, unit: 'cm' } }] });
 }));
 
 /* ---------- atributos propuestos (#555) ---------- */

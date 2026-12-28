@@ -55,6 +55,7 @@ import { UPC_VISIBLE, MISMO_UPC, claveTalla, PIEZA_UPC, CAPTURA_SUMADA, conflict
 import { rutaCamaraRemota } from './camara-remota.ts';
 import { rutaEspejoCaptura } from './espejo-captura.ts';
 import { rutaNomina } from './nomina.ts';
+import { cerrarDias } from './nomina-reloj.ts';
 import { reporteEquipo, registrarBonoSemana, CLAVE_BONO_DESDE, fechaBono } from './equipo.ts';
 import { tarjetaEquipo } from './tarjeta-liga.ts';
 import { reporteCapturas } from './reportes-capturas.ts';
@@ -3552,9 +3553,10 @@ export default {
         // El tope de retiros sin aprobacion (#846) es politica de efectivo: lo ve el dueno, no quien captura ni FEP.
         // Lo mismo la linea de ventas de cada tienda y los valores del bono (#930): con ellas y el porcentaje de /retos se despejaria la venta de la tienda.
         // Y el reto de bultos (#1059): la persona, el periodo y el premio son solo de gerencia y de esa persona (por /api/retos/mios).
+        // Las muestras de descripciones (#723) se ven solo en /cm.
         if (!usuario?.roles.includes('dueno')) {
           delete config[CLAVE_TOPE_RETIRO];
-          for (const clave of Object.keys(config)) if (/^(?:bono_(?:tienda|d)_|reto_bultos_|reto_d_bultos$|env_)/.test(clave)) delete config[clave];
+          for (const clave of Object.keys(config)) if (/^(?:bono_(?:tienda|d)_|reto_bultos_|reto_d_bultos$|descripciones_|env_)/.test(clave)) delete config[clave];
         }
         return json(config);
       }
@@ -3997,7 +3999,9 @@ export default {
     ctx.waitUntil(rescatarPendientes(env).catch((error) => console.error(JSON.stringify({ mensaje: 'rescate de pendientes fallido', error: String(error).slice(0, 200) }))));
     // Logros de las empleadas (#752): una vez al dia, 03:00 de la tienda. Idempotente.
     if (esCorridaDiaria(evento.scheduledTime ?? Date.now())) {
-      ctx.waitUntil(otorgarLogros(env, evento.scheduledTime ?? Date.now()).catch((error) => console.error(JSON.stringify({ mensaje: 'logros de retos fallidos', error: String(error).slice(0, 200) }))));
+      // #816: antes, el reloj de nómina cierra los días pendientes hasta ayer (apagado sin `nomina_reloj_desde`): la racha lee los días trabajados. Si falla, los logros siguen.
+      ctx.waitUntil(cerrarDias(env, evento.scheduledTime ?? Date.now()).catch(fallo('cierre de nómina fallido'))
+        .then(() => otorgarLogros(env, evento.scheduledTime ?? Date.now())).catch((error) => console.error(JSON.stringify({ mensaje: 'logros de retos fallidos', error: String(error).slice(0, 200) }))));
       // #1045: contactos de WhatsApp con último mensaje de hace más de 12 meses.
       ctx.waitUntil(limpiarContactos(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza de contactos fallida', error: String(error).slice(0, 200) }))));
       // #1114: mensajes internos del chat de más de 30 días.
