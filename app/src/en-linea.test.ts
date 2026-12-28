@@ -56,7 +56,7 @@ let llamadas: string[] = [];
 let errores: string[] = [];
 /** Los pagos que «tiene» Mercado Pago (GET /v1/payments/:id), lo que dijo cada push (descifrado) y cada correo al cliente. */
 let pagosMP: Record<string, Record<string, unknown>> = {};
-let pushes: { titulo: string; cuerpo: string }[] = [];
+let pushes: { titulo: string; cuerpo: string; ruta?: string }[] = [];
 let correos: { to: string; subject: string; text: string }[] = [];
 let correosGerencia: { to: string; subject: string; text: string }[] = [];
 /** true: Mercado Pago responde 500 al leer un pago (falla pasajera). */
@@ -392,7 +392,7 @@ async function conPush(t: ReturnType<typeof montar>) {
 }
 
 /** RFC 8291 al revés (push.ts `cifrar`): el título y el cuerpo que recibiría el dispositivo. */
-async function leerPush(cifrado: Uint8Array): Promise<{ titulo: string; cuerpo: string }> {
+async function leerPush(cifrado: Uint8Array): Promise<{ titulo: string; cuerpo: string; ruta?: string }> {
   const { ua, auth } = dispositivo!;
   const hkdf = async (sal: Uint8Array, ikm: Uint8Array, info: Uint8Array | string, bits: number) => new Uint8Array(await crypto.subtle.deriveBits(
     { name: 'HKDF', hash: 'SHA-256', salt: sal, info: typeof info === 'string' ? new TextEncoder().encode(info) : info },
@@ -404,8 +404,8 @@ async function leerPush(cifrado: Uint8Array): Promise<{ titulo: string; cuerpo: 
   const ikm = await hkdf(auth, compartido, new Uint8Array(Buffer.concat([Buffer.from('WebPush: info\0'), uaPublica, asPublica])), 256);
   const cek = await crypto.subtle.importKey('raw', await hkdf(sal, ikm, 'Content-Encoding: aes128gcm\0', 128), 'AES-GCM', false, ['decrypt']);
   const plano = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: await hkdf(sal, ikm, 'Content-Encoding: nonce\0', 96) }, cek, cifrado.slice(86)));
-  const { titulo, cuerpo } = JSON.parse(new TextDecoder().decode(plano.slice(0, -1)));
-  return { titulo, cuerpo };
+  const { titulo, cuerpo, ruta } = JSON.parse(new TextDecoder().decode(plano.slice(0, -1)));
+  return { titulo, cuerpo, ruta };
 }
 
 test('un pedido en-linea sin pagar no sale en por_separar, no acepta «separar» y no manda push', async () => {
@@ -552,7 +552,7 @@ test('pago aprobado: por_confirmar, saldo del pedido sigue en 0, la tienda recib
   assert.equal(contar('select count(*) as n from pedido_movimientos'), 0);
   assert.equal(stock(), 49);
   assert.deepEqual(pushes, [{ titulo: 'Pieza por separar · Pagado en línea',
-    cuerpo: `Separa una pieza del pedido P-${t.folio}. Se recoge en Soledad. WhatsApp del cliente: 4441112222.` }]);
+    cuerpo: `Separa una pieza del pedido P-${t.folio}. Se recoge en Soledad. WhatsApp del cliente: 4441112222.`, ruta: `/avisos?ver=P-${t.folio}` }]);
   assert.equal((await avisosDePedidos(t.env, ['soledad'])).por_separar.length, 1);
   assert.equal(correos.length, 1);
   assert.equal(correos[0].to, 'ana@ejemplo.mx');
@@ -951,7 +951,7 @@ test('Mercado Pago rechaza: intentos 1, 2 y al tercero fallido con aviso a geren
   assert.deepEqual(pushes.map((p) => p.titulo), ['Pago tardío: se reembolsa']);
   assert.equal(await ejecutarReembolsos(t.env), 0);
   assert.deepEqual(reembolso('tardio:1001'), { estado: 'fallido', intentos: 3 });
-  assert.deepEqual(pushes.slice(1), [{ titulo: 'Reembolso fallido', cuerpo: REEMBOLSO_FALLIDO(t.folio) }]);
+  assert.deepEqual(pushes.slice(1), [{ titulo: 'Reembolso fallido', cuerpo: REEMBOLSO_FALLIDO(t.folio), ruta: `/avisos?ver=P-${t.folio}` }]);
   // La app sigue reintentando con su llave: un reembolso a mano más el reintento podría devolver dos veces. El correo dice lo mismo.
   assert.doesNotMatch(pushes[1].cuerpo, /se puede reembolsar a mano/i);
   assert.deepEqual(correosGerencia.filter((c) => c.subject === 'Reembolso fallido').map((c) => c.text), [REEMBOLSO_FALLIDO(t.folio)]);
@@ -1189,7 +1189,7 @@ test('neto distinto del total: no aplica y avisa a gerencia una vez; una falla i
   assert.deepEqual((await t.separar()).cuerpo, { ok: true });
   assert.deepEqual([pagoDe().estado, pedidoDe().saldo, movimientos().length], ['por_confirmar', 0, 0]);
   assert.deepEqual(pushes, [{ titulo: 'Pago en línea que no cuadra',
-    cuerpo: `El pedido P-${t.folio} tiene $200.00 pagados en línea y suma $250.00. No se aplicó: revísalo.` }]);
+    cuerpo: `El pedido P-${t.folio} tiene $200.00 pagados en línea y suma $250.00. No se aplicó: revísalo.`, ruta: `/avisos?ver=P-${t.folio}` }]);
 
   // D1 falla al escribir: false, una línea fija en el log sin datos del cliente, aviso a gerencia con el folio (el cron reintenta), y la
   // marca de Avisos responde igual.
@@ -1202,7 +1202,7 @@ test('neto distinto del total: no aplica y avisa a gerencia una vez; una falla i
   assert.deepEqual([pagoDe().estado, pedidoDe().saldo, movimientos().length], ['por_confirmar', 0, 0]);
   assert.deepEqual(errores, [JSON.stringify({ mensaje: 'aplicar pago en línea fallido', tipo: 'Error' })]);
   assert.deepEqual(pushes, [{ titulo: 'Pago en línea sin registrar', cuerpo: `No se pudo registrar el pago del pedido P-${t.folio} con sus piezas separadas. `
-    + 'Se reintenta solo cada 15 minutos; si sigue, revísalo.' }]);
+    + 'Se reintenta solo cada 15 minutos; si sigue, revísalo.', ruta: `/avisos?ver=P-${t.folio}` }]);
   // Volver a tocar «Separar» ya no lo aplica (la pieza ya está separada: 409): lo recoge el cron.
   t.env.DB.batch = batch as never;
   errores.length = 0; pushes = [];
@@ -1472,7 +1472,7 @@ test('falta 1 de 2: reembolso por su precio, renglón fuera, existencia sigue de
   assert.deepEqual([p.estado, p.saldo, p.revision], ['apartado', 0, revision + 1]);
   assert.equal(movimientos().length, 0);
   // Gerencia sabe quién la reportó; el cliente, cuánto se le devuelve y en cuánto queda su pedido.
-  assert.deepEqual(pushes, [{ titulo: 'Pieza no encontrada', cuerpo: `P-${t.folio}: Lámpara (ED-000002) no se encontró. La reportó ${DUENO}.` }]);
+  assert.deepEqual(pushes, [{ titulo: 'Pieza no encontrada', cuerpo: `P-${t.folio}: Lámpara (ED-000002) no se encontró. La reportó ${DUENO}.`, ruta: `/avisos?ver=P-${t.folio}` }]);
   assert.equal(correos.length, 1);
   assert.equal(correos[0].to, 'ana@ejemplo.mx');
   assert.equal(correos[0].subject, `Una pieza de tu pedido P-${t.folio} no está`);

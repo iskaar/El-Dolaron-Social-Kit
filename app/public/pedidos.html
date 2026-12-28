@@ -1492,9 +1492,15 @@ if (prellenado.has('codigo')) {
   validar();
   history.replaceState(null, '', location.pathname);
 }
+// #1291: /pedidos?folio=N abre con ese pedido en el buscador (con «P-», para que un teléfono con esos dígitos no coincida).
+const buscado = /^\d{1,9}$/.test(prellenado.get('folio') ?? '') ? prellenado.get('folio') : '';
+if (buscado) {
+  $('buscar-pedido').value = `P-${buscado}`;
+  history.replaceState(null, '', location.pathname);
+}
 await cargarLista();
 if (prellenado.has('codigo') && piezas.length) ($('telefono').value ? ($('forma').value === 'transferencia' ? $('comprobante') : $('anticipo')) : $('telefono')).focus();
-else $('codigo').focus();
+else if (!buscado) $('codigo').focus();   // con folio, el foco en «código» alejaría la lista de la vista
 </script>
 <script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>

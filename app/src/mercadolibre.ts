@@ -2320,7 +2320,7 @@ async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: nu
       `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo}`,
       otras ? `${v.nombre}: no hay en Soledad, hay en ${otras}. Pídela en Avisos.`
         : v.conflicto ? `${v.nombre}: ya no había en tienda. Cancela la venta en Mercado Libre.` : `${v.nombre}: sácala del piso y empácala.`,
-      { ruta: '/avisos', gerencia: false })
+      { ruta: '/avisos?ver=hacer', gerencia: false })
       .catch((error) => console.error(JSON.stringify({ mensaje: 'push de venta ML fallido', orden: ordenId, error: String(error) })));
     await correoADuenos(env,
       `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo} ${v.nombre}`,
@@ -2500,7 +2500,7 @@ async function avisarPregunta(env: Env, id: string): Promise<void> {
       `select q.texto, q.ml_item_id, p.codigo, p.nombre from ml_preguntas q left join productos p on p.id = q.producto_id where q.pregunta_id = ?`,
     ).bind(id).first<{ texto: string; ml_item_id: string; codigo: string | null; nombre: string | null }>();
     if (!q) return;
-    await pushADuenos(env, `Pregunta en Mercado Libre: ${q.codigo ?? q.ml_item_id}`, q.texto.slice(0, 200), '/avisos')
+    await pushADuenos(env, `Pregunta en Mercado Libre: ${q.codigo ?? q.ml_item_id}`, q.texto.slice(0, 200), '/avisos?ver=hacer')
       .catch((error) => console.error(JSON.stringify({ mensaje: 'push de pregunta ML fallido', pregunta: id, error: String(error) })));
     await correoADuenos(env, `Pregunta en Mercado Libre: ${q.codigo ? `${q.codigo} ${q.nombre}` : q.ml_item_id}`, [
       q.texto,
