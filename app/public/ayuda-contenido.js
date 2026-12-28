@@ -28,6 +28,7 @@ export const FUENTES = {
   avisos: 'public/avisos.html',
   bultos: 'public/bultos.html',
   conteo: 'public/conteo.html',
+  'etiquetas-tienda': 'public/etiquetas-tienda.html',
   impresora: 'public/impresora.js',
   chat: 'public/chat.js',
   camara: 'public/camara.js',
@@ -414,6 +415,20 @@ export const ESCENARIOS = [
     ojo: 'Si un código sale «no es de alto valor o no es de esta tienda», esa pieza no va en este conteo. Toca la foto de un renglón para cambiar entre la del fabricante y la que tomó la tienda. Solo gerencia ajusta la existencia.',
     pantalla: 'conteo',
     textos: [['caja', 'Más'], ['caja', 'Conteo de alto valor'], 'Revisar conteo', 'Avisar a gerencia', 'no es de alto valor o no es de esta tienda'],
+  },
+  {
+    id: 'etiquetas-de-sucursal', categoria: 'dia', titulo: 'Cambiar las etiquetas cuando cambia un precio (sucursales)',
+    palabras: ['etiqueta', 'reimprimir', 'cambio de precio', 'precio nuevo', 'impresora de etiquetas', 'sucursal'],
+    pasos: [
+      'Toca «Más», arriba, y luego «Etiquetas de esta tienda». En la computadora de caja pide tu PIN.',
+      'Ahí están las piezas de tu tienda que cambiaron de precio, con su precio nuevo y cuántas etiquetas salen.',
+      'Prende la impresora de etiquetas y toca «Conectar impresora».',
+      'Toca «Imprimir» en una pieza, o «Imprimir todas». Quita la etiqueta vieja y pega la nueva.',
+      'Si la impresora se para, toca «Detener»: la pieza que no salió completa sigue pendiente.',
+    ],
+    ojo: 'Si tu tienda no tiene impresora de etiquetas, no pasa nada: la lista se queda pendiente y la caja ya cobra el precio nuevo. Si las etiquetas salen corridas, toca «Calibrar impresora»: cada sucursal guarda su medida.',
+    pantalla: 'etiquetas-tienda',
+    textos: [['caja', 'Más'], ['caja', 'Etiquetas de esta tienda'], 'Conectar impresora', 'Imprimir', 'Imprimir todas', 'Detener', 'Calibrar impresora'],
   },
   {
     id: 'cobrar-caja-mayoreo', categoria: 'cobrar', titulo: 'Cobrar una caja de mayoreo',

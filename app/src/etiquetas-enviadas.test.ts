@@ -55,7 +55,7 @@ test('el host del celular sirve la pestaña Imprimir y deja pasar solo las API d
 
 test('permisos por rol de las API de etiquetas: dueño, capturista y FEP sí; cajero y auxiliar no; calibrar solo quien captura', () => {
   const usuario = (rol: string) => ({ correo: 'x@y.mx', nombre: '', roles: [rol] as never, activo: true, caja: '' });
-  for (const [ruta, metodo] of [['/api/etiquetas', 'POST'], ['/api/etiquetas/enviadas', 'POST'], ['/api/etiquetas/enviadas', 'DELETE'], ['/api/etiquetas/deudas', 'POST'], ['/api/calibracion', 'GET']] as const) {
+  for (const [ruta, metodo] of [['/api/etiquetas', 'POST'], ['/api/etiquetas/enviadas', 'POST'], ['/api/etiquetas/enviadas', 'DELETE'], ['/api/etiquetas/deudas', 'POST']] as const) {
     for (const rol of ['dueno', 'capturista', 'finanzas']) assert.equal(puede(usuario(rol), permiso(ruta, metodo)), true, `${rol} ${metodo} ${ruta}`);
     for (const rol of ['cajero', 'auxiliar', 'computadora']) assert.equal(puede(usuario(rol), permiso(ruta, metodo)), false, `${rol} ${metodo} ${ruta}`);
   }
@@ -74,6 +74,8 @@ test('por el host del celular: capturista y dueño imprimen, el cajero no; calib
       assert.equal((await p.celular('/api/etiquetas/enviadas', { ids: [id], etiquetas_en: { [id]: p.sello(id) } }, 'DELETE')).status, 200, quien);
       assert.equal((await p.celular('/api/calibracion', undefined, 'GET')).status, 200, quien);
     }
+    p.como(CAJERO);
+    assert.equal((await p.pc('/api/calibracion', undefined, 'GET')).status, 200);   // #1260: la caja de una sucursal imprime sus etiquetas
     p.como(CAPTURISTA);
     assert.equal((await p.celular('/api/calibracion', { corrimiento: 5 }, 'PUT')).status, 404);
     assert.equal((await p.celular('/api/etiquetas', undefined, 'GET')).status, 404);
@@ -82,7 +84,7 @@ test('por el host del celular: capturista y dueño imprimen, el cajero no; calib
     assert.equal((await p.celular('/api/config')).status, 404);
     p.como(CAJERO);
     for (const [ruta, cuerpo, metodo] of [['/api/etiquetas', { ids: [id] }, 'POST'], ['/api/etiquetas/enviadas', { ids: [id] }, 'POST'],
-      ['/api/etiquetas/enviadas', { ids: [id] }, 'DELETE'], ['/api/calibracion', undefined, 'GET']] as const) {
+      ['/api/etiquetas/enviadas', { ids: [id] }, 'DELETE']] as const) {
       assert.equal((await p.celular(ruta, cuerpo, metodo)).status, 403, `cajero ${metodo} ${ruta}`);
       assert.equal((await p.pc(ruta, cuerpo, metodo)).status, 403, `cajero en la PC ${metodo} ${ruta}`);
     }

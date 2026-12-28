@@ -51,6 +51,7 @@
   <a class="tool" href="/conteo" data-roles="cajero capturista computadora"><b>Conteo de alto valor</b><span>Contar cada noche las piezas caras de tu tienda y avisar faltantes</span></a>
   <a class="tool" href="/bultos" data-roles="capturista cajero"><b>Bultos</b><span>Armar, mandar y recibir mercancía entre Soledad y las sucursales</span></a>
   <a class="tool" href="/etiquetas" data-roles="capturista"><b>Etiquetas</b><span>Imprimir por lote las etiquetas de piezas con precio propio</span></a>
+  <a class="tool" href="/etiquetas-tienda" data-roles="cajero computadora capturista"><b>Etiquetas de mi sucursal</b><span>Reimprimir lo que cambió de precio en tu tienda</span></a>
   <a class="tool" href="/bandas" data-roles="capturista"><b>Bandas</b><span>Imprimir por lote los códigos de banda por familia, de $20 a $300</span></a>
   <a class="tool" href="/escanear" data-roles="capturista"><b>Escanear código</b><span>Piezas del manifiesto: escanear, poner cantidad y mandar a Etiquetas</span></a>
   <a class="tool" href="/camara-remota" data-roles="capturista"><b>Cámara para la PC</b><span>Deja el celular escuchando: la PC pide una foto y este la toma</span></a>
@@ -78,6 +79,8 @@ for (const a of document.querySelectorAll('a.tool')) {
 // #1161: /piso confirma la vitrina de Soledad (de ahí se surte ML); en una sucursal todo le responde 403.
 const piso = document.querySelector('a.tool[href="/piso"]');
 if (!dueno && tienda && tienda !== 'soledad') piso.hidden = true;
+// #1260: esa lista es solo de las sucursales; en Soledad se imprime en «Etiquetas».
+if (!tienda || tienda === 'soledad') document.querySelector('a.tool[href="/etiquetas-tienda"]').hidden = true;
 document.getElementById('salir').onclick = async () => (await import('/cerrar-sesion.js')).cerrarSesion();
 document.getElementById('quien').textContent = `${usuario?.nombre || correo} · ${roles.map((r) => (r === 'dueno' ? 'gerencia' : r)).join(', ')}${tienda_nombre ? ` · ${tienda_nombre}` : ''}`;   // #1161: con qué tienda está la cuenta
 // Issue #429: cuántas cosas esperan a alguien. #1161: todo lo de /api/avisos, no solo ML (a las sucursales no les llega ML, #921).

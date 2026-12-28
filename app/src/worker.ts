@@ -25,7 +25,7 @@ import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { tallaValida, esCalzado } from '../public/tallas.js';
 import {
   permiso, puede, quienEs, leerUsuario, yo, pedirAcceso, listarCuentas, guardarCuenta, resolverSolicitud, propietarioDe,
-  esDeCaja, soloComputadora, esRevendedora, esInversionista, esEntrenamiento, permitidaParaEntrenamiento, cajasDe, tiendaDe, TIENDAS, esTienda, TIENDA_CENTRAL, puedeEditarInventario, type Usuario,
+  esDeCaja, soloComputadora, esRevendedora, esInversionista, esEntrenamiento, permitidaParaEntrenamiento, cajasDe, tiendaDe, TIENDAS, esTienda, TIENDA_CENTRAL, puedeEditarInventario, calibraSoledad, type Usuario, type Tienda,
 } from './cuentas.ts';
 import { rutaAprobaciones } from './aprobaciones.ts';
 import { cajeroEnTurno, cajeroQueCobro, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
@@ -539,6 +539,7 @@ async function listarEtiquetasPendientes(env: Env, propietario: string): Promise
     `select * from (select productos.rowid as fila, ${COLUMNAS_LISTA}
        from productos left join etiquetas_enviadas on producto_id = productos.id
        where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and ${CON_EXISTENCIA('productos')} and por_aprobar = 0
+         and (producto_id is null or productos.stock > 0 or (etiqueta_precio = precio and etiqueta_precio_lista = case when precio_lista > precio then precio_lista else 0 end))
          and ${SIN_SUMA_RETENIDA('productos')} and (producto_id is null or etiqueta_precio <> precio
            or etiqueta_precio_lista <> case when precio_lista > precio then precio_lista else 0 end
            or etiqueta_nombre <> trim(nombre) or etiqueta_talla <> trim(coalesce(talla, '')))
@@ -1729,25 +1730,38 @@ async function crearDeudasEtiquetas(env: Env, propietario: string, crear: unknow
  *    misma. `reclamadas` = las que ganó esta petición, `existen` = las que hay (una que existe y no se ganó la tiene otra pantalla),
  *    `ahora` = la hora del reclamo, para soltar solo lo propio.
  *  - DELETE `{ ids, etiquetas_en }`: «no salió», mismo trato que soltarEtiquetas: solo se suelta si sigue siendo ESE reclamo.
+ * #1260: con una sucursal en `tienda` (/api/etiquetas-tienda) es SU lista de cambios de precio (migración 147): GET la trae con la existencia
+ * de esa tienda (`stock` = copias), y reclamar o soltar solo alcanza filas de esa tienda. Sin `tienda` = la cola de Soledad.
  */
-async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario: string): Promise<Response> {
+async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario: string, tienda: Tienda = TIENDA_CENTRAL): Promise<Response> {
+  const sucursal = tienda !== TIENDA_CENTRAL;
+  if (request.method === 'GET' && sucursal) {
+    const { results } = await env.DB.prepare(
+      `select d.id, p.codigo, p.nombre, p.categoria, p.marca, p.talla, p.precio, p.precio_lista, p.semana_ingreso, p.estado_fisico, x.unidades as stock
+       from etiquetas_deuda d join productos p on p.id = d.producto_id join existencia_tienda x on x.producto_id = d.producto_id and x.tienda = d.tienda
+       where d.tienda = ? and d.reclamada_en = '' and x.unidades > 0 and p.propietario = ? and p.sin_inventario = 0 and p.estado_analisis = 'listo'
+         and p.destino = 'etiqueta' and p.precio > 0 and p.codigo <> '' and p.por_aprobar = 0
+       order by d.creado_en, p.codigo limit ${LIMITE_PENDIENTES}`,
+    ).bind(tienda, propietario).all();
+    return json({ tienda: TIENDAS[tienda].nombre, piezas: results });
+  }
   if (request.method === 'GET') {
     const desde = url.searchParams.get('desde');
     if (!desde || !Number.isFinite(Date.parse(desde)) || new Date(desde).toISOString() !== desde) return json({ error: 'Fecha inválida.' }, 400);
     const { results } = await env.DB.prepare(
       `select d.id, d.producto_id, min(d.copias, ${existenciaTotalSql('p.stock', 'p.id')}) as copias, d.reimpresion
        from etiquetas_deuda d join productos p on p.id = d.producto_id left join etiquetas_enviadas e on e.producto_id = d.producto_id
-       where d.reclamada_en = '' and d.por_aprobar = 0 and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
+       where d.tienda = '${TIENDA_CENTRAL}' and d.reclamada_en = '' and d.por_aprobar = 0 and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
          and (d.reimpresion = 1 or e.etiqueta_en < d.creado_en)
        order by d.creado_en limit 50`,
     ).bind(desde, propietario).all();
     return json(results);
   }
   const cuerpo = (await request.json().catch(() => null)) as { ids?: unknown; etiquetas_en?: unknown; crear?: unknown } | null;
-  if (request.method === 'POST' && cuerpo?.crear !== undefined) return await crearDeudasEtiquetas(env, propietario, cuerpo.crear);
+  if (request.method === 'POST' && !sucursal && cuerpo?.crear !== undefined) return await crearDeudasEtiquetas(env, propietario, cuerpo.crear);
   const ids = idsDeEtiquetas(cuerpo);
   if (!ids) return json({ error: 'Selecciona entre 1 y 100 etiquetas.' }, 400);
-  const propia = 'exists (select 1 from productos where id = etiquetas_deuda.producto_id and propietario = ?)';
+  const propia = `etiquetas_deuda.tienda = '${tienda}' and exists (select 1 from productos where id = etiquetas_deuda.producto_id and propietario = ?)`;
   if (request.method === 'DELETE') {
     const en = cuerpo?.etiquetas_en;
     if (en === null || typeof en !== 'object' || Array.isArray(en)) return json({ error: 'Reclamos inválidos.' }, 400);
@@ -1769,10 +1783,15 @@ async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario
   return json({ reclamadas: ids.filter((_, i) => (resultados[i]?.meta?.changes ?? 0) > 0), existen: results.map((r) => r.id), ahora });
 }
 
-/** Solo lo que la etiquetera necesita (Issue #89): el celular lo lee, no ve el resto de `config`. */
-async function leerCalibracion(env: Env): Promise<Response> {
+/** #1260: cada sucursal tiene su impresora, así que su calibración: `<clave>_<tienda>`. Soledad usa la clave sola, como siempre. */
+const esSucursal = (tienda: string): tienda is Tienda => esTienda(tienda) && tienda !== TIENDA_CENTRAL;
+const claveCalibracion = (clave: string, tienda: string) => (esSucursal(tienda) ? `${clave}_${tienda}` : clave);
+
+/** Solo lo que la etiquetera necesita (Issue #89): el celular lo lee, no ve el resto de `config`. Sin calibración propia, la sucursal parte de la de Soledad. */
+async function leerCalibracion(env: Env, tienda: string): Promise<Response> {
   const config = await leerConfig(env);
-  return json(Object.fromEntries(['etiqueta_corrimiento', 'etiqueta_modulo'].filter((clave) => clave in config).map((clave) => [clave, config[clave]])));
+  return json(Object.fromEntries(['etiqueta_corrimiento', 'etiqueta_modulo']
+    .map((clave) => [clave, config[claveCalibracion(clave, tienda)] ?? config[clave]]).filter(([, valor]) => valor !== undefined)));
 }
 
 /** Mismas restricciones de venta, pedido y publicación, comprobadas dentro del batch. */
@@ -1934,7 +1953,7 @@ const FAMILIAS_MAX = 40;
  * dueno, y vive en `config` para que todos los navegadores y el sandbox la
  * compartan. Corrimiento en puntos (puede ser negativo); ancho de barra 2-8.
  */
-async function guardarCalibracion(request: Request, env: Env): Promise<Response> {
+async function guardarCalibracion(request: Request, env: Env, tienda: string): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as { corrimiento?: unknown; modulo?: unknown };
   const cambios: [string, number][] = [];
   if (cuerpo.corrimiento !== undefined) {
@@ -1951,9 +1970,10 @@ async function guardarCalibracion(request: Request, env: Env): Promise<Response>
   await env.DB.batch(cambios.map(([clave, valor]) =>
     env.DB.prepare(
       `insert into config (clave, valor) values (?, ?) on conflict (clave) do update set valor = excluded.valor`,
-    ).bind(clave, String(valor))));
+    ).bind(claveCalibracion(clave, tienda), String(valor))));
   const config = await leerConfig(env);
-  return json({ corrimiento: Number(config.etiqueta_corrimiento ?? 0), modulo: Number(config.etiqueta_modulo ?? 0) });
+  const de = (clave: string) => Number(config[claveCalibracion(clave, tienda)] ?? config[clave] ?? 0);
+  return json({ corrimiento: de('etiqueta_corrimiento'), modulo: de('etiqueta_modulo') });
 }
 
 /**
@@ -3356,6 +3376,11 @@ export default {
         }
       }
 
+      // #1260: calibrar la impresora de Soledad sigue siendo de quien captura; la caja de una sucursal entra a calibrar la suya.
+      if (/^\/calibrar-etiqueta(?:\.html)?\/?$/.test(pathname) && !esSucursal(tienda) && !calibraSoledad(usuario)) {
+        return Response.redirect(`${url.origin}/sin-acceso?desde=${encodeURIComponent(pathname)}`, 302);
+      }
+
       // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML, /cm y /clientes) pagan la consulta a D1.
       if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm|clientes|vender\/descripcion)(?:\/|$)/.test(pathname)) {
         env = await aplicarOverridesEnv(env);
@@ -3612,9 +3637,11 @@ export default {
       }
 
       if (pathname === '/api/calibracion' && request.method === 'PUT') {
-        return await guardarCalibracion(request, env);
+        // #1260: la de Soledad la cambia quien captura, como siempre; la de una sucursal, también su caja (con PIN).
+        if (!esSucursal(tienda) && !calibraSoledad(usuario)) return json({ error: 'Tu cuenta no tiene permiso para esto.' }, 403);
+        return await guardarCalibracion(request, env, tienda);
       }
-      if (pathname === '/api/calibracion' && request.method === 'GET') return await leerCalibracion(env);
+      if (pathname === '/api/calibracion' && request.method === 'GET') return await leerCalibracion(env, tienda);
 
       if (pathname === '/api/familias') {
         if (request.method === 'POST') {
@@ -3824,6 +3851,11 @@ export default {
       }
       if (pathname === '/api/etiquetas/deudas' && ['GET', 'POST', 'DELETE'].includes(request.method)) {
         return await deudasEtiquetas(request, env, url, propietarioDe(await leerUsuario(env, correo)));
+      }
+      // #1260: la lista de etiquetas de una sucursal. La tienda sale de la cuenta, nunca de la petición.
+      if (pathname === '/api/etiquetas-tienda' && ['GET', 'POST', 'DELETE'].includes(request.method)) {
+        if (!esSucursal(tienda)) return json({ error: 'Esta lista es de las sucursales. En Soledad las etiquetas se imprimen en Etiquetas.' }, 409);
+        return await deudasEtiquetas(request, env, url, propietarioDe(usuario), tienda);
       }
       if (pathname === '/api/etiquetas' && request.method === 'POST') {
         return await prepararEtiquetas(request, env, propietarioDe(await leerUsuario(env, correo)), correo, !!env.HOST_VENDEDOR && url.hostname === env.HOST_VENDEDOR);
