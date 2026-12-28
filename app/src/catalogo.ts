@@ -41,7 +41,10 @@ export const HAY_EN_SUCURSAL = `exists (select 1 from existencia_tienda e where 
 export const VENDIBLE = `${PUBLICABLE_SIN_EXISTENCIA} and (p.stock > 0 or ${HAY_EN_SUCURSAL}) and ${PRESENTABLE}`;
 // Unidades a la venta en línea (Soledad + sucursales; sin lo que viaja en bultos) y en qué sucursales hay: solo para la marca `ultima` y la ficha.
 /** #723: la descripción solo sale de la app si gerencia la aprobó o la escribió; un borrador nunca. */
-const TEXTO_PUBLICO = `case when p.descripcion_estado in ('ia', 'persona') then p.descripcion else '' end as descripcion,
+const DESCRIPCION_APROBADA = `case when p.descripcion_estado in ('ia', 'persona') then p.descripcion else '' end`;
+/** #1289: lo aprobado también se busca (`textos` de coincidenPalabras). Los datos cuentan aunque la pieza aún no tenga portada para su tarjeta. */
+export const TEXTOS_APROBADOS = [DESCRIPCION_APROBADA, `case when p.caracteristicas_estado in ('ia', 'persona') then p.caracteristicas else '' end`];
+const TEXTO_PUBLICO = `${DESCRIPCION_APROBADA} as descripcion,
   case when p.caracteristicas_estado in ('ia', 'persona') and p.portada_estado = 'lista' then p.caracteristicas else '' end as caracteristicas`;
 export const A_LA_VENTA = `(p.stock + coalesce((select sum(e.unidades) from existencia_tienda e where e.producto_id = p.id), 0))`;
 const SUCURSALES_CON_UNIDADES = `(select group_concat(e.tienda) from existencia_tienda e where e.producto_id = p.id and e.unidades > 0)`;
@@ -148,6 +151,7 @@ export async function revisionCatalogo(env: Env): Promise<Response> {
 // La fecha va tal cual la guarda D1 (siempre como parametro, nunca en el SQL).
 const CURSOR = /^([^~]{1,40})~(ED-\d{1,10})$/;
 // Issue #1095: cada palabra de `q` debe estar en nombre, marca, código o talla, en cualquier orden; sin acentos ni apóstrofos (busqueda.ts).
+// #1289: o en la descripción y los datos aprobados (TEXTOS_APROBADOS).
 const CAMPO_BUSQUEDA = `p.nombre || ' ' || p.marca || ' ' || p.codigo || ' ' || coalesce(p.talla, '')`;
 
 // Talla (Issue #672): igualdad exacta sin acentos ni mayusculas ni espacios de mas (no es LIKE: «M» no debe traer «XM»).
@@ -219,7 +223,7 @@ async function listar(env: Env, url: URL, origen: string | null): Promise<Respon
 
   // Issue #526: ?recorte=1 = solo piezas con recorte listo y revisado (la misma condicion que arma la URL `recorte`).
   const conRecorte = url.searchParams.get('recorte') === '1' ? ` and p.recorte_estado = 'listo' and p.recorte_revision = 'ok' and not ${OFICIAL_PRIMERO}` : '';
-  const busca = coincidenPalabras([CAMPO_BUSQUEDA], q);
+  const busca = coincidenPalabras([CAMPO_BUSQUEDA], q, TEXTOS_APROBADOS);
   // `base` es todo menos la talla: la lista de tallas (`tallas=1`) se calcula con ella para que el menu no se reduzca a la talla elegida.
   const base = `${VENDIBLE}${conRecorte}${conPara}${conCalzado}${categoria === null ? '' : ' and p.categoria = ?'}${busca.sql ? ` and ${busca.sql}` : ''}`
     + `${precioMin === undefined ? '' : ' and p.precio >= ?'}${precioMax === undefined ? '' : ' and p.precio <= ?'}${dias === undefined ? '' : ' and p.creado_en >= ?'}`;

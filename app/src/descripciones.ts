@@ -33,7 +33,9 @@ const LOTE_CRON = 20;
 
 const INSTRUCCION = [
   'Escribes la descripción de las piezas de una tienda de mercancía americana en San Luis Potosí, México.',
-  'Di qué es la pieza y para qué sirve, para alguien que nunca la ha visto. En español de México, claro y directo:',
+  'Di qué es la pieza y para qué sirve, para alguien que nunca la ha visto. El texto sirve para dos cosas: contestar lo que pregunta un cliente',
+  '(de qué material es, cuánto mide, para qué sirve, qué incluye, con qué es compatible) y que la encuentre quien la busca, así que nómbrala con las',
+  'palabras comunes que un cliente escribiría. De esas preguntas contesta solo las que respondan los datos o la foto. En español de México, claro y directo:',
   'de 2 a 4 oraciones cortas, entre 120 y 350 letras en total, en un solo párrafo.',
   '\n\nUsa SOLO lo que digan los datos que recibes o lo que se vea en la foto. No inventes medidas, materiales, funciones, piezas incluidas,',
   'compatibilidad ni edad recomendada: lo que no consta no se menciona. El texto del proveedor viene en inglés y abreviado: tradúcelo;',
@@ -42,7 +44,8 @@ const INSTRUCCION = [
   'No hables de la condición de la pieza (si es nueva, usada, abierta o en buen estado): eso va aparte.',
   'Sin afirmaciones médicas ni de salud, aunque el empaque las traiga: di solo qué es y cómo se usa.',
   'Sin frases de venta, emojis, signos de exclamación, listas ni comillas.',
-  '\n\nAparte, en "caracteristicas", da de 0 a 5 datos concretos de la pieza, cada uno de 40 letras o menos y sin punto final.',
+  '\n\nAparte, en "caracteristicas", da de 0 a 5 datos concretos de la pieza, cada uno de 40 letras o menos y sin punto final,',
+  'primero lo que un cliente preguntaría: material, medidas, qué incluye y compatibilidad.',
   'Valen las mismas reglas: lo que no conste en los datos o no se vea en la foto no se escribe. Si no hay ninguno, lista vacía.',
   '\n\nSi no reconoces la pieza, responde con la descripción vacía y la lista vacía.',
 ].join(' ');

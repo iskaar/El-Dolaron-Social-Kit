@@ -550,3 +550,53 @@ test('#1095 /vender: la búsqueda enviada manda registrar=1 en todos los tramos 
   const ver = venderCargar(() => ({ piezas: [], siguiente: null }), { registrarEnvio: true, cursores: [null, 'c1'] });
   await ver.api.cargarPiezas(); assert.ok(!params(ver.urls[0]).has('registrar'));
 });
+
+/* ---------- #1289: la descripción aprobada también se busca ---------- */
+
+test('#1289 catálogo, /vender y asistente encuentran por la descripción y los datos aprobados, nunca por un borrador; /inventario sigue igual', async () => {
+  const t = tienda();
+  try {
+    t.env.ASISTENTE_TOKEN = TOKEN_ASISTENTE;
+    const sarten = pieza(t, { nombre: 'Sartén', marca: 'Lodge', categoria: 'hogar' });
+    const olla = pieza(t, { nombre: 'Olla', marca: 'Cinsa', categoria: 'hogar' });
+    const sin = pieza(t, { nombre: 'Vaso', marca: 'Ozark', categoria: 'hogar' });
+    const texto = (p: { id: string }, descripcion: string, datos: string, estado: string) => t.db.prepare(`update productos set descripcion = ?, descripcion_estado = ?,
+      caracteristicas = ?, caracteristicas_estado = ? where id = ?`).run(descripcion, estado, datos, estado, p.id);
+    texto(sarten, 'Sirve para freír (tortillas) sobre la estufa.', '["Hierro fundido","Con asa"]', 'ia');
+    texto(olla, 'Sirve para hervir cebolla.', '["Peltre"]', 'borrador');
+
+    const asistente = async (q: string) => (await t.pedir(`/api/asistente/productos?q=${encodeURIComponent(q)}`, undefined, 'GET', { 'x-asistente-token': TOKEN_ASISTENTE }))
+      .cuerpo.productos as Record<string, any>[];
+    const vender = async (q: string) => (await t.pedir(`/api/vender?q=${encodeURIComponent(q)}`, undefined, 'GET')).cuerpo.piezas.map((p: any) => p.codigo);
+    const catalogo = async (q: string) => {
+      t.env.HOST_PORTAL = 'caja.prueba';
+      const r = await t.pedir(`/api/catalogo?q=${encodeURIComponent(q)}`, undefined, 'GET');
+      t.env.HOST_PORTAL = undefined as never;
+      return r.cuerpo.piezas.map((p: any) => p.codigo);
+    };
+    for (const [ruta, buscar] of [['vender', vender], ['catalogo', catalogo], ['asistente', async (q: string) => (await asistente(q)).map((p) => p.nombre)]] as const) {
+      const esperado = ruta === 'asistente' ? ['Sartén'] : [sarten.codigo];
+      // Palabra de la descripción (también tras un signo), dato aprobado y mezcla con el nombre; sin acentos.
+      for (const q of ['freir', 'tortillas', 'hierro', 'asa estufa', 'sarten freír']) assert.deepEqual(await buscar(q), esperado, `${ruta} «${q}»`);
+      // Borrador: no cuenta. Y en la prosa solo desde el inicio de una palabra: «ortillas» no es «tortillas».
+      for (const q of ['hervir', 'peltre', 'ortillas']) assert.deepEqual(await buscar(q), [], `${ruta} «${q}»`);
+      // Sin descripción, como antes.
+      assert.deepEqual(await buscar('ozar'), ruta === 'asistente' ? ['Vaso'] : [sin.codigo], ruta);
+    }
+    assert.deepEqual((await t.pedir('/api/piezas?q=hierro', undefined, 'GET')).cuerpo.piezas, []);
+
+    // El asistente recibe lo aprobado y nada del borrador.
+    const [s] = await asistente('sarten');
+    assert.deepEqual([s.descripcion, s.datos], ['Sirve para freír (tortillas) sobre la estufa.', ['Hierro fundido', 'Con asa']]);
+    const [o] = await asistente('olla');
+    assert.deepEqual([o.nombre, 'descripcion' in o, 'datos' in o], ['Olla', false, false]);
+
+    // Caben 5: la que coincide por nombre va antes que las que solo lo dicen en la descripción, aunque sean más nuevas.
+    for (let i = 0; i < 5; i++) {
+      const p = pieza(t, { nombre: `Base ${i}`, marca: 'X', categoria: 'hogar' });
+      texto(p, 'Base para poner una olla.', '', 'persona');
+      t.db.prepare("update productos set actualizado_en = '2026-12-01' where id = ?").run(p.id);
+    }
+    assert.equal((await asistente('olla'))[0].nombre, 'Olla');
+  } finally { t.db.close(); }
+});
