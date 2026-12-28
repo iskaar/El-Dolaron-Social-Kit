@@ -43,7 +43,7 @@ En un checkout limpio, `npm ci` prepara dependencias. La CI existente ejecuta am
 
 ### Script de despliegue de la app
 
-`npm run desplegar -- <sandbox|prod>` (en `app/`, Issue #1181) hace los pasos 2, 5 y 6 de la secuencia en un comando e imprime un renglón por paso; la salida completa queda en `app/.wrangler/desplegar/*.log`. No sustituye la autorización: nadie lo corre sin la instrucción vigente de Isaac para ese destino, y no corre solo.
+`npm run desplegar -- <sandbox|prod>` (en `app/`, Issue #1181) hace los pasos 2, 5 y 6 de la secuencia en un comando e imprime un renglón por paso; la salida completa queda en `app/.wrangler/desplegar/*.log`. No sustituye la autorización: en producción, una migración o un despliegue crítico necesitan la instrucción vigente de Isaac; el sandbox y lo no crítico siguen [app/AGENTS.md](../app/AGENTS.md). No corre solo.
 
 | Paso | Qué hace | Cuándo se detiene |
 | --- | --- | --- |
