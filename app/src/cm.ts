@@ -4,7 +4,7 @@
  */
 import { TIENDAS, CAJAS, esTienda, type Usuario, type Tienda } from './cuentas.ts';
 import { MONTOS_BANDA, MONTOS_BANDA_ANTERIORES, montosBandaActivos, parsearMontosExtra } from './precio.ts';
-import { CLAVE_BONO_DESDE, claveLinea, fechaBono } from './equipo.ts';
+import { CLAVE_BONO_DESDE, CLAVE_DIA_TIENDA_DESDE, claveLinea, fechaBono, fechaDeNumero } from './equipo.ts';
 import { CLAVE_TOPE_RETIRO } from './corte.ts';
 import { hoyTienda } from './reportes.ts';
 import { cupoDeReinauguracion } from './dolarones.ts';
@@ -66,6 +66,7 @@ const DEFAULTS_CONFIG: Record<string, string> = {
   cupon_porcentaje: '100',
   comision_terminal_pct: '0',
   bono_tienda_desde: '0',
+  bono_dia_tienda_desde: '0',
   bono_tienda_pb: '100',
   bono_tienda_pb_arriba: '0',
   bono_tienda_meta_tope: '0',
@@ -231,6 +232,14 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
     const n = enteroEnRango(valor, 0, 99991231);
     if (n === null || (n !== 0 && !fechaBono(n))) {
       return { ok: false, error: 'bono_tienda_desde debe ser 0 o un lunes real en formato AAAAMMDD.' };
+    }
+    return { ok: true, valor: String(n) };
+  }
+  if (clave === CLAVE_DIA_TIENDA_DESDE) {
+    // #1263: de hoy en adelante; una fecha pasada movería el bono de semanas ya trabajadas.
+    const n = enteroEnRango(valor, 0, 99991231);
+    if (n === null || (n !== 0 && !(fechaDeNumero(n) >= hoyTienda()))) {
+      return { ok: false, error: 'bono_dia_tienda_desde debe ser 0 o una fecha de hoy en adelante en formato AAAAMMDD.' };
     }
     return { ok: true, valor: String(n) };
   }

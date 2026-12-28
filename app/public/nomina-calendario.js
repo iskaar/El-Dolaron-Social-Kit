@@ -144,6 +144,8 @@ export function hojaHtml(datos, persona, fecha, cuando) {
     <p class="aviso-dia ${aviso.clase}">${escapar(aviso.texto)}</p>
     <fieldset class="opts" data-normal="${normal}"><legend class="oculto">Marca del día</legend>${marcas.map((m) => `<label class="opt m-${m}"><input type="radio" name="marca" value="${m}"${m === elegida ? ' checked' : ''}><i aria-hidden="true"></i><span>${MARCAS[m].nombre}${m === normal ? '<small>lo normal para ese día</small>' : ''}</span></label>`).join('')}</fieldset>
     <div class="efecto" id="dia-efecto" aria-live="polite">${efectoHtml(datos, fecha, dia, elegida)}</div>
+    ${datos.dia_tienda_desde && fecha >= datos.dia_tienda_desde ? `<label class="campo-alto">Trabajó en<select name="tienda" data-antes="${escapar(dia.trabajo_en ?? '')}"><option value="">Su tienda</option>${datos.tiendas.map((t) => `<option value="${escapar(t.clave)}"${t.clave === dia.trabajo_en ? ' selected' : ''}>${escapar(t.nombre)}</option>`).join('')}</select></label>
+    <p class="nota">Si ese día cubrió en otra tienda, cuenta para el bono de esa tienda.</p>` : ''}
     <label class="campo-alto" id="dia-nota"${elegida === normal ? ' hidden' : ''}>Nota (opcional)<input name="nota" maxlength="200" autocomplete="off" value="${escapar(dia.nota ?? '')}"></label>
     <p class="nota">${dia.anotada ? `Lo aprobó ${escapar(dia.por)}, ${escapar(cuando(dia.cuando))}. Si lo cambias, queda a tu nombre.` : 'Anotarlo es aprobarlo: queda guardado quién y cuándo.'}</p>`;
 }

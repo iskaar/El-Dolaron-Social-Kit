@@ -45,13 +45,20 @@ export function repartirBono<T extends { correo: string; dias: number }>(bolsa: 
 const TIENDAS_CLAVES = Object.keys(TIENDAS) as Tienda[];
 export const claveLinea = (t: string) => `bono_tienda_linea_${t}`;
 export const CLAVE_BONO_DESDE = 'bono_tienda_desde';
-/** AAAAMMDD (como se guarda en `config`) -> 'AAAA-MM-DD' si es una fecha real y un lunes; '' si no. */
-export function fechaBono(n: number): string {
+/** #1263: desde este día (AAAAMMDD en `config`), un día cuenta para el bono de la tienda donde se trabajó (`nomina_dia_tienda`). Sin la llave o en 0, apagado. */
+export const CLAVE_DIA_TIENDA_DESDE = 'bono_dia_tienda_desde';
+/** AAAAMMDD (como se guarda en `config`) -> 'AAAA-MM-DD' si es una fecha real; '' si no. */
+export function fechaDeNumero(n: number): string {
   if (!Number.isInteger(n) || n < 20000101 || n > 99991231) return '';
   const s = String(n);
   const f = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}`;
   const d = new Date(`${f}T12:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === f && lunesDe(f) === f ? f : '';
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === f ? f : '';
+}
+/** La fecha de `config`, pero solo si además es un lunes. */
+export function fechaBono(n: number): string {
+  const f = fechaDeNumero(n);
+  return f && lunesDe(f) === f ? f : '';
 }
 /** Todo en centavos enteros salvo `pb` (puntos base) y los Dolarones (`d_*`, enteros). Cero = apagado. */
 interface ConfigBono { pb: number; pb_arriba: number; desde: string; lineas: Record<Tienda, number>; tope: number; d_cada: number; d_tope: number; d_record: number }
@@ -124,8 +131,11 @@ export async function semanasBono(env: Env, lunes: string[], config?: ConfigBono
   // ponytail: el record compara contra las 52 semanas anteriores; una mejor semana mas vieja no se ve. Subir el limite si importa.
   ).bind(delDia(conRecord ? sumarDias(primero, -7 * 52) : primero)[0], delDia(ultimo)[0]).all<{ lunes: string; tienda: string; total: number }>();
   const { results: asistencias } = await env.DB.prepare(
-    `select e.id, e.nombre, e.correo, a.fecha, coalesce(nullif(u.tienda, ''), ?) as tienda
+    // #1263: desde `bono_dia_tienda_desde`, la tienda donde se trabajó ese día manda sobre la de la cuenta. Sin la llave, la comparación es nula y no une nada.
+    `select e.id, e.nombre, e.correo, a.fecha, coalesce(d.tienda, nullif(u.tienda, ''), ?) as tienda
      from asistencias a join empleados e on e.id = a.empleado_id join usuarios u on u.correo = e.correo
+     left join nomina_dia_tienda d on d.empleado_id = a.empleado_id and d.fecha = a.fecha and cast(replace(a.fecha, '-', '') as integer) >=
+       (select cast(valor as integer) from config where clave = '${CLAVE_DIA_TIENDA_DESDE}' and cast(valor as integer) > 0)
      where e.activo = 1 and e.correo <> '' and a.fecha >= ? and a.fecha < ?`,
   ).bind(TIENDA_CENTRAL, primero, ultimo).all<{ id: string; nombre: string; correo: string; fecha: string; tienda: string }>();
   const [{ results: hechos }, { results: lotes }] = await Promise.all([
@@ -136,9 +146,8 @@ export async function semanasBono(env: Env, lunes: string[], config?: ConfigBono
   const loteDe = new Map(lotes.map((l) => [l.id, l.importe]));
   const totalDe = (dia: string, t: string) => ventas.find((v) => v.lunes === dia && v.tienda === t)?.total ?? 0;
 
-  return lunes.map((dia) => ({
-    lunes: dia, domingo: sumarDias(dia, 6),
-    tiendas: TIENDAS_CLAVES.map((t) => {
+  return lunes.map((dia) => {
+    const tiendas = TIENDAS_CLAVES.map((t) => {
       const total = totalDe(dia, t);
       const linea = config.desde && dia >= config.desde ? config.lineas[t] : 0;
       const { alcanzada, meta_lograda, bolsa } = bonoAlcanzado(total, linea, config.tope, config.pb);
@@ -151,20 +160,39 @@ export async function semanasBono(env: Env, lunes: string[], config?: ConfigBono
         p.dias++;
         dias.set(a.id, p);
       }
-      const partes = repartirBono(bolsa, [...dias.values()]).map((p) => {
-        const pago = pagado.get(`${notaBono(dia)}|${p.id}`);   // lo que de verdad se pago, si ya se asento
-        const lote = loteDe.get(loteBono(dia, p.id));
-        const importe = pago ?? p.importe;
-        const d = lote !== undefined ? lote / 100
-          : (config.d_cada > 0 ? Math.min(Math.floor(importe / config.d_cada), config.d_tope) : 0) + (record ? config.d_record : 0);
-        return {
-          empleado_id: p.id, nombre: p.nombre, correo: p.correo, dias: p.dias, importe, d,
-          registrado: (importe === 0 || pago !== undefined) && (d === 0 || lote !== undefined),
-        };
-      });
-      return { tienda: t, nombre: TIENDAS[t].nombre, ventas: total, linea, alcanzada, meta_lograda, bolsa, record, partes };
-    }),
-  }));
+      return { tienda: t, nombre: TIENDAS[t].nombre, ventas: total, linea, alcanzada, meta_lograda, bolsa, record, repartido: repartirBono(bolsa, [...dias.values()]) };
+    });
+    // #1263: quien trabajó en dos tiendas tiene parte en las dos, pero cobra UNA vez por semana (mismos ids de siempre) la suma, con un solo tope de Dolarones.
+    const personas = new Map<string, { record: boolean; suyas: { tienda: string; importe: number }[] }>();
+    for (const x of tiendas) for (const p of x.repartido) {
+      const persona = personas.get(p.id) ?? { record: false, suyas: [] };
+      persona.record ||= x.record;
+      persona.suyas.push({ tienda: x.tienda, importe: p.importe });
+      personas.set(p.id, persona);
+    }
+    const porParte = new Map<string, { importe: number; d: number; registrado: boolean }>();
+    for (const [id, { record, suyas }] of personas) {
+      const calculado = suyas.reduce((s, p) => s + p.importe, 0);
+      const pago = pagado.get(`${notaBono(dia)}|${id}`);   // lo que de verdad se pago, si ya se asento
+      const lote = loteDe.get(loteBono(dia, id));
+      const importe = pago ?? calculado;
+      const d = lote !== undefined ? lote / 100
+        : (config.d_cada > 0 ? Math.min(Math.floor(importe / config.d_cada), config.d_tope) : 0) + (record ? config.d_record : 0);
+      const registrado = (importe === 0 || pago !== undefined) && (d === 0 || lote !== undefined);
+      // Lo pagado manda también por tienda: si el recálculo ya no da lo mismo, lo pagado se reparte en la misma proporción. Los Dolarones van en la parte mayor.
+      const partes = suyas.map((p) => ({ ...p, pagado: suyas.length === 1 ? importe : calculado ? Math.floor(importe * p.importe / calculado) : 0 }));
+      const mayor = partes.reduce((m, p) => (p.importe > m.importe ? p : m));
+      mayor.pagado += importe - partes.reduce((s, p) => s + p.pagado, 0);
+      for (const p of partes) porParte.set(`${p.tienda}|${id}`, { importe: p.pagado, d: p === mayor ? d : 0, registrado });
+    }
+    return {
+      lunes: dia, domingo: sumarDias(dia, 6),
+      tiendas: tiendas.map(({ repartido, ...x }) => ({
+        ...x,
+        partes: repartido.map((p) => ({ empleado_id: p.id, nombre: p.nombre, correo: p.correo, dias: p.dias, ...porParte.get(`${x.tienda}|${p.id}`)! })),
+      })),
+    };
+  });
 }
 
 /**
@@ -278,20 +306,26 @@ export async function registrarBonoSemana(request: Request, env: Env, correo: st
   const creados: ReturnType<typeof resumen>[] = [];
   const yaEstaban: ReturnType<typeof resumen>[] = [];
   const creado = new Date(ahora).toISOString();
+  // #1263: un movimiento y un lote por persona, con la suma de sus partes en cada tienda.
+  const porPersona = new Map<string, (typeof plan.tiendas)[number]['partes'][number]>();
   for (const t of plan.tiendas) {
     for (const p of t.partes.filter((x) => x.importe > 0 || x.d > 0)) {
-      if (p.registrado) { yaEstaban.push(resumen(t.tienda, p)); continue; }
-      if (p.importe > 0) {
-        await env.DB.prepare(
-          `insert into nomina_movimientos (id, empleado_id, fecha, tipo, importe, nota, creado_por, creado_en)
-           values (?, ?, ?, 'bono', ?, ?, ?, ?) on conflict(id) do nothing`,
-        ).bind(`bono-tienda:${semana}:${p.empleado_id}`, p.empleado_id, plan.domingo, p.importe, notaBono(semana), correo, creado).run();
-      }
-      if (p.d > 0) {
-        const emp = (await env.DB.prepare('select cliente_id from empleados where id = ?').bind(p.empleado_id).first<{ cliente_id: string }>())!;
-        await acreditarReto(env, { id: p.empleado_id, nombre: p.nombre, correo: p.correo, cliente_id: emp.cliente_id }, loteBono(semana, p.empleado_id), p.d * 100, ahora);
-      }
-      creados.push(resumen(t.tienda, p));
+      (p.registrado ? yaEstaban : creados).push(resumen(t.tienda, p));
+      if (p.registrado) continue;
+      const suma = porPersona.get(p.empleado_id);
+      porPersona.set(p.empleado_id, suma ? { ...suma, importe: suma.importe + p.importe, d: suma.d + p.d } : p);
+    }
+  }
+  for (const p of porPersona.values()) {
+    if (p.importe > 0) {
+      await env.DB.prepare(
+        `insert into nomina_movimientos (id, empleado_id, fecha, tipo, importe, nota, creado_por, creado_en)
+         values (?, ?, ?, 'bono', ?, ?, ?, ?) on conflict(id) do nothing`,
+      ).bind(`bono-tienda:${semana}:${p.empleado_id}`, p.empleado_id, plan.domingo, p.importe, notaBono(semana), correo, creado).run();
+    }
+    if (p.d > 0) {
+      const emp = (await env.DB.prepare('select cliente_id from empleados where id = ?').bind(p.empleado_id).first<{ cliente_id: string }>())!;
+      await acreditarReto(env, { id: p.empleado_id, nombre: p.nombre, correo: p.correo, cliente_id: emp.cliente_id }, loteBono(semana, p.empleado_id), p.d * 100, ahora);
     }
   }
   const bolsa = plan.tiendas.reduce((suma, t) => suma + t.bolsa, 0);
