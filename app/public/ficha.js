@@ -210,19 +210,25 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
 
   // #723: la descripción. Gerencia la aprueba o la escribe; los demás solo leen la aprobada. Una página vieja en caché no trae los nodos.
   const aprobada = () => (['ia', 'persona'].includes(pieza.descripcion_estado) ? pieza.descripcion : '');
+  const datosDe = (p) => (p.caracteristicas ? JSON.parse(p.caracteristicas) : []);   // #891
   function pintarTexto() {
     if (!$('texto-pieza')) return;
-    $('texto-pieza').hidden = !puedePrecio && !aprobada();
+    const datosAprobados = ['ia', 'persona'].includes(pieza.caracteristicas_estado) ? datosDe(pieza) : [];
+    $('texto-pieza').hidden = !puedePrecio && !aprobada() && !datosAprobados.length;
     $('texto-form').hidden = !puedePrecio;
     $('texto-lectura').hidden = puedePrecio;
-    $('texto-lectura').textContent = aprobada() ?? '';
-    const borrador = pieza.descripcion_estado === 'borrador';
+    $('texto-lectura').textContent = [aprobada(), ...datosAprobados.map((d) => `• ${d}`)].filter(Boolean).join('\n');
+    const borrador = [pieza.descripcion_estado, pieza.caracteristicas_estado].includes('borrador');
     $('texto-estado').textContent = !puedePrecio ? '' : borrador ? 'Borrador de la IA: el cliente no lo ve hasta que lo apruebes.'
       : aprobada() ? 'Aprobada: la ve el cliente. Déjala vacía para quitarla.' : 'Sin descripción. Puedes escribirla.';
     $('texto-guardar').textContent = borrador ? 'Aprobar descripción' : 'Guardar descripción';
     // Repintar no pisa lo que se está escribiendo: la caja solo se llena cuando cambia la pieza o su texto guardado.
-    const de = `${pieza.id}|${pieza.descripcion ?? ''}`;
-    if ($('texto-descripcion').dataset.de !== de) { $('texto-descripcion').dataset.de = de; $('texto-descripcion').value = pieza.descripcion ?? ''; }
+    const de = `${pieza.id}|${pieza.descripcion ?? ''}|${pieza.caracteristicas ?? ''}`;
+    if ($('texto-descripcion').dataset.de !== de) {
+      $('texto-descripcion').dataset.de = de;
+      $('texto-descripcion').value = pieza.descripcion ?? '';
+      $('texto-datos').value = datosDe(pieza).join('\n');
+    }
   }
   async function guardarTexto(e) {
     e.preventDefault();
@@ -230,10 +236,12 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
     const { id } = pieza, visto = pieza.descripcion ?? '', texto = $('texto-descripcion').value.trim();
     $('texto-guardar').disabled = true;
     try {
-      const r = await api('/api/cm/descripciones/revisar', { piezas:[{ id, visto, texto }] });
+      const datos = $('texto-datos').value.split('\n').map((d) => d.trim()).filter(Boolean);
+      const r = await api('/api/cm/descripciones/revisar', { piezas:[{ id, visto, texto, datos, datos_visto:datosDe(pieza) }] });
       if (r.fallas.length) throw new Error(r.fallas[0].error);
       const { pieza: nueva } = await api(`/api/piezas/${id}`);
-      if (pieza?.id === id) { Object.assign(pieza, { descripcion:nueva.descripcion, descripcion_estado:nueva.descripcion_estado }); pintar(); }
+      const { descripcion, descripcion_estado, caracteristicas, caracteristicas_estado } = nueva;
+      if (pieza?.id === id) { Object.assign(pieza, { descripcion, descripcion_estado, caracteristicas, caracteristicas_estado }); pintar(); }
       mensaje(texto ? 'Descripción aprobada.' : 'Descripción quitada.');
     } catch (error) { mensaje(error.message, 'error'); } finally { $('texto-guardar').disabled = false; }
   }

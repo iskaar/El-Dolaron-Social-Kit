@@ -944,6 +944,8 @@ div.sheet-empty { display: grid; gap: 12px; justify-items: start; }
 .ficha-principal { display: flex; align-items: center; gap: 10px; }
 .ficha-comprar { flex: 1; }
 .ficha-descripcion { line-height: 1.5; overflow-wrap: anywhere; }
+.ficha-tarjeta { display: block; width: 100%; max-width: 440px; height: auto; }
+.ficha-tarjeta[hidden] { display: none; }
 .ficha-carrito.is-added { background: var(--mist); border-color: var(--navy); }
 .ficha-secundarios { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .piece-wa-quiet, .piece-share-quiet {

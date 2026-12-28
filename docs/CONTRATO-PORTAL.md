@@ -16,7 +16,7 @@
 
 ## API JSON
 
-`GET /api/catalogo` puede traer `descripcion` por pieza (#723): solo si gerencia la aprobó o la escribió. Un borrador nunca sale.
+`GET /api/catalogo` puede traer `descripcion` por pieza (#723): solo si gerencia la aprobó o la escribió. Un borrador nunca sale. Con datos aprobados y portada aprobada trae además `caracteristicas` y `tarjeta_foto` (`GET /api/catalogo/portada/<código>`, #891).
 
 Todas las respuestas privadas usan `Cache-Control: no-store`. No se manda teléfono, UID ni token como parámetro URL.
 

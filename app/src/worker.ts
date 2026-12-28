@@ -3009,16 +3009,19 @@ async function fotoMarketplace(id: string, env: Env, propia: boolean): Promise<R
 }
 
 /** #513: la oficial si la pieza la enseña primero; `propia` (?propia=1) pide siempre la de la tienda (Mercado Libre, recortes y comparar con la pieza en la mano). */
-async function servirFoto(id: string, env: Env, propia: boolean): Promise<Response> {
+async function servirFoto(id: string, env: Env, propia: boolean, portada = false): Promise<Response> {
   if (!UUID.test(id)) {
     return json({ error: 'Identificador invalido.' }, 400);
   }
-  const p = await env.DB.prepare(`select p.estado_analisis, ${COLUMNAS_FOTO} from productos p where p.id = ?`).bind(id).first<FotosDePieza & { estado_analisis: string }>();
+  const p = await env.DB.prepare(`select p.estado_analisis, p.portada_estado, ${COLUMNAS_FOTO} from productos p where p.id = ?`).bind(id)
+    .first<FotosDePieza & { estado_analisis: string; portada_estado: string | null }>();
   if (p?.estado_analisis === 'descartado') {
     return json({ error: 'Foto no encontrada.' }, 404);
   }
   const fotoKey = `fotos/${id}.jpg`;   // y no `p.foto_key`: durante un alta la foto puede estar en R2 antes que en la fila
-  const objeto = p ? await abrirFoto(env, { ...p, foto_key: fotoKey }, propia) : await env.FOTOS.get(fotoKey);
+  // #891: `portada` = solo la aprobada (la tarjeta de características); sin ella no hay respuesta, nunca otra foto en su lugar.
+  const objeto = portada ? (p?.portada_estado === 'lista' ? await env.FOTOS.get(`extras/${id}/01.jpg`) : null)
+    : p ? await abrirFoto(env, { ...p, foto_key: fotoKey }, propia) : await env.FOTOS.get(fotoKey);
   if (!objeto) {
     return json({ error: 'Foto no encontrada.' }, 404);
   }
@@ -3621,7 +3624,7 @@ export default {
 
       const foto = pathname.match(/^\/api\/foto\/([^/]+)$/);
       if (foto) {
-        return await servirFoto(foto[1], env, url.searchParams.get('propia') === '1');
+        return await servirFoto(foto[1], env, url.searchParams.get('propia') === '1', url.searchParams.get('portada') === '1');
       }
 
       if (pathname === '/api/calibracion' && request.method === 'PUT') {
