@@ -316,3 +316,32 @@ test('las pantallas donde se compara o se publica la foto de la tienda la piden 
     tocar.call(img); assert.equal(img.src, 'https://caja.prueba/api/foto/a');
   }
 });
+
+test('/cm: la muestra trae lo que cambiaría, con el interruptor apagado, sin escribir nada y solo para gerencia', async (t) => {
+  const p = preparar({ activo: false }); await p.listo;
+  const red = descarga(t);
+  // Fuera: la de grado B, la que ya usa una imagen de fuera como foto propia y la que pide la foto de la tienda primero.
+  const otra = async (n: number, cambios: string, customMetadata?: Record<string, string>) => {
+    const id = `b${n}111111-1111-4111-8111-111111111111`;
+    p.db.prepare(`insert into productos (id, codigo, nombre, precio, stock, semana_ingreso, creado_en, actualizado_en, upc, estado_fisico)
+      values (?, ?, 'Otra', 100, 1, 'S40', '', '', ?, 'nuevo')`).run(id, `ED-00000${n + 1}`, UPC);
+    await p.ponerFoto(id, PROPIA, customMetadata);
+    if (cambios) p.db.prepare(`update productos set ${cambios} where id = ?`).run(id);
+  };
+  await otra(1, "estado_fisico = 'bueno'");
+  await otra(2, '', { imagen_upc: 'x' });
+  await otra(3, "foto_primero = 'propia'");
+  const antes = p.db.prepare('select * from productos order by id').all();
+  const escribe = t.mock.method(p.env.FOTOS, 'put');
+  const r = await p.pedir('/api/cm/foto-oficial/muestra', undefined, 'GET');
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.cuerpo, { total: 1, piezas: [{ id: PRODUCTO, codigo: 'ED-000001', nombre: 'Ventilador', oficial: URL_OFICIAL }] });
+  assert.deepEqual(p.db.prepare('select * from productos order by id').all(), antes);
+  assert.deepEqual([red.mock.callCount(), escribe.mock.callCount()], [0, 0]);
+  // Encendido y ya evaluada, sigue saliendo.
+  p.interruptor('1'); await p.correr();
+  assert.equal((await p.pedir('/api/cm/foto-oficial/muestra', undefined, 'GET')).cuerpo.total, 1);
+  p.db.prepare("insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values ('captura@prueba.mx', 'Captura', 'capturista', 1, '', '')").run();
+  p.env.DEV_USUARIO = 'captura@prueba.mx';
+  assert.equal((await p.pedir('/api/cm/foto-oficial/muestra', undefined, 'GET')).status, 403);
+});

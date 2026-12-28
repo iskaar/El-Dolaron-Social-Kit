@@ -882,6 +882,32 @@ $('btn-guardar').addEventListener('click', async () => {
   }
 });
 
+// Muestra de «Imagen oficial primero» (#513): solo lectura.
+$('btn-muestra-oficial').addEventListener('click', async (e) => {
+  const boton = e.currentTarget;
+  const aviso = $('aviso-muestra-oficial');
+  boton.disabled = true;
+  aviso.className = 'desc aviso-muestras';
+  aviso.textContent = 'Buscando piezas…';
+  try {
+    const r = await fetch('/api/cm/foto-oficial/muestra');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    aviso.textContent = d.total ? `Cambiarían ${d.total} piezas en total. Aquí van ${d.piezas.length}.` : 'Ninguna pieza cambiaría.';
+    $('muestra-oficial').innerHTML = d.piezas.map((p) => `<article class="muestra dos-fotos">
+      <h3>${esc(p.codigo)} · ${esc(p.nombre)}</h3>
+      <figure><img src="/api/foto/${esc(p.id)}?propia=1" alt="Foto de la tienda de ${esc(p.codigo)}"><figcaption>Foto de la tienda</figcaption></figure>
+      <figure><img src="${esc(p.oficial)}" alt="Imagen oficial de ${esc(p.codigo)}" referrerpolicy="no-referrer"><figcaption>Imagen oficial</figcaption></figure>
+    </article>`).join('');
+    boton.textContent = 'Otra muestra';
+  } catch (error) {
+    aviso.className = 'desc aviso-muestras error';
+    aviso.textContent = error.message || 'No se pudo traer la muestra. Reintenta.';
+  } finally {
+    boton.disabled = false;
+  }
+});
+
 async function iniciar() {
   const r = await fetch('/api/cm');
   if (!r.ok) {

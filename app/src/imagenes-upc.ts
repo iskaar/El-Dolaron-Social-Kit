@@ -1,6 +1,6 @@
 import { normalizarUpc } from '../public/upc.js';
 import { paginasParaImagen } from './analisis.ts';
-import { COLUMNAS_FOTO, abrirFoto, fotoOficialActiva, llaveOficial, type FotosDePieza } from './foto-oficial.ts';
+import { COLUMNAS_FOTO, GRADO_A, abrirFoto, fotoOficialActiva, llaveOficial, type FotosDePieza } from './foto-oficial.ts';
 
 interface Referencia {
   upc: string; tcin: string; url: string; nombre: string; upc_fuente: string;
@@ -193,6 +193,11 @@ async function prepararOficial(r: Referencia, env: Env): Promise<void> {
   } else if (!sirve) throw new Error('La imagen oficial no está en JPEG ni PNG.');
 }
 
+/** #513: piezas `p` de El Dolarón con foto cuyo UPC tiene una imagen `i` confirmada. La usan el cron y la muestra de /cm. */
+const PIEZAS_CON_REFERENCIA = `from imagenes_upc i
+    join manifiesto m on m.upc = i.upc and m.tcin = i.tcin join productos p on ltrim(p.upc, '0') = i.upc
+    where i.confirmado_en <> '' and p.propietario = 'dolaron' and p.foto_key <> '' and p.estado_analisis <> 'descartado'`;
+
 /**
  * #513: por cada pieza con foto y una imagen oficial confirmada anota si tiene dos fotos (`foto_oficial` = URL de la oficial) o si su foto ya es
  * esa imagen (''). Solo escribe esa columna: no toca `foto_key`, la foto propia ni lo que usa Mercado Libre. Apagado por omisión
@@ -201,9 +206,7 @@ async function prepararOficial(r: Referencia, env: Env): Promise<void> {
 export async function procesarFotosOficiales(env: Env): Promise<void> {
   if (!await fotoOficialActiva(env)) return;
   const fallida = `error:${new Date().toISOString().slice(0, 10)}`;   // lo que falló hoy se reintenta mañana y no ocupa el lote
-  const { results } = await env.DB.prepare(`select p.id, p.foto_key, p.actualizado_en, i.* from imagenes_upc i
-    join manifiesto m on m.upc = i.upc and m.tcin = i.tcin join productos p on ltrim(p.upc, '0') = i.upc
-    where i.confirmado_en <> '' and p.propietario = 'dolaron' and p.foto_key <> '' and p.estado_analisis <> 'descartado'
+  const { results } = await env.DB.prepare(`select p.id, p.foto_key, p.actualizado_en, i.* ${PIEZAS_CON_REFERENCIA}
       and (p.foto_oficial is null or p.foto_oficial not in ('', i.url, ?))
     order by i.confirmado_en desc, p.id limit ?`).bind(fallida, PIEZAS_OFICIALES_POR_CORRIDA)
     .all<Referencia & { id: string; foto_key: string; actualizado_en: string }>();
@@ -226,6 +229,34 @@ export async function procesarFotosOficiales(env: Env): Promise<void> {
     await env.DB.prepare('update productos set foto_oficial = ? where id = ? and foto_key = ? and actualizado_en = ?')
       .bind(valor, p.id, p.foto_key, p.actualizado_en).run();
   }
+}
+
+const PIEZAS_DE_MUESTRA = 12;
+
+/**
+ * Solo lectura: piezas que enseñarían otra foto primero con «Imagen oficial primero» encendido, sin exigir el interruptor ni la copia en R2.
+ * Fuera quedan las que el cron anotaría como '' (su foto ya vino de fuera) y las que piden la foto de la tienda primero.
+ * ponytail: recorre las llaves de `fotos/` en R2 en cada toque (una llamada por cada mil o menos); si tarda, anotar el origen de la foto en D1.
+ */
+export async function muestraFotosOficiales(env: Env) {
+  const { results } = await env.DB.prepare(`select p.id, p.codigo, p.nombre, p.foto_key, i.url ${PIEZAS_CON_REFERENCIA}
+      and ${GRADO_A} and p.foto_primero is null and coalesce(p.foto_oficial, '-') <> ''`)
+    .all<{ id: string; codigo: string; nombre: string; foto_key: string; url: string }>();
+  const propias = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const pagina = await env.FOTOS.list({ prefix: 'fotos/', include: ['customMetadata'], cursor });
+    for (const o of pagina.objects) if (!o.customMetadata?.imagen_upc && !o.customMetadata?.imagen_busqueda) propias.add(o.key);
+    cursor = pagina.truncated ? pagina.cursor : undefined;
+  } while (cursor);
+  const cambian = results.filter((p) => propias.has(p.foto_key) && imagenValida(p.url));
+  const total = cambian.length;
+  const piezas = [];
+  while (cambian.length && piezas.length < PIEZAS_DE_MUESTRA) {
+    const [p] = cambian.splice(Math.floor(Math.random() * cambian.length), 1);
+    piezas.push({ id: p.id, codigo: p.codigo, nombre: p.nombre, oficial: p.url });
+  }
+  return { total, piezas };
 }
 
 const VERIFICACION = 'Target pidió verificación. Abre «Ver producto original», guarda la imagen y usa «Subir foto», o toma una.';

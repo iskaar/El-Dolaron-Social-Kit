@@ -83,7 +83,7 @@ function r2() {
       const llaves = [...objetos.keys()].filter((k) => k.startsWith(opciones?.prefix ?? '')).sort();
       const desde = opciones?.cursor ? llaves.findIndex((k) => k > opciones.cursor!) : 0;
       const pagina = desde < 0 ? [] : llaves.slice(desde, desde + (opciones?.limit ?? 1000));
-      return { objects: pagina.map((key) => ({ key })), truncated: desde >= 0 && desde + pagina.length < llaves.length, cursor: pagina.at(-1) };
+      return { objects: pagina.map((key) => ({ key, customMetadata: metadatos.get(key)?.customMetadata })), truncated: desde >= 0 && desde + pagina.length < llaves.length, cursor: pagina.at(-1) };
     },
   };
 }
