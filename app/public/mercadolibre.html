@@ -898,6 +898,30 @@ async function buscarGuias() {
     : { ...prop.guia_tallas, aviso: textoError(r, 'No se pudieron buscar tus guías de tallas. Toca «Volver a buscar guías».') };
   ponerGuia();
 }
+// #556: el servidor crea la tabla que ya se mostró; aquí solo se pide.
+async function crearGuia(boton) {
+  const turno = ++turnoGuias, categoria = f.categoria_id, propuesta = prop;
+  boton.disabled = true;
+  boton.textContent = 'Creando la guía…';
+  const r = await api('/api/ml/guias/crear', { metodo: 'POST', cuerpo: { categoria_id: categoria, atributos: elegidos() } });
+  if (!dialogo.open || !f || turno !== turnoGuias || prop !== propuesta) return;
+  if (r.ok && r.datos?.guia_tallas) {
+    prop.guia_tallas = r.datos.guia_tallas;
+    if (prop.guia_tallas.guias.length === 1) f.guia = String(prop.guia_tallas.guias[0].id);
+  } else {
+    prop.guia_tallas = { ...prop.guia_tallas, aviso: [textoError(r, 'No se pudo crear la guía.'), r.datos?.detalle].filter(Boolean).join(' ') };
+  }
+  ponerGuia();
+  revisar();
+}
+function tablaNueva(n) {
+  return h('div', { style: 'margin-bottom:12px' },
+    h('div', { class: 'nota', style: 'margin-bottom:8px' }, `La app puede crear la guía «${n.nombre}» con estas medidas aproximadas. El comprador las verá y después no se pueden editar: revísalas.`),
+    h('div', { style: 'overflow-x:auto;margin-bottom:8px' }, h('table', {},
+      h('thead', {}, h('tr', {}, n.columnas.map((c) => h('th', { scope: 'col', style: 'padding:2px 8px' }, c)))),
+      h('tbody', {}, n.filas.map((fila) => h('tr', {}, fila.map((x) => h('td', { style: 'padding:2px 8px;text-align:center' }, x))))))),
+    h('button', { type: 'button', onclick: (e) => crearGuia(e.target) }, 'Crear esta guía en Mercado Libre'));
+}
 function ponerGuia() {
   ref.guia?.replaceChildren(...(prop.guia_tallas?.requerida ? [pintarGuia()] : []));   // sin nodo: eligió catálogo mientras se buscaba
   revisar();
@@ -1128,7 +1152,8 @@ function pintarGuia() {
     return h('fieldset', {}, h('legend', {}, 'Guía de tallas (obligatoria)'),
       h('div', { class: 'aviso', style: 'margin-bottom:12px' },
         prop.guia_tallas.aviso || 'Esta categoría exige guía de tallas y todavía no hay ninguna.'),
-      h('div', { class: 'nota', style: 'margin-bottom:8px' }, 'Una guía creada en Mercado Libre ya no se puede borrar: revisa el género antes de guardarla.'),
+      prop.guia_tallas.nueva ? tablaNueva(prop.guia_tallas.nueva) : null,
+      h('div', { class: 'nota', style: 'margin-bottom:8px' }, 'En una guía ya creada no se cambian las tallas ni el género: revísalos antes de guardarla.'),
       h('button', { type: 'button', onclick: buscarGuias }, 'Volver a buscar guías'));
   }
   const filas = h('select', { onchange: (e) => { f.fila = e.target.value; revisar(); } });

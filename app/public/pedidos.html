@@ -73,6 +73,8 @@
   #recibo[hidden], #recibo-wa[hidden], #recibo-imprimir[hidden] { display: none; }
   #recibo p { margin: 0 0 8px; }
   #recibo .nota:empty { display: none; }
+  #historial-reembolsos { margin: 18px 0 6px; }
+  #historial-reembolsos summary { cursor: pointer; font-size: 15px; color: var(--azul); font-weight: 700; padding: 6px 0; }
   .pedido details.pagos { font-size: 14px; }
   .pedido details.pagos summary { cursor: pointer; color: var(--azul); font-weight: 700; padding: 6px 0; }
   .pedido .lista-pagos ul { margin: 4px 0 0; padding-left: 18px; }
@@ -220,6 +222,11 @@
     <div id="lista-reembolsos"></div>
     <h3 id="titulo-sin-validar" hidden>Entregados sin validar</h3>
     <div id="lista-sin-validar"></div>
+    <details id="historial-reembolsos" hidden>
+      <summary>Reembolsos</summary>
+      <p class="nota">Los reembolsos de pedidos pagados en línea, los más recientes primero. Para comprobar uno, busca su número de pago en Mercado Pago. El banco del cliente puede tardar unos días en reflejarlo.</p>
+      <div id="lista-historial" aria-live="polite"></div>
+    </details>
   </section>
 </main>
 
@@ -378,6 +385,7 @@ function pintarCajas(lista) {
 try { const g = JSON.parse(localStorage.getItem('cajas-tienda')); if (Array.isArray(g) && g.length && g.every((c) => typeof c === 'string')) pintarCajas(g); } catch { /* sin lista guardada: las de Soledad */ }
 fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda, tiendas }) => {
   esDueno = !!usuario?.roles?.includes('dueno');
+  $('historial-reembolsos').hidden = !esDueno;
   if (Array.isArray(cajas) && cajas.length) pintarCajas(cajas);
   // ¿Dónde recoge el cliente?: por omisión, la tienda de esta terminal. Una respuesta sin `tiendas` (servidor anterior) deja solo Soledad.
   if (Array.isArray(tiendas) && tiendas.length) {
@@ -745,6 +753,7 @@ async function cargarLista() {
   }
   pintarLista();
   pintarReembolsos();
+  if ($('historial-reembolsos').open) cargarHistorial();
 }
 
 // 'portal' no es un correo: es el canal de los apartados que hacen los socios desde el portal (#668).
@@ -931,6 +940,41 @@ function pintarLista() {
 $('actualizar').addEventListener('click', cargarLista);
 setInterval(() => { if (document.visibilityState === 'visible' && !$('dlg-cancelar').open && !$('dlg-mover').open && !$('dlg-rechazar').open && !$('dlg-validar').open && !$('dlg-resolver').open) cargarLista(); }, 60000);
 $('buscar-pedido').addEventListener('input', pintarLista);
+
+/* ---------- «Reembolsos» (#1118, R13c): todos los que la app ha pedido, solo para gerencia y solo para ver; se piden al abrir ---------- */
+
+let historial = null;   // null = todavía no se ha podido leer
+let topeHistorial = 0;
+const MOTIVO_REEMBOLSO = { faltante: 'Pieza no encontrada', cancelado: 'Gerencia canceló el pedido', tardio: 'El pago llegó con el pedido ya vencido o cancelado', duplicado: 'El cliente pagó dos veces' };
+const ESTADO_REEMBOLSO = { hecho: 'Mercado Pago lo aceptó ✓', pendiente: 'En proceso', fallido: 'No ha pasado: la app lo sigue intentando', resuelto: 'Marcado como resuelto: la tienda lo devuelve por su cuenta' };
+const historialHtml = (r) => `<div class="pedido">
+    <div class="cabeza"><span class="folio">P-${r.folio}</span><span><b>${escapar(r.cliente)}</b> · ${escapar(r.telefono)}</span></div>
+    <div class="vence${r.estado === 'fallido' ? ' urgente' : ''}"><b>${pesos(r.importe)}</b> · ${escapar(ESTADO_REEMBOLSO[r.estado] ?? r.estado)}</div>
+    <div>${r.motivo === 'faltante' ? `${escapar(r.nombre)} · ` : ''}${escapar(MOTIVO_REEMBOLSO[r.motivo] ?? r.motivo)}</div>
+    <div class="ubicacion">${fecha(r.creado_en)} · Pago de Mercado Pago ${escapar(r.pago_id)}</div>
+  </div>`;
+/** Con el mismo buscador que las demás listas. */
+function pintarHistorial() {
+  if (!historial) return;
+  const vistos = historial.filter((r) => coincide(r, $('buscar-pedido').value));
+  $('lista-historial').innerHTML = (vistos.map(historialHtml).join('') || `<p class="vacio">${historial.length ? 'Ningún reembolso coincide.' : 'Todavía no hay reembolsos.'}</p>`)
+    + (historial.length >= topeHistorial ? `<p class="nota">Solo se ven los ${topeHistorial} más recientes.</p>` : '');
+}
+async function cargarHistorial() {
+  try {
+    const r = await fetch('/api/pedidos/reembolsos');
+    const cuerpo = await r.json();
+    if (!r.ok) throw new Error(cuerpo.error);
+    historial = cuerpo.reembolsos;
+    topeHistorial = cuerpo.tope;
+    pintarHistorial();
+  } catch {
+    // Lo que ya se veía se queda: «Sin red» lo dice el aviso de la lista de arriba.
+    if (!historial) $('lista-historial').innerHTML = '<p class="aviso error">No se pudieron cargar los reembolsos. Toca «Actualizar».</p>';
+  }
+}
+$('historial-reembolsos').addEventListener('toggle', () => { if ($('historial-reembolsos').open) cargarHistorial(); });
+$('buscar-pedido').addEventListener('input', pintarHistorial);
 
 /* ---------- un reembolso que Mercado Pago no aceptó (#1118): gerencia lo devuelve por su cuenta ---------- */
 

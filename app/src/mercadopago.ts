@@ -73,6 +73,19 @@ export async function crearPreferencia(env: Env, p: {
   return null;
 }
 
+/** Solo códigos de Mercado Pago (letras, números y guion bajo): un texto libre podría traer un dato del cliente. */
+const codigoMP = (v: unknown) => (typeof v === 'string' && /^[a-z0-9_]{1,60}$/i.test(v) ? v : '');
+/**
+ * Por qué no pasó un pago (`status_detail`), al log: la página de Mercado Pago solo dice «No pudimos procesar tu pago» y sin este código no hay cómo
+ * saber qué corregir. Nunca el correo, la tarjeta, el monto ni el id.
+ */
+function anotarNoAprobado(p: Record<string, unknown> | null): void {
+  if (!p || (p.status !== 'rejected' && p.status !== 'cancelled')) return;
+  console.warn(JSON.stringify({
+    mensaje: 'Mercado Pago: pago no aprobado', estado: p.status, motivo: codigoMP(p.status_detail), medio: codigoMP(p.payment_method_id), real: p.live_mode === true,
+  }));
+}
+
 /**
  * El pago tal como lo ve Mercado Pago (del cuerpo de una notificación no se cree nada: R2). `'no_existe'` = 404, definitivo (lo que manda
  * el simulador del panel); `null` = no se pudo leer (red, tiempo, error de MP, cuerpo sin monto): quien llama pide que se reintente.
@@ -83,6 +96,7 @@ export async function leerPago(env: Env, pagoId: string): Promise<PagoMP | null 
   if (r.status === 404) return 'no_existe';
   try {
     const j = await r.json() as Record<string, unknown>;
+    anotarNoAprobado(j);
     // Sin monto numérico no hay pago que comparar: un NaN dejaría pasar `monto < total`.
     if (typeof j.transaction_amount === 'number' && Number.isFinite(j.transaction_amount)) {
       return {
@@ -108,6 +122,7 @@ export async function pagosAprobados(env: Env, pedidoId: string): Promise<string
   if (!r) return null;
   try {
     const j = await r.json() as { results?: unknown };
+    if (Array.isArray(j.results)) j.results.forEach(anotarNoAprobado);
     if (Array.isArray(j.results)) return j.results
       .filter((p: { id?: unknown; status?: unknown } | null) => p?.status === 'approved')
       .map((p: { id?: unknown }) => String(p.id ?? ''))
