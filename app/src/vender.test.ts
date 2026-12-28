@@ -553,6 +553,16 @@ test('bienvenida al socio (#1147): cierra con el grupo de WhatsApp de la sucursa
   assert.equal(new URL(enlaceCliente('4441234567', con)).searchParams.get('text'), con);   // el salto de línea viaja en el enlace
 });
 
+test('bienvenida al socio (#1265): dice su código para invitar, antes del grupo; con referidos cerrados no lo menciona', () => {
+  const invitacion = { codigo: 'DOL42K', alta: 5000, premio: 2500, minimo_compra: 15000 };
+  const grupo = { tienda: 'salk', nombre: 'Avenida Salk', url: 'https://eldolaron.com/g/salk/alta' };
+  const base = textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0 });
+  assert.equal(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0, invitacion, grupo }), base
+    + '\n\nTu código para invitar es DOL42K. Quien se una con él recibe 50 Dolarones, y con su primera compra de $150 o más en dinero ustedes dos reciben 25 Dolarones cada uno.'
+    + '\n\nNuestro grupo de Avenida Salk: https://eldolaron.com/g/salk/alta');
+  assert.equal(textoBienvenidaSocio({ numero: 42, nombre: 'Ana', regalo: 0, invitacion: null }), base);
+});
+
 test('chip de Mis ventas: umbrales de 6 h y 1 h, vencido por reloj, pago registrado y estados cerrados', () => {
   const ahora = Date.parse('2026-10-29T12:00:00.000Z');
   const vence = (ms: number) => new Date(ahora + ms).toISOString();
@@ -1647,4 +1657,15 @@ test('T3-08 (#1161): sin la migración 121 «Lo nuevo» de una sucursal ordena p
   assert.deepEqual(ids(await pedir('/api/vender?tienda=salk')), [b.id, a.id]);
   db.prepare("update existencia_tienda set unidades = unidades - 1, actualizado_en = ? where producto_id = ? and tienda = 'salk'").run(dia(3), a.id);
   assert.deepEqual(ids(await pedir('/api/vender?tienda=salk')), [a.id, b.id]);
+});
+
+test('#1261: con datos de pago y folio, el mensaje dice dónde pagar y con qué concepto; sin ellos queda igual', () => {
+  const pieza = { nombre: 'Blusa', codigo: 'ED-1', precio: 20000 };
+  const vence = '2026-12-30T20:00:00.000Z';
+  const antes = textoAvisoCliente(pieza, 'Ana', vence);
+  const con = textoAvisoCliente(pieza, 'Ana', vence, { folio: 12, datosPago: ' Banco de prueba\nCLABE 000000000000000000\nTitular de prueba ' });
+  assert.equal(con, antes.replace('Para pagar, escríbeme y te paso los datos de la tienda.',
+    'Para pagar, transfiere con el concepto P-12 a:\nBanco de prueba\nCLABE 000000000000000000\nTitular de prueba\nCuando pagues, mándame tu comprobante.'));
+  for (const datos of [{ folio: 12 }, { folio: 12, datosPago: null }, { folio: 12, datosPago: '  ' }, { datosPago: 'Banco de prueba' }])
+    assert.equal(textoAvisoCliente(pieza, 'Ana', vence, datos), antes);
 });

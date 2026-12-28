@@ -369,6 +369,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
   <div class="flota" id="panel-mas" hidden>
     <a href="/socios" id="alta-socios">Alta de socios</a>
     <a href="/bultos">Bultos</a>
+    <a href="/etiquetas-tienda" id="etiquetas-tienda" hidden>Etiquetas de esta tienda</a>
     <a href="/retos">Mis retos</a>
     <a href="/plano">Plano del local</a>
     <a href="/vender">Vender por WhatsApp</a>
@@ -605,6 +606,8 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
     <label><input type="radio" name="tipo-salida" value="retiro"> Retiro (caja fuerte, banco)</label>
     <label><input type="radio" name="tipo-salida" value="terminal"> Entra: pago de la terminal</label>
     <label><input type="radio" name="tipo-salida" value="recarga"> Entra: recarga de celular</label>
+    <label><input type="radio" name="tipo-salida" value="cambio"> Entra: dinero para cambio</label>
+    <label><input type="radio" name="tipo-salida" value="cambio_sale"> Sale: regresa el cambio</label>
   </div>
   <p class="nota" id="retiro-nota"></p>
   <label for="retiro-importe">Importe ($)</label>
@@ -1046,7 +1049,9 @@ async function contarAvisos() {
     // #1018: un renglón por entrega que gerencia recogió hoy y la caja aún no firma (la página vieja en caché no trae la lista: queda vacía).
     const entregas = recolecciones.map((x) => {
       const dif = x.diferencia ? ` · diferencia ${x.diferencia > 0 ? '+' : '−'}${pesos(Math.abs(x.diferencia))}` : '';
-      return { id: x.id, texto: `Gerencia recogió ${x.cortes} corte${x.cortes === 1 ? '' : 's'} · ${pesos(x.contado)}${dif}` };
+      const que = [[x.cortes, 'corte', 'cortes'], [x.retiros, 'retiro', 'retiros'], [x.cambios, 'cambio que regresa', 'cambios que regresan']]
+        .filter(([n]) => n > 0).map(([n, uno, varios]) => `${n} ${n === 1 ? uno : varios}`).join(' y ');
+      return { id: x.id, texto: `Gerencia recogió ${que} · ${pesos(x.contado)}${dif}` };
     });
     // #1041: personas de WhatsApp que eligieron esta tienda y esperan respuesta (la página vieja en caché no trae el número: queda en 0).
     const espera = whatsapp === 1 ? '💬 WhatsApp: una persona espera respuesta. Eligió esta tienda: contéstale desde el WhatsApp de la tienda. También puedes contestarle aquí: toca «Chat».'
@@ -1243,7 +1248,9 @@ const pintarCerrarSesion = (yo) => {
 // la del cajero que entro con su PIN (Issue #112).
 fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda, tienda_nombre }) => {
   pintarCerrarSesion({ usuario, cajero });
-  cuentaQueCobra = (cajero ?? usuario)?.correo ?? '';
+  // #1255: la computadora de caja sin cajero (bloqueada) no firma; si se sigue sin internet, manda el turno guardado.
+  if (cajero || !usuario?.roles?.includes('computadora')) cuentaQueCobra = (cajero ?? usuario)?.correo ?? '';
+  $('etiquetas-tienda').hidden = !tienda || tienda === 'soledad';   // #1260: en Soledad se imprimen en /etiquetas
   $('cola-revision').hidden = !['capturista', 'dueno'].some((r) => usuario?.roles?.includes(r));   // #1161: /admin es de captura; a la caja la regresaba aquí
   // La tienda y sus cajas las decide el servidor por la cuenta de esta computadora (#793). Una respuesta de una version
   // anterior del servidor no trae `cajas`: se queda la lista conocida.
@@ -3521,7 +3528,9 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     idCancelacion = crypto.randomUUID();
     const destino = d.cancelarLinea ? $(`form-linea-${d.cancelarLinea}`) : $('form-todo');
     const celda = d.cancelarLinea ? destino.firstElementChild : destino;
-    celda.innerHTML = d.cancelarLinea ? formularioPieza(d.cancelarLinea, Number(d.quedan), cuponPorcentaje, ticketAbierto.forma_pago, !!ticketAbierto.socio && ticketAbierto.dolarones_papel > 0) : formularioTodo(ticketAbierto.mayoreo ? null : cuponPorcentaje, ticketAbierto.forma_pago);   // #1134: la caja de mayoreo no se devuelve en cupón
+    const anticipo = (ticketAbierto.anticipo ?? 0) - (ticketAbierto.anticipo_devuelto ?? 0);   // #1252: lo que aún va en cupón
+    const pagado = ticketAbierto.total - ticketAbierto.dolarones - (ticketAbierto.anticipo ?? 0);
+    celda.innerHTML = d.cancelarLinea ? formularioPieza(d.cancelarLinea, Number(d.quedan), cuponPorcentaje, ticketAbierto.forma_pago, !!ticketAbierto.socio && ticketAbierto.dolarones_papel > 0, anticipo > 0) : formularioTodo(ticketAbierto.mayoreo ? null : cuponPorcentaje, ticketAbierto.forma_pago, anticipo, pagado);   // #1134: la caja de mayoreo no se devuelve en cupón
     destino.hidden = false;
     celda.querySelector('.motivo-cancelar').focus();
     return;
@@ -3801,17 +3810,28 @@ $('ticket-contenido').addEventListener('click', async (e) => {
 
 /** Qué entrega quien cancela. Un ticket mixto (#956) saca una parte del cajón y cancela la otra en la terminal.
  *  Con `forma_pago` (#1161) dice por dónde: el corte resta la tarjeta de la terminal y la transferencia de las transferencias, no del cajón. */
-const queDevolver = (c) => c.en_tarjeta !== undefined
+const queDevolver = (c) => c.cupon && !(c.dinero > 0) && c.en_tarjeta === undefined ? 'No sale dinero del cajón'   // #1252: todo era anticipo
+  : c.en_tarjeta !== undefined
   ? `Devuelve ${pesos(c.en_efectivo)} en efectivo y cancela ${pesos(c.en_tarjeta)} en la terminal`
   : c.dinero > 0 && c.forma_pago === 'tarjeta' ? `Cancela ${pesos(c.dinero)} en la terminal (no sale del cajón)`
   : c.dinero > 0 && c.forma_pago === 'transferencia' ? `Gerencia regresa ${pesos(c.dinero)} por transferencia (no sale del cajón)`
   : `Devuelve ${pesos(c.dinero)}${c.dinero > 0 && c.forma_pago === 'efectivo' ? ' en efectivo' : ''}`;
 
+/** #1252: el cupón del anticipo de un ticket cancelado; si no sale el papel, se reimprime desde el ticket. */
+async function imprimirCuponAnticipo(cupon, aviso) {
+  const ok = await imprimirVale(cupon);
+  pintarImpresora();
+  if (ok || enPractica()) return;
+  aviso.textContent += ' No se imprimió el cupón: ábrelo en el ticket con «Reimprimir cupón».';
+  aviso.style.color = '#D72B32';
+}
+
 /** Lo que sigue a una cancelacion enviada (pieza o ticket): aviso, ticket al dia, comprobante y existencias. */
 async function terminarCancelacion(r, cuerpo, { linea, cantidad, ticketId }) {
   const pieza = linea ? (cantidad > 1 ? 'las piezas' : 'la pieza') : 'las piezas';
   const texto = r.ok
-    ? `${linea ? 'Pieza cancelada' : 'Ticket cancelado'}. ${queDevolver({ dinero: cuerpo.devuelto ?? 0, en_efectivo: cuerpo.en_efectivo, en_tarjeta: cuerpo.en_tarjeta, forma_pago: cuerpo.forma_pago })} y regresa ${pieza} al anaquel.`
+    ? `${linea ? 'Pieza cancelada' : 'Ticket cancelado'}. ${queDevolver({ dinero: cuerpo.devuelto ?? 0, en_efectivo: cuerpo.en_efectivo, en_tarjeta: cuerpo.en_tarjeta, forma_pago: cuerpo.forma_pago, cupon: cuerpo.cupon })} y regresa ${pieza} al anaquel.`
+      + (cuerpo.cupon ? ` El anticipo regresa como cupón de ${dolares(cuerpo.cupon.importe)}: entrégalo al cliente.` : '')
       + (cuerpo.dolarones ? ` Los ${dolares(cuerpo.dolarones)} regresaron al socio o al mismo vale, con su vencimiento original.` : '')
     : (cuerpo.error ?? 'No se pudo cancelar.');
   if (ticketVisible(ticketId)) idCancelacion = null;
@@ -3827,6 +3847,7 @@ async function terminarCancelacion(r, cuerpo, { linea, cantidad, ticketId }) {
       aviso.textContent += ' No se pudo traer el ticket para imprimir el comprobante: ábrelo y usa «Imprimir comprobante».';
       aviso.style.color = '#D72B32';
     }
+    if (cuerpo.cupon) await imprimirCuponAnticipo(cuerpo.cupon, aviso);
   }
   await cargarTickets();
   await actualizarCorte();
@@ -3952,6 +3973,10 @@ async function mostrarSolicitudResuelta(s) {
     if (!ticket?.cancelada) return true;   // aprobada sin cancelar: no está hecha, no se imprime nada
     texto = `Gerencia aprobó la cancelación del ticket. ${queDevolver(comprobanteCancelacion(ticket))} y regresa las piezas al anaquel.`;
     color = '#1f7a4d';
+    if (ticket.cupon_cancelacion) {   // #1252
+      const impreso = reciente && impresoraLista() && await imprimirVale(ticket.cupon_cancelacion);
+      texto += impreso ? ' Cupón del anticipo impreso: entrégalo al cliente.' : ' El anticipo regresa como cupón: imprímelo en el ticket con «Reimprimir cupón».';
+    }
     if (reciente && impresoraLista()) {
       const ok = await imprimirDevolucion(comprobanteCancelacion(ticket));
       texto += ok ? ' Comprobante impreso: que lo firme el cliente y guárdalo con el corte.' : ` No se imprimió el comprobante (${errorImpresora() || 'impresora no conectada'}): ábrelo en el ticket con «Imprimir comprobante».`;
@@ -4176,7 +4201,7 @@ function pintarTipoSalida() {
   const tipo = tipoSalida();
   const gasto = tipo === 'gasto';
   const recarga = tipo === 'recarga';
-  $('retiro-titulo').textContent = tipo === 'terminal' || recarga ? 'Entra efectivo al cajón' : 'Sale efectivo del cajón';
+  $('retiro-titulo').textContent = tipo === 'terminal' || tipo === 'cambio' || recarga ? 'Entra efectivo al cajón' : 'Sale efectivo del cajón';
   for (const id of ['retiro-etiqueta-compania', 'retiro-compania']) $(id).hidden = !recarga;
   for (const id of ['retiro-etiqueta-motivo', 'retiro-motivo']) $(id).hidden = recarga;   // #976: la compañía es el motivo
   ocultarAprobacionRetiro();   // cambió el tipo: si hace falta aprobación el servidor la vuelve a pedir
@@ -4186,11 +4211,15 @@ function pintarTipoSalida() {
     ? 'Algo que se pagó con dinero del cajón (agua, limpieza, papelería). Hasta $100 no necesita aprobación; guarda el ticket de la compra.'
     : recarga
       ? 'El cliente paga la recarga en efectivo y la recarga se hace en la terminal: su comprobante es el de la terminal. Aquí solo se registra el efectivo que entró, para que el corte cuadre.'
+    : tipo === 'cambio'
+      ? 'Billetes o monedas que traen a la tienda para dar cambio. No es venta: el corte lo cuenta aparte. Cuéntalo frente a quien lo trae; se imprime un comprobante para firmar.'
+    : tipo === 'cambio_sale'
+      ? 'Regresa el dinero para cambio que entró a esta caja después de su último corte. No es un retiro. Se imprime un comprobante para que lo firme quien se lo lleva.'
     : tipo === 'terminal'
       ? 'Efectivo que entrega el titular de la terminal por las ventas con tarjeta. Cuéntalo frente a él; se imprime un comprobante para que lo firme.'
       : 'Dinero que se saca del cajón para guardarlo (caja fuerte, banco). Se imprime un comprobante para firmar.';
-  $('retiro-etiqueta-motivo').textContent = gasto ? 'En qué se gastó' : tipo === 'terminal' ? 'Nota (opcional)' : 'Motivo';
-  $('retiro-motivo').placeholder = gasto ? 'Garrafón de agua, jabón…' : tipo === 'terminal' ? 'Pago de la terminal' : 'Caja fuerte, depósito al banco…';
+  $('retiro-etiqueta-motivo').textContent = gasto ? 'En qué se gastó' : tipo === 'terminal' || tipo.startsWith('cambio') ? 'Nota (opcional)' : 'Motivo';
+  $('retiro-motivo').placeholder = gasto ? 'Garrafón de agua, jabón…' : tipo === 'terminal' ? 'Pago de la terminal' : tipo === 'cambio' ? 'Dinero para cambio' : tipo === 'cambio_sale' ? 'Regresa el cambio' : 'Caja fuerte, depósito al banco…';
 }
 document.querySelector('.tipo-salida').addEventListener('change', pintarTipoSalida);
 // Issue #600: avisa al dueño con una notificación push al celular (o por correo si no las tiene activas).
@@ -4241,14 +4270,14 @@ $('retiro-registrar').addEventListener('click', async () => {
   const importe = Math.round(Number($('retiro-importe').value || 0) * 100);
   const tipo = tipoSalida();
   const motivo = (tipo === 'recarga' ? $('retiro-compania') : $('retiro-motivo')).value.trim();
-  if (importe <= 0) { $('retiro-aviso').textContent = tipo === 'terminal' || tipo === 'recarga' ? 'Escribe cuánto entra al cajón.' : 'Escribe cuánto sale del cajón.'; return; }
+  if (importe <= 0) { $('retiro-aviso').textContent = tipo === 'terminal' || tipo === 'recarga' || tipo === 'cambio' ? 'Escribe cuánto entra al cajón.' : 'Escribe cuánto sale del cajón.'; return; }
   const categoria = $('retiro-categoria').value;
   if (tipo === 'gasto' && !categoria) { $('retiro-aviso').textContent = 'Elige una categoría.'; return; }
   if (!motivo && tipo === 'recarga') { $('retiro-aviso').textContent = 'Elige la compañía.'; return; }
-  if (!motivo && tipo !== 'terminal') { $('retiro-aviso').textContent = tipo === 'gasto' ? 'Escribe en qué se gastó.' : 'Escribe el motivo.'; return; }
+  if (!motivo && tipo !== 'terminal' && !tipo.startsWith('cambio')) { $('retiro-aviso').textContent = tipo === 'gasto' ? 'Escribe en qué se gastó.' : 'Escribe el motivo.'; return; }
   if (intentoRetiro && (intentoRetiro.importe !== importe || intentoRetiro.tipo !== tipo)) idRetiro = crypto.randomUUID();
   intentoRetiro = { importe, tipo };
-  const pidiendoPin = tipo === 'retiro' && !$('retiro-aprobacion').hidden;
+  const pidiendoPin = (tipo === 'retiro' || tipo === 'cambio_sale') && !$('retiro-aprobacion').hidden;
   if (pidiendoPin && !/^\d{6}$/.test($('retiro-pin').value)) { $('retiro-aviso').textContent = 'Escribe el PIN de 6 dígitos de quien aprueba.'; return; }
   $('retiro-registrar').disabled = true;
   try {
@@ -4277,6 +4306,8 @@ $('retiro-registrar').addEventListener('click', async () => {
       ? `Gasto de ${pesos(retiro.importe)} registrado.`
       : retiro.tipo === 'recarga' ? `Recarga de ${pesos(retiro.importe)} registrada.`
       : retiro.tipo === 'terminal' ? `Pago de la terminal de ${pesos(retiro.importe)} registrado. Que firme el comprobante.`
+      : retiro.tipo === 'cambio' ? `Dinero para cambio de ${pesos(retiro.importe)} registrado. Firmen el comprobante.`
+      : retiro.tipo === 'cambio_sale' ? `Regreso de cambio de ${pesos(retiro.importe)} registrado. Firmen el comprobante.`
       : `Retiro de ${pesos(retiro.importe)} registrado. Firmen el comprobante.`) + (falla ? ` ${falla.texto}` : '');
     $('aviso').style.color = falla && !falla.calmo ? '#D72B32' : '#1f7a4d';
     $('codigo').focus();
@@ -4438,6 +4469,8 @@ function pintarResultado(c) {
     ${renglon('+ Ventas en efectivo', pesos(c.efectivo_ventas))}
     ${c.entrada_terminal ? renglon('+ Pago de la terminal', pesos(c.entrada_terminal)) : ''}
     ${c.recargas ? renglon(`+ Recargas (${c.recargas_n})`, pesos(c.recargas)) : ''}
+    ${c.cambio_entra ? renglon('+ Dinero para cambio', pesos(c.cambio_entra)) : ''}
+    ${c.cambio_sale ? renglon('− Cambio que regresó', pesos(c.cambio_sale)) : ''}
     ${renglon('− Devoluciones', pesos(c.efectivo_devoluciones))}
     ${renglon('− Retiros', pesos(c.retiros))}
     ${renglon('− Gastos', pesos(c.gastos))}

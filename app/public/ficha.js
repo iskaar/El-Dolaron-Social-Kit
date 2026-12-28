@@ -201,10 +201,49 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
       : pieza.por_aprobar ? 'Capturada en entrenamiento: gerencia la completa y la aprueba en Inventario › Revisar › «Por aprobar».'
       : 'Esta pieza aún no está lista: corrígela en Inventario › Revisar.';
     $('guardar-correccion').disabled = $('cancelar-correccion').disabled = guardando;
+    pintarTexto();
     $('foto').hidden = !pieza.tiene_foto;
     $('sin-foto').hidden = !!pieza.tiene_foto;
     if (pieza.tiene_foto) { $('foto').src = `/api/foto/${pieza.id}?v=${encodeURIComponent(pieza.actualizado_en)}${verTienda ? '&propia=1' : ''}`; $('foto').alt = pieza.nombre; }
     pintarDosFotos();
+  }
+
+  // #723: la descripción. Gerencia la aprueba o la escribe; los demás solo leen la aprobada. Una página vieja en caché no trae los nodos.
+  const aprobada = () => (['ia', 'persona'].includes(pieza.descripcion_estado) ? pieza.descripcion : '');
+  const datosDe = (p) => (p.caracteristicas ? JSON.parse(p.caracteristicas) : []);   // #891
+  function pintarTexto() {
+    if (!$('texto-pieza')) return;
+    const datosAprobados = ['ia', 'persona'].includes(pieza.caracteristicas_estado) ? datosDe(pieza) : [];
+    $('texto-pieza').hidden = !puedePrecio && !aprobada() && !datosAprobados.length;
+    $('texto-form').hidden = !puedePrecio;
+    $('texto-lectura').hidden = puedePrecio;
+    $('texto-lectura').textContent = [aprobada(), ...datosAprobados.map((d) => `• ${d}`)].filter(Boolean).join('\n');
+    const borrador = [pieza.descripcion_estado, pieza.caracteristicas_estado].includes('borrador');
+    $('texto-estado').textContent = !puedePrecio ? '' : borrador ? 'Borrador de la IA: el cliente no lo ve hasta que lo apruebes.'
+      : aprobada() ? 'Aprobada: la ve el cliente. Déjala vacía para quitarla.' : 'Sin descripción. Puedes escribirla.';
+    $('texto-guardar').textContent = borrador ? 'Aprobar descripción' : 'Guardar descripción';
+    // Repintar no pisa lo que se está escribiendo: la caja solo se llena cuando cambia la pieza o su texto guardado.
+    const de = `${pieza.id}|${pieza.descripcion ?? ''}|${pieza.caracteristicas ?? ''}`;
+    if ($('texto-descripcion').dataset.de !== de) {
+      $('texto-descripcion').dataset.de = de;
+      $('texto-descripcion').value = pieza.descripcion ?? '';
+      $('texto-datos').value = datosDe(pieza).join('\n');
+    }
+  }
+  async function guardarTexto(e) {
+    e.preventDefault();
+    if (!pieza || !puedePrecio) return;
+    const { id } = pieza, visto = pieza.descripcion ?? '', texto = $('texto-descripcion').value.trim();
+    $('texto-guardar').disabled = true;
+    try {
+      const datos = $('texto-datos').value.split('\n').map((d) => d.trim()).filter(Boolean);
+      const r = await api('/api/cm/descripciones/revisar', { piezas:[{ id, visto, texto, datos, datos_visto:datosDe(pieza) }] });
+      if (r.fallas.length) throw new Error(r.fallas[0].error);
+      const { pieza: nueva } = await api(`/api/piezas/${id}`);
+      const { descripcion, descripcion_estado, caracteristicas, caracteristicas_estado } = nueva;
+      if (pieza?.id === id) { Object.assign(pieza, { descripcion, descripcion_estado, caracteristicas, caracteristicas_estado }); pintar(); }
+      mensaje(texto ? 'Descripción aprobada.' : 'Descripción quitada.');
+    } catch (error) { mensaje(error.message, 'error'); } finally { $('texto-guardar').disabled = false; }
   }
 
   /** #513: la pieza tiene la foto de la tienda y una oficial. Una página vieja en caché no trae los nodos: queda como antes. */
@@ -454,6 +493,7 @@ export function crearFicha({ mensaje, alAbrir = () => {}, confirmar = (texto) =>
   });
   if (globalThis.document?.addEventListener) document.addEventListener('visibilitychange', () => { if (document.hidden) void cerrarCamaraUpc(); });
   $('corregir').addEventListener('submit', (e) => { e.preventDefault(); void guardarCorreccion(); });
+  $('texto-form')?.addEventListener('submit', guardarTexto);
   $('foto').addEventListener('error', () => { $('foto').hidden = true; $('sin-foto').hidden = false; });
 
   return {

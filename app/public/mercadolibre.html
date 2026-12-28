@@ -389,8 +389,8 @@ function formularioConfig() {
       } else mensaje.textContent = textoError(r, 'No se pudo guardar.');
     },
   },
-  h('label', { htmlFor: 'cfg-descuento' }, 'Descuento bajo el precio de referencia de ML (%, mínimo 20)', descuento),
-  h('label', { htmlFor: 'cfg-pct' }, 'Recargo sobre el precio de tienda, si ML no da referencia (%)', pct),
+  h('label', { htmlFor: 'cfg-descuento' }, 'Descuento bajo la referencia de ML o, sin ella, bajo el precio de lista (%, mínimo 20)', descuento),
+  h('label', { htmlFor: 'cfg-pct' }, 'Recargo sobre el precio de tienda, solo si no hay precio de lista (%)', pct),
   h('label', { htmlFor: 'cfg-tipo' }, 'Tipo de publicación', tipo),
   guardar, mensaje);
 }
@@ -402,7 +402,7 @@ function pintarBanner() {
   $('banner').replaceChildren(...(n > 0 ? [h('div', { class: 'banner-conflicto' },
     h('span', { class: 'icono', 'aria-hidden': 'true' }, '⚠'),
     h('div', {},
-      h('b', {}, 'Se vendió en Mercado Libre una pieza que ya no había en tienda: cancela esa venta en Mercado Libre y avisa al comprador.'),
+      h('b', {}, 'Se vendió en Mercado Libre una pieza que ya no había en Soledad: en Avisos se puede pedir a otra tienda; si ninguna la tiene, cancela la venta y avisa al comprador.'),
       h('div', { class: 'nota', style: 'margin-top:4px' },
         `${n} venta${n === 1 ? '' : 's'} por resolver; se marcan abajo en «Ventas en Mercado Libre».`)))] : []));
 }
@@ -417,6 +417,8 @@ function fechaLegible(iso) {
 }
 
 function infoVenta(v) {
+  if (v.regreso === 'pendiente') return ['mal', '⚠', 'Cancelada: esperando que regrese el paquete'];
+  if (v.regreso === 'confirmado') return ['neutro', '↩', 'El paquete regresó'];
   if (v.estado === 'cancelada') return ['neutro', '✖', 'Cancelada'];
   if (v.estado === 'descontada' && v.conflicto) return ['mal', '⚠', 'Pagada, sin pieza en tienda'];
   if (v.estado === 'descontada') return ['ok', '✔', 'Pagada y descontada de la tienda'];
@@ -523,13 +525,23 @@ function filaVenta(v, conGuia = false) {
       h('div', { class: 'meta' }, `${v.cantidad} ${v.cantidad === 1 ? 'pieza' : 'piezas'} · ${fechaLegible(v.recibido_en)} · Orden ${v.order_id}`),
       h('span', { class: `insignia ${clase}` }, `${icono} ${texto}`),
       conflicto
-        ? h('div', { class: 'error-texto' }, '⚠ Ya no había esta pieza en tienda: cancela la venta en Mercado Libre y avisa al comprador.')
+        ? h('div', { class: 'error-texto' }, '⚠ Ya no había esta pieza en Soledad: pídela a otra tienda en Avisos o, si ninguna la tiene, cancela la venta y avisa al comprador.')
         : v.atendida_en && v.estado !== 'cancelada'
           ? h('div', { class: 'nota', style: 'margin-top:4px' }, `✔ Atendida en Avisos: ${fechaLegible(v.atendida_en)}`)
         : (v.estado === 'descontada' && !v.conflicto && reciente
           ? h('div', { class: 'nota', style: 'margin-top:4px' }, '📦 Saca la pieza del piso de venta y empácala.') : null),
-      conGuia && v.estado === 'descontada' ? accionesGuia(v.order_id) : null),
+      conGuia && v.estado === 'descontada' ? accionesGuia(v.order_id) : null,
+      // #1262: lo pendiente, y la devolución de una venta que Mercado Libre no canceló.
+      v.regreso === 'pendiente' || (v.estado === 'descontada' && v.descontado > 0)
+        ? h('button', { class: 'boton', type: 'button', style: 'margin-top:6px', onclick: () => paqueteVolvio(v) }, 'El paquete volvió') : null),
     v.permalink ? h('a', { class: 'boton', href: v.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null);
+}
+
+async function paqueteVolvio(v) {
+  if (!confirm(`¿Ya tienes ${v.producto.codigo ?? 'la pieza'} en la tienda? Vuelve a la existencia y puede volver a venderse. Si llegó dañada o usada, cambia antes su grado en Inventario. Esto no reembolsa nada: el dinero se maneja en Mercado Libre.`)) return;
+  const r = await api(`/api/avisos/ml/${encodeURIComponent(v.order_id)}/${encodeURIComponent(v.ml_item_id)}/regreso`, { metodo: 'POST' });
+  if (!r.ok) alert(r.datos?.error ?? 'No se pudo registrar. Intenta de nuevo.');
+  await cargarVentas(true);
 }
 
 function pintarVentas() {

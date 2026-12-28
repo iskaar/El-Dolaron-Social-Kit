@@ -8,7 +8,7 @@
  */
 
 import { dolaronesGanados, MINIMO_REGALO } from '../public/venta.js';
-import { MINIMO_COMPRA, D_PREMIO, pendienteDe, sentenciasDeLiberacion } from './referidos.ts';
+import { MINIMO_COMPRA, D_PREMIO, D_ALTA, pendienteDe, sentenciasDeLiberacion, programaActivo, revisarCodigo, sentenciasDeAlta, codigoReferido } from './referidos.ts';
 import { TIENDAS, esTienda } from './cuentas.ts';
 import { registrarConsentimiento } from './bienvenida-whatsapp.ts';
 
@@ -206,6 +206,13 @@ export async function socioConSaldo(env: Env, cliente: FilaCliente) {
 export const grupoDeAlta = (tienda: string) =>
   esTienda(tienda) ? { tienda, nombre: TIENDAS[tienda].nombre, url: `https://eldolaron.com/g/${tienda}/alta` } : null;
 
+/** #1265: el alta de la tienda acepta y muestra códigos de referido con el programa abierto y la promoción iniciada, como el portal. */
+export const referidosEnCaja = (env: Env) => programaActivo(env) && promocionIniciada(env, new Date());
+
+/** Lo que la bienvenida dice del código del socio nuevo; null con el programa cerrado. */
+const invitacionDe = (env: Env, numero: number) => referidosEnCaja(env)
+  ? { codigo: codigoReferido(numero), alta: D_ALTA, premio: D_PREMIO, minimo_compra: MINIMO_COMPRA } : null;
+
 /**
  * Alta en la tienda, por alguien con sesion en la caja. Reintentar con el mismo id devuelve el mismo socio.
  * `tienda` es la de la cuenta de Access (tiendaDe), nunca la del navegador: solo decide el grupo de la bienvenida.
@@ -235,27 +242,47 @@ export async function registrarSocio(request: Request, env: Env, autor: string, 
   // #1150: el cliente aceptó la bienvenida automática por WhatsApp; null = no aceptó, no está configurada o falta la migración 106.
   const conBienvenida = (clienteId: string) =>
     cuerpo.acepta_whatsapp === true && grupo ? registrarConsentimiento(env, clienteId, tienda, autor) : Promise.resolve(null);
-  if (previo) return json({ ...await socioConSaldo(env, previo), prueba_llegada: await emitirPruebaAlta(env, id, autor, new Date()),
-    llegada_pendiente: await llegadaPendiente(env, id), grupo, bienvenida: await conBienvenida(previo.id) });
+  const reintento = async (socio: FilaCliente) => json({ ...await socioConSaldo(env, socio), invitacion: invitacionDe(env, socio.numero),
+    prueba_llegada: await emitirPruebaAlta(env, id, autor, new Date()),
+    llegada_pendiente: await llegadaPendiente(env, id), grupo, bienvenida: await conBienvenida(socio.id) });
+  if (previo) return reintento(previo);
   const mismoTelefono = await leer('telefono', telefono);
   if (mismoTelefono) return json({ error: `Ese telefono ya es el socio #${mismoTelefono.numero}.` }, 409);
 
   const ahora = new Date();
   const ahoraIso = ahora.toISOString();
+  // #1265: mismo código y mismas reglas que el portal (revisarCodigo). Rechazado: no se crea nada y la cajera puede quitarlo.
+  // La tienda no tiene sesión SMS: uid vacío; el código propio lo corta el teléfono.
+  const codigo = String(cuerpo.referido_codigo ?? '').trim();
+  let referido: { referenteId: string | null } | null = null;
+  if (codigo) {
+    if (!referidosEnCaja(env)) return json({ error: 'Los referidos todavía no están disponibles. Quita el código para registrarte.' }, 400);
+    const revision = await revisarCodigo(env, codigo, { uid: '', telefono }, ahora);
+    if (!revision.ok) return json({ error: revision.error }, revision.status);
+    referido = revision;
+  }
   // El alta presencial no acredita una llegada ni asigna un premio. #109
   // exige que personal registre la llegada con la ruta dedicada.
   try {
-    await env.DB.prepare(
+    // Con código, socio + referido + 50 D van juntos: si el tope se llenó entre tanto, no queda nada a medias.
+    await env.DB.batch([env.DB.prepare(
         `insert into clientes (id, numero, nombre, telefono, correo, bases_version, bases_aceptadas_en, registrado_por, creado_en)
          select ?, coalesce(max(numero), 0) + 1, ?, ?, ?, ?, ?, ?, ? from clientes`,
-      ).bind(id, nombre, telefono, correo, env.BASES_APROBADAS_VERSION, ahoraIso, autor, ahoraIso).run();
+      ).bind(id, nombre, telefono, correo, env.BASES_APROBADAS_VERSION, ahoraIso, autor, ahoraIso),
+      ...(referido ? sentenciasDeAlta(env, { nuevoId: id, referenteId: referido.referenteId, ahora, autor }) : [])]);
   } catch (error) {
+    // La otra petición del mismo alta ganó la carrera: es un reintento, sin segundo premio.
+    const ganado = await leer('id', id);
+    if (ganado) return reintento(ganado);
     if (String(error).includes('clientes.telefono')) return json({ error: 'Ese telefono ya es socio.' }, 409);
+    if (/tope de referidos|tope del piloto/.test(String(error)))
+      return json({ error: 'Ese código ya llegó a su límite de referidos. Quítalo para registrarte sin él.' }, 409);
     throw error;
   }
 
   const socio = (await leer('id', id))!;
   return json({ ...(await socioConSaldo(env, socio)), regalo: 0, regalo_vence: null,
+    referido_otorgado: referido ? D_ALTA : 0, invitacion: invitacionDe(env, socio.numero),
     prueba_llegada: await emitirPruebaAlta(env, id, autor, ahora), llegada_pendiente: await llegadaPendiente(env, id), grupo, bienvenida: await conBienvenida(id) }, 201);
 }
 

@@ -26,11 +26,14 @@ function leerCursor(valor: string | null): Cursor | null {
 }
 const cursorDe = (p: { creado_en: string; fila: number }) => `${p.creado_en}~${p.fila}`;
 
+/** #891: los datos aprobados de una pieza con portada aprobada: con eso /vender manda la tarjeta de características como segunda imagen. */
+const DATOS_TARJETA = `case when p.caracteristicas_estado in ('ia', 'persona') and p.portada_estado = 'lista' then p.caracteristicas else '' end as caracteristicas`;
 interface Pieza {
   fila: number; id: string; codigo: string; nombre: string; descripcion_venta: string; marca: string; talla: string | null;
   categoria: string; precio: number; precio_lista: number; estado_fisico: string; creado_en: string;
   recorte_estado: string | null; recorte_revision: string | null; oficial_primero: number; elegible: number; llegada?: string;
   en_soledad: number; sucursales: string | null; a_la_venta: number;
+  caracteristicas?: string;
 }
 interface Interesado {
   id: string; producto_id: string; cliente: string; telefono: string; nota: string;
@@ -79,7 +82,7 @@ async function recorrer(env: Env, f: Filtros): Promise<{ piezas: Pieza[]; siguie
   for (let tramo = 0; tramo < 10 && piezas.length < PAGINA; tramo++) {
     const { results } = await env.DB.prepare(`select p.rowid as fila, p.id, p.codigo, p.nombre, p.descripcion_venta, p.marca,
         p.talla, p.categoria, p.precio, p.precio_lista, p.estado_fisico, p.creado_en,
-        p.recorte_estado, p.recorte_revision, ${OFICIAL_PRIMERO} as oficial_primero, ${COLUMNAS_UBICACION}, ${sucursal ? `${colSuc} as llegada,` : ''}
+        p.recorte_estado, p.recorte_revision, ${OFICIAL_PRIMERO} as oficial_primero, ${DATOS_TARJETA}, ${COLUMNAS_UBICACION}, ${sucursal ? `${colSuc} as llegada,` : ''}
         ${enSoledadCompartida ? '1' : `(${filtroElegible})`} as elegible
       ${sucursal ? `from existencia_tienda e indexed by ${llegada ? 'existencia_tienda_llegada' : 'existencia_tienda_cambios'} join productos p on p.id = e.producto_id
       where e.tienda = ? and e.unidades > 0 and p.propietario = 'dolaron' and p.sin_inventario = 0 and p.destino = 'etiqueta'
@@ -117,12 +120,13 @@ async function aTarjetas(env: Env, piezas: Pieza[], correo: string, revendedora:
     where i.producto_id in (${piezas.map(() => '?').join(',')}) and i.estado = 'abierto' and i.creado_en >= ?
     order by i.creado_en, i.rowid`).bind(...piezas.map((p) => p.id), desdeInteresados())
     .all<{ producto_id: string; cliente: string; vendedora: string; vendedora_nombre: string; creado_en: string }>()).results : [];
-  return piezas.map(({ fila, elegible, recorte_estado, recorte_revision, oficial_primero, en_soledad, sucursales, a_la_venta, llegada, ...p }) => {
+  return piezas.map(({ fila, elegible, recorte_estado, recorte_revision, oficial_primero, en_soledad, sucursales, a_la_venta, llegada, caracteristicas, ...p }) => {
     // #575: una revendedora ve la posicion en la cola, no los clientes ni las vendedoras ajenas.
     const cola = interesados.filter((i) => i.producto_id === p.id).map(({ producto_id, ...i }) =>
       revendedora && i.vendedora !== correo ? { ...i, cliente: '', vendedora: '', vendedora_nombre: 'Otra vendedora' } : i);
     return { ...p, tiendas: tiendasDe({ en_soledad, sucursales }), foto: !oficial_primero && recorte_estado === 'listo' && recorte_revision === 'ok'
-      ? `/api/recortes/${p.id}/imagen` : `/api/foto/${p.id}`, interesados: cola.length, cola, ...(motivos ? { motivo: motivos.get(p.id) } : {}) };
+      ? `/api/recortes/${p.id}/imagen` : `/api/foto/${p.id}`, interesados: cola.length, cola,
+      ...(caracteristicas ? { caracteristicas: JSON.parse(caracteristicas) } : {}), ...(motivos ? { motivo: motivos.get(p.id) } : {}) };
   });
 }
 
@@ -222,7 +226,7 @@ async function disponibles(env: Env, codigos: string[], tienda: Tienda, comparti
     : 'exists (select 1 from existencia_tienda e where e.producto_id = p.id and e.tienda = ? and e.unidades > 0)';
   const otra = compartida ? compartidaEn(tienda) : null;
   return (await env.DB.prepare(`select p.rowid as fila, p.id, p.codigo, p.nombre, p.descripcion_venta, p.marca, p.talla, p.categoria, p.precio, p.precio_lista,
-      p.estado_fisico, p.creado_en, p.recorte_estado, p.recorte_revision, ${OFICIAL_PRIMERO} as oficial_primero, ${COLUMNAS_UBICACION}, 1 as elegible
+      p.estado_fisico, p.creado_en, p.recorte_estado, p.recorte_revision, ${OFICIAL_PRIMERO} as oficial_primero, ${DATOS_TARJETA}, ${COLUMNAS_UBICACION}, 1 as elegible
     from productos p where p.codigo in (${codigos.map(() => '?').join(',')}) and ${VENDIBLE} and ${hay}${otra ? ` and ${otra.sql}` : ''}`)
     .bind(...codigos, ...(tienda === TIENDA_CENTRAL ? [] : [tienda]), ...(otra?.args ?? [])).all<Pieza>()).results;
 }

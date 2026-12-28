@@ -14,10 +14,11 @@
  * - Dinero en centavos MXN; a ML se manda en pesos.
  */
 
+import { nombreTienda } from './avisos-pedidos.ts';
 import { correoADuenos } from './avisos.ts';
 import { pushADuenos, pushATienda } from './push.ts';
 import { TIENDA_CENTRAL, puedeEditarInventario, type Usuario } from './cuentas.ts';
-import { sugerirAtributos, base64, pesosDeLista, precioPorNombre, tieneLlaveGemini } from './analisis.ts';
+import { sugerirAtributos, base64 } from './analisis.ts';
 import { tallaUs, TALLAS_ADULTO, TALLAS_CALZADO_ADULTO, TALLAS_CALZADO_NINO } from '../public/tallas.js';
 import { delDia, hoyTienda } from './reportes.ts';
 import { dimensionesImagen, mejorarFotoOficial } from './imagenes-upc.ts';
@@ -334,6 +335,7 @@ async function perfilML(env: Env): Promise<{ id: string; nickname: string; usaFa
 interface Pieza {
   id: string; codigo: string | null; nombre: string; categoria: string; marca: string; precio: number; precio_lista: number;
   estado_fisico: string; stock: number; destino: string; sin_inventario: number; estado_analisis: string; foto_key: string;
+  descripcion?: string; descripcion_estado?: string | null;
   talla: string | null; upc: string | null; existencia_confirmada_en: string | null; portada_estado: string | null;
   para?: string | null;   // para quien es la prenda (#1204); el lote no lo lee: no publica ropa
 }
@@ -366,7 +368,7 @@ const faltaPiso = (stock: number, confirmada: string | null | undefined, verbo: 
 async function piezaPublicable(env: Env, id: string): Promise<{ ok: true; pieza: Pieza } | { ok: false; status: number; error: string }> {
   if (!ID_PIEZA.test(id)) return { ok: false, status: 404, error: 'La pieza no existe.' };
   const p = await env.DB.prepare(
-    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado, para
+    `select id, codigo, nombre, categoria, marca, precio, coalesce(precio_lista, 0) as precio_lista, estado_fisico, stock, destino, sin_inventario, estado_analisis, foto_key, talla, upc, existencia_confirmada_en, portada_estado, para, descripcion, descripcion_estado
      from productos where id = ?`,
   ).bind(id).first<Pieza>();
   if (!p) return { ok: false, status: 404, error: 'La pieza no existe.' };
@@ -493,6 +495,10 @@ export function evaluarPrecioLoteML(
   return { aplica: true, conComision, precioBase: conComision, ajustadoAMinimo: false };
 }
 
+/** $80–$99 sube a $100 (#1076). */
+const subirAlObjetivo = (precio: number) =>
+  (precio >= ML_PRECIO_OBJETIVO_MINIMO - ML_TOLERANCIA_SUBIDA_MINIMO && precio < ML_PRECIO_OBJETIVO_MINIMO ? ML_PRECIO_OBJETIVO_MINIMO : precio);
+
 /**
  * Precio ML para publicación tradicional (#1067, #1076): usa precio real de mercado (`precio_lista - descuento`)
  * o respaldo (`precio + ml_pct`), ajusta a $100 si queda a ≤ $20 del mínimo, evita bandas muertas y asegura neto ≥ 60 %.
@@ -517,11 +523,7 @@ export function precioTradicionalReal(
       ? precioDesdeReferencia(params.precioLista, cfg.ml_descuento_referencia)
       : precioML(params.precioTienda, cfg.ml_pct),
   );
-  if (params.precioLista > 0
-      && precio >= ML_PRECIO_OBJETIVO_MINIMO - ML_TOLERANCIA_SUBIDA_MINIMO
-      && precio < ML_PRECIO_OBJETIVO_MINIMO) {
-    precio = ML_PRECIO_OBJETIVO_MINIMO;
-  }
+  if (params.precioLista > 0) precio = subirAlObjetivo(precio);
   let neto = estimarNetoML(precio, { categoria: params.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto;
   const pisoNeto = params.precioTienda > 0 ? Math.round(params.precioTienda * 0.6) : 0;
   let pasos = 0;
@@ -531,6 +533,28 @@ export function precioTradicionalReal(
     pasos++;
   }
   return { precio, neto, origen };
+}
+
+type PiezaConPrecio = { precio: number; precio_lista: number; categoria: string; estado_fisico: string };
+type ConfigPrecio = { ml_pct: number; ml_tipo_publicacion: string; ml_descuento_referencia: number };
+
+/**
+ * El precio que se propone al publicar, el mismo para una pieza y para el lote (#1254). Con referencia de catálogo (#871) manda ella;
+ * sin referencia, `precioTradicionalReal`: lista − %, y tienda + % solo si no hay precio de lista.
+ * El de lista es de una pieza nueva: una usada (#561) sale de tienda + %.
+ */
+export function precioPropuesto(p: PiezaConPrecio, cfg: ConfigPrecio, referencia?: number | null): number {
+  if (p.estado_fisico === 'danado') return precioML(p.precio, cfg.ml_pct);
+  if (referencia) return subirAlObjetivo(precioDesdeReferencia(referencia, cfg.ml_descuento_referencia));
+  return precioTradicionalReal({ precioTienda: p.precio, precioLista: p.precio_lista, categoria: p.categoria }, cfg).precio;
+}
+
+/** De dónde sale el precio propuesto cuando no hay referencia de catálogo, para decírselo a gerencia. */
+function origenSinReferencia(p: PiezaConPrecio, cfg: ConfigPrecio): string {
+  const deLista = p.precio_lista > 0 && p.estado_fisico !== 'danado';
+  const simple = deLista ? precioDesdeReferencia(p.precio_lista, cfg.ml_descuento_referencia) : precioML(p.precio, cfg.ml_pct);
+  return (deLista ? `del de lista − ${cfg.ml_descuento_referencia} %` : `del de tienda + ${cfg.ml_pct} %`)
+    + (precioPropuesto(p, cfg) !== simple ? ', ajustado por el mínimo de $100, la banda de envío o el neto mínimo' : '');
 }
 
 /**
@@ -581,6 +605,11 @@ interface FilaPublicacion {
   permalink: string; ultimo_error: string; publicado_en: string; actualizado_en: string;
 }
 
+// #1266: la pieza pasó a grado B pero su publicación salió como «nuevo» (usada = 0).
+const AVISO_POR_PAUSAR = 'La pieza pasó a grado B y sigue publicada como nueva: se pausa sola. Si no cambia, páusala en Mercado Libre.';
+const AVISO_PAUSADA_B = 'Pausada: la pieza pasó a grado B y estaba publicada como nueva. Para venderla como «Usado», finaliza esta publicación en Mercado Libre y usa «Volver a publicar».';
+const nuevaDeGradoB = (f: { estado_fisico?: string; usada?: number | null }) => f.estado_fisico === 'danado' && !f.usada;
+
 const leerPublicacion = (env: Env, productoId: string) => env.DB.prepare(
   `select producto_id, ml_item_id, estado, precio_ml, categoria_id, permalink, ultimo_error, publicado_en, actualizado_en
    from ml_publicaciones where producto_id = ?`,
@@ -615,7 +644,7 @@ const contarConflictos = async (env: Env) => (await env.DB.prepare(
 async function listarVentas(env: Env, url: URL): Promise<Response> {
   const pagina = Math.max(1, Math.floor(Number(url.searchParams.get('pagina') ?? 1)) || 1);
   const { results } = await env.DB.prepare(
-    `select v.order_id, v.ml_item_id, v.cantidad, v.descontado, v.estado, v.conflicto, v.recibido_en, v.atendida_en,
+    `select v.order_id, v.ml_item_id, v.cantidad, v.descontado, v.estado, v.conflicto, v.recibido_en, v.atendida_en, v.regreso,
             v.producto_id, p.codigo, p.nombre, p.marca, p.precio, m.permalink
      from ml_ventas v left join productos p on p.id = v.producto_id left join ml_publicaciones m on m.producto_id = v.producto_id
      order by v.recibido_en desc, v.order_id desc, v.ml_item_id
@@ -628,6 +657,7 @@ async function listarVentas(env: Env, url: URL): Promise<Response> {
       cantidad: f.cantidad, descontado: f.descontado, estado: f.estado, conflicto: f.conflicto,
       recibido_en: f.recibido_en, permalink: f.permalink ?? '',
       atendida_en: f.atendida_en ?? '',   // #1161: ya marcada en /avisos
+      regreso: f.regreso,   // #1262
     })),
     pendientes_conflicto: await contarConflictos(env),
     hay_mas: results.length > 50,
@@ -815,7 +845,7 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
   const { results } = await env.DB.prepare(
     `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, p.estado_fisico, p.stock, p.existencia_confirmada_en,
             m.producto_id as m_id, m.ml_item_id, m.estado, m.precio_ml, m.permalink, m.ultimo_error, m.actualizado_en,
-            m.visitas_7d, m.visitas_actualizado_en, m.sub_status, m.tags,
+            m.visitas_7d, m.visitas_actualizado_en, m.sub_status, m.tags, m.usada,
             (select coalesce(sum(v.cantidad), 0) from ml_ventas v
               where v.ml_item_id = m.ml_item_id and v.estado <> 'cancelada' and v.recibido_en >= ?) as ventas_7d
      from productos p left join ml_publicaciones m on m.producto_id = p.id
@@ -833,7 +863,7 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
       existencia_confirmada_en: f.existencia_confirmada_en,
       publicacion: f.m_id === null ? null : {
         ml_item_id: f.ml_item_id, estado: f.estado, precio_ml: f.precio_ml, permalink: f.permalink,
-        ultimo_error: f.ultimo_error, actualizado_en: f.actualizado_en,
+        ultimo_error: f.ultimo_error || (f.estado === 'activa' && nuevaDeGradoB(f) ? AVISO_POR_PAUSAR : ''), actualizado_en: f.actualizado_en,
         // #637: null = aun sin lectura de ML (distinto de 0 visitas).
         visitas_7d: f.visitas_7d, visitas_actualizado_en: f.visitas_actualizado_en, ventas_7d: f.ventas_7d,
         sub_status: f.sub_status ? String(f.sub_status).split(',') : [], tags: tagsDe(f.tags),
@@ -1448,17 +1478,20 @@ async function preparar(env: Env, id: string, request: Request): Promise<Respons
     const catalogo = p.categoria !== 'ropa' && !usado ? await candidatosCatalogo(env, enCatalogo || consulta) : null;
 
     // #871: con un producto de catalogo seguro (el unico candidato) el precio sale de la referencia de ML;
-    // con varios, el cliente la pide al elegir uno (GET /api/ml/referencia). Sin referencia: tienda + ml_pct, al peso.
-    const respaldo = precioML(p.precio, ml_pct);
+    // con varios, el cliente la pide al elegir uno (GET /api/ml/referencia). Sin referencia: la regla de `precioPropuesto` (#1254).
+    const cfg = { ml_pct, ml_tipo_publicacion, ml_descuento_referencia };
+    const respaldo = precioPropuesto(p, cfg);
     const unico = catalogo?.candidatos.length === 1 ? catalogo.candidatos[0].id : '';
     const referencia = unico ? await referenciaCatalogo(env, unico) : null;
-    const precio = referencia ? precioDesdeReferencia(referencia.centavos, ml_descuento_referencia) : respaldo;
+    const precio = referencia ? precioPropuesto(p, cfg, referencia.centavos) : respaldo;
     if (!referencia) {
       avisos.push(catalogo && catalogo.candidatos.length > 1
-        ? `Elige el producto del catálogo para tomar su precio de referencia; mientras, el precio sale del de tienda + ${ml_pct} %.`
-        : `Mercado Libre no dio precio de referencia; el precio sale del de tienda + ${ml_pct} %. Revísalo con «Ver precios».`);
+        ? `Elige el producto del catálogo para tomar su precio de referencia; mientras, el precio sale ${origenSinReferencia(p, cfg)}.`
+        : `Mercado Libre no dio precio de referencia; el precio sale ${origenSinReferencia(p, cfg)}. Revísalo con «Ver precios».`);
     }
-    if (p.precio > 0 && Math.round(referencia ? (referencia.centavos * (100 - ml_descuento_referencia)) / 100 : (p.precio * (100 + ml_pct)) / 100) < PRECIO_MINIMO) {
+    const conDescuento = referencia?.centavos ?? (usado ? 0 : p.precio_lista);
+    if (p.precio > 0 && precio === PRECIO_MINIMO
+        && Math.round(conDescuento ? (conDescuento * (100 - ml_descuento_referencia)) / 100 : (p.precio * (100 + ml_pct)) / 100) < PRECIO_MINIMO) {
       avisos.push('El precio queda por debajo del mínimo de Mercado Libre ($35); se subió a $35.');
     }
     if (p.precio > 0 && precio < p.precio) avisos.push(`El precio propuesto (${pesosTexto(precio)}) queda por debajo del de tienda (${pesosTexto(p.precio)}).`);
@@ -1541,17 +1574,18 @@ async function referenciaDeProducto(env: Env, url: URL): Promise<Response> {
   const id = url.searchParams.get('pieza') ?? '';
   if (!/^MLM\d+$/.test(producto)) return json({ error: 'Producto de catálogo inválido.' }, 400);
   if (!ID_PIEZA.test(id)) return json({ error: 'La pieza no existe.' }, 404);
-  const fila = await env.DB.prepare('select precio from productos where id = ?').bind(id).first<{ precio: number }>();
+  const fila = await env.DB.prepare('select precio, coalesce(precio_lista, 0) as precio_lista, categoria, estado_fisico from productos where id = ?')
+    .bind(id).first<PiezaConPrecio>();
   if (!fila) return json({ error: 'La pieza no existe.' }, 404);
-  const { ml_pct, ml_descuento_referencia } = await config(env);
-  const respaldo = precioML(fila.precio, ml_pct);
+  const cfg = await config(env);
+  const respaldo = precioPropuesto(fila, cfg);
   const ref = await referenciaCatalogo(env, producto);
-  const propuesto = ref ? precioDesdeReferencia(ref.centavos, ml_descuento_referencia) : respaldo;
+  const propuesto = ref ? precioPropuesto(fila, cfg, ref.centavos) : respaldo;
   return json({
-    producto, referencia: ref?.centavos ?? null, origen: ref?.origen ?? null, descuento: ml_descuento_referencia,
+    producto, referencia: ref?.centavos ?? null, origen: ref?.origen ?? null, descuento: cfg.ml_descuento_referencia,
     precio_propuesto: propuesto, precio_respaldo: respaldo,
     aviso: ref ? (fila.precio > 0 && propuesto < fila.precio ? `El precio propuesto (${pesosTexto(propuesto)}) queda por debajo del de tienda (${pesosTexto(fila.precio)}).` : null)
-      : `Mercado Libre no dio precio de referencia de ese producto; el precio sale del de tienda + ${ml_pct} %. Revísalo con «Ver precios».`,
+      : `Mercado Libre no dio precio de referencia de ese producto; el precio sale ${origenSinReferencia(fila, cfg)}. Revísalo con «Ver precios».`,
   });
 }
 
@@ -1624,7 +1658,8 @@ const TALLA_MX: Record<string, string> = {
  * trae: sin talla no hay lineas de talla. ponytail: no hay medidas ni descripcion de la ficha IA guardadas en
  * D1; cuando existan, se agregan aqui.
  */
-export function descripcionPorDefecto(p: { nombre: string; marca: string; categoria: string; talla: string | null; estado_fisico?: string }): string {
+export function descripcionPorDefecto(p: { nombre: string; marca: string; categoria: string; talla: string | null; estado_fisico?: string;
+  descripcion?: string; descripcion_estado?: string | null }): string {
   const talla = p.talla?.trim() ?? '';
   const us = talla && p.categoria === 'ropa' ? tallaUs(talla) : '';   // '' si no es calzado
   const lineasTalla = !talla || p.categoria !== 'ropa' ? []
@@ -1632,6 +1667,8 @@ export function descripcionPorDefecto(p: { nombre: string; marca: string; catego
     : TALLA_MX[talla] ? [`Talla US: ${talla}`, `Talla MX: ${talla} (${TALLA_MX[talla]})`]
     : [`Talla: ${talla.replace(' / ', ' (talla ')}${talla.includes(' / ') ? ')' : ''}`];   // niño: «Niño 6 años (talla S)»
   return sinEmojis([
+    // #723: la descripción aprobada va primero; un borrador no llega a Mercado Libre.
+    (p.descripcion_estado === 'ia' || p.descripcion_estado === 'persona') && p.descripcion,
     p.nombre, p.marca && `Marca: ${p.marca}`, ...lineasTalla,
     p.estado_fisico !== 'danado' && 'Condición: nuevo.', 'Mercancía americana, pieza única.', 'Incluye solo lo que se ve en las fotos.',
   ].filter(Boolean).join('\n'))
@@ -1681,12 +1718,12 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
   // medias (publicando hace mas de 2 min) y uno sin articulo en ML pueden repetirse.
   const ahora = new Date().toISOString();
   const { meta } = await env.DB.prepare(
-    `insert into ml_publicaciones (producto_id, estado, actualizado_en) values (?, 'publicando', ?)
-     on conflict (producto_id) do update set estado = 'publicando', ml_item_id = null, ultimo_error = '', actualizado_en = excluded.actualizado_en
+    `insert into ml_publicaciones (producto_id, estado, actualizado_en, usada) values (?, 'publicando', ?, ?)
+     on conflict (producto_id) do update set estado = 'publicando', ml_item_id = null, ultimo_error = '', actualizado_en = excluded.actualizado_en, usada = excluded.usada
      where (ml_publicaciones.estado = 'error' and ml_publicaciones.ml_item_id is null)
         or ml_publicaciones.estado = 'cerrada'
         or (ml_publicaciones.estado = 'publicando' and ml_publicaciones.actualizado_en < ?)`,
-  ).bind(id, ahora, new Date(Date.now() - 120_000).toISOString()).run();
+  ).bind(id, ahora, usado ? 1 : 0, new Date(Date.now() - 120_000).toISOString()).run();
   if (!meta.changes) return json({ error: 'Esta pieza ya está publicada (o se está publicando).' }, 409);
 
   let itemId = '';
@@ -1812,11 +1849,14 @@ async function cambiarEstado(env: Env, id: string, accion: 'pausar' | 'reactivar
   if (!ID_PIEZA.test(id)) return json({ error: 'La pieza no existe.' }, 404);
   const pub = await leerPublicacion(env, id);
   if (!pub?.ml_item_id) return json({ error: 'Esta pieza no está publicada en Mercado Libre.' }, 404);
-  const pieza = await env.DB.prepare('select stock, existencia_confirmada_en, estado_fisico from productos where id = ?').bind(id).first<{ stock: number; existencia_confirmada_en: string | null; estado_fisico: string }>();
+  const pieza = await env.DB.prepare(`select stock, existencia_confirmada_en, estado_fisico,
+    (select usada from ml_publicaciones where producto_id = productos.id) as usada from productos where id = ?`)
+    .bind(id).first<{ stock: number; existencia_confirmada_en: string | null; estado_fisico: string; usada: number | null }>();
   const validos = accion === 'pausar' ? ['activa'] : ['pausada', 'pausada_por_venta', 'vendida'];
   if (!validos.includes(pub.estado)) return json({ error: `No se puede ${accion} una publicación en estado «${pub.estado}».` }, 409);
   // #733: la caducada (D) nunca se vuelve a ofrecer.
   if (accion === 'reactivar' && pieza?.estado_fisico === 'caducado') return json({ error: 'La pieza está caducada (grado D): no se reactiva en Mercado Libre.' }, 409);
+  if (accion === 'reactivar' && pieza && nuevaDeGradoB(pieza)) return json({ error: AVISO_PAUSADA_B }, 409);
   if (accion === 'reactivar' && !((pieza?.stock ?? 0) > 0)) return json({ error: 'La pieza no tiene existencias.' }, 409);
   const piso = accion === 'reactivar' ? faltaPiso(pieza!.stock, pieza!.existencia_confirmada_en, 'reactivarla') : null;
   if (piso) return json({ error: piso }, 409);
@@ -1884,6 +1924,7 @@ async function leerArticulos(env: Env, ids: string[]): Promise<Map<string, Artic
  * decidio (cerrar). Una pausa manual NO se reactiva sola.
  */
 export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Promise<void> {
+  await surtirVentasML(env);   // #1262: antes de leer existencias, lo que ya se vendió y llegó no se ofrece otra vez
   const unidos = (ids: string[]) => ids.map(() => '?').join(',');
   const condiciones = [`m.ml_item_id is not null`, `m.estado in ('activa', 'pausada', 'pausada_por_venta', 'vendida', 'error')`];
   const valores: string[] = [];
@@ -1891,9 +1932,9 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
   if (filtro.itemIds) { condiciones.push(`m.ml_item_id in (${unidos(filtro.itemIds)})`); valores.push(...filtro.itemIds); }
   if ((filtro.productoIds && !filtro.productoIds.length) || (filtro.itemIds && !filtro.itemIds.length)) return;
   const { results: filas } = await env.DB.prepare(
-    `select m.producto_id, m.ml_item_id, m.estado, m.sub_status, m.tags, p.stock, p.existencia_confirmada_en, p.estado_fisico
+    `select m.producto_id, m.ml_item_id, m.estado, m.sub_status, m.tags, m.usada, m.ultimo_error, p.stock, p.existencia_confirmada_en, p.estado_fisico
      from ml_publicaciones m join productos p on p.id = m.producto_id where ${condiciones.join(' and ')}`,
-  ).bind(...valores).all<{ producto_id: string; ml_item_id: string; estado: string; sub_status: string | null; tags: string | null; stock: number; existencia_confirmada_en: string | null; estado_fisico: string }>();
+  ).bind(...valores).all<{ producto_id: string; ml_item_id: string; estado: string; sub_status: string | null; tags: string | null; usada: number; ultimo_error: string; stock: number; existencia_confirmada_en: string | null; estado_fisico: string }>();
   if (filas.length === 0) return;   // nada publicado: ni siquiera se pide token
 
   const poner = (productoId: string, estado: string, error = '') => env.DB.prepare(
@@ -1923,6 +1964,13 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
           // #733: la D nunca se ofrece ni se reactiva sola; si ML la tenía activa (o el dueño la reactivó allá), se pausa.
           if (ml.status === 'active') await poner_ml({ status: 'paused' });
           if (f.estado !== 'pausada' && f.estado !== 'vendida') await poner(f.producto_id, 'pausada', 'Pieza caducada (grado D): no se reactiva.');
+        } else if (nuevaDeGradoB(f)) {
+          // #1266: publicada como «nuevo» y ya es grado B: se pausa (también si alguien la reactiva allá). No se vuelve a publicar sola.
+          // D1 guarda la intención (grado y `usada`): si ML falla, la siguiente corrida reintenta.
+          if (ml.status === 'active') await poner_ml({ status: 'paused' });
+          if (!(f.estado === 'vendida' && f.stock <= 0) && !(f.estado === 'pausada' && f.ultimo_error === AVISO_PAUSADA_B)) {
+            await poner(f.producto_id, 'pausada', AVISO_PAUSADA_B);
+          }
         } else if (f.stock <= 0) {
           if (f.estado === 'activa' || f.estado === 'error') {
             if (ml.status === 'active') await poner_ml({ status: 'paused' });
@@ -1950,7 +1998,8 @@ export async function conciliarPublicaciones(env: Env, filtro: Filtro = {}): Pro
         }
       } catch (error) {
         await env.DB.prepare('update ml_publicaciones set ultimo_error = ? where producto_id = ?')
-          .bind((error instanceof ErrorML ? error.detalle : String(error)).slice(0, 500), f.producto_id).run();
+          .bind(((nuevaDeGradoB(f) ? 'Pasó a grado B y no se pudo pausar; se reintenta sola. ' : '')
+            + (error instanceof ErrorML ? error.detalle : String(error))).slice(0, 500), f.producto_id).run();
       }
     }
   }
@@ -1962,9 +2011,33 @@ export async function conciliarSeguro(env: Env, filtro: Filtro = {}): Promise<vo
   catch (error) { console.error(JSON.stringify({ mensaje: 'conciliacion con ML', error: String(error) })); }
 }
 
+/** Subestados de `ready_to_ship` en los que el paquete sigue en la tienda. Lista cerrada: uno desconocido cuenta como que ya salió. */
+const SIN_SALIR = new Set(['', 'ready_to_print', 'printed', 'invoice_pending', 'regenerating', 'waiting_for_label_generation']);
+
+/**
+ * #1262: ¿Mercado Libre dice claro que el paquete de esta orden no ha salido? Ante cualquier duda (sin envío, falla la consulta, estado
+ * desconocido, cancelado sin historial) responde que no, y la existencia espera a que alguien confirme.
+ */
+async function paqueteNoHaSalido(env: Env, orden: any): Promise<boolean> {
+  const envio = String(orden?.shipping?.id ?? '');
+  if (!envio) return false;
+  try {
+    const e = await mlFetch(env, `/shipments/${encodeURIComponent(envio)}`);
+    const historia = e?.status_history;
+    if (historia?.date_shipped || historia?.date_delivered) return false;
+    if (e?.status === 'pending' || e?.status === 'handling') return true;
+    if (e?.status === 'ready_to_ship') return SIN_SALIR.has(String(e?.substatus ?? ''));
+    return e?.status === 'cancelled' && !!historia;
+  } catch (error) {
+    console.error(JSON.stringify({ mensaje: 'envio de ML sin leer', error: String(error).slice(0, 200) }));
+    return false;
+  }
+}
+
 /**
  * Una orden de ML. `paid` descuenta en D1 (una sola vez por orden y articulo);
- * `cancelled` devuelve lo que se habia descontado. Lo demas no mueve existencias.
+ * `cancelled` devuelve lo que se habia descontado solo si el paquete no ha salido y nadie lo aparto; si no, queda
+ * `regreso = 'pendiente'` hasta que alguien confirme que volvio (#1262). Lo demas no mueve existencias.
  * Devuelve los productos tocados.
  */
 export async function procesarOrden(env: Env, orden: any): Promise<string[]> {
@@ -1978,6 +2051,7 @@ export async function procesarOrden(env: Env, orden: any): Promise<string[]> {
   if (!ordenId) return [];
 
   const tocados: string[] = [];
+  let enTienda: boolean | undefined;   // #1262: se pregunta una vez por orden, y solo si hay algo descontado que cancelar
   for (const linea of Array.isArray(orden.order_items) ? orden.order_items : []) {
     const itemId = String(linea?.item?.id ?? '');
     const cantidad = Math.max(1, Math.floor(Number(linea?.quantity)) || 1);
@@ -2015,7 +2089,17 @@ export async function procesarOrden(env: Env, orden: any): Promise<string[]> {
       // La orden pasa de 'recibida' a 'descontada' una sola vez: un solo correo por venta.
       if (hechos[2].meta.changes) await avisarVenta(env, ordenId, itemId, Number(linea?.unit_price));
     } else {
+      const descontada = await env.DB.prepare(
+        `select 1 as x from ml_ventas where order_id = ? and ml_item_id = ? and estado = 'descontada' and descontado > 0`,
+      ).bind(...llave).first();
+      if (descontada) enTienda ??= await paqueteNoHaSalido(env, orden);   // antes del batch: sin transaccion abierta sobre HTTP
       await env.DB.batch([
+        // #1262: con el paquete posiblemente fuera (o ya apartado) la existencia no vuelve sola. Va primero: lo que quede
+        // 'descontada' despues de esto es lo que si regresa de inmediato.
+        env.DB.prepare(
+          `update ml_ventas set estado = 'cancelada', regreso = 'pendiente', atendida_en = ''
+           where order_id = ? and ml_item_id = ? and estado = 'descontada' and descontado > 0 and (? = 0 or (conflicto = 0 and atendida_por <> ''))`,
+        ).bind(...llave, enTienda ? 1 : 0),
         env.DB.prepare(
           `update productos set stock = stock + (select descontado from ml_ventas where order_id = ? and ml_item_id = ? and estado = 'descontada'),
                   actualizado_en = ?
@@ -2226,21 +2310,24 @@ export async function actualizarVisitas(env: Env, ahora = Date.now()): Promise<n
 async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: number): Promise<void> {
   try {
     const v = await env.DB.prepare(
-      `select p.nombre, p.codigo, v.cantidad, v.conflicto from ml_ventas v join productos p on p.id = v.producto_id
+      `select p.nombre, p.codigo, v.cantidad, v.conflicto, v.producto_id from ml_ventas v join productos p on p.id = v.producto_id
        where v.order_id = ? and v.ml_item_id = ?`,
-    ).bind(ordenId, itemId).first<{ nombre: string; codigo: string; cantidad: number; conflicto: number }>();
+    ).bind(ordenId, itemId).first<{ nombre: string; codigo: string; cantidad: number; conflicto: number; producto_id: string }>();
     if (!v) return;
+    const otras = v.conflicto ? (await otrasTiendas(env, v.producto_id)).map((o) => o.nombre).join(', ') : '';   // #1262
     // #1161: quien empaca es la caja de Soledad; push a sus dispositivos con avisos activos (los dueños ya tienen el correo).
     await pushATienda(env, TIENDA_CENTRAL,
       `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo}`,
-      v.conflicto ? `${v.nombre}: ya no había en tienda. Cancela la venta en Mercado Libre.` : `${v.nombre}: sácala del piso y empácala.`,
+      otras ? `${v.nombre}: no hay en Soledad, hay en ${otras}. Pídela en Avisos.`
+        : v.conflicto ? `${v.nombre}: ya no había en tienda. Cancela la venta en Mercado Libre.` : `${v.nombre}: sácala del piso y empácala.`,
       { ruta: '/avisos', gerencia: false })
       .catch((error) => console.error(JSON.stringify({ mensaje: 'push de venta ML fallido', orden: ordenId, error: String(error) })));
     await correoADuenos(env,
       `${v.conflicto ? '¡Sin existencias! ' : ''}Vendido en Mercado Libre: ${v.codigo} ${v.nombre}`,
       [
         `${v.cantidad} × ${v.nombre} (${v.codigo})${precio > 0 ? ` a $${precio.toFixed(2)}` : ''}.`,
-        v.conflicto
+        otras ? `Soledad ya no la tiene, pero hay en ${otras}: pídela en Avisos antes de cancelar la venta.`
+          : v.conflicto
           ? 'D1 ya no tenía existencias: probablemente se vendió en tienda. Cancela la venta en Mercado Libre.'
           : 'Sácala del piso y empácala para el envío.',
         `Venta en ML: https://www.mercadolibre.com.mx/ventas/${ordenId}/detalle`,
@@ -2253,15 +2340,98 @@ async function avisarVenta(env: Env, ordenId: string, itemId: string, precio: nu
 
 /* ---------- centro de avisos (Issue #429) ---------- */
 
+/* ---------- pedidos con problema (Issue #1262) ---------- */
+
+/** Las sucursales que tienen la pieza. */
+async function otrasTiendas(env: Env, productoId: string) {
+  const { results } = await env.DB.prepare('select tienda, unidades from existencia_tienda where producto_id = ? and unidades > 0 order by tienda')
+    .bind(productoId).all<{ tienda: string; unidades: number }>();
+  return results.map((f) => ({ tienda: f.tienda, nombre: nombreTienda(f.tienda), unidades: f.unidades }));
+}
+
+/** El traspaso hacia Soledad que sigue abierto (pedido o en camino) de una pieza. */
+async function traspasoAbierto(env: Env, productoId: string) {
+  const t = await env.DB.prepare(`select t.origen from traspasos t left join bultos b on b.id = t.bulto_id
+    where t.producto_id = ? and t.destino = ? and (t.estado = 'pedida' or (t.estado = 'mandada' and b.estado = 'cerrado')) limit 1`)
+    .bind(productoId, TIENDA_CENTRAL).first<{ origen: string }>();
+  return t ? { origen_nombre: nombreTienda(t.origen) } : null;
+}
+
+/**
+ * La pieza que llego por traspaso despues de una venta sin existencia queda para ese envio: sale de Soledad y el conflicto se quita.
+ * Corre antes de conciliar con ML, para que la publicacion no la vuelva a ofrecer. Solo ventas que nadie ha atendido (quien ya cancelo en
+ * ML marco «Ya la cancelé»). Repetirla no descuenta dos veces.
+ */
+async function surtirVentasML(env: Env): Promise<void> {
+  const { results } = await env.DB.prepare(
+    `select v.order_id, v.ml_item_id, v.producto_id from ml_ventas v
+     where v.conflicto = 1 and v.estado = 'descontada' and v.atendida_en = ''
+       and exists (select 1 from traspasos t join bultos b on b.id = t.bulto_id
+         where t.producto_id = v.producto_id and t.destino = ? and t.estado = 'mandada' and b.estado = 'recibido' and b.recibido_en >= v.recibido_en)
+     order by v.recibido_en`,
+  ).bind(TIENDA_CENTRAL).all<{ order_id: string; ml_item_id: string; producto_id: string }>();
+  for (const v of results) {
+    await env.DB.batch([
+      env.DB.prepare(
+        `update productos set stock = stock - (select cantidad - descontado from ml_ventas where order_id = ?1 and ml_item_id = ?2), actualizado_en = ?3
+         where id = ?4 and stock >= (select cantidad - descontado from ml_ventas
+           where order_id = ?1 and ml_item_id = ?2 and conflicto = 1 and estado = 'descontada' and atendida_en = '')`,
+      ).bind(v.order_id, v.ml_item_id, new Date().toISOString(), v.producto_id),
+      env.DB.prepare('update ml_ventas set descontado = cantidad, conflicto = 0 where order_id = ? and ml_item_id = ? and changes() = 1')
+        .bind(v.order_id, v.ml_item_id),
+    ]);
+  }
+}
+
+/**
+ * El paquete volvió: la unidad regresa a Soledad, queda el renglón 'regreso_ml' en `conteo_ajustes` y la venta, cancelada y confirmada.
+ * Lo pendiente lo confirma quien atiende Soledad; una venta que sigue pagada (devolución que ML no canceló) solo la registra gerencia.
+ * Las tres sentencias van encadenadas y con la venta como condición: repetirla no suma otra vez.
+ */
+export async function regresarVentaML(env: Env, ctx: ExecutionContext, orden: string, item: string, correo: string, gerencia: boolean): Promise<Response> {
+  const v = await env.DB.prepare('select estado, regreso, descontado, producto_id from ml_ventas where order_id = ? and ml_item_id = ?')
+    .bind(orden, item).first<{ estado: string; regreso: string; descontado: number; producto_id: string }>();
+  if (!v) return json({ error: 'Esa venta no existe.' }, 404);
+  const pendiente = v.regreso === 'pendiente';
+  if (!pendiente && !(v.estado === 'descontada' && v.descontado > 0)) return json({ error: 'Esa venta ya no espera ningún paquete. Recarga la lista.' }, 409);
+  if (!pendiente && !gerencia) return json({ error: 'Solo gerencia registra la devolución de una venta que sigue pagada.' }, 403);
+  const ahora = new Date().toISOString();
+  try {
+    const hechos = await env.DB.batch([
+      env.DB.prepare(
+        `insert into conteo_ajustes (id, producto_id, codigo, nombre, motivo, cantidad, antes, despues, ajustado_por, ajustado_en, tienda)
+         select 'ml:' || m.order_id || ':' || m.ml_item_id, p.id, coalesce(p.codigo, ''), p.nombre, 'regreso_ml', m.descontado, p.stock, p.stock + m.descontado, ?, ?, ?
+         from ml_ventas m join productos p on p.id = m.producto_id
+         where m.order_id = ? and m.ml_item_id = ? and m.descontado > 0 and ${gerencia ? "(m.regreso = 'pendiente' or m.estado = 'descontada')" : "m.regreso = 'pendiente'"}`,
+      ).bind(correo, ahora, TIENDA_CENTRAL, orden, item),
+      env.DB.prepare(`update productos set stock = stock + (select descontado from ml_ventas where order_id = ? and ml_item_id = ?), actualizado_en = ?
+        where id = ? and changes() = 1`).bind(orden, item, ahora, v.producto_id),
+      env.DB.prepare(`update ml_ventas set estado = 'cancelada', regreso = 'confirmado', regreso_en = ?, regreso_por = ?, atendida_en = ?
+        where order_id = ? and ml_item_id = ? and changes() = 1`).bind(ahora, correo, ahora, orden, item),
+    ]);
+    if (!hechos[2].meta.changes) return json({ error: 'No se registró: recarga la lista. Si la pieza ya no está en Inventario, avisa a gerencia.' }, 409);
+  } catch (error) {
+    if (!/pieza sin existencia contable/.test(String(error))) throw error;
+    return json({ error: 'Esa pieza se descartó y ya no cuenta existencia. Avisa a gerencia.' }, 409);
+  }
+  ctx.waitUntil(conciliarSeguro(env, { productoIds: [v.producto_id] }));
+  return json({ ok: true });
+}
+
 /** Las ventas de ML que nadie ha atendido, la mas vieja primero. Lo ve la caja. */
 export async function avisosPendientes(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    `select v.order_id, v.ml_item_id, v.producto_id, v.cantidad, v.estado, v.conflicto, v.recibido_en, v.atendida_por, p.codigo, p.nombre
+    `select v.order_id, v.ml_item_id, v.producto_id, v.cantidad, v.estado, v.conflicto, v.recibido_en, v.atendida_por, v.regreso, p.codigo, p.nombre
      from ml_ventas v left join productos p on p.id = v.producto_id
      where v.atendida_en = '' order by v.recibido_en, v.order_id, v.ml_item_id`,
   ).all<Record<string, any>>();
+  // #1262: sin pieza en Soledad, de qué tienda se puede pedir o si ya se pidió.
+  const surtir = new Map<string, { otras: Awaited<ReturnType<typeof otrasTiendas>>; pedida: Awaited<ReturnType<typeof traspasoAbierto>> }>();
+  for (const f of results) if (f.conflicto && f.estado === 'descontada')
+    surtir.set(f.producto_id, { otras: await otrasTiendas(env, f.producto_id), pedida: await traspasoAbierto(env, f.producto_id) });
   return json({
     ventas_ml: results.map((f) => ({
+      regreso: f.regreso, ...(f.conflicto && f.estado === 'descontada' ? surtir.get(f.producto_id) : {}),
       order_id: f.order_id, ml_item_id: f.ml_item_id, producto_id: f.producto_id,
       codigo: f.codigo ?? '', nombre: f.nombre ?? '', cantidad: f.cantidad,
       estado: f.estado, conflicto: !!f.conflicto, recibido_en: f.recibido_en,
@@ -2274,7 +2444,8 @@ export async function avisosPendientes(env: Env): Promise<Response> {
 /** Marca una venta como atendida, con quien y cuando. Solo una vez: dos cajas a la vez, gana una. */
 export async function atenderVentaML(env: Env, orden: string, item: string, correo: string): Promise<Response> {
   const r = await env.DB.prepare(
-    `update ml_ventas set atendida_en = ?, atendida_por = ? where order_id = ? and ml_item_id = ? and atendida_en = ''`,
+    // #1262: la que espera el paquete solo se cierra confirmando que volvió (regresarVentaML).
+    `update ml_ventas set atendida_en = ?, atendida_por = ? where order_id = ? and ml_item_id = ? and atendida_en = '' and regreso <> 'pendiente'`,
   ).bind(new Date().toISOString(), correo, orden, item).run();
   return r.meta.changes ? json({ ok: true }) : json({ error: 'Alguien más ya la atendió. Recarga la lista.' }, 409);
 }
@@ -2784,7 +2955,7 @@ async function publicarUnaDelLote(
   const enCatalogo = gtin ? await buscarCatalogoExactoPorUpc(env, gtin) : null;
   let catalogoId = '';
   let categoria = '';
-  let precio = precioML(p.precio, cfg.ml_pct);
+  let precio = precioPropuesto(p, cfg);   // #1254: la misma regla que al publicar una sola pieza
   let atributosML: Array<{ id: string; value_id?: string; value_name?: string }> = [];
   let llavesFoto: string[] = [];
 
@@ -2795,23 +2966,9 @@ async function publicarUnaDelLote(
     if (!delDominio?.category_id) return { tipo: 'saltada', motivo: 'No se encontró categoría de Mercado Libre para el producto de catálogo.' };
     categoria = String(delDominio.category_id);
     const ref = await referenciaCatalogo(env, catalogoId);
-    precio = ref ? precioDesdeReferencia(ref.centavos, cfg.ml_descuento_referencia) : precioML(p.precio, cfg.ml_pct);
-    if (precio >= ML_PRECIO_OBJETIVO_MINIMO - ML_TOLERANCIA_SUBIDA_MINIMO && precio < ML_PRECIO_OBJETIVO_MINIMO) {
-      precio = ML_PRECIO_OBJETIVO_MINIMO;
-    }
+    precio = precioPropuesto(p, cfg, ref?.centavos);
   } else {
     // 2) Publicación tradicional: exigir portada limpia (si soloConPortada), medidas ≥ 500 px, atributos completos sin inventar.
-    let precioLista = p.precio_lista;
-    if (precioLista <= 0 && tieneLlaveGemini(env)) {
-      try {
-        const hallado = await precioPorNombre({ nombre: p.nombre, marca: p.marca, categoria: p.categoria }, env);
-        const tc = await env.DB.prepare("select valor from config where clave = 'tipo_cambio'").first<{ valor: string }>();
-        const pesos = pesosDeLista(hallado, { tipo_cambio: tc?.valor ?? '1900' });
-        if (pesos > 0 && hallado.confianza >= 0.5) precioLista = pesos * 100;
-      } catch { /* sin freno si la búsqueda falla: cae al respaldo tienda + % */ }
-    }
-    precio = precioTradicionalReal({ precioTienda: p.precio, precioLista, categoria: p.categoria }, cfg).precio;
-
     let extras = await fotosExtra(env, p.id);
     if (extras.length === 0 && p.portada_estado === 'oficial') {
       const obj = await env.FOTOS.get(p.foto_key);
@@ -2874,7 +3031,7 @@ async function publicarUnaDelLote(
   const ahora = new Date().toISOString();
   const { meta } = await env.DB.prepare(
     `insert into ml_publicaciones (producto_id, estado, actualizado_en) values (?, 'publicando', ?)
-     on conflict (producto_id) do update set estado = 'publicando', ml_item_id = null, ultimo_error = '', actualizado_en = excluded.actualizado_en
+     on conflict (producto_id) do update set estado = 'publicando', ml_item_id = null, ultimo_error = '', actualizado_en = excluded.actualizado_en, usada = 0
      where (ml_publicaciones.estado = 'error' and ml_publicaciones.ml_item_id is null)
         or ml_publicaciones.estado = 'cerrada'
         or (ml_publicaciones.estado = 'publicando' and ml_publicaciones.actualizado_en < ?)`,

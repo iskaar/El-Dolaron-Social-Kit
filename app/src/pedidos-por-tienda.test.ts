@@ -120,7 +120,7 @@ test('saldo a favor vigente de otra tienda: respuesta mínima (nombre, sin telé
   assert.equal((await m.pedir(CAJERA_SOLEDAD, `/api/pedidos/${v.folio}`)).status, 200);
 });
 
-test('cancelar, rechazar pago, agregar pieza, abonar y guardar guía desde otra tienda: 403 y D1 queda igual; la tienda del pedido y gerencia sí operan', async () => {
+test('cancelar, rechazar pago, agregar pieza y guardar guía desde otra tienda: 403 y D1 queda igual; la tienda del pedido y gerencia sí operan', async () => {
   const m = montar();
   const p = await m.apartar('soledad', 'soledad', 'Operado');
   const e = await m.apartar('soledad', 'soledad', 'Paquete');
@@ -130,7 +130,6 @@ test('cancelar, rechazar pago, agregar pieza, abonar y guardar guía desde otra 
     [`/api/pedidos/${p.folio}/cancelar`, 'POST', {}],
     [`/api/pedidos/${p.folio}/rechazar-pago`, 'POST', { motivo: 'no llegó' }],
     [`/api/pedidos/${e.folio}/piezas`, 'POST', { id: crypto.randomUUID(), producto_id: PRODUCTO, cantidad: 1 }],
-    [`/api/pedidos/${e.folio}/abonos`, 'POST', { id: crypto.randomUUID(), importe: 5000, forma_pago: 'efectivo', caja: 'Salk 1' }],
     [`/api/pedidos/${e.folio}/guia`, 'PUT', { guia: 'DHL 1' }],
   ];
   for (const quien of [CAJERA_SALK, CAJERA_ROMERO]) for (const [ruta, metodo, cuerpo] of intentos) {
@@ -145,4 +144,35 @@ test('cancelar, rechazar pago, agregar pieza, abonar y guardar guía desde otra 
   assert.equal((await m.pedir(CAJERA_SOLEDAD, `/api/pedidos/${p.folio}/cancelar`, {})).status, 200);
   const abono = await m.pedir(DUENO, `/api/pedidos/${e.folio}/abonos`, { id: crypto.randomUUID(), importe: 5000, forma_pago: 'efectivo', caja: 'Caja 1' });
   assert.equal(abono.status, 200, JSON.stringify(abono.cuerpo));
+});
+
+test('#1258: otra tienda consulta el apartado y recibe el abono en SU caja; el pedido, la existencia y la entrega no cambian', async () => {
+  const m = montar();
+  const p = await m.apartar('soledad', 'soledad', 'Clienta Viajera');
+  const visto = await m.pedir(CAJERA_SALK, `/api/pedidos/${p.folio}/abonos`);
+  assert.equal(visto.status, 200, JSON.stringify(visto.cuerpo));
+  const q = visto.cuerpo.pedido;
+  assert.deepEqual([q.cliente, q.telefono, q.saldo, q.faltante, q.recoge_en_nombre], ['Clienta Viajera', '', 10000, q.subtotal - 10000, 'Soledad']);
+  assert.doesNotMatch(JSON.stringify(visto.cuerpo), /4441234567|cajasoledad|Caja 1|vendedora|pagos/);
+  // La lectura completa sigue cerrada (#920), y la existencia y las piezas no se tocan.
+  assert.equal((await m.pedir(CAJERA_SALK, `/api/pedidos/${p.folio}`)).status, 403);
+  const existencia = () => JSON.stringify([m.db.prepare('select * from pedido_lineas').all(), m.db.prepare('select stock from productos where id = ?').get(PRODUCTO),
+    m.db.prepare('select * from existencia_tienda order by tienda').all(), m.db.prepare('select recoge_en, caja, vence_en, estado from pedidos').all()]);
+  const antes = existencia();
+  const abono = { id: crypto.randomUUID(), importe: 5000, forma_pago: 'efectivo', caja: 'Salk 1' };
+  const r = await m.pedir(CAJERA_SALK, `/api/pedidos/${p.folio}/abonos`, abono);
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.equal(r.cuerpo.saldo, 15000);
+  assert.equal(existencia(), antes);
+  assert.deepEqual((await m.pedir(CAJERA_SALK, `/api/pedidos/${p.folio}/abonos`, abono)).cuerpo, r.cuerpo, 'el reintento no cobra dos veces');
+  assert.equal((await m.pedir(CAJERA_SALK, `/api/pedidos/${p.folio}/abonos`, { ...abono, id: crypto.randomUUID(), caja: 'Caja 1' })).status, 400, 'nunca en la caja de otra tienda');
+  assert.deepEqual(m.db.prepare("select caja, autor, importe from pedido_movimientos").all().map((f) => ({ ...f })), [{ caja: 'Salk 1', autor: CAJERA_SALK, importe: 5000 }]);
+  // La tienda del pedido ve el pago.
+  const dueña = (await m.pedir(CAJERA_SOLEDAD, `/api/pedidos/${p.folio}`)).cuerpo.pedido;
+  assert.deepEqual([dueña.saldo, dueña.pagos.at(-1).caja, dueña.pagos.at(-1).quien], [15000, 'Salk 1', 'Caja Salk']);
+  // Cancelado o vencido ya no recibe abonos desde ningún lado.
+  await m.pedir(CAJERA_SOLEDAD, `/api/pedidos/${p.folio}/cancelar`, {});
+  assert.equal((await m.pedir(CAJERA_SALK, `/api/pedidos/${p.folio}/abonos`)).status, 409);
+  assert.equal((await m.pedir(CAJERA_SALK, `/api/pedidos/${p.folio}/abonos`, { ...abono, id: crypto.randomUUID() })).status, 409);
+  assert.equal((await m.pedir(CAJERA_SALK, '/api/pedidos/999/abonos')).status, 404);
 });

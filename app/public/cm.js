@@ -513,6 +513,7 @@ function pintarTodo() {
 
   $('sec-bonos').replaceChildren(
     bonoDesdeDiv,
+    campoFechaConfig({ clave: 'bono_dia_tienda_desde', etiqueta: 'El día cuenta para la tienda donde se trabajó, desde', ayuda: 'De hoy en adelante. Vacío = cada día cuenta para la tienda de la persona.' }),
     ...catalogo.tiendas.map((t) => campoNumeroConfig({ clave: `bono_tienda_linea_${t.clave}`, etiqueta: `Venta mínima semanal ${t.nombre} ($)`, ayuda: 'Marca de venta mínima en Meta 1 y punto de partida para calcular el bono de cada meta. 0 = tienda sin bono.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' })),
     campoNumeroConfig({ clave: 'bono_tienda_pb', etiqueta: 'Porcentaje de bono por meta (%)', ayuda: 'Cada meta paga (meta − venta mínima) × este % solo al alcanzarla (no es comisión continua).', modo: 'bp', min: 0, max: 10000, step: '0.01' }),
     campoNumeroConfig({ clave: 'bono_tienda_meta_tope', etiqueta: 'Meta tope semanal — La grande ($)', ayuda: 'Debe ser mayor a la venta mínima para activar las 4 metas. Arriba de La grande el bono queda topado aquí.', modo: 'pesos', min: 0, max: 1_000_000_000, step: '1' }),
@@ -617,6 +618,9 @@ function pintarTodo() {
 
   // 8. Promos e Interruptores
   $('sec-promos').replaceChildren(
+    campoNumeroConfig({ clave: 'recordatorio_dias_antes', etiqueta: 'Recordatorio de apartado: días antes de vencer', ayuda: 'Mensaje gratis, solo si el cliente escribió en las últimas 24 h; si no, queda marcado en /pedidos. 0 = sin recordatorio.', min: 0, max: 7 }),
+    campoNumeroConfig({ clave: 'avisos_cliente_hora', etiqueta: 'Avisos de apartado: desde qué hora', ayuda: 'El recordatorio y «ya está listo» salen desde esta hora y hasta las 20:00.', min: 8, max: 19 }),
+    campoCheckboxConfig({ clave: 'wa_pago_plantilla_activo', etiqueta: 'Mensaje de pago con costo (plantilla de Meta)', ayuda: 'Solo para confirmar o rechazar un pago cuando pasaron más de 24 h. Meta cobra cada envío. Antes deben estar aprobadas las plantillas pago_confirmado y pago_rechazado.' }),
     campoEnv({ clave: 'CONTEO_UMBRAL', etiqueta: 'Umbral de conteo de alto valor ($)', ayuda: 'Piezas desde este precio salen en /conteo.', tipo: 'pesos' }),
     campoEnv({ clave: 'PORTAL_REGISTRO_ABIERTO', etiqueta: 'Registro público en portal Dolarones', tipo: 'si_no' }),
     campoEnv({ clave: 'VALES_ABIERTOS', etiqueta: 'Emisión de vales impresos en caja', tipo: 'si_no' }),

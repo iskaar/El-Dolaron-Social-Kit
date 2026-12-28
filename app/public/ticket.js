@@ -123,7 +123,8 @@ export function pintarDetalle(t, { editable = false, resaltar = [], fechas = { f
       · cobró ${escapar(t.cajero || '—')}${socio}</p>
     ${t.cancelada ? `<p class="ticket-cancelado">Ticket cancelado completo ${fecha(t.cancelada_en)} ${hora(t.cancelada_en)}
       por ${escapar(t.cancelada_por)}: «${escapar(t.motivo_cancelacion)}»
-      ${editable ? '<button type="button" class="secundario" data-imprimir-cancelacion>Imprimir comprobante</button>' : ''}</p>` : ''}
+      ${editable ? '<button type="button" class="secundario" data-imprimir-cancelacion>Imprimir comprobante</button>' : ''}
+      ${editable && t.cupon_cancelacion ? `<button type="button" class="secundario" data-reimprimir-cupon="${escapar(t.cupon_cancelacion.id)}">Reimprimir cupón</button>` : ''}</p>` : ''}
     <table class="desglose">
       <thead><tr><th>Pieza</th><th class="num">Cant.</th><th class="num">Precio</th><th class="num">Importe</th><th></th></tr></thead>
       <tbody>${renglones}</tbody>
@@ -158,13 +159,15 @@ export function comprobanteDevolucion(t, i) {
 
 /** Lo que imprime imprimirDevolucion al cancelar el ticket completo: solo lo que quedaba. */
 export function comprobanteCancelacion(t) {
+  const anticipo = (t.anticipo ?? 0) - (t.anticipo_devuelto ?? 0);   // #1252: va en cupón, no en dinero
   return {
     titulo: 'CANCELACION DE TICKET', caja: t.cancelada_caja, cajero: t.cancelada_por, creado_en: t.cancelada_en,
     ticket_creado_en: t.creado_en, forma_pago: t.forma_pago,
     piezas: t.lineas.filter((l) => l.cantidad > l.cancelada_cantidad).map((l) => ({
       nombre: l.nombre, cantidad: l.cantidad - l.cancelada_cantidad, importe: l.precio * (l.cantidad - l.cancelada_cantidad),
     })),
-    dinero: t.total - t.dolarones - t.devuelto, dolarones: t.dolarones - t.dolarones_devueltos, motivo: t.motivo_cancelacion,
+    dinero: t.total - t.dolarones - t.devuelto - anticipo, dolarones: t.dolarones - t.dolarones_devueltos, motivo: t.motivo_cancelacion,
+    ...(anticipo > 0 ? { cupon: anticipo } : {}),
     // Un mixto (#956): la parte en efectivo sale del cajón y la de tarjeta se cancela en la terminal; el comprobante lleva las dos.
     ...(t.forma_pago === 'mixto' ? { en_efectivo: partesMixto(t).efectivo, en_tarjeta: partesMixto(t).tarjeta } : {}),
   };
@@ -173,15 +176,24 @@ export function comprobanteCancelacion(t) {
 // Con `cupon` (el % que el dueño regresa en cupón, Issue #330) va el boton para devolver en cupón: es lo primero que se ofrece (#837).
 // El cupón es opcional para el cliente (bases v5, punto 6 quater): el cajero le dice el importe y que puede pedir su dinero.
 // Devolver dinero (efectivo, tarjeta o transferencia) lo aprueba el dueño: el servidor lo exige, aquí solo se muestra el camino.
-const botonCupon = (cupon, dato) => cupon
-  ? `<button type="button" class="cupon" ${dato}>Devolver en cupón (${cupon}% en Dolarones)</button>
+const botonCupon = (cupon, dato, conAnticipo = false) => cupon
+  ? `<button type="button" class="cupon" ${dato}>Devolver en cupón${conAnticipo ? '' : ` (${cupon}% en Dolarones)`}</button>
      <small>Solo si el cliente lo acepta: dile el importe y que puede pedir su dinero.</small>` : '';
 
 /**
  * El formulario de una pieza: cuantas (si hay mas de una) y el motivo. Con `soloCupon` (#927: socio que pagó con cupón) solo se ofrece
  * el cupón: el dinero de una pieza no se reparte entre cupón y cuenta, y devolver dinero es cancelar el ticket completo.
  */
-export function formularioPieza(lineaId, quedan, cupon = null, forma = 'efectivo', soloCupon = false) {
+export function formularioPieza(lineaId, quedan, cupon = null, forma = 'efectivo', soloCupon = false, conAnticipo = false) {
+  // #1252: mientras quede anticipo en el ticket la pieza solo se devuelve en cupón (el servidor lo exige).
+  if (conAnticipo) return `
+    <div class="form-cancelar">
+      ${quedan > 1 ? `<label>Cuántas <input type="number" class="cantidad-cancelar" min="1" max="${quedan}" value="1" inputmode="numeric"></label>` : ''}
+      <input type="text" class="motivo-cancelar" maxlength="200" placeholder="Motivo de la cancelación">
+      ${botonCupon(cupon, `data-cupon-linea="${lineaId}"`, true)}
+      <small>Esta venta usó anticipo: la pieza se devuelve en cupón, no sale dinero del cajón. Lo aprueba tu supervisor o gerencia.</small>
+      <div class="botones"><button type="button" class="secundario" data-volver>Volver</button></div>
+    </div>`;
   if (soloCupon) return `
     <div class="form-cancelar">
       ${quedan > 1 ? `<label>Cuántas <input type="number" class="cantidad-cancelar" min="1" max="${quedan}" value="1" inputmode="numeric"></label>` : ''}
@@ -224,12 +236,16 @@ export function comoRegresa(forma) {
   return 'El dinero sale del cajón, en efectivo.';
 }
 
-export function formularioTodo(cupon = null, forma = 'efectivo') {
+/** `anticipo`: lo que queda de él en el ticket; `pagado`: lo cobrado en dinero ese día (#1252). */
+export function formularioTodo(cupon = null, forma = 'efectivo', anticipo = 0, pagado = 0) {
+  const regresa = anticipo > 0
+    ? `El anticipo (${pesos(anticipo)}) regresa como cupón de tienda. ${pagado > 0 ? `Lo pagado ese día: ${comoRegresa(forma)}` : 'No sale dinero del cajón.'}`
+    : comoRegresa(forma);
   return `
     <div class="form-cancelar">
-      <p class="nota">${comoRegresa(forma)}</p>
+      <p class="nota">${regresa}</p>
       <input type="text" class="motivo-cancelar" maxlength="200" placeholder="Motivo de la cancelación">
-      ${botonCupon(cupon, 'data-cupon-todo')}
+      ${botonCupon(cupon, 'data-cupon-todo', anticipo > 0)}
       <div class="botones">
         <button type="button" class="secundario" data-volver>Volver</button>
         <button type="button" class="quitar" data-confirmar-todo>Confirmar cancelación</button>

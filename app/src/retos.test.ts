@@ -34,9 +34,10 @@ function escenario() {
   const trabajo = (id: string, dia: string) => t.db.prepare(`insert into asistencias (empleado_id, fecha, entrada, origen) values (?, ?, '', 'manual')`).run(id, dia);
   const piezaAntigua = () => t.db.prepare('update productos set creado_en = ? where id = ?').run(ANTIGUO, PRODUCTO);
   /** Una venta de una pieza atendida por `vendedora` en el dia de la tienda `dia`. Devuelve el id de la venta. */
-  const vender = async (vendedora: string, dia = D8) => {
+  const vender = async (vendedora: string, dia = D8, caja?: string) => {
     const id = crypto.randomUUID();
-    assert.equal((await t.pedir('/api/ventas', { id, lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 25000, vendedora })).status, 201);
+    const r = await t.pedir('/api/ventas', { id, lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 25000, vendedora, caja });
+    assert.equal(r.status, 201, r.cuerpo.error);
     t.db.prepare('update ventas set creado_en = ? where id = ?').run(a(dia), id);
     return id;
   };
@@ -73,6 +74,46 @@ test('antiguedad: un logro por linea aunque el cron corra dos veces, y paga un l
     // El lote se puede gastar como cualquier Dolaron (en un ticket chico, sin el minimo del regalo).
     const lote = { id: 'x', origen: 'reto', restante: 5000, disponible_desde: '2020-01-01T00:00:00Z', vence_en: '2099-01-01T00:00:00Z' };
     assert.deepEqual(repartir([lote], 3000, '2026-11-07T00:00:00Z', 5000), [{ id: 'x', importe: 3000 }]);
+  } finally { t.db.close(); }
+});
+
+test('#1257 un genérico por precio no gana antigüedad ni desatorar; una pieza normal de la misma venta sí', async () => {
+  const { t, soloUno, empleado, piezaAntigua, vender, logros } = escenario();
+  try {
+    soloUno('reto_d_viejo', { reto_d_stock: 30 });
+    t.db.prepare('insert or replace into config (clave, valor) values (?, ?)').run('reto_d_stock', '30');
+    await empleado('Ana', 'ana@prueba.mx');
+    piezaAntigua();
+    for (const codigo of ['SK1', 'CR1']) {
+      t.db.prepare('update productos set codigo = ? where id = ?').run(codigo, PRODUCTO);
+      await vender('ana@prueba.mx');
+    }
+    assert.equal(await otorgarLogros(t.env), 0);
+    assert.deepEqual(logros(), []);
+    t.db.prepare(`update productos set codigo = 'ED-000001' where id = ?`).run(PRODUCTO);
+    assert.equal(await otorgarLogros(t.env), 4);   // las dos líneas, ya como pieza normal: antigüedad y desatorar
+  } finally { t.db.close(); }
+});
+
+test('#1257 desatorar en una sucursal mira la existencia de esa tienda, no la de Soledad', async () => {
+  const { t, soloUno, empleado, vender, logros } = escenario();
+  try {
+    soloUno('reto_d_stock', { reto_d_stock: 30 });
+    await empleado('Ana', 'ana@prueba.mx');
+    t.db.prepare(`update usuarios set tienda = 'salk' where correo in (?, 'ana@prueba.mx')`).run(DUENO);
+    const enSalk = (n: number) => t.db.prepare(`insert or replace into existencia_tienda (producto_id, tienda, unidades, actualizado_en) values (?, 'salk', ?, '')`).run(PRODUCTO, n);
+    enSalk(2);
+    await vender('ana@prueba.mx', D8, 'Salk 1');   // Salk 2 -> 1; Soledad tiene 50
+    await otorgarLogros(t.env);
+    assert.deepEqual(logros(), []);
+
+    enSalk(5);
+    t.db.prepare('update productos set stock = 0 where id = ?').run(PRODUCTO);   // Soledad sin nada
+    const venta = await vender('ana@prueba.mx', D8, 'Salk 1');   // Salk 5 antes de vender
+    const linea = (t.db.prepare('select id from venta_lineas where venta_id = ?').get(venta) as { id: number }).id;
+    enSalk(4);
+    await otorgarLogros(t.env);
+    assert.ok(logros().some((l) => l.logro === 'desatorar' && l.ref === String(linea)));
   } finally { t.db.close(); }
 });
 
@@ -513,7 +554,7 @@ async function retoBultos(extra: Record<string, string> = {}) {
   };
   /** Recibir pieza por pieza (#982) necesita la tienda destino: gerencia pasa un momento a la cuenta de Salk. */
   const porPieza = async (codigo: string, veces: number) => {
-    t.db.prepare(`update usuarios set tienda = 'salk' where correo = ?`).run(DUENO);
+    t.db.prepare(`update usuarios set tienda = 'salk' where correo in (?, 'ana@prueba.mx')`).run(DUENO);
     try { for (let i = 0; i < veces; i++) assert.equal((await t.pedir('/api/bultos/recibir-pieza', { id: crypto.randomUUID(), codigo })).status, 201); }
     finally { t.db.prepare(`update usuarios set tienda = '' where correo = ?`).run(DUENO); }
   };

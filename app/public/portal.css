@@ -311,6 +311,9 @@ dialog::backdrop { background:rgb(22 54 107 / .72); }
 .ficha-disp { color:var(--verde); font-weight:800; }
 .ficha-disp::before { content:"● " / ""; }
 .ficha-cond { font-size:14px; font-weight:700; }
+.ficha-descripcion { font-size:15px; line-height:1.5; overflow-wrap:anywhere; }
+.ficha-tarjeta { display:block; width:100%; max-width:440px; height:auto; }
+.ficha-tarjeta[hidden] { display:none; }
 .ficha-compra { margin-top:4px !important; padding:10px 12px; background:var(--niebla); border-left:3px solid var(--azul); font-size:15px; line-height:1.4; }
 .ficha-barra { flex:none; display:grid; gap:4px; padding:10px 14px calc(8px + env(safe-area-inset-bottom, 0px)); border-top:3px solid var(--azul); background:var(--blanco); }
 .ficha-principal { display:flex; align-items:center; gap:14px; }

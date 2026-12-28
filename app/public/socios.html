@@ -23,6 +23,7 @@
   .bases { display: flex; gap: 10px; align-items: flex-start; margin-top: 16px; font-size: 14px; }
   .bases input { width: 22px; height: 22px; margin-top: 1px; flex: none; }
   .bases[hidden] { display: none; }
+  #fila-referido[hidden] { display: none; }
   #listo-bienvenida { margin-top: 12px; font-weight: 700; white-space: pre-wrap; }
   button { width: 100%; margin-top: 16px; padding: 16px; font-size: 18px; font-weight: 800; border: 0;
     border-radius: 12px; background: var(--verde); color: #fff; cursor: pointer; }
@@ -59,6 +60,13 @@
 
     <label for="correo">Correo (opcional)</label>
     <input id="correo" type="email" maxlength="200">
+
+    <!-- #1265: solo aparece con el programa de referidos abierto (GET /api/socios/legal). -->
+    <div id="fila-referido" hidden>
+      <label for="referido">Código de invitación (opcional)</label>
+      <input id="referido" type="text" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <div class="nota">Si un socio invitó al cliente, escribe su código. Solo vale al darlo de alta.</div>
+    </div>
 
     <div class="nota">Para consultar y gastar, el cliente entra en la web con SMS y muestra su código. No se crea PIN.</div>
 
@@ -187,6 +195,7 @@ $('alta').addEventListener('submit', async (e) => {
         id: idAlta, nombre: $('nombre').value, telefono: $('telefono').value,
         correo: $('correo').value, acepta_bases: true, declara_mayor_edad: true,
         acepta_whatsapp: !$('fila-whatsapp').hidden && $('acepta-whatsapp').checked,
+        referido_codigo: $('fila-referido').hidden ? '' : $('referido').value.trim(),
       }),
     });
     const socio = await r.json();
@@ -199,7 +208,8 @@ $('alta').addEventListener('submit', async (e) => {
     $('listo-vence').textContent = socio.regalo_vence
       ? `Se pueden usar desde hoy, completos o en partes, hasta el ${new Date(socio.regalo_vence).toLocaleDateString('es-MX')}.`
       : '';
-    $('listo-saldo').textContent = `Saldo: ${d(socio.disponible)}`;
+    $('listo-saldo').textContent = `Saldo: ${d(socio.disponible)}`
+      + (socio.referido_otorgado ? ` (recibió ${d(socio.referido_otorgado)} por unirse con un código)` : '');
     pruebaAlta = socio.llegada_pendiente ? socio.prueba_llegada ?? '' : '';
     numeroAlta = `#${socio.numero}, ${socio.nombre}`;
     $('listo-llegada').textContent = socio.llegada_pendiente ? '' : 'Este cliente no tiene una llegada por acreditar.';
@@ -359,6 +369,7 @@ try {
   const legal = await (await fetch('/api/socios/legal')).json();
   $('texto-bases').textContent = legal.bases;
   $('texto-aviso').textContent = legal.aviso;
+  $('fila-referido').hidden = !legal.referidos;
   if (!legal.disponible) {
     $('registrar').disabled = true;
     $('aviso').textContent = 'Altas cerradas hasta publicar las bases y el aviso aprobados.';

@@ -1,6 +1,6 @@
 import {
   conectarEtiquetera, reconectarEtiquetera, noImprime, etiqueteraLista, imprimirEtiquetas, historialTexto, detenerEnvio, envioDetenido,
-  errorEnvio, etiquetaVigente, precioImpreso, gradoImpreso, esPropia, existenciaDe,
+  errorEnvio, etiquetaVigente, precioImpreso, gradoImpreso, esPropia, existenciaDe, precioCambiado,
 } from '/etiquetera.js';
 
 import { estadoEnvio, prepararYReclamar, liberarEnvio, noSalio, reclamarSinImprimir, sincronizarMarcas, seImprime, reclamarDeudas, soltarDeudas, mandarAPC, avisoPC } from './envio-etiquetas.js';
@@ -36,7 +36,9 @@ function coincideCodigo(codigo, filtro) {
   return /^\d+$/.test(texto) && codigo.startsWith('ED-') && Number(codigo.slice(3)) === Number(texto);
 }
 const verBoton = document.getElementById('ver-impresas');
-const copiasDe = (p) => Math.min(99, Math.max(1, existenciaDe(p) ?? 1));   // #1161: todas las tiendas, no solo Soledad
+// #1161: la existencia de todas las tiendas, no solo Soledad. #1260: si cambió el precio, cada sucursal reimprime las suyas: aquí salen las de Soledad.
+const copiasDe = (p) => Math.min(99, Math.max(1, (precioCambiado(p) ? p.stock : existenciaDe(p)) ?? 1));
+const esDeSucursal = (p) => precioCambiado(p) && p.stock <= 0;   // #1260: cambió el precio de algo que ya no está en Soledad
 const hora = (iso) => new Date(iso).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
 
 /**
@@ -52,7 +54,7 @@ async function cargar() {
   const delTipo = (await respuesta.json())
     .filter((p) => p.destino === 'etiqueta' && p.precio > 0);
   // Lo vendido (existencia 0) no tiene etiqueta que sacar: no estorba en la lista ni frena el lote.
-  piezas = delTipo.filter((p) => existenciaDe(p) > 0);   // #1161: también lo que está en una sucursal o en camino
+  piezas = delTipo.filter((p) => existenciaDe(p) > 0 && !esDeSucursal(p));   // #1161: también lo que está en una sucursal o en camino
   // Lo que ya salio desde otro dispositivo (#440) sale de la lista; lo soltado ahi regresa; las marcas
   // de antes del registro se suben en segundo plano.
   void sincronizarMarcas(delTipo, pedida);
@@ -649,7 +651,7 @@ async function imprimirNuevas() {
         // se imprime a mano y nunca detiene la cola (#335).
         // Del escáner: `upc` con código, o vacío si se dio de alta solo con foto (#379). Las fotos de /captura lo traen nulo.
         const delEscaner = p.upc != null;
-        if ((p.categoria !== 'ropa' && !delEscaner) || estadoEnvio(p).vigente || existenciaDe(p) <= 0 || p.destino !== 'etiqueta') continue;
+        if ((p.categoria !== 'ropa' && !delEscaner) || estadoEnvio(p).vigente || existenciaDe(p) <= 0 || esDeSucursal(p) || p.destino !== 'etiqueta') continue;
         if (bloqueados.has(p.capturado_por)) continue;
         const quien = `${p.nombre?.trim() || 'pieza sin nombre'} (capturada ${hora(p.creado_en)})`;
         // Una pieza nueva solo sale de aquí después de «Guardar» en su tarjeta de revisión (#573); mientras, no detiene la cola.

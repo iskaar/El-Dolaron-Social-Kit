@@ -437,6 +437,8 @@ export function imprimirCorte(corte) {
     renglonMonto('+ Ventas en efectivo', importe(corte.efectivo_ventas)),
     ...(corte.entrada_terminal ? [renglonMonto('+ Pago de terminal', importe(corte.entrada_terminal))] : []),
     ...(corte.recargas ? [renglonMonto(`+ Recargas (${corte.recargas_n})`, importe(corte.recargas))] : []),
+    ...(corte.cambio_entra ? [renglonMonto('+ Dinero para cambio', importe(corte.cambio_entra))] : []),
+    ...(corte.cambio_sale ? [renglonMonto('- Cambio que regreso', importe(corte.cambio_sale))] : []),
     renglonMonto('- Devoluciones', importe(corte.efectivo_devoluciones)),
     renglonMonto('- Retiros', importe(corte.retiros)),
     renglonMonto('- Gastos', importe(corte.gastos ?? 0)),
@@ -476,7 +478,7 @@ export function imprimirCorte(corte) {
 export function imprimirRetiro(retiro) {
   const gasto = retiro.tipo === 'gasto';
   const partes = [
-    ...encabezado(gasto ? 'GASTO DE CAJA' : retiro.tipo === 'terminal' ? 'PAGO DE LA TERMINAL' : 'RETIRO DE EFECTIVO'),
+    ...encabezado({ gasto: 'GASTO DE CAJA', terminal: 'PAGO DE LA TERMINAL', cambio: 'DINERO PARA CAMBIO', cambio_sale: 'REGRESA EL CAMBIO' }[retiro.tipo] ?? 'RETIRO DE EFECTIVO'),
     linea(`Caja: ${sinAcentos(retiro.caja)}`),
     linea(`Cajero: ${sinAcentos(retiro.cajero)}`.slice(0, COLUMNAS)),
     ...(retiro.aprobo_por ? [linea(`Aprobo: ${sinAcentos(retiro.aprobo_por)}`.slice(0, COLUMNAS))] : []),   // #846: retiro arriba del tope
@@ -488,7 +490,7 @@ export function imprimirRetiro(retiro) {
     linea(gasto ? 'Concepto:' : 'Motivo:'),
     ...parrafo(retiro.motivo),
     // Pago de la terminal: entrega su dueño, recibe el cajero.
-    ...(retiro.tipo === 'terminal' ? firmas('', retiro.cajero) : firmas(retiro.cajero)),
+    ...(retiro.tipo === 'terminal' || retiro.tipo === 'cambio' ? firmas('', retiro.cajero) : firmas(retiro.cajero)),
   ];
   return enviar(concatenar(partes));
 }

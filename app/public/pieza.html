@@ -21,12 +21,12 @@
   h2 { font-size:22px; margin:12px 0 6px; overflow-wrap:anywhere; }
   h3 { font-size:16px; margin:20px 0 10px; }
   p { line-height:1.5; overflow-wrap:anywhere; }
-  button, input, select { font:inherit; border-radius:8px; padding:10px 12px; }
+  button, input, select, textarea { font:inherit; border-radius:8px; padding:10px 12px; }
   button { background:var(--azul); color:#fff; border:1px solid var(--azul); font-weight:650; cursor:pointer; }
   button.claro { background:#fff; border-color:var(--linea); color:var(--azul); }
   button:disabled { opacity:.55; cursor:default; }
   :focus-visible { outline:3px solid var(--rojo); outline-offset:3px; }
-  input, select { width:100%; min-height:44px; border:1px solid #9aa4b6; background:#fff; color:inherit; }
+  input, select, textarea { width:100%; min-height:44px; border:1px solid #9aa4b6; background:#fff; color:inherit; }
   label { display:block; font-size:14px; margin:12px 0 6px; }
   .acciones { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
   .acciones > input { width:84px; }
@@ -92,6 +92,18 @@
         <h3>Existencia</h3>
         <div class="acciones"><button id="menos" type="button" aria-label="Bajar existencia en uno" hidden>−</button><output id="stock" aria-label="Existencia actual"></output><button id="sumar" type="button" aria-label="Subir existencia en uno" hidden>+</button></div>
         <p id="desglose" class="ayuda" hidden></p>
+        <div id="texto-pieza" hidden>
+          <h3>Descripción</h3>
+          <p id="texto-estado" class="ayuda" role="status"></p>
+          <p id="texto-lectura" style="white-space:pre-line"></p>
+          <form id="texto-form">
+            <label for="texto-descripcion">Qué es la pieza y para qué sirve</label>
+            <textarea id="texto-descripcion" rows="6" maxlength="500"></textarea>
+            <label for="texto-datos">Datos de la tarjeta (uno por renglón, hasta 5)</label>
+            <textarea id="texto-datos" rows="5"></textarea>
+            <div class="acciones"><button id="texto-guardar" type="submit">Aprobar</button></div>
+          </form>
+        </div>
         <div id="existencia" hidden>
           <label for="motivo">Motivo</label>
           <select id="motivo">

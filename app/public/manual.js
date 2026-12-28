@@ -290,7 +290,7 @@ const DEFS = {
         <p class="nota" data-etiqueta="El pago se hace en la tienda. Si no paga a tiempo, la pieza vuelve a la venta.">El pago se hace en la tienda. Si no paga a tiempo, la pieza vuelve a la venta.</p>
         <div class="acciones columna"><button type="button" class="principal" data-acc="avisar"><span><span data-etiqueta="Avisarle a">Avisarle a</span> ${CLIENTE} por WhatsApp</span></button>
         <button type="button" data-acc="seguir" data-etiqueta="Seguir con otras piezas">Seguir con otras piezas</button></div>
-        ${est.aviso ? mensajeEn(V.textoAvisoCliente(p, CLIENTE, vence)) + '<p class="nota">En la app de verdad se abre WhatsApp con este mensaje. Tú solo lo envías.</p>' : ''}</dialog>`);
+        ${est.aviso ? mensajeEn(V.textoAvisoCliente(p, CLIENTE, vence, { folio: 123, datosPago: '(aquí van los datos de pago de la tienda)' })) + '<p class="nota">En la app de verdad se abre WhatsApp con este mensaje. Tú solo lo envías.</p>' : ''}</dialog>`);
     },
     al: {
       avisar(est) { est.aviso = true; },

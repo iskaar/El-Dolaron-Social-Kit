@@ -9,6 +9,7 @@ import { lineasNetas } from './netas.ts';
 import { hoyTienda, delDia } from './reportes.ts';
 import { lunesDe, sumarDias, semanasBono, configBono, notaBono, loteBono, escalonesBono } from './equipo.ts';
 import { porDelante, ritmoPct } from '../public/retos.js';
+import { esGenerico } from '../public/venta.js';
 import { TIENDA_CENTRAL, esTienda } from './cuentas.ts';
 import { saldo, acreditarReto } from './dolarones.ts';
 import { pushA } from './push.ts';
@@ -104,20 +105,25 @@ async function candidatosDelDia(env: Env, cfg: ConfigRetos, dia: string): Promis
   };
 
   // Antiguedad y Desatorar: por linea vendida.
+  // #1257: el stock es el de la tienda donde se cobró (v.tienda): Soledad = productos.stock, una sucursal = existencia_tienda. Los genéricos
+  // por precio (SK/CR, #980) quedan fuera de estos dos logros: no son mercancía vieja, y contar la sucursal les habría dado Desatorar.
   // ponytail: el stock al momento de la venta se reconstruye con stock actual - movimientos posteriores (movimientos_existencia),
   // una consulta por linea del dia; si el dia llegara a tener miles de lineas conviene pedirlo por producto.
   const { results: lineas } = await env.DB.prepare(
-    `select e.correo, l.id as ref,
+    `select e.correo, l.id as ref, p.codigo,
        coalesce(julianday(v.creado_en) - julianday(p.creado_en) >= ?, 0) as viejo,
-       p.stock + l.cantidad - coalesce((select sum(m.cantidad) from movimientos_existencia m
-         where m.producto_id = l.producto_id and m.tienda = 'soledad' and m.en > v.registrado_en), 0) >= ? as alto
+       case when v.tienda = '${TIENDA_CENTRAL}' then p.stock
+         else coalesce((select x.unidades from existencia_tienda x where x.producto_id = l.producto_id and x.tienda = v.tienda), 0) end
+       + l.cantidad - coalesce((select sum(m.cantidad) from movimientos_existencia m
+         where m.producto_id = l.producto_id and m.tienda = v.tienda and m.en > v.registrado_en), 0) >= ? as alto
      from venta_lineas l join ventas v on v.id = l.venta_id join productos p on p.id = l.producto_id
        join empleados e on e.correo = v.vendedora
      where e.activo = 1 and e.correo <> '' and ${VENTA_VALIDA} and v.creado_en >= ? and v.creado_en < ?
        and l.cantidad > l.cancelada_cantidad and p.sin_inventario = 0 and l.propietario = 'dolaron'`,
-  ).bind(cfg.reto_dias_viejo, cfg.reto_stock_alto, desde, hasta).all<{ correo: string; ref: number; viejo: number; alto: number }>();
-  agregar(lineas.filter((l) => l.viejo), 'antiguedad', cfg.reto_d_viejo);
-  agregar(lineas.filter((l) => l.alto), 'desatorar', cfg.reto_d_stock);
+  ).bind(cfg.reto_dias_viejo, cfg.reto_stock_alto, desde, hasta).all<{ correo: string; ref: number; codigo: string | null; viejo: number; alto: number }>();
+  const unicas = lineas.filter((l) => !esGenerico(l.codigo));
+  agregar(unicas.filter((l) => l.viejo), 'antiguedad', cfg.reto_d_viejo);
+  agregar(unicas.filter((l) => l.alto), 'desatorar', cfg.reto_d_stock);
 
   // Socio nuevo: lo registro ella y el socio compro ese mismo dia.
   const { results: socios } = await env.DB.prepare(

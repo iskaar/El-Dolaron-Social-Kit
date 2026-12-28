@@ -74,7 +74,7 @@ declare global {
     /** Textos finales aprobados; se muestran antes de la aceptación o del SMS. */
     PORTAL_BASES_TEXTO?: string;
     PORTAL_AVISO_TEXTO?: string;
-    /** Banco, CLABE y titular para transferir un apartado (#668). Texto libre que pone Isaac en el panel; nunca en el repo. Ausente = el portal ofrece pedirlos por WhatsApp. */
+    /** Banco, CLABE y titular para transferir un apartado (#668). Texto libre que pone Isaac en el panel; nunca en el repo. Ausente = el portal ofrece pedirlos por WhatsApp. Va también en el mensaje de la revendedora a su cliente (#1261). */
     PORTAL_DATOS_PAGO?: string;
     /** Requiere texto legal aprobado y despliegue coordinado. */
     BASES_APROBADAS_VERSION?: string;
@@ -119,6 +119,14 @@ declare global {
     ML_LLAVE_TOKENS?: string;
     /** Segmento secreto de la URL de notificaciones: /api/ml/notificaciones/<esto>. */
     ML_RUTA_NOTIFICACIONES?: string;
+    /** Copia semanal de D1 (#1275, respaldo.ts). Almacén R2 aparte: ninguna ruta HTTP lo usa. Ausente = no configurado. */
+    RESPALDOS?: R2Bucket;
+    /** Token de API con permiso D1: Edit, para exportar. Secreto: wrangler secret put. */
+    RESPALDO_TOKEN?: string;
+    /** ID de la cuenta de Cloudflare. Secreto: wrangler secret put. */
+    RESPALDO_CUENTA?: string;
+    /** El database_id de la base a exportar (var de wrangler.jsonc). */
+    RESPALDO_D1_ID?: string;
     /** Debe ser identica a la registrada en la app de ML. */
     ML_REDIRECT_URI?: string;
     /** 'no' = no usar PKCE (solo si la app de ML se creo sin esa casilla). */

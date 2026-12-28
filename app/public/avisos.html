@@ -137,19 +137,24 @@ const fecha = (iso) => new Date(iso).toLocaleString('es-MX', { dateStyle: 'mediu
 
 /** Qué hacer con la venta y cómo se llama el botón para marcarla. */
 function queHacer(v) {
+  // #1262: la existencia no vuelve sola; solo al confirmar que el paquete está aquí.
+  if (v.regreso === 'pendiente') return ['cancelada', 'Mercado Libre canceló esta venta: no la envíes. Si ya salió, espera a que regrese. Confirma solo cuando tengas la pieza en la mano; si llegó dañada o usada, cambia su grado en Inventario antes de confirmar.', 'La pieza ya está aquí'];
   if (v.estado === 'cancelada' && v.conflicto) return ['cancelada', 'Mercado Libre ya canceló esta venta. No había pieza que apartar: no hay nada que enviar.', 'Enterado'];
   if (v.estado === 'cancelada' && v.apartada) return ['cancelada', 'Mercado Libre canceló esta venta: no la envíes y regresa la pieza al piso.', 'Ya la regresé'];
   // #1161: nadie la había marcado como apartada; si alguien la sacó sin marcarla, que la regrese.
   if (v.estado === 'cancelada') return ['cancelada', 'Mercado Libre la canceló antes de que la apartaran: no hay nada que enviar. Si ya la habías sacado del piso, regrésala.', 'Enterado'];
+  if (v.conflicto && v.pedida) return ['mal', `Ya se le pidió a ${v.pedida.origen_nombre}. Cuando llegue márcala «Ya llegó» en Traspasos y queda apartada para este envío.`, 'Ya la cancelé en ML'];
+  if (v.conflicto && v.otras?.length) return ['mal', 'No hay en Soledad, pero otra tienda la tiene: pídela antes de cancelar la venta.', 'Ya la cancelé en ML'];
   if (v.conflicto) return ['mal', 'No había existencia en tienda: cancela la venta en Mercado Libre y avisa al comprador.', 'Ya la cancelé en ML'];
   return ['', 'Sácala del piso de venta y empácala para el envío.', 'Ya la aparté'];
 }
 
 async function atender(v, boton) {
+  if (v.regreso === 'pendiente' && !confirm(`¿Ya tienes ${v.codigo} en la tienda? Vuelve a la existencia y puede volver a venderse.`)) return;
   boton.disabled = true;
   $('error').textContent = '';
   try {
-    const r = await fetch(`/api/avisos/ml/${encodeURIComponent(v.order_id)}/${encodeURIComponent(v.ml_item_id)}`, { method: 'POST' });
+    const r = await fetch(`/api/avisos/ml/${encodeURIComponent(v.order_id)}/${encodeURIComponent(v.ml_item_id)}${v.regreso === 'pendiente' ? '/regreso' : ''}`, { method: 'POST' });
     // 409: otra caja la marcó primero; la lista nueva ya no la trae.
     if (!r.ok && r.status !== 409) throw new Error((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
   } catch (error) {
@@ -158,8 +163,27 @@ async function atender(v, boton) {
   await cargar();
 }
 
+/** #1262: pedir la pieza vendida sin existencia, con el traspaso de siempre (#1141). */
+async function pedirPieza(v, origen, boton) {
+  boton.disabled = true;
+  $('error').textContent = '';
+  try {
+    const r = await fetch('/api/traspasos', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: crypto.randomUUID(), producto_id: v.producto_id, origen, destino: 'soledad', nota: 'Venta de Mercado Libre' }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
+  } catch (error) {
+    $('error').textContent = `No se pudo pedir: ${error.message}`;
+  }
+  await cargar();
+}
+
 function fila(v) {
   const [clase, texto, etiqueta] = queHacer(v);
+  const pedir = (v.pedida ? [] : v.otras ?? []).map((o) => {
+    const b = h('button', { type: 'button', class: 'relleno' }, `Pedirla a ${o.nombre}`);
+    b.addEventListener('click', () => pedirPieza(v, o.tienda, b));
+    return b;
+  });
   const boton = h('button', { type: 'button', class: 'relleno' }, etiqueta);
   boton.addEventListener('click', () => atender(v, boton));
   return h('div', { class: `venta ${clase}` },
@@ -168,7 +192,7 @@ function fila(v) {
       h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, v.codigo), ' · ', v.nombre),
       h('div', { class: 'nota' }, `${v.cantidad} ${v.cantidad === 1 ? 'pieza' : 'piezas'} · ${fecha(v.recibido_en)} · Orden ${v.order_id}`),
       h('div', { class: 'accion' }, texto),
-      h('div', { class: 'botones' }, boton,
+      h('div', { class: 'botones' }, ...pedir, boton,
         h('a', { class: 'boton', href: `https://www.mercadolibre.com.mx/ventas/${encodeURIComponent(v.order_id)}/detalle`,
           target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗'))));
 }
@@ -446,7 +470,17 @@ function filaApartado(clave, a) {
   boton.addEventListener('click', () => marcarApartado(a, accion, boton));
   // #1118: compra pagada con tarjeta que espera confirmación en piso. Si la pieza no aparece, «No la encuentro» la quita del pedido y le
   // reembolsa al cliente (el servidor decide si aplica; aquí solo se pregunta antes).
+  // #1259: en los demás apartados se ofrece primero otra pieza y, si no, el dinero queda como saldo a favor.
   let falta = null;
+  if (!a.en_linea && (clave === 'por_separar' || clave === 'por_mandar')) {
+    falta = h('button', { type: 'button' }, 'No la encuentro');
+    falta.addEventListener('click', async () => {
+      $('ok').textContent = $('error').textContent = '';
+      const { abrirNoEncontrada } = await import('/no-encontrada.js');
+      abrirNoEncontrada({ folio: a.folio, productoId: a.producto_id, alFallar: (texto) => { $('error').textContent = texto; },
+        alTerminar: async (texto) => { $('ok').textContent = texto; await cargar(); } });
+    });
+  }
   if (a.en_linea) {
     falta = h('button', { type: 'button' }, 'No la encuentro');
     falta.addEventListener('click', () => {

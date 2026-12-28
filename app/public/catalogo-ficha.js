@@ -5,6 +5,8 @@
 // venta.js no se sirve en el host del portal (lo prueba portal.test.ts), por eso las constantes y viernesDeEnvio
 // se copian aquí; src/catalogo-ficha.test.ts falla si se separan de venta.js o de categorias.js.
 
+import { lienzoDeDatos } from './vender.js';
+
 export const WHATSAPP = 'https://wa.me/524445437754';
 
 // Copia de app/public/categorias.js (CATEGORIAS), con «Todo» al inicio.
@@ -139,7 +141,7 @@ export function iniciarCatalogo(opciones = {}) {
   const dialogClose = f('.ficha-cerrar'), dialogImg = f('.ficha-img'), dialogTitle = f('.ficha-titulo');
   const dialogMeta = f('.ficha-meta'), dialogPrice = f('.ficha-precio');
   const fotoBox = f('.ficha-foto'), selloUltima = f('.ficha-sello'), botonZoom = f('.ficha-zoom'), pista = f('.ficha-pista'), otraFoto = f('.ficha-otra-foto');
-  const compra = f('.ficha-compra'), precioBarra = f('.ficha-barprecio'), botonDudas = f('.ficha-dudas');
+  const datosImg = f('.ficha-tarjeta'), textoPieza = f('.ficha-descripcion'), compra = f('.ficha-compra'), precioBarra = f('.ficha-barprecio'), botonDudas = f('.ficha-dudas');
   const botonCompartir = f('.ficha-compartir'), avisoFicha = f('.ficha-aviso'), botonComprar = f('.ficha-comprar'), botonCarrito = f('.ficha-carrito');
   const botonAnterior = f('.ficha-anterior'), botonSiguiente = f('.ficha-siguiente'), contador = f('.ficha-contador'), fichaScroll = f('.ficha-scroll');
   const elegido = filtrosDeUrl(location.search);   // categoría, talla, banda de precio y «Llegó esta semana» (#672)
@@ -261,6 +263,19 @@ export function iniciarCatalogo(opciones = {}) {
     } catch { /* medir nunca rompe la ficha */ }
   }
 
+  // #891: tarjeta de características, debajo de la foto principal (nunca en su lugar). Si no se puede dibujar, no se enseña.
+  async function pintarTarjeta(pieza) {
+    datosImg.hidden = true;
+    if (!pieza.caracteristicas) return;
+    try {
+      const lienzo = await lienzoDeDatos(new URL(pieza.tarjeta_foto, location.href).pathname, pieza.caracteristicas);   // aquí es el mismo origen
+      if (actual !== pieza) return;   // ya se pasó a otra pieza
+      datosImg.src = lienzo.toDataURL('image/jpeg', 0.85);
+      datosImg.alt = `Características: ${pieza.caracteristicas.join('. ')}.`;
+      datosImg.hidden = false;
+    } catch { /* sin portada o sin red: la ficha queda igual */ }
+  }
+
   // ---- «Comprar ya», «Agregar al carrito», «¿Dudas?» (enlace directo a WhatsApp) y Compartir ----
   async function compartir() {
     if (!actual) return;
@@ -309,6 +324,9 @@ export function iniciarCatalogo(opciones = {}) {
     if (pieza.precio_lista > pieza.precio) dialogPrice.append(el('b', '', `Ahorras ${precio(pieza.precio_lista - pieza.precio)}`));
     precioBarra.textContent = precio(pieza.precio);
     selloUltima.hidden = pieza.ultima !== true;   // lo decide el servidor; sin el campo no se muestra nada
+    textoPieza.textContent = pieza.descripcion || '';   // #723: solo llega si gerencia la aprobó
+    textoPieza.hidden = !pieza.descripcion;
+    void pintarTarjeta(pieza);
     compra.textContent = lineaApartado(pieza);
     avisoFicha.textContent = '';
     botonDudas.href = enlaceLoQuiero(pieza);

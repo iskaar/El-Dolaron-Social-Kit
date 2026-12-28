@@ -286,6 +286,68 @@
     TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe, estadoSucursal, SUCURSALES, promoVigente };
 
   // Los precios con su precio de lista tachado, igual en tarjetas y visor.
+  // #891: tarjeta de características. COPIA DELIBERADA de dibujarTarjetaDatos y partirNombre (app/public/vender.js): cambia los dos lados.
+  function partirDato(ctx, texto, anchoMax, lineasMax) {
+    const cabe = (t) => ctx.measureText(t).width <= anchoMax;
+    const recortar = (t) => {
+      if (cabe(t)) return t;
+      let corto = t;
+      while (corto && !cabe(`${corto}…`)) corto = corto.slice(0, -1);
+      return `${corto.trimEnd()}…`;
+    };
+    let resto = String(texto).replace(/\s+/g, " ").trim();
+    const lineas = [];
+    while (resto && lineas.length < lineasMax) {
+      if (lineas.length === lineasMax - 1 || cabe(resto)) { lineas.push(recortar(resto)); break; }
+      let corte = resto.length;
+      while (corte > 1 && !cabe(resto.slice(0, corte))) corte--;
+      const espacio = resto.lastIndexOf(" ", corte);
+      const fin = espacio > 0 ? espacio : corte;
+      lineas.push(resto.slice(0, fin).trimEnd());
+      resto = resto.slice(fin).trimStart();
+    }
+    return lineas;
+  }
+  function dibujarTarjetaDatos(canvas, foto, logo, datos) {
+    const LADO = 1080, CORTE = 520, MARGEN = 44, VINETA = 36;
+    canvas.width = canvas.height = LADO;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, LADO, LADO);
+    ctx.fillStyle = "#16366B";
+    ctx.fillRect(CORTE, 0, LADO - CORTE, LADO);
+    ctx.imageSmoothingQuality = "high";
+    const cabe = Math.min((CORTE - 40) / foto.naturalWidth, (LADO - 300) / foto.naturalHeight);
+    const ancho = foto.naturalWidth * cabe, alto = foto.naturalHeight * cabe;
+    ctx.drawImage(foto, (CORTE - ancho) / 2, (LADO - alto) / 2, ancho, alto);
+    ctx.drawImage(logo, 28, LADO - 28 - 240 * logo.naturalHeight / logo.naturalWidth, 240, 240 * logo.naturalHeight / logo.naturalWidth);
+    // La letra se achica hasta que los datos caben enteros.
+    let letra = 46, bloques, total;
+    do {
+      letra -= 2;
+      ctx.font = `700 ${letra}px system-ui, sans-serif`;
+      bloques = datos.map((dato) => partirDato(ctx, dato, LADO - CORTE - 2 * MARGEN - VINETA, 5));
+      total = bloques.reduce((suma, b) => suma + b.length * letra * 1.25, 0) + (bloques.length - 1) * letra;
+    } while (total > LADO - 2 * MARGEN && letra > 24);
+    ctx.textBaseline = "top";
+    let y = (LADO - total) / 2;
+    for (const lineas of bloques) {
+      ctx.fillStyle = "#FFD447";
+      ctx.fillRect(CORTE + MARGEN, y + letra * 0.3, letra * 0.4, letra * 0.4);
+      ctx.fillStyle = "#fff";
+      for (const linea of lineas) { ctx.fillText(linea, CORTE + MARGEN + VINETA, y); y += letra * 1.25; }
+      y += letra;
+    }
+    return canvas;
+  }
+  const cargarImagen = (src) => new Promise((ok, no) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";   // la portada viene del portal: sin esto el lienzo no se puede leer
+    img.onload = () => ok(img);
+    img.onerror = no;
+    img.src = src;
+  });
+
   function pintarPrecio(nodo, pieza) {
     const etiqueta = document.createElement("strong");   // la etiqueta amarilla: siempre y solo el precio
     etiqueta.className = "etiqueta";
@@ -612,6 +674,22 @@
   }
 
   // ---- Ficha: «Comprar ya», «Agregar al carrito», «¿Dudas?» (enlace directo a WhatsApp) y Compartir ----
+  // Debajo de la descripción, nunca en lugar de la foto. Si no se puede dibujar, no se enseña.
+  async function pintarTarjeta(pieza) {
+    const tarjeta = root.querySelector(".ficha-tarjeta");
+    if (!tarjeta) return;
+    tarjeta.hidden = true;
+    if (!pieza.caracteristicas) return;
+    try {
+      const [foto, logo] = await Promise.all([cargarImagen(pieza.tarjeta_foto), cargarImagen("assets/el-dolaron-logo.png")]);
+      const lienzo = dibujarTarjetaDatos(document.createElement("canvas"), foto, logo, pieza.caracteristicas);
+      if (actual !== pieza) return;   // ya se pasó a otra pieza
+      tarjeta.src = lienzo.toDataURL("image/jpeg", 0.85);
+      tarjeta.alt = `Características: ${pieza.caracteristicas.join(". ")}.`;
+      tarjeta.hidden = false;
+    } catch { /* sin portada o sin red: la ficha queda igual */ }
+  }
+
   async function compartir() {
     if (!actual) return;
     evento("compartir", actual.codigo);
@@ -892,6 +970,9 @@
       fila.append(dt, dd);
       return fila;
     }));
+    const textoPieza = root.querySelector(".ficha-descripcion");   // #723: solo llega si gerencia la aprobó
+    if (textoPieza) { textoPieza.textContent = pieza.descripcion || ""; textoPieza.hidden = !pieza.descripcion; }
+    void pintarTarjeta(pieza);
     if (compra) compra.textContent = lineaApartado(pieza);
     const gana = document.getElementById("piece-dolarones");
     if (gana) gana.textContent = lineaDolarones(pieza.precio, "esta pieza");

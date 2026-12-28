@@ -25,7 +25,7 @@ import { CLAVES_CATEGORIA } from '../public/categorias.js';
 import { tallaValida, esCalzado } from '../public/tallas.js';
 import {
   permiso, puede, quienEs, leerUsuario, yo, pedirAcceso, listarCuentas, guardarCuenta, resolverSolicitud, propietarioDe,
-  esDeCaja, soloComputadora, esRevendedora, esInversionista, esEntrenamiento, permitidaParaEntrenamiento, cajasDe, tiendaDe, TIENDAS, esTienda, TIENDA_CENTRAL, puedeEditarInventario, type Usuario,
+  esDeCaja, soloComputadora, esRevendedora, esInversionista, esEntrenamiento, permitidaParaEntrenamiento, cajasDe, tiendaDe, TIENDAS, esTienda, TIENDA_CENTRAL, puedeEditarInventario, calibraSoledad, type Usuario, type Tienda,
 } from './cuentas.ts';
 import { rutaAprobaciones } from './aprobaciones.ts';
 import { cajeroEnTurno, cajeroQueCobro, listarCajeros, listarVendedoras, esVendedora, entrar, salir, ponerPin } from './cajeros.ts';
@@ -35,11 +35,12 @@ import { reportarRechazo, listarRechazadas, resolverRechazada } from './ventas-r
 import { validarEnMano, sentenciasEnMano, avisarEnMano, listarEnMano, cubiertasPorAjuste, avisarReverso } from './venta-en-mano.ts';
 import { avisarSinEtiqueta, listarSinEtiqueta } from './venta-sin-etiqueta.ts';
 import { avisosDePedidos, marcarRenglon, avisarCompleto, type Accion } from './avisos-pedidos.ts';
+import { avisarApartados } from './whatsapp-cliente.ts';
 import { rutaCep, transferenciasPorValidar, validarTransferencia, vencerVerificaciones } from './cep.ts';
 import { subirComprobante, verComprobante } from './comprobante.ts';
 import { verFotoReportada } from './pagos-reportados.ts';
 import { configBienvenida, mandarBienvenida } from './bienvenida-whatsapp.ts';
-import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion } from './dolarones.ts';
+import { registrarSocio, buscarSocio, buscarPorCodigo, basesListas, sentenciasDeVenta, saldo, bonoDeReinauguracion, referidosEnCaja } from './dolarones.ts';
 import { mandarCodigoWhatsapp, verificarCodigoWhatsapp, codigoWhatsappListo } from './codigo-whatsapp.ts';
 import { registrarCorte, registrarRetiro, rutaTerminal, ultimoCorte, cajaDe, cajaDeCobro, CajaAjena, CLAVE_TOPE_RETIRO, MIXTO_EFECTIVO, MIXTO_TARJETA } from './corte.ts';
 import { rutaGastos } from './gastos.ts';
@@ -64,6 +65,7 @@ import { reporteDolarones } from './reportes-dolarones.ts';
 import { rutaPlano } from './plano.ts';
 import { misRetos, metaCaja, otorgarLogros, esCorridaDiaria } from './retos.ts';
 import { rutaTablero } from './tablero.ts';
+import { respaldar, esHoraDeRespaldo } from './respaldo.ts';
 import { acreditadaSql, lineasNetas } from './netas.ts';
 import { diaTienda, hoyTienda, rangoDias, rangoDe, delDia, DIA, reportes, RangoInvalido } from './reportes.ts';
 import { reporteResumen } from './reportes-resumen.ts';
@@ -90,13 +92,14 @@ import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avi
 import { mpActivo } from './mercadopago.ts';
 import { rutaPoint, validarOrden, cobroAprobadoDe, pointActivoPara } from './point-rutas.ts';
 import { rescatarPendientes, esCorridaSemanal, reportarHuerfanosR2 } from './huerfanos.ts';
+import { procesarDescripciones } from './descripciones.ts';
 import { procesarRecortes, revisarRecortes, ajustarRecortesViejos, reiniciarRecorte, rutaRecortesAdmin } from './recortes.ts';
 import { procesarPortadas, reiniciarPortada } from './portadas.ts';
 import { rutaPortadasAdmin } from './portadas-admin.ts';
-import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML, preguntasPendientes, responderPregunta } from './mercadolibre.ts';
+import { rutaML, recibirNotificacion, conciliarSeguro, sincronizar, publicacionViva, avisosPendientes, atenderVentaML, regresarVentaML, preguntasPendientes, responderPregunta } from './mercadolibre.ts';
 import { pedirDescuento, quitarDescuento, validarDescuento, listarDescuentos, listarDuenos, promoDe, promoRestantes, buenFinDe } from './descuentos.ts';
 import { listarAltoValor, revisarConteo, ajustarExistencia, listarAjustes } from './conteo.ts';
-import { rutaPedidos, vencerPedidos, sentenciasDePedido, saldoDe, enPedido, VENDEDORA_EN_LINEA } from './pedidos.ts';
+import { rutaPedidos, noLaEncuentro, vencerPedidos, sentenciasDePedido, saldoDe, enPedido, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { rutaVender } from './vender.ts';
 import { avisoBusqueda } from './busqueda.ts';
@@ -539,6 +542,7 @@ async function listarEtiquetasPendientes(env: Env, propietario: string): Promise
     `select * from (select productos.rowid as fila, ${COLUMNAS_LISTA}
        from productos left join etiquetas_enviadas on producto_id = productos.id
        where sin_inventario = 0 and propietario = ? and estado_analisis = 'listo' and destino = 'etiqueta' and precio > 0 and ${CON_EXISTENCIA('productos')} and por_aprobar = 0
+         and (producto_id is null or productos.stock > 0 or (etiqueta_precio = precio and etiqueta_precio_lista = case when precio_lista > precio then precio_lista else 0 end))
          and ${SIN_SUMA_RETENIDA('productos')} and (producto_id is null or etiqueta_precio <> precio
            or etiqueta_precio_lista <> case when precio_lista > precio then precio_lista else 0 end
            or etiqueta_nombre <> trim(nombre) or etiqueta_talla <> trim(coalesce(talla, '')))
@@ -1729,25 +1733,38 @@ async function crearDeudasEtiquetas(env: Env, propietario: string, crear: unknow
  *    misma. `reclamadas` = las que ganó esta petición, `existen` = las que hay (una que existe y no se ganó la tiene otra pantalla),
  *    `ahora` = la hora del reclamo, para soltar solo lo propio.
  *  - DELETE `{ ids, etiquetas_en }`: «no salió», mismo trato que soltarEtiquetas: solo se suelta si sigue siendo ESE reclamo.
+ * #1260: con una sucursal en `tienda` (/api/etiquetas-tienda) es SU lista de cambios de precio (migración 147): GET la trae con la existencia
+ * de esa tienda (`stock` = copias), y reclamar o soltar solo alcanza filas de esa tienda. Sin `tienda` = la cola de Soledad.
  */
-async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario: string): Promise<Response> {
+async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario: string, tienda: Tienda = TIENDA_CENTRAL): Promise<Response> {
+  const sucursal = tienda !== TIENDA_CENTRAL;
+  if (request.method === 'GET' && sucursal) {
+    const { results } = await env.DB.prepare(
+      `select d.id, p.codigo, p.nombre, p.categoria, p.marca, p.talla, p.precio, p.precio_lista, p.semana_ingreso, p.estado_fisico, x.unidades as stock
+       from etiquetas_deuda d join productos p on p.id = d.producto_id join existencia_tienda x on x.producto_id = d.producto_id and x.tienda = d.tienda
+       where d.tienda = ? and d.reclamada_en = '' and x.unidades > 0 and p.propietario = ? and p.sin_inventario = 0 and p.estado_analisis = 'listo'
+         and p.destino = 'etiqueta' and p.precio > 0 and p.codigo <> '' and p.por_aprobar = 0
+       order by d.creado_en, p.codigo limit ${LIMITE_PENDIENTES}`,
+    ).bind(tienda, propietario).all();
+    return json({ tienda: TIENDAS[tienda].nombre, piezas: results });
+  }
   if (request.method === 'GET') {
     const desde = url.searchParams.get('desde');
     if (!desde || !Number.isFinite(Date.parse(desde)) || new Date(desde).toISOString() !== desde) return json({ error: 'Fecha inválida.' }, 400);
     const { results } = await env.DB.prepare(
       `select d.id, d.producto_id, min(d.copias, ${existenciaTotalSql('p.stock', 'p.id')}) as copias, d.reimpresion
        from etiquetas_deuda d join productos p on p.id = d.producto_id left join etiquetas_enviadas e on e.producto_id = d.producto_id
-       where d.reclamada_en = '' and d.por_aprobar = 0 and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
+       where d.tienda = '${TIENDA_CENTRAL}' and d.reclamada_en = '' and d.por_aprobar = 0 and d.creado_en >= ? and p.propietario = ? and ${PIEZA_ETIQUETABLE} and p.codigo <> ''
          and (d.reimpresion = 1 or e.etiqueta_en < d.creado_en)
        order by d.creado_en limit 50`,
     ).bind(desde, propietario).all();
     return json(results);
   }
   const cuerpo = (await request.json().catch(() => null)) as { ids?: unknown; etiquetas_en?: unknown; crear?: unknown } | null;
-  if (request.method === 'POST' && cuerpo?.crear !== undefined) return await crearDeudasEtiquetas(env, propietario, cuerpo.crear);
+  if (request.method === 'POST' && !sucursal && cuerpo?.crear !== undefined) return await crearDeudasEtiquetas(env, propietario, cuerpo.crear);
   const ids = idsDeEtiquetas(cuerpo);
   if (!ids) return json({ error: 'Selecciona entre 1 y 100 etiquetas.' }, 400);
-  const propia = 'exists (select 1 from productos where id = etiquetas_deuda.producto_id and propietario = ?)';
+  const propia = `etiquetas_deuda.tienda = '${tienda}' and exists (select 1 from productos where id = etiquetas_deuda.producto_id and propietario = ?)`;
   if (request.method === 'DELETE') {
     const en = cuerpo?.etiquetas_en;
     if (en === null || typeof en !== 'object' || Array.isArray(en)) return json({ error: 'Reclamos inválidos.' }, 400);
@@ -1769,10 +1786,15 @@ async function deudasEtiquetas(request: Request, env: Env, url: URL, propietario
   return json({ reclamadas: ids.filter((_, i) => (resultados[i]?.meta?.changes ?? 0) > 0), existen: results.map((r) => r.id), ahora });
 }
 
-/** Solo lo que la etiquetera necesita (Issue #89): el celular lo lee, no ve el resto de `config`. */
-async function leerCalibracion(env: Env): Promise<Response> {
+/** #1260: cada sucursal tiene su impresora, así que su calibración: `<clave>_<tienda>`. Soledad usa la clave sola, como siempre. */
+const esSucursal = (tienda: string): tienda is Tienda => esTienda(tienda) && tienda !== TIENDA_CENTRAL;
+const claveCalibracion = (clave: string, tienda: string) => (esSucursal(tienda) ? `${clave}_${tienda}` : clave);
+
+/** Solo lo que la etiquetera necesita (Issue #89): el celular lo lee, no ve el resto de `config`. Sin calibración propia, la sucursal parte de la de Soledad. */
+async function leerCalibracion(env: Env, tienda: string): Promise<Response> {
   const config = await leerConfig(env);
-  return json(Object.fromEntries(['etiqueta_corrimiento', 'etiqueta_modulo'].filter((clave) => clave in config).map((clave) => [clave, config[clave]])));
+  return json(Object.fromEntries(['etiqueta_corrimiento', 'etiqueta_modulo']
+    .map((clave) => [clave, config[claveCalibracion(clave, tienda)] ?? config[clave]]).filter(([, valor]) => valor !== undefined)));
 }
 
 /** Mismas restricciones de venta, pedido y publicación, comprobadas dentro del batch. */
@@ -1909,6 +1931,7 @@ async function guardarConfig(request: Request, env: Env, correo = ''): Promise<R
     // El tope de retiros (#846) son centavos enteros; un monto con decimales o vacio no se redondea en silencio.
     const topeMalo = clave === CLAVE_TOPE_RETIRO && (valor === '' || valor === null || typeof valor === 'boolean' || !Number.isInteger(Number(valor)) || numero > 100_000_000);
     // La primera semana del bono por tienda (#930) es un lunes real como AAAAMMDD; 0 la apaga.
+    if (clave === 'bono_dia_tienda_desde') return json({ error: 'Esa fecha se cambia en el Centro de Mando.' }, 400);   // #1263: allá se niega una fecha pasada
     const desdeMalo = clave === CLAVE_BONO_DESDE && (valor === '' || valor === null || typeof valor === 'boolean' || !Number.isInteger(Number(valor)) || (Number(valor) !== 0 && !fechaBono(Number(valor))));
     if (!/^[a-z_0-9]{1,40}$/.test(clave) || !Number.isFinite(numero) || numero < 0 || topeMalo || desdeMalo || configInvalida(clave, valor)) {
       return json({ error: `Valor invalido para ${clave}.` }, 400);
@@ -1934,7 +1957,7 @@ const FAMILIAS_MAX = 40;
  * dueno, y vive en `config` para que todos los navegadores y el sandbox la
  * compartan. Corrimiento en puntos (puede ser negativo); ancho de barra 2-8.
  */
-async function guardarCalibracion(request: Request, env: Env): Promise<Response> {
+async function guardarCalibracion(request: Request, env: Env, tienda: string): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as { corrimiento?: unknown; modulo?: unknown };
   const cambios: [string, number][] = [];
   if (cuerpo.corrimiento !== undefined) {
@@ -1951,9 +1974,10 @@ async function guardarCalibracion(request: Request, env: Env): Promise<Response>
   await env.DB.batch(cambios.map(([clave, valor]) =>
     env.DB.prepare(
       `insert into config (clave, valor) values (?, ?) on conflict (clave) do update set valor = excluded.valor`,
-    ).bind(clave, String(valor))));
+    ).bind(claveCalibracion(clave, tienda), String(valor))));
   const config = await leerConfig(env);
-  return json({ corrimiento: Number(config.etiqueta_corrimiento ?? 0), modulo: Number(config.etiqueta_modulo ?? 0) });
+  const de = (clave: string) => Number(config[claveCalibracion(clave, tienda)] ?? config[clave] ?? 0);
+  return json({ corrimiento: de('etiqueta_corrimiento'), modulo: de('etiqueta_modulo') });
 }
 
 /**
@@ -2651,8 +2675,8 @@ const DEVOLUCION_MAX = 30;
  * Buscar la venta de una devolucion (#764): por la pieza escaneada (etiqueta ED-… o numero suelto, como
  * en la caja; o su UPC con o sin ceros, como buscarPiezas), por palabras del nombre o por el inicio del
  * folio. Misma forma de renglon que `ventasDelDia` mas `lineas`: los ids de las lineas que coinciden.
- * #912: por pieza o nombre solo la tienda de la sesion; por folio (lo que trae impreso el cliente) cualquier tienda,
- * porque se devuelve en una tienda lo comprado en otra (R3 de #793).
+ * Por la etiqueta (el codigo) o el folio (lo que trae impreso el cliente), cualquier tienda: se devuelve en una tienda lo comprado en otra
+ * (R3 de #793, #1251). Por nombre o codigo de barras de fabrica, solo la tienda de la sesion (#912).
  */
 async function buscarVentas(url: URL, env: Env, tienda: string): Promise<Response> {
   const q = (url.searchParams.get('buscar') ?? '').trim();
@@ -2665,6 +2689,7 @@ async function buscarVentas(url: URL, env: Env, tienda: string): Promise<Respons
   // Un numero suelto es una etiqueta o un UPC, no un nombre ("banda 119" si busca por nombre).
   const palabras = digitos ? [] : q.split(/\s+/).filter(Boolean).slice(0, 5);
   // shortcut: lower() de SQLite no pliega acentos, como en buscarPiezas.
+  const etiqueta = '(l.codigo = ? or l.producto_id in (select id from productos where codigo = ?))';
   const cond = `(l.codigo = ? or l.producto_id in (select id from productos where codigo = ?
       ${upc ? `union select id from productos where upc in (${variantes.map(() => '?').join(',')})` : ''})
     ${palabras.length ? `or (${palabras.map(() => 'instr(lower(l.nombre), lower(?)) > 0').join(' and ')})` : ''})`;
@@ -2675,10 +2700,11 @@ async function buscarVentas(url: URL, env: Env, tienda: string): Promise<Respons
     `select ${COLUMNAS_TICKET},
             (select group_concat(l.id) from venta_lineas l where l.venta_id = v.id and ${cond}) as lineas
      from ventas v where v.creado_en >= ?
-       and (${folio ? 'v.id like ? or ' : ''}(v.tienda = ? and exists (select 1 from venta_lineas l where l.venta_id = v.id and ${cond})))
+       and (${folio ? 'v.id like ? or ' : ''}exists (select 1 from venta_lineas l where l.venta_id = v.id and ${etiqueta})
+         or (v.tienda = ? and exists (select 1 from venta_lineas l where l.venta_id = v.id and ${cond})))
      order by v.creado_en desc, v.id desc limit ?`,
   )
-    .bind(...datos, desde, ...(folio ? [folio] : []), tienda, ...datos, DEVOLUCION_MAX)
+    .bind(...datos, desde, ...(folio ? [folio] : []), codigo, codigo, tienda, ...datos, DEVOLUCION_MAX)
     .all();
   return json(results);
 }
@@ -3005,16 +3031,19 @@ async function fotoMarketplace(id: string, env: Env, propia: boolean): Promise<R
 }
 
 /** #513: la oficial si la pieza la enseña primero; `propia` (?propia=1) pide siempre la de la tienda (Mercado Libre, recortes y comparar con la pieza en la mano). */
-async function servirFoto(id: string, env: Env, propia: boolean): Promise<Response> {
+async function servirFoto(id: string, env: Env, propia: boolean, portada = false): Promise<Response> {
   if (!UUID.test(id)) {
     return json({ error: 'Identificador invalido.' }, 400);
   }
-  const p = await env.DB.prepare(`select p.estado_analisis, ${COLUMNAS_FOTO} from productos p where p.id = ?`).bind(id).first<FotosDePieza & { estado_analisis: string }>();
+  const p = await env.DB.prepare(`select p.estado_analisis, p.portada_estado, ${COLUMNAS_FOTO} from productos p where p.id = ?`).bind(id)
+    .first<FotosDePieza & { estado_analisis: string; portada_estado: string | null }>();
   if (p?.estado_analisis === 'descartado') {
     return json({ error: 'Foto no encontrada.' }, 404);
   }
   const fotoKey = `fotos/${id}.jpg`;   // y no `p.foto_key`: durante un alta la foto puede estar en R2 antes que en la fila
-  const objeto = p ? await abrirFoto(env, { ...p, foto_key: fotoKey }, propia) : await env.FOTOS.get(fotoKey);
+  // #891: `portada` = solo la aprobada (la tarjeta de características); sin ella no hay respuesta, nunca otra foto en su lugar.
+  const objeto = portada ? (p?.portada_estado === 'lista' ? await env.FOTOS.get(`extras/${id}/01.jpg`) : null)
+    : p ? await abrirFoto(env, { ...p, foto_key: fotoKey }, propia) : await env.FOTOS.get(fotoKey);
   if (!objeto) {
     return json({ error: 'Foto no encontrada.' }, 404);
   }
@@ -3356,6 +3385,11 @@ export default {
         }
       }
 
+      // #1260: calibrar la impresora de Soledad sigue siendo de quien captura; la caja de una sucursal entra a calibrar la suya.
+      if (/^\/calibrar-etiqueta(?:\.html)?\/?$/.test(pathname) && !esSucursal(tienda) && !calibraSoledad(usuario)) {
+        return Response.redirect(`${url.origin}/sin-acceso?desde=${encodeURIComponent(pathname)}`, 302);
+      }
+
       // Solo las rutas que leen overrides de env (analisis, conteo, promos, vales, socios, ML, /cm y /clientes) pagan la consulta a D1.
       if (/^\/api\/(?:borradores|ml|conteo|vales|ventas|socios|portal\/llegada|cm|clientes|vender\/descripcion)(?:\/|$)/.test(pathname)) {
         env = await aplicarOverridesEnv(env);
@@ -3488,9 +3522,15 @@ export default {
       // #800: un toque cierra un aviso de apartado, a nombre de quien lo hace. Quien no es dueño solo marca lo de su tienda.
       // #1118: «No la encuentro» (faltante) va por la misma puerta y la misma regla de tienda; reembolsa y avisa por su cuenta.
       const marcarPedido = pathname.match(/^\/api\/avisos\/pedidos\/(\d{1,9})\/([0-9a-f-]{36})\/(separar|mandar|llego|regreso|faltante)$/i);
-      if (marcarPedido && request.method === 'POST') {
+      if (marcarPedido && (request.method === 'POST' || /faltante/i.test(marcarPedido[3]))) {
         const terminal = usuario?.roles.includes('dueno') ? '' : tienda;
         const accion = marcarPedido[3].toLowerCase();
+        // #1259: en un apartado que no es en línea no hay reembolso: otra pieza o saldo a favor. null = compra en línea.
+        if (accion === 'faltante') {
+          const enTienda = await noLaEncuentro(request, env, ctx, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), correo, terminal);
+          if (enTienda) return enTienda;
+          if (request.method !== 'POST') return json({ error: 'Metodo no permitido.' }, 405);
+        }
         const r = accion === 'faltante'
           ? await marcarFaltante(env, ctx, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), correo, terminal)
           : await marcarRenglon(env, Number(marcarPedido[1]), marcarPedido[2].toLowerCase(), accion as Accion, correo, terminal);
@@ -3515,10 +3555,13 @@ export default {
       if (verFotoRep && request.method === 'GET') return await verFotoReportada(env, Number(verFotoRep[1]));
       const validarTransf = pathname.match(/^\/api\/avisos\/transferencias\/(\d+)\/validar$/);
       if (validarTransf && request.method === 'POST') return await validarTransferencia(env, Number(validarTransf[1]), correo);
-      const atender = pathname.match(/^\/api\/avisos\/ml\/([^/]+)\/([^/]+)$/);
+      // #1262: `/regreso` = el paquete volvió y la unidad entra otra vez a la existencia.
+      const atender = pathname.match(/^\/api\/avisos\/ml\/([^/]+)\/([^/]+?)(\/regreso)?$/);
       if (atender && request.method === 'POST') {
         // #921: Mercado Libre vende solo existencia de Soledad; una sucursal no las atiende.
-        if (!usuario?.roles.includes('dueno') && tienda !== TIENDA_CENTRAL) return json({ error: 'Las ventas de Mercado Libre se atienden en Soledad.' }, 403);
+        const gerencia = !!usuario?.roles.includes('dueno');
+        if (!gerencia && tienda !== TIENDA_CENTRAL) return json({ error: 'Las ventas de Mercado Libre se atienden en Soledad.' }, 403);
+        if (atender[3]) return await regresarVentaML(env, ctx, decodeURIComponent(atender[1]), decodeURIComponent(atender[2]), correo, gerencia);
         return await atenderVentaML(env, decodeURIComponent(atender[1]), decodeURIComponent(atender[2]), correo);
       }
       const preguntaML = pathname.match(/^\/api\/avisos\/preguntas\/(\d{1,20})$/);
@@ -3608,13 +3651,15 @@ export default {
 
       const foto = pathname.match(/^\/api\/foto\/([^/]+)$/);
       if (foto) {
-        return await servirFoto(foto[1], env, url.searchParams.get('propia') === '1');
+        return await servirFoto(foto[1], env, url.searchParams.get('propia') === '1', url.searchParams.get('portada') === '1');
       }
 
       if (pathname === '/api/calibracion' && request.method === 'PUT') {
-        return await guardarCalibracion(request, env);
+        // #1260: la de Soledad la cambia quien captura, como siempre; la de una sucursal, también su caja (con PIN).
+        if (!esSucursal(tienda) && !calibraSoledad(usuario)) return json({ error: 'Tu cuenta no tiene permiso para esto.' }, 403);
+        return await guardarCalibracion(request, env, tienda);
       }
-      if (pathname === '/api/calibracion' && request.method === 'GET') return await leerCalibracion(env);
+      if (pathname === '/api/calibracion' && request.method === 'GET') return await leerCalibracion(env, tienda);
 
       if (pathname === '/api/familias') {
         if (request.method === 'POST') {
@@ -3717,7 +3762,8 @@ export default {
       if (pathname === '/api/socios/whatsapp/verificar' && request.method === 'POST')
         return await verificarCodigoWhatsapp(request, env);
       if (pathname === '/api/socios/legal' && request.method === 'GET')
-        return json({ disponible:basesListas(env), bases:env.PORTAL_BASES_TEXTO || '', aviso:env.PORTAL_AVISO_TEXTO || '' });
+        return json({ disponible:basesListas(env), bases:env.PORTAL_BASES_TEXTO || '', aviso:env.PORTAL_AVISO_TEXTO || '',
+          referidos:referidosEnCaja(env) });   // #1265: con referidos cerrados el alta no ofrece el campo
 
       if (pathname === '/api/cortes') {
         if (request.method === 'POST') return await registrarCorte(request, env, correo, tienda);
@@ -3733,7 +3779,7 @@ export default {
       }
       if (pathname === '/api/dinero' || pathname.startsWith('/api/dinero/')) return await rutaDinero(request, env, url, correo);   // solo gerencia (cuentas.ts)
       if (pathname === '/api/nomina' || pathname.startsWith('/api/nomina/')) {
-        return await rutaNomina(request, env, url, correo, tienda);
+        return await rutaNomina(request, env, url, correo, tienda, !!usuario?.roles.includes('dueno'), usuario?.tienda ?? '');
       }
 
       if (pathname === '/api/cajon' && request.method === 'POST') {
@@ -3824,6 +3870,11 @@ export default {
       }
       if (pathname === '/api/etiquetas/deudas' && ['GET', 'POST', 'DELETE'].includes(request.method)) {
         return await deudasEtiquetas(request, env, url, propietarioDe(await leerUsuario(env, correo)));
+      }
+      // #1260: la lista de etiquetas de una sucursal. La tienda sale de la cuenta, nunca de la petición.
+      if (pathname === '/api/etiquetas-tienda' && ['GET', 'POST', 'DELETE'].includes(request.method)) {
+        if (!esSucursal(tienda)) return json({ error: 'Esta lista es de las sucursales. En Soledad las etiquetas se imprimen en Etiquetas.' }, 409);
+        return await deudasEtiquetas(request, env, url, propietarioDe(usuario), tienda);
       }
       if (pathname === '/api/etiquetas' && request.method === 'POST') {
         return await prepararEtiquetas(request, env, propietarioDe(await leerUsuario(env, correo)), correo, !!env.HOST_VENDEDOR && url.hostname === env.HOST_VENDEDOR);
@@ -3971,6 +4022,8 @@ export default {
     ctx.waitUntil(sincronizar(env).catch(fallo('sincronización de Mercado Libre fallida')));
     // Apartados cuyo plazo llego: vuelven a la venta (Issue #269). Aparte, para que uno no frene al otro.
     ctx.waitUntil(vencerPedidos(env).catch(fallo('vencimiento de pedidos fallido')));
+    // #1253: «ya está listo» y recordatorio antes de vencer, por WhatsApp (solo gratis, dentro de la ventana de 24 h).
+    ctx.waitUntil(avisarApartados(env, new Date(evento.scheduledTime ?? Date.now())).catch(fallo('avisos a clientes fallidos')));
     // #1154: pagos reportados por WhatsApp que el script de Banxico no alcanzó a verificar: pasan a revisión de la tienda. No lanza.
     ctx.waitUntil(vencerVerificaciones(env));
     // #1118: reembolsos del pago en línea que quedaron pendientes (R13). Aparte; `ejecutarReembolsos` no lanza.
@@ -3982,6 +4035,7 @@ export default {
     // #1118 (R3): pagos aprobados en Mercado Pago que ni la notificación ni el regreso del cliente registraron. Aparte; `buscarPagosPerdidos` no lanza.
     if (mpActivo(env)) ctx.waitUntil(buscarPagosPerdidos(env, ctx));
     ctx.waitUntil(procesarColaRopa(env).catch(fallo('cola de ropa fallida')));
+    ctx.waitUntil(procesarDescripciones(env).catch(fallo('descripciones fallidas')));
     ctx.waitUntil(procesarColaParaQuien(env).catch(fallo('cola de para quién fallida')));
     // En orden, pero un paso que falla no se salta los siguientes (#1161).
     ctx.waitUntil((async () => {
@@ -4006,6 +4060,10 @@ export default {
       ctx.waitUntil(limpiarContactos(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza de contactos fallida', error: String(error).slice(0, 200) }))));
       // #1114: mensajes internos del chat de más de 30 días.
       ctx.waitUntil(limpiarChat(env.DB).catch((error) => console.error(JSON.stringify({ mensaje: 'limpieza del chat fallida', error: String(error).slice(0, 200) }))));
+    }
+    // #1275: copia semanal de la base (se revisa a diario a las 04:00 de la tienda). Sola avisa si falla.
+    if (esHoraDeRespaldo(evento.scheduledTime ?? Date.now())) {
+      ctx.waitUntil(respaldar(env, evento.scheduledTime ?? Date.now()).catch(fallo('respaldo semanal fallido')));
     }
     if (esCorridaSemanal(evento.scheduledTime ?? Date.now())) {
       ctx.waitUntil(reportarHuerfanosR2(env).catch((error) => console.error(JSON.stringify({ mensaje: 'reporte de huerfanos fallido', error: String(error).slice(0, 200) }))));

@@ -1259,3 +1259,21 @@ test('#1161: buscar un folio que ya no está en la lista lo pide al servidor y l
   assert.equal(await buscar('ana'), '');
   assert.deepEqual(rutas, ['/api/pedidos/120', '/api/pedidos/121']);
 });
+
+test('#1258: el folio de otra tienda (403) sale con «Recibir abono», sin teléfono', async () => {
+  const html = new Map<string, any>();
+  const $ = (id: string) => { if (!html.has(id)) html.set(id, {}); return html.get(id); };
+  const otro = { ...tarjeta, folio: 30, cliente: 'Rosa', telefono: '', recoge_en_nombre: 'Soledad', faltante: 5000, lineas: [{ nombre: 'Blusa', cantidad: 1 }] };
+  const bloque = fuente.slice(fuente.indexOf('const vendedoraDe ='), fuente.indexOf("$('actualizar').addEventListener"));
+  const pintarLista = runInNewContext(`${bloque}\npintarLista`, {
+    $, pedidos: [], Date, guardadas: new Map(), escapar: String, pesos: (n: number) => `$${n / 100}`, dia: () => '2026-10-22',
+    fecha: (s: string) => String(s).slice(0, 10), piezasDe: (p: any) => p.lineas.map((l: any) => l.nombre).join(', '), totalDe: () => 25000,
+    fetch: async () => ({ ok: false, status: 403, json: async () => ({ error: 'de otra tienda' }) }),
+    paraAbonar: async () => otro,
+  });
+  $('buscar-pedido').value = 'P-30';
+  pintarLista();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.match($('buscado').innerHTML, /Apartado de otra tienda: se recoge en Soledad\./);
+  assert.match($('buscado').innerHTML, /data-mover="30" data-tipo="abono">Recibir abono/);
+});

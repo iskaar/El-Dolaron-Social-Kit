@@ -108,12 +108,15 @@ export const enlaceCliente = (telefono, texto) => `https://wa.me/52${telefono}?t
  * Mensaje prellenado para el cliente al que se le apartó una pieza. `pieza`: { nombre, codigo, precio, talla? } en centavos.
  * #1161 (VEN-02): con `entrega: 'envio'` dice el costo del envío y el total (`envio` en centavos, como lo calculó el servidor);
  * al recoger, en qué tienda (`recogeEn`, nombre). Sin esos datos (una venta anterior), el mismo texto de siempre.
+ * #1261: con `folio` y `datosPago` (los del portal, texto libre del servidor) dice dónde transferir y con qué concepto.
  */
-export const textoAvisoCliente = (pieza, cliente, venceEn, { entrega = '', envio = 0, recogeEn = '' } = {}) => `Hola ${unaLinea(cliente)}, ya te aparté ${unaLinea(pieza.nombre)}`
+export const textoAvisoCliente = (pieza, cliente, venceEn, { entrega = '', envio = 0, recogeEn = '', folio = 0, datosPago = '' } = {}) => `Hola ${unaLinea(cliente)}, ya te aparté ${unaLinea(pieza.nombre)}`
   + `${pieza.talla ? ` talla ${unaLinea(pieza.talla)}` : ''} (${pieza.codigo}) por ${pesos(pieza.precio)}`
   + (entrega === 'envio' ? (envio > 0 ? ` + envío ${pesos(envio)} = ${pesos(pieza.precio + envio)}` : ', con envío gratis')
     : unaLinea(recogeEn) ? `. La recoges en ${unaLinea(recogeEn)}` : '') + '. '
-  + `La tengo apartada hasta el ${fechaLegible(venceEn)} Para pagar, escríbeme y te paso los datos de la tienda.`;
+  + `La tengo apartada hasta el ${fechaLegible(venceEn)} `
+  + (folio && datosPago?.trim() ? `Para pagar, transfiere con el concepto P-${folio} a:\n${datosPago.trim()}\nCuando pagues, mándame tu comprobante.`
+    : 'Para pagar, escríbeme y te paso los datos de la tienda.');
 
 /**
  * #1161 (VEN-01): la tienda donde se recoge por omisión, para no mandar por traspaso una pieza que ya está donde el cliente la puede recoger.
@@ -144,11 +147,15 @@ export const otraLaQuiere = (cola, correo) => (cola ?? []).some((i) => i.vendedo
 
 /**
  * Bienvenida al socio recién dado de alta (#739). El mínimo de $1,000 solo se menciona si el alta trae regalo de apertura (regalo > 0 centavos).
+ * #1265: si trae `invitacion`, dice su código para invitar.
  * #1147: si el alta trae `grupo` (la tienda de la cuenta que registró, decidida en el servidor), cierra con el enlace al grupo de esa sucursal.
  */
 export const textoBienvenidaSocio = (socio) => `Hola ${unaLinea(socio.nombre)}, te damos la bienvenida a Dolarones de El Dolarón. `
   + `Tu número de socio es el ${socio.numero}. Para ver tu saldo de Dolarones, entra con tu celular a https://dolarones.eldolaron.com`
   + (socio.regalo > 0 ? ' Tu regalo de apertura se usa en compras de $1,000 MXN o más antes de descontar Dolarones.' : '')
+  // #1265: su código para invitar; código e importes los manda el servidor (solo con los referidos abiertos).
+  + (socio.invitacion ? `\n\nTu código para invitar es ${socio.invitacion.codigo}. Quien se una con él recibe ${socio.invitacion.alta / 100} Dolarones, `
+    + `y con su primera compra de ${pesos(socio.invitacion.minimo_compra)} o más en dinero ustedes dos reciben ${socio.invitacion.premio / 100} Dolarones cada uno.` : '')
   + (socio.grupo?.url ? `\n\nNuestro grupo de ${unaLinea(socio.grupo.nombre)}: ${socio.grupo.url}` : '');
 
 const HORA = 3_600_000;
@@ -419,6 +426,56 @@ export function mesesDe(cobros, ahoraMs) {
   }
   return { actual: { ...(porMes.get(hoy) ?? { mes: hoy, cobrado: 0, ganado: 0, ventas: 0 }), semanas },
     anteriores: [...porMes.values()].filter((m) => m.mes < hoy && m.cobrado > 0).sort((a, b) => (a.mes < b.mes ? 1 : -1)) };
+}
+
+/**
+ * #891: tarjeta de características, cuadrada: la portada a un lado y los datos al otro, tal como están guardados. La dibuja el navegador
+ * (no se guarda ni va a Mercado Libre). COPIA DELIBERADA en site/public/catalogo.js: cambia los dos lados.
+ */
+export function dibujarTarjetaDatos(canvas, foto, logo, datos) {
+  const LADO = 1080, CORTE = 520, MARGEN = 44, VINETA = 36;
+  canvas.width = canvas.height = LADO;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, LADO, LADO);
+  ctx.fillStyle = '#16366B';
+  ctx.fillRect(CORTE, 0, LADO - CORTE, LADO);
+  ctx.imageSmoothingQuality = 'high';
+  const cabe = Math.min((CORTE - 40) / foto.naturalWidth, (LADO - 300) / foto.naturalHeight);
+  const ancho = foto.naturalWidth * cabe, alto = foto.naturalHeight * cabe;
+  ctx.drawImage(foto, (CORTE - ancho) / 2, (LADO - alto) / 2, ancho, alto);
+  ctx.drawImage(logo, 28, LADO - 28 - 240 * logo.naturalHeight / logo.naturalWidth, 240, 240 * logo.naturalHeight / logo.naturalWidth);
+  // La letra se achica hasta que los datos caben enteros.
+  let letra = 46, bloques, total;
+  do {
+    letra -= 2;
+    ctx.font = `700 ${letra}px system-ui, sans-serif`;
+    bloques = datos.map((dato) => partirNombre(ctx, dato, LADO - CORTE - 2 * MARGEN - VINETA, 5));
+    total = bloques.reduce((suma, b) => suma + b.length * letra * 1.25, 0) + (bloques.length - 1) * letra;
+  } while (total > LADO - 2 * MARGEN && letra > 24);
+  ctx.textBaseline = 'top';
+  let y = (LADO - total) / 2;
+  for (const lineas of bloques) {
+    ctx.fillStyle = '#FFD447';
+    ctx.fillRect(CORTE + MARGEN, y + letra * 0.3, letra * 0.4, letra * 0.4);
+    ctx.fillStyle = '#fff';
+    for (const linea of lineas) { ctx.fillText(linea, CORTE + MARGEN + VINETA, y); y += letra * 1.25; }
+    y += letra;
+  }
+  return canvas;
+}
+
+/** La tarjeta de características de una pieza, con la foto de `ruta` (su portada aprobada). */
+export async function lienzoDeDatos(ruta, datos) {
+  const [foto, logo] = await Promise.all([cargarImagen(globalThis.fotoSms ? await globalThis.fotoSms(ruta) : ruta), cargarImagen('/el-dolaron-logo.png')]);
+  return dibujarTarjetaDatos(document.createElement('canvas'), foto, logo, datos);
+}
+
+export async function crearTarjetaDatos(pieza) {
+  const canvas = await lienzoDeDatos(`/api/foto/${pieza.id}?portada=1`, pieza.caracteristicas);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+  if (!blob) throw new Error('No se pudo preparar la tarjeta. Intenta otra vez.');
+  return new File([blob], `${pieza.codigo}-datos.jpg`, { type: 'image/jpeg' });
 }
 
 /** Parte el nombre en hasta `lineasMax` líneas que caben en `anchoMax`; recorta con «…». `ctx`: cualquier objeto con measureText. */

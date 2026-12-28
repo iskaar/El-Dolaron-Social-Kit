@@ -11,7 +11,8 @@ import { sentenciasMover } from './existencias.ts';
 import { leerUsuario, leerRoles, apruebaDinero, TIENDA_CENTRAL, TIENDAS, esTienda, tiendaDeCaja } from './cuentas.ts';
 import { verificarPinAprobacion, valeEnTienda } from './cajeros.ts';
 import { sentenciasDeReverso } from './reversos.ts';
-import { TICKET_CON_ANTICIPO } from './pedidos.ts';
+import { ENVIO_SIN_SALIR, envioSinSalir } from './pedidos.ts';
+import { nuevoCupon } from './vales.ts';
 import { avisarDueno } from './avisos.ts';
 import { delDia, hoyTienda } from './reportes.ts';
 import { rechazoDevolverCaja } from './mayoreo.ts';
@@ -56,18 +57,18 @@ export async function cancelarCore(
   extra: (ahora: string) => D1PreparedStatement[] = () => [],
 ): Promise<Resultado> {
   const venta = await env.DB.prepare(
-    'select id, total, dolarones, anticipo, cancelada, devuelto, devuelto_cupon, dolarones_devueltos, revision, forma_pago, efectivo, cambio from ventas where id = ?',
+    'select id, total, dolarones, anticipo, anticipo_devuelto, cancelada, devuelto, devuelto_cupon, dolarones_devueltos, revision, forma_pago, efectivo, cambio from ventas where id = ?',
   )
     .bind(id)
     .first<{
-      id: string; total: number; dolarones: number; anticipo: number; cancelada: number;
+      id: string; total: number; dolarones: number; anticipo: number; anticipo_devuelto: number; cancelada: number;
       devuelto: number; devuelto_cupon: number; dolarones_devueltos: number; revision: number;
       forma_pago: string; efectivo: number; cambio: number;
     }>();
   if (!venta) return { status: 404, cuerpo: { error: 'La venta no existe.' } };
   if (venta.cancelada) return { status: 200, cuerpo: { id, cancelada: true, ya_estaba: true } };
   // Unica puerta de las cancelaciones completas (cajero, PIN del dueno y aprobacion remota); ver pedidos.ts.
-  if (venta.anticipo > 0) return { status: 409, cuerpo: { error: TICKET_CON_ANTICIPO } };
+  if (await envioSinSalir(env, id)) return { status: 409, cuerpo: { error: ENVIO_SIN_SALIR } };
   // Un mixto (#956) con piezas ya devueltas: lo devuelto salio en efectivo y la parte en tarjeta no se movio, asi que cancelar completo
   // ya no sabria cuanto sale del cajon ni cuanto se cancela en la terminal.
   if (venta.forma_pago === 'mixto' && (venta.devuelto > 0 || venta.devuelto_cupon > 0)) {
@@ -95,6 +96,13 @@ export async function cancelarCore(
     .bind(id)
     .all<{ producto_id: string; cantidad: number }>();
 
+  // #1252 (regla de Isaac, 27/12): el anticipo no sale del cajón, regresa como cupón de tienda (1:1). Su id es el de la venta: uno por cancelación.
+  // Aquí `anticipo_devuelto` es 0: devolver piezas de un anticipo sube `devuelto_cupon`, y eso impide cancelar completo (arriba).
+  const porCupon = venta.anticipo - venta.anticipo_devuelto;
+  const vale = porCupon > 0 ? nuevoCupon(env, {
+    id, origen: 'devolucion', importe: porCupon, ahora: new Date(ahora), ventaOrigen: id, motivo, autor: canceladaPor,
+  }) : null;
+
   // Si dos cancelaciones llegan juntas, el trigger venta_cancelada_una_vez
   // (migracion 011) aborta la segunda completa: nada se devuelve dos veces.
   try {
@@ -108,6 +116,7 @@ export async function cancelarCore(
       // R3 de #793: la pieza entra a la existencia de la tienda donde se cancela (el dinero ya sale de esa caja), aunque se vendiera en otra.
       ...lineas.flatMap((l) => sentenciasMover(env, tienda, l.producto_id, l.cantidad, ahora, true)),
       ...(await sentenciasDeReverso(env, { ventaId: id, clienteId: null, autor: canceladaPor, ahora, completa: true })),
+      ...(vale ? [vale.sentencia] : []),
       ...extra(ahora),
     ]);
   } catch (error) {
@@ -121,7 +130,7 @@ export async function cancelarCore(
     throw error;
   }
 
-  // Lo que se regresa en dinero; lo pagado con Dolarones regresa al saldo.
+  // Lo que se regresa en dinero (solo lo pagado ese día: el anticipo va en el cupón); lo pagado con Dolarones regresa al saldo.
   // Sin lo ya devuelto por piezas canceladas sueltas.
   // Mixto (#956): la parte en efectivo sale del cajon y la de tarjeta se cancela en la terminal.
   const mixto = venta.forma_pago === 'mixto'
@@ -132,7 +141,8 @@ export async function cancelarCore(
     cuerpo: {
       id, cancelada: true,
       forma_pago: venta.forma_pago,   // #1161: la caja dice por dónde regresa (terminal, transferencia o cajón)
-      devuelto: venta.total - venta.dolarones - venta.devuelto,
+      devuelto: venta.total - venta.dolarones - venta.anticipo - venta.devuelto + venta.anticipo_devuelto,
+      ...(vale ? { cupon: vale.cupon } : {}),
       dolarones: venta.dolarones - venta.dolarones_devueltos,
       ...mixto,
     },
@@ -223,7 +233,7 @@ export async function cancelarVenta(id: string, request: Request, env: Env, corr
   if (!venta) return json({ error: 'La venta no existe.' }, 404);
   if (venta.cancelada) return json({ id, cancelada: true, ya_estaba: true });
   // Antes de pedir aprobacion: no tiene caso mandar al dueno una solicitud que cancelarCore rechazaria.
-  if (venta.anticipo > 0) return json({ error: TICKET_CON_ANTICIPO }, 409);
+  if (await envioSinSalir(env, id)) return json({ error: ENVIO_SIN_SALIR }, 409);
   if (await devolucionPendiente(env, id)) return json({ error: HAY_DEVOLUCION }, 409);
   // #1134: antes de pedir aprobación, igual que arriba: no se manda a gerencia una caja de mayoreo fuera de plazo o de otra tienda.
   const cajaMayoreo = await rechazoDevolverCaja(env, id, tienda);
@@ -234,7 +244,8 @@ export async function cancelarVenta(id: string, request: Request, env: Env, corr
   const usuario = await leerUsuario(env, correo);
   // Una hora ilegible o del futuro no abre la ventana: cae en pedir aprobacion.
   const edad = Date.now() - Date.parse(venta.creado_en);
-  const enVentana = edad > -VENTANA_CANCELACION_MS && edad <= VENTANA_CANCELACION_MS;
+  // #1252: con anticipo no hay ventana del cajero: sale un cupón (al portador) por dinero que entró otro día; «solo el supervisor puede hacer una excepción».
+  const enVentana = venta.anticipo <= 0 && edad > -VENTANA_CANCELACION_MS && edad <= VENTANA_CANCELACION_MS;
   if ((usuario && apruebaDinero(usuario.roles)) || enVentana) {
     return responder(await cancelarCore(env, id, motivo, correo, cuerpo.caja, tienda));
   }
@@ -272,7 +283,8 @@ export async function cancelarVenta(id: string, request: Request, env: Env, corr
 
   return json({
     requiere_aprobacion: true,
-    error: `Pasaron más de ${VENTANA_CANCELACION_MS / 60_000} minutos: necesita aprobación del supervisor o de gerencia.`,
+    error: venta.anticipo > 0 ? 'Esta venta usó anticipo: cancelarla necesita aprobación del supervisor o de gerencia.'
+      : `Pasaron más de ${VENTANA_CANCELACION_MS / 60_000} minutos: necesita aprobación del supervisor o de gerencia.`,
     duenos: await aprobadoresDeDinero(env, tienda),   // dueño y supervisores de esta tienda con PIN; la solicitud a distancia sigue yendo a gerencia
   }, 403);
 }
@@ -315,7 +327,8 @@ export async function resolverCancelacion(env: Env, id: string, aprobar: boolean
     // La pieza entra a la tienda de la terminal que pidió la cancelación: su caja lo dice (los nombres de caja son únicos entre tiendas); las solicitudes anteriores a #795 son de Soledad.
     const r = await cancelarCore(env, datos.venta_id, solicitud.justificacion, solicitud.correo, datos.caja, datos.tienda ?? tiendaDeCaja(datos.caja));
     if (r.status !== 200) return await rechazar(r);
-    return json({ ...r.cuerpo, id: datos.venta_id, solicitud_id: id, estado: 'aprobada' });
+    // El cupón del anticipo es al portador: no viaja a la pantalla de gerencia; se imprime en la caja desde el ticket.
+    return json({ ...r.cuerpo, cupon: undefined, id: datos.venta_id, solicitud_id: id, estado: 'aprobada' });
   } catch (error) {
     await env.DB.prepare(
       `update solicitudes set estado = 'pendiente', resuelto_en = null, resuelto_por = null
@@ -333,7 +346,7 @@ export async function listarCancelaciones(env: Env): Promise<Response> {
     `select s.id, s.tipo, s.correo, s.nombre, s.justificacion as motivo, s.creado_en,
        json_extract(s.datos, '$.resumen') as resumen, json_extract(s.datos, '$.venta_id') as venta_id, v.total, v.creado_en as venta_creado_en,
        json_extract(s.datos, '$.caja') as caja, json_extract(s.datos, '$.tienda') as tienda, json_extract(s.datos, '$.en_cupon') as en_cupon,
-       case when s.tipo = 'devolucion' then json_extract(s.datos, '$.dinero') else v.total - v.dolarones - v.devuelto end as por_devolver
+       case when s.tipo = 'devolucion' then json_extract(s.datos, '$.dinero') else v.total - v.dolarones - v.anticipo - v.devuelto + v.anticipo_devuelto end as por_devolver
      from solicitudes s left join ventas v on v.id = json_extract(s.datos, '$.venta_id')
      where s.tipo in ('cancelacion', 'devolucion') and s.estado = 'pendiente' order by s.creado_en`,
   ).all<{ caja: string | null; tienda: string | null }>();

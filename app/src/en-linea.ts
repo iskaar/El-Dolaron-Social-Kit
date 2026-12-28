@@ -317,7 +317,7 @@ interface FilaPago { pedido_id: string; clave: string; correo: string; esperado:
  * No es `avisarDueno` (avisos.ts): ese manda el correo solo si el push no llegó a nadie y pide el Request de la petición, que el cron no tiene;
  * `correoADuenos` es su mitad de correo, la misma que usa la venta en Mercado Libre.
  */
-const aGerencia = (env: Env, titulo: string, cuerpo: string, ruta?: string) => {
+export const aGerencia = (env: Env, titulo: string, cuerpo: string, ruta?: string) => {
   const fallo = (canal: string) => () => { console.error(JSON.stringify({ mensaje: 'aviso a gerencia fallido', canal, titulo })); return 0; };
   return Promise.all([pushADuenos(env, titulo, cuerpo, ruta).catch(fallo('push')), correoADuenos(env, titulo, cuerpo).catch(fallo('correo'))]);
 };
@@ -564,7 +564,7 @@ const IMPORTE_FALTANTE = `case when (select count(*) from pedido_lineas where pe
   then (select pagado - reembolsado from pagos_en_linea where pedido_id = ?1)
   else (select precio * cantidad from pedido_lineas where pedido_id = ?1 and producto_id = ?2) end`;
 /** La existencia de la tienda del renglón `l` sobre la pieza `pr`: Soledad es `stock`; una sucursal, su `existencia_tienda`. */
-const EXISTENCIA_RENGLON = `case when l.tienda = '${TIENDA_CENTRAL}' then pr.stock
+export const EXISTENCIA_RENGLON = `case when l.tienda = '${TIENDA_CENTRAL}' then pr.stock
   else coalesce((select e.unidades from existencia_tienda e where e.producto_id = pr.id and e.tienda = l.tienda), 0) end`;
 
 /**

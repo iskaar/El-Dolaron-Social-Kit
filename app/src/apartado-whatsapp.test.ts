@@ -33,6 +33,7 @@ function almacen(datos: Record<string, string> = {}) {
   const kv = {
     get: async (nombre: string, tipo?: string) => { const v = guardados.get(nombre) ?? null; return v !== null && tipo === 'json' ? JSON.parse(v) : v; },
     put: async (nombre: string, valor: string) => { guardados.set(nombre, valor); },
+    list: async ({ prefix }: { prefix: string }) => ({ keys: [...guardados.keys()].filter((name) => name.startsWith(prefix)).map((name) => ({ name })), list_complete: true }),
   } as unknown as KVNamespace;
   return { kv, guardados };
 }
@@ -69,8 +70,11 @@ function red(t: Tienda, lectura: Record<string, unknown> | null = { clave_rastre
   test.after(() => { globalThis.fetch = original; });
   return { meta, restaurar: () => { globalThis.fetch = original; } };
 }
+/** La persona acaba de escribir: dentro de la ventana de 24 h los avisos salen como texto (#1253). */
+const escribio = (chat = CHAT, hace = 0) => JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: {
+  messages: [{ id: 'wamid.entrante', from: chat, type: 'text', text: { body: 'hola' }, timestamp: String(Math.floor((Date.now() - hace) / 1000)) }] } }] }] });
 const conWhatsApp = (t: Tienda, datos: Record<string, string> = {}) => {
-  const a = almacen(datos);
+  const a = almacen({ 'event:entrante': escribio(), ...datos });
   Object.assign(t.env as any, { WHATSAPP_EVENTOS: a.kv, WHATSAPP_ACCESS_TOKEN: 'token-meta', WHATSAPP_PHONE_NUMBER_ID: '1111' });
   return a;
 };

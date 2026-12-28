@@ -4,8 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
-import { tienda, PRODUCTO, codigoPrueba, datosTransferencia } from './prueba-d1.ts';
+import { tienda, PRODUCTO, DUENO, codigoPrueba, datosTransferencia } from './prueba-d1.ts';
 import { permiso } from './cuentas.ts';
+import { lineasNetas } from './netas.ts';
 import { PUBLICABLE } from './mercadolibre.ts';
 import { vencerPedidos, telefonoDe, apartarPortal, cancelarDeSocio, HORAS_PORTAL, APARTADOS_PORTAL } from './pedidos.ts';
 import { viernesDeEnvio, dolaronesGanados } from '../public/venta.js';
@@ -327,25 +328,123 @@ test('corte en efectivo: anticipo de $100 hoy + venta de $300 con anticipo pagad
   assert.equal(caja2.cuerpo.diferencia, 0);
 });
 
-test('un ticket que uso saldo de pedido no se cancela ni se devuelve por pieza en la caja', async () => {
-  const { db, pedir } = tienda();
-  const ped = await apartar(pedir);
-  const v = await vender(pedir, { pedido_id: ped.id, anticipo: 10000, efectivo: 15000 });
-  assert.equal(v.status, 201);
-  const antes = stockDe(db, PRODUCTO);
+// #1252 (regla de Isaac, 27/12): el anticipo regresa como cupón de tienda; del cajón solo sale lo que se pagó ese día.
+const cupones = (db: DatabaseSync) => db.prepare(`select id, importe, origen, venta_origen from vales_dolarones where origen = 'devolucion' order by rowid`).all()
+  .map((c) => ({ ...c })) as { id: string; importe: number; origen: string; venta_origen: string }[];
+const cortar = (pedir: ReturnType<typeof tienda>['pedir'], contado: number, caja = 'Caja 1') =>
+  pedir('/api/cortes', { id: crypto.randomUUID(), caja, efectivo_contado: contado, tarjeta_terminal: 0 });
+/** Apartado de $500 (2 × $250) con $100 de anticipo en efectivo, recogido pagando $400. */
+async function recogido(extra: Record<string, unknown> = {}) {
+  const t = tienda();
+  const ped = await apartar(t.pedir, { lineas: [{ producto_id: PRODUCTO, cantidad: 2 }], anticipo: 10000, forma_pago: 'efectivo' });
+  assert.equal(ped.status, 201, JSON.stringify(ped.cuerpo));
+  const v = await vender(t.pedir, { pedido_id: ped.id, anticipo: 10000, efectivo: 40000, lineas: [{ producto_id: PRODUCTO, cantidad: 2 }], ...extra });
+  assert.equal(v.status, 201, JSON.stringify(v.cuerpo));
+  const linea = (t.db.prepare('select id from venta_lineas where venta_id = ?').get(v.id) as { id: number }).id;
+  return { ...t, ped, venta: v.id, linea };
+}
+const comoCajera = async (t: Awaited<ReturnType<typeof recogido>>) => {
+  const ana = 'ana@prueba.mx';
+  t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values (?, 'Ana', 'cajero', 1, 'soledad', '', '')`).run(ana);
+  await t.pedir('/api/cuentas/pin', { correo: ana, pin: '482913' }, 'PUT');
+  (t.env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = 'pc@prueba.mx';
+  t.db.prepare(`insert into usuarios (correo, nombre, roles, activo, tienda, creado_en, actualizado_en) values ('pc@prueba.mx', 'PC', 'computadora', 1, 'soledad', '', '')`).run();
+  const token = (await t.pedir('/api/cajeros/entrar', { correo: ana, pin: '482913' })).cuerpo.token as string;
+  return (ruta: string, cuerpo: unknown) => t.pedir(ruta, cuerpo, 'POST', { 'x-cajero': token });
+};
 
-  const completo = await pedir(`/api/ventas/${v.id}/cancelar`, { motivo: 'error', caja: 'Caja 1' });
-  assert.equal(completo.status, 409);
-  assert.match(completo.cuerpo.error, /usó saldo de un pedido/);
-  const linea = (db.prepare('select id from venta_lineas where venta_id = ?').get(v.id) as { id: number }).id;
-  const pieza1 = await pedir(`/api/ventas/${v.id}/lineas/${linea}/cancelar`, { id: crypto.randomUUID(), motivo: 'error', caja: 'Caja 1' });
-  assert.equal(pieza1.status, 409);
-  assert.match(pieza1.cuerpo.error, /usó saldo de un pedido/);
-  assert.equal(stockDe(db, PRODUCTO), antes);
-  assert.equal((db.prepare('select cancelada from ventas where id = ?').get(v.id) as any).cancelada, 0);
-  // Tampoco queda una solicitud de aprobacion para el dueno.
-  const remota = await pedir(`/api/ventas/${v.id}/cancelar`, { motivo: 'error', solicitar: true });
-  assert.equal(remota.status, 409);
+test('#1252: cancelar un apartado recogido regresa el anticipo como cupón y del cajón solo lo pagado ese día', async () => {
+  for (const cortadoAntes of [false, true]) {
+    const t = await recogido();
+    if (cortadoAntes) assert.equal((await cortar(t.pedir, 100000)).cuerpo.diferencia, 0);
+    const antes = stockDe(t.db, PRODUCTO);
+    const r = await t.pedir(`/api/ventas/${t.venta}/cancelar`, { motivo: 'no le quedo', caja: 'Caja 1' });
+    assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+    assert.equal(r.cuerpo.devuelto, 40000);
+    assert.equal(r.cuerpo.cupon.importe, 10000);
+    assert.deepEqual(cupones(t.db), [{ id: t.venta, importe: 10000, origen: 'devolucion', venta_origen: t.venta }]);
+    assert.equal(stockDe(t.db, PRODUCTO), antes + 2);
+    // El cajón: fondo 500 + anticipo 100 (+ 400 cobrados y regresados).
+    // Ya cortado el cobro, en el cajón queda el fondo y de él salen los $400.
+    const corte = (await cortar(t.pedir, cortadoAntes ? 10000 : 60000)).cuerpo;
+    assert.equal(corte.diferencia, 0, String(cortadoAntes));
+    assert.equal(corte.efectivo_devoluciones, cortadoAntes ? 40000 : 0);
+    // Un reintento no emite otro; el ticket lo ofrece para reimprimir.
+    assert.equal((await t.pedir(`/api/ventas/${t.venta}/cancelar`, { motivo: 'x', caja: 'Caja 1' })).cuerpo.ya_estaba, true);
+    assert.equal(cupones(t.db).length, 1);
+    assert.equal((await t.pedir(`/api/ventas/${t.venta}`)).cuerpo.cupon_cancelacion.importe, 10000);
+    assert.equal((await t.pedir(`/api/ventas/${t.venta}/cupon/${t.venta}`, {})).status, 200);
+  }
+});
+
+test('#1252: con anticipo la cajera no cancela sola ni dentro de los 5 minutos, y a distancia gerencia ve solo el dinero del día', async () => {
+  const t = await recogido();
+  const cajera = await comoCajera(t);
+  const sola = await cajera(`/api/ventas/${t.venta}/cancelar`, { motivo: 'error', caja: 'Caja 1' });
+  assert.equal(sola.status, 403, JSON.stringify(sola.cuerpo));
+  assert.match(sola.cuerpo.error, /usó anticipo/);
+  const cupon = await cajera(`/api/ventas/${t.venta}/cupon`, { id: crypto.randomUUID(), lineas: 'todo', motivo: 'error', caja: 'Caja 1' });
+  assert.equal(cupon.status, 403);
+  assert.match(cupon.cuerpo.error, /usó anticipo/);
+  assert.equal(cupones(t.db).length, 0);
+  const pedida = await cajera(`/api/ventas/${t.venta}/cancelar`, { motivo: 'error', caja: 'Caja 1', solicitar: true });
+  assert.equal(pedida.status, 202);
+  (t.env as unknown as { DEV_USUARIO: string }).DEV_USUARIO = DUENO;
+  const lista = (await t.pedir('/api/solicitudes/cancelaciones')).cuerpo as unknown as { por_devolver: number }[];
+  assert.equal(lista[0].por_devolver, 40000);
+  const ok = await t.pedir(`/api/solicitudes/${pedida.cuerpo.solicitud_id}/resolver`, { aprobar: true });
+  assert.equal(ok.status, 200, JSON.stringify(ok.cuerpo));
+  assert.equal(ok.cuerpo.cupon, undefined);
+  assert.equal(cupones(t.db).length, 1);
+});
+
+test('#1252: una pieza de una venta con anticipo va en cupón (anticipo primero); agotado, el dinero sale como siempre', async () => {
+  const t = await recogido();
+  const pieza = (extra: Record<string, unknown> = {}) => t.pedir(`/api/ventas/${t.venta}/lineas/${t.linea}/cancelar`,
+    { id: crypto.randomUUID(), cantidad: 1, motivo: 'no le quedo', caja: 'Caja 1', ...extra });
+  const dinero = await pieza();
+  assert.equal(dinero.status, 409);
+  assert.match(dinero.cuerpo.error, /pagó con anticipo/);
+  const r = await t.pedir(`/api/ventas/${t.venta}/cupon`, { id: crypto.randomUUID(), lineas: [{ linea: t.linea, cantidad: 1 }], motivo: 'no le quedo', caja: 'Caja 1' });
+  assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
+  const porcentaje = r.cuerpo.porcentaje as number;
+  // $250 de la pieza: $100 de anticipo 1:1 y $150 del día con el porcentaje de cupón.
+  assert.equal(r.cuerpo.cupon.importe, 10000 + Math.round((15000 * porcentaje) / 100));
+  assert.deepEqual({ ...(t.db.prepare('select devuelto, devuelto_cupon, anticipo_devuelto from ventas where id = ?').get(t.venta) as object) },
+    { devuelto: 25000, devuelto_cupon: 25000, anticipo_devuelto: 10000 });
+  // Cancelar completo ya no (hubo cupón); la otra pieza, ya sin anticipo, en dinero.
+  assert.equal((await t.pedir(`/api/ventas/${t.venta}/cancelar`, { motivo: 'x', caja: 'Caja 1' })).status, 409);
+  const segunda = await pieza();
+  assert.equal(segunda.status, 201, JSON.stringify(segunda.cuerpo));
+  assert.equal(segunda.cuerpo.devuelto, 25000);
+  // Fondo 500 + 100 de anticipo + 400 cobrados − 250 devueltos.
+  const corte = (await cortar(t.pedir, 75000)).cuerpo;
+  assert.deepEqual([corte.efectivo_ventas, corte.diferencia], [15000 + 10000, 0]);
+  const reporte = (await t.pedir('/api/reportes?dias=7')).cuerpo;
+  assert.equal(reporte.resumen.total, 0, JSON.stringify(reporte.resumen));
+});
+
+test('#1252: una pieza en cupón de una venta con anticipo: los reportes siguen sumando lo que queda vendido', async () => {
+  const t = await recogido();
+  await t.pedir(`/api/ventas/${t.venta}/cupon`, { id: crypto.randomUUID(), lineas: [{ linea: t.linea, cantidad: 1 }], motivo: 'x', caja: 'Caja 1' });
+  const { results } = await t.env.DB.prepare(`${lineasNetas('v.id = ?')} select sum(neta) as neta, sum(cobrado) as cobrado, sum(anticipo_linea) as anticipo from cobros`)
+    .bind(t.venta).all<{ neta: number; cobrado: number; anticipo: number }>();
+  assert.deepEqual({ ...results[0] }, { neta: 25000, cobrado: 25000, anticipo: 0 });
+});
+
+test('#1252: el ticket que liquida un envío no se cancela hasta que tiene guía; después, todo regresa en cupón', async () => {
+  const t = tienda();
+  const ped = await paquete(t.pedir);
+  const folio = ped.cuerpo.pedido.folio;
+  assert.equal((await abonar(t.pedir, folio, 24900)).status, 200);
+  const venta = t.db.prepare('select venta_id as id from pedidos where id = ?').get(ped.id) as { id: string };
+  const antes = await t.pedir(`/api/ventas/${venta.id}/cancelar`, { motivo: 'x', caja: 'Caja 1' });
+  assert.equal(antes.status, 409, JSON.stringify(antes.cuerpo));
+  assert.match(antes.cuerpo.error, /todavía no sale/);
+  t.db.prepare(`update pedidos set guia = 'G1' where id = ?`).run(ped.id);
+  const r = await t.pedir(`/api/ventas/${venta.id}/cancelar`, { motivo: 'x', caja: 'Caja 1' });
+  assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+  assert.deepEqual([r.cuerpo.devuelto, r.cuerpo.cupon.importe], [0, 34900]);
 });
 
 test('una pieza en un pedido no se puede descartar ni fusionar (en vez de reventar con la FK)', async () => {
@@ -1411,7 +1510,7 @@ test('#878 GET /api/pedidos/:folio trae `pagos`: anticipo y abonos en orden, con
   assert.equal(resto.faltante, 7000);
   assert.equal(resto.anticipo, 10000);
   assert.equal(resto.lineas.length, 1);
-  assert.deepEqual(Object.keys(resto).sort(), Object.keys(antes).filter((k) => k !== 'reporte').sort());
+  assert.deepEqual(Object.keys(resto).sort(), Object.keys(antes).filter((k) => k !== 'reporte' && k !== 'avisos').sort());
   // ponytail: la lista (cada 60 s) no lleva `pagos`.
   assert.equal('pagos' in antes, false);
   // Sin nombre en usuarios, «quien» es lo de antes de la @.

@@ -385,6 +385,7 @@ function pintarCajas(lista) {
 try { const g = JSON.parse(localStorage.getItem('cajas-tienda')); if (Array.isArray(g) && g.length && g.every((c) => typeof c === 'string')) pintarCajas(g); } catch { /* sin lista guardada: las de Soledad */ }
 fetch('/api/yo').then((r) => r.json()).then(({ usuario, cajero, cajas, tienda, tiendas }) => {
   esDueno = !!usuario?.roles?.includes('dueno');
+  miTienda = tienda;
   $('historial-reembolsos').hidden = !esDueno;
   if (Array.isArray(cajas) && cajas.length) pintarCajas(cajas);
   // ¿Dónde recoge el cliente?: por omisión, la tienda de esta terminal. Una respuesta sin `tiendas` (servidor anterior) deja solo Soledad.
@@ -837,15 +838,30 @@ function filaPedido(p, { botones, vence, saldo = false }) {
     <div>${saldo ? `Saldo ${pesos(p.saldo)}` : p.estado === 'apartado' ? `Pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))} · Falta ${pesos(p.faltante)}` : p.estado === 'vendido' && p.entrega === 'envio' ? `Liquidado · Falta $0 · Total ${pesos(totalDe(p))}` : `Saldo ${pesos(p.saldo)}`} · ${p.entrega === 'envio' ? 'Envío' : 'Tienda'} · ${vendedoraDe(p)}</div>
     ${vence}
     ${reporteHtml(p)}
+    ${avisosHtml(p)}
     ${pagosAbiertos(p)}
     <div class="botones">${botonesReporte(p)}${botones}</div>
   </div>`;
 }
+// #1253: lo que no salió solo al cliente (pasaron 24 h desde que escribió, o Meta lo rechazó): la tienda le escribe.
+const AVISOS = { recordatorio: 'el recordatorio', listo: '«ya está listo»', pago_confirmado: '«pago confirmado»', pago_rechazado: 'el rechazo de su pago', pago_revision: 'que su pago está en revisión' };
+const avisosHtml = (p) => (p.avisos ?? []).map((a) => `<div class="aviso error">No le llegó ${AVISOS[a.tipo] ?? 'un aviso'}: escríbele. `
+  // El recordatorio de un apartado para recoger ya tiene su botón «WhatsApp: recordar», con las cifras al día.
+  + `${a.tipo === 'recordatorio' && p.entrega === 'tienda' ? '' : botonWa(p, a.texto, 'WhatsApp: escribirle')}</div>`).join('');
 const botonWa = (p, texto, etiqueta) => `<a class="boton chico wa" target="_blank" rel="noopener" href="${enlaceWhatsApp(p.telefono, texto)}">${etiqueta}</a>`;
 
 /* #1161: un folio que ya no está en la lista (vendido, vencido o cancelado sin saldo) se pide al servidor y se ve de solo lectura. */
 const ESTADOS = { apartado: 'Apartado', vendido: 'Vendido', cancelado: 'Cancelado', vencido: 'Vencido' };
 let folioBuscado = null;
+function ajenoHtml(p) {
+  return `<div class="pedido">
+    <div class="cabeza"><span class="folio">P-${p.folio}</span><span><b>${escapar(p.cliente)}</b></span></div>
+    <div class="piezas">${escapar(piezasDe(p))}</div>
+    <div><b>Apartado de otra tienda: se recoge en ${escapar(p.recoge_en_nombre)}.</b> Aquí solo se recibe el abono, en tu caja.</div>
+    <div>Pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))} · Falta ${pesos(p.faltante)} · Vence el ${fecha(p.vence_en)}</div>
+    ${p.faltante > 0 ? `<div class="botones"><button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button></div>` : ''}
+  </div>`;
+}
 function pedidoBuscadoHtml(p) {
   const nombre = escapar(ESTADOS[p.estado] ?? p.estado);
   const cuando = p.estado === 'apartado' ? `vence el ${fecha(p.vence_en)}` : p.actualizado_en ? `desde el ${fecha(p.actualizado_en)}` : '';
@@ -864,18 +880,26 @@ async function buscarFolio(busca, hayResultados) {
   folioBuscado = folio;
   if (folio === null) { $('buscado').innerHTML = ''; return; }
   $('buscado').innerHTML = `<p class="nota">Buscando P-${folio}…</p>`;
-  let r, cuerpo;
+  let r, cuerpo, otro = null;
   try {
     r = await fetch(`/api/pedidos/${folio}`);
     cuerpo = await r.json().catch(() => ({}));
+    if (r.status === 403) otro = await paraAbonar(folio);
   } catch {
     r = null;
   }
   if (folioBuscado !== folio) return;   // ya se busca otra cosa
+  ajeno = otro;
   $('buscado').innerHTML = !r ? `<p class="aviso error">Sin red: no se pudo buscar P-${folio}.</p>`
+    : otro ? ajenoHtml(otro)
     : r.ok && cuerpo.pedido ? pedidoBuscadoHtml(cuerpo.pedido)
     : `<p class="aviso error">${escapar(r.status === 404 ? `No existe el pedido P-${folio}.` : cuerpo.error ?? `No se pudo leer P-${folio}.`)}</p>`;
 }
+
+var miTienda;   // la tienda de esta terminal; la pone /api/yo
+// #1259: un botón por pieza que está en esta tienda (gerencia: todas). La compra en línea usa el de Avisos y reembolsa.
+const botonesFalta = (p) => (!miTienda || p.en_linea || p.liquidado_en ? [] : p.lineas.filter((l) => !l.en_camino && (esDueno || l.tienda === miTienda)))
+  .map((l) => `<button class="boton chico" type="button" data-falta="${p.folio}" data-producto="${escapar(l.producto_id)}">No la encuentro${p.lineas.length > 1 ? `: ${escapar(l.nombre)}` : ''}</button>`).join('');
 
 function pintarLista() {
   const ahora = Date.now();
@@ -901,9 +925,11 @@ function pintarLista() {
         + (p.en_linea ? `<button class="boton chico relleno" type="button" data-validar="${p.folio}">Validar entrega</button>` : '')
         + ((vencido && !p.reporte) || p.faltante <= 0 ? '' : `<button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>`)
         + (puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''))
-        + botonReembolsar(p),
+        + botonReembolsar(p) + botonesFalta(p),
     });
   }).join('') || vacio('No hay apartados.');
+  const sinAviso = [...apartados, ...enviosVistos].filter((p) => p.avisos?.length).map((p) => `P-${p.folio}`);
+  if (sinAviso.length) $('lista-apartados').insertAdjacentHTML('afterbegin', `<p class="aviso error">Sin aviso automático, escríbeles: ${sinAviso.join(', ')}.</p>`);
 
   const grupos = [...new Set(enviosVistos.map((p) => p.viernes_envio ?? ''))].sort();
   $('lista-envios').innerHTML = grupos.map((viernes) => `<h3>${viernes ? `Viernes ${fecha(viernes + 'T12:00:00-06:00')}` : 'Por liquidar · viernes pendiente'}</h3>`
@@ -916,7 +942,7 @@ function pintarLista() {
         ? '<span>Cierra el pedido en /caja con su folio P-… para guardar la guía.</span>'
         : `<button class="boton chico" type="button" data-mover="${p.folio}" data-tipo="pieza">Agregar pieza</button>
            <button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>
-           ${puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''}`)
+           ${puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''}`) + botonesFalta(p)
         + (pagoSinAplicar(p) ? '' : botonWa(p, mensajeConfirmar(p), 'WhatsApp: confirmar'))
       : `<form class="guia" data-guia="${p.folio}">
            <input aria-label="Número de guía de P-${p.folio}" maxlength="60" placeholder="Número de guía" required>
@@ -1190,6 +1216,14 @@ let folioACancelar = null;
 let cancelarEnLinea = false;
 let cancelarConSaldo = false;
 let botonOrigen = null;
+document.querySelector('main').addEventListener('click', async (e) => {
+  const falta = e.target.closest('button[data-falta]');
+  if (!falta) return;
+  const { abrirNoEncontrada } = await import('/no-encontrada.js');
+  abrirNoEncontrada({ folio: Number(falta.dataset.falta), productoId: falta.dataset.producto,
+    alFallar: (texto) => decir('aviso-lista', texto, 'error'),
+    alTerminar: async (texto) => { await cargarLista(); decir('aviso-lista', texto, 'ok'); await cargarCatalogo(); } });
+});
 document.querySelector('main').addEventListener('click', (e) => {
   const boton = e.target.closest('button[data-cancelar]');
   if (!boton) return;
@@ -1237,12 +1271,18 @@ $('dlg-cancelar-si').addEventListener('click', async () => {
 const CLAVE_MOVIMIENTO = 'pedido-movimiento-pendiente';
 let movimiento = null;
 let moviendo = false;
+let ajeno = null;   // #1258: el apartado de otra tienda que está a la vista, para recibirle un abono
+const pedidoDe = (folio) => pedidos.find((x) => x.folio === folio) ?? (ajeno?.folio === folio ? ajeno : undefined);
+const paraAbonar = async (folio) => {
+  const r = await fetch(`/api/pedidos/${folio}/abonos`);
+  return r.ok ? (await r.json()).pedido : null;
+};
 try {
   movimiento = JSON.parse(localStorage.getItem(CLAVE_MOVIMIENTO) ?? 'null');
 } catch { decir('aviso-lista', 'No se pudo leer el movimiento pendiente. Revisa la memoria del navegador antes de cobrar.', 'error'); }
 $('recuperar-movimiento').hidden = !movimiento;
 
-const faltanteDe = () => pedidos.find((x) => x.folio === movimiento?.folio)?.faltante;
+const faltanteDe = () => pedidoDe(movimiento?.folio)?.faltante;
 /** Lo que dice el botón de guardar (#878): el importe cuando es válido, para ver qué se va a registrar antes de tocarlo. */
 function etiquetaGuardar() {
   if (movimiento?.cuerpo) return 'Reintentar el mismo movimiento';
@@ -1265,7 +1305,7 @@ function resumenMover() {
 
 function abrirMovimiento(folio, tipo, reporte = null) {
   if (moviendo) return;
-  const p = pedidos.find((x) => x.folio === folio);
+  const p = pedidoDe(folio);
   if (!movimiento && !p) return;
   $('recibo').hidden = true;
   // #1161: `reporte` = se abrió con «Registrar pago»: solo ese abono (por transferencia) da por llegado el pago reportado.
@@ -1328,7 +1368,7 @@ $('mover-todo').addEventListener('click', () => {
   pintarGuardar();
   $('mover-importe').focus();
 });
-for (const lista of ['lista-envios', 'lista-apartados']) $(lista).addEventListener('click', (e) => {
+for (const lista of ['lista-envios', 'lista-apartados', 'buscado']) $(lista).addEventListener('click', (e) => {
   const boton = e.target.closest('button[data-mover]');
   if (boton) abrirMovimiento(Number(boton.dataset.mover), boton.dataset.tipo);
   const registrar = e.target.closest('button[data-registrar]');
@@ -1411,16 +1451,23 @@ $('form-mover').addEventListener('submit', async (e) => {
   if (r.ok) pagosVistos.delete(intento.folio);   // la lista de «Ver pagos» de ese folio ya cambió: se vuelve a pedir al abrirla
   decir('aviso-lista', r.ok ? `Movimiento de P-${intento.folio} registrado.${datos.viernes_envio ? ` Liquidado: viernes ${fecha(datos.viernes_envio + 'T12:00:00-06:00')}.` : ''} ${avisoExcedente(datos.excedente_transferencia)}`.trim() : datos.error, r.ok ? 'ok' : 'error');
   await cargarLista();
+  // #1258: el de otra tienda no está en la lista; se vuelve a pedir (ya liquidado, se completa con lo que respondió el abono) y se repinta.
+  if (r.ok && intento.tipo === 'abono' && !pedidos.some((x) => x.folio === intento.folio)) {
+    const alDia = await paraAbonar(intento.folio).catch(() => null);
+    const antes = ajeno?.folio === intento.folio ? ajeno : null;
+    ajeno = alDia ?? (antes && { ...antes, saldo: datos.liquidado_en ? totalDe(antes) : datos.saldo, faltante: datos.faltante, liquidado_en: datos.liquidado_en, viernes_envio: datos.viernes_envio });
+    if (antes) $('buscado').innerHTML = alDia ? ajenoHtml(alDia) : '';
+  }
   if (r.ok && intento.tipo === 'abono') mostrarRecibo(intento.folio, intento.cuerpo.importe, intento.cuerpo.forma_pago);
   await cargarCatalogo();
 });
 /** Tras guardar un abono (#878): lo que lleva pagado el cliente y el recibo por WhatsApp, con el pedido ya refrescado. */
 function mostrarRecibo(folio, importe, forma) {
-  const p = pedidos.find((x) => x.folio === folio);
+  const p = pedidoDe(folio);
   $('recibo-texto').textContent = textoRecibo(folio, p, importe);
-  $('recibo-wa').hidden = !p;
+  $('recibo-wa').hidden = !p?.telefono;   // #1258: de otra tienda no se ve el teléfono
   // Sin pedido no queda enlace: el href del recibo anterior sería de otro cliente.
-  if (p) $('recibo-wa').href = enlaceWhatsApp(p.telefono, mensajeAbono(p, importe));
+  if (p?.telefono) $('recibo-wa').href = enlaceWhatsApp(p.telefono, mensajeAbono(p, importe));
   else $('recibo-wa').removeAttribute('href');
   const nota = 'En efectivo: guarda el abono en el cajón; ábrelo con «Abrir cajón» en la caja.';
   $('recibo-cajon').textContent = forma === 'efectivo' ? nota : '';

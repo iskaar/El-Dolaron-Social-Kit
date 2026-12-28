@@ -133,21 +133,24 @@ Punto de partida: `claude-haiku-4-5`, decidido con la prueba del paso 3. Desde e
 
 Un análisis fallido deja la fila en `error` con su foto intacta. Nunca se borra una foto por un fallo de análisis.
 
-### Descripción de cada pieza (Issue #723): por ahora, solo muestras
+### Descripción de cada pieza (Issue #723)
 
-Decisión de Isaac (26/12/2026): qué es la pieza y para qué sirve, en 2 a 4 líneas, con el mismo modelo que lee las fotos, y primero 20
-muestras para revisar la redacción y el costo real.
+Decisión de Isaac (26 y 27/12/2026): qué es la pieza y para qué sirve, en 2 a 4 líneas, con el mismo modelo que lee las fotos (siempre
+Claude, aunque `/cm` tenga elegido Gemini para el análisis). `app/src/descripciones.ts`.
 
-- **Dónde**: `/cm` › Descripciones › «Generar 20 muestras», solo gerencia. `POST /api/cm/descripciones` con `{"corrida": "<uuid>"}` genera hasta
-  20 por toque y `GET` devuelve la última corrida. El mismo `corrida` repetido no genera ni cobra otra vez; con una corrida en curso, otro id
-  recibe 409. Siempre usa Claude, aunque `/cm` tenga elegido Gemini para el análisis.
-- **De dónde sale el texto**: nombre, marca, categoría y talla de la pieza, el texto del `manifiesto` por UPC si lo hay y la foto propia. El
-  precio no se manda. `app/src/descripciones.ts` descarta lo que hable de precio, contacto, condición de la pieza (en cualquier grado, porque
-  el grado puede bajar después) o salud.
-- **Dónde queda**: `productos.descripcion` y `productos.descripcion_estado` (migración 127): `borrador`, `ia` (aprobada) o `persona`, que la
-  IA no pisa. Los tokens de la última corrida quedan en `config.descripciones_muestra`.
-- **Nadie más la lee**: ni el catálogo público, ni el portal, ni Mercado Libre, y la captura no la genera. Eso espera a que Isaac apruebe las
-  muestras.
+- **De dónde sale el texto**: nombre, marca, categoría y talla, el texto del `manifiesto` por UPC si lo hay y la foto propia. El precio no se
+  manda. Se descarta lo que hable de precio, contacto, condición de la pieza o salud.
+- **Estados** (`productos.descripcion_estado`, migración 127): `borrador` (IA, sin aprobar), `ia` (aprobada) o `persona`. **El portal, el sitio
+  y Mercado Libre solo leen `ia` y `persona`.** Solo gerencia aprueba, corrige o quita: en la ficha de la pieza o de 20 en 20 en
+  `/cm` › Descripciones. A un texto escrito por una persona solo se le exige no traer precio ni contacto.
+- **Al capturar**: el cron de 15 min escribe el borrador de las piezas capturadas desde la migración 135. No frena la captura; si falla, la
+  pieza se queda sin descripción. Una llamada por pieza (`productos.descripcion_intentos`); si Claude está caído, se reintenta.
+- **Lo que ya existía**: solo con «Llenar» en `/cm`, con el costo estimado antes (medido en la última corrida), máximo 500 por vez y de 20 en 20.
+- **Mercado Libre**: la descripción aprobada va primero en la descripción de las publicaciones nuevas. Las ya publicadas no se reescriben.
+- **Tarjeta de características (#891, migración 136)**: la misma llamada devuelve hasta 5 datos (`productos.caracteristicas`, mismos estados y
+  misma aprobación). La tarjeta (portada a un lado, datos al otro) **la dibuja el navegador** (`dibujarTarjetaDatos`, copiada en el sitio); no
+  se guarda, así que nunca llega a Mercado Libre. Solo con datos aprobados y `portada_estado = 'lista'`. Se ve en la ficha del portal y del
+  sitio debajo de la foto, y en `/vender` se comparte como segunda imagen (hasta 10 imágenes en total).
 
 ## La impresora manda en la etiqueta
 

@@ -16,6 +16,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 export interface Mensaje {
   id: string; sentido: 'entrante' | 'saliente'; de: string; texto: string; tipo: string;
   hora: string; nombre: string; enviado_por: string;
+  numero?: string;   // #1253: a cuál de nuestros números escribió (la ventana de 24 h es de ese número)
 }
 export interface Conversacion {
   de: string; nombre: string; ultimo: string; puede_responder: boolean; sin_telefono: boolean; mensajes: Mensaje[];
@@ -89,7 +90,8 @@ export async function conversaciones(env: Env, ahora = Date.now()): Promise<Conv
         mensajes.push({ id: String(m.id ?? ''), sentido: 'entrante', de: telefono || bsuid, tipo: String(m.type ?? ''),
           texto: m.type === 'text' ? String(m.text?.body ?? '').slice(0, 1000)
             : m.type === 'interactive' ? String(m.interactive?.button_reply?.title ?? '').slice(0, 1000) || '[interactive]' : `[${m.type}]`,
-          hora: horaDe(m.timestamp), nombre: nombres.get(telefono) ?? nombres.get(bsuid) ?? '', enviado_por: '' });
+          hora: horaDe(m.timestamp), nombre: nombres.get(telefono) ?? nombres.get(bsuid) ?? '', enviado_por: '',
+          numero: String(cambio.value?.metadata?.phone_number_id ?? '') });
       }
     }
   }

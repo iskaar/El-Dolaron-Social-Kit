@@ -16,6 +16,8 @@
 
 ## API JSON
 
+`GET /api/catalogo` puede traer `descripcion` por pieza (#723): solo si gerencia la aprobó o la escribió. Un borrador nunca sale. Con datos aprobados y portada aprobada trae además `caracteristicas` y `tarjeta_foto` (`GET /api/catalogo/portada/<código>`, #891).
+
 Todas las respuestas privadas usan `Cache-Control: no-store`. No se manda teléfono, UID ni token como parámetro URL.
 
 | Método y ruta | Cuerpo o parámetros | Respuesta principal |
@@ -129,7 +131,7 @@ npx wrangler d1 execute el-dolaron --remote --file=migracion-021-pedido-hash.sql
 | `PORTAL_REGISTRO_ABIERTO=si` | Registro/promoción pública, además de bases e inicio; no habilita SMS por sí sola. | `app/src/portal.ts:13` |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY` | Configuración y validación de identidad del portal; proveedor Phone, dominio autorizado, cuotas y presupuesto de SMS requieren configuración externa aprobada. | `app/src/portal.ts:21` y `:203`; sin configuración, el frontend se detiene en `app/public/portal.js:206` |
 | `FIREBASE_AUTH_DOMAIN` | Dominio de autenticación opcional; por defecto `<projectId>.firebaseapp.com`. | `app/src/portal.ts:206` y `app/src/worker.ts:1147` |
-| `PORTAL_DATOS_PAGO` | Texto libre con banco, CLABE y titular que se muestra tras apartar (#668). Ausente = la pantalla ofrece pedirlos por WhatsApp. Se fija como variable (no va en `wrangler.jsonc` ni en el repositorio). | `app/src/pedidos.ts` (`apartarPortal`) |
+| `PORTAL_DATOS_PAGO` | Texto libre con banco, CLABE y titular que se muestra tras apartar (#668). Va también, con el concepto `P-<folio>`, en el mensaje que la revendedora manda a su cliente desde «Vender» (#1261). Ausente = la pantalla ofrece pedirlos por WhatsApp y ese mensaje dice que se los pida a ella. Se fija como variable (no va en `wrangler.jsonc` ni en el repositorio). | `app/src/pedidos.ts` (`apartarPortal`) |
 | `HOST_PORTAL` | Host público aislado; también necesita DNS/ruta autorizados. | `app/src/worker.ts:1135`; rutas en `app/wrangler.jsonc:43` |
 | `REFERIDOS_ABIERTO` | Referidos (#489, #597): `si` da código a todo socio del portal. Ausente = programa apagado; sin ella `/config` devuelve `referidos:false` y un código se rechaza con 400. Apagado de emergencia: quitarla de `wrangler.jsonc` y desplegar. | `app/src/referidos.ts` |
 | `VALES_ABIERTOS=si` | Emisión nueva de papel, además de bases e inicio. | `app/src/vales.ts:6` y `:80` |
@@ -155,7 +157,7 @@ Pendiente: por instrucción de Isaac, A07 no ejecuta git de escritura. El índic
 
 - **Código de familia y amigos (#631)**: `CODIGO_PILOTO` (en `referidos.ts`) admite 50 registros (trigger `piloto_tope`, migración 065). Da solo los 50 D del alta, sin referente ni premio por compra; la cuenta queda en `piloto_socios`.
 - **Código del referente**: `DOL` + número de socio + letra de verificación (`DOL42K`), calculado, sin azar ni columna. Con `REFERIDOS_ABIERTO` encendida, todo socio tiene código válido (#1145). Enlace `/?r=<código>`.
-- **Alta con código** (solo cuentas nuevas, mismo batch que crea al socio): 50 D, `origen='referido'`, vigencia 30 días, movimiento `alta_referido`. Sin código no hay 50 D. Código inválido, propio o de un referente con 10 personas en el mes: 400/409 y no se crea nada. Tope de 10 invitaciones por socio y por mes de la tienda (UTC-6; pendientes y liberadas cuentan), también en SQL.
+- **Alta con código** (solo cuentas nuevas, mismo batch que crea al socio): 50 D, `origen='referido'`, vigencia 30 días, movimiento `alta_referido`. Sin código no hay 50 D. Desde #1265 también se escribe en el alta de la tienda (`POST /api/socios`, campo `referido_codigo`), con las mismas funciones (`revisarCodigo`, `sentenciasDeAlta`); el autor es la cuenta de la caja. El campo se oculta con `REFERIDOS_ABIERTO` apagada (`referidos` en `GET /api/socios/legal`). La tienda no verifica el teléfono por SMS. «Mandar por WhatsApp» dice el código del socio nuevo; la plantilla automática (#1150) no. Código inválido, propio o de un referente con 10 personas en el mes: 400/409 y no se crea nada. Tope de 10 invitaciones por socio y por mes de la tienda (UTC-6; pendientes y liberadas cuentan), también en SQL.
 - **Liberación** (dentro del batch de `POST /api/ventas`): si el socio de la venta tiene un referido `pendiente` y `total - dolarones >= $150` (dinero cobrado, después de promo y descuentos; los D no cuentan), el nuevo y el referente reciben 25 D cada uno (`referido_nuevo`, `referido`; lotes `origen='referido'`, disponibles desde la medianoche siguiente, 12 meses). Una vez por referido: el reintento del folio responde `duplicada` y una venta encolada libera al sincronizar. No exige código del socio (acumular no lo exige). La respuesta agrega `referido_liberado` (centavos).
 - **Cancelación** del ticket que liberó: retira ambos lotes (`reverso_referido`) y el referido vuelve a `pendiente`; si ya se gastó parte, la cancelación se aborta (409), como lo ganado por compras (#135). La devolución por pieza no revierte la liberación.
 - Los lotes `origen='referido'` se gastan como lo ganado por compras (sin el mínimo de $1,000 del regalo de apertura).

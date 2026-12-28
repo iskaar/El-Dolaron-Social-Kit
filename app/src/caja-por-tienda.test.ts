@@ -41,11 +41,19 @@ test('el contador del día («Hoy: N ventas · M piezas») suma solo la tienda d
   assert.deepEqual(cuenta(await leer(DUENO_SALK, '/api/ventas')), [1, 1]);
 });
 
-test('devolución: por pieza, UPC o nombre solo la tienda de la sesión; por folio también el ticket de otra tienda', async () => {
-  const { soledad, salk, leer, ids } = await montar();
-  for (const q of ['ED-000001', 'ventilador']) {
+test('devolución: la etiqueta y el folio encuentran la venta de cualquier tienda (#1251); nombre y código de fábrica, solo la propia', async () => {
+  const { db, soledad, salk, leer, ids } = await montar();
+  db.prepare(`update productos set upc = '12345678905' where id = ?`).run(PRODUCTO);
+  for (const q of ['ventilador', '12345678905']) {
     assert.deepEqual(ids(await leer(DUENO, `/api/ventas?buscar=${q}`)), [soledad], q);
     assert.deepEqual(ids(await leer(DUENO_SALK, `/api/ventas?buscar=${q}`)), [salk], q);
+  }
+  for (const q of ['ED-000001', 'ed-1', '001']) {
+    for (const quien of [DUENO, DUENO_SALK]) {
+      const filas = await leer(quien, `/api/ventas?buscar=${q}`);
+      assert.deepEqual(ids(filas), [salk, soledad], q);
+      assert.ok(filas.every((f: { lineas: string | null }) => f.lineas), 'la pieza buscada se marca también en la venta de otra tienda');
+    }
   }
   // El folio completo o su inicio (>= 8 caracteres) cruza tiendas, como hoy.
   assert.deepEqual(ids(await leer(DUENO_SALK, `/api/ventas?buscar=${soledad}`)), [soledad]);

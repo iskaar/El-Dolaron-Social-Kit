@@ -19,7 +19,7 @@ import { sentenciasVale } from './vales.ts';
 import { envioDe, anticipoMinimoDe, ANTICIPO, viernesDeEnvio, claveRastreoDe } from '../public/venta.js';
 import { leerTransferencia, sentenciaTransferencia, respuestaClaveUsada, esChoqueDeClave, excedenteDe } from './transferencias.ts';
 import { hayReportePendiente, reportesDe, reportesPendientes, rechazarPago } from './pagos-reportados.ts';
-import { avisarChat, textoPagoConfirmado } from './whatsapp-cliente.ts';
+import { avisarChat, textoPagoConfirmado, plantillaPagoConfirmado, avisosSinEnviar } from './whatsapp-cliente.ts';
 import { gananciasDe, mesesDe, inicioMesTienda, codigoDeRespuesta } from '../public/vender.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -78,11 +78,14 @@ const ENVIO_ID = '00000000-0000-4000-8000-000000000099';
 /** La tienda que despacha los envíos (R7 de #793). Hoy solo Soledad envía; una constante para abrirlo después por tienda. */
 export const TIENDA_ENVIO = 'soledad';   // literal: cuentas.ts y este módulo se importan en cadena y TIENDA_CENTRAL aún no existe al cargar
 
-/** Lo que dice el 409 de cancelar un ticket que uso saldo de pedido (devoluciones.ts y cancelaciones.ts). */
-export const TICKET_CON_ANTICIPO =
-  'Este ticket usó saldo de un pedido; por ahora no se cancela en la caja. Avisa a gerencia.';
-// ponytail: cancelar un ticket con anticipo pide devolver el saldo al pedido (o dinero) y ajustar el corte
-// de dos cajas; hasta que se necesite lo resuelve el dueno a mano. Mejora: reponer `saldo` en el mismo batch.
+/**
+ * #1252: un ticket que usó anticipo se cancela o devuelve (el anticipo regresa como cupón), menos el que cierra un envío que todavía no sale:
+ * el pedido seguiría en la lista de «por enviar».
+ */
+export const ENVIO_SIN_SALIR = 'Este envío todavía no sale (no tiene guía): avisa a gerencia antes de cancelarlo o devolverlo.';
+export const envioSinSalir = async (env: Env, ventaId: string) =>
+  !!await env.DB.prepare(`select 1 from pedidos p join ventas v on v.id = p.venta_id
+    where p.venta_id = ? and p.entrega = 'envio' and p.guia = '' and v.anticipo > 0`).bind(ventaId).first();
 
 function json(cuerpo: unknown, status = 200): Response {
   return new Response(JSON.stringify(cuerpo), {
@@ -560,14 +563,20 @@ async function listarPedidos(env: Env, gerencia: boolean, tienda: string): Promi
     `estado != 'apartado', case when estado = 'apartado' then vence_en else '' end, actualizado_en desc`), donde, args);
   // #609: el pago que reporto la revendedora y la tienda aun no revisa, junto a su apartado.
   const reportes = await reportesPendientes(env);
-  return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null })),
+  // #1253: lo que no se le pudo mandar al cliente. Sin la migración 131 la lista sigue saliendo.
+  const avisos = await avisosSinEnviar(env).catch(() => new Map<string, never[]>());
+  return json({ pedidos: pedidos.map((p) => ({ ...p, reporte: reportes.get(p.id) ?? null, avisos: avisos.get(String(p.id)) ?? [] })),
     // #1118: solo gerencia ve (y resuelve) los reembolsos que Mercado Pago no aceptó.
     ...(gerencia ? { reembolsos: await (await import('./en-linea.ts')).reembolsosFallidos(env) } : {}) });
 }
 
 /** Apartar como revendedora (#575): `POST /api/vender/apartar`. */
-export const apartarRevendedora = (request: Request, env: Env, ctx: ExecutionContext, correo: string) =>
-  crearPedido(request, env, ctx, correo, 'revendedora');
+export async function apartarRevendedora(request: Request, env: Env, ctx: ExecutionContext, correo: string): Promise<Response> {
+  const r = await crearPedido(request, env, ctx, correo, 'revendedora');
+  if (r.status !== 200 && r.status !== 201) return r;
+  // #1261: la misma fuente que el portal, para el mensaje que ella le manda a su cliente.
+  return json({ ...await r.json() as object, datos_pago: env.PORTAL_DATOS_PAGO?.trim() || null }, r.status);
+}
 
 /** `vendedora` de todo apartado que levanta el portal: no es un correo, es el canal. /pedidos lo muestra como «Portal». */
 export const VENDEDORA_PORTAL = 'portal';
@@ -913,6 +922,7 @@ export async function pedidosDeRevendedora(env: Env, correo: string, params: URL
   const delMesVisto = mes === null ? null : mes === actual.mes ? actual : anteriores.find((m) => m.mes === mes) ?? { mes, cobrado: 0, ganado: 0, ventas: 0 };
   return json({
     pedidos,
+    datos_pago: env.PORTAL_DATOS_PAGO?.trim() || null,   // #1261
     // `mes`: lo cobrado en el mes en curso (sin envio). `semana`: lo que se le paga el lunes.
     ganancia: { mes: cobradoMes, semana },
     // El mes en curso con sus semanas (lo cobrado y lo ganado en cada una) y los meses anteriores con algo cobrado, el más reciente primero.
@@ -969,7 +979,7 @@ async function cancelarSuyo(folio: number, env: Env, ctx: ExecutionContext, vend
 
 /** Un movimiento tiene ID del navegador y contenido fijo: una respuesta perdida no cobra ni aparta dos veces. */
 async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Request,
-  env: Env, ctx: ExecutionContext, correo: string, terminal: string, cajaFija?: string): Promise<Response> {
+  env: Env, ctx: ExecutionContext, correo: string, terminal: string, cajaFija?: string, deOtra = false): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const id = String(cuerpo.id ?? '');
   if (!UUID.test(id)) return json({ error: 'Identificador inválido.' }, 400);
@@ -1062,7 +1072,7 @@ async function moverPaquete(folio: number, tipo: 'pieza' | 'abono', request: Req
       // #1161: solo una transferencia con la clave del reporte, o la que se guarda desde «Registrar pago» (`acepta_reporte`). Un abono en
       // efectivo, con tarjeta o con otra clave no da por llegada la transferencia reportada: el reporte sigue por revisar.
       ...(transf?.ok ? [env.DB.prepare(`update pagos_reportados set estado = 'aceptado', revisado_por = ?, revisado_en = ?, movimiento_id = ?
-        where pedido_id = ? and estado = 'pendiente' and (? = 1 or clave_rastreo = ?)`).bind(correo, ahora, id, pedido.id, cuerpo.acepta_reporte === true ? 1 : 0, transf.clave)] : []),
+        where pedido_id = ? and estado = 'pendiente' and (? = 1 or clave_rastreo = ?)`).bind(correo, ahora, id, pedido.id, cuerpo.acepta_reporte === true && !deOtra ? 1 : 0, transf.clave)] : []),
       ...(tipo === 'pieza' ? [
         env.DB.prepare(`insert into pedido_lineas (pedido_id, producto_id, cantidad, precio, tienda, separada_en, separada_por) values (?, ?, ?, ?, ?, ?, ?)
           on conflict (pedido_id, producto_id) do update set cantidad = cantidad + excluded.cantidad`)
@@ -1128,8 +1138,8 @@ export async function confirmarEnChat(env: Env, pedidoId: string, movimientoId: 
         and exists (select 1 from pedidos_whatsapp w where w.pedido_id = d.id)`).bind(pedidoId, movimientoId)
       .first<{ folio: number; vence_en: string; saldo: number; envio: number; recoge_en: string; subtotal: number }>();
     if (!f) return;
-    await avisarChat(env, pedidoId, textoPagoConfirmado({ folio: f.folio, pagado: importe, falta: Math.max(0, f.subtotal + f.envio - f.saldo),
-      vence_en: f.vence_en, recoge: nombreTienda(f.recoge_en) }));
+    const d = { folio: f.folio, pagado: importe, falta: Math.max(0, f.subtotal + f.envio - f.saldo), vence_en: f.vence_en, recoge: nombreTienda(f.recoge_en) };
+    await avisarChat(env, pedidoId, 'pago_confirmado', movimientoId, textoPagoConfirmado(d), plantillaPagoConfirmado(d));
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'confirmar pago en el chat', tipo: (error as Error)?.name ?? '' }));
   }
@@ -1238,6 +1248,116 @@ const deOtraTienda = (env: Env, folio: number, tienda: string) => env.DB.prepare
    where folio = ? and not ${deTienda(tienda)}`).bind(folio).first<FilaPedido>();
 
 /**
+ * #1258: cualquier tienda recibe un abono. Lo mínimo del apartado para cobrarlo e imprimir su comprobante: sin teléfono, sin pagos
+ * anteriores, sin caja ni quién lo levantó. Con las mismas condiciones que el abono (`moverPaquete`).
+ */
+async function paraAbonar(env: Env, folio: number): Promise<Response> {
+  const p = await pedidoPor(env, 'folio = ?', folio);
+  if (!p) return json({ error: 'El pedido no existe.' }, 404);
+  const enLinea = await sinPagoAplicado(env, p);
+  if (enLinea) return json({ error: enLinea }, 409);
+  if (p.estado !== 'apartado' || p.liquidado_en || (String(p.vence_en) <= new Date().toISOString()
+    && !await env.DB.prepare(`select 1 as x where ${hayReportePendiente('?')}`).bind(p.id).first()))
+    return json({ error: 'El paquete ya no está abierto o venció. Actualiza la lista.' }, 409);
+  const { folio: f, estado, entrega, envio, cliente, saldo, faltante, subtotal, vence_en, liquidado_en, recoge_en_nombre, viernes_envio } = p;
+  return json({ pedido: { folio: f, estado, entrega, envio, cliente, telefono: '', saldo, faltante, subtotal, vence_en, liquidado_en, recoge_en_nombre,
+    viernes_envio, lineas: p.lineas.map(({ codigo, nombre, precio, cantidad }) => ({ codigo, nombre, precio, cantidad })) } });
+}
+
+/**
+ * #1259: «No la encuentro» en un apartado que no es en línea (ese reembolsa: `marcarFaltante`). Lo hace la tienda que tiene la pieza
+ * (`tienda` '' = gerencia), con la respuesta del cliente: `sustituto` (código de otra pieza, en el mismo apartado) o `sin_otra`. Sin otra, si
+ * era la única pieza el apartado se cancela y lo pagado queda como saldo a favor; si hay más, sale solo esa y el dinero se queda. Nunca sale
+ * efectivo ni se reescribe existencia: la faltante ya estaba descontada y queda en `conteo_ajustes` como «no encontrada».
+ * `GET` da a quién llamar para ofrecer la otra pieza. null = compra en línea: sigue el flujo de siempre.
+ */
+export async function noLaEncuentro(request: Request, env: Env, ctx: ExecutionContext, folio: number, productoId: string,
+  quien: string, tienda: string): Promise<Response | null> {
+  const pedido = await pedidoPor(env, 'folio = ?', folio);
+  if (pedido?.vendedora === VENDEDORA_EN_LINEA) return null;
+  const cuerpo = request.method === 'POST' ? (await request.json().catch(() => ({}))) as Record<string, unknown> : {};
+  const id = String(cuerpo.id ?? '');
+  if (request.method === 'POST' && !UUID.test(id)) return json({ error: 'Identificador inválido.' }, 400);
+  const hecho = async () => {
+    const previo = id && await env.DB.prepare('select producto_id from conteo_ajustes where id = ?').bind(id).first<{ producto_id: string }>();
+    if (!previo) return null;
+    if (previo.producto_id !== productoId) return json({ error: 'Este identificador ya pertenece a otro movimiento. Revisa el original.' }, 409);
+    const p = (await pedidoPor(env, 'folio = ?', folio))!;
+    return json({ ok: true, cancelado: p.estado === 'cancelado', saldo: p.saldo, faltante: p.faltante });
+  };
+  const repetido = await hecho();
+  if (repetido) return repetido;
+  const linea = pedido?.lineas.find((l) => l.producto_id === productoId);
+  if (!pedido || !linea) return json({ error: 'Esa pieza no está en ese pedido.' }, 404);
+  if (tienda && linea.tienda !== tienda) return json({ error: `Esa pieza es de ${linea.tienda_nombre}: la marca esa tienda.` }, 403);
+  if (pedido.estado !== 'apartado' || pedido.liquidado_en)
+    return json({ error: pedido.liquidado_en ? 'Este paquete ya está liquidado con ticket: avisa a gerencia.' : 'Este apartado ya no está abierto. Actualiza la lista.' }, 409);
+  if (linea.en_camino) return json({ error: 'Esa pieza va en camino: márcalo cuando llegue.' }, 409);
+  if (request.method === 'GET')
+    return json({ cliente: pedido.cliente, telefono: pedido.telefono, nombre: linea.nombre, codigo: linea.codigo, otras: pedido.lineas.length - 1 });
+
+  const codigo = String(cuerpo.sustituto ?? '').trim().toUpperCase();
+  if (!codigo && cuerpo.sin_otra !== true) return json({ error: 'Ofrece primero otra pieza: escribe su código, o elige «No quiere otra».' }, 400);
+  let nueva: { id: string; precio: number; origen: string } | null = null;
+  if (codigo) {
+    const p = await env.DB.prepare('select id, precio, propietario, sin_inventario, estado_fisico from productos where codigo = ?')
+      .bind(codigo).first<{ id: string; precio: number; propietario: string; sin_inventario: number; estado_fisico: string }>();
+    if (!p || p.propietario !== 'dolaron' || p.sin_inventario || !Number.isSafeInteger(p.precio) || p.precio <= 0 || p.estado_fisico === 'caducado')
+      return json({ error: 'Solo piezas con etiqueta de El Dolarón.' }, 400);
+    if (pedido.lineas.some((l) => l.producto_id === p.id)) return json({ error: 'Esa pieza ya está en el apartado: ofrece otra.' }, 400);
+    const origen = elegirOrigen((await existenciasPorTienda(env, [p.id])).get(p.id) ?? {}, linea.cantidad, pedido.recoge_en);
+    if (!origen) return json({ error: 'Esa pieza ya no está disponible.' }, 409);
+    nueva = { id: p.id, precio: p.precio, origen };
+  }
+  const cancela = !nueva && pedido.lineas.length === 1;
+  // #1161: igual que «Cancelar apartado»: con un pago reportado por revisar primero se registra o se rechaza.
+  const conReporte = 'Este apartado tiene un pago reportado por revisar: regístralo o recházalo en Pedidos.';
+  if (cancela && await env.DB.prepare(`select 1 as x where ${hayReportePendiente('?')}`).bind(pedido.id).first()) return json({ error: conReporte }, 409);
+  const subtotal = pedido.subtotal - linea.precio * linea.cantidad + (nueva ? nueva.precio * linea.cantidad : 0);
+  // El envío nunca sube por una falta de la tienda.
+  const envio = cancela ? Number(pedido.envio) : Math.min(Number(pedido.envio), envioDe(subtotal));
+  // Un paquete que con el cambio queda pagado se liquida aquí: ya no recibe abonos. Lo que sobre queda como saldo a favor.
+  const liquida = !cancela && pedido.entrega === 'envio' && Number(pedido.saldo) >= subtotal + envio;
+  const momento = new Date();
+  const ahora = momento.toISOString();
+  const { aGerencia, EXISTENCIA_RENGLON } = await import('./en-linea.ts');
+  try {
+    await env.DB.batch([
+      env.DB.prepare(`update pedidos set saldo = case when revision = ?2 and estado = 'apartado' and liquidado_en is null
+        ${cancela ? `and not ${hayReportePendiente('pedidos.id')}` : ''} then saldo else -1 end where id = ?1`).bind(pedido.id, pedido.revision),
+      env.DB.prepare(`insert into conteo_ajustes (id, producto_id, codigo, nombre, motivo, cantidad, antes, despues, ajustado_por, ajustado_en, tienda)
+        select ?3, pr.id, coalesce(pr.codigo, ''), pr.nombre, 'no encontrada', l.cantidad, ${EXISTENCIA_RENGLON} + l.cantidad, ${EXISTENCIA_RENGLON}, ?4, ?5, l.tienda
+        from pedido_lineas l join productos pr on pr.id = l.producto_id where l.pedido_id = ?1 and l.producto_id = ?2`)
+        .bind(pedido.id, productoId, id, quien, ahora),
+      env.DB.prepare('delete from pedido_lineas where pedido_id = ? and producto_id = ?').bind(pedido.id, productoId),
+      ...(nueva ? [
+        env.DB.prepare('insert into pedido_lineas (pedido_id, producto_id, cantidad, precio, tienda, separada_en, separada_por) values (?, ?, ?, ?, ?, ?, ?)')
+          .bind(pedido.id, nueva.id, linea.cantidad, nueva.precio, nueva.origen, nueva.origen === tienda ? ahora : null, nueva.origen === tienda ? quien : null),
+        ...sentenciasApartar(env, nueva.origen, nueva.id, linea.cantidad, nueva.precio, ahora),
+      ] : []),
+      env.DB.prepare(`update pedidos set envio = ?2, estado = ?3, saldo_vence_en = coalesce(?4, saldo_vence_en), actualizado_en = ?5,
+        revision = revision + 1 where id = ?1`).bind(pedido.id, envio, cancela ? 'cancelado' : 'apartado',
+        cancela || liquida ? sumarMeses(momento, 1) : null, ahora),
+      ...(liquida ? await ventaDePaquete(env, pedido.id, id, subtotal + envio, ahora, quien,
+        pedido.caja || cajasDe(pedido.recoge_en)[0], String(pedido.forma_pago)) : []),
+    ]);
+  } catch (error) {
+    const yaHecho = await hecho();
+    if (yaHecho) return yaHecho;
+    if (esExistenciaInsuficiente(error)) return json({ error: 'Esa pieza ya no está disponible.' }, 409);
+    if (String(error).includes('saldo de pedido invalido')) return json({ error: 'Alguien más cambió este pedido. Vuelve a abrirlo.' }, 409);
+    throw error;
+  }
+  ctx.waitUntil(Promise.all([
+    aGerencia(env, 'Pieza no encontrada', `P-${folio}: ${linea.nombre} (${linea.codigo}) no se encontró. La reportó ${quien}.`),
+    conciliarSeguro(env, { productoIds: nueva ? [productoId, nueva.id] : [productoId] }),
+    ...(nueva && nueva.origen !== tienda ? [avisarTiendas(env, [{ tienda: nueva.origen, titulo: 'Pieza por separar',
+      cuerpo: `Separa una pieza del pedido P-${folio}. Se recoge en ${nombreTienda(pedido.recoge_en)}.` }])] : []),
+  ]));
+  return (await hecho())!;
+}
+
+/**
  * #1161 (VEN-04): el pedido que levanta el personal en /pedidos (p. ej. «Apartar» desde Interesados) cierra las anotaciones abiertas de
  * esas piezas con ese mismo teléfono, como ya pasa cuando aparta la revendedora. Las de revendedoras no se tocan: son suyas.
  * Si falla, el pedido ya quedó: la anotación se descarta a mano como siempre.
@@ -1272,9 +1392,11 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
     if (metodo === 'GET') return listarPedidos(env, gerencia, tienda);
     return json({ error: 'Metodo no permitido.' }, 405);
   }
-  // #920: la tienda se comprueba antes de leer o escribir nada.
+  // #1258: consultar para abonar y abonar no dependen de la tienda del pedido; el dinero entra a la caja de la sesión (`cajaDe`).
+  if (m[2] === 'abonos' && metodo === 'GET') return paraAbonar(env, folio);
+  // #920: lo demás comprueba la tienda antes de leer o escribir nada.
   const ajeno = gerencia ? null : await deOtraTienda(env, folio, tienda);
-  if (ajeno) {
+  if (ajeno && !(m[2] === 'abonos' && metodo === 'POST')) {
     const vigente = ajeno.estado !== 'apartado' && ajeno.saldo > 0 && ajeno.saldo_vence_en > new Date().toISOString();
     if (m[2] === undefined && metodo === 'GET' && vigente) {
       // Saldo a favor de un pedido cancelado o vencido: solo lo que la caja necesita para cobrarlo y el nombre para confirmar quien lo gasta.
@@ -1302,7 +1424,7 @@ export async function rutaPedidos(request: Request, env: Env, ctx: ExecutionCont
   } else if (m[2] === 'validar-entrega') {
     if (metodo === 'POST') return validarEntrega(folio, request, env, correo);   // #1118
   } else if (m[2] === 'piezas' || m[2] === 'abonos') {
-    if (metodo === 'POST') return moverPaquete(folio, m[2] === 'piezas' ? 'pieza' : 'abono', request, env, ctx, correo, tienda);
+    if (metodo === 'POST') return moverPaquete(folio, m[2] === 'piezas' ? 'pieza' : 'abono', request, env, ctx, correo, tienda, undefined, !!ajeno);
   } else if (metodo === 'PUT') {
     return guardarGuia(folio, request, env);
   }

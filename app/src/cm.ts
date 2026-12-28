@@ -4,7 +4,7 @@
  */
 import { TIENDAS, CAJAS, esTienda, type Usuario, type Tienda } from './cuentas.ts';
 import { MONTOS_BANDA, MONTOS_BANDA_ANTERIORES, montosBandaActivos, parsearMontosExtra } from './precio.ts';
-import { CLAVE_BONO_DESDE, claveLinea, fechaBono } from './equipo.ts';
+import { CLAVE_BONO_DESDE, CLAVE_DIA_TIENDA_DESDE, claveLinea, fechaBono, fechaDeNumero } from './equipo.ts';
 import { CLAVE_TOPE_RETIRO } from './corte.ts';
 import { hoyTienda } from './reportes.ts';
 import { cupoDeReinauguracion } from './dolarones.ts';
@@ -66,6 +66,7 @@ const DEFAULTS_CONFIG: Record<string, string> = {
   cupon_porcentaje: '100',
   comision_terminal_pct: '0',
   bono_tienda_desde: '0',
+  bono_dia_tienda_desde: '0',
   bono_tienda_pb: '100',
   bono_tienda_pb_arriba: '0',
   bono_tienda_meta_tope: '0',
@@ -95,6 +96,10 @@ const DEFAULTS_CONFIG: Record<string, string> = {
   foto_oficial_activo: '0',
   portadas_activo: '0',
   portadas_aprobacion: '1',
+  // #1253: mensajes a clientes de apartados.
+  wa_pago_plantilla_activo: '0',
+  recordatorio_dias_antes: '1',
+  avisos_cliente_hora: '10',
   portadas_tope_diario: '100',
   portadas_modelo: 'gemini-3.1-flash-image',
   portadas_tamano: '1K',
@@ -234,6 +239,14 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
     }
     return { ok: true, valor: String(n) };
   }
+  if (clave === CLAVE_DIA_TIENDA_DESDE) {
+    // #1263: de hoy en adelante; una fecha pasada movería el bono de semanas ya trabajadas.
+    const n = enteroEnRango(valor, 0, 99991231);
+    if (n === null || (n !== 0 && !(fechaDeNumero(n) >= hoyTienda()))) {
+      return { ok: false, error: 'bono_dia_tienda_desde debe ser 0 o una fecha de hoy en adelante en formato AAAAMMDD.' };
+    }
+    return { ok: true, valor: String(n) };
+  }
   if (LINEAS_BONO_CLAVES.has(clave)) {
     const n = enteroEnRango(valor, 0, 1_000_000_000);
     return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: `${clave} debe ser un entero en centavos >= 0.` };
@@ -288,9 +301,17 @@ function validarConfigClave(clave: string, valor: unknown, extrasBanda: readonly
       ? { ok: true, valor }
       : { ok: false, error: 'ml_tipo_publicacion inválido.' };
   }
-  if (['ropa_ia_activo', 'para_ia_activo', 'recortes_activo', 'foto_oficial_activo', 'portadas_activo', 'portadas_aprobacion'].includes(clave)) {
+  if (['ropa_ia_activo', 'para_ia_activo', 'recortes_activo', 'foto_oficial_activo', 'portadas_activo', 'portadas_aprobacion', 'wa_pago_plantilla_activo'].includes(clave)) {
     const b = bandera01(valor);
     return b ? { ok: true, valor: b } : { ok: false, error: `${clave} debe ser 0 o 1.` };
+  }
+  if (clave === 'recordatorio_dias_antes') {
+    const n = enteroEnRango(valor, 0, 7);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'recordatorio_dias_antes debe estar entre 0 y 7.' };
+  }
+  if (clave === 'avisos_cliente_hora') {
+    const n = enteroEnRango(valor, 8, 19);
+    return n !== null ? { ok: true, valor: String(n) } : { ok: false, error: 'avisos_cliente_hora debe estar entre 8 y 19.' };
   }
   if (clave === 'portadas_tope_diario') {
     const n = enteroEnRango(valor, 0, 10_000);
@@ -803,7 +824,7 @@ export async function rutaCm(
   if (url.pathname === '/api/cm/bandas' && request.method === 'POST') {
     return await agregarBanda(request, env, envBase, correo);
   }
-  if (url.pathname === '/api/cm/descripciones') return await rutaDescripciones(request, env, correo);   // #723: muestras de descripción por pieza
+  if (/^\/api\/cm\/descripciones(?:\/|$)/.test(url.pathname)) return await rutaDescripciones(request, env, correo);   // #723: descripción por pieza
   if (url.pathname === '/api/cm/historial' && request.method === 'GET') {
     const historialListo = await env.DB.prepare('select 1 from config_historial limit 0').first().then(() => true, () => false);
     if (!historialListo) return json({ historial_listo: false, historial: [] });

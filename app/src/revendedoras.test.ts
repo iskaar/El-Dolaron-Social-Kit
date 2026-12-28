@@ -53,6 +53,20 @@ const cobrar = (t: Tienda, pedido: { id: string }, productoId: string, anticipo:
     caja: 'Caja 1', pedido_id: pedido.id, anticipo, ...extra });
 const fila = (db: DatabaseSync, sql: string, ...args: unknown[]) => db.prepare(sql).get(...args as never[]) as Record<string, any>;
 
+test('#1261: al guardar la venta y en «Mis ventas» llegan los datos de pago del portal (null sin configurar)', async () => {
+  const t = mundo();
+  comoUsuario(t.env, ANA);
+  const env = t.env as unknown as Record<string, string | undefined>;
+  env.PORTAL_DATOS_PAGO = ' Banco de prueba\nTitular de prueba ';
+  const r = await apartar(t, [pieza(t.db).id]);
+  assert.equal(r.cuerpo.datos_pago, 'Banco de prueba\nTitular de prueba');
+  assert.ok(r.cuerpo.pedido.folio);
+  assert.equal((await t.pedir('/api/vender/mios', undefined, 'GET')).cuerpo.datos_pago, 'Banco de prueba\nTitular de prueba');
+  delete env.PORTAL_DATOS_PAGO;
+  assert.equal((await apartar(t, [pieza(t.db).id])).cuerpo.datos_pago, null);
+  assert.equal((await t.pedir('/api/vender/mios', undefined, 'GET')).cuerpo.datos_pago, null);
+});
+
 /* ---------- permisos ---------- */
 
 test('el rol existe, /cuentas lo ofrece y no es el de omision', async () => {
