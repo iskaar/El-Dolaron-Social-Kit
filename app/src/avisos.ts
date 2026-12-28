@@ -13,13 +13,13 @@ import { pushADuenos } from './push.ts';   // import circular con push.ts: ambos
 export const REMITENTE = 'avisos@eldolaron.com';
 
 /**
- * Push al dueño (como CEP y Ayuda); sin dispositivo que lo reciba, correo con el enlace a /avisos,
- * donde ya se aprueba de un toque (Issue #607). Un fallo se registra y no tumba la solicitud.
+ * Push al dueño (como CEP y Ayuda); sin dispositivo que lo reciba, correo. Los dos llevan a `pie.ruta` (#1291), por omisión a lo que
+ * está por aprobar en /avisos (Issue #607). Un fallo se registra y no tumba la solicitud.
  */
 export async function enviarAviso(env: Env, request: Request, asunto: string, texto: string,
-  pie = { frase: 'Apruébala o recházala en', ruta: '/avisos' }): Promise<void> {
+  pie = { frase: 'Apruébala o recházala en', ruta: '/avisos?ver=hacer' }): Promise<void> {
   try {
-    if (!await pushADuenos(env, asunto, texto)) {
+    if (!await pushADuenos(env, asunto, texto, pie.ruta)) {
       await correoADuenos(env, asunto, `${texto}
 
 ${pie.frase} ${new URL(request.url).origin}${pie.ruta}`);
@@ -54,4 +54,18 @@ export async function correoADuenos(env: Env, asunto: string, texto: string): Pr
 /** Sin ctx (pruebas que llaman al handler directo) el aviso no se manda. */
 export function avisarDueno(env: Env, ctx: ExecutionContext | undefined, request: Request, asunto: string, texto: string, pie?: { frase: string; ruta: string }) {
   ctx?.waitUntil(enviarAviso(env, request, asunto, texto, pie));
+}
+
+/**
+ * #1291: «Visto» de lo informativo de /avisos (vendido sin existencia, cobrado sin etiqueta): deja de salir en todos los dispositivos.
+ * La clave es la que trae cada renglón. Una sola sentencia, así que entra completa o no entra; repetirla no cambia nada.
+ */
+export async function marcarVistos(request: Request, env: Env, correo: string): Promise<Response> {
+  const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
+  const { claves } = (await request.json().catch(() => null) ?? {}) as { claves?: unknown };
+  if (!Array.isArray(claves) || !claves.length || claves.length > 200
+    || !claves.every((c) => typeof c === 'string' && /^(en-mano|sin-etiqueta):[\w:-]{1,80}$/.test(c))) return json({ error: 'Lista de avisos inválida.' }, 400);
+  await env.DB.prepare('insert or ignore into avisos_vistos (clave, visto_por, visto_en) select value, ?, ? from json_each(?)')
+    .bind(correo, new Date().toISOString(), JSON.stringify(claves)).run();
+  return json({ ok: true });
 }

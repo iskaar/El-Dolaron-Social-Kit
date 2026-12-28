@@ -288,7 +288,7 @@ test('gerencia se entera después: un solo aviso por venta con pieza, motivo y c
   assert.equal(t.correos[0].subject, 'Pieza vendida sin existencia');
   assert.match(t.correos[0].text, /ED-000002 Lámpara \(motivo: Estaba devuelta o apartada\)/);
   assert.match(t.correos[0].text, /Caja 1, Soledad/);
-  assert.match(t.correos[0].text, /\/avisos$/);
+  assert.match(t.correos[0].text, /\/avisos\?ver=enterarse$/);
   // El reintento (duplicada) no vuelve a avisar.
 });
 

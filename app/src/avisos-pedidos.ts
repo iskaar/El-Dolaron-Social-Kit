@@ -99,12 +99,12 @@ export async function marcarRenglon(env: Env, folio: number, productoId: string,
   return resultados.at(-1)!.meta.changes ? 'ok' : 'ya';
 }
 
-/** Un push a cada tienda con piezas por separar (a sus cuentas con notificaciones y a los dueños). Un fallo se registra y nada más. */
-export async function avisarTiendas(env: Env, avisos: { tienda: string; titulo: string; cuerpo: string }[]): Promise<void> {
+/** Un push a cada tienda (a sus cuentas con notificaciones y a los dueños); al tocarlo abre `ruta`. Un fallo se registra y nada más. */
+export async function avisarTiendas(env: Env, avisos: { tienda: string; titulo: string; cuerpo: string; ruta: string }[]): Promise<void> {
   try {
     // Un push por tienda y pedido, aunque sean varias piezas.
     const unicos = new Map(avisos.map((a) => [`${a.tienda}|${a.cuerpo}`, a]));
-    await Promise.all([...unicos.values()].map((a) => pushATienda(env, a.tienda, a.titulo, a.cuerpo)));
+    await Promise.all([...unicos.values()].map((a) => pushATienda(env, a.tienda, a.titulo, a.cuerpo, { ruta: a.ruta })));
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'aviso a la tienda fallido', error: String(error) }));
   }
@@ -123,8 +123,8 @@ export async function avisarCompleto(env: Env, folio: number): Promise<void> {
         and not exists (select 1 from pedido_lineas l where l.pedido_id = p.id and (l.tienda <> p.recoge_en or (l.enviada_en is not null and l.llego_en is null)))`)
       .bind(folio).first<{ recoge_en: string }>();
     if (!p) return;
-    await pushATienda(env, p.recoge_en, 'Apartado completo', `P-${folio} ya tiene todas sus piezas en ${nombreTienda(p.recoge_en)}: avísale al cliente desde Pedidos.`,
-      { ruta: '/pedidos', gerencia: false });
+    await pushATienda(env, p.recoge_en, 'Apartado completo', `P-${folio} ya tiene todas sus piezas en ${nombreTienda(p.recoge_en)}: avísale al cliente.`,
+      { ruta: `/avisos?ver=P-${folio}`, gerencia: false });
   } catch (error) {
     console.error(JSON.stringify({ mensaje: 'aviso de apartado completo fallido', error: String(error) }));
   }

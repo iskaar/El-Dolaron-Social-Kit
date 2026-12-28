@@ -121,7 +121,7 @@ async function pedir(env: Env, ctx: ExecutionContext, c: Record<string, unknown>
   const guardada = await porId(env, id);
   if (guardada) {
     if (r.meta.changes) {
-      ctx.waitUntil(avisarTiendas(env, [{ tienda: origen, titulo: 'Te piden una pieza', cuerpo: `Manda ${nombre} (${pieza.codigo}) a ${nombreTienda(destino)}.` }]));
+      ctx.waitUntil(avisarTiendas(env, [{ tienda: origen, titulo: 'Te piden una pieza', ruta: '/avisos?ver=traslados', cuerpo: `Manda ${nombre} (${pieza.codigo}) a ${nombreTienda(destino)}.` }]));
       return json(vista(guardada), 201);
     }
     return repetida(guardada);
@@ -177,7 +177,7 @@ async function mandar(env: Env, ctx: ExecutionContext, t: Traspaso, correo: stri
   if (despues.estado === 'mandada') {
     if (despues.bulto_id !== hecho) return json({ ...vista(despues), ya_estaba: true });   // otra caja o un toque repetido la ganó
     conciliar(env, ctx, [t.producto_id], [t.origen]);
-    ctx.waitUntil(avisarTiendas(env, [{ tienda: t.destino, titulo: 'Te mandan una pieza', cuerpo: `${t.nombre || t.codigo} viene de ${nombreTienda(t.origen)}: márcala cuando llegue.` }]));
+    ctx.waitUntil(avisarTiendas(env, [{ tienda: t.destino, titulo: 'Te mandan una pieza', ruta: '/avisos?ver=traslados', cuerpo: `${t.nombre || t.codigo} viene de ${nombreTienda(t.origen)}: márcala cuando llegue.` }]));
     return json(vista(despues));
   }
   if (despues.estado === 'rechazada' && despues.motivo === 'ya_no_hay')
@@ -193,8 +193,8 @@ async function rechazar(env: Env, ctx: ExecutionContext, request: Request, t: Tr
   if (!r.meta.changes) return despues.estado === 'rechazada' ? json({ ...vista(despues), ya_estaba: true }) : json({ error: 'Esa solicitud ya no está pedida: recarga la lista.' }, 409);
   const quien = motivo === 'no_encuentro' ? 'no la encuentra' : 'no la manda';
   avisarDueno(env, ctx, request, `Traspaso sin pieza: ${nombreTienda(t.origen)}`,
-    `${t.codigo} · ${t.nombre}: ${nombreTienda(t.origen)} ${quien}; la pedía ${nombreTienda(t.destino)}. No se movió existencia.`, { frase: 'Revísalo en', ruta: '/avisos' });
-  ctx.waitUntil(avisarTiendas(env, [{ tienda: t.destino, titulo: 'No te mandan la pieza', cuerpo: `${t.nombre || t.codigo}: ${nombreTienda(t.origen)} ${quien}.` }]));
+    `${t.codigo} · ${t.nombre}: ${nombreTienda(t.origen)} ${quien}; la pedía ${nombreTienda(t.destino)}. No se movió existencia.`, { frase: 'Revísalo en', ruta: '/avisos?ver=traslados' });
+  ctx.waitUntil(avisarTiendas(env, [{ tienda: t.destino, titulo: 'No te mandan la pieza', ruta: '/avisos?ver=traslados', cuerpo: `${t.nombre || t.codigo}: ${nombreTienda(t.origen)} ${quien}.` }]));
   return json(vista(despues));
 }
 

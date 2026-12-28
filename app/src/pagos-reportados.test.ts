@@ -87,7 +87,7 @@ test('reportar: queda pendiente, no marca el pedido pagado, la clave se normaliz
   await t.esperar();
   assert.equal(enviados.length, 1);
   assert.match(enviados[0].text, new RegExp(`Ana R\\. mandó el pago de P-${a.folio}\\.`));
-  assert.match(enviados[0].text, /\/pedidos/);
+  assert.ok(enviados[0].text.endsWith(`/avisos?ver=P-${a.folio}`), enviados[0].text);   // #1291
   for (const secreto of ['EJEMPLO123456', 'Carla', '4441234567']) assert.ok(!enviados[0].text.includes(secreto) && !enviados[0].subject.includes(secreto), secreto);
   t.db.close();
 });
