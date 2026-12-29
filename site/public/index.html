@@ -28,7 +28,8 @@
   <link rel="preconnect" href="https://dolarones.eldolaron.com">
   <link rel="preload" href="assets/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
-  <noscript><style>#anaquel { display: none; }</style></noscript>
+  <link rel="stylesheet" href="tienda.css">
+  <noscript><style>.vitrina-pie, .cartel .btn, .barra .controles, .barra-filtros { display: none !important; } #catalogo .catalog-grid { min-height: 0 !important; }</style></noscript>
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -63,6 +64,8 @@
 }
   </script>
   <script src="motion.js" defer></script>
+  <script src="vitrina.js" defer></script>
+  <script src="hojas.js" defer></script>
   <script src="catalogo.js" defer></script>
   <script src="socio.js" defer></script>
 </head>
@@ -72,155 +75,198 @@
       <symbol id="ico-wa" viewBox="0 0 24 24">
         <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/>
       </symbol>
-      <symbol id="ico-cart" viewBox="0 0 24 24">
-        <path d="M6 8h12l1.2 12H4.8L6 8Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/>
-        <path d="M9 8V6a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
-      </symbol>
-      <symbol id="ico-search" viewBox="0 0 24 24">
-        <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2.1"/>
-        <path d="m16 16 4.5 4.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
-      </symbol>
-      <symbol id="ico-explore" viewBox="0 0 24 24">
-        <rect x="4" y="4" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="2"/>
-        <rect x="13" y="4" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="2"/>
-        <rect x="4" y="13" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="2"/>
-        <rect x="13" y="13" width="7" height="7" rx="1.8" fill="none" stroke="currentColor" stroke-width="2"/>
-      </symbol>
-      <symbol id="ico-heart" viewBox="0 0 24 24">
-        <path d="M12 20s-7-4.4-9-8.8C1.5 7.9 3.6 4.5 7 4.5c2 0 3.6 1 5 2.7 1.4-1.7 3-2.7 5-2.7 3.4 0 5.5 3.4 4 6.7C19 15.6 12 20 12 20Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" style="fill:var(--heart-fill,none)"/>
-      </symbol>
-      <symbol id="ico-coin" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="8.8" fill="none" stroke="currentColor" stroke-width="2"/>
-        <path d="M9.8 8v8h1.9a4 4 0 0 0 0-8H9.8Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-      </symbol>
-      <symbol id="ico-pin" viewBox="0 0 24 24">
-        <path d="M12 21s7-7.5 7-12.5a7 7 0 1 0-14 0C5 13.5 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-        <circle cx="12" cy="8.5" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/>
-      </symbol>
-      <symbol id="ico-help" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/>
-        <path d="M9.6 9.4a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.5 1.1-1.5 2.2v.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        <circle cx="12" cy="17.2" r="1" fill="currentColor" stroke="none"/>
-      </symbol>
+      <symbol id="ico-cart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 3h2.9l3.5 12.2h11L22 6H5.4"/><circle cx="9" cy="19.7" r="1.4"/><circle cx="18" cy="19.7" r="1.4"/></symbol>
+      <symbol id="ico-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="7.4"/><path d="m16 16 5.5 5.5"/></symbol>
+      <symbol id="ico-explore" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+      <symbol id="ico-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21S2 14.4 2 8.8A5.45 5.45 0 0 1 12 5.7a5.45 5.45 0 0 1 10 3.1C22 14.4 12 21 12 21Z" style="fill:var(--heart-fill,none)"/></symbol>
+      <symbol id="ico-coin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" style="fill:var(--coin-fill,none)"/><path d="M9.5 7.5h2a4.5 4.5 0 0 1 0 9h-2Z"/></symbol>
+      <symbol id="ico-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 5.4-8 12-8 12S4 15.4 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.85"/></symbol>
+      <symbol id="ico-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.4"/><path d="M9 9a3 3 0 1 1 4.3 2.7c-1.5.7-1.3 1.3-1.3 2M12 17h.01"/></symbol>
+      <symbol id="ico-truck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17V5h13v12H8m7-9h4l3 5v4h-2m-5 0h1M2 9h5m-5 4h3"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/></symbol>
+      <symbol id="ico-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
+      <symbol id="ico-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></symbol>
+      <symbol id="ico-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m5 9 7 7 7-7"/></symbol>
+      <symbol id="ico-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+      <symbol id="ico-filter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></symbol>
+      <symbol id="ico-tag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h9l9 9-8 8-10-10z"/><circle cx="8" cy="9" r="1.4"/></symbol>
+      <symbol id="ico-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6" pathLength="1"/></symbol>
+      <symbol id="ico-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 2.8 21 10v11h-6v-7H9v7H3Z"/></symbol>
+      <symbol id="ico-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
+      <symbol id="ico-rays" viewBox="0 0 40 40" fill="currentColor"><path d="M2 19 5 0h8L8 20ZM12 24 27 5l7 6-18 17ZM19 32l19-6 2 8-20 3Z"/></symbol>
+      <mask id="puntos" maskUnits="userSpaceOnUse" x="-100" y="-100" width="940" height="560"><rect x="-100" y="-100" width="940" height="560" fill="url(#trama)"/></mask>
+      <pattern id="trama" patternUnits="userSpaceOnUse" width="9" height="9" patternTransform="rotate(25)"><circle cx="4.5" cy="4.5" r="1.7" fill="#fff"/></pattern>
+      <path id="chispa" d="M0-23Q2-3 18 0Q2 3 0 23Q-2 3-18 0Q-2-3 0-23Z"/>
     </defs>
   </svg>
 
   <a class="skip-link" href="#contenido">Saltar al contenido</a>
 
-  <!-- 1. FRANJA: envío nacional; con una promo vigente la anuncia y abre el cajón PROMOS (catalogo.js) -->
+  <!-- 1. FRANJA: con una promo vigente la anuncia (vitrina.js); el envío y «Cómo comprar» van siempre -->
   <div class="top-strip">
-    <button type="button" class="strip-btn" id="strip-envio" data-open-sheet="sheet-envio">
-      <span>Envío nacional los viernes, <strong>gratis desde $1,000</strong></span>
-      <span class="strip-info" aria-hidden="true">Ver condiciones</span>
-    </button>
-    <button type="button" class="strip-btn" id="strip-promo" aria-haspopup="dialog" aria-controls="promos-drawer" hidden>
-      <span><strong id="strip-promo-titulo"></strong> · <span id="strip-promo-hasta"></span></span>
-      <span class="strip-info" aria-hidden="true">Ver promo</span>
-    </button>
+    <div class="wrap">
+      <button type="button" class="strip-btn strip-promo" id="strip-promo" data-open-sheet="promos-drawer" aria-haspopup="dialog" hidden>
+        <svg width="18" height="18" aria-hidden="true"><use href="#ico-tag"/></svg><span><strong id="strip-promo-titulo"></strong> · <span id="strip-promo-hasta"></span></span><svg width="16" height="16" aria-hidden="true"><use href="#ico-next"/></svg>
+      </button>
+      <button type="button" class="strip-btn strip-envio" id="strip-envio" data-open-sheet="sheet-envio" aria-haspopup="dialog">
+        <svg width="18" height="18" aria-hidden="true"><use href="#ico-truck"/></svg><span>Envío nacional los viernes, <strong>gratis desde $1,000</strong></span>
+      </button>
+      <button type="button" class="strip-btn strip-ayuda" data-open-sheet="sheet-como" aria-haspopup="dialog"><svg width="18" height="18" aria-hidden="true"><use href="#ico-help"/></svg>Cómo comprar</button>
+    </div>
   </div>
 
-  <!-- 2. CABECERA: logo, buscador, accesos con su nombre y, en escritorio, los departamentos -->
+  <!-- 2. CABECERA: logo, Explorar, buscador y accesos; al agregar una pieza, el recibo con «Deshacer» ocupa el lugar de los accesos -->
   <div class="masthead-wrap" id="masthead">
     <header class="masthead wrap">
-      <a class="brand" href="#contenido" aria-label="El Dolarón, inicio">
+      <a class="brand" href="#contenido" aria-label="El Dolarón, inicio" data-inicio>
         <img src="assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón">
       </a>
+      <button type="button" class="btn-explorar" data-open-sheet="sheet-explorar" aria-haspopup="dialog"><svg width="20" height="20" aria-hidden="true"><use href="#ico-menu"/></svg>Explorar</button>
 
       <form class="search-box" id="header-search-form" role="search">
         <label class="sr-only" for="header-search-input">Buscar en el catálogo</label>
         <div class="search-pill">
           <input id="header-search-input" type="search" name="q" maxlength="80" enterkeyhint="search" placeholder="Busca pieza o marca" autocomplete="off">
-          <button type="submit" class="search-go" aria-label="Buscar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-search"/></svg></button>
+          <button type="submit" class="search-go" aria-label="Buscar"><svg width="23" height="23" aria-hidden="true"><use href="#ico-search"/></svg></button>
         </div>
         <div class="search-suggest" id="header-search-suggest" hidden></div>
       </form>
+      <button type="button" class="filtros-fijos" data-abrir-filtros aria-haspopup="dialog" aria-label="Filtrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-filter"/></svg></button>
 
       <div class="header-right">
-        <button type="button" class="saldo-chip" id="saldo-chip" hidden aria-haspopup="dialog"><svg width="22" height="22" aria-hidden="true"><use href="#ico-coin"/></svg><span class="saldo-chip-nombre">Mis Dolarones</span><span id="saldo-chip-valor">···</span></button>
-        <a class="head-link link-dolarones" href="#dolarones"><svg width="22" height="22" aria-hidden="true"><use href="#ico-coin"/></svg><span>Dolarones</span></a>
-        <button type="button" class="head-link link-guardados" data-open-sheet="sheet-guardados"><svg width="22" height="22" aria-hidden="true"><use href="#ico-heart"/></svg><span>Guardados</span></button>
-        <button type="button" class="head-link cart-bag-btn" data-open-cart aria-haspopup="dialog">
-          <svg width="22" height="22" aria-hidden="true"><use href="#ico-cart"/></svg><span>Carrito</span>
-          <span class="cart-badge" data-cart-count hidden>0</span>
+        <button type="button" class="head-link link-tiendas" data-open-sheet="sheet-tiendas" aria-haspopup="dialog"><svg width="23" height="23" aria-hidden="true"><use href="#ico-pin"/></svg><span>Tiendas</span></button>
+        <button type="button" class="saldo-chip" id="saldo-chip" hidden aria-haspopup="dialog"><svg width="24" height="24" aria-hidden="true"><use href="#ico-coin"/></svg><span class="sr-only">Mis Dolarones: </span><span id="saldo-chip-valor">···</span></button>
+        <a class="head-link link-dolarones" href="#dolarones"><svg width="24" height="24" aria-hidden="true"><use href="#ico-coin"/></svg><span>Dolarones</span></a>
+        <button type="button" class="head-link link-guardados" data-open-sheet="sheet-guardados" aria-haspopup="dialog"><svg width="23" height="23" aria-hidden="true"><use href="#ico-heart"/></svg><span>Guardados</span><span class="cuenta" data-saved-count hidden>0</span></button>
+        <button type="button" class="head-link cart-bag-btn" data-open-cart aria-haspopup="dialog"><svg width="23" height="23" aria-hidden="true"><use href="#ico-cart"/></svg><span>Carrito</span><span class="cuenta cart-badge" data-cart-count hidden>0</span></button>
+      </div>
+
+      <div class="recibo" id="recibo" hidden>
+        <p id="recibo-texto" role="status"></p>
+        <button type="button" class="recibo-deshacer" id="recibo-deshacer">Deshacer</button>
+        <button type="button" class="recibo-carrito" data-open-cart aria-haspopup="dialog" aria-describedby="recibo-suma">
+          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><g class="paquete" stroke="none"><rect x="9" y="1" width="10" height="10" rx="1.5" fill="var(--red)"/><path d="M13 1h2v5l-1-1-1 1Z" fill="#fff"/></g><path d="M6 8h16l-3 8H8Z" fill="var(--yellow)"/><path d="M1 4h4l3 12"/><circle cx="9" cy="20" r="1.3"/><circle cx="18" cy="20" r="1.3"/></svg>
+          <span class="sr-only">Ver carrito</span><span id="recibo-suma"></span>
         </button>
       </div>
     </header>
-    <nav class="depto-nav" aria-label="Departamentos">
-      <div class="wrap">
-        <a href="#catalogo" data-cat-jump="">Todo</a>
-        <a href="?categoria=ropa#catalogo" data-cat-jump="ropa">Ropa y calzado</a>
-        <a href="?categoria=ropa&amp;calzado=1#catalogo" data-cat-jump="ropa" data-calzado hidden>Calzado</a>
-        <a href="?categoria=accesorios#catalogo" data-cat-jump="accesorios">Bolsas</a>
-        <a href="?categoria=belleza#catalogo" data-cat-jump="belleza">Belleza</a>
-        <a href="?categoria=hogar#catalogo" data-cat-jump="hogar">Hogar</a>
-        <a href="?categoria=juguetes#catalogo" data-cat-jump="juguetes">Juguetes</a>
-        <a href="?categoria=electronica#catalogo" data-cat-jump="electronica">Electrónica</a>
-        <a href="?categoria=papeleria#catalogo" data-cat-jump="papeleria">Papelería</a>
-        <a href="?categoria=despensa#catalogo" data-cat-jump="despensa">Despensa</a>
-        <a href="?categoria=jardin#catalogo" data-cat-jump="jardin">Jardín</a>
-        <a href="?categoria=mascotas#catalogo" data-cat-jump="mascotas">Mascotas</a>
-        <a href="?categoria=deportes#catalogo" data-cat-jump="deportes">Deportes</a>
-        <a href="?categoria=otros#catalogo" data-cat-jump="otros">Otros</a>
-        <a class="nav-tiendas" href="#visitanos">Tiendas y horarios</a>
-      </div>
-    </nav>
   </div>
 
   <main id="contenido">
-    <!-- 3. PORTADA: el titular y un anaquel con piezas que están a la venta hoy (catalogo.js) -->
-    <section class="portada" aria-labelledby="hero-title">
-      <div class="wrap portada-texto">
-        <h1 id="hero-title">Mercancía americana, <span>a precio mexicano.</span></h1>
-        <div class="portada-lado">
-          <p><strong id="piezas-nuevas">Piezas nuevas todos los días</strong>. Ropa, hogar, belleza, juguetes y más, en 3 tiendas de San Luis Potosí.</p>
-          <div class="portada-acciones">
-            <a class="btn btn-navy" href="#catalogo">Ver lo nuevo</a>
-            <button type="button" class="btn btn-ghost" data-open-sheet="sheet-como">Cómo comprar</button>
+    <h1 class="sr-only">El Dolarón: mercancía americana, a precio mexicano</h1>
+
+    <!-- 3. VITRINA: carrusel con piezas que están a la venta hoy (vitrina.js). Un cartel sin piezas suficientes no sale. -->
+    <section class="vitrina wrap" id="vitrina" aria-roledescription="carrusel" aria-label="Selecciones de El Dolarón">
+      <div class="vitrina-fila" id="vitrina-fila" tabindex="0" role="group" aria-label="Carteles. Usa las flechas izquierda y derecha para cambiar.">
+        <!-- Solo con una promo vigente: lo llena vitrina.js con la misma promo que la franja y la hoja -->
+        <article class="cartel cartel-promo" data-cartel="promo" role="group" aria-roledescription="diapositiva" aria-label="Promo" hidden>
+          <div class="cartel-texto">
+            <h2><span id="cartel-promo-titulo"></span><strong id="cartel-promo-cifra"></strong><span id="cartel-promo-dato"></span></h2>
+            <button type="button" class="btn btn-yellow" data-open-sheet="promos-drawer" aria-haspopup="dialog">Ver promo<svg width="20" height="20" aria-hidden="true" class="flecha"><use href="#ico-arrow"/></svg></button>
           </div>
-        </div>
+          <div class="cartel-zona">
+            <svg class="cartel-fondo cartel-fiesta" viewBox="0 0 730 360" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
+              <defs><g id="cohete" stroke-linecap="round" stroke-width="4"><path stroke="var(--yellow)" d="M0-24V-74M17-17l35-35M24 0h50M17 17l35 35M0 24v50M-17 17l-35 35M-24 0h-50M-17-17l-35-35"/><path stroke="#fff" d="M12-29l7-17M29-12l17-7M29 12l17 7M12 29l7 17M-12 29l-7 17M-29 12l-17 7M-29-12l-17-7M-12-29l-7-17"/><path stroke="var(--red)" stroke-width="7" d="M30-72l2-5M72-30l5-2M72 30l5 2M30 72l2 5M-30 72l-2 5M-72 30l-5 2M-72-30l-5-2M-30-72l-2-5"/></g></defs>
+              <path class="ola" d="M-15 492Q82 164 295 224T800 43V510H-15Z"/><path class="ola-2" d="M60 390Q152 266 379 293T779 188V390Z"/>
+              <g class="cohetes"><use href="#cohete" transform="translate(205 134) rotate(12) scale(1.45)"/><use href="#cohete" transform="translate(500 150) rotate(10) scale(1.75)"/><use href="#cohete" transform="translate(655 275) scale(.8)"/></g>
+              <g fill="#fff"><use href="#chispa" transform="translate(677 120) scale(1.25)"/></g>
+              <g fill="var(--yellow)"><use href="#chispa" transform="translate(316 267) scale(1.1)"/><use href="#chispa" transform="translate(81 299) scale(.65)"/></g>
+              <g class="confeti" fill="none" stroke-width="9"><path stroke="var(--yellow)" d="M22 73l-10-17M338 60l15-13M401 292l-7 18M702 52l-15 12M158 345l-8-19"/><path stroke="var(--red)" d="M309 160l-19-9M65 237l-20 9M609 46l14 8M592 317l19-16"/><path stroke="#fff" d="M217 17l6-14M696 198l16 4M328 335l5 18"/></g>
+            </svg>
+          </div>
+        </article>
+        <article class="cartel cartel-cien" data-cartel="cien" role="group" aria-roledescription="diapositiva" aria-label="Hasta $100">
+          <div class="cartel-texto">
+            <h2>¿Qué te llevas con <span class="subrayado">$100?<svg aria-hidden="true" viewBox="0 0 220 17" preserveAspectRatio="none"><path d="M2 13Q72 -5 211 3Q226 6 210 9Q119 5 5 17Q-2 17 2 13Z"/></svg></span></h2>
+            <a class="btn btn-navy" href="?precio_max=10000#catalogo" data-ver="cien">Ver hasta $100<svg width="20" height="20" aria-hidden="true" class="flecha"><use href="#ico-arrow"/></svg></a>
+          </div>
+          <div class="cartel-zona">
+            <svg class="cartel-fondo" aria-hidden="true" viewBox="0 0 740 360" preserveAspectRatio="none">
+              <path class="puntos" mask="url(#puntos)" d="M-100 410Q-22 164 170 161T426 38T805-62V400Z"/><path class="ola" d="M60 411Q260 98 455 165T780 10V411Z"/>
+              <g fill="#fff"><use href="#chispa" transform="translate(44 103) scale(1.2)"/><use href="#chispa" transform="translate(240 266) scale(.9)"/><use href="#chispa" transform="translate(545 52) scale(.9)"/><use href="#chispa" transform="translate(685 243) scale(1.3)"/></g>
+              <g class="chispas-rojas"><use href="#chispa" transform="translate(18 138) scale(.48)"/><use href="#chispa" transform="translate(494 258) scale(.7)"/><use href="#chispa" transform="translate(704 222) scale(.44)"/></g>
+              <path class="rayitas" d="M219 60l19-22m-2 35 27-8m-60-15 3-22M672 80l22-16m-13 30 25-3"/>
+            </svg>
+          </div>
+        </article>
+        <article class="cartel cartel-duo" data-cartel="duo" role="group" aria-roledescription="diapositiva" aria-label="El dúo" hidden>
+          <div class="cartel-texto">
+            <h2><span id="duo-titulo"></span></h2>
+            <p id="duo-nota"></p>
+            <button type="button" class="btn btn-yellow" id="duo-agregar"><svg width="20" height="20" aria-hidden="true"><use href="#ico-cart"/></svg><span>Agregar los dos</span></button>
+          </div>
+          <div class="cartel-zona">
+            <svg class="cartel-fondo" aria-hidden="true" viewBox="0 0 740 360" preserveAspectRatio="none">
+              <path class="puntos" mask="url(#puntos)" d="M-100 410Q-22 164 170 161T426 38T805-62V400Z"/><path class="ola" d="M60 411Q260 98 455 165T780 10V411Z"/>
+              <g fill="#fff"><use href="#chispa" transform="translate(44 103) scale(1.2)"/><use href="#chispa" transform="translate(240 266) scale(.9)"/><use href="#chispa" transform="translate(545 52) scale(.9)"/><use href="#chispa" transform="translate(685 243) scale(1.3)"/></g>
+              <g class="chispas-rojas"><use href="#chispa" transform="translate(18 138) scale(.48)"/><use href="#chispa" transform="translate(494 258) scale(.7)"/><use href="#chispa" transform="translate(704 222) scale(.44)"/></g>
+              <path class="rayitas" d="M219 60l19-22m-2 35 27-8m-60-15 3-22M672 80l22-16m-13 30 25-3"/>
+            </svg>
+          </div>
+        </article>
+        <article class="cartel cartel-semana" data-cartel="semana" role="group" aria-roledescription="diapositiva" aria-label="Lo nuevo de la semana" hidden>
+          <div class="cartel-texto">
+            <h2>Lo nuevo de la semana</h2>
+            <a class="btn btn-navy" href="?dias=7#catalogo" data-ver="semana">Ver novedades<svg width="20" height="20" aria-hidden="true" class="flecha"><use href="#ico-arrow"/></svg></a>
+          </div>
+          <div class="cartel-zona">
+            <svg class="cartel-fondo" aria-hidden="true" viewBox="0 0 740 360" preserveAspectRatio="none">
+              <path class="puntos" mask="url(#puntos)" d="M-100 410Q-22 164 170 161T426 38T805-62V400Z"/><path class="ola" d="M60 411Q260 98 455 165T780 10V411Z"/>
+              <g fill="#fff"><use href="#chispa" transform="translate(44 103) scale(1.2)"/><use href="#chispa" transform="translate(240 266) scale(.9)"/><use href="#chispa" transform="translate(545 52) scale(.9)"/><use href="#chispa" transform="translate(685 243) scale(1.3)"/></g>
+              <g class="chispas-rojas"><use href="#chispa" transform="translate(18 138) scale(.48)"/><use href="#chispa" transform="translate(494 258) scale(.7)"/><use href="#chispa" transform="translate(704 222) scale(.44)"/></g>
+              <path class="rayitas" d="M219 60l19-22m-2 35 27-8m-60-15 3-22M672 80l22-16m-13 30 25-3"/>
+            </svg>
+          </div>
+        </article>
+        <article class="cartel cartel-mitad" data-cartel="mitad" role="group" aria-roledescription="diapositiva" aria-label="A mitad de precio o menos" hidden>
+          <div class="cartel-texto">
+            <h2>A mitad de precio o menos</h2>
+            <a class="btn btn-yellow" href="?mitad=1#catalogo" data-ver="mitad">Ver descuentos<svg width="20" height="20" aria-hidden="true" class="flecha"><use href="#ico-arrow"/></svg></a>
+          </div>
+          <div class="cartel-zona">
+            <svg class="cartel-fondo" aria-hidden="true" viewBox="0 0 740 360" preserveAspectRatio="none">
+              <path class="puntos" mask="url(#puntos)" d="M-100 410Q-22 164 170 161T426 38T805-62V400Z"/><path class="ola" d="M60 411Q260 98 455 165T780 10V411Z"/>
+              <g fill="#fff"><use href="#chispa" transform="translate(44 103) scale(1.2)"/><use href="#chispa" transform="translate(240 266) scale(.9)"/><use href="#chispa" transform="translate(545 52) scale(.9)"/><use href="#chispa" transform="translate(685 243) scale(1.3)"/></g>
+              <g class="chispas-rojas"><use href="#chispa" transform="translate(18 138) scale(.48)"/><use href="#chispa" transform="translate(494 258) scale(.7)"/><use href="#chispa" transform="translate(704 222) scale(.44)"/></g>
+              <path class="rayitas" d="M219 60l19-22m-2 35 27-8m-60-15 3-22M672 80l22-16m-13 30 25-3"/>
+            </svg>
+          </div>
+        </article>
+        <!-- Cuando no hay piezas para los otros carteles o la API no responde -->
+        <article class="cartel cartel-marca" data-cartel="marca" role="group" aria-roledescription="diapositiva" aria-label="El Dolarón" hidden>
+          <div class="cartel-texto">
+            <h2>Mercancía americana, a precio mexicano</h2>
+            <button type="button" class="btn btn-navy" data-open-sheet="sheet-tiendas" aria-haspopup="dialog">Ver tiendas<svg width="20" height="20" aria-hidden="true" class="flecha"><use href="#ico-arrow"/></svg></button>
+          </div>
+          <div class="cartel-zona">
+            <svg class="cartel-fondo" aria-hidden="true" viewBox="0 0 740 360" preserveAspectRatio="none">
+              <path class="puntos" mask="url(#puntos)" d="M-100 410Q-22 164 170 161T426 38T805-62V400Z"/><path class="ola" d="M60 411Q260 98 455 165T780 10V411Z"/>
+            </svg>
+            <img class="cartel-pila" src="assets/pila-640.webp" width="640" height="640" alt="" loading="lazy">
+          </div>
+        </article>
       </div>
-      <div class="anaquel" id="anaquel" role="region" aria-label="Recién llegado">
-        <ul class="anaquel-lista wrap"></ul>
+      <div class="vitrina-pie" id="vitrina-pie">
+        <button type="button" class="vitrina-paso" data-paso="-1" aria-label="Cartel anterior"><svg width="19" height="19" aria-hidden="true"><use href="#ico-next"/></svg></button>
+        <div class="vitrina-pestanas">
+          <button type="button" data-ir="promo" aria-pressed="false" hidden>Promo</button>
+          <button type="button" data-ir="cien" aria-pressed="false" hidden><span class="largo">Hasta </span>$100</button>
+          <button type="button" data-ir="duo" aria-pressed="false" hidden>El dúo</button>
+          <button type="button" data-ir="semana" aria-pressed="false" hidden>Novedades</button>
+          <button type="button" data-ir="mitad" aria-pressed="false" hidden>Rebajas</button>
+        </div>
+        <button type="button" class="vitrina-paso" data-paso="1" aria-label="Cartel siguiente"><svg width="19" height="19" aria-hidden="true"><use href="#ico-next"/></svg></button>
       </div>
     </section>
 
-    <!-- DOLARONES: qué se gana, junto a la mercancía. Quien ya es socio trae su saldo en la cabecera y no la ve. -->
-    <a class="franja-dolarones" href="#dolarones">
-      <span class="wrap">
-        <svg width="40" height="40" aria-hidden="true"><use href="#ico-coin"/></svg>
-        <span class="franja-texto"><strong>Gana 10 Dolarones por cada $100</strong> <span>Cada Dolarón vale $1 en tus compras. Registrarte es gratis.</span></span>
-        <span class="franja-accion">Entrar o registrarme</span>
-      </span>
-    </a>
-
-    <!-- 4. DEPARTAMENTOS: todos a la vista, sin deslizar -->
-    <section class="entradas wrap" aria-labelledby="deptos-title">
-      <h2 id="deptos-title">Compra por departamento</h2>
-      <ul class="deptos">
-          <li><a class="depto" href="?categoria=ropa#catalogo" data-cat-jump="ropa"><span class="depto-foto"><img src="assets/cat/ropa.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Ropa y calzado</span></a></li>
-          <li><a class="depto" href="?categoria=accesorios#catalogo" data-cat-jump="accesorios"><span class="depto-foto"><img src="assets/cat/accesorios.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Bolsas</span></a></li>
-          <li><a class="depto" href="?categoria=belleza#catalogo" data-cat-jump="belleza"><span class="depto-foto"><img src="assets/cat/belleza.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Belleza</span></a></li>
-          <li><a class="depto" href="?categoria=hogar#catalogo" data-cat-jump="hogar"><span class="depto-foto"><img src="assets/cat/hogar.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Hogar</span></a></li>
-          <li><a class="depto" href="?categoria=juguetes#catalogo" data-cat-jump="juguetes"><span class="depto-foto"><img src="assets/cat/juguetes.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Juguetes</span></a></li>
-          <li><a class="depto" href="?categoria=electronica#catalogo" data-cat-jump="electronica"><span class="depto-foto"><img src="assets/cat/electronica.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Electrónica</span></a></li>
-          <li><a class="depto" href="?categoria=papeleria#catalogo" data-cat-jump="papeleria"><span class="depto-foto"><img src="assets/cat/papeleria.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Papelería</span></a></li>
-          <li><a class="depto" href="?categoria=despensa#catalogo" data-cat-jump="despensa"><span class="depto-foto"><img src="assets/cat/despensa.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Despensa</span></a></li>
-          <li><a class="depto" href="?categoria=jardin#catalogo" data-cat-jump="jardin"><span class="depto-foto"><img src="assets/cat/jardin.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Jardín</span></a></li>
-          <li><a class="depto" href="?categoria=mascotas#catalogo" data-cat-jump="mascotas"><span class="depto-foto"><img src="assets/cat/mascotas.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Mascotas</span></a></li>
-          <li><a class="depto" href="?categoria=deportes#catalogo" data-cat-jump="deportes"><span class="depto-foto"><img src="assets/cat/deportes.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Deportes</span></a></li>
-          <li><a class="depto" href="?categoria=otros#catalogo" data-cat-jump="otros"><span class="depto-foto"><img src="assets/cat/otros.webp" alt="" width="200" height="200" loading="lazy" decoding="async"></span><span>Otros</span></a></li>
-      </ul>
-    </section>
-
-    <!-- 5. CATÁLOGO PRINCIPAL REAL -->
-    <section id="catalogo" class="catalog-section wrap" aria-labelledby="catalogo-title">
-      <header class="catalog-head">
-        <div>
-          <h2 id="catalogo-title" tabindex="-1">Lo nuevo en tienda</h2>
-          <p class="catalog-note" id="catalog-note">Casi todo es pieza única.</p>
-          <button type="button" class="active-clear" id="quitar-filtros" hidden>Quitar filtros</button>
+    <!-- 4. CATÁLOGO -->
+    <section id="catalogo" class="catalog-section wrap" aria-labelledby="catalogo-title" aria-busy="true">
+      <header class="barra" id="barra-catalogo">
+        <div class="barra-titulo">
+          <h2 id="catalogo-title" tabindex="-1">Hallazgos</h2><svg width="26" height="26" aria-hidden="true" class="rayos"><use href="#ico-rays"/></svg>
+          <p class="catalog-status catalog-count" id="catalog-count" role="status" aria-live="polite"></p>
         </div>
-        <p class="catalog-status catalog-count" id="catalog-count" role="status" aria-live="polite"></p>
+        <div class="controles" id="controles" role="group" aria-label="Filtros rápidos"></div>
+        <button type="button" class="barra-filtros" data-abrir-filtros aria-haspopup="dialog"><svg width="19" height="19" aria-hidden="true"><use href="#ico-filter"/></svg>Filtros</button>
       </header>
 
       <!-- Formulario oculto para conservar compatibilidad de pruebas con el buscador único de cabecera -->
@@ -230,29 +276,15 @@
         <button class="catalog-clear" type="button" hidden>Limpiar</button>
       </form>
 
-      <!-- Barra de filtros -->
-      <div class="filter-glass" id="filter-glass">
-        <div class="chips-row chips" id="cat-chips" role="group" aria-label="Filtrar por categoría"></div>
-
-        <div class="sub-filters-row catalog-filters" hidden>
-          <div class="chips-row chips-para" role="group" aria-label="Para quién" hidden></div>
-          <div class="size-chips" role="group" aria-label="Talla" hidden>
-            <span aria-hidden="true">Talla</span>
-            <div class="chips-row chips-talla"></div>
-          </div>
-          <div class="chips-row chips-filters" id="budget-chips" role="group" aria-label="Filtrar por precio y novedad"></div>
-
-          <div class="sub-selects">
-            <div class="size-filter filter-size" id="size-filter" hidden>
-              <label for="filtro-talla">Talla</label>
-              <select id="filtro-talla" class="filter-size-select">
-                <option value="">Todas las tallas</option>
-              </select>
-            </div>
-          </div>
+      <!-- Lo elegido se ve y se quita aquí; en ropa, además, para quién y talla (#1204) -->
+      <div class="active-filters" id="active-filters" role="group" aria-label="Filtros puestos" hidden></div>
+      <div class="catalog-filters" hidden>
+        <label class="filter-size" hidden><span>Talla</span> <span class="control"><select class="filter-size-select"></select><svg width="16" height="16" aria-hidden="true"><use href="#ico-down"/></svg></span></label>
+        <div class="chips-row chips-para" role="group" aria-label="Para quién" hidden></div>
+        <div class="size-chips" role="group" aria-label="Talla" hidden>
+          <span aria-hidden="true">Talla</span>
+          <div class="chips-row chips-talla"></div>
         </div>
-
-        <div class="active-filters" id="active-filters" hidden></div>
       </div>
 
       <ul class="catalog-grid" id="catalog-grid"></ul>
@@ -264,6 +296,7 @@
         </div>
       </div>
       <div class="catalog-more-wrap">
+        <p class="catalog-avance" id="catalog-avance" role="status" aria-live="polite" hidden></p>
         <button class="btn btn-navy catalog-more" type="button" hidden>Ver más</button>
       </div>
 
@@ -281,88 +314,99 @@
       <!-- Modal: Ficha de Pieza -->
       <dialog class="piece-dialog" id="piece-dialog" aria-labelledby="visor-titulo">
         <div class="piece-box piece-dialog-box">
-          <header class="piece-head piece-dialog-head">
-            <button type="button" class="sheet-close piece-dialog-close" id="piece-close">Cerrar</button>
-            <div class="piece-nav ficha-nav">
-              <button type="button" class="oval-ctrl-btn ficha-anterior" id="piece-prev" aria-label="Pieza anterior">‹</button>
+          <header class="sheet-head piece-dialog-head">
+            <p class="ficha-cab"><span class="ficha-cab-normal">Detalle de la pieza</span><span class="piece-dialog-stamp" id="piece-ultima" hidden>Última pieza</span></p>
+            <div class="ficha-nav">
+              <button type="button" class="paso-ficha ficha-anterior" id="piece-prev" aria-label="Pieza anterior"><svg width="20" height="20" aria-hidden="true"><use href="#ico-next"/></svg></button>
               <span class="ficha-contador" id="piece-counter" aria-live="polite"></span>
-              <button type="button" class="oval-ctrl-btn ficha-siguiente" id="piece-next" aria-label="Pieza siguiente">›</button>
+              <button type="button" class="paso-ficha ficha-siguiente" id="piece-next" aria-label="Pieza siguiente"><svg width="20" height="20" aria-hidden="true"><use href="#ico-next"/></svg></button>
             </div>
-            <button type="button" class="sheet-close piece-save-btn" id="piece-save-btn" aria-label="Guardar pieza">
-              <svg width="20" height="20" aria-hidden="true"><use href="#ico-heart"/></svg>
-            </button>
+            <button type="button" class="cerrar piece-dialog-close" id="piece-close" aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button>
           </header>
-          <div class="piece-split piece-dialog-scroll">
+          <div class="piece-dialog-scroll">
+            <div class="piece-split">
             <div class="piece-photo piece-dialog-photo">
               <img class="piece-dialog-img" alt="" draggable="false">
-              <span class="stamp-last wanted-stamp piece-dialog-stamp" id="piece-ultima" hidden>¡Última pieza!</span>
+              <button type="button" class="save-heart-btn piece-save-btn" id="piece-save-btn" aria-label="Guardar pieza"><svg width="22" height="22" aria-hidden="true"><use href="#ico-heart"/></svg></button>
               <button type="button" class="zoom-btn ficha-otra-foto" hidden>Ver foto de la tienda</button>
               <button type="button" class="zoom-btn ficha-zoom" id="piece-zoom" aria-pressed="false">Acercar</button>
               <p class="ficha-pista" aria-hidden="true" hidden>Toca dos veces para acercar</p>
             </div>
-            <div class="piece-side">
               <div class="piece-info ficha-datos">
                 <p class="piece-meta piece-dialog-meta" id="piece-meta"></p>
                 <h3 id="visor-titulo" class="piece-title piece-dialog-title"></h3>
                 <div class="piece-prices piece-price piece-dialog-price" id="piece-price"></div>
-                <p class="piece-cond ficha-cond">Condición A · Como nueva</p>
+                <div class="apartado">
+                  <strong class="ficha-apartado" id="ficha-apartado"></strong>
+                  <p class="ficha-compra" id="piece-rule"></p>
+                </div>
+                <h4 class="ficha-entrega-titulo">Entrega estimada</h4>
+                <dl class="ficha-entrega"></dl>
                 <p class="gana-dolarones"><svg width="22" height="22" aria-hidden="true"><use href="#ico-coin"/></svg><span id="piece-dolarones"></span></p>
                 <p class="ficha-descripcion" hidden></p>
                 <img class="ficha-tarjeta" alt="" width="1080" height="1080" hidden>
-                <p class="piece-rule ficha-compra" id="piece-rule"></p>
-                <h4 class="ficha-entrega-titulo">Entrega estimada</h4>
-                <dl class="ficha-entrega"></dl>
+                <p class="ficha-cond">Condición A · Como nueva</p>
                 <div class="ficha-secundarios">
-                  <a class="piece-wa-quiet ficha-sec ficha-dudas" id="piece-wa" href="https://wa.me/524445437754" target="_blank" rel="noopener">¿Dudas? Pregunta por WhatsApp</a>
-                  <button type="button" class="piece-share-quiet ficha-sec ficha-compartir">Compartir</button>
+                  <a class="ficha-sec ficha-dudas" id="piece-wa" href="https://wa.me/524445437754" target="_blank" rel="noopener">¿Dudas? Pregunta por WhatsApp</a>
+                  <button type="button" class="ficha-sec ficha-compartir">Compartir</button>
                 </div>
-              </div>
-              <div class="piece-dock piece-dialog-bar">
-                <div class="ficha-principal">
-                  <a class="btn btn-navy ficha-comprar" id="piece-buy" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Comprar ya</a>
-                </div>
-                <button type="button" class="btn btn-ghost ficha-carrito" id="piece-add-cart">Agregar al carrito</button>
-                <p class="ficha-aviso" role="status" aria-live="polite"></p>
               </div>
             </div>
+            <section class="parecidas" id="parecidas" aria-labelledby="parecidas-titulo" hidden>
+              <h4 id="parecidas-titulo"></h4>
+              <ul class="parecidas-fila" id="parecidas-fila"></ul>
+            </section>
+          </div>
+          <div class="sheet-pie piece-dialog-bar">
+            <p class="ficha-aviso" role="status" aria-live="polite"></p>
+            <button type="button" class="btn btn-ghost ficha-carrito" id="piece-add-cart">Agregar al carrito</button>
+            <a class="btn btn-navy ficha-comprar" id="piece-buy" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Comprar ya</a>
           </div>
         </div>
       </dialog>
 
-      <!-- Drawer/Sheet: Carrito único -->
-      <dialog class="sheet-dialog is-cart cart-dialog" id="cart-dialog" aria-labelledby="carrito-titulo">
+      <!-- Hoja: carrito -->
+      <dialog class="sheet-dialog cart-dialog" id="cart-dialog" aria-labelledby="carrito-titulo">
         <div class="sheet-box">
           <div class="sheet-head">
-            <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="carrito-titulo" class="cart-title" tabindex="-1">Tu carrito (<span data-cart-count>0</span>)</h3></div>
-            <button type="button" class="sheet-close cart-close" data-close-sheet>Cerrar</button>
-          </div>
-          <div class="cart-ship">
-            <p class="cart-ship-text" id="cart-ship-text">Envío nacional gratis desde $1,000 (si no, $99).</p>
-            <div class="ship-track" aria-hidden="true"><div class="ship-fill cart-ship-fill" id="cart-ship-fill"></div></div>
+            <h3 id="carrito-titulo" class="cart-title" tabindex="-1">Tu carrito (<span data-cart-count>0</span>)</h3>
+            <button type="button" class="cerrar cart-close" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button>
           </div>
           <div class="sheet-body">
             <p class="cart-notice" role="status" aria-live="polite"></p>
-            <div class="sheet-empty cart-empty" id="cart-empty" hidden><p>Tu carrito está vacío. Abre una pieza y toca «Agregar al carrito».</p><button class="btn btn-navy" type="button" data-go-catalog>Ver catálogo</button></div>
-            <ul class="saved-list cart-list" id="cart-list"></ul>
+            <div class="sheet-empty cart-empty" id="cart-empty" hidden><p>Todavía no agregas piezas. Toca «Agregar» en la que te guste.</p><button class="btn btn-navy" type="button" data-go-catalog>Ver catálogo</button></div>
+            <ul class="lineas cart-list" id="cart-list"></ul>
+            <div class="cart-summary" id="cart-foot" hidden>
+              <p class="cart-suma"><span>Total</span><strong class="cart-total" id="cart-total">$0</strong></p>
+              <div class="apartado"><strong id="cart-apartado"></strong><p id="cart-apartado-nota"></p></div>
+              <div class="cart-ship">
+                <p class="cart-ship-text" id="cart-ship-text">Envío nacional gratis desde $1,000 (si no, $99).</p>
+                <div class="ship-track" aria-hidden="true"><div class="ship-fill cart-ship-fill" id="cart-ship-fill"></div></div>
+              </div>
+              <p class="gana-dolarones"><svg width="22" height="22" aria-hidden="true"><use href="#ico-coin"/></svg><span id="cart-dolarones"></span></p>
+              <div class="apartado cart-cabe" id="cart-cabe" hidden><strong>¿Qué más cabe en $100?</strong><p id="cart-cabe-nota"></p><button type="button" class="btn btn-navy" id="cart-cabe-ver"><span></span><svg width="20" height="20" aria-hidden="true" class="flecha"><use href="#ico-arrow"/></svg></button></div>
+              <p class="cart-hint">Lo que ya está en la tienda que elijas se recoge ahí; lo demás llega en 24 horas desde tu compra. El envío y lo que pagas hoy los ves en el siguiente paso. Hasta 10 piezas por carrito.</p>
+            </div>
           </div>
-          <div class="cart-foot cart-summary" id="cart-foot" hidden>
-            <strong class="cart-total" id="cart-total">Total de las piezas: $0</strong>
-            <p class="gana-dolarones"><svg width="22" height="22" aria-hidden="true"><use href="#ico-coin"/></svg><span id="cart-dolarones"></span></p>
-            <p class="cart-hint">Lo que ya está en la tienda que elijas se recoge ahí; lo demás llega en 24 horas desde tu compra. El envío y lo que pagas hoy los ves en el siguiente paso.</p>
-            <a class="btn btn-navy sheet-full-btn cart-apartar" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener" hidden>Apartar todo</a>
+          <div class="sheet-pie">
+            <a class="btn btn-navy cart-apartar" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener" hidden>Apartar todo</a>
           </div>
         </div>
       </dialog>
     </section>
 
-    <!-- 6. MONEDERO DE SOCIO (#1201: monedero real; lo maneja socio.js) -->
+    <!-- 5. MONEDERO DE SOCIO (#1201: monedero real; lo maneja socio.js) -->
     <div class="top-highlight" id="top-highlight">
       <!-- Antes de pintar: si este navegador ya entró, la tarjeta no aparece y no hay brinco al cargar. -->
       <script>try{if(localStorage.getItem("socio-dolaron")||sessionStorage.getItem("socio-dolaron"))document.documentElement.classList.add("socio-conocido")}catch(e){}</script>
       <div class="wrap dolarones-wrap">
         <section id="dolarones" class="dolarones-panel" aria-labelledby="dolarones-title">
           <div class="dolarones-head">
-            <h2 id="dolarones-title" class="section-title-sm" tabindex="-1">Tu monedero de socio</h2>
+            <svg width="64" height="64" aria-hidden="true"><use href="#ico-coin"/></svg>
+            <div>
+              <h2 id="dolarones-title" class="section-title-sm" tabindex="-1">Gana 10 Dolarones por cada $100</h2>
+              <p>Como socio, cada Dolarón vale $1 en tus compras. <span class="solo-visita">Registrarte es gratis.</span></p>
+            </div>
           </div>
 
           <div class="flip-scene">
@@ -511,7 +555,7 @@
       </div>
     </div>
 
-    <!-- 7. CONDICIONES: una sola vez en la página -->
+    <!-- 6. CONDICIONES: una sola vez en la página -->
     <section class="condiciones" aria-labelledby="condiciones-title">
       <div class="wrap">
         <header>
@@ -528,7 +572,7 @@
       </div>
     </section>
 
-    <!-- 8. UBICACIONES Y HORARIOS -->
+    <!-- 7. UBICACIONES Y HORARIOS -->
     <section id="visitanos" class="stores-section wrap" aria-labelledby="visitanos-title">
       <header class="section-head-compact">
         <h2 id="visitanos-title">Tres tiendas en San Luis Potosí</h2>
@@ -551,6 +595,7 @@
             <p class="store-hours">Todos los días · 11:00 a. m. a 8:00 p. m.</p>
             <p class="store-fiestas" data-fiestas="soledad" hidden></p>
             <div class="store-actions">
+              <a class="btn btn-ghost" href="?tienda=soledad#catalogo" data-tienda="soledad">Ver piezas</a>
               <a class="btn btn-navy" href="https://www.google.com/maps/dir/?api=1&amp;destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430" target="_blank" rel="noopener">Cómo llegar</a>
               <a class="btn btn-ghost" href="https://eldolaron.com/general" target="_blank" rel="noopener">Grupo WhatsApp</a>
             </div>
@@ -569,6 +614,7 @@
             <p class="store-hours">Lunes a sábado · 9:00 a. m. a 7:00 p. m. (Domingos cerrado)</p>
             <p class="store-fiestas" data-fiestas="romero" hidden></p>
             <div class="store-actions">
+              <a class="btn btn-ghost" href="?tienda=romero#catalogo" data-tienda="romero">Ver piezas</a>
               <a class="btn btn-navy" href="https://www.google.com/maps/dir/?api=1&amp;destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P." target="_blank" rel="noopener">Cómo llegar</a>
               <a class="btn btn-ghost" href="https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ" target="_blank" rel="noopener">Grupo WhatsApp</a>
             </div>
@@ -587,6 +633,7 @@
             <p class="store-hours">Lunes a sábado · 10:00 a. m. a 8:00 p. m. · Dom 10:00 a. m. a 3:00 p. m.</p>
             <p class="store-fiestas" data-fiestas="salk" hidden></p>
             <div class="store-actions">
+              <a class="btn btn-ghost" href="?tienda=salk#catalogo" data-tienda="salk">Ver piezas</a>
               <a class="btn btn-navy" href="https://www.google.com/maps/dir/?api=1&amp;destination=Av.+Salk+1010%2C+Col.+Progreso%2C+San+Luis+Potos%C3%AD%2C+S.L.P." target="_blank" rel="noopener">Cómo llegar</a>
               <a class="btn btn-ghost" href="https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ" target="_blank" rel="noopener">Grupo WhatsApp</a>
             </div>
@@ -600,7 +647,7 @@
     <div class="wrap">
       <div class="pie-marca">
         <a class="footer-brand" href="#contenido" aria-label="El Dolarón, inicio"><img src="assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón" loading="lazy"></a>
-        <p>Soledad, Coronel Romero y Av. Salk.</p>
+        <p>Mercancía americana, a precio mexicano.</p>
         <a class="btn btn-ghost" href="https://wa.me/524445437754" target="_blank" rel="noopener"><svg width="16" height="16" aria-hidden="true" fill="currentColor"><use href="#ico-wa"/></svg>WhatsApp 444 543 7754</a>
       </div>
       <nav aria-label="Comprar">
@@ -614,6 +661,7 @@
         <button type="button" data-open-sheet="sheet-como">Cómo comprar</button>
         <button type="button" data-open-sheet="sheet-envio">Envío nacional</button>
         <button type="button" data-open-sheet="sheet-tiendas">Tiendas y grupos</button>
+        <button type="button" data-open-sheet="sheet-ayuda">Más ayuda</button>
       </nav>
       <nav aria-label="El Dolarón">
         <h3>El Dolarón</h3>
@@ -626,41 +674,96 @@
     </div>
   </footer>
 
-  <!-- 7. BARRA INFERIOR FIJA MÓVIL: EXPLORAR · GUARDADOS · WHATSAPP · TIENDAS · AYUDA -->
-  <nav class="bottom-nav" aria-label="Navegación móvil">
-    <button type="button" class="bottom-tab is-active" data-bottom="explorar">
-      <svg width="21" height="21" aria-hidden="true"><use href="#ico-explore"/></svg>
-      <span>Explorar</span>
-    </button>
-    <button type="button" class="bottom-tab" data-bottom="guardados">
-      <span class="tab-ico-wrap">
-        <svg width="21" height="21" aria-hidden="true"><use href="#ico-heart"/></svg>
-        <span class="tab-dot" id="saved-dot" hidden>0</span>
-      </span>
-      <span>Guardados</span>
-    </button>
-    <a class="bottom-tab" href="https://wa.me/524445437754?text=Hola%2C%20vi%20su%20sitio%20y%20quiero%20preguntar%20por%20una%20pieza." target="_blank" rel="noopener">
-      <svg width="21" height="21" aria-hidden="true" fill="currentColor"><use href="#ico-wa"/></svg>
-      <span>WhatsApp</span>
-    </a>
-    <button type="button" class="bottom-tab" data-bottom="tiendas">
-      <svg width="21" height="21" aria-hidden="true"><use href="#ico-pin"/></svg>
-      <span>Tiendas</span>
-    </button>
-    <button type="button" class="bottom-tab" data-bottom="ayuda">
-      <svg width="21" height="21" aria-hidden="true"><use href="#ico-help"/></svg>
-      <span>Ayuda</span>
-    </button>
+  <!-- 8. BARRA INFERIOR FIJA MÓVIL -->
+  <nav class="bottom-nav" aria-label="Navegación principal">
+    <button type="button" class="bottom-tab" data-bottom="inicio" aria-current="page"><svg width="22" height="22" aria-hidden="true"><use href="#ico-home"/></svg><span>Inicio</span></button>
+    <button type="button" class="bottom-tab" data-bottom="explorar" aria-haspopup="dialog"><svg width="22" height="22" aria-hidden="true"><use href="#ico-explore"/></svg><span>Explorar</span></button>
+    <button type="button" class="bottom-tab" data-bottom="guardados" aria-haspopup="dialog"><svg width="22" height="22" aria-hidden="true"><use href="#ico-heart"/></svg><span class="cuenta" data-saved-count hidden>0</span><span>Guardados</span></button>
+    <button type="button" class="bottom-tab" data-bottom="tiendas" aria-haspopup="dialog"><svg width="22" height="22" aria-hidden="true"><use href="#ico-pin"/></svg><span>Tiendas</span></button>
+    <button type="button" class="bottom-tab" data-bottom="carrito" data-open-cart aria-haspopup="dialog"><svg width="22" height="22" aria-hidden="true"><use href="#ico-cart"/></svg><span class="cuenta cart-badge" data-cart-count hidden>0</span><span>Carrito</span></button>
   </nav>
 
-  <!-- 8. HOJAS MODALES -->
+  <!-- 9. HOJAS MODALES -->
+
+  <!-- Hoja: Explorar por presupuesto, departamento y tienda -->
+  <dialog class="sheet-dialog hoja-explorar" id="sheet-explorar" aria-labelledby="explorar-title">
+    <div class="sheet-box">
+      <div class="sheet-head"><h3 id="explorar-title">Explorar la tienda</h3><button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button></div>
+      <div class="sheet-body">
+        <div class="caminos">
+          <a class="camino-azul" href="?dias=7#catalogo" data-ver="semana">Esta semana</a>
+          <button type="button" class="camino-rojo" id="promos-tab" data-open-sheet="promos-drawer" hidden>Promos</button>
+          <a class="camino-rojo" href="?mitad=1#catalogo" data-ver="mitad">A mitad de precio</a>
+          <a class="camino-claro" href="?ultima=1#catalogo" data-ver="ultima">Últimas piezas</a>
+        </div>
+        <h4>Por presupuesto</h4>
+        <div class="presupuestos">
+          <a href="?precio_max=5000#catalogo" data-ver="50">Hasta $50</a>
+          <a href="?precio_max=10000#catalogo" data-ver="cien">Hasta $100</a>
+          <a href="?precio_max=15000#catalogo" data-ver="150">Hasta $150</a>
+          <a href="?precio_min=20000#catalogo" data-ver="200">$200 o más</a>
+        </div>
+        <h4>Departamentos</h4>
+        <ul class="departamentos">
+          <li><a href="?categoria=ropa#catalogo" data-cat-jump="ropa"><img src="assets/cat/ropa.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Ropa y calzado</span></a></li>
+          <li><a href="?categoria=accesorios#catalogo" data-cat-jump="accesorios"><img src="assets/cat/accesorios.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Bolsas y accesorios</span></a></li>
+          <li><a href="?categoria=hogar#catalogo" data-cat-jump="hogar"><img src="assets/cat/hogar.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Hogar y cocina</span></a></li>
+          <li><a href="?categoria=belleza#catalogo" data-cat-jump="belleza"><img src="assets/cat/belleza.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Belleza y cuidado</span></a></li>
+          <li><a href="?categoria=juguetes#catalogo" data-cat-jump="juguetes"><img src="assets/cat/juguetes.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Juguetes</span></a></li>
+          <li><a href="?categoria=electronica#catalogo" data-cat-jump="electronica"><img src="assets/cat/electronica.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Electrónica</span></a></li>
+          <li><a href="?categoria=mascotas#catalogo" data-cat-jump="mascotas"><img src="assets/cat/mascotas.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Mascotas</span></a></li>
+          <li><a href="?categoria=deportes#catalogo" data-cat-jump="deportes"><img src="assets/cat/deportes.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Deportes</span></a></li>
+          <li><a href="?categoria=papeleria#catalogo" data-cat-jump="papeleria"><img src="assets/cat/papeleria.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Papelería y libros</span></a></li>
+          <li><a href="?categoria=jardin#catalogo" data-cat-jump="jardin"><img src="assets/cat/jardin.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Jardín</span></a></li>
+          <li><a href="?categoria=despensa#catalogo" data-cat-jump="despensa"><img src="assets/cat/despensa.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Despensa</span></a></li>
+          <li><a href="?categoria=otros#catalogo" data-cat-jump="otros"><img src="assets/cat/otros.webp" alt="" width="200" height="200" loading="lazy" decoding="async"><span>Otros</span></a></li>
+        </ul>
+        <h4>Por tienda</h4>
+        <div class="por-tienda">
+          <a href="?tienda=soledad#catalogo" data-tienda="soledad"><svg width="20" height="20" aria-hidden="true"><use href="#ico-pin"/></svg>Soledad</a>
+          <a href="?tienda=romero#catalogo" data-tienda="romero"><svg width="20" height="20" aria-hidden="true"><use href="#ico-pin"/></svg>Coronel Romero</a>
+          <a href="?tienda=salk#catalogo" data-tienda="salk"><svg width="20" height="20" aria-hidden="true"><use href="#ico-pin"/></svg>Avenida Salk</a>
+        </div>
+        <div id="vistos" hidden>
+          <h4>Vistos recientemente</h4>
+          <ul class="vistos-fila" id="vistos-fila"></ul>
+        </div>
+        <div class="explorar-ayuda">
+          <button type="button" class="link-btn" data-open-sheet="sheet-ayuda">Ayuda</button>
+          <a class="link-btn" href="https://wa.me/524445437754?text=Hola%2C%20vi%20su%20sitio%20y%20quiero%20preguntar%20por%20una%20pieza." target="_blank" rel="noopener">Preguntar por WhatsApp</a>
+        </div>
+      </div>
+      <div class="sheet-pie"><button type="button" class="btn btn-navy" id="explorar-todo">Ver todas las piezas</button></div>
+    </div>
+  </dialog>
+
+  <!-- Hoja: Filtrar -->
+  <dialog class="sheet-dialog" id="sheet-filtros" aria-labelledby="filtros-title">
+    <div class="sheet-box">
+      <div class="sheet-head"><h3 id="filtros-title">Filtrar</h3><button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button></div>
+      <div class="sheet-body"><div class="facetas" id="facetas"></div></div>
+      <div class="sheet-pie">
+        <button type="button" class="btn btn-ghost" id="filtros-limpiar">Limpiar</button>
+        <button type="button" class="btn btn-navy" id="filtros-aplicar" aria-live="polite">Ver piezas</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Hoja: carrito lleno -->
+  <dialog class="sheet-dialog" id="sheet-lleno" aria-labelledby="lleno-title">
+    <div class="sheet-box">
+      <div class="sheet-head"><h3 id="lleno-title">Carrito lleno</h3><button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button></div>
+      <div class="sheet-body"><p>El carrito admite 10 piezas. Quita alguna para hacer espacio, o aparta lo que llevas y luego sigue con las demás.</p></div>
+      <div class="sheet-pie"><button type="button" class="btn btn-navy" data-open-cart>Ver carrito</button></div>
+    </div>
+  </dialog>
 
   <!-- Sheet: Envío Nacional -->
   <dialog class="sheet-dialog" id="sheet-envio" aria-labelledby="envio-title">
     <div class="sheet-box">
       <div class="sheet-head">
-        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="envio-title">Envío nacional</h3></div>
-        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+        <h3 id="envio-title">Envío nacional</h3>
+        <button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <div class="sheet-body">
         <div class="info-card-grid">
@@ -679,8 +782,8 @@
   <dialog class="sheet-dialog" id="sheet-como" aria-labelledby="como-title">
     <div class="sheet-box">
       <div class="sheet-head">
-        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="como-title">Cómo comprar</h3></div>
-        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+        <h3 id="como-title">Cómo comprar</h3>
+        <button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <div class="sheet-body">
         <ol class="steps-sheet">
@@ -696,46 +799,56 @@
   <dialog class="sheet-dialog" id="sheet-guardados" aria-labelledby="guardados-title">
     <div class="sheet-box">
       <div class="sheet-head">
-        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="guardados-title">Guardados (<span id="saved-count">0</span>)</h3></div>
-        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+        <h3 id="guardados-title">Guardados (<span id="saved-count">0</span>)<svg width="21" height="21" aria-hidden="true"><use href="#ico-heart"/></svg></h3>
+        <button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <div class="sheet-body">
         <p class="sheet-notice" id="saved-notice" role="status" aria-live="polite"></p>
         <div class="sheet-empty" id="saved-empty"><p>Todavía no guardas piezas. Toca el corazón en cualquier producto para tenerlo a la mano.</p><button class="btn btn-navy" type="button" data-go-catalog>Ver catálogo</button></div>
-        <ul class="saved-list" id="saved-list"></ul>
+        <ul class="lineas" id="saved-list"></ul>
       </div>
     </div>
   </dialog>
 
-  <!-- Sheet: Tiendas y ubicación -->
+  <!-- Hoja: tiendas -->
   <dialog class="sheet-dialog" id="sheet-tiendas" aria-labelledby="tiendas-title">
     <div class="sheet-box">
-      <div class="sheet-head">
-        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="tiendas-title">Tiendas y ubicación</h3></div>
-        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
-      </div>
+      <div class="sheet-head"><h3 id="tiendas-title">Tiendas en San Luis Potosí</h3><button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button></div>
       <div class="sheet-body">
-        <div class="store-tabs" role="tablist" aria-label="Sucursales">
-          <button type="button" class="store-tab" role="tab" aria-selected="true" data-branch="soledad"><span class="dot" data-dot="soledad"></span> Soledad</button>
-          <button type="button" class="store-tab" role="tab" aria-selected="false" data-branch="romero"><span class="dot" data-dot="romero"></span> Cnel. Romero</button>
-          <button type="button" class="store-tab" role="tab" aria-selected="false" data-branch="salk"><span class="dot" data-dot="salk"></span> Av. Salk</button>
-        </div>
-
-        <article class="store-card" role="tabpanel">
-          <div class="store-photo-wrap con-foto">
-            <img id="store-img" src="assets/fachada-soledad.webp" width="800" height="480" alt="El Dolarón Soledad">
-            <span class="store-status-pill" id="store-status-pill">● Abierto ahora</span>
+        <article class="sucursal">
+          <div class="store-photo-wrap con-foto"><img src="assets/fachada-soledad.webp" width="800" height="480" alt="Fachada de El Dolarón Soledad" loading="lazy" decoding="async"><span class="store-status-pill" data-branch-status="soledad" hidden></span></div>
+          <h4>Soledad</h4>
+          <p>Jardín Hidalgo 129, Zona Centro</p>
+          <p>Todos los días · 11:00 a. m. a 8:00 p. m.</p>
+          <p class="store-fiestas" data-fiestas="soledad" hidden></p>
+          <div class="store-actions">
+            <a class="btn btn-ghost" href="?tienda=soledad#catalogo" data-tienda="soledad">Ver piezas</a>
+            <a class="link-btn" href="https://www.google.com/maps/dir/?api=1&amp;destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430" target="_blank" rel="noopener">Cómo llegar</a>
+            <a class="link-btn" href="https://eldolaron.com/general" target="_blank" rel="noopener">Grupo de WhatsApp</a>
           </div>
-          <div class="store-info">
-            <h4 id="store-name">Soledad · Jardín Hidalgo 129</h4>
-            <p class="store-addr" id="store-addr">Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430</p>
-            <p class="store-ref" id="store-ref">Frente al jardín, entre Farmacia Salumax y Coppel.</p>
-            <p class="store-hours" id="store-hours">Todos los días · 11:00 a. m. a 8:00 p. m.</p>
-            <p class="store-fiestas" id="store-fiestas" hidden></p>
-            <div class="store-actions">
-              <a class="btn btn-navy" id="store-maps" href="https://www.google.com/maps/dir/?api=1&amp;destination=Jard%C3%ADn%20Hidalgo%20129%2C%20Zona%20Centro%2C%20Soledad%20de%20Graciano%20S%C3%A1nchez%2C%20San%20Luis%20Potos%C3%AD%2C%2078430" target="_blank" rel="noopener">Cómo llegar</a>
-              <a class="btn btn-ghost" id="store-group" href="https://eldolaron.com/general" target="_blank" rel="noopener">Grupo WhatsApp</a>
-            </div>
+        </article>
+        <article class="sucursal">
+          <div class="store-photo-wrap con-foto"><img src="assets/fachada-romero.webp" width="800" height="480" alt="Fachada de El Dolarón Coronel Romero" loading="lazy" decoding="async"><span class="store-status-pill" data-branch-status="romero" hidden></span></div>
+          <h4>Coronel Romero</h4>
+          <p>Prol. Coronel Romero 515-A, Col. Independencia</p>
+          <p>Lunes a sábado · 9:00 a. m. a 7:00 p. m. (Domingos cerrado)</p>
+          <p class="store-fiestas" data-fiestas="romero" hidden></p>
+          <div class="store-actions">
+            <a class="btn btn-ghost" href="?tienda=romero#catalogo" data-tienda="romero">Ver piezas</a>
+            <a class="link-btn" href="https://www.google.com/maps/dir/?api=1&amp;destination=Prol.+Coronel+Romero+515-A%2C+Col.+Independencia%2C+San+Luis+Potos%C3%AD%2C+S.L.P." target="_blank" rel="noopener">Cómo llegar</a>
+            <a class="link-btn" href="https://chat.whatsapp.com/JL3BmCeiTG605owdTL2IHQ" target="_blank" rel="noopener">Grupo de WhatsApp</a>
+          </div>
+        </article>
+        <article class="sucursal">
+          <div class="store-photo-wrap"><img src="assets/sucursal-salk.webp" width="720" height="311" alt="El Dolarón Salk" loading="lazy" decoding="async"><span class="store-status-pill" data-branch-status="salk" hidden></span></div>
+          <h4>Avenida Salk</h4>
+          <p>Av. Salk 1010, Col. Progreso</p>
+          <p>Lunes a sábado · 10:00 a. m. a 8:00 p. m. · Dom 10:00 a. m. a 3:00 p. m.</p>
+          <p class="store-fiestas" data-fiestas="salk" hidden></p>
+          <div class="store-actions">
+            <a class="btn btn-ghost" href="?tienda=salk#catalogo" data-tienda="salk">Ver piezas</a>
+            <a class="link-btn" href="https://www.google.com/maps/dir/?api=1&amp;destination=Av.+Salk+1010%2C+Col.+Progreso%2C+San+Luis+Potos%C3%AD%2C+S.L.P." target="_blank" rel="noopener">Cómo llegar</a>
+            <a class="link-btn" href="https://chat.whatsapp.com/JhnVd8oEChs99rUptOUdLJ" target="_blank" rel="noopener">Grupo de WhatsApp</a>
           </div>
         </article>
       </div>
@@ -746,8 +859,8 @@
   <dialog class="sheet-dialog" id="sheet-ayuda" aria-labelledby="ayuda-title">
     <div class="sheet-box">
       <div class="sheet-head">
-        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="ayuda-title">Ayuda</h3></div>
-        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+        <h3 id="ayuda-title">Ayuda</h3>
+        <button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <div class="sheet-body ayuda-body">
         <button type="button" class="ayuda-row" data-open-sheet="sheet-como"><strong>Cómo comprar y apartar</strong><span>Pasos, apartado de $100 y piezas menores</span></button>
@@ -769,8 +882,8 @@
   <dialog class="sheet-dialog" id="sheet-dolarones" aria-labelledby="dol-sheet-title">
     <div class="sheet-box">
       <div class="sheet-head">
-        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="dol-sheet-title">Mis Dolarones</h3></div>
-        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+        <h3 id="dol-sheet-title">Mis Dolarones</h3>
+        <button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <div class="sheet-body">
         <div class="sheet-card" id="sheet-card-slot"></div>
@@ -783,8 +896,8 @@
   <dialog class="sheet-dialog" id="codigo-dialogo" aria-labelledby="codigo-title">
     <div class="sheet-box">
       <div class="sheet-head">
-        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="codigo-title">Tu pase para caja</h3></div>
-        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+        <h3 id="codigo-title">Tu pase para caja</h3>
+        <button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <div class="sheet-body codigo-body">
         <p class="codigo-msg" id="codigo-msg" role="status" aria-live="polite"></p>
@@ -806,35 +919,31 @@
   <dialog class="sheet-dialog" id="legal-dialogo" aria-labelledby="legal-title">
     <div class="sheet-box">
       <div class="sheet-head">
-        <div><span class="sheet-handle" aria-hidden="true"></span><h3 id="legal-title"></h3></div>
-        <button type="button" class="sheet-close" data-close-sheet>Cerrar</button>
+        <h3 id="legal-title"></h3>
+        <button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button>
       </div>
       <div class="sheet-body"><p class="texto-legal" id="legal-texto"></p></div>
     </div>
   </dialog>
 
-  <!-- PESTAÑA ROJA DERECHA CON LETRAS AMARILLAS EN VERTICAL + CAJÓN PROMOS -->
-  <button type="button" class="promos-pull-tab" id="promos-tab" aria-expanded="false" aria-haspopup="dialog" aria-controls="promos-drawer" aria-label="PROMOS: ver promociones vigentes" hidden>
-    <span class="promos-tab-chevron" aria-hidden="true">‹</span>
-    <span class="promos-tab-text">PROMOS</span>
-  </button>
-
-  <dialog class="promos-drawer" id="promos-drawer" aria-labelledby="promos-title">
-    <div class="promos-drawer-head">
-      <h2 id="promos-title" class="section-title-sm">PROMOS</h2>
-      <button type="button" class="sheet-close" id="promos-close">Cerrar</button>
-    </div>
-    <div class="promos-drawer-body">
-      <!-- Sin promos, la pestaña no aparece. Cada promo es una fila con data-hasta="AAAA-MM-DD" (obligatorio, inclusive,
-           hora de tienda) y data-desde opcional; las vencidas o futuras se quitan solas (catalogo.js). La primera fila
-           vigente también sale en la franja superior con su título (el h3) y su último día. Formato:
-        <li class="promo-row" data-desde="AAAA-MM-DD" data-hasta="AAAA-MM-DD">
-          <div class="promo-stamp"><strong class="promo-metric">Cifra <span class="promo-unit">unidad</span></strong><span>Dato corto</span></div>
-          <div class="promo-copy"><h3>Título</h3><p>Condiciones.</p><button type="button" class="promo-link" data-open-sheet="sheet-envio">Ver condiciones →</button></div>
-        </li>
-      -->
-      <ul class="promo-ledger">
-      </ul>
+  <!-- Hoja: promos -->
+  <dialog class="sheet-dialog" id="promos-drawer" aria-labelledby="promos-title">
+    <div class="sheet-box">
+      <div class="sheet-head"><h3 id="promos-title">Promos</h3><button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button></div>
+      <div class="sheet-body">
+        <!-- Sin promos vigentes no hay cartel, franja ni botón «Promos». .promo-ledger no se ve: guarda una fila por promo y vitrina.js
+             la pinta en los tres lugares, también si la fila llega después de cargar la página. Cada fila lleva data-hasta="AAAA-MM-DD"
+             (obligatorio, inclusive, hora de tienda) y data-desde opcional; las vencidas o futuras se quitan solas. La primera vigente
+             es la que sale en la franja y en el carrusel. Formato:
+          <li class="promo-row" data-desde="AAAA-MM-DD" data-hasta="AAAA-MM-DD">
+            <div class="promo-stamp"><strong class="promo-metric">Cifra</strong><span>Dato corto</span></div>
+            <div class="promo-copy"><h3>Título</h3><p>Condiciones.</p></div>
+          </li>
+        -->
+        <ul class="promo-ledger" hidden>
+        </ul>
+        <ul class="promo-tarjetas" id="promo-tarjetas"></ul>
+      </div>
     </div>
   </dialog>
 

@@ -213,15 +213,16 @@ def main():
     image = re.search(r'property="og:image" content="https://eldolaron.com/([^"]+)"', html)
     if not image or not (PUBLIC / image.group(1)).is_file():
         errors.append("Missing or unpublished og:image")
-    css = (PUBLIC / "styles.css").read_text(encoding="utf-8")
-    for reference in re.findall(r"url\(['\"]?([^)'\"]+)", css):
-        # url(#id) apunta a un filtro SVG del propio HTML, no a un archivo.
-        if not urlsplit(reference).scheme and not reference.startswith("#") and not (PUBLIC / reference).is_file():
-            errors.append(f"Missing CSS reference: {reference}")
-    # Issue #1022: un carrusel sin position deja que un .sr-only (absolute) escape del recorte y ensanche la página.
-    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
-        if "overflow-x: auto" in body and "position:" not in body:
-            errors.append(f"styles.css: carrusel sin position (Issue #1022): {' '.join(selector.split())}")
+    for hoja in ("styles.css", "tienda.css"):
+        css = (PUBLIC / hoja).read_text(encoding="utf-8")
+        for reference in re.findall(r"url\(['\"]?([^)'\"]+)", css):
+            # url(#id) apunta a un filtro SVG del propio HTML, no a un archivo.
+            if not urlsplit(reference).scheme and not reference.startswith("#") and not (PUBLIC / reference).is_file():
+                errors.append(f"Missing CSS reference: {reference}")
+        # Issue #1022: un carrusel sin position deja que un .sr-only (absolute) escape del recorte y ensanche la página.
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            if "overflow-x: auto" in body and "position:" not in body:
+                errors.append(f"{hoja}: carrusel sin position (Issue #1022): {' '.join(selector.split())}")
     if errors:
         print("\n".join(f"- {error}" for error in errors))
         return 1
