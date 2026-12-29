@@ -223,6 +223,9 @@ def main():
         for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
             if "overflow-x: auto" in body and "position:" not in body:
                 errors.append(f"{hoja}: carrusel sin position (Issue #1022): {' '.join(selector.split())}")
+            # Issue #1314: Safari toma la base 0 % de «flex: 1» como 0 px dentro de un <dialog> sin altura fija y la ventana no se ve.
+            if re.search(r"\.(sheet|piece)-box\b", selector) and re.search(r"flex:\s*1\s*(;|$)", body):
+                errors.append(f"{hoja}: ventana con base 0 %, usa flex: 1 1 auto (Issue #1314): {' '.join(selector.split())}")
     if errors:
         print("\n".join(f"- {error}" for error in errors))
         return 1
