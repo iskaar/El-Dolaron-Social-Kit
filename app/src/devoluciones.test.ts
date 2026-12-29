@@ -151,7 +151,8 @@ test('con Dolarones: primero sale el dinero; lo pagado con D regresa al saldo y 
   assert.equal(c.diferencia, 0);
 });
 
-test('socio: cancelar completo tras una pieza reconoce retiros previos; gastar crédito bloquea la pieza', async () => {
+// #1214: el crédito gastado que todavía alcanza para el retiro no estorba; aquí faltan 15 D y sin confirmar el descuento no se escribe nada.
+test('socio: cancelar completo tras una pieza reconoce retiros previos; gastar crédito bloquea la pieza hasta confirmar el descuento', async () => {
   const t = tienda();
   try {
     const socio = (await t.pedir('/api/socios', { id:crypto.randomUUID(), nombre:'Cliente',
@@ -168,10 +169,11 @@ test('socio: cancelar completo tras una pieza reconoce retiros previos; gastar c
     const otro = await vender(t.pedir, { cliente_id:socio.id });
     t.db.prepare("update dolarones_lotes set disponible_desde='2000-01-01' where venta_id=?").run(otro);
     assert.equal((await t.pedir('/api/ventas', { id:crypto.randomUUID(),
-      lineas:[{ producto_id:PRODUCTO, cantidad:1 }], forma_pago:'efectivo', efectivo:24900,
-      cliente_id:socio.id, dolarones:100, codigo_socio:await codigoPrueba(t.db, socio.id) })).status, 201);
+      lineas:[{ producto_id:PRODUCTO, cantidad:1 }], forma_pago:'efectivo', efectivo:21500,
+      cliente_id:socio.id, dolarones:3500, codigo_socio:await codigoPrueba(t.db, socio.id) })).status, 201);
     const antes = await detalle(t.pedir, otro);
-    assert.equal((await cancelarPieza(t.pedir, otro, antes.lineas[0].id)).status, 409);
+    const bloqueada = await cancelarPieza(t.pedir, otro, antes.lineas[0].id);
+    assert.deepEqual([bloqueada.status, bloqueada.cuerpo.desglose.gastados], [409, 1500]);
     assert.deepEqual(await detalle(t.pedir, otro), antes);
     assert.equal(stock(t.db), 47);
   } finally { t.db.close(); }

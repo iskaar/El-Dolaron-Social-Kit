@@ -26,6 +26,7 @@ const ORIGEN_LOTE = {
   regalo: 'Regalo apertura',
   referido: 'Referidos',
   reto: 'Equipo (reto)',
+  devolucion: 'Abono por devolución',
 };
 
 const estado = {

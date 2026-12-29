@@ -23,8 +23,8 @@ const MX_OFFSET_MS = -6 * 3_600_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FECHA_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
-const TIPOS_ALTA = ['compra', 'promo', 'reinauguracion', 'regalo', 'reto', 'referido', 'referido_nuevo', 'alta_referido'] as const;
-const TIPOS_RETIRO = ['reverso_compra', 'reverso_promo', 'reverso_reinauguracion', 'reverso_referido', 'reemplazo'] as const;
+const TIPOS_ALTA = ['compra', 'promo', 'reinauguracion', 'regalo', 'reto', 'referido', 'referido_nuevo', 'alta_referido', 'devolucion'] as const;
+const TIPOS_RETIRO = ['reverso_compra', 'reverso_promo', 'reverso_reinauguracion', 'reverso_referido', 'reemplazo', 'descuento_devolucion', 'perdon_defectuosa'] as const;
 const SET_ALTA = new Set<string>(TIPOS_ALTA);
 const SET_RETIRO = new Set<string>(TIPOS_RETIRO);
 const LISTA_ALTA_SQL = TIPOS_ALTA.map((t) => `'${t}'`).join(', ');
@@ -382,14 +382,17 @@ export function evaluarTickets(
     let dCompra = 0;
     let dBonos = 0;
     let dRetirados = 0;
+    let dSaldados = 0;   // de lo retirado, lo que ya se había gastado (#1214)
     let dCanjeadosMov = 0;
     for (const m of movs) {
       if (m.tipo === 'compra') dCompra += m.importe;
       else if (m.tipo === 'promo' || m.tipo === 'reinauguracion' || m.tipo === 'referido' || m.tipo === 'referido_nuevo') dBonos += m.importe;
+      else if (m.tipo === 'descuento_devolucion' || m.tipo === 'perdon_defectuosa') dSaldados += m.importe;
       else if (SET_RETIRO.has(m.tipo)) dRetirados -= m.importe;
       else if (m.tipo === 'canje' || m.tipo === 'reverso_canje') dCanjeadosMov -= m.importe;
     }
 
+    const yaGastados = dSaldados > 0 ? ` (${dTexto(dSaldados)} ya se habían gastado)` : '';
     const antesPromo = !promocionInicioIso || t.registrado_en < promocionInicioIso;
     const dEsperados = t.cancelada || antesPromo ? 0 : dolaronesGanados(dineroNeto);
 
@@ -398,7 +401,7 @@ export function evaluarTickets(
     if (t.cancelada) {
       estado = 'cancelado';
       explicacion = dRetirados > 0
-        ? `Ticket cancelado${t.motivo_cancelacion ? ` (${t.motivo_cancelacion})` : ''}; ${dTexto(dRetirados)} retirados.`
+        ? `Ticket cancelado${t.motivo_cancelacion ? ` (${t.motivo_cancelacion})` : ''}; ${dTexto(dRetirados)} retirados${yaGastados}.`
         : `Ticket cancelado${t.motivo_cancelacion ? ` (${t.motivo_cancelacion})` : ''}; no genera Dolarones.`;
     } else if (antesPromo) {
       estado = 'antes_promocion';
@@ -428,7 +431,7 @@ export function evaluarTickets(
       } else if (lote && lote.vence_en <= ahoraIso && lote.restante > 0) {
         explicacion = `Se acreditaron ${dTexto(dCompra)}; el saldo restante (${dTexto(lote.restante)}) venció el ${fechaTienda(lote.vence_en)}.`;
       } else if (dRetirados > 0) {
-        explicacion = `Se acreditaron ${dTexto(dCompra)} y se retiraron ${dTexto(dRetirados)} por devolución parcial.`;
+        explicacion = `Se acreditaron ${dTexto(dCompra)} y se retiraron ${dTexto(dRetirados)} por devolución parcial${yaGastados}.`;
       } else {
         explicacion = `Acreditado correctamente: ${dTexto(dCompra)}${dBonos > 0 ? ` + ${dTexto(dBonos)} de bono/referido` : ''}.`;
       }
@@ -611,6 +614,9 @@ const ETIQUETA_TIPO_MOV: Record<string, string> = {
   reverso_reinauguracion: 'Retiro de bono de reinauguración',
   reverso_referido: 'Retiro de bono de referido',
   reemplazo: 'Reemplazo por premio presencial',
+  devolucion: 'Abono por una devolución',
+  descuento_devolucion: 'Ya gastados: se descontaron de la devolución',
+  perdon_defectuosa: 'Ya gastados: no se cobran (pieza defectuosa)',
 };
 
 const CATEGORIA_TIPO_MOV = (tipo: string): string => {
@@ -1270,7 +1276,7 @@ async function ticketDeCliente(idONumero: string, ventaId: string, request: Requ
   const [lineasRes, devRes, corrRes, folioRow, movsRes, valeRow] = await Promise.all([
     env.DB.prepare(`select id, codigo, nombre, precio, cantidad, cancelada_cantidad from venta_lineas where venta_id = ? order by id`).bind(ventaId).all(),
     env.DB.prepare(
-      `select d.id, d.creado_en, d.autor, d.motivo, d.cantidad, d.importe, d.dolarones, d.cupon, d.caja, d.forma_pago, l.nombre
+      `select d.id, d.creado_en, d.autor, d.motivo, d.cantidad, d.importe, d.dolarones, d.cupon, d.caja, d.forma_pago, d.descontado, d.defectuosa, d.lote_id is not null as a_cuenta, l.nombre
        from devoluciones d join venta_lineas l on l.id = d.linea_id where d.venta_id = ? order by d.creado_en`,
     ).bind(ventaId).all(),
     env.DB.prepare(`select forma_anterior, forma_nueva, motivo, autor, caja, creado_en from correcciones_pago where venta_id = ? order by creado_en`)

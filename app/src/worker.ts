@@ -2739,8 +2739,8 @@ async function corte(url: URL, env: Env, tienda: string): Promise<Response> {
   // Las canceladas no cuentan: el corte es contra el efectivo que hay en el cajon.
   const { results } = await env.DB.prepare(
     `select forma_pago, sum(tickets) as tickets, sum(total) as total, sum(dolarones) as dolarones from (
-       -- Lo devuelto en cupón (Issue #330) se quedó en el cajón.
-       select forma_pago, count(*) as tickets, sum(total - dolarones - anticipo - devuelto + devuelto_cupon) as total,
+       -- Lo devuelto en cupón (Issue #330) y lo descontado por Dolarones ya gastados (#1214) se quedó en el cajón.
+       select forma_pago, count(*) as tickets, sum(total - dolarones - anticipo - devuelto + devuelto_cupon + devuelto_descontado) as total,
               sum(dolarones - dolarones_devueltos) as dolarones
        from ventas where creado_en >= ? and creado_en < ? and cancelada = 0 and tienda = ? and caja <> '${CAJA_EN_LINEA}' group by forma_pago
        union all
@@ -3477,10 +3477,10 @@ export default {
         if (cuerpoResuelta?.cancelada && !cuerpoResuelta.ya_estaba && typeof cuerpoResuelta.id === 'string')
           ctx.waitUntil(avisarReverso(env, request, cuerpoResuelta.id, 'Cancelación aprobada de una venta'));
         // #837: la devolución de dinero de una pieza aprobada a distancia también regresa una unidad (solo la primera vez: sin `duplicada`).
-        if (cuerpoResuelta?.estado === 'aprobada' && typeof cuerpoResuelta.linea_id === 'number' && typeof cuerpoResuelta.venta_id === 'string' && !cuerpoResuelta.duplicada)
+        if (cuerpoResuelta?.estado === 'aprobada' && typeof cuerpoResuelta.linea_id === 'number' && typeof cuerpoResuelta.venta_id === 'string' && !cuerpoResuelta.duplicada && !cuerpoResuelta.defectuosa)
           ctx.waitUntil(avisarReverso(env, request, cuerpoResuelta.venta_id, 'Devolución aprobada de una pieza', cuerpoResuelta.linea_id));
         // #1241: la devolución en cupón aprobada a distancia también regresa piezas.
-        if (cuerpoResuelta?.en_cupon && typeof cuerpoResuelta.venta_id === 'string')
+        if (cuerpoResuelta?.en_cupon && typeof cuerpoResuelta.venta_id === 'string' && !cuerpoResuelta.defectuosa)
           ctx.waitUntil(avisarReverso(env, request, cuerpoResuelta.venta_id, 'Devolución en cupón aprobada'));
         return resuelta;
       }
@@ -3806,10 +3806,10 @@ export default {
       const resolverRechazo = pathname.match(/^\/api\/ventas-rechazadas\/([^/]+)\/resolver$/);
       if (resolverRechazo && request.method === 'POST') return await resolverRechazada(resolverRechazo[1], request, env, correo);
 
-      // #832: si lo que regresa una cancelación o devolución se vendió después «en la mano», el dueño lo sabe (no cambia ninguna existencia).
+      // #832: si lo que regresa una cancelación o devolución se vendió después «en la mano», el dueño lo sabe (no cambia ninguna existencia). Una defectuosa no regresa unidades (#1214).
       const conAvisoReverso = async (r: Response, ventaId: string, que: string, lineaId?: number) => {
         const c = r.ok ? await r.clone().json().catch(() => null) as Record<string, unknown> | null : null;
-        if (c && !c.ya_estaba && !c.duplicada && !c.pendiente) ctx.waitUntil(avisarReverso(env, request, ventaId, que, lineaId));
+        if (c && !c.ya_estaba && !c.duplicada && !c.pendiente && !c.defectuosa) ctx.waitUntil(avisarReverso(env, request, ventaId, que, lineaId));
         return r;
       };
       const cancelacion = pathname.match(/^\/api\/ventas\/([^/]+)\/cancelar$/);

@@ -831,7 +831,7 @@ import {
   imprimirCorte, imprimirRetiro, imprimirVale, enPractica, MENSAJE_PRACTICA,
 } from '/impresora.js';
 import {
-  renglonTicket, pintarDetalle, formularioPieza, formularioTodo, formularioCorreccion, comprobanteDevolucion, comprobanteCancelacion,
+  renglonTicket, pintarDetalle, formularioPieza, formularioTodo, formularioCorreccion, comprobanteDevolucion, comprobanteCancelacion, pintarDesglose,
 } from '/ticket.js';
 import { imprimirDevolucion } from '/impresora.js';
 import { codigoDeDigitos } from '/code128.js';
@@ -3533,7 +3533,7 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     const celda = d.cancelarLinea ? destino.firstElementChild : destino;
     const anticipo = (ticketAbierto.anticipo ?? 0) - (ticketAbierto.anticipo_devuelto ?? 0);   // #1252: lo que aún va en cupón
     const pagado = ticketAbierto.total - ticketAbierto.dolarones - (ticketAbierto.anticipo ?? 0);
-    celda.innerHTML = d.cancelarLinea ? formularioPieza(d.cancelarLinea, Number(d.quedan), cuponPorcentaje, ticketAbierto.forma_pago, !!ticketAbierto.socio && ticketAbierto.dolarones_papel > 0, anticipo > 0) : formularioTodo(ticketAbierto.mayoreo ? null : cuponPorcentaje, ticketAbierto.forma_pago, anticipo, pagado);   // #1134: la caja de mayoreo no se devuelve en cupón
+    celda.innerHTML = d.cancelarLinea ? formularioPieza(d.cancelarLinea, Number(d.quedan), cuponPorcentaje, ticketAbierto.forma_pago, !!ticketAbierto.socio && ticketAbierto.dolarones_papel > 0, anticipo > 0, !!ticketAbierto.socio) : formularioTodo(ticketAbierto.mayoreo ? null : cuponPorcentaje, ticketAbierto.forma_pago, anticipo, pagado, !!ticketAbierto.socio);   // #1134: la caja de mayoreo no se devuelve en cupón
     destino.hidden = false;
     celda.querySelector('.motivo-cancelar').focus();
     return;
@@ -3628,9 +3628,10 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     const aprobacion = aprobacionCancelar;
     const fallo = (texto) => { aviso.textContent = texto; if (!ticketVisible(ticketId)) avisoTicket(ticketId, texto, '#D72B32'); };
     const pieza = aprobacion.linea;   // devolución de dinero de una pieza (#837) o cancelación del ticket completo
+    // #1214: con `descuento` se aprueba el que está en pantalla.
     const peticion = pieza
-      ? { id: aprobacion.id, cantidad: aprobacion.cantidad, devolver_en: aprobacion.devolver_en, motivo: aprobacion.motivo, caja: cajaActual() }
-      : { motivo: aprobacion.motivo, caja: cajaActual() };
+      ? { id: aprobacion.id, cantidad: aprobacion.cantidad, devolver_en: aprobacion.devolver_en, motivo: aprobacion.motivo, caja: cajaActual(), descuento: descuentoVisto(panel), defectuosa: aprobacion.defectuosa }
+      : { motivo: aprobacion.motivo, caja: cajaActual(), descuento: descuentoVisto(panel) };
     if (d.aprobarPin !== undefined) {
       const campoPin = panel.querySelector('.pin-dueno');
       if (!/^\d{6}$/.test(campoPin.value)) { aviso.textContent = 'El PIN es de 6 dígitos.'; campoPin.focus(); return; }
@@ -3661,6 +3662,7 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     if (!r.ok) {
       for (const b of panel.querySelectorAll('button')) b.disabled = false;
       fallo(cuerpo.error ?? 'No se pudo cancelar.');
+      if (cuerpo.confirmar_descuento) ponerDesglose(panel, cuerpo.desglose);
       if (d.aprobarPin !== undefined) { panel.querySelector('.pin-dueno').value = ''; panel.querySelector('.pin-dueno').focus(); }
       return;
     }
@@ -3697,13 +3699,16 @@ $('ticket-contenido').addEventListener('click', async (e) => {
       return;
     }
     for (const b of form.querySelectorAll('button')) b.disabled = true;
+    const aCuenta = d.aCuenta !== undefined;   // #1214: abonar a la cuenta del socio en vez de imprimir el cupón
+    const defectuosa = !!form.querySelector('.defectuosa')?.checked;
     const ticketId = ticketAbierto.id;   // copia ANTES de esperar la red: la ventana puede cerrarse (#945)
     let r, cuerpo;
     try {
       r = await fetch(`/api/ventas/${ticketId}/cupon`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id: idCancelacion, motivo, caja: cajaActual(),
-          lineas: d.cuponLinea ? [{ linea: Number(d.cuponLinea), cantidad }] : 'todo', solicitar: d.solicitarCupon !== undefined, ...aprobacionCupon(form) }),
+          lineas: d.cuponLinea ? [{ linea: Number(d.cuponLinea), cantidad }] : 'todo', solicitar: d.solicitarCupon !== undefined,
+          a_cuenta: aCuenta || undefined, defectuosa: defectuosa || undefined, descuento: descuentoVisto(form), ...aprobacionCupon(form) }),
       });
       cuerpo = await r.json();
     } catch {
@@ -3714,7 +3719,7 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     if (r.status === 202) {   // #1241: espera a gerencia; el ticket ya lo dice y ofrece retirarla
       if (ticketVisible(ticketId)) idCancelacion = null;
       await ticketAlDia(ticketId);
-      avisoTicket(ticketId, 'Solicitud enviada a gerencia: no entregues nada todavía. El cupón se imprime en esta caja cuando la aprueben.', '#1f7a4d');
+      avisoTicket(ticketId, `Solicitud enviada a gerencia: no entregues nada todavía. ${aCuenta ? 'El abono sale solo' : 'El cupón se imprime en esta caja'} cuando la aprueben.`, '#1f7a4d');
       revisarDevoluciones();
       return;
     }
@@ -3729,16 +3734,21 @@ $('ticket-contenido').addEventListener('click', async (e) => {
       for (const b of form.querySelectorAll('button')) b.disabled = false;
       if (form.querySelector('.pin-cupon')) { form.querySelector('.pin-cupon').value = ''; form.querySelector('.pin-cupon').focus(); }
       avisoTicket(ticketId, cuerpo.error ?? 'No se pudo dar el cupón.', '#D72B32');
+      if (cuerpo.confirmar_descuento && ticketVisible(ticketId)) ponerDesglose(form, cuerpo.desglose, aCuenta ? 'cuenta' : 'cupon');
       // Pieza pagada toda con Dolarones de la cuenta en un ticket con cupón (#927): no hay cupón que dar, pero sí se cancela normal. El formulario trae ese botón escondido.
       if (r.status === 409 && /Cancélalas normal/.test(cuerpo.error ?? '')) form.querySelector('.cancelar-normal')?.removeAttribute('hidden');
       return;
     }
     if (ticketVisible(ticketId)) idCancelacion = null;
-    await ticketAlDia(ticketId);
-    const impreso = await imprimirVale(cuerpo.cupon);
+    const alDia = await ticketAlDia(ticketId);
+    const impreso = cuerpo.abono ? await imprimirAbono(alDia, cuerpo.id) : await imprimirVale(cuerpo.cupon);
     pintarImpresora();
-    avisoTicket(ticketId, `Cupón de ${dolares(cuerpo.cupon.importe)} ${impreso ? 'impreso' : enPractica() ? 'listo' : 'listo, pero no se imprimió: usa «Reimprimir cupón»'}.`
-      + ' No sale dinero del cajón: regresa la pieza al anaquel y entrega el cupón.'
+    const descontado = textoDescontado(cuerpo.descontado);
+    if (cuerpo.abono) avisoTicket(ticketId, `Se abonaron ${dolares(cuerpo.abono.importe)} a la cuenta del socio: ya los puede usar. No sale dinero del cajón: ${destinoPieza(defectuosa)}.${descontado}`
+      + (cuerpo.dolarones ? ` Los ${dolares(cuerpo.dolarones)} pagados con Dolarones regresaron al socio.` : '')
+      + ` ${impreso ? 'Comprobante impreso: que lo firme el cliente y guárdalo con el corte.' : sinPapel('No se imprimió el comprobante: usa «Imprimir comprobante».')}`, enPractica() || impreso ? '#1f7a4d' : '#D72B32');
+    else avisoTicket(ticketId, `Cupón de ${dolares(cuerpo.cupon.importe)} ${impreso ? 'impreso' : enPractica() ? 'listo' : 'listo, pero no se imprimió: usa «Reimprimir cupón»'}.`
+      + ` No sale dinero del cajón: ${destinoPieza(defectuosa)} y entrega el cupón.${descontado}`
       + ((cuerpo.dolarones_cuenta ?? cuerpo.dolarones) ? ` Los ${dolares(cuerpo.dolarones_cuenta ?? cuerpo.dolarones)} pagados con Dolarones regresaron al socio.` : '')
       + (cuerpo.cupon_papel ? ` Los ${dolares(cuerpo.cupon_papel)} que pagó el cupón anterior van en este cupón nuevo.` : '') + (enPractica() ? ` ${MENSAJE_PRACTICA}` : ''), enPractica() || impreso ? '#1f7a4d' : '#D72B32');
     await cargarTickets();
@@ -3765,6 +3775,7 @@ $('ticket-contenido').addEventListener('click', async (e) => {
       return;
     }
     boton.disabled = true;
+    const defectuosa = !!form.querySelector('.defectuosa')?.checked;
     const ticketId = ticketAbierto.id;   // copia ANTES de esperar la red: la ventana puede cerrarse (#945)
     // La caja donde se devuelve el dinero: su corte cuenta la devolucion.
     const ruta = d.confirmarLinea
@@ -3774,7 +3785,8 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     try {
       r = await fetch(ruta, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: idCancelacion, cantidad, motivo, caja: cajaActual(), devolver_en: campoDevolver?.value }),
+        body: JSON.stringify({ id: idCancelacion, cantidad, motivo, caja: cajaActual(), devolver_en: campoDevolver?.value,
+          defectuosa: defectuosa || undefined, descuento: descuentoVisto(form) }),
       });
       cuerpo = await r.json();
     } catch {
@@ -3785,6 +3797,12 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     // Sin ventana no hay donde pedir el PIN: se avisa y no se guarda una aprobación a medias.
     if (r.status === 403 && cuerpo.requiere_aprobacion && !ticketVisible(ticketId)) {
       avisoTicket(ticketId, 'Hace falta la aprobación de gerencia: no se devolvió nada. Reabre el ticket y vuelve a intentarlo.', '#D72B32');
+      return;
+    }
+    // #1214: quien aprueba con su propia sesión ve el desglose aquí mismo y confirma tocando otra vez.
+    if (cuerpo.confirmar_descuento && ticketVisible(ticketId)) {
+      boton.disabled = false;
+      ponerDesglose(form, cuerpo.desglose);
       return;
     }
     // Pasados 5 minutos del cobro el cajero necesita al dueño: se le ofrece en esta misma ventana.
@@ -3799,7 +3817,7 @@ $('ticket-contenido').addEventListener('click', async (e) => {
     // Devolver dinero de una pieza siempre lo aprueba el dueño (#837): PIN aquí o solicitud a distancia. El mismo id viaja con la solicitud:
     // la devolución que sale al aprobarse se llama igual, así un reintento no la repite.
     if (d.confirmarLinea && r.status === 403 && cuerpo.requiere_aprobacion) {
-      aprobacionCancelar = { motivo, linea: d.confirmarLinea, cantidad, id: idCancelacion, devolver_en: campoDevolver?.value };
+      aprobacionCancelar = { motivo, linea: d.confirmarLinea, cantidad, id: idCancelacion, devolver_en: campoDevolver?.value, defectuosa: defectuosa || undefined };
       $('ticket-aviso').textContent = '';
       // #1161: innerHTML saca a `form` del documento; la celda se guarda antes (si no, TypeError y el PIN sin foco).
       const celda = form.parentElement;
@@ -3820,6 +3838,31 @@ const queDevolver = (c) => c.cupon && !(c.dinero > 0) && c.en_tarjeta === undefi
   : c.dinero > 0 && c.forma_pago === 'transferencia' ? `Gerencia regresa ${pesos(c.dinero)} por transferencia (no sale del cajón)`
   : `Devuelve ${pesos(c.dinero)}${c.dinero > 0 && c.forma_pago === 'efectivo' ? ' en efectivo' : ''}`;
 
+/* #1214: los Dolarones de la compra que ya se gastaron se descuentan. El servidor calcula; aquí se enseña y se manda de vuelta lo que está en pantalla. */
+const CONFIRMA_DESCUENTO = 'Todavía no se devuelve nada. Revisa el desglose, dile al cliente cuánto se le devuelve y toca el botón otra vez para confirmar.';
+const textoDescontado = (centavos) => centavos ? ` Se descontaron ${pesos(centavos)} de Dolarones ya gastados.` : '';
+const descuentoVisto = (donde) => Number(donde.querySelector('[data-gastados]')?.dataset.gastados ?? 0);
+/** Pone (o cambia) el desglose del formulario, bajo el motivo o bajo el aviso del panel de aprobación. */
+function ponerDesglose(donde, desglose, en = '') {
+  donde.querySelector('.desglose-dolarones')?.remove();
+  (donde.querySelector('.motivo-cancelar') ?? donde.querySelector('.nota')).insertAdjacentHTML('afterend', pintarDesglose(desglose, en, CONFIRMA_DESCUENTO));
+  $('ticket-aviso').textContent = '';   // la indicación va junto a las cifras: abajo, en el celular, no se ve
+  donde.querySelector('.desglose-dolarones')?.scrollIntoView({ block: 'nearest' });
+}
+// Otra cantidad u otra pieza (defectuosa o no) es otra cuenta, y otra aprobación: lo que ya se había enseñado no vale.
+$('ticket-contenido').addEventListener('change', (e) => {
+  if (!e.target.matches('.defectuosa, .cantidad-cancelar')) return;
+  for (const x of e.target.closest('.form-cancelar').querySelectorAll('.desglose-dolarones, .aprobacion-cupon')) x.remove();
+  $('ticket-aviso').textContent = '';
+});
+/** A dónde va lo que se devuelve: la pieza defectuosa ya está fuera de la existencia y no debe volver a venderse. */
+const destinoPieza = (defectuosa, pieza = 'la pieza') => defectuosa ? `aparta ${pieza} con lo dañado (no regresa al anaquel)` : `regresa ${pieza} al anaquel`;
+/** El comprobante de un abono a la cuenta (#1214): lo firma el cliente, porque no se lleva papel con código. */
+async function imprimirAbono(ticket, id) {
+  const i = ticket ? ticket.devoluciones.findIndex((x) => x.lote_id === id) : -1;
+  return i >= 0 && imprimirDevolucion(comprobanteDevolucion(ticket, i));
+}
+
 /** #1252: el cupón del anticipo de un ticket cancelado; si no sale el papel, se reimprime desde el ticket. */
 async function imprimirCuponAnticipo(cupon, aviso) {
   const ok = await imprimirVale(cupon);
@@ -3833,7 +3876,8 @@ async function imprimirCuponAnticipo(cupon, aviso) {
 async function terminarCancelacion(r, cuerpo, { linea, cantidad, ticketId }) {
   const pieza = linea ? (cantidad > 1 ? 'las piezas' : 'la pieza') : 'las piezas';
   const texto = r.ok
-    ? `${linea ? 'Pieza cancelada' : 'Ticket cancelado'}. ${queDevolver({ dinero: cuerpo.devuelto ?? 0, en_efectivo: cuerpo.en_efectivo, en_tarjeta: cuerpo.en_tarjeta, forma_pago: cuerpo.forma_pago, cupon: cuerpo.cupon })} y regresa ${pieza} al anaquel.`
+    ? `${linea ? 'Pieza cancelada' : 'Ticket cancelado'}. ${queDevolver({ dinero: cuerpo.devuelto ?? cuerpo.importe ?? 0, en_efectivo: cuerpo.en_efectivo, en_tarjeta: cuerpo.en_tarjeta, forma_pago: cuerpo.forma_pago, cupon: cuerpo.cupon })} y ${destinoPieza(cuerpo.defectuosa, pieza)}.`
+      + textoDescontado(cuerpo.descontado)
       + (cuerpo.cupon ? ` El anticipo regresa como cupón de ${dolares(cuerpo.cupon.importe)}: entrégalo al cliente.` : '')
       + (cuerpo.dolarones ? ` Los ${dolares(cuerpo.dolarones)} regresaron al socio o al mismo vale, con su vencimiento original.` : '')
     : (cuerpo.error ?? 'No se pudo cancelar.');
@@ -3858,10 +3902,11 @@ async function terminarCancelacion(r, cuerpo, { linea, cantidad, ticketId }) {
 }
 
 /** Las dos salidas cuando hace falta el dueño (ticket de más de 5 minutos, o devolver dinero de una pieza): PIN del dueño aquí, o pedirlo a distancia. */
-function panelAprobacion({ error, duenos = [] }, conVolver = false) {
+function panelAprobacion({ error, duenos = [], desglose }, conVolver = false) {
   return `<div class="aprobacion form-cancelar">
     <p class="nota" style="color:#D72B32;margin:0">${escapar(error)}</p>
-    <h3>Aprobar aquí con PIN del supervisor o de gerencia</h3>
+    ${desglose ? pintarDesglose(desglose) : ''}
+    <h3>Aprobar aquí con PIN ${desglose?.perdonados === undefined ? 'del supervisor o ' : ''}de gerencia</h3>
     ${duenos.length === 0
       ? '<p class="nota">Nadie con permiso tiene PIN. Usa «Enviar a gerencia».</p>'
       : `<select class="aprobador">${duenos.map((u) => `<option value="${escapar(u.correo)}">${escapar(u.nombre || u.correo)}</option>`).join('')}</select>
@@ -3879,16 +3924,19 @@ function panelAprobacion({ error, duenos = [] }, conVolver = false) {
  * (sin ventana nueva): «Enviar a gerencia» lo pide a distancia (#1241), o la cajera toca «Devolver en cupón» otra vez con el PIN escrito;
  * `aprobacionCupon` lo agrega al pedido, con el mismo id. `d`: los datos del botón que se tocó (qué pieza, o todo).
  */
-function pedirAprobacionCupon(form, { error, duenos = [] }, d) {
+function pedirAprobacionCupon(form, { error, duenos = [], desglose }, d) {
+  const cuenta = d.aCuenta !== undefined;   // #1214
   form.querySelector('.aprobacion-cupon')?.remove();
+  form.querySelector('.desglose-dolarones')?.remove();
   const bloque = document.createElement('div');
   bloque.className = 'aprobacion-cupon';
   bloque.innerHTML = `<p class="nota" style="color:#D72B32;margin:0">${escapar(error)}</p>
-    <div class="botones"><button type="button" class="secundario" data-solicitar-cupon ${d.cuponLinea ? `data-cupon-linea="${escapar(d.cuponLinea)}"` : 'data-cupon-todo'}>Enviar a gerencia</button></div>${duenos.length === 0
+    ${desglose ? pintarDesglose(desglose, cuenta ? 'cuenta' : 'cupon') : ''}
+    <div class="botones"><button type="button" class="secundario" data-solicitar-cupon ${d.cuponLinea ? `data-cupon-linea="${escapar(d.cuponLinea)}"` : 'data-cupon-todo'}${cuenta ? ' data-a-cuenta' : ''}>Enviar a gerencia</button></div>${duenos.length === 0
     ? '<p class="nota">Nadie con permiso tiene PIN: usa «Enviar a gerencia».</p>'
     : `<select class="aprobador-cupon" aria-label="Quién aprueba">${duenos.map((u) => `<option value="${escapar(u.correo)}">${escapar(u.nombre || u.correo)}</option>`).join('')}</select>
        <input type="password" class="pin-cupon" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN de quien aprueba (6 dígitos)">
-       <small>Escribe el PIN y toca «Devolver en cupón» otra vez.</small>`}`;
+       <small>Escribe el PIN y toca «${cuenta ? 'Abonar a la cuenta del socio' : 'Devolver en cupón'}» otra vez.</small>`}`;
   form.querySelector('.cupon').before(bloque);
   bloque.querySelector('.pin-cupon')?.focus();
 }
@@ -3928,18 +3976,23 @@ async function traerCupon(s) {
 /** Un cupón pedido a gerencia (#1241), de monto libre o de una devolución fuera de plazo: si se aprobó se imprime una vez en la caja que lo pidió. */
 async function mostrarCuponResuelto(s) {
   const reciente = Date.now() - Date.parse(s.resuelto_en ?? s.creado_en) < 30 * 60_000;
-  const cual = `cupón de ${dolares(s.importe_cupon)}`;
+  const cual = s.a_cuenta ? `abono de ${dolares(s.importe_cupon)} a la cuenta del socio` : `cupón de ${dolares(s.importe_cupon)}`;
   const devolucion = s.tipo === 'devolucion';
-  const reimprimir = devolucion ? 'imprímelo desde el ticket con «Reimprimir cupón»' : 'imprímelo en «Más opciones», «Cupón de Dolarones»';
+  const reimprimir = s.a_cuenta ? 'ya lo puede usar; su comprobante se imprime desde el ticket con «Imprimir comprobante»' : devolucion ? 'imprímelo desde el ticket con «Reimprimir cupón»' : 'imprímelo en «Más opciones», «Cupón de Dolarones»';
   let texto;
   let color = '#D72B32';
   if (s.estado === 'aprobada') {
     let impreso = false;
     if (reciente && impresoraLista()) {
-      try { const cupon = await traerCupon(s); impreso = !!cupon && await imprimirVale(cupon); } catch { return false; }
+      try {
+        if (s.a_cuenta) {
+          const r = await fetch(`/api/ventas/${s.venta_id}`);
+          impreso = r.ok && await imprimirAbono(await r.json(), s.id);
+        } else { const cupon = await traerCupon(s); impreso = !!cupon && await imprimirVale(cupon); }
+      } catch { return false; }
       pintarImpresora();
     }
-    texto = `Gerencia aprobó el ${cual}: ${impreso ? 'ya se imprimió' : reimprimir}.${devolucion ? ' No sale dinero del cajón: regresa la pieza al anaquel y entrega el cupón.' : ''}`;
+    texto = `Gerencia aprobó el ${cual}: ${impreso ? (s.a_cuenta ? 'ya lo puede usar. Comprobante impreso: que lo firme el cliente y guárdalo con el corte' : 'ya se imprimió') : reimprimir}.${devolucion ? ` No sale dinero del cajón: ${destinoPieza(s.defectuosa)}${s.a_cuenta ? '' : ' y entrega el cupón'}.` : ''}`;
     if (impreso) color = '#1f7a4d';
     if (devolucion) { await cargarTickets(); await actualizarCorte(); await cargarCatalogo(); }
   } else {
@@ -3974,7 +4027,7 @@ async function mostrarSolicitudResuelta(s) {
     let ticket = null;
     try { const r = await fetch(`/api/ventas/${s.venta_id}`); if (r.ok) ticket = await r.json(); } catch { return false; }   // sin red: se intenta de nuevo
     if (!ticket?.cancelada) return true;   // aprobada sin cancelar: no está hecha, no se imprime nada
-    texto = `Gerencia aprobó la cancelación del ticket. ${queDevolver(comprobanteCancelacion(ticket))} y regresa las piezas al anaquel.`;
+    texto = `Gerencia aprobó la cancelación del ticket. ${queDevolver(comprobanteCancelacion(ticket))} y regresa las piezas al anaquel.${textoDescontado(ticket.cancelada_descontado)}`;
     color = '#1f7a4d';
     if (ticket.cupon_cancelacion) {   // #1252
       const impreso = reciente && impresoraLista() && await imprimirVale(ticket.cupon_cancelacion);
@@ -3996,7 +4049,7 @@ async function mostrarSolicitudResuelta(s) {
     try { const r = await fetch(`/api/ventas/${s.venta_id}`); if (r.ok) ticket = await r.json(); } catch { return false; }   // sin red: se intenta de nuevo
     const i = ticket ? ticket.devoluciones.findIndex((x) => x.id === s.id) : -1;
     if (i < 0) return true;   // aprobada sin devolución: no está hecha, no se imprime nada
-    texto = `Gerencia aprobó devolver el dinero: devuelve ${pesos(ticket.devoluciones[i].importe)} (${s.resumen ?? 'la pieza'}) y regresa la pieza al anaquel.`;
+    texto = `Gerencia aprobó devolver el dinero: devuelve ${pesos(ticket.devoluciones[i].importe)} (${s.resumen ?? 'la pieza'}) y ${destinoPieza(ticket.devoluciones[i].defectuosa)}.${s.resumen ? '' : textoDescontado(ticket.devoluciones[i].descontado)}`;   // el resumen de una solicitud ya lo dice
     color = '#1f7a4d';
     if (reciente && impresoraLista()) {
       const ok = await imprimirDevolucion(comprobanteDevolucion(ticket, i));

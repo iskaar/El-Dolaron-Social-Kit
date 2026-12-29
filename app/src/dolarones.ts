@@ -54,7 +54,7 @@ export interface Lote {
 export function repartir(lotes: Lote[], importe: number, ahora: string, total: number): { id: string; importe: number }[] | null {
   const usables = lotes
     .filter((l) => l.restante > 0 && l.disponible_desde <= ahora && l.vence_en > ahora)
-    .filter((l) => l.origen === 'compra' || l.origen === 'referido' || l.origen === 'promo' || l.origen === 'reinauguracion' || l.origen === 'reto' || (l.origen === 'regalo' && total >= MINIMO_REGALO))
+    .filter((l) => l.origen === 'compra' || l.origen === 'referido' || l.origen === 'promo' || l.origen === 'reinauguracion' || l.origen === 'reto' || l.origen === 'devolucion' || (l.origen === 'regalo' && total >= MINIMO_REGALO))
     .sort((a, b) => a.vence_en.localeCompare(b.vence_en) || a.id.localeCompare(b.id));
   const reparto: { id: string; importe: number }[] = [];
   let falta = importe;
@@ -437,7 +437,7 @@ export async function sentenciasDeVenta(env: Env, p: {
       sentencias.push(
         env.DB.prepare(
           `update dolarones_lotes set restante = case when vence_en > ? and disponible_desde <= ?
-           and (origen in ('compra', 'referido', 'promo', 'reinauguracion', 'reto') or (origen = 'regalo' and ? >= ?)) then restante - ? else -1 end
+           and (origen in ('compra', 'referido', 'promo', 'reinauguracion', 'reto', 'devolucion') or (origen = 'regalo' and ? >= ?)) then restante - ? else -1 end
            where id = ?`,
         ).bind(ahoraIso, ahoraIso, p.total, MINIMO_REGALO, parte.importe, parte.id),
         env.DB.prepare(
@@ -583,16 +583,51 @@ export async function cupoDeReinauguracion(env: Env): Promise<{ tienda: string; 
   return Object.keys(r.tiendas).map((tienda) => ({ tienda, bonos: results.find((f) => f.tienda === tienda)?.n ?? 0, cupo: r.cupo }));
 }
 
+/** Lo que hace un programa al devolver: sus sentencias y `falta`, los Dolarones por retirar que ya no están en su lote o vale (se gastaron). */
+export interface Retiro { sentencias: D1PreparedStatement[]; falta: number }
+
+/**
+ * Retira `retira` de un lote (#1214). Lo que sigue en él sale del saldo, como siempre; lo que ya se gastó (`falta`) se descuenta del dinero que se
+ * devuelve o, en una pieza defectuosa (`perdona`), no se cobra. La bitácora lleva el retiro COMPLETO y, si hubo falta, un renglón a favor por ella: así
+ * sus movimientos siguen sumando `restante` y la siguiente devolución del ticket sabe cuánto quedó saldado. El saldo leído es condición de la escritura:
+ * si cambió (otra caja, el portal), -1 dispara lote_no_negativo y aborta el batch completo; quien llama vuelve a calcular.
+ */
+export function retirarDeLote(env: Env, lote: { id: string; cliente_id: string; restante: number }, retira: number,
+  p: { ventaId: string; autor: string; ahora: string; perdona?: boolean; tipo: 'reverso_compra' | 'reverso_promo' | 'reverso_reinauguracion' | 'reverso_referido' }): Retiro {
+  if (retira <= 0) return { sentencias: [], falta: 0 };
+  const toma = Math.min(lote.restante, retira);
+  const falta = retira - toma;
+  const asentar = (tipo: 'descuento_devolucion' | 'perdon_defectuosa' | typeof p.tipo, importe: number) => env.DB.prepare(
+    `insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en) values (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(lote.cliente_id, lote.id, p.ventaId, tipo, importe, p.autor, p.ahora);
+  return { falta, sentencias: [
+    env.DB.prepare('update dolarones_lotes set restante = case when restante = ? then restante - ? else -1 end where id = ?').bind(lote.restante, toma, lote.id),
+    asentar(p.tipo, -retira),
+    ...(falta > 0 ? [asentar(p.perdona ? 'perdon_defectuosa' : 'descuento_devolucion', falta)] : []),
+  ] };
+}
+
+/** Los lotes de un bono de esta venta (enlazados por su movimiento) con lo que falta por retirar de cada uno. */
+export async function lotesDeBono(env: Env, ventaId: string, tipos: string[], reverso: string) {
+  const { results } = await env.DB.prepare(`select l.id, l.cliente_id, l.importe, l.restante, m.tipo, l.importe + coalesce((select sum(importe) from dolarones_movimientos
+      where lote_id = l.id and tipo = ?), 0) as retira
+    from dolarones_movimientos m join dolarones_lotes l on l.id = m.lote_id
+    where m.venta_id = ? and m.tipo in (${tipos.map(() => '?').join(', ')}) order by m.id`)
+    .bind(reverso, ventaId, ...tipos).all<{ id: string; cliente_id: string; importe: number; restante: number; tipo: string; retira: number }>();
+  return results;
+}
+
+const juntar = (retiros: Retiro[]): Retiro => ({ sentencias: retiros.flatMap((r) => r.sentencias), falta: retiros.reduce((n, r) => n + r.falta, 0) });
+
 /** Deshacer una venta: los Dolarones usados regresan a sus lotes y los ganados
  * se retiran. Para el mismo batch que marca la venta cancelada. Referidos, bono de promo y vales
  * los suma reversos.ts (un solo registro de programas, Issue #765).
  *
- * Decision de Isaac (#135): si el cliente ya gasto parte de lo ganado, la
- * cancelacion no procede sola (el trigger aborta el batch) y se aclara en la
- * tienda, igual que con los vales. ponytail: lo que regresa a un lote ya
+ * Si el cliente ya gastó parte de lo ganado (#135), la cancelación no procede sola: `falta` dice cuánto
+ * y se descuenta con aprobación (#1214). ponytail: lo que regresa a un lote ya
  * vencido se pierde; la restitucion de 30 dias del plan espera aprobacion.
  */
-export async function sentenciasDeCancelacion(env: Env, ventaId: string, autor: string, ahora: string): Promise<D1PreparedStatement[]> {
+export async function sentenciasDeCancelacion(env: Env, ventaId: string, autor: string, ahora: string): Promise<Retiro> {
   // Por lote, lo canjeado menos lo que ya regreso por piezas canceladas sueltas (Issue #138).
   const { results: canjes } = await env.DB.prepare(
     `select cliente_id, lote_id, -sum(importe) as importe from dolarones_movimientos
@@ -600,7 +635,9 @@ export async function sentenciasDeCancelacion(env: Env, ventaId: string, autor: 
   )
     .bind(ventaId)
     .all<{ cliente_id: string; lote_id: string; importe: number }>();
-  return [
+  const compra = await loteDeCompra(env, ventaId);
+  const ganado = compra ? retirarDeLote(env, compra, compra.importe - compra.retirado, { ventaId, autor, ahora, tipo: 'reverso_compra' }) : { sentencias: [], falta: 0 };
+  return { falta: ganado.falta, sentencias: [
     ...canjes.flatMap((c) => [
       env.DB.prepare('update dolarones_lotes set restante = restante + ? where id = ?').bind(c.importe, c.lote_id),
       env.DB.prepare(
@@ -608,20 +645,17 @@ export async function sentenciasDeCancelacion(env: Env, ventaId: string, autor: 
          values (?, ?, ?, 'reverso_canje', ?, ?, ?)`,
       ).bind(c.cliente_id, c.lote_id, ventaId, c.importe, autor, ahora),
     ]),
-    // Primero la bitacora, que lee cuanto queda; luego el lote en cero.
-    env.DB.prepare(
-      `insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
-       select cliente_id, id, venta_id, 'reverso_compra', -restante, ?, ? from dolarones_lotes
-       where venta_id = ? and restante > 0`,
-    ).bind(autor, ahora, ventaId),
-    // La bitácora ya incluye el retiro final y los retiros por piezas previas.
-    // Si no cubren el importe original, hay crédito gastado: abortar todo.
-    env.DB.prepare(`update dolarones_lotes set restante = case
-      when importe + coalesce((select sum(importe) from dolarones_movimientos
-        where lote_id = dolarones_lotes.id and tipo = 'reverso_compra'), 0) = 0
-      then 0 else -1 end where venta_id = ?`).bind(ventaId),
-  ];
+    ...ganado.sentencias,
+  ] };
 }
+
+/** El lote que ganó la compra, con lo ya retirado (o descontado) por devoluciones anteriores. */
+const loteDeCompra = (env: Env, ventaId: string) => env.DB.prepare(
+  `select l.id, l.cliente_id, l.importe, l.restante,
+     coalesce((select -sum(importe) from dolarones_movimientos
+               where lote_id = l.id and tipo = 'reverso_compra'), 0) as retirado
+   from dolarones_lotes l where l.venta_id = ?`,
+).bind(ventaId).first<{ id: string; cliente_id: string; importe: number; restante: number; retirado: number }>();
 
 /**
  * Cancelar una pieza del ticket (Issue #138): regresan `dolarones` al saldo y
@@ -629,12 +663,12 @@ export async function sentenciasDeCancelacion(env: Env, ventaId: string, autor: 
  * teniendo cobrado. Para el mismo batch que registra la devolucion.
  *
  * Lo que regresa va al lote que vence al ultimo: al cliente le dura mas. Lo
- * ganado de más se retira; si ya se gastó, el batch aborta como al cancelar
- * el ticket completo (decisión de Isaac, #135).
+ * ganado de más se retira; lo que de eso ya se gastó va en `falta`, como al cancelar
+ * el ticket completo (#135, #1214).
  */
 export async function sentenciasDeDevolucion(env: Env, p: {
-  ventaId: string; dolarones: number; pagadoRestante: number; autor: string; ahora: string;
-}): Promise<D1PreparedStatement[]> {
+  ventaId: string; dolarones: number; pagadoRestante: number; autor: string; ahora: string; perdona?: boolean;
+}): Promise<Retiro> {
   const sentencias: D1PreparedStatement[] = [];
 
   let falta = p.dolarones;
@@ -651,31 +685,11 @@ export async function sentenciasDeDevolucion(env: Env, p: {
     );
   }
 
-  const compra = await env.DB.prepare(
-    `select l.id, l.cliente_id, l.importe, l.restante,
-       coalesce((select -sum(importe) from dolarones_movimientos
-                 where lote_id = l.id and tipo = 'reverso_compra'), 0) as retirado
-     from dolarones_lotes l where l.venta_id = ?`,
-  )
-    .bind(p.ventaId)
-    .first<{ id: string; cliente_id: string; importe: number; restante: number; retirado: number }>();
-  if (compra) {
-    const retira = Math.max(0, compra.importe - compra.retirado - dolaronesGanados(p.pagadoRestante));
-    if (retira > 0) {
-      sentencias.push(
-        // Si ya se gastó crédito (también desde otra caja), aborta todo.
-        env.DB.prepare(`update dolarones_lotes set restante = case
-          when restante = importe + coalesce((select sum(importe) from dolarones_movimientos
-            where lote_id = dolarones_lotes.id and tipo = 'reverso_compra'), 0)
-          then restante - ? else -1 end where id = ?`).bind(retira, compra.id),
-        env.DB.prepare(
-          `insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
-           values (?, ?, ?, 'reverso_compra', ?, ?, ?)`,
-        ).bind(compra.cliente_id, compra.id, p.ventaId, -retira, p.autor, p.ahora),
-      );
-    }
-  }
-  return sentencias;
+  const compra = await loteDeCompra(env, p.ventaId);
+  if (!compra) return { sentencias, falta: 0 };
+  const ganado = retirarDeLote(env, compra, Math.max(0, compra.importe - compra.retirado - dolaronesGanados(p.pagadoRestante)),
+    { ventaId: p.ventaId, autor: p.autor, ahora: p.ahora, perdona: p.perdona, tipo: 'reverso_compra' });
+  return { sentencias: [...sentencias, ...ganado.sentencias], falta: ganado.falta };
 }
 
 /** Lo que la CUENTA del socio todavia tiene canjeado en esta venta (lo que aun puede regresar a sus lotes); el resto de `ventas.dolarones` fue papel (#927). */
@@ -697,39 +711,42 @@ async function canjesPendientes(env: Env, ventaId: string) {
   return results;
 }
 
-/** Igual que los referidos: el lote del bono se retira entero o el trigger lote_no_negativo aborta la cancelacion. */
-export function sentenciasDeReversoPromo(env: Env, ventaId: string, autor: string, ahora: string): D1PreparedStatement[] {
-  const bonos = `select lote_id from dolarones_movimientos where venta_id = ? and tipo = 'promo'`;
-  return [
-    env.DB.prepare(`insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
-      select cliente_id, id, ?, 'reverso_promo', -restante, ?, ? from dolarones_lotes
-      where restante > 0 and id in (${bonos})`).bind(ventaId, autor, ahora, ventaId),
-    env.DB.prepare(`update dolarones_lotes set restante = case
-      when importe + coalesce((select sum(importe) from dolarones_movimientos
-        where lote_id = dolarones_lotes.id and tipo = 'reverso_promo'), 0) = 0
-      then 0 else -1 end where id in (${bonos})`).bind(ventaId),
-  ];
+/** El bono de noviembre se retira entero; lo que ya se gastó va en `falta` (#1214). */
+export async function sentenciasDeReversoPromo(env: Env, ventaId: string, autor: string, ahora: string): Promise<Retiro> {
+  return juntar((await lotesDeBono(env, ventaId, ['promo'], 'reverso_promo'))
+    .map((l) => retirarDeLote(env, l, l.retira, { ventaId, autor, ahora, tipo: 'reverso_promo' })));
 }
 
 /**
- * Retira el bono de reinauguracion de la venta (#1069), igual que el de #684: el lote se quita entero o el trigger
- * lote_no_negativo aborta la cancelacion/devolucion si ya se gasto. Con `pagadoRestante` (devolucion de piezas) solo
+ * Retira el bono de reinauguracion de la venta (#1069), igual que el de #684: el lote se quita entero y lo que ya se
+ * gastó va en `falta` (#1214). Con `pagadoRestante` (devolucion de piezas) solo
  * se retira si el dinero que sigue pagado queda bajo REINAUG_MINIMO; sin minimo legible no se retira nada.
- * Queda en 0 el lote y el movimiento 'reverso_reinauguracion' libera el lugar del socio y del cupo.
+ * El movimiento 'reverso_reinauguracion' libera el lugar del socio y del cupo.
  */
-export function sentenciasDeReversoReinauguracion(env: Env, ventaId: string, autor: string, ahora: string, pagadoRestante?: number): D1PreparedStatement[] {
-  if (pagadoRestante !== undefined && !(ENTERO_POSITIVO.test(String(env.REINAUG_MINIMO ?? '')) && pagadoRestante < Number(env.REINAUG_MINIMO))) return [];
-  const bonos = `select lote_id from dolarones_movimientos where venta_id = ? and tipo = 'reinauguracion'`;
-  return [
-    env.DB.prepare(`insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
-      select cliente_id, id, ?, 'reverso_reinauguracion', -restante, ?, ? from dolarones_lotes
-      where restante > 0 and id in (${bonos})`).bind(ventaId, autor, ahora, ventaId),
-    env.DB.prepare(`update dolarones_lotes set restante = case
-      when importe + coalesce((select sum(importe) from dolarones_movimientos
-        where lote_id = dolarones_lotes.id and tipo = 'reverso_reinauguracion'), 0) = 0
-      then 0 else -1 end where id in (${bonos})`).bind(ventaId),
-  ];
+export async function sentenciasDeReversoReinauguracion(env: Env, ventaId: string, autor: string, ahora: string, pagadoRestante?: number, perdona = false): Promise<Retiro> {
+  if (pagadoRestante !== undefined && !(ENTERO_POSITIVO.test(String(env.REINAUG_MINIMO ?? '')) && pagadoRestante < Number(env.REINAUG_MINIMO))) return { sentencias: [], falta: 0 };
+  return juntar((await lotesDeBono(env, ventaId, ['reinauguracion'], 'reverso_reinauguracion'))
+    .map((l) => retirarDeLote(env, l, l.retira, { ventaId, autor, ahora, perdona, tipo: 'reverso_reinauguracion' })));
 }
+
+/**
+ * Abono a la cuenta del socio en lugar de un cupón de papel (#1214): un lote disponible ya, con la vigencia de lo demás de la cuenta. No nace de comprar:
+ * no gana bonos ni cuenta para promociones, y su origen lo deja aparte en los reportes. `id`: el de la devolución (un reintento no abona dos veces).
+ */
+export function abonoPorDevolucion(env: Env, p: { id: string; clienteId: string; ventaId: string; importe: number; autor: string; ahora: Date }):
+  { abono: { id: string; importe: number; vence_en: string }; sentencias: D1PreparedStatement[] } {
+  const iso = p.ahora.toISOString();
+  const vence = sumarMeses(p.ahora, MESES_COMPRA);
+  return { abono: { id: p.id, importe: p.importe, vence_en: vence }, sentencias: [
+    env.DB.prepare(`insert into dolarones_lotes (id, cliente_id, origen, venta_id, importe, restante, disponible_desde, vence_en, creado_en)
+      values (?, ?, 'devolucion', null, ?, ?, ?, ?, ?)`).bind(p.id, p.clienteId, p.importe, p.importe, iso, vence, iso),
+    env.DB.prepare(`insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
+      values (?, ?, ?, 'devolucion', ?, ?, ?)`).bind(p.clienteId, p.id, p.ventaId, p.importe, p.autor, iso),
+  ] };
+}
+
+export const leerAbono = (env: Env, id: string) => env.DB.prepare(`select id, importe, vence_en from dolarones_lotes where id = ? and origen = 'devolucion'`)
+  .bind(id).first<{ id: string; importe: number; vence_en: string }>();
 
 export const codigoAleatorio =(prefijo: 'DC' | 'DV' | 'DP' | 'DA') => prefijo + '-' +
   btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12)))).replace(/\+/g, '-').replace(/\//g, '_');

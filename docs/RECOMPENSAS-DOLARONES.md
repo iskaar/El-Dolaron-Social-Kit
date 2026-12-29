@@ -340,7 +340,14 @@ Qué hace cada programa cuando una venta se cancela completa o se devuelve una p
 | Bono promo noviembre | se retira | no se toca; el progreso resta lo devuelto (derivado) |
 | Retos / bono equipo | derivados de la venta | derivados de la venta |
 
-Si lo que generó la compra ya se gastó, la cancelación se rechaza y se aclara en la tienda (bases, punto 10).
+Si lo que generó la compra ya se gastó (#1214), el reverso retira lo que quede y devuelve lo que falta en `falta`; quien cancela o devuelve lo descuenta de lo que se entrega (1 D = $1):
+
+- El servidor calcula el desglose (valor, gastado, se devuelve). La caja lo enseña y manda de vuelta el `descuento` que vio; si no coincide con el de ese momento no se escribe nada y se responde el desglose nuevo.
+- Lo aprueba siempre el supervisor o gerencia, también en cupón y dentro de los primeros 5 minutos. Queda en `devoluciones.descontado` o `ventas.cancelada_descontado`, y en el lote: el retiro se asienta completo y un movimiento `descuento_devolucion` a favor por lo que faltaba, así los movimientos siguen sumando el saldo.
+- El descuento se queda en la caja: `ventas.devuelto` guarda el valor completo de las piezas y `devoluciones.importe` solo el dinero que salió. El corte y los reportes usan esa diferencia.
+- Si lo gastado vale igual o más que lo que se devolvería, se rechaza (409) y se aclara en la tienda (bases, punto 10): la caja no cobra ni perdona la diferencia. También se rechaza al cancelar si los 25 D ya gastados son de quien invitó, no del comprador.
+- **Pieza defectuosa** (Isaac, 23/12/2026): se devuelve completa, sin descontar lo gastado (`devoluciones.perdonado`, movimiento `perdon_defectuosa`). Solo la aprueba gerencia, con motivo, y pieza por pieza. No vuelve a la existencia: queda en `conteo_ajustes` como merma.
+- **Abono a la cuenta del socio**: el mismo importe del cupón, como lote `origen='devolucion'` de 12 meses, disponible de inmediato. No sale de la caja, no genera Dolarones y los reportes lo separan de lo ganado.
 
 **Para una oferta nueva: agrega su entrada en `src/reversos.ts`** (`PROGRAMAS`), con los `tipo`/`origen` que inserta y su acción en `completa` y `parcial`: sentencias SQL para el mismo batch, `derivado` (se recalcula leyendo la venta) o `nada` (con la razón). La prueba `src/reversos.test.ts` lee el código y falla si hay un `tipo` o `origen` insertado en `dolarones_movimientos`, `vales_movimientos`, `dolarones_lotes` o `vales_dolarones` que ninguna entrada reclame; lo que no nace de una venta (altas, regalos, cupones) va en `SIN_VENTA` con su razón. Un cambio que altere lo que una devolución hace con un programa existente cambia las bases: abogado antes de mergear.
 

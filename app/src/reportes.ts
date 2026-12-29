@@ -398,10 +398,10 @@ export async function reportes(url: URL, env: Env): Promise<Response> {
 
   // Devoluciones, de ticket completo o de piezas sueltas (Issue #138): el motivo y quien cancelo son la unica huella de una
   // cancelacion que no fue legitima (cobrar de verdad y "cancelar" para
-  // quedarse el efectivo). Se listan una por una, no solo el total.
+  // quedarse el efectivo). Se listan una por una, no solo el total. El dinero es lo que se regresó: sin lo descontado por Dolarones ya gastados (#1214).
   correr('cancelaciones', async () => {
     const { results } = await env.DB.prepare(
-      `select v.id, v.total - v.dolarones - v.devuelto as total, v.dolarones - v.dolarones_devueltos as dolarones,
+      `select v.id, v.total - v.dolarones - v.devuelto - v.cancelada_descontado as total, v.dolarones - v.dolarones_devueltos as dolarones,
          v.forma_pago, v.cancelada_en, v.cancelada_por, v.motivo_cancelacion,
          (select group_concat(nombre, ' · ') from venta_lineas
           where venta_id = v.id and cantidad > cancelada_cantidad) as piezas, 'ticket' as tipo

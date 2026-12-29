@@ -7,8 +7,9 @@
  *  Socio (dolarones_lotes + dolarones_movimientos). Un lote nace con `importe` y `restante` baja o sube solo
  *  con movimientos dentro del mismo batch que la venta:
  *     restante = importe + canje + reverso_canje + reverso_compra + reverso_promo + reverso_referido + reemplazo
- *  (canje y reversos de compra son negativos; reverso_canje es positivo). Los movimientos de alta (compra, promo,
- *  regalo, reto, referido, referido_nuevo, alta_referido) repiten `importe`: no se suman otra vez, se comparan.
+ *                + descuento_devolucion + perdon_defectuosa
+ *  (canje y reversos de compra son negativos; reverso_canje y los dos últimos, #1214, positivos). Los movimientos de alta (compra, promo,
+ *  regalo, reto, referido, referido_nuevo, alta_referido, devolucion) repiten `importe`: no se suman otra vez, se comparan.
  *
  *  Vale de papel y cupon (vales_dolarones + vales_movimientos):
  *     restante = importe + canje + reverso_canje + retiro - (importe si reclamado_por: paso a cuenta de socio)
@@ -40,16 +41,18 @@ export const ORIGENES = [
   { clave: 'referido', nombre: 'Referidos', libro: 'socio' },
   { clave: 'equipo', nombre: 'Equipo (retos)', libro: 'socio' },
   { clave: 'cupon', nombre: 'Cupón (devolución o manual)', libro: 'vale' },
+  { clave: 'abono', nombre: 'Abono por devolución', libro: 'socio' },
   { clave: 'otro', nombre: 'Otro origen', libro: 'socio' },
 ] as const;
 type Libro = 'socio' | 'vale';
 
 /** Tipos de dolarones_movimientos que repiten el alta del lote (no mueven saldo: se comparan con `importe`). */
-const TIPOS_ALTA = ['compra', 'promo', 'reinauguracion', 'regalo', 'reto', 'referido', 'referido_nuevo', 'alta_referido'];
-/** Los que retiran saldo de un lote (cancelar la compra que lo gano, cambiar el regalo de apertura). */
-const TIPOS_RETIRO = ['reverso_compra', 'reverso_promo', 'reverso_reinauguracion', 'reverso_referido', 'reemplazo'];
+const TIPOS_ALTA = ['compra', 'promo', 'reinauguracion', 'regalo', 'reto', 'referido', 'referido_nuevo', 'alta_referido', 'devolucion'];
+/** Los que retiran saldo de un lote (cancelar la compra que lo gano, cambiar el regalo de apertura) y los dos que compensan, dentro del retiro, lo que ya se
+ * habia gastado (#1214): asi «retirado» es lo que de verdad salio de los lotes. */
+const TIPOS_RETIRO = ['reverso_compra', 'reverso_promo', 'reverso_reinauguracion', 'reverso_referido', 'reemplazo', 'descuento_devolucion', 'perdon_defectuosa'];
 /** Los que dan origen a un lote desde una venta: de ahi sale la tienda del lote. */
-const TIPOS_NACIMIENTO = ['compra', 'promo', 'reinauguracion', 'referido', 'referido_nuevo'];
+const TIPOS_NACIMIENTO = ['compra', 'promo', 'reinauguracion', 'referido', 'referido_nuevo', 'devolucion'];
 
 const dia = (c: string) => `substr(datetime(${c}, '-6 hours'), 1, 10)`;
 // El ultimo segundo antes de vencer: un lote que vence a las 00:00 vence «el dia anterior».
@@ -78,7 +81,7 @@ export function consultaLibro(conTienda: boolean, libro: Libro) {
   const lv = conTienda ? 'left join lv on lv.lote = l.id' : '';
   const ventaLote = conTienda ? 'lv.venta' : 'null';
   const origenLote = `case l.origen when 'compra' then 'socio' when 'promo' then 'promo' when 'reinauguracion' then 'reinauguracion' when 'regalo' then 'regalo'
-    when 'referido' then 'referido' when 'reto' then 'equipo' else 'otro' end`;
+    when 'referido' then 'referido' when 'reto' then 'equipo' when 'devolucion' then 'abono' else 'otro' end`;
   const origenVale = `case v.origen when 'compra' then 'vale' else 'cupon' end`;
   const ventaVale = 'coalesce(v.venta_id, v.venta_origen)';
   const tipoLote = `case m.tipo when 'canje' then 'canje' when 'reverso_canje' then 'reverso_canje'
@@ -350,7 +353,7 @@ export async function reporteDolarones(url: URL, env: Env, ahora = Date.now()): 
   const flujo = flujoEntre(filas, tienda, ini, fin);
   const flujoAntes = flujoEntre(filas, tienda, antes.ini, antes.fin);
   const total = sumaFlujo(flujo), totalAntes = sumaFlujo(flujoAntes);
-  const sinCupon = (o: string) => o !== 'cupon';
+  const sinDevoluciones = (o: string) => o !== 'cupon' && o !== 'abono';   // reemplazan dinero que se iba a devolver: no son costo del programa
   const { grano, cubetas: tramos } = cubetas(ini, fin, dias);
   const serie = tramos.map((t) => {
     const f = flujoEntre(filas, tienda, t.desde, t.hasta);
@@ -383,7 +386,7 @@ export async function reporteDolarones(url: URL, env: Env, ahora = Date.now()): 
   const proximoCierre = filas.filter((f) => MOVIMIENTOS.has(f.cat) && f.vigente).map((f) => f.dia_vence).sort()[0] ?? null;
   const inicioPrograma = filas.filter((f) => f.cat === 'emision' && f.dia).map((f) => f.dia).sort()[0] ?? null;
 
-  const costoActual = sumaFlujo(flujo, sinCupon).canjeado, costoAntes = sumaFlujo(flujoAntes, sinCupon).canjeado;
+  const costoActual = sumaFlujo(flujo, sinDevoluciones).canjeado, costoAntes = sumaFlujo(flujoAntes, sinDevoluciones).canjeado;
   const dias_ = new Map(tardanza.results.map((f) => [f.dias, f]));
   const histograma = HISTOGRAMA.map(([clave, nombre, min, max]) => {
     let n = 0, importe = 0;

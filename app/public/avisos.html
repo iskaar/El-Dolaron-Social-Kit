@@ -407,10 +407,10 @@ function filaCancelacion(s) {
   const devolucion = s.tipo === 'devolucion';   // #837: devolver dinero de una pieza; al aprobar se devuelve exactamente lo que dice la solicitud
   return tarjeta(s.id, null, [
     chips(s.tienda_nombre, s.tienda_nombre ? s.caja || 'sin caja' : null, cuando(s.creado_en)),
-    h('div', { class: 'nombre' }, s.en_cupon ? `${s.nombre || s.correo} pide devolver en cupón una compra de más de 7 días`
+    h('div', { class: 'nombre' }, s.en_cupon ? `${s.nombre || s.correo} pide ${s.a_cuenta ? 'abonar a la cuenta del socio' : 'devolver en cupón'} una compra ${s.razon ? `que ${s.razon}` : 'de más de 7 días'}`
       : devolucion ? `${s.nombre || s.correo} pide devolver dinero de una pieza` : `${s.nombre || s.correo} pide cancelar una venta`),
     h('div', { class: 'nota' }, s.correo),
-    devolucion ? h('div', {}, h('b', {}, s.resumen ?? 'una pieza')) : null,
+    devolucion || s.resumen ? h('div', {}, h('b', {}, s.resumen ?? 'una pieza')) : null,
     h('div', {}, `Ticket ${String(s.venta_id ?? '').slice(0, 8)} · `, h('b', {}, s.total == null ? '—' : pesos(s.total)),
       ` · vendido ${s.venta_creado_en ? fecha(s.venta_creado_en) : '—'}`),
     // #1161 (DIN-09): de qué tienda y caja saldría el dinero, y cuánto

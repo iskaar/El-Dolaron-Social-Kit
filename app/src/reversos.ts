@@ -13,7 +13,7 @@
  * (cada reverso lee la bitacora que el anterior no toca, pero el batch es todo o nada).
  */
 
-import { sentenciasDeDevolucion, sentenciasDeCancelacion, sentenciasDeReversoPromo, sentenciasDeReversoReinauguracion } from './dolarones.ts';
+import { sentenciasDeDevolucion, sentenciasDeCancelacion, sentenciasDeReversoPromo, sentenciasDeReversoReinauguracion, type Retiro } from './dolarones.ts';
 import { sentenciasDeReversoReferido } from './referidos.ts';
 import { reponerValesUsados, retirarVale, sentenciasPapelReemitido } from './vales.ts';
 
@@ -32,15 +32,18 @@ export interface ContextoReverso {
   dolarones?: number;
   /** Solo en parcial (#927): lo que pagó un cupón usado en el ticket y no regresa a él: sale en el cupón nuevo (devolverEnCupon). */
   papel?: number;
+  /** Solo en parcial: pieza defectuosa (#1214): los Dolarones ya gastados no se descuentan; los que siguen en el saldo sí se retiran. */
+  perdona?: boolean;
 }
 
-type Sentencias = D1PreparedStatement[] | Promise<D1PreparedStatement[]>;
+/** `falta`: Dolarones por retirar que ya se gastaron. `impide`: por qué esta devolución no puede seguir desde la caja (#1214). */
+type Hecho = D1PreparedStatement[] | (Retiro & { impide?: string });
 
 /**
  * Que hace un programa: sentencias para el batch, `derivado` (nada que escribir: el programa lee la
  * venta, cancelada o devuelta, y se recalcula solo) o `nada` (a proposito, con la razon).
  */
-export type Accion = ((env: Env, ctx: ContextoReverso) => Sentencias) | { derivado: string } | { nada: string };
+export type Accion = ((env: Env, ctx: ContextoReverso) => Hecho | Promise<Hecho>) | { derivado: string } | { nada: string };
 
 export interface Programa {
   nombre: string;
@@ -57,12 +60,13 @@ export interface Programa {
 export const PROGRAMAS: Programa[] = [
   {
     // Canje de lotes y lo ganado por compra (socio). Ver bases punto 10, primeras frases.
+    // Los dos últimos tipos (#1214) acompañan al reverso de CUALQUIER programa cuyos Dolarones ya se gastaron (retirarDeLote).
     nombre: 'dolarones-socio',
-    tiposD: ['canje', 'compra', 'reverso_canje', 'reverso_compra'],
+    tiposD: ['canje', 'compra', 'reverso_canje', 'reverso_compra', 'descuento_devolucion', 'perdon_defectuosa'],
     origenes: ['compra'],
     completa: (env, c) => sentenciasDeCancelacion(env, c.ventaId, c.autor, c.ahora),
     parcial: (env, c) => c.clienteId ? sentenciasDeDevolucion(env, {
-      ventaId: c.ventaId, dolarones: c.dolarones ?? 0, pagadoRestante: c.pagadoRestante ?? 0, autor: c.autor, ahora: c.ahora,
+      ventaId: c.ventaId, dolarones: c.dolarones ?? 0, pagadoRestante: c.pagadoRestante ?? 0, autor: c.autor, ahora: c.ahora, perdona: c.perdona,
     }) : [],
   },
   {
@@ -87,13 +91,13 @@ export const PROGRAMAS: Programa[] = [
     tiposD: ['reinauguracion', 'reverso_reinauguracion'],
     origenes: ['reinauguracion'],
     completa: (env, c) => sentenciasDeReversoReinauguracion(env, c.ventaId, c.autor, c.ahora),
-    parcial: (env, c) => c.clienteId ? sentenciasDeReversoReinauguracion(env, c.ventaId, c.autor, c.ahora, c.pagadoRestante ?? 0) : [],
+    parcial: (env, c) => c.clienteId ? sentenciasDeReversoReinauguracion(env, c.ventaId, c.autor, c.ahora, c.pagadoRestante ?? 0, c.perdona) : [],
   },
   {
     // Vale que emite una compra sin socio (se retira o se recalcula sobre lo que sigue pagado).
     nombre: 'vale-emitido',
     tiposVale: ['emision', 'retiro'],
-    completa: (env, c) => retirarVale(env, c.ventaId, c.autor, c.ahora),   // si ya se gastó, aborta todo: no se crea dinero al cancelar
+    completa: (env, c) => retirarVale(env, c.ventaId, c.autor, c.ahora),   // lo que ya se gastó va en `falta`: no se crea dinero al cancelar
     parcial: (env, c) => c.clienteId ? [] : retirarVale(env, c.ventaId, c.autor, c.ahora, c.pagadoRestante ?? 0),
   },
   {
@@ -127,18 +131,25 @@ export const PROGRAMAS: Programa[] = [
 export const SIN_VENTA: { tiposD?: string[]; origenes?: string[]; razon: string }[] = [
   { tiposD: ['alta_referido'], razon: 'Los 50 D al unirse con un código (referidos.ts); no hay venta.' },
   { tiposD: ['regalo', 'reemplazo'], origenes: ['regalo'], razon: 'Premio de apertura del portal (portal.ts); no depende de una compra.' },
+  { tiposD: ['devolucion'], razon: 'Abono a la cuenta en lugar de un cupón (#1214): es el dinero de una pieza ya devuelta, no algo que ganó la compra. Con él, la venta ya no se cancela completa.' },
   { origenes: ['devolucion', 'manual'], razon: 'Cupón que nace de una devolución o lo emite la caja con gerencia; al gastarse es un canje de vale (programa vales-usados).' },
 ];
 
 /**
  * Las sentencias de reverso de todos los programas, en el orden de PROGRAMAS, para el MISMO batch
- * que cancela la venta o registra la devolucion.
+ * que cancela la venta o registra la devolucion, y `falta`: los Dolarones de esta compra que ya se gastaron (#1214).
+ * Cada saldo leído aquí es condición de su escritura: si cambia antes del batch, aborta y hay que volver a llamar.
  */
-export async function sentenciasDeReverso(env: Env, ctx: ContextoReverso): Promise<D1PreparedStatement[]> {
-  const sentencias: D1PreparedStatement[] = [];
+export async function sentenciasDeReverso(env: Env, ctx: ContextoReverso): Promise<Retiro & { impide: string | null }> {
+  const total: Retiro & { impide: string | null } = { sentencias: [], falta: 0, impide: null };
   for (const programa of PROGRAMAS) {
     const accion = ctx.completa ? programa.completa : programa.parcial;
-    if (typeof accion === 'function') sentencias.push(...(await accion(env, ctx)));
+    if (typeof accion !== 'function') continue;
+    const hecho = await accion(env, ctx);
+    if (Array.isArray(hecho)) { total.sentencias.push(...hecho); continue; }
+    total.sentencias.push(...hecho.sentencias);
+    total.falta += hecho.falta;
+    total.impide ??= hecho.impide ?? null;
   }
-  return sentencias;
+  return total;
 }
