@@ -9,6 +9,8 @@
  * Fase 2 (Issue #910, migración 090): saldo esperado del efectivo de gerencia desde el último arqueo, movimientos manuales y arqueos.
  * Leer /api/dinero y /dinero: gerencia y `finanzas`; escribir: solo gerencia (cuentas.ts).
  *
+ * Fase 3 (#908): tarjeta y transferencias contra la terminal y el banco, en dinero-banco.ts (/api/dinero/banco).
+ *
  * #1256: un retiro de caja (y el cambio que regresa) se recoge igual que un corte, en las mismas tablas:
  * `recolecciones_cortes.corte_id` es el id del corte o el del retiro (ver ENTREGAS).
  */
@@ -16,6 +18,7 @@ import { TIENDAS, CAJAS, tiendaDeCaja, apruebaDinero, leerRoles, leerUsuario, es
 import { atiende, verificarPinAprobacion } from './cajeros.ts';
 import { hoyTienda, delDia } from './reportes.ts';
 import { fechaValida } from './gastos.ts';
+import { rutaBanco } from './dinero-banco.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -405,5 +408,6 @@ export async function rutaDinero(request: Request, env: Env, url: URL, correo: s
   if (url.pathname === '/api/dinero/arqueos' && request.method === 'POST') return arqueo(request, env, correo);
   if (url.pathname === '/api/dinero/recolecciones' && request.method === 'POST') return recoger(request, env, correo);
   if (url.pathname === '/api/dinero/desde' && request.method === 'PUT') return cambiarDesde(request, env);
+  if (url.pathname === '/api/dinero/banco' || url.pathname.startsWith('/api/dinero/banco/')) return rutaBanco(request, env, url, correo);   // #908, fase 3
   return json({ error: 'Metodo no permitido.' }, 405);
 }

@@ -27,7 +27,9 @@
   button:disabled { opacity:.6; }
   #estado { min-height:20px; color:var(--suave); font-size:14px; }
   #estado:empty { display:none; }
-  #estado.error, #estado-saldo.error, #estado-desde.error { color:var(--rojo); }
+  #estado.error, #estado-saldo.error, #estado-desde.error, #estado-banco.error { color:var(--rojo); }
+  #estado-banco:empty, .estado-forma:empty { display:none; }
+  .estado-forma { margin:0; color:var(--rojo); font-size:14px; }
   .tienda { border:1px solid var(--linea); border-radius:10px; padding:12px; display:grid; gap:10px; }
   .tienda + .tienda { margin-top:10px; }
   .resumen { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
@@ -48,7 +50,30 @@
   th,td { padding:10px 8px; border-bottom:1px solid var(--linea); text-align:left; vertical-align:top; }
   th { color:var(--suave); font-size:12px; }
   td.importe { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  /* #908: tarjeta y transferencias */
+  #banco h3 { margin:0; font-size:15px; }
+  #banco p { margin:0; }
+  #banco .nombre { font-size:17px; color:var(--azul); }
+  #banco > * + * { margin-top:10px; }
+  #banco > .suave { padding-top:4px; }
+  .preguntas { margin:0; display:grid; gap:8px; }
+  .preguntas div { display:grid; grid-template-columns:auto minmax(0,1fr); gap:2px 16px; align-items:baseline; }
+  .preguntas dt { font-size:14px; }
+  .preguntas dd { margin:0; font-weight:700; text-align:right; font-variant-numeric:tabular-nums; }
+  .preguntas dd.suave { font-weight:400; font-size:14px; }
+  .dia .corte:not(:first-child) { padding-left:24px; }
+  #banco summary { min-height:44px; display:flex; align-items:center; color:var(--azul); font-weight:650; cursor:pointer; }
+  #banco summary::before { content:'▸'; margin-right:8px; }
+  #banco details[open] > summary::before { content:'▾'; }
+  #banco ul { margin:0; padding-left:20px; font-size:14px; display:grid; gap:4px; }
+  #banco fieldset { margin:0; padding:8px 12px; border:1px solid var(--linea); border-radius:8px; }
+  #banco legend { color:var(--suave); font-size:13px; }
+  .caja { display:inline-flex; align-items:center; gap:8px; min-height:44px; margin-right:18px; color:#1a1f2b; font-size:15px; }
+  .caja input { width:22px; min-height:22px; }
+  .retirada td { color:var(--suave); }
   @media(max-width:560px) {
+    .preguntas div { grid-template-columns:1fr; }
+    .preguntas dd { text-align:left; }
     main { padding:10px; gap:10px; }
     section { padding:13px; }
     .campos { grid-template-columns:1fr; }
@@ -99,6 +124,12 @@
     <!-- DAT-04 (#1161): cajas con ventas o retiros que ningún corte ha contado en más de un día -->
     <div id="sin-corte" class="panel" role="status" hidden></div>
     <div id="tiendas"><p class="suave">Cargando…</p></div>
+  </section>
+  <section>
+    <!-- #908, fase 3: lo pinta /dinero-banco.js con /api/dinero/banco -->
+    <h2>Tarjeta y transferencias</h2>
+    <p id="estado-banco" role="status" aria-live="polite"></p>
+    <div id="banco"><p class="suave">Cargando…</p></div>
   </section>
   <section id="seccion-desde">
     <h2>Contar desde</h2>
@@ -385,6 +416,12 @@ $('guardar-desde').addEventListener('click', async () => {
   } catch (error) { aviso(error.message, true, 'estado-desde'); }
 });
 cargar().catch((e) => { $('saldo').innerHTML = $('tiendas').innerHTML = ''; aviso(e.message, true); });   // #1161: sin «Cargando…» colgado
+</script>
+<script type="module">
+// #908: aparte del resto de la pantalla; si no carga, el efectivo y las recolecciones siguen igual.
+const estado = document.getElementById('estado-banco'), banco = document.getElementById('banco');
+const avisar = (texto, error = false) => { estado.textContent = texto; estado.classList.toggle('error', error); if (texto) estado.scrollIntoView({ block:'center' }); };
+import('/dinero-banco.js').catch(() => { throw new Error('No se pudo cargar esta parte: recarga la página.'); }).then((m) => m.montar(banco, avisar)).catch((e) => { banco.innerHTML = ''; avisar(e.message, true); });
 </script>
 <script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>

@@ -247,6 +247,8 @@ async function avisarDueno(env: Env, origen: string, monto: number, estado: stri
  */
 const sinBanco = (t = 't.') => `(${t}cep_estado = 'pendiente' and ${t}banco_emisor is null and ${t}registrado_en >= '2026-12-17T06:00:00.000Z')`;
 const ESPERA_SIN_BANCO_MIN = 60;
+/** La transferencia `s` se valida a mano en /avisos: /dinero (#908) manda ahí en vez de pedirla otra vez. */
+export const EN_AVISOS = `(s.cep_estado in ('no_encontrada', 'no_coincide') or ${sinBanco('s.')})`;
 
 /**
  * Las que Banxico no confirmo y nadie ha validado: /api/avisos (la caja las ve como aviso; el dueno las valida). Sin quien las capturo.

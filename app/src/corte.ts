@@ -342,6 +342,9 @@ export async function ultimoCorte(url: URL, env: Env, correo: string, tienda: st
   return corte ? json(corte) : json({ error: 'Esta caja todavia no tiene cortes.' }, 404);
 }
 
+/** Lo que se cobra por un corte: el cierre de la terminal y, si no se capturó, lo de tarjeta en el sistema. La misma regla en /dinero (#908). */
+export const CUENTA_TERMINAL = 'case when tarjeta_terminal > 0 then tarjeta_terminal else tarjeta_sistema end';
+
 /**
  * Cuenta con el dueno de la terminal (Issue #515): cobra con su terminal y paga
  * el 100 % en efectivo cada pocos dias, a veces al cajon (retiro 'terminal' de
@@ -366,7 +369,7 @@ export async function rutaTerminal(request: Request, env: Env, correo: string): 
 
   const { results: cortes } = await env.DB.prepare(
     `select hasta, caja, tarjeta_sistema, tarjeta_terminal,
-            case when tarjeta_terminal > 0 then tarjeta_terminal else tarjeta_sistema end as cuenta
+            ${CUENTA_TERMINAL} as cuenta
      from cortes order by hasta desc`,
   ).all<{ hasta: string; caja: string; tarjeta_sistema: number; tarjeta_terminal: number; cuenta: number }>();
   const { results: pagos } = await env.DB.prepare(

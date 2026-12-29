@@ -181,8 +181,9 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/aprobaciones' || ruta.startsWith('/api/aprobaciones/')) return DUENO;   // #1075: solo gerencia lista, aprueba y deshace lo capturado en entrenamiento
   if (ruta === '/api/contactos' || ruta === '/api/contactos.csv' || ruta.startsWith('/api/contactos/')) return DUENO;   // #1045: lectura, CSV y toda escritura, solo gerencia
   if (ruta === '/api/clientes' || ruta.startsWith('/api/clientes/')) return DUENO;   // Directorio de socios y sesiones confidenciales: solo gerencia
-  // #909: solo gerencia, explícito aunque sea el valor por omisión. #910: `finanzas` solo lee el saldo (GET /api/dinero); toda escritura es de gerencia.
-  if (ruta === '/api/dinero' || ruta.startsWith('/api/dinero/')) return ruta === '/api/dinero' && metodo === 'GET' ? ['finanzas'] : DUENO;
+  // #909: solo gerencia, explícito aunque sea el valor por omisión. #910: `finanzas` solo lee el saldo (GET /api/dinero) y, desde #908, tarjeta y
+  // transferencias (GET /api/dinero/banco); toda escritura es de gerencia.
+  if (ruta === '/api/dinero' || ruta.startsWith('/api/dinero/')) return ['/api/dinero', '/api/dinero/banco'].includes(ruta) && metodo === 'GET' ? ['finanzas'] : DUENO;
   if (ruta === '/api/cm' || ruta.startsWith('/api/cm/')) return DUENO;
   if (ruta === '/api/correo/prueba') return DUENO;   // #1118: probar que el correo a clientes llega; solo gerencia, manda a la dirección que ella escriba
   if (ruta === '/api/gastos' || /^\/api\/gastos\/[^/]+(\/comprobante|\/tienda)?$/.test(ruta)) return AUXILIAR;   // #1110: PUT .../tienda cambia solo la tienda del gasto
