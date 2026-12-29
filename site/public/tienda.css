@@ -118,7 +118,7 @@ section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
   .masthead { gap: 12px; }
   .brand { width: 132px; }
   .btn-explorar { padding-inline: 13px; font-size: .875rem; }
-  .header-right { gap: 0; min-width: clamp(224px, 27vw, 258px); padding-right: 0; }
+  .header-right { gap: 0; min-width: 304px; padding-right: 0; }
   .head-link:not(.link-dolarones) { width: 44px; }
   .head-link:not(.link-dolarones) > span:not(.cuenta) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .cuenta { right: 0; }
@@ -130,7 +130,8 @@ section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
   .masthead { gap: 8px; }
   .link-tiendas { display: none; }
   .search-pill { padding: 0 2px 0 13px; }
-  .recibo-carrito svg { display: none; }
+  .header-right { min-width: 212px; }
+  .recibo p { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }   /* no cabe junto al buscador; se sigue leyendo en voz alta */
 }
 @media (min-width: 761px) { .sin-barra .link-tiendas { display: none; } }
 @media (max-width: 760px) {
@@ -153,6 +154,8 @@ section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
   .masthead:has(.recibo:not([hidden])) .brand { visibility: hidden; }
 }
 @media (max-width: 370px) {
+  .strip-btn { font-size: .75rem; gap: 6px; }
+  .ficha-pista { display: none; }
   .brand { width: 118px; }
   .header-right { gap: 4px; }
   .recibo { gap: 8px; }
@@ -214,6 +217,7 @@ section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
 .cartel-promo h2 > * { display: block; }
 .cartel-promo h2 > :empty { display: none; }
 #cartel-promo-cifra { color: var(--yellow); font-size: clamp(4rem, 6.35vw, 6.1875rem); font-weight: 900; line-height: 1.02; letter-spacing: -.04em; }
+.cartel-promo h2 > #cartel-promo-cifra:empty + #cartel-promo-dato { margin-top: .45em; }
 #cartel-promo-dato { font-size: clamp(1.25rem, 1.8vw, 1.75rem); font-weight: 720; letter-spacing: -.025em; line-height: 1.16; }
 .cartel-promo .btn { margin-top: 18px; }
 .cartel-promo .cartel-zona { width: 61%; }
@@ -256,7 +260,10 @@ section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
   .cartel-duo .p1 { --w: 61%; --h: 58%; --x: 4%; --y: 5%; --b: 3%; --r: 45%; }
   .cartel-duo .p2 { --w: 65%; --h: 47%; --x: 28%; --y: 42%; --b: 0%; --r: 2%; }
   .cartel-duo .cartel-zona::after { display: none; }
-  .cartel-promo .cartel-texto { width: 56%; padding-block: 14px; }
+  .cartel-promo .cartel-texto { width: 57%; padding-block: 14px; }
+  .cartel-promo .cartel-zona { width: 47%; }
+  .cartel-promo .cartel-fiesta { width: 180%; left: 14%; max-width: none; }
+  .cartel-fiesta .cohetes use:first-child { transform: translate(135px, 125px) rotate(12deg) scale(1.1); }
   .cartel-promo h2 { max-width: none; font-size: clamp(1.25rem, 5.6vw, 2.125rem); }
   #cartel-promo-cifra { font-size: clamp(2.625rem, 12.4vw, 4.4375rem); }
   #cartel-promo-dato { font-size: clamp(.8125rem, 3.7vw, 1.25rem); }
@@ -485,7 +492,7 @@ div.sheet-empty { display: grid; gap: 14px; justify-items: start; }
 .hoja-explorar h4 { margin: 21px 0 12px; font-size: 1.25rem; font-weight: 800; letter-spacing: -.02em; }
 .caminos, .presupuestos, .por-tienda { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
 .hoja-explorar :is(.caminos, .presupuestos, .por-tienda, .departamentos) :is(a, button) { min-width: 0; min-height: 44px; padding: 8px; border: 0; border-radius: 13px; display: flex; align-items: center; justify-content: center; gap: 7px; font-size: .9375rem; font-weight: 700; line-height: 1.18; text-align: center; text-decoration: none; }
-.hoja-explorar .caminos > * { font-size: .875rem; }
+.hoja-explorar .caminos > :is(a, button) { font-size: .875rem; }
 .caminos .camino-azul { background: var(--navy-deep); color: var(--white); }
 .caminos .camino-rojo { background: var(--red); color: var(--white); }
 .caminos .camino-claro { background: #E3EDF9; }
@@ -509,7 +516,8 @@ div.sheet-empty { display: grid; gap: 14px; justify-items: start; }
   .hoja-explorar .sheet-body { padding: 14px 16px; }
   .hoja-explorar h4 { margin: 17px 0 9px; font-size: 1.125rem; }
   .caminos, .presupuestos, .por-tienda, .departamentos { gap: 8px; }
-  .hoja-explorar :is(.caminos, .presupuestos, .por-tienda) > * { padding: 6px 4px; font-size: .8125rem; }
+  .hoja-explorar :is(.caminos, .presupuestos, .por-tienda) > :is(a, button) { padding: 6px 2px; font-size: .8125rem; letter-spacing: -.01em; }
+  .caminos:has(#promos-tab:not([hidden])) { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
   .hoja-explorar .departamentos a { min-height: 67px; padding: 8px 6px; gap: 7px; font-size: .875rem; }
   .departamentos img { width: 43px; height: 48px; }
 }
