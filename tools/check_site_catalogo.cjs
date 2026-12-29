@@ -1,6 +1,6 @@
 // Run: node tools/check_site_catalogo.cjs
 const assert = require("node:assert/strict");
-const { precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, entregas, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
+const { precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, entregas, enlaceLoQuiero, BANDAS, filtrosDeUrl, localesDeUrl, aMitad, cumpleLocales, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
   TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe } = require("../site/public/catalogo.js");
 
 assert.equal(precio(15000), "$150");
@@ -36,8 +36,8 @@ assert.equal(viernesDeEnvio("2026-11-06T16:00:00Z"), "2026-11-13");   // viernes
 assert.equal(fechaCorta("2026-11-06"), "6 de noviembre");
 assert.equal(fechaCorta("2026-12-18"), "18 de diciembre");
 const SABADO = Date.parse("2026-10-31T18:00:00Z");
-assert.equal(lineaApartado({ precio: 15000 }), "Apártala con $100 y te la guardamos 7 días.");
-assert.equal(lineaApartado({ precio: 5000 }), "Se paga completa al apartar.");
+assert.equal(lineaApartado({ precio: 15000 }), "Te quedan $50 por pagar. Te la guardamos 7 días.");
+assert.deepEqual([5000, 10000].map((precio) => lineaApartado({ precio })), ["Se paga completa al apartar.", "Se paga completa al apartar."]);
 // Entrega estimada: ya está ahí, 24 horas en otra tienda, viernes por envío.
 assert.deepEqual(entregas({ tiendas: ["Avenida Salk"] }, SABADO), [["Recoger en Avenida Salk", "Ya está en la tienda"],
   ["Recoger en Soledad", "En 24 horas desde tu compra"], ["Recoger en Coronel Romero", "Desde el lunes 2 de noviembre"], ["Envío nacional", "Sale el viernes 6 de noviembre. $99, gratis desde $1,000"]]);
@@ -115,6 +115,69 @@ assert.equal(promoVigente("2026-12-21", "2026-12-31", NOCHE_21), true);
 assert.equal(promoVigente("2026-12-22", "2026-12-31", NOCHE_21), false);
 for (const mala of [null, "", "31/12/2026"]) assert.equal(promoVigente(null, mala, NOCHE_21), false);
 
+// Vitrina (#1306): qué piezas salen en cada cartel del carrusel.
+const { elegirDuo, repartir, promoDeFila, pintarPromos } = require("../site/public/vitrina.js");
+{
+  const p = (codigo, precio, mas = {}) => ({ codigo, nombre: `Pieza ${codigo}`, categoria: "hogar", precio, tiendas: ["Soledad"], recorte: `https://x/${codigo}.webp`, ...mas });
+  const J = { categoria: "juguetes" }, codigos = (r) => r && r.piezas.map((x) => x.codigo).join("+");
+  // El dúo está junto en una misma tienda y nunca pasa de $100; gana la suma exacta, luego dos juguetes, luego la suma más alta.
+  assert.equal(codigos(elegirDuo([p("ED-1", 40_00), p("ED-2", 60_00), p("ED-3", 40_00, J), p("ED-4", 60_00, J)])), "ED-3+ED-4");
+  assert.equal(codigos(elegirDuo([p("ED-1", 40_00, J), p("ED-2", 50_00, J), p("ED-3", 30_00), p("ED-4", 70_00)])), "ED-3+ED-4");
+  assert.equal(codigos(elegirDuo([p("ED-1", 40_00), p("ED-2", 50_00), p("ED-3", 30_00)])), "ED-1+ED-2");
+  assert.deepEqual([elegirDuo([p("ED-1", 40_00, J), p("ED-2", 60_00, J)])].map((d) => [d.suma, d.tienda, d.juguetes]), [[100_00, "Soledad", true]]);
+  // Sin par que valga la pena no hay cartel: otra tienda, más de $100, muy barato, la misma pieza dos veces o sin recorte.
+  for (const mala of [[p("ED-1", 40_00), p("ED-2", 60_00, { tiendas: ["Avenida Salk"] })], [p("ED-1", 60_00), p("ED-2", 60_00)], [p("ED-1", 10_00), p("ED-2", 20_00)],
+    [p("ED-1", 50_00), p("ED-1", 50_00)], [p("ED-1", 50_00), p("ED-2", 50_00, { nombre: "Pieza ED-1" })], [p("ED-1", 40_00), p("ED-2", 60_00, { recorte: null })], [p("ED-1", 100_00)], [], undefined]) assert.equal(elegirDuo(mala), null);
+
+  // «A mitad de precio o menos»: solo con precio de lista de al menos el doble.
+  assert.deepEqual([[50, 100], [50, 99], [50, null], [0, 100]].map(([precio, precio_lista]) => aMitad({ precio, precio_lista })), [true, false, false, false]);
+  const baratas = [p("ED-1", 40_00, J), p("ED-2", 60_00, J), p("ED-3", 80_00), p("ED-4", 90_00), p("ED-5", 100_00, { precio_lista: 300_00 }), p("ED-6", 20_00, { precio_lista: 50_00 }), p("ED-7", 70_00)];
+  const nuevas = [p("ED-7", 70_00), p("ED-8", 500_00, { precio_lista: 1000_00 }), p("ED-9", 250_00), p("ED-10", 300_00), p("ED-11", 300_00, { precio_lista: 900_00 })];
+  const r = repartir({ baratas, nuevas, aMitad });
+  const todos = [r.cien, r.duo.piezas, r.semana, r.mitad].flat().map((x) => x.codigo);
+  assert.equal(new Set(todos).size, todos.length);                                // ninguna pieza en dos carteles
+  assert.deepEqual([...r.usadas].sort(), [...todos].sort());
+  assert.ok(r.cien.every((x) => x.precio <= 100_00) && r.mitad.every(aMitad));
+  assert.deepEqual(Object.values(repartir({ baratas: [], nuevas: [p("ED-9", 250_00)], aMitad })).slice(0, 4), [null, null, null, null]);   // con menos de dos piezas, ese cartel no sale
+}
+
+// Promos (#1200, #1306): la franja, el cartel, el botón de «Explorar» y la hoja salen de la misma promo vigente; sin una, no queda rastro de ninguna.
+{
+  const HOY = Date.UTC(2026, 11, 21, 18);
+  const nodo = () => ({ hidden: null, textContent: "", hijos: [], attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, append(...x) { this.hijos.push(...x); }, replaceChildren(...x) { this.hijos = x; } });
+  // Una fila como las de #promo-ledger. Datos inventados para la prueba.
+  const fila = (desde, hasta) => ({ getAttribute: (k) => ({ "data-desde": desde, "data-hasta": hasta })[k],
+    querySelector: (k) => ({ h3: { textContent: " Prueba " }, ".promo-metric": { textContent: "9%" }, ".promo-stamp > span": { textContent: "de prueba" }, ".promo-copy p": { textContent: "Condición." } })[k] || null });
+  const pintar = (...filas) => {
+    const nodos = {}, por = (id) => (nodos[id] ||= nodo());
+    pintarPromos(filas.map(promoDeFila).filter((x) => promoVigente(x.desde, x.hasta, HOY)), { getElementById: por, querySelector: () => por("cartel"), createElement: nodo });
+    return { nodos, ocultos: ["strip-promo", "cartel", "explorar-promos"].map((id) => nodos[id].hidden), filas: nodos["promo-ledger"].hijos.length };
+  };
+  const nada = { ocultos: [true, true, true], filas: 0 };
+  for (const caso of [[], [fila("2026-12-01", "2026-12-20")], [fila("2026-12-22", "2026-12-31")], [fila("2026-12-01", null)]]) {   // ninguna, vencida, futura y sin fecha de fin
+    const { ocultos, filas, nodos } = pintar(...caso);
+    assert.deepEqual({ ocultos, filas }, nada);
+    assert.ok(!nodos["cartel-promo-titulo"]);
+  }
+  const { ocultos, filas, nodos } = pintar(fila("2026-12-01", "2026-12-20"), fila("2026-12-01", "2026-12-31"));
+  assert.deepEqual({ ocultos, filas }, { ocultos: [false, false, false], filas: 1 });
+  assert.deepEqual(["strip-promo-titulo", "strip-promo-hasta", "cartel-promo-titulo", "cartel-promo-cifra", "cartel-promo-dato"].map((id) => nodos[id].textContent), ["Prueba", "hasta el 31 de dic", "Prueba", "9%", "de prueba"]);
+  // La página publicada no trae ninguna promo escrita de más: todo lo que haya en #promo-ledger lleva fecha de fin.
+  const html = require("node:fs").readFileSync(`${__dirname}/../site/public/index.html`, "utf8").replace(/<!--[\s\S]*?-->/g, "");
+  for (const f of html.match(/<li class="promo-row"[^>]*>/g) || []) assert.match(f, /data-hasta="\d{4}-\d{2}-\d{2}"/);
+}
+
+// Filtros que la API no tiene (#1306): van en la URL de la página y nunca en la consulta.
+assert.deepEqual(localesDeUrl("?tienda=salk&mitad=1&ultima=1"), { tienda: "salk", mitad: true, ultima: true });
+assert.deepEqual(localesDeUrl("?tienda=otra&mitad=si"), { tienda: "", mitad: false, ultima: false });
+assert.equal(paramsDeFiltros({ ...filtrosDeUrl(""), tienda: "salk", mitad: true, ultima: true }).toString(), "");
+assert.equal(busquedaConFiltros("?tienda=soledad&mitad=1&ultima=1&api=x", { ...filtrosDeUrl(""), tienda: "salk" }), "?api=x&tienda=salk");
+{
+  const pieza = { precio: 5000, precio_lista: 10000, ultima: true, tiendas: ["Avenida Salk", "Soledad"] };
+  assert.deepEqual([{}, { tienda: "salk" }, { tienda: "romero" }, { mitad: true, ultima: true, tienda: "soledad" }].map((x) => cumpleLocales(pieza, x)), [true, true, false, true]);
+  assert.deepEqual([{ mitad: true }, { ultima: true }, { tienda: "salk" }].map((x) => cumpleLocales({ precio: 5000 }, x)), [false, false, false]);
+}
+
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
@@ -135,13 +198,13 @@ class Nodo {
 }
 function pagina(fetcher, extra = {}) {
   const selectores = [
-    ".chips", ".catalog-grid", ".catalog-status", ".catalog-more", ".catalog-fallback", ".catalog-retry",
+    ".controles", ".catalog-grid", ".catalog-status", ".catalog-more", ".catalog-fallback", ".catalog-retry",
     ".catalog-search", ".search-input", ".catalog-clear", ".piece-dialog", ".piece-dialog-close",
     ".piece-dialog-img", ".piece-dialog-title", ".piece-dialog-meta", ".piece-dialog-price",
-    ".piece-dialog-photo", ".piece-dialog-stamp", ".ficha-zoom", ".ficha-otra-foto", ".ficha-pista", ".ficha-compra", ".ficha-comprar", ".ficha-carrito", ".ficha-dudas",
+    ".piece-dialog-photo", ".piece-dialog-stamp", ".ficha-zoom", ".ficha-otra-foto", ".ficha-pista", ".ficha-apartado", ".ficha-compra", ".ficha-comprar", ".ficha-carrito", ".ficha-dudas",
     ".cart-button", ".cart-n", ".cart-dialog", ".cart-title", ".cart-notice", ".cart-empty", ".cart-list", ".cart-summary", ".cart-total", ".cart-apartar", ".cart-close",
     ".ficha-compartir", ".ficha-aviso", ".piece-dialog-head", ".piece-dialog-scroll", ".piece-dialog-bar",
-    ".catalog-filters", ".filter-size", ".filter-size-select", ".chips-filters", ".chips-para", ".size-chips", ".chips-talla", "#catalogo-title",
+    ".catalog-filters", ".filter-size", ".filter-size-select", ".chips-para", ".size-chips", ".chips-talla", "#catalogo-title",
   ];
   const partes = Object.fromEntries(selectores.map((k) => [k, new Nodo()]));
   partes[".catalog-clear"].hidden = true;
@@ -154,8 +217,11 @@ function pagina(fetcher, extra = {}) {
     location: { search: extra.search || "" }, Image: extra.Image || class extends Nodo {}, matchMedia: extra.matchMedia, fetch: fetcher, ...extra.contexto, AbortController, URL, URLSearchParams, Intl, Number, String, encodeURIComponent,
     setTimeout: (fn) => relojes.push(fn), clearTimeout: () => {},
   });
+  // Los menús de la barra: Departamento, Precio y Tienda. `elegir` hace lo mismo que la persona: cambia el valor y avisa.
+  const menu = (clave) => partes[".controles"].children[["categoria", "precio", "tienda"].indexOf(clave)].children[1];
+  const elegir = async (clave, valor) => { menu(clave).value = valor; menu(clave).listeners.change(); await tick(); };
   const textos = () => partes[".catalog-grid"].children.map((li) => li.children[1].children.map((n) => n.textContent));
-  return { partes, root, relojes, textos };
+  return { partes, root, relojes, textos, menu, elegir };
 }
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -200,7 +266,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.equal(p.partes[".piece-dialog-title"].textContent, "Pieza 1");
   assert.equal(p.partes[".piece-dialog-meta"].textContent, "Levis · Talla M · ED-1");
   assert.equal(p.partes[".piece-dialog-close"].focused, true);
-  assert.equal(p.partes[".ficha-otra-foto"].hidden, true);   // una sola foto: sin botón
+  assert.deepEqual([p.partes[".piece-dialog-img"].src.includes("/recorte/"), p.partes[".ficha-otra-foto"].hidden, p.partes[".ficha-otra-foto"].textContent], [true, false, "Ver foto completa"]);
   p.partes[".piece-dialog-close"].listeners.click();
   assert.equal(p.partes[".piece-dialog"].open, false);
   assert.equal(fotoBtn.focused, true);
@@ -216,6 +282,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.deepEqual([grande.src, otra.textContent], [deTienda, "Ver foto oficial"]);
   otra.listeners.click();
   assert.deepEqual([grande.src, otra.textContent], [oficial, "Ver foto de la tienda"]);
+  assert.ok(!dos.partes[".piece-dialog-photo"].classes.has("con-recorte"));
 
   // Morph del visor (View Transitions): la miniatura suelta su nombre, el visor abre y Esc cierra devolviendo el foco.
   const sinMovimiento = { matches: false };
@@ -279,16 +346,27 @@ const tick = () => new Promise((r) => setImmediate(r));
   const f = ficha.partes;
   const abre = (i) => f[".catalog-grid"].children[i].listeners.click();
   abre(0);
-  assert.equal(f[".piece-dialog-img"].src, "https://x/f.jpg");   // la foto completa, no el recorte
   assert.equal(f[".piece-dialog-meta"].textContent, "Levis · Talla L · ED-5");
   assert.equal(f[".piece-dialog-price"].children[0].textContent, "$300");   // la etiqueta amarilla; siguen la lista tachada y el ahorro
   assert.equal(f[".piece-dialog-price"].children.at(-1).textContent, "Ahorras $600");
   assert.equal(f[".piece-dialog-stamp"].hidden, false);
-  assert.equal(f[".ficha-compra"].textContent, "Apártala con $100 y te la guardamos 7 días.");
+  assert.equal(f[".ficha-apartado"].textContent, "Para apartar pagas $100");
+  assert.equal(f[".ficha-compra"].textContent, "Te quedan $200 por pagar. Te la guardamos 7 días.");
   assert.equal(f[".ficha-pista"].hidden, false);   // primera vez, sin sessionStorage: se muestra
+  // Con recorte, la ficha abre como la tarjeta y la foto completa está a un toque (#1306); si el recorte no llega, sale la completa.
+  assert.deepEqual([f[".piece-dialog-img"].src, f[".ficha-otra-foto"].textContent], ["https://x/r.png", "Ver foto completa"]);
+  assert.ok(f[".piece-dialog-photo"].classes.has("con-recorte"));
+  f[".ficha-otra-foto"].listeners.click();
+  assert.deepEqual([f[".piece-dialog-img"].src, f[".ficha-otra-foto"].textContent], ["https://x/f.jpg", "Ver recorte"]);
+  assert.ok(!f[".piece-dialog-photo"].classes.has("con-recorte"));
+  f[".ficha-otra-foto"].listeners.click();
+  f[".piece-dialog-img"].listeners.error();
+  assert.deepEqual([f[".piece-dialog-img"].src, f[".ficha-otra-foto"].hidden], ["https://x/f.jpg", true]);
   abre(1);
   assert.equal(f[".piece-dialog-meta"].textContent, "Hogar y cocina · ED-6");   // sin marca, la categoría
   assert.equal(f[".piece-dialog-stamp"].hidden, true);                          // sin `ultima`, nada
+  assert.deepEqual([f[".piece-dialog-img"].src, f[".ficha-otra-foto"].hidden], ["https://x/t.jpg", true]);   // una sola foto: sin botón
+  assert.equal(f[".ficha-apartado"].textContent, "Para apartar pagas $40");
   assert.match(f[".ficha-compra"].textContent, /^Se paga completa al apartar\./);
   // «¿Dudas?» es un enlace directo a WhatsApp con solo el código; «Comprar ya» lleva al portal con la pieza en la URL (#681). «Lo quiero» ya no es botón.
   abre(0);
@@ -369,7 +447,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.equal(b[".cart-title"].focused, true);
   await tick();
   assert.deepEqual(b[".cart-list"].children.map((li) => li.children[1].children.map((n) => n.textContent)), [["Chamarra", "$300"], ["ED-9", "Se vendió"], ["Taza", "$40"]]);
-  assert.equal(b[".cart-total"].textContent, "Total de las piezas: $340");   // la vendida no suma
+  assert.equal(b[".cart-total"].textContent, "$340");   // la vendida no suma
   assert.equal(b[".cart-notice"].textContent, "Una pieza ya se vendió: no cuenta en el total.");
   assert.equal(b[".cart-apartar"].hidden, false);
   assert.equal(b[".cart-apartar"].href, "https://dolarones.eldolaron.com/?carrito=ED-5,ED-6");   // la vendida no viaja al portal
@@ -380,7 +458,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.deepEqual(eventosBolsa, ["carrito_apartar", "carrito_apartar"]);   // una por pieza que viaja
   b[".cart-list"].children[0].children[2].listeners.click();   // Quitar la chamarra
   assert.equal(guardados.get("carrito-dolaron"), '["ED-9","ED-6"]');
-  assert.equal(b[".cart-total"].textContent, "Total de las piezas: $40");
+  assert.equal(b[".cart-total"].textContent, "$40");
   assert.equal(b[".cart-notice"].textContent, "Quitaste Chamarra.");
   assert.equal(b[".cart-apartar"].href, "https://dolarones.eldolaron.com/?carrito=ED-6");
   b[".cart-dialog"].close();   // la vendida ya se avisó: sale del carrito al cerrar
@@ -494,19 +572,22 @@ const tick = () => new Promise((r) => setImmediate(r));
   lenta.relojes[0]();   // pasan los 15 s
   await tick();
   assert.equal(lenta.partes[".catalog-fallback"].hidden, false);
-  assert.equal(lenta.partes[".chips"].hidden, true);
+  assert.equal(lenta.partes[".controles"].hidden, true);
   assert.equal(lenta.partes[".catalog-search"].hidden, true);
   assert.equal(lenta.root.attrs["aria-busy"], undefined);
   responde = true;
   lenta.partes[".catalog-retry"].listeners.click(); await tick();
-  assert.equal(lenta.partes[".chips"].hidden, false);
+  assert.equal(lenta.partes[".controles"].hidden, false);
   assert.equal(lenta.partes[".catalog-search"].hidden, false);
   assert.equal(lenta.partes[".catalog-fallback"].hidden, true);
   assert.deepEqual(lenta.textos().map((t) => t[0]), ["Ya"]);
-  // Filtros (Issue #672): chips de precio y novedad, menú de talla, URL compartible y búsqueda `q` intacta.
+  // Filtros (Issue #672, #1306): menús de la barra, menú de talla, lo elegido con su ×, URL compartible y búsqueda `q` intacta.
   const consultas2 = [];
   const empujadas = [];
   const sitio = { search: "?api=http%3A%2F%2F127.0.0.1%3A8787&talla=XL&dias=7", pathname: "/", hash: "#catalogo" };
+  const puestos = new Nodo();   // #active-filters: cada filtro puesto, con su ×
+  const quitar = async (texto) => { puestos.children.find((n) => n.attrs["aria-label"] === `Quitar ${texto}`).listeners.click(); await tick(); };
+  const enPuestos = () => puestos.children.map((n) => n.textContent || n.children[0].textContent);
   const filtrada = pagina(async (url) => {
     const u = new URL(url);
     consultas2.push(u.searchParams);
@@ -514,6 +595,7 @@ const tick = () => new Promise((r) => setImmediate(r));
     return { ok: true, json: async () => ({ piezas: solo ? [] : [{ nombre: "Pieza", codigo: "ED-1", precio: 5000, foto: "https://x/1.jpg" }], total: solo ? 0 : 1, hay_mas: false, siguiente: null,
       ...(u.searchParams.get("tallas") === "1" ? { tallas: ["S", "M", "L"] } : {}) }) };
   }, {
+    cabecera: { "active-filters": puestos },
     contexto: { location: sitio, history: { pushState: (_, __, destino) => { empujadas.push(destino); sitio.search = destino.slice(destino.indexOf("?")).replace(/#.*/, ""); } } },
   });
   await tick();
@@ -525,28 +607,27 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.deepEqual(g[".filter-size-select"].children.map((o) => o.value), ["", "XL", "S", "M", "L"]);   // la elegida se conserva aunque no venga
   assert.equal(g[".filter-size-select"].value, "XL");
   assert.equal(g[".filter-size"].hidden, false);
-  const rotulos = g[".chips-filters"].children.map((c) => c.textContent);
-  assert.deepEqual(rotulos, ["Llegó esta semana", "Hasta $50", "Hasta $80", "Hasta $100", "Hasta $150", "$200 o más"]);
-  assert.deepEqual(g[".chips-filters"].children.map((c) => c.attrs["aria-pressed"]), ["true", "false", "false", "false", "false", "false"]);
+  assert.deepEqual(filtrada.menu("precio").children.map((o) => o.textContent), ["Precio", "Hasta $50", "Hasta $80", "Hasta $100", "Hasta $150", "$200 o más"]);
+  assert.deepEqual(filtrada.menu("tienda").children.map((o) => o.textContent), ["Tienda", "Soledad", "Coronel Romero", "Avenida Salk"]);
+  assert.deepEqual(enPuestos(), ["Talla XL", "Esta semana", "Limpiar"]);
   // Búsqueda y filtros se combinan; quitar un filtro no borra `q`.
   g[".search-input"].value = "levis";
   g[".catalog-search"].listeners.submit({ preventDefault() {} });
   await tick();
   assert.equal(consultas2.at(-1).get("q"), "levis");
-  const [llego, hasta50, , , , doscientos] = g[".chips-filters"].children;
-  hasta50.listeners.click(); await tick();
+  await filtrada.elegir("precio", "0");
   assert.equal(consultas2.at(-1).get("precio_max"), "5000");
   assert.equal(consultas2.at(-1).get("q"), "levis");
   assert.equal(consultas2.at(-1).get("despues"), null);          // vuelve a la primera página
-  assert.equal(hasta50.attrs["aria-pressed"], "true");
+  assert.equal(filtrada.menu("precio").value, "0");
   assert.match(empujadas.at(-1), /^\/\?api=.*&talla=XL&precio_max=5000&dias=7#catalogo$/);
-  doscientos.listeners.click(); await tick();                     // una banda a la vez
+  await filtrada.elegir("precio", "4");                           // una banda a la vez
   assert.equal(consultas2.at(-1).get("precio_max"), null);
   assert.equal(consultas2.at(-1).get("precio_min"), "20000");
-  assert.equal(hasta50.attrs["aria-pressed"], "false");
-  doscientos.listeners.click(); await tick();                     // tocar la activa la quita
+  await quitar("$200 o más");
   assert.equal(consultas2.at(-1).get("precio_min"), null);
-  llego.listeners.click(); await tick();
+  assert.equal(filtrada.menu("precio").value, "");
+  await quitar("Esta semana");
   assert.equal(consultas2.at(-1).get("dias"), null);
   assert.equal(consultas2.at(-1).get("q"), "levis");
   g[".filter-size-select"].value = "M";
@@ -555,14 +636,15 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.match(sitio.search, /talla=M/);
   assert.match(sitio.search, /api=/);                             // lo demás de la URL se conserva
   // Cambiar de categoría suelta la talla (las tallas dependen de la categoría) y conserva precio.
-  hasta50.listeners.click(); await tick();
-  g[".chips"].children[4].listeners.click(); await tick();        // «Hogar y cocina»
+  await filtrada.elegir("precio", "0");
+  await filtrada.elegir("categoria", "hogar");
+  assert.deepEqual(enPuestos(), ["«levis»", "Hogar y cocina", "Hasta $50", "Limpiar"]);
   assert.equal(consultas2.at(-1).get("categoria"), "hogar");
   assert.equal(consultas2.at(-1).get("talla"), null);
   assert.equal(consultas2.at(-1).get("precio_max"), "5000");
   // Sin resultados con filtros, el aviso lo dice.
   assert.equal(g[".catalog-status"].textContent, "1 pieza");   // el total se anuncia en el aria-live
-  doscientos.listeners.click(); await tick();
+  await filtrada.elegir("precio", "4");
   assert.equal(consultas2.at(-1).get("precio_min"), "20000");
   g[".search-input"].value = "ninguna";
   g[".catalog-search"].listeners.submit({ preventDefault() {} });
@@ -570,6 +652,9 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.match(g[".catalog-status"].textContent, /No encontramos piezas para «ninguna» con esos filtros/);
   g[".search-input"].value = "";
   g[".catalog-clear"].listeners.click(); await tick();
+  puestos.children.at(-1).listeners.click(); await tick();        // «Limpiar» quita todo de una vez
+  assert.equal(consultas2.at(-1).toString(), "tallas=1");
+  assert.deepEqual([sitio.search, puestos.hidden], ["?api=http%3A%2F%2F127.0.0.1%3A8787", true]);
   const sinPiezas = pagina(async (url) => ({ ok: true, json: async () => ({ piezas: [], total: 0, hay_mas: false, siguiente: null, tallas: [] }) }), { search: "?dias=7" });
   await tick();
   assert.equal(sinPiezas.partes[".catalog-status"].textContent, "No hay piezas con esos filtros. Quita alguno para ver más.");
@@ -592,7 +677,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   const rotulosDe = (caja) => r[caja].children.map((c) => c.textContent);
   const pedida = () => ["categoria", "calzado", "para", "talla"].map((k) => deClasifica.at(-1).get(k));
   assert.deepEqual(pedida(), ["ropa", "0", null, null]);
-  assert.deepEqual(rotulosDe(".chips").slice(0, 3), ["Todo", "Ropa", "Calzado"]);
+  assert.deepEqual(conClasifica.menu("categoria").children.slice(0, 3).map((o) => o.textContent), ["Departamento", "Ropa", "Calzado"]);
   assert.deepEqual(rotulosDe(".chips-para"), ["Mujer", "Hombre", "Niña", "Niño", "Bebé"]);
   assert.equal(r[".chips-para"].hidden, false);
   assert.equal(r[".size-chips"].hidden, true);      // sin «para quién» no hay control de talla
@@ -604,7 +689,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   r[".chips-talla"].children[1].listeners.click(); await tick();
   assert.deepEqual(pedida(), ["ropa", "0", "nino", "Niño 6 años"]);   // la talla viaja completa
   assert.equal(r["#catalogo-title"].textContent, "Ropa · Niño · Talla 6 años");
-  r[".chips"].children[2].listeners.click(); await tick();            // Calzado: conserva «para quién», suelta la talla
+  await conClasifica.elegir("categoria", "calzado");                  // conserva «para quién», suelta la talla
   assert.deepEqual(pedida(), ["ropa", "1", "nino", null]);
   assert.equal(sitioRopa.search, "?categoria=ropa&calzado=1&para=nino");
   r[".chips-talla"].children[0].listeners.click(); await tick();
@@ -612,12 +697,12 @@ const tick = () => new Promise((r) => setImmediate(r));
   assert.deepEqual(pedida(), ["ropa", "1", "mujer", null]);
   r[".chips-para"].children[0].listeners.click(); await tick();       // tocar la elegida la quita
   assert.deepEqual(pedida(), ["ropa", "1", null, null]);
-  r[".chips"].children[5].listeners.click(); await tick();            // otra categoría: menú de talla de siempre
+  await conClasifica.elegir("categoria", "hogar");                    // otra categoría: menú de talla de siempre
   assert.deepEqual(pedida(), ["hogar", null, null, null]);
   assert.equal(r[".chips-para"].hidden, true);
   assert.equal(r[".filter-size"].hidden, false);
   caido = true;
-  r[".chips"].children[0].listeners.click(); await tick();            // «Todo» sin red: el menú de talla no se queda
+  await conClasifica.elegir("categoria", "");                         // todo, sin red: el menú de talla no se queda
   assert.equal(r[".filter-size"].hidden, true);
   caido = false;
   r[".catalog-retry"].listeners.click(); await tick();
@@ -638,12 +723,12 @@ const tick = () => new Promise((r) => setImmediate(r));
     { search: "?categoria=ropa&calzado=1&para=nino" });
   await tick();
   const s = sinClasifica.partes;
-  assert.deepEqual(s[".chips"].children.slice(0, 3).map((c) => c.textContent), ["Todo", "Ropa y calzado", "Bolsas"]);
+  assert.deepEqual(sinClasifica.menu("categoria").children.slice(0, 3).map((c) => c.textContent), ["Departamento", "Ropa y calzado", "Bolsas y accesorios"]);
   assert.equal(s[".chips-para"].hidden, true);
   assert.equal(s[".size-chips"].hidden, true);
   assert.equal(s[".filter-size"].hidden, false);
   assert.equal(s["#catalogo-title"].textContent, "Ropa y calzado");
-  s[".chips-filters"].children[0].listeners.click(); await tick();
+  await sinClasifica.elegir("precio", "0");
   assert.deepEqual([deVieja.at(-1).get("calzado"), deVieja.at(-1).get("para")], [null, null]);
 
   // Un enlace a una sección dispara popstate con los mismos filtros: no se recarga la rejilla (#1200). Si cambian, sí.
@@ -698,11 +783,11 @@ const tick = () => new Promise((r) => setImmediate(r));
   reg.partes[".catalog-more"].listeners.click(); await tick();
   assert.equal(pedidasReg.at(-1).get("q"), "levis");
   assert.equal(pedidasReg.at(-1).has("registrar"), false);
-  reg.partes[".chips-filters"].children[1].listeners.click(); await tick();   // «Hasta $50»
+  await reg.elegir("precio", "0");                                 // «Hasta $50»
   assert.equal(pedidasReg.at(-1).get("precio_max"), "5000");
   assert.equal(pedidasReg.at(-1).get("q"), "levis");
   assert.equal(pedidasReg.at(-1).has("registrar"), false);
-  reg.partes[".chips"].children[1].listeners.click(); await tick();           // una categoría
+  await reg.elegir("categoria", "hogar");
   assert.equal(pedidasReg.at(-1).has("registrar"), false);
   // Formulario de la cabecera y «Ver todos los resultados» (es el submit de ese formulario): registran.
   nodoCab["header-search-input"].value = "jeans";
@@ -722,6 +807,83 @@ const tick = () => new Promise((r) => setImmediate(r));
   await tick();
   assert.equal(porPieza[0].get("q"), "ED-1");
   assert.equal(porPieza[0].has("registrar"), false);
+
+  // Filtro por tienda (#1306): la API no lo tiene, así que se revisan páginas; nunca más de 6 por toque, y sin decir un total que no se sabe.
+  const enSalk = new Set([30, 200, 290]);   // de 312 piezas (13 páginas), solo 3 están en Avenida Salk
+  const pedidasTienda = [];
+  let frenar = null;
+  const avance = new Nodo();
+  const porTienda = pagina(async (url, { signal }) => {
+    const u = new URL(url).searchParams, desde = Number(u.get("despues") || 0);
+    pedidasTienda.push(u);
+    if (frenar === pedidasTienda.length) await new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason)));
+    return { ok: true, json: async () => ({ piezas: Array.from({ length: 24 }, (_, i) => ({ nombre: `Pieza ${desde + i}`, codigo: `ED-${desde + i}`, precio: 5000, tiendas: [enSalk.has(desde + i) ? "Avenida Salk" : "Soledad"] })),
+      total: 312, hay_mas: desde + 24 < 312, siguiente: String(desde + 24), tallas: [] }) };
+  }, { search: "?tienda=salk", cabecera: { "catalog-avance": avance } });
+  const mas6 = porTienda.partes[".catalog-more"], conteo = porTienda.partes[".catalog-status"];
+  for (let i = 0; i < 9; i++) await tick();
+  assert.equal(pedidasTienda.length, 6);                                      // se detiene sola
+  assert.ok(pedidasTienda.every((u) => !u.has("tienda")));                     // la API no recibe lo que no entiende
+  assert.deepEqual(porTienda.textos().map((t) => t[0]), ["Pieza 30"]);
+  assert.equal(conteo.textContent, "1 pieza hasta ahora");
+  assert.equal(avance.textContent, "Revisamos 144 de 312 piezas, de la más nueva a la más vieja.");
+  assert.deepEqual([mas6.hidden, mas6.textContent], [false, "Seguir buscando"]);
+  porTienda.partes[".catalog-grid"].children[0].listeners.click();
+  // «Detener» a media búsqueda: se queda con lo encontrado y se puede seguir.
+  frenar = 8;
+  mas6.listeners.click(); await tick(); await tick();
+  assert.equal(mas6.textContent, "Detener");
+  mas6.listeners.click(); await tick();
+  assert.deepEqual([pedidasTienda.length, mas6.textContent, avance.textContent], [8, "Seguir buscando", "Revisamos 168 de 312 piezas, de la más nueva a la más vieja."]);
+  frenar = null;
+  mas6.listeners.click();
+  for (let i = 0; i < 9; i++) await tick();
+  assert.equal(pedidasTienda[8].get("despues"), "168");                       // sigue donde se quedó, sin saltarse ni repetir
+  assert.deepEqual(porTienda.textos().map((t) => t[0]), ["Pieza 30", "Pieza 200", "Pieza 290"]);
+  assert.deepEqual([conteo.textContent, mas6.hidden, avance.hidden], ["3 piezas", true, true]);   // ya se revisó todo: ahora sí es el total
+
+  // «Agregar» desde la tarjeta (#1306): guarda solo el código, ofrece «Deshacer» de lo último y no rebasa el tope de 10.
+  {
+    const ids = {};
+    for (const id of ["recibo", "recibo-texto", "recibo-suma", "recibo-deshacer", "toast", "sheet-lleno"]) ids[id] = new Nodo();
+    ids.recibo.matches = () => false;
+    ids["sheet-lleno"].querySelector = () => null;
+    const guardado = new Map([["carrito-dolaron", '["ED-90"]']]), medidos = [];
+    let rejilla = null;
+    const tienda = pagina(async () => ({ ok: true, json: async () => ({ piezas: [1, 2, 3].map((n) => ({ nombre: `Pieza ${n}`, codigo: `ED-${n}`, precio: n * 1000 })), total: 3, hay_mas: false, siguiente: null }) }), {
+      cabecera: ids,
+      document: { querySelectorAll: (k) => (k === ".agregar[data-codigo]" && rejilla ? rejilla.children.map((li) => li.children[2]) : []) },
+      contexto: { localStorage: { getItem: (k) => (guardado.has(k) ? guardado.get(k) : null), setItem: (k, v) => guardado.set(k, v) }, navigator: { sendBeacon: (_, c) => { medidos.push(JSON.parse(c).evento); return true; } } },
+    });
+    rejilla = tienda.partes[".catalog-grid"];
+    await tick();
+    const boton = (i) => rejilla.children[i].children[2];
+    const toca = (i) => boton(i).listeners.click({ stopPropagation() {} });
+    const enCarrito = () => JSON.parse(guardado.get("carrito-dolaron"));
+    assert.equal(boton(0).attrs["aria-label"], "Agregar al carrito: Pieza 1");
+    toca(0);
+    assert.deepEqual([enCarrito(), medidos, tienda.partes[".piece-dialog"].open], [["ED-90", "ED-1"], ["carrito_agregar"], false]);   // no abre la ficha
+    assert.deepEqual([ids.recibo.hidden, ids["recibo-texto"].textContent, ids["recibo-suma"].textContent], [false, "Agregaste $10", "2 piezas"]);   // de ED-90 no se sabe el precio: no se inventa un total
+    assert.deepEqual([boton(0).attrs["data-dentro"], boton(0).attrs["aria-label"]], ["true", "En carrito: Pieza 1. Ver carrito"]);
+    toca(1);
+    ids["recibo-deshacer"].listeners.click();
+    assert.deepEqual(enCarrito(), ["ED-90", "ED-1"]);                         // solo quita lo último
+    assert.deepEqual([ids.recibo.hidden, ids.toast.textContent, boton(1).attrs["data-dentro"], boton(0).attrs["data-dentro"]], [true, "Cambio deshecho", "false", "true"]);
+    ids["recibo-deshacer"].listeners.click();
+    assert.deepEqual(enCarrito(), ["ED-90", "ED-1"]);                         // dos veces no quita de más
+    toca(0);
+    assert.equal(tienda.partes[".cart-dialog"].open, true);                   // ya estaba: lleva a ver el carrito
+    assert.deepEqual(enCarrito(), ["ED-90", "ED-1"]);
+    // Lleno: avisa y no agrega.
+    guardado.set("carrito-dolaron", JSON.stringify(Array.from({ length: 10 }, (_, i) => `ED-${i + 50}`)));
+    const llena = pagina(async () => ({ ok: true, json: async () => ({ piezas: [{ nombre: "Pieza 1", codigo: "ED-1", precio: 1000 }], total: 1, hay_mas: false, siguiente: null }) }), { cabecera: ids,
+      contexto: { localStorage: { getItem: (k) => guardado.get(k) ?? null, setItem: (k, v) => guardado.set(k, v) } } });
+    await tick();
+    llena.partes[".catalog-grid"].children[0].children[2].listeners.click({ stopPropagation() {} });
+    assert.equal(ids["sheet-lleno"].open, true);
+    assert.equal(enCarrito().length, 10);
+    assert.ok(!enCarrito().includes("ED-1"));
+  }
 
   // El carrito del sitio es copia del del portal (app/public/carrito.js): mismas reglas, mismo tope, misma clave y el mismo ?carrito=.
   const portal = await import(require("node:url").pathToFileURL(join(__dirname, "../app/public/carrito.js")).href);
@@ -747,5 +909,5 @@ const tick = () => new Promise((r) => setImmediate(r));
     return { ok: true, json: async () => ({ piezas: c === "ED-1" ? [{ codigo: "ED-1", nombre: "A", precio: 100 }] : [] }) };
   };
   assert.deepEqual(await piezasDe(["ED-1", "ED-2", "ED-3", "ED-4"], "https://dolarones.eldolaron.com", pedirFalso), await portal.piezasDe(["ED-1", "ED-2", "ED-3", "ED-4"], pedirFalso));
-  console.log("Validated catalog prices in centavos, WhatsApp text, development-only API override, search, ficha (Comprar ya, Agregar al carrito, ¿Dudas?), carrito (hoja, revisión, ?carrito= del portal), cards (Lo quiero button, stamp only with ultima), retry, size and timeout");
+  console.log("Validated catalog prices in centavos, WhatsApp text, development-only API override, search, ficha (Comprar ya, Agregar al carrito, ¿Dudas?), carrito (hoja, revisión, ?carrito= del portal), cards (Lo quiero button, stamp only with ultima), retry, size and timeout, carousel picks (duo, $100, half price), promo on/off, bounded store search, card add with undo and full cart");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

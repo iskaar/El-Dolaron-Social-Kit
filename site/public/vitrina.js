@@ -54,7 +54,7 @@
   }
   // «2026-12-31» → «31 de dic»
   const MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-  const diaCorto = (iso) => { const [, m, d] = iso.split("-"); return `${Number(d)} ${MES[Number(m) - 1]}`; };
+  const diaCorto = (iso) => { const [, m, d] = iso.split("-"); return `${Number(d)} de ${MES[Number(m) - 1]}`; };
 
   // Pinta las promos vigentes: la primera en la franja y en el primer cartel; todas en la hoja «Promos». Con la lista vacía no queda rastro de ninguna.
   function pintarPromos(promos, doc = document) {
