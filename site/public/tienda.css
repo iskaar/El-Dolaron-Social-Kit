@@ -333,6 +333,7 @@ section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
 @media (max-width: 760px) { .chips-para { gap: 6px; } .chips-para .chip { flex: 1 0 auto; padding-inline: 6px; } }
 
 .catalog-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 21px 19px; }
+#catalogo[aria-busy="true"] .catalog-grid:empty { min-height: 100svh; }   /* aparta el lugar antes de las tarjetas fantasma: lo de abajo no salta */
 @media (min-width: 1600px) { .catalog-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 @media (max-width: 1100px) { .catalog-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 21px 16px; } }
 @media (max-width: 900px) { .catalog-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -580,6 +581,8 @@ div.sheet-empty { display: grid; gap: 14px; justify-items: start; }
 .promo-vigencia { font-weight: 700; }
 .promo-tarjeta .btn { margin-top: 14px; min-height: 44px; font-size: .875rem; }
 .promo-tarjeta :focus-visible { outline-color: var(--yellow); }
+
+#dolarones:has(#card-face-back:not([hidden])) .solo-visita { display: none; }   /* ya entró */
 
 /* Hojas de ayuda y de socio */
 .info-card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

@@ -29,7 +29,7 @@
   <link rel="preload" href="assets/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="tienda.css">
-  <noscript><style>.vitrina-pie, .cartel .btn, .barra .controles, .barra-filtros { display: none !important; }</style></noscript>
+  <noscript><style>.vitrina-pie, .cartel .btn, .barra .controles, .barra-filtros { display: none !important; } #catalogo .catalog-grid { min-height: 0; }</style></noscript>
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -65,9 +65,9 @@
   </script>
   <script src="motion.js" defer></script>
   <script src="vitrina.js" defer></script>
+  <script src="hojas.js" defer></script>
   <script src="catalogo.js" defer></script>
   <script src="socio.js" defer></script>
-  <script src="hojas.js" defer></script>
 </head>
 <body class="home-page">
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">
@@ -259,7 +259,7 @@
     </section>
 
     <!-- 4. CATÁLOGO -->
-    <section id="catalogo" class="catalog-section wrap" aria-labelledby="catalogo-title">
+    <section id="catalogo" class="catalog-section wrap" aria-labelledby="catalogo-title" aria-busy="true">
       <header class="barra" id="barra-catalogo">
         <div class="barra-titulo">
           <h2 id="catalogo-title" tabindex="-1">Hallazgos</h2><svg width="26" height="26" aria-hidden="true" class="rayos"><use href="#ico-rays"/></svg>
@@ -405,7 +405,7 @@
             <svg width="64" height="64" aria-hidden="true"><use href="#ico-coin"/></svg>
             <div>
               <h2 id="dolarones-title" class="section-title-sm" tabindex="-1">Gana 10 Dolarones por cada $100</h2>
-              <p>Como socio, cada Dolarón vale $1 en tus compras. Registrarte es gratis.</p>
+              <p>Como socio, cada Dolarón vale $1 en tus compras. <span class="solo-visita">Registrarte es gratis.</span></p>
             </div>
           </div>
 
