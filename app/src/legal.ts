@@ -44,13 +44,16 @@
 // Version 2026-12-v13, 26 de diciembre de 2026 (Issue #731). Decision de Isaac del 26/12/2026; el mismo dia informo que el abogado la aprobo.
 // Cambio respecto a v12: solo el punto 6 ter. Un vale de una compra pagada en parte con Dolarones ya se puede pasar a la cuenta; lo abonado
 // se calcula solo sobre lo pagado en dinero. Vale completo, sin usar, vigente y 2 cada 7 dias no cambian. El aviso sigue en v3.
+// Version 2026-12-v14, 28 de diciembre de 2026 (Issue #1265). Isaac informo el 28/12/2026 que el abogado aprobo el texto.
+// Cambio respecto a v13: solo la vineta «Quien lo puede usar» del punto 7. El codigo de invitacion tambien vale en el alta de la
+// caja de cualquier tienda y no se puede agregar despues. El aviso sigue en v3.
 // OJO: el Worker sirve este texto aunque BASES_APROBADAS_VERSION no cambie (worker.ts: PORTAL_BASES_TEXTO ||= BASES).
 // Esta version se mergea junto con el PR que sube BASES_APROBADAS_VERSION, nunca antes.
 // Viven aqui y no en variables porque Cloudflare limita cada
 // variable a 5 KB. Cambiar este texto exige subir BASES_APROBADAS_VERSION.
 
 export const BASES = `BASES DEL PROGRAMA DOLARONES
-Versión 2026-12-v13, 26 de diciembre de 2026
+Versión 2026-12-v14, 28 de diciembre de 2026
 
 1. Organizador
 María Teresa Ferrusca Pérez, RFC FEPT660329TH4, con nombre comercial El Dolarón, en Jardín Hidalgo 129, Zona Centro, Soledad de Graciano Sánchez, San Luis Potosí, C.P. 78430.
@@ -115,7 +118,7 @@ Reglas del cupón:
 Todo socio puede invitar a otras personas a unirse a Dolarones. Si se cumplen las condiciones de este punto, las dos personas reciben Dolarones.
 - Código de familia y amigos. El Dolarón comparte además un código propio que admite hasta 50 registros en total. Quien se une con él recibe los 50 Dolarones de «Al unirse», pero no el premio por su compra, y nadie recibe premio por esa invitación. Si el código ya llegó a su límite, quien lo recibió puede registrarse sin él.
 - Código de invitación. Cada socio tiene en su portal un código de invitación: las letras DOL, su número de socio y una letra de verificación. Ejemplo: DOL42K.
-- Quién lo puede usar. Solo una persona que crea su membresía nueva en el portal y escribe el código al registrarse. Quien ya es socio no recibe nada por usar un código, y nadie puede usar el suyo. Cada persona se une con un código una sola vez.
+- Quién lo puede usar. Solo una persona que crea su membresía nueva, en el portal o en la caja de cualquier tienda, y da el código en ese momento: en el portal lo escribe ella y en la tienda se lo dice a quien la registra. El código no se puede agregar después. Quien ya es socio no recibe nada por usar un código, y nadie puede usar el suyo. Cada persona se une con un código una sola vez.
 - Al unirse. La persona nueva recibe 50 Dolarones. Se pueden usar desde ese momento, vencen 30 días después y se gastan como los ganados por compras, sin mínimo de ticket.
 - Premio por su compra. Cuando la persona invitada, identificada como socia, hace una compra en la que paga $150.00 o más en dinero, se liberan 25 Dolarones para ella y 25 para quien la invitó. Lo pagado con Dolarones no cuenta para ese mínimo. Si la compra es de menos, no se libera nada y el premio queda pendiente para la primera compra que sí cumpla. Cada invitación libera su premio una sola vez.
 - Esos 25 Dolarones se pueden usar a partir del día siguiente a la compra, vencen 12 meses después de ella y se gastan como los ganados por compras.

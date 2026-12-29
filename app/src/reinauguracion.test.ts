@@ -373,7 +373,7 @@ test('las bases publicadas traen el 7 ter y wrangler pide aceptar esa misma vers
   const version = /^Versión (\S+),/m.exec(BASES)![1];
   for (const archivo of ['wrangler.jsonc', 'wrangler.sandbox.jsonc'])
     assert.ok(readFileSync(archivo, 'utf8').includes(`"BASES_APROBADAS_VERSION": "${version}"`), archivo);
-  assert.equal(version, '2026-12-v13');   // v13 (#731): punto 6 ter, sobre la v12
+  assert.equal(version, '2026-12-v14');   // v14 (#1265): punto 7, código también en el alta de la tienda
   assert.ok(BASES.includes('al domingo 20 de diciembre de 2026 a las 23:59:59'));
 });
 

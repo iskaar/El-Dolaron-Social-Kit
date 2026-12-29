@@ -208,8 +208,7 @@ export const grupoDeAlta = (tienda: string) =>
 
 /**
  * #1265: el alta de la tienda acepta y muestra códigos de referido con el programa abierto y la promoción iniciada, como el portal.
- * Además pide REFERIDOS_EN_TIENDA='si': las bases publicadas (punto 7) todavía dicen que el código solo vale en el portal, así que
- * en producción queda apagado hasta que el abogado apruebe la línea nueva (decisión de Isaac, 28/12/2026).
+ * Además pide REFERIDOS_EN_TIENDA='si', el interruptor propio de la tienda (bases v14, punto 7).
  */
 export const referidosEnCaja = (env: Env) => env.REFERIDOS_EN_TIENDA === 'si' && programaActivo(env) && promocionIniciada(env, new Date());
 

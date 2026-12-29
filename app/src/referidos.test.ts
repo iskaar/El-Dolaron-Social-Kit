@@ -413,7 +413,7 @@ test('con los referidos cerrados la caja no ofrece el campo, rechaza el código 
     assert.equal((await altaTienda(p, 2)).cuerpo.invitacion, null);
     Object.assign(p.env, { REFERIDOS_ABIERTO: 'si' });
     assert.equal((await p.pedir('/api/socios/legal')).cuerpo.referidos, true);
-    // El portal abierto no basta: sin REFERIDOS_EN_TIENDA la tienda sigue sin código (bases, punto 7).
+    // El portal abierto no basta: sin REFERIDOS_EN_TIENDA la tienda sigue sin código.
     Object.assign(p.env, { REFERIDOS_EN_TIENDA: '' });
     assert.equal((await p.pedir('/api/socios/legal')).cuerpo.referidos, false);
     assert.equal((await altaTienda(p, 3, codigoReferido(1))).status, 400);
