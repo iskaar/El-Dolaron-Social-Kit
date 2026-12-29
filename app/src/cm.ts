@@ -15,6 +15,7 @@ import { claveMetaTienda } from '../public/reportes-resumen.js';
 import { claveDiasApartado, diasApartadoBase } from './pedidos.ts';
 import { rutaDescripciones } from './descripciones.ts';
 import { muestraFotosOficiales } from './imagenes-upc.ts';
+import { rutaAnuncios } from './anuncios.ts';
 
 const json = (cuerpo: unknown, status = 200, extra: Record<string, string> = {}) =>
   new Response(JSON.stringify(cuerpo), {
@@ -826,6 +827,7 @@ export async function rutaCm(
     return await agregarBanda(request, env, envBase, correo);
   }
   if (/^\/api\/cm\/descripciones(?:\/|$)/.test(url.pathname)) return await rutaDescripciones(request, env, correo);   // #723: descripción por pieza
+  if (/^\/api\/cm\/anuncio(?:\/|$)/.test(url.pathname)) return await rutaAnuncios(request, env, url, correo);   // #777: anuncio de una promoción
   if (url.pathname === '/api/cm/foto-oficial/muestra' && request.method === 'GET') return json(await muestraFotosOficiales(env));   // #513
   if (url.pathname === '/api/cm/historial' && request.method === 'GET') {
     const historialListo = await env.DB.prepare('select 1 from config_historial limit 0').first().then(() => true, () => false);

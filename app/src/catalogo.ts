@@ -13,6 +13,7 @@ import { TALLAS } from '../public/tallas.js';
 import { PUBLICABLE_SIN_EXISTENCIA } from './mercadolibre.ts';
 import { TIENDAS, TIENDA_CENTRAL, esTienda } from './cuentas.ts';
 import { EN_CAJA_PUBLICADA, cajasPublicas } from './mayoreo.ts';
+import { promocionPublica } from './anuncios.ts';
 import { COLUMNAS_FOTO, OFICIAL_PRIMERO, abrirFoto, type FotosDePieza } from './foto-oficial.ts';
 import { sinAcentosSql, coincidenPalabras, registrarBusqueda } from './busqueda.ts';
 
@@ -336,7 +337,8 @@ export async function catalogoPublico(request: Request, env: Env, url: URL): Pro
   const esDestacados = pathname === '/api/catalogo/destacados';
   const esEvento = pathname === '/api/catalogo/evento';
   const esCajas = pathname === '/api/catalogo/cajas';   // #1134: cajas de mayoreo con su manifiesto
-  if (pathname !== '/api/catalogo' && !esFoto && !esRecorte && !esPortada && !esDestacados && !esEvento && !esCajas) return null;
+  const esPromocion = pathname === '/api/catalogo/promocion';   // #777: el anuncio de la promoción de hoy (solo texto: ningún precio cambia)
+  if (pathname !== '/api/catalogo' && !esFoto && !esRecorte && !esPortada && !esDestacados && !esEvento && !esCajas && !esPromocion) return null;
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   if (esEvento) {
     return request.method === 'POST' ? evento(request, env) : json({ error: 'Método no permitido.' }, 405, { allow: 'POST, OPTIONS' });
@@ -350,6 +352,8 @@ export async function catalogoPublico(request: Request, env: Env, url: URL): Pro
     if (esRecorte) return await foto(env, pathname.slice('/api/catalogo/recorte/'.length), 'recorte');
     // 60 s y no 300: una caja se vende entera, así que no debe seguir anunciada cinco minutos.
     if (esCajas) return json({ cajas: await cajasPublicas(env, url.origin) }, 200, { 'cache-control': 'public, max-age=60' });
+    // También 60 s: al quitarlo en /cm deja de salir en un minuto.
+    if (esPromocion) return json({ promocion: await promocionPublica(env) }, 200, { 'cache-control': 'public, max-age=60' });
     return esDestacados ? await destacados(env, url) : await listar(env, url, request.headers.get('origin'));
   } catch {
     return json({ error: 'Servicio no disponible.' }, 503);

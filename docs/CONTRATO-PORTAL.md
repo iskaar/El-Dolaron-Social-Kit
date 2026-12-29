@@ -89,6 +89,26 @@ Con `pago_tarjeta` en `true`, el mismo resumen de un paso (arriba) gana **«Paga
 
 `/api/catalogo/foto/<codigo>` sigue sirviendo la foto de una pieza **apartada** (stock 0, pedido en `apartado`) para que «Mis apartados» la muestre; una pieza sin existencia y sin pedido abierto sigue en 404.
 
+### Anuncio de una promoción — #777
+
+Gerencia lo escribe una vez en `/cm` › «Anuncio de promoción» (tabla `anuncios_promocion`, migración 150) y de ahí salen el aviso de eldolaron.com (`site/public/promo.js`) y el del portal (`#aviso-promo`). **Es solo el anuncio:** precios, descuentos, cupones, apartados, Dolarones y las respuestas del asistente no leen esa tabla.
+
+`GET /api/catalogo/promocion`: sin sesión, solo lectura, mismo CORS que el catálogo, `Cache-Control: public, max-age=60`. Contesta el anuncio de hoy, o `{ "promocion": null }`:
+
+```json
+{ "promocion": {
+  "titulo": "…", "oferta": "…", "condiciones": "…",
+  "desde": "AAAA-MM-DD", "hasta": "AAAA-MM-DD",
+  "enlace": { "categoria": "ropa", "texto": "Ver ropa y calzado", "url": "https://eldolaron.com/?categoria=ropa#catalogo" }
+} }
+```
+
+- `desde` y `hasta` son días de la tienda (UTC-6), los dos incluidos. `enlace` es `null` si no lleva; con `categoria: null` lleva a todo el catálogo (`https://eldolaron.com/#catalogo`). Nunca trae otra dirección: sale de una lista cerrada (`app/public/anuncio.js`).
+- Los tres textos son texto plano en un renglón, sin `<` ni `>` (32, 90 y 400 letras como máximo). Quien los pinte usa `textContent`.
+- No trae id, autor, versión ni anuncios programados. Si falla (503) o no existe (404), el sitio y el portal no enseñan nada.
+- Solo uno a la vez: el servidor rechaza (409) el que toque un día ya ocupado. Quitarlo surte efecto en la siguiente consulta; con la caché, en un minuto. Una página que ya estaba abierta lo revisa al volver a ella.
+- `/api/cm/anuncio` (solo gerencia): `GET` los últimos 20; `POST {id, …}` publica (repetir el mismo `id` no publica dos); `PUT /<id> {version, …}` cambia uno vigente o programado; `POST /<id>/quitar` lo quita. Quién y cuándo queda en la fila y en el historial de `/cm`.
+
 ### Ya pagué — #670 (B2 de #643)
 
 El socio transfiere y reporta su pago desde «Mis apartados» o desde la confirmación de apartar. **El reporte no da el pedido por pagado**: la tienda lo acepta registrando el abono en `/pedidos` (el mismo batch cierra el reporte como `aceptado`, `moverPaquete`) o lo rechaza con motivo (el socio lo ve en `pago_reportado` y puede mandar otro). Mientras hay un pendiente, el cron no vence el apartado y no se puede cancelar desde el portal.
