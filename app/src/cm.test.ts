@@ -178,6 +178,23 @@ test('validación tipada, persistencia en todos los dominios y atomicidad', asyn
   assert.equal(actual.cuerpo.config.tipo_cambio, '1925');
 });
 
+test('portada en publicaciones vivas de ML (#894): apagada por omisión, solo la cambia un dueño y la pieza de prueba debe existir', async () => {
+  const t = tienda();
+  const { omisiones } = (await t.pedir('/api/cm', undefined, 'GET')).cuerpo;
+  assert.deepEqual([omisiones.ml_portada_viva_activo, omisiones.ml_portada_viva_solo], ['0', '']);
+  t.db.prepare("insert into usuarios (correo, nombre, roles, activo, creado_en, actualizado_en) values ('equipo@prueba.mx', 'Equipo', 'caja,capturista', 1, '', '')").run();
+  t.env.DEV_USUARIO = 'equipo@prueba.mx';
+  assert.equal((await t.pedir('/api/cm', { config: { ml_portada_viva_activo: '1' } }, 'PUT')).status, 403);
+  t.env.DEV_USUARIO = DUENO;
+  for (const mal of [{ ml_portada_viva_activo: 'si' }, { ml_portada_viva_solo: 'MLM123' }, { ml_portada_viva_solo: 'ED-999999' }, { ml_portada_viva_solo: null }]) {
+    assert.equal((await t.pedir('/api/cm', { config: mal }, 'PUT')).status, 400, JSON.stringify(mal));
+  }
+  assert.equal(t.db.prepare("select count(*) n from config where clave like 'ml_portada_viva%'").get()?.n, 0);
+  const r = await t.pedir('/api/cm', { config: { ml_portada_viva_activo: true, ml_portada_viva_solo: ' ed-000001 ' } }, 'PUT');
+  assert.deepEqual([r.status, r.cuerpo.config.ml_portada_viva_activo, r.cuerpo.config.ml_portada_viva_solo], [200, '1', 'ED-000001']);
+  assert.equal((await t.pedir('/api/cm', { config: { ml_portada_viva_solo: '' } }, 'PUT')).cuerpo.config.ml_portada_viva_solo, '');
+});
+
 test('overrides en vivo de env funcionan de extremo a extremo y no tocan secretos', async () => {
   const t = tienda();
   t.env.VALES_ABIERTOS = 'si';

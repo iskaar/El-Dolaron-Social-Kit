@@ -829,6 +829,23 @@ test('portadas (#1064): la cola prioriza mercancía general con stock >= 3 sin p
   } finally { t.db.close(); }
 });
 
+test('portadas (#894): primero lo que ya está a la venta en ML y ML marcó por la foto o espera corregir, aunque sea lo más barato', async () => {
+  const t = await preparar(6, { portadas_activo: '1', portadas_tope_diario: '2' });
+  t.db.prepare("update productos set categoria='hogar', existencia_confirmada_en='2026-11-01T00:00:00.000Z' where id in (?, ?)").run(uuid(0), uuid(1));   // las que hasta hoy iban primero
+  const publicar = (i: number, estado: string, sub: string, tags: string) => t.db.prepare(`insert into ml_publicaciones (producto_id, ml_item_id, estado, sub_status, tags, actualizado_en)
+    values (?, ?, ?, ?, ?, '')`).run(uuid(i), `MLM${i}`, estado, sub, tags);
+  publicar(2, 'activa', 'warning', '["good_quality_thumbnail"]');   // sin marca que esconda ni foto mala
+  publicar(3, 'pausada', '', '["poor_quality_thumbnail"]');         // no está a la venta
+  publicar(4, 'activa', '', '["brand_verified","poor_quality_thumbnail"]');
+  publicar(5, 'activa', 'warning,waiting_for_patch', '[]');
+  const d = dependencias();
+  try {
+    await procesarPortadas(t.env, d.deps);
+    assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => fila(t, uuid(i)).portada_estado), [null, null, null, null, 'revisar', 'revisar']);
+    assert.equal(d.llamadas.generar.length, 2, 'el tope no cambia');
+  } finally { t.db.close(); }
+});
+
 test('portadas (#1064): mejorarFotoOficial sube copia 1200 de Target o reencola a IA sin volver a marcar oficial', async (t0) => {
   const origFetch = globalThis.fetch;
   t0.after(() => { globalThis.fetch = origFetch; });

@@ -276,6 +276,7 @@ que cumplen todo; lo que no cumple sale en una lista de «qué le falta».
   de catálogo) como requisito. La cuenta tiene pocas ventas y cada cancelación pesa en la reputación.
 - **Avance implementado (#1064, 08/12/2026):**
   - **Portadas híbridas (Ruta 3)** en `app/src/portadas.ts`: revisor de Claude calibrado (no rechaza fondo blanco/sombra/encuadre), cola priorizada hacia mercancía general `stock ≥ 3` sin publicar en ML, búsqueda vía Google Search (`paginasParaImagen`) + validación con Claude para marcas propias/genéricas (respaldo con Gemini IA para marcas con licencia o cuando Google falla) y mejora/reencolado automático de fotos `oficial` `< 500 px`.
+  - **Portada en publicaciones vivas (#894)** en `app/src/ml-portada-viva.ts`: apagada por omisión; las marcadas por la foto van primero, también en la cola que genera portadas.
   - **Publicador en lote** en `/mercadolibre` (`POST /api/ml/lote/vista` y `POST /api/ml/lote/publicar`): vista previa y publicación controlada por gerencia (precio mínimo editable, default $100; tope 1–15), sin despausar pausadas, con catálogo exacto por UPC (`product_identifier` + `buy_box − 20 %`), validación previa `POST /items/validate` (#557), y rechazo limpio sin inventar atributos.
 
 ## Proyecto 4: precio más exacto (implementado, #1067)
