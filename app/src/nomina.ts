@@ -10,9 +10,10 @@ import { pagadoCon, tienePagadoCon } from './dinero.ts';
 import { hashPin } from './dolarones.ts';
 import { historialConfig } from './cm.ts';
 import { vendedoras, esVendedora } from './cajeros.ts';
-import { anotarDia, configReloj } from './nomina-reloj.ts';
+import { anotarDia } from './nomina-reloj.ts';
 import { calendarioNomina } from './nomina-calendario.ts';
-import { festivoDe, marcaCerrada, MARCAS } from '../public/nomina-reglas.js';
+import { contarAsistencia, primerDia, reciboPago, type PersonaNomina } from './nomina-recibo.ts';
+import { sumarDias } from '../public/graficas.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PIN_INTENTOS = 5;
@@ -84,6 +85,10 @@ export async function rutaNomina(request: Request, env: Env, url: URL, correo: s
   }
   const periodo = /^\/api\/nomina\/([^/]+)\/periodo$/.exec(url.pathname);
   if (periodo && UUID.test(periodo[1]) && request.method === 'GET') return resumenPeriodo(env, periodo[1]);
+  const impreso = /^\/api\/nomina\/([^/]+)\/recibo$/.exec(url.pathname);
+  if (impreso && UUID.test(impreso[1]) && request.method === 'GET') {
+    return await oculta(env, impreso[1], gerencia) ? NO_ESTA() : recibo(env, impreso[1], url.searchParams.get('pago') ?? '');
+  }
   if (request.method === 'GET' && url.pathname === '/api/nomina/calendario') return calendarioNomina(url, env, Date.now(), gerencia);   // #816
   if (request.method === 'PUT' && url.pathname === '/api/nomina/dias/tienda') return anotarTienda(request, env, correo);   // #1263: solo gerencia (cuentas.ts)
   if (request.method === 'PUT' && url.pathname === '/api/nomina/dias') {   // #816: marca de un día del calendario
@@ -265,55 +270,25 @@ async function guardarEmpleado(request: Request, env: Env, id: string): Promise<
 
 async function resumenPeriodo(env: Env, empleadoId: string): Promise<Response> {
   const empleado = await env.DB.prepare('select id, dias, hora_entrada, creado_en from empleados where id = ? and activo = 1')
-    .bind(empleadoId).first<{ id: string; dias: string; hora_entrada: string | null; creado_en: string }>();
+    .bind(empleadoId).first<PersonaNomina>();
   if (!empleado) return json({ error: 'Empleado no encontrado.' }, 404);
   const config = await configNomina(env);
   const pago = await env.DB.prepare(`select fecha from nomina_movimientos where empleado_id=? and tipo='pago'
     order by creado_en desc limit 1`).bind(empleadoId).first<{ fecha: string }>();
-  const creadoMs = Date.parse(empleado.creado_en);
-  const desde = pago?.fecha ?? (Number.isNaN(creadoMs) ? (empleado.creado_en.slice(0, 10) || hoyTienda()) : hoyTienda(creadoMs));
+  const desde = pago?.fecha ?? primerDia(empleado.creado_en);
   const hasta = hoyTienda();
-  const inicio = new Date(`${desde}T12:00:00Z`);
-  if (pago) inicio.setUTCDate(inicio.getUTCDate() + 1);
-  const dias: number[] = JSON.parse(empleado.dias);
-  const { results: asistencias } = await env.DB.prepare(
-    'select fecha, entrada from asistencias where empleado_id=? and fecha>? and fecha<=?',
-  ).bind(empleadoId, pago?.fecha ?? new Date(inicio.getTime() - 86400_000).toISOString().slice(0, 10), hasta)
-    .all<{ fecha: string; entrada: string }>();
-  const marcadas = new Map(asistencias.map((a) => [a.fecha, a.entrada]));
-  // #816: lo anotado en el calendario y lo que cerró el reloj. Sin nada de eso (reloj apagado), un día asignado sin entrada es falta, como siempre.
-  const reloj = await configReloj(env);
-  const { results: anotados } = await env.DB.prepare(
-    `select fecha, marca, asignado, 1 as cerrado from nomina_cierres where empleado_id = ?1 and fecha between ?2 and ?3
-     union all select fecha, marca, 0, 0 from nomina_dias d where empleado_id = ?1 and fecha between ?2 and ?3
-       and not exists (select 1 from nomina_cierres c where c.empleado_id = d.empleado_id and c.fecha = d.fecha)`,
-  ).bind(empleadoId, inicio.toISOString().slice(0, 10), hasta).all<{ fecha: string; marca: keyof typeof MARCAS; asignado: number; cerrado: number }>();
-  const calendario = new Map(anotados.map((a) => [a.fecha, a]));
-  const esFalta = (dia: string, asignado: boolean) => {
-    const a = calendario.get(dia);
-    if (a) return MARCAS[a.cerrado ? marcaCerrada({ marca: a.marca, asignado: a.asignado === 1, festivo: !!festivoDe(dia), entrada: false }) as keyof typeof MARCAS : a.marca].falta;
-    return asignado && !(reloj.desde && !reloj.checador && dia >= reloj.desde);   // el reloj encendido todavía no lo cierra: no es falta
-  };
-  let faltas = 0;
-  let retardos = 0;
-  for (let fecha = inicio; ; fecha.setUTCDate(fecha.getUTCDate() + 1)) {
-    const dia = fecha.toISOString().slice(0, 10);
-    if (dia > hasta) break;
-    const asignado = dias.includes(fecha.getUTCDay());
-    const entrada = marcadas.get(dia);
-    if (!entrada) { if (esFalta(dia, asignado)) faltas++; }
-    else if (asignado) {
-      if (empleado.hora_entrada) {
-        const hora = new Date(Date.parse(entrada) - 6 * 3600_000).toISOString().slice(11, 16);
-        const minutos = (Number(hora.slice(0, 2)) * 60) + Number(hora.slice(3));
-        const esperada = Number(empleado.hora_entrada.slice(0, 2)) * 60 + Number(empleado.hora_entrada.slice(3));
-        if (minutos > esperada + config.tolerancia_minutos) retardos++;
-      }
-    }
-  }
+  const asistencia = await contarAsistencia(env, empleado, pago ? sumarDias(desde, 1) : desde, hasta, config.tolerancia_minutos);
+  const faltas = asistencia.faltas.length, { retardos } = asistencia;
   const bonoSugerido = config.checador_activo && faltas <= config.faltas_permitidas
     && retardos <= config.retardos_permitidos ? config.bono_centavos : 0;
   return json({ desde, hasta, faltas, retardos, bono_sugerido: bonoSugerido });
+}
+
+/** #816: lo que se imprime al pagar. También el de una baja, que ve solo gerencia. */
+async function recibo(env: Env, empleadoId: string, pagoId: string): Promise<Response> {
+  const empleado = await env.DB.prepare('select id, dias, hora_entrada, creado_en from empleados where id = ?').bind(empleadoId).first<PersonaNomina>();
+  const datos = empleado && await reciboPago(env, empleado, pagoId, (await configNomina(env)).tolerancia_minutos);
+  return datos ? json(datos) : json({ error: 'Pago no encontrado.' }, 404);
 }
 
 async function registrarMovimiento(request: Request, env: Env, correo: string, tienda: string, gerencia: boolean): Promise<Response> {
