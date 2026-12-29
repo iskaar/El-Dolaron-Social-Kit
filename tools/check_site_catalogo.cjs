@@ -116,7 +116,7 @@ assert.equal(promoVigente("2026-12-22", "2026-12-31", NOCHE_21), false);
 for (const mala of [null, "", "31/12/2026"]) assert.equal(promoVigente(null, mala, NOCHE_21), false);
 
 // Vitrina (#1306): qué piezas salen en cada cartel del carrusel.
-const { elegirDuo, repartir, promoDeFila, pintarPromos } = require("../site/public/vitrina.js");
+const { elegirDuo, repartir, promoDeFila, partirOferta, pintarPromos } = require("../site/public/vitrina.js");
 {
   const p = (codigo, precio, mas = {}) => ({ codigo, nombre: `Pieza ${codigo}`, categoria: "hogar", precio, tiendas: ["Soledad"], recorte: `https://x/${codigo}.webp`, ...mas });
   const J = { categoria: "juguetes" }, codigos = (r) => r && r.piezas.map((x) => x.codigo).join("+");
@@ -144,26 +144,33 @@ const { elegirDuo, repartir, promoDeFila, pintarPromos } = require("../site/publ
 // Promos (#1200, #1306): la franja, el cartel, el botón de «Explorar» y la hoja salen de la misma promo vigente; sin una, no queda rastro de ninguna.
 {
   const HOY = Date.UTC(2026, 11, 21, 18);
-  const nodo = () => ({ hidden: null, textContent: "", hijos: [], attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, append(...x) { this.hijos.push(...x); }, replaceChildren(...x) { this.hijos = x; } });
-  // Una fila como las de #promo-ledger. Datos inventados para la prueba.
-  const fila = (desde, hasta) => ({ getAttribute: (k) => ({ "data-desde": desde, "data-hasta": hasta })[k],
-    querySelector: (k) => ({ h3: { textContent: " Prueba " }, ".promo-metric": { textContent: "9%" }, ".promo-stamp > span": { textContent: "de prueba" }, ".promo-copy p": { textContent: "Condición." } })[k] || null });
+  const nodo = (textContent = "") => ({ hidden: null, textContent, hijos: [], attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; }, append(...x) { this.hijos.push(...x); }, replaceChildren(...x) { this.hijos = x; } });
+  // Las dos formas de una fila: escrita a mano en index.html y la que arma promo.js (#777). Datos inventados para la prueba.
+  const fila = (desde, hasta, partes, parrafos) => ({ getAttribute: (k) => ({ "data-desde": desde, "data-hasta": hasta })[k], querySelector: (k) => (partes[k] ? Object.assign(nodo(partes[k]), { attrs: { href: "?categoria=ropa#catalogo" } }) : null), querySelectorAll: () => parrafos.map(nodo) });
+  const aMano = (desde, hasta) => fila(desde, hasta, { h3: " Prueba ", ".promo-metric": "9%", ".promo-stamp > span": "de prueba" }, ["Condición."]);
+  const deCm = (desde, hasta, oferta = "9% de prueba") => fila(desde, hasta, { h3: "Prueba", ".promo-metric": "31 dic", ".promo-stamp > span": "Último día", ".promo-copy strong": oferta, "a.promo-link": "Ver ropa y calzado →" }, [oferta, "Condición."]);
   const pintar = (...filas) => {
     const nodos = {}, por = (id) => (nodos[id] ||= nodo());
-    pintarPromos(filas.map(promoDeFila).filter((x) => promoVigente(x.desde, x.hasta, HOY)), { getElementById: por, querySelector: () => por("cartel"), createElement: nodo });
-    return { nodos, ocultos: ["strip-promo", "cartel", "explorar-promos"].map((id) => nodos[id].hidden), filas: nodos["promo-ledger"].hijos.length };
+    pintarPromos(filas.map(promoDeFila).filter((x) => promoVigente(x.desde, x.hasta, HOY)), { getElementById: por, querySelector: () => por("cartel"), createElement: () => nodo() });
+    return { nodos, ocultos: ["strip-promo", "cartel", "promos-tab"].map((id) => nodos[id].hidden), tarjetas: nodos["promo-tarjetas"].hijos };
   };
-  const nada = { ocultos: [true, true, true], filas: 0 };
-  for (const caso of [[], [fila("2026-12-01", "2026-12-20")], [fila("2026-12-22", "2026-12-31")], [fila("2026-12-01", null)]]) {   // ninguna, vencida, futura y sin fecha de fin
-    const { ocultos, filas, nodos } = pintar(...caso);
-    assert.deepEqual({ ocultos, filas }, nada);
-    assert.ok(!nodos["cartel-promo-titulo"]);
+  for (const hacer of [aMano, deCm]) {
+    for (const caso of [[], [hacer("2026-12-01", "2026-12-20")], [hacer("2026-12-22", "2026-12-31")], [hacer("2026-12-01", null)]]) {   // ninguna, vencida, futura y sin fecha de fin
+      const { ocultos, tarjetas, nodos } = pintar(...caso);
+      assert.deepEqual([ocultos, tarjetas.length, nodos["strip-envio"].hidden], [[true, true, true], 0, false]);
+      assert.ok(!nodos["cartel-promo-titulo"]);
+    }
+    const { ocultos, tarjetas, nodos } = pintar(hacer("2026-12-01", "2026-12-20"), hacer("2026-12-01", "2026-12-31"));
+    assert.deepEqual([ocultos, tarjetas.length], [[false, false, false], 1]);
+    assert.deepEqual(["strip-promo-titulo", "strip-promo-hasta", "cartel-promo-titulo", "cartel-promo-cifra", "cartel-promo-dato"].map((id) => nodos[id].textContent), ["Prueba", "hasta el 31 de dic", "Prueba", "9%", "de prueba"]);
+    assert.deepEqual(tarjetas[0].hijos.map((n) => n.textContent), ["Prueba", "9%", "de prueba", "Condición.", "Hasta el 31 de dic.", ...(hacer === deCm ? ["Ver ropa y calzado"] : [])]);
   }
-  const { ocultos, filas, nodos } = pintar(fila("2026-12-01", "2026-12-20"), fila("2026-12-01", "2026-12-31"));
-  assert.deepEqual({ ocultos, filas }, { ocultos: [false, false, false], filas: 1 });
-  assert.deepEqual(["strip-promo-titulo", "strip-promo-hasta", "cartel-promo-titulo", "cartel-promo-cifra", "cartel-promo-dato"].map((id) => nodos[id].textContent), ["Prueba", "hasta el 31 de dic", "Prueba", "9%", "de prueba"]);
-  // La página publicada no trae ninguna promo escrita de más: todo lo que haya en #promo-ledger lleva fecha de fin.
+  // La cifra va en grande solo si la oferta empieza con ella; nunca se cambia el orden de lo que se escribió.
+  assert.deepEqual(["20% en ropa", "2x1 en juguetes", "$50 cualquier taza", "3 piezas por $100", "Hasta 20% en ropa", "Llévate una taza"].map(partirOferta),
+    [["20%", "en ropa"], ["2x1", "en juguetes"], ["$50", "cualquier taza"], ["", "3 piezas por $100"], ["", "Hasta 20% en ropa"], ["", "Llévate una taza"]]);
+  // Lo que promo.js (#777) busca en la página sigue ahí, y ninguna fila publicada va sin fecha de fin.
   const html = require("node:fs").readFileSync(`${__dirname}/../site/public/index.html`, "utf8").replace(/<!--[\s\S]*?-->/g, "");
+  for (const algo of ['class="promo-ledger"', 'id="promos-tab"', '<dialog class="sheet-dialog" id="promos-drawer"', 'id="strip-promo"', 'id="strip-envio"', 'id="strip-promo-titulo"', 'id="strip-promo-hasta"']) assert.ok(html.includes(algo), algo);
   for (const f of html.match(/<li class="promo-row"[^>]*>/g) || []) assert.match(f, /data-hasta="\d{4}-\d{2}-\d{2}"/);
 }
 

@@ -141,8 +141,7 @@ section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
   .cart-bag-btn { margin-right: -8px; }
   .search-box { grid-area: 2 / 1 / 3 / 3; }
   .search-pill { padding: 0 2px 0 15px; }
-  .search-pill input { height: 42px; }
-  .search-go { height: 42px; }
+  .search-pill input { height: 44px; }
   .search-suggest { width: 100%; max-height: 54dvh; }
   .sin-barra .search-box { margin-right: 52px; }
   .sin-barra .search-suggest { width: calc(100% + 52px); }
@@ -263,9 +262,10 @@ section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
   #cartel-promo-dato { font-size: clamp(.8125rem, 3.7vw, 1.25rem); }
   .cartel-promo .btn { margin-top: 12px; }
   .vitrina-pie { justify-content: space-between; gap: 2px; min-height: 45px; margin-inline: -8px; padding-top: 1px; }
-  .vitrina-paso { width: 36px; }
+  .vitrina-paso { position: relative; width: 36px; }
+  .vitrina-paso::before { content: ""; position: absolute; inset: 0 -8px; }   /* 44 px o más para el dedo */
   .vitrina-pestanas { flex: 1; justify-content: space-around; gap: 6px; }
-  .vitrina-pestanas button { padding: 0 3px; font-size: clamp(.75rem, 3.4vw, .875rem); letter-spacing: -.02em; }
+  .vitrina-pestanas button { min-width: 44px; padding: 0 3px; font-size: clamp(.75rem, 3.4vw, .875rem); letter-spacing: -.02em; }
   .vitrina-pestanas button[aria-pressed="true"]::after { right: 3px; bottom: 4px; left: 3px; }
   .vitrina-pestanas:has(:nth-child(1 of :not([hidden])) ~ :nth-child(5 of :not([hidden]))) .largo { display: none; }
 }
@@ -562,16 +562,16 @@ div.sheet-empty { display: grid; gap: 14px; justify-items: start; }
 .store-actions .link-btn { min-height: 44px; display: inline-flex; align-items: center; font-size: .9375rem; }
 
 /* Promos: solo las vigentes (vitrina.js) */
-.promo-ledger { display: grid; gap: 14px; }
-.promo-row { position: relative; isolation: isolate; overflow: hidden; display: grid; justify-items: start; padding: 18px 20px 19px; border-radius: 17px; background: var(--navy-deep); color: var(--white); }
-.promo-row::before { content: ""; position: absolute; right: -18%; bottom: -26%; z-index: -1; width: 55%; height: 100%; border-radius: 50%; background: rgb(255 255 255 / .1); }
-.promo-row h3 { font-size: 1.1875rem; font-weight: 720; letter-spacing: -.025em; }
-.promo-row .promo-metric { color: var(--yellow); font-size: 3rem; font-weight: 900; line-height: 1.05; letter-spacing: -.025em; }
-.promo-row .promo-dato { font-weight: 700; }
-.promo-row p { margin-top: 8px; font-size: .9375rem; }
-.promo-row .promo-vigencia { font-weight: 700; }
-.promo-row .btn { margin-top: 14px; min-height: 44px; font-size: .875rem; }
-.promo-row :focus-visible { outline-color: var(--yellow); }
+.promo-tarjetas { display: grid; gap: 14px; }
+.promo-tarjeta { position: relative; isolation: isolate; overflow: hidden; display: grid; justify-items: start; padding: 18px 20px 19px; border-radius: 17px; background: var(--navy-deep); color: var(--white); }
+.promo-tarjeta::before { content: ""; position: absolute; right: -18%; bottom: -26%; z-index: -1; width: 55%; height: 100%; border-radius: 50%; background: rgb(255 255 255 / .1); }
+.promo-tarjeta h3 { font-size: 1.1875rem; font-weight: 720; letter-spacing: -.025em; }
+.promo-cifra { color: var(--yellow); font-size: 3rem; font-weight: 900; line-height: 1.05; letter-spacing: -.025em; }
+.promo-dato { font-size: 1.125rem; font-weight: 700; line-height: 1.3; }
+.promo-tarjeta p { margin-top: 8px; font-size: .9375rem; }
+.promo-vigencia { font-weight: 700; }
+.promo-tarjeta .btn { margin-top: 14px; min-height: 44px; font-size: .875rem; }
+.promo-tarjeta :focus-visible { outline-color: var(--yellow); }
 
 /* Hojas de ayuda y de socio */
 .info-card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

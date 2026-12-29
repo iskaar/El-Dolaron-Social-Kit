@@ -1470,20 +1470,18 @@
     titulo?.focus?.({ preventScroll: true });
   }
 
-  // El título dice lo que de verdad se está viendo: búsqueda, o categoría y filtros.
+  // El título dice qué se está viendo. Con departamento basta con él (y, en ropa, para quién y talla): lo demás va en los chips de abajo.
   const titulo = root.querySelector("#catalogo-title");
   function pintarTitulo() {
     if (!titulo) return;
-    const partes = [
-      elegido.categoria && nombreCategoria(),
-      nombrePara(),
+    const partes = (elegido.categoria ? [nombreCategoria(), nombrePara(), elegido.talla && textoTalla()] : [
       elegido.banda >= 0 && BANDAS[elegido.banda][2],
       elegido.talla && textoTalla(),
       elegido.dias && "Llegó esta semana",
       elegido.mitad && "A mitad de precio o menos",
       elegido.ultima && "Última pieza",
       nombreTienda(),
-    ].filter(Boolean);
+    ]).filter(Boolean);
     titulo.textContent = busqueda ? "Resultados" : partes.join(" · ") || "Hallazgos";
     titulo.classList[partes.length || busqueda ? "remove" : "add"]("con-rayos");
   }
@@ -1937,11 +1935,25 @@
     searchInput.value = deseada;
     if (clearBtn) clearBtn.hidden = false;
   } else deseada = "";
-  // Promos (#1200, #1306): las filas vigentes del HTML, como objetos, van a la franja, al carrusel y a la hoja «Promos» (vitrina.js).
   if (V && seccionVitrina) {
-    V.pintarPromos(docAll("#promo-ledger .promo-row").map(V.promoDeFila).filter((p) => promoVigente(p.desde, p.hasta)));
     carrusel = V.carrusel(seccionVitrina);
-    carrusel.actualizar();
+    // Promos (#1200, #1306): cada fila vigente de .promo-ledger va a la franja, al carrusel y a la hoja «Promos» (vitrina.js), esté en el HTML
+    // o la agregue otro script después (#777).
+    const filasDePromo = document.querySelector(".promo-ledger");
+    for (const fila of docAll(".promo-ledger .promo-row")) if (!promoVigente(fila.getAttribute("data-desde"), fila.getAttribute("data-hasta"))) fila.remove();
+    const pintarPromos = () => {
+      V.pintarPromos(docAll(".promo-ledger .promo-row").map(V.promoDeFila).filter((p) => promoVigente(p.desde, p.hasta)));
+      carrusel.actualizar();
+    };
+    pintarPromos();
+    if (filasDePromo && typeof MutationObserver === "function") new MutationObserver(pintarPromos).observe(filasDePromo, { childList: true });
+    // «Ver ropa y calzado →»: a un filtro de esta misma página se llega sin recargarla.
+    porId("promo-tarjetas")?.addEventListener("click", (ev) => {
+      const a = ev.target.closest("a");
+      if (!a || ev.ctrlKey || ev.metaKey || ev.shiftKey || a.hash !== "#catalogo" || a.origin !== location.origin || a.pathname !== location.pathname) return;
+      ev.preventDefault();
+      verDesdeHoja((f) => Object.assign(f, filtrosDeUrl(a.search), localesDeUrl(a.search)));
+    });
     portadaLista = pintarVitrina();
   }
   pintarBarra();

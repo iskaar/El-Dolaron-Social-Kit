@@ -41,16 +41,22 @@
   }
 
   // ---- Promo ----
-  // Una promo es { titulo, cifra, dato, condiciones, desde, hasta, enlace }. Hoy sale de las filas .promo-row del HTML; quien la guarde en otro
-  // lado (#777) solo tiene que armar el mismo objeto.
+  // Una promo es { titulo, oferta, condiciones, desde, hasta, enlace: { texto, href } | null }. Sale de una fila .promo-row de .promo-ledger, da igual
+  // si se escribió a mano en index.html (cifra en .promo-metric) o si la puso promo.js con lo que se guarda en /cm (#777: la oferta va en .promo-copy strong).
   const texto = (nodo, sel) => ((nodo.querySelector(sel) || {}).textContent || "").trim();
   function promoDeFila(fila) {
-    const enlace = fila.querySelector("a.promo-link");
+    const enlace = fila.querySelector("a.promo-link"), parrafos = [...fila.querySelectorAll(".promo-copy p")].map((p) => p.textContent.trim());
+    const oferta = texto(fila, ".promo-copy strong") || [texto(fila, ".promo-metric"), texto(fila, ".promo-stamp > span")].filter(Boolean).join(" ");
     return {
-      titulo: texto(fila, "h3"), cifra: texto(fila, ".promo-metric"), dato: texto(fila, ".promo-stamp > span"), condiciones: texto(fila, ".promo-copy p"),
+      titulo: texto(fila, "h3"), oferta, condiciones: parrafos.filter((p) => p && p !== oferta).join(" "),
       desde: fila.getAttribute("data-desde") || "", hasta: fila.getAttribute("data-hasta") || "",
-      enlace: enlace ? { texto: enlace.textContent.trim(), href: enlace.getAttribute("href") } : null,
+      enlace: enlace ? { texto: enlace.textContent.replace(/→\s*$/, "").trim(), href: enlace.getAttribute("href") } : null,
     };
+  }
+  // «20% en ropa» → ["20%", "en ropa"]: la cifra va en grande solo si la oferta empieza con ella; si no, la frase queda entera.
+  function partirOferta(oferta) {
+    const [cifra] = /^(\$\d[\d.,]*|\d[\d.,]*\s*%|\d+\s*[x×]\s*\d+)(?=\s|$)/i.exec(oferta) || [""];
+    return [cifra, oferta.slice(cifra.length).trim()];
   }
   // «2026-12-31» → «31 de dic»
   const MES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
@@ -60,28 +66,28 @@
   function pintarPromos(promos, doc = document) {
     const por = (id) => doc.getElementById(id);
     const poner = (id, valor) => { const n = por(id); if (n) n.textContent = valor || ""; };
-    const primera = promos[0];
-    for (const id of ["strip-promo", "explorar-promos"]) if (por(id)) por(id).hidden = !primera;
-    const cartel = doc.querySelector('[data-cartel="promo"]');
-    if (cartel) cartel.hidden = !primera;
+    const primera = promos[0], cartel = doc.querySelector('[data-cartel="promo"]');
+    for (const n of [por("strip-promo"), por("promos-tab"), cartel]) if (n) n.hidden = !primera;
+    if (por("strip-envio")) por("strip-envio").hidden = false;   // caben los dos; en celular la promo toma su lugar (tienda.css)
     if (primera) {
+      const [cifra, resto] = partirOferta(primera.oferta);
       poner("strip-promo-titulo", primera.titulo || "Promo");
       poner("strip-promo-hasta", `hasta el ${diaCorto(primera.hasta)}`);
       poner("cartel-promo-titulo", primera.titulo);
-      poner("cartel-promo-cifra", primera.cifra);
-      poner("cartel-promo-dato", primera.dato);
+      poner("cartel-promo-cifra", cifra);
+      poner("cartel-promo-dato", resto);
       if (cartel) cartel.setAttribute("aria-label", primera.titulo || "Promo");
     }
-    const lista = por("promo-ledger");
+    const lista = por("promo-tarjetas");
     if (lista) lista.replaceChildren(...promos.map((p) => {
       const crear = (tag, clase, valor) => { const n = doc.createElement(tag); if (clase) n.className = clase; n.textContent = valor || ""; return n; };
-      const li = crear("li", "promo-row");
+      const li = crear("li", "promo-tarjeta"), [cifra, resto] = partirOferta(p.oferta);
       li.append(crear("h3", "", p.titulo));
-      if (p.cifra) li.append(crear("strong", "promo-metric", p.cifra));
-      if (p.dato) li.append(crear("span", "promo-dato", p.dato));
+      if (cifra) li.append(crear("strong", "promo-cifra", cifra));
+      if (resto) li.append(crear("span", "promo-dato", resto));
       if (p.condiciones) li.append(crear("p", "", p.condiciones));
       li.append(crear("p", "promo-vigencia", `Hasta el ${diaCorto(p.hasta)}.`));
-      if (p.enlace && p.enlace.href) { const a = crear("a", "btn btn-yellow promo-link", p.enlace.texto || "Ver más"); a.setAttribute("href", p.enlace.href); li.append(a); }
+      if (p.enlace && p.enlace.href) { const a = crear("a", "btn btn-yellow", p.enlace.texto || "Ver más"); a.setAttribute("href", p.enlace.href); li.append(a); }
       return li;
     }));
   }
@@ -125,6 +131,7 @@
     const calmado = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     const visibles = () => [...fila.children].filter((c) => !c.hidden);
     let clave = "";
+    let tocado = false;   // nadie lo ha movido: si llega una promo, abre en ella
     let destino = null;   // mientras la fila viaja hacia un cartel pedido, los de en medio no se marcan
     function marcar(cartel) {
       if (!cartel) return;
@@ -158,10 +165,11 @@
       });
     }, { passive: true });
     // El dedo o la rueda mandan: si interrumpen un viaje, vuelve a contar lo que se ve.
-    for (const gesto of ["pointerdown", "wheel", "touchstart"]) fila.addEventListener(gesto, () => { destino = null; cargarFotos(visibles()[indice() + 1]); }, { passive: true });
+    for (const gesto of ["pointerdown", "wheel", "touchstart"]) fila.addEventListener(gesto, () => { destino = null; tocado = true; cargarFotos(visibles()[indice() + 1]); }, { passive: true });
     fila.addEventListener("keydown", (ev) => {
       if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
       ev.preventDefault();
+      tocado = true;
       const teniaFoco = document.activeElement !== fila && fila.contains(document.activeElement);
       ir(indice() + (ev.key === "ArrowLeft" ? -1 : 1));
       if (teniaFoco) fila.focus({ preventScroll: true });   // el botón enfocado se quedó en el cartel anterior
@@ -169,6 +177,7 @@
     pie.addEventListener("click", (ev) => {
       const boton = ev.target.closest("button");
       if (!boton) return;
+      tocado = true;
       if (boton.dataset.paso) ir(indice() + Number(boton.dataset.paso));
       else ir(visibles().findIndex((c) => c.dataset.cartel === boton.dataset.ir));
     });
@@ -181,7 +190,7 @@
         const lista = visibles();
         for (const p of pestanas) p.hidden = !lista.some((c) => c.dataset.cartel === p.dataset.ir);
         pie.classList.toggle("una", lista.length < 2);
-        const aqui = lista.find((c) => c.dataset.cartel === clave) || lista[0];
+        const aqui = (tocado && lista.find((c) => c.dataset.cartel === clave)) || lista[0];
         if (aqui) ir(lista.indexOf(aqui), false);
       },
       inicio: () => ir(0),
@@ -189,7 +198,7 @@
     };
   }
 
-  const Vitrina = { elegirDuo, repartir, promoDeFila, pintarPromos, diaCorto, ponerPiezas, cargarFotos, carrusel };
+  const Vitrina = { elegirDuo, repartir, promoDeFila, partirOferta, pintarPromos, ponerPiezas, cargarFotos, carrusel };
   if (typeof module !== "undefined") module.exports = Vitrina;
   else globalThis.Vitrina = Vitrina;
 })();

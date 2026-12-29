@@ -104,7 +104,7 @@
   <!-- 1. FRANJA: con una promo vigente la anuncia (vitrina.js); el envío y «Cómo comprar» van siempre -->
   <div class="top-strip">
     <div class="wrap">
-      <button type="button" class="strip-btn strip-promo" id="strip-promo" data-open-sheet="sheet-promos" aria-haspopup="dialog" hidden>
+      <button type="button" class="strip-btn strip-promo" id="strip-promo" data-open-sheet="promos-drawer" aria-haspopup="dialog" hidden>
         <svg width="18" height="18" aria-hidden="true"><use href="#ico-tag"/></svg><span><strong id="strip-promo-titulo"></strong> · <span id="strip-promo-hasta"></span></span><svg width="16" height="16" aria-hidden="true"><use href="#ico-next"/></svg>
       </button>
       <button type="button" class="strip-btn strip-envio" id="strip-envio" data-open-sheet="sheet-envio" aria-haspopup="dialog">
@@ -161,7 +161,7 @@
         <article class="cartel cartel-promo" data-cartel="promo" role="group" aria-roledescription="diapositiva" aria-label="Promo" hidden>
           <div class="cartel-texto">
             <h2><span id="cartel-promo-titulo"></span><strong id="cartel-promo-cifra"></strong><span id="cartel-promo-dato"></span></h2>
-            <button type="button" class="btn btn-yellow" data-open-sheet="sheet-promos" aria-haspopup="dialog">Ver promo<svg width="20" height="20" aria-hidden="true" class="flecha"><use href="#ico-arrow"/></svg></button>
+            <button type="button" class="btn btn-yellow" data-open-sheet="promos-drawer" aria-haspopup="dialog">Ver promo<svg width="20" height="20" aria-hidden="true" class="flecha"><use href="#ico-arrow"/></svg></button>
           </div>
           <div class="cartel-zona">
             <svg class="cartel-fondo cartel-fiesta" viewBox="0 0 730 360" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
@@ -692,7 +692,7 @@
       <div class="sheet-body">
         <div class="caminos">
           <a class="camino-azul" href="?dias=7#catalogo" data-ver="semana">Esta semana</a>
-          <button type="button" class="camino-rojo" id="explorar-promos" data-open-sheet="sheet-promos" hidden>Promos</button>
+          <button type="button" class="camino-rojo" id="promos-tab" data-open-sheet="promos-drawer" hidden>Promos</button>
           <a class="camino-rojo" href="?mitad=1#catalogo" data-ver="mitad">A mitad de precio</a>
           <a class="camino-claro" href="?ultima=1#catalogo" data-ver="ultima">Últimas piezas</a>
         </div>
@@ -927,20 +927,22 @@
   </dialog>
 
   <!-- Hoja: promos -->
-  <dialog class="sheet-dialog" id="sheet-promos" aria-labelledby="promos-title">
+  <dialog class="sheet-dialog" id="promos-drawer" aria-labelledby="promos-title">
     <div class="sheet-box">
       <div class="sheet-head"><h3 id="promos-title">Promos</h3><button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button></div>
       <div class="sheet-body">
-        <!-- Sin promos vigentes no hay cartel, franja ni botón «Promos». Cada promo es una fila con data-hasta="AAAA-MM-DD"
-             (obligatorio, inclusive, hora de tienda) y data-desde opcional; las vencidas o futuras se quitan solas. La primera
-             fila vigente es la que sale en la franja y en el carrusel. vitrina.js la lee y la pinta en los tres lugares. Formato:
+        <!-- Sin promos vigentes no hay cartel, franja ni botón «Promos». .promo-ledger no se ve: guarda una fila por promo y vitrina.js
+             la pinta en los tres lugares, también si la fila llega después de cargar la página. Cada fila lleva data-hasta="AAAA-MM-DD"
+             (obligatorio, inclusive, hora de tienda) y data-desde opcional; las vencidas o futuras se quitan solas. La primera vigente
+             es la que sale en la franja y en el carrusel. Formato:
           <li class="promo-row" data-desde="AAAA-MM-DD" data-hasta="AAAA-MM-DD">
             <div class="promo-stamp"><strong class="promo-metric">Cifra</strong><span>Dato corto</span></div>
             <div class="promo-copy"><h3>Título</h3><p>Condiciones.</p></div>
           </li>
         -->
-        <ul class="promo-ledger" id="promo-ledger">
+        <ul class="promo-ledger" hidden>
         </ul>
+        <ul class="promo-tarjetas" id="promo-tarjetas"></ul>
       </div>
     </div>
   </dialog>
