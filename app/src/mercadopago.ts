@@ -1,5 +1,5 @@
 /**
- * Mercado Pago (Checkout Pro), Issue #1118: las llamadas que necesita el
+ * Mercado Pago (Checkout Pro #1118 y el cobro con tarjeta dentro del sitio, #1318): las llamadas que necesita el
  * pago con tarjeta en línea y la firma de sus notificaciones. Solo HTTP y
  * criptografía: nada de D1 ni de rutas (las usa en-linea.ts).
  *
@@ -13,8 +13,10 @@
 
 const API = 'https://api.mercadopago.com';
 const TIEMPO_MS = 10_000;
+/** Cobrar tarda más (antifraude, banco): con 10 s se cortaría un cobro que sí va a pasar. */
+const TIEMPO_COBRO_MS = 25_000;
 
-export interface PagoMP { id: string; estado: string; referencia: string; monto: number; moneda: string }
+export interface PagoMP { id: string; estado: string; referencia: string; monto: number; moneda: string; detalle: string }
 
 /** Sin los tres secretos todo el pago en línea queda apagado (R18). */
 export function mpActivo(env: Env): boolean {
@@ -105,6 +107,7 @@ export async function leerPago(env: Env, pagoId: string): Promise<PagoMP | null 
         referencia: String(j.external_reference ?? ''),
         monto: Math.round(j.transaction_amount * 100),
         moneda: String(j.currency_id ?? ''),
+        detalle: codigoMP(j.status_detail),
       };
     }
   } catch { /* cuerpo ilegible: igual que sin monto */ }
@@ -113,23 +116,87 @@ export async function leerPago(env: Env, pagoId: string): Promise<PagoMP | null 
 }
 
 /**
- * Los pagos aprobados de un pedido, para el barrido del cron (R3): `GET /v1/payments/search?external_reference=<pedido>` → los ids (solo
- * dígitos) con `status` `approved`; `null` = no se pudo leer. [SIN VERIFICAR] la forma `{ results: [{ id, status }] }` sale de la
- * documentación: se confirma en sandbox. Sin paginar: un pedido tiene uno o dos pagos, no decenas.
+ * Todos los pagos de un pedido: `GET /v1/payments/search?external_reference=<pedido>` (ids solo de dígitos), con el `metadata.intento` que puso
+ * `crearPago`; `null` = no se pudo leer. [SIN VERIFICAR] la forma `{ results: [{ id, status, metadata }] }` sale de la documentación: se
+ * confirma en sandbox. Sin paginar: `en-linea.ts` topa en 6 los intentos de un pedido.
  */
-export async function pagosAprobados(env: Env, pedidoId: string): Promise<string[] | null> {
+export async function pagosDe(env: Env, pedidoId: string): Promise<{ id: string; estado: string; intento: string }[] | null> {
   const r = await llamar(env, 'buscar pagos', `/v1/payments/search?external_reference=${encodeURIComponent(pedidoId)}`);
   if (!r) return null;
   try {
     const j = await r.json() as { results?: unknown };
     if (Array.isArray(j.results)) j.results.forEach(anotarNoAprobado);
     if (Array.isArray(j.results)) return j.results
-      .filter((p: { id?: unknown; status?: unknown } | null) => p?.status === 'approved')
-      .map((p: { id?: unknown }) => String(p.id ?? ''))
-      .filter((id) => /^\d{1,20}$/.test(id));
+      .map((p: { id?: unknown; status?: unknown; metadata?: { intento?: unknown } } | null) =>
+        ({ id: String(p?.id ?? ''), estado: String(p?.status ?? ''), intento: String(p?.metadata?.intento ?? '') }))
+      .filter((p) => /^\d{1,20}$/.test(p.id));
   } catch { /* cuerpo ilegible: igual que sin resultados */ }
   console.error('Mercado Pago: buscar pagos respondió sin resultados');
   return null;
+}
+
+/** Los pagos aprobados de un pedido, para el barrido del cron (R3); `null` = no se pudo leer. */
+export async function pagosAprobados(env: Env, pedidoId: string): Promise<string[] | null> {
+  return (await pagosDe(env, pedidoId))?.filter((p) => p.estado === 'approved').map((p) => p.id) ?? null;
+}
+
+export interface PagoNuevo { id: string; estado: string; detalle: string; reto: { url: string; creq: string } | null }
+
+/**
+ * Cobra con el token de la tarjeta (#1318, `POST /v1/payments`). La llave de idempotencia es `intento`: repetir con el mismo token no cobra dos
+ * veces. `binary_mode: false` lo exige 3DS; el «todo o nada» lo hace quien llama (cierra lo que queda en revisión). Devuelve el pago;
+ * `'sin_cobro'` = Mercado Pago no nos deja cobrar (seguro no se cobró); `null` = no se sabe (red, tiempo, 5xx). El log lleva solo el status y
+ * los códigos numéricos de `cause`: nunca el cuerpo, el token, el correo ni el id.
+ */
+export async function crearPago(env: Env, p: {
+  pedidoId: string; folio: number; total: number; correo: string; token: string; medio: string; emisor: string; dispositivo: string;
+  intento: string; urlAviso: string;
+}): Promise<PagoNuevo | 'sin_cobro' | null> {
+  if (!mpActivo(env)) return 'sin_cobro';
+  try {
+    const r = await globalThis.fetch(`${API}/v1/payments`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${env.MP_ACCESS_TOKEN}`, 'content-type': 'application/json', 'x-idempotency-key': p.intento,
+        ...(p.dispositivo ? { 'X-meli-session-id': p.dispositivo } : {}),
+      },
+      body: JSON.stringify({
+        transaction_amount: p.total / 100, token: p.token, installments: 1, payment_method_id: p.medio,
+        ...(p.emisor ? { issuer_id: p.emisor } : {}),
+        description: `Pedido P-${p.folio} · El Dolarón`, external_reference: p.pedidoId, payer: { email: p.correo },
+        notification_url: p.urlAviso, capture: true, binary_mode: false, three_d_secure_mode: 'optional', metadata: { intento: p.intento },
+      }),
+      signal: AbortSignal.timeout(TIEMPO_COBRO_MS),
+    });
+    if (r.ok) {
+      const j = await r.json() as Record<string, any>;
+      if (j.id && typeof j.status === 'string') {
+        anotarNoAprobado(j);
+        const url = j.three_ds_info?.external_resource_url, creq = j.three_ds_info?.creq;
+        return { id: String(j.id), estado: j.status, detalle: codigoMP(j.status_detail),
+          reto: typeof url === 'string' && url.startsWith('https://') && typeof creq === 'string' && creq ? { url, creq } : null };
+      }
+      console.error(`Mercado Pago: crear pago respondió ${r.status} sin pago`);
+      return null;
+    }
+    const causas = ((await r.json().catch(() => null)) as { cause?: unknown } | null)?.cause;
+    const codigos = Array.isArray(causas) ? causas.map((c) => Number(c?.code)).filter(Number.isFinite) : [];
+    console.error(`Mercado Pago: crear pago respondió ${r.status} ${codigos.join(',')}`.trim());
+    if (r.status === 400 || r.status === 422) return { id: '', estado: 'rejected', detalle: '', reto: null };
+    return r.status >= 400 && r.status < 500 && ![408, 409, 423, 425].includes(r.status) ? 'sin_cobro' : null;
+  } catch {
+    console.error('Mercado Pago: crear pago sin respuesta');
+    return null;
+  }
+}
+
+/** Cancela un pago que aún no se cobra (un reto a medias, uno en revisión) y dice cómo quedó; `null` = no se sabe. */
+export async function cerrarPago(env: Env, pagoId: string): Promise<string | null> {
+  if (await llamar(env, 'cerrar pago', `/v1/payments/${encodeURIComponent(pagoId)}`, { metodo: 'PUT', cuerpo: { status: 'cancelled' } }))
+    return 'cancelled';
+  // No se dejó: pudo cobrarse o cancelarse mientras tanto.
+  const pago = await leerPago(env, pagoId);
+  return pago && pago !== 'no_existe' ? pago.estado : null;
 }
 
 /** Reembolsa `importe` centavos del pago. La misma `llave` no reembolsa dos veces. */

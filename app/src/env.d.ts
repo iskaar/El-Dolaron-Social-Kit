@@ -140,6 +140,8 @@ declare global {
     MP_RUTA_NOTIFICACIONES?: string;
     /** 'si' = eldolaron.com ofrece la compra con tarjeta sin mandar al portal, y los correos enlazan al ticket del sitio (Issue #1316). Solo en producción. */
     COMPRA_EN_SITIO?: string;
+    /** Public Key de Mercado Pago (#1318): enciende el formulario de tarjeta en eldolaron.com. No es secreta; vacía = apagado. */
+    MP_LLAVE_PUBLICA?: string;
     /** Cobro con la terminal Mercado Pago Point (Issue #1179, point.ts): apagado si falta cualquiera de los dos. Secretos: wrangler secret put. */
     POINT_ACCESS_TOKEN?: string;
     /** JSON `{ "<caja>": "<terminal_id>" }`: la terminal de cada caja. Una caja que no está ahí cobra a mano. */

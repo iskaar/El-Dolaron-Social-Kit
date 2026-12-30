@@ -4,7 +4,7 @@
  * `pagos_en_linea` (migración 099). Sin los tres secretos de Mercado Pago todo responde 404 (R18).
  * El log nunca lleva teléfono, correo ni dirección del cliente.
  */
-import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida, pagosAprobados } from './mercadopago.ts';
+import { mpActivo, crearPreferencia, crearPago, cerrarPago, leerPago, reembolsar, firmaValida, pagosAprobados, pagosDe, type PagoNuevo } from './mercadopago.ts';
 import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
 import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, pedidoPor, devolverApartado, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { avisarSeparar, nombreTienda } from './avisos-pedidos.ts';
@@ -44,6 +44,9 @@ const claveCorta = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 
 
 /** #1316: ¿la compra vive en eldolaron.com? Solo producción lo prende: el sitio siempre habla con la API de producción. */
 export const compraEnSitio = (env: Env) => mpActivo(env) && env.COMPRA_EN_SITIO === 'si';
+/** #1318: la Public Key con la que eldolaron.com enseña el formulario de tarjeta; '' = apagado (se sigue yendo a la página de Mercado Pago). */
+export const tarjetaEnSitio = (env: Env) =>
+  compraEnSitio(env) && /^(APP_USR|TEST)-[A-Za-z0-9-]{10,80}$/.test(env.MP_LLAVE_PUBLICA ?? '') ? env.MP_LLAVE_PUBLICA! : '';
 /** El ticket que va en los correos. La misma ruta abre en los dos hosts; los enlaces ya enviados del portal siguen valiendo. */
 const enlaceTicket = (env: Env, clave: string) => `${compraEnSitio(env) ? ORIGEN_SITIO : `https://${env.HOST_PORTAL}`}/pedido/${clave}`;
 
@@ -53,10 +56,12 @@ export async function rutaEnLinea(request: Request, env: Env, url: URL, ctx: Exe
   if (!mpActivo(env)) return json({ error: 'Ruta no encontrada.' }, 404);
   if (url.pathname === '/api/en-linea/comprar')
     return request.method === 'POST' ? comprar(request, env, url, ctx) : json({ error: 'Método no permitido.' }, 405);
-  // Todo lo que cuelgue de aquí es un ticket: una clave mal formada da el mismo 404. `/cancelar` (#1130) es lo único que se le puede agregar.
-  const ticket = /^\/api\/en-linea\/ticket\/(.*?)(\/cancelar)?$/.exec(url.pathname);
+  // Todo lo que cuelgue de aquí es un ticket: una clave mal formada da el mismo 404. Solo se le agregan `/cancelar` (#1130) y `/pagar` (#1318).
+  const ticket = /^\/api\/en-linea\/ticket\/(.*?)(\/cancelar|\/pagar)?$/.exec(url.pathname);
   if (ticket) {
+    if (ticket[2] === '/pagar' && !tarjetaEnSitio(env)) return json({ error: 'Ruta no encontrada.' }, 404);
     if (request.method !== (ticket[2] ? 'POST' : 'GET')) return json({ error: 'Método no permitido.' }, 405);
+    if (ticket[2] === '/pagar') return pagarTicket(request, env, url, ctx, ticket[1]);
     return ticket[2] ? cancelarTicket(env, ctx, ticket[1]) : verTicket(env, ctx, ticket[1], url.searchParams.get('pago'));
   }
   return json({ error: 'Ruta no encontrada.' }, 404);
@@ -155,8 +160,16 @@ async function cancelarTicket(env: Env, ctx: ExecutionContext, clave: string): P
   const viva = await env.DB.prepare("select 1 as x from pedidos where id = ? and estado = 'apartado'").bind(g.pedido_id).first();
   if (g.pago !== 'creado' || !viva)
     return noSePudo(g.pago !== 'creado' && g.pago !== 'reembolsado' ? yaPagado : 'Este pedido ya no está esperando pago.');
-  const aprobados = await pagosAprobados(env, g.pedido_id);
-  if (aprobados === null) return json({ error: 'No pudimos confirmar si ya pagaste. Intenta de nuevo en un momento.' }, 503);
+  const sinConfirmar = () => json({ error: 'No pudimos confirmar si ya pagaste. Intenta de nuevo en un momento.' }, 503);
+  const pagos = await pagosDe(env, g.pedido_id);
+  if (pagos === null) return sinConfirmar();
+  const aprobados = pagos.filter((p) => p.estado === 'approved').map((p) => p.id);
+  // #1318: un reto del banco a medias en otra pestaña se cierra antes de soltar las piezas.
+  for (const p of pagos.filter((x) => ABIERTOS.includes(x.estado))) {
+    const quedo = await cerrarPago(env, p.id);
+    if (quedo === 'approved') aprobados.push(p.id);
+    else if (!cerrado(quedo)) return sinConfirmar();
+  }
   if (aprobados.length) {
     for (const id of aprobados) await procesarPago(env, ctx, id);   // nunca lanza
     const despues = await leerFilaTicket(env, 'g.clave', clave);
@@ -166,6 +179,112 @@ async function cancelarTicket(env: Env, ctx: ExecutionContext, clave: string): P
   if (!await cancelarEnLinea(env, ctx, g.pedido_id, true)) return noSePudo('Tu pedido cambió mientras lo cancelabas. Revisa cómo quedó.');
   const ticket = await armarTicket(env, (await leerFilaTicket(env, 'g.clave', clave)) ?? g);
   return ticket ? json(ticket) : noExiste();
+}
+
+/* ---------- pagar con tarjeta dentro del sitio (#1318) ---------- */
+
+/** Pagos que todavía pueden acabar cobrando. */
+const ABIERTOS = ['pending', 'in_process', 'authorized'];
+const cerrado = (estado: string | null) => estado !== null && !ABIERTOS.includes(estado);
+/** Freno a quien prueba tarjetas robadas: pagos que se le aceptan a un pedido. */
+const INTENTOS_POR_PEDIDO = 6;
+
+const RECHAZOS: Record<string, string> = {
+  cc_rejected_bad_filled_card_number: 'Revisa el número de la tarjeta.',
+  cc_rejected_bad_filled_date: 'Revisa la fecha de vencimiento.',
+  cc_rejected_bad_filled_security_code: 'Revisa el código de seguridad.',
+  cc_rejected_insufficient_amount: 'La tarjeta no tiene saldo suficiente: prueba con otra.',
+  cc_rejected_call_for_authorize: 'Tu banco pide que autorices esta compra: hazlo en su app o por teléfono y vuelve a intentar.',
+  cc_rejected_card_disabled: 'La tarjeta no está activada para compras en línea: actívala con tu banco o prueba con otra.',
+  cc_rejected_max_attempts: 'Esa tarjeta llegó a su límite de intentos: prueba con otra.',
+  cc_rejected_3ds_challenge: 'Tu banco no confirmó la compra: intenta otra vez o prueba con otra tarjeta.',
+  cc_rejected_3ds_mandatory: 'Tu banco no confirmó la compra: intenta otra vez o prueba con otra tarjeta.',
+};
+const rechazado = (detalle = '') => json({ resultado: 'rechazado', mensaje: RECHAZOS[detalle] ?? 'Revisa los datos o prueba con otra tarjeta.' });
+
+/** Un pago aprobado se registra como el de la notificación. Si no se pudo (o no cuadra), `revision`: no hay que pagar otra vez. */
+async function registrado(env: Env, ctx: ExecutionContext, pagoId: string): Promise<Response> {
+  const r = await procesarPago(env, ctx, pagoId);   // nunca lanza
+  return json(r === 'por_confirmar' ? { resultado: 'aprobado' } : r === 'reembolsado' ? { resultado: 'reembolsado' } : { resultado: 'revision', pago: pagoId });
+}
+
+/**
+ * Lo que se le contesta al navegador por un pago. Lo que queda en revisión se cierra (la preferencia va con `binary_mode: true`; 3DS exige lo
+ * contrario): si no, podría cobrarse cuando las piezas ya volvieron a la venta, o además del siguiente intento.
+ */
+async function resultadoDe(env: Env, ctx: ExecutionContext, p: PagoNuevo): Promise<Response> {
+  if (p.estado === 'approved') return registrado(env, ctx, p.id);
+  if (p.estado === 'pending' && p.reto) return json({ resultado: 'reto', pago: p.id, reto: p.reto });
+  if (p.estado === 'rejected' || p.estado === 'cancelled') return rechazado(p.detalle);
+  if (p.estado === 'refunded') return json({ resultado: 'reembolsado' });
+  if (ABIERTOS.includes(p.estado)) {
+    const quedo = await cerrarPago(env, p.id);
+    if (quedo === 'approved') return registrado(env, ctx, p.id);
+    if (cerrado(quedo)) return rechazado();
+  }
+  return json({ resultado: 'revision', pago: p.id });
+}
+
+/**
+ * `POST /api/en-linea/ticket/<clave>/pagar`: la clave es la única credencial. `{ token, medio, emisor?, dispositivo? }` cobra; `{ pago }`
+ * pregunta cómo quedó (después del reto del banco). Monto, correo y referencia salen de D1: del navegador no se cree nada de eso.
+ * Para el navegador, un 4xx o `motivo: 'sin_cobro'` es «seguro no se cobró»; cualquier otra falla es «no se sabe» y repite el mismo cuerpo.
+ */
+async function pagarTicket(request: Request, env: Env, url: URL, ctx: ExecutionContext, clave: string): Promise<Response> {
+  const noExiste = () => json({ error: 'Ticket no encontrado.' }, 404);
+  if (!CLAVE_TICKET.test(clave)) return noExiste();
+  const leerFila = () => env.DB.prepare(`select g.pedido_id, g.correo, g.esperado, g.estado as pago, p.folio, p.estado as pedido_estado, p.vence_en
+    from pagos_en_linea g join pedidos p on p.id = g.pedido_id where p.vendedora = ? and g.clave = ?`).bind(VENDEDORA_EN_LINEA, clave)
+    .first<{ pedido_id: string; correo: string; esperado: number; pago: string; folio: number; pedido_estado: string; vence_en: string }>();
+  const g = await leerFila();
+  if (!g) return noExiste();
+  const c = await request.json().catch(() => null) as Record<string, unknown> | null;
+  const malo = () => json({ error: 'Datos de pago inválidos.' }, 400);
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return malo();
+  const noSeSabe = () => json({ error: 'No supimos si el pago pasó. No pagues otra vez todavía.', motivo: 'sin_respuesta' }, 504);
+  const sinCobro = () => json({ error: 'No pudimos cobrar. No se hizo ningún cargo: intenta de nuevo en un momento.', motivo: 'sin_cobro' }, 502);
+
+  if (c.pago !== undefined) {
+    const id = String(c.pago);
+    if (!/^\d{1,20}$/.test(id)) return malo();
+    const p = await leerPago(env, id);
+    if (p === null) return noSeSabe();
+    if (p === 'no_existe' || p.referencia !== g.pedido_id) return noExiste();
+    // Con el reto abierto no se cierra: Mercado Pago tarda un poco en enterarse de lo que contestó el banco.
+    return p.estado === 'pending' ? json({ resultado: 'pendiente', pago: id }) : resultadoDe(env, ctx, { id, estado: p.estado, detalle: p.detalle, reto: null });
+  }
+
+  const token = String(c.token ?? ''), medio = String(c.medio ?? ''), emisor = String(c.emisor ?? '');
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(token) || !/^[a-z_]{2,30}$/.test(medio) || !/^(\d{1,20})?$/.test(emisor)) return malo();
+  const dispositivo = /^[\w:.-]{1,200}$/.test(String(c.dispositivo ?? '')) ? String(c.dispositivo) : '';
+  if (g.pago !== 'creado') return json({ resultado: g.pago === 'reembolsado' ? 'reembolsado' : 'aprobado' });
+  if (g.pedido_estado !== 'apartado' || g.vence_en <= new Date().toISOString())
+    return json({ error: 'Este pedido ya no está esperando pago. No se hizo ningún cargo.', motivo: 'vencido' }, 409);
+
+  const pagos = await pagosDe(env, g.pedido_id);
+  if (pagos === null) return sinCobro();
+  const aprobados = pagos.filter((p) => p.estado === 'approved');
+  if (aprobados.length) {
+    for (const p of aprobados) await procesarPago(env, ctx, p.id);   // nunca lanza
+    const ahora = (await leerFila())?.pago;
+    return json(ahora === 'creado' ? { resultado: 'revision', pago: aprobados[0].id } : { resultado: ahora === 'reembolsado' ? 'reembolsado' : 'aprobado' });
+  }
+  const intento = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${g.pedido_id}:${token}`)))]
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
+  // La repetición del mismo cuerpo (tras un 504) va directo al POST: la llave devuelve el mismo pago, y no hay que cerrárselo ni contarlo.
+  if (!pagos.some((p) => p.intento === intento)) {
+    // ponytail: el tope y los abiertos salen de la búsqueda, que tarda en enterarse; varias pestañas a la vez pueden pasarse (frena el tope por IP).
+    if (pagos.length >= INTENTOS_POR_PEDIDO)
+      return json({ error: 'Se hicieron demasiados intentos con este pedido. No se hizo ningún cargo.', motivo: 'tope' }, 409);
+    for (const p of pagos.filter((x) => ABIERTOS.includes(x.estado))) {
+      const quedo = await cerrarPago(env, p.id);
+      if (quedo === 'approved') return registrado(env, ctx, p.id);
+      if (!cerrado(quedo)) return json({ resultado: 'revision', pago: p.id });
+    }
+  }
+  const nuevo = await crearPago(env, { pedidoId: g.pedido_id, folio: g.folio, total: g.esperado, correo: g.correo, token, medio, emisor, dispositivo,
+    intento, urlAviso: `${url.origin}/api/mp/notificaciones/${env.MP_RUTA_NOTIFICACIONES}` });
+  return nuevo === 'sin_cobro' ? sinCobro() : nuevo === null ? noSeSabe() : resultadoDe(env, ctx, nuevo);
 }
 
 /**
@@ -201,10 +320,10 @@ export async function avisarListo(env: Env, ctx: ExecutionContext, pedidoId: str
 interface Pago { clave: string; url_pago: string; correo: string; esperado: number; estado: string; folio: number; pedido_estado: string }
 
 /**
- * `POST /api/en-linea/comprar { id, codigos, entrega, recoge_en, nombre, telefono, correo, direccion }` → `{ folio, url_pago, ticket }`.
+ * `POST /api/en-linea/comprar { id, codigos, entrega, recoge_en, nombre, telefono, correo, direccion }` → `{ folio, url_pago, total, ticket }`.
  * Orden (R13): topes → pedido (existencia −1 en su batch) → renglón del pago → preferencia de Mercado Pago → su URL. El monto sale de los
  * renglones del pedido en D1 (R1). El reintento con el mismo `id` y teléfono devuelve lo mismo (y, mientras no se paga, guarda el nombre, el
- * correo y la dirección que traiga), o sigue donde se quedó un intento roto; si el pedido ya se pagó, responde `{ folio, ticket }` sin `url_pago`.
+ * correo y la dirección que traiga), o sigue donde se quedó un intento roto; si el pedido ya se pagó, responde `{ folio, ticket }` sin `url_pago` ni `total`.
  */
 async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const c = await request.json().catch(() => null) as Record<string, unknown> | null;
@@ -226,7 +345,7 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
     from pagos_en_linea g join pedidos p on p.id = g.pedido_id
     where g.pedido_id = ? and p.vendedora = ? and p.telefono = ?`).bind(id, VENDEDORA_EN_LINEA, telefono).first<Pago>();
   // Ya pagado (el pago pasó de `creado`): solo el ticket, sin el enlace de pago, para que volver con «atrás» no lleve a pagar dos veces.
-  const respuesta = (g: Pago, status: number) => json({ folio: g.folio, ...(g.estado === 'creado' ? { url_pago: g.url_pago } : {}), ticket: `/pedido/${g.clave}` }, status);
+  const respuesta = (g: Pago, status: number) => json({ folio: g.folio, ...(g.estado === 'creado' ? { url_pago: g.url_pago, total: g.esperado } : {}), ticket: `/pedido/${g.clave}` }, status);
   // La respuesta guardada se devuelve mientras sirva: pedido vivo, o pago que ya pasó de `creado` (su ticket sigue valiendo). La de un pedido
   // que venció o se canceló sin pagar no: el reintento sigue y responde 409 como cualquier id gastado.
   const sirve = (g: Pago | null) => !!g?.url_pago && (g.pedido_estado === 'apartado' || g.estado !== 'creado');

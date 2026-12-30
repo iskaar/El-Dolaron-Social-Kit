@@ -3179,7 +3179,7 @@ const CORS_SITIO = new Map([
   ['/api/en-linea/comprar', ['POST']],   // #1316: la compra con tarjeta, sin salir de eldolaron.com
 ]);
 /** El ticket del cliente (#1316): su ruta lleva la clave, así que no cabe en la lista exacta de arriba. */
-const TICKET_SITIO = /^\/api\/en-linea\/ticket\/[A-Za-z0-9_-]{43}(\/cancelar)?$/;
+const TICKET_SITIO = /^\/api\/en-linea\/ticket\/[A-Za-z0-9_-]{43}(\/cancelar|\/pagar)?$/;
 const metodosSitio = (pathname: string) => {
   const ticket = TICKET_SITIO.exec(pathname);
   return ticket ? [ticket[1] ? 'POST' : 'GET'] : CORS_SITIO.get(pathname);
