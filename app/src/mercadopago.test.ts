@@ -97,7 +97,7 @@ test("leerPago: 450.5 → 45050 centavos; 404 → 'no_existe'; 500 → null", as
     ? json({ id: 777, status: 'approved', external_reference: 'p1', transaction_amount: 450.5, currency_id: 'MXN' })
     : l.url.endsWith('/v1/payments/999') ? json({ message: 'error' }, 500) : json({ message: 'not found' }, 404));
   try {
-    assert.deepEqual(await leerPago(env, '777'), { id: '777', estado: 'approved', referencia: 'p1', monto: 45050, moneda: 'MXN' });
+    assert.deepEqual(await leerPago(env, '777'), { id: '777', estado: 'approved', referencia: 'p1', monto: 45050, moneda: 'MXN', detalle: '' });
     assert.equal(llamadas[0].url, 'https://api.mercadopago.com/v1/payments/777');
     assert.equal(llamadas[0].metodo, 'GET');
     assert.equal(llamadas[0].cabeceras.authorization, 'Bearer token-de-prueba');
@@ -112,7 +112,7 @@ test('leerPago: redondea flotantes (19.99 → 1999), campos ausentes → cadena 
   simular(() => json({ id: 5, status: 'rejected', transaction_amount: 19.99 }));
   try {
     const p = await leerPago(env, '5');
-    assert.deepEqual(p, { id: '5', estado: 'rejected', referencia: '', monto: 1999, moneda: '' });
+    assert.deepEqual(p, { id: '5', estado: 'rejected', referencia: '', monto: 1999, moneda: '', detalle: '' });
   } finally { restaurar(); }
   // Sin monto, con monto no numérico o con cuerpo ilegible: null y una sola línea de log (nunca un NaN).
   for (const cuerpo of [{ id: 5, status: 'approved' }, { id: 5, transaction_amount: null }, { id: 5, transaction_amount: 'abc' }, '{no es json']) {
