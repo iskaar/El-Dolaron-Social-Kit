@@ -70,7 +70,8 @@ function marcarSuciedad() {
     const s = el.dataset.seccion;
     const k = el.dataset.clave;
     const sucio = (inicial[s]?.[k] ?? null) !== (actual[s]?.[k] ?? null);
-    el.classList.toggle('sucio', sucio);
+    el.classList.toggle('sucio', sucio || erroresValidacion.has(`${s}:${k}`));
+    el.classList.toggle('con-error', erroresValidacion.has(`${s}:${k}`));
   }
 
   if (erroresValidacion.size > 0) {
@@ -86,6 +87,7 @@ function marcarSuciedad() {
     barra.hidden = false;
     estado.className = 'estado-guardar';
     estado.textContent = `${n} ${n === 1 ? 'cambio pendiente' : 'cambios pendientes'} sin guardar`;
+    $('mensaje-global').hidden = true;   // el «Guardado» de antes ya no aplica
   } else {
     barra.hidden = true;
     estado.textContent = '';
@@ -119,7 +121,7 @@ function campoNumeroConfig({ clave, etiqueta, ayuda = '', min = 0, max = '', ste
   const minHtml = min !== '' ? String(Number(min) / escala) : '';
   const maxHtml = max !== '' ? String(Number(max) / escala) : '';
   const id = campoId('config', clave);
-  const limpiarHtml = nullable && botonLimpiar ? `<button type="button" class="mini" data-limpiar-config="${esc(clave)}">${esc(botonLimpiar)}</button>` : '';
+  const limpiarHtml = nullable && botonLimpiar ? `<button type="button" class="btn btn-ghost btn-chico" data-limpiar-config="${esc(clave)}">${esc(botonLimpiar)}</button>` : '';
   const div = crearCampo({
     seccion: 'config',
     clave,
@@ -186,7 +188,7 @@ function campoFechaConfig({ clave, etiqueta, ayuda = '' }) {
     clave,
     etiqueta,
     ayuda,
-    controlHtml: `<div class="fila-input"><input id="${campoId('config', clave)}" type="date" value="${esc(bonoDesdeAFecha(actual.config[clave]))}"><button type="button" class="mini" data-apagar>Apagar</button></div>`,
+    controlHtml: `<div class="fila-input"><input id="${campoId('config', clave)}" type="date" value="${esc(bonoDesdeAFecha(actual.config[clave]))}"><button type="button" class="btn btn-ghost btn-chico" data-apagar>Apagar</button></div>`,
   });
   const input = div.querySelector('input');
   const validar = () => {
@@ -230,18 +232,18 @@ function actualizarBadgeEnv(div, clave) {
   const overrideActual = actual.env[clave];
   const fuente = overrideActual !== null && overrideActual !== undefined ? 'override' : m.wrangler !== null ? 'wrangler' : 'vacio';
   div.classList.toggle('es-override', fuente === 'override');
-  const pill = div.querySelector('.pill');
+  const pill = div.querySelector('.estado');
   const btn = div.querySelector('[data-heredar]');
   if (fuente === 'override') {
-    pill.className = 'pill override';
-    pill.textContent = 'Override D1 activo';
+    pill.className = 'estado propio';
+    pill.textContent = 'Valor propio';
     btn.hidden = false;
   } else if (fuente === 'wrangler') {
-    pill.className = 'pill wrangler';
+    pill.className = 'estado';
     pill.textContent = 'De wrangler.jsonc';
     btn.hidden = true;
   } else {
-    pill.className = 'pill vacio';
+    pill.className = 'estado';
     pill.textContent = 'Sin valor';
     btn.hidden = true;
   }
@@ -277,7 +279,7 @@ function campoEnv({ clave, etiqueta, ayuda = '', tipo, opciones = [] }) {
     clave,
     etiqueta,
     ayuda: `${ayuda ? `${ayuda} · ` : ''}${baseTxt}`,
-    controlHtml: `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span class="pill"></span><button type="button" class="mini" data-heredar="${esc(clave)}">Heredar</button></div>${control}`,
+    controlHtml: `<div class="origen-fila"><span class="estado"></span><button type="button" class="btn btn-ghost btn-chico" data-heredar="${esc(clave)}">Heredar</button></div>${control}`,
   });
 
   const repintarDesdeValor = (valEfectivo) => {
@@ -488,7 +490,7 @@ function pintarTodo() {
     clave: 'bono_tienda_desde',
     etiqueta: 'Inicio del bono por tienda (un lunes)',
     ayuda: 'Vacío = bono semanal apagado.',
-    controlHtml: `<div class="fila-input"><input id="${campoId('config', 'bono_tienda_desde')}" type="date" value="${esc(bonoDesdeAFecha(actual.config.bono_tienda_desde))}"><button type="button" class="mini" id="btn-apagar-bono">Apagar</button></div>`,
+    controlHtml: `<div class="fila-input"><input id="${campoId('config', 'bono_tienda_desde')}" type="date" value="${esc(bonoDesdeAFecha(actual.config.bono_tienda_desde))}"><button type="button" class="btn btn-ghost btn-chico" id="btn-apagar-bono">Apagar</button></div>`,
   });
   const bonoDesdeInput = bonoDesdeDiv.querySelector('input');
   const validarBonoDesde = () => {
@@ -653,11 +655,11 @@ function pintarTodo() {
 
   // 10. Salud del Sistema
   const formatoAviso = (titulo, av) => av
-    ? `<tr><td><b>${esc(titulo)}</b></td><td><span class="pill error">Aviso</span></td><td><code>${esc(av.en ?? '')}</code> · ${esc(av.mensaje ?? av.que ?? JSON.stringify(av))}</td></tr>`
-    : `<tr><td><b>${esc(titulo)}</b></td><td><span class="pill ok">Sin errores</span></td><td>—</td></tr>`;
+    ? `<tr><td><b>${esc(titulo)}</b></td><td><span class="estado mal">Aviso</span></td><td><code>${esc(av.en ?? '')}</code> · ${esc(av.mensaje ?? av.que ?? JSON.stringify(av))}</td></tr>`
+    : `<tr><td><b>${esc(titulo)}</b></td><td><span class="estado ok">Sin errores</span></td><td>—</td></tr>`;
   const ef = salud.entorno_fijo;
   $('sec-salud').innerHTML = `
-    <div class="malla" style="margin-bottom:14px">
+    <div class="malla salud">
       <div class="campo"><span class="etq">Portadas hoy (${esc(salud.hoy)})</span><b>${esc(salud.cuotas.portadas_hoy)} / ${esc(salud.cuotas.portadas_tope)}</b></div>
       <div class="campo"><span class="etq">Consultas UPCitemdb hoy</span><b>${esc(salud.cuotas.upcitemdb_hoy)} / ${esc(salud.cuotas.upcitemdb_tope)}</b></div>
       <div class="campo"><span class="etq">Cursor relleno imágenes</span><code>${esc(salud.cursores.imagenes_relleno_hasta || 'sin iniciar')}</code></div>
@@ -666,7 +668,7 @@ function pintarTodo() {
       <div class="campo"><span class="etq">Llaves IA presentes</span><span>Claude: ${ef.tiene_claude ? 'sí' : 'no'} · Vertex: ${ef.tiene_vertex ? 'sí' : 'no'} · AI Studio: ${ef.tiene_gemini ? 'sí' : 'no'}</span></div>
     </div>
     <div class="tabla-wrap">
-      <table>
+      <table class="tabla">
         <thead><tr><th>Servicio</th><th>Estado</th><th>Detalle</th></tr></thead>
         <tbody>
           ${formatoAviso('Gemini análisis', salud.avisos.gemini)}
@@ -676,9 +678,9 @@ function pintarTodo() {
       </table>
     </div>
     <div class="enlaces-fila">
-      <a class="btn-enlace" href="/cuentas">Cuentas y roles →</a>
-      <a class="btn-enlace" href="/plano">Plano y letreros →</a>
-      <a class="btn-enlace" href="/bandas">Familias de bandas →</a>
+      <a class="btn btn-ghost btn-chico" href="/cuentas">Cuentas y roles →</a>
+      <a class="btn btn-ghost btn-chico" href="/plano">Plano y letreros →</a>
+      <a class="btn btn-ghost btn-chico" href="/bandas">Familias de bandas →</a>
     </div>
     <p class="desc" style="margin:12px 0 0">Reglas fijas en código y bases legales (no editables en caliente): tasas de Dolarones (10 D / 5 D por $100), referidos (50 D / 25 D, topes 10/50), promo meta ($3,000 → 300 D), envío ($99 / gratis $1,000), comisión revendedoras (escalones del mes: 7, 9, 11 y 13 %) y secreto/hosts.</p>
   `;
@@ -690,7 +692,7 @@ function pintarTodo() {
   } else if (!historial.length) {
     secHist.innerHTML = `<p class="desc">Todavía no hay cambios registrados en el historial.</p>`;
   } else {
-    secHist.innerHTML = `<div class="tabla-wrap"><table>
+    secHist.innerHTML = `<div class="tabla-wrap"><table class="tabla">
       <thead><tr><th>Cuándo</th><th>Origen</th><th>Variable</th><th>Antes</th><th>Después</th><th>Quién</th></tr></thead>
       <tbody>${historial.map((h) => `<tr>
         <td>${esc(new Date(h.cambiado_en).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' }))}</td>
@@ -870,11 +872,12 @@ $('btn-guardar').addEventListener('click', async () => {
     inicial = construirEstadoEditable(datos);
     actual = clonar(inicial);
     pintarTodo();
-    toast.className = 'aviso-toast';
+    toast.className = 'aviso ok';
     toast.textContent = datos.guardados > 0
       ? `Guardado: ${datos.guardados} ${datos.guardados === 1 ? 'cambio aplicado' : 'cambios aplicados'}.`
       : 'Sin cambios nuevos que guardar.';
     toast.hidden = false;
+    setTimeout(() => { if (toast.classList.contains('ok')) toast.hidden = true; }, 8000);
   } catch {
     estado.className = 'estado-guardar error';
     estado.textContent = 'Error de red al guardar. Reintenta.';
@@ -913,7 +916,7 @@ async function iniciar() {
   if (!r.ok) {
     const datos = await r.json().catch(() => ({}));
     const toast = $('mensaje-global');
-    toast.className = 'aviso-toast error';
+    toast.className = 'aviso mal';
     toast.textContent = datos.error || 'No se pudo cargar el Centro de Mando.';
     toast.hidden = false;
     return;
