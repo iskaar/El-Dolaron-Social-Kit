@@ -7,163 +7,112 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <link rel="stylesheet" href="/nomina-calendario.css">
 <style>
-  /* #816: el cascarón de /reportes (franja, riel de vistas, barra de filtros y los mismos colores por rol, claro y oscuro). */
-  @font-face { font-family: Archivo; src: url("/fuentes/archivo-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-  :root {
-    color-scheme: light;
-    --marca: #16366B; --marca-claro: #FFD447;
-    --pagina: #f9f9f7; --superficie: #fcfcfb; --tinta: #0b0b0b; --tinta-2: #52514e;
-    --rejilla: #e1e0d9; --eje: #c3c2b7; --borde: rgba(11,11,11,.10); --lavado: rgba(11,11,11,.045);
-    --acento: #16366B; --serie-1: #2a78d6; --bien: #006300; --mal: #b52a2a; --aviso: #8a5200;
+  .contenido { width:min(1560px,100%); }
+  .cabecera h1 { font-size:1.375rem; }
+  .panel { display:grid; gap:12px; align-content:start; }
+  .barra-vista { display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; gap:12px 24px; }
+  .filtros { display:flex; flex-wrap:wrap; gap:12px; }
+  .filtros .campo { width:190px; }
+  .filtros select { min-height:44px; padding-block:8px; font-weight:400; }
+  .vista { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
+  .bajada, .nota { max-width:90ch; color:var(--ink-muted); }
+  .nota:empty { display:none; }
+  .vacio { padding:0; text-align:start; }
+  .rejilla { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr)); gap:16px; }
+  .persona .cab b { display:block; font-size:1.0625rem; }
+  .persona .cab small { color:var(--ink-muted); font-size:.875rem; }
+  .pares { display:grid; grid-template-columns:auto 1fr; gap:6px 12px; align-items:baseline; }
+  .pares dt { color:var(--ink-muted); }
+  .pares dd { text-align:end; overflow-wrap:anywhere; }
+  .pares .fuerte { color:var(--navy-deep); font-weight:800; }
+  .pares dd.fuerte { font-size:1.375rem; letter-spacing:-.01em; }
+  .acciones { display:flex; flex-wrap:wrap; gap:8px; }
+  .persona .acciones .btn { flex:1 1 40%; }
+  .persona .acciones .btn-navy { flex-basis:100%; }
+
+  .form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:end; }
+  .form label, .campo-alto { min-width:0; display:grid; gap:6px; font-size:.9375rem; font-weight:650; }
+  .form :is(input,select), .campo-alto :is(input,select) { width:100%; font-size:1rem; font-weight:400; }
+  .form select[multiple] { padding:6px; }
+  #alta { align-items:start; }
+  .casilla { min-height:44px; display:flex; gap:10px; align-items:center; }
+  .ancho { grid-column:1/-1; }
+  @media (min-width:861px) { #alta { grid-template-columns:repeat(4,minmax(0,1fr)); } #alta .btn { align-self:end; } }
+
+  /* Ventanas: el cuerpo se desliza y los botones se quedan a la vista. */
+  .hoja-forma { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .hoja h3 { font-size:1.125rem; }
+  .hoja h3 small { display:block; margin-top:4px; color:var(--ink-muted); font-size:.875rem; font-weight:400; }
+  #accion-titulo { padding:16px 18px 0; }
+  .hoja-pie { flex-wrap:wrap; }
+  .hoja-pie > .error { flex:1 1 100%; }
+  .error:empty { display:none; }
+  #resumen { padding:12px 14px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 12px; border-radius:var(--r-md); background:var(--mist); }
+  #resumen > :nth-child(even) { text-align:end; }
+  #resumen > .queda { padding-top:6px; border-top:1px solid var(--line); font-weight:800; }
+  #estado { position:fixed; left:50%; bottom:calc(18px + env(safe-area-inset-bottom,0px)); transform:translateX(-50%); z-index:20; width:max-content; max-width:min(560px,calc(100% - 32px)); box-shadow:var(--shadow-float); }
+
+  @media (max-width:860px) {
+    .contenido { padding:12px; gap:12px; }
+    .barra-vista, .filtros { display:grid; grid-template-columns:minmax(0,1fr); }
+    .filtros { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .filtros .campo { width:auto; }
+    #c-mes { grid-column:1/-1; }
+    .panel { padding:14px; }
+    .hoja-pie > .btn { flex:1 1 auto; padding-inline:12px; }
+    .hoja-cuerpo { padding-block:12px; }
+    /* La nota comparte renglón con el campo de antes: así el resumen del pago cabe sin deslizar. */
+    #campo-caja:not([hidden]) + .sin-editar, #campo-pagado:not([hidden]) ~ .sin-editar { grid-column:auto; }
   }
-  @media (prefers-color-scheme: dark) {
-    :root:where(:not([data-theme="light"])) {
-      color-scheme: dark;
-      --pagina: #0d0d0d; --superficie: #1a1a19; --tinta: #ffffff; --tinta-2: #c3c2b7;
-      --rejilla: #2c2c2a; --eje: #383835; --borde: rgba(255,255,255,.14); --lavado: rgba(255,255,255,.06);
-      --acento: #2f6fc0; --serie-1: #3987e5; --bien: #2fbf2f; --mal: #ef8080; --aviso: #fab219;
-    }
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  body { margin: 0; background: var(--pagina); color: var(--tinta); font-family: Archivo, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.4; -webkit-text-size-adjust: 100%; }
-  a { color: inherit; }
-  button, select, input { font: inherit; color: inherit; }
-  :focus-visible { outline: 2px solid var(--serie-1); outline-offset: 2px; }
-  .oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .gutter { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  @media (min-width:861px) { .barra-vista { position:sticky; top:0; z-index:5; margin:-16px -4px 0; padding:12px 4px; background:var(--mist); } }
 
-  header.barra { background: var(--marca); color: #fff; }
-  header.barra .dentro { max-width: 1360px; margin: 0 auto; display: flex; gap: 6px 16px; align-items: center; flex-wrap: wrap; padding-block: 11px; }
-  header.barra h1 { margin: 0; font-size: 17px; font-weight: 500; flex: 1; min-width: 170px; }
-  header.barra h1 b { font-weight: 800; letter-spacing: .02em; text-transform: uppercase; }
-  header.barra a { color: var(--marca-claro); text-decoration: none; }
-  header.barra a:hover { text-decoration: underline; }
-
-  .app { max-width: 1360px; margin: 0 auto; display: grid; grid-template-columns: 184px minmax(0, 1fr); align-items: start; }
-  .riel { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding-block: 16px; padding-right: 8px; }
-  .riel a { display: block; padding: 8px 10px; border-radius: 4px; text-decoration: none; color: var(--tinta-2); font-weight: 500; }
-  .riel a:hover { background: var(--lavado); }
-  .riel a[aria-current="page"] { background: var(--lavado); color: var(--tinta); font-weight: 700; }
-  .riel .grupo { font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--tinta-2); padding: 12px 10px 4px; }
-  .trabajo { min-width: 0; border-left: 1px solid var(--borde); padding-left: 20px; padding-bottom: 48px; }
-  .filtros { position: sticky; top: 0; z-index: 5; background: var(--pagina); border-bottom: 1px solid var(--borde); display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; padding-block: 10px; }
-  .campo { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--tinta-2); white-space: nowrap; }
-  .campo select { border: 1px solid var(--eje); background: var(--superficie); border-radius: 5px; padding: 6px 8px; font-size: 13px; color: var(--tinta); max-width: 240px; }
-
-  .btn { border: 1px solid var(--eje); background: var(--superficie); color: var(--tinta); border-radius: 5px; padding: 8px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
-  .btn:hover { background: var(--lavado); }
-  .btn.pri { background: var(--acento); border-color: var(--acento); color: #fff; }
-  .btn.pri:hover { filter: brightness(1.12); }
-  .btn.peligro { color: var(--mal); border-color: var(--mal); }
-  .btn:disabled { opacity: .5; cursor: default; }
-
-  .vista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .vista > h2 { font-size: 22px; font-weight: 700; margin: 14px 0 -8px; letter-spacing: -.01em; }
-  .vista > h2:focus { outline: none; }
-  .vista > .bajada { margin: 0; color: var(--tinta-2); max-width: 75ch; }
-  .panel { background: var(--superficie); border: 1px solid var(--borde); border-radius: 6px; padding: 14px; min-width: 0; }
-  .panel > h3 { margin: 0 0 10px; font-size: 15px; }
-  .nota, .vacio { font-size: 12.5px; color: var(--tinta-2); margin: 8px 0 0; max-width: 90ch; }
-  .vista > .nota { margin: 0; }
-  .vista > .nota:empty { display: none; }
-  .rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
-  .persona { display: grid; gap: 8px; align-content: start; }
-  .persona .cab b { font-size: 15px; display: block; }
-  .persona .cab small { color: var(--tinta-2); font-size: 12px; }
-  .pares { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
-  .pares dt { color: var(--tinta-2); } .pares dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
-  .pares .fuerte { font-weight: 700; font-size: 15px; color: var(--tinta); }
-  .acciones { display: flex; gap: 8px; flex-wrap: wrap; }
-  .persona .acciones .btn { flex: 1 1 110px; }
-
-  .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; align-items: start; }
-  .form > .btn { align-self: end; min-height: 44px; }
-  .form label, .campo-alto { display: grid; gap: 4px; font-size: 13px; color: var(--tinta-2); }
-  .form input, .form select, .campo-alto input { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--eje); border-radius: 5px; background: var(--superficie); color: var(--tinta); font-size: 16px; }
-  .casilla { display: flex; gap: 8px; align-items: center; min-height: 44px; }
-  .casilla input { width: 18px; height: 18px; accent-color: var(--acento); }
-  .ancho { grid-column: 1 / -1; }
-  #resumen { background: var(--lavado); border-radius: 5px; padding: 10px 12px; margin: 0; font-variant-numeric: tabular-nums; }
-  .scroll { overflow-x: auto; }
-  table.tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .tabla th, .tabla td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--rejilla); vertical-align: top; }
-  .tabla th { color: var(--tinta-2); font-size: 12px; }
-  .tabla .num { text-align: right; }
-
-  /* En computadora, una ventana; en celular, una hoja que sube de abajo. */
-  dialog { border: 0; border-radius: 8px; padding: 16px; width: min(560px, 94vw); max-height: 88vh; overflow-y: auto; background: var(--superficie); color: var(--tinta); box-shadow: 0 10px 40px rgba(0,0,0,.35); }
-  dialog::backdrop { background: rgba(0,0,0,.5); }
-  dialog h3 { margin: 0 0 10px; font-size: 17px; line-height: 1.25; }
-  dialog h3 small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; color: var(--tinta-2); }
-  dialog .acciones { margin-top: 14px; }
-  dialog .acciones .btn { flex: 1 1 130px; min-height: 44px; font-size: 14px; }
-  .error { color: var(--mal); font-weight: 600; margin: 10px 0 0; }
-  .error:empty { display: none; }
-  #estado { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 20; margin: 0; background: var(--tinta); color: var(--pagina); padding: 9px 14px; border-radius: 5px; font-size: 13px; width: max-content; max-width: calc(100% - 32px); }
-  #estado:empty { display: none; }
-
-  @media (max-width: 860px) {
-    .app { grid-template-columns: minmax(0, 1fr); }
-    .riel { flex-direction: row; overflow-x: auto; padding-block: 6px; z-index: 6; background: var(--pagina); border-bottom: 1px solid var(--borde); scrollbar-width: none; }
-    .riel a { white-space: nowrap; padding: 12px; }
-    .riel .grupo { display: none; }
-    .trabajo { border-left: 0; padding-left: max(16px, env(safe-area-inset-left, 0px)); }
-    .filtros { position: static; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
-    .campo { display: grid; gap: 3px; min-width: 0; }
-    #c-mes { grid-column: 1 / -1; }
-    .campo select { width: 100%; max-width: none; min-height: 44px; font-size: 16px; }
-    .btn { min-height: 44px; }
-    .form { grid-template-columns: minmax(0, 1fr); }
-    dialog { width: 100%; max-width: none; margin: auto 0 0; border-radius: 12px 12px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
-  }
-  #recibo { background: #fff; color: #000; padding: 24px; }
+  /* El recibo que se firma: solo se imprime. Su letra y sus medidas van aquí porque la hoja compartida no toca lo impreso. */
+  @font-face { font-family:Archivo; src:url("/fuentes/archivo-variable.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
+  #recibo { background:#fff; color:#000; padding:24px; }
   @media print {
-    body * { visibility: hidden !important; }
-    #recibo, #recibo * { visibility: visible !important; }
-    #recibo { position: absolute; inset: 0; }
+    * { box-sizing:border-box; }
+    [hidden] { display:none !important; }
+    body { margin:0; font-family:Archivo, system-ui, -apple-system, "Segoe UI", sans-serif; font-size:14px; line-height:1.4; }
+    body * { visibility:hidden !important; }
+    #recibo, #recibo * { visibility:visible !important; }
+    #recibo { position:absolute; inset:0; }
   }
 </style>
 </head>
 <body>
-<header class="barra"><div class="dentro gutter">
-  <h1><b>El Dolarón</b> · Nómina</h1>
-  <a href="/gastos">Gastos</a>
-  <a href="/">Inicio</a>
-</div></header>
+<header class="cabecera"><h1>Nómina</h1><a href="/gastos">Gastos</a><a href="/">Inicio</a></header>
 
-<div class="app">
-  <nav class="riel gutter" id="nav" aria-label="Vistas de nómina">
-    <span class="grupo" aria-hidden="true">Vistas</span>
+<main class="contenido">
+  <div class="barra-vista">
+  <nav class="pestanas" id="nav" aria-label="Vistas de nómina">
     <a href="#calendario" data-v="calendario">Calendario</a>
     <a href="#pagos" data-v="pagos">Pagos</a>
     <a href="#personas" data-v="personas">Personas</a>
   </nav>
-  <div class="trabajo gutter">
     <div class="filtros" role="group" aria-label="Filtros de nómina">
-      <label class="campo">Tienda <select id="f-tienda"><option value="">Todas</option></select></label>
-      <label class="campo">Persona <select id="f-persona"><option value="">Todas</option></select></label>
-      <label class="campo" id="c-mes">Mes <select id="f-mes"></select></label>
+      <label class="campo"><span class="etiqueta-campo">Tienda</span><select id="f-tienda"><option value="">Todas</option></select></label>
+      <label class="campo"><span class="etiqueta-campo">Persona</span><select id="f-persona"><option value="">Todas</option></select></label>
+      <label class="campo" id="c-mes"><span class="etiqueta-campo">Mes</span><select id="f-mes"></select></label>
     </div>
+  </div>
 
-<main>
   <section class="vista" data-vista="calendario" aria-labelledby="h-calendario">
-    <h2 id="h-calendario" tabindex="-1">Calendario</h2>
-    <p class="bajada">Quién trabaja, descansa o está libre cada día. Toca un día para cambiarlo: anotarlo aquí es aprobarlo. Sin anotar nada, se supone que cada quien trabaja sus días asignados.</p>
-    <div class="cal-estado" id="cal-estado"></div>
-    <div class="nav-sem" id="nav-sem" hidden><button type="button" class="btn" data-semana="-7" aria-label="Semana anterior">‹</button><span id="sem-texto" role="status"></span><button type="button" class="btn" data-semana="7" aria-label="Semana siguiente">›</button></div>
+    <h2 id="h-calendario" tabindex="-1" class="solo-lector">Calendario</h2>
+    <div class="nav-sem" id="nav-sem" hidden><button type="button" class="btn btn-ghost" data-semana="-7" aria-label="Semana anterior">‹</button><span id="sem-texto" role="status"></span><button type="button" class="btn btn-ghost" data-semana="7" aria-label="Semana siguiente">›</button></div>
     <div class="cal-caja" id="cal"><p class="vacio">Cargando el calendario…</p></div>
     <p class="nota" id="cal-festivos"></p>
+    <div class="cal-estado" id="cal-estado"></div>
+    <p class="bajada">Quién trabaja, descansa o está libre cada día. Toca un día para cambiarlo: anotarlo aquí es aprobarlo. Sin anotar nada, se supone que cada quien trabaja sus días asignados.</p>
     <div class="leyenda-marcas" id="cal-marcas" role="group" aria-label="Qué significa cada marca"></div>
     <div class="leyenda-marcas"><span><i class="ej lleno"></i>Relleno: día cerrado por el reloj</span><span><i class="ej abierto"></i>Contorno: sin cerrar</span><span><i class="ej lleno punto"></i>Punto: anotado a mano</span></div>
     <p class="nota">«Trabajan» cuenta a las personas de esa tienda que trabajan ese día (trabaja, día extra o festivo trabajado).</p>
   </section>
 
   <section class="vista" data-vista="pagos" aria-labelledby="h-pagos" hidden>
-    <h2 id="h-pagos" tabindex="-1">Pagos</h2>
+    <h2 id="h-pagos" tabindex="-1" class="solo-lector">Pagos</h2>
     <p class="bajada">Lo que se le debe a cada quien. Nadie recibe dinero hasta que alguien confirma el pago.</p>
     <div class="rejilla" id="pagos"></div>
     <section class="panel" id="p-bajas" hidden><h3>Bajas</h3><p class="nota">Solo gerencia. Págales lo que se les debe o anota lo que devuelvan; el historial se queda.</p><div class="rejilla" id="bajas"></div></section>
@@ -171,7 +120,7 @@
   </section>
 
   <section class="vista" data-vista="personas" aria-labelledby="h-personas" hidden>
-    <h2 id="h-personas" tabindex="-1">Personas</h2>
+    <h2 id="h-personas" tabindex="-1" class="solo-lector">Personas</h2>
     <p class="bajada">Alta, cambios y baja, los días que le tocan a cada quien y el checador.</p>
     <div class="rejilla" id="personas"></div>
     <section class="panel">
@@ -184,7 +133,7 @@
         <label>Hora de entrada<input id="hora-entrada" type="time"></label>
         <label>Cuenta de la app (bono de la tienda)<select id="correo-alta"></select></label>
         <label>PIN propio (6 dígitos)<input id="pin-alta" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password"></label>
-        <button class="btn pri">Guardar empleado</button>
+        <button class="btn btn-navy">Guardar empleado</button>
       </form>
       <p class="nota">El pago diario ya incluye la parte del séptimo día. Los días asignados son los que le tocan en el calendario: sin ellos, todos sus días salen como descanso.</p>
     </section>
@@ -196,31 +145,30 @@
         <label>Tolerancia (minutos)<input name="tolerancia" type="number" min="0" max="240" step="1"></label>
         <label>Retardos permitidos<input name="retardos" type="number" min="0" max="31" step="1"></label>
         <label>Faltas permitidas<input name="faltas" type="number" min="0" max="31" step="1"></label>
-        <button class="btn pri">Guardar configuración</button>
+        <button class="btn btn-navy">Guardar configuración</button>
       </form>
       <p class="nota">Apagado por omisión. El día trabajado manual sigue disponible.</p>
       <p class="nota" id="solo-gerencia" hidden>Solo gerencia cambia el checador y las reglas del bono.</p>
     </section>
   </section>
 </main>
-  </div>
-</div>
 
-<dialog id="dia" aria-labelledby="dia-titulo">
-  <form id="dia-form">
-    <div id="dia-cuerpo"></div>
-    <p class="error" id="dia-error" role="alert"></p>
-    <div class="acciones">
-      <button class="btn pri" id="dia-guardar">Guardar y aprobar</button>
-      <button type="button" class="btn" id="dia-quitar">Quitar marca</button>
-      <button type="button" class="btn" data-cerrar>Cancelar</button>
+<dialog id="dia" class="hoja" aria-labelledby="dia-titulo">
+  <form id="dia-form" class="hoja-forma">
+    <div id="dia-cuerpo" class="hoja-cuerpo"></div>
+    <div class="hoja-pie">
+      <p class="aviso mal error" id="dia-error" role="alert"></p>
+      <button class="btn btn-navy" id="dia-guardar">Guardar y aprobar</button>
+      <button type="button" class="btn btn-rojo" id="dia-quitar">Quitar marca</button>
+      <button type="button" class="btn btn-ghost" data-cerrar>Cancelar</button>
     </div>
   </form>
 </dialog>
 
-<dialog id="accion" aria-labelledby="accion-titulo">
+<dialog id="accion" class="hoja" aria-labelledby="accion-titulo">
   <h3 id="accion-titulo"></h3>
-  <form id="accion-form" class="form">
+  <form id="accion-form" class="hoja-forma">
+    <div class="hoja-cuerpo"><div class="form">
     <label class="solo-editar">Nombre<input name="nombre" maxlength="80"></label>
     <label class="solo-editar">Periodo<select name="periodo"><option value="diario">Diario</option><option value="quincenal">Quincenal</option></select></label>
     <label class="solo-editar">Pago diario prorrateado ($)<input name="pago_dia" type="number" min="0.01" step="0.01"></label>
@@ -233,17 +181,20 @@
     <label class="con-dinero" id="etiqueta-importe">Efectivo que se entrega ($)<input name="importe" type="number" min="0.01" step="0.01"></label>
     <label class="solo-pago">Abono a adelantos ($)<input name="abono" type="number" min="0" step="0.01" value="0"></label>
     <label class="solo-pago solo-bono">Bono ($)<input name="bono" type="number" min="0" step="0.01" value="0"></label>
-    <label class="con-dinero">Sale de<select name="origen"><option value="caja">El cajón (lo descuenta el corte)</option><option value="fuera">Fuera de caja</option></select></label>
+    <label class="con-dinero ancho">Sale de<select name="origen"><option value="caja">El cajón (lo descuenta el corte)</option><option value="fuera">Fuera de caja</option></select></label>
     <label id="campo-pagado" hidden>¿Con qué se pagó?<select name="pagado_con"><option value="efectivo">Efectivo</option><option value="banco">Transferencia</option></select></label>
     <label class="con-dinero" id="campo-caja">Caja<select name="caja"><option>Caja 1</option><option>Caja 2</option><option>Caja 3</option></select></label>
     <label class="ancho sin-editar">Nota<input name="nota" maxlength="200"></label>
     <p class="ancho solo-pago" id="resumen"></p>
-    <p class="ancho error" id="accion-error" role="alert"></p>
-    <div class="ancho acciones"><button class="btn pri" id="confirmar">Confirmar</button><button type="button" class="btn" data-cerrar>Cancelar</button></div>
+    </div></div>
+    <div class="hoja-pie">
+      <p class="aviso mal error" id="accion-error" role="alert"></p>
+      <button class="btn btn-navy" id="confirmar">Confirmar</button><button type="button" class="btn btn-ghost" data-cerrar>Cancelar</button>
+    </div>
   </form>
 </dialog>
 
-<p id="estado" role="status" aria-live="polite"></p>
+<p id="estado" class="aviso" role="status" aria-live="polite"></p>
 <section id="recibo" hidden></section>
 
 <script type="module">
@@ -258,7 +209,8 @@ const $ = (id) => document.getElementById(id);
 const centavos = (valor) => Math.round(Number(valor || 0) * 100);
 const hoy = () => new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10);   // el día de la tienda (UTC-6), como el servidor
 let turnoAviso;
-const avisar = (texto, error = false) => { $('estado').textContent = texto; clearTimeout(turnoAviso); turnoAviso = setTimeout(() => { $('estado').textContent = ''; }, error ? 9000 : 4000); };
+const enClaro = (texto) => (/failed to fetch|load failed|networkerror/i.test(texto) ? 'Sin conexión. Revisa el internet e inténtalo otra vez.' : texto);   // sin red, el navegador da su mensaje en inglés
+const avisar = (texto, error = false) => { $('estado').className = `aviso ${error ? 'mal' : 'ok'}`; $('estado').textContent = enClaro(texto); clearTimeout(turnoAviso); turnoAviso = setTimeout(() => { $('estado').textContent = ''; }, error ? 9000 : 4000); };
 const fallo = (error) => avisar(error.message, true);
 
 let empleados = [];
@@ -356,7 +308,7 @@ async function cargarCalendario() {
   } catch (error) {
     if (turno !== turnoCalendario) return;
     calendario = null; calendarioViejo = true;   // no se deja a la vista un mes que no es el que dice el filtro
-    $('cal').innerHTML = `<p class="vacio">No se pudo cargar el calendario: ${escapar(error.message)} <button type="button" class="btn" data-reintentar>Reintentar</button></p>`;
+    $('cal').innerHTML = `<p class="aviso mal">No se pudo cargar el calendario. ${escapar(enClaro(error.message))}</p><button type="button" class="btn btn-ghost" data-reintentar>Reintentar</button>`;
   }
 }
 
@@ -364,9 +316,9 @@ function pintarCalendario() {
   if (!calendario) return;
   const reloj = textoReloj(calendario.reloj), reglas = textoReglas(calendario.reglas);
   const sinDias = calendario.personas.filter((p) => p.activo && p.sin_dias).map((p) => p.nombre);
-  $('cal-estado').innerHTML = `<p><span class="chip-reloj${reloj.encendido ? ' encendido' : ''}">${escapar(reloj.chip)}</span>${escapar(reloj.texto)}</p>`
-    + (reglas ? `<p class="confirmar">${escapar(reglas)}</p>` : '')
-    + (sinDias.length ? `<p class="confirmar">Sin días asignados: ${escapar(sinDias.join(', '))}. Todos sus días salen como descanso. <a href="#personas">Completar en Personas</a></p>` : '');
+  $('cal-estado').innerHTML = `<p><span class="estado${reloj.encendido ? ' ok' : ''}">${escapar(reloj.chip)}</span>${escapar(reloj.texto)}</p>`
+    + (reglas ? `<p class="aviso ojo">${escapar(reglas)}</p>` : '')
+    + (sinDias.length ? `<p class="aviso ojo">Sin días asignados: ${escapar(sinDias.join(', '))}. Todos sus días salen como descanso. <a href="#personas">Completar en Personas</a></p>` : '');
   const enMes = ancho.matches;
   $('nav-sem').hidden = enMes;
   $('sem-texto').textContent = textoSemana(semana);
@@ -434,7 +386,7 @@ async function guardarDia(marca) {
     await Promise.all([cargarCalendario(), r.diferencia ? cargar() : null]);
     enfocar($('cal').querySelector(`[data-celda="${persona.id}|${fecha}"]`));
   } catch (error) {
-    $('dia-error').textContent = error.message;
+    $('dia-error').textContent = enClaro(error.message);
   } finally {
     $('dia-guardar').disabled = $('dia-quitar').disabled = false;
   }
@@ -443,7 +395,7 @@ $('dia-form').addEventListener('submit', (ev) => { ev.preventDefault(); guardarD
 $('dia-quitar').addEventListener('click', () => guardarDia(''));
 // Mientras se guarda no se cierra: el resultado (o el error, con el mismo id para reintentar) se ve en la misma ventana.
 for (const d of document.querySelectorAll('dialog')) {
-  const guardando = () => !!d.querySelector('.btn.pri:disabled');
+  const guardando = () => !!d.querySelector('.btn-navy:disabled');
   d.addEventListener('click', (ev) => { if (ev.target.closest('[data-cerrar]') && !guardando()) d.close(); });
   d.addEventListener('cancel', (ev) => { if (guardando()) ev.preventDefault(); });
 }
@@ -481,14 +433,14 @@ function pintarTarjetas() {
   const cab = (e) => `<div class="cab"><b>${escapar(e.nombre)}</b><small>${e.periodo === 'diario' ? 'Pago diario' : 'Quincenal'} · ${pesos(e.pago_dia)} por día</small></div>`;
   $('pagos').innerHTML = lista.map((e) => `<article class="panel persona" data-id="${e.id}">${cab(e)}
     <dl class="pares"><dt class="fuerte">Se le debe</dt><dd class="fuerte">${pesos(e.debe)}</dd><dt>Adelantos por descontar</dt><dd>${pesos(e.adelantos)}</dd></dl>
-    <div class="acciones"><button type="button" class="btn pri" data-tipo="pago">Pagar</button><button type="button" class="btn" data-tipo="adelanto">Adelanto</button>
-      <button type="button" class="btn" data-tipo="devengo">Día trabajado</button><button type="button" class="btn" data-tipo="ajuste">Quitar día</button><button type="button" class="btn" data-tipo="historial">Historial</button></div></article>`).join('') || nadie;
+    <div class="acciones"><button type="button" class="btn btn-navy" data-tipo="pago">Pagar</button><button type="button" class="btn btn-ghost btn-chico" data-tipo="adelanto">Adelanto</button>
+      <button type="button" class="btn btn-ghost btn-chico" data-tipo="devengo">Día trabajado</button><button type="button" class="btn btn-ghost btn-chico" data-tipo="ajuste">Quitar día</button><button type="button" class="btn btn-ghost btn-chico" data-tipo="historial">Historial</button></div></article>`).join('') || nadie;
   $('personas').innerHTML = lista.map((e) => {
     const suyos = JSON.parse(e.dias), cuenta = [...$('correo-alta').options].find((o) => o.value === e.correo && e.correo)?.textContent ?? (e.correo || 'Sin ligar');
     return `<article class="panel persona" data-id="${e.id}">${cab(e)}
       <dl class="pares"><dt>Días asignados</dt><dd>${suyos.length ? [1, 2, 3, 4, 5, 6, 0].filter((d) => suyos.includes(d)).map((d) => NOMBRES_DIA[d]).join(', ') : 'Sin días asignados'}</dd>
         <dt>Hora de entrada</dt><dd>${escapar(e.hora_entrada || 'Sin hora')}</dd><dt>Cuenta de la app</dt><dd>${escapar(cuenta)}</dd></dl>
-      <div class="acciones"><button type="button" class="btn" data-tipo="editar">Editar</button><button type="button" class="btn peligro" data-tipo="baja">Baja</button></div></article>`;
+      <div class="acciones"><button type="button" class="btn btn-ghost btn-chico" data-tipo="editar">Editar</button><button type="button" class="btn btn-rojo btn-chico" data-tipo="baja">Baja</button></div></article>`;
   }).join('') || nadie;
 }
 /** #1264: las bajas solo llegan del servidor a gerencia. */
@@ -499,8 +451,8 @@ function pintarBajas() {
     const porCobrar = e.adelantos > 0 || e.debe < 0;
     return `<article class="panel persona" data-id="${e.id}"><div class="cab"><b>${escapar(e.nombre)}</b><small>Baja${e.debe || e.adelantos ? '' : ' · saldo en cero'}</small></div>
       <dl class="pares"><dt class="fuerte">Se le debe</dt><dd class="fuerte">${pesos(Math.max(0, e.debe))}</dd><dt>Debe devolver</dt><dd>${pesos(Math.max(0, e.adelantos) + Math.max(0, -e.debe))}</dd></dl>
-      <div class="acciones">${e.debe > 0 ? '<button type="button" class="btn pri" data-tipo="pago">Pagar</button>' : ''}${porCobrar ? '<button type="button" class="btn" data-tipo="cobro">Cobrar</button>' : ''}
-        <button type="button" class="btn" data-tipo="historial">Historial</button></div></article>`;
+      <div class="acciones">${e.debe > 0 ? '<button type="button" class="btn btn-navy" data-tipo="pago">Pagar</button>' : ''}${porCobrar ? '<button type="button" class="btn btn-ghost btn-chico" data-tipo="cobro">Cobrar</button>' : ''}
+        <button type="button" class="btn btn-ghost btn-chico" data-tipo="historial">Historial</button></div></article>`;
   }).join('');
 }
 for (const id of ['pagos', 'personas', 'bajas']) $(id).addEventListener('click', (ev) => {
@@ -553,7 +505,7 @@ function abrir(empleado, tipo) {
     f.elements.importe.value = (empleado.debe + (p.bono_sugerido || 0)) / 100;
     actual.periodo = p;
     resumir();
-  }).catch((error) => { if (actual === esta) $('accion-error').textContent = error.message; });
+  }).catch((error) => { if (actual === esta) $('accion-error').textContent = enClaro(error.message); });
 }
 
 // #1161: las cajas que acepta el servidor: las de la tienda de la persona (su cuenta ligada) y las de la tienda de esta cuenta.
@@ -587,11 +539,9 @@ function resumir() {
   const neto = centavos(f.elements.importe.value);
   const abono = centavos(f.elements.abono.value);
   const bono = centavos(f.elements.bono.value);
-  $('resumen').innerHTML = `Se le debe ${pesos(actual.empleado.debe)}<br>`
-    + `+ Bono ${pesos(bono)}<br>`
-    + `− Abono a adelantos ${pesos(abono)} (le quedan ${pesos(actual.empleado.adelantos - abono)})<br>`
-    + `− <b>Efectivo que se entrega ${pesos(neto)}</b><br>`
-    + `= Queda debiéndosele ${pesos(actual.empleado.debe + bono - neto - abono)}`;
+  const renglones = [['Se le debe', actual.empleado.debe], ['+ Bono', bono], [`− Abono a adelantos (le quedan ${pesos(actual.empleado.adelantos - abono)})`, abono], ['− Efectivo que se entrega', neto],
+    ['= Queda debiéndosele', actual.empleado.debe + bono - neto - abono]];
+  $('resumen').innerHTML = renglones.map(([texto, monto], i) => `<span${i === 4 ? ' class="queda"' : ''}>${texto}</span><b${i === 4 ? ' class="queda"' : ''}>${pesos(monto)}</b>`).join('');
 }
 $('accion-form').addEventListener('input', resumir);
 $('accion-form').elements.origen.addEventListener('change', mostrarCaja);
@@ -624,7 +574,7 @@ $('accion-form').addEventListener('submit', async (ev) => {
       await api('/api/nomina/movimientos', cuerpo);
     }
   } catch (error) {
-    $('accion-error').textContent = error.message;   // la ventana sigue abierta: confirmar otra vez usa el mismo id y no registra dos veces
+    $('accion-error').textContent = enClaro(error.message);   // la ventana sigue abierta: confirmar otra vez usa el mismo id y no registra dos veces
     return;
   } finally {
     $('confirmar').disabled = false;
@@ -659,7 +609,7 @@ const movimientosDe = async (empleado) =>
 async function historial(empleado) {
   const movimientos = await movimientosDe(empleado);
   $('historial').className = '';
-  $('historial').innerHTML = `<p><b>${escapar(empleado.nombre)}</b></p>${movimientos.length ? `<div class="scroll"><table class="tabla">
+  $('historial').innerHTML = `<p><b>${escapar(empleado.nombre)}</b></p>${movimientos.length ? `<div class="deslizable"><table class="tabla">
       <thead><tr><th>Fecha</th><th>Tipo</th><th class="num">Importe</th><th>Nota</th></tr></thead>
       <tbody>${movimientos.map((m) => `<tr>
         <td>${escapar(m.fecha)}</td><td>${escapar(m.tipo)}</td>
@@ -669,6 +619,7 @@ async function historial(empleado) {
   $('p-historial').scrollIntoView({ behavior: 'smooth' });
 }
 
+document.fonts?.load('14px Archivo').catch(() => {});   // la pantalla ya no usa esa letra y el recibo sí: se carga antes de imprimir
 /** Recibo para firmar: lo devengado y las faltas desde el pago anterior hasta este. */
 async function recibo(empleado, idPago, pago, asistencia) {
   const movimientos = await movimientosDe(empleado);
