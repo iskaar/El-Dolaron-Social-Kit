@@ -117,7 +117,7 @@ test('#991 sirve /vender con el acceso por SMS en lugar del PIN de caja, y solo 
   const raiz = await worker.fetch!(new Request(`https://${HOST}/`) as never, m.env, m.ctx as never);
   assert.equal(raiz.status, 302);
   assert.equal(raiz.headers.get('location'), `https://${HOST}/vender`);
-  for (const ruta of ['/vender', '/vender.html', '/vender.js', '/vender-sms.js', '/categorias.js', '/comprobante.js', '/el-dolaron-logo.png', '/favicon.svg', '/favicon.png', '/apple-touch-icon.png']) {
+  for (const ruta of ['/vender', '/vender.html', '/vender.js', '/vender-sms.js', '/categorias.js', '/comprobante.js', '/el-dolaron-logo.png', '/favicon.svg', '/favicon.png', '/apple-touch-icon.png', '/sistema.css', '/fuentes/schibsted-grotesk.woff2']) {
     const r = await m.llamar(ruta, null);
     assert.equal(r.status, 200, ruta);
     assert.equal(r.headers.get('cache-control'), 'no-store');

@@ -57,25 +57,27 @@
   function pantalla() {
     const css = document.createElement('style');
     css.textContent = `
-      #entrada-sms { position: fixed; inset: 0; z-index: 1000; background: #16366B; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 24px 14px; }
+      #entrada-sms { position: fixed; inset: 0; z-index: 1000; background: var(--mist); overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 24px 16px; }
       #entrada-sms[hidden] { display: none; }
-      #entrada-sms .caja { background: #fff; border-radius: 14px; padding: 20px; width: min(460px, 100%); color: #1a1f2b; }
-      #entrada-sms h2 { margin: 0 0 8px; color: #16366B; font-size: 24px; }
+      #entrada-sms .caja { background: var(--white); border: 1px solid var(--line); border-radius: 16px; padding: 22px; width: min(460px, 100%); }
+      #entrada-sms .caja > img { width: 168px; height: auto; margin-bottom: 18px; }
+      #entrada-sms h2 { margin: 0 0 8px; font-size: 24px; }
       #entrada-sms p { line-height: 1.5; margin: 0 0 12px; }
-      #entrada-sms label { display: block; margin: 12px 0 4px; font-weight: 700; font-size: 16px; }
+      #entrada-sms label { display: block; margin: 12px 0 4px; font-weight: 650; font-size: 16px; }
       #entrada-sms .telefono { display: flex; align-items: center; gap: 8px; }
-      #entrada-sms input { width: 100%; padding: 14px; font-size: 22px; border: 1px solid #d5dbe5; border-radius: 10px; }
-      #entrada-sms button { margin-top: 12px; width: 100%; min-height: 48px; padding: 12px; font-size: 18px; font-weight: 700; border: 0; border-radius: 10px; background: #D72B32; color: #fff; cursor: pointer; }
-      #entrada-sms button:disabled { background: #E9EDF4; color: #5B6478; cursor: default; }
-      #entrada-sms button.otro { background: none; color: #16366B; text-decoration: underline; font-weight: 400; }
-      #sms-estado { min-height: 24px; font-size: 16px; color: #5B6478; margin-top: 12px; }
-      #sms-estado.error { color: #B3141B; }
-      #sms-salir { background: none; border: 1px solid #FFD447; color: #FFD447; border-radius: 8px; padding: 8px 14px; font-size: 16px; min-height: 44px; cursor: pointer; }`;
+      #entrada-sms input { width: 100%; min-height: 56px; padding: 12px 14px; font-size: 22px; }
+      #entrada-sms button { margin-top: 12px; width: 100%; min-height: 56px; padding: 12px; font-size: 18px; font-weight: 700; border: 1px solid var(--navy); border-radius: var(--r-md); background: var(--navy); color: var(--white); cursor: pointer; }
+      #entrada-sms button:disabled { border-color: transparent; background: var(--off-bg); color: var(--off-ink); cursor: default; }
+      #entrada-sms button.otro { border-color: var(--line-control); background: var(--white); color: var(--navy); }
+      #sms-estado { min-height: 24px; font-size: 16px; color: var(--ink-muted); margin-top: 12px; }
+      #entrada-sms #sms-estado.error { padding: 12px 14px; border-radius: var(--r-md); background: var(--mal-bg); color: var(--mal-ink); font-weight: 600; }
+      #sms-salir { background: none; border: 0; color: var(--yellow); padding: 8px 4px; font-size: 16px; font-weight: 650; min-height: 44px; cursor: pointer; }`;
     document.head.append(css);
     entrada = document.createElement('div');
     entrada.id = 'entrada-sms';
     entrada.hidden = true;
     entrada.innerHTML = `<div class="caja">
+      <img src="/el-dolaron-logo.png" width="600" height="156" alt="El Dolarón">
       <h2>Entra con tu celular</h2>
       <p>Te mandamos un código por mensaje de texto (SMS). Usa el celular que le diste a la tienda.</p>
       <form id="sms-telefono">

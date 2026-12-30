@@ -448,7 +448,7 @@ test('allowlist pública sirve sólo portal y assets necesarios; no abre caja, a
     } } as unknown as Fetcher;
     for (const ruta of ['/', '/portal', '/portal.html', '/portal.js', '/catalogo-ficha.js', '/apartar.js', '/apartados.js', '/pedidos-por-pagar.js', '/carrito.js', '/pagos.js', '/comprobante.js', '/portal.css', '/code128.js', '/vendor/qrcode-generator.js', '/el-dolaron-logo.png',
       '/favicon.svg', '/favicon.png', '/apple-touch-icon.png',
-      '/fuentes/anton-400.woff2', '/fuentes/archivo-variable.woff2', '/fuentes/fraunces-normal.woff2', '/fuentes/fraunces-italic.woff2',
+      '/fuentes/anton-400.woff2', '/fuentes/archivo-variable.woff2', '/fuentes/fraunces-normal.woff2', '/fuentes/fraunces-italic.woff2', '/fuentes/schibsted-grotesk.woff2', '/sistema.css',
       '/manual', '/manual.js', '/vender.js']) {
       const r = await worker.fetch!(new Request('https://portal.prueba' + ruta) as never, p.env, {} as never);
       assert.equal(r.status, 200, ruta);
@@ -461,7 +461,7 @@ test('allowlist pública sirve sólo portal y assets necesarios; no abre caja, a
       '/cajero.js', '/venta.js', '/vender', '/vender.html', '/manual.html', '/manual/', '/api/vender', '/api/ventas', '/api/socios/codigo', '/api/socios/vincular',
       '/api/foto/123', '/api/portal/llegada', '/foo/portal.html'])
       assert.equal((await p.llamar(ruta, '')).status, 404, ruta);
-    assert.equal(leidos.length, 25);
+    assert.equal(leidos.length, 27);
     // El manual (#623) sale solo por GET/HEAD.
     assert.equal((await p.llamar('/manual', '', {}, 'POST')).status, 404);
     assert.equal((await p.llamar('/portal.js', '', {}, 'POST')).status, 404);
@@ -1201,8 +1201,11 @@ test('revamp del portal (#1016): fuentes de marca, viewport accesible, saldo en 
   const css = readFileSync('public/portal.css', 'utf8');
   const js = readFileSync('public/portal.js', 'utf8');
   assert.doesNotMatch(html, /maximum-scale=1/);
-  for (const fuente of ['anton-400.woff2', 'archivo-variable.woff2', 'fraunces-normal.woff2', 'fraunces-italic.woff2']) {
-    assert.ok(css.includes(`/fuentes/${fuente}`), fuente);
+  // #1319: la letra es la de la tienda y llega con la hoja compartida, que va ANTES de portal.css. El portal ya no baja las tres de antes.
+  for (const pagina of [html, readFileSync('public/ticket.html', 'utf8')]) {
+    assert.ok(pagina.indexOf('href="/sistema.css"') > 0 && pagina.indexOf('href="/sistema.css"') < pagina.indexOf('href="/portal.css"'));
+    assert.match(pagina, /<link rel="preload" href="\/fuentes\/schibsted-grotesk\.woff2" as="font"/);
+    assert.doesNotMatch(pagina + css, /anton-400|archivo-variable|fraunces/i);
   }
   assert.doesNotMatch(css, /font-family:[^;]*Arial/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);

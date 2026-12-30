@@ -7,27 +7,19 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul: #16366B; --rojo: #D72B32; --linea: #dfe3ea; }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; color: #1a1f2b; background: #f4f6f9; }
-  header { background: var(--azul); color: #fff; padding: 18px 20px; }
-  header h1 { margin: 0; font-size: 20px; }
-  main { max-width: 520px; margin: 0 auto; padding: 18px; }
-  .panel { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 18px; }
-  p { line-height: 1.45; }
-  label { display: block; font-size: 13px; color: #5b6478; margin: 12px 0 4px; }
-  input, textarea, select { width: 100%; min-height: 44px; padding: 10px; border: 1px solid var(--linea); border-radius: 8px; font: inherit; }
-  textarea { min-height: 96px; resize: vertical; }
-  button { margin-top: 14px; width: 100%; border: 0; border-radius: 8px; padding: 12px; font-size: 15px;
-    font-weight: 600; background: var(--azul); color: #fff; cursor: pointer; }
-  .aviso { color: var(--rojo); min-height: 1.2em; }
-  .correo { font-size: 13px; color: #5b6478; }
+  #panel, #panel form { display: grid; gap: 12px; }
+  #panel label { margin-bottom: -6px; font-size: .9375rem; font-weight: 650; }
+  #panel :is(input, textarea, select) { width: 100%; }
+  #panel textarea { min-height: 96px; resize: vertical; }
+  #panel button { width: 100%; min-height: var(--accion); border: 0; border-radius: var(--r-md); background: var(--navy); color: var(--white); font-weight: 700; }
+  .correo { color: var(--ink-muted); font-size: .875rem; }
 </style>
 </head>
 <body>
-<header><h1>El Dolarón</h1></header>
-<main>
+<header class="cabecera"><h1>El Dolarón</h1></header>
+<main class="contenido angosto">
   <div class="panel" id="panel">Cargando…</div>
 </main>
 <script type="module">
@@ -39,7 +31,7 @@ const quien = `<p class="correo">Entraste como <b>${escapar(correo)}</b>.</p>`;
 
 function formulario(titulo) {
   panel.innerHTML = `
-    <h2 style="margin-top:0">${titulo}</h2>
+    <h2>${titulo}</h2>
     ${quien}
     <p>Pide acceso y gerencia lo revisa. Cuéntale quién eres y para qué lo necesitas.</p>
     <form id="pedir">
@@ -50,7 +42,7 @@ function formulario(titulo) {
       <label for="tienda">¿En qué tienda trabajas?</label>
       <select id="tienda"><option value="">No sé / ninguna en especial</option>${tiendas.map((t) => `<option value="${escapar(t.clave)}">${escapar(t.nombre)}</option>`).join('')}</select>
       <button type="submit">Pedir acceso</button>
-      <p class="aviso" id="aviso"></p>
+      <p class="aviso mal" id="aviso" role="alert"></p>
     </form>`;
   document.getElementById('pedir').addEventListener('submit', async (evento) => {
     evento.preventDefault();
@@ -73,7 +65,7 @@ function formulario(titulo) {
 
 function enEspera() {
   panel.innerHTML = `
-    <h2 style="margin-top:0">Solicitud enviada</h2>
+    <h2>Solicitud enviada</h2>
     ${quien}
     <p>Gerencia tiene que aprobarla. Cuando lo haga, vuelve a abrir esta página o el inicio.</p>
     <button type="button" onclick="location.href='/'">Ya me aprobaron, entrar</button>`;
@@ -82,13 +74,13 @@ function enEspera() {
 if (usuario?.activo) {
   // Tiene cuenta, pero no el rol de esa pantalla.
   panel.innerHTML = `
-    <h2 style="margin-top:0">Esta pantalla no es de tu rol</h2>
+    <h2>Esta pantalla no es de tu rol</h2>
     ${quien}
     <p>${desde ? `<b>${escapar(desde)}</b> necesita` : 'Necesitas'} otro rol. Tus roles: <b>${escapar(usuario.roles.map((r) => (r === 'dueno' ? 'gerencia' : r)).join(', '))}</b>.
     Si te hace falta, pídeselo a gerencia.</p>
     ${/^\/(?:index(?:\.html)?)?$/.test(desde || '') ? '' : `<button type="button" onclick="location.href='/'">Ir al inicio</button>`}`;   // #1161: si el inicio es lo que no abre, el botón daba vueltas sin fin
 } else if (usuario && !usuario.activo) {
-  panel.innerHTML = `<h2 style="margin-top:0">Tu cuenta está desactivada</h2>${quien}<p>Habla con gerencia.</p>`;
+  panel.innerHTML = `<h2>Tu cuenta está desactivada</h2>${quien}<p>Habla con gerencia.</p>`;
 } else if (solicitud?.estado === 'pendiente') {
   enEspera();
 } else {
