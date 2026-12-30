@@ -7,17 +7,17 @@ const FORMAS = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Trans
 const CANALES = { portal: 'Portal', tienda: 'Tienda', equipo: 'Equipo' };
 const ESTADO_TICKET = {
   acreditado: { txt: 'Acreditado', cls: 'ok' },
-  por_liberar: { txt: 'Por liberar', cls: 'aviso' },
+  por_liberar: { txt: 'Por liberar', cls: 'ojo' },
   sin_derecho: { txt: 'Sin derecho', cls: '' },
-  pendiente_revisar: { txt: 'Por revisar', cls: 'alerta' },
+  pendiente_revisar: { txt: 'Por revisar', cls: 'mal' },
   cancelado: { txt: 'Cancelado', cls: '' },
   antes_promocion: { txt: 'Antes de promo', cls: '' },
 };
 const ESTADO_LOTE = {
   disponible: { txt: 'Disponible', cls: 'ok' },
-  por_liberar: { txt: 'Por liberar', cls: 'aviso' },
+  por_liberar: { txt: 'Por liberar', cls: 'ojo' },
   agotado: { txt: 'Agotado', cls: '' },
-  vencido: { txt: 'Vencido', cls: 'alerta' },
+  vencido: { txt: 'Vencido', cls: '' },
 };
 const ORIGEN_LOTE = {
   compra: 'Compra',
@@ -62,6 +62,13 @@ const dos = (c) => (Number(c ?? 0) / 100).toLocaleString('es-MX', { minimumFract
 const pesos = (c) => `$${dos(c)}`;
 const dol = (c) => `${dos(c)} D`;
 const telFmt = (t) => (t && t.length === 10 ? `${t.slice(0, 3)} ${t.slice(3, 6)} ${t.slice(6)}` : t || 'Sin teléfono');
+
+/** En celular cada renglón se apila: cada celda lleva el nombre de su columna. */
+function rotular(thead, tbody) {
+  const nombres = [...thead.querySelectorAll('th')].map((th) => th.textContent);
+  for (const tr of tbody.children) [...tr.children].forEach((td, i) => { td.dataset.col = nombres[i] ?? ''; });
+  return tbody;
+}
 
 function limpiarNodos(nodo) {
   while (nodo.firstChild) nodo.removeChild(nodo.firstChild);
@@ -108,7 +115,7 @@ function actualizarIdentidad(verificado, expiraIso, migracionPendiente) {
 function pintarRelojIdentidad() {
   const pill = $('estado-id');
   if (!estado.verificado) {
-    pill.className = 'estado-id';
+    pill.className = 'estado';
     pill.textContent = 'Vista sin datos personales';
     return;
   }
@@ -120,7 +127,7 @@ function pintarRelojIdentidad() {
   }
   const min = String(Math.floor(restanSeg / 60)).padStart(2, '0');
   const seg = String(restanSeg % 60).padStart(2, '0');
-  pill.className = 'estado-id abierto';
+  pill.className = 'estado ok';
   pill.textContent = `Datos completos · ${min}:${seg}`;
 }
 
@@ -188,7 +195,7 @@ async function cargarDirectorio() {
     pintarKpis(cuerpo.totales);
     pintarDirectorio(cuerpo);
   } catch {
-    if (seq === estado.reqLista) mostrarError('Sin conexión: no se pudo cargar el directorio.');
+    if (seq === estado.reqLista) { mostrarError('Sin conexión: no se pudo cargar el directorio.'); $('cuenta-dir').textContent = ''; }
   }
 }
 
@@ -217,17 +224,15 @@ function pintarDirectorio(d) {
 
       const top = el('div', 'socio-item-top');
       const titulo = c.nombre ? `#${c.numero} · ${c.nombre}` : `Socio #${c.numero}`;
-      top.append(el('span', 'socio-item-nombre', titulo), el('span', 'socio-item-saldo', dol(c.saldo_vivo)));
+      top.append(el('span', 'socio-item-nombre', titulo), el('span', 'monto', dol(c.saldo_vivo)));
 
-      const meta = el('div', 'socio-item-meta');
-      meta.append(el('span', 'pill azul', CANALES[c.canal] ?? c.canal));
-      meta.append(el('span', `pill ${c.tiene_portal ? 'ok' : ''}`, c.tiene_portal ? 'Portal activo' : 'Sin portal'));
-      if (c.por_liberar > 0) meta.append(el('span', 'pill aviso', `+${dol(c.por_liberar)} por liberar`));
-      if (c.alertas > 0) meta.append(el('span', 'pill alerta', `⚠ ${c.alertas} por revisar`));
-      if (c.telefono) meta.append(el('span', 'mono', telFmt(c.telefono)));
-      meta.append(el('span', '', `${num(c.compras_count)} ${c.compras_count === 1 ? 'compra' : 'compras'} (${pesos(c.compras_netas)})`));
+      const meta = el('div', 'nota', [CANALES[c.canal] ?? c.canal, c.tiene_portal ? 'Portal activo' : 'Sin portal',
+        `${num(c.compras_count)} ${c.compras_count === 1 ? 'compra' : 'compras'} (${pesos(c.compras_netas)})`, ...(c.telefono ? [telFmt(c.telefono)] : [])].join(' · '));
+      const avisos = el('div', 'fila');
+      if (c.alertas > 0) avisos.append(el('span', 'estado mal', `⚠ ${c.alertas} por revisar`));
+      if (c.por_liberar > 0) avisos.append(el('span', 'estado ojo', `+${dol(c.por_liberar)} por liberar`));
 
-      item.append(top, meta);
+      item.append(top, meta, avisos);
       lista.append(item);
     }
   }
@@ -236,11 +241,11 @@ function pintarDirectorio(d) {
   limpiarNodos(nav);
   const paginas = Math.max(1, Math.ceil(d.total / d.por_pagina));
   if (paginas > 1) {
-    const ant = el('button', 'btn chico', 'Anterior');
+    const ant = el('button', 'btn btn-ghost btn-chico', 'Anterior');
     ant.type = 'button';
     ant.disabled = d.pagina <= 1;
     ant.addEventListener('click', () => { estado.pagina--; cargarDirectorio(); });
-    const sig = el('button', 'btn chico', 'Siguiente');
+    const sig = el('button', 'btn btn-ghost btn-chico', 'Siguiente');
     sig.type = 'button';
     sig.disabled = d.pagina >= paginas;
     sig.addEventListener('click', () => { estado.pagina++; cargarDirectorio(); });
@@ -250,9 +255,15 @@ function pintarDirectorio(d) {
 
 /* ---------- Detalle del socio y bitacora ---------- */
 
+// En celular el detalle ocupa el lugar del directorio: se abre desde arriba y al volver se regresa a la misma altura.
+const unaColumna = matchMedia('(max-width: 1059px)');
+let alturaDirectorio = 0;
+
 function seleccionarSocio(numeroOId) {
+  if (unaColumna.matches && !$('workspace').classList.contains('con-seleccion')) alturaDirectorio = scrollY;
   estado.seleccionado = String(numeroOId);
   $('workspace').classList.add('con-seleccion');
+  if (unaColumna.matches) scrollTo(0, 0);
   history.replaceState(null, '', `#${encodeURIComponent(estado.seleccionado)}`);
   for (const btn of $('lista-socios').querySelectorAll('.socio-item')) {
     const esEste = btn.querySelector('.socio-item-nombre')?.textContent?.startsWith(`#${numeroOId} `)
@@ -278,7 +289,7 @@ async function cargarDetalle() {
     if (seq !== estado.reqDetalle) return;
     if (!ok) {
       limpiarNodos(cont);
-      cont.append(el('p', 'vacio', cuerpo.error ?? 'No se pudo cargar el detalle del socio.'));
+      cont.append(el('p', 'aviso mal', cuerpo.error ?? 'No se pudo cargar el detalle del socio.'));
       return;
     }
     actualizarIdentidad(cuerpo.verificado, cuerpo.expira_en, cuerpo.migracion_pendiente);
@@ -287,7 +298,7 @@ async function cargarDetalle() {
   } catch {
     if (seq === estado.reqDetalle) {
       limpiarNodos(cont);
-      cont.append(el('p', 'vacio', 'Sin conexión: no se pudo cargar el detalle del socio.'));
+      cont.append(el('p', 'aviso mal', 'Sin conexión: no se pudo cargar el detalle del socio.'));
     }
   }
 }
@@ -298,7 +309,7 @@ function pintarDetalle(d) {
   const s = d.socio;
 
   // Boton volver (solo visible en movil)
-  const volver = el('button', 'btn btn-volver', '← Volver al directorio');
+  const volver = el('button', 'btn btn-ghost btn-volver', '← Volver al directorio');
   volver.type = 'button';
   volver.addEventListener('click', () => {
     estado.seleccionado = null;
@@ -306,6 +317,7 @@ function pintarDetalle(d) {
     $('detalle-contenido').hidden = true;
     $('detalle-vacio').hidden = false;
     history.replaceState(null, '', location.pathname);
+    if (unaColumna.matches) scrollTo(0, alturaDirectorio);
   });
   cont.append(volver);
 
@@ -314,15 +326,15 @@ function pintarDetalle(d) {
   const izq = el('div');
   const h2 = el('h2', 'ficha-titulo');
   h2.append(el('span', '', s.nombre ? `#${s.numero} · ${s.nombre}` : `Socio #${s.numero}`));
-  if (s.es_equipo) h2.append(el('span', 'pill aviso', 'Cuenta de equipo'));
+  if (s.es_equipo) h2.append(el('span', 'estado ojo', 'Cuenta de equipo'));
   izq.append(h2);
-  izq.append(el('p', 'ficha-sub', `Alta: ${s.creado_tienda || '—'} · Canal: ${CANALES[s.canal] ?? s.canal} · Bases: ${s.bases_version || '—'}`));
+  izq.append(el('p', 'nota', `Alta: ${s.creado_tienda || '—'} · Canal: ${CANALES[s.canal] ?? s.canal} · Bases: ${s.bases_version || '—'}`));
 
   const badges = el('div', 'ficha-badges');
-  badges.append(el('span', `pill ${s.tiene_portal ? 'ok' : ''}`, s.tiene_portal ? 'Portal activo (SMS)' : 'Sin portal todavía'));
-  if (s.codigo_referido) badges.append(el('span', 'pill azul mono', `Código ${s.codigo_referido}`));
-  if (s.codigo_activo) badges.append(el('span', 'pill ok', `Código DC- activo (máx. ${dol(s.codigo_activo.maximo)})`));
-  if (s.piloto) badges.append(el('span', 'pill azul', 'Piloto familia y amigos'));
+  badges.append(el('span', `estado ${s.tiene_portal ? 'ok' : ''}`, s.tiene_portal ? 'Portal activo (SMS)' : 'Sin portal todavía'));
+  if (s.codigo_referido) badges.append(el('span', 'estado', `Código ${s.codigo_referido}`));
+  if (s.codigo_activo) badges.append(el('span', 'estado ok', `Código DC- activo (máx. ${dol(s.codigo_activo.maximo)})`));
+  if (s.piloto) badges.append(el('span', 'estado', 'Piloto familia y amigos'));
   cab.append(izq, badges);
   cont.append(cab);
 
@@ -332,9 +344,9 @@ function pintarDetalle(d) {
     const txt = el('div');
     txt.append(
       el('strong', '', 'Datos personales ocultos por seguridad'),
-      el('div', 'ficha-sub', 'Nombre, teléfono, correo, quien registró y nombres de referidos se muestran solo tras validar tu identidad con PIN de gerencia.'),
+      el('div', 'nota', 'Nombre, teléfono, correo, quien registró y nombres de referidos se muestran solo tras validar tu identidad con PIN de gerencia.'),
     );
-    const btn = el('button', 'btn primario', 'Validar identidad con PIN');
+    const btn = el('button', 'btn btn-navy', 'Validar identidad con PIN');
     btn.type = 'button';
     btn.addEventListener('click', abrirModalPin);
     caja.append(txt, btn);
@@ -346,9 +358,9 @@ function pintarDetalle(d) {
     const cTel = el('div', 'dato-p');
     cTel.append(el('span', '', 'Teléfono'));
     const telWrap = el('div', 'dato-tel');
-    telWrap.append(el('b', 'mono', telFmt(s.telefono)));
+    telWrap.append(el('b', '', telFmt(s.telefono)));
     if (s.telefono) {
-      const copiar = el('button', 'btn chico', 'Copiar');
+      const copiar = el('button', 'btn btn-ghost btn-chico', 'Copiar');
       copiar.type = 'button';
       copiar.addEventListener('click', async () => {
         try {
@@ -391,7 +403,7 @@ function pintarDetalle(d) {
   }
   cont.append(saldos);
 
-  const banda = el('div', `cuadre-banda ${q.cuadra ? 'ok' : 'alerta'}`);
+  const banda = el('div', `aviso cuadre ${q.cuadra ? 'ok' : 'mal'}`);
   banda.append(
     el('strong', '', q.cuadra ? '✓ Libro del socio cuadrado al centavo' : `⚠ Descuadre detectado (${dol(q.diferencia)})`),
     el('span', '', `Emitido ${dol(q.emitido)} − canjeado ${dol(q.canjeado_neto)} − vencido ${dol(q.vencido)} − retirado ${dol(q.retirado)} = vivo ${dol(q.vivo_calculado)}`),
@@ -402,7 +414,7 @@ function pintarDetalle(d) {
   if (d.diagnostico.length > 0) {
     const diag = el('div', 'diagnostico');
     for (const item of d.diagnostico) {
-      const box = el('div', `diag-item ${item.nivel}`);
+      const box = el('div', `aviso diag-item ${{ alerta: 'mal', aviso: 'ojo' }[item.nivel] ?? ''}`);
       box.append(el('b', '', item.titulo), el('span', '', item.detalle));
       diag.append(box);
     }
@@ -410,7 +422,7 @@ function pintarDetalle(d) {
   }
 
   // Tabs
-  const tabs = el('div', 'tabs');
+  const tabs = el('div', 'pestanas');
   tabs.setAttribute('role', 'tablist');
   const definicionTabs = [
     ['bitacora', `Bitácora completa (${d.bitacora.length})`],
@@ -430,7 +442,7 @@ function pintarDetalle(d) {
     else pintarOtros(panel, d);
   };
   for (const [clave, titulo] of definicionTabs) {
-    const b = el('button', 'tab-btn', titulo);
+    const b = el('button', '', titulo);
     b.type = 'button';
     b.setAttribute('role', 'tab');
     b.dataset.tab = clave;
@@ -478,7 +490,7 @@ function pintarBitacora(panel, d) {
     return;
   }
 
-  const wrap = el('div', 'tabla-wrap');
+  const wrap = el('div', 'deslizable');
   const tabla = el('table', 'tabla');
   const thead = el('thead');
   const trH = el('tr');
@@ -490,20 +502,20 @@ function pintarBitacora(panel, d) {
   const tbody = el('tbody');
   for (const e of eventos) {
     const tr = el('tr', (e.categoria === 'sin_abono' || e.categoria === 'pedido_sin_socio') ? 'resaltada' : '');
-    tr.append(el('td', 'mono', e.fecha_tienda || '—'));
+    tr.append(el('td', '', e.fecha_tienda || '—'));
 
     const tdEv = el('td');
     tdEv.append(el('strong', '', e.titulo), el('span', 'subtexto', e.detalle));
     tr.append(tdEv);
 
-    const clsImp = e.importe == null ? 'num' : e.importe > 0 ? 'num pos' : e.importe < 0 ? 'num neg' : 'num';
+    const clsImp = e.importe == null ? 'num' : e.importe > 0 ? 'num pos' : 'num';
     const txtImp = e.importe == null ? '—' : `${e.importe > 0 ? '+' : ''}${dol(e.importe)}`;
     tr.append(el('td', clsImp, txtImp));
     tr.append(el('td', 'num', e.saldo_despues == null ? '—' : dol(e.saldo_despues)));
 
     const tdTic = el('td');
     if (e.venta_id) {
-      const btn = el('button', 'btn chico', 'Ver ticket');
+      const btn = el('button', 'btn btn-ghost btn-chico', 'Ver ticket');
       btn.type = 'button';
       btn.addEventListener('click', () => abrirTicket(d.socio.numero, e.venta_id));
       tdTic.append(btn);
@@ -515,7 +527,7 @@ function pintarBitacora(panel, d) {
     if (d.verificado) tr.append(el('td', 'subtexto', e.autor || '—'));
     tbody.append(tr);
   }
-  tabla.append(thead, tbody);
+  tabla.append(thead, rotular(thead, tbody));
   wrap.append(tabla);
   panel.append(wrap);
 }
@@ -525,7 +537,7 @@ function pintarTickets(panel, d) {
     panel.append(el('p', 'vacio', 'Este socio todavía no tiene ventas ligadas a su cuenta.'));
     return;
   }
-  const wrap = el('div', 'tabla-wrap');
+  const wrap = el('div', 'deslizable');
   const tabla = el('table', 'tabla');
   const thead = el('thead');
   const trH = el('tr');
@@ -547,9 +559,9 @@ function pintarTickets(panel, d) {
   for (const t of d.tickets) {
     const tr = el('tr', t.estado_dolarones === 'pendiente_revisar' ? 'resaltada' : '');
     const tdF = el('td');
-    tdF.append(el('span', 'mono', t.fecha_tienda));
+    tdF.append(el('span', '', t.fecha_tienda));
     tdF.append(el('span', 'subtexto', `${t.tienda_nombre || 'Tienda'} · ${t.caja || 'sin caja'}`));
-    if (t.desfase_sync) tdF.append(el('span', 'pill aviso', `Sincronizada ${t.registrado_tienda}`));
+    if (t.desfase_sync) tdF.append(el('span', 'estado ojo', `Sincronizada ${t.registrado_tienda}`));
 
     const tdP = el('td');
     tdP.append(el('strong', '', t.piezas_resumen));
@@ -560,10 +572,10 @@ function pintarTickets(panel, d) {
 
     const st = ESTADO_TICKET[t.estado_dolarones] ?? { txt: t.estado_dolarones, cls: '' };
     const tdEst = el('td');
-    tdEst.append(el('span', `pill ${st.cls}`, st.txt), el('span', 'subtexto', t.explicacion_dolarones));
+    tdEst.append(el('span', `estado ${st.cls}`, st.txt), el('span', 'subtexto', t.explicacion_dolarones));
 
     const tdAcc = el('td');
-    const btn = el('button', 'btn chico', 'Detalle');
+    const btn = el('button', 'btn btn-ghost btn-chico', 'Detalle');
     btn.type = 'button';
     btn.addEventListener('click', () => abrirTicket(d.socio.numero, t.id));
     tdAcc.append(btn);
@@ -580,7 +592,7 @@ function pintarTickets(panel, d) {
     );
     tbody.append(tr);
   }
-  tabla.append(thead, tbody);
+  tabla.append(thead, rotular(thead, tbody));
   wrap.append(tabla);
   panel.append(wrap);
 }
@@ -590,7 +602,7 @@ function pintarLotes(panel, d) {
     panel.append(el('p', 'vacio', 'Este socio no tiene lotes de Dolarones registrados.'));
     return;
   }
-  const wrap = el('div', 'tabla-wrap');
+  const wrap = el('div', 'deslizable');
   const tabla = el('table', 'tabla');
   const thead = el('thead');
   const trH = el('tr');
@@ -611,25 +623,25 @@ function pintarLotes(panel, d) {
   for (const l of d.lotes) {
     const tr = el('tr', l.cuadra ? '' : 'resaltada');
     const tdOrig = el('td');
-    tdOrig.append(el('strong', '', ORIGEN_LOTE[l.origen] ?? l.origen), el('span', 'subtexto mono', `Creado ${l.creado_tienda}`));
+    tdOrig.append(el('strong', '', ORIGEN_LOTE[l.origen] ?? l.origen), el('span', 'subtexto', `Creado ${l.creado_tienda}`));
     const st = ESTADO_LOTE[l.estado] ?? { txt: l.estado, cls: '' };
     const tdEst = el('td');
-    tdEst.append(el('span', `pill ${st.cls}`, st.txt));
+    tdEst.append(el('span', `estado ${st.cls}`, st.txt));
     const tdCuadre = el('td');
-    tdCuadre.append(el('span', `pill ${l.cuadra ? 'ok' : 'alerta'}`, l.cuadra ? '✓ Cuadra' : `Dif ${dol(l.diferencia)}`));
+    tdCuadre.append(el('span', `estado ${l.cuadra ? 'ok' : 'mal'}`, l.cuadra ? '✓ Cuadra' : `Dif ${dol(l.diferencia)}`));
 
     tr.append(
       tdOrig,
       tdEst,
       el('td', 'num', dol(l.importe)),
       el('td', 'num', dol(l.restante)),
-      el('td', 'mono', l.disponible_tienda),
-      el('td', 'mono', l.vence_tienda),
+      el('td', '', l.disponible_tienda),
+      el('td', '', l.vence_tienda),
       tdCuadre,
     );
     tbody.append(tr);
   }
-  tabla.append(thead, tbody);
+  tabla.append(thead, rotular(thead, tbody));
   wrap.append(tabla);
   panel.append(wrap);
 }
@@ -659,9 +671,9 @@ function pintarOtros(panel, d) {
   const sVales = el('div', 'subseccion');
   sVales.append(el('h3', '', `Vales de papel pasados a cuenta (${d.vales_reclamados.length})`));
   if (!d.vales_reclamados.length) {
-    sVales.append(el('p', 'ficha-sub', 'Ningún vale de papel pasado a esta cuenta.'));
+    sVales.append(el('p', 'nota', 'Ningún vale de papel pasado a esta cuenta.'));
   } else {
-    const wrap = el('div', 'tabla-wrap');
+    const wrap = el('div', 'deslizable');
     const tabla = el('table', 'tabla');
     const thead = el('thead');
     const trH = el('tr');
@@ -671,20 +683,20 @@ function pintarOtros(panel, d) {
     for (const v of d.vales_reclamados) {
       const tr = el('tr');
       const tdBtn = el('td');
-      const b = el('button', 'btn chico', 'Ver ticket');
+      const b = el('button', 'btn btn-ghost btn-chico', 'Ver ticket');
       b.type = 'button';
       b.addEventListener('click', () => abrirTicket(d.socio.numero, v.venta_id));
       tdBtn.append(b);
       tr.append(
-        el('td', 'mono', v.reclamado_tienda),
-        el('td', 'mono', `${v.creado_tienda} · ${pesos(v.venta_total ?? 0)}`),
+        el('td', '', v.reclamado_tienda),
+        el('td', '', `${v.creado_tienda} · ${pesos(v.venta_total ?? 0)}`),
         el('td', 'num', dol(v.importe)),
         el('td', 'num pos', dol(v.lote_importe ?? v.importe)),
         tdBtn,
       );
       tbody.append(tr);
     }
-    tabla.append(thead, tbody);
+    tabla.append(thead, rotular(thead, tbody));
     wrap.append(tabla);
     sVales.append(wrap);
   }
@@ -694,9 +706,9 @@ function pintarOtros(panel, d) {
   const sInv = el('div', 'subseccion');
   sInv.append(el('h3', '', `Personas invitadas (${d.referidos.invitados.length})`));
   if (!d.referidos.invitados.length) {
-    sInv.append(el('p', 'ficha-sub', 'Todavía no tiene referidos registrados.'));
+    sInv.append(el('p', 'nota', 'Todavía no tiene referidos registrados.'));
   } else {
-    const wrap = el('div', 'tabla-wrap');
+    const wrap = el('div', 'deslizable');
     const tabla = el('table', 'tabla');
     const thead = el('thead');
     const trH = el('tr');
@@ -708,12 +720,12 @@ function pintarOtros(panel, d) {
       tr.append(
         el('td', '', i.nombre ? `#${i.numero} · ${i.nombre}` : `Socio #${i.numero}`),
         el('td', '', i.estado === 'liberado' ? 'Liberado (+25 D)' : 'Pendiente (compra ≥ $150)'),
-        el('td', 'mono', i.creado_tienda),
-        el('td', 'mono', i.liberado_tienda || '—'),
+        el('td', '', i.creado_tienda),
+        el('td', '', i.liberado_tienda || '—'),
       );
       tbody.append(tr);
     }
-    tabla.append(thead, tbody);
+    tabla.append(thead, rotular(thead, tbody));
     wrap.append(tabla);
     sInv.append(wrap);
   }
@@ -723,9 +735,9 @@ function pintarOtros(panel, d) {
   const sPed = el('div', 'subseccion');
   sPed.append(el('h3', '', `Apartados y pedidos del teléfono (${d.pedidos.length})`));
   if (!d.pedidos.length) {
-    sPed.append(el('p', 'ficha-sub', 'No hay apartados registrados con el teléfono de este socio.'));
+    sPed.append(el('p', 'nota', 'No hay apartados registrados con el teléfono de este socio.'));
   } else {
-    const wrap = el('div', 'tabla-wrap');
+    const wrap = el('div', 'deslizable');
     const tabla = el('table', 'tabla');
     const thead = el('thead');
     const trH = el('tr');
@@ -738,10 +750,10 @@ function pintarOtros(panel, d) {
       tdF.append(el('strong', '', `P-${p.folio}`));
       if (p.cliente) tdF.append(el('span', 'subtexto', p.cliente));
       const tdEst = el('td');
-      tdEst.append(el('span', `pill ${p.sin_socio_en_venta ? 'alerta' : ''}`, p.sin_socio_en_venta ? 'Vendido sin socio' : p.estado));
+      tdEst.append(el('span', `estado ${p.sin_socio_en_venta ? 'mal' : ''}`, p.sin_socio_en_venta ? 'Vendido sin socio' : p.estado));
       const tdVen = el('td');
       if (p.venta_id) {
-        const b = el('button', 'btn chico', 'Ver venta');
+        const b = el('button', 'btn btn-ghost btn-chico', 'Ver venta');
         b.type = 'button';
         b.addEventListener('click', () => abrirTicket(d.socio.numero, p.venta_id));
         tdVen.append(b);
@@ -753,12 +765,12 @@ function pintarOtros(panel, d) {
         tdEst,
         el('td', '', p.entrega === 'envio' ? `Envío (${pesos(p.envio)})` : 'Tienda'),
         el('td', 'num', `${pesos(p.anticipo)} / ${pesos(p.saldo)}`),
-        el('td', 'mono', p.creado_tienda),
+        el('td', '', p.creado_tienda),
         tdVen,
       );
       tbody.append(tr);
     }
-    tabla.append(thead, tbody);
+    tabla.append(thead, rotular(thead, tbody));
     wrap.append(tabla);
     sPed.append(wrap);
   }
@@ -832,20 +844,20 @@ async function abrirTicket(numeroSocio, ventaId) {
     const { ok, cuerpo: d } = await pedirJson(`/api/clientes/${encodeURIComponent(numeroSocio)}/ticket/${encodeURIComponent(ventaId)}`);
     limpiarNodos(cuerpo);
     if (!ok) {
-      cuerpo.append(el('p', 'alerta-banner error', d.error ?? 'No se pudo abrir el ticket.'));
+      cuerpo.append(el('p', 'aviso mal', d.error ?? 'No se pudo abrir el ticket.'));
       return;
     }
     const v = d.venta;
     $('dlg-ticket-titulo').textContent = `Ticket · ${v.fecha_tienda}`;
-    cuerpo.append(el('p', 'ficha-sub', `${v.tienda_nombre || 'Tienda'} · ${v.caja || 'sin caja'} · ${FORMAS[v.forma_pago] ?? v.forma_pago}${v.cajero ? ` · cobró ${v.cajero}` : ''}${d.socio.nombre ? ` · Socio #${d.socio.numero} (${d.socio.nombre})` : ` · Socio #${d.socio.numero}`}`));
+    cuerpo.append(el('p', 'nota', `${v.tienda_nombre || 'Tienda'} · ${v.caja || 'sin caja'} · ${FORMAS[v.forma_pago] ?? v.forma_pago}${v.cajero ? ` · cobró ${v.cajero}` : ''}${d.socio.nombre ? ` · Socio #${d.socio.numero} (${d.socio.nombre})` : ` · Socio #${d.socio.numero}`}`));
     if (!d.socio.ligado_al_ticket) {
-      cuerpo.append(el('div', 'diag-item alerta', 'Esta venta vino de un apartado con el teléfono del socio, pero se cobró sin asignar socio en caja.'));
+      cuerpo.append(el('div', 'aviso mal', 'Esta venta vino de un apartado con el teléfono del socio, pero se cobró sin asignar socio en caja.'));
     }
     if (v.cancelada) {
-      cuerpo.append(el('div', 'diag-item alerta', `Ticket cancelado completo el ${v.cancelada_en}${v.cancelada_por ? ` por ${v.cancelada_por}` : ''}: ${v.motivo_cancelacion || 'sin motivo'}.`));
+      cuerpo.append(el('div', 'aviso mal', `Ticket cancelado completo el ${v.cancelada_en}${v.cancelada_por ? ` por ${v.cancelada_por}` : ''}: ${v.motivo_cancelacion || 'sin motivo'}.`));
     }
 
-    const wrap = el('div', 'tabla-wrap');
+    const wrap = el('div', 'deslizable');
     const tabla = el('table', 'tabla');
     const thead = el('thead');
     const trH = el('tr');
@@ -856,12 +868,12 @@ async function abrirTicket(numeroSocio, ventaId) {
       const restan = l.cantidad - l.cancelada_cantidad;
       const tr = el('tr');
       const tdNom = el('td');
-      tdNom.append(el('strong', '', l.nombre), el('span', 'subtexto mono', l.codigo));
+      tdNom.append(el('strong', '', l.nombre), el('span', 'subtexto codigo', l.codigo));
       if (l.cancelada_cantidad > 0) tdNom.append(el('span', 'subtexto', `${l.cancelada_cantidad} devuelta(s)`));
       tr.append(tdNom, el('td', 'num', String(restan)), el('td', 'num', pesos(l.precio)), el('td', 'num', pesos(l.precio * restan)));
       tbody.append(tr);
     }
-    tabla.append(thead, tbody);
+    tabla.append(thead, rotular(thead, tbody));
     wrap.append(tabla);
     cuerpo.append(wrap);
 
@@ -876,13 +888,11 @@ async function abrirTicket(numeroSocio, ventaId) {
     cuerpo.append(pares);
 
     const hMovs = el('h3', '', `Movimientos de Dolarones en este ticket (${d.movimientos_dolarones.length})`);
-    hMovs.style.margin = '4px 0 0';
-    hMovs.style.fontSize = '14px';
     cuerpo.append(hMovs);
     if (!d.movimientos_dolarones.length) {
-      cuerpo.append(el('p', 'ficha-sub', 'Este ticket no generó ni consumió movimientos de Dolarones para este socio.'));
+      cuerpo.append(el('p', 'nota', 'Este ticket no generó ni consumió movimientos de Dolarones para este socio.'));
     } else {
-      const mWrap = el('div', 'tabla-wrap');
+      const mWrap = el('div', 'deslizable');
       const mTab = el('table', 'tabla');
       const mHead = el('thead');
       const mTrH = el('tr');
@@ -892,20 +902,20 @@ async function abrirTicket(numeroSocio, ventaId) {
       for (const m of d.movimientos_dolarones) {
         const tr = el('tr');
         tr.append(
-          el('td', 'mono', m.fecha_tienda),
+          el('td', '', m.fecha_tienda),
           el('td', '', m.titulo),
-          el('td', m.importe >= 0 ? 'num pos' : 'num neg', `${m.importe >= 0 ? '+' : ''}${dol(m.importe)}`),
-          el('td', 'mono', m.vence_tienda ? `Hasta ${m.vence_tienda.slice(0, 10)}` : '—'),
+          el('td', m.importe >= 0 ? 'num pos' : 'num', `${m.importe >= 0 ? '+' : ''}${dol(m.importe)}`),
+          el('td', '', m.vence_tienda ? `Hasta ${m.vence_tienda.slice(0, 10)}` : '—'),
         );
         mBody.append(tr);
       }
-      mTab.append(mHead, mBody);
+      mTab.append(mHead, rotular(mHead, mBody));
       mWrap.append(mTab);
       cuerpo.append(mWrap);
     }
   } catch {
     limpiarNodos(cuerpo);
-    cuerpo.append(el('p', 'alerta-banner error', 'Sin conexión: no se pudo cargar el ticket.'));
+    cuerpo.append(el('p', 'aviso mal', 'Sin conexión: no se pudo cargar el ticket.'));
   }
 }
 
