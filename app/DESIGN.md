@@ -85,4 +85,15 @@ Schibsted Grotesk variable, la misma del sitio (`public/fuentes/schibsted-grotes
 
 Etiquetas, comprobantes, tarjetas y calibración: `etiquetas`, `calibrar-etiqueta`, el `ticket` impreso, `tarjeta-bandas` y `sonda-impresora`. La hoja va dentro de
 `@media screen` para que imprimir dé lo mismo. Tampoco cambian reglas de dinero, precios, permisos, rutas, respuestas de la API ni almacenamiento del navegador.
-Dos pantallas conservan su propio sistema hasta su paso: el portal Dolarones (`portal.css`) y reportes (`reportes-*.css`, con modo oscuro).
+Reportes conserva su propio sistema hasta su paso (`reportes-*.css`, con modo oscuro).
+
+## Lo que ve el cliente (paso 2)
+
+| Pantalla | Se parece a | Por qué |
+| --- | --- | --- |
+| Portal Dolarones y ticket del pedido (`portal.css`) | La tienda en línea: página blanca, botones en píldora, hojas de 24 px y la misma tarjeta de pieza | Se llega desde eldolaron.com; no debe parecer otro sitio |
+| `/vender`, su entrada por SMS y su manual | La app: botones de 8 px, letra de 18 px y toques de 56 px | Es herramienta de trabajo, en el celular de quien vende |
+
+- En el portal, `portal.css` se carga después de `sistema.css` y conserva sus clases: los scripts y sus pruebas no cambian.
+- El amarillo es de los Dolarones, de «Código» en la barra de abajo y de «Agregar al carrito», igual que en la tienda. «Comprar ya», «Apartar» y «Entrar» van en azul.
+- El manual copia a `/vender` pieza por pieza: si cambia una, cambia la otra en el mismo PR. El marco gris y el anillo naranja de «Toca aquí» son solo del manual.

@@ -1201,8 +1201,11 @@ test('revamp del portal (#1016): fuentes de marca, viewport accesible, saldo en 
   const css = readFileSync('public/portal.css', 'utf8');
   const js = readFileSync('public/portal.js', 'utf8');
   assert.doesNotMatch(html, /maximum-scale=1/);
-  for (const fuente of ['anton-400.woff2', 'archivo-variable.woff2', 'fraunces-normal.woff2', 'fraunces-italic.woff2']) {
-    assert.ok(css.includes(`/fuentes/${fuente}`), fuente);
+  // #1319: la letra es la de la tienda y llega con la hoja compartida, que va ANTES de portal.css. El portal ya no baja las tres de antes.
+  for (const pagina of [html, readFileSync('public/ticket.html', 'utf8')]) {
+    assert.ok(pagina.indexOf('href="/sistema.css"') > 0 && pagina.indexOf('href="/sistema.css"') < pagina.indexOf('href="/portal.css"'));
+    assert.match(pagina, /<link rel="preload" href="\/fuentes\/schibsted-grotesk\.woff2" as="font"/);
+    assert.doesNotMatch(pagina + css, /anton-400|archivo-variable|fraunces/i);
   }
   assert.doesNotMatch(css, /font-family:[^;]*Arial/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
