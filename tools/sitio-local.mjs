@@ -1,6 +1,6 @@
 // Servidor de desarrollo del sitio con el monedero (#1201). Sin dependencias (Node 24; necesita `npm ci` en app/).
 //
-//   node tools/sitio-local.mjs [site/public] [--port 8790]
+//   node tools/sitio-local.mjs [site/public] [--port 8790] [--sin-tarjeta]
 //   node tools/sitio-local.mjs --prueba
 //
 // - Sirve la carpeta del sitio en 0.0.0.0 (para abrirlo desde el celular en la misma red).
@@ -10,6 +10,9 @@
 // - Compra con tarjeta (#1316) sin cobrar nada: Mercado Pago falso en /__falso/mercadopago, /pedido/<clave> sirve pedido.html y las piezas del
 //   catálogo real se siembran (1 en existencia) en la base en memoria. `/__falso/agotar?codigo=ED-…` la vende por fuera. Fuera de la lectura
 //   del catálogo, ninguna petición sale a internet.
+// - Tarjeta dentro del sitio (#1318): el SDK de Mercado Pago es falso (/__falso/mp-sdk.js) y el nombre del titular decide qué pasa: APRO aprobado,
+//   FUND sin saldo, SECU código mal, CONT en revisión, RETO el banco confirma, RETONO el banco niega, CAIDO Mercado Pago responde 500, LENTO
+//   tarda 6 s y aprueba. Con --sin-tarjeta no hay llave pública y se ve el flujo de hoy (la página de Mercado Pago).
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
@@ -86,7 +89,47 @@ export function onAuthStateChanged(a, f) {
 }
 export async function signOut() { entrar(null); }
 `;
-const FALSOS = { '/__falso/firebase-app.js': FALSO_APP, '/__falso/firebase-auth.js': FALSO_AUTH };
+/* ---------- Mercado Pago falso en el navegador (#1318): los dos bricks que usa site/public/pago-tarjeta.js ---------- */
+
+const FALSO_MP = `
+const el = (tag, props = {}, ...hijos) => { const n = Object.assign(document.createElement(tag), props); n.append(...hijos); return n; };
+const campo = (texto, name, value) => el('label', {}, texto, el('input', { name, value, autocomplete: 'off', style: 'display:block;box-sizing:border-box;width:100%;min-height:48px;padding:12px;font-size:16px;border:1px solid #7C8BA8;border-radius:8px' }));
+window.MP_DEVICE_SESSION_ID = 'armor.falso';
+window.MercadoPago = class {
+  constructor(llave, opciones) { this.llave = llave; this.opciones = opciones; }
+  bricks() {
+    return { create: async (tipo, id, ajustes) => {
+      const caja = document.getElementById(id);
+      if (!caja) throw new Error('container_not_found');
+      (window.__bricks ??= []).push({ tipo, ajustes, llave: this.llave });
+      if (tipo === 'cardPayment') {
+        const boton = el('button', { type: 'submit', className: 'mp-falso-pagar', textContent: ajustes.customization.visual.texts.formSubmit,
+          style: 'min-height:48px;border:0;border-radius:30px;background:#16366B;color:#fff;font-weight:700' });
+        const form = el('form', { className: 'mp-falso', style: 'display:grid;gap:10px' }, campo('Número de tarjeta', 'numero', '4242 4242 4242 4242'),
+          campo('Vencimiento', 'vence', '11/30'), campo('Código', 'codigo', '123'), campo('Titular', 'titular', ''), boton);
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          boton.disabled = true;
+          const titular = form.elements.titular.value.trim().toUpperCase().replace(/[^A-Z]/g, '') || 'APRO';
+          try { await ajustes.callbacks.onSubmit({ token: 'TOK-' + titular + '-' + Date.now() + Math.floor(Math.random() * 1e6), payment_method_id: 'visa', issuer_id: '25',
+            installments: 1, transaction_amount: ajustes.initialization.amount, payer: ajustes.initialization.payer }); }
+          finally { boton.disabled = false; }
+        });
+        caja.append(form);
+      } else {
+        const pago = ajustes.initialization.paymentId;
+        const boton = el('button', { type: 'button', className: 'mp-falso-banco', textContent: 'Confirmar con el banco (falso)',
+          style: 'min-height:48px;width:100%;border:1px solid #16366B;border-radius:8px;background:#fff;color:#16366B' });
+        boton.addEventListener('click', async () => { await fetch('/__falso/reto?pago=' + pago); postMessage({ status: 'COMPLETE' }, location.origin); });
+        caja.append(el('p', { textContent: 'Página de tu banco (de mentira).' }), boton);
+      }
+      setTimeout(() => ajustes.callbacks.onReady(), 150);
+      return { unmount: () => caja.replaceChildren() };
+    } };
+  }
+};
+`;
+const FALSOS = { '/__falso/firebase-app.js': FALSO_APP, '/__falso/firebase-auth.js': FALSO_AUTH, '/__falso/mp-sdk.js': FALSO_MP };
 
 /* ---------- reescritura de los .js del sitio ---------- */
 
@@ -98,12 +141,13 @@ function reescribir(js, apiPortal) {
     .replace(/(\bconst API_PORTAL\s*=\s*)"https:\/\/dolarones\.eldolaron\.com"/g, `$1"${apiPortal}"`)
     // El pago falso es http: el filtro «solo https» de apartar.js, pedidos-por-pagar.js y ticket-cliente.js se abre aquí y solo aquí.
     .replaceAll('/^https:\\/\\//', '/^https?:\\/\\//')
+    .replaceAll('https://sdk.mercadopago.com/js/v2', '/__falso/mp-sdk.js')
     .replace(/https:\/\/www\.gstatic\.com\/firebasejs\/[^/"'`]+\/(firebase-(?:app|auth)\.js)/g, '/__falso/$1');
 }
 
 /* ---------- el Worker real con base en memoria ---------- */
 
-async function monedero() {
+async function monedero({ sinTarjeta = false } = {}) {
   process.chdir(path.join(RAIZ, 'app')); // prueba-d1.ts lee schema.sql y las migraciones desde aquí
   const { tienda } = await import('../app/src/prueba-d1.ts');
   const { default: worker } = await import('../app/src/worker.ts');
@@ -115,13 +159,38 @@ async function monedero() {
   Object.assign(env, {
     HOST_PORTAL, FIREBASE_PROJECT_ID: PROYECTO, FIREBASE_WEB_API_KEY: 'clave-local', BASES_APROBADAS_VERSION: bases,
     PROMOCION_INICIO: '2020-01-01T00:00:00Z', PORTAL_REGISTRO_ABIERTO: 'si', REFERIDOS_ABIERTO: 'si', PREMIOS_APERTURA: '',
-    MP_ACCESS_TOKEN: 'mentira', MP_FIRMA_SECRETA: 'mentira', MP_RUTA_NOTIFICACIONES: 'mentira', COMPRA_EN_SITIO: 'si',
+    MP_LLAVE_PUBLICA: sinTarjeta ? '' : 'TEST-falsa-para-pruebas', MP_ACCESS_TOKEN: 'mentira', MP_FIRMA_SECRETA: 'mentira', MP_RUTA_NOTIFICACIONES: 'mentira', COMPRA_EN_SITIO: 'si',
   });
 
   // Mercado Pago de mentira: las mismas formas que usa app/src/mercadopago.ts, en memoria.
-  const cobros = new Map(), pagos = new Map();
-  const mercadoPago = (url, opciones = {}) => {
+  const cobros = new Map(), pagos = new Map(), llaves = new Map();
+
+  // Cobro con token (#1318): el titular, que viaja en el token falso, decide. La misma `x-idempotency-key` devuelve el mismo pago.
+  const cobrarConToken = async (opciones) => {
+    const llave = opciones.headers['x-idempotency-key'], c = JSON.parse(opciones.body), titular = c.token.split('-')[1];
+    if (titular === 'CAIDO') return new Response('{}', { status: 500 });
+    if (titular === 'LENTO') await new Promise((ok) => setTimeout(ok, 6000));
+    if (!llaves.has(llave)) {
+      const id = String(1000 + pagos.size);
+      const [status, status_detail] = { APRO: ['approved', 'accredited'], LENTO: ['approved', 'accredited'], CONT: ['in_process', 'pending_contingency'],
+        RETO: ['pending', 'pending_challenge'], RETONO: ['pending', 'pending_challenge'], FUND: ['rejected', 'cc_rejected_insufficient_amount'],
+        SECU: ['rejected', 'cc_rejected_bad_filled_security_code'] }[titular] ?? ['rejected', 'cc_rejected_other_reason'];
+      pagos.set(id, { id, status, status_detail, titular, external_reference: c.external_reference, transaction_amount: c.transaction_amount,
+        currency_id: 'MXN', metadata: c.metadata, ...(status === 'pending' && { three_ds_info: { external_resource_url: 'https://banco.invalid/3ds', creq: 'creq-falso' } }) });
+      llaves.set(llave, id);
+    }
+    return Response.json(pagos.get(llaves.get(llave)), { status: 201 });
+  };
+  /** Lo que contesta el banco en el reto: RETO confirma, RETONO niega. */
+  const confirmarReto = (id) => {
+    const pago = pagos.get(id);
+    if (pago?.status !== 'pending') return;
+    Object.assign(pago, pago.titular === 'RETO' ? { status: 'approved', status_detail: 'accredited' } : { status: 'rejected', status_detail: 'cc_rejected_3ds_challenge' });
+  };
+
+  const mercadoPago = async (url, opciones = {}) => {
     const { pathname, searchParams } = new URL(url);
+    if (pathname === '/v1/payments' && opciones.method === 'POST') return cobrarConToken(opciones);
     if (pathname === '/checkout/preferences') {
       const c = JSON.parse(opciones.body), id = `pref-${cobros.size + 1}`;
       cobros.set(id, { pedido: c.external_reference, total: c.items[0].unit_price, ticket: new URL(c.back_urls.success).pathname });
@@ -131,6 +200,11 @@ async function monedero() {
     if (pathname === '/v1/payments/search')
       return Response.json({ results: [...pagos.values()].filter((p) => p.external_reference === searchParams.get('external_reference')) });
     const pago = pagos.get(pathname.split('/').pop());
+    if (pago && opciones.method === 'PUT') {
+      // Lo que está en revisión (CONT) no se deja cancelar: así la app responde «revision».
+      if (pago.titular === 'CONT') return new Response('{}', { status: 400 });
+      pago.status = 'cancelled';
+    }
     return pago ? Response.json(pago) : new Response('{}', { status: 404 });
   };
 
@@ -187,7 +261,7 @@ async function monedero() {
 
   return {
     referido: codigoReferido(1),
-    pagar, sembrar, agotar,
+    pagar, sembrar, agotar, confirmarReto, pagos,
     responder: (request) => worker.fetch(request, env, ctx),
   };
 }
@@ -214,10 +288,10 @@ const escuchar = (atender, puerto) => new Promise((ok, mal) => {
   servidor.listen(puerto, '0.0.0.0', () => ok(servidor));
 });
 
-async function arrancar(carpeta, puerto) {
+async function arrancar(carpeta, puerto, opciones) {
   const sitio = path.resolve(carpeta);
   if (!(await stat(sitio).catch(() => null))?.isDirectory()) throw new Error(`No existe la carpeta del sitio: ${sitio}`);
-  const { responder, referido, pagar, sembrar, agotar } = await monedero();
+  const { responder, referido, pagar, sembrar, agotar, confirmarReto, pagos } = await monedero(opciones);
   let puertoPagina = puerto;
   let puertoApi = 0;
 
@@ -256,6 +330,7 @@ async function arrancar(carpeta, puerto) {
     if (ruta === '/api/catalogo/evento') { res.writeHead(204); return res.end(); }
     if (req.method !== 'GET' && req.method !== 'HEAD') return enviar(405, 'text/plain', 'Método no permitido');
     if (FALSOS[ruta]) return enviar(200, 'text/javascript', FALSOS[ruta]);
+    if (ruta === '/__falso/reto') { confirmarReto(url.searchParams.get('pago')); res.writeHead(204); return res.end(); }
     if (ruta === '/__falso/agotar') { agotar(url.searchParams.get('codigo')); res.writeHead(204); return res.end(); }
     if (ruta === '/__falso/mercadopago') {
       const paso = pagar(url.searchParams);
@@ -291,7 +366,7 @@ async function arrancar(carpeta, puerto) {
   }, puerto);
   puertoPagina = pagina.address().port;
 
-  return { puertoPagina, puertoApi, referido, sitio, sembrar, cerrar: () => { pagina.close(); portal.close(); } };
+  return { puertoPagina, puertoApi, referido, sitio, sembrar, pagos, cerrar: () => { pagina.close(); portal.close(); } };
 }
 
 /* ---------- autoprueba ---------- */
@@ -353,9 +428,9 @@ async function probar(carpeta) {
   assert.ok(config.cuerpo.pago_tarjeta && config.cuerpo.compra_en_sitio && config.cuerpo.tiendas.length);
   s.sembrar({ codigo: 'ED-900001', nombre: 'Taza de prueba', precio: 150_00 });
   s.sembrar({ codigo: 'ED-900002', nombre: 'Vela de prueba', precio: 80_00 });
-  const comprar = async (codigo) => {
+  const comprar = async (codigo, telefono = '4445550007', correo = 'prueba@ejemplo.mx') => {
     const r = await pedir('/api/en-linea/comprar', null, { method: 'POST', body: { id: crypto.randomUUID(), codigos: [codigo], entrega: 'tienda',
-      recoge_en: config.cuerpo.tiendas[0].clave, nombre: 'Compra de prueba', telefono: '4445550007', correo: 'prueba@ejemplo.mx', direccion: '' } });
+      recoge_en: config.cuerpo.tiendas[0].clave, nombre: 'Compra de prueba', telefono, correo, direccion: '' } });
     assert.ok(r.status < 300, JSON.stringify(r.cuerpo));
     assert.ok(r.cuerpo.url_pago.startsWith(`${pagina}/__falso/mercadopago?p=`), r.cuerpo.url_pago);
     return r.cuerpo;
@@ -373,10 +448,45 @@ async function probar(carpeta) {
   const cancelada = await pedir(`/api/en-linea/ticket/${clave(otra)}/cancelar`, null, { method: 'POST' });
   assert.equal(cancelada.cuerpo.estado, 'cancelado', JSON.stringify(cancelada.cuerpo));
 
+  // Tarjeta dentro del sitio (#1318): aprobado, rechazado y luego aprobado, reto del banco y el mismo token repetido.
+  assert.equal(config.cuerpo.tarjeta_en_sitio, 'TEST-falsa-para-pruebas');
+  const tarjeta = async (n) => {
+    const codigo = `ED-90001${n}`;
+    s.sembrar({ codigo, nombre: `Pieza de tarjeta ${n}`, precio: 120_00 });
+    const compra = await comprar(codigo, `444555001${n}`, `tarjeta${n}@ejemplo.mx`);
+    assert.equal(compra.total, 120_00);
+    return (body) => pedir(`/api/en-linea/ticket/${clave(compra)}/pagar`, null, { method: 'POST', body });
+  };
+  const con = (titular, extra = '1') => ({ token: `TOK-${titular}-${extra}0000000`, medio: 'visa', emisor: '25', dispositivo: 'armor.falso' });
+  const cobros = () => s.pagos.size;
+  assert.equal((await (await tarjeta(1))(con('APRO'))).cuerpo.resultado, 'aprobado');
+  const segunda = await tarjeta(2);
+  const sinSaldo = await segunda(con('FUND'));
+  assert.deepEqual([sinSaldo.cuerpo.resultado, sinSaldo.cuerpo.mensaje], ['rechazado', 'La tarjeta no tiene saldo suficiente: prueba con otra.']);
+  assert.equal((await segunda(con('APRO', '2'))).cuerpo.resultado, 'aprobado');
+  for (const [n, titular, final] of [[3, 'RETO', 'aprobado'], [4, 'RETONO', 'rechazado']]) {
+    const pagarReto = await tarjeta(n);
+    const reto = (await pagarReto(con(titular))).cuerpo;
+    assert.equal(reto.resultado, 'reto', JSON.stringify(reto));
+    assert.equal((await pagarReto({ pago: reto.pago })).cuerpo.resultado, 'pendiente');
+    assert.equal((await fetch(`${pagina}/__falso/reto?pago=${reto.pago}`)).status, 204);
+    assert.equal((await pagarReto({ pago: reto.pago })).cuerpo.resultado, final);
+  }
+  const quinta = await tarjeta(5);
+  const antes = cobros();
+  assert.equal((await quinta(con('FUND'))).cuerpo.resultado, 'rechazado');
+  assert.equal((await quinta(con('FUND'))).cuerpo.resultado, 'rechazado');
+  assert.equal(cobros(), antes + 1, 'el mismo token no crea otro pago');
+  assert.equal((await (await tarjeta(6))(con('CONT'))).cuerpo.resultado, 'revision');
+  const caido = await (await tarjeta(7))(con('CAIDO'));
+  assert.deepEqual([caido.status, caido.cuerpo.motivo], [504, 'sin_respuesta']);
+
   const ajeno = await fetch(`${api}/api/portal/config`, { headers: { origin: 'http://ajeno.ejemplo' } });
   assert.equal(ajeno.headers.get('access-control-allow-origin'), null);
   assert.equal((await fetch(`${pagina}/api/catalogo/evento`, { method: 'POST', body: '{}' })).status, 204);
   assert.match(await (await fetch(`${pagina}/__falso/firebase-app.js`)).text(), /initializeApp/);
+  assert.equal(reescribir('s.src = "https://sdk.mercadopago.com/js/v2";', ''), 's.src = "/__falso/mp-sdk.js";');
+  new Function(FALSO_MP);   // el SDK falso al menos se lee
   assert.equal(reescribir(String.raw`/^https:\/\//.test(u)`, ''), String.raw`/^https?:\/\//.test(u)`);
   assert.equal(
     reescribir('const API = "https://dolarones.eldolaron.com"; const API_PORTAL = "https://dolarones.eldolaron.com"; const PORTAL = "https://dolarones.eldolaron.com"; import("https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js")', 'http://x:1'),
@@ -391,6 +501,7 @@ const args = process.argv.slice(2);
 const i = args.indexOf('--port');
 const puerto = i < 0 ? 8790 : Number(args.splice(i, 2)[1]);
 const prueba = args.includes('--prueba');
+const sinTarjeta = args.includes('--sin-tarjeta');
 const carpeta = path.resolve(args.find((a) => !a.startsWith('--')) ?? path.join(RAIZ, 'site', 'public'));
 
 if (prueba) {
@@ -398,7 +509,7 @@ if (prueba) {
   process.exit(0);
 }
 if (!Number.isInteger(puerto) || puerto < 1 || puerto > 65534) throw new Error('--port debe ser un número de puerto.');
-const s = await arrancar(carpeta, puerto);
+const s = await arrancar(carpeta, puerto, { sinTarjeta });
 const redes = Object.values(os.networkInterfaces()).flat().filter((n) => n.family === 'IPv4' && !n.internal);
 console.log(`Sitio: ${s.sitio}
 Computadora: http://localhost:${s.puertoPagina}
@@ -410,4 +521,5 @@ Datos de prueba (en memoria; se borran al apagar). El código SMS siempre es 123
   ${SOCIO_BASES_VIEJAS}  Socio que aceptó unas bases anteriores (30 D)
   cualquier otro número de 10 dígitos: alta nueva
   Código de invitación: ${s.referido}
-Compra con tarjeta: abre una pieza del catálogo y toca «Comprar ya». El pago es falso; no se cobra nada.`);
+Compra con tarjeta: abre una pieza del catálogo y toca «Comprar ya». El pago es falso; no se cobra nada.
+${sinTarjeta ? 'Sin llave pública (--sin-tarjeta): se paga en la página falsa de Mercado Pago.' : 'Titular de la tarjeta: APRO, FUND, SECU, CONT, RETO, RETONO, CAIDO o LENTO.'}`);

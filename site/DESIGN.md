@@ -62,6 +62,9 @@ Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y u
 - **Hojas** (`.sheet-dialog`): suben desde abajo en celular y salen al centro en escritorio. Atrás cierra la hoja abierta (`hojas.js`).
 - **Tu pedido** (`#apartar-dialogo`, #1316): la hoja de compra con tarjeta, encima de la ficha o del carrito. Piezas, total, cómo la recibe y un botón azul fijo
   abajo («Pagar $X con tarjeta»); después los datos, donde el botón va al final para no tapar el campo que se está llenando. Cada error va bajo su campo.
+- **Cobro con tarjeta** (`.apartar-cobro`, `pago-tarjeta.js`, #1318): con la llave pública de Mercado Pago, los datos terminan en «Continuar» y la misma
+  hoja muestra su formulario con los colores del sitio. Siempre a la vista la salida a la página de Mercado Pago. El resultado lo cuenta la etiqueta de la
+  «ó»: se pega y sale la estrella solo con el pago aprobado, se cae si no pasó, y se aparta con tres puntos si el banco lo está revisando.
 - **Pedidos por pagar** (`#por-pagar`): entre la cabecera y el carrusel, solo si este navegador tiene un pedido sin pagar: «Pagar» y «Cancelar».
 - **Ticket** (`pedido.html`, `/pedido/<clave>`): cabecera y pie de las páginas secundarias, estado, QR grande sobre blanco cuando está listo y las piezas. Sin analítica.
 - **Promos** (`#promos-drawer`): lo pinta `pintarPromos()` a partir de las filas `.promo-row` de `.promo-ledger`. Sin una fila vigente no hay franja, cartel ni botón.
@@ -75,6 +78,8 @@ Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y u
 Sin librerías ni bucles; nada se mueve solo. Todo responde a un gesto en menos de 300 ms, también al cerrar: hojas, tarjeta → ficha (`pieza-foto`),
 carrusel, recibo y «Agregar». Los adornos (las piezas y los fuegos de un cartel al entrar, el corazón, el saldo) tardan hasta 630 ms, una sola vez y sin
 detener nada. Con `prefers-reduced-motion` no hay animaciones.
+
+Única excepción a «sin bucles» (Isaac, 30/12/2026, #1318): mientras se cobra, la etiqueta da vueltas alrededor de la «ó» hasta que llega la respuesta.
 
 ## Reglas
 

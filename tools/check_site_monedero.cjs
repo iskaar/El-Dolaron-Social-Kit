@@ -33,4 +33,8 @@ for (const clase of ["titulo", "piezas", "form", "enviar", "error", "explica", "
   assert.ok(clases.has(clase), "Falta ." + clase + " en #apartar-dialogo de index.html");
 assert.equal((hoja.match(/name="apartar-entrega"/g) ?? []).length, 2);
 assert.ok(!clases.has("apartar-listo"), "El sitio no aparta con transferencia: sin .apartar-listo");
+// La vista de cobro dentro de la hoja (#1318): pago-tarjeta.js la llena sin preguntar si existe cada nodo.
+for (const clase of ["apartar-cobro", ...["tarjeta", "total", "carga", "falla", "mp", "volver", "resultado", "titulo", "monto", "texto", "accion", "otra"].map((c) => `cobro-${c}`)])
+  assert.ok(clases.has(clase), "Falta ." + clase + " en #apartar-dialogo de index.html");
+assert.ok(hoja.includes('id="cobro-formulario"') && hoja.includes('id="cobro-reto"'), "Faltan los contenedores de Mercado Pago");
 console.log("Validated site wallet and checkout: shared copies match the portal and the order sheet has its nodes");
