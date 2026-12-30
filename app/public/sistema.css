@@ -1,0 +1,168 @@
+/* Sistema de la app (#1319): los tokens y las piezas que comparten todas las pantallas. Reglas, porqués e inventario: app/DESIGN.md.
+   Hereda de eldolaron.com (site/public/styles.css): mismos nombres y valores. Va ANTES del <style> de cada pantalla.
+   La base usa :where() (especificidad cero): cualquier regla de la pantalla le gana, así que se puede adoptar pantalla por pantalla.
+   Todo menos los tokens va en `@media screen`: lo impreso (etiquetas, comprobantes, tarjetas) no cambia. */
+@font-face { font-family: "Schibsted Grotesk"; src: url("/fuentes/schibsted-grotesk.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+
+:root {
+  /* Color: los mismos del sitio, cada uno con un solo trabajo */
+  --navy: #16366B;            /* actuar: el botón principal de la vista, lo elegido */
+  --navy-deep: #0D2247;       /* leer: todo el texto; también la franja de arriba */
+  --navy-hover: #1F4788;
+  --yellow: #FFD447;          /* sobre azul: enlaces y lo que pide atención. Sobre blanco: solo Dolarones */
+  --red: #D72B32;             /* contadores y borde de lo que falla */
+  --red-text: #B3141B;        /* cancelar, quitar y errores, en texto */
+  --green: #146C37;           /* hecho, pagado, en línea */
+  --wa: #25D366;              /* solo para escribir por WhatsApp */
+  --wa-ink: #0A3B26;
+  --white: #FFFFFF;
+  --mist: #F2F5FA;            /* fondo de la página y de las fotos */
+  --ink-muted: #4A5B7A;       /* texto que ayuda, nunca el dato */
+  --line: #D9E0EC;            /* separadores y paneles */
+  --line-control: #7C8BA8;    /* campos y botones de contorno (>= 3:1) */
+
+  /* Estados: fondo y texto van juntos, y siempre con palabras */
+  --ok-bg: #E4F3EA;   --ok-ink: #146C37;
+  --ojo-bg: #FFF3CC;  --ojo-ink: #6B4E00;
+  --mal-bg: #FDECEC;  --mal-ink: #B3141B;
+  --info-bg: #E3EDF8; --info-ink: #16366B;
+  --off-bg: #E9EDF4;  --off-ink: #5B6478;   /* apagado */
+
+  --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-pill: 999px;
+  --shadow-float: 0 1px 2px rgb(13 34 71 / .08), 0 8px 24px -6px rgb(13 34 71 / .18);
+  --sans: "Schibsted Grotesk", system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;   /* códigos ED- y folios */
+  --toque: 44px;              /* zona de toque mínima */
+  --accion: 48px;             /* botón y campo normales */
+  --orilla: max(16px, env(safe-area-inset-left, 0px));
+  --dur: 160ms;
+  --ease: cubic-bezier(.165, .84, .44, 1);
+
+  /* Los nombres que ya usan las pantallas: al adoptar esta hoja se borra su :root y lo demás sigue funcionando */
+  --azul: var(--navy); --rojo: var(--red); --rojo-texto: var(--red-text); --amarillo: var(--yellow); --verde: var(--green);
+  --linea: var(--line); --gris: var(--ink-muted); --suave: var(--ink-muted); --tinta: var(--navy-deep);
+}
+
+@media screen {
+  /* ---------- base ---------- */
+  :where(*, *::before, *::after) { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  :where(html) { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  :where(body) { margin: 0; background: var(--mist); color: var(--navy-deep); font: 400 1rem/1.45 var(--sans); }
+  :where(h1, h2, h3, p, ul, ol, dl, dd, figure, fieldset) { margin: 0; }
+  :where(h1, h2, h3) { line-height: 1.2; word-spacing: .08em; text-wrap: balance; }   /* en negritas, el espacio de esta letra es muy angosto */
+  :where(h1) { font-size: 1.25rem; font-weight: 800; }
+  :where(h2) { font-size: 1.125rem; font-weight: 800; }
+  :where(h3) { font-size: 1rem; font-weight: 700; }
+  :where(a) { color: var(--navy); text-underline-offset: .22em; }
+  :where(img) { display: block; max-width: 100%; }
+  :where(button, input, select, textarea) { font: inherit; color: inherit; }
+  :where(button, summary, label:has(input)) { cursor: pointer; touch-action: manipulation; }
+  :where(input, select, textarea) { accent-color: var(--navy); caret-color: var(--navy); }
+  /* 1rem o más: con menos, el iPhone acerca la página al tocar el campo. */
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), select, textarea) {
+    min-height: var(--accion); max-width: 100%; padding: 10px 12px; border: 1px solid var(--line-control); border-radius: var(--r-md); background: var(--white); }
+  :where(input[type="checkbox"], input[type="radio"]) { width: 22px; height: 22px; margin: 0; flex: none; }
+  ::placeholder { color: var(--ink-muted); opacity: 1; }
+  :focus-visible { outline: 3px solid var(--navy); outline-offset: 2px; }
+  .franja :focus-visible, .barra-comun :focus-visible { outline-color: var(--yellow); }
+  .solo-lector { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* ---------- cabecera: franja (menú, quién, tienda) y debajo el título con sus acciones ---------- */
+  .cabecera { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 0 var(--orilla) 8px; background: var(--white); border-bottom: 1px solid var(--line); }
+  .cabecera h1 { flex: 1; min-width: 0; padding-block: 10px 2px; font-size: 1.375rem; }
+  .cabecera > a:not(.btn) { min-height: var(--toque); display: inline-flex; align-items: center; color: var(--navy); font-size: .9375rem; font-weight: 600; }
+  /* Dos clases: gana a los estilos que trae barra.js, que sigue sirviendo a las pantallas que todavía no adoptan esta hoja. */
+  .cabecera > .barra-comun, .cabecera > .franja { flex: 0 0 calc(100% + 2 * var(--orilla)); order: -1; display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; min-height: var(--toque);
+    margin: 0 calc(-1 * var(--orilla)); padding: 0 var(--orilla); background: var(--navy-deep); color: var(--white); font-size: .875rem; }
+  /* barra.js llega después de /api/yo: su lugar ya está apartado y nada se mueve al llegar. */
+  .cabecera:not(:has(> .barra-comun, > .franja))::before { content: ""; flex: 0 0 calc(100% + 2 * var(--orilla)); order: -1; height: var(--toque); margin: 0 calc(-1 * var(--orilla)); background: var(--navy-deep); }
+  .cabecera > .franja > :is(a, button) { min-height: var(--toque); display: inline-flex; align-items: center; padding: 0 4px; border: 0; background: none; color: var(--yellow); font-weight: 650; text-decoration: none; white-space: nowrap; }
+  .cabecera > .franja .quien { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .contenido { width: min(1360px, 100%); margin-inline: auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .contenido.angosto { width: min(720px, 100%); }
+  .panel { min-width: 0; padding: 16px; background: var(--white); border: 1px solid var(--line); border-radius: var(--r-lg); }
+  .nota { color: var(--ink-muted); font-size: .875rem; }
+  .fila { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  /* ---------- botones: uno azul por vista; lo demás, de contorno ---------- */
+  .btn { min-height: var(--accion); padding: 10px 18px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid transparent; border-radius: var(--r-md);
+    font: 700 1rem/1.2 var(--sans); word-spacing: .06em; text-align: center; text-decoration: none; cursor: pointer; touch-action: manipulation; transition: background-color var(--dur) ease; }
+  .btn-navy { background: var(--navy); color: var(--white); }
+  .btn-ghost { background: var(--white); color: var(--navy); border-color: var(--line-control); }
+  .btn-rojo { background: var(--white); color: var(--red-text); border-color: var(--red); }   /* cancelar, quitar, retirar */
+  .btn-yellow { background: var(--yellow); color: var(--navy-deep); }                          /* solo Dolarones */
+  .btn-wa-solid { background: var(--wa); color: var(--wa-ink); }
+  .btn-chico { min-height: var(--toque); padding: 8px 14px; font-size: .9375rem; }
+  .btn-ancho { width: 100%; }
+  .btn:disabled, .btn[aria-disabled="true"] { background: var(--off-bg); color: var(--off-ink); border-color: transparent; cursor: not-allowed; }
+  .btn[aria-busy="true"] { cursor: progress; }
+  .btn:active:not(:disabled) { filter: brightness(.94); }
+  @media (hover: hover) {
+    .btn-navy:hover:not(:disabled) { background: var(--navy-hover); }
+    .btn-ghost:hover:not(:disabled) { background: var(--mist); }
+    .btn-rojo:hover:not(:disabled) { background: var(--mal-bg); }
+  }
+
+  /* ---------- campo: etiqueta, ayuda y su error debajo ---------- */
+  .campo { min-width: 0; display: grid; gap: 6px; }
+  .campo > :is(label, .etiqueta-campo) { font-size: .9375rem; font-weight: 650; }
+  .campo > :is(input, select, textarea) { width: 100%; }
+  .campo > .nota { margin-top: -2px; }
+  .campo > .error { color: var(--mal-ink); font-size: .9375rem; font-weight: 600; }
+  .campo > .error:empty { display: none; }
+  .campo > [aria-invalid="true"] { border: 2px solid var(--red); }
+  .opcion { min-height: var(--accion); padding: 10px 12px; display: flex; align-items: center; gap: 10px; border: 1px solid var(--line-control); border-radius: var(--r-md); background: var(--white); }
+  .opcion:has(:checked) { border-color: var(--navy); box-shadow: inset 0 0 0 1px var(--navy); background: var(--info-bg); font-weight: 650; }
+
+  /* ---------- pestañas: una fila que se desliza, nunca dos ---------- */
+  .pestanas { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 4px; margin: -4px; }
+  .pestanas::-webkit-scrollbar { display: none; }
+  .pestanas > :is(a, button) { flex: none; min-height: var(--toque); padding: 8px 16px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line-control); border-radius: var(--r-pill);
+    background: var(--white); color: var(--navy-deep); font-size: .9375rem; font-weight: 600; text-decoration: none; white-space: nowrap; }
+  .pestanas > :is([aria-selected="true"], [aria-pressed="true"], [aria-current]) { background: var(--navy); border-color: var(--navy); color: var(--white); }
+
+  /* ---------- estados: siempre con palabras, el color solo ayuda ---------- */
+  .aviso { padding: 12px 14px; border-radius: var(--r-md); background: var(--info-bg); color: var(--info-ink); font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+  .aviso:empty { display: none; }
+  .aviso.ok { background: var(--ok-bg); color: var(--ok-ink); }
+  .aviso.ojo { background: var(--ojo-bg); color: var(--ojo-ink); }
+  .aviso.mal { background: var(--mal-bg); color: var(--mal-ink); }
+  .estado { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--r-pill); background: var(--off-bg); color: var(--navy-deep); font-size: .875rem; font-weight: 650; white-space: nowrap; }
+  .estado.ok { background: var(--ok-bg); color: var(--ok-ink); }
+  .estado.ojo { background: var(--ojo-bg); color: var(--ojo-ink); }
+  .estado.mal { background: var(--mal-bg); color: var(--mal-ink); }
+  .insignia { min-width: 22px; height: 22px; padding: 0 6px; display: inline-grid; place-items: center; border-radius: var(--r-pill); background: var(--red); color: var(--white); font-size: .8125rem; font-weight: 700; line-height: 1; }
+  .insignia:empty { display: none; }
+  .vacio { padding: 28px 16px; color: var(--ink-muted); text-align: center; }
+  .cargando { min-height: var(--accion); border-radius: var(--r-md); background: var(--off-bg); }
+
+  /* ---------- datos ---------- */
+  .codigo { font-family: var(--mono); font-size: .875rem; }
+  .monto { font-weight: 800; letter-spacing: -.01em; white-space: nowrap; }
+  .tabla { width: 100%; border-collapse: collapse; }
+  .tabla :is(th, td) { padding: 10px 8px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; }
+  .tabla th { color: var(--ink-muted); font-size: .875rem; font-weight: 650; }
+  .tabla .num { text-align: end; white-space: nowrap; }
+  .deslizable { max-width: 100%; overflow-x: auto; }
+
+  /* ---------- hoja: sube desde abajo en celular, al centro en escritorio ---------- */
+  .hoja { width: min(560px, calc(100% - 32px)); max-height: min(88dvh, 860px); padding: 0; border: 0; border-radius: var(--r-lg); background: var(--white); color: inherit; box-shadow: var(--shadow-float); }
+  .hoja[open] { display: flex; flex-direction: column; }
+  .hoja::backdrop { background: rgb(3 22 51 / .57); }
+  .hoja-cabeza { flex: none; min-height: 56px; padding: 6px 8px 6px 18px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--line); }
+  /* Base `auto`, no 0 %: con 0 % el iPhone deja la hoja sin alto (#1314). */
+  .hoja-cuerpo { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 18px; display: grid; gap: 14px; align-content: start; }
+  .hoja-pie { flex: none; padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--line); }
+  @media (max-width: 640px) {
+    .hoja { width: 100%; max-width: none; max-height: 92dvh; margin: auto auto 0; border-radius: 16px 16px 0 0; }
+    .hoja-pie > .btn { flex: 1; }
+    /* La acción principal de una pantalla larga se queda a la vista. */
+    .accion-fija { position: sticky; bottom: 0; z-index: 10; margin-inline: -16px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--white); border-top: 1px solid var(--line); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .hoja[open] { animation: hoja-entra var(--dur) var(--ease); }
+    @keyframes hoja-entra { from { opacity: 0; transform: translateY(16px); } }
+  }
+}

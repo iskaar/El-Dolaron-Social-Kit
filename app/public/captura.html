@@ -7,174 +7,167 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --amarillo:#FFD447; }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; background: #000; color: #fff;
-    font-family: system-ui, -apple-system, sans-serif; overscroll-behavior: none;
-    /* Sin esto, tocar rapido +/- se lee como doble-tap y el navegador hace zoom. */
-    touch-action: manipulation; }
+  /* Pantalla de cámara, a oscuras: blanco lleno = lo elegido; amarillo = la acción principal; ámbar claro = falta algo o no es Nuevo; rojo = eliminar y errores. */
+  :root { --camara: #0B1220; --borde: rgb(255 255 255 / .6); --rojo-claro: #FFB3B7; }
+  html, body { height: 100%; overscroll-behavior: none; }
+  /* Sin esto, tocar rapido +/- se lee como doble-tap y el navegador hace zoom. */
+  html, body { touch-action: manipulation; }
+  /* En columna: ningún control tapa lo que ve la cámara. */
+  body { height: 100dvh; display: flex; flex-direction: column; background: var(--camara); color: var(--white); overflow: hidden; }
+  :focus-visible { outline-color: var(--yellow); }
+  button { min-height: var(--toque); padding: 8px 12px; border: 1px solid var(--borde); border-radius: var(--r-md); background: var(--camara); color: var(--white); font-weight: 700; line-height: 1.15; }
+  button:is([aria-pressed="true"], [aria-checked="true"]) { border-color: var(--white); background: var(--white); color: var(--navy-deep); }
+  button.principal { min-height: var(--accion); border-color: transparent; background: var(--yellow); color: var(--navy-deep); font-weight: 800; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  button:active:not(:disabled) { filter: brightness(.88); }
+  input:not([type="range"]) { min-height: var(--toque); color: var(--navy-deep); }
+
+  #contador { flex: none; padding: calc(8px + env(safe-area-inset-top)) 14px 4px; font-weight: 700; }
+  #paneles { flex: none; position: relative; z-index: 2; padding: 0 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
   /* contain, no cover: cover recortaba las orillas y la vista se veía más cerca que la foto. */
-  #camara { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  #zoom { bottom: 214px; left: 24px; right: 24px; width: auto; accent-color: #fff; }
-  .encima { position: fixed; left: 0; right: 0; z-index: 2; }
-  #contador { top: 0; padding: 10px 14px calc(10px + env(safe-area-inset-top));
-    background: linear-gradient(#000c, #0000); font-size: 15px; font-variant-numeric: tabular-nums; }
-  #miniaturas { bottom: 132px; display: flex; gap: 6px; overflow-x: auto; padding: 6px 10px; }
-  .mini { position: relative; flex: 0 0 auto; padding: 0; border: 3px solid #fff8; border-radius: 10px;
-    background: none; width: 62px; height: 62px; }
-  .mini img { width: 100%; height: 100%; object-fit: cover; border-radius: 7px; display: block; }
-  /* Verde = ya esta en el servidor; blanco = todavia en el telefono. */
-  .mini.subida { border-color: #4caf50; }
-  .mini.danado { border-color: var(--rojo); }
-  .mini .n { position: absolute; right: -4px; bottom: -4px; min-width: 22px; padding: 1px 5px;
-    border-radius: 999px; background: var(--amarillo); color: #111; font-size: 13px; font-weight: 800; }
+  #camara { flex: 1 1 0; min-height: 0; width: 100%; object-fit: contain; }
+  #zoom { flex: none; width: calc(100% - 48px); height: var(--toque); margin: 0 24px; accent-color: var(--white); }
+  /* El lugar de las miniaturas está apartado: la primera foto no encoge la cámara. */
+  #miniaturas { flex: none; min-height: 76px; display: flex; gap: 8px; overflow-x: auto; padding: 6px 10px; scrollbar-width: none; }
+  .mini { position: relative; flex: none; width: 64px; height: 64px; padding: 0; overflow: hidden; border: 2px dashed var(--white); background: none; }
+  .mini img { width: 100%; height: 100%; object-fit: cover; }
+  /* Verde y ✓ = ya esta en el servidor; punteada = todavia en el telefono. */
+  .mini.subida { border: 2px solid #4FC47F; }
+  .mini.subida::before { content: "✓"; position: absolute; left: 0; bottom: 0; padding: 1px 5px; border-top-right-radius: var(--r-sm); background: var(--ok-bg); color: var(--ok-ink); font-size: .8125rem; font-weight: 800; }
+  .mini.danado::after { content: attr(data-grado); position: absolute; right: 0; top: 50%; translate: 0 -50%; padding: 1px 5px; border-radius: var(--r-sm) 0 0 var(--r-sm); background: var(--ojo-bg); color: var(--ojo-ink); font-size: .8125rem; font-weight: 800; }
+  .mini .n { position: absolute; right: 0; bottom: 0; padding: 1px 5px; border-top-left-radius: var(--r-sm); background: var(--white); color: var(--navy-deep); font-size: .8125rem; font-weight: 800; }
   /* La talla a la vista en cada miniatura: una talla equivocada se ve al momento, no en el admin. */
-  .mini .t { position: absolute; left: 0; right: 0; top: 0; padding: 1px 2px; border-radius: 7px 7px 0 0;
-    background: #000b; color: #fff; font-size: 11px; font-weight: 800; white-space: nowrap; overflow: hidden; }
-  .mini .t:empty { display: none; }
-  #barra { bottom: 0; display: flex; align-items: center; justify-content: space-between;
-    gap: 12px; padding: 16px 18px calc(18px + env(safe-area-inset-bottom));
-    background: linear-gradient(#0000, #000c); }
-  #estado { flex: 0 0 auto; border: 2px solid #fff; background: #fff; color: #111;
-    border-radius: 999px; padding: 12px 18px; font-size: 16px; font-weight: 700; }
-  #estado.danado { background: var(--rojo); border-color: var(--rojo); color: #fff; }
-  .control-cantidad { display: flex; align-items: center; gap: 0; flex: 0 0 auto;
-    border: 2px solid #fff; border-radius: 999px; overflow: hidden; background: #0006; }
-  .control-cantidad button { width: 42px; height: 46px; border: 0; background: none; color: #fff;
-    font-size: 24px; font-weight: 700; }
-  .control-cantidad button:active { background: #fff3; }
+  .mini .t { position: absolute; inset: 0 0 auto; padding: 1px 2px; background: rgb(11 18 32 / .8); font-size: .8125rem; font-weight: 700; white-space: nowrap; overflow: hidden; }
+  .mini :is(.n, .t):empty { display: none; }
+
+  #barra { flex: none; padding: 4px 10px calc(10px + env(safe-area-inset-bottom)); display: grid; grid-template: "ayuda ayuda ayuda" auto "estado disparo cantidad" var(--toque) "modo disparo cantidad" var(--toque) / minmax(0, 1fr) 76px minmax(0, 1fr); gap: 6px 14px; align-items: center; }
+  #ayuda { grid-area: ayuda; min-height: 2.6em; display: flex; align-items: center; padding: 2px 8px; border-radius: var(--r-md); font-size: .9375rem; line-height: 1.25; }
+  :is(#ayuda, #revisar-nota).ok { background: var(--ok-bg); color: var(--ok-ink); font-weight: 650; }
+  :is(#ayuda, #revisar-nota).ojo { background: var(--ojo-bg); color: var(--ojo-ink); font-weight: 650; }
+  :is(#ayuda, #revisar-nota).mal { background: var(--mal-bg); color: var(--mal-ink); font-weight: 650; }
+  #estado { grid-area: estado; border-color: var(--white); background: var(--white); color: var(--navy-deep); font-size: .9375rem; }
+  #modo { grid-area: modo; font-size: .9375rem; }
+  :is(#estado, #revisar-estado).danado { border-color: var(--ojo-bg); background: var(--ojo-bg); color: var(--ojo-ink); }
+  #disparo { grid-area: disparo; width: 76px; height: 76px; padding: 0; border: 5px solid var(--white); border-radius: 50%; background: var(--yellow); box-shadow: inset 0 0 0 4px var(--camara); }
+  #disparo:focus-visible { outline-offset: 4px; }
+  #cantidad { grid-area: cantidad; justify-self: end; }
+  .control-cantidad { flex: none; display: flex; align-items: center; border: 1px solid var(--borde); border-radius: var(--r-md); }
+  .control-cantidad button { width: var(--toque); height: 48px; padding: 0; border: 0; background: none; font-size: 1.5rem; }
   /* Un <input> sin "width" toma su ancho nativo (~20 caracteres): sin esto la
      caja se hace enorme y empuja o tapa el boton de disparo. */
-  .control-cantidad .valor { width: 34px; text-align: center; font-size: 18px; font-weight: 800;
-    font-variant-numeric: tabular-nums; background: none; border: 0; color: #fff; padding: 0; }
+  .control-cantidad .valor { width: var(--toque); height: 48px; padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--white); text-align: center; font-size: 1.375rem; font-weight: 800; }
   /* Se resalta mientras se edita: siempre es un input real, nunca "readonly"
      (en iOS el teclado no aparece si el campo se vuelve editable recien al tocarlo). */
-  .control-cantidad .valor:focus { background: #fff3; border-radius: 6px; outline: none; }
-  .control-cantidad.varias { border-color: var(--amarillo); color: var(--amarillo); }
-  #disparo { width: 78px; height: 78px; border-radius: 50%; border: 5px solid #fff;
-    background: #fff5; flex: 0 0 auto; }
-  #disparo:active { background: #fff; }
-  #ayuda { flex: 1; font-size: 13px; opacity: .85; line-height: 1.3; }
-  /* El texto de ayuda puede crecer sobre las miniaturas: sólo los controles reciben toques. */
-  #barra { pointer-events: none; }
-  #barra button, #barra input { pointer-events: auto; }
-  @media (max-width: 600px) {
-    #barra { flex-wrap: wrap; gap: 6px; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); }
-    #ayuda { flex: 0 0 100%; order: -1; }
-    #estado, #modo { padding: 10px; font-size: 14px; }
-    #cantidad button { width: 30px; height: 40px; }
-    #cantidad .valor { width: 28px; font-size: 16px; }
-    #disparo { width: 60px; height: 60px; }
-  }
-  #error { position: fixed; inset: 0; z-index: 5; display: none; padding: 24px;
-    background: #111; flex-direction: column; justify-content: center; gap: 16px; }
-  /* Modo Ropa (Issue #218): el boton y la talla en la parte de arriba, fuera del disparo. */
-  #modo { flex: 0 0 auto; border: 2px solid #fff; background: none; color: #fff; border-radius: 999px;
-    padding: 10px 14px; font-size: 14px; font-weight: 700; }
-  #modo[aria-pressed="true"] { background: var(--amarillo); border-color: var(--amarillo); color: #111; }
-  /* Un toque por talla y se queda puesta entre fotos: un rack de M son N disparos seguidos. */
-  #talla-panel { top: calc(56px + env(safe-area-inset-top)); display: flex; flex-direction: column; gap: 8px; padding: 0 14px; }
-  #talla-panel[hidden], .nino[hidden], .talla-nino[hidden], #revisar-talla[hidden] { display: none; }
-  #precio-panel { top: calc(56px + env(safe-area-inset-top)); padding: 0 14px; }
-  #precio-panel[hidden] { display: none; }
-  #identidad-panel { top: calc(56px + env(safe-area-inset-top)); display: flex; flex-direction: column; gap: 5px; padding: 0 14px; max-height: 145px; }
-  #identidad-panel[hidden] { display: none; }
-  .ropa-fila { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .ropa-fila strong { flex: 0 0 58px; font-size: 12px; }
-  .ropa-fila .chips { min-width: 0; }
-  .ropa-fila .chips.fila > button { min-width: max-content; font-size: 13px; }
-  .ropa-fila input { min-width: 0; width: 125px; padding: 8px; border-radius: 8px; }
-  .ropa-fila button { flex: 0 0 auto; padding: 8px 10px; border: 2px solid #fff; border-radius: 10px; background: #0009; color: #fff; font-weight: 700; white-space: nowrap; }
-  .ropa-fila button[aria-pressed="true"] { background: var(--amarillo); border-color: var(--amarillo); color: #111; }
-  #talla-panel, #precio-panel { top: calc(210px + env(safe-area-inset-top)); }
-  body.con-precios #talla-panel { top: calc(280px + env(safe-area-inset-top)); }
-  :is(#precio-panel, #revisar-precio) button { padding: 10px 0; border: 2px solid #fff; border-radius: 10px;
-    background: #0009; color: #fff; font-size: 16px; font-weight: 800; }
-  :is(#precio-panel, #revisar-precio) button[aria-checked="true"] { background: var(--amarillo); border-color: var(--amarillo); color: #111; }
-  #precio-panel.falta button { border-color: var(--rojo); }
-  .chips { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-  /* Precio y talla: una fila que se desliza con el dedo, como el rodillo de edad; cada opcion se toca. */
-  .chips.fila { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; padding: 2px 2px 6px; }
-  .chips.fila::-webkit-scrollbar { display: none; }
-  .chips.fila > button { flex: 0 0 auto; min-width: 68px; scroll-snap-align: center; }
-  /* Con id en el selector: "#revisar button" (pastillas de revisar) no les gana. */
-  :is(#talla-panel, #revisar-talla) .chips button { padding: 10px 0; font-size: 16px; font-weight: 800; border-radius: 10px;
-    border: 2px solid #fff; background: #0009; color: #fff; }
-  :is(#talla-panel, #revisar-talla) .chips button[aria-checked="true"] { background: var(--amarillo); border-color: var(--amarillo); color: #111; }
-  :is(#talla-panel, #revisar-talla) .tallas.falta button { border-color: var(--rojo); }
+  .control-cantidad .valor:focus { background: rgb(255 255 255 / .2); }
+  .control-cantidad.varias .valor { background: var(--white); color: var(--navy-deep); }
+
+  #error { position: fixed; inset: 0; z-index: 5; display: none; padding: 24px; background: var(--camara); flex-direction: column; justify-content: center; gap: 16px; }
+  #error h2 { font-size: 1.375rem; }
+  #error button { min-height: 56px; }
+
+  /* Modo Ropa (Issue #218): un toque por opción y se queda puesta entre fotos; un rack de M son N disparos seguidos. */
+  #identidad-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .ropa-fila { min-width: 0; display: flex; align-items: center; gap: 8px; }
+  .ropa-fila > :is(strong, div:first-child) { flex: 0 0 52px; font-size: .875rem; font-weight: 650; }
+  .ropa-fila > .chips { flex: 1; }
+  .desliza { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  .desliza .chips { flex: none; overflow: visible; }
+  .desliza input { flex: 0 0 136px; }
+  /* Una marca escrita a mano queda a la vista, al principio de la fila. */
+  .desliza input:not(:placeholder-shown, :focus) { order: -1; background: var(--white); font-weight: 700; }
+  .chips { min-width: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  /* Una fila que se desliza con el dedo, como el rodillo de edad; cada opcion se toca. */
+  .chips.fila { flex-wrap: nowrap; display: flex; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; padding: 3px 2px; }
+  .chips.fila > button { flex: none; min-width: 56px; padding-inline: 12px; scroll-snap-align: center; white-space: nowrap; }
+  .falta { border-radius: var(--r-md); outline: 2px solid var(--ojo-bg); }
+  .falta :is(button, strong) { border-color: var(--ojo-bg); }
+  #precio-panel.falta strong { color: var(--ojo-bg); }
+  #talla-panel { position: relative; }
   .nino { display: flex; gap: 8px; align-items: center; }
-  .talla-nino { flex: 1; grid-template-columns: repeat(3, 1fr); }
+  /* El rodillo cae sobre la cámara: abrirlo no mueve ni encoge lo demás. */
+  #talla-panel .nino { position: absolute; inset: calc(100% + 4px) 0 auto; padding: 8px; border-radius: var(--r-lg); background: rgb(11 18 32 / .85); }
+  .talla-nino { flex: 1; }
+  .talla-nino button { padding-inline: 4px; }
   /* La edad, como el candado de una maleta: se gira con el dedo y vale la fila del centro. */
-  .rodillo { --fila: 40px; flex: 0 0 130px; height: calc(var(--fila) * 3); padding: var(--fila) 0;
-    overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; border-radius: 12px;
-    border: 2px solid var(--amarillo); background: #000b;
-    mask-image: linear-gradient(#0003, #000 35%, #000 65%, #0003); }
-  .rodillo::-webkit-scrollbar { display: none; }
-  .rodillo div { height: var(--fila); line-height: var(--fila); text-align: center; scroll-snap-align: center;
-    font-size: 16px; opacity: .6; }
-  .rodillo div.elegida { font-size: 19px; font-weight: 800; color: var(--amarillo); opacity: 1; }
-  #error button { padding: 14px; font-size: 16px; border: 0; border-radius: 10px;
-    background: var(--amarillo); color: #111; font-weight: 700; }
+  .rodillo { --fila: 44px; flex: 0 0 130px; height: calc(var(--fila) * 3); padding: var(--fila) 0; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; border: 1px solid var(--borde); border-radius: var(--r-md);
+    background: linear-gradient(transparent var(--fila), var(--white) var(--fila) calc(var(--fila) * 2), transparent 0); mask-image: linear-gradient(#0006, #000 35%, #000 65%, #0006); }
+  .rodillo div { height: var(--fila); line-height: var(--fila); text-align: center; scroll-snap-align: center; }
+  .rodillo div.elegida { color: var(--navy-deep); font-size: 1.1875rem; font-weight: 800; }
+  :is(.chips, .rodillo, #miniaturas, .desliza)::-webkit-scrollbar { display: none; }
 
   /* La misma revisión sirve para la cola local y las capturas ya subidas. */
-  #revisar { position: fixed; inset: 0; z-index: 6; display: none; flex-direction: column;
-    background: #000; }
+  #revisar { position: fixed; inset: 0; z-index: 6; display: none; flex-direction: column; background: var(--camara); }
   #revisar.abierto { display: flex; }
-  #revisar [hidden] { display: none; }
-  #revisar-estado.danado { background: var(--rojo); border-color: var(--rojo); }
-  #revisar button:disabled { opacity: .5; }
-  #revisar-foto { flex: 1; width: 100%; object-fit: contain; min-height: 0; }
-  #revisar-acciones { display: flex; flex-direction: column; gap: 10px; max-height: 70%; overflow-y: auto; padding: 14px 18px calc(14px + env(safe-area-inset-bottom)); }
+  #revisar-foto { flex: 1 1 0; min-width: 0; min-height: 0; object-fit: contain; }
+  /* Los campos se deslizan; guardar, el aviso y eliminar se quedan abajo a la vista. */
+  #revisar-acciones { flex: none; max-height: 74%; display: flex; flex-direction: column; border-top: 1px solid var(--borde); }
+  .revisar-campos { min-height: 0; overflow-y: auto; padding: 12px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .revisar-campos strong { display: block; margin-bottom: 4px; font-size: .9375rem; }
+  .revisar-campos input:not(.valor) { width: 100%; margin-top: 6px; }
+  .revisar-campos > div > button { margin-top: 6px; }
+  .revisar-pie { flex: none; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); display: grid; gap: 8px; border-top: 1px solid var(--borde); }
   .fila-revisar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  #revisar button { border: 2px solid #fff; background: #0006; color: #fff; border-radius: 999px;
-    padding: 10px 16px; font-size: 14px; font-weight: 700; }
-  #revisar [role="group"] button[aria-pressed="true"] { background: var(--amarillo); border-color: var(--amarillo); color: #111; }
-  #revisar button.peligro { border-color: var(--rojo); color: var(--rojo); }
-  #revisar button.principal { background: var(--amarillo); border-color: var(--amarillo); color: #111; flex: 1; }
-  #revisar-nota { font-size: 13px; opacity: .85; margin: 0; min-height: 1em; }
-  #revisar-cerrar { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: 14px;
-    width: 40px; height: 40px; border-radius: 50%; font-size: 20px; line-height: 1; }
+  .fila-revisar .principal { flex: 1; }
+  #revisar-guardar:not([hidden]) ~ #revisar-local .principal { border-color: var(--borde); background: none; color: var(--white); }   /* una sola acción principal */
+  #revisar button.peligro { border-color: var(--rojo-claro); color: var(--rojo-claro); }
+  #revisar button.peligro.confirmando { border-color: transparent; background: var(--red); color: var(--white); }
+  #revisar-nota { min-height: 2.9em; display: flex; align-items: center; padding: 2px 10px; border-radius: var(--r-md); font-size: .9375rem; line-height: 1.3; }
+  #revisar-cerrar { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 10px; width: 48px; height: 48px; border-radius: 50%; padding: 0; font-size: 1.25rem; }
+
+  @media (max-height: 700px) { #ayuda { min-height: 1.3em; } #miniaturas { min-height: 60px; } .mini { width: 52px; height: 52px; } }
+  @media (min-width: 700px) {
+    #barra { width: min(560px, 100%); margin-inline: auto; }
+    #miniaturas { justify-content: safe center; }
+    #paneles { width: min(960px, 100%); margin-inline: auto; }
+    #talla-panel .nino { right: auto; }
+    .talla-nino button { min-width: 72px; }
+    #revisar { flex-direction: row; }
+    #revisar-acciones { flex: 0 0 460px; max-height: none; border: 0; border-left: 1px solid var(--borde); }
+    .revisar-campos { flex: 1; align-content: start; padding-top: 72px; }
+  }
 </style>
 </head>
 <body>
+<div id="contador">0 fotos · 0 subidas</div>
+<div id="paneles">
+  <div id="identidad-panel" hidden>
+    <div class="ropa-fila"><strong>Prenda</strong><div id="prendas-ropa" class="chips fila" role="group" aria-label="Tipo de prenda"></div><button id="quitar-prenda" type="button" aria-label="Quitar prenda">Quitar</button></div>
+    <div class="ropa-fila"><strong>Marca</strong><div class="desliza"><div id="marcas-ropa" class="chips fila" role="group" aria-label="Marca"></div><input id="otra-marca" list="marcas-recientes" placeholder="Otra marca" aria-label="Otra marca" maxlength="40"><datalist id="marcas-recientes"></datalist></div><button id="quitar-marca" type="button" aria-label="Quitar marca">Quitar</button></div>
+  </div>
+  <div id="precio-panel" class="ropa-fila" hidden>
+    <strong>Precio</strong>
+    <div id="precios-ropa" class="chips fila" role="radiogroup" aria-label="Precio final en pesos"></div>
+  </div>
+  <div id="talla-panel" hidden></div>
+</div>
 <video id="camara" playsinline autoplay muted></video>
+<input id="zoom" type="range" aria-label="Zoom de la cámara" hidden>
+<div id="miniaturas"></div>
 
-<div id="contador" class="encima">0 fotos · 0 subidas</div>
-<div id="miniaturas" class="encima"></div>
-<input id="zoom" class="encima" type="range" aria-label="Zoom de la cámara" hidden>
-
-<div id="identidad-panel" class="encima" hidden>
-  <div class="ropa-fila"><strong>Prenda</strong><div id="prendas-ropa" class="chips fila" role="group" aria-label="Tipo de prenda"></div><button id="quitar-prenda" type="button" aria-label="Quitar prenda">Quitar</button></div>
-  <div class="ropa-fila"><strong>Marca</strong><div id="marcas-ropa" class="chips fila" role="group" aria-label="Marca"></div><button id="quitar-marca" type="button" aria-label="Quitar marca">Quitar</button><input id="otra-marca" list="marcas-recientes" placeholder="Otra marca" aria-label="Otra marca" maxlength="40"><datalist id="marcas-recientes"></datalist></div>
-</div>
-<div id="talla-panel" class="encima" hidden></div>
-<div id="precio-panel" class="encima" hidden>
-  <div>Precio de ropa</div>
-  <div id="precios-ropa" class="chips fila" role="radiogroup" aria-label="Precio final en pesos"></div>
-</div>
-
-<div id="barra" class="encima">
+<div id="barra">
   <button id="estado" type="button">A · Nuevo</button>
   <button id="modo" type="button" aria-pressed="false">Ropa</button>
   <div id="cantidad" class="control-cantidad">
     <button type="button" data-paso="-1" aria-label="Menos piezas">−</button>
-    <input class="valor" type="text" inputmode="numeric" pattern="[0-9]*" value="1">
+    <input class="valor" type="text" inputmode="numeric" pattern="[0-9]*" value="1" aria-label="Piezas">
     <button type="button" data-paso="1" aria-label="Más piezas">+</button>
   </div>
   <button id="disparo" type="button" aria-label="Tomar foto"></button>
   <span id="ayuda">Toca una miniatura para corregir piezas o talla.</span>
 </div>
 
-<div id="error">
+<div id="error" role="alert">
   <h2 id="error-texto"></h2>
-  <button id="reintentar" type="button">Reintentar</button>
+  <button id="reintentar" class="principal" type="button">Reintentar</button>
 </div>
 
 <div id="revisar">
   <button id="revisar-cerrar" type="button" aria-label="Cerrar">✕</button>
   <img id="revisar-foto" alt="">
   <div id="revisar-acciones">
+   <div class="revisar-campos">
     <div class="fila-revisar">
       <button id="revisar-estado" type="button"></button>
       <div id="revisar-cantidad" class="control-cantidad"></div>
@@ -183,15 +176,18 @@
     <div id="revisar-prenda" hidden><strong>Prenda</strong><div id="revisar-prendas" class="chips fila" role="group" aria-label="Corregir prenda"></div><button id="revisar-quitar-prenda" type="button" aria-label="Quitar prenda">Sin prenda</button></div>
     <div id="revisar-marca" hidden><strong>Marca</strong><div id="revisar-marcas" class="chips fila" role="group" aria-label="Corregir marca"></div><input id="revisar-otra-marca" list="marcas-recientes" aria-label="Corregir otra marca" placeholder="Otra marca" maxlength="40"><button id="revisar-quitar-marca" type="button" aria-label="Quitar marca">Sin marca</button></div>
     <div id="revisar-precio" hidden>
-      <div>Precio final</div>
+      <strong>Precio final</strong>
       <div id="revisar-precios" class="chips fila" role="radiogroup" aria-label="Corregir precio final en pesos"></div>
     </div>
+   </div>
+   <div class="revisar-pie">
     <button id="revisar-guardar" type="button" class="principal" hidden>Guardar cambios</button>
     <p id="revisar-nota" role="status"></p>
     <div class="fila-revisar" id="revisar-local">
       <button id="revisar-descartar" type="button" class="peligro">Descartar</button>
       <button id="revisar-retomar" type="button" class="principal">Retomar foto</button>
     </div>
+   </div>
   </div>
 </div>
 
@@ -341,11 +337,15 @@ function selectorTalla(raiz, alCambiar) {
   };
 }
 
-const selector = selectorTalla(panelTalla, () => {});
+const selector = selectorTalla(panelTalla, () => {
+  const ayuda = document.getElementById('ayuda');
+  if (ayuda.className === 'ojo') { ayuda.textContent = 'Toca una miniatura para corregir piezas o talla.'; ayuda.className = ''; }
+});
 chips(document.getElementById('precios-ropa'), preciosRopa.map((p) => [String(p), `$${p / 100}`]), null, (valor) => {
   precioRopa = Number(valor);
   panelPrecio.classList.remove('falta');
-  document.getElementById('ayuda').textContent = 'El precio se conserva entre fotos. Revísalo antes de disparar.';
+  const ayuda = document.getElementById('ayuda');
+  ayuda.textContent = 'El precio se conserva entre fotos. Revísalo antes de disparar.'; ayuda.className = '';
 });
 
 // El telefono abre en el ultimo modo usado: quien captura ropa todo el dia no lo vuelve a tocar.
@@ -494,6 +494,7 @@ function repintarMiniatura(id) {
   boton.querySelector('.t').textContent = (datos.talla ?? '')
     .replace('Niño ', '').replace(' años', 'a').replace(' meses', 'm').replace(' / ', ' ');
   boton.classList.toggle('danado', datos.estado_fisico !== 'nuevo');
+  boton.dataset.grado = nombreEstado(datos.estado_fisico)[0];   // B, C o D: el grado se lee, no solo se ve de color
   boton.classList.toggle('subida', datos.subida);
   boton.querySelector('.n').textContent = datos.cantidad > 1 ? `×${datos.cantidad}` : '';
 }
@@ -505,6 +506,8 @@ const elRevisarFoto = document.getElementById('revisar-foto');
 const elRevisarEstado = document.getElementById('revisar-estado');
 const elRevisarCantidad = document.getElementById('revisar-cantidad');
 const elRevisarNota = document.getElementById('revisar-nota');
+/** `tipo`: 'ok' guardado, 'ojo' falta un paso, 'mal' no se guardó. */
+const notar = (texto, tipo = '') => { elRevisarNota.textContent = texto; elRevisarNota.className = tipo; };
 const elRevisarTalla = document.getElementById('revisar-talla');
 const selectorRevision = selectorTalla(elRevisarTalla, (valor) => cambiarTalla(idActual, valor));
 const elRevisarLocal = document.getElementById('revisar-local');
@@ -544,7 +547,7 @@ function pintarEstadoRevision() {
 chips(document.getElementById('revisar-precios'), preciosRopa.map((p) => [String(p), `$${p / 100}`]), null, (valor) => {
   if (!fichaRevision || revisionOcupada) return;
   fichaRevision.precio = Number(valor);
-  elRevisarNota.textContent = 'Pulsa Guardar cambios para aplicar el precio y la condición.';
+  notar('Pulsa Guardar cambios para aplicar el precio y la condición.', 'ojo');
 });
 
 function ocuparRevision(valor) {
@@ -589,7 +592,8 @@ async function abrirRevision(id) {
   const datos = sesion.get(id);
   if (!datos) return;
   if (id === idSubiendo && preciosRopa.length) {
-    document.getElementById('ayuda').textContent = 'Esta prenda se está subiendo para etiquetar. Espera a que termine para corregirla.';
+    const ayuda = document.getElementById('ayuda');
+    ayuda.textContent = 'Esta prenda se está subiendo para etiquetar. Espera a que termine para corregirla.'; ayuda.className = 'ojo';
     return;
   }
   idActual = id;
@@ -597,8 +601,8 @@ async function abrirRevision(id) {
   fichaRevision = preciosRopa.length && datos.precio_ropa != null ? { precio: datos.precio_ropa, estado_fisico: datos.estado_fisico, prenda: datos.prenda || '', marca: datos.marca || '' } : null;
   elRevisarFoto.src = miniaturas.querySelector(`.mini[data-id="${id}"] img`).src;
   elDescartar.textContent = preciosRopa.length ? 'Eliminar captura' : 'Descartar';
-  elRevisarNota.textContent = registroActual ? ''
-    : `Ya se subió: aquí se corrige cuántas piezas son${datos.talla ? ' y la talla' : ''}.`;
+  elDescartar.classList.remove('confirmando');
+  notar(registroActual ? '' : `Ya se subió: aquí se corrige cuántas piezas son${datos.talla ? ' y la talla' : ''}.`);
   elRevisarEstado.style.display = registroActual || fichaRevision ? '' : 'none';
   elRevisarLocal.style.display = registroActual || fichaRevision ? '' : 'none';
   document.getElementById('revisar-retomar').hidden = !registroActual;
@@ -610,14 +614,14 @@ async function abrirRevision(id) {
   if (registroActual || fichaRevision) pintarEstadoRevision();
   if (fichaRevision) pintarFichaRopa();
   elRevisarCantidad.innerHTML = `<button type="button" data-paso="-1" aria-label="Menos piezas">−</button>
-    <input class="valor" type="text" inputmode="numeric" pattern="[0-9]*">
+    <input class="valor" type="text" inputmode="numeric" pattern="[0-9]*" aria-label="Piezas">
     <button type="button" data-paso="1" aria-label="Más piezas">+</button>`;
   activarControlCantidad(elRevisarCantidad, () => sesion.get(id)?.cantidad ?? 1, (valor) => cambiarCantidad(id, valor));
   elRevisar.classList.add('abierto');
   // Solo las fotos de Ropa traen talla; despues de abrir, porque el rodillo oculto no se acomoda.
   elRevisarTalla.hidden = !datos.talla;
   if (datos.talla) selectorRevision.poner(datos.talla);
-  if (fichaRevision) elRevisarNota.textContent = 'Corrige precio o Nuevo/Dañado y pulsa Guardar cambios. Eliminar descarta toda la captura.';
+  if (fichaRevision) notar('Corrige precio o Nuevo/Dañado y pulsa Guardar cambios. Eliminar descarta toda la captura.');
   if (fichaRevision && datos.subida) {
     ocuparRevision(true);
     try {
@@ -634,7 +638,7 @@ async function abrirRevision(id) {
       repintarMiniatura(id);
       ocuparRevision(false);
     } catch (error) {
-      if (idActual === id) elRevisarNota.textContent = `No se pudo leer la captura: ${error.message}. Cierra y vuelve a abrir con conexión.`;
+      if (idActual === id) notar(`No se pudo leer la captura: ${error.message}. Cierra y vuelve a abrir con conexión.`, 'mal');
     }
   }
 }
@@ -658,7 +662,7 @@ function cambiarTalla(id, valor) {
       await guardarLocal(registro);
       return;
     }
-    let aviso;
+    let aviso, tipo = 'ok';
     try {
       const respuesta = await fetch(`/api/borradores/${id}/talla`, {
         method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ talla: datos.talla }),
@@ -669,12 +673,12 @@ function cambiarTalla(id, valor) {
       aviso = `Guardado: talla ${datos.talla}.`;
     } catch (error) {
       // No se queda en pantalla una talla que el servidor no tiene.
-      aviso = `No se guardó (${error instanceof TypeError ? 'sin red' : error.message}). Sigue en ${datos.tallaGuardada}.`;
+      aviso = `No se guardó (${error instanceof TypeError ? 'sin red' : error.message}). Sigue en ${datos.tallaGuardada}.`; tipo = 'mal';
       datos.talla = datos.tallaGuardada;
       repintarMiniatura(id);
       if (idActual === id) selectorRevision.poner(datos.talla);
     }
-    if (idActual === id) elRevisarNota.textContent = aviso;
+    if (idActual === id) notar(aviso, tipo);
   }, 600);
 }
 
@@ -693,7 +697,7 @@ function cambiarCantidad(id, valor) {
   repintarMiniatura(id);
   // Tocar + cinco veces no son cinco llamadas: se manda el numero final cuando
   // se deja de tocar, y en fila por pieza para que una respuesta vieja no gane.
-  if (idActual === id) elRevisarNota.textContent = 'Guardando…';
+  if (idActual === id) notar('Guardando…');
   clearTimeout(datos.temporizador);
   datos.temporizador = setTimeout(() => {
     datos.envio = (datos.envio ?? Promise.resolve()).then(() => guardarExistencia(id));
@@ -704,7 +708,7 @@ async function guardarExistencia(id) {
   const datos = sesion.get(id);
   const valor = datos.cantidad;
   if (valor === datos.guardada) return;
-  let aviso;
+  let aviso, tipo = 'ok';
   try {
     const respuesta = await fetch(`/api/borradores/${id}/existencia`, {
       method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stock: valor, esperado: datos.guardada }),
@@ -716,14 +720,14 @@ async function guardarExistencia(id) {
   } catch (error) {
     // No se queda un numero en pantalla que el servidor no tiene (en 409, el que devolvió).
     if (Number.isInteger(error.stock)) datos.guardada = error.stock;
-    aviso = `No se guardó (${error instanceof TypeError ? 'sin red' : error.message}). Sigue en ${datos.guardada}.`;
+    aviso = `No se guardó (${error instanceof TypeError ? 'sin red' : error.message}). Sigue en ${datos.guardada}.`; tipo = 'mal';
     piezasTotales += datos.guardada - datos.cantidad;
     datos.cantidad = datos.guardada;
     actualizarContador();
     repintarMiniatura(id);
   }
   if (idActual === id) {
-    elRevisarNota.textContent = aviso;
+    notar(aviso, tipo);
     const entrada = elRevisarCantidad.querySelector('.valor');
     entrada.value = datos.cantidad;
     elRevisarCantidad.classList.toggle('varias', datos.cantidad > 1);
@@ -743,7 +747,7 @@ elRevisarEstado.addEventListener('click', async () => {
     if (revisionOcupada) return;
     fichaRevision.estado_fisico = siguienteEstado(fichaRevision.estado_fisico);
     pintarEstadoRevision();
-    elRevisarNota.textContent = 'Pulsa Guardar cambios para aplicar el precio y la condición.';
+    notar('Pulsa Guardar cambios para aplicar el precio y la condición.', 'ojo');
     return;
   }
   registroActual.estado_fisico = siguienteEstado(registroActual.estado_fisico);
@@ -758,7 +762,7 @@ elGuardarRevision.addEventListener('click', async () => {
   if (fichaRevision.estado_fisico !== datos.estado_fisico) cambios.estado_fisico = fichaRevision.estado_fisico;
   if (fichaRevision.prenda !== (datos.prenda || '')) cambios.prenda = fichaRevision.prenda;
   if (fichaRevision.marca !== (datos.marca || '')) cambios.marca = fichaRevision.marca;
-  if (!Object.keys(cambios).length) { elRevisarNota.textContent = 'No hay cambios por guardar.'; return; }
+  if (!Object.keys(cambios).length) { notar('No hay cambios por guardar.'); return; }
   ocuparRevision(true);
   try {
     if (registroActual) {
@@ -780,11 +784,11 @@ elGuardarRevision.addEventListener('click', async () => {
       repintarMiniatura(id);
       // #479: con etiqueta el precio no lo cambia el capturista; se pidió al dueño y la ficha sigue con el precio actual.
       if (guardada.solicitud_precio || guardada.aviso) { fichaRevision.precio = guardada.precio; pintarEstadoRevision(); }
-      if (idActual === id && guardada.aviso) { elRevisarNota.textContent = `${guardada.aviso}. Lo demás se guardó; el precio sigue en $${guardada.precio / 100}.`; return; }
+      if (idActual === id && guardada.aviso) { notar(`${guardada.aviso}. Lo demás se guardó; el precio sigue en $${guardada.precio / 100}.`, 'ojo'); return; }
     }
-    if (idActual === id) elRevisarNota.textContent = 'Cambios guardados. Si ya salió una etiqueta con otro precio, reemplázala por la nueva.';
+    if (idActual === id) notar('Cambios guardados. Si ya salió una etiqueta con otro precio, reemplázala por la nueva.', 'ok');
   } catch (error) {
-    if (idActual === id) elRevisarNota.textContent = `No se guardó: ${error.message}. Tus cambios siguen aquí; vuelve a intentar.`;
+    if (idActual === id) notar(`No se guardó: ${error.message}. Tus cambios siguen aquí; vuelve a intentar.`, 'mal');
   } finally {
     if (idActual === id) ocuparRevision(false);
   }
@@ -809,7 +813,8 @@ elDescartar.addEventListener('click', async () => {
   if (revisionOcupada) return;
   if (elDescartar.textContent !== '¿Seguro?') {
     elDescartar.textContent = '¿Seguro?';
-    elRevisarNota.textContent = 'Se elimina la captura completa. Si ya salió su etiqueta, descártala también.';
+    elDescartar.classList.add('confirmando');
+    notar('Se elimina la captura completa. Si ya salió su etiqueta, descártala también.', 'ojo');
     return;
   }
   const id = idActual;
@@ -819,7 +824,7 @@ elDescartar.addEventListener('click', async () => {
     await borrar(id);
     quitarCaptura(id);
   } catch (error) {
-    if (idActual === id) elRevisarNota.textContent = `No se eliminó: ${error.message}. La foto sigue aquí; vuelve a intentar con conexión.`;
+    if (idActual === id) notar(`No se eliminó: ${error.message}. La foto sigue aquí; vuelve a intentar con conexión.`, 'mal');
   } finally {
     if (idActual === id) ocuparRevision(false);
   }
@@ -844,12 +849,15 @@ document.getElementById('revisar-cerrar').addEventListener('click', cerrarRevisi
 async function disparar() {
   if (modoRopa && preciosRopa.length && precioRopa === null) {
     panelPrecio.classList.add('falta');
-    document.getElementById('ayuda').textContent = 'Escoge el precio de esta prenda antes de tomar la foto.';
+    const ayuda = document.getElementById('ayuda');
+    ayuda.textContent = 'Escoge el precio de esta prenda antes de tomar la foto.'; ayuda.className = 'ojo';
     return;
   }
   // Modo Ropa sin talla: no se toma la foto; la talla es lo que se pide primero.
   if (modoRopa && !selector.valor()) {
     selector.faltante();
+    const ayuda = document.getElementById('ayuda');
+    ayuda.textContent = 'Elige la talla antes de tomar la foto.'; ayuda.className = 'ojo';
     return;
   }
   const precioElegido = precioRopa;
@@ -898,7 +906,8 @@ async function procesarCola() {
       if (respuesta.status >= 500) break;
       if (registro.upc != null && !respuesta.ok) break; // Conservar también fotos del escáner ante sesión vencida o precio sin configurar.
       if (registro.precio_ropa != null && !respuesta.ok) {
-        document.getElementById('ayuda').textContent = 'No se subió la prenda. Revisa tu sesión; la foto sigue guardada en este teléfono.';
+        const ayuda = document.getElementById('ayuda');
+        ayuda.textContent = 'No se subió la prenda. Revisa tu sesión; la foto sigue guardada en este teléfono.'; ayuda.className = 'mal';
         break;
       }
       const guardada = registro.precio_ropa != null && respuesta.ok ? await respuesta.json() : null;

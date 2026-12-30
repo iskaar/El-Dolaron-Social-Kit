@@ -7,128 +7,163 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --linea:#dfe3ea; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #f4f6f9; color: #1a1f2b;
-    font-family: system-ui, -apple-system, sans-serif; }
-  header { background: var(--azul); color: #fff; padding: 14px 20px;
-    display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
-  header h1 { font-size: 18px; margin: 0; flex: 1; }
-  header a { color: #FFD447; font-size: 14px; }
-  main { padding: 20px; max-width: 1100px; margin: 0 auto; }
-  .barra { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
-  button { border: 0; border-radius: 8px; padding: 10px 14px; font-size: 14px;
-    font-weight: 600; cursor: pointer; background: var(--azul); color: #fff; }
-  button.claro { background: #fff; color: #1a1f2b; border: 1px solid var(--linea); }
-  .lista { background: #fff; border: 1px solid var(--linea); border-radius: 12px; overflow: hidden; }
-  .renglon { display: grid; grid-template-columns: 28px 34px 56px 1fr 110px 90px 84px;
-    gap: 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--linea); }
-  .renglon .posicion { color: #9aa4b6; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
+  .contenido { max-width: 1100px; gap: 12px; }
+  .impresora, .impresora .fila { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .impresora .automatica { margin-left: auto; }
+  .filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .filtros input { flex: 1 1 150px; min-width: 150px; font-family: var(--mono); }
+  .filtros input::placeholder { font-family: var(--sans); }
+  .ayuda { max-width: 75ch; margin-bottom: 12px; line-height: 1.5; }
+  .ayuda a { display: inline-block; min-width: var(--toque); margin-block: -12px; padding: 12px 0; }
+  summary { min-height: var(--toque); padding: 10px 0; font-weight: 650; }
+  #historial { margin: 0 0 12px; padding: 12px; border-radius: var(--r-md); background: var(--mist); font: .875rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+  #capturistas:not([hidden]) { margin: 0; padding: 0; }
+  .pregunta:not([hidden]) { flex: 1 0 100%; display: grid; gap: 12px; border: 1px solid var(--ojo-ink); }
+  .lista { padding: 0; }
+  .renglon { display: grid; grid-template-columns: 26px 26px 56px minmax(0, 1fr) 130px 130px 76px; gap: 2px 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
   .renglon:first-child { border-top: 0; }
-  .renglon img { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; background: #eceff4; }
-  .renglon .precio { font-weight: 700; }
-  .renglon.impresa { background: #f1f7ef; }
-  .renglon.impresa img { opacity: .5; }
-  .renglon.cambiada { background: #fff6d9; }
-  .renglon .marca.aviso { color: #8a6d00; font-weight: 600; }
-  .renglon .copias { width: 64px; padding: 6px; font-size: 14px; border: 1px solid var(--linea); border-radius: 6px; }
-  .renglon .marca { display: block; font-size: 12px; color: #2f7a3a; margin-top: 4px; }
-  .renglon .marca button { padding: 3px 8px; font-size: 12px; margin-left: 6px; }
-  .barra input[type=search] { width: 190px; padding: 9px 12px; font-size: 14px;
-    border: 1px solid var(--linea); border-radius: 8px; }
-  #capturistas { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-  #capturistas button:not([aria-pressed=true]) { background: #fff; color: #1a1f2b; border: 1px solid var(--linea); }
-  .vacio { padding: 24px; text-align: center; color: #5b6478; }
-  .pregunta { background: #fff6d9; border: 1px solid #e0c24a; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; }
-  .pregunta p { margin: 0 0 10px; font-weight: 600; }
-  .pregunta .barra { margin-bottom: 0; }
-  .ayuda { font-size: 13px; color: #5b6478; line-height: 1.45; margin: 0 0 16px; max-width: 70ch; }
+  .renglon input[type=checkbox] { width: 26px; height: 26px; }
+  .renglon .posicion { color: var(--ink-muted); font-size: .875rem; font-weight: 650; text-align: end; }
+  .renglon img { width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-md); background: var(--mist); }
+  .renglon .precio { font-weight: 800; }
+  .renglon s { color: var(--ink-muted); font-weight: 400; }
+  .renglon small { display: block; color: var(--ink-muted); font-size: .875rem; }
+  .renglon .copias { width: 76px; padding: 4px; text-align: center; font-weight: 700; }
+  .renglon.impresa { background: var(--ok-bg); }
+  .renglon.cambiada { background: var(--ojo-bg); }
+  .renglon .marca { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; color: var(--ok-ink); font-size: .875rem; font-weight: 600; }
+  .renglon .marca.aviso { padding: 0; background: none; color: var(--ojo-ink); }
+  .encabezado { color: var(--ink-muted); font-size: .875rem; font-weight: 650; }
+  /* Imprimir y cómo va la tanda se quedan a la vista aunque la lista sea larga; el aviso crece hacia arriba y el botón no se mueve. */
+  .pie { position: sticky; bottom: 0; z-index: 5; margin-inline: -16px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-block: 1px solid var(--line); background: var(--white); }
+  #resumen { flex: 1; }
+  #resumen:not(.ok, .ojo, .mal) { padding: 0; background: none; color: var(--navy-deep); }
+  @media (max-width: 760px) {
+    .cabecera h1 { flex: 1 0 100%; }   /* título arriba y los tres enlaces juntos abajo */
+    .impresora, .filtros { align-items: stretch; }
+    .impresora .automatica { display: contents; }
+    .impresora .btn { flex: 1 1 40%; padding-inline: 8px; }
+    .impresora .estado { flex: 1 0 100%; justify-content: center; }
+    .filtros input { flex-basis: 100%; }
+    .filtros .btn { flex: 1 1 40%; padding-inline: 8px; }
+    .renglon { grid-template-columns: 30px 56px minmax(0, 1fr) 76px; padding: 10px 12px; }
+    .renglon > input[type=checkbox] { grid-area: 1 / 1 / 3; }
+    .renglon > .posicion { grid-area: 3 / 1; text-align: center; }
+    .renglon > :nth-child(3) { grid-area: 1 / 2 / 4; align-self: start; }
+    .renglon > :nth-child(4) { grid-area: 1 / 3; }
+    .renglon > .precio { grid-area: 2 / 3; }
+    .renglon > :nth-child(6) { grid-area: 3 / 3; font-size: .9375rem; }
+    .renglon > .copias { grid-area: 1 / 4 / 4; }
+    .renglon.encabezado { display: block; padding-block: 6px; text-align: end; }
+    .renglon.encabezado span:not(:last-child) { display: none; }
+    #resumen { flex: 1 0 100%; }
+    #imprimir { flex: 1; }
+  }
 </style>
 </head>
 <body>
-<header>
+<header class="cabecera">
   <h1>Etiquetas</h1>
   <a href="/pieza">Buscar pieza →</a>
   <a href="/admin">← Ajustes</a>
   <a href="/captura">Capturar →</a>
 </header>
 
-<main>
-  <div class="barra">
-    <input id="buscar-codigo" type="search" autocomplete="off" placeholder="Código de barras"
-      aria-label="Filtrar por código de barras">
-    <span id="impresora-estado" style="font-size:13px"></span>
-    <button id="conectar-impresora" type="button">Conectar impresora</button>
-    <button id="imprimir" type="button">Imprimir seleccionadas</button>
-    <button id="automatica" type="button" hidden>Iniciar impresión automática</button>
-    <button id="nueva-sesion" class="claro" type="button" hidden>Nueva sesión</button>
-    <button id="todas" class="claro" type="button">Seleccionar todas</button>
-    <button id="ninguna" class="claro" type="button">Deseleccionar todas</button>
-    <button id="marcar" class="claro" type="button">Marcar seleccionadas como impresas</button>
-    <button id="ver-impresas" class="claro" type="button">Mostrar impresas</button>
-    <button id="otra" class="claro" type="button">¿No aparece la impresora?</button>
-    <button id="detener" class="claro" type="button">Detener</button>
-    <span id="resumen" role="status" aria-live="polite"></span>
-  </div>
-
-  <!-- #825: pedir más etiquetas que piezas contadas pregunta cuántas piezas hay (lo muestra imprimir-lote.js). -->
-  <div id="existencia-pregunta" class="pregunta" role="alertdialog" aria-labelledby="existencia-texto" hidden>
-    <p id="existencia-texto"></p>
-    <div class="barra">
-      <button id="existencia-imprimir" type="button"></button>
-      <button id="existencia-sumar" class="claro" type="button"></button>
-      <button id="existencia-cancelar" class="claro" type="button">Cancelar</button>
+<main class="contenido">
+  <div class="impresora">
+    <span id="impresora-estado" class="estado"></span>
+    <button id="conectar-impresora" class="btn btn-ghost btn-chico" type="button">Conectar impresora</button>
+    <button id="otra" class="btn btn-ghost btn-chico" type="button">¿No aparece la impresora?</button>
+    <div class="fila automatica">
+      <button id="automatica" class="btn btn-ghost btn-chico" type="button" hidden>Iniciar impresión automática</button>
+      <button id="nueva-sesion" class="btn btn-ghost btn-chico" type="button" hidden>Nueva sesión</button>
     </div>
   </div>
 
-  <p id="ayuda-automatica" class="ayuda" hidden>
-    Inicia aquí y toma las fotos en <a href="/captura" target="_blank" rel="noopener">la cámara</a> desde el teléfono en el mismo entorno.
-    Se imprime ropa y lo capturado en <a href="/escanear" target="_blank" rel="noopener">Escanear</a>, una etiqueta por pieza en existencia, cuando su precio está listo;
-    lo escaneado sale en cuanto se guarda (25 s, otro código o Guardar). El resto de la mercancía general se imprime a mano.
-    Deja esta página abierta en la computadora. Al detener o recargar, puedes retomar la misma sesión.
-    «Nueva sesión» deja las pendientes anteriores para impresión manual y empieza con las próximas fotos.
-    El precio debe estar asignado antes de imprimir; las piezas sin nombre o precio esperan en la cola.
-  </p>
+  <div class="filtros">
+    <input id="buscar-codigo" type="search" autocomplete="off" placeholder="Código de barras"
+      aria-label="Filtrar por código de barras">
+    <button id="todas" class="btn btn-ghost btn-chico" type="button">Seleccionar todas</button>
+    <button id="ninguna" class="btn btn-ghost btn-chico" type="button">Deseleccionar todas</button>
+    <button id="ver-impresas" class="btn btn-ghost btn-chico" type="button">Mostrar impresas</button>
+    <button id="marcar" class="btn btn-ghost btn-chico" type="button">Marcar seleccionadas como impresas</button>
+  </div>
 
-  <p class="ayuda">
-    Prende la impresora de etiquetas y aprieta <b>«Conectar impresora»</b> (en Chrome o Edge). La primera vez de cada sesión
-    el navegador pregunta cuál es: escoge <b>AE240-bt</b> en la ventana que sale.
-    Si esa ventana sale vacía, aprieta <b>«¿No aparece la impresora?»</b>, que enseña
-    todos los aparatos Bluetooth cercanos. Ya no hay diálogo de impresión — la etiqueta
-    se le manda directo, así que no hay escala ni márgenes que ajustar.
-  </p>
-  <p class="ayuda">
-    Si el celular también imprime (Imprimir en Inventario), gana quien reclame primero la etiqueta y la otra pantalla no la repite.
-    Lo que ya se imprimió sale de la lista solo. Si la impresora se paró a medias,
-    aprieta <b>«Mostrar impresas»</b> y en la primera pieza que no salió,
-    <b>«No salió desde aquí»</b>: esa y las que siguen regresan a la lista.
-    Si ya tienen etiqueta de antes, selecciónalas y aprieta
-    <b>«Marcar seleccionadas como impresas»</b>: salen de la lista sin imprimir nada.
-    Si le cambias el precio, el nombre o la talla a una pieza ya etiquetada, regresa arriba en amarillo
-    (↻) para reimprimir su etiqueta; el código de barras es el mismo, y la caja
-    cobra el precio nuevo aunque la etiqueta vieja siga pegada.
-    La columna <b>Etiquetas</b> es cuántas imprimir; empieza en la existencia.
-    Si pides más etiquetas que piezas contadas, la página pregunta cuántas piezas hay: <b>«Hay N»</b> suma la diferencia a la
-    existencia (queda registrado quién y cuándo) y las imprime; <b>«Hay M»</b> imprime solo las contadas.
-  </p>
+  <div id="capturistas" class="pestanas" hidden></div>
+  <div class="lista panel" id="lista"><div class="vacio">Cargando…</div></div>
+
+  <div class="pie">
+    <!-- #825: pedir más etiquetas que piezas contadas pregunta cuántas piezas hay (lo muestra imprimir-lote.js). Sale junto al botón que la abre. -->
+    <div id="existencia-pregunta" class="pregunta aviso ojo" role="alertdialog" aria-labelledby="existencia-texto" hidden>
+      <p id="existencia-texto"></p>
+      <div class="fila">
+        <button id="existencia-imprimir" class="btn btn-navy" type="button"></button>
+        <button id="existencia-sumar" class="btn btn-ghost" type="button"></button>
+        <button id="existencia-cancelar" class="btn btn-ghost" type="button">Cancelar</button>
+      </div>
+    </div>
+    <span id="resumen" class="aviso" role="status" aria-live="polite"></span>
+    <button id="detener" class="btn btn-ghost" type="button">Detener</button>
+    <button id="imprimir" class="btn btn-navy" type="button">Imprimir seleccionadas</button>
+  </div>
+
+  <details>
+    <summary>Cómo imprimir y qué hacer si algo no sale</summary>
+    <p id="ayuda-automatica" class="ayuda nota" hidden>
+      Inicia aquí y toma las fotos en <a href="/captura" target="_blank" rel="noopener">la cámara</a> desde el teléfono en el mismo entorno.
+      Se imprime ropa y lo capturado en <a href="/escanear" target="_blank" rel="noopener">Escanear</a>, una etiqueta por pieza en existencia, cuando su precio está listo;
+      lo escaneado sale en cuanto se guarda (25 s, otro código o Guardar). El resto de la mercancía general se imprime a mano.
+      Deja esta página abierta en la computadora. Al detener o recargar, puedes retomar la misma sesión.
+      «Nueva sesión» deja las pendientes anteriores para impresión manual y empieza con las próximas fotos.
+      El precio debe estar asignado antes de imprimir; las piezas sin nombre o precio esperan en la cola.
+    </p>
+
+    <p class="ayuda nota">
+      Prende la impresora de etiquetas y aprieta <b>«Conectar impresora»</b> (en Chrome o Edge). La primera vez de cada sesión
+      el navegador pregunta cuál es: escoge <b>AE240-bt</b> en la ventana que sale.
+      Si esa ventana sale vacía, aprieta <b>«¿No aparece la impresora?»</b>, que enseña
+      todos los aparatos Bluetooth cercanos. Ya no hay diálogo de impresión — la etiqueta
+      se le manda directo, así que no hay escala ni márgenes que ajustar.
+    </p>
+    <p class="ayuda nota">
+      Si el celular también imprime (Imprimir en Inventario), gana quien reclame primero la etiqueta y la otra pantalla no la repite.
+      Lo que ya se imprimió sale de la lista solo. Si la impresora se paró a medias,
+      aprieta <b>«Mostrar impresas»</b> y en la primera pieza que no salió,
+      <b>«No salió desde aquí»</b>: esa y las que siguen regresan a la lista.
+      Si ya tienen etiqueta de antes, selecciónalas y aprieta
+      <b>«Marcar seleccionadas como impresas»</b>: salen de la lista sin imprimir nada.
+      Si le cambias el precio, el nombre o la talla a una pieza ya etiquetada, regresa arriba en amarillo
+      (↻) para reimprimir su etiqueta; el código de barras es el mismo, y la caja
+      cobra el precio nuevo aunque la etiqueta vieja siga pegada.
+      La columna <b>Etiquetas</b> es cuántas imprimir; empieza en la existencia.
+      Si pides más etiquetas que piezas contadas, la página pregunta cuántas piezas hay: <b>«Hay N»</b> suma la diferencia a la
+      existencia (queda registrado quién y cuándo) y las imprime; <b>«Hay M»</b> imprime solo las contadas.
+    </p>
+  </details>
 
   <details id="historial-envios">
     <summary>Historial de envíos a la impresora</summary>
-    <p class="ayuda">
+    <p class="ayuda nota">
       No hay cola de impresión: cada etiqueta se manda por Bluetooth en cuanto se pide.
       Aquí se anota lo que salió de esta página. Si dice «enviadas» y no salió nada,
       el problema está en la impresora (papel, sensor, luz de error), no aquí.
     </p>
     <pre id="historial"></pre>
   </details>
-
-  <div id="capturistas" hidden></div>
-  <div class="lista" id="lista"><div class="vacio">Cargando…</div></div>
 </main>
 
 <script type="module">
 import { iniciarEtiquetas } from '/imprimir-lote.js';
+// El motor solo escribe el mensaje; aquí se le pone su estado: rojo falló, ámbar falta algo, verde salió bien, sin fondo solo informa.
+const resumen = document.getElementById('resumen');
+new MutationObserver(() => {
+  const t = resumen.textContent;
+  resumen.className = `aviso ${/fall|error|se cort|detuvo|soltó|desconect|no se pud/i.test(t) ? 'mal'
+    : /incierto|no se |no tiene|no imprime|cambió|^espera|esperando precio|falta|detenido|retom|ya imprime/i.test(t) ? 'ojo'
+      : /enviadas|conectada|marcada|activa|reanudada|preparada/i.test(t) ? 'ok' : ''}`.trim();
+}).observe(resumen, { childList: true, characterData: true, subtree: true });
 await iniciarEtiquetas();
 </script>
 <script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>

@@ -7,119 +7,119 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --verde:#1f7a4d; --amarillo:#FFD447; --linea:#dfe3ea; --tinta:#1B2430; --gris:#5b6478; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #f4f6f9; color: #1a1f2b; font-family: system-ui, -apple-system, sans-serif; }
-  header { background: var(--azul); color: #fff; padding: 10px 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-  header h1 { font-size: 17px; margin: 0; flex: 1; }
-  header a { color: var(--amarillo); font-size: 13px; }
-  main { max-width: 760px; margin: 0 auto; padding: 12px 16px 40px; display: grid; gap: 12px; }
-  h2 { margin: 0; font-size: 15px; color: var(--azul); }
-  .nota { font-size: 13px; color: var(--gris); }
-  [hidden] { display: none !important; }   /* .tarjeta (display:grid) tapaba el atributo hidden de las tarjetas de modo */
-  .tarjeta { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 12px; display: grid; gap: 10px; }
-  .error { color: var(--rojo); font-size: 14px; min-height: 0; }
-  .error:empty { display: none; }
-  form { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
-  form input, form select, button { font: inherit; font-size: 15px; border: 1px solid var(--linea); border-radius: 8px; padding: 9px 11px; background: #fff; color: inherit; }
+  .cabecera > a { min-width: var(--toque); justify-content: flex-end; }
+  .contenido { max-width: 760px; gap: 12px; }
+  .panel { display: grid; gap: 12px; align-content: start; }
+  /* Se queda a la vista: se guarda desde abajo de la página. */
+  #error { position: sticky; top: 8px; z-index: 6; }
+  form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
   form select { grid-column: 1 / -1; }
-  button { cursor: pointer; }
-  button.primario, button[aria-pressed="true"] { background: var(--azul); color: #fff; border-color: var(--azul); }
-  .barra { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .barra .nota { flex: 1; min-width: 160px; }
-  #resultado { display: grid; gap: 6px; }
+  /* La respuesta va pegada al plano: al buscar, los dos quedan en la misma vista. */
+  #resultado { display: grid; gap: 8px; }
   #resultado:empty { display: none; }
-  #resultado .fila { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-  .n { min-width: 34px; padding: 4px 9px; border-radius: 999px; border: 0; background: #e8ecf3; color: var(--tinta); font-weight: 800; font-size: 15px; text-align: center; }
-  .n.gde { font-size: 26px; min-width: 52px; padding: 4px 14px; }
-  .estado { position: relative; background: #fff; border: 1px solid var(--linea); border-radius: 12px; overflow: hidden; touch-action: none; height: 64vh; min-height: 380px; }
-  .estado svg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; -webkit-user-select: none; }
-  .estado svg.drag { cursor: grabbing; }
-  .estado canvas { width: 100%; height: 100%; display: block; cursor: grab; }
-  .zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 6px; }
-  .zoom button { width: 40px; height: 40px; padding: 0; font-size: 20px; line-height: 1; }
-  .pista { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: var(--gris); background: rgba(255,255,255,.85); padding: 3px 7px; border-radius: 6px; pointer-events: none; }
-  .cat { display: inline-block; margin: 3px 6px 0 0; padding: 2px 8px; border-radius: 999px; font-size: 13px; color: #fff; }
-  .cara { margin-top: 6px; }
-  .quien { font-size: 14px; margin-top: 4px; }
-  .quien.vacio { color: var(--gris); }
-  .leyenda { display: flex; flex-wrap: wrap; gap: 6px; }
-  .leyenda button { display: inline-flex; align-items: center; gap: 6px; text-align: left; padding: 6px 10px; font-size: 14px; }
-  .leyenda i { width: 12px; height: 12px; border-radius: 3px; flex: none; }
-  .leyenda button[aria-pressed="true"] { outline: 2px solid var(--rojo); }
-  .rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
-  .rejilla .n { padding: 9px 0; min-width: 0; cursor: pointer; }
-  .n.asignado { color: #fff; }
+  #resultado .fila { flex-wrap: nowrap; }
+  .n { min-width: 36px; padding: 4px 9px; border: 1px solid var(--line-control); border-radius: var(--r-pill); background: var(--white); color: var(--navy-deep); font-weight: 800; text-align: center; }
+  .n.gde { flex: none; min-width: 64px; min-height: var(--accion); padding: 4px 14px; font-size: 1.625rem; line-height: 1.1; }
+  .mapa { position: relative; height: 62vh; min-height: 380px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--white); touch-action: none; }
+  .mapa :is(svg, canvas) { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; -webkit-user-select: none; }
+  .mapa svg.drag { cursor: grabbing; }
+  .zoom { position: absolute; right: 10px; top: 10px; display: grid; gap: 8px; }
+  .zoom button { width: var(--accion); height: var(--accion); padding: 0; font-size: 1.375rem; line-height: 1; }
+  /* Los avisos van sobre el plano: al llegar o irse no lo mueven. */
+  #aviso { position: absolute; left: 10px; right: 70px; top: 10px; z-index: 1; pointer-events: none; }
+  .pista { position: absolute; left: 10px; bottom: 8px; padding: 3px 8px; border-radius: var(--r-sm); background: rgb(255 255 255 / .9); color: var(--ink-muted); font-size: .8125rem; pointer-events: none; }
+  /* El color del mueble o de la persona va en un cuadro; el texto, siempre en tinta. */
+  .cat, .leyenda button { display: inline-flex; align-items: center; gap: 8px; }
+  .cat { margin: 4px 14px 0 0; font-weight: 600; }
+  .cat::before, .leyenda i { content: ""; width: 14px; height: 14px; flex: none; border-radius: var(--r-sm); background: var(--color); }
+  .cara + .cara { padding-top: 10px; border-top: 1px solid var(--line); }
+  .quien.vacio { padding: 0; color: var(--ink-muted); text-align: start; }
+  .leyenda { display: flex; flex-wrap: wrap; gap: 8px; }
+  .leyenda button { text-align: start; }
+  .leyenda button[aria-pressed="true"] i { outline: 2px solid var(--white); }
+  .btn[aria-pressed="true"], .btn[aria-pressed="true"]:hover { border-color: var(--navy); background: var(--navy); color: var(--white); }
+  .rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 8px; }
+  .rejilla .n { min-width: 0; min-height: var(--toque); padding: 0; border-radius: var(--r-md); }
+  .rejilla .n.asignado { border: 1px solid var(--color); box-shadow: inset 0 -7px var(--color); padding-bottom: 5px; }
+  /* Guardar siempre a la vista: las personas y los letreros están más abajo. */
+  #modo-asignar:not([hidden]) { position: sticky; bottom: 0; z-index: 5; order: 1; margin-inline: -16px; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); border-inline: 0; border-radius: 0; gap: 8px; }
+  @media (min-width: 1000px) {
+    .contenido { max-width: 1360px; grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: repeat(9, auto) 1fr; align-items: start; }
+    .contenido > * { grid-column: 2; }
+    .contenido > .mapa { grid-area: 1 / 1 / span 10; position: sticky; top: 16px; height: calc(100vh - 32px); }
+    #modo-asignar:not([hidden]) { margin-inline: 0; border-radius: var(--r-lg) var(--r-lg) 0 0; border-inline: 1px solid var(--line); }
+  }
   /* svg */
-  .wall { fill: none; stroke: var(--azul); stroke-width: 3; }
-  .floor { fill: #FBFCFE; stroke: #C9D2DF; stroke-width: 1; }
+  .wall { fill: none; stroke: var(--navy); stroke-width: 3; }
+  .floor { fill: #FBFCFE; stroke: var(--line); stroke-width: 1; }
   .ramp { fill: url(#plano-rampa); stroke: #9AA7B8; stroke-width: 1; }
   .ghost { fill: #E9EEF5; stroke: #9AA7B8; stroke-width: .8; stroke-dasharray: 3 2; }
-  .door { stroke: var(--amarillo); stroke-width: 4; }
+  .door { stroke: var(--yellow); stroke-width: 4; }
   .fx { stroke: #fff; stroke-width: 1; cursor: pointer; transition: opacity .15s; }
-  .fx.sel { stroke: var(--rojo); stroke-width: 2; }
+  .fx.sel { stroke: var(--navy-deep); stroke-width: 2.5; }
   .lbl { font-size: 5.2px; fill: #fff; font-weight: 700; pointer-events: none; text-anchor: middle; }
-  .lbl.dark { fill: var(--tinta); }
-  .zone { font-size: 6px; fill: var(--gris); font-weight: 600; text-anchor: middle; pointer-events: none; }
-  .col { fill: var(--rojo); }
-  .coltxt { font-size: 4.6px; fill: var(--rojo); font-weight: 700; pointer-events: none; }
+  .lbl.dark { fill: var(--navy-deep); }
+  .zone { font-size: 6px; fill: var(--ink-muted); font-weight: 600; text-anchor: middle; pointer-events: none; }
+  .col { fill: #8A95A8; }
+  .coltxt { font-size: 4.6px; fill: var(--ink-muted); font-weight: 700; pointer-events: none; }
   .num { pointer-events: none; }
-  .num circle { fill: #fff; stroke: var(--tinta); stroke-width: .8; }
-  .num circle.hl { stroke: var(--rojo); stroke-width: 2; }
-  .num text { font-size: 5px; font-weight: 800; fill: var(--tinta); text-anchor: middle; dominant-baseline: central; }
+  .num circle { fill: #fff; stroke: var(--navy-deep); stroke-width: .8; }
+  .num circle.hl { fill: var(--yellow); stroke-width: 2; }
+  .num text { font-size: 5px; font-weight: 800; fill: var(--navy-deep); text-anchor: middle; dominant-baseline: central; }
 </style>
 <script src="/cajero.js"></script>
 </head>
 <body>
-<header><h1>Plano del local</h1><a href="/caja" data-roles="cajero computadora">Caja</a><a href="/">Inicio</a></header>
-<main>
-  <div class="error" id="error" role="alert"></div>
-  <section class="tarjeta">
+<header class="cabecera"><h1>Plano del local</h1><a href="/caja" data-roles="cajero computadora">Caja</a><a href="/">Inicio</a></header>
+<main class="contenido">
+  <div class="aviso mal" id="error" role="alert"></div>
+  <section class="panel">
     <h2>¿Dónde va?</h2>
     <form id="buscar">
       <input id="q" type="text" inputmode="search" autocomplete="off" placeholder="Nombre de la pieza o escanea su código" aria-label="Nombre o código de la pieza">
-      <button class="primario" type="submit">Buscar</button>
+      <button class="btn btn-navy" type="submit">Buscar</button>
       <select id="cat" aria-label="Categoría de la pieza"><option value="">Categoría (si buscas por nombre)</option></select>
     </form>
-    <div id="resultado" aria-live="polite"></div>
   </section>
-  <div class="barra">
-    <button id="mias" type="button" aria-pressed="false">Mis áreas</button>
-    <button id="asignar" type="button" hidden>Asignar áreas</button>
-    <button id="renombrar" type="button" hidden>Editar nombres</button>
-    <button id="vista3d" type="button" aria-pressed="false">Vista 3D</button>
-    <button id="ajustar" type="button">Ajustar plano</button>
-    <span class="nota" id="aviso" role="status"></span>
+  <div class="fila">
+    <button id="mias" class="btn btn-ghost btn-chico" type="button" aria-pressed="false">Mis áreas</button>
+    <button id="vista3d" class="btn btn-ghost btn-chico" type="button" aria-pressed="false">Vista 3D</button>
+    <button id="ajustar" class="btn btn-ghost btn-chico" type="button">Ajustar plano</button>
+    <button id="asignar" class="btn btn-ghost btn-chico" type="button" hidden>Asignar áreas</button>
+    <button id="renombrar" class="btn btn-ghost btn-chico" type="button" hidden>Editar nombres</button>
   </div>
-  <div class="estado" id="estado">
+  <div id="resultado" aria-live="polite"></div>
+  <div class="mapa" id="estado">
     <svg id="svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Plano del local con los letreros del 1 al 36"></svg>
     <canvas id="lienzo3d" role="img" aria-label="Vista 3D del local con los letreros del 1 al 36" hidden></canvas>
-    <div class="zoom"><button type="button" data-zoom="in" aria-label="Acercar">+</button><button type="button" data-zoom="out" aria-label="Alejar">−</button></div>
+    <div class="zoom"><button type="button" class="btn btn-ghost" data-zoom="in" aria-label="Acercar">+</button><button type="button" class="btn btn-ghost" data-zoom="out" aria-label="Alejar">−</button></div>
     <div class="pista" id="pista">Arrastra · pellizca para acercar · toca un mueble</div>
+    <div class="aviso" id="aviso" role="status"></div>
   </div>
-  <section class="tarjeta" id="sel"><span class="nota">Toca cualquier mueble del plano para ver qué va ahí y quién lo tiene a cargo.</span></section>
-  <section class="tarjeta" id="modo-asignar" hidden>
+  <section class="panel" id="sel"><span class="nota">Toca cualquier mueble del plano para ver qué va ahí y quién lo tiene a cargo.</span></section>
+  <section class="panel" id="modo-asignar" hidden>
     <h2>Asignar áreas</h2>
     <div class="nota">Elige a la persona y toca los letreros (en el plano o abajo): un toque asigna, otro toque al mismo letrero lo quita.</div>
-    <div class="barra"><button id="guardar" class="primario" type="button">Guardar</button><button id="cancelar" type="button">Cancelar</button></div>
+    <div class="fila"><button id="guardar" class="btn btn-navy" type="button">Guardar</button><button id="cancelar" class="btn btn-ghost" type="button">Cancelar</button></div>
   </section>
-  <section class="tarjeta" id="modo-nombres" hidden>
+  <section class="panel" id="modo-nombres" hidden>
     <h2>Editar nombres</h2>
     <div class="nota">Toca un letrero (en el plano o abajo) y escribe cómo quieres que se llame. Cambiar el nombre no cambia a qué letrero se mandan las piezas: eso lo deciden las etiquetas. Déjalo vacío para volver al nombre del plano.</div>
     <form id="form-nombre">
       <input id="nombre-texto" type="text" maxlength="80" autocomplete="off" disabled aria-label="Nombre del letrero">
-      <button class="primario" id="nombre-guardar" type="submit" disabled>Guardar</button>
+      <button class="btn btn-navy" id="nombre-guardar" type="submit" disabled>Guardar</button>
     </form>
     <div class="nota" id="nombre-cual">Elige un letrero.</div>
-    <div class="barra"><button id="nombres-listo" type="button">Listo</button></div>
+    <div class="fila"><button id="nombres-listo" class="btn btn-ghost" type="button">Listo</button></div>
   </section>
-  <section class="tarjeta">
+  <section class="panel">
     <h2>Quién tiene qué</h2>
     <div class="leyenda" id="leyenda"></div>
     <div class="nota" id="libres"></div>
   </section>
-  <section class="tarjeta">
+  <section class="panel">
     <h2>Letreros</h2>
     <div class="rejilla" id="rejilla"></div>
   </section>
@@ -150,6 +150,8 @@ const deQuien = (id) => TODOS.filter((n) => vigente()[n] === id);
 const nombreBase = (n) => { const m = muebleDe(n); return m ? categoriasDe(m.f, m.cara).map((c) => c.t).join(' · ') : ''; };
 const nombreVisto = (n) => nombres[n] || nombreBase(n);
 const error = (t = '') => { $('error').textContent = t; };
+// `tipo`: 'ok' quedó hecho, 'ojo' falta algo; sin tipo, solo informa.
+const avisar = (t, tipo = '') => { $('aviso').textContent = t; $('aviso').className = `aviso ${tipo}`.trim(); };
 
 const plano2d = crearPlano($('estado'), $('svg'), (f, cara) => elegir(f, cara));
 // Vista 3D (#1222): se carga al pedirla. Las dos vistas reciben el mismo estado; mover el encuadre solo le toca a la que se ve.
@@ -177,8 +179,8 @@ function mostrar(f, cara) {
     if (nums[c] != null) bloque.append(nodo('span', nums[c], { className: 'n' }), nodo('span', f.faces ? (c ? ' Cara derecha' : ' Cara izquierda') : '', { className: 'nota' }));
     const cats = categoriasDe(f, c);
     const propio = nums[c] != null && nombres[nums[c]];
-    bloque.append(nodo('div'), ...(propio ? [nodo('span', propio, { className: 'cat', style: `background:${FAM[cats[0].f].c}` })]
-      : cats.map((x) => nodo('span', x.t, { className: 'cat', style: `background:${FAM[x.f].c}` }))));
+    bloque.append(nodo('div'), ...(propio ? [nodo('span', propio, { className: 'cat', style: `--color:${FAM[cats[0].f].c}` })]
+      : cats.map((x) => nodo('span', x.t, { className: 'cat', style: `--color:${FAM[x.f].c}` }))));
     if (propio) bloque.append(nodo('div', `Nombre en el plano: ${nombreBase(nums[c])}`, { className: 'nota' }));
     if (nums[c] != null) bloque.append(quienTiene(nums[c]));
     return bloque;
@@ -204,15 +206,15 @@ function pintar() {
   plano.resaltar(resaltado);
   $('rejilla').replaceChildren(...TODOS.map((n) => {
     const b = nodo('button', n, { type: 'button', className: 'n' + (mapa[n] ? ' asignado' : ''), title: nombre(mapa[n]) ?? 'Sin asignar' });
-    if (mapa[n]) b.style.background = color(mapa[n]);
+    if (mapa[n]) b.style.setProperty('--color', color(mapa[n]));
     b.onclick = () => { const m = muebleDe(n); if (renombrando) editarNombre(n); if (borrador && quien) alternar(n); else { resaltar([n]); plano.enfocar(n); } if (m) mostrar(m.f, m.cara); };
     return b;
   }));
   // En «Asignar áreas» salen todas las personas; fuera de ahí, solo las que tienen letreros.
   $('leyenda').replaceChildren(...empleados.filter((e) => borrador || deQuien(e.id).length).map((e) => {
-    const b = nodo('button', '', { type: 'button' });
+    const b = nodo('button', '', { type: 'button', className: 'btn btn-ghost btn-chico' });
     const mios = deQuien(e.id);
-    b.append(nodo('i', '', { style: `background:${color(e.id)}` }), nodo('span', `${e.nombre}${mios.length ? ` · ${mios.join(', ')}` : ''}`));
+    b.append(nodo('i', '', { style: `--color:${color(e.id)}` }), nodo('span', `${e.nombre}${mios.length ? ` · ${mios.join(', ')}` : ''}`));
     const activa = borrador ? quien === e.id : resaltado?.length === mios.length && mios.length > 0 && mios.every((n) => resaltado.includes(n));
     b.setAttribute('aria-pressed', String(activa));
     b.onclick = () => { if (borrador) { quien = e.id; pintar(); } else { resaltar(activa ? null : mios); } };
@@ -223,9 +225,9 @@ function pintar() {
   $('mias').setAttribute('aria-pressed', String(!!yo && !borrador && resaltado?.length > 0 && resaltado.every((n) => mapa[n] === yo)));
 }
 
-function resaltar(nums, aviso = '') {
+function resaltar(nums, aviso = '', tipo = '') {
   resaltado = nums?.length ? nums : null;
-  $('aviso').textContent = aviso;
+  avisar(aviso, tipo);
   pintar();
 }
 
@@ -260,14 +262,14 @@ $('buscar').addEventListener('submit', async (e) => {
     let nums, titulo = q;
     if (esCodigo(q)) {
       const pieza = await buscarPieza(q);
-      if (!pieza) { $('resultado').replaceChildren(nodo('div', 'No encontré esa pieza.')); resaltar(null); return; }
+      if (!pieza) { $('resultado').replaceChildren(nodo('div', 'No encontré esa pieza.', { className: 'aviso ojo' })); resaltar(null); return; }
       nums = [letrero(pieza)];
       titulo = `${pieza.nombre}${pieza.codigo ? ` (${pieza.codigo})` : ''}`;
     } else {
       nums = $('cat').value ? [letrero({ categoria: $('cat').value, nombre: q })] : porNombre(q);
     }
     if (!nums.length) {
-      $('resultado').replaceChildren(nodo('div', `Con «${q}» solo no se sabe: elige la categoría.`));
+      $('resultado').replaceChildren(nodo('div', `Con «${q}» solo no se sabe: elige la categoría.`, { className: 'aviso ojo' }));
       resaltar(null); return;
     }
     $('resultado').replaceChildren(nodo('b', titulo), ...nums.map((n) => {
@@ -290,7 +292,7 @@ $('buscar').addEventListener('submit', async (e) => {
 /* ---------- Mis áreas ---------- */
 $('mias').onclick = () => {
   if (borrador) return;
-  if (!yo) return resaltar(null, 'Tu cuenta no está ligada a una persona de Nómina: pídele a gerencia que la ligue.');
+  if (!yo) return resaltar(null, 'Tu cuenta no está ligada a una persona de Nómina: pídele a gerencia que la ligue.', 'ojo');
   const mios = deQuien(yo);
   if ($('mias').getAttribute('aria-pressed') === 'true') return resaltar(null);
   resaltar(mios, mios.length ? `Tus letreros: ${mios.join(', ')}.` : 'Todavía no tienes letreros asignados.');
@@ -298,15 +300,15 @@ $('mias').onclick = () => {
 $('ajustar').onclick = () => plano.ajustar();
 $('vista3d').onclick = async () => {
   if (!plano3d) {
-    $('aviso').textContent = 'Abriendo la vista 3D…';
+    avisar('Abriendo la vista 3D…');
     try {
       const { crearPlano3D } = await import('/plano3d.js');
       plano3d = crearPlano3D($('estado'), $('lienzo3d'), (f, cara) => elegir(f, cara));
     } catch {
-      $('aviso').textContent = 'Este dispositivo no pudo abrir la vista 3D. El plano sigue en 2D.';
+      avisar('Este dispositivo no pudo abrir la vista 3D. El plano sigue en 2D.', 'ojo');
       return;
     }
-    $('aviso').textContent = '';
+    avisar('');
     pintar();   // la vista nueva recibe nombres, colores y resaltado vigentes
     plano3d.marcar(seleccion?.[0] ?? null);
   }
@@ -339,7 +341,7 @@ $('guardar').onclick = async () => {
     if (!r.ok) throw new Error(datos.error ?? `Error ${r.status}`);
     areas = datos.areas;
     modoAsignar(false);
-    $('aviso').textContent = 'Áreas guardadas.';
+    avisar('Áreas guardadas.', 'ok');
   } catch (x) { error(`No se guardó: ${x.message}`); }
   finally { $('guardar').disabled = false; }
 };
@@ -376,7 +378,7 @@ $('form-nombre').addEventListener('submit', async (e) => {
     const datos = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(datos.error ?? `Error ${r.status}`);
     nombres = datos.nombres;
-    $('aviso').textContent = `Letrero ${n} guardado.`;
+    avisar(`Letrero ${n} guardado.`, 'ok');
     pintar();
     const m = muebleDe(n);
     if (m) mostrar(m.f, m.cara);

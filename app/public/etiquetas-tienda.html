@@ -9,46 +9,47 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <!-- #1260: la computadora de caja imprime con el PIN de quien cobra (como /conteo) -->
 <script src="/cajero.js"></script>
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --linea:#dfe3ea; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #f4f6f9; color: #1a1f2b; font-family: system-ui, -apple-system, sans-serif; }
-  header { background: var(--azul); color: #fff; padding: 14px 20px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
-  header h1 { font-size: 18px; margin: 0; flex: 1; }
-  header a { color: #FFD447; font-size: 14px; }
-  main { padding: 20px; max-width: 860px; margin: 0 auto; }
-  button, input { min-height: 44px; font-size: 15px; }
-  button { border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 600; cursor: pointer; background: var(--azul); color: #fff; }
-  button.claro { background: #fff; color: #1a1f2b; border: 1px solid var(--linea); }
-  button:disabled { opacity: .5; cursor: default; }
-  .barra { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-  .lista { background: #fff; border: 1px solid var(--linea); border-radius: 12px; }
-  .renglon { display: grid; grid-template-columns: 1fr auto auto auto; gap: 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--linea); }
+  .contenido { max-width: 860px; gap: 12px; }
+  .lista { padding: 0; }
+  .renglon { display: grid; grid-template-columns: minmax(0, 1fr) auto 84px auto; gap: 8px 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
   .renglon:first-child { border-top: 0; }
-  .renglon small { display: block; color: #5b6478; }
-  .renglon input { width: 76px; padding: 6px; border: 1px solid var(--linea); border-radius: 8px; }
-  .precio { font-weight: 700; }
-  .ayuda { font-size: 13px; color: #5b6478; line-height: 1.45; }
-  .vacio { padding: 24px; text-align: center; color: #5b6478; }
-  #estado { font-weight: 600; min-height: 1.4em; }
+  .renglon small { display: block; font: .9375rem var(--mono); }
+  .renglon input { width: 84px; text-align: center; font-weight: 700; }
+  .precio { font-size: 1.125rem; font-weight: 800; }
+  /* Cómo va la tanda e «Imprimir todas» se quedan a la vista; el aviso crece hacia arriba y el botón no se mueve. */
+  .pie { position: sticky; bottom: 0; z-index: 5; margin-inline: -16px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-block: 1px solid var(--line); background: var(--white); }
+  .pie #estado { flex: 1 1 100%; }
+  .pie #todas { margin-left: auto; }
+  @media (max-width: 640px) {
+    .cabecera h1 { flex: 1 0 100%; }
+    .conexion .btn { flex: 1; padding-inline: 8px; }
+    .renglon { grid-template-columns: 84px minmax(0, 1fr) auto; }
+    .renglon > span:first-child { grid-column: 1 / 3; }
+    .renglon .btn { grid-column: 2 / -1; }
+    .pie #todas { flex: 1; }
+  }
 </style>
 </head>
 <body>
-<header>
+<header class="cabecera">
   <h1>Etiquetas <span id="tienda"></span></h1>
   <a href="/caja">← Caja</a>
   <a href="/calibrar-etiqueta">Calibrar impresora</a>
 </header>
-<main>
-  <div class="barra">
-    <button id="conectar" type="button">Conectar impresora</button>
-    <button id="todas" type="button">Imprimir todas</button>
-    <button id="detener" type="button" class="claro">Detener</button>
-    <button id="actualizar" type="button" class="claro">Actualizar lista</button>
+<main class="contenido">
+  <div class="fila conexion">
+    <button id="conectar" class="btn btn-ghost" type="button">Conectar impresora</button>
+    <button id="actualizar" class="btn btn-ghost" type="button">Actualizar lista</button>
   </div>
-  <p id="estado" role="status" aria-live="polite"></p>
-  <div class="lista" id="lista"><div class="vacio">Cargando…</div></div>
-  <p class="ayuda">
+  <div class="lista panel" id="lista"><div class="vacio">Cargando…</div></div>
+  <div class="pie">
+    <p id="estado" class="aviso" role="status" aria-live="polite"></p>
+    <button id="detener" class="btn btn-ghost" type="button">Detener</button>
+    <button id="todas" class="btn btn-navy" type="button">Imprimir todas</button>
+  </div>
+  <p class="nota">
     Aquí salen las piezas de tu tienda que cambiaron de precio. Imprime, quita la etiqueta vieja y pega la nueva.
     El número es cuántas hay en tu tienda según el sistema. Si no tienes impresora de etiquetas, la lista se queda pendiente.
   </p>
@@ -62,7 +63,8 @@ import { imprimirUna, soltar } from '/etiquetas-tienda.js';
 const $ = (id) => document.getElementById(id);
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pesos = (centavos) => `$${Math.round(centavos / 100)}`;
-const estado = (texto) => { $('estado').textContent = texto; };
+// `tipo`: 'ok' salió bien, 'ojo' falta algo, 'mal' falló; sin tipo, solo informa.
+const estado = (texto, tipo = '') => { $('estado').textContent = texto; $('estado').className = `aviso ${tipo}`.trim(); };
 const SIN_IMPRESORA = 'Este aparato no imprime etiquetas. Quedan pendientes: ábrelas en la computadora con la impresora de tu tienda.';
 let piezas = [], ocupado = false;
 
@@ -93,7 +95,7 @@ async function cargar() {
       <span>${esc(p.nombre || 'Sin nombre')}${p.talla ? ` · ${esc(p.talla)}` : ''}<small>${esc(p.codigo)}</small></span>
       <span class="precio">${pesos(p.precio)}</span>
       <input type="number" min="1" max="${esc(p.stock)}" value="${esc(p.stock)}" data-copias="${esc(p.id)}" aria-label="Etiquetas de ${esc(p.codigo)}">
-      <button type="button" data-imprimir="${esc(p.id)}">Imprimir</button>
+      <button type="button" class="btn btn-ghost" data-imprimir="${esc(p.id)}">Imprimir</button>
     </div>`).join('') : '<div class="vacio">No hay etiquetas pendientes.</div>';
 }
 
@@ -106,12 +108,12 @@ async function mandar(p, copias) {
 }
 
 async function conectar() {
-  if (noImprime()) { estado(SIN_IMPRESORA); return false; }
+  if (noImprime()) { estado(SIN_IMPRESORA, 'ojo'); return false; }
   try {
     if (!etiqueteraLista()) await conectarEtiquetera();
     return true;
   } catch (error) {
-    estado(`No se pudo conectar la impresora (${error.message}). Las etiquetas siguen pendientes.`);
+    estado(`No se pudo conectar la impresora (${error.message}). Las etiquetas siguen pendientes.`, 'mal');
     return false;
   }
 }
@@ -149,14 +151,14 @@ async function imprimir(ids) {
     ocupado = false;
     await cargar().catch(() => {});
     estado(`${impresas} ${impresas === 1 ? 'pieza impresa' : 'piezas impresas'}.`
-      + (otras ? ` ${otras} ya no estaban pendientes (otra computadora o un cambio nuevo).` : '') + (aviso ? ` ${aviso}` : ''));
+      + (otras ? ` ${otras} ya no estaban pendientes (otra computadora o un cambio nuevo).` : '') + (aviso ? ` ${aviso}` : ''), aviso ? 'mal' : otras || !impresas ? 'ojo' : 'ok');
   }
 }
 
-$('conectar').addEventListener('click', async () => { if (await conectar()) estado('Impresora conectada.'); });
+$('conectar').addEventListener('click', async () => { if (await conectar()) estado('Impresora conectada.', 'ok'); });
 $('todas').addEventListener('click', () => imprimir(piezas.map((p) => p.id)));
 $('detener').addEventListener('click', () => detenerEnvio());
-$('actualizar').addEventListener('click', () => cargar().catch((error) => estado(error.message)));
+$('actualizar').addEventListener('click', () => cargar().catch((error) => estado(error.message, 'mal')));
 $('lista').addEventListener('click', (e) => { const b = e.target.closest('[data-imprimir]'); if (b) imprimir([b.dataset.imprimir]); });
 
 try {
@@ -167,10 +169,10 @@ try {
     if (candado && previo) await soltar(api, previo, recordar);
   }, { ifAvailable: true });
   await cargar();
-  if (noImprime()) estado(SIN_IMPRESORA);
+  if (noImprime()) estado(SIN_IMPRESORA, 'ojo');
 } catch (error) {
   $('lista').innerHTML = '';
-  estado(error.message);
+  estado(error.message, 'mal');
 }
 </script>
 <script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});</script>

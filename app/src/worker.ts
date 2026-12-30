@@ -146,6 +146,8 @@ const RUTAS_VENDEDOR = new Set(['/captura', '/foto.js', '/tallas.js', '/api/salu
   '/inventario-capturar.js', '/inventario-ropa.js', '/envio-etiquetas.js', '/semana.js',
   // Imprimir desde el celular (#440, Isaac 23/10): el motor y su pestaña; el permiso se cobra en la API.
   '/inventario-imprimir.js', '/imprimir-lote.js', '/registro-busqueda.js',
+  // #1319: hoja compartida de la app y su letra.
+  '/sistema.css', '/fuentes/schibsted-grotesk.woff2',
   '/inventario', '/inventario.css', '/inventario.js', '/inventario-ui.js', '/lector.js', '/ficha.js',
   '/venta.js', '/etiquetera.js', '/letreros.js', '/impresora.js', '/camara.js', '/vendor/html5-qrcode.min.js', '/ropa.js',
   // #459: imports de /inventario que faltaban (code128.js vía impresora.js; camara-pc.js por import() dinámico).
@@ -3075,6 +3077,7 @@ const ASSETS_REVENDEDORA: Record<string, string> = {
   '/vender': '/vender', '/vender.html': '/vender', '/vender.js': '/vender.js', '/vender-sms.js': '/vender-sms.js',
   '/categorias.js': '/categorias.js', '/comprobante.js': '/comprobante.js', '/el-dolaron-logo.png': '/el-dolaron-logo.png',
   '/favicon.svg': '/favicon.svg', '/favicon.png': '/favicon.png', '/apple-touch-icon.png': '/apple-touch-icon.png',
+  '/sistema.css': '/sistema.css', '/fuentes/schibsted-grotesk.woff2': '/fuentes/schibsted-grotesk.woff2',   // #1319
 };
 // La API que /vender llama (inventario en el PR). Cualquier otra ruta del Worker responde 404 en este host.
 const API_REVENDEDORA = /^\/api\/(?:yo|vender|vender\/descripcion|vender\/apartar|vender\/mios|vender\/apartados\/\d{1,9}\/(?:cancelar|pago|comprobante)|interesados|interesados\/[^/]+|foto\/[^/]+|recortes\/[^/]+\/imagen)$/;
@@ -3201,6 +3204,7 @@ async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: Exec
     '/fuentes/archivo-variable.woff2': '/fuentes/archivo-variable.woff2',
     '/fuentes/fraunces-normal.woff2': '/fuentes/fraunces-normal.woff2',
     '/fuentes/fraunces-italic.woff2': '/fuentes/fraunces-italic.woff2',
+    '/sistema.css': '/sistema.css', '/fuentes/schibsted-grotesk.woff2': '/fuentes/schibsted-grotesk.woff2',   // #1319
     // Manual de la revendedora (#623): práctica con datos de ejemplo, sin API. Importa vender.js (solo funciones puras de texto y fechas).
     '/manual': '/manual', '/manual.js': '/manual.js', '/vender.js': '/vender.js',
   };

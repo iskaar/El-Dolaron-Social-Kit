@@ -43,7 +43,7 @@ function lienzoDe(ancho, alto) {
 export function crearPlano3D(escenario, lienzo, alTocar) {
   const css = getComputedStyle(document.documentElement);
   const tono = (v, omision) => css.getPropertyValue(v).trim() || omision;
-  const AZUL = tono('--azul', '#16366B'), ROJO = tono('--rojo', '#D72B32'), AMARILLO = tono('--amarillo', '#FFD447'), TINTA = tono('--tinta', '#1B2430'), GRIS = tono('--gris', '#5b6478');
+  const AZUL = tono('--azul', '#16366B'), COLUMNA = '#8A95A8', AMARILLO = tono('--amarillo', '#FFD447'), TINTA = tono('--tinta', '#1B2430'), GRIS = tono('--gris', '#5b6478');
 
   const renderer = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -133,11 +133,11 @@ export function crearPlano3D(escenario, lienzo, alTocar) {
   bloque(SALON.x0 - 0.05, PROBADOR[0], 0.14, PROBADOR[1] - PROBADOR[0], NIVEL.salon, NIVEL.salon + 0.03, mate(AMARILLO));
 
   for (const c of COLS) {
-    bloque(c.x - c.w / 2, c.y - c.h / 2, c.w, c.h, NIVEL.salon, TECHO, mate(ROJO));
+    bloque(c.x - c.w / 2, c.y - c.h / 2, c.w, c.h, NIVEL.salon, TECHO, mate(COLUMNA));
     const { g, t } = lienzoDe(128, 64);
     g.font = '800 44px system-ui, -apple-system, "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.lineWidth = 8; g.strokeStyle = '#FFFFFF'; g.strokeText(c.n, 64, 34);
-    g.fillStyle = ROJO; g.fillText(c.n, 64, 34);
+    g.fillStyle = GRIS; g.fillText(c.n, 64, 34);
     const nombre = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true }));
     nombre.position.copy(P(c.x, c.y, TECHO + 0.28));
     nombre.scale.set(0.8, 0.4, 1);
@@ -152,8 +152,8 @@ export function crearPlano3D(escenario, lienzo, alTocar) {
     const { lienzo: { g, t }, color, resaltada } = insignias[n];
     g.clearRect(0, 0, 128, 128);
     g.beginPath(); g.arc(64, 64, 54, 0, Math.PI * 2);
-    g.fillStyle = color ?? '#FFFFFF'; g.fill();
-    g.lineWidth = resaltada ? 14 : 7; g.strokeStyle = resaltada ? ROJO : TINTA; g.stroke();
+    g.fillStyle = color ?? (resaltada ? AMARILLO : '#FFFFFF'); g.fill();
+    g.lineWidth = resaltada ? 14 : 7; g.strokeStyle = TINTA; g.stroke();
     g.font = '800 62px system-ui, -apple-system, "Segoe UI", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = color ? '#FFFFFF' : TINTA;
     g.fillText(String(n), 64, 68);
@@ -189,7 +189,7 @@ export function crearPlano3D(escenario, lienzo, alTocar) {
     if (nums.length === 2) { insignia(nums[0], f.x - 0.06, f.y + 0.3, tope + 0.36); insignia(nums[1], f.x + f.w + 0.06, f.y + 0.3, tope + 0.36); }
     else if (nums.length === 1) insignia(nums[0], largo ? f.x + f.w / 2 : f.x + 0.3, largo ? f.y + 0.3 : f.y + f.h / 2, tope + 0.36);
   }
-  const marco = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: ROJO, depthTest: false }));
+  const marco = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: TINTA, depthTest: false }));
   marco.renderOrder = 5; marco.visible = false;
   escena.add(marco);
 
