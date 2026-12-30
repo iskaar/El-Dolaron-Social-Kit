@@ -43,7 +43,9 @@ test('/avisos (#1161): cancelada que nadie apartó dice que no hay nada que envi
 
 test('/avisos (#566): las preguntas solo salen con datos (gerencia) y lo escrito sobrevive a un repintado', () => {
   const html = fuente('avisos.html');
-  assert.match(html, /\[hidden\] \{ display: none !important; \}/, 'sin preguntas (o sin ser gerencia) la sección no se ve');
+  // La regla vive en la hoja común, que esta pantalla carga.
+  assert.match(html, /<link rel="stylesheet" href="\/sistema\.css">/);
+  assert.match(fuente('sistema.css'), /\[hidden\] \{ display: none !important; \}/, 'sin preguntas (o sin ser gerencia) la sección no se ve');
   assert.match(html, /respuesta\.value = borradores\[q\.pregunta_id\] \?\? ''/);
   assert.match(html, /seccion\('preguntas', .*a\.preguntas_ml \?\? \[\]/);
   // Que la tarjeta donde se escribe no se repinte lo prueba avisos-vista.test.ts (sincronizar).

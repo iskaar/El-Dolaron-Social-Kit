@@ -9,93 +9,88 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/icono-app.png">
-<meta name="theme-color" content="#16366B">
+<meta name="theme-color" content="#0D2247">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --verde:#1f7a4d; --amarillo:#FFD447; --linea:#dfe3ea; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #f4f6f9; color: #1a1f2b; font-family: system-ui, -apple-system, sans-serif; }
-  header { background: var(--azul); color: #fff; padding: 10px 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-  header h1 { font-size: 17px; margin: 0; flex: 1; }
-  header a { color: var(--amarillo); font-size: 13px; }
-  main { max-width: 720px; margin: 0 auto; padding: 12px 12px 96px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  h2 { margin: 0; font-size: 18px; color: var(--azul); }
-  .nota { font-size: 13px; color: #5b6478; }
-  .venta { background: #fff; border: 1px solid var(--linea); border-left: 6px solid var(--azul); border-radius: 12px;
-    padding: 10px 12px; display: grid; gap: 10px; align-items: start; scroll-margin-top: 104px; }
-  .venta.mal { border-left-color: var(--rojo); }
-  .venta.cancelada { border-left-color: #78839a; }
-  .venta img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; background: #eef1f6; }
-  .nombre { font-weight: 700; font-size: 16px; }
-  .codigo { font-family: ui-monospace, monospace; }
-  .accion { margin-top: 6px; font-weight: 700; color: var(--azul); }
-  .venta.mal .accion { color: var(--rojo); }
-  .botones { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-  button, a.boton { font: inherit; cursor: pointer; border: 1px solid var(--azul); background: #fff; color: var(--azul);
-    border-radius: 10px; padding: 0 14px; min-height: 44px; font-size: 15px; font-weight: 700;
-    display: inline-flex; align-items: center; text-decoration: none; }
-  button.relleno, a.boton.relleno { background: var(--azul); color: #fff; }
-  button:disabled { opacity: .5; cursor: wait; }
-  button:focus-visible, a:focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; }
-  .vacio { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 24px; text-align: center; color: #5b6478; }
-  .error { color: var(--rojo); font-size: 14px; min-height: 18px; }
-  .ok { color: var(--verde); font-size: 14px; font-weight: 700; }
-  .ok:empty { display: none; }
-  .venta { grid-template-columns: 56px minmax(0, 1fr); }
-  .venta.sola { grid-template-columns: minmax(0, 1fr); }
-  .venta > div { min-width: 0; overflow-wrap: anywhere; }
-  .aviso-fila { color: var(--rojo); font-size: 14px; margin-top: 6px; }
-  .aviso-fila:empty { display: none; }
-  .motivo { margin-top: 6px; white-space: pre-wrap; }
-  h2 { font-size: 16px; }
-  h3 { margin: 6px 0 0; font-size: 15px; color: var(--azul); }
-  [hidden] { display: none !important; }   /* .grupo y .panel le ganan a hidden, y a la caja no le toca cada sección (#566) */
-  .botones > details[open] { flex-basis: 100%; }
-  .panel, .grupo, .lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start; }
-  .panel { gap: 16px; }
-  .lista:empty { display: none; }
-  #pestanas { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; background: #fff; border-bottom: 1px solid var(--linea); justify-content: center; }
-  #pestanas button { flex: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 0 8px; min-height: 44px; gap: 4px; font-size: 14px; color: #5b6478; }
-  @media (max-width: 600px) { #pestanas button { padding: 0 6px; font-size: 13px; } }   /* las siete en dos renglones */
-  #pestanas button[aria-selected="true"] { color: var(--azul); border-bottom-color: var(--azul); }
+  html { overflow-anchor: none; scroll-padding: 72px 0 96px; }   /* quien sostiene la lista en su lugar es sinMover(): igual en Safari que en Chrome */
+  .cabecera > .cajero-turno { min-height: var(--toque); border-color: var(--line-control); color: var(--navy); font-size: .9375rem; font-weight: 600; }   /* lo pone cajero.js, en amarillo */
+  .franja a { min-width: var(--toque); }
+  .franja a:last-child { justify-content: flex-end; }
+  #pestanas { position: sticky; top: 0; z-index: 3; justify-content: safe center; margin: 0; padding: 6px var(--orilla); background: var(--white); border-bottom: 1px solid var(--line); }
   #pestanas button:focus-visible { outline-offset: -3px; }
-  .cuenta { min-width: 20px; padding: 0 6px; border-radius: 999px; background: #e7ebf3; color: var(--azul); font-size: 12px; line-height: 20px; text-align: center; }
+  .cuenta { min-width: 22px; padding: 0 6px; border-radius: var(--r-pill); background: var(--off-bg); color: var(--navy-deep); font-size: .8125rem; font-weight: 700; line-height: 22px; text-align: center; }
   .cuenta:empty { display: none; }
-  #n-hacer:not(:empty) { background: var(--rojo); color: #fff; }
-  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: #5b6478; margin-bottom: 2px; }
-  .chip { background: #e7ebf3; color: var(--azul); border-radius: 6px; padding: 1px 8px; font-weight: 700; }
-  .accion { margin-top: 4px; font-weight: 600; font-size: 14px; }
-  .nombre { font-size: 15px; }
-  .botones { margin-top: 8px; }
-  details > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--azul); font-size: 14px; font-weight: 700; }
-  details.ayuda > summary { font-weight: 400; font-size: 13px; }
-  details.ayuda { margin: -8px 0; }
-  details.ayuda[open] { margin-bottom: 0; }
-  input[type="text"], textarea { width: 100%; min-height: 44px; font: inherit; font-size: 16px; padding: 8px 10px; margin-top: 6px; border: 1px solid #9aa3b8; border-radius: 8px; }
-  ul { margin: 4px 0 0; padding-left: 18px; font-size: 14px; }
-  .pieza { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 6px; font-size: 14px; }
-  .venta .pieza img { width: 40px; height: 40px; }
-  .dinero { font-size: 14px; margin-top: 6px; }
-  .resaltada { outline: 4px solid var(--amarillo); outline-offset: 1px; background: #fffbe8; }
-  .flotante { position: fixed; z-index: 4; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); max-width: 696px; margin: 0 auto; display: grid; gap: 6px; }
-  .flotante > div { background: #fff; border: 2px solid currentColor; border-radius: 10px; padding: 12px; box-shadow: 0 4px 16px #0003; }
-  .flotante > div:empty { display: none; }
-  #fallas:empty { display: none; }
-  #push.discreto { font-size: 12px; text-align: center; }
-  #push.discreto button { border: 0; background: none; text-decoration: underline; font-size: 12px; font-weight: 400; }
+  #n-hacer { background: var(--red); color: var(--white); }
+  main.contenido { padding-bottom: 96px; align-content: start; }
+  /* La primera vez se enseña todo junto: hasta nueve lecturas llegan en desorden y cada una empujaría a las demás. */
+  main[data-espera] > :not(#cargando, #aviso-folio) { display: none; }
+  .vista, .grupo, .lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
+  .vista { gap: 24px; }
+  .lista:empty { display: none; }
+  .vacio { background: var(--white); border: 1px solid var(--line); border-radius: var(--r-lg); }
+  .lista h3 { padding-top: 6px; }
+
+  .venta { min-width: 0; padding: 14px; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 14px; align-items: start; background: var(--white); border: 1px solid var(--line); border-radius: var(--r-lg); scroll-margin-top: 72px; }
+  .venta.sola { grid-template-columns: minmax(0, 1fr); }
+  .venta > div { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; overflow-wrap: anywhere; }
+  .venta img { width: 64px; height: 64px; object-fit: cover; border-radius: var(--r-md); background: var(--mist); }
+  .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--ink-muted); font-size: .875rem; }
+  .chip { padding: 2px 8px; border-radius: var(--r-sm); background: var(--off-bg); color: var(--navy-deep); font-weight: 650; }
+  .nombre { font-weight: 700; }
+  .nombre .codigo { font-size: .9375rem; }
+  .accion { font-weight: 600; }
+  /* Hay que revisar algo: amarillo. El rojo queda para lo que falló y para rechazar. */
+  .venta.mal { border-color: var(--ojo-ink); }
+  .venta:is(.mal, .cancelada) .accion { padding: 8px 12px; border-radius: var(--r-md); background: var(--ojo-bg); color: var(--ojo-ink); }
+  .venta.cancelada .accion { background: var(--off-bg); color: var(--navy-deep); }
+  .motivo { white-space: pre-wrap; }
+  .aviso-fila { padding: 8px 12px; border-radius: var(--r-md); background: var(--mal-bg); color: var(--mal-ink); font-weight: 600; }
+  .aviso-fila:empty { display: none; }
+  .botones { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 8px; }
+  @media (max-width: 640px) {   /* los botones usan todo el ancho de la tarjeta, no solo el que deja la foto */
+    .botones .btn { padding-inline: 14px; }
+    .venta:not(.sola) > div > .botones { margin-left: -78px; }
+  }
+  .botones > details { flex: 0 0 auto; }
+  .botones > details[open] { flex-basis: 100%; }
+  .venta :is(input, textarea) { width: 100%; margin-top: 4px; }
+  .venta ul { margin-block: 4px 8px; padding-left: 20px; font-size: .9375rem; }
+  .pieza { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; align-items: center; }
+  .venta .pieza img { width: 44px; height: 44px; }
+  .dinero { font-weight: 700; }
+  summary { min-height: var(--toque); display: flex; align-items: center; gap: 8px; color: var(--navy); font-size: .9375rem; font-weight: 650; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: ""; width: 7px; height: 7px; margin: 0 3px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+  details[open] > summary::before { transform: rotate(45deg); }
+  .ayuda { margin: -12px 0 -6px; }
+  .ayuda > summary { font-size: .875rem; font-weight: 400; }
+  .ayuda > .nota { padding-bottom: 8px; }
+  .resaltada { outline: 3px solid var(--navy); outline-offset: 1px; background: var(--info-bg); }   /* a la que llevó una notificación o un enlace */
+
+  /* Lo que llegó arriba de lo que se está leyendo: se dice aquí en vez de empujar los botones. */
+  #nuevos { position: sticky; top: 66px; z-index: 2; height: 0; display: flex; justify-content: center; }
+  #pestanas[hidden] ~ #nuevos { top: 10px; }
+  #nuevos .btn { height: var(--toque); border-radius: var(--r-pill); box-shadow: var(--shadow-float); }
+  .flotante { position: fixed; z-index: 4; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); max-width: 696px; margin: 0 auto; display: grid; gap: 6px; }
+  .flotante .aviso { border: 1px solid currentColor; box-shadow: var(--shadow-float); }
+  #push { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  #push.discreto { justify-content: center; }
+  #push.discreto .btn { min-height: var(--toque); padding: 0 8px; border: 0; background: none; font-size: .875rem; font-weight: 400; text-decoration: underline; }
 </style>
 <script src="/cajero.js"></script>
 </head>
 <body>
-<header><h1>Avisos</h1><a href="/caja">Caja</a><a href="/">Inicio</a></header>
-<nav id="pestanas" role="tablist" aria-label="Avisos" hidden></nav>
-<main>
+<header class="cabecera"><div class="franja"><a href="/">← Inicio</a><span class="quien"></span><a href="/caja">Caja</a></div><h1>Avisos</h1></header>
+<nav id="pestanas" class="pestanas" role="tablist" aria-label="Avisos" hidden></nav>
+<div id="nuevos" hidden><button type="button" class="btn btn-navy btn-chico"></button></div>
+<main class="contenido angosto" data-espera>
+  <p id="cargando" class="vacio" role="status">Cargando avisos…</p>
   <div id="push" class="nota" hidden>
-    <button id="activar-push" type="button" class="relleno">Activar notificaciones</button>
+    <button id="activar-push" type="button" class="btn btn-navy">Activar notificaciones</button>
     <div id="push-estado" role="status"></div>
   </div>
-  <div id="fallas" class="error" role="alert"></div>
   <div id="aviso-folio" class="lista" aria-live="polite"></div>
-  <div id="p-hacer" class="panel">
+  <div id="p-hacer" class="vista">
     <section id="cupones" class="grupo" hidden>
       <h2 id="t-cupones"></h2>
       <div id="l-cupones" class="lista" aria-live="polite"></div>
@@ -151,16 +146,16 @@
     </section>
     <div id="nada" class="vacio" hidden>Nada pendiente.</div>
   </div>
-  <div id="p-apartados" class="panel" hidden>
+  <div id="p-apartados" class="vista" hidden>
     <div id="nada-apartados" class="vacio" hidden>No hay apartados en línea.</div>
     <div id="l-enlinea" class="lista"></div>
     <details id="d-otros" hidden><summary id="t-otros"></summary><div id="l-otros" class="lista"></div></details>
   </div>
-  <div id="p-traslados" class="panel" hidden>
+  <div id="p-traslados" class="vista" hidden>
     <div id="nada-traslados" class="vacio" hidden>Nada tiene que viajar.</div>
     <div id="l-traslados" class="lista"></div>
   </div>
-  <div id="p-pagos" class="panel" hidden>
+  <div id="p-pagos" class="vista" hidden>
     <section class="grupo">
       <h2>Por revisar</h2>
       <div id="nada-pagos" class="vacio" hidden>Ningún pago por revisar.</div>
@@ -175,37 +170,38 @@
       <div id="l-historial" class="lista"></div>
     </section>
   </div>
-  <div id="p-sinexistencia" class="panel" hidden>
+  <div id="p-sinexistencia" class="vista" hidden>
     <div id="nada-sinexistencia" class="vacio" hidden>Ninguna venta sin existencia por revisar.</div>
     <section id="sinexistencia" class="grupo" hidden>
       <h2 id="t-sinexistencia"></h2>
       <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Piezas que el cliente traía en la mano y la caja cobró con la existencia en 0 (últimos 7 días). El ajuste y la venta ya quedaron hechos; esta lista es solo para revisar de dónde salió la pieza (otra etiqueta igual, una devolución, un apartado). No requiere acción.</div></details>
-      <div class="botones"><button id="todo-sinexistencia" type="button">Marcar todo como visto</button></div>
+      <div class="botones"><button id="todo-sinexistencia" type="button" class="btn btn-ghost">Marcar todo como visto</button></div>
       <div id="l-sinexistencia" class="lista" aria-live="polite"></div>
     </section>
   </div>
-  <div id="p-faltantes" class="panel" hidden>
+  <div id="p-faltantes" class="vista" hidden>
     <div id="nada-faltantes" class="vacio" hidden>Ninguna pieza faltante.</div>
     <section id="faltantes" class="grupo" hidden>
       <h2 id="t-faltantes"></h2>
       <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Piezas que no aparecieron (últimos 30 días): para un pedido, para mandarlas a otra tienda, en el camino, o dadas de baja por robo o merma. Lo que faltó en un bulto está en Bultos.</div></details>
-      <div class="botones"><button id="todo-faltantes" type="button">Marcar todo como visto</button></div>
+      <div class="botones"><button id="todo-faltantes" type="button" class="btn btn-ghost">Marcar todo como visto</button></div>
       <div id="l-faltantes" class="lista" aria-live="polite"></div>
     </section>
   </div>
-  <div id="p-sinetiqueta" class="panel" hidden>
+  <div id="p-sinetiqueta" class="vista" hidden>
     <div id="nada-sinetiqueta" class="vacio" hidden>Ninguna venta sin etiqueta por revisar.</div>
     <section id="sinetiqueta" class="grupo" hidden>
       <h2 id="t-sinetiqueta"></h2>
       <details class="ayuda"><summary>¿Qué es esto?</summary><div class="nota">Piezas cobradas con el botón «Sin etiqueta» (últimos 7 días): qué era y cuánto costaba lo escribió quien cobró. La venta ya quedó hecha; esta lista es solo para revisar el precio. No requiere acción.</div></details>
-      <div class="botones"><button id="todo-sinetiqueta" type="button">Marcar todo como visto</button></div>
+      <div class="botones"><button id="todo-sinetiqueta" type="button" class="btn btn-ghost">Marcar todo como visto</button></div>
       <div id="l-sinetiqueta" class="lista" aria-live="polite"></div>
     </section>
   </div>
 </main>
 <div class="flotante">
-  <div class="ok" id="ok" role="status"></div>
-  <div class="error" id="error" role="alert"></div>
+  <div class="aviso mal" id="fallas" role="alert"></div>
+  <div class="aviso ok" id="ok" role="status"></div>
+  <div class="aviso mal" id="error" role="alert"></div>
 </div>
 <script type="module">
 // Centro de avisos (Issue #429). Ninguna venta de ML se pierde: queda a la
@@ -226,8 +222,8 @@ const dia = (iso) => new Date(iso).toLocaleDateString('es-MX', { weekday: 'short
 const cuando = (iso, antes = '') => h('time', { datetime: iso, title: fecha(iso), 'data-antes': antes }, `${antes}${hace(iso)}`);
 const chips = (tienda, ...resto) => h('div', { class: 'chips' }, tienda ? h('span', { class: 'chip' }, tienda) : null, ...resto.filter(Boolean).map((x) => h('span', {}, x)));
 const foto = (id) => h('img', { src: `/api/foto/${encodeURIComponent(id)}`, alt: '', loading: 'lazy', onerror: "this.style.visibility='hidden'" });
-const enlace = (texto, href, clase = '') => h('a', { class: `boton ${clase}`.trim(), href }, texto);
-const nueva = (texto, href) => h('a', { class: 'boton', href, target: '_blank', rel: 'noopener noreferrer' }, texto);
+const enlace = (texto, href, clase = 'btn-ghost') => h('a', { class: `btn ${clase}`, href }, texto);
+const nueva = (texto, href, clase = 'btn-ghost') => h('a', { class: `btn ${clase}`, href, target: '_blank', rel: 'noopener noreferrer' }, texto);
 /** La tarjeta de la que salió el toque se vuelve a pintar en la siguiente lectura (sus botones quedaron desactivados). */
 const rehacer = (nodo) => { const t = nodo.closest('[data-k]'); if (t) t.dataset.firma = ''; };
 
@@ -278,11 +274,11 @@ async function pedirPieza(v, origen, boton) {
 function fila(v) {
   const [clase, texto, etiqueta] = queHacer(v);
   const pedir = (v.pedida ? [] : v.otras ?? []).map((o) => {
-    const b = h('button', { type: 'button', class: 'relleno' }, `Pedirla a ${o.nombre}`);
+    const b = h('button', { type: 'button', class: 'btn btn-navy' }, `Pedirla a ${o.nombre}`);
     b.addEventListener('click', () => pedirPieza(v, o.tienda, b));
     return b;
   });
-  const boton = h('button', { type: 'button', class: 'relleno' }, etiqueta);
+  const boton = h('button', { type: 'button', class: 'btn btn-navy' }, etiqueta);
   boton.addEventListener('click', () => atender(v, boton));
   return h('div', { class: `venta ${clase}` },
     foto(v.producto_id),
@@ -292,7 +288,7 @@ function fila(v) {
       h('div', { class: 'nota' }, `${v.cantidad} ${v.cantidad === 1 ? 'pieza' : 'piezas'} · Orden ${v.order_id}`),
       h('div', { class: 'accion' }, texto),
       h('div', { class: 'botones' }, ...pedir, boton,
-        h('a', { class: 'boton', href: `https://www.mercadolibre.com.mx/ventas/${encodeURIComponent(v.order_id)}/detalle`,
+        h('a', { class: 'btn btn-ghost', href: `https://www.mercadolibre.com.mx/ventas/${encodeURIComponent(v.order_id)}/detalle`,
           target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗'))));
 }
 
@@ -316,7 +312,7 @@ async function validar(t, boton) {
 function filaTransferencia(t) {
   const motivo = t.estado === 'no_coincide' ? 'El CEP de Banxico existe pero no coincide con el monto o la cuenta capturados.'
     : t.estado === 'sin_banco' ? 'Sin banco: se cobró con «Otro banco» y Banxico no la puede consultar.' : 'Banxico no encontró esta transferencia.';   // #1161
-  const boton = h('button', { type: 'button', class: 'relleno' }, 'Ya llegó: validar a mano');
+  const boton = h('button', { type: 'button', class: 'btn btn-navy' }, 'Ya llegó: validar a mano');
   boton.addEventListener('click', () => validar(t, boton));
   return h('div', { class: 'venta sola mal' },
     h('div', {},
@@ -325,7 +321,7 @@ function filaTransferencia(t) {
       h('div', { class: 'nota' }, `Clave ${t.clave}`),
       h('div', { class: 'accion' }, motivo),
       esDueno ? h('div', { class: 'botones' }, boton,
-        t.comprobante ? h('a', { class: 'boton', href: `/api/transferencias/${t.id}/comprobante`, target: '_blank', rel: 'noopener noreferrer' }, 'Ver comprobante ↗') : null)
+        t.comprobante ? h('a', { class: 'btn btn-ghost', href: `/api/transferencias/${t.id}/comprobante`, target: '_blank', rel: 'noopener noreferrer' }, 'Ver comprobante ↗') : null)
         : h('div', { class: 'nota' }, 'Lo valida gerencia.')));
 }
 
@@ -344,7 +340,7 @@ function limpiarError() { $('error').textContent = ''; $('ok').textContent = '';
 for (const id of ['ok', 'error']) $(id).addEventListener('click', () => { $(id).textContent = ''; });
 
 const boton = (texto, clase, alClic) => {
-  const b = h('button', { type: 'button', class: clase }, texto);
+  const b = h('button', { type: 'button', class: `btn ${clase}` }, texto);
   b.addEventListener('click', () => alClic(b.closest('.venta')));
   return b;
 };
@@ -378,8 +374,8 @@ async function enviar(id, fila, url, cuerpo, exito) {
 
 const resolverUrl = (s) => `/api/solicitudes/${encodeURIComponent(s.id)}/resolver`;
 const aprobarRechazar = (s, aprobar = 'Aprobar') => [
-  boton(aprobar, 'relleno', (f) => enviar(s.id, f, resolverUrl(s), { aprobar: true })),
-  boton('Rechazar', '', (f) => enviar(s.id, f, resolverUrl(s), { aprobar: false })),
+  boton(aprobar, 'btn-navy', (f) => enviar(s.id, f, resolverUrl(s), { aprobar: true })),
+  boton('Rechazar', 'btn-rojo', (f) => enviar(s.id, f, resolverUrl(s), { aprobar: false })),
 ];
 
 function filaDescuento(s) {
@@ -425,7 +421,7 @@ function filaAcceso(s) {
     h('div', { class: 'nombre' }, `${s.nombre} pide entrar`),
     h('div', { class: 'nota' }, s.correo),
     h('div', { class: 'motivo' }, s.justificacion),
-  ], [...aprobarRechazar(s, 'Aprobar como cajero'), h('a', { class: 'boton', href: '/cuentas' }, 'Otro rol en Cuentas ↗')]);
+  ], [...aprobarRechazar(s, 'Aprobar como cajero'), h('a', { class: 'btn btn-ghost', href: '/cuentas' }, 'Otro rol en Cuentas ↗')]);
 }
 
 // Igual que inventario-precio.js: un cambio de más de la mitad del precio pide confirmar.
@@ -435,15 +431,15 @@ function filaPrecio(s) {
   const url = `/api/solicitudes-precio/${encodeURIComponent(s.id)}`;
   const botones = [];
   if (s.precio_sugerido != null) {
-    botones.push(boton(`Aplicar ${pesos(s.precio_sugerido)}`, 'relleno', async (f) => {
+    botones.push(boton(`Aplicar ${pesos(s.precio_sugerido)}`, 'btn-navy', async (f) => {
       if (cambioGrande(s.precio, s.precio_sugerido)
         && !confirm(`El precio cambia de ${pesos(s.precio)} a ${pesos(s.precio_sugerido)} (${Math.round((s.precio_sugerido - s.precio) / s.precio * 100)} %). ¿Seguro?`)) return;
       await enviar(s.id, f, url, { accion: 'aplicar', precio: s.precio_sugerido, precio_esperado: s.precio },
         'Precio cambiado: reimprime la etiqueta desde Inventario.');
     }));
   }
-  botones.push(boton('Dejar igual', '', (f) => enviar(s.id, f, url, { accion: 'rechazar' })));
-  botones.push(h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(s.codigo)}` }, 'Abrir en Inventario ↗'));
+  botones.push(boton('Dejar igual', 'btn-ghost', (f) => enviar(s.id, f, url, { accion: 'rechazar' })));
+  botones.push(h('a', { class: 'btn btn-ghost', href: `/inventario?pieza=${encodeURIComponent(s.codigo)}` }, 'Abrir en Inventario ↗'));
   return tarjeta(s.id, foto(s.producto_id), [
       chips(null, cuando(s.pedido_en)),
       h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, s.codigo), ' · ', s.nombre),
@@ -466,7 +462,7 @@ function filaRechazada(s) {
     h('div', { class: 'accion' }, s.registrada ? 'Ya quedó registrada al reintentarla: solo falta cerrar este aviso.' : s.motivo),
     h('ul', {}, s.lineas.map((l) => h('li', {}, `${l.cantidad} × ${l.nombre || l.codigo} · ${pesos(l.precio)}`))),
     nota,
-  ], [boton('Resuelta', 'relleno', (f) => {
+  ], [boton('Resuelta', 'btn-navy', (f) => {
     if (!nota.value.trim()) { f.querySelector('.aviso-fila').textContent = 'Escribe una nota de cómo se resolvió.'; return; }
     enviar(s.id, f, `/api/ventas-rechazadas/${encodeURIComponent(s.id)}/resolver`, { nota: nota.value }, 'Venta rechazada marcada como resuelta.');
   })]);
@@ -516,7 +512,7 @@ function filaGrupo(g, detalle, resumen) {
     resumen ? h('div', { class: 'accion' }, resumen(s)) : null,
     h('details', {}, h('summary', {}, 'Ver cada una'), h('ul', {}, g.filas.map(detalle)),
       s.codigo ? enlace('Abrir en Inventario ↗', `/inventario?pieza=${encodeURIComponent(s.codigo)}`) : null),
-  ], g.claves.length ? [boton('Visto', 'relleno', () => marcarVistos(g.claves))] : []);
+  ], g.claves.length ? [boton('Visto', 'btn-navy', () => marcarVistos(g.claves))] : []);
 }
 for (const id of ['sinexistencia', 'faltantes', 'sinetiqueta']) $(`todo-${id}`).addEventListener('click', () => marcarVistos(sinVer(id).flatMap((g) => g.claves)));
 
@@ -550,7 +546,7 @@ function filaPago(p) {
       for (const otro of document.querySelectorAll(`[data-borrador="${id}"]`)) if (otro !== motivo) otro.value = motivo.value;
     });
     rechazar = h('details', {}, h('summary', {}, 'Rechazar'), h('div', { class: 'nota' }, 'El cliente ve el motivo que escribas.'), motivo,
-      h('div', { class: 'botones' }, boton('Rechazar pago', '', (f) => {
+      h('div', { class: 'botones' }, boton('Rechazar pago', 'btn-rojo', (f) => {
         if (!motivo.value.trim()) { f.querySelector('.aviso-fila').textContent = 'Escribe por qué lo rechazas.'; return; }
         enviar(id, f, `/api/pedidos/${p.folio}/rechazar-pago`, { motivo: motivo.value }, `Pago de P-${p.folio} rechazado.`);
       })));
@@ -566,7 +562,7 @@ function filaPago(p) {
       : cerrado ? `El pedido está ${(ESTADOS_PEDIDO[p.pedido_estado] ?? String(p.pedido_estado)).toLowerCase()}: no se puede registrar. Revisa si llegó el dinero; si llegó, acuerda primero la devolución con el cliente. Se cierra con «Rechazar».`
       : BANXICO[p.cep_estado] ?? 'Revisa que el dinero haya llegado, luego regístralo o recházalo.'),
   ], [
-    !transferencia ? enlace('Confirmar en Pedidos', pedidos, 'relleno') : cerrado ? enlace('Abrir en Pedidos', pedidos) : enlace('Registrar en Pedidos', pedidos, 'relleno'),
+    !transferencia ? enlace('Confirmar en Pedidos', pedidos, 'btn-navy') : cerrado ? enlace('Abrir en Pedidos', pedidos) : enlace('Registrar en Pedidos', pedidos, 'btn-navy'),
     fotoDePago(p), rechazar,
   ].filter(Boolean));
   el.dataset.folio = p.folio;
@@ -614,10 +610,10 @@ function filaPregunta(q) {
       q.stock == null ? null : h('div', { class: 'nota' }, `existencias: ${q.stock}`),
       h('div', { class: 'motivo' }, h('b', {}, q.texto)),
       respuesta,
-    ], [boton('Responder en Mercado Libre', 'relleno', (f) => {
+    ], [boton('Responder en Mercado Libre', 'btn-navy', (f) => {
       if (!respuesta.value.trim()) { f.querySelector('.aviso-fila').textContent = 'Escribe la respuesta.'; return; }
       enviar(q.pregunta_id, f, `/api/avisos/preguntas/${encodeURIComponent(q.pregunta_id)}`, { texto: respuesta.value }, 'Respuesta publicada en Mercado Libre.');
-    }), q.permalink ? h('a', { class: 'boton', href: q.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null].filter(Boolean));
+    }), q.permalink ? h('a', { class: 'btn btn-ghost', href: q.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null].filter(Boolean));
 }
 
 // Apartados de la tienda (#800): cada aviso se cierra con un toque; el servidor condiciona el paso en SQL, así que dos cajas a la vez cuentan una.
@@ -641,14 +637,14 @@ async function marcarApartado(a, accion, boton) {
 }
 function filaApartado(clave, a) {
   const [accion, etiqueta, texto] = PASOS[clave];
-  const boton = h('button', { type: 'button', class: 'relleno' }, etiqueta);
+  const boton = h('button', { type: 'button', class: 'btn btn-navy' }, etiqueta);
   boton.addEventListener('click', () => marcarApartado(a, accion, boton));
   // #1118: compra pagada con tarjeta que espera confirmación en piso. Si la pieza no aparece, «No la encuentro» la quita del pedido y le
   // reembolsa al cliente (el servidor decide si aplica; aquí solo se pregunta antes).
   // #1259: en los demás apartados se ofrece primero otra pieza y, si no, el dinero queda como saldo a favor.
   let falta = null;
   if (!a.en_linea && (clave === 'por_separar' || clave === 'por_mandar')) {
-    falta = h('button', { type: 'button' }, 'No la encuentro');
+    falta = h('button', { type: 'button', class: 'btn btn-ghost' }, 'No la encuentro');
     falta.addEventListener('click', async () => {
       $('ok').textContent = $('error').textContent = '';
       const { abrirNoEncontrada } = await import('/no-encontrada.js');
@@ -657,7 +653,7 @@ function filaApartado(clave, a) {
     });
   }
   if (a.en_linea) {
-    falta = h('button', { type: 'button' }, 'No la encuentro');
+    falta = h('button', { type: 'button', class: 'btn btn-ghost' }, 'No la encuentro');
     falta.addEventListener('click', () => {
       if (confirm('¿Segura que no está? Se le reembolsará al cliente y se avisará a gerencia.')) marcarApartado(a, 'faltante', falta);
     });
@@ -668,15 +664,15 @@ function filaApartado(clave, a) {
     h('div', {},
       chips(a.tienda_nombre, `P-${a.folio}`, a.canal, desde ? cuando(desde, 'pedido ') : null),
       h('div', { class: 'nombre' }, h('span', { class: 'codigo' }, a.codigo), ' · ', a.nombre, a.cantidad > 1 ? ` (${a.cantidad} piezas)` : ''),
-      a.en_linea ? h('div', { class: 'ok' }, 'Pagado en línea') : null,
+      a.en_linea ? h('div', {}, h('span', { class: 'estado ok' }, 'Pagado en línea')) : null,
       a.en_linea ? h('div', { class: 'nota' }, `WhatsApp del cliente: ${a.telefono}`) : null,
       h('div', { class: 'accion' }, texto(a)),
       h('div', { class: 'botones' }, boton, falta)));
 }
 // Traspasos (#1141): una tienda le pide una pieza a otra. Cada paso es un toque; el servidor condiciona la transición en SQL, así que dos cajas a la vez cuentan una.
 const PASOS_TRASPASO = {
-  mandar: ['Ya la mandé', 'relleno'], 'no-encuentro': ['No la encuentro', ''], 'no-mando': ['No la mando', ''],
-  cancelar: ['Cancelar solicitud', ''], llego: ['Ya llegó', 'relleno'], 'no-llego': ['No llegó', ''],
+  mandar: ['Ya la mandé', 'btn-navy'], 'no-encuentro': ['No la encuentro', 'btn-ghost'], 'no-mando': ['No la mando', 'btn-ghost'],
+  cancelar: ['Cancelar solicitud', 'btn-rojo'], llego: ['Ya llegó', 'btn-navy'], 'no-llego': ['No llegó', 'btn-ghost'],
 };
 const MOTIVO_TRASPASO = { ya_no_hay: 'Ya no había: se vendió antes de mandarla.', no_encuentro: 'No la encontraron.', no_mando: 'No la mandan.' };
 function textoTraspaso(t) {
@@ -704,7 +700,7 @@ async function marcarTraspaso(t, accion, boton) {
 function filaTraspaso(t) {
   const botones = t.acciones.map((a) => {
     const [texto, clase] = PASOS_TRASPASO[a];
-    const b = h('button', { type: 'button', class: clase || null }, texto);
+    const b = h('button', { type: 'button', class: `btn ${clase}` }, texto);
     b.addEventListener('click', () => marcarTraspaso(t, a, b));
     return b;
   });
@@ -731,8 +727,8 @@ function filaPedido(p) {
     piezasDe(p.lineas, (l) => (l.en_camino ? `En camino de ${l.desde_nombre}` : `En ${l.tienda_nombre}`)),
     h('div', { class: 'dinero' }, `Pagado ${pesos(p.estado === 'apartado' ? p.saldo : total)} · Falta ${pesos(p.estado === 'apartado' ? p.faltante : 0)}`),
     h('div', { class: 'accion' }, `Qué sigue: ${queSigue(p)}`),
-    h('div', { class: 'botones' }, enlace('Abrir en Pedidos', `/pedidos?folio=${p.folio}`, 'relleno'),
-      p.telefono ? nueva('WhatsApp', `https://wa.me/52${p.telefono}`) : null)));
+    h('div', { class: 'botones' }, enlace('Abrir en Pedidos', `/pedidos?folio=${p.folio}`, 'btn-navy'),
+      p.telefono ? nueva('WhatsApp', `https://wa.me/52${p.telefono}`, 'btn-wa-solid') : null)));
 }
 
 // Un traslado solo trae el botón del paso si el servidor lo acepta hoy: si no está en las listas de /api/avisos, no hay botón.
@@ -746,11 +742,11 @@ function filaTraslado(x, accion) {
   const t = x.traspaso, pieza = t ?? x.linea;
   let b = null;
   if (accion && t) {
-    b = h('button', { type: 'button', class: 'relleno' }, PASOS_TRASPASO[accion][0]);
+    b = h('button', { type: 'button', class: 'btn btn-navy' }, PASOS_TRASPASO[accion][0]);
     b.addEventListener('click', () => marcarTraspaso(t, accion, b));
   } else if (accion) {
     const [paso, etiqueta] = PASOS[accion];
-    b = h('button', { type: 'button', class: 'relleno' }, etiqueta);
+    b = h('button', { type: 'button', class: 'btn btn-navy' }, etiqueta);
     b.addEventListener('click', () => marcarApartado({ folio: x.pedido.folio, producto_id: pieza.producto_id }, paso, b));
   }
   return h('div', { class: `venta${t?.atrasado ? ' mal' : ''}`, 'data-folio': t ? null : x.pedido.folio }, foto(pieza.producto_id), h('div', {},
@@ -861,12 +857,63 @@ function actualizarHoras() {
   }
 }
 
+/* La lista se lee sola cada pocos segundos: la tarjeta que se está leyendo o tocando se queda donde está, y lo que llega
+   arriba de ella se avisa con «Ver…». Sin nadie usando la pantalla y hasta arriba, lo nuevo sí entra a la vista. */
+const EN_USO = 60_000;
+let usada = -EN_USO, bajoElDedo = '', arribaNuevos = 0;
+for (const evento of ['pointerdown', 'pointermove', 'keydown']) addEventListener(evento, (e) => {
+  usada = performance.now();
+  if (evento !== 'keydown') bajoElDedo = claveTarjeta(e.target.closest?.('.venta'));
+}, { capture: true, passive: true });
+const claveTarjeta = (t) => (t ? `${t.parentElement?.id}/${t.dataset.k}` : '');
+const tarjetas = () => new Map([...document.querySelectorAll('.venta')].filter((t) => t.offsetParent).map((t) => [claveTarjeta(t), t]));
+
+function sinMover(repintar) {
+  const antes = tarjetas();
+  const tope = $('pestanas').getBoundingClientRect().bottom;
+  const vistas = window.scrollY > 0 || performance.now() - usada < EN_USO
+    ? [...antes].map(([k, t]) => [k, t.getBoundingClientRect()]).filter(([, c]) => c.bottom > tope && c.top < innerHeight) : [];
+  repintar();
+  const despues = tarjetas();
+  const [clave, caja] = [...vistas.filter(([k]) => k === bajoElDedo), ...vistas].find(([k]) => despues.has(k)) ?? [];
+  if (!clave) return;
+  const movida = Math.round(despues.get(clave).getBoundingClientRect().top - caja.top);
+  if (movida) {
+    const main = document.querySelector('main');
+    const alto = movida + innerHeight - main.getBoundingClientRect().top;
+    if (alto > main.offsetHeight) main.style.minHeight = `${alto}px`;   // una lista corta no alcanza a bajar
+    window.scrollBy({ top: movida, behavior: 'instant' });
+  }
+  const orden = [...despues.keys()];
+  const nuevas = orden.slice(0, orden.indexOf(clave)).filter((k) => !antes.has(k) && despues.get(k).getBoundingClientRect().top < tope);
+  avisarNuevos(arribaNuevos + nuevas.length);
+}
+function avisarNuevos(n) {
+  arribaNuevos = n;
+  $('nuevos').hidden = !n;
+  $('nuevos').firstElementChild.textContent = `↑ Ver ${n} ${n === 1 ? 'aviso nuevo' : 'avisos nuevos'}`;
+}
+const irArriba = () => {
+  avisarNuevos(0);
+  document.querySelector('main').style.minHeight = '';
+};
+$('nuevos').firstElementChild.addEventListener('click', () => {
+  window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+});
+addEventListener('scroll', () => { if (window.scrollY < 8) irArriba(); }, { passive: true });
+
+let enEspera = true;
+/** Enseña la primera lectura completa, ya acomodada. */
+function mostrar() {
+  if (!enEspera) return;
+  enEspera = false;
+  document.querySelector('main').removeAttribute('data-espera');
+  pintar();
+}
+
 /** Pinta todo con lo último leído. Lo que no cambió no se toca. */
-function pintar() {
-  // Safari no sostiene el scroll cuando algo cambia arriba de lo que se está leyendo: se mide una tarjeta a la vista y se compensa.
-  const ancla = window.scrollY > 0 && !CSS.supports('overflow-anchor', 'auto')
-    ? [...document.querySelectorAll('.venta')].find((e) => e.offsetParent && e.getBoundingClientRect().top >= 0) : null;
-  const antes = ancla?.getBoundingClientRect().top;
+const pintar = () => sinMover(pintarTodo);
+function pintarTodo() {
   const hacer = pintarPorHacer();
   const numeros = esDueno ? { hacer, ...pintarApartadosYTraslados(), ...pintarPagos(), ...pintarInformativas() } : {};
   for (const [id, n] of Object.entries(numeros)) $(`n-${id}`).textContent = n || '';
@@ -874,7 +921,7 @@ function pintar() {
   actualizarHoras();
   marcarResaltado();
   mostrarFallas();
-  if (ancla?.isConnected) window.scrollBy(0, ancla.getBoundingClientRect().top - antes);
+  $('cargando').hidden = !enEspera && !!(datos.avisos || fallas.avisos);
 }
 
 /* ---------- lectura ---------- */
@@ -921,6 +968,7 @@ function elegir(id, conUrl = true) {
     const activa = t.id === `tab-${id}`;
     t.setAttribute('aria-selected', String(activa));
     t.tabIndex = activa ? 0 : -1;
+    if (activa) $('pestanas').scrollLeft = t.offsetLeft - ($('pestanas').clientWidth - t.offsetWidth) / 2;
   }
   for (const p of PESTANAS) $(`p-${p}`).hidden = p !== id;
   if (conUrl) history.replaceState(null, '', `?ver=${id}`);
@@ -929,6 +977,7 @@ function cambiar(id) {
   resaltado = null;
   $('aviso-folio').replaceChildren();
   elegir(id);
+  irArriba();
   window.scrollTo(0, 0);
   pintar();
   cargar();
@@ -967,6 +1016,7 @@ async function ir(ver) {
   history.replaceState(null, '', `?ver=P-${ver.folio}`);
   delete leidoEn.pedidos;   // el pedido puede ser de hace un momento: la lista se lee otra vez
   await cargar();
+  mostrar();
   resaltado = ver.folio;
   let tarjeta = null, donde = 'hacer';
   for (const id of esDueno ? ['hacer', 'apartados', 'traslados'] : ['hacer']) {
@@ -994,7 +1044,7 @@ const mensajeLista = (p) => `Hola ${p.cliente.trim().split(/\s+/)[0]}, tu pedido
 /** El pedido pedido por folio: `{ el, lista }`; `lista` = apartado para recoger con todo en su tienda (se le puede avisar al cliente). */
 async function filaBuscada(folio) {
   const caja = (botones, ...hijos) => {
-    const cerrar = h('button', { type: 'button' }, 'Cerrar');
+    const cerrar = h('button', { type: 'button', class: 'btn btn-ghost' }, 'Cerrar');
     const el = h('div', { class: 'venta sola', 'data-folio': folio }, h('div', {}, ...hijos, h('div', { class: 'botones' },
       ...botones, enlace('Abrir en Pedidos', `/pedidos?folio=${folio}`), cerrar)));
     cerrar.addEventListener('click', () => el.remove());
@@ -1011,7 +1061,7 @@ async function filaBuscada(folio) {
     const estado = [ESTADOS_PEDIDO[p.estado] ?? p.estado, p.estado === 'apartado' ? `vence ${dia(p.vence_en)}` : null,
       p.estado !== 'vendido' && p.saldo > 0 ? `pagado ${pesos(p.saldo)}` : null].filter(Boolean).join(' · ');
     const lista = p.estado === 'apartado' && p.entrega === 'tienda' && !!p.lista_para_entregar && !!p.telefono;
-    const avisar = lista ? [h('a', { class: 'boton relleno', href: `https://wa.me/52${p.telefono}?text=${encodeURIComponent(mensajeLista(p))}`, target: '_blank', rel: 'noopener noreferrer' },
+    const avisar = lista ? [h('a', { class: 'btn btn-wa-solid', href: `https://wa.me/52${p.telefono}?text=${encodeURIComponent(mensajeLista(p))}`, target: '_blank', rel: 'noopener noreferrer' },
       'WhatsApp: ya llegó a la tienda')] : [];
     return { lista, el: caja(avisar,
       chips(p.recoge_en_nombre, 'Solo lectura'),
@@ -1025,11 +1075,12 @@ async function filaBuscada(folio) {
 
 await yoListo;
 if (esDueno) montarPestanas();
+let primera;
 const inicial = leerVer(new URLSearchParams(location.search).get('ver'));
-if (inicial?.folio) ir(inicial);
+if (inicial?.folio) primera = ir(inicial);
 else {
   if (inicial && esDueno) elegir(inicial.tab, false);
-  cargar();
+  primera = cargar();
 }
 // Con la app abierta, al tocar una notificación el service worker manda la ruta (#1291).
 navigator.serviceWorker?.addEventListener('message', (e) => ir(leerRuta(e.data?.ruta)));
@@ -1053,7 +1104,7 @@ async function prepararPush() {
   // Ya activas, son una línea discreta al final de la página.
   function activas(texto) {
     $('push').classList.add('discreto');
-    $('activar-push').classList.remove('relleno');
+    $('activar-push').classList.replace('btn-navy', 'btn-ghost');
     $('activar-push').textContent = 'Mandar prueba';
     document.querySelector('main').append($('push'));
     estado(texto);
@@ -1097,7 +1148,8 @@ async function prepararPush() {
     $('activar-push').disabled = false;
   });
 }
-prepararPush();
+// Con red lenta se enseña lo que haya: lo que falte entra sin mover lo que ya se ve.
+Promise.race([Promise.all([primera, prepararPush()]), new Promise((ya) => setTimeout(ya, 1500))]).finally(mostrar);
 </script>
 </body>
 </html>
