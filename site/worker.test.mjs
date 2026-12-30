@@ -112,7 +112,7 @@ test('/pedido/<clave> sirve el ticket sin caché, índice, Referer ni marcos; lo
     const r = await pedir(`/pedido/${clave}?payment_id=1&status=approved`, env, metodo);
     assert.equal(r.status, 200);
     assert.equal(pedido.url, 'https://eldolaron.com/pedido');   // ni la clave ni el pago viajan al asset
-    for (const [nombre, valor] of [['cache-control', 'no-store'], ['referrer-policy', 'no-referrer'], ['x-robots-tag', 'noindex'], ['x-content-type-options', 'nosniff'],
+    for (const [nombre, valor] of [['cache-control', 'no-store, no-transform'], ['referrer-policy', 'no-referrer'], ['x-robots-tag', 'noindex'], ['x-content-type-options', 'nosniff'],
       ['content-security-policy', "frame-ancestors 'none'"], ['strict-transport-security', 'max-age=31536000; includeSubDomains']]) assert.equal(r.headers.get(nombre), valor, nombre);
   }
   pedido = undefined;

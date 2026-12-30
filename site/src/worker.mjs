@@ -93,7 +93,8 @@ function grupo(request, url, ctx) {
 // Referer, ni marcos. `_headers` no alcanza para esto porque aquí el asset se pide con otra ruta.
 const TICKET = /^\/pedido\/[A-Za-z0-9_-]{43}$/;
 const CABECERAS_TICKET = {
-  'cache-control': 'no-store',
+  // `no-transform`: Cloudflare no inyecta aquí su analítica, que mandaría la ruta con la clave.
+  'cache-control': 'no-store, no-transform',
   'referrer-policy': 'no-referrer',
   'x-robots-tag': 'noindex',
   'x-content-type-options': 'nosniff',
