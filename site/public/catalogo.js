@@ -9,8 +9,6 @@
     ["mascotas", "Mascotas"], ["papeleria", "Papelería y libros"], ["despensa", "Despensa"],
     ["deportes", "Deportes"], ["otros", "Otros"],
   ];
-  // Nombre corto, igual que en la cabecera y en los departamentos con foto.
-  const CORTOS = { accesorios: "Bolsas", belleza: "Belleza", hogar: "Hogar", jardin: "Jardín", papeleria: "Papelería" };
 
   // Deslizar horizontal sobre la foto (#690, igual que el portal #688): +1 = siguiente (dedo hacia la izquierda), -1 = anterior, 0 = no fue un deslizar.
   // Pide 60 px y que el gesto sea claramente horizontal para no robar el scroll vertical de la ficha.
@@ -54,6 +52,9 @@
   // Para quién es la prenda (#1204): solo con `categoria=ropa` y una API que clasifica (`clasifica_ropa`).
   const PARA = [["mujer", "Mujer"], ["hombre", "Hombre"], ["nina", "Niña"], ["nino", "Niño"], ["bebe", "Bebé"]];
   const PARAMS_FILTRO = ["categoria", "calzado", "para", "talla", "precio_min", "precio_max", "dias"];
+  // Filtros que la API no tiene (#1306): por tienda, «a mitad de precio o menos» y «última pieza». Van en la URL de la página, nunca en la consulta;
+  // `cargar` revisa el catálogo página por página y se queda con las que cumplen.
+  const PARAMS_LOCALES = ["tienda", "mitad", "ultima"];
   // En pantalla, «Niño 6 años» se lee «6 años» (ya se eligió para quién); a la API va completa.
   const tallaCorta = (t) => t.replace(/^Niño /, "");
 
@@ -71,6 +72,15 @@
       dias: u.get("dias") === String(DIAS_NUEVO),
     };
   }
+  function localesDeUrl(search) {
+    const u = new URLSearchParams(search);
+    const tienda = u.get("tienda");
+    return { tienda: Object.values(CLAVE_TIENDA).includes(tienda) ? tienda : "", mitad: u.get("mitad") === "1", ultima: u.get("ultima") === "1" };
+  }
+  // Precio de lista de al menos el doble del precio.
+  const aMitad = (p) => p.precio > 0 && p.precio_lista >= 2 * p.precio;
+  const cumpleLocales = (p, f) => (!f.tienda || (p.tiendas || []).some((t) => CLAVE_TIENDA[t] === f.tienda)) && (!f.mitad || aMitad(p)) && (!f.ultima || p.ultima === true);
+
   // Los mismos nombres sirven para la URL de la página y para la consulta a la API.
   function paramsDeFiltros(elegido) {
     const p = new URLSearchParams();
@@ -85,8 +95,11 @@
   // La búsqueda de la página con los filtros puestos: conserva ?pieza=, ?api= y cualquier otro parámetro.
   function busquedaConFiltros(search, elegido) {
     const u = new URLSearchParams(search);
-    for (const k of PARAMS_FILTRO) u.delete(k);
+    for (const k of [...PARAMS_FILTRO, ...PARAMS_LOCALES]) u.delete(k);
     for (const [k, v] of paramsDeFiltros(elegido)) u.set(k, v);
+    if (elegido.tienda) u.set("tienda", elegido.tienda);
+    if (elegido.mitad) u.set("mitad", "1");
+    if (elegido.ultima) u.set("ultima", "1");
     const s = u.toString();
     return s ? `?${s}` : "";
   }
@@ -141,9 +154,10 @@
   // «2026-11-06» → «6 de noviembre»
   const fechaCorta = (iso) => { const [, m, d] = iso.split("-"); return `${Number(d)} de ${MESES[Number(m) - 1]}`; };
 
-  // La línea única de «cómo se compra» de la ficha.
+  // «Cómo se compra», en la ficha y en el carrito: lo que se paga hoy y lo que falta. El apartado es de $100 por pedido, o el total si cuesta menos.
+  const pagoDeHoy = (centavos) => Math.min(centavos, APARTADO);
   function lineaApartado(pieza) {
-    return pieza.precio < APARTADO ? "Se paga completa al apartar." : `Apártala con ${precio(APARTADO)} y te la guardamos 7 días.`;
+    return pieza.precio <= APARTADO ? "Se paga completa al apartar." : `Te quedan ${precio(pieza.precio - APARTADO)} por pagar. Te la guardamos 7 días.`;
   }
 
   // Lo que gana un socio (app/public/venta.js, dolaronesGanados): 10 D por cada $100 completos.
@@ -232,7 +246,8 @@
   // Carrito (Issue #681, C2 de #643). COPIA DELIBERADA de app/public/carrito.js (el sitio no importa de app/): misma clave, mismo tope
   // de 10 piezas, mismos códigos ED-… y misma revisión contra GET /api/catalogo?codigo=. tools/check_site_catalogo.cjs vigila que sigan iguales.
   // ponytail: el carrito vive en el localStorage de ESTE navegador, sin cuenta ni sincronía entre dispositivos y aparte del del portal;
-  // «Comprar ya» y «Apartar todo» pasan las piezas al portal por la URL y allá se revisa todo de nuevo (precio, existencia y sesión).
+  // «Comprar ya» y «Comprar o apartar» pasan las piezas al portal por la URL (o, con el interruptor de #1316, abren la hoja de compra
+  // aquí mismo); en los dos casos el servidor revisa todo de nuevo (precio, existencia y sesión).
   const TOPE_CARRITO = 10;
   const CLAVE_CARRITO = "carrito-dolaron";
   const PORTAL = "https://dolarones.eldolaron.com";
@@ -263,9 +278,8 @@
 
   const textoPiezas = (n) => `${n.toLocaleString("es-MX")} ${n === 1 ? "pieza" : "piezas"}`;
 
-  // Anaquel de la portada: una pieza por departamento y vuelta a empezar, para que se vea qué vende la tienda.
+  // Mezcla para el carrusel y el arranque de la rejilla: una pieza por departamento y vuelta a empezar, para que se vea qué vende la tienda.
   // Dentro de cada uno van antes las que traen marca y precio de lista; sin nombres repetidos.
-  const EN_ANAQUEL = 7;
   function surtido(piezas) {
     const nombres = new Set();
     const departamentos = new Map();
@@ -282,7 +296,7 @@
     return mezcla;
   }
 
-  if (typeof module !== "undefined") module.exports = { surtido, textoPiezas, precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, lineaDolarones, avisoFiestas, entregas, enlaceLoQuiero, BANDAS, filtrosDeUrl, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
+  if (typeof module !== "undefined") module.exports = { surtido, textoPiezas, precio, apiBase, codigoDePieza, viernesDeEnvio, fechaCorta, lineaApartado, lineaDolarones, avisoFiestas, entregas, enlaceLoQuiero, BANDAS, filtrosDeUrl, localesDeUrl, aMitad, cumpleLocales, paramsDeFiltros, busquedaConFiltros, pasoDeslizar,
     TOPE_CARRITO, CLAVE_CARRITO, codigosValidos, agregarCodigo, urlPortal, piezasDe, estadoSucursal, SUCURSALES, promoVigente };
 
   // Los precios con su precio de lista tachado, igual en tarjetas y visor.
@@ -349,7 +363,7 @@
   });
 
   function pintarPrecio(nodo, pieza) {
-    const etiqueta = document.createElement("strong");   // la etiqueta amarilla: siempre y solo el precio
+    const etiqueta = document.createElement("strong");
     etiqueta.className = "etiqueta";
     etiqueta.textContent = precio(pieza.precio);
     nodo.replaceChildren(etiqueta);
@@ -384,7 +398,7 @@
   function lineaDisponible(pieza) {
     const linea = document.createElement("p");
     linea.className = "piece-disp";
-    linea.textContent = pieza && Array.isArray(pieza.tiendas) && pieza.tiendas.length ? pieza.tiendas.join(" · ") : "Disponible";
+    linea.textContent = pieza && Array.isArray(pieza.tiendas) && pieza.tiendas.length ? (pieza.tiendas.length > 2 ? `En las ${pieza.tiendas.length} tiendas` : pieza.tiendas.join(" · ")) : "Disponible";
     return linea;
   }
   function botonQuieroTarjeta(pieza, clase) {
@@ -482,7 +496,6 @@
       if (!(navigator.sendBeacon && navigator.sendBeacon(url, cuerpo))) fetch(url, { method: "POST", body: cuerpo, keepalive: true }).catch(() => {});
     } catch {}
   }
-  const chips = root.querySelector(".chips");
   const grid = root.querySelector(".catalog-grid");
   const status = root.querySelector(".catalog-status");
   const more = root.querySelector(".catalog-more");
@@ -493,12 +506,12 @@
   const searchInput = root.querySelector(".search-input");
   const clearBtn = root.querySelector(".catalog-clear");
   const filtros = root.querySelector(".catalog-filters");
+  const controles = root.querySelector(".controles");
   const tallaBox = root.querySelector(".filter-size");
   const tallaSelect = root.querySelector(".filter-size-select");
   const chipsPara = root.querySelector(".chips-para");
   const tallaFila = root.querySelector(".size-chips");
   const chipsTalla = root.querySelector(".chips-talla");
-  const chipsFiltros = root.querySelector(".chips-filters");
   const dialog = root.querySelector(".piece-dialog");
   const dialogClose = root.querySelector(".piece-dialog-close");
   const dialogImg = root.querySelector(".piece-dialog-img");
@@ -512,6 +525,7 @@
   const otraFoto = root.querySelector(".ficha-otra-foto");
   const entrega = root.querySelector(".ficha-entrega");
   const compra = root.querySelector(".ficha-compra");
+  const pagoFicha = root.querySelector(".ficha-apartado");
   const botonComprar = root.querySelector(".ficha-comprar");
   const botonCarrito = root.querySelector(".ficha-carrito");
   const botonDudas = root.querySelector(".ficha-dudas");
@@ -534,9 +548,11 @@
   let actual = null;   // pieza que muestra la ficha
   const cargadas = [];   // [{ pieza, boton }] en el orden de las tarjetas: por aquí se desliza la ficha (#690)
   let total = 0;
-  const elegido = filtrosDeUrl(location.search);   // categoría, talla, banda de precio y «Llegó esta semana» (Issue #672)
+  let totalSeguro = true;   // falso mientras un filtro local no termina de revisar el catálogo: no se dice un total que no se sabe
+  const elegido = { ...filtrosDeUrl(location.search), ...localesDeUrl(location.search) };   // categoría, talla, banda de precio, «Llegó esta semana» (#672) y los locales (#1306)
   let clasifica = null;   // ¿la API separa ropa, calzado y para quién? (#1204); null hasta la primera respuesta
   let busqueda = "";
+  let duo = null;   // las dos piezas del cartel «El dúo» (#1306)
   let deseada = codigoDePieza(location.search);   // pieza a abrir tras la primera carga (#590)
   let focoAnterior = null;
   // Cursor de la última página que SÍ llegó: un fallo reintenta la misma (Issue #241).
@@ -553,6 +569,28 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
+
+  const porId = (id) => (typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(id) : null);
+  // Icono del sprite de index.html; null donde no se puede crear SVG.
+  function icono(nombre, lado = 22, clase = "") {
+    if (typeof document.createElementNS !== "function") return null;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    for (const [k, v] of [["width", lado], ["height", lado], ["aria-hidden", "true"], ...(clase ? [["class", clase]] : [])]) svg.setAttribute(k, String(v));
+    use.setAttribute("href", `#ico-${nombre}`);
+    svg.appendChild(use);
+    return svg;
+  }
+  const conIconos = (nodo, ...hijos) => { nodo.replaceChildren(...hijos.filter(Boolean)); return nodo; };
+  const nombreDe = (pieza) => (pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre);   // ponytail: la ropa se captura sin nombre propio
+  // Una animación corta de una sola vez: la clase se quita al terminar.
+  function pulso(nodo, clase) {
+    if (!nodo || !nodo.classList || typeof nodo.offsetWidth !== "number") return;
+    nodo.classList.remove(clase);
+    void nodo.offsetWidth;
+    nodo.classList.add(clase);
+    nodo.addEventListener("animationend", () => nodo.classList.remove(clase), { once: true });
+  }
 
   // Morph miniatura → visor con View Transitions (Chrome 111+, Safari 18+, Firefox 144+).
   // Sin soporte o con movimiento reducido, el visor abre y cierra de golpe como hasta ahora.
@@ -653,14 +691,31 @@
     fotoBox.addEventListener("pointerup", soltar);
     fotoBox.addEventListener("pointercancel", soltar);
   }
-  // #513: alterna la imagen oficial y la foto que tomó la tienda.
-  if (otraFoto) otraFoto.addEventListener("click", () => {
-    const tienda = dialogImg.src !== actual.foto_tienda;
+  // Las dos caras de la foto en la ficha: [foto, cómo se llama en el botón]. Abre con la primera; con una sola, el botón no sale.
+  // #513: con imagen oficial primero, el servidor manda además la foto que tomó la tienda. #1306: el recorte abre la ficha, como en la tarjeta,
+  // y el botón enseña la foto completa. Para que la ficha vuelva a abrir con la foto completa: FICHA_CON_RECORTE = false.
+  const FICHA_CON_RECORTE = true;
+  const esFoto = (u) => /^https?:\/\//.test(u || "");
+  function fotosDeFicha(pieza) {
+    const recorte = FICHA_CON_RECORTE && esFoto(pieza.recorte);
+    const primera = recorte ? [pieza.recorte, "Ver recorte"] : [pieza.foto, "Ver foto oficial"];
+    const segunda = esFoto(pieza.foto_tienda) ? [pieza.foto_tienda, "Ver foto de la tienda"] : recorte && esFoto(pieza.foto) ? [pieza.foto, "Ver foto completa"] : null;
+    return [primera, segunda].filter(Boolean);
+  }
+  let caraFoto = 0;
+  function ponerFoto(cara) {
+    const fotos = fotosDeFicha(actual), [src] = fotos[cara] || [];
+    caraFoto = cara;
     reiniciarZoom();
-    dialogImg.src = tienda ? actual.foto_tienda : actual.foto;
-    esperarFoto(true);
-    otraFoto.textContent = tienda ? "Ver foto oficial" : "Ver foto de la tienda";
-  });
+    if (src) dialogImg.src = src; else dialogImg.removeAttribute("src");
+    if (fotoBox) {
+      fotoBox.classList[src && src === actual.recorte ? "add" : "remove"]("con-recorte");
+      for (let n = 1; n <= 6; n++) fotoBox.classList[n === tono(actual) ? "add" : "remove"](`tono-${n}`);
+      esperarFoto(Boolean(src));
+    }
+    if (otraFoto) { otraFoto.hidden = fotos.length < 2; if (fotos.length > 1) otraFoto.textContent = fotos[1 - cara][1]; }
+  }
+  if (otraFoto) otraFoto.addEventListener("click", () => ponerFoto(1 - caraFoto));
   // Sin gestos (teclado, lector de pantalla): el mismo cambio 1× ↔ 2.5× con un botón.
   if (botonZoom) botonZoom.addEventListener("click", () => { const c = centroDe(); alternarZoom(c.x, c.y); });
 
@@ -702,8 +757,32 @@
   }
   // «lo_quiero» sigue siendo el evento de «abrió WhatsApp desde la ficha»: la métrica de #651 no cambia de nombre.
   if (botonDudas) botonDudas.addEventListener("click", () => { if (actual) evento("lo_quiero", actual.codigo); });   // el enlace lo abre el navegador
+  // ---- Compra con tarjeta sin salir del sitio (#1316) ----
+  // compra.js no viaja en la carga inicial: se pide al abrir la ficha o el carrito. `hojaCompra`: undefined = aún no se sabe; null = aquí no se
+  // compra (interruptor apagado o no contestó; un fallo se reintenta la siguiente vez) y los enlaces al portal funcionan como siempre.
+  let hojaCompra, preparando = null, seccionPorPagar = null;
+  const porPagar = () => seccionPorPagar || (seccionPorPagar = import("./pedidos-por-pagar.js").then((m) => m.iniciarPorPagar()).catch(() => { seccionPorPagar = null; }));
+  function prepararCompra() {
+    if (!preparando) {
+      hojaCompra = undefined;
+      preparando = import("./compra.js").then((m) => m.preparar({ quitar: quitarDelCarrito, portal: urlPortal, porPagar }))
+        .then((c) => (hojaCompra = c), () => { preparando = null; return (hojaCompra = null); });
+    }
+    return preparando;
+  }
+  // El href del portal sigue puesto: sin interceptar (sin compra aquí, o Ctrl/Cmd para otra pestaña) el enlace hace lo de siempre.
+  function comprarAqui(ev, piezas, origen) {
+    if (!ev || !piezas.length || hojaCompra === null || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+    ev.preventDefault();
+    if (hojaCompra) { hojaCompra.abrir(piezas, origen); return; }
+    const href = urlPortal(piezas.map((p) => p.codigo)), hoja = ev.currentTarget.closest("dialog");
+    prepararCompra().then((c) => {
+      if (hoja && !hoja.open) return;   // se arrepintió mientras llegaba la respuesta
+      if (c) c.abrir(piezas, origen); else location.href = href;
+    });
+  }
   // «Comprar ya» es un enlace al portal con la pieza en la URL; el evento sale antes de que cambie la página.
-  if (botonComprar) botonComprar.addEventListener("click", () => { if (actual) evento("comprar_ya", actual.codigo); });
+  if (botonComprar) botonComprar.addEventListener("click", (ev) => { if (actual) { evento("comprar_ya", actual.codigo); comprarAqui(ev, [actual], "comprar_ya"); } });
   if (botonCompartir) botonCompartir.addEventListener("click", compartir);
 
   // ---- Carrito: lista de códigos en este navegador, botón «Carrito (n)» y hoja con las piezas ----
@@ -717,6 +796,8 @@
       badge.textContent = String(carrito.length);
       if (badge.classList.contains("cart-badge")) badge.hidden = !carrito.length;   // el cero no se anuncia
     }
+    for (const boton of docAll(".agregar[data-codigo]")) pintarAgregar(boton);
+    pintarDuo();
   }
   function pulsarCarrito() {
     for (const badge of docAll("[data-cart-count]")) {
@@ -729,7 +810,87 @@
       try { navigator.vibrate(10); } catch {}
     }
   }
+
+  // ---- Agregar desde la tarjeta, con «Deshacer» (#1306). Las reglas son las de siempre (agregarCodigo): sin repetidas y hasta 10 piezas ----
+  const precios = new Map();   // código → centavos de lo que ya se vio en esta visita: para el recibo, sin pedir nada
+  function pintarAgregar(boton) {
+    const dentro = carrito.includes(boton.getAttribute("data-codigo")), antes = boton.getAttribute("data-dentro");
+    if (antes === String(dentro)) return;
+    boton.setAttribute("data-dentro", String(dentro));
+    boton.setAttribute("aria-label", dentro ? `En carrito: ${boton.getAttribute("data-nombre")}. Ver carrito` : `Agregar al carrito: ${boton.getAttribute("data-nombre")}`);
+    const nuevo = dentro && antes === "false";
+    conIconos(boton, icono(dentro ? "check" : "cart", 19, nuevo ? "trazo" : ""), el("span", "", dentro ? "En carrito" : "Agregar"), nuevo ? icono("rays", 18, "rayos") : null);
+  }
+  function botonAgregar(pieza) {
+    const boton = el("button", "agregar");
+    boton.type = "button";
+    boton.setAttribute("data-codigo", pieza.codigo);
+    boton.setAttribute("data-nombre", nombreDe(pieza));
+    precios.set(pieza.codigo, pieza.precio);
+    pintarAgregar(boton);
+    boton.addEventListener("click", (ev) => {
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();   // la tarjeta completa abre la ficha
+      agregarPiezas([pieza], boton);
+    });
+    return boton;
+  }
+  // Agrega todas o ninguna: medio dúo no es lo que la persona pidió. Lo que ya estaba lleva a ver el carrito.
+  function agregarPiezas(piezas, boton) {
+    const faltan = piezas.filter((p) => !carrito.includes(p.codigo));
+    if (!faltan.length) { abrirCarrito(boton); return; }
+    let lista = carrito;
+    for (const p of faltan) {
+      const r = agregarCodigo(lista, p.codigo);
+      if (r.estado === "lleno") { abrirHoja("sheet-lleno", boton); return; }
+      lista = r.lista;
+    }
+    carrito = lista;
+    for (const p of faltan) { precios.set(p.codigo, p.precio); evento("carrito_agregar", p.codigo); }
+    guardarCarrito();
+    pulsarCarrito();
+    mostrarRecibo(faltan, boton);
+  }
+  // El recibo toma el lugar de los accesos de la cabecera: qué se agregó, «Deshacer» y cómo va el carrito.
+  const recibo = porId("recibo"), DURA_RECIBO = 5500;
+  let recienAgregadas = [], botonRecibo = null, relojRecibo = 0;
+  function ocultarRecibo() {
+    clearTimeout(relojRecibo);
+    if (recibo) recibo.hidden = true;
+  }
+  function mostrarRecibo(piezas, boton) {
+    recienAgregadas = piezas.map((p) => p.codigo);
+    botonRecibo = boton || null;
+    if (!recibo) return;
+    ocultarRecibo();
+    const aviso = porId("toast");
+    if (aviso) aviso.hidden = true;
+    void recibo.offsetWidth;   // si ya estaba a la vista, vuelve a entrar
+    porId("recibo-texto").textContent = piezas.length > 1 ? "Agregaste el dúo" : `Agregaste ${precio(piezas[0].precio)}`;
+    // El total solo si se sabe el precio de todas; si alguna viene de otra visita, se dice cuántas van.
+    porId("recibo-suma").textContent = carrito.every((c) => precios.has(c))
+      ? `${carrito.length} · ${precio(carrito.reduce((s, c) => s + precios.get(c), 0))}` : textoPiezas(carrito.length);
+    recibo.hidden = false;
+    esperarRecibo();
+  }
+  function esperarRecibo() {
+    clearTimeout(relojRecibo);
+    relojRecibo = setTimeout(() => {
+      if (recibo.matches(":hover, :focus-within")) esperarRecibo(); else ocultarRecibo();   // no se va mientras lo están usando
+    }, DURA_RECIBO);
+  }
+  function deshacer() {
+    carrito = carrito.filter((c) => !recienAgregadas.includes(c));   // solo lo último; lo demás del carrito no se toca
+    recienAgregadas = [];
+    guardarCarrito();
+    ocultarRecibo();
+    showToast("Cambio deshecho");
+    if (botonRecibo && botonRecibo.isConnected && !botonRecibo.closest("[inert]")) botonRecibo.focus({ preventScroll: true });
+  }
+  if (porId("recibo-deshacer")) porId("recibo-deshacer").addEventListener("click", deshacer);
+
   guardarCarrito();
+  // Quien vuelve de Mercado Pago sin pagar ve sus «Pedidos por pagar» (#1316); sin ninguno guardado no se pide nada.
+  try { if (localStorage.getItem("pedidos-por-pagar")) porPagar(); } catch {}
   // Otra pestaña cambió el carrito: esta lo recoge.
   if (typeof addEventListener === "function") addEventListener("storage", (e) => {
     if (e.key !== CLAVE_CARRITO) return;
@@ -766,20 +927,15 @@
       const pieza = disponibles.find((p) => p.codigo === codigo);
       const vendida = vendidas.includes(codigo);
       const fallo = fallaron.includes(codigo);
-      const li = el("li", `cart-item${vendida ? " vendida" : ""}`);
-      const foto = el("span", "cart-photo");
-      if (pieza && /^https?:\/\//.test(pieza.foto || "")) {
-        const img = new Image();
-        img.alt = ""; img.loading = "lazy"; img.decoding = "async";
-        img.addEventListener("error", () => img.remove());
-        img.src = pieza.foto;
-        foto.append(img);
-      }
-      const nombre = pieza ? pieza.nombre : codigo;
+      const li = el("li", `linea cart-item${vendida ? " vendida" : ""}`);
+      const foto = miniatura(pieza);
+      const nombre = pieza ? nombreDe(pieza) : codigo;
+      if (pieza) precios.set(codigo, pieza.precio);
       const datos = el("div", "cart-data");
       datos.append(el("p", "cart-name", nombre),
         el("p", vendida || fallo ? "cart-price cart-sold" : "cart-price", vendida ? "Se vendió" : fallo ? "No pudimos revisarla" : pieza ? precio(pieza.precio) : ""));
-      const quitar = el("button", "button button-paper cart-remove", "Quitar");
+      const quitar = el("button", "cart-remove");
+      conIconos(quitar, icono("close", 20));
       quitar.type = "button";
       quitar.setAttribute("aria-label", `Quitar ${nombre} del carrito`);
       quitar.addEventListener("click", () => {
@@ -798,7 +954,21 @@
     cartTitle.textContent = `Tu carrito (${carrito.length})`;
     cartEmpty.hidden = carrito.length > 0;
     cartSummary.hidden = carrito.length === 0;
-    cartTotal.textContent = `Total de las piezas: ${precio(suma)}`;
+    cartTotal.textContent = precio(suma);
+    const falta = suma - pagoDeHoy(suma);
+    const poner = (id, texto) => { const n = porId(id); if (n) n.textContent = texto; };
+    poner("cart-apartado", `Para apartar pagas ${precio(pagoDeHoy(suma))}`);
+    poner("cart-apartado-nota", `${falta ? `Te quedan ${precio(falta)} por pagar.` : "Es el total de tus piezas."} Guardamos tu pedido 7 días.`);
+    // Lo que todavía cabe en $100, con las bandas de precio que ya existen.
+    const cabe = porId("cart-cabe"), banda = BANDAS.reduce((mejor, [k, v], i) => (k === "precio_max" && v <= APARTADO - suma ? i : mejor), -1);
+    if (cabe) {
+      cabe.hidden = !suma || banda < 0 || carrito.length >= TOPE_CARRITO;
+      if (!cabe.hidden) {
+        poner("cart-cabe-nota", `Con lo que llevas te quedan ${precio(APARTADO - suma)}.`);
+        porId("cart-cabe-ver").querySelector("span").textContent = `Ver piezas de ${BANDAS[banda][2].toLowerCase()}`;
+        porId("cart-cabe-ver").onclick = () => verDesdeHoja((f) => { f.banda = banda; });
+      }
+    }
     const gana = document.getElementById("cart-dolarones");
     if (gana) gana.textContent = lineaDolarones(suma, "estas piezas");
     // Barra de progreso de envío nacional gratis ($1,000) si existe en la hoja del carrito.
@@ -812,7 +982,7 @@
           ? `Te faltan ${precio(ENVIO_GRATIS_DESDE - suma)} para envío nacional gratis.`
           : "¡Tienes envío nacional gratis!";
     }
-    // «Apartar todo» lleva al portal solo las piezas que siguen disponibles, y no sin haberlas podido revisar.
+    // «Comprar o apartar» lleva solo las piezas que siguen disponibles, y no sin haberlas podido revisar.
     const puede = disponibles.length > 0 && fallaron.length === 0;
     cartApartar.hidden = !puede;
     if (puede) cartApartar.href = urlPortal(disponibles.map((p) => p.codigo));
@@ -826,23 +996,13 @@
 
   let toastTimer = 0;
   function showToast(msg) {
-    const t = typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById("toast") : null;
+    const t = porId("toast");
     if (!t) return;
+    ocultarRecibo();   // los dos salen arriba
     t.textContent = msg;
     t.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, 2200);
-  }
-  function crearIconoCorazon() {
-    if (typeof document === "undefined" || typeof document.createElementNS !== "function") return null;
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("width", "18");
-    svg.setAttribute("height", "18");
-    svg.setAttribute("aria-hidden", "true");
-    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-    use.setAttribute("href", "#ico-heart");
-    svg.appendChild(use);
-    return svg;
   }
   function guardarFavoritos() {
     try { if (typeof localStorage !== "undefined") localStorage.setItem(CLAVE_GUARDADOS, JSON.stringify(guardados)); } catch {}
@@ -850,9 +1010,8 @@
   }
   function syncGuardadosUI() {
     if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
-    const dot = document.getElementById("saved-dot");
-    if (dot) { dot.textContent = String(guardados.length); dot.hidden = guardados.length === 0; }
-    const count = document.getElementById("saved-count");
+    for (const n of docAll("[data-saved-count]")) { n.textContent = String(guardados.length); n.hidden = guardados.length === 0; }
+    const count = porId("saved-count");
     if (count) count.textContent = String(guardados.length);
     for (const btn of docAll(".save-heart-btn[data-codigo]")) {
       const saved = guardados.includes(btn.getAttribute("data-codigo"));
@@ -867,8 +1026,10 @@
       pieceSave.setAttribute("aria-label", saved ? "Quitar de Guardados" : "Guardar pieza");
     }
   }
-  function toggleGuardado(codigo) {
+  function toggleGuardado(codigo, boton) {
     const i = guardados.indexOf(codigo);
+    pulso(boton, i >= 0 ? "recien-quitado" : "recien-guardado");
+    if (i < 0) for (const b of docAll('.link-guardados, [data-bottom="guardados"]')) pulso(b, "recien-guardado");
     if (i >= 0) { guardados.splice(i, 1); showToast("Quitado de Guardados"); }
     else {
       if (guardados.length >= TOPE_GUARDADOS) { showToast(`Máximo ${TOPE_GUARDADOS} piezas en Guardados`); return; }
@@ -879,11 +1040,57 @@
   }
   syncGuardadosUI();
 
-  let cartFocoAnterior = null;
+  // Foto chica de una pieza en las hojas (carrito, Guardados): el recorte si lo hay.
+  function miniatura(pieza) {
+    const marco = el("span", "linea-foto");
+    const src = pieza && [pieza.recorte, pieza.foto].find((u) => /^https?:\/\//.test(u || ""));
+    if (!src) return marco;
+    const img = new Image();
+    img.alt = ""; img.loading = "lazy"; img.decoding = "async";
+    img.addEventListener("error", () => { if (img.src !== pieza.foto && pieza.foto) img.src = pieza.foto; else img.remove(); });
+    img.src = src;
+    marco.append(img);
+    return marco;
+  }
+
+  // ---- Hojas: una a la vez. Al pasar de una a otra, el foco vuelve al final a quien abrió la primera ----
+  let cartFocoAnterior = null, hojaFocoAnterior = null;
+  const origenDe = (nodo) => {
+    const dentro = nodo && typeof nodo.closest === "function" ? nodo.closest("dialog") : null;
+    return !dentro ? nodo : dentro === dialog ? focoAnterior : dentro === cartDialog ? cartFocoAnterior : hojaFocoAnterior;
+  };
+  const cerrarOtras = (menos) => { for (const d of docAll("dialog[open]")) if (d !== menos) d.close(); };
+  function abrirHoja(id, disparador) {
+    const hoja = porId(id);
+    if (!hoja || typeof hoja.showModal !== "function") return;
+    const origen = origenDe(disparador) || (document.activeElement && typeof document.activeElement.focus === "function" ? document.activeElement : null);
+    ocultarRecibo();
+    cerrarOtras(hoja);
+    hojaFocoAnterior = origen;
+    if (!hoja.open) hoja.showModal();
+    const cuerpo = hoja.querySelector(".sheet-body");
+    if (cuerpo) cuerpo.scrollTop = 0;
+    if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") document.dispatchEvent(new CustomEvent("dolaron:hoja", { detail: { id } }));
+  }
+
+  // Lo que se fue a Mercado Pago o resultó vendido sale del carrito (memoria, localStorage, contadores y la hoja si está abierta).
+  function quitarDelCarrito(codigos) {
+    const queda = (c) => !codigos.includes(c);
+    carrito = carrito.filter(queda);
+    revision = { disponibles: revision.disponibles.filter((p) => queda(p.codigo)), vendidas: revision.vendidas.filter(queda), fallaron: revision.fallaron.filter(queda) };
+    guardarCarrito();
+    if (cartDialog && cartDialog.open) pintarCarrito();
+    pintarBotonCarrito();
+  }
+
   async function abrirCarrito(disparador) {
     if (!cartDialog) return;
-    cartFocoAnterior = disparador && typeof disparador.focus === "function"
-      ? disparador
+    prepararCompra();
+    const quien = origenDe(disparador);
+    ocultarRecibo();
+    cerrarOtras(cartDialog);
+    cartFocoAnterior = quien && typeof quien.focus === "function"
+      ? quien
       : (typeof document !== "undefined" && document.activeElement && typeof document.activeElement.focus === "function" ? document.activeElement : null);
     const mia = ++generacion;
     cartNotice.textContent = "";
@@ -906,9 +1113,12 @@
   if (cartDialog) {
     if (carritoBoton) carritoBoton.addEventListener("click", () => abrirCarrito(carritoBoton));
     for (const disparador of docAll("[data-open-cart]")) {
-      if (disparador !== carritoBoton) disparador.addEventListener("click", () => abrirCarrito(disparador));
+      if (disparador !== carritoBoton) disparador.addEventListener("click", () => abrirCarrito(disparador.closest(".recibo") ? botonRecibo || disparador : disparador));   // el recibo se va: el foco vuelve a la tarjeta
     }
-    cartApartar.addEventListener("click", () => { for (const p of revision.disponibles) evento("carrito_apartar", p.codigo); });   // el enlace al portal lo abre el navegador
+    cartApartar.addEventListener("click", (ev) => {
+      for (const p of revision.disponibles) evento("carrito_apartar", p.codigo);
+      comprarAqui(ev, revision.disponibles, "carrito");
+    });
     for (const cerrar of cartDialog.querySelectorAll(".cart-close")) cerrar.addEventListener("click", () => cartDialog.close());
     cartDialog.addEventListener("click", (ev) => { if (ev.target === cartDialog) cartDialog.close(); });
     // Las que ya se vendieron se avisaron una vez: al cerrar salen del carrito.
@@ -938,18 +1148,20 @@
   }
   if (dialogImg && fotoBox) {
     dialogImg.addEventListener("load", () => fotoLista(true));
-    dialogImg.addEventListener("error", () => fotoLista(false));
+    dialogImg.addEventListener("error", () => {
+      if (actual && actual.recorte && actual.foto && dialogImg.src === actual.recorte) { ponerFoto(1); if (otraFoto) otraFoto.hidden = true; return; }   // el recorte no llegó: la foto completa
+      fotoLista(false);
+    });
   }
 
   function pintarVisor(pieza) {
     if (dialogTitle) dialogTitle.textContent = pieza.nombre;
     actual = pieza;
     evento("ficha_abierta", pieza.codigo);
+    precios.set(pieza.codigo, pieza.precio);
+    recordar(pieza);
     reiniciarZoom();
-    if (dialogImg) { if (pieza.foto) dialogImg.src = pieza.foto; else dialogImg.removeAttribute("src"); dialogImg.alt = pieza.nombre; }   // siempre la foto completa, no el recorte
-    if (dialogImg && fotoBox) esperarFoto(Boolean(pieza.foto));
-    // #513: con imagen oficial primero, el servidor manda además la foto que tomó la tienda. Sin el campo, el botón no sale.
-    if (otraFoto) { otraFoto.hidden = !/^https?:\/\//.test(pieza.foto_tienda || ""); otraFoto.textContent = "Ver foto de la tienda"; }
+    if (dialogImg) { dialogImg.alt = pieza.nombre; ponerFoto(0); }
     if (dialogMeta) {
       // Marca (o categoría si no hay) · talla · código
       const rubro = pieza.marca || (CATEGORIAS.find(([k]) => k === pieza.categoria) || [])[1];
@@ -973,6 +1185,7 @@
     const textoPieza = root.querySelector(".ficha-descripcion");   // #723: solo llega si gerencia la aprobó
     if (textoPieza) { textoPieza.textContent = pieza.descripcion || ""; textoPieza.hidden = !pieza.descripcion; }
     void pintarTarjeta(pieza);
+    if (pagoFicha) pagoFicha.textContent = `Para apartar pagas ${precio(pagoDeHoy(pieza.precio))}`;
     if (compra) compra.textContent = lineaApartado(pieza);
     const gana = document.getElementById("piece-dolarones");
     if (gana) gana.textContent = lineaDolarones(pieza.precio, "esta pieza");
@@ -982,19 +1195,35 @@
     pintarBotonCarrito();
     pintarNav();
     syncGuardadosUI();
+    void pintarParecidas(pieza);
+  }
+  // Otra pieza con la ficha ya abierta: el contenido entra con un movimiento corto del lado al que se fue.
+  function cambiarFicha(pieza, lado) {
+    fotoOrigen = null;   // el cierre ya no vuelve a la miniatura que abrió la ficha
+    reiniciarZoom();
+    pintarVisor(pieza);
+    if (fichaScroll) fichaScroll.scrollTop = 0;
+    entrar(fichaScroll && fichaScroll.querySelector ? fichaScroll.querySelector(".piece-split") : null, lado);
   }
   function abrirVisor(pieza, disparador, img) {
     if (!dialog) return;
-    focoAnterior = disparador;
+    prepararCompra();
+    if (dialog.open && typeof dialog.closest === "function") { cambiarFicha(pieza, 1); return; }   // desde «Más de…»
+    focoAnterior = origenDe(disparador);
+    ocultarRecibo();
+    cerrarOtras(dialog);
     fotoOrigen = img || null;
     pintarVisor(pieza);
+    if (fichaScroll) fichaScroll.scrollTop = 0;
+    const morph = Boolean(conMorph && fotoOrigen && fotoOrigen.style);
+    dialog.classList?.[morph ? "add" : "remove"]("con-morph");   // con morph no corre la entrada de las hojas (tienda.css)
     const abrir = () => {
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.open = true;
       if (dialogClose && typeof dialogClose.focus === "function") dialogClose.focus();
       mostrarPista();
     };
-    if (!conMorph || !fotoOrigen || !fotoOrigen.style) { abrir(); return; }
+    if (!morph) { abrir(); return; }
     // El nombre debe ser único en pantalla: la miniatura lo lleva solo en la captura «antes»;
     // la foto del visor lo tiene en CSS y solo está en pantalla con el diálogo abierto.
     fotoOrigen.style.viewTransitionName = "pieza-foto";
@@ -1015,7 +1244,8 @@
     const i = indiceActual();
     botonAnterior.disabled = i <= 0;
     botonSiguiente.disabled = i < 0 || (i >= cargadas.length - 1 && more.hidden);
-    contador.textContent = i < 0 ? "" : `${i + 1} de ${Math.max(total, cargadas.length).toLocaleString("es-MX")}`;
+    // Con un filtro local a medio revisar solo se sabe cuántas van: «3 de 14+».
+    contador.textContent = i < 0 ? "" : totalSeguro ? `${i + 1} de ${Math.max(total, cargadas.length).toLocaleString("es-MX")}` : `${i + 1} de ${cargadas.length}+`;
   }
   let moviendo = false;
   async function moverFicha(paso) {
@@ -1029,11 +1259,8 @@
       if (!dialog.open || indiceActual() !== i) return;
     }
     if (j < 0 || j >= cargadas.length) { pintarNav(); return; }
-    if (!focoAnterior?.classList?.contains("anaquel-pieza")) focoAnterior = cargadas[j].boton;   // desde el anaquel no se salta al catálogo
-    fotoOrigen = null;   // el cierre ya no vuelve a la miniatura que abrió la ficha
-    reiniciarZoom();
-    pintarVisor(cargadas[j].pieza);
-    if (fichaScroll) fichaScroll.scrollTop = 0;
+    if (!focoAnterior?.classList?.contains("cartel-pieza")) focoAnterior = cargadas[j].boton;   // desde el carrusel no se salta al catálogo
+    cambiarFicha(cargadas[j].pieza, paso);
   }
   if (botonAnterior) botonAnterior.addEventListener("click", () => moverFicha(-1));
   if (botonSiguiente) botonSiguiente.addEventListener("click", () => moverFicha(1));
@@ -1043,11 +1270,62 @@
     else if (ev.key === "ArrowRight") { ev.preventDefault(); moverFicha(1); }
   });
 
-  // La portada (stickers.js) abre el mismo visor con este evento.
+  // Lo visto en esta visita, del más reciente al más viejo: sale en «Explorar». Vive en memoria, no se guarda.
+  const vistas = [];
+  function recordar(pieza) {
+    const i = vistas.findIndex((p) => p.codigo === pieza.codigo);
+    if (i >= 0) vistas.splice(i, 1);
+    vistas.unshift(pieza);
+    vistas.length = Math.min(vistas.length, 8);
+  }
+  // Tarjeta chica de los carriles («Más de…» y «Vistos recientemente»).
+  function piezaDeCarril(pieza, conAgregar) {
+    const li = el("li", `tono-${tono(pieza)}`);
+    const boton = el("button", "carril-pieza");
+    boton.type = "button";
+    const datos = el("span", "carril-datos");
+    datos.append(el("b", "", precio(pieza.precio)), el("span", "carril-nombre", nombreDe(pieza)));
+    boton.append(miniatura(pieza), datos);
+    boton.addEventListener("click", () => abrirVisor(pieza, boton));
+    li.append(boton);
+    if (conAgregar) li.append(botonAgregar(pieza));
+    return li;
+  }
+  // «Más de juguetes»: con lo que ya se cargó; si no alcanza, una sola consulta por departamento en toda la visita.
+  const deDepartamento = new Map();   // categoría → promesa con sus piezas
+  const PARECIDAS = 8;
+  async function pintarParecidas(pieza) {
+    const caja = porId("parecidas"), fila = porId("parecidas-fila");
+    if (!caja || !fila || !pieza.categoria) return;
+    const juntas = () => {
+      const unicas = new Map([...cargadas.map((c) => c.pieza), ...dePortada].map((p) => [p.codigo, p]));
+      return [...unicas.values()].filter((p) => p.categoria === pieza.categoria && p.codigo !== pieza.codigo);
+    };
+    const cerca = (lista) => lista.sort((a, b) => Number(Boolean(b.recorte)) - Number(Boolean(a.recorte)) || Math.abs(a.precio - pieza.precio) - Math.abs(b.precio - pieza.precio)).slice(0, PARECIDAS);
+    const pintar = (lista) => {
+      caja.hidden = lista.length < 2;
+      porId("parecidas-titulo").textContent = `Más de ${(CATEGORIAS.find(([k]) => k === pieza.categoria) || [])[1].toLowerCase()}`;
+      fila.replaceChildren(...lista.map((p) => piezaDeCarril(p, true)));
+      fila.scrollLeft = 0;
+    };
+    let lista = juntas();
+    pintar(cerca(lista));
+    if (lista.length >= 4) return;
+    if (!deDepartamento.has(pieza.categoria)) deDepartamento.set(pieza.categoria, pedirPiezas(`categoria=${pieza.categoria}`).then((d) => d.piezas || []).catch(() => { deDepartamento.delete(pieza.categoria); return []; }));
+    const mas = await deDepartamento.get(pieza.categoria);
+    if (actual !== pieza) return;   // ya se pasó a otra
+    const codigos = new Set(lista.map((p) => p.codigo));
+    lista = [...lista, ...mas.filter((p) => p.codigo !== pieza.codigo && !codigos.has(p.codigo))];
+    pintar(cerca(lista));
+  }
+
+  // La portada (vitrina.js) y otros abren el mismo visor con este evento.
   if (typeof document.addEventListener === "function") document.addEventListener("dolaron:ver-pieza", (ev) => { const d = ev.detail || {}; if (d.pieza) abrirVisor(d.pieza, d.disparador, d.img); });
 
   function cerrarVisor() {
-    if (!conMorph || !fotoOrigen || !fotoOrigen.style) { dialog.close(); return; }
+    const morph = Boolean(conMorph && fotoOrigen && fotoOrigen.style);
+    dialog.classList?.[morph ? "add" : "remove"]("con-morph");
+    if (!morph) { dialog.close(); return; }
     const origen = fotoOrigen;
     const t = document.startViewTransition(() => { dialog.close(); origen.style.viewTransitionName = "pieza-foto"; });
     t.finished.then(() => { origen.style.viewTransitionName = ""; });
@@ -1067,8 +1345,10 @@
     });
   }
 
+  // Fondo pastel de la foto: sale del código, así una pieza siempre lleva el mismo.
+  const tono = (pieza) => Number(String(pieza.codigo).replace(/\D/g, "")) % 6 + 1;
   function tarjeta(pieza) {
-    const li = el("li", "piece");
+    const li = el("li", `piece tono-${tono(pieza)}`);
     const conFoto = /^https?:\/\//.test(pieza.foto || "");
     const photo = el("div", "piece-photo");
     let img = null;
@@ -1094,17 +1374,15 @@
       heartBtn.setAttribute("data-codigo", pieza.codigo);
       heartBtn.setAttribute("aria-pressed", String(guardados.includes(pieza.codigo)));
       heartBtn.setAttribute("aria-label", `Guardar ${pieza.nombre}`);
-      const ico = crearIconoCorazon();
-      if (ico) heartBtn.append(ico);
+      heartBtn.append(icono("heart"), icono("rays", 16, "rayos"));
       heartBtn.addEventListener("click", (ev) => {
         if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
-        toggleGuardado(pieza.codigo);
+        toggleGuardado(pieza.codigo, heartBtn);
       });
       photo.append(heartBtn);
     }
     const body = el("div", "piece-body");
-    // ponytail: la ropa se captura sin nombre propio; hasta tener marca/equipo dice «Ropa americana».
-    body.append(el("h3", "", pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre));
+    body.append(el("h3", "", nombreDe(pieza)));
     // La marca va aparte solo si el nombre no la dice ya («Agenda Moleskine»).
     if (pieza.marca && !String(pieza.nombre).toLowerCase().includes(pieza.marca.toLowerCase())) body.append(el("p", "piece-brand", pieza.marca));
     if (pieza.talla) body.append(el("p", "piece-size", `Talla ${pieza.talla}`));
@@ -1116,154 +1394,205 @@
     }
     const quiero = botonQuieroTarjeta(pieza, "");
     body.append(price, lineaDisponible(pieza), quiero);
-    li.append(photo, body);
-    // Toda la tarjeta abre la ficha; el foco vuelve al botón al cerrarla.
+    li.append(photo, body, botonAgregar(pieza));
+    // Toda la tarjeta abre la ficha (menos el corazón y «Agregar»); el foco vuelve al botón al cerrarla.
     li.addEventListener("click", () => abrirVisor(pieza, quiero, img));
     cargadas.push({ pieza, boton: quiero });
     return li;
   }
 
-  // ---- Filtros (Issue #672): chips de categoría, de precio y «Llegó esta semana», más el menú de talla ----
-  const hayFiltros = () => Boolean(elegido.para || elegido.talla) || elegido.banda >= 0 || elegido.dias;
-  const chipsCategoria = [];   // [clave, chip, ¿es «Calzado»?]
+  // ---- Filtros (Issue #672, #1306): menús en la barra, hoja «Filtrar» y, en ropa, «para quién» y talla a la vista (#1204) ----
+  const hayLocales = (f = elegido) => Boolean(f.tienda || f.mitad || f.ultima);
+  const hayFiltros = () => Boolean(elegido.para || elegido.talla) || elegido.banda >= 0 || elegido.dias || hayLocales();
   const chipsExtra = [];       // [() => ¿activo?, chip]
-  const ropaClasificada = () => clasifica === true && elegido.categoria === "ropa";
+  const ropaClasificada = (f = elegido) => clasifica === true && f.categoria === "ropa";
   // Con una API que clasifica, «Ropa y calzado» se parte en dos.
   const opcionesCategoria = () => CATEGORIAS.flatMap(([clave, nombre]) =>
     (clave === "ropa" && clasifica ? [[clave, "Ropa", false], [clave, "Calzado", true]] : [[clave, nombre, false]]));
   const nombreCategoria = () => (opcionesCategoria().find(([k, , c]) => k === elegido.categoria && c === elegido.calzado) || [])[1];
   const nombrePara = () => (PARA.find(([k]) => k === elegido.para) || [])[1];
+  const nombreTienda = () => TIENDAS.find((t) => CLAVE_TIENDA[t] === elegido.tienda);
   const textoTalla = () => `Talla ${elegido.para ? tallaCorta(elegido.talla) : elegido.talla}`;
-  const esCategoria = (clave, calzado) => clave === elegido.categoria && calzado === elegido.calzado;
   // Cambiar de categoría o entre «Ropa» y «Calzado» suelta la talla; «para quién» se conserva mientras siga en ropa.
-  function irACategoria(clave, calzado = false) {
-    elegido.categoria = clave; elegido.calzado = calzado; elegido.talla = "";
-    if (clave !== "ropa") elegido.para = "";
+  function irACategoria(clave, calzado = false, f = elegido) {
+    f.categoria = clave; f.calzado = calzado; f.talla = "";
+    if (clave !== "ropa") f.para = "";
+  }
+  // Los mismos filtros salen en la barra (se aplican al elegir) y en la hoja «Filtrar» (se aplican con «Ver piezas»): [opciones, leer, poner].
+  const FACETAS = {
+    categoria: { rotulo: "Departamento", opciones: () => opcionesCategoria().slice(1).map(([k, nombre, calzado]) => [calzado ? "calzado" : k, nombre]),
+      leer: (f) => (f.calzado ? "calzado" : f.categoria), poner: (f, v) => irACategoria(v === "calzado" ? "ropa" : v, v === "calzado", f) },
+    precio: { rotulo: "Precio", opciones: () => BANDAS.map(([, , nombre], i) => [String(i), nombre]), leer: (f) => (f.banda < 0 ? "" : String(f.banda)), poner: (f, v) => { f.banda = v === "" ? -1 : Number(v); } },
+    tienda: { rotulo: "Tienda", opciones: () => TIENDAS.map((t) => [CLAVE_TIENDA[t], t]), leer: (f) => f.tienda, poner: (f, v) => { f.tienda = v; } },
+    seleccion: { rotulo: "Selección", opciones: () => [["semana", "Llegó esta semana"], ["mitad", "A mitad de precio o menos"], ["ultima", "Última pieza"]],
+      leer: (f) => (f.dias ? "semana" : f.mitad ? "mitad" : f.ultima ? "ultima" : ""), poner: (f, v) => { f.dias = v === "semana"; f.mitad = v === "mitad"; f.ultima = v === "ultima"; } },
+    para: { rotulo: "Para quién", opciones: () => PARA, leer: (f) => f.para, poner: (f, v) => { f.para = v; f.talla = ""; } },
+    talla: { rotulo: "Talla", opciones: (f, tallas) => (f.talla && !tallas.includes(f.talla) ? [f.talla, ...tallas] : tallas).map((t) => [t, f.para && !tallas.includes(tallaCorta(t)) ? tallaCorta(t) : t]),
+      leer: (f) => f.talla, poner: (f, v) => { f.talla = v; } },
+  };
+  function llenarFaceta(select, clave, f, vacia, tallas = []) {
+    const { opciones, leer } = FACETAS[clave];
+    select.replaceChildren(...[["", vacia], ...opciones(f, tallas)].map(([valor, texto]) => { const o = el("option", "", texto); o.value = valor; return o; }));
+    select.value = leer(f);
+  }
+  // Barra: Departamento, Precio y Tienda. En celular no caben: ahí todo está en «Filtros».
+  const enBarra = ["categoria", "precio", "tienda"].map((clave) => {
+    const select = el("select", `ctl-${clave}`), caja = el("label", "control");
+    caja.append(el("span", "sr-only", FACETAS[clave].rotulo), select);
+    const flecha = icono("down", 16);
+    if (flecha) caja.append(flecha);
+    select.addEventListener("change", () => aplicar(() => FACETAS[clave].poner(elegido, select.value)));
+    if (controles) controles.append(caja);
+    return [clave, select, caja];
+  });
+  function pintarBarra() {
+    for (const [clave, select, caja] of enBarra) {
+      llenarFaceta(select, clave, elegido, FACETAS[clave].rotulo);
+      caja.classList[select.value ? "add" : "remove"]("puesto");
+    }
+    const alguno = !sinFiltrar();
+    for (const b of docAll("[data-abrir-filtros]")) { b.classList.toggle("puesto", alguno); b.setAttribute("aria-label", alguno ? "Filtrar. Hay filtros puestos" : "Filtrar"); }
   }
   // El control que se usó ya no está: el foco del teclado pasa al título del catálogo, no a <body>.
   const enfocarTitulo = () => titulo?.focus?.();
 
-  // Cada filtro se ve y se quita en su propio chip (×); aquí solo va lo que no tiene chip: la búsqueda. «Quitar filtros» toma el lugar de la nota.
-  const porId = (id) => (typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(id) : null);
-  const activeFiltersBox = porId("active-filters"), quitarFiltros = porId("quitar-filtros"), notaCatalogo = porId("catalog-note");
-  if (quitarFiltros) quitarFiltros.addEventListener("click", () => { limpiarTodo(); enfocarTitulo(); });
+  // Lo elegido se ve y se quita aquí, uno por uno. En ropa, «para quién» y la talla ya tienen sus propios botones con ×.
+  const activeFiltersBox = porId("active-filters");
+  function filtrosPuestos() {
+    const enSusBotones = ropaClasificada();
+    return [
+      [busqueda && `«${busqueda}»`, quitarBusqueda],
+      [elegido.categoria && nombreCategoria(), () => irACategoria("")],
+      [!enSusBotones && elegido.talla && textoTalla(), () => { elegido.talla = ""; }],
+      [elegido.banda >= 0 && BANDAS[elegido.banda][2], () => { elegido.banda = -1; }],
+      [elegido.tienda && nombreTienda(), () => { elegido.tienda = ""; }],
+      [elegido.dias && "Esta semana", () => { elegido.dias = false; }],
+      [elegido.mitad && "A mitad de precio o menos", () => { elegido.mitad = false; }],
+      [elegido.ultima && "Última pieza", () => { elegido.ultima = false; }],
+    ].filter(([texto]) => texto);
+  }
   function pintarFiltrosActivos() {
-    if (quitarFiltros) quitarFiltros.hidden = sinFiltrar();
-    if (notaCatalogo) notaCatalogo.hidden = !sinFiltrar();
     if (!activeFiltersBox) return;
-    activeFiltersBox.hidden = !(busqueda && (elegido.categoria || hayFiltros()));   // sin otros filtros, «Quitar filtros» ya la quita
-    if (activeFiltersBox.hidden) { activeFiltersBox.replaceChildren(); return; }
-    const pill = el("button", "active-pill", `«${busqueda}» ×`);
-    pill.type = "button";
-    pill.setAttribute("aria-label", `Quitar la búsqueda ${busqueda}`);
-    pill.addEventListener("click", () => {
-      busqueda = "";
-      for (const i of [searchInput, porId("header-search-input")]) if (i) i.value = "";
-      if (clearBtn) clearBtn.hidden = true;
-      cargar(true);
-      enfocarTitulo();
+    const puestos = filtrosPuestos();
+    const pastillas = puestos.map(([texto, quitar]) => {
+      const pill = el("button", "active-pill");
+      conIconos(pill, el("span", "", texto), icono("close", 16));
+      pill.type = "button";
+      pill.setAttribute("aria-label", `Quitar ${texto}`);
+      pill.addEventListener("click", () => { aplicar(quitar); enfocarTitulo(); });
+      return pill;
     });
-    activeFiltersBox.replaceChildren(pill);
+    if (puestos.length + Number(Boolean(elegido.para)) > 1) {
+      const todo = el("button", "active-clear", "Limpiar");
+      todo.type = "button";
+      todo.addEventListener("click", () => { limpiarTodo(); enfocarTitulo(); });
+      pastillas.push(todo);
+    }
+    activeFiltersBox.hidden = !pastillas.length;
+    activeFiltersBox.replaceChildren(...pastillas);
   }
-
-  // Sin búsqueda ni filtros: lo usan «Quitar filtros» y «Ver todo».
-  function limpiarTodo() {
+  function quitarBusqueda() {
     busqueda = "";
-    if (searchInput) searchInput.value = "";
-    const hIn = document.getElementById("header-search-input");
-    if (hIn) hIn.value = "";
+    for (const i of [searchInput, porId("header-search-input")]) if (i) i.value = "";
     if (clearBtn) clearBtn.hidden = true;
-    aplicar(() => { irACategoria(""); elegido.banda = -1; elegido.dias = false; });
+  }
+  const quitarFiltros = (f = elegido) => { irACategoria("", false, f); f.banda = -1; f.dias = false; f.tienda = ""; f.mitad = false; f.ultima = false; };
+  // Sin búsqueda ni filtros: «Limpiar», «Ver todo» e Inicio.
+  const limpiarTodo = () => aplicar(() => { quitarBusqueda(); quitarFiltros(); });
+  // Los enlaces de «Explorar», de las tiendas y del pie empiezan de cero, igual que si se abrieran en otra pestaña.
+  function verSolo(poner) {
+    aplicar(() => { quitarBusqueda(); quitarFiltros(); poner(elegido); });
+    irACatalogo();
+  }
+  // Desde una hoja: se cierra, y el foco pasa a los resultados y no al botón que la abrió.
+  function verDesdeHoja(poner) {
+    focoAnterior = cartFocoAnterior = hojaFocoAnterior = null;
+    verSolo(poner);
+    cerrarOtras();
+    titulo?.focus?.({ preventScroll: true });
   }
 
-  // El título dice lo que de verdad se está viendo: búsqueda, o categoría y filtros.
+  // El título dice qué se está viendo. Con departamento basta con él (y, en ropa, para quién y talla): lo demás va en los chips de abajo.
   const titulo = root.querySelector("#catalogo-title");
   function pintarTitulo() {
     if (!titulo) return;
-    const partes = [
-      elegido.categoria && nombreCategoria(),
-      nombrePara(),
+    const partes = (elegido.categoria ? [nombreCategoria(), nombrePara(), elegido.talla && textoTalla()] : [
       elegido.banda >= 0 && BANDAS[elegido.banda][2],
       elegido.talla && textoTalla(),
       elegido.dias && "Llegó esta semana",
-    ].filter(Boolean);
-    titulo.textContent = busqueda ? `Resultados para «${busqueda}»` : partes.join(" · ") || "Lo nuevo en tienda";
+      elegido.mitad && "A mitad de precio o menos",
+      elegido.ultima && "Última pieza",
+      nombreTienda(),
+    ]).filter(Boolean);
+    titulo.textContent = busqueda ? "Resultados" : partes.join(" · ") || "Hallazgos";
+    titulo.classList[partes.length || busqueda ? "remove" : "add"]("con-rayos");
   }
 
-  // El anaquel de la portada: lo más nuevo con recorte, de varios departamentos. Va aparte del catálogo: si falla, solo se oculta.
-  const anaquel = typeof document.getElementById === "function" ? document.getElementById("anaquel") : null;
+  // ---- Carrusel de la portada (vitrina.js) ----
+  // Dos consultas: recortes de hasta $100 y recortes de esta semana. De ahí salen los cuatro carteles; si fallan, queda el cartel de la marca.
+  const seccionVitrina = porId("vitrina"), V = typeof Vitrina === "undefined" ? null : Vitrina;
   const sinFiltrar = () => !busqueda && !elegido.categoria && !hayFiltros();
-  const enPortada = new Set();   // códigos del anaquel: en la rejilla van al final, para no verlos dos veces seguidas
-  let anaquelListo = null;
+  let dePortada = [];              // todo lo que llegó para el carrusel: también abre la rejilla y alimenta «Más de…»
+  let enPortada = new Set();       // códigos que salen en un cartel: en la rejilla van al final, para no verlos dos veces seguidas
+  let portadaLista = null, carrusel = null;
   const pedirPiezas = async (consulta) => {
     const r = await fetch(`${base}/api/catalogo?${consulta}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return r.json();
   };
-  async function pintarAnaquel() {
-    const lista = anaquel.querySelector(".anaquel-lista");
-    let fila = [];
-    try { fila = surtido((await pedirPiezas("recorte=1&dias=7")).piezas); } catch {}
-    for (const p of fila.slice(0, EN_ANAQUEL)) enPortada.add(p.codigo);
-    const agregar = () => {
-      const pieza = fila.shift();
-      if (!pieza) return;
-      const nombre = pieza.nombre === "Ropa" ? "Ropa americana" : pieza.nombre;
-      const li = el("li");
-      const boton = el("button", "anaquel-pieza");
-      boton.type = "button";
-      const img = new Image();
-      img.alt = "";
-      img.decoding = "async";
-      // Los recortes traen 24 px de aire abajo: se bajan para que la pieza se apoye en el anaquel.
-      img.addEventListener("load", () => { img.style.translate = `0 ${(2400 / img.naturalHeight).toFixed(2)}%`; li.classList.add("is-puesta"); });
-      img.addEventListener("error", () => { li.remove(); agregar(); if (!lista.firstElementChild) anaquel.hidden = true; });   // la siguiente tapa el hueco
-      const foto = el("span", "anaquel-foto");
-      foto.append(img);
-      const rotulo = el("span", "anaquel-rotulo");
-      rotulo.append(el("b", "etiqueta", precio(pieza.precio)), el("span", "anaquel-nombre", nombre));
-      boton.append(foto, rotulo);
-      boton.addEventListener("click", () => abrirVisor(pieza, boton, img));
-      li.append(boton);
-      lista.append(li);
-      img.src = pieza.recorte;
-    };
-    for (let i = 0; i < EN_ANAQUEL; i++) agregar();
-    anaquel.hidden = !lista.firstElementChild;
+  async function pintarVitrina() {
+    const [baratas, nuevas] = await Promise.all(["recorte=1&precio_max=10000", "recorte=1&dias=7"].map((q) => pedirPiezas(q).then((d) => d.piezas || []).catch(() => [])));
+    const reparto = V.repartir({ baratas, nuevas, mezclar: surtido, aMitad });
+    enPortada = reparto.usadas;
+    dePortada = [...new Map([...nuevas, ...baratas].map((p) => [p.codigo, p])).values()];
+    for (const p of dePortada) precios.set(p.codigo, p.precio);
+    duo = reparto.duo && reparto.duo.piezas;
+    if (duo) {
+      porId("duo-titulo").textContent = `${reparto.duo.juguetes ? "Dos juguetes" : "Dos piezas"} por ${precio(reparto.duo.suma)}`;
+      porId("duo-nota").textContent = `${reparto.duo.juguetes ? "Los" : "Las"} dos están en ${reparto.duo.tienda}.`;
+      pintarDuo();
+    }
+    const alTocar = (pieza, boton, img) => abrirVisor(pieza, boton, img);
+    let hay = false;
+    for (const cartel of seccionVitrina.querySelectorAll("[data-cartel]")) {
+      const clave = cartel.dataset.cartel;
+      if (clave === "promo" || clave === "marca") continue;
+      const piezas = clave === "duo" ? duo : reparto[clave];
+      cartel.hidden = !piezas;
+      if (piezas) { hay = true; V.ponerPiezas(cartel, piezas, { precio, alTocar }); }
+    }
+    seccionVitrina.querySelector('[data-cartel="marca"]').hidden = hay;
+    carrusel.actualizar();
+    // El siguiente cartel se adelanta cuando la página ya está quieta; los demás, al deslizar.
+    const luego = typeof requestIdleCallback === "function" ? (fn) => requestIdleCallback(fn, { timeout: 4000 }) : (fn) => setTimeout(fn, 1500);
+    if (document.readyState === "complete") luego(carrusel.cargarSiguiente); else addEventListener("load", () => luego(carrusel.cargarSiguiente), { once: true });
   }
-  // «96 piezas nuevas desde ayer»: el total real de las últimas 24 horas; sin dato (o con muy pocas) queda la frase fija.
-  async function pintarNuevas(nodo) {
-    try {
-      const n = Number((await pedirPiezas("dias=1")).total);
-      if (n >= 10) nodo.textContent = `${n} piezas nuevas desde ayer`;
-    } catch {}
+  function pintarDuo() {
+    const boton = porId("duo-agregar");
+    if (!boton || !duo) return;
+    const llevas = duo.filter((p) => carrito.includes(p.codigo)).length;
+    conIconos(boton, icono("cart", 20), el("span", "", ["Agregar los dos", "Completar dúo", "Ver carrito"][llevas]));
+  }
+  if (porId("duo-agregar")) porId("duo-agregar").addEventListener("click", () => { if (duo) agregarPiezas(duo, porId("duo-agregar")); });
+
+  // Lo nuevo en la rejilla o en la ficha entra con un movimiento corto (180 ms); `lado` 1 o -1 = de la derecha o de la izquierda.
+  function entrar(nodo, lado = 0) {
+    if (!nodo || typeof nodo.animate !== "function" || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+    nodo.animate([{ opacity: .2, transform: lado ? `translateX(${lado * 18}px)` : "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "cubic-bezier(.165,.84,.44,1)" });
   }
 
   function pintar() {
-    ponerCategorias();
-    for (const [clave, chip, calzado] of chipsCategoria) chip.setAttribute("aria-pressed", String(esCategoria(clave, calzado)));
+    pintarBarra();
     for (const [talla, chip] of chipsDeTalla) chip.setAttribute("aria-pressed", String(talla === elegido.talla));
     for (const [activo, chip] of chipsExtra) chip.setAttribute("aria-pressed", String(activo()));
-    for (const a of docAll("[data-cat-jump]")) {
-      const calzado = a.hasAttribute("data-calzado");
-      if (calzado) a.hidden = !clasifica;
-      a.setAttribute("aria-current", String(esCategoria(a.getAttribute("data-cat-jump"), calzado)));
-    }
     if (tallaSelect) tallaSelect.value = elegido.talla;
     verFiltros();
     pintarFiltrosActivos();
-    aLaVista(chips, chipsCategoria.find(([clave, , calzado]) => esCategoria(clave, calzado))?.[1]);
-    aLaVista(chipsFiltros, chipsExtra.find(([activo, chip]) => activo() && chip.parentElement === chipsFiltros)?.[1]);
-  }
-  // En celular la fila se desliza: el chip elegido no puede quedar fuera de la pantalla.
-  function aLaVista(fila, chip) {
-    if (!fila?.clientWidth || !chip) return;
-    const x = chip.offsetLeft;
-    if (x < fila.scrollLeft || x + chip.offsetWidth > fila.scrollLeft + fila.clientWidth) fila.scrollLeft = x - 16;
   }
   // Qué filas se ven según lo elegido; las tallas solo si son de la categoría y «para quién» de ahora (una carga fallida no deja las de antes).
   const claveTallas = () => `${elegido.categoria}|${elegido.calzado}|${elegido.para}`;
   let tallasDe = null;      // clave de las tallas pintadas
+  let tallasAhora = [];     // esas tallas, para la hoja «Filtrar»
   let hayTallas = false;
   let chipsDeTalla = [];    // [talla, chip]
   let listaDeTalla = "";
@@ -1299,6 +1628,7 @@
     tallaSelect.replaceChildren(...[["", "Todas las tallas"], ...lista.map((t) => [t, t])].map(([valor, texto]) => { const o = el("option", "", texto); o.value = valor; return o; }));
     tallaSelect.value = elegido.talla;
     tallasDe = claveTallas();
+    tallasAhora = tallas;
     hayTallas = lista.length > 0;
     // En calzado, sin el «Niño » el orden del servidor (adulto primero) se ve al azar: van por número, «11» antes de «11-12».
     const numero = (t) => parseFloat(tallaCorta(t)) || Infinity;
@@ -1310,25 +1640,30 @@
     cambio();
     if (typeof history !== "undefined" && typeof history.pushState === "function") {
       const nueva = busquedaConFiltros(location.search, elegido);
-      if (nueva !== location.search) history.pushState(null, "", `${location.pathname}${nueva}${location.hash}`);
+      // Elegido desde una hoja: su entrada del historial (hojas.js) pasa a ser la del filtro, y Atrás regresa a lo que había antes de abrirla.
+      if (nueva !== location.search) history[history.state && history.state.hoja ? "replaceState" : "pushState"](null, "", `${location.pathname}${nueva}${location.hash}`);
     }
     pintar();
     cargar(true);
   }
   // Un enlace a una sección (#dolarones, #visitanos) también dispara popstate: si los filtros no cambiaron, no se recarga la rejilla.
   if (typeof addEventListener === "function") addEventListener("popstate", () => {
-    const nuevos = filtrosDeUrl(location.search);
+    const nuevos = { ...filtrosDeUrl(location.search), ...localesDeUrl(location.search) };
     if (Object.keys(nuevos).every((k) => nuevos[k] === elegido[k])) return;
     Object.assign(elegido, nuevos); pintar(); cargar(true);
   });
 
-  // Tarjetas fantasma de la primera carga, con la forma de las reales; el texto de estado sigue para lector de pantalla.
+  const ABRE_CON = 10;     // piezas del carrusel con las que abre la rejilla de la portada
+  const avance = porId("catalog-avance");
+  let totalTodo = 0;       // cuántas piezas hay a la venta, según la última carga sin filtros
+
+  // Tarjetas fantasma de cada carga, con la forma de las reales; el texto de estado sigue para lector de pantalla.
   function esqueleto() {
     const li = el("li", "piece piece-skeleton");
     li.setAttribute("aria-hidden", "true");
     const body = el("div", "piece-body");
-    body.append(el("span", "sk-line"), el("span", "sk-line sk-short"), el("span", "sk-line sk-price"), el("span", "sk-line sk-button"));
-    li.append(el("div", "piece-photo is-loading"), body);
+    body.append(el("span", "sk-line"), el("span", "sk-line sk-short"), el("span", "sk-line sk-price"));
+    li.append(el("div", "piece-photo is-loading"), body, el("span", "agregar"));
     return li;
   }
   // El conteo se ve; mientras hay tarjetas fantasma o la salida «sin resultados», solo lo oye el lector de pantalla.
@@ -1345,21 +1680,38 @@
     vacio.querySelector(".catalog-empty-wa").href = `${WHATSAPP}?text=${encodeURIComponent(busqueda ? `Hola, busco «${busqueda}»` : "Hola, ¿qué piezas tienen disponibles?")}`;
   }
 
+  // La consulta de la primera página: la usan `cargar` y el conteo de la hoja «Filtrar», que así reaprovechan la misma respuesta.
+  function consulta(f, q) {
+    const params = paramsDeFiltros(f);
+    if (f.categoria === "ropa" && !f.calzado && clasifica !== false) params.set("calzado", "0");   // una API anterior lo ignora
+    if (q) params.set("q", q);
+    return params;
+  }
+  let adelanto = null;   // { clave, data }: la primera página que ya trajo el conteo de «Filtrar»
+
+  // Con un filtro local se revisan páginas seguidas hasta juntar 12 piezas o llegar a 6 páginas (144 piezas) por toque; después, «Seguir buscando».
+  const META_LOCAL = 12, PAGINAS_LOCAL = 6;
+  const DETENER = "detener";
+  let revisadas = 0;       // piezas del catálogo revisadas para este filtro
+  let mostradas = new Set();   // códigos en la rejilla: la portada adelanta piezas que después vuelven a venir en su página
+  let recorriendo = false;
+
   // `registrar` (#1094): solo cuando la persona ENVÍA una búsqueda con texto; nunca en filtros, «ver más», Atrás, Limpiar ni la carga inicial.
   // Es solo de la petición: no entra a la URL de la página ni a las páginas siguientes.
   async function cargar(reiniciar, registrar = false) {
     if (controller) controller.abort();
     const mio = (controller = new AbortController());
-    // 15 s y se da por fallida: una red lenta no deja «Cargando…» para siempre.
-    const reloj = setTimeout(() => mio.abort(TIEMPO), 15000);
-    if (reiniciar) { siguiente = null; proxima = 1; grid.replaceChildren(); cargadas.length = 0; pintarFiltrosActivos(); pintarTitulo(); }
-    const pedida = proxima;
+    // 15 s por página y se da por fallida: una red lenta no deja «Cargando…» para siempre.
+    let reloj = setTimeout(() => mio.abort(TIEMPO), 15000);
+    const local = hayLocales();
+    const habia = grid.children.length > 0;
+    if (reiniciar) { siguiente = null; proxima = 1; revisadas = 0; mostradas = new Set(); cargadas.length = 0; pintarFiltrosActivos(); pintarTitulo(); }
     fallback.hidden = true;
     more.hidden = true;
-    const fantasma = !cargado && reiniciar;
+    const fantasma = reiniciar;   // siempre tarjetas fantasma al cambiar de lista: la página no se encoge ni salta
     if (fantasma) grid.replaceChildren(...Array.from({ length: 8 }, esqueleto));
     // Las filas de filtros salen como pastillas fantasma, con su altura real, para que la rejilla no salte al llegar la respuesta.
-    if (fantasma && filtros) {
+    if (fantasma && !cargado && filtros) {
       filtros.hidden = false; filtros.inert = true; filtros.classList.add("is-reserved");
       // Solo se aparta lo que va a salir: el menú con una talla puesta; en ropa, «para quién» y, ya elegido, las tallas.
       if (tallaBox) tallaBox.hidden = !elegido.talla || Boolean(elegido.para);
@@ -1372,67 +1724,110 @@
     pintarVacio("");
     decirEstado("Cargando piezas…", fantasma ? "is-quiet" : "");
     root.setAttribute("aria-busy", "true");
-    const params = paramsDeFiltros(elegido);
-    if (elegido.categoria === "ropa" && !elegido.calzado && clasifica !== false) params.set("calzado", "0");   // una API anterior lo ignora
-    if (pedida > 1) params.set("pagina", pedida);
-    if (siguiente) params.set("despues", siguiente);
-    if (busqueda) params.set("q", busqueda);
-    if (registrar && busqueda) params.set("registrar", "1");
-    if (reiniciar) params.set("tallas", "1");   // el menú de tallas se arma con la primera página de cada búsqueda
-    try {
+    let sinRejilla = fantasma;   // la rejilla todavía tiene tarjetas fantasma
+    let nuevas = 0, hayMas = false;
+    const paginaDe = async (primera) => {
+      const params = consulta(elegido, busqueda);
+      if (proxima > 1) params.set("pagina", proxima);
+      if (siguiente) params.set("despues", siguiente);
+      if (primera) params.set("tallas", "1");   // el menú de tallas se arma con la primera página de cada búsqueda
+      if (primera && adelanto && adelanto.clave === params.toString()) return adelanto.data;
+      if (primera && registrar && busqueda) params.set("registrar", "1");
       const response = await fetch(`${base}/api/catalogo?${params}`, { signal: mio.signal, headers: { accept: "application/json" } });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       if (!data || !Array.isArray(data.piezas)) throw new Error("Respuesta inesperada");
-      if (!cargado && anaquelListo) await Promise.race([anaquelListo, new Promise((r) => setTimeout(r, 1200))]);
-      if (mio.signal.aborted) throw new Error("Cancelada");
-      cargado = true;
-      proxima = pedida + 1;
-      chips.hidden = false;
-      if (searchForm) searchForm.hidden = false;
-      if (reiniciar) {
-        clasifica = data.clasifica_ropa === true;
-        if (!clasifica) { elegido.calzado = false; elegido.para = ""; }
+      return data;
+    };
+    const avisoLocal = () => {
+      const donde = Math.max(total, revisadas).toLocaleString("es-MX");
+      if (avance) { avance.hidden = !hayMas; avance.textContent = hayMas ? `Revisamos ${revisadas.toLocaleString("es-MX")} de ${donde} piezas, de la más nueva a la más vieja.` : ""; }
+    };
+    try {
+      if (local) { recorriendo = true; more.textContent = "Detener"; more.hidden = false; if (reiniciar && avance) avance.hidden = true; }
+      for (let vuelta = 1; ; vuelta++) {
+        const primera = reiniciar && vuelta === 1;
+        const data = await paginaDe(primera);
+        if (!cargado && portadaLista) await Promise.race([portadaLista, new Promise((r) => setTimeout(r, 1200))]);
+        if (mio.signal.aborted) throw new Error("Cancelada");
+        cargado = true;
+        proxima += 1;
+        siguiente = data.siguiente || null;
+        hayMas = Boolean(data.hay_mas);
+        total = Number(data.total) || 0;
+        if (primera) {
+          adelanto = null;
+          if (controles) controles.hidden = false;
+          if (searchForm) searchForm.hidden = false;
+          clasifica = data.clasifica_ropa === true;
+          if (!clasifica) { elegido.calzado = false; elegido.para = ""; }
+          // Una API anterior a #672 no manda `tallas` ni filtra: sin ella no se muestran filtros que no hacen nada.
+          if (filtros) { filtros.hidden = !Array.isArray(data.tallas); if (!filtros.hidden) pintarTallas(data.tallas); }
+          pintar(); pintarTitulo();
+          if (sinFiltrar()) totalTodo = total;
+        }
+        if (filtros) { filtros.inert = false; filtros.classList.remove("is-reserved"); }
+        revisadas += data.piezas.length;
+        let piezas = data.piezas.filter((p) => !mostradas.has(p.codigo) && (!local || cumpleLocales(p, elegido)));
+        if (primera && sinFiltrar()) {
+          // La portada abre con recortes ya cargados para el carrusel (los que no salieron en un cartel) y sigue con lo más nuevo; lo de los carteles, al final.
+          const antes = surtido(dePortada.filter((p) => !enPortada.has(p.codigo))).slice(0, ABRE_CON);
+          const codigos = new Set(antes.map((p) => p.codigo));
+          const lugar = (p) => (enPortada.has(p.codigo) ? 2 : p.recorte ? 0 : 1);
+          piezas = [...antes, ...piezas.filter((p) => !codigos.has(p.codigo)).sort((a, b) => lugar(a) - lugar(b))];
+        }
+        for (const p of piezas) mostradas.add(p.codigo);
+        nuevas += piezas.length;
+        const sigue = local && hayMas && nuevas < META_LOCAL && vuelta < PAGINAS_LOCAL;
+        if (sinRejilla && (piezas.length || !sigue)) { grid.replaceChildren(); sinRejilla = false; if (habia) entrar(grid); }
+        grid.append(...piezas.map(tarjeta));
+        if (deseada) {   // Issue #590: solo coincidencia exacta; si no está, queda el mensaje de búsqueda vacía
+          const pieza = data.piezas.find((x) => x.codigo === deseada);
+          deseada = "";
+          if (pieza) abrirVisor(pieza, null, null);
+        }
+        if (local) avisoLocal();
+        if (!sigue) break;
+        decirEstado(`Buscando… ${textoPiezas(cargadas.length)} hasta ahora`);
+        clearTimeout(reloj);
+        reloj = setTimeout(() => mio.abort(TIEMPO), 15000);
       }
-      // Una API anterior a #672 no manda `tallas` ni filtra: sin ella no se muestran filtros que no hacen nada.
-      if (reiniciar && filtros) { filtros.hidden = !Array.isArray(data.tallas); if (!filtros.hidden) pintarTallas(data.tallas); }
-      if (reiniciar) { pintar(); pintarTitulo(); }
-      siguiente = data.siguiente || null;
-      if (fantasma) grid.replaceChildren();
-      if (filtros) { filtros.inert = false; filtros.classList.remove("is-reserved"); }
-      // Sin filtros, la primera página abre con las que tienen recorte y cierra con las del anaquel: son las mismas 24, solo cambia su orden.
-      const lugar = (p) => (enPortada.has(p.codigo) ? 2 : p.recorte ? 0 : 1);
-      const piezas = reiniciar && sinFiltrar() ? [...data.piezas].sort((a, b) => lugar(a) - lugar(b)) : data.piezas;
-      grid.append(...piezas.map(tarjeta));
-      if (deseada) {   // Issue #590: solo coincidencia exacta; si no está, queda el mensaje de búsqueda vacía
-        const pieza = data.piezas.find((x) => x.codigo === deseada);
-        deseada = "";
-        if (pieza) abrirVisor(pieza, null, null);
-      }
-      more.hidden = !data.hay_mas;
-      total = Number(data.total) || 0;
-      if (dialog && dialog.open) pintarNav();
-      const mensaje = grid.children.length ? ""
-        : busqueda
-          ? `No encontramos piezas para «${busqueda}»${hayFiltros() ? " con esos filtros" : ""}. Prueba otra palabra o pregunta por WhatsApp.`
-          : hayFiltros()
-            ? "No hay piezas con esos filtros. Quita alguno para ver más."
-            : "Por ahora no hay piezas en esta categoría. Prueba otra o pregunta por WhatsApp.";
-      decirEstado(mensaje || textoPiezas(total || grid.children.length), mensaje && vacio ? "sr-only" : "");
-      pintarVacio(mensaje);
+      terminar();
     } catch (error) {
+      if (mio.signal.aborted && mio.signal.reason === DETENER) { if (sinRejilla) grid.replaceChildren(); hayMas = true; avisoLocal(); terminar(); return; }
       if (mio.signal.aborted && mio.signal.reason !== TIEMPO) return;   // otra búsqueda la reemplazó
-      if (fantasma) { grid.replaceChildren(); if (filtros) filtros.hidden = true; }
+      if (sinRejilla) grid.replaceChildren();
+      if (fantasma && filtros) { filtros.inert = false; filtros.classList.remove("is-reserved"); if (!cargado) filtros.hidden = true; }
       decirEstado("");
       if (!cargado) {
-        chips.hidden = true;
+        if (controles) controles.hidden = true;
         if (searchForm) searchForm.hidden = true;
       }
-      if (!grid.children.length) fallback.hidden = false;
+      more.textContent = local ? "Seguir buscando" : "Ver más";
+      if (!grid.children.length) { fallback.hidden = false; more.hidden = true; if (avance) avance.hidden = true; }
       else { more.hidden = false; status.textContent = "No pudimos cargar más piezas. Intenta de nuevo."; }
     } finally {
       clearTimeout(reloj);
-      if (controller === mio) root.removeAttribute("aria-busy");
+      if (controller === mio) { root.removeAttribute("aria-busy"); recorriendo = false; }
+    }
+    // Cómo queda la lista: el conteo, el botón y, si no hay nada, la salida.
+    function terminar() {
+      totalSeguro = !local || !hayMas;
+      if (local && !hayMas) total = cargadas.length;
+      if (!local && avance) avance.hidden = true;
+      more.hidden = !hayMas;
+      more.textContent = local ? "Seguir buscando" : "Ver más";
+      if (dialog && dialog.open) pintarNav();
+      const mensaje = grid.children.length ? ""
+        : local && hayMas
+          ? `Todavía no aparece ninguna entre las ${revisadas.toLocaleString("es-MX")} piezas más nuevas. Puedes seguir buscando.`
+          : busqueda
+            ? `No encontramos piezas para «${busqueda}»${hayFiltros() ? " con esos filtros" : ""}. Prueba otra palabra o pregunta por WhatsApp.`
+            : hayFiltros()
+              ? "No hay piezas con esos filtros. Quita alguno para ver más."
+              : "Por ahora no hay piezas en esta categoría. Prueba otra o pregunta por WhatsApp.";
+      decirEstado(mensaje || (totalSeguro ? textoPiezas(total || grid.children.length) : `${textoPiezas(cargadas.length)} hasta ahora`), mensaje && vacio ? "sr-only" : "");
+      pintarVacio(mensaje);
     }
   }
 
@@ -1461,11 +1856,17 @@
   const irACatalogo = () => {
     if (root && typeof root.scrollIntoView === "function") root.scrollIntoView({ behavior: "smooth", block: "start" });
   };
-  for (const a of docAll("[data-cat-jump]")) a.addEventListener("click", (ev) => {
+  const bandaDe = (centavos) => BANDAS.findIndex(([, v]) => v === centavos);
+  const VER = {
+    semana: (f) => { f.dias = true; }, mitad: (f) => { f.mitad = true; }, ultima: (f) => { f.ultima = true; },
+    50: (f) => { f.banda = bandaDe(50_00); }, cien: (f) => { f.banda = bandaDe(100_00); }, 150: (f) => { f.banda = bandaDe(150_00); }, 200: (f) => { f.banda = bandaDe(200_00); },
+  };
+  for (const a of docAll("[data-cat-jump], [data-ver], [data-tienda]")) a.addEventListener("click", (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return;   // abrir en otra pestaña sigue funcionando
     ev.preventDefault();
-    aplicar(() => irACategoria(a.getAttribute("data-cat-jump"), a.hasAttribute("data-calzado")));
-    irACatalogo();
+    const { catJump, ver, tienda } = a.dataset;
+    const poner = catJump ? (f) => irACategoria(catJump, "calzado" in a.dataset, f) : ver ? VER[ver] : (f) => { f.tienda = tienda; };
+    if (a.closest("dialog")) verDesdeHoja(poner); else verSolo(poner);
   });
 
   // ---- Buscador global en cabecera con sugerencias en vivo (Issue #1008) ----
@@ -1511,8 +1912,8 @@
           for (const [clave, nombre, calzado] of cats) {
             const b = el("button", "suggest-cat");
             b.type = "button";
-            b.append(el("span", "", `Ir a ${nombre}`));
-            b.addEventListener("click", () => { cerrarSug(); aplicar(() => irACategoria(clave, calzado)); irACatalogo(); });
+            conIconos(b, icono("explore", 20), el("span", "", `Ir a ${nombre}`));
+            b.addEventListener("click", () => { cerrarSug(); verSolo((f) => irACategoria(clave, calzado, f)); });
             nodos.push(b);
           }
           for (const p of piezas) {
@@ -1522,9 +1923,9 @@
             img.alt = "";
             img.src = /^https?:\/\//.test(p.recorte || "") ? p.recorte : (p.foto || "");
             const meta = el("span", "suggest-meta");
-            meta.append(el("strong", "", p.nombre === "Ropa" ? "Ropa americana" : p.nombre), el("small", "", [p.marca, p.codigo].filter(Boolean).join(" · ")));
+            meta.append(el("strong", "", nombreDe(p)), el("small", "", [p.marca, p.codigo].filter(Boolean).join(" · ")));
             b.append(img, meta, el("span", "suggest-price", precio(p.precio)));
-            b.addEventListener("click", () => { cerrarSug(); abrirVisor(p, b, img); });
+            b.addEventListener("click", () => { cerrarSug(); abrirVisor(p, hInput, img); });   // la lista ya no está: el foco vuelve al buscador
             nodos.push(b);
           }
           if (!nodos.length) {
@@ -1540,45 +1941,33 @@
       });
       if (typeof document.addEventListener === "function") {
         document.addEventListener("click", (ev) => { if (hForm.contains && !hForm.contains(ev.target)) cerrarSug(); });
+        hForm.addEventListener("focusout", (ev) => { if (ev.relatedTarget && !hForm.contains(ev.relatedTarget)) cerrarSug(); });
+        // Flechas para recorrer las sugerencias; Esc las cierra y regresa al buscador.
+        hForm.addEventListener("keydown", (ev) => {
+          if (hSuggest.hidden) return;
+          if (ev.key === "Escape") { ev.preventDefault(); cerrarSug(); hInput.focus(); return; }
+          if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+          ev.preventDefault();
+          const filas = [...hSuggest.querySelectorAll("button")];
+          (filas[filas.indexOf(document.activeElement) + (ev.key === "ArrowUp" ? -1 : 1)] || hInput).focus();
+        });
       }
     }
   }
 
-  // «Calzado» solo entra a la fila cuando la API clasifica; con una anterior la fila queda como siempre.
-  for (const [clave, nombre, calzado] of CATEGORIAS.flatMap(([k, n]) => (k === "ropa" ? [[k, n, false], [k, "Calzado", true]] : [[k, n, false]]))) {
-    const chip = el("button", "chip", CORTOS[clave] || nombre);
-    chip.type = "button";
-    chip.setAttribute("aria-pressed", String(esCategoria(clave, calzado)));
-    chip.addEventListener("click", () => {
-      if (esCategoria(clave, calzado)) return;
-      const cambiar = () => aplicar(() => irACategoria(clave, calzado));   // las tallas dependen de la categoría
-      if (conMorph) document.startViewTransition(cambiar); else cambiar();
-    });
-    chipsCategoria.push([clave, chip, calzado]);
-    if (!calzado) chips.append(chip);
-  }
-  let filaClasificada = false;
-  function ponerCategorias() {
-    if (filaClasificada === Boolean(clasifica)) return;
-    filaClasificada = Boolean(clasifica);
-    chips.replaceChildren(...chipsCategoria.filter(([, , calzado]) => filaClasificada || !calzado).map(([, chip]) => chip));
-    chipsCategoria.find(([k, , calzado]) => k === "ropa" && !calzado)[1].textContent = filaClasificada ? "Ropa" : "Ropa y calzado";
-  }
-  // Un filtro de precio a la vez; tocar el activo lo quita. «Llegó esta semana» se combina con todo.
-  function chipFiltro(texto, activo, cambio, fila = chipsFiltros, clase = "chip") {
-    const chip = el("button", clase, texto);
+  // Para quién y la talla son botones a la vista.
+  function chipFiltro(texto, activo, cambio, fila) {
+    const chip = el("button", "chip", texto);
     chip.type = "button";
     chip.setAttribute("aria-pressed", String(activo()));
     chip.addEventListener("click", () => aplicar(cambio));
     chipsExtra.push([activo, chip]);
     if (fila) fila.append(chip);
   }
-  chipFiltro("Llegó esta semana", () => elegido.dias, () => { elegido.dias = !elegido.dias; });
-  BANDAS.forEach(([, , rotulo], i) => chipFiltro(rotulo, () => elegido.banda === i, () => { elegido.banda = elegido.banda === i ? -1 : i; }, chipsFiltros, "chip chip-precio"));
   // Para quién: una sola; tocar la elegida la quita.
   for (const [clave, nombre] of PARA) chipFiltro(nombre, () => elegido.para === clave, () => { elegido.para = elegido.para === clave ? "" : clave; elegido.talla = ""; }, chipsPara);
   if (tallaSelect) tallaSelect.addEventListener("change", () => aplicar(() => { elegido.talla = tallaSelect.value; }));
-  more.addEventListener("click", () => cargar(false));
+  more.addEventListener("click", () => { if (recorriendo && controller) controller.abort(DETENER); else cargar(false); });
   if (vacio) vacio.querySelector(".catalog-empty-all").addEventListener("click", () => { limpiarTodo(); enfocarTitulo(); });
   // Safari de iPhone solo pinta :active si hay un oyente de toque.
   if (typeof document.addEventListener === "function") document.addEventListener("touchstart", () => {}, { passive: true });
@@ -1588,20 +1977,37 @@
     searchInput.value = deseada;
     if (clearBtn) clearBtn.hidden = false;
   } else deseada = "";
-  if (anaquel) anaquelListo = pintarAnaquel();
+  if (V && seccionVitrina) {
+    carrusel = V.carrusel(seccionVitrina);
+    // Promos (#1200, #1306): cada fila vigente de .promo-ledger va a la franja, al carrusel y a la hoja «Promos» (vitrina.js), esté en el HTML
+    // o la agregue otro script después (#777).
+    const filasDePromo = document.querySelector(".promo-ledger");
+    for (const fila of docAll(".promo-ledger .promo-row")) if (!promoVigente(fila.getAttribute("data-desde"), fila.getAttribute("data-hasta"))) fila.remove();
+    const pintarPromos = () => {
+      V.pintarPromos(docAll(".promo-ledger .promo-row").map(V.promoDeFila).filter((p) => promoVigente(p.desde, p.hasta)));
+      carrusel.actualizar();
+    };
+    pintarPromos();
+    if (filasDePromo && typeof MutationObserver === "function") new MutationObserver(pintarPromos).observe(filasDePromo, { childList: true });
+    // «Ver ropa y calzado →»: a un filtro de esta misma página se llega sin recargarla.
+    porId("promo-tarjetas")?.addEventListener("click", (ev) => {
+      const a = ev.target.closest("a");
+      if (!a || ev.ctrlKey || ev.metaKey || ev.shiftKey || a.hash !== "#catalogo" || a.origin !== location.origin || a.pathname !== location.pathname) return;
+      ev.preventDefault();
+      verDesdeHoja((f) => Object.assign(f, filtrosDeUrl(a.search), localesDeUrl(a.search)));
+    });
+    portadaLista = pintarVitrina();
+  }
+  pintarBarra();
   cargar(true);
   // Quien llega por un enlace con filtros ve sus resultados, no la portada.
   if ((elegido.categoria || hayFiltros()) && !location.hash && typeof root.scrollIntoView === "function") root.scrollIntoView({ block: "start", behavior: "instant" });
-  const nuevas = typeof document.getElementById === "function" ? document.getElementById("piezas-nuevas") : null;
-  if (nuevas) pintarNuevas(nuevas);
 
-  // ---- Interfaz de portada (hojas, Guardados, sucursales, PROMOS y tarjeta de socio) ----
+  // ---- Interfaz de portada (hojas, Guardados, sucursales y tarjeta de socio) ----
   if (typeof document !== "undefined" && typeof document.getElementById === "function") {
     const pieceSaveBtn = document.getElementById("piece-save-btn");
-    if (pieceSaveBtn) pieceSaveBtn.addEventListener("click", () => { if (actual) toggleGuardado(actual.codigo); });
+    if (pieceSaveBtn) pieceSaveBtn.addEventListener("click", () => { if (actual) toggleGuardado(actual.codigo, pieceSaveBtn); });
 
-    // Hojas modales con restauración de foco al disparador
-    let sheetTrigger = null;
     const sheetGuardados = document.getElementById("sheet-guardados");
     async function cargarGuardados() {
       const list = document.getElementById("saved-list");
@@ -1619,66 +2025,40 @@
       list.replaceChildren(...guardados.map((codigo) => {
         const p = r.disponibles.find((x) => x.codigo === codigo);
         const vendida = r.vendidas.includes(codigo);
-        const li = el("li", "saved-item");
-        const thumb = el("span", "saved-thumb");
-        if (p && /^https?:\/\//.test(p.foto || "")) {
-          const im = new Image();
-          im.alt = ""; im.loading = "lazy"; im.decoding = "async";
-          im.src = p.foto;
-          thumb.append(im);
-        }
-        const info = el("div", "saved-data");
-        info.append(
-          el("strong", "", p ? (p.nombre === "Ropa" ? "Ropa americana" : p.nombre) : codigo),
-          el("p", "saved-price", vendida ? "Se vendió" : p ? precio(p.precio) : "No pudimos revisarla")
-        );
-        const acts = el("div", "saved-actions");
-        if (p) {
-          const ver = el("button", "sheet-close", "Ver");
-          ver.type = "button";
-          ver.addEventListener("click", () => {
-            sheetGuardados.close();
-            abrirVisor(p, sheetTrigger);
-          });
-          acts.append(ver);
-        }
-        const quitar = el("button", "sheet-close", "Quitar");
+        const li = el("li", "linea");
+        const nombre = p ? nombreDe(p) : codigo;
+        const datos = el(p ? "button" : "div", "linea-datos");
+        datos.append(el("span", "linea-nombre", nombre), el("strong", "", vendida ? "Se vendió" : p ? precio(p.precio) : "No pudimos revisarla"));
+        if (p) { datos.type = "button"; datos.addEventListener("click", () => abrirVisor(p, datos)); }
+        const quitar = el("button", "cart-remove");
         quitar.type = "button";
-        quitar.setAttribute("aria-label", `Quitar ${p ? p.nombre : codigo} de Guardados`);
+        quitar.setAttribute("aria-label", `Quitar ${nombre} de Guardados`);
+        conIconos(quitar, icono("close", 20));
         quitar.addEventListener("click", () => {
           toggleGuardado(codigo);
-          cargarGuardados();
+          li.remove();
+          empty.hidden = guardados.length > 0;
+          (list.querySelector(".cart-remove") || sheetGuardados.querySelector("[data-close-sheet]")).focus();
         });
-        acts.append(quitar);
-        li.append(thumb, info, acts);
+        li.append(...[miniatura(p), datos, p && botonAgregar(p), quitar].filter(Boolean));
         return li;
       }));
     }
 
-    function openSheet(id, trigger) {
-      if (trigger && trigger.closest && trigger.closest("dialog")) trigger = null;   // al cerrar esa hoja el foco vuelve a quien la abrió
-      for (const d of docAll("dialog[open]")) {
-        if (typeof d.close === "function") d.close();
-      }
-      const d = document.getElementById(id);
-      if (!d || typeof d.showModal !== "function") return;
-      sheetTrigger = trigger && typeof trigger.focus === "function" ? trigger : (document.activeElement && typeof document.activeElement.focus === "function" ? document.activeElement : null);
-      d.showModal();
-      if (id === "sheet-guardados") cargarGuardados();
-      if (id === "sheet-tiendas") pintarEstados();
-    }
+    const alAbrir = { "sheet-guardados": cargarGuardados, "sheet-tiendas": pintarEstados, "sheet-explorar": pintarExplorar };
+    if (typeof document.addEventListener === "function") document.addEventListener("dolaron:hoja", (ev) => alAbrir[ev.detail.id]?.());
     for (const d of docAll(".sheet-dialog")) {
       if (d === cartDialog) continue;
       d.addEventListener("click", (ev) => { if (ev.target === d) d.close(); });
       d.addEventListener("close", () => {
-        if (sheetTrigger && typeof sheetTrigger.focus === "function" && !document.querySelector("dialog[open]")) {
-          sheetTrigger.focus({ preventScroll: true });
-          sheetTrigger = null;
+        if (hojaFocoAnterior && typeof hojaFocoAnterior.focus === "function" && !document.querySelector("dialog[open]")) {
+          hojaFocoAnterior.focus({ preventScroll: true });
+          hojaFocoAnterior = null;
         }
       });
     }
     for (const btn of docAll("[data-open-sheet]")) {
-      btn.addEventListener("click", () => openSheet(btn.getAttribute("data-open-sheet"), btn));
+      btn.addEventListener("click", () => abrirHoja(btn.getAttribute("data-open-sheet"), btn));
     }
     for (const btn of docAll("[data-close-sheet]")) {
       btn.addEventListener("click", () => {
@@ -1695,30 +2075,113 @@
       });
     }
 
-    // Barra inferior móvil
-    const marcarPestana = (btn) => {
-      for (const t of docAll(".bottom-tab")) t.classList.remove("is-active");
-      if (btn) btn.classList.add("is-active");
-    };
-    // «close» no burbujea: en captura se oye el de cualquier hoja, y sin ninguna abierta se vuelve a «Explorar».
-    if (typeof document.addEventListener === "function") document.addEventListener("close", () => {
-      if (!document.querySelector("dialog[open]")) marcarPestana(document.querySelector('[data-bottom="explorar"]'));
-    }, true);
-    for (const btn of docAll("[data-bottom]")) {
-      btn.addEventListener("click", () => {
-        marcarPestana(btn);
-        const act = btn.getAttribute("data-bottom");
-        if (act === "explorar") {
-          for (const d of docAll("dialog[open]")) d.close();
-          irACatalogo();
-        } else if (act === "guardados") openSheet("sheet-guardados", btn);
-        else if (act === "tiendas") openSheet("sheet-tiendas", btn);
-        else if (act === "ayuda") openSheet("sheet-ayuda", btn);
-      });
+    // Explorar: lo visto en esta visita y cuántas piezas hay, con lo que ya se sabe. No consulta nada.
+    function pintarExplorar() {
+      const caja = porId("vistos");
+      caja.hidden = !vistas.length;
+      porId("vistos-fila").replaceChildren(...vistas.map((p) => piezaDeCarril(p)));
+      porId("explorar-todo").textContent = totalTodo ? `Ver las ${textoPiezas(totalTodo)}` : "Ver todas las piezas";
     }
+    porId("explorar-todo")?.addEventListener("click", () => verDesdeHoja(() => {}));
 
-    // Sucursales: estado según la hora de la tienda (se recalcula cada vez que se pinta) y pestañas móviles
-    let hojaSucursal = "soledad";
+    // Filtrar: se arma un borrador y nada cambia hasta «Ver piezas». El número sale de la consulta real, y esa respuesta es la que se pinta al aceptar.
+    const facetas = porId("facetas"), botonAplicar = porId("filtros-aplicar");
+    let borrador = null, tallasBorrador = [], relojConteo = 0, conteo = null;
+    const claveDe = (f) => { const p = consulta(f, busqueda); p.set("tallas", "1"); return p.toString(); };
+    function pintarFacetas() {
+      const ropa = ropaClasificada(borrador);
+      const claves = ["categoria", "precio", "tienda", "seleccion", ...(ropa ? ["para"] : []), ...((ropa ? borrador.para : borrador.categoria) && (tallasBorrador.length || borrador.talla) ? ["talla"] : [])];
+      const enfocada = facetas.contains(document.activeElement) ? document.activeElement.dataset.faceta : "";
+      facetas.replaceChildren(...claves.map((clave) => {
+        const caja = el("label", `faceta faceta-${clave}`), select = el("select");
+        select.dataset.faceta = clave;
+        llenarFaceta(select, clave, borrador, "Cualquiera", tallasBorrador);
+        select.addEventListener("change", () => { FACETAS[clave].poner(borrador, select.value); if (clave === "categoria" || clave === "para") tallasBorrador = []; pintarFacetas(); contar(); });
+        caja.append(el("span", "", FACETAS[clave].rotulo), select);
+        return caja;
+      }));
+      if (enfocada) facetas.querySelector(`[data-faceta="${enfocada}"]`)?.focus({ preventScroll: true });
+    }
+    function decirConteo(n) {
+      botonAplicar.disabled = n === 0;
+      botonAplicar.textContent = n === undefined ? "Ver piezas" : n ? `Ver ${textoPiezas(n)}` : "Sin resultados";
+    }
+    function contar(espera = 300) {
+      clearTimeout(relojConteo);
+      if (conteo) conteo.abort();
+      const f = { ...borrador }, clave = claveDe(f);
+      const mio = (conteo = new AbortController());
+      decirConteo();
+      relojConteo = setTimeout(async () => {
+        try {
+          const r = await fetch(`${base}/api/catalogo?${clave}`, { signal: mio.signal, headers: { accept: "application/json" } });
+          const data = await r.json();
+          if (!r.ok || mio.signal.aborted || !Array.isArray(data.piezas)) return;
+          adelanto = { clave, data };
+          tallasBorrador = Array.isArray(data.tallas) ? data.tallas : [];
+          pintarFacetas();
+          decirConteo(hayLocales(f) ? undefined : Number(data.total) || 0);   // con tienda, mitad de precio o última pieza no se sabe cuántas son
+        } catch {}
+      }, espera);
+    }
+    for (const b of docAll("[data-abrir-filtros]")) b.addEventListener("click", () => {
+      borrador = { ...elegido };
+      tallasBorrador = tallasDe === claveTallas() ? tallasAhora : [];
+      pintarFacetas();
+      decirConteo(cargado && totalSeguro ? total : undefined);   // lo que ya se está viendo: sin otra consulta
+      abrirHoja("sheet-filtros", b);
+    });
+    const aceptarFiltros = (poner) => {
+      clearTimeout(relojConteo);
+      if (conteo) conteo.abort();
+      hojaFocoAnterior = null;
+      aplicar(poner);
+      cerrarOtras();
+      irACatalogo();
+      titulo?.focus?.({ preventScroll: true });
+    };
+    botonAplicar?.addEventListener("click", () => aceptarFiltros(() => Object.assign(elegido, borrador)));
+    porId("filtros-limpiar")?.addEventListener("click", () => aceptarFiltros(() => { quitarBusqueda(); quitarFiltros(); }));
+    // Al pasar la barra del catálogo, el botón «Filtrar» queda en la cabecera fija.
+    const barra = porId("barra-catalogo"), cabecera = porId("masthead");
+    if (barra && cabecera && typeof IntersectionObserver === "function") new IntersectionObserver(([e]) => cabecera.classList.toggle("sin-barra", e.boundingClientRect.bottom < 0 && !e.isIntersecting)).observe(barra);
+
+    // Inicio (logo y barra inferior): lo de siempre, sin filtros, desde arriba y en el primer cartel.
+    function irAInicio() {
+      focoAnterior = cartFocoAnterior = hojaFocoAnterior = null;
+      cerrarOtras();
+      if (!sinFiltrar()) limpiarTodo();
+      carrusel?.inicio();
+      scrollTo({ top: 0, behavior: typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    }
+    for (const a of docAll("[data-inicio]")) a.addEventListener("click", (ev) => {
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+      ev.preventDefault();
+      irAInicio();
+    });
+
+    // Barra inferior móvil: marca la hoja abierta; sin ninguna, se está en Inicio.
+    const HOJA_DE = { explorar: "sheet-explorar", guardados: "sheet-guardados", tiendas: "sheet-tiendas", carrito: "cart-dialog" };
+    function marcarPestana() {
+      for (const t of docAll("[data-bottom]")) {
+        const id = HOJA_DE[t.dataset.bottom];
+        const aqui = id ? Boolean(porId(id)?.open) : !document.querySelector("dialog[open]");
+        if (aqui) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
+      }
+    }
+    // «close» no burbujea: en captura se oye el de cualquier hoja.
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("close", marcarPestana, true);
+      document.addEventListener("dolaron:hoja", marcarPestana);
+    }
+    for (const btn of docAll("[data-bottom]")) btn.addEventListener("click", () => {
+      const cual = btn.dataset.bottom;
+      if (cual === "inicio") irAInicio();
+      else if (cual !== "carrito") abrirHoja(HOJA_DE[cual], btn);   // el carrito lo abre [data-open-cart]
+      marcarPestana();
+    });
+
+    // Sucursales: estado según la hora de la tienda (se recalcula cada vez que se pinta), en la sección, en la hoja y en las pestañas móviles
     function pintarEstado(pill, key) {
       if (!pill) return;
       const estado = estadoSucursal(key);
@@ -1739,11 +2202,9 @@
           dot.hidden = !estado;
           dot.classList.toggle("closed", Boolean(estado) && !estado.abierta);
         }
-        pintarEstado(document.querySelector(`[data-branch-status="${k}"]`), k);
-        pintarFiestas(document.querySelector(`[data-fiestas="${k}"]`), avisoFiestas(k));
+        for (const pill of docAll(`[data-branch-status="${k}"]`)) pintarEstado(pill, k);
+        for (const nodo of docAll(`[data-fiestas="${k}"]`)) pintarFiestas(nodo, avisoFiestas(k));
       }
-      pintarEstado(document.getElementById("store-status-pill"), hojaSucursal);
-      pintarFiestas(document.getElementById("store-fiestas"), avisoFiestas(hojaSucursal));
       pintarFiestas(document.getElementById("envio-fiestas"), enFiestas() ? "No hay salida el 25 de diciembre ni el 1 de enero." : "");
     }
     if (typeof setInterval === "function") setInterval(pintarEstados, 60_000);
@@ -1765,50 +2226,7 @@
     if (mobileStoreMQ && typeof mobileStoreMQ.addEventListener === "function") mobileStoreMQ.addEventListener("change", syncInlineBranches);
     syncInlineBranches();
 
-    function renderSheetBranch(key) {
-      const s = SUCURSALES[key];
-      if (!s) return;
-      for (const tab of docAll("[data-branch]")) tab.setAttribute("aria-selected", String(tab.getAttribute("data-branch") === key));
-      const img = document.getElementById("store-img");
-      if (img) { img.src = s.img; img.alt = s.logo; img.parentElement.classList.toggle("con-foto", !!s.foto); }
-      const setTxt = (id, v) => { const n = document.getElementById(id); if (n) n.textContent = v; };
-      setTxt("store-name", s.name);
-      setTxt("store-addr", s.addr);
-      setTxt("store-ref", s.ref);
-      setTxt("store-hours", s.hours);
-      const maps = document.getElementById("store-maps");
-      if (maps) maps.href = s.maps;
-      const grp = document.getElementById("store-group");
-      if (grp) grp.href = s.wa;
-      hojaSucursal = key;
-      pintarEstados();
-    }
-    for (const tab of docAll("[data-branch]")) tab.addEventListener("click", () => renderSheetBranch(tab.getAttribute("data-branch")));
-    renderSheetBranch("soledad");
-
-    // Cajón PROMOS: <dialog> nativo (foco atrapado, Escape y fondo)
-    const promosTab = document.getElementById("promos-tab");
-    const promosDrawer = document.getElementById("promos-drawer");
-    if (promosTab && promosDrawer) {
-      for (const fila of docAll(".promo-row")) if (!promoVigente(fila.getAttribute("data-desde"), fila.getAttribute("data-hasta"))) fila.remove();
-      const promo = promosDrawer.querySelector(".promo-row");
-      const abrirPromos = () => { promosDrawer.showModal(); promosTab.setAttribute("aria-expanded", "true"); };
-      promosTab.hidden = !promo;
-      promosTab.addEventListener("click", abrirPromos);
-      // Con una promo vigente, la franja superior deja el envío y la anuncia: título y último día («27 dic», corto para que quepa en celular); al tocarla abre el cajón.
-      const franjaPromo = document.getElementById("strip-promo");
-      if (promo && franjaPromo) {
-        const [, mes, dia] = promo.getAttribute("data-hasta").split("-");
-        document.getElementById("strip-promo-titulo").textContent = promo.querySelector("h3")?.textContent || "Promo";
-        document.getElementById("strip-promo-hasta").textContent = `hasta el ${Number(dia)} ${MESES[Number(mes) - 1].slice(0, 3)}`;
-        franjaPromo.addEventListener("click", abrirPromos);
-        franjaPromo.hidden = false;
-        document.getElementById("strip-envio").hidden = true;
-      }
-      promosDrawer.addEventListener("close", () => promosTab.setAttribute("aria-expanded", "false"));
-      promosDrawer.addEventListener("click", (ev) => { if (ev.target === promosDrawer) promosDrawer.close(); });
-      document.getElementById("promos-close")?.addEventListener("click", () => promosDrawer.close());
-    }
+    pintarEstados();
 
     // Acordeón de beneficios de Dolarones + brillo de la tarjeta (entrar y el saldo viven en socio.js)
     const dolAcc = document.getElementById("dolarones-accordion");

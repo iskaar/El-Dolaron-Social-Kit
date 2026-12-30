@@ -180,6 +180,27 @@ def check_mayoreo_page(errors):
         errors.append("mayoreo: noindex and sitemap.xml must change together")
 
 
+def check_ticket_page(errors):
+    """Issue #1316: /pedido/<clave> (site/src/worker.mjs) sirve pedido.html: rutas absolutas, sin índice, Referer ni terceros."""
+    html = (PUBLIC / "pedido.html").read_text(encoding="utf-8")
+    page = Page()
+    page.feed(html)
+    if page.language not in {"es", "es-MX"}:
+        errors.append("pedido: expected Spanish lang")
+    for meta in ('name="robots" content="noindex"', 'name="referrer" content="no-referrer"'):
+        if meta not in html:
+            errors.append(f"pedido: missing <meta {meta}>")
+    for reference in page.references:
+        if reference.startswith("#"):
+            continue
+        if not reference.startswith("/") or reference.startswith("//"):
+            errors.append(f"pedido: reference must be a same-site absolute path: {reference}")
+        elif reference != "/" and not (PUBLIC / unquote(urlsplit(reference).path.lstrip("/"))).is_file():
+            errors.append(f"pedido: missing local reference {reference}")
+    if "https://eldolaron.com/pedido" in (PUBLIC / "sitemap.xml").read_text(encoding="utf-8"):
+        errors.append("pedido must not be in sitemap.xml")
+
+
 def main():
     page = Page()
     page.feed((PUBLIC / "index.html").read_text(encoding="utf-8"))
@@ -193,6 +214,7 @@ def main():
         errors.append("Expected Spanish lang and exactly one h1")
     if re.search(r"\[[^\]]+\]", "".join(page.text)):
         errors.append("Unfilled bracket placeholder in page text")
+    check_ticket_page(errors)
     for reference in page.references:
         url = urlsplit(reference)
         if not url.scheme and not url.netloc:
@@ -201,7 +223,13 @@ def main():
                 errors.append(f"Reference escapes public directory: {reference}")
             elif url.path and not path.is_file():
                 errors.append(f"Missing local reference: {reference}")
-            if url.fragment and url.fragment not in page.ids:
+            # Con ruta, el ancla es de la otra página (#1316: el aviso de privacidad de las compras en línea).
+            ids = page.ids
+            if url.path and path.is_file() and path.suffix == ".html":
+                destino = Page()
+                destino.feed(path.read_text(encoding="utf-8"))
+                ids = destino.ids
+            if url.fragment and url.fragment not in ids:
                 errors.append(f"Missing fragment: {reference}")
     for link in EXPECTED_LINKS - set(page.references):
         errors.append(f"Missing expected link: {link}")
@@ -213,15 +241,19 @@ def main():
     image = re.search(r'property="og:image" content="https://eldolaron.com/([^"]+)"', html)
     if not image or not (PUBLIC / image.group(1)).is_file():
         errors.append("Missing or unpublished og:image")
-    css = (PUBLIC / "styles.css").read_text(encoding="utf-8")
-    for reference in re.findall(r"url\(['\"]?([^)'\"]+)", css):
-        # url(#id) apunta a un filtro SVG del propio HTML, no a un archivo.
-        if not urlsplit(reference).scheme and not reference.startswith("#") and not (PUBLIC / reference).is_file():
-            errors.append(f"Missing CSS reference: {reference}")
-    # Issue #1022: un carrusel sin position deja que un .sr-only (absolute) escape del recorte y ensanche la página.
-    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
-        if "overflow-x: auto" in body and "position:" not in body:
-            errors.append(f"styles.css: carrusel sin position (Issue #1022): {' '.join(selector.split())}")
+    for hoja in ("styles.css", "tienda.css"):
+        css = (PUBLIC / hoja).read_text(encoding="utf-8")
+        for reference in re.findall(r"url\(['\"]?([^)'\"]+)", css):
+            # url(#id) apunta a un filtro SVG del propio HTML, no a un archivo.
+            if not urlsplit(reference).scheme and not reference.startswith("#") and not (PUBLIC / reference).is_file():
+                errors.append(f"Missing CSS reference: {reference}")
+        # Issue #1022: un carrusel sin position deja que un .sr-only (absolute) escape del recorte y ensanche la página.
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            if "overflow-x: auto" in body and "position:" not in body:
+                errors.append(f"{hoja}: carrusel sin position (Issue #1022): {' '.join(selector.split())}")
+            # Issue #1314: Safari toma la base 0 % de «flex: 1» como 0 px dentro de un <dialog> sin altura fija y la ventana no se ve.
+            if re.search(r"\.(sheet|piece)-box\b", selector) and re.search(r"flex:\s*1\s*(;|$)", body):
+                errors.append(f"{hoja}: ventana con base 0 %, usa flex: 1 1 auto (Issue #1314): {' '.join(selector.split())}")
     if errors:
         print("\n".join(f"- {error}" for error in errors))
         return 1

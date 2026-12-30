@@ -62,6 +62,7 @@ Hoy nadie puede pagarle a El Dolarón sin que una persona revise un comprobante.
 
 ### 6.1 El cliente
 
+0. **Dónde ocurre (#1316, Isaac 29/12/2026).** Quien compra en eldolaron.com se queda en eldolaron.com: la hoja, el formulario, «Pedidos por pagar» y el ticket son los de abajo, con los mismos módulos del portal (`apartar.js`, `pedidos-por-pagar.js` y `ticket-cliente.js`, copias idénticas que el CI compara) y la misma API. Solo sale a la página de Mercado Pago y regresa a `https://eldolaron.com/pedido/<clave>`. Lo prende `COMPRA_EN_SITIO` en `app/wrangler.jsonc`; sin ella, el sitio manda al portal como antes. Apartar con $100 por transferencia es de socios y sigue en el portal.
 1. En la ficha o el carrito toca «Comprar ya» y llega al **resumen** de siempre (piezas, total, recoger o envío). Debajo hay dos formas de cerrar:
    - **«Pagar $TOTAL con tarjeta»**: para cualquiera, con o sin sesión.
    - **«Apartar con $100 (transferencia)»**: solo socios, como hoy. Al invitado se le ofrece registrarse o WhatsApp, como hoy.
@@ -166,7 +167,7 @@ Lo que sigue es [CÓDIGO] más recomendaciones; lo marcado **[A CRITERIO]** lo d
 | Correo | `avisos.ts`, binding `CORREO` | Correos al cliente: pago recibido, pedido confirmado (solo si aún no está listo), pedido listo (con enlace al ticket y el QR), pieza faltante / reembolso. **Primero una prueba** de entrega a direcciones externas en sandbox: si no entrega, se detiene y se le pregunta a Isaac (otro proveedor es un servicio nuevo). Respaldo que no depende del correo: la página del ticket siempre dice el estado, y cada aviso a la tienda sobre un pedido en línea trae el teléfono del cliente para escribirle por WhatsApp. Texto plano o HTML sencillo; el QR vive en la página del ticket (el correo enlaza a ella) **[A CRITERIO]** si además va como imagen. |
 | QR en el navegador y lector de QR | `public/vendor/qrcode-generator.js`, `lector.js`, `camara.js` | Dibujar el QR del ticket y leerlo en Pedidos. |
 | Avisos y push a tienda y gerencia | `avisos-pedidos.ts`, `avisos.ts`, `push.ts` | Los avisos de 6.2. |
-| Resumen de un paso, carrito, `?carrito=` desde el sitio | `app/public/apartar.js`, `carrito.js`, `portal.js`; `site/public/catalogo.js` | El resumen gana el botón de tarjeta y el formulario del invitado. El sitio sigue mandando al portal; solo cambia el texto si hace falta. |
+| Resumen de un paso, carrito, `?carrito=` desde el sitio | `app/public/apartar.js`, `carrito.js`, `portal.js`; `site/public/catalogo.js` | El resumen gana el botón de tarjeta y el formulario del invitado. El sitio mandaba al portal; desde #1316 compra ahí mismo (ver 6.1, punto 0). |
 | Pausar Mercado Libre al apartar | `conciliarSeguro` | Ya ocurre dentro de `crearPedidoDe`. |
 
 **Datos nuevos (una migración aditiva).** Una tabla para el pago en línea de cada pedido: pedido, clave del ticket (o su hash), correo, dirección de envío, id de la preferencia, id del pago de Mercado Pago (único), importe esperado, importe pagado, importe reembolsado, estado y fechas. Una tabla para los reembolsos: pago, pieza, importe, llave de idempotencia, estado, intentos. Un renglón quitado por «No la encuentro» debe quedar registrado (quién, cuándo, qué pieza) sin romper la lectura de `pedido_lineas` **[A CRITERIO]** cómo.

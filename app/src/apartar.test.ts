@@ -60,7 +60,8 @@ test('portal.html trae todo lo que apartar.js busca, y ni el HTML ni el JS lleva
 });
 
 /** Un DOM mínimo: cada selector es un nodo con lo que apartar.js toca. */
-function dominio() {
+/** `faltan`: los nodos que la página no trae (la hoja de eldolaron.com, #1316). */
+function dominio(faltan: string[] = []) {
   const nodos = new Map<string, any>();
   const nodo = (sel: string) => {
     if (!nodos.has(sel)) nodos.set(sel, { sel, hidden: false, textContent: '', href: '', disabled: false, dataset: {} as Record<string, string>, hijos: [] as any[],
@@ -73,7 +74,7 @@ function dominio() {
     { value: 'envio', checked: false, ...{ oyentes: {} as any, addEventListener(t: string, f: any) { this.oyentes[t] = f; } } }];
   const cerrar = nodo('.apartar-cerrar');
   const dialogo: any = { abierto: false, oyentes: {} as Record<string, () => void>,
-    querySelector: (sel: string) => nodo(sel), querySelectorAll: (sel: string) => (sel.startsWith('input') ? radios : [cerrar]),
+    querySelector: (sel: string) => (faltan.includes(sel) ? null : nodo(sel)), querySelectorAll: (sel: string) => (sel.startsWith('input') ? radios : [cerrar]),
     addEventListener(tipo: string, f: () => void) { this.oyentes[tipo] = f; }, showModal() { this.abierto = true; }, close() { this.abierto = false; this.oyentes.close?.(); } };
   const eventos: string[] = [];
   // navigator es un getter en Node reciente: se redefine en vez de asignar.
@@ -123,7 +124,7 @@ test('hoja sin sesión: avisa que registrarse toma un minuto, ofrece WhatsApp co
   hoja.abrir([PIEZA]);
   assert.deepEqual(d.vista(), ['invitado']);
   assert.equal(d.dialogo.abierto, true);
-  assert.equal(d.nodo('.apartar-titulo').textContent, 'Apartar aquí');
+  assert.equal(d.nodo('.apartar-titulo').textContent, 'Apartar');
   assert.deepEqual(d.renglones(), ['Chamarra Levis · $250']);
   assert.equal(d.nodo('.apartar-whatsapp').href, 'https://wa.me/524445437754?text=Quiero%20producto%20ED-000123');
   d.nodo('.apartar-registrar').oyentes.click();
@@ -507,6 +508,25 @@ test('sin sesión y pago_tarjeta: el invitado ve el resumen con «Pagar con tarj
     hoja.abrir([PIEZA]);
     d.nodo('.apartar-tarjeta').oyentes.click();
     assert.equal(d.nodo('.contacto-nombre').value ?? '', '');
+  } finally { nav.restaurar(); }
+});
+
+test('#1316 en eldolaron.com la hoja no trae la confirmación de transferencia: compra igual, avisa qué piezas salen del carrito y Enter en el resumen va a la tarjeta', async () => {
+  const d = dominio(['.apartar-listo', '.apartar-copiar-clabe', '.apartar-copiado', '.apartar-pague', '.apartar-ver']); const nav = navegador();
+  const compradas: string[][] = [];
+  try {
+    const hoja = apartar.iniciarApartar({ estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true, alComprar: (c: string[]) => compradas.push(c) } as never);
+    hoja.abrir([PIEZA]);
+    d.nodo('.apartar-tarjeta').click = () => d.nodo('.apartar-tarjeta').oyentes.click();
+    await d.enviar();
+    assert.deepEqual(['invitado', 'form', 'contacto', 'vacio'].filter((v) => !d.nodo(`.apartar-${v}`).hidden), ['contacto']);
+    nav.responder({ status: 409, cuerpo: { error: 'Ya tienes 2 pedidos esperando pago.' } });
+    llenar(d, {});
+    await enviarContacto(d);
+    assert.deepEqual(compradas, []);   // sin pedido, el carrito se queda como está
+    nav.responder(EXITO);
+    await enviarContacto(d);
+    assert.deepEqual([compradas, nav.destino.href], [[['ED-000123']], EXITO.cuerpo.url_pago]);
   } finally { nav.restaurar(); }
 });
 

@@ -143,6 +143,64 @@ test('comprar: crea el pedido en-linea, baja existencia, guarda el pago y devuel
   assert.equal(preferencia!.urlAviso, 'https://dolarones.prueba/api/mp/notificaciones/ruta-de-prueba');
 });
 
+test('#1316 comprar desde eldolaron.com: Mercado Pago regresa al sitio, el aviso sigue en el portal y el sitio puede leer cada respuesta', async () => {
+  const t = montar();
+  db = t.db;
+  mpDeMentira();
+  const SITIO = 'https://eldolaron.com';
+  const pedir = (ruta: string, method: string, origen: string, cuerpo?: unknown) => worker.fetch!(new Request(`https://dolarones.prueba${ruta}`, {
+    method, headers: { origin: origen, 'content-type': 'application/json' }, body: cuerpo ? JSON.stringify(cuerpo) : undefined }) as never, t.env, t.ctx as never) as Promise<Response>;
+  const cors = (r: Response) => r.headers.get('access-control-allow-origin');
+  const ana = { id: ID, codigos: ['ED-000001'], entrega: 'tienda', nombre: 'Ana', telefono: '4441112222', correo: 'ana@ejemplo.mx' };
+
+  const previa = await pedir('/api/en-linea/comprar', 'OPTIONS', SITIO);
+  assert.deepEqual([previa.status, cors(previa), previa.headers.get('access-control-allow-methods')], [204, SITIO, 'POST']);
+  const r = await pedir('/api/en-linea/comprar', 'POST', SITIO, ana);
+  assert.deepEqual([r.status, cors(r)], [201, SITIO]);
+  const { ticket } = await r.json() as { ticket: string };
+  assert.equal(preferencia!.urlTicket, `${SITIO}${ticket}`);
+  assert.equal(preferencia!.urlAviso, 'https://dolarones.prueba/api/mp/notificaciones/ruta-de-prueba');
+  const mal = await pedir('/api/en-linea/comprar', 'POST', SITIO, { ...ana, correo: 'x' });
+  assert.deepEqual([mal.status, cors(mal)], [400, SITIO]);   // el error también se lee
+
+  // El ticket y cancelar, con la clave en la ruta. Una clave mal formada, otro método u otro origen: sin CORS.
+  const api = `/api/en-linea/ticket/${ticket.slice('/pedido/'.length)}`;
+  const visto = await pedir(api, 'GET', SITIO);
+  assert.deepEqual([visto.status, cors(visto)], [200, SITIO]);
+  assert.equal((await pedir(`${api}/cancelar`, 'OPTIONS', SITIO)).headers.get('access-control-allow-methods'), 'POST');
+  for (const [ruta, metodo, origen] of [[`${api}x`, 'GET', SITIO], [api, 'POST', SITIO], [`${api}/cancelar`, 'GET', SITIO], [api, 'GET', 'https://www.eldolaron.com'],
+    ['/api/en-linea/comprar', 'OPTIONS', 'https://eldolaron.com.ejemplo.mx']])
+    assert.equal(cors(await pedir(ruta, metodo, origen)), null, `${metodo} ${ruta} ${origen}`);
+  const cancelado = await pedir(`${api}/cancelar`, 'POST', SITIO);
+  assert.deepEqual([cancelado.status, cors(cancelado), stock()], [200, SITIO, 50]);
+
+  // Otro origen no elige a dónde regresa el cliente: al host del portal.
+  assert.equal((await pedir('/api/en-linea/comprar', 'POST', 'https://malo.ejemplo', { ...ana, id: 'e7777777-7777-4777-8777-777777777777' })).status, 201);
+  assert.match(preferencia!.urlTicket, /^https:\/\/dolarones\.prueba\/pedido\/[\w-]{43}$/);
+});
+
+test('#1316 COMPRA_EN_SITIO: la config lo dice y los correos enlazan al ticket de eldolaron.com; apagado o sin Mercado Pago, todo queda en el portal', async () => {
+  for (const [valor, base] of [['si', 'https://eldolaron.com'], [undefined, 'https://dolarones.prueba']] as const) {
+    const t = montar();
+    db = t.db;
+    mpDeMentira();
+    t.env.COMPRA_EN_SITIO = valor;
+    const config = async () => {
+      const r = await worker.fetch!(new Request('https://dolarones.prueba/api/portal/config') as never, t.env, t.ctx as never);
+      return ((await r.json()) as { compra_en_sitio: boolean }).compra_en_sitio;
+    };
+    assert.equal(await config(), valor === 'si');
+    assert.equal((await t.comprarCon({ id: ID, codigos: ['ED-000001'], entrega: 'tienda', nombre: 'Ana', telefono: '4441112222', correo: 'ana@ejemplo.mx' })).status, 201);
+    pagosMP['1001'] = { id: 1001, status: 'approved', external_reference: ID, transaction_amount: 250, currency_id: 'MXN' };
+    assert.equal(await procesarPago(t.env, t.ctx as never, '1001'), 'por_confirmar');
+    await t.esperar();
+    const { clave } = db.prepare('select clave from pagos_en_linea where pedido_id = ?').get(ID) as { clave: string };
+    assert.ok(correos[0].text.includes(`${base}/pedido/${clave}`), correos[0].text);
+    t.env.MP_ACCESS_TOKEN = undefined;
+    assert.equal(await config(), false);
+  }
+});
+
 test('comprar con envío: el envío lo calcula el servidor y la dirección se guarda', async () => {
   ({ db, comprarCon: comprar } = montar());
   mpDeMentira();

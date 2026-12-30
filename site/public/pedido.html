@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Ticket de una compra con tarjeta (#1316). Se abre en /pedido/<clave>: por eso todas las rutas son absolutas. La clave es la única
+       credencial: sin índice, sin Referer, sin analítica ni recursos de terceros. Lo pinta ticket-cliente.js, el mismo del portal. -->
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#16366B">
+  <title>Tu pedido · El Dolarón</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/ticket-cliente.js"></script>
+  <style>
+    .ticket { max-width: 560px; padding-block: clamp(24px, 5vw, 56px) clamp(48px, 8vw, 96px); }
+    .ticket, .ticket :is(section, #ticket-lineas) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
+    .ticket h1 { font-size: clamp(1.625rem, 6vw, 2.25rem); line-height: 1.1; letter-spacing: -.03em; overflow-wrap: anywhere; }
+    #estado:empty { display: none; }
+    #estado.error, .cancelar-error { color: var(--red-text); font-weight: 700; }
+    .ticket-qr { justify-self: center; width: min(300px, 100%); background: var(--white); }
+    .ticket-qr svg { display: block; width: 100%; height: auto; }
+    .ticket-piezas { border-top: 1px solid var(--line); }
+    .ticket-piezas:empty { display: none; }
+    .ticket-piezas li { padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+    .ticket-piezas .tachada { color: var(--ink-muted); text-decoration: line-through; }
+    /* Las clases son las que comparte ticket-cliente.js con el portal. */
+    .boton-enlace, .ticket button, dialog button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; padding: 10px 20px; border: 1px solid var(--navy); border-radius: var(--r-md); background: var(--navy); color: var(--white); font: 700 1rem/1.2 var(--sans); text-decoration: none; }
+    .boton-wa { border-color: var(--wa); background: var(--wa); color: var(--wa-ink); }
+    .ticket button.secundario, dialog button.secundario { border-color: var(--line-control); background: var(--white); color: var(--navy); }
+    .ticket .nota { color: var(--ink-muted); font-size: .9375rem; }
+    .seguir { justify-self: center; min-height: 44px; display: inline-flex; align-items: center; font-weight: 700; }
+    dialog { width: min(420px, calc(100% - 32px)); margin: auto; padding: 22px; border: 0; border-radius: 16px; color: var(--navy-deep); }
+    dialog[open] { display: grid; gap: 12px; }
+    dialog::backdrop { background: rgb(3 22 51 / .57); }
+    dialog h2 { font-size: 1.25rem; }
+    .cancelar-error:empty { display: none; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#contenido">Saltar al contenido</a>
+  <div class="masthead"><header class="header wrap">
+    <a class="brand" href="/" aria-label="El Dolarón, inicio"><img src="/assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón"></a>
+    <nav aria-label="Principal"><a class="portal-link" href="/">Ir a la tienda</a></nav>
+  </header></div>
+  <main id="contenido" class="wrap ticket">
+    <p id="estado" role="status" aria-live="polite">Cargando tu pedido…</p>
+    <noscript><p>Activa JavaScript para ver tu pedido, o escríbenos por WhatsApp al 444 543 7754.</p></noscript>
+    <section id="ticket" hidden aria-labelledby="ticket-titulo">
+      <h1 id="ticket-titulo"></h1>
+      <div class="ticket-qr" id="ticket-qr" hidden><div id="qr" role="img" aria-label="Código QR de tu pedido. Enséñalo en caja."></div></div>
+      <div id="ticket-lineas"></div>
+      <ul id="ticket-piezas" class="ticket-piezas"></ul>
+      <a id="ticket-pagar" class="boton-enlace" href="#" rel="noopener" hidden>Volver a Mercado Pago</a>
+      <a id="ticket-ayuda" class="boton-enlace boton-wa" href="#" rel="noopener" hidden>Escribir por WhatsApp</a>
+      <button id="ticket-cancelar-abrir" class="secundario ticket-cancelar" type="button" hidden>Cancelar pedido</button>
+    </section>
+    <p class="nota">¿Dudas con tu pedido? Escríbenos por WhatsApp al 444 543 7754 y dinos tu folio.</p>
+    <a class="seguir" href="/">Seguir viendo piezas</a>
+  </main>
+  <dialog id="ticket-cancelar" aria-labelledby="ticket-cancelar-titulo">
+    <h2 id="ticket-cancelar-titulo">Cancelar pedido</h2>
+    <p>¿Cancelar este pedido? Las piezas vuelven a la venta. No se te cobra nada.</p>
+    <p id="ticket-cancelar-error" class="cancelar-error" role="alert"></p>
+    <button id="ticket-cancelar-si" class="cancelar-si" type="button">Sí, cancelar</button>
+    <button id="ticket-cancelar-no" class="cancelar-no secundario" type="button">No, regresar</button>
+  </dialog>
+  <footer class="footer wrap"><a class="footer-brand" href="/" aria-label="El Dolarón, inicio"><img src="/assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón" loading="lazy"></a><p>3 tiendas en San Luis Potosí</p><nav aria-label="Pie de página"><a href="/">Inicio</a><a href="/politica-de-privacidad.html">Privacidad</a></nav></footer>
+</body>
+</html>
