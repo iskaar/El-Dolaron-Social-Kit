@@ -24,6 +24,7 @@ Este documento conserva la investigación y el diseño del sistema de recompensa
 | Dolarones: uso | Funcionan como dinero dentro de la tienda (cualquier producto) y también para premios de la vitrina |
 | Dolarones: acumulación | Socios: 10 D por cada $100 completos monetarios (10%). Sin socio: 5 D por cada $100 completos en vale impreso (5%), confirmado en #133; no ambos por la misma compra |
 | Vale sin teléfono/registro (#133) | Barcode impreso al portador, saldo parcial rastreado en servidor, 30 días exactos desde emisión confirmada. Disponible a partir de la siguiente compra, nunca en la que lo generó (Isaac, 01/10/2026). Reimpresión/canje no amplían vida; teléfono sólo acumula a socio, nunca autoriza gastar |
+| Fin de año (30/12/2026, [#1335](https://github.com/iskaar/El-Dolaron-Social-Kit/issues/1335)) | Solo el 31/12/2026, hora de la tienda: 50 D por cada $100 completos en dinero, en cuenta o en vale impreso (sin socio, presentando el papel). Todo se usa del 1 al 31/01/2027, también lo de cuenta. Decide la hora de la venta. Interruptor `FIN_DE_ANIO`; fechas en `app/public/venta.js` |
 | Bono por visita | Compra mínima de $99 |
 | Vigencia | 12 meses desde que se ganan |
 | Hora Dorada | Sí, si la dinámica es atractiva: 60 min antes de abrir el día de descarga, primeros en ver abrir las cajas, máximo 5 pases |

@@ -94,6 +94,8 @@ declare global {
     REINAUG_MINIMO?: string;
     REINAUG_CUPO?: string;
     REINAUG_TIENDAS?: string;
+    /** Fin de año (#1335): 'si' da 50 D por cada $100 el 31/12/2026 (fechas en venta.js FIN_DE_ANIO). Ausente = tasas de siempre. */
+    FIN_DE_ANIO?: string;
     /** Referidos (#489, #597): 'si' da código a todo socio del portal. Ausente = apagado. */
     REFERIDOS_ABIERTO?: string;
     REFERIDOS_EN_TIENDA?: string;

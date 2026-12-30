@@ -7,7 +7,7 @@
  * solo baja dentro del mismo batch que registra la venta.
  */
 
-import { dolaronesGanados, MINIMO_REGALO } from '../public/venta.js';
+import { dolaronesGanados, enFinDeAnio, FIN_DE_ANIO, tasaDada, MINIMO_REGALO } from '../public/venta.js';
 import { MINIMO_COMPRA, D_PREMIO, D_ALTA, pendienteDe, sentenciasDeLiberacion, programaActivo, revisarCodigo, sentenciasDeAlta, codigoReferido } from './referidos.ts';
 import { TIENDAS, esTienda } from './cuentas.ts';
 import { registrarConsentimiento } from './bienvenida-whatsapp.ts';
@@ -449,14 +449,17 @@ export async function sentenciasDeVenta(env: Env, p: {
   }
 
   const dinero = p.total - p.dolarones - papel;   // lo pagado en efectivo, tarjeta o transferencia
-  const ganados = promocionIniciada(env, p.ahora) ? dolaronesGanados(dinero) : 0;
+  // Fin de año (#1335): cuenta la hora de la venta, así una cobrada sin red el 31 y sincronizada después también lo gana.
+  const finDeAnio = env.FIN_DE_ANIO === 'si' && enFinDeAnio(p.hora ?? p.ahora);
+  const ganados = promocionIniciada(env, p.ahora) ? dolaronesGanados(dinero, finDeAnio ? FIN_DE_ANIO.tasa : 10) : 0;
   if (ganados > 0) {
     const lote = crypto.randomUUID();
     sentencias.push(
       env.DB.prepare(
         `insert into dolarones_lotes (id, cliente_id, origen, venta_id, importe, restante, disponible_desde, vence_en, creado_en)
          values (?, ?, 'compra', ?, ?, ?, ?, ?, ?)`,
-      ).bind(lote, cliente.id, p.ventaId, ganados, ganados, disponibleDesde(p.ahora), sumarMeses(p.ahora, MESES_COMPRA), ahoraIso),
+      ).bind(lote, cliente.id, p.ventaId, ganados, ganados, finDeAnio ? FIN_DE_ANIO.fin : disponibleDesde(p.ahora),
+        finDeAnio ? FIN_DE_ANIO.vence : sumarMeses(p.ahora, MESES_COMPRA), ahoraIso),
       env.DB.prepare(
         `insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
          values (?, ?, ?, 'compra', ?, ?, ?)`,
@@ -652,15 +655,15 @@ export async function sentenciasDeDevolucion(env: Env, p: {
   }
 
   const compra = await env.DB.prepare(
-    `select l.id, l.cliente_id, l.importe, l.restante,
+    `select l.id, l.cliente_id, l.importe, l.restante, l.vence_en,
        coalesce((select -sum(importe) from dolarones_movimientos
                  where lote_id = l.id and tipo = 'reverso_compra'), 0) as retirado
      from dolarones_lotes l where l.venta_id = ?`,
   )
     .bind(p.ventaId)
-    .first<{ id: string; cliente_id: string; importe: number; restante: number; retirado: number }>();
+    .first<{ id: string; cliente_id: string; importe: number; restante: number; vence_en: string; retirado: number }>();
   if (compra) {
-    const retira = Math.max(0, compra.importe - compra.retirado - dolaronesGanados(p.pagadoRestante));
+    const retira = Math.max(0, compra.importe - compra.retirado - dolaronesGanados(p.pagadoRestante, tasaDada(compra.vence_en, 10)));
     if (retira > 0) {
       sentencias.push(
         // Si ya se gastó crédito (también desde otra caja), aborta todo.
