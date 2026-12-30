@@ -89,10 +89,35 @@ function grupo(request, url, ctx) {
   return new Response(null, { status: 302, headers: { location: destino, 'cache-control': 'no-store' } });
 }
 
+// Ticket de una compra con tarjeta (#1316): /pedido/<clave> sirve pedido.html. La clave es su única credencial: ni caché, ni índice, ni
+// Referer, ni marcos. `_headers` no alcanza para esto porque aquí el asset se pide con otra ruta.
+const TICKET = /^\/pedido\/[A-Za-z0-9_-]{43}$/;
+const CABECERAS_TICKET = {
+  'cache-control': 'no-store',
+  'referrer-policy': 'no-referrer',
+  'x-robots-tag': 'noindex',
+  'x-content-type-options': 'nosniff',
+  'content-security-policy': "frame-ancestors 'none'",
+  'strict-transport-security': 'max-age=31536000; includeSubDomains',
+};
+
+async function ticket(request, url, env) {
+  const noExiste = () => new Response('No encontrado', { status: 404 });
+  if (!TICKET.test(url.pathname)) return noExiste();
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });
+  // `/pedido` y no `/pedido.html`: Workers Assets redirige la segunda. Sin las cabeceras de la petición (nada de 304) y sin reenviar un 3xx.
+  const pagina = await env.ASSETS.fetch(new Request(new URL('/pedido', url), { method: request.method }));
+  if (!pagina.ok) return noExiste();
+  const headers = new Headers(pagina.headers);
+  for (const [nombre, valor] of Object.entries(CABECERAS_TICKET)) headers.set(nombre, valor);
+  return new Response(pagina.body, { status: 200, headers });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/g/')) return grupo(request, url, ctx);
+    if (url.pathname.startsWith('/pedido/')) return ticket(request, url, env);
     const codigo = (url.searchParams.get('pieza') || '').trim();
     // ponytail: solo GET; los rastreadores de vistas previas piden GET y HEAD pasa sin reescribir.
     if (request.method !== 'GET' || url.pathname !== '/' || !CODIGO.test(codigo)) return env.ASSETS.fetch(request);

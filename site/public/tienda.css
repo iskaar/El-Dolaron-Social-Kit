@@ -730,3 +730,50 @@ div.sheet-empty { display: grid; gap: 14px; justify-items: start; }
     :is(.sheet-dialog, .piece-dialog):not(.con-morph)[open]::backdrop { opacity: 0; }
   }
 }
+
+/* Compra con tarjeta (#1316): hoja «Tu pedido» y «Pedidos por pagar». Sus textos y clases los comparte apartar.js con el portal. */
+#apartar-dialogo :is(.sheet-body > div, form) { display: grid; gap: 12px; min-width: 0; }
+.apartar-piezas:empty { display: none; }
+.apartar-linea { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.apartar-linea-nombre { min-width: 0; overflow-wrap: anywhere; }
+.apartar-linea b { white-space: nowrap; }
+.apartar-total, .contacto-total { font-size: 1.375rem; font-weight: 850; letter-spacing: -.03em; }
+.apartar-desglose { margin-top: -8px; }
+.apartar-desglose:empty { display: none; }
+#apartar-dialogo fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+#apartar-dialogo :is(legend, label) { font-weight: 700; }
+#apartar-dialogo legend { margin-bottom: 8px; padding: 0; }
+.apartar-opcion { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 12px; border: 1px solid var(--line-control); border-radius: var(--r-md); cursor: pointer; }
+.apartar-opcion:has(input:checked) { border-color: var(--navy); box-shadow: inset 0 0 0 1px var(--navy); background: var(--mist); }
+.apartar-opcion input { flex: none; width: 22px; height: 22px; margin: 0; }
+.apartar-opcion b, .apartar-opcion small { display: block; }
+.apartar-opcion small { font-size: .875rem; font-weight: 400; color: var(--ink-muted); }
+.apartar-recoge, .apartar-contacto :is(input, textarea), .telefono { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid var(--line-control); border-radius: var(--r-md); background: var(--white); color: var(--navy-deep); font: 400 1rem/1.3 var(--sans); }
+.apartar-recoge-bloque, .contacto-direccion-bloque { display: grid; gap: 6px; }
+.apartar-contacto > label { margin-bottom: -6px; }
+.apartar-contacto textarea { resize: vertical; }
+.telefono { display: flex; align-items: center; gap: 8px; padding-block: 0; }
+.telefono:focus-within { outline: 2px solid var(--navy); outline-offset: 2px; }
+.apartar-contacto .telefono input { flex: 1; min-width: 0; min-height: 46px; padding: 0; border: 0; outline: 0; background: transparent; }
+.apartar-contacto :is(input, textarea)[aria-invalid="true"]:not(.contacto-telefono), .telefono:has([aria-invalid="true"]) { border-color: var(--red-text); box-shadow: inset 0 0 0 1px var(--red-text); }
+.apartar-error { color: var(--red-text); font-size: .9375rem; font-weight: 700; }
+.apartar-error:empty { display: none; }
+#apartar-dialogo p.apartar-error:not(.contacto-error, .apartar-pie p) { margin-top: -6px; }
+#apartar-dialogo .apartar-pie { position: sticky; bottom: -26px; z-index: 1; flex-direction: column; gap: 8px; margin: 0 -26px -26px; background: var(--white); }
+#apartar-dialogo .sheet-pie > .btn { flex: none; }
+/* En los datos, el pie va al final del formulario: fijo tapaba el campo con error y los que quedan abajo al abrirse el teclado. */
+#apartar-dialogo .apartar-contacto .apartar-pie { position: static; }
+@media (max-width: 760px) { #apartar-dialogo .apartar-pie { bottom: -20px; margin: 0 -18px -20px; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); } }
+
+.por-pagar { display: grid; gap: 8px; margin-block: 16px 24px; }
+.por-pagar h2 { font-size: 1.375rem; }
+.por-pagar-aviso:empty, .por-pagar-falla:empty, .por-pagar-lista:empty { display: none; }
+.por-pagar-aviso, .por-pagar-falla { font-weight: 700; }
+.por-pagar-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 10px; }
+.por-pagar-item { display: grid; gap: 8px; align-content: start; padding: 14px 16px; border: 1px solid var(--line-control); border-radius: var(--r-lg); }
+.por-pagar-folio { font-size: 1.125rem; font-weight: 800; }
+.por-pagar .apartado-piezas { font-size: .9375rem; overflow-wrap: anywhere; }
+.por-pagar .apartado-acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+/* pedidos-por-pagar.js crea estos dos sin las clases .btn: se ven igual. */
+.por-pagar-pagar, .por-pagar-cancelar { flex: 1 1 120px; min-height: 48px; display: inline-flex; align-items: center; justify-content: center; padding: 10px 20px; border: 1px solid var(--line-control); border-radius: var(--r-md); background: var(--white); color: var(--navy); font: 700 1rem/1.2 var(--sans); text-decoration: none; }
+.por-pagar-pagar { border-color: var(--navy); background: var(--navy); color: var(--white); }

@@ -103,3 +103,25 @@ test('si la API falla, tarda, miente o no tiene la pieza, sirve el HTML original
     assert.notEqual(r.headers.get('cache-control'), 'public, max-age=300', nombre);
   }
 });
+
+test('/pedido/<clave> sirve el ticket sin caché, índice, Referer ni marcos; lo demás bajo /pedido/ es 404 (#1316)', async () => {
+  const clave = 'a'.repeat(41) + '-_';
+  let pedido;
+  const env = { ASSETS: { fetch: async (r) => { pedido = r; return new Response('ticket', { headers: { 'content-type': 'text/html', 'cache-control': 'public' } }); } } };
+  for (const metodo of ['GET', 'HEAD']) {
+    const r = await pedir(`/pedido/${clave}?payment_id=1&status=approved`, env, metodo);
+    assert.equal(r.status, 200);
+    assert.equal(pedido.url, 'https://eldolaron.com/pedido');   // ni la clave ni el pago viajan al asset
+    for (const [nombre, valor] of [['cache-control', 'no-store'], ['referrer-policy', 'no-referrer'], ['x-robots-tag', 'noindex'], ['x-content-type-options', 'nosniff'],
+      ['content-security-policy', "frame-ancestors 'none'"], ['strict-transport-security', 'max-age=31536000; includeSubDomains']]) assert.equal(r.headers.get(nombre), valor, nombre);
+  }
+  pedido = undefined;
+  for (const ruta of ['/pedido/', '/pedido/abc', `/pedido/${clave}a`, `/pedido/${clave}/`, `/pedido/${clave}/x`, `/pedido/${'a'.repeat(42)}.`])
+    assert.equal((await pedir(ruta, env)).status, 404, ruta);
+  assert.equal((await pedir(`/pedido/${clave}`, env, 'POST')).status, 405);
+  assert.equal(pedido, undefined);
+  // La redirección .html → sin extensión de Workers Assets no se reenvía.
+  const redirige = { ASSETS: { fetch: async () => new Response(null, { status: 307, headers: { location: '/otra' } }) } };
+  const r = await pedir(`/pedido/${clave}`, redirige);
+  assert.deepEqual([r.status, r.headers.get('location')], [404, null]);
+});
