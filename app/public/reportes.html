@@ -7,6 +7,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <link rel="stylesheet" href="/reportes-dolarones.css">
 <link rel="stylesheet" href="/reportes-capturas.css">
 <link rel="stylesheet" href="/reportes-ventas.css">
@@ -16,19 +17,18 @@
 <link rel="stylesheet" href="/reportes-finanzas.css">
 <link rel="stylesheet" href="/reportes-dia.css">
 <style>
-  /* Archivo: la misma del tablero, servida por la app (licencia OFL), sin Google Fonts. */
+  /* Archivo: la letra del papel; en pantalla manda la de sistema.css. */
   @font-face { font-family: Archivo; src: url("/fuentes/archivo-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
   /* Colores por rol, claro y oscuro (skill dataviz). Series validadas con validate_palette.js:
      azul, naranja, aqua y amarillo pasan los seis chequeos en los dos modos; el contraste
-     bajo de aqua/amarillo en claro se compensa con la leyenda con importes y la tabla. */
+     bajo de aqua/amarillo en claro se compensa con la leyenda con importes y la tabla.
+     Los demás nombres apuntan a sistema.css, que no trae modo oscuro: sus valores oscuros van aquí. */
   :root {
     color-scheme: light;
-    --marca: #16366B; --marca-claro: #FFD447;
-    --pagina: #f9f9f7; --superficie: #fcfcfb; --tinta: #0b0b0b; --tinta-2: #52514e;
-    --rejilla: #e1e0d9; --eje: #c3c2b7; --borde: rgba(11,11,11,.10); --lavado: rgba(11,11,11,.045);
-    --acento: #16366B; --apagado: #c3c2b7;
+    --pagina: var(--mist); --superficie: var(--white); --tinta-2: var(--ink-muted); --rejilla: var(--line); --borde: var(--line);
+    --bien: var(--green); --mal: var(--red-text); --aviso: var(--ojo-ink);
+    --eje: #aab6ca; --lavado: rgb(22 54 107 / .06); --acento: var(--navy); --apagado: #b7c1d3;
     --serie-1: #2a78d6; --serie-2: #eb6834; --serie-3: #1baf7a; --serie-4: #eda100;
-    --bien: #006300; --mal: #d03b3b; --aviso: #b26b00;
     /* Escala secuencial de un solo tono (pasos 100, 200, 300, 450, 550 y 700 del azul): mas oscuro = mas vendido. */
     --calor-1: #cde2fb; --calor-2: #9ec5f4; --calor-3: #6da7ec; --calor-4: #2a78d6; --calor-5: #1c5cab; --calor-6: #0d366b;
     --calor-texto: #ffffff;
@@ -36,119 +36,129 @@
   @media (prefers-color-scheme: dark) {
     :root:where(:not([data-theme="light"])) {
       color-scheme: dark;
-      --pagina: #0d0d0d; --superficie: #1a1a19; --tinta: #ffffff; --tinta-2: #c3c2b7;
-      --rejilla: #2c2c2a; --eje: #383835; --borde: rgba(255,255,255,.10); --lavado: rgba(255,255,255,.06);
-      --acento: #3987e5; --apagado: #383835;
+      --mist: #0d0d0d; --white: #1a1a19; --navy-deep: #ffffff; --ink-muted: #c3c2b7; --line: #2c2c2a; --line-control: #8a897f;
+      --navy: rgb(109 167 236); --navy-hover: #9ec5f4; --red: #ef8080; --red-text: #f2a29d; --green: #6fd1a8;
+      --ok-bg: #123a2c; --ok-ink: #6fd1a8; --ojo-bg: #3d3300; --ojo-ink: #f3dc82; --mal-bg: #4f1b19; --mal-ink: #f2a29d; --info-bg: #12315c; --info-ink: #9ec5f4; --off-bg: #2c2c2a; --off-ink: #c3c2b7;
+      --eje: #383835; --lavado: rgba(255,255,255,.06); --acento: #3987e5; --apagado: #383835;
       --serie-1: #3987e5; --serie-2: #d95926; --serie-3: #199e70; --serie-4: #c98500;
-      --bien: #0ca30c; --mal: #e66767; --aviso: #fab219;
       --calor-1: #104281; --calor-2: #1c5cab; --calor-3: #3987e5; --calor-4: #6da7ec; --calor-5: #9ec5f4; --calor-6: #cde2fb;
       --calor-texto: #0d366b;
     }
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --pagina: #0d0d0d; --superficie: #1a1a19; --tinta: #ffffff; --tinta-2: #c3c2b7;
-    --rejilla: #2c2c2a; --eje: #383835; --borde: rgba(255,255,255,.10); --lavado: rgba(255,255,255,.06);
-    --acento: #3987e5; --apagado: #383835;
+    --mist: #0d0d0d; --white: #1a1a19; --navy-deep: #ffffff; --ink-muted: #c3c2b7; --line: #2c2c2a; --line-control: #8a897f;
+    --navy: rgb(109 167 236); --navy-hover: #9ec5f4; --red: #ef8080; --red-text: #f2a29d; --green: #6fd1a8;
+    --ok-bg: #123a2c; --ok-ink: #6fd1a8; --ojo-bg: #3d3300; --ojo-ink: #f3dc82; --mal-bg: #4f1b19; --mal-ink: #f2a29d; --info-bg: #12315c; --info-ink: #9ec5f4; --off-bg: #2c2c2a; --off-ink: #c3c2b7;
+    --eje: #383835; --lavado: rgba(255,255,255,.06); --acento: #3987e5; --apagado: #383835;
     --serie-1: #3987e5; --serie-2: #d95926; --serie-3: #199e70; --serie-4: #c98500;
-    --bien: #0ca30c; --mal: #e66767; --aviso: #fab219;
     --calor-1: #104281; --calor-2: #1c5cab; --calor-3: #3987e5; --calor-4: #6da7ec; --calor-5: #9ec5f4; --calor-6: #cde2fb;
     --calor-texto: #0d366b;
   }
+  /* El papel siempre lleva los colores, la letra y el encabezado de siempre. */
+  @media print {
+    :root:root {
+      --tinta: #0b0b0b; --tinta-2: #52514e; --pagina: #f9f9f7; --superficie: #fcfcfb; --rejilla: #e1e0d9; --eje: #c3c2b7; --borde: rgba(11,11,11,.10); --lavado: rgba(11,11,11,.045);
+      --navy: rgb(22 54 107); --acento: #16366B; --apagado: #c3c2b7; --bien: #006300; --mal: #d03b3b; --aviso: #b26b00;
+      --serie-1: #2a78d6; --serie-2: #eb6834; --serie-3: #1baf7a; --serie-4: #eda100;
+      --calor-1: #cde2fb; --calor-2: #9ec5f4; --calor-3: #6da7ec; --calor-4: #2a78d6; --calor-5: #1c5cab; --calor-6: #0d366b; --calor-texto: #ffffff;
+    }
+    html { font-size: 14.7px; }   /* las medidas en rem quedan en el papel como siempre: 12, 13 y 14 px */
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--tinta); font-family: Archivo, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.4; -webkit-text-size-adjust: 100%; }
+    a { color: inherit; }
+    button, select, input { font: inherit; color: inherit; }
+    header.barra { padding: 11px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; background: #16366B; color: #fff; }
+    header.barra h1 { margin: 0; font-size: 17px; font-weight: 500; flex: 1; min-width: 170px; }
+    header.barra h1 b { font-weight: 800; letter-spacing: .02em; text-transform: uppercase; }
+    header.barra .hora { font-size: 12px; opacity: .8; }
+  }
 
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--pagina); color: var(--tinta);
-    font-family: Archivo, system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.4; -webkit-text-size-adjust: 100%; }
-  a { color: inherit; }
   .sec { color: var(--tinta-2); }
-  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .num { text-align: right; white-space: nowrap; }
 
-  /* ---- franja de marca, riel de vistas y barra de filtros (cascaron de #802) ---- */
-  :focus-visible { outline: 2px solid var(--serie-1); outline-offset: 2px; }
-  button, select, input { font: inherit; color: inherit; }
-  .gutter { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
-  header.barra { background: var(--marca); color: #fff; }
-  header.barra .dentro { max-width: 1360px; margin: 0 auto; display: flex; gap: 6px 16px; align-items: center; flex-wrap: wrap; padding-block: 11px; }
-  header.barra h1 { margin: 0; font-size: 17px; font-weight: 500; flex: 1; min-width: 170px; }
-  header.barra h1 b { font-weight: 800; letter-spacing: .02em; text-transform: uppercase; }
-  header.barra .hora { font-size: 12px; opacity: .8; }
-  header.barra a { color: var(--marca-claro); text-decoration: none; font-size: 14px; }
-  header.barra a:hover { text-decoration: underline; }
-
-  .app { max-width: 1360px; margin: 0 auto; display: grid; grid-template-columns: 184px minmax(0, 1fr); align-items: start; }
-  .riel { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; padding-block: 16px; padding-right: 8px; }
-  .riel a { display: block; padding: 8px 10px; border-radius: 4px; text-decoration: none; color: var(--tinta-2); font-weight: 500; }
-  .riel a:hover { background: var(--lavado); }
-  .riel a[aria-current="page"] { background: var(--lavado); color: var(--tinta); font-weight: 700; }
-  .riel .grupo { font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--tinta-2); padding: 12px 10px 4px; }
-  .trabajo { min-width: 0; border-left: 1px solid var(--borde); padding-left: 20px; padding-bottom: 48px; }
-  .filtros { position: sticky; top: 0; z-index: 5; background: var(--pagina); border-bottom: 1px solid var(--borde);
-    display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; padding-block: 10px; }
-  .seg { display: inline-flex; border: 1px solid var(--borde); border-radius: 5px; overflow: hidden; background: var(--superficie); flex: none; }
-  .seg button { border: 0; background: none; padding: 6px 10px; cursor: pointer; white-space: nowrap; font-size: 13px;
-    border-right: 1px solid var(--borde); color: var(--tinta); }
+  /* ---- cabecera, vistas y filtros ---- */
+  @media screen {
+    /* La franja de arriba es azul marino en los dos modos. */
+    .cabecera::before, .cabecera > .barra-comun { --navy-deep: rgb(13 34 71); --white: #fff; }
+    .cabecera h1 { flex: 1 0 auto; }
+    .cabecera .hora { color: var(--ink-muted); font-size: .875rem; }
+    .app { width: min(1360px, 100%); margin: 0 auto; padding: 0 16px; display: grid; grid-template-columns: 156px minmax(0, 1fr); gap: 0 20px; align-items: start; }
+    .riel { position: sticky; top: 0; margin: 0; padding: 12px 0; flex-direction: column; gap: 2px; }
+    .riel > a { padding: 8px 14px; border-color: transparent; border-radius: var(--r-md); background: none; }
+    .riel > a:hover { background: var(--lavado); }
+    .riel > a[aria-current="page"] { background: var(--navy); color: var(--white); }
+    .trabajo { min-width: 0; padding-bottom: 48px; }
+    .filtros { position: sticky; top: 0; z-index: 5; margin-inline: -4px; padding: 10px 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; background: var(--pagina); border-bottom: 1px solid var(--borde); }
+    /* El nombre de la vista ya va en la pestaña elegida; el título queda para el lector de pantalla y el papel. */
+    .vista h2[id^="h-"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .tarjetas:empty { display: none; }
+    .equipo-cab { justify-content: flex-end; margin-bottom: -14px; }
+    main { padding-top: 14px; }
+    .vista > .bajada { margin: 0; }
+  }
+  .seg { display: inline-flex; border: 1px solid var(--line-control); border-radius: var(--r-md); overflow: hidden; background: var(--superficie); flex: none; }
+  .seg button { min-height: 44px; padding: 8px 10px; border: 0; border-right: 1px solid var(--borde); background: none; color: var(--tinta); font-size: .9375rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
   .seg button:last-child { border-right: 0; }
   .seg button:hover { background: var(--lavado); }
-  .seg button[aria-pressed="true"] { background: var(--acento); color: #fff; font-weight: 600; }
-  .campo { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--tinta-2); white-space: nowrap; flex: none; }
-  .campo select, .campo input, .filtros-tickets select { border: 1px solid var(--borde); background: var(--superficie); border-radius: 5px;
-    padding: 6px 8px; font-size: 13px; color: var(--tinta); }
+  .seg button:focus-visible { outline-offset: -3px; }
+  .seg button[aria-pressed="true"] { background: var(--navy); color: var(--white); }
+  .campo { display: inline-flex; gap: 8px; align-items: center; font-size: .9375rem; font-weight: 600; white-space: nowrap; flex: none; }
+  .campo select, .campo input, .filtros-tickets select { width: auto; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line-control); border-radius: var(--r-md); background: var(--superficie); color: var(--tinta); font-size: 1rem; font-weight: 400; }
+  #f-comparar { max-width: 200px; }
   .pers { display: inline-flex; gap: 10px; align-items: center; flex: none; }
   .pers[hidden] { display: none; }
   .campo[hidden] { display: none; }
   .fila-periodo, .fila-acciones { display: contents; }   /* en escritorio, todo en una fila; en celular, filas propias */
-  .btn { border: 1px solid var(--borde); background: var(--superficie); border-radius: 5px; padding: 6px 12px; cursor: pointer; font-size: 13px;
-    font-weight: 600; white-space: nowrap; flex: none; color: var(--tinta); }
-  .btn:hover { background: var(--lavado); }
   .filtros .btn { margin-left: auto; }
-  .periodo-txt { margin: 0; padding-block: 10px 0; font-size: 12.5px; color: var(--tinta-2); display: flex; flex-wrap: wrap; gap: 2px 14px; }
+  .periodo-txt { margin: 0; padding-block: 10px 0; font-size: .875rem; color: var(--tinta-2); display: flex; flex-wrap: wrap; gap: 2px 14px; }
   .periodo-txt b { color: var(--tinta); font-weight: 600; }
   #aviso-periodo { color: var(--mal); font-weight: 600; }
 
   main { padding-top: 4px; transition: opacity .15s; }
   main.cargando { opacity: .55; }
-  .vista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .vista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .vista[hidden] { display: none; }
   .vista > h2 { font-size: 22px; font-weight: 700; margin: 14px 0 -10px; letter-spacing: -.01em; text-wrap: balance; }
-  .vista > h2:focus { outline: none; }
-  .vista > h2:focus-visible { outline: 2px solid var(--serie-1); outline-offset: 4px; }
 
-  .titulo-bloque { font-size: 13px; font-weight: 700; margin: 0 0 12px; color: var(--tinta-2); text-transform: uppercase; letter-spacing: .08em; }
+  .titulo-bloque { font-size: 1.125rem; font-weight: 700; margin: 0 0 12px; }
   .malla { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   @media (min-width: 861px) { .malla.dos { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } .malla.iguales { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 
-  .panel { background: var(--superficie); border: 1px solid var(--borde); border-radius: 6px; padding: 12px 14px 14px; min-width: 0; overflow-x: auto; }
+  .panel { min-width: 0; padding: 14px 16px 16px; overflow-x: auto; background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--r-lg); }
   .panel header { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
-  .panel h4 { font-size: 14px; margin: 0; font-weight: 700; flex: 1; min-width: 0; }
-  .panel .subtitulo { font-size: 12px; color: var(--tinta-2); font-weight: 400; margin-left: 8px; }
-  .alterna, .csv-panel { border: 0; background: none; color: var(--tinta-2); font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline;
-    text-underline-offset: 3px; padding: 2px 0; }
-  .csv-panel { margin-left: -2px; }
+  .panel h4 { font-size: 1rem; margin: 0; font-weight: 700; flex: 1; min-width: 0; }
+  .panel .subtitulo { font-size: .875rem; color: var(--tinta-2); font-weight: 400; margin-left: 8px; }
+  .alterna, .csv-panel, .cols-todas, .liga-tienda, .chip-dia button { min-height: 44px; margin-block: -12px; border: 0; background: none; color: var(--navy); font: inherit; font-size: .875rem; font-weight: 600; cursor: pointer;
+    text-decoration: underline; text-underline-offset: 3px; }
+  .alterna, .csv-panel { padding: 0 8px; flex: none; }
+  .panel header a, .tabla td.num a { min-height: 44px; margin-block: -12px; display: inline-flex; align-items: center; justify-content: flex-end; font-size: .9375rem; font-weight: 600; }
+  .tabla td.num a { min-width: 44px; }
   .csv-panel[hidden] { display: none; }
   .panel .vista-tabla { display: none; max-height: 380px; overflow: auto; }
   .panel.en-tabla .vista-tabla { display: block; }
   .panel.en-tabla .vista-grafica { display: none; }
-  .nota { font-size: 12px; color: var(--tinta-2); margin: 12px 0 0; line-height: 1.45; }
-  .vacio { color: var(--tinta-2); font-size: 13px; padding: 6px 0; }
+  .nota { max-width: 110ch; font-size: .875rem; color: var(--tinta-2); margin: 12px 0 0; line-height: 1.45; }
+  .vacio { color: var(--tinta-2); font-size: .9375rem; padding: 6px 0; text-align: start; }
 
   /* ---- cifra principal y tarjetas ---- */
   .principal { display: grid; gap: 14px; }
   .hero { padding: 6px 2px 2px; }
-  .hero .etq { font-size: 13px; color: var(--tinta-2); }
+  .hero .etq { font-size: .9375rem; color: var(--tinta-2); }
   .hero .valor { font-size: clamp(38px, 8vw, 58px); font-weight: 700; line-height: 1.05; margin: 4px 0 6px; letter-spacing: -.01em; }
-  .delta { font-size: 13px; color: var(--tinta-2); }
+  .delta { font-size: .875rem; color: var(--tinta-2); }
   .delta .chip { font-weight: 700; margin-right: 6px; white-space: nowrap; }
   .delta .sube { color: var(--bien); } .delta .baja { color: var(--mal); }
   /* Tarjetas de KPI como la maqueta: una tira con rayas, no cajas sueltas. */
-  .tarjetas { display: flex; flex-wrap: wrap; background: var(--superficie); border: 1px solid var(--borde); border-radius: 6px; overflow: hidden; }
+  .tarjetas { display: flex; flex-wrap: wrap; background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--r-lg); overflow: hidden; }
   .tarjeta { flex: 1 1 170px; min-width: 150px; padding: 12px 14px 10px; border-right: 1px solid var(--borde); border-bottom: 1px solid var(--borde);
     margin: 0 -1px -1px 0; }
-  .tarjeta .etq { font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--tinta-2); font-weight: 600; }
-  .tarjeta .valor { font-size: 24px; font-weight: 700; margin-top: 3px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; letter-spacing: -.015em; }
-  .tarjeta .delta { margin-top: 3px; font-size: 12px; }
+  .tarjeta .etq { font-size: .875rem; color: var(--tinta-2); font-weight: 600; }
+  .tarjeta .valor { font-size: 24px; font-weight: 800; margin-top: 3px; overflow-wrap: anywhere; letter-spacing: -.015em; }
+  .tarjeta .delta { margin-top: 3px; font-size: .875rem; }
 
   /* ---- Resumen ejecutivo (#802): tarjetas con minigrafica, tendencia, meta y hallazgos ---- */
-  .bajada { margin: -14px 0 0; color: var(--tinta-2); font-size: 13.5px; max-width: 70ch; }
+  .bajada { margin: -14px 0 0; color: var(--tinta-2); font-size: .875rem; max-width: 70ch; }
   #resumen-cuerpo { display: grid; gap: 16px; min-width: 0; transition: opacity .15s; }
   #resumen-cuerpo.pidiendo { opacity: .55; }
   .fila-r { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
@@ -157,7 +167,7 @@
   #r-kpis .tarjeta, #c-kpis .tarjeta { flex: 1 1 22%; min-width: 190px; display: flex; flex-direction: column; gap: 3px; }
   .tarjeta.kpi .valor { font-size: 25px; margin-top: 0; }
   .tarjeta.kpi .delta { margin-top: 0; }
-  .tarjeta.kpi .pie { font-size: 11.5px; color: var(--tinta-2); }
+  .tarjeta.kpi .pie { font-size: .8125rem; color: var(--tinta-2); }
   .tarjeta.kpi .aviso-pie { color: var(--aviso); font-weight: 600; }
   .mini-caja { margin-top: 2px; }
   .mini { display: block; width: 100%; height: 34px; overflow: visible; }
@@ -170,20 +180,20 @@
   .chip { font-weight: 700; margin-right: 6px; white-space: nowrap; }
   .chip.bien { color: var(--bien); } .chip.mal { color: var(--mal); } .chip.neu { color: var(--tinta-2); }
   /* Por tienda (#1108) */
-  .liga-tienda { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--tinta); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
-  .tabla-tiendas td { vertical-align: middle; }
+  .liga-tienda { margin-block: -8px; padding: 0; font-size: 1em; font-weight: 700; text-align: left; }
+  .tabla.tabla-tiendas td { vertical-align: middle; }
   .tabla-tiendas td .avance { min-width: 130px; margin-top: 4px; }
-  .tabla-tiendas td .pie { font-size: 11.5px; color: var(--tinta-2); white-space: nowrap; }
+  .tabla-tiendas td .pie { font-size: .8125rem; color: var(--tinta-2); white-space: nowrap; }
   .tabla-tiendas tr.total td { font-weight: 700; border-top: 2px solid var(--borde); }
   #leyenda-tiendas { margin-top: 18px; } #graf-tiendas { margin-top: 4px; }
   .hallazgos { margin: 0; padding: 0; list-style: none; display: grid; gap: 11px; }
-  .hallazgos li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; font-size: 13.5px; }
+  .hallazgos li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; font-size: .875rem; }
   .hallazgos .g { font-weight: 700; } .hallazgos .g.bien { color: var(--bien); } .hallazgos .g.mal { color: var(--mal); } .hallazgos .g.neu { color: var(--tinta-2); }
-  .meta-num { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.1; }
-  .meta-num small { font-size: 13px; font-weight: 500; color: var(--tinta-2); letter-spacing: 0; }
-  .pares { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; margin: 10px 0 12px; }
+  .meta-num { font-size: 30px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
+  .meta-num small { font-size: .875rem; font-weight: 500; color: var(--tinta-2); letter-spacing: 0; }
+  .pares { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: .875rem; margin: 10px 0 12px; }
   .pares dt { color: var(--tinta-2); } .pares dd { margin: 0; }
-  .leyenda-linea { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--tinta-2); margin: 0 0 8px; }
+  .leyenda-linea { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: .8125rem; color: var(--tinta-2); margin: 0 0 8px; }
   .leyenda-linea span { white-space: nowrap; }
   .leyenda-linea i { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--acento); vertical-align: middle; margin-right: 6px; }
   .leyenda-linea i.llave-barra { width: 10px; height: 10px; border: 0; background: var(--acento); border-radius: 2px; }
@@ -202,8 +212,8 @@
   .svg-grafica { display: block; width: 100%; height: auto; overflow: visible; }
   .svg-grafica .rejilla { stroke: var(--rejilla); stroke-width: 1; }
   .svg-grafica .eje { stroke: var(--eje); stroke-width: 1; }
-  .svg-grafica .marca { fill: var(--tinta-2); font-size: 11px; font-family: inherit; }
-  .svg-grafica .valor-max { fill: var(--tinta); font-size: 11px; font-weight: 650; }
+  .svg-grafica .marca { fill: var(--tinta-2); font-size: .8125rem; font-family: inherit; }
+  .svg-grafica .valor-max { fill: var(--tinta); font-size: .8125rem; font-weight: 650; }
   .svg-grafica .barra { fill: var(--acento); }
   .svg-grafica .barra.apagada { fill: var(--apagado); }
   .svg-grafica .col:hover .barra, .svg-grafica .col:focus-within .barra { opacity: .78; }
@@ -216,165 +226,176 @@
   .svg-grafica .punto-fin, .svg-grafica .punto-mira { fill: var(--acento); stroke: var(--superficie); stroke-width: 2; }
   .svg-grafica .hit-linea { fill: transparent; }
   .hbarras { display: grid; gap: 9px; }
-  .hbarra { display: grid; grid-template-columns: minmax(80px, 150px) 1fr minmax(96px, auto); gap: 12px; align-items: center; font-size: 13px; border-radius: 6px; }
+  .hbarra { display: grid; grid-template-columns: minmax(80px, 150px) 1fr minmax(96px, auto); gap: 12px; align-items: center; font-size: .875rem; border-radius: 6px; }
   .hbarra:hover, .hbarra:focus-visible { background: var(--lavado); outline: none; }
   .hbarra .hn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hbarra .hpista { height: 12px; display: block; }
   .hbarra .hpista i { display: block; height: 100%; background: var(--acento); border-radius: 0 4px 4px 0; }
-  .hbarra .hv { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .hbarra .hv { text-align: right; white-space: nowrap; }
   #piso-viejas td:first-child { white-space: nowrap; }
-  .hbarra .hs { display: block; font-size: 11px; font-weight: 600; color: var(--tinta-2); }
+  .hbarra .hs { display: block; font-size: .8125rem; font-weight: 600; color: var(--tinta-2); }
   .hbarra .hs.sube { color: var(--bien); } .hbarra .hs.baja { color: var(--mal); }
   .apilada { display: flex; gap: 2px; height: 22px; }
   .apilada .segmento { height: 100%; border-radius: 4px; min-width: 3px; }
   .apilada .segmento:first-child { border-radius: 4px 4px 4px 4px; }
   .apilada .segmento:hover, .apilada .segmento:focus-visible { opacity: .8; outline: none; }
-  table.leyenda { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+  table.leyenda { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: .875rem; }
   table.leyenda td { padding: 6px 4px; border-bottom: 1px solid var(--rejilla); }
   table.leyenda .llave { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; }
   /* ---- mapa de calor: dia de la semana x hora ---- */
-  .calor { display: grid; grid-template-columns: 84px repeat(var(--horas), minmax(40px, 76px)); gap: 4px; width: max-content; min-width: 100%; }
-  .calor-hora { font-size: 11px; color: var(--tinta-2); text-align: center; align-self: end; font-variant-numeric: tabular-nums; }
-  .calor-dia { font-size: 12px; color: var(--tinta-2); align-self: center; position: sticky; left: 0; background: var(--superficie); z-index: 1; }
+  .calor { display: grid; grid-template-columns: 84px repeat(var(--horas), minmax(52px, 76px)); gap: 4px; width: max-content; min-width: 100%; }
+  .calor-hora { font-size: .8125rem; color: var(--tinta-2); text-align: center; align-self: end; }
+  .calor-dia { font-size: .8125rem; color: var(--tinta-2); align-self: center; position: sticky; left: 0; background: var(--superficie); z-index: 1; }
   .calor-dia .corto { display: none; }
-  .celda { height: 40px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 10.5px;
-    font-weight: 700; color: var(--calor-texto); font-variant-numeric: tabular-nums; }
+  .celda { height: 40px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: .8125rem;
+    font-weight: 700; color: var(--calor-texto); }
   .celda.vacia { border: 1px solid var(--rejilla); }
   .celda.p1 { background: var(--calor-1); } .celda.p2 { background: var(--calor-2); } .celda.p3 { background: var(--calor-3); }
   .celda.p4 { background: var(--calor-4); } .celda.p5 { background: var(--calor-5); } .celda.p6 { background: var(--calor-6); }
   .calor .celda:hover, .calor .celda:focus-visible { outline: 2px solid var(--tinta); outline-offset: 1px; }
-  .calor-leyenda { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; margin-top: 14px; font-size: 12px; color: var(--tinta-2); }
+  .calor-leyenda { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; margin-top: 14px; font-size: .8125rem; color: var(--tinta-2); }
   .calor-leyenda .celda { width: 22px; height: 14px; border-radius: 4px; }
   /* Tablas anchas por persona (Equipo, Control, Capturas): la primera columna se queda fija al desplazarse. */
   .tabla.fija th:first-child, .tabla.fija td:first-child { position: sticky; left: 0; z-index: 2; background: var(--superficie); box-shadow: 1px 0 0 var(--rejilla); }
   .tabla.fija th:first-child { z-index: 3; }
-  .cols-todas { display: none; border: 0; background: none; color: var(--tinta-2); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; padding: 2px 0; }
+  .cols-todas { display: none; padding: 0; }
   .bono-parte { display: inline-block; margin: 0 12px 2px 0; white-space: nowrap; }
   #bono-semanas td, #bono-semanas th { white-space: nowrap; }   /* una semana, una fila: el reparto ocupa el resto */
   #bono-semanas td.bono-reparto { white-space: normal; min-width: 240px; }
   /* Tarjeta compartible de competencia entre sucursales y revendedoras (#1038) */
-  .equipo-cab { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin: 14px 0 -10px; }
+  .equipo-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
   .equipo-cab h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
-  .btn-liga { display: inline-flex; align-items: center; gap: 7px; border: 2px solid var(--marca); background: var(--marca-claro); color: var(--marca);
-    border-radius: 8px; padding: 7px 14px; font-size: 13.5px; font-weight: 800; cursor: pointer; box-shadow: 2px 2px 0 var(--marca); }
-  .btn-liga:hover { filter: brightness(0.97); }
-  dialog#dlg-liga { border: 2px solid var(--marca); border-radius: 14px; padding: 0; width: min(94vw, 560px); max-height: 92vh;
-    background: var(--superficie); color: var(--tinta); box-shadow: 0 20px 50px rgba(0,0,0,.35); }
-  dialog#dlg-liga::backdrop { background: rgba(11, 20, 38, .62); backdrop-filter: blur(2px); }
-  .liga-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px;
-    background: var(--marca); color: #fff; border-bottom: 4px solid #D72B32; }
-  .liga-cab h3 { margin: 0; font-size: 16px; font-weight: 800; }
-  .liga-cerrar { border: 0; background: rgba(255,255,255,.15); color: #fff; border-radius: 6px; width: 32px; height: 32px;
-    cursor: pointer; font-size: 18px; line-height: 1; }
-  .liga-cerrar:hover { background: rgba(255,255,255,.28); }
-  .liga-cuerpo { padding: 14px 16px 16px; display: grid; gap: 12px; overflow-y: auto; max-height: calc(92vh - 58px); }
+  .liga-cuerpo { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
+  .liga-controles .campo { flex: 1 1 240px; }
+  .liga-cuerpo select { flex: 1; min-width: 180px; }
+  #liga-cerrar { min-width: 44px; }
   .liga-controles { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-  .liga-controles select { flex: 1 1 220px; border: 1px solid var(--borde); background: var(--pagina); color: var(--tinta);
-    border-radius: 6px; padding: 7px 10px; font-size: 13.5px; }
-  .liga-marco { display: flex; justify-content: center; background: var(--pagina); border: 1px solid var(--borde); border-radius: 10px; padding: 10px; }
-  #liga-canvas { width: min(100%, 400px); height: auto; aspect-ratio: 4 / 5; border-radius: 8px; box-shadow: 0 6px 20px rgba(16, 41, 82, .18); display: block; }
-  .liga-acciones { display: flex; flex-wrap: wrap; gap: 8px; }
-  .liga-acciones button { flex: 1 1 140px; min-height: 38px; border-radius: 7px; border: 1px solid var(--borde); background: var(--pagina);
-    color: var(--tinta); font-weight: 700; font-size: 13px; cursor: pointer; padding: 7px 12px; }
-  .liga-acciones button:hover { background: var(--lavado); }
-  .liga-acciones button.primario { background: var(--marca); color: var(--marca-claro); border-color: var(--marca); }
-  .liga-acciones button.primario:hover { filter: brightness(1.1); }
+  .liga-marco { display: flex; justify-content: center; padding: 10px; border-radius: var(--r-md); background: var(--pagina); }
+  #liga-canvas { width: min(100%, 400px); height: auto; aspect-ratio: 4 / 5; border-radius: 8px; box-shadow: var(--shadow-float); display: block; }
+  .liga-acciones { flex-wrap: wrap; }
+  .liga-acciones .btn { flex: 1 1 150px; padding-inline: 12px; }
   .liga-acciones button[hidden] { display: none; }
-  #liga-estado { font-size: 12.5px; color: var(--tinta-2); min-height: 18px; }
-  .liga-texto { border: 1px solid var(--borde); border-radius: 8px; padding: 8px 10px; background: var(--pagina); font-size: 12.5px; }
-  .liga-texto summary { cursor: pointer; font-weight: 700; color: var(--tinta-2); }
-  .liga-texto pre { margin: 8px 0 0; white-space: pre-wrap; font-family: inherit; font-size: 12.5px; color: var(--tinta); }
+  #liga-estado { flex: 1 1 100%; min-height: 22px; font-size: .9375rem; color: var(--tinta-2); }
+  .liga-texto pre { margin: 0; white-space: pre-wrap; font-family: inherit; font-size: .9375rem; }
   .calor-paso { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; white-space: nowrap; }
   .calor-paso .celda { display: inline-block; }
   .globo { position: fixed; z-index: 50; pointer-events: none; background: var(--superficie); color: var(--tinta);
-    border: 1px solid var(--borde); border-radius: 10px; padding: 8px 12px; box-shadow: 0 6px 24px rgba(0,0,0,.18); max-width: 260px; }
+    border: 1px solid var(--borde); border-radius: 10px; padding: 8px 12px; box-shadow: var(--shadow-float); max-width: 260px; }
   .globo[hidden] { display: none; }
-  .globo .g-titulo { font-size: 12px; color: var(--tinta-2); }
-  .globo .g-valor { font-size: 16px; font-weight: 700; margin: 1px 0; }
-  .globo .g-detalle { font-size: 12px; color: var(--tinta-2); }
+  .globo .g-titulo { font-size: .8125rem; color: var(--tinta-2); }
+  .globo .g-valor { font-size: 1rem; font-weight: 700; margin: 1px 0; }
+  .globo .g-detalle { font-size: .8125rem; color: var(--tinta-2); }
 
   /* ---- tablas y filtros de tickets ---- */
-  table.tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .tabla th, .tabla td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--rejilla); vertical-align: top; }
-  .tabla th { color: var(--tinta-2); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--superficie); }
+  table.tabla { width: 100%; border-collapse: collapse; font-size: .875rem; }
+  .tabla th, .tabla td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--rejilla); vertical-align: top; }
+  .tabla th { color: var(--tinta-2); font-weight: 600; font-size: .8125rem; position: sticky; top: 0; background: var(--superficie); }
   .tabla th.num, .tabla td.num { text-align: right; }
-  .tabla tr.nota-fila td { color: var(--tinta-2); font-size: 12px; padding-top: 0; }
+  .tabla tr.nota-fila td { color: var(--tinta-2); font-size: .8125rem; padding-top: 0; }
   .estado { white-space: nowrap; font-weight: 600; }
-  .estado .icono { display: inline-block; width: 1.1em; text-align: center; }
-  .estado.ok .icono { color: var(--bien); } .estado.mal .icono { color: var(--mal); } .estado.aviso .icono { color: var(--aviso); }
-  .filtros-tickets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; font-size: 13px; }
-  .filtros-tickets select { padding: 7px 8px; font: inherit; font-size: 13px; border: 1px solid var(--borde); border-radius: 8px;
-    background: var(--superficie); color: var(--tinta); max-width: 100%; }
-  .filtros-tickets label { display: flex; gap: 4px; align-items: center; color: var(--tinta-2); }
-  .chip-dia { display: inline-flex; gap: 8px; align-items: center; background: var(--lavado); border-radius: 999px; padding: 4px 6px 4px 12px;
-    font-size: 12px; margin-bottom: 10px; }
-  .chip-dia button { border: 0; background: var(--eje); color: var(--tinta); border-radius: 999px; width: 20px; height: 20px; cursor: pointer; line-height: 1; }
+  .filtros-tickets { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 10px; font-size: .875rem; }
+  .filtros-tickets select { max-width: 100%; }
+  .filtros-tickets label { min-height: 44px; display: flex; gap: 8px; align-items: center; font-size: .9375rem; }
+  .chip-dia { display: inline-flex; gap: 8px; align-items: center; background: var(--lavado); border-radius: 999px; padding: 6px 6px 6px 14px;
+    font-size: .875rem; margin-bottom: 10px; }
+  .chip-dia button { min-width: 44px; margin-right: -6px; font-size: 1.125rem; text-decoration: none; }
   .lista-tickets { max-height: 520px; overflow-y: auto; }
-  .ver-mas, .fondo-caja button, .exportar a { padding: 8px 14px; font: inherit; font-size: 13px; border: 1px solid var(--borde); border-radius: 10px;
-    background: var(--superficie); color: var(--tinta); cursor: pointer; text-decoration: none; font-weight: 600; display: inline-block; }
+  .ver-mas, .fondo-caja button, .exportar a, #equipo-config button, #aviso-bono button, #bono-semanas button { min-height: 44px; padding: 8px 14px; display: inline-flex; align-items: center; border: 1px solid var(--line-control); border-radius: var(--r-md);
+    background: var(--superficie); color: var(--navy); font: inherit; font-size: .9375rem; font-weight: 700; text-decoration: none; cursor: pointer; }
+  .ver-mas:hover, .fondo-caja button:hover, .exportar a:hover { background: var(--lavado); }
   .ver-mas { margin-top: 10px; }
   .ver-mas[hidden] { display: none; }   /* sin esto el display de arriba le gana al atributo hidden y «Ver más» se veia siempre */
-  .fondo-caja { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 14px; }
-  .fondo-caja label { flex-basis: 100%; color: var(--tinta-2); font-size: 13px; }
-  .fondo-caja input { width: 130px; padding: 8px 10px; font: inherit; font-size: 15px; border: 1px solid var(--borde); border-radius: 8px;
+  .fondo-caja { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; font-size: .9375rem; }
+  .fondo-caja label { flex-basis: 100%; font-size: .9375rem; font-weight: 600; }
+  .fondo-caja input { width: 140px; min-height: 44px; padding: 8px 10px; font: inherit; font-size: 1rem; border: 1px solid var(--line-control); border-radius: var(--r-md);
     background: var(--superficie); color: var(--tinta); }
+  .fondo-caja input[type="text"]:not([inputmode]) { width: 200px; }
+  #equipo-config label { display: grid; gap: 6px; max-width: 230px; font-size: .9375rem; font-weight: 600; }
+  #equipo-config input { min-height: 44px; font-weight: 400; }
+  .panel summary, .liga-texto summary { padding-block: 11px; color: var(--navy); font-weight: 600; }
   .exportar { display: flex; gap: 10px; flex-wrap: wrap; }
   .cuadre-ok { color: var(--bien); } .cuadre-mal { color: var(--mal); }
-  .banda-cuadre { display: flex; gap: 10px; align-items: center; font-size: 14px; margin-bottom: 14px; font-weight: 600; }
+  .banda-cuadre { display: flex; gap: 10px; align-items: center; font-size: .9375rem; margin-bottom: 14px; font-weight: 600; }
 
-  /* La ventana del ticket comparte estilos con la caja (ticket.js), que son de modo claro: siempre clara. */
-  dialog { border: 0; border-radius: 14px; padding: 18px 20px; width: min(600px, 94vw); max-height: 92vh; background: #fff; color: #1a1f2b; color-scheme: light; }
-  .lista-tickets .ticket-fila { border-bottom-color: var(--rejilla); }
+  /* La lista de tickets y su ventana traen los estilos de ticket.js, que son de modo claro: la ventana siempre es clara. */
+  .lista-tickets .ticket-fila { min-height: 56px; border-bottom-color: var(--rejilla); font-size: .9375rem; }
   .lista-tickets .ticket-fila:hover { background: var(--lavado); }
-  dialog::backdrop { background: #16366b99; }
-  dialog h2 { margin: 0 0 6px; font-size: 20px; color: var(--marca); }
-  dialog .acciones { display: flex; justify-content: flex-end; margin-top: 14px; }
-  dialog .acciones button { padding: 10px 16px; font-size: 15px; border-radius: 10px; border: 0; cursor: pointer; background: var(--marca); color: #fff; font-weight: 700; }
+  .lista-tickets .ticket-fila .piezas, .lista-tickets .ticket-fila s { color: var(--tinta-2); font-size: .8125rem; }
+  .lista-tickets .ticket-fila .ticket-estado { color: var(--mal); font-size: .8125rem; font-weight: 600; }
+  #dialogo-ticket { --navy: rgb(22 54 107); --navy-deep: rgb(13 34 71); --white: #fff; --ink-muted: #4a5b7a; --tinta-2: #4a5b7a; --mal: rgb(179 20 27); --line-control: #7c8ba8; padding: 18px 20px; border: 0; border-radius: var(--r-lg); width: min(600px, 94vw); max-height: 92vh; background: #fff; color: var(--navy-deep); color-scheme: light; }
+  dialog::backdrop { background: rgb(3 22 51 / .57); }
+  dialog h2 { margin: 0 0 6px; font-size: 20px; }
+  #dialogo-ticket :is(.codigo, .menos, small, .desglose th, .historial, .historial div, .ticket-cancelado) { font-size: .8125rem; }
+  #dialogo-ticket :is(.codigo, small, .desglose th, .historial div) { color: var(--ink-muted); }
+  #dialogo-ticket :is(.desglose, .cifras) { font-variant-numeric: normal; }
+  #dialogo-ticket .menos { color: rgb(179 20 27); }
+  dialog .acciones { position: sticky; bottom: -18px; display: flex; justify-content: flex-end; margin: 14px 0 -18px; padding: 10px 0 18px; background: var(--white); }
 
   @media (max-width: 860px) {
-    .app { grid-template-columns: minmax(0, 1fr); }
-    .riel { flex-direction: row; overflow-x: auto; padding-block: 6px; padding-right: max(16px, env(safe-area-inset-right, 0px)); z-index: 6;
-      background: var(--pagina); border-bottom: 1px solid var(--borde); scrollbar-width: none; }
-    .riel a { white-space: nowrap; padding: 7px 11px; }
-    /* Pista de que hay más pestañas y atajos a la derecha: el borde se desvanece (#1161, UX-09) */
-    .riel, .fila-periodo { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
-    .riel { padding-right: max(36px, env(safe-area-inset-right, 0px)); }
-    .fila-periodo .seg { margin-right: 28px; }
-    .riel .grupo { display: none; }
-    .trabajo { border-left: 0; padding-left: max(16px, env(safe-area-inset-left, 0px)); }
-    .filtros { position: static; flex-direction: column; align-items: stretch; gap: 8px; }
-    .fila-periodo { display: block; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: thin; }   /* los atajos se desplazan en su fila */
-    .fila-periodo .seg { display: flex; width: max-content; }
-    .pers { flex-wrap: wrap; gap: 8px 12px; }
-    .fila-vista { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
+    .fila-vista { display: contents; }
     .fila-vista[hidden] { display: none; }
     #r-kpis .tarjeta, #c-kpis .tarjeta { flex-basis: 42%; min-width: 0; }
     #r-kpis .tarjeta .valor, #c-kpis .tarjeta .valor { font-size: 19px; }
-    .fila-acciones { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; }   /* siempre visible */
-    .campo select { max-width: 52vw; }
-    .filtros .btn { margin-left: 0; }
     .tarjeta { min-width: 0; flex-basis: 42%; }
     .tarjeta .valor { font-size: 20px; }
     header.barra .hora { display: none; }
     /* Mapas de calor en celular: la cuadricula cabe en el panel (dias abreviados, celdas chicas, sin el importe dentro de la celda: va en el globo y en la nota). */
     .calor { grid-template-columns: 30px repeat(var(--horas), minmax(0, 1fr)); gap: 2px; width: auto; min-width: 0; }
-    .calor-hora { font-size: 9px; }
     .calor-dia .largo { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .calor-dia .corto { display: inline; }
-    .calor-dia { font-size: 11px; }
+    .calor-dia { font-size: .8125rem; }
     .calor .celda { height: 22px; border-radius: 4px; font-size: 0; }
     /* Tablas anchas por persona: menos aire y encabezados en dos renglones; las columnas de menor prioridad se ven con «Ver todas las columnas». */
-    .tabla.fija th, .tabla.fija td { padding: 6px 6px; font-size: 12px; }
+    .tabla.fija th, .tabla.fija td { padding: 6px 6px; font-size: .8125rem; }
     .tabla.fija th.num { white-space: normal; min-width: 64px; vertical-align: bottom; }
     .tabla.fija .ordena { white-space: normal; text-align: right; }
     .tabla.fija:not(.todas) .baja { display: none; }
     .cols-todas { display: inline-block; margin: 0 0 8px; }
-    /* «Ver tabla» y «CSV» de cada panel: objetivo de toque de 44 px y separados entre si (#1161). */
-    .alterna, .csv-panel { min-height: 44px; padding: 0 8px; }
-    .csv-panel { margin-left: 0; }
+  }
+  @media screen and (max-width: 860px) {
+    .cabecera > a:not(.btn) { padding-inline: 2px; }
+    .app { padding: 0 12px; grid-template-columns: minmax(0, 1fr); }
+    .riel { position: static; flex-direction: row; gap: 6px; margin-inline: -12px; padding: 10px 36px 10px 12px; }
+    .riel > a { border-color: var(--line-control); border-radius: var(--r-pill); background: var(--superficie); }
+    /* Pista de que hay más pestañas y atajos a la derecha: el borde se desvanece (#1161, UX-09) */
+    .riel, .fila-periodo { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+    /* Los atajos de periodo en su fila; debajo, de dos en dos. */
+    .filtros { position: static; margin: 0; padding: 0 0 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px; }
+    .fila-periodo { grid-column: 1 / -1; display: block; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+    .fila-periodo .seg { display: flex; width: max-content; margin-right: 28px; }
+    .pers { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .filtros .campo { min-width: 0; display: grid; gap: 4px; }
+    .filtros .campo :is(select, input) { width: 100%; min-width: 0; max-width: none; }
+    .filtros .seg > button { flex: 1; padding-inline: 8px; }
+    .filtros .btn { min-height: 46px; margin: 0; padding: 6px 10px; font-size: .9375rem; }
+    .fila-dia { grid-column: 1 / -1; }
+    #equipo-config label { flex: 1 1 140px; max-width: none; }
+    /* El cuadre: cada comprobación con su estado a la vista y sus tres cifras debajo, sin deslizar. */
+    .comprobacion, .comprobacion tbody { display: block; }
+    .comprobacion thead { display: none; }
+    .comprobacion tr { padding: 10px 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; border-bottom: 1px solid var(--rejilla); }
+    .comprobacion td { padding: 0; border: 0; }
+    .comprobacion td:first-child { grid-column: 1 / 3; }
+    .comprobacion td:last-child { order: -1; grid-column: 3; grid-row: 1; justify-self: end; }
+    .comprobacion td.num { text-align: left; }
+    .comprobacion td[data-label]::before { content: attr(data-label); display: block; color: var(--tinta-2); font-size: .8125rem; }
   }
   @media (prefers-reduced-motion: reduce) { main { transition: none; } }
 
+  @media print {
+    .panel { padding: 12px 14px 14px; border-radius: 6px; }
+    .tarjetas { border-radius: 6px; }
+    .tarjeta .etq { font-size: 11px; letter-spacing: .07em; text-transform: uppercase; }
+    .titulo-bloque { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+    .vista { gap: 28px; }
+    .tabla th, .tabla td { padding: 7px 8px; }
+    .liga-tienda, .tabla th .ordena, .tabla td.num a { min-width: 0; min-height: 0; margin: 0; }
+    .svg-grafica .marca, .svg-grafica .valor-max { font-size: 11px; }
+    .estado { padding: 0; }
+    .estado .icono { display: inline-block; width: 1.1em; text-align: center; }
+    .estado.ok .icono { color: var(--bien); } .estado.mal .icono { color: var(--mal); } .estado.ojo .icono { color: var(--aviso); }
+    .liga-tienda { color: inherit; }
+  }
   .solo-impresion { display: none; }
   @media print {
     @page { margin: 12mm; }
@@ -401,18 +422,17 @@
 </style>
 </head>
 <body>
-<header class="barra"><div class="dentro gutter">
-  <h1><b>El Dolarón</b> · Reportes</h1>
+<header class="cabecera barra">
+  <h1><span class="solo-impresion"><b>El Dolarón</b> · </span>Reportes</h1>
   <span class="hora" id="actualizado"></span>
   <a href="/admin">← Ajustes</a>
   <a href="/cm">Centro de mando</a>
   <a href="/clientes">Socios</a>
   <a href="/caja">Caja →</a>
-</div></header>
+</header>
 
 <div class="app">
-  <nav class="riel gutter" id="nav" aria-label="Vistas del reporte">
-    <span class="grupo" aria-hidden="true">Vistas</span>
+  <nav class="riel pestanas" id="nav" aria-label="Vistas del reporte">
     <a href="#resumen" data-v="resumen">Resumen</a>
     <a href="#dia" data-v="dia">Día</a>
     <a href="#ventas" data-v="ventas">Ventas</a>
@@ -425,7 +445,7 @@
     <a href="#control" data-v="control">Control</a>
     <a href="#tickets" data-v="tickets">Tickets</a>
   </nav>
-  <div class="trabajo gutter">
+  <div class="trabajo">
     <div class="filtros" role="group" aria-label="Filtros del reporte">
       <div class="fila-periodo" id="fila-periodo"><div class="seg" id="rango" role="group" aria-label="Periodo"></div></div>
       <!-- Vista Día (#1139): un día contra el mismo día de semanas pasadas. El periodo no aplica ahí: el JS oculta sus atajos y muestra estos. -->
@@ -458,7 +478,7 @@
       </div>
       <div class="fila-acciones">
         <label class="campo" id="c-tienda" hidden>Tienda <select id="f-tienda"></select></label>
-        <button type="button" class="btn" id="imprimir">Imprimir o guardar PDF</button>
+        <button type="button" class="btn btn-ghost btn-chico" id="imprimir">Imprimir o guardar PDF</button>
       </div>
     </div>
     <p class="periodo-txt"><span><span id="p-etq">Del</span> <b id="p-texto">—</b></span><span id="p-anterior"></span><span class="solo-impresion" id="p-impresion"></span><span id="aviso-periodo" role="status"></span></p>
@@ -825,13 +845,13 @@
   <section class="vista" id="v-equipo" data-vista="equipo" aria-labelledby="h-equipo" hidden>
     <div class="equipo-cab">
       <h2 id="h-equipo" tabindex="-1">Equipo</h2>
-      <button type="button" class="btn-liga" id="abrir-liga">🏆 Tarjeta para WhatsApp</button>
+      <button type="button" class="btn btn-ghost btn-chico btn-liga" id="abrir-liga">🏆 Tarjeta para WhatsApp</button>
     </div>
     <p class="bajada">Cómo le va a cada persona en el tiempo: ventas que atendió, tickets, socios y capturas, con cifras que se pueden comparar.</p>
     <div id="equipo-contenido" style="display:grid;gap:16px;min-width:0"><p class="vacio" role="status">Cargando el equipo…</p></div>
     <div>
     <article class="panel" style="margin-top:14px">
-      <header><h4>Bono semanal por tienda <span class="subtitulo">últimas 8 semanas cerradas, lunes a domingo</span></h4><a href="/cm#bonos" style="font-size:12px">Centro de mando →</a></header>
+      <header><h4>Bono semanal por tienda <span class="subtitulo">últimas 8 semanas cerradas, lunes a domingo</span></h4><a href="/cm#bonos">Centro de mando →</a></header>
       <form id="equipo-config" style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:12px">
         <label>El bono por tienda empieza en la semana del (un lunes) <input id="bono-desde" type="date" style="width:150px"></label>
         <div id="bono-lineas" style="display:contents"></div>
@@ -853,35 +873,35 @@
     </div>
   </section>
 
-  <dialog id="dlg-liga" aria-labelledby="liga-titulo">
-    <div class="liga-cab">
+  <dialog id="dlg-liga" class="hoja" aria-labelledby="liga-titulo">
+    <div class="hoja-cabeza">
       <h3 id="liga-titulo">🏆 Tarjeta de competencia (sin cifras de venta)</h3>
-      <button type="button" class="liga-cerrar" id="liga-cerrar" aria-label="Cerrar">×</button>
+      <button type="button" class="btn btn-ghost btn-chico" id="liga-cerrar" aria-label="Cerrar">×</button>
     </div>
-    <div class="liga-cuerpo">
+    <div class="hoja-cuerpo liga-cuerpo">
       <div class="liga-controles">
         <div class="seg" id="liga-vista" role="group" aria-label="Tipo de tarjeta">
           <button type="button" data-vista="sucursales" aria-pressed="true">Sucursales</button>
           <button type="button" data-vista="revendedoras" aria-pressed="false">Revendedoras</button>
         </div>
-        <label class="campo" style="flex:1">Semana
+        <label class="campo">Semana
           <select id="liga-semana"><option value="actual">Esta semana (en vivo)</option></select>
         </label>
       </div>
       <div class="liga-marco">
         <canvas id="liga-canvas" width="1080" height="1350" aria-label="Vista previa de la tarjeta de competencia entre sucursales"></canvas>
       </div>
-      <div id="liga-estado" role="status" aria-live="polite"></div>
-      <div class="liga-acciones">
-        <button type="button" class="primario" id="liga-compartir" hidden>Compartir en WhatsApp</button>
-        <button type="button" class="primario" id="liga-descargar">Descargar PNG</button>
-        <button type="button" id="liga-copiar-img">Copiar imagen</button>
-        <button type="button" id="liga-copiar-txt">Copiar mensaje</button>
-      </div>
       <details class="liga-texto">
         <summary>Ver mensaje sugerido para el grupo</summary>
         <pre id="liga-mensaje"></pre>
       </details>
+    </div>
+    <div class="hoja-pie liga-acciones">
+      <div id="liga-estado" role="status" aria-live="polite"></div>
+      <button type="button" class="btn btn-navy" id="liga-compartir" hidden>Compartir en WhatsApp</button>
+      <button type="button" class="btn btn-navy" id="liga-descargar">Descargar PNG</button>
+      <button type="button" class="btn btn-ghost" id="liga-copiar-img">Copiar imagen</button>
+      <button type="button" class="btn btn-ghost" id="liga-copiar-txt">Copiar mensaje</button>
     </div>
   </dialog>
 
@@ -948,7 +968,7 @@
 
 <dialog id="dialogo-ticket" class="ventana-ticket">
   <div id="ticket-contenido"></div>
-  <div class="acciones"><button id="ticket-cerrar" type="button">Cerrar</button></div>
+  <div class="acciones"><button id="ticket-cerrar" type="button" class="btn btn-ghost">Cerrar</button></div>
 </dialog>
 
 <script type="module">
@@ -1227,6 +1247,7 @@ function pintarTiendas() {
   }
   selector.value = tiendaActual;
 }
+document.fonts?.load('14px Archivo').catch(() => {});   // el papel usa esa letra y la pantalla no: se carga antes de imprimir
 $('imprimir').addEventListener('click', () => window.print());   // imprime la vista que se ve: las demas estan ocultas
 
 /* ---------- vistas: se cambia el #, sin recargar; atras vuelve a la anterior ---------- */
@@ -1255,6 +1276,7 @@ function mostrarVista(inicial = false) {
     $(`h-${vista}`).focus({ preventScroll: true });   // quien navega con teclado o lector llega al titulo de la vista
     $('nav').querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
+  if (inicial) $('nav').scrollLeft = $('nav').querySelector('[aria-current]').offsetLeft - 60;   // en celular, la pestaña elegida queda a la vista
 }
 window.addEventListener('hashchange', () => mostrarVista());
 
@@ -1577,10 +1599,10 @@ function pintarCuadre(r) {
       <tr><td>− Tickets cancelados completos</td><td class="num">${pesos(c.cancelados)}</td></tr>
       <tr><td><b>= Vendido</b></td><td class="num"><b>${pesos(c.vendido)}</b></td></tr>
     </tbody></table>
-    <table class="tabla"><thead><tr><th>Comprobación</th><th class="num">Debe sumar</th><th class="num">Suma</th><th class="num">Diferencia</th><th>Estado</th></tr></thead><tbody>
-      ${filas.map((f) => `<tr><td>${escapar(f.nombre)}<div class="sec" style="font-size:12px">${escapar(f.detalle)}</div></td>
-        <td class="num">${pesos(f.esperado)}</td><td class="num">${pesos(f.obtenido)}</td><td class="num">${pesosConSigno(f.diferencia)}</td>
-        <td class="estado ${f.ok ? 'ok' : 'mal'}"><span class="icono">${f.ok ? '✓' : '✗'}</span> ${f.ok ? 'Cuadra' : 'Revisar'}</td></tr>`).join('')}
+    <table class="tabla comprobacion"><thead><tr><th>Comprobación</th><th class="num">Debe sumar</th><th class="num">Suma</th><th class="num">Diferencia</th><th>Estado</th></tr></thead><tbody>
+      ${filas.map((f) => `<tr><td>${escapar(f.nombre)}<div class="sec" style="font-size:.8125rem">${escapar(f.detalle)}</div></td>
+        <td class="num" data-label="Debe sumar">${pesos(f.esperado)}</td><td class="num" data-label="Suma">${pesos(f.obtenido)}</td><td class="num" data-label="Diferencia">${pesosConSigno(f.diferencia)}</td>
+        <td><span class="estado ${f.ok ? 'ok' : 'mal'}"><span class="icono">${f.ok ? '✓' : '✗'}</span> ${f.ok ? 'Cuadra' : 'Revisar'}</span></td></tr>`).join('')}
     </tbody></table>`;
 }
 
@@ -1590,7 +1612,7 @@ function pintarCuadre(r) {
 function diferencia(centavos) {
   if (centavos === 0) return `<span class="estado ok"><span class="icono">✓</span> ${pesos(0)}</span>`;
   const falta = centavos < 0;
-  return `<span class="estado ${falta ? 'mal' : 'aviso'}"><span class="icono">${falta ? '▼' : '▲'}</span> ${falta ? 'Faltante' : 'Sobrante'} ${pesos(Math.abs(centavos))}</span>`;
+  return `<span class="estado ${falta ? 'mal' : 'ojo'}"><span class="icono">${falta ? '▼' : '▲'}</span> ${falta ? 'Faltante' : 'Sobrante'} ${pesos(Math.abs(centavos))}</span>`;
 }
 
 function pintarCaja(r) {

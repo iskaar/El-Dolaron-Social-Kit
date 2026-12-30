@@ -345,7 +345,7 @@ const pesosEjeConSigno = (v) => (v < 0 ? `−${pesosEje(-v)}` : pesosEje(v));
 export function graficaCortes(e, { ancho, alto = 250 }) {
   const cortes = e.cortes, n = cortes.length;
   if (n === 0) return '';
-  const ml = 58, mr = 12, mt = 16, mb = 28;
+  const ml = 74, mr = 12, mt = 16, mb = 28;
   let corrida = 0;
   const acumulada = cortes.map((c) => (corrida += c.diferencia));
   const { tope, marcas } = escalaNumero(Math.max(1, ...cortes.map((c) => Math.abs(c.diferencia)), ...acumulada.map(Math.abs)), { objetivo: 2 });

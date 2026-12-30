@@ -3,17 +3,17 @@
 @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) { --d-5: #9c82e6; --d-6: #e070ae; --d-gris: #8f8e86; } }
 :root[data-theme="dark"] { --d-5: #9c82e6; --d-6: #e070ae; --d-gris: #8f8e86; }
 
-.banda-saldo { border: 1px solid var(--bien); border-radius: 6px; padding: 10px 14px; background: var(--superficie); }
+.banda-saldo { border: 1px solid var(--bien); border-radius: var(--r-md); padding: 10px 14px; background: var(--superficie); }
 .banda-saldo.ok { border-color: var(--bien); } .banda-saldo.ok > b { color: var(--bien); }
 .banda-saldo.mal { border-color: var(--aviso); border-width: 2px; } .banda-saldo.mal > b { color: var(--aviso); }
-.banda-saldo > b { font-size: 15px; }
-.banda-saldo p { margin: 6px 0 0; font-size: 13px; overflow-wrap: anywhere; }
-.banda-saldo ul { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--tinta-2); }
+.banda-saldo > b { font-size: 1rem; }
+.banda-saldo p { margin: 6px 0 0; font-size: .875rem; overflow-wrap: anywhere; }
+.banda-saldo ul { margin: 6px 0 0; padding-left: 18px; font-size: .8125rem; color: var(--tinta-2); }
 .banda-saldo .mal, #dolarones-contenido .mal { color: var(--mal); font-weight: 600; }
 .aviso-tienda { margin: 0; }
-.leyenda-series { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--tinta-2); margin-bottom: 6px; }
+.leyenda-series { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8125rem; color: var(--tinta-2); margin-bottom: 6px; }
 .leyenda-series .llave { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
-.pares { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; margin: 14px 0 0; font-size: 13px; }
+.pares { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; margin: 14px 0 0; font-size: .875rem; }
 .pares dt { color: var(--tinta-2); } .pares dd { margin: 0; }
 #d-origen-t, #d-saldos { overflow-x: auto; }
 .delta .chip.igual { color: var(--tinta-2); }
