@@ -24,27 +24,27 @@
     .mayoreo { padding-block: var(--section-s) var(--section); }
     .mayoreo h1 { max-width: 16ch; font-size: clamp(2.125rem, 5vw, 4rem); line-height: 1; letter-spacing: -.035em; }
     .mayoreo .lede { max-width: 58ch; margin-top: 16px; font-size: 1.125rem; }
-    .estado { margin-top: 32px; padding: 24px; border-radius: var(--r-lg); background: var(--mist); }
+    .estado { margin-top: 24px; padding: 20px 24px; border-radius: var(--r-cartel); background: var(--mist); }
     .estado .button { margin-top: 16px; }
     .cajas { display: grid; gap: 24px; margin: 32px 0 0; padding: 0; list-style: none; }
-    .caja { overflow: hidden; background: var(--white); border: 1px solid var(--line); border-radius: var(--r-lg); }
+    .caja { overflow: hidden; background: var(--white); border: 1px solid var(--line); border-radius: var(--r-cartel); }
     .caja-resumen { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px 32px; padding: clamp(16px, 3vw, 28px); }
     .caja.elegida { border-color: var(--navy); box-shadow: 0 0 0 1px var(--navy); scroll-margin-top: 16px; }
     .caja h2 { font-size: clamp(1.375rem, 2.6vw, 1.875rem); line-height: 1.15; }
     .caja .datos { margin-top: 4px; color: var(--ink-muted); }
     .fotos { display: flex; gap: 8px; margin-top: 16px; overflow: hidden; }
-    .fotos img { width: 84px; height: 105px; object-fit: cover; border-radius: var(--r-tag); background: var(--mist); }
+    .fotos img { width: 84px; height: 105px; object-fit: cover; border-radius: 10px; background: var(--mist); }
     .precios { text-align: right; }
     .precios dl { display: grid; gap: 2px; margin: 0; }
     .precios dl div { padding: 0; border: 0; display: flex; justify-content: flex-end; gap: 10px; align-items: baseline; }
     .precios dt { font-size: .875rem; color: var(--ink-muted); }
     .precios dd { margin: 0; font-weight: 600; }
     .precios s { color: var(--ink-muted); }
-    .precios .final { width: fit-content; margin: 10px 0 8px auto; padding: .16em .32em; border-radius: var(--r-tag); background: var(--yellow); color: var(--navy-deep); font-size: clamp(2rem, 4vw, 2.75rem); font-weight: 800; line-height: 1; letter-spacing: -.03em; }
+    .precios .final { margin: 6px 0 4px; color: var(--navy-deep); font-size: clamp(2.125rem, 4vw, 2.75rem); font-weight: 850; line-height: 1.1; letter-spacing: -.04em; }
     .precios .ahorro { font-weight: 700; color: var(--red-text); }
     .caja .button { margin-top: 16px; }
     .caja details { border-top: 1px solid var(--line); }
-    .caja summary { padding: 16px clamp(16px, 3vw, 28px); font-weight: 700; cursor: pointer; }
+    .caja summary { min-height: 48px; padding: 16px clamp(16px, 3vw, 28px); font-weight: 750; cursor: pointer; }
     .caja summary:focus-visible { outline-offset: -3px; }
     .caja table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
     .caja th, .caja td { padding: 10px 12px; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
@@ -52,7 +52,7 @@
     .caja :is(th, td):first-child { padding-left: clamp(16px, 3vw, 28px); }
     .caja :is(th, td):last-child { padding-right: clamp(16px, 3vw, 28px); }
     .caja .num { text-align: right; white-space: nowrap; }
-    .caja td small { display: block; color: var(--ink-muted); }
+    .caja td small { display: block; font-size: .8125rem; color: var(--ink-muted); }
     .caja td .condicion { color: var(--red-text); font-weight: 600; }
     .caja .reglas { margin: 0; padding: 14px clamp(16px, 3vw, 28px); border-top: 1px solid var(--line); font-size: .9375rem; }
     .notas { margin-top: 48px; max-width: 70ch; color: var(--ink-muted); font-size: .9375rem; }
@@ -63,7 +63,6 @@
       .caja-resumen { grid-template-columns: minmax(0, 1fr); }
       .precios { text-align: left; }
       .precios dl div { justify-content: flex-start; }
-      .precios .final { margin-left: 0; }
       .caja .button { width: 100%; }
       .caja .lista { display: none; }
     }
@@ -95,6 +94,6 @@
     </div>
     <noscript><p class="estado">Para ver las cajas activa JavaScript o pregunta por WhatsApp al 444 543 7754.</p></noscript>
   </main>
-  <footer class="footer wrap"><a class="footer-brand" href="/" aria-label="El Dolarón, inicio"><img src="assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón" loading="lazy"></a><p>3 tiendas en San Luis Potosí</p><nav aria-label="Pie de página"><a href="/">Inicio</a><a href="politica-de-privacidad.html">Privacidad</a></nav></footer>
+  <div class="pie-interno"><footer class="footer wrap"><a class="footer-brand" href="/" aria-label="El Dolarón, inicio"><img src="assets/el-dolaron-logo.webp" width="600" height="157" alt="El Dolarón" loading="lazy"></a><p>3 tiendas en San Luis Potosí</p><nav aria-label="Pie de página"><a href="/">Inicio</a><a href="politica-de-privacidad.html">Privacidad</a></nav></footer></div>
 </body>
 </html>

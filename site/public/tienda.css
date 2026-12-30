@@ -1,36 +1,25 @@
 /* =========================================================
    La tienda (#1306): cabecera, carrusel, catálogo, hojas y ficha de la portada. Solo la carga index.html, después de styles.css.
-   Los colores son los de styles.css; aquí solo se agregan los tonos suaves de abajo.
+   Los colores, las formas y el margen son los de styles.css; aquí solo se agrega lo de la tienda.
    ========================================================= */
 :root {
   /* Lo que cambia de la dirección anterior se regresa desde estas líneas (DESIGN.md, «Cómo regresar»). */
   --agregar-fondo: var(--yellow);        /* «Agregar» y los botones de los carteles azul y rojo; antes: var(--navy) */
   --agregar-tinta: var(--navy-deep);     /* antes: var(--white) */
   --agregar-hover: #FFC61A;
-  --tono-1: #E6EFFC; --tono-2: #FBECE7; --tono-3: #E4F4F1; --tono-4: #F9E7EC; --tono-5: #FDF1D8; --tono-6: #F1ECFA;   /* fondo de las fotos; antes: todos var(--mist) */
   --cartel-etiqueta: var(--red);         /* etiqueta de precio en el carrusel; antes: el precio siempre en amarillo */
   --precio-fondo: none; --precio-aire: 0;   /* precio de tarjetas y ficha; antes: var(--yellow) y .12em .34em .14em */
   --suave: #FFF2C5;                      /* amarillo aclarado: saldo y «Para apartar pagas…» */
 
-  --r-foto: 16px;
-  --r-cartel: 22px;
-  --r-hoja: 24px;
-  --r-boton: 30px;
-  --espacio: clamp(24px, 5vw, 90px);
   --cabecera: 86px;
   --ease-in-out-cubic: cubic-bezier(.645, .045, .355, 1);
 }
-@media (max-width: 1100px) { :root { --espacio: 30px; --cabecera: 78px; } }
-@media (max-width: 900px) { :root { --espacio: 22px; } }
-@media (max-width: 760px) { :root { --espacio: 16px; --cabecera: 104px; --r-foto: 13px; --r-cartel: 16px; } }
-@media (max-width: 370px) { :root { --espacio: 12px; } }
+@media (max-width: 1100px) { :root { --cabecera: 78px; } }
+@media (max-width: 760px) { :root { --cabecera: 104px; } }
 
-.wrap { width: calc(100% - 2 * var(--espacio)); max-width: 1320px; }
-@media (min-width: 1600px) { .wrap { max-width: 1570px; } }
 section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
 #dolarones, #top-highlight { scroll-margin-top: calc(var(--cabecera) + 16px); }
 
-.btn { border-radius: var(--r-boton); padding-inline: 23px; font-weight: 750; gap: 10px; }
 .btn-yellow { background: var(--agregar-fondo); color: var(--agregar-tinta); }
 .btn .flecha { transition: translate 160ms ease; }
 .cerrar { flex: none; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; }
@@ -340,7 +329,6 @@ section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
 @media (max-width: 760px) { .catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 25px 12px; } }
 
 /* La pieza: foto, precio, nombre, tienda y «Agregar». Toda la tarjeta abre la ficha, menos el corazón y «Agregar». */
-.tono-1 { --tono: var(--tono-1); } .tono-2 { --tono: var(--tono-2); } .tono-3 { --tono: var(--tono-3); } .tono-4 { --tono: var(--tono-4); } .tono-5 { --tono: var(--tono-5); } .tono-6 { --tono: var(--tono-6); }
 .piece { position: relative; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; cursor: pointer; }
 .piece-photo { position: relative; aspect-ratio: 1.13; overflow: hidden; display: grid; place-items: center; border-radius: var(--r-foto); background: var(--mist); }
 .piece > .piece-photo { grid-area: 1 / 1; }
