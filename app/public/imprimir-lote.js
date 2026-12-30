@@ -117,7 +117,7 @@ function pintar() {
     lista.innerHTML = `<div class="vacio">Ningún código de barras coincide con «${escapar(filtroCodigo.trim())}».</div>`;
     return;
   }
-  lista.innerHTML = '<div class="renglon" style="font-size:12px;color:#5b6478"><span></span><span></span><span></span><span>Pieza</span><span>Precio</span><span>Existencia</span><span>Etiquetas</span></div>'
+  lista.innerHTML = '<div class="renglon encabezado"><span></span><span></span><span></span><span>Pieza</span><span>Precio</span><span>Existencia</span><span>Etiquetas</span></div>'
     + mostradas.map((p) => {
       const marca = hechas[p.id];
       const impresa = marca && vigente(p);
@@ -131,14 +131,14 @@ function pintar() {
       <span>${escapar(p.nombre || 'Sin nombre')}${p.talla ? ` · ${escapar(p.talla)}` : ''}${dudosa
         ? '<span class="marca aviso">Envío incierto: revisa el papel y recupera esta pieza manualmente.</span>'
         : impresa
-        ? `<span class="marca">Impresa ${hora(marca.hora)}${esPropia(marca) ? `<button type="button" class="claro" data-desde="${p.id}">No salió desde aquí</button>` : ' desde otro dispositivo'}</span>`
+        ? `<span class="marca">Impresa ${hora(marca.hora)}${esPropia(marca) ? `<button type="button" class="btn btn-ghost btn-chico" data-desde="${p.id}">No salió desde aquí</button>` : ' desde otro dispositivo'}</span>`
         : cambiada
           ? `<span class="marca aviso">La etiqueta pegada dice ${escapar(precioImpreso(marca) !== precioImpreso(p)
             ? pesos(marca.precio) : !esRopa(p) && gradoImpreso(marca) !== gradoImpreso(p) ? `grado ${nombreEstado(gradoImpreso(marca))}`
             : `«${marca.nombre}${marca.talla ? ` · ${marca.talla}` : ''}»`)}: reimprime y cámbiala.</span>`
           : ''}</span>
-      <span class="precio">${pesos(p.precio)}${p.precio_lista > p.precio ? ` <s style="font-weight:400;color:#777">${pesos(p.precio_lista)}</s>` : ''}</span>
-      <span>${existenciaDe(p)} ${existenciaDe(p) === 1 ? 'pieza' : 'piezas'}${p.existencia_donde ? `<small style="display:block;color:#5b6478">${escapar(p.existencia_donde)}</small>` : ''}</span>
+      <span class="precio">${pesos(p.precio)}${p.precio_lista > p.precio ? ` <s>${pesos(p.precio_lista)}</s>` : ''}</span>
+      <span>${existenciaDe(p)} ${existenciaDe(p) === 1 ? 'pieza' : 'piezas'}${p.existencia_donde ? `<small>${escapar(p.existencia_donde)}</small>` : ''}</span>
       <input type="number" class="copias" data-id="${p.id}" min="1" max="99" value="${copiasDe(p)}" aria-label="Etiquetas a imprimir">
     </label>`;
     }).join('');
@@ -236,7 +236,7 @@ const botonConectar = document.getElementById('conectar-impresora');
 function pintarImpresora() {
   const lista = etiqueteraLista();
   estado.textContent = lista ? 'Impresora conectada' : 'Impresora no conectada';
-  estado.style.color = lista ? '#2f7a3a' : '#D72B32';
+  estado.className = `estado ${lista ? 'ok' : 'ojo'}`;
   botonConectar.hidden = lista;
   vista?.conexion?.(lista);
 }
