@@ -275,52 +275,55 @@ function asegurarEstilos() {
   estilos = true;
   const css = document.createElement('style');
   css.textContent = `
-    .ventana-ticket h3 { font-size: 14px; color: #16366B; margin: 14px 0 6px; }
-    .ventana-ticket .desglose, .ventana-ticket .cifras { width: 100%; border-collapse: collapse; font-size: 14px;
-      font-variant-numeric: tabular-nums; }
-    .ventana-ticket .desglose th { font-size: 12px; color: #5b6478; font-weight: 600; text-align: left; padding: 4px; }
-    .ventana-ticket .desglose td { padding: 7px 4px; border-bottom: 1px solid #dfe3ea; vertical-align: top; }
-    .ventana-ticket .num { text-align: right; white-space: nowrap; }
-    .ventana-ticket .codigo { font-size: 11px; color: #78839a; font-family: ui-monospace, monospace; }
-    .ventana-ticket .menos { font-size: 11px; color: #D72B32; }
-    .ventana-ticket tr.buscada td { background: #fff4c2; }
-    .ventana-ticket tr.buscada td:first-child { box-shadow: inset 4px 0 #D72B32; }
-    .ventana-ticket tr.devuelta td:not(:last-child) { color: #9aa2b1; text-decoration: line-through; }
+    .ventana-ticket h3 { font-size: 16px; font-weight: 700; margin: 16px 0 6px; }
+    .ventana-ticket .desglose, .ventana-ticket .cifras { width: 100%; border-collapse: collapse; font-size: 16px; }
+    .ventana-ticket .desglose th { font-size: 14px; color: var(--ink-muted, #4A5B7A); font-weight: 650; text-align: left; padding: 4px; }
+    .ventana-ticket .desglose td { padding: 8px 4px; border-bottom: 1px solid var(--line, #D9E0EC); vertical-align: top; }
+    .ventana-ticket .num, .ventana-ticket .desglose th.num { text-align: right; white-space: nowrap; }
+    .ventana-ticket .codigo { font-size: 14px; color: var(--ink-muted, #4A5B7A); font-family: ui-monospace, monospace; }
+    .ventana-ticket .menos { font-size: 14px; font-weight: 600; color: var(--mal-ink, #B3141B); white-space: normal; }
+    .ventana-ticket tr.buscada td { background: var(--ojo-bg, #FFF3CC); }
+    .ventana-ticket tr.buscada td:first-child { box-shadow: inset 4px 0 var(--navy, #16366B); padding-left: 12px; }
+    .ventana-ticket tr.buscada .menos { color: var(--ojo-ink, #6B4E00); }
+    .ventana-ticket tr.devuelta td:not(:last-child) { color: var(--off-ink, #5B6478); text-decoration: line-through; }
+    /* En celular, «Cancelar» baja a su propio renglón: en la tabla quedaba cortado. */
+    @media (max-width: 520px) {
+      .ventana-ticket .desglose, .ventana-ticket .desglose :is(thead, tbody) { display: block; }
+      .ventana-ticket .desglose tr:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto 72px 80px; border-bottom: 1px solid var(--line, #D9E0EC); }
+      .ventana-ticket .desglose td { border: 0; }
+      .ventana-ticket .desglose :is(td:last-child, td[colspan]) { grid-column: 1 / -1; padding-top: 0; }
+      .ventana-ticket .desglose :is(td:last-child:empty, th:last-child) { display: none; }
+    }
     .ventana-ticket .cifras { margin-top: 10px; }
-    .ventana-ticket .cifras td { padding: 3px 4px; }
+    .ventana-ticket .cifras td { padding: 4px; }
     .ventana-ticket .cifras tr.fuerte td { font-weight: 800; }
-    .ventana-ticket button.quitar { border: 1px solid #D72B32; background: #fff; color: #D72B32; border-radius: 8px;
-      padding: 6px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
-    .ventana-ticket button.quitar:disabled { opacity: .5; cursor: not-allowed; }
-    .ventana-ticket button.cupon { border: 1px solid #1f7a4d; background: #1f7a4d; color: #fff; border-radius: 8px;
-      padding: 6px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
-    .ventana-ticket button.cupon:disabled { opacity: .5; cursor: not-allowed; }
-    .ventana-ticket .form-cancelar button.cupon { width: 100%; padding: 12px; font-size: 15px; font-weight: 700; white-space: normal; }
-    .ventana-ticket .form-cancelar .dinero { display: grid; gap: 6px; margin-top: 4px; padding-top: 8px; border-top: 1px dashed #dfe3ea; }
-    .ventana-ticket .form-cancelar small { color: #5b6478; font-size: 12px; }
-    .ventana-ticket button.secundario { border: 1px solid #dfe3ea; background: #fff; color: #5b6478; border-radius: 8px;
-      padding: 6px 10px; font-size: 13px; cursor: pointer; }
-    .ventana-ticket .form-cancelar { display: grid; gap: 6px; padding: 6px 0; }
-    .ventana-ticket .form-cancelar input { width: 100%; padding: 8px; font-size: 15px; border: 1px solid #dfe3ea;
-      border-radius: 8px; }
-    .ventana-ticket .form-cancelar label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #5b6478; margin: 0; }
-    .ventana-ticket .form-cancelar label input { width: 90px; }
-    .ventana-ticket .botones { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
-    .ventana-ticket .cancelar-todo, .ventana-ticket .corregir-pago { margin-top: 14px; }
-    .ventana-ticket .historial { margin: 0; padding-left: 18px; font-size: 13px; }
-    .ventana-ticket .historial div { color: #5b6478; font-size: 12px; }
-    .ventana-ticket .historial li { margin-bottom: 6px; }
-    .ventana-ticket .historial button, .ventana-ticket .ticket-cancelado button { margin-left: 6px; padding: 3px 8px; font-size: 12px; }
-    .ventana-ticket .ticket-cancelado { background: #fdecec; color: #D72B32; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
-    .ticket-fila { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%;
-      padding: 8px 4px; border: 0; border-bottom: 1px solid #dfe3ea; background: none; font: inherit; font-size: 13px;
+    .ventana-ticket :is(button.quitar, button.secundario, button.cupon) { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line-control, #7C8BA8); border-radius: 8px; background: #fff; color: var(--navy, #16366B);
+      font: inherit; font-size: 15px; font-weight: 650; line-height: 1.2; cursor: pointer; }
+    .ventana-ticket button.quitar { border-color: var(--red, #D72B32); color: var(--red-text, #B3141B); }
+    .ventana-ticket .form-cancelar button.cupon { width: 100%; min-height: 56px; border-color: var(--navy, #16366B); background: var(--navy, #16366B); color: #fff; font-size: 17px; font-weight: 700; }
+    .ventana-ticket :is(button.quitar, button.secundario, .form-cancelar button.cupon):disabled { border-color: transparent; background: var(--off-bg, #E9EDF4); color: var(--off-ink, #5B6478); cursor: not-allowed; }
+    .ventana-ticket .form-cancelar .dinero { display: grid; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line, #D9E0EC); }
+    .ventana-ticket .form-cancelar small { color: var(--ink-muted, #4A5B7A); font-size: 14px; }
+    .ventana-ticket .form-cancelar { display: grid; gap: 8px; padding: 6px 0; }
+    .ventana-ticket .form-cancelar :is(input:not([type="checkbox"]), select) { width: 100%; min-height: 48px; padding: 8px 12px; font-size: 16px; border: 1px solid var(--line-control, #7C8BA8); border-radius: 8px; background: #fff; }
+    .ventana-ticket .form-cancelar label { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; margin: 0; }
+    .ventana-ticket .form-cancelar label input:not([type="checkbox"]) { width: 90px; }
+    .ventana-ticket .botones { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+    .ventana-ticket .cancelar-todo, .ventana-ticket .corregir-pago { margin-top: 16px; }
+    .ventana-ticket .historial { margin: 0; padding-left: 18px; font-size: 15px; }
+    .ventana-ticket .historial div { color: var(--ink-muted, #4A5B7A); font-size: 14px; }
+    .ventana-ticket .historial li { margin-bottom: 8px; }
+    .ventana-ticket .historial button, .ventana-ticket .ticket-cancelado button { margin: 4px 0 4px 6px; }
+    .ventana-ticket .ticket-cancelado { background: var(--mal-bg, #FDECEC); color: var(--mal-ink, #B3141B); border-radius: 8px; padding: 10px 12px; font-size: 15px; font-weight: 600; }
+    .ticket-fila { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-height: 52px;
+      padding: 8px 4px; border: 0; border-bottom: 1px solid var(--line, #D9E0EC); border-radius: 0; background: none; font: inherit; font-size: 15px;
       text-align: left; cursor: pointer; color: inherit; }
-    .ticket-fila:hover { background: #f4f6f9; }
+    .ticket-fila:hover { background: var(--mist, #F2F5FA); }
     .ticket-fila .ticket-principal { min-width: 0; }
-    .ticket-fila .piezas { display: block; color: #78839a; font-size: 11px; overflow: hidden; text-overflow: ellipsis;
+    .ticket-fila .piezas { display: block; color: var(--ink-muted, #4A5B7A); font-size: 14px; overflow: hidden; text-overflow: ellipsis;
       white-space: nowrap; max-width: 260px; }
-    .ticket-fila s { color: #9aa2b1; font-size: 12px; }
-    .ticket-fila.cancelada .ticket-principal { opacity: .5; text-decoration: line-through; }
-    .ticket-fila .ticket-estado { font-size: 11px; color: #D72B32; white-space: nowrap; }`;
+    .ticket-fila s { color: var(--off-ink, #5B6478); font-size: 14px; }
+    .ticket-fila.cancelada .ticket-principal { color: var(--off-ink, #5B6478); text-decoration: line-through; }
+    .ticket-fila .ticket-estado { font-size: 14px; font-weight: 600; color: var(--mal-ink, #B3141B); white-space: nowrap; }`;
   document.head.append(css);
 }

@@ -7,23 +7,15 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<style>
-  :root { --azul:#16366B; --rojo:#D72B32; --amarillo:#FFD447; --linea:#dfe3ea; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #f4f6f9; color: #1a1f2b; font-family: system-ui, -apple-system, sans-serif; }
-  header { background: var(--azul); color: #fff; padding: 10px 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-  header h1 { font-size: 20px; margin: 0; flex: 1; }
-  header a { color: var(--amarillo); font-size: 16px; }
-  header a:focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; }
-  main { max-width: 760px; margin: 0 auto; padding: 16px; }
-</style>
+<link rel="preload" href="/fuentes/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/sistema.css">
 </head>
 <body>
-<header>
+<header class="cabecera">
   <h1>¿Cómo se hace?</h1>
   <a href="/caja" data-roles="cajero computadora">Volver a la caja</a>
 </header>
-<main id="guia"><p>Cargando la guía…</p></main>
+<main id="guia" class="contenido angosto"><p>Cargando la guía…</p></main>
 <script type="module">
 const guia = document.getElementById('guia');
 try {

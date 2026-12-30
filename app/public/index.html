@@ -7,63 +7,86 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul: #16366B; --rojo: #D72B32; --linea: #dfe3ea; }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; color: #1a1f2b; background: #f4f6f9; }
-  header { background: var(--azul); color: #fff; padding: 18px 20px;
-    display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  header h1 { margin: 0; font-size: 20px; }
-  #quien { font-size: 13px; opacity: .85; }
-  #salir { border: 1px solid #fff; background: transparent; color: #fff; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
-  a.tool[hidden] { display: none; }
-  main { max-width: 640px; margin: 0 auto; padding: 18px; display: grid; gap: 12px; }
-  a.tool { display: block; background: #fff; border: 1px solid var(--linea); border-radius: 12px;
-    padding: 16px 18px; text-decoration: none; color: inherit; }
-  a.tool:active { background: #eef1f6; }
-  a.tool b { display: block; font-size: 17px; color: var(--azul); }
-  a.tool span { display: block; font-size: 13px; color: #5b6478; margin-top: 4px; }
-  a.tool.urgente { border: 2px solid var(--rojo); }
-  a.tool.urgente b, a.tool.urgente span { color: var(--rojo); }
+  .cabecera h1 { padding-block: 12px 4px; }
+  /* Una fila por pantalla, en grupos: lo de todos los días queda arriba y el menú de gerencia (34) mide menos de la mitad en computadora. */
+  .grupos { display: grid; gap: 16px; align-items: start; }
+  /* Los grupos van en pilas de alto parecido: sin huecos y sin depender de cómo reparte columnas cada navegador. */
+  .pila { min-width: 0; display: grid; gap: 16px; align-content: start; }
+  .pila:not(:has(a.tool:not([hidden]))) { display: none; }
+  @media (min-width: 760px) { .grupos { grid-template-columns: 1fr 1fr; } }
+  @media (min-width: 1080px) { .grupos { grid-template-columns: repeat(3, 1fr); } }
+  .grupo { min-width: 0; background: var(--white); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+  .grupo:not(:has(a.tool:not([hidden]))) { display: none; }
+  .grupo h2 { padding: 12px 16px 8px; font-size: 1rem; color: var(--ink-muted); }
+  a.tool { min-height: 56px; padding: 8px 16px; display: grid; align-content: center; gap: 1px; color: var(--navy-deep); text-decoration: none; }
+  .grupo a.tool { border-top: 1px solid var(--line); }
+  a.tool:hover, a.tool:active { background: var(--mist); }
+  a.tool:focus-visible { outline-offset: -3px; }
+  a.tool b { font-size: 1.0625rem; font-weight: 700; }
+  a.tool span { color: var(--ink-muted); font-size: .875rem; line-height: 1.3; }
+  #avisos { padding: 12px 16px; background: var(--white); border: 1px solid var(--line-control); border-radius: var(--r-lg); }
+  #avisos.urgente { background: var(--ojo-bg); border: 2px solid var(--ojo-ink); }
+  #avisos.urgente :is(b, span) { color: var(--ojo-ink); }
+  #avisos.urgente span { font-size: 1rem; font-weight: 650; }
 </style>
 </head>
 <body>
-<header><h1>El Dolarón</h1><span id="quien"></span><button id="salir" type="button">Cerrar sesión</button></header>
-<main>
+<header class="cabecera"><div class="franja"><span class="quien" id="quien"></span><button id="salir" type="button">Cerrar sesión</button></div><h1>El Dolarón</h1></header>
+<main class="contenido">
   <a class="tool" href="/avisos" id="avisos" data-roles="cajero"><b>Avisos</b><span>Lo que espera a esta tienda: apartados, traspasos, WhatsApp y ventas</span></a>
-  <a class="tool" href="/caja" data-roles="cajero"><b>Caja</b><span>Cobrar ventas, cancelar, corte del día</span></a>
-  <a class="tool" href="/retos" data-roles="cajero capturista computadora"><b>Mis retos</b><span>Tu semana, tus logros y tus Dolarones ganados</span></a>
-  <a class="tool" href="/plano" data-roles="cajero capturista computadora"><b>Plano del local</b><span>Dónde va cada pieza, tus áreas y los letreros del 1 al 36</span></a>
-  <a class="tool" href="/pedidos" data-roles="cajero"><b>Pedidos por WhatsApp</b><span>Apartar piezas con anticipo, avisar al cliente, guías de envío y saldos a favor</span></a>
-  <a class="tool" href="/vender" data-roles="cajero computadora"><b>Vender por WhatsApp</b><span>Compartir fotos con precio y código, anotar quién la quiere y pasar al apartado</span></a>
-  <a class="tool" href="/admin" data-roles="capturista"><b>Ajustes</b><span>Configuración, catálogo público, ropa IA y recortes</span></a>
-  <a class="tool" href="/cm" data-roles=""><b>Centro de mando</b><span>Tipo de cambio, fondos de caja, precios, bonos, retos, IA e interruptores</span></a>
-  <a class="tool" href="/inventario" data-roles="capturista finanzas"><b>Inventario</b><span>Capturar, buscar, revisar e imprimir piezas</span></a>
-  <a class="tool" href="/inventario#buscar" data-roles="capturista finanzas"><b>Buscar pieza</b><span>Consultar foto, precio, existencia e historial por código o nombre</span></a>
-  <a class="tool" href="/reportes" data-roles=""><b>Reportes</b><span>Ventas por día y categoría, ticket promedio, exportar datos</span></a>
-  <a class="tool" href="/clientes" data-roles=""><b>Socios y Dolarones</b><span>Directorio de socios, saldos y bitácora completa de movimientos por cliente</span></a>
-  <a class="tool" href="/gastos" data-roles="auxiliar"><b>Gastos</b><span>Registrar y consultar gastos del mes</span></a>
-  <a class="tool" href="/dinero" data-roles="finanzas"><b>Dinero</b><span>Recoger el efectivo de los cortes por tienda y confirmar lo recibido</span></a>
-  <a class="tool" href="/nomina" data-roles="auxiliar"><b>Nómina</b><span>Control interno de sueldos y adelantos</span></a>
-  <a class="tool" href="/marketplace" data-roles="capturista"><b>Marketplace</b><span>Descargar fotos y copiar textos de piezas disponibles</span></a>
-  <a class="tool" href="/mercadolibre" data-roles=""><b>Mercado Libre</b><span>Publicar piezas con foto y ver el estado de las publicaciones</span></a>
-  <a class="tool" href="/piso" data-roles="cajero capturista computadora auxiliar supervisor"><b>Confirmar vitrina (ML)</b><span>Escanear etiquetas ED- en piso para subir a Mercado Libre</span></a>
-  <a class="tool" href="/conteo" data-roles="cajero capturista computadora"><b>Conteo de alto valor</b><span>Contar cada noche las piezas caras de tu tienda y avisar faltantes</span></a>
-  <a class="tool" href="/bultos" data-roles="capturista cajero"><b>Bultos</b><span>Armar, mandar y recibir mercancía entre Soledad y las sucursales</span></a>
-  <a class="tool" href="/etiquetas" data-roles="capturista"><b>Etiquetas</b><span>Imprimir por lote las etiquetas de piezas con precio propio</span></a>
-  <a class="tool" href="/etiquetas-tienda" data-roles="cajero computadora capturista"><b>Etiquetas de mi sucursal</b><span>Reimprimir lo que cambió de precio en tu tienda</span></a>
-  <a class="tool" href="/bandas" data-roles="capturista"><b>Bandas</b><span>Imprimir por lote los códigos de banda por familia, de $20 a $300</span></a>
-  <a class="tool" href="/escanear" data-roles="capturista"><b>Escanear código</b><span>Piezas del manifiesto: escanear, poner cantidad y mandar a Etiquetas</span></a>
-  <a class="tool" href="/camara-remota" data-roles="capturista"><b>Cámara para la PC</b><span>Deja el celular escuchando: la PC pide una foto y este la toma</span></a>
-  <a class="tool" href="/captura" data-roles="capturista"><b>Captura</b><span>Cámara para subir fotos de piezas nuevas</span></a>
-  <a class="tool" href="/tarjeta-bandas" data-roles="cajero capturista"><b>Tarjeta de bandas</b><span>Los códigos de banda para laminar junto a la caja</span></a>
-  <a class="tool" href="/cuentas" data-roles=""><b>Cuentas</b><span>Quién entra y con qué rol; solicitudes por aprobar</span></a>
-  <a class="tool" href="/codigos" data-roles=""><b>Códigos de barras</b><span>Etiquetas con códigos de otro sistema (Salumax); no toca el inventario</span></a>
-  <a class="tool" href="/prueba-codigo" data-roles="capturista"><b>Prueba de código</b><span>Hoja de anchos para calibrar el lector de barras</span></a>
-  <a class="tool" href="/mensajes" data-roles=""><b>Mensajes de WhatsApp</b><span>Bandeja de clientes que escriben por WhatsApp</span></a>
-  <a class="tool" href="/contactos" data-roles=""><b>Contactos</b><span>Registro de contactos de WhatsApp</span></a>
-  <a class="tool" href="/tablero" data-roles=""><b>Tablero</b><span>Lo que ve el inversionista: cómo va la tienda, solo agregados</span></a>
-  <a class="tool" href="/ayuda" data-roles="cajero computadora capturista"><b>¿Cómo se hace?</b><span>Guía de la caja paso a paso</span></a>
+  <div class="grupos">
+  <div class="pila">
+  <section class="grupo" aria-labelledby="g0"><h2 id="g0">En la tienda</h2>
+    <a class="tool" href="/caja" data-roles="cajero"><b>Caja</b><span>Cobrar ventas, cancelar, corte del día</span></a>
+    <a class="tool" href="/pedidos" data-roles="cajero"><b>Pedidos por WhatsApp</b><span>Apartar piezas con anticipo, avisar al cliente, guías de envío y saldos a favor</span></a>
+    <a class="tool" href="/vender" data-roles="cajero computadora"><b>Vender por WhatsApp</b><span>Compartir fotos con precio y código, anotar quién la quiere y pasar al apartado</span></a>
+    <a class="tool" href="/conteo" data-roles="cajero capturista computadora"><b>Conteo de alto valor</b><span>Contar cada noche las piezas caras de tu tienda y avisar faltantes</span></a>
+    <a class="tool" href="/piso" data-roles="cajero capturista computadora auxiliar supervisor"><b>Confirmar vitrina (ML)</b><span>Escanear etiquetas ED- en piso para subir a Mercado Libre</span></a>
+    <a class="tool" href="/plano" data-roles="cajero capturista computadora"><b>Plano del local</b><span>Dónde va cada pieza, tus áreas y los letreros del 1 al 36</span></a>
+    <a class="tool" href="/retos" data-roles="cajero capturista computadora"><b>Mis retos</b><span>Tu semana, tus logros y tus Dolarones ganados</span></a>
+    <a class="tool" href="/ayuda" data-roles="cajero computadora capturista"><b>¿Cómo se hace?</b><span>Guía de la caja paso a paso</span></a>
+  </section>
+  <section class="grupo" aria-labelledby="g2"><h2 id="g2">Vender en línea y clientes</h2>
+    <a class="tool" href="/mercadolibre" data-roles=""><b>Mercado Libre</b><span>Publicar piezas con foto y ver el estado de las publicaciones</span></a>
+    <a class="tool" href="/marketplace" data-roles="capturista"><b>Marketplace</b><span>Descargar fotos y copiar textos de piezas disponibles</span></a>
+    <a class="tool" href="/mensajes" data-roles=""><b>Mensajes de WhatsApp</b><span>Bandeja de clientes que escriben por WhatsApp</span></a>
+    <a class="tool" href="/contactos" data-roles=""><b>Contactos</b><span>Registro de contactos de WhatsApp</span></a>
+    <a class="tool" href="/clientes" data-roles=""><b>Socios y Dolarones</b><span>Directorio de socios, saldos y bitácora completa de movimientos por cliente</span></a>
+  </section>
+  </div>
+  <div class="pila">
+  <section class="grupo" aria-labelledby="g1"><h2 id="g1">Mercancía</h2>
+    <a class="tool" href="/captura" data-roles="capturista"><b>Captura</b><span>Cámara para subir fotos de piezas nuevas</span></a>
+    <a class="tool" href="/inventario" data-roles="capturista finanzas"><b>Inventario</b><span>Capturar, buscar, revisar e imprimir piezas</span></a>
+    <a class="tool" href="/inventario#buscar" data-roles="capturista finanzas"><b>Buscar pieza</b><span>Consultar foto, precio, existencia e historial por código o nombre</span></a>
+    <a class="tool" href="/escanear" data-roles="capturista"><b>Escanear código</b><span>Piezas del manifiesto: escanear, poner cantidad y mandar a Etiquetas</span></a>
+    <a class="tool" href="/camara-remota" data-roles="capturista"><b>Cámara para la PC</b><span>Deja el celular escuchando: la PC pide una foto y este la toma</span></a>
+    <a class="tool" href="/bultos" data-roles="capturista cajero"><b>Bultos</b><span>Armar, mandar y recibir mercancía entre Soledad y las sucursales</span></a>
+    <a class="tool" href="/etiquetas" data-roles="capturista"><b>Etiquetas</b><span>Imprimir por lote las etiquetas de piezas con precio propio</span></a>
+    <a class="tool" href="/etiquetas-tienda" data-roles="cajero computadora capturista"><b>Etiquetas de mi sucursal</b><span>Reimprimir lo que cambió de precio en tu tienda</span></a>
+    <a class="tool" href="/bandas" data-roles="capturista"><b>Bandas</b><span>Imprimir por lote los códigos de banda por familia, de $20 a $300</span></a>
+    <a class="tool" href="/tarjeta-bandas" data-roles="cajero capturista"><b>Tarjeta de bandas</b><span>Los códigos de banda para laminar junto a la caja</span></a>
+  </section>
+  </div>
+  <div class="pila">
+  <section class="grupo" aria-labelledby="g3"><h2 id="g3">Dinero y equipo</h2>
+    <a class="tool" href="/reportes" data-roles=""><b>Reportes</b><span>Ventas por día y categoría, ticket promedio, exportar datos</span></a>
+    <a class="tool" href="/tablero" data-roles=""><b>Tablero</b><span>Lo que ve el inversionista: cómo va la tienda, solo agregados</span></a>
+    <a class="tool" href="/dinero" data-roles="finanzas"><b>Dinero</b><span>Recoger el efectivo de los cortes por tienda y confirmar lo recibido</span></a>
+    <a class="tool" href="/gastos" data-roles="auxiliar"><b>Gastos</b><span>Registrar y consultar gastos del mes</span></a>
+    <a class="tool" href="/nomina" data-roles="auxiliar"><b>Nómina</b><span>Control interno de sueldos y adelantos</span></a>
+    <a class="tool" href="/cuentas" data-roles=""><b>Cuentas</b><span>Quién entra y con qué rol; solicitudes por aprobar</span></a>
+  </section>
+  <section class="grupo" aria-labelledby="g4"><h2 id="g4">Ajustes</h2>
+    <a class="tool" href="/cm" data-roles=""><b>Centro de mando</b><span>Tipo de cambio, fondos de caja, precios, bonos, retos, IA e interruptores</span></a>
+    <a class="tool" href="/admin" data-roles="capturista"><b>Ajustes</b><span>Configuración, catálogo público, ropa IA y recortes</span></a>
+    <a class="tool" href="/codigos" data-roles=""><b>Códigos de barras</b><span>Etiquetas con códigos de otro sistema (Salumax); no toca el inventario</span></a>
+    <a class="tool" href="/prueba-codigo" data-roles="capturista"><b>Prueba de código</b><span>Hoja de anchos para calibrar el lector de barras</span></a>
+  </section>
+  </div>
+  </div>
 </main>
 <script type="module">
 // Solo esconde lo que no toca: el permiso de verdad lo cobra el servidor en
@@ -90,7 +113,7 @@ if (!avisos.hidden) {
   const n = r?.ok ? await Promise.all([r.json(), import('/avisos-conteo.js')]).then(([datos, m]) => m.contarAvisos(datos)).catch(() => 0) : 0;
   if (n > 0) {
     avisos.classList.add('urgente');
-    avisos.querySelector('span').textContent = `🔔 ${n} aviso${n === 1 ? '' : 's'}${tienda_nombre ? ` de ${tienda_nombre}` : ''} por atender`;
+    avisos.querySelector('span').textContent = `${n} aviso${n === 1 ? '' : 's'}${tienda_nombre ? ` de ${tienda_nombre}` : ''} por atender`;
   }
 }
 </script>

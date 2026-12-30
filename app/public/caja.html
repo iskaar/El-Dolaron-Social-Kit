@@ -7,340 +7,359 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fuentes/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --verde:#1f7a4d; --linea:#dfe3ea; }
-  * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
-  body { background: #f4f6f9; color: #1a1f2b; font-family: system-ui, -apple-system, sans-serif;
-    display: flex; flex-direction: column; }
+  /* Colores, letra, campos y foco vienen de /sistema.css (#1319); las reglas propias de la caja están en app/DESIGN.md. */
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; }
+
+  /* Todo botón de la caja es de contorno; el azul se reserva para cobrar y para la acción de cada ventana. */
+  :where(main, dialog, .flota, #pie) button { min-height: var(--toque); padding: 8px 14px; border: 1px solid var(--line-control); border-radius: var(--r-md); background: var(--white); color: var(--navy); font-size: .9375rem; font-weight: 650; line-height: 1.2; }
+  :where(main, dialog, .flota, #pie) button:disabled { background: var(--off-bg); color: var(--off-ink); border-color: transparent; cursor: not-allowed; }
+  @media (hover: hover) { :where(main, dialog, .flota, #pie) button:hover:not(:disabled) { background: var(--mist); } }
+  label { display: block; margin: 12px 0 4px; font-size: .875rem; font-weight: 650; }
+  input:not([type="checkbox"], [type="radio"]), select { width: 100%; font-size: 1.0625rem; }
+  label:has(> input:is([type="checkbox"], [type="radio"])) { min-height: var(--toque); display: flex; align-items: center; gap: 10px; }
+
   /* Encabezado corto (#931): lo de todos los días a la vista; lo poco frecuente, bajo «Más»; lo que pide atención, bajo «Avisos». */
-  header { background: var(--azul); color: #fff; padding: 6px 12px; position: relative; z-index: 20;
-    display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-  header h1 { font-size: 17px; margin: 0; }
-  header .hueco { flex: 1; min-width: 8px; }
-  header .b, header > a { background: transparent; color: #fff; border: 1px solid #ffffff55; border-radius: 8px; padding: 6px 9px;
-    font-size: 13px; min-height: 36px; display: inline-flex; align-items: center; cursor: pointer; text-decoration: none; }
-  header .b:hover, header > a:hover { background: #ffffff18; }
-  header .avisos { border-color: #FFD447; color: #FFD447; font-weight: 700; gap: 8px; }
-  #avisos-n { background: var(--rojo); color: #fff; border-radius: 999px; min-width: 22px; height: 22px; padding: 0 6px; font-size: 13px; display: inline-grid; place-items: center; }
-  #avisos-n[hidden] { display: none; }
-  /* #1114: chat de la caja */
-  #chat-n, #chat-wa-n { background: var(--rojo); color: #fff; border-radius: 999px; padding: 2px 8px; font-size: 12px; }
-  #chat-n[hidden], #chat-wa-n[hidden] { display: none; }
-  #dialogo-chat { width: min(640px, 96vw); }
-  .chat-pestanas { display: flex; gap: 8px; margin-bottom: 10px; }
-  .chat-pestanas button, #wa-volver, #wa-actualizar { padding: 10px 14px; font-size: 15px; border-radius: 10px; border: 1px solid var(--azul); background: #fff; color: var(--azul); cursor: pointer; }
-  .chat-pestanas button[aria-pressed="true"] { background: var(--azul); color: #fff; font-weight: 700; }
-  .chat-lista { height: min(46vh, 420px); overflow-y: auto; border: 1px solid var(--linea); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-  .chat-m { max-width: 85%; align-self: flex-start; background: #eef1f6; border-radius: 10px; padding: 6px 10px; display: grid; }
-  .chat-m.mio { align-self: flex-end; background: #dbe7fb; }
-  .chat-m small { font-size: 11px; color: #5b6478; }
-  .chat-m span { font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .chat-escribir { display: flex; gap: 6px; margin-top: 8px; }
-  .chat-escribir input { flex: 1; width: auto; min-width: 0; }
-  .chat-escribir select { padding: 8px; font-size: 14px; border: 1px solid var(--linea); border-radius: 10px; max-width: 38%; }
-  .chat-escribir button { padding: 10px 14px; font-size: 15px; border-radius: 10px; border: 0; background: var(--azul); color: #fff; font-weight: 700; cursor: pointer; }
-  .chat-escribir button:disabled { background: #c8cfda; }
-  #wa-conversaciones { display: grid; gap: 6px; max-height: min(46vh, 420px); overflow-y: auto; margin-bottom: 8px; }
-  .wa-fila { text-align: left; display: grid; gap: 2px; padding: 10px; border: 1px solid var(--linea); border-radius: 10px; background: #fff; cursor: pointer; font-size: 14px; }
-  .wa-fila.espera { border-color: var(--rojo); }
-  .wa-fila span { color: #5b6478; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .wa-cabecera { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  header { background: var(--navy-deep); color: var(--white); padding: 4px 12px; position: relative; z-index: 20; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+  header h1 { font-size: 1.125rem; margin-right: 4px; white-space: nowrap; }
+  header .hueco { flex: 1; min-width: 4px; }
+  .herramientas { display: contents; }   /* en la computadora, sus botones son de la misma fila */
+  #abrir-guia { order: 1; }
+  #pedir-ayuda { order: 2; }
+  header .cajero-turno { order: 3; }
+  header .b, header a, header .cajero-turno, #pedir-ayuda { min-height: var(--toque); padding: 6px 8px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; border-radius: var(--r-md);
+    background: transparent; color: var(--white); font-size: .9375rem; font-weight: 600; line-height: 1.2; text-decoration: none; white-space: nowrap; }
+  header .b:hover, header a:hover, header .cajero-turno:hover, header [aria-expanded="true"] { background: rgb(255 255 255 / .14); }
+  header :focus-visible, #franja :focus-visible { outline-color: var(--yellow); }
+  header .avisos { border-color: var(--yellow); color: var(--yellow); }
+  header .cajero-turno { border-color: rgb(255 255 255 / .5); }
+  /* «Ayuda» va en blanco, no en rojo: en este encabezado el rojo queda solo para una venta rechazada o la caja sin red. */
+  #pedir-ayuda { padding-inline: 16px; background: var(--white); color: var(--navy); font-weight: 750; }
+  #pedir-ayuda:disabled { background: var(--info-bg); color: var(--navy-deep); cursor: default; }
+  #avisos-n, #chat-n, #chat-wa-n { min-width: 22px; height: 22px; padding: 0 6px; display: inline-grid; place-items: center; border-radius: var(--r-pill); background: var(--red); color: var(--white); font-size: .8125rem; font-weight: 700; line-height: 1; }
   /* Una venta rechazada es dinero ya cobrado sin registro: el botón lo dice con palabras y en rojo, no solo con un número (#931). */
-  #avisos-rechazo { font-size: 13px; }
-  #avisos-rechazo[hidden] { display: none; }
-  header .avisos.urgente { background: var(--rojo); border-color: var(--rojo); color: #fff; }
-  header .avisos.urgente #avisos-n { background: #fff; color: var(--rojo); }
-  #pedir-ayuda { background: #D72B32; color: #fff; border: 0; border-radius: 8px; padding: 6px 12px; min-height: 36px; font-size: 14px; font-weight: 700; cursor: pointer; }
-  #pedir-ayuda:disabled { opacity: .8; cursor: default; }
-  #estado-red { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: #ffffff22; }
-  #estado-red.sin-red { background: var(--rojo); }
-  .flota { position: absolute; top: calc(100% + 6px); right: 14px; z-index: 30; background: #fff; color: #1a1f2b; border: 1px solid var(--linea);
-    border-radius: 12px; box-shadow: 0 12px 30px #0f275040; width: min(400px, calc(100% - 28px)); padding: 6px; max-height: 80vh; overflow-y: auto; }
-  .flota[hidden] { display: none; }
-  .flota h3 { margin: 8px 10px 4px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: #5b6478; }
-  #panel-mas { width: min(240px, calc(100% - 28px)); }
-  #panel-mas a, #panel-mas button { display: block; width: 100%; text-align: left; padding: 11px 12px; color: #1a1f2b; background: none; border: 0; text-decoration: none;
-    border-radius: 8px; font-size: 15px; cursor: pointer; }
-  #panel-mas a:hover, #panel-mas button:hover { background: #f5f7fb; }
-  #panel-mas [hidden] { display: none; }
-  .aviso-item { display: grid; grid-template-columns: 10px 1fr auto; gap: 10px; align-items: center; padding: 10px; font-size: 15px; }
-  .aviso-item + .aviso-item { border-top: 1px solid var(--linea); }
-  .aviso-item i { width: 10px; height: 10px; border-radius: 50%; display: block; background: var(--azul); }
-  .aviso-item.rojo i { background: var(--rojo); }
-  .aviso-item.rojo b { color: var(--rojo); }
-  .aviso-item.dorado i { background: #FFD447; }
-  .aviso-item a, .aviso-item button { border: 1px solid var(--azul); color: var(--azul); border-radius: 8px; padding: 6px 10px; font-size: 13px; text-decoration: none; }
-  .aviso-item button { background: #fff; cursor: pointer; min-height: 40px; }
-  .aviso-vacio { margin: 8px 10px; color: #5b6478; font-size: 14px; }
-  #impresiones-aviso { margin: 4px 10px; font-size: 14px; color: var(--rojo); }
+  header .avisos.urgente { background: var(--red); border-color: var(--red); color: var(--white); }
+  header .avisos.urgente #avisos-n { background: var(--white); color: var(--red-text); }
+  .caja-nombre { margin: 0; display: flex; align-items: center; gap: 6px; font-weight: 500; white-space: nowrap; }
+  .caja-nombre:not(:has(option[value=""]:checked)) { font-size: 0; gap: 0; }   /* con la caja elegida basta su nombre: así cabe todo en una fila; el texto sigue para el lector de pantalla */
+  .caja-nombre select { width: auto; min-height: var(--toque); padding: 6px 8px; border-color: transparent; font-size: .9375rem; font-weight: 650; color: var(--navy-deep); }
+  .caja-nombre select:has(option[value=""]:checked) { background: var(--yellow); }   /* sin caja elegida no se cobra: que se note */
+  #estado-red { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--r-pill); font-size: .875rem; font-weight: 600; white-space: nowrap; }
+  #estado-red::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #7BDDA3; }
+  #estado-red.sin-red { background: var(--red); font-weight: 750; }
+  #estado-red.sin-red::before { background: var(--white); }
+
+  /* Paneles que bajan del encabezado: «Más», «Avisos» y las metas */
+  .flota { position: absolute; top: calc(100% + 6px); right: 14px; z-index: 30; width: min(420px, calc(100% - 28px)); max-height: 80vh; overflow-y: auto; padding: 6px;
+    background: var(--white); color: var(--navy-deep); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
+  .flota h3 { margin: 8px 10px 4px; }
+  #panel-mas { width: min(260px, calc(100% - 28px)); }
+  #panel-mas a, #panel-mas button { display: flex; align-items: center; width: 100%; min-height: var(--accion); padding: 8px 12px; border: 0; border-radius: var(--r-md); background: none; color: var(--navy-deep); font-size: 1rem; font-weight: 500; text-align: left; text-decoration: none; }
+  #panel-mas a:hover, #panel-mas button:hover { background: var(--mist); }
+  #panel-mas :focus-visible, .flota :focus-visible { outline-color: var(--navy); }
+  .aviso-item { display: grid; grid-template-columns: 10px 1fr auto; gap: 10px; align-items: center; padding: 10px; }
+  .aviso-item + .aviso-item { border-top: 1px solid var(--line); }
+  .aviso-item i { width: 10px; height: 10px; border-radius: 50%; background: var(--navy); }
+  .aviso-item.rojo i { background: var(--red); }
+  .aviso-item.dorado i { background: var(--yellow); }
+  .aviso-item a { min-height: var(--toque); padding: 8px 14px; border: 1px solid var(--line-control); color: var(--navy); font-weight: 650; }
+  .aviso-item a:hover { background: var(--mist); }
+  .aviso-vacio { margin: 8px 10px; color: var(--ink-muted); }
+  #impresiones-aviso { margin: 4px 10px; color: var(--mal-ink); font-weight: 600; }
   #impresiones-aviso:empty { display: none; }
-  #abrir-impresion-fallida { margin: 0 10px 6px; padding: 6px 10px; font-size: 13px; border: 1px solid var(--azul); background: #fff; color: var(--azul); border-radius: 8px; cursor: pointer; }
-  #abrir-impresion-fallida[hidden] { display: none; }
-  /* Franja bajo el encabezado, siempre a la vista. A la derecha, la promo vigente; a la izquierda se reserva la barra de la meta (otro Issue). */
-  #franja { background: #0f2750; color: #fff; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 5px 14px; min-height: 34px; }
-  /* Sin promo ni barra de meta a la vista no ocupa lugar; reaparece sola cuando alguno de sus hijos se muestra. */
-  #franja:not(:has(> :not([hidden]))) { display: none; }
-  #franja { position: relative; }
-  #franja-meta { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
-  #franja-meta[hidden] { display: none; }
-  /* Barra de la meta semanal de la tienda (#940): arranca en Meta 1 (con marcador de venta mínima adentro) y avanza por metas; el bono se gana al alcanzar cada meta. Sin red conserva el último dato, atenuado. */
-  #franja-meta.viejo { opacity: .55; }
-  #meta-nombre { font-size: 13px; font-weight: 700; white-space: nowrap; }
-  #meta-barra { flex: 1 1 120px; min-width: 60px; height: 12px; background: #ffffff26; border-radius: 999px; position: relative; }
-  #meta-barra[hidden] { display: none; }
-  #meta-relleno { display: block; height: 100%; width: 0; background: #FFD447; border-radius: 999px; }
-  #meta-minima { position: absolute; top: -3px; bottom: -3px; left: 0; width: 2px; background: #FF7B54; box-shadow: 0 0 0 1px #102952; border-radius: 1px; pointer-events: none; }
-  #meta-minima[hidden] { display: none; }
-  #meta-marca { position: absolute; top: -2px; bottom: -2px; left: 0; width: 2px; background: #fff; opacity: .85; }
-  #meta-marca[hidden] { display: none; }
-  #meta-pct { font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  #meta-pct:empty { display: none; }
-  #meta-bolsa { font-size: 12.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; background: #ffffff1f; color: #FFD447; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  #meta-bolsa.pendiente { color: #d8e5fb; background: #ffffff14; }
-  #meta-bolsa[hidden] { display: none; }
-  #meta-ritmo { font-size: 13px; color: #9be3bb; white-space: nowrap; }
-  #meta-ritmo.atras { color: #ffd9a0; }
-  #meta-ritmo.aviso { color: #FFD447; font-weight: 700; }
-  #abrir-meta { flex: none; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid #ffffff88; background: transparent; color: #fff; font-weight: 700; font-size: 14px; line-height: 1; cursor: pointer; }
-  #abrir-meta:hover { background: #ffffff22; }
-  #panel-meta { left: 14px; right: auto; width: min(420px, calc(100% - 28px)); }
-  .meta-resumen { margin: 4px 10px 6px; padding: 7px 10px; border-radius: 8px; background: #FFF8DB; border: 1px solid #E6C14F; color: #16366B; font-size: 13px; font-variant-numeric: tabular-nums; }
-  .meta-resumen small { font-weight: 400; color: #4D586A; }
-  .meta-fila { display: grid; grid-template-columns: 1fr 78px 72px; gap: 10px; align-items: center; padding: 7px 10px; font-size: 14px; }
-  .meta-fila .meta-monto { display: block; font-size: 12px; font-weight: 700; color: #16366B; font-variant-numeric: tabular-nums; }
-  .meta-fila .m { position: relative; height: 8px; background: var(--fondo, #eef1f6); border-radius: 999px; overflow: hidden; }
-  .meta-fila .m i { display: block; height: 100%; background: var(--azul); }
-  .meta-fila .m .minima-m { position: absolute; top: 0; bottom: 0; width: 2px; background: #D97706; }
-  .meta-fila.lograda .m i { background: #1f7a4d; }
-  .meta-fila b { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
-  .meta-fila.lograda b { color: #1f7a4d; }
-  #panel-meta p { margin: 4px 10px 8px; font-size: 12px; color: #5b6478; line-height: 1.35; }
-  @media (max-width: 700px) { #meta-nombre, #meta-ritmo { display: none; } }
-  #promo-cupo, #buenfin { font-size: 14px; font-weight: 700; padding: 3px 12px; border-radius: 999px; white-space: nowrap; }
-  #promo-cupo { background: #FFD447; color: #1a1f2b; }
-  #promo-cupo.agotada { background: var(--rojo); color: #fff; }
-  #buenfin { background: #D72B32; color: #fff; }
-  #promo-cupo[hidden], #buenfin[hidden] { display: none; }
-  main { flex: 1; display: grid; grid-template-columns: 1fr 380px; gap: 16px; padding: 12px 16px; min-height: 0; }
-  .panel { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 14px;
-    display: flex; flex-direction: column; min-height: 0; }
-  #codigo { width: 100%; padding: 14px; font-size: 20px; border: 2px solid var(--azul);
-    border-radius: 10px; font-family: ui-monospace, monospace; }
-  .fila-codigo { display: flex; gap: 8px; }
-  .fila-codigo #codigo { flex: 1; min-width: 0; }
-  #abrir-camara, #sin-etiqueta { border: 2px solid var(--azul); background: #fff; color: var(--azul); border-radius: 10px;
-    padding: 0 16px; min-height: 52px; min-width: 88px; font-size: 16px; font-weight: 700; cursor: pointer; }
-  #lector-camara { width: 100%; min-height: 240px; background: #000; border-radius: 10px; overflow: hidden; }
-  #camara-info { min-height: 22px; margin-top: 8px; font-size: 16px; font-weight: 700; color: var(--azul); }
-  #camara-info.error { color: var(--rojo); }
-  #sugerencias { margin: 8px 0 4px; display: flex; flex-direction: column; gap: 4px; }
-  #sugerencias button { display: flex; justify-content: space-between; gap: 10px; padding: 10px 12px;
-    font-size: 15px; border: 1px solid var(--linea); border-radius: 8px; background: #fff; cursor: pointer;
-    text-align: left; }
-  #sugerencias button:active { background: #eef1f6; }
-  #sugerencias button.activa { background: #e3ecff; border-color: var(--azul); outline: 2px solid var(--azul); }
-  #sugerencias .codigo { font-family: ui-monospace, monospace; color: #78839a; }
-  #ticket { flex: 1; overflow-y: auto; margin-top: 4px; }
-  .renglon { display: grid; grid-template-columns: 64px 1fr 52px 90px 32px; gap: 8px; align-items: center;
-    padding: 9px 4px; border-bottom: 1px solid var(--linea); }
-  /* El cajero compara la foto con lo que tiene en la mano: etiqueta en la prenda equivocada (Issue #358). Tocarla alterna la oficial y la de la tienda (#513). */
-  .renglon .foto { cursor: pointer; width: 64px; height: 64px; object-fit: cover; border-radius: 6px; background: #eef1f6; display: block; }
-  .renglon .nombre { font-size: 15px; }
-  .renglon .codigo { font-size: 11px; color: #78839a; font-family: ui-monospace, monospace; }
-  .renglon .importe { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .renglon button { border: 0; background: none; color: var(--rojo); font-size: 18px; cursor: pointer; }
-  .total-fila { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-  #total { font-size: 44px; font-weight: 800; letter-spacing: -1px; font-variant-numeric: tabular-nums; line-height: 1.1; }
-  #original { color: #5b6478; font-size: 16px; font-variant-numeric: tabular-nums; }
-  #original:empty { display: none; }
-  #piezas { font-size: 20px; font-weight: 700; color: #5b6478; font-variant-numeric: tabular-nums; }   /* el cajero cuenta lo que tiene enfrente contra esto */
-  label { display: block; font-size: 12px; color: #5b6478; margin: 10px 0 4px; }
-  select, #efectivo { width: 100%; padding: 12px; font-size: 18px; border: 1px solid var(--linea);
-    border-radius: 10px; }
-  /* Una sola fila (Exacto + hasta 3 billetes): el cobro no debe bajar de la pantalla de 768 px (#830). */
-  #rapidos { display: flex; flex-wrap: nowrap; gap: 6px; margin-top: 4px; }
-  #rapidos:empty { margin-top: 0; }
-  #rapidos[hidden] { display: none; }
-  #rapidos button { flex: 1; min-width: 0; padding: 8px 2px; font-size: 15px; font-weight: 700; border: 1px solid var(--azul);
-    background: #fff; color: var(--azul); border-radius: 10px; cursor: pointer; }
-  #rapidos button:disabled { opacity: .5; cursor: not-allowed; }
-  #cambio { font-size: 20px; font-weight: 700; margin-top: 4px; min-height: 24px; }
-  #aviso-remoto { margin-top: 6px; padding: 6px 10px; font-size: 13px; font-weight: 700; color: var(--azul); background: #e3ecff; border-radius: 8px; }
-  #aviso-remoto[hidden] { display: none; }
-  #cambio.falta { color: var(--rojo); }
-  #cambio.ok { color: var(--verde); }
-  /* Cuatro botones de cobro (#956 suma «Mixto»), sin ninguno por omisión (#830): el clic es a la vez la forma de pago y el cobro. */
-  #botones-cobro { margin-top: 2px; }
-  #botones-cobro [hidden] { display: none; }
-  #cobrar-en { font-size: 12px; color: #5b6478; margin-bottom: 2px; }
-  #fila-cobro { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }   /* cuatro botones en dos filas (#956: «Transferencia» no cabe en cuatro columnas); sin «Efectivo» ni «Mixto» (celular) quedan dos en una fila */
-  #botones-cobro button { width: 100%; min-height: 52px; padding: 6px 2px; font-size: 16px; font-weight: 800; border: 0; border-radius: 12px; color: #fff; cursor: pointer; }
-  #botones-cobro #cobrar-sin-dinero { font-size: 18px; }
-  #cobrar-efectivo, #cobrar-sin-dinero { background: var(--verde); }
-  #cobrar-tarjeta { background: var(--azul); }
-  #cobrar-transferencia { background: #7b3fa0; }
-  #cobrar-mixto { background: #b45f06; }   /* #956: parte en efectivo y el resto con tarjeta */
-  #botones-cobro button:disabled { background: #c8cfda; cursor: not-allowed; }
-  #dev-lista { max-height: 50vh; overflow-y: auto; margin-top: 8px; }
-  /* Lo poco frecuente, junto y discreto (#931). Sin «Pedir descuento» (ticket vacío) quedan tres. */
-  #acciones-raras { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin-top: 6px; }
-  #acciones-raras button { min-height: 36px; padding: 4px 2px; font-size: 13px; border: 1px solid var(--linea); background: #fff; color: #1a1f2b; border-radius: 10px; cursor: pointer; }
-  #acciones-raras button[hidden] { display: none; }
-  #acciones-raras button:disabled { opacity: .5; cursor: not-allowed; }
-  #acciones-raras #cancelar { color: var(--rojo); border-color: #ecc2c4; }
-  #descuento-form { display: grid; gap: 8px; margin-top: 8px; }
-  #descuento-form[hidden] { display: none; }
-  #descuento-form input, #descuento-form select { padding: 12px; font-size: 16px; border: 1px solid var(--linea); border-radius: 10px; }
-  #descuento-form button { padding: 10px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px;
-    background: var(--azul); color: #fff; cursor: pointer; }
-  #descuento-form button.claro { background: #fff; color: var(--azul); }
-  #descuento-estado { font-size: 14px; margin-top: 6px; }
-  #descuento-tope { font-size: 13px; color: #5b6478; }
-  #descuento-tope[hidden] { display: none; }
-  #impresiones-destino { font-size: 12px; color: #666; margin-top: 4px; }
-  #descuento-pin { display: grid; gap: 6px; border-top: 1px solid var(--linea); padding-top: 8px; }
-  #descuento-pin h3 { margin: 0; font-size: 13px; color: #5b6478; }
-  #descuento-pin[hidden] { display: none; }
-  /* Junto al campo de escaneo (#817): la respuesta a cada escaneo no puede quedar fuera de la pantalla. */
-  #aviso { min-height: 24px; font-size: 16px; font-weight: 600; margin-top: 8px; }
-  #datos-transferencia[hidden] { display: none; }
-  #clave-ayuda { font-size: 12px; color: #5b6478; margin: 4px 0; }
-  #clave-error { min-height: 18px; font-size: 14px; color: var(--rojo); margin: 4px 0; }
+  #abrir-impresion-fallida { margin: 0 10px 6px; }
   #rechazadas:not(:empty) { margin-top: 8px; }
-  #rechazadas .ticket { border: 1px solid var(--rojo); border-radius: 8px; padding: 8px;
-    margin-bottom: 6px; font-size: 13px; color: var(--rojo); }
-  #rechazadas .ticket button { margin-left: 6px; }
-  #rechazadas .ticket .nota { color: #5b6478; }
-  .renglon.sin-existencia { outline: 2px solid var(--rojo); background: #fdecec; }
+  #rechazadas .ticket { padding: 10px 12px; margin-bottom: 6px; border-left: 4px solid var(--red); border-radius: var(--r-md); background: var(--mal-bg); color: var(--mal-ink); }
+  #rechazadas .ticket button { margin: 6px 6px 0 0; }
+  #rechazadas .ticket .nota { color: var(--navy-deep); }
+
+  /* Franja bajo el encabezado, siempre a la vista. A la derecha, la promo vigente; a la izquierda, la meta de la semana (#940).
+     Sin promo ni meta no ocupa lugar; reaparece sola cuando alguno de sus hijos se muestra. */
+  #franja { position: relative; min-height: 36px; padding: 4px 14px; display: flex; align-items: center; justify-content: flex-end; gap: 10px; background: var(--navy); color: var(--white); }
+  #franja:not(:has(> :not([hidden]))) { display: none; }
+  #franja-meta { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+  /* Arranca en Meta 1 (con marcador de venta mínima adentro) y avanza por metas; el bono se gana al alcanzar cada meta. Sin red conserva el último dato, atenuado. */
+  #franja-meta.viejo { opacity: .7; }
+  #meta-nombre { font-size: .9375rem; font-weight: 700; white-space: nowrap; }
+  #meta-barra { flex: 1 1 120px; min-width: 60px; height: 12px; background: rgb(255 255 255 / .2); border-radius: var(--r-pill); position: relative; }
+  #meta-relleno { display: block; height: 100%; width: 0; background: var(--yellow); border-radius: var(--r-pill); }
+  #meta-minima { position: absolute; top: -3px; bottom: -3px; left: 0; width: 2px; background: #FF7B54; box-shadow: 0 0 0 1px var(--navy-deep); border-radius: 1px; pointer-events: none; }   /* la guía la llama «marca naranja» */
+  #meta-marca { position: absolute; top: -2px; bottom: -2px; left: 0; width: 2px; background: var(--white); }
+  #meta-pct { font-size: 1.0625rem; font-weight: 800; white-space: nowrap; }
+  #meta-pct:empty { display: none; }
+  #meta-bolsa { padding: 2px 10px; border-radius: var(--r-pill); background: rgb(255 255 255 / .14); color: var(--yellow); font-size: .875rem; font-weight: 700; white-space: nowrap; }
+  #meta-bolsa.pendiente { color: var(--white); font-weight: 600; }
+  #meta-ritmo { padding: 0; background: none; color: var(--white); font-size: .875rem; font-weight: 500; white-space: nowrap; }
+  #meta-ritmo.aviso { color: var(--yellow); font-weight: 700; }
+  #abrir-meta { flex: none; width: var(--toque); height: 28px; padding: 0; border: 1px solid rgb(255 255 255 / .6); border-radius: var(--r-pill); background: transparent; color: var(--white); font-size: .9375rem; font-weight: 700; line-height: 1; position: relative; }
+  #abrir-meta::after { content: ''; position: absolute; inset: -9px 0; }   /* 44 px para el dedo sin hacer más alta la franja */
+  #abrir-meta:hover { background: rgb(255 255 255 / .14); }
+  #panel-meta { left: 14px; right: auto; width: min(440px, calc(100% - 28px)); }
+  .meta-resumen { margin: 4px 10px 6px; padding: 8px 12px; border-radius: var(--r-md); background: var(--info-bg); color: var(--info-ink); font-size: .9375rem; }
+  .meta-resumen small { font-size: .875rem; font-weight: 400; color: var(--navy-deep); }
+  .meta-fila { display: grid; grid-template-columns: 1fr 78px 76px; gap: 10px; align-items: center; padding: 7px 10px; font-size: .9375rem; }
+  .meta-fila .meta-monto { display: block; font-size: .875rem; font-weight: 700; color: var(--navy); }
+  .meta-fila .m { position: relative; height: 8px; background: var(--off-bg); border-radius: var(--r-pill); overflow: hidden; }
+  .meta-fila .m i { display: block; height: 100%; background: var(--navy); }
+  .meta-fila .m .minima-m { position: absolute; top: 0; bottom: 0; width: 2px; background: #D97706; }
+  .meta-fila.lograda .m i { background: var(--green); }
+  .meta-fila b { text-align: right; font-size: .9375rem; }
+  .meta-fila.lograda b { color: var(--ok-ink); }
+  #panel-meta p { margin: 4px 10px 8px; font-size: .875rem; color: var(--ink-muted); line-height: 1.4; }
+  @media (max-width: 700px) { #meta-nombre, #meta-ritmo { display: none; } }
+  #promo-cupo, #buenfin { padding: 3px 12px; border-radius: var(--r-pill); background: var(--yellow); color: var(--navy-deep); font-size: .9375rem; font-weight: 700; white-space: nowrap; }
+  #buenfin { background: var(--white); }
+  #promo-cupo.agotada { background: var(--mal-bg); color: var(--mal-ink); }
+
+  main { flex: 1; min-height: 0; padding: 12px 16px 8px; display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 16px; }
+  .panel { min-height: 0; padding: 14px; display: flex; flex-direction: column; }
+
+  /* ---------- izquierda: escanear y el ticket ---------- */
+  .fila-codigo { display: flex; gap: 8px; }
+  #codigo { flex: 1; min-width: 0; min-height: 56px; padding: 10px 14px; border: 2px solid var(--navy); font: 600 1.25rem var(--mono); }
+  #codigo::placeholder { font: 500 1.0625rem var(--sans); }
+  .fila-codigo button { min-height: 56px; padding: 0 16px; font-size: 1rem; font-weight: 700; }
+  #lector-camara { width: 100%; min-height: 240px; background: #000; border-radius: var(--r-md); overflow: hidden; }
+  #camara-info { min-height: 24px; margin-top: 8px; font-weight: 700; color: var(--navy); }
+  #camara-info.error { color: var(--mal-ink); }
+  /* Junto al campo de escaneo (#817): la respuesta a cada escaneo no puede quedar fuera de la pantalla. Su lugar ya está apartado: al llegar no empuja el ticket. */
+  #aviso { min-height: var(--toque); margin-top: 8px; padding: 10px 14px; border-radius: var(--r-md); font-size: 1.0625rem; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+  #aviso:not(:empty) { background: var(--info-bg); color: var(--info-ink); }
+  #aviso:not(:empty):is([style*="215, 43, 50"], :has([style*="215, 43, 50"])) { background: var(--mal-bg); color: var(--mal-ink); }
+  #aviso[style*="31, 122, 77"]:not(:empty, :has([style*="215, 43, 50"])) { background: var(--ok-bg); color: var(--ok-ink); }
+  /* «¿Qué hago?» (#821) va dentro de la franja del aviso, a la derecha. */
+  #aviso:has(+ .que-hago:not([hidden])) { padding-right: 124px; }
+  #aviso + .que-hago { align-self: flex-end; margin: calc(-1 * var(--toque)) 4px 0 0; border: 0; background: none; color: inherit; text-decoration: underline; text-underline-offset: .22em; }
   /* «La tengo en la mano» (#832): junto al aviso del escaneo; nunca toma el foco (el Enter del lector sigue en #codigo). */
-  #en-mano { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; font-size: 14px; }
-  #en-mano[hidden] { display: none; }
-  #en-mano button { padding: 10px 14px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px; background: #fff; color: var(--azul); cursor: pointer; }
+  #en-mano { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  #en-mano a.apartar { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line-control); border-radius: var(--r-md); background: var(--white); color: var(--navy); font-size: .9375rem; font-weight: 650; text-decoration: none; }
+  .en-mano { color: var(--mal-ink); }
   /* #821: la venta en espera. Color propio para que no se confunda con el ticket en curso ni con un aviso rojo. */
-  #venta-espera { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 8px; padding: 8px 12px; border: 1px solid #d9a441; border-radius: 10px; background: #fff7e0; font-size: 15px; }
-  #venta-espera[hidden] { display: none; }
-  #espera-texto { flex: 1 1 200px; font-weight: 600; }
-  #venta-espera button { min-height: 44px; padding: 0 14px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px; background: #fff; color: var(--azul); cursor: pointer; }
-  #venta-espera #espera-borrar { border-color: #ecc2c4; color: var(--rojo); }
-  #en-mano a.apartar { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; font-size: 14px; border: 1px solid var(--azul); border-radius: 10px; background: #fff; color: var(--azul); text-decoration: none; box-sizing: border-box; }
-  .en-mano { color: var(--rojo); }
-  /* Pie con señales (#931): verde, nada que atender; ámbar, ojo; rojo, también sube a «Avisos». */
-  #pie { padding: 6px 16px 10px; font-size: 13px; color: #5b6478; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  #pie > span:not(:empty) { background: #fff; border: 1px solid var(--linea); border-radius: 999px; padding: 3px 10px; }
-  #pie > span[data-estado]:not(:empty)::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--verde); }
-  #pie > span[data-estado="aviso"]:not(:empty)::before { background: #FFD447; }
-  #pie > span[data-estado="rojo"]:not(:empty)::before { background: var(--rojo); }
-  #pie > span[data-estado="rojo"] { border-color: #ecc2c4; }
-  #pie > span[hidden] { display: none; }
-  #tickets { margin-top: 14px; border-top: 1px solid var(--linea); padding-top: 10px; }
-  #tickets summary { font-size: 13px; color: #5b6478; cursor: pointer; }
-  #lista-tickets { max-height: 220px; overflow-y: auto; margin-top: 8px; }
-  .ticket { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center;
-    padding: 8px 2px; border-bottom: 1px solid var(--linea); font-size: 13px; }
-  .ticket .piezas { color: #78839a; font-size: 11px; overflow: hidden; text-overflow: ellipsis;
-    white-space: nowrap; max-width: 190px; }
-  .ticket.cancelada { opacity: .5; text-decoration: line-through; }
-  .ticket button { border: 1px solid var(--rojo); background: #fff; color: var(--rojo);
-    border-radius: 8px; padding: 5px 9px; font-size: 12px; cursor: pointer; }
-  .socio-fila { display: flex; gap: 6px; }
-  #socio { flex: 1; min-width: 0; padding: 12px; font-size: 18px; border: 1px solid var(--linea); border-radius: 10px; }
-  .socio-fila button { border: 1px solid var(--azul); background: #fff; color: var(--azul); border-radius: 10px;
-    padding: 0 14px; font-size: 14px; cursor: pointer; }
-  #socio-info { font-size: 14px; margin-top: 6px; min-height: 18px; }
-  #socio-info b { color: var(--azul); }
-  #llegada-pendiente { margin-top: 6px; padding: 8px 12px; font-size: 14px; font-weight: 700; border: 2px solid var(--azul);
-    background: #fff; color: var(--azul); border-radius: 10px; cursor: pointer; }
-  #dolarones { width: 100%; padding: 12px; font-size: 18px; border: 1px solid var(--linea); border-radius: 10px; }
-  .dolarones-fila { display:flex; gap:6px; }
-  #dlg-dolarones { border:2px solid var(--azul); border-radius:14px; padding:18px; max-width:min(92vw,420px); }
-  #dlg-dolarones::backdrop { background:rgba(22,54,107,.5); }
-  #dlg-dolarones h2 { margin:0 0 8px; color:var(--azul); font-size:20px; }
-  #dlg-dolarones p { margin:0 0 14px; font-size:16px; }
-  .dlg-botones { display:flex; flex-direction:column; gap:8px; }
-  .dlg-botones button { min-height:52px; font-size:18px; border:1px solid var(--azul); background:#fff; color:var(--azul); border-radius:10px; cursor:pointer; }
-  .dlg-botones button.primario { background:var(--azul); color:#fff; }
-  /* #1137: código por WhatsApp cuando el cliente no puede entrar a su cuenta. */
-  #mandar-whatsapp { margin-top:6px; border:1px solid var(--azul); background:#fff; color:var(--azul); border-radius:10px; padding:8px 12px; min-height:44px; font-size:14px; cursor:pointer; }
-  #whatsapp-entrada { margin-top:6px; }
-  #whatsapp-entrada[hidden] { display:none; }   /* .socio-fila (display:flex) le gana a [hidden] */
-  #whatsapp-digitos { flex:1; min-width:0; padding:10px 12px; font-size:20px; letter-spacing:4px; border:1px solid var(--linea); border-radius:10px; }
-  #whatsapp-estado { font-size:13px; margin:6px 0 0; }
-  #whatsapp-estado:empty { display:none; }
-  #usar-maximo { border:1px solid var(--azul); background:#fff; color:var(--azul); border-radius:10px; padding:8px 12px; min-height:44px; cursor:pointer; }
-  #pedido-cargado { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px;
-    padding: 8px 10px; border: 1px solid var(--azul); border-radius: 10px; font-size: 14px; color: var(--azul); font-weight: 700; }
-  #pedido-cargado[hidden] { display: none; }
-  #pedido-cargado button { border: 1px solid var(--azul); background: #fff; color: var(--azul); border-radius: 8px;
-    padding: 6px 10px; min-height: 36px; font-size: 13px; cursor: pointer; }
-  #a-pagar { font-size: 15px; font-weight: 700; color: var(--azul); }
-  #a-pagar:empty { display: none; }
-  .caja-nombre { font-size: 12px; display: flex; align-items: center; gap: 6px; color: #fff; margin: 0; }
-  .caja-nombre select { width: auto; padding: 4px 8px; font-size: 14px; border-radius: 8px; border: 0; }
-  dialog { border: 0; border-radius: 14px; padding: 18px 20px; width: min(560px, 94vw); max-height: 92vh; }
-  dialog::backdrop { background: #16366b99; }
-  dialog h2 { margin: 0 0 8px; font-size: 20px; color: var(--azul); }
-  dialog .nota { font-size: 13px; color: #5b6478; margin: 4px 0 10px; }
-  dialog input { width: 100%; padding: 10px; font-size: 17px; border: 1px solid var(--linea); border-radius: 10px; }
-  dialog .acciones { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; flex-wrap: wrap; }
-  dialog .acciones button { padding: 12px 16px; font-size: 15px; border-radius: 10px; border: 0; cursor: pointer;
-    background: var(--azul); color: #fff; font-weight: 700; }
-  dialog .acciones button.secundario { background: #fff; color: var(--azul); border: 1px solid var(--azul); font-weight: 400; }
-  dialog .acciones button:disabled { background: #c8cfda; cursor: not-allowed; }
-  .abrir-para-contar { width: 100%; padding: 12px; font-size: 16px; border: 1px solid var(--azul); background: #fff;
-    color: var(--azul); border-radius: 10px; cursor: pointer; margin: 4px 0; }
-  /* #821: «¿Qué hago?» junto a un error; abre la guía en su respuesta. */
-  .que-hago { display: inline-block; align-self: flex-start; justify-self: start; width: auto; margin: 6px 0 0; padding: 6px 14px; font-size: 14px; font-weight: 600; border: 1px solid var(--azul); border-radius: 999px; background: #fff; color: var(--azul); cursor: pointer; }
-  .que-hago[hidden] { display: none; }
-  #pie .que-hago, header .que-hago { margin: 0; padding: 3px 10px; font-size: 13px; }
-  .aviso-dialogo { min-height: 18px; font-size: 14px; color: var(--rojo); margin-top: 8px; }
-  #corte-denominaciones { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  #corte-denominaciones td { padding: 3px 4px; font-size: 15px; }
-  #corte-denominaciones td:last-child { text-align: right; color: #5b6478; }
-  #corte-denominaciones td.dudoso { color: var(--rojo); font-weight: 700; }
-  #corte-contaste { font-size: 36px; font-weight: 800; text-align: center; margin: 14px 0; font-variant-numeric: tabular-nums; }
-  #corte-denominaciones input { width: 90px; padding: 6px 8px; font-size: 16px; }
-  .total-contado { font-size: 22px; margin: 10px 0 4px; text-align: right; }
-  .tipo-salida, .forma-conteo { display: flex; gap: 8px; margin: 4px 0 6px; }
-  .tipo-salida label, .forma-conteo label { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 12px; font-size: 15px;
-    color: #1a1f2b; border: 1px solid var(--linea); border-radius: 10px; cursor: pointer; }
-  .tipo-salida input, .forma-conteo input { width: auto; }
-  .tipo-salida { flex-wrap: wrap; }   /* #1256: son seis; en una sola fila la última quedaba fuera de la ventana */
-  .tipo-salida label { flex-basis: 40%; }
-  #dialogo-retiro [hidden] { display: none; }   /* dialog label (display:block) le gana a [hidden]: salían «Categoría» y «Compañía» sin su campo */
-  #corte-resumen table { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
-  #corte-resumen td { padding: 4px 2px; border-bottom: 1px solid var(--linea); }
-  #corte-resumen td:last-child { text-align: right; }
-  #corte-resumen .fuerte td { font-weight: 800; font-size: 18px; }
-  #corte-resumen .falta td { color: var(--rojo); font-weight: 800; }
-  #corte-resumen .sobra td { color: #b26b00; font-weight: 800; }
-  #cobro-medio p { margin: 6px 0; }
-  #socio-info { min-height: 0; }
-  #socio-info:empty { display: none; }
-  #pago { background: #f5f7fb; border: 1px solid var(--linea); border-radius: 12px; padding: 2px 10px 10px; }
-  #pago > label:first-child { margin-top: 6px; }
-  #mas-opciones { margin-top: 12px; border-top: 1px solid var(--linea); padding-top: 8px; }
-  #mas-opciones > summary { font-size: 13px; color: #5b6478; cursor: pointer; padding: 4px 0; }
-  #mas-opciones #tickets { margin-top: 8px; }
+  #venta-espera { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-top: 8px; padding: 8px 8px 8px 14px; border-radius: var(--r-md); background: var(--ojo-bg); color: var(--ojo-ink); }
+  #espera-texto { flex: 1 1 200px; font-weight: 650; }
+  #venta-espera #espera-borrar { color: var(--red-text); }
+  #sugerencias { margin: 8px 0 4px; display: flex; flex-direction: column; gap: 4px; }
+  #sugerencias:empty { margin: 0; }
+  #sugerencias button { min-height: var(--accion); display: flex; align-items: center; justify-content: space-between; gap: 10px; border-color: var(--line); color: var(--navy-deep); font-size: 1rem; font-weight: 500; text-align: left; }
+  #sugerencias button.activa { background: var(--info-bg); border-color: var(--navy); outline: 2px solid var(--navy); }
+  #sugerencias .codigo { color: var(--ink-muted); }
+  #ticket { flex: 1; overflow-y: auto; margin-top: 8px; }
+  #ticket:empty::before { content: 'El ticket está vacío. Escanea la primera pieza.'; display: block; padding: 28px 16px; color: var(--ink-muted); text-align: center; }
+  .renglon { display: grid; grid-template-columns: 64px 1fr auto 96px var(--toque); gap: 10px; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+  /* El cajero compara la foto con lo que tiene en la mano: etiqueta en la prenda equivocada (Issue #358). Tocarla alterna la oficial y la de la tienda (#513). */
+  .renglon .foto { cursor: pointer; width: 64px; height: 64px; object-fit: cover; border-radius: var(--r-md); background: var(--mist); }
+  .renglon > :nth-child(3) { font-weight: 700; }
+  .renglon .nombre { font-size: 1.0625rem; font-weight: 600; line-height: 1.3; }
+  .renglon .codigo { color: var(--ink-muted); }
+  .renglon .importe { text-align: right; font-size: 1.125rem; font-weight: 800; white-space: nowrap; }
+  .renglon button { width: var(--toque); padding: 0; border: 0; background: none; color: var(--red-text); font-size: 1.125rem; }
+  .renglon.sin-existencia { border-left: 4px solid var(--red); background: var(--mal-bg); }
   /* La fila del ticket que acaba de entrar (#931): resaltada un momento. Con «reducir movimiento» no se desvanece: se queda fija y se quita sola. */
-  @keyframes resaltar { from { background: #fff1b8; } to { background: transparent; } }
-  @keyframes resaltar-fijo { from { background: #fff1b8; } to { background: #fff1b8; } }
+  @keyframes resaltar { from { background: var(--ojo-bg); } to { background: transparent; } }
+  @keyframes resaltar-fijo { from { background: var(--ojo-bg); } to { background: var(--ojo-bg); } }
   .renglon.nuevo { animation: resaltar 1.6s ease-out; }
   @media (prefers-reduced-motion: reduce) { .renglon.nuevo { animation: resaltar-fijo 1.6s steps(1, end); } }
-  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+
+  /* ---------- derecha: total, lo que crece y el cobro ---------- */
+  .total-fila { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  #total { font-size: 2.75rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.05; }
+  #original { color: var(--ink-muted); }
+  #original:empty, #a-pagar:empty, #socio-info:empty, #whatsapp-estado:empty { display: none; }
+  #piezas { font-size: 1.25rem; font-weight: 700; color: var(--ink-muted); white-space: nowrap; }   /* el cajero cuenta lo que tiene enfrente contra esto */
+  #a-pagar { font-size: .9375rem; font-weight: 700; color: var(--navy); }
+  #cobro-medio p { margin: 4px 0; }
+  #cobro-medio > label[for="vendedora"] { display: inline-block; width: 122px; margin: 0; vertical-align: middle; }   /* en el mismo renglón que su lista: así las dos se ven sin deslizar */
+  #vendedora { width: calc(100% - 128px); vertical-align: middle; }
+  #cobro-medio > label:first-of-type { margin-top: 0; }
+  #cobro-medio > :not([hidden]):not(:empty) ~ label:first-of-type { margin-top: 6px; }
+  #nota-vales, #clave-ayuda, #descuento-tope, #destino-impresion p { color: var(--ink-muted); font-size: .875rem; }
+  #quitar-promo, #quitar-descuento, #llegada-pendiente, #mandar-whatsapp { margin-top: 6px; }
+  #comprobante { min-height: var(--accion); padding: 8px; font-size: .9375rem; }
+  .socio-fila, .dolarones-fila { display: flex; gap: 8px; align-items: center; }
+  .socio-fila > :is(input, select, span) { flex: 1; min-width: 0; }
+  .socio-fila > #cupon-motivo { flex: 2; }
+  .socio-fila button, .dolarones-fila button { flex: none; min-width: var(--accion); min-height: var(--accion); }
+  #cupon-pedidos .socio-fila, #whatsapp-entrada { margin-top: 6px; }
+  #cobro-medio details .socio-fila + button { margin-top: 8px; }
+  #socio-info { margin-top: 8px; }
+  #socio-info b { color: var(--navy); }
+  #llegada-pendiente { border-width: 2px; border-color: var(--navy); }
+  #whatsapp-entrada[hidden] { display:none; }   /* .socio-fila (display:flex) le gana a [hidden] */
+  #whatsapp-digitos { font-size: 1.25rem; letter-spacing: 4px; }
+  #whatsapp-estado, #descuento-estado { font-size: .9375rem; }
+  #pedido-cargado { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 6px 6px 6px 12px; border-radius: var(--r-md); background: var(--info-bg); color: var(--info-ink); font-weight: 700; }
+  #descuento-form { display: grid; gap: 8px; margin: 8px 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--mist); }
+  #descuento-pin { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+  #descuento-pin h3 { font-size: .9375rem; }
+  #enviar-descuento, #aprobar-descuento-pin { min-height: var(--accion); background: var(--navy); border-color: var(--navy); color: var(--white); }
+  #clave-error { min-height: 20px; color: var(--mal-ink); font-weight: 600; }
+  #mas-opciones { margin-top: 6px; border-top: 1px solid var(--line); }
+  #mas-opciones summary { padding: 11px 0; color: var(--navy); font-size: .9375rem; font-weight: 600; }
+  #lista-tickets { max-height: 260px; overflow-y: auto; }
+  #lista-tickets p { padding: 8px 0; font-size: .9375rem !important; }
+
+  #pago { padding: 8px 10px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: center; background: var(--mist); border: 1px solid var(--line); border-radius: var(--r-lg); }
+  #pago > :not(label, #efectivo) { grid-column: 1 / -1; }
+  #pago > label { margin: 0; }
+  #efectivo { font-size: 1.25rem; font-weight: 700; }
+  /* Una sola fila (Exacto + hasta 3 billetes): el cobro no debe bajar de la pantalla de 768 px (#830). Su lugar está apartado: el campo no se mueve con la primera pieza. */
+  #rapidos { min-height: var(--toque); display: flex; flex-wrap: nowrap; gap: 6px; }
+  #rapidos button { flex: 1; min-width: 0; padding: 6px 2px; font-weight: 700; }
+  #cambio { min-height: 40px; display: flex; align-items: center; font-size: 1.375rem; font-weight: 800; line-height: 1.3; }   /* cabe en dos líneas: al escribir el efectivo, los botones no se mueven */
+  #cambio.falta { font-size: .9375rem; color: var(--mal-ink); }
+  #cambio.ok { color: var(--ok-ink); }
+  #aviso-remoto { padding: 8px 12px; border-radius: var(--r-md); background: var(--info-bg); color: var(--info-ink); font-size: .9375rem; font-weight: 650; }
+  /* Cuatro botones de cobro (#956 suma «Mixto»), sin ninguno por omisión (#830): el clic es a la vez la forma de pago y el cobro.
+     Una forma de pago no es un estado: los cuatro son iguales y se distinguen por su nombre y su lugar (#1319). */
+  #cobrar-en { margin-bottom: 2px; font-size: .875rem; font-weight: 650; }
+  #fila-cobro { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }   /* cuatro botones en dos filas (#956: «Transferencia» no cabe en cuatro columnas); sin «Efectivo» ni «Mixto» (celular) quedan dos en una fila */
+  #botones-cobro button { width: 100%; min-height: 56px; padding: 6px 4px; border-color: var(--navy); background: var(--navy); color: var(--white); font-size: 1.125rem; font-weight: 750; }
+  #botones-cobro button:disabled { border-color: transparent; background: var(--off-bg); color: var(--off-ink); }
+  @media (hover: hover) { #botones-cobro button:hover:not(:disabled), dialog .acciones button:not(.secundario):hover:not(:disabled) { background: var(--navy-hover); } }
+  /* Lo poco frecuente, junto y discreto (#931). Sin «Pedir descuento» (ticket vacío) quedan cuatro. */
+  #acciones-raras { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); gap: 6px; margin-top: 8px; }
+  #acciones-raras button { padding: 2px 4px; font-size: .875rem; font-weight: 600; line-height: 1.15; }
+  #acciones-raras #cancelar { color: var(--red-text); }
+
+  /* Pie con señales (#931): verde, nada que atender; ámbar, ojo; rojo, también sube a «Avisos». */
+  #pie { padding: 0 16px 4px; min-height: 48px; display: flex; gap: 4px 16px; flex-wrap: wrap; align-items: center; color: var(--ink-muted); font-size: .875rem; }
+  #pie > span:empty { display: none; }
+  #pie > span[data-estado]:not(:empty)::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--green); }
+  #pie > span[data-estado="aviso"]:not(:empty)::before { background: #C48A00; }
+  #pie > :is(span[data-estado="rojo"], #reloj):not(:empty) { padding: 4px 12px; border-radius: var(--r-md); background: var(--mal-bg); color: var(--mal-ink); font-weight: 700; }
+  #pie > span[data-estado="rojo"]:not(:empty)::before { background: var(--red); }
+
+  /* ---------- ventanas ---------- */
+  dialog { width: min(560px, calc(100% - 24px)); max-height: 92vh; padding: 18px 20px; border: 0; border-radius: var(--r-lg); color: var(--navy-deep); box-shadow: var(--shadow-float); }
+  dialog::backdrop { background: rgb(3 22 51 / .57); }
+  dialog h2 { margin: 0 0 8px; font-size: 1.25rem; }
+  dialog .nota { margin: 4px 0 10px; }
+  dialog .acciones { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+  dialog .acciones button { min-height: var(--accion); padding: 10px 18px; border-color: var(--navy); background: var(--navy); color: var(--white); font-size: 1rem; font-weight: 700; }
+  dialog .acciones button.secundario { border-color: var(--line-control); background: var(--white); color: var(--navy); font-weight: 600; }
+  dialog .acciones button:disabled { border-color: transparent; background: var(--off-bg); color: var(--off-ink); }
+  .dlg-botones { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+  .dlg-botones button { min-height: 56px; font-size: 1.0625rem; }
+  .dlg-botones button.primario { border-color: var(--navy); background: var(--navy); color: var(--white); }
+  #dlg-socio, #dlg-reemplazo, #dlg-dolarones, #dlg-point { max-width: 440px; font-size: 1.0625rem; }
+  /* #821: «¿Qué hago?» junto a un error; abre la guía en su respuesta. */
+  .que-hago { display: inline-flex; align-items: center; align-self: flex-start; justify-self: start; width: auto; margin: 6px 0 0; border-radius: var(--r-pill); }
+  #pie .que-hago, header .que-hago { margin: 0; }
+  header .que-hago { min-height: var(--toque); padding: 6px 14px; border: 1px solid var(--white); background: transparent; color: var(--white); font-size: .9375rem; font-weight: 650; }
+  .aviso-dialogo, #libre-error, #entrada-estado { min-height: 22px; margin-top: 8px; font-weight: 600; }
+  .aviso-dialogo, #libre-error { color: var(--mal-ink); }
+  .abrir-para-contar { width: 100%; min-height: var(--accion); margin: 4px 0; }
+  .tipo-salida, .forma-conteo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+  .tipo-salida label, .forma-conteo label { min-height: var(--accion); margin: 0; padding: 8px 12px; border: 1px solid var(--line-control); border-radius: var(--r-md); font-size: 1rem; font-weight: 500; line-height: 1.25; }
+  :is(.tipo-salida, .forma-conteo) label:has(:checked) { border-color: var(--navy); box-shadow: inset 0 0 0 1px var(--navy); background: var(--info-bg); font-weight: 650; }
+  #dialogo-corte { width: min(720px, calc(100% - 24px)); }
+  #ticket-contenido > button { margin: 8px 8px 0 0; }
+  #corte-denominaciones, #corte-denominaciones tbody { display: grid; gap: 4px 24px; }
+  #corte-denominaciones tr { display: grid; grid-template-columns: minmax(0, 1fr) 88px 92px; gap: 8px; align-items: center; }
+  #corte-denominaciones td { padding: 0; }
+  #corte-denominaciones td:last-child { text-align: right; color: var(--ink-muted); }
+  #corte-denominaciones td.dudoso { grid-column: 1 / -1; color: var(--mal-ink); font-weight: 700; }
+  #corte-denominaciones input { min-height: var(--toque); padding: 6px 10px; }
+  /* En la computadora, en dos columnas: todo el conteo se ve de una vez. El Tab sigue bajando de billete en billete. */
+  @media (min-width: 700px) { #corte-denominaciones tbody { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(6, auto); grid-auto-flow: column; } }
+  #corte-contaste { font-size: 2.25rem; font-weight: 800; text-align: center; margin: 14px 0; }
+  .total-contado { font-size: 1.375rem; margin: 10px 0 4px; text-align: right; }
+  #corte-resumen table { width: 100%; border-collapse: collapse; }
+  #corte-resumen td { padding: 6px 2px; border-bottom: 1px solid var(--line); }
+  #corte-resumen td:last-child { text-align: right; }
+  #corte-resumen .fuerte td { font-weight: 800; font-size: 1.125rem; }
+  #corte-resumen .falta td { color: var(--mal-ink); font-weight: 800; }
+  #corte-resumen .sobra td { color: var(--ojo-ink); font-weight: 800; }
+  #dialogo-devolucion { width: min(640px, calc(100% - 24px)); }
+  #dev-lista { max-height: 50vh; overflow-y: auto; margin-top: 8px; }
+  #dlg-alta-marco { display: block; width: 100%; height: 70vh; border: 0; }
+  #dialogo-guia { width: min(760px, calc(100% - 24px)); height: min(90vh, 900px); }
+  #guia-contenedor { margin: 0 -5px; padding: 5px; overflow-y: auto; max-height: calc(min(90vh, 900px) - 140px); }
+
+  /* #1114: chat de la caja */
+  #dialogo-chat { width: min(640px, calc(100% - 24px)); }
+  .chat-pestanas { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+  .chat-pestanas button { border-radius: var(--r-pill); display: inline-flex; align-items: center; gap: 8px; }
+  .chat-pestanas button[aria-pressed="true"] { border-color: var(--navy); background: var(--navy); color: var(--white); }
+  .chat-lista { height: min(46vh, 420px); overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .chat-m { max-width: 85%; align-self: flex-start; background: var(--off-bg); border-radius: var(--r-lg); padding: 8px 12px; display: grid; }
+  .chat-m.mio { align-self: flex-end; background: var(--info-bg); }
+  .chat-m small { font-size: .8125rem; color: var(--ink-muted); }
+  .chat-m span { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .chat-escribir { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .chat-escribir input { flex: 1 1 200px; width: auto; min-width: 0; }
+  .chat-escribir select { flex: 0 1 190px; width: auto; min-width: 0; }
+  .chat-escribir button { min-height: var(--accion); border-color: var(--navy); background: var(--navy); color: var(--white); font-weight: 700; }
+  #wa-conversaciones { display: grid; gap: 6px; max-height: min(46vh, 420px); overflow-y: auto; margin-bottom: 8px; }
+  .wa-fila { display: grid; gap: 2px; border-color: var(--line); color: var(--navy-deep); font-weight: 600; text-align: left; }
+  .wa-fila.espera { border-left: 4px solid var(--red); }
+  .wa-fila span { color: var(--ink-muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wa-cabecera { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+
+  /* El script elige el color de cada mensaje (y las pruebas lo fijan): aquí cada uno toma el tono del sistema que sí se lee sobre su fondo. */
+  [style*="215, 43, 50"], [style*="#D72B32"] { color: var(--mal-ink) !important; }
+  [style*="31, 122, 77"] { color: var(--ok-ink) !important; }
+  [style*="91, 100, 120"], [style*="#5b6478"], [style*="#78839a"] { color: var(--ink-muted) !important; }
+
   /* Computadora de la caja (#931): el total arriba y el cobro abajo no se mueven; socio, Dolarones, pedido y transferencia (lo que crece)
      se desplazan en medio. Si ni así cabe (ventana baja, zoom, varios avisos), la columna entera se desplaza: nada queda inalcanzable. */
   @media (min-width: 821px) {
     main { grid-template-rows: minmax(0, 1fr); }
     #cobro { overflow-y: auto; }
-    #cobro-medio { flex: 1 1 auto; min-height: 130px; overflow-y: auto; margin: 8px -6px 8px 0; padding-right: 6px; }
+    #cobro-medio { flex: 1 1 auto; min-height: 130px; overflow-y: auto; margin: 6px -6px 6px 0; padding-right: 6px; }
     #cobro-resumen, #cobro-pago { flex: none; }
   }
+  /* Pantalla de 768 px con las barras del navegador (unos 650 px útiles): menos aire, los mismos tamaños de botón. */
+  @media (min-width: 821px) and (max-height: 720px) {
+    main { padding: 8px 16px 4px; }
+    .panel { padding: 10px 14px; }
+    #cobro-medio { margin-block: 4px; }
+    #cobrar-en { position: absolute; clip-path: inset(50%); }   /* cada botón ya dice «Cobrar en…» al lector de pantalla */
+    #botones-cobro { margin-top: 0; }
+    #pie { min-height: 44px; padding-bottom: 0; }
+  }
+  /* Con menos de 1200 px el pie sigue en una fila: se desliza, y lo que falla va primero. */
+  @media (max-width: 1200px) {
+    #pie { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+    #pie > * { flex: none; }
+    #pie > :is(span[data-estado="rojo"], #reloj) { order: -1; }
+  }
+  @media (max-width: 1365px) { #estado-red:not(.sin-red) { padding-inline: 4px; font-size: 0; } }   /* en línea: basta el punto verde; sin red, siempre con palabras */
+  @media (min-width: 821px) and (max-width: 1100px) { main { grid-template-columns: minmax(0, 1fr) 370px; gap: 12px; } }
   @media (max-width: 820px) {
+    /* Celular: el encabezado en dos filas (la segunda se desliza), el ticket completo sin ventanita y el total pegado arriba mientras se cobra. */
+    header { padding: 4px 0 4px 12px; }
+    header .avisos { margin-left: auto; }
+    #pedir-ayuda { order: 0; margin-right: 12px; }
+    header .cajero-turno { order: 1; }
+    .herramientas .hueco { display: none; }
+    .herramientas { order: 2; flex: 0 0 100%; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; padding-right: 12px; }
+    .herramientas::-webkit-scrollbar { display: none; }
+    .herramientas > * { flex: none; }
+    main { display: block; padding: 12px; }
+    .panel { padding: 12px; }
+    .panel + .panel { margin-top: 12px; }
+    .fila-codigo { flex-wrap: wrap; }
+    .fila-codigo #codigo { flex: 1 0 100%; }
+    .fila-codigo button { flex: 1; min-height: var(--accion); }
+    #ticket { flex: none; overflow: visible; }
+    .renglon { grid-template-columns: 56px minmax(0, 1fr) auto var(--toque); gap: 2px 10px; }
+    .renglon .foto { width: 56px; height: 56px; }
+    .renglon > :nth-child(-n+2), .renglon > button { grid-row: 1 / 3; }
+    .renglon > :nth-child(3) { grid-area: 2 / 3; justify-self: end; align-self: start; }
+    .renglon > .importe { grid-area: 1 / 3; align-self: end; }
+    .renglon > button { grid-column: 4; }
+    #cobro-resumen { position: sticky; top: -12px; z-index: 2; margin: -12px -12px 0; padding: 12px 12px 6px; background: var(--white); border-radius: var(--r-lg) var(--r-lg) 0 0; }
     #pago { margin-top: 10px; }
     /* #1161 (UX-02): en una columna el cobro rebasa el alto de la pantalla: main se desplaza y el pie no se encima en los botones de cobro. */
     main { overflow-y: auto; }
     #pie { flex: none; }
+    #pie { padding: 0 12px; background: var(--white); border-top: 1px solid var(--line); }
+    dialog .acciones button { flex: 1 1 auto; padding-inline: 12px; }
+    #aviso:has(+ .que-hago:not([hidden])) { padding: 10px 14px var(--toque); }
   }
 </style>
 <script src="/cajero.js"></script>
@@ -352,20 +371,23 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
 <body>
 <header>
   <h1>Caja<span id="caja-tienda"></span></h1>
+  <span id="estado-red">en línea</span>
+  <!-- #1319: en la computadora estos botones van en la misma fila; en celular, en una segunda fila que se desliza. -->
+  <div class="herramientas">
   <label class="caja-nombre">Esta computadora es
     <select id="caja-nombre">
       <option value="">— elige —</option>
     </select>
   </label>
-  <span id="estado-red">en línea</span>
   <span class="hueco"></span>
   <button id="abrir-corte" class="b" type="button">Corte</button>
   <button id="abrir-retiro" class="b" type="button">Gasto / retiro</button>
   <a href="/pedidos">Apartados</a>
   <button id="abrir-mas" class="b" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="panel-mas">Más ▾</button>
   <button id="abrir-chat" class="b" type="button" title="Mensajes entre tiendas y WhatsApp de clientes de esta tienda">Chat <span id="chat-n" aria-live="polite" hidden></span></button>
-  <button id="abrir-avisos" class="b avisos" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="panel-avisos">Avisos <span id="avisos-rechazo" hidden></span> <span id="avisos-n" aria-live="polite" hidden></span></button>
   <button id="abrir-guia" type="button" class="b" title="Guía de la caja: qué hacer cuando… (tecla F1)">¿Cómo se hace?</button>
+  </div>
+  <button id="abrir-avisos" class="b avisos" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="panel-avisos">Avisos <span id="avisos-rechazo" hidden></span> <span id="avisos-n" aria-live="polite" hidden></span></button>
   <button id="pedir-ayuda" type="button" aria-live="polite">Ayuda</button>
 
   <!-- #931: lo poco frecuente. Ninguno de estos paneles recibe el foco: el Enter del lector sigue cayendo en #codigo (#260, #817). -->
@@ -437,8 +459,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
     <div id="a-pagar"></div>
     <button id="quitar-promo" type="button" hidden>Ya usó la promo: cobrar sin ella</button>
     <div id="descuento-estado"></div>
-    <button id="quitar-descuento" type="button" hidden
-      style="margin-top:6px;padding:6px 10px;font-size:13px;border:1px solid #dfe3ea;background:#fff;border-radius:8px;cursor:pointer">Quitar descuento</button>
+    <button id="quitar-descuento" type="button" hidden>Quitar descuento</button>
     <div id="descuento-form" hidden>
       <select id="descuento-tipo" aria-label="Tipo de descuento">
         <option value="porcentaje">% del ticket</option>
@@ -486,7 +507,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
         <p id="whatsapp-estado" aria-live="polite"></p>
       </div>
     </div>
-    <p id="nota-vales" style="font-size:12px;color:#5b6478">El teléfono sólo acumula; para gastar hace falta el código.</p>
+    <p id="nota-vales">El teléfono sólo acumula; para gastar hace falta el código.</p>
 
     <label for="vendedora">¿Quién atendió?</label>
     <select id="vendedora"><option value="">— sin elegir —</option></select>
@@ -522,23 +543,23 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
         <summary>Ventas de hoy (toca un ticket para ver el desglose)</summary>
         <div id="lista-tickets"></div>
       </details>
-      <details style="margin-top:10px">
+      <details>
         <summary>Reimprimir vale de otro día / venta sincronizada</summary>
         <label for="vale-folio">Folio «Venta» del ticket</label>
-        <div class="socio-fila"><input id="vale-folio" placeholder="Folio completo de la venta" style="min-width:0;flex:1">
+        <div class="socio-fila"><input id="vale-folio" placeholder="Folio completo de la venta">
           <button id="vale-por-folio" type="button">Imprimir vale</button></div>
       </details>
-      <details id="cupon-manual" style="margin-top:10px">
+      <details id="cupon-manual">
         <summary>Cupón de Dolarones (lo autoriza gerencia)</summary>
         <div class="socio-fila">
-          <input id="cupon-importe" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="Dolarones (1 D = $1)" style="min-width:0;flex:1">
-          <input id="cupon-motivo" maxlength="200" placeholder="Motivo (obligatorio)" autocomplete="off" style="min-width:0;flex:2"></div>
+          <input id="cupon-importe" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="Dolarones (1 D = $1)">
+          <input id="cupon-motivo" maxlength="200" placeholder="Motivo (obligatorio)" autocomplete="off"></div>
         <button id="pedir-cupon" type="button">Pedir cupón a gerencia</button>
-        <details style="margin-top:6px">
+        <details>
           <summary>O emitirlo aquí con PIN de gerencia</summary>
           <div class="socio-fila">
-            <select id="cupon-aprobador" aria-label="Gerencia que autoriza" style="min-width:0;flex:1"></select>
-            <input id="cupon-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN de gerencia" style="min-width:0;flex:1"></div>
+            <select id="cupon-aprobador" aria-label="Gerencia que autoriza"></select>
+            <input id="cupon-pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="PIN de gerencia"></div>
           <button id="emitir-cupon" type="button">Emitir e imprimir cupón</button>
         </details>
         <div id="cupon-aviso" role="status"></div>
@@ -584,14 +605,11 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
 <footer id="pie">
   <span id="corte">Hoy: —</span>
   <span id="pendientes"></span>
-  <span id="reloj" style="color:#D72B32;font-weight:700"></span>
+  <span id="reloj"></span>
   <span id="catalogo-info"></span>
   <span id="impresora-estado"></span>
   <span id="impresiones-destino" hidden></span>
-  <button id="conectar-impresora" type="button" hidden
-    style="border:1px solid #dfe3ea;background:#fff;color:#1a1f2b;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer">
-    Conectar impresora
-  </button>
+  <button id="conectar-impresora" type="button" hidden>Conectar impresora</button>
 </footer>
 
 <dialog id="dialogo-camara">
@@ -761,7 +779,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
     <input id="libre-descripcion" maxlength="40" autocomplete="off" placeholder="Por ejemplo: Bocina">
     <label for="libre-precio">Precio en pesos</label>
     <input id="libre-precio" inputmode="decimal" autocomplete="off" placeholder="Por ejemplo: 600" aria-describedby="libre-error">
-    <p id="libre-error" role="alert" style="min-height:18px;margin:8px 0 0;font-size:14px;color:var(--rojo)"></p>
+    <p id="libre-error" role="alert"></p>
     <div class="acciones">
       <button id="libre-cancelar" type="button" class="secundario">Cancelar</button>
       <button id="libre-agregar" type="submit">Agregar al ticket</button>
@@ -783,7 +801,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
 <dialog id="dlg-alta" aria-labelledby="dlg-alta-titulo">
   <h2 id="dlg-alta-titulo">Alta de socio</h2>
   <div class="aviso-dialogo" id="dlg-alta-sinred" role="alert" hidden>Sin red: el alta necesita conexión.</div>
-  <iframe id="dlg-alta-marco" title="Alta de socio" style="width:100%;height:70vh;border:0"></iframe>
+  <iframe id="dlg-alta-marco" title="Alta de socio"></iframe>
   <div class="acciones"><button id="dlg-alta-cerrar" type="button" class="secundario">Cerrar y volver a la venta</button></div>
 </dialog>
 
@@ -3957,8 +3975,8 @@ async function mostrarCuponResuelto(s) {
 
 /** Los cupones de monto libre pedidos desde esta caja: el que espera se puede quitar; el aprobado, volver a imprimir (mismo código). */
 function pintarCuponesPedidos(lista) {
-  $('cupon-pedidos').innerHTML = lista.filter((s) => s.tipo === 'cupon' && s.estado !== 'rechazada').map((s) => `<div class="socio-fila" style="align-items:center;margin-top:6px">
-    <span style="flex:1">${escapar(dolares(s.importe_cupon))} · ${s.estado === 'pendiente' ? 'esperando a gerencia' : 'aprobado'}</span>
+  $('cupon-pedidos').innerHTML = lista.filter((s) => s.tipo === 'cupon' && s.estado !== 'rechazada').map((s) => `<div class="socio-fila">
+    <span>${escapar(dolares(s.importe_cupon))} · ${s.estado === 'pendiente' ? 'esperando a gerencia' : 'aprobado'}</span>
     ${s.estado === 'pendiente' ? `<button type="button" data-quitar-cupon="${escapar(s.id)}">Quitar solicitud</button>`
       : `<button type="button" data-imprimir-cupon="${escapar(s.id)}">Imprimir cupón</button>`}</div>`).join('');
 }
@@ -4983,9 +5001,9 @@ revisarDevoluciones();   // #837: las devoluciones de dinero que esta caja pidio
 $('caja-nombre').addEventListener('change', () => revisarDevoluciones());   // #1241: los cupones pedidos son de cada caja
 $('codigo').focus();
 </script>
-<dialog id="dialogo-guia" aria-labelledby="guia-titulo" style="width:min(760px,96vw);height:min(90vh,900px)">
+<dialog id="dialogo-guia" aria-labelledby="guia-titulo">
   <h2 id="guia-titulo">¿Cómo se hace?</h2>
-  <div id="guia-contenedor" style="overflow-y:auto;max-height:calc(min(90vh,900px) - 140px)"></div>
+  <div id="guia-contenedor"></div>
   <div class="acciones"><button id="guia-cerrar" type="button">Cerrar</button></div>
 </dialog>
 <script type="module">

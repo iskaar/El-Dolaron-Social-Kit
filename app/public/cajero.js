@@ -72,21 +72,23 @@
     if (dialogo) return;
     const estilo = document.createElement('style');
     estilo.textContent = `
-      #dialogo-cajero { border: 0; border-radius: 14px; padding: 18px 20px; width: min(520px, 94vw); }
-      #dialogo-cajero::backdrop { background: #16366b; }
-      #dialogo-cajero h2 { margin: 0 0 12px; color: #16366B; }
+      /* Los valores de respaldo son para las pantallas que no cargan /sistema.css. */
+      #dialogo-cajero { width: min(520px, calc(100% - 24px)); padding: 18px 20px; border: 0; border-radius: 12px; color: var(--navy-deep, #0D2247); }
+      #dialogo-cajero::backdrop { background: var(--navy-deep, #0D2247); }
+      #dialogo-cajero h2 { margin: 0 0 12px; font-size: 22px; }
       #cajero-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
-      #cajero-lista button { padding: 18px 10px; font-size: 18px; font-weight: 700; border-radius: 12px; border: 2px solid #16366B;
-        background: #fff; color: #16366B; cursor: pointer; }
-      #cajero-pin { width: 100%; box-sizing: border-box; padding: 14px; font-size: 28px; letter-spacing: 8px; text-align: center;
-        border: 1px solid #d5dbe5; border-radius: 10px; }
-      #cajero-otro { margin-top: 10px; background: none; border: 0; color: #16366B; text-decoration: underline; cursor: pointer; font-size: 15px; }
-      #cajero-aviso { min-height: 20px; color: #D72B32; margin-top: 8px; font-size: 15px; }
-      #cajero-sin-red { width: 100%; margin-top: 10px; padding: 14px; font-size: 17px; font-weight: 700; border-radius: 12px;
-        border: 2px solid #D72B32; background: #fff; color: #D72B32; cursor: pointer; }
+      #cajero-lista button { min-height: 64px; padding: 10px; font: inherit; font-size: 18px; font-weight: 700; border-radius: 8px; border: 1px solid var(--line-control, #7C8BA8);
+        background: #fff; color: var(--navy, #16366B); cursor: pointer; }
+      #cajero-lista button:hover { background: var(--mist, #F2F5FA); }
+      #cajero-pin { width: 100%; box-sizing: border-box; min-height: 60px; padding: 10px 14px; font-size: 28px; letter-spacing: 8px; text-align: center;
+        border: 2px solid var(--navy, #16366B); border-radius: 8px; }
+      #cajero-otro { min-height: 44px; margin-top: 8px; padding: 0 4px; background: none; border: 0; color: var(--navy, #16366B); text-decoration: underline; cursor: pointer; font: inherit; font-size: 16px; }
+      #cajero-aviso { min-height: 24px; color: var(--mal-ink, #B3141B); margin-top: 8px; font-size: 16px; font-weight: 600; }
+      #cajero-sin-red { width: 100%; min-height: 56px; margin-top: 10px; padding: 10px 14px; font: inherit; font-size: 17px; font-weight: 700; border-radius: 8px;
+        border: 1px solid var(--navy, #16366B); background: var(--navy, #16366B); color: #fff; cursor: pointer; }
       #cajero-sin-red[hidden] { display: none; }
-      .cajero-turno { border: 1px solid #FFD447; background: transparent; color: #FFD447; border-radius: 8px; padding: 5px 12px;
-        font-size: 13px; cursor: pointer; }`;
+      .cajero-turno { min-height: 44px; border: 1px solid var(--line-control, #7C8BA8); background: #fff; color: var(--navy, #16366B); border-radius: 8px; padding: 6px 12px;
+        font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }`;
     document.head.append(estilo);
     dialogo = document.createElement('dialog');
     dialogo.id = 'dialogo-cajero';

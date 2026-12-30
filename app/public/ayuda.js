@@ -54,32 +54,32 @@ const PATRONES = MENSAJES.flatMap(([id, , ...pedazos]) => pedazos.map((p) => [id
 export const queHago = (mensaje) => PATRONES.find(([, patron]) => patron.test(String(mensaje ?? '')))?.[0] ?? '';
 
 const ESTILOS = `
-.guia-ayuda { font: 18px/1.5 system-ui, -apple-system, sans-serif; color: #1a1f2b; text-align: left; }
+.guia-ayuda { font: 18px/1.5 var(--sans, system-ui, sans-serif); color: var(--navy-deep, #0D2247); text-align: left; }
 .guia-ayuda *, .guia-ayuda *::before, .guia-ayuda *::after { box-sizing: border-box; }
-.guia-ayuda .guia-etiqueta { display: block; margin: 0 0 6px; font-size: 16px; font-weight: 700; color: #16366B; }
-.guia-ayuda input.guia-q { display: block; width: 100%; padding: 12px 14px; font-size: 18px; border: 2px solid #16366B; border-radius: 10px; background: #fff; color: inherit; }
+.guia-ayuda .guia-etiqueta { display: block; margin: 0 0 6px; font-size: 16px; font-weight: 700; }
+.guia-ayuda input.guia-q { display: block; width: 100%; min-height: 56px; padding: 12px 14px; font-size: 18px; border: 2px solid var(--navy, #16366B); border-radius: 8px; background: #fff; color: inherit; }
 .guia-ayuda .guia-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-.guia-ayuda .guia-chips button { min-height: 44px; padding: 6px 14px; font-size: 16px; border: 1px solid #16366B; background: #fff; color: #16366B; border-radius: 999px; cursor: pointer; }
-.guia-ayuda .guia-chips button[aria-pressed="true"] { background: #16366B; color: #fff; }
-.guia-ayuda .guia-cuenta { margin: 4px 0 12px; font-size: 15px; color: #5b6478; }
-.guia-ayuda h2, .guia-ayuda h3 { margin: 18px 0 8px; font-size: 19px; color: #16366B; }
-.guia-ayuda details { margin: 0 0 10px; background: #fff; border: 1px solid #dfe3ea; border-radius: 12px; }
+.guia-ayuda .guia-chips button { min-height: 44px; padding: 6px 16px; font: inherit; font-size: 16px; font-weight: 600; border: 1px solid var(--line-control, #7C8BA8); background: #fff; color: var(--navy-deep, #0D2247); border-radius: 999px; cursor: pointer; }
+.guia-ayuda .guia-chips button[aria-pressed="true"] { background: var(--navy, #16366B); border-color: var(--navy, #16366B); color: #fff; }
+.guia-ayuda .guia-cuenta { margin: 4px 0 12px; font-size: 15px; color: var(--ink-muted, #4A5B7A); }
+.guia-ayuda h2, .guia-ayuda h3 { margin: 20px 0 8px; font-size: 20px; }
+.guia-ayuda details { margin: 0 0 8px; background: #fff; border: 1px solid var(--line, #D9E0EC); border-radius: 12px; }
 .guia-ayuda summary { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 14px; cursor: pointer; }
-.guia-ayuda summary > h3, .guia-ayuda summary > h4 { display: inline; margin: 0; font-size: 18px; font-weight: 700; color: #1a1f2b; }
-.guia-ayuda .guia-tema { margin-left: auto; font-size: 13px; color: #5b6478; white-space: nowrap; }
+.guia-ayuda summary > h3, .guia-ayuda summary > h4 { display: inline; margin: 0; font-size: 18px; font-weight: 700; }
+.guia-ayuda .guia-tema { margin-left: auto; font-size: 14px; color: var(--ink-muted, #4A5B7A); white-space: nowrap; }
 .guia-ayuda .guia-cuerpo { padding: 0 16px 14px; }
 .guia-ayuda ol { margin: 6px 0 10px; padding-left: 1.5em; }
 .guia-ayuda li { margin: 8px 0; }
-.guia-ayuda strong.guia-ui { color: #16366B; }
-.guia-ayuda .guia-ojo, .guia-ayuda .guia-sino { margin: 10px 0; padding: 8px 12px; border-radius: 8px; }
-.guia-ayuda .guia-ojo { background: #FFF6D9; border-left: 4px solid #FFD447; }
-.guia-ayuda .guia-sino { background: #eef1f6; }
-.guia-ayuda .guia-regla { margin: 10px 0; padding: 8px 12px; border-radius: 8px; border: 2px dashed #D72B32; color: #7a1519; font-weight: 700; }
+.guia-ayuda strong.guia-ui { color: var(--navy, #16366B); }
+.guia-ayuda :is(.guia-ojo, .guia-sino, .guia-regla) { margin: 10px 0; padding: 10px 14px; border-radius: 8px; }
+.guia-ayuda .guia-ojo { background: var(--ojo-bg, #FFF3CC); }
+.guia-ayuda .guia-sino { background: var(--info-bg, #E3EDF8); }
+.guia-ayuda .guia-regla { background: var(--mal-bg, #FDECEC); color: var(--mal-ink, #B3141B); font-weight: 700; }
 .guia-ayuda .guia-ver { margin: 10px 0; font-size: 16px; }
-.guia-ayuda .guia-ver button { margin: 4px 6px 4px 0; min-height: 40px; padding: 4px 12px; font: inherit; font-size: 15px; border: 1px solid #16366B; background: #fff; color: #16366B; border-radius: 8px; cursor: pointer; text-align: left; }
-.guia-ayuda .guia-final { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid #dfe3ea; font-size: 16px; color: #5b6478; }
-.guia-ayuda .guia-nada { padding: 14px; background: #fff; border: 1px solid #dfe3ea; border-radius: 12px; }
-.guia-ayuda :focus-visible { outline: 3px solid #D72B32; outline-offset: 2px; }
+.guia-ayuda .guia-ver button { margin: 4px 6px 4px 0; min-height: 44px; padding: 6px 14px; font: inherit; font-size: 16px; font-weight: 600; border: 1px solid var(--line-control, #7C8BA8); background: #fff; color: var(--navy, #16366B); border-radius: 8px; cursor: pointer; text-align: left; }
+.guia-ayuda .guia-final { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line, #D9E0EC); font-size: 16px; color: var(--ink-muted, #4A5B7A); }
+.guia-ayuda .guia-nada { padding: 14px; background: #fff; border: 1px solid var(--line, #D9E0EC); border-radius: 12px; }
+.guia-ayuda :focus-visible { outline: 3px solid var(--navy, #16366B); outline-offset: 2px; }
 @media (max-width: 480px) { .guia-ayuda summary { flex-wrap: wrap; } .guia-ayuda .guia-tema { margin-left: 0; } }
 `;
 

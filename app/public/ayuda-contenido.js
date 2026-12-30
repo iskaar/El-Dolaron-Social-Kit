@@ -185,7 +185,7 @@ export const ESCENARIOS = [
     pasos: [
       'Escanea la etiqueta de cada pieza.',
       'Escribe en «Efectivo recibido» lo que te da el cliente, o toca «Exacto» o el billete que te dio: la caja dice «Cambio» o «Faltan».',
-      'Toca el botón verde «Efectivo», debajo de «Cobrar en».',
+      'Toca «Efectivo», debajo de «Cobrar en».',
       'Si pregunta «¿El cliente es socio?», contéstale (mira abajo, en Ver también).',
       'Entrega el cambio que dice «Cobrado. Cambio». También se ve en grande, donde estaba el total, hasta que escaneas la pieza siguiente.',
     ],
@@ -1786,7 +1786,7 @@ export const ESCENARIOS = [
     palabras: ['ayuda', 'encargado', 'gerencia', 'avisar', 'llamar', 'emergencia', 'botón rojo'],
     pasos: [
       'Si junto al error sale «¿Qué hago?», tócalo primero: abre esta guía en la respuesta de ese error.',
-      'Toca el botón rojo «Ayuda», arriba: le llega un aviso al celular de gerencia, con el nombre de la caja y de la tienda.',
+      'Toca «Ayuda», arriba: le llega un aviso al celular de gerencia, con el nombre de la caja y de la tienda.',
       'Dice «Ayuda avisada ✓». Hay que esperar 30 segundos para volver a tocarlo.',
       'Llama sin esperar a «Ayuda» cuando haya un billete falso, la terminal haya cobrado y la caja no registrara la venta, el corte tenga más de $50 de diferencia, no haya red por más de 30 minutos o un cliente se ponga agresivo.',
       'Llama o escribe por WhatsApp al número pegado junto a la caja; si no contesta, al de gerencia.',
