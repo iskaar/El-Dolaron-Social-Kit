@@ -16,7 +16,7 @@
  * sale del numero de socio y los premios los fija la venta, en su mismo batch.
  */
 
-import { disponibleDesde, sumarMeses } from './dolarones.ts';
+import { disponibleDesde, sumarMeses, lotesDeBono, retirarDeLote, type Retiro } from './dolarones.ts';
 
 export const D_ALTA = 50_00;
 export const D_PREMIO = 25_00;
@@ -114,21 +114,18 @@ export function sentenciasDeLiberacion(env: Env, p: {
 
 /**
  * Cancelar la venta que libero: los dos lotes se retiran y el referido vuelve a
- * pendiente. Si parte de esos 25 D ya se gasto, el lote queda en -1 y el trigger
- * lote_no_negativo aborta toda la cancelacion, igual que lo ganado por compras (#135).
+ * pendiente. Lo que el comprador ya gasto de los suyos va en `falta` (#1214) y se le descuenta. Si quien gasto
+ * fue la persona que lo invito, no se le cobra a este cliente ni se le perdona a aquella: `impide` detiene la cancelacion, como antes.
  */
-export function sentenciasDeReversoReferido(env: Env, ventaId: string, autor: string, ahora: string): Sentencia[] {
-  const liberados = `select lote_id from dolarones_movimientos where venta_id = ? and tipo in ('referido', 'referido_nuevo')`;
-  return [
-    env.DB.prepare(`insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
-      select cliente_id, id, ?, 'reverso_referido', -restante, ?, ? from dolarones_lotes
-      where restante > 0 and id in (${liberados})`).bind(ventaId, autor, ahora, ventaId),
-    env.DB.prepare(`update dolarones_lotes set restante = case
-      when importe + coalesce((select sum(importe) from dolarones_movimientos
-        where lote_id = dolarones_lotes.id and tipo = 'reverso_referido'), 0) = 0
-      then 0 else -1 end where id in (${liberados})`).bind(ventaId),
-    env.DB.prepare(`update referidos set estado = 'pendiente', venta_id = null, liberado_en = null where venta_id = ?`).bind(ventaId),
-  ];
+export async function sentenciasDeReversoReferido(env: Env, ventaId: string, autor: string, ahora: string): Promise<Retiro & { impide?: string }> {
+  const lotes = await lotesDeBono(env, ventaId, ['referido', 'referido_nuevo'], 'reverso_referido');
+  const retiros = lotes.map((l) => ({ ajeno: l.tipo === 'referido', ...retirarDeLote(env, l, l.retira, { ventaId, autor, ahora, tipo: 'reverso_referido' }) }));
+  return {
+    sentencias: [...retiros.flatMap((r) => r.sentencias),
+      env.DB.prepare(`update referidos set estado = 'pendiente', venta_id = null, liberado_en = null where venta_id = ?`).bind(ventaId)],
+    falta: retiros.reduce((n, r) => n + r.falta, 0),
+    ...(retiros.some((r) => r.ajeno && r.falta > 0) ? { impide: 'Quien invitó a este cliente ya usó los Dolarones que ganó con esta compra. Requiere aclaración presencial antes de cancelar.' } : {}),
+  };
 }
 
 /** referenteId null: codigo del piloto. */

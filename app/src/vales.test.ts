@@ -125,7 +125,8 @@ test('ticket pagado con vale: pieza responde 409; completo devuelve dinero, stoc
   } finally { t.db.close(); }
 });
 
-test('emisor con crédito gastado: pieza y ticket completo responden 409, también con canje concurrente', async () => {
+// #1214: se gastan 15 de los 25 D; la pieza retira 15 y solo quedan 10, así que faltan 5 y sin confirmar el descuento no se escribe nada.
+test('emisor con crédito gastado: pieza y ticket completo responden 409 sin confirmar el descuento, también con canje concurrente', async () => {
   for (const concurrente of [false, true]) {
     const t = abrir();
     try {
@@ -136,22 +137,23 @@ test('emisor con crédito gastado: pieza y ticket completo responden 409, tambi�
         const batch = t.env.DB.batch.bind(t.env.DB);
         t.env.DB.batch = async (sentencias) => {
           t.env.DB.batch = batch;
-          assert.equal((await t.canjear(vale.codigo, 100)).status, 201);
+          assert.equal((await t.canjear(vale.codigo, 1500)).status, 201);
           return batch(sentencias);
         };
-      } else assert.equal((await t.canjear(vale.codigo, 100)).status, 201);
+      } else assert.equal((await t.canjear(vale.codigo, 1500)).status, 201);
       const r = await t.pedir(`/api/ventas/${v.id}/lineas/${antes.lineas[0].id}/cancelar`, {
         id:crypto.randomUUID(), cantidad:1, motivo:'prueba', caja:'Caja 1',
       });
       assert.equal(r.status, 409);
-      assert.match(r.cuerpo.error, /ya se usó/);
+      assert.match(r.cuerpo.error, /ya se usaron/);
+      assert.equal(r.cuerpo.desglose.gastados, 500);
       assert.equal((await t.cancelar(v.id)).status, 409);
       assert.deepEqual((await t.pedir(`/api/ventas/${v.id}`)).cuerpo, antes);
       assert.equal(t.db.prepare('select stock from productos where id=?').get(PRODUCTO)!.stock, 47);
-      assert.equal(t.db.prepare('select restante from vales_dolarones where id=?').get(vale.id)!.restante, 2400);
+      assert.equal(t.db.prepare('select restante from vales_dolarones where id=?').get(vale.id)!.restante, 1000);
       assert.equal(t.db.prepare("select count(*) as n from vales_movimientos where tipo='retiro'").get()!.n, 0);
       const corte = (await t.pedir('/api/cortes', { id:crypto.randomUUID(), caja:'Caja 1',
-        efectivo_contado:124900, tarjeta_terminal:0 })).cuerpo;
+        efectivo_contado:123500, tarjeta_terminal:0 })).cuerpo;
       assert.equal(corte.efectivo_devoluciones, 0);
       assert.equal(corte.diferencia, 0);
     } finally { t.db.close(); }

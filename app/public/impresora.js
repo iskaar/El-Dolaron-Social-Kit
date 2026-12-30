@@ -501,8 +501,9 @@ export function imprimirRetiro(retiro) {
  * lo recibe; se guarda con el corte.
  * @param d {{ titulo: string, caja: string, cajero: string, creado_en: string, ticket_creado_en: string,
  *   forma_pago: string, piezas: { nombre: string, cantidad: number, importe: number }[],
- *   dinero: number, dolarones: number, motivo: string, en_efectivo?: number, en_tarjeta?: number }}
+ *   dinero: number, dolarones: number, motivo: string, en_efectivo?: number, en_tarjeta?: number, descontado?: number, abono?: number, defectuosa?: boolean }}
  *   `en_efectivo` y `en_tarjeta` solo vienen al cancelar un ticket mixto (#956): una parte sale del cajón y la otra se cancela en la terminal.
+ *   #1214: `descontado` son los Dolarones de la compra que ya se gastaron; `abono`, lo que se pasó a la cuenta del socio (D en centavos).
  */
 export function imprimirDevolucion(d) {
   const salida = d.forma_pago === 'efectivo' ? 'EFECTIVO' : d.forma_pago === 'transferencia' ? 'TRANSFERENCIA' : 'TARJETA';
@@ -518,11 +519,14 @@ export function imprimirDevolucion(d) {
       renglonMonto(`  ${p.cantidad} pieza${p.cantidad > 1 ? 's' : ''}`, importe(p.importe)),
     ]),
     separador(),
+    ...(d.descontado ? [renglonMonto('Menos Dolarones ya gastados', `-${importe(d.descontado)}`)] : []),
     negritas(true),
     ...(d.en_tarjeta !== undefined
       ? [renglonMonto('DEVUELTO EN EFECTIVO', importe(d.en_efectivo)), renglonMonto('CANCELAR EN TERMINAL', importe(d.en_tarjeta))]
-      : d.dinero || !d.cupon ? [renglonMonto(`DEVUELTO EN ${salida}`, importe(d.dinero))] : []),
+      : d.dinero || !(d.cupon || d.abono) ? [renglonMonto(`DEVUELTO EN ${salida}`, importe(d.dinero))] : []),
     ...(d.cupon ? [renglonMonto('CAMBIADO POR CUPON', importe(d.cupon))] : []),
+    ...(d.abono ? [renglonMonto('ABONADO A SU CUENTA', `${d.abono / 100} D`)] : []),
+    ...(d.defectuosa ? [linea('PIEZA DEFECTUOSA')] : []),
     negritas(false),
     ...(d.dolarones ? [renglonMonto('Regresado al saldo (Dolarones)', `${d.dolarones / 100} D`)] : []),
     linea('Motivo:'),

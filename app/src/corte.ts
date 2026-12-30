@@ -204,8 +204,12 @@ const dinero = (forma: string, importe = 'total - dolarones') =>
 // Lo que queda de un ticket despues de lo devuelto por piezas sueltas (Issue #138) y de lo que
 // pago el saldo de un pedido (Issue #269): ese dinero entro antes, con el anticipo.
 const NETO = 'total - dolarones - anticipo - devuelto';
-// Lo devuelto en cupón (Issue #330) se quedó en el cajón: para lo cobrado vigente se vuelve a sumar.
-const COBRADO = `${NETO} + devuelto_cupon`;
+// Lo devuelto en cupón (Issue #330) y los Dolarones gastados que se descontaron (#1214) se quedaron en el cajón: para lo cobrado vigente se vuelven a sumar.
+const COBRADO = `${NETO} + devuelto_cupon + devuelto_descontado`;
+// #1214: del descuento al cancelar completo, lo que era dinero de ese día (el resto bajó el cupón del anticipo). Un mixto baja primero su efectivo (cancelarCore).
+const RETENIDO = `min(cancelada_descontado, ${NETO})`;
+const RETENIDO_EFECTIVO = `min(${RETENIDO}, ${MIXTO_EFECTIVO})`;
+const RETENIDO_TARJETA = `(${RETENIDO} - ${RETENIDO_EFECTIVO})`;
 // Anticipos de pedidos recibidos en esta caja desde su corte anterior, aunque el pedido ya se haya cancelado o vencido.
 const anticipos = (forma: string) => `((select ${dinero(forma, 'anticipo')} from pedidos where corte_id = ?1)
   + (select ${dinero(forma, 'importe')} from pedido_movimientos where corte_id = ?1 and tipo = 'abono'))`;
@@ -215,6 +219,10 @@ const VIGENTES = 'corte_id = ?1 and cancelada = 0';
 const contadaAntes = (cuando: string) => `corte_id in (select id from cortes where hasta < ${cuando})`;
 // Ticket completo cancelado en esta caja, de una venta ya contada: sale lo que quedaba.
 const CANCELADAS = `corte_cancelacion_id = ?1 and ${contadaAntes('cancelada_en')}`;
+// Ventas de este corte que se cancelaron antes de cerrarlo: no cuentan, salvo lo que se descontó (#1214), que nunca salió. El efectivo que entregó otra
+// caja ya lo cuenta COBRADAS_EFECTIVO.
+const CANCELADAS_ANTES = 'corte_id = ?1 and cancelada = 1';
+const conservado = (forma: string, cuales = CANCELADAS_ANTES) => `(select ${dinero(forma, `devuelto_descontado + ${RETENIDO}`)} from ventas where ${cuales})`;
 // Piezas sueltas devueltas en esta caja, de una venta ya contada (tabla devoluciones).
 const DEVUELTAS = `d.corte_id = ?1 and d.venta_id in (select id from ventas where ${contadaAntes('d.creado_en')})`;
 const devuelto = (forma: string, cuales = DEVUELTAS) => `(select ${dinero(forma, 'importe')} from devoluciones d where ${cuales})`;
@@ -224,6 +232,7 @@ const DEVUELTAS_EFECTIVO = `d.corte_id = ?1 and d.venta_id in (select id from ve
 const CANCELADAS_EFECTIVO = `corte_cancelacion_id = ?1 and (${contadaAntes('cancelada_en')} or cancelada_caja != caja)`;
 // Y del lado que cobro: la venta cancelada en otra caja sigue contando su efectivo...
 const COBRADAS_EFECTIVO = `corte_id = ?1 and (cancelada = 0 or cancelada_caja not in ('', caja))`;
+const CANCELADAS_AQUI = `${CANCELADAS_ANTES} and cancelada_caja in ('', caja)`;
 // ...y lo que otra caja regreso en efectivo se le vuelve a sumar a la forma con que se cobro (el ticket ya lo resto en ventas.devuelto).
 // Un mixto no lo necesita: sus dos partes no salen de `devuelto`.
 const devueltoEnOtra = (forma: string) => `(select coalesce(sum(d.importe), 0) from devoluciones d join ventas v on v.id = d.venta_id
@@ -290,8 +299,9 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            coalesce((select fondo_siguiente from cortes where caja = ?2 order by hasta desc limit 1), ?7) as fondo,
            (select count(*) from ventas where ${VIGENTES}) as tickets,
            (select ${dinero('efectivo', COBRADO)} + ${dinero('mixto', MIXTO_EFECTIVO)} from ventas where ${COBRADAS_EFECTIVO})
+             + ${conservado('efectivo', CANCELADAS_AQUI)} + (select ${dinero('mixto', RETENIDO_EFECTIVO)} from ventas where ${CANCELADAS_AQUI})
              + ${devueltoEnOtra('efectivo')} + ${anticipos('efectivo')} as ev,
-           (select ${dinero('efectivo', NETO)} + ${dinero('mixto', MIXTO_EFECTIVO)} from ventas where ${CANCELADAS_EFECTIVO})
+           (select ${dinero('efectivo', `${NETO} - ${RETENIDO}`)} + ${dinero('mixto', `${MIXTO_EFECTIVO} - ${RETENIDO_EFECTIVO}`)} from ventas where ${CANCELADAS_EFECTIVO})
              + ${devuelto('efectivo', DEVUELTAS_EFECTIVO)} + ${enEfectivo()} as ed,
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'retiro') as re,
            (select coalesce(sum(importe), 0) from retiros where corte_id = ?1 and tipo = 'gasto') as ga,
@@ -303,11 +313,12 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            -- Dinero para cambio (#1256): lo que entro menos lo que ya regreso.
            (select coalesce(sum(case tipo when 'cambio' then importe else -importe end), 0) from retiros where corte_id = ?1 and tipo in ('cambio', 'cambio_sale')) as cb,
            (select ${dinero('tarjeta', COBRADO)} + ${dinero('mixto', MIXTO_TARJETA)} from ventas where ${VIGENTES}) + ${anticipos('tarjeta')} + ${enEfectivo('tarjeta')}
+             + ${conservado('tarjeta')} + (select ${dinero('mixto', RETENIDO_TARJETA)} from ventas where ${CANCELADAS_ANTES})
              + ${devueltoEnOtra('tarjeta')} as tv,
-           (select ${dinero('tarjeta', NETO)} + ${dinero('mixto', MIXTO_TARJETA)} from ventas where ${CANCELADAS}) + ${devuelto('tarjeta')} as td,
-           (select ${dinero('transferencia', COBRADO)} from ventas where ${VIGENTES}) + ${anticipos('transferencia')}
+           (select ${dinero('tarjeta', `${NETO} - ${RETENIDO}`)} + ${dinero('mixto', `${MIXTO_TARJETA} - ${RETENIDO_TARJETA}`)} from ventas where ${CANCELADAS}) + ${devuelto('tarjeta')} as td,
+           (select ${dinero('transferencia', COBRADO)} from ventas where ${VIGENTES}) + ${anticipos('transferencia')} + ${conservado('transferencia')}
              + ${enEfectivo('transferencia')} + ${devueltoEnOtra('transferencia')} as xv,
-           (select ${dinero('transferencia', NETO)} from ventas where ${CANCELADAS})
+           (select ${dinero('transferencia', `${NETO} - ${RETENIDO}`)} from ventas where ${CANCELADAS})
              + ${devuelto('transferencia')} as xd,
            (select coalesce(sum(dolarones - dolarones_devueltos), 0) from ventas where ${VIGENTES}) as dv,
            (select coalesce(sum(dolarones - dolarones_devueltos), 0) from ventas where ${CANCELADAS})
@@ -319,7 +330,7 @@ export async function registrarCorte(request: Request, env: Env, correo: string,
            - (${lineasNetas('v.corte_cancelacion_id = ?1 and v.corte_id != ?1', true)} select coalesce(sum(cobrado), 0) from cobros where propietario = 'fep')
            -- #1161 (DIN-13): una pieza de FEP devuelta aquí de una venta ya contada en un corte anterior también resta (en dinero o en cupón:
            -- en el mismo turno tampoco se le paga, porque lineasNetas ya no la cuenta).
-           - (select coalesce(sum(d.importe + d.cupon), 0) from devoluciones d join venta_lineas l on l.id = d.linea_id
+           - (select coalesce(sum(d.importe + d.cupon + d.descontado), 0) from devoluciones d join venta_lineas l on l.id = d.linea_id
               where ${DEVUELTAS} and l.propietario = 'fep') as fp)`,
       ).bind(id, caja, correo, ahora, contado, terminal, fondoConfig, notas, JSON.stringify(conteo ?? {})),
     ]);

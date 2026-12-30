@@ -1,5 +1,5 @@
 import { dolaronesGanados } from '../public/venta.js';
-import { basesListas, codigoAleatorio, disponibleDesde, promocionIniciada, sumarMeses } from './dolarones.ts';
+import { basesListas, codigoAleatorio, disponibleDesde, promocionIniciada, sumarMeses, type Retiro } from './dolarones.ts';
 import { verificarPinAprobacion } from './cajeros.ts';
 import { leerUsuario, TIENDAS, esTienda } from './cuentas.ts';
 import { cajaDe, CajaAjena } from './corte.ts';
@@ -156,27 +156,28 @@ export async function sentenciasVale(env: Env, p: {
   return { ok:true, sentencias, emitido, papel };
 }
 
-/** Retira lo ganado de más; importe original y vencimiento quedan intactos. Un vale ya pasado a una
- * cuenta no se toca: su venta ya es de socio y la ajusta su lote (dolarones.ts, devoluciones.ts). */
-export async function retirarVale(env: Env, ventaId:string, autor:string, ahora:string, pagadoRestante = 0): Promise<D1PreparedStatement[]> {
-  const vale = await env.DB.prepare(`select k.id, k.importe,
-    coalesce((select -sum(importe) from vales_movimientos where vale_id = k.id and tipo = 'retiro'), 0) as retirado
+/**
+ * Retira lo ganado de más; importe original y vencimiento quedan intactos. Un vale ya pasado a una
+ * cuenta no se toca: su venta ya es de socio y la ajusta su lote (dolarones.ts, devoluciones.ts).
+ * Como retirarDeLote (#1214): `falta` es lo que ya se gastó. La bitácora de vales solo lleva lo que de verdad salió del vale (sus tipos son fijos);
+ * lo descontado o perdonado en devoluciones anteriores se lee de `devoluciones`: en una venta sin socio solo puede ser de este vale.
+ */
+export async function retirarVale(env: Env, ventaId:string, autor:string, ahora:string, pagadoRestante = 0): Promise<Retiro> {
+  const vale = await env.DB.prepare(`select k.id, k.importe, k.restante,
+    coalesce((select -sum(importe) from vales_movimientos where vale_id = k.id and tipo = 'retiro'), 0)
+      + coalesce((select sum(descontado + perdonado) from devoluciones where venta_id = k.venta_id), 0) as retirado
     from vales_dolarones k where k.venta_id = ? and k.reclamado_por is null`).bind(ventaId)
-    .first<{ id:string; importe:number; retirado:number }>();
-  if (!vale) return [];
+    .first<{ id:string; importe:number; restante:number; retirado:number }>();
+  if (!vale) return { sentencias:[], falta:0 };
   const retira = Math.max(0, vale.importe - vale.retirado - dolaronesGanados(pagadoRestante, 5));
-  if (retira === 0) return [];
-  return [
+  if (retira === 0) return { sentencias:[], falta:0 };
+  const toma = Math.min(vale.restante, retira);
+  return { falta:retira - toma, sentencias:[
     // También se comprueba dentro del batch: un canje en otra caja aborta todo.
-    env.DB.prepare(`update vales_dolarones set restante = case
-      when restante = importe + coalesce((select sum(importe) from vales_movimientos
-        where vale_id = vales_dolarones.id and tipo = 'retiro'), 0)
-      then restante - ? else -1 end where id = ?`).bind(retira, vale.id),
-    env.DB.prepare(`insert into vales_movimientos (vale_id, venta_id, tipo, importe, autor, creado_en)
-      values (?, ?, 'retiro', ?, ?, ?)
-      on conflict (vale_id, venta_id, tipo) do update set importe = importe + excluded.importe,
-        autor = excluded.autor, creado_en = excluded.creado_en`).bind(vale.id, ventaId, -retira, autor, ahora),
-  ];
+    env.DB.prepare('update vales_dolarones set restante = case when restante = ? then restante - ? else -1 end where id = ?').bind(vale.restante, toma, vale.id),
+    ...(toma > 0 ? [env.DB.prepare(`insert into vales_movimientos (vale_id, venta_id, tipo, importe, autor, creado_en)
+      values (?, ?, 'retiro', ?, ?, ?) ${SUMA_AL_MOVIMIENTO}`).bind(vale.id, ventaId, -toma, autor, ahora)] : []),
+  ] };
 }
 
 /** Lo que de los vales o cupones usados en la venta sigue gastado (canje menos lo ya reasignado), por vale; el que vence al último primero (igual que las cuentas). */

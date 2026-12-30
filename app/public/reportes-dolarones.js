@@ -14,7 +14,7 @@ const enD = (c) => Math.round(c / 100).toLocaleString('es-MX');   // eje: D ente
 
 export const COLORES_ORIGEN = {
   vale: 'var(--serie-1)', socio: 'var(--serie-2)', promo: 'var(--serie-3)', regalo: 'var(--serie-4)',
-  referido: 'var(--d-5)', equipo: 'var(--d-6)', cupon: 'var(--d-gris)', otro: 'var(--tinta-2)',
+  referido: 'var(--d-5)', equipo: 'var(--d-6)', cupon: 'var(--d-gris)', abono: 'var(--d-7)', otro: 'var(--tinta-2)',
 };
 const colorDe = (o) => COLORES_ORIGEN[o] ?? 'var(--tinta-2)';
 
@@ -84,7 +84,7 @@ export function tarjetas(r) {
     k('Vencidos sin usar', dolarones(p.vencidos), { cambio: cambioDe(p.vencidos, p.vencidos_antes), serie: serie.map((c) => c.vencidos), clase: 's3',
       pie: cierre > 0 ? `${porcentaje(p.vencidos, cierre)} de lo que cerró su plazo` : 'Ya no se pueden canjear' }),
     k('Costo del programa', costo === null ? 'Sin datos' : pct1(costo), { cambio: cambioDe(costo, costoAntes, { pp: true, bueno: 'baja' }),
-      pie: 'Dolarones canjeados (sin cupones) sobre las ventas netas' }),
+      pie: 'Dolarones canjeados (sin cupones ni abonos por devolución) sobre las ventas netas' }),
     k('Tickets pagados con Dolarones', num(e.con.tickets), { cambio: cambioDe(e.con.tickets, r.efecto.tickets_antes),
       pie: porcentaje(e.con.tickets, e.tickets) ? `${porcentaje(e.con.tickets, e.tickets)} de los tickets` : 'Sin tickets en el periodo' }),
   ]);
@@ -203,7 +203,7 @@ export function vistaDolarones(r) {
       <article class="panel" id="d-origen-t"><header><h4>Saldo por origen <span class="subtitulo">desde la apertura, todo el negocio</span></h4></header>
         ${tablaOrigen(r)}
         <p class="nota">Socios: 10 D por cada $100 completos, disponibles al día siguiente, 12 meses. Vale: 5 D por cada $100, 30 días. «Retirado» incluye lo que se quitó al cancelar o devolver la compra que lo dio.
-          Un vale que pasa a una cuenta sale de «Vale de papel» (traspaso −) y entra a «Compra de socio» (traspaso +): no cuenta dos veces. Los cupones reemplazan una devolución de dinero.</p></article>
+          Un vale que pasa a una cuenta sale de «Vale de papel» (traspaso −) y entra a «Compra de socio» (traspaso +): no cuenta dos veces. Los cupones y los abonos por devolución reemplazan una devolución de dinero.</p></article>
     </div>
     <div class="malla iguales">
       <article class="panel" id="d-vales"><header><h4>Vales de papel <span class="subtitulo">${escapar(num(r.vales.emitidos))} emitidos en el periodo</span></h4></header>

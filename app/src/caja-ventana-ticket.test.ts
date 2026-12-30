@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { comprobanteCancelacion, comprobanteDevolucion } from '../public/ticket.js';
+import { comprobanteCancelacion, comprobanteDevolucion, pintarDesglose } from '../public/ticket.js';
 
 const fuente = readFileSync('public/caja.html', 'utf8').replace(/\r\n/g, '\n');
 const entre = (desde: string, hasta: string) => {
@@ -51,7 +51,7 @@ function montar() {
     if (!els.has(id)) els.set(id, id === 'dialogo-ticket' ? dialogo : elemento(id === 'dialogo-devolucion' ? { open: false } : {}));
     return els.get(id);
   };
-  const servidor = { cancelada: false, solicitud: diferida<any>(), peticiones: [] as string[], urls: [] as string[], pedidas: [] as unknown[],
+  const servidor = { cancelada: false, solicitud: diferida<any>(), peticiones: [] as string[], urls: [] as string[], cuerpos: [] as any[], pedidas: [] as unknown[],
     ticket: ticketServidor as (e: { cancelada: boolean }) => unknown };
   const impresos: any[] = [];
   const vales: any[] = [];
@@ -63,11 +63,12 @@ function montar() {
     impresoraLista: () => true, errorImpresora: () => '', enPractica: () => false, sinPapel: String, pintarImpresora() {},
     imprimirTicket: async () => true, imprimirVale: async (v: unknown) => { vales.push(v); return true; },
     imprimirDevolucion: async (d: unknown) => { impresos.push(d); return true; },
-    comprobanteCancelacion, comprobanteDevolucion,
+    comprobanteCancelacion, comprobanteDevolucion, pintarDesglose,
     cargarTickets: async () => {}, cargarCatalogo: async () => {}, reimprimirValeDeVenta: async () => {},
-    fetch: (url: string, init?: { method?: string }) => {
+    fetch: (url: string, init?: { method?: string; body?: string }) => {
       servidor.peticiones.push(`${init?.method ?? 'GET'} ${url.split('?')[0]}`);
       servidor.urls.push(url);
+      if (init?.body) servidor.cuerpos.push(JSON.parse(init.body));
       if (url.includes('devoluciones-pedidas')) return Promise.resolve(respuesta(servidor.pedidas));
       if (!init?.method) return Promise.resolve(respuesta(servidor.ticket(servidor)));
       return servidor.solicitud.promesa;   // el POST espera a que la prueba responda
@@ -391,4 +392,66 @@ test('#1241 devolución en cupón fuera de plazo: pedirla avisa que no se entreg
   assert.deepEqual(c.vales, [{ codigo: 'DP-Y' }]);
   assert.ok(c.servidor.peticiones.includes('POST /api/ventas/VENTA-0001/cupon/UUID-1'));
   assert.match(c.$('ticket-aviso').textContent, /ya se imprimió\. No sale dinero del cajón: regresa la pieza al anaquel/);
+});
+
+/* ---------- #1214: Dolarones de la compra que ya se gastaron ---------- */
+
+/** Un campo del formulario que recuerda el desglose que le ponen debajo; `visto` es lo que después encuentra la caja con [data-gastados]. */
+function conDesglose() {
+  const puesto: { html: string } = { html: '' };
+  const campos: Record<string, any> = { '.motivo-cancelar': elemento({ value: 'motivo', insertAdjacentHTML: (_d: string, h: string) => { puesto.html = h; } }) };
+  Object.defineProperty(campos, '[data-gastados]', { get: () => { const n = /data-gastados="(\d+)"/.exec(puesto.html)?.[1]; return n ? { dataset: { gastados: n } } : null; } });
+  return { puesto, campos };
+}
+const DESGLOSE = { valor: 5000, gastados: 500, devuelve: 4500, dolarones: 0 };
+
+test('#1214 quien aprueba con su sesión: el primer toque enseña el desglose sin devolver nada y el segundo manda lo que se vio', async () => {
+  const c = montar();
+  await c.abrirTicket('VENTA-0001');
+  const { puesto, campos } = conDesglose();
+  const conFormulario = (f: any) => { f.querySelector = (s: string) => campos[s] ?? null; };
+  const primero = c.clic({ confirmarTodo: '' }, { conFormulario });
+  c.servidor.solicitud.resolver(respuesta({ error: 'Los Dolarones ganados…', confirmar_descuento: true, desglose: DESGLOSE }, 409));
+  await primero;
+  assert.equal(c.servidor.cuerpos[0].descuento, 0);
+  assert.equal(c.impresos.length, 0);
+  assert.match(puesto.html, /\$50\.00[\s\S]*\$5\.00[\s\S]*\$45\.00/);
+  assert.match(puesto.html, /Todavía no se devuelve nada/);
+
+  c.servidor.solicitud = diferida();
+  const segundo = c.clic({ confirmarTodo: '' }, { conFormulario });
+  c.servidor.cancelada = true;
+  c.servidor.ticket = (e) => ({ ...ticketServidor(e), cancelada_descontado: 500 });
+  c.servidor.solicitud.resolver(respuesta({ devuelto: 4500, descontado: 500, forma_pago: 'efectivo' }, 200));
+  await segundo;
+  assert.equal(c.servidor.cuerpos[1].descuento, 500);
+  assert.match(c.$('ticket-aviso').textContent, /Devuelve \$45 en efectivo y regresa las piezas al anaquel\. Se descontaron \$5 de Dolarones ya gastados\./);
+  assert.deepEqual([c.impresos[0].dinero, c.impresos[0].descontado], [4500, 500]);
+});
+
+test('#1214 pieza defectuosa con PIN: la petición la lleva las dos veces y el aviso manda apartarla, no al anaquel', async () => {
+  const c = montar();
+  await c.abrirTicket('VENTA-0001');
+  const pide = c.clic({ confirmarLinea: '1' }, { form: { '.defectuosa': { checked: true } } });
+  c.servidor.solicitud.resolver(respuesta({ error: 'la aprueba gerencia', requiere_aprobacion: true, duenos: [], desglose: { ...DESGLOSE, gastados: 0, perdonados: 500, devuelve: 5000 } }, 403));
+  await pide;
+  c.servidor.solicitud = diferida();
+  const pendiente = c.clic({ aprobarPin: '' }, { panel: { '[data-gastados]': { dataset: { gastados: '0' } } } });
+  c.servidor.solicitud.resolver(respuesta({ id: 'DEV-1', devuelto: 5000, defectuosa: true, forma_pago: 'efectivo' }, 200));
+  await pendiente;
+  assert.deepEqual(c.servidor.cuerpos.map((x) => [x.defectuosa, x.descuento]), [[true, 0], [true, 0]]);
+  assert.match(c.$('ticket-aviso').textContent, /Devuelve \$50 en efectivo y aparta la pieza con lo dañado \(no regresa al anaquel\)/);
+});
+
+test('#1214 abonar a la cuenta: no imprime cupón, imprime el comprobante del abono y dice que no sale dinero', async () => {
+  const c = montar();
+  await c.abrirTicket('VENTA-0001');
+  const pendiente = c.clic({ cuponLinea: '1', aCuenta: '' });
+  c.servidor.ticket = (e) => { const t = ticketServidor(e); return { ...t, devoluciones: [{ ...t.devoluciones[0], id: 'DEV-9', lote_id: 'DEV-9', importe: 0, cupon: 4500, descontado: 500, abono: 4500 }] }; };
+  c.servidor.solicitud.resolver(respuesta({ id: 'DEV-9', abono: { id: 'DEV-9', importe: 4500 }, dolarones: 0, descontado: 500 }, 201));
+  await pendiente;
+  assert.equal(c.servidor.cuerpos[0].a_cuenta, true);
+  assert.equal(c.vales.length, 0);
+  assert.deepEqual([c.impresos[0].abono, c.impresos[0].descontado, c.impresos[0].dinero, c.impresos[0].piezas[0].importe], [4500, 500, 0, 5000]);
+  assert.match(c.$('ticket-aviso').textContent, /Se abonaron D45 a la cuenta del socio: ya los puede usar\. No sale dinero del cajón: regresa la pieza al anaquel\. Se descontaron \$5.*Comprobante impreso/);
 });

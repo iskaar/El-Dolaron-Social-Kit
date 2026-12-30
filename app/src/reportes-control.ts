@@ -45,13 +45,13 @@ export async function reporteControl(url: URL, env: Env, ahora = Date.now()): Pr
        from ventas where creado_en >= ? and creado_en < ?${deTiendaSola} group by 1, 2`,
     ).bind(desde, hasta).all(),
     // 2. Un renglon por cancelacion completa y por pieza devuelta, en el dia de la VENTA (como el bloque `cancelaciones` de /api/reportes).
-    //    Dinero = lo que salio en efectivo, tarjeta o transferencia (con el que se paso a cupon); Dolarones aparte. Su suma es lo que el cuadre resta del bruto.
+    //    Dinero = lo que salio en efectivo, tarjeta o transferencia (con el que se paso a cupon y el que se descontó por Dolarones ya gastados, #1214); Dolarones aparte. Su suma es lo que el cuadre resta del bruto.
     env.DB.prepare(
       `select 'ticket' as tipo, ${diaTienda('v.creado_en')} as dia, v.creado_en as venta_en, v.cancelada_en as en, v.cancelada_por as por,
          v.motivo_cancelacion as motivo, v.total - v.dolarones - v.devuelto as dinero, v.dolarones - v.dolarones_devueltos as dolarones
        from ventas v where v.cancelada = 1 and v.creado_en >= ? and v.creado_en < ?${deTienda}
        union all
-       select 'pieza', ${diaTienda('v.creado_en')}, v.creado_en, d.creado_en, d.autor, d.motivo, d.importe + d.cupon, d.dolarones
+       select 'pieza', ${diaTienda('v.creado_en')}, v.creado_en, d.creado_en, d.autor, d.motivo, d.importe + d.cupon + d.descontado, d.dolarones
        from devoluciones d join ventas v on v.id = d.venta_id where v.creado_en >= ? and v.creado_en < ?${deTienda}`,
     ).bind(desde, hasta, desde, hasta).all(),
     // 3. «Abrir cajon» sin venta, de las cajas de la tienda elegida.
