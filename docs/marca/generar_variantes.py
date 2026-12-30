@@ -6,8 +6,8 @@ Cómo correrlo (desde la raíz del repo, a mano; no forma parte de CI ni de tool
 
 Requiere Pillow. Lee los dos PNG completos a color de 01-Logos/, que NO se modifican
 (sus hashes se comprueban antes y después), y escribe en 01-Logos/ las cinco
-variantes monocromáticas del logo completo. El logo reducido oficial («La Caja
-del Hallazgo», Issue #983) nace en SVG nativo y no se deriva por máscara. Método:
+variantes monocromáticas del logo completo. El logo reducido oficial («La Ó de
+la Etiqueta», Issue #983) nace en SVG nativo y no se deriva por máscara. Método:
 recolor de los píxeles originales, misma geometría y resolución. La tinta es
 etiqueta amarilla, azul, rojo; el hueco (transparente) son las letras «EL», el
 contorno blanco y el exterior. No hay capas nativas: las máscaras se infieren por
