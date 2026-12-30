@@ -202,6 +202,24 @@ test('reto 3DS: url y creq; luego { pago } dice pendiente, aprobado o rechazado;
   assert.deepEqual([caido.status, caido.cuerpo.motivo], [504, 'sin_respuesta']);
 });
 
+test('{ pago, cerrar } cierra el reto abandonado; si ya había pasado se registra, y si no se deja cerrar no se dice que no se cobró', async () => {
+  for (const [caso, resultado, estado] of [
+    [null, 'rechazado', 'creado'], [{}, 'revision', 'creado'], [{ quedaEn: 'approved' }, 'aprobado', 'por_confirmar']] as const) {
+    const api = await conPedido();
+    alCobrar = RETO;
+    await pagar(api);
+    noCierra = caso;
+    const r = await pagar(api, { pago: '1001', cerrar: true });
+    assert.deepEqual([r.status, r.cuerpo.resultado, fila().estado], [200, resultado, estado], JSON.stringify(r.cuerpo));
+    assert.deepEqual(cierres(), ['1001']);
+    if (resultado === 'rechazado') assert.match(r.cuerpo.mensaje, /Tu banco no confirmó/);
+  }
+  const api = await conPedido();
+  poner('2002', { external_reference: 'otro-pedido', status: 'pending' });
+  assert.equal((await pagar(api, { pago: '2002', cerrar: true })).status, 404);
+  assert.deepEqual(cierres(), [], 'el pago de otro pedido no se toca');
+});
+
 test('un reto abierto de antes se cierra antes de cobrar con otro token; si no se puede, revision y no se cobra', async () => {
   const api = await conPedido();
   alCobrar = RETO;

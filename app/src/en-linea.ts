@@ -198,6 +198,7 @@ const RECHAZOS: Record<string, string> = {
   cc_rejected_card_disabled: 'La tarjeta no está activada para compras en línea: actívala con tu banco o prueba con otra.',
   cc_rejected_max_attempts: 'Esa tarjeta llegó a su límite de intentos: prueba con otra.',
   cc_rejected_3ds_challenge: 'Tu banco no confirmó la compra: intenta otra vez o prueba con otra tarjeta.',
+  pending_challenge: 'Tu banco no confirmó la compra: intenta otra vez o prueba con otra tarjeta.',   // el reto se abandonó y se cerró
   cc_rejected_3ds_mandatory: 'Tu banco no confirmó la compra: intenta otra vez o prueba con otra tarjeta.',
 };
 const rechazado = (detalle = '') => json({ resultado: 'rechazado', mensaje: RECHAZOS[detalle] ?? 'Revisa los datos o prueba con otra tarjeta.' });
@@ -220,14 +221,15 @@ async function resultadoDe(env: Env, ctx: ExecutionContext, p: PagoNuevo): Promi
   if (ABIERTOS.includes(p.estado)) {
     const quedo = await cerrarPago(env, p.id);
     if (quedo === 'approved') return registrado(env, ctx, p.id);
-    if (cerrado(quedo)) return rechazado();
+    if (cerrado(quedo)) return rechazado(p.detalle);
   }
   return json({ resultado: 'revision', pago: p.id });
 }
 
 /**
  * `POST /api/en-linea/ticket/<clave>/pagar`: la clave es la única credencial. `{ token, medio, emisor?, dispositivo? }` cobra; `{ pago }`
- * pregunta cómo quedó (después del reto del banco). Monto, correo y referencia salen de D1: del navegador no se cree nada de eso.
+ * pregunta cómo quedó (después del reto del banco) y `{ pago, cerrar: true }` cierra un reto abandonado. Monto, correo y referencia salen
+ * de D1: del navegador no se cree nada de eso.
  * Para el navegador, un 4xx o `motivo: 'sin_cobro'` es «seguro no se cobró»; cualquier otra falla es «no se sabe» y repite el mismo cuerpo.
  */
 async function pagarTicket(request: Request, env: Env, url: URL, ctx: ExecutionContext, clave: string): Promise<Response> {
@@ -250,8 +252,8 @@ async function pagarTicket(request: Request, env: Env, url: URL, ctx: ExecutionC
     const p = await leerPago(env, id);
     if (p === null) return noSeSabe();
     if (p === 'no_existe' || p.referencia !== g.pedido_id) return noExiste();
-    // Con el reto abierto no se cierra: Mercado Pago tarda un poco en enterarse de lo que contestó el banco.
-    return p.estado === 'pending' ? json({ resultado: 'pendiente', pago: id }) : resultadoDe(env, ctx, { id, estado: p.estado, detalle: p.detalle, reto: null });
+    // Con el reto abierto no se cierra (Mercado Pago tarda un poco en enterarse de lo que contestó el banco), salvo que el navegador lo dé por abandonado.
+    return p.estado === 'pending' && c.cerrar !== true ? json({ resultado: 'pendiente', pago: id }) : resultadoDe(env, ctx, { id, estado: p.estado, detalle: p.detalle, reto: null });
   }
 
   const token = String(c.token ?? ''), medio = String(c.medio ?? ''), emisor = String(c.emisor ?? '');

@@ -188,7 +188,8 @@ export function cobrar({ llave, ticket, url_pago, total, correo, piezas, alSalir
     else if (r.resultado === "reembolsado")
       pintar("no", "Tu pago llegó tarde", "El pedido ya había vencido, así que te devolvemos todo a la misma tarjeta.", { accion: verPedido() });
     else if (r.resultado === "reto" && r.reto?.url) retar(r);
-    else pintar("rev", "Tu banco lo está revisando", "No pagues otra vez. Te avisamos por correo en cuanto responda.", { accion: verPedido(r.resultado === "revision" ? r.pago : "") });
+    // Aquí no se sabe si se cobró: ni «lo está revisando el banco» ni la promesa de un correo que, sin cobro, nunca sale.
+    else pintar("rev", "Estamos confirmando tu pago", "No pagues otra vez. Si pasó, te avisamos por correo.", { accion: verPedido(r.resultado === "revision" ? r.pago : "") });
   }
 
   /** Seguro que no se cobró (4xx o `sin_cobro`). */
@@ -225,7 +226,7 @@ export function cobrar({ llave, ticket, url_pago, total, correo, piezas, alSalir
         if (i) await new Promise((ok) => setTimeout(ok, REENVIOS_MS[i - 1]));
         if (!vivo) return;
         const r = await pedir(cuerpo);
-        if (!vivo) return;
+        if (!vivo) { alSalir?.(); return; }   // cerró a medio cobro: «Pedidos por pagar» se vuelve a leer con lo que haya pasado
         if (r && r.status < 300 && r.datos?.resultado) return terminar(r.datos);
         if (r && !dudoso && seguroQueNo(r)) return sinCobro(r.datos?.motivo);
         dudoso = true;
@@ -262,11 +263,12 @@ export function cobrar({ llave, ticket, url_pago, total, correo, piezas, alSalir
         if (!vivo) return;
         const como = r && r.status < 300 ? r.datos?.resultado : null;
         if (como && como !== "pendiente") { quitarBanco(); cobrando(); return terminar(r.datos); }
-        if (r?.datos?.motivo === "vencido") { quitarBanco(); cobrando(); return sinCobro("vencido"); }
       }
       quitarBanco();
       cobrando();
-      terminar({ resultado: "revision", pago });
+      // Reto abandonado o que no abrió: el servidor lo cierra y entonces sí se sabe. Si el banco ya contestó no se cierra: puede tardar en reflejarse.
+      const fin = avisado ? null : await pedir(JSON.stringify({ pago, cerrar: true }));
+      if (vivo) terminar(fin && fin.status < 300 && fin.datos?.resultado ? fin.datos : { resultado: "revision", pago });
     } finally { removeEventListener("message", oir); despertar = null; }
   }
 

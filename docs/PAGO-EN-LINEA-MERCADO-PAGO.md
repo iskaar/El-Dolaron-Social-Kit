@@ -116,7 +116,7 @@ El formulario de tarjeta dentro de nuestras páginas quedaba fuera de la v1; #13
 
 ### 6.3 El cobro dentro de eldolaron.com (#1318)
 
-`POST /api/en-linea/ticket/<clave>/pagar`, con la clave del ticket como única credencial. Dos cuerpos: `{token, medio, emisor?, dispositivo?}` cobra; `{pago}` pregunta cómo quedó después del reto del banco. Monto, correo y referencia salen de D1.
+`POST /api/en-linea/ticket/<clave>/pagar`, con la clave del ticket como única credencial. Tres cuerpos: `{token, medio, emisor?, dispositivo?}` cobra; `{pago}` pregunta cómo quedó después del reto del banco; `{pago, cerrar: true}` cierra un reto abandonado y dice cómo quedó. Monto, correo y referencia salen de D1.
 
 | Respuesta | Significa |
 | --- | --- |
@@ -131,7 +131,7 @@ El formulario de tarjeta dentro de nuestras páginas quedaba fuera de la v1; #13
 | 502 `motivo: sin_cobro` | Seguro que no se cobró. |
 | 504 `motivo: sin_respuesta` | No se sabe. |
 
-**No se sabe → repetir el mismo cuerpo.** Un 4xx o `sin_cobro` es «no se cobró». Cualquier otro 5xx o falla de red se resuelve mandando otra vez lo mismo: la llave de idempotencia es el SHA-256 de pedido y token, así que no cobra dos veces (y ese intento va en `metadata.intento`).
+**No se sabe → repetir el mismo cuerpo.** Un 4xx o `sin_cobro` es «no se cobró». Cualquier otro 5xx o falla de red se resuelve mandando otra vez lo mismo: la llave de idempotencia es el SHA-256 de pedido y token, así que no cobra dos veces (y ese intento va en `metadata.intento`). Después de un «no se sabe», en las repeticiones solo un 200 es definitivo: un 4xx o `sin_cobro` ya no prueba que el primer envío no cobró.
 
 **Por qué se cierra lo que queda en revisión.** La página de Mercado Pago va con `binary_mode: true` (aprobado o rechazado, nada a medias). 3DS exige `binary_mode: false`, así que el todo o nada lo hace la app: un pago en `in_process`, o pendiente sin reto, se cancela (`PUT /v1/payments/<id>`). También se cierra un reto abierto antes de cobrar con otra tarjeta y antes de cancelar el pedido; si no, podría cobrarse cuando las piezas ya volvieron a la venta, o dos veces.
 

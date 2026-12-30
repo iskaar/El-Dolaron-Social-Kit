@@ -64,7 +64,7 @@ Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y u
   abajo («Pagar $X con tarjeta»); después los datos, donde el botón va al final para no tapar el campo que se está llenando. Cada error va bajo su campo.
 - **Cobro con tarjeta** (`.apartar-cobro`, `pago-tarjeta.js`, #1318): con la llave pública de Mercado Pago, los datos terminan en «Continuar» y la misma
   hoja muestra su formulario con los colores del sitio. Siempre a la vista la salida a la página de Mercado Pago. El resultado lo cuenta la etiqueta de la
-  «ó»: se pega y sale la estrella solo con el pago aprobado, se cae si no pasó, y se aparta con tres puntos si el banco lo está revisando.
+  «ó»: se pega y sale la estrella solo con el pago aprobado, se cae si no pasó, y se aparta con tres puntos si todavía no se sabe.
 - **Pedidos por pagar** (`#por-pagar`): entre la cabecera y el carrusel, solo si este navegador tiene un pedido sin pagar: «Pagar» y «Cancelar».
 - **Ticket** (`pedido.html`, `/pedido/<clave>`): cabecera y pie de las páginas secundarias, estado, QR grande sobre blanco cuando está listo y las piezas. Sin analítica.
 - **Promos** (`#promos-drawer`): lo pinta `pintarPromos()` a partir de las filas `.promo-row` de `.promo-ledger`. Sin una fila vigente no hay franja, cartel ni botón.
