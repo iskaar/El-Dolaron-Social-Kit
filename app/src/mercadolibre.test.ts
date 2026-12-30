@@ -1293,6 +1293,37 @@ test('piso (#724): reactivar con menos de 3 existencias exige confirmación vige
   assert.equal((await t.pedir(`/api/ml/reactivar/${id}`, {})).status, 200);
 }));
 
+test('publicar con portada la anota; si se cambia y el interruptor está encendido, el cron pone la nueva y quita solo la vieja (#894)', () => conML(async (t) => {
+  let subidas = 0;
+  const responder = t.sim.responder.bind(t.sim);
+  t.sim.responder = (l) => {
+    if (l.ruta === '/pictures/items/upload') return { cuerpo: { id: `PIC-${++subidas}` } };
+    const r = responder(l);
+    if (l.metodo === 'POST' && l.ruta === '/items') Object.assign(t.sim.items.get((r.cuerpo as any).id)!, { pictures: l.cuerpo.pictures });
+    return r;
+  };
+  const cron = async () => { await worker.scheduled!({ cron: '*/15 * * * *' } as never, t.env, t.ctx as never); await t.esperar(); };
+  const cambios = () => t.sim.llamadas.filter((l) => l.metodo === 'PUT' && l.cuerpo.pictures).map((l) => l.cuerpo);
+  const id = pieza(t);
+  const portada = (contenido: string) => t.env.FOTOS.put(`extras/${id}/01.jpg`, contenido, { httpMetadata: { contentType: 'image/jpeg' } });
+  await portada('una');
+  t.db.prepare("update productos set portada_estado = 'lista', portada_fecha = '2026-11-01T00:00:00.000Z' where id = ?").run(id);
+  const { itemId } = await publicarPieza(t, id);
+  const fila = () => t.db.prepare('select estado, picture_id, nuestras, portada_fecha from ml_portadas_vivas where ml_item_id = ?').get(itemId) as Record<string, any>;
+  assert.deepEqual({ ...fila() }, { estado: 'de_origen', picture_id: 'PIC-1', nuestras: '["PIC-1"]', portada_fecha: '2026-11-01T00:00:00.000Z' });
+
+  await portada('otra');
+  t.db.prepare("update productos set portada_fecha = '2026-11-20T00:00:00.000Z' where id = ?").run(id);
+  await cron();
+  assert.deepEqual([cambios(), subidas], [[], 2], 'apagado: el cron no toca fotos');
+  t.db.prepare("insert into config (clave, valor) values ('ml_portada_viva_activo', '1')").run();
+  await cron();
+  assert.deepEqual(cambios(), [{ pictures: [{ id: 'PIC-3' }, { id: 'PIC-2' }] }]);
+  assert.equal(fila().estado, 'puesta');
+  await cron();
+  assert.equal(cambios().length, 1);
+}));
+
 test('piezas: pendientes, publicadas y todas; 50 por página', async () => {
   await conML(async (t) => {
     const a = pieza(t);
@@ -1308,7 +1339,7 @@ test('piezas: pendientes, publicadas y todas; 50 por página', async () => {
     assert.equal((await t.pedir('/api/ml/piezas?filtro=pendientes')).cuerpo.piezas.length, 0);
     r = (await t.pedir('/api/ml/piezas?filtro=publicadas')).cuerpo;
     assert.equal(r.piezas.length, 1);
-    assert.deepEqual(Object.keys(r.piezas[0].publicacion).sort(), ['actualizado_en', 'estado', 'ml_item_id', 'permalink', 'precio_ml', 'sub_status', 'tags', 'ultimo_error', 'ventas_7d', 'visitas_7d', 'visitas_actualizado_en']);   // #637: visitas, ventas de 7 dias y estado de ML
+    assert.deepEqual(Object.keys(r.piezas[0].publicacion).sort(), ['actualizado_en', 'estado', 'ml_item_id', 'permalink', 'portada', 'precio_ml', 'revision', 'sub_status', 'tags', 'ultimo_error', 'ventas_7d', 'visitas_7d', 'visitas_actualizado_en']);   // #637: visitas, ventas de 7 dias y estado de ML; #894: revision y portada
     assert.equal(r.piezas[0].publicacion.estado, 'activa');
     assert.deepEqual((await t.pedir('/api/ml/piezas?filtro=todas')).cuerpo.piezas.map((x: any) => x.producto.id), [a]);
     assert.ok(!(await t.pedir('/api/ml/piezas?filtro=todas')).cuerpo.piezas.some((x: any) => x.producto.id === deLiquidacion));

@@ -23,6 +23,10 @@ import { tallaUs, TALLAS_ADULTO, TALLAS_CALZADO_ADULTO, TALLAS_CALZADO_NINO } fr
 import { delDia, hoyTienda } from './reportes.ts';
 import { dimensionesImagen, mejorarFotoOficial } from './imagenes-upc.ts';
 import { coincidenPalabras } from './busqueda.ts';
+import {
+  anotarPortadaDeOrigen, avisoPortada, cambiarPortadasVivas, COLUMNAS_PORTADA_VIVA, configPortadaViva, contarRevision, llavePortada, regresarFoto,
+  reintentarPortada, revisionML, UNION_PORTADA_VIVA,
+} from './ml-portada-viva.ts';
 
 const API = 'https://api.mercadolibre.com';
 const AUTORIZACION = 'https://auth.mercadolibre.com.mx/authorization';
@@ -107,7 +111,7 @@ function errorDe(status: number, cuerpo: any, texto: string): ErrorML {
 }
 
 /** La respuesta HTTP para un ErrorML (o cualquier otro fallo) dentro de una ruta. */
-function respuestaError(error: unknown, titulo: string): Response {
+export function respuestaError(error: unknown, titulo: string): Response {
   if (error instanceof ErrorML) {
     if (error.local) return json({ error: error.detalle, codigo: error.codigo }, error.status);
     if (error.status >= 400 && error.status < 500 && error.status !== 429) {
@@ -822,6 +826,8 @@ const ORDENES: Record<string, string> = {
   mas_visitas: 'coalesce(m.visitas_7d, -1) desc',   // #637: sin dato (null) al final
 };
 
+const subDe = (texto: unknown): string[] => (texto ? String(texto).split(',') : []);
+
 async function listarPiezas(env: Env, url: URL): Promise<Response> {
   const filtro = url.searchParams.get('filtro') ?? 'pendientes';
   const pagina = Math.max(1, Math.floor(Number(url.searchParams.get('pagina') ?? 1)) || 1);
@@ -842,13 +848,15 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
       ? ' and p.existencia_confirmada_en is not null'
       : '';
   const orden = ORDENES[url.searchParams.get('orden') ?? ''] ?? ORDENES.recientes;
+  const cfgPortada = await configPortadaViva(env);
   const { results } = await env.DB.prepare(
     `select p.id, p.codigo, p.nombre, p.categoria, p.marca, p.precio, p.estado_fisico, p.stock, p.existencia_confirmada_en,
             m.producto_id as m_id, m.ml_item_id, m.estado, m.precio_ml, m.permalink, m.ultimo_error, m.actualizado_en,
             m.visitas_7d, m.visitas_actualizado_en, m.sub_status, m.tags, m.usada,
+            p.portada_estado, p.portada_fecha, ${COLUMNAS_PORTADA_VIVA},
             (select coalesce(sum(v.cantidad), 0) from ml_ventas v
               where v.ml_item_id = m.ml_item_id and v.estado <> 'cancelada' and v.recibido_en >= ?) as ventas_7d
-     from productos p left join ml_publicaciones m on m.producto_id = p.id
+     from productos p left join ml_publicaciones m on m.producto_id = p.id ${UNION_PORTADA_VIVA}
      where (${donde})${busca.sql ? ` and ${busca.sql}` : ''}${min ? ' and p.stock >= ?' : ''}${condicionPiso}
      order by ${orden}, p.id
      limit 51 offset ?`,
@@ -866,10 +874,13 @@ async function listarPiezas(env: Env, url: URL): Promise<Response> {
         ultimo_error: f.ultimo_error || (f.estado === 'activa' && nuevaDeGradoB(f) ? AVISO_POR_PAUSAR : ''), actualizado_en: f.actualizado_en,
         // #637: null = aun sin lectura de ML (distinto de 0 visitas).
         visitas_7d: f.visitas_7d, visitas_actualizado_en: f.visitas_actualizado_en, ventas_7d: f.ventas_7d,
-        sub_status: f.sub_status ? String(f.sub_status).split(',') : [], tags: tagsDe(f.tags),
+        sub_status: subDe(f.sub_status), tags: tagsDe(f.tags),
+        // #894: `estado` no cambia (lo usan filtros, totales y el cron); lo que ML esconde o marcó y cómo va el cambio de foto van aparte.
+        revision: revisionML(f, subDe(f.sub_status), tagsDe(f.tags), cfgPortada), portada: avisoPortada(f, cfgPortada),
       },
     })),
     hay_mas: results.length > 50,
+    ...(filtro === 'publicadas' ? { conteo: await contarRevision(env) } : {}),
   });
 }
 
@@ -1386,6 +1397,15 @@ async function fotosExtra(env: Env, id: string): Promise<string[]> {
   return objects.map((o) => o.key).sort();
 }
 
+/** Sube una imagen a Mercado Libre y devuelve su id. */
+export async function subirFoto(env: Env, bytes: ArrayBuffer, tipo: string, signal?: AbortSignal): Promise<string> {
+  const formulario = new FormData();
+  formulario.append('file', new Blob([bytes], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
+  const subida = await mlFetch(env, '/pictures/items/upload', { method: 'POST', body: formulario, signal });
+  if (!subida?.id) throw new ErrorML(502, 'sin_id', 'Mercado Libre no devolvió el identificador de la foto.');
+  return String(subida.id);
+}
+
 async function preparar(env: Env, id: string, request: Request): Promise<Response> {
   const cuerpo = (await request.json().catch(() => ({}))) as { categoria_id?: unknown; consulta?: unknown; consulta_catalogo?: unknown; sin_ia?: unknown; atributos?: unknown } | null;
   const elegida = cuerpo?.categoria_id === undefined || cuerpo.categoria_id === '' ? '' : String(cuerpo.categoria_id);
@@ -1732,6 +1752,7 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
     const { ml_tipo_publicacion } = await config(env);
     let categoria = categoriaId;
     let pictures: { id: string }[] = [];
+    let portada: { bytes: ArrayBuffer; id: string } | null = null;
     if (catalogoId) {
       // La busqueda ya lo mostro; aqui se confirma que sigue activo y se toma una
       // categoria de su dominio (ML rechaza con 417 si no coinciden).
@@ -1762,10 +1783,9 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
           bytes = await foto.arrayBuffer();
           tipo = foto.httpMetadata?.contentType || 'image/jpeg';
         }
-        const formulario = new FormData();
-        formulario.append('file', new Blob([bytes], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
-        const subida = await mlFetch(env, '/pictures/items/upload', { method: 'POST', body: formulario });
-        pictures.push({ id: String(subida?.id) });
+        const subida = await subirFoto(env, bytes, tipo);
+        pictures.push({ id: subida });
+        if (llave === llavePortada(p.id)) portada = { bytes, id: subida };
       }
     }
 
@@ -1831,6 +1851,7 @@ async function publicar(env: Env, id: string, request: Request): Promise<Respons
       itemId = '';
       throw error;
     }
+    if (portada) await anotarPortadaDeOrigen(env, id, itemId, portada, ahora);
     // Si la tienda vendio la pieza mientras ML la creaba, la venta no la vio (aun no tenia
     // articulo que pausar): se concilia aqui para no dejarla activa con existencias de mas.
     await conciliarSeguro(env, { productoIds: [id] });
@@ -2609,6 +2630,7 @@ export async function sincronizar(env: Env): Promise<void> {
   await rellenarPrecios(env).catch((error) => console.error(JSON.stringify({ mensaje: 'relleno de precios ML', error: String(error) })));
   await conciliarSeguro(env);
   await actualizarVisitas(env);   // una vez al dia por publicacion; no lanza
+  await cambiarPortadasVivas(env);   // #894: apagado por omision; no lanza
 }
 
 /* ---------- notificaciones (publicas) ---------- */
@@ -3041,15 +3063,15 @@ async function publicarUnaDelLote(
   let itemId = '';
   try {
     const pictures: { id: string }[] = [];
+    let portada: { bytes: ArrayBuffer; id: string } | null = null;
     if (!catalogoId) {
       for (const llave of llavesFoto) {
         const foto = await env.FOTOS.get(llave);
         if (!foto) throw errorLocal(409, 'sin_foto', 'La foto de la pieza no está en el almacén.');
-        const formulario = new FormData();
-        const tipo = foto.httpMetadata?.contentType || 'image/jpeg';
-        formulario.append('file', new Blob([await foto.arrayBuffer()], { type: tipo }), tipo === 'image/jpeg' ? 'pieza.jpg' : 'pieza');
-        const subida = await mlFetch(env, '/pictures/items/upload', { method: 'POST', body: formulario });
-        pictures.push({ id: String(subida?.id) });
+        const bytes = await foto.arrayBuffer();
+        const subida = await subirFoto(env, bytes, foto.httpMetadata?.contentType || 'image/jpeg');
+        pictures.push({ id: subida });
+        if (llave === llavePortada(p.id)) portada = { bytes, id: subida };
       }
     }
     const attrsCategoria: any[] = await mlPublico(env, `/categories/${categoria}/attributes`).catch(() => []);
@@ -3096,6 +3118,7 @@ async function publicarUnaDelLote(
       itemId = '';
       throw error;
     }
+    if (portada) await anotarPortadaDeOrigen(env, p.id, itemId, portada, ahora);
     await conciliarSeguro(env, { productoIds: [p.id] });
     const neto = estimarNetoML(precio, { categoria: p.categoria, tipoPublicacion: cfg.ml_tipo_publicacion }).neto;
     return { tipo: 'publicada', ml_item_id: itemId, permalink: String(creado?.permalink ?? ''), precio_ml: precio, neto_estimado: neto, via: catalogoId ? 'catalogo' : 'tradicional' };
@@ -3409,6 +3432,8 @@ export async function rutaML(
   if (dePrecio && dePrecio[1] === 'precio' && metodo === 'POST') return aplicarPrecio(env, dePrecio[2], request);
   const deGuia = /^\/api\/ml\/guia\/([^/]+)$/.exec(pathname);
   if (deGuia && metodo === 'GET') return guia(env, deGuia[1], url);
+  const dePortada = /^\/api\/ml\/portada\/([^/]+)\/(regresar|reintentar)$/.exec(pathname);
+  if (dePortada && metodo === 'POST') return dePortada[2] === 'regresar' ? regresarFoto(env, dePortada[1]) : reintentarPortada(env, dePortada[1]);
   const accion = /^\/api\/ml\/(preparar|publicar|pausar|reactivar)\/([^/]+)$/.exec(pathname);
   if (accion && metodo === 'POST') {
     if (accion[1] === 'preparar') return preparar(env, accion[2], request);

@@ -13,6 +13,7 @@ import { VENDIBLE } from './catalogo.ts';
 import { base64, conClaude, consultarGemini, consultarInteraccion, paginasParaImagen, sinLlave } from './analisis.ts';
 import { ampliarUrlTarget, candidataDePagina, descargarImagen, dimensionesImagen, httpsValida, mejorarFotoOficial } from './imagenes-upc.ts';
 import { hoyTienda } from './reportes.ts';
+import { MARCADA_POR_ML } from './ml-portada-viva.ts';
 
 export { ampliarUrlTarget, dimensionesImagen, mejorarFotoOficial };
 
@@ -500,10 +501,12 @@ export async function procesarPortadas(env: Env, deps: Dependencias = real): Pro
   await env.DB.prepare(`update productos as p indexed by productos_portadas_pendientes set portada_estado = 'oficial', portada_fecha = ? where p.portada_estado is null and p.portada_revision is null and p.recorte_estado = 'original'
     and exists (select 1 from imagenes_upc i join manifiesto m on m.upc = i.upc and m.tcin = i.tcin where i.upc = ltrim(p.upc, '0') and i.confirmado_en <> '')
     and ${VENDIBLE}`).bind(ahora()).run();
+  // #894: primero lo que ya está a la venta en Mercado Libre y ML marcó por la foto o lo escondió hasta que se corrija.
   // #1064 / #1076: priorizar piezas confirmadas en piso (vitrina lista para ML) antes que stock >= 3 sin confirmar y que piezas con stock 1-2 sin confirmar (#724).
   const { results } = await env.DB.prepare(`select p.id, p.foto_key, p.nombre, p.marca, p.upc from productos p indexed by productos_portadas_pendientes
     where p.portada_estado is null and ${VENDIBLE}
-    order by case when p.existencia_confirmada_en is not null and p.categoria <> 'ropa'
+    order by case when exists (select 1 from ml_publicaciones m where m.producto_id = p.id and m.ml_item_id is not null and m.estado = 'activa' and ${MARCADA_POR_ML}) then -1
+      when p.existencia_confirmada_en is not null and p.categoria <> 'ropa'
       and lower(trim(coalesce(p.marca, ''))) not in ('nike', 'adidas', 'reebok')
       and not exists (select 1 from ml_publicaciones m where m.producto_id = p.id and m.ml_item_id is not null and m.estado <> 'cerrada')
       then 0

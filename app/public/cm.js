@@ -179,6 +179,19 @@ function campoSelectConfig({ clave, etiqueta, ayuda = '', opciones }) {
   return div;
 }
 
+/** Texto corto de config; vacío es válido. El servidor revisa el formato. */
+function campoTextoConfig({ clave, etiqueta, ayuda = '', ejemplo = '' }) {
+  const div = crearCampo({
+    seccion: 'config', clave, etiqueta, ayuda,
+    controlHtml: `<input id="${campoId('config', clave)}" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${esc(ejemplo)}" value="${esc(actual.config[clave] ?? '')}">`,
+  });
+  div.querySelector('input').addEventListener('input', (e) => {
+    actual.config[clave] = e.target.value.trim().toUpperCase();
+    marcarSuciedad();
+  });
+  return div;
+}
+
 /** Fecha AAAAMMDD de config (0 = apagada) con su botón «Apagar». */
 function campoFechaConfig({ clave, etiqueta, ayuda = '' }) {
   const div = crearCampo({
@@ -614,6 +627,8 @@ function pintarTodo() {
     campoNumeroConfig({ clave: 'portadas_tope_diario', etiqueta: 'Tope diario de portadas', ayuda: 'Límite de generaciones por día de tienda.', min: 0, max: 10_000 }),
     campoSelectConfig({ clave: 'portadas_modelo', etiqueta: 'Modelo de portadas (AI Studio)', opciones: [['gemini-3.1-flash-image', 'gemini-3.1-flash-image'], ['gemini-nano-banana-2.1', 'gemini-nano-banana-2.1']] }),
     campoSelectConfig({ clave: 'portadas_tamano', etiqueta: 'Tamaño de portada (AI Studio)', opciones: [['1K', '1K'], ['2K', '2K']] }),
+    campoCheckboxConfig({ clave: 'ml_portada_viva_activo', etiqueta: 'Mercado Libre: poner la portada en lo ya publicado (cron cada 15 min)', ayuda: 'La portada aprobada pasa a ser la foto principal de las publicaciones activas, hasta 3 por corrida y primero las que Mercado Libre marcó por la foto. Conserva las demás fotos y no cambia precio, existencias ni título. No genera portadas ni gasta. Apagarlo no regresa las fotos ya cambiadas: eso se hace en Mercado Libre › Publicadas.' }),
+    campoTextoConfig({ clave: 'ml_portada_viva_solo', etiqueta: 'Mercado Libre: probar la portada con una sola pieza', ayuda: 'Con un código aquí, solo se cambia esa publicación. Vacío = todas.', ejemplo: 'ED-…' }),
   );
 
   // 8. Promos e Interruptores

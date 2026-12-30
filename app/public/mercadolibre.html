@@ -219,6 +219,7 @@
           <option value="confirmada">Confirmadas</option>
         </select></div>
     </div>
+    <p id="conteo" class="nota" hidden></p>
     <div id="lista" role="tabpanel" aria-live="polite"></div>
     <div style="margin-top:12px"><button type="button" id="ver-mas" hidden>Ver más</button></div>
     <p class="nota">Solo piezas individuales con foto ya revisadas. Las bandas no se publican. El recargo y el
@@ -620,13 +621,21 @@ function filaPieza(item) {
   // #1161: una cerrada (venció o la cerró ML) se vuelve a publicar desde aquí, como ya lo permite el servidor.
   const publicable = !pub || pub.estado === 'cerrada' || (pub.estado === 'error' && !pub.ml_item_id);
   if (pub) {
-    const [clase, icono, texto] = infoEstado(pub.estado);
+    // #894: ML esconde una publicación en revisión aunque aquí siga «activa».
+    const revision = ['activa', 'active'].includes(String(pub.estado).toLowerCase()) ? pub.revision : null;
+    const [clase, icono, texto] = revision?.en_revision ? ['mal', '⏳', 'En revisión de Mercado Libre'] : infoEstado(pub.estado);
     info.append(h('span', { class: `insignia ${clase}` }, `${icono} ${texto}`));
     if (pub.ultimo_error) info.append(h('div', { class: 'error-texto' }, pub.ultimo_error));
     // #637: lo que Mercado Libre dice de la publicación (en revisión, miniatura mala...) explica las visitas bajas.
     // ponytail: solo las etiquetas que explican visitas bajas; las demás (decenas) quedan guardadas en D1 sin mostrarse.
-    const deML = [...(pub.sub_status ?? []), ...(pub.tags ?? []).filter((x) => /poor_quality|moderation|under_review|waiting_for|incomplete|forbidden/i.test(x))];
+    if (revision) info.append(h('div', { class: 'error-texto' }, revision.texto));
+    const deML = revision ? [] : [...(pub.sub_status ?? []), ...(pub.tags ?? []).filter((x) => /poor_quality|moderation|under_review|waiting_for|incomplete|forbidden/i.test(x))];
     if (deML.length) info.append(h('div', { class: 'meta' }, `Estado en ML: ${deML.join(', ')}`));
+    if (pub.portada) {
+      info.append(h('div', { class: pub.portada.mal ? 'error-texto' : 'meta' }, pub.portada.texto + (pub.portada.en ? ` (${fechaLegible(pub.portada.en)})` : '')));
+      if (pub.portada.regresar) acciones.append(botonPortada(p, 'regresar', 'Regresar la foto anterior', '¿Quitar la portada de esta publicación en Mercado Libre? Vuelve la foto que tenía antes.'));
+      if (pub.portada.reintentar) acciones.append(botonPortada(p, 'reintentar', 'Volver a intentar la portada'));
+    }
     if (pub.permalink) {
       acciones.append(h('a', { class: 'boton', href: pub.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗'));
     }
@@ -694,6 +703,27 @@ function botonCambio(p, accion, texto, bloqueado = false) {
   }, texto);
 }
 
+// #894: deshacer el cambio de foto (llama a ML) o volver a formarlo. Recarga la lista: también cambian el motivo y el conteo.
+function botonPortada(p, accion, texto, pregunta = '') {
+  return h('button', {
+    type: 'button',
+    onclick: async (e) => {
+      const boton = e.currentTarget;
+      if (pregunta && !confirm(pregunta)) return;
+      boton.disabled = true;
+      const r = await api(`/api/ml/portada/${encodeURIComponent(p.id)}/${accion}`, { metodo: 'POST' });
+      if (r.ok) { aviso(r.datos?.mensaje ?? 'Listo.'); cargarPiezas(true); }
+      else { boton.disabled = false; aviso(textoError(r, 'No se pudo hacer el cambio.'), true); }
+    },
+  }, texto);
+}
+
+function pintarConteo(c) {
+  const el = $('conteo');
+  el.hidden = !c;
+  if (c) el.textContent = `En total: ${c.activas} ${c.activas === 1 ? 'activa' : 'activas'} · ${c.en_revision} en revisión de Mercado Libre${c.por_foto ? ` (${c.por_foto} por la foto)` : ''}`;
+}
+
 function aviso(texto, error = false) {
   $('avisos').replaceChildren(h('div', { class: error ? 'aviso error' : 'aviso' }, texto));
 }
@@ -709,7 +739,8 @@ function pintarLista() {
 function actualizarFila(id, publicacion) {
   const i = piezas.findIndex((x) => x.producto.id === id);
   if (i < 0) return;
-  piezas[i] = { ...piezas[i], publicacion };
+  const { revision, portada } = piezas[i].publicacion ?? {};   // la respuesta de una acción no los trae
+  piezas[i] = { ...piezas[i], publicacion: { revision, portada, ...publicacion } };
   // Ya publicada deja de ser "por publicar".
   if (filtro === 'pendientes' && publicacion.ml_item_id) piezas.splice(i, 1);
   pintarLista();
@@ -732,6 +763,7 @@ async function cargarPiezas(desdeCero) {
   }
   piezas = piezas.concat(r.datos.piezas ?? []);
   hayMas = Boolean(r.datos.hay_mas);
+  pintarConteo(r.datos.conteo);
   pintarLista();
   if (desdeCero) registroBusqueda.anotar(consulta.get('q'), piezas.length, true);   // #1094: la consulta es SQL completa: cero es cero de verdad
 }

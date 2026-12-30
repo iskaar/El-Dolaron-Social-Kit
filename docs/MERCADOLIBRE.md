@@ -138,7 +138,7 @@ En El Dolarón, `/mercadolibre`:
    - **Talla**: XS, S, M, L, XL (debe coincidir con una fila de tu guía de tallas).
    - **Material principal**: Algodón, Poliéster, Mezcla, etc.
    - **Tipo de prenda**: Jeans, Playera, Sudadera, Vestido, Pantalón, etc.
-4. **Foto**: la app sube sola la foto que se tomó en la captura (una por pieza; mínimo 500×500 px).
+4. **Foto**: la app sube sola la portada aprobada, si la pieza tiene, y después la foto que se tomó en la captura (mínimo 500×500 px). Lo ya publicado se cambia aparte: ver «Portada en lo ya publicado».
 5. **Descripción** (opcional): texto libre (p. ej., "Jeans Levi's 501 nuevo con etiqueta, talla M"). El grado A sale como nuevo y el B como «Usado» (ver abajo); C y D no se publican.
 6. **Precio** (#871): con un producto de catálogo, la app toma el precio de referencia de Mercado Libre (el de la publicación que gana la página del producto, `buy_box_winner.price`; si no hay ganador, la publicación activa más barata del producto) y propone esa referencia menos el descuento configurado en /mercadolibre (`ml_descuento_referencia`, por defecto 20 %, el servidor no acepta menos de 20 %), redondeado al peso, sin terminar en 9 y nunca menos de $35. Si el producto no da referencia, o no usa catálogo (ropa), el respaldo es el precio de tienda + el % de Mercado Libre (por defecto 20 %), redondeado al peso, y la pantalla avisa que no hubo referencia. Avisa también si el precio propuesto queda por debajo del de tienda (no bloquea). Puedes cambiarlo antes de publicar. En una publicación activa, el botón «Precio de referencia» consulta la sugerencia de Mercado Libre (`/suggestions/items/{id}/details`) y «Aplicar» cambia el precio de esa publicación; nada se reprecia solo ni en lote. La comisión la descuenta Mercado Libre al vender.
 7. **Publicación**: elige **«Clásica»** (8%-17% comisión) o **«Premium»** (11%-21.5%; incluye meses sin intereses para el comprador). Recomendado: **Clásica**.
@@ -173,6 +173,21 @@ En `/mercadolibre`, la sección **«Publicar en lote»** (solo gerencia) permite
 2. Deja marcada **«Solo con portada lista / oficial o catálogo por UPC»** para evitar publicaciones sin foto limpia (`poor_quality_thumbnail`) y **«Solo confirmadas en piso»** si acabas de recorrer el lote.
 3. Toca **«Ver candidatas»** para revisar el conteo de elegibles, sin portada y excluidas por política (marcas restringidas, duplicados, prohibidos/genéricos, stock < 3 sin confirmar en piso #724).
 4. Toca **«Publicar lote»**: para cada pieza intenta primero coincidencia exacta en **catálogo ML por UPC** (fotos/ficha oficiales y precio `buy_box − ml_descuento_referencia`); si no hay match, publica por vía tradicional solo con portada lista/oficial ≥ 500 px y atributos completos sin inventar datos, validando antes con `POST /items/validate` (#557). Al terminar muestra el resumen de publicadas, saltadas (con motivo) y errores.
+
+### Portada en lo ya publicado (#894)
+
+Pone la portada aprobada como foto principal de las publicaciones que ya están activas. **Está apagado** hasta que un dueño lo encienda en `/cm` › IA y Automatización, «Mercado Libre: poner la portada en lo ya publicado». Requiere la migración 152.
+
+- **Qué hace:** cada 15 minutos, hasta 3 publicaciones, primero las que Mercado Libre marcó por la foto (`poor_quality_thumbnail`) o escondió hasta que se corrijan (`waiting_for_patch`) y luego las más caras. Sube la portada y la pone primero; **conserva todas las demás fotos**, también las que alguien agregó en Mercado Libre. No cambia precio, existencias, título ni estado. No genera portadas ni gasta.
+- **Probar con una sola:** escribe su código `ED-…` en «probar la portada con una sola pieza». Vacío = todas.
+- **Qué se salta:** grado B, C o D y usadas (conservan su foto real), sin existencias, pausadas o cerradas, de catálogo (usan las fotos de Mercado Libre) y las que ya tienen 12 fotos.
+- **Si falla:** lo intenta 4 veces, cada vez más espaciadas; si Mercado Libre la rechaza, se detiene a la primera. `/mercadolibre` › Publicadas dice por qué y tiene «Volver a intentar la portada».
+- **Si la portada cambia:** la nueva sustituye a la anterior. **Si se rechaza después**, nada se quita solo: la publicación lo avisa y gerencia toca **«Regresar la foto anterior»**. Ese botón quita solo lo que puso la app y funciona con el interruptor apagado.
+- Una publicación hecha antes de este cambio que ya llevaba una portada distinta conserva esa portada vieja como segunda foto: la app no sabe cuál es y no la borra.
+
+### «Activa» o «en revisión de Mercado Libre» (#894)
+
+En `/mercadolibre` › Publicadas, una publicación que Mercado Libre escondió lleva «⏳ En revisión de Mercado Libre» en vez de «✔ Activa», con el motivo cuando es la foto y qué hacer. Arriba de la lista se cuentan aparte. El dato es el que dejó la última revisión automática (cada 15 minutos).
 
 ---
 
@@ -229,6 +244,7 @@ Si publicas sin acreditación, Mercado Libre te rechaza con error `moderations.s
 |----------|-------|----------|
 | "Seller not authorized for this brand" | Marca restringida sin acreditación | No publicar en ML, o solicitar acreditación a la marca |
 | Publicación rechazada por foto | Imagen < 500×500 px, con logo/texto, o fondo no blanco | Retomar foto con luz natural, fondo blanco, sin marcas |
+| La publicación dice «En revisión de Mercado Libre» | Mercado Libre la escondió; si es por la foto, lo dice la misma fila | Con portada aprobada, enciende el cambio automático (sección 8) o cambia la foto allá; por otro motivo, entra a Publicaciones en tu cuenta de Mercado Libre |
 | No puedo cambiar el `family_name` (nombre genérico de la pieza) | Ya hay ventas de ese grupo de prendas | Crear un nuevo grupo (`family_name` distinto) para prendas futuras |
 | Pieza vendida en ML pero stock no bajó en tienda | Sincronización tardía (segundos) | Verificar en D1; si falla, avisar a desarrolladores |
 | Me pide guía de tallas y no tengo | Categoría de moda sin guía, o falta elegir **Género** (Mercado Libre busca las guías por género) | Elige Género en el formulario; si no aparece ninguna, créala en Seller Center > Guías de tallas (una por tipo/género) y toca **«Volver a buscar guías»** |
@@ -240,6 +256,7 @@ Si publicas sin acreditación, Mercado Libre te rechaza con error `moderations.s
 ## 13. Qué aún no está confirmado
 
 - **Fondo blanco obligatorio en fotos de portada de moda en MLM**: blogs lo afirman, pero la documentación oficial de ML no lo especifica.
+- **Cambio de foto en lo ya publicado (#894)**: falta probar con una publicación real que la primera foto quede como principal, cuánto tarda Mercado Libre en quitar la marca de mala calidad y si vuelve a revisar la publicación.
 - **Cobertura exacta de Mercado Envíos en San Luis Potosí**: confirma en tu cuenta > Preferencias de envío qué modalidades te ofrecen (Colecta, Places, Flex).
 - **Montos exactos del cargo fijo en 2026**: cambiaron en abril de 2026; consulta tu cuenta, no uses tablas estáticas.
 - **Retiro en persona + Mercado Envíos Mode 2**: no está claro si se permite simultáneamente en MLM.

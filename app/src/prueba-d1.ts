@@ -62,7 +62,7 @@ function d1(db: DatabaseSync) {
 /** R2 en memoria: lo minimo que usa la app (get/put/delete/list). */
 function r2() {
   const objetos = new Map<string, ArrayBuffer>();
-  const metadatos = new Map<string, { etag: string; httpMetadata?: R2HTTPMetadata; customMetadata?: Record<string, string> }>();
+  const metadatos = new Map<string, { etag: string; uploaded: Date; httpMetadata?: R2HTTPMetadata; customMetadata?: Record<string, string> }>();
   return {
     objetos,
     async get(llave: string) {
@@ -74,7 +74,7 @@ function r2() {
       const condicion = opciones?.onlyIf as R2Conditional | undefined;
       if (condicion?.etagDoesNotMatch === '*' && objetos.has(llave)) return null;
       if (condicion?.etagMatches && metadatos.get(llave)?.etag !== condicion.etagMatches) return null;
-      const meta = { etag: crypto.randomUUID(), httpMetadata: opciones?.httpMetadata as R2HTTPMetadata | undefined, customMetadata: opciones?.customMetadata };
+      const meta = { etag: crypto.randomUUID(), uploaded: new Date(), httpMetadata: opciones?.httpMetadata as R2HTTPMetadata | undefined, customMetadata: opciones?.customMetadata };
       objetos.set(llave, datos); metadatos.set(llave, meta);
       return meta;
     },
