@@ -9,57 +9,66 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <!-- #1161: la computadora de caja cuenta con el PIN de quien cuenta (como /retos) -->
 <script src="/cajero.js"></script>
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --amarillo:#FFD447; --linea:#dfe3ea; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #f4f6f9; color: #1a1f2b; font-family: system-ui, -apple-system, sans-serif; }
-  header { background: var(--azul); color: #fff; padding: 14px 20px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
-  header h1 { font-size: 18px; margin: 0; flex: 1; }
-  header a { color: var(--amarillo); font-size: 14px; }
-  main { padding: 20px; max-width: 960px; margin: 0 auto; }
-  .panel { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 16px; margin-bottom: 20px; }
-  .panel h2 { font-size: 15px; margin: 0 0 6px; }
-  .ayuda { font-size: 13px; color: #5b6478; margin: 0 0 12px; }
-  .tabla { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th, td { text-align: left; padding: 8px 6px; border-top: 1px solid var(--linea); vertical-align: middle; }
-  th { font-size: 12px; color: #5b6478; font-weight: 600; border-top: 0; }
-  td.num, th.num { text-align: right; }
-  input[type=number] { width: 90px; padding: 7px 8px; border: 1px solid var(--linea); border-radius: 8px; font-size: 14px; }
-  select { padding: 7px 8px; border: 1px solid var(--linea); border-radius: 8px; font-size: 14px; }
-  img.miniatura { cursor: pointer; width: 44px; height: 44px; object-fit: cover; border-radius: 6px; background: #eef1f6; display: block; }
-  button { border: 0; border-radius: 8px; padding: 9px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
-    background: var(--azul); color: #fff; }
-  button:disabled { opacity: .5; cursor: default; }
-  .acciones { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
-  .faltan { color: var(--rojo); font-weight: 700; }
-  .ok { color: #1e6b3a; font-weight: 600; }
-  .aviso { font-size: 13px; color: var(--rojo); min-height: 1em; margin-top: 8px; }
-  .vacio { color: #5b6478; font-size: 14px; }
+  .contenido { max-width: 960px; }
+  .ayuda { margin: 6px 0 12px; color: var(--ink-muted); font-size: .9375rem; }
   body:not(.dueno) .solo-dueno { display: none; }
-  header .tienda { font-size: 14px; background: rgba(255,255,255,.15); border-radius: 999px; padding: 4px 10px; }
-  tr.leida { background: #fff7d6; }
-  .elegir { display: flex; gap: 8px; align-items: center; margin: 0 0 12px; font-size: 14px; }
-  button, select, input[type=number] { min-height: 44px; }
+  .elegir { margin-top: 10px; max-width: 360px; }
+  .miniatura { width: 56px; height: 56px; object-fit: cover; border-radius: var(--r-md); background: var(--mist); cursor: pointer; }
+  .tabla td { vertical-align: middle; }
+  .tabla .codigo { font-size: 1rem; white-space: nowrap; }
+  .tabla input[type=number] { width: 88px; min-height: var(--accion); text-align: center; font-size: 1.25rem; font-weight: 800; }
+  tr[data-fila] { scroll-margin: 16px 0 150px; }
+  tr.leida { background: var(--ok-bg); }
+  .faltan { color: var(--red-text); font-weight: 800; }
+  .ok { color: var(--green); font-weight: 700; }
+  .vacio { padding: 12px 0; text-align: start; }
+  /* El aviso de cada lectura y el botón quedan a la vista aunque la lista sea larga; el aviso crece hacia arriba y el botón no se mueve. */
+  .pie { position: sticky; bottom: 0; z-index: 5; margin: 0 -16px -16px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 8px; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-lg) var(--r-lg); background: var(--white); }
+  .ajuste { display: flex; gap: 8px; justify-content: flex-end; }
+  .ajuste .btn { white-space: nowrap; }
+  .avisar { margin-top: 12px; }
+  @media (min-width: 641px) { .pie { grid-template-columns: auto minmax(0, 1fr); align-items: center; } .pie .aviso { order: 1; } }
+  /* En celular cada pieza es una tarjeta: el campo de lo contado queda a la derecha, sin deslizar la tabla de lado. */
+  @media (max-width: 640px) {
+    .por-fila thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .por-fila, .por-fila tbody { display: block; }
+    .por-fila tr { display: grid; gap: 0 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .por-fila tr:last-child { border-bottom: 0; }
+    .por-fila td { padding: 0; border: 0; text-align: start; }
+    .por-fila td[data-dato]::before { content: attr(data-dato) " "; color: var(--ink-muted); font-size: .875rem; font-weight: 400; }
+    .contar tr { grid-template-columns: 56px auto minmax(0, 1fr) 84px; grid-template-areas: "foto codigo codigo contado" "foto pieza pieza contado" "foto precio sistema contado"; }
+    .contar td:nth-child(1) { grid-area: foto; align-self: start; } .contar td:nth-child(2) { grid-area: codigo; } .contar td:nth-child(3) { grid-area: pieza; }
+    .contar td:nth-child(4) { grid-area: precio; font-weight: 700; } .contar td:nth-child(5) { grid-area: sistema; } .contar td:nth-child(6) { grid-area: contado; }
+    .contar td:nth-child(6)::before { display: block; text-align: center; }
+    .contar input[type=number] { width: 84px; }
+    .contar tr.leida { margin-inline: -8px; padding-inline: 8px; border-radius: var(--r-md); }
+    .faltas tr { grid-template-columns: repeat(3, auto) minmax(0, 1fr); }
+    .faltas td:is(:nth-child(1), :nth-child(2), :nth-child(6)) { grid-column: 1 / -1; }
+    .faltas .ajuste { margin-top: 8px; } .faltas .ajuste select { flex: 1; min-width: 0; }
+    .ajustados tr { grid-template-columns: auto minmax(0, 1fr); }
+    .ajustados td:nth-child(3) { grid-column: 1 / -1; order: -1; font-weight: 650; } .ajustados td:nth-child(4) { grid-column: 1 / -1; }
+  }
 </style>
 </head>
 <body>
-<header>
+<header class="cabecera">
   <h1>Conteo de alto valor</h1>
-  <span class="tienda" id="tienda-conteo" hidden></span>
+  <span class="estado" id="tienda-conteo" hidden></span>
   <a href="/">← Inicio</a>
   <a href="/admin" id="admin" hidden>Admin →</a>
 </header>
-<main>
+<main class="contenido">
   <section class="panel">
     <h2>Contar</h2>
-    <label class="elegir solo-dueno" for="tienda" id="elegir-tienda">Tienda que se cuenta <select id="tienda"></select></label>
+    <div class="campo elegir solo-dueno" id="elegir-tienda"><label for="tienda">Tienda que se cuenta</label><select id="tienda"></select></div>
     <p class="ayuda">Cuenta cada pieza de alto valor en existencia y escribe la cantidad que hay en el piso, o escanea su etiqueta: cada lectura suma 1. Lo contado se guarda en este aparato hasta terminar el día. Luego revisa el conteo.</p>
-    <div class="tabla" id="piezas"><p class="vacio">Cargando…</p></div>
-    <div class="acciones">
-      <button id="revisar" type="button">Revisar conteo</button>
+    <div class="deslizable" id="piezas"><p class="vacio">Cargando…</p></div>
+    <div class="pie">
+      <div class="aviso" id="aviso" role="status"></div>
+      <button id="revisar" class="btn btn-navy" type="button">Revisar conteo</button>
     </div>
-    <div class="aviso" id="aviso"></div>
   </section>
 
   <section class="panel">
@@ -70,7 +79,7 @@
   <section class="panel solo-dueno">
     <h2>Ajustes de los últimos 30 días</h2>
     <p class="ayuda">Cada ajuste queda con quien lo aplicó, cuándo y el motivo.</p>
-    <div class="tabla" id="ajustes"></div>
+    <div class="deslizable" id="ajustes"></div>
   </section>
 </main>
 <script type="module">
@@ -105,7 +114,8 @@ async function pedir(ruta, metodo = 'GET', cuerpo) {
   return datos;
 }
 
-const aviso = (texto) => { $('#aviso').textContent = texto; };
+// `tipo`: 'ok' lo que salió bien, 'ojo' lo que falta, 'mal' lo que falló; sin tipo, solo informa.
+const aviso = (texto, tipo = '') => { $('#aviso').textContent = texto; $('#aviso').className = `aviso ${tipo}`.trim(); };
 
 // #1161: lo contado sobrevive a una recarga o a que se bloquee el teléfono: se guarda por tienda y día de tienda.
 const llave = () => llaveConteo(tienda);
@@ -122,14 +132,14 @@ function pintarPiezas() {
   const filas = piezas.map((p) => `
     <tr data-fila="${esc(p.id)}">
       <td><img class="miniatura" src="/api/foto/${esc(p.id)}" alt="" loading="lazy" onerror="this.remove()" onclick="this.src=this.src.endsWith('?propia=1')?this.src.slice(0,-9):this.src+'?propia=1'" title="Toca para ver la foto de la tienda o la oficial"></td>
-      <td>${esc(p.codigo)}</td>
-      <td>${esc(p.nombre) || '<span class="vacio">sin nombre</span>'}</td>
+      <td class="codigo">${esc(p.codigo)}</td>
+      <td>${esc(p.nombre) || '<span class="nota">sin nombre</span>'}</td>
       <td class="num">${pesos(p.precio)}</td>
-      <td class="num" data-sistema="${esc(p.id)}">${esc(p.stock)}</td>
-      <td class="num"><input type="number" min="0" max="9999" inputmode="numeric" data-contado="${esc(p.id)}" value="${esc(avance[p.id] ?? '')}" aria-label="Contado de ${esc(p.codigo)}"></td>
+      <td class="num" data-dato="Sistema" data-sistema="${esc(p.id)}">${esc(p.stock)}</td>
+      <td class="num" data-dato="Contado"><input type="number" min="0" max="9999" inputmode="numeric" data-contado="${esc(p.id)}" value="${esc(avance[p.id] ?? '')}" aria-label="Contado de ${esc(p.codigo)}"></td>
     </tr>`).join('');
   $('#piezas').innerHTML = `
-    <table>
+    <table class="tabla por-fila contar">
       <thead><tr><th></th><th>Código</th><th>Pieza</th><th class="num">Precio</th><th class="num">Sistema</th><th class="num">Contado</th></tr></thead>
       <tbody>${filas}</tbody>
     </table>`;
@@ -144,32 +154,32 @@ function pintarFaltantes() {
   }
   const filas = faltantesActuales.map((f) => `
     <tr>
-      <td>${esc(f.codigo)}</td>
-      <td>${esc(f.nombre) || '<span class="vacio">sin nombre</span>'}</td>
-      <td class="num">${esc(f.sistema)}</td>
-      <td class="num">${esc(f.contado)}</td>
-      <td class="num faltan">${esc(f.faltan)}</td>
-      <td class="solo-dueno">
+      <td class="codigo">${esc(f.codigo)}</td>
+      <td>${esc(f.nombre) || '<span class="nota">sin nombre</span>'}</td>
+      <td class="num" data-dato="Sistema">${esc(f.sistema)}</td>
+      <td class="num" data-dato="Contado">${esc(f.contado)}</td>
+      <td class="num faltan" data-dato="Faltan">${esc(f.faltan)}</td>
+      <td class="solo-dueno"><div class="ajuste">
         <select data-motivo="${esc(f.producto_id)}" aria-label="Motivo">
           <option value="">Motivo…</option>
           ${MOTIVOS.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}
         </select>
-        <button type="button" data-ajustar="${esc(f.producto_id)}">Aplicar ajuste</button>
-      </td>
+        <button type="button" class="btn btn-ghost" data-ajustar="${esc(f.producto_id)}">Aplicar ajuste</button>
+      </div></td>
     </tr>`).join('');
   $('#faltantes').innerHTML = `
-    <div class="tabla"><table>
+    <div class="deslizable"><table class="tabla por-fila faltas">
       <thead><tr><th>Código</th><th>Pieza</th><th class="num">Sistema</th><th class="num">Contado</th><th class="num">Faltan</th><th class="solo-dueno"></th></tr></thead>
       <tbody>${filas}</tbody>
     </table></div>
-    ${esDueno ? '' : '<div class="acciones"><button type="button" id="avisar">Avisar a gerencia</button><span class="vacio" id="avisado" role="status"></span></div>'}`;
+    ${esDueno ? '' : '<div class="fila avisar"><button type="button" class="btn btn-navy" id="avisar">Avisar a gerencia</button><span class="aviso" id="avisado" role="status"></span></div>'}`;
 }
 
 async function cargarAjustes() {
   if (!esDueno) return;
   const filas = await pedir('/api/conteo/ajustes');
   $('#ajustes').innerHTML = filas.length ? `
-    <table>
+    <table class="tabla por-fila ajustados">
       <thead><tr><th>Cuándo</th><th>Tienda</th><th>Pieza</th><th>Motivo</th><th class="num">Antes</th><th class="num">Después</th><th>Quién</th></tr></thead>
       <tbody>${filas.map((a) => `
         <tr>
@@ -177,8 +187,8 @@ async function cargarAjustes() {
           <td>${esc(nombreTienda(a.tienda || tiendas[0]?.clave))}</td>
           <td>${esc(a.codigo)} ${esc(a.nombre)}</td>
           <td>${esc(MOTIVOS_TEXTO[a.motivo] ?? a.motivo)}</td>
-          <td class="num">${esc(a.antes)}</td>
-          <td class="num">${esc(a.despues)}</td>
+          <td class="num" data-dato="Antes">${esc(a.antes)}</td>
+          <td class="num" data-dato="Después">${esc(a.despues)}</td>
           <td>${esc(a.ajustado_por)}</td>
         </tr>`).join('')}</tbody>
     </table>` : '<p class="vacio">Sin ajustes en los últimos 30 días.</p>';
@@ -191,7 +201,7 @@ $('#revisar').addEventListener('click', async () => {
   aviso('');
   const conteos = conteosEnPantalla();
   if (conteos.length < piezas.length) {
-    aviso(`Falta contar ${piezas.length - conteos.length} de ${piezas.length} piezas.`);
+    aviso(`Falta contar ${piezas.length - conteos.length} de ${piezas.length} piezas.`, 'ojo');
     return;
   }
   try {
@@ -199,8 +209,9 @@ $('#revisar').addEventListener('click', async () => {
     faltantesActuales = faltantes;
     folios.clear();
     pintarFaltantes();
+    if (faltantes.length) aviso(`Faltantes: ${faltantes.length}. Están abajo, en «Faltantes».`, 'ojo'); else aviso('Sin faltantes. Todo cuadra.', 'ok');
   } catch (error) {
-    aviso(error.message);
+    aviso(error.message, 'mal');
   }
 });
 
@@ -209,7 +220,7 @@ $('#piezas').addEventListener('input', guardar);
 // #1161: escanear la etiqueta ED- suma 1 a su renglón (fuera de los campos: ahí se escribe a mano).
 escucharLector(({ codigo }) => {
   const r = sumarLectura(piezas, contadosEnPantalla(), codigo);
-  if (!r) { aviso(`${codigo}: no es de alto valor o no es de esta tienda.`); return; }
+  if (!r) { aviso(`${codigo}: no es de alto valor o no es de esta tienda.`, 'ojo'); return; }
   const campo = document.querySelector(`[data-contado="${CSS.escape(r.id)}"]`);
   campo.value = String(r.contado);
   guardar();
@@ -217,7 +228,7 @@ escucharLector(({ codigo }) => {
   const fila = document.querySelector(`[data-fila="${CSS.escape(r.id)}"]`);
   fila?.classList.add('leida'); fila?.scrollIntoView?.({ block: 'nearest' });
   const pieza = piezas.find((p) => p.id === r.id);
-  aviso(`${pieza.codigo}: ${r.contado} contadas.`);
+  aviso(`${pieza.codigo}: ${r.contado} contadas.`, 'ok');
 });
 
 $('#faltantes').addEventListener('click', async (evento) => {
@@ -227,9 +238,10 @@ $('#faltantes').addEventListener('click', async (evento) => {
     avisar.disabled = true;
     try {
       const { avisados } = await pedir(conTienda('/api/conteo'), 'POST', { conteos: conteosEnPantalla(), avisar: true });
+      $('#avisado').className = `aviso ${avisados ? 'ok' : 'mal'}`;
       $('#avisado').textContent = avisados ? 'Gerencia ya recibió el aviso.' : 'No se pudo avisar: gerencia no tiene avisos activos. Díselo en persona.';
     } catch (error) {
-      aviso(error.message);
+      aviso(error.message, 'mal');
     } finally {
       avisar.disabled = false;
     }
@@ -241,7 +253,7 @@ $('#faltantes').addEventListener('click', async (evento) => {
   const motivo = document.querySelector(`[data-motivo="${CSS.escape(id)}"]`).value;
   const faltante = faltantesActuales.find((f) => f.producto_id === id);
   if (!MOTIVOS.includes(motivo)) {
-    aviso('Escoge un motivo antes de aplicar el ajuste.');
+    aviso('Escoge un motivo antes de aplicar el ajuste.', 'ojo');
     return;
   }
   boton.disabled = true;
@@ -256,7 +268,7 @@ $('#faltantes').addEventListener('click', async (evento) => {
     await cargarAjustes();
   } catch (error) {
     boton.disabled = false;
-    aviso(error.message);
+    aviso(error.message, 'mal');
   }
 });
 
@@ -273,7 +285,7 @@ $('#tienda').addEventListener('change', async () => {
   tienda = $('#tienda').value;
   history.replaceState(null, '', `${location.pathname}?tienda=${encodeURIComponent(tienda)}`);
   aviso('');
-  try { await cargarPiezas(); } catch (error) { $('#piezas').innerHTML = ''; aviso(error.message); }
+  try { await cargarPiezas(); } catch (error) { $('#piezas').innerHTML = ''; aviso(error.message, 'mal'); }
 });
 
 (async () => {
@@ -293,7 +305,7 @@ $('#tienda').addEventListener('change', async () => {
     await cargarAjustes();
   } catch (error) {
     $('#piezas').innerHTML = '';
-    aviso(error.message);
+    aviso(error.message, 'mal');
   }
 })();
 </script>
