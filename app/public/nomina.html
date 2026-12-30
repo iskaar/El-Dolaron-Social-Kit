@@ -254,6 +254,7 @@ import {
   mesValido, nombreMes, moverMes, rangoDelMes, mesDeSemana, semanaDelMes, textoSemana, tablaMes, tablaSemana, leyenda, textoReloj, textoReglas, textoFestivos,
   diasDe, diasDeSemana, hojaHtml, efectoHtml,
 } from '/nomina-calendario.js';
+import { reciboHtml } from '/nomina-recibo.js';
 const $ = (id) => document.getElementById(id);
 const centavos = (valor) => Math.round(Number(valor || 0) * 100);
 const hoy = () => new Date(Date.now() - 6 * 3_600_000).toISOString().slice(0, 10);   // el día de la tienda (UTC-6), como el servidor
@@ -551,7 +552,6 @@ function abrir(empleado, tipo) {
     if (actual !== esta) return;   // ya se abrió otra cosa
     f.elements.bono.value = (p.bono_sugerido || 0) / 100;
     f.elements.importe.value = (empleado.debe + (p.bono_sugerido || 0)) / 100;
-    actual.periodo = p;
     resumir();
   }).catch((error) => { if (actual === esta) $('accion-error').textContent = error.message; });
 }
@@ -600,7 +600,7 @@ $('accion').addEventListener('close', () => { actual = null; });
 $('accion-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target;
-  const { empleado, tipo, periodo } = actual, cuerpo = { id: idPendiente, empleado_id: empleado.id, tipo, nota: f.elements.nota.value };
+  const { empleado, tipo } = actual, cuerpo = { id: idPendiente, empleado_id: empleado.id, tipo, nota: f.elements.nota.value };
   $('confirmar').disabled = true;
   $('accion-error').textContent = '';
   try {
@@ -632,7 +632,7 @@ $('accion-form').addEventListener('submit', async (ev) => {
   $('accion').close();
   avisar('Guardado.');
   try {
-    if (tipo === 'pago') await recibo(empleado, cuerpo.id, cuerpo, periodo);
+    if (tipo === 'pago') await recibo(empleado, cuerpo);
     await recargar();
   } catch (error) {
     avisar(`Ya quedó guardado, pero no se pudo ${tipo === 'pago' ? 'mostrar el recibo o ' : ''}actualizar la pantalla: ${error.message}`, true);
@@ -669,29 +669,9 @@ async function historial(empleado) {
   $('p-historial').scrollIntoView({ behavior: 'smooth' });
 }
 
-/** Recibo para firmar: lo devengado y las faltas desde el pago anterior hasta este. */
-async function recibo(empleado, idPago, pago, asistencia) {
-  const movimientos = await movimientosDe(empleado);
-  const este = movimientos.find((m) => m.id === idPago);
-  const anterior = movimientos.find((m) => m.tipo === 'pago' && m.creado_en < este.creado_en);
-  const periodo = movimientos.filter((m) => m.creado_en <= este.creado_en && (!anterior || m.creado_en > anterior.creado_en));
-  const suma = (tipo) => periodo.filter((m) => m.tipo === tipo).reduce((s, m) => s + m.importe, 0);
-  const diasTrabajados = new Set(periodo.filter((m) => m.tipo === 'devengo').map((m) => m.fecha));
-  periodo.filter((m) => m.tipo === 'ajuste').forEach((m) => diasTrabajados.delete(m.fecha));
-  const desde = periodo.at(-1)?.fecha ?? este.fecha;
-  $('recibo').innerHTML = `
-    <h1>El Dolarón — recibo de nómina</h1>
-    <p>Empleado: ${escapar(empleado.nombre)}</p>
-    <p>Periodo: ${desde} al ${este.fecha}</p>
-    <p>Devengado: ${pesos(suma('devengo') + suma('ajuste'))}</p>
-    <p>Días trabajados: ${diasTrabajados.size}</p>
-    <p>Faltas: ${asistencia?.faltas ?? 0}</p>
-    <p>Retardos: ${asistencia?.retardos ?? 0}</p>
-    <p>Bono: ${pesos(pago.bono)}</p>
-    <p>Abono a adelantos: ${pesos(pago.abono)}</p>
-    <p><b>Neto entregado: ${pesos(pago.importe)}</b></p>
-    <p>Sale de: ${pago.origen === 'caja' ? escapar(pago.caja) : 'Fuera de caja'}</p>
-    <br><p>Firma de recibido: ____________________________________</p>`;
+/** Recibo para firmar. Los días los cuenta el servidor con las reglas del calendario (#816). */
+async function recibo(empleado, pago) {
+  $('recibo').innerHTML = reciboHtml(empleado.nombre, await api(`/api/nomina/${empleado.id}/recibo?pago=${pago.id}`), pago);
   $('recibo').hidden = false;
   window.print();
   $('recibo').hidden = true;
