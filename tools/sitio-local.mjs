@@ -182,6 +182,7 @@ async function monedero() {
   socio('socia-de-prueba', 1, 'Socia de prueba', SOCIA, bases);
   lote('socia-de-prueba', 145_00, fecha(-9));
   lote('socia-de-prueba', 20_00, fecha(1)); // por liberar
+  historial(db, 'socia-de-prueba', SOCIA, fecha);
   socio('socio-bases-viejas', 2, 'Socio de prueba', SOCIO_BASES_VIEJAS, 'version-anterior');
   lote('socio-bases-viejas', 30_00, fecha(-9));
 
@@ -190,6 +191,56 @@ async function monedero() {
     pagar, sembrar, agotar,
     responder: (request) => worker.fetch(request, env, ctx),
   };
+}
+
+/** Datos inventados para «Mis Dolarones» (#1306): compras, movimientos (uno venció) y apartados. No cambian el saldo de la socia. */
+function historial(db, cliente, telefono, fecha) {
+  const mover = (lote, venta, tipo, importe, cuando) => db.prepare(`insert into dolarones_movimientos (cliente_id, lote_id, venta_id, tipo, importe, autor, creado_en)
+    values (?, ?, ?, ?, ?, 'caja@prueba.mx', ?)`).run(cliente, lote, venta, tipo, importe, cuando);
+  const vender = (lineas, dias, extra = {}) => {
+    const id = crypto.randomUUID(), total = lineas.reduce((n, [, precio, cantidad = 1]) => n + precio * cantidad, 0);
+    const v = { dolarones: 0, forma_pago: 'efectivo', cancelada: 0, ...extra };
+    db.prepare('insert into ventas (id, total, forma_pago, creado_en, registrado_en, cliente_id, dolarones, cancelada) values (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, total, v.forma_pago, fecha(dias), fecha(dias), cliente, v.dolarones, v.cancelada);
+    lineas.forEach(([nombre, precio, cantidad = 1], i) => db.prepare('insert into venta_lineas (venta_id, codigo, nombre, precio, cantidad) values (?, ?, ?, ?, ?)')
+      .run(id, `ED-9101${String(i).padStart(2, '0')}`, nombre, precio, cantidad));
+    return id;
+  };
+  const lote = (venta, importe, restante, dias, vence) => {
+    const id = crypto.randomUUID();
+    db.prepare(`insert into dolarones_lotes (id, cliente_id, origen, venta_id, importe, restante, disponible_desde, vence_en, creado_en) values (?, ?, 'compra', ?, ?, ?, ?, ?, ?)`)
+      .run(id, cliente, venta, importe, restante, fecha(dias), fecha(vence), fecha(dias));
+    mover(id, venta, 'compra', importe, fecha(dias));
+    return id;
+  };
+  // Lo que ya tenía la socia (145 D y 20 D) también tiene su movimiento.
+  for (const l of db.prepare('select id, importe, creado_en from dolarones_lotes where cliente_id = ?').all(cliente)) mover(l.id, null, 'compra', l.importe, l.creado_en);
+  // Once compras que ganaron 10 D, gastados en la siguiente; en la última quedaron 4 D que vencieron.
+  let anterior = null;
+  for (let n = 11; n > 0; n--) {
+    const dias = -20 * n - 12, usa = anterior ? 10_00 : 0;
+    const venta = vender([['Vaso de vidrio', 45_00, 2], ['Mantel de cocina', 20_00]], dias, { dolarones: usa, forma_pago: n % 3 ? 'efectivo' : 'tarjeta' });
+    if (anterior) mover(anterior, venta, 'canje', -10_00, fecha(dias));
+    anterior = lote(venta, 10_00, n === 1 ? 4_00 : 0, dias, n === 1 ? -2 : 300);
+  }
+  mover(anterior, null, 'canje', -6_00, fecha(-8));
+  vender([['Lámpara de escritorio LED', 199_00]], -5, { cancelada: 1 });
+
+  const pieza = (codigo, nombre, precio) => {
+    const id = crypto.randomUUID();
+    db.prepare(`insert into productos (id, codigo, nombre, precio, stock, estado_analisis, foto_key, semana_ingreso, creado_en, actualizado_en)
+      values (?, ?, ?, ?, 0, 'listo', 'local', 'S1', '', '')`).run(id, codigo, nombre, precio);
+    return { id, precio };
+  };
+  const apartar = (folio, piezas, estado, saldo, vence) => {
+    const id = crypto.randomUUID(), ahora = fecha(-1);
+    db.prepare(`insert into pedidos (id, folio, cliente, telefono, entrega, vendedora, estado, vence_en, anticipo, forma_pago, saldo, saldo_vence_en, creado_en, actualizado_en)
+      values (?, ?, 'Socia de prueba', ?, 'tienda', 'portal', ?, ?, ?, 'transferencia', ?, '', ?, ?)`).run(id, folio, telefono, estado, fecha(vence), saldo, saldo, ahora, ahora);
+    for (const x of piezas) db.prepare('insert into pedido_lineas (pedido_id, producto_id, cantidad, precio) values (?, ?, 1, ?)').run(id, x.id, x.precio);
+  };
+  apartar(901, [pieza('ED-910001', 'Cafetera de 12 tazas', 459_00)], 'apartado', 0, 0.8);
+  apartar(902, [pieza('ED-910002', 'Mochila escolar', 179_00), pieza('ED-910003', 'Set de vasos de vidrio, 6 piezas', 129_00)], 'apartado', 100_00, 5);
+  apartar(903, [pieza('ED-910004', 'Taladro inalámbrico 20V', 899_00)], 'vencido', 0, -3);
 }
 
 /* ---------- servidores ---------- */
@@ -333,6 +384,21 @@ async function probar(carpeta) {
   const saldo = await pedir('/api/portal/saldo', token);
   assert.equal(saldo.cuerpo.disponible_total, 145_00);
   assert.equal(saldo.cuerpo.por_liberar, 20_00);
+  // El monedero por dentro (#1306): el historial suma el saldo, las compras abren su recibo y los apartados se ven.
+  assert.equal(config.cuerpo.historial_en_sitio, true);
+  const mov = [];
+  for (let cursor = ''; cursor !== null;) {
+    const r = await pedir(`/api/portal/movimientos?limit=20${cursor && `&cursor=${encodeURIComponent(cursor)}`}`, token);
+    assert.equal(r.status, 200, JSON.stringify(r.cuerpo));
+    mov.push(...r.cuerpo.movimientos); cursor = r.cuerpo.siguiente;
+  }
+  assert.ok(mov.length > 20 && mov.some((m) => m.tipo === 'vencido' && m.importe === -4_00));
+  assert.equal(mov.reduce((n, m) => n + m.importe, 0), saldo.cuerpo.disponible_total + saldo.cuerpo.por_liberar);
+  const compras = await pedir('/api/portal/recibos?limit=10', token);
+  assert.equal(compras.cuerpo.recibos.length, 10);
+  assert.ok(compras.cuerpo.siguiente);
+  assert.equal((await pedir(`/api/portal/recibos/${compras.cuerpo.recibos[1].id}`, token)).cuerpo.lineas.length, 2);
+  assert.deepEqual((await pedir('/api/portal/apartados', token)).cuerpo.apartados.map((a) => a.folio), [903, 902, 901]);
   const codigo = await pedir('/api/portal/codigo', token, { method: 'POST', body: {} });
   assert.equal(codigo.status, 201);
   assert.match(codigo.cuerpo.codigo, /^DC-/);
@@ -406,7 +472,7 @@ ${redes.map((n) => `Celular:     http://${n.address}:${s.puertoPagina}`).join('\
 API del portal (CORS): puerto ${s.puertoApi}
 
 Datos de prueba (en memoria; se borran al apagar). El código SMS siempre es 123456.
-  ${SOCIA}  Socia de prueba: 145 D disponibles y 20 D por liberar, bases vigentes
+  ${SOCIA}  Socia de prueba: 145 D disponibles y 20 D por liberar, bases vigentes; con historial, compras y apartados
   ${SOCIO_BASES_VIEJAS}  Socio que aceptó unas bases anteriores (30 D)
   cualquier otro número de 10 dígitos: alta nueva
   Código de invitación: ${s.referido}

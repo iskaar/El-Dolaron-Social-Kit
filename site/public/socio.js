@@ -17,6 +17,7 @@
   const d = (c) => (c / 100).toLocaleString("es-MX", { maximumFractionDigits: 2 }) + " D";
   const pesos = (c) => (c / 100).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
   const fecha = (iso) => new Date(iso).toLocaleDateString("es-MX", { timeZone: "America/Mexico_City" });
+  const fechaLarga = (iso) => new Date(iso).toLocaleDateString("es-MX", { timeZone: "America/Mexico_City", day: "numeric", month: "long", year: "numeric" });
 
   let config = null, pidiendoConfig = null, preparando = null, auth = null, sdk = null, verificador = null, confirmacion = null;
   let turno = 0;          // invalida respuestas de una sesión o carga anterior
@@ -147,6 +148,8 @@
     marcar(null);
     for (const id of ["socio-nombre", "socio-numero", "saldo-valor", "saldo-pesos", "socio-msg"]) $(id).textContent = "";
     $("saldo-lotes").replaceChildren();
+    $("saldo-proximo").replaceChildren();
+    reiniciarMonedero();
     $("registro-form").reset();
     confirmacion = null;
     otpIn.value = "";
@@ -208,8 +211,48 @@
     else $("mostrar-codigo").removeAttribute("aria-describedby");
     $("socio-nombre").textContent = yo.nombre;
     $("socio-numero").textContent = "#" + yo.numero;
+    // El sitio se publica solo y la app no: mientras el servidor no conteste el historial, queda el enlace al portal (#1306).
+    const conHistorial = Boolean(config.historial_en_sitio), saldo = $("mono-saldo");
+    $("mono-tabs").hidden = !conHistorial;
+    $("mono-saldo-titulo").hidden = conHistorial;
+    $("ver-detalle").textContent = conHistorial ? "Ver mi monedero" : "Detalle de tu saldo";
+    $("mono-portal").textContent = conHistorial ? "Abrir el portal Dolarones" : "Ver recibos y apartados en el portal";
+    if (conHistorial) { saldo.setAttribute("role", "tabpanel"); saldo.setAttribute("aria-labelledby", "mono-tab-saldo"); saldo.tabIndex = 0; }
+    reiniciarMonedero();
     pintarSaldo(s);
   }
+
+  // ---------- Movimientos, compras y apartados (#1306) ----------
+  // monedero.js se carga al abrir la primera de esas pestañas; aquí solo se cambia de una a otra.
+  let monedero = null;
+  const pestanas = [...document.querySelectorAll("#mono-tabs [role=tab]")];
+  async function verPestana(clave) {
+    for (const t of pestanas) {
+      const activa = t.dataset.mono === clave;
+      t.setAttribute("aria-selected", String(activa));
+      t.tabIndex = activa ? 0 : -1;
+      $("mono-" + t.dataset.mono).hidden = !activa;
+    }
+    if (clave === "saldo") return;
+    const mio = turno;
+    try {
+      monedero ||= (await conLimite(import("./monedero.js"))).iniciarMonedero({ api, textoError, alVencer: sesionVencida });
+      if (mio === turno) monedero.mostrar(clave);
+    } catch (e) { if (mio === turno) $("mono-" + clave).textContent = textoError(e); }
+  }
+  function reiniciarMonedero() { monedero?.limpiar(); verPestana("saldo"); }
+  for (const [i, t] of pestanas.entries()) {
+    t.addEventListener("click", () => verPestana(t.dataset.mono));
+    t.addEventListener("keydown", (ev) => {
+      const a = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: pestanas.length - 1 }[ev.key];
+      if (a === undefined) return;
+      ev.preventDefault();
+      const otra = pestanas[(a + pestanas.length) % pestanas.length];
+      otra.focus();
+      verPestana(otra.dataset.mono);
+    });
+  }
+
   function pintarSaldo(s) {
     const total = Number(s.disponible_total) || 0;
     $("saldo-valor").textContent = d(total);
@@ -227,6 +270,11 @@
     });
     if (!lotes.length) { const li = document.createElement("li"); li.textContent = "Aún no tienes saldo vigente."; lotes.push(li); }
     $("saldo-lotes").replaceChildren(...lotes);
+    // Lo que vence primero, siempre a la vista; los lotes ya vienen por fecha de vencimiento.
+    const dia = s.lotes.length ? fechaLarga(s.lotes[0].vence_en) : "", cuanto = document.createElement("strong");
+    cuanto.textContent = d(s.lotes.filter((l) => fechaLarga(l.vence_en) === dia).reduce((n, l) => n + l.restante, 0));
+    $("saldo-proximo").hidden = !dia;
+    $("saldo-proximo").replaceChildren(...(dia ? ["Próximo vencimiento: ", cuanto, " el " + dia] : []));
   }
 
   // ---------- Entrar con celular y SMS ----------
@@ -341,6 +389,7 @@
     if (hoja.open) return;
     $("sheet-card-slot").append(reverso, extra);
     $("sheet-detail").append(detalle);
+    reiniciarMonedero();   // cada vez que se abre, lo de las pestañas se vuelve a pedir
     hoja.showModal();
     const mio = turno;
     api("saldo").then((s) => { if (mio === turno) pintarSaldo(s); })

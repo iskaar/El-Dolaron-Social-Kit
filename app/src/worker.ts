@@ -3176,11 +3176,17 @@ const CORS_SITIO = new Map([
   ['/api/portal/saldo', ['GET']],
   ['/api/portal/codigo', ['POST', 'DELETE']],
   ['/api/portal/registro', ['POST']],
+  ['/api/portal/movimientos', ['GET']],   // #1306: historial, compras y apartados del monedero; solo lectura
+  ['/api/portal/recibos', ['GET']],
+  ['/api/portal/apartados', ['GET']],
   ['/api/en-linea/comprar', ['POST']],   // #1316: la compra con tarjeta, sin salir de eldolaron.com
 ]);
 /** El ticket del cliente (#1316): su ruta lleva la clave, así que no cabe en la lista exacta de arriba. */
 const TICKET_SITIO = /^\/api\/en-linea\/ticket\/[A-Za-z0-9_-]{43}(\/cancelar)?$/;
+/** Un recibo del socio (#1306): su ruta lleva el id de la venta. Cancelar un apartado o reportar su pago sigue solo en el portal. */
+const RECIBO_SITIO = /^\/api\/portal\/recibos\/[0-9a-f-]{36}$/i;
 const metodosSitio = (pathname: string) => {
+  if (RECIBO_SITIO.test(pathname)) return ['GET'];
   const ticket = TICKET_SITIO.exec(pathname);
   return ticket ? [ticket[1] ? 'POST' : 'GET'] : CORS_SITIO.get(pathname);
 };

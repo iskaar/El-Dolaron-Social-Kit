@@ -437,6 +437,54 @@ section[id] { scroll-margin-top: calc(var(--cabecera) + 2px); }
 .dolarones-head h2 { font-size: 1.625rem; letter-spacing: -.025em; margin-bottom: 6px; }
 .dolarones-head h2:focus-visible { outline-color: var(--yellow); }
 @media (max-width: 760px) { .dolarones-head { padding: 22px; } .dolarones-head > svg { width: 44px; height: 44px; align-self: start; } .dolarones-head h2 { font-size: 1.375rem; } .dolarones-panel { gap: 16px; } }
+/* El monedero por dentro (#1306): próximo vencimiento, movimientos, compras y apartados. */
+.mono-vence { padding: 12px 14px; border-radius: var(--r-md); background: var(--suave); color: var(--navy-deep); font-size: .9375rem; line-height: 1.4; }
+.mono-tabs { position: relative; display: flex; gap: 2px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.mono-tabs::-webkit-scrollbar { display: none; }
+.mono-tabs button { flex: 1 0 auto; min-width: 44px; min-height: 46px; padding: 0 4px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--ink-muted); font-size: .9375rem; font-weight: 650; }
+.mono-tabs button[aria-selected="true"] { border-color: var(--navy); color: var(--navy-deep); }
+.mono-tabs button:focus-visible { outline-offset: -3px; }
+@media (max-width: 389.98px) { .mono-tabs button { padding-inline: 3px; font-size: .875rem; } }
+@media (max-width: 359.98px) { .mono-tabs button { font-size: .8125rem; } }
+.accordion-panel { grid-template-columns: minmax(0, 1fr); }
+.mono-panel { min-width: 0; }
+.mono-tabs:not([hidden]) ~ .mono-panel { min-height: 230px; }
+.mono-panel > .acc-specs:last-child { margin-bottom: 0; }
+.mono-lista > li { border-bottom: 1px solid var(--line); }
+.mono-lista > li:last-child { border-bottom: 0; }
+.mono-fila { width: 100%; min-height: 56px; padding: 9px 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; text-align: left; line-height: 1.35; }
+.mono-fila strong { flex: none; color: var(--navy-deep); font-size: 1rem; font-weight: 750; }
+.mono-fila .mono-suma { color: var(--green); }
+.mono-que { min-width: 0; color: var(--navy-deep); font-size: .9375rem; font-weight: 550; overflow-wrap: anywhere; }
+.mono-que small { display: block; margin-top: 2px; color: var(--ink-muted); font-size: .8125rem; font-weight: 400; }
+.mono-abre { border: 0; background: transparent; }
+.mono-abre small { text-decoration: underline; text-underline-offset: .2em; }
+@media (hover: hover) { .mono-abre:hover .mono-que { color: var(--navy); } .mono-abre:hover small { text-decoration-thickness: 2px; } }
+.mono-vacio, .mono-carga { padding-block: 20px; color: var(--ink-muted); font-size: .9375rem; line-height: 1.45; }
+.mono-falla { padding-block: 14px; display: grid; justify-items: start; gap: 12px; }
+.mono-falla p { color: var(--red-text); font-size: .9375rem; font-weight: 600; }
+.mono-mas { width: 100%; margin-top: 8px; }
+.mono-apartado { padding-block: 14px; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 14px; line-height: 1.4; }
+.mono-apartado > div { display: grid; gap: 4px; justify-items: start; }
+.mono-foto { width: 64px; height: 64px; border-radius: var(--r-md); background: var(--mist); overflow: hidden; }
+.mono-foto img { width: 100%; height: 100%; object-fit: cover; }
+.mono-piezas { font-size: .875rem; }
+.mono-datos { color: var(--ink-muted); font-size: .875rem; overflow-wrap: anywhere; }
+.mono-estado { padding: 4px 10px; border-radius: var(--r-md); background: var(--mist); color: var(--ink-muted); font-size: .875rem; font-weight: 650; justify-self: start; }
+.mono-estado.es-ok { background: #E4F4EA; color: var(--green); }
+.mono-estado.es-aviso { background: var(--suave); color: var(--navy-deep); }
+.mono-estado.es-alerta { background: #FBE9EA; color: var(--red-text); }
+.mono-portal { padding-block: 6px 10px; }
+.mono-previos summary { min-height: 46px; display: flex; align-items: center; font-size: .9375rem; font-weight: 650; cursor: pointer; }
+.mono-previos summary::after { content: "▾"; content: "▾" / ""; margin-left: 6px; }
+.mono-previos[open] summary::after { content: "▴"; content: "▴" / ""; }
+.mono-cuentas > div { padding-block: 7px; display: flex; justify-content: space-between; gap: 14px; font-size: .9375rem; }
+.mono-cuentas dt { color: var(--ink-muted); }
+.mono-cuentas dd { margin: 0; color: var(--navy-deep); font-weight: 650; text-align: right; }
+.mono-cuentas > div:first-child { font-size: 1.125rem; }
+.mono-cuentas > div:first-child :is(dt, dd) { color: var(--navy-deep); font-weight: 800; }
+#sheet-compra { max-width: 440px; }
+
 .gana-dolarones { display: flex; align-items: center; gap: 7px; color: var(--navy-deep); font-size: .875rem; font-weight: 650; line-height: 1.3; --coin-fill: var(--yellow); }
 
 /* =========================================================
