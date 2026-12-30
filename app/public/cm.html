@@ -118,6 +118,32 @@
   .muestra textarea { width: 100%; min-height: 120px; margin: 6px 0; padding: 8px; border: 1px solid var(--linea); border-radius: 8px; font: inherit; font-size: 14px; resize: vertical; }
   .muestra label.quitar { display: flex; gap: 8px; align-items: center; min-height: 44px; font-size: 13px; }
 
+  /* Anuncio de una promoción (#777) */
+  .anuncio { display: grid; gap: 4px; padding: 12px; margin-bottom: 10px; border: 1px solid var(--linea); border-radius: 10px; overflow-wrap: anywhere; }
+  .anuncio.vigente { border-color: var(--azul); background: #f7faff; }
+  .anuncio p { margin: 0; }
+  .anuncio button.mini { min-height: 44px; }
+  .anuncio small { color: var(--suave); font-size: 12px; }
+  .anuncio-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+  .anuncio-form .ancho { grid-column: 1 / -1; }
+  .anuncio-form label { display: grid; gap: 5px; align-content: start; font-size: 13px; font-weight: 600; min-width: 0; }
+  .anuncio-form small { font-size: 12px; font-weight: 400; color: var(--suave); }
+  .anuncio-form input, .anuncio-form textarea, .anuncio-form select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px;
+    border: 1px solid #8a94a6; border-radius: 8px; background: #fff; font: inherit; font-size: 16px; font-weight: 400; }
+  .previas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; margin-top: 10px; align-items: start; }
+  .previas figure { margin: 0; min-width: 0; }
+  .previas figcaption { margin-bottom: 6px; font-size: 12.5px; font-weight: 600; color: var(--suave); }
+  .previa-sitio, .previa-portal { border: 1px solid var(--linea); background: #fff; color: var(--azul); overflow-wrap: anywhere; }
+  .previa-sitio .franja { padding: 11px 12px; background: #0D2247; color: #fff; text-align: center; font-size: 13px; line-height: 1.3; }
+  .previa-sitio .fila { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 14px; padding: 14px; font-size: 14px; line-height: 1.4; }
+  .previa-sitio .dia { font-size: 28px; font-weight: 800; line-height: 1; color: var(--rojo); }
+  .previa-sitio .dia small { font-size: 13px; font-weight: 600; color: #4A5B7A; }
+  .previa-sitio p, .previa-portal p { margin: 4px 0 0; color: #4A5B7A; }
+  .previa-portal { padding: 14px 16px; border: 2px solid var(--azul); box-shadow: 4px 4px 0 var(--azul); }
+  .previa-portal .cabeza { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 18px; font-weight: 800; }
+  .previa-portal .cabeza span { flex: none; padding: 3px 8px; background: var(--amarillo); border: 1.5px solid var(--azul); font-size: 11px; }
+  .solo-anuncia { margin-top: 16px; padding: 12px 14px; border: 2px solid var(--ambar); border-radius: 10px; background: #fff8e6; font-size: 14px; }
+
   .barra-guardar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 30; background: #fff;
     border-top: 2px solid var(--azul); box-shadow: 0 -4px 16px rgba(0,0,0,.1); padding: 10px 20px; }
   .barra-guardar .dentro { max-width: 1280px; margin: 0 auto; display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; }
@@ -136,6 +162,7 @@
     .riel a { white-space: nowrap; flex: none; }
     .malla { grid-template-columns: 1fr; }
   }
+  @media (max-width: 480px) { .anuncio-form { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
 <body>
@@ -158,6 +185,7 @@
     <a href="#nomina">Nómina</a>
     <a href="#ia">IA y Automatización</a>
     <a href="#descripciones">Descripciones</a>
+    <a href="#anuncio">Anuncio de promoción</a>
     <a href="#promos">Promos e Interruptores</a>
     <a href="#etiquetera">Etiquetera</a>
     <a href="#salud">Salud del Sistema</a>
@@ -261,6 +289,43 @@
       <div id="muestras" class="muestras"></div>
     </section>
 
+    <section class="panel" id="anuncio" data-seccion="anuncio">
+      <h2>Anuncio de promoción</h2>
+      <p class="desc">Lo escribes una vez y sale en eldolaron.com y en el portal de Dolarones, desde el primer día que pongas. Después del último día se quita solo.</p>
+      <div id="anuncios"></div>
+      <p id="aviso-anuncios" class="desc aviso-muestras" role="status" aria-live="polite"></p>
+
+      <h3 class="sub" id="anuncio-modo">Escribir uno nuevo</h3>
+      <form id="form-anuncio" class="anuncio-form" autocomplete="off">
+        <label class="ancho">Título
+          <input name="titulo" type="text" required aria-describedby="ayuda-anuncio-titulo">
+          <small id="ayuda-anuncio-titulo">Corto: sale en la franja de arriba del sitio. No uses nombres de programas en los que la tienda no esté registrada, como «El Buen Fin» o «Hot Sale».</small></label>
+        <label class="ancho">Qué se ofrece
+          <input name="oferta" type="text" required aria-describedby="ayuda-anuncio-oferta">
+          <small id="ayuda-anuncio-oferta">En una frase, tal como lo va a leer el cliente.</small></label>
+        <label class="ancho">Condiciones
+          <textarea name="condiciones" rows="3" required aria-describedby="ayuda-anuncio-condiciones"></textarea>
+          <small id="ayuda-anuncio-condiciones">Qué incluye y qué no, en qué tiendas y si se puede acabar antes.</small></label>
+        <label>Primer día<input name="desde" type="date" required></label>
+        <label>Último día (ese día todavía sale)<input name="hasta" type="date" required></label>
+        <label class="ancho">Enlace para ver piezas (opcional)<select name="enlace"></select></label>
+        <div class="fila-botones ancho">
+          <button id="btn-ver-anuncio" class="btn-claro" type="submit">Ver cómo queda</button>
+          <button id="btn-dejar-anuncio" class="btn-claro" type="button" hidden>Dejar de cambiarlo</button>
+        </div>
+      </form>
+      <div id="anuncio-previa" hidden>
+        <h3 class="sub" id="anuncio-previa-titulo" tabindex="-1">Así se va a ver</h3>
+        <div class="previas">
+          <figure><figcaption>eldolaron.com</figcaption><div id="previa-sitio" class="previa-sitio"></div></figure>
+          <figure><figcaption>Portal de Dolarones</figcaption><div id="previa-portal" class="previa-portal"></div></figure>
+        </div>
+        <div class="solo-anuncia"><b>Esto solo anuncia: no cambia ningún precio.</b> La caja sigue cobrando el precio normal, a menos que ese descuento ya esté puesto en la caja. Revísalo antes de publicar.</div>
+        <div class="fila-botones"><button id="btn-publicar-anuncio" class="btn-primario" type="button">Publicar</button></div>
+      </div>
+      <p id="aviso-form-anuncio" class="desc aviso-muestras" role="status" aria-live="polite"></p>
+    </section>
+
     <section class="panel" id="promos" data-seccion="promos">
       <h2>Promociones, Conteo e Interruptores</h2>
       <p class="desc">Overrides en vivo sobre las variables operativas de <code>wrangler.jsonc</code>. «Heredar» elimina el override y regresa al valor del despliegue.</p>
@@ -298,6 +363,7 @@
 
 <script type="module" src="/cm.js"></script>
 <script type="module" src="/cm-descripciones.js"></script>
+<script type="module" src="/cm-anuncio.js"></script>
 <script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>

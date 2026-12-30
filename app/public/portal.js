@@ -236,6 +236,25 @@ function pintarPromo(p) {
     ? 'Bonos ganados: ' + p.bonos + ' (' + d(p.bonos * p.bono) + '). Cada ' + pesos(p.meta) + ' en dinero suma otro.'
     : 'Aún no ganas bono. Cada ' + pesos(p.meta) + ' que pagues en dinero este mes suma ' + d(p.bono) + ', sin tope.';
 }
+// Anuncio de una promoción (#777): el mismo que sale en eldolaron.com, escrito por gerencia en /cm. Sin uno vigente, o si no carga, no se ve.
+function pintarAvisoPromo(p) {
+  $('aviso-promo').hidden = !p;
+  if (!p) return;
+  $('aviso-promo-titulo').textContent = p.titulo;
+  $('aviso-promo-hasta').textContent = 'Hasta el ' + new Date(p.hasta + 'T12:00:00Z').toLocaleDateString('es-MX', { timeZone:'UTC', day:'numeric', month:'short' });
+  $('aviso-promo-oferta').textContent = p.oferta;
+  $('aviso-promo-condiciones').textContent = p.condiciones;
+  $('aviso-promo-enlace').hidden = !p.enlace;
+  if (p.enlace) { $('aviso-promo-enlace').textContent = p.enlace.texto + ' →'; $('aviso-promo-enlace').href = p.enlace.url; }
+}
+async function avisoPromo() {
+  let p = null;
+  try {
+    const r = await fetch('/api/catalogo/promocion', { signal:AbortSignal.timeout?.(4000) });
+    if (r.ok) p = (await r.json()).promocion;
+  } catch { /* sin red o tarde: el portal sigue igual */ }
+  pintarAvisoPromo(p);
+}
 async function actualizarSaldo() {
   const s = await api('saldo');
   saldoCentavos = Number(s.disponible_total) || 0;
@@ -519,6 +538,8 @@ const transferenciaSaldo = (() => {
 // El catálogo es público: arranca aunque el monedero no esté disponible.
 // #1130: los pedidos por pagar de este navegador (con o sin sesión): no dependen de Firebase ni del monedero.
 iniciarPorPagar();
+avisoPromo();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') avisoPromo(); });   // una pestaña abierta días no deja un anuncio vencido
 // «Ya pagué» (#670): la hoja de pago la abren «Mis apartados» y la confirmación de apartar; al mandar, la lista se refresca.
 const pagos = iniciarPagos({ api, token:() => auth.currentUser?.getIdToken(), alReportar:() => misApartados.cargar() });
 const misApartados = iniciarApartados({ api, alPagar:(info) => pagos.abrir(info) });

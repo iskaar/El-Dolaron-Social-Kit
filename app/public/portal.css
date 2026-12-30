@@ -207,6 +207,12 @@ button.enlace { display:inline; width:auto; min-height:0; margin:0; padding:0; b
 .por-pagar-item { margin:0; padding:14px; background:var(--niebla); border:2px solid var(--azul); box-shadow:3px 3px 0 var(--azul); }
 .por-pagar-folio { margin:0 0 6px; font-family:var(--display); font-variation-settings:var(--display-axes); font-weight:800; font-size:17px; overflow-wrap:anywhere; }
 .por-pagar-item .apartado-acciones > * { margin-top:6px; }
+/* Anuncio de una promoción (#777) */
+.aviso-promo { padding-block:20px 4px; }
+.aviso-promo .pill-tag { flex-shrink:0; }
+.aviso-promo-oferta { font-size:18px; font-weight:800; line-height:1.3; overflow-wrap:anywhere; }
+.aviso-promo .nota { margin:6px 0 0; overflow-wrap:anywhere; }
+#aviso-promo-enlace { display:inline-flex; align-items:center; min-height:44px; font-weight:800; }
 .apartados-previos { margin-top:14px; padding-top:12px; border-top:1.5px dashed var(--azul); border-bottom:0; }
 .apartados-previos summary { font-weight:800; cursor:pointer; }
 
