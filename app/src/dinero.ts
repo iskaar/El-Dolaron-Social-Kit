@@ -9,6 +9,8 @@
  * Fase 2 (Issue #910, migración 090): saldo esperado del efectivo de gerencia desde el último arqueo, movimientos manuales y arqueos.
  * Leer /api/dinero y /dinero: gerencia y `finanzas`; escribir: solo gerencia (cuentas.ts).
  *
+ * Fase 3 (#908): tarjeta y transferencias contra la terminal y el banco, en dinero-banco.ts (/api/dinero/banco).
+ *
  * #1256: un retiro de caja (y el cambio que regresa) se recoge igual que un corte, en las mismas tablas:
  * `recolecciones_cortes.corte_id` es el id del corte o el del retiro (ver ENTREGAS).
  */
@@ -16,6 +18,7 @@ import { TIENDAS, CAJAS, tiendaDeCaja, apruebaDinero, leerRoles, leerUsuario, es
 import { atiende, verificarPinAprobacion } from './cajeros.ts';
 import { hoyTienda, delDia } from './reportes.ts';
 import { fechaValida } from './gastos.ts';
+import { rutaBanco } from './dinero-banco.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json = (cuerpo: unknown, status = 200) => new Response(JSON.stringify(cuerpo), {
@@ -128,31 +131,56 @@ async function listar(env: Env, correo: string): Promise<Response> {
 
 // --- Caja de gerencia (#910) ---
 
-/** Una fila cuenta si es posterior al arqueo: fecha mayor, o la misma fecha y registrada después. Binds: ?1 = creado_en del arqueo, ?2 = su fecha. */
-const POSTERIOR = '(fecha > ?2 or (fecha = ?2 and creado_en > ?1))';
-const suma = (columna: string, tabla: string, donde: string) => `(select coalesce(sum(${columna}), 0) from ${tabla} where ${donde})`;
-const SALDO = `select
-  ${suma('contado', 'recolecciones', 'creado_en > ?1')} as recolecciones,
-  ${suma('importe', 'retiros', "tipo = 'terminal' and caja = '' and creado_en > ?1")} as terminal,
-  ${suma('importe', 'dinero_movimientos', `tipo = 'entrada' and ${POSTERIOR}`)} as entradas,
-  ${suma('importe', 'gastos', `origen = 'fuera' and pagado_con = 'efectivo' and ${POSTERIOR}`)} as gastos,
-  ${suma("case tipo when 'adelanto' then importe else -importe end", 'nomina_movimientos', `origen = 'fuera' and pagado_con = 'efectivo' and tipo in ('pago', 'adelanto') and ${POSTERIOR}`)} as nomina,
-  ${suma('importe', 'dinero_movimientos', `tipo = 'deposito' and ${POSTERIOR}`)} as depositos,
-  ${suma('importe', 'dinero_movimientos', `tipo = 'a_tienda' and ${POSTERIOR}`)} as a_tienda,
-  ${suma('importe', 'dinero_movimientos', `tipo = 'salida' and ${POSTERIOR}`)} as salidas`;
+/**
+ * Una fila cuenta si es posterior al arqueo `a`: fecha mayor, o la misma fecha y registrada después. «Después» no lo dice solo la hora: `creado_en` se
+ * toma al empezar la petición, y lo que cae en el mismo milisegundo, o venía en camino mientras se guardaba el arqueo, no contaba ni antes ni después
+ * (nota de CI en #908). `leido` (migración 151) guarda hasta qué fila de cada tabla vio el arqueo: lo que llegó después cuenta aunque su hora no sea mayor.
+ * La hora se queda como segunda señal: un gasto borrado libera su lugar en la tabla y el siguiente lo ocupa. Un arqueo sin `leido` se compara solo por hora.
+ */
+const FUENTES = ['recolecciones', 'retiros', 'dinero_movimientos', 'gastos', 'nomina_movimientos'] as const;
+type Fuente = typeof FUENTES[number];
+const LEIDO = `json_object(${FUENTES.map((t) => `'${t}', (select coalesce(max(rowid), 0) from ${t})`).join(', ')})`;
+const despues = (t: Fuente, conLeido: boolean) =>
+  conLeido ? `(${t}.creado_en > a.creado_en or ${t}.rowid > json_extract(nullif(a.leido, ''), '$.${t}'))` : `${t}.creado_en > a.creado_en`;
+const posterior = (t: Fuente, conLeido: boolean) => `(${t}.fecha > a.fecha or (${t}.fecha = a.fecha and ${despues(t, conLeido)}))`;
+/** ¿Ya existe `arqueos.leido`? Sin la migración 151 todo sigue como antes. */
+const tieneLeido = (env: Env) => env.DB.prepare('select leido from arqueos limit 0').first().then(() => true, () => false);
 
+/** Cada renglón del saldo, como subconsulta sobre `arqueos a`. */
+function renglones(conLeido: boolean) {
+  const suma = (columna: string, t: Fuente, donde: string) => `(select coalesce(sum(${columna}), 0) from ${t} where ${donde})`;
+  const movidos = (tipo: string) => suma('importe', 'dinero_movimientos', `tipo = '${tipo}' and ${posterior('dinero_movimientos', conLeido)}`);
+  return {
+    recolecciones: suma('contado', 'recolecciones', despues('recolecciones', conLeido)),
+    terminal: suma('importe', 'retiros', `tipo = 'terminal' and caja = '' and ${despues('retiros', conLeido)}`),
+    entradas: movidos('entrada'),
+    gastos: suma('importe', 'gastos', `origen = 'fuera' and pagado_con = 'efectivo' and ${posterior('gastos', conLeido)}`),
+    nomina: suma("case tipo when 'adelanto' then importe else -importe end", 'nomina_movimientos',
+      `origen = 'fuera' and pagado_con = 'efectivo' and tipo in ('pago', 'adelanto') and ${posterior('nomina_movimientos', conLeido)}`),
+    depositos: movidos('deposito'), a_tienda: movidos('a_tienda'), salidas: movidos('salida'),
+  };
+}
+type Desglose = Record<keyof ReturnType<typeof renglones>, number>;
+const ENTRA = ['recolecciones', 'terminal', 'entradas'];
+/** Lo contado en el arqueo `a` más lo que entró y menos lo que salió después. */
+const esperadoSql = (conLeido: boolean) =>
+  `a.contado${Object.entries(renglones(conLeido)).map(([clave, sql]) => ` ${ENTRA.includes(clave) ? '+' : '-'} ${sql}`).join('')}`;
+
+const COLUMNAS_ARQUEO = ['id', 'fecha', 'esperado', 'contado', 'diferencia', 'nota', 'creado_por', 'creado_en'].map((c) => `a.${c}`).join(', ');
 interface Arqueo { id: string; fecha: string; esperado: number; contado: number; diferencia: number; nota: string; creado_por: string; creado_en: string }
-type Desglose = Record<'recolecciones' | 'terminal' | 'entradas' | 'gastos' | 'nomina' | 'depositos' | 'a_tienda' | 'salidas', number>;
 
 /** Saldo esperado desde `arqueo`: lo contado entonces más lo que entró y menos lo que salió después. */
 async function saldoDesde(env: Env, arqueo: Arqueo) {
-  const d = (await env.DB.prepare(SALDO).bind(arqueo.creado_en, arqueo.fecha).first<Desglose>())!;
-  const esperado = arqueo.contado + d.recolecciones + d.terminal + d.entradas - d.gastos - d.nomina - d.depositos - d.a_tienda - d.salidas;
+  const conLeido = await tieneLeido(env);
+  const { esperado, ...d } = (await env.DB.prepare(
+    `select ${Object.entries(renglones(conLeido)).map(([clave, sql]) => `${sql} as ${clave}`).join(', ')}, ${esperadoSql(conLeido)} as esperado from arqueos a where a.id = ?`,
+  ).bind(arqueo.id).first<Desglose & { esperado: number }>())!;
   return { arqueo: arqueo.id, desde: arqueo.creado_en, base: arqueo.contado, ...d, esperado };
 }
 
+const ULTIMO_PRIMERO = 'a.creado_en desc, a.rowid desc';   // dos arqueos en el mismo instante: el último es el que entró después
 const ultimoArqueo = (env: Env) =>
-  env.DB.prepare('select * from arqueos order by creado_en desc, id limit 1').first<Arqueo>();
+  env.DB.prepare(`select ${COLUMNAS_ARQUEO} from arqueos a order by ${ULTIMO_PRIMERO} limit 1`).first<Arqueo>();
 const NOMBRE = (columna: string) => `(select nombre from usuarios where correo = ${columna})`;
 const SIN_MIGRAR_090 = () => json({ error: 'Falta actualizar el sistema (migración 090): avisa a gerencia.' }, 503);
 const migrada = (env: Env) => env.DB.prepare('select 1 from arqueos limit 0').first().then(() => true, () => false);
@@ -170,7 +198,7 @@ async function caja(env: Env, correo: string) {
   const puede_escribir = (await leerUsuario(env, correo))?.roles.includes('dueno') ?? false;
   if (!(await migrada(env))) return { caja_lista: false, puede_escribir, saldo: null, arqueos: [], movimientos: [] };
   const { results: arqueos } = await env.DB.prepare(
-    `select a.*, ${NOMBRE('a.creado_por')} as creado_por_nombre from arqueos a order by a.creado_en desc, a.id limit ?`).bind(HISTORIAL).all<Arqueo>();
+    `select ${COLUMNAS_ARQUEO}, ${NOMBRE('a.creado_por')} as creado_por_nombre from arqueos a order by ${ULTIMO_PRIMERO} limit ?`).bind(HISTORIAL).all<Arqueo>();
   const { results: movimientos } = await env.DB.prepare(
     `select m.*, ${NOMBRE('m.creado_por')} as creado_por_nombre from dinero_movimientos m order by m.creado_en desc, m.id limit ?`).bind(HISTORIAL).all();
   // Sin arqueo todavía no hay saldo: la pantalla pide el primero.
@@ -194,12 +222,12 @@ async function movimiento(request: Request, env: Env, correo: string): Promise<R
   if (!fechaValida(fecha) || fecha > hoy) return json({ error: 'Fecha invalida.' }, 400);
   if (!(await migrada(env))) return SIN_MIGRAR_090();
   // Sin arqueo no hay saldo que mover: el movimiento se perdería en silencio al hacer el primero.
-  const ultimo = await ultimoArqueo(env);
-  if (!ultimo) return json({ error: 'Haz primero el arqueo inicial.' }, 409);
-  const leer = () => env.DB.prepare('select * from dinero_movimientos where id = ?').bind(id).first<{ fecha: string; creado_en: string }>();
-  // Siempre se guarda; `cuenta` dice si mueve el saldo (misma regla que POSTERIOR: posterior al último arqueo).
-  const con = (fila: { fecha: string; creado_en: string }, extra: Record<string, unknown> = {}) =>
-    json({ ...fila, ...extra, cuenta: fila.fecha > ultimo.fecha || (fila.fecha === ultimo.fecha && fila.creado_en > ultimo.creado_en) }, extra.repetida ? 200 : 201);
+  if (!await ultimoArqueo(env)) return json({ error: 'Haz primero el arqueo inicial.' }, 409);
+  // Siempre se guarda; `cuenta` dice si mueve el saldo, con la misma regla que lo calcula: posterior al último arqueo.
+  const conLeido = await tieneLeido(env);
+  const leer = () => env.DB.prepare(`select dinero_movimientos.*, (select ${posterior('dinero_movimientos', conLeido)} from arqueos a order by ${ULTIMO_PRIMERO} limit 1) as cuenta
+     from dinero_movimientos where id = ?`).bind(id).first<{ cuenta: number }>();
+  const con = (fila: { cuenta: number }, extra: Record<string, unknown> = {}) => json({ ...fila, ...extra, cuenta: fila.cuenta === 1 }, extra.repetida ? 200 : 201);
   const previo = await leer();
   if (previo) return con(previo, { repetida: true });
   await env.DB.prepare(
@@ -216,26 +244,29 @@ async function arqueo(request: Request, env: Env, correo: string): Promise<Respo
   if (!UUID.test(id)) return json({ error: 'Identificador invalido.' }, 400);
   if (!Number.isInteger(contado) || contado < 0 || contado > 100_000_000) return json({ error: 'Total contado invalido.' }, 400);
   if (!(await migrada(env))) return SIN_MIGRAR_090();
-  const leer = () => env.DB.prepare('select * from arqueos where id = ?').bind(id).first<Arqueo>();
+  const leer = () => env.DB.prepare(`select ${COLUMNAS_ARQUEO} from arqueos a where a.id = ?`).bind(id).first<Arqueo>();
   const previo = await leer();
   if (previo) return json({ ...previo, repetida: true });
 
-  // `ahora` antes de leer el saldo: lo que se registre mientras se calcula queda después del arqueo y cuenta en el siguiente.
-  const ahora = new Date().toISOString();
   const ultimo = await ultimoArqueo(env);
   // El primer arqueo es el saldo inicial: lo contado es lo esperado, sin diferencia.
   const esperado = ultimo ? (await saldoDesde(env, ultimo)).esperado : contado;
   const diferencia = contado - esperado;
   if (diferencia !== 0 && !nota) return json({ error: 'Hay diferencia entre lo esperado y lo contado: escribe una nota que la explique.' }, 400);
-  // Solo se inserta si el último arqueo sigue siendo el que se leyó: dos arqueos a la vez no calculan sobre el mismo anterior.
+  // `ahora` después de leer el saldo: nada de lo que ya se contó trae una hora mayor. Y solo se inserta si el último arqueo sigue siendo el que se leyó
+  // y lo esperado sigue siendo lo mismo: ni dos arqueos sobre el mismo anterior, ni un movimiento que entró a medio cálculo y no se vería en ninguno.
+  const conLeido = await tieneLeido(env);
+  const ahora = new Date().toISOString();
   const resultado = await env.DB.prepare(
-    `insert into arqueos (id, fecha, esperado, contado, diferencia, nota, creado_por, creado_en)
-     select ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 where (select coalesce(max(creado_en), '') from arqueos) = ?9
+    `insert into arqueos (id, fecha, esperado, contado, diferencia, nota, creado_por, creado_en${conLeido ? ', leido' : ''})
+     select ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8${conLeido ? `, ${LEIDO}` : ''}
+      where coalesce((select a.id from arqueos a order by ${ULTIMO_PRIMERO} limit 1), '') = ?9
+        and coalesce((select ${esperadoSql(conLeido)} from arqueos a where a.id = ?9), ?3) = ?3
      on conflict (id) do nothing`,
-  ).bind(id, hoyTienda(Date.parse(ahora)), esperado, contado, diferencia, nota, correo, ahora, ultimo?.creado_en ?? '').run();
+  ).bind(id, hoyTienda(Date.parse(ahora)), esperado, contado, diferencia, nota, correo, ahora, ultimo?.id ?? '').run();
   if (!resultado.meta.changes) {
     const ya = await leer();
-    return ya ? json({ ...ya, repetida: true }) : json({ error: 'Otro arqueo se registró mientras contabas: abre /dinero otra vez.' }, 409);
+    return ya ? json({ ...ya, repetida: true }) : json({ error: 'Se registró otro arqueo o un movimiento mientras contabas: abre /dinero otra vez.' }, 409);
   }
   return json(await leer(), 201);
 }
@@ -377,5 +408,6 @@ export async function rutaDinero(request: Request, env: Env, url: URL, correo: s
   if (url.pathname === '/api/dinero/arqueos' && request.method === 'POST') return arqueo(request, env, correo);
   if (url.pathname === '/api/dinero/recolecciones' && request.method === 'POST') return recoger(request, env, correo);
   if (url.pathname === '/api/dinero/desde' && request.method === 'PUT') return cambiarDesde(request, env);
+  if (url.pathname === '/api/dinero/banco' || url.pathname.startsWith('/api/dinero/banco/')) return rutaBanco(request, env, url, correo);   // #908, fase 3
   return json({ error: 'Metodo no permitido.' }, 405);
 }

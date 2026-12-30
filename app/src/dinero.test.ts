@@ -1,7 +1,7 @@
 // node --test src/dinero.test.ts
 // Recolección del efectivo de los cortes por tienda (Issue #909) contra SQLite real con todas las migraciones.
 // Importes y nombres de prueba: inventados.
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { tienda, DUENO, PRODUCTO } from './prueba-d1.ts';
 import { permiso, puede, type Usuario } from './cuentas.ts';
@@ -277,24 +277,14 @@ test('datos inválidos: id, tienda, cortes y contado', async () => {
 const EMPLEADO = '22222222-2222-4222-8222-222222222222';
 const hoyTienda = (dias = 0) => new Date(Date.now() - 6 * 3_600_000 + dias * 86_400_000).toISOString().slice(0, 10);
 
-// Espera a que el reloj pase del último arqueo: el arqueo y lo que sigue no pueden caer en el mismo milisegundo.
-async function tictac(db: { prepare(sql: string): { get(): unknown } }) {
-  const ultimo = (db.prepare('select max(creado_en) as m from arqueos').get() as { m: string | null }).m;
-  if (!ultimo) return;
-  while (new Date().toISOString() <= ultimo) await new Promise((r) => setTimeout(r, 1));
-}
-
 async function montarCaja() {
   const t = await montar();
   const gasto = (extra: Record<string, unknown>) =>
     t.pedir('/api/gastos', { fecha: hoyTienda(), categoria: 'renta', importe: 1000, nota: 'prueba', origen: 'fuera', ...extra });
   const nomina = (extra: Record<string, unknown>) =>
     t.pedir('/api/nomina/movimientos', { id: crypto.randomUUID(), empleado_id: EMPLEADO, fecha: hoyTienda(), ...extra });
-  const arqueo = async (contado: number, extra: Record<string, unknown> = {}) => {
-    const r = await t.pedir('/api/dinero/arqueos', { id: crypto.randomUUID(), contado, ...extra });
-    await tictac(t.db);
-    return r;
-  };
+  const arqueo = (contado: number, extra: Record<string, unknown> = {}) =>
+    t.pedir('/api/dinero/arqueos', { id: crypto.randomUUID(), contado, ...extra });
   const mover = (tipo: string, importe: number, extra: Record<string, unknown> = {}) =>
     t.pedir('/api/dinero/movimientos', { id: crypto.randomUUID(), tipo, importe, ...extra });
   const saldo = async () => (await t.pedir('/api/dinero', undefined, 'GET')).cuerpo;
@@ -307,20 +297,19 @@ test('saldo esperado: mezcla recolección, terminal, gastos y nómina en efectiv
   assert.equal((await saldo()).saldo, null, 'sin arqueo no hay saldo');
   assert.equal((await saldo()).caja_lista, true);
 
-  // El primer arqueo es el saldo inicial. Se adelanta 5 s hacia atrás para que lo que sigue quede claramente después.
-  const primero = await arqueo(100000);
-  assert.equal(primero.status, 201, JSON.stringify(primero.cuerpo));
-  assert.deepEqual([primero.cuerpo.esperado, primero.cuerpo.contado, primero.cuerpo.diferencia], [100000, 100000, 0]);
-  db.prepare('update arqueos set creado_en = ?').run(new Date(Date.now() - 5000).toISOString());
   const insertarRecoleccion = (contado: number, creado: string) => db.prepare(
     `insert into recolecciones (id, tienda, recibio, esperado, contado, diferencia, nota, creado_en) values (?, 'soledad', ?, ?, ?, 0, '', ?)`,
   ).run(crypto.randomUUID(), DUENO, contado, contado, creado);
 
   // Lo que NO cuenta: anterior al arqueo (aunque sea del mismo día), transferencias, gasto del cajón.
-  const antesDelArqueo = new Date(Date.now() - 6000).toISOString();
+  const antesDelArqueo = new Date().toISOString();
   insertarRecoleccion(66600, antesDelArqueo);
   db.prepare(`insert into gastos (id, fecha, categoria, importe, nota, origen, creado_por, creado_en, pagado_con)
     values (?, ?, 'renta', 44400, 'registrado antes del arqueo', 'fuera', ?, ?, 'efectivo')`).run(crypto.randomUUID(), hoyTienda(), DUENO, antesDelArqueo);
+  // El primer arqueo es el saldo inicial.
+  const primero = await arqueo(100000);
+  assert.equal(primero.status, 201, JSON.stringify(primero.cuerpo));
+  assert.deepEqual([primero.cuerpo.esperado, primero.cuerpo.contado, primero.cuerpo.diferencia], [100000, 100000, 0]);
   assert.equal((await gasto({ importe: 99900, pagado_con: 'banco' })).status, 201);
   assert.equal((await gasto({ importe: 3300, origen: 'caja', caja: 'Caja 1' })).status, 201);
   // Gasto viejo capturado tarde: fecha anterior a la del arqueo, registrado después. No mueve el saldo.
@@ -404,7 +393,6 @@ test('reintentar con el mismo id no duplica movimientos ni arqueos', async () =>
   const { pedir, saldo, db } = await montarCaja();
   const idArqueo = crypto.randomUUID(), idMov = crypto.randomUUID();
   assert.equal((await pedir('/api/dinero/arqueos', { id: idArqueo, contado: 5000 })).status, 201);
-  await tictac(db);
   const otra = await pedir('/api/dinero/arqueos', { id: idArqueo, contado: 5000 });
   assert.equal(otra.status, 200);
   assert.equal(otra.cuerpo.repetida, true);
@@ -416,6 +404,56 @@ test('reintentar con el mismo id no duplica movimientos ni arqueos', async () =>
   assert.equal((db.prepare('select count(*) as n from arqueos').get() as { n: number }).n, 1);
   assert.equal((db.prepare('select count(*) as n from dinero_movimientos').get() as { n: number }).n, 2);
   assert.equal((await saldo()).saldo.esperado, 3500);
+});
+
+// Nota de CI del 24/11 en #908: la base esperaba 3500 y dio 4500. El depósito cayó en el mismo milisegundo que el arqueo y, comparando solo la hora
+// (`creado_en >`), no contaba ni antes ni después. El reloj congelado lo repite siempre.
+test('#908 lo registrado en el mismo instante que un arqueo cuenta una sola vez: antes si ya estaba, después si llegó después', async (t) => {
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-15T18:00:00.000Z') });
+  t.after(() => mock.timers.reset());
+  const { pedir, saldo, arqueo, mover, gasto, nomina, corte, recoger } = await montarCaja();
+  assert.equal((await arqueo(500000)).status, 201);
+  const deposito = await mover('deposito', 1000);
+  assert.deepEqual([deposito.status, deposito.cuerpo.cuenta], [201, true], 'la respuesta dice que mueve el saldo, y lo mueve');
+  assert.equal((await saldo()).saldo.esperado, 499000);
+  // Las otras fuentes del saldo, en el mismo instante.
+  assert.equal((await gasto({ importe: 2000 })).status, 201);
+  assert.equal((await nomina({ tipo: 'adelanto', importe: 3000, origen: 'fuera' })).status, 201);
+  assert.equal((await pedir('/api/terminal', { id: crypto.randomUUID(), importe: 40000 })).status, 201);
+  assert.equal((await recoger({ cortes: [corte('Caja 1', 50000)], contado: 50000 })).status, 201);
+  assert.equal((await saldo()).saldo.esperado, 584000);
+  // Otro arqueo en ese instante ya las contó: su esperado las incluye y el saldo arranca de lo contado, sin volver a sumarlas.
+  const segundo = await arqueo(584000);
+  assert.deepEqual([segundo.status, segundo.cuerpo.esperado, segundo.cuerpo.diferencia], [201, 584000, 0]);
+  assert.equal((await saldo()).saldo.esperado, 584000);
+  assert.equal((await mover('salida', 4000, { nota: 'prueba' })).cuerpo.cuenta, true);
+  assert.equal((await saldo()).saldo.esperado, 580000);
+});
+
+test('#908 un movimiento que venía en camino mientras se guardaba el arqueo no se pierde ni se cuenta dos veces', async () => {
+  const { db, env, pedir, saldo } = await montarCaja();
+  assert.equal((await pedir('/api/dinero/arqueos', { id: crypto.randomUUID(), contado: 100000 })).status, 201);
+  const meter = (importe: number, creado: string) => db.prepare(
+    `insert into dinero_movimientos (id, fecha, tipo, importe, nota, creado_por, creado_en) values (?, ?, 'deposito', ?, '', ?, ?)`)
+    .run(crypto.randomUUID(), hoyTienda(), importe, DUENO, creado);
+  // Tomó su hora antes que el arqueo, pero se guardó después: el arqueo no lo vio, así que cuenta desde él.
+  meter(3000, new Date(Date.now() - 60).toISOString());
+  assert.equal((await saldo()).saldo.esperado, 97000);
+
+  // Entra justo entre que el arqueo calcula lo esperado y se guarda: no se guarda un esperado que ya no es cierto.
+  const prepare = env.DB.prepare.bind(env.DB);
+  let metido = false;
+  (env.DB as unknown as { prepare: unknown }).prepare = (sql: string) => {
+    if (!metido && /^\s*insert into arqueos/.test(sql)) { metido = true; meter(7000, new Date().toISOString()); }
+    return prepare(sql);
+  };
+  const id = crypto.randomUUID();
+  const choque = await pedir('/api/dinero/arqueos', { id, contado: 97000 });
+  assert.equal(choque.status, 409, JSON.stringify(choque.cuerpo));
+  assert.equal((await saldo()).saldo.esperado, 90000);
+  const otra = await pedir('/api/dinero/arqueos', { id, contado: 90000 });   // el mismo id: no quedó nada a medias
+  assert.deepEqual([otra.status, otra.cuerpo.esperado, otra.cuerpo.diferencia], [201, 90000, 0]);
+  assert.equal((await saldo()).saldo.esperado, 90000);
 });
 
 test('sin rol dueno no se escribe (finanzas solo lee, sin lista de personal); sin migración responde 503 y gastos/nómina siguen guardando', async () => {
@@ -439,6 +477,10 @@ test('sin rol dueno no se escribe (finanzas solo lee, sin lista de personal); si
   como(DUENO);
   assert.equal((await saldo()).puede_escribir, true);
 
+  // Código desplegado antes de la migración 151 (sin `arqueos.leido`): saldo y arqueo siguen, comparando por hora como antes.
+  db.exec('alter table arqueos drop column leido');
+  assert.equal((await saldo()).saldo.esperado, 5000);
+  assert.equal((await arqueo(5000)).status, 201);
   // Código desplegado antes de la migración 090: /api/dinero conserva lo de la fase 1, lo nuevo responde 503 y gastos/nómina guardan como antes.
   db.exec('drop table arqueos; drop table dinero_movimientos; alter table gastos drop column pagado_con; alter table nomina_movimientos drop column pagado_con;');
   const vieja = await saldo();
