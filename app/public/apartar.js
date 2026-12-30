@@ -199,7 +199,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   function mostrarInvitado() {
     pintarLista();
     q('.apartar-whatsapp').href = enlaceLoQuiero(piezas);
-    ver('invitado', 'Apartar aquí');
+    ver('invitado', 'Apartar');
   }
   for (const r of radios) r.addEventListener('change', pintarForm);
   recoge?.addEventListener('change', pintarForm);

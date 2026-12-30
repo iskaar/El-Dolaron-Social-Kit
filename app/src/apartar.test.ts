@@ -124,7 +124,7 @@ test('hoja sin sesión: avisa que registrarse toma un minuto, ofrece WhatsApp co
   hoja.abrir([PIEZA]);
   assert.deepEqual(d.vista(), ['invitado']);
   assert.equal(d.dialogo.abierto, true);
-  assert.equal(d.nodo('.apartar-titulo').textContent, 'Apartar aquí');
+  assert.equal(d.nodo('.apartar-titulo').textContent, 'Apartar');
   assert.deepEqual(d.renglones(), ['Chamarra Levis · $250']);
   assert.equal(d.nodo('.apartar-whatsapp').href, 'https://wa.me/524445437754?text=Quiero%20producto%20ED-000123');
   d.nodo('.apartar-registrar').oyentes.click();
