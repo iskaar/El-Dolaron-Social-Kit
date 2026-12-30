@@ -7,46 +7,51 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --amarillo:#FFD447; }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; min-height: 100%; background: #0b1220; color: #fff;
-    font-family: system-ui, -apple-system, sans-serif; touch-action: manipulation; }
-  main { max-width: 480px; margin: 0 auto; padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); display: grid; gap: 12px; }
-  header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-  h1 { font-size: 18px; margin: 0; }
-  #escucha { font-size: 13px; color: #9fb0cc; }
-  #escucha.activa::before { content: '● '; color: #4caf50; }
-  #tarjeta { border: 2px solid #2a3a58; border-radius: 12px; padding: 12px; min-height: 64px; }
-  #tarjeta.pide { border-color: var(--amarillo); background: #1b2a4a; }
-  #titulo { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
-  #detalle { font-size: 14px; color: #c5d0e4; margin-top: 4px; }
-  #visor { position: relative; aspect-ratio: 4 / 3; background: #000; border-radius: 12px; overflow: hidden; }
+  /* Pantalla de cámara, a oscuras: amarillo = la acción que toca; ámbar claro = algo pide atención; verde = enviada; rojo claro = falló. */
+  :root { --camara: #0B1220; --borde: rgb(255 255 255 / .6); --rojo-claro: #FFB3B7; }
+  html, body { height: 100%; touch-action: manipulation; }
+  body { height: 100dvh; display: flex; flex-direction: column; background: var(--camara); color: var(--white); }
+  :focus-visible { outline-color: var(--yellow); }
+  .cabecera { flex: none; border: 0; background: none; }
+  .cabecera h1 { color: var(--white); }
+  #escucha { display: inline-flex; align-items: center; gap: 6px; padding-top: 8px; font-size: .9375rem; font-weight: 600; }
+  #escucha.activa::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #4FC47F; }
+  #escucha.falla { color: var(--rojo-claro); }
+  main { flex: 1; min-height: 0; max-height: 760px; width: min(480px, 100%); margin-inline: auto; padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; }
+  #tarjeta { min-height: 84px; padding: 12px 14px; border: 2px solid rgb(255 255 255 / .25); border-radius: var(--r-lg); }
+  #tarjeta.pide { border-color: var(--yellow); background: #1B2A4A; }
+  #tarjeta.mal { border-color: var(--rojo-claro); }
+  #tarjeta.ok { border-color: #4FC47F; }
+  #titulo { font-size: 1.125rem; font-weight: 700; overflow-wrap: anywhere; }
+  #detalle { margin-top: 4px; color: #DCE4F0; }
+  /* La foto enviada ocupa lo que sobra: los botones se quedan abajo, donde llega el pulgar, y no se mueven. */
+  #visor { position: relative; flex: 1; min-height: 120px; border-radius: var(--r-lg); overflow: hidden; background: rgb(0 0 0 / .45); }
   #vista { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: none; }
-  button { border: 0; border-radius: 10px; padding: 12px 16px; font-size: 16px; font-weight: 700;
-    background: #eef1f6; color: #111; cursor: pointer; }
-  button:disabled { opacity: .5; }
-  button.principal { background: var(--amarillo); }
-  #disparo { margin: 0 auto; display: block; padding: 18px 32px; font-size: 20px; background: var(--amarillo); }
-  #disparo[hidden], [hidden] { display: none; }
-  #acciones { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-  #error { color: #ff9d9d; font-size: 14px; min-height: 18px; }
+  #error { min-height: 1.45em; color: var(--rojo-claro); font-weight: 600; }
+  #acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+  #acciones button { flex: 1 1 140px; min-height: var(--accion); border: 1px solid var(--borde); border-radius: var(--r-md); background: none; color: var(--white); font-weight: 700; }
+  /* Una sola amarilla a la vez: si el envío falló, es «Reintentar envío». */
+  #acciones :is(#empezar, #recargar, #reintentar, #disparo) { flex-basis: 100%; min-height: 64px; border-color: transparent; background: var(--yellow); color: var(--navy-deep); font-size: 1.25rem; font-weight: 800; }
+  #acciones:has(#reintentar:not([hidden])) #disparo { flex-basis: 140px; min-height: var(--accion); border-color: var(--borde); background: none; color: var(--white); font-size: 1rem; }
+  #acciones button:disabled { opacity: .55; }
 </style>
 </head>
 <body>
+<header class="cabecera"><h1>Cámara para la PC</h1><span id="escucha" role="status">Apagada</span></header>
 <main>
-  <header><h1>Cámara para la PC</h1><span id="escucha" role="status">Apagada</span></header>
   <div id="tarjeta"><div id="titulo">Sin solicitudes.</div><div id="detalle">Toca «Empezar» y deja esta pantalla abierta y encendida.</div></div>
   <div id="visor"><img id="vista" alt="Foto enviada"></div>
   <!-- #707: la foto sale de la cámara nativa del celular (flash, resolución); esta página ya no abre el video. -->
   <input id="nativa" type="file" accept="image/*" capture="environment" hidden>
-  <button id="disparo" type="button" aria-label="Tomar foto" hidden>Tomar foto</button>
   <div id="error" role="alert"></div>
   <div id="acciones">
-    <button id="empezar" class="principal" type="button">Empezar</button>
-    <button id="nopuedo" type="button" hidden>No puedo</button>
-    <button id="reintentar" type="button" hidden>Reintentar envío</button>
     <button id="recargar" type="button" hidden>Entrar de nuevo</button>
+    <button id="empezar" type="button">Empezar</button>
+    <button id="reintentar" type="button" hidden>Reintentar envío</button>
+    <button id="disparo" type="button" aria-label="Tomar foto" hidden>Tomar foto</button>
+    <button id="nopuedo" type="button" hidden>No puedo</button>
   </div>
 </main>
 <script type="module">
@@ -67,8 +72,9 @@ let actual = null;        // solicitud que este celular tomó
 let foto = null;          // Blob en memoria: nunca se escribe en cola-fotos.js ni en IndexedDB
 let desfaseMs = 0, ultimaActividad = Date.now(), fallos = 0, ultimoId = '';
 
-const decir = (titulo, detalle = '', pide = false) => {
-  el.titulo.textContent = titulo; el.detalle.textContent = detalle; el.tarjeta.classList.toggle('pide', pide);
+// `tipo`: 'pide' la PC espera una foto, 'ok' enviada, 'mal' falló; sin tipo, solo informa.
+const decir = (titulo, detalle = '', tipo = '') => {
+  el.titulo.textContent = titulo; el.detalle.textContent = detalle; el.tarjeta.className = tipo;
 };
 const post = (ruta, cuerpo) => fetch(`${RUTA}/${ruta}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo) });
 const pausar = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -81,12 +87,12 @@ async function mantenerPantalla() {
 
 function parar(mensaje) {
   activo = false; clearTimeout(temporizador);
-  el.escucha.classList.remove('activa'); el.escucha.textContent = mensaje;
+  el.escucha.className = ''; el.escucha.textContent = mensaje;
 }
 function seguir() {
   if (activo) return;
   activo = true; fallos = 0; ultimaActividad = Date.now();
-  el.escucha.classList.add('activa'); el.escucha.textContent = 'Escuchando';
+  el.escucha.className = 'activa'; el.escucha.textContent = 'Escuchando';
   el.empezar.hidden = true;
   sondear();
 }
@@ -97,13 +103,13 @@ async function sondear() {
     const r = await fetch(RUTA, { cache: 'no-store' });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error);
-    fallos = 0; el.escucha.classList.add('activa'); el.escucha.textContent = 'Escuchando'; el.recargar.hidden = true;
+    fallos = 0; el.escucha.className = 'activa'; el.escucha.textContent = 'Escuchando'; el.recargar.hidden = true;
     desfaseMs = desfase(d.ahora, Date.now());
     await atender(d.solicitud);
   } catch {
     // Con la sesión de Access vencida el fetch cae en la página de acceso y no hay JSON.
     if (++fallos >= FALLOS_SIN_SESION) {
-      el.escucha.classList.remove('activa'); el.escucha.textContent = 'Sin conexión o sesión cerrada';
+      el.escucha.className = 'falla'; el.escucha.textContent = 'Sin conexión o sesión cerrada';
       el.recargar.hidden = false;
     }
   }
@@ -132,7 +138,7 @@ async function atender(s) {
   navigator.vibrate?.(200);
   actual = d.solicitud;
   el.disparo.hidden = false; el.nopuedo.hidden = false;
-  decir(`Foto para: ${actual.titulo || 'pieza nueva'}`, '', true);
+  decir(`Foto para: ${actual.titulo || 'pieza nueva'}`, '', 'pide');
   mostrarTiempo(actual);
 }
 function mostrarTiempo(s) {
@@ -148,7 +154,7 @@ function soltar(motivo) {
 
 async function enviar() {
   ocupado = true; el.disparo.disabled = true; el.reintentar.hidden = true; el.error.textContent = '';
-  decir('Enviando…', '', true);
+  decir('Enviando…', '', 'pide');
   try {
     // 3 intentos con espera creciente; reenviar con el mismo id de pieza no duplica nada.
     for (const espera of ESPERAS_SUBIDA_MS) {
@@ -161,14 +167,14 @@ async function enviar() {
         if (lista.status === 404) break;
       } catch { /* sin red: se reintenta */ }
     }
-    decir('No se pudo enviar', 'Revisa la red y toca «Reintentar envío», o «No puedo».', true);
+    decir('No se pudo enviar', 'Revisa la red y toca «Reintentar envío», o «No puedo».', 'mal');
     el.reintentar.hidden = false;
   } finally { ocupado = false; el.disparo.disabled = false; }
 }
 function terminarEnvio() {
   const miniatura = URL.createObjectURL(foto);
   el.vista.src = miniatura; el.vista.style.display = 'block';
-  decir('Enviada ✓'); navigator.vibrate?.(80);
+  decir('Enviada ✓', '', 'ok'); navigator.vibrate?.(80);
   el.disparo.hidden = true; el.nopuedo.hidden = true; actual = null; foto = null; ultimaActividad = Date.now();
   setTimeout(() => { el.vista.style.display = 'none'; URL.revokeObjectURL(miniatura); decir('Sin solicitudes.', 'Deja esta pantalla abierta y encendida.'); }, 2000);
 }
