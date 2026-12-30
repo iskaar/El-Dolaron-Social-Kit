@@ -85,9 +85,11 @@ export function resultado(p, alElegir = () => ficha.abrir(p.id), reimprimir = fa
   if (conFoto) { imagen.src = `/api/foto/${p.id}`; foto.replaceChildren(imagen); }
   imagen.onerror = () => { foto.textContent = 'Sin foto'; };
   const texto = nodo('span', undefined, 'texto-pieza'), codigo = nodo(p.codigo ? 'code' : 'small', p.codigo || 'Sin código');
-  texto.append(codigo, nodo('b', p.nombre || 'Sin nombre'), nodo('small', `${pesos(p.precio)}${p.upc ? ` · ${p.upc}` : ''}${p.talla ? ` · talla ${p.talla}` : ''}${!conFoto ? ' · sin foto' : ''}`));
+  const detalle = nodo('small'); detalle.append(nodo('strong', pesos(p.precio)), nodo('span', `${p.upc ? ` · ${p.upc}` : ''}${p.talla ? ` · talla ${p.talla}` : ''}${!conFoto ? ' · sin foto' : ''}`));
+  texto.append(codigo, nodo('b', p.nombre || 'Sin nombre'), detalle);
   // #1161: con unidades fuera de Soledad, el número dice de dónde es («Soledad ×0 · total 3»).
-  b.append(foto, texto, nodo('span', p.existencia && p.existencia.total !== p.stock ? `${nombreCentral} ×${p.stock} · total ${p.existencia.total}` : `×${p.stock}`, 'insignia')); li.append(b);
+  const repartida = p.existencia && p.existencia.total !== p.stock;
+  b.append(foto, texto, nodo('span', repartida ? `${nombreCentral} ×${p.stock} · total ${p.existencia.total}` : `×${p.stock}`, repartida ? 'insignia larga' : 'insignia')); li.append(b);
   if (reimprimir) li.className = 'fila-busqueda';
   if (reimprimir && p.codigo && etiquetable(p)) {
     const imprimir = boton('', async (boton) => {

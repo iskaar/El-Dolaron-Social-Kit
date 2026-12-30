@@ -157,6 +157,8 @@ export async function iniciar(ctx) {
     if(atoradasChip){atoradasChip.hidden=!nAtoradas&&filtro.estado!=='atoradas';atoradasChip.classList.toggle('con-pendientes',nAtoradas>0&&filtro.estado!=='atoradas');}
     chips.querySelector('[data-estado=precios]')?.classList.toggle('con-pendientes',precios.n>0&&filtro.estado!=='precios');
     chips.querySelector('[data-estado=aprobar]')?.classList.toggle('con-pendientes',aprobaciones.conteo>0&&filtro.estado!=='aprobar');
+    // En el celular el filtro elegido puede quedar fuera de la fila: se corre solo de lado, la página no se mueve.
+    if(chips.dataset.visto!==filtro.estado){chips.dataset.visto=filtro.estado;const b=[...chips.children].find(b=>b.dataset.estado===filtro.estado);if(b)chips.scrollLeft=b.offsetLeft-chips.offsetLeft-16;}
   }
   // Solicitudes de precio (#451): el dueño decide aquí mismo; la fila se queda con «✓ Ahora $X» hasta recargar.
   function pintarPrecios(){
