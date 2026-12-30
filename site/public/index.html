@@ -534,15 +534,28 @@
               <div class="accordion-panel">
                 <!-- Estado con sesión (Socio) -->
                 <div class="acc-pane" id="acc-pane-auth" hidden>
-                  <h3 class="acc-title">Detalle de tu saldo</h3>
-                  <ul class="lotes" id="saldo-lotes"></ul>
-                  <p class="acc-consent" id="saldo-minimo" hidden>El regalo de apertura se usa en tickets de $1,000 MXN o más antes de descontar Dolarones. Lo ganado por compras no tiene ese mínimo.</p>
-                  <dl class="acc-specs">
-                    <div><dt>Acumulación</dt><dd class="spec-fig">10 D</dd><dd class="spec-detail">por cada $100 completos en efectivo o con tarjeta</dd></div>
-                    <div><dt>Vigencia</dt><dd class="spec-fig"><b>12</b> <span>meses</span></dd><dd class="spec-detail">como socio registrado</dd></div>
-                  </dl>
+                  <p class="mono-vence" id="saldo-proximo" hidden></p>
+                  <!-- #1306: solo si el servidor ya contesta el historial (config.historial_en_sitio); lo llena monedero.js al abrir cada pestaña. -->
+                  <div class="mono-tabs" id="mono-tabs" role="tablist" aria-label="Mi monedero" hidden>
+                    <button type="button" role="tab" id="mono-tab-saldo" data-mono="saldo" aria-controls="mono-saldo" aria-selected="true">Saldo</button>
+                    <button type="button" role="tab" id="mono-tab-movimientos" data-mono="movimientos" aria-controls="mono-movimientos" aria-selected="false" tabindex="-1">Movimientos</button>
+                    <button type="button" role="tab" id="mono-tab-compras" data-mono="compras" aria-controls="mono-compras" aria-selected="false" tabindex="-1">Compras</button>
+                    <button type="button" role="tab" id="mono-tab-apartados" data-mono="apartados" aria-controls="mono-apartados" aria-selected="false" tabindex="-1">Apartados</button>
+                  </div>
+                  <div class="mono-panel" id="mono-saldo">
+                    <h3 class="acc-title" id="mono-saldo-titulo">Detalle de tu saldo</h3>
+                    <ul class="lotes" id="saldo-lotes"></ul>
+                    <p class="acc-consent" id="saldo-minimo" hidden>El regalo de apertura se usa en tickets de $1,000 MXN o más antes de descontar Dolarones. Lo ganado por compras no tiene ese mínimo.</p>
+                    <dl class="acc-specs">
+                      <div><dt>Acumulación</dt><dd class="spec-fig">10 D</dd><dd class="spec-detail">por cada $100 completos en efectivo o con tarjeta</dd></div>
+                      <div><dt>Vigencia</dt><dd class="spec-fig"><b>12</b> <span>meses</span></dd><dd class="spec-detail">como socio registrado</dd></div>
+                    </dl>
+                  </div>
+                  <div class="mono-panel" id="mono-movimientos" role="tabpanel" aria-labelledby="mono-tab-movimientos" tabindex="0" hidden></div>
+                  <div class="mono-panel" id="mono-compras" role="tabpanel" aria-labelledby="mono-tab-compras" tabindex="0" hidden></div>
+                  <div class="mono-panel" id="mono-apartados" role="tabpanel" aria-labelledby="mono-tab-apartados" tabindex="0" hidden></div>
                   <div class="acc-actions">
-                    <a class="acc-portal-link" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Ver recibos y apartados en el portal</a>
+                    <a class="acc-portal-link" id="mono-portal" href="https://dolarones.eldolaron.com/" target="_blank" rel="noopener">Ver recibos y apartados en el portal</a>
                     <button type="button" class="btn btn-ghost" data-salir>Cerrar sesión</button>
                   </div>
                 </div>
@@ -898,6 +911,17 @@
         <div class="sheet-card" id="sheet-card-slot"></div>
         <div class="sheet-detail" id="sheet-detail"></div>
       </div>
+    </div>
+  </dialog>
+
+  <!-- Sheet: el recibo de una compra (#1306; lo llena monedero.js, encima de «Mis Dolarones») -->
+  <dialog class="sheet-dialog" id="sheet-compra" aria-labelledby="compra-title">
+    <div class="sheet-box">
+      <div class="sheet-head">
+        <h3 id="compra-title">Tu compra</h3>
+        <button type="button" class="cerrar" data-close-sheet aria-label="Cerrar"><svg width="22" height="22" aria-hidden="true"><use href="#ico-close"/></svg></button>
+      </div>
+      <div class="sheet-body" id="compra-cuerpo"></div>
     </div>
   </dialog>
 
