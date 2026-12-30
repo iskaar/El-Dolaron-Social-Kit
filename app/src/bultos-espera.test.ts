@@ -122,7 +122,7 @@ test('T3-10: gerencia con su PIN en la computadora de Salk ve «Recibir completo
   // La pantalla usa esa regla para el botón (no solo los roles de la cuenta).
   const html = readFileSync('public/bultos.html', 'utf8');
   assert.match(html, /const recibeCompleto = puedeRecibirCompleto\(\{ usuario, cajero \}\)/);
-  assert.match(html, /\$\{recibeCompleto \? `<button type="button" class="claro" data-recibir=/);
+  assert.match(html, /\$\{recibeCompleto \? `<button type="button" class="btn btn-chico btn-ghost" data-recibir=/);
 });
 
 test('T3-05: la franja «Avisos» de la caja dice cuántos bultos hay por recibir y cuántos llevan días; sin el dato (servidor viejo), nada', async () => {

@@ -7,88 +7,113 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --verde:#1f7a4d; --amarillo:#FFD447; --linea:#dfe3ea; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #f4f6f9; color: #1a1f2b; font-family: system-ui, -apple-system, sans-serif; }
-  header { background: var(--azul); color: #fff; padding: 10px 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-  header h1 { font-size: 17px; margin: 0; flex: 1; }
-  header a { color: var(--amarillo); font-size: 13px; }
-  .caja-nombre { font-size: 13px; display: flex; align-items: center; gap: 6px; color: #fff; margin: 0; }
-  .caja-nombre select { width: auto; padding: 4px 8px; font-size: 14px; border-radius: 8px; border: 0; }
-  main { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
-  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
-  .panel { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 14px; }
-  h2 { margin: 0 0 8px; font-size: 18px; color: var(--azul); }
-  h3 { margin: 18px 0 6px; font-size: 15px; color: var(--azul); }
-  label, legend { display: block; font-size: 13px; color: #5b6478; margin: 12px 0 4px; padding: 0; }
-  input, select { width: 100%; padding: 12px; font-size: 17px; border: 1px solid var(--linea); border-radius: 10px; background: #fff; }
-  input[readonly] { background: #eef1f6; }
-  fieldset { border: 0; margin: 0; padding: 0; }
-  .opciones { display: flex; gap: 8px; }
-  .opciones label { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px; font-size: 15px;
-    color: #1a1f2b; border: 1px solid var(--linea); border-radius: 10px; cursor: pointer; min-height: 48px; }
-  .opciones input { width: auto; }
-  #codigo { font-family: ui-monospace, monospace; font-size: 18px; border: 2px solid var(--azul); }
-  .fila { display: flex; gap: 8px; }
-  .ubicacion { font-size: 13px; color: #5b6478; margin: 4px 0; }
-  .fila input { flex: 1; min-width: 0; }
-  button { font: inherit; cursor: pointer; }
-  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; }
-  .boton { border: 1px solid var(--azul); background: #fff; color: var(--azul); border-radius: 10px; padding: 0 16px; min-height: 48px; font-size: 15px; font-weight: 700; }
-  .boton.chico { min-height: 40px; padding: 0 12px; font-size: 14px; }
-  .boton.rojo { border-color: var(--rojo); color: var(--rojo); }
-  .boton.relleno { background: var(--azul); color: #fff; }
-  a.boton { display: inline-flex; align-items: center; text-decoration: none; }
-  a.boton.wa { background: #128C4A; border-color: #128C4A; color: #fff; }
-  #apartar { width: 100%; margin-top: 14px; padding: 16px; font-size: 19px; font-weight: 800; border: 0; border-radius: 12px; background: var(--verde); color: #fff; }
-  #apartar:disabled { background: #c8cfda; cursor: not-allowed; }
-  .pieza { display: grid; grid-template-columns: 1fr auto 44px; gap: 8px; align-items: center; padding: 8px 2px; border-bottom: 1px solid var(--linea); }
-  .pieza .codigo, .nota { font-size: 12px; color: #78839a; }
-  .pieza .codigo { font-family: ui-monospace, monospace; }
-  .pieza button { border: 0; background: none; color: var(--rojo); font-size: 20px; min-height: 44px; }
-  .cifras { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin-top: 8px; }
-  .cifras td { padding: 3px 2px; font-size: 15px; }
-  .cifras td:last-child { text-align: right; }
-  .cifras .fuerte td { font-weight: 800; font-size: 18px; }
-  .aviso { min-height: 20px; margin-top: 8px; font-size: 14px; }
-  .aviso.error { color: var(--rojo); }
-  .aviso.ok { color: var(--verde); }
-  #listo { text-align: center; border: 2px solid var(--verde); }
-  #listo .folio { font-size: 64px; font-weight: 800; color: var(--azul); letter-spacing: -1px; line-height: 1.1; }
-  #listo .acciones { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
+  html { scroll-padding: 12px 0 140px; }   /* el campo con el foco no queda detrás de la barra de «Apartar» */
+  /* Encabezado: la caja de esta computadora y el regreso */
+  .caja-nombre { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: .875rem; white-space: nowrap; }
+  .caja-nombre select { min-height: var(--toque); min-width: 0; padding: 6px; font-weight: 650; }
+  .caja-nombre:has(option[value=""]:checked) select { background: var(--ojo-bg); border-color: var(--ojo-ink); color: var(--ojo-ink); }   /* sin caja no se cobra */
+  .cabecera > .cajero-turno { min-height: var(--toque); border-color: var(--line-control); color: var(--navy); font-size: .9375rem; font-weight: 600; }   /* lo pone cajero.js, en amarillo */
+  @media (max-width: 640px) { .cabecera { column-gap: 8px; } .cabecera h1 { flex-basis: 100%; } .caja-nombre { flex: 1; } }
+
+  main { align-items: start; }
+  @media (min-width: 901px) { main.contenido { grid-template-columns: minmax(0, 460px) minmax(0, 1fr); } }
+  @media (max-width: 900px) { main.con-folio > #lista { order: -1; } }   /* desde Avisos (?folio=N): en el celular primero se ve ese pedido */
+  section { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  /* En columna y no en rejilla: dentro de una rejilla, lo fijo no se queda a la vista. */
+  #nuevo, #form-apartado, #lista { display: flex; flex-direction: column; gap: 14px; }
+  #nuevo > *, #form-apartado > *, #lista > * { flex: none; min-width: 0; }
+  .campo > :is(label, legend), legend { padding: 0; font-size: .9375rem; font-weight: 650; }
+  fieldset { min-width: 0; padding: 0; border: 0; }
+  fieldset .opciones { margin-top: 6px; }
+  .opciones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .opciones .opcion { line-height: 1.25; }
+  .con-boton { min-width: 0; display: flex; gap: 8px; }
+  .con-boton input { flex: 1; min-width: 0; padding-inline: 10px; }
+  .con-boton .btn { padding-inline: 14px; }
+  .nota:empty, #piezas:empty, #lista > div:empty { display: none; }
+  .bloque { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  @media (min-width: 901px) { .par { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; } }
+  @media (max-width: 900px) { .par { display: grid; gap: 14px; } }
+  input[type="file"] { width: 100%; min-height: var(--accion); padding: 5px; border: 1px solid var(--line-control); border-radius: var(--r-md); background: var(--white); }
+  input[type="file"]::file-selector-button { min-height: 36px; margin-right: 10px; padding: 0 14px; border: 0; border-radius: var(--r-sm); background: var(--info-bg); color: var(--navy); font: inherit; font-weight: 650; }
+  input[readonly] { background: var(--off-bg); }
+  #codigo { border: 2px solid var(--navy); font-family: var(--mono); font-size: 1.125rem; }
+  #codigo::placeholder { font: 400 .9375rem/1.4 var(--sans); }
+  summary { min-height: var(--toque); display: flex; align-items: center; gap: 8px; color: var(--navy); font-size: .9375rem; font-weight: 650; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: ""; width: 7px; height: 7px; margin: 0 3px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+  details[open] > summary::before { transform: rotate(45deg); }
+  .reglas { margin: -14px 0 -8px; }
+  .reglas .nota { padding-bottom: 8px; }
+
+  .pieza { display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  .pieza:first-child { border-top: 1px solid var(--line); }
+  .pieza .codigo { color: var(--ink-muted); }
+  .pieza > :nth-child(2) { font-weight: 700; }
+  .pieza button { min-height: var(--toque); padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--red-text); font-size: 1.125rem; }
+  .cifras { width: 100%; border-collapse: collapse; }
+  .cifras td { padding: 3px 0; }
+  .cifras td:last-child { text-align: right; font-weight: 650; }
+
+  /* La barra de «Apartar»: total, lo que falta y el botón, siempre a la vista mientras se llena el formulario */
+  #nuevo .accion-fija { position: sticky; bottom: 0; z-index: 5; margin: 0 -16px -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 16px; align-items: center;
+    background: var(--white); border-top: 1px solid var(--line); border-radius: 0 0 var(--r-lg) var(--r-lg); }
+  #aviso { grid-column: 1 / -1; padding: 8px 12px; font-size: .9375rem; }
+  .total { font-size: .875rem; font-weight: 650; line-height: 1.15; }
+  .total b { display: block; font-size: 1.625rem; }
+  #apartar { min-height: 56px; font-size: 1.125rem; }
+  /* Recién registrado y sin piezas nuevas: lo que sigue es avisar al cliente, no «Apartar». */
+  #listo:not([hidden]) ~ #nuevo:has(#piezas:empty) .accion-fija { position: static; }
+
+  #listo { border: 2px solid var(--green); text-align: center; }
   #listo[hidden] { display: none; }
-  .pedido { border-top: 1px solid var(--linea); padding: 10px 2px; display: grid; gap: 4px; font-size: 14px; }
-  .pedido:first-of-type { border-top: 0; }
-  .pedido .cabeza { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-  .pedido .folio { font-size: 20px; font-weight: 800; color: var(--azul); }
-  .pedido .piezas { color: #5b6478; font-size: 13px; }
-  .pedido .vence.urgente { color: var(--rojo); font-weight: 700; }
-  .pedido .reporte { background: #FFF6D9; border: 2px solid #6B5400; border-radius: 8px; padding: 8px 10px; color: #3d3000; font-size: 15px; overflow-wrap: anywhere; }
-  .pedido .botones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
-  .pedido .guia { display: flex; gap: 8px; flex: 1 1 260px; }
-  .pedido .guia input { padding: 8px 10px; font-size: 15px; }
-  .vacio { color: #78839a; font-size: 14px; margin: 4px 0; }
-  #recibo { border: 2px solid var(--verde); border-radius: 10px; padding: 10px 12px; margin-top: 8px; font-size: 15px; }
-  #recibo[hidden], #recibo-wa[hidden], #recibo-imprimir[hidden] { display: none; }
-  #recibo p { margin: 0 0 8px; }
-  #recibo .nota:empty { display: none; }
-  #historial-reembolsos { margin: 18px 0 6px; }
-  #historial-reembolsos summary { cursor: pointer; font-size: 15px; color: var(--azul); font-weight: 700; padding: 6px 0; }
-  .pedido details.pagos { font-size: 14px; }
-  .pedido details.pagos summary { cursor: pointer; color: var(--azul); font-weight: 700; padding: 6px 0; }
-  .pedido .lista-pagos ul { margin: 4px 0 0; padding-left: 18px; }
-  #mover-todo { margin-top: 8px; }
-  dialog { border: 2px solid var(--azul); border-radius: 14px; padding: 18px 20px; width: min(440px, 94vw); }
-  dialog::backdrop { background: rgba(22,54,107,.5); }
-  dialog p { margin: 0 0 14px; font-size: 16px; }
-  dialog .botones { display: flex; flex-direction: column; gap: 8px; }
-  dialog .botones button { min-height: 52px; font-size: 17px; }
+  #listo h2 { color: var(--green); }
+  #listo .folio { font-size: 4rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
+  #listo .aviso { margin-top: 10px; text-align: start; }
+  #listo .acciones { margin-top: 14px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  @media (max-width: 640px) { #listo .acciones .btn { width: 100%; } }
+
+  .encabezado { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  /* Lo que pasó con un pedido se lee desde cualquier renglón de la lista. Se quita con un toque. */
+  #aviso-lista { position: sticky; top: 8px; z-index: 6; box-shadow: var(--shadow-float); cursor: pointer; }
+  #recibo { padding: 14px; display: grid; gap: 10px; border: 2px solid var(--green); border-radius: var(--r-md); }
+  #recibo-texto { font-weight: 650; }
+  #lista h3 { padding-top: 6px; font-size: 1.0625rem; font-weight: 800; }
+  #lista-envios h3 { padding: 10px 0; font-size: 1rem; font-weight: 650; }
+  #lista .vacio { padding: 4px 0; text-align: start; }
+  .pedido { padding: 14px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .pedido:last-child { padding-bottom: 6px; }
+  .pedido .cabeza { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+  .pedido .folio { font-size: 1.25rem; font-weight: 800; }
+  .pedido .dinero { font-weight: 700; }
+  .pedido .dinero span { font-weight: 400; }
+  .pedido .ubicacion { color: var(--ink-muted); font-size: .9375rem; }
+  .pedido .vence { font-size: .9375rem; }
+  .pedido .vence.urgente { justify-self: start; padding: 4px 10px; border-radius: var(--r-sm); background: var(--ojo-bg); color: var(--ojo-ink); font-weight: 650; }
+  .pedido .reporte { padding: 10px 12px; border: 1px solid var(--ojo-ink); border-radius: var(--r-md); background: var(--ojo-bg); color: var(--ojo-ink); }
+  .pedido .reporte a { padding-block: 12px; color: inherit; font-weight: 650; }
+  .pedido .botones { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .pedido .botones .btn { padding-inline: 12px; }
+  .pedido .botones:empty { display: none; }
+  .pedido .aviso { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  #lista-apartados > .aviso { margin-bottom: 12px; }
+  .pedido .guia { flex: 1 1 260px; display: flex; gap: 8px; }
+  .pedido .guia input { flex: 1; min-width: 0; min-height: var(--toque); }
+  .pedido .guia .btn { flex: none; }
+  .pedido details.pagos { margin: -4px 0; }
+  .pagos ul { margin-bottom: 8px; padding-left: 20px; font-size: .9375rem; }
+
+  .hoja h2 { min-width: 0; overflow-wrap: anywhere; }
+  .hoja > form { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .hoja-pie > .btn-navy { flex: 2; }
+  @media (min-width: 641px) { .hoja-pie > .btn-navy { flex: none; min-width: 200px; } }
 </style>
 <script src="/cajero.js"></script>
 </head>
 <body>
-<header>
+<header class="cabecera">
   <h1>Pedidos por WhatsApp</h1>
   <label class="caja-nombre" id="caja-etiqueta">Esta computadora es
     <select id="caja-nombre">
@@ -101,7 +126,7 @@
   <a href="/caja">Volver a la caja</a>
 </header>
 
-<main>
+<main class="contenido">
   <section>
     <div id="listo" class="panel" hidden aria-live="polite">
       <h2>Apartado registrado</h2>
@@ -110,45 +135,55 @@
       <div class="aviso" id="listo-aviso" role="status"></div>
       <div class="aviso" id="listo-impresion" role="status"></div>
       <div class="acciones">
-        <button class="boton" id="listo-imprimir" type="button">Imprimir comprobante</button>
-        <a class="boton wa" id="listo-wa" target="_blank" rel="noopener">WhatsApp: confirmar</a>
-        <button class="boton" id="otro-apartado" type="button">Nuevo apartado</button>
+        <button class="btn btn-ghost" id="listo-imprimir" type="button">Imprimir comprobante</button>
+        <a class="btn btn-wa-solid" id="listo-wa" target="_blank" rel="noopener">WhatsApp: confirmar</a>
+        <button class="btn btn-ghost" id="otro-apartado" type="button">Nuevo apartado</button>
       </div>
     </div>
 
     <div class="panel" id="nuevo">
       <h2>Nuevo apartado</h2>
-      <p class="nota" style="margin:0">Apartas con $100 (o el total si la pieza cuesta menos), se recoja o se envíe. En envío, abre tu paquete con $100 y agrega piezas sin otro anticipo. Tienes 7 días; en envío se renuevan con cada pieza o abono. Enviamos los viernes: liquida antes del jueves a las 20:00 para salir esa semana.</p>
-      <label for="codigo">Código de la pieza (ED-…, o solo los números)</label>
-      <div class="fila">
-        <input id="codigo" autocomplete="off" inputmode="text" placeholder="Escanea o escribe el código">
-        <button class="boton" id="agregar" type="button">Agregar</button>
+      <details class="reglas"><summary>Reglas del apartado</summary>
+        <p class="nota">Apartas con $100 (o el total si la pieza cuesta menos), se recoja o se envíe. En envío, abre tu paquete con $100 y agrega piezas sin otro anticipo. Tienes 7 días; en envío se renuevan con cada pieza o abono. Enviamos los viernes: liquida antes del jueves a las 20:00 para salir esa semana.</p>
+      </details>
+      <div class="campo">
+        <label for="codigo">Código de la pieza (ED-…, o solo los números)</label>
+        <div class="con-boton">
+          <input id="codigo" autocomplete="off" inputmode="text" placeholder="Escanea o escribe el código">
+          <button class="btn btn-ghost" id="agregar" type="button">Agregar</button>
+        </div>
       </div>
       <div class="aviso" id="aviso-pieza" role="status"></div>
       <div id="piezas" aria-label="Piezas del apartado"></div>
 
       <form id="form-apartado" autocomplete="off" novalidate>
-        <label for="cliente">Nombre del cliente</label>
-        <input id="cliente" maxlength="80" required>
-        <label for="telefono">WhatsApp (10 dígitos)</label>
-        <input id="telefono" type="tel" inputmode="numeric" maxlength="16" required>
+        <div class="par">
+          <div class="campo">
+            <label for="cliente">Nombre del cliente</label>
+            <input id="cliente" maxlength="80" required>
+          </div>
+          <div class="campo">
+            <label for="telefono">WhatsApp (10 dígitos)</label>
+            <input id="telefono" type="tel" inputmode="numeric" maxlength="16" required>
+          </div>
+        </div>
 
         <fieldset>
           <legend>¿El cliente está aquí en la tienda?</legend>
           <div class="opciones">
-            <label><input type="radio" name="aqui" value="si" required> Sí, está aquí</label>
-            <label><input type="radio" name="aqui" value="no" required> No, es por WhatsApp</label>
+            <label class="opcion"><input type="radio" name="aqui" value="si" required> Sí, está aquí</label>
+            <label class="opcion"><input type="radio" name="aqui" value="no" required> No, es por WhatsApp</label>
           </div>
         </fieldset>
 
         <fieldset>
           <legend>Entrega</legend>
           <div class="opciones">
-            <label><input type="radio" name="entrega" value="tienda" checked> Recoger en tienda</label>
-            <label><input type="radio" name="entrega" value="envio"> Envío</label>
+            <label class="opcion"><input type="radio" name="entrega" value="tienda" checked> Recoger en tienda</label>
+            <label class="opcion"><input type="radio" name="entrega" value="envio"> Envío</label>
           </div>
         </fieldset>
-        <div id="recoge-bloque">
+        <div id="recoge-bloque" class="campo">
           <label for="recoge-en">¿En qué tienda recoge el cliente?</label>
           <select id="recoge-en"><option value="soledad">Soledad</option></select>
           <div class="nota" id="recoge-nota">Si la pieza está en otra tienda, esa tienda la manda: llega en 24 horas desde la compra y se avisa.</div>
@@ -157,60 +192,78 @@
         <table class="cifras" aria-live="polite">
           <tr><td>Piezas</td><td id="c-subtotal">$0</td></tr>
           <tr><td id="c-envio-etiqueta">Envío</td><td id="c-envio">—</td></tr>
-          <tr class="fuerte"><td>Total</td><td id="c-total">$0</td></tr>
         </table>
 
-        <div id="anticipo-bloque">
+        <div id="anticipo-bloque" class="campo">
           <label for="anticipo">Anticipo recibido ($)</label>
           <input id="anticipo" type="number" min="0" step="0.01" inputmode="decimal">
           <div class="nota" id="anticipo-ayuda"></div>
         </div>
 
-        <label for="forma">Forma de pago del anticipo</label>
-        <select id="forma">
-          <option value="transferencia">Transferencia</option>
-          <option value="tarjeta">Tarjeta (terminal)</option>
-          <option value="efectivo">Efectivo</option>
-        </select>
-
-        <div id="transf-crear" class="transferencia">
-          <label for="comprobante">Foto del comprobante (llena la clave, el monto y el banco)</label>
-          <input id="comprobante" type="file" accept="image/*" aria-describedby="comprobante-aviso">
-          <div class="nota" id="comprobante-aviso" role="status"></div>
-          <label for="clave">Clave de rastreo</label>
-          <input id="clave" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" aria-describedby="clave-ayuda clave-error">
-          <label for="monto-transf">Monto transferido ($)</label>
-          <input id="monto-transf" type="number" min="0.01" step="0.01" inputmode="decimal" aria-describedby="clave-ayuda clave-error">
-          <label for="banco">Banco de donde sale</label>
-          <select id="banco" aria-describedby="clave-error"><option value="">Elige el banco…</option></select>
-          <div class="nota" id="clave-ayuda">Viene en el comprobante de tu cliente, igual que el monto. Ejemplo: EJEMPLO1234567890. Cada clave sirve para un solo pago.</div>
-          <div class="aviso error" id="clave-error" role="alert"></div>
-          <div class="nota" id="cobro-resumen" aria-live="polite"></div>
+        <div class="campo">
+          <label for="forma">Forma de pago del anticipo</label>
+          <select id="forma">
+            <option value="transferencia">Transferencia</option>
+            <option value="tarjeta">Tarjeta (terminal)</option>
+            <option value="efectivo">Efectivo</option>
+          </select>
         </div>
 
-        <button id="apartar" type="submit" disabled>Apartar</button>
-        <div class="aviso" id="aviso" role="status"></div>
+        <div id="transf-crear" class="transferencia bloque">
+          <div class="campo">
+            <label for="comprobante">Foto del comprobante (llena la clave, el monto y el banco)</label>
+            <input id="comprobante" type="file" accept="image/*" aria-describedby="comprobante-aviso">
+            <div class="nota" id="comprobante-aviso" role="status"></div>
+          </div>
+          <div class="campo">
+            <label for="clave">Clave de rastreo</label>
+            <input id="clave" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" aria-describedby="clave-ayuda clave-error">
+          </div>
+          <div class="par">
+            <div class="campo">
+              <label for="monto-transf">Monto transferido ($)</label>
+              <input id="monto-transf" type="number" min="0.01" step="0.01" inputmode="decimal" aria-describedby="clave-ayuda clave-error">
+            </div>
+            <div class="campo">
+              <label for="banco">Banco de donde sale</label>
+              <select id="banco" aria-describedby="clave-error"><option value="">Elige el banco…</option></select>
+            </div>
+          </div>
+          <div class="nota" id="clave-ayuda">Viene en el comprobante de tu cliente, igual que el monto. Ejemplo: EJEMPLO1234567890. Cada clave sirve para un solo pago.</div>
+          <div class="aviso mal" id="clave-error" role="alert"></div>
+          <div class="aviso" id="cobro-resumen" aria-live="polite"></div>
+        </div>
+
+        <div class="accion-fija">
+          <div class="aviso" id="aviso" role="status"></div>
+          <p class="total" aria-live="polite">Total <b class="monto" id="c-total">$0</b></p>
+          <button class="btn btn-navy" id="apartar" type="submit" disabled>Apartar</button>
+        </div>
       </form>
     </div>
   </section>
 
-  <section class="panel">
-    <div class="fila" style="align-items:center">
-      <h2 style="flex:1;margin:0">Pedidos</h2>
-      <button class="boton chico" id="actualizar" type="button">Actualizar</button>
+  <section class="panel" id="lista">
+    <div class="encabezado">
+      <h2>Pedidos</h2>
+      <button class="btn btn-ghost btn-chico" id="actualizar" type="button">Actualizar</button>
     </div>
     <div class="aviso" id="aviso-lista" role="status"></div>
     <div id="recibo" hidden aria-live="polite">
       <p id="recibo-texto"></p>
-      <button class="boton chico" id="recibo-imprimir" type="button">Imprimir comprobante</button>
-      <a class="boton chico wa" id="recibo-wa" target="_blank" rel="noopener">WhatsApp: mandar recibo</a>
+      <div class="fila">
+        <button class="btn btn-ghost btn-chico" id="recibo-imprimir" type="button">Imprimir comprobante</button>
+        <a class="btn btn-wa-solid btn-chico" id="recibo-wa" target="_blank" rel="noopener">WhatsApp: mandar recibo</a>
+      </div>
       <p class="nota" id="recibo-cajon"></p>
       <div class="aviso" id="recibo-impresion" role="status"></div>
     </div>
-    <div class="aviso error" id="aviso-red" role="status"></div>
-    <button class="boton" id="recuperar-movimiento" type="button" hidden>Reintentar movimiento pendiente</button>
-    <label for="buscar-pedido">Buscar pedido</label>
-    <input type="search" id="buscar-pedido" autocomplete="off" placeholder="Busca por folio, nombre o teléfono">
+    <div class="aviso mal" id="aviso-red" role="status"></div>
+    <button class="btn btn-navy" id="recuperar-movimiento" type="button" hidden>Reintentar movimiento pendiente</button>
+    <div class="campo">
+      <label for="buscar-pedido">Buscar pedido</label>
+      <input type="search" id="buscar-pedido" autocomplete="off" placeholder="Busca por folio, nombre o teléfono">
+    </div>
     <div id="buscado" aria-live="polite"></div>
     <h3>Apartados</h3>
     <div id="lista-apartados"></div>
@@ -230,92 +283,120 @@
   </section>
 </main>
 
-<dialog id="dlg-cancelar" aria-labelledby="dlg-cancelar-titulo">
-  <h2 id="dlg-cancelar-titulo">¿Cancelar el apartado?</h2>
-  <p id="dlg-cancelar-texto"></p>
-  <div class="botones">
-    <button class="boton rojo" id="dlg-cancelar-si" type="button">Sí, cancelar apartado</button>
-    <button class="boton" id="dlg-cancelar-no" type="button" autofocus>No, regresar</button>
+<dialog class="hoja" id="dlg-cancelar" aria-labelledby="dlg-cancelar-titulo">
+  <div class="hoja-cabeza"><h2 id="dlg-cancelar-titulo">¿Cancelar el apartado?</h2></div>
+  <div class="hoja-cuerpo"><p id="dlg-cancelar-texto"></p></div>
+  <div class="hoja-pie">
+    <button class="btn btn-rojo" id="dlg-cancelar-si" type="button">Sí, cancelar apartado</button>
+    <button class="btn btn-ghost" id="dlg-cancelar-no" type="button" autofocus>No, regresar</button>
   </div>
 </dialog>
 
-<dialog id="dlg-resolver" aria-labelledby="dlg-resolver-titulo">
-  <h2 id="dlg-resolver-titulo">¿Marcar como resuelto?</h2>
-  <p id="dlg-resolver-texto"></p>
-  <div class="botones">
-    <button class="boton rojo" id="dlg-resolver-si" type="button">Sí, yo lo devuelvo</button>
-    <button class="boton" id="dlg-resolver-no" type="button" autofocus>No, regresar</button>
+<dialog class="hoja" id="dlg-resolver" aria-labelledby="dlg-resolver-titulo">
+  <div class="hoja-cabeza"><h2 id="dlg-resolver-titulo">¿Marcar como resuelto?</h2></div>
+  <div class="hoja-cuerpo"><p id="dlg-resolver-texto"></p></div>
+  <div class="hoja-pie">
+    <button class="btn btn-navy" id="dlg-resolver-si" type="button">Sí, yo lo devuelvo</button>
+    <button class="btn btn-ghost" id="dlg-resolver-no" type="button" autofocus>No, regresar</button>
   </div>
 </dialog>
 
-<dialog id="dlg-rechazar" aria-labelledby="dlg-rechazar-titulo">
-  <h2 id="dlg-rechazar-titulo">Rechazar el pago reportado</h2>
-  <p id="dlg-rechazar-texto"></p>
-  <label for="rechazar-motivo">¿Por qué? Quien lo mandó lo verá.</label>
-  <input id="rechazar-motivo" maxlength="140" autocomplete="off" placeholder="Ejemplo: no nos llegó ese dinero">
-  <div class="aviso error" id="rechazar-aviso" role="alert"></div>
-  <div class="botones">
-    <button class="boton rojo" id="rechazar-si" type="button">Rechazar pago</button>
-    <button class="boton" id="rechazar-no" type="button">No, regresar</button>
+<dialog class="hoja" id="dlg-rechazar" aria-labelledby="dlg-rechazar-titulo">
+  <div class="hoja-cabeza"><h2 id="dlg-rechazar-titulo">Rechazar el pago reportado</h2></div>
+  <div class="hoja-cuerpo">
+    <p id="dlg-rechazar-texto"></p>
+    <div class="campo">
+      <label for="rechazar-motivo">¿Por qué? Quien lo mandó lo verá.</label>
+      <input id="rechazar-motivo" maxlength="140" autocomplete="off" placeholder="Ejemplo: no nos llegó ese dinero">
+    </div>
+    <div class="aviso mal" id="rechazar-aviso" role="alert"></div>
+  </div>
+  <div class="hoja-pie">
+    <button class="btn btn-rojo" id="rechazar-si" type="button">Rechazar pago</button>
+    <button class="btn btn-ghost" id="rechazar-no" type="button">No, regresar</button>
   </div>
 </dialog>
 
-<dialog id="dlg-validar" aria-labelledby="dlg-validar-titulo">
-  <h2 id="dlg-validar-titulo">Validar entrega</h2>
-  <p id="dlg-validar-texto"></p>
+<dialog class="hoja" id="dlg-validar" aria-labelledby="dlg-validar-titulo">
+  <div class="hoja-cabeza"><h2 id="dlg-validar-titulo">Validar entrega</h2></div>
   <form id="form-validar" novalidate autocomplete="off">
-    <label for="validar-clave">Escanea el QR del ticket o escribe su clave de 6 dígitos</label>
-    <input id="validar-clave" autocomplete="off" inputmode="text" placeholder="Escanea o escribe la clave">
-    <button class="boton chico" id="validar-camara" type="button">Escanear con la cámara</button>
-    <div id="validar-visor" hidden style="width:100%;min-height:240px"></div>
-    <label for="validar-telefono">Sin ticket: últimos 4 dígitos del teléfono</label>
-    <input id="validar-telefono" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Pídele su nombre y esos 4 dígitos">
-    <div class="aviso" id="validar-aviso" role="status"></div>
-    <div class="botones">
-      <button class="boton relleno" id="validar-guardar" type="submit">Validar</button>
-      <button class="boton" id="validar-cerrar" type="button">Cerrar</button>
+    <div class="hoja-cuerpo">
+      <p id="dlg-validar-texto"></p>
+      <div class="campo">
+        <label for="validar-clave">Escanea el QR del ticket o escribe su clave de 6 dígitos</label>
+        <input id="validar-clave" autocomplete="off" inputmode="text" placeholder="Escanea o escribe la clave">
+      </div>
+      <button class="btn btn-ghost" id="validar-camara" type="button">Escanear con la cámara</button>
+      <div id="validar-visor" hidden style="width:100%;min-height:240px"></div>
+      <div class="campo">
+        <label for="validar-telefono">Sin ticket: últimos 4 dígitos del teléfono</label>
+        <input id="validar-telefono" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Pídele su nombre y esos 4 dígitos">
+      </div>
+      <div class="aviso" id="validar-aviso" role="status"></div>
+    </div>
+    <div class="hoja-pie">
+      <button class="btn btn-navy" id="validar-guardar" type="submit">Validar</button>
+      <button class="btn btn-ghost" id="validar-cerrar" type="button">Cerrar</button>
     </div>
   </form>
 </dialog>
 
-<dialog id="dlg-mover" aria-labelledby="dlg-mover-titulo">
-  <h2 id="dlg-mover-titulo"></h2>
-  <p id="dlg-mover-resumen"></p>
+<dialog class="hoja" id="dlg-mover" aria-labelledby="dlg-mover-titulo">
+  <div class="hoja-cabeza"><h2 id="dlg-mover-titulo"></h2></div>
   <form id="form-mover" novalidate>
-    <div id="mover-pieza">
-      <label for="mover-codigo">Código de la pieza</label>
-      <input id="mover-codigo" autocomplete="off">
-      <label for="mover-cantidad">Cantidad</label>
-      <input id="mover-cantidad" type="number" min="1" max="999" step="1" value="1">
-    </div>
-    <div id="mover-abono">
-      <div id="mover-importe-bloque">
-        <label for="mover-importe">Abono recibido ($)</label>
-        <input id="mover-importe" type="number" min="0.01" step="0.01" inputmode="decimal">
-        <button class="boton chico" id="mover-todo" type="button"></button>
+    <div class="hoja-cuerpo">
+      <p id="dlg-mover-resumen"></p>
+      <div id="mover-pieza" class="bloque">
+        <div class="campo">
+          <label for="mover-codigo">Código de la pieza</label>
+          <input id="mover-codigo" autocomplete="off">
+        </div>
+        <div class="campo">
+          <label for="mover-cantidad">Cantidad</label>
+          <input id="mover-cantidad" type="number" min="1" max="999" step="1" value="1">
+        </div>
       </div>
-      <label for="mover-forma">Forma de pago</label>
-      <select id="mover-forma"><option value="transferencia">Transferencia</option><option value="tarjeta">Tarjeta</option><option value="efectivo">Efectivo</option></select>
-      <div id="mover-transf" class="transferencia">
-        <label for="mover-comprobante">Foto del comprobante (llena la clave, el monto y el banco)</label>
-        <input id="mover-comprobante" type="file" accept="image/*" aria-describedby="mover-comprobante-aviso">
-        <div class="nota" id="mover-comprobante-aviso" role="status"></div>
-        <label for="mover-clave">Clave de rastreo</label>
-        <input id="mover-clave" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" aria-describedby="mover-ayuda mover-clave-error">
-        <label for="mover-monto">Monto transferido ($)</label>
-        <input id="mover-monto" type="number" min="0.01" step="0.01" inputmode="decimal" aria-describedby="mover-ayuda mover-clave-error">
-        <label for="mover-banco">Banco de donde sale</label>
-        <select id="mover-banco" aria-describedby="mover-clave-error"><option value="">Elige el banco…</option></select>
-        <p class="nota" id="mover-ayuda">Viene en el comprobante de tu cliente, igual que el monto. Ejemplo: EJEMPLO1234567890. Cada clave sirve para un solo pago.</p>
-        <div class="aviso error" id="mover-clave-error" role="alert"></div>
-        <div class="nota" id="mover-cobro" aria-live="polite"></div>
+      <div id="mover-abono" class="bloque">
+        <div id="mover-importe-bloque" class="campo">
+          <label for="mover-importe">Abono recibido ($)</label>
+          <input id="mover-importe" type="number" min="0.01" step="0.01" inputmode="decimal">
+          <button class="btn btn-ghost btn-chico" id="mover-todo" type="button"></button>
+        </div>
+        <div class="campo">
+          <label for="mover-forma">Forma de pago</label>
+          <select id="mover-forma"><option value="transferencia">Transferencia</option><option value="tarjeta">Tarjeta</option><option value="efectivo">Efectivo</option></select>
+        </div>
+        <div id="mover-transf" class="transferencia bloque">
+          <div class="campo">
+            <label for="mover-comprobante">Foto del comprobante (llena la clave, el monto y el banco)</label>
+            <input id="mover-comprobante" type="file" accept="image/*" aria-describedby="mover-comprobante-aviso">
+            <div class="nota" id="mover-comprobante-aviso" role="status"></div>
+          </div>
+          <div class="campo">
+            <label for="mover-clave">Clave de rastreo</label>
+            <input id="mover-clave" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" aria-describedby="mover-ayuda mover-clave-error">
+          </div>
+          <div class="par">
+            <div class="campo">
+              <label for="mover-monto">Monto transferido ($)</label>
+              <input id="mover-monto" type="number" min="0.01" step="0.01" inputmode="decimal" aria-describedby="mover-ayuda mover-clave-error">
+            </div>
+            <div class="campo">
+              <label for="mover-banco">Banco de donde sale</label>
+              <select id="mover-banco" aria-describedby="mover-clave-error"><option value="">Elige el banco…</option></select>
+            </div>
+          </div>
+          <p class="nota" id="mover-ayuda">Viene en el comprobante de tu cliente, igual que el monto. Ejemplo: EJEMPLO1234567890. Cada clave sirve para un solo pago.</p>
+          <div class="aviso mal" id="mover-clave-error" role="alert"></div>
+          <div class="aviso" id="mover-cobro" aria-live="polite"></div>
+        </div>
+        <p class="nota">Se registra en la caja elegida arriba. En efectivo, el cajón se abre solo si la impresora está lista; si no, ábrelo desde /caja.</p>
       </div>
-      <p class="nota">Se registra en la caja elegida arriba. En efectivo, el cajón se abre solo si la impresora está lista; si no, ábrelo desde /caja.</p>
+      <div class="aviso" id="mover-aviso" role="status"></div>
     </div>
-    <div class="aviso" id="mover-aviso" role="status"></div>
-    <div class="botones">
-      <button class="boton relleno" id="mover-guardar" type="submit">Guardar</button>
-      <button class="boton" id="mover-cerrar" type="button">Cerrar</button>
+    <div class="hoja-pie">
+      <button class="btn btn-navy" id="mover-guardar" type="submit">Guardar</button>
+      <button class="btn btn-ghost" id="mover-cerrar" type="button">Cerrar</button>
     </div>
   </form>
 </dialog>
@@ -326,13 +407,14 @@ import { codigoDeDigitos } from '/code128.js';
 import { reconectarImpresora, conectarImpresora, impresoraLista, imprimirApartado, abrirCajon, soltarImpresora, explicarErrorUsb, errorImpresora, enPractica, MENSAJE_PRACTICA } from '/impresora.js';
 
 const $ = (id) => document.getElementById(id);
+if (/[?&]folio=\d/.test(location.search)) document.querySelector('main').classList.add('con-folio');
 // Nombres, clientes y guías los escribe una persona: texto, nunca HTML.
 const escapar = (texto) => String(texto ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 const pesos = (centavos) => `$${(centavos / 100).toLocaleString('es-MX', { minimumFractionDigits: centavos % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 const ZONA = 'America/Mexico_City';
 const fecha = (iso) => new Date(iso).toLocaleDateString('es-MX', { timeZone: ZONA, day: 'numeric', month: 'long', year: 'numeric' });
 const dia = (instante) => new Date(instante).toLocaleDateString('en-CA', { timeZone: ZONA });
-const decir = (id, texto, clase = '') => { $(id).textContent = texto; $(id).className = `aviso ${clase}`.trim(); };
+const decir = (id, texto, clase = '') => { $(id).textContent = texto; $(id).className = `aviso ${clase === 'error' ? 'mal' : clase}`.trim(); };
 const centavos = (campo) => Math.round(Number($(campo).value || 0) * 100);
 /** Clave y monto del comprobante contra lo que se cobra por transferencia (#593): el mismo chequeo que hace el servidor. */
 function leerTransferencia(claveId, montoId, debido, bancoId) {
@@ -543,8 +625,8 @@ function validar() {
   const c = calcular();
   $('cobro-resumen').textContent = textoCobro(c);
   $('apartar').disabled = enviando || !!c.motivo;
-  if (!enviando && c.motivo && piezas.length) decir('aviso', c.motivo);
-  else if (!enviando && !$('aviso').classList.contains('error')) decir('aviso', '');
+  if (!enviando && c.motivo && piezas.length) decir('aviso', c.motivo, 'ojo');
+  else if (!enviando && !$('aviso').classList.contains('mal')) decir('aviso', '');
 }
 // Con transferencia no se captura el anticipo: se pide lo del comprobante y de ahí sale el importe (#875).
 const mostrarTransferencia = () => {
@@ -564,7 +646,7 @@ for (const r of document.querySelectorAll('input[name="aqui"]')) r.addEventListe
   mostrarTransferencia();
   pintar();
 });
-const quitarError = () => { if ($('aviso').classList.contains('error')) decir('aviso', ''); };
+const quitarError = () => { if ($('aviso').classList.contains('mal')) decir('aviso', ''); };
 
 /* ---------- mensajes de WhatsApp ---------- */
 
@@ -777,7 +859,7 @@ const COMO_SE_VALIDO = { qr: 'el QR del ticket', clave: 'la clave del ticket', t
 // #1161: con un pago reportado por revisar tampoco: primero se registra o se rechaza (409 en el servidor).
 const puedeCancelar = (p) => !p.en_linea && !p.reporte;
 const botonReembolsar = (p) => ['por_confirmar', 'aplicado'].includes(p.en_linea?.estado) && p.estado === 'apartado' && esDueno
-  ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar y reembolsar</button>` : '';
+  ? `<button class="btn btn-chico btn-rojo" type="button" data-cancelar="${p.folio}">Cancelar y reembolsar</button>` : '';
 const pagoSinAplicar = (p) => !!p.en_linea && p.en_linea.estado !== 'aplicado';   // no se cobra ni se abona hasta que se confirme (409 en el servidor)
 function enLineaHtml(p) {
   const e = p.en_linea;
@@ -806,7 +888,7 @@ function reporteHtml(p) {
   return `<div class="reporte"><b>${escapar(r.revendedora)} ${r.por_whatsapp ? 'dice que ya pagó (por WhatsApp)' : r.desde_portal ? 'dice que ya pagó (desde el portal)' : 'dice que su cliente ya pagó'}.</b> ${datos || 'Sin clave'}${foto}. ${BANXICO_REPORTE[r.cep_estado] ?? 'Revisa que el dinero haya llegado, luego regístralo o recházalo.'}</div>`;
 }
 const botonesReporte = (p) => p.reporte
-  ? `<button class="boton chico relleno" type="button" data-registrar="${p.folio}">Registrar pago</button><button class="boton chico rojo" type="button" data-rechazar="${p.folio}">Rechazar</button>` : '';
+  ? `<button class="btn btn-chico btn-navy" type="button" data-registrar="${p.folio}">Registrar pago</button><button class="btn btn-chico btn-rojo" type="button" data-rechazar="${p.folio}">Rechazar</button>` : '';
 
 // #800: dónde se recoge y dónde está cada pieza. Solo de lo que sigue por entregar.
 function ubicacionHtml(p) {
@@ -835,7 +917,7 @@ function filaPedido(p, { botones, vence, saldo = false }) {
     <div class="cabeza"><span class="folio">P-${p.folio}</span><span><b>${escapar(p.cliente)}</b> · ${escapar(p.telefono)}</span></div>
     <div class="piezas">${escapar(piezasDe(p))}</div>
     ${ubicacionHtml(p)}
-    <div>${saldo ? `Saldo ${pesos(p.saldo)}` : p.estado === 'apartado' ? `Pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))} · Falta ${pesos(p.faltante)}` : p.estado === 'vendido' && p.entrega === 'envio' ? `Liquidado · Falta $0 · Total ${pesos(totalDe(p))}` : `Saldo ${pesos(p.saldo)}`} · ${p.entrega === 'envio' ? 'Envío' : 'Tienda'} · ${vendedoraDe(p)}</div>
+    <div class="dinero">${saldo ? `Saldo ${pesos(p.saldo)}` : p.estado === 'apartado' ? `Pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))} · Falta ${pesos(p.faltante)}` : p.estado === 'vendido' && p.entrega === 'envio' ? `Liquidado · Falta $0 · Total ${pesos(totalDe(p))}` : `Saldo ${pesos(p.saldo)}`}<span> · ${p.entrega === 'envio' ? 'Envío' : 'Tienda'} · ${vendedoraDe(p)}</span></div>
     ${vence}
     ${reporteHtml(p)}
     ${avisosHtml(p)}
@@ -845,10 +927,10 @@ function filaPedido(p, { botones, vence, saldo = false }) {
 }
 // #1253: lo que no salió solo al cliente (pasaron 24 h desde que escribió, o Meta lo rechazó): la tienda le escribe.
 const AVISOS = { recordatorio: 'el recordatorio', listo: '«ya está listo»', pago_confirmado: '«pago confirmado»', pago_rechazado: 'el rechazo de su pago', pago_revision: 'que su pago está en revisión' };
-const avisosHtml = (p) => (p.avisos ?? []).map((a) => `<div class="aviso error">No le llegó ${AVISOS[a.tipo] ?? 'un aviso'}: escríbele. `
+const avisosHtml = (p) => (p.avisos ?? []).map((a) => `<div class="aviso ojo">No le llegó ${AVISOS[a.tipo] ?? 'un aviso'}: escríbele. `
   // El recordatorio de un apartado para recoger ya tiene su botón «WhatsApp: recordar», con las cifras al día.
   + `${a.tipo === 'recordatorio' && p.entrega === 'tienda' ? '' : botonWa(p, a.texto, 'WhatsApp: escribirle')}</div>`).join('');
-const botonWa = (p, texto, etiqueta) => `<a class="boton chico wa" target="_blank" rel="noopener" href="${enlaceWhatsApp(p.telefono, texto)}">${etiqueta}</a>`;
+const botonWa = (p, texto, etiqueta) => `<a class="btn btn-chico btn-wa-solid" target="_blank" rel="noopener" href="${enlaceWhatsApp(p.telefono, texto)}">${etiqueta}</a>`;
 
 /* #1161: un folio que ya no está en la lista (vendido, vencido o cancelado sin saldo) se pide al servidor y se ve de solo lectura. */
 const ESTADOS = { apartado: 'Apartado', vendido: 'Vendido', cancelado: 'Cancelado', vencido: 'Vencido' };
@@ -858,8 +940,8 @@ function ajenoHtml(p) {
     <div class="cabeza"><span class="folio">P-${p.folio}</span><span><b>${escapar(p.cliente)}</b></span></div>
     <div class="piezas">${escapar(piezasDe(p))}</div>
     <div><b>Apartado de otra tienda: se recoge en ${escapar(p.recoge_en_nombre)}.</b> Aquí solo se recibe el abono, en tu caja.</div>
-    <div>Pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))} · Falta ${pesos(p.faltante)} · Vence el ${fecha(p.vence_en)}</div>
-    ${p.faltante > 0 ? `<div class="botones"><button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button></div>` : ''}
+    <div class="dinero">Pagado ${pesos(p.saldo)} de ${pesos(totalDe(p))} · Falta ${pesos(p.faltante)} · Vence el ${fecha(p.vence_en)}</div>
+    ${p.faltante > 0 ? `<div class="botones"><button class="btn btn-chico btn-navy" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button></div>` : ''}
   </div>`;
 }
 function pedidoBuscadoHtml(p) {
@@ -890,16 +972,16 @@ async function buscarFolio(busca, hayResultados) {
   }
   if (folioBuscado !== folio) return;   // ya se busca otra cosa
   ajeno = otro;
-  $('buscado').innerHTML = !r ? `<p class="aviso error">Sin red: no se pudo buscar P-${folio}.</p>`
+  $('buscado').innerHTML = !r ? `<p class="aviso mal">Sin red: no se pudo buscar P-${folio}.</p>`
     : otro ? ajenoHtml(otro)
     : r.ok && cuerpo.pedido ? pedidoBuscadoHtml(cuerpo.pedido)
-    : `<p class="aviso error">${escapar(r.status === 404 ? `No existe el pedido P-${folio}.` : cuerpo.error ?? `No se pudo leer P-${folio}.`)}</p>`;
+    : `<p class="aviso mal">${escapar(r.status === 404 ? `No existe el pedido P-${folio}.` : cuerpo.error ?? `No se pudo leer P-${folio}.`)}</p>`;
 }
 
 var miTienda;   // la tienda de esta terminal; la pone /api/yo
 // #1259: un botón por pieza que está en esta tienda (gerencia: todas). La compra en línea usa el de Avisos y reembolsa.
 const botonesFalta = (p) => (!miTienda || p.en_linea || p.liquidado_en ? [] : p.lineas.filter((l) => !l.en_camino && (esDueno || l.tienda === miTienda)))
-  .map((l) => `<button class="boton chico" type="button" data-falta="${p.folio}" data-producto="${escapar(l.producto_id)}">No la encuentro${p.lineas.length > 1 ? `: ${escapar(l.nombre)}` : ''}</button>`).join('');
+  .map((l) => `<button class="btn btn-chico btn-ghost" type="button" data-falta="${p.folio}" data-producto="${escapar(l.producto_id)}">No la encuentro${p.lineas.length > 1 ? `: ${escapar(l.nombre)}` : ''}</button>`).join('');
 
 function pintarLista() {
   const ahora = Date.now();
@@ -922,14 +1004,14 @@ function pintarLista() {
         + (p.faltante <= 0 && !vencido ? `<div><b>Pagado completo: entrégalo en la caja con P-${p.folio}</b></div>` : ''),
       botones: (sinAplicar ? '' : botonWa(p, mensajeRecordar(p), 'WhatsApp: recordar')
         + (p.lista_para_entregar && p.lineas.some((l) => l.desde_nombre) ? botonWa(p, mensajeLista(p), 'WhatsApp: ya llegó a la tienda') : '')
-        + (p.en_linea ? `<button class="boton chico relleno" type="button" data-validar="${p.folio}">Validar entrega</button>` : '')
-        + ((vencido && !p.reporte) || p.faltante <= 0 ? '' : `<button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>`)
-        + (puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''))
+        + (p.en_linea ? `<button class="btn btn-chico btn-navy" type="button" data-validar="${p.folio}">Validar entrega</button>` : '')
+        + ((vencido && !p.reporte) || p.faltante <= 0 ? '' : `<button class="btn btn-chico ${p.reporte ? 'btn-ghost' : 'btn-navy'}" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>`)
+        + (puedeCancelar(p) ? `<button class="btn btn-chico btn-rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''))
         + botonReembolsar(p) + botonesFalta(p),
     });
   }).join('') || vacio('No hay apartados.');
   const sinAviso = [...apartados, ...enviosVistos].filter((p) => p.avisos?.length).map((p) => `P-${p.folio}`);
-  if (sinAviso.length) $('lista-apartados').insertAdjacentHTML('afterbegin', `<p class="aviso error">Sin aviso automático, escríbeles: ${sinAviso.join(', ')}.</p>`);
+  if (sinAviso.length) $('lista-apartados').insertAdjacentHTML('afterbegin', `<p class="aviso ojo">Sin aviso automático, escríbeles: ${sinAviso.join(', ')}.</p>`);
 
   const grupos = [...new Set(enviosVistos.map((p) => p.viernes_envio ?? ''))].sort();
   $('lista-envios').innerHTML = grupos.map((viernes) => `<h3>${viernes ? `Viernes ${fecha(viernes + 'T12:00:00-06:00')}` : 'Por liquidar · viernes pendiente'}</h3>`
@@ -940,13 +1022,13 @@ function pintarLista() {
       ? `<span class="aviso ok">Guía ${escapar(p.guia)} guardada.</span>` + botonWa(p, mensajeGuia(p), 'WhatsApp: avisar guía')
       : p.estado === 'apartado' ? botonReembolsar(p) + (pagoSinAplicar(p) ? '' : p.liquidado_en
         ? '<span>Cierra el pedido en /caja con su folio P-… para guardar la guía.</span>'
-        : `<button class="boton chico" type="button" data-mover="${p.folio}" data-tipo="pieza">Agregar pieza</button>
-           <button class="boton chico relleno" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>
-           ${puedeCancelar(p) ? `<button class="boton chico rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''}`) + botonesFalta(p)
+        : `<button class="btn btn-chico btn-ghost" type="button" data-mover="${p.folio}" data-tipo="pieza">Agregar pieza</button>
+           <button class="btn btn-chico ${p.reporte ? 'btn-ghost' : 'btn-navy'}" type="button" data-mover="${p.folio}" data-tipo="abono">Recibir abono</button>
+           ${puedeCancelar(p) ? `<button class="btn btn-chico btn-rojo" type="button" data-cancelar="${p.folio}">Cancelar apartado</button>` : ''}`) + botonesFalta(p)
         + (pagoSinAplicar(p) ? '' : botonWa(p, mensajeConfirmar(p), 'WhatsApp: confirmar'))
       : `<form class="guia" data-guia="${p.folio}">
            <input aria-label="Número de guía de P-${p.folio}" maxlength="60" placeholder="Número de guía" required>
-           <button class="boton chico relleno" type="submit">Guardar guía</button>
+           <button class="btn btn-chico btn-navy" type="submit">Guardar guía</button>
          </form>`,
   })).join('')).join('') || vacio('No hay pedidos por enviar.');
 
@@ -964,6 +1046,7 @@ function pintarLista() {
 }
 
 $('actualizar').addEventListener('click', cargarLista);
+$('aviso-lista').addEventListener('click', () => decir('aviso-lista', ''));
 setInterval(() => { if (document.visibilityState === 'visible' && !$('dlg-cancelar').open && !$('dlg-mover').open && !$('dlg-rechazar').open && !$('dlg-validar').open && !$('dlg-resolver').open) cargarLista(); }, 60000);
 $('buscar-pedido').addEventListener('input', pintarLista);
 
@@ -996,7 +1079,7 @@ async function cargarHistorial() {
     pintarHistorial();
   } catch {
     // Lo que ya se veía se queda: «Sin red» lo dice el aviso de la lista de arriba.
-    if (!historial) $('lista-historial').innerHTML = '<p class="aviso error">No se pudieron cargar los reembolsos. Toca «Actualizar».</p>';
+    if (!historial) $('lista-historial').innerHTML = '<p class="aviso mal">No se pudieron cargar los reembolsos. Toca «Actualizar».</p>';
   }
 }
 $('historial-reembolsos').addEventListener('toggle', () => { if ($('historial-reembolsos').open) cargarHistorial(); });
@@ -1010,7 +1093,7 @@ const reembolsoHtml = (r) => `<div class="pedido">
     <div class="cabeza"><span class="folio">P-${r.folio}</span><span><b>${escapar(r.cliente)}</b> · ${escapar(r.telefono)}</span></div>
     <div class="vence urgente"><b>Faltan por devolver ${pesos(r.importe)}</b></div>
     <div>Mercado Pago no aceptó el reembolso (${r.intentos} intentos desde el ${fecha(r.creado_en)}). La app lo intenta otra vez cada 6 horas: revisa que la cuenta tenga saldo.</div>
-    <div class="botones"><button class="boton chico rojo" type="button" data-resolver="${escapar(r.id)}">Marcar como resuelto</button></div>
+    <div class="botones"><button class="btn btn-chico btn-ghost" type="button" data-resolver="${escapar(r.id)}">Marcar como resuelto</button></div>
   </div>`;
 /** Con el mismo buscador que las demás listas; sin ninguno, la sección no se ve. */
 function pintarReembolsos() {
@@ -1077,7 +1160,7 @@ document.querySelector('main').addEventListener('toggle', async (e) => {
     if (!r.ok) throw new Error(cuerpo.error);
     ponerPagos(folio, pagosHtml(cuerpo.pedido.pagos ?? []));
   } catch {
-    ponerPagos(folio, '<p class="aviso error">Sin red: no se pudieron cargar los pagos.</p>');
+    ponerPagos(folio, '<p class="aviso mal">Sin red: no se pudieron cargar los pagos.</p>');
   }
 }, true);
 

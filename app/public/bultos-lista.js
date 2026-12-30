@@ -1,7 +1,7 @@
 /**
  * La lista de un bulto al recibirlo (#1081): un renglón por pieza idéntica, no por unidad.
  * Entra lo que trae `vista()` del servidor (`lineas`: producto_id, codigo, nombre, cantidad, recibida y, si se vendió en caja, `vendida`).
- * `estado`: 'ninguna' (rojo), 'algunas' (amarillo) o 'todas' (verde). Una vendida cuenta como recibida: ya no falta.
+ * `estado`: 'ninguna' (sin color: así empieza), 'algunas' (amarillo) o 'todas' (verde). Una vendida cuenta como recibida: ya no falta.
  */
 const ORDEN = { ninguna: 0, algunas: 1, todas: 2 };
 
