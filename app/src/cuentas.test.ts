@@ -351,3 +351,14 @@ test('#1076 /piso y confirmar-existencia: roles internos autorizados, externos f
   assert.equal(puede(usuario(['finanzas']), permiso('/api/piezas/uuid/confirmar-existencia', 'POST')), true);
   assert.equal(puede(usuario(['cajero']), permiso('/api/piezas/uuid/confirmar-existencia', 'POST')), false);
 });
+
+test('#1319 /cuentas: una solicitud que llega no vuelve a pintar las demás ni mueve «Aprobar»', () => {
+  const html = readFileSync('public/cuentas.html', 'utf8');
+  for (const lista of ['cancelaciones', 'cupones', 'descuentos']) {
+    assert.ok(html.includes(`pintarSolicitudes('${lista}', lista, `), lista);
+    assert.doesNotMatch(html, new RegExp(`getElementById\\('${lista}'\\)\\.innerHTML`), lista);
+  }
+  const pintar = html.slice(html.indexOf('function pintarSolicitudes'), html.indexOf('// La pestana cuenta'));
+  assert.match(pintar, /dataset\.firma === firma\) return ya\.get/, 'la tarjeta que no cambió conserva su nodo');
+  assert.match(pintar, /scrollBy\(0, ancla\.getBoundingClientRect\(\)\.top - antes\)/);
+});

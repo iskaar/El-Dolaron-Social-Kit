@@ -7,101 +7,101 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --amarillo:#FFD447; --linea:#dfe3ea; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #f4f6f9; color: #1a1f2b; font-family: system-ui, -apple-system, sans-serif; }
-  header { background: var(--azul); color: #fff; padding: 14px 20px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
-  header h1 { font-size: 18px; margin: 0; flex: 1; }
-  header a { color: var(--amarillo); font-size: 14px; }
-  main { padding: 20px; max-width: 900px; margin: 0 auto; }
-  .panel { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 16px; margin-bottom: 20px; }
-  .panel h2 { font-size: 15px; margin: 0 0 12px; }
-  /* #995: dos columnas (quién es | qué roles tiene) y debajo un renglón de controles que se acomoda solo.
-     Antes era una cuadrícula fija de 8 columnas con 9 hijos: el nombre se quedaba sin ancho y el correo salía letra por letra. */
-  .fila { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr); gap: 10px 16px; align-items: start;
-    padding: 14px 0; border-top: 1px solid var(--linea); }
-  .fila:first-of-type { border-top: 0; }
-  .fila.inactiva { opacity: .55; }
-  .quien { display: grid; gap: 6px; min-width: 0; }
-  .permisos { display: grid; gap: 6px; min-width: 0; font-size: 14px; }
-  .permisos small { color: #5b6478; font-size: 12px; }
-  .controles { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
-  .controles input[data-campo="pin"] { width: 130px; }
-  .controles input[data-campo="telefono"] { width: 180px; }
-  .correo { font-size: 13px; color: #5b6478; overflow-wrap: anywhere; }
-  .roles { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 14px; }
-  .roles label { display: flex; gap: 4px; align-items: center; }
-  .marca { display: flex; gap: 4px; align-items: center; font-size: 14px; }
-  input[type=text], input[type=email], input[type=password], input[type=tel] { width: 100%; padding: 8px 10px; border: 1px solid var(--linea); border-radius: 8px; font-size: 14px; }
-  select { padding: 8px 10px; border: 1px solid var(--linea); border-radius: 8px; font-size: 14px; background: #fff; max-width: 100%; }
-  button { border: 0; border-radius: 8px; padding: 9px 14px; font-size: 14px; font-weight: 600; cursor: pointer;
-    background: var(--azul); color: #fff; }
-  button.claro { background: #eef1f6; color: #1a1f2b; }
-  button.peligro { background: #fff; color: var(--rojo); border: 1px solid var(--rojo); }
-  /* Objetivos de toque de 44 px y foco visible (#1161, UX-12) */
-  input[type=text], input[type=email], input[type=password], input[type=tel], select, button { min-height: 44px; }
-  .roles label, .marca { min-height: 44px; }
-  .roles input[type=checkbox], .marca input[type=checkbox] { width: 22px; height: 22px; }
-  :is(a, button, input, select):focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; box-shadow: 0 0 0 1px var(--azul); }
-  .solicitud { border-top: 1px solid var(--linea); padding: 12px 0; display: grid; gap: 8px; }
-  .solicitud:first-of-type { border-top: 0; }
-  .justificacion { background: #f4f6f9; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
-  .acciones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .aviso { font-size: 13px; color: var(--rojo); min-height: 1em; }
-  .vacio { color: #5b6478; font-size: 14px; }
-  @media (max-width: 700px) {
-    .fila { grid-template-columns: 1fr; }
-    .controles select, .controles input[data-campo] { flex: 1 1 100%; width: 100%; }
+  .contenido { width:min(1200px,100%); overflow-anchor:none; }   /* el lugar de la lista lo cuida pintarSolicitudes */
+  .panel { display:grid; gap:12px; align-content:start; }
+  .por-aprobar { display:grid; gap:16px; }
+  @media (min-width:1000px) { .por-aprobar { grid-template-columns:repeat(3,minmax(0,1fr)); } }   /* cada lista crece en su columna y no empuja a las otras */
+  .correo { color:var(--ink-muted); font-size:.875rem; font-weight:400; overflow-wrap:anywhere; }
+  .vacio { padding:0; text-align:start; }
+  .solicitud { padding:14px 0; display:grid; gap:6px; border-top:1px solid var(--line); }
+  .solicitud:first-of-type { padding-top:0; border-top:0; }
+  .solicitud:last-of-type { padding-bottom:0; }
+  .solicitud .correo { display:block; }
+  .solicitud .junto { display:inline; }
+  .solicitud .estado { justify-self:start; white-space:normal; border-radius:var(--r-md); }
+  .justificacion { padding:8px 12px; border-radius:var(--r-md); background:var(--mist); overflow-wrap:anywhere; }
+  .acciones { margin-top:6px; display:flex; gap:12px; flex-wrap:wrap; align-items:end; }
+  .por-aprobar .acciones .btn { flex:1 1 120px; }
+  .acciones .aviso, .controles .aviso { flex:1 1 100%; }
+  /* #995: quién es | qué roles tiene, y debajo un renglón de controles que se acomoda solo. */
+  .fila { display:grid; grid-template-columns:minmax(200px,1fr) minmax(0,3fr); gap:12px 24px; align-items:start; padding:18px 0; border-top:1px solid var(--line); }
+  .fila:first-of-type { padding-top:0; border-top:0; }
+  .fila:last-of-type { padding-bottom:0; }
+  .quien { min-width:0; display:grid; gap:10px; }
+  .quien .estado { justify-self:start; display:none; }
+  .fila.inactiva .quien .estado { display:inline-flex; }
+  .fila.inactiva :is(.permisos,.controles) { color:var(--ink-muted); }
+  .permisos { min-width:0; display:grid; gap:0; }
+  .roles { flex:1 1 100%; min-width:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:0 16px; }
+  .roles label, .marca { min-height:44px; display:flex; gap:10px; align-items:center; line-height:1.25; }
+  .permisos .marca { margin-top:4px; padding-top:4px; border-top:1px solid var(--line); flex-wrap:wrap; }
+  .controles { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+  .controles .campo, .acciones .campo { flex:1 1 170px; }
+  .controles input[type=tel] { min-width:0; }
+  .controles .btn, .controles .marca, .acciones .marca { min-height:48px; }
+  @media (max-width:700px) {
+    .contenido { padding:12px; gap:12px; }
+    .por-aprobar { gap:12px; }
+    .panel { padding:14px; }
+    .panel:has(> div > .vacio) { gap:4px; }
+    .fila { grid-template-columns:minmax(0,1fr); }
+    .roles { grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 12px; }
+    .roles .largo { grid-column:1 / -1; }
+    .controles .campo, .acciones .campo { flex:1 1 calc(50% - 6px); }
+    .controles .btn, .acciones .btn { flex:1; }
   }
 </style>
 </head>
 <body>
-<header>
+<header class="cabecera">
   <h1>Cuentas</h1>
   <a href="/">← Inicio</a>
 </header>
-<main>
+<main class="contenido">
+  <div class="por-aprobar">
   <section class="panel">
     <h2 id="titulo-cancelaciones">Cancelaciones y devoluciones por aprobar</h2>
-    <div id="cancelaciones"></div>
+    <div id="cancelaciones"><p class="vacio">Cargando…</p></div>
   </section>
 
   <section class="panel">
     <h2 id="titulo-cupones">Cupones por aprobar</h2>
-    <div id="cupones"></div>
+    <div id="cupones"><p class="vacio">Cargando…</p></div>
   </section>
 
   <section class="panel">
     <h2 id="titulo-descuentos">Descuentos por aprobar</h2>
-    <div id="descuentos"></div>
+    <div id="descuentos"><p class="vacio">Cargando…</p></div>
   </section>
+  </div>
 
   <section class="panel">
     <h2 id="titulo-solicitudes">Solicitudes de acceso</h2>
-    <div id="solicitudes"></div>
+    <div id="solicitudes"><p class="vacio">Cargando…</p></div>
   </section>
 
   <section class="panel">
     <h2>Usuarios</h2>
-    <div id="usuarios"></div>
+    <div id="usuarios"><p class="vacio">Cargando…</p></div>
   </section>
 
   <section class="panel">
     <h2>Dar de alta a alguien</h2>
-    <p class="vacio" style="margin-top:0">Con su correo de Google. Entra la próxima vez que abra la página, sin pedir acceso.</p>
+    <p class="nota">Con su correo de Google. Entra la próxima vez que abra la página, sin pedir acceso.</p>
     <div class="fila" id="alta">
       <div class="quien">
-        <input type="email" data-campo="correo" placeholder="correo@gmail.com" aria-label="Correo de Google">
-        <input type="text" data-campo="nombre" placeholder="Nombre" aria-label="Nombre">
+        <label class="campo"><span class="etiqueta-campo">Correo de Google</span><input type="email" data-campo="correo" placeholder="correo@gmail.com" aria-label="Correo de Google"></label>
+        <label class="campo"><span class="etiqueta-campo">Nombre</span><input type="text" data-campo="nombre" aria-label="Nombre"></label>
       </div>
       <div class="permisos"><div class="roles"></div></div>
       <div class="controles">
-        <select data-campo="tienda" title="Tienda de la cuenta (obligatoria para la computadora de caja)" aria-label="Tienda"></select>
-        <input type="tel" data-campo="telefono" inputmode="numeric" maxlength="14" autocomplete="off" aria-label="Celular de la revendedora"
+        <label class="campo"><span class="etiqueta-campo">Tienda</span><select data-campo="tienda" title="Tienda de la cuenta (obligatoria para la computadora de caja)" aria-label="Tienda"></select></label>
+        <label class="campo"><span class="etiqueta-campo">Celular (revendedora)</span><input type="tel" data-campo="telefono" inputmode="numeric" maxlength="14" autocomplete="off" aria-label="Celular de la revendedora"
           title="Solo revendedora: celular de 10 dígitos con el que entra a vender.eldolaron.com (código por SMS). Se puede dejar vacío (#991)"
-          placeholder="Celular (revendedora)">
-        <button type="button" data-accion="alta">Dar de alta</button>
+          placeholder="10 dígitos"></label>
+        <button type="button" class="btn btn-navy" data-accion="alta">Dar de alta</button>
       </div>
     </div>
     <p class="aviso" id="aviso-alta"></p>
@@ -128,7 +128,7 @@ const opcionesTienda = (actual) => `<option value="">Sin tienda (cuenta como Sol
 const selectorTienda = (actual) => `<select data-campo="tienda" aria-label="Tienda" title="Tienda de la cuenta. La computadora de caja necesita una.">${opcionesTienda(actual)}</select>`;
 
 const casillas = (marcados) => ROLES.map((r) =>
-  `<label><input type="checkbox" value="${r}" ${marcados.includes(r) ? 'checked' : ''}>${NOMBRES[r] ?? r}</label>`).join('');
+  `<label${(NOMBRES[r] ?? r).length > 35 ? ' class="largo"' : ''}><input type="checkbox" value="${r}" ${marcados.includes(r) ? 'checked' : ''}>${NOMBRES[r] ?? r}</label>`).join('');
 const rolesDe = (nodo) => [...nodo.querySelectorAll('.roles input:checked')].map((c) => c.value);
 const fecha = (iso) => new Date(iso).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' });
 const pesos = (centavos) => (centavos / 100).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' });
@@ -138,6 +138,32 @@ const pesos = (centavos) => (centavos / 100).toLocaleString('es-MX', { style: 'c
 // asi un error a la vista no se borra solo.
 let cancelacionesPintadas = '';
 const erroresSolicitud = {};   // por id de solicitud (cancelaciones, cupones y descuentos)
+// Una solicitud que llega no mueve el botón que gerencia está por tocar: las tarjetas que siguen conservan su nodo
+// y la que está bajo el cursor (o la primera a la vista) se queda en su lugar de la pantalla.
+function pintarSolicitudes(id, lista, tarjeta) {
+  const caja = document.getElementById(id);
+  const ancla = document.querySelector('.solicitud:hover') ?? [...document.querySelectorAll('.solicitud')].find((n) => {
+    const q = n.getBoundingClientRect();
+    return q.bottom > 60 && q.top < innerHeight;
+  });
+  const antes = ancla?.getBoundingClientRect().top;
+  const ya = new Map([...caja.querySelectorAll('.solicitud')].map((n) => [n.dataset.id, n]));
+  const nodos = lista.map((s) => {
+    const firma = JSON.stringify(s);
+    if (ya.get(String(s.id))?.dataset.firma === firma) return ya.get(String(s.id));
+    const molde = document.createElement('template');
+    molde.innerHTML = tarjeta(s).trim();
+    molde.content.firstChild.dataset.firma = firma;
+    return molde.content.firstChild;
+  });
+  if (nodos.length === 0) caja.innerHTML = '<p class="vacio">Nada esperando.</p>';
+  else {
+    for (const n of [...caja.children]) if (!nodos.includes(n)) n.remove();
+    let sigue = caja.firstElementChild;
+    for (const n of nodos) { if (n === sigue) sigue = sigue.nextElementSibling; else caja.insertBefore(n, sigue); }
+  }
+  if (ancla?.isConnected) scrollBy(0, ancla.getBoundingClientRect().top - antes);
+}
 // La pestana cuenta lo que espera al dueno, aunque la tenga en segundo plano.
 const esperando = { cancelaciones: 0, cupones: 0, descuentos: 0 };
 const contar = () => {
@@ -158,22 +184,21 @@ async function cargarCancelaciones() {
   contar();
   document.getElementById('titulo-cancelaciones').textContent =
     `Cancelaciones y devoluciones por aprobar${lista.length ? ` (${lista.length})` : ''}`;
-  document.getElementById('cancelaciones').innerHTML = lista.length === 0
-    ? '<p class="vacio">Nada esperando.</p>'
-    : lista.map((s) => `
+  pintarSolicitudes('cancelaciones', lista, (s) => `
       <div class="solicitud" data-id="${escapar(s.id)}">
-        <div><b>${escapar(s.nombre || s.correo)}</b> <span class="correo">${escapar(s.correo)} · pidió ${fecha(s.creado_en)}</span>${s.en_cupon ? ' · <b>devolver en cupón una compra de más de 7 días</b>' : s.tipo === 'devolucion' ? ' · <b>devolver dinero de una pieza</b>' : ''}</div>
+        <div><b>${escapar(s.nombre || s.correo)}</b> <span class="correo">${escapar(s.correo)} · pidió ${fecha(s.creado_en)}</span></div>
+        ${s.en_cupon ? '<span class="estado">Devolver en cupón una compra de más de 7 días</span>' : s.tipo === 'devolucion' ? '<span class="estado">Devolver dinero de una pieza</span>' : ''}
         ${s.tipo === 'devolucion' ? `<div>${escapar(s.resumen ?? '')}</div>` : ''}
-        <div>Ticket <span class="correo">${escapar(String(s.venta_id ?? '').slice(0, 8))}</span> · <b>${s.total == null ? '—' : pesos(s.total)}</b>
+        <div>Ticket <span class="codigo">${escapar(String(s.venta_id ?? '').slice(0, 8))}</span> · <b>${s.total == null ? '—' : pesos(s.total)}</b>
           · vendido ${s.venta_creado_en ? fecha(s.venta_creado_en) : '—'}</div>
         ${s.tienda_nombre ? `<div>${escapar(s.tienda_nombre)} · ${escapar(s.caja || 'sin caja')}${s.por_devolver != null ? ` · devolvería <b>${pesos(s.por_devolver)}</b>` : ''}</div>` : ''}
         <div class="justificacion">${escapar(s.motivo)}</div>
         <div class="acciones">
-          <button type="button" data-accion="aprobar-cancelacion">Aprobar</button>
-          <button type="button" class="peligro" data-accion="rechazar-cancelacion">Rechazar</button>
-          <span class="aviso">${escapar(erroresSolicitud[s.id] ?? '')}</span>
+          <button type="button" class="btn btn-navy" data-accion="aprobar-cancelacion">Aprobar</button>
+          <button type="button" class="btn btn-rojo" data-accion="rechazar-cancelacion">Rechazar</button>
+          <span class="aviso mal" role="alert">${escapar(erroresSolicitud[s.id] ?? '')}</span>
         </div>
-      </div>`).join('');
+      </div>`);
 }
 
 // Cupones de Dolarones que pide la caja (#1241): al aprobar se emite y se imprime allá.
@@ -191,20 +216,18 @@ async function cargarCupones() {
   esperando.cupones = lista.length;
   contar();
   document.getElementById('titulo-cupones').textContent = `Cupones por aprobar${lista.length ? ` (${lista.length})` : ''}`;
-  document.getElementById('cupones').innerHTML = lista.length === 0
-    ? '<p class="vacio">Nada esperando.</p>'
-    : lista.map((s) => `
+  pintarSolicitudes('cupones', lista, (s) => `
       <div class="solicitud" data-id="${escapar(s.id)}">
         <div><b>${escapar(s.nombre || s.correo)}</b> pide un cupón de <b>${(s.importe / 100).toLocaleString('es-MX')} D</b>
           <span class="correo">${escapar(s.correo)} · pidió ${fecha(s.creado_en)}</span></div>
         <div>${escapar(s.tienda_nombre)} · ${escapar(s.caja)}</div>
         <div class="justificacion">${escapar(s.motivo)}</div>
         <div class="acciones">
-          <button type="button" data-accion="aprobar-cupon">Aprobar</button>
-          <button type="button" class="peligro" data-accion="rechazar-cupon">Rechazar</button>
-          <span class="aviso">${escapar(erroresSolicitud[s.id] ?? '')}</span>
+          <button type="button" class="btn btn-navy" data-accion="aprobar-cupon">Aprobar</button>
+          <button type="button" class="btn btn-rojo" data-accion="rechazar-cupon">Rechazar</button>
+          <span class="aviso mal" role="alert">${escapar(erroresSolicitud[s.id] ?? '')}</span>
         </div>
-      </div>`).join('');
+      </div>`);
 }
 
 // Descuentos que el cajero pide para el ticket en curso (Issue #119): mismo
@@ -224,9 +247,7 @@ async function cargarDescuentos() {
   contar();
   document.getElementById('titulo-descuentos').textContent =
     `Descuentos por aprobar${lista.length ? ` (${lista.length})` : ''}`;
-  document.getElementById('descuentos').innerHTML = lista.length === 0
-    ? '<p class="vacio">Nada esperando.</p>'
-    : lista.map((s) => {
+  pintarSolicitudes('descuentos', lista, (s) => {
       const cuanto = s.tipo === 'porcentaje' ? `${s.valor}% (${pesos(s.monto)})` : pesos(s.monto);
       return `
       <div class="solicitud" data-id="${escapar(s.id)}">
@@ -235,12 +256,12 @@ async function cargarDescuentos() {
         <div>Ticket ${pesos(s.subtotal)} → <b>${pesos(s.subtotal - s.monto)}</b></div>
         <div class="justificacion">${escapar(s.motivo)}</div>
         <div class="acciones">
-          <button type="button" data-accion="aprobar-descuento">Aprobar</button>
-          <button type="button" class="peligro" data-accion="rechazar-descuento">Rechazar</button>
-          <span class="aviso">${escapar(erroresSolicitud[s.id] ?? '')}</span>
+          <button type="button" class="btn btn-navy" data-accion="aprobar-descuento">Aprobar</button>
+          <button type="button" class="btn btn-rojo" data-accion="rechazar-descuento">Rechazar</button>
+          <span class="aviso mal" role="alert">${escapar(erroresSolicitud[s.id] ?? '')}</span>
         </div>
       </div>`;
-    }).join('');
+    });
 }
 
 // #1161: la tienda que dijo la persona al pedir acceso (sin-acceso.html); gerencia la puede cambiar antes de aprobar.
@@ -264,11 +285,11 @@ async function cargar() {
         <div class="justificacion">${escapar(s.justificacion)}</div>
         <div class="acciones">
           <div class="roles">${casillas(['cajero'])}</div>
-          ${selectorTienda(tiendaPedida(s))}
-          ${selectorCaja('', tiendaPedida(s))}
-          <button type="button" data-accion="aprobar">Aprobar</button>
-          <button type="button" class="peligro" data-accion="rechazar">Rechazar</button>
-          <span class="aviso"></span>
+          <label class="campo"><span class="etiqueta-campo">Tienda</span>${selectorTienda(tiendaPedida(s))}</label>
+          <label class="campo"><span class="etiqueta-campo">Caja del cajero</span>${selectorCaja('', tiendaPedida(s))}</label>
+          <button type="button" class="btn btn-navy" data-accion="aprobar">Aprobar</button>
+          <button type="button" class="btn btn-rojo" data-accion="rechazar">Rechazar</button>
+          <span class="aviso mal" role="alert"></span>
         </div>
       </div>`).join('');
 
@@ -276,23 +297,22 @@ async function cargar() {
     ? '<p class="vacio">Nadie todavía.</p>'
     : datos.usuarios.map((u) => `
       <div class="fila${u.activo ? '' : ' inactiva'}" data-correo="${escapar(u.correo)}">
-        <div class="quien"><input type="text" data-campo="nombre" value="${escapar(u.nombre)}" placeholder="Nombre" aria-label="Nombre">
-          <div class="correo">${escapar(u.correo)}</div></div>
+        <div class="quien"><label class="campo"><span class="etiqueta-campo">Nombre</span><input type="text" data-campo="nombre" value="${escapar(u.nombre)}" aria-label="Nombre"></label>
+          <div class="correo">${escapar(u.correo)}</div><span class="estado">Cuenta desactivada</span></div>
         <div class="permisos"><div class="roles">${casillas(u.roles)}</div>
-          <label class="marca"><input type="checkbox" data-campo="editar_inventario" ${u.editar_inventario ? 'checked' : ''}> Editar inventario</label>
-          <small>Capturista o FEP; gerencia siempre puede.</small></div>
+          <label class="marca"><input type="checkbox" data-campo="editar_inventario" ${u.editar_inventario ? 'checked' : ''}> Editar inventario <span class="nota">Capturista o FEP; gerencia siempre puede.</span></label></div>
         <div class="controles">
-          ${selectorTienda(u.tienda)}
-          ${selectorCaja(u.caja, u.tienda)}
-          <input type="password" data-campo="pin" inputmode="numeric" maxlength="6" autocomplete="new-password" aria-label="PIN de caja"
+          <label class="campo"><span class="etiqueta-campo">Tienda</span>${selectorTienda(u.tienda)}</label>
+          <label class="campo"><span class="etiqueta-campo">Caja del cajero</span>${selectorCaja(u.caja, u.tienda)}</label>
+          <label class="campo"><span class="etiqueta-campo">PIN de caja</span><input type="password" data-campo="pin" inputmode="numeric" maxlength="6" autocomplete="new-password" aria-label="PIN de caja"
             title="PIN de 6 dígitos para entrar en la computadora de caja (Issue #112)"
-            placeholder="${u.tiene_pin ? 'PIN ✓ cambiar' : 'PIN 6 dígitos'}">
-          <input type="tel" data-campo="telefono" inputmode="numeric" maxlength="14" autocomplete="off" value="${escapar(u.telefono ?? '')}" aria-label="Celular de la revendedora"
+            placeholder="${u.tiene_pin ? 'PIN ✓ cambiar' : 'PIN 6 dígitos'}"></label>
+          <label class="campo"><span class="etiqueta-campo">Celular (revendedora)</span><input type="tel" data-campo="telefono" inputmode="numeric" maxlength="14" autocomplete="off" value="${escapar(u.telefono ?? '')}" aria-label="Celular de la revendedora"
             title="Celular de 10 dígitos con el que la revendedora entra a vender.eldolaron.com (código por SMS). Vacío: no entra por SMS (#991)"
-            placeholder="Celular (revendedora)">
+            placeholder="10 dígitos"></label>
           <label class="marca"><input type="checkbox" data-campo="activo" ${u.activo ? 'checked' : ''}> Activo</label>
-          <button type="button" class="claro" data-accion="guardar">Guardar</button>
-          <span class="aviso"></span>
+          <button type="button" class="btn btn-ghost" data-accion="guardar">Guardar</button>
+          <span class="aviso" role="status"></span>
         </div>
       </div>`).join('');
 
@@ -300,13 +320,13 @@ async function cargar() {
   document.querySelector('#alta [data-campo="tienda"]').innerHTML = opcionesTienda('');
 }
 
+function decir(aviso, texto, bien) { aviso.textContent = texto; aviso.className = `aviso ${bien ? 'ok' : 'mal'}`; }
 async function guardar(cuerpo, aviso) {
   const respuesta = await fetch('/api/cuentas', {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo),
   });
   const datos = await respuesta.json();
-  aviso.textContent = respuesta.ok ? 'Guardado' : datos.error;
-  aviso.style.color = respuesta.ok ? '#2c7a3f' : '';
+  decir(aviso, respuesta.ok ? 'Guardado' : datos.error, respuesta.ok);
   return respuesta.ok;
 }
 
@@ -337,6 +357,7 @@ document.body.addEventListener('click', async (evento) => {
       return;
     }
     delete erroresSolicitud[nodo.dataset.id];
+    delete nodo.dataset.firma;   // si el servidor la sigue mandando, se vuelve a pintar con sus botones activos
     cancelacionesPintadas = '';
     cuponesPintados = '';
     descuentosPintados = '';
@@ -370,9 +391,7 @@ document.body.addEventListener('click', async (evento) => {
         method: 'PUT', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ correo: nodo.dataset.correo, pin: pin.value }),
       });
-      const aviso = nodo.querySelector('.aviso');
-      aviso.textContent = r.ok ? 'Guardado, con PIN nuevo' : (await r.json()).error;
-      aviso.style.color = r.ok ? '#2c7a3f' : '';
+      decir(nodo.querySelector('.aviso'), r.ok ? 'Guardado, con PIN nuevo' : (await r.json()).error, r.ok);
       if (r.ok) { pin.value = ''; pin.placeholder = 'PIN ✓ cambiar'; }
     }
   } else if (accion === 'alta') {
@@ -407,11 +426,12 @@ async function arrancar() {
   try {
     await cargar();
   } catch (error) {
-    const boton = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Reintentar' });
+    const boton = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-ghost btn-chico', textContent: 'Reintentar' });
     boton.addEventListener('click', arrancar);
-    const aviso = Object.assign(document.createElement('p'), { className: 'aviso', textContent: `No se pudieron cargar las cuentas: ${error.message === 'Failed to fetch' ? 'sin red' : error.message}. ` });
+    const aviso = Object.assign(document.createElement('p'), { className: 'aviso mal', textContent: `No se pudieron cargar las cuentas: ${/failed to fetch|load failed|networkerror/i.test(error.message) ? 'sin red' : error.message}. ` });
     aviso.append(boton);
     document.getElementById('usuarios').replaceChildren(aviso);
+    document.getElementById('solicitudes').innerHTML = '<p class="vacio">Sin datos.</p>';
   }
 }
 setInterval(() => { cargarCancelaciones(); cargarCupones(); cargarDescuentos(); }, 5000);
