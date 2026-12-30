@@ -28,6 +28,7 @@ Este archivo es la instrucción común para cualquier agente que trabaje en el r
   Excepción autorizada por Isaac el 27/12/2026 (Issue #1275): copia semanal de la base de datos. El Worker la exporta con la API de D1 (secreto `RESPALDO_TOKEN`) a un almacén R2 aparte que ninguna ruta HTTP lee, guarda las últimas ocho y avisa a gerencia si falla; además, `tools/respaldo_drive.py` corre cada semana en la PC de Isaac, con su sesión, y deja otra copia en su Drive. No ampliarlo sin nueva autorización.
   Excepción autorizada por Isaac el 11/12/2026: el bot de grupos de WhatsApp (`whatsapp-grupos/`) publica piezas del catálogo en grupos de WhatsApp desde la VM, con una sesión vinculada y una librería no oficial (Baileys). Corre con systemd y está deshabilitado hasta vincular un número dedicado. Solo envía; no guarda ni responde mensajes. No ampliarlo sin nueva autorización.
   Excepción autorizada por Isaac el 25/12/2026 (Issue #1222): la vista 3D de `/plano` usa three.js 0.185.1 (MIT), copiada en `app/public/vendor/` sin CDN ni paquete de npm; solo la carga esa pantalla, al pedir la vista 3D. No ampliarlo sin nueva autorización.
+  Excepción autorizada por Isaac el 30/12/2026 (Issue #1318): eldolaron.com carga el script de Mercado Pago (`https://sdk.mercadopago.com/js/v2`) solo al abrir el formulario de tarjeta. No ampliarlo sin nueva autorización.
 
 ## Dónde van los archivos
 

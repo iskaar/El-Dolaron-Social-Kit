@@ -125,7 +125,8 @@ test('comprar: crea el pedido en-linea, baja existencia, guarda el pago y devuel
   assert.equal(r.status, 201, JSON.stringify(r.cuerpo));
   assert.equal(r.cuerpo.url_pago, 'https://mp/pagar');
   assert.match(r.cuerpo.ticket, /^\/pedido\/[\w-]{43}$/);
-  assert.deepEqual(Object.keys(r.cuerpo).sort(), ['folio', 'ticket', 'url_pago']);
+  assert.deepEqual(Object.keys(r.cuerpo).sort(), ['folio', 'ticket', 'total', 'url_pago']);
+  assert.equal(r.cuerpo.total, 25000);
   const p = db.prepare('select vendedora, estado, saldo, vence_en, folio, cliente, telefono from pedidos where id = ?').get(ID) as Record<string, any>;
   assert.equal(p.vendedora, 'en-linea');
   assert.deepEqual([p.estado, p.saldo, p.cliente, p.telefono, p.folio], ['apartado', 0, 'Ana', '4441112222', r.cuerpo.folio]);

@@ -29,7 +29,9 @@ Hoy nadie puede pagarle a El Dolarón sin que una persona revise un comprobante.
 
 **Metas.** (a) Pagar el total con tarjeta de crédito, débito o saldo de Mercado Pago, sin cuenta. (b) Que el pago se registre solo, sin que nadie acepte un comprobante. (c) Que el cliente tenga un ticket con QR y que la tienda lo pueda validar. (d) Que una pieza faltante se reembolse sola y quede registrada.
 
-**No se hace (v1).** Apartado con tarjeta. Efectivo en OXXO, SPEI o meses sin intereses por Mercado Pago. Formulario de tarjeta dentro de nuestras páginas (nunca tocamos datos de tarjeta). Tarjetas guardadas. Gastar Dolarones en línea. Reembolsos por otros motivos desde la app (cambio de opinión, devolución) de un pedido ya entregado o enviado: los hace gerencia en el panel de Mercado Pago y la app solo se entera y avisa (antes de entregarlo, R21). Historial de compras del invitado.
+**No se hace (v1).** Apartado con tarjeta. Efectivo en OXXO, SPEI o meses sin intereses por Mercado Pago. Tarjetas guardadas. Gastar Dolarones en línea. Reembolsos por otros motivos desde la app (cambio de opinión, devolución) de un pedido ya entregado o enviado: los hace gerencia en el panel de Mercado Pago y la app solo se entera y avisa (antes de entregarlo, R21). Historial de compras del invitado.
+
+El formulario de tarjeta dentro de nuestras páginas quedaba fuera de la v1; #1318 lo abrió con autorización de Isaac del 30/12/2026, solo en eldolaron.com. La app sigue sin ver el número, el vencimiento ni el código: el formulario es de Mercado Pago y a la app solo le llega un token de un solo uso.
 
 **Sería un fracaso aunque «funcione».**
 
@@ -62,13 +64,13 @@ Hoy nadie puede pagarle a El Dolarón sin que una persona revise un comprobante.
 
 ### 6.1 El cliente
 
-0. **Dónde ocurre (#1316, Isaac 29/12/2026).** Quien compra en eldolaron.com se queda en eldolaron.com: la hoja, el formulario, «Pedidos por pagar» y el ticket son los de abajo, con los mismos módulos del portal (`apartar.js`, `pedidos-por-pagar.js` y `ticket-cliente.js`, copias idénticas que el CI compara) y la misma API. Solo sale a la página de Mercado Pago y regresa a `https://eldolaron.com/pedido/<clave>`. Lo prende `COMPRA_EN_SITIO` en `app/wrangler.jsonc`; sin ella, el sitio manda al portal como antes. Apartar con $100 por transferencia es de socios y sigue en el portal.
+0. **Dónde ocurre (#1316, Isaac 29/12/2026).** Quien compra en eldolaron.com se queda en eldolaron.com: la hoja, el formulario, «Pedidos por pagar» y el ticket son los de abajo, con los mismos módulos del portal (`apartar.js`, `pedidos-por-pagar.js` y `ticket-cliente.js`, copias idénticas que el CI compara) y la misma API. Para pagar sale a la página de Mercado Pago y regresa a `https://eldolaron.com/pedido/<clave>`, salvo que esté prendido el formulario dentro del sitio (#1318, 6.3). Lo prende `COMPRA_EN_SITIO` en `app/wrangler.jsonc`; sin ella, el sitio manda al portal como antes. Apartar con $100 por transferencia es de socios y sigue en el portal.
 1. En la ficha o el carrito toca «Comprar ya» y llega al **resumen** de siempre (piezas, total, recoger o envío). Debajo hay dos formas de cerrar:
    - **«Pagar $TOTAL con tarjeta»**: para cualquiera, con o sin sesión.
    - **«Apartar con $100 (transferencia)»**: solo socios, como hoy. Al invitado se le ofrece registrarse o WhatsApp, como hoy.
 2. Sin sesión, «Pagar con tarjeta» pide **nombre, correo y teléfono (10 dígitos)**, con el aviso de privacidad enlazado antes del botón. Con sesión, nombre y teléfono salen del socio y solo se pide el correo; el pedido es igual al de un invitado (ticket por enlace, no aparece en «Mis apartados»: ver sección 8). Si el pedido es con envío se pide además la **dirección** (calle y número, colonia, código postal, ciudad y estado) [PROPUESTA: hoy la dirección se pide por WhatsApp y el pedido no la guarda].
-3. Toca «Ir a pagar». Las piezas quedan fuera del catálogo y el navegador va a la página de **Mercado Pago**, que solo ofrece tarjeta de crédito, débito y saldo de Mercado Pago.
-4. Paga y regresa a **su ticket**, una página con enlace propio:
+3. Toca «Ir a pagar». Las piezas quedan fuera del catálogo y el navegador va a la página de **Mercado Pago**, que solo ofrece tarjeta de crédito, débito y saldo de Mercado Pago. **En eldolaron.com con la llave pública puesta (#1318)** el botón dice «Continuar»: la misma hoja enseña el formulario de tarjeta de Mercado Pago (Card Payment Brick; solo tarjeta, una exhibición), por el total que dice el servidor; el servidor cobra y la hoja enseña el resultado. Si el banco pide confirmar (3DS), se hace ahí mismo.
+4. Paga y regresa (o, en el sitio, pasa) a **su ticket**, una página con enlace propio:
 
 ```
 ┌──────────────────────────────────┐
@@ -111,6 +113,29 @@ Hoy nadie puede pagarle a El Dolarón sin que una persona revise un comprobante.
 5. **Envío:** al confirmarse, el paquete queda liquidado y entra a la lista de envíos del viernes como hoy; la dirección se ve en el pedido.
 6. **«No la encuentro»** quita la pieza del pedido, reembolsa su precio y avisa a gerencia con quién la reportó. La pieza **no** vuelve a la venta.
 7. Gerencia recibe aviso cuando: una pieza no aparece; un reembolso no se pudo hacer (por ejemplo, sin saldo en Mercado Pago); un pago llegó cuando su pedido ya había vencido; Mercado Pago reporta un reembolso hecho desde su panel o un contracargo; un pedido pagado lleva 7 días sin recogerse.
+
+### 6.3 El cobro dentro de eldolaron.com (#1318)
+
+`POST /api/en-linea/ticket/<clave>/pagar`, con la clave del ticket como única credencial. Tres cuerpos: `{token, medio, emisor?, dispositivo?}` cobra; `{pago}` pregunta cómo quedó después del reto del banco; `{pago, cerrar: true}` cierra un reto abandonado y dice cómo quedó. Monto, correo y referencia salen de D1.
+
+| Respuesta | Significa |
+| --- | --- |
+| 200 `aprobado` | El pago quedó registrado (`por_confirmar`). |
+| 200 `rechazado` + `mensaje` | No se cobró. |
+| 200 `reto` + `pago`, `reto: {url, creq}` | 3DS: el banco pide confirmar. |
+| 200 `pendiente` + `pago` | Al preguntar: el reto sigue abierto. |
+| 200 `revision` + `pago` | Cobrado o en revisión y no se pudo confirmar ni cerrar: no pagar otra vez. |
+| 200 `reembolsado` | Llegó tarde o duplicado y la app pidió su reembolso. |
+| 400 / 404 | Cuerpo inválido / no existe el ticket, el pago o la función. |
+| 409 `motivo: vencido` o `tope` | El pedido ya no espera pago, o ya tiene 6 pagos. |
+| 502 `motivo: sin_cobro` | Seguro que no se cobró. |
+| 504 `motivo: sin_respuesta` | No se sabe. |
+
+**No se sabe → repetir el mismo cuerpo.** Un 4xx o `sin_cobro` es «no se cobró». Cualquier otro 5xx o falla de red se resuelve mandando otra vez lo mismo: la llave de idempotencia es el SHA-256 de pedido y token, así que no cobra dos veces (y ese intento va en `metadata.intento`). Después de un «no se sabe», en las repeticiones solo un 200 es definitivo: un 4xx o `sin_cobro` ya no prueba que el primer envío no cobró.
+
+**Por qué se cierra lo que queda en revisión.** La página de Mercado Pago va con `binary_mode: true` (aprobado o rechazado, nada a medias). 3DS exige `binary_mode: false`, así que el todo o nada lo hace la app: un pago en `in_process`, o pendiente sin reto, se cancela (`PUT /v1/payments/<id>`). También se cierra un reto abierto antes de cobrar con otra tarjeta y antes de cancelar el pedido; si no, podría cobrarse cuando las piezas ya volvieron a la venta, o dos veces.
+
+**Prender y apagar.** Prende con la Public Key de la aplicación «El Dolaron» en `MP_LLAVE_PUBLICA` (`vars` de `app/wrangler.jsonc`; no es secreta), además de `COMPRA_EN_SITIO`. Vacía = apagado: la ruta responde 404 y el sitio vuelve a la página de Mercado Pago. El portal siempre va a la página de Mercado Pago.
 
 ## 7. Reglas
 

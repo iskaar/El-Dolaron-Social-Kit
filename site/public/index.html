@@ -986,7 +986,7 @@
             <select id="apartar-recoge" class="apartar-recoge"></select>
             <p class="nota sheet-note">Si tu pieza está en otra tienda, llega en 24 horas desde tu compra y te avisamos.</p>
           </div>
-          <p class="apartar-tarjeta-nota sheet-note" hidden>Con tarjeta pagas el total ahora, en la página de Mercado Pago. Mientras pagas te guardamos las piezas 30 minutos.</p>
+          <p class="apartar-tarjeta-nota sheet-note" hidden>Con tarjeta pagas el total ahora, con Mercado Pago. Mientras pagas te guardamos las piezas 30 minutos.</p>
           <!-- apartar.js escribe aquí lo del apartado con transferencia, que en el sitio nunca se muestra -->
           <div class="apartar-transferencia" hidden>
             <p class="apartar-apartas"></p>
@@ -1003,7 +1003,7 @@
         </form>
         <form class="apartar-contacto" hidden novalidate>
           <p class="cart-suma contacto-total"></p>
-          <p class="contacto-explica sheet-note">Vas a pagar en la página de Mercado Pago. Mientras pagas te guardamos las piezas 30 minutos; si no pagas a tiempo, vuelven al catálogo.</p>
+          <p class="contacto-explica sheet-note">Pagas con Mercado Pago. Mientras pagas te guardamos las piezas 30 minutos; si no pagas a tiempo, vuelven al catálogo.</p>
           <label for="contacto-nombre">Tu nombre</label>
           <input id="contacto-nombre" class="contacto-nombre" autocomplete="name" maxlength="80" required aria-describedby="contacto-nombre-error">
           <p id="contacto-nombre-error" class="apartar-error contacto-nombre-error" role="alert"></p>
@@ -1029,6 +1029,28 @@
             <button class="contacto-volver btn btn-ghost" type="button">Volver al resumen</button>
           </div>
         </form>
+        <!-- Cobro en la hoja (#1318): lo maneja pago-tarjeta.js. El formulario de la tarjeta y el reto del banco los dibuja Mercado Pago. -->
+        <div class="apartar-cobro" hidden>
+          <div class="cobro-tarjeta">
+            <p class="cart-suma cobro-total"></p>
+            <p class="cobro-carga sheet-note" role="status">Cargando el formulario de Mercado Pago…</p>
+            <p class="cobro-falla apartar-error" role="alert"></p>
+            <div id="cobro-formulario"></div>
+            <p class="cobro-nota sheet-note">Mercado Pago cobra. El Dolarón no ve ni guarda los datos de tu tarjeta.</p>
+            <a class="cobro-mp btn btn-ghost" rel="noopener">Pagar con mi cuenta de Mercado Pago</a>
+            <button class="cobro-volver btn btn-ghost" type="button">Volver a mis datos</button>
+          </div>
+          <div id="cobro-reto" hidden></div>
+          <div class="cobro-resultado" role="status" hidden>
+            <b class="cobro-titulo"></b>
+            <p class="cobro-monto"></p>
+            <p class="cobro-texto"></p>
+            <div class="sheet-pie apartar-pie">
+              <button class="cobro-accion btn btn-navy" type="button" hidden></button>
+              <a class="cobro-otra btn btn-ghost" rel="noopener" hidden>Pagar en la página de Mercado Pago</a>
+            </div>
+          </div>
+        </div>
         <div class="apartar-vacio" hidden>
           <p>Las piezas que querías ya se vendieron. Abre el catálogo para ver lo nuevo.</p>
         </div>

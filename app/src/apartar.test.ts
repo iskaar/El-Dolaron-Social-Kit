@@ -44,7 +44,8 @@ test('portal.html trae todo lo que apartar.js busca, y ni el HTML ni el JS lleva
   const clases = new Set([...html.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1].split(' ')));
   const selectores = [...js.matchAll(/\bq\('([^']+)'\)/g)].map((m) => m[1]);
   assert.ok(selectores.length > 20);
-  for (const sel of new Set(selectores)) assert.ok(clases.has(sel.slice(1)), sel);
+  // La vista de cobro (#1318) es opcional y solo del sitio (check_site_monedero.cjs la pide ahí): el portal sigue yendo a Mercado Pago.
+  for (const sel of new Set(selectores)) assert.ok(clases.has(sel.slice(1)) || sel.startsWith('.cobro-') || sel === '.apartar-cobro', sel);
   assert.match(html, /id="apartar-dialogo"/);
   // «Recoger en tienda» llega preseleccionada y la otra opción es el envío a domicilio.
   assert.match(html, /<input type="radio" name="apartar-entrega" value="tienda" checked>\s*<span><b>Recoger en tienda<\/b>/);
@@ -425,7 +426,7 @@ const llenar = (d: any, v: Partial<typeof CONTACTO>) => {
   d.nodo('.contacto-telefono').value = v.telefono ?? CONTACTO.telefono; d.nodo('.contacto-direccion').value = v.direccion ?? '';
 };
 const enviarContacto = (d: any) => d.nodo('.apartar-contacto').oyentes.submit({ preventDefault() {} });
-const vistaCon = (d: any) => ['invitado', 'form', 'contacto', 'listo', 'vacio'].filter((v) => !d.nodo(`.apartar-${v}`).hidden);
+const vistaCon = (d: any) => ['invitado', 'form', 'contacto', 'cobro', 'listo', 'vacio'].filter((v) => !d.nodo(`.apartar-${v}`).hidden);
 
 test('pago_tarjeta false: el resumen es el de hoy; el botón de tarjeta y el formulario quedan ocultos y el invitado ve su hoja de siempre', () => {
   const d = dominio();
@@ -877,4 +878,64 @@ test('¿Dónde recoges? por omisión (#1161, VEN-01/PED-08): donde ya están tod
     hoja.abrir([PIEZA]);
     assert.equal(recoge.value, 'soledad');
   } finally { delete (globalThis as any).localStorage; }
+});
+
+/* ---------- tarjeta dentro de la hoja (#1318) ---------- */
+
+/** La hoja del sitio con su vista de cobro, ya en los datos y con ellos escritos. */
+function enLosDatos(pagarAqui: (datos: any) => unknown, faltan: string[] = []) {
+  const d = dominio(faltan);
+  d.nodo('.apartar-recoge').value = 'salk';
+  const hoja = apartar.iniciarApartar({ estaListo: () => false, irAAcceso: () => {}, conTarjeta: () => true, pagarAqui } as never);
+  hoja.abrir([PIEZA, OTRA]);
+  d.nodo('.apartar-tarjeta').oyentes.click();
+  llenar(d, {});
+  return { d, hoja };
+}
+const CON_TOTAL = { ...EXITO, cuerpo: { ...EXITO.cuerpo, total: 29000 } };
+
+test('#1318 con pagarAqui: «Continuar», la tarjeta se escribe en la hoja con el total del servidor y no se sale a Mercado Pago', async () => {
+  const nav = navegador(); const pedidos: any[] = [];
+  try {
+    const { d } = enLosDatos((datos) => { pedidos.push(datos); });
+    assert.equal(d.nodo('.contacto-enviar').textContent, 'Continuar');
+    nav.responder(CON_TOTAL);
+    await enviarContacto(d);
+    assert.deepEqual(vistaCon(d), ['cobro']);
+    assert.equal(d.nodo('.apartar-piezas').hidden, true);
+    assert.equal(d.nodo('.apartar-titulo').textContent, 'Pagar con tarjeta');
+    assert.deepEqual(pedidos, [{ ticket: CON_TOTAL.cuerpo.ticket, url_pago: CON_TOTAL.cuerpo.url_pago, total: 29000, correo: 'ana@ejemplo.com', piezas: 2 }]);
+    assert.equal(nav.destino.href, '');
+    assert.deepEqual(nav.guardado, { 'pedidos-por-pagar': JSON.stringify([CON_TOTAL.cuerpo.ticket]) });
+    assert.equal(d.eventos.length, 2);
+    // «Volver a mis datos» → resumen → tarjeta: es la misma compra de esta hoja, así que ni se consulta el pedido guardado ni choca consigo misma.
+    d.nodo('.cobro-volver').oyentes.click();
+    assert.deepEqual(vistaCon(d), ['contacto']);
+    d.nodo('.contacto-volver').oyentes.click();
+    d.nodo('.apartar-tarjeta').oyentes.click();
+    assert.deepEqual(vistaCon(d), ['contacto']);
+    nav.responder(CON_TOTAL);
+    await enviarContacto(d);
+    assert.equal(nav.llamadas.length, 2);
+    assert.equal(nav.llamadas[1].id, nav.llamadas[0].id, 'el mismo id: el servidor no crea otro pedido');
+  } finally { nav.restaurar(); }
+});
+
+test('#1318 si el cobro en la hoja no puede arrancar, sin total del servidor o sin la vista en el HTML: se va a la página de Mercado Pago como hoy', async () => {
+  const casos: [string, any, () => unknown, string[]][] = [
+    ['pagarAqui lanza', CON_TOTAL, () => { throw new Error('no cargó'); }, []],
+    ['sin total', EXITO, () => assert.fail('sin total no se cobra aquí'), []],
+    ['total en pesos con decimales', { ...EXITO, cuerpo: { ...EXITO.cuerpo, total: 290.5 } }, () => assert.fail('total raro'), []],
+    ['HTML viejo sin la vista', CON_TOTAL, () => assert.fail('no hay dónde'), ['.apartar-cobro']],
+  ];
+  for (const [nombre, respuesta, pagarAqui, faltan] of casos) {
+    const nav = navegador();
+    try {
+      const { d } = enLosDatos(pagarAqui, faltan);
+      if (faltan.length) assert.equal(d.nodo('.contacto-enviar').textContent, 'Ir a pagar $290', nombre);
+      nav.responder(respuesta);
+      await enviarContacto(d);
+      assert.equal(nav.destino.href, EXITO.cuerpo.url_pago, nombre);
+    } finally { nav.restaurar(); }
+  }
 });

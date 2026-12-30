@@ -137,8 +137,10 @@ const el = (tag, className, text) => {
  * Pago con tarjeta (#1118): `conTarjeta()` dice si la config del portal trae `pago_tarjeta` (sin ella, todo es como antes) y `datosSocio()`
  * devuelve `{ nombre, telefono }` del socio con sesión para prellenar el formulario (o null). `alComprar(codigos)` cuando el pedido quedó creado y la
  * persona se va a Mercado Pago. En eldolaron.com (#1316) no hay sesión de socio: su hoja no trae la confirmación de la transferencia (`.apartar-listo`).
+ * `pagarAqui(datos)` (#1318, solo el sitio): con él y con la vista `.apartar-cobro`, la tarjeta se escribe en esta hoja en vez de irse a Mercado Pago.
+ * Recibe `{ ticket, url_pago, total, correo, piezas }` (`total` es el del servidor) y regresa cuando la hoja queda a su cargo; si lanza, se va a `url_pago`.
  */
-export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApartados, alPagar, alApartar, alAgotarse, conTarjeta, datosSocio, alComprar }) {
+export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApartados, alPagar, alApartar, alAgotarse, conTarjeta, datosSocio, alComprar, pagarAqui }) {
   const dialogo = document.getElementById('apartar-dialogo');
   if (!dialogo) return { abrir() {} };
   const q = (sel) => dialogo.querySelector(sel);
@@ -147,7 +149,8 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   const radios = [...dialogo.querySelectorAll('input[name="apartar-entrega"]')];
   // Como #800: con el HTML viejo en caché y este script nuevo faltan estos nodos; sin ellos no hay camino de tarjeta y se aparta como antes.
   const contacto = q('.apartar-contacto'), botonTarjeta = q('.apartar-tarjeta');
-  const vistas = { invitado: q('.apartar-invitado'), form, ...(contacto ? { contacto } : {}), ...(q('.apartar-listo') ? { listo: q('.apartar-listo') } : {}), vacio: q('.apartar-vacio') };
+  const vistas = { invitado: q('.apartar-invitado'), form, ...(contacto ? { contacto } : {}), ...(q('.apartar-listo') ? { listo: q('.apartar-listo') } : {}), ...(q('.apartar-cobro') ? { cobro: q('.apartar-cobro') } : {}), vacio: q('.apartar-vacio') };
+  const aqui = !!(pagarAqui && vistas.cobro);   // #1318: con HTML viejo en caché no hay vista de cobro y se paga como antes
   let piezas = [], origen = 'comprar_ya', intento = null, hecho = false, pagar = null, compra = null;
   const conPagoEnLinea = () => !!(contacto && botonTarjeta && conTarjeta?.() === true);
   const mostrar = (nodo, si) => { if (nodo) nodo.hidden = !si; };
@@ -164,7 +167,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   const subtotal = () => piezas.reduce((suma, p) => suma + p.precio, 0);
   function ver(vista, texto) {
     for (const [clave, nodo] of Object.entries(vistas)) nodo.hidden = clave !== vista;
-    lista.hidden = vista === 'listo' || vista === 'vacio';
+    lista.hidden = vista === 'listo' || vista === 'cobro' || vista === 'vacio';
     titulo.textContent = texto;
   }
   function pintarLista() {
@@ -284,7 +287,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
       const r = resumenDe(subtotal(), entrega());
       q('.contacto-total').textContent = `Total ${pesos(r.total)}`;
       mostrar(q('.contacto-direccion-bloque'), entrega() === 'envio');
-      enviarContacto.textContent = `Ir a pagar ${pesos(r.total)}`;
+      enviarContacto.textContent = aqui ? 'Continuar' : `Ir a pagar ${pesos(r.total)}`;
     }
 
     // Si este navegador ya mandó a la persona a Mercado Pago con ESTAS piezas y ese pedido sigue esperando pago, no se crea otro: sus piezas siguen
@@ -298,7 +301,9 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
     botonTarjeta.addEventListener('click', async () => {
       const codigos = piezas.map((p) => p.codigo);
       let choca = false;
-      if (rutasGuardadas().length) {   // sin ticket guardado no hay espera ni consulta
+      // La compra que esta misma hoja ya creó (volvió desde el formulario de tarjeta, #1318) no choca consigo misma: se sigue con su mismo id.
+      const misma = compra?.creada && compra.clave === claveDe(codigos, entrega());
+      if (!misma && rutasGuardadas().length) {   // sin ticket guardado no hay espera ni consulta
         botonTarjeta.disabled = true;
         try { choca = (await consultarPendientes()).some((x) => x.estado === 'por_pagar' && retiene(x.ticket, codigos)); } finally { botonTarjeta.disabled = false; }
       }
@@ -318,6 +323,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
       titulo.focus();
     });
     q('.contacto-volver').addEventListener('click', () => { ver('form', 'Tu pedido'); titulo.focus(); });
+    q('.cobro-volver')?.addEventListener('click', () => { ver('contacto', 'Pagar con tarjeta'); titulo.focus(); });
     q('.apartar-otras')?.addEventListener('click', () => { mostrarInvitado(); titulo.focus(); });
 
     contacto.addEventListener('submit', async (e) => {
@@ -333,7 +339,8 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
       if (compra?.clave !== clave) compra = { clave, id: crypto.randomUUID() };
       enviarContacto.disabled = true;
       try {
-        const r = await comprarEnLinea(cuerpoCompra(compra.id, codigos, eleccion, eleccion === 'tienda' ? recoge?.value : '', datos));
+        const cuerpo = cuerpoCompra(compra.id, codigos, eleccion, eleccion === 'tienda' ? recoge?.value : '', datos);
+        const r = await comprarEnLinea(cuerpo);
         // Sin `url_pago`: ese pedido ya se pagó (volvió con «atrás» y tocó otra vez). Se abre su ticket, no otro pago.
         if (r.url_pago === undefined && TICKET_RUTA.test(r.ticket ?? '')) { location.href = r.ticket; return; }
         if (!/^https:\/\//.test(r.url_pago ?? '')) throw Object.assign(new Error(SIN_PAGO), { status: 502 });
@@ -341,7 +348,13 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
         guardarRuta(r.ticket ?? '');
         for (const codigo of codigos) medir('pagar_tarjeta', codigo);
         alComprar?.(codigos);
-        location.href = r.url_pago;   // el id se conserva: un segundo toque (o volver con «atrás») recibe la misma url_pago mientras no se pague
+        compra.creada = true;
+        // El id se conserva: un segundo toque (o volver con «atrás») recibe la misma url_pago mientras no se pague.
+        if (!aqui || !Number.isInteger(r.total) || r.total <= 0) { location.href = r.url_pago; return; }
+        ver('cobro', 'Pagar con tarjeta');
+        titulo.focus();
+        try { await pagarAqui({ ticket: r.ticket, url_pago: r.url_pago, total: r.total, correo: cuerpo.correo, piezas: codigos.length }); }
+        catch { location.href = r.url_pago; }   // no cargó nuestro módulo: la página de Mercado Pago, como siempre
       } catch (err) {
         if (err instanceof TypeError) errorGeneral.textContent = 'No pudimos conectar. Revisa tu red e intenta de nuevo: no se hace el pedido dos veces.';
         else {

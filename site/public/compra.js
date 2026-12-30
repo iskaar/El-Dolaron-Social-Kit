@@ -19,7 +19,11 @@ export async function preparar({ quitar, portal, porPagar }) {
   if (config.pago_tarjeta !== true || config.compra_en_sitio !== true) return null;
   document.querySelector(".apartar-recoge").replaceChildren(...(config.tiendas ?? []).map((t) => new Option(t.nombre, t.clave)));
   porPagar();
+  // Con la llave pública de Mercado Pago la tarjeta se escribe en esta misma hoja (#1318); vacía o ausente, todo va a su página como antes.
+  const llave = typeof config.tarjeta_en_sitio === "string" ? config.tarjeta_en_sitio : "";
+  const alSalir = async () => { await (await porPagar())?.cargar(); };
   const hoja = iniciarApartar({
+    ...(llave && { pagarAqui: async (datos) => (await import("./pago-tarjeta.js")).cobrar({ llave, alSalir, ...datos }) }),
     estaListo: () => false, conTarjeta: () => true, alAgotarse: quitar, alComprar: quitar,
     irAAcceso: (codigos) => salir(() => { location.href = portal(codigos); }),
   });
