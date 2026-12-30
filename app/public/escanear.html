@@ -7,65 +7,82 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --verde:#1e7a3c; --amarillo:#FFD447; --linea:#dfe3ea; --gris:#5b6478; }
-  * { box-sizing: border-box; }
   html, body { height: 100%; }
-  body { margin: 0; background: #f4f6f9; color: #1a1f2b; font-family: system-ui, -apple-system, sans-serif;
-    display: flex; flex-direction: column; border: 6px solid transparent; transition: border-color .15s; }
-  body.ok { border-color: var(--verde); }
-  body.mas { border-color: var(--azul); }
-  body.no { border-color: var(--rojo); }
+  /* El marco de color dice de reojo cómo salió la lectura: verde leída, azul sumada, rojo falló. */
+  body { height: 100dvh; display: flex; flex-direction: column; border: 6px solid transparent; transition: border-color .15s; }
+  body.ok { border-color: var(--green); }
+  body.mas { border-color: var(--navy); }
+  body.no { border-color: var(--red); }
   /* Sale la etiqueta (#396): toda la pantalla en amarillo, que se vea de reojo. */
-  body.etiqueta { background: var(--amarillo); border-color: var(--amarillo); transition: background .15s; }
-  #aviso.etiqueta { color: var(--azul); font-weight: 800; font-size: 16px; }
-  header { background: var(--azul); color: #fff; padding: 8px 14px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-  header h1 { font-size: 16px; margin: 0; flex: 1; }
-  header a, header button.liga { color: var(--amarillo); font-size: 14px; background: none; border: 0; padding: 0; cursor: pointer; }
-  #visor { position: relative; background: #000; height: 38vh; flex: none; }
-  #visor[hidden] { display: none; }
-  video { width: 100%; height: 100%; object-fit: cover; display: block; }
-  #mira { position: absolute; left: 12%; right: 12%; top: 50%; height: 2px; background: var(--rojo); opacity: .8; }
-  #teclado { display: flex; gap: 8px; padding: 8px 12px; background: #fff; border-bottom: 1px solid var(--linea); }
-  #teclado[hidden] { display: none; }
-  #teclado input { flex: 1; font-size: 18px; padding: 8px; border: 1px solid var(--linea); border-radius: 8px; }
-  main { flex: 1; overflow-y: auto; padding: 10px 12px 0; }
-  .tarjeta { background: #fff; border: 1px solid var(--linea); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
-  .tarjeta[hidden] { display: none; }
-  #nombre { font-size: 19px; font-weight: 700; margin: 0; }
+  body.etiqueta { background: var(--yellow); border-color: var(--yellow); transition: background .15s; }
+
+  button { min-height: var(--accion); padding: 8px 14px; border: 1px solid var(--line-control); border-radius: var(--r-md); background: var(--white); color: var(--navy); font-weight: 700; line-height: 1.2; word-spacing: .06em; }
+  button.principal { border-color: transparent; background: var(--navy); color: var(--white); font-size: 1.0625rem; }
+  button:disabled { border-color: transparent; background: var(--off-bg); color: var(--off-ink); cursor: not-allowed; }
+  button:active:not(:disabled) { filter: brightness(.94); }
+  /* Una sola principal: con una pieza que no está en la hoja es la foto; en la captura a mano, el Guardar de abajo, que siempre se ve. */
+  body:has(#desconocido:not([hidden])) #guardar, #manual-guardar, #confirmar-imagen { border-color: var(--line-control); background: var(--white); color: var(--navy); }
+
+  header { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; background: var(--navy-deep); color: var(--white); padding: 0 max(12px, calc(50% - 360px)) 8px; }
+  header h1 { flex: 1; }
+  header a { order: 1; min-height: var(--toque); padding: 0 4px; display: inline-flex; align-items: center; color: var(--yellow); font-weight: 650; }
+  header::after { content: ""; order: 2; flex: 0 0 100%; }
+  header button.liga { order: 3; flex: 1 1 0; min-height: var(--toque); padding: 6px 8px; border-color: rgb(255 255 255 / .5); background: none; color: var(--white); font-size: .9375rem; }
+  header button.liga[aria-pressed="true"] { background: var(--white); color: var(--navy); }
+  :is(header, #inicio) :focus-visible { outline-color: var(--yellow); }
+  #visor { position: relative; flex: none; height: 38vh; background: #0B1220; }
+  video { display: block; width: 100%; height: 100%; object-fit: cover; }
+  #mira { position: absolute; left: 12%; right: 12%; top: 50%; height: 2px; background: var(--white); box-shadow: 0 0 0 1px rgb(11 18 32 / .6); }
+  #teclado { flex: none; padding: 8px 12px; background: var(--white); border-bottom: 1px solid var(--line); }
+  #teclado input { width: 100%; font: 1.125rem var(--mono); }
+  #teclado input::placeholder { font-family: var(--sans); }
+
+  main { flex: 1; min-height: 0; overflow-y: auto; padding: 10px max(12px, calc(50% - 360px)) 12px; display: grid; align-content: start; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  /* Su lugar está apartado: un mensaje no mueve la tarjeta que se está tocando. */
+  #aviso { min-height: 52px; padding: 6px 12px; display: flex; align-items: center; line-height: 1.25; }
+  #aviso:empty { background: none; }
+  .tarjeta { min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--white); }
+  #nombre { font-size: 1.1875rem; font-weight: 800; line-height: 1.25; }
+  .dato { margin-top: 4px; color: var(--ink-muted); font-size: .9375rem; }
+  a.dato { min-height: var(--toque); display: inline-flex; align-items: center; color: var(--navy); }
+  .dato a { display: inline-block; min-width: var(--toque); margin-block: -12px; padding: 12px 2px; text-align: center; }
+  #sin-camara { margin-top: 14px; }
   #imagen-producto { width: 100%; max-height: 210px; object-fit: contain; margin-top: 10px; }
-  #imagen-producto[hidden], #confirmar-imagen[hidden], #omitir-imagen[hidden], #fuente-imagen[hidden] { display: none; }
-  .secundario { border: 1px solid var(--linea); border-radius: 8px; padding: 10px 12px; color: var(--azul); background: #fff; font: inherit; }
-  button:disabled { opacity: .55; }
-  .dato { font-size: 13px; color: var(--gris); margin: 2px 0 0; }
-  .fila { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
-  .precio { font-size: 26px; font-weight: 800; color: var(--azul); flex: 1; }
+  .fila { margin-top: 12px; }
+  .precio { flex: 1; font-size: 1.75rem; font-weight: 800; letter-spacing: -.01em; }
   .contador { display: flex; align-items: center; gap: 6px; }
-  .contador button { width: 44px; height: 44px; font-size: 22px; border-radius: 10px; border: 0; background: #eef1f6; color: var(--azul); font-weight: 700; }
-  .contador input { width: 64px; height: 44px; text-align: center; font-size: 22px; font-weight: 700; border: 1px solid var(--linea); border-radius: 10px; }
-  button.principal { border: 0; border-radius: 10px; padding: 12px 18px; font-size: 17px; font-weight: 700; background: var(--azul); color: #fff; }
-  button.estado { border: 0; border-radius: 10px; padding: 10px 14px; font-size: 15px; font-weight: 700; background: #eef1f6; color: var(--azul); }
-  button.estado[aria-pressed="true"] { background: var(--rojo); color: #fff; }
-  #desconocido { border-color: var(--rojo); }
-  #desconocido h2 { font-size: 17px; margin: 0; color: var(--rojo); }
-  #manual[hidden] { display: none; }
-  #manual label { display: block; margin-top: 10px; }
-  #manual input, #manual select { width: 100%; padding: 10px; font: inherit; border: 1px solid var(--linea); border-radius: 8px; }
-  #aviso { font-size: 14px; color: var(--rojo); min-height: 1.2em; margin: 0 0 8px; }
-  ul { list-style: none; padding: 0; margin: 0; }
-  li { display: flex; gap: 8px; justify-content: space-between; padding: 8px 2px; border-top: 1px solid var(--linea); font-size: 14px; }
+  .contador button { width: var(--accion); padding: 0; font-size: 1.5rem; }
+  .contador input { width: 68px; padding: 0; text-align: center; font-size: 1.375rem; font-weight: 800; }
+  /* No está en la hoja: falta un dato, no es un error. */
+  #desconocido { border-color: var(--ojo-ink); }
+  #desconocido h2 { width: fit-content; padding: 4px 10px; border-radius: var(--r-md); background: var(--ojo-bg); color: var(--ojo-ink); }
+  #desconocido .contador { flex: 1 0 100%; }
+  #desconocido .fila > button { flex: 1 1 auto; padding-inline: 8px; font-size: 1rem; }
+  #manual label { display: block; margin: 12px 0 6px; font-size: .9375rem; font-weight: 650; }
+  #manual :is(input, select) { width: 100%; }
+
+  ul { list-style: none; padding: 0; }
+  li { padding: 10px 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 10px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
   li:first-child { border-top: 0; }
-  li.fallo { color: var(--rojo); cursor: pointer; }
+  li.dato { display: block; margin: 0; padding: 0; }
+  li > span:first-child { flex: 1 1 100%; }
   li .cant { font-weight: 700; white-space: nowrap; }
-  li .corregir { display: flex; gap: 6px; align-items: center; }
-  li .corregir button { width: 36px; height: 36px; font-size: 20px; border-radius: 8px; border: 0; background: #eef1f6; color: var(--azul); font-weight: 700; }
-  footer { flex: none; display: flex; gap: 10px; align-items: center; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-    background: #fff; border-top: 1px solid var(--linea); }
-  footer span { flex: 1; font-size: 15px; font-weight: 600; }
-  #inicio { position: fixed; inset: 0; background: rgba(22,54,107,.96); color: #fff; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; z-index: 5; }
-  #inicio[hidden] { display: none; }
-  #inicio button { font-size: 20px; padding: 16px 28px; border-radius: 14px; border: 0; background: var(--amarillo); color: var(--azul); font-weight: 800; }
+  li .corregir { display: flex; align-items: center; gap: 8px; }
+  li .corregir button { width: var(--accion); min-height: var(--toque); padding: 0; font-size: 1.375rem; }
+  /* El renglón que se toca para reintentar o tomar foto: rojo si falló, ámbar si falta algo. */
+  li.fallo { min-height: var(--accion); margin-block: 6px; padding: 10px 12px; border: 1px solid var(--red); border-radius: var(--r-md); background: var(--mal-bg); color: var(--mal-ink); font-weight: 650; cursor: pointer; }
+  li.fallo.falta { border-color: var(--ojo-ink); background: var(--ojo-bg); color: var(--ojo-ink); }
+
+  footer { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px max(12px, calc(50% - 360px)) calc(10px + env(safe-area-inset-bottom)); background: var(--white); border-top: 1px solid var(--line); }
+  footer span { flex: 1; font-weight: 700; }
+  #guardar { min-width: 120px; }
+  button.estado { background: var(--white); color: var(--navy); min-height: var(--accion); border-radius: var(--r-md); font-size: 1rem; }
+  button.estado[aria-pressed="true"] { border-color: var(--ojo-ink); background: var(--ojo-bg); color: var(--ojo-ink); }   /* no es Nuevo: que se note */
+  #inicio { position: fixed; inset: 0; z-index: 5; padding: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; background: var(--navy-deep); color: var(--white); text-align: center; font-size: 1.125rem; }
+  #inicio p { max-width: 34ch; }
+  #inicio button { min-width: 200px; min-height: 64px; border-color: transparent; background: var(--yellow); color: var(--navy-deep); font-size: 1.25rem; font-weight: 800; }
 </style>
 </head>
 <body>
@@ -85,21 +102,11 @@
   <input id="codigo" type="text" inputmode="numeric" autocomplete="off" placeholder="Número del código y Enter" aria-label="Código de barras">
 </div>
 <main>
-  <p id="aviso" role="status"></p>
+  <p id="aviso" class="aviso" role="status"></p>
 
   <section class="tarjeta" id="actual" hidden>
     <p id="nombre"></p>
     <p class="dato" id="detalle"></p>
-    <img id="imagen-producto" alt="" hidden referrerpolicy="no-referrer">
-    <p class="dato" id="nombre-imagen"></p>
-    <p class="dato" id="estado-imagen" role="status"></p>
-    <a id="fuente-imagen" class="dato" target="_blank" rel="noopener noreferrer" hidden>Ver producto original</a>
-    <div class="fila">
-      <button id="confirmar-imagen" class="principal" type="button" hidden>Confirmar imagen</button>
-      <button id="omitir-imagen" class="secundario" type="button" hidden>Continuar sin imagen</button>
-      <button class="secundario otra-foto" type="button">Tomar otra foto</button>
-      <button class="secundario subir-foto" type="button">Subir foto</button>
-    </div>
     <div class="fila">
       <span class="precio" id="precio"></span>
       <div class="contador">
@@ -107,6 +114,16 @@
         <input id="cantidad" type="number" inputmode="numeric" min="0" max="999" aria-label="Piezas">
         <button type="button" data-paso="1" aria-label="Una pieza más">+</button>
       </div>
+    </div>
+    <img id="imagen-producto" alt="" hidden referrerpolicy="no-referrer">
+    <p class="dato" id="nombre-imagen"></p>
+    <p class="dato" id="estado-imagen" role="status"></p>
+    <a id="fuente-imagen" class="dato" target="_blank" rel="noopener noreferrer" hidden>Ver producto original</a>
+    <div class="fila">
+      <button id="confirmar-imagen" class="principal" type="button" hidden>Confirmar imagen</button>
+      <button id="omitir-imagen" type="button" hidden>Continuar sin imagen</button>
+      <button class="otra-foto" type="button">Tomar otra foto</button>
+      <button class="subir-foto" type="button">Subir foto</button>
     </div>
   </section>
 
@@ -120,10 +137,10 @@
         <button type="button" data-paso="1" aria-label="Una pieza más">+</button>
       </div>
       <button id="foto" class="principal otra-foto" type="button">Tomar foto</button>
-      <button class="secundario subir-foto" type="button">Subir foto</button>
+      <button class="subir-foto" type="button">Subir foto</button>
+      <button id="sin-foto" type="button">Sin foto</button>
     </div>
     <p class="dato" id="sin-camara" hidden>Cámara apagada: préndela o usa Subir foto, Sin foto o <a href="/captura">Fotos</a>.</p>
-    <button id="sin-foto" class="secundario" type="button">Sin foto</button>
   </section>
 
   <form class="tarjeta" id="manual" hidden>
@@ -142,7 +159,7 @@
     <input id="manual-cantidad" type="number" inputmode="numeric" min="1" max="999" step="1" required>
     <div class="fila">
       <button id="manual-guardar" class="principal" type="submit">Guardar sin foto</button>
-      <button id="manual-cancelar" class="secundario" type="button">Volver</button>
+      <button id="manual-cancelar" type="button">Volver</button>
     </div>
     <p class="dato">La etiqueta sale al guardar. Puedes corregir la cantidad durante 5 minutos desde la captura; en 0 se cancela. Si ya salió papel, ajusta las etiquetas en Etiquetas.</p>
   </form>
@@ -206,12 +223,12 @@ function avisar(tipo) {
   setTimeout(() => { if (document.body.className === tipo) document.body.className = ''; }, tipo === 'etiqueta' ? 1500 : 350);
 }
 
-function mensaje(texto) { $('aviso').textContent = texto; $('aviso').classList.remove('etiqueta'); }
+/** `tipo`: 'mal' falló, 'ojo' falta algo, 'ok' salió bien. */
+function mensaje(texto, tipo = 'mal') { $('aviso').textContent = texto; $('aviso').className = `aviso ${tipo}`; }
 
 /** Ya tiene nombre y precio: /etiquetas la imprime en segundos. Se le avisa a quien escanea (#394). */
 function avisarEtiqueta(nombre, stock) {
-  mensaje(`Sale la etiqueta: ${nombre} ×${stock}`);
-  $('aviso').classList.add('etiqueta');
+  mensaje(`Sale la etiqueta: ${nombre} ×${stock}`, 'ok');
   avisar('etiqueta');
 }
 
@@ -281,7 +298,7 @@ async function enviar(pieza) {
       li.querySelector('.p').textContent = `${pesos(guardada.precio)} · etiqueta en camino`;
       avisarEtiqueta(guardada.nombre, pieza.stock);
     }
-    if(guardada.existente)mensaje(`Ya existía · +${guardada.sumadas}${guardada.codigo?` a ${guardada.codigo}`:''}`);
+    if(guardada.existente)mensaje(`Ya existía · +${guardada.sumadas}${guardada.codigo?` a ${guardada.codigo}`:''}`,'ok');
   } catch (error) {
     anotar(`<span>No se guardó: ${escapar(pieza.ficha.nombre)} ×${pieza.stock}. Toca para reintentar.</span>`,
       () => { fila = fila.then(() => enviar(pieza)); });
@@ -304,7 +321,7 @@ function anotarGuardada(guardada, grado, sinFoto = false) {
   const li = $('guardadas').firstElementChild;
   if (guardada.existente && guardada.codigo) {
     const imprimir = document.createElement('button');
-    imprimir.type = 'button'; imprimir.className = 'secundario';
+    imprimir.type = 'button'; 
     imprimir.textContent = `Imprimir ${guardada.sumadas} etiquetas de ${guardada.codigo}`;
     imprimir.addEventListener('click', async () => {
       if (imprimir.disabled) return;
@@ -378,7 +395,7 @@ async function buscar(pieza) {
     if (!r.ok) throw new Error(guardada.error ?? `Error ${r.status}`);
     piezas += guardada.sumadas ?? pieza.stock;
     seguirBusqueda(pieza, anotarGuardada({ ...guardada, nombre: guardada.nombre||`Código ${pieza.leido}` }, pieza.estado));
-    if(guardada.existente)mensaje(`Ya existía · +${guardada.sumadas}${guardada.codigo?` a ${guardada.codigo}`:''}`);
+    if(guardada.existente)mensaje(`Ya existía · +${guardada.sumadas}${guardada.codigo?` a ${guardada.codigo}`:''}`,'ok');
   } catch (error) {
     anotar(`<span>No se guardó: código ${escapar(pieza.leido)} ×${pieza.stock}. Toca para reintentar.</span>`,
       () => { fila = fila.then(() => buscar(pieza)); });
@@ -401,7 +418,7 @@ function seguirBusqueda(pieza, { li, cantidad, cerrar }) {
       if (r.ok) datos = await r.json();
     } catch { /* sin red: se vuelve a preguntar */ }
     if (datos?.estado_analisis === 'listo') {
-      if(datos.existente){li.remove();anotarGuardada(datos,pieza.estado);mensaje(`Ya existía · +${datos.sumadas}${datos.codigo?` a ${datos.codigo}`:''}`);return;}
+      if(datos.existente){li.remove();anotarGuardada(datos,pieza.estado);mensaje(`Ya existía · +${datos.sumadas}${datos.codigo?` a ${datos.codigo}`:''}`,'ok');return;}
       cerrar();   // ya va a Etiquetas: su cantidad quedó cerrada
       li.firstElementChild.textContent = datos.nombre;
       li.querySelector('.p').textContent = `${pesos(datos.precio)} · etiqueta en camino`;
@@ -412,12 +429,12 @@ function seguirBusqueda(pieza, { li, cantidad, cerrar }) {
     if (intentos < BUSQUEDA_INTENTOS) setTimeout(revisar, BUSQUEDA_CADA_MS);
     else li.querySelector('.p').textContent = 'sigue buscando: revisa Etiquetas';
   };
-  // No se encontró: la fila se pone roja y al tocarla se abre la foto de esa misma pieza.
+  // No se encontró: la fila se marca y al tocarla se abre la foto de esa misma pieza.
   const pedirFoto = () => {
-    li.classList.add('fallo');
+    li.classList.add('fallo', 'falta');
     li.firstElementChild.textContent = `No se encontró el código ${pieza.leido}: toca aquí para foto o Sin foto.`;
     li.querySelector('.p').textContent = 'falta foto';
-    mensaje(`El código ${pieza.leido} no se encontró: tómale foto cuando puedas. La impresión espera esa pieza.`);
+    mensaje(`El código ${pieza.leido} no se encontró: tómale foto cuando puedas. La impresión espera esa pieza.`, 'ojo');
     avisar('no');
     li.addEventListener('click', (e) => {
       if (e.target.closest?.('button')) return;
@@ -556,7 +573,7 @@ async function enviarFoto(registro, li = null) {
     const respuesta = await fetch('/api/borradores', { method: 'POST', body: cuerpo });
     if (!respuesta.ok) throw new Error((await respuesta.json().catch(() => ({}))).error ?? `Error ${respuesta.status}`);
     const guardada=await respuesta.json();
-    if(guardada.existente){mensaje(`Ya existía · +${guardada.sumadas}${guardada.codigo?` a ${guardada.codigo}`:''}`);anotarGuardada(guardada,registro.estado_fisico);}
+    if(guardada.existente){mensaje(`Ya existía · +${guardada.sumadas}${guardada.codigo?` a ${guardada.codigo}`:''}`,'ok');anotarGuardada(guardada,registro.estado_fisico);}
     const pendiente = await leerFoto(registro.id);
     if (pendiente && (pendiente.version ?? 0) === (registro.version ?? 0)) await borrarFoto(registro.id);
     if (li) seguirFoto(registro, li);
@@ -564,7 +581,7 @@ async function enviarFoto(registro, li = null) {
     anotar(`<span>Foto ${escapar(registro.upc || 'sin código')} guardada en este teléfono. Toca para reintentar o abre Fotos.</span>`,
       () => { fila = fila.then(() => enviarFoto(registro, reintento)); });
     const reintento = $('guardadas').firstElementChild;
-    mensaje(`No se subió: ${error.message ?? error}. La foto sigue guardada en Fotos.`);
+    mensaje(`No se subió: ${error.message ?? error}. La foto sigue guardada en Fotos.`, 'ojo');
   }
 }
 
@@ -602,7 +619,7 @@ function seguirFoto(registro, li) {
       return avisarEtiqueta(datos.nombre, datos.stock);
     }
     if (datos?.estado_analisis === 'error') {
-      li.classList.add('fallo');
+      li.classList.add('fallo', 'falta');
       li.innerHTML = `<span>Aparte, sin precio exacto: ${escapar(datos.nombre || registro.upc || 'pieza sin código')}. Ponle precio en el admin.</span><span class="cant">×${datos.stock}</span>`;
       return;
     }
@@ -619,7 +636,7 @@ function elegirPiezaFoto() {
 }
 for (const boton of document.querySelectorAll('.otra-foto')) boton.addEventListener('click', () => {
   // La cámara apagada no bloquea las otras opciones de captura (#411).
-  if (!camara) return mensaje('La cámara está apagada. Toca «Prender cámara» o usa «Subir foto».');
+  if (!camara) return mensaje('La cámara está apagada. Toca «Prender cámara» o usa «Subir foto».', 'ojo');
   if (!elegirPiezaFoto()) return;
   fila = fila.then(async () => {
     try { await conservarFoto(await aJpeg($('video'), $('video').videoWidth, $('video').videoHeight)); }
@@ -683,7 +700,7 @@ $('manual').addEventListener('submit', (e) => {
       desconocido = null;
       piezaParaManual = null;
       anotarGuardada(guardada, grado, true);
-      if(guardada.existente)mensaje(`Ya existía · +${guardada.sumadas}${guardada.codigo?` a ${guardada.codigo}`:''}`);else avisarEtiqueta(guardada.nombre, guardada.stock);
+      if(guardada.existente)mensaje(`Ya existía · +${guardada.sumadas}${guardada.codigo?` a ${guardada.codigo}`:''}`,'ok');else avisarEtiqueta(guardada.nombre, guardada.stock);
     } catch (error) { mensaje(error.message || 'No se guardó. Reintenta con conexión.'); avisar('no'); }
     finally { $('manual-guardar').disabled = false; pintar(); }
   });
@@ -737,7 +754,7 @@ $('sin-codigo').addEventListener('click', () => {
 
 /* ---------- entradas: lector Bluetooth/USB, teclado y camara ---------- */
 
-escucharLector(({ codigo }) => { if (!piezaParaManual) recibir(codigo); }, { alCortar: () => { mensaje('Lectura incompleta: escanea otra vez.'); avisar('no'); } });
+escucharLector(({ codigo }) => { if (!piezaParaManual) recibir(codigo); }, { alCortar: () => { mensaje('Lectura incompleta: escanea otra vez.', 'ojo'); avisar('no'); } });
 
 $('abrir-teclado').addEventListener('click', () => {
   $('teclado').hidden = !$('teclado').hidden;
@@ -767,7 +784,7 @@ function apagarCamara() {
 
 async function encenderCamara() {
   if (camara || abriendoCamara) return;
-  if (!('BarcodeDetector' in window)) return mensaje('Aquí no se puede abrir la cámara. Usa el lector o Subir foto.');
+  if (!('BarcodeDetector' in window)) return mensaje('Aquí no se puede abrir la cámara. Usa el lector o Subir foto.', 'ojo');
   abriendoCamara = true;
   $('alternar-camara').disabled = true;
   try {
