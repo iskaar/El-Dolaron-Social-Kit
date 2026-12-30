@@ -8,6 +8,7 @@
 import { pesos, fechaLegible, tiendaSugerida, notaRecoge } from './vender.js';
 import { APARTADO, ENVIO_COSTO, ENVIO_GRATIS_DESDE, viernesDeEnvio, fechaCorta, WHATSAPP, enlaceLoQuiero } from './catalogo-ficha.js';
 import { TICKET_RUTA, guardarRuta, rutasGuardadas, consultarPendientes } from './pedidos-por-pagar.js';
+import { API_PORTAL, ORIGEN } from './origen-compra.js';
 
 /** Copia de envioDe (app/public/venta.js): bajo $1,000 el envío cuesta $99. Se calcula sobre el subtotal de TODO el pedido. */
 export const envioDe = (precio) => (precio > 0 && precio < ENVIO_GRATIS_DESDE ? ENVIO_COSTO : 0);
@@ -105,17 +106,17 @@ export const textoTarjeta = (total) => `Pagar ${pesos(total)} con tarjeta`;
 
 /** Sin sesión y sin token: el invitado compra con su formulario. El error trae `status` y `datos`, como el `api` del portal. */
 async function comprarEnLinea(cuerpo) {
-  const r = await fetch('/api/en-linea/comprar', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo), cache: 'no-store' });
+  const r = await fetch(`${API_PORTAL}/api/en-linea/comprar`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cuerpo), cache: 'no-store' });
   const datos = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(datos.error || 'No se pudo completar. Intenta de nuevo.'), { status: r.status, datos });
   return datos;
 }
 
-// Medición (Issue #651): solo evento, código y origen. Mismo host, sin CORS; errores en silencio.
+// Medición (Issue #651): solo evento, código y origen. Errores en silencio.
 function medir(nombre, codigo) {
   try {
-    const cuerpo = JSON.stringify({ evento: nombre, codigo, origen: 'portal' });
-    if (!(navigator.sendBeacon && navigator.sendBeacon('/api/catalogo/evento', cuerpo))) fetch('/api/catalogo/evento', { method: 'POST', body: cuerpo, keepalive: true }).catch(() => {});
+    const cuerpo = JSON.stringify({ evento: nombre, codigo, origen: ORIGEN }), url = `${API_PORTAL}/api/catalogo/evento`;
+    if (!(navigator.sendBeacon && navigator.sendBeacon(url, cuerpo))) fetch(url, { method: 'POST', body: cuerpo, keepalive: true }).catch(() => {});
   } catch { /* medir nunca rompe el apartado */ }
 }
 
@@ -134,9 +135,10 @@ const el = (tag, className, text) => {
  * toca «Ya pagué» (#670: abre la hoja de pago), `alApartar(codigos)` cuando el servidor creó el pedido y `alAgotarse(codigos)` cuando
  * dice que algunas ya no están (para que el carrito las quite). Devuelve { abrir(piezas, origen) }, con `origen` 'comprar_ya' o 'carrito'.
  * Pago con tarjeta (#1118): `conTarjeta()` dice si la config del portal trae `pago_tarjeta` (sin ella, todo es como antes) y `datosSocio()`
- * devuelve `{ nombre, telefono }` del socio con sesión para prellenar el formulario (o null).
+ * devuelve `{ nombre, telefono }` del socio con sesión para prellenar el formulario (o null). `alComprar(codigos)` cuando el pedido quedó creado y la
+ * persona se va a Mercado Pago. En eldolaron.com (#1316) no hay sesión de socio: su hoja no trae la confirmación de la transferencia (`.apartar-listo`).
  */
-export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApartados, alPagar, alApartar, alAgotarse, conTarjeta, datosSocio }) {
+export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApartados, alPagar, alApartar, alAgotarse, conTarjeta, datosSocio, alComprar }) {
   const dialogo = document.getElementById('apartar-dialogo');
   if (!dialogo) return { abrir() {} };
   const q = (sel) => dialogo.querySelector(sel);
@@ -145,7 +147,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   const radios = [...dialogo.querySelectorAll('input[name="apartar-entrega"]')];
   // Como #800: con el HTML viejo en caché y este script nuevo faltan estos nodos; sin ellos no hay camino de tarjeta y se aparta como antes.
   const contacto = q('.apartar-contacto'), botonTarjeta = q('.apartar-tarjeta');
-  const vistas = { invitado: q('.apartar-invitado'), form, ...(contacto ? { contacto } : {}), listo: q('.apartar-listo'), vacio: q('.apartar-vacio') };
+  const vistas = { invitado: q('.apartar-invitado'), form, ...(contacto ? { contacto } : {}), ...(q('.apartar-listo') ? { listo: q('.apartar-listo') } : {}), vacio: q('.apartar-vacio') };
   let piezas = [], origen = 'comprar_ya', intento = null, hecho = false, pagar = null, compra = null;
   const conPagoEnLinea = () => !!(contacto && botonTarjeta && conTarjeta?.() === true);
   const mostrar = (nodo, si) => { if (nodo) nodo.hidden = !si; };
@@ -197,7 +199,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   function mostrarInvitado() {
     pintarLista();
     q('.apartar-whatsapp').href = enlaceLoQuiero(piezas);
-    ver('invitado', 'Apartar aquí');
+    ver('invitado', 'Apartar');
   }
   for (const r of radios) r.addEventListener('change', pintarForm);
   recoge?.addEventListener('change', pintarForm);
@@ -237,6 +239,8 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    // Enter en el resumen de un invitado: su acción es la tarjeta, no apartar (el botón de apartar está oculto).
+    if (!estaListo()) { if (conPagoEnLinea()) botonTarjeta.click(); return; }
     const eleccion = entrega();
     const codigos = piezas.map((p) => p.codigo);
     const clave = claveDe(codigos, eleccion);
@@ -336,6 +340,7 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
         // Solo la ruta del ticket (la clave va en ella, no el contacto): si la persona vuelve sin pagar, «Pedidos por pagar» la muestra (#1130).
         guardarRuta(r.ticket ?? '');
         for (const codigo of codigos) medir('pagar_tarjeta', codigo);
+        alComprar?.(codigos);
         location.href = r.url_pago;   // el id se conserva: un segundo toque (o volver con «atrás») recibe la misma url_pago mientras no se pague
       } catch (err) {
         if (err instanceof TypeError) errorGeneral.textContent = 'No pudimos conectar. Revisa tu red e intenta de nuevo: no se hace el pedido dos veces.';
@@ -354,13 +359,13 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
   }
 
   q('.apartar-registrar').addEventListener('click', () => { const codigos = piezas.map((p) => p.codigo); dialogo.close(); irAAcceso(codigos); });
-  q('.apartar-copiar-clabe').addEventListener('click', async (e) => {
+  q('.apartar-copiar-clabe')?.addEventListener('click', async (e) => {
     const aviso = q('.apartar-copiado');
     try { await navigator.clipboard.writeText(e.currentTarget.dataset.clabe); aviso.textContent = 'CLABE copiada.'; }
     catch { aviso.textContent = 'No se pudo copiar: mantén presionado el número para copiarlo.'; }
   });
-  q('.apartar-pague').addEventListener('click', () => { if (pagar) alPagar?.(pagar); });
-  q('.apartar-ver').addEventListener('click', () => { dialogo.close(); alVerApartados?.(); });
+  q('.apartar-pague')?.addEventListener('click', () => { if (pagar) alPagar?.(pagar); });
+  q('.apartar-ver')?.addEventListener('click', () => { dialogo.close(); alVerApartados?.(); });
   // «Ver pedidos por pagar» (#1130) es un enlace a #por-pagar: la hoja se cierra para que se vea la sección (la navegación sigue sola).
   for (const ir of [q('.apartar-pendiente'), q('.contacto-pendiente')]) ir?.addEventListener('click', () => dialogo.close());
   for (const cerrar of dialogo.querySelectorAll('.apartar-cerrar')) cerrar.addEventListener('click', () => dialogo.close());
@@ -374,7 +379,8 @@ export function iniciarApartar({ api, estaListo, irAAcceso, alTerminar, alVerApa
       // #1161 (VEN-01, PED-08): se recoge por omisión donde ya están todas las piezas; si están repartidas, la última que eligió (o Soledad).
       const sugerida = tiendaSugerida(piezas.map((p) => p.tiendas), opcionesRecoge(), ultimaRecoge());
       if (recoge && sugerida) recoge.value = sugerida;
-      error.textContent = ''; q('.apartar-copiado').textContent = '';
+      error.textContent = '';
+      if (q('.apartar-copiado')) q('.apartar-copiado').textContent = '';
       mostrar(q('.apartar-pendiente'), false); mostrar(q('.contacto-pendiente'), false);
       contacto?.reset?.();   // nada de datos de contacto de una compra anterior en una hoja que se vuelve a abrir
       if (estaListo() || conPagoEnLinea()) {

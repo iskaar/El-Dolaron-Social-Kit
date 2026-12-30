@@ -12,6 +12,7 @@ import { pushADuenos } from './push.ts';
 import { correoADuenos } from './avisos.ts';
 import { iguales, conciliarSeguro } from './mercadolibre.ts';
 import { TIENDA_CENTRAL } from './cuentas.ts';
+import { ORIGEN_SITIO } from './catalogo.ts';
 import { pesosExactos, viernesDeEnvio } from '../public/venta.js';
 import { fechaCorta } from '../public/catalogo-ficha.js';
 import { horaLegible } from '../public/vender.js';
@@ -40,6 +41,11 @@ const claveTicket = () => btoa(String.fromCharCode(...crypto.getRandomValues(new
   .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 // ponytail: el módulo sesga apenas (2^32 no es múltiplo de 10^6); da igual para el respaldo que se teclea junto al folio.
 const claveCorta = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+
+/** #1316: ¿la compra vive en eldolaron.com? Solo producción lo prende: el sitio siempre habla con la API de producción. */
+export const compraEnSitio = (env: Env) => mpActivo(env) && env.COMPRA_EN_SITIO === 'si';
+/** El ticket que va en los correos. La misma ruta abre en los dos hosts; los enlaces ya enviados del portal siguen valiendo. */
+const enlaceTicket = (env: Env, clave: string) => `${compraEnSitio(env) ? ORIGEN_SITIO : `https://${env.HOST_PORTAL}`}/pedido/${clave}`;
 
 /** null = la ruta no es del pago en línea. */
 export async function rutaEnLinea(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response | null> {
@@ -175,7 +181,7 @@ export async function avisarListo(env: Env, ctx: ExecutionContext, pedidoId: str
     const t = g && await armarTicket(env, g);
     if (!g || !t) return;
     if (alAplicar && t.entrega !== 'envio' && t.estado === 'confirmado') {
-      const correo = textoCorreo('confirmado', { folio: t.folio, total: t.total, enlace: `https://${env.HOST_PORTAL}/pedido/${g.clave}`, recoge: t.recoge_en_nombre });
+      const correo = textoCorreo('confirmado', { folio: t.folio, total: t.total, enlace: enlaceTicket(env, g.clave), recoge: t.recoge_en_nombre });
       ctx.waitUntil(correoACliente(env, g.correo, correo.asunto, correo.texto));
       return;
     }
@@ -183,7 +189,7 @@ export async function avisarListo(env: Env, ctx: ExecutionContext, pedidoId: str
     const marca = await env.DB.prepare('update pagos_en_linea set listo_avisado_en = ? where pedido_id = ? and listo_avisado_en is null')
       .bind(new Date().toISOString(), pedidoId).run();
     if (!marca.meta.changes) return;
-    const d = { folio: t.folio, total: t.total, enlace: `https://${env.HOST_PORTAL}/pedido/${g.clave}` };
+    const d = { folio: t.folio, total: t.total, enlace: enlaceTicket(env, g.clave) };
     const correo = t.estado === 'listo' ? textoCorreo('listo', { ...d, recoge: t.recoge_en_nombre })
       : textoCorreo('confirmado', { ...d, viernes: t.viernes_envio ? `viernes ${fechaCorta(t.viernes_envio)}` : undefined });
     ctx.waitUntil(correoACliente(env, g.correo, correo.asunto, correo.texto));
@@ -267,7 +273,8 @@ async function comprar(request: Request, env: Env, url: URL, ctx: ExecutionConte
 
   const pref = await crearPreferencia(env, {
     pedidoId: id, folio: g.folio, total: g.esperado, correo: g.correo, vence: pedido.vence_en,
-    urlTicket: `${url.origin}/pedido/${g.clave}`, urlAviso: `${url.origin}/api/mp/notificaciones/${env.MP_RUTA_NOTIFICACIONES}`,
+    // #1316: quien compró en eldolaron.com regresa ahí. Solo dos destinos posibles: el sitio (por su `Origin` exacto) o este host.
+    urlTicket: `${request.headers.get('origin') === ORIGEN_SITIO ? ORIGEN_SITIO : url.origin}/pedido/${g.clave}`, urlAviso: `${url.origin}/api/mp/notificaciones/${env.MP_RUTA_NOTIFICACIONES}`,
   });
   if (!pref) {
     // Review Focus 3: las piezas vuelven al catálogo ahora, no en 30 minutos. Si otro intento con el mismo id ya guardó su URL, no se
@@ -342,7 +349,7 @@ export async function procesarPago(env: Env, ctx: ExecutionContext, pagoId: stri
     const g = await leerFila();
     if (!g) return 'ignorado';
     const folio = `P-${g.folio}`;
-    const enlace = `https://${env.HOST_PORTAL}/pedido/${g.clave}`;
+    const enlace = enlaceTicket(env, g.clave);
     const pesos = pesosExactos(pago.monto);
 
     if (pago.estado === 'refunded' || pago.estado === 'charged_back') {
@@ -615,7 +622,7 @@ export async function marcarFaltante(env: Env, ctx: ExecutionContext, folio: num
       if (String(error).includes('saldo de pedido invalido')) continue;   // la guarda: otro llamado ganó o el importe cambió; se vuelve a leer
       throw error;
     }
-    const correo = textoCorreo('faltante', { folio: f.folio, total: f.neto - f.importe, enlace: `https://${env.HOST_PORTAL}/pedido/${f.clave}`,
+    const correo = textoCorreo('faltante', { folio: f.folio, total: f.neto - f.importe, enlace: enlaceTicket(env, f.clave),
       pieza: f.nombre, importe: f.importe });
     ctx.waitUntil(Promise.all([
       ejecutarReembolsos(env),
@@ -669,7 +676,7 @@ export async function cancelarYReembolsar(folio: number, env: Env, ctx: Executio
     if (String(error).includes('saldo de pedido invalido')) return json({ error: 'Alguien más cambió este pedido. Vuelve a abrirlo.' }, 409);
     throw error;
   }
-  const correoCliente = textoCorreo('cancelado', { folio: p.folio, total: neto, importe: neto, enlace: `https://${env.HOST_PORTAL}/pedido/${p.clave}` });
+  const correoCliente = textoCorreo('cancelado', { folio: p.folio, total: neto, importe: neto, enlace: enlaceTicket(env, p.clave) });
   const { results: piezas } = await env.DB.prepare('select producto_id from pedido_lineas where pedido_id = ?').bind(p.id).all<{ producto_id: string }>();
   ctx.waitUntil(Promise.all([
     ejecutarReembolsos(env),
@@ -822,7 +829,7 @@ export async function avisarNoRecogidos(env: Env): Promise<number> {
 /**
  * Los correos al cliente (#1118), en texto plano y con la voz de docs/marca/VOZ.md (tuteo, directo, sin adornos). Importes en centavos;
  * `total` es lo que pagó (o el nuevo total, si faltó una pieza), `importe` lo que se le reembolsa, `viernes` el día del envío en texto
- * («viernes 19 de diciembre»). `enlace` es su ticket: `https://<HOST_PORTAL>/pedido/<clave>`.
+ * («viernes 19 de diciembre»). `enlace` es su ticket (`enlaceTicket`).
  */
 export function textoCorreo(tipo: 'pago' | 'confirmado' | 'listo' | 'faltante' | 'tardio' | 'cancelado',
   d: { folio: number; total: number; enlace: string; recoge?: string; viernes?: string; pieza?: string; importe?: number }): { asunto: string; texto: string } {
