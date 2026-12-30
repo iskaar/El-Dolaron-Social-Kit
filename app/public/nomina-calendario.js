@@ -64,7 +64,7 @@ export function tablaMes(datos, filtro, mes) {
   const grupos = gruposDe(datos, filtro);
   if (!grupos.length) return SIN_NADIE;
   const dias = entre(`${mes}-01`, ultimoDelMes(`${mes}-01`));
-  return `<table class="cal mes"><caption class="oculto">Calendario de ${nombreMes(mes)}: una fila por persona y una columna por día</caption>
+  return `<table class="cal mes"><caption class="solo-lector">Calendario de ${nombreMes(mes)}: una fila por persona y una columna por día</caption>
     <thead><tr><th scope="col" class="nom">Persona</th>${dias.map((d) => cabeza(datos, d, INICIAL[diaDeSemana(d)])).join('')}</tr></thead>
     ${grupos.map((g) => `<tbody><tr class="gr"><th scope="rowgroup" colspan="${dias.length + 1}"><span>${escapar(g.nombre)}</span></th></tr>
       ${g.personas.map((p) => `<tr><th scope="row" class="nom" title="${escapar(p.nombre)}">${escapar(p.nombre)}${p.puesto ? `<small>${escapar(p.puesto)}</small>` : ''}</th>${dias.map((d) => celda(datos, p, d, 0)).join('')}</tr>`).join('')}
@@ -76,7 +76,7 @@ export function tablaSemana(datos, filtro, lunes) {
   const grupos = gruposDe(datos, filtro);
   if (!grupos.length) return SIN_NADIE;
   const dias = entre(lunes, sumarDias(lunes, 6));
-  return `<table class="cal sem"><caption class="oculto">${textoSemana(lunes)}: los siete días de cada persona</caption>
+  return `<table class="cal sem"><caption class="solo-lector">${textoSemana(lunes)}: los siete días de cada persona</caption>
     <thead><tr>${dias.map((d) => cabeza(datos, d, CORTA[diaDeSemana(d)])).join('')}</tr></thead>
     ${grupos.map((g) => `<tbody><tr class="gr"><th scope="rowgroup" colspan="7">${escapar(g.nombre)}</th></tr>
       ${g.personas.map((p) => `<tr class="nrow"><th scope="rowgroup" colspan="7">${escapar(p.nombre)}${p.puesto ? `<small>${escapar(p.puesto)}</small>` : ''}</th></tr><tr>${dias.map((d) => celda(datos, p, d, 1)).join('')}</tr>`).join('')}
@@ -142,7 +142,7 @@ export function hojaHtml(datos, persona, fecha, cuando) {
   const tienda = datos.tiendas.find((t) => t.clave === persona.tienda)?.nombre;
   return `<h3 id="dia-titulo">${escapar(persona.nombre)}<small>${escapar([mayuscula(diaLargo(fecha)), tienda, datos.festivos[fecha] && `festivo oficial: ${datos.festivos[fecha]}`].filter(Boolean).join(' · '))}</small></h3>
     <p class="aviso-dia ${aviso.clase}">${escapar(aviso.texto)}</p>
-    <fieldset class="opts" data-normal="${normal}"><legend class="oculto">Marca del día</legend>${marcas.map((m) => `<label class="opt m-${m}"><input type="radio" name="marca" value="${m}"${m === elegida ? ' checked' : ''}><i aria-hidden="true"></i><span>${MARCAS[m].nombre}${m === normal ? '<small>lo normal para ese día</small>' : ''}</span></label>`).join('')}</fieldset>
+    <fieldset class="opts" data-normal="${normal}"><legend class="solo-lector">Marca del día</legend>${marcas.map((m) => `<label class="opt m-${m}"><input type="radio" name="marca" value="${m}"${m === elegida ? ' checked' : ''}><i aria-hidden="true"></i><span>${MARCAS[m].nombre}${m === normal ? '<small>lo normal para ese día</small>' : ''}</span></label>`).join('')}</fieldset>
     <div class="efecto" id="dia-efecto" aria-live="polite">${efectoHtml(datos, fecha, dia, elegida)}</div>
     ${datos.dia_tienda_desde && fecha >= datos.dia_tienda_desde ? `<label class="campo-alto">Trabajó en<select name="tienda" data-antes="${escapar(dia.trabajo_en ?? '')}"><option value="">Su tienda</option>${datos.tiendas.map((t) => `<option value="${escapar(t.clave)}"${t.clave === dia.trabajo_en ? ' selected' : ''}>${escapar(t.nombre)}</option>`).join('')}</select></label>
     <p class="nota">Si ese día cubrió en otra tienda, cuenta para el bono de esa tienda.</p>` : ''}

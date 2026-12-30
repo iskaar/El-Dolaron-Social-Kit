@@ -7,67 +7,77 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --linea:#dfe3ea; --suave:#5b6478; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:#f4f6f9; color:#1a1f2b; font-family:system-ui,-apple-system,sans-serif; }
-  header { background:var(--azul); color:white; padding:14px 20px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
-  header h1 { margin:0; font-size:19px; flex:1; }
-  header a { color:#FFD447; }
-  main { width:min(900px,100%); margin:auto; padding:16px; display:grid; gap:16px; }
-  section { background:white; border:1px solid var(--linea); border-radius:12px; padding:16px; }
-  h2 { margin:0 0 12px; color:var(--azul); font-size:17px; }
-  form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 12px; }
-  label { display:grid; gap:5px; color:var(--suave); font-size:13px; }
-  label[hidden] { display:none; }   /* display:grid de arriba le gana al atributo hidden: sin esto «Caja» y «¿Con qué se pagó?» se veian siempre (#918) */
-  input,select,textarea,button { font:inherit; }
-  input,select,textarea { width:100%; min-height:44px; padding:10px; border:1px solid var(--linea); border-radius:8px; color:#1a1f2b; background:white; }
-  textarea { resize:vertical; }
+  .contenido { width:min(1200px,100%); }
+  .panel { display:grid; gap:12px; align-content:start; }
+  form { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; align-items:start; }
+  label { min-width:0; display:grid; gap:6px; font-size:.9375rem; font-weight:650; }
+  label[hidden] { display:none; }   /* #918: «Caja» y «¿Con qué se pagó?» se ocultan aunque la etiqueta sea una cuadrícula */
+  label :is(input,select,textarea) { width:100%; min-width:0; font-size:1rem; font-weight:400; }
+  textarea { height:48px; resize:vertical; }
+  .medio { grid-column:span 2; }
   .ancho { grid-column:1/-1; }
   /* Campo de archivo con texto en español (el nativo sale en el idioma del navegador) (#1161, UX-06) */
-  .selector { position:relative; display:flex; align-items:center; gap:10px; min-height:44px; }
-  .selector input[type=file] { position:absolute; inset:0; width:100%; height:100%; min-height:0; opacity:0; cursor:pointer; padding:0; }
-  .elegir { display:inline-flex; align-items:center; min-height:44px; padding:0 14px; border:1px solid var(--azul); border-radius:8px; color:var(--azul); background:white; font-weight:650; font-size:14px; }
-  .nombre-archivo { color:var(--suave); font-size:13px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .selector input[type=file]:focus-visible ~ .elegir { outline:3px solid #FFD447; outline-offset:2px; box-shadow:0 0 0 1px var(--azul); }
-  button { min-height:44px; padding:9px 14px; border:0; border-radius:8px; background:var(--azul); color:white; font-weight:650; cursor:pointer; }
-  button:disabled { opacity:.6; }
-  a.ver { display:inline-block; margin-right:8px; padding:7px 4px; color:var(--azul); font-size:13px; font-weight:650; }
-  button.adjuntar { min-height:36px; padding:5px 9px; margin-right:8px; background:white; border:1px solid var(--azul); color:var(--azul); font-size:13px; }
-  button.borrar { min-height:36px; padding:5px 9px; background:white; border:1px solid var(--rojo); color:var(--rojo); font-size:13px; }
-  .barra-mes { display:flex; align-items:end; gap:10px; flex-wrap:wrap; }
-  .barra-mes label { min-width:180px; }
-  #estado { min-height:20px; color:var(--suave); font-size:14px; }
-  #total { margin:14px 0; font-size:26px; font-weight:750; font-variant-numeric:tabular-nums; }
-  #categorias { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:8px; margin:0 0 16px; }
-  .categoria { padding:10px 12px; border:1px solid var(--linea); border-radius:9px; display:flex; justify-content:space-between; gap:8px; }
-  .categoria b { font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .tabla { overflow-x:auto; }
-  table { width:100%; border-collapse:collapse; font-size:14px; }
-  th,td { padding:10px 8px; border-bottom:1px solid var(--linea); text-align:left; vertical-align:top; }
-  th { color:var(--suave); font-size:12px; }
-  td.importe { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
-  td.acciones { text-align:right; }
-  td select { width:auto; max-width:100%; min-height:36px; padding:5px 8px; font-size:13px; }
-  .filtro-tienda { min-width:180px; }
-  @media(max-width:560px) {
-    main { padding:10px; gap:10px; }
-    section { padding:13px; }
-    form { grid-template-columns:1fr; }
-    .ancho { grid-column:auto; }
-    table,tbody,tr,td { display:block; width:100%; }
-    thead { display:none; }
-    tr { padding:9px 0; border-bottom:1px solid var(--linea); }
-    td { display:flex; justify-content:space-between; gap:12px; border:0; padding:4px 2px; }
-    td::before { content:attr(data-label); color:var(--suave); font-size:12px; }
-    td.importe,td.acciones { text-align:left; }
+  .selector { position:relative; display:flex; align-items:center; gap:10px; min-height:48px; }
+  .selector input[type=file] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; padding:0; }
+  .nombre-archivo { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink-muted); font-size:.875rem; font-weight:400; }
+  .selector input[type=file]:focus-visible ~ .btn { outline:3px solid var(--navy); outline-offset:2px; }
+  .guardar { display:contents; }
+  .guardar .btn { grid-column:span 2; align-self:end; }
+  .guardar .aviso { grid-column:1/-1; }
+  .suave { color:var(--ink-muted); font-size:.875rem; }
+  .barra-mes { display:flex; align-items:end; gap:12px; flex-wrap:wrap; }
+  .barra-mes h2 { flex:1; align-self:center; }
+  .barra-mes label { width:200px; }
+  #total { min-height:58px; display:flex; flex-wrap:wrap; gap:4px 32px; align-items:start; }
+  #total b { display:block; font-size:1.5rem; font-weight:800; line-height:1.25; }
+  #total .aviso { flex:1; }
+  #total div + div b { font-size:1.125rem; }
+  #categorias { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:0 28px; }
+  .categoria { padding:8px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:8px; }
+  .tabla :is(th,td) { vertical-align:middle; }
+  .tabla .acciones { width:1%; }
+  .tabla .acciones > div { display:flex; justify-content:flex-end; gap:12px; }
+  .tabla select { width:100%; min-width:180px; min-height:44px; padding-block:6px; }
+  .tabla .ver { white-space:nowrap; min-height:44px; display:inline-flex; align-items:center; font-size:.9375rem; font-weight:650; }
+  .junto { white-space:nowrap; }
+  /* Lo que responde un renglón se queda a la vista sin mover la lista. */
+  #estado-lista { position:sticky; bottom:12px; z-index:5; box-shadow:var(--shadow-float); }
+  @media (max-width:960px) { form { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  @media (max-width:640px) {
+    .contenido { padding:12px; gap:12px; }
+    .panel { padding:14px; }
+    textarea { height:72px; }
+    /* El botón se queda a la vista al fondo; su mensaje sale arriba de él y no lo mueve. */
+    .guardar.accion-fija { display:flex; flex-direction:column-reverse; margin-inline:-14px; margin-bottom:-14px; padding-inline:14px; border-radius:0 0 var(--r-lg) var(--r-lg); }
+    .guardar .btn { align-self:stretch; }
+    .barra-mes h2 { flex:1 0 100%; }
+    .barra-mes label { width:auto; flex:1 1 0; }
+    .barra-mes label:has([type=month]) { flex-grow:1.35; }
+    .barra-mes input { padding-inline:8px; }
+    .tabla, .tabla tbody { display:block; }
+    .tabla thead { display:none; }
+    .tabla tr { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 12px; padding:14px 0; border-bottom:1px solid var(--line); }
+    .tabla tr:last-child { padding-bottom:0; border-bottom:0; }
+    .tabla td { padding:0; border:0; overflow-wrap:anywhere; grid-column:1/-1; }
+    .tabla td::before { content:attr(data-label); display:block; color:var(--ink-muted); font-size:.8125rem; }
+    .tabla td.categoria-gasto { grid-area:1/1; font-weight:700; }
+    .tabla td.num { grid-area:1/2; font-weight:700; }
+    .tabla td.fecha { grid-area:2/1; }
+    .tabla td.origen { grid-area:2/2; text-align:end; }
+    .tabla td:is(.categoria-gasto,.num,.fecha,.origen,.acciones,.vacio,.sin-nota)::before { content:none; }
+    .tabla td:is(.fecha,.origen) { color:var(--ink-muted); font-size:.875rem; }
+    .tabla td.sin-nota { display:none; }
+    .tabla .acciones { width:auto; }
+    .tabla .acciones > div { justify-content:space-between; }
   }
 </style>
 </head>
 <body>
-<header><h1>Gastos</h1><a href="/">Inicio</a></header>
-<main>
-  <section>
+<header class="cabecera"><h1>Gastos</h1><a href="/">Inicio</a></header>
+<main class="contenido">
+  <section class="panel">
     <h2>Registrar gasto</h2>
     <form id="formulario">
       <label>Fecha<input id="fecha" type="date" required></label>
@@ -77,24 +87,36 @@
       <label id="pagado-campo">¿Con qué se pagó?<select id="pagado_con"><option value="efectivo">Efectivo</option><option value="banco">Transferencia</option></select></label>
       <label id="caja-campo" hidden>Caja<select id="caja"><option data-tienda="soledad">Caja 1</option><option data-tienda="soledad">Caja 2</option><option data-tienda="soledad">Caja 3</option></select></label>
       <label>¿De qué tienda es?<select id="tienda" required></select></label>
-      <label class="ancho">Nota<textarea id="nota" maxlength="200" rows="2"></textarea></label>
-      <label class="ancho archivo">Comprobante (opcional)<span class="selector"><input id="comprobante" type="file" accept="image/*,application/pdf,.xml"><span class="elegir">Elegir foto o archivo</span><span id="comprobante-nombre" class="nombre-archivo">Ninguno elegido</span></span></label>
-      <button class="ancho" id="guardar" type="submit">Registrar gasto</button>
+      <label class="medio">Nota<textarea id="nota" maxlength="200" rows="2"></textarea></label>
+      <label class="medio archivo">Comprobante (opcional)<span class="selector"><input id="comprobante" type="file" accept="image/*,application/pdf,.xml"><span class="btn btn-ghost">Elegir foto o archivo</span><span id="comprobante-nombre" class="nombre-archivo">Ninguno elegido</span></span></label>
+      <div class="ancho guardar accion-fija">
+        <button class="btn btn-navy" id="guardar" type="submit">Registrar gasto</button>
+        <p id="estado" class="aviso" role="status" aria-live="polite"></p>
+      </div>
     </form>
     <input id="adjuntar-archivo" type="file" accept="image/*,application/pdf,.xml" hidden aria-label="Elegir comprobante del gasto">
-    <p id="estado" role="status" aria-live="polite"></p>
   </section>
-  <section>
-    <div class="barra-mes"><h2 style="flex:1">Gastos del mes</h2><label>Mes<input id="mes" type="month"></label><label class="filtro-tienda">Ver en la lista<select id="filtro-tienda"></select></label></div>
-    <div id="total"></div>
+  <section class="panel">
+    <div class="barra-mes"><h2>Gastos del mes</h2><label>Mes<input id="mes" type="month"></label><label>Ver en la lista<select id="filtro-tienda"></select></label></div>
+    <div id="total"><p class="suave">Cargando…</p></div>
     <div id="categorias"></div>
-    <div class="tabla"><table><thead><tr><th>Fecha</th><th>Categoría</th><th>Nota</th><th>Origen</th><th>Tienda</th><th class="importe">Importe</th><th></th></tr></thead><tbody id="filas"></tbody></table></div>
+    <div class="deslizable"><table class="tabla"><thead><tr><th>Fecha</th><th>Categoría</th><th>Nota</th><th>Origen</th><th>Tienda</th><th class="num">Importe</th><th></th></tr></thead><tbody id="filas"></tbody></table></div>
+    <p id="estado-lista" class="aviso" role="status" aria-live="polite"></p>
   </section>
 </main>
 <script type="module">
 import { CATEGORIAS_GASTO } from '/categorias.js';
 import { resumirGastos, cajaPorOmision } from '/gastos-resumen.js';
 const $ = (id) => document.getElementById(id);
+// `tono`: ok (hecho), ojo (falta algo), mal (falló) o '' (en curso). Lo del formulario sale junto a su botón; lo de un renglón, en la lista.
+// Sin red, el navegador da su mensaje en inglés.
+const enClaro = (texto) => (/failed to fetch|load failed|networkerror/i.test(texto) ? 'Sin conexión. Revisa el internet e inténtalo otra vez.' : texto);
+function avisar(texto, tono = '', donde = 'estado') {
+  const p = $(donde), otro = $(donde === 'estado' ? 'estado-lista' : 'estado');
+  otro.textContent = '';
+  p.className = `aviso ${tono}`; p.textContent = enClaro(texto);
+  if (texto && donde === 'estado') p.scrollIntoView({ block:'nearest' });
+}
 const nombres = new Map(CATEGORIAS_GASTO);
 // Las tiendas son tres y no cambian a diario (TIENDAS en cuentas.ts); «negocio» es el gasto general, de todas, que no se reparte.
 const TIENDAS = [['soledad', 'Soledad'], ['salk', 'Avenida Salk'], ['romero', 'Coronel Romero'], ['negocio', 'Todo el negocio']];
@@ -135,22 +157,23 @@ async function cargar() {
   gastosMes = datos.gastos;
   pintarFilas();
 }
+const sinLista = (e) => { $('total').innerHTML = `<p class="aviso mal" role="alert">${escapar(enClaro(e.message))}</p>`; };
 function pintarFilas() {
   const filtro = $('filtro-tienda').value;
   // #1161: el total y las categorías son de lo que se ve en la lista, no de todo el negocio.
   const vista = resumirGastos(gastosMes, filtro);
   const de = filtro === '*' ? 'de todo el negocio' : filtro === '' ? 'sin tienda asignada' : filtro === 'negocio' ? 'generales del negocio' : `de ${nombreTienda(filtro)}`;
   const inversionistas = vista.por_categoria.find((x) => x.categoria === 'inversionistas')?.importe || 0;
-  $('total').textContent = `Gastos de operación ${de}: ${pesos(vista.total - inversionistas)}` + (inversionistas ? ` · Pagos a inversionistas: ${pesos(inversionistas)}` : '');
-  $('categorias').innerHTML = vista.por_categoria.map((x) => `<div class="categoria"><span>${escapar(nombres.get(x.categoria) || (x.categoria === 'sin_categoria' ? 'Sin categoría' : x.categoria))}</span><b>${pesos(x.importe)}</b></div>`).join('') || '<span>Sin gastos este mes.</span>';
+  $('total').innerHTML = `<div><span class="suave">Gastos de operación ${escapar(de)}</span><b>${pesos(vista.total - inversionistas)}</b></div>` + (inversionistas ? `<div><span class="suave">Pagos a inversionistas</span><b>${pesos(inversionistas)}</b></div>` : '');
+  $('categorias').innerHTML = vista.por_categoria.map((x) => `<div class="categoria"><span>${escapar(nombres.get(x.categoria) || (x.categoria === 'sin_categoria' ? 'Sin categoría' : x.categoria))}</span><b class="monto">${pesos(x.importe)}</b></div>`).join('');
   $('filas').innerHTML = vista.gastos.map((g) => `<tr>
-    <td data-label="Fecha">${escapar(g.fecha)}</td><td data-label="Categoría">${escapar(nombres.get(g.categoria) || (g.categoria === 'sin_categoria' ? 'Sin categoría' : g.categoria))}</td>
-    <td data-label="Nota">${escapar(g.nota || '—')}${g.caja ? ` · ${escapar(g.caja)}` : ''}</td><td data-label="Origen">${g.origen === 'caja' ? 'Caja' : g.pagado_con === 'banco' ? 'Fuera · transferencia' : 'Fuera'}</td>
+    <td class="fecha junto" data-label="Fecha">${escapar(g.fecha)}</td><td class="categoria-gasto" data-label="Categoría">${escapar(nombres.get(g.categoria) || (g.categoria === 'sin_categoria' ? 'Sin categoría' : g.categoria))}</td>
+    <td data-label="Nota"${g.nota || g.caja ? '' : ' class="sin-nota"'}>${escapar(g.nota || '—')}${g.caja ? ` · ${escapar(g.caja)}` : ''}</td><td class="origen" data-label="Origen">${g.origen === 'caja' ? 'Caja' : g.pagado_con === 'banco' ? 'Fuera · transferencia' : 'Fuera'}</td>
     <td data-label="Tienda">${g.origen === 'fuera' || g.retiro_id ? `<select data-tienda-gasto="${g.id}" aria-label="Tienda de este gasto">${g.tienda ? '' : '<option value="" selected disabled>Sin asignar</option>'}${opcionesTienda(g.tienda)}</select>` : escapar(nombreTienda(g.tienda))}</td>
-    <td class="importe" data-label="Importe">${pesos(g.importe)}</td><td class="acciones">${g.con_comprobante ? `<a class="ver" href="/api/gastos/${g.id}/comprobante" target="_blank" rel="noopener">Ver comprobante</a>` : (g.origen === 'fuera' || g.retiro_id) ? `<button class="adjuntar" data-adjuntar="${g.id}">Adjuntar</button>` : ''}${g.origen === 'fuera' ? `<button class="borrar" data-borrar="${g.id}">Borrar</button>` : ''}</td></tr>`).join('') || '<tr><td>Sin gastos este mes.</td></tr>';
+    <td class="num" data-label="Importe">${pesos(g.importe)}</td><td class="acciones"><div>${g.con_comprobante ? `<a class="ver" href="/api/gastos/${g.id}/comprobante" target="_blank" rel="noopener">Ver comprobante</a>` : (g.origen === 'fuera' || g.retiro_id) ? `<button class="btn btn-ghost btn-chico" data-adjuntar="${g.id}">Adjuntar</button>` : ''}${g.origen === 'fuera' ? `<button class="btn btn-rojo btn-chico" data-borrar="${g.id}">Borrar</button>` : ''}</div></td></tr>`).join('') || '<tr><td class="vacio" colspan="7">Sin gastos este mes.</td></tr>';
 }
 function escapar(texto) { return String(texto).replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]); }
-$('mes').addEventListener('change', () => cargar().catch((e) => { $('estado').textContent = e.message; }));
+$('mes').addEventListener('change', () => cargar().catch(sinLista));
 $('filas').addEventListener('click', async (e) => {
   const boton = e.target.closest('[data-borrar]');
   if (!boton) return;
@@ -160,7 +183,7 @@ $('filas').addEventListener('click', async (e) => {
     const datos = await r.json();
     if (!r.ok) throw new Error(datos.error);
     await cargar();
-  } catch (error) { $('estado').textContent = error.message; boton.disabled = false; }
+  } catch (error) { avisar(error.message, 'mal', 'estado-lista'); boton.disabled = false; }
 });
 // Sube el comprobante de un gasto ya guardado. Las fotos se reducen a JPEG como en la caja (comprobante.js); PDF y XML van tal cual.
 async function subirComprobante(id, archivo) {
@@ -185,8 +208,8 @@ $('filas').addEventListener('change', async (e) => {
     const datos = await r.json();
     if (!r.ok) throw new Error(datos.error || 'No se pudo cambiar la tienda.');
     gasto.tienda = lista.value;
-    $('estado').textContent = 'Tienda cambiada.';
-  } catch (error) { $('estado').textContent = error.message; lista.value = gasto.tienda; }
+    avisar('Tienda cambiada.', 'ok', 'estado-lista');
+  } catch (error) { avisar(error.message, 'mal', 'estado-lista'); lista.value = gasto.tienda; }
   lista.disabled = false;
   if ($('filtro-tienda').value !== '*') pintarFilas();   // con un filtro, el gasto puede salir de la lista
 });
@@ -202,16 +225,16 @@ $('adjuntar-archivo').addEventListener('change', async () => {
   const archivo = $('adjuntar-archivo').files[0];
   $('adjuntar-archivo').value = '';
   if (!archivo || !gastoAdjuntar) return;
-  $('estado').textContent = 'Subiendo comprobante…';
-  try { await subirComprobante(gastoAdjuntar, archivo); $('estado').textContent = 'Comprobante guardado.'; await cargar(); }
-  catch (error) { $('estado').textContent = `${error.message} Toca «Adjuntar» para reintentar.`; }
+  avisar('Subiendo comprobante…', '', 'estado-lista');
+  try { await subirComprobante(gastoAdjuntar, archivo); avisar('Comprobante guardado.', 'ok', 'estado-lista'); await cargar(); }
+  catch (error) { avisar(`${enClaro(error.message)} Toca «Adjuntar» para reintentar.`, 'mal', 'estado-lista'); }
 });
 // Mismo id hasta que se guarde: reintentar con mala señal no registra el gasto dos veces.
 let idPendiente = crypto.randomUUID();
 $('comprobante').addEventListener('change', () => { $('comprobante-nombre').textContent = $('comprobante').files[0]?.name || 'Ninguno elegido'; });   // (#1161, UX-06)
 $('formulario').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const boton = $('guardar'); boton.disabled = true; $('estado').textContent = '';
+  const boton = $('guardar'); boton.disabled = true; avisar('');
   try {
     const cuerpo = { id:idPendiente, fecha:$('fecha').value, categoria:$('categoria').value, importe:Math.round(Number($('importe').value) * 100), nota:$('nota').value, origen:$('origen').value };
     cuerpo.tienda = $('tienda').value;
@@ -225,17 +248,17 @@ $('formulario').addEventListener('submit', async (e) => {
     $('comprobante').value = ''; $('comprobante-nombre').textContent = 'Ninguno elegido';
     $('importe').value = ''; $('nota').value = ''; $('categoria').value = '';
     if (cuerpo.origen === 'fuera') $('tienda').value = '';
-    $('estado').textContent = 'Gasto registrado.';
+    avisar('Gasto registrado.', 'ok');
     if (archivo) {
-      try { await subirComprobante(id, archivo); $('estado').textContent = 'Gasto registrado con su comprobante.'; }
-      catch (error) { $('estado').textContent = `Gasto registrado, pero el comprobante no se subió: ${error.message} Usa «Adjuntar» en la lista para reintentar.`; }
+      try { await subirComprobante(id, archivo); avisar('Gasto registrado con su comprobante.', 'ok'); }
+      catch (error) { avisar(`Gasto registrado, pero el comprobante no se subió: ${enClaro(error.message)} Usa «Adjuntar» en la lista para reintentar.`, 'ojo'); }
     }
     $('mes').value = cuerpo.fecha.slice(0, 7);
     await cargar();
-  } catch (error) { $('estado').textContent = error.message; }
+  } catch (error) { avisar(error.message, 'mal'); }
   finally { boton.disabled = false; }
 });
-cargar().catch((e) => { $('estado').textContent = e.message; });
+cargar().catch(sinLista);
 </script>
 <script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>

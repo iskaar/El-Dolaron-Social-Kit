@@ -266,6 +266,7 @@ test('#1161 REP-10 y REP-09: Tickets no deja tarjetas viejas ni se queda en «Ca
 
 test('#1161 REP-14: «Ver tabla» y «CSV» de cada panel miden 44 px en el celular', () => {
   const html = pantalla();
-  const celular = html.slice(html.indexOf('@media (max-width: 860px)'), html.indexOf('@media (prefers-reduced-motion'));
-  assert.match(celular, /\.alterna, \.csv-panel \{ min-height: 44px;/);
+  const corte = html.indexOf('@media (max-width: 860px)');
+  assert.match(html.slice(0, corte), /\n  \.alterna, \.csv-panel,[^{]*\{ min-height: 44px;/);   // en cualquier ancho (#1319)
+  assert.doesNotMatch(html.slice(corte, html.indexOf('@media print', corte)), /\.(alterna|csv-panel)[^{}]*\{[^}]*height/, 'y nada lo achica en el celular');
 });

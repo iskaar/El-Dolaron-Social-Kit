@@ -11,7 +11,7 @@
 .cohorte-caja { overflow-x: auto; }
 .tabla.cohorte { min-width: 520px; }
 .tabla.cohorte th[scope="row"] { text-align: left; font-weight: 600; white-space: nowrap; }
-.tabla.cohorte td.num { font-variant-numeric: tabular-nums; }
+.tabla.cohorte td.num { }
 .tabla.cohorte td.p1, .tabla.cohorte td.p2, .tabla.cohorte td.p3 { color: var(--tinta); font-weight: 600; }
 .tabla.cohorte td.p4, .tabla.cohorte td.p5, .tabla.cohorte td.p6 { color: var(--calor-texto); font-weight: 700; }
 .tabla.cohorte td.p1 { background: var(--calor-1); } .tabla.cohorte td.p2 { background: var(--calor-2); } .tabla.cohorte td.p3 { background: var(--calor-3); }
@@ -19,7 +19,7 @@
 .tabla.cohorte td.cero { color: var(--tinta-2); border: 1px solid var(--rejilla); }
 .tabla.cohorte td.sin { color: var(--tinta-2); }
 
-.sub-h { font-size: 13px; margin: 16px 0 6px; font-weight: 700; }
-.lectura-rebajas { margin: 0 0 8px; font-size: 13.5px; }
+.sub-h { font-size: .875rem; margin: 16px 0 6px; font-weight: 700; }
+.lectura-rebajas { margin: 0 0 8px; font-size: .875rem; }
 .nota.aviso-pie { color: var(--aviso); font-weight: 600; margin: 4px 0 8px; }
 #v-inventario .sec { color: var(--tinta-2); }

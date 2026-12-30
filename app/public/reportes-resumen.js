@@ -463,7 +463,7 @@ export function metaHtml(d) {
 export function graficaMeta(d, { ancho, alto = 190 }) {
   const m = d.meta;
   if (!m || !m.monto || !m.transcurridos) return '';
-  const ml = 58, mr = 12, mt = 12, mb = 24;
+  const ml = 66, mr = 12, mt = 12, mb = 28;
   const pw = Math.max(40, ancho - ml - mr), ph = alto - mt - mb;
   const maximo = Math.max(m.monto, m.proyeccion, m.acumulado);
   const { tope, marcas } = escalaNumero(maximo, { objetivo: 3, dinero: true });
@@ -471,7 +471,7 @@ export function graficaMeta(d, { ancho, alto = 190 }) {
   const y = (v) => mt + ph - (v / tope) * ph;
   const rejilla = marcas.map((v) => `<line class="${v === 0 ? 'eje' : 'rejilla'}" x1="${ml}" x2="${ancho - mr}" y1="${y(v)}" y2="${y(v)}"/><text class="marca" x="${ml - 8}" y="${y(v) + 4}" text-anchor="end">${pesosEje(v)}</text>`).join('');
   const dias = Array.from({ length: m.dias_mes }, (_, i) => i + 1);
-  const ejeX = dias.filter((n) => n === 1 || n % 5 === 0 || n === m.dias_mes).map((n) => `<text class="marca" x="${x(n)}" y="${alto - 6}" text-anchor="middle">${n}</text>`).join('');
+  const ejeX = dias.filter((n) => n === 1 || n % 5 === 0 || n === m.dias_mes).map((n) => `<text class="marca" x="${x(n)}" y="${alto - 8}" text-anchor="middle">${n}</text>`).join('');
   const ritmo = (n) => (m.monto * n) / m.dias_mes;
   const real = m.acumulado_por_dia.map((v, i) => `${x(i + 1).toFixed(1)},${y(v).toFixed(1)}`);
   const trazoReal = real.length > 1 ? `<path class="trazo" d="M${real.join(' L')}"/>` : '';

@@ -1,80 +1,91 @@
-/* Vista Calendario de /nomina (#816). Los tokens generales son los de la página; aquí van los de cada marca (fondo -f, texto -t), en claro y oscuro. */
+/* Vista Calendario de /nomina (#816), sobre sistema.css. Aquí van los colores de cada marca (fondo -f, texto -t), en claro y oscuro,
+   y los tokens de la hoja compartida para el modo oscuro, que ella no trae. En esta pantalla el amarillo es festivo; hoy va en azul (#1319). */
 :root {
-  --desc-f: #e7e6df; --desc-t: #52514e; --mov-f: #dbe9fb; --mov-t: #1c5cab; --extra-f: #d9f0e6; --extra-t: #0d6b4b; --vac-f: #ffdcc0; --vac-t: #8a3a00;
+  color-scheme: light; --lavado: #F2F5FA; --franja: #0D2247;
+  --desc-f: #E9EDF4; --desc-t: #4A5B7A; --mov-f: #dbe9fb; --mov-t: #1c5cab; --extra-f: #d9f0e6; --extra-t: #0d6b4b; --vac-f: #ffdcc0; --vac-t: #8a3a00;
   --pcg-f: #e4e0f7; --pcg-t: #4b3fa0; --psg-f: #f6dcea; --psg-t: #8d2b66; --inc-f: #d6eef2; --inc-t: #0b6577; --falta-f: #f8d9d6; --falta-t: #a52a24;
-  --festt-f: #FFD447; --festt-t: #3a2b00; --festt-o: #735700; --festd-f: #fff0b8; --festd-t: #6b5200; --trab-t: #6a6961;
+  --festt-f: #FFD447; --festt-t: #3a2b00; --festt-o: #735700; --festd-f: #FFF3CC; --festd-t: #6B4E00; --trab-t: #4A5B7A;
 }
 @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) {
+  color-scheme: dark; --lavado: rgba(255,255,255,.06);
+  --mist: #0d0d0d; --white: #1a1a19; --navy-deep: #ffffff; --ink-muted: #c3c2b7; --line: #383835; --line-control: #8a897f;
+  --navy: #6da7ec; --navy-hover: #9ec5f4; --red: #ef8080; --red-text: #f2a29d; --green: #6fd1a8;
+  --ok-bg: #123a2c; --ok-ink: #6fd1a8; --ojo-bg: #3d3300; --ojo-ink: #f3dc82; --mal-bg: #4f1b19; --mal-ink: #f2a29d; --info-bg: #12315c; --info-ink: #9ec5f4; --off-bg: #2c2c2a; --off-ink: #c3c2b7;
   --desc-f: #2c2c2a; --desc-t: #c3c2b7; --mov-f: #12315c; --mov-t: #9ec5f4; --extra-f: #123a2c; --extra-t: #6fd1a8; --vac-f: #4d2300; --vac-t: #ffb27a;
   --pcg-f: #2d2761; --pcg-t: #b9b0f0; --psg-f: #4a1d38; --psg-t: #f0a7cf; --inc-f: #0f3c45; --inc-t: #7fd3e2; --falta-f: #4f1b19; --falta-t: #f2a29d;
-  --festt-f: #FFD447; --festt-t: #3a2b00; --festt-o: #FFD447; --festd-f: #3d3300; --festd-t: #f3dc82; --trab-t: #9b9a91;
+  --festt-f: #FFD447; --festt-t: #3a2b00; --festt-o: #FFD447; --festd-f: #3d3300; --festd-t: #f3dc82; --trab-t: #c3c2b7;
 } }
+/* La franja de arriba es azul marino en los dos modos. */
+.cabecera::before, .cabecera > .barra-comun { --navy-deep: var(--franja); --white: #fff; }
+
 .m-trabaja { --f-: transparent; --t-: var(--trab-t); } .m-descanso { --f-: var(--desc-f); --t-: var(--desc-t); } .m-movido { --f-: var(--mov-f); --t-: var(--mov-t); }
 .m-extra { --f-: var(--extra-f); --t-: var(--extra-t); } .m-vacaciones { --f-: var(--vac-f); --t-: var(--vac-t); } .m-con_goce { --f-: var(--pcg-f); --t-: var(--pcg-t); }
 .m-sin_goce { --f-: var(--psg-f); --t-: var(--psg-t); } .m-incapacidad { --f-: var(--inc-f); --t-: var(--inc-t); } .m-falta { --f-: var(--falta-f); --t-: var(--falta-t); }
 .m-festivo_trabajado { --f-: var(--festt-f); --t-: var(--festt-t); --o-: var(--festt-o); } .m-festivo_descansado { --f-: var(--festd-f); --t-: var(--festd-t); }
 
-.cal-estado { display: grid; gap: 6px; font-size: 13px; }
-.cal-estado p { margin: 0; max-width: 95ch; color: var(--tinta-2); }
-.cal-estado p.confirmar { color: var(--aviso); font-weight: 600; }
-.chip-reloj { display: inline-block; font-weight: 700; color: var(--tinta); border: 1px solid var(--eje); border-radius: 999px; padding: 2px 10px; margin-right: 8px; }
-.chip-reloj.encendido { color: var(--bien); border-color: var(--bien); }
-.leyenda-marcas { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--tinta-2); }
-.leyenda-marcas span { display: inline-flex; gap: 6px; align-items: center; }
-.leyenda-marcas .sw b { min-width: 30px; text-align: center; font-size: 10.5px; line-height: 1.1; padding: 2px 4px; border-radius: 3px; background: var(--f-); color: var(--t-); border: 1px solid var(--t-); }
-.leyenda-marcas .ej { width: 26px; height: 16px; border-radius: 3px; position: relative; border: 1px solid var(--vac-t); }
+.cal-estado { display: grid; gap: 10px; }
+.cal-estado p { max-width: 95ch; }
+.cal-estado .estado { margin-right: 8px; }
+.leyenda-marcas { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: .875rem; }
+.leyenda-marcas span { display: inline-flex; gap: 8px; align-items: center; }
+.leyenda-marcas .sw b { min-width: 36px; text-align: center; font-size: .8125rem; line-height: 1.1; padding: 4px 5px; border-radius: 4px; background: var(--f-); color: var(--t-); border: 1px solid var(--t-); }
+.leyenda-marcas .ej { width: 30px; height: 20px; border-radius: 4px; position: relative; border: 1px solid var(--vac-t); }
 .leyenda-marcas .ej.lleno { background: var(--vac-f); }
 .leyenda-marcas .ej.abierto { border-style: dashed; }
-.leyenda-marcas .ej.punto::after, .c.anot::after { content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--tinta); }
+.leyenda-marcas .ej.punto::after, .c.anot::after { content: ""; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--navy-deep); }
 .m-festivo_trabajado.c.anot.cer::after { background: var(--festt-t); }
 
 .nav-sem { display: flex; align-items: center; gap: 8px; }
 .nav-sem span { flex: 1; text-align: center; font-weight: 700; }
-.nav-sem .btn { min-width: 48px; min-height: 44px; font-size: 18px; }
-.cal-caja { overflow-x: auto; border: 1px solid var(--borde); border-radius: 6px; background: var(--superficie); }
-.cal-caja .vacio { padding: 14px; margin: 0; }
-table.cal { border-collapse: separate; border-spacing: 0; width: 100%; table-layout: fixed; font-size: 12px; }
-table.cal.mes { min-width: 920px; }
-.cal th, .cal td { padding: 0; text-align: center; border-bottom: 1px solid var(--rejilla); }
-.cal .nom { position: sticky; left: 0; z-index: 2; width: 140px; background: var(--superficie); text-align: left; padding: 3px 8px; border-right: 1px solid var(--eje);
-  font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cal .nom small { display: block; font-size: 11px; font-weight: 400; color: var(--tinta-2); overflow: hidden; text-overflow: ellipsis; }
-.cal thead .nom { font-size: 12px; font-weight: 600; color: var(--tinta-2); }
-.cal .dia { font-weight: 600; font-size: 11px; line-height: 1.15; color: var(--tinta-2); padding: 4px 0; border-bottom: 1px solid var(--eje); }
-.cal .dia b { display: block; font-size: 13px; color: var(--tinta); }
+.nav-sem .btn { min-width: 56px; font-size: 1.25rem; }
+.cal-caja { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--white); }
+.cal-caja > .vacio { min-height: 260px; padding: 16px; }
+.cal-caja > .aviso { margin: 12px; } .cal-caja > .btn { margin: 0 12px 12px; }
+table.cal { border-collapse: separate; border-spacing: 0; width: 100%; table-layout: fixed; }
+table.cal.mes { min-width: 1110px; }
+.cal th, .cal td { padding: 0; text-align: center; border-bottom: 1px solid var(--line); }
+.cal .nom { position: sticky; left: 0; z-index: 2; width: 156px; background: var(--white); text-align: left; padding: 3px 10px; border-right: 1px solid var(--line-control);
+  font-size: .9375rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal .nom small { display: block; font-size: .8125rem; font-weight: 400; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; }
+.cal thead .nom { font-size: .875rem; color: var(--ink-muted); }
+.cal .dia { font-weight: 600; font-size: .8125rem; line-height: 1.2; color: var(--ink-muted); padding: 6px 0; border-bottom: 1px solid var(--line-control); }
+.cal .dia b { display: block; font-size: 1rem; color: var(--navy-deep); }
 .cal .fin { background: var(--lavado); }
-.cal .dia.fiesta { box-shadow: inset 0 -3px 0 var(--marca-claro); }
-.cal .dia.hoy, .cal .dia.hoy b { background: var(--marca-claro); color: #3a2b00; }
-.cal td.hoy { box-shadow: inset 2px 0 0 var(--marca-claro), inset -2px 0 0 var(--marca-claro); }
-.cal .gr th { text-align: left; background: var(--lavado); font-size: 12px; font-weight: 700; padding: 5px 8px; border-bottom: 1px solid var(--eje); }
-.cal .gr span { position: sticky; left: 8px; }
-.cal .cob td { height: 26px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--tinta-2); border-bottom: 1px solid var(--eje); }
-.cal .cob .nom { font-size: 12px; font-weight: 600; color: var(--tinta-2); border-bottom: 1px solid var(--eje); }
-.c { position: relative; display: flex; align-items: center; justify-content: center; width: calc(100% - 4px); height: 30px; margin: 2px; padding: 0; overflow: hidden; border: 1px solid transparent;
-  border-radius: 3px; background: var(--f-); color: var(--t-); font: 700 10px/1 inherit; font-family: inherit; font-size: 10px; font-weight: 700; letter-spacing: -.02em; cursor: pointer; }
-.c:hover { outline: 1px solid var(--tinta-2); }
-.c:focus-visible { outline: 2px solid var(--serie-1); outline-offset: 0; }
+/* Festivo: raya amarilla oscura. Hoy: azul lleno arriba y dos rayas azules en la columna. */
+.cal .dia.fiesta { box-shadow: inset 0 -4px 0 var(--festt-o); }
+.cal .dia.hoy, .cal .dia.hoy b { background: var(--navy); color: var(--white); }
+.cal .dia.hoy.fiesta { box-shadow: inset 0 -4px 0 var(--festt-f); }
+.cal td.hoy { box-shadow: inset 2px 0 0 var(--navy), inset -2px 0 0 var(--navy); }
+.cal .gr th { text-align: left; background: var(--lavado); font-size: .9375rem; font-weight: 800; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.cal .gr span { position: sticky; left: 10px; }
+.cal .cob td { height: 32px; font-size: .9375rem; font-weight: 700; color: var(--ink-muted); border-bottom: 1px solid var(--line-control); }
+.cal .cob .nom { font-size: .875rem; color: var(--ink-muted); border-bottom: 1px solid var(--line-control); }
+.c { position: relative; display: flex; align-items: center; justify-content: center; width: calc(100% - 2px); height: 44px; margin: 1px; padding: 0; overflow: hidden; border: 1px solid transparent;
+  border-radius: 5px; background: var(--f-); color: var(--t-); font: 700 .8125rem/1 var(--sans); letter-spacing: -.02em; cursor: pointer; }
+.c:hover { outline: 1px solid var(--ink-muted); }
+.c:focus-visible { outline: 3px solid var(--navy); outline-offset: -2px; }
 .c.cer { border-color: color-mix(in srgb, var(--t-) 30%, transparent); }
 .c.abi { background: transparent; border: 1px dashed var(--o-, var(--t-)); color: var(--o-, var(--t-)); }
-.c.m-trabaja { border: 0; font-size: 18px; line-height: .6; padding-bottom: 5px; }
+.c.m-trabaja { border: 0; font-size: 1.25rem; line-height: .6; padding-bottom: 6px; }
 .c.m-trabaja.cer { background: var(--lavado); }
+/* Con el dedo (tableta), cada día mide 44 px y el mes se desliza; el nombre se queda fijo. */
+@media (pointer: coarse) { table.cal.mes { min-width: 1580px; } }
 
-.cal.sem .nrow th { text-align: left; padding: 9px 8px 2px; border-bottom: 0; font-size: 13.5px; font-weight: 700; }
-.cal.sem .nrow small { margin-left: 6px; font-size: 11.5px; font-weight: 400; color: var(--tinta-2); }
-.cal.sem .cobt th { padding: 6px 8px 0; font-size: 12px; font-weight: 600; color: var(--tinta-2); background: var(--lavado); }
-.cal.sem .cob td { font-size: 14px; height: 30px; background: var(--lavado); }
-.cal.sem .c { height: 44px; margin: 2px 1px; width: calc(100% - 2px); font-size: 10.5px; letter-spacing: -.03em; }
-.cal.sem .c.m-trabaja { font-size: 24px; padding-bottom: 8px; }
+.cal.sem .nrow th { text-align: left; padding: 12px 10px 4px; border-bottom: 0; font-size: 1rem; font-weight: 700; }
+.cal.sem .nrow small { margin-left: 8px; font-size: .875rem; font-weight: 400; color: var(--ink-muted); }
+.cal.sem .cobt th { padding: 8px 10px 0; font-size: .875rem; font-weight: 650; color: var(--ink-muted); background: var(--lavado); }
+.cal.sem .cob td { font-size: 1rem; background: var(--lavado); }
+.cal.sem .c { height: 48px; margin: 2px 1px; letter-spacing: -.04em; }
+.cal.sem .c.m-trabaja { font-size: 1.625rem; padding-bottom: 8px; }
 
 /* ---- la hoja de un día ---- */
-.aviso-dia { margin: 0 0 10px; padding: 8px 10px; border-radius: 5px; background: var(--lavado); font-size: 13px; }
-.aviso-dia.cerrado { color: var(--aviso); font-weight: 600; }
-.opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 0 0 10px; padding: 0; border: 0; min-width: 0; }
-.opt { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 6px 9px; border: 1px solid var(--borde); border-radius: 5px; font-size: 13px; line-height: 1.2; cursor: pointer; color: var(--tinta); }
-.opt:has(input:checked) { border-color: var(--acento); box-shadow: 0 0 0 1px var(--acento); font-weight: 700; }
-.opt input { width: auto; min-height: 0; margin: 0; flex: none; accent-color: var(--acento); }
-.opt i { width: 14px; height: 14px; flex: none; border-radius: 3px; background: var(--f-); border: 1px solid var(--t-); }
-.opt small { display: block; font-weight: 400; font-size: 11.5px; color: var(--tinta-2); }
-.efecto { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 10px; padding: 8px 10px; border-radius: 5px; background: var(--lavado); font-size: 13px; font-variant-numeric: tabular-nums; }
+.aviso-dia { padding: 10px 12px; border-radius: var(--r-md); background: var(--lavado); }
+.aviso-dia.cerrado { background: var(--ojo-bg); color: var(--ojo-ink); font-weight: 600; }
+.opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.opt { display: flex; gap: 8px; align-items: center; min-height: 48px; padding: 6px 10px; border: 1px solid var(--line-control); border-radius: var(--r-md); line-height: 1.2; cursor: pointer; }
+.opt:has(input:checked) { border-color: var(--navy); box-shadow: inset 0 0 0 1px var(--navy); background: var(--info-bg); font-weight: 700; }
+.opt i { width: 16px; height: 16px; flex: none; border-radius: 4px; background: var(--f-); border: 1px solid var(--t-); }
+.opt small { display: block; font-weight: 400; font-size: .8125rem; color: var(--ink-muted); }
+.efecto { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 12px; border-radius: var(--r-md); background: var(--lavado); }
 .efecto .confirmar, .efecto .ajuste { flex-basis: 100%; }
-.efecto .confirmar { color: var(--aviso); font-weight: 600; }
+.efecto .confirmar { color: var(--ojo-ink); font-weight: 600; }

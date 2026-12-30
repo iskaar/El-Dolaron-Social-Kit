@@ -157,7 +157,7 @@ export function tarjetasDiaHtml(tarjetas) {
 
 /* ---------- gráficas: piezas compartidas (escala de dinero, rejilla, columnas) ---------- */
 
-const MARGEN = { ml: 58, mr: 14, mt: 18, mb: 26 };
+const MARGEN = { ml: 66, mr: 14, mt: 20, mb: 28 };
 
 function marco(ancho, alto, maximo) {
   const { ml, mr, mt, mb } = MARGEN;

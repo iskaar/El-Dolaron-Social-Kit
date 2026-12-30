@@ -389,7 +389,7 @@ export function escalaNumero(maximo, { objetivo = 4, entero = false, dinero = fa
   return { tope: marcas.at(-1), marcas };
 }
 
-const MARGEN = { ml: 56, mr: 10, mt: 14, mb: 28 };
+const MARGEN = { ml: 66, mr: 10, mt: 14, mb: 28 };
 
 function ejes(ancho, alto, tope, marcas, fmtEje, margen = MARGEN) {
   const { ml, mr, mt, mb } = margen;
@@ -422,7 +422,7 @@ function tramosDe(valores, x, y) {
 }
 
 const etiquetasEje = (categorias, slot, ml, alto) => {
-  const paso = Math.max(1, Math.ceil(64 / slot));
+  const paso = Math.max(1, Math.ceil(72 / slot));
   return categorias.map((c, i) => (categorias.length - 1 - i) % paso === 0
     ? `<text class="marca" x="${ml + i * slot + slot / 2}" y="${alto - 8}" text-anchor="middle">${escapar(c.etiqueta)}</text>` : '').join('');
 };
@@ -546,7 +546,7 @@ export function minigrafica(valores, { alto = 34, clase = 's1', etiqueta = '' } 
 export function graficaTiempo(datos, { ancho, alto = 250, seleccion = null, clicable = false, nombre = 'Ventas netas' }) {
   const n = datos.length;
   if (n === 0) return '';
-  const ml = 58, mr = 12, mt = 18, mb = 26;
+  const ml = 66, mr = 12, mt = 20, mb = 28;
   const todos = datos.flatMap((d) => [d.valor, d.media, d.comparacion, d.ritmo]).filter((v) => v != null && Number.isFinite(v));
   const maximo = Math.max(0, ...todos);
   const { tope, marcas } = escalaNumero(maximo, { dinero: true });
@@ -563,7 +563,7 @@ export function graficaTiempo(datos, { ancho, alto = 250, seleccion = null, clic
   const aria = (d) => escapar(`${d.titulo}: ${d.valor ? pesos(d.valor) : 'sin ventas'}, ${d.detalle.join(', ')}`);
   const mayor = Math.max(...datos.map((e) => e.valor));
   const iMax = datos.findIndex((d) => d.valor === mayor && d.valor > 0);
-  const paso = Math.max(1, Math.ceil(54 / Math.max(slot, 1)));
+  const paso = Math.max(1, Math.ceil(62 / Math.max(slot, 1)));
   const etiquetaDe = (i) => `<text class="marca" x="${x(i)}" y="${alto - 8}" text-anchor="middle">${escapar(datos[i].etiqueta)}</text>`;
 
   let cuerpo = '';
@@ -588,7 +588,7 @@ export function graficaTiempo(datos, { ancho, alto = 250, seleccion = null, clic
   const zonas = datos.map((d, i) => `<rect class="hit${clicable ? '' : ' pasiva'}" x="${(barras ? ml + i * slot : x(i) - ancho_hit / 2).toFixed(1)}" y="${mt}" width="${ancho_hit.toFixed(1)}" height="${ph}"
     ${clicable ? `data-dia="${escapar(d.clave)}" role="button"` : 'role="img"'} data-tip="${tip(d)}" ${n <= MAX_COLUMNAS ? 'tabindex="0"' : ''} aria-label="${aria(d)}"/>`).join('');
   const maxTexto = barras && iMax >= 0
-    ? `<text class="valor-max" x="${Math.min(Math.max(x(iMax), ml + 38), ancho - mr - 38)}" y="${y(datos[iMax].valor) - 6}" text-anchor="middle">${pesos(datos[iMax].valor)}</text>` : '';
+    ? `<text class="valor-max" x="${Math.min(Math.max(x(iMax), ml + 44), ancho - mr - 44)}" y="${y(datos[iMax].valor) - 6}" text-anchor="middle">${pesos(datos[iMax].valor)}</text>` : '';
   return `<svg class="svg-grafica" width="${ancho}" height="${alto}" viewBox="0 0 ${ancho} ${alto}" role="img"
     aria-label="${escapar(nombre)}, de ${escapar(datos[0].titulo)} a ${escapar(datos[n - 1].titulo)}">${rejilla}${cuerpo}${trazo('ritmo', 'ritmo')}${trazo('comparacion', 'comp')}${trazo('media', 'media')}${maxTexto}${zonas}</svg>`;
 }

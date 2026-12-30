@@ -8,122 +8,125 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preload" href="/fuentes/anton-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fuentes/archivo-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  /* Tablero de inversionistas (Issue #610): solo lectura, solo agregados. Sin menu de la tienda.
-     Fuentes: Anton y Archivo servidas por la app (las mismas del sitio, licencia OFL), sin Google Fonts. */
-  @font-face { font-family: Anton; src: url("/fuentes/anton-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-  @font-face { font-family: Archivo; src: url("/fuentes/archivo-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  /* Tablero de inversionistas (Issue #610): solo lectura, solo agregados. Sin menu de la tienda. */
   :root {
     color-scheme: light;
-    --marca: #16366B; --marca-claro: #FFD447;
-    --pagina: #f9f9f7; --superficie: #ffffff; --tinta: #0b0b0b; --tinta-2: #52514e; --tinta-3: #2b2a28;
-    --borde: rgba(11,11,11,.10); --pista: #ecebe6; --acento: #16366B; --acento-2: #b9c7de;
+    --pista: #e9edf4; --acento: var(--navy); --acento-2: #b9c7de;
     --serie-2: #7f97c0; --serie-3: #eb6834; --serie-4: #2a78d6; --serie-5: #9ec5f4;
-    --bien: #006300; --mal: #d03b3b; --aviso-fondo: #fff4e0; --aviso: #8a5200;
-    --cabecera-texto: #dfe6f2; --foco: #16366B;
   }
   @media (prefers-color-scheme: dark) {
     :root:where(:not([data-theme="light"])) {
       color-scheme: dark;
-      --pagina: #0d0d0d; --superficie: #1a1a19; --tinta: #ffffff; --tinta-2: #c3c2b7; --tinta-3: #e6e5df;
-      --borde: rgba(255,255,255,.10); --pista: #2c2c2a; --acento: #3987e5; --acento-2: #38557f;
-      --serie-2: #5f7fb4; --serie-3: #d95926; --serie-4: #3987e5; --serie-5: #9ec5f4;
-      --bien: #0ca30c; --mal: #e66767; --aviso-fondo: #3a2a08; --aviso: #fab219; --foco: #9ec5f4;
+      --mist: #0d0d0d; --white: #1a1a19; --navy-deep: #ffffff; --ink-muted: #c3c2b7; --line: #2c2c2a; --line-control: #8a897f;
+      --navy: rgb(109 167 236); --navy-hover: #9ec5f4; --red-text: #f2a29d; --green: #6fd1a8;
+      --ojo-bg: #3d3300; --ojo-ink: #f3dc82; --mal-bg: #4f1b19; --mal-ink: #f2a29d;
+      --pista: #2c2c2a; --acento: #3987e5; --acento-2: #38557f;
+      --serie-2: #5f7fb4; --serie-3: #d95926; --serie-4: #199e70; --serie-5: #9ec5f4;
     }
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --pagina: #0d0d0d; --superficie: #1a1a19; --tinta: #ffffff; --tinta-2: #c3c2b7; --tinta-3: #e6e5df;
-    --borde: rgba(255,255,255,.10); --pista: #2c2c2a; --acento: #3987e5; --acento-2: #38557f;
-    --serie-2: #5f7fb4; --serie-3: #d95926; --serie-4: #3987e5; --serie-5: #9ec5f4;
-    --bien: #0ca30c; --mal: #e66767; --aviso-fondo: #3a2a08; --aviso: #fab219; --foco: #9ec5f4;
+    --mist: #0d0d0d; --white: #1a1a19; --navy-deep: #ffffff; --ink-muted: #c3c2b7; --line: #2c2c2a; --line-control: #8a897f;
+    --navy: rgb(109 167 236); --navy-hover: #9ec5f4; --red-text: #f2a29d; --green: #6fd1a8;
+    --ojo-bg: #3d3300; --ojo-ink: #f3dc82; --mal-bg: #4f1b19; --mal-ink: #f2a29d;
+    --pista: #2c2c2a; --acento: #3987e5; --acento-2: #38557f;
+    --serie-2: #5f7fb4; --serie-3: #d95926; --serie-4: #199e70; --serie-5: #9ec5f4;
   }
 
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--pagina); color: var(--tinta); -webkit-text-size-adjust: 100%;
-    font-family: Archivo, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  .contenedor { max-width: 560px; margin: 0 auto; }
-  header { background: #16366B; color: #fff; padding: 20px 20px 22px; display: flex; flex-direction: column; gap: 6px; }
-  header .fila-marca { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .marca { margin: 0; font-family: Anton, Impact, "Arial Narrow Bold", sans-serif; font-size: 22px; letter-spacing: .02em; color: var(--marca-claro); font-weight: 400; }
-  header p { margin: 0; font-size: 12px; color: var(--cabecera-texto); }
-  header h1 { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.2; }
-  header .mes { font-size: 14px; }
-  main { padding: 20px 16px 32px; display: flex; flex-direction: column; gap: 28px; }
-  section { display: flex; flex-direction: column; gap: 12px; }
-  .resumen { gap: 10px; }
-  .titular { margin: 0; font-size: 21px; line-height: 1.35; font-weight: 600; }
-  .titular strong { color: var(--acento); }
-  .historia { margin: 0; font-size: 15px; line-height: 1.45; color: var(--tinta-2); }
-  h2.seccion { margin: 0; font-family: Anton, Impact, "Arial Narrow Bold", sans-serif; font-weight: 400; font-size: 24px; letter-spacing: .01em; color: var(--acento); }
-  .tarjeta { background: var(--superficie); border: 1px solid var(--borde); border-radius: 16px; padding: 18px 18px 16px; display: flex; flex-direction: column; gap: 8px; }
-  .etiqueta { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--tinta-2); }
-  .cifra { margin: 0; font-family: Anton, Impact, "Arial Narrow Bold", sans-serif; font-weight: 400; font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; }
-  .cifra.media { font-size: 32px; }
-  .cifra small { font-family: Archivo, system-ui, sans-serif; font-size: 18px; font-weight: 600; color: var(--tinta-2); }
-  .frase { margin: 0; font-size: 15px; line-height: 1.45; color: var(--tinta-3); }
-  .frase.chica { font-size: 14px; }
-  .nota { font-size: 12px; color: var(--tinta-2); }
+  body { margin: 0; background: var(--mist); color: var(--navy-deep); font-family: var(--sans); }
+  /* La franja de arriba es azul tambien con el modo oscuro del telefono. */
+  .cabecera > .franja { background: rgb(13 34 71); color: #fff; }
+  .franja p { margin: 0; }
+  .marca { flex: 1; font-weight: 800; }
+  .volver { gap: 8px; }
+  .volver[hidden] { display: none; }
+  .volver:not([hidden]) ~ .moneda { display: none; }   /* el detalle ya lo dice junto al mes */
+  .mes { flex: 1 1 100%; margin: 0; padding-bottom: 4px; font-size: .875rem; color: var(--ink-muted); }
+  main { max-width: 1080px; margin: 0 auto; padding: 16px var(--orilla) 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  main:has(> .volver2) { gap: 16px; }
+  section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .resumen { gap: 8px; }
+  .titular { margin: 0; font-size: 1.25rem; line-height: 1.35; font-weight: 600; }
+  .titular strong { color: var(--navy); font-weight: 800; white-space: nowrap; }
+  .historia { margin: 0; line-height: 1.45; color: var(--ink-muted); }
+  h2.seccion { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.25; }
+  .tarjeta { min-width: 0; background: var(--white); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .etiqueta { margin: 0; font-size: .9375rem; font-weight: 600; color: var(--ink-muted); }
+  .cifra { margin: 0; font-size: 2.5rem; font-weight: 800; line-height: 1.05; letter-spacing: -.01em; overflow-wrap: anywhere; }
+  .cifra.media { font-size: 1.75rem; }
+  .cifra small { font-size: 1.0625rem; font-weight: 600; letter-spacing: 0; color: var(--ink-muted); }
+  .frase { margin: 0; line-height: 1.45; }
+  .frase.chica { font-size: .9375rem; }
+  .nota { font-size: .875rem; color: var(--ink-muted); }
   .doble { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  .fila { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 15px; }
-  .fila span:last-child { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .fila { display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .fila span:last-child { font-weight: 600; white-space: nowrap; text-align: right; }
   .pista { height: 10px; border-radius: 999px; background: var(--pista); overflow: hidden; }
   .pista > div { height: 100%; background: var(--acento); border-radius: 999px; }
   .meta { position: relative; height: 12px; border-radius: 999px; background: var(--pista); overflow: visible; }
   .meta .lleno { height: 100%; background: var(--acento); border-radius: 999px; }
-  .meta .ritmo { position: absolute; top: -4px; width: 3px; height: 20px; background: var(--tinta); border-radius: 2px; transform: translateX(-1px); }
-  .leyenda-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--tinta-2); gap: 12px; }
-  .arriba { color: var(--bien); font-weight: 600; }
-  .abajo { color: var(--mal); font-weight: 600; }
-  .semanas { display: grid; gap: 8px; align-items: end; height: 120px; padding-top: 8px; }
-  .semanas .col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; height: 100%; }
+  .meta .ritmo { position: absolute; top: -4px; width: 3px; height: 20px; background: var(--navy-deep); border-radius: 2px; transform: translateX(-1px); }
+  .leyenda-meta { display: flex; justify-content: space-between; font-size: .875rem; color: var(--ink-muted); gap: 12px; }
+  .arriba { color: var(--green); font-weight: 600; }
+  .abajo { color: var(--ojo-ink); font-weight: 600; }
+  .semanas { display: grid; gap: 8px; align-items: end; height: 128px; padding-top: 8px; }
+  .semanas .col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; height: 100%; min-width: 0; }
   .semanas .barra { width: 100%; background: var(--acento-2); border-radius: 6px 6px 2px 2px; min-height: 2px; }
   .semanas .col.actual .barra { background: var(--acento); }
-  .semanas .valor { font-size: 11px; color: var(--tinta-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .semanas .nombre { font-size: 11px; color: var(--tinta-2); }
-  .semanas .col.actual .nombre { font-weight: 700; color: var(--tinta); }
+  .semanas .valor, .semanas .nombre { font-size: .8125rem; color: var(--ink-muted); white-space: nowrap; }
+  .semanas .col.actual .nombre { font-weight: 700; color: var(--navy-deep); }
   .apilada { display: flex; height: 14px; border-radius: 999px; overflow: hidden; gap: 2px; background: var(--pista); }
-  .leyenda { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+  .leyenda { display: flex; flex-direction: column; gap: 6px; }
   .leyenda .fila > span:first-child { display: flex; align-items: center; gap: 8px; }
-  .muestra { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .muestra { width: 12px; height: 12px; border-radius: 3px; flex: none; }
   .canal { display: flex; flex-direction: column; gap: 6px; }
-  .aviso-estimado { align-self: flex-start; font-size: 12px; font-weight: 600; color: var(--aviso); background: var(--aviso-fondo); border-radius: 999px; padding: 4px 10px; }
-  a.enlace { display: flex; color: inherit; text-decoration: none; border-radius: 16px; }
-  a.enlace > .tarjeta { flex: 1; min-width: 0; }
-  a.enlace-fila { color: inherit; text-decoration: none; border-radius: 8px; }
-  a.enlace:focus-visible, a.enlace-fila:focus-visible, .volver:focus-visible, .volver2:focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
-  .ver { align-self: flex-start; font-size: 13px; font-weight: 600; color: var(--acento); }
-  .volver { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 44px; margin-left: -8px; padding: 0 8px; font-size: 15px; font-weight: 600; color: #fff; text-decoration: none; border-radius: 10px; }
-  .volver[hidden] { display: none; }
-  .volver:hover { color: var(--marca-claro); text-decoration: underline; }
-  .volver:focus-visible { outline-color: var(--marca-claro); }
-  .volver2 { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; border-radius: 14px; background: #16366B; color: #fff; font-size: 15px; font-weight: 600; text-decoration: none; }
-  .volver2:hover { background: #0d2347; }
-  .falta { align-self: flex-start; font-size: 12px; font-weight: 600; line-height: 1.35; color: var(--aviso); background: var(--aviso-fondo); border-radius: 12px; padding: 6px 10px; }
-  .tabla-cuadre { border-top: 1px solid var(--borde); padding-top: 10px; font-weight: 700; }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  #estado { padding: 24px 16px; font-size: 15px; color: var(--tinta-2); }
-  #estado.error { color: var(--mal); font-weight: 600; }
-  @media (max-width: 360px) { .doble { grid-template-columns: 1fr; } .cifra { font-size: 38px; } }
+  .aviso-estimado, .falta { align-self: flex-start; margin: 0; font-size: .875rem; font-weight: 600; color: var(--ojo-ink); background: var(--ojo-bg); }
+  .aviso-estimado { border-radius: 999px; padding: 3px 10px; }
+  .falta { line-height: 1.35; border-radius: var(--r-md); padding: 8px 12px; }
+  a.enlace { display: flex; min-width: 0; color: inherit; text-decoration: none; border-radius: var(--r-lg); }
+  a.enlace > .tarjeta { flex: 1; }
+  a.enlace-fila { min-height: 44px; justify-content: center; color: inherit; text-decoration: none; border-radius: var(--r-sm); }
+  @media (hover: hover) { a.enlace:hover > .tarjeta { border-color: var(--line-control); } a.enlace-fila:hover .fila > span:first-child { text-decoration: underline; } }
+  .ver { align-self: flex-start; margin-top: auto; font-size: .9375rem; font-weight: 600; color: var(--navy); }
+  a.ver { min-height: 44px; display: inline-flex; align-items: center; }
+  .tabla-cuadre { border-top: 1px solid var(--line); padding-top: 10px; font-weight: 700; }
+  #estado { margin: 16px var(--orilla); color: var(--ink-muted); }
+  #estado.mal { color: var(--mal-ink); }
+  #estado a { min-height: 44px; display: inline-flex; align-items: center; color: inherit; font-weight: 700; }
+  @media (max-width: 360px) { .doble { grid-template-columns: minmax(0, 1fr); } .cifra { font-size: 2.25rem; } }
+  @media (min-width: 700px) { .mes { flex: 0 1 auto; padding: 8px 0 0; } }
+  @media (min-width: 900px) {
+    main { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+    main:has(> .volver2) { column-gap: 16px; }
+    .resumen, .claves, main > .titular, main > .volver2 { grid-column: 1 / -1; }
+    .claves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .claves > :first-child { grid-row: span 2; }
+    main > .volver2 { justify-self: start; }
+  }
+  @media print {
+    :root:root { --navy: rgb(22 54 107); --navy-deep: #0d2247; --ink-muted: #4a5b7a; --line: #d9e0ec; }
+    .cabecera, main { max-width: 560px; margin: 0 auto; padding-inline: 16px; }
+    .cabecera > .franja { color: inherit; }
+    .volver, .volver2 { color: var(--navy); }
+  }
   @media (prefers-reduced-motion: no-preference) { .meta .lleno, .pista > div { transition: width .4s ease; } }
 </style>
 </head>
 <body>
-<div class="contenedor">
-  <header>
+<header class="cabecera">
+  <div class="franja">
     <a class="volver" id="atras" href="/tablero" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg> Volver al resumen</a>
-    <div class="fila-marca">
-      <p class="marca">EL DOLARÓN</p>
-      <p>Pesos mexicanos</p>
-    </div>
-    <h1 id="titulo">Cómo va la tienda</h1>
-    <p class="mes" id="mes">&nbsp;</p>
-  </header>
-  <div id="estado" role="status" aria-live="polite">Cargando…</div>
-  <main id="contenido" hidden></main>
-</div>
+    <p class="marca">EL DOLARÓN</p>
+    <p class="moneda">Pesos mexicanos</p>
+  </div>
+  <h1 id="titulo">Cómo va la tienda</h1>
+  <p class="mes" id="mes">&nbsp;</p>
+</header>
+<div id="estado" role="status" aria-live="polite">Cargando…</div>
+<main id="contenido" hidden></main>
 
 <script type="module">
 import { escapar, pesosEje, cambio } from '/graficas.js';
@@ -308,7 +311,7 @@ function seccionGastos(d) {
     ${d.gastos.total > 0 ? `<div class="tarjeta" style="gap:10px">${leyenda(items)}</div>` : ''}${verMas('gastos')}</section>`;
 }
 
-const COMO = `<section aria-labelledby="t-como" style="gap:8px"><h2 id="t-como" class="seccion" style="font-size:20px">Cómo se calcula</h2>
+const COMO = `<section aria-labelledby="t-como" style="gap:8px"><h2 id="t-como" class="seccion">Cómo se calcula</h2>
   <div class="tarjeta frase chica" style="gap:10px">
     <p style="margin:0"><strong>Ventas:</strong> lo cobrado ya sin descuentos, devoluciones ni cancelaciones, solo de la tienda. Cada día va de las 12 a. m. a las 12 a. m., hora de la tienda (centro de México).</p>
     <p style="margin:0"><strong>Gastos:</strong> los capturados, los pagados desde la caja y la nómina pagada en el mes (pagos y adelantos). Sin desglose por persona.</p>
@@ -325,7 +328,7 @@ function pintar(d) {
   const sv = d.ventas_menos_gastos;
   $('contenido').innerHTML = [
     resumen(d),
-    `<section style="gap:12px" aria-label="Lo más importante">${tarjetaVentas(d)}
+    `<section class="claves" aria-label="Lo más importante">${tarjetaVentas(d)}
       <div class="doble">
         ${tarjeta('Gastos del mes', pesos(d.gastos.total), '<p class="frase chica">Nómina, renta, anuncios y otros.</p>', 'media', 'gastos')}
         ${tarjeta('Ventas − gastos', pesos(sv), '<p class="frase chica">Antes del costo de la mercancía.</p>', 'media', 'gastos')}
@@ -344,11 +347,11 @@ const ORDEN_SEMANA = [1, 2, 3, 4, 5, 6, 0];   // la semana de la tienda empieza 
 const FRANJAS = [['manana', 'Antes del mediodía'], ['tarde', 'Del mediodía a las 4 p. m.'], ['noche', 'Después de las 4 p. m.']];
 const FLECHA = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg>';
 const nombreMes = (d) => MESES[Number(d.mes.clave.slice(5)) - 1];
-const volverAbajo = `<a class="volver2" href="/tablero">${FLECHA} Volver al resumen</a>`;
+const volverAbajo = `<a class="btn btn-ghost volver2" href="/tablero">${FLECHA} Volver al resumen</a>`;
 const titularDe = (html) => `<p class="titular">${html}</p>`;
 const marca = (texto) => `<span class="aviso-estimado">${texto}</span>`;
 const falta = (texto) => `<p class="falta">${texto}</p>`;
-const detalleDe = (parrafos) => `<section aria-labelledby="t-como" style="gap:8px"><h2 id="t-como" class="seccion" style="font-size:20px">Cómo se calcula</h2>
+const detalleDe = (parrafos) => `<section aria-labelledby="t-como" style="gap:8px"><h2 id="t-como" class="seccion">Cómo se calcula</h2>
   <div class="tarjeta frase chica" style="gap:10px">${parrafos.map((p) => `<p style="margin:0">${p}</p>`).join('')}</div></section>`;
 const dias = (x) => `${entero(Math.max(0, x))} ${Math.round(x) === 1 ? 'día' : 'días'}`;
 // Una fila con su barra; el ancho es relativo al maximo del grupo.
@@ -421,7 +424,7 @@ const DETALLE = {
         `<article class="tarjeta" style="gap:10px"><p class="etiqueta">Cómo pagan</p>${sinVentas ? '<p class="frase chica">Sin ventas todavía.</p>' : leyenda(pagos)}</article>`,
         `<article class="tarjeta" style="gap:14px"><p class="etiqueta">Cuándo compran</p>
           ${ORDEN_SEMANA.map((n) => filaBarra(DIAS_SEMANA[n], pesos(d.por_dia_semana[n].total), d.por_dia_semana[n].total, maxDia, 'var(--acento)')).join('')}
-          <div style="border-top:1px solid var(--borde);padding-top:12px;display:flex;flex-direction:column;gap:10px"><p class="etiqueta">Por hora del día</p>
+          <div style="border-top:1px solid var(--line);padding-top:12px;display:flex;flex-direction:column;gap:10px"><p class="etiqueta">Por hora del día</p>
           ${FRANJAS.map(([k, n]) => filaBarra(n, `${pct(d.por_franja[k], t.total)} %`, d.por_franja[k], t.total, 'var(--serie-2)')).join('')}</div></article>`,
         detalleDe([
           '<strong>Tienda (caja):</strong> compras cobradas en la caja (sin pedidos por WhatsApp ni revendedoras, y sin Mercado Libre). Efectivo, tarjeta y transferencia suman lo cobrado; los Dolarones son otra forma de pago.',
@@ -662,8 +665,8 @@ function pintarDetalle(d) {
 }
 
 function falla(mensaje) {
-  $('estado').innerHTML = `${escapar(mensaje)} <a href="/tablero" style="color:var(--acento)">Volver al resumen</a>`;
-  $('estado').className = 'error';
+  $('estado').innerHTML = `${escapar(mensaje)} <a href="/tablero">Volver al resumen</a>`;
+  $('estado').className = 'aviso mal';
 }
 
 document.title = `El Dolarón — ${vista && DETALLE[vista] ? DETALLE[vista].titulo : 'tablero'}`;
@@ -680,7 +683,7 @@ try {
   }
 } catch (e) {
   $('estado').textContent = e instanceof Error ? e.message : 'No se pudo cargar el tablero.';
-  $('estado').className = 'error';
+  $('estado').className = 'aviso mal';
 }
 </script>
 </body>

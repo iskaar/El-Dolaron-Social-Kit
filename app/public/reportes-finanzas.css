@@ -16,7 +16,7 @@
 .est-res tr.total td { font-weight: 700; border-top: 1px solid var(--eje); }
 .est-res tr.sangria td:first-child { padding-left: 24px; }
 .est-res tr.sangria td:not(:first-child) { color: var(--tinta-2); }
-.est-res tr.grupo td { font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--tinta-2); font-weight: 600; padding-top: 14px; border-bottom: 0; }
+.est-res tr.grupo td { font-size: .8125rem; color: var(--tinta-2); font-weight: 600; padding-top: 14px; border-bottom: 0; }
 .est-res tr.aparte td { color: var(--tinta-2); }
 .est-res tr.grupo.aparte td { border-top: 1px dashed var(--eje); }
 .est-res tr.porcentaje td { color: var(--tinta-2); }
@@ -30,3 +30,4 @@
 .svg-grafica .c-exacto { fill: var(--bien); stroke: none; }
 .svg-grafica path.c-sobra, .svg-grafica path.c-falta { stroke-width: 1; stroke-linejoin: round; }
 .svg-grafica .suma-corte { fill: none; stroke: var(--serie-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+@media print { .est-res tr.grupo td { font-size: 11px; letter-spacing: .07em; text-transform: uppercase; } }
