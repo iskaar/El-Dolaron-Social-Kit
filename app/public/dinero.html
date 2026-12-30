@@ -7,119 +7,139 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --rojo:#D72B32; --verde:#1b7a3a; --linea:#dfe3ea; --suave:#5b6478; }
-  * { box-sizing:border-box; }
-  [hidden] { display:none !important; }
-  body { margin:0; background:#f4f6f9; color:#1a1f2b; font-family:system-ui,-apple-system,sans-serif; }
-  header { background:var(--azul); color:white; padding:14px 20px; display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
-  header h1 { margin:0; font-size:19px; flex:1; }
-  header a { color:#FFD447; }
-  main { width:min(900px,100%); margin:auto; padding:16px; display:grid; gap:16px; }
-  section { background:white; border:1px solid var(--linea); border-radius:12px; padding:16px; }
-  h2 { margin:0 0 12px; color:var(--azul); font-size:17px; }
-  label { display:grid; gap:5px; color:var(--suave); font-size:13px; }
-  input,select,textarea,button { font:inherit; }
-  input,select,textarea { width:100%; min-height:44px; padding:10px; border:1px solid var(--linea); border-radius:8px; color:#1a1f2b; background:white; }
-  textarea { resize:vertical; }
-  button { min-height:44px; padding:9px 14px; border:0; border-radius:8px; background:var(--azul); color:white; font-weight:650; cursor:pointer; }
-  button.claro { background:white; border:1px solid var(--azul); color:var(--azul); }
-  button:disabled { opacity:.6; }
-  #estado { min-height:20px; color:var(--suave); font-size:14px; }
-  #estado:empty { display:none; }
-  #estado.error, #estado-saldo.error, #estado-desde.error { color:var(--rojo); }
-  .tienda { border:1px solid var(--linea); border-radius:10px; padding:12px; display:grid; gap:10px; }
-  .tienda + .tienda { margin-top:10px; }
-  .resumen { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
-  .resumen b { font-size:17px; color:var(--azul); }
-  .total { font-size:24px; font-weight:750; font-variant-numeric:tabular-nums; }
-  .suave { color:var(--suave); font-size:13px; }
-  .panel { display:grid; gap:10px; border-top:1px solid var(--linea); padding-top:10px; }
-  .corte { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--linea); min-height:44px; cursor:pointer; }   /* #1161: todo el renglón es el toque */
-  .corte input { width:24px; min-height:24px; flex:none; }
-  .corte span { flex:1; font-size:14px; }
-  .corte b { font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .falta { color:var(--rojo); }
-  .sobra { color:var(--verde); }
-  .campos { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 12px; }
-  .ancho { grid-column:1/-1; }
-  .tabla { overflow-x:auto; }
-  table { width:100%; border-collapse:collapse; font-size:14px; }
-  th,td { padding:10px 8px; border-bottom:1px solid var(--linea); text-align:left; vertical-align:top; }
-  th { color:var(--suave); font-size:12px; }
-  td.importe { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
-  @media(max-width:560px) {
-    main { padding:10px; gap:10px; }
-    section { padding:13px; }
-    .campos { grid-template-columns:1fr; }
-    .ancho { grid-column:auto; }
-    table,tbody,tr,td { display:block; width:100%; }
-    thead { display:none; }
-    tr { padding:9px 0; border-bottom:1px solid var(--linea); }
-    td { display:flex; justify-content:space-between; gap:12px; border:0; padding:4px 2px; }
-    td::before { content:attr(data-label); color:var(--suave); font-size:12px; }
-    td.importe { text-align:left; }
+  .contenido { width:min(1200px,100%); }
+  .panel, .pila { min-width:0; display:grid; gap:16px; align-content:start; }
+  .panel { gap:12px; }
+  @media (min-width:960px) {
+    .contenido { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); align-items:start; }
+    .contenido > .todo { grid-column:1/-1; }
+  }
+  .suave { color:var(--ink-muted); font-size:.875rem; }
+  .falta { color:var(--mal-ink); }
+  .sobra { color:var(--ojo-ink); }
+  .total { font-size:1.5rem; font-weight:800; letter-spacing:-.01em; white-space:nowrap; }
+  .resumen { display:flex; justify-content:space-between; align-items:center; gap:4px 12px; flex-wrap:wrap; }
+  /* Las tres tiendas tienen su lugar desde antes de que lleguen los datos. */
+  #tiendas { display:grid; gap:10px; }
+  #tiendas:has(> .suave) { min-height:270px; align-content:start; }
+  .tienda { border:1px solid var(--line); border-radius:var(--r-lg); padding:12px 14px; display:grid; gap:12px; }
+  .tienda-cabeza { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px 14px; }
+  .tienda-cabeza b { font-size:1.0625rem; }
+  .tienda-cabeza .btn { grid-column:1/-1; }
+  @media (min-width:641px) {
+    .tienda-cabeza:has(.btn) { grid-template-columns:minmax(0,1fr) auto auto; }
+    .tienda-cabeza .btn { grid-column:auto; min-width:112px; }
+  }
+  .forma { display:grid; gap:12px; border-top:1px solid var(--line); padding-top:12px; }
+  .forma h2 { font-size:1rem; }
+  .corte { display:flex; align-items:center; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); min-height:44px; }   /* #1161: todo el renglón es el toque */
+  .corte input { width:24px; height:24px; }
+  .corte > span { flex:1; min-width:0; }
+  .corte span b { display:block; font-weight:650; }
+  .corte > span > span { display:block; }
+  .junto { white-space:nowrap; }
+  .campos { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:start; }
+  .campos label { min-width:0; display:grid; gap:6px; font-size:.9375rem; font-weight:650; }
+  .campos :is(input,select,textarea) { width:100%; font-size:1rem; font-weight:400; }
+  .campos textarea { min-height:72px; resize:vertical; }
+  .campos .ancho { grid-column:1/-1; }
+  .campos .abajo { align-self:end; }
+  :is([data-diferencia],#diferencia) { min-height:48px; display:flex; align-items:center; font-size:1.25rem; font-weight:800; }
+  .confirmar { display:grid; gap:10px; }
+  .acciones { display:flex; flex-wrap:wrap; gap:8px; }
+  .acciones .btn { flex:1 1 auto; }
+  .tabla td, .tabla th { padding-block:9px; }
+  #desglose:empty { display:none; }
+  .desglose td { padding-inline:0; }
+  .desglose .num { padding-left:12px; }
+  .cero td { color:var(--ink-muted); }
+  #sin-corte { display:grid; gap:6px; font-weight:400; }
+  #sin-corte ul { padding-left:20px; }
+  @media (max-width:640px) {
+    .contenido { padding:12px; gap:12px; }
+    .contenido > .panel, .pila > .panel { padding:14px; }
+    .pila { gap:12px; }
+    /* El botón se queda a la vista al fondo; su mensaje sale arriba de él y no lo mueve. */
+    .confirmar.accion-fija { display:flex; flex-direction:column-reverse; margin-inline:-14px; padding-inline:14px; border-radius:0 0 var(--r-lg) var(--r-lg); margin-bottom:-12px; }
+    .registros, .registros tbody { display:block; }
+    .registros thead { display:none; }
+    .registros tr { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px 10px; padding:12px 0; border-bottom:1px solid var(--line); }
+    .registros tr:last-child { padding-bottom:0; border-bottom:0; }
+    .registros td { grid-column:span 3; padding:0; border:0; overflow-wrap:anywhere; }
+    .registros td::before { content:attr(data-label); display:block; color:var(--ink-muted); font-size:.8125rem; }
+    .registros td.num { text-align:start; }
+    .registros tr:has(td:nth-of-type(6)) td.num { grid-column:span 2; }
+    .registros td[data-label="Nota"], .registros td.vacio { grid-column:1/-1; }
+    .registros td.vacio::before { content:none; }
+    .registros td.sin-nota { display:none; }
+    .acciones .btn { flex-basis:40%; }
   }
 </style>
 </head>
 <body>
-<header><h1>Dinero</h1><a href="/cm#caja">Centro de mando</a><a href="/">Inicio</a></header>
-<main>
-  <section>
+<header class="cabecera"><h1>Dinero</h1><a href="/cm#caja">Centro de mando</a><a href="/">Inicio</a></header>
+<main class="contenido">
+  <!-- Recoger va primero: es a lo que se entra. El saldo, los movimientos y los registros quedan al lado o debajo. -->
+  <div class="pila">
+    <section class="panel">
+      <h2>Pendiente de recoger</h2>
+      <p id="estado" class="aviso" role="status" aria-live="polite"></p>
+      <div id="tiendas"><p class="suave">Cargando…</p></div>
+      <!-- DAT-04 (#1161): cajas con ventas o retiros que ningún corte ha contado en más de un día -->
+      <div id="sin-corte" class="aviso ojo" role="status" hidden></div>
+    </section>
+    <section class="panel" id="seccion-desde">
+      <h2>Contar desde</h2>
+      <p class="suave">Los cortes anteriores a esta fecha no se consideran pendientes.</p>
+      <div class="campos">
+        <label>Fecha<input id="desde" type="date"></label>
+        <button id="guardar-desde" type="button" class="btn btn-ghost abajo">Guardar fecha</button>
+      </div>
+      <p id="estado-desde" class="aviso" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+  <section class="panel">
     <h2>Efectivo de gerencia</h2>
     <div id="saldo"><p class="suave">Cargando…</p></div>
-    <div id="acciones" class="campos" hidden>
-      <button type="button" data-forma="deposito">Depósito al banco</button>
-      <button type="button" data-forma="otro" class="claro">Otro movimiento</button>
-      <button type="button" data-forma="arqueo" class="claro">Arqueo</button>
+    <div id="acciones" class="acciones" hidden>
+      <button type="button" data-forma="deposito" class="btn btn-ghost">Depósito al banco</button>
+      <button type="button" data-forma="otro" class="btn btn-ghost">Otro movimiento</button>
+      <button type="button" data-forma="arqueo" class="btn btn-ghost">Arqueo</button>
     </div>
-    <form id="forma" class="panel" hidden>
+    <form id="forma" class="forma" hidden>
       <h2 id="forma-titulo"></h2>
       <p id="forma-ayuda" class="suave"></p>
       <div class="campos">
-        <label id="campo-tipo" hidden>Movimiento<select name="tipo">
+        <label id="campo-tipo" class="ancho" hidden>Movimiento<select name="tipo">
           <option value="a_tienda">Entrega a la tienda (cambio o fondo)</option>
           <option value="entrada">Entra efectivo</option>
           <option value="salida">Sale efectivo</option>
         </select></label>
         <label id="campo-importe">Importe ($)<input name="importe" type="number" min="0" step="0.01" inputmode="decimal" required></label>
-        <label id="campo-diferencia" hidden>Diferencia<b id="diferencia" style="font-size:20px;min-height:44px;display:flex;align-items:center">—</b></label>
+        <label id="campo-diferencia" hidden>Diferencia<b id="diferencia">—</b></label>
         <label id="campo-fecha">Fecha<input name="fecha" type="date" required></label>
         <label class="ancho">Nota<textarea name="nota" maxlength="300" rows="2"></textarea></label>
-        <button type="submit">Guardar</button>
-        <button type="button" class="claro" id="cancelar-forma">Cancelar</button>
+        <button type="submit" class="btn btn-navy">Guardar</button>
+        <button type="button" class="btn btn-ghost" id="cancelar-forma">Cancelar</button>
       </div>
     </form>
     <!-- #1161: lo que responden depósito, movimiento y arqueo se ve aquí, junto al botón, no en otra sección -->
-    <p id="estado-saldo" role="status" aria-live="polite"></p>
+    <p id="estado-saldo" class="aviso" role="status" aria-live="polite"></p>
+    <div id="desglose"></div>
   </section>
-  <section>
-    <h2>Pendiente de recoger</h2>
-    <p id="estado" role="status" aria-live="polite"></p>
-    <!-- DAT-04 (#1161): cajas con ventas o retiros que ningún corte ha contado en más de un día -->
-    <div id="sin-corte" class="panel" role="status" hidden></div>
-    <div id="tiendas"><p class="suave">Cargando…</p></div>
-  </section>
-  <section id="seccion-desde">
-    <h2>Contar desde</h2>
-    <p class="suave">Los cortes anteriores a esta fecha no se consideran pendientes.</p>
-    <div class="campos">
-      <label>Fecha<input id="desde" type="date"></label>
-      <button id="guardar-desde" type="button" style="align-self:end">Guardar fecha</button>
-    </div>
-    <p id="estado-desde" role="status" aria-live="polite"></p>
-  </section>
-  <section>
+  <section class="panel todo">
     <h2>Recolecciones</h2>
-    <div class="tabla"><table><thead><tr><th>Fecha</th><th>Tienda</th><th>Recibió</th><th>Entregó</th><th class="importe">Esperado</th><th class="importe">Contado</th><th class="importe">Diferencia</th><th>Nota</th></tr></thead><tbody id="historial"></tbody></table></div>
+    <div class="deslizable"><table class="tabla registros"><thead><tr><th>Fecha</th><th>Tienda</th><th>Recibió</th><th>Entregó</th><th class="num">Esperado</th><th class="num">Contado</th><th class="num">Diferencia</th><th>Nota</th></tr></thead><tbody id="historial"></tbody></table></div>
   </section>
-  <section>
+  <section class="panel todo">
     <h2>Arqueos</h2>
-    <div class="tabla"><table><thead><tr><th>Fecha</th><th>Registró</th><th class="importe">Esperado</th><th class="importe">Contado</th><th class="importe">Diferencia</th><th>Nota</th></tr></thead><tbody id="arqueos"></tbody></table></div>
+    <div class="deslizable"><table class="tabla registros"><thead><tr><th>Fecha</th><th>Registró</th><th class="num">Esperado</th><th class="num">Contado</th><th class="num">Diferencia</th><th>Nota</th></tr></thead><tbody id="arqueos"></tbody></table></div>
   </section>
-  <section>
+  <section class="panel todo">
     <h2>Otros movimientos</h2>
-    <div class="tabla"><table><thead><tr><th>Fecha</th><th>Registró</th><th>Movimiento</th><th class="importe">Importe</th><th>Nota</th></tr></thead><tbody id="movimientos"></tbody></table></div>
+    <div class="deslizable"><table class="tabla registros"><thead><tr><th>Fecha</th><th>Registró</th><th>Movimiento</th><th class="num">Importe</th><th>Nota</th></tr></thead><tbody id="movimientos"></tbody></table></div>
   </section>
 </main>
 <script type="module">
@@ -128,7 +148,24 @@ const pesos = (centavos) => (centavos / 100).toLocaleString('es-MX', { style:'cu
 const escapar = (texto) => String(texto).replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 const fechaHora = (iso) => new Date(iso).toLocaleString('es-MX', { timeZone:'America/Mexico_City', dateStyle:'short', timeStyle:'short' });
 const dia = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone:'America/Mexico_City' }).format(new Date(iso));
-const aviso = (texto, error = false, donde = 'estado') => { $(donde).textContent = texto; $(donde).classList.toggle('error', error); };
+// Sin red, el navegador da su mensaje en inglés.
+const enClaro = (texto) => (/failed to fetch|load failed|networkerror/i.test(texto) ? 'Sin conexión. Revisa el internet e inténtalo otra vez.' : texto);
+const aviso = (texto, error = false, donde = 'estado') => {
+  const p = $(donde);
+  p.textContent = enClaro(texto); p.classList.toggle('mal', error); p.classList.toggle('ok', !error);
+  if (texto) p.scrollIntoView({ block:'nearest' });
+};
+// Lo que responde una recolección sale en la tarjeta de su tienda, junto al botón, y se queda aunque se vuelva a pintar la lista.
+const mensajes = {};
+function avisoTienda(clave, texto, error = false) {
+  mensajes[clave] = texto && { texto:enClaro(texto), error };
+  const p = $('tiendas').querySelector(`[data-tienda="${clave}"] [data-estado]`);
+  if (!p) return aviso(texto, error);
+  p.textContent = enClaro(texto); p.className = claseAviso(clave);
+  if (texto) p.scrollIntoView({ block:'nearest' });
+}
+const claseAviso = (clave) => `aviso ${mensajes[clave]?.error ? 'mal' : 'ok'}`;
+const estadoTienda = (clave) => `<p data-estado class="${claseAviso(clave)}" role="status" aria-live="polite">${escapar(mensajes[clave]?.texto || '')}</p>`;
 const signo = (n) => (n > 0 ? '+' : '') + pesos(n);
 const clase = (n) => (n < 0 ? 'falta' : n > 0 ? 'sobra' : '');
 let datos = null;
@@ -161,28 +198,29 @@ function pintarSaldo() {
   $('acciones').hidden = !escribe;
   // Sin arqueo todavía no hay saldo contra el cual mover nada: solo el primero.
   $('acciones').querySelectorAll('[data-forma]').forEach((b) => { b.hidden = !datos.saldo && b.dataset.forma !== 'arqueo'; });
+  $('desglose').innerHTML = '';
   if (!datos.caja_lista) { $('saldo').innerHTML = '<p class="suave">Falta actualizar el sistema (migración 090): avisa a gerencia.</p>'; return; }
   const s = datos.saldo;
   if (!s) {
     $('saldo').innerHTML = `<p>Todavía no hay saldo.${escribe ? ' Cuenta el efectivo de gerencia y registra el primer arqueo: será el saldo inicial.' : ' Gerencia debe registrar el primer arqueo.'}</p>`;
     return;
   }
-  $('saldo').innerHTML = `<div class="resumen"><span>Gerencia debería tener</span><span class="total ${clase(s.esperado)}">${pesos(s.esperado)}</span></div>
-    <p class="suave">Desde el último arqueo (${escapar(fechaHora(s.desde))}).</p>
-    <div class="tabla"><table><tbody><tr><td>Contado en el último arqueo</td><td class="importe">${pesos(s.base)}</td></tr>${RENGLONES.map(([clave, signoR, nombre]) =>
-      `<tr><td>${signoR} ${nombre}</td><td class="importe">${pesos(s[clave])}</td></tr>`).join('')}</tbody></table></div>`;
+  $('saldo').innerHTML = `<div class="resumen"><span>Gerencia debería tener</span><span class="total${s.esperado < 0 ? ' falta' : ''}">${pesos(s.esperado)}</span></div>
+    <p class="suave">Desde el último arqueo (${escapar(fechaHora(s.desde))}).</p>`;
+  $('desglose').innerHTML = `<table class="tabla desglose"><tbody><tr><td>Contado en el último arqueo</td><td class="num">${pesos(s.base)}</td></tr>${RENGLONES.map(([clave, signoR, nombre]) =>
+      `<tr${s[clave] ? '' : ' class="cero"'}><td>${signoR} ${nombre}</td><td class="num">${pesos(s[clave])}</td></tr>`).join('')}</tbody></table>`;
 }
 
 function pintarHistorial() {
   $('arqueos').innerHTML = datos.arqueos.map((a) => `<tr>
     <td data-label="Fecha">${escapar(fechaHora(a.creado_en))}</td><td data-label="Registró">${escapar(a.creado_por_nombre || a.creado_por)}</td>
-    <td class="importe" data-label="Esperado">${pesos(a.esperado)}</td><td class="importe" data-label="Contado">${pesos(a.contado)}</td>
-    <td class="importe ${clase(a.diferencia)}" data-label="Diferencia">${signo(a.diferencia)}</td><td data-label="Nota">${escapar(a.nota || '—')}</td></tr>`).join('')
-    || '<tr><td>Todavía no hay arqueos.</td></tr>';
+    <td class="num" data-label="Esperado">${pesos(a.esperado)}</td><td class="num" data-label="Contado">${pesos(a.contado)}</td>
+    <td class="num ${clase(a.diferencia)}" data-label="Diferencia">${signo(a.diferencia)}</td><td data-label="Nota"${a.nota ? '' : ' class="sin-nota"'}>${escapar(a.nota || '—')}</td></tr>`).join('')
+    || '<tr><td class="vacio" colspan="6">Todavía no hay arqueos.</td></tr>';
   $('movimientos').innerHTML = datos.movimientos.map((m) => `<tr>
     <td data-label="Fecha">${escapar(fechaHora(m.creado_en))}</td><td data-label="Registró">${escapar(m.creado_por_nombre || m.creado_por)}</td>
-    <td data-label="Movimiento">${escapar(TIPOS[m.tipo] || m.tipo)}</td><td class="importe" data-label="Importe">${pesos(m.importe)}</td>
-    <td data-label="Nota">${escapar(m.nota || '—')}</td></tr>`).join('') || '<tr><td>Todavía no hay movimientos.</td></tr>';
+    <td data-label="Movimiento">${escapar(TIPOS[m.tipo] || m.tipo)}</td><td class="num" data-label="Importe">${pesos(m.importe)}</td>
+    <td data-label="Nota"${m.nota ? '' : ' class="sin-nota"'}>${escapar(m.nota || '—')}</td></tr>`).join('') || '<tr><td class="vacio" colspan="5">Todavía no hay movimientos.</td></tr>';
 }
 
 // DAT-04 (#1161): «Caja 3 (Soledad): 1 venta y 1 retiro sin corte desde el 29/09 10:05 p. m.». Solo avisa; el corte se hace en esa caja.
@@ -197,7 +235,7 @@ function pintarSinCorte() {
   const cajas = datos.sin_corte ?? [];   // un servidor anterior no lo manda
   $('sin-corte').hidden = !cajas.length;
   $('sin-corte').innerHTML = cajas.length ? `<b>Cajas sin corte de más de un día</b>
-    <p class="suave">Ese dinero no está en ningún corte ni en ninguna recolección. Pide que hagan el corte en esa caja.</p>
+    <p>Ese dinero no está en ningún corte ni en ninguna recolección. Pide que hagan el corte en esa caja.</p>
     <ul>${cajas.map((c) => `<li>${escapar(textoSinCorte(c))}</li>`).join('')}</ul>` : '';
 }
 
@@ -210,10 +248,10 @@ function pintar() {
   $('tiendas').innerHTML = datos.tiendas.map((t) => {
     const viejo = t.cortes[0] ? Math.max(0, Math.floor((Date.now() - new Date(t.cortes[0].hasta)) / 86400000)) : 0;
     return `<div class="tienda" data-tienda="${t.clave}">
-      <div class="resumen"><div><b>${escapar(t.nombre)}</b><div class="suave">${t.cortes.length ? `${cuantasEntregas(t.cortes)} · el más viejo, hace ${viejo} día${viejo === 1 ? '' : 's'}` : 'Nada por recoger'}</div></div>
-      <div class="total">${pesos(t.total)}</div></div>
-      ${t.cortes.length && datos.puede_escribir ? `<button type="button" data-recoger="${t.clave}">${abiertas.has(t.clave) ? 'Cerrar' : 'Recoger'}</button>` : ''}
-      ${abiertas.has(t.clave) ? panel(t) : ''}</div>`;
+      <div class="tienda-cabeza"><div><b>${escapar(t.nombre)}</b><div class="suave">${t.cortes.length ? `${cuantasEntregas(t.cortes)} · el más viejo, hace ${viejo} día${viejo === 1 ? '' : 's'}` : 'Nada por recoger'}</div></div>
+      <div class="total">${pesos(t.total)}</div>
+      ${t.cortes.length && datos.puede_escribir ? `<button type="button" class="btn ${abiertas.has(t.clave) ? 'btn-ghost' : 'btn-navy'}" data-recoger="${t.clave}">${abiertas.has(t.clave) ? 'Cerrar' : 'Recoger'}</button>` : ''}</div>
+      ${abiertas.has(t.clave) ? panel(t) : estadoTienda(t.clave)}</div>`;
   }).join('');
   pintarRecolecciones();
 }
@@ -224,25 +262,25 @@ function pintarRecolecciones() {
   $('historial').innerHTML = datos.recolecciones.map((r) => `<tr>
     <td data-label="Fecha">${escapar(fechaHora(r.creado_en))}</td><td data-label="Tienda">${escapar(r.tienda_nombre)}</td>
     <td data-label="Recibió">${escapar(r.recibio_nombre || r.recibio)}</td><td data-label="Entregó">${r.entrego ? escapar(r.entrego_nombre || r.entrego) : sinFirmaHoy(r) ? 'Falta la firma de la caja' : 'Sin firma'}</td>
-    <td class="importe" data-label="Esperado">${pesos(r.esperado)}</td><td class="importe" data-label="Contado">${pesos(r.contado)}</td>
-    <td class="importe ${clase(r.diferencia)}" data-label="Diferencia">${signo(r.diferencia)}</td><td data-label="Nota">${escapar(r.nota || '—')}</td></tr>`).join('')
-    || '<tr><td>Todavía no hay recolecciones.</td></tr>';
+    <td class="num" data-label="Esperado">${pesos(r.esperado)}</td><td class="num" data-label="Contado">${pesos(r.contado)}</td>
+    <td class="num ${clase(r.diferencia)}" data-label="Diferencia">${signo(r.diferencia)}</td><td data-label="Nota"${r.nota ? '' : ' class="sin-nota"'}>${escapar(r.nota || '—')}</td></tr>`).join('')
+    || '<tr><td class="vacio" colspan="8">Todavía no hay recolecciones.</td></tr>';
 }
 
 function panel(t) {
-  return `<form class="panel" data-form="${t.clave}">
+  return `<form class="forma" data-form="${t.clave}">
     <div>${t.cortes.map((c) => `<label class="corte"><input type="checkbox" value="${c.id}" data-monto="${c.entregado}" checked>
-      <span>${escapar(fechaHora(c.hasta))} · ${escapar(c.caja)} · ${escapar(c.cajero_nombre || c.cajero)}${QUE[c.tipo] ? `<br><span class="suave">${QUE[c.tipo]}: ${escapar(c.motivo)}</span>` : ''}${c.diferencia ? `<br><span class="suave ${clase(c.diferencia)}">diferencia del corte ${signo(c.diferencia)}</span>` : ''}</span>
-      <b>${pesos(c.entregado)}</b></label>`).join('')}</div>
+      <span><b>${escapar(c.caja)} · ${escapar(c.cajero_nombre || c.cajero)}</b><span class="suave">${escapar(fechaHora(c.hasta))}</span>${QUE[c.tipo] ? `<span class="suave">${QUE[c.tipo]}: ${escapar(c.motivo)}</span>` : ''}${c.diferencia ? `<span class="suave ${clase(c.diferencia)}">diferencia del corte <span class="junto">${signo(c.diferencia)}</span></span>` : ''}</span>
+      <b class="monto">${pesos(c.entregado)}</b></label>`).join('')}</div>
     <div class="resumen"><span>Esperado</span><b class="total" data-esperado>${pesos(t.total)}</b></div>
     <div class="campos">
       <label>Contado ($)<input name="contado" type="number" min="0" step="0.01" inputmode="decimal" value="${(t.total / 100).toFixed(2)}" required></label>
-      <label>Diferencia<b data-diferencia style="font-size:20px;min-height:44px;display:flex;align-items:center">—</b></label>
+      <label>Diferencia<b data-diferencia>—</b></label>
       <label class="ancho">Nota (obligatoria si hay diferencia)<textarea name="nota" maxlength="300" rows="2"></textarea></label>
-      <label>Quien entrega<select name="entrego"><option value="">Firma en la caja</option>${t.personal.map((p) => `<option value="${escapar(p.correo)}">${escapar(p.nombre)}</option>`).join('')}</select></label>
-      <label data-pin hidden>PIN de quien entrega<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off"></label>
-      <button class="ancho" type="submit">Confirmar recolección</button>
-    </div></form>`;
+      <label class="ancho">Quien entrega<select name="entrego"><option value="">Firma en la caja</option>${t.personal.map((p) => `<option value="${escapar(p.correo)}">${escapar(p.nombre)}</option>`).join('')}</select></label>
+      <label class="ancho" data-pin hidden>PIN de quien entrega<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off"></label>
+    </div>
+    <div class="confirmar accion-fija"><button class="btn btn-navy btn-ancho" type="submit">Confirmar recolección</button>${estadoTienda(t.clave)}</div></form>`;
 }
 
 function recalcular(form) {
@@ -282,8 +320,8 @@ $('tiendas').addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = e.target, clave = form.dataset.form, boton = form.querySelector('button[type=submit]');
   const cortes = [...form.querySelectorAll('input[type=checkbox]:checked')].map((c) => c.value);
-  if (!cortes.length) { aviso('Marca al menos un renglón.', true); return; }
-  boton.disabled = true; aviso('');
+  if (!cortes.length) { avisoTienda(clave, 'Marca al menos un renglón.', true); return; }
+  boton.disabled = true; aviso(''); avisoTienda(clave, '');
   try {
     ids[clave] ||= crypto.randomUUID();
     const entrego = form.elements.entrego.value;
@@ -295,11 +333,11 @@ $('tiendas').addEventListener('submit', async (e) => {
     if (!r.ok) throw new Error(cuerpo.error || 'No se pudo registrar la recolección.');
     delete ids[clave]; abiertas.delete(clave);
     await cargar();
-    aviso(cuerpo.parcial
+    avisoTienda(clave, cuerpo.parcial
       ? `Recolección registrada con ${cuerpo.tomados} de ${cuerpo.pedidos} renglones: otro dispositivo ya había recogido el resto. Esperado ${pesos(cuerpo.esperado)}.`
-      : entrego ? 'Recolección registrada.' : 'Recolección registrada. Falta la firma de la caja: se verá aquí en cuanto la confirmen.');
+      : entrego ? 'Recolección registrada.' : 'Recolección registrada. Falta la firma de la caja: se verá en «Recolecciones» en cuanto la confirmen.');
     if (!entrego) vigilar();
-  } catch (error) { aviso(error.message, true); boton.disabled = false; }
+  } catch (error) { avisoTienda(clave, error.message, true); boton.disabled = false; }
 });
 // Tras registrar sin firma se mira /api/dinero cada 5 s para ver llegar la firma de la caja. Solo se repinta el historial: no borra un formulario abierto.
 // ponytail: tope de 2 minutos (TOPE_VIGILAR) y solo con la pestaña visible; una firma posterior se ve al recargar. Mejora: push de la firma.
@@ -384,7 +422,11 @@ $('guardar-desde').addEventListener('click', async () => {
     await cargar(); aviso('Fecha guardada.', false, 'estado-desde');
   } catch (error) { aviso(error.message, true, 'estado-desde'); }
 });
-cargar().catch((e) => { $('saldo').innerHTML = $('tiendas').innerHTML = ''; aviso(e.message, true); });   // #1161: sin «Cargando…» colgado
+cargar().catch((e) => {
+  $('tiendas').innerHTML = ''; $('saldo').innerHTML = '<p class="suave">Sin datos.</p>';
+  for (const id of ['historial', 'arqueos', 'movimientos']) $(id).innerHTML = '<tr><td class="vacio" colspan="8">Sin datos.</td></tr>';
+  aviso(e.message, true);
+});   // #1161: sin «Cargando…» colgado
 </script>
 <script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>

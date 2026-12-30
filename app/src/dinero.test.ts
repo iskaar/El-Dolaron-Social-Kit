@@ -648,12 +648,20 @@ test('#1018 /dinero: «Contado» viene con lo esperado y lo sigue hasta que se e
 test('#1161 DIN-15 /dinero: los mensajes de depósito, movimiento, arqueo y fecha salen junto a su formulario; renglones de 44 px y «Cargando…» al abrir', async () => {
   const { readFileSync } = await import('node:fs');
   const html = readFileSync('public/dinero.html', 'utf8').replace(/\r\n/g, '\n');
-  const forma = html.slice(html.indexOf('<form id="forma"'), html.indexOf('<h2>Pendiente de recoger</h2>'));
-  assert.match(forma, /<p id="estado-saldo" role="status"/, 'el estado del formulario de arriba vive en su sección');
+  const forma = html.slice(html.indexOf('<form id="forma"'), html.indexOf('</section>', html.indexOf('<form id="forma"')));
+  assert.match(forma, /<p id="estado-saldo" class="aviso" role="status"/, 'el estado del formulario de arriba vive en su sección');
   const envio = html.slice(html.indexOf("$('forma').addEventListener('submit'"), html.indexOf("$('guardar-desde')"));
   assert.doesNotMatch(envio, /aviso\([^)]*\)(?<!'estado-saldo'\))/, 'ningún mensaje del formulario va a «Pendiente de recoger»');
   assert.match(envio, /aviso\(error\.message, true, 'estado-saldo'\)/);
   assert.match(html, /aviso\(error\.message, true, 'estado-desde'\)/);
+  // #1319: lo que responde «Confirmar recolección» sale en la tarjeta de esa tienda, junto al botón; un éxito no se ve como un error.
+  const recoger = html.slice(html.indexOf("$('tiendas').addEventListener('submit'"), html.indexOf('const TOPE_VIGILAR'));
+  assert.match(recoger, /avisoTienda\(clave, error\.message, true\)/);
+  assert.match(recoger, /avisoTienda\(clave, cuerpo\.parcial/);
+  assert.doesNotMatch(recoger, /[^a-zA-Z]aviso\((?!''\))/, 'ningún mensaje de la recolección va lejos de su botón');
+  assert.match(html, />Confirmar recolección<\/button>\$\{estadoTienda\(t\.clave\)\}/);
+  assert.match(html, /mensajes\[clave\]\?\.error \? 'mal' : 'ok'/);
+  assert.ok(html.indexOf('<h2>Pendiente de recoger</h2>') < html.indexOf('<h2>Efectivo de gerencia</h2>'), 'lo que se viene a hacer va primero');
   assert.match(html, /\.corte \{[^}]*min-height:44px/, 'todo el renglón del corte es el área de toque');
   assert.match(html, /<div id="saldo"><p class="suave">Cargando…<\/p><\/div>/);
   assert.match(html, /<div id="tiendas"><p class="suave">Cargando…<\/p><\/div>/);
