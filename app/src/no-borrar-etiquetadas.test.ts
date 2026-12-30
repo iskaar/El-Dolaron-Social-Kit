@@ -283,7 +283,7 @@ test('/admin oculta la fusión de dos etiquetadas y muestra claro el 409 si camb
   const html = readFileSync('public/admin.html', 'utf8');
   const fuente = html.slice(html.indexOf('function ficha('), html.indexOf('// #413:'));
   for (const [original, duplicada] of [['ED-000001', 'ED-002318'], [null, 'ED-002318'], ['ED-000001', null], [null, null]]) {
-    const aviso = { textContent: '', style: { color: '#2c7a3f' } };
+    const aviso = { textContent: '', className: 'aviso ok' };
     let click!: (evento: unknown) => Promise<void>;
     const nodo = { innerHTML: '', className: '',
       querySelector: (selector: string) => selector === '.aviso' ? aviso : { addEventListener() {} },
@@ -302,7 +302,7 @@ test('/admin oculta la fusión de dos etiquetadas y muestra claro el 409 si camb
       const boton = { dataset: { accion: 'fusionar' }, disabled: false };
       await click({ target: boton });
       assert.equal(aviso.textContent, DOS_ETIQUETAS); assert.equal(boton.disabled, false);
-      assert.equal(aviso.style.color, '');
+      assert.equal(aviso.className, 'aviso mal');
     }
   }
 });
