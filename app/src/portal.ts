@@ -4,6 +4,7 @@ import { programaActivo, revisarCodigo, resumenReferidos, sentenciasDeAlta, D_AL
 import { apartarPortal, apartadosDeSocio, cancelarDeSocio, telefonoDe } from './pedidos.ts';
 import { reportarPago, subirFoto } from './pagos-reportados.ts';
 import { mpActivo } from './mercadopago.ts';
+import { compraEnSitio } from './en-linea.ts';
 import { TIENDAS } from './cuentas.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -246,6 +247,7 @@ export async function portal(request: Request, env: Env, url: URL, ctx: Executio
       bases_version: env.BASES_APROBADAS_VERSION || '', bases: env.PORTAL_BASES_TEXTO || '',
       aviso: env.PORTAL_AVISO_TEXTO || '',
       pago_tarjeta: mpActivo(env),   // #1118: sin los tres secretos de Mercado Pago el portal no ofrece pagar con tarjeta
+      compra_en_sitio: compraEnSitio(env),   // #1316: sin esto eldolaron.com sigue mandando a comprar al portal
       // #1161 (VEN-14): las tiendas donde se recoge, en el orden de TIENDAS (Soledad primero); el portal ya no las escribe a mano.
       tiendas: Object.entries(TIENDAS).map(([clave, t]) => ({ clave, nombre: t.nombre })) });
   }

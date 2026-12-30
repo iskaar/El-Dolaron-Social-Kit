@@ -7,6 +7,9 @@
 // - Catálogo real de SOLO LECTURA (GET /api/catalogo*); los eventos de medición se contestan aquí.
 // - /api/portal/*: el Worker REAL de app/ con SQLite en memoria, en el puerto siguiente para ejercer CORS.
 // - Firebase falso: no sale ningún SMS, el código siempre es 123456. Nada se guarda al apagar.
+// - Compra con tarjeta (#1316) sin cobrar nada: Mercado Pago falso en /__falso/mercadopago, /pedido/<clave> sirve pedido.html y las piezas del
+//   catálogo real se siembran (1 en existencia) en la base en memoria. `/__falso/agotar?codigo=ED-…` la vende por fuera. Fuera de la lectura
+//   del catálogo, ninguna petición sale a internet.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import os from 'node:os';
@@ -22,6 +25,10 @@ const HOST_PORTAL = 'portal.prueba';
 const PROYECTO = 'prueba-local';
 const SOCIA = '4445550001';
 const SOCIO_BASES_VIEJAS = '4445550002';
+/** Marcador del host en el enlace de pago falso: al responder se cambia por el host desde el que se abrió el sitio. */
+const AQUI = 'http://aqui.invalid';
+/** Por http en la red local no hay `crypto.randomUUID` (contexto no seguro): respaldo que SOLO pone esta herramienta al servir apartar.js. */
+const UUID_SIN_HTTPS = `crypto.randomUUID ??= () => '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16));\n`;
 const TIPOS = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
@@ -89,6 +96,8 @@ function reescribir(js, apiPortal) {
     // catalogo.js, stickers.js, aparador.js (API), enlaces.js (API_DEFAULT) y mayoreo.js (ternario): mismo origen.
     .replace(/(\bconst API(?:_DEFAULT)?\s*=\s*[^;\n]*?)"https:\/\/dolarones\.eldolaron\.com"/g, '$1""')
     .replace(/(\bconst API_PORTAL\s*=\s*)"https:\/\/dolarones\.eldolaron\.com"/g, `$1"${apiPortal}"`)
+    // El pago falso es http: el filtro «solo https» de apartar.js, pedidos-por-pagar.js y ticket-cliente.js se abre aquí y solo aquí.
+    .replaceAll('/^https:\\/\\//', '/^https?:\\/\\//')
     .replace(/https:\/\/www\.gstatic\.com\/firebasejs\/[^/"'`]+\/(firebase-(?:app|auth)\.js)/g, '/__falso/$1');
 }
 
@@ -106,12 +115,56 @@ async function monedero() {
   Object.assign(env, {
     HOST_PORTAL, FIREBASE_PROJECT_ID: PROYECTO, FIREBASE_WEB_API_KEY: 'clave-local', BASES_APROBADAS_VERSION: bases,
     PROMOCION_INICIO: '2020-01-01T00:00:00Z', PORTAL_REGISTRO_ABIERTO: 'si', REFERIDOS_ABIERTO: 'si', PREMIOS_APERTURA: '',
+    MP_ACCESS_TOKEN: 'mentira', MP_FIRMA_SECRETA: 'mentira', MP_RUTA_NOTIFICACIONES: 'mentira', COMPRA_EN_SITIO: 'si',
   });
 
-  // Solo se intercepta la validación del token contra Google; los demás fetch siguen normales.
+  // Mercado Pago de mentira: las mismas formas que usa app/src/mercadopago.ts, en memoria.
+  const cobros = new Map(), pagos = new Map();
+  const mercadoPago = (url, opciones = {}) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === '/checkout/preferences') {
+      const c = JSON.parse(opciones.body), id = `pref-${cobros.size + 1}`;
+      cobros.set(id, { pedido: c.external_reference, total: c.items[0].unit_price, ticket: new URL(c.back_urls.success).pathname });
+      return Response.json({ id, init_point: `${AQUI}/__falso/mercadopago?p=${id}` }, { status: 201 });
+    }
+    if (pathname.endsWith('/refunds')) return Response.json({ id: 1 }, { status: 201 });
+    if (pathname === '/v1/payments/search')
+      return Response.json({ results: [...pagos.values()].filter((p) => p.external_reference === searchParams.get('external_reference')) });
+    const pago = pagos.get(pathname.split('/').pop());
+    return pago ? Response.json(pago) : new Response('{}', { status: 404 });
+  };
+
+  /** La pantalla de pago: `{ html }`, o `{ ir }` (de vuelta al ticket, en este mismo host) al elegir qué pasa. null = ese cobro no existe. */
+  const pagar = (params) => {
+    const id = params.get('p'), cobro = cobros.get(id), resultado = params.get('r');
+    if (!cobro) return null;
+    if (!resultado) return { html: `<!doctype html><html lang="es-MX"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mercado Pago (falso)</title><style>body{font:18px system-ui;max-width:420px;margin:40px auto;padding:0 16px}a{display:block;margin:12px 0;padding:14px;border:1px solid #16366b;border-radius:8px;text-align:center}</style>
+<h1>Mercado Pago de mentira</h1><p>No se cobra nada. Total: $${cobro.total.toFixed(2)}</p>
+<a href="?p=${id}&r=aprobado">Pagar (aprobado)</a><a href="?p=${id}&r=rechazado">Tarjeta rechazada</a><a href="?p=${id}&r=volver">Volver sin pagar</a></html>` };
+    if (resultado === 'volver') return { ir: `${cobro.ticket}?payment_id=null&status=null` };
+    const estado = resultado === 'aprobado' ? 'approved' : 'rejected', pago = String(1000 + pagos.size);
+    pagos.set(pago, { id: pago, status: estado, status_detail: estado === 'approved' ? 'accredited' : 'cc_rejected_other_reason',
+      external_reference: cobro.pedido, transaction_amount: cobro.total, currency_id: 'MXN' });
+    return { ir: `${cobro.ticket}?payment_id=${pago}&status=${estado}` };
+  };
+
+  db.exec('delete from productos'); // la pieza de ejemplo de las pruebas no está en el catálogo
+  const sembrar = ({ codigo, nombre, precio }) => db.prepare(`insert into productos
+    (id, codigo, nombre, precio, stock, estado_analisis, foto_key, semana_ingreso, creado_en, actualizado_en)
+    select ?, ?, ?, ?, 1, 'listo', 'local', 'S1', '', '' where not exists (select 1 from productos where codigo = ?)`)
+    .run(crypto.randomUUID(), codigo, nombre, precio, codigo);
+  const agotar = (codigo) => db.prepare('update productos set stock = 0 where codigo = ?').run(codigo);
+
+  // Se simulan Google (el token) y Mercado Pago. Lo demás hacia internet se corta, salvo leer el catálogo real.
   const fetchReal = globalThis.fetch;
   globalThis.fetch = async (url, opciones) => {
-    if (!String(url).startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) return fetchReal(url, opciones);
+    const destino = String(url);
+    if (destino.startsWith('https://api.mercadopago.com/')) return mercadoPago(destino, opciones);
+    if (!destino.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      if (destino.startsWith(`${CATALOGO}/api/catalogo`) || /^(http:\/\/127\.0\.0\.1[:/]|data:)/.test(destino)) return fetchReal(url, opciones);
+      return new Response('', { status: 503 });
+    }
     const claims = JSON.parse(Buffer.from(JSON.parse(opciones.body).idToken.split('.')[1], 'base64url').toString());
     return Response.json({ users: [{ localId: claims.sub, phoneNumber: claims.phone_number }] });
   };
@@ -134,6 +187,7 @@ async function monedero() {
 
   return {
     referido: codigoReferido(1),
+    pagar, sembrar, agotar,
     responder: (request) => worker.fetch(request, env, ctx),
   };
 }
@@ -163,7 +217,7 @@ const escuchar = (atender, puerto) => new Promise((ok, mal) => {
 async function arrancar(carpeta, puerto) {
   const sitio = path.resolve(carpeta);
   if (!(await stat(sitio).catch(() => null))?.isDirectory()) throw new Error(`No existe la carpeta del sitio: ${sitio}`);
-  const { responder, referido } = await monedero();
+  const { responder, referido, pagar, sembrar, agotar } = await monedero();
   let puertoPagina = puerto;
   let puertoApi = 0;
 
@@ -181,8 +235,11 @@ async function arrancar(carpeta, puerto) {
     const salida = Object.fromEntries(r.headers);
     delete salida['strict-transport-security'];
     if (local && salida['access-control-allow-origin'] === SITIO) salida['access-control-allow-origin'] = origen;
+    delete salida['content-length'];
     res.writeHead(r.status, salida);
-    res.end(Buffer.from(await r.arrayBuffer()));
+    const cuerpo = Buffer.from(await r.arrayBuffer());
+    // El enlace de pago falso vive en el host desde el que se abrió el sitio (localhost o la IP de la red).
+    res.end(local && r.headers.get('content-type')?.includes('json') ? cuerpo.toString().replaceAll(AQUI, origen) : cuerpo);
   }, puerto ? puerto + 1 : 0);
   puertoApi = portal.address().port;
 
@@ -199,13 +256,28 @@ async function arrancar(carpeta, puerto) {
     if (ruta === '/api/catalogo/evento') { res.writeHead(204); return res.end(); }
     if (req.method !== 'GET' && req.method !== 'HEAD') return enviar(405, 'text/plain', 'Método no permitido');
     if (FALSOS[ruta]) return enviar(200, 'text/javascript', FALSOS[ruta]);
+    if (ruta === '/__falso/agotar') { agotar(url.searchParams.get('codigo')); res.writeHead(204); return res.end(); }
+    if (ruta === '/__falso/mercadopago') {
+      const paso = pagar(url.searchParams);
+      if (!paso) return enviar(404, 'text/plain', 'No existe ese cobro');
+      if (paso.html) return enviar(200, 'text/html', paso.html);
+      res.writeHead(302, { location: paso.ir });
+      return res.end();
+    }
     if (ruta === '/api/catalogo' || ruta.startsWith('/api/catalogo/')) {
       const destino = new URL(url.pathname + url.search, CATALOGO);
       destino.searchParams.delete('registrar'); // no contar búsquedas de prueba
       const r = await fetch(destino, { method: req.method, headers: { accept: req.headers.accept ?? '*/*' } });
-      res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'no-store' });
-      return res.end(Buffer.from(await r.arrayBuffer()));
+      const tipo = r.headers.get('content-type') ?? 'application/octet-stream';
+      const cuerpo = Buffer.from(await r.arrayBuffer());
+      // Lo que se ve se puede comprar: cada pieza que pasa por aquí entra a la base en memoria.
+      if (r.ok && tipo.includes('json')) for (const p of JSON.parse(cuerpo).piezas ?? [])
+        if (p.codigo && p.nombre && Number.isInteger(p.precio) && p.precio > 0) sembrar(p);
+      res.writeHead(r.status, { 'content-type': tipo, 'cache-control': 'no-store' });
+      return res.end(cuerpo);
     }
+    // Como site/src/worker.mjs: el ticket es pedido.html con la clave en la ruta.
+    if (/^\/pedido\/[A-Za-z0-9_-]{43}$/.test(ruta)) ruta = '/pedido.html';
 
     let archivo = path.join(sitio, ruta === '/' ? 'index.html' : ruta);
     if (!archivo.startsWith(sitio + path.sep)) return enviar(403, 'text/plain', 'Prohibido');
@@ -214,12 +286,12 @@ async function arrancar(carpeta, puerto) {
     if (!datos?.isFile()) return enviar(404, 'text/plain', 'No encontrado');
     const extension = path.extname(archivo).toLowerCase();
     const tipo = TIPOS[extension] ?? 'application/octet-stream';
-    if (extension === '.js') return enviar(200, tipo, reescribir(await readFile(archivo, 'utf8'), `http://${url.hostname}:${puertoApi}`));
+    if (extension === '.js') return enviar(200, tipo, (ruta === '/apartar.js' ? UUID_SIN_HTTPS : '') + reescribir(await readFile(archivo, 'utf8'), `http://${url.hostname}:${puertoApi}`));
     enviar(200, tipo, await readFile(archivo));
   }, puerto);
   puertoPagina = pagina.address().port;
 
-  return { puertoPagina, puertoApi, referido, sitio, cerrar: () => { pagina.close(); portal.close(); } };
+  return { puertoPagina, puertoApi, referido, sitio, sembrar, cerrar: () => { pagina.close(); portal.close(); } };
 }
 
 /* ---------- autoprueba ---------- */
@@ -277,10 +349,35 @@ async function probar(carpeta) {
   assert.equal(alta.status, 200, JSON.stringify(alta.cuerpo));
   assert.equal(alta.cuerpo.referido_otorgado, 50_00);
 
+  // Compra con tarjeta (#1316): comprar → Mercado Pago falso → ticket «confirmando»; y otra que se cancela sin pagar.
+  assert.ok(config.cuerpo.pago_tarjeta && config.cuerpo.compra_en_sitio && config.cuerpo.tiendas.length);
+  s.sembrar({ codigo: 'ED-900001', nombre: 'Taza de prueba', precio: 150_00 });
+  s.sembrar({ codigo: 'ED-900002', nombre: 'Vela de prueba', precio: 80_00 });
+  const comprar = async (codigo) => {
+    const r = await pedir('/api/en-linea/comprar', null, { method: 'POST', body: { id: crypto.randomUUID(), codigos: [codigo], entrega: 'tienda',
+      recoge_en: config.cuerpo.tiendas[0].clave, nombre: 'Compra de prueba', telefono: '4445550007', correo: 'prueba@ejemplo.mx', direccion: '' } });
+    assert.ok(r.status < 300, JSON.stringify(r.cuerpo));
+    assert.ok(r.cuerpo.url_pago.startsWith(`${pagina}/__falso/mercadopago?p=`), r.cuerpo.url_pago);
+    return r.cuerpo;
+  };
+  const una = await comprar('ED-900001');
+  assert.match(await (await fetch(una.url_pago)).text(), /Pagar \(aprobado\)/);
+  const vuelta = (await fetch(`${una.url_pago}&r=aprobado`, { redirect: 'manual' })).headers.get('location');
+  assert.equal(vuelta.split('?')[0], una.ticket);
+  assert.match(await (await fetch(`${pagina}${vuelta}`)).text(), /ticket-cliente\.js/);
+  const clave = (compra) => compra.ticket.slice('/pedido/'.length);
+  const pagado = await pedir(`/api/en-linea/ticket/${clave(una)}?pago=${new URLSearchParams(vuelta.split('?')[1]).get('payment_id')}`);
+  assert.equal(pagado.cuerpo.estado, 'confirmando', JSON.stringify(pagado.cuerpo));
+  const otra = await comprar('ED-900002');
+  assert.equal((await pedir(`/api/en-linea/ticket/${clave(otra)}`)).cuerpo.estado, 'por_pagar');
+  const cancelada = await pedir(`/api/en-linea/ticket/${clave(otra)}/cancelar`, null, { method: 'POST' });
+  assert.equal(cancelada.cuerpo.estado, 'cancelado', JSON.stringify(cancelada.cuerpo));
+
   const ajeno = await fetch(`${api}/api/portal/config`, { headers: { origin: 'http://ajeno.ejemplo' } });
   assert.equal(ajeno.headers.get('access-control-allow-origin'), null);
   assert.equal((await fetch(`${pagina}/api/catalogo/evento`, { method: 'POST', body: '{}' })).status, 204);
   assert.match(await (await fetch(`${pagina}/__falso/firebase-app.js`)).text(), /initializeApp/);
+  assert.equal(reescribir(String.raw`/^https:\/\//.test(u)`, ''), String.raw`/^https?:\/\//.test(u)`);
   assert.equal(
     reescribir('const API = "https://dolarones.eldolaron.com"; const API_PORTAL = "https://dolarones.eldolaron.com"; const PORTAL = "https://dolarones.eldolaron.com"; import("https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js")', 'http://x:1'),
     'const API = ""; const API_PORTAL = "http://x:1"; const PORTAL = "https://dolarones.eldolaron.com"; import("/__falso/firebase-auth.js")');
@@ -312,4 +409,5 @@ Datos de prueba (en memoria; se borran al apagar). El código SMS siempre es 123
   ${SOCIA}  Socia de prueba: 145 D disponibles y 20 D por liberar, bases vigentes
   ${SOCIO_BASES_VIEJAS}  Socio que aceptó unas bases anteriores (30 D)
   cualquier otro número de 10 dígitos: alta nueva
-  Código de invitación: ${s.referido}`);
+  Código de invitación: ${s.referido}
+Compra con tarjeta: abre una pieza del catálogo y toca «Comprar ya». El pago es falso; no se cobra nada.`);

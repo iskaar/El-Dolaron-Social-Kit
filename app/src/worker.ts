@@ -3176,14 +3176,21 @@ const CORS_SITIO = new Map([
   ['/api/portal/saldo', ['GET']],
   ['/api/portal/codigo', ['POST', 'DELETE']],
   ['/api/portal/registro', ['POST']],
+  ['/api/en-linea/comprar', ['POST']],   // #1316: la compra con tarjeta, sin salir de eldolaron.com
 ]);
+/** El ticket del cliente (#1316): su ruta lleva la clave, así que no cabe en la lista exacta de arriba. */
+const TICKET_SITIO = /^\/api\/en-linea\/ticket\/[A-Za-z0-9_-]{43}(\/cancelar)?$/;
+const metodosSitio = (pathname: string) => {
+  const ticket = TICKET_SITIO.exec(pathname);
+  return ticket ? [ticket[1] ? 'POST' : 'GET'] : CORS_SITIO.get(pathname);
+};
 
 /** Todo lo que responde el host del portal (dolarones.eldolaron.com): assets fijos, catálogo público y /api/portal/*. */
 async function rutaPortalPublico(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const { pathname } = url;
   const archivos: Record<string, string> = {
     '/': '/portal', '/portal': '/portal', '/portal.html': '/portal', '/v': '/portal',
-    '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/pedidos-por-pagar.js': '/pedidos-por-pagar.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
+    '/portal.js': '/portal.js', '/catalogo-ficha.js': '/catalogo-ficha.js', '/apartar.js': '/apartar.js', '/apartados.js': '/apartados.js', '/pedidos-por-pagar.js': '/pedidos-por-pagar.js', '/origen-compra.js': '/origen-compra.js', '/carrito.js': '/carrito.js', '/pagos.js': '/pagos.js', '/comprobante.js': '/comprobante.js', '/portal.css': '/portal.css', '/code128.js': '/code128.js', '/vendor/qrcode-generator.js': '/vendor/qrcode-generator.js',
     // El script del ticket del cliente (#1118). No es `/ticket.js`: ese es el desglose de tickets de la caja y del personal.
     '/ticket-cliente.js': '/ticket-cliente.js',
     '/el-dolaron-logo.png': '/el-dolaron-logo.png',
@@ -3297,7 +3304,7 @@ export default {
       if (avisoMP && request.method === 'POST') return await recibirAvisoMP(avisoMP[1], request, env, ctx);
       // Puerta pública cerrada por defecto. Nunca comparte rutas ni assets del personal.
       if (env.HOST_PORTAL && url.hostname === env.HOST_PORTAL) {
-        const metodos = request.headers.get('origin') === ORIGEN_SITIO ? CORS_SITIO.get(pathname) : undefined;
+        const metodos = request.headers.get('origin') === ORIGEN_SITIO ? metodosSitio(pathname) : undefined;
         const consulta = !!metodos && request.method === 'OPTIONS';
         // La consulta previa (preflight) se contesta aquí: no gasta el tope por IP ni toca D1 o Firebase.
         const publica = consulta

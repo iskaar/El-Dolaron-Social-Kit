@@ -6,6 +6,7 @@ import qrcode from './vendor/qrcode-generator.js';
 import { pesos } from './vender.js';
 import { fechaCorta, WHATSAPP } from './catalogo-ficha.js';
 import { quitarRuta, cancelarRuta, resultadoDeCancelar } from './pedidos-por-pagar.js';
+import { API_PORTAL } from './origen-compra.js';
 
 const SONDEO_MS = 20_000;
 const BANCO = 'Tu banco puede tardar varios días en reflejarlo.';
@@ -151,7 +152,7 @@ function arrancar() {
   async function ciclo(pago) {
     let siguiente = true;
     try {
-      const r = await fetch(`/api/en-linea/ticket/${encodeURIComponent(clave)}${pago ? `?pago=${pago}` : ''}`, { cache: 'no-store', headers: { accept: 'application/json' } });
+      const r = await fetch(`${API_PORTAL}/api/en-linea/ticket/${encodeURIComponent(clave)}${pago ? `?pago=${pago}` : ''}`, { cache: 'no-store', headers: { accept: 'application/json' } });
       if (r.status === 404) {
         siguiente = false;
         estado('No encontramos este pedido. Revisa que el enlace de tu correo esté completo.', true);
