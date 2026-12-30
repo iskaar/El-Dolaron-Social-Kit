@@ -1,9 +1,9 @@
 @font-face { font-family: "Schibsted Grotesk"; src: url("assets/fonts/schibsted-grotesk.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
 
 /* =========================================================
-   Sistema visual «El anaquel» · eldolaron.com
-   Reglas: blanco de fondo, azul para leer y actuar, AMARILLO SOLO PARA DINERO
-   (precios y Dolarones), rojo solo para ahorro y avisos. Una familia de letra.
+   Base de todas las páginas de eldolaron.com, con la dirección V7 (site/DESIGN.md).
+   Reglas: blanco de fondo, azul para leer y actuar, amarillo para comprar y Dolarones,
+   rojo solo para ahorro y avisos. Una familia de letra. La tienda agrega tienda.css.
    ========================================================= */
 :root {
   --navy: #16366B;
@@ -25,9 +25,16 @@
 
   --r-tag: 4px;                          /* etiquetas de precio */
   --r-sm: 6px;
-  --r-md: 8px;                           /* botones, campos, buscador */
-  --r-lg: 12px;                          /* fotos, paneles, hojas */
+  --r-md: 8px;                           /* campos y botones dentro del monedero */
+  --r-lg: 12px;
   --r-pill: 999px;                       /* contadores y chips */
+  --tono-1: #E6EFFC; --tono-2: #FBECE7; --tono-3: #E4F4F1; --tono-4: #F9E7EC; --tono-5: #FDF1D8; --tono-6: #F1ECFA;   /* fondo de las fotos; el tono sale del código de la pieza; para quitarlos: todos var(--mist) */
+
+  --r-foto: 16px;
+  --r-cartel: 22px;                      /* carteles y paneles grandes */
+  --r-hoja: 24px;
+  --r-boton: 30px;
+  --espacio: clamp(24px, 5vw, 90px);     /* margen de la página, el mismo en la tienda y en las demás */
 
   --shadow-float: 0 1px 2px rgb(13 34 71 / .08), 0 8px 24px -6px rgb(13 34 71 / .18);
   --shadow-float-up: 0 -1px 2px rgb(13 34 71 / .06), 0 -8px 24px -6px rgb(13 34 71 / .18);
@@ -53,6 +60,10 @@
   font-weight: 400;
   line-height: 1.5;
 }
+@media (max-width: 1100px) { :root { --espacio: 30px; } }
+@media (max-width: 900px) { :root { --espacio: 22px; } }
+@media (max-width: 760px) { :root { --espacio: 16px; --r-foto: 13px; --r-cartel: 16px; } }
+@media (max-width: 370px) { :root { --espacio: 12px; } }
 @media (max-width: 359.98px) { :root { --logo-h: 30px; } }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -86,6 +97,9 @@ h2, .section-title-sm { font-weight: 800; font-size: clamp(1.625rem, 2.6vw, 2.25
   font-weight: 800; line-height: 1.1; letter-spacing: -.03em; white-space: nowrap;
 }
 
+/* Fondo pastel de la foto de una pieza */
+.tono-1 { --tono: var(--tono-1); } .tono-2 { --tono: var(--tono-2); } .tono-3 { --tono: var(--tono-3); } .tono-4 { --tono: var(--tono-4); } .tono-5 { --tono: var(--tono-5); } .tono-6 { --tono: var(--tono-6); }
+
 /* Foco: azul marino (amarillo sobre fondos oscuros) */
 :focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
 .top-strip :focus-visible, .flip-back :focus-visible, .search-go:focus-visible, .toast :focus-visible { outline-color: var(--yellow); }
@@ -95,21 +109,22 @@ h2, .section-title-sm { font-weight: 800; font-size: clamp(1.625rem, 2.6vw, 2.25
 .skip-link { position: absolute; top: 8px; left: 8px; z-index: 90; padding: 10px 16px; background: var(--navy-deep); color: var(--white); border-radius: var(--r-md); font-weight: 700; transform: translateY(-160%); }
 .skip-link:focus { transform: translateY(0); }
 
-.wrap { width: min(1280px, calc(100% - 64px)); margin-inline: auto; min-width: 0; }
+.wrap { width: calc(100% - 2 * var(--espacio)); max-width: 1320px; margin-inline: auto; min-width: 0; }
+@media (min-width: 1600px) { .wrap { max-width: 1570px; } }
 main, section { min-width: 0; max-width: 100%; }
 /* Alto exacto de la cabecera fija: al saltar no asoma la sección anterior. */
 section[id] { scroll-margin-top: 116px; }
-@media (max-width: 1020px) { :root { --margen: 24px; } .wrap { width: calc(100% - 48px); } section[id] { scroll-margin-top: 72px; } }
-@media (max-width: 760px) { :root { --margen: 16px; } .wrap { width: calc(100% - 32px); } section[id] { scroll-margin-top: 64px; } }
+@media (max-width: 1020px) { section[id] { scroll-margin-top: 72px; } }
+@media (max-width: 760px) { section[id] { scroll-margin-top: 64px; } }
 /* El monedero no trae aire arriba: así su título no queda pegado a la cabecera. */
 #dolarones, #top-highlight { scroll-margin-top: 144px; }
 @media (max-width: 1020px) { #dolarones, #top-highlight { scroll-margin-top: 96px; } }
 
 /* Botones: el azul es la acción; el resto va en blanco */
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: 48px; padding: 10px 20px; border-radius: var(--r-md);
-  border: 1px solid transparent; font: 700 1rem/1.2 var(--sans); letter-spacing: -.01em;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 48px; padding: 10px 23px; border-radius: var(--r-boton);
+  border: 1px solid transparent; font: 750 1rem/1.2 var(--sans); letter-spacing: -.01em;
   text-decoration: none; touch-action: manipulation;
   transition: transform var(--dur-1) var(--ease-out-quart), background-color 150ms ease;
 }
@@ -130,61 +145,6 @@ section[id] { scroll-margin-top: 116px; }
 .brand { width: 168px; display: flex; align-items: center; min-height: 44px; }
 .brand img { width: 100%; }
 @media (max-width: 1020px) { .brand { width: 136px; } }
-
-/* =========================================================
-   2. ANAQUEL (enlaces.html)
-   ========================================================= */
-.portada { background: var(--pared); overflow: clip; }
-.portada:has(.anaquel[hidden]) { padding-bottom: clamp(24px, 3.6vw, 52px); }
-.portada-texto { display: grid; grid-template-columns: auto minmax(0, 420px); align-items: end; justify-content: space-between; gap: 20px 48px; padding-block: clamp(24px, 3.6vw, 52px) 0; }
-.portada h1 { font-weight: 800; font-size: clamp(2.125rem, 5.1vw, 4.5rem); line-height: 1; letter-spacing: -.045em; }
-.portada h1 span { display: block; }
-@media (min-width: 321px) { .portada h1 { white-space: nowrap; } }
-.portada-lado p { max-width: 42ch; font-size: clamp(1rem, 1.3vw, 1.125rem); line-height: 1.45; }
-.portada-acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-
-/* El anaquel: las piezas se apoyan en la tabla y cada una trae su etiqueta, como en la tienda. */
-.anaquel { --alto-pieza: clamp(150px, 19vw, 280px); --tabla: 88px; margin-top: clamp(12px, 2.2vw, 28px); background: linear-gradient(var(--navy), var(--navy)) bottom / 100% var(--tabla) no-repeat; }
-.anaquel-lista { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0 20px; height: calc(var(--alto-pieza) + var(--tabla)); }
-.anaquel-lista li { min-width: 0; }
-.anaquel-pieza { width: 100%; padding: 0; border: 0; background: transparent; text-align: left; display: grid; grid-template-rows: var(--alto-pieza) var(--tabla); }
-.anaquel-foto { display: flex; align-items: flex-end; justify-content: center; min-width: 0; min-height: 0; overflow: visible; }
-.anaquel-foto img { max-width: 100%; max-height: 100%; filter: drop-shadow(0 3px 3px rgb(13 34 71 / .28)); opacity: 0; transform-origin: bottom; }
-.is-puesta .anaquel-foto img { opacity: 1; animation: poner 460ms var(--ease-out-quart) backwards; }
-.anaquel-lista li:nth-child(2) img { animation-delay: 50ms; }
-.anaquel-lista li:nth-child(3) img { animation-delay: 100ms; }
-.anaquel-lista li:nth-child(4) img { animation-delay: 150ms; }
-.anaquel-lista li:nth-child(5) img { animation-delay: 200ms; }
-.anaquel-lista li:nth-child(n + 6) img { animation-delay: 250ms; }
-@keyframes poner { from { opacity: 0; transform: translateY(-28px); } }
-.anaquel-rotulo { min-width: 0; align-self: start; display: grid; justify-items: start; gap: 6px; padding-top: 10px; color: var(--white); }
-.anaquel-rotulo .etiqueta { font-size: 1.375rem; }
-.anaquel-nombre { font-size: .8125rem; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-.anaquel-pieza:focus-visible { outline-offset: -2px; outline-color: var(--yellow); box-shadow: inset 0 0 0 4px var(--navy-deep); }
-@media (hover: hover) and (pointer: fine) {
-  .anaquel-foto img { transition: transform var(--dur-3) var(--ease-out-quart); }
-  .anaquel-pieza:hover img { transform: translateY(-6px); }
-  .anaquel-pieza:hover .anaquel-nombre { text-decoration: underline; text-underline-offset: 3px; }
-}
-@media (max-width: 1020px) {
-  .portada-texto { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .portada h1 { font-size: clamp(1.75rem, 8.6vw, 4.5rem); }
-  .portada-lado p { max-width: 56ch; }
-}
-@media (max-width: 1020px) { .anaquel-lista { grid-template-columns: repeat(6, minmax(0, 1fr)); } .anaquel-lista li:nth-child(n + 7) { display: none; } }
-@media (max-width: 760px) {
-  .portada-acciones { margin-top: 14px; }
-  .portada-acciones .btn { flex: 1 1 130px; padding-inline: 12px; }
-  .anaquel { --alto-pieza: 132px; margin-top: 16px; }
-  .anaquel-lista {
-    width: 100%; margin: 0; padding-inline: 16px; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: calc((100vw - 52px) / 3.3); gap: 0 12px;
-    position: relative; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-left: 16px; scrollbar-width: none;
-  }
-  .anaquel-lista::-webkit-scrollbar { display: none; }
-  .anaquel-lista li { scroll-snap-align: start; }
-  .anaquel-lista li:nth-child(n + 7) { display: block; }
-  .anaquel-rotulo .etiqueta { font-size: 1.25rem; }
-}
 
 /* =========================================================
    3. CONDICIONES
@@ -456,9 +416,10 @@ section[id] { scroll-margin-top: 116px; }
   .pie nav :is(a, button) { min-height: 44px; }
 }
 /* Pie de las páginas internas */
-.footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding-block: 28px 36px; border-top: 1px solid var(--line); font-size: .9375rem; color: var(--ink-muted); }
+.pie-interno { background: var(--mist); }
+.footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding-block: 24px 28px; font-size: .9375rem; color: var(--ink-muted); }
 .footer nav { display: flex; flex-wrap: wrap; gap: 0 20px; }
-.footer nav a { display: inline-flex; align-items: center; min-height: 44px; color: var(--navy); font-weight: 600; }
+.footer nav a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; color: var(--navy); font-weight: 600; }
 
 /* =========================================================
    6. AVISO
@@ -474,18 +435,27 @@ section[id] { scroll-margin-top: 116px; }
 /* =========================================================
    7. PÁGINAS INTERNAS (que-es-un-saldo.html, mayoreo.html, enlaces.html)
    ========================================================= */
-body:not(.home-page) .masthead { background: var(--white); border-bottom: 1px solid var(--line); }
-body:not(.home-page) .header { display: flex; align-items: center; justify-content: space-between; min-height: 72px; gap: 24px; padding-block: 8px; }
+body:not(.home-page) .masthead { background: var(--white); box-shadow: 0 1px 0 rgb(13 34 71 / .06); }
+body:not(.home-page) .header { display: flex; align-items: center; justify-content: space-between; min-height: 86px; gap: 24px; padding-block: 8px; }
+body:not(.home-page) .brand { width: clamp(145px, 13vw, 202px); flex: none; }
+@media (max-width: 1100px) { body:not(.home-page) .header { min-height: 78px; } }
+@media (max-width: 760px) { body:not(.home-page) .header { min-height: 64px; } body:not(.home-page) .brand { width: 134px; } }
 body:not(.home-page) .actions { display: flex; flex-wrap: wrap; gap: 12px; }
 body:not(.home-page) :is(.button, .portal-link) {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 10px 20px;
-  border: 1px solid var(--line-control); border-radius: var(--r-md); font: 700 1rem/1.2 var(--sans); letter-spacing: -.01em; text-decoration: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 10px 23px;
+  border: 1px solid var(--line-control); border-radius: var(--r-boton); font: 750 1rem/1.2 var(--sans); letter-spacing: -.01em; text-decoration: none;
 }
-body:not(.home-page) .portal-link { min-height: 44px; white-space: nowrap; }
+body:not(.home-page) .portal-link { min-height: 44px; padding-inline: 18px; white-space: nowrap; }
 body:not(.home-page) .button-navy { background: var(--navy); border-color: var(--navy); color: var(--white); }
 body:not(.home-page) .button-paper { background: var(--white); color: var(--navy); }
 body:not(.home-page) .button-whatsapp { background: var(--wa); border-color: var(--wa); color: var(--wa-ink); }
+@media (hover: hover) {
+  body:not(.home-page) .button-navy:hover { background: var(--navy-hover); }
+  body:not(.home-page) :is(.button-paper, .portal-link):hover { background: var(--mist); }
+  body:not(.home-page) .button-whatsapp:hover { background: #1FC45E; }
+}
 body:not(.home-page) .wa-logo { display: inline-flex; width: 18px; height: 18px; fill: currentColor; }
+@media (max-width: 560px) { body:not(.home-page) .actions .button { flex: 1 1 100%; } }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

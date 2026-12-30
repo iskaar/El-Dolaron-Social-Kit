@@ -3,8 +3,8 @@
 **V7** (29/12/2026, Issue #1306, parte 1). Es la propuesta que Isaac aprobó en una demo privada; aquí está con el catálogo real.
 Sustituye a «El anaquel» (22/12/2026, #1200). Está en propuesta: rige cuando se publique la rama del rediseño.
 
-Dos hojas de estilo: `styles.css` es la base de todas las páginas (tokens, letra, botones, monedero, condiciones) y `tienda.css` es la
-tienda, que solo carga la portada. `/enlaces`, `/grupos`, `/mayoreo`, `/devoluciones`, privacidad y «qué es un saldo» se ven igual que antes.
+Dos hojas de estilo: `styles.css` es la base de todas las páginas (tokens, formas, margen, letra, botones, monedero, condiciones) y `tienda.css` es la
+tienda, que solo carga la portada. Las demás páginas usan la misma dirección desde el paso 2 de #1319 (30/12/2026): ver «Páginas secundarias».
 
 ## Idea
 
@@ -23,7 +23,7 @@ La mercancía manda. Si algo compite con la foto o con el precio, sobra.
 | `--red` | `#D72B32` | Etiqueta de precio del carrusel, corazón de una pieza guardada, contador del carrito y trazos del logo |
 | `--white` / `--mist` | `#FFFFFF` / `#F2F5FA` | Página / fondo de foto y paneles |
 | `--line` / `--line-control` | — | Separadores / borde de campos y controles (≥ 3:1) |
-| `--tono-1` a `--tono-6` | pasteles | Fondo de las fotos recortadas (`tienda.css`). El tono sale del código de la pieza: no cambia entre visitas |
+| `--tono-1` a `--tono-6` | pasteles | Fondo de las fotos recortadas (`styles.css`). El tono sale del código de la pieza: no cambia entre visitas |
 
 ## Tipografía
 
@@ -64,6 +64,9 @@ Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y u
   abajo («Pagar $X con tarjeta»); después los datos, donde el botón va al final para no tapar el campo que se está llenando. Cada error va bajo su campo.
 - **Pedidos por pagar** (`#por-pagar`): entre la cabecera y el carrusel, solo si este navegador tiene un pedido sin pagar: «Pagar» y «Cancelar».
 - **Ticket** (`pedido.html`, `/pedido/<clave>`): cabecera y pie de las páginas secundarias, estado, QR grande sobre blanco cuando está listo y las piezas. Sin analítica.
+- **Páginas secundarias** (`/enlaces`, `/mayoreo`, `/devoluciones`, «qué es un saldo» y el ticket): logo del mismo tamaño y en el mismo lugar que en la tienda,
+  «Ir a la tienda», botones en píldora y pie sobre `--mist` (`.pie-interno`). `/enlaces` enseña lo nuevo con la tarjeta de la tienda; el precio va sin etiqueta amarilla.
+  `/grupos` y privacidad llevan su CSS en línea con los mismos valores: si cambia un token, se cambia también ahí.
 - **Promos** (`#promos-drawer`): lo pinta `pintarPromos()` a partir de las filas `.promo-row` de `.promo-ledger`. Sin una fila vigente no hay franja, cartel ni botón.
 - **Dolarones** (Isaac, 22/12/2026: más presentes): acceso amarillo en la cabecera, lo que gana cada pieza en la ficha y el carrito (`.gana-dolarones`) y el
   monedero después del catálogo.
@@ -92,7 +95,7 @@ Cada cambio frente a «El anaquel» se quita por separado, sin tocar lo demás:
 | Si no convence… | Se cambia |
 | --- | --- |
 | «Agregar» en amarillo | `--agregar-fondo`, `--agregar-tinta` y `--agregar-hover` en `tienda.css` |
-| Fondos pastel de las fotos | `--tono-1` a `--tono-6` en `tienda.css` (todos a `var(--mist)`) |
+| Fondos pastel de las fotos | `--tono-1` a `--tono-6` en `styles.css` (todos a `var(--mist)`) |
 | Precio sin etiqueta amarilla | `--precio-fondo` y `--precio-aire` en `tienda.css` |
 | Etiqueta roja en el carrusel | `--cartel-etiqueta` en `tienda.css` |
 | La ficha abre con el recorte | `FICHA_CON_RECORTE` en `catalogo.js` (`false` = foto completa) |

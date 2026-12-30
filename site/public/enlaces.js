@@ -56,20 +56,19 @@
     const agregar = () => {
       const p = fila.shift();
       if (!p) return;
-      const li = el("li");
+      const li = el("li", `tono-${Number(String(p.codigo).replace(/\D/g, "")) % 6 + 1}`);   // el mismo fondo que lleva en la tienda (catalogo.js)
       const a = el("a", "anaquel-pieza");
       a.href = `/?pieza=${encodeURIComponent(p.codigo)}`;
       a.dataset.ev = "vitrina_pieza";
       const img = el("img");
       img.alt = "";
       img.decoding = "async";
-      // Los recortes traen 24 px de aire abajo: se bajan para que la pieza se apoye en el anaquel.
-      img.addEventListener("load", () => { img.style.translate = `0 ${(2400 / img.naturalHeight).toFixed(2)}%`; li.classList.add("is-puesta"); });
+      img.addEventListener("load", () => li.classList.add("is-puesta"));
       img.addEventListener("error", () => { li.remove(); agregar(); if (!lista.firstElementChild) anaquel.hidden = true; });
       const foto = el("span", "anaquel-foto");
       foto.append(img);
       const rotulo = el("span", "anaquel-rotulo");
-      rotulo.append(el("b", "etiqueta", fmtPrecio(p.precio)), el("span", "anaquel-nombre", p.nombre === "Ropa" ? "Ropa americana" : p.nombre));
+      rotulo.append(el("b", "", fmtPrecio(p.precio)), el("span", "anaquel-nombre", p.nombre === "Ropa" ? "Ropa americana" : p.nombre));
       a.append(foto, rotulo);
       li.append(a);
       lista.append(li);
