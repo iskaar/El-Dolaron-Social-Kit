@@ -7,106 +7,109 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --linea:#dfe3ea; }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #f4f6f9; color: #1a1f2b; font-family: system-ui, sans-serif; }
-  header { background: var(--azul); color: #fff; padding: 14px 20px;
-    display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
-  header h1 { font-size: 18px; margin: 0; flex: 1; }
-  header a { color: #FFD447; font-size: 14px; }
-  main { padding: 20px; max-width: 860px; margin: 0 auto; }
-  .ayuda { font-size: 14px; line-height: 1.5; color: #333; max-width: 68ch; }
-  .ayuda ol { padding-left: 20px; }
-  button { border: 0; border-radius: 8px; padding: 10px 14px; font-size: 14px;
-    font-weight: 600; cursor: pointer; background: var(--azul); color: #fff; }
-  button.claro { background: #fff; color: #1a1f2b; border: 1px solid var(--linea); }
-  .botones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 16px 0; }
-  .estado { font-size: 13px; color: #5b6478; min-height: 1.4em; }
+  .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .panel ol { padding-left: 22px; display: grid; gap: 8px; }
+  .panel li::marker { font-variant-numeric: normal; }
+  @media (max-width: 640px) {
+    .cabecera h1 { flex-basis: 100%; }
+    .botones .btn { width: 100%; }
+  }
 </style>
 </head>
 <body>
-<header>
+<header class="cabecera">
   <h1>Prueba de código de barras</h1>
   <a href="/calibrar-etiqueta">Calibrar →</a>
   <a href="/etiquetas">← Etiquetas</a>
 </header>
 
-<main>
-  <p class="ayuda">
-    Cuatro etiquetas letradas A a D, con barras cada vez más anchas, mandadas directo
-    a la impresora por Bluetooth — el mismo camino que usa <code>/etiquetas</code>, no
-    el diálogo de impresión del navegador. El código se acorta conforme engordan las
-    barras: en 2 × 1 in no cabe todo, y esa es justo la decisión que hay que tomar.
-  </p>
-  <ol class="ayuda">
-    <li>Prende la impresora y aprieta <b>Conectar e imprimir</b>.</li>
-    <li>Pasa las cuatro con el lector de la caja. Anota cuál es la <b>primera</b> que
-    suena — esa es la que sirve.</li>
-    <li>Ve a <a href="/calibrar-etiqueta">/calibrar-etiqueta</a> y guarda esos puntos:
-    de ahí en adelante <code>/etiquetas</code> los usa solos.</li>
-    <li>Si ninguna suena, prueba el lector contra el código de barras de cualquier
-    producto de tienda: si tampoco lo lee, el problema es el lector o su
-    configuración, no la etiqueta.</li>
-    <li>Si la tinta sale gris o borrosa, sube el <i>darkness</i> y baja la velocidad
-    en las preferencias de la impresora antes de repetir.</li>
-  </ol>
+<main class="contenido angosto">
+  <section class="panel">
+    <p>Prende la impresora y manda las cuatro etiquetas, de la A a la D.</p>
+    <div class="fila botones">
+      <button id="imprimir" class="btn btn-navy" type="button">Conectar e imprimir</button>
+      <button id="otra" class="btn btn-ghost" type="button">¿No aparece la impresora?</button>
+    </div>
+    <div class="aviso" id="estado" role="status"></div>
+    <h2>Después de imprimir</h2>
+    <ol>
+      <li>Pasa las cuatro con el lector de la caja. Anota cuál es la <b>primera</b> que
+      suena — esa es la que sirve.</li>
+      <li>Ve a <a href="/calibrar-etiqueta">/calibrar-etiqueta</a> y guarda esos puntos:
+      de ahí en adelante <code>/etiquetas</code> los usa solos.</li>
+      <li>Si ninguna suena, prueba el lector contra el código de barras de cualquier
+      producto de tienda: si tampoco lo lee, el problema es el lector o su
+      configuración, no la etiqueta.</li>
+      <li>Si la tinta sale gris o borrosa, sube el <i>darkness</i> y baja la velocidad
+      en las preferencias de la impresora antes de repetir.</li>
+    </ol>
+    <p class="nota">
+      Las barras van cada vez más anchas y se mandan directo a la impresora por Bluetooth,
+      el mismo camino que usa <code>/etiquetas</code>, no el diálogo de impresión del
+      navegador. El código se acorta conforme engordan las barras: en 2 × 1 in no cabe todo,
+      y esa es justo la decisión que hay que tomar.
+    </p>
+  </section>
 
-  <div class="botones">
-    <button id="imprimir" type="button">Conectar e imprimir</button>
-    <button id="otra" class="claro" type="button">¿No aparece la impresora?</button>
-  </div>
-
-  <h2 style="font-size:16px;margin-top:28px">Códigos de más de 9,999 piezas</h2>
-  <p class="ayuda">
-    Cinco etiquetas reales, con el mismo tamaño y ancho de barra de siempre:
-    <code>9999</code> (control, ya se sabe que lee), <code>10000</code>, <code>99999</code>,
-    <code>100000</code> y <code>999999</code>. Abre el Bloc de notas y pasa cada una con el
-    lector: debe escribir el número completo, igual al de abajo sin «ED-» ni ceros de más.
-    Anota también si alguna barra toca la orilla de la etiqueta.
-  </p>
-  <div class="botones">
-    <button id="largos" type="button">Imprimir códigos largos</button>
-  </div>
-  <div class="estado" id="estado"></div>
+  <section class="panel">
+    <h2>Códigos de más de 9,999 piezas</h2>
+    <p>
+      Cinco etiquetas reales, con el mismo tamaño y ancho de barra de siempre:
+      <code>9999</code> (control, ya se sabe que lee), <code>10000</code>, <code>99999</code>,
+      <code>100000</code> y <code>999999</code>.
+    </p>
+    <div class="fila botones">
+      <button id="largos" class="btn btn-ghost" type="button">Imprimir códigos largos</button>
+    </div>
+    <div class="aviso" id="estado-largos" role="status"></div>
+    <p>
+      Abre el Bloc de notas y pasa cada una con el lector: debe escribir el número completo,
+      igual al de abajo sin «ED-» ni ceros de más. Anota también si alguna barra toca la
+      orilla de la etiqueta.
+    </p>
+  </section>
 </main>
 
 <script type="module">
 import { conectarEtiquetera, etiqueteraLista, mandarTspl, tsplPruebaCodigo, tsplPruebaLargos } from '/etiquetera.js';
 
-const estado = document.getElementById('estado');
-const avisar = (texto) => { estado.textContent = texto; };
+/** El resultado sale junto al botón que se tocó. */
+const avisar = (texto, tono, donde = 'estado') => {
+  const nodo = document.getElementById(donde);
+  nodo.textContent = texto; nodo.className = `aviso ${tono}`;
+};
 
-async function conectarSiHaceFalta(cualquiera) {
+async function conectarSiHaceFalta(cualquiera, donde) {
   if (etiqueteraLista()) return true;
+  if (!navigator.bluetooth) { avisar('Este navegador no imprime. Usa Chrome o Edge.', 'mal', donde); return false; }
   try {
     await conectarEtiquetera({ cualquiera });
     return true;
   } catch (error) {
     avisar(error.name === 'NotFoundError'
       ? 'No se escogió impresora. Préndela y vuelve a intentar, o usa «¿No aparece la impresora?».'
-      : `No se pudo conectar: ${error.message}`);
+      : `No se pudo conectar: ${error.message}`, 'mal', donde);
     return false;
   }
 }
 
 document.getElementById('imprimir').addEventListener('click', async () => {
   if (!await conectarSiHaceFalta(false)) return;
-  avisar(await mandarTspl(tsplPruebaCodigo())
-    ? 'Van las cuatro (A-D). Pásalas con el lector: la primera que suene es la buena.'
-    : 'Se cortó el enlace antes de imprimir. Vuelve a intentar.');
+  if (await mandarTspl(tsplPruebaCodigo())) avisar('Van las cuatro (A-D). Pásalas con el lector: la primera que suene es la buena.', 'ok');
+  else avisar('Se cortó el enlace antes de imprimir. Vuelve a intentar.', 'mal');
 });
 
 document.getElementById('largos').addEventListener('click', async () => {
-  if (!await conectarSiHaceFalta(false)) return;
-  avisar(await mandarTspl(tsplPruebaLargos())
-    ? 'Van cinco etiquetas (9999 a 999999). Pásalas con el lector en el Bloc de notas.'
-    : 'Se cortó el enlace antes de imprimir. Vuelve a intentar.');
+  if (!await conectarSiHaceFalta(false, 'estado-largos')) return;
+  if (await mandarTspl(tsplPruebaLargos())) avisar('Van cinco etiquetas (9999 a 999999). Pásalas con el lector en el Bloc de notas.', 'ok', 'estado-largos');
+  else avisar('Se cortó el enlace antes de imprimir. Vuelve a intentar.', 'mal', 'estado-largos');
 });
 
 document.getElementById('otra').addEventListener('click', async () => {
   if (!await conectarSiHaceFalta(true)) return;
-  avisar('Impresora conectada. Aprieta «Conectar e imprimir».');
+  avisar('Impresora conectada. Aprieta «Conectar e imprimir».', 'ok');
 });
 </script>
 <script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // #1161: «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>

@@ -7,194 +7,126 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root {
-    --azul:#16366B; --rojo:#D72B32; --verde:#1f7a4d; --ambar:#8a5a00;
-    --fondo:#f4f6f9; --panel:#fff; --texto:#1a1f2b; --suave:#5b6478; --linea:#dfe3ea;
-    --titulo:#16366B; --boton:#16366B; --aviso-fondo:#fff6dc; --aviso-borde:#e6c36a; --error-fondo:#fdeceb;
+  .cabecera h1 { padding-block: 8px; }
+  @media (max-width: 640px) { .cabecera h1 { flex-basis: 100%; padding-bottom: 0; } .cabecera { row-gap: 0; padding-bottom: 0; } }
+  /* Índice: cualquier bloque queda a un toque desde donde estés. */
+  .indice { position: sticky; top: 0; z-index: 5; margin: -16px -16px 0; padding: 8px 16px; background: var(--mist); }
+  #contenido:has(#panel-piezas[hidden]) .indice { display: none; }
+  #contenido:has(#panel-lote[hidden]) .indice a[href="#panel-lote"] { display: none; }
+  .panel { scroll-margin-top: 68px; }
+  .panel > h2 { margin-bottom: 12px; }
+  #banner:empty, #avisos:empty { display: none; }
+  /* En celular van en fila: piezas, ventas, lote, piso y conexión. En computadora, las ventas y su guía quedan al lado de las piezas.
+     Sin conexión, «Conexión» sube al principio: sin ella no se puede publicar. */
+  .columnas { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+  .pila { display: contents; }
+  #panel-ventas { order: 1; } #panel-lote { order: 2; } #panel-piso { order: 3; } #panel-conexion { order: 4; }
+  .sin-conexion #panel-conexion { order: -1; }
+  @media (min-width: 1080px) {
+    .columnas { grid-template-columns: minmax(0, 1fr) 432px; }
+    .pila { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --verde:#5fd39a; --rojo:#ff8087; --ambar:#f0c060;
-      --fondo:#11151d; --panel:#1a202b; --texto:#e8ecf3; --suave:#a2abbd; --linea:#2c3442;
-      --titulo:#a9c1ff; --boton:#2f5fc4; --aviso-fondo:#33290f; --aviso-borde:#7a6125; --error-fondo:#3a1b1d;
-    }
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }   /* los botones con display propio ignoraban `hidden` */
-  body { margin: 0; background: var(--fondo); color: var(--texto);
-    font-family: system-ui, -apple-system, sans-serif; }
-  header { background: #16366B; color: #fff; padding: 14px 20px;
-    display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
-  header h1 { font-size: 18px; margin: 0; flex: 1; }
-  header a { color: #FFD447; font-size: 14px; }
-  main { padding: 20px; max-width: 1000px; margin: 0 auto; display: grid; gap: 16px; }
-  .panel { background: var(--panel); border: 1px solid var(--linea); border-radius: 12px; padding: 16px; }
-  .panel h2 { font-size: 15px; margin: 0 0 12px; color: var(--titulo); }
-  .nota { font-size: 12px; color: var(--suave); line-height: 1.4; }
-  .vacio { color: var(--suave); font-size: 14px; padding: 8px 0; }
-  .aviso { background: var(--aviso-fondo); border: 1px solid var(--aviso-borde); border-radius: 10px;
-    padding: 10px 14px; font-size: 14px; line-height: 1.45; }
-  .aviso.error { background: var(--error-fondo); border-color: var(--rojo); }
+  .vacio { padding: 12px 0; text-align: start; }
+  .aviso { font-weight: 500; line-height: 1.45; }
   .aviso ul { margin: 6px 0 0; padding-left: 20px; }
-  button, .boton { font: inherit; font-size: 14px; border-radius: 8px; padding: 8px 14px; cursor: pointer;
-    border: 1px solid var(--linea); background: var(--panel); color: var(--texto); text-decoration: none; display: inline-block; }
-  button.primario, .boton.primario { background: var(--boton); border-color: var(--boton); color: #fff; font-weight: 700; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  :focus-visible { outline: 3px solid #FFD447; outline-offset: 2px; }
-  a { color: var(--titulo); }
-  .conexion { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; font-size: 14px; }
-  .conexion b { color: var(--titulo); }
-  .pestanas { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-  .pestanas button { border-radius: 999px; padding: 6px 14px; font-size: 13px; }
-  .pestanas button[aria-selected="true"] { background: var(--boton); border-color: var(--boton); color: #fff; }
-  .pieza { display: grid; grid-template-columns: 72px 1fr auto; gap: 12px; align-items: start;
-    padding: 12px 0; border-top: 1px solid var(--linea); }
-  .pieza:first-child { border-top: 0; }
-  .pieza img, .foto-dialogo { background: var(--linea); border-radius: 8px; object-fit: cover; }
+  .estado { max-width: 100%; margin-top: 6px; white-space: normal; }
+  .error-texto { margin-top: 4px; color: var(--mal-ink); font-size: .875rem; font-weight: 600; overflow-wrap: anywhere; }
+  .conexion { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  .ajustes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; align-items: end; }
+  .ajustes .btn { justify-self: start; }
+  .ajustes .opcion { min-height: 60px; line-height: 1.25; }
+  #conexion .ajustes { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+  #conexion .ajustes .nota { grid-column: 1 / -1; }
+  .botones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .filtros { display: grid; grid-template-columns: minmax(0, 1fr) 176px 112px 140px; gap: 12px; margin-block: 12px 4px; align-items: end; }
+  @media (max-width: 760px) { .filtros { grid-template-columns: 1fr 1fr; } .filtros .campo:first-child { grid-column: 1 / -1; } }
+
+  .pieza { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
+  .pieza:first-child, .venta:first-child { border-top: 0; }
+  /* Sin foto no se encima el texto alterno: el nombre ya está al lado. */
+  .pieza img, .foto-dialogo, .piso-actual img, .foto-piso { background: var(--off-bg); border-radius: var(--r-md); object-fit: cover; color: transparent; }
   .pieza img { width: 72px; height: 72px; }
-  .pieza .nombre { font-weight: 700; overflow-wrap: anywhere; }
-  .pieza .meta { font-size: 12px; color: var(--suave); margin-top: 2px; overflow-wrap: anywhere; }
-  .pieza .precios { font-size: 13px; margin-top: 6px; display: flex; gap: 4px 14px; flex-wrap: wrap;
-    font-variant-numeric: tabular-nums; }
-  .pieza .acciones { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
-  .insignia { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
-    border: 1px solid currentColor; margin-top: 6px; }
-  .insignia.ok { color: var(--verde); } .insignia.pausa { color: var(--ambar); }
-  .insignia.mal { color: var(--rojo); } .insignia.neutro { color: var(--suave); }
-  .error-texto { color: var(--rojo); font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
-  .banner-conflicto { border: 2px solid var(--rojo); background: var(--error-fondo); border-radius: 12px;
-    padding: 14px 16px; font-size: 15px; line-height: 1.45; display: flex; gap: 12px; align-items: flex-start; }
-  .banner-conflicto .icono { font-size: 24px; line-height: 1; }
-  .venta { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 12px 0;
-    border-top: 1px solid var(--linea); }
-  .venta:first-child { border-top: 0; }
-  .venta .nombre { font-weight: 700; overflow-wrap: anywhere; }
-  .venta .meta { font-size: 12px; color: var(--suave); margin-top: 2px; overflow-wrap: anywhere; }
-  .config-form { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; margin-top: 14px;
-    padding-top: 12px; border-top: 1px solid var(--linea); }
-  .config-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
-  .config-form input, .config-form select { font: inherit; font-size: 16px; padding: 8px 10px; border: 1px solid var(--linea);
-    border-radius: 8px; background: var(--fondo); color: var(--texto); }
-  .config-form input { width: 120px; }
-  @media (max-width: 560px) {
-    main { padding: 12px; }
-    .pieza { grid-template-columns: 56px 1fr; }
-    .pieza img { width: 56px; height: 56px; }
-    .pieza .acciones { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; }
+  .foto-piso { width: 56px; height: 56px; flex: none; }
+  .nombre { font-weight: 700; overflow-wrap: anywhere; }
+  .meta { margin-top: 2px; color: var(--ink-muted); font-size: .875rem; overflow-wrap: anywhere; }
+  .precios { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 2px 16px; }
+  .acciones { width: 212px; display: grid; gap: 8px; }
+  .resultado { grid-column: 1 / -1; }
+  @media (max-width: 640px) {
+    .pieza { grid-template-columns: 64px minmax(0, 1fr); }
+    .pieza img { width: 64px; height: 64px; }
+    .acciones { grid-column: 1 / -1; width: auto; display: flex; flex-wrap: wrap; }
+    .acciones .btn { flex: 1 1 auto; }
   }
-  dialog { border: 0; border-radius: 14px; padding: 18px 20px; width: min(640px, 94vw); max-height: 92vh;
-    background: var(--panel); color: var(--texto); }
-  dialog::backdrop { background: #16366b99; }
-  dialog h2 { margin: 0 0 10px; font-size: 20px; color: var(--titulo); }
-  .cabeza-dialogo { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
-  .foto-dialogo { width: 88px; height: 88px; flex: none; }
-  .campo { display: grid; gap: 4px; margin-bottom: 12px; }
-  .campo > label, .campo > .etiqueta { font-size: 13px; font-weight: 600; }
-  .campo .req { color: var(--rojo); }
-  .campo input, .campo select, .campo textarea { font: inherit; font-size: 16px; padding: 8px 10px; width: 100%;
-    border: 1px solid var(--linea); border-radius: 8px; background: var(--fondo); color: var(--texto); }
-  .campo textarea { min-height: 80px; resize: vertical; }
-  .campo .otro { margin-top: 6px; }
-  .origen { display: inline-block; margin-left: 8px; font-size: 11px; font-weight: 600; padding: 1px 7px;
-    border-radius: 999px; border: 1px solid var(--linea); color: var(--suave); }
-  .origen[data-origen="ia"] { color: var(--ambar); border-color: var(--aviso-borde); background: var(--aviso-fondo); }
-  .origen[data-origen="pieza"] { color: var(--verde); }
-  .fila-dos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  @media (max-width: 480px) { .fila-dos { grid-template-columns: 1fr; } }
-  .pie-dialogo { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; align-items: center; }
-  .pie-dialogo .falta { flex: 1; min-width: 180px; font-size: 12px; color: var(--suave); }
-  .filtros { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 0 10px; }
-  @media (max-width: 560px) { .filtros { grid-template-columns: 1fr 1fr; } .filtros .campo:first-child { grid-column: 1 / -1; } }
-  .barra-progreso { height: 10px; background: var(--linea); border-radius: 999px; overflow: hidden; margin: 8px 0 10px; }
-  .barra-progreso > div { height: 100%; background: var(--verde); transition: width .2s ease; }
-  .piso-actual { display: grid; grid-template-columns: 64px 1fr; gap: 12px; align-items: start;
-    border: 2px solid var(--azul); border-radius: 10px; padding: 12px; margin: 10px 0; background: var(--fondo); }
-  .piso-actual img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: var(--linea); }
+  .venta { display: flex; flex-wrap: wrap; gap: 8px 12px; justify-content: space-between; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--line); }
+  .venta > :first-child { flex: 1 1 200px; min-width: 0; }
+  .etiquetas { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+  .etiquetas .estado { margin-top: 0; }
+  .guia { margin-top: 8px; }
+  #ver-mas, #ver-mas-ventas { width: 100%; margin-top: 12px; }
+  summary { min-height: var(--toque); display: list-item; padding-block: 11px; color: var(--navy); font-weight: 650; }
+
+  .barra-progreso { height: 10px; margin: 8px 0 10px; background: var(--off-bg); border-radius: var(--r-pill); overflow: hidden; }
+  .barra-progreso > div { height: 100%; background: var(--green); transition: width .2s ease; }
+  #piso-progreso-texto { margin-top: 12px; font-weight: 650; color: var(--navy-deep); }
+  .piso-actual { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: start; border: 2px solid var(--navy); border-radius: var(--r-md); padding: 12px; margin: 10px 0; }
+  .piso-actual img { width: 64px; height: 64px; }
   .piso-acciones { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
-  .piso-acciones input[type="number"] { width: 84px; font: inherit; font-size: 16px; padding: 6px 8px;
-    border: 1px solid var(--linea); border-radius: 8px; background: var(--panel); color: var(--texto); }
-  #piso-visor { margin: 10px 0; max-width: 420px; border-radius: 10px; overflow: hidden; }
-  @media (max-width: 560px) { .piso-actual { grid-template-columns: 52px 1fr; } .piso-actual img { width: 52px; height: 52px; } }
-  fieldset { border: 1px solid var(--linea); border-radius: 10px; padding: 10px 12px 2px; margin: 0 0 12px; }
-  legend { font-size: 13px; font-weight: 700; padding: 0 6px; }
+  .piso-acciones input[type="number"] { width: 88px; }
+  @media (max-width: 640px) { .piso-actual > div:last-child { display: contents; } .piso-actual .piso-acciones, .piso-actual .datos-piso ~ * { grid-column: 1 / -1; } }
+  #piso-visor { margin: 10px 0; max-width: 420px; border-radius: var(--r-md); overflow: hidden; }
+
+  /* El formulario de publicar es largo: la cabeza y «Publicar» se quedan fijos y solo se mueve lo de en medio. */
+  #dialogo { width: min(680px, calc(100% - 32px)); }
+  #dialogo-cuerpo, #dialogo-cuerpo > form { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  #dialogo .hoja-cuerpo > * { min-width: 0; }
+  #dialogo .hoja-pie { flex-wrap: wrap; align-items: center; }
+  #dialogo .hoja-pie .error-envio { flex: 1 1 100%; max-height: 34dvh; overflow-y: auto; }
+  #dialogo .hoja-pie .error-envio:empty { display: none; }
+  .falta { flex: 1 1 220px; max-height: 5.8em; overflow-y: auto; color: var(--ojo-ink); font-size: .875rem; font-weight: 600; }
+  .falta:empty { display: none; }
+  @media (max-width: 640px) { #dialogo { width: 100%; } .falta { flex-basis: 100%; } #dialogo .hoja-pie .btn-navy { flex-grow: 2; } }
+  .cabeza-dialogo { display: flex; gap: 12px; align-items: center; }
+  .foto-dialogo { width: 80px; height: 80px; flex: none; }
+  .campo { grid-template-columns: minmax(0, 1fr); }
+  .campo .req { color: var(--red-text); }
+  .campo textarea { min-height: 88px; resize: vertical; }
+  .junto { display: flex; gap: 8px; }
+  .junto input { flex: 1; min-width: 0; }
+  .origen { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: var(--r-pill); background: var(--off-bg); color: var(--navy-deep); font-size: .8125rem; font-weight: 600; }
+  .origen[data-origen="ia"] { color: var(--ojo-ink); background: var(--ojo-bg); }
+  .origen[data-origen="pieza"] { color: var(--ok-ink); background: var(--ok-bg); }
+  .fila-dos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+  fieldset { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-md); padding: 8px 14px 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  legend { padding: 0 6px; font-weight: 700; }
+  .categorias .btn { font-weight: 600; text-align: start; }
+  .tallas { width: auto; }
+  .tallas :is(th, td) { padding: 4px 10px; text-align: center; }
 </style>
 </head>
 <body>
-<header>
+<header class="cabecera">
   <h1>Mercado Libre</h1>
   <a href="/admin">← Cola de revisión</a>
   <a href="/reportes">Reportes</a>
   <a href="/cm#mercadolibre">Centro de mando</a>
 </header>
 
-<main>
+<main class="contenido" id="contenido">
+  <nav class="pestanas indice" aria-label="Bloques de esta pantalla">
+    <a href="#panel-piezas">Piezas</a>
+    <a href="#panel-ventas">Ventas y guías <span class="insignia" id="cuantas-ventas"></span></a>
+    <a href="#panel-lote">Publicar en lote</a>
+    <a href="#panel-piso">Confirmar en piso</a>
+    <a href="#panel-conexion">Conexión</a>
+  </nav>
   <div id="banner" role="alert"></div>
   <div id="avisos" role="status" aria-live="polite"></div>
 
-  <section class="panel" id="panel-conexion" aria-labelledby="h-conexion">
-    <h2 id="h-conexion">Conexión</h2>
-    <div id="conexion"><p class="vacio">Cargando…</p></div>
-  </section>
-
-  <section class="panel" id="panel-lote" aria-labelledby="h-lote" hidden>
-    <h2 id="h-lote">Publicar en lote</h2>
-    <p class="nota" style="margin:-4px 0 10px">
-      Publica mercancía general nueva con 3 o más existencias (o confirmada en piso), sin duplicados ni marcas restringidas, validando cada pieza con Mercado Libre antes de crearla. Con +<span id="lote-pct">20</span> % entre $80 y $99 sube a $100; debajo de $80 no aplica. <strong>No despausa ninguna publicación pausada.</strong>
-    </p>
-    <div class="config-form" style="margin-top:0; padding-top:0; border-top:0">
-      <label for="lote-precio">Precio mínimo en Mercado Libre ($ MXN)
-        <input id="lote-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100">
-      </label>
-      <label for="lote-limite">Piezas por lote (1–15)
-        <input id="lote-limite" type="number" min="1" max="15" step="1" inputmode="numeric" value="10">
-      </label>
-      <label style="display:flex; gap:8px; align-items:center; font-weight:500; padding-bottom:8px">
-        <input id="lote-portada" type="checkbox" checked style="width:auto">
-        Solo con portada lista / oficial o catálogo por UPC
-      </label>
-      <label style="display:flex; gap:8px; align-items:center; font-weight:500; padding-bottom:8px">
-        <input id="lote-confirmadas" type="checkbox" checked style="width:auto">
-        Solo confirmadas en piso
-      </label>
-      <button type="button" id="lote-ver">Ver candidatas</button>
-      <button type="button" id="lote-publicar" class="primario">Publicar lote</button>
-    </div>
-    <div id="lote-salida" role="status" aria-live="polite" style="margin-top:12px"></div>
-  </section>
-
-  <section class="panel" id="panel-piso" aria-labelledby="h-piso" hidden>
-    <h2 id="h-piso">Confirmar en piso — Lote ML</h2>
-    <p class="nota" style="margin:-4px 0 10px">
-      Recorre el piso con tu escáner Bluetooth (o cámara) y dispara sobre cada etiqueta <code>ED-</code> para confirmar existencia y estado antes de publicar. Incluye piezas con stock ≥ 3 y stock 1–2.
-    </p>
-    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px">
-      <button type="button" id="piso-activar" class="primario">Activar escáner Bluetooth</button>
-      <button type="button" id="piso-camara">Cámara</button>
-      <a class="boton" href="/piso">Abrir pantalla de equipo (/piso) ↗</a>
-      <span id="piso-estado" class="insignia neutro" role="status" style="margin-top:0">Escáner apagado</span>
-    </div>
-    <div class="config-form" style="margin-top:0; padding-top:10px">
-      <label for="piso-precio">Precio mínimo en Mercado Libre ($ MXN)
-        <input id="piso-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100">
-      </label>
-      <label style="display:flex; gap:8px; align-items:center; font-weight:500; padding-bottom:8px">
-        <input id="piso-stock-bajo" type="checkbox" checked style="width:auto">
-        Incluir stock 1–2 (desbloquear piezas)
-      </label>
-      <label style="display:flex; gap:8px; align-items:center; font-weight:500; padding-bottom:8px">
-        <input id="piso-portada" type="checkbox" checked style="width:auto">
-        Solo con portada lista / oficial o catálogo por UPC
-      </label>
-      <button type="button" id="piso-actualizar">Actualizar lista</button>
-    </div>
-    <div id="piso-visor" hidden></div>
-    <div id="piso-progreso-texto" class="nota" style="margin-top:10px; font-weight:600">Cargando lista de piso…</div>
-    <div class="barra-progreso" aria-hidden="true"><div id="piso-progreso-barra" style="width:0%"></div></div>
-    <div id="piso-actual" role="status" aria-live="polite"></div>
-    <div id="piso-lista"></div>
-  </section>
-
+  <div class="columnas">
+  <div class="pila">
   <section class="panel" id="panel-piezas" aria-labelledby="h-piezas" hidden>
     <h2 id="h-piezas">Piezas</h2>
     <div class="pestanas" role="tablist" aria-label="Filtro de piezas" id="pestanas"></div>
@@ -220,28 +152,82 @@
         </select></div>
     </div>
     <div id="lista" role="tabpanel" aria-live="polite"></div>
-    <div style="margin-top:12px"><button type="button" id="ver-mas" hidden>Ver más</button></div>
-    <p class="nota">Solo piezas individuales con foto ya revisadas. Las bandas no se publican. El recargo y el
-      tipo de publicación se cambian arriba, en Conexión; aplican a las publicaciones nuevas.</p>
+    <button type="button" class="btn btn-ghost" id="ver-mas" hidden>Ver más</button>
+    <p class="nota" style="margin-top:12px">Solo piezas individuales con foto ya revisadas. Las bandas no se publican. El recargo y el
+      tipo de publicación se cambian en «Conexión»; aplican a las publicaciones nuevas.</p>
   </section>
 
+  <section class="panel" id="panel-lote" aria-labelledby="h-lote" hidden>
+    <h2 id="h-lote">Publicar en lote</h2>
+    <p class="nota" style="margin:-4px 0 12px">
+      Publica mercancía general nueva con 3 o más existencias (o confirmada en piso), sin duplicados ni marcas restringidas, validando cada pieza con Mercado Libre antes de crearla. Con +<span id="lote-pct">20</span> % entre $80 y $99 sube a $100; debajo de $80 no aplica. <strong>No despausa ninguna publicación pausada.</strong>
+    </p>
+    <div class="ajustes">
+      <div class="campo"><label for="lote-precio">Precio mínimo en Mercado Libre ($ MXN)</label>
+        <input id="lote-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100"></div>
+      <div class="campo"><label for="lote-limite">Piezas por lote (1–15)</label>
+        <input id="lote-limite" type="number" min="1" max="15" step="1" inputmode="numeric" value="10"></div>
+      <label class="opcion"><input id="lote-portada" type="checkbox" checked> Solo con portada lista / oficial o catálogo por UPC</label>
+      <label class="opcion"><input id="lote-confirmadas" type="checkbox" checked> Solo confirmadas en piso</label>
+    </div>
+    <div class="botones" style="margin-top:12px">
+      <button type="button" id="lote-ver" class="btn btn-ghost">Ver candidatas</button>
+      <button type="button" id="lote-publicar" class="btn btn-navy">Publicar lote</button>
+    </div>
+    <div id="lote-salida" role="status" aria-live="polite" style="margin-top:12px"></div>
+  </section>
+
+  <section class="panel" id="panel-piso" aria-labelledby="h-piso" hidden>
+    <h2 id="h-piso">Confirmar en piso — Lote ML</h2>
+    <p class="nota" style="margin:-4px 0 12px">
+      Recorre el piso con tu escáner Bluetooth (o cámara) y dispara sobre cada etiqueta <code>ED-</code> para confirmar existencia y estado antes de publicar. Incluye piezas con stock ≥ 3 y stock 1–2.
+    </p>
+    <div class="botones">
+      <button type="button" id="piso-activar" class="btn btn-navy">Activar escáner Bluetooth</button>
+      <button type="button" id="piso-camara" class="btn btn-ghost">Cámara</button>
+      <a class="btn btn-ghost" href="/piso">Abrir pantalla de equipo (/piso) ↗</a>
+      <span id="piso-estado" class="estado" role="status" style="margin-top:0">Escáner apagado</span>
+    </div>
+    <div id="piso-visor" hidden></div>
+    <div id="piso-actual" role="status" aria-live="polite" style="margin-top:12px"></div>
+    <div class="ajustes" style="margin-top:12px">
+      <div class="campo"><label for="piso-precio">Precio mínimo en Mercado Libre ($ MXN)</label>
+        <input id="piso-precio" type="number" min="35" max="100000" step="1" inputmode="numeric" value="100"></div>
+      <label class="opcion"><input id="piso-stock-bajo" type="checkbox" checked> Incluir stock 1–2 (desbloquear piezas)</label>
+      <label class="opcion"><input id="piso-portada" type="checkbox" checked> Solo con portada lista / oficial o catálogo por UPC</label>
+      <button type="button" id="piso-actualizar" class="btn btn-ghost">Actualizar lista</button>
+    </div>
+    <div id="piso-progreso-texto">Cargando lista de piso…</div>
+    <div class="barra-progreso" aria-hidden="true"><div id="piso-progreso-barra" style="width:0%"></div></div>
+    <div id="piso-lista"></div>
+  </section>
+  </div>
+
+  <div class="pila">
   <section class="panel" id="panel-ventas" aria-labelledby="h-ventas" hidden>
     <h2 id="h-ventas">Ventas en Mercado Libre</h2>
-    <div id="barra-impresora" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px">
-      <button type="button" id="conectar-impresora" class="boton">Conectar impresora</button>
-      <button type="button" id="otra-impresora" class="boton">¿No aparece la impresora?</button>
-      <button type="button" id="calibrar-guias" class="boton">Calibrar rollo de guías</button>
-      <span id="estado-impresora" class="nota" role="status">Impresora de guías (AE240): sin conectar.</span>
-    </div>
-    <p class="nota" style="margin:-4px 0 12px">Cada vez que pongas el rollo de 100 × 150 mm, toca «Calibrar rollo de guías» una vez: la impresora avanza un par de etiquetas para medirlo. Al regresar al rollo chico, remídelo en <a href="/calibrar-etiqueta">Calibrar etiqueta</a>.</p>
     <div id="recordatorio"></div>
-    <div id="lista-ventas" aria-live="polite"></div>
-    <div style="margin-top:12px"><button type="button" id="ver-mas-ventas" hidden>Ver más</button></div>
+    <div id="barra-impresora" class="botones">
+      <button type="button" id="conectar-impresora" class="btn btn-ghost btn-chico">Conectar impresora</button>
+      <button type="button" id="calibrar-guias" class="btn btn-ghost btn-chico">Calibrar rollo de guías</button>
+      <button type="button" id="otra-impresora" class="btn btn-ghost btn-chico">¿No aparece la impresora?</button>
+    </div>
+    <p id="estado-impresora" role="status" style="margin-block:8px 4px; font-weight:650">Impresora de guías (AE240): sin conectar.</p>
+    <p class="nota">Cada vez que pongas el rollo de 100 × 150 mm, toca «Calibrar rollo de guías» una vez: la impresora avanza un par de etiquetas para medirlo. Al regresar al rollo chico, remídelo en <a href="/calibrar-etiqueta">Calibrar etiqueta</a>.</p>
+    <div id="lista-ventas" aria-live="polite" style="margin-top:12px"></div>
+    <button type="button" class="btn btn-ghost" id="ver-mas-ventas" hidden>Ver más</button>
   </section>
+
+  <section class="panel" id="panel-conexion" aria-labelledby="h-conexion">
+    <h2 id="h-conexion">Conexión</h2>
+    <div id="conexion"><p class="vacio">Cargando…</p></div>
+  </section>
+  </div>
+  </div>
 </main>
 
-<dialog id="dialogo" aria-labelledby="dialogo-titulo">
-  <h2 id="dialogo-titulo">Publicar en Mercado Libre</h2>
+<dialog id="dialogo" class="hoja" aria-labelledby="dialogo-titulo">
+  <div class="hoja-cabeza"><h2 id="dialogo-titulo">Publicar en Mercado Libre</h2></div>
   <div id="dialogo-cuerpo"></div>
 </dialog>
 
@@ -304,8 +290,8 @@ const textoError = (r, porOmision) => {
 const params = new URLSearchParams(location.search);
 if (params.has('conectado') || params.has('error')) {
   $('avisos').append(params.has('error')
-    ? h('div', { class: 'aviso error' }, `No se pudo conectar con Mercado Libre: ${params.get('error')}`)
-    : h('div', { class: 'aviso' }, 'Mercado Libre quedó conectado.'));
+    ? h('div', { class: 'aviso mal' }, `No se pudo conectar con Mercado Libre: ${params.get('error')}`)
+    : h('div', { class: 'aviso ok' }, 'Mercado Libre quedó conectado.'));
   history.replaceState(null, '', location.pathname);
 }
 
@@ -316,19 +302,19 @@ let estado = null;
 async function cargarEstado() {
   const r = await api('/api/ml/estado');
   if (r.status === 404 || (r.ok && !r.datos)) {
-    $('conexion').replaceChildren(h('div', { class: 'aviso' },
+    $('conexion').replaceChildren(h('div', { class: 'aviso ojo' },
       'La integración con Mercado Libre todavía no está instalada.'));
     return;
   }
   if (!r.ok) {
-    $('conexion').replaceChildren(h('div', { class: 'aviso error' }, textoError(r, 'No se pudo consultar el estado de Mercado Libre.')));
+    $('conexion').replaceChildren(h('div', { class: 'aviso mal' }, textoError(r, 'No se pudo consultar el estado de Mercado Libre.')));
     return;
   }
   estado = r.datos;
   const caja = $('conexion');
   caja.replaceChildren();
   if (estado.faltan?.length) {
-    caja.append(h('div', { class: 'aviso', style: 'margin-bottom:12px' },
+    caja.append(h('div', { class: 'aviso ojo', style: 'margin-bottom:12px' },
       'Falta terminar la configuración:',
       h('ul', {}, estado.faltan.map((x) => h('li', {}, x)))));
   }
@@ -337,13 +323,14 @@ async function cargarEstado() {
     linea.append(h('span', {}, 'Cuenta: ', h('b', {}, estado.usuario?.nickname ?? '—')));
   } else {
     linea.append(h('span', {}, 'No conectado.'),
-      h('a', { class: 'boton primario', href: '/api/ml/conectar' }, 'Conectar con Mercado Libre'));
+      h('a', { class: 'btn btn-navy', href: '/api/ml/conectar' }, 'Conectar con Mercado Libre'));
   }
   caja.append(linea, formularioConfig());
   $('lote-pct').textContent = String(estado.config?.ml_pct ?? 20);   // #1161: el recargo configurado, no un 20 fijo
   pintarBanner();
   // Siempre a la vista, conectada o no: una venta en conflicto no puede esconderse
   // porque la sesion de ML vencio. Publicar sin conexion responde con su error.
+  document.querySelector('.columnas').classList.toggle('sin-conexion', !estado.conectado);
   $('panel-lote').hidden = !estado.conectado;
   $('panel-piso').hidden = false;
   $('panel-piezas').hidden = false;
@@ -363,20 +350,22 @@ function formularioConfig() {
       .map(([k, texto]) => h('option', { value: k, selected: k === actual }, texto)));
   const descuento = h('input', { id: 'cfg-descuento', type: 'number', min: 20, max: 90, step: 1, inputMode: 'numeric',
     value: String(estado.config?.ml_descuento_referencia ?? 20) });
-  const mensaje = h('span', { class: 'nota', role: 'status', 'aria-live': 'polite' });
-  const guardar = h('button', { type: 'submit' }, 'Guardar');
+  const mensaje = h('div', { class: 'aviso', role: 'status', 'aria-live': 'polite', style: 'grid-column:1/-1' });
+  const decir = (texto, clase) => { mensaje.textContent = texto; mensaje.className = `aviso ${clase}`; };
+  const guardar = h('button', { type: 'submit', class: 'btn btn-ghost' }, 'Guardar');
+  const dato = (etiqueta, control) => h('div', { class: 'campo' }, h('label', { htmlFor: control.id }, etiqueta), control);
   return h('form', {
-    class: 'config-form',
+    class: 'ajustes',
     onsubmit: async (e) => {
       e.preventDefault();
       const n = Number(pct.value);
       if (pct.value.trim() === '' || !Number.isInteger(n) || n < 0 || n > 300) {
-        mensaje.textContent = 'El recargo debe ser un número entero entre 0 y 300.';
+        decir('El recargo debe ser un número entero entre 0 y 300.', 'mal');
         return;
       }
       const d = Number(descuento.value);
       if (descuento.value.trim() === '' || !Number.isInteger(d) || d < 20 || d > 90) {
-        mensaje.textContent = 'El descuento sobre la referencia debe ser un número entero entre 20 y 90.';
+        decir('El descuento sobre la referencia debe ser un número entero entre 20 y 90.', 'mal');
         return;
       }
       guardar.disabled = true;
@@ -385,13 +374,13 @@ function formularioConfig() {
       if (r.ok && r.datos) {
         estado.config = r.datos;
         $('lote-pct').textContent = String(estado.config?.ml_pct ?? n);
-        mensaje.textContent = 'Guardado. Aplica a las publicaciones nuevas; las ya publicadas conservan su precio.';
-      } else mensaje.textContent = textoError(r, 'No se pudo guardar.');
+        decir('Guardado. Aplica a las publicaciones nuevas; las ya publicadas conservan su precio.', 'ok');
+      } else decir(textoError(r, 'No se pudo guardar.'), 'mal');
     },
   },
-  h('label', { htmlFor: 'cfg-descuento' }, 'Descuento bajo la referencia de ML o, sin ella, bajo el precio de lista (%, mínimo 20)', descuento),
-  h('label', { htmlFor: 'cfg-pct' }, 'Recargo sobre el precio de tienda, solo si no hay precio de lista (%)', pct),
-  h('label', { htmlFor: 'cfg-tipo' }, 'Tipo de publicación', tipo),
+  dato('Descuento bajo la referencia de ML o, sin ella, bajo el precio de lista (%, mínimo 20)', descuento),
+  dato('Recargo sobre el precio de tienda, solo si no hay precio de lista (%)', pct),
+  dato('Tipo de publicación', tipo),
   guardar, mensaje);
 }
 
@@ -399,12 +388,11 @@ function formularioConfig() {
 
 function pintarBanner() {
   const n = estado?.conflictos ?? 0;
-  $('banner').replaceChildren(...(n > 0 ? [h('div', { class: 'banner-conflicto' },
-    h('span', { class: 'icono', 'aria-hidden': 'true' }, '⚠'),
+  $('banner').replaceChildren(...(n > 0 ? [h('div', { class: 'aviso mal' },
     h('div', {},
-      h('b', {}, 'Se vendió en Mercado Libre una pieza que ya no había en Soledad: en Avisos se puede pedir a otra tienda; si ninguna la tiene, cancela la venta y avisa al comprador.'),
-      h('div', { class: 'nota', style: 'margin-top:4px' },
-        `${n} venta${n === 1 ? '' : 's'} por resolver; se marcan abajo en «Ventas en Mercado Libre».`)))] : []));
+      h('b', {}, '⚠ ', 'Se vendió en Mercado Libre una pieza que ya no había en Soledad: en Avisos se puede pedir a otra tienda; si ninguna la tiene, cancela la venta y avisa al comprador.'),
+      h('div', { style: 'margin-top:4px' },
+        `${n} venta${n === 1 ? '' : 's'} por resolver; se marcan en «Ventas en Mercado Libre».`)))] : []));
 }
 
 let ventas = [];
@@ -417,13 +405,13 @@ function fechaLegible(iso) {
 }
 
 function infoVenta(v) {
-  if (v.regreso === 'pendiente') return ['mal', '⚠', 'Cancelada: esperando que regrese el paquete'];
-  if (v.regreso === 'confirmado') return ['neutro', '↩', 'El paquete regresó'];
-  if (v.estado === 'cancelada') return ['neutro', '✖', 'Cancelada'];
+  if (v.regreso === 'pendiente') return ['ojo', '⚠', 'Cancelada: esperando que regrese el paquete'];
+  if (v.regreso === 'confirmado') return ['', '↩', 'El paquete regresó'];
+  if (v.estado === 'cancelada') return ['', '✖', 'Cancelada'];
   if (v.estado === 'descontada' && v.conflicto) return ['mal', '⚠', 'Pagada, sin pieza en tienda'];
   if (v.estado === 'descontada') return ['ok', '✔', 'Pagada y descontada de la tienda'];
-  if (v.estado === 'recibida') return ['pausa', '⏳', 'Recibida, procesando'];
-  return ['neutro', '•', String(v.estado ?? '—')];
+  if (v.estado === 'recibida') return ['ojo', '⏳', 'Recibida, procesando'];
+  return ['', '•', String(v.estado ?? '—')];
 }
 
 /*
@@ -504,13 +492,13 @@ async function imprimirGuia(orderId, avisar) {
   }
 }
 
-function accionesGuia(orderId) {
-  const estadoGuia = h('div', { class: 'nota', role: 'status', style: 'margin-top:4px' });
+function accionesGuia(orderId, ...otras) {
+  const estadoGuia = h('div', { class: 'nota', role: 'status' });
   const avisar = (texto, malo = false) => { estadoGuia.textContent = texto; estadoGuia.className = malo ? 'error-texto' : 'nota'; };
-  return h('div', { style: 'margin-top:6px' },
-    h('div', { style: 'display:flex; gap:8px; flex-wrap:wrap' },
-      h('button', { class: 'boton primario', type: 'button', onclick: () => imprimirGuia(orderId, avisar) }, 'Imprimir guía'),
-      h('a', { class: 'boton', href: `/api/ml/guia/${encodeURIComponent(orderId)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir PDF')),
+  return h('div', { class: 'guia' },
+    h('div', { class: 'botones' },
+      h('button', { class: 'btn btn-navy btn-chico', type: 'button', onclick: () => imprimirGuia(orderId, avisar) }, 'Imprimir guía'),
+      h('a', { class: 'btn btn-ghost btn-chico', href: `/api/ml/guia/${encodeURIComponent(orderId)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir PDF'), otras),
     estadoGuia);
 }
 
@@ -519,22 +507,22 @@ function filaVenta(v, conGuia = false) {
   const reciente = Date.now() - new Date(v.recibido_en).getTime() < 7 * 86_400_000;
   // #1161: lo que ya se marcó en /avisos no vuelve a pedir empacar ni cancelar.
   const conflicto = v.conflicto && v.estado !== 'cancelada' && !v.atendida_en;
+  // #1262: lo pendiente, y la devolución de una venta que Mercado Libre no canceló.
+  const volvio = v.regreso === 'pendiente' || (v.estado === 'descontada' && v.descontado > 0)
+    ? h('button', { class: 'btn btn-ghost btn-chico', type: 'button', onclick: () => paqueteVolvio(v) }, 'El paquete volvió') : null;
+  const verML = v.permalink ? h('a', { class: 'btn btn-ghost btn-chico', href: v.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null;
   return h('div', { class: 'venta' },
     h('div', {},
       h('div', { class: 'nombre' }, [v.producto.codigo, v.producto.nombre].filter(Boolean).join(' · ')),
       h('div', { class: 'meta' }, `${v.cantidad} ${v.cantidad === 1 ? 'pieza' : 'piezas'} · ${fechaLegible(v.recibido_en)} · Orden ${v.order_id}`),
-      h('span', { class: `insignia ${clase}` }, `${icono} ${texto}`),
+      h('span', { class: `estado ${clase}` }, `${icono} ${texto}`),
       conflicto
         ? h('div', { class: 'error-texto' }, '⚠ Ya no había esta pieza en Soledad: pídela a otra tienda en Avisos o, si ninguna la tiene, cancela la venta y avisa al comprador.')
         : v.atendida_en && v.estado !== 'cancelada'
           ? h('div', { class: 'nota', style: 'margin-top:4px' }, `✔ Atendida en Avisos: ${fechaLegible(v.atendida_en)}`)
         : (v.estado === 'descontada' && !v.conflicto && reciente
           ? h('div', { class: 'nota', style: 'margin-top:4px' }, '📦 Saca la pieza del piso de venta y empácala.') : null),
-      conGuia && v.estado === 'descontada' ? accionesGuia(v.order_id) : null,
-      // #1262: lo pendiente, y la devolución de una venta que Mercado Libre no canceló.
-      v.regreso === 'pendiente' || (v.estado === 'descontada' && v.descontado > 0)
-        ? h('button', { class: 'boton', type: 'button', style: 'margin-top:6px', onclick: () => paqueteVolvio(v) }, 'El paquete volvió') : null),
-    v.permalink ? h('a', { class: 'boton', href: v.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null);
+      conGuia && v.estado === 'descontada' ? accionesGuia(v.order_id, volvio, verML) : h('div', { class: 'botones guia' }, volvio, verML)));
 }
 
 async function paqueteVolvio(v) {
@@ -546,7 +534,8 @@ async function paqueteVolvio(v) {
 
 function pintarVentas() {
   const n = estado?.ventas_sin_despachar ?? 0;
-  $('recordatorio').replaceChildren(...(n > 0 ? [h('div', { class: 'aviso', style: 'margin-bottom:12px' },
+  $('cuantas-ventas').textContent = n || '';
+  $('recordatorio').replaceChildren(...(n > 0 ? [h('div', { class: 'aviso ojo', style: 'margin-bottom:12px' },
     `📦 ${n} venta${n === 1 ? '' : 's'} de los últimos 7 días sin marcar en Avisos. Saca la pieza del piso de venta y empácala.`)] : []));
   $('lista-ventas').replaceChildren(...(ventas.length ? ventas.map((v, i) => filaVenta(v, ventas.findIndex((x) => x.order_id === v.order_id) === i))
     : [h('div', { class: 'vacio' }, 'Todavía no hay ventas en Mercado Libre.')]));
@@ -558,7 +547,7 @@ async function cargarVentas(desdeCero) {
   const r = await api(`/api/ml/ventas?pagina=${paginaVentas}`);
   if (!r.ok || !r.datos) {
     if (!desdeCero) paginaVentas -= 1;
-    $('lista-ventas').replaceChildren(h('div', { class: 'aviso error' }, textoError(r, 'No se pudieron cargar las ventas.')));
+    $('lista-ventas').replaceChildren(h('div', { class: 'aviso mal' }, textoError(r, 'No se pudieron cargar las ventas.')));
     $('ver-mas-ventas').hidden = true;
     return;
   }
@@ -588,13 +577,13 @@ function pintarPestanas() {
 function infoEstado(e) {
   const k = String(e ?? '').toLowerCase().replace(/[\s-]+/g, '_');
   if (['activa', 'active'].includes(k)) return ['ok', '✔', 'Activa'];
-  if (['pausada', 'paused'].includes(k)) return ['pausa', '⏸', 'Pausada'];
-  if (['pausada_por_venta', 'pausada_venta', 'paused_sale'].includes(k)) return ['pausa', '⏸', 'Pausada por venta'];
-  if (['vendida', 'sold'].includes(k)) return ['neutro', '🏷', 'Vendida'];
-  if (['cerrada', 'closed'].includes(k)) return ['neutro', '✖', 'Cerrada'];
-  if (k === 'publicando') return ['neutro', '⏳', 'Publicando…'];
+  if (['pausada', 'paused'].includes(k)) return ['ojo', '⏸', 'Pausada'];
+  if (['pausada_por_venta', 'pausada_venta', 'paused_sale'].includes(k)) return ['ojo', '⏸', 'Pausada por venta'];
+  if (['vendida', 'sold'].includes(k)) return ['', '🏷', 'Vendida'];
+  if (['cerrada', 'closed'].includes(k)) return ['', '✖', 'Cerrada'];
+  if (k === 'publicando') return ['', '⏳', 'Publicando…'];
   if (k === 'error') return ['mal', '⚠', 'Error'];
-  return ['neutro', '•', String(e ?? '—')];
+  return ['', '•', String(e ?? '—')];
 }
 const esPausada = (e) => ['pausada', 'paused'].includes(String(e ?? '').toLowerCase());
 
@@ -604,7 +593,7 @@ function filaPieza(item) {
     h('div', { class: 'nombre' }, p.nombre),
     h('div', { class: 'meta' }, [p.codigo, p.marca, p.categoria, p.estado_fisico === 'danado' && 'grado B, va como «Usado»'].filter(Boolean).join(' · ')),
     h('div', { class: 'precios' },
-      h('span', {}, `Tienda ${pesos(p.precio)}`),
+      h('span', {}, 'Tienda ', h('b', {}, pesos(p.precio))),
       h('span', {}, `Existencias: ${p.stock}`),
       pub?.precio_ml != null ? h('span', {}, `Mercado Libre ${pesos(pub.precio_ml)}`) : null,
       // #637: visitas de los últimos 7 días (leídas por el cron una vez al día) y ventas de ML en el mismo lapso.
@@ -614,21 +603,21 @@ function filaPieza(item) {
   // #724: con menos de 3 existencias solo se publica o reactiva con confirmación física en piso (escanear la etiqueta en Inventario).
   const sinPiso = p.stock < 3 && !item.existencia_confirmada_en;
   const motivoPiso = 'Confirma la pieza en piso escaneando su etiqueta en Inventario';
-  if (sinPiso) info.append(h('span', { class: 'insignia mal' }, '⚠ Falta confirmar en piso'));
+  if (sinPiso) info.append(h('span', { class: 'estado ojo' }, '⚠ Falta confirmar en piso'));
   else if (item.existencia_confirmada_en) info.append(h('div', { class: 'meta' }, `Confirmada en piso: ${new Date(item.existencia_confirmada_en).toLocaleString('es-MX')}`));
   const acciones = h('div', { class: 'acciones' });
   // #1161: una cerrada (venció o la cerró ML) se vuelve a publicar desde aquí, como ya lo permite el servidor.
   const publicable = !pub || pub.estado === 'cerrada' || (pub.estado === 'error' && !pub.ml_item_id);
   if (pub) {
     const [clase, icono, texto] = infoEstado(pub.estado);
-    info.append(h('span', { class: `insignia ${clase}` }, `${icono} ${texto}`));
+    info.append(h('span', { class: `estado ${clase}` }, `${icono} ${texto}`));
     if (pub.ultimo_error) info.append(h('div', { class: 'error-texto' }, pub.ultimo_error));
     // #637: lo que Mercado Libre dice de la publicación (en revisión, miniatura mala...) explica las visitas bajas.
     // ponytail: solo las etiquetas que explican visitas bajas; las demás (decenas) quedan guardadas en D1 sin mostrarse.
     const deML = [...(pub.sub_status ?? []), ...(pub.tags ?? []).filter((x) => /poor_quality|moderation|under_review|waiting_for|incomplete|forbidden/i.test(x))];
     if (deML.length) info.append(h('div', { class: 'meta' }, `Estado en ML: ${deML.join(', ')}`));
     if (pub.permalink) {
-      acciones.append(h('a', { class: 'boton', href: pub.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗'));
+      acciones.append(h('a', { class: 'btn btn-ghost btn-chico', href: pub.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗'));
     }
     const k = String(pub.estado ?? '').toLowerCase();
     if (['activa', 'active'].includes(k)) acciones.append(botonCambio(p, 'pausar', 'Pausar'));
@@ -636,10 +625,10 @@ function filaPieza(item) {
     if (pub.ml_item_id && (['activa', 'active'].includes(k) || esPausada(pub.estado))) acciones.append(botonReferencia(p, info));
   }
   if (publicable) {
-    acciones.append(h('button', { type: 'button', class: 'primario', onclick: () => abrirPublicar(p), disabled: sinPiso, title: sinPiso ? motivoPiso : null },
+    acciones.append(h('button', { type: 'button', class: 'btn btn-navy btn-chico', onclick: () => abrirPublicar(p), disabled: sinPiso, title: sinPiso ? motivoPiso : null },
       !pub ? 'Publicar…' : pub.estado === 'cerrada' ? 'Volver a publicar…' : 'Reintentar publicar…'));
     if (sinPiso && p.codigo) {
-      acciones.append(h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(p.codigo)}` }, 'Confirmar en Inventario'));
+      acciones.append(h('a', { class: 'btn btn-ghost btn-chico', href: `/inventario?pieza=${encodeURIComponent(p.codigo)}` }, 'Confirmar en Inventario'));
     }
   }
   return h('div', { class: 'pieza' },
@@ -652,7 +641,7 @@ function botonReferencia(p, info) {
   const salida = h('div', { class: 'nota', role: 'status', 'aria-live': 'polite', style: 'margin-top:6px' });
   info.append(salida);
   return h('button', {
-    type: 'button',
+    type: 'button', class: 'btn btn-ghost btn-chico',
     onclick: async (e) => {
       const boton = e.currentTarget;
       boton.disabled = true;
@@ -662,40 +651,48 @@ function botonReferencia(p, info) {
       const d = r.datos;
       if (!r.ok || !d) return salida.replaceChildren(textoError(r, 'No se pudo consultar el precio de referencia.'));
       if (d.referencia == null) return salida.replaceChildren(d.mensaje ?? 'Mercado Libre no tiene precio de referencia para esta publicación.');
-      salida.replaceChildren(
+      salida.replaceChildren(...[
         `Referencia de Mercado Libre: ${pesos(d.referencia)} · tu precio ahora: ${pesos(d.precio_actual)} · propuesto (−${d.descuento} %): ${pesos(d.propuesto)}`,
         d.aplicable === false ? h('div', {}, 'Mercado Libre marca esta referencia como no aplicable a la publicación: revísala antes de aplicar.') : null,
         d.propuesto < p.precio ? h('div', {}, `⚠ Queda por debajo del precio de tienda (${pesos(p.precio)}).`) : null,
         d.propuesto === d.precio_actual ? h('div', {}, 'Ya cobras ese precio.') : h('button', {
-          type: 'button', style: 'margin-top:6px',
+          type: 'button', class: 'btn btn-ghost btn-chico', style: 'display:flex; margin-top:8px',
           onclick: async (ev) => {
             const aplicar = ev.currentTarget;
             if (!confirm(`¿Cambiar el precio en Mercado Libre de ${pesos(d.precio_actual)} a ${pesos(d.propuesto)}?`)) return;
             aplicar.disabled = true;
             const a = await api(`/api/ml/precio/${encodeURIComponent(p.id)}`, { metodo: 'POST', cuerpo: { precio_ml: d.propuesto } });
-            if (a.ok && a.datos?.publicacion) { actualizarFila(p.id, a.datos.publicacion); aviso(`Precio actualizado en Mercado Libre: ${pesos(d.propuesto)}.`); }
-            else { aplicar.disabled = false; aviso(textoError(a, 'No se pudo cambiar el precio.'), true); }
+            if (a.ok && a.datos?.publicacion) aviso(`Precio actualizado en Mercado Libre: ${pesos(d.propuesto)}.`, false, actualizarFila(p.id, a.datos.publicacion));
+            else { aplicar.disabled = false; aviso(textoError(a, 'No se pudo cambiar el precio.'), true, lugarDe(p.id)); }
           },
-        }, `Aplicar ${pesos(d.propuesto)}`));
+        }, `Aplicar ${pesos(d.propuesto)}`)].filter(Boolean));
     },
   }, 'Precio de referencia');
 }
 
 function botonCambio(p, accion, texto, bloqueado = false) {
   return h('button', {
-    type: 'button', disabled: !!bloqueado, title: bloqueado || null,
+    type: 'button', class: 'btn btn-ghost btn-chico', disabled: !!bloqueado, title: bloqueado || null,
     onclick: async (e) => {
       const boton = e.currentTarget;
       boton.disabled = true;
       const r = await api(`/api/ml/${accion}/${encodeURIComponent(p.id)}`, { metodo: 'POST' });
       if (r.ok && r.datos?.publicacion) actualizarFila(p.id, r.datos.publicacion);
-      else { boton.disabled = false; aviso(textoError(r, `No se pudo ${texto.toLowerCase()} la publicación.`), true); }
+      else { boton.disabled = false; aviso(textoError(r, `No se pudo ${texto.toLowerCase()} la publicación.`), true, lugarDe(p.id)); }
     },
   }, texto);
 }
 
-function aviso(texto, error = false) {
-  $('avisos').replaceChildren(h('div', { class: error ? 'aviso error' : 'aviso' }, texto));
+// El resultado sale en el renglón que se tocó; si la pieza ya no está en la lista (se publicó), en el lugar que ocupaba.
+const lugarDe = (id) => ({ i: piezas.findIndex((x) => x.producto.id === id), sigue: true });
+function aviso(texto, error, { i, sigue }) {
+  for (const x of document.querySelectorAll('.resultado')) x.remove();
+  const nodo = h('div', { class: `aviso ${error ? 'mal' : 'ok'} resultado`, role: error ? 'alert' : 'status' }, texto);
+  const fila = $('lista').children[i];
+  if (!fila) $('lista').append(nodo);
+  else if (sigue) fila.append(nodo);
+  else fila.before(nodo);
+  nodo.scrollIntoView({ block: 'nearest' });
 }
 
 function pintarLista() {
@@ -707,12 +704,13 @@ function pintarLista() {
 }
 
 function actualizarFila(id, publicacion) {
-  const i = piezas.findIndex((x) => x.producto.id === id);
-  if (i < 0) return;
+  const lugar = lugarDe(id), { i } = lugar;
+  if (i < 0) return lugar;
   piezas[i] = { ...piezas[i], publicacion };
   // Ya publicada deja de ser "por publicar".
-  if (filtro === 'pendientes' && publicacion.ml_item_id) piezas.splice(i, 1);
+  if (filtro === 'pendientes' && publicacion.ml_item_id) { piezas.splice(i, 1); lugar.sigue = false; }
   pintarLista();
+  return lugar;
 }
 
 // #1094: qué se busca aquí, una vez por intención: 1.5 s sin cambiar tras pintar, Enter o abrir una pieza de la lista.
@@ -726,7 +724,7 @@ async function cargarPiezas(desdeCero) {
   if (consulta.get('q') !== $('buscar').value.trim() || consulta.get('orden') !== $('orden').value || consulta.get('min') !== $('min').value || consulta.get('piso') !== $('piso').value) return;
   if (!r.ok || !r.datos) {
     if (!desdeCero) pagina -= 1;
-    $('lista').replaceChildren(h('div', { class: 'aviso error' }, textoError(r, 'No se pudieron cargar las piezas.')));
+    $('lista').replaceChildren(h('div', { class: 'aviso mal' }, textoError(r, 'No se pudieron cargar las piezas.')));
     $('ver-mas').hidden = true;
     return;
   }
@@ -800,7 +798,7 @@ function cargarPropuesta(respuesta, conservar) {
 
 async function abrirPublicar(producto) {
   p = producto; prop = null; f = null;
-  $('dialogo-cuerpo').replaceChildren(h('p', { class: 'vacio' }, 'Preparando la publicación…'));
+  $('dialogo-cuerpo').replaceChildren(h('div', { class: 'hoja-cuerpo' }, h('p', { class: 'vacio' }, 'Preparando la publicación…')));
   dialogo.showModal();
   const r = await api(`/api/ml/preparar/${encodeURIComponent(producto.id)}`, { metodo: 'POST' });
   if (!dialogo.open) return;
@@ -811,8 +809,8 @@ async function abrirPublicar(producto) {
 
 function errorEnDialogo(texto) {
   $('dialogo-cuerpo').replaceChildren(
-    h('div', { class: 'aviso error', role: 'alert' }, texto),
-    h('div', { class: 'pie-dialogo' }, h('button', { type: 'button', onclick: () => dialogo.close() }, 'Cerrar')));
+    h('div', { class: 'hoja-cuerpo' }, h('div', { class: 'aviso mal', role: 'alert' }, texto)),
+    h('div', { class: 'hoja-pie' }, h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => dialogo.close() }, 'Cerrar')));
 }
 
 async function buscarCatalogo(texto) {
@@ -821,7 +819,7 @@ async function buscarCatalogo(texto) {
     { metodo: 'POST', cuerpo: { categoria_id: f.categoria_id ?? '', consulta: prop.consulta, consulta_catalogo: texto.trim(), sin_ia: true, atributos: elegidos() } });
   if (!dialogo.open || !f) return;
   if (!r.ok || !r.datos?.propuesta) {
-    ref.error.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, textoError(r, 'No se pudo buscar en el catálogo.')));
+    ref.error.replaceChildren(h('div', { class: 'aviso mal', role: 'alert' }, textoError(r, 'No se pudo buscar en el catálogo.')));
     return;
   }
   cargarPropuesta(r.datos, true);
@@ -839,7 +837,7 @@ async function cambiarCategoria(id, consulta = prop.consulta) {
   if (!r.ok || !r.datos?.propuesta) {
     ref.categoria.disabled = false;
     ref.categoria.value = anterior;
-    ref.error.replaceChildren(h('div', { class: 'aviso error', role: 'alert' }, textoError(r, 'No se pudo cambiar de categoría.')));
+    ref.error.replaceChildren(h('div', { class: 'aviso mal', role: 'alert' }, textoError(r, 'No se pudo cambiar de categoría.')));
     return;
   }
   cargarPropuesta(r.datos, true);
@@ -927,12 +925,12 @@ async function crearGuia(boton) {
   revisar();
 }
 function tablaNueva(n) {
-  return h('div', { style: 'margin-bottom:12px' },
+  return h('div', {},
     h('div', { class: 'nota', style: 'margin-bottom:8px' }, `La app puede crear la guía «${n.nombre}» con estas medidas aproximadas. El comprador las verá y después no se pueden editar: revísalas.`),
-    h('div', { style: 'overflow-x:auto;margin-bottom:8px' }, h('table', {},
-      h('thead', {}, h('tr', {}, n.columnas.map((c) => h('th', { scope: 'col', style: 'padding:2px 8px' }, c)))),
-      h('tbody', {}, n.filas.map((fila) => h('tr', {}, fila.map((x) => h('td', { style: 'padding:2px 8px;text-align:center' }, x))))))),
-    h('button', { type: 'button', onclick: (e) => crearGuia(e.target) }, 'Crear esta guía en Mercado Libre'));
+    h('div', { class: 'deslizable', style: 'margin-bottom:12px' }, h('table', { class: 'tabla tallas' },
+      h('thead', {}, h('tr', {}, n.columnas.map((c) => h('th', { scope: 'col' }, c)))),
+      h('tbody', {}, n.filas.map((fila) => h('tr', {}, fila.map((x) => h('td', {}, x))))))),
+    h('button', { type: 'button', class: 'btn btn-ghost', onclick: (e) => crearGuia(e.target) }, 'Crear esta guía en Mercado Libre'));
 }
 function ponerGuia() {
   ref.guia?.replaceChildren(...(prop.guia_tallas?.requerida ? [pintarGuia()] : []));   // sin nodo: eligió catálogo mientras se buscaba
@@ -961,10 +959,10 @@ function pintarPendientes() {
   const vacios = lista.filter((a) => a.requerido && !valorAtributo(a));
   const deIA = lista.filter((a) => f.attr[a.id]?.origen === 'ia').map((a) => a.nombre || a.id);
   ref.pendientes.replaceChildren(
-    ...(vacios.length ? [h('div', { class: 'aviso', style: 'margin-bottom:12px' },
+    ...(vacios.length ? [h('div', { class: 'aviso ojo' },
       h('b', {}, `Para publicar falta${vacios.length === 1 ? '' : 'n'}:`),
       h('ul', {}, vacios.map((a) => h('li', {}, h('b', {}, a.nombre || a.id), ': ', a.motivo || 'Escríbelo o elígelo.'))))] : []),
-    ...(deIA.length ? [h('div', { class: 'nota', style: 'margin-bottom:12px' },
+    ...(deIA.length ? [h('div', { class: 'nota', style: 'margin-top:8px' },
       `✨ La IA propuso ${deIA.join(', ')}. Revísalo abajo; si no lo cambias, se envía tal cual.`)] : []));
 }
 
@@ -1018,12 +1016,12 @@ function pintarCatalogo() {
   const entrada = h('input', { id: 'buscar-catalogo', type: 'search', maxLength: 300, value: c.consulta ?? '', autocomplete: 'off',
     placeholder: 'otras palabras, o el enlace del producto en ML',
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); buscarCatalogo(entrada.value); } } });
-  const buscador = h('div', { style: 'margin-bottom:10px' },
+  const buscador = h('div', { class: 'campo' },
     h('label', { htmlFor: 'buscar-catalogo' }, 'Buscar en el catálogo'),
-    h('div', { style: 'display:flex;gap:8px' }, entrada, h('button', { type: 'button', onclick: () => buscarCatalogo(entrada.value) }, 'Buscar')),
+    h('div', { class: 'junto' }, entrada, h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => buscarCatalogo(entrada.value) }, 'Buscar')),
     h('div', { class: 'nota' }, '¿No sale tu producto? Búscalo con otras palabras, o ábrelo en Mercado Libre y pega aquí el enlace de su página (el que tiene /p/MLM…).'));
   const caja = (...hijos) => h('fieldset', {}, h('legend', {}, 'Catálogo de Mercado Libre'), buscador, ...hijos);
-  if (c.error) return caja(h('div', { class: 'aviso' }, c.error));
+  if (c.error) return caja(h('div', { class: 'aviso ojo' }, c.error));
   if (!c.candidatos.length) return caja(h('div', { class: 'nota' }, 'No hay productos de catálogo parecidos a esta pieza.'));
   // #871: al elegir un producto se pide su referencia; el precio cambia solo si gerencia no lo escribió a mano.
   const elegir = async (id) => {
@@ -1037,10 +1035,10 @@ function pintarCatalogo() {
     if (!f.precioEditado) f.precio = centavosATexto(r.datos.precio_propuesto);
     pintarFormulario();
   };
-  const opcion = (id, ...contenido) => h('label', { style: 'display:flex;gap:10px;align-items:center;margin-bottom:8px;cursor:pointer' },
+  const opcion = (id, ...contenido) => h('label', { class: 'opcion' },
     h('input', { type: 'radio', name: 'catalogo', checked: (f.catalogo_id ?? '') === id, onchange: () => elegir(id) }), ...contenido);
   return caja(
-    h('div', { class: 'nota', style: 'margin-bottom:8px' },
+    h('div', { class: 'nota' },
       'Si tu pieza es exactamente uno de estos productos (mismo modelo y versión), elígelo: se publica con las fotos y la ficha oficiales de Mercado Libre. Si no coincide puede haber reclamos.'),
     opcion('', h('div', {}, 'No usar catálogo: publicar con mi foto')),
     c.candidatos.map((x) => opcion(x.id,
@@ -1054,6 +1052,7 @@ const nombreCategoria = (s) => s.ruta ? `${s.ruta} › ${s.categoria_nombre}` : 
 function pintarFormulario() {
   ref = { enviando: false };
   const cuerpo = $('dialogo-cuerpo');
+  const altura = cuerpo.querySelector('form > .hoja-cuerpo')?.scrollTop ?? 0;   // al repintar, el formulario se queda donde iba
   const titulo = h('input', { type: 'text', maxLength: 60, value: f.titulo, required: true, autocomplete: 'off',
     oninput: (e) => { f.titulo = e.target.value; revisar(); } });
   ref.contador = h('span', {});
@@ -1068,21 +1067,21 @@ function pintarFormulario() {
     sugerencias.map((s) => h('option', { value: s.categoria_id, selected: s.categoria_id === (prop.categoria_id ?? ''), disabled: !s.categoria_id },
       nombreCategoria(s))));
   // #558: las otras sugerencias a la vista, con su ruta: «Pantalones» de adulto y de bebé se llaman igual.
-  const otrasSugerencias = otras.length ? h('div', { class: 'campo' }, h('div', { class: 'nota', style: 'margin-bottom:6px' }, 'Otras categorías que sugiere Mercado Libre:'),
-    h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px' }, otras.map((s) =>
-      h('button', { type: 'button', style: 'text-align:left', onclick: () => ref.categoria.disabled || cambiarCategoria(s.categoria_id) }, nombreCategoria(s))))) : null;
+  const otrasSugerencias = otras.length ? h('div', { class: 'campo' }, h('div', { class: 'nota' }, 'Otras categorías que sugiere Mercado Libre:'),
+    h('div', { class: 'botones categorias' }, otras.map((s) =>
+      h('button', { type: 'button', class: 'btn btn-ghost btn-chico', onclick: () => ref.categoria.disabled || cambiarCategoria(s.categoria_id) }, nombreCategoria(s))))) : null;
   const buscar = () => { const texto = ref.busqueda.value.trim(); if (texto.length >= 2) cambiarCategoria('', texto); };
   ref.busqueda = h('input', { id: 'buscar-categoria', type: 'search', maxLength: 80, value: prop.consulta ?? '', autocomplete: 'off',
     placeholder: 'p. ej. lanzador de hidrogel',
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); buscar(); } } });
-  const filaBusqueda = h('div', { style: 'display:flex;gap:8px' }, ref.busqueda,
-    h('button', { type: 'button', onclick: buscar }, 'Buscar'));
+  const filaBusqueda = h('div', { class: 'junto' }, ref.busqueda,
+    h('button', { type: 'button', class: 'btn btn-ghost', onclick: buscar }, 'Buscar'));
   const precio = h('input', { type: 'text', inputMode: 'decimal', value: f.precio, required: true, autocomplete: 'off',
     oninput: (e) => { f.precio = e.target.value; f.precioEditado = true; revisar(); } });
   ref.precioNota = h('div', { class: 'nota' });
   const origenRef = { buy_box: 'la publicación que gana la página del producto', publicaciones: 'la publicación activa más barata del producto' };
   const notaReferencia = f.ref
-    ? h('div', { class: 'nota', style: 'margin-bottom:8px' },
+    ? h('div', { class: 'nota' },
       `Referencia de Mercado Libre: ${pesos(f.ref.referencia)} (${origenRef[f.ref.origen] ?? 'su precio'}, ${f.ref.producto}). Propuesto: referencia −${f.ref.descuento} %.`)
     : null;
   // Con referencia (la de la propuesta o la del producto elegido) ya no aplica el aviso de «sin referencia».
@@ -1091,9 +1090,9 @@ function pintarFormulario() {
   const descripcion = h('textarea', { value: f.descripcion, maxLength: 5000,
     oninput: (e) => { f.descripcion = e.target.value; } });
   ref.falta = h('span', { class: 'falta', 'aria-live': 'polite' });
-  ref.error = h('div', { 'aria-live': 'assertive' });
+  ref.error = h('div', { class: 'error-envio', 'aria-live': 'assertive' });
   ref.pendientes = h('div', { 'aria-live': 'polite' });
-  ref.enviar = h('button', { type: 'submit', class: 'primario' }, 'Publicar');
+  ref.enviar = h('button', { type: 'submit', class: 'btn btn-navy' }, 'Publicar');
 
   const requeridos = (prop.atributos ?? []).filter((a) => a.requerido);
   const opcionales = (prop.atributos ?? []).filter((a) => !a.requerido);
@@ -1103,8 +1102,8 @@ function pintarFormulario() {
       h('img', { class: 'foto-dialogo', src: `/api/foto/${encodeURIComponent(p.id)}?propia=1`, alt: `Foto de ${p.nombre}`, width: 88, height: 88 }),
       h('div', {}, h('div', { style: 'font-weight:700;overflow-wrap:anywhere' }, p.nombre),
         h('div', { class: 'nota' }, [p.codigo, p.marca].filter(Boolean).join(' · ')))),
-    ...[...avisosPropuesta, ...(prop.alertas_precio ?? [])].map((t) => h('div', { class: 'aviso', role: 'alert', style: 'margin-bottom:12px' }, t)),
-    prop.fotos_extra && !f.catalogo_id ? h('div', { class: 'nota', style: 'margin-bottom:12px' },
+    ...[...avisosPropuesta, ...(prop.alertas_precio ?? [])].map((t) => h('div', { class: 'aviso ojo', role: 'alert' }, t)),
+    prop.fotos_extra && !f.catalogo_id ? h('div', { class: 'nota' },
       `📷 Se suben ${prop.fotos_extra + 1} fotos: ${prop.fotos_extra} adicional${prop.fotos_extra === 1 ? '' : 'es'} (la primera es la miniatura) y la foto de la pieza al final.`) : null,
     ref.pendientes,
     pintarCatalogo(),
@@ -1112,7 +1111,7 @@ function pintarFormulario() {
       requerido: true,
       ayuda: prop.usa_family_name
         ? 'Mercado Libre arma el título final con este nombre y los atributos.' : null }),
-    h('div', { class: 'nota', style: 'margin:-8px 0 12px' }, 'Caracteres: ', ref.contador),
+    h('div', { class: 'nota', style: 'margin-top:-8px' }, 'Caracteres: ', ref.contador),
     // #561: el defecto lo escribe una persona con la pieza a la vista; sale al inicio de la descripción.
     prop.usado ? campo('Estado real de la pieza (uso o defecto)', h('textarea', { value: f.defecto, maxLength: 500, required: true,
       placeholder: 'p. ej. Devolución con uso: suela marcada. Empaque dañado. Le falta un tornillo.',
@@ -1126,7 +1125,7 @@ function pintarFormulario() {
     campo('Precio en Mercado Libre (pesos)', precio, { requerido: true }),
     ref.precioNota,
     // #189: comparar con la competencia antes de subirla.
-    h('div', { style: 'margin:-4px 0 12px' }, h('button', { type: 'button', onclick: () => {
+    h('div', {}, h('button', { type: 'button', class: 'btn btn-ghost btn-chico', onclick: () => {
       const enlace = enlacePreciosML(f.titulo || p.nombre, p.marca);
       if (enlace) window.open(enlace, '_blank', 'noopener');
     } }, 'Ver precios en Mercado Libre')),
@@ -1137,13 +1136,14 @@ function pintarFormulario() {
     ref.guia = h('div', { 'aria-live': 'polite' }, prop.guia_tallas?.requerida ? pintarGuia() : null);
     hijos.push(ref.guia);
   }
-  hijos.push(campo('Descripción (opcional)', descripcion), ref.error,
-    h('div', { class: 'pie-dialogo' }, ref.falta,
-      h('button', { type: 'button', onclick: () => dialogo.close() }, 'Cancelar'), ref.enviar));
+  hijos.push(campo('Descripción (opcional)', descripcion));
+  const pie = h('div', { class: 'hoja-pie' }, ref.error, ref.falta,
+    h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => dialogo.close() }, 'Cancelar'), ref.enviar);
 
-  cuerpo.replaceChildren(h('form', { onsubmit: enviar, novalidate: true }, ...hijos));
+  cuerpo.replaceChildren(h('form', { onsubmit: enviar, novalidate: true }, h('div', { class: 'hoja-cuerpo' }, ...hijos), pie));
   revisar();
-  titulo.focus();
+  titulo.focus({ preventScroll: true });
+  cuerpo.querySelector('.hoja-cuerpo').scrollTop = altura;
 }
 
 // Talla de la pieza -> fila de la guía. Niño: «Niño 6 años / S» prueba «S» y luego «6 años».
@@ -1162,11 +1162,11 @@ function pintarGuia() {
   const lista = guias();
   if (!lista.length) {
     return h('fieldset', {}, h('legend', {}, 'Guía de tallas (obligatoria)'),
-      h('div', { class: 'aviso', style: 'margin-bottom:12px' },
+      h('div', { class: 'aviso ojo' },
         prop.guia_tallas.aviso || 'Esta categoría exige guía de tallas y todavía no hay ninguna.'),
       prop.guia_tallas.nueva ? tablaNueva(prop.guia_tallas.nueva) : null,
-      h('div', { class: 'nota', style: 'margin-bottom:8px' }, 'En una guía ya creada no se cambian las tallas ni el género: revísalos antes de guardarla.'),
-      h('button', { type: 'button', onclick: buscarGuias }, 'Volver a buscar guías'));
+      h('div', { class: 'nota' }, 'En una guía ya creada no se cambian las tallas ni el género: revísalos antes de guardarla.'),
+      h('button', { type: 'button', class: 'btn btn-ghost', onclick: buscarGuias }, 'Volver a buscar guías'));
   }
   const filas = h('select', { onchange: (e) => { f.fila = e.target.value; revisar(); } });
   const llenar = () => {
@@ -1182,7 +1182,7 @@ function pintarGuia() {
     lista.map((g) => h('option', { value: String(g.id), selected: f.guia === String(g.id) }, g.nombre)));
   llenar();
   return h('fieldset', {}, h('legend', {}, 'Guía de tallas (obligatoria)'),
-    p.talla ? h('div', { class: 'nota', style: 'margin:-4px 0 8px' }, `Talla de la pieza: ${p.talla}`) : null,
+    p.talla ? h('div', { class: 'nota' }, `Talla de la pieza: ${p.talla}`) : null,
     h('div', { class: 'fila-dos' }, campo('Guía', guia, { requerido: true }), campo('Talla de la pieza', filas, { requerido: true })));
 }
 
@@ -1205,9 +1205,9 @@ async function enviar(e) {
   if (prop.usado) cuerpo.defecto = f.defecto.trim();
   const r = await api(`/api/ml/publicar/${encodeURIComponent(p.id)}`, { metodo: 'POST', cuerpo });
   if (r.status === 201 && r.datos?.publicacion) {
-    actualizarFila(p.id, r.datos.publicacion);
+    const lugar = actualizarFila(p.id, r.datos.publicacion), { nombre } = p;
     dialogo.close();
-    aviso('Pieza publicada en Mercado Libre.');
+    aviso(`${nombre}: pieza publicada en Mercado Libre.`, false, lugar);
     return;
   }
   ref.enviando = false;
@@ -1217,10 +1217,10 @@ async function enviar(e) {
   const causas = (Array.isArray(r.datos?.causas) ? r.datos.causas : [])
     .map((c) => (typeof c === 'string' ? c : c?.texto || c?.mensaje || c?.codigo)).filter(Boolean);
   const textoDetalle = causas.length || detalle == null ? '' : typeof detalle === 'string' ? detalle : JSON.stringify(detalle);
-  ref.error.replaceChildren(h('div', { class: 'aviso error', role: 'alert' },
+  ref.error.replaceChildren(h('div', { class: 'aviso mal', role: 'alert' },
     h('b', {}, textoError(r, r.status === 409 ? 'Esta pieza ya está publicada o en proceso.' : 'Mercado Libre no aceptó la publicación.')),
-    causas.length ? h('ul', {}, causas.map((c) => h('li', { style: 'overflow-wrap:anywhere' }, c))) : null,
-    textoDetalle ? h('div', { class: 'nota', style: 'margin-top:4px;overflow-wrap:anywhere' }, textoDetalle) : null));
+    causas.length ? h('ul', {}, causas.map((c) => h('li', {}, c))) : null,
+    textoDetalle ? h('div', { style: 'margin-top:4px;font-size:.875rem' }, textoDetalle) : null));
   revisar();
 }
 
@@ -1279,17 +1279,17 @@ function pintarVistaLote(d) {
             `Existencias: ${x.stock}`,
             x.upc ? `UPC ${x.upc}` : 'Sin UPC',
           ].filter(Boolean).join(' · '))),
-        h('div', { style: 'display:flex; flex-direction:column; gap:4px; align-items:flex-end' },
-          h('span', { class: 'insignia ok' }, VIA_LOTE[x.via_esperada] ?? x.via_esperada),
-          x.ajustada_a_100 ? h('span', { class: 'insignia pausa' }, 'Sube a $100') : null,
-          h('span', { class: `insignia ${x.existencia_confirmada_en ? 'ok' : 'pausa'}` },
+        h('div', { class: 'etiquetas' },
+          h('span', { class: 'estado ok' }, VIA_LOTE[x.via_esperada] ?? x.via_esperada),
+          x.ajustada_a_100 ? h('span', { class: 'estado' }, 'Sube a $100') : null,
+          h('span', { class: `estado ${x.existencia_confirmada_en ? 'ok' : 'ojo'}` },
             x.existencia_confirmada_en ? '✔ Confirmada en piso' : '⚠ Sin confirmar en piso'))))));
   } else {
     nodos.push(h('div', { class: 'vacio' }, 'No hay piezas elegibles con esos filtros.'));
   }
   if (d.excluidas_muestra?.length) {
     nodos.push(h('details', { style: 'margin-top:8px' },
-      h('summary', { class: 'nota', style: 'cursor:pointer' }, `Ver muestra de piezas excluidas (${d.excluidas_muestra.length})`),
+      h('summary', {}, `Ver muestra de piezas excluidas (${d.excluidas_muestra.length})`),
       h('ul', { class: 'nota' }, d.excluidas_muestra.map((x) => h('li', {}, `${x.codigo ?? ''} ${x.nombre}: ${x.motivo}`)))));
   }
   salida.replaceChildren(...nodos);
@@ -1301,28 +1301,28 @@ function pintarResultadoLote(d) {
   const err = d.errores ?? [];
   const salida = $('lote-salida');
   const nodos = [
-    h('div', { class: err.length || d.detenido_por ? 'aviso error' : 'aviso' },
+    h('div', { class: err.length || d.detenido_por ? 'aviso mal' : 'aviso ok' },
       h('b', {}, `Resultado del lote: ${pub.length} publicada${pub.length === 1 ? '' : 's'}, ${sal.length} saltada${sal.length === 1 ? '' : 's'}, ${err.length} error${err.length === 1 ? '' : 'es'}.`),
       d.detenido_por === 'rate_limit' ? ' Se detuvo porque Mercado Libre pidió esperar (429).'
         : d.detenido_por === 'sesion' ? ' Se detuvo porque venció la sesión de Mercado Libre.' : null),
   ];
   if (pub.length) {
     nodos.push(h('div', { style: 'margin-top:10px' },
-      h('div', { class: 'nota', style: 'font-weight:700;margin-bottom:4px' }, 'Publicadas'),
+      h('h3', {}, 'Publicadas'),
       pub.map((x) => h('div', { class: 'venta' },
         h('div', {},
           h('div', { class: 'nombre' }, `${x.codigo ?? ''} · ${x.nombre}`),
           h('div', { class: 'meta' }, `${x.ml_item_id} · ${pesos(x.precio_ml)}${x.neto_estimado != null ? ` (neto est. ${pesos(x.neto_estimado)})` : ''} · vía ${x.via}`)),
-        x.permalink ? h('a', { class: 'boton', href: x.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null))));
+        x.permalink ? h('a', { class: 'btn btn-ghost btn-chico', href: x.permalink, target: '_blank', rel: 'noopener noreferrer' }, 'Ver en ML ↗') : null))));
   }
   if (sal.length) {
     nodos.push(h('div', { style: 'margin-top:10px' },
-      h('div', { class: 'nota', style: 'font-weight:700;margin-bottom:4px' }, 'Saltadas (sin error)'),
+      h('h3', { style: 'margin-bottom:4px' }, 'Saltadas (sin error)'),
       h('ul', { class: 'nota' }, sal.map((x) => h('li', {}, `${x.codigo ?? ''} ${x.nombre}: ${x.motivo}`)))));
   }
   if (err.length) {
     nodos.push(h('div', { style: 'margin-top:10px' },
-      h('div', { class: 'error-texto', style: 'font-weight:700;margin-bottom:4px' }, 'Errores de Mercado Libre'),
+      h('h3', { style: 'margin-bottom:4px' }, 'Errores de Mercado Libre'),
       h('ul', { class: 'error-texto' }, err.map((x) => h('li', {}, `${x.codigo ?? ''} ${x.nombre}: ${x.error}`)))));
   }
   salida.replaceChildren(...nodos);
@@ -1330,13 +1330,13 @@ function pintarResultadoLote(d) {
 
 $('lote-ver').addEventListener('click', async () => {
   const opt = opcionesLote();
-  if (opt.error) { $('lote-salida').replaceChildren(h('div', { class: 'aviso error' }, opt.error)); return; }
+  if (opt.error) { $('lote-salida').replaceChildren(h('div', { class: 'aviso mal' }, opt.error)); return; }
   $('lote-ver').disabled = $('lote-publicar').disabled = true;
   $('lote-salida').replaceChildren(h('p', { class: 'vacio' }, 'Buscando candidatas…'));
   const r = await api('/api/ml/lote/vista', { metodo: 'POST', cuerpo: opt });
   $('lote-ver').disabled = $('lote-publicar').disabled = false;
   if (!r.ok || !r.datos) {
-    $('lote-salida').replaceChildren(h('div', { class: 'aviso error' }, textoError(r, 'No se pudo consultar el lote.')));
+    $('lote-salida').replaceChildren(h('div', { class: 'aviso mal' }, textoError(r, 'No se pudo consultar el lote.')));
     return;
   }
   pintarVistaLote(r.datos);
@@ -1344,7 +1344,7 @@ $('lote-ver').addEventListener('click', async () => {
 
 $('lote-publicar').addEventListener('click', async () => {
   const opt = opcionesLote();
-  if (opt.error) { $('lote-salida').replaceChildren(h('div', { class: 'aviso error' }, opt.error)); return; }
+  if (opt.error) { $('lote-salida').replaceChildren(h('div', { class: 'aviso mal' }, opt.error)); return; }
   if (!confirm(`¿Publicar hasta ${opt.limite} piezas en Mercado Libre (precio mínimo en ML $${opt.precio_minimo / 100})?\n\nNo se despausará ninguna publicación pausada.`)) return;
   $('lote-ver').disabled = $('lote-publicar').disabled = true;
   $('lote-salida').replaceChildren(h('p', { class: 'vacio' }, 'Validando y publicando el lote en Mercado Libre… esto puede tardar unos segundos.'));
@@ -1353,7 +1353,7 @@ $('lote-publicar').addEventListener('click', async () => {
   $('lote-ver').disabled = $('lote-publicar').disabled = false;
   ultimasCandidatasLote = [];
   if (!r.ok || !r.datos) {
-    $('lote-salida').replaceChildren(h('div', { class: 'aviso error' }, textoError(r, 'No se pudo publicar el lote.')));
+    $('lote-salida').replaceChildren(h('div', { class: 'aviso mal' }, textoError(r, 'No se pudo publicar el lote.')));
     return;
   }
   pintarResultadoLote(r.datos);
@@ -1395,11 +1395,11 @@ function actualizarEstadoLectorPiso() {
   const pill = $('piso-estado');
   const btn = $('piso-activar');
   if (pisoActivo) {
-    pill.className = 'insignia ok';
+    pill.className = 'estado ok';
     pill.textContent = '● Escáner Bluetooth listo — escanea una etiqueta ED-';
     btn.textContent = 'Detener escáner';
   } else {
-    pill.className = 'insignia neutro';
+    pill.className = 'estado';
     pill.textContent = 'Escáner apagado';
     btn.textContent = 'Activar escáner Bluetooth';
   }
@@ -1437,38 +1437,37 @@ function pintarPiso() {
     nodos.push(h('div', {}, lista.map((x) =>
       h('div', { class: 'venta' },
         h('div', { style: 'display:flex; gap:10px; align-items:center' },
-          h('img', { src: `/api/foto/${encodeURIComponent(x.id)}?propia=1`, alt: '', loading: 'lazy', width: 56, height: 56,
-            style: 'width:56px; height:56px; object-fit:cover; border-radius:8px; background:var(--linea); flex:none' }),
+          h('img', { class: 'foto-piso', src: `/api/foto/${encodeURIComponent(x.id)}?propia=1`, alt: '', loading: 'lazy', width: 56, height: 56 }),
           h('div', {},
             h('div', { class: 'nombre' },
-              h('code', { style: 'margin-right:6px' }, x.codigo || 'Sin ED-'),
+              h('code', { class: 'codigo', style: 'margin-right:6px' }, x.codigo || 'Sin ED-'),
               x.nombre),
             h('div', { class: 'meta' }, [
               x.marca || 'Sin marca',
               `Tienda ${pesos(x.precio)}`,
               `Existencias: ${x.stock}`,
             ].join(' · ')))),
-        h('div', { style: 'display:flex; flex-direction:column; gap:4px; align-items:flex-end' },
-          h('span', { class: `insignia ${x.stock < 3 ? 'pausa' : 'ok'}` },
+        h('div', { class: 'etiquetas' },
+          h('span', { class: `estado ${x.stock < 3 ? 'ojo' : 'ok'}` },
             `${VIA_LOTE[x.via_esperada] ?? x.via_esperada}${x.stock < 3 ? ' · stock 1–2' : ''}`),
-          x.codigo ? h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(x.codigo)}` }, 'Inventario ↗') : null)))));
+          x.codigo ? h('a', { class: 'btn btn-ghost btn-chico', href: `/inventario?pieza=${encodeURIComponent(x.codigo)}` }, 'Inventario ↗') : null)))));
   }
   if (recientes.length) {
     nodos.push(h('details', { style: 'margin-top:10px' },
-      h('summary', { class: 'nota', style: 'cursor:pointer' }, `Confirmadas recientes (${recientes.length})`),
+      h('summary', {}, `Confirmadas recientes (${recientes.length})`),
       h('div', {}, recientes.map((x) =>
         h('div', { class: 'venta' },
           h('div', {},
             h('div', { class: 'nombre' }, `${x.codigo ?? ''} · ${x.nombre}`),
             h('div', { class: 'meta' }, `Tienda ${pesos(x.precio)} · Existencias: ${x.stock} · Confirmada ${fechaLegible(x.existencia_confirmada_en)}`)),
-          h('span', { class: 'insignia ok' }, '✔ Confirmada'))))));
+          h('span', { class: 'estado ok' }, '✔ Confirmada'))))));
   }
   $('piso-lista').replaceChildren(...nodos);
 }
 
 async function cargarPiso() {
   const opt = opcionesPiso();
-  if (opt.error) { $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, opt.error)); return; }
+  if (opt.error) { $('piso-actual').replaceChildren(h('div', { class: 'aviso mal' }, opt.error)); return; }
   const r = await api('/api/ml/lote/piso', { metodo: 'POST', cuerpo: opt });
   if (!r.ok || !r.datos) {
     $('piso-progreso-texto').textContent = textoError(r, 'No se pudo cargar la lista de piso.');
@@ -1501,11 +1500,11 @@ function registrarConfirmadaEnMemoria(pieza) {
 function pintarTarjetaPiso(pieza, notaAviso = null) {
   const inputStock = h('input', { type: 'number', min: 0, max: 999, step: 1, inputMode: 'numeric',
     value: String(pieza.stock), 'aria-label': 'Existencias físicas' });
-  const btnStock = h('button', { type: 'button', onclick: async () => {
+  const btnStock = h('button', { type: 'button', class: 'btn btn-navy', onclick: async () => {
     const nuevo = Number(inputStock.value);
     if (!Number.isInteger(nuevo) || nuevo < 0 || nuevo > 999) {
       avisoFisico('error');
-      $('piso-actual').prepend(h('div', { class: 'aviso error', style: 'margin-bottom:8px' }, 'Escribe un número entero entre 0 y 999.'));
+      $('piso-actual').prepend(h('div', { class: 'aviso mal', style: 'margin-bottom:8px' }, 'Escribe un número entero entre 0 y 999.'));
       return;
     }
     if (nuevo === pieza.stock) {
@@ -1519,7 +1518,7 @@ function pintarTarjetaPiso(pieza, notaAviso = null) {
     if (!aj.ok) {
       btnStock.disabled = false;
       avisoFisico('error');
-      $('piso-actual').prepend(h('div', { class: 'aviso error', style: 'margin-bottom:8px' }, textoError(aj, 'No se pudo ajustar el stock.')));
+      $('piso-actual').prepend(h('div', { class: 'aviso mal', style: 'margin-bottom:8px' }, textoError(aj, 'No se pudo ajustar el stock.')));
       return;
     }
     pieza.stock = nuevo;
@@ -1530,22 +1529,22 @@ function pintarTarjetaPiso(pieza, notaAviso = null) {
       if (!conf.ok) {
         btnStock.disabled = false;
         avisoFisico('error');
-        $('piso-actual').prepend(h('div', { class: 'aviso error', style: 'margin-bottom:8px' }, textoError(conf, 'Stock ajustado, pero no se pudo confirmar.')));
+        $('piso-actual').prepend(h('div', { class: 'aviso mal', style: 'margin-bottom:8px' }, textoError(conf, 'Stock ajustado, pero no se pudo confirmar.')));
         return;
       }
       pieza.existencia_confirmada_en = conf.datos?.existencia_confirmada_en ?? new Date().toISOString();
       avisoFisico('ok');
-      pintarTarjetaPiso(pieza, h('div', { class: 'aviso', style: 'margin-bottom:8px' }, `✔ Stock ajustado a ${nuevo} y confirmado en piso.`));
+      pintarTarjetaPiso(pieza, h('div', { class: 'aviso ok', style: 'margin-bottom:8px' }, `✔ Stock ajustado a ${nuevo} y confirmado en piso.`));
       registrarConfirmadaEnMemoria(pieza);
     } else {
       avisoFisico('aviso');
-      $('piso-actual').replaceChildren(h('div', { class: 'aviso', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} quedó en 0 existencias y salió del lote.`));
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso ok', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} quedó en 0 existencias y salió del lote.`));
     }
     await cargarPiso();
     $('piso-activar').focus();
   } }, 'Guardar y confirmar');
 
-  const btnDanada = h('button', { type: 'button', onclick: async () => {
+  const btnDanada = h('button', { type: 'button', class: 'btn btn-ghost', onclick: async () => {
     if (!confirm(`¿Pasar ${pieza.codigo} (${pieza.nombre}) a grado B (dañado) y sacarla de este lote? Después se puede publicar como «Usado» desde Piezas.`)) return;
     btnDanada.disabled = true;
     const r = await api(`/api/borradores/${encodeURIComponent(pieza.id)}`, {
@@ -1554,16 +1553,16 @@ function pintarTarjetaPiso(pieza, notaAviso = null) {
     if (!r.ok) {
       btnDanada.disabled = false;
       avisoFisico('error');
-      $('piso-actual').prepend(h('div', { class: 'aviso error', style: 'margin-bottom:8px' }, textoError(r, 'No se pudo cambiar a grado B.')));
+      $('piso-actual').prepend(h('div', { class: 'aviso mal', style: 'margin-bottom:8px' }, textoError(r, 'No se pudo cambiar a grado B.')));
       return;
     }
     avisoFisico('aviso');
-    $('piso-actual').replaceChildren(h('div', { class: 'aviso', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} pasó a grado B (dañado) y salió de este lote.`));
+    $('piso-actual').replaceChildren(h('div', { class: 'aviso ok', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} pasó a grado B (dañado) y salió de este lote.`));
     await cargarPiso();
     $('piso-activar').focus();
   } }, 'Dañada → grado B');
 
-  const btnCero = h('button', { type: 'button', onclick: async () => {
+  const btnCero = h('button', { type: 'button', class: 'btn btn-rojo', onclick: async () => {
     if (!confirm(`¿Marcar ${pieza.codigo} (${pieza.nombre}) con 0 existencias en Soledad?`)) return;
     btnCero.disabled = true;
     const r = await api(`/api/piezas/${encodeURIComponent(pieza.id)}/existencia`, {
@@ -1572,27 +1571,28 @@ function pintarTarjetaPiso(pieza, notaAviso = null) {
     if (!r.ok) {
       btnCero.disabled = false;
       avisoFisico('error');
-      $('piso-actual').prepend(h('div', { class: 'aviso error', style: 'margin-bottom:8px' }, textoError(r, 'No se pudo marcar en 0.')));
+      $('piso-actual').prepend(h('div', { class: 'aviso mal', style: 'margin-bottom:8px' }, textoError(r, 'No se pudo marcar en 0.')));
       return;
     }
     avisoFisico('aviso');
-    $('piso-actual').replaceChildren(h('div', { class: 'aviso', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} quedó en 0 existencias y salió del lote.`));
+    $('piso-actual').replaceChildren(h('div', { class: 'aviso ok', style: 'margin-bottom:8px' }, `✔ ${pieza.codigo} · ${pieza.nombre} quedó en 0 existencias y salió del lote.`));
     await cargarPiso();
     $('piso-activar').focus();
   } }, 'No está (0)');
 
   $('piso-actual').replaceChildren(
-    notaAviso,
+    notaAviso ?? '',
     h('div', { class: 'piso-actual' },
       h('img', { src: `/api/foto/${encodeURIComponent(pieza.id)}?propia=1`, alt: '' }),
       h('div', {},
-        h('div', { class: 'nombre' }, h('code', { style: 'margin-right:6px' }, pieza.codigo), pieza.nombre),
-        h('div', { class: 'meta' }, [pieza.marca || 'Sin marca', `Tienda ${pesos(pieza.precio)}`, `Existencias en D1: ${pieza.stock}`].join(' · ')),
-        h('span', { class: 'insignia ok' }, '✔ Confirmada en piso'),
+        h('div', { class: 'datos-piso' },
+          h('div', { class: 'nombre' }, h('code', { class: 'codigo', style: 'margin-right:6px' }, pieza.codigo), pieza.nombre),
+          h('div', { class: 'meta' }, [pieza.marca || 'Sin marca', `Tienda ${pesos(pieza.precio)}`, `Existencias en D1: ${pieza.stock}`].join(' · ')),
+          h('span', { class: 'estado ok' }, '✔ Confirmada en piso')),
         h('div', { class: 'piso-acciones' },
-          h('span', { class: 'nota', style: 'font-weight:600' }, 'Ajustar stock y confirmar:'),
+          h('span', { style: 'font-weight:650' }, 'Ajustar stock y confirmar:'),
           inputStock, btnStock, btnDanada, btnCero,
-          h('a', { class: 'boton', href: `/inventario?pieza=${encodeURIComponent(pieza.codigo)}` }, 'Abrir en Inventario ↗')))));
+          h('a', { class: 'btn btn-ghost btn-chico', href: `/inventario?pieza=${encodeURIComponent(pieza.codigo)}` }, 'Abrir en Inventario ↗')))));
 }
 
 async function procesarEscaneoPiso(raw) {
@@ -1607,14 +1607,14 @@ async function procesarEscaneoPiso(raw) {
       const rUpc = await api(`/api/piezas?q=${encodeURIComponent(limpio)}`);
       const hallada = rUpc.ok && Array.isArray(rUpc.datos?.piezas) ? rUpc.datos.piezas[0] : null;
       avisoFisico('aviso');
-      $('piso-actual').replaceChildren(h('div', { class: 'aviso' },
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso ojo' },
         `▲ Escaneaste el UPC (${limpio}). Escanea la etiqueta ED- (${hallada?.codigo ?? '…'}) para confirmar en piso.`));
       return;
     }
     const codigo = ed ? `ED-${ed[1].padStart(6, '0')}` : digitos && limpio.length <= 6 ? `ED-${limpio.padStart(6, '0')}` : limpio.toUpperCase();
     if (!/^ED-\d{1,10}$/.test(codigo)) {
       avisoFisico('error');
-      $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, `■ Código no reconocido (${limpio}). Escanea una etiqueta ED-.`));
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso mal' }, `■ Código no reconocido (${limpio}). Escanea una etiqueta ED-.`));
       return;
     }
     const rBusq = await api(`/api/piezas?q=${encodeURIComponent(codigo)}`);
@@ -1622,19 +1622,19 @@ async function procesarEscaneoPiso(raw) {
     const match = lista.find((x) => x.codigo === codigo) ?? (lista.length === 1 ? lista[0] : null);
     if (!match) {
       avisoFisico('error');
-      $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, `■ ${codigo}: no encontrada o sin existencias en Soledad.`));
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso mal' }, `■ ${codigo}: no encontrada o sin existencias en Soledad.`));
       return;
     }
     const rFicha = await api(`/api/piezas/${encodeURIComponent(match.id)}`);
     const pieza = rFicha.ok ? rFicha.datos?.pieza : null;
     if (!pieza || pieza.stock <= 0) {
       avisoFisico('error');
-      $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, `■ ${codigo}: no encontrada o sin existencias en Soledad.`));
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso mal' }, `■ ${codigo}: no encontrada o sin existencias en Soledad.`));
       return;
     }
     if (pieza.estado_fisico !== 'nuevo') {
       avisoFisico('aviso');
-      $('piso-actual').replaceChildren(h('div', { class: 'aviso' },
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso ojo' },
         `▲ ${pieza.codigo} · ${pieza.nombre} es grado ${pieza.estado_fisico}: no entra en este lote.${pieza.estado_fisico === 'danado' ? ' Publícala como «Usado» desde Piezas.' : ''}`));
       return;
     }
@@ -1643,14 +1643,14 @@ async function procesarEscaneoPiso(raw) {
     });
     if (!conf.ok) {
       avisoFisico('error');
-      $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, textoError(conf, `■ No se pudo confirmar ${pieza.codigo}.`)));
+      $('piso-actual').replaceChildren(h('div', { class: 'aviso mal' }, textoError(conf, `■ No se pudo confirmar ${pieza.codigo}.`)));
       return;
     }
     pieza.existencia_confirmada_en = conf.datos?.existencia_confirmada_en ?? new Date().toISOString();
     avisoFisico('ok');
     let avisoExtra = null;
     if (pieza.categoria === 'ropa' || MARCAS_SIN_PERMISO.has((pieza.marca ?? '').trim().toLowerCase())) {
-      avisoExtra = h('div', { class: 'aviso', style: 'margin-bottom:8px' },
+      avisoExtra = h('div', { class: 'aviso ojo', style: 'margin-bottom:8px' },
         `▲ ${pieza.codigo} · ${pieza.nombre} (${pieza.categoria === 'ropa' ? 'ropa' : pieza.marca}) queda fuera del lote general, pero quedó confirmada en piso.`);
     }
     pintarTarjetaPiso(pieza, avisoExtra);
@@ -1663,7 +1663,7 @@ async function procesarEscaneoPiso(raw) {
 escucharLector(({ codigo, origen }) => {
   if (!pisoActivo || origen === 'caja' || dialogo.open) return;
   void procesarEscaneoPiso(codigo);
-}, { alCortar: () => { if (pisoActivo) { avisoFisico('error'); $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, '■ Lectura incompleta: escanea otra vez.')); } } });
+}, { alCortar: () => { if (pisoActivo) { avisoFisico('error'); $('piso-actual').replaceChildren(h('div', { class: 'aviso mal' }, '■ Lectura incompleta: escanea otra vez.')); } } });
 
 async function detenerCamaraPiso() {
   if (!apagarCamaraPiso) return;
@@ -1695,7 +1695,7 @@ $('piso-camara').addEventListener('click', async () => {
   } catch (e) {
     await detenerCamaraPiso();
     avisoFisico('error');
-    $('piso-actual').replaceChildren(h('div', { class: 'aviso error' }, e?.message || 'No se pudo abrir la cámara.'));
+    $('piso-actual').replaceChildren(h('div', { class: 'aviso mal' }, e?.message || 'No se pudo abrir la cámara.'));
   }
 });
 

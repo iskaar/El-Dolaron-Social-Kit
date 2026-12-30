@@ -7,154 +7,133 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preload" href="/fuentes/anton-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fuentes/archivo-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  /* Mis retos como metas de juego (Issue #760). Fuentes: Anton y Archivo, servidas por la app (sin Google Fonts). */
-  @font-face { font-family: Anton; src: url("/fuentes/anton-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-  @font-face { font-family: Archivo; src: url("/fuentes/archivo-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-  :root {
-    --azul:#16366B; --azul-2:#0E2347; --azul-3:#2E4E82; --amarillo:#FFD447; --rojo:#D72B32;
-    --fondo:#EEF2F8; --tarjeta:#fff; --linea:#D5DCE6; --texto:#1B2430; --suave:#4D586A; --verde:#1B6E45; --pista:#DDE5F1;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--fondo); color: var(--texto); font-family: Archivo, system-ui, sans-serif; }
-  h1, h2, .num { font-family: Anton, Archivo, sans-serif; font-weight: 400; margin: 0; letter-spacing: .3px; }
-  a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--amarillo); outline-offset: 2px; }
-  .nota { font-size: 13px; color: var(--suave); line-height: 1.4; margin: 0; }
-  [hidden] { display: none !important; }
+  /* Metas y logros de cada quien (Issue #760). Amarillo = Dolarones; verde = ya se logró; azul = lo que va avanzando. */
+  .chips { flex: 1 1 100%; min-height: 28px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .estado { white-space: normal; }
+  .cabecera > a { min-width: var(--toque); justify-content: center; }
+  .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; scroll-margin-top: 12px; }
+  .panel-cab { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; }
+  .num { font-size: 1.625rem; font-weight: 800; line-height: 1.15; }
+  .gran { font-size: 2.75rem; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+  /* Mientras llegan los datos no hay bloques a medias ni nada que brinque. */
+  .sin-datos > section { display: none; }
+  .contenido:not(.sin-datos) > #cargando { display: none; }
+  #cargando { display: grid; gap: 12px; }
+  #cargando .cargando { height: 150px; border-radius: var(--r-lg); }
 
-  header { background: var(--azul); color: #fff; padding: 14px 16px 16px; }
-  .cab-fila { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-  header h1 { font-size: 26px; color: var(--amarillo); flex: 1; }
-  header a { color: var(--amarillo); font-size: 14px; }
-  .chips { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-  .chip { background: var(--amarillo); color: var(--azul); font-weight: 700; padding: 3px 10px; border-radius: 999px; }
-  .chip.o { background: transparent; color: #fff; border: 1px solid #8CA3C9; font-weight: 600; }
-
-  main { max-width: 720px; margin: 0 auto; padding: 12px 14px 32px; display: grid; gap: 12px; }
-  .error { color: var(--rojo); font-size: 14px; }
-  .error:empty { display: none; }
-  .card { background: var(--tarjeta); border: 1px solid var(--linea); border-radius: 14px; padding: 14px; display: grid; gap: 10px; }
-  .card h2 { font-size: 22px; color: var(--azul); }
-  .card-cab { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-
-  /* premio nuevo */
-  .premio { background: linear-gradient(135deg, var(--azul), var(--azul-2)); color: #fff; border-radius: 14px; padding: 14px; display: flex; gap: 12px; align-items: center; border: 2px solid var(--amarillo); }
-  .moneda { width: 56px; height: 56px; flex: none; border-radius: 50%; background: var(--amarillo); color: var(--azul); display: flex; align-items: center; justify-content: center; font-family: Anton, sans-serif; font-size: 24px; box-shadow: 0 0 0 4px rgba(255,212,71,.3); animation: rebote .9s ease-in-out 2; }
-  @keyframes rebote { 0%,100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-6px) rotate(4deg); } }
-  .premio b { font-size: 17px; display: block; }
-  .premio span { font-size: 13px; color: #DCE6F5; }
-  .premio button { margin-left: auto; min-height: 44px; background: var(--amarillo); color: var(--azul); border: 0; border-radius: 10px; font: inherit; font-weight: 700; padding: 0 14px; cursor: pointer; }
+  /* premio nuevo y meta lograda */
+  .premio { padding: 14px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-radius: var(--r-lg); background: var(--ok-bg); }
+  .premio > div:nth-child(2) { flex: 1 1 150px; min-width: 0; }
+  .premio b, .premio span { display: block; }
+  .premio b { font-size: 1.125rem; }
+  .moneda { width: 52px; height: 52px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--yellow); font-size: 1.125rem; font-weight: 800; }
+  #meta-aviso .moneda { background: var(--green); color: var(--white); }
 
   /* meta de la tienda (#760) */
-  .gran { font-family: Anton, sans-serif; font-size: 52px; line-height: 1; color: var(--azul); }
-  .fila { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; }
-  .barra { position: relative; height: 22px; border-radius: 11px; background: var(--pista); margin: 26px 0 32px; }
-  .barra > .lleno { height: 100%; border-radius: 11px; background: linear-gradient(90deg, var(--verde), #259B62); animation: crece 1.1s ease-out; }
+  .meta { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; }
+  .meta > :first-child { flex: 1 1 130px; }
+  .meta .nota, .meta .gran { display: block; }
+  .bono.apagado { background: var(--off-bg); color: var(--navy-deep); }
+  .barra { position: relative; height: 20px; border-radius: var(--r-pill); background: var(--off-bg); margin: 30px 0 34px; }
+  .barra > .lleno { height: 100%; border-radius: var(--r-pill); background: var(--navy); animation: crece .5s ease-out; }
   @keyframes crece { from { width: 0; } }
-  .marca-t { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #8E9BB1; }
-  .marca-t span { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); font-size: 12px; color: var(--suave); white-space: nowrap; }
-  .minima { position: absolute; top: -6px; bottom: -6px; width: 3px; background: var(--azul); border-radius: 2px; }
-  .minima span { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); font-size: 11.5px; font-weight: 800; color: var(--azul); background: #EEF2F8; padding: 1px 6px; border-radius: 999px; white-space: nowrap; }
-  .minima.der span { left: auto; right: 0; transform: none; }
-  .minima.izq span { left: 0; transform: none; }
-  .ritmo { position: absolute; top: -10px; bottom: -10px; width: 3px; background: var(--rojo); }
-  .ritmo span { position: absolute; top: -17px; left: 50%; transform: translateX(-50%); font-size: 12px; font-weight: 700; color: var(--rojo); white-space: nowrap; }
-  .ritmo.der span { left: auto; right: 0; transform: none; }
-  .estado { font-weight: 700; font-size: 15px; }
-  .estado.ok { color: var(--verde); }
-  .estado.ojo { color: var(--azul); }
-  .q { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 2px solid var(--azul); background: #fff; color: var(--azul); font: 700 20px Archivo, sans-serif; cursor: pointer; }
-  .q[aria-expanded="true"] { background: var(--azul); color: #fff; }
-  ul.h li.lograda b { color: var(--verde); }
-  .bono { background: var(--amarillo); color: var(--azul); font-weight: 700; font-size: 13px; padding: 3px 10px; border-radius: 8px; white-space: nowrap; }
-  .bono.apagado { background: #EEF2F8; color: var(--suave); border: 1px solid var(--linea); }
-
-  /* siguiente paso */
-  .sig { background: var(--amarillo); border: 2px solid var(--azul); border-radius: 14px; padding: 14px; display: grid; gap: 6px; justify-items: start; }
-  .sig small { font-weight: 800; letter-spacing: .8px; font-size: 12px; color: var(--azul); }
-  .sig b { font-size: 17px; color: var(--azul-2); line-height: 1.3; font-weight: 700; }
-  .btn { display: inline-flex; align-items: center; min-height: 44px; margin-top: 4px; background: var(--azul); color: #fff; border-radius: 10px; padding: 0 16px; font-weight: 700; text-decoration: none; font-size: 15px; }
+  .barra > div > span { position: absolute; left: 50%; transform: translateX(-50%); font-size: .875rem; white-space: nowrap; }
+  .marca-t { position: absolute; top: 0; bottom: -4px; border-left: 2px solid var(--line-control); }
+  .marca-t span { top: 26px; color: var(--ink-muted); }
+  .minima { position: absolute; top: -4px; bottom: -4px; border-left: 3px solid var(--navy-deep); box-shadow: 0 0 0 1px var(--white); }
+  .minima span { top: 30px; font-weight: 650; }
+  .ritmo { position: absolute; top: -6px; bottom: 0; border-left: 3px solid var(--navy-deep); box-shadow: 0 0 0 1px var(--white); }
+  .ritmo span { bottom: 26px; font-weight: 650; }
+  .barra > .der > span { left: auto; right: 0; transform: none; }
+  .barra > .izq > span { left: 0; transform: none; }
+  #tienda-estado { justify-self: start; border-radius: var(--r-md); }
+  .q { width: var(--toque); height: var(--toque); flex: none; padding: 0; border: 1px solid var(--line-control); border-radius: 50%; background: var(--white); color: var(--navy); font-size: 1.125rem; font-weight: 700; }
+  .q[aria-expanded="true"] { background: var(--navy); color: var(--white); }
 
   /* mi semana y racha */
-  .panel { background: var(--azul); color: #fff; border-radius: 14px; padding: 14px; display: grid; gap: 10px; }
-  .panel h2 { color: #fff; }
-  .panel .nota { color: #D3DEEF; }
-  .anillos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; text-align: center; }
+  .anillos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; text-align: center; }
   .anillo { position: relative; width: 92px; height: 92px; margin: 0 auto; }
-  .anillo svg { transform: rotate(-90deg); display: block; }
-  .anillo .t { fill: none; stroke: rgba(255,255,255,.18); stroke-width: 9; }
-  .anillo .p { fill: none; stroke-width: 9; stroke-linecap: round; animation: giro 1.2s ease-out; }
+  .anillo svg { display: block; transform: rotate(-90deg); }
+  .anillo circle { fill: none; stroke-width: 9; }
+  .anillo .t { stroke: var(--off-bg); }
+  .anillo .p { stroke: var(--navy); stroke-linecap: round; animation: giro .5s ease-out; }
+  .anillo .p.completo { stroke: var(--green); }
   @keyframes giro { from { stroke-dashoffset: 238.76; } }
-  .anillo .v { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; }
-  .anillo .v b { font-family: Anton, sans-serif; font-weight: 400; font-size: 22px; }
-  .etq { font-size: 14px; font-weight: 700; margin-top: 4px; }
-  .sub { font-size: 12.5px; color: #D3DEEF; }
-  hr { border: 0; border-top: 1px solid var(--azul-3); margin: 2px 0; width: 100%; }
-  .racha { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .anillo .v { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.125rem; line-height: 1; }
+  .etq { margin-top: 6px; font-weight: 700; }
+  .sub { color: var(--ink-muted); font-size: .9375rem; }
+  #racha { display: grid; gap: 10px; margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .racha { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+  .racha b, .racha .sub { display: block; }
   .casillas { display: flex; gap: 6px; }
-  .casilla { width: 40px; height: 44px; border-radius: 10px; border: 2px solid #6F8AB8; display: flex; align-items: center; justify-content: center; font-size: 20px; color: transparent; }
-  .casilla.on { background: var(--amarillo); border-color: var(--amarillo); color: var(--azul); font-weight: 800; }
-  .casilla.hoy { border: 2px dashed var(--amarillo); animation: pulso 1.4s ease-in-out infinite; }
-  @keyframes pulso { 50% { opacity: .4; } }
-  .racha b { font-size: 16px; display: block; }
+  .casilla { width: 40px; height: 44px; display: grid; place-items: center; border: 1px solid var(--line-control); border-radius: var(--r-md); font-size: 1.125rem; font-weight: 800; }
+  .casilla.on { border-color: transparent; background: var(--ok-bg); color: var(--ok-ink); }
+  .casilla.hoy { border: 2px dashed var(--navy); }
 
   /* dolarones */
-  .cartera { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .caja { border-radius: 12px; padding: 10px 12px; background: #F4F7FB; display: grid; gap: 2px; align-content: start; }
-  .caja .num { font-size: 34px; color: var(--azul); line-height: 1.1; }
-  .caja .num.v { color: var(--verde); }
-  .barra-s { height: 12px; border-radius: 6px; background: var(--pista); overflow: hidden; }
-  .barra-s > i { display: block; height: 100%; background: var(--azul); border-radius: 6px; }
+  .cartera { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .caja { padding: 12px 14px; display: grid; gap: 2px; align-content: start; border-radius: var(--r-md); background: var(--mist); }
+  .caja.dolarones { background: var(--yellow); }
+  .caja.dolarones .nota { color: var(--navy-deep); }
+  #bono-pesos { color: var(--green); }
+  .barra-s { height: 12px; border-radius: var(--r-pill); background: var(--off-bg); overflow: hidden; }
+  .barra-s > i { display: block; height: 100%; border-radius: var(--r-pill); background: var(--navy); }
 
-  /* logros */
-  .estante { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .logro { text-align: center; padding: 10px 4px; border-radius: 12px; border: 1px solid var(--linea); background: #fff; font-size: 12.5px; line-height: 1.3; }
-  .logro svg { width: 44px; height: 44px; display: block; margin: 0 auto 4px; }
-  .logro b { display: block; color: var(--azul); font-size: 13px; }
-  .logro.off { background: #F1F4F9; border-style: dashed; color: var(--suave); }
-  .logro.off svg { opacity: .5; }
-  .logro.off b { color: var(--suave); }
+  /* logros: el dibujo a la izquierda y, con palabras, si ya se ganó o qué falta */
+  .estante { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 4px 16px; }
+  .logro { padding: 8px 0; display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 0 12px; align-items: center; color: var(--green); font-size: .9375rem; font-weight: 600; }
+  .logro svg { width: 44px; height: 44px; grid-row: 1 / span 2; }
+  .logro b { align-self: end; color: var(--navy-deep); font-size: 1rem; }
+  .logro.off { color: var(--ink-muted); font-weight: 400; }
 
-  details { border-top: 1px solid var(--linea); padding: 2px 0; }
-  details:first-of-type { border-top: 0; }
-  summary { font-weight: 700; color: var(--azul); min-height: 44px; display: flex; align-items: center; cursor: pointer; }
-  ul.h { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; font-size: 14px; }
-  ul.h li { display: flex; justify-content: space-between; gap: 10px; }
-  ul.h li b { color: var(--verde); white-space: nowrap; }
+  .plegados { gap: 0; padding-block: 4px; }
+  details + details { border-top: 1px solid var(--line); }
+  summary { min-height: var(--toque); padding-block: 11px; color: var(--navy); font-weight: 700; }
+  ul.h { list-style: none; padding: 0; display: grid; gap: 8px; }
+  details > :last-child { margin-bottom: 12px; }
+  details ul.h { margin-bottom: 8px; }
+  ul.h li { display: flex; justify-content: space-between; gap: 12px; }
+  ul.h li b { white-space: nowrap; }
+  :is(#reglas, #historial) b, ul.h li.lograda b { color: var(--green); }
 
+  @media (max-width: 640px) { .meta > :first-child { flex-basis: calc(100% - 60px); } .bono { order: 1; } }
+  @media (min-width: 641px) { #sig-ver { justify-self: start; min-width: 200px; } }
   @media (prefers-reduced-motion: reduce) {
-    .moneda, .barra > .lleno, .anillo .p, .casilla.hoy { animation: none; }
+    .barra > .lleno, .anillo .p { animation: none; }
   }
 </style>
 <script src="/cajero.js"></script>
 </head>
 <body>
-<header>
-  <div class="cab-fila"><h1>MIS RETOS</h1><a href="/caja" data-roles="cajero computadora">Caja</a><a href="/">Inicio</a></div>
+<header class="cabecera">
+  <h1>Mis retos</h1>
+  <a href="/caja" data-roles="cajero computadora">Caja</a>
+  <a href="/">Inicio</a>
   <div class="chips" id="chips"></div>
 </header>
-<main>
-  <div class="error" id="error" role="alert"></div>
+<main class="contenido angosto sin-datos" id="contenido">
+  <div class="aviso mal" id="error" role="alert"></div>
+  <div id="cargando"><p class="nota">Cargando tus retos…</p><div class="cargando"></div><div class="cargando"></div></div>
 
   <section class="premio" id="premio" aria-live="polite" hidden>
     <div class="moneda" id="premio-moneda" aria-hidden="true"></div>
     <div><b id="premio-titulo"></b><span id="premio-texto"></span></div>
-    <button type="button" id="premio-cerrar">Genial</button>
+    <button type="button" class="btn btn-ghost" id="premio-cerrar">Genial</button>
   </section>
 
   <section class="premio" id="meta-aviso" aria-live="polite" hidden>
     <div class="moneda" aria-hidden="true">★</div>
     <div><b id="meta-aviso-titulo"></b><span id="meta-aviso-texto"></span></div>
-    <button type="button" id="meta-aviso-cerrar">Genial</button>
+    <button type="button" class="btn btn-ghost" id="meta-aviso-cerrar">Genial</button>
   </section>
 
-  <section class="card" aria-labelledby="t-tienda" id="tienda" hidden>
-    <div class="card-cab"><h2 id="t-tienda">Meta de la tienda</h2><span class="nota" id="tienda-nombre">Entre todas</span></div>
-    <div class="fila">
-      <div><span class="nota" id="meta-etq" style="display:block"></span><span class="gran" id="tienda-pct"></span></div>
-      <span class="bono" id="tienda-bono" hidden></span>
+  <section class="panel" aria-labelledby="t-tienda" id="tienda" hidden>
+    <div class="panel-cab"><h2 id="t-tienda">Meta de la tienda</h2><span class="nota" id="tienda-nombre">Entre todas</span></div>
+    <div class="meta">
+      <div><span class="nota" id="meta-etq"></span><span class="gran" id="tienda-pct"></span></div>
+      <span class="estado ok bono" id="tienda-bono" hidden></span>
       <button type="button" class="q" id="metas-btn" aria-expanded="false" aria-controls="metas-lista" aria-label="Ver todas las metas de la semana">?</button>
     </div>
     <ul class="h" id="metas-lista" hidden></ul>
@@ -170,66 +149,65 @@
     <p class="nota" id="tienda-nota"></p>
   </section>
 
-  <section class="card" aria-labelledby="t-bono" id="bono-pasado" hidden>
-    <div class="card-cab"><h2 id="t-bono">Mi bono de la semana pasada</h2><span class="nota" id="bono-semana"></span></div>
+  <section class="panel" aria-labelledby="t-bono" id="bono-pasado" hidden>
+    <div class="panel-cab"><h2 id="t-bono">Mi bono de la semana pasada</h2><span class="nota" id="bono-semana"></span></div>
     <div class="cartera" id="bono-cifras" hidden>
-      <div class="caja"><span class="num v" id="bono-pesos"></span><span class="nota">En efectivo</span></div>
-      <div class="caja" id="bono-d-caja" hidden><span class="num" id="bono-d"></span><span class="nota">En Dolarones</span></div>
+      <div class="caja"><span class="num" id="bono-pesos"></span><span class="nota">En efectivo</span></div>
+      <div class="caja dolarones" id="bono-d-caja" hidden><span class="num" id="bono-d"></span><span class="nota">En Dolarones</span></div>
     </div>
     <p class="nota" id="bono-nota"></p>
   </section>
 
-  <section class="sig" id="sig" aria-labelledby="t-sig" hidden>
-    <small id="t-sig">TU SIGUIENTE PASO</small>
-    <b id="sig-texto"></b>
-    <a class="btn" id="sig-ver" href="#semana">Verlo</a>
+  <section class="panel" id="sig" aria-labelledby="t-sig" hidden>
+    <h2 id="t-sig">Tu siguiente paso</h2>
+    <p id="sig-texto"></p>
+    <a class="btn btn-navy" id="sig-ver" href="#semana">Verlo</a>
   </section>
 
-  <section class="card" aria-labelledby="t-bultos" id="bultos" hidden>
-    <div class="card-cab"><h2 id="t-bultos">Reto de bultos</h2><span class="nota" id="bultos-fin"></span></div>
+  <section class="panel" aria-labelledby="t-bultos" id="bultos" hidden>
+    <div class="panel-cab"><h2 id="t-bultos">Reto de bultos</h2><span class="nota" id="bultos-fin"></span></div>
     <p class="nota" id="bultos-regla"></p>
-    <div class="fila"><span class="gran" id="bultos-avance"></span><span class="nota" id="bultos-falta"></span></div>
+    <div class="panel-cab"><span class="num" id="bultos-avance"></span><span class="nota" id="bultos-falta"></span></div>
     <div class="barra-s" id="bultos-barra" role="img"><i id="bultos-lleno"></i></div>
     <div class="cartera">
-      <div class="caja"><span class="num v" id="bultos-validos"></span><span class="nota">Piezas que ya llegaron bien</span></div>
+      <div class="caja"><span class="num" id="bultos-validos"></span><span class="nota">Piezas que ya llegaron bien</span></div>
       <div class="caja"><span class="num" id="bultos-camino"></span><span class="nota">Piezas en camino</span></div>
     </div>
     <p class="nota" id="bultos-nota"></p>
   </section>
 
   <section class="panel" id="semana" aria-labelledby="t-sem">
-    <div class="card-cab"><h2 id="t-sem">Mi semana</h2><span class="nota">Contra tu promedio +10 %</span></div>
+    <div class="panel-cab"><h2 id="t-sem">Mi semana</h2><span class="nota">Contra tu promedio +10 %</span></div>
     <div class="anillos" id="anillos"></div>
     <p class="nota" id="anillos-nota">Solo tú ves estos números. Tu meta es tu propio promedio de las últimas 4 semanas, más 10 %.</p>
     <div id="racha" hidden>
-      <hr>
       <div class="racha">
         <div class="casillas" id="casillas" role="img"></div>
         <div><b id="racha-titulo"></b><span class="sub" id="racha-sub"></span></div>
       </div>
-      <p class="nota" style="margin-top:10px">Tus días libres, vacaciones o incapacidad no rompen la racha: solo cuentan los días que trabajas. Si un día trabajado no tiene ventas, empiezas otra racha cuando quieras.</p>
+      <p class="nota">Tus días libres, vacaciones o incapacidad no rompen la racha: solo cuentan los días que trabajas. Si un día trabajado no tiene ventas, empiezas otra racha cuando quieras.</p>
     </div>
   </section>
 
-  <section class="card" aria-labelledby="t-cart">
-    <div class="card-cab"><h2 id="t-cart">Mis Dolarones</h2><span class="nota">Se canjean en la caja</span></div>
+  <section class="panel" aria-labelledby="t-cart">
+    <div class="panel-cab"><h2 id="t-cart">Mis Dolarones</h2><span class="nota">Se canjean en la caja</span></div>
     <div class="cartera">
-      <div class="caja"><span class="num v" id="saldo" aria-live="polite">—</span><span class="nota">Disponibles</span></div>
+      <div class="caja dolarones"><span class="num" id="saldo" aria-live="polite">—</span><span class="nota">Disponibles</span></div>
       <div class="caja" id="camino" hidden><span class="num" id="camino-d"></span><span class="nota" id="camino-nota"></span></div>
     </div>
     <div id="tope" hidden>
-      <div class="card-cab"><span class="nota">Tope del mes</span><span class="nota" id="tope-texto"></span></div>
+      <div class="panel-cab"><span class="nota">Tope del mes</span><span class="nota" id="tope-texto"></span></div>
       <div class="barra-s" id="tope-barra" role="img" style="margin-top:4px"><i id="tope-lleno"></i></div>
     </div>
     <p class="nota" id="cuenta-nota" hidden>Tu cuenta de socia se crea con tu primer logro; ahí llegan tus Dolarones.</p>
   </section>
 
-  <section class="card" id="logros" aria-labelledby="t-log">
-    <div class="card-cab"><h2 id="t-log">Mis logros</h2><span class="nota" id="logros-cuenta"></span></div>
+  <section class="panel" id="logros" aria-labelledby="t-log">
+    <div class="panel-cab"><h2 id="t-log">Mis logros</h2><span class="nota" id="logros-cuenta"></span></div>
     <div class="estante" id="estante"></div>
   </section>
 
-  <section class="card">
+  <section class="panel plegados">
     <details>
       <summary>Cómo se gana</summary>
       <ul class="h" id="reglas"></ul>
@@ -274,14 +252,14 @@ const insignia = (logro, ganado) => {
   return s;
 };
 
-function anillo(a, color) {
+function anillo(a) {
   const C = 238.76;
   const tope = a.pct == null ? 0 : Math.min(a.pct, 100);
   const caja = el('div'); const aro = el('div', '', 'anillo'); aro.setAttribute('role', 'img');
   aro.setAttribute('aria-label', a.pct == null
     ? `${a.etiqueta}: ${a.texto}. Todavía no hay promedio; esta semana será tu base.`
     : `${a.etiqueta}: ${a.pct} por ciento de tu meta, ${a.texto}`);
-  aro.innerHTML = `<svg viewBox="0 0 92 92" width="92" height="92" aria-hidden="true"><circle class="t" cx="46" cy="46" r="38"/><circle class="p" cx="46" cy="46" r="38" stroke="${color}" stroke-dasharray="${C}" stroke-dashoffset="${(C * (1 - tope / 100)).toFixed(2)}"/></svg>`;
+  aro.innerHTML = `<svg viewBox="0 0 92 92" width="92" height="92" aria-hidden="true"><circle class="t" cx="46" cy="46" r="38"/><circle class="p${tope >= 100 ? ' completo' : ''}" cx="46" cy="46" r="38"${tope ? '' : ' visibility="hidden"'} stroke-dasharray="${C}" stroke-dashoffset="${(C * (1 - tope / 100)).toFixed(2)}"/></svg>`;
   const v = el('div', '', 'v'); v.setAttribute('aria-hidden', 'true');
   v.append(el('b', a.pct == null ? '—' : `${a.pct} %`));
   aro.append(v);
@@ -290,12 +268,13 @@ function anillo(a, color) {
 }
 
 function pintar(m) {
+  $('contenido').classList.remove('sin-datos');
   const s = m.semana;
   const fin = new Date(`${s.desde}T12:00:00`); fin.setDate(fin.getDate() + 6);
   $('chips').replaceChildren(
-    el('span', `Semana del ${dia(s.desde, { day: 'numeric' })} al ${fin.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}`, 'chip'),
-    el('span', diasQuedan(s.dia) ? `Quedan ${PLURAL(diasQuedan(s.dia), 'día', 'días')}` : 'Último día de la semana', 'chip o'));
-  if (m.nombre) $('chips').prepend(el('span', m.nombre, 'chip o'));
+    el('span', `Semana del ${dia(s.desde, { day: 'numeric' })} al ${fin.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}`, 'estado'),
+    el('span', diasQuedan(s.dia) ? `Quedan ${PLURAL(diasQuedan(s.dia), 'día', 'días')}` : 'Último día de la semana', 'estado'));
+  if (m.nombre) $('chips').prepend(el('span', m.nombre, 'estado'));
 
   // 1. Premio nuevo
   const nuevos = premiosNuevos(m.logros, leerVisto());
@@ -336,7 +315,7 @@ function pintar(m) {
       }
       for (const m25 of $('barra').querySelectorAll('.marca-t')) {
         const p25 = Number(m25.dataset.pct);
-        m25.hidden = conMinima && Math.abs(p25 - meta.minima_pct) <= 14;
+        m25.hidden = conMinima && Math.abs(p25 - meta.minima_pct) <= 24;
       }
       $('ritmo').hidden = ritmo <= 0;
       $('ritmo').style.left = `${ritmo}%`;
@@ -427,9 +406,8 @@ function pintar(m) {
   }
 
   // 4. Mi semana
-  const colores = ['#FFD447', '#7FB0FF', '#FFFFFF'];
   const aros = anillos(m);
-  $('anillos').replaceChildren(...aros.map((a, i) => anillo(a, colores[i])));
+  $('anillos').replaceChildren(...aros.map(anillo));
   if (aros.some((a) => a.pct == null)) $('anillos-nota').textContent = 'Solo tú ves estos números. Todavía no hay 4 semanas de ventas tuyas: esta semana será tu base y de ahí sale tu meta.';
 
   // 5. Racha
@@ -485,6 +463,7 @@ try {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `Error ${r.status}`);
   pintar(await r.json());
 } catch (error) {
+  $('cargando').hidden = true;
   $('error').textContent = `No se pudo cargar: ${error.message}.`;
 }
 </script>

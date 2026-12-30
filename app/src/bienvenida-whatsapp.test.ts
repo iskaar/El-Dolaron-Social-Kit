@@ -220,10 +220,11 @@ test('producción: con su wrangler.jsonc y el token (secreto) solo se enciende s
 
 test('pantalla del alta: casilla oculta hasta que el servidor la ofrece, consentimiento en el alta y envío automático con respaldo', () => {
   const socios = readFileSync(new URL('../public/socios.html', import.meta.url), 'utf8');
-  assert.match(socios, /<label class="bases" id="fila-whatsapp" hidden>/);
-  assert.match(socios, /\.bases\[hidden\] \{ display: none; \}/);
+  assert.match(socios, /<label class="opcion" id="fila-whatsapp" hidden>/);
+  assert.match(socios, /<link rel="stylesheet" href="\/sistema\.css">/);   // la hoja común es la que oculta [hidden]
+  assert.match(readFileSync(new URL('../public/sistema.css', import.meta.url), 'utf8'), /\[hidden\] \{ display: none !important; \}/);
   assert.match(socios, /acepta_whatsapp: !\$\('fila-whatsapp'\)\.hidden && \$\('acepta-whatsapp'\)\.checked/);
   assert.match(socios, /else if \(socio\.bienvenida\) mandarBienvenida\(\);/);
-  assert.match(socios, /<a id="listo-wa" class="boton"[^>]*>Mandar por WhatsApp<\/a>/);   // el respaldo manual sigue
+  assert.match(socios, /<a id="listo-wa" class="btn btn-wa-solid"[^>]*>Mandar por WhatsApp<\/a>/);   // el respaldo manual sigue
   assert.doesNotMatch(socios, /cliente_id/);
 });

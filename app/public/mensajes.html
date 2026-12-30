@@ -7,72 +7,64 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --azul-claro:#e8eef8; --rojo:#D72B32; --amarillo:#FFD447;
-    --fondo:#f4f6f9; --panel:#ffffff; --linea:#dfe3ea; --texto:#1a1f2b; --suave:#5b6478; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--fondo); color:var(--texto); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; height:100vh; display:flex; flex-direction:column; }
-  /* #1161 (UX-03): en celular el encabezado se acomoda en dos renglones en vez de desbordar la pantalla. */
-  header { background:var(--azul); color:#fff; padding:12px 20px; display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; }
-  header h1 { font-size:17px; margin:0; font-weight:600; flex:1 1 auto; min-width:0; }
-  header a, header button.ghost { color:var(--amarillo); font-size:14px; text-decoration:none; background:none; border:0; cursor:pointer; padding:6px; min-height:44px; }
-  header a { display:inline-flex; align-items:center; }
-  .layout { flex:1; display:grid; grid-template-columns: minmax(260px, 340px) 1fr; min-height:0; }
-  aside { background:var(--panel); border-right:1px solid var(--linea); overflow-y:auto; }
-  .buscar { padding:12px; border-bottom:1px solid var(--linea); position:sticky; top:0; background:var(--panel); }
-  .buscar input { width:100%; padding:9px 12px; border:1px solid var(--linea); border-radius:20px; font-size:14px; }
-  .conv { display:block; width:100%; text-align:left; background:none; border:0; border-bottom:1px solid var(--linea); padding:12px 14px; cursor:pointer; font:inherit; color:inherit; }
-  .conv:hover, .conv.activa { background:var(--azul-claro); }
-  .conv .fila1 { display:flex; justify-content:space-between; gap:8px; }
-  .conv .nombre { font-weight:600; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .conv .hora { font-size:12px; color:var(--suave); white-space:nowrap; }
-  .conv .vista { font-size:13px; color:var(--suave); margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .chip { display:inline-block; font-size:11px; padding:1px 7px; border-radius:10px; margin-top:4px; }
-  .chip.ok { background:#e5f6ec; color:#17653a; }
-  .chip.cerrada { background:#f1f2f5; color:var(--suave); }
-  /* #1161 (WA-15): quién espera respuesta, si el asistente está pausado y de qué tienda es. */
-  .chip.espera { background:#fdecec; color:#9b1c22; font-weight:600; }
-  .chip.pausado { background:#fff4cc; color:#6b5200; }
-  .chip.tienda { background:var(--azul-claro); color:var(--azul); }
-  .chips { display:flex; flex-wrap:wrap; gap:4px; }
-  .solo-espera { display:flex; align-items:center; gap:8px; min-height:44px; margin-top:6px; font-size:14px; color:var(--suave); cursor:pointer; }
-  .solo-espera input { width:20px; height:20px; }
-  section.hilo { display:flex; flex-direction:column; min-width:0; min-height:0; }
-  .cabecera { padding:14px 20px; background:var(--panel); border-bottom:1px solid var(--linea); }
-  .cabecera .nombre { font-weight:600; font-size:16px; }
-  .cabecera .numero { font-size:13px; color:var(--suave); }
-  .mensajes { flex:1; overflow-y:auto; padding:18px 20px; display:flex; flex-direction:column; gap:8px; background:#eef2f7; }
-  .burbuja { max-width:72%; padding:9px 12px; border-radius:12px; font-size:15px; line-height:1.35; white-space:pre-wrap; word-break:break-word; box-shadow:0 1px 1px rgba(0,0,0,.05); }
-  .burbuja.entrante { background:#fff; align-self:flex-start; border-bottom-left-radius:4px; }
-  .burbuja.saliente { background:#dcf3fb; align-self:flex-end; border-bottom-right-radius:4px; }
-  .burbuja .meta { display:block; font-size:11px; color:var(--suave); margin-top:4px; text-align:right; }
-  .burbuja.tipo { font-style:italic; color:var(--suave); }
-  .compositor { background:var(--panel); border-top:1px solid var(--linea); padding:12px 16px; }
-  .compositor .aviso { font-size:13px; color:var(--suave); margin:0 0 8px; }
-  .compositor .aviso.error { color:var(--rojo); }
-  .compositor form { display:flex; gap:10px; align-items:flex-end; }
-  .compositor textarea { flex:1; resize:none; min-height:42px; max-height:140px; padding:10px 12px; border:1px solid var(--linea); border-radius:12px; font:inherit; font-size:15px; }
-  .compositor textarea:disabled { background:#f4f6f9; }
-  .compositor button { background:var(--azul); color:#fff; border:0; border-radius:12px; padding:0 18px; height:42px; font-weight:600; font-size:15px; cursor:pointer; }
-  .compositor button:disabled { opacity:.45; cursor:not-allowed; }
-  .vacio { margin:auto; color:var(--suave); text-align:center; padding:24px; }
-  .atras { display:none; }
-  @media (max-width: 760px) { header { padding:8px 12px; } }
+  /* dvh: con 100vh la barra del navegador del celular tapa el campo de respuesta. */
+  body { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  .cabecera { flex: none; }
+  .cabecera h1 { padding-block: 8px; }
+  .cabecera > button { min-height: var(--toque); padding: 0; border: 0; background: none; color: var(--navy); font-size: .9375rem; font-weight: 600; text-decoration: underline; text-underline-offset: .22em; }
+  .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); }
+  aside { min-height: 0; overflow-y: auto; background: var(--white); border-right: 1px solid var(--line); }
+  .buscar { position: sticky; top: 0; z-index: 1; padding: 12px 16px 4px; background: var(--white); border-bottom: 1px solid var(--line); }
+  .buscar input[type="search"] { width: 100%; }
+  .solo-espera { min-height: var(--accion); display: flex; align-items: center; gap: 10px; font-size: .9375rem; }
+  .conv { width: 100%; padding: 12px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: start; }
+  .conv:hover { background: var(--mist); }
+  .conv.activa { background: var(--info-bg); box-shadow: inset 4px 0 0 var(--navy); }
+  .conv:focus-visible { outline-offset: -3px; }
+  .conv .fila1 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .conv .nombre { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .conv .hora { color: var(--ink-muted); font-size: .875rem; white-space: nowrap; }
+  .conv .vista { color: var(--ink-muted); font-size: .9375rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #lista > .aviso { margin: 16px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .hilo { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .hilo-cabeza { flex: none; padding: 10px 16px; background: var(--white); border-bottom: 1px solid var(--line); }
+  .hilo-cabeza:empty { display: none; }
+  .hilo-cabeza .nombre { font-size: 1.0625rem; font-weight: 700; overflow-wrap: anywhere; }
+  .hilo-cabeza .numero { color: var(--ink-muted); font-size: .875rem; }
+  .mensajes { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .burbuja { max-width: min(72%, 640px); padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-lg); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .burbuja.entrante { align-self: flex-start; background: var(--white); border-bottom-left-radius: 4px; }
+  .burbuja.saliente { align-self: flex-end; background: var(--info-bg); border-color: transparent; border-bottom-right-radius: 4px; }
+  .burbuja .meta { display: block; margin-top: 4px; color: var(--ink-muted); font-size: .8125rem; font-style: normal; text-align: end; }
+  .burbuja.tipo { font-style: italic; }
+  .compositor { flex: none; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 8px; background: var(--white); border-top: 1px solid var(--line); }
+  .compositor form { display: flex; gap: 8px; align-items: flex-end; }
+  .compositor textarea { flex: 1; min-width: 0; min-height: var(--accion); max-height: 140px; resize: none; field-sizing: content; }
+  .compositor textarea:disabled { background: var(--off-bg); }
+  .vacio { margin: auto; }
+  .atras { display: none; }
   @media (max-width: 760px) {
-    .layout { grid-template-columns: 1fr; }
-    body.con-hilo aside { display:none; }
-    body:not(.con-hilo) section.hilo { display:none; }
-    .atras { display:inline-block; }
-    body:not(.con-hilo) .atras { display:none; }   /* #1161 (UX-03): en la lista no hay a dónde regresar */
-    .burbuja { max-width:88%; }
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    aside { border-right: 0; }
+    body.con-hilo aside { display: none; }
+    body:not(.con-hilo) .hilo { display: none; }
+    body.con-hilo .atras { display: inline-flex; align-items: center; }   /* #1161 (UX-03): en la lista no hay a dónde regresar */
+    /* Con una conversación abierta, el alto es para los mensajes: abajo ya dice con quién hablas. */
+    .cabecera { padding-bottom: 0; }
+    body.con-hilo .cabecera h1 { display: none; }
+    body.con-hilo #atras { margin-right: auto; }
+    .burbuja { max-width: 88%; }
   }
 </style>
 </head>
 <body>
-<header>
-  <button class="ghost atras" id="atras" type="button">← Conversaciones</button>
-  <h1>WhatsApp · El Dolarón</h1>
-  <button class="ghost" id="actualizar" type="button">Actualizar</button>
+<header class="cabecera">
+  <button class="atras" id="atras" type="button">← Conversaciones</button>
+  <h1>WhatsApp&nbsp;· El Dolarón</h1>
+  <button id="actualizar" type="button">Actualizar</button>
   <a href="/contactos">Contactos</a>
   <a href="/">Inicio</a>
 </header>
@@ -80,16 +72,16 @@
   <aside>
     <div class="buscar"><input id="buscar" type="search" placeholder="Buscar por nombre o número" aria-label="Buscar conversación">
       <label class="solo-espera"><input id="solo-espera" type="checkbox"> Solo las que esperan respuesta</label></div>
-    <div id="lista"></div>
+    <div id="lista"><p class="vacio">Cargando…</p></div>
   </aside>
   <section class="hilo" id="hilo">
-    <div class="cabecera" id="cabecera"></div>
+    <div class="hilo-cabeza" id="cabecera"></div>
     <div class="mensajes" id="mensajes"><p class="vacio">Elige una conversación.</p></div>
     <div class="compositor">
-      <p class="aviso" id="aviso">Solo lectura hasta que elijas una conversación. Los datos de clientes son personales: no los compartas.</p>
+      <p class="nota" id="aviso" role="status">Solo lectura hasta que elijas una conversación. Los datos de clientes son personales: no los compartas.</p>
       <form id="formulario">
         <textarea id="texto" rows="1" maxlength="1000" placeholder="Escribe una respuesta" disabled aria-label="Respuesta"></textarea>
-        <button id="enviar" type="submit" disabled>Enviar</button>
+        <button class="btn btn-navy" id="enviar" type="submit" disabled>Enviar</button>
       </form>
     </div>
   </section>
@@ -133,14 +125,15 @@ function dibujarLista() {
   for (const c of visibles) {
     const b = elemento('button', 'conv' + (c.de === estado.activa ? ' activa' : ''));
     b.type = 'button';
+    if (c.de === estado.activa) b.setAttribute('aria-current', 'true');
     const f1 = elemento('div', 'fila1');
     f1.append(elemento('span', 'nombre', nombreVisible(c)), elemento('span', 'hora', etiquetaHora(c.ultimo)));
     const vista = elemento('div', 'vista', ultimoTexto(c));
     const chips = elemento('div', 'chips');
-    if (espera(c)) chips.append(elemento('span', 'chip espera', 'Espera respuesta'));
-    if (c.pausado) chips.append(elemento('span', 'chip pausado', 'Bot pausado'));
-    if (c.tienda) chips.append(elemento('span', 'chip tienda', c.tienda));
-    chips.append(elemento('span', 'chip ' + (c.puede_responder ? 'ok' : 'cerrada'), c.puede_responder ? 'Puedes responder' : 'Fuera de 24 h'));
+    if (espera(c)) chips.append(elemento('span', 'estado ojo', 'Espera respuesta'));
+    if (c.pausado) chips.append(elemento('span', 'estado', 'Bot pausado'));
+    if (c.tienda) chips.append(elemento('span', 'estado', c.tienda));
+    chips.append(elemento('span', 'estado' + (c.puede_responder ? ' ok' : ''), c.puede_responder ? 'Puedes responder' : 'Fuera de 24 h'));
     b.append(f1, vista, chips);
     b.addEventListener('click', () => abrir(c.de));
     lista.append(b);
@@ -150,12 +143,16 @@ function dibujarLista() {
 function dibujarHilo() {
   const c = estado.conversaciones.find((x) => x.de === estado.activa);
   const cab = $('cabecera'); cab.innerHTML = '';
-  const mensajes = $('mensajes'); mensajes.innerHTML = '';
+  const mensajes = $('mensajes');
+  // La lista se recarga cada minuto: quien está leyendo más arriba se queda donde iba.
+  const arriba = c && mensajes.dataset.de === c.de && mensajes.scrollHeight - mensajes.scrollTop - mensajes.clientHeight > 40 ? mensajes.scrollTop : null;
+  mensajes.dataset.de = c?.de ?? '';
+  mensajes.innerHTML = '';
   if (!c) {
     mensajes.append(elemento('p', 'vacio', 'Elige una conversación.'));
     $('texto').disabled = true; $('enviar').disabled = true;
     $('aviso').textContent = 'Solo lectura hasta que elijas una conversación. Los datos de clientes son personales: no los compartas.';
-    $('aviso').className = 'aviso';
+    $('aviso').className = 'nota';
     return;
   }
   cab.append(elemento('div', 'nombre', nombreVisible(c)), elemento('div', 'numero', telefono(c)));
@@ -166,11 +163,11 @@ function dibujarHilo() {
     b.append(meta);
     mensajes.append(b);
   }
-  mensajes.scrollTop = mensajes.scrollHeight;
+  mensajes.scrollTop = arriba ?? mensajes.scrollHeight;
   const puede = c.puede_responder;
   $('texto').disabled = !puede;
   $('enviar').disabled = !puede;
-  $('aviso').className = 'aviso' + (puede ? '' : ' error');
+  $('aviso').className = puede ? 'nota' : 'aviso ojo';
   $('aviso').textContent = puede
     ? 'Solo texto. Meta permite responder hasta 24 h después del último mensaje del cliente.'
     : 'Han pasado más de 24 h desde el último mensaje del cliente. Pídele que vuelva a escribir para responder.';
@@ -180,12 +177,12 @@ async function cargar() {
   try {
     const r = await fetch('/api/mensajes', { cache: 'no-store' });
     const cuerpo = await r.json().catch(() => ({}));
-    if (!r.ok) { $('lista').innerHTML = ''; $('lista').append(elemento('p', 'vacio', cuerpo.error ?? 'No se pudieron cargar los mensajes.')); return; }
+    if (!r.ok) { $('lista').innerHTML = ''; $('lista').append(elemento('p', 'aviso mal', cuerpo.error ?? 'No se pudieron cargar los mensajes.')); return; }
     estado.conversaciones = cuerpo.conversaciones;
     dibujarLista();
     dibujarHilo();
   } catch {
-    $('lista').innerHTML = ''; $('lista').append(elemento('p', 'vacio', 'Sin conexión: no se pudieron cargar los mensajes.'));
+    $('lista').innerHTML = ''; $('lista').append(elemento('p', 'aviso mal', 'Sin conexión: no se pudieron cargar los mensajes.'));
   }
 }
 
@@ -210,15 +207,16 @@ $('formulario').addEventListener('submit', async (e) => {
     });
     const cuerpo = await r.json().catch(() => ({}));
     if (!r.ok) {
-      $('aviso').className = 'aviso error';
+      $('aviso').className = 'aviso mal';
       $('aviso').textContent = cuerpo.error ?? 'No se pudo enviar.';
       $('texto').disabled = false; $('enviar').disabled = false;
       return;
     }
     $('texto').value = '';
+    $('mensajes').dataset.de = '';   // lo que se acaba de mandar se ve
     await cargar();
   } catch {
-    $('aviso').className = 'aviso error';
+    $('aviso').className = 'aviso mal';
     $('aviso').textContent = 'Sin conexión: el mensaje no se envió. Intenta de nuevo.';
     $('texto').disabled = false; $('enviar').disabled = false;
   }

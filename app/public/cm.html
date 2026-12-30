@@ -7,145 +7,131 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  @font-face { font-family: Archivo; src: url("/fuentes/archivo-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
-  :root {
-    --azul: #16366B; --rojo: #D72B32; --amarillo: #FFD447; --verde: #1f7a4d; --ambar: #8a5a00;
-    --pagina: #f9f9f7; --superficie: #ffffff; --tinta: #1a1f2b; --suave: #5b6478;
-    --linea: #dfe3ea; --lavado: #eef1f6; --override-bg: #eef4ff; --override-bd: #b5ccf4;
-  }
-  * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
   @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
-  [hidden] { display: none !important; }
-  body { margin: 0; background: var(--pagina); color: var(--tinta);
-    font-family: Archivo, system-ui, -apple-system, sans-serif; font-size: 14px; line-height: 1.45; padding-bottom: 84px; }
-  button, input, select { font: inherit; color: inherit; }
-  :focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+  body { padding-bottom: 96px; }
+  /* Al bajar, la franja se va y se quedan el título y el buscador; en celular, el buscador y las secciones. */
+  .cabecera { position: sticky; top: -44px; z-index: 20; }
+  .cabecera h1 { padding-block: 8px; }
+  .cabecera .buscar { flex: 0 1 380px; }
+  .cabecera > button { min-height: var(--toque); padding: 0; border: 0; background: none; color: var(--navy); font-size: .9375rem; font-weight: 600; text-decoration: underline; text-underline-offset: .22em; }
 
-  header.barra { background: var(--azul); color: #fff; padding: 12px 20px; position: sticky; top: 0; z-index: 20; }
-  header.barra .dentro { max-width: 1280px; margin: 0 auto; display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; }
-  header.barra h1 { margin: 0; font-size: 18px; font-weight: 700; flex: 1 1 200px; }
-  header.barra .buscar { flex: 1 1 220px; max-width: 320px; min-height: 38px; padding: 6px 12px;
-    border-radius: 8px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.14); color: #fff; }
-  header.barra .buscar::placeholder { color: rgba(255,255,255,.78); }
-  header.barra a, header.barra button.salir { color: var(--amarillo); text-decoration: none; font-size: 14px; font-weight: 600;
-    background: transparent; border: 0; cursor: pointer; padding: 6px 4px; }
-  header.barra a:hover, header.barra button.salir:hover { text-decoration: underline; }
+  .app { width: min(1360px, 100%); margin-inline: auto; padding: 16px; display: grid; grid-template-columns: 212px minmax(0, 1fr); gap: 0 20px; align-items: start; }
+  .riel { position: sticky; top: 80px; display: grid; gap: 2px; }
+  .riel a { min-height: var(--toque); padding: 6px 14px; display: flex; align-items: center; border-radius: var(--r-md); color: var(--navy-deep); font-size: .9375rem; font-weight: 600; text-decoration: none; }
+  .riel a:hover { background: var(--off-bg); }
+  .riel a.activo, .riel a[aria-current="location"] { background: var(--navy); color: var(--white); }
 
-  .app { max-width: 1280px; margin: 0 auto; display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 0 24px; align-items: start; padding: 16px 20px; }
-  .riel { position: sticky; top: 72px; display: flex; flex-direction: column; gap: 3px; }
-  .riel a { display: block; padding: 9px 12px; border-radius: 8px; text-decoration: none; color: var(--suave); font-weight: 600; font-size: 13.5px; }
-  .riel a:hover { background: var(--lavado); color: var(--tinta); }
-  .riel a.activo, .riel a[aria-current="location"] { background: var(--azul); color: #fff; }
+  .secciones { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .panel { scroll-margin-top: 80px; }
+  .desc { margin: 4px 0 12px; color: var(--ink-muted); font-size: .875rem; }
+  .panel h3 { margin: 20px 0 10px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .malla { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+  .malla .campo { align-content: start; grid-template-columns: minmax(0, 1fr); padding: 8px 10px 10px; border: 1px solid transparent; border-radius: var(--r-md); }
+  .campo .etq { font-size: .9375rem; font-weight: 650; }
+  .campo .ayuda { color: var(--ink-muted); font-size: .875rem; line-height: 1.35; overflow-wrap: anywhere; }
+  .campo b { overflow-wrap: anywhere; }
+  /* Los dos estados se distinguen con palabras: «Valor propio» en su insignia y «Sin guardar» al pie, donde no mueve el campo que se está escribiendo. */
+  .campo.es-override { background: var(--info-bg); }
+  .campo.sucio { background: var(--ojo-bg); border-color: var(--ojo-ink); }
+  .campo.sucio .ayuda { color: var(--navy-deep); }
+  .campo.sucio::after { content: "Sin guardar"; justify-self: start; padding: 2px 10px; border-radius: var(--r-pill); background: var(--ojo-ink); color: var(--white); font-size: .8125rem; font-weight: 700; }
+  .campo.con-error :is(input, select) { border: 2px solid var(--red); }
+  .campo.con-error::after { content: "Revisa este valor"; background: var(--red-text); }
+  .fila-input { display: flex; gap: 8px; align-items: center; }
+  .fila-input input { flex: 1 1 80px; width: 100%; min-width: 0; }
+  .fila-input .btn { flex: none; padding-inline: 10px; }
+  .origen-fila { min-height: var(--toque); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .estado.propio { background: var(--navy); color: var(--white); }
+  .check-fila { min-height: var(--accion); display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .tiendas-checks { display: flex; flex-wrap: wrap; gap: 0 16px; }
+  .tiendas-checks label { min-height: var(--toque); display: inline-flex; align-items: center; gap: 8px; }
 
-  .contenido { min-width: 0; display: grid; gap: 20px; }
-  .panel { background: var(--superficie); border: 1px solid var(--linea); border-radius: 12px; padding: 18px; scroll-margin-top: 84px; }
-  .nueva-banda { display: flex; flex-direction: column; gap: 6px; padding: 12px; margin-bottom: 14px;
-    border: 1px dashed var(--azul); border-radius: 10px; background: #f7faff; }
-  .nueva-banda label { font-size: 12.5px; font-weight: 700; color: var(--azul); }
-  .nueva-banda .fila-input { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .nueva-banda input { flex: 1 1 140px; max-width: 200px; min-height: 44px; padding: 8px 10px;
-    border: 1px solid var(--linea); border-radius: 8px; background: #fff; font-size: 15px; font-variant-numeric: tabular-nums; }
-  .nueva-banda .ayuda { font-size: 12px; color: var(--suave); }
-  .nueva-banda .ayuda.ok { color: var(--verde); font-weight: 600; }
-  .nueva-banda .ayuda.error { color: var(--rojo); font-weight: 600; }
-  .panel h2 { margin: 0 0 4px; font-size: 17px; color: var(--azul); }
-  .panel .desc { margin: 0 0 14px; font-size: 13px; color: var(--suave); }
-  .panel h3 { margin: 18px 0 10px; font-size: 14px; color: var(--tinta); border-top: 1px solid var(--linea); padding-top: 12px; }
-  .malla { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
-  .campo { display: flex; flex-direction: column; gap: 5px; padding: 10px; border: 1px solid var(--linea); border-radius: 10px; background: #fff; }
-  .campo.sucio { border-color: var(--azul); box-shadow: 0 0 0 2px rgba(22, 54, 107, .14); background: #f7faff; }
-  .campo.es-override { background: var(--override-bg); border-color: var(--override-bd); }
-  .campo label, .campo .etq { font-size: 12.5px; font-weight: 600; color: var(--tinta); }
-  .campo .ayuda { font-size: 11.5px; color: var(--suave); line-height: 1.35; }
-  .campo .fila-input { display: flex; gap: 6px; align-items: center; }
-  .campo input[type="number"], .campo input[type="text"], .campo input[type="date"], .campo input[type="datetime-local"], .campo select {
-    width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--linea); border-radius: 8px;
-    background: #fff; font-size: 15px; font-variant-numeric: tabular-nums;
-  }
-  .campo input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--azul); flex: none; cursor: pointer; }
-  .check-fila { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; font-weight: 600; font-size: 14px; }
-  .tiendas-checks { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 4px 0; }
-  .tiendas-checks label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; min-height: 36px; }
+  .nueva-banda { margin-bottom: 12px; padding: 12px; display: grid; gap: 6px; background: var(--mist); border-radius: var(--r-md); }
+  .nueva-banda label { font-size: .9375rem; font-weight: 650; }
+  .nueva-banda .fila-input input { max-width: 200px; }
+  .nueva-banda .ayuda { color: var(--ink-muted); font-size: .9375rem; }
+  .nueva-banda .ayuda.ok { color: var(--ok-ink); font-weight: 600; }
+  .nueva-banda .ayuda.error { color: var(--mal-ink); font-weight: 600; }
+  .enlaces-fila, .fila-botones { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .fila-botones input { width: 110px; }
 
-  .pill { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; width: fit-content; }
-  .pill.override { background: #dce8ff; color: var(--azul); }
-  .pill.wrangler { background: var(--lavado); color: var(--suave); }
-  .pill.vacio { background: #f3f4f6; color: #71798a; }
-  .pill.ok { background: #e6f5ed; color: var(--verde); }
-  .pill.error { background: #fdecec; color: var(--rojo); }
+  details { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--r-md); padding: 0 12px; }
+  details[open] { padding-bottom: 12px; }
+  summary { min-height: var(--accion); padding-block: 12px; color: var(--navy); font-weight: 650; }
+  .tabla-wrap { margin-top: 10px; max-width: 100%; overflow-x: auto; }
+  code { padding: 1px 5px; border-radius: 4px; background: var(--mist); font-family: var(--mono); font-size: .875rem; overflow-wrap: anywhere; }
 
-  button.mini { min-height: 36px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--linea); background: var(--lavado);
-    font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-  button.mini:hover { background: #e2e6ef; }
-  .btn-enlace { display: inline-flex; align-items: center; min-height: 38px; padding: 6px 12px; border-radius: 8px;
-    border: 1px solid var(--linea); background: var(--lavado); color: var(--azul); text-decoration: none; font-weight: 600; font-size: 13px; }
-  .btn-enlace:hover { background: #e2e6ef; }
-  .enlaces-fila { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-
-  details { margin-top: 14px; border: 1px solid var(--linea); border-radius: 10px; padding: 10px 12px; background: #fafbfd; }
-  summary { cursor: pointer; font-weight: 600; font-size: 13.5px; color: var(--azul); min-height: 32px; display: flex; align-items: center; }
-
-  .tabla-wrap { overflow-x: auto; margin-top: 10px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--linea); vertical-align: top; }
-  th { color: var(--suave); font-size: 12px; font-weight: 700; }
-  code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; background: var(--lavado); padding: 1px 5px; border-radius: 4px; }
-
-  .caja-estado { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
-    padding: 10px 12px; border: 1px solid var(--linea); border-radius: 10px; margin-bottom: 10px; }
-  .caja-estado b { color: var(--azul); }
-
-  .panel .aviso-muestras { margin: 10px 0 0; }
-  .panel .aviso-muestras.error { color: var(--rojo); font-weight: 600; }
-  .muestras { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; margin-top: 12px; }
-  .muestra { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; padding: 10px; border: 1px solid var(--linea); border-radius: 10px; background: #fff; }
-  .muestra img { width: 104px; height: 104px; object-fit: cover; border-radius: 8px; background: var(--lavado); }
-  .muestra h3 { margin: 0; padding: 0; border: 0; font-size: 14px; overflow-wrap: anywhere; }
-  .muestra p { margin: 6px 0; font-size: 14px; overflow-wrap: anywhere; }
-  .muestra ul { margin: 0 0 6px; padding-left: 18px; font-size: 13px; }
-  .muestra p.error { color: var(--rojo); font-weight: 600; }
-  .muestra small { color: var(--suave); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .panel h3.sub { margin: 18px 0 0; }
+  .aviso-muestras { margin: 10px 0 0; font-size: .9375rem; }
+  .aviso-muestras.error { padding: 10px 12px; border-radius: var(--r-md); background: var(--mal-bg); color: var(--mal-ink); font-weight: 600; }
+  .muestras { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+  .muestras:empty { display: none; }
+  .muestra { padding: 12px; display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; border: 1px solid var(--line); border-radius: var(--r-md); }
+  .muestra img { width: 104px; height: 104px; object-fit: cover; border-radius: var(--r-md); background: var(--off-bg); color: transparent; }
+  .muestra h3 { margin: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+  .muestra p { margin: 6px 0; overflow-wrap: anywhere; }
+  .muestra ul { margin: 0 0 6px; padding-left: 18px; }
+  .muestra :is(p, small).error { color: var(--mal-ink); font-weight: 600; }
+  .muestra small { color: var(--ink-muted); font-size: .875rem; }
+  .muestra textarea { width: 100%; min-height: 120px; margin: 6px 0; resize: vertical; }
+  .muestra label.quitar { min-height: var(--toque); display: flex; gap: 10px; align-items: center; }
+  .panel h3.sub { margin-bottom: 0; }
+  .salud .campo { padding: 10px; background: var(--mist); }
+  .salud { margin-bottom: 14px; }
   .muestra.dos-fotos { grid-template-columns: 1fr 1fr; align-content: start; }
   .dos-fotos h3 { grid-column: 1 / -1; }
-  .dos-fotos figure { margin: 0; font-size: 12px; font-weight: 600; }
+  .dos-fotos figure { font-size: .875rem; font-weight: 600; }
   .muestra.dos-fotos img { width: 100%; height: auto; aspect-ratio: 1; object-fit: contain; }
-  .fila-botones { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
-  .fila-botones input { width: 110px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--linea); border-radius: 8px; }
-  .btn-claro { min-height: 44px; padding: 10px 18px; border: 1px solid var(--linea); border-radius: 8px; background: #fff; color: var(--azul); font-weight: 700; cursor: pointer; }
-  .muestra textarea { width: 100%; min-height: 120px; margin: 6px 0; padding: 8px; border: 1px solid var(--linea); border-radius: 8px; font: inherit; font-size: 14px; resize: vertical; }
-  .muestra label.quitar { display: flex; gap: 8px; align-items: center; min-height: 44px; font-size: 13px; }
 
-  .barra-guardar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 30; background: #fff;
-    border-top: 2px solid var(--azul); box-shadow: 0 -4px 16px rgba(0,0,0,.1); padding: 10px 20px; }
-  .barra-guardar .dentro { max-width: 1280px; margin: 0 auto; display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; }
-  .barra-guardar .estado-guardar { flex: 1 1 220px; font-size: 13.5px; font-weight: 600; }
-  .barra-guardar .estado-guardar.error { color: var(--rojo); }
-  .barra-guardar .estado-guardar.ok { color: var(--verde); }
-  .btn-primario { min-height: 44px; padding: 10px 18px; border: 0; border-radius: 8px; background: var(--azul); color: #fff; font-weight: 700; cursor: pointer; }
-  .btn-primario:disabled { opacity: .55; cursor: not-allowed; }
-  .btn-claro { min-height: 44px; padding: 10px 16px; border: 1px solid var(--linea); border-radius: 8px; background: var(--lavado); font-weight: 600; cursor: pointer; }
-  .aviso-toast { padding: 12px 14px; border-radius: 10px; background: #e6f5ed; color: var(--verde); font-weight: 600; border: 1px solid #b3dfc6; }
-  .aviso-toast.error { background: #fdecec; color: var(--rojo); border-color: #f3b5b7; }
+  .barra-guardar { position: fixed; inset: auto 0 0; z-index: 30; padding: 10px var(--orilla) calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--white); border-top: 1px solid var(--line); box-shadow: var(--shadow-float); }
+  .barra-guardar .dentro { max-width: 1328px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .estado-guardar { flex: 1 1 240px; color: var(--ojo-ink); font-weight: 650; overflow-wrap: anywhere; }
+  .estado-guardar.error { color: var(--mal-ink); }
+  /* El resultado sale donde estaba «Guardar cambios»: arriba de la página no se veía. */
+  #mensaje-global { position: fixed; z-index: 25; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: max-content; max-width: calc(100% - 32px); transform: translateX(-50%); box-shadow: var(--shadow-float); }
 
+  /* En computadora, nombre, control y ayuda se alinean entre los campos del mismo renglón aunque un nombre ocupe dos líneas. */
+  @media (min-width: 861px) {
+    .malla { row-gap: 0; }
+    .malla .campo { grid-row: span 5; grid-template-rows: subgrid; row-gap: 0; margin-bottom: 8px; }
+    .malla .campo > * { grid-row: 3; }
+    .malla .campo > :is(label:not(.check-fila), .etq) { grid-row: 1; align-self: end; margin-bottom: 6px; }
+    .malla .campo > .origen-fila { grid-row: 2; }
+    .malla .campo > .ayuda { grid-row: 4; margin-top: 6px; }
+    .malla .campo::after { grid-row: 5; margin-top: 6px; }
+  }
   @media (max-width: 860px) {
-    .app { grid-template-columns: minmax(0, 1fr); padding: 12px; }
-    .riel { position: static; flex-direction: row; overflow-x: auto; padding-bottom: 10px; margin-bottom: 6px; border-bottom: 1px solid var(--linea); }
-    .riel a { white-space: nowrap; flex: none; }
-    .malla { grid-template-columns: 1fr; }
+    .cabecera { top: -104px; row-gap: 8px; }
+    .cabecera h1 { flex-basis: 60%; min-height: 52px; display: flex; align-items: center; font-size: 1.25rem; }
+    .cabecera .buscar { order: 1; flex: 1 0 100%; }
+    .app { grid-template-columns: minmax(0, 1fr); padding: 0 12px 12px; }
+    .riel { top: 64px; z-index: 10; margin-inline: -12px; padding: 4px 12px 6px; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; background: var(--mist); }
+    .riel::-webkit-scrollbar { display: none; }
+    .riel a { flex: none; border: 1px solid var(--line-control); border-radius: var(--r-pill); background: var(--white); white-space: nowrap; }
+    .riel a.activo { border-color: var(--navy); }
+    .panel { padding: 14px 12px; scroll-margin-top: 118px; }
+    .malla { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+    .malla .campo { padding: 8px; }
+    /* Un número o un interruptor va en un renglón: su nombre y su ayuda a la izquierda, el control a la derecha. */
+    .malla .campo:not([data-seccion="env"]):has(> .fila-input > input:only-child, > input[type="number"], > .check-fila) { grid-template-columns: minmax(0, 1fr) 124px; align-items: center; gap: 2px 12px; }
+    .malla .campo:not([data-seccion="env"]) > :is(.fila-input:has(> input:only-child), input[type="number"], .check-fila) { grid-column: 2; grid-row: 1 / span 2; }
+    .malla .campo:not([data-seccion="env"]) > .ayuda { grid-column: 1; }
+    .malla .campo:not([data-seccion="env"]):not(:has(> .fila-input > input:only-child, > input[type="number"], > .check-fila)) > .ayuda { grid-column: 1 / -1; }
+    .campo.sucio::after { grid-column: 1 / -1; margin-top: 4px; }
+    .estado-guardar { flex-basis: 100%; }
+    .barra-guardar .btn { flex: 1; }
+    .barra-guardar .btn-navy { flex-grow: 1.6; }
   }
 </style>
 </head>
 <body>
-<header class="barra">
-  <div class="dentro">
-    <h1>El Dolarón · Centro de Mando</h1>
-    <input id="buscar" class="buscar" type="search" placeholder="Buscar variable (ej. dólar, fondo, bono, IA)…" aria-label="Buscar variable" autocomplete="off">
-    <a href="/">← Inicio</a>
-    <button id="salir" class="salir" type="button">Cerrar sesión</button>
-  </div>
+<header class="cabecera">
+  <h1>Centro de Mando</h1>
+  <input id="buscar" class="buscar" type="search" placeholder="Buscar variable (ej. dólar, fondo, bono, IA)…" aria-label="Buscar variable" autocomplete="off">
+  <a href="/">← Inicio</a>
+  <button id="salir" type="button">Cerrar sesión</button>
 </header>
 
 <div class="app">
@@ -164,8 +150,8 @@
     <a href="#historial">Historial</a>
   </nav>
 
-  <main class="contenido" id="contenido">
-    <div id="mensaje-global" class="aviso-toast" role="status" aria-live="polite" hidden></div>
+  <main class="secciones" id="contenido">
+    <div id="mensaje-global" class="aviso ok" role="status" aria-live="polite" hidden></div>
 
     <section class="panel" id="precios" data-seccion="precios">
       <h2>Precios, Dólar y Meta</h2>
@@ -180,7 +166,7 @@
         <label for="nueva-banda-monto">Agregar nuevo precio de banda ($ MXN, 1–999)</label>
         <div class="fila-input">
           <input id="nueva-banda-monto" type="number" min="1" max="999" step="1" inputmode="numeric" placeholder="Ej. 350" required>
-          <button id="btn-agregar-banda" class="btn-primario" type="submit">Agregar banda</button>
+          <button id="btn-agregar-banda" class="btn btn-ghost" type="submit">Agregar banda</button>
         </div>
         <span id="aviso-nueva-banda" class="ayuda" role="status" aria-live="polite"></span>
       </form>
@@ -189,7 +175,7 @@
         <summary>Bandas anteriores ($19–$199, aún vigentes en piso)</summary>
         <div class="malla" id="sec-bandas-anteriores" style="margin-top:12px"></div>
       </details>
-      <div class="enlaces-fila"><a class="btn-enlace" href="/bandas">Administrar familias de bandas →</a></div>
+      <div class="enlaces-fila"><a class="btn btn-ghost btn-chico" href="/bandas">Administrar familias de bandas →</a></div>
     </section>
 
     <section class="panel" id="caja" data-seccion="caja">
@@ -212,14 +198,14 @@
       <h2>Mercado Libre</h2>
       <p class="desc">Reglas de precio sugerido y tipo de publicación para publicaciones nuevas.</p>
       <div class="malla" id="sec-ml"></div>
-      <div class="enlaces-fila"><a class="btn-enlace" href="/mercadolibre">Ir a Mercado Libre →</a></div>
+      <div class="enlaces-fila"><a class="btn btn-ghost btn-chico" href="/mercadolibre">Ir a Mercado Libre →</a></div>
     </section>
 
     <section class="panel" id="nomina" data-seccion="nomina">
       <h2>Nómina y Checador</h2>
       <p class="desc">Parámetros globales del checador y bono de puntualidad/asistencia (`nomina_config`).</p>
       <div class="malla" id="sec-nomina"></div>
-      <div class="enlaces-fila"><a class="btn-enlace" href="/nomina">Ir a Nómina y empleados →</a></div>
+      <div class="enlaces-fila"><a class="btn btn-ghost btn-chico" href="/nomina">Ir a Nómina y empleados →</a></div>
     </section>
 
     <section class="panel" id="ia" data-seccion="ia">
@@ -229,7 +215,7 @@
 
       <h3 class="sub">Muestra de «Imagen oficial primero»</h3>
       <p class="desc">Hasta 12 piezas al azar que cambiarían con el interruptor encendido. Solo consulta: no guarda nada ni cambia lo que ve el cliente.</p>
-      <div class="fila-botones"><button id="btn-muestra-oficial" class="btn-claro" type="button">Ver una muestra</button></div>
+      <div class="fila-botones"><button id="btn-muestra-oficial" class="btn btn-ghost" type="button">Ver una muestra</button></div>
       <p id="aviso-muestra-oficial" class="desc aviso-muestras" role="status" aria-live="polite"></p>
       <div id="muestra-oficial" class="muestras"></div>
     </section>
@@ -243,8 +229,8 @@
       <p id="aviso-borradores" class="desc aviso-muestras" role="status" aria-live="polite"></p>
       <div id="borradores" class="muestras"></div>
       <div class="fila-botones">
-        <button id="btn-aprobar" class="btn-primario" type="button" hidden>Aprobar esta página</button>
-        <button id="btn-otros" class="btn-claro" type="button" hidden>Ver otros sin aprobar estos</button>
+        <button id="btn-aprobar" class="btn btn-navy" type="button" hidden>Aprobar esta página</button>
+        <button id="btn-otros" class="btn btn-ghost" type="button" hidden>Ver otros sin aprobar estos</button>
       </div>
 
       <h3 class="sub">Llenar lo que ya existe</h3>
@@ -252,18 +238,18 @@
       <div class="fila-botones">
         <label for="cuantas">Cuántas piezas (máximo 500 por vez)</label>
         <input id="cuantas" type="number" min="1" max="500" step="1" value="100" inputmode="numeric">
-        <button id="btn-llenar" class="btn-primario" type="button" disabled>Llenar</button>
+        <button id="btn-llenar" class="btn btn-ghost" type="button" disabled>Llenar</button>
       </div>
 
       <h3 class="sub">Muestras</h3>
-      <button id="btn-muestras" class="btn-primario" type="button">Generar 20 muestras</button>
+      <button id="btn-muestras" class="btn btn-ghost" type="button" style="margin-top:8px">Generar 20 muestras</button>
       <p id="aviso-muestras" class="desc aviso-muestras" role="status" aria-live="polite"></p>
       <div id="muestras" class="muestras"></div>
     </section>
 
     <section class="panel" id="promos" data-seccion="promos">
       <h2>Promociones, Conteo e Interruptores</h2>
-      <p class="desc">Overrides en vivo sobre las variables operativas de <code>wrangler.jsonc</code>. «Heredar» elimina el override y regresa al valor del despliegue.</p>
+      <p class="desc">«Valor propio» manda sobre la variable de <code>wrangler.jsonc</code>. «Heredar» lo quita y regresa al valor del despliegue.</p>
       <div class="malla" id="sec-promos"></div>
     </section>
 
@@ -271,7 +257,7 @@
       <h2>Etiquetera</h2>
       <p class="desc">Calibración compartida entre navegadores para la impresora de etiquetas AIYIN AE240 BT.</p>
       <div class="malla" id="sec-etiquetera"></div>
-      <div class="enlaces-fila"><a class="btn-enlace" href="/calibrar-etiqueta">Probar e imprimir calibración →</a></div>
+      <div class="enlaces-fila"><a class="btn btn-ghost btn-chico" href="/calibrar-etiqueta">Probar e imprimir calibración →</a></div>
     </section>
 
     <section class="panel" id="salud" data-seccion="salud">
@@ -291,8 +277,8 @@
 <div id="barra-guardar" class="barra-guardar" hidden>
   <div class="dentro">
     <span id="estado-guardar" class="estado-guardar" role="status" aria-live="polite"></span>
-    <button id="btn-descartar" class="btn-claro" type="button">Descartar</button>
-    <button id="btn-guardar" class="btn-primario" type="button">Guardar cambios</button>
+    <button id="btn-descartar" class="btn btn-ghost" type="button">Descartar</button>
+    <button id="btn-guardar" class="btn btn-navy" type="button">Guardar cambios</button>
   </div>
 </div>
 

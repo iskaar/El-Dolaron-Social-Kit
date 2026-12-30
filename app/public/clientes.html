@@ -7,88 +7,86 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <link rel="stylesheet" href="/clientes.css">
 </head>
 <body>
-<header class="barra">
-  <div class="dentro">
-    <h1><b>El Dolarón</b> · Socios y Dolarones</h1>
-    <div class="identidad-barra">
-      <span id="estado-id" class="estado-id">Vista sin datos personales</span>
-      <button id="btn-identidad" type="button" class="btn-barra">Validar identidad (PIN)</button>
-      <button id="btn-bloquear" type="button" class="btn-barra secundario" hidden>Ocultar datos</button>
-    </div>
-    <nav class="nav-enlaces" aria-label="Navegación principal">
-      <a href="/reportes">Reportes</a>
-      <a href="/cm">Centro de mando</a>
-      <a href="/">Inicio</a>
-    </nav>
+<header class="cabecera">
+  <h1>Socios y Dolarones</h1>
+  <a href="/reportes">Reportes</a>
+  <a href="/cm">Centro de mando</a>
+  <a href="/">Inicio</a>
+  <div class="identidad-barra">
+    <span id="estado-id" class="estado">Vista sin datos personales</span>
+    <button id="btn-identidad" type="button" class="btn btn-ghost btn-chico">Validar identidad (PIN)</button>
+    <button id="btn-bloquear" type="button" class="btn btn-ghost btn-chico" hidden>Ocultar datos</button>
   </div>
 </header>
 
-<div class="pagina">
-  <div id="aviso-migracion" class="alerta-banner aviso" role="status" hidden></div>
-  <div id="error-global" class="alerta-banner error" role="alert" hidden></div>
+<div class="contenido">
+  <div id="aviso-migracion" class="aviso ojo" role="status" hidden></div>
 
-  <section id="kpis" class="kpis" aria-label="Resumen de socios"></section>
+  <section id="kpis" class="kpis" aria-label="Resumen de socios">
+    <div class="kpi"><span class="etq">Socios registrados</span><span class="val">—</span><span class="sub">Clientes Dolarones</span></div>
+    <div class="kpi"><span class="etq">Con saldo vivo</span><span class="val">—</span><span class="sub">con acceso al portal</span></div>
+    <div class="kpi"><span class="etq">Saldo disponible</span><span class="val">—</span><span class="sub">Listo para canjear en caja</span></div>
+    <div class="kpi"><span class="etq">Por liberar</span><span class="val">—</span><span class="sub">Pasivo vivo total</span></div>
+    <div class="kpi"><span class="etq">Por revisar</span><span class="val">—</span><span class="sub">Compras o apartados con alertas</span></div>
+  </section>
 
   <main id="workspace" class="workspace">
-    <aside class="directorio" aria-label="Directorio de socios">
+    <aside class="panel directorio" aria-label="Directorio de socios">
       <form id="form-buscar" class="buscador-caja" role="search">
         <input id="q" type="search" autocomplete="off" placeholder="Buscar por #socio, DOL… o folio de ticket" aria-label="Buscar socio">
-        <button id="btn-limpiar-q" type="button" class="btn" hidden>Limpiar</button>
+        <button id="btn-limpiar-q" type="button" class="btn btn-ghost" hidden>Limpiar</button>
       </form>
 
-      <div id="aviso-busqueda" class="aviso-busqueda" hidden>
+      <div id="aviso-busqueda" class="aviso aviso-busqueda" hidden>
         <span>La búsqueda por nombre, teléfono o correo requiere validar tu identidad con tu PIN de gerencia.</span>
-        <button id="btn-validar-busqueda" type="button" class="btn primario chico">Validar identidad ahora</button>
+        <button id="btn-validar-busqueda" type="button" class="btn btn-ghost btn-chico">Validar identidad ahora</button>
       </div>
 
-      <div id="filtros-rapidos" class="chips-filtro" role="group" aria-label="Filtros rápidos">
-        <button type="button" class="chip-filtro" data-filtro="" aria-pressed="true">Todos</button>
-        <button type="button" class="chip-filtro" data-filtro="revisar" aria-pressed="false">Por revisar</button>
-        <button type="button" class="chip-filtro" data-filtro="con_saldo" aria-pressed="false">Con saldo</button>
-        <button type="button" class="chip-filtro" data-filtro="por_liberar" aria-pressed="false">Por liberar</button>
-        <button type="button" class="chip-filtro" data-filtro="con_vencidos" aria-pressed="false">Con vencidos</button>
-        <button type="button" class="chip-filtro" data-filtro="sin_portal" aria-pressed="false">Sin portal</button>
-        <button type="button" class="chip-filtro" data-filtro="sin_compras" aria-pressed="false">Sin compras</button>
+      <div id="filtros-rapidos" class="pestanas" role="group" aria-label="Filtros rápidos">
+        <button type="button" data-filtro="" aria-pressed="true">Todos</button>
+        <button type="button" data-filtro="revisar" aria-pressed="false">Por revisar</button>
+        <button type="button" data-filtro="con_saldo" aria-pressed="false">Con saldo</button>
+        <button type="button" data-filtro="por_liberar" aria-pressed="false">Por liberar</button>
+        <button type="button" data-filtro="con_vencidos" aria-pressed="false">Con vencidos</button>
+        <button type="button" data-filtro="sin_portal" aria-pressed="false">Sin portal</button>
+        <button type="button" data-filtro="sin_compras" aria-pressed="false">Sin compras</button>
       </div>
 
       <div class="controles-dir">
-        <label>Cuenta
+        <div class="campo"><label for="f-tipo">Cuenta</label>
           <select id="f-tipo">
             <option value="clientes">Clientes</option>
             <option value="equipo">Equipo</option>
             <option value="todos">Todos</option>
-          </select>
-        </label>
-        <label>Alta
+          </select></div>
+        <div class="campo"><label for="f-canal">Alta</label>
           <select id="f-canal">
             <option value="">Todas</option>
             <option value="portal">Portal</option>
             <option value="tienda">Tienda</option>
-          </select>
-        </label>
-        <label>Ordenar
+          </select></div>
+        <div class="campo"><label for="f-orden">Ordenar</label>
           <select id="f-orden">
             <option value="actividad">Actividad</option>
             <option value="saldo">Mayor saldo</option>
             <option value="recientes">Más recientes</option>
             <option value="compras">Mayor compra</option>
             <option value="numero">Número</option>
-          </select>
-        </label>
+          </select></div>
       </div>
 
-      <div class="cuenta-dir">
-        <span id="cuenta-dir" aria-live="polite">Cargando socios…</span>
-      </div>
+      <div id="error-global" class="aviso mal" role="alert" hidden></div>
+      <p id="cuenta-dir" class="nota" aria-live="polite">Cargando socios…</p>
 
       <div id="lista-socios" class="lista-socios" role="list"></div>
       <div id="paginacion" class="paginacion"></div>
     </aside>
 
-    <section class="detalle" aria-label="Detalle y bitácora del socio">
+    <section class="panel detalle" aria-label="Detalle y bitácora del socio">
       <div id="detalle-vacio" class="detalle-vacio">
         <h2>Audita un socio o revisa quejas de Dolarones</h2>
         <p>Elige un socio del directorio de la izquierda para ver su saldo por lote, su cuadre contable, el detalle de cada ticket y su bitácora cronológica completa.</p>
@@ -100,29 +98,33 @@
   </main>
 </div>
 
-<dialog id="dlg-identidad" aria-labelledby="dlg-id-titulo">
-  <h2 id="dlg-id-titulo">Validar identidad de gerencia</h2>
-  <p class="ficha-sub">Escribe tu PIN de 6 dígitos para ver nombres, teléfonos y correos durante 15 minutos en esta pestaña.</p>
-  <form id="form-pin" class="pin-form" autocomplete="off">
-    <label for="pin-input">PIN de gerencia (6 dígitos)
-      <input id="pin-input" type="password" inputmode="numeric" maxlength="6" pattern="\d{6}" required autocomplete="off">
-    </label>
-    <div id="pin-error" class="alerta-banner error" role="alert" hidden></div>
-    <div class="dlg-acciones">
-      <button id="pin-cancelar" type="button" class="btn">Cancelar</button>
-      <button id="pin-enviar" type="submit" class="btn primario">Desbloquear por 15 min</button>
+<dialog id="dlg-identidad" class="hoja" aria-labelledby="dlg-id-titulo">
+  <div class="hoja-cabeza"><h2 id="dlg-id-titulo">Validar identidad de gerencia</h2></div>
+  <form id="form-pin" autocomplete="off">
+    <div class="hoja-cuerpo">
+      <p>Escribe tu PIN de 6 dígitos para ver nombres, teléfonos y correos durante 15 minutos en esta pestaña.</p>
+      <div class="campo">
+        <label for="pin-input">PIN de gerencia (6 dígitos)</label>
+        <input id="pin-input" type="password" inputmode="numeric" maxlength="6" pattern="\d{6}" required autocomplete="off">
+      </div>
+      <div id="pin-error" class="aviso mal" role="alert" hidden></div>
+    </div>
+    <div class="hoja-pie">
+      <button id="pin-cancelar" type="button" class="btn btn-ghost">Cancelar</button>
+      <button id="pin-enviar" type="submit" class="btn btn-navy">Desbloquear por 15 min</button>
     </div>
   </form>
 </dialog>
 
-<dialog id="dlg-ticket" aria-labelledby="dlg-ticket-titulo">
-  <h2 id="dlg-ticket-titulo">Detalle del ticket</h2>
-  <div id="dlg-ticket-cuerpo" class="ticket-bloque"></div>
-  <div class="dlg-acciones">
-    <button id="dlg-ticket-cerrar" type="button" class="btn primario">Cerrar</button>
+<dialog id="dlg-ticket" class="hoja" aria-labelledby="dlg-ticket-titulo">
+  <div class="hoja-cabeza"><h2 id="dlg-ticket-titulo">Detalle del ticket</h2></div>
+  <div id="dlg-ticket-cuerpo" class="hoja-cuerpo"></div>
+  <div class="hoja-pie">
+    <button id="dlg-ticket-cerrar" type="button" class="btn btn-ghost">Cerrar</button>
   </div>
 </dialog>
 
 <script type="module" src="/clientes.js"></script>
+<script type="module">import('/barra.js').then((m) => m.montarBarra()).catch(() => {});   // «← Menú», cuenta y tienda; si falla, la pantalla sigue igual</script>
 </body>
 </html>
