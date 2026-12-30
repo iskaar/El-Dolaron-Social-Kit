@@ -81,6 +81,16 @@ Schibsted Grotesk variable, la misma del sitio (`public/fuentes/schibsted-grotes
 4. Si la pantalla se sirve en un host público o sin red, la hoja y la letra ya están en sus listas (`worker.ts` y `sw-caja.js`).
 5. Medir antes y después: `node tools/app-local.mjs` abre la app con datos inventados, sin red ni base real.
 
+## La caja (paso 3)
+
+- **Cobrar:** los cuatro botones son iguales, azules y de 56 px. Una forma de pago no es un estado: se distinguen por su nombre y su lugar, que no cambian. Ninguno viene elegido.
+- **Rojo:** en el encabezado solo sale con una venta rechazada o sin red. Por eso «Ayuda» va en blanco.
+- **Alto:** en 1366 × 768, y también con las barras del navegador (unos 650 px), el total y los cuatro botones se ven sin deslizar. Lo que crece se desliza en medio. Medirlo antes de agregar algo a esa columna.
+- **Avisos del escaneo:** su renglón de 44 px está apartado y «¿Qué hago?» va adentro, así que un aviso de una línea no mueve el ticket.
+- **Color de los mensajes:** el script los pone (`#D72B32`, `#1f7a4d`, `#5b6478`) y sus pruebas lo fijan; las últimas reglas del `<style>` los pasan a los tonos de la hoja. Un color nuevo en el script necesita su regla ahí.
+- **Celular:** el encabezado ocupa dos filas (la segunda se desliza), el ticket sale completo y el total queda pegado arriba.
+- **Caja de práctica:** `worker.ts` pinta su franja y cuenta con `header`, `dialog` y el relleno de 18 × 20 px de las ventanas.
+
 ## Lo que no se toca
 
 Etiquetas, comprobantes, tarjetas y calibración: `etiquetas`, `calibrar-etiqueta`, el `ticket` impreso, `tarjeta-bandas` y `sonda-impresora`. La hoja va dentro de
