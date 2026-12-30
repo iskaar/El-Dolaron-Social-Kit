@@ -7,106 +7,96 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/sistema.css">
 <style>
-  :root { --azul:#16366B; --azul-claro:#e8eef8; --rojo:#D72B32; --amarillo:#FFD447;
-    --fondo:#f4f6f9; --panel:#ffffff; --linea:#dfe3ea; --texto:#1a1f2b; --suave:#5b6478; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--fondo); color:var(--texto); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-  header { background:var(--azul); color:#fff; padding:12px 16px; display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
-  header h1 { font-size:17px; margin:0; font-weight:600; flex:1; min-width:180px; }
-  header a, header button.ghost { color:var(--amarillo); font-size:14px; text-decoration:none; background:none; border:0; cursor:pointer; padding:8px 4px; font-family:inherit; }
-  main { max-width:960px; margin:0 auto; padding:14px 12px 40px; }
-  .aviso { font-size:13px; color:var(--suave); margin:0 0 12px; }
-  .error { background:#fdecec; color:#8a1a1f; border:1px solid #f3b9bb; border-radius:10px; padding:10px 12px; margin:0 0 12px; font-size:14px; }
-  .totales { display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:8px; margin-bottom:14px; }
-  .total { background:var(--panel); border:1px solid var(--linea); border-radius:10px; padding:10px 12px; }
-  .total b { display:block; font-size:22px; color:var(--azul); }
-  .total span { font-size:12px; color:var(--suave); }
-  .filtros { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:12px; }
-  .filtros label { display:flex; flex-direction:column; font-size:12px; color:var(--suave); gap:3px; }
-  .filtros label.ancho { grid-column:1 / -1; }
-  .filtros input, .filtros select { padding:9px 10px; border:1px solid var(--linea); border-radius:10px; font:inherit; font-size:15px; background:#fff; color:var(--texto); }
-  .barra { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:0 0 10px; font-size:13px; color:var(--suave); }
-  .barra a { color:var(--azul); font-weight:600; }
-  .contacto { background:var(--panel); border:1px solid var(--linea); border-radius:12px; padding:12px 14px; margin-bottom:10px; }
-  .contacto h2 { font-size:17px; margin:0 0 6px; display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; }
-  .chip { display:inline-block; font-size:11px; font-weight:600; padding:2px 8px; border-radius:10px; background:#f1f2f5; color:var(--suave); }
-  .chip.socio { background:#e5f6ec; color:#17653a; }
-  .chip.escalo { background:#fff4d1; color:#7a5b00; }
-  .chip.no { background:#fdecec; color:#8a1a1f; }
-  dl { margin:0; display:grid; grid-template-columns:max-content 1fr; gap:3px 12px; font-size:14px; }
-  dt { color:var(--suave); }
-  dd { margin:0; overflow-wrap:anywhere; }
-  .acciones { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
-  button.btn { border:1px solid var(--linea); background:#fff; color:var(--texto); border-radius:10px; padding:9px 14px; font:inherit; font-size:14px; cursor:pointer; }
-  button.btn.peligro { color:#8a1a1f; border-color:#f3b9bb; }
-  button.btn.primario { background:var(--azul); color:#fff; border-color:var(--azul); font-weight:600; }
-  button.btn:disabled { opacity:.5; cursor:not-allowed; }
-  .vacio { text-align:center; color:var(--suave); padding:28px 12px; }
-  .paginas { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:6px; font-size:14px; }
-  .carga { background:var(--panel); border:1px solid var(--linea); border-radius:12px; padding:10px 14px; margin-bottom:14px; }
-  .carga summary { cursor:pointer; font-weight:600; color:var(--azul); padding:4px 0; }
-  .carga form { display:flex; flex-direction:column; gap:10px; margin-top:8px; align-items:flex-start; }
-  .carga label { display:flex; flex-direction:column; font-size:12px; color:var(--suave); gap:3px; width:100%; }
-  .carga select, .carga textarea { padding:9px 10px; border:1px solid var(--linea); border-radius:10px; font:inherit; font-size:15px; width:100%; }
-  .resumen { background:var(--azul-claro); border-radius:10px; padding:10px 12px; font-size:14px; width:100%; }
-  .resumen ul { margin:6px 0; padding-left:18px; }
-  .resumen p { margin:6px 0 0; font-size:13px; color:var(--suave); }
-  dialog { border:0; border-radius:14px; padding:18px; max-width:min(92vw, 420px); box-shadow:0 10px 40px rgba(0,0,0,.3); }
-  dialog::backdrop { background:rgba(0,0,0,.45); }
-  dialog p { margin:0 0 14px; font-size:15px; line-height:1.4; }
-  dialog .acciones { justify-content:flex-end; }
-  @media (min-width: 700px) { .filtros { grid-template-columns:2fr 1fr 1fr 1fr 1fr; } .filtros label.ancho { grid-column:auto; } }
+  .contenido { max-width: 1032px; }
+  .campo, .campo > * { min-width: 0; }
+  .filtros { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+  .filtros .campo:first-child { grid-column: 1 / -1; }
+  /* Las cifras apartan su lugar desde el principio y van debajo del buscador: al llegar no mueven nada. */
+  .totales { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 16px; }
+  .total { min-height: 68px; }
+  .total b { display: block; font-size: 1.375rem; font-weight: 800; }
+  .total span { display: block; color: var(--ink-muted); font-size: .875rem; line-height: 1.3; }
+  .barra { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .barra a { min-height: var(--toque); display: inline-flex; align-items: center; font-weight: 650; }
+  #lista { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+  .contacto h2 { margin-bottom: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .contacto .estado { white-space: normal; }
+  .contacto dl { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr); gap: 4px 12px; }
+  .contacto dt { color: var(--ink-muted); font-size: .9375rem; }
+  .contacto dd { overflow-wrap: anywhere; }
+  .acciones { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .paginas { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .paginas:empty { display: none; }
+  #lista > :is(.vacio, .aviso) { grid-column: 1 / -1; }
+  .carga { padding-block: 4px; }
+  .carga summary { min-height: var(--toque); padding-block: 10px; font-weight: 700; color: var(--navy); }
+  .carga form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-block: 4px 12px; justify-items: start; }
+  .carga .campo, #grupo-resumen { width: 100%; }
+  #grupo-resumen { display: grid; gap: 8px; }
+  #grupo-resumen:empty { display: none; }
+  .carga textarea { min-height: 132px; resize: vertical; }
+  .resumen { font-weight: 500; }
+  .resumen ul { margin: 6px 0; padding-left: 20px; }
+  .resumen p { margin-top: 6px; font-size: .9375rem; }
+  /* La respuesta a «Borrar» y «No registrar» sale abajo, a la vista desde cualquier contacto. */
+  #hecho { position: fixed; inset: auto 16px calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 20; max-width: 520px; margin-inline: auto; box-shadow: var(--shadow-float); }
+  #confirmar { width: min(460px, calc(100% - 32px)); }
+  @media (min-width: 700px) { .filtros { grid-template-columns: 2fr 1fr 1fr 1fr 1fr; } .filtros .campo:first-child { grid-column: auto; } }
+  @media (min-width: 900px) { #lista { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { #confirmar { width: 100%; } .totales { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>
 </head>
 <body>
-<header>
+<header class="cabecera">
   <h1>Contactos de WhatsApp</h1>
   <a href="/mensajes">Mensajes</a>
   <a href="/">Inicio</a>
 </header>
-<main>
-  <p class="aviso">Los teléfonos son datos personales: solo gerencia los ve, no los compartas. No se guarda el texto de los mensajes ni el nombre del perfil.</p>
-  <div id="error" class="error" role="alert" hidden></div>
-  <div class="totales" id="totales" aria-label="Totales"></div>
-  <details class="carga" id="carga">
+<main class="contenido">
+  <p class="nota">Los teléfonos son datos personales: solo gerencia los ve, no los compartas. No se guarda el texto de los mensajes ni el nombre del perfil.</p>
+  <form class="panel filtros" id="filtros" role="search" aria-label="Filtros">
+    <div class="campo"><label for="q">Teléfono</label><input id="q" type="search" inputmode="numeric" placeholder="Buscar por teléfono" autocomplete="off"></div>
+    <div class="campo"><label for="tienda">Tienda</label>
+      <select id="tienda"><option value="">Todas</option></select></div>
+    <div class="campo"><label for="anuncio">Vino de anuncio</label>
+      <select id="anuncio"><option value="">Todos</option><option value="si">Sí</option><option value="no">No</option></select></div>
+    <div class="campo"><label for="clic_grupo">Tocó «Unirme al grupo»</label>
+      <select id="clic_grupo"><option value="">Todos</option><option value="si">Sí</option><option value="no">No</option></select></div>
+    <div class="campo"><label for="en_grupo">En el grupo</label>
+      <select id="en_grupo"><option value="">Todos</option><option value="si">Sí</option><option value="no">No</option></select></div>
+  </form>
+  <div class="panel totales" id="totales" aria-label="Totales">
+    <div class="total"><b>—</b><span>Contactos</span></div>
+    <div class="total"><b>—</b><span>Con tienda</span></div>
+    <div class="total"><b>—</b><span>Tocaron «Unirme al grupo»</span></div>
+    <div class="total"><b>—</b><span>En el grupo</span></div>
+    <div class="total"><b>—</b><span>Socios</span></div>
+  </div>
+  <details class="panel carga" id="carga">
     <summary>Cargar integrantes de un grupo</summary>
     <form id="form-grupo">
-      <p class="aviso">Copia la lista de integrantes desde el WhatsApp de un administrador del grupo y pégala aquí tal cual. Se buscan los teléfonos; lo demás se ignora. Los teléfonos que no son contactos se descartan sin guardarse.</p>
-      <label>Tienda del grupo
-        <select id="grupo-tienda" required><option value="">Elige la tienda</option></select>
-      </label>
-      <label>Lista de integrantes
-        <textarea id="grupo-texto" rows="6" required placeholder="Pega aquí la lista"></textarea>
-      </label>
-      <button class="btn primario" type="submit" id="grupo-enviar">Cargar lista</button>
+      <p class="nota">Copia la lista de integrantes desde el WhatsApp de un administrador del grupo y pégala aquí tal cual. Se buscan los teléfonos; lo demás se ignora. Los teléfonos que no son contactos se descartan sin guardarse.</p>
+      <div class="campo"><label for="grupo-tienda">Tienda del grupo</label>
+        <select id="grupo-tienda" required><option value="">Elige la tienda</option></select></div>
+      <div class="campo"><label for="grupo-texto">Lista de integrantes</label>
+        <textarea id="grupo-texto" rows="6" required placeholder="Pega aquí la lista"></textarea></div>
+      <button class="btn btn-navy" type="submit" id="grupo-enviar">Cargar lista</button>
       <div id="grupo-resumen" aria-live="polite"></div>
     </form>
   </details>
-  <form class="filtros" id="filtros" role="search" aria-label="Filtros">
-    <label class="ancho">Teléfono<input id="q" type="search" inputmode="numeric" placeholder="Buscar por teléfono" autocomplete="off"></label>
-    <label>Tienda
-      <select id="tienda"><option value="">Todas</option></select>
-    </label>
-    <label>Vino de anuncio
-      <select id="anuncio"><option value="">Todos</option><option value="si">Sí</option><option value="no">No</option></select>
-    </label>
-    <label>Tocó «Unirme al grupo»
-      <select id="clic_grupo"><option value="">Todos</option><option value="si">Sí</option><option value="no">No</option></select>
-    </label>
-    <label>En el grupo
-      <select id="en_grupo"><option value="">Todos</option><option value="si">Sí</option><option value="no">No</option></select>
-    </label>
-  </form>
-  <p class="barra"><span id="cuenta" aria-live="polite"></span><a id="csv" href="/api/contactos.csv" download>Descargar CSV</a></p>
+  <div id="error" class="aviso mal" role="alert" hidden></div>
+  <div class="barra"><span id="cuenta" class="nota" aria-live="polite">Cargando contactos…</span><a id="csv" href="/api/contactos.csv" download>Descargar CSV</a></div>
   <div id="lista"></div>
   <div class="paginas" id="paginas"></div>
+  <p id="hecho" class="aviso" role="status"></p>
 </main>
-<dialog id="confirmar" aria-labelledby="confirmar-texto">
-  <p id="confirmar-texto"></p>
-  <div class="acciones">
-    <button class="btn" type="button" id="confirmar-no">Cancelar</button>
-    <button class="btn primario" type="button" id="confirmar-si">Confirmar</button>
+<dialog id="confirmar" class="hoja" aria-labelledby="confirmar-texto">
+  <div class="hoja-cuerpo"><p id="confirmar-texto"></p></div>
+  <div class="hoja-pie">
+    <button class="btn btn-ghost" type="button" id="confirmar-no">Cancelar</button>
+    <button class="btn btn-navy" type="button" id="confirmar-si">Confirmar</button>
   </div>
 </dialog>
 <script>
@@ -144,14 +134,14 @@ function consulta(conPagina) {
 function fila(dl, nombre, valor) { dl.append(elemento('dt', '', nombre), elemento('dd', '', valor)); }
 
 function tarjeta(c) {
-  const a = elemento('article', 'contacto');
+  const a = elemento('article', 'panel contacto');
   const h = elemento('h2', '', telefono(c.telefono));
-  if (c.socio) h.append(elemento('span', 'chip socio', 'Socio'));
-  if (c.escalo) h.append(elemento('span', 'chip escalo', 'Pidió hablar con una persona'));
-  if (c.no_registrar) h.append(elemento('span', 'chip no', 'No registrar'));
+  if (c.socio) h.append(elemento('span', 'estado ok', 'Socio'));
+  if (c.escalo) h.append(elemento('span', 'estado ojo', 'Pidió hablar con una persona'));
+  if (c.no_registrar) h.append(elemento('span', 'estado mal', 'No registrar'));
   a.append(h);
   if (c.no_registrar) {
-    a.append(elemento('p', 'aviso', 'Pidió no ser registrada: solo se conserva el teléfono y ya no se guarda nada más.'));
+    a.append(elemento('p', 'nota', 'Pidió no ser registrada: solo se conserva el teléfono y ya no se guarda nada más.'));
   } else {
     const dl = elemento('dl');
     fila(dl, 'Primer mensaje', fecha(c.primer_mensaje));
@@ -165,9 +155,9 @@ function tarjeta(c) {
     a.append(dl);
   }
   const acc = elemento('div', 'acciones');
-  if (!c.no_registrar) acc.append(boton('No registrar', 'btn', () => pedirConfirmacion(
+  if (!c.no_registrar) acc.append(boton('No registrar', 'btn btn-ghost', () => pedirConfirmacion(
     `¿Dejar de registrar a ${telefono(c.telefono)}? Se borra todo lo guardado menos el teléfono, y no se volverá a registrar.`, 'no-registrar', c.id)));
-  acc.append(boton('Borrar', 'btn peligro', () => pedirConfirmacion(
+  acc.append(boton('Borrar', 'btn btn-rojo', () => pedirConfirmacion(
     `¿Borrar a ${telefono(c.telefono)}? Se elimina todo lo guardado. Si vuelve a escribir, se registrará de nuevo.`, 'borrar', c.id)));
   a.append(acc);
   return a;
@@ -181,6 +171,12 @@ function boton(texto, clase, alHacerClic) {
 }
 
 function mostrarError(texto) { $('error').hidden = !texto; $('error').textContent = texto || ''; }
+/** Respuesta a una acción sobre un contacto: la lista se vuelve a pedir y no la borra. */
+let ocultar;
+function avisar(texto, tono) {
+  $('hecho').textContent = texto; $('hecho').className = `aviso ${tono}`;
+  clearTimeout(ocultar); ocultar = setTimeout(() => { $('hecho').textContent = ''; }, 8000);
+}
 
 async function cargar() {
   const mia = ++estado.cargando;
@@ -191,14 +187,15 @@ async function cargar() {
     if (mia !== estado.cargando) return;
     if (!r.ok) {
       mostrarError(cuerpo.error ?? 'No se pudieron cargar los contactos.');
-      $('totales').innerHTML = ''; $('lista').innerHTML = ''; $('paginas').innerHTML = ''; $('cuenta').textContent = '';
+      for (const b of $('totales').querySelectorAll('b')) b.textContent = '—';
+      $('lista').innerHTML = ''; $('paginas').innerHTML = ''; $('cuenta').textContent = '';
       return;
     }
     mostrarError('');
     ponerTiendas(cuerpo.tiendas);
     dibujar(cuerpo);
   } catch {
-    if (mia === estado.cargando) mostrarError('Sin conexión: no se pudieron cargar los contactos.');
+    if (mia === estado.cargando) { mostrarError('Sin conexión: no se pudieron cargar los contactos.'); $('cuenta').textContent = ''; }
   }
 }
 
@@ -217,8 +214,8 @@ function dibujar(d) {
   const paginas = Math.max(1, Math.ceil(d.total / d.por_pagina));
   const nav = $('paginas'); nav.innerHTML = '';
   if (paginas > 1) {
-    const ant = boton('Anterior', 'btn', () => { estado.pagina--; cargar(); }); ant.disabled = d.pagina <= 1;
-    const sig = boton('Siguiente', 'btn', () => { estado.pagina++; cargar(); }); sig.disabled = d.pagina >= paginas;
+    const ant = boton('Anterior', 'btn btn-ghost', () => { estado.pagina--; cargar(); }); ant.disabled = d.pagina <= 1;
+    const sig = boton('Siguiente', 'btn btn-ghost', () => { estado.pagina++; cargar(); }); sig.disabled = d.pagina >= paginas;
     nav.append(ant, elemento('span', '', `Página ${d.pagina} de ${paginas}`), sig);
   }
 }
@@ -227,6 +224,7 @@ let pendiente = null;
 function pedirConfirmacion(texto, accion, id) {
   pendiente = { accion, id };
   $('confirmar-texto').textContent = texto;
+  $('confirmar-si').className = `btn ${accion === 'borrar' ? 'btn-rojo' : 'btn-navy'}`;
   $('confirmar').showModal();
 }
 $('confirmar-no').addEventListener('click', () => { pendiente = null; $('confirmar').close(); });
@@ -237,34 +235,33 @@ $('confirmar-si').addEventListener('click', async () => {
   try {
     const r = await fetch('/api/contactos/' + p.accion, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: p.id }) });
     const cuerpo = await r.json().catch(() => ({}));
-    mostrarError(r.ok ? '' : cuerpo.error ?? 'No se pudo completar la acción.');
-  } catch { mostrarError('Sin conexión: no se hizo el cambio. Intenta de nuevo.'); }
+    avisar(r.ok ? (p.accion === 'borrar' ? 'Contacto borrado.' : 'Listo: ya no se registra.') : cuerpo.error ?? 'No se pudo completar la acción.', r.ok ? 'ok' : 'mal');
+  } catch { avisar('Sin conexión: no se hizo el cambio. Intenta de nuevo.', 'mal'); }
   cargar();
 });
 
 $('form-grupo').addEventListener('submit', async (e) => {
   e.preventDefault();
   const salida = $('grupo-resumen'); salida.innerHTML = '';
-  $('grupo-enviar').disabled = true;
+  $('grupo-enviar').disabled = true; $('grupo-enviar').textContent = 'Cargando lista…';
   try {
     const r = await fetch('/api/contactos/grupo', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ tienda: $('grupo-tienda').value, texto: $('grupo-texto').value }) });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) { mostrarError(d.error ?? 'No se pudo cargar la lista.'); return; }
-    mostrarError('');
+    if (!r.ok) { salida.append(elemento('p', 'aviso mal', d.error ?? 'No se pudo cargar la lista.')); return; }
     $('grupo-texto').value = '';   // no dejar la lista de teléfonos en la pantalla
-    const caja = elemento('div', 'resumen');
+    const caja = elemento('div', 'aviso ok resumen');
     caja.append(elemento('strong', '', `Lista de ${tienda(d.tienda)} cargada`));
     const ul = elemento('ul');
     for (const t of [`Teléfonos leídos: ${d.leidos}`, `Contactos encontrados: ${d.contactos}`, `Nuevos en el grupo: ${d.nuevos}`,
       `Ya estaban marcados: ${d.ya_estaban}`, `Marcados como que salieron: ${d.salieron}`, `No son contactos (descartados): ${d.no_coinciden}`]) ul.append(elemento('li', '', t));
     caja.append(ul);
-    if (!d.salidas_aplicadas) caja.append(elemento('p', '', `Se leyeron menos de ${d.minimo} teléfonos: por precaución no se marcó a nadie como que salió. Revisa que pegaste la lista completa.`));
+    if (!d.salidas_aplicadas) salida.append(elemento('p', 'aviso ojo', `Se leyeron menos de ${d.minimo} teléfonos: por precaución no se marcó a nadie como que salió. Revisa que pegaste la lista completa.`));
     caja.append(elemento('p', '', 'Ojo: los integrantes que el administrador tiene guardados en su agenda pueden aparecer con nombre y sin número. Esos no se pueden cruzar, así que «En el grupo» puede quedarse corto.'));
     salida.append(caja);
     estado.pagina = 1; cargar();
-  } catch { mostrarError('Sin conexión: la lista no se cargó. Intenta de nuevo.'); }
-  finally { $('grupo-enviar').disabled = false; }
+  } catch { salida.append(elemento('p', 'aviso mal', 'Sin conexión: la lista no se cargó. Intenta de nuevo.')); }
+  finally { $('grupo-enviar').disabled = false; $('grupo-enviar').textContent = 'Cargar lista'; }
 });
 
 let espera;
