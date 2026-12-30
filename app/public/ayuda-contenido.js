@@ -393,7 +393,7 @@ export const ESCENARIOS = [
     pasos: [
       'No lo cobres: un código que empieza con BU- es un bulto de mercancía que viaja entre tiendas. Si en «Avisos» sale 📦 con bultos «por recibir», ya viene uno o más hacia tu tienda.',
       'Toca «Más», arriba, y luego «Bultos».',
-      'En la pestaña «Recibir», escanea la etiqueta del bulto (o escribe su folio y toca «Leer código»): se abre su lista, con cuántas llevas de cada artículo (por ejemplo 2 de 3). Rojo es que no ha llegado ninguna; amarillo, que llegaron algunas; verde, que llegaron todas. Abrirlo no recibe nada.',
+      'En la pestaña «Recibir», escanea la etiqueta del bulto (o escribe su folio y toca «Leer código»): se abre su lista, con cuántas llevas de cada artículo (por ejemplo 2 de 3). Blanco con ○ es que no ha llegado ninguna; amarillo con ◐, que llegaron algunas; verde con ✓, que llegaron todas. Abrirlo no recibe nada.',
       'Escanea la etiqueta de cada pieza: entra a tu tienda. Compara el nombre con la pieza que tienes en la mano. Si suena grave y sale un aviso, esa pieza NO entró: toca «Entendido» y apártala.',
       'Si sale «Sin respuesta en», no la escanees otra vez: toca «Reintentar». Si una pieza no viene en el bulto, toca «Avisar a gerencia».',
       'Al terminar, toca «Terminé de revisar»: si falta algo o sobró una pieza, gerencia recibe un aviso.',
