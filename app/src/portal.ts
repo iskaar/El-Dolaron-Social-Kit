@@ -237,6 +237,30 @@ async function acreditarLlegada(env: Env, id: string, autor: string): Promise<Re
   return json({ premio: await premioActual(env, id) });
 }
 
+/**
+ * Historial de Dolarones del socio (#1306), del más nuevo al más viejo. Un canje que gastó varios lotes es un solo renglón y lo que
+ * venció sin usarse sale en la fecha en que venció: así la suma del historial es el saldo (disponible + por liberar).
+ * Nunca sale el autor ni la venta: un movimiento por referido lleva la venta de otra persona.
+ */
+async function movimientos(env: Env, clienteId: string, url: URL): Promise<Response> {
+  const limite = Number(url.searchParams.get('limit') ?? 20);
+  if (!Number.isInteger(limite) || limite < 1) return json({ error: 'Límite inválido.' }, 400);
+  const cuantos = Math.min(50, limite);
+  const cursor = /^(\d{4}-\d\d-\d\dT[\d:.]{8,12}Z)_([mv][\w-]{1,80})$/.exec(url.searchParams.get('cursor') ?? '');
+  if (url.searchParams.has('cursor') && !cursor) return json({ error: 'Cursor inválido.' }, 400);
+  const [, fecha, id] = cursor ?? ['', '', ''];
+  const { results } = await env.DB.prepare(`with historial as (
+      select 'm' || printf('%012d', max(id)) as id, tipo, sum(importe) as importe, creado_en as fecha
+        from dolarones_movimientos where cliente_id = ?1 group by creado_en, tipo, coalesce(venta_id, id)
+      union all
+      select 'v' || id, 'vencido', -restante, vence_en from dolarones_lotes where cliente_id = ?1 and restante > 0 and vence_en <= ?2)
+    select id, tipo, importe, fecha from historial
+    where importe <> 0 and (?3 = '' or fecha < ?3 or (fecha = ?3 and id < ?4)) order by fecha desc, id desc limit ?5`)
+    .bind(clienteId, new Date().toISOString(), fecha, id, cuantos + 1).all<{ id: string; tipo: string; importe: number; fecha: string }>();
+  const pagina = results.slice(0, cuantos), ultimo = pagina.at(-1);
+  return json({ movimientos: pagina, siguiente: results.length > cuantos && ultimo ? `${ultimo.fecha}_${ultimo.id}` : null });
+}
+
 export async function portal(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   if (url.pathname === '/api/portal/config' && request.method === 'GET') {
     const configurado = basesListas(env) && !!env.FIREBASE_PROJECT_ID && !!env.FIREBASE_WEB_API_KEY;
@@ -248,6 +272,7 @@ export async function portal(request: Request, env: Env, url: URL, ctx: Executio
       aviso: env.PORTAL_AVISO_TEXTO || '',
       pago_tarjeta: mpActivo(env),   // #1118: sin los tres secretos de Mercado Pago el portal no ofrece pagar con tarjeta
       compra_en_sitio: compraEnSitio(env),   // #1316: sin esto eldolaron.com sigue mandando a comprar al portal
+      historial_en_sitio: true,   // #1306: eldolaron.com enseña movimientos, compras y apartados solo si esta versión ya contesta esas rutas
       // #1161 (VEN-14): las tiendas donde se recoge, en el orden de TIENDAS (Soledad primero); el portal ya no las escribe a mano.
       tiendas: Object.entries(TIENDAS).map(([clave, t]) => ({ clave, nombre: t.nombre })) });
   }
@@ -336,6 +361,7 @@ export async function portal(request: Request, env: Env, url: URL, ctx: Executio
       // Promo de noviembre (#684): solo mientras corre; fuera del periodo o apagada, la clave no existe.
       ...(await progresoDePromo(env, socio.id, new Date()).then((p) => p && { promo_meta: p })) });
   }
+  if (url.pathname === '/api/portal/movimientos' && request.method === 'GET') return movimientos(env, socio.id, url);
   if (url.pathname === '/api/portal/recibos' && request.method === 'GET') {
     const pedido = Number(url.searchParams.get('limit') ?? 20);
     if (!Number.isInteger(pedido) || pedido < 1) return json({ error: 'Límite inválido.' }, 400);

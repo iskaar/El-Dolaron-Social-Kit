@@ -1343,6 +1343,9 @@ const SITIO = 'https://eldolaron.com';
 const RUTAS_SITIO = [
   ['/api/portal/config', 'GET'], ['/api/portal/yo', 'GET'], ['/api/portal/saldo', 'GET'],
   ['/api/portal/registro', 'POST'], ['/api/portal/codigo', 'POST'], ['/api/portal/codigo', 'DELETE'],
+  // #1306: historial, compras, recibo y apartados, solo lectura.
+  ['/api/portal/movimientos', 'GET'], ['/api/portal/recibos', 'GET'], ['/api/portal/apartados', 'GET'],
+  ['/api/portal/recibos/11111111-1111-4111-8111-111111111111', 'GET'],
 ] as const;
 
 function desdeSitio() {
@@ -1418,8 +1421,11 @@ test('#1201 sin CORS fuera de la lista: otra ruta, método, origen o sin Origin'
   const p = desdeSitio();
   try {
     const auth = token('uid-sitio', '+524441112222');
-    for (const [ruta, metodo] of [['/api/portal/apartar', 'POST'], ['/api/portal/recibos', 'GET'], ['/api/portal/referidos', 'GET'],
-      ['/api/portal/vale', 'POST'], ['/api/portal/yo/', 'GET'], ['/api/portal/llegada', 'POST']]) {
+    for (const [ruta, metodo] of [['/api/portal/apartar', 'POST'], ['/api/portal/referidos', 'GET'],
+      ['/api/portal/vale', 'POST'], ['/api/portal/yo/', 'GET'], ['/api/portal/llegada', 'POST'],
+      // #1306: desde el sitio se ve el apartado; cancelarlo o reportar su pago, no. Un recibo sin id de venta tampoco abre.
+      ['/api/portal/apartados/1/cancelar', 'POST'], ['/api/portal/apartados/1/pago', 'POST'], ['/api/portal/apartados/1/comprobante', 'POST'],
+      ['/api/portal/recibos/otro', 'GET']]) {
       sinCors(await p.pedirComo(ruta, 'OPTIONS'), `OPTIONS ${ruta}`);
       sinCors(await p.pedirComo(ruta, metodo, { auth }), `${metodo} ${ruta}`);
     }
@@ -1434,6 +1440,61 @@ test('#1201 sin CORS fuera de la lista: otra ruta, método, origen o sin Origin'
     }
     // El portal en su propio origen sigue funcionando igual.
     assert.equal((await p.pedirComo('/api/portal/config', 'GET', { origen: 'https://portal.prueba' })).status, 200);
+  } finally { p.cerrar(); }
+});
+
+// #1306: el historial del monedero.
+test('#1306 el historial junta un canje de varios lotes, incluye lo vencido y suma el saldo', async () => {
+  const p = portalDePrueba();
+  try {
+    const auth = token('uid-h', '+524441112222'), ajeno = token('uid-o', '+524443334444');
+    const socio = (await p.registrar('uid-h', '+524441112222')).body.id;
+    assert.equal((await p.registrar('uid-o', '+524443334444')).status, 200);
+    const vender = (extra: Record<string, unknown> = {}) => p.pedir('/api/ventas', { id: crypto.randomUUID(), cliente_id: socio,
+      lineas: [{ producto_id: PRODUCTO, cantidad: 1 }], forma_pago: 'efectivo', efectivo: 25000, ...extra });
+    const primera = await vender();
+    assert.equal(primera.status, 201);
+    p.db.prepare("update dolarones_lotes set disponible_desde = '2020-01-01T00:00:00.000Z' where cliente_id = ? and origen = 'compra'").run(socio);
+    // Dos lotes de compra: el canje de abajo gasta de los dos.
+    p.db.prepare(`insert into dolarones_lotes (id, cliente_id, origen, importe, restante, disponible_desde, vence_en, creado_en)
+      values ('lote-2', ?, 'referido', 1500, 1500, '2020-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')`).run(socio);
+    p.db.prepare(`insert into dolarones_movimientos (cliente_id, lote_id, tipo, importe, autor, creado_en)
+      values (?, 'lote-2', 'alta_referido', 1500, 'portal', '2026-01-02T00:00:00.000Z')`).run(socio);
+    const canje = await vender({ dolarones: 3000, codigo_socio: await codigoPrueba(p.db, socio) });
+    assert.equal(canje.status, 201, JSON.stringify(canje.cuerpo));
+    assert.ok((p.db.prepare("select count(*) n from dolarones_movimientos where tipo = 'canje'").get() as { n: number }).n > 1, 'el canje tocó más de un lote');
+    // Un lote que venció con algo sin usar.
+    p.db.prepare(`insert into dolarones_lotes (id, cliente_id, origen, importe, restante, disponible_desde, vence_en, creado_en)
+      values ('lote-3', ?, 'promo', 700, 400, '2020-01-01T00:00:00.000Z', '2020-02-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z')`).run(socio);
+    p.db.prepare(`insert into dolarones_movimientos (cliente_id, lote_id, tipo, importe, autor, creado_en) values
+      (?1, 'lote-3', 'promo', 700, 'persona@prueba.mx', '2020-01-01T00:00:00.000Z'), (?1, 'lote-3', 'reverso_promo', -300, 'persona@prueba.mx', '2020-01-05T00:00:00.000Z')`).run(socio);
+
+    const { status, body } = await p.llamar('/api/portal/movimientos?limit=50', auth);
+    assert.equal(status, 200);
+    assert.equal(body.siguiente, null);
+    assert.deepEqual(body.movimientos.filter((m: any) => m.tipo === 'canje').map((m: any) => m.importe), [-3000]);
+    assert.deepEqual(body.movimientos.filter((m: any) => m.tipo === 'vencido').map((m: any) => [m.importe, m.fecha]), [[-400, '2020-02-01T00:00:00.000Z']]);
+    const s = (await p.llamar('/api/portal/saldo', auth)).body;
+    assert.equal(body.movimientos.reduce((n: number, m: any) => n + m.importe, 0), s.disponible_total + s.por_liberar);
+    // Ni quién lo registró ni a qué venta pertenece.
+    for (const m of body.movimientos) assert.deepEqual(Object.keys(m).sort(), ['fecha', 'id', 'importe', 'tipo']);
+    assert.ok(!JSON.stringify(body).includes('persona@prueba.mx'));
+
+    // De dos en dos sale lo mismo, en el mismo orden y sin repetir.
+    const vistos: string[] = [];
+    for (let ruta: string | null = '/api/portal/movimientos?limit=2'; ruta;) {
+      const pagina = (await p.llamar(ruta, auth)).body as Record<string, any>;
+      vistos.push(...pagina.movimientos.map((m: any) => m.id));
+      ruta = pagina.siguiente && `/api/portal/movimientos?limit=2&cursor=${encodeURIComponent(pagina.siguiente)}`;
+    }
+    assert.deepEqual(vistos, body.movimientos.map((m: any) => m.id));
+    for (const mala of ['limit=0', 'limit=x', 'cursor=', 'cursor=otro', "cursor=2020-01-01T00:00:00.000Z_m1'--"])
+      assert.equal((await p.llamar(`/api/portal/movimientos?${mala}`, auth)).status, 400, mala);
+
+    // Cada quien ve lo suyo.
+    const deOtro = (await p.llamar('/api/portal/movimientos', ajeno)).body.movimientos.map((m: any) => m.id);
+    assert.equal(deOtro.filter((id: string) => vistos.includes(id)).length, 0);
+    assert.equal((await p.llamar('/api/portal/movimientos', token('x', '+524445556666'))).status, 404);
   } finally { p.cerrar(); }
 });
 
