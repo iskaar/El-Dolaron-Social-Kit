@@ -67,6 +67,9 @@ Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y u
 - **Promos** (`#promos-drawer`): lo pinta `pintarPromos()` a partir de las filas `.promo-row` de `.promo-ledger`. Sin una fila vigente no hay franja, cartel ni botón.
 - **Dolarones** (Isaac, 22/12/2026: más presentes): acceso amarillo en la cabecera, lo que gana cada pieza en la ficha y el carrito (`.gana-dolarones`) y el
   monedero después del catálogo.
+- **Mis Dolarones por dentro** (`.mono-*`, #1306): la tarjeta con el código, el próximo vencimiento en amarillo claro y cuatro pestañas de texto (Saldo,
+  Movimientos, Compras, Apartados). Cada renglón dice qué pasó, cuándo y cuánto: lo que suma en verde con «+», lo que resta en azul con «−»; el rojo es solo
+  para fallas y plazos por vencer. El recibo se abre encima y Atrás regresa a la lista.
 - **Botones**: amarillo para «Agregar», azul lleno para la acción principal de la vista, contorno para la segunda, verde solo para escribir por WhatsApp.
 - **Condiciones** (`.visit-meta`): pago, apartado, recoger, envío y atención se dicen una sola vez en la página.
 

@@ -215,6 +215,7 @@
     const conHistorial = Boolean(config.historial_en_sitio), saldo = $("mono-saldo");
     $("mono-tabs").hidden = !conHistorial;
     $("mono-saldo-titulo").hidden = conHistorial;
+    $("ver-detalle").textContent = conHistorial ? "Ver mi monedero" : "Detalle de tu saldo";
     $("mono-portal").textContent = conHistorial ? "Abrir el portal Dolarones" : "Ver recibos y apartados en el portal";
     if (conHistorial) { saldo.setAttribute("role", "tabpanel"); saldo.setAttribute("aria-labelledby", "mono-tab-saldo"); saldo.tabIndex = 0; }
     reiniciarMonedero();
