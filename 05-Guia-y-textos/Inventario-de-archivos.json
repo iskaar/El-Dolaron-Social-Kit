@@ -19,43 +19,43 @@
       "background": "transparent"
     },
     {
-      "file": "01-Logos/el-dolaron-icono-caja.svg",
-      "title": "Logo reducido — La Caja del Hallazgo (SVG)",
-      "description": "Logo reducido oficial desde el 10/12/2026 (Issue #983): caja americana abierta con estrella roja de cuatro puntas y la «D» oficial nivelada al centro. Coexiste con el logo completo «El Dolarón»; sustituye al ícono «EL» aislado.",
+      "file": "01-Logos/el-dolaron-icono-o.svg",
+      "title": "Logo reducido — La Ó de la Etiqueta (SVG)",
+      "description": "Logo reducido oficial desde el 30/12/2026 (Issue #983): la «ó» del logo completo, calcada y nivelada, con una etiqueta de precio con estrella como acento. Coexiste con el logo completo «El Dolarón»; sustituye al logo reducido de la caja.",
       "format": "SVG",
       "background": "transparent"
     },
     {
-      "file": "01-Logos/el-dolaron-icono-caja-azul.svg",
-      "title": "Logo reducido — La Caja del Hallazgo, sticker sobre azul (SVG)",
-      "description": "Versión a color de La Caja del Hallazgo con contorno blanco tipo sticker para fondos azules u oscuros (Issue #983).",
+      "file": "01-Logos/el-dolaron-icono-o-azul.svg",
+      "title": "Logo reducido — La Ó de la Etiqueta, sobre azul (SVG)",
+      "description": "Letra blanca y etiqueta amarilla para fondos azules u oscuros (Issue #983).",
       "format": "SVG",
       "background": "transparent"
     },
     {
-      "file": "01-Logos/el-dolaron-icono-caja-negro.svg",
-      "title": "Logo reducido — La Caja del Hallazgo, negro (SVG)",
+      "file": "01-Logos/el-dolaron-icono-o-negro.svg",
+      "title": "Logo reducido — La Ó de la Etiqueta, negro (SVG)",
       "description": "Una tinta negra sobre fondo claro con huecos reales transparentes (Issue #983).",
       "format": "SVG",
       "background": "transparent"
     },
     {
-      "file": "01-Logos/el-dolaron-icono-caja-blanco.svg",
-      "title": "Logo reducido — La Caja del Hallazgo, blanco (SVG)",
+      "file": "01-Logos/el-dolaron-icono-o-blanco.svg",
+      "title": "Logo reducido — La Ó de la Etiqueta, blanco (SVG)",
       "description": "Una tinta blanca sobre azul #16366B u oscuro con huecos reales transparentes (Issue #983).",
       "format": "SVG",
       "background": "transparent"
     },
     {
-      "file": "01-Logos/el-dolaron-icono-caja-tinta-azul.svg",
-      "title": "Logo reducido — La Caja del Hallazgo, una tinta azul (SVG)",
+      "file": "01-Logos/el-dolaron-icono-o-tinta-azul.svg",
+      "title": "Logo reducido — La Ó de la Etiqueta, una tinta azul (SVG)",
       "description": "Una tinta azul #16366B sobre fondo claro con huecos reales transparentes (Issue #983).",
       "format": "SVG",
       "background": "transparent"
     },
     {
-      "file": "01-Logos/el-dolaron-icono-caja.png",
-      "title": "Logo reducido — La Caja del Hallazgo",
+      "file": "01-Logos/el-dolaron-icono-o.png",
+      "title": "Logo reducido — La Ó de la Etiqueta",
       "description": "Logo reducido oficial a color para tamaños pequeños, favicons e íconos de app (Issue #983). Fondo transparente.",
       "width": 512,
       "height": 512,
@@ -63,9 +63,9 @@
       "background": "transparent"
     },
     {
-      "file": "01-Logos/el-dolaron-icono-caja-sticker.png",
-      "title": "Logo reducido — La Caja del Hallazgo (sticker sobre azul)",
-      "description": "Versión a color con contorno blanco tipo sticker para fondos oscuros, bordado o ícono de app sobre #16366B (Issue #983).",
+      "file": "01-Logos/el-dolaron-icono-o-azul.png",
+      "title": "Logo reducido — La Ó de la Etiqueta, sobre azul",
+      "description": "Letra blanca y etiqueta amarilla para fondos oscuros, bordado o ícono de app sobre #16366B (Issue #983).",
       "width": 512,
       "height": 512,
       "format": "PNG",
@@ -117,8 +117,8 @@
       "background": "transparent"
     },
     {
-      "file": "01-Logos/el-dolaron-icono-caja-negro.png",
-      "title": "Logo reducido — La Caja del Hallazgo, negro",
+      "file": "01-Logos/el-dolaron-icono-o-negro.png",
+      "title": "Logo reducido — La Ó de la Etiqueta, negro",
       "description": "Una tinta negra para sellos, bolsas y tamaños chicos sobre fondo claro; huecos transparentes (Issue #983).",
       "width": 512,
       "height": 512,
@@ -126,8 +126,8 @@
       "background": "transparent"
     },
     {
-      "file": "01-Logos/el-dolaron-icono-caja-blanco.png",
-      "title": "Logo reducido — La Caja del Hallazgo, blanco",
+      "file": "01-Logos/el-dolaron-icono-o-blanco.png",
+      "title": "Logo reducido — La Ó de la Etiqueta, blanco",
       "description": "Una tinta blanca para bolsas oscuras, uniformes o fondos azules; huecos transparentes (Issue #983).",
       "width": 512,
       "height": 512,
@@ -135,8 +135,8 @@
       "background": "transparent"
     },
     {
-      "file": "01-Logos/el-dolaron-icono-caja-tinta-azul.png",
-      "title": "Logo reducido — La Caja del Hallazgo, una tinta azul",
+      "file": "01-Logos/el-dolaron-icono-o-tinta-azul.png",
+      "title": "Logo reducido — La Ó de la Etiqueta, una tinta azul",
       "description": "Una tinta azul #16366B sobre fondo claro para bolsas, sellos o papelería; huecos transparentes (Issue #983).",
       "width": 512,
       "height": 512,
@@ -370,14 +370,14 @@
     {
       "file": "site/public/assets/favicon.svg",
       "title": "Favicon SVG del sitio público",
-      "description": "Logo reducido La Caja del Hallazgo en SVG vectorial (Issue #983).",
+      "description": "Logo reducido La Ó de la Etiqueta en SVG, versión para tamaños chicos; en navegador oscuro la letra pasa a blanco (Issue #983).",
       "format": "SVG",
       "background": "transparent"
     },
     {
       "file": "site/public/assets/favicon.png",
       "title": "Favicon del sitio público",
-      "description": "Logo reducido La Caja del Hallazgo a 64 px (Issue #983).",
+      "description": "Logo reducido La Ó de la Etiqueta a 64 px (Issue #983).",
       "width": 64,
       "height": 64,
       "format": "PNG",
@@ -386,7 +386,7 @@
     {
       "file": "site/public/assets/apple-touch-icon.png",
       "title": "Ícono para iPhone",
-      "description": "Logo reducido La Caja del Hallazgo (sticker) centrado sobre azul #16366B, 180 px (Issue #983).",
+      "description": "Logo reducido La Ó de la Etiqueta centrado sobre azul #16366B, 180 px (Issue #983).",
       "width": 180,
       "height": 180,
       "format": "PNG",

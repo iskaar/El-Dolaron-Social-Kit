@@ -35,8 +35,8 @@ No usar `font-variant-numeric: tabular-nums`: en esta letra ensancha comas y pun
 
 Sistema oficial en coexistencia:
 - **Logo completo vigente (Isaac, 7/10/2026):** `assets/el-dolaron-logo.png` / `.webp` (horizontal, transparente con contorno blanco) y `assets/el-dolaron-logo-vertical.png` / `.webp` para espacios amplios.
-- **Logo reducido oficial (Isaac, 10/12/2026, Issue #983):** **La Caja del Hallazgo** (caja abierta con estrella roja de 4 puntas y la «D» nivelada del logo oficial) en `assets/favicon.svg`, `assets/favicon.png` (64 px) y `assets/apple-touch-icon.png` (180 px sobre `#16366B`), con maestros SVG/PNG en `01-Logos/el-dolaron-icono-caja*`. Sustituye al ícono «EL» aislado para pestañas, íconos de app, bordados de pecho y medios pequeños.
-El logo anterior (símbolo D con franjas), la insignia circular y el ícono «EL» aislado están retirados.
+- **Logo reducido oficial (Isaac, 30/12/2026, Issue #983):** **La Ó de la Etiqueta** (la «ó» del logo completo con una etiqueta de precio como acento; bajo 40 px la etiqueta va sin estrella) en `assets/favicon.svg`, `assets/favicon.png` (64 px) y `assets/apple-touch-icon.png` (180 px sobre `#16366B`), con maestros SVG/PNG en `01-Logos/el-dolaron-icono-o*`. Sustituye a La Caja del Hallazgo para pestañas, íconos de app, bordados de pecho y medios pequeños.
+El logo anterior (símbolo D con franjas), la insignia circular, el ícono «EL» aislado y La Caja del Hallazgo están retirados.
 Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y usos incorrectos: ver el [manual de marca](../05-Guia-y-textos/Manual-de-marca.html).
 
 ## Piezas

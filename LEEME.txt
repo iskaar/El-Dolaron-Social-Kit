@@ -7,6 +7,6 @@ EL DOLARÓN — KIT DE REDES
 
 FORMATOS
 Logo completo: PNG transparente con contorno blanco, no vector editable.
-Logo reducido (La Caja del Hallazgo): SVG vectorial y PNG transparente (#983).
+Logo reducido (La Ó de la Etiqueta): SVG vectorial y PNG transparente (#983).
 Piezas sociales: PNG planos, no archivos por capas.
 No incluye fuentes personalizadas ni cuentas publicadas.

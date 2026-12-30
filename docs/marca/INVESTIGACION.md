@@ -1,6 +1,8 @@
 # Marca de El Dolarón — investigación de la fase 1 (#433)
 
-> **Actualización (10/12/2026, Issue #983):** Isaac aprobó **La Caja del Hallazgo** (variante 4B-1, con la «D» exacta nivelada del logo oficial) como **logo reducido oficial** en SVG y PNG (`01-Logos/el-dolaron-icono-caja*`), coexistiendo con el logo completo «El Dolarón». El antiguo ícono «EL» aislado (`el-dolaron-icono-el*.png`) quedó retirado y reemplazado en `site/public/assets/` (`favicon.svg`, `favicon.png`, `apple-touch-icon.png`) y `app/public/`. El texto siguiente conserva la investigación histórica del 22/10/2026.
+> **Actualización (30/12/2026, Issue #983):** Isaac eligió **La Ó de la Etiqueta** como **logo reducido oficial** (`01-Logos/el-dolaron-icono-o*`): la «ó» calcada del logo completo (la curva se separa menos de 0.4 px del PNG original), nivelada, con una etiqueta de precio con estrella como acento. Sustituye a La Caja del Hallazgo, que queda retirada. El logo completo no cambia.
+>
+> **Antecedente (10/12/2026, Issue #983):** Isaac aprobó **La Caja del Hallazgo** (variante 4B-1, con la «D» exacta nivelada del logo oficial) como **logo reducido oficial** en SVG y PNG (`01-Logos/el-dolaron-icono-caja*`), coexistiendo con el logo completo «El Dolarón». El antiguo ícono «EL» aislado (`el-dolaron-icono-el*.png`) quedó retirado y reemplazado en `site/public/assets/` (`favicon.svg`, `favicon.png`, `apple-touch-icon.png`) y `app/public/`. El texto siguiente conserva la investigación histórica del 22/10/2026.
 
 22/10/2026. **Recomendación: conservar los tres originales a color y añadir solamente un horizontal negro y uno blanco, derivados de sus píxeles.** Para `/vender`, usar el blanco transparente sobre azul. No producir todavía una familia de SVG ni versiones para aplicaciones sin pedido real.
 
