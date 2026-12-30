@@ -730,6 +730,31 @@ test('el mismo aviso en formato IPN (?topic=…&id=…) se acusa con 200 y no ha
   assert.equal(pagoDe().estado, 'creado');
 });
 
+test('#1118: un aviso sin firma buena deja en el log solo la causa, con la misma respuesta 401', async () => {
+  const t = await conPedido();
+  enMP('1001');
+  const avisos: string[] = [], antes = console.warn;
+  console.warn = (...a: unknown[]) => { avisos.push(a.map(String).join(' ')); };
+  try {
+    const mandar = async (cola: string, headers: Record<string, string>) => {
+      const r = await worker.fetch!(new Request(`https://dolarones.prueba/api/mp/notificaciones/${SECRETOS.MP_RUTA_NOTIFICACIONES}${cola}`,
+        { method: 'POST', headers, body: JSON.stringify({ type: 'payment' }) }) as never, t.env, t.ctx as never);
+      await t.esperar();
+      return [r.status, await r.text()];
+    };
+    const firma = { 'x-signature': 'ts=1704908010,v1=ff', 'x-request-id': 'peticion-secreta' }, no = [401, JSON.stringify({ error: 'Firma inválida.' })];
+    assert.deepEqual(await mandar('?data.id=1001&type=payment', { 'x-request-id': 'peticion-secreta' }), no);
+    assert.deepEqual(await mandar('?data.id=1001&type=payment', { 'x-signature': firma['x-signature'] }), no);
+    assert.deepEqual(await mandar('', firma), no);
+    assert.deepEqual(await mandar('?data.id=1001&type=payment', firma), no);
+    // Una firma buena no escribe nada.
+    assert.equal((await avisar(t, '1001')).status, 200);
+  } finally { console.warn = antes; }
+  // Igualdad exacta: cualquier dato de más (la clave, la firma, el id, la ruta) rompe la prueba.
+  assert.deepEqual(avisos, ['falta_x_signature', 'falta_x_request_id', 'falta_id', 'no_coincide']
+    .map((causa) => JSON.stringify({ mensaje: 'aviso de Mercado Pago rechazado', causa })));
+});
+
 test('Mercado Pago no responde al leer el pago: 500 para que reintente, nada cambia; el reintento ya sano deja por_confirmar con un aviso y un correo', async () => {
   const t = await conPedido();
   enMP('1001');

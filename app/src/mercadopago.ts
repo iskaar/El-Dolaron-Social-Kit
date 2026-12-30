@@ -150,12 +150,22 @@ function iguales(a: string, b: string): boolean {
   return d === 0;
 }
 
-/** `x-signature: ts=<ts>,v1=<hex>`: HMAC-SHA256 de `id:<dataId>;request-id:<x-request-id>;ts:<ts>;` con la firma secreta. */
-export async function firmaValida(env: Env, request: Request, dataId: string): Promise<boolean> {
+/** Qué parte de la firma de un aviso falló. Es lo único que se escribe en el log (#1118). */
+export type CausaFirma = 'falta_x_signature' | 'falta_x_request_id' | 'falta_id' | 'no_coincide';
+
+/**
+ * `x-signature: ts=<ts>,v1=<hex>`: HMAC-SHA256 de `id:<dataId>;request-id:<x-request-id>;ts:<ts>;` con la firma secreta. `null` si la firma
+ * es buena. `falta_id` solo explica una firma que ya no coincidió: sin id no se rechaza nada que antes pasara.
+ */
+export async function causaFirma(env: Env, request: Request, dataId: string): Promise<CausaFirma | null> {
   const secreto = env.MP_FIRMA_SECRETA;
   const idPeticion = request.headers.get('x-request-id');
   const cabecera = request.headers.get('x-signature');
-  if (!secreto || !idPeticion || !cabecera) return false;
+  // Primero la firma: sin ella el aviso ni parece de Mercado Pago, así que `falta_x_request_id` siempre quiere decir «firmado, pero sin ese id».
+  if (!cabecera) return 'falta_x_signature';
+  if (!idPeticion) return 'falta_x_request_id';
+  const mala: CausaFirma = dataId ? 'no_coincide' : 'falta_id';
+  if (!secreto) return mala;
   let ts = '', v1 = '';
   for (const parte of cabecera.split(',')) {
     const i = parte.indexOf('=');
@@ -163,10 +173,10 @@ export async function firmaValida(env: Env, request: Request, dataId: string): P
     if (i > 0 && clave === 'ts') ts = valor;
     else if (i > 0 && clave === 'v1') v1 = valor.toLowerCase();
   }
-  if (!/^\d+$/.test(ts) || !v1) return false;
+  if (!/^\d+$/.test(ts) || !v1) return mala;
   try {
     const llave = await crypto.subtle.importKey('raw', new TextEncoder().encode(secreto), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const mac = await crypto.subtle.sign('HMAC', llave, new TextEncoder().encode(`id:${dataId};request-id:${idPeticion};ts:${ts};`));
-    return iguales(hex(mac), v1);
-  } catch { return false; }
+    return iguales(hex(mac), v1) ? null : mala;
+  } catch { return mala; }
 }

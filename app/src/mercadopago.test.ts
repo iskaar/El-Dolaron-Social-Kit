@@ -3,7 +3,7 @@
 // Se reemplaza globalThis.fetch y se restaura al terminar cada una.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida, pagosAprobados } from './mercadopago.ts';
+import { mpActivo, crearPreferencia, leerPago, reembolsar, causaFirma, pagosAprobados } from './mercadopago.ts';
 
 const fetchReal = globalThis.fetch;
 const errorReal = console.error;
@@ -214,22 +214,27 @@ async function firmar(secreto: string, dataId: string, requestId: string, ts: st
 }
 const pedido = (cabeceras: Record<string, string>) => new Request('https://x/api/mp/notificaciones/s?data.id=777', { method: 'POST', headers: cabeceras });
 
-test('firmaValida: acepta la firma calculada con el secreto y rechaza otra, sin cabecera o sin secreto', async () => {
+test('causaFirma: null con la firma calculada con el secreto; si no, dice qué parte falló', async () => {
   const ts = '1704908010';
   const v1 = await firmar('secreto-de-prueba', '777', 'req-1', ts);
   const bien = { 'x-signature': `ts=${ts},v1=${v1}`, 'x-request-id': 'req-1' };
-  assert.equal(await firmaValida(env, pedido(bien), '777'), true);
+  assert.equal(await causaFirma(env, pedido(bien), '777'), null);
   // Otro data.id, otro request-id, otro ts, otro secreto, hash alterado o truncado.
-  assert.equal(await firmaValida(env, pedido(bien), '778'), false);
-  assert.equal(await firmaValida(env, pedido({ ...bien, 'x-request-id': 'req-2' }), '777'), false);
-  assert.equal(await firmaValida(env, pedido({ ...bien, 'x-signature': `ts=1704908011,v1=${v1}` }), '777'), false);
-  assert.equal(await firmaValida({ ...env, MP_FIRMA_SECRETA: 'otro' } as Env, pedido(bien), '777'), false);
-  assert.equal(await firmaValida(env, pedido({ ...bien, 'x-signature': `ts=${ts},v1=${'0'.repeat(64)}` }), '777'), false);
-  assert.equal(await firmaValida(env, pedido({ ...bien, 'x-signature': `ts=${ts},v1=${v1.slice(0, 62)}` }), '777'), false);
-  // Sin secreto, sin cabeceras, mal formada, sin x-request-id.
-  assert.equal(await firmaValida({ ...env, MP_FIRMA_SECRETA: undefined } as Env, pedido(bien), '777'), false);
-  assert.equal(await firmaValida(env, pedido({ 'x-request-id': 'req-1' }), '777'), false);
-  assert.equal(await firmaValida(env, pedido({ 'x-signature': 'basura', 'x-request-id': 'req-1' }), '777'), false);
-  assert.equal(await firmaValida(env, pedido({ 'x-signature': `v1=${v1}`, 'x-request-id': 'req-1' }), '777'), false);
-  assert.equal(await firmaValida(env, pedido({ 'x-signature': bien['x-signature'] }), '777'), false);
+  assert.equal(await causaFirma(env, pedido(bien), '778'), 'no_coincide');
+  assert.equal(await causaFirma(env, pedido({ ...bien, 'x-request-id': 'req-2' }), '777'), 'no_coincide');
+  assert.equal(await causaFirma(env, pedido({ ...bien, 'x-signature': `ts=1704908011,v1=${v1}` }), '777'), 'no_coincide');
+  assert.equal(await causaFirma({ ...env, MP_FIRMA_SECRETA: 'otro' } as Env, pedido(bien), '777'), 'no_coincide');
+  assert.equal(await causaFirma(env, pedido({ ...bien, 'x-signature': `ts=${ts},v1=${'0'.repeat(64)}` }), '777'), 'no_coincide');
+  assert.equal(await causaFirma(env, pedido({ ...bien, 'x-signature': `ts=${ts},v1=${v1.slice(0, 62)}` }), '777'), 'no_coincide');
+  // Sin secreto o mal formada: tampoco pasa.
+  assert.equal(await causaFirma({ ...env, MP_FIRMA_SECRETA: undefined } as Env, pedido(bien), '777'), 'no_coincide');
+  assert.equal(await causaFirma(env, pedido({ 'x-signature': 'basura', 'x-request-id': 'req-1' }), '777'), 'no_coincide');
+  assert.equal(await causaFirma(env, pedido({ 'x-signature': `v1=${v1}`, 'x-request-id': 'req-1' }), '777'), 'no_coincide');
+  // Lo que falta, por su nombre. Sin ninguna de las dos cabeceras manda la firma.
+  assert.equal(await causaFirma(env, pedido({ 'x-request-id': 'req-1' }), '777'), 'falta_x_signature');
+  assert.equal(await causaFirma(env, pedido({}), '777'), 'falta_x_signature');
+  assert.equal(await causaFirma(env, pedido({ 'x-signature': bien['x-signature'] }), '777'), 'falta_x_request_id');
+  assert.equal(await causaFirma(env, pedido(bien), ''), 'falta_id');
+  // Un aviso sin id pero bien firmado pasa la firma, igual que antes (#1118): la ruta lo acusa sin hacer nada.
+  assert.equal(await causaFirma(env, pedido({ ...bien, 'x-signature': `ts=${ts},v1=${await firmar('secreto-de-prueba', '', 'req-1', ts)}` }), ''), null);
 });

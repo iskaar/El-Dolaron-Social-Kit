@@ -4,7 +4,7 @@
  * `pagos_en_linea` (migración 099). Sin los tres secretos de Mercado Pago todo responde 404 (R18).
  * El log nunca lleva teléfono, correo ni dirección del cliente.
  */
-import { mpActivo, crearPreferencia, leerPago, reembolsar, firmaValida, pagosAprobados } from './mercadopago.ts';
+import { mpActivo, crearPreferencia, leerPago, reembolsar, causaFirma, pagosAprobados } from './mercadopago.ts';
 import { CORREO_VALIDO, correoACliente } from './correo-cliente.ts';
 import { crearPedidoEnLinea, cancelarEnLinea, telefonoDe, ventaDePaquete, pedidoPor, devolverApartado, VENDEDORA_EN_LINEA } from './pedidos.ts';
 import { avisarSeparar, nombreTienda } from './avisos-pedidos.ts';
@@ -309,7 +309,12 @@ export async function recibirAvisoMP(ruta: string, request: Request, env: Env, c
   if (searchParams.has('topic') && !searchParams.has('data.id')) return json({ ok: true });
   const cuerpo = await request.json().catch(() => null) as { type?: unknown; data?: { id?: unknown } } | null;
   const id = searchParams.get('data.id') ?? String(cuerpo?.data?.id ?? '');
-  if (!await firmaValida(env, request, id)) return json({ error: 'Firma inválida.' }, 401);
+  const causa = await causaFirma(env, request, id);
+  if (causa) {
+    // Solo la causa: ni la firma, ni la clave, ni el id, ni la ruta (que es secreta), ni datos del cliente.
+    console.warn(JSON.stringify({ mensaje: 'aviso de Mercado Pago rechazado', causa }));
+    return json({ error: 'Firma inválida.' }, 401);
+  }
   if (!id || (searchParams.get('type') ?? cuerpo?.type) !== 'payment') return json({ ok: true });
   if (await procesarPago(env, ctx, id) === 'reintentar') return json({ error: 'No se pudo procesar. Reintenta.' }, 500);
   return json({ ok: true });
