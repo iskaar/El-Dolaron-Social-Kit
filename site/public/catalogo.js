@@ -246,7 +246,8 @@
   // Carrito (Issue #681, C2 de #643). COPIA DELIBERADA de app/public/carrito.js (el sitio no importa de app/): misma clave, mismo tope
   // de 10 piezas, mismos códigos ED-… y misma revisión contra GET /api/catalogo?codigo=. tools/check_site_catalogo.cjs vigila que sigan iguales.
   // ponytail: el carrito vive en el localStorage de ESTE navegador, sin cuenta ni sincronía entre dispositivos y aparte del del portal;
-  // «Comprar ya» y «Apartar todo» pasan las piezas al portal por la URL y allá se revisa todo de nuevo (precio, existencia y sesión).
+  // «Comprar ya» y «Comprar o apartar» pasan las piezas al portal por la URL (o, con el interruptor de #1316, abren la hoja de compra
+  // aquí mismo); en los dos casos el servidor revisa todo de nuevo (precio, existencia y sesión).
   const TOPE_CARRITO = 10;
   const CLAVE_CARRITO = "carrito-dolaron";
   const PORTAL = "https://dolarones.eldolaron.com";
@@ -756,8 +757,32 @@
   }
   // «lo_quiero» sigue siendo el evento de «abrió WhatsApp desde la ficha»: la métrica de #651 no cambia de nombre.
   if (botonDudas) botonDudas.addEventListener("click", () => { if (actual) evento("lo_quiero", actual.codigo); });   // el enlace lo abre el navegador
+  // ---- Compra con tarjeta sin salir del sitio (#1316) ----
+  // compra.js no viaja en la carga inicial: se pide al abrir la ficha o el carrito. `hojaCompra`: undefined = aún no se sabe; null = aquí no se
+  // compra (interruptor apagado o no contestó; un fallo se reintenta la siguiente vez) y los enlaces al portal funcionan como siempre.
+  let hojaCompra, preparando = null, seccionPorPagar = null;
+  const porPagar = () => seccionPorPagar || (seccionPorPagar = import("./pedidos-por-pagar.js").then((m) => m.iniciarPorPagar()).catch(() => { seccionPorPagar = null; }));
+  function prepararCompra() {
+    if (!preparando) {
+      hojaCompra = undefined;
+      preparando = import("./compra.js").then((m) => m.preparar({ quitar: quitarDelCarrito, portal: urlPortal, porPagar }))
+        .then((c) => (hojaCompra = c), () => { preparando = null; return (hojaCompra = null); });
+    }
+    return preparando;
+  }
+  // El href del portal sigue puesto: sin interceptar (sin compra aquí, o Ctrl/Cmd para otra pestaña) el enlace hace lo de siempre.
+  function comprarAqui(ev, piezas, origen) {
+    if (!ev || !piezas.length || hojaCompra === null || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+    ev.preventDefault();
+    if (hojaCompra) { hojaCompra.abrir(piezas, origen); return; }
+    const href = urlPortal(piezas.map((p) => p.codigo)), hoja = ev.currentTarget.closest("dialog");
+    prepararCompra().then((c) => {
+      if (hoja && !hoja.open) return;   // se arrepintió mientras llegaba la respuesta
+      if (c) c.abrir(piezas, origen); else location.href = href;
+    });
+  }
   // «Comprar ya» es un enlace al portal con la pieza en la URL; el evento sale antes de que cambie la página.
-  if (botonComprar) botonComprar.addEventListener("click", () => { if (actual) evento("comprar_ya", actual.codigo); });
+  if (botonComprar) botonComprar.addEventListener("click", (ev) => { if (actual) { evento("comprar_ya", actual.codigo); comprarAqui(ev, [actual], "comprar_ya"); } });
   if (botonCompartir) botonCompartir.addEventListener("click", compartir);
 
   // ---- Carrito: lista de códigos en este navegador, botón «Carrito (n)» y hoja con las piezas ----
@@ -864,6 +889,8 @@
   if (porId("recibo-deshacer")) porId("recibo-deshacer").addEventListener("click", deshacer);
 
   guardarCarrito();
+  // Quien vuelve de Mercado Pago sin pagar ve sus «Pedidos por pagar» (#1316); sin ninguno guardado no se pide nada.
+  try { if (localStorage.getItem("pedidos-por-pagar")) porPagar(); } catch {}
   // Otra pestaña cambió el carrito: esta lo recoge.
   if (typeof addEventListener === "function") addEventListener("storage", (e) => {
     if (e.key !== CLAVE_CARRITO) return;
@@ -955,7 +982,7 @@
           ? `Te faltan ${precio(ENVIO_GRATIS_DESDE - suma)} para envío nacional gratis.`
           : "¡Tienes envío nacional gratis!";
     }
-    // «Apartar todo» lleva al portal solo las piezas que siguen disponibles, y no sin haberlas podido revisar.
+    // «Comprar o apartar» lleva solo las piezas que siguen disponibles, y no sin haberlas podido revisar.
     const puede = disponibles.length > 0 && fallaron.length === 0;
     cartApartar.hidden = !puede;
     if (puede) cartApartar.href = urlPortal(disponibles.map((p) => p.codigo));
@@ -1046,8 +1073,19 @@
     if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") document.dispatchEvent(new CustomEvent("dolaron:hoja", { detail: { id } }));
   }
 
+  // Lo que se fue a Mercado Pago o resultó vendido sale del carrito (memoria, localStorage, contadores y la hoja si está abierta).
+  function quitarDelCarrito(codigos) {
+    const queda = (c) => !codigos.includes(c);
+    carrito = carrito.filter(queda);
+    revision = { disponibles: revision.disponibles.filter((p) => queda(p.codigo)), vendidas: revision.vendidas.filter(queda), fallaron: revision.fallaron.filter(queda) };
+    guardarCarrito();
+    if (cartDialog && cartDialog.open) pintarCarrito();
+    pintarBotonCarrito();
+  }
+
   async function abrirCarrito(disparador) {
     if (!cartDialog) return;
+    prepararCompra();
     const quien = origenDe(disparador);
     ocultarRecibo();
     cerrarOtras(cartDialog);
@@ -1077,7 +1115,10 @@
     for (const disparador of docAll("[data-open-cart]")) {
       if (disparador !== carritoBoton) disparador.addEventListener("click", () => abrirCarrito(disparador.closest(".recibo") ? botonRecibo || disparador : disparador));   // el recibo se va: el foco vuelve a la tarjeta
     }
-    cartApartar.addEventListener("click", () => { for (const p of revision.disponibles) evento("carrito_apartar", p.codigo); });   // el enlace al portal lo abre el navegador
+    cartApartar.addEventListener("click", (ev) => {
+      for (const p of revision.disponibles) evento("carrito_apartar", p.codigo);
+      comprarAqui(ev, revision.disponibles, "carrito");
+    });
     for (const cerrar of cartDialog.querySelectorAll(".cart-close")) cerrar.addEventListener("click", () => cartDialog.close());
     cartDialog.addEventListener("click", (ev) => { if (ev.target === cartDialog) cartDialog.close(); });
     // Las que ya se vendieron se avisaron una vez: al cerrar salen del carrito.
@@ -1166,6 +1207,7 @@
   }
   function abrirVisor(pieza, disparador, img) {
     if (!dialog) return;
+    prepararCompra();
     if (dialog.open && typeof dialog.closest === "function") { cambiarFicha(pieza, 1); return; }   // desde «Más de…»
     focoAnterior = origenDe(disparador);
     ocultarRecibo();

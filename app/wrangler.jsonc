@@ -47,6 +47,9 @@
     "BASES_APROBADAS_VERSION": "2026-12-v14",
     "PROMOCION_INICIO": "2026-10-05T17:00:00Z",
     "VALES_ABIERTOS": "si",
+    // Compra con tarjeta sin salir de eldolaron.com (Issue #1316). Para apagarla: comentar esta linea y desplegar; el sitio vuelve a mandar
+    // al portal y los tickets ya abiertos en eldolaron.com/pedido/<clave> siguen funcionando. Solo aqui, no en el sandbox.
+    "COMPRA_EN_SITIO": "si",
     // Promo de inauguracion (Issue #487): se enciende con PROMO_DESDE, PROMO_HASTA y PROMO_CUPO (ver descuentos.ts).
     // La del 24-25/10 ya vencio; se quitaron las variables el 27/10 a pedido de Isaac.
     // Conteo de alto valor (Issue #219): piezas en existencia con precio >= este monto, en centavos.

@@ -180,6 +180,27 @@ def check_mayoreo_page(errors):
         errors.append("mayoreo: noindex and sitemap.xml must change together")
 
 
+def check_ticket_page(errors):
+    """Issue #1316: /pedido/<clave> (site/src/worker.mjs) sirve pedido.html: rutas absolutas, sin índice, Referer ni terceros."""
+    html = (PUBLIC / "pedido.html").read_text(encoding="utf-8")
+    page = Page()
+    page.feed(html)
+    if page.language not in {"es", "es-MX"}:
+        errors.append("pedido: expected Spanish lang")
+    for meta in ('name="robots" content="noindex"', 'name="referrer" content="no-referrer"'):
+        if meta not in html:
+            errors.append(f"pedido: missing <meta {meta}>")
+    for reference in page.references:
+        if reference.startswith("#"):
+            continue
+        if not reference.startswith("/") or reference.startswith("//"):
+            errors.append(f"pedido: reference must be a same-site absolute path: {reference}")
+        elif reference != "/" and not (PUBLIC / unquote(urlsplit(reference).path.lstrip("/"))).is_file():
+            errors.append(f"pedido: missing local reference {reference}")
+    if "https://eldolaron.com/pedido" in (PUBLIC / "sitemap.xml").read_text(encoding="utf-8"):
+        errors.append("pedido must not be in sitemap.xml")
+
+
 def main():
     page = Page()
     page.feed((PUBLIC / "index.html").read_text(encoding="utf-8"))
@@ -193,6 +214,7 @@ def main():
         errors.append("Expected Spanish lang and exactly one h1")
     if re.search(r"\[[^\]]+\]", "".join(page.text)):
         errors.append("Unfilled bracket placeholder in page text")
+    check_ticket_page(errors)
     for reference in page.references:
         url = urlsplit(reference)
         if not url.scheme and not url.netloc:
@@ -201,7 +223,13 @@ def main():
                 errors.append(f"Reference escapes public directory: {reference}")
             elif url.path and not path.is_file():
                 errors.append(f"Missing local reference: {reference}")
-            if url.fragment and url.fragment not in page.ids:
+            # Con ruta, el ancla es de la otra página (#1316: el aviso de privacidad de las compras en línea).
+            ids = page.ids
+            if url.path and path.is_file() and path.suffix == ".html":
+                destino = Page()
+                destino.feed(path.read_text(encoding="utf-8"))
+                ids = destino.ids
+            if url.fragment and url.fragment not in ids:
                 errors.append(f"Missing fragment: {reference}")
     for link in EXPECTED_LINKS - set(page.references):
         errors.append(f"Missing expected link: {link}")

@@ -16,7 +16,7 @@ La mercancía manda. Si algo compite con la foto o con el precio, sobra.
 
 | Token | Valor | Trabajo |
 | --- | --- | --- |
-| `--navy` | `#16366B` | Leer y actuar: texto y botón principal de cada vista («Comprar ya», «Apartar todo», «Ver N piezas») |
+| `--navy` | `#16366B` | Leer y actuar: texto y botón principal de cada vista («Comprar ya», «Comprar o apartar», «Ver N piezas») |
 | `--navy-deep` | `#0D2247` | Franja superior, «Explorar», recibo, cartel de promo y texto sobre amarillo |
 | `--yellow` | `#FFD447` | Comprar y Dolarones: «Agregar», presupuestos, cartel de $100, saldo y monedero |
 | `--red-text` | `#B3141B` | Ahorro y avisos, en texto. Nunca sobre azul (contraste 2.4:1) |
@@ -60,6 +60,10 @@ Variantes de una tinta (negro, blanco, azul), tamaños mínimos, protección y u
 - **Ficha** (`#piece-dialog`): recorte sobre su tono con «Ver foto completa», precio, «Para apartar pagas…», «Entrega estimada» (`entregas()`) y Dolarones que ganas.
   «Agregar al carrito» a la izquierda y «Comprar ya» a la derecha, siempre a la vista.
 - **Hojas** (`.sheet-dialog`): suben desde abajo en celular y salen al centro en escritorio. Atrás cierra la hoja abierta (`hojas.js`).
+- **Tu pedido** (`#apartar-dialogo`, #1316): la hoja de compra con tarjeta, encima de la ficha o del carrito. Piezas, total, cómo la recibe y un botón azul fijo
+  abajo («Pagar $X con tarjeta»); después los datos, donde el botón va al final para no tapar el campo que se está llenando. Cada error va bajo su campo.
+- **Pedidos por pagar** (`#por-pagar`): entre la cabecera y el carrusel, solo si este navegador tiene un pedido sin pagar: «Pagar» y «Cancelar».
+- **Ticket** (`pedido.html`, `/pedido/<clave>`): cabecera y pie de las páginas secundarias, estado, QR grande sobre blanco cuando está listo y las piezas. Sin analítica.
 - **Promos** (`#promos-drawer`): lo pinta `pintarPromos()` a partir de las filas `.promo-row` de `.promo-ledger`. Sin una fila vigente no hay franja, cartel ni botón.
 - **Dolarones** (Isaac, 22/12/2026: más presentes): acceso amarillo en la cabecera, lo que gana cada pieza en la ficha y el carrito (`.gana-dolarones`) y el
   monedero después del catálogo.

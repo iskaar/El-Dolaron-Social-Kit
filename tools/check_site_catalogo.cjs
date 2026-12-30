@@ -188,7 +188,7 @@ assert.equal(busquedaConFiltros("?tienda=soledad&mitad=1&ultima=1&api=x", { ...f
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
-const fuente = readFileSync(join(__dirname, "../site/public/catalogo.js"), "utf8");
+let fuente = readFileSync(join(__dirname, "../site/public/catalogo.js"), "utf8");
 class Nodo {
   constructor() { this.children = []; this.listeners = {}; this.attrs = {}; this.hidden = false; this.textContent = ""; this.value = ""; this.open = false; this.focused = false; this.style = {}; this.inert = false; this.classes = new Set(); this.classList = { add: (v) => this.classes.add(v), remove: (v) => this.classes.delete(v) }; }
   append(...xs) { this.children.push(...xs); }
@@ -916,5 +916,46 @@ const tick = () => new Promise((r) => setImmediate(r));
     return { ok: true, json: async () => ({ piezas: c === "ED-1" ? [{ codigo: "ED-1", nombre: "A", precio: 100 }] : [] }) };
   };
   assert.deepEqual(await piezasDe(["ED-1", "ED-2", "ED-3", "ED-4"], "https://dolarones.eldolaron.com", pedirFalso), await portal.piezasDe(["ED-1", "ED-2", "ED-3", "ED-4"], pedirFalso));
+  // Compra con tarjeta (#1316): compra.js es un módulo (import()); aquí se sustituye su carga para ver los clics con y sin interruptor.
+  {
+    const original = fuente;
+    fuente = fuente.replace('import("./compra.js")', "cargarCompra()");
+    assert.notEqual(fuente, original);
+    const abiertas = [], pieza = { nombre: "Taza", codigo: "ED-6", precio: 4000, foto: "https://x/t.jpg" };
+    const probar = async (preparar) => {
+      const destino = { search: "" };
+      const s = pagina(async () => ({ ok: true, json: async () => ({ piezas: [pieza], total: 1, hay_mas: false, siguiente: null }) }),
+        { contexto: { cargarCompra: async () => ({ preparar }), location: destino } });
+      await tick();
+      s.partes[".catalog-grid"].children[0].listeners.click();   // abre la ficha: empieza a preparar
+      const tocar = (mas = {}) => {
+        const ev = { button: 0, frenado: false, preventDefault() { this.frenado = true; }, currentTarget: { closest: () => s.partes[".piece-dialog"] }, ...mas };
+        s.partes[".ficha-comprar"].listeners.click(ev);
+        return ev;
+      };
+      return { s, tocar, destino };
+    };
+    const abrir = { abrir: (piezas, origen) => abiertas.push([piezas.map((p) => p.codigo), origen]) };
+    let a = await probar(async () => abrir);
+    await tick();
+    assert.equal(a.tocar({ ctrlKey: true }).frenado, false);   // otra pestaña: el enlace de siempre
+    assert.equal(a.tocar().frenado, true);
+    assert.equal(JSON.stringify(abiertas), '[[["ED-6"],"comprar_ya"]]');   // los arreglos vienen del contexto de la página
+    a = await probar(async () => null);   // interruptor apagado
+    await tick();
+    assert.equal(a.tocar().frenado, false);
+    a = await probar(async () => { throw new Error("red"); });   // no contestó: enlace de siempre, y se reintenta al abrir otra vez
+    await tick();
+    assert.equal(a.tocar().frenado, false);
+    let soltar;
+    a = await probar(() => new Promise((r) => { soltar = r; }));   // todavía en camino: espera y va al portal
+    assert.equal(a.tocar().frenado, true);
+    await tick();
+    soltar(null);
+    await tick();
+    assert.equal(a.destino.href, "https://dolarones.eldolaron.com/?carrito=ED-6");
+    fuente = original;
+  }
+
   console.log("Validated catalog prices in centavos, WhatsApp text, development-only API override, search, ficha (Comprar ya, Agregar al carrito, ¿Dudas?), carrito (hoja, revisión, ?carrito= del portal), cards (Lo quiero button, stamp only with ultima), retry, size and timeout, carousel picks (duo, $100, half price), promo on/off, bounded store search, card add with undo and full cart");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
