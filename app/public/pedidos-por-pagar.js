@@ -6,6 +6,7 @@
 // ruta al ir a Mercado Pago y compara piezas antes de comprar) y la sección #por-pagar del portal. La clave es la credencial del ticket: va solo
 // en la ruta de la API (nunca en un texto visible) y todo lo que viene del servidor se pinta con textContent.
 import { pesos } from './vender.js';
+import { API_PORTAL } from './origen-compra.js';
 
 /** La forma de la ruta de un ticket (la clave son 43 caracteres base64url): lo guardado que no la tenga ni se consulta ni se abre. */
 export const TICKET_RUTA = /^\/pedido\/[A-Za-z0-9_-]{43}$/;
@@ -55,7 +56,7 @@ const claveDe = (ruta) => ruta.slice('/pedido/'.length);
  */
 export async function consultarRuta(ruta) {
   try {
-    const r = await fetch(`/api/en-linea/ticket/${claveDe(ruta)}`, { cache: 'no-store', headers: { accept: 'application/json' } });
+    const r = await fetch(`${API_PORTAL}/api/en-linea/ticket/${claveDe(ruta)}`, { cache: 'no-store', headers: { accept: 'application/json' } });
     if (r.status === 404) { quitarRuta(ruta); return { ruta, estado: 'fuera' }; }
     if (!r.ok) return { ruta, estado: 'sin_respuesta' };
     const ticket = await r.json();
@@ -69,7 +70,7 @@ export const consultarPendientes = () => Promise.all(rutasGuardadas().map(consul
 
 /** `POST /api/en-linea/ticket/<clave>/cancelar` → `{ estado, ... }`: el ticket como quedó y, si no se pudo cancelar, `error`. Con TypeError (sin red) lanza. */
 export async function cancelarRuta(ruta) {
-  const r = await fetch(`/api/en-linea/ticket/${claveDe(ruta)}/cancelar`, { method: 'POST', cache: 'no-store', headers: { accept: 'application/json' } });
+  const r = await fetch(`${API_PORTAL}/api/en-linea/ticket/${claveDe(ruta)}/cancelar`, { method: 'POST', cache: 'no-store', headers: { accept: 'application/json' } });
   const cuerpo = await r.json().catch(() => ({}));
   return { status: r.status, cuerpo };
 }
