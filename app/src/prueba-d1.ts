@@ -19,10 +19,12 @@ export async function codigoPrueba(db: DatabaseSync, clienteId: string, maximo =
   const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codigo))).toString('hex');
   db.prepare('update clientes set auth_uid = coalesce(auth_uid, ?) where id = ?').run('prueba-' + clienteId, clienteId);
   const uid = db.prepare('select auth_uid from clientes where id = ?').get(clienteId)!.auth_uid;
+  // El canje compara el vencimiento también con el reloj de SQLite, que `mock.timers` no mueve: el código vive 5 minutos desde el más tarde de los dos.
+  const relojSqlite = Date.parse(db.prepare(`select strftime('%Y-%m-%dT%H:%M:%fZ', 'now') as t`).get()!.t as string);
   db.prepare(`insert into codigos_cliente (cliente_id, token_hash, auth_uid, maximo, creado_en, expira_en, venta_id)
     values (?, ?, ?, ?, ?, ?, '') on conflict(cliente_id) do update set token_hash=excluded.token_hash,
     maximo=excluded.maximo, creado_en=excluded.creado_en, expira_en=excluded.expira_en, venta_id=''`)
-    .run(clienteId, hash, uid, maximo, new Date().toISOString(), new Date(Date.now() + 300_000).toISOString());
+    .run(clienteId, hash, uid, maximo, new Date().toISOString(), new Date(Math.max(Date.now(), relojSqlite) + 300_000).toISOString());
   return codigo;
 }
 
