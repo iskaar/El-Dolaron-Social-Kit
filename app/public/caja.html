@@ -533,6 +533,13 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
         <div class="socio-fila">
           <input id="cupon-importe" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="Dolarones (1 D = $1)" style="min-width:0;flex:1">
           <input id="cupon-motivo" maxlength="200" placeholder="Motivo (obligatorio)" autocomplete="off" style="min-width:0;flex:2"></div>
+        <div class="socio-fila">
+          <select id="cupon-tienda" aria-label="Dónde vale el cupón" style="min-width:0;flex:1">
+            <option value="">Vale en todas las tiendas</option>
+            <option value="soledad">Solo en Soledad</option>
+            <option value="salk">Solo en Avenida Salk</option>
+            <option value="romero">Solo en Coronel Romero</option></select>
+          <label style="display:flex;align-items:center;gap:6px;min-width:0;flex:1"><input id="cupon-una-compra" type="checkbox"> Se usa completo en una sola compra</label></div>
         <button id="pedir-cupon" type="button">Pedir cupón a gerencia</button>
         <details style="margin-top:6px">
           <summary>O emitirlo aquí con PIN de gerencia</summary>
@@ -819,7 +826,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
 </dialog>
 <script type="module">
 import { CATEGORIAS_GASTO } from '/categorias.js';
-import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAlcanza, mixtoValido, montosRapidos, montoTransferidoRazonable, dolaronesGanados, pagoConDolarones, conflictoSocioVale, MINIMO_REGALO, descuentoDe, TOPE_DESCUENTO, TOPE_DESCUENTO_CAJERO, TICKET_VIGENTE_MS, huellaTicket, DENOMINACIONES, contadoDe, promoInauguracion, letreroPromo, desfaseReloj, anticipoDePedido, transferenciaDe, CLAVE_DESDE, BANCOS, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin,
+import { totales, agregarYMarcar, ordenEnPantalla, leerMultiplicador, efectivoAlcanza, mixtoValido, montosRapidos, montoTransferidoRazonable, dolaronesGanados, pagoConDolarones, textoCuponAMedias, conflictoSocioVale, MINIMO_REGALO, descuentoDe, TOPE_DESCUENTO, TOPE_DESCUENTO_CAJERO, TICKET_VIGENTE_MS, huellaTicket, DENOMINACIONES, contadoDe, promoInauguracion, letreroPromo, desfaseReloj, anticipoDePedido, transferenciaDe, CLAVE_DESDE, BANCOS, debePreguntarSocio, guiaVale, precioBuenFin, letreroBuenFin,
   esBusquedaPorTexto, avisoExistencia, avisoDondeHay, moverSugerencia, cancelarPideConfirmar, nVentas, avisoCorteSinEnviar, gastoRequiereDueno, pesosExactos, centavosDeTexto, alertaConteo,
   MOTIVOS_EN_MANO, SIN_RED_EN_MANO, puedeVenderEnMano, esGenerico, LIBRE_ID, LIBRE_PRECIO_MIN, LIBRE_PRECIO_MAX, descripcionLibre, resumenAvisos, cobroEnDuda, cobroSinCuerpo, botonDeCobro, codigosDeCuerpo, codigosDeVenta, cuerpoSinCodigos, fotoDeVenta, ventaRecuperada, pedidoPideSocio,
   hayCajaMayoreo, renglonDeCaja, folioDeCajaQr, CAJA_MAYOREO_SOLA, CAJA_MAYOREO_APARTE, SIN_RED_CAJA_MAYOREO, CAJA_MAYOREO_SIN_DOLARONES,
@@ -1552,16 +1559,19 @@ function pintar() {
   const textoPapel = valesCargados.length
     ? `${valesCargados.length > 1 ? `${valesCargados.length} ${conSocio ? 'cupones' : 'vales impresos'}` : conSocio ? 'Cupón' : 'Vale impreso'}: ${dolares(pago.enTicket)}.`
       + ` ${valesCargados.length > 1 ? 'El más próximo vence' : 'Vence'} ${new Date(pago.vence).toLocaleString('es-MX')}.`
+      + (pago.aMedias ? ` ${textoCuponAMedias(pago.aMedias, t.total)}`
+        : valesCargados.some((v) => v.una_compra) ? ' Se usa completo en una sola compra.' : '')
       + (conSocio ? ' Escanea otro cupón para sumarlo.' : ' Escanea otro vale para sumarlo.')
     : '';
   const textoCuenta = !socio || socio.vale ? ''
     : codigoSocio
     ? `El cliente autorizó hasta ${dolares(socio.maximo)}. Su código vence a las ${new Date(socio.expira_en).toLocaleTimeString('es-MX')}.`
-      + (!autorizado ? ' Pide otro código o reduce los D solicitados.' : '')
+      + (!autorizado && !pago.aMedias ? ' Pide otro código o reduce los D solicitados.' : '')
     : (valesCargados.length ? 'Para gastar de su cuenta, escanea el código que el cliente genera en su portal.'
       : 'Para gastar, escanea el código que el cliente genera en su cuenta.')
       + (whatsappCodigo ? ' Si no puede entrar, mándale uno por WhatsApp.' : '');
   $('codigo-autorizacion').textContent = [textoPapel, textoCuenta].filter(Boolean).join(' ') || 'Para gastar, escanea el código que el cliente genera en su cuenta.';
+  $('codigo-autorizacion').style.color = pago.aMedias ? '#D72B32' : '';
   $('regla-regalo').hidden = !socio?.regalo_disponible;
   $('regla-regalo').textContent = socio?.regalo_disponible
     ? `${dolares(socio.regalo_disponible)} de apertura: ticket mínimo de ${pesos(MINIMO_REGALO)} MXN antes de descontar Dolarones. Puedes usar ${dolares(Math.min(canjeable, t.total))} en este ticket.`
@@ -2261,7 +2271,7 @@ async function buscarSocio({ silencioso = false } = {}) {   // silencioso (#1009
         quitarSocio();
         valesCargados = cupones;
       }
-      if (esVale) valesCargados.push({ codigo:q, disponible:cuerpo.disponible, expira_en:cuerpo.expira_en, completo:cuerpo.completo, origen:cuerpo.origen });
+      if (esVale) valesCargados.push({ codigo:q, disponible:cuerpo.disponible, expira_en:cuerpo.expira_en, completo:cuerpo.completo, origen:cuerpo.origen, una_compra:!!cuerpo.una_compra });
       if (cambiaSocio) {
         socio = valesCargados.length > 1 ? sumaDeVales(valesCargados) : cuerpo;
         codigoSocio = valesCargados[0].codigo;
@@ -2443,10 +2453,12 @@ function preguntarDolarones() {
   if (!(disponible > 0)) return;
   const usable = total ? maximo : papel + cuenta;
   if (!usable) return;
+  const { aMedias } = pagoConDolarones({ socio, vales: valesCargados, codigoSocio, total, usados: total ? maximo : 1 });
   $('dlg-texto').textContent = `El cliente tiene ${dolares(disponible)} disponibles${papel && cuenta ? ` (${dolares(papel)} en vales impresos y el resto en su cuenta)` : ''}.`
     + (total
       ? (usable < disponible ? ` En este ticket puede usar ${dolares(usable)}.` : '')
-      : ' Aún no hay piezas en el ticket: si los usas todos, se aplicarán hasta cubrir el total al escanearlas.');
+      : ' Aún no hay piezas en el ticket: si los usas todos, se aplicarán hasta cubrir el total al escanearlas.')
+    + (aMedias ? ` ${textoCuponAMedias(aMedias, total)}` : '');   // #1339
   $('dlg-todos').textContent = `Usar todos (${dolares(usable)})`;
   $('dlg-dolarones').showModal();
   $('dlg-todos').focus();
@@ -2478,7 +2490,7 @@ async function cobrarConDolarones(venta, t, boton = 'el mismo botón de cobro', 
   // Papel primero y la cuenta pone el resto, solo con su código (#927). El servidor hace su propio reparto: esto solo evita salir con lo que sabe que no pasa.
   const pago = pagoConDolarones({ socio, vales: valesCargados, codigoSocio, total: t.total, usados: venta.dolarones, ahora: incierto ? 0 : Date.now() });
   if (!pago.autorizado) {
-    $('aviso').textContent = 'El cliente debe autorizar este importe y mostrar un código vigente desde su cuenta.';
+    $('aviso').textContent = pago.aMedias ? textoCuponAMedias(pago.aMedias, t.total) : 'El cliente debe autorizar este importe y mostrar un código vigente desde su cuenta.';
     $('aviso').style.color = '#D72B32';
     return false;
   }
@@ -2773,6 +2785,9 @@ async function cobrar(forma) {
     $('codigo').focus();
     return;
   }
+  // #1339: antes de cobrar en la terminal; el servidor lo vuelve a revisar.
+  const aMedias = previo?.cuerpo ? null : pagoConDolarones({ socio, vales: valesCargados, total: t.total, usados }).aMedias;
+  if (aMedias) return avisoRojo(textoCuponAMedias(aMedias, t.total));
   // El botón solo existe con todo cubierto; con dinero por cobrar hay que elegir una forma.
   if (!previo?.cuerpo && sinDinero && t.aPagar !== 0) return avisoRojo('Todavía queda dinero por cobrar: toca «Efectivo», «Tarjeta» o «Transferencia».');
   // Efectivo exige el monto recibido (17/10, #260, #830): vacío ya no es «exacto». El foco se queda en #codigo: lo que escanee el lector
@@ -3311,7 +3326,12 @@ $('cupon-manual').addEventListener('toggle', async () => {
     $('cupon-aprobador').innerHTML = duenos.map((u) => `<option value="${escapar(u.correo)}">${escapar(u.nombre || u.correo)}</option>`).join('');
   } catch { $('cupon-aviso').textContent = 'Sin red: el cupón necesita conexión.'; }
 });
-for (const id of ['cupon-importe', 'cupon-motivo']) $(id).addEventListener('input', () => { idCuponManual = null; });
+for (const id of ['cupon-importe', 'cupon-motivo', 'cupon-tienda', 'cupon-una-compra']) $(id).addEventListener('input', () => { idCuponManual = null; });
+function limpiarCupon() {
+  idCuponManual = null;
+  for (const id of ['cupon-importe', 'cupon-motivo', 'cupon-tienda']) $(id).value = '';
+  $('cupon-una-compra').checked = false;
+}
 async function enviarCupon(solicitar) {
   const aviso = $('cupon-aviso');
   aviso.style.color = '#D72B32';
@@ -3326,12 +3346,11 @@ async function enviarCupon(solicitar) {
   aviso.textContent = '';
   try {
     const r = await fetch('/api/cupones', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ id: idCuponManual, importe: importe * 100, motivo, caja: cajaActual(), ...(solicitar ? { solicitar: true } : { aprobador: $('cupon-aprobador').value, pin }) }) });
+      body: JSON.stringify({ id: idCuponManual, importe: importe * 100, motivo, caja: cajaActual(),
+        solo_tienda: $('cupon-tienda').value, una_compra: $('cupon-una-compra').checked, ...(solicitar ? { solicitar: true } : { aprobador: $('cupon-aprobador').value, pin }) }) });
     const cuerpo = await r.json();
     if (r.status === 202) {   // #1241: pedido; al aprobarse se imprime solo (revisarDevoluciones)
-      idCuponManual = null;
-      $('cupon-importe').value = '';
-      $('cupon-motivo').value = '';
+      limpiarCupon();
       aviso.style.color = '#1f7a4d';
       aviso.textContent = 'Cupón pedido a gerencia. Puedes seguir cobrando: se imprime aquí cuando lo aprueben.';
       await revisarDevoluciones();
@@ -3343,9 +3362,7 @@ async function enviarCupon(solicitar) {
     const impreso = await imprimirVale(cuerpo.cupon);
     pintarImpresora();
     if (!impreso && !enPractica()) { aviso.textContent = 'El cupón quedó emitido pero no se imprimió: revisa la impresora y vuelve a tocar el botón (no se emite otro).'; return; }
-    idCuponManual = null;
-    $('cupon-importe').value = '';
-    $('cupon-motivo').value = '';
+    limpiarCupon();
     aviso.style.color = '#1f7a4d';
     aviso.textContent = impreso ? `Cupón de ${dolares(cuerpo.cupon.importe)} impreso. Vence en 30 días.` : `Cupón de ${dolares(cuerpo.cupon.importe)} emitido. ${MENSAJE_PRACTICA}`;
   } catch (error) {

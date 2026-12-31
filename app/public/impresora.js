@@ -255,6 +255,7 @@ export function codigoQrVale(codigo) {
   ]);
 }
 
+const TIENDAS_CUPON = { soledad: 'Soledad', salk: 'Avenida Salk', romero: 'Coronel Romero' };
 // Un cupón (Issue #330) no salió de una compra: no se pasa a una cuenta, así que va sin QR.
 const esCupon = (vale) => vale.origen === 'devolucion' || vale.origen === 'manual';
 
@@ -271,6 +272,8 @@ function partesVale(vale, titulo = 'VALE DOLARONES - SIN REGISTRO', conCodigo = 
     ...(qr && vale.restante === vale.importe
       ? [centrado('Escanea el QR con tu celular:'), centrado(vale.vence_en === FIN_DE_ANIO.vence ? 'registrate y guardalo en tu cuenta.' : 'registrate y recibe el doble en tu cuenta.')] : []),
     ...(vale.vence_en === FIN_DE_ANIO.vence ? [linea('Presenta este papel en enero para usarlo.')] : []),   // #1335
+    ...(vale.solo_tienda ? [linea(`Vale solo en la tienda ${TIENDAS_CUPON[vale.solo_tienda] ?? vale.solo_tienda}.`)] : []),   // #1339
+    ...(vale.una_compra ? [linea('Se usa completo en una sola compra.')] : []),
     linea('Conserva el papel. Copias comparten el saldo.'),
     linea('Solo en El Dolaron. No canjeable por efectivo.'),
   ];

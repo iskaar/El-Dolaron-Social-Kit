@@ -198,6 +198,7 @@ async function cargarCupones() {
         <div><b>${escapar(s.nombre || s.correo)}</b> pide un cupón de <b>${(s.importe / 100).toLocaleString('es-MX')} D</b>
           <span class="correo">${escapar(s.correo)} · pidió ${fecha(s.creado_en)}</span></div>
         <div>${escapar(s.tienda_nombre)} · ${escapar(s.caja)}</div>
+        ${s.condiciones ? `<div>${escapar(s.condiciones)}</div>` : ''}
         <div class="justificacion">${escapar(s.motivo)}</div>
         <div class="acciones">
           <button type="button" data-accion="aprobar-cupon">Aprobar</button>

@@ -664,10 +664,10 @@ export const ESCENARIOS = [
       'Toca el botón de cobro de cómo paga el cliente (o «Cobrar: ya está pagado» si no queda nada por pagar).',
     ],
     ojo: 'Un vale de compra no se junta con un socio en el mismo ticket; un cupón (de devolución o de gerencia) sí (mira la tarjeta del socio con cupón). El mismo vale no entra dos veces: «Ese vale ya está en el ticket.»',
-    si_no: 'Si dice «El vale cambió, venció o se agotó», escanéalo otra vez. Si dice «Vale no disponible», ese vale no se puede usar.',
+    si_no: 'Si dice «El vale cambió, venció o se agotó», escanéalo otra vez. Si dice «Vale no disponible», ese vale no se puede usar. Si dice «Este cupón solo vale en» otra tienda, el cliente lo usa allá. Si dice «se usa completo en una sola compra», agrega piezas hasta cubrirlo o quítalo del ticket: no se puede usar en partes.',
     ver: ['socio-con-cupon', 'socio-y-vale', 'reimprimir-vale'],
     pantalla: 'caja',
-    textos: ['Vale impreso', '¿Usar Dolarones?', 'Usar todos', 'Otra cantidad', 'Cobrar: ya está pagado', 'Ese vale ya está en el ticket.', ['srv-worker', 'El vale cambió, venció o se agotó'], ['srv-vales', 'Vale no disponible']],
+    textos: ['Vale impreso', '¿Usar Dolarones?', 'Usar todos', 'Otra cantidad', 'Cobrar: ya está pagado', 'Ese vale ya está en el ticket.', ['srv-worker', 'El vale cambió, venció o se agotó'], ['srv-vales', 'Vale no disponible'], ['srv-vales', 'Este cupón solo vale en'], ['venta', 'se usa completo en una sola compra']],
   },
   {
     id: 'socio-y-vale', categoria: 'socios', titulo: 'Sale «Socio y vale no se juntan»',
@@ -818,13 +818,14 @@ export const ESCENARIOS = [
     pasos: [
       'Abajo en el cobro abre «Más opciones» y luego «Cupón de Dolarones (lo autoriza gerencia)».',
       'Escribe cuántos Dolarones (hasta 200 D por cliente; más que eso, solo si gerencia lo aprueba) y el «Motivo (obligatorio)».',
+      'Si gerencia lo pide, elige en qué tienda vale (si no, «Vale en todas las tiendas») y marca «Se usa completo en una sola compra». Las dos cosas salen impresas en el cupón.',
       'Toca «Pedir cupón a gerencia». Puedes seguir cobrando mientras contesta.',
       'Cuando gerencia lo aprueba, el cupón se imprime solo en tu caja: entrégalo. Vence en 30 días.',
       'Si gerencia está ahí, abre «O emitirlo aquí con PIN de gerencia»: que elija su nombre, escriba su «PIN de gerencia» y toque «Emitir e imprimir cupón».',
     ],
     ojo: 'Si no se imprimió, vuelve a «Cupón de Dolarones (lo autoriza gerencia)» y toca «Imprimir cupón»: es el mismo, no se emite otro. Si ya no hace falta o gerencia va a poner su PIN, primero toca «Quitar solicitud». Una solicitud sin respuesta vence al terminar el día. Solo como disculpa por un error de la tienda (precio mal puesto, cobro equivocado, espera larga), siempre con el motivo escrito. Si se emitió con PIN y no se imprimió, dice «no se emite otro»: revisa la impresora y vuelve a tocar el botón. Necesita internet: «Sin red: el cupón necesita conexión.»',
     pantalla: 'caja',
-    textos: ['Más opciones', 'Cupón de Dolarones (lo autoriza gerencia)', 'Escribe de 1 a 10,000 Dolarones, sin centavos.', 'Motivo (obligatorio)', 'Pedir cupón a gerencia', 'O emitirlo aquí con PIN de gerencia', 'PIN de gerencia', 'Emitir e imprimir cupón', 'Imprimir cupón', 'Quitar solicitud', 'Vence en 30 días', 'no se emite otro', 'Sin red: el cupón necesita conexión.'],
+    textos: ['Más opciones', 'Cupón de Dolarones (lo autoriza gerencia)', 'Escribe de 1 a 10,000 Dolarones, sin centavos.', 'Motivo (obligatorio)', 'Pedir cupón a gerencia', 'O emitirlo aquí con PIN de gerencia', 'PIN de gerencia', 'Emitir e imprimir cupón', 'Imprimir cupón', 'Quitar solicitud', 'Vence en 30 días', 'no se emite otro', 'Sin red: el cupón necesita conexión.', 'Vale en todas las tiendas', 'Se usa completo en una sola compra'],
   },
 
   /* ---------------------------------------------------------------- Devoluciones y cancelaciones */
@@ -1914,7 +1915,8 @@ export const MENSAJES = [
   ['pagar-con-dolarones', 'caja', 'Los regalos de apertura requieren un ticket', 'El cliente debe autorizar este importe y mostrar un código vigente'],
   ['pagar-con-dolarones', 'srv-dolarones', 'Los regalos de apertura requieren un ticket', 'Escanea un código vigente autorizado por el cliente.'],
   ['pagar-con-vale', 'srv-worker', 'El vale cambió, venció o se agotó.'],
-  ['pagar-con-vale', 'srv-vales', 'Vale no disponible', 'Cada vale una sola vez'],
+  ['pagar-con-vale', 'srv-vales', 'Vale no disponible', 'Cada vale una sola vez', 'Este cupón solo vale en'],
+  ['pagar-con-vale', 'venta', 'se usa completo en una sola compra'],   // #1339
   ['pagar-con-vale', 'caja', 'Ese vale ya está en el ticket.', 'No se sumó el vale:'],
   ['alta-de-socio', 'caja', 'Sin red: el alta necesita conexión.'],
   ['buscar-socio', 'caja', 'No se encontró el socio.', 'Sin red: no se pueden buscar socios.', 'registrado, pero no se pudo poner en el ticket.'],

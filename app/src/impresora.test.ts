@@ -349,6 +349,23 @@ test('QR del vale (Issue #258): URL al portal con el código tras #; la caja lo 
   assert.doesNotMatch(finDeAnio, /el doble/);
 });
 
+test('cupón con condiciones (#1339): el papel dice en qué tienda vale y que se usa completo; sin condiciones no dice nada', async () => {
+  const { pedazos } = impresoraFalsa();
+  const { reconectarImpresora, imprimirVale } = await import('../public/impresora.js');
+  await reconectarImpresora();
+  const cupon = { codigo: 'DP-abcdefghijklmnop', importe: 150000, restante: 150000, creado_en: '2026-12-31T18:00:00.000Z', origen: 'manual',
+    disponible_desde: '2026-12-31T18:00:00.000Z', vence_en: '2027-01-30T18:00:00.000Z' };
+  const imprimir = async (extra: Record<string, unknown>) => {
+    pedazos.length = 0;
+    await imprimirVale({ ...cupon, ...extra });
+    return new TextDecoder().decode(Uint8Array.from(pedazos.flatMap((p) => [...p])));
+  };
+  const con = await imprimir({ solo_tienda: 'salk', una_compra: 1 });
+  assert.match(con, /Vale solo en la tienda Avenida Salk\./);
+  assert.match(con, /Se usa completo en una sola compra\./);
+  assert.doesNotMatch(await imprimir({ solo_tienda: null, una_compra: 0 }), /solo en la tienda|una sola compra/);
+});
+
 test('ticket con cupón y cuenta de socio juntos (#927) dice cuánto fue de cada uno, el saldo del cupón y el del socio; con uno solo, el renglón de siempre', async () => {
   const { pedazos } = impresoraFalsa();
   const { reconectarImpresora, imprimirTicket } = await import('../public/impresora.js');
