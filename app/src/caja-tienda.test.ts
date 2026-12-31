@@ -80,7 +80,8 @@ test('#1161 CAJA-14 sin lista de cajas guardada y sin red, la caja no ofrece «C
 
 /* ---------- #1161 (CAJA-10): la ventana «¿El cliente es socio?» dice cuánto ganaría ---------- */
 
-function ventanaSocio(op: { valesHabilitados?: boolean | null; socio?: object | null } = {}) {
+/** `ahora`: el reloj de la caja; fijo, porque el 31/12/2026 la tasa es otra (#1335). */
+function ventanaSocio(op: { valesHabilitados?: boolean | null; socio?: object | null; ahora?: string } = {}) {
   const els = new Map<string, any>();
   const boton = { textContent: '' };
   const $ = (id: string) => {
@@ -90,6 +91,7 @@ function ventanaSocio(op: { valesHabilitados?: boolean | null; socio?: object | 
   const f = runInNewContext(`${entre('function preguntarSocio(', '/** El error de la clave')}; preguntarSocio`, {
     $, dolaronesGanados, dolares: (c: number) => `${c / 100} D`, pesos: (c: number) => `$${c / 100}`, guiaVale: () => '', valesCargados: [],
     valesHabilitados: op.valesHabilitados ?? null, socio: op.socio ?? null, Promise,
+    Date: { now: () => Date.parse(op.ahora ?? '2026-12-01T18:00:00.000Z') },
   });
   return (aPagar?: number) => { f(aPagar); return $('dlg-socio-texto').textContent as string; };
 }
@@ -98,6 +100,8 @@ test('#1161 CAJA-10 «¿El cliente es socio?» dice los Dolarones que ganaría y
   assert.match(ventanaSocio()(35000), /^Esta venta no tiene socio\. Con socio ganaría 30 D \(= \$30 para su próxima compra\)\./);
   assert.doesNotMatch(ventanaSocio()(35000), /vale/);
   assert.match(ventanaSocio({ valesHabilitados: true })(35000), /ganaría 30 D \(= \$30 para su próxima compra\); sin socio se lleva solo un vale de 15 D\./);
+  // Fin de año (#1335): 50 D por cada $100, con socio o en vale.
+  assert.match(ventanaSocio({ valesHabilitados: true, ahora: '2026-12-31T18:00:00.000Z' })(35000), /ganaría 150 D \(= \$150 para su próxima compra\); sin socio se lleva solo un vale de 150 D\./);
   // Menos de $100: no gana nada, el texto de siempre.
   assert.match(ventanaSocio({ valesHabilitados: true })(9900), /^Esta venta no tiene socio, así que no ganaría Dolarones\./);
   assert.match(ventanaSocio()(), /no ganaría Dolarones/);

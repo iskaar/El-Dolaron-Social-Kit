@@ -77,7 +77,9 @@ test('#943 una sola función aplica la respuesta: las tres rutas dejan en la ven
 test('#943 Dolarones sin `saldo` ni `ganados` en la respuesta (reintento contra un servidor anterior): el ticket sigue con lo calculado aquí', async () => {
   const c = montar({ ruta: 'dolarones', status: 200, fetch: async (_r, o) => ({ ok: true, status: 200, json: async () => ({ id: JSON.parse(o.body).id, duplicada: true }) }) });
   await c.cobrar(); await tick();
-  assert.deepEqual({ ...c.impresos[0].socio }, { numero: 7, ganados: dolaronesGanados(PRECIO - 1000), bono_promo: 0, saldo: 5000 - 1000 });
+  // La tasa es la de la hora de la venta: el 31/12/2026 son 50 D (#1335) y la prueba no debe depender del día en que corre.
+  const { creado_en } = JSON.parse(c.cuerpos[0]);
+  assert.deepEqual({ ...c.impresos[0].socio }, { numero: 7, ganados: dolaronesGanados(PRECIO - 1000, 10, creado_en), bono_promo: 0, saldo: 5000 - 1000 });
 });
 
 test('#943 el cuerpo de una venta normal sale byte a byte como antes (el pedidoHash y los reintentos no cambian)', async () => {
