@@ -399,6 +399,7 @@ function filaCupon(s) {
     chips(s.tienda_nombre, s.caja, cuando(s.creado_en)),
     h('div', { class: 'nombre' }, `${s.nombre || s.correo} pide un cupón de ${(s.importe / 100).toLocaleString('es-MX')} D`),
     h('div', { class: 'nota' }, s.correo),
+    ...(s.condiciones ? [h('div', { class: 'nota' }, s.condiciones)] : []),   // #1339
     h('div', { class: 'motivo' }, s.motivo),
   ], aprobarRechazar(s));
 }

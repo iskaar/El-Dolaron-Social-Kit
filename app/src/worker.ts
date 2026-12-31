@@ -2465,7 +2465,7 @@ async function registrarVenta(request: Request, env: Env, ctx: ExecutionContext,
   // lo reparte, nunca el navegador. Primero el papel (hasta su saldo vigente); lo que sobre lo paga la cuenta, con el código del portal.
   // #1134: una venta de cajas de mayoreo no emite vale ni toca Dolarones (ya se rechazó arriba cualquier socio, código o vale): nada que escribir.
   const vale: Awaited<ReturnType<typeof sentenciasVale>> = cajas ? { ok:true, sentencias:[], emitido:null, papel:0 } : await sentenciasVale(env, {
-    ventaId:id, clienteId, codigo:codigoVale, dolarones, total, autor:correo, ahora:momento, hora:new Date(horaVenta),
+    ventaId:id, clienteId, codigo:codigoVale, dolarones, total, autor:correo, ahora:momento, hora:new Date(horaVenta), tienda,
   });
   if (!vale.ok) {
     const concurrente = await reintento();
@@ -3761,7 +3761,7 @@ export default {
           whatsapp_codigo:codigoWhatsappListo(env) });
       }
       if (pathname === '/api/vales/buscar' && request.method === 'POST')
-        return await buscarVale(request, env);
+        return await buscarVale(request, env, tienda);
       const valeVenta = /^\/api\/ventas\/([^/]+)\/vale$/.exec(pathname);
       if (valeVenta && request.method === 'POST') return await reimprimirVale(env, valeVenta[1]);
 

@@ -306,6 +306,26 @@ export function conflictoSocioVale({ socio, vales, esVale, origen }) {
 }
 
 /**
+ * #1339: el cupón de «una sola compra» que `usados` dejaría gastado a medias, o null. Estos se gastan antes que los demás (el que vence antes,
+ * primero): cada uno sale completo o no se toca. La misma regla en la caja (antes de cobrar en la terminal) y en el servidor.
+ */
+export function cuponAMedias(vales, usados) {
+  let falta = usados;
+  for (const v of (vales ?? []).filter((x) => x.una_compra).sort((a, b) => Date.parse(a.expira_en) - Date.parse(b.expira_en))) {
+    if (falta <= 0) return null;
+    if (falta < v.disponible) return v;
+    falta -= v.disponible;
+  }
+  return null;
+}
+/** Lo que se le dice a quien cobra; `total` del ticket: sin piezas suficientes se dice cuánto falta. */
+export const textoCuponAMedias = (vale, total) => {
+  const d = (centavos) => (centavos / 100).toLocaleString('es-MX');
+  return `El cupón de ${d(vale.disponible)} D se usa completo en una sola compra: `
+    + (total < vale.disponible ? `al ticket le faltan $${d(vale.disponible - total)}. Agrega piezas o quita el cupón.` : 'úsalo completo o quítalo del ticket.');
+};
+
+/**
  * Lo que el ticket puede pagar con Dolarones entre papel y cuenta, y si lo pedido (`usados`) está autorizado. Una sola cuenta para la
  * pantalla y el cobro; el servidor repite su propio reparto y no confía en esta.
  * - `maximo`: «Usar máximo». El papel más lo que la cuenta puede gastar con su código (`maximoCanje`), sin pasar del ticket.
@@ -313,6 +333,7 @@ export function conflictoSocioVale({ socio, vales, esVale, origen }) {
  * - `reparto`: de `usados`, cuánto sale del papel y cuánto de la cuenta.
  * - `autorizado`: el papel no pide código, pero todo vale del ticket debe seguir vigente (si uno ya no sirve el servidor rechaza el ticket
  *   completo); la parte de la cuenta exige el código del portal, dentro de su máximo y de su vigencia.
+ * - `aMedias`: el cupón de una sola compra que `usados` dejaría a medias (cuponAMedias, #1339), o null; con uno así no está autorizado.
  * - `enTicket` y `vence`: saldo de todos los vales cargados y el vencimiento más próximo (ISO), para decírselo a quien cobra.
  * `ahora` en 0 ignora los vencimientos: así se reintenta un cobro cuya respuesta se perdió (el servidor contesta `duplicada`).
  */
@@ -321,11 +342,12 @@ export function pagoConDolarones({ socio, vales, codigoSocio, total, usados = 0,
   const papel = saldoPapel(vales, ahora);
   const reparto = repartoDeCanje(usados, papel);
   const vencidos = (vales ?? []).some((v) => !(Date.parse(v.expira_en) > ahora));
-  const autorizado = !usados || (!vencidos && (!reparto.cuenta
+  const aMedias = ahora ? cuponAMedias(vales, usados) : null;
+  const autorizado = !usados || (!vencidos && !aMedias && (!reparto.cuenta
     || (!!cuenta && !!codigoSocio && reparto.cuenta <= cuenta.maximo && Date.parse(cuenta.expira_en) > ahora)));
   const vence = (vales ?? []).map((v) => v.expira_en).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? '';
   return {
-    papel, reparto, autorizado, enTicket: saldoPapel(vales, 0), vence,
+    papel, reparto, autorizado, aMedias, enTicket: saldoPapel(vales, 0), vence,
     maximo: Math.max(0, Math.min(total, papel + maximoCanje(cuenta, total, ahora))),
     canjeable: papel + saldoCanjeable(cuenta, total),
   };

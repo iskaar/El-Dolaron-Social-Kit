@@ -1,4 +1,4 @@
-import { dolaronesGanados, enFinDeAnio, FIN_DE_ANIO, tasaDada } from '../public/venta.js';
+import { cuponAMedias, dolaronesGanados, enFinDeAnio, textoCuponAMedias, FIN_DE_ANIO, tasaDada } from '../public/venta.js';
 import { basesListas, codigoAleatorio, disponibleDesde, promocionIniciada, sumarMeses } from './dolarones.ts';
 import { verificarPinAprobacion } from './cajeros.ts';
 import { leerUsuario, TIENDAS, esTienda } from './cuentas.ts';
@@ -55,21 +55,27 @@ export async function pagoConPapel(env: Env, ventaId: string): Promise<boolean> 
 // ponytail: tope de vales por ticket, para que una lista enorme no arme un batch enorme.
 export const MAXIMO_VALES = 10;
 
-export async function buscarVale(request: Request, env: Env): Promise<Response> {
+/** #1339: '' si el vale sirve en esta tienda; si no, qué decirle a quien cobra. */
+const fueraDeTienda = (soloTienda: string | null, tienda: string) => !soloTienda || soloTienda === tienda ? ''
+  : `Este cupón solo vale en ${esTienda(soloTienda) ? TIENDAS[soloTienda].nombre : soloTienda}: aquí no se puede usar.`;
+
+export async function buscarVale(request: Request, env: Env, tienda: string): Promise<Response> {
   const body = await request.json().then((c) => c ?? {}, () => ({})) as { codigo?: unknown };
   const codigo = String(body.codigo ?? '');
   if (!codigoValeValido(env, codigo)) return json({ error:'Código de vale inválido.' }, 400);
   const ahora = new Date().toISOString();
-  const vale = await env.DB.prepare(`select k.restante, k.importe, k.vence_en, k.origen, v.cliente_id
+  const vale = await env.DB.prepare(`select k.restante, k.importe, k.vence_en, k.origen, k.solo_tienda, k.una_compra, v.cliente_id
     from vales_dolarones k
     left join ventas v on v.id = k.venta_id where k.codigo = ? and coalesce(v.cancelada, 0) = 0
     and k.restante > 0 and k.disponible_desde <= ? and k.vence_en > ?`)
-    .bind(codigo, ahora, ahora).first<{ restante:number; importe:number; vence_en:string; origen:string; cliente_id:string | null }>();
+    .bind(codigo, ahora, ahora).first<{ restante:number; importe:number; vence_en:string; origen:string; solo_tienda:string | null; una_compra:number; cliente_id:string | null }>();
   if (!vale) return json({ error:'Vale no disponible: aún no liberado, vencido, agotado o cancelado.' }, 403);
+  const ajena = fueraDeTienda(vale.solo_tienda, tienda);
+  if (ajena) return json({ error:ajena }, 409);
   // Solo informativo para la caja (#758): `completo` = lo mismo que exige reclamarVale para pasarlo a una cuenta.
   const completo = vale.origen === 'compra' && vale.restante === vale.importe && !vale.cliente_id;
   return json({ vale:true, disponible:vale.restante, maximo:vale.restante,
-    expira_en:vale.vence_en, regalo_disponible:0, por_liberar:0, origen:vale.origen, completo });
+    expira_en:vale.vence_en, regalo_disponible:0, por_liberar:0, origen:vale.origen, completo, una_compra:!!vale.una_compra });
 }
 
 export async function reimprimirVale(env: Env, id: string): Promise<Response> {
@@ -101,6 +107,8 @@ export async function sentenciasVale(env: Env, p: {
   ventaId:string; clienteId:string | null; codigo:unknown; dolarones:number; total:number; autor:string; ahora:Date;
   /** Hora de la venta en la caja; decide si es del 31 de diciembre (#1335). Omitida: `ahora`. */
   hora?:Date;
+  /** Tienda de la caja que cobra (#1339). Sin ella no pasa ningún cupón de una sola tienda. */
+  tienda?:string;
 }): Promise<Resultado> {
   // Sin vales, el importe lo valida sentenciasDeVenta (socio) con su propio aviso: aquí solo se emite.
   // Uno (texto, como siempre) o varios vales juntos (lista). Con socio solo entran cupones (#927): un vale de compra no se junta con una membresía.
@@ -116,17 +124,22 @@ export async function sentenciasVale(env: Env, p: {
   const sentencias:D1PreparedStatement[] = [];
   let papel = 0;
   if (codigos.length && p.dolarones > 0) {
-    const { results:vales } = await env.DB.prepare(`select k.id, k.restante from vales_dolarones k
+    const { results:vales } = await env.DB.prepare(`select k.id, k.restante, k.vence_en, k.solo_tienda, k.una_compra from vales_dolarones k
       left join ventas v on v.id = k.venta_id
       where k.codigo in (${codigos.map(() => '?').join(',')}) and coalesce(v.cancelada, 0) = 0 and k.restante > 0
-      and k.disponible_desde <= ? and k.vence_en > ? order by k.vence_en, k.id`)
-      .bind(...codigos, ahora, ahora).all<{ id:string; restante:number }>();
+      and k.disponible_desde <= ? and k.vence_en > ? order by k.una_compra desc, k.vence_en, k.id`)
+      .bind(...codigos, ahora, ahora).all<{ id:string; restante:number; vence_en:string; solo_tienda:string | null; una_compra:number }>();
     const saldo = vales.reduce((suma, k) => suma + k.restante, 0);
     if (vales.length !== codigos.length || (!p.clienteId && saldo < p.dolarones))
       return { ok:false, status:409, error:'Vale no disponible o saldo insuficiente. Vuelve a escanearlo.' };
     // Papel primero (bases, punto 8); con socio, lo que el papel no cubre lo paga su cuenta.
     papel = Math.min(p.dolarones, saldo);
-    // Primero se gasta el que vence antes (bases, punto 8); uno que no hace falta no se toca.
+    // #1339: el de otra tienda no pasa, y el de una sola compra se gasta completo o no se gasta.
+    const ajena = vales.map((k) => fueraDeTienda(k.solo_tienda, p.tienda ?? '')).find(Boolean);
+    if (ajena) return { ok:false, status:409, error:ajena };
+    const aMedias = cuponAMedias(vales.map((k) => ({ disponible:k.restante, expira_en:k.vence_en, una_compra:!!k.una_compra })), papel);
+    if (aMedias) return { ok:false, status:409, error:textoCuponAMedias(aMedias, p.total) };
+    // Primero los de una sola compra y luego el que vence antes (bases, punto 8); uno que no hace falta no se toca.
     let falta = papel;
     for (const vale of vales) {
       const usa = Math.min(vale.restante, falta);
@@ -136,7 +149,8 @@ export async function sentenciasVale(env: Env, p: {
         env.DB.prepare(`update vales_dolarones set restante = case
           when disponible_desde <= ? and vence_en > ? and vence_en > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
           and coalesce((select cancelada from ventas where id = venta_id), 0) = 0
-          then restante - ? else -1 end where id = ?`).bind(ahora, ahora, usa, vale.id),
+          and (una_compra = 0 or restante = ?)
+          then restante - ? else -1 end where id = ?`).bind(ahora, ahora, usa, usa, vale.id),
         env.DB.prepare(`insert into vales_movimientos (vale_id, venta_id, tipo, importe, autor, creado_en)
           values (?, ?, 'canje', ?, ?, ?)`).bind(vale.id, p.ventaId, -usa, p.autor, ahora),
       );
@@ -311,23 +325,34 @@ export async function porcentajeCupon(env: Env): Promise<number> {
   return Number.isInteger(n) && n >= 1 && n <= 200 ? n : 100;
 }
 
-export type Cupon = Vale & { origen:'devolucion' | 'manual' };
+export type Cupon = Vale & { origen:'devolucion' | 'manual'; solo_tienda:string | null; una_compra:number };
+/** Condiciones de un cupón de la tienda (#1339): dónde vale (null = en todas) y si se gasta completo en una sola compra. */
+type Condiciones = { solo_tienda:string | null; una_compra:number };
+/** Las que mandó la caja, o null si la tienda no existe. Sin nada, el cupón de siempre. */
+function leerCondiciones(cuerpo: Record<string, unknown>): Condiciones | null {
+  const tienda = cuerpo.solo_tienda || null;
+  return tienda !== null && !esTienda(tienda) ? null : { solo_tienda:tienda, una_compra:cuerpo.una_compra === true ? 1 : 0 };
+}
+/** «Solo vale en Avenida Salk · se usa completo en una sola compra», para gerencia; '' sin condiciones. */
+const textoCondiciones = (c: Condiciones) => [c.solo_tienda && `Solo vale en ${esTienda(c.solo_tienda) ? TIENDAS[c.solo_tienda].nombre : c.solo_tienda}`,
+  c.una_compra && 'Se usa completo en una sola compra'].filter(Boolean).join(' · ');
 
 /** Un cupón nuevo: un vale sin compra, disponible ya y por 30 días. Su `id` lo pone quien lo pide (reenviar no duplica). */
 export function nuevoCupon(env: Env, p: {
-  id:string; origen:'devolucion' | 'manual'; importe:number; ahora:Date; ventaOrigen?:string; motivo:string; autor:string; aprobadoPor?:string;
+  id:string; origen:'devolucion' | 'manual'; importe:number; ahora:Date; ventaOrigen?:string; motivo:string; autor:string; aprobadoPor?:string; condiciones?:Condiciones;
 }): { cupon:Cupon; sentencia:D1PreparedStatement } {
   const creado = p.ahora.toISOString();
   const cupon:Cupon = { id:p.id, codigo:codigoAleatorio('DP'), importe:p.importe, restante:p.importe, disponible_desde:creado,
-    vence_en:new Date(p.ahora.getTime() + VIGENCIA_CUPON).toISOString(), creado_en:creado, origen:p.origen };
+    vence_en:new Date(p.ahora.getTime() + VIGENCIA_CUPON).toISOString(), creado_en:creado, origen:p.origen,
+    solo_tienda:p.condiciones?.solo_tienda ?? null, una_compra:p.condiciones?.una_compra ?? 0 };
   return { cupon, sentencia:env.DB.prepare(`insert into vales_dolarones (id, venta_id, codigo, importe, restante, disponible_desde,
-      vence_en, creado_en, origen, venta_origen, motivo, autor, aprobado_por) values (?, null, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      vence_en, creado_en, origen, venta_origen, motivo, autor, aprobado_por, solo_tienda, una_compra) values (?, null, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(cupon.id, cupon.codigo, cupon.importe, cupon.importe, creado, cupon.vence_en, creado, p.origen,
-      p.ventaOrigen ?? null, p.motivo, p.autor, p.aprobadoPor ?? null) };
+      p.ventaOrigen ?? null, p.motivo, p.autor, p.aprobadoPor ?? null, cupon.solo_tienda, cupon.una_compra) };
 }
 
 export const leerCupon = (env: Env, id: string) => env.DB.prepare(`select id, codigo, importe, restante, disponible_desde,
-  vence_en, creado_en, origen from vales_dolarones where id = ? and origen != 'compra'`).bind(id).first<Cupon>();
+  vence_en, creado_en, origen, solo_tienda, una_compra from vales_dolarones where id = ? and origen != 'compra'`).bind(id).first<Cupon>();
 
 const MAXIMO_CUPON = 1_000_000;   // ponytail: $10,000 por cupón manual; subirlo si Isaac lo pide
 
@@ -346,6 +371,8 @@ export async function emitirCuponManual(request: Request, env: Env, correo: stri
     return json({ error:'El cupón va de 1 a 10,000 Dolarones.' }, 400);
   const motivo = String(cuerpo.motivo ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if (!motivo) return json({ error:'Escribe el motivo del cupón.' }, 400);
+  const condiciones = leerCondiciones(cuerpo);
+  if (!condiciones) return json({ error:'Elige en qué tienda vale el cupón.' }, 400);
   // Ya pedido a gerencia con este id: no se emite por otro camino (quien quiera usar el PIN, primero lo quita).
   const pedido = await env.DB.prepare('select estado from solicitudes where id = ?').bind(id).first<{ estado:string }>();
   if (pedido) return pedido.estado === 'pendiente' ? json({ pendiente:true, solicitud_id:id }, 202)
@@ -354,14 +381,14 @@ export async function emitirCuponManual(request: Request, env: Env, correo: stri
   let aprobo = correo;
   const usuario = await leerUsuario(env, correo);
   if (!usuario?.roles.includes('dueno')) {
-    if (cuerpo.solicitar === true) return await solicitarCupon(request, env, ctx, { id, importe, motivo, correo, nombre:usuario?.nombre ?? '', caja:cuerpo.caja, tienda });
+    if (cuerpo.solicitar === true) return await solicitarCupon(request, env, ctx, { id, importe, motivo, condiciones, correo, nombre:usuario?.nombre ?? '', caja:cuerpo.caja, tienda });
     aprobo = String(cuerpo.aprobador ?? '').trim().toLowerCase();
     // #1161 (CAJA-03): fallos por aprobador y por caja (#837), aparte del acceso: equivocarse aquí no bloquea el PIN del dueño en todas las cajas.
     const caja = await cajaDe(env, correo, cuerpo.caja, tienda).catch(() => '');
     const verificado = await verificarPinAprobacion(env, aprobo, String(cuerpo.pin ?? ''), caja, (roles) => roles.includes('dueno'), tienda);
     if ('error' in verificado) return json({ error:verificado.error }, verificado.status);
   }
-  const { cupon, sentencia } = nuevoCupon(env, { id, origen:'manual', importe, ahora:new Date(), motivo, autor:correo, aprobadoPor:aprobo });
+  const { cupon, sentencia } = nuevoCupon(env, { id, origen:'manual', importe, ahora:new Date(), motivo, autor:correo, aprobadoPor:aprobo, condiciones });
   try { await sentencia.run(); }
   catch (error) {
     const ya = await leerCupon(env, id);
@@ -373,14 +400,14 @@ export async function emitirCuponManual(request: Request, env: Env, correo: stri
 
 /** El cupón queda pendiente en `solicitudes` (tipo `cupon`, con el id del cupón) y se avisa a gerencia. No se emite nada hasta que lo aprueben. */
 async function solicitarCupon(request: Request, env: Env, ctx: ExecutionContext | undefined, p: {
-  id:string; importe:number; motivo:string; correo:string; nombre:string; caja:unknown; tienda:string;
+  id:string; importe:number; motivo:string; condiciones:Condiciones; correo:string; nombre:string; caja:unknown; tienda:string;
 }): Promise<Response> {
   let caja = '';
   try { caja = await cajaDe(env, p.correo, p.caja, p.tienda); } catch (error) { if (!(error instanceof CajaAjena)) throw error; }
   // El cupón aprobado sale en la caja que lo pidió: sin caja no saldría en ninguna.
   if (!caja) return json({ error:'Elige arriba qué caja es esta computadora.' }, 400);
   try {
-    await insertarSolicitud(env, p.id, p.correo, p.nombre, p.motivo, { importe:p.importe, caja, tienda:p.tienda, via:'remoto' },
+    await insertarSolicitud(env, p.id, p.correo, p.nombre, p.motivo, { importe:p.importe, ...p.condiciones, caja, tienda:p.tienda, via:'remoto' },
       new Date().toISOString(), null, 'cupon').run();
   } catch (error) {
     if (!String(error).includes('UNIQUE')) throw error;
@@ -388,6 +415,7 @@ async function solicitarCupon(request: Request, env: Env, ctx: ExecutionContext 
   }
   avisarDueno(env, ctx, request, `Cupón por aprobar: ${p.importe / 100} D`,
     `${p.nombre || p.correo} pide un cupón de ${p.importe / 100} Dolarones.\nMotivo: ${p.motivo}`
+    + (textoCondiciones(p.condiciones) ? `\n${textoCondiciones(p.condiciones)}.` : '')
     + `\nTienda: ${esTienda(p.tienda) ? TIENDAS[p.tienda].nombre : p.tienda} · ${caja}`);
   return json({ pendiente:true, solicitud_id:p.id }, 202);
 }
@@ -404,8 +432,10 @@ export async function resolverCupon(env: Env, id: string, aprobar: boolean, duen
     return json({ error:CUPON_VENCIDO }, 409);
   }
   const ahora = new Date();
-  const { sentencia } = nuevoCupon(env, { id, origen:'manual', importe:(JSON.parse(s.datos) as { importe:number }).importe, ahora,
-    motivo:s.justificacion, autor:s.correo, aprobadoPor:dueno });
+  // Una solicitud de antes de #1339 no trae condiciones: sale el cupón de siempre.
+  const { importe, solo_tienda = null, una_compra = 0 } = JSON.parse(s.datos) as { importe:number } & Partial<Condiciones>;
+  const { sentencia } = nuevoCupon(env, { id, origen:'manual', importe, ahora, motivo:s.justificacion, autor:s.correo, aprobadoPor:dueno,
+    condiciones:{ solo_tienda, una_compra } });
   try { await env.DB.batch([aprobarEnLote(env, id, dueno, ahora.toISOString()), sentencia]); }
   catch (error) { if (yaResuelta(error)) return otra(); throw error; }
   return json({ id, estado:'aprobada' });
@@ -416,8 +446,9 @@ export async function listarCupones(env: Env): Promise<Response> {
   await vencerCupones(env);
   const { results } = await env.DB.prepare(
     `select id, correo, nombre, justificacion as motivo, creado_en, json_extract(datos, '$.importe') as importe,
-       json_extract(datos, '$.caja') as caja, json_extract(datos, '$.tienda') as tienda
+       json_extract(datos, '$.caja') as caja, json_extract(datos, '$.tienda') as tienda,
+       json_extract(datos, '$.solo_tienda') as solo_tienda, coalesce(json_extract(datos, '$.una_compra'), 0) as una_compra
      from solicitudes where tipo = 'cupon' and estado = 'pendiente' order by creado_en`,
-  ).all<{ tienda:string }>();
-  return json(results.map((f) => ({ ...f, tienda_nombre:esTienda(f.tienda) ? TIENDAS[f.tienda].nombre : '' })));
+  ).all<{ tienda:string } & Condiciones>();
+  return json(results.map((f) => ({ ...f, tienda_nombre:esTienda(f.tienda) ? TIENDAS[f.tienda].nombre : '', condiciones:textoCondiciones(f) })));
 }
