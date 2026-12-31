@@ -534,12 +534,12 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
           <input id="cupon-importe" type="number" min="1" max="10000" step="1" inputmode="numeric" placeholder="Dolarones (1 D = $1)" style="min-width:0;flex:1">
           <input id="cupon-motivo" maxlength="200" placeholder="Motivo (obligatorio)" autocomplete="off" style="min-width:0;flex:2"></div>
         <div class="socio-fila">
-          <select id="cupon-tienda" aria-label="Dónde vale el cupón" style="min-width:0;flex:1">
+          <select id="cupon-tienda" aria-label="Dónde vale el cupón" style="min-width:0;flex:1;font-size:16px">
             <option value="">Vale en todas las tiendas</option>
             <option value="soledad">Solo en Soledad</option>
             <option value="salk">Solo en Avenida Salk</option>
-            <option value="romero">Solo en Coronel Romero</option></select>
-          <label style="display:flex;align-items:center;gap:6px;min-width:0;flex:1"><input id="cupon-una-compra" type="checkbox"> Se usa completo en una sola compra</label></div>
+            <option value="romero">Solo en Coronel Romero</option></select></div>
+        <label style="display:flex;align-items:center;gap:6px;margin:8px 0"><input id="cupon-una-compra" type="checkbox"> Se usa completo en una sola compra</label>
         <button id="pedir-cupon" type="button">Pedir cupón a gerencia</button>
         <details style="margin-top:6px">
           <summary>O emitirlo aquí con PIN de gerencia</summary>
@@ -2456,7 +2456,7 @@ function preguntarDolarones() {
   const { aMedias } = pagoConDolarones({ socio, vales: valesCargados, codigoSocio, total, usados: total ? maximo : 1 });
   $('dlg-texto').textContent = `El cliente tiene ${dolares(disponible)} disponibles${papel && cuenta ? ` (${dolares(papel)} en vales impresos y el resto en su cuenta)` : ''}.`
     + (total
-      ? (usable < disponible ? ` En este ticket puede usar ${dolares(usable)}.` : '')
+      ? (usable < disponible && !aMedias ? ` En este ticket puede usar ${dolares(usable)}.` : '')
       : ' Aún no hay piezas en el ticket: si los usas todos, se aplicarán hasta cubrir el total al escanearlas.')
     + (aMedias ? ` ${textoCuponAMedias(aMedias, total)}` : '');   // #1339
   $('dlg-todos').textContent = `Usar todos (${dolares(usable)})`;
