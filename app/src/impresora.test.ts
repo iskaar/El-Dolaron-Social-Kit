@@ -3,6 +3,7 @@
 // y no se puede probar aqui (ver el issue #32 para la validacion fisica).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { FIN_DE_ANIO } from '../public/venta.js';
 import { sinAcentos, centrarTexto, renglonMontoTexto, explicarErrorUsb, COLUMNAS } from '../public/impresora.js';
 
 test('sinAcentos quita acentos y enye, sin romper el resto del texto', () => {
@@ -337,6 +338,15 @@ test('QR del vale (Issue #258): URL al portal con el código tras #; la caja lo 
   await imprimirVale({ ...vale, restante:400 });      // usado en parte: ya no se puede pasar
   const texto = new TextDecoder().decode(Uint8Array.from(pedazos.flatMap((p) => [...p])));
   assert.equal(texto.split('registrate y recibe el doble').length - 1, 1);
+  // Vale del 31 de diciembre (#1335): el papel dice desde cuándo y hasta cuándo sirve, y no promete el doble al registrarse.
+  const antes = pedazos.length;
+  await imprimirVale({ ...vale, creado_en:'2026-12-31T18:00:00.000Z', disponible_desde:FIN_DE_ANIO.fin, vence_en:FIN_DE_ANIO.vence });
+  const finDeAnio = new TextDecoder().decode(Uint8Array.from(pedazos.slice(antes).flatMap((p) => [...p])));
+  assert.match(finDeAnio, /Disponible: 0?1\/0?1\/2027/);
+  assert.match(finDeAnio, /Vence: 31\/0?1\/2027/);
+  assert.match(finDeAnio, /Presenta este papel en enero para usarlo\./);
+  assert.match(finDeAnio, /registrate y guardalo en tu cuenta/);
+  assert.doesNotMatch(finDeAnio, /el doble/);
 });
 
 test('ticket con cupón y cuenta de socio juntos (#927) dice cuánto fue de cada uno, el saldo del cupón y el del socio; con uno solo, el renglón de siempre', async () => {

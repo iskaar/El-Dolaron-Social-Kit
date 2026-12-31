@@ -230,11 +230,28 @@ export function viernesDeEnvio(instante) {
 /**
  * 10 D por cada bloque completo de $100 pagado en dinero (decision de Isaac del
  * 26/09): $99 no gana, $250 gana 20. Lo pagado con Dolarones no cuenta. En
- * centavos, igual que todo: 1 D = 100.
+ * centavos, igual que todo: 1 D = 100. Con `cuando` (la hora de la venta), el 31/12/2026 manda la tasa de fin de año.
+ * @param {number} pagado @param {number} [tasa] @param {Date | number | string | null} [cuando]
  */
-export function dolaronesGanados(pagado, tasa = 10) {
-  return Math.floor(Math.max(0, pagado) / 10000) * tasa * 100;
+export function dolaronesGanados(pagado, tasa = 10, cuando = null) {
+  return Math.floor(Math.max(0, pagado) / 10000) * (enFinDeAnio(cuando) ? FIN_DE_ANIO.tasa : tasa) * 100;
 }
+
+/**
+ * Fin de año (#1335, Isaac 30/12/2026): solo el 31/12/2026, hora de la tienda, 50 D por cada $100 completos en dinero, en cuenta
+ * o en vale; se usan del 1 al 31/01/2027. Periodo [inicio, fin). Lo ganado con esta tasa se reconoce por su vencimiento.
+ */
+export const FIN_DE_ANIO = { inicio: '2026-12-31T06:00:00.000Z', fin: '2027-01-01T06:00:00.000Z', vence: '2027-02-01T05:59:59.000Z', tasa: 50 };
+/** @param {Date | number | string | null} [cuando] */
+export function enFinDeAnio(cuando) {
+  const t = cuando == null ? NaN : new Date(cuando).getTime();
+  return t >= Date.parse(FIN_DE_ANIO.inicio) && t < Date.parse(FIN_DE_ANIO.fin);
+}
+/**
+ * Tasa con que se dio un lote o un vale ya emitido, para recalcularlo al devolver o pasarlo a una cuenta.
+ * @param {string} vence @param {number} tasa
+ */
+export const tasaDada = (vence, tasa) => vence === FIN_DE_ANIO.vence ? FIN_DE_ANIO.tasa : tasa;
 
 /** Ticket minimo ANTES de descontar Dolarones para usar regalos de apertura. */
 export const MINIMO_REGALO = 1000_00;
@@ -340,9 +357,11 @@ export function guiaVale(vales, ahora = Date.now()) {
   if (!vales?.length) return '';
   const pasa = (v) => !!v.completo && Date.parse(v.expira_en) > ahora;
   const plural = vales.length > 1;
+  const alPasar = vales.some((v) => v.expira_en === FIN_DE_ANIO.vence) ? '(hasta 2 vales por semana; los del 31 de diciembre pasan con los mismos Dolarones)'
+    : 'al doble (10 D por cada $100 en vez de 5; hasta 2 vales por semana)';
   if (vales.every(pasa))
     return `${plural ? 'Son vales' : 'Es un vale'} de compra completo${plural ? 's' : ''} y sin usar: el cliente puede escanear su QR con su celular,`
-      + ' entrar o registrarse, y el vale pasa a su cuenta al doble (10 D por cada $100 en vez de 5; hasta 2 vales por semana).'
+      + ` entrar o registrarse, y el vale pasa a su cuenta ${alPasar}.`
       + ' Después se le busca como socio con su código y paga con los Dolarones de su cuenta.';
   if (!vales.some(pasa))
     return `${plural ? 'Son cupones o vales usados' : 'Es un cupón o un vale usado'} en parte: no se pueden pasar a una cuenta.`

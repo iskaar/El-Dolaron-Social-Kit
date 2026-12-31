@@ -8,7 +8,7 @@
  */
 
 import { codigoEnDigitos } from './code128.js';
-import { REGLAS_CAJA_TICKET, POLITICA_CAMBIOS_TICKET } from './venta.js';
+import { REGLAS_CAJA_TICKET, POLITICA_CAMBIOS_TICKET, FIN_DE_ANIO } from './venta.js';
 
 // Fabricantes USB de las impresoras de tickets que la caja ofrece y reabre.
 // 0x04b8 Epson TM-T20 II. 0x0416 Kinwodon de 80 mm: se reporta como
@@ -269,7 +269,8 @@ function partesVale(vale, titulo = 'VALE DOLARONES - SIN REGISTRO', conCodigo = 
     ...(qr ? [codigoQrVale(vale.codigo)] : []), ...(conCodigo && vale.restante > 0 ? [codigoBarrasVale(vale.codigo)] : []),
     centrado(vale.codigo),
     ...(qr && vale.restante === vale.importe
-      ? [centrado('Escanea el QR con tu celular:'), centrado('registrate y recibe el doble en tu cuenta.')] : []),
+      ? [centrado('Escanea el QR con tu celular:'), centrado(vale.vence_en === FIN_DE_ANIO.vence ? 'registrate y guardalo en tu cuenta.' : 'registrate y recibe el doble en tu cuenta.')] : []),
+    ...(vale.vence_en === FIN_DE_ANIO.vence ? [linea('Presenta este papel en enero para usarlo.')] : []),   // #1335
     linea('Conserva el papel. Copias comparten el saldo.'),
     linea('Solo en El Dolaron. No canjeable por efectivo.'),
   ];

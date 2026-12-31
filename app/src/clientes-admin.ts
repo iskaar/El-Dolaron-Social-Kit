@@ -9,7 +9,7 @@
  *
  * Nunca se exponen `vales_dolarones.codigo` (DP-...), `codigos_cliente.token_hash` ni `clientes.auth_uid`.
  */
-import { dolaronesGanados, MINIMO_REGALO } from '../public/venta.js';
+import { dolaronesGanados, tasaDada, MINIMO_REGALO } from '../public/venta.js';
 import { TIENDAS, esTienda } from './cuentas.ts';
 import { verificarPin } from './cajeros.ts';
 import { hex } from './dolarones.ts';
@@ -391,7 +391,7 @@ export function evaluarTickets(
     }
 
     const antesPromo = !promocionInicioIso || t.registrado_en < promocionInicioIso;
-    const dEsperados = t.cancelada || antesPromo ? 0 : dolaronesGanados(dineroNeto);
+    const dEsperados = t.cancelada || antesPromo ? 0 : dolaronesGanados(dineroNeto, tasaDada(lote?.vence_en ?? '', 10));
 
     let estado: EstadoDolaronesTicket;
     let explicacion: string;

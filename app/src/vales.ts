@@ -1,4 +1,4 @@
-import { dolaronesGanados } from '../public/venta.js';
+import { dolaronesGanados, enFinDeAnio, FIN_DE_ANIO, tasaDada } from '../public/venta.js';
 import { basesListas, codigoAleatorio, disponibleDesde, promocionIniciada, sumarMeses } from './dolarones.ts';
 import { verificarPinAprobacion } from './cajeros.ts';
 import { leerUsuario, TIENDAS, esTienda } from './cuentas.ts';
@@ -99,6 +99,8 @@ type Resultado = { ok:true; sentencias:D1PreparedStatement[]; emitido:Vale | nul
  */
 export async function sentenciasVale(env: Env, p: {
   ventaId:string; clienteId:string | null; codigo:unknown; dolarones:number; total:number; autor:string; ahora:Date;
+  /** Hora de la venta en la caja; decide si es del 31 de diciembre (#1335). Omitida: `ahora`. */
+  hora?:Date;
 }): Promise<Resultado> {
   // Sin vales, el importe lo valida sentenciasDeVenta (socio) con su propio aviso: aquí solo se emite.
   // Uno (texto, como siempre) o varios vales juntos (lista). Con socio solo entran cupones (#927): un vale de compra no se junta con una membresía.
@@ -141,10 +143,12 @@ export async function sentenciasVale(env: Env, p: {
     }
   }
   let emitido:Vale | null = null;
-  const ganados = dolaronesGanados(p.total - p.dolarones, 5);
+  const finDeAnio = env.FIN_DE_ANIO === 'si' && enFinDeAnio(p.hora ?? p.ahora);
+  const ganados = dolaronesGanados(p.total - p.dolarones, finDeAnio ? FIN_DE_ANIO.tasa : 5);
   if (!p.clienteId && valesAbiertos(env, p.ahora) && ganados > 0) {
     emitido = { id:crypto.randomUUID(), codigo:codigoAleatorio('DP'), importe:ganados, restante:ganados,
-      disponible_desde:ahora, vence_en:new Date(p.ahora.getTime() + 30 * 86_400_000).toISOString(), creado_en:ahora };
+      disponible_desde:finDeAnio ? FIN_DE_ANIO.fin : ahora,
+      vence_en:finDeAnio ? FIN_DE_ANIO.vence : new Date(p.ahora.getTime() + 30 * 86_400_000).toISOString(), creado_en:ahora };
     sentencias.push(
       env.DB.prepare(`insert into vales_dolarones
         (id, venta_id, codigo, importe, restante, disponible_desde, vence_en, creado_en) values (?, ?, ?, ?, ?, ?, ?, ?)`)
@@ -159,12 +163,12 @@ export async function sentenciasVale(env: Env, p: {
 /** Retira lo ganado de más; importe original y vencimiento quedan intactos. Un vale ya pasado a una
  * cuenta no se toca: su venta ya es de socio y la ajusta su lote (dolarones.ts, devoluciones.ts). */
 export async function retirarVale(env: Env, ventaId:string, autor:string, ahora:string, pagadoRestante = 0): Promise<D1PreparedStatement[]> {
-  const vale = await env.DB.prepare(`select k.id, k.importe,
+  const vale = await env.DB.prepare(`select k.id, k.importe, k.vence_en,
     coalesce((select -sum(importe) from vales_movimientos where vale_id = k.id and tipo = 'retiro'), 0) as retirado
     from vales_dolarones k where k.venta_id = ? and k.reclamado_por is null`).bind(ventaId)
-    .first<{ id:string; importe:number; retirado:number }>();
+    .first<{ id:string; importe:number; vence_en:string; retirado:number }>();
   if (!vale) return [];
-  const retira = Math.max(0, vale.importe - vale.retirado - dolaronesGanados(pagadoRestante, 5));
+  const retira = Math.max(0, vale.importe - vale.retirado - dolaronesGanados(pagadoRestante, tasaDada(vale.vence_en, 5)));
   if (retira === 0) return [];
   return [
     // También se comprueba dentro del batch: un canje en otra caja aborta todo.
@@ -266,8 +270,10 @@ export async function reclamarVale(env: Env, clienteId: string, codigo: string):
 
   // Tarifa de socio sobre lo cobrado en dinero; disponible y vencimiento como cuenta, desde la compra.
   const compra = new Date(k.creado_en);
-  const importe = dolaronesGanados(k.total - k.dolarones - k.devuelto);
-  const lote = { id:crypto.randomUUID(), disponible_desde:disponibleDesde(compra), vence_en:sumarMeses(compra, 12) };
+  // Un vale del 31 de diciembre (#1335) ya trae la tasa de fin de año: pasa con los mismos Dolarones y las mismas fechas.
+  const importe = dolaronesGanados(k.total - k.dolarones - k.devuelto, tasaDada(k.vence_en, 10));
+  const lote = { id:crypto.randomUUID(), ...(k.vence_en === FIN_DE_ANIO.vence ? { disponible_desde:FIN_DE_ANIO.fin, vence_en:k.vence_en }
+    : { disponible_desde:disponibleDesde(compra), vence_en:sumarMeses(compra, 12) }) };
   try {
     await env.DB.batch([
       // Todo se vuelve a comprobar aquí (otro teléfono, la caja, el tope): -1 dispara

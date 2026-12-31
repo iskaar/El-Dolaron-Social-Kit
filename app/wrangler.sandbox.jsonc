@@ -42,6 +42,9 @@
     "BASES_APROBADAS_VERSION": "2026-12-v14",
     "PROMOCION_INICIO": "2026-10-01T00:00:00Z",
     "VALES_ABIERTOS": "si",
+    // Fin de año (Issue #1335): solo el 31/12/2026, 50 D por cada $100 en dinero (cuenta y vale), para usar del 1 al 31/01/2027. Las fechas estan en
+    // public/venta.js (FIN_DE_ANIO) y fuera de ese dia no cambia nada. Para apagarla, quitar la linea y desplegar.
+    "FIN_DE_ANIO": "si",
     // Promo de inauguracion: en el sandbox ya esta corriendo y con cupo de 3, para probar
     // en la caja que se agota antes de la inauguracion (prod: sabado 10/10 10:00, cupo 100).
     "PROMO_DESDE": "2026-10-08T06:00:00Z",

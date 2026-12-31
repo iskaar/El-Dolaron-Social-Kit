@@ -47,6 +47,9 @@
     "BASES_APROBADAS_VERSION": "2026-12-v14",
     "PROMOCION_INICIO": "2026-10-05T17:00:00Z",
     "VALES_ABIERTOS": "si",
+    // Fin de año (Issue #1335): solo el 31/12/2026, 50 D por cada $100 en dinero (cuenta y vale), para usar del 1 al 31/01/2027. Las fechas estan en
+    // public/venta.js (FIN_DE_ANIO) y fuera de ese dia no cambia nada. Para apagarla, quitar la linea y desplegar.
+    "FIN_DE_ANIO": "si",
     // Compra con tarjeta sin salir de eldolaron.com (Issue #1316). Para apagarla: comentar esta linea y desplegar; el sitio vuelve a mandar
     // al portal y los tickets ya abiertos en eldolaron.com/pedido/<clave> siguen funcionando. Solo aqui, no en el sandbox.
     "COMPRA_EN_SITIO": "si",

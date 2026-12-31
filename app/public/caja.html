@@ -978,7 +978,9 @@ let buenFinConfig = (() => { try { return JSON.parse(localStorage.getItem('buenf
 /** Precio de una pieza ahora mismo, con Buen Fin si corre; el servidor lo vuelve a calcular con la hora de la venta. */
 const precioHoy = (pieza) => pieza.codigo === 'ENVIO' ? pieza.precio : precioBuenFin(pieza.precio, pieza.categoria, Date.now(), buenFinConfig);
 const notaVales = () => {
-  $('nota-vales').textContent = valesHabilitados === true
+  $('nota-vales').textContent = valesHabilitados === true && dolaronesGanados(10000, 5, Date.now()) > 500   // #1335
+    ? 'Solo hoy, 31 de diciembre: 50 D por cada $100 completos, con socio o en vale. Se usan del 1 al 31 de enero.'
+    : valesHabilitados === true
     ? 'Sin socio: 5 D por cada $100 completos, en vale de 30 días. Con socio: 10 D. El teléfono sólo acumula.'
     : valesHabilitados === false ? 'El teléfono sólo acumula; para gastar hace falta el código.'
     : 'Sin conexión no se conoce si se emiten vales. El servidor lo confirmará al sincronizar.';
@@ -1510,7 +1512,7 @@ function pintar() {
     usados ? `Antes ${pesos(t.total)} · Dolarones −${pesos(usados)}` : '',
     anticipo ? `Anticipo P-${pedidoCargado.folio} −${pesos(anticipo)}` : '',
     usados || anticipo ? `A pagar ${pesos(t.aPagar)}` : '',
-    anticipo || hayCajaMayoreo(lineas) ? '' : textoFaltaDolarones(t.total - usados, !!socio && !socio.vale),   // CRE-01 (#1161): la regla de venta.js, sin cambiarla; #1134: una caja de mayoreo no da Dolarones
+    anticipo || hayCajaMayoreo(lineas) ? '' : textoFaltaDolarones(t.total - usados, !!socio && !socio.vale, Date.now()),   // CRE-01 (#1161): la regla de venta.js, sin cambiarla; #1134: una caja de mayoreo no da Dolarones
   ].filter(Boolean).join(' · ');
   // Con la respuesta de este folio en duda (#817), el código se sigue dando por bueno: el servidor contesta `duplicada` sin validarlo (ahora = 0).
   const pago = pagoConDolarones({ socio, vales: valesCargados, codigoSocio, total: t.total, usados, ahora: folioIncierto && folioIncierto === idVenta ? 0 : Date.now() });
@@ -2637,8 +2639,8 @@ async function cobrarConPedido(venta, boton = 'el mismo botón de cobro', siRech
 // #1161 (CAJA-10): dice cuánto ganaría con socio y, con los vales abiertos, el vale que sí se lleva sin socio (vales.ts: 5 D por cada $100).
 function preguntarSocio(aPagar = 0) {
   const d = $('dlg-socio');
-  const gana = dolaronesGanados(aPagar);
-  const vale = valesHabilitados === true && !socio?.vale ? dolaronesGanados(aPagar, 5) : 0;
+  const gana = dolaronesGanados(aPagar, 10, Date.now());   // la hora decide la tasa de fin de año (#1335)
+  const vale = valesHabilitados === true && !socio?.vale ? dolaronesGanados(aPagar, 5, Date.now()) : 0;
   const soloCupones = valesCargados.length > 0 && conflictoSocioVale({ socio, vales: valesCargados, esVale: false }).quitar.length === 0;
   $('dlg-socio-texto').textContent = (gana > 0
     ? `Esta venta no tiene socio. Con socio ganaría ${dolares(gana)} (= ${pesos(gana)} para su próxima compra)${vale > 0 ? `; sin socio se lleva solo un vale de ${dolares(vale)}` : ''}.`
@@ -3053,7 +3055,7 @@ function aplicarRespuesta(venta, cuerpo, socioTicket, t, papelLocal = 0) {
   venta.referido_liberado = cuerpo.referido_liberado ?? 0;
   if (socioTicket) {
     // Sin `ganados` o `saldo` (un reintento `duplicada` no trae saldo) el ticket lleva lo calculado aquí; con Dolarones, como siempre lo hizo esa ruta.
-    socioTicket.ganados = cuerpo.ganados ?? (venta.dolarones > 0 ? dolaronesGanados(t.aPagar) : 0);
+    socioTicket.ganados = cuerpo.ganados ?? (venta.dolarones > 0 ? dolaronesGanados(t.aPagar, 10, venta.creado_en) : 0);
     socioTicket.bono_promo = cuerpo.bono_promo ?? 0;
     socioTicket.saldo = cuerpo.saldo?.disponible ?? socioTicket.saldo - (venta.dolarones - (venta.dolarones_papel ?? 0));   // de la cuenta solo sale lo que no pagó el papel (#927)
     if (cuerpo.bono_reinauguracion > 0) socioTicket.bono_reinauguracion = cuerpo.bono_reinauguracion;   // #1069: solo si lo ganó, para no cambiar la forma del renglón de socio
