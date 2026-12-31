@@ -1,4 +1,4 @@
-import { dolaronesGanados, enFinDeAnio, FIN_DE_ANIO, tasaDada } from '../public/venta.js';
+import { dolaronesGanados, enFinDeAnio, FIN_DE_ANIO, regaloPersonal, REGALO_PERSONAL, tasaDada } from '../public/venta.js';
 import { basesListas, codigoAleatorio, disponibleDesde, promocionIniciada, sumarMeses } from './dolarones.ts';
 import { verificarPinAprobacion } from './cajeros.ts';
 import { leerUsuario, TIENDAS, esTienda } from './cuentas.ts';
@@ -369,6 +369,40 @@ export async function emitirCuponManual(request: Request, env: Env, correo: stri
     throw error;
   }
   return json({ cupon }, 201);
+}
+
+/** Id fijo del cupón n de una tienda y un turno: la llave primaria es el tope (#1337). */
+const idRegalo = (tienda: string, turno: string, n: number) =>
+  `20261231-${{ soledad:'0001', salk:'0002', romero:'0003' }[tienda] ?? '0000'}-4${{ dia:'000', manana:'001', tarde:'002' }[turno] ?? '999'}-8000-${String(n).padStart(12, '0')}`;
+
+/**
+ * Regalo de fin de año al personal (#1337): los cupones de un turno, todos juntos y sin PIN. La tienda la decide el servidor. Volver a pedirlos
+ * regresa los mismos (los que aún tienen saldo): nunca se emiten más que los de REGALO_PERSONAL.
+ */
+export async function emitirRegaloPersonal(request: Request, env: Env, correo: string, tienda: string): Promise<Response> {
+  const cuerpo = await request.json().then((c) => c ?? {}, () => ({})) as { turno?: unknown };
+  const ahora = new Date();
+  const turnos = regaloPersonal(tienda, ahora);
+  if (!turnos.length) return json({ error:'Los cupones de regalo del personal solo se imprimen el 31 de diciembre de 2026.' }, 409);
+  const turno = turnos.find((t) => t.turno === cuerpo.turno);
+  if (!turno) return json({ error:'Elige el turno.' }, 400);
+  if (!turno.abierto) return json({ error:'Los del turno de la tarde se imprimen desde las 2:00 p. m.' }, 409);
+  const ids = Array.from({ length:turno.cupones }, (_, i) => idRegalo(tienda, turno.turno, i + 1));
+  const leer = async () => (await Promise.all(ids.map((id) => leerCupon(env, id)))).filter((c): c is Cupon => !!c);
+  let cupones = await leer();
+  const duplicada = cupones.length > 0;
+  if (!duplicada) {
+    const nuevos = ids.map((id, i) => nuevoCupon(env, { id, origen:'manual', importe:REGALO_PERSONAL.importe, ahora, autor:correo,
+      motivo:`Regalo de fin de año al personal (#1337): ${esTienda(tienda) ? TIENDAS[tienda].nombre : tienda}, ${turno.nombre}, ${i + 1} de ${turno.cupones}` }));
+    try {
+      await env.DB.batch(nuevos.map((n) => n.sentencia));
+      cupones = nuevos.map((n) => n.cupon);
+    } catch (error) {
+      cupones = await leer();   // dos cajas a la vez: el lote es todo o nada, valen los de la primera
+      if (!cupones.length) throw error;
+    }
+  }
+  return json({ cupones:cupones.filter((c) => c.restante > 0 && c.vence_en > ahora.toISOString()), duplicada }, duplicada ? 200 : 201);
 }
 
 /** El cupón queda pendiente en `solicitudes` (tipo `cupon`, con el id del cupón) y se avisa a gerencia. No se emite nada hasta que lo aprueben. */

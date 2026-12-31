@@ -518,6 +518,13 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw-caja.js'
         </div>
       </div>
 
+      <!-- #1337: solo el 31/12/2026; cuántos y de qué turno los pone el servidor. -->
+      <div id="regalo-personal" hidden style="margin-top:8px">
+        <b>Regalo para el equipo: cupones de 200 D</b>
+        <div id="regalo-botones"></div>
+        <div id="regalo-aviso" role="status"></div>
+      </div>
+
       <details id="tickets">
         <summary>Ventas de hoy (toca un ticket para ver el desglose)</summary>
         <div id="lista-tickets"></div>
@@ -837,7 +844,7 @@ import { imprimirDevolucion } from '/impresora.js';
 import { codigoDeDigitos } from '/code128.js';
 import { escucharLector } from '/lector.js';
 import { iniciarChat } from '/chat.js';
-import { leerMensajeAlta } from '/venta.js';
+import { leerMensajeAlta, regaloPersonal } from '/venta.js';
 
 // Tonos de la caja (#817): agudo al agregar una pieza, grave y doble al rechazar un código. Sin archivos de audio.
 // Para calibrar en la tienda con el parlante real: frecuencia (Hz), duración (ms) y volumen (0 a 1) de cada tono.
@@ -3375,6 +3382,46 @@ $('cupon-pedidos').addEventListener('click', async (e) => {
     }
   } catch { aviso.textContent = 'Sin red: intenta otra vez.'; }
   finally { boton.disabled = false; }
+});
+
+// Regalo de fin de año al personal (#1337): un botón por turno. El servidor emite una sola vez; tocar otra vez trae los mismos.
+const regaloImpresos = new Set();
+function pintarRegaloPersonal() {
+  const turnos = regaloPersonal(tiendaCaja, Date.now());
+  $('regalo-personal').hidden = !turnos.length;
+  $('regalo-botones').innerHTML = turnos.map((t) => `<button type="button" data-turno="${t.turno}"${t.abierto ? '' : ' disabled'} style="margin-top:6px">Imprimir ${t.cupones} cupones: ${escapar(t.nombre)}${t.abierto ? '' : ' (desde las 2:00 p. m.)'}</button>`).join(' ');
+}
+$('mas-opciones').addEventListener('toggle', pintarRegaloPersonal);
+$('regalo-botones').addEventListener('click', async (e) => {
+  const turno = e.target.closest('button')?.dataset.turno;
+  if (!turno) return;
+  const aviso = $('regalo-aviso');
+  const botones = [...$('regalo-botones').querySelectorAll('button')];
+  aviso.style.color = '#D72B32';
+  aviso.textContent = '';
+  // Sin impresora no se emite nada: primero se conecta.
+  if (!enPractica() && !impresoraLista()) { aviso.textContent = 'Conecta la impresora de tickets en esta caja y vuelve a tocar el botón.'; return; }
+  for (const b of botones) b.disabled = true;
+  try {
+    const r = await fetch('/api/cupones/personal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ turno }) });
+    const cuerpo = await r.json();
+    if (!r.ok) throw new Error(cuerpo.error || 'No se pudieron emitir los cupones.');
+    if (!cuerpo.cupones.length) throw new Error('Los cupones de este turno ya se usaron.');
+    const faltan = cuerpo.cupones.filter((c) => !regaloImpresos.has(c.id));
+    const lista = faltan.length ? faltan : cuerpo.cupones;   // si ya salieron todos, se reimprimen los mismos
+    let salieron = 0;
+    for (const cupon of lista) {
+      if (!await imprimirVale(cupon)) break;
+      regaloImpresos.add(cupon.id);
+      salieron += 1;
+    }
+    pintarImpresora();
+    if (salieron < lista.length && !enPractica()) { aviso.textContent = `Se imprimieron ${salieron} de ${lista.length}. Revisa la impresora y vuelve a tocar el botón: salen los que faltan, no se emiten otros.`; return; }
+    aviso.style.color = '#1f7a4d';
+    aviso.textContent = enPractica() ? `${lista.length} cupones emitidos. ${MENSAJE_PRACTICA}`
+      : `Se imprimieron ${salieron} cupones de 200 D: uno por persona. Vencen en 30 días.${cuerpo.duplicada ? ' Son los mismos de antes: una copia comparte el saldo.' : ''}`;
+  } catch (error) { aviso.textContent = error instanceof TypeError ? 'Sin red: los cupones necesitan conexión.' : error.message; }
+  finally { pintarRegaloPersonal(); }
 });
 
 /** Devoluciones y errores de cobro. Necesita red: deshacer no puede quedar encolado. */

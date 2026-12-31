@@ -253,6 +253,26 @@ export function enFinDeAnio(cuando) {
  */
 export const tasaDada = (vence, tasa) => vence === FIN_DE_ANIO.vence ? FIN_DE_ANIO.tasa : tasa;
 
+/**
+ * Regalo al personal (#1337, Isaac 31/12/2026): solo ese día, cupones de 200 D sin PIN; cuántos por tienda y turno. El de la tarde abre a las 14:00.
+ * Lo usan la caja (qué botones pinta) y el servidor (el tope).
+ */
+export const REGALO_PERSONAL = { importe: 200_00, tarde: '2026-12-31T20:00:00.000Z', tiendas: {
+  soledad: [{ turno: 'dia', nombre: 'todo el equipo', cupones: 4 }],
+  salk: [{ turno: 'manana', nombre: 'turno de la mañana', cupones: 2 }, { turno: 'tarde', nombre: 'turno de la tarde', cupones: 2 }],
+  romero: [{ turno: 'manana', nombre: 'turno de la mañana', cupones: 2 }, { turno: 'tarde', nombre: 'turno de la tarde', cupones: 2 }],
+} };
+/**
+ * Los turnos de una tienda con regalo a esa hora; [] fuera del 31/12/2026 o sin tienda.
+ * @param {string | null | undefined} tienda @param {Date | number | string} cuando
+ * @returns {{ turno: string, nombre: string, cupones: number, abierto: boolean }[]}
+ */
+export function regaloPersonal(tienda, cuando) {
+  if (!enFinDeAnio(cuando) || !tienda || !Object.hasOwn(REGALO_PERSONAL.tiendas, tienda)) return [];
+  const tarde = new Date(cuando).getTime() >= Date.parse(REGALO_PERSONAL.tarde);
+  return REGALO_PERSONAL.tiendas[/** @type {keyof typeof REGALO_PERSONAL.tiendas} */ (tienda)].map((t) => ({ ...t, abierto: t.turno !== 'tarde' || tarde }));
+}
+
 /** Ticket minimo ANTES de descontar Dolarones para usar regalos de apertura. */
 export const MINIMO_REGALO = 1000_00;
 

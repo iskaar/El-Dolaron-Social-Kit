@@ -239,6 +239,7 @@ export function permiso(pathname: string, metodo: string): Regla {
   if (ruta === '/api/vales/config' && metodo === 'GET') return CAJA;
   if (ruta === '/api/vales/buscar' && metodo === 'POST') return CAJA;
   // Cupón de monto libre (Issue #330): la caja lo pide a gerencia (#1241) o lo emite con el PIN de un dueño (vales.ts).
+  if (ruta === '/api/cupones/personal' && metodo === 'POST') return CAJA;   // #1337: el tope y el día los pone vales.ts
   if ((ruta === '/api/cupones' || /^\/api\/cupones\/[^/]+\/retirar$/.test(ruta)) && metodo === 'POST') return CAJA;
   if (ruta === '/api/socios/codigo' && metodo === 'POST') return CAJA;
   if ((ruta === '/api/socios/whatsapp' || ruta === '/api/socios/whatsapp/verificar') && metodo === 'POST') return CAJA;   // #1137

@@ -88,7 +88,7 @@ import { rutaChat, ultimoDeChat, limpiarChat } from './chat.ts';
 import { rutaAsistente, esperandoWhatsApp } from './asistente.ts';
 import { limpiarContactos, rutaContactos, listarContactos, filtrosContactos, falloContactos, CSV_MAX as CONTACTOS_CSV_MAX } from './contactos.ts';
 import { rutaClientes } from './clientes-admin.ts';
-import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, papelDeVenta, reimprimirVale, valesAbiertos, emitirCuponManual, listarCupones, porcentajeCupon } from './vales.ts';
+import { sentenciasVale, buscarVale, valeDeVenta, usadosEnVenta, papelDeVenta, reimprimirVale, valesAbiertos, emitirCuponManual, emitirRegaloPersonal, listarCupones, porcentajeCupon } from './vales.ts';
 import { catalogoPublico, revisionCatalogo, COLUMNAS_UBICACION, tiendasDe, ORIGEN_SITIO } from './catalogo.ts';
 import { rutaEnLinea, recibirAvisoMP, ejecutarReembolsos, aplicarSiCompleto, avisarListo, aplicarPendientes, avisarNoRecogidos, buscarPagosPerdidos, marcarFaltante, CAJA_EN_LINEA } from './en-linea.ts';
 import { mpActivo } from './mercadopago.ts';
@@ -3843,6 +3843,7 @@ export default {
         return cupon[2] ? await reimprimirCupon(cupon[1], cupon[2], env) : await conAvisoReverso(await devolverEnCupon(cupon[1], request, env, correo, tienda, ctx), cupon[1], 'Devolución en cupón');
       }
       if (pathname === '/api/cupones' && request.method === 'POST') return await emitirCuponManual(request, env, correo, tienda, ctx);
+      if (pathname === '/api/cupones/personal' && request.method === 'POST') return await emitirRegaloPersonal(request, env, correo, tienda);   // #1337
       const retiroCupon = pathname.match(/^\/api\/cupones\/([^/]+)\/retirar$/);   // #1241
       if (retiroCupon && request.method === 'POST') return await retirar(null, retiroCupon[1], env, correo);
       const ticket = pathname.match(/^\/api\/ventas\/([^/]+)$/);

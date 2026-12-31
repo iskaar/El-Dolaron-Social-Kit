@@ -826,6 +826,19 @@ export const ESCENARIOS = [
     pantalla: 'caja',
     textos: ['Más opciones', 'Cupón de Dolarones (lo autoriza gerencia)', 'Escribe de 1 a 10,000 Dolarones, sin centavos.', 'Motivo (obligatorio)', 'Pedir cupón a gerencia', 'O emitirlo aquí con PIN de gerencia', 'PIN de gerencia', 'Emitir e imprimir cupón', 'Imprimir cupón', 'Quitar solicitud', 'Vence en 30 días', 'no se emite otro', 'Sin red: el cupón necesita conexión.'],
   },
+  {
+    id: 'regalo-del-personal', categoria: 'descuentos', titulo: 'Imprimir los cupones de regalo del equipo (31 de diciembre)',
+    palabras: ['regalo del personal', 'cupón de trabajadores', 'fin de año', '200 dolarones', 'regalo del equipo'],
+    pasos: [
+      'Solo el 31 de diciembre de 2026: abajo en el cobro abre «Más opciones» y busca «Regalo para el equipo: cupones de 200 D».',
+      'Toca el botón de tu turno. En Soledad salen 4 juntos; en Avenida Salk y Coronel Romero salen 2 en la mañana y 2 en la tarde (desde las 2:00 p. m.).',
+      'Entrega uno a cada persona y escriban su nombre en el papel: quien lo trae lo puede usar.',
+    ],
+    ojo: 'No piden PIN ni teléfono. Cada cupón es como dinero en la tienda, se puede gastar en partes y vence en 30 días. Si no salieron todos, revisa la impresora y vuelve a tocar el botón: «salen los que faltan, no se emiten otros».',
+    ver: ['cupon-de-dolarones'],
+    pantalla: 'caja',
+    textos: ['Más opciones', 'Regalo para el equipo: cupones de 200 D', 'salen los que faltan, no se emiten otros'],
+  },
 
   /* ---------------------------------------------------------------- Devoluciones y cancelaciones */
   {
